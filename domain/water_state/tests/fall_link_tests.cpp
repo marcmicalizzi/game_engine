@@ -108,8 +108,8 @@ struct Expected {
   }
   void push(f64 volume, u64 tick_units) {
     if (volume > 0.0 && tick_units > 0)
-      sums.push_back({volume, seconds(now_units) + delay_s,
-                      seconds(now_units + tick_units) + delay_s});
+      sums.push_back(
+          {volume, seconds(now_units) + delay_s, seconds(now_units + tick_units) + delay_s});
     now_units += tick_units;
   }
 };
@@ -154,10 +154,10 @@ TEST_CASE("water_state: fall link: the two falls land after their delay in state
     }
     const f64 in_air = run.fall->discharge * delay;
     INFO(std::string(run.fall->name) << " at " << seconds(run.units) * 60.0 << " times");
-    MESSAGE(std::string(run.fall->name) << ": delay " << delay << " s; first water in tick "
-                                        << first << " (want " << want << "), " << first_piece / v
-                                        << " of a tick's sum (want " << share << "); in the air "
-                                        << link.store_m3() << " m^3 against Q D " << in_air);
+    MESSAGE(std::string(run.fall->name)
+            << ": delay " << delay << " s; first water in tick " << first << " (want " << want
+            << "), " << first_piece / v << " of a tick's sum (want " << share << "); in the air "
+            << link.store_m3() << " m^3 against Q D " << in_air);
     CHECK(first == want);
     CHECK(first == run.first);
     // The share: the window's two ends are chains of up to 86 subtractions of numbers under 2 s,
@@ -200,8 +200,7 @@ TEST_CASE("water_state: fall link: the world rate changed in flight, and a rate 
       link.push(v, t);
       expected.push(v, units[k]);
       if (units[k] == 0) {
-        const bool unchanged =
-            r == 0.0 && link.store_m3() == before && link.in_flight() == entries;
+        const bool unchanged = r == 0.0 && link.store_m3() == before && link.in_flight() == entries;
         still = still && unchanged;
       }
     }
@@ -221,9 +220,8 @@ TEST_CASE("water_state: fall link: the world rate changed in flight, and a rate 
   run(b, first_b, worst_b, still_b);
   MESSAGE("four times from tick 20: first water in tick " << first_a << " (want 24); held to "
                                                           << worst_a << " m^3");
-  MESSAGE("a pause of 100 ticks from tick 20: first water in tick " << first_b
-                                                                    << " (want 138); held to "
-                                                                    << worst_b << " m^3");
+  MESSAGE("a pause of 100 ticks from tick 20: first water in tick "
+          << first_b << " (want 138); held to " << worst_b << " m^3");
   CHECK(first_a == 24u);
   CHECK(first_b == 138u);
   CHECK(still_b);
@@ -433,12 +431,8 @@ TEST_CASE("water_state: fall link: a pool's feet are added by their ids, never t
   const f64 list_bca = (0x1p-53 + 0x1p-53) + 1.0;
   const bool order_shows = list_abc != list_bca;
   CHECK(order_shows);
-  const std::array<std::array<Foot, 3>, 6> orders{{{a, b, c},
-                                                   {a, c, b},
-                                                   {b, a, c},
-                                                   {b, c, a},
-                                                   {c, a, b},
-                                                   {c, b, a}}};
+  const std::array<std::array<Foot, 3>, 6> orders{
+      {{a, b, c}, {a, c, b}, {b, a, c}, {b, c, a}, {c, a, b}, {c, b, a}}};
   std::vector<f64> first(16, 0.0);
   REQUIRE(water_state::add_foot_sources(orders[0], 1.0, 1.0, first));
   CHECK(first[9] == 1.0);
@@ -652,8 +646,8 @@ void tick(Coupled& c, u64 units, bool window) {
   c.worst_off = std::max(c.worst_off, std::fabs(landed - want));
   std::fill(c.pool.source.begin(), c.pool.source.end(), 0.0);
   const Foot foot{1, c.landing, landed};
-  REQUIRE(water_state::add_foot_sources(std::span<const Foot>(&foot, 1), t,
-                                        k_cell_m * k_cell_m, c.pool.source));
+  REQUIRE(water_state::add_foot_sources(std::span<const Foot>(&foot, 1), t, k_cell_m * k_cell_m,
+                                        c.pool.source));
   const f64 before = c.reach.solver->ledger().edge_out_m3[1];
   if (units > 0) {
     c.pool.solver->advance(c.pool.in, t);
@@ -694,8 +688,8 @@ f64 chain_account(const Coupled& c, f64& involved) {
   const f64 held = c.reach.solver->surface_volume_m3() + c.link->store_m3() +
                    c.pool.solver->surface_volume_m3() + r.edge_out_m3[0] + p.edge_out_m3[1] +
                    l.refused_m3 + l.dropped_m3 + l.roundoff_m3;
-  const f64 given = c.reach_initial + c.pool_initial + l.filled_m3 + l.backflow_m3 +
-                    r.roundoff_m3 + p.roundoff_m3;
+  const f64 given = c.reach_initial + c.pool_initial + l.filled_m3 + l.backflow_m3 + r.roundoff_m3 +
+                    p.roundoff_m3;
   involved = c.reach_initial + c.pool_initial + std::fabs(r.edge_out_m3[0]) +
              std::fabs(p.edge_out_m3[1]) + l.in_m3 + l.filled_m3;
   return held - given;
@@ -730,8 +724,8 @@ void run_fall(const FallCase& fall) {
     // The rest of the first tick as tick() would do it, the release already taken.
     std::fill(c.pool.source.begin(), c.pool.source.end(), 0.0);
     const Foot foot{1, c.landing, first};
-    REQUIRE(water_state::add_foot_sources(std::span<const Foot>(&foot, 1), t,
-                                          k_cell_m * k_cell_m, c.pool.source));
+    REQUIRE(water_state::add_foot_sources(std::span<const Foot>(&foot, 1), t, k_cell_m * k_cell_m,
+                                          c.pool.source));
     const f64 before = c.reach.solver->ledger().edge_out_m3[1];
     c.pool.solver->advance(c.pool.in, t);
     c.reach.solver->advance(c.reach.in, t);
@@ -780,8 +774,7 @@ void run_fall(const FallCase& fall) {
   MESSAGE(std::string(fall.name) << ": over " << window_s << " s the flux edge put in " << put_in
                                  << " m^3 (Q t " << fall.discharge * window_s
                                  << "), the lip passed " << c.window_lip << ", the link took "
-                                 << taken << " and landed "
-                                 << landed);
+                                 << taken << " and landed " << landed);
   CHECK(std::fabs(c.window_lip - put_in) <= settled * window_s);
   CHECK(std::fabs(taken - c.window_lip) <= 1e-10 * c.scale);  // no lip sum refused or backflow
   CHECK(std::fabs(landed - taken) <= 2.0 * settled * c.delay_s + 1e-10 * c.scale);
