@@ -1970,11 +1970,12 @@ class GpuScene {
     f32 bounds_padding = 0.0f;
     Transform3 transform;
     u8 handoff = 0;
+    scene_gen::GroundSlope lift{};  // G301: a bank steepened past the cap changes only this
     bool operator==(const InstanceKey&) const = default;
   };
   static InstanceKey key_of(const SceneInstance& instance) noexcept {
     return InstanceKey{instance.mesh, instance.bounds_padding, instance.transform,
-                       instance.handoff};
+                       instance.handoff, instance.lift};
   }
   // A tail block's load-in stamp (G136): the tick its instances came at, kept while the caller's
   // version of them stands; 0 on the first fill.
