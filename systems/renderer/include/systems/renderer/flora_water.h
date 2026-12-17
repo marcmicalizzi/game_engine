@@ -87,7 +87,9 @@ struct FloraWaterPoint {
 // function): the body's instance, its depth map's grid, the train's offshore height and its
 // period on the water's clock, its deep-water direction, and four floats a texel of the field the
 // GPU draws from (`gfx::WaterSurface`; water_swash.h, `k_water_field_channels`): the signed depth,
-// the train's arrival, and the flux's `incident` and `kept` shares. 16 bytes a texel.
+// the train's arrival, and the flux's `incident` and `kept` shares. 16 bytes a texel, kept only
+// when `renderer.flora.water` is on at the load (turned on later, the trees feel no swell until
+// the next load).
 struct FloraDrawnTrain {
   u32 instance = 0;
   Vec2 origin{};  // body-local (x, z) of texel (0, 0)'s centre
@@ -140,6 +142,7 @@ struct FloraWaterAt {
   f32 wave_excursion = 0.0f;  // m
   f64 wave_omega = 0.0;       // rad/s
   f64 wave_phase = 0.0;       // radians: -k times the origin's distance along wave_to, reduced
+  bool wave_drawn = false;    // the wave is a body's drawn train's
 };
 
 // The wet share of a part: the moment share of its rest axis below the surface (above).

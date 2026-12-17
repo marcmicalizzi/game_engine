@@ -392,3 +392,41 @@ TEST_CASE("flora water: the poser holds each tree to its own answer") {
     CHECK(same == (i == 1));
   }
 }
+
+TEST_CASE("flora water: a tree that leaves takes its answer with it, and the one moved keeps its") {
+  // Three trees asked once, the third wet. The first one's tile leaves (the last tree takes its
+  // place) and a new tile's tree lands in the same tick, before the next frame asks: each tree's
+  // answer is checked by the tree (its instance), not by its index. Before the answers moved with
+  // the trees, the wet tree read the first one's dry answer and the new tree the wet one's.
+  Vector<FloraInstance> trees;
+  for (u32 i = 0; i < 3; ++i) {
+    FloraInstance fi;
+    fi.instance = 10 + i;
+    trees.push_back(fi);
+  }
+  Vector<FloraWaterAt> water;
+  for (u32 i = 0; i < 3; ++i) {
+    FloraWaterAt w = stream(Vec3{});
+    w.wet = trees[i].instance == 12;
+    water.push_back(w);
+  }
+  flora_remove_instance(trees, water, 0);
+  FloraInstance landed;
+  landed.instance = 13;
+  trees.push_back(landed);
+  // The next frame asks the trees past the answers kept, as the GPU scene does: the new one only.
+  const u32 first = water.size();
+  CHECK(first == 2);
+  water.resize(trees.size());
+  for (u32 i = first; i < trees.size(); ++i)
+    water[i] = FloraWaterAt{};  // dry where it landed
+  for (u32 i = 0; i < trees.size(); ++i) {
+    CAPTURE(trees[i].instance);
+    CHECK(water[i].wet == (trees[i].instance == 12));
+  }
+  // A moved tree that had not been asked yet: the answers stop at the hole, and it is asked.
+  Vector<FloraWaterAt> part;
+  part.push_back(stream(Vec3{}));  // only the first of the three was asked
+  flora_remove_instance(trees, part, 0);  // the last (13, never asked here) moves to 0
+  CHECK(part.size() == 0);
+}

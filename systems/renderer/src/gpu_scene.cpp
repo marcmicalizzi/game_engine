@@ -1217,11 +1217,8 @@ void GpuScene::release_tail_tree(u32 slot) noexcept {
   // instance alone, so the order the poser runs them in reaches no byte.
   const u32 last = flora_instances_.size() - 1;
   const u32 at = tree.at;
-  if (tree.at != last) {
-    flora_instances_[tree.at] = flora_instances_[last];
-    tail_trees_[tail_tree_of_slot_[flora_instances_[tree.at].instance]].at = tree.at;
-  }
-  flora_instances_.pop_back();
+  flora_remove_instance(flora_instances_, flora_water_, at);  // its water answer moves with it
+  if (at != last) tail_trees_[tail_tree_of_slot_[flora_instances_[at].instance]].at = at;
   // A step's walk past `at` but not past the tree moved into it: written now (W154-2).
   if (ladder_walking_ && at < last && at < ladder_tree_at_ && last >= ladder_tree_at_)
     repad_tree(at);
@@ -2792,9 +2789,11 @@ bool GpuScene::upload_geometry(const ResolvedSettings& resolved, std::string* er
         gfx::WaterSurface surface;
         Vector<f32> field;
         water_surface_of(water, n, surface, field);
-        flora_trains_.emplace_back();  // W182: the train as drawn, for the trees standing in it
-        flora_drawn_train(i, surface, {field.data(), field.size()}, flora_trains_.back());
-        if (flora_trains_.back().size == 0) flora_trains_.pop_back();
+        if (flora_water_tunable()) {  // W182: the train as drawn, for the trees standing in it
+          flora_trains_.emplace_back();
+          flora_drawn_train(i, surface, {field.data(), field.size()}, flora_trains_.back());
+          if (flora_trains_.back().size == 0) flora_trains_.pop_back();
+        }
         if (data_->heard && surf_scanned[m] == 0) {  // the field in hand, not a second build
           surf_scanned[m] = 1;
           const i64 scan_start = time::monotonic_ns();

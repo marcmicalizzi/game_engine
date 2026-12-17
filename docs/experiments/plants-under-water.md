@@ -90,7 +90,7 @@ that is 4,358 questions in the first frame with the tunable on and none in a ste
 it, by count; a streamed tile's trees are asked as it lands. A frame with water then costs the
 poser one blend a wet part (the poser's own cost there is in
 [the forest's CPU](forest-cpu-2026-10-21.md)). The kept trains are 16 bytes a texel of each
-body's depth map that draws one. The questions are on the frame's thread before the poser's pool,
+body's depth map that draws one, built only when the tunable is on at the load. The questions are on the frame's thread before the poser's pool,
 inside the span the flora statistics time, so engine-view's report counts them in
 `flora.pose_ms_mean`, and its `flora.water` block says how many were asked (the trees, the wet,
 those under a drawn train, the questions, the most in one frame), so a flight that asked nothing

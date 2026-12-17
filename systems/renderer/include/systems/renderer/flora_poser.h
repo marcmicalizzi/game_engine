@@ -100,6 +100,13 @@ struct FloraPoseInputs {
 FloraPoseResult flora_pose_instances(const FloraPoseInputs& in, const FloraPoseFrame& frame,
                                      u32 begin, u32 end) noexcept;
 
+// **A tree leaves the list** (W182; flora_water.cpp): the last tree takes its place, and its kept
+// water answer (`water`, parallel to `trees` over its own length, every tree past it not yet
+// asked) moves with it in the same call, so a tree and its answer cannot part. Where the moved
+// tree was not asked yet, the answers stop at the hole, and the trees from it are asked again.
+void flora_remove_instance(Vector<FloraInstance>& trees, Vector<FloraWaterAt>& water,
+                           u32 at) noexcept;
+
 // The fewest parts a chunk is cut to, and so half the fewest a scene needs for a pool: measured
 // (`engine_renderer_bench`, `renderer.flora.pose.*`), eight trees of 208 parts in three chunks
 // beat the serial loop, while half this cut lost at four trees (renderer.md, "Who poses the

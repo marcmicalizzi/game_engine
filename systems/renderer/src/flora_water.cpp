@@ -159,6 +159,7 @@ void flora_water_at(const FloraWaterPoint& point, const Vec4 (&rows)[3], const V
       // whole periods on the water's clock, as the surface draws it (`water_vertex_lift`); a host's
       // own wave, cos(k x - omega t), its phase -k x along w. Both reduced in double.
       if (point.wave_drawn) {
+        out.wave_drawn = true;
         out.wave_phase = -std::fmod(orbit.omega * static_cast<f64>(point.wave_arrival_s), k_two_pi);
       } else {
         const f64 along = origin.x * static_cast<f64>(w.x) + origin.z * static_cast<f64>(w.y);
@@ -238,6 +239,21 @@ bool flora_drawn_wave(const FloraDrawnTrain& train, Vec2 local, FloraWaterPoint&
   return true;
 }
 
+void flora_remove_instance(Vector<FloraInstance>& trees, Vector<FloraWaterAt>& water,
+                           u32 at) noexcept {
+  const u32 last = trees.size() - 1;
+  if (at != last) {
+    trees[at] = trees[last];
+    if (last < water.size()) {
+      water[at] = water[last];  // the moved tree's answer comes with it
+    } else if (at < water.size()) {
+      water.resize(at);  // the moved tree was not asked: the answers stop at the hole
+    }
+  }
+  trees.pop_back();
+  if (water.size() > trees.size()) water.pop_back();
+}
+
 // ---- the GPU scene's half
 // ------------------------------------------------------------------------
 
@@ -265,10 +281,6 @@ void GpuScene::flora_water_pose(FloraPoseFrame& pose, const FrameFlora& frame) {
     flora_water_user_ = frame.water_user;
   }
   const u32 first = flora_water_.size();
-  if (first == 0) {  // every tree asked again: a load, or another host
-    flora_stats_.water_wet = 0;
-    flora_stats_.water_drawn = 0;
-  }
   if (first < n) flora_water_.resize(n);  // only as trees are added, never in a steady state
   for (u32 i = first; i < n; ++i) {
     const FloraInstance& fi = flora_instances_[i];
@@ -285,10 +297,16 @@ void GpuScene::flora_water_pose(FloraPoseFrame& pose, const FrameFlora& frame) {
       if (flora_drawn_wave(train, local, point)) break;
     }
     flora_water_at(point, placed.rows, fi.inverse, origin, flora_water_[i]);
-    flora_stats_.water_wet += flora_water_[i].wet ? 1u : 0u;
-    flora_stats_.water_drawn += point.wave_drawn ? 1u : 0u;
   }
   const u32 asked = n - first;
+  if (asked > 0 || n != flora_stats_.water_trees) {  // counted again only when the trees changed
+    flora_stats_.water_wet = 0;
+    flora_stats_.water_drawn = 0;
+    for (const FloraWaterAt& w : flora_water_) {
+      flora_stats_.water_wet += w.wet ? 1u : 0u;
+      flora_stats_.water_drawn += w.wave_drawn ? 1u : 0u;
+    }
+  }
   flora_stats_.water_trees = n;
   flora_stats_.water_trains = flora_trains_.size();
   flora_stats_.water_asks += asked;
