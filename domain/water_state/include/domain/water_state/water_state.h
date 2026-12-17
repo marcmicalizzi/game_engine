@@ -118,6 +118,9 @@ struct Config {
   u32 ny = 0;
   f64 cell_m = 1.0;
   f64 gravity = 9.81;  // m/s^2
+  /// The film's push reads a falling bed's fall up to this many cells' width (W309): 1 is
+  /// ADR-0086's 45 degrees, tan 30 degrees a 30-degree cap, infinity none. Not negative, not NaN.
+  f64 push_cap_cells = 1.0;
   /// The step is cfl * cell_m / (max(|u| + c) + max(|v| + c)), c = sqrt(g h). Depth stays
   /// non-negative for cfl <= 0.5 (docs/subsystems/water_state.md, "The step's length").
   f64 cfl = 0.45;
