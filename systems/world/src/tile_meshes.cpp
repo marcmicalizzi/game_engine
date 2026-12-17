@@ -316,8 +316,9 @@ void TileMeshes::begin_commit(bool whole) {
   commit_admissions_ = 0;
   commit_bytes_ = 0;
   // **A commit's parts are stages of the trace** (W285; world.md, "What a commit's meshes cost"):
-  // the builds collected, each admission, each texture's read, images and upload, each mesh
-  // shelved, retired or dropped, and the end. A stage costs one relaxed load with the trace off.
+  // the builds collected, each admission, each texture's read, images and upload, each search for
+  // room, each mesh shelved, retired or dropped, and the end. With the trace off a stage is two
+  // relaxed loads (and a Tracy zone where `ENGINE_TRACY` is on), one a commit or a mesh event.
   ENGINE_STARTUP_STAGE("meshes collect");
   collect(whole);
 }
@@ -376,6 +377,9 @@ void TileMeshes::reserve(Entry& entry, bool on) noexcept {
 // after the staging's jumps — with no allocation and no sort.
 bool TileMeshes::release_farther_reservation(u32 asking) {
   if (asking >= entries_.size() || entries_[asking] == nullptr) return false;
+  // A search of every slot a call (W285): its stage counts the slots looked at.
+  ENGINE_STARTUP_STAGE("meshes reservation search");
+  profiling::trace_items(entries_.size());
   const Entry& wanting = *entries_[asking];
   const bool helps = sink_.fits != nullptr
                          ? sink_.fits(sink_.context, wanting.clusters, wanting.materials, 0, 0)
@@ -433,6 +437,7 @@ bool TileMeshes::admit_textures(Entry& entry) {
       std::string why;
       ENGINE_STARTUP_STAGE("meshes texture read");  // a file read on the committing thread (W285)
       (void)renderer::read_placement_texture(options_, texture.key, texture.data, &why);
+      profiling::trace_items(texture.staged_bytes());  // the bytes it read in, as levels
     }
     const u64 bytes = there ? 0 : texture.staged_bytes();
     if (!whole_ && bytes != 0 && config_.admission_bytes != 0 && commit_bytes_ != 0 &&
@@ -444,6 +449,7 @@ bool TileMeshes::admit_textures(Entry& entry) {
     TileMeshSink::Texture got = TileMeshSink::Texture::refused;
     {
       ENGINE_STARTUP_STAGE("meshes texture");  // its images made and its levels staged (W285)
+      profiling::trace_items(bytes);  // the bytes staged (0: the scene had it)
       got = sink_.texture(sink_.context, texture, &why);
     }
     if (got != TileMeshSink::Texture::held) {
@@ -552,6 +558,7 @@ TileMeshes::Admit TileMeshes::admit(u32 slot) {
   bool refused_by_sink = false;
   if (sink_.admit != nullptr) {
     ENGINE_STARTUP_STAGE("meshes admit");  // its streams staged for the device (W285)
+    profiling::trace_items(entry.payload);  // the bytes staged
     refused_by_sink = !sink_.admit(sink_.context, scene_mesh(slot), entry.data, &why);
   }
   if (refused_by_sink) {
@@ -632,6 +639,10 @@ void TileMeshes::retire(u32 slot, bool for_room) {
 }
 
 bool TileMeshes::evict_lingering() {
+  // A search of every slot a call (W285): its stage counts the slots looked at, and the retirement
+  // it makes is a stage beneath it.
+  ENGINE_STARTUP_STAGE("meshes evict search");
+  profiling::trace_items(entries_.size());
   u32 oldest = k_none;
   for (u32 slot = 0; slot < entries_.size(); ++slot) {
     if (entries_[slot] == nullptr) continue;

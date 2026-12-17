@@ -996,6 +996,7 @@ void GpuScene::note_fresh(u32 begin, u32 end) {
 
 bool GpuScene::create_table_set(TableSet& set, std::string* error) {
   ENGINE_STARTUP_STAGE("tiles table set made");  // a growth's part (W285)
+  profiling::trace_items(instance_capacity_);  // the slots it holds
   set.pending.clear();
   set.all = true;
   set.shift.clear();
@@ -2063,6 +2064,7 @@ bool GpuScene::fit_tables(TileChange& change, Vector<gfx::BufferResource>* retir
   if (inst_end > instance_capacity_) {
     ENGINE_STARTUP_STAGE("tiles capacity grown");
     instance_capacity_ = grown_instance_capacity(inst_end);
+    profiling::trace_items(instance_capacity_);
     sets_again = true;
     // The tail's trees' per-slot arrays follow the slots, so tiles that come and go inside the
     // capacity never allocate.

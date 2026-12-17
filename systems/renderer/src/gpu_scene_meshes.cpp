@@ -197,11 +197,13 @@ bool GpuScene::stage_bytes(u64 bytes, gfx::BufferResource& staging, u64& at, std
     return true;
   }
   // No room in the ring (a whole fill at once), or none made: a buffer of its own, which the frame
-  // that copies from it retires. A device buffer made on the committing thread, so a stage of the
-  // trace of its own (W285; renderer.md, "What a hand-over's parts cost").
+  // that copies from it retires. A device buffer made on the calling thread (a commit, a texture
+  // bound promotion, the load), so a stage of the trace of its own
+  // (W285; renderer.md, "What a hand-over's parts cost").
   bool made = false;
   {
-    ENGINE_STARTUP_STAGE("meshes staging buffer");
+    ENGINE_STARTUP_STAGE("staging buffer");
+    profiling::trace_items(bytes);
     made = gfx::create_buffer(*device_, bytes, gfx::BufferUsage::TransferSrc, true, staging, error);
   }
   if (!made) return false;
