@@ -438,12 +438,16 @@ f64 sward_crown_inhibition_m(const Sward& params) noexcept {
 }
 
 namespace {
-// G299: whether the inhibition distance in use fits the construction: at most half the cell (the
-// corners' patterns and the seams need it) and covering at most 0.4 of the ground at the mean
-// density, lambda pi (d/2)^2, which random sequential throws fill well short of their limit.
+// G299: whether the inhibition distance in use fits the construction: at most 0.32 of the cell and
+// covering at most 0.4 of the ground at the mean density, lambda pi (d/2)^2, which random
+// sequential throws fill well short of their limit. Past (2 + sqrt 2)^-1 = 0.293 of the cell a
+// seam loses four slivers of leg t = d (1 + 1/sqrt 2) - cell/2 to the diagonals' margin; at 0.32
+// they take 4 t^2 = 0.0086 of the cell, and past sqrt 2 - 1 = 0.414 they meet and leave a grid of
+// holes at the edges' middles (27 % of the cell empty at 0.45; sward-crowns-grounding.md, 3.2).
+constexpr f64 k_crown_inhibition_cap = .32;
 bool crown_inhibition_fits(const Sward& p) noexcept {
   const f64 d = sward_crown_inhibition_m(p), spacing = static_cast<f64>(p.tussock_spacing_m);
-  return spacing > 0 && d <= static_cast<f64>(p.cell_m) * .5 &&
+  return spacing > 0 && d <= static_cast<f64>(p.cell_m) * k_crown_inhibition_cap &&
          d * d * k_pi * .25 <= .4 * spacing * spacing;
 }
 }  // namespace
@@ -642,6 +646,8 @@ bool sward_in_range(const Sward& p, std::string& error) {
   // G299 (sward-crowns-grounding.md, section 3.2): the crown pattern's fields, a tussock's only.
   else if (p.crown_pattern == CrownPattern::corners && p.tussock_spacing_m == 0)
     field = "crown_pattern (corners is a tussock's only)";
+  else if (p.crown_pattern == CrownPattern::corners && p.clump_radius_m == 0)
+    field = "crown_pattern (corners needs a clump_radius_m above 0)";  // else d is 0
   else if (p.crown_pattern != CrownPattern::corners &&
            (p.crown_inhibition_m != 0 || p.crown_clump_share != 0 || p.crown_clump_m != 0 ||
             p.crown_corners != 0))
@@ -650,7 +656,7 @@ bool sward_in_range(const Sward& p, std::string& error) {
                                            p.crown_inhibition_m <= p.tussock_spacing_m)))
     field = "crown_inhibition_m (0, or 2 clump_radius_m..tussock_spacing_m)";
   else if (p.crown_pattern == CrownPattern::corners && !crown_inhibition_fits(p))
-    field = "crown_inhibition_m (at most half the cell, covering at most 0.4 of the ground)";
+    field = "crown_inhibition_m (at most 0.32 of the cell, covering at most 0.4 of the ground)";
   else if (!(p.crown_clump_share >= 0 && p.crown_clump_share <= .9f))
     field = "crown_clump_share (0..0.9)";
   else if (!(p.crown_clump_m == 0 ||

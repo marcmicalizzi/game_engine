@@ -786,8 +786,9 @@ struct Tree @version(3) {
 enum CrownPattern : u8 {
   /// G137's jittered lattice of the spacing: what every recipe drew before G299.
   lattice
-  /// A corner tile: crowns no nearer than the inhibition distance and random past it, laid so that
-  /// the crowns near every edge and corner are a function of that edge's or corner's colours.
+  /// A corner tile: crowns no nearer than the inhibition distance, laid so that the crowns near
+  /// every edge and corner are a function of that edge's or corner's colours; so those crowns repeat
+  /// exactly wherever the colours do, at whole vectors of the cell (the grounding page, 3.9).
   corners
 }
 
@@ -883,14 +884,15 @@ struct Sward @version(9) @additive(5, 6, 7, 8, 9) {
   /// (docs/experiments/sward-leaf-floor.md).
   leaf_floor_mm: f32 = 0.0 @unit(mm) @since(8)
   /// G299: how a tussock's crowns stand. `corners` draws one tile of a set of sixteen
-  /// (`crown_corners`): no two crowns nearer than `crown_inhibition_m`, random past it, at the mean
-  /// density 1 / tussock_spacing_m^2, and the crowns near an edge or a corner the same in every
-  /// tile that shares its colours (docs/experiments/sward-crowns-grounding.md, section 3.2). A
+  /// (`crown_corners`): no two crowns nearer than `crown_inhibition_m`, at the mean density
+  /// 1 / tussock_spacing_m^2, and the crowns near an edge or a corner the same in every tile that
+  /// shares its colours, so repeated exactly at whole vectors of the cell (section 3.9) (docs/experiments/sward-crowns-grounding.md, section 3.2). A
   /// tussock's only. Left out of the key at `lattice`.
   crown_pattern: CrownPattern = lattice @since(9)
   /// G299, with `corners`: no two crown centres nearer, metres; 0 for 2.5 clump_radius_m, else
-  /// 2 clump_radius_m..tussock_spacing_m. The distance in use is at most half the cell, and
-  /// covers at most 0.4 of the ground at the mean density. Left out of the key at 0.
+  /// 2 clump_radius_m..tussock_spacing_m. The distance in use is at most 0.32 of the cell, and
+  /// covers at most 0.4 of the ground at the mean density; `corners` needs a clump_radius_m above
+  /// 0. Left out of the key at 0.
   crown_inhibition_m: f32 = 0.0 @unit(m) @since(9)
   /// G299, with `corners`: the share of crowns drawn as a clump's offspring, near an earlier crown
   /// and held off it by two clump radii only, 0..0.9. Left out of the key at 0.

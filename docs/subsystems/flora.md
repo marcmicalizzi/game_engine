@@ -296,9 +296,10 @@ default).
 each left out of the canonical text at its default, so no recipe's key or bytes move and
 `k_sward_version` does not. The solve reads a tussock's crown centres from `sward_crown_centres`
 (`sward.h`): G137's lattice in its own arithmetic, or the corner tile `crown_corners` of a set of
-sixteen, no two crowns nearer than the inhibition distance and random past it at the mean density
-`1 / tussock_spacing_m²`, its crowns near an edge or a corner a function of that edge's or corner's
-colours alone. A crown holds the leaves a crown holds at the mean density, so a tile's leaves follow
+sixteen, no two crowns nearer than the inhibition distance (at most 0.32 of the cell) at the mean
+density `1 / tussock_spacing_m²`, its crowns near an edge or a corner a function of that edge's or
+corner's colours alone, so they repeat exactly at whole vectors of the cell: on the tall tussock
+about 1.24 twins a crown at the cell and as many at `√2` cells, which no stand has. A crown holds the leaves a crown holds at the mean density, so a tile's leaves follow
 its crowns (the cook sizes `triangle_budget` to the set's largest tile), and a corner tile's crowns
 are never moved in from the cell's edge. Why each step is shaped as it is, the counts and the cases:
 [the grounding page](../experiments/sward-crowns-grounding.md#32-the-crown-pattern-in-the-solve).

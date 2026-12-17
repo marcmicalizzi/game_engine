@@ -88,7 +88,8 @@ struct Field {
   u32 n = 0;
   f64 cell = 1;
   Vector<Pt> crowns;
-  Vector<u32> first;  // n * n + 1 entries
+  Vector<flora::SwardCrownRegion> region;  // each crown's
+  Vector<u32> first;                       // n * n + 1 entries
 };
 void corner_field(const TileSet& set, u64 colour_seed, u32 n, f64 cell, Field& f) {
   f = {};
@@ -97,8 +98,10 @@ void corner_field(const TileSet& set, u64 colour_seed, u32 n, f64 cell, Field& f
   for (u32 cz = 0; cz < n; ++cz)
     for (u32 cx = 0; cx < n; ++cx) {
       f.first.push_back(f.crowns.size());
-      for (const auto& c : set.own[tile_at(colour_seed, cx, cz)])
+      for (const auto& c : set.own[tile_at(colour_seed, cx, cz)]) {
         f.crowns.push_back(Pt{cell * (cx + .5) + c.x, cell * (cz + .5) + c.z});
+        f.region.push_back(c.region);
+      }
     }
   f.first.push_back(f.crowns.size());
 }
@@ -123,6 +126,7 @@ void lattice_field(flora::Sward p, u64 colour_seed, u32 n, Field& f) {
         const f64 x = turn == 0 ? c.x : turn == 1 ? -c.z : turn == 2 ? -c.x : c.z;
         const f64 z = turn == 0 ? c.z : turn == 1 ? c.x : turn == 2 ? -c.z : -c.x;
         f.crowns.push_back(Pt{cell * (cx + .5) + x, cell * (cz + .5) + z});
+        f.region.push_back(flora::SwardCrownRegion::lattice);
       }
     }
   f.first.push_back(f.crowns.size());
@@ -164,8 +168,8 @@ void pairs_within(const Field& f, f64 reach, u32 margin, const Visit& visit) {
 
 }  // namespace
 
-TEST_CASE("sward crowns: a corner-tiled field is regular within a crown's reach and on no lattice "
-          "(G299)") {
+TEST_CASE("sward crowns: a corner-tiled field is regular within a crown's reach and repeats only "
+          "at the cell's vectors (G299)") {
   // Per recipe: the sets read, the field's side, and the lattice's pitch (its old wavenumbers).
   struct Read {
     const char* file;
@@ -184,7 +188,10 @@ TEST_CASE("sward crowns: a corner-tiled field is regular within a crown's reach 
     const f64 r0 = 1.5 * d, reach = 1.5;
     f64 pairs[k_bins] = {};
     f64 expected[k_bins] = {};
-    f64 nearest_sq = 1e30, s_corners = 0, s_lattice = 0;
+    f64 nearest_sq = 1e30, s_corners = 0, s_lattice = 0, s_cell = 0, s_cell_lattice = 0;
+    // Exact twins, the same crown repeated at a whole vector of the cells: per region of the crown
+    // counted from (corner, seam, cross), at r = cell and at r = sqrt 2 cell.
+    f64 twins_axis[3] = {}, twins_diagonal[3] = {}, counted_in[3] = {};
     for (u32 set_index = 0; set_index < read.sets; ++set_index) {
       TileSet set;
       tiles_of(corner_recipe(read.file, 1000 + set_index), set);
@@ -196,8 +203,21 @@ TEST_CASE("sward crowns: a corner-tiled field is regular within a crown's reach 
       u32 counted = 0;
       for (u32 cz = 2; cz + 2 < read.side; ++cz)
         for (u32 cx = 2; cx + 2 < read.side; ++cx)
-          counted += f.first[cz * read.side + cx + 1] - f.first[cz * read.side + cx];
-      pairs_within(f, reach, 2, [&](u32, u32, f64 q) {
+          for (u32 a = f.first[cz * read.side + cx]; a < f.first[cz * read.side + cx + 1]; ++a) {
+            ++counted;
+            counted_in[static_cast<u32>(f.region[a])] += 1;
+          }
+      // A pair is a twin when its offset is a whole vector of cells to 1e-9 m; twins are kept out
+      // of the bins, which then hold what the pattern is beside its repeats.
+      const auto whole = [&](f64 e) { return std::abs(e - cell * std::round(e / cell)) < 1e-9; };
+      pairs_within(f, reach, 2, [&](u32 a, u32 b, f64 q) {
+        const f64 ex = f.crowns[a].x - f.crowns[b].x, ez = f.crowns[a].z - f.crowns[b].z;
+        if (whole(ex) && whole(ez)) {
+          const u32 region = static_cast<u32>(f.region[a]);
+          if (std::abs(q - cell * cell) < 1e-9) twins_axis[region] += 1;
+          if (std::abs(q - 2 * cell * cell) < 1e-9) twins_diagonal[region] += 1;
+          return;
+        }
         const f64 r = std::sqrt(q);
         if (r < r0) return;
         const u32 bin = static_cast<u32>((r - r0) / .1);
@@ -216,9 +236,16 @@ TEST_CASE("sward crowns: a corner-tiled field is regular within a crown's reach 
       old.seed = 1000 + set_index;
       lattice_field(old, 77 + set_index, read.side, lattice);
       s_lattice += structure_factor(lattice, k, 0) + structure_factor(lattice, 0, k);
+      // The cell's own wavenumbers, (1, 0), (0, 1) and (1, 1) a cell.
+      const f64 q = 1 / cell;
+      s_cell += structure_factor(f, q, 0) + structure_factor(f, 0, q) + structure_factor(f, q, q);
+      s_cell_lattice += structure_factor(lattice, q, 0) + structure_factor(lattice, 0, q) +
+                        structure_factor(lattice, q, q);
     }
     s_corners /= 2 * read.sets;
     s_lattice /= 2 * read.sets;
+    s_cell /= 3 * read.sets;
+    s_cell_lattice /= 3 * read.sets;
     // No two crowns nearer than d anywhere in any field, across every cell's edges: exact in each
     // tile's frame, and the field's translation by whole cells rounds by under 1e-15 m.
     CHECK(nearest_sq >= d * d * (1 - 1e-12));
@@ -233,15 +260,49 @@ TEST_CASE("sward crowns: a corner-tiled field is regular within a crown's reach 
                                                           << s_lattice);
     CHECK(s_corners < .15);
     CHECK(s_lattice > .3);  // the state the bound tells apart
-    // g(r) past 1.5 d: random past the inhibition. A random sequential fill at this cover (0.28
-    // and 0.20 of the ground) keeps g within 0.1 of 1 from 1.5 d; the sets' few positions add a
-    // spread of about 0.15 a set, 0.03 over 32. The bound, 0.25, is about twice what they add to.
+    // At the cell's own wavenumbers the same sum over positions holds (section 3.6): the corners'
+    // phases there are not uniform, but the level density cancels their mean against the
+    // crosses', so the expectation is again about 0.078 and 0.025. The lattice reads about 0 there
+    // (its 2 x 2 and 4 x 4 squares cancel at one cycle a cell). Same bound as the old pitch.
+    MESSAGE("structure factor at the cell's wavenumbers: corners " << s_cell << ", lattice "
+                                                                   << s_cell_lattice);
+    CHECK(s_cell < .15);
+    // The twins (section 3.9). Each of a crown's four neighbouring cells along the axes, and each
+    // of its four along the diagonals, repeats it exactly when the key it was drawn from repeats
+    // there: a corner pattern's colour with probability 1/2 (4/C = 2 twins at each distance), a
+    // seam's two colours 1/4 (4/C^2 = 1), a cross's tile 1/16 (4/C^4 = 0.25). The colours are
+    // independent hashes and every counted crown has all eight neighbours in the field, so each
+    // region's mean is that rate to within a few hundredths over these sets (the short tussock's
+    // 1,600 seam crowns, the fewest, spread 0.022); the bounds are 5 % of a corner's rate, a tenth
+    // of a seam's and a fifth of a cross's.
+    const f64 rate[3] = {2, 1, .25}, slack[3] = {.1, .1, .05};
+    for (u32 region = 0; region < 3; ++region) {
+      if (!(counted_in[region] > 0)) continue;
+      const f64 axis = twins_axis[region] / counted_in[region];
+      const f64 diagonal = twins_diagonal[region] / counted_in[region];
+      INFO("region " << region << ": " << counted_in[region] << " crowns, twins at the cell "
+                     << axis << ", at sqrt 2 cells " << diagonal);
+      CHECK(std::abs(axis - rate[region]) <= slack[region]);
+      CHECK(std::abs(diagonal - rate[region]) <= slack[region]);
+    }
+    // g(r) past 1.5 d with the twins left out: what the pattern is beside its repeats. A random
+    // sequential fill at this cover (0.28 and 0.20 of the ground) keeps g within 0.1 of 1 from
+    // 1.5 d; the sets' few positions add a spread of about 0.15 a set, 0.03 over 32; and in the
+    // bins holding r = cell and sqrt 2 cell a twin's own exclusion disc keeps about 0.12 of the
+    // pairs out (tall tussock, section 3.9). The bound, 0.25, covers their sum. With the twins in,
+    // g there is 1 + T / (lambda 2 pi r 0.1) by section 3.9's T, printed for the record.
     for (u32 bin = 0; bin < k_bins; ++bin) {
       if (!(expected[bin] > 0)) continue;
       const f64 g = pairs[bin] / expected[bin];
-      INFO("r from " << r0 + .1 * bin << " m: g " << g);
+      INFO("r from " << r0 + .1 * bin << " m: g without the twins " << g);
       CHECK(std::abs(g - 1) <= .25);
     }
+    f64 twins = 0, all = 0;
+    for (u32 region = 0; region < 3; ++region) {
+      twins += twins_axis[region];
+      all += counted_in[region];
+    }
+    MESSAGE("twins a crown at the cell: " << twins / all);
   }
 }
 
@@ -440,6 +501,16 @@ TEST_CASE("sward crowns: the pattern's fields roundtrip and are refused by name 
   bad = p;
   bad.crown_inhibition_m = .5f;  // the spacing, but over 0.4 of the ground: pi / 4
   refused(bad, "crown_inhibition_m");
+  bad = p;
+  bad.crown_inhibition_m = .33f;  // covers 0.34 of the ground, but over 0.32 of the 1 m cell
+  refused(bad, "crown_inhibition_m");
+  bad.crown_inhibition_m = .32f;  // at the cap: the seams' slivers take 0.0086 of the cell
+  CHECK(flora::sward_in_range(bad, error));
+  bad = p;
+  bad.clump_radius_m = 0;  // d would be 0, and an offspring could stand on its parent
+  bad.crown_inhibition_m = 0;
+  bad.crown_clump_m = 0;
+  refused(bad, "crown_pattern");
   bad = p;
   bad.crown_clump_share = .95f;
   refused(bad, "crown_clump_share");
