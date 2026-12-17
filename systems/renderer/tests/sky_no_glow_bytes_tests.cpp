@@ -2,10 +2,10 @@
 // glow changed the push block and the SPIR-V of every one of the sky tables' entry points, so the
 // promise is held here by bytes, not by argument. The built-in heightfield under the erg's sky, in
 // the afternoon and at the full moon's midnight, is drawn and its colour hashed, and the hashes are
-// held to the ones taken at the commit before the glow (4f98caa14) with this same file: it uses
-// nothing that commit lacks, so it builds there unchanged. Each device profile the device cases run
-// under has its own pair, since another card rounds otherwise. A pair of zeros is a hash not yet
-// taken, and the case is red with the hashes it drew until it is written.
+// held to the ones taken at the commit the glow was merged onto (f67c2f133) with this same file: it
+// uses nothing that commit lacks, so it builds there unchanged. Each device profile the device
+// cases run under has its own pair, since another card rounds otherwise. A pair of zeros is a hash
+// not yet taken, and the case is red with the hashes it drew until it is written.
 
 #include "test_device.h"
 
@@ -18,7 +18,6 @@
 
 #include <doctest/doctest.h>
 
-#include <ios>
 #include <string>
 
 using namespace engine;
@@ -32,8 +31,10 @@ struct BaseHashes {
   u64 midnight;
 };
 
-// Taken at 4f98caa14 by the build, on each profile, before the glow's commits; not yet taken.
-constexpr BaseHashes k_base[] = {{"", 0u, 0u}, {"titanxp", 0u, 0u}};
+// Taken 2026-12-16 at f67c2f133, the main the glow was merged onto, with this file and nothing else
+// of the glow's, on an RTX 5090 as it is and under the titanxp profile, which drew the same bytes.
+constexpr BaseHashes k_base[] = {{"", 8618703234377123487ull, 14052947876485693065ull},
+                                 {"titanxp", 8618703234377123487ull, 14052947876485693065ull}};
 
 u64 fnv1a(const Vector<u8>& bytes) {
   u64 h = 14695981039346656037ull;
@@ -104,11 +105,14 @@ TEST_CASE("sky bytes: a scene with no glow draws the bytes the commit before the
   for (const BaseHashes& b : k_base) {
     if (profile == b.profile) base = &b;
   }
-  MESSAGE("profile '" << profile << "' (" << device.adapter().name << "): afternoon 0x" << std::hex
-                      << drawn[0] << ", midnight 0x" << drawn[1] << std::dec);
+  MESSAGE("profile '" << profile << "' (" << device.adapter().name << "): afternoon " << drawn[0]
+                      << ", midnight " << drawn[1]);
   REQUIRE_MESSAGE(base != nullptr, "no base hashes for this profile");
   const bool taken = base->afternoon != 0u || base->midnight != 0u;
-  if (!taken) FAIL_CHECK("the base's hashes are not yet taken: run this file at 4f98caa14");
+  if (!taken)
+    FAIL_CHECK(
+        "the base's hashes are not yet taken: run this file at the commit the glow was merged "
+        "onto");
   CHECK(drawn[0] == base->afternoon);
   CHECK(drawn[1] == base->midnight);
 }
