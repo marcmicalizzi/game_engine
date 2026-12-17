@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <condition_variable>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <thread>
 
@@ -111,7 +112,7 @@ RebuildQueue::Impl::Task* RebuildQueue::Impl::take_locked() {
     if (i != best) pending[i].passes += 1;
   }
 
-  auto* task = new Task();
+  auto task = std::make_unique<Task>();
   task->owner = this;
   task->coord = pending[best].coord;
   task->vertices = std::move(pending[best].vertices);
@@ -119,10 +120,12 @@ RebuildQueue::Impl::Task* RebuildQueue::Impl::take_locked() {
   task->areas = std::move(pending[best].areas);
   erase_pending(best);
   ++in_flight;
-  return task;
+  // The job's context: `build` takes it back into a unique_ptr and frees it.
+  return task.release();
 }
 
-void RebuildQueue::Impl::build(Task* task) {
+void RebuildQueue::Impl::build(Task* raw) {
+  std::unique_ptr<Task> task(raw);
   Impl* self = task->owner;
 
   TileGeometry geometry;
@@ -136,7 +139,7 @@ void RebuildQueue::Impl::build(Task* task) {
   result.status = build_tile(self->options.build, task->coord, geometry, result.tile, nullptr);
   const i64 elapsed = time::monotonic_ns() - started;
   const u64 thread = this_thread_id();
-  delete task;
+  task.reset();
 
   {
     std::lock_guard<std::mutex> guard(self->mutex);
@@ -196,7 +199,7 @@ Status RebuildQueue::init(const RebuildQueueOptions& options) {
   if (!validate(options.build)) return Status::InvalidArgument;
   if (options.max_pending == 0) return Status::InvalidArgument;
 
-  auto* impl = new Impl();
+  auto impl = std::make_unique<Impl>();
   impl->options = options;
   impl->max_in_flight = options.max_in_flight;
   if (impl->max_in_flight == 0) {
@@ -205,7 +208,7 @@ Status RebuildQueue::init(const RebuildQueueOptions& options) {
                               : 1;
     if (impl->max_in_flight == 0) impl->max_in_flight = 1;
   }
-  impl_ = impl;
+  impl_ = std::move(impl);
   return Status::Ok;
 }
 
@@ -224,8 +227,7 @@ void RebuildQueue::shutdown() noexcept {
     std::unique_lock<std::mutex> lock(impl_->mutex);
     impl_->idle.wait(lock, [this] { return impl_->in_flight == 0; });
   }
-  delete impl_;
-  impl_ = nullptr;
+  impl_.reset();
 }
 
 const RebuildQueueOptions& RebuildQueue::options() const noexcept {

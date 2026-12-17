@@ -15,6 +15,7 @@
 #include <Jolt/Physics/PhysicsSystem.h>
 
 #include <atomic>
+#include <memory>
 
 namespace engine::physics {
 
@@ -69,8 +70,8 @@ struct World::Impl {
   LayerPairFilter layer_pairs;
 
   JPH::PhysicsSystem system;
-  JPH::TempAllocator* temp_allocator = nullptr;
-  JoltJobAdapter* job_adapter = nullptr;
+  std::unique_ptr<JPH::TempAllocator> temp_allocator;
+  std::unique_ptr<JoltJobAdapter> job_adapter;
   ContactRecorder contacts;
 
   struct ShapeEntry {

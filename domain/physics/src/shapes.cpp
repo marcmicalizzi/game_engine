@@ -246,7 +246,7 @@ Status World::build_mesh(std::span<const Vec3> positions, std::span<const u32> i
   shape->AddRef();
   impl_->built_shapes.fetch_add(1, std::memory_order_relaxed);
   out.shape_ = shape.GetPtr();
-  out.world_ = impl_;
+  out.world_ = impl_.get();
   return Status::Ok;
 }
 
@@ -265,7 +265,7 @@ Status World::build_compound(std::span<const BuiltChild> children, BuiltShape& o
   shape->AddRef();
   impl_->built_shapes.fetch_add(1, std::memory_order_relaxed);
   out.shape_ = shape.GetPtr();
-  out.world_ = impl_;
+  out.world_ = impl_.get();
   return Status::Ok;
 }
 
@@ -280,7 +280,7 @@ u32 World::built_shape_count() const noexcept {
 }
 
 Status World::adopt_shape(const BuiltShape& shape, ShapeId& out) {
-  if (impl_ == nullptr || shape.shape_ == nullptr || shape.world_ != impl_)
+  if (impl_ == nullptr || shape.shape_ == nullptr || shape.world_ != impl_.get())
     return Status::InvalidArgument;
   return impl_->adopt_shape(JPH::RefConst<JPH::Shape>(static_cast<const JPH::Shape*>(shape.shape_)),
                             out);

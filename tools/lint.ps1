@@ -216,9 +216,7 @@ $rules = @(
   @{ Name = 'raw-new'; Marker = 'allow-raw-new'; Scope = 'engine'; CodeOnly = $true; StripStrings = $true
      MarkerReason = $true; CaseSensitive = $true
      Pattern = '(?<![\w.>])(?<!\boperator\s*)new\s+(?!\()[A-Za-z_:]|(?<![\w.>])(?<!=\s*)(?<!\boperator\s*)delete\b(?!\s*static_cast\s*<\s*[\w:]+\s*\*\s*>\s*\(\s*\w+\s*\)\s*;)(\s*\[\s*\])?\s*[A-Za-z_(*:]'
-     Pending = @('domain/audio/src/backend.cpp', 'domain/nav/src/crowd.cpp', 'domain/nav/src/nav_mesh.cpp',
-                 'domain/nav/src/rebuild_queue.cpp', 'domain/physics/src/character.cpp',
-                 'domain/physics/src/world.cpp', 'systems/renderer/src/reconstruction_pass.cpp',
+     Pending = @('domain/audio/src/backend.cpp', 'systems/renderer/src/reconstruction_pass.cpp',
                  'systems/renderer/src/scene_renderer.cpp')
      Message = 'a raw new or delete is an owner nothing tracks; own through core/containers or std::unique_ptr (make_unique), or a registration point''s context closed by delete static_cast<T*>(context), or mark a use that has to stay with // engine-lint: allow-raw-new <reason>, see docs/plan/08-toolchain.md §8.1' }
 )

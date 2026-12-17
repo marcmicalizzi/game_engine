@@ -25,6 +25,7 @@
 #include <domain/nav/tile.h>
 #include <domain/nav/types.h>
 
+#include <memory>
 #include <span>
 
 namespace engine::nav {
@@ -145,7 +146,7 @@ class NavMesh {
   void* backend() const noexcept;  // the dtNavMesh, for Crowd only
 
   struct Impl;
-  Impl* impl_ = nullptr;
+  std::unique_ptr<Impl> impl_;
 };
 
 // --- agents -----------------------------------------------------------------------------------
@@ -217,7 +218,7 @@ class Crowd {
 
  private:
   struct Impl;
-  Impl* impl_ = nullptr;
+  std::unique_ptr<Impl> impl_;
 };
 
 }  // namespace engine::nav

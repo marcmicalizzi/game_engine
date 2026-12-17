@@ -36,6 +36,8 @@
 #include <core/math/math.h>
 #include <domain/physics/types.h>
 
+#include <memory>
+
 namespace engine::physics {
 
 class World;
@@ -151,7 +153,7 @@ class CharacterBody {
 
  private:
   struct Impl;
-  Impl* impl_ = nullptr;
+  std::unique_ptr<Impl> impl_;
 };
 
 }  // namespace engine::physics

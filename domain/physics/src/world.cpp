@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <utility>
 
 namespace engine::physics {
@@ -139,7 +140,7 @@ Status World::init(const WorldOptions& world_options) {
     return Status::InvalidArgument;
 
   backend_acquire();
-  Impl* impl = new Impl();
+  auto impl = std::make_unique<Impl>();
   impl->options = world_options;
   impl->step_seconds = 1.0f / static_cast<f32>(world_options.step_hz);
 
@@ -177,7 +178,7 @@ Status World::init(const WorldOptions& world_options) {
                               ? world_options.temp_allocator_bytes
                               : temp_allocator_size_for(world_options);
   impl->options.temp_allocator_bytes = arena_bytes;
-  impl->temp_allocator = new JPH::TempAllocatorImplWithMallocFallback(arena_bytes);
+  impl->temp_allocator = std::make_unique<JPH::TempAllocatorImplWithMallocFallback>(arena_bytes);
   // The backend's own worst-case job count unless the caller asked for a different one. It is
   // a fixed pool and it must stay a function of the backend and the caller's option alone:
   // sizing it for "however many jobs happen to be in flight" is exactly the bug that made a
@@ -186,21 +187,21 @@ Status World::init(const WorldOptions& world_options) {
                                   ? world_options.max_backend_jobs
                                   : static_cast<u32>(JPH::cMaxPhysicsJobs);
   impl->options.max_backend_jobs = configured_jobs;
-  impl->job_adapter = new JoltJobAdapter(job_system, concurrency, round_up_pow2(configured_jobs),
-                                         static_cast<u32>(JPH::cMaxPhysicsBarriers));
+  impl->job_adapter =
+      std::make_unique<JoltJobAdapter>(job_system, concurrency, round_up_pow2(configured_jobs),
+                                       static_cast<u32>(JPH::cMaxPhysicsBarriers));
 
   impl->body_of_jph.resize(world_options.max_bodies);
   impl->user_data_of_jph.resize(world_options.max_bodies, 0);
   impl->debris_ring.resize(world_options.debris_cap);
 
-  impl_ = impl;
+  impl_ = std::move(impl);
   return Status::Ok;
 }
 
 void World::shutdown() noexcept {
   if (impl_ == nullptr) return;
-  Impl* impl = impl_;
-  impl_ = nullptr;
+  std::unique_ptr<Impl> impl = std::move(impl_);
   // A built shape outliving its world would release into freed memory (physics.h, `BuiltShape`).
   ENGINE_ASSERT(impl->built_shapes.load() == 0, "a built shape outlived its physics world");
 
@@ -213,9 +214,11 @@ void World::shutdown() noexcept {
     bodies.RemoveBody(entry.id);
     bodies.DestroyBody(entry.id);
   }
-  delete impl->job_adapter;
-  delete impl->temp_allocator;
-  delete impl;
+  // The adapter before the arena and both before the system, the order they were released in by
+  // hand before T369: the members alone would go after every member declared below them.
+  impl->job_adapter.reset();
+  impl->temp_allocator.reset();
+  impl.reset();
   backend_release();
 }
 
@@ -720,7 +723,8 @@ Status World::step(f32 dt_seconds, u32 sub_steps) {
   if (has_soft_bodies) impl_->job_adapter->add_soft_body_ns(time::monotonic_ns() - pre_pass_start);
 
   const JPH::EPhysicsUpdateError error = impl_->system.Update(
-      dt_seconds, static_cast<int>(sub_steps), impl_->temp_allocator, impl_->job_adapter);
+      dt_seconds, static_cast<int>(sub_steps), impl_->temp_allocator.get(),
+      impl_->job_adapter.get());
 
   // The last sub-step's soft-body phase has no next-step job to close its window, so the end of
   // the update closes it. Every earlier sub-step closed itself when the backend queued the job

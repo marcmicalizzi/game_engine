@@ -37,6 +37,7 @@
 #include <domain/nav/tile.h>
 #include <domain/nav/types.h>
 
+#include <memory>
 #include <span>
 
 namespace engine::jobs {
@@ -138,7 +139,7 @@ class RebuildQueue {
 
  private:
   struct Impl;
-  Impl* impl_ = nullptr;
+  std::unique_ptr<Impl> impl_;
 };
 
 }  // namespace engine::nav
