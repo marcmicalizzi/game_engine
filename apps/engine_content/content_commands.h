@@ -89,6 +89,9 @@ int masks_check_command(int argc, char** argv);  // masks_check_commands.cpp: ma
 // What the drawn ground is at a point and over a disc round it, through the scene reader's ground
 // plan (ground_commands.cpp; G201 stage 2): `ground sample`. Present in every configuration.
 int ground_command(int argc, char** argv);
+// A scene's facts record at the content build (facts_commands.cpp; R378): `facts <scene.json>`.
+// Present in every configuration.
+int facts_command(int argc, char** argv);
 int city_command(int argc, char** argv);
 int npcs_command(int argc, char** argv);
 int flora_command(int argc, char** argv);

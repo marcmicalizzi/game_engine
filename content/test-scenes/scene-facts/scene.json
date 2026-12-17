@@ -1,0 +1,22 @@
+{
+  "format": "engine.scene.v1",
+  "name": "scene-facts",
+  "description": "Three one-triangle meshes in a world of 32 m tiles, for the scene's facts record (roadmap R378): a plain mesh at tile (0, 0), one whose material asks for stochastic sampling at tile (6, 1), in region (1, 0) of four tiles a side, and one that declares its own reflectance (KHR_materials_ior) at tile (-2, -1), in region (-1, -1). `engine-content facts content/test-scenes/scene-facts/scene.json` writes the record: the union is specular and stochastic, and each of the two regions holds its own fact (README.md).",
+  "world": {
+    "tile_size": 32,
+    "rings": [
+      { "radius": 1.5 },
+      { "radius": 6 }
+    ]
+  },
+  "meshes": [
+    {"name": "plain", "path": "plain.gltf"},
+    {"name": "stochastic", "path": "stochastic.gltf"},
+    {"name": "specular", "path": "specular.gltf"}
+  ],
+  "instances": [
+    {"mesh": 0, "name": "plain, tile (0, 0)", "translation": [10, 0, 10]},
+    {"mesh": 1, "name": "stochastic, tile (6, 1)", "translation": [200, 0, 40]},
+    {"mesh": 2, "name": "specular, tile (-2, -1)", "translation": [-40, 0, -10]}
+  ]
+}

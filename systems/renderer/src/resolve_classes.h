@@ -9,6 +9,7 @@
 
 #include <core/base/types.h>
 #include <domain/gfx/commands.h>
+#include <domain/gfx/gpu_timer.h>
 #include <domain/gfx/pipeline.h>
 #include <domain/gfx/resolve_classes.h>
 #include <domain/gfx/rhi.h>
@@ -129,7 +130,14 @@ ResolveClassPlan plan_resolve_classes(const ResolveClassFrame& frame, gfx::Pipel
 // One view's resolve as a draw per class of `plan`: the fullscreen triangle at each class's depth
 // (the viewport's depth range; the rectangle with the renderer's y flip, as every pass sets it),
 // the plain module's classes first. The bindless set and the push block are bound by the caller.
+// R406: with `zones` (the renderer's timer, given only under `renderer.frame.zones`), each class's
+// draw is a zone of its own inside the caller's `resolve` zone, named by its class and view
+// (`resolve_class_zone_name`); null, nothing is recorded.
 void record_resolve_class_draws(gfx::CommandList commands, const ResolveClassPlan& plan, u32 x,
-                                u32 y, u32 width, u32 height);
+                                u32 y, u32 width, u32 height, gfx::GpuTimer* zones = nullptr,
+                                u32 view = 0);
+// The zone a class's draw is timed in, for a view: `resolve sky` for view 0 (as the resolve's own
+// zone is `resolve`), `resolve sky.1` for view 1, and so on; "" past the classes or the views.
+const char* resolve_class_zone_name(u32 resolve_class, u32 view) noexcept;
 
 }  // namespace engine::renderer

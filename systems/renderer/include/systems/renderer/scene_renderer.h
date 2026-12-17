@@ -1611,6 +1611,18 @@ class SceneRenderer {
   bool ensure_ui_layer(std::string* error);
   bool create_ui_layer(std::string* error);
   void destroy_ui_layer() noexcept;
+  // **The lamps' photometric webs** (R389; renderer.md, "A lamp's photometric web"): one sampled
+  // image a web of the scene's `lamp_webs`, at one bindless slot each, made by `create` and kept
+  // until the renderer is destroyed; `lamp_web_slots_` is what `FireSet::bind_webs` was given.
+  struct LampWebImage {
+    gfx::ImageResource image;
+    gfx::ImageViewHandle view;
+    u32 slot = gfx::BindlessSet::k_invalid_slot;
+  };
+  Vector<LampWebImage> lamp_web_images_;
+  Vector<u32> lamp_web_slots_;
+  bool create_lamp_webs(std::string* error);
+  void destroy_lamp_webs() noexcept;
   // Whether the linear image is wanted: a frame pass is registered, or the UI layer exists.
   bool linear_wanted() const noexcept { return frame_pass_count_ > 0 || ui_layer_.image.valid(); }
   bool drawn_ = false;  // a frame has been submitted, so the visibility buffer holds one
