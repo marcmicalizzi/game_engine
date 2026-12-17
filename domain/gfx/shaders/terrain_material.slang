@@ -299,21 +299,40 @@ static const uint k_terrain_lever_maps = 4u;
 static const uint k_terrain_lever_layers = 8u;
 static const uint k_terrain_levers = TERRAIN_FOOTPRINT_LEVERS;
 
-// **R384: the layered ground by its parts** (gfx::k_resolve_diagnose_ground_blend and after;
+// **R384: the layered ground by its parts** (gfx::k_resolve_diagnose_ground_parts;
 // docs/experiments/resolve-build-up-ladder.md, "The layered ground by its parts"). Measurement
 // folds, a wrong picture by design each, compiled only where TERRAIN_PARTS_OUT is defined: the one
 // module visibility_resolve_rt_terrain_stochastic_parts.slang, which defines it as the resolve's
-// diagnose word, so every other module that includes this file is the text it was. A set bit takes
-// out at the driver: the blend, every mask slot but the first (and W68's layers past the first);
-// the detail, every map read of a layer (each layer its means); the projection, the side planes
-// (the top plane alone, at the whole share); the tiles, a stochastic layer's lattice tiles but the
-// first. The four values are the C++ word's (gfx::k_resolve_diagnose_ground_parts).
+// diagnose word, so every other module that includes this file is the text it was. Bit 30 of the
+// word says the ground's parts are asked for, and a code in bits 17 to 19 says which (the water's
+// three measurement bits, whose only readers stand under RESOLVE_WATER, which this module refuses):
+// 1 the blend, every mask slot but the first (and W68's layers past the first); 2 the detail, every
+// map read of a layer (each layer its means); 3 the projection, the side planes (the top plane
+// alone, at the whole share); 4 the tiles, a stochastic layer's lattice tiles but the first; 5 the
+// projection and the tiles; 6 all four. The values are the C++ word's (visibility_resolve.h).
 #ifdef TERRAIN_PARTS_OUT
-static const uint k_terrain_part_blend = 134217728u;       // bit 27
-static const uint k_terrain_part_detail = 268435456u;      // bit 28
-static const uint k_terrain_part_projection = 536870912u;  // bit 29
-static const uint k_terrain_part_tiles = 1073741824u;      // bit 30
-bool terrain_part_out(uint part) { return (TERRAIN_PARTS_OUT & part) != 0u; }
+#ifdef RESOLVE_WATER
+#error "R384: the ground's parts ride the water's measurement bits; a water module cannot read them"
+#endif
+static const uint k_terrain_parts_on = 1073741824u;  // bit 30
+static const uint k_terrain_part_shift = 17u;
+static const uint k_terrain_part_blend = 1u;
+static const uint k_terrain_part_detail = 2u;
+static const uint k_terrain_part_projection = 3u;
+static const uint k_terrain_part_tiles = 4u;
+static const uint k_terrain_part_projection_tiles = 5u;
+static const uint k_terrain_part_all = 6u;
+uint terrain_part_code() {
+  if ((TERRAIN_PARTS_OUT & k_terrain_parts_on) == 0u) return 0u;
+  return (TERRAIN_PARTS_OUT >> k_terrain_part_shift) & 7u;
+}
+bool terrain_part_out(uint part) {
+  const uint code = terrain_part_code();
+  if (code == k_terrain_part_all) return true;
+  if (code == k_terrain_part_projection_tiles)
+    return part == k_terrain_part_projection || part == k_terrain_part_tiles;
+  return code == part;
+}
 #endif
 
 // The lattice's cell in the plane's UV (one repeat is 1): neighbouring lattice points are

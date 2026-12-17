@@ -378,9 +378,10 @@ tunables::Int resolve_diagnose{
     "the layered ground 8192, foliage's optics 16384, the bounce's read 32768, the sky's terms "
     "65536, R316; the water's own pixels 131072, the wet ground 262144, the open sea's test "
     "524288, R319; the water's reflection not traced 1048576, its hit a constant 2097152, R325; "
-    "the layered ground's blend 134217728, its detail 268435456, its projection 536870912, its "
-    "lattice tiles 1073741824, R384, read only by the measurement module a --shaders manifest "
-    "swaps in; bits 3, 4, 8 to 11 and 22 to 26 are not this tunable's)"};
+    "the layered ground's parts 1073741824 with a code times 131072 (1 its blend, 2 its detail, 3 "
+    "its projection, 4 its lattice tiles, 5 the projection and the tiles, 6 all four), R384, read "
+    "only by the measurement module a --shaders manifest swaps in; bits 3, 4, 8 to 11 and 22 to 29 "
+    "are not this tunable's)"};
 // R316 (docs/experiments/resolve-in-passes.md, "Each term timed out"): the measurement form of the
 // resolve's pipeline, and the word it takes out at run time frame by frame.
 tunables::Int resolve_sweep{
