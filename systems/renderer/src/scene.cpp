@@ -3220,6 +3220,12 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
         error = path + ": " + error;
         return false;
       }
+      // W224: a region naming a live area is checked here and given its cells once the ground is
+      // composed (`resolve_live_mask_regions`, below).
+      if (!check_live_mask_regions(file, masks, options, error)) {
+        error = path + ": " + error;
+        return false;
+      }
       out.terrain.masks = std::move(masks);
     }
     // Holes in the ground (`Terrain.holes`, W87; terrain.md, "Holes"): compiled once here, read by
@@ -3312,6 +3318,13 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
   if (!plan_scene_ground(file, path, dir, {placements.data(), placements.size()},
                          file.world.has_value() || options.world, out, error))
     return false;
+  // W224 (water_live.md, "A mask region over a live domain"): a mask region naming a live area
+  // takes the area's wet cells at tick 0, over the ground just composed, before the sampler below
+  // hands the masks to the provider.
+  if (!resolve_live_mask_regions(file, options, out, error)) {
+    error = path + ": " + error;
+    return false;
+  }
   profiling::TraceStage sampler_stage("ground sampler");
   const TerrainSampler ground(out.terrain);
   sampler_stage.end();

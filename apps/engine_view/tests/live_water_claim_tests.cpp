@@ -376,6 +376,64 @@ TEST_CASE("engine-view: a ground mask region naming a claimed body keeps its out
   }
 }
 
+TEST_CASE("engine-view: a ground mask region naming a live area takes its wet cells (W224)") {
+  // The claim scene's mask on the same flat tile set, its pond region naming the live area rather
+  // than the body: the region's outline is the area's water at tick 0, the pond's covered cells,
+  // made by this host at the read. Loading is resolving: a region still naming its area refuses
+  // the build, and one naming an area the scene lacks refuses the read naming it.
+  const test::TempDir tmp("live_water_mask_cells");
+  const std::filesystem::path view(test::app_path(ENGINE_APP_PATH));
+  const std::string content =
+      (view.parent_path() / ("engine-content" + view.extension().string())).generic_string();
+  std::string synth_output;
+  {
+    const std::string field = tmp.file("flat.json");
+    const std::vector<std::string_view> argv = {
+        content,        "terrain-synth", field,    "--kind", "flat",        "--size",       "33",
+        "--spacing-mm", "1000",          "--seed", "0",      "--origin-mm", "-16000,-16000"};
+    (void)view_test::run_program(std::span<const std::string_view>(argv.data(), argv.size()),
+                                 synth_output);
+  }
+  const auto scene_with = [&](const char* area) {
+    std::string text = scene_text("Live", true, true);
+    std::string ground = R"("terrain": {"size": 33, "extent": 16, "provider": "tiles",
+    "tiles": {"heightfield": "flat.json", "cells": 16},
+    "materials": {"layer_budget": 4, "layers": [
+      {"name": "soil", "tint": [0.22, 0.17, 0.12], "roughness_factor": 0.9},
+      {"name": "mud", "tint": [0.1, 0.08, 0.05], "roughness_factor": 0.9}]},
+    "masks": {"spacing_mm": 1000, "tile_cells": 16, "regions": [
+      {"name": "floor", "polygon": [[-16, 0, -16], [16, 0, -16], [16, 0, 16], [-16, 0, 16]],
+       "base": "soil", "feather_m": 0},
+      {"name": "pond bed", "live_water": ")";
+    ground += area;
+    ground += R"(", "bed": "mud", "margin": "soil", "margin_m": 1,
+       "feather_m": 0.5, "wet_m": 2}]}},)";
+    const usize at = text.find("\"terrain\"");
+    const usize end = text.find("\n", at);
+    REQUIRE(at != std::string::npos);
+    text.replace(at, end - at, ground);
+    return text;
+  };
+  REQUIRE(io::write_file(tmp.file("cells.json"), scene_with("claim")) == io::Status::Ok);
+  REQUIRE(io::write_file(tmp.file("none.json"), scene_with("nothing")) == io::Status::Ok);
+  const Run run =
+      run_view({"--scene", tmp.file("cells.json"), "--offscreen", "--frames", "2", "--width", "64",
+                "--height", "36", "--audio", "off", "--ddc", tmp.file("ddc")});
+  const Run none =
+      run_view({"--scene", tmp.file("none.json"), "--offscreen", "--frames", "2", "--width", "64",
+                "--height", "36", "--audio", "off", "--ddc", tmp.file("ddc")});
+  if constexpr (!k_claim_both) {  // a capability off (and the minimal build's tile provider)
+    if (run.exit_code != 3) CHECK(run.exit_code == 1);
+  } else if (run.exit_code == 3) {
+    MESSAGE("engine-view unavailable here: " << run.output);
+  } else {
+    REQUIRE_MESSAGE(run.exit_code == 0, synth_output << run.output);
+    CHECK(run.output.find("still names live water") == std::string::npos);
+    CHECK(none.exit_code == 1);
+    CHECK(none.output.find("which the scene's live_water does not have") != std::string::npos);
+  }
+}
+
 TEST_CASE("engine-view: a baked body named by a baked domain draws as with no domain") {
   // The same pond with its domain's tier baked (and no grid body, which a baked tier would park),
   // against the scene with no `live_water` block: the two captures are the same bytes.

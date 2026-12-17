@@ -102,8 +102,16 @@ struct Image {
 };
 
 struct Region {
-  Vector<f64> x, z;  // metres; empty for a circle
+  Vector<f64> x, z;  // metres; empty for a circle and for cells
   f64 cx = 0, cz = 0, radius = 0;
+  // W224: an outline of cells (`TerrainMaskCells`): which cells are in, row by row, and the edges
+  // between a cell in and one out (or the grid's border), merged along each line, four f64 a
+  // segment (ax, az, bx, bz), metres.
+  bool cells = false;
+  f64 gx = 0, gz = 0, cell = 0;
+  u32 nx = 0, nz = 0;
+  Vector<u8> in;
+  Vector<f64> segments;
   f64 min_x = 0, max_x = 0, min_z = 0, max_z = 0;  // the outline's box
   f64 reach = 0;                                   // how far outside it anything is laid
   i32 material = -1, base = -1, bed = -1, margin = -1;
@@ -168,8 +176,37 @@ u32 nearest(const Image& img, f64 u, f64 v) noexcept {
   return img.r[static_cast<u32>(z) * img.w + static_cast<u32>(x)];
 }
 
+// The distance from (x, z) to the segment (ax, az)-(bx, bz), squared: the polygon's own arithmetic.
+f64 segment_distance2(f64 ax, f64 az, f64 bx, f64 bz, f64 x, f64 z) noexcept {
+  const f64 ex = bx - ax, ez = bz - az;
+  const f64 len2 = ex * ex + ez * ez;
+  const f64 t = len2 > 0 ? std::clamp(((x - ax) * ex + (z - az) * ez) / len2, 0.0, 1.0) : 0.0;
+  const f64 px = ax + t * ex - x, pz = az + t * ez - z;
+  return px * px + pz * pz;
+}
+
+// W224: an outline of cells. Inside is the cell under the point (a point on a cell's low edge is
+// that cell's), the distance the nearest edge between a cell in and one out, whatever piece or
+// hole it bounds.
+f64 cells_distance(const Region& r, f64 x, f64 z) noexcept {
+  // A cast of a value at or above zero is its floor: no libm call, as the file's head says.
+  const f64 u = (x - r.gx) / r.cell;
+  const f64 v = (z - r.gz) / r.cell;
+  const bool on_grid =
+      u >= 0 && v >= 0 && u < static_cast<f64>(r.nx) && v < static_cast<f64>(r.nz);
+  const bool inside =
+      on_grid && r.in[static_cast<u32>(v) * r.nx + static_cast<u32>(u)] != 0;
+  f64 best = 1e300;
+  for (u32 s = 0; s + 3 < r.segments.size(); s += 4)
+    best = std::min(best, segment_distance2(r.segments[s], r.segments[s + 1], r.segments[s + 2],
+                                            r.segments[s + 3], x, z));
+  const f64 d = std::sqrt(best);
+  return inside ? d : -d;
+}
+
 // Signed distance to the outline, metres: positive inside.
 f64 signed_distance(const Region& r, f64 x, f64 z) noexcept {
+  if (r.cells) return cells_distance(r, x, z);
   if (r.x.empty()) {
     const f64 dx = x - r.cx, dz = z - r.cz;
     return r.radius - std::sqrt(dx * dx + dz * dz);
@@ -232,7 +269,68 @@ bool make_field(const TileSet& set, const MaskInputs& in, Field& f, std::string&
   }
   for (const scene::TerrainMaskRegion& src : m.regions) {
     Region r;
-    if (src.radius_m > 0) {
+    if (src.cells.has_value()) {
+      // W224: the cells in, then every edge between a cell in and one out merged along its line,
+      // and the box of the cells in (validate_mask_inputs has held the runs to the grid).
+      const scene::TerrainMaskCells& c = *src.cells;
+      r.cells = true;
+      r.gx = c.corner.x;
+      r.gz = c.corner.z;
+      r.cell = static_cast<f64>(c.cell_m);
+      r.nx = c.nx;
+      r.nz = c.nz;
+      r.in.assign(c.nx * c.nz, u8{0});
+      u32 at = 0;
+      for (u32 k = 0; k < c.runs.size(); ++k) {
+        for (u32 i = 0; i < c.runs[k]; ++i)
+          r.in[at + i] = static_cast<u8>(k % 2);
+        at += c.runs[k];
+      }
+      const auto in_at = [&](i64 x, i64 z) {
+        return x >= 0 && z >= 0 && x < i64{r.nx} && z < i64{r.nz} &&
+               r.in[static_cast<u32>(z) * r.nx + static_cast<u32>(x)] != 0;
+      };
+      // Lines of constant z (k = 0 .. nz) between rows k - 1 and k, then of constant x.
+      for (u32 axis = 0; axis < 2; ++axis) {
+        const u32 lines = axis == 0 ? r.nz : r.nx;
+        const u32 along = axis == 0 ? r.nx : r.nz;
+        for (u32 k = 0; k <= lines; ++k) {
+          i64 start = -1;
+          for (u32 a = 0; a <= along; ++a) {
+            bool edge = false;
+            if (a < along) {
+              const i64 ia = static_cast<i64>(a), ik = static_cast<i64>(k);
+              edge = axis == 0 ? in_at(ia, ik - 1) != in_at(ia, ik)
+                               : in_at(ik - 1, ia) != in_at(ik, ia);
+            }
+            if (edge && start < 0) start = static_cast<i64>(a);
+            if (!edge && start >= 0) {
+              const f64 line = static_cast<f64>(k) * r.cell;
+              const f64 from = static_cast<f64>(start) * r.cell;
+              const f64 to = static_cast<f64>(a) * r.cell;
+              if (axis == 0) {
+                for (const f64 v : {r.gx + from, r.gz + line, r.gx + to, r.gz + line})
+                  r.segments.push_back(v);
+              } else {
+                for (const f64 v : {r.gx + line, r.gz + from, r.gx + line, r.gz + to})
+                  r.segments.push_back(v);
+              }
+              start = -1;
+            }
+          }
+        }
+      }
+      r.min_x = r.min_z = 1e300;
+      r.max_x = r.max_z = -1e300;
+      for (u32 z = 0; z < r.nz; ++z)
+        for (u32 x = 0; x < r.nx; ++x) {
+          if (r.in[z * r.nx + x] == 0) continue;
+          r.min_x = std::min(r.min_x, r.gx + static_cast<f64>(x) * r.cell);
+          r.max_x = std::max(r.max_x, r.gx + static_cast<f64>(x + 1) * r.cell);
+          r.min_z = std::min(r.min_z, r.gz + static_cast<f64>(z) * r.cell);
+          r.max_z = std::max(r.max_z, r.gz + static_cast<f64>(z + 1) * r.cell);
+        }
+    } else if (src.radius_m > 0) {
       r.cx = src.center.x;
       r.cz = src.center.z;
       r.radius = static_cast<f64>(src.radius_m);
@@ -526,10 +624,30 @@ bool validate_mask_inputs(const MaskInputs& in, std::string& error) {
     const std::string where = "region \"" + r.name + "\"";
     if (!r.water_body.empty())
       return fail(where + " still names a water body; the host resolves it before a build");
+    if (!r.live_water.empty())
+      return fail(where + " still names live water; the host resolves it before a build");
     const bool circle = r.radius_m > 0;
-    if (circle == (r.polygon.size() >= 3) ||
-        (!circle && !r.polygon.empty() && r.polygon.size() < 3))
-      return fail(where + " needs one outline: a polygon of 3 or more points, or a radius");
+    const bool cells = r.cells.has_value();
+    const u32 outlines = (circle ? 1u : 0u) + (r.polygon.size() >= 3 ? 1u : 0u) + (cells ? 1u : 0u);
+    if (outlines != 1 || (!circle && !cells && !r.polygon.empty() && r.polygon.size() < 3))
+      return fail(where +
+                  " needs one outline: a polygon of 3 or more points, a radius, or cells");
+    if (cells) {
+      // W224: the grid within a live domain's own bound, and the runs covering it exactly.
+      const scene::TerrainMaskCells& c = *r.cells;
+      if (c.nx < 1 || c.nz < 1 || c.nx > 4096 || c.nz > 4096 || !(c.cell_m > 0) ||
+          !(c.cell_m <= 1000))
+        return fail(where + ": cells need 1 to 4096 a side and a cell_m above 0, at most 1000 m");
+      u64 total = 0, inside = 0;
+      for (u32 k = 0; k < c.runs.size(); ++k) {
+        total += c.runs[k];
+        if (k % 2 == 1) inside += c.runs[k];
+      }
+      if (total != u64{c.nx} * c.nz)
+        return fail(where + ": the cells' runs count " + std::to_string(total) + " cells of " +
+                    std::to_string(u64{c.nx} * c.nz));
+      if (inside == 0) return fail(where + ": its cells mark none in");
+    }
     if (!r.material.empty() && !r.base.empty())
       return fail(where +
                   " gives both material and base; one replaces everything, the other "

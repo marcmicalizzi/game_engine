@@ -34,7 +34,7 @@ engine_module_tests(NAME water_live
     tests/mixed_area_tests.cpp tests/mixed_area_device_tests.cpp tests/edge_runs_device_tests.cpp
     tests/tiles_tests.cpp tests/mixed_area_live_tests.cpp tests/tile_bodies_tests.cpp
     tests/tiles_steady_tests.cpp tests/live_water_trial_tests.cpp
-    tests/live_water_trial_device_tests.cpp
+    tests/live_water_trial_device_tests.cpp tests/wet_cells_tests.cpp
   # scene_gen: the drawn front's measurement (W250, tests/live_front.h) makes the hollow's ground
   # from its ridges and basins, the waves' own arithmetic.
   DEPS scene_gen
