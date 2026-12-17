@@ -122,9 +122,9 @@ TEST_CASE("water_state: a uniform sheet stands at Manning's normal depth at the 
                         << full.longest * 1000.0 << " ms): normal " << full.normal * 1000.0
                         << " mm; settled " << full.depth * 1000.0 << " mm fully implicit ("
                         << e_full * 100.0 << " %), " << lin.depth * 1000.0
-                        << " mm linearly implicit (" << e_lin * 100.0 << " %); discharge in the cells "
-                        << full.discharge << ", out " << full.outflow << " of " << row.q
-                        << " m^2/s; " << full.steps << " steps");
+                        << " mm linearly implicit (" << e_lin * 100.0
+                        << " %); discharge in the cells " << full.discharge << ", out "
+                        << full.outflow << " of " << row.q << " m^2/s; " << full.steps << " steps");
     CHECK(e_full <= 0.05);
     CHECK(e_full < e_lin);
     CHECK(std::fabs(full.discharge / row.q - 1.0) <= 0.01);

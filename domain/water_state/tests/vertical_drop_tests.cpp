@@ -181,15 +181,16 @@ void report(const char* grid, const char* cap, f64 yc_over_h, f64 h, const Drop&
   const f64 e1 = d.toe + d.q * d.q / (2.0 * k_g * d.toe * d.toe);
   const f64 e1_rand = m.toe + d.q * d.q / (2.0 * k_g * m.toe * m.toe);
   MESSAGE("drop yc/h " << yc_over_h << " (D " << dn << "), h " << h << " m, cell "
-                       << std::string(grid) << " m, cap " << std::string(cap) << ": steady " << d.steady << " after " << d.ticks
-                       << " ticks (last change " << d.change << " m); approach " << d.up / d.yc
-                       << " yc; brink " << d.brink / d.yc << " yc (to the riser "
-                       << d.brink_face / d.yc << ", Chanson's account 0.715); pool " << d.pool
-                       << " m (Rand " << m.pool << ", ratio " << d.pool / m.pool << "); toe "
-                       << d.toe << " m (Rand " << m.toe << ", ratio " << d.toe / m.toe
-                       << "); its sequent " << sequent_of(d.toe, d.q) << " m (Rand " << m.sequent
-                       << ", ratio " << sequent_of(d.toe, d.q) / m.sequent << "); shallow from "
-                       << d.resume << " m (Rand's landing " << m.drop_length << "); energy lost "
+                       << std::string(grid) << " m, cap " << std::string(cap) << ": steady "
+                       << d.steady << " after " << d.ticks << " ticks (last change " << d.change
+                       << " m); approach " << d.up / d.yc << " yc; brink " << d.brink / d.yc
+                       << " yc (to the riser " << d.brink_face / d.yc
+                       << ", Chanson's account 0.715); pool " << d.pool << " m (Rand " << m.pool
+                       << ", ratio " << d.pool / m.pool << "); toe " << d.toe << " m (Rand "
+                       << m.toe << ", ratio " << d.toe / m.toe << "); its sequent "
+                       << sequent_of(d.toe, d.q) << " m (Rand " << m.sequent << ", ratio "
+                       << sequent_of(d.toe, d.q) / m.sequent << "); shallow from " << d.resume
+                       << " m (Rand's landing " << m.drop_length << "); energy lost "
                        << (e0 - e1) / e0 << " (Rand's toe " << (e0 - e1_rand) / e0 << "); q " << d.q
                        << ", in the toe's cells " << d.toe_q << ", out " << d.outflow);
 }
