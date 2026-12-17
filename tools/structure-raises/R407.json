@@ -1,11 +1,12 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "R407",
-  "reason": "R407: the reference's Cost paragraph says what trace_ms and seconds each time, which trace_ms of a capture's reply is the integrator's, and what the flights read; evaluate's reference_trace_ms now both renders",
-  "date": "2026-12-15",
+  "reason": "R407: the flight's finding on the reference's Cost paragraph and the drained zone on gfx's GPU timers",
+  "date": "2026-12-16",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/subsystems/renderer.md": 1895,
-    "page:docs/subsystems/apps.md": 100
+    "page:docs/subsystems/renderer.md": 2874,
+    "page:docs/subsystems/apps.md": 100,
+    "page:docs/subsystems/gfx.md": 601
   }
 }

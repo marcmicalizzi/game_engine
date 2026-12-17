@@ -83,6 +83,15 @@ class GpuTimer {
   static constexpr u32 k_max_depth = 4;
   void begin(CommandList commands, const char* name);
   void end(CommandList commands);
+  // The same two with an execution barrier on the zone's side (R407): after the begin mark, so
+  // nothing the zone holds starts before the mark is written, and before the end mark, so the mark
+  // waits for every earlier command whatever a driver makes of a timestamp's stage. For a zone that
+  // is a submission's whole work, as the reference's batches are; a frame's zones keep the plain
+  // two, whose overlap with the next pass a barrier would take away. A driver workaround: on the
+  // RTX 5090 the plain marks round the reference's lone dispatch held a fiftieth of its work
+  // (renderer.md, "Cost.").
+  void begin_drained(CommandList commands, const char* name);
+  void end_drained(CommandList commands);
   // The frame's last mark: call after its last zone and before its commands are submitted. A frame
   // that never calls it has no span (its zones still count).
   void end_frame(CommandList commands);

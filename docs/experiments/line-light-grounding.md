@@ -400,9 +400,15 @@ and they are not the integrator's time: each is the reply's top-level `trace_ms`
 `samples` (2026-12-14: 64 samples in batches of 8; 2026-12-15: 576 in batches of 32), flat in the
 batch's size as in the lamps, while the wall slope between 64 and 576 samples of one load moved from
 0.02 to 0.23 ms a sample with the lamps. The code as read times each batch's dispatch, so no reading
-of it gives that figure; R407's measurement finds why (the zone, the submission's span and the
-host's wait, batch by batch) and re-measures this paragraph's figures
-([renderer](../subsystems/renderer.md#reference-renderer), "Cost.").
+of it gives that figure. R407's measurement (2026-12-16, RTX 5090, driver 621.24, beside other
+rows' device tests) found why: at 640 × 360, 576 samples in batches of 32, 256 lamps against none
+moved the host's wait by 120 ms and the batch's zone and its submission's span by nothing, the
+wait a batch grew with the batch's samples, and at 128 × 96 the wait a sample was the same while
+the zone fell ninety-fold; the plain end mark did not wait for the dispatch's threads, and the
+zone is drained since ([renderer](../subsystems/renderer.md#reference-renderer), "Cost."). From
+that flight's host wait, a lamp's cost is about 0.21 ms a sample at 256 lamps (0.23 against 0.025
+a sample, either size, an upper bound beside the other work); the morning figures are not
+re-flown, so this paragraph's per-lamp cost stays owed to a quiet flight.
 
 **The picture** is not measured yet either. What will be, in the same flights: the no-lamp scene
 (`lamps-0`) and the glass street, this stage against the build before it, where the same bytes are
