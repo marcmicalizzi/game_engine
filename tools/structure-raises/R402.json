@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R402",
+  "reason": "R402: gfx.md describes the new public header pipeline_queue.h and its rules in one short paragraph; the rules' detail and reasons are on the design page",
+  "date": "2026-12-16",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/gfx.md": 1307
+  }
+}
