@@ -142,7 +142,7 @@ struct ResolveParams {
   uint display_pad;
 #endif
   uint64_t fade;         // MaskTables::fade for the shadow rays (R91); 0 in a frame with no fade
-  uint64_t fade_meshes;  // MeshDesc[], read with ade: a caster's entry to its scene pair
+  uint64_t fade_meshes;  // MeshDesc[], read with fade: a caster's entry to its scene pair
   uint64_t hit_entries;
   float shadow_ray_distance;  // k_shadow_hybrid: the ray query answers nearer the eye than this
   float shadow_ray_band;      // and the maps past this much farther, blended between
@@ -356,7 +356,7 @@ static uint g_sun_masks = 0u;
 // Whether this frame leaves `stage` out: it stops at a stage before it.
 bool stop_skips(uint stage) { return g_stop != 0u && g_stop < stage; }
 
-// The resolved pixel, for the cross-fade's hash in the shadow rays (ade_keeps): set once by the
+// The resolved pixel, for the cross-fade's hash in the shadow rays (fade_keeps): set once by the
 // entry point, so the shading functions between need no new parameter.
 static uint2 g_fade_pixel = uint2(0, 0);
 

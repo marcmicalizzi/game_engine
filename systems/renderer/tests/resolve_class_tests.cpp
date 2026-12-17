@@ -30,6 +30,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -376,6 +377,68 @@ TEST_CASE(
     mode.set("draws");
     REQUIRE_MESSAGE(shoot(rig, automatic), rig.error);
     CHECK(rig.renderer.resolve_classes_drawn() == 0);
+  }
+}
+
+// R406 (renderer.md, "The resolve by pixel class"): under `renderer.frame.zones` each class's draw
+// is a timer zone of its own inside the resolve's, named by its class, and the classes' sum is
+// inside the resolve's own zone; with the zones off, or the classes off, there is none.
+TEST_CASE("resolve classes: each class's draw is a timer zone inside the resolve's (R406)") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  constexpr u32 k_five = gfx::k_resolve_class_all & ~gfx::k_resolve_class_water_mask;
+  for (const bool zones_on : {false, true}) {
+    for (const bool classes_on : {false, true}) {
+      CAPTURE(zones_on);
+      CAPTURE(classes_on);
+      ScopedTunable zones("renderer.frame.zones", zones_on ? "true" : "false");
+      ScopedTunable mode("renderer.resolve.classes", classes_on ? "draws" : "off");
+      Rig rig;
+      REQUIRE_MESSAGE(rig.build(gpu.device, false, ShadowMode::Off), rig.error);
+      // The zones of a frame are read when its slot comes round again: a few frames, the same.
+      CapturedFrame shot;
+      for (u32 i = 0; i < 4; ++i)
+        REQUIRE_MESSAGE(shoot(rig, shot), rig.error);
+      CHECK(rig.renderer.resolve_classes_drawn() == (classes_on ? k_five : 0u));
+      const std::span<const gfx::GpuTimer::Zone> list = rig.renderer.stats().last.gpu.zones;
+      if (!zones_on) {
+        CHECK(list.empty());
+        continue;
+      }
+      const gfx::GpuTimer::Zone* resolve = nullptr;
+      for (const gfx::GpuTimer::Zone& z : list)
+        if (std::string(z.name) == "resolve") resolve = &z;
+      REQUIRE(resolve != nullptr);
+      CHECK(resolve->depth == 0u);
+      u32 named = 0;
+      u32 nested = 0;
+      u64 sum_ns = 0;
+      for (const gfx::GpuTimer::Zone& z : list) {
+        CAPTURE(z.name);
+        if (z.depth == 0) continue;
+        ++nested;
+        CHECK(z.depth == 1u);
+        for (u32 c = 0; c < gfx::k_resolve_classes; ++c)
+          if (std::string(z.name) == std::string("resolve ") + gfx::resolve_class_name(c))
+            named |= 1u << c;
+        // Inside the resolve's zone, to the timer's rounding.
+        CHECK(z.start_ns + 1'000 >= resolve->start_ns);
+        CHECK(z.start_ns + z.ns <= resolve->start_ns + resolve->ns + 1'000);
+        sum_ns += z.ns;
+      }
+      MESSAGE("resolve " << resolve->ns << " ns, its " << nested << " classes' zones " << sum_ns
+                         << " ns");
+      if (!classes_on) {
+        CHECK(nested == 0u);
+        continue;
+      }
+      CHECK(nested == 5u);
+      CHECK(named == k_five);  // a zone each class drawn, by its name
+      CHECK(sum_ns <= resolve->ns + 5'000);
+    }
   }
 }
 

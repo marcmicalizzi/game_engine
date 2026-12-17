@@ -111,6 +111,9 @@ ResolveVariant predict_resolve_variant(const SceneDesc& desc, const ResolvedSett
 struct SceneLightBits {
   bool light_cap = false;
   u32 hit_lamps = 0;
+  // R389: `gfx::k_resolve_diagnose_webs` where a lamp the frame will light names a profile (a
+  // scene's or a prop's), or 0 — whatever the shadows, since an unshadowed lamp is webbed too.
+  u32 webs = 0;
 };
 SceneLightBits scene_light_bits(const ResolvedSettings& resolved, const SceneDesc& desc) noexcept;
 SceneLightBits scene_light_bits(const ResolvedSettings& resolved, const SceneData& data) noexcept;

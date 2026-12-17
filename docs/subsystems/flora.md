@@ -196,6 +196,9 @@ leaf, so the hand-off stays where it was) and its blades (a shoot's or a crown's
 every other profile solves the geometry it did (its key moves with the version). `species_width` (off, left out of the key when off)
 draws the species' own width as a reference
 ([the floor and the trade](../experiments/grass-kinds.md#8-a-near-blade-no-finer-than-the-eye-can-hold-g265)).
+**A recipe names its own floor (G298)**: `leaf_floor_mm`, 2.5 to 16 mm, 0 (left out of the key)
+for the engine's; under 2.5 is refused, and so is a floor beside `species_width`
+([the recipe's floor](../experiments/sward-leaf-floor.md)).
 The 2400/m² default budget still counts every emitted level and refuses an insufficient cap.
 Uncut default patches cost 1280 near + 768 coarse + at most 96 card triangles. Dense candidate
 recipes explicitly request a larger cap; no default quality tier silently spends that budget.
@@ -277,7 +280,7 @@ G138's band, below):
   lattice of crowns at this spacing, `round(cell / spacing)` a side, each crown holding its share of
   the blades within `clump_radius_m` of its centre. A crown moves at most 0.4 of what the spacing
   leaves beyond its radius, so neighbours' roots stay at least a fifth of (spacing − 2 radius) apart
-  (a quarter, the first try, left the crowns in visible rows on v36): the ground between them shows. Its tillers keep their shared roots as the sod's do.
+  (a quarter, the first try, left the crowns in visible rows on v36): the ground between them shows. Its tillers keep their shared roots as the sod's do. Crowns placed by a grounded pattern with no lattice, and agreeing across cells, are designed on [G299's page](../experiments/sward-crowns-grounding.md).
 - `crown_base_m` (0–0.3 m, a tussock's only): a crown's roots rise on a dome, its centre this high and
   its rim at the ground — the raised base of an old tussock, hidden by the outer leaves.
 - `between_share` (0–0.9, a tussock's only) and `between_growth` (0–1, default 0.25): that share of the
@@ -2679,6 +2682,7 @@ threshold that knows a strip's width — not more tuning of the solver.
   `herb/leaf` and `herb/flower` have no sets yet ([content/materials/README.md](../../content/materials/README.md)
   says what each must be); a pinna, a blade and a petal want an alpha mask (R65) to lose their
   polygon's outline.
+- **A species' leaf sets made by the engine** (G300): designed for the wetland's eight, the later stages shrubs, ferns, the meadow and the trees ([wetland leaf sets](../experiments/wetland-leaf-sets.md)).
 - **The understory's placement** (G77): ferns under the canopy and grass in its gaps is a density
   field from the trees' light, which the scatter generator does not compute yet; the understory
   scene places by hand where its rules cannot.

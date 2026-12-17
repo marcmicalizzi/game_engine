@@ -215,7 +215,8 @@ try {
   # labels), and -ExtraLabels labels a frame inside the cull zone (`extra.<i>`, the labelled capture's
   # other passes). The timings of bench.md's "What a read costs" are of these.
   function New-Starts([string]$name, [double]$Skew = 0, [switch]$Uncalibrated, [switch]$Labels, [switch]$Top, [switch]$Inst,
-                      [int]$FrameCount = 3, [int]$Filler = 0, [int]$Noise = 0, [int]$ExtraLabels = 0, [switch]$Version4) {
+                      [int]$FrameCount = 3, [int]$Filler = 0, [int]$Noise = 0, [int]$ExtraLabels = 0, [switch]$Version4,
+                      [switch]$Nested) {
     $d = Join-Path $root $name; New-Item -ItemType Directory -Force $d | Out-Null
     $S = 5000000000000
     $last = 20 * $FrameCount
@@ -274,6 +275,10 @@ try {
         # nanoseconds (version 4 has no `zones`). The names joined the file's table in a
         # record before these (below), so these add none and the table is in another order.
         ('{{"frame":{0},"gpu_ms":{{"cull":1.0,"trace":2.0,"resolve":5.0,"total":9.5}},"gpu_frame":{{"span_ms":10.0,"idle_ms":0.0,"first_ns":{1},"zones_ns":{{"added":[],"name":[3,1,0,2],"start_ns":[0,1000000,3000000,8000000],"ns":[1000000,2000000,5000000,1500000],"dropped":0}}}}}}' -f $f, $first)
+      } elseif ($Nested) {
+        # R406: two classes' draws inside the resolve's zone, sky [3, 5) and rigid [5, 8) ms, each
+        # recorded after the zone round it, as the timer lists a nested zone.
+        ('{{"frame":{0},"gpu_ms":{{"cull":1.0,"trace":2.0,"resolve":5.0,"total":9.5}},"gpu_frame":{{"span_ms":10.0,"idle_ms":0.0,"first_ns":{1},"zones":[{{"name":"cull","start_ms":0.0,"ms":1.0}},{{"name":"trace","start_ms":1.0,"ms":2.0}},{{"name":"resolve","start_ms":3.0,"ms":5.0}},{{"name":"resolve sky","start_ms":3.0,"ms":2.0}},{{"name":"resolve rigid","start_ms":5.0,"ms":3.0}},{{"name":"accumulate","start_ms":8.0,"ms":1.5}}]}}}}' -f $f, $first)
       } else {
         ('{{"frame":{0},"gpu_ms":{{"cull":1.0,"trace":2.0,"resolve":5.0,"total":9.5}},"gpu_frame":{{"span_ms":10.0,"idle_ms":0.0,"first_ns":{1},"zones":[{{"name":"cull","start_ms":0.0,"ms":1.0}},{{"name":"trace","start_ms":1.0,"ms":2.0}},{{"name":"resolve","start_ms":3.0,"ms":5.0}},{{"name":"accumulate","start_ms":8.0,"ms":1.5}}]}}}}' -f $f, $first)
       }
@@ -297,6 +302,11 @@ try {
   Test-That 'cull its six' { ($r.lines | Where-Object { $_ -like 'cull | 1.00 | 10.0% | 6 | 11 (11-11) |*' }).Count -eq 1 }
   Test-That 'what no zone names inside a frame, and after the last frame, apart' { ($r.lines | Where-Object { $_ -like '(between zones) |  | * | 3 | 1 (1-1) |*' }).Count -eq 1 -and ($r.lines | Where-Object { $_ -like '(between frames) |  | * | 1 | 1 (1-1) |*' }).Count -eq 1 }
   Test-That 'the other rates the set samples, by zone' { $r.text -match 'zone \| GR Active \[Throughput %\]' -and ($r.lines | Where-Object { $_ -like 'trace | 82' }).Count -eq 1 }
+
+  # R406: a zone inside another (each class's draw inside the resolve's) takes the instants it holds,
+  # the innermost first: the sky's four a frame and the rigid's six of the resolve's ten.
+  $r = Invoke-Read (New-Starts 'starts-nested' -Nested) @('-SampleAt', 'mid')
+  Test-That 'by starts: a zone inside the resolve''s holds its own instants, the innermost first' { $r.code -eq 0 -and ($r.lines | Where-Object { $_ -like 'resolve sky | 2.00 | 20.0% | 12 | 15 (15-15) |*' }).Count -eq 1 -and ($r.lines | Where-Object { $_ -like 'resolve rigid | 3.00 | 30.0% | 18 | 15 (15-15) |*' }).Count -eq 1 -and ($r.lines | Where-Object { $_ -like 'trace | 2.00 | 20.0% | 12 |*' }).Count -eq 1 }
 
   $r = Invoke-Read (New-Starts 'starts-skew' -Skew 3 -Labels) @('-SampleAt', 'mid')
   Test-That 'clocks 3 ms apart are found by the labels and the zones shifted by it' { $r.text -match 'the check, the labels: each resolve label''s start less the nearest resolve zone''s start, -3\.000 ms at the median' -and $r.text -match 'anchored: the clocks disagree by -3\.000 ms by the labels'' resolve ranges' }

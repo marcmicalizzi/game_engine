@@ -136,7 +136,7 @@ struct Camera {
   Mat4 view_proj;
 };
 
-//  turned by yaw radians about +y: the far case turns the walker and his triangles together.
+// v turned by yaw radians about +y: the far case turns the walker and his triangles together.
 Vec3 turn(Vec3 v, f32 yaw) {
   const f32 c = std::cos(yaw);
   const f32 s = std::sin(yaw);

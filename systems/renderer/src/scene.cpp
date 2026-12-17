@@ -2101,7 +2101,7 @@ bool stream_authored(SceneDesc& resolved, Vector<SourceMesh>& sources,
     }
   }
   // **Each swaying mesh's mean lean under a unit load** (W158; renderer.md, "The far forest
-  // leans"), m per m, by the measure a placements' still form takes (lora_mean_lean): what its
+  // leans"), m per m, by the measure a placements' still form takes (flora_mean_lean): what its
   // rigid ring forms (below) and the far tiles its trees merge into lean by in a storm, so a tree
   // drawn rigid leans as the swaying tree beside it does on the mean. Only in a session that poses
   // a tail: with no sway there is no lean to agree with.
@@ -3108,7 +3108,8 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
     if (prop.lamp.has_value()) {  // fire.h: every placed instance carries it (R86)
       FireDesc lamp;
       std::string why;
-      if (!read_lamp(*prop.lamp, lamp, &why)) {
+      if (!read_lamp(*prop.lamp, lamp, &why) ||
+          !read_lamp_web(*prop.lamp, dir, out.lamp_webs, lamp, &why)) {  // R389
         error = where + " (\"" + prop.name + "\"): lamp: " + why;
         return false;
       }
@@ -4269,6 +4270,7 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
   out.props = resolved.props;
   out.fires = resolved.fires;
   out.lamps = resolved.lamps;
+  out.lamp_webs = resolved.lamp_webs;  // R389
   out.georeference = resolved.georeference;
   out.live_water = resolved.live_water;
   out.live_water_start = resolved.live_water_start;      // R266

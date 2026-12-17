@@ -100,6 +100,17 @@ TEST_CASE("engine-view: --report holds the summary, the machine and the frames o
   CHECK(number_at(r, {"frames", "worst_ms"}) >= number_at(r, {"frames", "p95_ms"}) - 0.1);
   // The summary is the line the run printed, parsed: the same frames.
   CHECK(number_at(r, {"summary", "frames"}) == 8.0);
+  // T373 (bench.md, "The card's watts beside a window session"): the live frames' window on the
+  // wall clock, one, as long as the frames it times.
+  const JsonValue* measured = r.find("measured");
+  REQUIRE(measured != nullptr);
+  REQUIRE(measured->size() == 1);
+  i64 start_ms = 0;
+  i64 end_ms = 0;
+  REQUIRE((*measured)[static_cast<usize>(0)].find("start_unix_ms")->get_i64(start_ms));
+  REQUIRE((*measured)[static_cast<usize>(0)].find("end_unix_ms")->get_i64(end_ms));
+  CHECK(start_ms > 1'600'000'000'000);
+  CHECK(end_ms > start_ms);
   MESSAGE("report: " << write_json(r, JsonWriteOptions{.pretty = false}).substr(0, 600));
 }
 

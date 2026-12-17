@@ -22,6 +22,7 @@
 // is kept exactly.
 
 #include "long_frames.h"
+#include "session_window.h"
 
 #include <core/base/types.h>
 #include <core/containers/vector.h>
@@ -80,6 +81,15 @@ struct RunReport {
   u32 width = 0;
   u32 height = 0;
   FrameTimes frames;
+  // The frames' wall-clock window (version 5, T373; session_window.h): a window's live frames, or
+  // an offscreen replay's timed pass.
+  SessionWindow frame_window;
+  // A window's live frame, start to start: its time and its window, nothing unless asked.
+  void add_live_frame(f64 ms) noexcept {
+    if (!frames.enabled()) return;
+    frames.add(ms);
+    frame_window.add(ms);
+  }
   // The long frames by cause (version 3, T212), enabled with `frames`.
   LongFrames long_frames;
   // The walk (walk.h), when the session had a walker.
@@ -102,8 +112,8 @@ struct RunReport {
 // The OS as one line ("Windows 10.0.26200", "Linux 6.8.0-45-generic"), read from the system, not
 // from what the binary was built for.
 std::string os_version();
-// The report as JSON (format `engine.view.report`, version 4: version 1, `device_lost` since 2,
-// `long_frames` since 3, `crashed` and `runs` since 4).
+// The report as JSON (format `engine.view.report`, version 5: version 1, `device_lost` since 2,
+// `long_frames` since 3, `crashed` and `runs` since 4, `measured` since 5).
 JsonValue report_json(const RunReport& report);
 // Writes `report_json` to `report.path`, pretty, best effort: false with `error` when it cannot.
 bool write_report(const RunReport& report, std::string* error);

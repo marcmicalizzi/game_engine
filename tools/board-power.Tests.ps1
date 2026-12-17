@@ -303,6 +303,127 @@ try {
       }
     }
   } finally { $env:ENGINE_GPU_LOCK = $savedLock; $env:ENGINE_BOARD_POWER = $savedBp; $env:ENGINE_BOARD_POWER_TEST_VIEW_CSV = '' }
+
+  Write-Host 'tools/session-power.ps1 beside a session (T373)'
+  # A stand-in session: it takes `--report <file>` as engine-view does and writes a version 5 report
+  # whose `measured` is its frames' window, closed by the sampler's lines as the flight's stand-in
+  # above is (the tool's sampler writes `<stem>.power.csv` beside the report). Its hooks are the
+  # test's own and read by the stand-in alone: ENGINE_SESSION_POWER_TEST_MODE `summary` names the
+  # window in the summary only (an offscreen flight's report), `none` names none, `off` waits for no
+  # sampler line; ENGINE_SESSION_POWER_TEST_EXIT is its exit code.
+  $session = Join-Path $scratch 'session-stub.ps1'
+  @(
+    '# The report as engine-view reads it: a relative one against where it was started ($PWD). A'
+    '# relative name has no parent, and Join-Path refuses an empty one, so the samples would be looked'
+    '# for nowhere (the join''s Linux red, 2026-12-14).'
+    '$i = [array]::IndexOf($args, ''--report''); $report = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($args[$i + 1])'
+    '$args | Set-Content ($report + ''.argv'')'
+    '$csv =Join-Path (Split-Path -Parent $report) (([IO.Path]::GetFileNameWithoutExtension($report)) + ''.power.csv'')'
+    '$mode = $env:ENGINE_SESSION_POWER_TEST_MODE'
+    '$now = { [DateTimeOffset]::Now.ToUnixTimeMilliseconds() }'
+    '$after = { param([long]$ms)'
+    '  try {'
+    '    $fs = [IO.File]::Open($csv, ''Open'', ''Read'', ''ReadWrite'')'
+    '    try { $text = ([IO.StreamReader]::new($fs)).ReadToEnd() } finally { $fs.Dispose() }'
+    '  } catch { return 0 }'
+    '  @($text -split "`n" | Where-Object { $_ -match ''^(\d{4}/\d\d/\d\d \d\d:\d\d:\d\d\.\d{3}),'' -and'
+    '      ([DateTimeOffset][datetime]::ParseExact($Matches[1], ''yyyy/MM/dd HH:mm:ss.fff'', [Globalization.CultureInfo]::InvariantCulture)).ToUnixTimeMilliseconds() -gt $ms }).Count'
+    '}'
+    '# A stand-in that never sees its sampler''s lines ends with 7, so the case fails on the code, the'
+    '# same on every system, and never on whether a bounded stand-in sampler happened to outlast a'
+    '# minute''s wait (which it did on Windows and not on Linux).'
+    '$wait = { param([long]$ms, [int]$n) $sw = [Diagnostics.Stopwatch]::StartNew(); while ((& $after $ms) -lt $n -and $sw.Elapsed.TotalSeconds -lt 60) { Start-Sleep -Milliseconds 50 }'
+    '  if ((& $after $ms) -lt $n) { [Console]::Error.WriteLine(''session stub: no sampler line came in a minute''); exit 7 } }'
+    'if ($mode -ne ''off'') { & $wait 0 1; $start = & $now; & $wait ($start + 1000) 8; $end = & $now }'
+    'else { $end = & $now; $start = $end - 2000 }'
+    '$window = @(@{ repeat = 0; start_unix_ms = $start; end_unix_ms = $end })'
+    '$r = [ordered]@{ format = ''engine.view.report''; version = 5'
+    '  frames = [ordered]@{ count = 120; median_ms = 16.5; p95_ms = 17.1; p99_ms = 18.0; worst_ms = 21.0; resolution_ms = 0.1 }'
+    '  measured = $(if ($mode -eq ''summary'' -or $mode -eq ''none'') { @() } else { $window })'
+    '  summary = $(if ($mode -eq ''summary'') { @{ frames = 120; measured = $window } } else { $null }) }'
+    '$r | ConvertTo-Json -Depth 6 | Set-Content $report'
+    'exit [int]$(if ($env:ENGINE_SESSION_POWER_TEST_EXIT) { $env:ENGINE_SESSION_POWER_TEST_EXIT } else { 0 })'
+  ) | Set-Content $session
+  $pwshExe = (Get-Process -Id $PID).Path
+  $sessionTool = Join-Path $PSScriptRoot 'session-power.ps1'
+  function Invoke-Session([string]$name, [string]$mode, [string[]]$extra = @()) {
+    $env:ENGINE_SESSION_POWER_TEST_MODE = $mode
+    try {
+      # In-process with `&`, as a launcher calls it: an array of arguments does not pass `pwsh -File`.
+      $said = & $sessionTool -Report (Join-Path $scratch "session/$name.json") -Command $pwshExe -ArgumentList (@('-NoProfile', '-File', $session) + $extra) *>&1 | Out-String
+      $code = $LASTEXITCODE
+    } finally { $env:ENGINE_SESSION_POWER_TEST_MODE = '' }
+    $file = Join-Path $scratch "session/$name.power.json"
+    $out = if (Test-Path $file) { Get-Content $file -Raw | ConvertFrom-Json } else { $null }
+    [pscustomobject]@{ Code = $code; Said = $said; Out = $out; Report = Join-Path $scratch "session/$name.json" }
+  }
+  $walk = Invoke-Session 'walk' ''
+  Test-That 'a session through the tool: its watts over its own frames, a median and a range beside its frame times' {
+    $walk.Code -eq 0 -and $null -ne $walk.Out -and -not $walk.Out.board_power.absent -and $walk.Out.board_power.count -ge 5 -and
+    $walk.Out.board_power.watts.median -ge 300 -and $walk.Out.board_power.watts.median -le 302 -and
+    $walk.Out.board_power.watts.p10 -ge 300 -and $walk.Out.board_power.watts.p90 -le 302 -and
+    $walk.Out.windows.source -eq 'report' -and $walk.Out.frames.median_ms -eq 16.5 -and $walk.Out.exit_code -eq 0
+  }
+  Test-That 'the samples are beside the report, the report as the session wrote it, and no sampler outlives it' {
+    (Test-Path (Join-Path $scratch 'session/walk.power.csv')) -and
+    -not ((Get-Content $walk.Report -Raw) -match 'board_power') -and (Get-Stubs).Count -eq 0
+  }
+  $flight = Invoke-Session 'flight' 'summary'
+  Test-That 'a report naming no window of its own is read by its summary''s (an offscreen flight)' {
+    $flight.Code -eq 0 -and $flight.Out.windows.source -eq 'summary' -and -not $flight.Out.board_power.absent -and $flight.Out.board_power.watts.median -ge 300
+  }
+  $bare = Invoke-Session 'bare' 'none'
+  Test-That 'a report naming no window at all: absent, saying so' {
+    $bare.Code -eq 0 -and $bare.Out.board_power.absent -match 'names no window' -and $null -eq $bare.Out.board_power.watts
+  }
+  $savedBp = $env:ENGINE_BOARD_POWER
+  try {
+    $env:ENGINE_BOARD_POWER = '0'; $env:ENGINE_SESSION_POWER_TEST_EXIT = '3'
+    $off = Invoke-Session 'off' 'off'
+  } finally { $env:ENGINE_BOARD_POWER = $savedBp; $env:ENGINE_SESSION_POWER_TEST_EXIT = '' }
+  Test-That 'no sampler: absent with the reason, the session''s report as it wrote it, and its exit code passed on' {
+    $off.Code -eq 3 -and $off.Out.exit_code -eq 3 -and $off.Out.board_power.absent -match 'sampler is off' -and
+    -not (Test-Path (Join-Path $scratch 'session/off.power.csv')) -and (Test-Path $off.Report)
+  }
+  $other = Invoke-Session 'other' '' @('--report', (Join-Path $scratch 'session/elsewhere.json'))
+  Test-That 'a command whose --report names another file is refused, and not run' {
+    $other.Code -eq 2 -and $other.Said -match 'refused' -and -not (Test-Path (Join-Path $scratch 'session/elsewhere.json')) -and $null -eq $other.Out
+  }
+  # engine-view's flag table reads `--report <file>` and refuses `--report=<file>` as an unknown
+  # argument (flags.cpp, parse_flags), so the tool passes the spaced form only (T373 review, c4).
+  $argvSeen = @(Get-Content -LiteralPath "$($walk.Report).argv")
+  $at = [Array]::IndexOf([string[]]$argvSeen, '--report')
+  Test-That 'the tool adds --report and the file as two arguments, the one spelling engine-view reads' {
+    $at -ge 0 -and $at + 1 -lt $argvSeen.Count -and [IO.Path]::GetFullPath($argvSeen[$at + 1]) -eq [IO.Path]::GetFullPath($walk.Report) -and
+    @($argvSeen | Where-Object { $_ -like '--report=*' }).Count -eq 0
+  }
+  $eq = Invoke-Session 'equals' '' @("--report=$(Join-Path $scratch 'session/equals.json')")
+  Test-That 'a --report=<file> among the arguments is refused, and the command not run' {
+    $eq.Code -eq 2 -and -not (Test-Path "$($eq.Report).argv") -and $null -eq $eq.Out
+  }
+  # A command that cannot be started (T373 review, c2): exit 2 with the reason on stderr, no throw,
+  # no sampler left. In its own pwsh, so stderr is the process's; no array of arguments is passed.
+  $missingErr = Join-Path $scratch 'session/missing.err'
+  & $pwshExe -NoProfile -File $sessionTool -Report (Join-Path $scratch 'session/missing.json') -Command "no-such-program-$tag" 2> $missingErr | Out-Null
+  $missingCode = $LASTEXITCODE
+  Test-That 'a command that is not found: exit 2, the reason on stderr, no sampler left and no file' {
+    $missingCode -eq 2 -and (Get-Content -Raw $missingErr) -match 'not a program or a script' -and
+    -not (Test-Path (Join-Path $scratch 'session/missing.power.json')) -and (Get-Stubs).Count -eq 0
+  }
+  # Relative paths are read against $PWD, where the session runs and writes (T373 review, c3); the
+  # process's own directory stays where the test started.
+  $here = Join-Path $scratch 'session-here'
+  New-Item -ItemType Directory -Force -Path $here | Out-Null
+  Push-Location -LiteralPath $here
+  try {
+    & $sessionTool -Report 'here.json' -Command $pwshExe -ArgumentList @('-NoProfile', '-File', $session, '--report', 'here.json') *>&1 | Out-Null
+    $hereCode = $LASTEXITCODE
+  } finally { Pop-Location }
+  $hereOut = if (Test-Path (Join-Path $here 'here.power.json')) { Get-Content (Join-Path $here 'here.power.json') -Raw | ConvertFrom-Json } else { $null }
+  Test-That 'from a changed location, a relative -Report and --report are one file in it, read where the session wrote it' {
+    $hereCode -eq 0 -and $null -ne $hereOut -and $hereOut.report -eq (Join-Path $here 'here.json') -and
+    $hereOut.windows.source -eq 'report' -and -not $hereOut.board_power.absent
+  }
 } finally {
   $env:ENGINE_BOARD_POWER_SMI = $savedSmi
   Remove-Item -Recurse -Force -LiteralPath $scratch -ErrorAction SilentlyContinue
