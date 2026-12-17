@@ -75,6 +75,8 @@ struct FloraPoseFrame {
   f64 time_s = 0.0;
   u64 frame_index = 0;
   const FrameFlora* flora = nullptr;  // the walker; null is none
+  // Each instance's water (W182; flora_water.h), parallel to the instances; null: none is wet.
+  const FloraWaterAt* water = nullptr;
 };
 
 struct FloraPoseResult {

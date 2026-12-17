@@ -1,0 +1,18 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W182",
+  "reason": "W182: the trees' water question - engine-view answers it from its water query (an adapter beside the walker's and a module's, two frame sites), flora.md's section on motion under water and the experiments index's row",
+  "date": "2026-12-16",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.gpu_scene_cpp.lines": 1,
+    "renderer.gpu_scene_h.lines": 3,
+    "engine_view.main_cpp.lines": 26,
+    "engine_view.run_view.lines": 4,
+    "engine_view.run_offscreen.lines": 4,
+    "engine_view.main_cpp.if_engine_view": 2,
+    "engine_view.if_engine_view": 2,
+    "page:docs/subsystems/flora.md": 1821,
+    "page:docs/experiments/README.md": 524
+  }
+}

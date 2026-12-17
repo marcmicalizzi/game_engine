@@ -43,6 +43,7 @@
 #include <systems/renderer/crown_priors.h>
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/flora_poser.h>
+#include <systems/renderer/flora_water.h>
 #include <systems/renderer/micromap_cache.h>
 #include <systems/renderer/pair_account.h>
 #include <systems/renderer/place_bytes.h>
@@ -2298,6 +2299,8 @@ class GpuScene {
   std::unique_ptr<WindPlaces> wind_places_;  // the wind at a place (W215): null with no field
   void wind_places_frame(f64 sky_time_s, f64 world_time_s, const gfx::WindLive& live);
   void wind_places_pose(FloraPoseFrame& frame, f64 sky_time_s, const gfx::WindLive& live);
+  Vector<FloraWaterAt> flora_water_;  // each swaying instance's water this frame (W182)
+  void flora_water_pose(FloraPoseFrame& pose, const FrameFlora& frame);  // flora_water.cpp
   f32 wind_places_ceiling() const noexcept;
   // The padding ladder (W154-2): its rungs, what the scene's meshes can take, and the walk a step
   // makes over the swaying records (the trees in `flora_instances_`, the grass in `field_slots_`).

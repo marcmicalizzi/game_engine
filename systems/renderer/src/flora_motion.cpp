@@ -4,6 +4,7 @@
 #include <domain/gfx/gi_cache.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/flora_motion.h>
+#include <systems/renderer/flora_water.h>
 
 #include <cmath>
 
@@ -573,7 +574,7 @@ f32 flora_gust(f64 time_s, u32 seed) noexcept {
 
 void flora_part_poses(const FloraMesh& mesh, const FloraWind& wind, f64 time_s, u32 seed,
                       const FloraPush& push, u32 ticks, std::span<FloraPartState> state,
-                      std::span<gfx::FloraPartPose> out) noexcept {
+                      std::span<gfx::FloraPartPose> out, const FloraWaterAt* water) noexcept {
   const u32 n = mesh.part_count();
   if (state.size() < n || out.size() < n) return;
   // The load (W154): the strength to a mean day, the species' streamlining law past it, held at
@@ -620,6 +621,16 @@ void flora_part_poses(const FloraMesh& mesh, const FloraWind& wind, f64 time_s, 
           }
           omega = k * (angle / kl);
         }
+      }
+    }
+    // ---- the water's (W182; flora_water.h): the wet share of the part's length takes the water's
+    // turn and the rest the wind's. A dry part, or no water, leaves the wind's rotation as it was.
+    if (water != nullptr && water->wet && mesh.compliance[p] > 0.0f) {
+      const f32 share = flora_wet_share(*water, part.pivot, d, part.length);
+      if (share > 0.0f) {
+        const Vec3 turn = flora_water_turn(*water, d, part.length, mesh.compliance[p],
+                                           mesh.streamline, mesh.hold, wind.max_load, time_s);
+        omega = omega * (1.0f - share) + turn * share;
       }
     }
     // ---- the walker's push, eased
