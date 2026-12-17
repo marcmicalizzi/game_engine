@@ -99,6 +99,10 @@ struct Options {
   f32 caster_error_m = 0.0f;
   bool own_records = false;
   Vec3 level_shift{};
+  // G250: renderer.sward.canopy_lai, and the cube given a field's motion contract (one part, every
+  // vertex at this arc fraction along it, 0 the root and 1 the tip); below 0 it carries none.
+  f32 canopy_lai = 0.0f;
+  f32 canopy_fraction = -1.0f;
 };
 
 // A tunable set from text for a scope, put back after it.
@@ -133,8 +137,26 @@ Picture draw(const gfx::Device& device, const Options& options) {
   std::string error;
   REQUIRE_MESSAGE(make_scene(options.caster, data, error, 0.0f, Vec3{}, options.level_shift),
                   error);
+  const ScopedTunable canopy("renderer.sward.canopy_lai", std::to_string(options.canopy_lai));
   data.sources[k_cube].species = "sward";  // the field species' policy: never met by a light's ray
   if (options.ground_field) data.sources[k_ground].species = "sward";
+  if (options.canopy_fraction >= 0.0f) {
+    // One blade's contract over the whole cube: a parentless part rooted at the mesh's origin, and
+    // every vertex's record at the one fraction (never all zero: 0 is the "no contract" word).
+    const u32 first = data.parts[k_cube].first_vertex;
+    const u32 end = k_cube + 1 < data.parts.size()
+                        ? data.parts[k_cube + 1].first_vertex
+                        : static_cast<u32>(data.lod.mesh.vertices.size());
+    geometry::ClusterFileMotionPart part;
+    part.pivot = Vec3{};
+    part.direction = Vec3{0.0f, 1.0f, 0.0f};
+    part.length = 1.0f;
+    data.sources[k_cube].motion_parts.push_back(part);
+    geometry::ClusterFileMotionVertex record;
+    record.part = 0;
+    record.weight = static_cast<u16>(std::max(1.0f, options.canopy_fraction * 65535.0f + 0.5f));
+    data.sources[k_cube].motion_vertices.resize(end - first, record);
+  }
   if (options.leaf) {
     // A leaf as an exporter states one (two-sided, KHR_materials_diffuse_transmission's share).
     assets::Material leaf;
@@ -887,4 +909,62 @@ TEST_CASE("renderer: renderer.sward.caster_m and contact_m together shadow a pix
   CHECK(overlap > 100);
   CHECK(mismatched == 0);
   CHECK(id_differences_of(pair, rays) == 0);
+}
+
+TEST_CASE("renderer: renderer.sward.canopy_lai darkens a field pixel by its depth in the canopy") {
+  // G250 (docs/experiments/grass-shadows-g249.md, "10. The canopy's own attenuation (G250)"): the
+  // field-kind cube given one blade's motion contract, shadows off and the shadow view, so the sun
+  // term is the law alone. Off (the leaf area 0), and on over a mesh with no contract or at a
+  // blade's tip, the sun-facing cube's bytes are the off run's; on at mid-depth and at the root it
+  // darkens them, the root more. The law's numbers are canopy_tests.cpp's, with no device; this
+  // case holds the resolve's wiring: the switch, the gate on the contract, the depth share's sign.
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  Options off{};
+  off.shadows = ShadowMode::Off;
+  off.canopy_fraction = 0.0f;  // the root (stored as the least nonzero fraction)
+  const Picture none = draw(gpu.device, off);
+  REQUIRE(none.available);
+  Options bare = off;  // the switch on, the mesh with no contract
+  bare.canopy_lai = 2.0f;
+  bare.canopy_fraction = -1.0f;
+  Options tip = bare;  // on, every vertex at the blade's tip: nothing above it
+  tip.canopy_fraction = 1.0f;
+  Options mid = bare;
+  mid.canopy_fraction = 0.5f;
+  Options root = bare;
+  root.canopy_fraction = 0.0f;
+  const Picture p_bare = draw(gpu.device, bare);
+  const Picture p_tip = draw(gpu.device, tip);
+  const Picture p_mid = draw(gpu.device, mid);
+  const Picture p_root = draw(gpu.device, root);
+  // The cube's pixels the sun term was asked for (255 off: facing the sun, no shadow asked), and
+  // how many of them each run changed, and whether the root's is darker than the mid-depth's on
+  // every one of them.
+  u32 asked = 0, bare_changed = 0, tip_changed = 0, mid_darker = 0, root_darker = 0;
+  for (u32 px = 0; px < k_width * k_height; ++px) {
+    if (instance_at(none, px) != k_cube || none.frame.color[u64{px} * 4] != 255) continue;
+    const u64 r = u64{px} * 4;
+    asked += 1;
+    bare_changed += p_bare.frame.color[r] != 255 ? 1u : 0u;
+    tip_changed += p_tip.frame.color[r] != 255 ? 1u : 0u;
+    mid_darker += p_mid.frame.color[r] < 255 ? 1u : 0u;
+    root_darker += p_root.frame.color[r] < p_mid.frame.color[r] ? 1u : 0u;
+  }
+  MESSAGE("sun-facing cube pixels " << asked << ": changed with no contract " << bare_changed
+                                    << ", at the tip " << tip_changed << "; darker at mid-depth "
+                                    << mid_darker << ", darker at the root than mid-depth "
+                                    << root_darker);
+  // At 53 degrees, chi 0.5 and a leaf area of 2: T = 0.59 at mid-depth and 0.35 at the root
+  // (canopy_reference.h), 104 and 166 codes below 255 in a linear view and dozens in any encode,
+  // against a 255 the off run's pixels hold exactly; no bound is needed beyond "changed".
+  CHECK(asked > 200);
+  CHECK(bare_changed == 0);
+  CHECK(tip_changed == 0);
+  CHECK(mid_darker == asked);
+  CHECK(root_darker == asked);
+  CHECK(id_differences_of(p_root, none) == 0);
 }

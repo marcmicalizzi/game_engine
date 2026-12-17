@@ -108,6 +108,16 @@ tunables::Float sward_contact_thickness_m{
 tunables::Float sward_contact_reach_m{
     "renderer.sward.contact_reach_m", 30.0, 0.0, 600.0,
     "Metres from the eye inside which the contact shadow is marched (G249)"};
+// **The canopy's own attenuation** (G250; docs/experiments/grass-shadows-g249.md, "10. The canopy's
+// own attenuation (G250)"), off until the owner has walked it. The range is the grassland survey's
+// (Scurlock, Asner and Gower 2001: 0.29 to 5.0) with room past it; the sward's forms carry 1.5 to 4
+// (flora.md, "Near and far").
+tunables::Float sward_canopy_lai{
+    "renderer.sward.canopy_lai", 0.0, 0.0, 8.0,
+    "The leaf area index of the canopy a field-kind patch (the sward, the meadow) stands for: a "
+    "pixel of it takes the sun through the gap law for the leaf area above its height in its blade, "
+    "so the base darkens at a low sun as a real sward's does (G250; 1.5 to 4 for the sward's "
+    "forms); 0, the default, is off"};
 // **Light through a blade** (G237; docs/experiments/grass-kinds.md, "7. Light through a blade"):
 // off until the owner has walked it.
 tunables::Bool sward_transmission{
@@ -268,6 +278,7 @@ SwardContact sward_contact_tunables() noexcept {
   out.reach_m = static_cast<f32>(sward_contact_reach_m.get());
   return out;
 }
+f32 sward_canopy_lai_tunable() noexcept { return static_cast<f32>(sward_canopy_lai.get()); }
 bool sward_transmission_tunable() noexcept { return sward_transmission.get(); }
 f32 flora_rest_pose_cascades_m_tunable() noexcept {
   return static_cast<f32>(flora_rest_pose_cascades_m.get());

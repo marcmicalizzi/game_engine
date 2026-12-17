@@ -796,3 +796,53 @@ binaries; `<bin>` is the folder holding engine-view, `<L>` the local folder). Fa
 With the sun behind, `path-east.json` in place of `path-west.json`. Look at the bare ground in the
 near right corner facing the sun (the streaks of light between the blades' shadows) and, with the
 sun behind, at the blades just below the lit tips in the lower third of the picture.
+
+## 10. The canopy's own attenuation (G250)
+
+**Written on 2026-12-16 without a compiler: not yet compiled or run.** Candidate (a) of section 3,
+behind `renderer.sward.canopy_lai` (the canopy's leaf area index; 0, the default, is off).
+
+**What it does.** A field-kind pixel (the caster policy's `{false, 1, true}`: the sward, the
+meadow, the wetland and alpine field species) whose mesh carries a motion contract takes the sun
+times the gap law of section 1, `exp(−k(β, χ) Ω L_above)`, in the resolve (`sward_canopy` in
+`visibility_resolve.slang`, the law itself in `domain/gfx/shaders/canopy.slang`), in the shaded and
+the shadow views alike, multiplied into the sun's visibility beside the contact shadow:
+
+- **L_above** is the canopy's leaf area (the tunable, Ω folded in) times the patch's density share
+  where the point stands (`handoff_density_at`: G272's thinning and G278's painted edge, so a
+  thinned patch stands for a thinner canopy), times `1 − h`, h the point's arc fraction along its
+  blade: the motion contract's record (section 36, 0 at the root, 1 at the tip), which the scene
+  already uploads for the flora stage. Leaf area spread evenly over the height is section 1's
+  stand-in; the arc fraction stands for the height, exact for a straight blade, and a drooping
+  blade's tip reads less leaf area above it than its height would.
+- **k** is Campbell's ellipsoidal coefficient with χ = 0.5 (erect grass: wheat at flag-leaf
+  ligulation, section 1), Ω = 1 (random placement: a sward is not sown in rows), at the sun's
+  elevation over the patch's own plane (its mesh's +y through the instance). Section 1's constants
+  and table, read on 2026-11-29 (Campbell's form secondary, through Albasha 2020), were not opened
+  again on 2026-12-16: the next reading of the sources checks them.
+- **The cards** take the same law through their own records (the sward's bake groups are motion
+  parts), so a card's lower half darkens as the blades it stands for do. A card mesh with no
+  contract asks nothing.
+- **What asks nothing**: the switch at 0; a scene with no motion stream; a triangle whose three
+  records are all zero (a rigid field species: litter; and the one root triangle of a patch's first
+  blade, whose records are zero too). Each returns exactly 1, so the sun keeps its bytes.
+
+**What it does not do yet.** *The far ground* (the sward's terrain layer, whose far colour is the
+canopy at 10°, and whose near image already folds `exp(−0.5 · canopy LAI)` into the floor's albedo)
+is not under the law: the resolve cannot tell a sward's layer from another, and applying the law on
+top of the bake would count the canopy twice; the layer's bake and the law have to be taken apart
+together (part of the follow-on). *The bounce*, *the backlit sun's estimate* (R177's tier) and *the
+reference path tracer* do not take the factor: with the switch on they disagree with the resolve by
+it, which is why it is a candidate. *Per mesh*: the canopy's leaf area is one value a frame; the
+forms carry 1.5 to 4 (flora.md, "Near and far"), and a cooked sward declaring its own is the
+follow-on that lets the switch become a default.
+
+**Its cost** (to be measured): with the switch at 0, one uniform test a sun-lit pixel; on, three
+u32 reads of the motion stream, one square root and one exponential a field-kind pixel. Measured as
+a pair on G237's meadow at the owner's settings at 3840 x 2160, the switch at 0 against 2.5, with
+the resolve's milliseconds and the board's watts.
+
+**Held by** `domain/gfx/tests/canopy_tests.cpp` (no device: the mirror `canopy_reference.h` against
+section 1's table; the f32 form against the mirror) and `systems/renderer/tests/untraced_tests.cpp`
+("renderer.sward.canopy_lai darkens a field pixel by its depth in the canopy": off, no contract and
+a tip keep their bytes; mid-depth and root darken, the root more).

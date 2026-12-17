@@ -54,6 +54,7 @@
 
 #include "alpha_mask.slang"
 #include "brdf.slang"
+#include "canopy.slang"
 #include "display.slang"
 #include "ground_detail.slang"
 #include "material.slang"
@@ -236,6 +237,10 @@ struct ResolveParams {
   uint sward_contact_steps;
   float sward_contact_thickness_m;
   float sward_contact_reach_m;
+  // The canopy's own attenuation (gfx::ResolveParams::sward_motion, canopy_*; G250): 0 is off.
+  uint64_t sward_motion;
+  float canopy_lai_over_d;
+  float canopy_chi;
 };
 // gfx::k_max_light_cap_rays: the most `light_cap_rays` names, the ranking's registers (R213).
 static const uint k_max_light_cap_rays = 8u;
@@ -923,6 +928,39 @@ float sward_contact(ResolveParams* params, InstanceDesc instance, uint material_
     return 0.0;
   }
   return 1.0;
+}
+
+// **The canopy's own attenuation** (G250, G249 candidate a; gfx::ResolveParams::sward_motion and
+// canopy_*; canopy.slang; docs/experiments/grass-shadows-g249.md, "10. The canopy's own attenuation
+// (G250)"). The drawn swards carry 1 to 2 % of a real one's leaf area, so the sun reaches their
+// bases as it reaches no real sward's. A field-kind pixel (the caster policy's `{false, 1, true}`)
+// whose mesh carries a motion contract takes the sun times the gap law for the leaf area above it:
+// the canopy's, `canopy_lai_over_d`, times its patch's density share where the point stands
+// (`handoff_density_at`, G272 and G278), times the share of it above the point, `1 - h`, h the
+// point's arc fraction along its blade (the motion record's high half, 0 at the root and 1 at the
+// tip: leaf area spread evenly over the height, the page's stand-in), at the sun's elevation over
+// the patch's own plane (its mesh's +y through the instance). A mesh whose three corners carry no
+// record (a rigid field species: litter) asks nothing, nor does a pixel with the switch at 0: both
+// return exactly 1, so the sun they multiply keeps its bytes. It reads the frame's posed triangle
+// only for the point's place in the patch; the share above is the rest record's, which travels
+// with the blade as it bends.
+float sward_canopy(ResolveParams* params, InstanceDesc instance, TriangleFetch tri, float3 b) {
+  if (!(params->canopy_lai_over_d > 0.0) || params->sward_motion == 0) return 1.0;
+  const uint field = k_instance_untraced | k_instance_shadow_rest;
+  if ((instance.flags & field) != field) return 1.0;
+  uint* motion = (uint*)params->sward_motion;
+  const uint r0 = motion[tri.local[0]];
+  const uint r1 = motion[tri.local[1]];
+  const uint r2 = motion[tri.local[2]];
+  if ((r0 | r1 | r2) == 0u) return 1.0;
+  const float height =
+      (b.x * float(r0 >> 16) + b.y * float(r1 >> 16) + b.z * float(r2 >> 16)) * (1.0 / 65535.0);
+  const float3 in_mesh = b.x * tri.in_mesh[0] + b.y * tri.in_mesh[1] + b.z * tri.in_mesh[2];
+  const float share = handoff_density_at(instance, in_mesh.xz);
+  const float3 up =
+      normalize(float3(instance.rows[0].y, instance.rows[1].y, instance.rows[2].y));
+  return canopy_gap(params->canopy_lai_over_d * share, params->canopy_chi,
+                    dot(up, params->sun.xyz), saturate(1.0 - height));
 }
 
 // The hemisphere ambient along `x` and along `-x` before the scene's cache scales it — the sky's
@@ -2191,7 +2229,8 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
                         foliage ? ray_side(s.geometric, params->sun.xyz) : s.geometric, ray_bias,
                         params->sun.xyz, 1e30, shadow_from_pass, shadow_pass_blocked) *
                     sward_contact(params, instance, material.flags, s.position, s.geometric,
-                                  pixel);  // G249
+                                  pixel) *                  // G249
+                    sward_canopy(params, instance, tri, at.b);  // G250
     return float4(v, v, v, 1.0);
   }
 
@@ -2271,7 +2310,8 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
                                                     ray_bias, params->sun.xyz, 1e30, sun_from_pass,
                                                     sun_pass_said) *
                                 sward_contact(params, instance, material.flags, s.position,
-                                              s.geometric, pixel);
+                                              s.geometric, pixel) *
+                                sward_canopy(params, instance, tri, at.b);  // G250
       g_count_sun = false;
 #ifdef RESOLVE_RAY_SHADOWS
       g_sun_block = k_half_none;  // the lights' queries trace their own rays

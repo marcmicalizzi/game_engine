@@ -1605,6 +1605,17 @@ struct ResolveParams {
   u32 sward_contact_steps = 0;
   f32 sward_contact_thickness_m = 0.0f;
   f32 sward_contact_reach_m = 0.0f;
+  // **The canopy's own attenuation** (G250; canopy.h; docs/experiments/grass-shadows-g249.md, "10.
+  // The canopy's own attenuation (G250)"): a field-kind pixel whose mesh carries a motion contract
+  // takes the sun times the gap law for the leaf area above it, its share of the canopy from its
+  // height in its blade (the motion record's arc fraction) and its patch's density share.
+  // `sward_motion`: the scene's motion vertex stream (`GpuScene::flora_motion_address`, u32 a
+  // scene-wide vertex), 0 for none; `canopy_lai_over_d`: Omega L / D(chi), 0, the default, is off
+  // and multiplies nothing; `canopy_chi`: Campbell's chi. A new 16-byte row: the block grew from
+  // 656 to 672 bytes.
+  u64 sward_motion = 0;
+  f32 canopy_lai_over_d = 0.0f;
+  f32 canopy_chi = 0.0f;
 };
 // The most `ResolveParams::light_cap_rays` can name: the resolve's ranking is this many registers.
 inline constexpr u32 k_max_light_cap_rays = 8;
@@ -1625,7 +1636,7 @@ inline f32 water_clock(f64 time_s) noexcept {
   const f64 t = std::fmod(time_s, k_water_period_s);
   return static_cast<f32>(t < 0.0 ? t + k_water_period_s : t);
 }
-static_assert(sizeof(ResolveParams) == 656);
+static_assert(sizeof(ResolveParams) == 672);
 static_assert(sizeof(ResolveParams) % 16 == 0, "the block is read as float4 rows on the GPU");
 // R347's run-time word in `ResolveParams::light_cap_rays`' upper half (renderer.md, "What a traced
 // hit is lit by"): bits 16 to 23 the first light of the array a hit reads (behind the stand-in's
