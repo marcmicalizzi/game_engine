@@ -521,11 +521,15 @@ TEST_CASE("engine-view: a live mask region beside a village's plan loads (W224)"
 }
 
 TEST_CASE("engine-view: a live mask region under a world block takes the load's bed (W224)") {
-  // A basin's lake, its bed from a tiles ground, with a `world` block whose ring draws the ground
-  // at 0.25 m where the world's default would draw it coarser: the read fills the world before it
-  // resolves the region, so the outline's bed is on the lattice the load's is, and the outline is
-  // the load's water at tick 0 cell for cell. (Resolved on the default world, the shore's cells
-  // differ and `matches_start` is false.)
+  // Terraces 2 m apart across x on a 0.25 m field (the synth's `steps`: 129 points from -16 m,
+  // h = 2 floor(i / 16), so a terrace is 4 m wide and its cliff one spacing, h 6 at x = -0.25 and
+  // 8 at x = 0), a tiles ground, and a `world` block whose ring draws it at 0.25 m (16 m / 64),
+  // where the world's default (32 m / 64) draws it at 0.5 m. The read fills the world before it
+  // resolves the region, so the outline's bed is the load's: on the 0.25 m lattice the cell
+  // [-0.5, -0.25] has its centre on the terrace at 6, wet under water at 6.25; on the 0.5 m one it
+  // reads 6.5 (between 6 at -0.5 and 8 at 0), dry. So the outline is 31 columns of 64 rows wet
+  // (centres -7.875 to -0.375; the cell under the cliff reads 7 and 7.5, dry on both) where the
+  // default world's would be 30, and `matches_start` is false under the old order.
   const test::TempDir tmp("live_water_mask_world");
   const std::filesystem::path view(test::app_path(ENGINE_APP_PATH));
   const std::string content =
@@ -533,21 +537,20 @@ TEST_CASE("engine-view: a live mask region under a world block takes the load's 
   std::string synth_output;
   {
     const std::vector<std::string_view> argv = {
-        content,        "terrain-synth", tmp.file("basin.json"), "--kind", "basin", "--size",
-        "33",           "--spacing-mm",  "1000",                 "--seed", "0",     "--origin-mm",
-        "-16000,-16000"};
+        content, "terrain-synth", tmp.file("steps.json"), "--kind", "steps", "--size", "129",
+        "--spacing-mm", "250", "--seed", "0", "--origin-mm", "-16000,-16000"};
     (void)view_test::run_program(std::span<const std::string_view>(argv.data(), argv.size()),
                                  synth_output);
   }
-  std::string text = R"({"format": "engine.scene.v1", "name": "world lake",
+  std::string text = R"({"format": "engine.scene.v1", "name": "world terraces",
   "terrain": {"size": 33, "extent": 16, "provider": "tiles",
-    "tiles": {"heightfield": "basin.json", "cells": 16}, )";
+    "tiles": {"heightfield": "steps.json", "cells": 16}, )";
   text += live_masks("lake");
   text += R"(},
   "world": {"tile_size": 16, "rings": [{"radius": 24, "ground_cells": 64}]},
-  "live_water": [{"name": "lake", "tier": "Live", "origin": [-8, -16, -8], "size": [16, 16],
+  "live_water": [{"name": "lake", "tier": "Live", "origin": [-8, 0, -8], "size": [16, 16],
     "cell_m": 0.25, "manning": 0.03, "bed_from_ground": true,
-    "water": [{"min": [0, 0], "max": [16, 16], "level_m": 4}]}]}
+    "water": [{"min": [0, 0], "max": [16, 16], "level_m": 6.25}]}]}
 )";
   REQUIRE(io::write_file(tmp.file("scene.json"), text) == io::Status::Ok);
   const Run run =
@@ -562,12 +565,10 @@ TEST_CASE("engine-view: a live mask region under a world block takes the load's 
     u64 wet = 0;
     bool matches = false;
     REQUIRE_MESSAGE(mask_cells_of(run, wet, matches), run.output);
-    CHECK(wet > 0);
-    CHECK(wet < 64 * 64);  // a lake in the basin, not the whole area
+    CHECK(wet == 31 * 64);  // 30 * 64 on the default world's lattice
     CHECK(matches);
   }
 }
-
 TEST_CASE("engine-view: a baked body named by a baked domain draws as with no domain") {
   // The same pond with its domain's tier baked (and no grid body, which a baked tier would park),
   // against the scene with no `live_water` block: the two captures are the same bytes.

@@ -1,10 +1,10 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "W224",
-  "reason": "W224: the section on a mask region over a live domain, the row's first part, with its mends (the edge index's cost, the outline's distance from the waterline)",
+  "reason": "W224: the section on a mask region over a live domain, the row's first part, with its mends (the edge index's cost a point and a level, the outline's distance from the waterline)",
   "date": "2026-12-16",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/subsystems/water_live.md": 5300
+    "page:docs/subsystems/water_live.md": 6053
   }
 }
