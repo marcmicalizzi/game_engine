@@ -585,7 +585,7 @@ filled + backflow + r_u + r_p, to the rounding of the sums: the lip's sums are t
 counted as backflow, and what lands is the pool's source (its own ledger's `source_m3`, within the
 step's rounding of a rate times its sub-steps).
 
-**The cases** (`tests/fall_link_tests.cpp`, eleven, not yet run; each bound's derivation is beside
+**The cases** (`tests/fall_link_tests.cpp`, eleven, first run 2026-12-17; each bound's derivation is beside
 it): the table's first water, ticks and shares; a rate changed in flight and a rate of 0, every tick
 held to the case's own account from absolute state time; every piece exact by two-sum; a tick
 longer than the delay; a full ring; a wake and a save; what is no fall; the feet by id over every
@@ -601,6 +601,14 @@ and the ring unchanged), 5 s at half, a save and a load, 2 s more. Held: every t
 within 1e-10 of the largest sum, the chain's account within 18 ulps a tick of the water involved,
 no merge, no late water, and the pool's sources within 24 ulps a tick of what landed; the full
 ring's account to second-order rounding, and a merge's rounding to the bit.
+Measured at the first run (2026-12-17, `msvc-debug`): the forest stream settled after 78 s (τ 37 s,
+ceiling 274 s) and the tall fall after 23 s (τ 11 s, ceiling 85 s); over the window the lip passed
+1.00075 m³ against the 1 m³ the flux edge put in and 10.0047 against 10 (0.75 and 0.47 of the
+thousandth allowed: the forest stream's is the nearer); the lip's q against the critical relation
+−0.65 % and −0.05 %; the chain's account −5.0e-13 of 118.8 m³ and 1.2e-12 of 933.4 m³; the largest
+per-tick difference in what landed 2.6e-14 m³ of sums up to 0.064 m³ and 1.4e-13 of 1.43 m³; no
+merge and no late water in either; 5.6 s and 4.2 s, the nine others under 2 ms each. The pinned hash
+is MSVC 19.51's, and Clang 18 (`linux-clang-debug`) and GCC 13 (`linux-gcc-release`) reproduce it.
 **Cost.** Nothing until a caller makes a link: no frame reads the reference. A release walks the
 entries in the air, at most floor(60 D / r) + 2 a fall a tick, and a push writes one; the card's
 half is where a cost will be measured.
