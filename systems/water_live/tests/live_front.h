@@ -300,15 +300,17 @@ struct Track {
   void miss() { by_frame.push_back(std::numeric_limits<f64>::quiet_NaN()); }
 };
 
-// The frames, of those where both found the contour, in which `low`'s stands more than 1e-9 of a
+// The frames, of those where both found the contour, in which `low`'s stands more than 1e-6 of a
 // cell on from `high`'s; `compared` counts the frames both found. W282's kept weight is at least
 // the candidate's and at most 1 in every cell and frame, a dry vertex is drawn alike by all three
 // rules, and a vertex's drawn height rises with its weight (it is its dry stand, at or under its
 // bed, plus the weight times the way up to its level), so the place `edge_along` finds can only
-// rise with
-// the heights: the kept rule's contour stands at or on from the candidate's and at or behind the
-// rule as built's, frame by frame. 1e-9 of a cell is far over the double rounding of a place under
-// 200 cells (about 1e-13) and far under any move the cases count (0.05 of a cell).
+// rise with the heights: the kept rule's contour stands at or on from the candidate's and at or
+// behind the rule as built's, frame by frame. Every step of that arithmetic is monotone in the one
+// operand that differs, except where a kept weight within about 1e-7 of 1 lets `dry + w (self -
+// dry)` round an ulp of the height (2e-16 m on a bed near 1 m) over `self`; over a crossing whose
+// drop is a few nanometres that moves a place by about 1e-7 of a cell. So the slack is 1e-6 of a
+// cell, ten times that, and still 50,000 times under the smallest move the cases count (0.05).
 inline u64 out_of_order(const Track& low, const Track& high, u64& compared) {
   u64 bad = 0;
   compared = 0;
@@ -318,9 +320,23 @@ inline u64 out_of_order(const Track& low, const Track& high, u64& compared) {
     const f64 b = high.by_frame[i];
     if (std::isnan(a) || std::isnan(b)) continue;
     ++compared;
-    if (a > b + 1.0e-9) ++bad;
+    if (a > b + 1.0e-6) ++bad;
   }
   return bad;
+}
+
+// The most, over the frames where both found the contour, that `low`'s stands behind `high`'s, in
+// cells; 0 when it never does. The kept rule's lag behind the rule as built (W282).
+inline f64 most_behind(const Track& low, const Track& high) {
+  f64 most = 0.0;
+  const usize n = std::min(low.by_frame.size(), high.by_frame.size());
+  for (usize i = 0; i < n; ++i) {
+    const f64 a = low.by_frame[i];
+    const f64 b = high.by_frame[i];
+    if (std::isnan(a) || std::isnan(b)) continue;
+    most = std::max(most, b - a);
+  }
+  return most;
 }
 
 // What a run's frames showed.
@@ -497,43 +513,64 @@ struct Measure {
 
 // **W282's acceptance** (2026-12-16; the page's "A front's fresh cell with memory (W282)"), over
 // three measures of one run: `built` drawn as built, `fresh` by the candidate, `kept` by the
-// candidate's weight kept from frame to frame. What the row is for, against W250's table: no
-// contour of the followed line moves back by more than 0.05 of a cell (as built's own standard,
-// which the candidate failed on the hollow); the drawn edge (the 0 contour) moves on by half a
-// cell or more in fewer frames than as built (the step the row exists to take out); the 1 mm
-// contour does so in no
-// more frames than as built (the candidate's other failing on the hollow, 12 frames against 8); and
-// frame by frame every contour stands at or on from the candidate's and at or behind the rule as
-// built's (`out_of_order` says why that is exact, so a frame past it is a fault of the case's own
-// keeping, not a finding). The edge's lag behind the rule as built is reported, not bounded: it is
-// what the page weighs. A red check here is the row's answer, not a case to mend: the page records
-// it and the rule is not built (W250's decision, its candidate's cases, is the model).
+// candidate's weight kept from frame to frame. The bar, set before the run from what a viewer can
+// see at the drawn scale (the page's section gives each reason):
+// - no contour moves back by more than 0.05 of a cell in any frame (as built's own standard, and
+//   W250's reason for not building the candidate: an edge that goes back and forth reads as
+//   flicker), so every one of the candidate's backward moves must go;
+// - the 0 contour moves on by half a cell or more in at most a quarter of as built's frames (42 on
+//   the break, 74 on the hollow: at most 10 and 18);
+// - the 1 mm, 1 cm and 3 cm contours do so in no more frames than as built (8, 0 and 0 on the
+//   hollow: the 1 cm and 3 cm contours are where the shading shows the water's end);
+// - the 1 cm and 3 cm contours never stand more than half a cell behind as built's, in any frame:
+//   the visible end may not lag by more than the step the row takes out.
+// Each of those is an `answer_` check: red there is the row's answer, recorded on the page, not a
+// case to mend. The `fault_` checks are the case's own consistency (every contour found; the kept
+// rule's contour between the candidate's and as built's, which `out_of_order` shows exact): red
+// there is a fault of the harness, to be mended before any answer is read. The 0 contour's lag is
+// reported, not bounded: it lies over nanometre films under the shading's fade, and it goes to the
+// owner with the switch's default.
 inline void check_kept(const Measure& built, const Measure& fresh, const Measure& kept) {
-  REQUIRE(kept.tracks.size() == built.tracks.size());
-  REQUIRE(fresh.tracks.size() == built.tracks.size());
-  for (const Track& t : kept.tracks) {
+  REQUIRE(kept.tracks.size() == 4u);
+  REQUIRE(built.tracks.size() == 4u);
+  REQUIRE(fresh.tracks.size() == 4u);
+  for (usize c = 0; c < kept.tracks.size(); ++c) {
+    const Track& t = kept.tracks[c];
     const std::string contour = "the " + std::to_string(t.depth) + " m contour";
     INFO(contour);
-    CHECK(t.frames > 0u);
-    CHECK(t.retreats == 0u);
+    const bool fault_found = t.frames > 0u;
+    CHECK(fault_found);
+    const bool answer_never_back = t.retreats == 0u;
+    CHECK(answer_never_back);
+    u64 compared = 0;
+    const bool fault_not_under_candidate =
+        out_of_order(fresh.tracks[c], t, compared) == 0u && compared > 0u;
+    CHECK(fault_not_under_candidate);
+    const bool fault_not_past_built =
+        out_of_order(t, built.tracks[c], compared) == 0u && compared > 0u;
+    CHECK(fault_not_past_built);
   }
-  CHECK(kept.tracks[0].big < built.tracks[0].big);
-  CHECK(kept.tracks[1].big <= built.tracks[1].big);
-  for (usize c = 0; c < kept.tracks.size(); ++c) {
+  const bool answer_steps_quartered = 4u * kept.tracks[0].big <= built.tracks[0].big;
+  CHECK(answer_steps_quartered);
+  for (usize c = 1; c < kept.tracks.size(); ++c) {
     const std::string contour = "the " + std::to_string(kept.tracks[c].depth) + " m contour";
     INFO(contour);
-    u64 compared = 0;
-    const u64 under_candidate = out_of_order(fresh.tracks[c], kept.tracks[c], compared);
-    CHECK(under_candidate == 0u);
-    CHECK(compared > 0u);
-    const u64 past_built = out_of_order(kept.tracks[c], built.tracks[c], compared);
-    CHECK(past_built == 0u);
-    CHECK(compared > 0u);
+    const bool answer_no_more_steps = kept.tracks[c].big <= built.tracks[c].big;
+    CHECK(answer_no_more_steps);
   }
-  const std::string lag = "the drawn edge's last place, cells on: as built " +
-                          std::to_string(built.tracks[0].last_at) + ", candidate " +
-                          std::to_string(fresh.tracks[0].last_at) + ", kept " +
-                          std::to_string(kept.tracks[0].last_at);
+  const f64 lag_1cm = most_behind(kept.tracks[2], built.tracks[2]);
+  const f64 lag_3cm = most_behind(kept.tracks[3], built.tracks[3]);
+  const bool answer_lag_within_half = lag_1cm <= 0.5 && lag_3cm <= 0.5;
+  CHECK(answer_lag_within_half);
+  const std::string lag =
+      "steps of half a cell or more at the drawn edge: as built " +
+      std::to_string(built.tracks[0].big) + ", candidate " + std::to_string(fresh.tracks[0].big) +
+      ", kept " + std::to_string(kept.tracks[0].big) + "; the kept rule's most behind as built, " +
+      "cells: 0 contour " + std::to_string(most_behind(kept.tracks[0], built.tracks[0])) +
+      ", 1 cm " + std::to_string(lag_1cm) + ", 3 cm " + std::to_string(lag_3cm) +
+      "; the drawn edge's last place: as built " + std::to_string(built.tracks[0].last_at) +
+      ", candidate " + std::to_string(fresh.tracks[0].last_at) + ", kept " +
+      std::to_string(kept.tracks[0].last_at);
   MESSAGE(lag);
 }
 
