@@ -74,6 +74,11 @@ plain one, a stochastic one and a specular one, each in a region of its own: the
 whose facts record says something by region, which `engine-content facts` writes and its test
 holds (roadmap R378). It is not for drawing.
 
+[`dense-slope/`](dense-slope/README.md) is one dense fine-leaved sward (the tall sod's crowns at
+16,384 leaves a square metre) painted whole over a hillside of up to 31 degrees, a standing pose
+held, and three recipes beside it, each a lever on what the primary rays pay: a cook template like
+the meadow's (roadmap R397).
+
 [`steep-dip/`](steep-dip/README.md) is a mountain cut by beds dipping 57 degrees (the forest proof
 of concept's formation), so its flanks take every attitude of the beds to the slope; the `ledges`
 and `cliffs` generators dress it (roadmap G200).
