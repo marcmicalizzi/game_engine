@@ -35,13 +35,20 @@ const SwardProfile* sward_profile(std::string_view name) noexcept;
 // near band: 1.59 px at 3840 x 2160 and the renderer's 55 degrees vertical, where a standing eye
 // (1.7 m) on a level view first sees the ground (3.27 m), which is 2.5 mm there.
 inline constexpr f64 k_sward_leaf_floor_m = .0025;
+// G298 (docs/experiments/sward-leaf-floor.md): a recipe may name a wider floor, `leaf_floor_mm`,
+// 2.5 to 16 mm (`sward_in_range`); under the engine's floor is refused.
+// The floor a recipe draws to, metres: its `leaf_floor_mm` over 1000 where it names one, else the
+// engine's. 2.5 mm named is the engine's floor to the bit (2.5 and 1000 are exact and the division
+// rounds once), so a recipe that names it draws the bytes one that names none does.
+f64 sward_leaf_floor_m(const Sward& params) noexcept;
 // What a profile's leaves are drawn wider by: the floor over the profile's mean width, or 1 where
 // that mean is at the floor or over it. Its leaves are then drawn at that many times their measured
 // width, one in that many by index, so the leaf area and the cover from above hold. A pure
 // function, IEEE arithmetic.
-f64 sward_drawn_width_scale(const SwardProfile& profile) noexcept;
-// The same for a recipe: 1 when it asks for its species' own width (`species_width`) or names no
-// profile.
+f64 sward_drawn_width_scale(const SwardProfile& profile,
+                            f64 floor_m = k_sward_leaf_floor_m) noexcept;
+// The same for a recipe, at its floor (`sward_leaf_floor_m`): 1 when it asks for its species' own
+// width (`species_width`) or names no profile.
 f64 sward_drawn_width_scale(const Sward& params) noexcept;
 bool sward_in_range(const Sward& params, std::string& error);
 bool solve_sward(const Sward& params, assets::MeshData& out, TreeReport* report, std::string* error,

@@ -99,6 +99,8 @@ R391's surface: a tunable `renderer.display.white` (an enum: `off`, `sky`, `d50`
 4. **A scene's field, or a run's setting?** *Recommended: a run's setting first* (the tunable and `RenderSettings`), and a scene field (`Sky.white`, or the scene root) once you keep it, so a scene that wants a white can say so.
 5. **Should `sky` follow the eye's adaptation in time?** *Recommended: no history in R391*: the sky's white moves at the sky's hour, slowly; a white that lags a cut from sun to shade is the eye's adaptation's second leg, with its speed grounded, not this one's.
 
+**The owner's answers (2026-12-14).** 1: linear Bradford. 2: `sky`. 3: complete, with the degree a parameter. 4: both, a run setting and a scene's, since "some games may want to change white balance dynamically for different scenes, other games may use the same white balance for the entire game" (roadmap R400). 5: no history in R391.
+
 ## What is owed
 
 - **The matrices in linear Rec. 709**, from CIE D50 and CIE A to D65 by each transform, with where the Rec. 709 primaries and a saturated orange land (the gamut limit above, in numbers) and the largest difference between the transforms: a short scratch computation written for this page and refused by the harness when it was to run; R391's first CPU case computes the same and the page takes its figures then.

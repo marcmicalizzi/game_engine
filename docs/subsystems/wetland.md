@@ -141,3 +141,5 @@ are author controls. Coarse geometry uses three planes rather than a multi-angle
 depth impostor. Artistic acceptance is the owner's decision after captures.
 
 Dead material is opaque (including its pack role); live leaf material may use image alpha. This matches the baker's bark/leaf contract, so a dead-material alpha channel cannot create a different near/far silhouette.
+
+The engine's own leaf set a species (one image, live and dead side by side, the taper in the triangles) is designed and not built: [wetland leaf sets](../experiments/wetland-leaf-sets.md) (G300).

@@ -49,6 +49,8 @@ engine_module(NAME renderer LAYER systems
           src/white_balance_pass.cpp
           # R377: a scene's pipelines as one list, the resolve chosen once (scene_pipeline_list.h).
           src/scene_pipeline_list.cpp
+          # R378: the scene's facts, a derived node written at the content build (scene_facts.h).
+          src/scene_facts.cpp
           # R252: the frame steps' registration, call and commit (frame_step.h, ADR-0081).
           src/frame_step.cpp
           # R207: the micromaps' bake keyed, stored and read back (micromap_cache.h).
@@ -82,6 +84,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     # R236: a material mapped by its surface's own facing.
                     tests/projected_material_tests.cpp
                     tests/dynamic_instances_tests.cpp tests/fire_tests.cpp tests/lamp_tests.cpp
+                    # R389: a lamp's photometric web, read, carried and drawn.
+                    tests/lamp_web_tests.cpp
                     # R347: the lamps at the bounce's and the reflection's hits.
                     tests/hit_lamps_tests.cpp
                     # R346: the reference path tracer lights the frame's lamps.
@@ -193,6 +197,9 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     # R377: the device's creations are the scene's list, and none after the first
                     # frame but a late registration's.
                     tests/scene_pipeline_list_tests.cpp
+                    # R378: the scene's facts record: its bytes, its key, a load that opens no mesh
+                    # file with it, and a tile's undeclared fact counted and made the next load.
+                    tests/scene_facts_tests.cpp
                     # R4 stage 1: the Hi-Z and the depth image made only for a frame that reads them.
                     tests/frame_targets_tests.cpp
                     # R168: the eye's adaptation's model on the CPU (exposure.h); no device.

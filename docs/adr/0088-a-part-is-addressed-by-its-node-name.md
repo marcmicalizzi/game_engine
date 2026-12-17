@@ -1,6 +1,6 @@
 # ADR-0088: A part of a placed mesh is addressed by its node's name, and changed by a record of its own
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-11
 - **Plan references:** docs/plan/03-data-model.md §3.2–3.3 (records, layers, the merge); roadmap G225, G293
 - **Docs touched:** `docs/experiments/named-parts-edited-by-name.md` (the design this records), `docs/roadmap.md` (G293 to G296), `docs/subsystems/assets.md` ("Named parts")

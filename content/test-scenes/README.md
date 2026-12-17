@@ -69,6 +69,11 @@ glTF meshes (a ground mesh, branch-card trees, shrubs, grass, boulders, written 
 static-kit`, and the Khronos lanterns and helmet) placed by hand, with no terrain, scatter or sky —
 what a consumer who uses none of the solvers has, flown at every gate (roadmap T130).
 
+[`scene-facts/`](scene-facts/README.md) is three one-triangle meshes in a world of 32 m tiles, a
+plain one, a stochastic one and a specular one, each in a region of its own: the smallest scene
+whose facts record says something by region, which `engine-content facts` writes and its test
+holds (roadmap R378). It is not for drawing.
+
 [`steep-dip/`](steep-dip/README.md) is a mountain cut by beds dipping 57 degrees (the forest proof
 of concept's formation), so its flanks take every attitude of the beds to the slope; the `ledges`
 and `cliffs` generators dress it (roadmap G200).

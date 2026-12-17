@@ -255,6 +255,12 @@ bool sward_assets(const flora::FloraFile& file, const geometry::ClusterFileData&
   provenance.set("standing_dead", JsonValue(floor_parts.standing_dead));
   provenance.set("blade_roughness", JsonValue(static_cast<f64>(mesh.materials[0].roughness)));
   provenance.set("rendered_blades", JsonValue(report.sprays));
+  // G298 (docs/experiments/sward-leaf-floor.md): the floor the near leaves were drawn to, how many
+  // times their species' width they were drawn at, and the near rung's triangles a patch, so a
+  // floor's leaves (`rendered_blades`) and triangles stand beside the cover above.
+  provenance.set("leaf_floor_m", JsonValue(flora::sward_leaf_floor_m(file.sward)));
+  provenance.set("drawn_width_scale", JsonValue(flora::sward_drawn_width_scale(file.sward)));
+  provenance.set("near_triangles", JsonValue(chain.leaf_index_end / 3));
   provenance.set("triangles_all_rungs", JsonValue(report.triangles));
   provenance.set("modeled_leaf_area_m2", JsonValue(static_cast<f64>(report.leaf_area_m2)));
   provenance.set("modeled_leaf_area_index", JsonValue(static_cast<f64>(report.leaf_area_index)));
