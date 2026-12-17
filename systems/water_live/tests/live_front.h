@@ -209,10 +209,10 @@ inline void start_weights(const Field& f, const std::vector<f64>& h, std::vector
     if (h[i] > k_dry_m) w[i] = 1.0;
 }
 
-// One frame's keeping: a dry cell's weight goes to 0; a wet cell's to the larger of what it held and
-// this frame's `fresh_weight`, so it only rises while the cell stays wet and stays 1 once it is 1. A
-// cell that wets this frame starts from 0, so it is drawn by this frame's weight as the candidate
-// draws it; after that its weight never falls under any frame's candidate weight.
+// One frame's keeping: a dry cell's weight goes to 0; a wet cell's to the larger of what it held
+// and this frame's `fresh_weight`, so it only rises while the cell stays wet and stays 1 once it
+// is 1. A cell that wets this frame starts from 0, so it is drawn by this frame's weight as the
+// candidate draws it; after that its weight never falls under any frame's candidate weight.
 inline void keep_weights(const Field& f, const std::vector<f64>& h, std::vector<f64>& w) {
   for (u32 z = 0; z < f.ny; ++z) {
     for (u32 x = 0; x < f.nx; ++x) {
@@ -301,10 +301,11 @@ struct Track {
 };
 
 // The frames, of those where both found the contour, in which `low`'s stands more than 1e-9 of a
-// cell on from `high`'s; `compared` counts the frames both found. W282's kept weight is at least the
-// candidate's and at most 1 in every cell and frame, a dry vertex is drawn alike by all three rules,
-// and a vertex's drawn height rises with its weight (it is its dry stand, at or under its bed, plus
-// the weight times the way up to its level), so the place `edge_along` finds can only rise with
+// cell on from `high`'s; `compared` counts the frames both found. W282's kept weight is at least
+// the candidate's and at most 1 in every cell and frame, a dry vertex is drawn alike by all three
+// rules, and a vertex's drawn height rises with its weight (it is its dry stand, at or under its
+// bed, plus the weight times the way up to its level), so the place `edge_along` finds can only
+// rise with
 // the heights: the kept rule's contour stands at or on from the candidate's and at or behind the
 // rule as built's, frame by frame. 1e-9 of a cell is far over the double rounding of a place under
 // 200 cells (about 1e-13) and far under any move the cases count (0.05 of a cell).
@@ -496,10 +497,11 @@ struct Measure {
 
 // **W282's acceptance** (2026-12-16; the page's "A front's fresh cell with memory (W282)"), over
 // three measures of one run: `built` drawn as built, `fresh` by the candidate, `kept` by the
-// candidate's weight kept from frame to frame. What the row is for, against W250's table: no contour
-// of the followed line moves back by more than 0.05 of a cell (as built's own standard, which the
-// candidate failed on the hollow); the drawn edge (the 0 contour) moves on by half a cell or more in
-// fewer frames than as built (the step the row exists to take out); the 1 mm contour does so in no
+// candidate's weight kept from frame to frame. What the row is for, against W250's table: no
+// contour of the followed line moves back by more than 0.05 of a cell (as built's own standard,
+// which the candidate failed on the hollow); the drawn edge (the 0 contour) moves on by half a
+// cell or more in fewer frames than as built (the step the row exists to take out); the 1 mm
+// contour does so in no
 // more frames than as built (the candidate's other failing on the hollow, 12 frames against 8); and
 // frame by frame every contour stands at or on from the candidate's and at or behind the rule as
 // built's (`out_of_order` says why that is exact, so a frame past it is a fault of the case's own
