@@ -219,8 +219,36 @@ f64 channel_clast_response(f64 wavenumber, f64 depth_m, f64 speed) noexcept {
   return 1.0 / std::max(std::fabs(den), 1e-6);
 }
 
-f64 channel_clast_amplitude_m(f64 bed_m, f64 wavenumber, f64 depth_m, f64 speed) noexcept {
-  const f64 a = bed_m * channel_clast_response(wavenumber, depth_m, speed);
+f64 channel_stationary_k(f64 speed, f64 depth_m) noexcept {
+  const f64 h = std::max(depth_m, static_cast<f64>(k_channel_depth_min_m));
+  const f64 tension = k_water_surface_tension / k_water_density;
+  const f64 u2 = speed * speed;
+  const f64 disc = u2 * u2 - 4.0 * k_gravity * tension;
+  if (!(disc > 0.0) || !(u2 < k_gravity * h)) return 0.0;
+  f64 k = 2.0 * k_gravity / (u2 + std::sqrt(disc));
+  for (u32 i = 0; i < 4; ++i) {
+    const f64 t = std::tanh(k * h);
+    const f64 g_eff = k_gravity + tension * k * k;
+    const f64 f = u2 * k - g_eff * t;
+    const f64 df = u2 - 2.0 * tension * k * t - g_eff * h * (1.0 - t * t);
+    k -= f / df;
+  }
+  return k;
+}
+
+f64 channel_clast_band_m(f64 wavenumber, f64 sigma_m, f64 grain_m) noexcept {
+  constexpr f64 k_two_over_pi = 0.6366197723675814;
+  const f64 x = wavenumber * grain_m;
+  const f64 wide = std::atan(std::sqrt(2.0) * x);
+  const f64 narrow = std::atan(x / std::sqrt(2.0));
+  return sigma_m * std::sqrt(std::max(k_two_over_pi * (wide - narrow), 0.0));
+}
+
+f64 channel_clast_amplitude_m(f64 wavenumber, f64 sigma_m, f64 grain_m, f64 depth_m,
+                              f64 speed) noexcept {
+  const f64 gain = 0.5 * (channel_clast_response(wavenumber / std::sqrt(2.0), depth_m, speed) +
+                          channel_clast_response(wavenumber * std::sqrt(2.0), depth_m, speed));
+  const f64 a = gain * channel_clast_band_m(wavenumber, sigma_m, grain_m);
   return std::min(std::min(a, k_channel_wave_steepness / wavenumber),
                   k_channel_relief_depth_share * std::max(depth_m, 0.0));
 }

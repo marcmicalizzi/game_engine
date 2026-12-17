@@ -70,6 +70,12 @@ if(TARGET engine_water_tests)
   target_include_directories(engine_water_tests PRIVATE ${CMAKE_SOURCE_DIR}/domain/gfx/tests
                                                         ${CMAKE_SOURCE_DIR}/systems/renderer/tests)
 endif()
+# W172: water.slang's waves over the clasts, read back from a compute probe and held to their
+# double mirror in channel.h (channel_relief_tests.cpp; tests/shaders/clast_probe.slang).
+engine_shaders(NAME water_tests SOURCES tests/shaders/clast_probe.slang)
+if(TARGET engine_water_tests AND TARGET engine_shaders_water_tests)
+  target_link_libraries(engine_water_tests PRIVATE engine_shaders_water_tests)
+endif()
 # W215: the wind street's field is built through the wind field capability's builder.
 engine_test_generators(engine_water_tests wind_field)
 # W67: the native authored source and water's ground view must describe the same bottom.

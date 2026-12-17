@@ -8,6 +8,8 @@
 #include <core/math/math.h>
 #include <core/math/world.h>
 #include <domain/gfx/device.h>
+#include <domain/gfx/pipeline.h>
+#include <domain/gfx/resources.h>
 #include <domain/gfx/visibility_resolve.h>
 #include <systems/renderer/capture.h>
 #include <systems/renderer/gpu_scene.h>
@@ -18,6 +20,9 @@
 
 #include <doctest/doctest.h>
 #include <test_temp_dir.h>
+#if __has_include(<shaders/clast_probe.spv.h>)
+#include <shaders/clast_probe.spv.h>
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -32,8 +37,14 @@ namespace {
 
 constexpr f64 k_two_pi = 6.283185307179586;
 
-// channel_scene_tests.cpp's brook (its closed forms are derived there), with `bed` spliced into
-// the block: 0.35 to 0.5 m of water at 2 to 3.2 m/s.
+// A riffle beside channel_scene_tests.cpp's pool, with `bed` spliced into the block: a uniform
+// reach, every number a closed form of steady flow in a rectangular section at Manning's n 0.04
+// (as the brook there is): 12 cm of normal depth in 3 m on a slope of 0.015, 25 x 0.12^(2/3) x
+// 0.015^(1/2) = 0.745 m/s, Froude 0.687 (under the standing waves' window), 0.268 m3/s. At the
+// thalweg the vertical's mean is 0.9 of that, 0.671 m/s: the wave that stands is 0.29 m long and,
+// over a gravel bed of 4 cm rms decorrelating over 8 cm, held to the steepness bound, 5.5 mm, an
+// rms slope of 0.085 beside the detail's 0.005. (The brook of 0.35 to 0.5 m at 2 to 3.2 m/s is
+// near critical and past it, where these waves give way to the standing waves or stand oblique.)
 bool write_brook(const std::string& path, const std::string& bed) {
   std::ofstream out(path, std::ios::binary);
   out << R"({
@@ -43,12 +54,12 @@ bool write_brook(const std::string& path, const std::string& bed) {
   "water": [{"name": "pool", "level_m": 0.2,
     "shape": {"circle": {"center": [3, 0, -6], "radius_m": 4}}, "wind_follow": false,
     "wave_amplitude_m": 0}],
-  "water_channels": [{"name": "brook",
-    "points": [[-12, 2.0, 4], [0, 1.8, 4], [12, 1.0, 4]],
-    "width_m": [3, 3, 2.74], "depth_m": [0.5, 0.4755, 0.35], "slope": [0.017, 0.03, 0.067],
-    "discharge_m3s": [3.08, 3.08, 3.08], "speed_mps": [2.053, 2.159, 3.213],
-    "froude": [0.927, 1.0, 1.734], "wet_left_m": [1.5, 1.5, 1.37],
-    "wet_right_m": [1.5, 1.5, 1.37], "flags": [0, 1, 0], "seed": 3)"
+  "water_channels": [{"name": "riffle",
+    "points": [[-12, 2.0, 4], [0, 1.82, 4], [12, 1.64, 4]],
+    "width_m": [3, 3, 3], "depth_m": [0.12, 0.12, 0.12], "slope": [0.015, 0.015, 0.015],
+    "discharge_m3s": [0.2682, 0.2682, 0.2682], "speed_mps": [0.745, 0.745, 0.745],
+    "froude": [0.687, 0.687, 0.687], "wet_left_m": [1.5, 1.5, 1.5],
+    "wet_right_m": [1.5, 1.5, 1.5], "flags": [0, 0, 0], "seed": 3)"
       << bed << "}]\n}\n";
   return static_cast<bool>(out);
 }
@@ -139,27 +150,73 @@ TEST_CASE("water channel: the clasts' response keeps potential flow's limits") {
     CHECK(water::channel_clast_response(k, 0.1, 1.0) == doctest::Approx(expected).epsilon(1e-12));
     CHECK(expected == doctest::Approx(0.126).epsilon(0.01));
   }
-  // **The pole is the current's stationary wave**: at U^2 = G tanh(kh) / k the denominator is 0,
-  // and the amplitude is the steepness bound's, never the 1e6 the response is held at.
+}
+
+TEST_CASE("water channel: the wave that stands over the clasts, its length and its height") {
+  const f64 tension = water::k_water_surface_tension / water::k_water_density;
+  // **The riffle** (water.md's worked case): 10 cm of water at a mean 0.8 m/s, Froude 0.81. Its
+  // stationary wave is the root of U^2 k = (g + T k^2) tanh(kh): k 13.37 rad/m, 0.47 m long — the
+  // depth and the speed's, not the clasts' 10 cm — and it is the response's pole.
+  const f64 k = water::channel_stationary_k(0.8, 0.1);
+  CHECK(k == doctest::Approx(13.366).epsilon(1e-3));
+  const f64 residual = 0.64 * k - (water::k_gravity + tension * k * k) * std::tanh(k * 0.1);
+  CHECK(std::fabs(residual) < 1e-9 * 0.64 * k);
+  CHECK(water::channel_clast_response(k, 0.1, 0.8) > 1e3);
+  // Over a gravel bed of 5 cm rms decorrelating over 10 cm, the octave about k holds 0.456 of
+  // the bed's rms (2.28 cm) and the octave's edges respond by 3.43 and 1.32: 5.4 cm, held to the
+  // steepness bound, 9.0 mm, an rms slope of 0.085.
+  CHECK(water::channel_clast_band_m(k, 0.05, 0.1) == doctest::Approx(0.02281).epsilon(2e-3));
+  CHECK(water::channel_clast_amplitude_m(k, 0.05, 0.1, 0.1, 0.8) ==
+        doctest::Approx(water::k_channel_wave_steepness / k).epsilon(1e-12));
+  // **A run**: 25 cm at 0.6 m/s stands a wave 0.23 m long (kh 6.9) and feels its bed by e^-kh:
+  // 0.37 mm, under both bounds, the gain times the band.
   {
-    const f64 k = k_two_pi / 0.2, h = 0.1;
-    const f64 g_eff = water::k_gravity + water::k_water_surface_tension / water::k_water_density *
-                                             k * k;
-    const f64 u = std::sqrt(g_eff * std::tanh(k * h) / k);
-    CHECK(water::channel_clast_response(k, h, u) > 1e3);
-    CHECK(water::channel_clast_amplitude_m(0.03, k, h, u) ==
-          doctest::Approx(water::k_channel_wave_steepness / k).epsilon(1e-12));
+    const f64 kr = water::channel_stationary_k(0.6, 0.25);
+    CHECK(kr == doctest::Approx(27.40).epsilon(1e-3));
+    const f64 a = water::channel_clast_amplitude_m(kr, 0.05, 0.1, 0.25, 0.6);
+    CHECK(a == doctest::Approx(3.67e-4).epsilon(0.01));
+    CHECK(a < water::k_channel_wave_steepness / kr);
   }
-  // **The minimum phase speed** the stationary wave needs, (4 g sigma / rho)^(1/4): the
-  // constants' 0.2311 m/s against the published 0.23 for an air-water interface.
-  const f64 c_min = std::pow(4.0 * water::k_gravity * water::k_water_surface_tension /
-                                 water::k_water_density,
-                             0.25);
-  CHECK(c_min == doctest::Approx(0.23).epsilon(0.01));
-  // **Never more than a quarter of the depth**: 2 cm of water over the same clasts at 1 m/s, where
-  // the response is near 1 (the water mantles the stones), keeps 5 mm.
-  CHECK(water::channel_clast_amplitude_m(0.03, k_two_pi / 0.2, 0.02, 1.0) <=
-        water::k_channel_relief_depth_share * 0.02 + 1e-15);
+  // **None stands**: under the minimum phase speed (4 g T)^(1/4), 0.2311 m/s with these constants
+  // (the published 0.23), at any depth; in the pool's 0.6 m at 0.15 m/s; and at a Froude number of
+  // 1 or more, where tanh(kh) / kh < 1 leaves no root along the flow.
+  const f64 c_min = std::pow(4.0 * water::k_gravity * tension, 0.25);
+  CHECK(water::channel_stationary_k(0.999 * c_min, 1.0) == 0.0);
+  CHECK(water::channel_stationary_k(1.001 * c_min, 1.0) > 0.0);
+  CHECK(water::channel_stationary_k(0.15, 0.6) == 0.0);
+  CHECK(water::channel_stationary_k(1.01 * std::sqrt(water::k_gravity * 0.1), 0.1) == 0.0);
+  // Just over the minimum in 30 cm the wave is 2 cm long, its bed 13 wavelengths down: kh is held
+  // at 20, so the response is e^-20 of a riffle's, under a micrometre.
+  {
+    const f64 kc = water::channel_stationary_k(0.235, 0.3);
+    CHECK(kc > 250.0);
+    CHECK(water::channel_clast_amplitude_m(kc, 0.05, 0.1, 0.3, 0.235) < 1e-6);
+  }
+  // **The bands tile the bed**: octaves a factor two apart, from 2^-30 to 2^30 of 1 / grain, hold
+  // the bed's whole variance.
+  {
+    f64 sum = 0.0;
+    for (int i = -30; i <= 30; ++i) {
+      const f64 b = water::channel_clast_band_m(std::ldexp(10.0, i), 1.0, 0.1);
+      sum += b * b;
+    }
+    CHECK(sum == doctest::Approx(1.0).epsilon(1e-6));
+  }
+  // **Never more than a quarter of the depth**: 10 cm at 0.97 m/s (Froude 0.98) over the same bed
+  // at k 3 rad/m (kh 0.3), near the pole: the octave's edges respond by about 36 and 58, which
+  // lifts its 1.75 cm of bed far past the 2.5 cm a quarter of the depth allows, and the steepness
+  // bound (4 cm) does not bind, so this is the depth's bound alone.
+  {
+    const f64 kd = 3.0, h = 0.1, u = 0.97;
+    const f64 share = water::k_channel_relief_depth_share * h;
+    const f64 unbounded =
+        0.5 * (water::channel_clast_response(kd / std::sqrt(2.0), h, u) +
+               water::channel_clast_response(kd * std::sqrt(2.0), h, u)) *
+        water::channel_clast_band_m(kd, 0.05, 0.1);
+    CHECK(unbounded > share);
+    CHECK(water::k_channel_wave_steepness / kd > share);
+    CHECK(water::channel_clast_amplitude_m(kd, 0.05, 0.1, h, u) == doctest::Approx(share));
+  }
 }
 
 TEST_CASE("water channel: the bed's clasts are both named or neither, and never negative") {
@@ -212,7 +269,91 @@ TEST_CASE("water channel: a bed's clasts mark only a channel's water, and none k
   CHECK((gfx::k_material_water_relief & gfx::k_material_common_flags) == 0);
 }
 
-TEST_CASE("water channel: a bed's clasts break the brook's surface and nothing else") {
+TEST_CASE("water channel: the shader's waves over the clasts are their double mirror's") {
+#if __has_include(<shaders/clast_probe.spv.h>)
+  gfx::Device device;
+  std::string error;
+  if (!device.create(gfx::DeviceOptions{}, &error)) {
+    MESSAGE(std::string("renderer unavailable here: ") + error);
+    return;
+  }
+  // depth, mean speed, bed rms, grain: the riffle, the run, the riffle test's thalweg, a shallow
+  // near-critical sheet, a pool too slow for any wave, a Froude number over 1, a deep wave just
+  // over the minimum phase speed, and a film.
+  const Vec4 cases[] = {{0.1f, 0.8f, 0.05f, 0.1f},  {0.25f, 0.6f, 0.05f, 0.1f},
+                        {0.12f, 0.6706f, 0.04f, 0.08f}, {0.05f, 0.6f, 0.05f, 0.1f},
+                        {0.6f, 0.15f, 0.05f, 0.1f}, {0.1f, 1.0f, 0.05f, 0.1f},
+                        {0.3f, 0.235f, 0.05f, 0.1f}, {0.02f, 0.35f, 0.05f, 0.1f}};
+  constexpr u32 count = sizeof(cases) / sizeof(cases[0]);
+  struct ProbeParams {
+    u64 cases = 0;
+    u64 out = 0;
+    u32 count = 0;
+    u32 pad = 0;
+  };
+  static_assert(sizeof(ProbeParams) == 24);
+  constexpr gfx::BufferUsage k_usage =
+      gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress;
+  gfx::BufferResource b_cases, b_out;
+  REQUIRE_MESSAGE(gfx::create_buffer(device, sizeof(cases), k_usage, true, b_cases, &error), error);
+  REQUIRE_MESSAGE(gfx::create_buffer(device, sizeof(cases), k_usage, true, b_out, &error), error);
+  std::memcpy(b_cases.mapped, cases, sizeof(cases));
+  gfx::ShaderModuleHandle module = gfx::create_shader_module(
+      device, shaders::k_clast_probe_spirv, shaders::k_clast_probe_spirv_size, &error);
+  REQUIRE_MESSAGE(module.valid(), error);
+  gfx::ComputePipeline pipeline;
+  REQUIRE_MESSAGE(gfx::create_compute_pipeline(device, module, "clast_probe_main", {},
+                                               sizeof(ProbeParams), pipeline, &error),
+                  error);
+  ProbeParams params;
+  params.cases = b_cases.address;
+  params.out = b_out.address;
+  params.count = count;
+  REQUIRE_MESSAGE(gfx::submit_immediate(
+                      device,
+                      [&](gfx::CommandList cb) {
+                        cb.bind_pipeline(gfx::BindPoint::Compute, pipeline.pipeline);
+                        cb.push_constants(pipeline.layout, gfx::ShaderStage::Compute, 0,
+                                          sizeof(params), &params);
+                        cb.dispatch(1, 1, 1);
+                      },
+                      &error),
+                  error);
+  // The shader in float against the mirror in double, from the same float inputs. The tolerances
+  // are float's over the operations each takes: the root's Newton steps, two atans, and a
+  // response whose cosh and sinh cancel to 1 part in 40 at most (kh held at 20).
+  const auto* out = static_cast<const Vec4*>(b_out.mapped);
+  const auto near = [](f64 gpu, f64 cpu, f64 rel, f64 abs) {
+    return std::fabs(gpu - cpu) <= rel * std::fabs(cpu) + abs;
+  };
+  u32 standing = 0;
+  for (u32 i = 0; i < count; ++i) {
+    const f64 h = cases[i].x, u = cases[i].y, sigma = cases[i].z, grain = cases[i].w;
+    const f64 k = water::channel_stationary_k(u, h);
+    CHECK_MESSAGE(near(out[i].x, k, 1e-4, 1e-6), "case " << i << ": k " << out[i].x << " " << k);
+    if (!(k > 0.0)) continue;
+    ++standing;
+    CHECK_MESSAGE(near(out[i].y, water::channel_clast_band_m(k, sigma, grain), 1e-4, 1e-9),
+                  "case " << i << ": band");
+    CHECK_MESSAGE(near(out[i].z, water::channel_clast_response(k / std::sqrt(2.0), h, u), 3e-3,
+                       1e-9),
+                  "case " << i << ": response");
+    CHECK_MESSAGE(
+        near(out[i].w, water::channel_clast_amplitude_m(k, sigma, grain, h, u), 3e-3, 1e-7),
+        "case " << i << ": amplitude " << out[i].w);
+  }
+  CHECK(standing == 6u);
+  gfx::destroy_compute_pipeline(device, pipeline);
+  gfx::destroy_shader_module(device, module);
+  gfx::destroy_buffer(device, b_cases);
+  gfx::destroy_buffer(device, b_out);
+  device.destroy();
+#else
+  MESSAGE("no clast probe in this build");
+#endif
+}
+
+TEST_CASE("water channel: a bed's clasts break the riffle's surface and nothing else") {
   if (!gfx_device_here()) return;
   const test::TempDir tmp("water_channel_relief");
   const std::string plain = tmp.file("plain.json");
@@ -220,12 +361,8 @@ TEST_CASE("water channel: a bed's clasts break the brook's surface and nothing e
   const std::string boulders = tmp.file("boulders.json");
   REQUIRE(write_brook(plain, ""));
   REQUIRE(write_brook(zero, R"(, "bed_sigma_m": 0, "bed_grain_m": 0)"));
-  // A boulder bed: clasts half a metre across, 15 cm rms. Under the brook's 0.35 to 0.5 m at 2.4
-  // to 3.7 m/s at the surface, the first octave (k = 2 pi / 1 m) keeps 0.118 of the bed at the
-  // head (cosh 3.14 - 0.271 sinh 3.14 = 8.47): 1.8 cm, an rms slope near 0.11, beside the
-  // detail's 0.005; 10 cm clasts there would keep 4e-5 (kh 11 to 16), which is why the bed is
-  // boulders.
-  REQUIRE(write_brook(boulders, R"(, "bed_sigma_m": 0.15, "bed_grain_m": 0.5)"));
+  // A gravel bed, 4 cm rms decorrelating over 8 cm (write_brook has what it stands).
+  REQUIRE(write_brook(boulders, R"(, "bed_sigma_m": 0.04, "bed_grain_m": 0.08)"));
   gfx::Device device;
   std::string error;
   REQUIRE_MESSAGE(device.create(gfx::DeviceOptions{}, &error), error);
@@ -244,7 +381,7 @@ TEST_CASE("water channel: a bed's clasts break the brook's surface and nothing e
   // **On**: the channel's pixels move and no other pixel does (a channel's sheet casts no shadow
   // and stops no ray, S108; nothing else reads its material's two slots). And the surface is
   // broken: the summed difference in luma between horizontal neighbours that are both the
-  // channel's grows, since a mirror of the sky is smooth from pixel to pixel and a relief of 0.11
+  // channel's grows, since a mirror of the sky is smooth from pixel to pixel and a relief of 0.085
   // rms slope sends each pixel's reflection to another part of the sky and the banks.
   const CapturedFrame& b = shots[2].frame;
   const u32 pixels = a.width * a.height;
