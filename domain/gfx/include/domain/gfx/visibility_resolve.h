@@ -1488,8 +1488,9 @@ struct ResolveParams {
   // resolve_half_sun.slang from this same block and read by the resolve's sun query; 0 is none —
   // every pixel traces its own ray, as the resolve always did, and the two words are not read. Only
   // the ray-traced modules read the row. A new 16-byte row: the block grew from 480 to 496 bytes.
-  // Under the sun pass (R283, `k_resolve_diagnose_sun_pass`) it holds the pass's mask instead, a
-  // bit a pixel (`sun_pass_words_per_row`), and the two column words are not read.
+  // Under the sun pass (R283, `k_resolve_diagnose_sun_pass`) the view's blocks are followed by the
+  // pass's mask, a bit a pixel (`sun_pass_words_per_row`), `half_rate_blocks` words in (R288): the
+  // half pass keeps its columns beside it, and a view it leaves at full rate names [0, width).
   u64 half_sun = 0;
   u32 half_x0 = 0;
   u32 half_x1 = 0;

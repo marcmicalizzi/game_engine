@@ -1394,8 +1394,9 @@ class SceneRenderer {
     u32 depth_width = 0;       // the depth image's size: the whole target, every view's rectangle
     u32 depth_height = 0;
     // The half pass's answers, one u32 per 2x2 block of every view's region, back to back (R126;
-    // renderer.md, "A shading rate by region"): made by the first frame that records the pass,
-    // so a frame at full rate keeps none resident.
+    // renderer.md, "A shading rate by region"), each view's followed by the sun pass's mask, a bit
+    // a pixel (R283, R288): made by the first frame that records either pass, so a frame at full
+    // rate keeps none resident.
     gfx::BufferResource half;
     u64 half_words = 0;
     Vector<ViewTarget> views;

@@ -117,6 +117,13 @@ uint half_sun_block(ResolveParams* params, uint2 block) {
 // that perturbs nothing — no normal map, no layered ground, no ground detail, not foliage — whose
 // shading normal is the interpolated one turned to the triangle's side, and traces every other.
 // A pixel that asks nothing reads 0, lit, which the resolve never reads.
+//
+// **Beside the half pass** (R288): on a frame the half pass also runs — a frame wider than 2.5:1,
+// whose outer thirds it takes by default — it runs first and this pass reads its blocks: a pixel
+// whose block it took for the pixel's pair asks nothing here, since the resolve takes the block's
+// answer for it (`sun_pass_said_blocked`) as it does with the switch off. So the side columns keep
+// the half pass's picture and its quarter of the rays, and this pass traces exactly the pixels the
+// resolve would have traced itself. Its mask lies behind the blocks (`sun_pass_mask`).
 bool sun_pass_pixel(ResolveParams* params, uint2 p) {
   if (p.x >= params->width || p.y >= params->height) return false;
   if (params->mode != 3u && params->mode != 6u) return false;
@@ -133,6 +140,10 @@ bool sun_pass_pixel(ResolveParams* params, uint2 p) {
   if (value == 0) return false;
   const uint id = uint(value & 0xffffffffu);
   const uint pair = id >> 8;
+  // R288: the half pass's block, taken for this pair, answers this pixel in the resolve. The same
+  // function with the same pixel and pair the resolve passes it, so the two agree on every pixel; a
+  // view with no half-rate columns says `k_half_none` before it reads a block.
+  if (half_sun_answer(params, p, pair) != k_half_none) return false;
   uint2 entry;
   if (params->pairs != 0) {
     entry = ((uint2*)params->pairs)[pair];
@@ -193,7 +204,8 @@ void sun_pass_main(uint3 id : SV_DispatchThreadID, uint3 local : SV_GroupThreadI
   GroupMemoryBarrierWithGroupSync();
   const uint pitch = (params->width + 31u) >> 5;
   if (local.x == 0u && id.y < params->height) {
-    ((uint*)params->half_sun)[id.y * pitch + (id.x >> 5)] = g_sun_words[local.y];
+    // R288: behind the half pass's blocks in the view's one buffer.
+    sun_pass_mask(params)[id.y * pitch + (id.x >> 5)] = g_sun_words[local.y];
   }
 }
 
