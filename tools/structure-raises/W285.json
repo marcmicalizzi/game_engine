@@ -1,0 +1,12 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W285",
+  "reason": "W285: the measurement of the placements' commit and growth parts: five trace stages in a growth's path of gpu_scene.cpp, and the two page paragraphs that name every stage and the staging walk's long frames by kind",
+  "date": "2026-12-16",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.gpu_scene_cpp.lines": 5,
+    "page:docs/subsystems/renderer.md": 1269,
+    "page:docs/subsystems/world.md": 1556
+  }
+}

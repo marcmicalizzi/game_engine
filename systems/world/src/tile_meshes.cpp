@@ -1,4 +1,5 @@
 #include <core/log/log.h>
+#include <core/profiling/startup_trace.h>  // stages only: timing, never logic
 #include <core/time/time.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/world/tile_meshes.h>
@@ -295,6 +296,7 @@ void TileMeshes::withhold(u32 slot) {
       return;
     }
   }
+  ENGINE_STARTUP_STAGE("meshes shelve");  // its host copy freed here (W285)
   release_textures(entry);  // the scene may let a texture go that only this mesh wanted
   // Built again and refused by its own admission: that build is thrown away (R218 review, L4).
   if (entry.reserved && entry.refused == commit_) ++stats_.rebuilds_refused;
@@ -313,6 +315,10 @@ void TileMeshes::begin_commit(bool whole) {
   whole_ = whole;
   commit_admissions_ = 0;
   commit_bytes_ = 0;
+  // **A commit's parts are stages of the trace** (W285; world.md, "What a commit's meshes cost"):
+  // the builds collected, each admission, each texture's read, images and upload, each mesh
+  // shelved, retired or dropped, and the end. A stage costs one relaxed load with the trace off.
+  ENGINE_STARTUP_STAGE("meshes collect");
   collect(whole);
 }
 
@@ -389,6 +395,7 @@ bool TileMeshes::release_farther_reservation(u32 asking) {
   ++stats_.reservations_taken;
   if (entry.collected && entry.state.load(std::memory_order_acquire) == State::built &&
       !entry.shelved) {
+    ENGINE_STARTUP_STAGE("meshes shelve");  // its host copy freed here (W285)
     release_textures(entry);
     entry.textures_in = 0;
     entry.data = renderer::PlacementMeshData{};
@@ -424,6 +431,7 @@ bool TileMeshes::admit_textures(Entry& entry) {
       // The scene held it when the mesh was built and has let it go since: read now, on this
       // thread, which is the one case a commit reads a file.
       std::string why;
+      ENGINE_STARTUP_STAGE("meshes texture read");  // a file read on the committing thread (W285)
       (void)renderer::read_placement_texture(options_, texture.key, texture.data, &why);
     }
     const u64 bytes = there ? 0 : texture.staged_bytes();
@@ -433,7 +441,11 @@ bool TileMeshes::admit_textures(Entry& entry) {
       return false;
     }
     std::string why;
-    const TileMeshSink::Texture got = sink_.texture(sink_.context, texture, &why);
+    TileMeshSink::Texture got = TileMeshSink::Texture::refused;
+    {
+      ENGINE_STARTUP_STAGE("meshes texture");  // its images made and its levels staged (W285)
+      got = sink_.texture(sink_.context, texture, &why);
+    }
     if (got != TileMeshSink::Texture::held) {
       if (got == TileMeshSink::Texture::need_bytes) why = "its built texture could not be read";
       release_textures(entry);
@@ -537,7 +549,12 @@ TileMeshes::Admit TileMeshes::admit(u32 slot) {
   const i64 start = time::monotonic_ns();
   std::string why;
   reserve(entry, false);  // in, or failed: either way it holds no room of the table's
-  if (sink_.admit != nullptr && !sink_.admit(sink_.context, scene_mesh(slot), entry.data, &why)) {
+  bool refused_by_sink = false;
+  if (sink_.admit != nullptr) {
+    ENGINE_STARTUP_STAGE("meshes admit");  // its streams staged for the device (W285)
+    refused_by_sink = !sink_.admit(sink_.context, scene_mesh(slot), entry.data, &why);
+  }
+  if (refused_by_sink) {
     entry.state.store(State::failed, std::memory_order_release);
     entry.error = why;
     --stats_.waiting;
@@ -555,9 +572,12 @@ TileMeshes::Admit TileMeshes::admit(u32 slot) {
   // The scene has it: the host's copy of the streams goes (a mesh let go and wanted again comes
   // back out of the cache), and so do the table's references on its textures — the mesh holds its
   // own from here until it is retired.
-  release_textures(entry);
-  entry.textures_in = 0;
-  entry.data = renderer::PlacementMeshData{};
+  {
+    ENGINE_STARTUP_STAGE("meshes admitted freed");  // the host copy's free (W285)
+    release_textures(entry);
+    entry.textures_in = 0;
+    entry.data = renderer::PlacementMeshData{};
+  }
   entry.state.store(State::resident, std::memory_order_release);
   used_clusters_ += entry.clusters;
   ++commit_admissions_;
@@ -575,6 +595,7 @@ TileMeshes::Admit TileMeshes::admit(u32 slot) {
 
 // The entry's slot back, whatever state it is in (never while its build runs).
 void TileMeshes::drop(u32 slot) {
+  ENGINE_STARTUP_STAGE("meshes drop");  // the entry and whatever it still holds freed (W285)
   Entry& entry = *entries_[slot];
   const State now = entry.state.load(std::memory_order_acquire);
   if (entry.collected && now == State::built) {
@@ -595,6 +616,7 @@ void TileMeshes::drop(u32 slot) {
 }
 
 void TileMeshes::retire(u32 slot, bool for_room) {
+  ENGINE_STARTUP_STAGE("meshes retire");  // the scene's retirement and the drop under it (W285)
   Entry& entry = *entries_[slot];
   if (sink_.retire != nullptr) sink_.retire(sink_.context, scene_mesh(slot));
   used_clusters_ -= entry.clusters;
@@ -627,6 +649,7 @@ bool TileMeshes::evict_lingering() {
 }
 
 void TileMeshes::end_commit() {
+  ENGINE_STARTUP_STAGE("meshes end commit");
   in_commit_ = false;
   for (u32 slot = 0; slot < entries_.size(); ++slot) {
     if (entries_[slot] == nullptr) continue;

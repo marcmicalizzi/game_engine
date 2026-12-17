@@ -995,6 +995,7 @@ void GpuScene::note_fresh(u32 begin, u32 end) {
 }
 
 bool GpuScene::create_table_set(TableSet& set, std::string* error) {
+  ENGINE_STARTUP_STAGE("tiles table set made");  // a growth's part (W285)
   set.pending.clear();
   set.all = true;
   set.shift.clear();
@@ -1970,6 +1971,7 @@ void GpuScene::settle_first_pairs(u32 begin, u32 end) {
 }
 
 void GpuScene::reserve_shift_lists() {
+  ENGINE_STARTUP_STAGE("tiles run lists reserved");  // a growth's part (W285)
   const u32 tail =
       instance_capacity_ > static_instances_ ? instance_capacity_ - static_instances_ : 0u;
   for (Vector<PairShift>* runs :
@@ -2030,7 +2032,9 @@ bool GpuScene::fit_tables(TileChange& change, Vector<gfx::BufferResource>* retir
   const u32 pair_end = layout_.pair_end();
   const u32 inst_end = layout_.instance_end();
   bool sets_again = false;
+  // A growth's parts are stages (W285; renderer.md, "What a hand-over's parts cost").
   if (pair_end > pair_stride_) {
+    ENGINE_STARTUP_STAGE("tiles stride grown");
     u64 stride = u64{pair_end} + u64{pair_end} / 2;
     stride = (stride + 4095) / 4096 * 4096;
     if (stride > pair_limit_) stride = pair_limit_;
@@ -2057,6 +2061,7 @@ bool GpuScene::fit_tables(TileChange& change, Vector<gfx::BufferResource>* retir
     sets_again = true;
   }
   if (inst_end > instance_capacity_) {
+    ENGINE_STARTUP_STAGE("tiles capacity grown");
     instance_capacity_ = grown_instance_capacity(inst_end);
     sets_again = true;
     // The tail's trees' per-slot arrays follow the slots, so tiles that come and go inside the

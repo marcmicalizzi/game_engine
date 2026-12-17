@@ -13,6 +13,7 @@
 // for its mesh and no frame is handed an instance of a mesh that is not there.
 #include <core/jobs/job_system.h>
 #include <core/json/json.h>
+#include <core/profiling/startup_trace.h>
 #include <systems/renderer/scene.h>
 #include <systems/world/placement_tiles.h>
 #include <systems/world/scene_consumers.h>
@@ -23,6 +24,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <string>
 #include <thread>
 #include <tile_mesh_fixture.h>
@@ -975,5 +977,83 @@ TEST_CASE("tile meshes: a refusal reservations cannot answer takes none") {
   CHECK(placements.stats().mesh_starved != 0);
   CHECK(s.reservations_taken == taken);
   CHECK(s.reserved_clusters == reserved);  // the edge's rock keeps its build and its room
+  CHECK(told.violations == 0);
+}
+
+// W285 (world.md, "What a commit's meshes cost"): a commit's meshes are stages of the trace, one a
+// mesh the scene admitted and one a mesh it retired, each under the placements' own stage, so a
+// flight's trace names what the frame record's `world.meshes_ms` spent. The second case's walk with
+// no linger: two admissions and one retirement. With the stages taken out every count is 0.
+TEST_CASE("tile meshes: a commit's admissions and retirements are stages of the trace") {
+  test::TempDir tmp{"engine_world_tile_meshes_trace"};
+  const renderer::SceneData scene = scene_of(tmp, R"({"reach":4,"n":10,"share":2})");
+  Recorder told;
+  PlacementTiles placements;
+  PlacementTilesConfig config;
+  config.ring_count = 1;
+  std::string error;
+  REQUIRE_MESSAGE(placements.create(scene, config, &error), error);
+  placements.set_meshes(room(16, 1u << 20, 0), told.sink());
+  placements.set_run_sink(&Recorder::runs, &told);
+  World world(ring(0.5f));
+  add_scene_consumers(world, nullptr, &placements);
+  profiling::TraceOptions options;
+  options.sample_ms = 0;  // no sampler thread: the stages alone
+  options.capacity = 4096;
+  REQUIRE(profiling::trace_start(options));
+  step(world, placements, at(0, 0), 0);
+  step(world, placements, at(1, 0), 1);
+  step(world, placements, at(2, 0), 2);
+  profiling::trace_stop();
+  Vector<profiling::TraceEvent> events;
+  profiling::trace_snapshot(events);
+  const u32 dropped = profiling::trace_dropped();
+  profiling::trace_reset();
+  CHECK(dropped == 0);
+  REQUIRE(told.admissions == 2);
+  REQUIRE(told.retirements == 1);
+  const auto named = [](const profiling::TraceEvent& e, const char* name) {
+    return e.kind == profiling::TraceKind::stage && std::strcmp(e.name, name) == 0;
+  };
+  // Whether a stage has an ancestor of `name`, walking the parents by id.
+  const auto under = [&events, &named](const profiling::TraceEvent& e, const char* name) {
+    u32 parent = e.parent;
+    for (u32 depth = 0; depth < 64 && parent != profiling::k_trace_none; ++depth) {
+      const profiling::TraceEvent* found = nullptr;
+      for (const profiling::TraceEvent& other : events) {
+        if (other.kind == profiling::TraceKind::stage && other.id == parent) found = &other;
+      }
+      if (found == nullptr) return false;
+      if (named(*found, name)) return true;
+      parent = found->parent;
+    }
+    return false;
+  };
+  u32 admits = 0;
+  u32 admits_under = 0;
+  u32 retires = 0;
+  u32 retires_under = 0;
+  u32 commits = 0;
+  u32 meshes = 0;
+  for (const profiling::TraceEvent& e : events) {
+    if (named(e, "meshes admit")) {
+      ++admits;
+      admits_under += under(e, "placements meshes") ? 1u : 0u;
+    } else if (named(e, "meshes retire")) {
+      ++retires;
+      retires_under += under(e, "placements commit") ? 1u : 0u;
+    } else if (named(e, "placements commit")) {
+      ++commits;
+    } else if (named(e, "placements meshes")) {
+      ++meshes;
+    }
+  }
+  CHECK(admits == told.admissions);
+  CHECK(admits_under == admits);
+  CHECK(retires == told.retirements);
+  CHECK(retires_under == retires);
+  // Every commit's meshes are one stage of it.
+  CHECK(commits > 0);
+  CHECK(meshes == commits);
   CHECK(told.violations == 0);
 }
