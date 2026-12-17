@@ -218,6 +218,7 @@ bool edge_kinds(const Config& config, std::span<Edge> out) noexcept {
 
 Solver::Solver(const Config& config) : config_(config) {
   ENGINE_ASSERT(config_.carried <= k_max_carried, "water_state: too many carried quantities");
+  ENGINE_ASSERT(config_.push_cap_cells >= 0.0, "water_state: the push's cap is negative or NaN");
   if (config_.carried > k_max_carried) config_.carried = k_max_carried;
   if (config_.rows_per_job == 0) config_.rows_per_job = 1;
   cells_ = config_.nx * config_.ny;
