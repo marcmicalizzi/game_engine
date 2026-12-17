@@ -420,9 +420,28 @@ struct CullParams {
   u64 field_deform = 0;
   u64 field_motion = 0;
   u32 field_cut = 0;
-  u32 field_pad[3] = {};
+  // **R188 stages 0 and 2** (docs/experiments/instance-hierarchy.md, "Stages 0 and 2 as written"),
+  // in the block's last pad words, so its size and every other offset are unchanged.
+  // `cull_flags` (`k_cull_census`): the instance pass adds its survivors to the pad word of its
+  // run's `items`, and the instance pass from node items the slots it tested to the pad word of its
+  // run's `node_items`, for the census the renderer reads back; 0 writes neither, as before.
+  // `retest`, set only on a camera view's two occlusion blocks (both the same list): a u32 count, a
+  // pad word, then u32 ids. Pass 1 appends to it every instance (with `nodes` 0) or node it did
+  // not reject by a test pass 2 repeats with the same inputs — its survivors and its Hi-Z
+  // rejections — and pass 2 tests the listed ids alone, through a dispatch folded from the count.
+  // 0, and every cascade's and single pass's block, tests every instance or node, as before.
+  u32 cull_flags = 0;
+  u64 retest = 0;
 };
 static_assert(sizeof(CullParams) == 1888);
+static_assert(offsetof(CullParams, cull_flags) == 1876);
+static_assert(offsetof(CullParams, retest) == 1880);
+inline constexpr u32 k_cull_census = 1u;
+// What a run's instance or node test said (cluster_cull.slang, `instance_verdict`): rejected by a
+// test whose inputs the two occlusion passes of a view share, rejected by the Hi-Z alone, or kept.
+inline constexpr u32 k_cull_rejected = 0u;
+inline constexpr u32 k_cull_hidden = 1u;
+inline constexpr u32 k_cull_kept = 2u;
 static_assert(offsetof(CullParams, sky_facing) == 1752);
 static_assert(offsetof(CullParams, pairs) == 1760);
 static_assert(offsetof(CullParams, items) == 1768);

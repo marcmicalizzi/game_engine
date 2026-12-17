@@ -899,6 +899,12 @@ bool cull_nodes_tunable() noexcept;
 // instance's sphere is inside its node's and counts the ones that are not
 // (`SceneRenderer::cull_node_guard`).
 bool cull_node_guard_tunable() noexcept;
+// `renderer.cull.census` (false): every cull run's node and instance passes are counted, copied out
+// and summed (`SceneRenderer::cull_census`; R188 stage 0).
+bool cull_census_tunable() noexcept;
+// `renderer.cull.retest` (false): with occlusion's two passes, the second tests only what the first
+// kept or rejected by the Hi-Z alone (R188 stage 2; docs/experiments/instance-hierarchy.md).
+bool cull_retest_tunable() noexcept;
 // What the frame actually shadows with, as a summary reports it: "rt", "csm", "hybrid", or "off".
 const char* resolved_shadow_name(const ResolvedSettings& resolved) noexcept;
 // "none", "identity", "wave", or "lattice" into `deform` and `deform_kind`.

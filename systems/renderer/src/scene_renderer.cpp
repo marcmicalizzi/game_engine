@@ -3023,8 +3023,8 @@ void SceneRenderer::collect_slot(u32 slot) {
                   last.gpu_clas + last.gpu_blas + last.gpu_tlas + cache_ms(timer_) +
                   timer_.ms("far tlas instances") + timer_.ms("far tlas");
     // The instance passes and the meshes' spheres are the cull's (R16, R173): counted in its zones.
-    last.gpu_cull += timer_.ms("cull instances") + timer_.ms("mesh bounds");
-    last.gpu_shadow_cull = timer_.ms("shadow cull") + timer_.ms("shadow cull instances");
+    last.gpu_cull += cull_zones_ms(timer_, k_cull_zones) + timer_.ms("mesh bounds");  // R188 s0
+    last.gpu_shadow_cull = timer_.ms("shadow cull") + cull_zones_ms(timer_, k_shadow_cull_zones);
     last.gpu_shadow = last.gpu_shadow_cull + timer_.ms("shadow");
     last.gpu_pair_expand = timer_.ms("pair expand");
     last.gpu_tables = timer_.ms("table carry") + timer_.ms("pair shift") + timer_.ms("table copy") +
@@ -4146,10 +4146,10 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     mask_tables.attributes = scene.attributes.address;
   }
   const u32 cascade_runs = csm ? scene.shadow_cascades() : 0u;
-  if (!cull_instances_->prepare(*device_, frames_, cull_instances_tunable() && settings.cull,
-                                views * 2 + cascade_runs, instance_count, pair_count,
-                                scene.meshes.size, scene.meshes.address, !records_.meshes.empty(),
-                                error) ||  // R16, R173
+  if (!cull_instances_->prepare(*device_, frames_, cull_instances_tunable() && settings.cull, views,
+                                cascade_runs, cull_retest_tunable() && occlusion, instance_count,
+                                pair_count, scene.meshes.size, scene.meshes.address,
+                                !records_.meshes.empty(), error) ||  // R16, R173, R188 stage 2
       !cull_instances_->prepare_nodes(*device_, frames_, cull_nodes_tunable(), scene, tables_,
                                       records_, slot, cull_node_guard_tunable(), error))  // R188
     return false;
@@ -6385,9 +6385,9 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     read_scene(b, gfx::Access::ComputeRead, false);
   };
   auto add_cull = [&](u32 block, u32 list) {
-    cull_instances_->add_instance_pass(graph, "cull instances", params_[slot].address, block, 2,
-                                       views, instance_count, occlusion ? rg_hiz : gfx::RgBuffer{},
-                                       cull_reads);
+    cull_instances_->add_instance_pass(  // R188 stage 2: pass 1 lists, pass 2 reads
+        graph, k_cull_zones, block == 0 ? CullRetest::write : CullRetest::read,
+        params_[slot].address, block, 2, views, occlusion ? rg_hiz : gfx::RgBuffer{}, cull_reads);
     graph.add_pass(
         "cull", gfx::PassKind::Compute,
         [&, list](gfx::PassBuilder& b) {
@@ -6770,8 +6770,8 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   auto add_shadow_maps = [&]() {
     const u32 count = cascades_drawn;
     if (count == 0) return;
-    cull_instances_->add_instance_pass(graph, "shadow cull instances", params_[slot].address,
-                                       views * 2, 1, count, instance_count, gfx::RgBuffer{},
+    cull_instances_->add_instance_pass(graph, k_shadow_cull_zones, CullRetest::none,
+                                       params_[slot].address, views * 2, 1, count, gfx::RgBuffer{},
                                        cull_reads);
     graph.add_pass(
         "shadow cull", gfx::PassKind::Compute,

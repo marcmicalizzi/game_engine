@@ -154,8 +154,11 @@ bool CullNodes::prepare(const gfx::Device& device, gfx::FrameContext& frames, bo
   if (!items.buffer.valid() || items.size < item_bytes) {
     if (items.buffer.valid()) frames.defer_destroy(items);
     items = gfx::BufferResource{};
-    if (!gfx::create_buffer(device, item_bytes, k_storage | gfx::BufferUsage::TransferDst, false,
-                            items, error)) {
+    // TransferSrc: the census copies each run's two words out (R188 stage 0).
+    if (!gfx::create_buffer(
+            device, item_bytes,
+            k_storage | gfx::BufferUsage::TransferDst | gfx::BufferUsage::TransferSrc, false,
+            items, error)) {
       return false;
     }
   }
@@ -203,8 +206,9 @@ void CullNodes::import_and_reset(gfx::RenderGraph& graph) {
       "cull node items reset", gfx::PassKind::Transfer,
       [&](gfx::PassBuilder& b) { b.write(rg_items, gfx::Access::TransferWrite); },
       [this](gfx::CommandList cb, gfx::RenderGraph&) {
+        // The count and the pad word behind it, which the census counts tested slots into.
         for (u32 r = 0; r < runs; ++r)
-          cb.fill_buffer(items.buffer, run_items(r) - items.address, sizeof(u32), 0u);
+          cb.fill_buffer(items.buffer, run_items(r) - items.address, 2u * sizeof(u32), 0u);
       });
 }
 
