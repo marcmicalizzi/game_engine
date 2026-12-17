@@ -1,0 +1,17 @@
+{
+  "sward": {
+    "species": "kentucky_bluegrass",
+    "seed": 23801,
+    "blades_m2": 1024,
+    "leaves_per_tiller": 4,
+    "tillers_per_clump": 4,
+    "clumpiness": 0.0,
+    "growth_min": 0.6,
+    "cut_height_m": 0.075,
+    "cut_variation": 0.0,
+    "card_px": 128,
+    "triangle_budget": 10500,
+    "mix": [{"species": "perennial_ryegrass", "share": 0.2}, {"species": "red_fescue", "share": 0.2}]
+  },
+  "species": "sward"
+}
