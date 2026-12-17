@@ -657,6 +657,115 @@ TEST_CASE("resolve: the wet ground's walk counted into the pixels' codes") {
   CHECK(odd == 0u);
 }
 
+// The basin with a wind on it, so its record runs a swash (shore_scene_tests.cpp, swash_scene), and
+// a brook beside it whose stretches make the banks' tree (S99): the brook of
+// wet_ground_scene_tests.cpp moved to z = 20, across the middle of the counts' view.
+constexpr const char* k_basin_and_brook = R"({
+  "format": "engine.scene.v1",
+  "name": "resolve-wet-count-banks-test",
+  "terrain": {"size": 129, "extent": 64, "seed": 2, "dune_height": 0,
+              "basins": [{"center": [0, 0], "radius": 14, "depth": 4}]},
+  "water": [{"name": "basin", "level_m": -1.5, "open": true,
+             "shape": {"fill": {"seed": [0, 0, 0], "max_extent_m": 30}},
+             "wind_follow": false, "wave_amplitude_m": 0.03, "wave_length_m": 1.5,
+             "wind_m_s": 8, "fetch_km": 2, "wet_m": 1.0, "foam_m": 0.6}],
+  "water_channels": [{"name": "brook",
+    "points": [[4, 0.5, 20], [16, 0.4, 20], [28, 0.3, 20]],
+    "width_m": [3, 3, 3], "depth_m": [0.5, 0.5, 0.5], "slope": [0.008, 0.008, 0.008],
+    "discharge_m3s": [1.5, 1.5, 1.5], "speed_mps": [1.0, 1.0, 1.0],
+    "froude": [0.45, 0.45, 0.45], "wet_left_m": [1.5, 1.5, 1.5],
+    "wet_right_m": [1.5, 1.5, 1.5], "flags": [0, 0, 0], "seed": 3}]
+})";
+
+// **R330's count over the banks' tree and a swash** (the second reader's point, 2026-12-16): the
+// case above has one record and no tree, so it cannot tell whether the tree's tests, a stretch's
+// square or a swash are counted. Here the basin's record runs a swash and a brook's stretches make
+// a tree; the same renderer captures the codes with the banks walked and with them skipped
+// (`renderer.water.banks`, read per frame). Fails, each check alone, if the tree's tests are not
+// counted into blue (`++g_wet_tests`), a stretch's square into red (`++g_wet_boxes` in the tree's
+// loop), or a swash into green's low bits (`++g_wet_swashes`).
+TEST_CASE("resolve: the wet ground's walk counted over a banks' tree and a swash") {
+  gfx::Device device;
+  std::string error;
+  if (!device.create(renderer_test::device_options(), &error)) {
+    REQUIRE_MESSAGE(renderer_test::device_profile().empty(), error);
+    MESSAGE("renderer unavailable here: " << error);
+    return;
+  }
+  if (!device.features().buffer_int64_atomics) {
+    MESSAGE("no 64-bit buffer atomics here");
+    return;
+  }
+  const test::TempDir tmp("resolve_wet_count_banks");
+  ScopedTunable sweep("renderer.resolve.sweep", "0");
+  ScopedTunable diagnose("renderer.resolve.diagnose", "0");
+  ScopedTunable banks("renderer.water.banks", "on");
+  const std::string path = tmp.file("basin_and_brook.json");
+  {
+    std::ofstream file(path, std::ios::binary);
+    file << k_basin_and_brook;
+  }
+  SceneDesc desc;
+  REQUIRE_MESSAGE(read_scene_file(path, desc, error), error);
+  desc.ddc = tmp.file("ddc");
+  SceneData data;
+  REQUIRE_MESSAGE(load_scene(desc, data, error), error);
+  RenderSettings settings;
+  settings.shadows = ShadowMode::Off;
+  ResolvedSettings resolved;
+  resolve_settings(settings, device.features(), &data, resolved);
+  REQUIRE(check_availability(resolved, device.features()) == RenderAvailability::Ok);
+  REQUIRE(!resolved.shadows);
+  GpuScene scene;
+  REQUIRE_MESSAGE(scene.create(device, data, resolved, &error), error);
+  REQUIRE(scene.has_water());
+  SceneRenderer::Desc rd;
+  rd.width = 480;
+  rd.height = 320;
+  diagnose.set("536870912");
+  SceneRenderer counted;
+  REQUIRE_MESSAGE(counted.create(device, scene, resolved, rd, &error), error);
+  diagnose.set("0");
+  REQUIRE((counted.resolve_diagnose() & gfx::k_resolve_diagnose_wet_count) != 0u);
+  FrameDesc frame;
+  frame.camera.position = WorldPos{-14.0, 12.0, -14.0};
+  frame.camera.target = WorldPos{40.0, -6.0, 40.0};
+  frame.sky_time_s = 0.0;
+  frame.world_time_s = 3.0;
+  CaptureChannels channels;
+  CapturedFrame walked;
+  REQUIRE_MESSAGE(counted.capture(frame, channels, walked, &error), error);
+  banks.set("off");
+  CapturedFrame skipped;
+  REQUIRE_MESSAGE(counted.capture(frame, channels, skipped, &error), error);
+  banks.set("on");
+  const u32 pixels = walked.width * walked.height;
+  REQUIRE(walked.color.size() == u64{pixels} * 4u);
+  REQUIRE(skipped.color.size() == walked.color.size());
+  u32 ground = 0;
+  u32 tested = 0;          // blue past the ground's 1: a tree record tested
+  u32 tested_skipped = 0;  // the same with the banks skipped
+  u32 stretched = 0;       // more boxes with the tree walked than without: a stretch's square
+  u32 swashed = 0;         // green's low bits: a swash asked
+  for (u32 p = 0; p < pixels; ++p) {
+    const u64 at = u64{p} * 4;
+    ground += walked.color[at + 2] >= gfx::k_wet_count_ground ? 1u : 0u;
+    tested += walked.color[at + 2] > gfx::k_wet_count_ground ? 1u : 0u;
+    tested_skipped += skipped.color[at + 2] > gfx::k_wet_count_ground ? 1u : 0u;
+    stretched += walked.color[at] > skipped.color[at] ? 1u : 0u;
+    swashed += (walked.color[at + 1] & 127u) != 0u ? 1u : 0u;
+  }
+  MESSAGE("wet count over the banks: "
+          << ground << " ground px, " << tested << " testing the tree (" << tested_skipped
+          << " with it skipped), " << stretched << " inside a stretch's square, " << swashed
+          << " asking a swash");
+  CHECK(ground > 1000u);
+  CHECK(tested > 1000u);
+  CHECK(tested_skipped == 0u);
+  CHECK(stretched > 100u);
+  CHECK(swashed > 100u);
+}
+
 // **R325's shortcut**, the long form (ENGINE_WATER_RESOLVE_LONG_CASES=1; roadmap T325): a water
 // pixel's reflected hit shaded by fewer terms. On the basin with a
 // layered ground (one tinted layer, which the full form's hit takes through the layers' blend and
