@@ -93,6 +93,10 @@ bool sward_crown_kinds(const Sward& params, Vector<u8>& out);
 // What the ground's height image is scaled to (and a cook's `ground_height_scale_m`): the longest
 // `length_max_m` of the recipe's kinds, its lead's with no mix. 0 for a recipe naming no profile.
 f64 sward_height_scale_m(const Sward& params) noexcept;
+// How many times its species' width kind `kind` of the recipe is drawn at: 0 the lead (what
+// `sward_drawn_width_scale(params)` gives), 1.. the mix's entries in order; 1 past the last kind or
+// for a recipe out of range.
+f64 sward_kind_drawn_width_scale(const Sward& params, u32 kind) noexcept;
 bool sward_in_range(const Sward& params, std::string& error);
 bool solve_sward(const Sward& params, assets::MeshData& out, TreeReport* report, std::string* error,
                  Motion* motion, TreeLevels* levels = nullptr,

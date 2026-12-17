@@ -243,8 +243,11 @@ table (`kentucky_bluegrass`, `creeping_bentgrass`, `chewings_fescue`, `hard_fesc
 `annual_bluegrass`). A crown is one kind, the kinds' crowns their shares to one crown by the largest
 remainder, dealt by a shuffle in a stream of its own (`sward_crown_kinds`); each leaf takes its
 kind's ranges, stance and widening against the floor, counted along its own kind's leaves; the
-coarse and card errors are the widest and longest kind's, and the ground's undrawn leaves and height
-scale (`sward_height_scale_m`) the kinds'. A sod's only; empty is every recipe before it, its bytes
+coarse and card errors are the kinds' widest and longest leaves at their shares (the lead's with no
+mix), the far forms' size the longest kind's, and the ground's undrawn leaves and height scale
+(`sward_height_scale_m`) the kinds'; a cook's provenance adds each kind's `drawn_width_scales`
+(`sward_kind_drawn_width_scale`). Shares beside the lead sum to at most 0.99, with a millionth of
+slack for their f32s. A sod's only; empty is every recipe before it, its bytes
 and its key unchanged, so `k_sward_version` does not move. The kinds' colour waits on section 41's
 reader (G245) ([a lawn of several kinds](../experiments/grass-kinds.md#9-a-lawn-of-several-kinds-g238);
 recipes in [`content/test-scenes/lawn/`](../../content/test-scenes/lawn/README.md)).

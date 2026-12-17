@@ -2,8 +2,11 @@
 #include <domain/flora/sward.h>
 
 #include <doctest/doctest.h>
+#include <test_paths.h>
 
 #include <cmath>
+#include <fstream>
+#include <sstream>
 #include <string>
 
 // G238: a lawn of several kinds in one sward, a seed mix of up to four profiles by their shares of
@@ -160,9 +163,12 @@ TEST_CASE("sward mix: each kind keeps its own one leaf in its widening at the fl
   CHECK(report.sprays == expected);
 }
 
-TEST_CASE("sward mix: the levels' errors and the ground's height are the largest kind's (G238)") {
-  // Red fescue (1 mm at its widest, 40 cm at its longest) with tall fescue (13 mm, 70 cm) at a
-  // third: the coarse rung's error is twice the widest leaf of either, the card's half the longest.
+TEST_CASE("sward mix: the levels' errors are the kinds' at their shares, the ground the longest's "
+          "(G238)") {
+  // Red fescue (1 mm at its widest, 40 cm at its longest) with tall fescue (13 mm, 70 cm) at 0.3:
+  // the coarse rung's error is twice the shares' mean widest leaf, 2 (0.7 x 1 + 0.3 x 13) = 9.2 mm,
+  // the card's half their mean longest, (0.7 x 40 + 0.3 x 70) / 2 = 24.5 cm; the ground's height
+  // image is scaled to the longest leaf of either, 70 cm.
   flora::Sward p;
   p.species = "red_fescue";
   p.fit_lods = false;
@@ -175,8 +181,21 @@ TEST_CASE("sward mix: the levels' errors and the ground's height are the largest
   std::string error;
   REQUIRE_MESSAGE(flora::solve_sward(p, mesh, &report, &error, &motion, &levels), error);
   REQUIRE(levels.levels.size() == 2);
-  CHECK(levels.levels[0].error == .013f * 2);
-  CHECK(levels.levels[1].error == .70f * .5f);
+  CHECK(levels.levels[0].error == doctest::Approx(.0092).epsilon(1e-5));
+  CHECK(levels.levels[1].error == doctest::Approx(.245).epsilon(1e-5));
+  // With no mix the errors are the lead's own, as before G238.
+  flora::Sward alone = p;
+  alone.mix.clear();
+  assets::MeshData lead_mesh;
+  flora::Motion lead_motion;
+  flora::TreeReport lead_report;
+  flora::TreeLevels lead_levels;
+  REQUIRE_MESSAGE(flora::solve_sward(alone, lead_mesh, &lead_report, &error, &lead_motion,
+                                     &lead_levels),
+                  error);
+  REQUIRE(lead_levels.levels.size() == 2);
+  CHECK(lead_levels.levels[0].error == .001f * 2);
+  CHECK(lead_levels.levels[1].error == .40f * .5f);
   // The ground bakes over the mix: its undrawn leaves are both kinds' at their shares.
   const flora::SwardFloor bed = flora::sward_default_floor(flora::sward_recipe_form(p));
   flora::SwardGround ground;
@@ -229,4 +248,74 @@ TEST_CASE("sward mix: what a mix may not name (G238)") {
   fine.mix.push_back(share_of("annual_bluegrass", .05f));
   std::string error;
   CHECK(flora::sward_in_range(fine, error));
+  // Two-decimal shares summing to 0.99 are in range, though their f32s sum a hair over it.
+  flora::Sward thirds = p;
+  for (const char* s : {"perennial_ryegrass", "red_fescue", "hard_fescue"})
+    thirds.mix.push_back(share_of(s, .33f));
+  CHECK_MESSAGE(flora::sward_in_range(thirds, error), error);
+  flora::Sward halves = p;
+  halves.mix.push_back(share_of("perennial_ryegrass", .49f));
+  halves.mix.push_back(share_of("red_fescue", .5f));
+  CHECK_MESSAGE(flora::sward_in_range(halves, error), error);
+  flora::Sward over = p;  // 0.991: the lead would keep 0.009
+  over.mix.push_back(share_of("perennial_ryegrass", .491f));
+  over.mix.push_back(share_of("red_fescue", .5f));
+  CHECK(refused(over));
+}
+
+namespace {
+flora::Sward lawn_recipe(const char* file) {
+  const std::string dir =
+      test::data_path(ENGINE_SOURCE_DIR "/content/test-scenes/lawn", "content/test-scenes/lawn");
+  const std::string path = dir + "/" + file;
+  std::ifstream in(path, std::ios::binary);
+  REQUIRE_MESSAGE(in.good(), path);
+  std::stringstream text;
+  text << in.rdbuf();
+  flora::FloraFile parsed;
+  std::string error;
+  REQUIRE_MESSAGE(flora::read_flora_file(text.str(), parsed, error), error);
+  REQUIRE(parsed.species == "sward");
+  return parsed.sward;
+}
+}  // namespace
+
+TEST_CASE("sward mix: the lawn recipes cost what the page works by hand (G238)") {
+  // content/test-scenes/lawn/, cut at 7.5 cm (4 cm for sports), so the floor is 5 mm:
+  // grass-kinds.md, "The cost, worked by hand". A cut leaf is 6 triangles near and 4 coarse, and
+  // 16 bake groups carry 96 card triangles. Each kind keeps its own one in its widening: bluegrass
+  // alone 614 of 1,024; Guelph's sunny lawn 365 + 166 + 32 = 563 of 608 + 208 + 208.
+  struct Row {
+    const char* file;
+    u32 drawn;  // 0: counted from the kinds and their widening only
+  };
+  for (const Row row : {Row{"bluegrass.flora.json", 614}, Row{"guelph-sun.flora.json", 563},
+                        Row{"guelph-shade.flora.json", 0}, Row{"sports.flora.json", 0}}) {
+    INFO(row.file);
+    const flora::Sward p = lawn_recipe(row.file);
+    Vector<u8> kinds;
+    REQUIRE(flora::sward_crown_kinds(p, kinds));
+    u32 leaves[flora::k_sward_mix_most + 1]{};
+    for (const u8 k : kinds)
+      leaves[k] += p.leaves_per_tiller * p.tillers_per_clump;
+    u32 expected = 0;
+    for (u32 k = 0; k <= p.mix.size(); ++k)
+      expected += kept_of(leaves[k], flora::sward_kind_drawn_width_scale(p, k));
+    if (row.drawn != 0) {
+      CHECK(expected == row.drawn);
+    }
+    assets::MeshData mesh;
+    flora::Motion motion;
+    flora::TreeReport report;
+    std::string error;
+    REQUIRE_MESSAGE(flora::solve_sward(p, mesh, &report, &error, &motion), error);
+    CHECK(report.sprays == expected);
+    CHECK(report.triangles == expected * (6 + 4) + 96);
+    if (row.drawn == 614) {
+      CHECK(report.triangles == 6236u);
+    }
+    if (row.drawn == 563) {
+      CHECK(report.triangles == 5726u);
+    }
+  }
 }

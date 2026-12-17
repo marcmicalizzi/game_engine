@@ -1280,8 +1280,15 @@ its colour waits on section 41 being read (G245).
 - **Each kind draws its own leaf**: its length and width ranges, its own widening against the
   recipe's floor (one leaf in its own `widen`, counted along its own leaves, so each kind's leaf area
   and cover hold), and its stance where `species_habit` is on and its habit was read. The floor's rule
-  reads the lead's height (a lawn's is its cut). The levels' errors are the widest and longest kind's,
-  so every kind's step stays where its own would be or later.
+  reads the lead's height (a lawn's is its cut). The levels' errors are the kinds' widest and longest
+  leaves at their shares (with no mix the lead's, as before), so the near band ends where the mix's
+  mean leaf would hand over; a kind wider than the mean steps a little coarser (below). The far
+  forms' size (the cards' feature and texel, the ground's height image) is the longest kind's.
+- **A share** is a decimal of at most two places in practice: the shares beside the lead may sum to
+  0.99, held with a millionth of slack, since three f32s miss their decimals by under 1e-7 together
+  (0.33 three times sums to 0.99000004 as f32s). Held to one crown, a share is coarse in a small
+  patch: within 1/64 at 64 crowns, 1/16 at 16, so the sports mix's 5 % of annual bluegrass is 3 crowns
+  of 64.
 - **The far form**: the cards are baked from every kind's drawn leaves in each bake group, so the card
   is the mix as drawn; the ground's undrawn leaves are drawn kind by kind at the shares, and its height
   image is scaled to the longest kind. The far colour is the canopy's, the same for every kind, until
@@ -1305,10 +1312,35 @@ vertices, and the cards at most 96 triangles and 192 vertices a patch.
 | bluegrass alone | 614 (one in 5/3) | 3,684 + 2,456 + 96 = 6,236 | 8,788 | 74,832 |
 | Guelph's 60/20/20 | 365 + 166 + 32 = 563 | 3,378 + 2,252 + 96 = 5,726 | 8,074 | 68,712 |
 
-So the mix costs 8 % fewer triangles than its lead alone, because each kind keeps its own share of
-the leaf area at the floor; a mix is one mesh, where three kinds as families would be three of them.
-Every vertex keeps its rows (a position on the 16-bit grid, 6 bytes, the four bytes of section 41 and
-the motion rows); the container's whole size is the build's to print (`engine-content info`).
+A patch of the mix is 8 % fewer triangles than one of its lead alone, because each kind keeps its own
+share of the leaf area at the floor; a mix is one mesh, where three kinds as families would be three
+of them. Every vertex keeps its rows (a position on the 16-bit grid, 6 bytes, the four bytes of
+section 41 and the motion rows); the container's whole size is the build's to print (`engine-content
+info`). `sward mix: the lawn recipes cost what the page works by hand` pins both rows' leaves and
+triangles.
+
+**A lawn is not a patch.** The near rung hands over where its coarse rung's error is a pixel, about
+2 w f for an error of 2 w (section 8's table, f = 2,074.7 px at 3840 × 2160), and the near band costs
+the frame what its area does. Had a mix's error been its widest kind's, Guelph's ryegrass (6 mm)
+would carry the whole near band from bluegrass's 16.6 m to 24.9 m, 2.25 times the area. Worked for a
+standing eye (the ground from 3.27 m, a horizontal field of 85.5°, so a band from r1 to r2 is about
+0.746 (r2² − r1²) m²), with the coarse rung out to the cards' 25 m:
+
+| Lawn | Near band ends | Near m² × triangles | Coarse m² × triangles | In view |
+|---|---|---|---|---|
+| bluegrass alone (4 mm) | 16.6 m | 198 × 3,684 = 0.73 M | 261 × 2,456 = 0.64 M | 1.37 M |
+| Guelph's, the widest kind's band (6 mm) | 24.9 m | 455 × 3,378 = 1.54 M | 4 × 2,252 = 0.01 M | 1.54 M |
+| Guelph's, the shares' mean (3.8 mm, **built**) | 15.8 m | 178 × 3,378 = 0.60 M | 281 × 2,252 = 0.63 M | 1.23 M |
+
+So the widest kind's band would cost the lawn 13 % more triangles than bluegrass alone, and twice the
+near band's, which is the cost G258 measured (the near band's pairs, not the coarse rung's). The
+built band is the shares' mean widest leaf (`Sward.mix`'s kinds, 0.6 × 4 + 0.2 × 6 + 0.2 × 1 =
+3.8 mm), 10 % under bluegrass alone; the price is that a kind wider than the mean steps coarser at
+the hand-off: Guelph's ryegrass is 1.6 px across at 15.8 m where alone it steps at 1, a fifth of the
+shoots. The sports mix's band is 4.4 mm (18.3 m), the shaded mix's 2.4 mm (10.0 m), where chewings
+alone would end at 2.9 m. The cards' error is the shares' mean longest leaf the same way (Guelph's
+0.30 m, bluegrass's own). These are triangles: what the frame pays is pairs and the trace, a
+flight's to measure (G246's).
 
 ### What it does not do
 
