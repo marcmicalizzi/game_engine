@@ -164,6 +164,13 @@ through `cmd` or a Unix shell. In order:
    the card (exit 75) runs again by name, and `engine_editor` does when it is a suite's only failure
    (its end-to-end cases depend on which window the desktop has in front, A40). Nothing else is run
    again: a failure is a verdict. Each second look is named in the suite's line and the verdict file.
+   **A second look carries its run's tag** (T291, 2026-12-16): wave one's console, holds and kept
+   logs are `<batch>-<preset>-rerun-<name>`, the weaker card's `weaker-card-rerun-<name>` and the
+   device half's `device-rerun-<name>`. Until T291 every one was `rerun-<name>`, so a part that gave
+   up in wave one and again as the weaker card left one console, the second's, and one holds log
+   holding both, and the costs `tools/after-gate.ps1` reads from wave one's holds could be the weaker
+   card's. The suite's `rerun_logs` (and `weaker_card.rerun_logs`) names each second look by its
+   test, status, exit, tag, console, holds and kept logs; `reruns` keeps its `<name>: <status>` lines.
 5. **Only when every suite is green**: the listener check and the weaker card's
    leg (the renderer's parts, `water`'s, `water_live.gpu`, `scene_collision.gpu` and `engine_cli.gpu`
    as a Titan Xp, T162; the two device parts since batch 87, W295; its console, holds
