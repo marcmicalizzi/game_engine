@@ -1335,7 +1335,7 @@ void PlacementTiles::admit() {
 // drawn (the forest's deposits, `far_rings` 3 at the default 256 MiB).
 bool PlacementTiles::yield_farthest(const Rank& wanting) {
   ENGINE_STARTUP_STAGE("meshes yield");  // a farther tile's meshes given up (W285)
-  profiling::trace_items(tiles_.size());  // the tiles looked at
+  profiling::trace_count(tiles_.size());  // the tiles looked at
   u32 farthest = ~0u;
   Rank far_rank;
   // Only a tile that holds a mesh in the room has room to give: a waiting tile whose build is still

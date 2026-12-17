@@ -203,7 +203,7 @@ bool GpuScene::stage_bytes(u64 bytes, gfx::BufferResource& staging, u64& at, std
   bool made = false;
   {
     ENGINE_STARTUP_STAGE("staging buffer");
-    profiling::trace_items(bytes);
+    profiling::trace_count(bytes);
     made = gfx::create_buffer(*device_, bytes, gfx::BufferUsage::TransferSrc, true, staging, error);
   }
   if (!made) return false;
