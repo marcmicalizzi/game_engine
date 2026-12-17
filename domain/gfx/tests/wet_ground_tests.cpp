@@ -204,7 +204,8 @@ TEST_CASE("gfx: under standing water the bed counts the water's top once") {
   // their largest — the sun overhead, the view straight down, (1 - F0)^2 = 0.96028 — it stays at
   // or under the dry albedo up to a = 0.968 (0.5628 x 0.96028 / (1 - 0.47436 a) = 1 there).
   const f64 most = (1.0 - wr::k_film_f0) * (1.0 - wr::k_film_f0);
-  for (f64 a = 0.01; a <= 0.95; a += 0.01) CHECK(wr::bed_of_dry(a, 1.0, 1.0) * most <= a);
+  for (f64 a = 0.01; a <= 0.95; a += 0.01)
+    CHECK(wr::bed_of_dry(a, 1.0, 1.0) * most <= a);
   // What fails it: the porosity weighting the bed (S99's weight under a single count, which a held
   // branch tried on 2026-12-02): a rock of porosity 0.05 at 0.15 comes out 1.014 of dry.
   const f64 weighted =
@@ -260,8 +261,9 @@ TEST_CASE("gfx: the bed's shade is one where only the water over it changes") {
         // angle, and lit whenever it faces the ground.
         for (const f64 cl : suns) {
           const f64 lamp = ahead * wr::film_light(1.0, cl, cv);
-          worst_lamp = std::max(worst_lamp, std::abs(lamp - full * wr::k_untop_shader * t(cl) * tv) /
-                                                (full * wr::k_untop_shader));
+          worst_lamp =
+              std::max(worst_lamp, std::abs(lamp - full * wr::k_untop_shader * t(cl) * tv) /
+                                       (full * wr::k_untop_shader));
           if (cl > 0.0) least_lamp = std::min(least_lamp, lamp);
         }
         // The fade, top 1 to 0 in steps of 0.05: it ends on the bared bottom's (and so the ground
@@ -271,8 +273,7 @@ TEST_CASE("gfx: the bed's shade is one where only the water over it changes") {
         // their plain lerp, each moved by at most its whole change: a bed that bulged by less still
         // passes it, and the middle is checked flat below.
         if (!(cs > 0.0)) continue;
-        const f64 bound =
-            0.05 * ((1.0 - re * tv) + (1.0 - re) + (1.0 - tv)) / (re * tv) + 1e-12;
+        const f64 bound = 0.05 * ((1.0 - re * tv) + (1.0 - re) + (1.0 - tv)) / (re * tv) + 1e-12;
         f64 last_sun = sun_under, last_sky = sky_under;
         for (u32 k = 1; k <= 20; ++k) {
           const f64 top = 1.0 - 0.05 * static_cast<f64>(k);
@@ -291,13 +292,11 @@ TEST_CASE("gfx: the bed's shade is one where only the water over it changes") {
       }
     }
   }
-  MESSAGE("bed's light across the places: sun " << worst_sun << ", sky " << worst_sky << ", lamp "
-                                                << worst_lamp << "; least sky " << least_sky
-                                                << ", least lamp " << least_lamp
-                                                << "; fade's worst step " << worst_fade
-                                                << " of its bound, its end " << worst_end
-                                                << ", its middle at most " << mid_most
-                                                << " of its ends");
+  MESSAGE("bed's light across the places: sun "
+          << worst_sun << ", sky " << worst_sky << ", lamp " << worst_lamp << "; least sky "
+          << least_sky << ", least lamp " << least_lamp << "; fade's worst step " << worst_fade
+          << " of its bound, its end " << worst_end << ", its middle at most " << mid_most
+          << " of its ends");
   // To the double's rounding through a product of four (the forms share their constants).
   constexpr f64 k_rounding = 1e-12;
   CHECK(worst_sun <= k_rounding);
@@ -363,16 +362,15 @@ TEST_CASE("gfx: the wet ground's top agrees with its double reference") {
   for (u32 i = 0; i < k_count; ++i) {
     // The probe's inputs, in float as it made them.
     const f64 film = static_cast<f64>(static_cast<f32>(i % 5u) / 4.0f);
-    const f64 cv =
-        static_cast<f64>(0.05f + static_cast<f32>((i / 5u) % 8u) * (0.95f / 7.0f));
-    const f64 cl =
-        static_cast<f64>(-0.1f + static_cast<f32>((i / 40u) % 9u) * (1.1f / 8.0f));
+    const f64 cv = static_cast<f64>(0.05f + static_cast<f32>((i / 5u) % 8u) * (0.95f / 7.0f));
+    const f64 cl = static_cast<f64>(-0.1f + static_cast<f32>((i / 40u) % 9u) * (1.1f / 8.0f));
     const f64 top = static_cast<f64>(static_cast<f32>((i / 360u) % 3u) / 2.0f);
     const f64 want[4] = {wr::film_top(1.0, film, cv), wr::film_light(film, cl, cv),
                          wr::bed(1.0, top, cv), wr::untop_of(1.0, film)};
     const f64 got[4] = {static_cast<f64>(v[i].x), static_cast<f64>(v[i].y),
                         static_cast<f64>(v[i].z), static_cast<f64>(v[i].w)};
-    for (u32 c = 0; c < 4; ++c) worst = std::max(worst, std::abs(got[c] - want[c]));
+    for (u32 c = 0; c < 4; ++c)
+      worst = std::max(worst, std::abs(got[c] - want[c]));
   }
   MESSAGE("wet ground's top vs double: worst " << worst);
   CHECK(worst < 1.0 / 255.0);

@@ -491,13 +491,13 @@ TEST_CASE("material resolve: the water branch matches its CPU reference") {
                                            std::max(ref::dot(n_b, v), 0.0))
                              .x);
           const wref::Optics o = wref::optics_of(optics);
-          const ref::Dvec3 under = wref::volume(o, path, n_b, albedo, sun_ref, ref::splat(1.0), 1.0,
-                                                1.0, ambient, top);
-          linear = wref::radiance_volume(w, n, v, from_edge, sun_ref, ref::splat(1.0), sky_ref,
-                                         under) +
-                   mirror;
-          const ref::Dvec3 under_dry = wref::volume(o, path, n_b, dry, sun_ref, ref::splat(1.0),
-                                                    1.0, 1.0, ambient, top);
+          const ref::Dvec3 under =
+              wref::volume(o, path, n_b, albedo, sun_ref, ref::splat(1.0), 1.0, 1.0, ambient, top);
+          linear =
+              wref::radiance_volume(w, n, v, from_edge, sun_ref, ref::splat(1.0), sky_ref, under) +
+              mirror;
+          const ref::Dvec3 under_dry =
+              wref::volume(o, path, n_b, dry, sun_ref, ref::splat(1.0), 1.0, 1.0, ambient, top);
           linear_dry = wref::radiance_volume(w, n, v, from_edge, sun_ref, ref::splat(1.0), sky_ref,
                                              under_dry) +
                        mirror;
@@ -804,8 +804,7 @@ TEST_CASE("material resolve: a channel's reach is shaded by its vertices' normal
   const ref::Dvec3 sand = ref::dvec3(material_table[2].albedo);
   // The bed under the reach's whole top: Lekner and Dorf's, the top counted by the tier (W164).
   namespace wet = gfx::wet_reference;
-  const ref::Dvec3 bed{wet::bed_of_dry(sand.x, 1.0, 1.0),
-                       wet::bed_of_dry(sand.y, 1.0, 1.0),
+  const ref::Dvec3 bed{wet::bed_of_dry(sand.x, 1.0, 1.0), wet::bed_of_dry(sand.y, 1.0, 1.0),
                        wet::bed_of_dry(sand.z, 1.0, 1.0)};
   const ref::Dvec3 eye_d = ref::dvec3(eye);
   const u32 faces[2][3] = {{0, 2, 1}, {0, 3, 2}};
@@ -933,11 +932,11 @@ TEST_CASE("material resolve: a channel's reach is shaded by its vertices' normal
 // the engine's Fresnel: 0.051 here against the exact unpolarised 0.060 for n = 1.33, so the case
 // holds the geometry and not the Fresnel model); the refracted beam runs d / cos θl down to the bed
 // and is dimmed by e^(-σ d / cos θl); the bed, Lambertian, sends albedo / π of it back up, along
-// the refracted view's d / cos θt, out through (1 - F) at the view. With no sky the surface reflects
-// nothing, and the glitter at roughness 0.1 is under 1e-4 of the bed's light with the half vector
-// 30 degrees off the normal. Before R277 the shader lit the bed with E (1 - F) cos θl, too bright by
-// cos θl / sin e = 1.52 at this sun: the guard below says the two predictions are more than twice
-// the tolerance apart on every channel, so a missing factor cannot pass.
+// the refracted view's d / cos θt, out through (1 - F) at the view. With no sky the surface
+// reflects nothing, and the glitter at roughness 0.1 is under 1e-4 of the bed's light with the half
+// vector 30 degrees off the normal. Before R277 the shader lit the bed with E (1 - F) cos θl, too
+// bright by cos θl / sin e = 1.52 at this sun: the guard below says the two predictions are more
+// than twice the tolerance apart on every channel, so a missing factor cannot pass.
 TEST_CASE("material resolve: the sun under a centimetre of water is foreshortened") {
   gfx::Device device;
   std::string error;
@@ -1061,7 +1060,8 @@ TEST_CASE("material resolve: the sun under a centimetre of water is foreshortene
   auto* block = static_cast<gfx::ResolveParams*>(params.mapped);
   *block = gfx::ResolveParams{};
   block->sky = Vec4{0.0f, 0.0f, 0.0f, 1.0f};
-  block->sun = Vec4{static_cast<f32>(cos_e), static_cast<f32>(sin_e), 0.0f, static_cast<f32>(k_sun)};
+  block->sun =
+      Vec4{static_cast<f32>(cos_e), static_cast<f32>(sin_e), 0.0f, static_cast<f32>(k_sun)};
   block->camera = Vec4{eye, 0.0f};
   block->view_proj = view_proj;
   block->visibility = vis.address;
@@ -1165,8 +1165,8 @@ TEST_CASE("material resolve: the sun under a centimetre of water is foreshortene
       const double albedo[3] = {bed.x, bed.y, bed.z};
       const u8* got = static_cast<const u8*>(host_color.mapped) + (u64{y} * k_size + x) * 4;
       for (u32 c = 0; c < 3; ++c) {
-        const double through = std::exp(-c_down[c] * k_depth / cos_l) *
-                               std::exp(-c_down[c] * k_depth / cos_t) * out;
+        const double through =
+            std::exp(-c_down[c] * k_depth / cos_l) * std::exp(-c_down[c] * k_depth / cos_t) * out;
         const double radiance = albedo[c] / ref::k_pi * on_bed * through;
         const double radiance_unmended = albedo[c] / ref::k_pi * on_bed_unmended * through;
         const u8 expect = ref::display(radiance);
@@ -1212,7 +1212,8 @@ TEST_CASE("material resolve: the sun under a centimetre of water is foreshortene
 // water runs from 8 cm deep through a film to nothing, over a bed that stays wet: the film fades
 // to the bed over its last 3 cm with no edge, and every pixel is held to the reference's volume.
 // The harness, at a sun of `k_sun`: overhead at the surface's mirror (the glitter's peak, the first
-// case) or, with `low_sun`, 20 degrees up and away from it, where the bared bed's sunlit form shows.
+// case) or, with `low_sun`, 20 degrees up and away from it, where the bared bed's sunlit form
+// shows.
 static void check_live_body(double k_sun, bool low_sun) {
   gfx::Device device;
   std::string error;
@@ -1331,12 +1332,11 @@ static void check_live_body(double k_sun, bool low_sun) {
   draw.visibility = vis.address;
   draw.extent = gfx::draw_extent(k_size, k_size);
 
-  // The sun where the eye overhead sees its mirror in the surface's normal: the glitter's peak, which
-  // any other normal (a wave's) moves off by many times the lobe's width.
+  // The sun where the eye overhead sees its mirror in the surface's normal: the glitter's peak,
+  // which any other normal (a wave's) moves off by many times the lobe's width.
   const ref::Dvec3 up_d{0.0, 1.0, 0.0};
-  const ref::Dvec3 sun_ref =
-      low_sun ? ref::normalize(ref::Dvec3{0.9397, 0.3420, 0.0})
-              : ref::normalize(n_ref * (2.0 * ref::dot(n_ref, up_d)) - up_d);
+  const ref::Dvec3 sun_ref = low_sun ? ref::normalize(ref::Dvec3{0.9397, 0.3420, 0.0})
+                                     : ref::normalize(n_ref * (2.0 * ref::dot(n_ref, up_d)) - up_d);
   auto* block = static_cast<gfx::ResolveParams*>(params.mapped);
   *block = gfx::ResolveParams{};
   block->sky = Vec4{0.0f, 0.0f, 0.0f, 1.0f};
@@ -1419,8 +1419,8 @@ static void check_live_body(double k_sun, bool low_sun) {
   namespace wet = gfx::wet_reference;
   const ref::Dvec3 eye_d = ref::dvec3(eye);
   const ref::Dvec3 p0 = ref::dvec3(positions[0]);
-  const ref::Dvec3 plane = ref::normalize(ref::cross(ref::dvec3(positions[3]) - p0,
-                                                     ref::dvec3(positions[1]) - p0));
+  const ref::Dvec3 plane =
+      ref::normalize(ref::cross(ref::dvec3(positions[3]) - p0, ref::dvec3(positions[1]) - p0));
   int worst = 0;
   u32 compared = 0;
   u32 dry = 0;
@@ -1461,11 +1461,10 @@ static void check_live_body(double k_sun, bool low_sun) {
       }
     }
   }
-  MESSAGE("the live body at a sun of " << k_sun << ": worst " << worst
-                                       << " of 255 against the reference over " << compared
-                                       << " pixels (" << dry << " bed, " << film << " film, "
-                                       << deep << " deeper; " << std::string(raster.name())
-                                       << " path)");
+  MESSAGE("the live body at a sun of "
+          << k_sun << ": worst " << worst << " of 255 against the reference over " << compared
+          << " pixels (" << dry << " bed, " << film << " film, " << deep << " deeper; "
+          << std::string(raster.name()) << " path)");
   CHECK(compared > 10000);
   CHECK(dry > 1000);
   CHECK(film > 1000);
