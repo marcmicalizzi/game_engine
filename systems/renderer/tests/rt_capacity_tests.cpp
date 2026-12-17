@@ -1595,10 +1595,11 @@ TEST_CASE("rt cache: a full cache evicts the least recently drawn and the pictur
 
 // **The cache's two slot classes** (R268; renderer.md, "The cache's slots by size"): with
 // `renderer.rt.cache_small_triangles` between the scene's smallest and largest cluster, both
-// classes hold slots, the first frame misses into each, the flight evicts and overflows, and every
-// picture is the one-size cache's and the per-frame build's, colour and ids, word for word. A frame
-// that misses nothing after one that missed builds nothing (`cache_misses`, `cache_built` 0). Off
-// (0) is the one-size cache, which the other cases here hold to today's bytes.
+// classes hold slots, the flight evicts and overflows, and every picture is the one-size cache's
+// and the per-frame build's, colour and ids, word for word. On a classed cache with room, a frame
+// that misses nothing after one that missed builds nothing (`cache_misses`, `cache_built` 0). Which
+// class a miss went to is not read back: no counter is kept per class. Off (0) is the one-size
+// cache, which the other cases here hold to today's bytes.
 TEST_CASE("rt cache: two slot classes trace the one-size cache's picture") {
   ScopedTunable on("renderer.rt.cache", "true");
   gfx::Device device;
@@ -1692,16 +1693,35 @@ TEST_CASE("rt cache: two slot classes trace the one-size cache's picture") {
                     << rt.cache_evictions << " evictions and " << rt.cache_overflow
                     << " overflowed so far");
     }
-    // The last stop repeats the one before it: its frames miss nothing and build nothing.
     const RtStats& rt = classed.renderer.stats().rt;
-    CHECK(rt.cache_misses == 0);
-    CHECK(rt.cache_built == 0);
     CHECK(rt.cache_evictions > 0);
     CHECK(rt.cache_overflow > 0);
     CHECK(against_one.colour == 0);
     CHECK(against_one.ids == 0);
     CHECK(against_frame.colour == 0);
     CHECK(against_frame.ids == 0);
+    // **An idle frame after a frame that missed** builds nothing, on a classed cache with room for
+    // the whole cut (the tight one above misses on every near frame): the first near frame misses
+    // into the cache, the second hits every key, so it neither misses nor builds.
+    Rig roomy;
+    {
+      ScopedTunable two("renderer.rt.cache_small_triangles", bound.c_str());
+      REQUIRE_MESSAGE(roomy.build(device, settings, error), error);
+    }
+    REQUIRE(roomy.scene.rt_cache_small_slots() >= 2);
+    REQUIRE_MESSAGE(roomy.renderer.render_offscreen(frame_at(roomy.data, near_at, 0), &error),
+                    error);
+    const u32 first_misses = roomy.renderer.stats().rt.cache_misses;
+    REQUIRE_MESSAGE(roomy.renderer.render_offscreen(frame_at(roomy.data, near_at, 1), &error),
+                    error);
+    const RtStats& idle = roomy.renderer.stats().rt;
+    MESSAGE("the roomy cache: " << first_misses << " misses on the first frame, "
+                                << idle.cache_misses << " and " << idle.cache_built
+                                << " built on the second");
+    CHECK(first_misses > 0);
+    CHECK(idle.cache_misses == 0);
+    CHECK(idle.cache_built == 0);
+    CHECK(idle.cache_overflow == 0);
   }
   device.destroy();
 }
