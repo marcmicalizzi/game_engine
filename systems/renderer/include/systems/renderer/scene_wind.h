@@ -10,9 +10,8 @@
 //
 // **What it costs**: nothing for a body whose wind holds still — the sea state's key is the one
 // already written and nothing is copied. A varying wind costs a sea state (144 steps of the
-// history) every ten seconds of the sky's clock, and a frame whose key moved one copy of 640 bytes
-// and one of 776 a body (512 and 648 until W338), behind a barrier that waits for the frames in
-// flight.
+// history) every ten seconds of the sky's clock, and a frame whose key moved one copy of 512 bytes
+// and one of 648 a body, behind a barrier that waits for the frames in flight.
 
 #include <core/base/types.h>
 #include <core/containers/vector.h>

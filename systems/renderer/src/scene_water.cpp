@@ -289,7 +289,13 @@ bool read_scene_water(const scene::Scene& file, const std::string& path, const s
     }
     if ((scene_swell || (scene_wind && out.wind.varies())) && water.fetch_m > 0.0f) {
       const gfx::WaterWindRange range =
-          gfx::water_wind_range(water.sea, static_cast<f64>(water.fetch_m));
+          gfx::water_wind_range(water.sea, static_cast<f64>(water.fetch_m), ripples);
+      if (!range.grid.valid() && ripples) {
+        // W338: a wind that never passes the onset raises nothing: glass, the table with no
+        // waves, rather than the block's four sines (no grid: every redraw keeps it so).
+        for (u32 i = 0; i < gfx::k_water_waves; ++i)
+          water.waves.push_back(gfx::WaterWave{});
+      }
       if (range.grid.valid()) {
         water.grid = range.grid;
         water.wind_max_height_m = static_cast<f32>(range.max_height_m);
@@ -300,8 +306,7 @@ bool read_scene_water(const scene::Scene& file, const std::string& path, const s
           water.swell_train_to = range.groundswell_to;
         }
         gfx::WaterWave waves[gfx::k_water_waves];
-        gfx::water_spectrum_on_grid(range.max_state, range.grid, file.water[k].seed, waves,
-                                    ripples);
+        gfx::water_spectrum_on_grid(range.max_state, range.grid, file.water[k].seed, waves);
         for (const gfx::WaterWave& wave : waves)
           water.waves.push_back(wave);
         ENGINE_LOG_INFO(

@@ -153,8 +153,10 @@ struct Sum {
   double lift = 0.0;
   double dropped = 0.0;
 };
+// `capillary` (W338 stage 1): the table was drawn with the ripples, so the envelope moves at the
+// capillary-gravity relation's group speed from the wave's k (the shader's float k, in double).
 inline void wave_add(const gfx::WaterWave& wave, double x, double z, double t, double footprint,
-                     double share, double young, Sum& r) {
+                     double share, double young, Sum& r, bool capillary = false) {
   if (!(wave.amplitude > 0.0f)) return;
   const double k = static_cast<double>(wave.k);
   // The direction's length is the band's crest length over `k_water_group_across` (W136-3).
@@ -178,9 +180,9 @@ inline void wave_add(const gfx::WaterWave& wave, double x, double z, double t, d
   const double angle = k_two_pi * cyc;
   const double sn = std::sin(angle);
   const double cs = std::cos(angle);
-  // The envelope's speed is the wave's own over its crests' (W338: `group_ratio`, one half before).
-  const double cells = gfx::water_envelope_cells(static_cast<double>(wave.cycles),
-                                                 static_cast<double>(wave.group_ratio));
+  const double group =
+      capillary ? gfx::water_capillary_group_ratio(static_cast<double>(wave.k)) : 0.5;
+  const double cells = gfx::water_envelope_cells(static_cast<double>(wave.cycles), group);
   const double inv_u = 1.0 / (lambda * gfx::k_water_group_along);
   const double inv_v = 1.0 / (lambda * gfx::k_water_group_across * crest);
   u32 salt = 0;
@@ -201,11 +203,12 @@ inline void wave_add(const gfx::WaterWave& wave, double x, double z, double t, d
 // `dropped`, when given, takes the mean square slope the footprint left out (water.slang's
 // `water_roughness` gives it to the lobe).
 inline Dvec3 normal_spectrum(const gfx::WaterWave* waves, double x, double z, double time,
-                             double footprint, double depth, double* dropped = nullptr) {
+                             double footprint, double depth, double* dropped = nullptr,
+                             bool capillary = false) {
   Sum sum;
   const double calm = brdf_ref::clamp01(depth / k_calm_depth);
   for (u32 i = 0; i < gfx::k_water_waves; ++i)
-    wave_add(waves[i], x, z, time, footprint, calm, 0.0, sum);
+    wave_add(waves[i], x, z, time, footprint, calm, 0.0, sum, capillary);
   if (dropped != nullptr) *dropped = sum.dropped;
   return brdf_ref::normalize(
       Dvec3{-sum.gx, 1.0 - std::min(sum.lift, gfx::k_water_max_lift), -sum.gz});
@@ -643,7 +646,8 @@ inline double height(const gfx::WaterSurface& s, const Field& f, double x, doubl
     const double young = std::pow(std::max(f.grown, 1e-4), -4.0 / 3.0) - 1.0;
     Sum sum;
     for (u32 i = 0; i < gfx::k_water_waves; ++i)
-      wave_add(s.waves[i], x, z, t, mesh_far, 1.0, young, sum);
+      wave_add(s.waves[i], x, z, t, mesh_far, 1.0, young, sum,
+               (s.flags & gfx::k_water_surface_capillary) != 0);
     off = sum.height;
   } else {
     for (u32 i = 0; i < 4; ++i) {

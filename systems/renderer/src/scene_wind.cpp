@@ -243,8 +243,8 @@ void body_drawn(const WaterWindBody& b, gfx::SeaState& sea, gfx::WaterWaveGrid& 
     return;
   }
   const gfx::WindDesc own = fixed_wind(b.load_wind_m_s, body_to_deg(b.direction));
-  sea = gfx::sea_state(own, 0.0, b.fetch_m);
-  grid = b.grid.valid() ? b.grid : gfx::water_wind_range(own, b.fetch_m).grid;
+  sea = gfx::sea_state(own, 0.0, b.fetch_m, b.ripples);
+  grid = b.grid.valid() ? b.grid : gfx::water_wind_range(own, b.fetch_m, b.ripples).grid;
 }
 
 // Whether a drawn state moved by more than a part in a thousand (or a direction by about a
@@ -370,8 +370,8 @@ void water_wind_frame(std::span<WaterWindBody> bodies, f64 sky_time_s,
           // Set from the first frame (the hand tunable at launch): that wind's grown sea at once,
           // on the grid the hand wind draws it on.
           const gfx::WindDesc w = fixed_wind(here_wind.speed_m_s, here.to_deg);
-          b.live_sea = gfx::sea_state(w, 0.0, b.fetch_m);
-          b.live_grid = gfx::water_wind_range(w, b.fetch_m).grid;
+          b.live_sea = gfx::sea_state(w, 0.0, b.fetch_m, b.ripples);
+          b.live_grid = gfx::water_wind_range(w, b.fetch_m, b.ripples).grid;
           if (!b.live_grid.valid()) b.live_grid = b.grid;
         } else {
           body_drawn(b, b.live_sea, b.live_grid);
@@ -407,7 +407,7 @@ void water_wind_frame(std::span<WaterWindBody> bodies, f64 sky_time_s,
       gfx::WaterWave waves[gfx::k_water_waves];
       gfx::WaterSurface surface = b.load_surface;
       if (b.live_grid.valid()) {
-        gfx::water_spectrum_on_grid(state, b.live_grid, b.seed, waves, b.ripples);
+        gfx::water_spectrum_on_grid(state, b.live_grid, b.seed, waves);
       } else {
         std::memcpy(waves, b.load_waves, sizeof(waves));
         for (gfx::WaterWave& w : waves) {
@@ -475,8 +475,9 @@ void water_wind_frame(std::span<WaterWindBody> bodies, f64 sky_time_s,
     if (kind == 0) {
       std::memcpy(waves, b.load_waves, sizeof(waves));
     } else {
-      const gfx::SeaState state = kind == 1 ? gfx::sea_state(held, quantum, b.fetch_m)
-                                            : gfx::sea_state(b.sea, quantum, b.fetch_m);
+      const gfx::SeaState state = kind == 1
+                                      ? gfx::sea_state(held, quantum, b.fetch_m, b.ripples)
+                                      : gfx::sea_state(b.sea, quantum, b.fetch_m, b.ripples);
       gfx::WaterWaveGrid grid = b.grid;
       if (kind == 1) {
         // The hand's grid, drawn again only when the hand moves (a scene sea under it keeps its
@@ -488,7 +489,7 @@ void water_wind_frame(std::span<WaterWindBody> bodies, f64 sky_time_s,
             // A scene wind that varies under a hand swell: its own grid, widened to the swell.
             range_of.kind = gfx::WindKind::none;
           }
-          const gfx::WaterWindRange range = gfx::water_wind_range(range_of, b.fetch_m);
+          const gfx::WaterWindRange range = gfx::water_wind_range(range_of, b.fetch_m, b.ripples);
           b.hand_grid = range.grid;
           if (held.varies() && b.grid.valid()) {
             b.hand_grid = b.grid;
@@ -503,7 +504,7 @@ void water_wind_frame(std::span<WaterWindBody> bodies, f64 sky_time_s,
         if (b.hand_grid.valid()) grid = b.hand_grid;
       }
       if (grid.valid()) {
-        gfx::water_spectrum_on_grid(state, grid, b.seed, waves, b.ripples);
+        gfx::water_spectrum_on_grid(state, grid, b.seed, waves);
       } else {
         // No grid to draw on (a calm hand wind on a body whose table is its load's): the load's
         // bands, flat.

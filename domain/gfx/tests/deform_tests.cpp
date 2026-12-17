@@ -1459,20 +1459,29 @@ TEST_CASE(
   run(water, lifted);
   compare(surface, "the spectrum's bands in a lee on a mesh", 4u);
 
-  // (3b) W338: each band's envelope travels at its own share of its crests' speed
-  // (`gfx::WaterWave::group_ratio`; the capillary-gravity relation's group speed). The same table
-  // with every envelope at three halves of its crests' speed — the capillary limit's, set by hand
-  // on bands long enough for the mesh to carry — against the same reference. The revert this
-  // catches is a shader that keeps the envelope at one half: it draws (3)'s lift here, and the
-  // reference's two lifts differ by more than `compare`'s own bound (2 mm and 2 % of the lift) at
-  // more than a hundred vertices, counted below, every one of which `compare` would count wrong.
-  // (At 37.25 s, 3.6 % of the 1024 s period, the faster envelope is cycles / 4 × 0.036 cells
-  // further on: about 3 cells for the table's slowest band — ω near 1.9 rad/s, half the peak the
-  // JONSWAP fetch law gives at 6 m/s over 3 km, 310 cycles — and more for every other, where one
-  // cell decorrelates an envelope.)
+  // (3b) W338 stage 1: a table drawn with the ripples (`gfx::k_water_surface_capillary`) moves each
+  // band's envelope at the capillary-gravity relation's group speed from its k. One band at the
+  // slowest wave (k = (g / (σ/ρ))^(1/2), 366.8 /m, 1.71 cm), where that speed is the crests' own
+  // and twice gravity's half, on a mesh spacing set to 2 mm so the footprint keeps it; the same
+  // reference. The revert this catches is a shader that ignores the flag: the envelope then sits
+  // cycles × (1 − 0.5) / 4 × 37.25 / 1024 = 63 cells behind (13826 cycles), and the reference's two
+  // lifts differ by more than `compare`'s own bound (2 mm and 2 % of the lift) at more than a
+  // hundred vertices, counted below, every one of which `compare` would count wrong.
   gfx::WaterSurface fast = surface;
   for (gfx::WaterWave& w : fast.waves)
-    w.group_ratio = 1.5f;
+    w = gfx::WaterWave{};
+  const f64 k_min = std::sqrt(gfx::k_water_spectrum_g / gfx::k_water_tension);
+  const f64 omega_min = std::sqrt(2.0 * gfx::k_water_spectrum_g * k_min);
+  fast.waves[0].k = static_cast<f32>(k_min);
+  fast.waves[0].amplitude = 0.05f;
+  fast.waves[0].cycles =
+      static_cast<f32>(std::floor(omega_min * gfx::k_water_period_s / 6.283185307179586 + 0.5));
+  fast.waves[0].phase = 0.375f;
+  fast.mesh_far_m = 0.002f;
+  fast.mesh_near_m = 0.002f;
+  fast.flags |= gfx::k_water_surface_capillary;
+  gfx::WaterSurface gravity = fast;
+  gravity.flags &= ~gfx::k_water_surface_capillary;
   u32 apart = 0;
   u32 counted = 0;
   for (u32 e = 0; e < cut_count; ++e) {
@@ -1481,7 +1490,7 @@ TEST_CASE(
       const u32 vertex = c.vertex_offset + v;
       const f32 rx = origin.x + static_cast<f32>(scene.lod.mesh.quantized[vertex * 3]) * step;
       const f32 rz = origin.z + static_cast<f32>(scene.lod.mesh.quantized[vertex * 3 + 2]) * step;
-      const f64 slow = water_ref::vertex_lift(surface, field.data(), static_cast<f64>(rx),
+      const f64 slow = water_ref::vertex_lift(gravity, field.data(), static_cast<f64>(rx),
                                               static_cast<f64>(rz), 0.0, static_cast<f64>(clock),
                                               0.0);
       const f64 quick = water_ref::vertex_lift(fast, field.data(), static_cast<f64>(rx),
@@ -1491,14 +1500,14 @@ TEST_CASE(
       if (std::fabs(quick - slow) > 2e-3 + 0.02 * std::fabs(quick)) ++apart;
     }
   }
-  MESSAGE("water stage, envelopes at 1.5 of the crests' speed: " << apart << " of " << counted
-                                                                 << " vertices apart from 0.5's");
+  MESSAGE("water stage, the slowest wave at its own group speed: "
+          << apart << " of " << counted << " vertices apart from gravity's");
   CHECK(apart > 100u);
   gfx::BufferResource fast_surface;
   REQUIRE(gfx::upload_buffer(device, &fast, sizeof(fast), k_address, fast_surface, &error));
   water.joints = fast_surface.address;
   run(water, lifted);
-  compare(fast, "the bands' envelopes at three halves of their crests' speed", 4u);
+  compare(fast, "the slowest wave, its envelope at its crests' speed", 4u);
 
   // (4) S102's second pass (water_flux.h): a second train crossing the first — eight of its waves
   // in the first's seven, from 25 degrees off — and an energy-flux field: the incident share

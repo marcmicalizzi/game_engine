@@ -26,11 +26,10 @@
 
 namespace engine::gfx {
 
-// The waves an open sea sums, and the material entries their table takes (40 bytes a wave since
-// W338, 32 before it; 112 an entry until R234 and 128 since): 16 waves are 640 bytes, the five
-// entries of 128 exactly. The table kept five through R234 so the water's layout, and its readers'
-// entry counts, stayed as they were; W338's two words a wave fill the fifth entry's tail, which no
-// reader took for anything else.
+// The waves an open sea sums, and the material entries their table takes (32 bytes a wave, 112 an
+// entry until R234 and 128 since): 16 waves are 512 bytes, five entries of 112. Four of 128 would
+// hold them; the table keeps five so the water's layout, and its readers' entry counts, stay as
+// they were (the fifth entry's tail is the material default and nothing reads it).
 inline constexpr u32 k_water_waves = 16;
 inline constexpr u32 k_water_wave_entries = 5;
 
@@ -41,7 +40,7 @@ inline constexpr u32 k_material_water_spectrum = 256u;
 static_assert(k_material_water_spectrum == k_material_water_spectrum_bit &&
               (k_material_water_flags & k_material_water_spectrum) != 0);
 
-// One wave of the table, mirrored by water_waves.slang's `WaterWave` (40 bytes; 32 until W338).
+// One wave of the table, mirrored by water.slang's `WaterWave` (32 bytes).
 struct WaterWave {
   Vec2 direction{1.0f, 0.0f};  // unit, over (x, z): where the crests travel
   f32 k = 0.0f;                // the wavenumber, radians a metre
@@ -52,16 +51,8 @@ struct WaterWave {
   // (5/8) (omega_p / omega)^4: how fast the wave's amplitude falls where the sea is younger than
   // the table's (`water_grown_share`; S100 stage B).
   f32 grow = 0.0f;
-  // **How fast the band's envelope travels, over its crests' speed** (W338 stage 1): the group
-  // speed's ratio to the phase speed, which the envelope's cells a clock period are taken from
-  // (`water_envelope_cells`). One half is deep water under gravity alone, every table's before
-  // W338 and every table's with the ripples off; the capillary-gravity relation gives
-  // (1 + 3B) / (2 (1 + B)), B = (σ/ρ) k² / g (`water_group_ratio`): 1 at the slowest wave,
-  // 1.7 cm, and towards 3/2 below it. A hand-made wave keeps one half.
-  f32 group_ratio = 0.5f;
-  f32 pad = 0.0f;  // to the address's alignment
 };
-static_assert(sizeof(WaterWave) == 40);
+static_assert(sizeof(WaterWave) == 32);
 static_assert(sizeof(WaterWave) * k_water_waves <= sizeof(ResolveMaterial) * k_water_wave_entries);
 
 inline constexpr f64 k_water_spectrum_g = 9.81;
@@ -161,8 +152,8 @@ inline constexpr f64 k_water_max_lift = 0.7;
 // at the pixel's own scale (water.slang, `water_micro_normal`); the rest widens the lobe.
 inline constexpr f64 k_water_micro_share = 0.7;
 // The envelope's cells a clock period for a wave of `cycles` whose group travels at `group` of its
-// crests' speed (`WaterWave::group_ratio`): the group travels cycles × group wavelengths a
-// period. With one half it is cycles / 8 rounded, to the bit what it was before W338 (cycles ×
+// crests' speed (`water_capillary_group_ratio` with the ripples, one half without): the group
+// travels cycles × group wavelengths a period. With one half it is cycles / 8 rounded, to the bit what it was before W338 (cycles ×
 // 0.5 and the division by 4 are exact).
 inline f64 water_envelope_cells(f64 cycles, f64 group = 0.5) noexcept {
   return std::max(1.0, std::floor(cycles * group / k_water_group_along + 0.5));
@@ -214,7 +205,7 @@ inline f64 water_capillary_k(f64 omega) noexcept {
 // The group speed over the phase speed at wavenumber `k`: dω/dk over ω/k from the relation,
 // (g + 3 (σ/ρ) k²) / (2 (g + (σ/ρ) k²)): 1/2 for gravity, 1 at the slowest wave, 3/2 for
 // capillarity.
-inline f64 water_group_ratio(f64 k) noexcept {
+inline f64 water_capillary_group_ratio(f64 k) noexcept {
   const f64 b = k_water_tension * k * k / k_water_spectrum_g;
   return (1.0 + 3.0 * b) / (2.0 * (1.0 + b));
 }
@@ -436,9 +427,10 @@ inline f64 water_wave_uniform(u32 seed, u32 wave, u32 salt) noexcept {
 // The table for a wind of `u10` m/s along `wind` (unit, over (x, z)) over `fetch_m` of water, the
 // phases and directions from `seed`. A wind of 0 makes no waves (every amplitude 0). With `ripples`
 // (W338 stage 1, above) the amplitudes are the onset's share of their own, each band's wavenumber
-// the capillary-gravity relation's at its frequency and its envelope's speed that relation's group
-// speed; the frequencies, the phases, the directions and the clock's wrap are the same. Without
-// it, the table it was before W338, to the bit.
+// the capillary-gravity relation's at its frequency (the envelope's speed, that relation's group
+// speed from k, is the shader's under the body's capillary flag: `set_water_spectrum`,
+// `k_water_surface_capillary`); the frequencies, the phases, the directions and the clock's wrap
+// are the same. Without it, the table it was before W338, to the bit.
 inline void water_spectrum(f64 u10, f64 fetch_m, Vec2 wind, u32 seed,
                            WaterWave (&out)[k_water_waves], bool ripples = false) noexcept {
   for (WaterWave& w : out)
@@ -482,7 +474,6 @@ inline void water_spectrum(f64 u10, f64 fetch_m, Vec2 wind, u32 seed,
     w.phase = static_cast<f32>(water_wave_uniform(seed, i, 0));
     const f64 q = peak / omega;
     w.grow = static_cast<f32>(0.625 * q * q * q * q);
-    w.group_ratio = ripples ? static_cast<f32>(water_group_ratio(k)) : 0.5f;
     ka[i] = k * amplitude;
   }
   water_band_steepness(ka, breaking, out);
@@ -490,10 +481,14 @@ inline void water_spectrum(f64 u10, f64 fetch_m, Vec2 wind, u32 seed,
 
 // The table into the `k_water_wave_entries` entries that follow the water material's next one
 // (`entries` points at the first), raw: no reader takes them for a surface (no cluster names
-// them), and the branch reads them as `WaterWave`s. Sets `k_material_water_spectrum`.
+// them), and the branch reads them as `WaterWave`s. Sets `k_material_water_spectrum`, and with
+// `capillary` (W338 stage 1: the table was drawn with the ripples) `k_material_water_capillary`,
+// which has the branch move each band's envelope at the capillary-gravity relation's group speed.
 inline void set_water_spectrum(ResolveMaterial& water, ResolveMaterial* entries,
-                               const WaterWave (&waves)[k_water_waves]) noexcept {
+                               const WaterWave (&waves)[k_water_waves],
+                               bool capillary = false) noexcept {
   water.flags |= k_material_water_spectrum;
+  if (capillary) water.flags |= k_material_water_capillary;
   for (u32 e = 0; e < k_water_wave_entries; ++e)
     entries[e] = ResolveMaterial{};
   std::memcpy(static_cast<void*>(entries), waves, sizeof(WaterWave) * k_water_waves);

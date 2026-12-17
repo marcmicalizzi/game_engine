@@ -286,6 +286,10 @@ inline constexpr f64 k_water_mesh_inside = 0.8;
 // `WaterSurface::flags`.
 inline constexpr u32 k_water_surface_spectrum = 1u;  // the waves are the sixteen below
 inline constexpr u32 k_water_surface_open = 2u;      // open: the lift fades in from the outline
+// W338 stage 1 (water_spectrum.h, "ripples under a light wind"): the table was drawn with the
+// ripples, so each band's envelope moves at the capillary-gravity relation's group speed from its
+// own k (the material's `k_material_water_capillary` for the resolve).
+inline constexpr u32 k_water_surface_capillary = 4u;
 // The deep-water source of the arrival field: water at least this many deep-water peak wavelengths
 // over 2 pi deep (k0 d >= 1: tanh(1) = 0.76, where shoaling starts to matter) starts the train.
 inline constexpr f64 k_water_train_deep_kd = 1.0;
@@ -303,10 +307,9 @@ inline constexpr f64 k_water_celerity_floor_m = 0.02;
 // refraction and the lee leave the place; `kept`, the share of that breaking left; and the setup
 // (m). A texel whose `incident` and `kept` are 0 carries none, and reads as 1.
 inline constexpr u32 k_water_field_channels = 8;
-// **One body's height function, for the GPU** (776 bytes since W338, 648 before its two words a
-// wave; water_waves.slang's `WaterSurface`). The GPU scene writes one per deformed body at load;
-// the pool pass reaches it through the body's `DeformDesc::joints` and the resolve through its
-// `WaterShore::surface`.
+// **One body's height function, for the GPU** (648 bytes; water_waves.slang's `WaterSurface`). The
+// GPU scene writes one per deformed body at load; the pool pass reaches it through the body's
+// `DeformDesc::joints` and the resolve through its `WaterShore::surface`.
 struct WaterSurface {
   // f32 [4 * size * size]: (signed depth m, arrival s, grown, 0) per texel, rows along +z
   u64 field = 0;
@@ -358,7 +361,7 @@ struct WaterSurface {
   f32 pad = 0.0f;
   WaterWave waves[k_water_waves];  // the wind's spectrum (k_water_surface_spectrum)
 };
-static_assert(sizeof(WaterSurface) == 776);
+static_assert(sizeof(WaterSurface) == 648);
 
 // **The dispersion relation at depth**: the wavenumber k with omega^2 = g k tanh(k d), from the
 // deep-water k0 = omega^2 / g — Fenton and McKee's (1990) explicit approximation

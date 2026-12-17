@@ -161,7 +161,7 @@ TEST_CASE("water ripples: the band at 1.7 cm moves at 0.23 m/s, its envelope wit
   const f64 c_min = std::pow(4.0 * g * tension, 0.25);
   CHECK(omega_min / k == doctest::Approx(c_min).epsilon(1e-12));
   CHECK(c_min == doctest::Approx(0.2313).epsilon(1e-3));
-  CHECK(gfx::water_group_ratio(k) == doctest::Approx(1.0).epsilon(1e-12));
+  CHECK(gfx::water_capillary_group_ratio(k) == doctest::Approx(1.0).epsilon(1e-12));
 
   gfx::WaterWave band;
   band.direction = Vec2{1.0f, 0.0f};
@@ -169,7 +169,6 @@ TEST_CASE("water ripples: the band at 1.7 cm moves at 0.23 m/s, its envelope wit
   band.amplitude = 1e-3f;
   band.cycles = static_cast<f32>(std::floor(omega_min * gfx::k_water_period_s / k_full_turn + 0.5));
   band.phase = 0.375f;
-  band.group_ratio = static_cast<f32>(gfx::water_group_ratio(k));
   const f64 lambda = k_full_turn / static_cast<f64>(band.k);
   // The crests' speed the clock's whole cycles give the band: within 0.5 / 13826 of c_min's.
   const f64 c = lambda * static_cast<f64>(band.cycles) / gfx::k_water_period_s;
@@ -177,14 +176,14 @@ TEST_CASE("water ripples: the band at 1.7 cm moves at 0.23 m/s, its envelope wit
 
   const f64 dt = 0.25;
   const f64 t0 = 10.0;
-  const auto apart = [&](const gfx::WaterWave& w) {
+  const auto apart = [&](bool capillary) {
     f64 worst = 0.0;
     for (u32 i = 0; i < 400; ++i) {
       const f64 x = 0.0017 * static_cast<f64>(i);  // ten cells of four wavelengths
       water_ref::Sum now;
       water_ref::Sum later;
-      water_ref::wave_add(w, x, 0.25, t0, 0.0, 1.0, 0.0, now);
-      water_ref::wave_add(w, x + c * dt, 0.25, t0 + dt, 0.0, 1.0, 0.0, later);
+      water_ref::wave_add(band, x, 0.25, t0, 0.0, 1.0, 0.0, now, capillary);
+      water_ref::wave_add(band, x + c * dt, 0.25, t0 + dt, 0.0, 1.0, 0.0, later, capillary);
       worst = std::max(worst, std::fabs(later.height - now.height));
     }
     return worst;
@@ -195,10 +194,8 @@ TEST_CASE("water ripples: the band at 1.7 cm moves at 0.23 m/s, its envelope wit
   // most a × gain × 3√2 × 1.2e-4 = 5.2e-4 a × gain; 1e-3 a × gain holds it with room for the
   // floats.
   const f64 bound = 1e-3 * static_cast<f64>(band.amplitude) * gfx::k_water_envelope_gain;
-  const f64 rigid = apart(band);
-  gfx::WaterWave gravity = band;
-  gravity.group_ratio = 0.5f;
-  const f64 slid = apart(gravity);
+  const f64 rigid = apart(true);
+  const f64 slid = apart(false);
   MESSAGE("the 1.7 cm band a quarter second on: " << rigid << " m apart with its own group speed, "
                                                   << slid << " m at gravity's half (bound "
                                                   << bound << " m)");
@@ -225,15 +222,14 @@ TEST_CASE("water ripples: every band of a pond's table keeps the relation") {
     const f64 omega = omega_of(k);
     const f64 h = 1e-4 * k;
     const f64 ratio = (omega_of(k + h) - omega_of(k - h)) / (2.0 * h) / (omega / k);
-    CHECK(static_cast<f64>(w.group_ratio) == doctest::Approx(ratio).epsilon(1e-6));
-    const f64 cells = gfx::water_envelope_cells(static_cast<f64>(w.cycles),
-                                                static_cast<f64>(w.group_ratio));
-    const f64 drift =
-        std::fabs(cells - static_cast<f64>(w.cycles) * static_cast<f64>(w.group_ratio) / 4.0);
+    const f64 group = gfx::water_capillary_group_ratio(k);
+    CHECK(group == doctest::Approx(ratio).epsilon(1e-6));
+    const f64 cells = gfx::water_envelope_cells(static_cast<f64>(w.cycles), group);
+    const f64 drift = std::fabs(cells - static_cast<f64>(w.cycles) * group / 4.0);
     CHECK(drift <= 0.5);
     const f64 crests = k_full_turn / k * static_cast<f64>(w.cycles) / gfx::k_water_period_s;
     CHECK(crests == doctest::Approx(omega / k).epsilon(5e-3));
-    if (w.group_ratio > 0.6f) ++capillary;
+    if (group > 0.6) ++capillary;
   }
   // A 50 m pond at 1.2 m/s peaks near 25 rad/s by the fetch law: its upper bands, to four times
   // that, reach under the slowest wave's 1.7 cm, where the group outruns the crests.
@@ -251,8 +247,8 @@ TEST_CASE("water ripples: the clock still wraps") {
       const f64 z = -0.007 * static_cast<f64>(i);
       water_ref::Sum a;
       water_ref::Sum b;
-      water_ref::wave_add(w, x, z, 3.0, 0.0, 1.0, 0.0, a);
-      water_ref::wave_add(w, x, z, 3.0 + gfx::k_water_period_s, 0.0, 1.0, 0.0, b);
+      water_ref::wave_add(w, x, z, 3.0, 0.0, 1.0, 0.0, a, true);
+      water_ref::wave_add(w, x, z, 3.0 + gfx::k_water_period_s, 0.0, 1.0, 0.0, b, true);
       CHECK(std::fabs(a.height - b.height) <= 1e-9 + 1e-6 * static_cast<f64>(w.amplitude));
     }
   }
@@ -263,7 +259,7 @@ TEST_CASE("water ripples: the clock still wraps") {
 // relation's B = (σ/ρ) k² / g is under 10^-4. Amplitudes, cycles, phases, directions and growth
 // the bytes the table without the ripples drew; wavenumbers and steepness within 0.5 % and the
 // wavenumbers never longer (capillarity adds to the restoring force, so a frequency is reached at
-// a smaller k); the envelopes' ratio within 0.5 % of one half.
+// a smaller k).
 TEST_CASE("water ripples: a sea's table is the bytes it was, its wavenumbers within 0.5 %") {
   gfx::WaterWave on[gfx::k_water_waves];
   gfx::WaterWave off[gfx::k_water_waves];
@@ -279,7 +275,6 @@ TEST_CASE("water ripples: a sea's table is the bytes it was, its wavenumbers wit
     CHECK(on[i].k <= off[i].k);
     CHECK(on[i].k == doctest::Approx(off[i].k).epsilon(5e-3));
     CHECK(on[i].steepness == doctest::Approx(off[i].steepness).epsilon(5e-3));
-    CHECK(on[i].group_ratio == doctest::Approx(0.5).epsilon(5e-3));
   }
 }
 
@@ -293,12 +288,15 @@ TEST_CASE("water ripples: off, every table and envelope is the one before W338")
   }
   gfx::WaterWave off[gfx::k_water_waves];
   gfx::water_spectrum(0.3, 50.0, Vec2{1.0f, 0.0f}, 3u, off);
-  for (const gfx::WaterWave& w : off) {
-    CHECK(w.group_ratio == 0.5f);
+  for (const gfx::WaterWave& w : off)
     CHECK(w.amplitude > 0.0f);
-  }
-  gfx::WaterWave hand;
-  CHECK(hand.group_ratio == 0.5f);
+  // Off, a sea state draws its whole sea: the share is 1 and the state the one before W338.
+  gfx::WindDesc fixed;
+  fixed.kind = gfx::WindKind::fixed;
+  fixed.speed_m_s = 0.9;
+  const gfx::SeaState calm = gfx::sea_state(fixed, 0.0, 400.0);
+  CHECK(calm.sea_share == 1.0);
+  CHECK(calm.sea_height_m == 0.0);
 }
 
 // **The wind's grid draws what the body's own wind draws** with the ripples on as off (wind.h,
@@ -311,11 +309,11 @@ TEST_CASE("water ripples: a fixed wind's grid draws the body's own table, to the
     w.kind = gfx::WindKind::fixed;
     w.speed_m_s = c[0];
     w.to_deg = c[2];
-    const gfx::SeaState s = gfx::sea_state(w, 0.0, c[1]);
-    const gfx::WaterWindRange range = gfx::water_wind_range(w, c[1]);
+    const gfx::SeaState s = gfx::sea_state(w, 0.0, c[1], true);
+    const gfx::WaterWindRange range = gfx::water_wind_range(w, c[1], true);
     REQUIRE(range.grid.valid());
     gfx::WaterWave grid[gfx::k_water_waves];
-    gfx::water_spectrum_on_grid(s, range.grid, 11u, grid, true);
+    gfx::water_spectrum_on_grid(s, range.grid, 11u, grid);
     gfx::WaterWave own[gfx::k_water_waves];
     gfx::water_spectrum(c[0], c[1], gfx::wind_unit(c[2]), 11u, own, true);
     CHECK(std::memcmp(grid, own, sizeof(grid)) == 0);
@@ -336,10 +334,10 @@ TEST_CASE("water ripples: a hand wind's redraw takes the body's switch") {
     gfx::WindDesc own;
     own.kind = gfx::WindKind::fixed;
     own.speed_m_s = 8.0;
-    const gfx::WaterWaveGrid grid = gfx::water_wind_range(own, b.fetch_m).grid;
+    const gfx::WaterWaveGrid grid = gfx::water_wind_range(own, b.fetch_m, ripples).grid;
     b.grid = grid;
-    gfx::water_spectrum_on_grid(gfx::sea_state(own, 0.0, b.fetch_m), grid, b.seed, b.load_waves,
-                                ripples);
+    gfx::water_spectrum_on_grid(gfx::sea_state(own, 0.0, b.fetch_m, ripples), grid, b.seed,
+                                b.load_waves);
     b.entry_offset = 0;
     return b;
   };
@@ -353,10 +351,8 @@ TEST_CASE("water ripples: a hand wind's redraw takes the body's switch") {
   water_wind_frame(off, 0.0, uploads);
   REQUIRE(written(uploads, off_waves));
   check_share(on_waves, off_waves, gfx::water_ripple_share(1.2));
-  for (u32 i = 0; i < gfx::k_water_waves; ++i) {
+  for (u32 i = 0; i < gfx::k_water_waves; ++i)
     CHECK(on_waves[i].k <= off_waves[i].k);
-    CHECK(off_waves[i].group_ratio == 0.5f);
-  }
 }
 
 // **The reader carries the switch** (scene_water.cpp; `renderer.water.ripples`, read when a scene
@@ -382,7 +378,6 @@ TEST_CASE("water ripples: the scene's reader draws a light wind's pool by the sw
   for (u32 i = 0; i < gfx::k_water_waves; ++i) {
     largest = std::max(largest, static_cast<f64>(still_off[i].amplitude));
     CHECK(still_on[i].amplitude == 0.0f);
-    CHECK(still_off[i].group_ratio == 0.5f);
   }
   CHECK(largest > 0.0);
   gfx::WaterWave on[gfx::k_water_waves];
@@ -392,4 +387,191 @@ TEST_CASE("water ripples: the scene's reader draws a light wind's pool by the sw
     off[i] = breath_off[i];
   }
   check_share(on, off, gfx::water_ripple_share(1.2));
+}
+
+namespace {
+
+// The wind of the walk at `hour`: 0 to 3 m/s over twelve hours and back over twelve.
+f64 walk_wind(f64 hour) {
+  const f64 h = std::fmod(hour, 24.0);
+  return h < 12.0 ? 0.25 * h : 0.25 * (24.0 - h);
+}
+
+// What a walk saw: the largest change of the drawn height between two looks, and whether a swell
+// ever stood higher than the largest sea drawn before it.
+struct Walk {
+  f64 largest_step_m = 0.0;
+  f64 largest_sea_m = 0.0;
+  bool swell_over_sea = false;
+};
+
+void look(Walk& walk, const gfx::SeaState& s, f64& last) {
+  const f64 h = s.height_m();
+  walk.largest_step_m = std::max(walk.largest_step_m, std::fabs(h - last));
+  last = h;
+  if (s.swell_height_m > walk.largest_sea_m + 1e-9) walk.swell_over_sea = true;
+  walk.largest_sea_m = std::max(walk.largest_sea_m, s.drawn_sea_m());
+}
+
+// The three paths a light wind reaches the sea state by (wind.h): a varying wind's history
+// (`sea_state` over a track: the load's grid and a varying redraw), a wind set by hand (a fixed
+// wind's state at each speed: scene_wind.cpp's held wind), and a live wind (`sea_step` a minute at
+// a time: scene_wind.cpp's live sea). Each looks every ten minutes, a wind step of 0.042 m/s.
+Walk walk_track(bool ripples, f64 fetch_m) {
+  gfx::WindDesc w;
+  w.kind = gfx::WindKind::track;
+  w.period_h = 24.0;
+  for (u32 i = 0; i <= 24; ++i)
+    w.track.push_back(gfx::WindKey{static_cast<f64>(i), walk_wind(static_cast<f64>(i)), 30.0});
+  Walk walk;
+  f64 last = gfx::sea_state(w, 0.0, fetch_m, ripples).height_m();
+  for (u32 i = 1; i <= 144; ++i)
+    look(walk, gfx::sea_state(w, 600.0 * static_cast<f64>(i), fetch_m, ripples), last);
+  return walk;
+}
+
+Walk walk_hand(bool ripples, f64 fetch_m) {
+  gfx::WindDesc w;
+  w.kind = gfx::WindKind::fixed;
+  w.to_deg = 30.0;
+  Walk walk;
+  f64 last = 0.0;
+  for (u32 i = 1; i <= 144; ++i) {
+    w.speed_m_s = walk_wind(static_cast<f64>(i) / 6.0);
+    look(walk, gfx::sea_state(w, 0.0, fetch_m, ripples), last);
+  }
+  return walk;
+}
+
+Walk walk_live(bool ripples, f64 fetch_m) {
+  gfx::WindDesc still;
+  still.kind = gfx::WindKind::fixed;
+  gfx::SeaState s = gfx::sea_state(still, 0.0, fetch_m, ripples);
+  Walk walk;
+  f64 last = s.height_m();
+  for (u32 minute = 1; minute <= 1440; ++minute) {
+    const f64 hour = static_cast<f64>(minute) / 60.0;
+    gfx::sea_step(s, gfx::WindSample{walk_wind(hour), gfx::wind_unit(30.0)}, 60.0, fetch_m);
+    if (minute % 10 == 0) look(walk, s, last);
+  }
+  return walk;
+}
+
+}  // namespace
+
+// **The onset is the sea state's** (wind.h, `SeaState::ripples`; W338 stage 1): a wind walked
+// from 0 to 3 m/s and back over a 2 km pond, on each path, raises a sea whose drawn height moves
+// by at most 1 cm a look — the onset's steepest slope, about 0.054 m a m/s at 1.05 m/s for a
+// fetch-limited sea of 1.6e-3 U (F / g)^(1/2) (the law's form, `water_grown_fetch`), is 7 mm over
+// the history's half-hour step of 0.125 m/s — and leaves no swell higher than the sea that made
+// it. Off, the sea starts at 1 m/s whole, a step of about 2.3 cm, which the walk shows larger.
+TEST_CASE("water ripples: a light wind walked up and down never jumps on any path") {
+  const f64 fetch = 2000.0;
+  const f64 bound = 0.01;
+  const Walk track_on = walk_track(true, fetch);
+  const Walk hand_on = walk_hand(true, fetch);
+  const Walk live_on = walk_live(true, fetch);
+  const Walk track_off = walk_track(false, fetch);
+  const Walk hand_off = walk_hand(false, fetch);
+  const Walk live_off = walk_live(false, fetch);
+  MESSAGE("largest step, on / off (m): track " << track_on.largest_step_m << " / "
+                                               << track_off.largest_step_m << ", hand "
+                                               << hand_on.largest_step_m << " / "
+                                               << hand_off.largest_step_m << ", live "
+                                               << live_on.largest_step_m << " / "
+                                               << live_off.largest_step_m);
+  CHECK(track_on.largest_step_m <= bound);
+  CHECK(hand_on.largest_step_m <= bound);
+  CHECK(live_on.largest_step_m <= bound);
+  CHECK_FALSE(track_on.swell_over_sea);
+  CHECK_FALSE(hand_on.swell_over_sea);
+  CHECK_FALSE(live_on.swell_over_sea);
+  CHECK(track_on.largest_sea_m > 0.0);
+  CHECK(live_on.largest_sea_m > 0.0);
+  CHECK(hand_off.largest_step_m > hand_on.largest_step_m);
+  CHECK(live_off.largest_step_m > live_on.largest_step_m);
+}
+
+// **A varying wind that stays under the onset is glass** (wind.h, `water_wind_range`;
+// scene_water.cpp): a track between 0.3 and 0.55 m/s raises no sea and gives no grid; the reader
+// then draws the table with no waves, where off it draws the block's four sines (no table).
+TEST_CASE("water ripples: a varying wind under the onset draws glass, not the four sines") {
+  gfx::WindDesc w;
+  w.kind = gfx::WindKind::track;
+  w.period_h = 24.0;
+  w.track.push_back(gfx::WindKey{0.0, 0.3, 30.0});
+  w.track.push_back(gfx::WindKey{12.0, 0.55, 30.0});
+  w.track.push_back(gfx::WindKey{24.0, 0.3, 30.0});
+  const gfx::WaterWindRange range = gfx::water_wind_range(w, 400.0, true);
+  CHECK_FALSE(range.grid.valid());
+  CHECK(range.max_height_m == 0.0);
+  test::TempDir tmp("water-ripples-track");
+  const std::string path = tmp.file("track.json");
+  {
+    // The scene form wind_scene_tests.cpp reads: a scene's track, and a body that follows it.
+    std::ofstream out(path, std::ios::binary);
+    out << R"({
+  "format": "engine.scene.v1",
+  "name": "ripple-track",
+  "terrain": {"size": 65, "extent": 32, "seed": 4, "dune_height": 0.6, "dune_wavelength": 12},
+  "wind": {"track": [{"hour": 0, "speed_m_s": 0.3, "to_deg": 30},
+                     {"hour": 12, "speed_m_s": 0.55, "to_deg": 30}]},
+  "water": [{"name": "pool", "level_m": 0.2, "fetch_km": 0.4,
+    "shape": {"circle": {"center": [3, 0, -6], "radius_m": 4}}, "wind_m_s": 0.5}]
+}
+)";
+    REQUIRE(static_cast<bool>(out));
+  }
+  ScopedTunable ripples("renderer.water.ripples", "false");
+  const Vector<gfx::WaterWave> off = pool_table(path);
+  ripples.set("true");
+  const Vector<gfx::WaterWave> on = pool_table(path);
+  CHECK(off.size() == 0u);
+  REQUIRE(on.size() == gfx::k_water_waves);
+  for (const gfx::WaterWave& wave : on)
+    CHECK(wave.amplitude == 0.0f);
+}
+
+// **The three wiring points** (scene_wind.cpp: the body's switch, the load grid's table and the
+// live redraw): a live body loaded with the ripples under a live wind of 1.2 m/s redraws the
+// onset's share of the sea and the relation's wavenumbers, the same body without them the sea
+// whole at gravity's.
+TEST_CASE("water ripples: a live redraw takes the body's switch") {
+  gfx::WindLive live;
+  live.set = true;
+  live.mean_m_s = 1.2;
+  live.to_deg = 30.0;
+  const auto body_with = [](bool ripples) {
+    WaterWindBody b;
+    b.fetch_m = 2000.0;
+    b.seed = 5;
+    b.load_wind_m_s = 1.2;
+    b.ripples = ripples;
+    gfx::WindDesc own;
+    own.kind = gfx::WindKind::fixed;
+    own.speed_m_s = 1.2;
+    b.grid = gfx::water_wind_range(own, b.fetch_m, ripples).grid;
+    gfx::water_spectrum_on_grid(gfx::sea_state(own, 0.0, b.fetch_m, ripples), b.grid, b.seed,
+                                b.load_waves);
+    b.entry_offset = 0;
+    return b;
+  };
+  WaterWindBody on[1] = {body_with(true)};
+  WaterWindBody off[1] = {body_with(false)};
+  REQUIRE(on[0].grid.valid());
+  Vector<WaterWindUpload> uploads;
+  gfx::WaterWave on_waves[gfx::k_water_waves];
+  gfx::WaterWave off_waves[gfx::k_water_waves];
+  water_wind_frame(on, 0.0, uploads, live);
+  const bool on_written = written(uploads, on_waves);
+  water_wind_frame(off, 0.0, uploads, live);
+  const bool off_written = written(uploads, off_waves);
+  REQUIRE(on_written);
+  REQUIRE(off_written);
+  CHECK(on[0].live_sea.ripples);
+  CHECK_FALSE(off[0].live_sea.ripples);
+  for (u32 i = 0; i < gfx::k_water_waves; ++i) {
+    CHECK(on_waves[i].k <= off_waves[i].k);
+    CHECK(on_waves[i].amplitude <= off_waves[i].amplitude);
+  }
 }

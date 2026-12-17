@@ -355,9 +355,8 @@ ENGINE_EXPECT_SIZE(112, 8, gfx::WaterShore);
 // run-up's scale and ceiling, from which a pixel finds its own stretch of shore's run-up by the
 // slope the field carries there (one in the old pad, one new word and a pad). 648 since S102's
 // second pass: the first train's own height (in the old pad) and the second train's height, period
-// and wavenumber, and a pad to the address's alignment. 776 since W338: its sixteen waves grew
-// by eight bytes each (below).
-ENGINE_EXPECT_SIZE(776, 8, gfx::WaterSurface);
+// and wavenumber, and a pad to the address's alignment.
+ENGINE_EXPECT_SIZE(648, 8, gfx::WaterSurface);
 // A live body's grid (water_live_grid.h; W192, 2026-11-27), GPU-mirrored by deform.slang's
 // `WaterLiveGrid` and named by a water record's `cache` word: the state's and the bed's
 // addresses, the grid, the level's offset from the datum, the dry depth and the park depth, and
@@ -427,10 +426,8 @@ static_assert(offsetof(gfx::PathTraceParams, lamps) == 368);
 ENGINE_EXPECT_SIZE(128, 4, gfx::ResolveMaterial);
 // An open sea's wave (water_spectrum.h; S93), GPU-mirrored by water.slang's `WaterWave`: sixteen of
 // them take five material entries after a water material's next one (they filled five of 112
-// bytes; at 128 since R234 the table keeps five, water_spectrum.h says why). 40 since W338: the
-// envelope's speed over the crests' (the capillary-gravity relation's group speed) and a pad, so
-// the sixteen fill the five entries of 128 exactly.
-ENGINE_EXPECT_SIZE(40, 4, gfx::WaterWave);
+// bytes; at 128 since R234 the table keeps five, water_spectrum.h says why).
+ENGINE_EXPECT_SIZE(32, 4, gfx::WaterWave);
 // A fall's foot in a body (visibility_resolve.h; S98, water.md "The plunge"), GPU-mirrored by
 // water.slang's `WaterPlunge`: seven of them filled one 112-byte material entry, and still do
 // (`k_water_plunges`); the eighth row of a 128-byte entry is zero.
