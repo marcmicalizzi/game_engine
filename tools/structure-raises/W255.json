@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W255",
+  "reason": "W255: the fall link's section on the water_state page, with the settle, the ring's exact account, the unwritten parts named, and the first run's measured figures",
+  "date": "2026-12-17",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/water_state.md": 10270
+  }
+}

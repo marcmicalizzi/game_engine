@@ -133,6 +133,10 @@ struct DeviceCaps {
   u32 shader_demote_to_helper_invocation = 0;
   u32 subgroup_size_control = 0;
   u32 compute_full_subgroups = 0;
+  // A creation asked to fail rather than compile (R402; pipeline_batch.h, `PipelineJobScope`). No
+  // row of the requirements table: nothing requires it, and the pipeline queue asks without it
+  // only by bounding every creation as a cold compile.
+  u32 pipeline_creation_cache_control = 0;
 
   // Extensions, already AND-ed with the feature bit the engine would enable with them.
   u32 swapchain = 0;
