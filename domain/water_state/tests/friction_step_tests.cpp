@@ -138,7 +138,9 @@ TEST_CASE("water_state: the fully implicit friction slows a flow and never rever
   // deep at 2 m/s under n = 1, dt g n^2 |u| / h^(4/3) far above 1). Each form against its closed
   // form: the default (hu)* / (1 + s), the fully implicit (hu)* / ((1 + sqrt(1 + 4 s)) / 2), both
   // to 1e-14 relative; the momentum kept its sign under both and was cut less by the fully
-  // implicit form, which divides by the smaller number for every s > 0.
+  // implicit form, which divides by the smaller number for every s > 0. On friction alone the
+  // default is the exact integral at a fixed depth, so the fully implicit form is the further from
+  // it (about 1/sqrt(s) kept against 1/s when stiff): it buys the settled balance, not this decay.
   constexpr f64 h = 0.01;
   constexpr f64 u = 2.0;
   constexpr f64 v = -0.5;
