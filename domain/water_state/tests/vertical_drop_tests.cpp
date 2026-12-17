@@ -8,13 +8,16 @@
 // (1955) flow geometry below the drop as Chow (1959) gives it (a secondary account of a secondary
 // account). What the depth-averaged equations can hold of those, and what they cannot, is on the
 // page (vertical-drop-cap.md, "What the equations can hold at all"); here a quantity is asserted
-// only where the committed code meets it, and the rest is printed.
+// only where the committed code meets it, and the rest is printed. Every run is made under the
+// three caps of the push's fall the page compares, as cases (W309, Config::push_cap_cells):
+// ADR-0086's 45 degrees, 30 degrees and none.
 #include <domain/water_state/water_state.h>
 
 #include <doctest/doctest.h>
 
 #include <cmath>
 #include <cstdlib>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -96,7 +99,7 @@ struct Drop {
 // critical depth and speed on the approach and dry below; stepped a 60 Hz tick at a time.
 // Steady: the largest change of any cell's depth over a tick under 1e-6 of the critical depth for
 // 120 ticks running, counted in ticks; the cap is 7,200 ticks (120 s of state time).
-Drop run_drop(f64 yc_over_h, f64 h, f64 cell) {
+Drop run_drop(f64 yc_over_h, f64 h, f64 cell, f64 cap_cells) {
   constexpr f64 up_len = 10.0;
   constexpr f64 down_len = 30.0;
   Config config;
@@ -104,6 +107,7 @@ Drop run_drop(f64 yc_over_h, f64 h, f64 cell) {
   config.ny = 1;
   config.cell_m = cell;
   config.gravity = k_g;
+  config.push_cap_cells = cap_cells;
   config.edges.east = Edge::open;
   Solver solver(config);
   const u32 nx = config.nx;
@@ -170,28 +174,42 @@ Drop run_drop(f64 yc_over_h, f64 h, f64 cell) {
 }
 
 // One run's line: the reference beside the measured drop, every quantity a ratio to its measure.
-void report(const char* grid, f64 yc_over_h, f64 h, const Drop& d) {
+void report(const char* grid, const char* cap, f64 yc_over_h, f64 h, const Drop& d) {
   const f64 dn = yc_over_h * yc_over_h * yc_over_h;
   const Rand m = rand_drop(dn, h);
   const f64 e0 = h + 1.5 * d.yc;  // the approach's energy over the floor, critical at the brink
   const f64 e1 = d.toe + d.q * d.q / (2.0 * k_g * d.toe * d.toe);
   const f64 e1_rand = m.toe + d.q * d.q / (2.0 * k_g * m.toe * m.toe);
   MESSAGE("drop yc/h " << yc_over_h << " (D " << dn << "), h " << h << " m, cell "
-                       << std::string(grid) << " m: steady " << d.steady << " after " << d.ticks
-                       << " ticks (last change " << d.change << " m); approach " << d.up / d.yc
-                       << " yc; brink " << d.brink / d.yc << " yc (to the riser "
-                       << d.brink_face / d.yc << ", Chanson's account 0.715); pool " << d.pool
-                       << " m (Rand " << m.pool << ", ratio " << d.pool / m.pool << "); toe "
-                       << d.toe << " m (Rand " << m.toe << ", ratio " << d.toe / m.toe
-                       << "); its sequent " << sequent_of(d.toe, d.q) << " m (Rand " << m.sequent
-                       << ", ratio " << sequent_of(d.toe, d.q) / m.sequent << "); shallow from "
-                       << d.resume << " m (Rand's landing " << m.drop_length << "); energy lost "
+                       << std::string(grid) << " m, cap " << std::string(cap) << ": steady "
+                       << d.steady << " after " << d.ticks << " ticks (last change " << d.change
+                       << " m); approach " << d.up / d.yc << " yc; brink " << d.brink / d.yc
+                       << " yc (to the riser " << d.brink_face / d.yc
+                       << ", Chanson's account 0.715); pool " << d.pool << " m (Rand " << m.pool
+                       << ", ratio " << d.pool / m.pool << "); toe " << d.toe << " m (Rand "
+                       << m.toe << ", ratio " << d.toe / m.toe << "); its sequent "
+                       << sequent_of(d.toe, d.q) << " m (Rand " << m.sequent << ", ratio "
+                       << sequent_of(d.toe, d.q) / m.sequent << "); shallow from " << d.resume
+                       << " m (Rand's landing " << m.drop_length << "); energy lost "
                        << (e0 - e1) / e0 << " (Rand's toe " << (e0 - e1_rand) / e0 << "); q " << d.q
                        << ", in the toe's cells " << d.toe_q << ", out " << d.outflow);
 }
 
 constexpr f64 k_drop_h = 2.0;
 constexpr f64 k_ratios[] = {0.1, 0.2, 0.4};
+
+// The three caps of the push's fall the page compares (W309): ADR-0086's 45 degrees (one cell's
+// width, the default), 30 degrees (tan 30 of it) and none.
+struct Cap {
+  const char* name;
+  f64 cells;
+};
+constexpr Cap k_caps[] = {{"45 degrees", 1.0},
+                          {"30 degrees", 0.57735026918962573},
+                          {"none", std::numeric_limits<f64>::infinity()}};
+constexpr usize k_cap_45 = 0;
+constexpr usize k_cap_30 = 1;
+constexpr usize k_cap_none = 2;
 
 }  // namespace
 
@@ -208,32 +226,54 @@ TEST_CASE("water_state: flow over a vertical drop, against a measured straight d
   //   - the discharge in the cells below the riser and out of the open end within 0.5 % of q
   //     (read within 0.01 %): any volume-conserving step holds these once the flow is steady, so
   //     they test conservation, not the drop.
-  // None of them is a measurement of the drop, and none tells the cap's variants apart; what does
-  // is printed: each quantity beside its measure, the brink, the pool, the toe, the sequent depth
-  // and the energy lost, which the committed cap misses (vertical-drop-cap.md, "The runs").
-  for (const f64 cell : {0.25, 0.125}) {
-    for (const f64 ratio : k_ratios) {
-      const Drop d = run_drop(ratio, k_drop_h, cell);
-      report(cell == 0.25 ? "0.25" : "0.125", ratio, k_drop_h, d);
-      CHECK(d.steady);
-      CHECK(std::fabs(d.up / d.yc - 1.0) <= 0.005);
-      CHECK(std::fabs(d.toe_q / d.q - 1.0) <= 0.005);
-      CHECK(std::fabs(d.outflow / d.q - 1.0) <= 0.005);
+  // None of them is a measurement of the drop, and none tells the cap's variants apart. They are
+  // held under each of the three caps (W309), and beside them what the page found to part the
+  // caps, held as orders and not as measures (vertical-drop-cap.md, "Why the two forms part"):
+  //   - at each grid and drop number the toe is deepest under the cap at 30 degrees, then at 45,
+  //     and shallowest with none (read 1.94, 1.71 and 0.874 of Rand's at 0.25 m and D 0.001; the
+  //     closest pair 1.56 and 1.54 at 0.125 m and D 0.064);
+  //   - with no cap the push does not depend on the cell: the toe at 0.125 m within 0.5 % of the
+  //     toe at 0.25 m, a chosen bound (read the same to three digits);
+  //   - under the cap at 45 degrees it does: the toe at 0.125 m at least 2 % deeper than at 0.25 m
+  //     (read 17, 9.7 and 3.4 %), the push shrinking with the cell.
+  // A cap the push did not read would fail all three. The rest is printed: each quantity beside
+  // its measure, the brink, the pool, the toe, the sequent depth and the energy lost.
+  CHECK(Config{}.push_cap_cells == 1.0);  // the default is ADR-0086's cap
+  for (const f64 ratio : k_ratios) {
+    f64 toe[3][2] = {};
+    for (usize gi = 0; gi < 2; ++gi) {
+      const f64 cell = gi == 0 ? 0.25 : 0.125;
+      for (usize c = 0; c < 3; ++c) {
+        const Drop d = run_drop(ratio, k_drop_h, cell, k_caps[c].cells);
+        report(gi == 0 ? "0.25" : "0.125", k_caps[c].name, ratio, k_drop_h, d);
+        CHECK(d.steady);
+        CHECK(std::fabs(d.up / d.yc - 1.0) <= 0.005);
+        CHECK(std::fabs(d.toe_q / d.q - 1.0) <= 0.005);
+        CHECK(std::fabs(d.outflow / d.q - 1.0) <= 0.005);
+        toe[c][gi] = d.toe;
+      }
+      CHECK(toe[k_cap_30][gi] > toe[k_cap_45][gi]);
+      CHECK(toe[k_cap_45][gi] > toe[k_cap_none][gi]);
     }
+    CHECK(std::fabs(toe[k_cap_none][1] / toe[k_cap_none][0] - 1.0) <= 0.005);
+    CHECK(toe[k_cap_45][1] >= 1.02 * toe[k_cap_45][0]);
   }
 }
 
-// The same at cells of 0.0625 and 0.03125 m; ENGINE_WATER_DROP_LONG_CASES=1 runs it.
+// The same at cells of 0.0625 and 0.03125 m under the three caps, the standing case's first four
+// checks only; ENGINE_WATER_DROP_LONG_CASES=1 runs it.
 TEST_CASE("water_state: flow over a vertical drop at finer cells (long)" *
           doctest::skip(!drop_long_cases())) {
   for (const f64 cell : {0.0625, 0.03125}) {
     for (const f64 ratio : k_ratios) {
-      const Drop d = run_drop(ratio, k_drop_h, cell);
-      report(cell == 0.0625 ? "0.0625" : "0.03125", ratio, k_drop_h, d);
-      CHECK(d.steady);
-      CHECK(std::fabs(d.up / d.yc - 1.0) <= 0.005);
-      CHECK(std::fabs(d.toe_q / d.q - 1.0) <= 0.005);
-      CHECK(std::fabs(d.outflow / d.q - 1.0) <= 0.005);
+      for (const Cap& cap : k_caps) {
+        const Drop d = run_drop(ratio, k_drop_h, cell, cap.cells);
+        report(cell == 0.0625 ? "0.0625" : "0.03125", cap.name, ratio, k_drop_h, d);
+        CHECK(d.steady);
+        CHECK(std::fabs(d.up / d.yc - 1.0) <= 0.005);
+        CHECK(std::fabs(d.toe_q / d.q - 1.0) <= 0.005);
+        CHECK(std::fabs(d.outflow / d.q - 1.0) <= 0.005);
+      }
     }
   }
 }

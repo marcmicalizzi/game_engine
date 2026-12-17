@@ -115,6 +115,9 @@ u64 n  = solver.advance(in, duration_s, jobs); // to exactly duration_s, the las
    [the cap](../experiments/steep-slope-form.md#the-cap-at-one-cells-width)): past it the bed is a riser, which
    pushes only the lower cell's water, and a lake at rest over it stays exact (in floating point whenever the
    computed h_L − h_H is at least the capped fall, which past the cap holds by a margin of Δz − Δx).
+   The cap is `Config::push_cap_cells` cells' width (W309): 1, ADR-0086's, by default, and the drop's
+   cases also run tan 30° and none (infinity), the variants [the drop](../experiments/vertical-drop-cap.md)
+   compares. The card's step reads the default alone; its mirror is a later step.
 4. **The dissipation** of the transport, below.
 5. **Clamp and sources.** A depth a rounding error below zero is set to zero and the water that
    added is counted (`Ledger::roundoff_m3`). Then the source: h += Δt s for s ≥ 0, and for s < 0 the
@@ -126,6 +129,15 @@ u64 n  = solver.advance(in, duration_s, jobs); // to exactly duration_s, the las
    d(h**u**)/dt = −g n² |**u**| (h**u**) / h^(4/3) with |**u**| held at its value after the update):
    (h**u**)' = (h**u**)* / (1 + Δt g n² |**u***| / h^(4/3)). It can stop a flow and never reverse
    one, at any Δt. h^(1/3) is `det::exp(det::log(h) / 3)`.
+   So a settled sheet's speed lags: u (u + Δt g S) = u_M² ([what is left](../experiments/steep-slope-form.md#what-is-left)).
+   **`Config::friction_full_implicit`** (W264, off by default) takes |**u**| at the step's end: with
+   s = Δt g n² |**u***| / h^(4/3) the one positive root is (h**u**)' = (h**u**)* / ((1 + √(1 + 4s)) / 2)
+   (*derived*; the direction kept), so drive and friction balance exactly at any Δt. It stops a flow
+   and never reverses one, and needs only `sqrt` (`hashed` holds). Xia and Liang (2018, *Adv. Water
+   Resour.* 117, 87–97) solve a fully implicit friction in closed form in an explicit scheme (CC BY;
+   **abstract read**, text refused to the fetch); the formula is derived here, not taken from theirs.
+   The card keeps the default form (its mirror is a later step), so the default is unchanged.
+   `friction_step_tests.cpp` holds it.
 8. **Dry cells and outputs.** Under `dry_depth_m` the momenta are set to zero. The outputs are the
    final state's: the speed, the bed stress ρ g n² |**u**| **u** / h^(1/3), and the dissipation.
 9. **The carried quantities' sources**, below.
@@ -309,6 +321,8 @@ why. Measured on MSVC 14.51, `msvc-debug` unless named, 2026-11-25:
 | `the same bytes twice and at any thread count` | the rough slope with everything on, 20 s: twice on one thread, once on four workers three rows a job | the same state hash all three times | equal |
 | `the slope's bytes are the same on every toolchain` | the same run's hash | the hash MSVC gave, 8090025143624673352 | pinned |
 | the steep bed (W260) | `steep_bed_tests.cpp`: a lake on a 45° bank, a uniform sheet at six slopes, a dam break down a slope; the push's cap ([ADR-0086](../adr/0086-the-film-push-on-a-falling-bed-capped-at-a-cell.md)): a film at a riser of 40 and 10 cells' width gaining at most 1.1 g Δt in its first tick, and a lake over stairs of risers three cells tall unmoved to the bit; `film_push_tests.cpp` (W292): a small grid through the push's edge values stepped to the branching form's state hash, which another form of the push must give to the bit | [the cases](../experiments/steep-slope-form.md#the-cases-before-and-after) | |
+| the drop's caps (W309) | `vertical_drop_tests.cpp`: the drop at three ratios and two grids under the cap at 45°, 30° and none | each steady; toe 30° > 45° > none per grid; none the same at both grids, 45° 2 % deeper at the finer | ordered |
+| the friction over a step (W264) | `friction_step_tests.cpp`: the six sheets at the reference's own step, fully implicit; one stiff step on a flat bed | within 5 % of the normal depth and nearer than the default; each form its closed form to 1e-14 | |
 | `a step refuses inputs that do not fit the grid` | a bed of the wrong size | nothing changes, the step returns 0 | |
 
 The dry bed's error is larger and converges more slowly than the wet one's: at the front the depth
