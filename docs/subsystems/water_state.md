@@ -129,24 +129,15 @@ u64 n  = solver.advance(in, duration_s, jobs); // to exactly duration_s, the las
    d(h**u**)/dt = −g n² |**u**| (h**u**) / h^(4/3) with |**u**| held at its value after the update):
    (h**u**)' = (h**u**)* / (1 + Δt g n² |**u***| / h^(4/3)). It can stop a flow and never reverse
    one, at any Δt. h^(1/3) is `det::exp(det::log(h) / 3)`.
-   Held so, the speed lags (*derived*, [what is left](../experiments/steep-slope-form.md#what-is-left)):
-   a settled sheet's speed satisfies u (u + Δt g s) = u_M², a few percent short at the reference's
-   own stable step. **`Config::friction_full_implicit`** (W264, off by default) takes |**u**| at the
-   step's end instead: with s = Δt g n² |**u***| / h^(4/3), |h**u**'| (1 + s |h**u**'| / |h**u***|)
-   = |h**u***| has the one positive root (h**u**)' = (h**u**)* / ((1 + √(1 + 4s)) / 2) (*derived*;
-   the direction is kept, so the two-dimensional case is the magnitude's), and a settled sheet's
-   drive and friction balance exactly, g n² u² / h^(1/3) = g h S on a plane of gradient S, at any Δt. It too stops a flow and never
-   reverses one, cuts a flow less in one step than the default (the divisor is the smaller for every
-   s > 0), and uses only `+ − × ÷` and `sqrt`, so the step stays `hashed`. A fully implicit friction
-   solved in closed form inside an explicit scheme, decoupled from the fluxes and the bed's terms, is
-   Xia and Liang's (2018, *Advances in Water Resources* 117, 87–97, doi 10.1016/j.advwatres.2018.05.004;
-   CC BY by the scholarly index's record; **its abstract read** through that record, the text not
-   reached: the publisher's and two repositories' pages refused the fetch), whose stated aim is the
-   stiff relaxation to the friction-gravity balance in very shallow flow; the formula here is derived
-   from the step's own form, not copied from theirs. The card's step does not read the flag (it keeps
-   the default form; its mirror is a later step), which is why the default is unchanged: the card's
-   cases against the reference read the default. `friction_step_tests.cpp` holds the sheet at the
-   reference's own step and the closed forms on one stiff step.
+   So a settled sheet's speed lags: u (u + Δt g S) = u_M² ([what is left](../experiments/steep-slope-form.md#what-is-left)).
+   **`Config::friction_full_implicit`** (W264, off by default) takes |**u**| at the step's end: with
+   s = Δt g n² |**u***| / h^(4/3) the one positive root is (h**u**)' = (h**u**)* / ((1 + √(1 + 4s)) / 2)
+   (*derived*; the direction kept), so drive and friction balance exactly at any Δt. It stops a flow
+   and never reverses one, and needs only `sqrt` (`hashed` holds). Xia and Liang (2018, *Adv. Water
+   Resour.* 117, 87–97) solve a fully implicit friction in closed form in an explicit scheme (CC BY;
+   **abstract read**, text refused to the fetch); the formula is derived here, not taken from theirs.
+   The card keeps the default form (its mirror is a later step), so the default is unchanged.
+   `friction_step_tests.cpp` holds it.
 8. **Dry cells and outputs.** Under `dry_depth_m` the momenta are set to zero. The outputs are the
    final state's: the speed, the bed stress ρ g n² |**u**| **u** / h^(1/3), and the dissipation.
 9. **The carried quantities' sources**, below.

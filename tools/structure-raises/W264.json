@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W264",
+  "reason": "W309 and W264: the push cap and the fully implicit friction, two switches of the reference, each said once on its step",
+  "date": "2026-12-16",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/water_state.md": 1170
+  }
+}
