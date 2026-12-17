@@ -1743,7 +1743,9 @@ exit 0
   $lookLog = Join-Path $av 'bA-msvc-debug-rerun-x.2-LastTest-2.log'; Write-Text $lookLog (Format-CTestLog @('x.2:passed'))
   # The suite's run kept its holds beside its log; the second look's did not (T273).
   $suiteHolds = Join-Path $av 'bA-msvc-debug-suite-holds.jsonl'; Write-Text $suiteHolds "{}`n"
-  Write-Text $verdictA (@{ batch = 'bA'; tip = $gtip; green = $true; red = @(); suites = @{ 'msvc-debug' = @{ logs = @($suiteLog, $lookLog) } } } | ConvertTo-Json -Depth 5)
+  # Its occupancy column inconclusive (T328): after-gate keeps it in kept.json for the occupancy pair.
+  Write-Text $verdictA (@{ batch = 'bA'; tip = $gtip; green = $true; red = @(); suites = @{ 'msvc-debug' = @{ logs = @($suiteLog, $lookLog) } }
+                        occupancy = @{ recorded = 'yes'; state = 'inconclusive' } } | ConvertTo-Json -Depth 5)
   $install = Join-Path $base 'install'
   $copy = Join-Path $base 'bin-main'
   $sdk = Join-Path $base 'sdk'
@@ -1783,7 +1785,8 @@ exit 0
     $kr = Read-KeptBinary -Dir $copy
     $kj = Get-Content -LiteralPath (Join-Path $copy 'kept.json') -Raw | ConvertFrom-Json
     -not $kr.Ok -and $kr.Why -match "budgets '', not green" -and $kj.commit -eq $gtip -and $kj.batch -eq 'bA' -and $kj.engine_view_sha256 -eq (Get-FileHash -LiteralPath (Find-KeptEngineView -Dir $copy) -Algorithm SHA256).Hash.ToLowerInvariant() -and
-      $kj.budgets.state -eq '' -and @($kj.budgets.pair_chains.PSObject.Properties).Count -eq 0 -and $a -match 'KEPT engine-view [0-9a-f]{16}, budgets not in the verdict, pair chains none'
+      $kj.budgets.state -eq '' -and @($kj.budgets.pair_chains.PSObject.Properties).Count -eq 0 -and $a -match 'KEPT engine-view [0-9a-f]{16}, budgets not in the verdict, pair chains none, occupancy inconclusive' -and
+      $kj.occupancy.recorded -eq 'yes' -and $kj.occupancy.state -eq 'inconclusive' -and $kr.OccupancyWhy -match "budgets '', not green"
   }
   Test-That 'after-gate exports the SDK in a directory of its own, never the gate worktree, and does not push without -Push' {
     (Test-Path -LiteralPath (Join-Path $sdk 'sdk.json')) -and $a -match 'PUSH not taken' -and (& git -C $origin rev-parse main) -ne $gtip -and

@@ -21,7 +21,8 @@
        -CopyTo is cleared first when it holds this script's marker (`.after-gate-copy`), and refused
        when it holds anything else or overlaps the gate worktree or main; beside the copy, `kept.json`
        records the commit, the batch, the engine-view's SHA-256 and the verdict's budgets with their
-       pair chains, which the next gate's budgets read to pair against it (T253, -BudgetPrevious);
+       pair chains, which the next gate's budgets read to pair against it (T253, -BudgetPrevious),
+       and the verdict's occupancy column, whose red the occupancy pair refuses (T328);
     3. installed into -Install (default `<local folder>/bin-interactive`, the local folder being
        $env:ENGINE_LOCAL_ROOT or the folder beside the primary checkout, tools/lib/LocalRoot.psm1):
        every `engine-*` executable and its symbols, the game modules, the shell. A file in use by a
@@ -148,14 +149,16 @@ else {
     "COPY $(@(Get-ChildItem -LiteralPath $CopyTo -File -Recurse -Force | Where-Object { $_.FullName -ne $copyMarker }).Count) files to $CopyTo"
     # What the next gate's budgets pair against (T253; tools/lib/FrameBudget.psm1, Read-KeptBinary):
     # the commit, the batch, the copied engine-view's SHA-256, and this gate's budgets, with how
-    # many merges in a row, this one included, had them completed by a pair.
+    # many merges in a row, this one included, had them completed by a pair; and the occupancy
+    # column's state, which the occupancy pair reads to refuse a binary merged past its red (T328).
     Import-Module (Join-Path $PSScriptRoot 'lib/FrameBudget.psm1') -Force
     $keptExe = Find-KeptEngineView -Dir $CopyTo
     if ($keptExe) {
       $vb = if ($v.PSObject.Properties['budgets']) { $v.budgets } else { $null }
-      $rec = New-KeptRecord -Exe $keptExe -Commit $tip -Batch "$($v.batch)" -Verdict (Split-Path -Leaf $Verdict) -Budgets $vb
+      $vo = if ($v.PSObject.Properties['occupancy']) { $v.occupancy } else { $null }
+      $rec = New-KeptRecord -Exe $keptExe -Commit $tip -Batch "$($v.batch)" -Verdict (Split-Path -Leaf $Verdict) -Budgets $vb -Occupancy $vo
       [IO.File]::WriteAllText((Join-Path $CopyTo 'kept.json'), ($rec | ConvertTo-Json -Depth 5), (New-Object System.Text.UTF8Encoding($false)))
-      "KEPT engine-view $($rec.engine_view_sha256.Substring(0, 16)), budgets $(if ($rec.budgets.state) { $rec.budgets.state } else { 'not in the verdict' }), pair chains $(if ($rec.budgets.pair_chains.Count) { @($rec.budgets.pair_chains.Keys | ForEach-Object { "$_ $($rec.budgets.pair_chains[$_])" }) -join ', ' } else { 'none' })"
+      "KEPT engine-view $($rec.engine_view_sha256.Substring(0, 16)), budgets $(if ($rec.budgets.state) { $rec.budgets.state } else { 'not in the verdict' }), pair chains $(if ($rec.budgets.pair_chains.Count) { @($rec.budgets.pair_chains.Keys | ForEach-Object { "$_ $($rec.budgets.pair_chains[$_])" }) -join ', ' } else { 'none' }), occupancy $(if ($rec.occupancy.state) { $rec.occupancy.state } else { $rec.occupancy.recorded })"
     }
   } catch { "COPY failed: $($_.Exception.Message)"; $problems.Add("copy: $($_.Exception.Message)") }
 }

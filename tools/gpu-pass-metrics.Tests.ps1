@@ -851,6 +851,27 @@ try {
       $pRed.state -eq 'red' -and $pRed.why -match "had budgets 'red', not green" -and
       $pSha.state -eq 'inconclusive' -and $pSha.why -match 'not the 00' -and -not (Test-Path -LiteralPath (Join-Path $root 'pair-red'))
   }
+  # T328: a binary the budgets would pair against (its budgets green, its bytes the record's) is still
+  # no reference for this pair when its gate held the occupancy column red, or when its record keeps
+  # no column (written before T328). Each would otherwise fly: a refusal is the only way out here
+  # that writes no pair folder. The wait is a stand-in machine that is never quiet, so a refusal taken
+  # out flies nothing either: each flight reads `not run` after one look and the case goes red on the
+  # folders and flights it leaves (a throw past them is caught and read as red too).
+  $neverQuiet = @{ MinFreeGb = 24; MinCardFreeGb = 22; MaxBusyPct = 15; WaitSeconds = 0; LookSeconds = 1
+                   Look = { [pscustomobject]@{ free_gb = 1.0; busy_pct = 99.0; card_free_gb = 1.0 } } }
+  $pairOf = { param([string]$dir) try { Invoke-OccupancyPair -Id 'o' -Dir (Join-Path $root $dir) -Before 'inconclusive' -KeptDir $kd -Wait $neverQuiet }
+              catch { [pscustomobject]@{ state = 'threw'; verdict = 'threw'; why = "$($_.Exception.Message)"; flights = @('threw') } } }
+  $keptOk = '{"format":"engine.kept-binary.v1","commit":"abc","batch":"b0","engine_view_sha256":"' + $sha + '","budgets":{"state":"green","rests_on":["front"],"pair_chains":{}}'
+  Set-Content -LiteralPath (Join-Path $kd 'kept.json') ($keptOk + ',"occupancy":{"recorded":"yes","state":"red"}}')
+  $pOccRed = & $pairOf 'pair-occ-red'
+  Set-Content -LiteralPath (Join-Path $kd 'kept.json') ($keptOk + '}')
+  $pOccNone = & $pairOf 'pair-occ-none'
+  Test-That 'a kept binary merged past an occupancy red, or whose record keeps no occupancy column, flies nothing for this pair and says why (T328)' {
+    $pOccRed.state -eq 'inconclusive' -and $pOccRed.verdict -eq 'busy' -and $pOccRed.why -match '^not paired: .*had its occupancy column red' -and
+      @($pOccRed.flights).Count -eq 0 -and -not (Test-Path -LiteralPath (Join-Path $root 'pair-occ-red')) -and
+      $pOccNone.state -eq 'inconclusive' -and $pOccNone.why -match '^not paired: .*records no occupancy column' -and
+      @($pOccNone.flights).Count -eq 0 -and -not (Test-Path -LiteralPath (Join-Path $root 'pair-occ-none'))
+  } { "red: $($pOccRed.why)"; "none: $($pOccNone.why)" }
   $src = Get-Content $tool -Raw
   $srcNeeds = @("if (`$Previous -and `$e.limits.state -in 'red', 'inconclusive') {", "`$e.pair.verdict -eq 'paired' -and `$e.pair.state -eq 'green'",
     "`$r.EngineArgs = @(`$Rec.EngineArgs) + @('--ddc', (Join-Path `$Repo 'ddc'))", "`$sv = Get-OccupancyStepVerdict -Entries @(`$all.entries)",
