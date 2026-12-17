@@ -299,6 +299,7 @@ renderer vertex_id_tests.cpp 1  # b96-msvc-debug
 renderer wind_places_tests.cpp 1  # b96-msvc-debug
 water reflect_scene_tests.cpp 524  # b96-msvc-debug
 water resolve_class_water_tests.cpp 310  # b96-msvc-debug
+water early_variant_tests.cpp 166  # b97-s2-msvc-debug (its two cases, 1.8 and 163.4 s, water.1 at ae7b1c48a)
 water swash_scene_tests.cpp 137  # b96-msvc-debug
 water channel_light_scene_tests.cpp 106  # b96-msvc-debug
 water water_scene_tests.cpp 74  # b96-msvc-debug

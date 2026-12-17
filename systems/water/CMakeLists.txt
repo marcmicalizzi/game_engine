@@ -78,7 +78,8 @@ endif()
 # table's per-frame copies the water keeps (the forest's device loss); the palm is the flora
 # capability's, linked as a host links it (its registrar names the mesh generator).
 if(TARGET engine_water_tests AND TARGET engine::flora)
-  target_sources(engine_water_tests PRIVATE tests/lifted_tail_tests.cpp)
+  # R396: the early compile's water module against the load's, over scenes that name a tree.
+  target_sources(engine_water_tests PRIVATE tests/lifted_tail_tests.cpp tests/early_variant_tests.cpp)
   target_link_libraries(engine_water_tests PRIVATE engine::flora)
 endif()
 # The oasis pool stands in the dunes under the earth's sky with scattered rocks at its shore, which

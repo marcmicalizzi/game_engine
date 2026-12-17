@@ -168,6 +168,13 @@ struct MeshGeneratorDesc {
   // a scene of generated trees starts the variant its load will draw. Null: none of its own,
   // whatever the file says.
   bool (*foliage)(const JsonValue& file) = nullptr;
+  // Optional (R396): **whether a file of this generator's may take the pack's set `role`** —
+  // true for every role a build of any of its files can look up (`materials::resolve_set`), read
+  // from the role's name alone, without the file. What the early compile of the resolve asks before
+  // it guesses that a generated mesh reaches the pack's stochastic roles (renderer.md, "The resolve
+  // compiles from the scene file"), so a scene of trees beside a pack whose stochastic roles are a
+  // rock's starts the module its load draws. Null: any role, the guess as it was.
+  bool (*takes_role)(std::string_view role) = nullptr;
 };
 
 // Whether a file of `desc`'s can name a container host: a host-aware hash, not declared hostless.

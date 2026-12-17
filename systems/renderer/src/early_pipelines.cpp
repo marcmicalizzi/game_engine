@@ -177,6 +177,20 @@ bool says_foliage(std::string_view path) {
   return generator != nullptr && generator->foliage != nullptr;
 }
 
+// R396: whether a mesh of the generator `path` names may take one of `pack`'s stochastic roles, by
+// the generator's own word on the roles its files take (`MeshGeneratorDesc::takes_role`). A path
+// that names no generator this build carries, or a generator that declares none, may take any.
+bool reaches_stochastic_role(std::string_view path, const materials::Pack& pack) {
+  const assets::MeshGeneratorDesc* generator =
+      assets::MeshGeneratorRegistry::global().find(assets::mesh_generator_of(path));
+  for (const materials::PackRole& role : pack.roles) {
+    if (role.set.stochastic && (generator == nullptr || generator->takes_role == nullptr ||
+                                generator->takes_role(role.role)))
+      return true;
+  }
+  return false;
+}
+
 // What one file says of its own materials, before the scene's word is applied over it.
 struct FileFacts {
   bool foliage = false;  // R240
@@ -896,14 +910,22 @@ ResolveVariant predict_resolve_variant(const SceneDesc& desc, const ResolvedSett
   // built containers (the meadow's sward families) generates nothing, and the worker reads those
   // containers' own words. A generator's file the scene names directly (ground-by-place's boulder)
   // is a generated mesh like a handed recipe.
-  bool generates = !desc.recipes.empty() || desc.placed_instances > 0 || desc.placed_buildings > 0;
-  for (const StreamedPlacements& entry : desc.streamed)
-    generates = generates || entry.tile_meshes;
-  for (const std::string& mesh : desc.meshes)
-    generates = generates || mesh_file_kind(mesh) == MeshFileKind::generated;
-  if (generates && pack != nullptr) {
+  // R396: a recipe or a generator's file whose generator declares the roles its files may take
+  // (`MeshGeneratorDesc::takes_role`, flora's `<species>/<part>`) reaches those alone, so wind-
+  // street's oaks beside a pack whose stochastic roles are a rock's and a plaster's start the plain
+  // water module its load draws; what no file names the generator of (placed instances or
+  // buildings, a stream's tiles) and a generator that declares nothing reach every one.
+  if (pack != nullptr) {
+    bool reaches = desc.placed_instances > 0 || desc.placed_buildings > 0;
+    for (const StreamedPlacements& entry : desc.streamed)
+      reaches = reaches || entry.tile_meshes;
+    for (const MeshRecipe& recipe : desc.recipes)
+      reaches = reaches || reaches_stochastic_role(recipe.path, *pack);
+    for (const std::string& mesh : desc.meshes)
+      reaches = reaches || (mesh_file_kind(mesh) == MeshFileKind::generated &&
+                            reaches_stochastic_role(mesh, *pack));
     for (const materials::PackRole& role : pack->roles) {
-      if (role.set.stochastic) v.stochastic = true;
+      if (reaches && role.set.stochastic) v.stochastic = true;
     }
   }
   return v;
