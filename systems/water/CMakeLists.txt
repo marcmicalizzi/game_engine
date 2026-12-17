@@ -48,6 +48,8 @@ engine_module_tests(NAME water PARTS 3
           tests/live_body_shore_tests.cpp
           # W215: the wind street's trees and pools read the wind at their places; no device.
           tests/wind_street_tests.cpp
+          # W338: ripples under a light wind, the onset and the capillary-gravity bands; no device.
+          tests/ripple_tests.cpp
           # W234: many channels' stretches by place answer as the scan of every stretch; no device.
           tests/channel_index_tests.cpp
           # W246: a body's outline bounded by place answers as without it; no device.

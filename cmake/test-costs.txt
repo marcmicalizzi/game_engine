@@ -324,3 +324,4 @@ water mesh_pin_tests.cpp 1  # b96-msvc-debug
 water outline_index_tests.cpp 1  # b96-msvc-debug
 water tileset_ground_tests.cpp 1  # b96-msvc-debug
 water wet_ground_scene_tests.cpp 1  # b96-msvc-debug
+water ripple_tests.cpp 5  # W338 estimate, not measured: four scene reads of a pool

@@ -407,7 +407,7 @@ void water_wind_frame(std::span<WaterWindBody> bodies, f64 sky_time_s,
       gfx::WaterWave waves[gfx::k_water_waves];
       gfx::WaterSurface surface = b.load_surface;
       if (b.live_grid.valid()) {
-        gfx::water_spectrum_on_grid(state, b.live_grid, b.seed, waves);
+        gfx::water_spectrum_on_grid(state, b.live_grid, b.seed, waves, b.ripples);
       } else {
         std::memcpy(waves, b.load_waves, sizeof(waves));
         for (gfx::WaterWave& w : waves) {
@@ -503,7 +503,7 @@ void water_wind_frame(std::span<WaterWindBody> bodies, f64 sky_time_s,
         if (b.hand_grid.valid()) grid = b.hand_grid;
       }
       if (grid.valid()) {
-        gfx::water_spectrum_on_grid(state, grid, b.seed, waves);
+        gfx::water_spectrum_on_grid(state, grid, b.seed, waves, b.ripples);
       } else {
         // No grid to draw on (a calm hand wind on a body whose table is its load's): the load's
         // bands, flat.
@@ -665,6 +665,7 @@ std::span<const WaterWindUpload> GpuScene::water_wind_frame(f64 sky_time_s,
       b.grid = water.grid;
       b.fetch_m = static_cast<f64>(water.fetch_m);
       b.seed = water.shading.seed;
+      b.ripples = water.ripples;  // W338
       b.direction = water.shading.direction;
       b.swell =
           water.body.open && water.body.swell_height_m > 0.0f && water.body.swell_period_s > 0.0f;

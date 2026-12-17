@@ -10,8 +10,9 @@
 //
 // **What it costs**: nothing for a body whose wind holds still — the sea state's key is the one
 // already written and nothing is copied. A varying wind costs a sea state (144 steps of the
-// history) every ten seconds of the sky's clock, and a frame whose key moved one copy of 512 bytes
-// and one of 648 a body, behind a barrier that waits for the frames in flight.
+// history) every ten seconds of the sky's clock, and a frame whose key moved one copy of 640 bytes
+// and one of 776 a body (512 and 648 until W338), behind a barrier that waits for the frames in
+// flight.
 
 #include <core/base/types.h>
 #include <core/containers/vector.h>
@@ -95,6 +96,9 @@ struct WaterWindBody {
   f64 slope = 0.0;  // the foreshore's mean slope, for the run-up
   f64 bank_max = 0.0;
   f64 period_s = 0.0;  // the train's period at load (the arrival field's), unrounded
+  // W338 stage 1: every redraw takes the onset and the capillary-gravity bands, as the load's
+  // table did (`SceneWater::ripples`).
+  bool ripples = false;
   gfx::WaterWave load_waves[gfx::k_water_waves]{};
   gfx::WaterSurface load_surface{};
   // What was last written: 0 the load's table, 1 a hand wind, 2 the scene's wind at `key_time`.
