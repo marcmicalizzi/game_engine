@@ -49,7 +49,11 @@ bool water_reflect_diagnostic(uint flags) {
 // bank, for the time the hit's shading costs (resolve-in-passes.md, "The water's own rays"); the wet
 // ground's film keeps the full form. A constant of the pipeline, never a run-time bit: off, the
 // driver folds `lite` to false and the pipeline is the one the tree compiles without the shortcut.
-static const uint k_diagnose_water_reflect_lite = 4194304u;
+// **By halves** (R329): bit 22 the ambient half, bit 26 the root material half, R325's whole
+// shortcut both; and R329's measurement words (`k_diagnose_water_reflect_ambient`, `_root`)
+// draw one half each from the sweep's run-time word, so the two are timed apart in one load.
+static const uint k_diagnose_water_reflect_lite = 4194304u;       // the ambient half
+static const uint k_diagnose_water_reflect_lite_root = 67108864u;  // the root material half
 // The colour a reflected hit draws under R325's measurement word: a mid grey, never the sky.
 static const float k_water_reflect_measure_grey = 0.25;
 
@@ -103,7 +107,15 @@ float3 water_reflection(ResolveParams* params, Surface s, float3 r, float ray_bi
   const float p11 = length(params->view_proj[1].xyz);
   const float angle = 2.0 / max(p11 * float(params->height), 1e-6);
   const float footprint_m = angle * (length(s.position - params->camera.xyz) + hit.t);
-  const bool lite = own && (k_resolve_diagnose & k_diagnose_water_reflect_lite) != 0u;
+  uint lite = 0u;  // R329: shade_hit's halves
+  if (own && ((k_resolve_diagnose & k_diagnose_water_reflect_lite) != 0u ||
+              diagnosed(k_diagnose_water_reflect_ambient))) {
+    lite |= k_hit_lite_ambient;
+  }
+  if (own && ((k_resolve_diagnose & k_diagnose_water_reflect_lite_root) != 0u ||
+              diagnosed(k_diagnose_water_reflect_root))) {
+    lite |= k_hit_lite_root;
+  }
   float3 radiance = shade_hit(params, ray, hit, footprint_m,
                               water_reflect_shadowed(params->shadow_flags, g_fade_pixel), lite);
   // The air between the surface and the hit, out of the frame's aerial table along the ray's

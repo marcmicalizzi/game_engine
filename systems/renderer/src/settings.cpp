@@ -371,25 +371,27 @@ tunables::Float resolve_half_rate_sides{
 // the sun's shadow in a pass of its own; both key the resolve's pipeline
 // (gfx::k_spec_resolve_diagnose).
 tunables::Int resolve_diagnose{
-    "renderer.resolve.diagnose", 0, 0, 4194303,
+    "renderer.resolve.diagnose", 0, 0, 536870911,
     "Measurement only, a wrong picture by design: parts of the resolve taken out at its compile, "
     "a bit each (the sun's shadow rays 1, the lights' 2, reflection, refraction and through rays "
     "4, R283; the material's layers 32, the lights loop's shading 64, the water tier 128, R287; "
     "the layered ground 8192, foliage's optics 16384, the bounce's read 32768, the sky's terms "
     "65536, R316; the water's own pixels 131072, the wet ground 262144, the open sea's test "
-    "524288, R319; the water's reflection not traced 1048576, its hit a constant 2097152, R325; 8, "
-    "16 and 256 to 4095 are not this tunable's)"};
+    "524288, R319; the water's reflection not traced 1048576, its hit a constant 2097152, R325; "
+    "the reflected hit's ambient without the bounce's cache 134217728, its ground's root material "
+    "268435456, R329; 8, 16, 256 to 4095 and 4194304 to 134217727 are not this tunable's)"};
 // R316 (docs/experiments/resolve-in-passes.md, "Each term timed out"): the measurement form of the
 // resolve's pipeline, and the word it takes out at run time frame by frame.
 tunables::Int resolve_sweep{
-    "renderer.resolve.sweep", 0, -18, 1000000,
+    "renderer.resolve.sweep", 0, -20, 1000000,
     "Measurement only, a wrong picture by design on every frame but the word 0's: n > 0 steps the "
-    "resolve's run-time word every n frames through 0 and each of eighteen terms (every ray, the "
+    "resolve's run-time word every n frames through 0 and each of twenty terms (every ray, the "
     "sun's ray, the bounce's read, the layered ground, every material texture, the lights loop, "
     "foliage's optics, the sky's terms, the water tier, R316; the water's own pixels, the wet "
     "ground, the open sea's test, the water's pixels with the sea's test, the water's pixels with "
     "every ray, the three parts together, R319; the water's reflection not traced, its hit a "
-    "constant, the water's pixels with the sun's ray, R325); -t holds term t; the record's "
+    "constant, the water's pixels with the sun's ray, R325; the reflected hit's ambient without "
+    "the bounce's cache, its ground's root material, R329); -t holds term t; the record's "
     "resolve_sweep names the word"};
 // R287 (docs/experiments/resolve-in-passes.md, "What holds the state"): under
 // `renderer.resolve.classes`, each class drawn by a pipeline of its own with the class a constant.
@@ -1036,8 +1038,9 @@ u32 resolve_sweep_word(u64 frame_index) noexcept {
   return step == 0u ? 0u : gfx::k_resolve_sweep_terms[step - 1u];
 }
 u32 resolve_stop_word(u64 frame_index) noexcept {
+  // R329: the two bits above 26 ride the run-time word at 3 and 4 (`gfx::resolve_sweep_pack`).
   return resolve_stop_tunable(frame_index) |
-         (resolve_sweep_word(frame_index) << gfx::k_resolve_sweep_shift);
+         (gfx::resolve_sweep_pack(resolve_sweep_word(frame_index)) << gfx::k_resolve_sweep_shift);
 }
 bool sun_pass_tunable() noexcept { return shadow_sun_pass.get(); }
 ResolveClassMode resolve_classes_tunable() noexcept { return resolve_classes.get(); }

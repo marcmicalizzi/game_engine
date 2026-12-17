@@ -303,6 +303,13 @@ static const uint k_diagnose_open_sea = 524288u;
 // the ray traced with what it met shaded as a constant.
 static const uint k_diagnose_water_reflect = 1048576u;
 static const uint k_diagnose_water_reflect_shade = 2097152u;
+// R329's two halves of R325's shortcut (gfx::k_resolve_diagnose_water_reflect_ambient, `_root`;
+// water_reflect.slang): the reflected hit's ambient without the bounce's cache, and its ground's
+// root material. The run-time word carries them at bits 3 and 4 (gfx::resolve_sweep_pack).
+static const uint k_diagnose_water_reflect_ambient = 134217728u;
+static const uint k_diagnose_water_reflect_root = 268435456u;
+static const uint k_diagnose_sweep_packed = 24u;  // bits 3 and 4 of the run-time word
+static const uint k_diagnose_sweep_pack_shift = 24u;
 // **The measurement form** (R316; gfx::k_resolve_diagnose_sweep): a pipeline made with this bit
 // also takes out, at run time, the terms of the word `ResolveParams::resolve_stop` carries above
 // `gfx::k_resolve_sweep_shift` (`renderer.resolve.sweep`), so one load times every term against the
@@ -1811,8 +1818,11 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   g_stop = params->resolve_stop & 0xffu;
   g_count = (params->resolve_stop & k_stop_count) != 0u;
   // R316: the run-time word, read only by the measurement form (above, `diagnosed`).
-  if ((k_resolve_diagnose & k_diagnose_sweep) != 0u)
-    g_sweep = params->resolve_stop >> k_diagnose_sweep_shift;
+  if ((k_resolve_diagnose & k_diagnose_sweep) != 0u) {
+    const uint word = params->resolve_stop >> k_diagnose_sweep_shift;
+    g_sweep = (word & ~k_diagnose_sweep_packed) |
+              ((word & k_diagnose_sweep_packed) << k_diagnose_sweep_pack_shift);  // R329
+  }
   // SV_Position is in the target's pixels; this view's rectangle starts at (view_x, view_y).
   // Without a resample the picture's extent *is* the source's, so `out_width` and `out_height` are
   // read only where they can differ — which is why a caller that draws one rectilinear view fills

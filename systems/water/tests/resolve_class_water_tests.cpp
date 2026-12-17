@@ -462,6 +462,13 @@ TEST_CASE("resolve sweep: the water tier's three parts reach their pixels and dr
                                                        << "untraced " << not_reflect);
   CHECK(not_water == 0u);
   CHECK(not_reflect == 0u);
+  // R329's two words (terms 19 and 20): a pixel either turns is one whose reflection met something.
+  u32 halves_outside = 0;
+  for (u32 p = 0; p < pixels; ++p) {
+    for (const u32 t : {19u, 20u})
+      halves_outside += turned[t][p] != 0u && turned[k_reflect][p] == 0u ? 1u : 0u;
+  }
+  CHECK(halves_outside == 0u);
   if (resolved.shadows) {
     CHECK(count[k_reflect] > 100u);
     CHECK(count[k_reflect_shade] > 100u);
@@ -631,6 +638,46 @@ TEST_CASE("resolve: the water's reflection shaded by fewer terms moves only what
     REQUIRE_MESSAGE(form.capture(frame, channels, untraced, &error), error);
     sweep.set("0");
     REQUIRE(gfx::k_resolve_sweep_terms[15] == gfx::k_resolve_diagnose_water_reflect);
+    // **R329's halves**: the shortcut's each half a pipeline of its own (bits 22 and 26), and the
+    // sweep's two words (terms 19 and 20, carried at bits 3 and 4 of the run-time word) drawing
+    // the same half from the measurement form: each word draws its half's bytes, each half moves
+    // only what the reflection met, and on the layered ground the root half moves pixels. Fails if
+    // a word does not reach the shader unpacked, or a half's bit is not read by `shade_hit`.
+    REQUIRE(gfx::k_resolve_sweep_terms[18] == gfx::k_resolve_diagnose_water_reflect_ambient);
+    REQUIRE(gfx::k_resolve_sweep_terms[19] == gfx::k_resolve_diagnose_water_reflect_root);
+    CapturedFrame half[2];
+    CapturedFrame word[2];
+    for (u32 h = 0; h < 2; ++h) {
+      lite.set(h == 0 ? "ambient" : "root");
+      SceneRenderer by_half;
+      REQUIRE_MESSAGE(by_half.create(device, scene, resolved, rd, &error), error);
+      lite.set("false");
+      CHECK(by_half.resolve_diagnose() ==
+            (plain.resolve_diagnose() |
+             (resolved.shadows ? (h == 0 ? gfx::k_resolve_diagnose_water_reflect_lite_ambient
+                                         : gfx::k_resolve_diagnose_water_reflect_lite_root)
+                               : 0u)));
+      REQUIRE_MESSAGE(by_half.capture(frame, channels, half[h], &error), error);
+      sweep.set(h == 0 ? "-19" : "-20");
+      REQUIRE_MESSAGE(form.capture(frame, channels, word[h], &error), error);
+      sweep.set("0");
+      CHECK(word[h].color == half[h].color);
+      CHECK(half[h].ids == full.ids);
+      u32 half_moved = 0;
+      u32 half_outside = 0;
+      for (u32 p = 0; p < full.width * full.height; ++p) {
+        const bool m = std::memcmp(&half[h].color[u64{p} * 4], &full.color[u64{p} * 4], 4) != 0;
+        const bool r = std::memcmp(&untraced.color[u64{p} * 4], &full.color[u64{p} * 4], 4) != 0;
+        half_moved += m ? 1u : 0u;
+        half_outside += m && !r ? 1u : 0u;
+      }
+      MESSAGE(std::string(layered ? "layered" : "plain")
+              << " ground, the " << (h == 0 ? "ambient" : "root") << " half moves " << half_moved
+              << " px, outside what the reflection met " << half_outside);
+      CHECK(half_outside == 0u);
+      if (h == 1 && layered && resolved.shadows) CHECK(half_moved > 100u);
+      if (!resolved.shadows || !layered) CHECK(half_moved == 0u);
+    }
     CHECK(shortcut.ids == full.ids);
     const u32 pixels = full.width * full.height;
     REQUIRE(full.color.size() == u64{pixels} * 4u);

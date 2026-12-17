@@ -423,7 +423,7 @@ u32 resolve_diagnose_word(bool shadows) noexcept {
   if (!shadows) return sweep;
   return (resolve_diagnose_tunable() & gfx::k_resolve_diagnose_measure) |
          (sun_pass_tunable() ? gfx::k_resolve_diagnose_sun_pass : 0u) | sweep |
-         (water_reflect_lite_tunable() ? gfx::k_resolve_diagnose_water_reflect_lite : 0u);  // R325
+         water_reflect_lite_word();  // R325, by halves since R329
 }
 u32 resolve_diagnose_of(const ResolvedSettings& resolved) noexcept {
   return resolved.direct ? 0u : resolve_diagnose_word(resolved.shadows);
