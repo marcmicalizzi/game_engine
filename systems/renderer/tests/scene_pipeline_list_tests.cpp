@@ -15,6 +15,7 @@
 #include <systems/renderer/frame_pass.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/scene.h>
+#include <systems/renderer/scene_pipeline_descs.h>
 #include <systems/renderer/scene_pipeline_list.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/settings.h>
@@ -247,4 +248,91 @@ TEST_CASE("renderer: two loads on one device each make none after their first fr
     CHECK(counts.reloaded == 0);
     CHECK(counts.before_first_frame > 0);
   }
+}
+
+// R383: `create_pipelines` creates `describe_scene_pipelines`' list, and the list's names are the
+// hand-written list's (`scene_pipeline_list`) less the overlay's two, on every raster path and
+// every switch the creation reads — so the descriptions a worker could compile before the upload
+// are the pipelines the renderer asks for, and the device case above holds the creation to the
+// same names. Each (slot, index) is filled once: a slot described twice would leak its first
+// pipeline. Off any device.
+TEST_CASE("renderer: the scene's pipeline descriptions are its list on every tier") {
+  using Path = u32;
+  constexpr Path k_mesh = 0, k_direct = 1, k_vertex = 2, k_indexed = 3, k_ray = 4, k_software = 5;
+  u32 cases = 0;
+  const auto compare = [&cases](const ScenePipelineFacts& facts, const ResolvedSettings& resolved,
+                                const ScenePipelineOptions& options, const std::string& label) {
+    const Vector<ScenePipelineDesc> descs =
+        describe_scene_pipelines(facts, resolved, options, gfx::Format::R8G8B8A8Unorm);
+    Vector<ScenePipeline> described;
+    for (const ScenePipelineDesc& d : descs)
+      described.push_back(scene_pipeline_of(d));
+    ScenePipeline overlay;
+    overlay.shader = "overlay";
+    overlay.entry = "vs_overlay/fs_overlay";
+    described.push_back(overlay);
+    described.push_back(overlay);
+    Vector<ScenePipeline> listed = scene_pipeline_list(facts, resolved, options);
+    sort_list(described);
+    sort_list(listed);
+    INFO(label);
+    const bool same = described == listed;
+    CHECK(same);
+    u32 repeated = 0;
+    for (u32 i = 0; i < descs.size(); ++i) {
+      for (u32 j = i + 1; j < descs.size(); ++j) {
+        const bool twice = descs[i].slot == descs[j].slot && descs[i].index == descs[j].index;
+        repeated += twice ? 1u : 0u;
+      }
+    }
+    CHECK(repeated == 0);
+    ++cases;
+  };
+  // The rasterizers with what reads them: the maps, the masked variants, the shadow rays, the sun
+  // pass's word, the bounce and the ground's layers.
+  for (Path path = k_mesh; path <= k_software; ++path) {
+    for (u32 bits = 0; bits < 64; ++bits) {
+      ResolvedSettings resolved;
+      resolved.direct = path == k_direct;
+      resolved.vertex_path = path == k_vertex || path == k_indexed;
+      resolved.vertex_indexed = path == k_indexed;
+      resolved.ray_path = path == k_ray;
+      resolved.settings.raster = path == k_software ? RasterMode::Software : RasterMode::Hardware;
+      resolved.csm = (bits & 1u) != 0;
+      resolved.shadows = (bits & 4u) != 0;
+      resolved.gi_mode = (bits & 16u) != 0 ? GiMode::Bounce : GiMode::Off;
+      ScenePipelineFacts facts;
+      facts.masked = (bits & 2u) != 0;
+      facts.terrain = (bits & 32u) != 0;
+      ScenePipelineOptions options;
+      options.diagnose = (bits & 8u) != 0 ? gfx::k_resolve_diagnose_sun_pass : 0u;
+      compare(facts, resolved, options,
+              "path " + std::to_string(path) + " bits " + std::to_string(bits));
+    }
+  }
+  // The passes beside the rasterizers: the deform pool with morphs and the trail, the chain with
+  // its cache, a streamed world's pairs and the motion pass.
+  for (u32 bits = 0; bits < 128; ++bits) {
+    ResolvedSettings resolved;
+    resolved.deform_pass = (bits & 1u) != 0;
+    resolved.rt_chain = (bits & 2u) != 0;
+    resolved.reconstruction_inputs = (bits & 4u) != 0;
+    ScenePipelineFacts facts;
+    facts.morphed = (bits & 8u) != 0;
+    facts.trail = (bits & 16u) != 0;
+    facts.rt_cache = (bits & 32u) != 0;
+    facts.dynamic = (bits & 64u) != 0;
+    compare(facts, resolved, ScenePipelineOptions{}, "passes bits " + std::to_string(bits));
+  }
+  // The resolve by class (R151) leaves the one draw out of both: the class split is not described.
+  ScenePipelineOptions classes;
+  classes.classes = ResolveClassMode::Draws;
+  const Vector<ScenePipelineDesc> split =
+      describe_scene_pipelines(ScenePipelineFacts{}, ResolvedSettings{}, classes,
+                               gfx::Format::R8G8B8A8Unorm);
+  u32 resolves = 0;
+  for (const ScenePipelineDesc& d : split)
+    resolves += d.slot == ScenePipelineSlot::resolve ? 1u : 0u;
+  CHECK(resolves == 0);
+  CHECK(cases == 6 * 64 + 128);
 }

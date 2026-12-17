@@ -49,6 +49,8 @@ engine_module(NAME renderer LAYER systems
           src/white_balance_pass.cpp
           # R377: a scene's pipelines as one list, the resolve chosen once (scene_pipeline_list.h).
           src/scene_pipeline_list.cpp
+          # R383: the list as descriptions, what create_pipelines creates (scene_pipeline_descs.h).
+          src/scene_pipeline_descs.cpp
           # R378: the scene's facts, a derived node written at the content build (scene_facts.h).
           src/scene_facts.cpp
           # R252: the frame steps' registration, call and commit (frame_step.h, ADR-0081).

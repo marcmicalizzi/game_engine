@@ -51,6 +51,7 @@
 #include <systems/renderer/lighting.h>
 #include <systems/renderer/overlay.h>
 #include <systems/renderer/rt_capacity.h>
+#include <systems/renderer/scene_pipeline_descs.h>
 #include <systems/renderer/scene_pipeline_list.h>
 #include <systems/renderer/shadow_cascades.h>
 #include <systems/renderer/sky.h>
@@ -1444,6 +1445,17 @@ class SceneRenderer {
   // `take_early` false (the load, R377): an early resolve the scene's key matches is left for
   // `take_early_resolve`, which `create` calls once the load's batch has ended.
   bool create_pipelines(std::string* error, bool take_early = true);
+  // R383: one of `describe_scene_pipelines`' entries (scene_pipeline_descs.h) made real: its slot
+  // in `pipelines_` (a compute pipeline's, or a graphics or mesh pipeline's handle), its stages
+  // from the library over the scene's set's layout, and its creation in the caller's batch.
+  struct PipelineSlotRef {
+    gfx::ComputePipeline* compute = nullptr;
+    gfx::PipelineHandle* pipeline = nullptr;
+  };
+  PipelineSlotRef pipeline_slot(ScenePipelineSlot slot, u8 index) noexcept;
+  bool graphics_desc_from(const ScenePipelineDesc& entry, gfx::GraphicsPipelineDesc& out,
+                          std::string* error);
+  bool create_described(const ScenePipelineDesc& entry, std::string* error);
   bool take_early_resolve(std::string* error);
   ResolveKey early_resolve_key(const gfx::Shader& resolve) const;
   // Whether the renderer's settings read the Hi-Z (two-pass occlusion, the occlusion term of the
