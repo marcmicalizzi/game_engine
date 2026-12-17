@@ -137,14 +137,14 @@ void PipelineQueue::want(PipelineRegionId region, const PipelineQueueEntryDesc* 
       entry.state = PipelineEntryState::queued;
       entry.order = next_order_++;
     }
-    const bool made_or_failed =
-        entry.state == PipelineEntryState::ready || entry.state == PipelineEntryState::failed;
-    if (made_or_failed) continue;
-    // A new entry not made: a ready region is no longer ready (whoever shows it decides what that
-    // means for a region already shown), and a waiting one waits on it too.
+    if (entry.state == PipelineEntryState::ready) continue;
+    // A new entry not made, or one that failed: a ready region is no longer ready (whoever shows
+    // it decides what that means for a region already shown; `settle` below makes it failed for a
+    // failed entry), and a waiting one waits on a new entry too.
+    const bool failed = entry.state == PipelineEntryState::failed;
     if (target.state == PipelineRegionState::ready)
       target.state = PipelineRegionState::scheduled;
-    else if (target.state == PipelineRegionState::waiting)
+    else if (target.state == PipelineRegionState::waiting && !failed)
       raise(target, target.entries.size() - 1);
   }
   // Only a scheduled region can become ready here (adding entries never completes a wait), so the
@@ -223,6 +223,7 @@ bool PipelineQueue::next(PipelineJob& out) {
   Entry& entry = entries_[pick];
   out.entry = pick;
   out.key = entry.key;
+  out.raised = entry.waiters > 0;
   if (pick == ask) {
     out.kind = PipelineJobKind::cache_only;
     entry.state = PipelineEntryState::asking;
@@ -230,8 +231,10 @@ bool PipelineQueue::next(PipelineJob& out) {
     ++counts_.cache_asks;
   } else {
     out.kind = PipelineJobKind::create;
-    if (cold_in_flight_ == 0 && entry.cold_peak_bytes > config_.cold_allowance_bytes)
-      ++counts_.cold_over_allowance;
+    // An allowance of 0 is "one at a time, no estimate": nothing is over it.
+    const bool over = config_.cold_allowance_bytes > 0 &&
+                      entry.cold_peak_bytes > config_.cold_allowance_bytes;
+    if (cold_in_flight_ == 0 && over) ++counts_.cold_over_allowance;
     entry.state = PipelineEntryState::creating;
     entry.cold_job = true;
     ++cold_in_flight_;
@@ -292,6 +295,11 @@ PipelineRegionState PipelineQueue::region_state(PipelineRegionId region) const n
 PipelineEntryState PipelineQueue::entry_state(PipelineKey key) const noexcept {
   const u32* at = index_.find_value(key);
   return at == nullptr ? PipelineEntryState::unwanted : entries_[*at].state;
+}
+
+bool PipelineQueue::raised(PipelineKey key) const noexcept {
+  const u32* at = index_.find_value(key);
+  return at != nullptr && entries_[*at].waiters > 0;
 }
 
 u32 PipelineQueue::pending() const noexcept {

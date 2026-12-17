@@ -10,6 +10,7 @@
 
 #include <atomic>
 #include <set>
+#include <thread>
 #include <string>
 #include <vector>
 
@@ -322,6 +323,13 @@ TEST_CASE("pipeline queue: a failed entry holds its regions back for good and is
   want(queue, 20, {desc(1)});
   CHECK(region_state(queue, 20) == "failed");
   CHECK(queue.counts().regions_failed == 2);
+  // A region already ready, wanted again with the failed entry, is told so and not left ready.
+  // The revert: `want` skipping a failed entry as it skips a made one, which leaves 30 ready.
+  want(queue, 30, {desc(2)});
+  CHECK(region_state(queue, 30) == "ready");
+  want(queue, 30, {desc(1)});
+  CHECK(region_state(queue, 30) == "failed");
+  CHECK(queue.counts().regions_failed == 3);
 }
 
 // The revert: `next` taking the first cold candidate that fits instead of the first in order. The
@@ -381,6 +389,14 @@ TEST_CASE("pipeline job outcome: a refusal, a failure, and a creation from the c
   const bool driver_failed =
       pipeline_job_outcome(broken, true).outcome == PipelineJobOutcome::failed;
   CHECK(driver_failed);
+  // A refusal beside a failure: the refusal decides, so the cold path takes the entry next (and
+  // fails it there if it fails). This is what holds the order of the first two branches.
+  PipelineJobTally both;
+  both.compile_required = 1;
+  both.failed = 1;
+  const bool refusal_first =
+      pipeline_job_outcome(both, true).outcome == PipelineJobOutcome::compile_required;
+  CHECK(refusal_first);
   PipelineJobTally cached;
   cached.made = 2;
   cached.from_cache = 2;
@@ -426,4 +442,42 @@ TEST_CASE("pipeline runner: its threads make every entry a region wants, and a d
   CHECK(counts.cache_asks == 5);
   CHECK(counts.from_cache == 5);
   CHECK(counts.compiled_cold == 0);
+}
+namespace {
+
+// A maker that holds its first job until the case lets it go: a compile in flight.
+struct HeldMaker {
+  std::atomic<bool> started{false};
+  std::atomic<bool> go{false};
+  static bool make(void* context, const PipelineJob& job) {
+    (void)job;
+    auto* self = static_cast<HeldMaker*>(context);
+    self->started.store(true);
+    while (!self->go.load()) std::this_thread::yield();
+    return true;
+  }
+};
+
+}  // namespace
+
+// ADR-0087 decision 4: lowest priority, raised for an entry a region waits on. A region that
+// starts to wait on the entry of a job in flight raises that job's thread (an attempt: Linux
+// refuses an unprivileged thread a niceness below its own, so the case counts attempts). The
+// revert: `PipelineRunner::wait` without its loop over the threads, which leaves 0 raises.
+TEST_CASE("pipeline runner: a wait on an entry in flight raises its thread") {
+  HeldMaker maker;
+  const PipelineQueueEntryDesc entry = desc(1);
+  {
+    PipelineRunner runner(config(1, 0, false), PipelineMaker{&maker, &HeldMaker::make});
+    runner.want(10, &entry, 1);
+    while (!maker.started.load()) std::this_thread::yield();
+    CHECK(runner.priority_raises() == 0);
+    CHECK_FALSE(runner.wait(10));
+    CHECK(runner.priority_raises() == 1);
+    CHECK_FALSE(runner.wait(10));  // a second look raises nothing more
+    CHECK(runner.priority_raises() == 1);
+    maker.go.store(true);
+    runner.drain();
+    CHECK(runner.region_state(10) == PipelineRegionState::ready);
+  }
 }

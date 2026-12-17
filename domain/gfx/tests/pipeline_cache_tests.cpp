@@ -981,7 +981,9 @@ struct FillMaker {
 // after the first frame, though the device's first frame is marked. Whether the driver answers
 // the ask from the cache or refuses it (and the compile follows) is the driver's, so the case
 // holds the sum and not which. The revert it is for: `describe_request` without `!request.queued`
-// in `after_first_frame`, which moves `after_first_frame` from 0 to 1 and `queued` from 1 to 0.
+// in `after_first_frame`. `pipeline_late_counts` still counts that creation `queued` (it reads
+// `queued` first), but the summary's `after_first_frame` counts every creation marked so, and
+// moves from 0 to 1.
 TEST_CASE("pipeline runner: a made pipeline is made again by the queue, as its own and never "
           "after the first frame") {
   gfx::Device device;
@@ -1039,6 +1041,12 @@ TEST_CASE("pipeline runner: a made pipeline is made again by the queue, as its o
   CHECK(late.before_first_frame == 1);
   CHECK(late.after_first_frame == 0);
   CHECK(late.queued == 1);
+  const JsonValue summary = gfx::pipeline_creations_json(device);
+  const JsonValue* after = summary.find("after_first_frame");
+  REQUIRE(after != nullptr);
+  u64 after_count = 0;
+  REQUIRE(after->get_u64(after_count));
+  CHECK(after_count == 0);
 
   for (gfx::ComputePipeline& p : maker.made)
     gfx::destroy_compute_pipeline(device, p);

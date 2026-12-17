@@ -2121,12 +2121,19 @@ bool create_or_record(const Device& device, detail::PipelineRequest& request, st
   detail::PipelineRecorder* recorder = device.handles().pipelines;
   if (recorder != nullptr) {
     detail::describe_request(*recorder, request);
-    // R402: the flag only where the device offers it; without it the ask is an ordinary creation.
-    if (!device.features().pipeline_cache_control) request.cache_only = false;
-    if (detail::record_if_batched(*recorder, request)) return true;
+    // R402: a job's creation is made at once, never at the end of a batch its maker opened, so
+    // its scope tallies it and a cache-only ask stays one.
+    if (!request.queued && detail::record_if_batched(*recorder, request)) return true;
   }
-  request.begin_ns = time::monotonic_ns();
-  request.result = detail::make_pipeline(device, request);  // sets `end_ns`
+  if (request.cache_only && !device.features().pipeline_cache_control) {
+    // R402: a device without the flag cannot be asked. The ask is refused here, unmade, so the
+    // queue takes the entry through the cold path, inside its memory allowance, and counts it
+    // compiled cold; an ask let through would compile unbounded and count as from the cache.
+    request.result = VK_PIPELINE_COMPILE_REQUIRED;
+  } else {
+    request.begin_ns = time::monotonic_ns();
+    request.result = detail::make_pipeline(device, request);  // sets `end_ns`
+  }
   // A cache-only ask the driver refused made nothing: it is the job's tally, not a creation.
   const bool refused = request.cache_only && request.result == VK_PIPELINE_COMPILE_REQUIRED;
   if (recorder != nullptr && !refused) detail::record_creation(*recorder, request, false);

@@ -45,8 +45,8 @@ struct PipelineRequest {
   bool after_first_frame = false;
   bool reloaded = false;
   // R402 (`PipelineJobScope`): asked inside one, and asked to fail rather than compile. Set by
-  // `describe_request` on the asking thread; `cache_only` is cleared by the create call where the
-  // device does not offer the flag.
+  // `describe_request` on the asking thread. Where the device does not offer the flag, the create
+  // call refuses a `cache_only` request unmade, as the driver would.
   bool queued = false;
   bool cache_only = false;
 };
@@ -78,7 +78,8 @@ struct PipelineRecorder {
 void register_module(PipelineRecorder& recorder, ShaderModuleHandle module, u64 spirv_bytes);
 void forget_module(PipelineRecorder& recorder, ShaderModuleHandle module);
 // Fills the request's `shader`, `entry` and `spirv_bytes` from its modules and entry points, and
-// its `after_first_frame` and `reloaded` from the device's mark and the calling thread's scope.
+// its `after_first_frame`, `reloaded`, `queued` and `cache_only` from the device's mark and the
+// calling thread's scopes.
 void describe_request(PipelineRecorder& recorder, PipelineRequest& request);
 // Whether the calling thread holds `recorder`'s open batch, and if so records the request.
 bool record_if_batched(PipelineRecorder& recorder, PipelineRequest& request);

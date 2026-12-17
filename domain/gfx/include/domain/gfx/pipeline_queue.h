@@ -9,9 +9,9 @@
 // background threads, a region is shown when its content and its pipelines are both ready, and
 // until then its coarser level stays. This header is that queue's bookkeeping and its choice of
 // what to start next, and nothing else: it makes no pipeline, opens no device, starts no thread
-// and reads no clock. Whoever runs it (R402's second part: the background pool and the device's
-// creations) asks it for the next job, does the job, and reports the outcome; the cases drive it
-// with a fake compiler and their own ticks, so every rule is held by a count.
+// and reads no clock. Whoever runs it (R402's second part: `PipelineRunner`, threads of its own
+// and the device's creations) asks it for the next job, does the job, and reports the outcome;
+// the cases drive it with a fake compiler and their own ticks, so every rule is held by a count.
 //
 // **The rules.**
 //   - **Ahead of need** (decision 5): the streamer asks for a region's entries when it schedules
@@ -61,7 +61,8 @@ using PipelineRegionId = u64;
 struct PipelineQueueConfig {
   // Jobs in flight at once, of both kinds: the runner's threads. 0 is taken as 1.
   u32 max_jobs = 1;
-  // What the cold compiles in flight may hold together, by their estimates. 0: one at a time.
+  // What the cold compiles in flight may hold together, by their estimates. 0: one at a time,
+  // and no estimate to be over (`cold_over_allowance` counts only against a non-zero allowance).
   u64 cold_allowance_bytes = 0;
   // The device can ask for a pipeline only if it needs no compile
   // (`VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED`, core in Vulkan 1.3 behind
@@ -97,6 +98,7 @@ struct PipelineJob {
   u32 entry = 0;  // the queue's index of the entry, handed back to `finish`
   PipelineKey key = 0;
   PipelineJobKind kind = PipelineJobKind::create;
+  bool raised = false;  // a waiting region wanted the entry when the job started
 };
 
 enum class PipelineJobOutcome : u8 {
@@ -173,6 +175,9 @@ class PipelineQueue {
   PipelineRegionState region_state(PipelineRegionId region) const noexcept;
   // The entry's state; `unwanted` for a key the queue does not know.
   PipelineEntryState entry_state(PipelineKey key) const noexcept;
+  // Whether a waiting region wants the entry (its job, in flight or not, goes first; the runner
+  // raises the thread of one in flight).
+  bool raised(PipelineKey key) const noexcept;
   u32 in_flight() const noexcept { return in_flight_; }
   u32 cold_in_flight() const noexcept { return cold_in_flight_; }
   // Entries wanted and not yet made or failed, in flight included.

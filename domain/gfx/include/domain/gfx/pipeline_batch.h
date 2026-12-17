@@ -158,9 +158,10 @@ PipelineLateCounts pipeline_late_counts(const Device& device) noexcept;
 // creation is asked to fail rather than compile
 // (`VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT`): a refusal makes nothing, returns
 // false from the create call with the out-parameter cleared, counts `compile_required`, and is not
-// a creation (nothing is recorded or logged as made). Without the feature the flag is not set and
-// the creation is made, compiling if need be. **Never inside a `PipelineBatch`**: a batched
-// request is compiled at the batch's end, outside this tally. Nests: the innermost scope tallies.
+// a creation (nothing is recorded or logged as made). Without the feature the ask is refused the
+// same way without a call, so the queue takes the entry through its cold path and its allowance.
+// **Never batched**: a creation inside the scope is made at once even where the thread has a
+// `PipelineBatch` open, so this tally sees it. Nests: the innermost scope tallies.
 struct PipelineJobTally {
   u32 made = 0;              // creations the driver made
   u32 from_cache = 0;        // of those, its feedback said the application's cache held them
