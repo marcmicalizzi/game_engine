@@ -1031,8 +1031,11 @@ struct RenderCaptureParams @version(4) {
 /// GPU milliseconds per pass, averaged over the frames whose timestamps came back (`frames`,
 /// which is short of the frames rendered by the frames in flight, because a timestamp pool is
 /// read when its slot is reused). `rt` is the whole acceleration structure chain and `clas` the
-/// cluster structure build inside it.
-struct RenderGpuMs @version(3) {
+/// cluster structure build inside it. **Every bucket of the renderer's pass list** (version 4,
+/// R258; docs/subsystems/renderer.md, "The pass list"): one field a bucket, of the same name and
+/// meaning as `engine.scene.PassMs`'s, filled from the same list, so a bucket the list gains and
+/// this type lacks does not compile.
+struct RenderGpuMs @version(4) {
   cull: f64 = 0
   hw: f64 = 0
   sw: f64 = 0
@@ -1053,6 +1056,31 @@ struct RenderGpuMs @version(3) {
   sky: f64 = 0 @since(3)
   /// A moving terrain's field copies onto the device. 0 without terrain levels.
   terrain_upload: f64 = 0 @since(3)
+  /// Version 4 (R258): the buckets the list had and this type left out, as `engine.scene.PassMs`
+  /// describes each — the pool's suballocator and the shape caches' rebuild, a streamed world's
+  /// table update, the frame passes, the half-rate sun, the world-space cache's two passes, the
+  /// resolve's classify pass, the motion pass, the frame steps; the rest of `rt` zone by zone
+  /// (`blas`, `clas_cache`, `rt_records`, `rt_ranges`, `rt_drop`, `rt_emit`, `rt_cache`, `tlas`);
+  /// and `unbucketed`, `total` less every top-level bucket, zero when every zone is named.
+  deform_alloc: f64 = 0 @since(4)
+  deform_cache: f64 = 0 @since(4)
+  tables: f64 = 0 @since(4)
+  frame_passes: f64 = 0 @since(4)
+  half_sun: f64 = 0 @since(4)
+  gi_trace: f64 = 0 @since(4)
+  gi_fold: f64 = 0 @since(4)
+  resolve_classify: f64 = 0 @since(4)
+  motion: f64 = 0 @since(4)
+  frame_steps: f64 = 0 @since(4)
+  blas: f64 = 0 @since(4)
+  clas_cache: f64 = 0 @since(4)
+  rt_records: f64 = 0 @since(4)
+  rt_ranges: f64 = 0 @since(4)
+  rt_drop: f64 = 0 @since(4)
+  rt_emit: f64 = 0 @since(4)
+  rt_cache: f64 = 0 @since(4)
+  tlas: f64 = 0 @since(4)
+  unbucketed: f64 = 0 @since(4)
 }
 
 /// Device-local memory around a measurement (`gfx::MemoryBudget`, VK_EXT_memory_budget).

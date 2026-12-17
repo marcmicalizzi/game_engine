@@ -768,7 +768,7 @@ Everything that draws moved out of `apps/engine_view/main.cpp` and into [rendere
 ```
 render.load      {mesh | scene | procedural, settings, grid_instances, grid, page_bytes, ddc, cache, adapter, overlay, ground_time_s} -> a scene id, its counts, its sky and its ground
 render.capture   {scene, camera | orbit, width, height, channels, out_dir, name, frame, settings, clock, integrator, reference} -> file URIs and stats (with the sky and the ground)
-render.benchmark {scene, width, height, frames, settings, clock, camera | orbit | camera_path, path_frames, repeats, warmup, warmup_seconds} -> gpu_ms per pass, cpu ms per frame, and with a path the flythrough summary
+render.benchmark {scene, width, height, frames, settings, clock, camera | orbit | camera_path, path_frames, repeats, warmup, warmup_seconds} -> gpu_ms per pass (every bucket of the renderer's pass list, R258), cpu ms per frame, and with a path the flythrough summary
 render.compare   {a, b, weights, ppd, flip_out} -> FLIP, PSNR, SSIM
 render.evaluate  {scene, camera | orbit, width, height, frame, clock, settings, reference, direct_only, weights, ppd, out_dir, name} -> both pictures, the heat maps, full and direct metrics
 render.unload    {scene} -> what was released: counts, GPU state, textures, host heap and device memory before and after
