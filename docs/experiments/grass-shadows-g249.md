@@ -909,7 +909,7 @@ alpha-tested loop, or it shadows as a sheet).
   pixels by more than 24 of 255. That is **the ceiling of what any stand-in for them could save out
   to 20 m**, and of what it could show; past 20 m nothing was flown.
 - **The forest at 4K** (section 8's staging, the eye 14 m up): no field instance is within 12 m of
-  the eye, every field pixel is past the radius, and (d) at 12 m cost 0.01 ms of resolve and
+  the eye, every field pixel is past the radius, and (d) at 12 m with (c) cost 0.01 ms of resolve and
   0.08 ms of span, inside the spread, and changed one pixel. **No ray is saved there, at any
   radius**: today's sun ray from a field pixel there already meets only the trees.
 
