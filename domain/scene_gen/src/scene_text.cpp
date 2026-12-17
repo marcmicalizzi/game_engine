@@ -56,7 +56,7 @@ bool prepare_live_water(JsonValue& value, schema::ReadContext& ctx, void*) {
                                                  "open_north"};
   bool ok = true;
   JsonValue::Array& areas = value.as_array();
-  for (usize i = 0; i < areas.size(); ++i) {
+  for (u32 i = 0; i < areas.size(); ++i) {
     JsonValue& area = areas[i];
     if (!area.is_object()) continue;
     for (u32 s = 0; s < 4; ++s) {
