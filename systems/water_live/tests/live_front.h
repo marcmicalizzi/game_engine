@@ -12,7 +12,9 @@
 // the hollow of content/test-scenes/live-water-hollow, stepped a tick a frame (the world's own rate
 // at 60 frames a second) on the reference (live_front_tests.cpp) and on the card
 // (live_front_device_tests.cpp); each frame the state is read back and measured, so every number
-// here is what a viewer's frame would have drawn.
+// here is what a viewer's frame would have drawn. Since W282 (2026-12-16) the same runs also draw
+// by `Rule::kept`, the candidate's weight kept from frame to frame, which is not in the shader yet:
+// these cases are its acceptance before it is built.
 
 #include <core/base/types.h>
 #include <core/math/world.h>
@@ -26,6 +28,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <schemas/scene.h>
 #include <string>
 #include <utility>
@@ -72,12 +75,54 @@ inline constexpr i32 k_step[6][2] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}, {1, -1}, 
 // deficit, so the edge moves on as the cell fills instead of stepping when it wets. It takes the
 // dam break's steps of half a cell or more from 42 frames to 2 and moves the hollow's edge back in
 // frames where the rule as built never does (the page has the numbers), so it is kept here only as
-// the measured alternative.
-enum class Rule : u8 { as_built = 0, fresh_front = 1 };
+// the measured alternative. `kept` is W282's: the same drawing, by a weight a cell keeps from frame
+// to frame (`keep_weights`), which only rises while the cell stays wet, so a neighbour deepening
+// faster than the cell cannot lower it as it lowers the candidate's.
+enum class Rule : u8 { as_built = 0, fresh_front = 1, kept = 2 };
 
-// The vertex at cell (x, z)'s centre, by `rule`.
+// The weight the candidate draws wet cell (x, z) by this frame: twice its depth over its deficit to
+// a deeper wet 4-neighbour, under 1, where it is that thin; 1 where nothing makes it fresh (it is
+// then drawn at its level, as built). Shared by `fresh_front` and `kept`, so the two read one
+// weight and differ only in whether it is kept.
+inline f64 fresh_weight(const Field& f, const std::vector<f64>& h, i32 x, i32 z) {
+  const auto inside = [&](i32 cx, i32 cz) {
+    return cx >= 0 && cz >= 0 && cx < static_cast<i32>(f.nx) && cz < static_cast<i32>(f.ny);
+  };
+  const auto at_cell = [&](i32 cx, i32 cz) {
+    return static_cast<usize>(cz) * f.nx + static_cast<usize>(cx);
+  };
+  const auto level = [&](i32 cx, i32 cz, f64& out) {
+    if (!inside(cx, cz)) return false;
+    const usize at = at_cell(cx, cz);
+    out = f.bed[at] + h[at];
+    return h[at] > k_dry_m;
+  };
+  f64 self = 0.0;
+  if (!level(x, z, self)) return 1.0;
+  const f64 own = h[at_cell(x, z)];
+  f64 deficit = 0.0;
+  for (u32 k = 0; k < 4; ++k) {
+    f64 n = 0.0;
+    if (!level(x + k_step[k][0], z + k_step[k][1], n)) continue;
+    const f64 deeper = h[at_cell(x + k_step[k][0], z + k_step[k][1])];
+    if (!(deeper > own)) continue;
+    const f64 rise = std::max(f.bed[at_cell(x, z)] - (n - deeper), 0.0);
+    const f64 lack = std::min(n - self, deeper - own) - rise;
+    if (!(lack > 0.0)) continue;
+    const i32 ax = x - k_step[k][0];
+    const i32 az = z - k_step[k][1];
+    const f64 ahead = inside(ax, az) ? h[at_cell(ax, az)] : 0.0;
+    const f64 clear = std::clamp(1.0 - ahead / own, 0.0, 1.0);
+    deficit = std::max(deficit, lack * clear);
+  }
+  if (!(deficit > 2.0 * own)) return 1.0;
+  return 2.0 * own / deficit;
+}
+
+// The vertex at cell (x, z)'s centre, by `rule`; `kept` the cells' kept weights, which `Rule::kept`
+// reads (and only it).
 inline f64 vertex_height(const Field& f, const std::vector<f64>& h, i32 x, i32 z,
-                         Rule rule = Rule::as_built) {
+                         Rule rule = Rule::as_built, const std::vector<f64>* kept = nullptr) {
   const auto inside = [&](i32 cx, i32 cz) {
     return cx >= 0 && cz >= 0 && cx < static_cast<i32>(f.nx) && cz < static_cast<i32>(f.ny);
   };
@@ -96,23 +141,9 @@ inline f64 vertex_height(const Field& f, const std::vector<f64>& h, i32 x, i32 z
   const f64 own = wet ? h[at_cell(x, z)] : 0.0;
   f64 weight = 1.0;
   if (wet) {
-    f64 deficit = 0.0;
-    for (u32 k = 0; k < 4; ++k) {
-      f64 n = 0.0;
-      if (!level(x + k_step[k][0], z + k_step[k][1], n)) continue;
-      const f64 deeper = h[at_cell(x + k_step[k][0], z + k_step[k][1])];
-      if (!(deeper > own)) continue;
-      const f64 rise = std::max(f.bed[at_cell(x, z)] - (n - deeper), 0.0);
-      const f64 lack = std::min(n - self, deeper - own) - rise;
-      if (!(lack > 0.0)) continue;
-      const i32 ax = x - k_step[k][0];
-      const i32 az = z - k_step[k][1];
-      const f64 ahead = inside(ax, az) ? h[at_cell(ax, az)] : 0.0;
-      const f64 clear = std::clamp(1.0 - ahead / own, 0.0, 1.0);
-      deficit = std::max(deficit, lack * clear);
-    }
-    if (!(deficit > 2.0 * own)) return self;
-    weight = 2.0 * own / deficit;
+    const bool keeps = rule == Rule::kept && kept != nullptr;
+    weight = keeps ? (*kept)[at_cell(x, z)] : fresh_weight(f, h, x, z);
+    if (!(weight < 1.0)) return self;
   }
   const f64 ground = f.bed[at_cell(x, z)];
   bool bank = false;
@@ -145,9 +176,10 @@ inline f64 vertex_height(const Field& f, const std::vector<f64>& h, i32 x, i32 z
 // sees the water end. False when (x, z) does not stand over it or nothing within `reach` cells is
 // under it.
 inline bool edge_along(const Field& f, const std::vector<f64>& h, i32 x, i32 z, i32 dx, i32 dz,
-                       u32 reach, f64 depth, f64& at, Rule rule = Rule::as_built) {
+                       u32 reach, f64 depth, f64& at, Rule rule = Rule::as_built,
+                       const std::vector<f64>* kept = nullptr) {
   const auto over = [&](i32 cx, i32 cz) {
-    return vertex_height(f, h, cx, cz, rule) -
+    return vertex_height(f, h, cx, cz, rule, kept) -
            f.bed[static_cast<usize>(cz) * f.nx + static_cast<usize>(cx)] - depth;
   };
   f64 e0 = over(x, z);
@@ -165,6 +197,34 @@ inline bool edge_along(const Field& f, const std::vector<f64>& h, i32 x, i32 z, 
     e0 = e1;
   }
   return false;
+}
+
+// **W282's word, one a cell, kept from frame to frame**
+// (docs/experiments/live-waterline-grounding.md, "A front's fresh cell with memory (W282)"): 1 for
+// a cell wet in the start state, 0 for a dry one.
+inline void start_weights(const Field& f, const std::vector<f64>& h, std::vector<f64>& w) {
+  const usize cells = usize{f.nx} * f.ny;
+  w.assign(cells, 0.0);
+  for (usize i = 0; i < cells; ++i)
+    if (h[i] > k_dry_m) w[i] = 1.0;
+}
+
+// One frame's keeping: a dry cell's weight goes to 0; a wet cell's to the larger of what it held and
+// this frame's `fresh_weight`, so it only rises while the cell stays wet and stays 1 once it is 1. A
+// cell that wets this frame starts from 0, so it is drawn by this frame's weight as the candidate
+// draws it; after that its weight never falls under any frame's candidate weight.
+inline void keep_weights(const Field& f, const std::vector<f64>& h, std::vector<f64>& w) {
+  for (u32 z = 0; z < f.ny; ++z) {
+    for (u32 x = 0; x < f.nx; ++x) {
+      const usize i = usize{z} * f.nx + x;
+      if (!(h[i] > k_dry_m)) {
+        w[i] = 0.0;
+        continue;
+      }
+      if (!(w[i] < 1.0)) continue;
+      w[i] = std::max(w[i], fresh_weight(f, h, static_cast<i32>(x), static_cast<i32>(z)));
+    }
+  }
 }
 
 // A histogram over fixed edges: bin 0 is under edges[0], bin k is [edges[k - 1], edges[k]), the
@@ -209,13 +269,18 @@ struct Track {
   f64 last_at = 0.0;
   u64 frames = 0;
   u64 retreats = 0;  // frames whose contour moved back by more than 0.05 of a cell
+  u64 big = 0;       // frames whose contour moved on by half a cell or more (W282)
   f64 retreat_max = 0.0;
   f64 advance_max = 0.0;
   Bins step{"a frame's move, cells",
             {-0.25, -0.05, -0.001, 0.001, 0.05, 0.1, 0.25, 0.5, 0.75, 1.0}};
+  // The contour's place in every frame measured, NaN where none was found, so two rules' runs over
+  // the same states can be compared frame by frame (`out_of_order`).
+  std::vector<f64> by_frame;
 
   explicit Track(f64 contour) : depth(contour) {}
   void add(f64 at) {
+    by_frame.push_back(at);
     if (have_last) {
       const f64 moved = at - last_at;
       step.add(moved);
@@ -224,6 +289,7 @@ struct Track {
         ++retreats;
         retreat_max = std::max(retreat_max, -moved);
       }
+      if (moved >= 0.5) ++big;
       advance_max = std::max(advance_max, moved);
     } else {
       first_at = at;
@@ -231,7 +297,30 @@ struct Track {
     have_last = true;
     last_at = at;
   }
+  void miss() { by_frame.push_back(std::numeric_limits<f64>::quiet_NaN()); }
 };
+
+// The frames, of those where both found the contour, in which `low`'s stands more than 1e-9 of a
+// cell on from `high`'s; `compared` counts the frames both found. W282's kept weight is at least the
+// candidate's and at most 1 in every cell and frame, a dry vertex is drawn alike by all three rules,
+// and a vertex's drawn height rises with its weight (it is its dry stand, at or under its bed, plus
+// the weight times the way up to its level), so the place `edge_along` finds can only rise with
+// the heights: the kept rule's contour stands at or on from the candidate's and at or behind the
+// rule as built's, frame by frame. 1e-9 of a cell is far over the double rounding of a place under
+// 200 cells (about 1e-13) and far under any move the cases count (0.05 of a cell).
+inline u64 out_of_order(const Track& low, const Track& high, u64& compared) {
+  u64 bad = 0;
+  compared = 0;
+  const usize n = std::min(low.by_frame.size(), high.by_frame.size());
+  for (usize i = 0; i < n; ++i) {
+    const f64 a = low.by_frame[i];
+    const f64 b = high.by_frame[i];
+    if (std::isnan(a) || std::isnan(b)) continue;
+    ++compared;
+    if (a > b + 1.0e-9) ++bad;
+  }
+  return bad;
+}
 
 // What a run's frames showed.
 struct Measure {
@@ -259,6 +348,12 @@ struct Measure {
   i32 line_x = 0;
   i32 line_z = 0;
   std::vector<Track> tracks{Track(0.0), Track(0.001), Track(0.01), Track(0.03)};
+  // `Rule::kept`'s words: the frame before's and this frame's, made from the first frame's `before`
+  // by `start_weights` and kept by `keep_weights` from then on.
+  bool kept_started = false;
+  std::vector<f64> kept_before;
+  std::vector<f64> kept_after;
+  u64 kept_part_way = 0;  // wet cells drawn part way to their level, summed over the frames
 
   void follow(i32 x, i32 z) {
     line = true;
@@ -268,6 +363,27 @@ struct Measure {
 
   // One frame: `before` the depths drawn the frame before, `after` this frame's.
   void frame(const Field& f, const std::vector<f64>& before, const std::vector<f64>& after) {
+    const std::vector<f64>* was_kept = nullptr;
+    const std::vector<f64>* now_kept = nullptr;
+    if (rule == Rule::kept) {
+      if (!kept_started) {
+        start_weights(f, before, kept_before);
+        kept_started = true;
+      }
+      kept_after = kept_before;
+      keep_weights(f, after, kept_after);
+      for (const f64 w : kept_after)
+        if (w > 0.0 && w < 1.0) ++kept_part_way;
+      was_kept = &kept_before;
+      now_kept = &kept_after;
+    }
+    frame_drawn(f, before, after, was_kept, now_kept);
+    if (rule == Rule::kept) kept_before.swap(kept_after);
+  }
+
+  // The frame's measures, each state drawn by `rule` with its kept weights where it keeps them.
+  void frame_drawn(const Field& f, const std::vector<f64>& before, const std::vector<f64>& after,
+                   const std::vector<f64>* was_kept, const std::vector<f64>* now_kept) {
     ++frames;
     u64 here = 0;
     for (u32 z = 0; z < f.ny; ++z) {
@@ -310,8 +426,8 @@ struct Measure {
         const i32 dz = static_cast<i32>(z) - sz;
         f64 was = 0.0;
         f64 now = 0.0;
-        if (!edge_along(f, before, sx, sz, dx, dz, 4, 0.0, was, rule) ||
-            !edge_along(f, after, sx, sz, dx, dz, 4, 0.0, now, rule)) {
+        if (!edge_along(f, before, sx, sz, dx, dz, 4, 0.0, was, rule, was_kept) ||
+            !edge_along(f, after, sx, sz, dx, dz, 4, 0.0, now, rule, now_kept)) {
           ++no_edge;
           continue;
         }
@@ -320,8 +436,8 @@ struct Measure {
         jump_sum += moved;
         jump_max = std::max(jump_max, moved);
         ++jumps;
-        if (edge_along(f, before, sx, sz, dx, dz, 4, 0.01, was, rule) &&
-            edge_along(f, after, sx, sz, dx, dz, 4, 0.01, now, rule)) {
+        if (edge_along(f, before, sx, sz, dx, dz, 4, 0.01, was, rule, was_kept) &&
+            edge_along(f, after, sx, sz, dx, dz, 4, 0.01, now, rule, now_kept)) {
           jump_cm.add(now - was);
           ++jumps_cm;
         }
@@ -331,7 +447,10 @@ struct Measure {
     if (line) {
       for (Track& t : tracks) {
         f64 at = 0.0;
-        if (edge_along(f, after, line_x, line_z, 1, 0, f.nx, t.depth, at, rule)) t.add(at);
+        if (edge_along(f, after, line_x, line_z, 1, 0, f.nx, t.depth, at, rule, now_kept))
+          t.add(at);
+        else
+          t.miss();
       }
     }
   }
@@ -356,20 +475,65 @@ struct Measure {
     MESSAGE((name + ": " + ratio.text()));
     MESSAGE((name + ": " + jump.text()));
     MESSAGE((name + ": " + jump_cm.text()));
+    if (rule == Rule::kept) {
+      MESSAGE((name + ": wet cells drawn part way, summed over the frames: " +
+               std::to_string(kept_part_way)));
+    }
     if (!line) return;
     for (const Track& t : tracks) {
       char tail[640];
       std::snprintf(tail, sizeof(tail),
                     "%s: the line from cell (%d, %d) east, the %g m contour: %llu frames "
                     "followed, %.3f to %.3f cells on; %llu frames moved back over 0.05 of a cell "
-                    "(most %.3f), most forward %.3f",
+                    "(most %.3f), %llu moved on half a cell or more, most forward %.3f",
                     label, line_x, line_z, t.depth, static_cast<unsigned long long>(t.frames),
                     t.first_at, t.last_at, static_cast<unsigned long long>(t.retreats),
-                    t.retreat_max, t.advance_max);
+                    t.retreat_max, static_cast<unsigned long long>(t.big), t.advance_max);
       MESSAGE(tail << "; " << t.step.text());
     }
   }
 };
+
+// **W282's acceptance** (2026-12-16; the page's "A front's fresh cell with memory (W282)"), over
+// three measures of one run: `built` drawn as built, `fresh` by the candidate, `kept` by the
+// candidate's weight kept from frame to frame. What the row is for, against W250's table: no contour
+// of the followed line moves back by more than 0.05 of a cell (as built's own standard, which the
+// candidate failed on the hollow); the drawn edge (the 0 contour) moves on by half a cell or more in
+// fewer frames than as built (the step the row exists to take out); the 1 mm contour does so in no
+// more frames than as built (the candidate's other failing on the hollow, 12 frames against 8); and
+// frame by frame every contour stands at or on from the candidate's and at or behind the rule as
+// built's (`out_of_order` says why that is exact, so a frame past it is a fault of the case's own
+// keeping, not a finding). The edge's lag behind the rule as built is reported, not bounded: it is
+// what the page weighs. A red check here is the row's answer, not a case to mend: the page records
+// it and the rule is not built (W250's decision, its candidate's cases, is the model).
+inline void check_kept(const Measure& built, const Measure& fresh, const Measure& kept) {
+  REQUIRE(kept.tracks.size() == built.tracks.size());
+  REQUIRE(fresh.tracks.size() == built.tracks.size());
+  for (const Track& t : kept.tracks) {
+    const std::string contour = "the " + std::to_string(t.depth) + " m contour";
+    INFO(contour);
+    CHECK(t.frames > 0u);
+    CHECK(t.retreats == 0u);
+  }
+  CHECK(kept.tracks[0].big < built.tracks[0].big);
+  CHECK(kept.tracks[1].big <= built.tracks[1].big);
+  for (usize c = 0; c < kept.tracks.size(); ++c) {
+    const std::string contour = "the " + std::to_string(kept.tracks[c].depth) + " m contour";
+    INFO(contour);
+    u64 compared = 0;
+    const u64 under_candidate = out_of_order(fresh.tracks[c], kept.tracks[c], compared);
+    CHECK(under_candidate == 0u);
+    CHECK(compared > 0u);
+    const u64 past_built = out_of_order(kept.tracks[c], built.tracks[c], compared);
+    CHECK(past_built == 0u);
+    CHECK(compared > 0u);
+  }
+  const std::string lag = "the drawn edge's last place, cells on: as built " +
+                          std::to_string(built.tracks[0].last_at) + ", candidate " +
+                          std::to_string(fresh.tracks[0].last_at) + ", kept " +
+                          std::to_string(kept.tracks[0].last_at);
+  MESSAGE(lag);
+}
 
 // content/test-scenes/live-water-drawn's block: a 48 m by 32 m basin of 0.25 m cells, walls for
 // edges, 0.4 m of water behind a dam along its western 12 m, Manning's n 0.02, a flat floor.
