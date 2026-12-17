@@ -47,7 +47,7 @@ float water_phase(uint seed, uint wave) {
   return float(h >> 8) * (1.0 / 16777216.0);
 }
 
-// Mirrors gfx::WaterWave (32 bytes).
+// Mirrors gfx::WaterWave (40 bytes; 32 until W338).
 struct WaterWave {
   float2 direction;
   float k;
@@ -55,7 +55,9 @@ struct WaterWave {
   float cycles;
   float phase;
   float steepness;
-  float grow;  // (5/8)(omega_p / omega)^4: gfx::water_grown_share
+  float grow;         // (5/8)(omega_p / omega)^4: gfx::water_grown_share
+  float group_ratio;  // the envelope's speed over the crests' (W338; 0.5: gravity's, deep)
+  float pad;
 };
 
 uint water_hash2(int2 c) {
@@ -173,7 +175,12 @@ void water_wave_add(WaterWave wave, float2 p, float t, float footprint, float sh
   const float angle = k_water_two_pi * cyc;
   const float sn = sin(angle);
   const float cs = cos(angle);
-  const float cells = max(1.0, floor(wave.cycles / (2.0 * k_water_group_along) + 0.5));
+  // The envelope's cells a clock period (gfx::water_envelope_cells): its group travels
+  // `group_ratio` of the crests' cycles (W338: the capillary-gravity relation's group speed; with
+  // 0.5, the cells it travelled before W338, to the bit: cycles × 0.5 and the division by 4 are
+  // exact).
+  const float cells =
+      max(1.0, floor(wave.cycles * wave.group_ratio / k_water_group_along + 0.5));
   const float2 across = float2(-dir.y, dir.x);
   const float inv_u = 1.0 / (lambda * k_water_group_along);
   const float inv_v = 1.0 / (lambda * k_water_group_across * crest);
@@ -254,7 +261,7 @@ static const float k_water_train_deep_kd = 1.0;    // gfx::k_water_train_deep_kd
 static const float k_water_train_shallow_kd = 0.35;
 static const uint k_water_surface_waves = 16u;     // gfx::k_water_waves
 
-// Mirrors gfx::WaterSurface (648 bytes).
+// Mirrors gfx::WaterSurface (776 bytes; 648 until W338's two words a wave).
 struct WaterSurface {
   // Two float4 per texel, rows along +z: (signed depth, arrival s, grown, shore slope) and (the
   // second train's arrival s, incident, kept, setup m) — the energy-flux field's (water_flux.h).

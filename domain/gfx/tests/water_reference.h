@@ -178,7 +178,9 @@ inline void wave_add(const gfx::WaterWave& wave, double x, double z, double t, d
   const double angle = k_two_pi * cyc;
   const double sn = std::sin(angle);
   const double cs = std::cos(angle);
-  const double cells = gfx::water_envelope_cells(static_cast<double>(wave.cycles));
+  // The envelope's speed is the wave's own over its crests' (W338: `group_ratio`, one half before).
+  const double cells = gfx::water_envelope_cells(static_cast<double>(wave.cycles),
+                                                 static_cast<double>(wave.group_ratio));
   const double inv_u = 1.0 / (lambda * gfx::k_water_group_along);
   const double inv_v = 1.0 / (lambda * gfx::k_water_group_across * crest);
   u32 salt = 0;

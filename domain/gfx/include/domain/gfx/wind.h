@@ -643,9 +643,12 @@ struct WaterWaveGrid {
 inline constexpr f64 k_water_grid_max_ratio = 32.0;
 
 // The table for `s` on `grid`, the phases and spreads from `seed`. With no swell and `grid` the
-// fixed wind's this is `water_spectrum(s.wind_m_s, fetch, s.sea_to, seed)` to the bit.
+// fixed wind's this is `water_spectrum(s.wind_m_s, fetch, s.sea_to, seed, out, ripples)` to the
+// bit. `ripples` (W338 stage 1; water_spectrum.h, "ripples under a light wind"): the wind sea's
+// share by the onset at the wind now — the swells are not the wind now's and keep theirs — and
+// every band's wavenumber and envelope speed by the capillary-gravity relation.
 inline void water_spectrum_on_grid(const SeaState& s, WaterWaveGrid grid, u32 seed,
-                                   WaterWave (&out)[k_water_waves]) noexcept {
+                                   WaterWave (&out)[k_water_waves], bool ripples = false) noexcept {
   for (WaterWave& w : out)
     w = WaterWave{};
   if (!grid.valid()) return;
@@ -665,20 +668,24 @@ inline void water_spectrum_on_grid(const SeaState& s, WaterWaveGrid grid, u32 se
   const f64 step = (std::log(grid.hi) - lo) / static_cast<f64>(k_water_waves);
   const f64 two_pi = 6.283185307179586;
   const f64 nu = sea ? jonswap_nu(s.wind_m_s, s.sea_fetch_m) : 0.0;
+  // W338: the onset's share of the wind sea's energy, as `water_spectrum` takes it.
+  const f64 share = ripples ? water_ripple_share(s.wind_m_s) : 1.0;
+  const f64 calm = share * share;
   f64 ka[k_water_waves];
   f64 breaking[k_water_waves];
   for (u32 i = 0; i < k_water_waves; ++i) {
     const f64 a0 = std::exp(lo + step * static_cast<f64>(i));
     const f64 a1 = std::exp(lo + step * static_cast<f64>(i + 1));
     const f64 omega = std::sqrt(a0 * a1);
-    const f64 s_sea = sea ? jonswap(omega, shape, peak) : 0.0;
+    f64 s_sea = sea ? jonswap(omega, shape, peak) : 0.0;
+    if (ripples) s_sea *= calm;
     const f64 s_swell = swell ? jonswap(omega, swell_alpha, swell_peak) : 0.0;
     f64 density = s_sea;
     if (swell) density += s_swell;
     // The arriving swell's variance in the band, integrated (W136-3): narrow, so not sampled.
     const f64 v_ground = ground ? groundswell_band_variance(s, a0, a1) : 0.0;
     const f64 amplitude = std::sqrt(2.0 * (density * (a1 - a0) + v_ground));
-    const f64 k = omega * omega / k_water_spectrum_g;
+    const f64 k = ripples ? water_capillary_k(omega) : omega * omega / k_water_spectrum_g;
     // The band's direction and spread: the wind sea's where it holds the band, the swell's where
     // the swell does (Donelan-Banner about each one's own peak), the arriving swell's where it does
     // (Goda's spreading at its distance's s_max).
@@ -713,6 +720,7 @@ inline void water_spectrum_on_grid(const SeaState& s, WaterWaveGrid grid, u32 se
       const f64 q = peak / omega;
       w.grow = static_cast<f32>(0.625 * q * q * q * q);
     }
+    w.group_ratio = ripples ? static_cast<f32>(water_group_ratio(k)) : 0.5f;
     ka[i] = k * amplitude;
   }
   water_band_steepness(ka, breaking, out);
