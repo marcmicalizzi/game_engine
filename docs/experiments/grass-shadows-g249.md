@@ -807,9 +807,11 @@ the pictures are owed to the handed run, and nothing here is promised before the
 
 **The errors the rung must stand between.** In the code at the base (`sward.cpp`, `solve_sward`)
 the coarse ribbons' error is twice the profile's widest leaf and the cards' half its longest: for
-tall fescue (leaves 0.05 to 0.70 m, 3 to 13 mm wide) **26 mm and 0.35 m**. Section 9 gives 12 mm and
-0.1 m for G237's meadow; the two disagree, and the cook's provenance (`caster_rung_cards_error_m`)
-settles which the container carries. The figures below are against 0.35 m.
+tall fescue (leaves 0.05 to 0.70 m, 3 to 13 mm wide) **26 mm and 0.35 m**. Section 9's 12 mm and
+0.1 m are perennial ryegrass's (leaves to 0.20 m, 6 mm wide): its meadow was flown with ryegrass
+swards, while `content/test-scenes/meadow/dense.flora.json`, which this row's flights cook, is tall
+fescue. Every comparison with the cards here is made on tall fescue, against 0.35 m; the cook's
+provenance (`caster_rung_cards_error_m`) states it.
 
 **What a rung must save.** From section 9's west table, against B (own records, the drawn blades
 casting): the cards save 1.7 ms of span; the coarse ribbons, the same leaves at two segments instead
@@ -818,7 +820,9 @@ goes with the number of separate leaves they pass, not with their triangles**. A
 on that one pair and so an estimate: the trace above the cards' is 1.51 ms at the near rung's leaf
 count and scales with it, the chain 0.24 ms and scales with the triangles, and a rung keeping one
 leaf in k at two segments saves about 1.70 − 1.75 / k ms against B: **0.83 at k = 2, 1.12 at 3, 1.26
-at 4**. A pruned stand keeps exactly one in k, whatever the shoot's leaf count.
+at 4**. A pruned stand keeps exactly one in k, whatever the shoot's leaf count. Those figures are
+section 9's, on the ryegrass meadow; on tall fescue's longer leaves neither the trace nor the saving
+carries over, so the flights measure B, C and D afresh on one scene.
 
 **Three forms, worked on the solver's own leaves.** Consecutive leaves of a shoot stand in opposite
 ranks (`angle = shoot_angle + (leaf % 2) π`) and draw their own lengths, so a ribbon over a shoot's
@@ -859,13 +863,33 @@ all 25 rows and every leaf, its clumped roots included), the largest over the fo
   rung for the ribbons by that number, would take it at settings where it is wrong.
 
 **The form taken: the pruned stand, its kept leaves chosen farthest first, one in three** (`caster_leaves` 3). Its error is honest (the measured distance, the largest over the patch, plus half the
-width the ribbon adds), it stands under the cards on G237's recipe at about 0.24 m, and it keeps 342
-of 1,024 leaves, 1,026 triangles a patch against the near rung's 5,120 and the coarse rung's 3,072,
-for about 1.1 ms by the model. On the default recipe it builds at n = 2 (about 0.30 m) and not at 3.
+width the ribbon adds), it stands under the cards on G237's recipe, and it keeps 342 of 1,024
+leaves, 1,026 triangles a patch against the near rung's 5,120 and the coarse rung's 3,072. **Its
+error is a range until the cook measures it**: 0.24 m by the table's three-row model; 0.18 to 0.36 m
+by a second worked estimate (342 kept leaves covering a space of roots and tips of about 0.3 m⁵, a
+covering radius near 0.18 m, farthest first's maximum one to two times that). The thinner patches
+the meadow's cook also makes stand farther, about 0.25, 0.28 and 0.32 m at three quarters, a half
+and a quarter of the density; one that builds no rung casts the coarse ribbons at D's setting, and
+the stage says which. On the default recipe it builds at n = 2 (about 0.30 m) and not at 3.
 **What it keeps is the texture of the blades' shadows, not their places**: streaks of a leaf's shape
 at a third of the density, three times as wide, each within about a quarter of a metre of a leaf the
 picture draws, against the cards' 25 cm groups at 0.35 m. Whether that is the shadow section 9 missed
 is the owner's walk; that its error is two thirds of the cards' is the arithmetic's answer.
+
+**What the light on the ground does.** The kept leaves carry their stand-ins' area, so the leaf area
+projected towards the sun is the drawn leaves' at every sun height, and so, to first order, is the
+mean light reaching the ground (the gap fraction of a random stand; the reader of this row worked it
+with Monsi and Saeki's law, which this page has not opened). The second order is the term
+A² / 2N in the gap fraction's log, A the projected leaf area of the patch and N its separate
+leaves: fewer, wider leaves leave the ground darker by about that share, which with this recipe's
+leaf area (3.5) is under 1 % with the sun overhead and above 45°, about 2 % at 30° and about 7 % at
+15°, the evening sun of the flights. Three things move besides: the sunflecks are a third as many
+and about three times as wide; farthest first spreads the kept leaves more evenly than the clumped
+stand, so the gaps close a little and the ground darkens a little more; and a short kept leaf
+widened to carry a long dropped one's area brings that area down the canopy, so **the shade moves
+from the upper leaves to the lower ones**, on the blades below the tips that section 9 asked to keep.
+At a low sun a tip height h apart moves a ground shadow h cot β (0.75 m for 0.2 m at 15°); the
+cards' 0.35 m has the same property, so the ladder compares like with like.
 
 **The design.** The recipe's `caster_leaves` (`engine.flora.Sward` version 9, 2 to 8 and not with
 `sliver`, left out of the key at 0, so every recipe that does not name it cooks the container it
@@ -892,8 +916,9 @@ clusters are resident. A scene that does not name it pays nothing.
 
 **Held by** `geometry: a caster rung's clusters are drawn by no cut` and `geometry:
 validate_cluster_lod accepts a caster rung and refuses a broken one` (`authored_levels_tests.cpp`),
-`sward: a caster rung is cooked only where the recipe asks, between ribbons and cards`
-(`sward_tests.cpp`, on G237's recipe) and `renderer: the caster rungs' table and the cull block's
+`sward: a caster rung is cooked only where the recipe asks, between ribbons and cards` (on G237's
+recipe) and `sward: a caster rung over partly dropped leaves reads the drawn leaves, widened once`
+(`sward_tests.cpp`) and `renderer: the caster rungs' table and the cull block's
 words` (`flora_motion_tests.cpp`). A device case casting the rung on a field cube is not yet written;
 section 9's cube case is its model.
 

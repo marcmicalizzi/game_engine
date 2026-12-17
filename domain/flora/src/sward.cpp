@@ -775,9 +775,15 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
   if (p.caster_leaves >= 2 && chain.levels.size() >= 2) {
     const f64 coarse_error = static_cast<f64>(chain.levels.front().error);
     const f64 cards_error = static_cast<f64>(chain.levels.back().error);
-    Vector<u32> leaves;  // the drawn leaves, by blade
-    for (u32 i = 0; i < count; ++i)
-      if (sward_leaf_kept(i, widen)) leaves.push_back(i);
+    // The drawn leaves, by their index in `blades` and `axes`, which hold the drawn leaves alone
+    // and already at their drawn widths (G265's `widen` applied once, above). The choice costs
+    // n * n / caster_leaves * 25 row distances: 9 M for G237's 1,024 leaves at 3, and at worst
+    // (a 2 m cell at 1,024 a square metre, 4,096 leaves, at 2) about 210 M, seconds of a cook.
+    ENGINE_ASSERT(axes.size() == blades.size() && blades.size() == drawn,
+                  "the caster rung reads the drawn leaves");
+    Vector<u32> leaves;
+    for (u32 i = 0; i < drawn; ++i)
+      leaves.push_back(i);
     const u32 n = leaves.size();
     const u32 keep = (n + p.caster_leaves - 1) / p.caster_leaves;
     const auto apart = [&](u32 first_leaf, u32 second_leaf) {
@@ -825,14 +831,15 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
     };
     f64 measured = 0;
     for (u32 k = 0; k < n; ++k) {
-      const f64 added = (kept_width(nearest_kept[k]) - blades[leaves[k]].width) * widen;
+      const f64 added = kept_width(nearest_kept[k]) - blades[leaves[k]].width;
       measured = std::max(measured, nearest_m[k] + std::max(0.0, added) * .5);
     }
     const u32 caster_first = out.indices.size();
     for (u32 slot = 0; slot < kept.size(); ++slot) {
       const u32 i = leaves[kept[slot]];
       emit.part = i;
-      ribbon(blades[i], axes[i], 2, widen * kept_width(slot) / blades[i].width, emit);
+      ENGINE_ASSERT(i < blades.size(), "a kept leaf is a drawn leaf");
+      ribbon(blades[i], axes[i], 2, kept_width(slot) / blades[i].width, emit);
     }
     const f32 rung_error = static_cast<f32>(std::max(measured, coarse_error * (1 + 1.0 / 1024)));
     if (rung_error < static_cast<f32>(cards_error)) {

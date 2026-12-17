@@ -1566,3 +1566,49 @@ TEST_CASE("sward: a caster rung is cooked only where the recipe asks, between ri
   REQUIRE_MESSAGE(flora::build_flora_container(file, {}, 0, plain, nullptr, error), error);
   CHECK(plain.mesh.lod.size() + rung == data.mesh.lod.size());
 }
+// G274: a recipe whose leaves are partly dropped (G265's floor: `leaf_floor_mm` 16 draws one tall
+// fescue leaf in two at twice its width) builds its rung over the drawn leaves alone, widened once:
+// one kept a pair of drawn leaves, and the rung's leaf area the near rung's to within the two
+// segments' shoulder. Read by solve order, the rung would pass the drawn leaves' end; widened
+// twice, its area would be about twice the near rung's.
+TEST_CASE("sward: a caster rung over partly dropped leaves reads the drawn leaves, widened once") {
+  flora::Sward p;
+  p.species = "tall_fescue";
+  p.blades_m2 = 1024;
+  p.clumpiness = 0.2f;
+  p.growth_min = 0.45f;
+  p.triangle_budget = 8500;
+  p.seed = 8801;
+  p.leaf_floor_mm = 16.0f;
+  p.caster_leaves = 2;
+  assets::MeshData mesh;
+  flora::TreeReport report;
+  flora::TreeLevels levels;
+  std::string error;
+  REQUIRE_MESSAGE(flora::solve_sward(p, mesh, &report, &error, nullptr, &levels), error);
+  const bool dropped = report.sprays < p.blades_m2;
+  REQUIRE(dropped);
+  CHECK(levels.caster_kept == (report.sprays + 1) / 2);
+  INFO("rung error " << levels.caster_error << " m, measured " << levels.caster_measured_m);
+  REQUIRE_FALSE(levels.caster_indices.empty());
+  const auto area_of = [&](const u32* indices, u32 index_count) {
+    f64 total = 0;
+    for (u32 t = 0; t + 2 < index_count; t += 3) {
+      const Vec3 a = mesh.positions[indices[t]];
+      const Vec3 b = mesh.positions[indices[t + 1]];
+      const Vec3 c = mesh.positions[indices[t + 2]];
+      const auto d = [](f32 to, f32 from) { return static_cast<f64>(to) - static_cast<f64>(from); };
+      const f64 ux = d(b.x, a.x), uy = d(b.y, a.y), uz = d(b.z, a.z);
+      const f64 vx = d(c.x, a.x), vy = d(c.y, a.y), vz = d(c.z, a.z);
+      const f64 cx = uy * vz - uz * vy, cy = uz * vx - ux * vz, cz = ux * vy - uy * vx;
+      total += 0.5 * std::sqrt(cx * cx + cy * cy + cz * cz);
+    }
+    return total;
+  };
+  const f64 near_area = area_of(mesh.indices.data(), levels.leaf_index_end);
+  const f64 rung_area = area_of(levels.caster_indices.data(), levels.caster_indices.size());
+  const f64 ratio = rung_area / near_area;
+  INFO("rung leaf area over the near rung's: " << ratio);
+  CHECK(ratio > 0.8);
+  CHECK(ratio < 1.25);
+}
