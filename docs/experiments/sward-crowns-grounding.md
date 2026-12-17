@@ -3,7 +3,9 @@
 Grounded and designed on 2026-12-14; **nothing is built, cooked or run**. Stage 1, the pattern in the
 solve, was written on 2026-12-16 and corrects section 3.2's seams (two seams round a vertex could come
 nearer than the inhibition distance on the tall tussock), section 3.6's residual and section 3.7's
-cases; it is not yet compiled or run. The row: the owner, walking the
+cases; it is not yet compiled or run. Read again the same day, the corner tiles as built repeat about
+half the tall tussock's crowns exactly at the cell's vectors, and no form of this stage's size keeps that
+under what an eye would find; section 3.9 works it, and stage 1 ends with that finding. The row: the owner, walking the
 forest proof of concept, found the small tufts "very regularly spaced, something to consider unlikely to
 happen in nature" (as the forest session reports it), and the tussock forms' crowns line up in rows across
 cells. This page reads what the sward does today from the code, grounds what a real stand of tussocks and
@@ -69,7 +71,8 @@ a square metre):
   (Poisson) stand of the same density gives. `g = 1` is random at that distance, `g < 1` is regular
   (inhibition: fewer neighbours there than chance), `g > 1` clumped. `g = 0` below a distance is a hard
   core. A lattice shows peaks at its pitch, `√2` times it, twice it, and so on; a stand with no lattice has
-  none past its first neighbours.
+  none past its first neighbours. A tiling that repeats crowns exactly has them at the tile's own vectors
+  (section 3.9).
 - **Ripley's `K(r)` and Besag's `L(r) = √(K/π)`**: the cumulative form (expected neighbours within `r`,
   over `λ`). `L(r) − r` below zero is regular up to `r`, above zero clumped. Being cumulative, it carries a
   small-scale effect to every larger `r`, which is why `g` is the sharper reading of the scale at which a
@@ -120,13 +123,15 @@ is derived here and is the engine's.
   0.125 m by the same factor, a choice that no source read sets for mat-grass.
 - **Past that reach a stand is random or clumped, and the clumping is not a fixed law.** Dickinson and
   Norton's clumping past 40 cm vanished when the analysis allowed the density itself to vary over the plot:
-  what read as clumps was a density that changes from place to place. The design therefore draws the stand
-  **random past the inhibition distance**, and leaves the larger variation to what already varies the
+  what read as clumps was a density that changes from place to place. The design therefore means to draw
+  the stand **random past the inhibition distance** (as built at stage 1 it is random within a cell and
+  repeated exactly at the cell's vectors, section 3.9), and leaves the larger variation to what already varies the
   sward's density from place to place (the paint, G272's share, the stature mosaic at 20 m). A clump field
   of its own is offered beside it, off (question 1).
 - **No lattice at all.** None of the sources describes a stand on rows; the regularity they find is a
   deficit of near neighbours, which is `g < 1` below a distance and no peak beyond it. This is the
-  property the cases hold.
+  property the row wants. The corner tiles as built remove the old lattice's peaks and add twins at the
+  cell's vectors (section 3.9); the cases count those twins rather than deny them.
 - **Density.** The tall tussock's 0.5 m spacing is 4 crowns/m², inside the cottongrass range of 1.25 to
   11.25/m² (another tussock graminoid; no tufted hair-grass density was read). The short tussock's 16/m²
   of 10 cm crowns is outside every range read and stays the authored value it was. **The recipe's spacing
@@ -181,7 +186,7 @@ had, and `k_sward_version` does not move**:
 
 The recipe's `tussock_spacing_m` keeps its range and becomes the mean density `λ = 1/spacing²`. The recipe
 refuses `λ π (d/2)² > 0.4` (a covered share safely under what sequential placement of discs can reach;
-the tall tussock is 0.28, the short 0.20) and `d` over half the cell (below).
+the tall tussock is 0.28, the short 0.20) and `d` over 0.32 of the cell (below).
 
 **The construction**, a pure function `sward_crown_centres(params, corners)` in `sward.h` that the solve
 calls and the cases call, all in `f64` from the solve's existing `Rng` streams (integer state, `unit()` an
@@ -214,11 +219,15 @@ deep, the nearest points of two seams round the vertex at the cell's origin are 
 neighbouring seams could have stood 0.07 m apart. With seams `d/2` deep they are `√2 (h − d)` apart, under
 `d` past 0.293 of the cell; the diagonals' margin (each seam's crowns `d/2` or more off the two
 diagonals through each of its vertices, which separate the seams round the vertex) closes the rest for
-every `d` up to half the cell. It leaves four slivers a seam with no crown, right triangles of legs
-`d (1 + 1/√2) − h` where that is positive: 7.3 × 10⁻⁵ m² each on the tall tussock, none on the short. The
-cross, `d/2` from the edges in place of `d`, is then larger (`2d (cell − d) − d²`, 0.33 m² on the tall
-tussock against 0.15 m²), and every constraint holds for `d` up to half the cell, which the recipe's
-range now asks. The areas: the corners' `(cell − d)²` a cell, a seam's `d² − 2 t²` for the sliver's leg
+every `d`. It leaves four slivers a seam with no crown, right triangles of legs
+`t = d (1 + 1/√2) − h` where that is positive: 7.3 × 10⁻⁵ m² each on the tall tussock, none on the short.
+The cross, `d/2` from the edges in place of `d`, is then larger (`2d (cell − d) − d²`, 0.33 m² on the tall
+tussock against 0.15 m²). Every distance holds for any `d`; the density and the absence of gaps do not.
+Past `√2 − 1` = 0.414 of the cell the slivers meet, the seam shrinks to the diamond
+`|u| + |v| ≤ h − d/√2`, and the edges' middles hold no crown: at `d` = 0.45 in a 1 m cell about 27 % of
+the cell is empty, a 1 m grid of holes, and at 0.5, 41 %. The recipe therefore refuses `d` over **0.32 of
+the cell**, where the slivers take `4t²` = 0.0086 of it (corrected at stage 1, 2026-12-16; the first draft
+allowed half the cell). The areas: the corners' `(cell − d)²` a cell, a seam's `d² − 2 t²` for the sliver's leg
 `t`, the cross's `2d (cell − d) − d²`; on the tall tussock 1.96, 0.36 and 1.32 crowns, on the short
 12.25, 0.25 and 3.25.
 
@@ -233,8 +242,8 @@ How often either happens is the first run's to read (the density case prints bot
 4. **Clumps, if asked.** In each of the three steps, `crown_clump_share` of that step's count is drawn as
    offspring: a crown placed within `crown_clump_m` of an earlier one of the same step, inside that step's
    own region (a corner's margin stays empty), kept against the hard core `2 clump_radius_m` only, not
-   against `d`. With the share at 0 the pattern is regular at `d` and
-   random past it.
+   against `d`. With the share at 0 the pattern is regular at `d`, random past it within a cell, and
+   repeated exactly at the cell's vectors (section 3.9).
 
 A crown holds `per_crown` blades as today (the count the recipe's `blades_m2` gives at the mean density),
 and the turf between is as today. So **a tile's blade and triangle counts vary with its crown count**: the
@@ -310,7 +319,9 @@ squared share over the crowns a cell squared: `(n_c / C + 2 n_s / C² + n_x / C�
 above because the corners hold only `(cell − d)²` of the crowns. That is an expectation over sets: one
 set's value at one wavenumber spreads as an exponential of that mean (a sum of a handful of random
 phases), so a set can read 0.2 or more at some wavenumber of the grid; the cases read the mean over many
-sets, and the cook (stage 2) can read its own set's and report it.
+sets, and the cook (stage 2) can read its own set's and report it. The same sum read as pair distances
+is section 3.9's twins, and it stands at every vector of that lattice, the cell's own `(1, 0)`, `(0, 1)`
+and `(1, 1)` a cell among them, where today's lattice reads about 0.
 
 ### 3.7 What holds each part, and what each would catch
 
@@ -319,7 +330,7 @@ bounds are proposed here and set, as G257's were, between the two states they te
 
 | Case | Holds | Fails when |
 |---|---|---|
-| `sward crowns: a corner-tiled field is regular within a crown's reach and on no lattice (G299)` | over a 32 × 32 field of 1 m cells coloured by the placement's hash: no two crowns nearer than `d` anywhere, across edges included; `g(r)` within 0.25 of 1 in every 0.1 m bin from `1.5 d` to 1.5 m; the structure factor at the old pitch's wavenumbers under 0.1; the mean count a square metre within 2 % of `λ` | today's lattice recipe: the structure factor at `2π/s` reads 0.55 or 0.44 (the case runs both, and prints the old) |
+| `sward crowns: a corner-tiled field is regular within a crown's reach and repeats only at the cell's vectors (G299)` | over a 32 × 32 field of 1 m cells coloured by the placement's hash: no two crowns nearer than `d` anywhere, across edges included; `g(r)` within 0.25 of 1 in every 0.1 m bin from `1.5 d` to 1.5 m, exact twins left out and counted (3.9); the structure factor at the old pitch's wavenumbers under 0.1; the mean count a square metre within 2 % of `λ` | today's lattice recipe: the structure factor at `2π/s` reads 0.55 or 0.44 (the case runs both, and prints the old) |
 | `sward crowns: neighbouring tiles agree at every edge (G299)` | for every ordered pair of colours, the crowns within `d` of a shared edge are the same crowns in both tiles' frames | a tile picked by its cell's hash rather than its corners: three crowns in ten crowd a neighbour across an edge (3.1) |
 | `sward crowns: the density is level across the cell (G299)` | crowns binned by `x mod cell` and `z mod cell` at 0.05 m, every bin within 15 % of the mean | seams or crosses filled short of their count: a dip on the cell's middle lines or at its edges' middles, a grid in the density |
 | `sward crowns: a recipe naming no pattern cooks its bytes (G299)` | the forms tests' pins and canonical text of the four forms, unchanged | a field written at its default, or a stream consumed by the lattice path |
@@ -337,11 +348,11 @@ from that spread:
 
 | Case | Reads | Bound, and why |
 |---|---|---|
-| a corner-tiled field is regular within a crown's reach and on no lattice | 32 sets of a 32 × 32 field (tall), 8 of 24 × 24 (short), coloured by the test's own hash | nearest pair `d` everywhere; the old pitch's structure factor, mean over sets and both axes, under 0.15 (expected 0.078 and 0.025, the mean's deviation 0.010 and 0.006; the lattice, today's placement of eight variants on quarter turns, read beside it over 0.3); `g` within 0.25 of 1 in 0.1 m bins from `1.5 d` to 1.5 m |
+| a corner-tiled field is regular within a crown's reach and repeats only at the cell's vectors | 32 sets of a 32 × 32 field (tall), 8 of 24 × 24 (short), coloured by the test's own hash | nearest pair `d` everywhere; the old pitch's structure factor, mean over sets and both axes, under 0.15 (expected 0.078 and 0.025, the mean's deviation 0.010 and 0.006; the lattice, today's placement of eight variants on quarter turns, read beside it over 0.3); the same mean at the cell's own `(1, 0)`, `(0, 1)` and `(1, 1)` a cell under 0.15, printed beside the lattice's; the exact twins a crown at `cell` and at `√2 cell`, by the region it came from, within 5 %, 10 % and 20 % of 2, 1 and 1/4 (3.9; the fewest, the short tussock's 1,600 seam crowns, spread 0.022); `g` with the twins left out within 0.25 of 1 in 0.1 m bins from `1.5 d` to 1.5 m (a twin's own exclusion disc keeps about 0.12 of its bin's pairs out on the tall tussock) |
 | neighbouring tiles agree at every edge | 4 seeds, every pair of tiles sharing an edge's colours, both orientations | the crowns within `d/2` of the edge (held and known) the same in both frames within 10⁻¹² m; `d` across the edge |
 | the density is level across the cell | 1024 sets (tall), 256 (short), every tile | crowns a cell within 2 % of `λ`; the corners within 3 % of their area's, the bands within 5 %; 0.1 m bins in `x` and `z` within 25 % (the fill's own crowding at its walls is estimated at up to 15 %, a cross left empty takes 60 %) |
 | a recipe naming no pattern cooks its bytes | the two tussocks' canonical text with the fields spelled at default; the lattice's crowns | the same text, none of the five names; one lattice crown a square; the forms' and the family's existing pins unchanged |
-| the pattern's fields roundtrip and are refused by name | one corner recipe | each refusal by name; with clumps, the hard core holds and offspring appear |
+| the pattern's fields roundtrip and are refused by name | one corner recipe | each refusal by name, `d` over 0.32 of the cell and a clump radius of 0 among them; with clumps, the hard core holds and offspring appear |
 | the tiles' crown centres have a cross-compiler pin | 16 tiles of both tussocks at one seed, and their lattices | MSVC's fold, taken on the first run |
 | a corner tile's leaves follow its crowns | the tall tussock's 16 tiles, fitted off | each tile's leaves `between + crowns × per crown` as G265 keeps them; leaf area a leaf within 2 % of the lattice's |
 
@@ -354,13 +365,79 @@ and the frame's time on it against today's, interleaved with watts.
 1. **The pattern** (the solve, `sward.h`'s pure function and the recipe's fields, the first four and the
    last two cases of 3.7). Needs nothing; places nothing differently, and cooks the bytes it did for every
    recipe that names no pattern. **Written 2026-12-16, not yet compiled or run**, with section 3.2's seams
-   corrected and the cases read over many sets (3.7).
+   corrected and the cases read over many sets (3.7). **It ends with section 3.9's finding**: in a cell of
+   1 or 2 m no form of this stage's size keeps the repeats at the cell's vectors under what an eye finds, so
+   the construction stays as written, d is capped at 0.32 of the cell, the cases count the twins, and the
+   choice goes to the owner with question 2.
 2. **The tiles placed** (`tools/sward-cook.ps1` cooking a family's sixteen tiles a class with `corners`,
    the placement's colours, no turn, the cards with their near forms, the cards turned by group; the
    placement and card cases). Needs stage 1. Then the fixture, the views and the frame pair.
 3. **The classes nested** (a tussock form's lower classes as rank-prefixes of the full class's crowns, so
    ring 1's pick draws a subset of the inner ring's crowns). Needs stage 2; meets G275 where it thins.
 4. **The ground's period** (question 3), if taken. Needs stage 2.
+
+### 3.9 The twins at the cell's vectors (stage 1, 2026-12-16)
+
+**What the pattern repeats.** A crown is a function of the key it was drawn from: a corner's pattern of
+its vertex's colour, a seam of its edge's orientation and two colours, a cross of the tile. Wherever the
+key recurs the crown recurs at the same place in the cell, exactly a whole vector of cells away. Each of
+a crown's four neighbouring cells along the axes and four along the diagonals repeats it with the chance
+its key recurs there: `1/C` for a corner's pattern, `1/C²` for a seam, `1/C⁴` for a cross (an axis
+neighbour shares two of a tile's colours and a diagonal one one, but each of the tile's four must match).
+So the twins a crown at `r = cell`, and as many at `√2 cell`, are
+
+`T = 4 (s_c / C + s_s / C² + s_x / C⁴)`
+
+for `s_c`, `s_s`, `s_x` the shares of the crowns in corners, seams and crosses, and the pair correlation
+in a bin of width `w` there is `g = 1 + T / (λ 2π r w)`, less the pairs a twin's own exclusion disc keeps
+out of the bin, about `λ 2d w T` (0.12 of the bin on the tall tussock at `w` = 0.1 m). On the tall
+tussock as built `T` = 0.98 + 0.18 + 0.08 = 1.24, so `g` is 1.49 at 1 m and 1.35 at 1.41 m: the 0.49 of
+its crowns in corners' patterns stand on half-full 1 m lattices, the rows the row exists to remove, at
+another pitch. On the short tussock `T` = 1.61 but `λ` = 16, so `g` is 1.16 at 1 m. This is section
+3.6's residual read as pair distances, and the field case now counts it (3.7).
+
+**The peak held.** No source read gives a tussock stand's own `g` near 1 m. Dickinson and Norton (2011)
+and Hovanes and others (2018) were read in their abstracts only; their papers' text could not be read
+here and is **not read**. Neither abstract reports a peak at any distance, and Dickinson and Norton's
+patterns to 3 m did not hold from plot to plot; a real stand has no exact repeat at all. The bound is
+therefore worked from what one view could tell from chance: a standing view takes in about a 10 × 10 m
+stand, 400 tall-tussock crowns, whose own estimate of `g` in a 0.1 m bin at 1 m rests on about
+400 × 2.51 / 2 = 500 pairs and wanders by `1/√500` = 0.045. **`g − 1` at most 0.1 at the cell and at
+`√2` cells**, about twice that, is a repeat one view cannot tell from a random stand's noise. It bounds
+the eye's statistic, it is not a source's number, and it is the owner's to set otherwise.
+
+**The forms, worked by hand.** At the tall tussock's `d` = 0.30 (`λ` = 4), and at `d` = 0.45 at the
+least spacing the cover allows it, 0.63 m (`λ` = 2.5). "On rows" is the share of crowns drawn from a
+vertex's or an edge's colours; the cooked area a density class is what the meshes' bytes follow at the
+recipe's blades a square metre, against today's eight 1 m² variants. Form (d) keeps of a corner's
+pattern only the crowns within `d/2` of the two edge lines through its vertex, which the neighbours must
+know, and draws the rest of the corner from the tile's own stream against what it knows: a crown `d/2`
+or more inside both lines is `d` or more from every crown another cell draws alone, since those keep
+`d/2` off every edge too.
+
+| Form | Cell | Tiles a class | Cooked area a class | `d` 0.30: on rows, `T`, `g − 1` at the cell and at `√2` cells | `d` 0.45: the same |
+|---|---|---|---|---|---|
+| (a) two colours, as written | 1 m | 16 | 16 m², 2 × today's | 0.67, 1.24, **0.49, 0.35** | refused: holes (3.2) |
+| (b) three colours | 1 m | 81 | 81 m², 10 × | 0.67, 0.75, **0.30, 0.21** | refused |
+| (c) two colours, a cell twice as wide | 2 m | 16 | 64 m², 8 × | 0.77, 1.55, **0.31, 0.22** | 0.70, 1.38, **0.44, 0.31** |
+| (d) a corner's inner crowns drawn per tile | 1 m | 16 | 16 m², 2 × | 0.51, 0.96, **0.38, 0.27** | refused |
+| (d) with three colours | 1 m | 81 | 81 m², 10 × | 0.51, 0.54, **0.22, 0.15** | refused |
+| (d) in a 2 m cell | 2 m | 16 | 64 m², 8 × | 0.28, 0.69, **0.14**, 0.10 | 0.40, 0.85, **0.27, 0.19** |
+| (d) in a 4 m cell | 4 m | 16 | 256 m², 32 × | 0.14, 0.49, 0.05, 0.03 | 0.21, 0.60, 0.10, 0.07 |
+
+**Why no form in a 1 m cell holds.** Any tiling whose neighbours agree keys every crown within `d/2` of
+an edge by that edge's or its vertices' colours, since the cell across has to know it: `2d·cell − d²`
+of the cell, 0.51 of the tall tussock's crowns. Each repeats at least `4/C²` times at each distance, so
+with two colours `T` is at least 0.51 + 0.49/4 = 0.63 and `g − 1` at least 0.25 at 1 m whatever the
+form; with three, 0.25 and 0.10, on the bound, at 81 tiles. Only a wider cell shrinks the band, whose
+share falls as `2d/cell`.
+
+**The finding.** The least form that holds at both distances is (d) in a 4 m cell, 0.05 and 0.10 (the
+second on the bound): sixteen tiles of 16 m² a class, 32 times today's cooked area, with the corner's
+pattern split and the recipe's `cell_m` (1 or 2 today) widened. That is more than this stage, so stage 1
+ends here: the construction as written, `d` capped at 0.32 of the cell, the cases counting the twins
+against `T`, and the choice (a wider cell and its bytes, more colours, or crowns that are not cooked into
+a tile set at all) put to the owner with question 2.
 
 ## 4. Questions for the owner
 
@@ -376,7 +453,10 @@ and the frame's time on it against today's, interleaved with watts.
    the tall tussock (4 crowns a square metre) a patient eye might find the same few crowns twice in a
    field. (b) Three: 81 tiles a class, about five times the tiles of (a) in memory and cook time, the
    recurrence a third rarer. **Recommended: (a)**, and (b) only if the fixture shows a recurring
-   arrangement from a standing eye.
+   arrangement from a standing eye. **Withdrawn at stage 1 (2026-12-16):** section 3.9 works that (a)
+   puts about half the tall tussock's crowns on half-full 1 m lattices, `g` 1.49 at 1 m, and (b) 1.30,
+   both over the 0.1 held there; the forms that keep under it need a 4 m cell at 32 times today's cooked
+   area. The question is now which of 3.9's forms, or crowns not cooked into a tile set at all.
 3. **The far ground's repeat.** Past ring 1 the ground is one tile's top view repeated every metre, so a
    tussock meadow seen from a hill shows its crowns' picture on a 1 m grid. (a) Keep it (no cost). (b) Bake
    the tussock layers' image over a 4 m block of tiles: the repeat every 4 m, the layer's image sixteen
