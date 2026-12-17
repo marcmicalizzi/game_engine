@@ -1,0 +1,553 @@
+// G299, stage 1: where a tussock's crowns stand (docs/experiments/sward-crowns-grounding.md,
+// sections 3.2 and 3.7). The corner tiles' pattern as a pure function, read over fields of cells
+// coloured here by a hash of their own (the placement's colours are a later stage), and the solve
+// reading it. A recipe that names no pattern draws the lattice it drew, to the bit.
+//
+// One tile set holds few distinct crowns (on the tall tussock about two in each of two corner
+// patterns, one in four of eight seams and one or two in each of sixteen crosses), so a statistic
+// of one field is a sum over a handful of positions and varies from set to set as a sum of random
+// phases does. The cases therefore read many sets, each from its own seed, and their bounds are
+// derived from that spread beside each one.
+#include <core/hash/hash.h>
+#include <core/schema/json_reflect.h>
+#include <domain/flora/flora.h>
+#include <domain/flora/sward.h>
+
+#include <doctest/doctest.h>
+#include <test_paths.h>
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <fstream>
+#include <sstream>
+#include <string>
+
+using namespace engine;
+
+namespace {
+
+flora::Sward recipe(const char* file) {
+  const std::string dir = test::data_path(ENGINE_SOURCE_DIR "/content/test-scenes/meadow",
+                                          "content/test-scenes/meadow");
+  const std::string path = dir + "/" + file;
+  std::ifstream in(path, std::ios::binary);
+  REQUIRE_MESSAGE(in.good(), path);
+  std::stringstream text;
+  text << in.rdbuf();
+  flora::FloraFile parsed;
+  std::string error;
+  REQUIRE_MESSAGE(flora::read_flora_file(text.str(), parsed, error), error);
+  REQUIRE(parsed.species == "sward");
+  return parsed.sward;
+}
+
+// The two tussock recipes of the meadow fixture: tufted hair-grass at 0.5 m (4 crowns a square
+// metre, d 0.30 m) and mat-grass at 0.25 m (16, d 0.125 m), each as a corner tile.
+constexpr const char* k_tussocks[] = {"tall-tussock.flora.json", "short-tussock.flora.json"};
+
+flora::Sward corner_recipe(const char* file, u64 seed) {
+  flora::Sward p = recipe(file);
+  p.crown_pattern = flora::CrownPattern::corners;
+  p.seed = seed;
+  p.fit_lods = false;
+  return p;
+}
+
+struct TileSet {
+  Vector<flora::SwardCrown> own[flora::k_sward_crown_tiles];
+  flora::SwardCrownReport report[flora::k_sward_crown_tiles];
+};
+void tiles_of(flora::Sward p, TileSet& set) {
+  for (u32 t = 0; t < flora::k_sward_crown_tiles; ++t) {
+    p.crown_corners = t;
+    std::string error;
+    REQUIRE_MESSAGE(flora::sward_crown_centres(p, set.own[t], &set.report[t], nullptr, &error),
+                    error);
+  }
+}
+
+// The test's own colouring of the vertices (the placement's is a later stage): a bit of a hash of
+// the vertex, and a cell's tile from its four corners, c00 + 2 c10 + 4 c01 + 8 c11.
+u32 colour_at(u64 seed, i64 x, i64 z) {
+  return static_cast<u32>(
+             hash_combine(hash_combine(seed, static_cast<u64>(x)), static_cast<u64>(z)) >> 17) &
+         1u;
+}
+u32 tile_at(u64 seed, i64 x, i64 z) {
+  return colour_at(seed, x, z) + 2 * colour_at(seed, x + 1, z) + 4 * colour_at(seed, x, z + 1) +
+         8 * colour_at(seed, x + 1, z + 1);
+}
+
+struct Pt {
+  f64 x = 0, z = 0;
+};
+// A field of n x n cells of side `cell`, crowns in field metres, each cell's crowns contiguous
+// from first[cell index].
+struct Field {
+  u32 n = 0;
+  f64 cell = 1;
+  Vector<Pt> crowns;
+  Vector<u32> first;  // n * n + 1 entries
+};
+void corner_field(const TileSet& set, u64 colour_seed, u32 n, f64 cell, Field& f) {
+  f = {};
+  f.n = n;
+  f.cell = cell;
+  for (u32 cz = 0; cz < n; ++cz)
+    for (u32 cx = 0; cx < n; ++cx) {
+      f.first.push_back(f.crowns.size());
+      for (const auto& c : set.own[tile_at(colour_seed, cx, cz)])
+        f.crowns.push_back(Pt{cell * (cx + .5) + c.x, cell * (cz + .5) + c.z});
+    }
+  f.first.push_back(f.crowns.size());
+}
+// Today's placement of a lattice recipe, for the state the cases tell apart: each cell one of
+// eight variants on a quarter turn, both from the cell's hash (G257, G272).
+void lattice_field(flora::Sward p, u64 colour_seed, u32 n, Field& f) {
+  Vector<flora::SwardCrown> variant[8];
+  for (u32 v = 0; v < 8; ++v) {
+    p.variant = v;
+    REQUIRE(flora::sward_crown_centres(p, variant[v]));
+  }
+  const f64 cell = static_cast<f64>(p.cell_m);
+  f = {};
+  f.n = n;
+  f.cell = cell;
+  for (u32 cz = 0; cz < n; ++cz)
+    for (u32 cx = 0; cx < n; ++cx) {
+      f.first.push_back(f.crowns.size());
+      const u64 h = hash_combine(hash_combine(colour_seed ^ 0x5eedull, cx), cz);
+      const u32 turn = static_cast<u32>(h >> 3) & 3u;
+      for (const auto& c : variant[(h >> 7) % 8]) {
+        const f64 x = turn == 0 ? c.x : turn == 1 ? -c.z : turn == 2 ? -c.x : c.z;
+        const f64 z = turn == 0 ? c.z : turn == 1 ? c.x : turn == 2 ? -c.z : -c.x;
+        f.crowns.push_back(Pt{cell * (cx + .5) + x, cell * (cz + .5) + z});
+      }
+    }
+  f.first.push_back(f.crowns.size());
+}
+// The squared magnitude of the mean of exp(i k.x) over the crowns, k = 2 pi (kx, kz) per metre:
+// 1 for a perfect lattice at its own wavenumber, about 1/N for N random points.
+f64 structure_factor(const Field& f, f64 kx, f64 kz) {
+  f64 re = 0, im = 0;
+  for (const Pt& c : f.crowns) {
+    const f64 phase = 2 * 3.14159265358979323846 * (kx * c.x + kz * c.z);
+    re += std::cos(phase);
+    im += std::sin(phase);
+  }
+  const f64 n = static_cast<f64>(f.crowns.size());
+  return (re * re + im * im) / (n * n);
+}
+// Calls `visit(a, b, distance squared)` for every pair of crowns within `reach` (at most two
+// cells) whose first crown stands in a cell at least `margin` cells from the field's edge.
+template <class Visit>
+void pairs_within(const Field& f, f64 reach, u32 margin, const Visit& visit) {
+  const i64 span = static_cast<i64>(reach / f.cell) + 1;
+  for (u32 cz = margin; cz + margin < f.n; ++cz)
+    for (u32 cx = margin; cx + margin < f.n; ++cx)
+      for (u32 a = f.first[cz * f.n + cx]; a < f.first[cz * f.n + cx + 1]; ++a)
+        for (i64 dz = -span; dz <= span; ++dz)
+          for (i64 dx = -span; dx <= span; ++dx) {
+            const i64 nx = static_cast<i64>(cx) + dx, nz = static_cast<i64>(cz) + dz;
+            if (nx < 0 || nz < 0 || nx >= static_cast<i64>(f.n) || nz >= static_cast<i64>(f.n))
+              continue;
+            const u32 other = static_cast<u32>(nz) * f.n + static_cast<u32>(nx);
+            for (u32 b = f.first[other]; b < f.first[other + 1]; ++b) {
+              if (b == a) continue;
+              const f64 ex = f.crowns[a].x - f.crowns[b].x, ez = f.crowns[a].z - f.crowns[b].z;
+              const f64 q = ex * ex + ez * ez;
+              if (q <= reach * reach) visit(a, b, q);
+            }
+          }
+}
+
+}  // namespace
+
+TEST_CASE("sward crowns: a corner-tiled field is regular within a crown's reach and on no lattice "
+          "(G299)") {
+  // Per recipe: the sets read, the field's side, and the lattice's pitch (its old wavenumbers).
+  struct Read {
+    const char* file;
+    u32 sets, side;
+    f64 pitch;
+  };
+  const Read reads[] = {{k_tussocks[0], 32, 32, .5}, {k_tussocks[1], 8, 24, .25}};
+  for (const Read& read : reads) {
+    INFO(std::string(read.file));
+    const flora::Sward base = corner_recipe(read.file, 1);
+    const f64 d = flora::sward_crown_inhibition_m(base);
+    const f64 cell = static_cast<f64>(base.cell_m);
+    // g(r) in 0.1 m bins from 1.5 d to 1.5 m, pooled over the sets; the crowns counted from are
+    // those two cells or more inside the field, whose 1.5 m disc lies in it.
+    constexpr u32 k_bins = 16;
+    const f64 r0 = 1.5 * d, reach = 1.5;
+    f64 pairs[k_bins] = {};
+    f64 expected[k_bins] = {};
+    f64 nearest_sq = 1e30, s_corners = 0, s_lattice = 0;
+    for (u32 set_index = 0; set_index < read.sets; ++set_index) {
+      TileSet set;
+      tiles_of(corner_recipe(read.file, 1000 + set_index), set);
+      Field f;
+      corner_field(set, 77 + set_index, read.side, cell, f);
+      pairs_within(f, d * 1.01, 0, [&](u32, u32, f64 q) { nearest_sq = std::min(nearest_sq, q); });
+      const f64 density =
+          static_cast<f64>(f.crowns.size()) / (read.side * read.side * cell * cell);
+      u32 counted = 0;
+      for (u32 cz = 2; cz + 2 < read.side; ++cz)
+        for (u32 cx = 2; cx + 2 < read.side; ++cx)
+          counted += f.first[cz * read.side + cx + 1] - f.first[cz * read.side + cx];
+      pairs_within(f, reach, 2, [&](u32, u32, f64 q) {
+        const f64 r = std::sqrt(q);
+        if (r < r0) return;
+        const u32 bin = static_cast<u32>((r - r0) / .1);
+        if (bin < k_bins) pairs[bin] += 1;
+      });
+      for (u32 bin = 0; bin < k_bins; ++bin) {
+        const f64 lo = r0 + .1 * bin, hi = std::min(reach, lo + .1);
+        if (hi > lo)
+          expected[bin] += counted * density * 3.14159265358979323846 * (hi * hi - lo * lo);
+      }
+      // The old lattice's wavenumbers, along x and along z.
+      const f64 k = 1 / read.pitch;
+      s_corners += structure_factor(f, k, 0) + structure_factor(f, 0, k);
+      Field lattice;
+      flora::Sward old = recipe(read.file);
+      old.seed = 1000 + set_index;
+      lattice_field(old, 77 + set_index, read.side, lattice);
+      s_lattice += structure_factor(lattice, k, 0) + structure_factor(lattice, 0, k);
+    }
+    s_corners /= 2 * read.sets;
+    s_lattice /= 2 * read.sets;
+    // No two crowns nearer than d anywhere in any field, across every cell's edges: exact in each
+    // tile's frame, and the field's translation by whole cells rounds by under 1e-15 m.
+    CHECK(nearest_sq >= d * d * (1 - 1e-12));
+    // The structure factor at the old pitch: a lattice keeps (sin kj / kj)^2 of a perfect one's
+    // peak, 0.55 on the tall tussock and 0.44 on the short (the grounding page, section 1). The
+    // corner tiles keep, in expectation over sets, the corners' share of crowns over C N plus the
+    // seams' and crosses' smaller shares: 0.078 on the tall and 0.025 on the short (section 3.6,
+    // worked there), each set's value spread as an exponential of that mean, so the mean of
+    // 2 x 32 sets has a deviation of 0.010 and of 2 x 8, 0.006. The bound, 0.15, is seven of those
+    // over the tall tussock's expectation and under a third of either lattice's.
+    MESSAGE("structure factor at the old pitch: corners " << s_corners << ", lattice "
+                                                          << s_lattice);
+    CHECK(s_corners < .15);
+    CHECK(s_lattice > .3);  // the state the bound tells apart
+    // g(r) past 1.5 d: random past the inhibition. A random sequential fill at this cover (0.28
+    // and 0.20 of the ground) keeps g within 0.1 of 1 from 1.5 d; the sets' few positions add a
+    // spread of about 0.15 a set, 0.03 over 32. The bound, 0.25, is about twice what they add to.
+    for (u32 bin = 0; bin < k_bins; ++bin) {
+      if (!(expected[bin] > 0)) continue;
+      const f64 g = pairs[bin] / expected[bin];
+      INFO("r from " << r0 + .1 * bin << " m: g " << g);
+      CHECK(std::abs(g - 1) <= .25);
+    }
+  }
+}
+
+TEST_CASE("sward crowns: neighbouring tiles agree at every edge (G299)") {
+  // For every ordered pair of tiles that share an edge's two colours, along x and along z: the
+  // crowns within d/2 of the shared edge, those each tile holds and those it knows its neighbour
+  // holds, are the same crowns in both frames; and the two tiles' own crowns keep d across it.
+  for (const char* file : k_tussocks) {
+    for (u64 seed = 1; seed <= 4; ++seed) {
+      INFO(std::string(file) << " seed " << seed);
+      flora::Sward p = corner_recipe(file, seed);
+      const f64 d = flora::sward_crown_inhibition_m(p), cell = static_cast<f64>(p.cell_m);
+      constexpr u32 k_tiles = flora::k_sward_crown_tiles;
+      Vector<flora::SwardCrown> own[k_tiles], known[k_tiles];
+      for (u32 t = 0; t < flora::k_sward_crown_tiles; ++t) {
+        p.crown_corners = t;
+        REQUIRE(flora::sward_crown_centres(p, own[t], nullptr, &known[t]));
+      }
+      u32 compared = 0;
+      for (u32 along = 0; along < 2; ++along)
+        for (u32 t = 0; t < flora::k_sward_crown_tiles; ++t)
+          for (u32 u = 0; u < flora::k_sward_crown_tiles; ++u) {
+            // Along x the neighbour is at +x: its c00 and c01 are this tile's c10 and c11. Along
+            // z it is at +z: its c00 and c10 are this tile's c01 and c11.
+            const u32 near_first = along == 0 ? (t >> 1) & 1 : (t >> 2) & 1;
+            const u32 their_second = along == 0 ? (u >> 2) & 1 : (u >> 1) & 1;
+            const bool first_fits = (u & 1) == near_first;
+            const bool second_fits = their_second == ((t >> 3) & 1);
+            if (!first_fits || !second_fits) continue;
+            const auto across = [&](const flora::SwardCrown& c) { return along == 0 ? c.x : c.z; };
+            Vector<Pt> mine, theirs;
+            for (const auto* list : {&own[t], &known[t]})
+              for (const auto& c : *list)
+                if (std::abs(across(c) - cell * .5) < d * .5) mine.push_back(Pt{c.x, c.z});
+            for (const auto* list : {&own[u], &known[u]})
+              for (const auto& c : *list)
+                if (std::abs(across(c) + cell * .5) < d * .5)
+                  theirs.push_back(along == 0 ? Pt{c.x + cell, c.z} : Pt{c.x, c.z + cell});
+            REQUIRE(mine.size() == theirs.size());
+            for (const Pt& a : mine) {
+              bool found = false;
+              for (const Pt& b : theirs)
+                found = found || (std::abs(a.x - b.x) < 1e-12 && std::abs(a.z - b.z) < 1e-12);
+              CHECK(found);
+            }
+            f64 closest_sq = 1e30;
+            for (const auto& a : own[t])
+              for (const auto& b : own[u]) {
+                const f64 ex = a.x - (along == 0 ? b.x + cell : b.x);
+                const f64 ez = a.z - (along == 0 ? b.z : b.z + cell);
+                closest_sq = std::min(closest_sq, ex * ex + ez * ez);
+              }
+            CHECK(closest_sq >= d * d * (1 - 1e-12));
+            ++compared;
+          }
+      CHECK(compared == 2u * 16u * 4u);
+    }
+  }
+}
+
+TEST_CASE("sward crowns: the density is level across the cell (G299)") {
+  // Over many sets, every tile of each: the crowns a cell against the mean density; each region's
+  // crowns against its area (the corners' (cell - d)^2, the bands' the rest); and the crowns binned
+  // by x and by z at 0.1 m, each bin against the mean. Sets: 1024 on the tall tussock, 256 on the
+  // short, so that the bins' spread over sets (each set a sum of few positions: about 5.5 % of a
+  // bin over 256 sets on the tall, 3 % over 1024; 3 % on the short over 256) stays a fifth of the
+  // bins' bound.
+  struct Read {
+    const char* file;
+    u32 sets;
+  };
+  const Read reads[] = {{k_tussocks[0], 1024}, {k_tussocks[1], 256}};
+  for (const Read& read : reads) {
+    INFO(std::string(read.file));
+    const flora::Sward base = corner_recipe(read.file, 1);
+    const f64 d = flora::sward_crown_inhibition_m(base), cell = static_cast<f64>(base.cell_m);
+    const f64 spacing = static_cast<f64>(base.tussock_spacing_m);
+    const f64 lambda = 1 / (spacing * spacing);
+    constexpr u32 k_bins = 10;
+    f64 by_x[k_bins] = {}, by_z[k_bins] = {};
+    f64 total = 0, corner = 0, banded = 0, seam = 0, carried = 0, short_of = 0;
+    for (u32 set_index = 0; set_index < read.sets; ++set_index) {
+      TileSet set;
+      tiles_of(corner_recipe(read.file, 5000 + set_index), set);
+      for (u32 t = 0; t < flora::k_sward_crown_tiles; ++t) {
+        carried += set.report[t].carried;
+        short_of += set.report[t].short_of;
+        for (const auto& c : set.own[t]) {
+          total += 1;
+          corner += c.region == flora::SwardCrownRegion::corner ? 1 : 0;
+          banded += c.region == flora::SwardCrownRegion::corner ? 0 : 1;
+          seam += c.region == flora::SwardCrownRegion::seam ? 1 : 0;
+          const u32 bx = std::min(k_bins - 1, static_cast<u32>((c.x / cell + .5) * k_bins));
+          const u32 bz = std::min(k_bins - 1, static_cast<u32>((c.z / cell + .5) * k_bins));
+          by_x[bx] += 1;
+          by_z[bz] += 1;
+        }
+      }
+    }
+    const f64 cells = static_cast<f64>(read.sets) * flora::k_sward_crown_tiles;
+    MESSAGE("crowns a cell " << total / cells << " of " << lambda * cell * cell << "; seams "
+                             << seam / cells << ", carried " << carried / cells << ", short "
+                             << short_of / cells);
+    // The mean: each region's count is its expected one rounded by its stream, so the mean is
+    // exact but for what a cross could not place. Over these sets its spread is under 0.3 %.
+    CHECK(std::abs(total / cells / (lambda * cell * cell) - 1) < .02);
+    // The corners' patterns hold their area's share and the bands theirs (seams and crosses
+    // together: a seam's shortfall is its crosses' to make up).
+    const f64 corner_area = (cell - d) * (cell - d);
+    CHECK(std::abs(corner / cells / (lambda * corner_area) - 1) < .03);
+    CHECK(std::abs(banded / cells / (lambda * (cell * cell - corner_area)) - 1) < .05);
+    // The bins. A random sequential fill crowds the walls of the region it fills, and the bands'
+    // own count is pushed off their edges by the corners' crowns beside them: estimated to move a
+    // bin by up to about 15 %, read on the first run and the bound then set between it and the
+    // failure. A cross left empty takes 60 % or more from the bins over the bands' middle (the
+    // regions' counts above catch a seam's share, 30 % of a bin, more surely). Bound 25 %.
+    const f64 mean = total / k_bins;
+    for (u32 b = 0; b < k_bins; ++b) {
+      INFO("bin " << b << ": x " << by_x[b] / mean << ", z " << by_z[b] / mean);
+      CHECK(std::abs(by_x[b] / mean - 1) < .25);
+      CHECK(std::abs(by_z[b] / mean - 1) < .25);
+    }
+  }
+}
+
+TEST_CASE("sward crowns: a recipe naming no pattern cooks its bytes (G299)") {
+  // The five fields at their defaults are left out of the canonical text, so the key and every
+  // derived byte of a recipe that names none are what they were; the lattice's crowns are the
+  // solve's own (it reads them from `sward_crown_centres`), so its mesh is too. The forms' pins
+  // (sward_forms_tests.cpp, sward_tests.cpp, determinism_tests.cpp) hold the rest, unchanged.
+  for (const char* file : k_tussocks) {
+    INFO(std::string(file));
+    flora::FloraFile plain;
+    plain.species = "sward";
+    plain.sward = recipe(file);
+    flora::FloraFile spelled = plain;
+    spelled.sward.crown_pattern = flora::CrownPattern::lattice;
+    spelled.sward.crown_inhibition_m = 0;
+    spelled.sward.crown_clump_share = 0;
+    spelled.sward.crown_clump_m = 0;
+    spelled.sward.crown_corners = 0;
+    const std::string text = flora::canonical_flora_json(plain);
+    CHECK(text == flora::canonical_flora_json(spelled));
+    for (const char* name : {"crown_pattern", "crown_inhibition_m", "crown_clump_share",
+                             "crown_clump_m", "crown_corners"})
+      CHECK(text.find(name) == std::string::npos);
+    // And a corner recipe's text names its pattern, so it never shares a lattice recipe's key.
+    flora::FloraFile cornered = plain;
+    cornered.sward.crown_pattern = flora::CrownPattern::corners;
+    CHECK(flora::canonical_flora_json(cornered).find("crown_pattern") != std::string::npos);
+    // The lattice from `sward_crown_centres`: G137's count, each crown in its own square.
+    const flora::Sward p = recipe(file);
+    Vector<flora::SwardCrown> crowns;
+    REQUIRE(flora::sward_crown_centres(p, crowns));
+    const f64 cell = static_cast<f64>(p.cell_m), spacing = static_cast<f64>(p.tussock_spacing_m);
+    const u32 side = static_cast<u32>(cell / spacing + .5);
+    CHECK(crowns.size() == side * side);
+    for (u32 k = 0; k < crowns.size(); ++k) {
+      const u32 sx = static_cast<u32>((crowns[k].x + cell * .5) / (cell / side));
+      const u32 sz = static_cast<u32>((crowns[k].z + cell * .5) / (cell / side));
+      CHECK(sz * side + sx == k);
+      CHECK(crowns[k].region == flora::SwardCrownRegion::lattice);
+    }
+  }
+}
+
+TEST_CASE("sward crowns: the pattern's fields roundtrip and are refused by name (G299)") {
+  flora::Sward p = corner_recipe(k_tussocks[0], 7);
+  p.crown_inhibition_m = .28f;
+  p.crown_clump_share = .3f;
+  p.crown_clump_m = .35f;
+  p.crown_corners = 9;
+  flora::Sward back;
+  schema::ReadContext read;
+  REQUIRE(schema::from_json(back, schema::to_json(p), read));
+  CHECK(back == p);
+  std::string error;
+  CHECK(flora::sward_in_range(p, error));
+  const auto refused = [](const flora::Sward& bad, const char* field) {
+    std::string why;
+    CHECK_FALSE(flora::sward_in_range(bad, why));
+    INFO(why);
+    CHECK(why.find(field) != std::string::npos);
+  };
+  flora::Sward bad = p;
+  bad.tussock_spacing_m = 0;
+  bad.crown_base_m = 0;
+  bad.between_share = 0;
+  refused(bad, "crown_pattern");  // a sod has no crowns to lay out
+  bad = recipe(k_tussocks[0]);
+  bad.crown_corners = 3;  // a lattice names no tile
+  refused(bad, "crown_corners");
+  bad = p;
+  bad.crown_inhibition_m = .2f;  // under two clump radii (0.24)
+  refused(bad, "crown_inhibition_m");
+  bad = p;
+  bad.crown_inhibition_m = .5f;  // the spacing, but over 0.4 of the ground: pi / 4
+  refused(bad, "crown_inhibition_m");
+  bad = p;
+  bad.crown_clump_share = .95f;
+  refused(bad, "crown_clump_share");
+  bad = p;
+  bad.crown_clump_m = .2f;  // nearer than the inhibition
+  refused(bad, "crown_clump_m");
+  bad = p;
+  bad.crown_corners = 16;
+  refused(bad, "crown_corners");
+  // With clumps asked, the hard core still holds and some crowns are offspring: over eight sets
+  // of sixteen tiles at 0.3, about two in each set's corners and crosses (a region's first crown
+  // is never one), so none at all is about e^-16.
+  u32 offspring = 0;
+  const f64 core_sq = 4 * static_cast<f64>(p.clump_radius_m) * static_cast<f64>(p.clump_radius_m);
+  for (u64 seed = 7; seed < 15; ++seed) {
+    p.seed = seed;
+    for (u32 t = 0; t < flora::k_sward_crown_tiles; ++t) {
+      p.crown_corners = t;
+      Vector<flora::SwardCrown> crowns;
+      REQUIRE(flora::sward_crown_centres(p, crowns));
+      for (u32 i = 0; i < crowns.size(); ++i) {
+        offspring += crowns[i].offspring ? 1u : 0u;
+        for (u32 j = i + 1; j < crowns.size(); ++j) {
+          const f64 ex = crowns[i].x - crowns[j].x, ez = crowns[i].z - crowns[j].z;
+          CHECK(ex * ex + ez * ez >= core_sq * (1 - 1e-12));
+        }
+      }
+    }
+  }
+  CHECK(offspring > 0u);
+}
+
+TEST_CASE("sward crowns: the tiles' crown centres have a cross-compiler pin (G299)") {
+  // Every crown of the sixteen tiles of both tussock recipes at one seed, and of their lattices,
+  // folded bit for bit. The construction compares squared distances and draws from integer
+  // streams; no square root and no transcendental decide a crown, so every toolchain at either
+  // baseline gives these bits. The pin is MSVC's (x64, v3), taken on the first run.
+  constexpr u64 k_pin = 0;
+  u64 bits = 0;
+  for (const char* file : k_tussocks) {
+    TileSet set;
+    tiles_of(corner_recipe(file, 13702), set);
+    for (u32 t = 0; t < flora::k_sward_crown_tiles; ++t)
+      for (const auto& c : set.own[t]) {
+        bits = hash_combine(bits, std::bit_cast<u64>(c.x));
+        bits = hash_combine(bits, std::bit_cast<u64>(c.z));
+      }
+    Vector<flora::SwardCrown> lattice;
+    REQUIRE(flora::sward_crown_centres(recipe(file), lattice));
+    for (const auto& c : lattice) {
+      bits = hash_combine(bits, std::bit_cast<u64>(c.x));
+      bits = hash_combine(bits, std::bit_cast<u64>(c.z));
+    }
+  }
+  MESSAGE("crown centres' fold: " << bits);
+  CHECK(bits == k_pin);
+}
+
+TEST_CASE("sward crowns: a corner tile's leaves follow its crowns (G299)") {
+  // Each of the sixteen tiles of the tall tussock solves the lattice's turf and, for each crown
+  // its pattern placed, the leaves a crown holds at the mean density; its leaves are the same
+  // leaves as the lattice's, so the leaf area a leaf is the lattice's within 2 % (about a thousand
+  // leaves a tile, sixteen tiles: the mean's own spread is under 0.5 %). Over a set the mean crowns
+  // a cell is the density case's; so the leaves, the triangles and the leaf area a square metre.
+  const flora::Sward lattice = [] {
+    flora::Sward p = recipe(k_tussocks[0]);
+    p.fit_lods = false;
+    return p;
+  }();
+  assets::MeshData mesh;
+  flora::TreeReport base;
+  std::string error;
+  REQUIRE_MESSAGE(flora::solve_sward(lattice, mesh, &base, &error, nullptr), error);
+  const f64 base_area_a_leaf = static_cast<f64>(base.leaf_area_m2) / base.sprays;
+  // The lattice recipe's count, as the solve forms it (`tussock_counts`).
+  const u32 count = std::max(
+      2u, static_cast<u32>(lattice.blades_m2 * static_cast<u32>(lattice.cell_m * lattice.cell_m) *
+                           lattice.density));
+  const u32 between =
+      static_cast<u32>(static_cast<f64>(count) * static_cast<f64>(lattice.between_share));
+  const f64 spacing = static_cast<f64>(lattice.tussock_spacing_m);
+  const f64 cell = static_cast<f64>(lattice.cell_m);
+  const u32 per_crown = std::max(
+      1u, static_cast<u32>(static_cast<f64>(count - between) * spacing * spacing / (cell * cell) +
+                           .5));
+  const f64 widen = flora::sward_drawn_width_scale(lattice);
+  f64 area_a_leaf = 0;
+  for (u32 t = 0; t < flora::k_sward_crown_tiles; ++t) {
+    flora::Sward p = corner_recipe(k_tussocks[0], lattice.seed);
+    p.crown_corners = t;
+    p.triangle_budget = 100000;  // a tile of many crowns is over the lattice's; the cook's to size
+    Vector<flora::SwardCrown> crowns;
+    REQUIRE(flora::sward_crown_centres(p, crowns));
+    flora::TreeReport report;
+    REQUIRE_MESSAGE(flora::solve_sward(p, mesh, &report, &error, nullptr), error);
+    const u32 leaves = std::max(2u, crowns.size() * per_crown + between);
+    u32 drawn = 0;  // G265's rule, as `sward_leaf_kept` keeps them
+    for (u32 i = 0; i < leaves; ++i) {
+      const bool kept = widen <= 1 || i == 0 ||
+                        std::floor(static_cast<f64>(i) / widen) !=
+                            std::floor(static_cast<f64>(i - 1) / widen);
+      drawn += kept ? 1u : 0u;
+    }
+    INFO("tile " << t << ": " << crowns.size() << " crowns");
+    CHECK(report.sprays == drawn);
+    area_a_leaf += static_cast<f64>(report.leaf_area_m2) / report.sprays;
+  }
+  area_a_leaf /= flora::k_sward_crown_tiles;
+  MESSAGE("leaf area a leaf: corners " << area_a_leaf << ", lattice " << base_area_a_leaf);
+  CHECK(std::abs(area_a_leaf / base_area_a_leaf - 1) < .02);
+}

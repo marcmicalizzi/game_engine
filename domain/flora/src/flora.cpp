@@ -426,7 +426,13 @@ std::string canonical_flora_json(const FloraFile& file) {
            (name == "shared_base" && !file.sward.shared_base) ||
            (name == "species_habit" && !file.sward.species_habit) ||
            (name == "species_width" && !file.sward.species_width) ||
-           (name == "leaf_floor_mm" && file.sward.leaf_floor_mm == 0);  // G298
+           (name == "leaf_floor_mm" && file.sward.leaf_floor_mm == 0) ||  // G298
+           // G299: the crown pattern's five, each at its default (sward-crowns-grounding.md)
+           (name == "crown_pattern" && file.sward.crown_pattern == CrownPattern::lattice) ||
+           (name == "crown_inhibition_m" && file.sward.crown_inhibition_m == 0) ||
+           (name == "crown_clump_share" && file.sward.crown_clump_share == 0) ||
+           (name == "crown_clump_m" && file.sward.crown_clump_m == 0) ||
+           (name == "crown_corners" && file.sward.crown_corners == 0);
   };
   if (JsonValue* sward = canonical.find("sward"); sward != nullptr) {
     JsonValue kept = JsonValue::object();

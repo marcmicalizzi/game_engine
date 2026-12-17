@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "G299",
+  "reason": "G299 stage 1 states the crown pattern's fields, what the solve reads and where the reasoning lives, a paragraph beside G137's tussock fields",
+  "date": "2026-12-16",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/flora.md": 1161
+  }
+}
