@@ -4,9 +4,11 @@
 // their own, so every rule is held by a count and nothing depends on a thread or a clock.
 
 #include <domain/gfx/pipeline_queue.h>
+#include <domain/gfx/pipeline_runner.h>
 
 #include <doctest/doctest.h>
 
+#include <atomic>
 #include <set>
 #include <string>
 #include <vector>
@@ -359,4 +361,69 @@ TEST_CASE("pipeline queue: a waiting region wanted again waits on what it adds")
   CHECK(order == expected);
   CHECK(queue.counts().raised == 2);
   CHECK(queue.counts().regions_late == 1);
+}
+
+// R402's second part (pipeline_runner.h): the job's outcome from what its scope saw. The revert
+// it is for: a refusal read as a failure, which holds the region back for good where a cold
+// compile would have made it.
+TEST_CASE("pipeline job outcome: a refusal, a failure, and a creation from the cache") {
+  PipelineJobTally refused;
+  refused.compile_required = 1;
+  const bool is_refusal =
+      pipeline_job_outcome(refused, true).outcome == PipelineJobOutcome::compile_required;
+  CHECK(is_refusal);
+  const bool maker_failed = pipeline_job_outcome(PipelineJobTally{}, false).outcome ==
+                            PipelineJobOutcome::failed;
+  CHECK(maker_failed);
+  PipelineJobTally broken;
+  broken.made = 1;
+  broken.failed = 1;
+  const bool driver_failed =
+      pipeline_job_outcome(broken, true).outcome == PipelineJobOutcome::failed;
+  CHECK(driver_failed);
+  PipelineJobTally cached;
+  cached.made = 2;
+  cached.from_cache = 2;
+  CHECK(pipeline_job_outcome(cached, true).from_cache);
+  cached.from_cache = 1;  // one of two compiled: not from the cache
+  CHECK_FALSE(pipeline_job_outcome(cached, true).from_cache);
+  const PipelineJobResult none = pipeline_job_outcome(PipelineJobTally{}, true);
+  const bool made_nothing = none.outcome == PipelineJobOutcome::made && !none.from_cache;
+  CHECK(made_nothing);
+}
+
+namespace {
+
+// A maker that makes nothing and counts its calls: the runner's threads and their order alone.
+struct CountingMaker {
+  std::atomic<u32> calls{0};
+  static bool make(void* context, const PipelineJob& job) {
+    (void)job;
+    static_cast<CountingMaker*>(context)->calls.fetch_add(1);
+    return true;
+  }
+};
+
+}  // namespace
+
+// The runner's threads make every entry a region wants, and a drain ends with the region ready.
+// Nothing here depends on which thread took which job: the case reads totals after the drain.
+TEST_CASE("pipeline runner: its threads make every entry a region wants, and a drain ends") {
+  CountingMaker maker;
+  std::vector<PipelineQueueEntryDesc> list;
+  for (PipelineKey key = 1; key <= 5; ++key) list.push_back(desc(key));
+  PipelineQueueCounts counts;
+  {
+    PipelineRunner runner(config(3, 0, true), PipelineMaker{&maker, &CountingMaker::make});
+    runner.want(10, list.data(), static_cast<u32>(list.size()));
+    runner.drain();
+    CHECK(runner.pending() == 0);
+    CHECK(runner.region_state(10) == PipelineRegionState::ready);
+    counts = runner.counts();
+  }
+  // No creation was made, so no ask was refused: every entry is one ask, made.
+  CHECK(maker.calls.load() == 5);
+  CHECK(counts.cache_asks == 5);
+  CHECK(counts.from_cache == 5);
+  CHECK(counts.compiled_cold == 0);
 }

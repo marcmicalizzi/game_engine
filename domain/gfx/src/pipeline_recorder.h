@@ -44,6 +44,11 @@ struct PipelineRequest {
   // R377 (`PipelineCreation`): set by `describe_request` on the asking thread.
   bool after_first_frame = false;
   bool reloaded = false;
+  // R402 (`PipelineJobScope`): asked inside one, and asked to fail rather than compile. Set by
+  // `describe_request` on the asking thread; `cache_only` is cleared by the create call where the
+  // device does not offer the flag.
+  bool queued = false;
+  bool cache_only = false;
 };
 
 struct ModuleName {
@@ -79,6 +84,8 @@ void describe_request(PipelineRecorder& recorder, PipelineRequest& request);
 bool record_if_batched(PipelineRecorder& recorder, PipelineRequest& request);
 // One pipeline made, its time added to the record and the log.
 void record_creation(PipelineRecorder& recorder, const PipelineRequest& made, bool batched);
+// R402: adds a queued request's outcome to the calling thread's open `PipelineJobScope`, if any.
+void tally_job_creation(const PipelineRequest& made);
 
 // device.cpp: the `vkCreate*Pipelines` call behind each kind, made from a request's copies, and
 // the result into the caller's out-parameter (on failure: the error as the unbatched call gives

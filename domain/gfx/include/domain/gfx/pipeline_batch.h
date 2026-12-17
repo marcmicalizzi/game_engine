@@ -72,6 +72,9 @@ struct PipelineCreation {
   // thread that asked, when it asked, so a batched creation compiled on a pool thread keeps it.
   bool after_first_frame = false;
   bool reloaded = false;
+  // R402: asked for inside a `PipelineJobScope` — a job of the pipeline queue's runner, on its own
+  // thread, which ADR-0087 allows in play — and so never `after_first_frame`.
+  bool queued = false;
 };
 
 // One batch's end: how many it compiled, on how many threads, the wall time of the whole and the
@@ -140,11 +143,43 @@ class PipelineReloadScope {
 };
 
 struct PipelineLateCounts {
-  u64 before_first_frame = 0;  // neither of the two below: every creation, on a device not marked
+  u64 before_first_frame = 0;  // none of the three below: every creation, on a device not marked
   u64 after_first_frame = 0;
   u64 reloaded = 0;
+  u64 queued = 0;  // made by the pipeline queue's runner (`PipelineJobScope`, R402), at any time
 };
 PipelineLateCounts pipeline_late_counts(const Device& device) noexcept;
+
+// **What one job of the pipeline queue asked the driver for** (R402; pipeline_queue.h; gfx.md,
+// "The pipeline queue"). The runner opens a `PipelineJobScope` on its own thread around one job;
+// every create call that thread makes while it is open is the queue's (`PipelineCreation::queued`,
+// never `after_first_frame`), and is tallied here for the runner to turn into the job's outcome.
+// With `cache_only` and a device that offers it (`DeviceFeatures::pipeline_cache_control`), each
+// creation is asked to fail rather than compile
+// (`VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT`): a refusal makes nothing, returns
+// false from the create call with the out-parameter cleared, counts `compile_required`, and is not
+// a creation (nothing is recorded or logged as made). Without the feature the flag is not set and
+// the creation is made, compiling if need be. **Never inside a `PipelineBatch`**: a batched
+// request is compiled at the batch's end, outside this tally. Nests: the innermost scope tallies.
+struct PipelineJobTally {
+  u32 made = 0;              // creations the driver made
+  u32 from_cache = 0;        // of those, its feedback said the application's cache held them
+  u32 compile_required = 0;  // cache-only creations it refused because they needed a compile
+  u32 failed = 0;            // any other failure
+};
+
+class PipelineJobScope {
+ public:
+  explicit PipelineJobScope(bool cache_only) noexcept;
+  ~PipelineJobScope();
+  ENGINE_NON_COPYABLE(PipelineJobScope);
+  const PipelineJobTally& tally() const noexcept { return tally_; }
+
+ private:
+  PipelineJobTally tally_;
+  PipelineJobTally* previous_tally_ = nullptr;
+  bool previous_cache_only_ = false;
+};
 
 // The summary block (apps.md, "The summary's load block"): the count, the sum of the creations'
 // seconds, `after_first_frame` and `reloaded` (R377, `pipeline_late_counts`), every batch, and

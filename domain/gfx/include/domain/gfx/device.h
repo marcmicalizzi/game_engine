@@ -76,6 +76,10 @@ struct DeviceFeatures {
   bool texture_compression_bc = false;  // BC1-BC7 formats: the content build's built textures
   bool geometry_shader = false;  // SV_PrimitiveID in a vertex pipeline: the indexed vertex path
   bool full_draw_index_uint32 = false;  // index values past 2^24 - 1: the indexed vertex path
+  // `pipelineCreationCacheControl` (Vulkan 1.3): a creation may be asked to fail rather than
+  // compile, which the pipeline queue's cache-only ask is (R402; pipeline_batch.h,
+  // `PipelineJobScope`).
+  bool pipeline_cache_control = false;
   bool presentation = false;            // VK_KHR_swapchain is enabled
   bool validation = false;              // the validation layer is active
   // VK_EXT_debug_utils is enabled on the instance (DeviceOptions::debug_messenger, where the loader

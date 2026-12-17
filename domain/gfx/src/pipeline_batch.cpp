@@ -62,11 +62,26 @@ void append_entry(std::string& out, const std::string& entry, bool present) {
 // `PipelineReloadScope`s open on this thread (R377): a reload is the act of its own thread.
 thread_local u32 t_reload_depth = 0;
 
+// The innermost `PipelineJobScope` open on this thread (R402), and whether it asks cache-only.
+thread_local PipelineJobTally* t_job_tally = nullptr;
+thread_local bool t_job_cache_only = false;
+
 }  // namespace
 
 PipelineReloadScope::PipelineReloadScope() noexcept { ++t_reload_depth; }
 
 PipelineReloadScope::~PipelineReloadScope() { --t_reload_depth; }
+
+PipelineJobScope::PipelineJobScope(bool cache_only) noexcept
+    : previous_tally_(t_job_tally), previous_cache_only_(t_job_cache_only) {
+  t_job_tally = &tally_;
+  t_job_cache_only = cache_only;
+}
+
+PipelineJobScope::~PipelineJobScope() {
+  t_job_tally = previous_tally_;
+  t_job_cache_only = previous_cache_only_;
+}
 
 const char* pipeline_kind_name(PipelineKind kind) noexcept {
   switch (kind) {
@@ -111,7 +126,10 @@ void describe_request(PipelineRecorder& recorder, PipelineRequest& request) {
   request.spirv_bytes = 0;
   // R377: on the asking thread, when it asks; a batch's pool thread copies the answer.
   request.reloaded = t_reload_depth > 0;
-  request.after_first_frame = recorder.first_frame && !request.reloaded;
+  // R402: a job of the pipeline queue's runner is allowed in play (ADR-0087 decision 4).
+  request.queued = t_job_tally != nullptr;
+  request.cache_only = request.queued && t_job_cache_only;
+  request.after_first_frame = recorder.first_frame && !request.reloaded && !request.queued;
   switch (request.kind) {
     case PipelineKind::Compute:
       add_module(recorder, request.module, seen, request.shader, request.spirv_bytes);
@@ -160,13 +178,14 @@ void record_creation(PipelineRecorder& recorder, const PipelineRequest& made, bo
       (made.feedback_flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT) != 0;
   c.after_first_frame = made.after_first_frame;
   c.reloaded = made.reloaded;
+  c.queued = made.queued;
   ENGINE_LOG_INFO(log_pipelines, "pipeline created", log::field("shader", c.shader),
                   log::field("entry", c.entry), log::field("kind", pipeline_kind_name(c.kind)),
                   log::field("spirv_bytes", c.spirv_bytes), log::field("ms", c.seconds * 1.0e3),
                   log::field("batched", batched), log::field("ok", c.ok),
                   log::field("from_cache", c.from_cache),
                   log::field("after_first_frame", c.after_first_frame),
-                  log::field("reloaded", c.reloaded));
+                  log::field("reloaded", c.reloaded), log::field("queued", c.queued));
   // A creation in play is a target missed (the design's target 4): said where a log reader looks.
   if (c.after_first_frame) {
     ENGINE_LOG_WARN(log_pipelines, "pipeline created after the first frame",
@@ -175,6 +194,23 @@ void record_creation(PipelineRecorder& recorder, const PipelineRequest& made, bo
   }
   const std::lock_guard<std::mutex> lock(recorder.mutex);
   recorder.creations.push_back(std::move(c));
+}
+
+void tally_job_creation(const PipelineRequest& made) {
+  PipelineJobTally* tally = t_job_tally;
+  if (tally == nullptr || !made.queued) return;
+  if (made.result == VK_SUCCESS) {
+    ++tally->made;
+    const bool valid = (made.feedback_flags & VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT) != 0;
+    const bool hit =
+        (made.feedback_flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT) !=
+        0;
+    if (valid && hit) ++tally->from_cache;
+  } else if (made.result == VK_PIPELINE_COMPILE_REQUIRED && made.cache_only) {
+    ++tally->compile_required;
+  } else {
+    ++tally->failed;
+  }
 }
 
 }  // namespace detail
@@ -355,6 +391,8 @@ PipelineLateCounts pipeline_late_counts(const Device& device) noexcept {
   for (const PipelineCreation& c : recorder->creations) {
     if (c.reloaded) {
       ++out.reloaded;
+    } else if (c.queued) {
+      ++out.queued;
     } else if (c.after_first_frame) {
       ++out.after_first_frame;
     } else {

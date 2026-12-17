@@ -163,6 +163,7 @@ void read_device_caps(VkPhysicalDevice physical, DeviceCaps& out) {
   out.shader_demote_to_helper_invocation = flag(v13.shaderDemoteToHelperInvocation);
   out.subgroup_size_control = flag(v13.subgroupSizeControl);
   out.compute_full_subgroups = flag(v13.computeFullSubgroups);
+  out.pipeline_creation_cache_control = flag(v13.pipelineCreationCacheControl);
 
   // An extension's row is the extension *and* the feature bit the engine would enable with it,
   // because an extension advertised with its feature off is not a capability.

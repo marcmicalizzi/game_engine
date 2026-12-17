@@ -68,7 +68,7 @@ engine_module(NAME gfx LAYER domain
           src/requirements.cpp src/test_profile.cpp src/device_lost.cpp src/vma.cpp
           src/frame.cpp src/render_graph.cpp src/commands.cpp src/rhi_vulkan.cpp
           src/bindless.cpp src/swapchain.cpp src/capture.cpp src/shader_library.cpp src/pipeline_cache.cpp
-          src/pipeline_batch.cpp src/pipeline_queue.cpp
+          src/pipeline_batch.cpp src/pipeline_queue.cpp src/pipeline_runner.cpp
           src/gpu_timer.cpp src/acceleration.cpp src/cluster_acceleration.cpp src/opacity_micromap.cpp
           src/display_probe.cpp src/rt_keep.cpp src/image_chunks.cpp src/light_grid.cpp
           src/wind_place.cpp)
