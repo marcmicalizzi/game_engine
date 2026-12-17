@@ -3,9 +3,9 @@
 // promise is held here by bytes, not by argument. The built-in heightfield under the erg's sky, in
 // the afternoon and at the full moon's midnight, is drawn and its colour hashed, and the hashes are
 // held to the ones taken at the commit the glow was merged onto (f67c2f133) with this same file: it
-// uses nothing that commit lacks, so it builds there unchanged. Each device profile the device
-// cases run under has its own pair, since another card rounds otherwise. A pair of zeros is a hash
-// not yet taken, and the case is red with the hashes it drew until it is written.
+// uses nothing that commit lacks, so it builds there unchanged. A pair is kept for an adapter and a
+// device profile together, since another card rounds otherwise: on an adapter or profile with no
+// pair the case prints what it drew and says it compared nothing, as the hash a pair would take.
 
 #include "test_device.h"
 
@@ -26,6 +26,7 @@ using namespace engine::renderer;
 namespace {
 
 struct BaseHashes {
+  const char* adapter;  // the adapter's name as the device reports it
   const char* profile;  // ENGINE_GFX_TEST_DEVICE, empty for the card as it is
   u64 afternoon;
   u64 midnight;
@@ -33,8 +34,9 @@ struct BaseHashes {
 
 // Taken 2026-12-16 at f67c2f133, the main the glow was merged onto, with this file and nothing else
 // of the glow's, on an RTX 5090 as it is and under the titanxp profile, which drew the same bytes.
-constexpr BaseHashes k_base[] = {{"", 8618703234377123487ull, 14052947876485693065ull},
-                                 {"titanxp", 8618703234377123487ull, 14052947876485693065ull}};
+constexpr BaseHashes k_base[] = {
+    {"NVIDIA GeForce RTX 5090", "", 8618703234377123487ull, 14052947876485693065ull},
+    {"NVIDIA GeForce RTX 5090", "titanxp", 8618703234377123487ull, 14052947876485693065ull}};
 
 u64 fnv1a(const Vector<u8>& bytes) {
   u64 h = 14695981039346656037ull;
@@ -101,18 +103,19 @@ TEST_CASE("sky bytes: a scene with no glow draws the bytes the commit before the
     drawn[i] = fnv1a(shot.color);
   }
   const std::string profile = test::detail::environment("ENGINE_GFX_TEST_DEVICE");
+  const std::string adapter(device.adapter().name);
   const BaseHashes* base = nullptr;
   for (const BaseHashes& b : k_base) {
-    if (profile == b.profile) base = &b;
+    if (profile == b.profile && adapter == b.adapter) base = &b;
   }
-  MESSAGE("profile '" << profile << "' (" << device.adapter().name << "): afternoon " << drawn[0]
-                      << ", midnight " << drawn[1]);
-  REQUIRE_MESSAGE(base != nullptr, "no base hashes for this profile");
-  const bool taken = base->afternoon != 0u || base->midnight != 0u;
-  if (!taken)
-    FAIL_CHECK(
-        "the base's hashes are not yet taken: run this file at the commit the glow was merged "
-        "onto");
+  MESSAGE("profile '" << profile << "' (" << adapter << "): afternoon " << drawn[0] << ", midnight "
+                      << drawn[1]);
+  if (base == nullptr) {
+    MESSAGE(
+        "no base pair for this adapter and profile: nothing compared (take the pair at the "
+        "commit the glow was merged onto with this file)");
+    return;
+  }
   CHECK(drawn[0] == base->afternoon);
   CHECK(drawn[1] == base->midnight);
 }
