@@ -111,11 +111,12 @@ inline Flux face_flux(f64 g, f64 z, f64 hl, f64 ul, f64 vl, f64 hr, f64 ur, f64 
 // ((t2 - d)^2 - (t1 - d)^2) / 2 + high (dz - t2), d = low - high. It acts on the higher cell's
 // water, down the fall.
 //
-// The fall is capped at one cell's width dx, a face of 45 degrees (ADR-0086, the owner's decision
-// of 2026-12-06): the push reads the bed between two cell centres as a ramp, and past 45 degrees
-// the bed it reads is a riser, which pushes only the lower cell's water (the reconstruction's
-// wedge). Uncapped, 1 cm of water over a 10 m face inside one 0.25 m cell gains 6.5 m/s in one
-// 60 Hz tick; capped, at most g dt from the push. A lake at rest stays exact when the computed
+// The fall is capped at dx, one cell's width by default, a face of 45 degrees (ADR-0086, the
+// owner's decision of 2026-12-06; Config::push_cap_cells sets another, W309): the push reads the
+// bed between two cell centres as a ramp, and past 45 degrees the bed it reads is a riser, which
+// pushes only the lower cell's water (the reconstruction's wedge). Uncapped, 1 cm of water over a
+// 10 m face inside one 0.25 m cell gains 6.5 m/s in one 60 Hz tick; capped, at most g dt from the
+// push. A lake at rest stays exact when the computed
 // low - high is at least the fall (always, by a margin, past the cap): then t1 = t2 = the fall and
 // both terms are zero to the bit. At or under the cap that is the uncapped push's condition, and
 // it can miss by an ulp where the heights are not binary fractions.
@@ -217,6 +218,7 @@ bool edge_kinds(const Config& config, std::span<Edge> out) noexcept {
 
 Solver::Solver(const Config& config) : config_(config) {
   ENGINE_ASSERT(config_.carried <= k_max_carried, "water_state: too many carried quantities");
+  ENGINE_ASSERT(config_.push_cap_cells >= 0.0, "water_state: the push's cap is negative or NaN");
   if (config_.carried > k_max_carried) config_.carried = k_max_carried;
   if (config_.rows_per_job == 0) config_.rows_per_job = 1;
   cells_ = config_.nx * config_.ny;
@@ -566,11 +568,13 @@ void Solver::face(const f64* bed, u32 l, u32 r, f64 ln, f64 lt, f64 rn, f64 rt, 
   f64 nl = f.n - pressure(g, hl);
   f64 nr = f.n - pressure(g, hr);
   // The film's push on the higher cell, down the fall (W260): the left cell's momentum term is
-  // subtracted in its update, the right cell's added, so the push enters each with its sign.
+  // subtracted in its update, the right cell's added, so the push enters each with its sign. Its
+  // fall is capped at Config::push_cap_cells cells' width (W309), one cell by default.
+  const f64 cap = config_.cell_m * config_.push_cap_cells;
   if (zl > zr)
-    nl -= film_push(g, h_[l], h_[r], zl - zr, config_.cell_m);
+    nl -= film_push(g, h_[l], h_[r], zl - zr, cap);
   else if (zr > zl)
-    nr -= film_push(g, h_[r], h_[l], zr - zl, config_.cell_m);
+    nr -= film_push(g, h_[r], h_[l], zr - zl, cap);
   out.nl[index] = nl;
   out.nr[index] = nr;
   out.t[index] = f.t;
@@ -638,6 +642,7 @@ void Solver::update_rows(const Inputs& in, f64 dt, u32 begin, u32 end) noexcept 
   const f64 g = config_.gravity;
   const f64 dry = config_.dry_depth_m;
   const f64 rho = config_.water_density;
+  const bool full_implicit = config_.friction_full_implicit;  // W264, hoisted out of the cells
   const f64 area = cell_area_m2();
   const f64 lam = dt / config_.cell_m;
   const f64 edge_volume = dt * config_.cell_m;  // a face's flux times this is m^3
@@ -768,14 +773,19 @@ void Solver::update_rows(const Inputs& in, f64 dt, u32 begin, u32 end) noexcept 
       if (h >= dry) {
         if (manning != nullptr) {
           // Manning's friction, the momenta's source -g n^2 |u| u / h^(1/3), taken implicitly in
-          // |u|'s coefficient: (hu)' = (hu)* / (1 + dt g n^2 |u*| / h^(4/3)).
+          // |u|'s coefficient: (hu)' = (hu)* / (1 + dt g n^2 |u*| / h^(4/3)). Fully implicit
+          // (W264), |u| at the step's end: |hu'| (1 + s |hu'| / |hu*|) = |hu*| with s the same
+          // dt g n^2 |u*| / h^(4/3), whose positive root divides by (1 + sqrt(1 + 4s)) / 2, so a
+          // settled sheet's drive and friction balance exactly at any dt.
           const f64 nn = manning[i];
           const f64 u = hu / h;
           const f64 v = hv / h;
           const f64 sp = std::sqrt(u * u + v * v);
           const f64 cb = cube_root(h);
           const f64 k = g * nn * nn * sp / (h * cb);
-          const f64 denom = 1.0 + dt * k;
+          const f64 stiff = dt * k;
+          const f64 denom =
+              full_implicit ? 0.5 * (1.0 + std::sqrt(1.0 + 4.0 * stiff)) : 1.0 + stiff;
           hu = hu / denom;
           hv = hv / denom;
           const f64 u1 = hu / h;

@@ -138,6 +138,7 @@ engine_view time_controls_tests.cpp 1  # b96-msvc-debug
 engine_view wind_controls_tests.cpp 1  # b96-msvc-debug
 gfx ground_detail_tests.cpp 55  # b96-msvc-debug
 gfx sky_balance_tests.cpp 52  # b96-msvc-debug
+gfx sky_glow_tests.cpp 25  # W350 estimate, not measured: seven builds of the mirror's tables
 gfx water_shading_tests.cpp 38  # b96-msvc-debug
 gfx pipeline_cache_tests.cpp 26  # b96-msvc-debug
 gfx sky_tests.cpp 23  # b96-msvc-debug
@@ -218,6 +219,8 @@ renderer renderer_tests.cpp 39  # b96-msvc-debug
 renderer texture_tests.cpp 39  # b96-msvc-debug
 renderer serialized_frame_tests.cpp 36  # b96-msvc-debug
 renderer sky_scene_tests.cpp 34  # b96-msvc-debug
+renderer sky_glow_scene_tests.cpp 70  # W350 estimate, not measured: 14 mirror builds, 7 renderers
+renderer sky_no_glow_bytes_tests.cpp 10  # W350 estimate, not measured
 renderer cooked_load_tests.cpp 32  # b96-msvc-debug
 renderer dynamic_instances_tests.cpp 32  # b96-msvc-debug
 renderer terrain_tiles_tests.cpp 31  # b96-msvc-debug

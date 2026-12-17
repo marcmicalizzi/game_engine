@@ -184,6 +184,11 @@ Vector<ScenePipeline> scene_pipeline_list(const ScenePipelineFacts& facts,
     add(out, "sky_luts", "sky_view_main");
     add(out, "sky_luts", "aerial_main");
     add(out, "sky_luts", "sky_frame_main");
+    // A sky that declares a glow (W350): its transfer once a scene and its rows.
+    if (facts.sky_glow) {
+      add(out, "sky_luts", "glow_transfer_main");
+      add(out, "sky_luts", "glow_main");
+    }
   }
   // The overlay's two (overlay.h): into the target's format and into the UI layer's.
   add(out, "overlay", "vs_overlay/fs_overlay");

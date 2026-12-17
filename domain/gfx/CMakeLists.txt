@@ -125,6 +125,9 @@ engine_module_tests(NAME gfx PARTS 2 CONFIG_INVARIANT
           # The sky mirror's direct and diffuse light on level ground against published clear-sky
           # models (sky_reference.h, R182); no device.
           tests/sky_balance_tests.cpp
+          # A lit region's glow in the sky mirror: thin air's closed form, linearity, a city's dome
+          # and the 16 lux switch (sky_reference.h, W350); no device.
+          tests/sky_glow_tests.cpp
           # The keep rule of a frame past the ray tracing chain's capacity (rt_keep.h, R174); no
           # device.
           tests/rt_keep_tests.cpp

@@ -89,6 +89,13 @@ TEST_CASE("renderer: a scene's pipeline list follows its facts and its settings"
   const Vector<ScenePipeline> with_sky = scene_pipeline_list(sky, resolved, options);
   CHECK(with_sky.size() == base.size() + 5);
   CHECK(count_of(with_sky, "sky_luts") == 5);
+  // A sky that declares a glow adds its transfer and its rows (W350); a glow with no sky, none.
+  ScenePipelineFacts glow = sky;
+  glow.sky_glow = true;
+  CHECK(count_of(scene_pipeline_list(glow, resolved, options), "sky_luts") == 7);
+  ScenePipelineFacts no_sky_glow = plain;
+  no_sky_glow.sky_glow = true;
+  CHECK(count_of(scene_pipeline_list(no_sky_glow, resolved, options), "sky_luts") == 0);
 
   // The chain's records: the cached variant and the cache's four beside the plain variant.
   ResolvedSettings chain = resolved;

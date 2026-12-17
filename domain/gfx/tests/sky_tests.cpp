@@ -121,7 +121,9 @@ TestStars test_stars(const gfx::SkyParams& p) {
 struct GpuSky {
   gfx::BufferResource params, transmittance, multiscatter, sky_view, aerial, frame;
   gfx::BufferResource star_list, star_cells, star_index, queries, out;
+  gfx::BufferResource glow;  // gfx::k_sky_glow_texels float4s (W350)
   gfx::ComputePipeline pipelines[5];
+  gfx::ComputePipeline glow_pipelines[2];  // glow_transfer_main, glow_main
   gfx::ComputePipeline probe;
   gfx::ShaderModuleHandle luts_module, probe_module;
 
@@ -134,8 +136,15 @@ struct GpuSky {
     const char* entries[5] = {"transmittance_main", "multiscatter_main", "sky_view_main",
                               "aerial_main", "sky_frame_main"};
     for (u32 i = 0; i < 5; ++i) {
-      if (!gfx::create_compute_pipeline(device, luts_module, entries[i], {}, sizeof(u64),
+      // W350: every entry point declares the whole push block (gfx::SkyPush), the glow with it.
+      if (!gfx::create_compute_pipeline(device, luts_module, entries[i], {}, sizeof(gfx::SkyPush),
                                         pipelines[i], error))
+        return false;
+    }
+    const char* glow_entries[2] = {"glow_transfer_main", "glow_main"};
+    for (u32 i = 0; i < 2; ++i) {
+      if (!gfx::create_compute_pipeline(device, luts_module, glow_entries[i], {},
+                                        sizeof(gfx::SkyPush), glow_pipelines[i], error))
         return false;
     }
     if (!gfx::create_compute_pipeline(device, probe_module, "probe_main", {}, 32, probe, error))
@@ -154,21 +163,25 @@ struct GpuSky {
         4 * (gfx::k_sky_star_cells + 1),
         4 * 64,
         k_texel * 2 * 256,
-        k_texel * 5 * 256};
+        k_texel * 5 * 256,
+        k_texel * gfx::k_sky_glow_texels};
     gfx::BufferResource* targets[] = {&params,     &transmittance, &multiscatter, &sky_view,
                                       &aerial,     &frame,         &star_list,    &star_cells,
-                                      &star_index, &queries,       &out};
-    for (u32 i = 0; i < 11; ++i) {
+                                      &star_index, &queries,       &out,          &glow};
+    for (u32 i = 0; i < 12; ++i) {
       if (!gfx::create_buffer(device, sizes[i], k_usage, true, *targets[i], error)) return false;
     }
     return true;
   }
 
   void destroy(const gfx::Device& device) {
-    for (gfx::BufferResource* b : {&params, &transmittance, &multiscatter, &sky_view, &aerial,
-                                   &frame, &star_list, &star_cells, &star_index, &queries, &out})
+    for (gfx::BufferResource* b :
+         {&params, &transmittance, &multiscatter, &sky_view, &aerial, &frame, &star_list,
+          &star_cells, &star_index, &queries, &out, &glow})
       gfx::destroy_buffer(device, *b);
     for (gfx::ComputePipeline& p : pipelines)
+      gfx::destroy_compute_pipeline(device, p);
+    for (gfx::ComputePipeline& p : glow_pipelines)
       gfx::destroy_compute_pipeline(device, p);
     gfx::destroy_compute_pipeline(device, probe);
     gfx::destroy_shader_module(device, luts_module);
@@ -187,9 +200,11 @@ struct GpuSky {
         error);
   }
 
-  // Every table and the frame's sums, one dispatch at a time, each waited for.
+  // Every table and the frame's sums, one dispatch at a time, each waited for; with `lit`, a lit
+  // region's glow (W350), its transfer and rows between Psi_ms and the view, as the renderer
+  // records them.
   bool build(const gfx::Device& device, gfx::SkyParams p, const TestStars& stars,
-             std::string* error) {
+             std::string* error, const gfx::SkyGlow* lit = nullptr) {
     std::memcpy(star_list.mapped, stars.list.data(), stars.list.size() * sizeof(Vec4));
     std::memcpy(star_cells.mapped, stars.cells.data(), stars.cells.size() * sizeof(u32));
     std::memcpy(star_index.mapped, stars.index.data(), stars.index.size() * sizeof(u32));
@@ -202,17 +217,31 @@ struct GpuSky {
     p.star_cells = star_cells.address;
     p.star_index = star_index.address;
     std::memcpy(params.mapped, &p, sizeof(p));
-    const u64 address = params.address;
+    // No glow: the push block's glow is zeros, today's tables (W350).
+    gfx::SkyPush push;
+    push.params = params.address;
+    if (lit != nullptr) {
+      push.glow = *lit;
+      push.glow.table = glow.address;
+    }
+    const u32 bytes = sizeof(push);
     auto groups = [](u32 n) { return (n + 7) / 8; };
-    return dispatch(device, pipelines[0], groups(gfx::k_sky_transmittance_width),
-                    groups(gfx::k_sky_transmittance_height), &address, 8, error) &&
-           dispatch(device, pipelines[1], groups(gfx::k_sky_multiscatter_size),
-                    groups(gfx::k_sky_multiscatter_size), &address, 8, error) &&
-           dispatch(device, pipelines[2], groups(gfx::k_sky_view_width),
-                    groups(gfx::k_sky_view_height), &address, 8, error) &&
+    const u32 glow_groups =
+        (gfx::k_sky_glow_threads + gfx::k_sky_glow_group - 1) / gfx::k_sky_glow_group;
+    if (!dispatch(device, pipelines[0], groups(gfx::k_sky_transmittance_width),
+                  groups(gfx::k_sky_transmittance_height), &push, bytes, error) ||
+        !dispatch(device, pipelines[1], groups(gfx::k_sky_multiscatter_size),
+                  groups(gfx::k_sky_multiscatter_size), &push, bytes, error))
+      return false;
+    if (lit != nullptr &&
+        (!dispatch(device, glow_pipelines[0], 1, 1, &push, bytes, error) ||
+         !dispatch(device, glow_pipelines[1], glow_groups, 1, &push, bytes, error)))
+      return false;
+    return dispatch(device, pipelines[2], groups(gfx::k_sky_view_width),
+                    groups(gfx::k_sky_view_height), &push, bytes, error) &&
            dispatch(device, pipelines[3], groups(gfx::k_sky_aerial_width),
-                    groups(gfx::k_sky_aerial_height), &address, 8, error) &&
-           dispatch(device, pipelines[4], 1, 1, &address, 8, error);
+                    groups(gfx::k_sky_aerial_height), &push, bytes, error) &&
+           dispatch(device, pipelines[4], 1, 1, &push, bytes, error);
   }
 };
 
@@ -539,5 +568,100 @@ TEST_CASE(
                  << e_bg << " " << e_amb << " " << e_ins << " " << e_tr << " " << e_light
                  << "; brightest background " << disc_seen);
   }
+  gpu.destroy(device);
+}
+
+namespace {
+
+// A lit region's glow (W350): Berlin's 11.3 mcd/m^2 at the zenith in sun units per steradian, a
+// warm white of luminance 1, a 15 km disc, Garstang's F and G of 0.15, lamps fully on.
+gfx::SkyGlow city_glow(f32 target) {
+  gfx::SkyGlow g;
+  const Vec3 warm{1.20f, 0.98f, 0.75f};
+  const f32 y = 0.2126f * warm.x + 0.7152f * warm.y + 0.0722f * warm.z;
+  g.color = Vec4{warm.x / y, warm.y / y, warm.z / y, target};
+  g.disc = Vec4{15.0f, 0.15f, 0.15f, gfx::k_sky_min_altitude_km};
+  return g;
+}
+
+// The GPU's glow table (transfer, then rows) against the mirror's two.
+TableError glow_error(const gfx::BufferResource& gpu, const sref::Tables& tables) {
+  sref::Table whole;
+  whole.width = 1;
+  whole.height = gfx::k_sky_glow_texels;
+  whole.texels = tables.glow_transfer.texels;
+  whole.texels.insert(whole.texels.end(), tables.glow_rows.texels.begin(),
+                      tables.glow_rows.texels.end());
+  return table_error(gpu, whole);
+}
+
+}  // namespace
+
+TEST_CASE("sky glow: the glow's table and the tables it lights, on the GPU against the mirror") {
+  gfx::Device device;
+  std::string error;
+  if (!gfx_test::open_device(device)) return;
+  GpuSky gpu;
+  REQUIRE_MESSAGE(gpu.create(device, &error), error);
+  const u32 all = gfx::k_sky_sun_disc | gfx::k_sky_moon | gfx::k_sky_stars;
+  struct Case {
+    const char* name;
+    gfx::SkyParams params;
+  };
+  const Case cases[] = {
+      {"dark night", earth(10.0, -40.0, 190.0, -30.0, all)},
+      {"moonlit night", earth(10.0, -40.0, 190.0, 45.0, all)},
+  };
+  const gfx::SkyGlow glow = city_glow(static_cast<f32>(11.3e-3 / 128000.0));
+  for (const Case& c : cases) {
+    const std::string name = c.name;
+    CAPTURE(name);
+    const TestStars stars = test_stars(c.params);
+    REQUIRE_MESSAGE(gpu.build(device, c.params, stars, &error, &glow), error);
+    const sref::Sky sky = sref::from_params(c.params);
+    const sref::Glow mirror = sref::glow_from(glow);
+    const sref::Tables tables = sref::build_tables(sky, &mirror);
+    const TableError e_glow = glow_error(gpu.glow, tables);
+    const TableError e_view = table_error(gpu.sky_view, tables.sky_view);
+    const TableError e_air = table_error(gpu.aerial, tables.aerial, true);
+    MESSAGE(name << " glow: rows " << e_glow << "\n  sky view " << e_view << "\n  aerial "
+                 << e_air);
+    // The view and the aerial tables keep today's bound; the glow's own rows, the same.
+    CHECK(e_glow.worst < 2e-3);
+    CHECK(e_view.worst < 2e-3);
+    CHECK(e_air.worst < 2e-3);
+  }
+  gpu.destroy(device);
+}
+
+TEST_CASE("sky glow: a glow of no light writes the tables a sky with none writes, bit for bit") {
+  // The no-glow promise (gfx.md, "A city's glow in the tables"): a frame with no glow pushes zeros
+  // and takes the branch that writes what it always wrote; one with a glow of zero luminance runs
+  // the glow passes and adds their rows times a scale of zero, which must be the same bytes.
+  gfx::Device device;
+  std::string error;
+  if (!gfx_test::open_device(device)) return;
+  GpuSky gpu;
+  REQUIRE_MESSAGE(gpu.create(device, &error), error);
+  const gfx::SkyParams p = earth(10.0, -40.0, 190.0, 45.0, gfx::k_sky_sun_disc | gfx::k_sky_moon);
+  const TestStars stars = test_stars(p);
+  const usize view_bytes = u64{16} * gfx::k_sky_view_width * gfx::k_sky_view_height;
+  const usize air_bytes =
+      u64{16} * gfx::k_sky_aerial_width * gfx::k_sky_aerial_height * gfx::k_sky_aerial_depth;
+  REQUIRE_MESSAGE(gpu.build(device, p, stars, &error), error);
+  std::vector<u8> view(view_bytes);
+  std::vector<u8> air(air_bytes);
+  gfx::SkyFrame frame{};
+  std::memcpy(view.data(), gpu.sky_view.mapped, view_bytes);
+  std::memcpy(air.data(), gpu.aerial.mapped, air_bytes);
+  std::memcpy(&frame, gpu.frame.mapped, sizeof(frame));
+  const gfx::SkyGlow none = city_glow(0.0f);
+  REQUIRE_MESSAGE(gpu.build(device, p, stars, &error, &none), error);
+  const bool same_view = std::memcmp(view.data(), gpu.sky_view.mapped, view_bytes) == 0;
+  const bool same_air = std::memcmp(air.data(), gpu.aerial.mapped, air_bytes) == 0;
+  const bool same_frame = std::memcmp(&frame, gpu.frame.mapped, sizeof(frame)) == 0;
+  CHECK(same_view);
+  CHECK(same_air);
+  CHECK(same_frame);
   gpu.destroy(device);
 }

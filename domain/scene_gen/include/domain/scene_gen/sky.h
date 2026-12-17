@@ -57,6 +57,24 @@ struct SkyState {
   // fractional) and the local solar hour, [0, 24).
   f64 day_of_year = 1.0;
   f64 hour = 0.0;
+  // How much of a declared glow's light is on at that time (W350; `SkyOps::glow`), 0 to 1: the
+  // provider's switch, on its own model of when a lit region's lamps burn; 0 for a sky with none.
+  f32 glow_on = 0.0f;
+};
+
+// **A lit region's glow** (W350; docs/subsystems/sky.md, "A city's glow"): the declared model the
+// renderer draws the air over a lit city from — the light a disc of ground round the scene's
+// origin sends up (Garstang's emission function: a share `uplight` straight from the fittings,
+// rising as the fourth power of the zenith angle, and the rest reflected by a ground of
+// `reflectance`), in a
+// colour, scaled by the renderer so that the clear sky's zenith at the ground is `zenith`. The same
+// for the whole scene; `SkyState::glow_on` switches it.
+struct SkyGlowModel {
+  Vec3 color{1.0f, 1.0f, 1.0f};  // linear Rec. 709, a luminance of 1
+  f32 zenith = 0.0f;             // the clear zenith's artificial luminance, sun units / sr
+  f32 radius_km = 10.0f;
+  f32 uplight = 0.15f;      // Garstang's F
+  f32 reflectance = 0.15f;  // Garstang's G
 };
 
 // The air (Bruneton and Neyret 2008, Hillaire 2020): kilometres and inverse kilometres. Rayleigh
@@ -95,6 +113,9 @@ struct SkyOps {
   const Atmosphere* (*atmosphere)(const void* state) noexcept = nullptr;
   // The stars, brightest first; empty for a sky that draws none.
   std::span<const Star> (*stars)(const void* state) noexcept = nullptr;
+  // The declared glow of a lit region (W350), the same at every time; null, or a function that
+  // returns null, for a sky with none.
+  const SkyGlowModel* (*glow)(const void* state) noexcept = nullptr;
 };
 
 class SkyProvider {
@@ -116,6 +137,10 @@ class SkyProvider {
   const Atmosphere& atmosphere() const noexcept { return *ops_->atmosphere(state_); }
   std::span<const Star> stars() const noexcept {
     return ops_->stars != nullptr ? ops_->stars(state_) : std::span<const Star>{};
+  }
+  // The declared glow, or null.
+  const SkyGlowModel* glow() const noexcept {
+    return ops_->glow != nullptr ? ops_->glow(state_) : nullptr;
   }
 
  private:

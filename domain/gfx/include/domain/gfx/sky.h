@@ -202,6 +202,67 @@ struct SkyFrame {
 };
 static_assert(sizeof(SkyFrame) == 208);
 
+// ---- a lit region's glow (W350; gfx.md, "A city's glow in the tables") --------------------------
+//
+// The air over a lit city scattering the light its ground sends up: Garstang's emission from a disc
+// of ground round the eye (docs/experiments/city-sky-glow-grounding.md), scattered by the same
+// Rayleigh and Mie the sun's light meets and carried by the same transmittance table. **It enters
+// only the tables' passes** (sky_luts.slang): `glow_main` builds, every frame the glow is on, one
+// row of in-scattered light per elevation of the sky-view table and per elevation and slice of the
+// aerial table — the eye at the disc's centre, so the glow has no azimuth — for a unit
+// emission, and `sky_view_main` and `aerial_main` add each row times the scale that makes the
+// zenith at `k_sky_min_altitude_km` the declared value. So `SkyParams` and `sky.slang` do not
+// change, and the resolve, the ray path and the path tracer are the same SPIR-V. The tables'
+// entry points are not (their push type and the two branches are new), so that a sky with no glow
+// builds the bytes it built is not a claim about instructions: with zeros in the push the branches
+// store what the old code stored, and the renderer's `sky_no_glow_bytes_tests.cpp` holds a frame's
+// bytes to the ones taken at the commit before the glow.
+//
+// The glow's table, float4 texels: the transfer f_ms by height first (`glow_transfer_main`, once a
+// scene, the share of isotropically scattered light the air round a point sends back to it, which
+// carries the higher orders as Hillaire's series does for the sun), then the rows: the sky view's
+// `k_sky_view_height`, the aerial table's `k_sky_aerial_height` a slice for `k_sky_aerial_depth`
+// slices (slice-major), and the zenith at the reference height the scale is taken from.
+inline constexpr u32 k_sky_glow_transfer_rows = 32;
+inline constexpr u32 k_sky_glow_view_row = k_sky_glow_transfer_rows;
+inline constexpr u32 k_sky_glow_aerial_row = k_sky_glow_view_row + k_sky_view_height;
+inline constexpr u32 k_sky_glow_reference_row =
+    k_sky_glow_aerial_row + k_sky_aerial_height * k_sky_aerial_depth;
+inline constexpr u32 k_sky_glow_texels = k_sky_glow_reference_row + 1;
+// `glow_main`'s threads: a sky-view row each, an aerial elevation each (it marches every slice, as
+// `aerial_main` does), and the reference zenith; groups of `k_sky_glow_group`.
+inline constexpr u32 k_sky_glow_threads = k_sky_view_height + k_sky_aerial_height + 1;
+inline constexpr u32 k_sky_glow_group = 64;
+// The inner quadrature over the disc seen from a point of the air: azimuths, and zenith angles a
+// term (the reflected light uniform in solid angle, the fittings' straight-up light uniform in
+// -ln cos, which is where its theta^4 / cos rises): 8 x (4 + 4), the 64 upward directions.
+inline constexpr u32 k_sky_glow_azimuths = 8;
+inline constexpr u32 k_sky_glow_zeniths = 4;
+
+// The glow of one frame, or nothing (`table` 0, every other field 0): what the tables' passes read
+// in their push block, never in `SkyParams`. Mirrors SkyGlow in sky_luts.slang. 48 bytes.
+struct SkyGlow {
+  // rgb: the emitted light's colour, a luminance of 1; w: the zenith's declared artificial
+  // luminance at the reference height, sun units / sr, times the share of the lamps that are on.
+  Vec4 color{};
+  // x the lit disc's radius (km), y Garstang's uplight F, z his reflectance G, w the reference
+  // height the zenith is held at (km, `k_sky_min_altitude_km`).
+  Vec4 disc{};
+  u64 table = 0;  // float4[k_sky_glow_texels]
+  u32 pad[2] = {0u, 0u};
+};
+static_assert(sizeof(SkyGlow) == 48);
+
+// The tables' passes' push block (sky_luts.slang's `SkyPush`): the frame's `SkyParams` address and
+// the glow. Every one of the seven entry points declares the whole block, so every pipeline's range
+// is these 64 bytes and every dispatch pushes all of them (a glow of zeros where there is none).
+struct SkyPush {
+  u64 params = 0;
+  u64 pad = 0;
+  SkyGlow glow;
+};
+static_assert(sizeof(SkyPush) == 64);
+
 // ---- the exposure rule (renderer.md, "Exposure") ------------------------------------------------
 //
 // Incident-light metering at ISO 100: the exposure value a meter with the usual calibration

@@ -42,4 +42,39 @@ inline constexpr Determinism k_determinism = Determinism::derived;
 // exposure rule's darkest, so the table ends there; the sky has one observer and no tiers.
 inline constexpr f64 k_star_magnitude_limit = 6.5;
 
+// ---- a lit region's glow (W350; sky.md, "A city's glow") ----------------------------------------
+//
+// **When the lamps burn.** A street lamp's photocontrol turns it on at about 1.5 foot-candles, 16
+// lux, on the ground (utilities' specifications citing ANSI C136.10, read by search summary; the
+// standard itself not read; docs/experiments/city-sky-glow-grounding.md). The declared glow is off
+// with the sun at or above the elevation at which **the engine's own clear sky** gives the level
+// ground that much light (the sun's and the sky's horizontal illuminance), comes on as the sun
+// sinks below it, and is fully on `k_glow_switch_ramp_deg` lower, so a time-lapse does not snap.
+// Stateless: the photocontrol's turning off at 1.5 times its on level
+// (its hysteresis) needs a memory a closed function of the time does not have, and is not drawn.
+// The night's decline after midnight and a lamp's own switching are R399's.
+//
+// **The elevation is the engine's, not the literature's**: it is where the mirror's clear sky
+// (`sky_reference.h`: the sun's light through the air and the moonless sky's, both on a level
+// surface, at turbidity 2, the scene schema's default) gives 16 lux of horizontal illuminance,
+// found by bisection in the renderer's `sky_glow_scene_tests.cpp` ("sky glow scene: the lamps
+// switch at the clear sky's 16 lux on the level"), which reads this constant and
+// holds it to what it finds within 0.05 degrees. That case is the source of the number: it found
+// -5.316 degrees on 2026-12-15 (msvc-debug), written here to two decimals.
+inline constexpr f64 k_glow_switch_lux = 16.0;
+inline constexpr f64 k_glow_switch_elevation_deg = -5.32;
+inline constexpr f64 k_glow_switch_ramp_deg = 1.0;
+// A glow that names no colour: a white LED city's correlated colour temperature.
+inline constexpr f64 k_glow_default_kelvin = 4000.0;
+// Lux in one sun unit: `gfx::k_sky_sun_lux`, which this module cannot include. A luminance in
+// cd/m^2 is this times a radiance in sun units per steradian.
+inline constexpr f64 k_sun_lux = 128000.0;
+
+// The share of a declared glow that is on with the sun at `sun_elevation_deg`: 0 at or above the
+// switch's elevation, 1 a ramp's width below it, linear between.
+inline f64 glow_on_share(f64 sun_elevation_deg) noexcept {
+  const f64 s = (k_glow_switch_elevation_deg - sun_elevation_deg) / k_glow_switch_ramp_deg;
+  return s <= 0.0 ? 0.0 : (s >= 1.0 ? 1.0 : s);
+}
+
 }  // namespace engine::sky
