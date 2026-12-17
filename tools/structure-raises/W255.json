@@ -1,10 +1,10 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "W255",
-  "reason": "W255: the fall link's reference half (its tick order, ring, exact split, sizes, two worked cases and ends) is the module's new contract and is described on its page",
+  "reason": "W255: the fall link's section on the water_state page, with the settle, the ring's exact account and the unwritten parts named",
   "date": "2026-12-16",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/subsystems/water_state.md": 8713
+    "page:docs/subsystems/water_state.md": 9460
   }
 }

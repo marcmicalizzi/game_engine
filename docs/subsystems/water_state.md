@@ -512,7 +512,8 @@ it, so neither step reads the other. (3) `push(lip, t)`: the lip's sum over the 
 edge's own ledger sum (`Ledger::edge_out_m3`) after the tick less before it. Read before write
 means **water never lands in the tick it left**; a tick longer than the delay (a world rate over
 60 D: 38 on the forest stream's 2 m, 86 on a 10 m fall) lands that tick's due water at the start of
-the next, counted `late_m3`, and the volume stays exact.
+the next, counted `late_m3`, and the volume stays exact. With several links, every link releases
+before any place steps and every link pushes after every place has stepped.
 
 **The ring.** Each entry is one tick's sum, spread evenly over the state time the tick lasted and
 landing the delay later: a window [end − span, end) measured from the start of the next tick to be
@@ -527,20 +528,25 @@ starts inside it gives `held × share`, the share its window's part inside the t
 formed so that it and what stays add to what was held exactly: rest = fl(held − estimate), piece =
 fl(held − rest). When the first subtraction rounds, the estimate was under half of held, so rest is
 at least half of held and Sterbenz's lemma makes the second exact; when it does not round, the
-second gives the estimate back. So **an entry's pieces add up to its sum to the bit**, and the
-link's account, in + filled = out + dropped + store + roundoff, closes to the rounding of those five
-sums alone.
+second gives the estimate back. So **an entry's pieces add up to its sum to the bit**; what a
+release's sum of pieces and a full ring's merges round away is two-summed into `roundoff_m3`, so the
+link's account, in + filled = out + dropped + store + roundoff, closes to the rounding of its
+accumulators alone.
 
 **The ring's size, and a ring that would overflow.** At a world rate r the ring holds at most
 floor(60 D / r) + 2 entries (those wholly in the air, one partly landed, one just pushed), whatever
 mix of rates of at least r came before; `fall_ring_ticks(D, r_lowest)` sizes it at load, 24 bytes an
 entry: 155 entries (3.7 KB) for the forest stream's 2 m at a lowest rate of 0.25, 344 (8.3 KB) for
-a 10 m fall. Under the rate it was sized for, a full ring merges each new sum into its newest entry,
+a 10 m fall. The ring's size is the caller's: none is refused, and one under what the slowest rate
+wants merges rather than losing water. Under the rate it was sized for, a full ring merges each new
+sum into its newest entry,
 the merged window covering both: no water is lost (the sum's rounding is counted by a two-sum in
-`roundoff_m3`, and the merges in `merges`), and the merged water's landing is smeared over at most
+`roundoff_m3`, the merges in `merges`), and the merged water's landing is smeared over at most
 the merged span, never ending later than the newest sum's own window.
 
-**The two cases, worked by hand** (the grounding's table; D = √(2H/g), Q t a tick's sum, t = r/60):
+**The two cases, worked by hand** (the grounding's table; D = √(2H/g), Q t a tick's sum, t = r/60;
+the 10 m fall is held to the whole sheet's time, and the broken sheet's longer one is the
+grounding's, not built):
 
 | | the forest stream over 2 m | a 10 m fall at 1 m³/s |
 |---|---|---|
@@ -586,12 +592,15 @@ longer than the delay; a full ring; a wake and a save; what is no fall; the feet
 order of three; the same bytes twice, MSVC's number pinned for the Linux compilers; and **the two
 falls between two stepped places**: a 16 m reach at 2e-4 started on its drawdown with the critical
 edge at the lip, a pool 6 m long with a stage edge beyond, the foot the column at the projectile's
-distance; woken, 20 s, then 10 s in which the lip's discharge is held to the critical relation at
-the lip cells' mean specific energy within 7.6 % (W251's 5 % on the brink's depth through q's 3/2
-power), 20 s dry, 20 s at ten times, 3 s at four times the rate, 60 ticks at 0 (both places' hashes
+distance; woken, then stepped until the reach's volume moves by under a thousandth of Q in a second
+(τ = S / 1.5 Q, a ceiling of 7.3 τ that fails the case), then 10 s in which the lip is held to what
+the flux edge put in and what landed to what the link took, within that thousandth, and the lip's
+discharge to the critical relation within 7.6 % (the edge's own law, which holds with no link),
+20 s dry, 20 s at ten times, 3 s at four times the rate, 60 ticks at 0 (both places' hashes
 and the ring unchanged), 5 s at half, a save and a load, 2 s more. Held: every tick's landed water
-within 1e-10 of the largest sum, the chain's account within 1e-11 of the water involved, no merge,
-no late water, and the pool's sources within 1e-11 of what landed.
+within 1e-10 of the largest sum, the chain's account within 18 ulps a tick of the water involved,
+no merge, no late water, and the pool's sources within 24 ulps a tick of what landed; the full
+ring's account to second-order rounding, and a merge's rounding to the bit.
 **Cost.** Nothing until a caller makes a link: no frame reads the reference. A release walks the
 entries in the air, at most floor(60 D / r) + 2 a fall a tick, and a push writes one; the card's
 half is where a cost will be measured.

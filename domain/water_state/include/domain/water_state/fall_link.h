@@ -64,7 +64,7 @@ struct FallLinkLedger {
   f64 late_m3 = 0.0;      // of out, what landed a tick after the one its delay ended in
   f64 refused_m3 = 0.0;   // positive lip sums not taken: no fall, or a tick of no length
   f64 backflow_m3 = 0.0;  // negative lip sums, as a size: water the edge passed back in
-  f64 roundoff_m3 = 0.0;  // what a full ring's merges' rounding lost (signed); none below capacity
+  f64 roundoff_m3 = 0.0;  // what the merges' and the landed pieces' sums rounded away (signed)
   u64 merges = 0;         // a full ring's merges of its two newest entries
 };
 

@@ -46,6 +46,15 @@ constexpr FallCase k_tall{"a 10 m fall at 1 m^3/s", 1.0, 3.0, 12, 10.0, 1.5};
 f64 seconds(u64 units) { return static_cast<f64>(units) / 120.0; }
 
 // Knuth's two-sum: whether a + b is s with nothing lost, in real arithmetic.
+// What a + b - s is, to the double nearest: the two-sum's rounded sum less s (exact when the two
+// are near) plus what the sum's rounding lost.
+f64 two_sum_residual(f64 a, f64 b, f64 s) {
+  const f64 t = a + b;
+  const f64 b_part = t - a;
+  const f64 a_part = t - b_part;
+  return (t - s) + ((a - a_part) + (b - b_part));
+}
+
 bool sums_exactly(f64 a, f64 b, f64 s) {
   const f64 t = a + b;
   const f64 b_part = t - a;
@@ -151,8 +160,8 @@ TEST_CASE("water_state: fall link: the two falls land after their delay in state
                                         << link.store_m3() << " m^3 against Q D " << in_air);
     CHECK(first == want);
     CHECK(first == run.first);
-    // The share: the window's two ends are a subtraction or two of numbers under 2 s, each within
-    // an ulp of 2 s (4.4e-16 s), so the share is within 1e-13 of a tick of 1/60 s: 1e-12 holds it.
+    // The share: the window's two ends are chains of up to 86 subtractions of numbers under 2 s,
+    // within about 5e-15 s, so the share is within 3e-13 of a tick of 1/60 s: 1e-12 holds it.
     CHECK(std::fabs(first_piece - v * share) <= 1e-12 * v);
     // Steady: each tick's water is two pieces of two windows that are chains of at most 87
     // subtractions (2e-14 s), so within 2e-12 of a tick's sum; the store is 87 such sums at most.
@@ -236,19 +245,25 @@ TEST_CASE("water_state: fall link: an entry's pieces add up to its sum to the bi
   REQUIRE(link.fill(0.0864197530864));
   const f64 volume = link.store_m3();
   const std::array<f64, 7> rates{1.0, 0.5, 3.0, 0.0, 4.0, 0.25, 1.0};
-  bool exact = true;
   u32 releases = 0;
+  u32 inexact = 0;
+  f64 worst_residual = 0.0;
   f64 landed = 0.0;
   for (u32 k = 0; k < 2000 && link.in_flight() > 0; ++k) {
     const f64 before = link.store_m3();
     const f64 piece = link.release(rates[k % rates.size()] / 60.0);
     const f64 after = link.store_m3();
     if (piece > 0.0) ++releases;
-    exact = exact && sums_exactly(piece, after, before);
+    if (!sums_exactly(piece, after, before)) {
+      ++inexact;
+      worst_residual = std::max(worst_residual, std::fabs(two_sum_residual(piece, after, before)));
+    }
     landed += piece;
   }
-  MESSAGE(releases << " pieces; landed " << landed << " of " << volume);
-  CHECK(exact);
+  MESSAGE(releases << " pieces, " << inexact << " of them not adding to what was held; the "
+                   << "largest residual " << worst_residual << " m^3; landed " << landed << " of "
+                   << volume);
+  CHECK(inexact == 0u);
   CHECK(link.in_flight() == 0u);
   CHECK(link.store_m3() == 0.0);
   CHECK(releases >= 2u);
@@ -276,7 +291,8 @@ TEST_CASE(
 TEST_CASE("water_state: fall link: a full ring merges its newest entries and keeps the water") {
   // A delay of 0.0537 s under ticks of 1/120 s (6.44 ticks) wants floor(6.44) + 2 = 8 entries; a
   // ring of 4 merges. 30 sums are pushed, then the ring is released empty. Held: the account in ==
-  // out + store + roundoff within the rounding of its sums (30 terms each: 64 ulps); nothing lands
+  // out + store + roundoff to the bound below, where every rounding of the link's is counted;
+  // nothing lands
   // before the first sum's window, [D, D + t), which falls in tick 6; everything has landed by the
   // tick in which the last sum's window ends, 30 + 7 = 37 (a merged window never ends later than
   // its newest sum's); merges counted.
@@ -286,8 +302,18 @@ TEST_CASE("water_state: fall link: a full ring merges its newest entries and kee
   u32 first = 1000;
   u32 last = 0;
   f64 in = 0.0;
+  // Every sum pushed less every sum landed, carried with Neumaier's compensation so that the
+  // account's own rounding is of the second order.
+  f64 exact_sum = 0.0;
+  f64 exact_carry = 0.0;
+  const auto keep = [&](f64 x) {
+    const f64 s = exact_sum + x;
+    exact_carry += std::fabs(exact_sum) >= std::fabs(x) ? (exact_sum - s) + x : (x - s) + exact_sum;
+    exact_sum = s;
+  };
   for (u32 k = 0; k < 50; ++k) {
     const f64 r = link.release(t);
+    keep(-r);
     if (r > 0.0) {
       first = std::min(first, k);
       last = k;
@@ -295,18 +321,40 @@ TEST_CASE("water_state: fall link: a full ring merges its newest entries and kee
     if (k < 30) {
       const f64 v = 0.001 * static_cast<f64>(k + 1) / 7.0;
       REQUIRE(link.push(v, t));
+      keep(v);
       in += v;
     }
   }
   const auto& l = link.ledger();
-  const f64 account = l.in_m3 - l.out_m3 - link.store_m3() - l.roundoff_m3;
+  keep(-l.roundoff_m3);
+  const f64 account = exact_sum + exact_carry;
   MESSAGE(l.merges << " merges; first water in tick " << first << ", last in " << last
                    << "; account " << account << " of " << in << "; roundoff " << l.roundoff_m3);
   CHECK(l.merges > 0u);
   CHECK(first >= 6u);
   CHECK(last <= 37u);
   CHECK(link.in_flight() == 0u);
-  CHECK(std::fabs(account) <= 64.0 * k_eps * in);
+  CHECK(link.store_m3() == 0.0);
+  // The bound the merges allow, by hand. A merge's sum and a release's pieces are two-summed and
+  // their losses counted, and a split is exact, so in real arithmetic sum pushed = sum landed +
+  // the losses. What remains is second order: the losses' own sum (at most 30 merges and three
+  // additions in each of 50 releases, 180 terms, each under 2^-53 of the 0.066 m^3, so partial
+  // sums under 180 * 2^-53 of it, rounding within 180^2 * 2^-106 of it) and the compensated
+  // account's (80 terms of at most 0.066 m^3, within 4 * 80 * 2^-106 of their 0.13 m^3). Both
+  // under 1e5 * 2^-106 * in, about 8e-29 m^3: one rounding left uncounted, an ulp of a sum of
+  // 1e-3 m^3 or more (2e-19 m^3), is ten orders over it.
+  CHECK(std::fabs(account) <= 1e5 * k_eps * k_eps * in);
+  // The merges' rounding counted to the bit: a ring of 2 holding 0.5 and 1.0 takes two sums of
+  // 2^-53 into its newest entry; 1 + 2^-53 rounds to 1 (the tie goes to the even), so each merge
+  // loses 2^-53 and roundoff_m3 is 2^-52 exactly. A merge that counted no rounding leaves it 0.
+  FallLink full(1.0, 2);
+  REQUIRE(full.push(0.5, t));
+  REQUIRE(full.push(1.0, t));
+  REQUIRE(full.push(k_eps, t));
+  REQUIRE(full.push(k_eps, t));
+  CHECK(full.ledger().merges == 2u);
+  CHECK(full.ledger().roundoff_m3 == 2.0 * k_eps);
+  CHECK(full.store_m3() == 1.5);
 }
 
 TEST_CASE(
@@ -351,6 +399,9 @@ TEST_CASE("water_state: fall link: what is no fall, and what a link refuses, are
   CHECK_FALSE(none.valid());
   CHECK_FALSE(none.push(0.25, 1.0 / 60.0));
   CHECK(none.ledger().refused_m3 == 0.25);
+  // A face of 8 m run by a film at 2.4 m/s: 8 / 2.4 s; a film with no speed has no delay.
+  CHECK(water_state::film_delay_s(8.0, 2.4) == 8.0 / 2.4);
+  CHECK(water_state::film_delay_s(8.0, 0.0) == 0.0);
   CHECK(none.release(1.0 / 60.0) == 0.0);
   CHECK_FALSE(none.fill(0.1));
   FallLink link(0.5, 8);
@@ -651,16 +702,17 @@ f64 chain_account(const Coupled& c, f64& involved) {
 }
 
 void run_fall(const FallCase& fall) {
-  // Each fall, in the order of the row: woken (the ring filled with Q D) and stepped 20 s; 10 s in
-  // which the lip's sums are read against the critical relation at the lip's own specific energy;
+  // Each fall, in the order of the row: woken (the ring filled with Q D) and stepped until the
+  // reach has settled (below); 10 s in which the lip is held to what came in and what landed to
+  // what left, and the lip's sums are read against the critical relation at its specific energy;
   // the inflow cut to nothing for 20 s and raised to ten times for 20 s; 3 s at four times the
   // world rate, 60 ticks at a rate of 0, 5 s at half; a save that drops the air and a load that
   // fills it again; 2 s more. Held at every tick: what lands is what the case's own account of the
   // pushed sums says, within 1e-10 of the largest (the link's windows and the case's clock round
   // within 3e-12 of a sum, Expected above, ten ticks of entries at most: 1e-10 is three times
-  // that). Held at the end: no water made or lost over the whole chain within 1e-11 of the water
-  // involved (some 5,000 ticks and 10,000 steps of sums, each within 2^-53, three sums chained:
-  // 3 * 15000 * 1.1e-16 = 5e-12); the ring never merged.
+  // that). Held at the end: no water made or lost over the whole chain within 18 n ulps of the
+  // water involved, n the ticks (n ticks and about 2 n steps of sums, each within 2^-53, three sums
+  // chained: 9 n ulps, doubled); the ring never merged.
   Coupled c;
   build(c, fall);
   REQUIRE(c.link->valid());
@@ -689,13 +741,55 @@ void run_fall(const FallCase& fall) {
     c.scale = std::max(c.scale, std::max(lip, fall.discharge * c.delay_s));
     ++c.tick_count;
   }
-  ticks(c, 2, 1199);
+  // The settle, derived rather than timed. The reach is a store S behind a critical outlet whose
+  // discharge goes as the head's 3/2 power while S goes about as the head, so it relaxes as
+  // exp(-t / tau) with tau = S / (1.5 Q) (about 33 s on the forest stream's 5 m^3, 12 s on the tall
+  // fall's 18 m^3). Settled: the reach's volume changes by under a thousandth of Q over a second,
+  // so it passes on all but that of what it takes. From an offset as large as S itself the rate
+  // S / tau falls to that after tau ln(S / (1e-3 Q tau)) = tau ln(1500) = 7.3 tau, the ceiling;
+  // started on its drawdown, the reach settles well inside it, and a reach that does not fails
+  // here, out loud.
+  const f64 tau_s = c.reach_initial / (1.5 * fall.discharge);
+  const u32 ceiling_s = static_cast<u32>(std::ceil(tau_s * std::log(1500.0))) + 2;
+  const f64 settled = 1e-3 * fall.discharge;  // m^3 over a second
+  u32 settle_s = 0;
+  f64 change = 0.0;
+  while (settle_s < ceiling_s) {
+    const f64 before = c.reach.solver->surface_volume_m3();
+    ticks(c, 2, 60);
+    ++settle_s;
+    change = std::fabs(c.reach.solver->surface_volume_m3() - before);
+    if (change < settled) break;
+  }
+  MESSAGE(std::string(fall.name) << ": settled after " << settle_s << " s (tau " << tau_s
+                                 << " s, ceiling " << ceiling_s << " s); the reach's volume moved "
+                                 << change << " m^3 in the last second against " << settled);
+  REQUIRE(change < settled);
+  const f64 in_before = -c.reach.solver->ledger().edge_out_m3[0];
+  const f64 taken_before = c.link->ledger().in_m3;
+  const f64 landed_before = c.link->ledger().out_m3;
   ticks(c, 2, 600, true);
-  // The lip's discharge against the critical relation at the window's mean specific energy over
-  // the lip's cells. The bound is the critical edge's own (W251's case holds the brink's depth
-  // within 5 % of critical depth) carried through q's 3/2 power: (1.05)^(3/2) - 1 = 7.6 %. W251's
-  // channel measured 0.46 % on the depth, 0.7 % on q.
+  // Settled, the volume's rate stays under the settle's bound (it decays and does not rise), so
+  // over the window the lip passes what the flux edge put in within a thousandth of Q a second,
+  // and what lands, the lip's water a delay earlier, differs from what the lip passed only by the
+  // two delay-long ends: within 2e-3 Q D, with 1e-10 of a sum for the link's own rounding.
   const f64 window_s = seconds(2) * static_cast<f64>(c.window_ticks);
+  const f64 put_in = -c.reach.solver->ledger().edge_out_m3[0] - in_before;
+  const f64 taken = c.link->ledger().in_m3 - taken_before;
+  const f64 landed = c.link->ledger().out_m3 - landed_before;
+  MESSAGE(std::string(fall.name) << ": over " << window_s << " s the flux edge put in " << put_in
+                                 << " m^3 (Q t " << fall.discharge * window_s
+                                 << "), the lip passed " << c.window_lip << ", the link took "
+                                 << taken << " and landed "
+                                 << landed);
+  CHECK(std::fabs(c.window_lip - put_in) <= settled * window_s);
+  CHECK(std::fabs(taken - c.window_lip) <= 1e-10 * c.scale);  // no lip sum refused or backflow
+  CHECK(std::fabs(landed - taken) <= 2.0 * settled * c.delay_s + 1e-10 * c.scale);
+  // The lip's discharge against the critical relation at the window's mean specific energy over
+  // the lip's cells: the critical edge's own local law, which would hold with the link taken away;
+  // the settle and the sums above are what hold the chain. The bound is the edge's own (W251's
+  // case holds the brink's depth within 5 % of critical depth) carried through q's 3/2 power:
+  // (1.05)^(3/2) - 1 = 7.6 %. W251's channel measured 0.46 % on the depth, 0.7 % on q.
   const f64 q_lip = c.window_lip / (window_s * fall.width_m);
   const f64 energy = c.window_energy / static_cast<f64>(c.window_ticks);
   const f64 q_critical = water_state::critical_discharge_m2_per_s(energy, k_g);
@@ -718,6 +812,8 @@ void run_fall(const FallCase& fall) {
     const f64 held = c.link->store_m3();
     const f64 out = c.link->ledger().out_m3;
     ticks(c, 0, 60);
+    // The two hashes hold this case's own skip of a tick of no length (tick() steps no place at a
+    // rate of 0); the store and the out hold the link.
     CHECK(c.reach.solver->state_hash() == reach_hash);
     CHECK(c.pool.solver->state_hash() == pool_hash);
     CHECK(c.link->store_m3() == held);
@@ -746,13 +842,14 @@ void run_fall(const FallCase& fall) {
                                  << ", dropped " << l.dropped_m3 << ", backflow " << l.backflow_m3
                                  << ", late " << l.late_m3);
   CHECK(c.worst_off <= 1e-10 * c.scale);
-  CHECK(std::fabs(account) <= 1e-11 * involved);
+  CHECK(std::fabs(account) <= 18.0 * static_cast<f64>(c.tick_count) * k_eps * involved);
   CHECK(l.refused_m3 == 0.0);
   CHECK(l.merges == 0u);
   CHECK(l.late_m3 == 0.0);
   // The pool took what landed: its sources' sum against the link's out, each tick's rate times its
-  // sub-steps' lengths (at most 8 a tick at four times, so (8 + 4) * 5000 * 1.1e-16 = 7e-12).
-  CHECK(std::fabs(c.pool.solver->ledger().source_m3 - l.out_m3) <= 1e-11 * l.out_m3);
+  // sub-steps' lengths (at most 8 a tick at four times, so (8 + 4) n ulps, doubled).
+  CHECK(std::fabs(c.pool.solver->ledger().source_m3 - l.out_m3) <=
+        24.0 * static_cast<f64>(c.tick_count) * k_eps * l.out_m3);
 }
 
 }  // namespace

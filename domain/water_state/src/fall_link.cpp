@@ -66,6 +66,7 @@ f64 FallLink::store_m3() const noexcept {
 f64 FallLink::release(f64 tick_s) noexcept {
   if (!positive_finite(tick_s) || count_ == 0) return 0.0;
   f64 total = 0.0;
+  f64 lost = 0.0;  // what the pieces' sum rounded away, by Knuth's two-sum
   for (u32 k = 0; k < count_; ++k) {
     u32 slot = head_ + k;
     if (slot >= capacity_) slot -= capacity_;
@@ -102,7 +103,11 @@ f64 FallLink::release(f64 tick_s) noexcept {
       e.end_s = e.span_s;
     }
     if (overdue > 0.0) ledger_.late_m3 += held * overdue;
-    total += piece;
+    const f64 sum = total + piece;
+    const f64 piece_part = sum - total;
+    const f64 total_part = sum - piece_part;
+    lost += (total - total_part) + (piece - piece_part);
+    total = sum;
   }
   // Windows are ordered and end in order, so what has wholly landed is the ring's oldest.
   while (count_ > 0 && ring_[head_].span_s == 0.0) {
@@ -111,6 +116,7 @@ f64 FallLink::release(f64 tick_s) noexcept {
     --count_;
   }
   ledger_.out_m3 += total;
+  ledger_.roundoff_m3 += lost;
   return total;
 }
 
