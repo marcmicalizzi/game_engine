@@ -1,10 +1,15 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "R402",
-  "reason": "R402: gfx.md describes the new public headers pipeline_queue.h and pipeline_runner.h, the job scope, the cache-only ask and how a waited job is raised, in one paragraph and two header lines; the rules' detail and reasons are on the design page and in the header",
+  "reason": "R402: gfx.md describes the new public headers pipeline_queue.h and pipeline_runner.h, the job scope, the cache-only ask and how a waited job is raised; part 3: the renderer's pipeline queue, its gate on a tile's mesh, its counts in the summary and their pages",
   "date": "2026-12-16",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/subsystems/gfx.md": 2915
+    "renderer.gpu_scene_h.lines": 21,
+    "engine_view.main_cpp.lines": 2,
+    "engine_view.run_offscreen.lines": 2,
+    "page:docs/subsystems/renderer.md": 4351,
+    "page:docs/subsystems/gfx.md": 2915,
+    "page:docs/subsystems/world.md": 543
   }
 }

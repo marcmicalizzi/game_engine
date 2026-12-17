@@ -886,6 +886,8 @@ bool lod_occluded_foliage_only_tunable() noexcept;
 // `renderer.cull.pair_table` (true since R173): a cull run over every pair reads a pair's instance
 // from the pair table (W6) rather than search; off searches (renderer.md, "Where the table costs
 // more than the search: a card at idle clocks").
+// `renderer.pipelines.queue` (R402; scene_renderer.h, "The pipeline queue"): off by default.
+bool pipeline_queue_tunable() noexcept;
 bool cull_pair_table_tunable() noexcept;
 // `renderer.cull.instances` (true): every cull run tests each instance's sphere first and culls
 // only the survivors' pairs, with no lookup (R16, R173; renderer.md, "The cull culls instances

@@ -28,11 +28,13 @@
 #include <core/base/macros.h>
 #include <core/base/types.h>
 #include <core/containers/vector.h>
+#include <core/json/json_value.h>
 #include <core/math/math.h>
 #include <domain/gfx/display.h>
 #include <domain/gfx/frame.h>
 #include <domain/gfx/gpu_timer.h>
 #include <domain/gfx/pipeline.h>
+#include <domain/gfx/pipeline_runner.h>
 #include <domain/gfx/ray_visibility.h>
 #include <domain/gfx/render_graph.h>
 #include <domain/gfx/resolve_classes.h>
@@ -56,6 +58,7 @@
 #include <systems/renderer/view_set.h>
 #include <systems/renderer/white_balance.h>
 
+#include <memory>
 #include <span>
 #include <string>
 
@@ -1058,6 +1061,24 @@ class SceneRenderer {
   // names it any more. Refused inside a frame.
   bool admit_mesh(u32 mesh, const PlacementMeshData& data, std::string* error = nullptr);
   bool retire_mesh(u32 mesh, std::string* error = nullptr);
+  // **The pipeline queue** (R402; renderer.md, "A tile's mesh waits for its pipelines";
+  // ADR-0087 decisions 4 to 6 and 10). With `renderer.pipelines.queue` on, read at the load, a
+  // scene with a mesh room makes the pipelines a tile's mesh needs and the load did not make on a
+  // `gfx::PipelineRunner` of its own: `admit_mesh` holds the mesh (false, `mesh_held` true), the
+  // tile goes on drawing what it drew, the set is made off the frame's thread, and `begin_frame`
+  // puts it in at a frame's boundary, after which the mesh is admitted as the load's own would
+  // be. Off: the mesh draws by its fallback (R378), as before, and nothing here is made.
+  bool pipeline_queue_on() const noexcept { return runner_ != nullptr; }
+  // True while `mesh` (the same mesh as `data`, by its source) was held by `admit_mesh` and the set
+  // being made covers what it lacks: asked before an admission, so a held mesh costs a commit a
+  // comparison and no allocation. False once its pipelines are in, or when a new request is due.
+  bool mesh_held(u32 mesh, const PlacementMeshData& data) const noexcept;
+  // Blocks until the queue has nothing pending: for the cases and a host's loading screen, never
+  // the frame's thread. Nothing with the queue off.
+  void drain_pipeline_queue();
+  // The queue's counts, the sets put in and the meshes held: the summary's `load.pipelines.queue`.
+  JsonValue pipeline_queue_json() const;
+
   // **A tile's mesh's texture** (texture.md, "Textures that arrive after the load";
   // `GpuScene::acquire_texture`, `release_texture`): a reference on the built texture of
   // `texture.key`, uploaded without a wait if the scene's table has none — taken before the mesh
@@ -1490,6 +1511,62 @@ class SceneRenderer {
   };
   FrameStepEntry frame_steps_[k_max_frame_steps];
   u32 frame_step_count_ = 0;
+
+  // ---- the pipeline queue (R402; scene_renderer_queue.cpp) ----------------------------------
+  // The pipelines whose choice a tile's facts change: the resolve, its linear twin, the half-rate
+  // sun pass, the sun pass and the bounce's sample, each made only where the load made its own.
+  struct FactPipelines {
+    gfx::PipelineHandle resolve;
+    gfx::PipelineHandle resolve_linear;
+    gfx::ComputePipeline half_sun;
+    gfx::ComputePipeline sun_pass;
+    gfx::ComputePipeline gi_sample;
+    void destroy(const gfx::Device& device) noexcept;
+  };
+  // One set being made. Formed on the frame's thread before its `want`; read and written by the
+  // runner's thread (`make_fact_set`) until its region is ready or failed, which the runner's lock
+  // orders; then the frame's thread's again.
+  struct FactSet {
+    u32 facts = 0;  // `k_scene_fact_*` over the load's that the set draws: the region's id
+    gfx::PipelineKey key = 0;
+    ScenePipelineFacts pipeline_facts;
+    const gfx::Shader* resolve = nullptr;
+    const gfx::Shader* half = nullptr;  // where the resolve traces shadows
+    const gfx::Shader* gi = nullptr;    // where the bounce is on
+    bool one_draw = false;
+    bool linear = false;
+    bool refused = false;  // a module could not be had: held for good, said once
+    bool said = false;
+    FactPipelines made;
+    std::string error;  // the maker's
+  };
+  struct HeldMesh {
+    u64 source = 0;  // `PlacementMeshData::source.source_hash` of the mesh held
+    u32 facts = 0;   // what it lacked
+  };
+  bool create_pipeline_queue(std::string* error);
+  static bool hold_for_facts(void* context, u32 facts);
+  static bool make_fact_set(void* context, const gfx::PipelineJob& job);
+  void request_fact_set(u32 lack);
+  bool make_fact_pipelines(FactSet& set) const;
+  void adopt_fact_set();
+  void drop_fact_set() noexcept;
+  // The resolve's pipeline as the frame, its linear twin and the queue each describe it.
+  static gfx::GraphicsPipelineDesc resolve_desc_of(const gfx::Shader& resolve,
+                                                   const gfx::Specialization& specialization,
+                                                   gfx::Format format,
+                                                   gfx::PipelineLayoutHandle layout) noexcept;
+  gfx::Specialization fact_specialization(const ScenePipelineFacts& facts) const;
+  gfx::Specialization gi_sample_specialization(const ScenePipelineFacts& facts) const;
+  std::unique_ptr<gfx::PipelineRunner> runner_;
+  FactSet pending_;
+  FactPipelines retired_;  // the set a swap took out, until the frames that drew with it are done
+  u64 retired_at_ = 0;     // `submitted_` at that swap
+  bool retired_held_ = false;
+  u32 made_facts_ = 0;  // the facts adopted over the load's
+  u32 swaps_ = 0;
+  u64 holds_ = 0;
+  Vector<HeldMesh> held_;  // per slot of the mesh room
 
   const gfx::Device* device_ = nullptr;
   GpuScene* scene_ = nullptr;

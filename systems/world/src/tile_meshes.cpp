@@ -534,10 +534,20 @@ TileMeshes::Admit TileMeshes::admit(u32 slot) {
     entry.refused = commit_;
     return Admit::no_room;
   }
+  // R402: held for its pipelines, as it was at the last commit: asked before its reservation is
+  // let go, so a held mesh keeps what it holds and costs the sink a comparison.
+  if (sink_.held != nullptr && sink_.held(sink_.context, scene_mesh(slot), entry.data)) {
+    ++stats_.held;
+    return Admit::not_ready;
+  }
   const i64 start = time::monotonic_ns();
   std::string why;
   reserve(entry, false);  // in, or failed: either way it holds no room of the table's
   if (sink_.admit != nullptr && !sink_.admit(sink_.context, scene_mesh(slot), entry.data, &why)) {
+    if (sink_.held != nullptr && sink_.held(sink_.context, scene_mesh(slot), entry.data)) {
+      ++stats_.held;  // held now: built, its textures in, waiting for its pipelines (R402)
+      return Admit::not_ready;
+    }
     entry.state.store(State::failed, std::memory_order_release);
     entry.error = why;
     --stats_.waiting;

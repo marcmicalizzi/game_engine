@@ -3504,6 +3504,8 @@ int run_offscreen(Options& options, Interactive& interactive) {
     }
     summary.load =
         view::with_micromaps(load_summary(scene_data.load, device, early_resolve), scene);  // R207
+    if (JsonValue* made = summary.load.find("pipelines"))  // R402: the queue's, beside them
+      made->set("queue", view_renderer.pipeline_queue_json());
     summary.runs = g_report.runs = renderer::runs_summary(view_renderer.stats());  // T216
     if (startup.on()) {
       std::string why;

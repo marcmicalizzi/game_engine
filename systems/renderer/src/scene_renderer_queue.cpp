@@ -1,0 +1,339 @@
+// The pipeline queue in the renderer (roadmap R402, its third part; ADR-0087 decisions 4 to 6 and
+// 10; docs/subsystems/renderer.md, "A tile's mesh waits for its pipelines").
+//
+// A tile's mesh can bring four facts the load's pipelines were not made for (a stochastic, a
+// projected, a declared-specular or a smooth material: `GpuScene::admit_mesh`). Before R402 the
+// mesh drew by a fallback for them and the fact was recorded for the next load (R378). With
+// `renderer.pipelines.queue` on, the mesh is held instead: the tile goes on drawing what it drew
+// (its last build, or nothing of that tile's placements, as while a mesh is still being built),
+// the pipelines whose choice those facts change are made by a `gfx::PipelineRunner` on its own
+// thread, cache-only first where the device offers it, and the frame that finds them made swaps
+// them in at its start and turns the scene's facts on, after which the mesh is admitted with its
+// own materials. Nothing is drawn wrong and nothing is made on the frame's thread.
+//
+// **One set at a time.** The facts only grow (a load's, then what tiles bring), there are four of
+// them, and the set is one queue entry made by one job: the resolve's module is the cost (a cold
+// compile of 95 s on the development desktop for the stochastic resolve), and the four small
+// passes beside it come from the driver's cache in milliseconds. A fact that arrives while a set
+// is being made waits for that set to be put in and is asked for then (`mesh_held`).
+//
+// **What the frame's thread does**: forms the set and asks for it once (a module may be loaded and
+// names are copied: once a set, never in a steady frame), asks one region's state a frame under
+// the runner's lock while a set is pending, and swaps five handles at a frame's boundary. The
+// pipelines a swap takes out are destroyed once the frames that drew with them are done.
+
+#include <systems/renderer/scene_renderer.h>
+
+#include <core/hash/hash.h>
+#include <core/log/log.h>
+#include <systems/renderer/frame_pass.h>
+#include <systems/renderer/scene_facts.h>
+#include <systems/renderer/settings.h>
+
+#include <renderer_log.h>
+#include <resolve_classes.h>
+#include <string>
+#include <string_view>
+#include <utility>
+
+namespace engine::renderer {
+
+void SceneRenderer::FactPipelines::destroy(const gfx::Device& device) noexcept {
+  if (resolve.valid()) gfx::destroy_pipeline(device, resolve);
+  if (resolve_linear.valid()) gfx::destroy_pipeline(device, resolve_linear);
+  resolve = resolve_linear = {};
+  if (half_sun.pipeline.valid()) gfx::destroy_compute_pipeline(device, half_sun);
+  if (sun_pass.pipeline.valid()) gfx::destroy_compute_pipeline(device, sun_pass);
+  if (gi_sample.pipeline.valid()) gfx::destroy_compute_pipeline(device, gi_sample);
+  half_sun = sun_pass = gi_sample = {};
+}
+
+// The resolve's pipeline as every maker of it describes it: the frame's own, its linear twin and
+// the queue's (the module and its specialization from `resolve_pipeline_choice`).
+gfx::GraphicsPipelineDesc SceneRenderer::resolve_desc_of(const gfx::Shader& resolve,
+                                                         const gfx::Specialization& specialization,
+                                                         gfx::Format format,
+                                                         gfx::PipelineLayoutHandle layout) noexcept {
+  gfx::GraphicsPipelineDesc desc;
+  desc.vertex = resolve.module;
+  desc.vertex_entry = "vs_fullscreen";
+  desc.fragment = resolve.module;
+  desc.fragment_entry = "fs_resolve";
+  desc.layout = layout;
+  desc.color_format = format;
+  desc.specialization = specialization;
+  return desc;
+}
+
+// The constants the half-rate sun pass, the sun pass and the bounce share with the resolve (R126,
+// R283, R69): of the facts a tile can bring, the declared reflectance and the projection.
+gfx::Specialization SceneRenderer::fact_specialization(const ScenePipelineFacts& facts) const {
+  return resolve_specialization(facts.foliage, light_cap_, facts.specular, false, false,
+                                facts.projection);
+}
+
+// The bounce's sample (R347, R389): the one bit of the resolve's word it reads, the lamps at its
+// hits and their webs, only where its hits are lit by lamps at all.
+gfx::Specialization SceneRenderer::gi_sample_specialization(const ScenePipelineFacts& facts) const {
+  return resolve_diagnosed(
+      fact_specialization(facts),
+      resolve_diagnose_ & ((resolve_diagnose_ & gfx::k_resolve_diagnose_hit_lamps) != 0u
+                               ? (gfx::k_resolve_diagnose_hit_lamps | gfx::k_resolve_diagnose_webs)
+                               : 0u));
+}
+
+// At the load, after its own list: only with the tunable on and a mesh room (the one way a fact
+// arrives after the load), and only where the resolve is one draw — the resolve by pixel class
+// (R151, a diagnostic) makes pipelines this set does not name, so the queue stays off under it.
+bool SceneRenderer::create_pipeline_queue(std::string* error) {
+  (void)error;  // nothing here fails: a runner that cannot start a thread is the platform's abort
+  if (!pipeline_queue_tunable() || scene_ == nullptr || scene_->mesh_room().slots == 0) return true;
+  const bool one_draw =
+      resolve_one_draw_built(resolve_class_mode_for(resolve_classes_tunable(),
+                                                    scene_->has_masked())) ||
+      resolved_.direct;
+  if (!one_draw) {
+    ENGINE_LOG_INFO(log_renderer, "the pipeline queue stays off",
+                    log::field("reason", "renderer.resolve.classes draws the resolve by class, "
+                                         "whose pipelines the queue's set does not name"));
+    return true;
+  }
+  gfx::PipelineQueueConfig config;
+  config.max_jobs = 1;              // one set at a time (above)
+  config.cold_allowance_bytes = 0;  // one cold compile at a time (ADR-0087 decision 4)
+  config.cache_control = device_->features().pipeline_cache_control;  // decision 10
+  runner_ = std::make_unique<gfx::PipelineRunner>(
+      config, gfx::PipelineMaker{this, &SceneRenderer::make_fact_set});
+  held_.clear();
+  held_.resize(scene_->mesh_room().slots);  // never grows after this
+  scene_->set_fact_gate(GpuScene::FactGate{this, &SceneRenderer::hold_for_facts});
+  ENGINE_LOG_INFO(log_renderer, "the pipeline queue is on",
+                  log::field("cache_only_first", config.cache_control),
+                  log::field("mesh_slots", static_cast<u64>(held_.size())));
+  return true;
+}
+
+// `GpuScene::admit_mesh`'s gate, on the frame's thread between frames: holds a mesh whose facts
+// the drawn pipelines lack, and asks for them when no set is being made.
+bool SceneRenderer::hold_for_facts(void* context, u32 facts) {
+  SceneRenderer& self = *static_cast<SceneRenderer*>(context);
+  if (self.runner_ == nullptr) return false;
+  const u32 lack = facts & ~self.made_facts_;
+  if (lack == 0) return false;  // adopted already: the scene's flags say so, and this is not asked
+  ++self.holds_;
+  if (self.pending_.facts == 0) self.request_fact_set(lack);
+  return true;
+}
+
+void SceneRenderer::request_fact_set(u32 lack) {
+  FactSet& set = pending_;
+  set = FactSet{};
+  set.facts = made_facts_ | lack;
+  ScenePipelineFacts& facts = set.pipeline_facts;
+  facts = pipeline_facts();  // the load's and what was adopted since
+  facts.stochastic = facts.stochastic || (lack & k_scene_fact_stochastic) != 0;
+  facts.projection = facts.projection || (lack & k_scene_fact_projection) != 0;
+  facts.specular = facts.specular || (lack & k_scene_fact_specular) != 0;
+  facts.reflect = facts.reflect || (lack & k_scene_fact_reflect) != 0;
+  const ResolvePipelineChoice choice =
+      resolve_pipeline_choice(facts, resolved_.shadows, resolve_diagnose_);
+  std::string why;
+  set.resolve = shaders_.get(choice.module, &why);
+  if (set.resolve != nullptr && resolved_.shadows)
+    set.half = shaders_.get("resolve_half_sun", &why);
+  if (set.resolve != nullptr && resolved_.gi_mode != GiMode::Off)
+    set.gi = shaders_.get(scene_->has_terrain_materials() ? "gi_update_terrain" : "gi_update",
+                          &why);
+  set.one_draw = true;  // `create_pipeline_queue` keeps the queue off otherwise
+  set.linear = linear_wanted();
+  if (set.resolve == nullptr || (resolved_.shadows && set.half == nullptr) ||
+      (resolved_.gi_mode != GiMode::Off && set.gi == nullptr)) {
+    set.refused = true;  // the meshes stay held, as for a failed entry (decision 6)
+    set.error = why;
+    return;
+  }
+  set.key = hash_combine(set.resolve->hash, static_cast<u64>(set.facts));
+  gfx::PipelineQueueEntryDesc entry;
+  entry.key = set.key;
+  entry.spirv_bytes = static_cast<u64>(set.resolve->spirv.size()) * sizeof(u32);
+  entry.cold_peak_bytes = 0;  // no estimate yet: the allowance's default is one at a time
+  entry.shader = set.resolve->name;
+  entry.entry = "vs_fullscreen/fs_resolve";
+  const gfx::PipelineRegionId region = set.facts;
+  runner_->want(region, &entry, 1);
+  // The mesh is built and its textures are in: its region waits from now, so it is counted late
+  // and its entry goes ahead of anything nobody waits on (decision 4). Asked ahead of the
+  // content, from the regions of R378's record, is the next part's.
+  (void)runner_->wait(region);
+  ENGINE_LOG_INFO(log_renderer, "a tile's mesh waits for its pipelines",
+                  log::field("facts", static_cast<u64>(set.facts)),
+                  log::field("lacked", static_cast<u64>(lack)),
+                  log::field("shader", std::string_view(set.resolve->name)));
+}
+
+// On the runner's thread, inside the job's scope: the set the job's key names.
+bool SceneRenderer::make_fact_set(void* context, const gfx::PipelineJob& job) {
+  SceneRenderer& self = *static_cast<SceneRenderer*>(context);
+  FactSet& set = self.pending_;
+  if (job.key != set.key) return false;  // never: `drop_fact_set` drains before it forgets a set
+  // A cache-only ask the driver refused part-way leaves what it made before the refusal; the cold
+  // job that follows makes the whole set again (those come from the cache).
+  set.made.destroy(*self.device_);
+  set.error.clear();
+  return self.make_fact_pipelines(set);
+}
+
+bool SceneRenderer::make_fact_pipelines(FactSet& set) const {
+  const gfx::Device& device = *device_;
+  gfx::BindlessSet& bindless = scene_->bindless();
+  const ResolvePipelineChoice choice =
+      resolve_pipeline_choice(set.pipeline_facts, resolved_.shadows, resolve_diagnose_);
+  const gfx::Specialization spec = fact_specialization(set.pipeline_facts);
+  const gfx::DescriptorSetLayoutHandle set_layout = bindless.layout();
+  const std::span<const gfx::DescriptorSetLayoutHandle> layouts(&set_layout, 1);
+  std::string* error = &set.error;
+  if (set.one_draw &&
+      !gfx::create_graphics_pipeline(device,
+                                     resolve_desc_of(*set.resolve, choice.specialization,
+                                                     desc_.color_format, bindless.pipeline_layout()),
+                                     set.made.resolve, error)) {
+    return false;
+  }
+  if (set.linear &&
+      !gfx::create_graphics_pipeline(device,
+                                     resolve_desc_of(*set.resolve, choice.specialization,
+                                                     k_frame_pass_format, bindless.pipeline_layout()),
+                                     set.made.resolve_linear, error)) {
+    return false;
+  }
+  if (set.half != nullptr) {
+    if (!gfx::create_compute_pipeline(device, set.half->module, "half_sun_main", layouts,
+                                      sizeof(u64), spec, set.made.half_sun, error)) {
+      return false;
+    }
+    if ((resolve_diagnose_ & gfx::k_resolve_diagnose_sun_pass) != 0u &&
+        !gfx::create_compute_pipeline(
+            device, set.half->module, "sun_pass_main", layouts, sizeof(u64),
+            resolve_diagnosed(spec, set.pipeline_facts.water ? gfx::k_resolve_diagnose_pass_water
+                                                             : 0u),
+            set.made.sun_pass, error)) {
+      return false;
+    }
+  }
+  return set.gi == nullptr ||
+         gfx::create_compute_pipeline(device, set.gi->module, "gi_sample_main", layouts,
+                                      sizeof(gfx::GiStepPush),
+                                      gi_sample_specialization(set.pipeline_facts),
+                                      set.made.gi_sample, error);
+}
+
+// At a frame's start, after its slot's wait and before anything is recorded: the pipelines a swap
+// took out go once the frames that drew with them are done, and a set made since is put in.
+void SceneRenderer::adopt_fact_set() {
+  if (runner_ == nullptr) return;
+  if (retired_held_ && submitted_ >= retired_at_ + frames_.frames_in_flight()) {
+    retired_.destroy(*device_);
+    retired_held_ = false;
+  }
+  if (pending_.facts == 0) return;
+  if (pending_.refused) {
+    if (!pending_.said) {
+      pending_.said = true;
+      ENGINE_LOG_WARN(log_renderer, "a tile's pipelines cannot be made; its meshes stay held",
+                      log::field("facts", static_cast<u64>(pending_.facts)),
+                      log::field("error", std::string_view(pending_.error)));
+    }
+    return;
+  }
+  const gfx::PipelineRegionState state = runner_->region_state(pending_.facts);
+  if (state == gfx::PipelineRegionState::failed) {
+    if (!pending_.said) {
+      pending_.said = true;
+      ENGINE_LOG_WARN(log_renderer, "a tile's pipelines failed; its meshes stay held",
+                      log::field("facts", static_cast<u64>(pending_.facts)),
+                      log::field("error", std::string_view(pending_.error)));
+    }
+    return;
+  }
+  if (state != gfx::PipelineRegionState::ready) return;
+  if (retired_held_) return;  // the last swap's are still in flight: the frame after
+  // The set's handles in, the drawn ones into the set, which becomes the retired set.
+  FactPipelines& made = pending_.made;
+  if (pending_.one_draw) std::swap(pipelines_.resolve, made.resolve);
+  if (pending_.linear) std::swap(pipelines_.resolve_linear, made.resolve_linear);
+  if (pending_.half != nullptr) {
+    std::swap(pipelines_.half_sun, made.half_sun);
+    std::swap(pipelines_.sun_pass, made.sun_pass);
+  }
+  if (pending_.gi != nullptr) std::swap(pipelines_.gi_sample, made.gi_sample);
+  retired_ = made;
+  made = FactPipelines{};
+  retired_at_ = submitted_;
+  retired_held_ = true;
+  scene_->adopt_facts(pending_.facts & ~made_facts_);
+  made_facts_ = pending_.facts;
+  ++swaps_;
+  runner_->release(pending_.facts);
+  const gfx::PipelineQueueCounts counts = runner_->counts();
+  ENGINE_LOG_INFO(log_renderer, "a tile's pipelines are in",
+                  log::field("facts", static_cast<u64>(made_facts_)),
+                  log::field("from_cache", counts.from_cache),
+                  log::field("compiled_cold", counts.compiled_cold),
+                  log::field("longest_wait_ms", static_cast<f64>(counts.longest_wait_us) / 1.0e3));
+  pending_ = FactSet{};
+}
+
+// Before the pipelines are made again (a shader reload) and at `destroy`: a job in flight ends
+// first, since it makes from modules a reload replaces; the set is forgotten, and a mesh still held
+// asks again at its next admission, under the new modules.
+void SceneRenderer::drop_fact_set() noexcept {
+  if (runner_ == nullptr) return;
+  runner_->drain();
+  if (pending_.facts != 0 && !pending_.refused) runner_->release(pending_.facts);
+  pending_.made.destroy(*device_);
+  pending_ = FactSet{};
+}
+
+bool SceneRenderer::mesh_held(u32 mesh, const PlacementMeshData& data) const noexcept {
+  if (runner_ == nullptr || scene_ == nullptr) return false;
+  const u32 first = scene_->mesh_room().first_mesh;
+  if (mesh < first || mesh - first >= held_.size()) return false;
+  const HeldMesh& held = held_[mesh - first];
+  if (held.facts == 0 || held.source != data.source.source_hash) return false;
+  const u32 lack = held.facts & ~made_facts_;
+  // Held while the set being made covers it; otherwise the admission runs and asks (or is held
+  // again by the gate behind a set that does not cover it, until that set is in).
+  return lack != 0 && pending_.facts != 0 && (lack & ~pending_.facts) == 0;
+}
+
+void SceneRenderer::drain_pipeline_queue() {
+  if (runner_ != nullptr) runner_->drain();
+}
+
+JsonValue SceneRenderer::pipeline_queue_json() const {
+  JsonValue out = JsonValue::object();
+  out.set("on", JsonValue(runner_ != nullptr));
+  if (runner_ == nullptr) return out;
+  const gfx::PipelineQueueCounts c = runner_->counts();
+  out.set("cache_asks", JsonValue(c.cache_asks));
+  out.set("from_cache", JsonValue(c.from_cache));
+  out.set("compile_required", JsonValue(c.compile_required));
+  out.set("compiled_cold", JsonValue(c.compiled_cold));
+  out.set("failed", JsonValue(c.failed));
+  out.set("raised", JsonValue(c.raised));
+  out.set("regions_wanted", JsonValue(c.regions_wanted));
+  out.set("regions_late", JsonValue(c.regions_late));
+  out.set("regions_failed", JsonValue(c.regions_failed));
+  out.set("longest_wait_ms", JsonValue(static_cast<f64>(c.longest_wait_us) / 1.0e3));
+  out.set("pending", JsonValue(runner_->pending()));
+  out.set("swaps", JsonValue(swaps_));
+  out.set("holds", JsonValue(holds_));
+  u32 held = 0;
+  for (const HeldMesh& h : held_)
+    held += (h.facts & ~made_facts_) != 0 ? 1u : 0u;
+  out.set("held", JsonValue(held));
+  out.set("facts", JsonValue(made_facts_));
+  return out;
+}
+
+}  // namespace engine::renderer
