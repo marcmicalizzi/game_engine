@@ -641,6 +641,7 @@ void Solver::update_rows(const Inputs& in, f64 dt, u32 begin, u32 end) noexcept 
   const f64 g = config_.gravity;
   const f64 dry = config_.dry_depth_m;
   const f64 rho = config_.water_density;
+  const bool full_implicit = config_.friction_full_implicit;  // W264, hoisted out of the cells
   const f64 area = cell_area_m2();
   const f64 lam = dt / config_.cell_m;
   const f64 edge_volume = dt * config_.cell_m;  // a face's flux times this is m^3
@@ -771,14 +772,19 @@ void Solver::update_rows(const Inputs& in, f64 dt, u32 begin, u32 end) noexcept 
       if (h >= dry) {
         if (manning != nullptr) {
           // Manning's friction, the momenta's source -g n^2 |u| u / h^(1/3), taken implicitly in
-          // |u|'s coefficient: (hu)' = (hu)* / (1 + dt g n^2 |u*| / h^(4/3)).
+          // |u|'s coefficient: (hu)' = (hu)* / (1 + dt g n^2 |u*| / h^(4/3)). Fully implicit
+          // (W264), |u| at the step's end: |hu'| (1 + s |hu'| / |hu*|) = |hu*| with s the same
+          // dt g n^2 |u*| / h^(4/3), whose positive root divides by (1 + sqrt(1 + 4s)) / 2, so a
+          // settled sheet's drive and friction balance exactly at any dt.
           const f64 nn = manning[i];
           const f64 u = hu / h;
           const f64 v = hv / h;
           const f64 sp = std::sqrt(u * u + v * v);
           const f64 cb = cube_root(h);
           const f64 k = g * nn * nn * sp / (h * cb);
-          const f64 denom = 1.0 + dt * k;
+          const f64 stiff = dt * k;
+          const f64 denom =
+              full_implicit ? 0.5 * (1.0 + std::sqrt(1.0 + 4.0 * stiff)) : 1.0 + stiff;
           hu = hu / denom;
           hv = hv / denom;
           const f64 u1 = hu / h;

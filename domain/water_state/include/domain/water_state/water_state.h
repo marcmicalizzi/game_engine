@@ -121,6 +121,10 @@ struct Config {
   /// The film's push reads a falling bed's fall up to this many cells' width (W309): 1 is
   /// ADR-0086's 45 degrees, tan 30 degrees a 30-degree cap, infinity none. Not negative, not NaN.
   f64 push_cap_cells = 1.0;
+  /// Manning's friction over a step (W264): false holds the speed at its value after transport
+  /// (linearly implicit, the card's form); true takes it at the step's end (fully implicit, solved
+  /// in closed form), so a settled sheet stands at Manning's normal depth at any step's length.
+  bool friction_full_implicit = false;
   /// The step is cfl * cell_m / (max(|u| + c) + max(|v| + c)), c = sqrt(g h). Depth stays
   /// non-negative for cfl <= 0.5 (docs/subsystems/water_state.md, "The step's length").
   f64 cfl = 0.45;
