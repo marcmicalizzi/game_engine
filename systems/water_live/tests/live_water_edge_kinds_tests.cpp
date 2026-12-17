@@ -129,3 +129,38 @@ TEST_CASE("water_live: a scene's open flags before version 4 read as Open and as
                                          error));
   CHECK_MESSAGE(error.find("live_water[0].open_east: expected a bool") != std::string::npos, error);
 }
+
+TEST_CASE("water_live: an edge kind the step does not have is refused, by name and by number") {
+  // The schema reads an enumerator by its number as well as its name and takes any byte; the
+  // grammar refuses a number past the last kind and a name not among them, naming the key and
+  // what was written. A number in range reads as that kind.
+  scene::Scene s;
+  std::string error;
+  CHECK_FALSE(
+      scene_gen::read_scene_text(R"({"live_water": [{"name": "a", "north": {"kind": "Outlet"}}]})",
+                                 "name.json", scene_gen::SceneTextOptions{}, s, error));
+  CHECK_MESSAGE(
+      error.find("live_water[0].north.kind: unknown edge kind 'Outlet'") != std::string::npos,
+      error);
+  CHECK_MESSAGE(error.find("Wall, Open, Outflow, Flux, Stage, Critical") != std::string::npos,
+                error);
+  CHECK_FALSE(scene_gen::read_scene_text(R"({"live_water": [{"name": "a", "west": {"kind": 9}}]})",
+                                         "number.json", scene_gen::SceneTextOptions{}, s, error));
+  CHECK_MESSAGE(
+      error.find("live_water[0].west.kind: edge kind 9 is not one of 0 to 5") != std::string::npos,
+      error);
+  scene::Scene by_number;
+  REQUIRE_MESSAGE(
+      scene_gen::read_scene_text(R"({"live_water": [{"name": "a", "west": {"kind": 2}}]})",
+                                 "two.json", scene_gen::SceneTextOptions{}, by_number, error),
+      error);
+  REQUIRE(by_number.live_water.size() == 1);
+  CHECK(by_number.live_water[0].west.kind == scene::LiveWaterEdgeKind::Outflow);
+  // A block made in code is held to the same kinds.
+  scene::LiveWater block = edge_block();
+  block.south.kind = static_cast<scene::LiveWaterEdgeKind>(9);
+  water_live::DomainDesc d;
+  CHECK_FALSE(water_live::domain_from_block(block, d, &error));
+  CHECK_MESSAGE(error.find("live_water.south.kind 9 is not an edge kind") != std::string::npos,
+                error);
+}

@@ -236,6 +236,21 @@ TEST_CASE("water_live: a channel that runs in through an edge is a source of its
   CHECK_FALSE(d.inflows[0].taken);
   CHECK(d.source_m_per_s.empty());
   CHECK(d.discharge_m3s == 0.0);
+  // Through an outflow-only edge it is taken, as through a wall (W279: the edge lets nothing in of
+  // its own); through a flux edge it is not, since that edge brings in its own discharge.
+  block.south.kind = scene::LiveWaterEdgeKind::Outflow;
+  REQUIRE_MESSAGE(water_live::domain_from_block(block, d, &error, nullptr, &waters), error);
+  REQUIRE(d.inflows.size() == 1);
+  CHECK(d.inflows[0].taken);
+  CHECK(d.discharge_m3s == doctest::Approx(0.3));
+  CHECK(d.source_m_per_s[0 * 8 + 2] == doctest::Approx(0.3));
+  block.south.kind = scene::LiveWaterEdgeKind::Flux;
+  block.south.discharge_m3s = 0.1f;
+  REQUIRE_MESSAGE(water_live::domain_from_block(block, d, &error, nullptr, &waters), error);
+  REQUIRE(d.inflows.size() == 1);
+  CHECK_FALSE(d.inflows[0].taken);
+  CHECK(d.source_m_per_s.empty());
+  block.south.discharge_m3s = 0.0f;
   block.south.kind = scene::LiveWaterEdgeKind::Wall;
   // Its last stretch at a slant: taken within 60 degrees of the edge's inward normal (50 here),
   // not past it (70).

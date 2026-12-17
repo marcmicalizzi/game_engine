@@ -605,6 +605,11 @@ bool domain_from_block(const scene::LiveWater& block, DomainDesc& out, std::stri
     const scene::LiveWaterEdge& side = *sides[e];
     const std::string at_edge = std::string("live_water.") + k_edge_names[e];
     const f64 q = static_cast<f64>(side.discharge_m3s);
+    // A scene's read refuses a kind past the last; a block made in code is held to it here, since
+    // the step would run one as a wall while the meets and the inflows took it for something else.
+    if (static_cast<u32>(side.kind) > static_cast<u32>(scene::LiveWaterEdgeKind::Critical))
+      return fail(error, at_edge + ".kind " + std::to_string(static_cast<u32>(side.kind)) +
+                             " is not an edge kind (0 to 5)");
     if (side.kind == scene::LiveWaterEdgeKind::Flux) {
       if (!(q >= 0.0) || !std::isfinite(q))
         return fail(error, at_edge + ".discharge_m3s must be a finite discharge, 0 or above");

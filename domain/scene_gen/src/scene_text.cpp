@@ -54,6 +54,11 @@ bool prepare_live_water(JsonValue& value, schema::ReadContext& ctx, void*) {
   static constexpr const char* k_sides[4] = {"west", "east", "south", "north"};
   static constexpr const char* k_open_keys[4] = {"open_west", "open_east", "open_south",
                                                  "open_north"};
+  // `LiveWaterEdgeKind`'s names in its order (schemas/scene.schema), 0 to 5.
+  static constexpr const char* k_edge_kinds[6] = {"Wall", "Open",  "Outflow",
+                                                  "Flux", "Stage", "Critical"};
+  static constexpr const char* k_edge_kinds_said =
+      "one of Wall, Open, Outflow, Flux, Stage, Critical (0 to 5)";
   bool ok = true;
   JsonValue::Array& areas = value.as_array();
   for (u32 i = 0; i < areas.size(); ++i) {
@@ -85,6 +90,37 @@ bool prepare_live_water(JsonValue& value, schema::ReadContext& ctx, void*) {
         side.set("kind", JsonValue(std::string("Open")));
         area.set(k_sides[s], std::move(side));
       }
+    }
+    // A kind the step does not have is refused here, naming the key and what was written: the
+    // schema reads an enumerator by number too and takes any byte, which the step would run as a
+    // wall while the meets and the inflows took it for something else (W279).
+    for (u32 s = 0; s < 4; ++s) {
+      const JsonValue* side = area.find(k_sides[s]);
+      const JsonValue* kind = side != nullptr && side->is_object() ? side->find("kind") : nullptr;
+      if (kind == nullptr) continue;
+      std::string refusal;
+      std::string_view name;
+      i64 number = 0;
+      if (kind->get_string(name)) {
+        bool known = false;
+        for (const char* k : k_edge_kinds)
+          known = known || name == k;
+        if (!known) refusal = "unknown edge kind '" + std::string(name) + "': " + k_edge_kinds_said;
+      } else if (kind->get_i64(number) && (number < 0 || number > 5)) {
+        refusal =
+            "edge kind " + std::to_string(number) + " is not one of 0 to 5: " + k_edge_kinds_said;
+      }
+      if (refusal.empty()) continue;
+      ctx.push_field("live_water");
+      ctx.push_index(i);
+      ctx.push_field(k_sides[s]);
+      ctx.push_field("kind");
+      ctx.error(refusal);
+      ctx.pop();
+      ctx.pop();
+      ctx.pop();
+      ctx.pop();
+      ok = false;
     }
   }
   return ok;
