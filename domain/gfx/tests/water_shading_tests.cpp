@@ -485,7 +485,7 @@ TEST_CASE("material resolve: the water branch matches its CPU reference") {
             return depth > 0.0 ? wet::bed_of_dry(a, top, cos_bed) : a;
           };
           const ref::Dvec3 albedo{bed(dry.x), bed(dry.y), bed(dry.z)};
-          const ref::Dvec3 mirror =
+          const ref::Dvec3 film_mirror =
               sky_ref * ((depth > 0.0 ? 1.0 - top : 0.0) *
                          ref::env_specular(ref::splat(wet::k_film_f0), wet::k_film_roughness,
                                            std::max(ref::dot(n_b, v), 0.0))
@@ -495,12 +495,12 @@ TEST_CASE("material resolve: the water branch matches its CPU reference") {
               wref::volume(o, path, n_b, albedo, sun_ref, ref::splat(1.0), 1.0, 1.0, ambient, top);
           linear =
               wref::radiance_volume(w, n, v, from_edge, sun_ref, ref::splat(1.0), sky_ref, under) +
-              mirror;
+              film_mirror;
           const ref::Dvec3 under_dry =
               wref::volume(o, path, n_b, dry, sun_ref, ref::splat(1.0), 1.0, 1.0, ambient, top);
           linear_dry = wref::radiance_volume(w, n, v, from_edge, sun_ref, ref::splat(1.0), sky_ref,
                                              under_dry) +
-                       mirror;
+                       film_mirror;
         } else {
           linear =
               wref::radiance(w, n, v, from_edge, depth, sun_ref, ref::splat(1.0), ambient, sky_ref);
