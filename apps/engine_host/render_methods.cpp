@@ -1688,9 +1688,7 @@ bool render_evaluate(protocol::Context& ctx, const protocol::RenderEvaluateParam
   out.width = realtime.width;
   out.height = realtime.height;
   out.samples = reference.samples;
-  // Both renders' integrator time, as the seconds are both renders' wall (R407): `direct` is a
-  // default frame, zero in each, when `direct_only` is off.
-  out.reference_trace_ms = reference.trace_ms + direct.trace_ms;
+  out.reference_trace_ms = reference.trace_ms;
   out.reference_seconds = reference.seconds + direct.seconds;
   fill_stats(scene->view->stats(), scene->view->views(), out.stats);
   fill_ground(*scene, out.stats);

@@ -94,14 +94,10 @@ struct ReferenceSettings {
 struct ReferenceFrame {
   u32 width = 0;
   u32 height = 0;
-  u32 samples = 0;   // samples per pixel actually accumulated
-  Vector<f32> hdr;   // 4 per pixel: linear rgb, then the sample count
-  Vector<u8> color;  // 4 per pixel, RGBA8
-  // GPU milliseconds of the integrator alone, summed over the batches: each batch's one dispatch
-  // between two timestamps of `timer_`, read at the head of the next submission (renderer.md,
-  // "Cost."). Not the real-time frame's `Stats::trace_ms()`, the primary rays' pass of the frame
-  // drawn first, which a capture's reply also carries under that name (R407).
-  f64 trace_ms = 0.0;
+  u32 samples = 0;        // samples per pixel actually accumulated
+  Vector<f32> hdr;        // 4 per pixel: linear rgb, then the sample count
+  Vector<u8> color;       // 4 per pixel, RGBA8
+  f64 trace_ms = 0.0;     // GPU milliseconds of the integrator alone, summed over the batches
   f64 seconds = 0.0;      // wall time of render(), including the real-time frame and the readbacks
   u32 visible_pairs = 0;  // the cut the structures were built from, which `finest` changes
 };

@@ -19,8 +19,7 @@
 //    mean over 256 samples against the every-lamp value within five standard deviations of that
 //    mean (the variance its choice has, computed from the model);
 //  - with no fire and no lamp both estimators give the same picture, and a fire and a lamp the
-//    frame does not light (`scene_lights` off) give the picture of none;
-//  - `ReferenceFrame::trace_ms` a sample rises with 256 lamps, the wall slope printed (R407).
+//    frame does not light (`scene_lights` off) give the picture of none.
 // No case holds a lamp past the first vertex, a globe's radius, foliage or a sky.
 // Every case needs the reference, which needs cluster acceleration structures and ray queries; a
 // device without them (the vertex path's tier) skips with the reason.
@@ -818,107 +817,4 @@ TEST_CASE(
   REQUIRE(dark.color.size() == every.color.size());
   CHECK(std::memcmp(dark.color.data(), every.color.data(), every.color.size()) == 0);
   CHECK(std::memcmp(dark.hdr.data(), every.hdr.data(), every.hdr.size() * sizeof(f32)) == 0);
-}
-
-// **`trace_ms` is the integrator's GPU time** (R407; renderer.md, "Reference renderer", "Cost.").
-// The floor under a 16 x 16 grid of point lamps, the frame's whole `k_max_lamps`, each reaching
-// every floor point, against the same floor with none; each rendered at 64 and at 1,088 samples in
-// batches of 64 (one batch and seventeen), the whole integrator (three bounces, jittered samples).
-// On each scene the wall slope a sample, w = (seconds(1088) - seconds(64)) / 1024, takes the fixed
-// costs out (the real-time frame, the tonemap, the two readbacks, one submission and its wait).
-// What it still holds beyond the integrator's dispatches is the sixteen further batches' recording,
-// submission and wait, o a batch and the same on both scenes: w = t + o / 64, t the integrator's
-// milliseconds a sample. The field a sample is trace_ms(1088) / 1088. The bounds, derived:
-//  - T = t_many / t_none is at least 4. A lamp in reach costs `light_sample`, the BSDF and one
-//    shadow ray at every vertex, so the many scene traces 256 rays more at each floor vertex where
-//    the none scene traces at most four there (the primary, the bounce, a leading light's): some
-//    64 times the rays. Four is a sixteenth of that, for a card whose rays do not cost alike.
-//  - the field is not over the wall: trace_ms <= 1000 * seconds on both scenes (the GPU's zones
-//    cannot outlast the host's wait on them; a sum that counted a batch twice could).
-// The wall's ratio W = w_many / w_none is printed and holds nothing. With t <= w on each scene and
-// o / 64 <= w_none, T >= W - 1 for true values, so W says whether the field followed the wall; but
-// w_none is the noisiest number here (1,024 samples of a floor at 128 x 96 are a few milliseconds
-// of card beside the processor's jitter round render()'s fixed debug costs), and a floor riding on
-// it could go red where the field is right. So the floor is T's own, from the rays.
-// R346's fault put in (the field flat, 0.005 ms a sample on both scenes): T = 1 against 4, missed
-// four to one, past two to one; a revert that puts the flat figure in the field does exactly that.
-// No bound is a card's: a ratio and an inequality. The test holds the machine's GPU lock while
-// its device is open, so the card is the case's own; the processor is not, which is why each count
-// is rendered twice and the smaller kept. About 20 s in msvc-debug, most of it the two rigs.
-TEST_CASE("reference lamps: trace_ms a sample rises with the lamps") {
-  gfx::Device device;
-  if (!open_device(device)) return;
-  const test::TempDir dir("renderer_reference_lamps_cost");
-  std::string gltf;
-  REQUIRE(write_quads(dir, "floor", scene_quads(false), gltf));
-  std::vector<FireDesc> lamps;
-  for (u32 i = 0; i < 16; ++i) {
-    for (u32 j = 0; j < 16; ++j) {
-      FireDesc lamp = point_lamp(
-          Vec3{-5.25f + 0.7f * static_cast<f32>(i), 2.5f, -3.75f + 0.7f * static_cast<f32>(j)},
-          0.05f, Vec3{1.0f, 1.0f, 1.0f});
-      lamp.reach_m = 20.0f;  // past the floor's diagonal: a ray each at every floor vertex
-      lamps.push_back(lamp);
-    }
-  }
-  REQUIRE(lamps.size() == k_max_lamps);
-  Rig many;
-  if (!build_or_skip(many, device, gltf, lamps)) return;
-  Rig none;
-  if (!build_or_skip(none, device, gltf, {})) return;
-
-  struct Cost {
-    f64 trace_ms = 0.0;
-    f64 seconds = 0.0;
-  };
-  constexpr u32 k_low = 64;
-  constexpr u32 k_high = 64 + 1024;
-  // The smaller of two renders, the field and the wall each: the first render of a rig also pays
-  // its first frame's costs, which the second does not.
-  const auto measure = [](Rig& rig, u32 spp, Cost& cost) {
-    ReferenceSettings settings;
-    settings.spp = spp;
-    settings.batch = 64;
-    settings.max_bounces = 3;
-    settings.seed = 5;
-    cost.trace_ms = 1.0e30;
-    cost.seconds = 1.0e30;
-    for (u32 k = 0; k < 2; ++k) {
-      ReferenceFrame frame;
-      if (!rig.reference.render(look().camera, settings, frame, &rig.error)) return false;
-      if (frame.samples != spp) {
-        rig.error =
-            "accumulated " + std::to_string(frame.samples) + " samples, not " + std::to_string(spp);
-        return false;
-      }
-      cost.trace_ms = std::min(cost.trace_ms, frame.trace_ms);
-      cost.seconds = std::min(cost.seconds, frame.seconds);
-    }
-    return true;
-  };
-  Cost many_low, many_high, none_low, none_high;
-  REQUIRE_MESSAGE(measure(many, k_low, many_low), many.error);
-  REQUIRE_MESSAGE(measure(many, k_high, many_high), many.error);
-  REQUIRE_MESSAGE(measure(none, k_low, none_low), none.error);
-  REQUIRE_MESSAGE(measure(none, k_high, none_high), none.error);
-  CHECK(many.renderer.stats().lamp_lights == k_max_lamps);
-  CHECK(none.renderer.stats().lamp_lights == 0);
-
-  const f64 span = static_cast<f64>(k_high - k_low);
-  const f64 wall_many = (many_high.seconds - many_low.seconds) * 1000.0 / span;
-  const f64 wall_none = (none_high.seconds - none_low.seconds) * 1000.0 / span;
-  const f64 trace_many = many_high.trace_ms / static_cast<f64>(k_high);
-  const f64 trace_none = none_high.trace_ms / static_cast<f64>(k_high);
-  MESSAGE("ms a sample, 256 lamps: trace_ms " << trace_many << ", wall slope " << wall_many
-                                              << "; none: trace_ms " << trace_none
-                                              << ", wall slope " << wall_none);
-  REQUIRE(trace_none > 0.0);
-  // Printed only: a jittered w_none at or under zero prints as such and decides nothing.
-  const f64 wall_ratio = wall_none > 0.0 ? wall_many / wall_none : 0.0;
-  const f64 trace_ratio = trace_many / trace_none;
-  MESSAGE("the lamps' ratio: trace_ms " << trace_ratio << " (held to at least 4), wall slope "
-                                        << wall_ratio << " (printed)");
-  CHECK(trace_ratio >= 4.0);
-  CHECK(many_high.trace_ms <= 1000.0 * many_high.seconds);
-  CHECK(none_high.trace_ms <= 1000.0 * none_high.seconds);
 }

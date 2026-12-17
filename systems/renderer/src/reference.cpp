@@ -362,10 +362,9 @@ bool ReferenceRenderer::render(const Camera& camera, const ReferenceSettings& se
           cb.bind_pipeline(gfx::BindPoint::Compute, trace_.pipeline);
           bindless.bind(cb, gfx::BindPoint::Compute);
           cb.push_constants(trace_.layout, gfx::ShaderStage::Compute, 0, sizeof(u64), &address);
-          // The batch's one dispatch is the submission's whole work: the marks wait on it (R407).
-          timer_.begin_drained(cb, "trace");
+          timer_.begin(cb, "trace");
           cb.dispatch(groups_x, groups_y, 1);
-          timer_.end_drained(cb);
+          timer_.end(cb);
         },
         error);
     if (!ok) return false;

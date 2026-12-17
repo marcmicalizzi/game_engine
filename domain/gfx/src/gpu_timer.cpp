@@ -204,36 +204,6 @@ void GpuTimer::end(CommandList commands) {
                        vk::native(slots_[current_].pool), end_query);
 }
 
-namespace {
-
-// Every earlier command's every stage before every later command's (R407): no memory is made
-// visible, only the order, which is all a timestamp needs.
-void drain(CommandList commands) {
-  VkMemoryBarrier2 barrier{};
-  barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
-  barrier.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-  barrier.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-  VkDependencyInfo dependency{};
-  dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-  dependency.memoryBarrierCount = 1;
-  dependency.pMemoryBarriers = &barrier;
-  vkCmdPipelineBarrier2(vk::native(commands), &dependency);
-}
-
-}  // namespace
-
-void GpuTimer::begin_drained(CommandList commands, const char* name) {
-  begin(commands, name);
-  // A zone `begin` dropped (out of queries) wrote no mark to wait for.
-  if (open_ends_[depth_ - 1] != k_no_query) drain(commands);
-}
-
-void GpuTimer::end_drained(CommandList commands) {
-  if (depth_ == 0) return;
-  if (open_ends_[depth_ - 1] != k_no_query) drain(commands);
-  end(commands);
-}
-
 f64 GpuTimer::total_ms() const noexcept {
   f64 total = 0.0;
   for (const Zone& z : results_)
