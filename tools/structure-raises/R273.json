@@ -2,7 +2,7 @@
   "format": "engine.structure-raise.v1",
   "name": "R273",
   "reason": "R273 step 3 and the relief look (2026-12-16): the live grid's Manning's n joined from its live area at the load, the relief's stand-in packed into the terrain layers and skipped by the specular count, the frame's relief flag, and the page's account of both",
-  "date": "2026-12-16",
+  "date": "2026-12-17",
   "by": "Marc Micalizzi",
   "deltas": {
     "renderer.record_frame.lines": 8,
@@ -10,7 +10,7 @@
     "renderer.gpu_scene_h.lines": 3,
     "page:docs/subsystems/renderer.md": 211,
     "page:docs/subsystems/apps.md": 223,
-    "page:docs/subsystems/water.md": 21396,
+    "page:docs/subsystems/water.md": 22515,
     "page:docs/experiments/README.md": 489,
     "page:docs/experiments/live-water-surface-grounding.md": 99
   }
