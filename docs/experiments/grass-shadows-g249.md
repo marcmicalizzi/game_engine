@@ -837,10 +837,44 @@ at the cook) is the same depth darkening for light from every side, and the reso
 it yet (G245, open). The two compose by kind: **the law takes the sun alone, the ao byte the sky's
 and the bounce's light alone**; G245 must not multiply the sun, or the base's sun is taken twice.
 Until G245 lands the base's sky light stays unattenuated, so at a low sun a base reads as lit by
-the sky and not the sun. The law takes the whole canopy's leaf area, the drawn 1–2 % included,
-where the cook's ground takes only the undrawn (`canopy − drawn`): the drawn blades' own shadows
-count twice at most by `exp(−k · 0.08)`, 0.77 at 10° on a law already near 2e-4 at the root, and
-under 0.96 above 30°.
+the sky and not the sun.
+
+**Beside the near casters: refused.** The law takes the whole canopy's leaf area, the drawn blades'
+included, where the cook's ground takes only the undrawn (`canopy − drawn`, `sward.cpp`). How much
+a kind draws (grass kinds, section 6, the measured drawn leaf area against its form's canopy):
+red fescue 0.19 of 4.0, mat-grass 0.14 of 4.0, wavy hair-grass 0.07 of 2.0, bent 0.24 of 2.0 —
+3.5 to 12 % of their canopies — and cocksfoot 2.40 of 4.0 and G237's tall fescue 3.53 of 4.0 (and
+G255's slivers' 1.81 of 4.0, the same section). Under the rays with neither caster on the drawn blades cast no shadow on the grass, and the law is
+the only answer. **Not refused, and open: the cascaded maps.** The caster policy's `{false, 1,
+true}` casts a field kind's rest pose into the nearest cascade, so under `--shadows csm` (and
+`auto` without ray queries) the drawn blades already shade the grass within that cascade's reach,
+and the law counts them twice there as it would beside (d). The refusal does not cover it, because
+on that tier it would turn the law off everywhere; the mend below covers it the same way (the
+cascade's reach in place of the radius). **Wherever the drawn blades cast on the grass** —
+(d)'s near casters (`renderer.sward.caster_m`, with G269's coarser cut under it), (c)'s contact
+march (`renderer.sward.contact_m`), and G274's rung once it lands — the law would take the drawn
+share a second time: on tall fescue at 53° (k = 0.528) the blades leave a base
+`exp(−0.528 · 3.53)` = 0.155 of the sun, the whole canopy's law alone gives 0.121, and the two
+together 0.019. **So the switch is refused there**: `sward_canopy_lai()` reads 0 whenever either
+caster tunable is above 0, the renderer says so once at its making ("canopy attenuation refused
+beside the near casters", with both values), the pipeline is made without the term, and a caster
+switched on later zeroes the frame's words. The case "renderer.sward.canopy_lai is refused beside
+the near casters" holds it (red on the draft before this, where the law ran regardless).
+Refused, a dense kind's base under (d) keeps the drawn blades' 0.155 against the whole canopy's
+0.121, within a factor of 1.3; a thin kind's keeps nearly the full sun, as without the law.
+
+**What the mend would take.** The law should take, where the point's own rays meet the drawn
+blades, only `canopy − drawn` — and the whole canopy past the casters' radius. Two things are
+missing. The mesh's drawn leaf area is known only to the cook (`leaf_area_index` in `cook_sward`,
+`sward.cpp`) and reaches neither the container nor the renderer: it needs a field of the sward's
+container (a new section or a word of an existing one; append-only either way), the loader to
+carry it to a per-mesh word the resolve can read (`gfx::MeshDesc` has no spare one, and the
+density share's band word is the instance's, written per placement), and the canopy's own leaf
+area beside it (today one tunable). And (d)'s choice is per instance, by its origin's distance from
+the eye (`near_field` in `tlas_references.slang`), with no fade band: the resolve would need the
+radius (a word of `ResolveParams`) and the same test on the same operands, so that no ring shows,
+while (c)'s reach is per pixel along the sun's line and has no radius to mirror. The container
+field and the per-mesh word are a stream this row does not grow; it stops at the refusal.
 
 **The floor beside the roots.** The sward's floor folds `exp(−0.5 · canopy LAI)` (about 0.29 at
 2.5) into its albedo for all its light and is not under the law, so with the switch on at a low sun

@@ -240,7 +240,7 @@ renderer early_pipelines_tests.cpp 12  # b96-msvc-debug
 renderer sward_cut_tests.cpp 12  # b96-msvc-debug
 renderer banding_tests.cpp 11  # b96-msvc-debug
 renderer mesh_texture_tests.cpp 11  # b96-msvc-debug
-renderer untraced_tests.cpp 15  # estimate, G250 adds five draws: the build measures it
+renderer untraced_tests.cpp 17  # estimate, G250 adds nine draws: the build measures it
 renderer flythrough_tests.cpp 9  # b96-msvc-debug
 renderer frame_step_tests.cpp 8  # b96-msvc-debug
 renderer frame_targets_tests.cpp 8  # b96-msvc-debug

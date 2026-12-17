@@ -1007,3 +1007,45 @@ TEST_CASE("renderer: renderer.sward.canopy_lai darkens a field pixel by its dept
   CHECK(mid_off == 0);
   CHECK(root_off == 0);
 }
+
+TEST_CASE("renderer: renderer.sward.canopy_lai is refused beside the near casters") {
+  // G250 (docs/experiments/grass-shadows-g249.md, "Beside the near casters: refused"): where the
+  // drawn blades already cast on the grass (renderer.sward.caster_m, or the contact march's
+  // renderer.sward.contact_m), the law would take their leaf area a second time. G237's tall
+  // fescue draws 3.53 of its canopy's 4.0, so at 53 degrees (k = 0.528) the drawn blades' own
+  // shadows leave a base exp(-0.528 * 3.53) = 0.155 of the sun, the whole canopy's law alone
+  // 0.121, and the two together 0.019. No mesh's drawn share reaches the resolve, so the switch
+  // gives way: with either caster on, the root's sun term is the casters' alone, the bytes of the
+  // same run with the leaf area 0. The ids are held equal first. Red where the law runs regardless.
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  for (const bool contact : {false, true}) {
+    Options off{};
+    off.shadows = ShadowMode::Off;
+    off.canopy_fraction = 0.0f;  // the root: the whole canopy above it
+    if (contact) {
+      off.contact_m = 2.0f;
+    } else {
+      off.caster_m = 100.0f;  // the cube's origin is about 6 m from the eye
+    }
+    Options on = off;
+    on.canopy_lai = 2.0f;
+    const Picture p_off = draw(gpu.device, off);
+    REQUIRE(p_off.available);
+    const Picture p_on = draw(gpu.device, on);
+    CHECK(id_differences_of(p_on, p_off) == 0);
+    u32 asked = 0, changed = 0;
+    for (u32 px = 0; px < k_width * k_height; ++px) {
+      if (instance_at(p_off, px) != k_cube || p_off.frame.color[u64{px} * 4] == 0) continue;
+      asked += 1;
+      changed += p_on.frame.color[u64{px} * 4] != p_off.frame.color[u64{px} * 4] ? 1u : 0u;
+    }
+    MESSAGE((contact ? "contact" : "casters") << ": lit cube pixels " << asked
+                                              << ", changed by the leaf area " << changed);
+    CHECK(asked > 200);
+    CHECK(changed == 0);
+  }
+}

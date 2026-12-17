@@ -279,6 +279,10 @@ SwardContact sward_contact_tunables() noexcept {
   return out;
 }
 f32 sward_canopy_lai_tunable() noexcept { return static_cast<f32>(sward_canopy_lai.get()); }
+f32 sward_canopy_lai() noexcept {
+  const bool casters = sward_caster_m_tunable() > 0.0f || sward_contact_tunables().length_m > 0.0f;
+  return casters ? 0.0f : sward_canopy_lai_tunable();
+}
 bool sward_transmission_tunable() noexcept { return sward_transmission.get(); }
 f32 flora_rest_pose_cascades_m_tunable() noexcept {
   return static_cast<f32>(flora_rest_pose_cascades_m.get());

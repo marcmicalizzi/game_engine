@@ -108,7 +108,7 @@ void set_sward_light(gfx::ResolveParams& resolve, u64 motion, u32 records) noexc
   resolve.sward_contact_steps = contact.steps;
   resolve.sward_contact_thickness_m = contact.thickness_m;
   resolve.sward_contact_reach_m = contact.reach_m;
-  const f32 lai = sward_canopy_lai_tunable();
+  const f32 lai = sward_canopy_lai();  // 0 beside the near casters: refused
   const bool canopy = lai > 0.0f && motion != 0;
   resolve.sward_motion = canopy ? motion : 0;
   resolve.canopy_lai_over_d =
@@ -433,7 +433,7 @@ u32 resolve_diagnose_word(bool shadows) noexcept {
   // R316: the measurement form wherever the switch is on; its rays' terms do nothing untraced.
   // G250: the canopy's term in the pipeline only where its leaf area is above 0, on every tier.
   const u32 sweep = (resolve_sweep_tunable() ? gfx::k_resolve_diagnose_sweep : 0u) |
-                    (sward_canopy_lai_tunable() > 0.0f ? gfx::k_resolve_diagnose_canopy : 0u);
+                    (sward_canopy_lai() > 0.0f ? gfx::k_resolve_diagnose_canopy : 0u);
   if (!shadows) return sweep;
   return (resolve_diagnose_tunable() & gfx::k_resolve_diagnose_measure) |
          (sun_pass_tunable() ? gfx::k_resolve_diagnose_sun_pass : 0u) | sweep |
@@ -824,6 +824,12 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   if (sun_pass_tunable() && (resolve_diagnose_ & gfx::k_resolve_diagnose_sun_pass) == 0u) {
     ENGINE_LOG_INFO(log_renderer, "sun pass refused: this resolve traces no sun ray",
                     log::field("shadows", resolved.shadows), log::field("direct", resolved.direct));
+  }
+  if (sward_canopy_lai_tunable() > 0.0f && sward_canopy_lai() == 0.0f) {  // G250: said once
+    ENGINE_LOG_WARN(log_renderer,
+                    "canopy attenuation refused beside the near casters",
+                    log::field("caster_m", sward_caster_m_tunable()),
+                    log::field("contact_m", sward_contact_tunables().length_m));
   }
   const u32 measured = gfx::k_resolve_diagnose_measure | gfx::k_resolve_diagnose_sweep;  // R316
   if ((resolve_diagnose_ & measured) != 0u) {  // R283 M5: said once

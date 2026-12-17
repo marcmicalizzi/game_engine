@@ -934,8 +934,9 @@ float sward_contact(ResolveParams* params, InstanceDesc instance, uint material_
 
 // **The canopy's own attenuation** (G250, G249 candidate a; gfx::ResolveParams::sward_motion and
 // canopy_*; canopy.slang; docs/experiments/grass-shadows-g249.md, "10. The canopy's own attenuation
-// (G250)"). The drawn swards carry 1 to 2 % of a real one's leaf area, so the sun reaches their
-// bases as it reaches no real sward's. A field-kind pixel (the caster policy's `{false, 1, true}`)
+// (G250)"). A drawn sward carries 0.07 to 3.53 of its canopy's 1.5 to 4.0 leaf area (the kinds:
+// grass-kinds.md, section 6), so the sun reaches most of their bases as it reaches no real
+// sward's; beside the near casters the switch is refused (`sward_canopy_lai`). A field-kind pixel (the caster policy's `{false, 1, true}`)
 // whose mesh carries a motion contract takes the sun times the gap law for the leaf area above it:
 // the canopy's, `canopy_lai_over_d`, times its patch's density share where the point stands
 // (`handoff_density_at`, G272 and G278), times the share of it above the point, `1 - h`, h the
