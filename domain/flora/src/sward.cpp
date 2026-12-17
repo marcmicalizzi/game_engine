@@ -489,7 +489,7 @@ bool sward_crown_centres(const Sward& p, Vector<SwardCrown>& out, SwardCrownRepo
                                   : 3 * static_cast<f64>(p.clump_radius_m);
   s.seed = p.seed;  // never the variant: every tile of the set shares its corners and seams
   // The corners' colours, c00 at (-h, -h), c10 at (+h, -h), c01 at (-h, +h), c11 at (+h, +h).
-  u32 colour[4];
+  u32 colour[4] = {0, 0, 0, 0};
   for (u32 k = 0, rest = p.crown_corners; k < 4; ++k, rest /= k_sward_crown_colours)
     colour[k] = rest % k_sward_crown_colours;
   Vector<P2> corner[4];
