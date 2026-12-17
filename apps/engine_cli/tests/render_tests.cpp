@@ -595,11 +595,14 @@ TEST_CASE("render: a camera path flown over the protocol") {
   REQUIRE(run_gpu->find("frames") != nullptr);
   CHECK(number(*run_gpu, "frames") > 0);
   REQUIRE(gpu->is_object());
-  for (const std::string& pass : gpu->as_object().keys()) {
+  for (u32 i = 0; i < gpu->as_object().size(); ++i) {
+    const std::string& pass = gpu->as_object().key_at(i);
     const JsonValue* ms = run_gpu->find(pass);
     REQUIRE_MESSAGE(ms != nullptr, pass);
     f64 value = 0.0;
     CHECK_MESSAGE(ms->get_f64(value), pass);
+    // Filled, not only named: a bucket some flown frame timed is in the run's mean too.
+    if (real(gpu->as_object().value_at(i), "max") > 0.0) CHECK_MESSAGE(value > 0.0, pass);
   }
   CHECK(run_gpu->size() == gpu->size() + 1);  // and nothing but the buckets and `frames`
   CHECK(real(*run_gpu, "total") > 0.0);
