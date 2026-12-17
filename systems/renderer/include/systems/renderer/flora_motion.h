@@ -44,6 +44,7 @@
 #include <core/math/math.h>
 #include <core/math/world.h>
 #include <domain/geometry/cluster_file.h>
+#include <domain/geometry/cluster_lod.h>
 #include <domain/geometry/flora_species.h>
 #include <domain/gfx/cluster_acceleration.h>
 #include <domain/gfx/cluster_cull.h>
@@ -148,6 +149,16 @@ u32 sward_gi_step_flags(const gfx::TlasReferenceParams& references) noexcept;
 // instance's coarser cut as its casters, and `sward_casters` sets `gfx::k_field_caster_coarse`
 // for the same frame. Otherwise z and w are 0 and the raster words are what they were.
 Vec4 sward_cull_raster(f32 sw_px, f32 raster_mode, bool own_records) noexcept;
+// **The caster rungs** (G274; grass-shadows-g249.md, section 10): per mesh of `parts`, the error of
+// its caster rung (the own error of the first cluster `geometry::lod_caster_only` names in the
+// mesh's range of `lod`; a sward's cook builds one only where its recipe asks), 0 for a mesh with
+// none. Returns the meshes that have one: with 0 the renderer uploads no table.
+u32 caster_rung_meshes(std::span<const geometry::ClusterLodDesc> lod,
+                       std::span<const geometry::ClusterMeshPart> parts, Vector<f32>& out);
+// The table a camera run's cull block takes (`gfx::CullParams::caster_rungs`): its address and
+// count where `cull.raster.z` (G269's radius, `sward_cull_raster`) is set and the table is, else
+// zeros, so a frame without the coarser cut writes the bytes it wrote.
+void set_sward_caster_rungs(gfx::CullParams& cull, u64 address, u32 count) noexcept;
 // The error as asked, whatever the frame can keep: what `resolve_settings` warns from when a run
 // sets it without the radius, the ray path or the casters' own records.
 f32 sward_caster_error_m_tunable() noexcept;

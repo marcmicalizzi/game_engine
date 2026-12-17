@@ -254,6 +254,29 @@ Vec4 sward_cull_raster(f32 sw_px, f32 raster_mode, bool own_records) noexcept {
   const Vec2 coarse = sward_coarse(own_records);
   return Vec4{sw_px, raster_mode, coarse.x, coarse.y};
 }
+u32 caster_rung_meshes(std::span<const geometry::ClusterLodDesc> lod,
+                       std::span<const geometry::ClusterMeshPart> parts, Vector<f32>& out) {
+  out.clear();
+  out.resize(static_cast<u32>(parts.size()), 0.0f);
+  u32 count = 0;
+  for (u32 m = 0; m < out.size(); ++m) {
+    const geometry::ClusterMeshPart& part = parts[m];
+    const u64 end = u64{part.first_cluster} + part.cluster_count;
+    if (end > lod.size()) continue;
+    for (u32 c = part.first_cluster; c < static_cast<u32>(end); ++c) {
+      if (!geometry::lod_caster_only(lod[c])) continue;
+      out[m] = lod[c].own_error;  // make_caster_rung gives every cluster of a rung the same one
+      ++count;
+      break;
+    }
+  }
+  return count;
+}
+void set_sward_caster_rungs(gfx::CullParams& cull, u64 address, u32 count) noexcept {
+  const bool on = cull.raster.z > 0.0f && address != 0 && count > 0;
+  cull.caster_rungs = on ? address : 0;
+  cull.caster_rung_count = on ? count : 0u;
+}
 u32 sward_gi_step_flags(const gfx::TlasReferenceParams& references) noexcept {
   return references.field_caster_m > 0.0f &&
                  (references.field_caster_flags & gfx::k_field_caster_sun_only) != 0u

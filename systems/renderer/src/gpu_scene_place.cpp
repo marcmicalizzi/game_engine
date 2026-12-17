@@ -4,6 +4,7 @@
 // call. Its own file so that the hub `gpu_scene.cpp` does not grow for a report.
 
 #include <systems/renderer/gpu_scene.h>
+#include <systems/renderer/flora_motion.h>
 #include <systems/renderer/shadow_cascades.h>
 
 #include <initializer_list>
@@ -23,6 +24,7 @@ void GpuScene::measure_host_reads(const SceneData& data, const ResolvedSettings&
     crown_priors_built_ = true;
   }
   sky_facing_count_ = sky_facing_meshes(data.lod.mesh, data.parts, sky_facing_);
+  caster_rung_count_ = caster_rung_meshes(data.lod.lod, data.parts, caster_rungs_);  // G274
   u32 bins[5] = {};  // up to 32, 48, 64 and 96 triangles, and more
   for (const geometry::ClusterDesc& c : data.lod.mesh.clusters) {
     const u32 t = c.triangle_count;

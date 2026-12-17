@@ -796,3 +796,80 @@ binaries; `<bin>` is the folder holding engine-view, `<L>` the local folder). Fa
 With the sun behind, `path-east.json` in place of `path-west.json`. Look at the bare ground in the
 near right corner facing the sun (the streaks of light between the blades' shadows) and, with the
 sun behind, at the blades just below the lit tips in the lower third of the picture.
+
+## 10. A rung for the sun's rays (G274)
+
+**Row** G274 (2026-12-16). Section 9 left two ends: the cards as the near casters save about 2 ms
+from the west and 2.3 to 3.0 from the east and lose the blades' fine shadows; the coarse ribbons
+keep them and save nothing. This row cooks a rung between, for the casters only. **Written before
+any build or flight**: the derivation and the design are below; the counts and the pictures are
+owed to the handed flights, and nothing here is promised before their pairs.
+
+**What a rung must save.** From section 9's west table, against B (own records, the drawn blades
+casting): the cards save 1.7 ms of span (the resolve 1.26, the bounce's trace 0.52); the coarse
+ribbons, which keep every leaf at two segments instead of three (3,072 triangles a dense patch
+against 5,120), take 0.10 ms off the resolve and 0.18 off the bounce and add 0.24 ms of chain for
+10,843 structures. So **the rays' cost goes with the number of separate leaves they pass, not with
+their triangles**: 40 % fewer triangles in as many leaves bought a fifth of the cost. As a model,
+the trace above the cards' is T = 1.51 ms (resolve 1.17 + bounce 0.34, the ribbons' row less the
+cards') at the near rung's leaf count N, and scales as N; the chain is 0.24 ms for the ribbons'
+structures and scales with the triangles. A rung of one ribbon a run of k leaves at two segments
+then saves, against B, about 1.70 − (1.51 + 0.24) / k ms: **0.83 at k = 2, 1.12 at 3, 1.26 at 4,
+1.41 at 6**. Three is two thirds of the cards' saving; past it each step buys a tenth of a
+millisecond and widens every ribbon by another leaf. `caster_leaves` is the recipe's (2 to 8), so
+the walk can try another; 3 is the flights' and this page's suggestion.
+
+**What shadow it must keep.** The near ground's streaks of light between the blades' shadows, and
+the shade each blade throws on the next below the tips: a pattern whose scale is a leaf's width and
+the spacing of leaves. A run of three leaves of one shoot is one ribbon three leaves wide on the
+first leaf's stem, so the streaks stay leaf-shaped, about three times as wide and as far apart as
+the drawn ones, where the cards' are the silhouettes of 25 cm bake groups. **The cover from above
+holds**: the ribbon's width is the run's summed width, the rule the coarse rung's shoots already
+follow (flora.md, "Grass sward"), so the shadowed share of the ground under a high sun is the
+drawn leaves' to first order; under a low sun a wide ribbon shades less of itself than three apart,
+so the rung's shadow is somewhat lighter where the leaves overlapped (an upper bound on the change,
+read in the pictures).
+
+**Its error, stated.** Measured at the cook, not chosen: for each leaf of a run, the farthest its
+axis lies from the run's first leaf's at the same fine sample (the leaves of a shoot part towards
+their tips), plus half the width the rung adds over the leaf's own; the rung's error is the largest
+over the patch, lifted to just over the coarse rung's (2⁻¹⁰ of it) so the rung stands strictly
+between the coarse ribbons and the cards. **A rung whose error reaches the cards' is not built**
+(the cards stand for the patch at that error already). For G237's tall fescue the cards' error is
+0.1 m and the coarse ribbons' 12 mm; whether a run of three leaves of one shoot stands under 0.1 m
+is the first thing the build settles (the cook's case requires it), and the error goes on this page
+from that run.
+
+**The design.** The recipe's `caster_leaves` (`engine.flora.Sward` version 9, left out of the key
+at 0, so every recipe that does not name it cooks the container it did) appends the rung after the
+chain is fitted; the container build makes it a part of its own at one level and marks its clusters
+with a negative parent error (geometry.md, "A rung the picture never draws"), so no picture, no
+cascade and no streamed cut draws them and nothing in the picture moves. The renderer measures each
+mesh's rung error at the upload into a float a mesh (`caster_rung_meshes`), uploads it only where a
+mesh has one, and a camera run with G269's coarser cut takes it in `gfx::CullParams::caster_rungs`,
+two of the block's three pad words, so the block stays 1,888 bytes and a frame without the cut
+writes the bytes it wrote. In the cull (`caster_rung_error`): for a near field pair, a rung cluster
+casts where `renderer.sward.caster_error_m` lies in [its error, the cards'), and a chain cluster
+whose own error is under the rung's casts nothing once the setting reaches the rung's, so the ladder
+is the coarse ribbons from 12 mm, **the rung from its error**, the cards from 0.1 m. With no table
+the rung casts nothing and the chain casts as in section 9. **Off is today**: no recipe names
+`caster_leaves`, and with it named the picture is the same bytes (the rung is never drawn), the
+caster cut the same until `caster_error_m` reaches the rung's error.
+
+**What it costs a scene that cooks it**: the rung's clusters are pairs like any other, so the cull
+dispatch covers them every frame whether the coarser cut is on or not (about a third of the coarse
+rung's clusters a patch at k = 3, the count the flight's statistics give), and their vertices and
+clusters are resident. A scene that does not name it pays nothing.
+
+**Held by** `geometry: a caster rung's clusters are drawn by no cut` (`authored_levels_tests.cpp`),
+`sward: a caster rung is cooked only where the recipe asks, between ribbons and cards`
+(`sward_tests.cpp`) and `renderer: the caster rungs' table and the cull block's words`
+(`flora_motion_tests.cpp`). The device case that casts a rung on a field cube is owed (DRAFT of the
+row; section 9's cube case is its model).
+
+**Owed to the flights** (G237's meadow as section 9 flew it, a copy of the scene whose sward recipes
+name `caster_leaves` 3, cooked into a root of its own; west and east; B, C at 0.5, and D with the
+error at 0.099, just under the cards', three interleaved pairs each way): the span, the resolve,
+the bounce's trace, the chain, the structures a frame and the board's watts; the pixels changed
+against B and against C by more than 8 and 24 of 255, beside each side's run-to-run figure; the
+cook's rung error; and the owner's walk of D beside C.

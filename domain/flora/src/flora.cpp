@@ -426,7 +426,8 @@ std::string canonical_flora_json(const FloraFile& file) {
            (name == "shared_base" && !file.sward.shared_base) ||
            (name == "species_habit" && !file.sward.species_habit) ||
            (name == "species_width" && !file.sward.species_width) ||
-           (name == "leaf_floor_mm" && file.sward.leaf_floor_mm == 0);  // G298
+           (name == "leaf_floor_mm" && file.sward.leaf_floor_mm == 0) ||  // G298
+           (name == "caster_leaves" && file.sward.caster_leaves == 0);    // G274
   };
   if (JsonValue* sward = canonical.find("sward"); sward != nullptr) {
     JsonValue kept = JsonValue::object();
@@ -817,6 +818,7 @@ bool build_flora_container(const FloraFile& file, const geometry::ClusterLodOpti
   Vector<u32> part_material;
   Vector<u32> part_first_authored;  // the part's first DAG level that is an authored one
   u32 leaf_part = ~0u;              // the part the chain's leaves are
+  u32 leaf_material = 0;            // G274: their material, which a caster rung's part takes
   for (const assets::Primitive& primitive : mesh.primitives) {
     geometry::ClusterLodOptions options = lod;
     options.normal_cones = !mesh.materials[static_cast<u32>(primitive.material)].double_sided;
@@ -835,7 +837,10 @@ bool build_flora_container(const FloraFile& file, const geometry::ClusterLodOpti
     // card, every card in the next level's, the last in the star, so each card switches on its own
     // sub-tree's sphere and the far side of a crown is cards while the near side is leaves.
     const bool nested = leaves && chain.leaf_element.size() * 3u == primitive.index_count;
-    if (leaves) leaf_part = parts.size();
+    if (leaves) {
+      leaf_part = parts.size();
+      leaf_material = static_cast<u32>(primitive.material);
+    }
     bool built = false;
     if (file.species == "roots") {
       // Preserve every terrain station at both rungs; generic decimation can bridge a hollow.
@@ -875,6 +880,27 @@ bool build_flora_container(const FloraFile& file, const geometry::ClusterLodOpti
         leaves ? part.level_cluster_counts.size() - static_cast<u32>(leaf_levels.size()) : ~0u);
     parts.push_back(std::move(part));
     part_material.push_back(static_cast<u32>(primitive.material));
+  }
+  // G274 (flora.md, "The near sward's caster rung"): the rung no picture draws is a part of its own,
+  // its clusters built at one level with nothing simplified (`finest_only`), then marked as a caster
+  // rung's (geometry's `make_caster_rung`: its own error, the cards' negated as its parent's), and
+  // drawn, where a light meets it, in the leaves' material. A mesh with none builds what it did.
+  if (!chain.caster_indices.empty()) {
+    geometry::ClusterLodOptions options = lod;
+    options.normal_cones = !mesh.materials[leaf_material].double_sided;
+    options.finest_only = true;
+    geometry::ClusterLodMesh part;
+    std::string part_error;
+    if (!geometry::build_cluster_lod(mesh.positions, chain.caster_indices, options, part,
+                                     &part_error, attributes) ||
+        !geometry::make_caster_rung(part, chain.caster_error, chain.caster_parent_error,
+                                    &part_error)) {
+      error = "the cluster build refused the sward's caster rung: " + part_error;
+      return false;
+    }
+    part_first_authored.push_back(~0u);
+    parts.push_back(std::move(part));
+    part_material.push_back(leaf_material);
   }
   if (has_tree) {
     // The one transition the parts share is the star's: the bark's hand-over and the impostor's own

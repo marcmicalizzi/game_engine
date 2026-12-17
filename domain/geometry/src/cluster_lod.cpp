@@ -1568,6 +1568,29 @@ bool widen_lod_spheres(ClusterLodMesh& mesh, f32 from_error, Vec4 sphere, std::s
   return true;
 }
 
+bool make_caster_rung(ClusterLodMesh& part, f32 error, f32 parent_error, std::string* why) {
+  const auto fail = [why](const char* what) {
+    if (why != nullptr) *why = std::string("make_caster_rung: ") + what;
+    return false;
+  };
+  if (!(error > 0.0f) || !(parent_error > error) || !(parent_error < k_lod_terminal_error))
+    return fail("needs 0 < error < parent error < the terminal error");
+  if (part.lod.empty() || part.lod.size() != part.mesh.clusters.size())
+    return fail("needs a built part, one record a cluster");
+  for (const ClusterLodDesc& lod : part.lod) {
+    if (lod.level != 0 || lod.parent_error < k_lod_terminal_error)
+      return fail("every cluster must be level 0 and terminal (ClusterLodOptions::finest_only)");
+  }
+  // The parent sphere is the own one: nothing reads it but a test that already passes (a negative
+  // error is acceptable from any sphere), and a sphere of its own keeps the record readable.
+  for (ClusterLodDesc& lod : part.lod) {
+    lod.own_error = error;
+    lod.parent_error = -parent_error;
+    lod.parent = lod.own;
+  }
+  return true;
+}
+
 namespace {
 
 // A stable counting sort of `count` items by `key` (each below `keys`): the items in key order,

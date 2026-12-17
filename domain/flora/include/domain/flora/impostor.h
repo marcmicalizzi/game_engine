@@ -140,6 +140,14 @@ struct TreeLevels {
   u32 leaf_index_end = 0;
   // Every finest leaf triangle's element of the first level (its sub-tree's card), in index order.
   Vector<u32> leaf_element;
+  // G274: a rung no picture draws, built for the near field's caster cut alone (flora.md, "The near
+  // sward's caster rung"): its triangles over the mesh's positions, its error, and the error of the
+  // level above it in the chain (the cards'), which the container build turns into its clusters'
+  // negative parent error (geometry's `make_caster_rung`). Empty, and both errors 0, for none: every
+  // solver but a sward that asks for one (`Sward::caster_leaves`).
+  Vector<u32> caster_indices;
+  f32 caster_error = 0.0f;
+  f32 caster_parent_error = 0.0f;
 };
 
 // How finely the chain is baked: a branch-group card's tile and a whole-tree view's, in texels;
