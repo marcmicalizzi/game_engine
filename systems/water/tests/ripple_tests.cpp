@@ -28,7 +28,7 @@ using namespace engine::renderer;
 
 namespace {
 
-constexpr f64 k_two_pi = 6.283185307179586;
+constexpr f64 k_full_turn = 6.283185307179586;
 
 // A tunable set for the case's length and given back after it.
 struct ScopedTunable {
@@ -157,7 +157,7 @@ TEST_CASE("water ripples: the band at 1.7 cm moves at 0.23 m/s, its envelope wit
   const f64 omega_min = std::sqrt(2.0 * g * k_min);  // g k + (σ/ρ) k³ = 2 g k at the minimum
   const f64 k = gfx::water_capillary_k(omega_min);
   CHECK(k == doctest::Approx(k_min).epsilon(1e-12));
-  CHECK(k_two_pi / k == doctest::Approx(0.01713).epsilon(1e-3));
+  CHECK(k_full_turn / k == doctest::Approx(0.01713).epsilon(1e-3));
   const f64 c_min = std::pow(4.0 * g * tension, 0.25);
   CHECK(omega_min / k == doctest::Approx(c_min).epsilon(1e-12));
   CHECK(c_min == doctest::Approx(0.2313).epsilon(1e-3));
@@ -167,10 +167,10 @@ TEST_CASE("water ripples: the band at 1.7 cm moves at 0.23 m/s, its envelope wit
   band.direction = Vec2{1.0f, 0.0f};
   band.k = static_cast<f32>(k);
   band.amplitude = 1e-3f;
-  band.cycles = static_cast<f32>(std::floor(omega_min * gfx::k_water_period_s / k_two_pi + 0.5));
+  band.cycles = static_cast<f32>(std::floor(omega_min * gfx::k_water_period_s / k_full_turn + 0.5));
   band.phase = 0.375f;
   band.group_ratio = static_cast<f32>(gfx::water_group_ratio(k));
-  const f64 lambda = k_two_pi / static_cast<f64>(band.k);
+  const f64 lambda = k_full_turn / static_cast<f64>(band.k);
   // The crests' speed the clock's whole cycles give the band: within 0.5 / 13826 of c_min's.
   const f64 c = lambda * static_cast<f64>(band.cycles) / gfx::k_water_period_s;
   CHECK(c == doctest::Approx(c_min).epsilon(1e-4));
@@ -231,7 +231,7 @@ TEST_CASE("water ripples: every band of a pond's table keeps the relation") {
     const f64 drift =
         std::fabs(cells - static_cast<f64>(w.cycles) * static_cast<f64>(w.group_ratio) / 4.0);
     CHECK(drift <= 0.5);
-    const f64 crests = k_two_pi / k * static_cast<f64>(w.cycles) / gfx::k_water_period_s;
+    const f64 crests = k_full_turn / k * static_cast<f64>(w.cycles) / gfx::k_water_period_s;
     CHECK(crests == doctest::Approx(omega / k).epsilon(5e-3));
     if (w.group_ratio > 0.6f) ++capillary;
   }
