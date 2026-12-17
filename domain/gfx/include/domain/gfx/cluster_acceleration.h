@@ -534,8 +534,18 @@ struct ClusterCacheTables {
   u32 slot_count = 0;  // slot 0 included
   u32 mesh_count = 0;
   u32 reference_capacity = 0;
+  // **Two slot classes** (renderer.md, "The cache's slots by size"; R268), or 0 for one, the cache
+  // before R268. In the block `ClusterRecordParams::cache` names, `other` is the small class's
+  // block and `small_most` the most triangles a cluster of that class holds; in the small block,
+  // `other` is the first and `class_index` 1. Each block has its own slots (at its own stride, its
+  // own slot 0 the inactive structure), owners, stamps, free list, misses, records, destinations,
+  // reference keys, scratch and args; `bases`, `keys` and `references` are one table both name. A
+  // key's class is its cluster's triangle count, so a key's slot is always its class's.
+  u64 other = 0;
+  u32 small_most = 0;
+  u32 class_index = 0;
 };
-static_assert(sizeof(ClusterCacheTables) == 120);
+static_assert(sizeof(ClusterCacheTables) == 136);
 inline constexpr u32 k_cluster_cache_empty = 0xffffffffu;
 inline constexpr u32 k_cluster_cache_claim = 0xfffffffeu;     // a miss this frame, not yet a slot
 inline constexpr u32 k_cluster_cache_overflow = 0xfffffffdu;  // a miss nothing had room for
@@ -560,7 +570,12 @@ inline constexpr u32 k_cluster_cache_scratch_drawn = 1;
 inline constexpr u32 k_cluster_cache_scratch_casters = 2;
 inline constexpr u32 k_cluster_cache_scratch_occupied = 4 + k_cluster_cache_ages;
 inline constexpr u32 k_cluster_cache_scratch_built = k_cluster_cache_scratch_occupied + 1;
-inline constexpr u32 k_cluster_cache_scratch_words = k_cluster_cache_scratch_built + 1;
+// R268: a block's own claims this frame (cleared by the ranges' first pass; with one class the
+// record count's word 6) and the misses it gave slots, which its explicit build reads as its count
+// when the cache has two classes (with one, the record count's word 7, which is the same number).
+inline constexpr u32 k_cluster_cache_scratch_claimed = k_cluster_cache_scratch_built + 1;
+inline constexpr u32 k_cluster_cache_scratch_assigned = k_cluster_cache_scratch_built + 2;
+inline constexpr u32 k_cluster_cache_scratch_words = k_cluster_cache_scratch_built + 3;
 inline constexpr u32 k_cluster_cache_workgroup = 64;
 // The args block's words: the slot scan's, the eviction's, the misses' and the pending references'
 // dispatches, three words each, then the pending references' count (R106: a pass with nothing to do

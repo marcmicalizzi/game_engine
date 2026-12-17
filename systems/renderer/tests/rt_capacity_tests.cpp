@@ -838,6 +838,51 @@ TEST_CASE("rt capacity: the device's budget is scaled by the micromaps' slot gro
   CHECK(rt_device_budget_mib(~u64{0}, 8832, 6144) == k_rt_budget_ceiling_mib);
 }
 
+// **The cache's slots by size** (R268): a cluster's bin is the smallest bound at or over its
+// triangles, and a ceiling shared by two classes gives each its need where both fit and one factor
+// of it where they do not, under the ceiling's bytes and slots. The slot bytes are T129's with
+// micromaps on the RTX 5090 (2,560 at 32 triangles, 8,832 at 124).
+TEST_CASE("rt capacity: the cache's two slot classes share a ceiling by their need") {
+  CHECK(rt_cache_class_bin(1) == 0);
+  CHECK(rt_cache_class_bin(32) == 0);
+  CHECK(rt_cache_class_bin(33) == 1);
+  CHECK(rt_cache_class_bin(48) == 1);
+  CHECK(rt_cache_class_bin(64) == 2);
+  CHECK(rt_cache_class_bin(96) == 3);
+  CHECK(rt_cache_class_bin(97) == 4);
+  CHECK(rt_cache_class_bin(124) == 4);
+  constexpr u64 k_small = 2560;
+  constexpr u64 k_large = 8832;
+  constexpr u64 k_none = 0x7fffffffu;
+  // Both fit: each class its two forms a cluster and its slot 0, as one class has today.
+  const RtCacheClassPlan fits = rt_cache_class_plan(100, 50, k_small, k_large, u64{1} << 30, k_none);
+  CHECK(fits.small_slots == 201);
+  CHECK(fits.large_slots == 101);
+  // Past 256 MiB: the need is 80,001 small and 40,001 large slots, 558,091,392 bytes, so the
+  // factor is 268,435,456 / 558,091,392 = 0.4809955: 38,479.1 and 19,240.3 slots, floored (a unit
+  // either way for the doubles), 268,433,920 bytes. One class at 8,832 bytes holds 30,393.
+  constexpr u64 k_256 = u64{256} << 20;
+  const RtCacheClassPlan cut = rt_cache_class_plan(40000, 20000, k_small, k_large, k_256, k_none);
+  CHECK(cut.small_slots >= 38478);
+  CHECK(cut.small_slots <= 38479);
+  CHECK(cut.large_slots >= 19239);
+  CHECK(cut.large_slots <= 19240);
+  CHECK(u64{cut.small_slots} * k_small + u64{cut.large_slots} * k_large <= k_256);
+  CHECK(u64{cut.small_slots} + cut.large_slots > k_256 / k_large * 18 / 10);  // 1.9 times
+  // The slot ceiling binds alike, slot 0s included.
+  const RtCacheClassPlan slots = rt_cache_class_plan(100, 100, k_small, k_large, u64{1} << 30, 101);
+  CHECK(u64{slots.small_slots} + slots.large_slots <= 101);
+  CHECK(slots.small_slots >= 2);
+  CHECK(slots.large_slots >= 2);
+  // A class with no cluster gets no slot; a ceiling under four slots leaves each its floor.
+  const RtCacheClassPlan one = rt_cache_class_plan(0, 70, k_small, k_large, u64{1} << 30, k_none);
+  CHECK(one.small_slots == 0);
+  CHECK(one.large_slots == 141);
+  const RtCacheClassPlan floor = rt_cache_class_plan(10, 10, k_small, k_large, 1, k_none);
+  CHECK(floor.small_slots == 2);
+  CHECK(floor.large_slots == 2);
+}
+
 // The cluster cache's ceiling follows the device too (R114): a sixty-fourth of the heaps, never
 // under the 256 MiB every card had before nor over 1,024; the tunable, when it is not zero, as
 // given.

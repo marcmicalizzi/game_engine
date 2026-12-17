@@ -153,7 +153,7 @@ ENGINE_EXPECT_SIZE(128, 8, gfx::ClusterDrawParams);
 ENGINE_EXPECT_SIZE(208, 8, gfx::ClusterRecordParams);  // W51-5: run_length, a pad word
 // The cache's tables, read through an address (R101). 120, not 112: the args block its passes
 // are dispatched from, so a pass with nothing to do dispatches no thread (R106).
-ENGINE_EXPECT_SIZE(120, 8, gfx::ClusterCacheTables);
+ENGINE_EXPECT_SIZE(136, 8, gfx::ClusterCacheTables);
 // The keep block a frame past its chain's capacity cuts through (rt_keep.h, R174): the frame's eye,
 // four addresses and the keys' length, read by `clas_records.slang`'s keep passes through
 // `ClusterRecordParams::keep`.

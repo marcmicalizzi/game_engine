@@ -1,0 +1,15 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R268",
+  "reason": "R268: the cluster cache's second slot class wires into the cache's create, its tables and the frame's cache passes, and its page section",
+  "date": "2026-12-16",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.record_frame.lines": 48,
+    "renderer.record_frame.add_pass": 1,
+    "renderer.gpu_scene_cpp.lines": 91,
+    "renderer.gpu_scene_h.lines": 22,
+    "page:docs/subsystems/renderer.md": 1346,
+    "page:docs/experiments/README.md": 385
+  }
+}
