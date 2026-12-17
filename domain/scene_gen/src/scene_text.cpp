@@ -2,14 +2,12 @@
 // grammar"). The one place in the tree that reads `engine.scene.Scene` from text: tools/lint.ps1's
 // `scene-read` rule refuses a read of one anywhere else.
 
-#include <domain/scene_gen/scene_text.h>
-
-#include <domain/scene_gen/water_channel.h>
-
 #include <core/json/json.h>
 #include <core/json/json_value.h>
 #include <core/schema/json_reflect.h>
 #include <core/schema/json_text.h>
+#include <domain/scene_gen/scene_text.h>
+#include <domain/scene_gen/water_channel.h>
 #include <foundation/io/vfs.h>
 
 #include <schemas/scene.h>

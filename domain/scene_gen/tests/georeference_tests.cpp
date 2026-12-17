@@ -19,7 +19,8 @@ using namespace engine::scene_gen;
 
 namespace {
 
-// Through the scene file's one grammar (F55; scene_text.h), as every reader of a scene file reads it.
+// Through the scene file's one grammar (F55; scene_text.h), as every reader of a scene file reads
+// it.
 bool read_scene(std::string_view text, scene::Scene& out, std::string* error = nullptr) {
   std::string why;
   const bool read = read_scene_text(text, "scene", SceneTextOptions{}, out, why);
@@ -159,8 +160,9 @@ TEST_CASE("georeference: the round trip from the map returns its bits at a natio
     u32 exact = 0;
     f64 worst_world = 0.0;
     for (u32 i = 0; i < 20000; ++i) {
-      // Anywhere within 50 km of the origin, at full f64 precision; heights within a factor of two of
-      // the origin's (38 to 114 m about 76 m), where the claim of bits holds (the next case is outside).
+      // Anywhere within 50 km of the origin, at full f64 precision; heights within a factor of two
+      // of the origin's (38 to 114 m about 76 m), where the claim of bits holds (the next case is
+      // outside).
       const MapCoord m{g.origin_easting + (draw.next() * 2.0 - 1.0) * 50000.0,
                        g.origin_northing + (draw.next() * 2.0 - 1.0) * 50000.0,
                        g.origin_height + (draw.next() * 2.0 - 1.0) * 38.0};
@@ -169,8 +171,9 @@ TEST_CASE("georeference: the round trip from the map returns its bits at a natio
                         std::bit_cast<u64>(back.northing) == std::bit_cast<u64>(m.northing) &&
                         std::bit_cast<u64>(back.height) == std::bit_cast<u64>(m.height);
       exact += same ? 1u : 0u;
-      // And from the world: within half an ulp of the map coordinate where it is within a factor of two,
-      // its heights (-424 to 576 m) outside the band and held to an ulp of |y| + |origin| instead.
+      // And from the world: within half an ulp of the map coordinate where it is within a factor of
+      // two, its heights (-424 to 576 m) outside the band and held to an ulp of |y| + |origin|
+      // instead.
       const WorldPos p{(draw.next() * 2.0 - 1.0) * 50000.0, (draw.next() * 2.0 - 1.0) * 500.0,
                        (draw.next() * 2.0 - 1.0) * 50000.0};
       const WorldPos q = world_from_map(g, map_from_world(g, p));
@@ -242,8 +245,9 @@ TEST_CASE("georeference: a scene with no block reads none and writes it as nothi
 }
 
 TEST_CASE("georeference: a height outside the origin's band comes back within an ulp") {
-  // The origin at 76 m; ground at 0.1 m, 10 m, 200 m, 2 km, below sea level and at 0. The difference
-  // and the sum each round there, so these come back within an ulp of |h| + |origin|, not to bits.
+  // The origin at 76 m; ground at 0.1 m, 10 m, 200 m, 2 km, below sea level and at 0. The
+  // difference and the sum each round there, so these come back within an ulp of |h| + |origin|,
+  // not to bits.
   const scene::Georeference g = toronto();
   const f64 heights[] = {0.1, 10.0, 200.0, 2000.0, -12.3, -400.7, 0.0, 1e-9, 37.9, 152.1};
   for (const f64 h : heights) {
@@ -284,8 +288,8 @@ TEST_CASE("georeference: of the eight pairs of axes four are rotations and four 
     CHECK(georeference_mirrored(g) == p.mirrored);
     mirrors += georeference_mirrored(g) ? 1u : 0u;
     // Mirror or not, the point one metre east and one north is measured back as that point.
-    const WorldPos p1 = world_from_map(g, MapCoord{g.origin_easting + 1.0, g.origin_northing + 1.0,
-                                                   g.origin_height});
+    const WorldPos p1 = world_from_map(
+        g, MapCoord{g.origin_easting + 1.0, g.origin_northing + 1.0, g.origin_height});
     const MapCoord m = map_from_world(g, p1);
     CHECK(m.easting == g.origin_easting + 1.0);
     CHECK(m.northing == g.origin_northing + 1.0);

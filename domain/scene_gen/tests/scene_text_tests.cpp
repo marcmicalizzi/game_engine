@@ -55,8 +55,8 @@ TEST_CASE("scene text: an old water channel block reads through its migration, a
   std::string error;
   REQUIRE_MESSAGE(
       read_scene_text(scene_with(k_area, k_old_channel), "old.json", {}, old_block, error), error);
-  REQUIRE_MESSAGE(
-      read_scene_text(scene_with(k_area, k_channel), "new.json", {}, new_block, error), error);
+  REQUIRE_MESSAGE(read_scene_text(scene_with(k_area, k_channel), "new.json", {}, new_block, error),
+                  error);
   REQUIRE(old_block.water_channels.size() == 1);
   CHECK(old_block.water_channels[0].points.size() == 2);
   CHECK(old_block == new_block);
@@ -78,8 +78,8 @@ TEST_CASE("scene text: the water cook's option leaves the channels unread, a bro
 TEST_CASE("scene text: a key given twice refuses the text, naming the key") {
   scene::Scene file;
   std::string error;
-  CHECK_FALSE(read_scene_text("{\n\"name\":\"a\",\n\"name\":\"b\"\n}", "twice.json", {}, file,
-                              error));
+  CHECK_FALSE(
+      read_scene_text("{\n\"name\":\"a\",\n\"name\":\"b\"\n}", "twice.json", {}, file, error));
   CHECK_MESSAGE(error.rfind("twice.json:", 0) == 0, error);
   CHECK_MESSAGE(error.find("'name' is given twice in one object") != std::string::npos, error);
 }

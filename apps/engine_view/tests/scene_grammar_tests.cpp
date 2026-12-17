@@ -1,15 +1,15 @@
 // Every reader of a scene file gives one answer (F55; scene_gen.md, "A scene file's one grammar"):
 // the scene's load (`renderer::read_scene_file`, whose first stage is the grammar,
-// `scene_gen::read_scene_file_text`), the props read before the load (`renderer::read_scene_props`),
-// engine-view's actor read on a `--game` launch (`view::read_scene_actors`) and, where the build has
-// the capability, the world sound's (`world_sound::read_scene_sound`). Each text carries one field
-// read by its shape or one fault, and each was answered two ways before F55: a one-object
-// `live_water` refused by the actor read and the sound stage ("live_water: expected an array"); an
-// old water channel block refused by every reader but the load; a key given twice taken by the
-// actor read and the sound stage, the last one winning, and refused by the load; a format other
-// than engine.scene.v1 taken by every reader but the load. Here, in
-// engine-view's tests, because they are the one target that links the renderer, the game runner's
-// reads and the world sound together.
+// `scene_gen::read_scene_file_text`), the props read before the load
+// (`renderer::read_scene_props`), engine-view's actor read on a `--game` launch
+// (`view::read_scene_actors`) and, where the build has the capability, the world sound's
+// (`world_sound::read_scene_sound`). Each text carries one field read by its shape or one fault,
+// and each was answered two ways before F55: a one-object `live_water` refused by the actor read
+// and the sound stage ("live_water: expected an array"); an old water channel block refused by
+// every reader but the load; a key given twice taken by the actor read and the sound stage, the
+// last one winning, and refused by the load; a format other than engine.scene.v1 taken by every
+// reader but the load. Here, in engine-view's tests, because they are the one target that links the
+// renderer, the game runner's reads and the world sound together.
 
 #include "../game_props.h"
 
@@ -103,12 +103,10 @@ TEST_CASE("scene grammar: every reader of a scene file gives one answer") {
   REQUIRE(io::write_file(object_path, scene_text(std::string(",\"live_water\":") + k_area)) ==
           io::Status::Ok);
   REQUIRE(io::write_file(list_path, scene_text(",\"live_water\":" + list)) == io::Status::Ok);
-  REQUIRE(io::write_file(old_path, scene_text(",\"live_water\":" + list +
-                                              ",\"water_channels\":[" + k_old_channel + "]")) ==
-          io::Status::Ok);
-  REQUIRE(io::write_file(new_path, scene_text(",\"live_water\":" + list +
-                                              ",\"water_channels\":[" + k_channel + "]")) ==
-          io::Status::Ok);
+  REQUIRE(io::write_file(old_path, scene_text(",\"live_water\":" + list + ",\"water_channels\":[" +
+                                              k_old_channel + "]")) == io::Status::Ok);
+  REQUIRE(io::write_file(new_path, scene_text(",\"live_water\":" + list + ",\"water_channels\":[" +
+                                              k_channel + "]")) == io::Status::Ok);
   REQUIRE(io::write_file(twice_path, scene_text(",\"name\":\"again\"")) == io::Status::Ok);
   // A format this build does not read: the load alone refused it before F55.
   const std::string v2_path = tmp.file("v2.json");
@@ -154,13 +152,13 @@ TEST_CASE("scene grammar: every reader of a scene file gives one answer") {
 
   // Refused by all: a format other than engine.scene.v1, in the load's words.
   const Answers other_format = read_all(v2_path);
-  const bool none_read_v2 = !other_format.grammar && !other_format.props && !other_format.actors &&
-                            !other_format.sound;
+  const bool none_read_v2 =
+      !other_format.grammar && !other_format.props && !other_format.actors && !other_format.sound;
   CHECK_MESSAGE(none_read_v2, other_format.why);
   renderer::SceneDesc v2_desc;
   std::string v2_error;
   CHECK_FALSE(renderer::read_scene_file(v2_path, v2_desc, v2_error));
-  CHECK_MESSAGE(v2_error.find("format is 'engine.scene.v2', not engine.scene.v1") !=
-                    std::string::npos,
-                v2_error);
+  CHECK_MESSAGE(
+      v2_error.find("format is 'engine.scene.v2', not engine.scene.v1") != std::string::npos,
+      v2_error);
 }
