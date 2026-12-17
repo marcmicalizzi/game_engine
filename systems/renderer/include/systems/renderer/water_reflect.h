@@ -66,4 +66,10 @@ u32 water_reflect_shadow_flags(u64 frame_index) noexcept;
 // (`resolve_diagnose_of`), read when the renderer is made, so off is the pipeline without it.
 bool water_reflect_lite_tunable() noexcept;
 
+// `renderer.water.live_relief_mm` (0, off; R273, 2026-12-16; water.md, "Thin live water on the
+// ground"): a relief, metres, that the GPU scene packs into every terrain layer's entry for thin
+// live water's film to take its knee at, read when a scene is loaded; 0 packs none. A stand-in
+// for each layer's own relief until a layer declares one, there to be looked at before it is kept.
+f32 water_live_relief_tunable_m() noexcept;
+
 }  // namespace engine::renderer

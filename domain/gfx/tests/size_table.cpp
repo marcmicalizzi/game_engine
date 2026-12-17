@@ -363,7 +363,9 @@ ENGINE_EXPECT_SIZE(648, 8, gfx::WaterSurface);
 // A live body's grid (water_live_grid.h; W192, 2026-11-27), GPU-mirrored by deform.slang's
 // `WaterLiveGrid` and named by a water record's `cache` word: the state's and the bed's
 // addresses, the grid, the level's offset from the datum, the dry depth and the park depth, and
-// four reserved words to a 16-byte stride.
+// the resolve's four words to a 16-byte stride (R273: the instance, the water material, the
+// terrain mesh and, since 2026-12-16, Manning's n in what was the last reserved word; no change of
+// size).
 ENGINE_EXPECT_SIZE(64, 8, gfx::WaterLiveGrid);
 
 // The sky (sky.h; docs/subsystems/gfx.md, "The sky"): the air, the lights, the eye, the celestial

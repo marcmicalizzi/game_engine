@@ -864,3 +864,183 @@ TEST_CASE("material resolve: thin live water's slope keeps its rules at dry cent
   CHECK(bar_same == bar);
   device.destroy();
 }
+
+// **The lobe by the flow, by hand** (R273, 2026-12-16; water.slang, `water_live_slope_rms` and
+// `water_live_dropped`; the policy a judgement call until W365), with no device:
+// - the rms slope is nothing at rest, the calm sheet's 0.015 at Froude 1, linear under it, the
+//   broken front's 0.25 at Froude 2 and held past it, and never falls as the flow quickens;
+// - the variance is nothing with no Manning's n, on a dry sample and on a level surface;
+// - and on a uniform film, 5 mm on a slope of 0.268, the Froude number is the slope's square root
+//   times the depth's sixth root over n sqrt(g), a formula apart from the mirror's (Manning's speed
+//   over sqrt(g h)): 0.0683 / n, so n 0.1 is subcritical (0.68) and n 0.04, the hollow's, is not
+//   (1.71).
+// - the film's knee moves to the ground's relief where one is carried and stays at 2 mm under it,
+//   and the layer's packer writes the relief into the entry's specular word only when one is given.
+TEST_CASE("water: thin live water's lobe by its flow, and its film by the ground's relief") {
+  CHECK(wref::live_slope_rms(0.0) == 0.0);
+  CHECK(wref::live_slope_rms(-1.0) == 0.0);
+  CHECK(wref::live_slope_rms(0.5) == doctest::Approx(0.0075).epsilon(1e-12));
+  CHECK(wref::live_slope_rms(1.0) == doctest::Approx(0.015).epsilon(1e-12));
+  CHECK(wref::live_slope_rms(1.5) == doctest::Approx(0.1325).epsilon(1e-12));
+  CHECK(wref::live_slope_rms(2.0) == doctest::Approx(0.25).epsilon(1e-12));
+  CHECK(wref::live_slope_rms(7.0) == doctest::Approx(0.25).epsilon(1e-12));
+  double last = 0.0;
+  for (u32 i = 0; i <= 400; ++i) {
+    const double rms = wref::live_slope_rms(0.01 * i);
+    CHECK(rms >= last);
+    last = rms;
+  }
+  gfx::WaterLiveGrid g = strip_grid();
+  CHECK(wref::live_dropped(g, 0.005, 0.268, 0.0) == 0.0);
+  for (const f32 n : {0.1f, 0.04f}) {
+    g.manning_n = n;
+    CHECK(wref::live_dropped(g, 0.0, 0.268, 0.0) == 0.0);
+    CHECK(wref::live_dropped(g, 0.005, 0.0, 0.0) == 0.0);
+    const double froude =
+        std::sqrt(0.268) * std::pow(0.005, 1.0 / 6.0) / (static_cast<double>(n) * std::sqrt(9.81));
+    const double sigma = wref::live_slope_rms(froude);
+    CHECK(wref::live_dropped(g, 0.005, 0.268, 0.0) == doctest::Approx(sigma * sigma).epsilon(1e-9));
+    CHECK(wref::live_dropped(g, 0.005, 0.0, 0.268) == doctest::Approx(sigma * sigma).epsilon(1e-9));
+  }
+  g.manning_n = 0.1f;
+  CHECK(wref::live_dropped(g, 0.005, 0.268, 0.0) < 0.015 * 0.015);
+  g.manning_n = 0.04f;
+  CHECK(wref::live_dropped(g, 0.005, 0.268, 0.0) > 0.015 * 0.015);
+
+  CHECK(wref::live_film_to(0.002, 0.0) == 1.0);
+  CHECK(wref::live_film_to(0.002, 0.001) == 1.0);
+  CHECK(wref::live_film_to(0.002, 0.006) < 0.4);
+  CHECK(wref::live_film_to(0.006, 0.006) == 1.0);
+  gfx::ResolveMaterial plain;
+  gfx::set_terrain_layer(plain, gfx::TerrainLayerFields{});
+  CHECK(plain.specular.x == 0.0f);
+  gfx::ResolveMaterial relieved;
+  gfx::TerrainLayerFields fields;
+  fields.relief_m = 0.006f;
+  gfx::set_terrain_layer(relieved, fields);
+  CHECK(relieved.specular.x == 0.006f);
+  CHECK(relieved.specular.y == 0.0f);
+  CHECK(relieved.specular.w == 0.0f);
+}
+
+// **Running water's lobe is widened by its flow, still water's is not** (R273, 2026-12-16; the
+// owner's answer of 2026-12-14, the run's regime's option B). The strip is the curved reach's plane
+// rising along x towards a sun 60° up, the half vector at its normal at x = 0 with the eye
+// overhead, under a uniform film of 5 mm, so the level's slope is the plane's (0.268) and every
+// pixel is the body's sheet (roughness 0.06, a mirror) over the ground wetted to saturation 1:
+// - drawn with the grid's Manning's n 0.1 (Froude 0.68) and again with 0.04 (Froude 1.71), each is
+//   the reference with the flow's variance joined to the lobe (`water_ref::live_dropped`) within 2
+//   of 255, and the faster differs from the reference without it over most of the strip;
+// - a level film of the same depth over level ground, with n 0.04, draws the bytes it draws with no
+//   n: still water has no speed and its lobe is the body's own.
+TEST_CASE("material resolve: thin live water's lobe widens with its flow") {
+  gfx::Device device;
+  if (!gfx_test::open_device(device)) return;
+  if (!gfx_test::require(device, {gfx_test::Need::VisibilityBuffer})) return;
+
+  constexpr double k_sun = 3.0;
+  constexpr f32 k_film = 0.005f;
+  const double rise = reach_rise();
+  const Strip strip = make_strip([rise](double x) { return static_cast<f32>(rise * x); },
+                                 [rise](double) { return rise; });
+  gfx::WaterShading still;
+  still.shallow = Vec3{0.30f, 0.55f, 0.50f};
+  still.deep = Vec3{0.02f, 0.06f, 0.08f};
+  still.roughness = 0.06f;
+  still.depth_fade_m = 1.0f;
+  const StripMaterials materials = strip_materials(still);
+  std::vector<f32> depths(k_cells * k_cells, k_film);
+  std::vector<f32> beds(k_cells * k_cells, 0.0f);
+  for (u32 z = 0; z < k_cells; ++z) {
+    for (u32 x = 0; x < k_cells; ++x)
+      beds[z * k_cells + x] = static_cast<f32>(rise * cell_centre(x));
+  }
+  const ref::Dvec3 sun_ref{-std::cos(k_reach_elevation), std::sin(k_reach_elevation), 0.0};
+  const wref::Params body = wref::params_of(materials.table[1]);
+  const wref::Optics o = wref::optics_of(materials.table[2]);
+  const ref::Dvec3 wetted = wetted_soil(materials);
+  const ref::Dvec3 eye_d = ref::dvec3(k_eye);
+
+  std::vector<u8> pictures[2];
+  const f32 speeds[2] = {0.1f, 0.04f};
+  for (u32 k = 0; k < 2; ++k) {
+    gfx::WaterLiveGrid grid = strip_grid();
+    grid.manning_n = speeds[k];
+    std::vector<u8> taken_out;
+    std::string path;
+    draw_strip(device, strip, materials, grid, depths, beds, sun_ref, k_sun, pictures[k], taken_out,
+               path);
+    const std::vector<u8>& drawn = pictures[k];
+    int worst = 0;
+    u32 sheeted = 0;
+    u32 widened = 0;
+    double froude_seen = 0.0;
+    for (u32 y = 0; y < k_frame; ++y) {
+      for (u32 x = 0; x < k_frame; ++x) {
+        const ref::Dvec3 p = strip.point(x, y);
+        if (std::abs(p.x) > 4.2 || std::abs(p.z) > 4.2) continue;
+        const u64 at = (u64{y} * k_frame + x) * 4;
+        const wref::LiveSample a = wref::live_sample(grid, depths.data(), beds.data(), p.x, p.z);
+        REQUIRE(a.inside);
+        REQUIRE(wref::live_film(wref::live_depth(a, p.y)) == 1.0);
+        const ref::Dvec3 n_sheet = ref::normalize(ref::Dvec3{-a.slope_x, 1.0, -a.slope_z});
+        const ref::Dvec3 v = ref::normalize(eye_d - p);
+        froude_seen = std::sqrt(std::sqrt(a.slope_x * a.slope_x + a.slope_z * a.slope_z)) *
+                      std::pow(a.depth, 1.0 / 6.0) /
+                      (static_cast<double>(grid.manning_n) * std::sqrt(9.81));
+        wref::Params w = body;
+        w.roughness = wref::roughness_with(w.roughness,
+                                           wref::live_dropped(grid, a.depth, a.slope_x, a.slope_z));
+        wref::Params w0 = body;
+        w0.roughness = wref::roughness_with(w0.roughness, 0.0);
+        const ref::Dvec3 linear =
+            wref::sheet_over_ground(w, o, v, n_sheet, strip.normal(p.x), wetted, sun_ref,
+                                    ref::splat(k_sun), 1.0, ref::splat(0.0), ref::splat(0.0));
+        const ref::Dvec3 mirror =
+            wref::sheet_over_ground(w0, o, v, n_sheet, strip.normal(p.x), wetted, sun_ref,
+                                    ref::splat(k_sun), 1.0, ref::splat(0.0), ref::splat(0.0));
+        const u8 expect[3] = {ref::display(linear.x), ref::display(linear.y),
+                              ref::display(linear.z)};
+        const u8 bare[3] = {ref::display(mirror.x), ref::display(mirror.y), ref::display(mirror.z)};
+        int off_bare = 0;
+        for (u32 c = 0; c < 3; ++c) {
+          worst = std::max(worst, std::abs(int{drawn[at + c]} - int{expect[c]}));
+          off_bare = std::max(off_bare, std::abs(int{drawn[at + c]} - int{bare[c]}));
+        }
+        if (off_bare > 2) ++widened;
+        ++sheeted;
+      }
+    }
+    MESSAGE("a film running at n " << speeds[k] << " (Froude " << froude_seen << "): worst "
+                                   << worst << " of 255 against the reference with its lobe over "
+                                   << sheeted << " pixels, " << widened
+                                   << " more than 2 off the mirror's (" << path << " path)");
+    CHECK(sheeted > 8000);
+    CHECK(worst <= 2);
+    if (k == 1) {
+      CHECK(widened * 2 > sheeted);
+    }
+  }
+  const bool speeds_differ = pictures[0] != pictures[1];
+  CHECK(speeds_differ);
+
+  // Still water: a level film over level ground, the same bytes with n and without.
+  const Strip level = make_strip([](double) { return 0.0f; }, [](double) { return 0.0; });
+  const std::vector<f32> flat(k_cells * k_cells, 0.0f);
+  std::vector<u8> with_n;
+  std::vector<u8> without_n;
+  std::vector<u8> taken_out;
+  std::string path;
+  gfx::WaterLiveGrid grid = strip_grid();
+  draw_strip(device, level, materials, grid, depths, flat, sun_ref, k_sun, without_n, taken_out,
+             path);
+  grid.manning_n = 0.04f;
+  draw_strip(device, level, materials, grid, depths, flat, sun_ref, k_sun, with_n, taken_out, path);
+  u32 differ = 0;
+  for (u64 i = 0; i < with_n.size(); ++i)
+    if (with_n[i] != without_n[i]) ++differ;
+  MESSAGE("a still film: " << differ << " bytes differ with n 0.04 and with none");
+  CHECK(with_n.size() == u64{k_frame} * k_frame * 4);
+  CHECK(differ == 0);
+  device.destroy();
+}

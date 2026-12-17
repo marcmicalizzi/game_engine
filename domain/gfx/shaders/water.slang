@@ -1813,7 +1813,7 @@ struct WaterLiveRecord {
   uint instance;
   uint material;
   uint terrain_mesh;
-  uint reserved;
+  float manning_n;  // the area's Manning's n, s m^-1/3; 0: none (R273, 2026-12-16)
 };
 // The depth at which the ground under a live film is saturated: a tenth of a millimetre, the
 // thinnest film road sensors report (reasoning, to be measured against a capture; the solver's dry
@@ -1828,6 +1828,43 @@ static const float k_live_film_m = 2.0e-3;
 // inside the film is no edge.
 float water_live_film(float depth) {
   return saturate((depth - k_live_wet_m) / (k_live_film_m - k_live_wet_m));
+}
+// **The film by the ground's relief** (R273, 2026-12-16, behind `renderer.water.live_relief_mm`,
+// off; water.md, "Thin live water on the ground"): the same weight with its knee at the depth
+// `knee` that drowns the ground's own relief, the layer's word where one is carried. Whole at the
+// knee, so a film thinner than the grains stand is wet ground and not yet the sheet.
+float water_live_film_to(float depth, float knee) {
+  return saturate((depth - k_live_wet_m) / (knee - k_live_wet_m));
+}
+
+// **The lobe of running water, until R274 draws the flow's own surface** (R273, 2026-12-16; the
+// owner's answer of 2026-12-14, the run's regime's option B: docs/experiments/
+// live-water-track-regime.md, §5 step 3). Water running over rough ground is broken below a cell,
+// and its slopes' variance is folded into the lobe as the swash folds its sheet's ripples
+// (`water_roughness`: alpha'^2 = alpha^2 + sigma^2): a broken, blurred mirror over the bed with no
+// pattern, and still water the lobe it had. The flow's speed is Manning's from the level's slope
+// and the state's depth, U = |S|^(1/2) h^(2/3) / n, and its Froude number U / sqrt(g h).
+// **The rms slope by the Froude number is a judgement call** (no slope statistics of a
+// supercritical sheet were reached; W365 is to ground it), kept in this one function so a grounded
+// policy replaces it whole: nothing at rest, rising linearly to the swash's calm sheet's slope at
+// Fr 1 and on to a bore's broken front's at Fr 2, held there.
+static const float k_live_calm_slope = k_sheet_calm_slope;    // a calm supercritical sheet
+static const float k_live_broken_slope = k_sheet_bore_slope;  // a bore's broken front
+static const float k_live_calm_froude = 1.0;
+static const float k_live_broken_froude = 2.0;
+float water_live_slope_rms(float froude) {
+  if (!(froude > 0.0)) return 0.0;
+  if (froude <= k_live_calm_froude) return k_live_calm_slope * (froude / k_live_calm_froude);
+  return lerp(k_live_calm_slope, k_live_broken_slope,
+              saturate((froude - k_live_calm_froude) / (k_live_broken_froude - k_live_calm_froude)));
+}
+// The flow's slope variance (sigma^2) at a sample of depth `depth` and level slope `slope`: 0 at
+// rest, on a dry sample and where the grid names no Manning's n.
+float water_live_dropped(WaterLiveRecord g, float depth, float2 slope) {
+  if (!(g.manning_n > 0.0) || !(depth > 0.0)) return 0.0;
+  const float speed = sqrt(length(slope)) * pow(depth, 2.0 / 3.0) / g.manning_n;
+  const float sigma = water_live_slope_rms(speed / sqrt(9.81 * depth));
+  return sigma * sigma;
 }
 
 // The state at a point `p` of the body's frame: **the water's surface from wet cells only** (R273,
@@ -1984,12 +2021,18 @@ WaterLiveSample water_live_sample(WaterLiveRecord g, float2 p) {
 // own height (`water_live_sample`, the surface from wet cells only), so a bank pixel above the
 // water beside it reads none and the waterline is where the water's level meets the drawn ground,
 // curved as the ground is. A grid that names no water material wets the ground and draws no sheet.
-WaterWetGround water_live_wetness(WaterLiveRecord r, float3 p, WaterWetGround g) {
+// The sheet's lobe is widened by the flow (`water_live_dropped`, from the state's own depth at the
+// sample and not the pixel's, since the flow is the cells'), as the live arm's is. `relief` is the
+// ground's relief carried by its layers (R273, 2026-12-16, behind `renderer.water.live_relief_mm`;
+// 0, the default, where none is): the film's knee is the larger of it and `k_live_film_m`.
+WaterWetGround water_live_wetness(WaterLiveRecord r, float3 p, WaterWetGround g,
+                                  float relief = 0.0) {
   const WaterLiveSample a = water_live_sample(r, p.xz);
   if (!a.wet) return g;
   const float depth = max(a.surface - p.y, 0.0);
   if (!(depth > 0.0)) return g;
-  const float film = water_live_film(depth);
+  const float film = relief > k_live_film_m ? water_live_film_to(depth, relief)
+                                            : water_live_film(depth);
   g.s = max(g.s, saturate(depth / k_live_wet_m));
   g.film = max(g.film, film);
   if (film > g.sheet && r.material != 0xffffffffu) {
@@ -1997,7 +2040,7 @@ WaterWetGround water_live_wetness(WaterLiveRecord r, float3 p, WaterWetGround g)
     g.body = r.material;
     g.sheet_slope = a.slope;
     g.sheet_smooth = 1.0;
-    g.sheet_dropped = 0.0;
+    g.sheet_dropped = water_live_dropped(r, a.depth, a.slope);
   }
   return g;
 }

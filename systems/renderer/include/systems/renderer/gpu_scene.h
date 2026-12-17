@@ -1119,6 +1119,8 @@ class GpuScene {
   const gfx::WaterLiveGrid* water_live_grid(u32 k) const noexcept {
     return k < water_live_load_.size() ? &water_live_load_[k] : nullptr;
   }
+  // R273 (2026-12-16): the terrain's layers carry a relief (`renderer.water.live_relief_mm`).
+  bool water_live_relief() const noexcept { return water_live_relief_; }
   // **The scene's wind on the water** (scene_wind.h; gfx.md, "The wind a scene names"; W136): the
   // copies that bring every body that draws a wave table to the sea of sky time `sky_time_s`, made
   // by the frame's "water wind" transfer into `materials` and `water_surfaces()`; empty when
@@ -2596,6 +2598,7 @@ class GpuScene {
   gfx::BufferResource water_live_zero_;
   gfx::BufferResource water_live_grids_;
   Vector<WorldPos> water_live_corners_;
+  bool water_live_relief_ = false;
   mutable const gfx::RenderGraph* water_live_graph_ = nullptr;
   mutable gfx::RgBuffer water_live_reads_[2];
   mutable u32 water_live_read_count_ = 0;

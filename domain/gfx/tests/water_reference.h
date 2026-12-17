@@ -480,6 +480,29 @@ inline double live_film(double depth) {
 inline double live_saturation(double depth) {
   return depth > 0.0 ? brdf_ref::clamp01(depth / k_live_wet_m) : 0.0;
 }
+// `water_live_film_to`: the film with its knee at the ground's relief (R273, 2026-12-16).
+inline double live_film_to(double depth, double knee) {
+  return knee > k_live_film_m ? brdf_ref::clamp01((depth - k_live_wet_m) / (knee - k_live_wet_m))
+                              : live_film(depth);
+}
+// `water_live_slope_rms` and `water_live_dropped` (R273, 2026-12-16): the flow's slope variance
+// from Manning's speed and its Froude number, the policy a judgement call until W365 grounds it.
+inline double live_slope_rms(double froude) {
+  constexpr double calm = 0.015;
+  constexpr double broken = 0.25;
+  if (!(froude > 0.0)) return 0.0;
+  if (froude <= 1.0) return calm * froude;
+  return calm + (broken - calm) * brdf_ref::clamp01(froude - 1.0);
+}
+inline double live_dropped(const gfx::WaterLiveGrid& g, double depth, double slope_x,
+                           double slope_z) {
+  const double n = static_cast<double>(g.manning_n);
+  if (!(n > 0.0) || !(depth > 0.0)) return 0.0;
+  const double speed =
+      std::sqrt(std::sqrt(slope_x * slope_x + slope_z * slope_z)) * std::cbrt(depth * depth) / n;
+  const double sigma = live_slope_rms(speed / std::sqrt(9.81 * depth));
+  return sigma * sigma;
+}
 // `water_live_sample`: the water's surface from wet cells only (R273, 2026-12-10). The four cells'
 // centres round (x, z) of the body's frame carry their levels, bed plus depth; a cell at or under
 // the dry depth carries the level its wet neighbours among the four give it (`live_carried`); the

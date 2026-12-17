@@ -27,6 +27,7 @@
 #include <systems/renderer/page_source.h>
 #include <systems/renderer/rt_capacity.h>
 #include <systems/renderer/terrain_materials.h>
+#include <systems/renderer/water_reflect.h>  // R273: the relief's stand-in
 #include <systems/renderer/water_refract.h>
 
 #include <algorithm>
@@ -3374,6 +3375,21 @@ bool GpuScene::make_water_live(Vector<u32>& live_of, std::string* error) {
     grid.park_m = static_cast<f32>(gfx::k_water_bank_park_m);
     grid.instance = i;  // R273: the resolve's way to the body's frame; its material comes later
     grid.terrain_mesh = data_->terrain.enabled ? data_->terrain_mesh : 0xffffffffu;
+    // R273 (2026-12-16): the Manning's n of the live area whose grid this is, by the host's own
+    // rule (the same corner, cells and cell size: engine-view's live water; the cells as the
+    // domain counts them, its size over the cell rounded), for the lobe a running film widens to;
+    // none where no area matches.
+    for (const scene::LiveWater& area : data_->live_water) {
+      const f64 cell = static_cast<f64>(area.cell_m);
+      const bool same =
+          area.cell_m == g.cell_m && cell > 0.0 &&
+          std::round(static_cast<f64>(area.size.x) / cell) == static_cast<f64>(g.nx) &&
+          std::round(static_cast<f64>(area.size.y) / cell) == static_cast<f64>(g.nz) &&
+          std::fabs(area.origin.x - g.corner.x) < 1e-6 &&
+          std::fabs(area.origin.y - g.corner.y) < 1e-6 &&
+          std::fabs(area.origin.z - g.corner.z) < 1e-6;
+      if (same) grid.manning_n = area.manning;
+    }
     live_of[i] = water_live_load_.size();
     water_live_load_.push_back(grid);
     water_live_instances_.push_back(i);
@@ -4761,6 +4777,11 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
   // record's negative first tile row read as every flag from bit 3 up, water and the alpha mask
   // among them). The scan below that asks what the table holds reads only the materials.
   Vector<u8> table_material;
+  // R273 (2026-12-16): the terrain layers' entries a relief was packed into, whose `specular` word
+  // is the relief and not a reflectance, so the scene's specular count below skips them.
+  Vector<u32> relief_layers;
+  const f32 live_relief_m = water_live_relief_tunable_m();
+  water_live_relief_ = false;
   Vector<u32> cluster_material(cluster_count_);
   // The coverage errors (geometry.md, "Two errors"), only where a mesh carries them: empty, or a
   // word per cluster with `k_lod_no_coverage` for every cluster of a mesh with none.
@@ -5288,6 +5309,13 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
               fields.rotation = layer.rotation_deg * (k_pi / 180.0f);
               fields.mean_height = layer.height.empty() ? 0.0f : source.alpha_cutoff;
             }
+            // R273: the ground's relief for thin live water's film, a stand-in for every layer
+            // until a layer declares its own (`renderer.water.live_relief_mm`, 0: none).
+            if (live_relief_m > 0.0f) {
+              fields.relief_m = live_relief_m;
+              relief_layers.push_back(static_cast<u32>(material_table.size()));
+              water_live_relief_ = true;
+            }
             gfx::set_terrain_layer(material, fields);
             if (!layer.height.empty()) material.flags |= gfx::k_material_terrain_height;
             if (layer.formation) material.flags |= gfx::k_material_terrain_formation;
@@ -5479,7 +5507,9 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
     if ((material.flags & gfx::k_material_foliage_mask) != 0) has_foliage_materials_ = true;
     // The packed record, not the extension bit: a material stating the defaults stores zero (R234).
     const Vec4& s = material.specular;
-    if (s.x != 0.0f || s.y != 0.0f || s.z != 0.0f || s.w != 0.0f) ++specular;
+    const bool relief = std::find(relief_layers.begin(), relief_layers.end(), e) !=
+                        relief_layers.end();  // R273: a layer's relief, not a reflectance
+    if (!relief && (s.x != 0.0f || s.y != 0.0f || s.z != 0.0f || s.w != 0.0f)) ++specular;
     if (gfx::material_reflects(material)) ++reflective;  // R71
     if (gfx::material_transmits(material)) ++transmitting;  // R235
     if (gfx::material_projected(material)) ++projected;  // R236

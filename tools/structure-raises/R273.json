@@ -1,15 +1,16 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "R273",
-  "reason": "thin live water drawn as wet ground (R273): the resolve block names the frame slot's live grids and the resolve pass declares their state, each grid names its instance, water material and terrain mesh, the specialization table names bit 23, water.md gains the section that describes it, what its cases hold, what they read on both tiers on 2026-12-09, what each fails with its line taken out, what the hollow's resolve costs at 4K and what a baked scene's pipelines read against main's, and apps.md says what the summary's diagnose word now carries; on 2026-12-10 water.md says what is known wrong in it, the grounding page takes it 99 bytes past the default page ceiling with one paragraph pointing at the run's regime and design, which have a page of their own, the experiments index names that page, and water.md says how the water's surface is now taken from wet cells only, what the live arm's normal is, and what the concave bank's case reads on both tiers, and what each fails with its line taken out, and the faceting the level's own normal draws on the run; on 2026-12-11 water.md says the level's slope is the cell centres' own, interpolated, why that way and not the mesh's normal, what it costs and the places (a) to (c) it can still step, the three cases that hold it (the curved reach watching the lines through the centres, the slope by hand against the levels' own derivative, the rules at dry centres drawn on a curved bed), and the film by the layer's relief as a word to confirm, not a block, and the night of 2026-12-11 says what those cases read on both tiers and with the slope put back to the patch's derivative",
-  "date": "2026-12-11",
+  "reason": "R273 step 3 and the relief look (2026-12-16): the live grid's Manning's n joined from its live area at the load, the relief's stand-in packed into the terrain layers and skipped by the specular count, the frame's relief flag, and the page's account of both",
+  "date": "2026-12-16",
   "by": "Marc Micalizzi",
   "deltas": {
-    "renderer.record_frame.lines": 7,
-    "renderer.gpu_scene_cpp.lines": 11,
+    "renderer.record_frame.lines": 8,
+    "renderer.gpu_scene_cpp.lines": 41,
+    "renderer.gpu_scene_h.lines": 3,
     "page:docs/subsystems/renderer.md": 211,
     "page:docs/subsystems/apps.md": 223,
-    "page:docs/subsystems/water.md": 17238,
+    "page:docs/subsystems/water.md": 21192,
     "page:docs/experiments/README.md": 489,
     "page:docs/experiments/live-water-surface-grounding.md": 99
   }

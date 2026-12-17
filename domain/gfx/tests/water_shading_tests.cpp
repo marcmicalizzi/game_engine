@@ -1454,131 +1454,152 @@ TEST_CASE("material resolve: a live body is shaded by its lifted surface's depth
   // the cell centres' own slopes interpolated since 2026-12-11 (one-sided where the front leaves a
   // neighbour dry), and not the vertices' `n_ref`, which leans the other way: a pixel shaded by
   // the mesh's normal moves the sun's glitter by many times the lobe. The pipeline without the
-  // switch, above, is what a scene with no live grid would draw.
+  // switch, above, is what a scene with no live grid would draw. **Run again with the grid's
+  // Manning's n 0.012** (R273, 2026-12-16; water.slang, `water_live_dropped`), the water runs down
+  // the lean at a Froude number from under 1 in the thinnest film to 2 at 8 cm, and every pixel is
+  // the reference with the flow's variance joined to the lobe, within the same 2 of 255, and the
+  // picture is not the one with no n, which is the body's own lobe.
   constexpr u32 k_cells = 40;
   constexpr f32 k_cell = 0.25f;
-  gfx::WaterLiveGrid grid{};
-  grid.nx = k_cells;
-  grid.ny = k_cells;
-  grid.cell_m = k_cell;
-  grid.origin_x = -5.0f;
-  grid.origin_z = -5.0f;
-  grid.dry_depth_m = 1.0e-9f;
-  grid.instance = 0;
-  grid.material = 0;
-  std::vector<f32> depths(k_cells * k_cells);
-  std::vector<f32> beds(k_cells * k_cells, 0.0f);
-  for (u32 z = 0; z < k_cells; ++z) {
-    for (u32 x = 0; x < k_cells; ++x) {
-      const f32 xc = -5.0f + k_cell * (static_cast<f32>(x) + 0.5f);
-      depths[z * k_cells + x] = std::max(k_still + k_lean * xc, 0.0f);
-    }
-  }
-  gfx::BufferResource state;
-  gfx::BufferResource bed_heights;
-  gfx::BufferResource grids;
-  REQUIRE(gfx::upload_buffer(device, depths.data(), depths.size() * sizeof(f32), k_storage, state,
-                             &error));
-  REQUIRE(gfx::upload_buffer(device, beds.data(), beds.size() * sizeof(f32), k_storage, bed_heights,
-                             &error));
-  grid.state = state.address;
-  grid.bed = bed_heights.address;
-  REQUIRE(gfx::upload_buffer(device, &grid, sizeof(grid), k_storage, grids, &error));
-  resolve_desc.specialization.set(gfx::k_spec_resolve_diagnose, gfx::k_resolve_diagnose_water_live);
-  gfx::PipelineHandle live_pipeline = {};
-  REQUIRE_MESSAGE(gfx::create_graphics_pipeline(device, resolve_desc, live_pipeline, &error),
-                  error);
-  block->water_live = grids.address;
-  block->water_live_count = 1;
-  gfx::RenderGraph live_graph(device);
-  const gfx::RgBuffer live_vis = live_graph.import_buffer("vis", vis);
-  const gfx::RgBuffer live_host = live_graph.import_buffer("host", host_color);
-  const gfx::RgImage live_target = live_graph.create_image(
-      "resolved", {k_size, k_size, gfx::Format::R8G8B8A8Unorm,
-                   gfx::ImageUsage::ColorAttachment | gfx::ImageUsage::TransferSrc});
-  live_graph.add_pass(
-      "resolve", gfx::PassKind::Raster,
-      [&](gfx::PassBuilder& b) {
-        gfx::ClearColor clear_color{};
-        b.color_attachment(live_target, gfx::LoadOp::Clear, clear_color);
-        b.read(live_vis, gfx::Access::FragmentRead);
-      },
-      [&](gfx::CommandList cb, gfx::RenderGraph&) {
-        cb.bind_pipeline(gfx::BindPoint::Graphics, live_pipeline);
-        bindless.bind(cb, gfx::BindPoint::Graphics);
-        cb.push_constants(bindless.pipeline_layout(), gfx::ShaderStage::All, 0, sizeof(u64),
-                          &block_address);
-        cb.draw(3, 1, 0, 0);
-      });
-  live_graph.add_pass(
-      "readback", gfx::PassKind::Transfer,
-      [&](gfx::PassBuilder& b) {
-        b.read(live_target, gfx::Access::TransferRead);
-        b.write(live_host, gfx::Access::TransferWrite);
-      },
-      [&](gfx::CommandList cb, gfx::RenderGraph& g) {
-        VkBufferImageCopy region{};
-        region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        region.imageExtent = {k_size, k_size, 1};
-        vkCmdCopyImageToBuffer(gfx::vk::native(cb), gfx::vk::native(g.image(live_target).image),
-                               gfx::vk::native(g.image_layout(live_target)),
-                               gfx::vk::native(host_color.buffer), 1, &region);
-      });
-  REQUIRE_MESSAGE(live_graph.compile(&error), error);
-  gfx::CommandList live_commands = frames.begin_frame();
-  live_graph.execute(live_commands);
-  REQUIRE(frames.wait(frames.end_frame()));
-  int live_worst = 0;
-  u32 live_compared = 0;
-  u32 live_dry = 0;
-  u32 thin = 0;
-  u32 live_deep = 0;
-  for (u32 y = 0; y < k_size; ++y) {
-    for (u32 x = 0; x < k_size; ++x) {
-      const ref::Dvec3 dir = ref::pixel_direction(
-          eye_d, ref::dvec3(target), ref::dvec3(view_up), static_cast<double>(fov_y), 1.0, k_size,
-          k_size, static_cast<double>(x) + 0.5, static_cast<double>(y) + 0.5);
-      const double t = ref::dot(p0 - eye_d, plane) / ref::dot(dir, plane);
-      const ref::Dvec3 p = eye_d + dir * t;
-      if (std::abs(p.x) > 4.7 || std::abs(p.z) > 4.7) continue;
-      const wref::LiveSample a = wref::live_sample(grid, depths.data(), beds.data(), p.x, p.z);
-      REQUIRE(a.inside);
-      const double depth = a.depth;
-      // The normal is the state's surface's own (R273, 2026-12-10), not the mesh's `n_ref`.
-      const ref::Dvec3 n_live = ref::normalize(ref::Dvec3{-a.slope_x, 1.0, -a.slope_z});
-      const ref::Dvec3 v = ref::normalize(eye_d - p);
-      const wref::Path path = wref::path(n_live, v, depth, 0.0, 0.0);
-      const ref::Dvec3 under =
-          wref::volume(o, path, up_d, bed, sun_ref, ref::splat(k_sun), 1.0, 1.0, ref::splat(0.0));
-      const ref::Dvec3 linear =
-          wref::radiance_volume(w, n_live, v, wref::live_film(depth) * w.shore, sun_ref,
-                                ref::splat(k_sun), ref::splat(0.0), under);
-      const u8 expect[3] = {ref::display(linear.x), ref::display(linear.y), ref::display(linear.z)};
-      const u8* got = static_cast<const u8*>(host_color.mapped) + (u64{y} * k_size + x) * 4;
-      for (u32 c = 0; c < 3; ++c)
-        live_worst = std::max(live_worst, std::abs(int{got[c]} - int{expect[c]}));
-      ++live_compared;
-      if (depth <= 0.0) {
-        ++live_dry;
-      } else if (depth < wref::k_live_film_m) {
-        ++thin;
-      } else {
-        ++live_deep;
+  const auto live_run = [&](f32 manning, std::vector<u8>& picture) {
+    gfx::WaterLiveGrid grid{};
+    grid.manning_n = manning;
+    grid.nx = k_cells;
+    grid.ny = k_cells;
+    grid.cell_m = k_cell;
+    grid.origin_x = -5.0f;
+    grid.origin_z = -5.0f;
+    grid.dry_depth_m = 1.0e-9f;
+    grid.instance = 0;
+    grid.material = 0;
+    std::vector<f32> depths(k_cells * k_cells);
+    std::vector<f32> beds(k_cells * k_cells, 0.0f);
+    for (u32 z = 0; z < k_cells; ++z) {
+      for (u32 x = 0; x < k_cells; ++x) {
+        const f32 xc = -5.0f + k_cell * (static_cast<f32>(x) + 0.5f);
+        depths[z * k_cells + x] = std::max(k_still + k_lean * xc, 0.0f);
       }
     }
-  }
-  MESSAGE("the live body with its grid read: worst "
-          << live_worst << " of 255 over " << live_compared << " pixels (" << live_dry << " bed, "
-          << thin << " under the film's 2 mm, " << live_deep << " deeper)");
-  CHECK(live_compared > 10000);
-  CHECK(live_dry > 1000);
-  CHECK(thin > 100);
-  CHECK(live_deep > 1000);
-  CHECK(live_worst <= 2);
-  live_graph.reset();
-  gfx::destroy_pipeline(device, live_pipeline);
-  for (gfx::BufferResource* b : {&grids, &bed_heights, &state})
-    gfx::destroy_buffer(device, *b);
+    gfx::BufferResource state;
+    gfx::BufferResource bed_heights;
+    gfx::BufferResource grids;
+    REQUIRE(gfx::upload_buffer(device, depths.data(), depths.size() * sizeof(f32), k_storage, state,
+                               &error));
+    REQUIRE(gfx::upload_buffer(device, beds.data(), beds.size() * sizeof(f32), k_storage,
+                               bed_heights, &error));
+    grid.state = state.address;
+    grid.bed = bed_heights.address;
+    REQUIRE(gfx::upload_buffer(device, &grid, sizeof(grid), k_storage, grids, &error));
+    resolve_desc.specialization.set(gfx::k_spec_resolve_diagnose,
+                                    gfx::k_resolve_diagnose_water_live);
+    gfx::PipelineHandle live_pipeline = {};
+    REQUIRE_MESSAGE(gfx::create_graphics_pipeline(device, resolve_desc, live_pipeline, &error),
+                    error);
+    block->water_live = grids.address;
+    block->water_live_count = 1;
+    gfx::RenderGraph live_graph(device);
+    const gfx::RgBuffer live_vis = live_graph.import_buffer("vis", vis);
+    const gfx::RgBuffer live_host = live_graph.import_buffer("host", host_color);
+    const gfx::RgImage live_target = live_graph.create_image(
+        "resolved", {k_size, k_size, gfx::Format::R8G8B8A8Unorm,
+                     gfx::ImageUsage::ColorAttachment | gfx::ImageUsage::TransferSrc});
+    live_graph.add_pass(
+        "resolve", gfx::PassKind::Raster,
+        [&](gfx::PassBuilder& b) {
+          gfx::ClearColor clear_color{};
+          b.color_attachment(live_target, gfx::LoadOp::Clear, clear_color);
+          b.read(live_vis, gfx::Access::FragmentRead);
+        },
+        [&](gfx::CommandList cb, gfx::RenderGraph&) {
+          cb.bind_pipeline(gfx::BindPoint::Graphics, live_pipeline);
+          bindless.bind(cb, gfx::BindPoint::Graphics);
+          cb.push_constants(bindless.pipeline_layout(), gfx::ShaderStage::All, 0, sizeof(u64),
+                            &block_address);
+          cb.draw(3, 1, 0, 0);
+        });
+    live_graph.add_pass(
+        "readback", gfx::PassKind::Transfer,
+        [&](gfx::PassBuilder& b) {
+          b.read(live_target, gfx::Access::TransferRead);
+          b.write(live_host, gfx::Access::TransferWrite);
+        },
+        [&](gfx::CommandList cb, gfx::RenderGraph& g) {
+          VkBufferImageCopy region{};
+          region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+          region.imageExtent = {k_size, k_size, 1};
+          vkCmdCopyImageToBuffer(gfx::vk::native(cb), gfx::vk::native(g.image(live_target).image),
+                                 gfx::vk::native(g.image_layout(live_target)),
+                                 gfx::vk::native(host_color.buffer), 1, &region);
+        });
+    REQUIRE_MESSAGE(live_graph.compile(&error), error);
+    gfx::CommandList live_commands = frames.begin_frame();
+    live_graph.execute(live_commands);
+    REQUIRE(frames.wait(frames.end_frame()));
+    int live_worst = 0;
+    u32 live_compared = 0;
+    u32 live_dry = 0;
+    u32 thin = 0;
+    u32 live_deep = 0;
+    for (u32 y = 0; y < k_size; ++y) {
+      for (u32 x = 0; x < k_size; ++x) {
+        const ref::Dvec3 dir = ref::pixel_direction(
+            eye_d, ref::dvec3(target), ref::dvec3(view_up), static_cast<double>(fov_y), 1.0, k_size,
+            k_size, static_cast<double>(x) + 0.5, static_cast<double>(y) + 0.5);
+        const double t = ref::dot(p0 - eye_d, plane) / ref::dot(dir, plane);
+        const ref::Dvec3 p = eye_d + dir * t;
+        if (std::abs(p.x) > 4.7 || std::abs(p.z) > 4.7) continue;
+        const wref::LiveSample a = wref::live_sample(grid, depths.data(), beds.data(), p.x, p.z);
+        REQUIRE(a.inside);
+        const double depth = a.depth;
+        // The normal is the state's surface's own (R273, 2026-12-10), not the mesh's `n_ref`.
+        const ref::Dvec3 n_live = ref::normalize(ref::Dvec3{-a.slope_x, 1.0, -a.slope_z});
+        const ref::Dvec3 v = ref::normalize(eye_d - p);
+        const wref::Path path = wref::path(n_live, v, depth, 0.0, 0.0);
+        const ref::Dvec3 under =
+            wref::volume(o, path, up_d, bed, sun_ref, ref::splat(k_sun), 1.0, 1.0, ref::splat(0.0));
+        wref::Params w_flow = w;
+        w_flow.roughness = wref::roughness_with(
+            w.roughness, wref::live_dropped(grid, a.depth, a.slope_x, a.slope_z));
+        const ref::Dvec3 linear =
+            wref::radiance_volume(w_flow, n_live, v, wref::live_film(depth) * w.shore, sun_ref,
+                                  ref::splat(k_sun), ref::splat(0.0), under);
+        const u8 expect[3] = {ref::display(linear.x), ref::display(linear.y),
+                              ref::display(linear.z)};
+        const u8* got = static_cast<const u8*>(host_color.mapped) + (u64{y} * k_size + x) * 4;
+        for (u32 c = 0; c < 3; ++c)
+          live_worst = std::max(live_worst, std::abs(int{got[c]} - int{expect[c]}));
+        ++live_compared;
+        if (depth <= 0.0) {
+          ++live_dry;
+        } else if (depth < wref::k_live_film_m) {
+          ++thin;
+        } else {
+          ++live_deep;
+        }
+      }
+    }
+    MESSAGE("the live body with its grid read, Manning's n "
+            << manning << ": worst " << live_worst << " of 255 over " << live_compared
+            << " pixels (" << live_dry << " bed, " << thin << " under the film's 2 mm, "
+            << live_deep << " deeper)");
+    CHECK(live_compared > 10000);
+    CHECK(live_dry > 1000);
+    CHECK(thin > 100);
+    CHECK(live_deep > 1000);
+    CHECK(live_worst <= 2);
+    const u8* bytes = static_cast<const u8*>(host_color.mapped);
+    picture.assign(bytes, bytes + u64{k_size} * k_size * 4);
+    live_graph.reset();
+    gfx::destroy_pipeline(device, live_pipeline);
+    for (gfx::BufferResource* b : {&grids, &bed_heights, &state})
+      gfx::destroy_buffer(device, *b);
+  };
+  std::vector<u8> still_lobe;
+  std::vector<u8> flow_lobe;
+  live_run(0.0f, still_lobe);
+  live_run(0.012f, flow_lobe);
+  const bool lobes_differ = still_lobe != flow_lobe;
+  CHECK(lobes_differ);
 
   graph.reset();
   gfx::destroy_pipeline(device, resolve_pipeline);
