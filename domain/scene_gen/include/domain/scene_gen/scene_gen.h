@@ -40,6 +40,7 @@
 #include <domain/scene_gen/exclusion.h>
 #include <domain/scene_gen/footprint_list.h>
 #include <domain/scene_gen/ground_masks.h>
+#include <domain/scene_gen/seat.h>
 #include <domain/scene_gen/site.h>
 #include <domain/scene_gen/tile_source.h>
 
@@ -257,7 +258,8 @@ struct PlacementMesh {
 // One instance: a mesh, where it stands in the world and how it is turned and scaled there, and a
 // tag the generator gives it and the host may read (the ruins' 1 is rubble: a debris member or a
 // fallen block, what engine-view's handover pass splits a pop by). A mesh's materials are its own,
-// as every scene instance's are. 64 bytes, 8-aligned (tests/size_table.cpp).
+// as every scene instance's are. 72 bytes, 8-aligned (tests/size_table.cpp): 64 until G301 gave
+// it `lift`.
 //
 // **The position is a `WorldPos`** (ADR-0053; scene_gen.md, "Far from the origin"): the f64 point
 // the mesh's frame stands at, which a reader composes with the mesh's fit in f64 and hands to the
@@ -288,6 +290,14 @@ struct Placement {
   // whenever and in whatever order its tile comes in (the `authored` generator's, its place in the
   // scene file's own list plus one). It sits in what was padding, so the struct is 64 bytes still.
   u32 id = 0;
+  // **Its base lifted onto the ground** (G301; docs/experiments/sward-on-steep-slopes.md): a
+  // vertical shear of the placed mesh, every point raised by `lift.x() * x + lift.z() * z` of its
+  // offset from the position (world metres), applied after the rotation and scale. A generator
+  // whose instance stands on ground steeper than the plane its rotation lays its base on (the
+  // sward's patch past its tilt cap) names the rest of the ground's gradient here, so the base
+  // meets the ground without the blades leaning further. Zero for every other placement, which is
+  // then drawn as it always was. It took the struct from 64 bytes to 72: it had no padding left.
+  GroundSlope lift{};
   // The rotation and scale as a transform with no translation: what a reader turns the mesh's fit
   // by, in float32 at the size of the mesh, before it adds `position` in f64.
   Transform3 turn() const noexcept { return Transform3{Vec3{}, rotation, scale}; }

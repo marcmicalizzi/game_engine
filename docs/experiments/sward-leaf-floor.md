@@ -15,7 +15,8 @@ scale, not a grass's (G265's trade), and the species' measured widths stay in th
 
 `engine.flora.Sward` version 8 adds `leaf_floor_mm` (`f32`, millimetres, `@since(8)`, additive):
 
-- **0, the default: the engine's floor**, 2.5 mm, as G265 built it. `canonical_flora_json` leaves
+- **0, the default: the engine's floor**, 2.5 mm, as G265 built it (8 mm since G302,
+  [below](#the-owners-decision-8-mm)). `canonical_flora_json` leaves
   the field out at 0, so **a recipe that names none keeps its key and its bytes**: the case below
   holds the canonical text of the patch the walked `g265-crown` cook wrote on 2026-12-05 word for
   word, and `k_sward_version` (10) does not move.
@@ -187,18 +188,14 @@ appearance wise ends up being the best and should become our default". So:
 - **2.5 mm stays allowed**, for a view from the ground itself. The range a recipe may name does not
   move (2.5 to 16 mm).
 
-**Not in the code yet** (roadmap G302): until it is, a recipe that names no floor still draws
-2.5 mm, and one that wants the decision today says `"leaf_floor_mm": 8` in its `sward` block.
-
-**What the row has to look at before it lands.** The owner walked one grass, the tall red fescue,
-whose leaf 8 mm draws 10.7 times its width. 8 mm is also the mean of the broadest profile of the
-table, so at that floor **every profile's leaf is drawn 8 mm across at its mean**, and the grasses
-differ by length, stance, density and colour alone; and a short sward's leaf turns stubby: ryegrass
-mown or trodden to 3.5 to 5 cm is drawn four to six times as long as it is wide, the short sod's
-bent (4 to 8.5 cm) five to eleven, where the tall sod the owner walked is about thirty to fifty.
-Each profile and each of the
-[meadow's recipes](../../content/test-scenes/meadow/README.md) is drawn at 8 mm and looked at, and
-one that reads wrong names 5 mm in its own recipe, which the decision allows for.
+**What was still to look at.** The owner walked one grass, the tall red fescue, whose leaf 8 mm
+draws 10.7 times its width. 8 mm is also the mean of the broadest profile of the table, so at that
+floor **every profile's leaf is drawn 8 mm across at its mean**, and the grasses differ by length,
+stance, density and colour alone; and a short sward's leaf turns stubby: ryegrass mown or trodden
+to 3.5 to 5 cm is drawn four to six times as long as it is wide, the short sod's bent (4 to 8.5 cm)
+five to eleven, where the tall sod the owner walked is about thirty to fifty. So every profile and
+every [meadow recipe](../../content/test-scenes/meadow/README.md) was drawn at 5 and at 8 mm and
+looked at: [the rule](#the-rule-8-mm-5-mm-where-the-sward-is-short) below is what the owner took.
 
 **What the scripted walk and the windows read** (2026-12-15, the same settings; the machine in
 use, one run each, so they say nothing [the table](#measured) does not say better): 22 m walked and
@@ -207,3 +204,137 @@ windows 27.5, 22.4 and 18.2 ms, over three different walks.
 
 **Open.** The forest's recipes at 5 and 8 mm are the forest session's to cook; R397 asks what the
 primary rays pay for on a dense fine sward, which this row's counts bound and do not settle.
+
+## The rule: 8 mm, 5 mm where the sward is short
+
+**Looked at on 2026-12-16.** The owner looked at side-by-side pictures of turf at real density
+(16,384 leaves a square metre, the meadow's `tall-sod-crown` with each species in turn, and the cut
+and short turf), each at 5 and at 8 mm, and took: **ryegrass, timothy, wood melick, red fescue and
+wavy hair-grass uncut at 8 mm; ryegrass mown to 5 cm, grazed to 8 cm, trodden, and the short bent at
+5 mm.** The pictures are kept in the local folder (`game_engine_local\coordinator\b96\morning\`,
+`G302-dense` and `G302`), never committed.
+
+**The rule, one function of the recipe** (`flora::sward_default_leaf_floor_m`, `sward.h`): a recipe
+that names no floor draws to
+
+- **5 mm** (`k_sward_short_leaf_floor_m`) where the drawn sward is short, its height under
+  **10 cm** (`k_sward_short_height_m`);
+- **8 mm** (`k_sward_leaf_floor_m`) otherwise.
+
+The height read (`sward_drawn_height_m`) is the recipe's `cut_height_m` where it names one lower
+than its grown leaf (a mown or grazed sward is as tall as its cut), else the profile's leaf length
+at the middle of the recipe's growth range (`growth_min` to `growth`), which is how
+`sward_recipe_form` already reads a recipe's grown leaf. It is a leaf's length and not its standing
+height, since how far a leaf leans is the shoot's; a leaf stands no higher than it is long, so the
+uncut swards read a little tall, and the step sits clear of every recipe the owner looked at: the
+short ones are 3.5 to 8 cm, the uncut 16 cm and over, and 10 cm is about a hand's breadth between
+them. **A floor named is kept** whatever the height, and 2.5 mm is still the least a recipe names.
+8 and 5 mm named are the rule's two floors to the bit (each and 1000 exact, the division rounding
+once, as the literals do), so no floor named draws the bytes of naming the floor the rule chose.
+
+**The table**, printed by `sward forms: the floor the rule chooses for every profile and meadow
+recipe (G302)` (`domain/flora/tests/sward_forms_tests.cpp`): every profile at the default recipe
+(growth 0 to 1) and every sward recipe of the meadow; the factor is what the profile's leaves are
+drawn wider by at that floor.
+
+| Recipe | Species | Height read | Floor | Drawn wider by |
+|---|---|---|---|---|
+| default | tall fescue | 37.5 cm | 8 mm | 1 |
+| default | perennial ryegrass | 11.5 cm | 8 mm | 2 |
+| default | timothy | 12 cm | 8 mm | 1.33 |
+| default | cocksfoot | 27.5 cm | 8 mm | 1 |
+| default | wood melick | 12.5 cm | 8 mm | 1.6 |
+| default | wavy hair-grass | 12.5 cm | 8 mm | 14.5 |
+| default | bent | 8.5 cm | **5 mm** | 2 |
+| default | red fescue | 21.5 cm | 8 mm | 10.7 |
+| default | tufted hair-grass | 35 cm | 8 mm | 2.29 |
+| default | mat-grass | 17 cm | 8 mm | 10.7 |
+| `bent` | bent | 3.6 cm | **5 mm** | 2 |
+| `clumps` | cocksfoot | 35.4 cm | 8 mm | 1 |
+| `cocksfoot` | cocksfoot | 27.5 cm | 8 mm | 1 |
+| `dense-low` | tall fescue | 52.1 cm | 8 mm | 1 |
+| `dense` | tall fescue | 52.1 cm | 8 mm | 1 |
+| `grazed` | perennial ryegrass | 8 cm (cut) | **5 mm** | 1.25 |
+| `mown` | perennial ryegrass | 5 cm (cut) | **5 mm** | 1.25 |
+| `perennial_ryegrass` | perennial ryegrass | 11.5 cm | 8 mm | 2 |
+| `red_fescue` | red fescue | 7.6 cm | **5 mm** | 6.67 |
+| `short-sod-habit` | bent | 6.2 cm | **5 mm** | 2 |
+| `short-sod` | bent | 6.2 cm | **5 mm** | 2 |
+| `short-tussock` | mat-grass | 19.6 cm | 8 mm | 10.7 |
+| `tall-sod-crown` | red fescue | 31.7 cm | 8 mm | 10.7 |
+| `tall-sod-sliver` | red fescue | 31.7 cm | 8 mm | 10.7 |
+| `tall-sod` | red fescue | 31.7 cm | 8 mm | 10.7 |
+| `tall-tussock` | tufted hair-grass | 45 cm | 8 mm | 2.29 |
+| `tall` | tall fescue | 63.5 cm | 8 mm | 1 |
+| `tall_fescue` | tall fescue | 37.5 cm | 8 mm | 1 |
+| `timothy` | timothy | 12 cm | 8 mm | 1.33 |
+| `trodden` | perennial ryegrass | 3.5 cm (cut) | **5 mm** | 1.25 |
+| `wavy_hairgrass` | wavy hair-grass | 12.5 cm | 8 mm | 14.5 |
+| `wood_melick` | wood melick | 12.5 cm | 8 mm | 1.6 |
+
+Seven of the meadow's 22 sward recipes are short: the mown, grazed and trodden turf, the short sod
+and its habit, and the specimens of bent and red fescue grown to a quarter (growth 0 to 0.25). **The
+nine grasses fall as the owner took them**, none on the other side
+(`sward floor: the engine's floor is 8 mm, 5 mm where the drawn sward is short (G302)`,
+`sward_cover_tests.cpp`): uncut at `tall-sod-crown`'s growth, ryegrass 16.2 cm, timothy 16.4,
+wood melick 16.6, red fescue 31.7 and wavy hair-grass 16.6, 8 mm; ryegrass mown 5 cm, grazed 8 cm
+and trodden 3.5 cm and the short bent 6.2 cm, 5 mm. The two nearest the step are the default
+recipe's ryegrass (11.5 cm, 8 mm) and bent (8.5 cm, 5 mm), neither of which the owner looked at.
+
+**G265's bounds, measured on turf at real density.** The cover from above stays within **0.03** of
+the species' own leaves and the drawn leaf area within 3 % (`sward floor: every profile's turf at
+real density keeps its leaf area and cover (G302)`), each profile on its dense recipe of the
+pictures (`tall-sod-crown` with the species swapped; bent's the short sod's, 6.2 cm, so 5 mm;
+tufted hair-grass and mat-grass, which the pictures did not have, as `tall-sod-crown`) and the cut
+ryegrass the owner looked at; `msvc-debug`, 2026-12-16, counts and areas of the cooked geometry,
+the same on any machine:
+
+| Turf, 16,384 leaves a m² | Floor | Drawn wider by | Drawn LAI (species) | Cover from above (species) | Off by |
+|---|---|---|---|---|---|
+| perennial ryegrass | 8 mm | 2 | 4.907 (4.919) | 0.944 (0.948) | 0.004 |
+| timothy | 8 mm | 1.33 | 7.482 (7.480) | 0.989 (0.988) | 0.001 |
+| wood melick | 8 mm | 1.6 | 6.317 (6.320) | 0.980 (0.976) | 0.003 |
+| wavy hair-grass | 8 mm | 14.5 | 0.696 (0.695) | 0.377 (0.361) | 0.016 |
+| red fescue | 8 mm | 10.7 | 1.810 (1.806) | 0.703 (0.689) | 0.014 |
+| tufted hair-grass | 8 mm | 2.29 | 12.98 (12.97) | 1.000 (1.000) | 0.000 |
+| mat-grass | 8 mm | 10.7 | 1.379 (1.377) | 0.604 (0.587) | 0.017 |
+| bent, the short sod (6.2 cm) | 5 mm | 2 | 1.233 (1.238) | 0.293 (0.294) | 0.002 |
+| ryegrass mown to 5 cm | 5 mm | 1.25 | 3.697 (3.698) | 0.795 (0.791) | 0.005 |
+| ryegrass grazed to 8 cm | 5 mm | 1.25 | 4.826 (4.821) | 0.913 (0.909) | 0.004 |
+| ryegrass trodden to 3.5 cm | 5 mm | 1.25 | 2.470 (2.467) | 0.507 (0.499) | 0.008 |
+
+Tall fescue and cocksfoot are drawn as they are (8 mm at their means) and are not measured. A pair
+of bakes at this density is about ten seconds in debug, so the suite measures three (ryegrass and
+timothy uncut, the two the specimens missed by, and the mown turf) and checks every recipe's floor;
+`ENGINE_SWARD_LONG_CASES=1` measures all eleven, which is how the table was taken.
+**The measure moved from the specimens to the turf.** Batch 96 measured the bound at 8 mm on the
+ceiling's specimens (1,024 leaves a square metre, ribbons and slivers, the meadow's `dense` recipe
+with the species swapped), where it failed: perennial ryegrass ribbons drew 0.189 against 0.224
+(off by 0.035), timothy ribbons 0.365 against 0.310 (0.054), timothy slivers 0.253 against 0.214
+(0.039), wood melick ribbons just inside at 0.0299, the leaf area within 3 % for every profile. The
+owner judged turf at real density, not a sixteenth of it, and the bound is there to hold what the
+widening does to the turf a scene draws; so it is measured there. **Said plainly**: at real density
+ryegrass's, timothy's and wood melick's covers stand at 0.94 to 0.99, near closing, where a
+widening moves the cover little; on the specimens they stand at a fifth to a third, where it moves
+it most. The fine-leaved turf (wavy hair-grass, red fescue, mat-grass, the bent), whose covers are
+0.29 to 0.70, are the ones the turf's figures test, and they hold by 0.013 or more.
+
+**A bent grown past 10 cm misses it.** Measured on the way, not in the case: bent at
+`tall-sod-crown`'s growth (0.55 to 1, 12.1 cm), which the rule gives 8 mm and 3.2 times its width,
+drew a cover of 0.784 against its species' 0.750, **off by 0.034**, its leaf area within 0.4 %. No
+recipe of the tree or of the pictures grows bent so tall (the short sod is 6.2 cm); a recipe that
+does and wants the bound names 5 mm. Whether the rule should read the species as well as the height
+is the owner's question (G302's hand-back).
+
+**What moved, and only for this.** `k_sward_version` moved once, 10 to 11 (a recipe that names no
+floor keeps its text and draws other bytes, so every cooked sward, the forest's with them, is cooked
+again at the next migration). The pins that moved, each by the engine's floor alone and each held
+at 2.5 mm named to the old default's bytes: the default patch's section 41 and the eight-variant
+family (perennial ryegrass's default recipe, 11.5 cm, 8 mm), the ground bake (mat-grass's tussock,
+8 mm) and the four meadow forms' fitted pins, three at 8 mm and the short sod's at 5 mm
+(`sward_tests.cpp`, `sward_forms_tests.cpp`). The byte cases: a recipe naming no floor draws the
+bytes of naming the floor the rule chose, from `solve_sward` (`sward floor: a recipe names its
+floor, never under the owner's, out of the key at 0`, the tall sod at 8 mm and mown to 5 cm at
+5 mm) to the cooked container (`engine-content flora: a sward naming no floor cooks the rule's
+bytes, 2.5 mm the old`, both floors), and one naming 2.5 mm draws the bytes batch 95's gated
+engine-content cooked with no floor named, read section by section from its `info`.

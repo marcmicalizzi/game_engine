@@ -808,11 +808,11 @@ f32 GpuScene::sway_padding_of(u32 mesh, f32 base) {
   return padding > base ? padding : base;
 }
 
-void GpuScene::add_field_slot(u32 slot, u32 mesh, f32 base) {
+void GpuScene::add_field_slot(u32 slot, u32 mesh, f32 base, f32 lift) {
   if (field_at_.size() <= slot) field_at_.resize(slot + 1, ~0u);
   if (field_at_[slot] != ~0u) drop_field_slot(slot);
   field_at_[slot] = field_slots_.size();
-  field_slots_.push_back(FieldSlot{slot, mesh, base});
+  field_slots_.push_back(FieldSlot{slot, mesh, base, lift});
   note_sway_base(mesh, base);
 }
 
@@ -846,7 +846,8 @@ bool GpuScene::repad_field(u32 at) {
   const FieldSlot& field = field_slots_[at];
   if (field.slot >= instance_table_.size()) return false;
   gfx::InstanceDesc& placed = instance_table_[field.slot];
-  const f32 want = sway_padding_of(field.mesh, field.base);
+  // G301: a lifted patch's stand-up reach on top of the sway's, never inside its max.
+  const f32 want = field_slot_padding(flora_padding_of(field.mesh), field.base, field.lift);
   if (placed.bounds_padding == want) return false;
   placed.bounds_padding = want;
   mark_instance_written(field.slot);

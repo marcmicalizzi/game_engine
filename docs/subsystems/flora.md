@@ -118,12 +118,24 @@ the field is identical in every ring and no request order participates):
 - **A tilt to the ground's normal**, from central differences of the ground half a cell to each
   side of the moved centre (the scale the patch covers), composed after the yaw and **capped** by
   `max_tilt_deg` (0 to 45, default 15). **The trade:** a tilted patch leans its blades with it,
-  and grass grows vertical, so the cap buys a base that follows the ground (no rows of steps on a
-  slope) at the price of blades leaning by up to the cap on a slope steeper than it. The scale
-  stays 1: silently scaling real leaf dimensions is forbidden. The next step, proposed and not
-  built, is the field kind's pool pass grounding each blade's base per vertex, so the blades stay
-  vertical on a tilted patch. A cap of 0 keeps every patch upright, as before (still turned and
-  moved).
+  and grass grows vertical, so the cap is **the recipe's lean**: how far its blades may lean with
+  the ground, never further. The scale stays 1: silently scaling real leaf dimensions is
+  forbidden. A cap of 0 keeps every patch upright, as before (still turned and moved).
+- **Past the cap, a lift** (G301, 2026-12-15;
+  [sward on steep slopes](../experiments/sward-on-steep-slopes.md)). Until G301 a patch on ground
+  steeper than its cap was a tile tipped by the cap, its downhill edge hanging `(tan a - tan cap)`
+  times its half-width over the ground (0.46 m at 50 degrees): a bank read as rows of steps. The
+  placement now names the rest of the ground's gradient, `(|g| - tan cap)` along it, in
+  `scene_gen::Placement::lift` (two words of 1/8192, `scene_gen::GroundSlope`), and the renderer
+  draws it as a vertical shear after the turn (`renderer::place_scene_instance`), so the patch's
+  base lies on the ground's plane and meets its neighbours with no step. Where the pool poses the
+  patch (inside the field's rest distance), each blade is stood back up whole on its sheared root
+  (`gfx::field_lift`, deform.slang), so the blades lean by the cap and are not stretched; past it
+  the record's sheared form is drawn as it is, a pixel's difference at that range. At and under
+  the cap the lift is zero and the placement, the record and the picture are the bytes they were.
+  The near form, its card and the cover beneath an edge carry the same lift; a forb stands at one
+  point and takes none. The cap is the recipe's: a recipe that names its own keeps it, and a cap
+  of 0 gives upright blades on a base lifted by the whole gradient.
 
 **Where it does not grow (G135, 2026-11-08).** The patch's *moved* centre is asked of the scene's exclusion ([scene_gen](scene_gen.md#exclusion)) after the earlier-footprint test: no patch in a terrain hole, in a stream's bed and banks (half the water's width plus the dressed bank's reach, 0.25 w + 0.4 m) or under water. Beyond a stream's bank the mask's density is multiplied by a **riparian factor**, 0.2 at the bank's edge rising on a smoothstep to 1 over 3 m, before the density classes are interpolated, so grass on a bank is sparser and falls to the shorter, thinner classes (the patch's blades are never scaled, as above, so the height falls through the class it is drawn from). The curve is a design choice with a stated default, not a fit: riparian vegetation changes structure over a few metres across a bank with disturbance and moisture (Naiman and Decamps 1997); the numbers are `k_riparian_floor` and `k_riparian_reach_m` in `exclusion.h` to be tuned by eye. A scene with no holes, channels or water hands the placement no exclusion and places every patch it did, to the bit (`sward_exclusion_tests.cpp`).
 
@@ -186,7 +198,7 @@ whose stance was read (mat-grass; red fescue, whose angles are chosen, since its
 flag leaf's) and bent, which takes red fescue's, and left out of
 the canonical text when off ([the reading](../experiments/grass-kinds.md#a-shoot-that-stands-as-its-species-does-g261)).
 **The near leaf's floor (G265, `k_sward_version` 10)**: a drawn leaf's mean width is never under
-`k_sward_leaf_floor_m`, the short sod's (bent's) 2.5 mm, which the owner took as the finest leaf
+the floor, G265's the short sod's (bent's) 2.5 mm, which the owner took as the finest leaf
 that reads as grass (1.6 px where a standing eye first sees the ground at 3840 x 2160). A profile
 whose mean width is under it (red fescue and mat-grass, 10/3; wavy hair-grass, 50/11) draws one leaf
 in that many by index at that many times its width (`sward_drawn_width_scale`), so its leaf area and
@@ -197,10 +209,16 @@ every other profile solves the geometry it did (its key moves with the version).
 draws the species' own width as a reference
 ([the floor and the trade](../experiments/grass-kinds.md#8-a-near-blade-no-finer-than-the-eye-can-hold-g265)).
 **A recipe names its own floor (G298)**: `leaf_floor_mm`, 2.5 to 16 mm, 0 (left out of the key)
-for the engine's; under 2.5 is refused, and so is a floor beside `species_width`
-([the recipe's floor](../experiments/sward-leaf-floor.md)).
+for the engine's; under 2.5 (`k_sward_leaf_floor_min_mm`) is refused, and so is a floor beside
+`species_width` ([the recipe's floor](../experiments/sward-leaf-floor.md)).
+**The engine's floor is 8 mm, 5 mm where the sward is short (G302, `k_sward_version` 11)**
+([the rule](../experiments/sward-leaf-floor.md#the-rule-8-mm-5-mm-where-the-sward-is-short)): a
+recipe naming no floor draws to `sward_default_leaf_floor_m`, 5 mm where `sward_drawn_height_m`
+(its lower cut, else its leaf at mid-growth) is under 10 cm, else 8 mm. A floor named is kept; no
+floor named cooks the bytes of naming the rule's, and 2.5 mm named the old default's.
 The 2400/m² default budget still counts every emitted level and refuses an insufficient cap.
-Uncut default patches cost 1280 near + 768 coarse + at most 96 card triangles. Dense candidate
+Uncut default patches cost 1280 near + 768 coarse + at most 96 card triangles at 2.5 mm; at the
+engine's 8 mm the default ryegrass draws one leaf in two. Dense candidate
 recipes explicitly request a larger cap; no default quality tier silently spends that budget.
 [Meadow recipes](../../content/test-scenes/meadow/README.md) cover dense/tall, sparse crowns,
 mown, grazed and authored worn areas. `tools/sward-showcase.ps1` cooks their small isolated stands
@@ -396,7 +414,7 @@ tests and the matching Linux container. G90 stays in progress until visual, stre
 and release pair/shadow budgets are accepted.
 **Not yet.** Seasonal phenology and seed-head geometry; measured patch sky AO and calibrated
 thickness/colour; sparse-family card coverage; exact per-texel density conservation;
-slope-conforming patches; tussock spacing and base height from a field measurement (authored today);
+a density per area of slope (G301 keeps the plan's, so a bank holds cos a of it); tussock spacing and base height from a field measurement (authored today);
 the band where the shade layer draws the boundary, and where the noise's weight is exactly 0
 (`sward_site_form` would take the score's gradient itself), and a band width from a measured
 tall-to-short boundary rather than the height mosaic's scale;

@@ -50,8 +50,8 @@ TEST_CASE("sward: source dimensions, finite cell bounds, budget and parentless m
     CHECK(report.triangles <= 2400);
     // G265: a profile finer than the near leaf's floor draws one leaf in its scale, the first and
     // then the first past each multiple, at its range times the scale; the others all 256 as
-    // measured.
-    const f64 scale = flora::sward_drawn_width_scale(profile);
+    // measured. G302: the floor is the recipe's (bent's default recipe is short, so 5 mm).
+    const f64 scale = flora::sward_drawn_width_scale(p);
     CHECK(report.sprays == (scale > 1 ? static_cast<u32>(std::floor(255 / scale)) + 1 : 256u));
     REQUIRE(levels.levels.size() == 2);
     REQUIRE(attrs.size() == mesh.positions.size());
@@ -226,6 +226,23 @@ TEST_CASE("sward: section 41 survives container roundtrip in cluster vertex orde
   CHECK(std::memcmp(back.sward_vertices.data(), data.sward_vertices.data(),
                     data.sward_vertices.size() * sizeof(geometry::ClusterFileSwardVertex)) == 0);
   const u64 pin = hash_bytes(data.sward_vertices.data(), data.sward_vertices.size() * 4);
+  // G302: the default patch (perennial ryegrass, 4 mm at its mean) is drawn at the engine's 8 mm
+  // floor since G302, one leaf in two at twice the width, and the same bytes as 8 mm named; at
+  // G265's 2.5 mm, named, it draws the bytes the engine's floor drew before (ryegrass was not
+  // widened).
+  const auto pin_at = [&](f32 mm) {
+    flora::FloraFile at = file;
+    at.sward.leaf_floor_mm = mm;
+    geometry::ClusterFileData d;
+    REQUIRE_MESSAGE(flora::build_flora_container(at, {}, 0, d, nullptr, error), error);
+    return hash_bytes(d.sward_vertices.data(), d.sward_vertices.size() * 4);
+  };
+  CHECK(pin_at(8) == pin);
+  CHECK(pin_at(flora::k_sward_leaf_floor_min_mm) == 17776286994892990127ull);
+  // G302 moved this value from 17776286994892990127 (the 2.5 mm one above): the default patch's
+  // 32 leaves drawn as 16 at twice the width. Taken on MSVC.
+  CHECK(pin == 14609510320605866024ull);
+  // Before G302 (the pin above at 2.5 mm):
   // G90 v5: tillered arched blades, coarse curve rung and remapped card vertices.
   // v4: 17839441404926445449; new arc stations change the flex/AO bytes and cluster ordering.
   // v9 (G236): 8707601967473198806 until the levels nested by bake group. The patch was
@@ -234,7 +251,6 @@ TEST_CASE("sward: section 41 survives container roundtrip in cluster vertex orde
   // are the new clusters' vertices'; each is still its source vertex's ao, thickness, hue and age.
   // The cards as one element (G236's mend, four card clusters to three) moved only card vertices,
   // whose records repeat card by card, and left this value as it was.
-  CHECK(pin == 17776286994892990127ull);
 }
 
 // G236 (grass-sward.md, "The steps between the sward's levels (G236)"): the default patch's DAG is
@@ -297,11 +313,12 @@ TEST_CASE("sward: the levels nest, and the coarse rung's coverage is five times 
 }
 
 namespace {
-u64 family_pin() {
+u64 family_pin(f32 leaf_floor_mm) {
   u64 pin = k_hash_seed;
   for (u32 variant = 0; variant < 8; ++variant) {
     flora::Sward p;
     p.variant = variant;
+    p.leaf_floor_mm = leaf_floor_mm;
     assets::MeshData mesh;
     flora::Motion motion;
     flora::TreeLevels levels;
@@ -339,10 +356,14 @@ const scene_gen::GroundMaskOps k_masks{
         }};
 }  // namespace
 TEST_CASE("sward: eight-variant geometry and attribute family is deterministic") {
-  const u64 pin = family_pin();
+  // G302: at G265's 2.5 mm, named, the family is the bytes the engine's floor drew before G302.
+  const u64 least = family_pin(flora::k_sward_leaf_floor_min_mm);
   // V5 adds fitted card cutoff to positions, all three index streams and source attributes.
   // v4 before the tiller/fan model and LOD fit: 3702055350956951526.
-  CHECK(pin == 2792296357357641801ull);
+  CHECK(least == 2792296357357641801ull);
+  // At the engine's 8 mm since G302 (the default ryegrass one leaf in two at twice the width),
+  // moved from the value above by G302 alone. Taken on MSVC.
+  CHECK(family_pin(0) == 21275750413617169ull);
 }
 TEST_CASE("sward: palette density, stable IDs across tile order and empty outer rings") {
   MaskGround ground;
@@ -1189,6 +1210,136 @@ TEST_CASE("sward: a patch tips onto the slope, capped, and a cap of zero keeps i
   }
 }
 
+// ---- G301: a patch's base on ground steeper than its cap
+// (docs/experiments/sward-on-steep-slopes.md)
+namespace {
+constexpr f64 k_tan15 = 0.2679491924311227;
+constexpr f64 k_tan30 = 0.5773502691896257;
+constexpr f64 k_tan35 = 0.7002075382097097;
+constexpr f64 k_tan50 = 1.1917535925942100;
+f64 rising_15(const void*, i64 x_mm, i64) noexcept {
+  return k_tan15 * static_cast<f64>(x_mm) * .001;
+}
+f64 rising_30(const void*, i64 x_mm, i64) noexcept {
+  return k_tan30 * static_cast<f64>(x_mm) * .001;
+}
+f64 rising_35(const void*, i64 x_mm, i64) noexcept {
+  return k_tan35 * static_cast<f64>(x_mm) * .001;
+}
+f64 rising_50(const void*, i64 x_mm, i64) noexcept {
+  return k_tan50 * static_cast<f64>(x_mm) * .001;
+}
+// The height at world (x, z) of the plane a placed patch's base is drawn on: the plane its turn
+// lays through its position, raised by its lift (`scene_gen::Placement::lift`, the host's shear).
+// `lifted` false reads the plane main drew, the turn alone.
+f64 base_height(const scene_gen::Placement& placed, f64 x, f64 z, bool lifted) {
+  const Vec3 up = rotate(placed.rotation, Vec3::unit_y());
+  const f64 dx = x - placed.position.x;
+  const f64 dz = z - placed.position.z;
+  const f64 turned = placed.position.y - (static_cast<f64>(up.x) * dx +
+                                          static_cast<f64>(up.z) * dz) / static_cast<f64>(up.y);
+  return lifted ? turned + placed.lift.x() * dx + placed.lift.z() * dz : turned;
+}
+// The largest step between the base planes of a patch and its +x neighbour, read at the point
+// half way between their centres, over a tile of 1 m cells (cell (x, z) is id - 1 = z * 64 + x).
+f64 worst_step(const scene_gen::Placements& out, bool lifted) {
+  const scene_gen::Placement* at[64][64] = {};
+  for (const auto& placed : out.instances)
+    at[(placed.id - 1) / 64][(placed.id - 1) % 64] = &placed;
+  f64 worst = 0.0;
+  for (u32 z = 0; z < 64; ++z)
+    for (u32 x = 0; x + 1 < 64; ++x) {
+      const scene_gen::Placement* a = at[z][x];
+      const scene_gen::Placement* b = at[z][x + 1];
+      if (a == nullptr || b == nullptr) continue;
+      const f64 mx = .5 * (a->position.x + b->position.x);
+      const f64 mz = .5 * (a->position.z + b->position.z);
+      worst = std::max(worst, std::fabs(base_height(*a, mx, mz, lifted) -
+                                        base_height(*b, mx, mz, lifted)));
+    }
+  return worst;
+}
+}  // namespace
+
+TEST_CASE("sward: past its cap a patch's base meets the ground with no step between neighbours") {
+  struct Plane {
+    scene_gen::HeightFn surface;
+    f64 tan;
+  };
+  for (const Plane plane : {Plane{&rising_30, k_tan30}, Plane{&rising_35, k_tan35},
+                            Plane{&rising_50, k_tan50}}) {
+    CAPTURE(plane.tan);
+    Meadow steep(plane.surface, 15.0f);
+    const auto out = steep.tile();
+    REQUIRE(out.instances.size() == 64 * 64);
+    // The lift is the rest of the gradient past the cap, along it: (tan a - tan 15) on x, none on
+    // z, each word within half a step of 1/8192.
+    const f64 half_step = .5 / scene_gen::k_slope_unit;
+    f64 worst_corner = 0.0;
+    for (const auto& placed : out.instances) {
+      CHECK(tilt_deg(placed) == doctest::Approx(15.0).epsilon(0.001));
+      CHECK(std::fabs(placed.lift.x() - (plane.tan - k_tan15)) <= half_step + 1e-12);
+      CHECK(placed.lift.gz == 0);
+      // The patch's square (its roots' extent, a 1 m cell turned with it): each corner, turned,
+      // lifted and placed, against the ground under it.
+      for (const f32 cx : {-.5f, .5f})
+        for (const f32 cz : {-.5f, .5f}) {
+          const Vec3 r = rotate(placed.rotation, Vec3{cx, 0.0f, cz});
+          const f64 wx = placed.position.x + static_cast<f64>(r.x);
+          const f64 wy = placed.position.y + static_cast<f64>(r.y) +
+                         placed.lift.x() * static_cast<f64>(r.x) +
+                         placed.lift.z() * static_cast<f64>(r.z);
+          worst_corner = std::max(worst_corner, std::fabs(wy - plane.tan * wx));
+        }
+    }
+    // The bound: a patch's height is the ground's at the nearest millimetre of its x, so its plane
+    // is up to tan a * 0.5 mm off the ground's (0.60 mm at 50 degrees); the lift's word rounds by
+    // half a step over a corner's 0.71 m (4.3e-5 m); the turn is float32 at a metre (1e-7). 2 mm.
+    // Main's form, the turn alone, leaves a corner (tan a - tan 15) * 0.71 m off the ground: 0.22
+    // m at 30 degrees, 0.31 at 35, 0.65 at 50, past this bound a hundred times over.
+    CHECK(worst_corner < 2e-3);
+    // Between neighbours: the planes of two patches at their midpoint, each off by the same two
+    // terms over at most 0.75 m, 1.3 mm together at 50 degrees. Without the lift (main) they step
+    // by (tan a - tan 15) times their spacing, and the widest spacing of a tile's pairs is past
+    // half a metre: more than 0.15 m at 30 degrees, 0.22 at 35, 0.46 at 50. The fixture must show
+    // that step, or the case would hold nothing.
+    const f64 lifted = worst_step(out, true);
+    const f64 turned = worst_step(out, false);
+    MESSAGE("slope ", plane.tan, ": step between neighbours ", lifted, " m lifted, ", turned,
+            " m by the turn alone");
+    CHECK(lifted < 2e-3);
+    CHECK(turned > (plane.tan - k_tan15) * .5);
+  }
+}
+
+TEST_CASE("sward: at and under its cap a patch is not lifted, and a cap of 0 lifts it whole") {
+  for (const scene_gen::HeightFn surface : {&rising_10, &rising_15, &level}) {
+    Meadow under(surface, 15.0f);
+    for (const auto& placed : under.tile().instances)
+      CHECK(placed.lift == scene_gen::GroundSlope{});
+  }
+  // Ring 0 places every patch twice, its near form and its card, and a cell an edge crosses a third
+  // beneath it: each carries the cell's lift.
+  {
+    Meadow ringed(&rising_35, 15.0f);
+    const auto out = ringed.tile(0);
+    REQUIRE(out.instances.size() == 2 * 64 * 64);
+    for (u32 i = 0; i < 64 * 64; ++i) {
+      CHECK(out.instances[i].lift == out.instances[i + 64 * 64].lift);
+      CHECK(out.instances[i].lift.gx > 0);
+    }
+  }
+  // A cap of 0 keeps the patch upright, as before, and lifts its base by the whole gradient.
+  Meadow upright(&rising_20, 0.0f);
+  for (const auto& placed : upright.tile().instances) {
+    const Vec3 up = rotate(placed.rotation, Vec3::unit_y());
+    CHECK(up.x == 0.0f);
+    CHECK(up.z == 0.0f);
+    CHECK(std::fabs(placed.lift.x() - k_tan20) <= .5 / scene_gen::k_slope_unit + 1e-12);
+    CHECK(placed.lift.gz == 0);
+  }
+}
+
 TEST_CASE("sward: a tilt cap out of range is refused") {
   scene_gen::Context ctx;
   ctx.tile_size = 4;
@@ -1396,20 +1547,28 @@ TEST_CASE("sward ground: the undrawn leaves cover by the gap law, and far is the
 }
 
 TEST_CASE("sward ground: the bake is the same bytes, pinned") {
-  GroundCase g;
-  bake_case(ground_recipe(true), flora::SwardForm::short_tussock, g);
-  const auto& gr = g.ground;
-  u64 pin = hash_bytes(gr.colour.data(), gr.colour.size());
-  pin = hash_combine(pin, hash_bytes(gr.normal.data(), gr.normal.size()));
-  pin = hash_combine(pin, hash_bytes(gr.roughness.data(), gr.roughness.size()));
-  pin = hash_combine(pin, hash_bytes(gr.height.data(), gr.height.size()));
-  pin = hash_combine(pin, hash_bytes(&gr.far_colour, sizeof(gr.far_colour)));
+  const auto pin_at = [](f32 leaf_floor_mm) {
+    flora::Sward p = ground_recipe(true);
+    p.leaf_floor_mm = leaf_floor_mm;
+    GroundCase g;
+    bake_case(p, flora::SwardForm::short_tussock, g);
+    const auto& gr = g.ground;
+    u64 pin = hash_bytes(gr.colour.data(), gr.colour.size());
+    pin = hash_combine(pin, hash_bytes(gr.normal.data(), gr.normal.size()));
+    pin = hash_combine(pin, hash_bytes(gr.roughness.data(), gr.roughness.size()));
+    pin = hash_combine(pin, hash_bytes(gr.height.data(), gr.height.size()));
+    return hash_combine(pin, hash_bytes(&gr.far_colour, sizeof(gr.far_colour)));
+  };
+  // At G265's 2.5 mm, named since G302: the bytes the engine's floor drew before G302.
   // Taken on MSVC; GCC 13 and Clang 18 at v3 reproduce it. G265's floor and G257's wrap together:
   // the fixture's mat-grass tussock draws one leaf in 10/3 at 10/3 the width (G265), and the bake's
   // top view draws those wider leaves from the patch's nine copies a cell apart (G257), so both
   // moves land in every ground image's bytes (was 1602608573147903650; G265 alone
   // 9849303406984237110, G257 alone 15315237599497476793).
-  CHECK(pin == 10277562883828389569ull);
+  CHECK(pin_at(flora::k_sward_leaf_floor_min_mm) == 10277562883828389569ull);
+  // At the engine's 8 mm since G302 (the mat-grass one leaf in 10.67 at 10.67 the width), moved
+  // from the value above by G302 alone. Taken on MSVC.
+  CHECK(pin_at(0) == 12246179189817845708ull);
 }
 
 // G257 (grass-sward.md, "Cells that tile and a ground image that wraps"): the ground image repeats

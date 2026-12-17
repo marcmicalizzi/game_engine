@@ -192,6 +192,82 @@ inline bool field_rests(const InstanceDesc& instance, Vec3 from_eye,
   return true;
 }
 
+// ---- a patch lifted onto ground past its tilt cap (G301; experiments/sward-on-steep-slopes.md)
+//
+// **The record shears the patch; the pool stands each blade back up.** A sward patch on ground
+// steeper than its tilt cap is placed turned by the cap and then sheared vertically by the rest of
+// the ground's gradient `l` (`renderer::place_scene_instance`): its 3x3 is `s W R`, with
+// `W = I + e_y l^T` and `R` a rotation, so every root lies on the ground's plane, and every reader
+// that draws the record as it is (a cascade's rest pose, an instance at rest past the field's
+// distance, an entry the pool's budget refused, the chain's resident structures) draws a patch
+// with no step. A sheared blade is not the plant: a leaf's horizontal reach rises with the ground,
+// lengthened by up to 1 / cos of the slope. So where the pool poses a blade it writes, in mesh
+// space, the position the record turns into the blade as `s R` alone would draw it standing on its
+// sheared root:
+//
+//     p = v - u (h . (v - root)) f,    n' = n + h (u . n) f
+//
+// `u = R^T e_y` (world up in mesh space), `h = R^T l` (the lift in mesh space), `f` the share,
+// which falls with the wind's (`field_fade`) so that a blade at the rest distance is the record's,
+// to the bit, and nothing changes at the boundary. Then `M p = M root + s R (v - root)`: the blade
+// whole, its root on the ground. Both come from the rows alone, since rows 0 and 2 of `s W R` are
+// `s R`'s: `u = (row2 x row0) / s^2` and `h = row1 / s - u`. The bit that says so is the 3x3's
+// shape, not a flag (every bit of `InstanceDesc::flags` is taken): an instance whose uniform-scale
+// bit is clear, whose rows 0 and 2 are orthogonal and of one length to a part in 10^4, and whose
+// rise `h` is across `u` to a part in 10^3 of its own length; a mirror fails the last, and so does
+// a turn stretched along its up, whose `h` lies along `u`. deform.slang's `field_lift`,
+// `field_lift_position` and `field_lift_normal`, operation for
+// operation.
+//
+// The least rise it acts on, squared: 1e-7, a lift of 3.2e-4 (under three of the lift's words,
+// 0.3 mm over a 1 m patch). Below it the record's own rounding (a turn's rows give a rise of 1e-7
+// or so) would read as a lift, and a shear that small draws no step a blade could show.
+inline constexpr f32 k_field_lift_min2 = 1.0e-7f;
+struct FieldLift {
+  bool on = false;
+  Vec3 up{};    // u: world up in the mesh's frame
+  Vec3 rise{};  // h: the lift in the mesh's frame
+  Vec3 row0{};  // R's rows 0 and 2 (the record's over s): what the wind's axis is taken through
+  Vec3 row2{};
+};
+inline FieldLift field_lift(const InstanceDesc& instance) noexcept {
+  FieldLift result;
+  if ((instance.flags & k_instance_uniform_scale) != 0) return result;
+  const Vec3 r0 = instance.rows[0].xyz();
+  const Vec3 r1 = instance.rows[1].xyz();
+  const Vec3 r2 = instance.rows[2].xyz();
+  const f32 s2 = dot(r0, r0);
+  if (!(s2 > 0.0f)) return result;
+  const f32 d2 = dot(r2, r2) - s2;
+  const f32 d02 = dot(r0, r2);
+  if (!(std::fabs(d2) <= 1.0e-4f * s2) || !(std::fabs(d02) <= 1.0e-4f * s2)) return result;
+  const f32 s = std::sqrt(s2);
+  const Vec3 u = cross(r2, r0) * (1.0f / s2);
+  const Vec3 h = r1 * (1.0f / s) - u;
+  const f32 across = dot(h, u);
+  if (!(across * across <= 1.0e-6f * dot(h, h)) || !(dot(h, h) > k_field_lift_min2)) return result;
+  result.on = true;
+  result.up = u;
+  result.rise = h;
+  result.row0 = r0 * (1.0f / s);
+  result.row2 = r2 * (1.0f / s);
+  return result;
+}
+inline Vec3 field_lift_position(const FieldLift& lift, Vec3 position, Vec3 root,
+                                f32 share) noexcept {
+  return position - lift.up * (dot(lift.rise, position - root) * share);
+}
+inline Vec3 field_lift_normal(const FieldLift& lift, Vec3 normal, f32 share) noexcept {
+  return normal + lift.rise * (dot(lift.up, normal) * share);
+}
+// How far the pool moves a vertex of a lifted instance from where its record puts it, per metre of
+// the vertex's distance from its blade's root, mesh space: |h|, 0 for an instance not lifted. The
+// renderer pads a lifted field instance's spheres by it times the scene's longest blade.
+inline f32 field_lift_reach(const InstanceDesc& instance) noexcept {
+  const FieldLift lift = field_lift(instance);
+  return lift.on ? length(lift.rise) : 0.0f;
+}
+
 // ---- the walker's trail (W222; docs/experiments/trail-in-cover.md) ------------------------------
 //
 // **A blade lies where it was walked, and stands up again over its cover's time.** A field of

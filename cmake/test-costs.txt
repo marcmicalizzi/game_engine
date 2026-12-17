@@ -241,6 +241,7 @@ renderer field_rest_tests.cpp 13  # b96-msvc-debug
 renderer trail_tests.cpp 13  # b96-msvc-debug
 renderer early_pipelines_tests.cpp 12  # b96-msvc-debug
 renderer sward_cut_tests.cpp 12  # b96-msvc-debug
+renderer sward_lift_tests.cpp 1  # b97-s3 msvc-debug (G301, 2026-12-16): its three cases 0.3 s, no device
 renderer banding_tests.cpp 11  # b96-msvc-debug
 renderer mesh_texture_tests.cpp 11  # b96-msvc-debug
 renderer untraced_tests.cpp 11  # b96-msvc-debug

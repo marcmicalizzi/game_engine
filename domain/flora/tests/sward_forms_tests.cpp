@@ -15,12 +15,16 @@
 #include <test_paths.h>
 #include <test_temp_dir.h>
 
+#include <algorithm>
 #include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <string>
+#include <vector>
 
 using namespace engine;
 
@@ -79,7 +83,8 @@ TEST_CASE("sward forms: each recipe's blades stay inside its profile's source ra
     CHECK(s.report.triangles <= p.triangle_budget);
     const u32 stride = 2 * p.segments + 1;  // uncut ribbons: two vertices a row and a tip
     // G265: a profile finer than the near leaf's floor draws its leaves at its range times the
-    // scale (red fescue's and mat-grass's 10/3); the others at their range as measured.
+    // scale; at the engine's floor since G302 that is every form here (red fescue's and mat-grass's
+    // 10.67 and tufted hair-grass's 2.29 at 8 mm; the short sod's bent, 6 cm, 2 at 5 mm).
     const f32 scale = static_cast<f32>(flora::sward_drawn_width_scale(p));
     for (u32 i = 0; i < s.report.sprays; ++i) {
       CHECK(s.motion.parts[i].length >= profile->length_min_m - 1e-6f);
@@ -168,9 +173,14 @@ TEST_CASE("sward forms: the same form from the same seed twice, another from ano
   // reproduce them, as they do sward_tests.cpp's eight-variant family pin at full density.
   // G265: the tall sod's (red fescue) and the short tussock's (mat-grass) pins moved when their
   // leaves were drawn at the near leaf's floor, one in 10/3 at 10/3 times the width; the tall
-  // tussock's and the short sod's did not.
-  constexpr u64 k_pins[] = {7660456025237579292ull, 8745277581405426160ull, 2444956417515254200ull,
-                            4366970459328953326ull};
+  // tussock's and the short sod's did not. G302 moved all four when the engine's floor became
+  // 8 mm, which widens every form's leaves here (was 7660456025237579292, 8745277581405426160,
+  // 2444956417515254200 and 4366970459328953326; sward_tests.cpp holds the old floor's bytes at
+  // 2.5 mm named), and the short sod's again when the rule gave a sward under 10 cm 5 mm (bent
+  // grown to 6 cm: one leaf in two at twice its width, where 8 mm drew one in 3.2; it was
+  // 1876063906287294165 at 8 mm). Taken on MSVC.
+  constexpr u64 k_pins[] = {9834275389114051663ull, 14172111160598860830ull,
+                            11444369101545068829ull, 14507553073941486112ull};
   for (u32 i = 0; i < 4; ++i) {
     const auto& form = k_forms[i];
     INFO(form.file);
@@ -1273,4 +1283,64 @@ TEST_CASE("sward forms: where the slope draws the boundary the band keeps its wi
   const f64 none = width_of(line, 2);
   MESSAGE("a band of 0 m there: ", none, " m");
   CHECK(none < .5);
+}
+
+// G302 (docs/experiments/sward-leaf-floor.md, "The rule: 8 mm, 5 mm where the sward is short"):
+// the table of the height the engine's
+// floor rule reads and the floor it chooses, for every profile at the default recipe and for every
+// sward recipe of the meadow, printed as the page's table is; the short ones (under 10 cm) at 5 mm.
+TEST_CASE("sward forms: the floor the rule chooses for every profile and meadow recipe (G302)") {
+  const auto row = [](const std::string& name, const flora::Sward& p) {
+    const f64 height = flora::sward_drawn_height_m(p);
+    const f64 floor = flora::sward_leaf_floor_m(p);
+    MESSAGE("| " << name << " | " << p.species << " | " << height * 100 << " cm | " << floor * 1000
+                 << " mm | " << flora::sward_drawn_width_scale(p) << " |");
+    if (p.leaf_floor_mm == 0)
+      CHECK(floor == (height < flora::k_sward_short_height_m ? flora::k_sward_short_leaf_floor_m
+                                                             : flora::k_sward_leaf_floor_m));
+    return floor;
+  };
+  u32 short_profiles = 0;
+  for (const flora::SwardProfile& profile : flora::sward_profiles()) {
+    flora::Sward p;
+    p.species = std::string(profile.name);
+    if (row("default recipe", p) == flora::k_sward_short_leaf_floor_m) ++short_profiles;
+  }
+  CHECK(short_profiles == 1);  // bent, 8.5 cm at the default recipe's growth
+  const std::string dir = test::data_path(ENGINE_SOURCE_DIR "/content/test-scenes/meadow",
+                                          "content/test-scenes/meadow");
+  std::vector<std::string> files;
+  for (const auto& entry : std::filesystem::directory_iterator(dir)) {
+    const std::string name = entry.path().filename().string();
+    if (name.size() > 11 && name.ends_with(".flora.json")) files.push_back(name);
+  }
+  std::sort(files.begin(), files.end());
+  u32 swards = 0, short_swards = 0;
+  for (const std::string& name : files) {
+    const std::string path = dir + "/" + name;
+    std::ifstream in(path, std::ios::binary);
+    REQUIRE_MESSAGE(in.good(), path);
+    std::stringstream text;
+    text << in.rdbuf();
+    flora::FloraFile parsed;
+    std::string error;
+    REQUIRE_MESSAGE(flora::read_flora_file(text.str(), parsed, error), error);
+    if (parsed.species != "sward") continue;
+    ++swards;
+    if (row(name, parsed.sward) == flora::k_sward_short_leaf_floor_m) ++short_swards;
+  }
+  MESSAGE(swards << " sward recipes, " << short_swards << " of them short");
+  CHECK(swards > 0);
+  // The meadow's mown, grazed and trodden turf and its short sod are short; so are its specimens
+  // of bent and red fescue grown to a quarter. The table is on the page.
+  for (const char* short_one : {"mown.flora.json", "grazed.flora.json", "trodden.flora.json",
+                                "short-sod.flora.json", "short-sod-habit.flora.json"}) {
+    INFO(short_one);
+    CHECK(flora::sward_leaf_floor_m(recipe(short_one)) == flora::k_sward_short_leaf_floor_m);
+  }
+  for (const char* tall_one : {"tall-sod-crown.flora.json", "tall-tussock.flora.json",
+                               "short-tussock.flora.json", "dense.flora.json"}) {
+    INFO(tall_one);
+    CHECK(flora::sward_leaf_floor_m(recipe(tall_one)) == flora::k_sward_leaf_floor_m);
+  }
 }

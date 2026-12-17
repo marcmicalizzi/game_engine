@@ -599,9 +599,8 @@ bool load_session(protocol::Context& ctx, RenderHost& host,
           continue;
         }
         const Mat4& fit = scene->data.mesh_fit[placement.mesh];
-        gfx::set_instance_placement(scene->data.instances[index],
-                                    mat4_from_transform(placement.transform) * fit,
-                                    renderer::instance_translation(placement, fit));
+        // With its lift, as the GPU's table has it (G301).
+        renderer::place_scene_instance(scene->data.instances[index], placement, fit);
       }
       if (scene->view != nullptr && !changes.moved.empty() &&
           !scene->view->move_instances(changes.moved, changes.placements, &message)) {
