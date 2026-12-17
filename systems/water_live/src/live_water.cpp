@@ -27,6 +27,31 @@ bool fail(std::string* error, const std::string& message) {
   return false;
 }
 
+// A block's four edges in `EdgeSide` order (W279; water_live.md, "An edge's kind").
+std::array<const scene::LiveWaterEdge*, 4> block_edges(const scene::LiveWater& block) {
+  return {&block.west, &block.east, &block.south, &block.north};
+}
+
+// The step's kind for a scene's: the schema names the step's own kinds, in its order.
+water_state::Edge step_edge(scene::LiveWaterEdgeKind kind) {
+  switch (kind) {
+    case scene::LiveWaterEdgeKind::Wall: return water_state::Edge::closed;
+    case scene::LiveWaterEdgeKind::Open: return water_state::Edge::open;
+    case scene::LiveWaterEdgeKind::Outflow: return water_state::Edge::outflow;
+    case scene::LiveWaterEdgeKind::Flux: return water_state::Edge::flux;
+    case scene::LiveWaterEdgeKind::Stage: return water_state::Edge::stage;
+    case scene::LiveWaterEdgeKind::Critical: return water_state::Edge::critical;
+  }
+  return water_state::Edge::closed;
+}
+
+// Whether water may come in through an edge of this kind on its own: a wall, or an outflow-only
+// edge's wall wherever the edge cell's flow points in (W229), brings none, so a stream that runs
+// in there is the domain's source; every other kind draws or holds water from outside.
+bool edge_shut_to_inflow(scene::LiveWaterEdgeKind kind) {
+  return kind == scene::LiveWaterEdgeKind::Wall || kind == scene::LiveWaterEdgeKind::Outflow;
+}
+
 // Whether a cell centre at (x, z), metres from the domain's corner, is inside [min, max).
 bool inside(f64 x, f64 z, Vec2 min, Vec2 max) {
   return x >= static_cast<f64>(min.x) && x < static_cast<f64>(max.x) &&
@@ -349,7 +374,11 @@ void edge_meets(const scene::LiveWater& block, const DomainWaters& waters, EdgeM
   u32 nx = 0, ny = 0;
   grid_of(block, nx, ny);
   if (waters.drawn.at == nullptr || nx == 0 || ny == 0) return;
-  const bool open[4] = {block.open_west, block.open_east, block.open_south, block.open_north};
+  // Every edge but a wall lets water across, and what crosses it is counted (W279).
+  const std::array<const scene::LiveWaterEdge*, 4> sides = block_edges(block);
+  bool open[4];
+  for (u32 e = 0; e < 4; ++e)
+    open[e] = sides[e]->kind != scene::LiveWaterEdgeKind::Wall;
   const f64 cell = static_cast<f64>(block.cell_m);
   const f64 reach = static_cast<f64>(k_meet_rows) * cell;
   const Rect d = domain_rect(block);
@@ -436,7 +465,7 @@ void edge_inflows(const scene::LiveWater& block, std::span<const scene::WaterCha
   const f64 cell = static_cast<f64>(block.cell_m);
   const f64 reach = static_cast<f64>(k_meet_rows) * cell;
   const Rect d = domain_rect(block);
-  const bool open[4] = {block.open_west, block.open_east, block.open_south, block.open_north};
+  const std::array<const scene::LiveWaterEdge*, 4> sides = block_edges(block);
   const f64 heading_cos = std::cos(k_inflow_heading_deg * 3.14159265358979323846 / 180.0);
   for (u32 k = 0; k < static_cast<u32>(channels.size()); ++k) {
     const scene::WaterChannel& c = channels[k];
@@ -490,7 +519,9 @@ void edge_inflows(const scene::LiveWater& block, std::span<const scene::WaterCha
       in.channel = c.name;
       in.index = k;
       in.edge = e;
-      in.taken = !open[e];  // only through a wall (W229: an open edge's ghost draws water in)
+      // Only through an edge that brings no water of its own (W229: an open edge's ghost draws
+      // water in; W279: a flux, stage or brink edge's holds what is outside it).
+      in.taken = edge_shut_to_inflow(sides[e]->kind);
       bool any = false;
       for (u32 i = 0; i < cells; ++i) {
         const f64 s = (i + 0.5) * cell;
@@ -564,10 +595,32 @@ bool domain_from_block(const scene::LiveWater& block, DomainDesc& out, std::stri
   // A baked block steps nothing, so it takes no water from a body: its fill is never flooded over
   // the floor it does not sample (the tier's documented fallback loads as it did).
   if (!out.live) start = nullptr;
-  out.edges.west = block.open_west ? water_state::Edge::open : water_state::Edge::closed;
-  out.edges.east = block.open_east ? water_state::Edge::open : water_state::Edge::closed;
-  out.edges.south = block.open_south ? water_state::Edge::open : water_state::Edge::closed;
-  out.edges.north = block.open_north ? water_state::Edge::open : water_state::Edge::closed;
+  // W279 (water_live.md, "An edge's kind"): each edge's kind is the step's, and a flux edge's
+  // discharge and a stage edge's level are what the step's edges are set to (`LiveWater::create`,
+  // `DeviceStep::set_edges`), held through every tick. A value its kind does not read is refused.
+  const std::array<const scene::LiveWaterEdge*, 4> sides = block_edges(block);
+  water_state::Edge* kinds[4] = {&out.edges.west, &out.edges.east, &out.edges.south,
+                                 &out.edges.north};
+  for (u32 e = 0; e < 4; ++e) {
+    const scene::LiveWaterEdge& side = *sides[e];
+    const std::string at_edge = std::string("live_water.") + k_edge_names[e];
+    const f64 q = static_cast<f64>(side.discharge_m3s);
+    if (side.kind == scene::LiveWaterEdgeKind::Flux) {
+      if (!(q >= 0.0) || !std::isfinite(q))
+        return fail(error, at_edge + ".discharge_m3s must be a finite discharge, 0 or above");
+    } else if (q != 0.0) {
+      return fail(error, at_edge + ".discharge_m3s is read only by a Flux edge");
+    }
+    if (side.kind == scene::LiveWaterEdgeKind::Stage) {
+      if (!std::isfinite(side.level_m))
+        return fail(error, at_edge + ".level_m must be a finite world height");
+    } else if (side.level_m != 0.0) {
+      return fail(error, at_edge + ".level_m is read only by a Stage edge");
+    }
+    *kinds[e] = step_edge(side.kind);
+    out.edge_discharge_m3s[e] = q;
+    out.edge_level_m[e] = side.level_m;
+  }
   const u32 cells = out.grid.nx * out.grid.ny;
   out.bed_m.resize(cells, 0.0);
   out.depth_m.resize(cells, 0.0);

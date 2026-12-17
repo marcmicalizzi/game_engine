@@ -2,14 +2,12 @@
 // grammar"). The one place in the tree that reads `engine.scene.Scene` from text: tools/lint.ps1's
 // `scene-read` rule refuses a read of one anywhere else.
 
-#include <domain/scene_gen/scene_text.h>
-
-#include <domain/scene_gen/water_channel.h>
-
 #include <core/json/json.h>
 #include <core/json/json_value.h>
 #include <core/schema/json_reflect.h>
 #include <core/schema/json_text.h>
+#include <domain/scene_gen/scene_text.h>
+#include <domain/scene_gen/water_channel.h>
 #include <foundation/io/vfs.h>
 
 #include <schemas/scene.h>
@@ -37,15 +35,59 @@ bool prepare_water_channels(JsonValue& value, schema::ReadContext& ctx, void* wi
 // The file's `live_water`, read as a tree before it is mapped (W252): since `Scene` version 16 a
 // list of areas; one object is version 15's one block, read as a list of one. A scene stores no
 // version, so the block's shape says which it is (water_live.md, "A mixed area"). **W313 takes this
-// reading out**: this function and its row in `read_scene_text`'s table below, and nothing else,
-// since every reader of a scene file reads it here.
-bool prepare_live_water(JsonValue& value, schema::ReadContext&, void*) {
+// reading out**: the object's first block of this function, and nothing else, since every reader of
+// a scene file reads it here.
+//
+// Each area's edges (W279): since `LiveWater` version 4 an area names each edge's kind and value
+// (`west`, a `LiveWaterEdge`, and its three); version 2's `open_west` and its three named an edge
+// open or not. An area that names `open_<side>` was written before version 4, so the key says
+// which: true reads as that side `Open`, false as a `Wall` (the default), and the old key is gone
+// before the schema reads the area. An area that names a side both ways, or the old key as
+// anything but a bool, is refused naming the key (water_live.md, "An edge's kind").
+bool prepare_live_water(JsonValue& value, schema::ReadContext& ctx, void*) {
   if (value.is_object()) {
     JsonValue list = JsonValue::array();
     list.push_back(std::move(value));
     value = std::move(list);
   }
-  return true;
+  if (!value.is_array()) return true;  // the schema's read refuses it, naming the field
+  static constexpr const char* k_sides[4] = {"west", "east", "south", "north"};
+  static constexpr const char* k_open_keys[4] = {"open_west", "open_east", "open_south",
+                                                 "open_north"};
+  bool ok = true;
+  JsonValue::Array& areas = value.as_array();
+  for (usize i = 0; i < areas.size(); ++i) {
+    JsonValue& area = areas[i];
+    if (!area.is_object()) continue;
+    for (u32 s = 0; s < 4; ++s) {
+      const JsonValue* open = area.find(k_open_keys[s]);
+      if (open == nullptr) continue;
+      bool is_open = false;
+      const char* refusal = nullptr;
+      if (!open->get_bool(is_open))
+        refusal = "expected a bool (an edge open or not, before LiveWater version 4)";
+      else if (area.contains(k_sides[s]))
+        refusal = "names its edge twice, by the open flag and by its kind: name the kind alone";
+      if (refusal != nullptr) {
+        ctx.push_field("live_water");
+        ctx.push_index(i);
+        ctx.push_field(k_open_keys[s]);
+        ctx.error(refusal);
+        ctx.pop();
+        ctx.pop();
+        ctx.pop();
+        ok = false;
+        continue;
+      }
+      area.as_object().erase(std::string(k_open_keys[s]));
+      if (is_open) {
+        JsonValue side = JsonValue::object();
+        side.set("kind", JsonValue(std::string("Open")));
+        area.set(k_sides[s], std::move(side));
+      }
+    }
+  }
+  return ok;
 }
 
 // The schema's diagnostics as one sentence, each `<field path>: <message>`.

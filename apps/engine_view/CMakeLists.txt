@@ -172,6 +172,8 @@ list(APPEND _view_tests tests/live_water_view_tests.cpp)
 list(APPEND _view_tests tests/live_water_claim_tests.cpp)  # R266: a start body is not drawn twice
 # A live domain beside the scene's baked water (W223): the rule by the drawn water, the edges.
 list(APPEND _view_tests tests/live_water_meets_tests.cpp)
+# A scene's edge kinds (W279): an outflow-only edge takes nothing in, an open one does.
+list(APPEND _view_tests tests/live_water_edges_tests.cpp)
 # A live grid body at its finest level at any `--lod` (W226): the ids at two thresholds.
 list(APPEND _view_tests tests/live_water_lod_tests.cpp)
 # A scene's list of areas (W252, W312): two not baked refused, a mixed one carried baked.

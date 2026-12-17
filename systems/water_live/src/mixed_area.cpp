@@ -50,12 +50,14 @@ bool station_live(const scene::WaterChannel& channel, u32 i) noexcept {
 bool check_mixed_area(const scene::LiveWater& area, std::string* error) {
   const std::string who = "live_water \"" + area.name + "\" (Mixed)";
   if (!area.boxes.empty() || !area.ramps.empty() || !area.water.empty() || !area.sources.empty() ||
-      !area.start_body.empty() || area.open_west || area.open_east || area.open_south ||
-      area.open_north)
+      !area.start_body.empty() || area.west.kind != scene::LiveWaterEdgeKind::Wall ||
+      area.east.kind != scene::LiveWaterEdgeKind::Wall ||
+      area.south.kind != scene::LiveWaterEdgeKind::Wall ||
+      area.north.kind != scene::LiveWaterEdgeKind::Wall)
     return fail(error, who +
-                           " names water of its own (boxes, ramps, water, sources, an open edge or "
-                           "a start body): a mixed area's water is found from the baked answer, "
-                           "not named (ADR-0083 decision 1)");
+                           " names water of its own (boxes, ramps, water, sources, an edge that is "
+                           "not a wall or a start body): a mixed area's water is found from the "
+                           "baked answer, not named (ADR-0083 decision 1)");
   if (!area.bed_from_ground)
     return fail(error, who + ": its bed must be the scene's ground (bed_from_ground)");
   const f64 cell = static_cast<f64>(area.cell_m);
