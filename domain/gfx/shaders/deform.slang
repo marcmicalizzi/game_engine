@@ -687,6 +687,70 @@ float2 trail_lean(FloraFieldFrame field, float3 root) {
 }
 #endif  // FIELD_TRAIL: the `_trail` modules only (deform_trail.slang)
 
+// ---- a patch lifted onto ground past its tilt cap (G301; gfx/flora_motion.h, `field_lift`, the
+// CPU mirror operation for operation; docs/experiments/sward-on-steep-slopes.md). The record is
+// `s W R`, a vertical shear of a turn, so its roots lie on the ground; a posed blade is written as
+// `s R` alone would draw it on its sheared root:
+// p = v - u (h . (v - root)) f, n' = n + h (u . n) f.
+// Read from the rows alone; an instance that is not of that shape is not lifted.
+struct FieldLift {
+  bool on;
+  float3 up;    // u = R^T e_y
+  float3 rise;  // h = R^T l
+  float3 row0;  // R's rows 0 and 2: the wind's axis goes through R, not the shear
+  float3 row2;
+};
+
+FieldLift field_lift(InstanceDesc instance) {
+  FieldLift result;
+  result.on = false;
+  result.up = float3(0.0, 0.0, 0.0);
+  result.rise = float3(0.0, 0.0, 0.0);
+  result.row0 = float3(0.0, 0.0, 0.0);
+  result.row2 = float3(0.0, 0.0, 0.0);
+  if ((instance.flags & k_instance_uniform_scale) != 0u) return result;
+  const float3 r0 = instance.rows[0].xyz;
+  const float3 r1 = instance.rows[1].xyz;
+  const float3 r2 = instance.rows[2].xyz;
+  const float s2 = dot(r0, r0);
+  if (!(s2 > 0.0)) return result;
+  const float d2 = dot(r2, r2) - s2;
+  const float d02 = dot(r0, r2);
+  if (!(abs(d2) <= 1.0e-4 * s2) || !(abs(d02) <= 1.0e-4 * s2)) return result;
+  const float s = sqrt(s2);
+  const float3 u = cross(r2, r0) * (1.0 / s2);
+  const float3 h = r1 * (1.0 / s) - u;
+  // The least rise, squared: gfx::k_field_lift_min2.
+  const float across = dot(h, u);
+  if (!(across * across <= 1.0e-6 * dot(h, h)) || !(dot(h, h) > 1.0e-7)) return result;
+  result.on = true;
+  result.up = u;
+  result.rise = h;
+  result.row0 = r0 * (1.0 / s);
+  result.row2 = r2 * (1.0 / s);
+  return result;
+}
+
+float3 field_lift_position(FieldLift lift, float3 position, float3 root, float share) {
+  return position - lift.up * (dot(lift.rise, position - root) * share);
+}
+
+float3 field_lift_normal(FieldLift lift, float3 normal, float share) {
+  return normal + lift.rise * (dot(lift.up, normal) * share);
+}
+
+// At every way out of `field_vertex` past the keep: nothing at all for an instance not lifted or a
+// share of 0, so those write the bits they always wrote.
+void field_lift_apply(FieldLift lift, float3 root, float share, inout float3 position,
+                      inout uint normal_word) {
+  if (!lift.on || !(share > 0.0)) return;
+  position = field_lift_position(lift, position, root, share);
+  if (g_params.normal_pool == 0) return;
+  const float3 n = field_lift_normal(lift, decode_oct(normal_word), share);
+  const float len = length(n);
+  if (len > 0.0) normal_word = encode_oct_normal(n / len);
+}
+
 void field_vertex(MeshDesc mesh, InstanceDesc instance, DeformDesc deform, uint vertex,
                   out float3 position, out uint normal_word) {
   position = load_quantized_position(mesh, vertex);
@@ -723,14 +787,32 @@ void field_vertex(MeshDesc mesh, InstanceDesc instance, DeformDesc deform, uint 
     position = blade.xyz;
     return;
   }
-  if (fraction == 0) return;  // the root stays where it is
+  // G301: a lifted patch's blade stands back up on its sheared root wherever the pool poses it,
+  // by the share the wind takes there, so at the rest distance it is the record's own, to the bit.
+  // An instance that is not lifted pays the test of its uniform-scale bit and nothing else.
+  const FieldLift lift = field_lift(instance);
+  float lift_share = 0.0;
+  if (lift.on) {
+    lift_share = field_fade(
+        field, length(instance_point(instance, instance_from_eye(instance, field.eye), blade.xyz)));
+  }
+  if (fraction == 0) {  // the root stays where it is; a lifted blade's base edge stands up
+    field_lift_apply(lift, blade.xyz, lift_share, position, normal_word);
+    return;
+  }
   const float strength = field.wind.z;
   const bool walker = field.walker.w > 0.0;
 #ifdef FIELD_TRAIL
   const bool trail = trail_present(field);
-  if (strength <= 0.0 && !walker && !trail) return;  // calm and untouched: the rest pose, to the bit
+  if (strength <= 0.0 && !walker && !trail) {  // calm and untouched: the rest pose, to the bit
+    field_lift_apply(lift, blade.xyz, lift_share, position, normal_word);
+    return;
+  }
 #else
-  if (strength <= 0.0 && !walker) return;  // calm and untouched: the rest pose, to the bit
+  if (strength <= 0.0 && !walker) {  // calm and untouched: the rest pose, to the bit
+    field_lift_apply(lift, blade.xyz, lift_share, position, normal_word);
+    return;
+  }
 #endif
   const float3 from_eye = instance_from_eye(instance, field.eye);
   const float3 root = instance_point(instance, from_eye, blade.xyz);  // in the frame's space
@@ -786,25 +868,38 @@ void field_vertex(MeshDesc mesh, InstanceDesc instance, DeformDesc deform, uint 
     }
   }
   const float angle_world = length(omega);
-  if (angle_world <= 0.0) return;
-  // The rotation's axis into the instance's mesh frame: the 3x3's inverse by its cofactors.
-  const float3 c0 = float3(instance.rows[0].x, instance.rows[1].x, instance.rows[2].x);
-  const float3 c1 = float3(instance.rows[0].y, instance.rows[1].y, instance.rows[2].y);
-  const float3 c2 = float3(instance.rows[0].z, instance.rows[1].z, instance.rows[2].z);
+  if (angle_world <= 0.0) {
+    field_lift_apply(lift, blade.xyz, lift_share, position, normal_word);
+    return;
+  }
   const float3 w = omega / angle_world;
-  const float3 k_mesh = float3(dot(cross(c1, c2), w), dot(cross(c2, c0), w), dot(cross(c0, c1), w));
-  const float det = dot(c0, cross(c1, c2));
-  const float k_length = length(k_mesh);
-  if (k_length <= 0.0 || det == 0.0) return;
-  const float3 k = k_mesh * (sign(det) / k_length);
+  float3 k = float3(0.0, 0.0, 1.0);
+  if (lift.on) {
+    // G301: the blade is drawn through R alone (field_lift_apply, below), so the world's axis is
+    // taken through R's transpose and not the sheared 3x3's inverse, which would tilt it.
+    k = normalize(lift.row0 * w.x + lift.up * w.y + lift.row2 * w.z);
+  } else {
+    // The rotation's axis into the instance's mesh frame: the 3x3's inverse by its cofactors.
+    const float3 c0 = float3(instance.rows[0].x, instance.rows[1].x, instance.rows[2].x);
+    const float3 c1 = float3(instance.rows[0].y, instance.rows[1].y, instance.rows[2].y);
+    const float3 c2 = float3(instance.rows[0].z, instance.rows[1].z, instance.rows[2].z);
+    const float3 k_mesh =
+        float3(dot(cross(c1, c2), w), dot(cross(c2, c0), w), dot(cross(c0, c1), w));
+    const float det = dot(c0, cross(c1, c2));
+    const float k_length = length(k_mesh);
+    if (k_length <= 0.0 || det == 0.0) return;
+    k = k_mesh * (sign(det) / k_length);
+  }
   const float a = angle_world * (float(fraction) * (1.0 / 65535.0));
   const float c = cos(a);
   const float s = sin(a);
   position = flora_rotate(position - blade.xyz, k, c, s) + blade.xyz;
-  if (g_params.normal_pool == 0) return;
-  const float3 n = flora_rotate(decode_oct(normal_word), k, c, s);
-  const float len = length(n);
-  if (len > 0.0) normal_word = encode_oct_normal(n / len);
+  if (g_params.normal_pool != 0) {
+    const float3 n = flora_rotate(decode_oct(normal_word), k, c, s);
+    const float len = length(n);
+    if (len > 0.0) normal_word = encode_oct_normal(n / len);
+  }
+  field_lift_apply(lift, blade.xyz, lift_share, position, normal_word);
 }
 
 // ---- a live body's grid (water_live_grid.h; water.md, "A body drawn from the live state"; W192) ---

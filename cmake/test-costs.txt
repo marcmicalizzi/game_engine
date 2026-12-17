@@ -237,6 +237,7 @@ renderer field_rest_tests.cpp 13  # b96-msvc-debug
 renderer trail_tests.cpp 13  # b96-msvc-debug
 renderer early_pipelines_tests.cpp 12  # b96-msvc-debug
 renderer sward_cut_tests.cpp 12  # b96-msvc-debug
+renderer sward_lift_tests.cpp 1  # an estimate (G301, 2026-12-15): CPU cases, no device
 renderer banding_tests.cpp 11  # b96-msvc-debug
 renderer mesh_texture_tests.cpp 11  # b96-msvc-debug
 renderer untraced_tests.cpp 11  # b96-msvc-debug

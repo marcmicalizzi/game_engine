@@ -7321,6 +7321,20 @@ until R152 gave the field block a third pose's room). The
 tree tests (`flora_scene_tests`, `flora_motion_tests`, the authored sway, return and handover
 cases) draw what they drew.
 
+**A patch lifted onto a bank** (G301, 2026-12-15, written and not yet measured;
+[sward on steep slopes](../experiments/sward-on-steep-slopes.md)). A sward placement on ground
+steeper than its tilt cap carries a lift, which `place_scene_instance` draws as a vertical shear
+of the record after its turn, so the base lies on the ground; the record's scale bound is the
+shear's norm and its uniform-scale bit is clear. `field_vertex` reads the shear from the rows
+(`gfx::field_lift`, no flag bit) and, by the wind's share (`field_fade`), writes each blade as the
+turn alone would draw it on its sheared root, at every way out past the keep, with the wind's axis
+taken through the turn rather than the sheared 3x3. At a share of 0 it writes nothing, so the rest
+distance hands over with no change of state; an instance of uniform scale (every unlifted patch)
+pays one bit test. The load, the tail and the sway's repad pad a lifted field instance's spheres
+by the sway's bound **plus** its rise times the mesh's longest blade (`field_slot_padding`): the
+pool turns a vertex by the wind and then stands it up, so the two add. The host's moved records
+and the editor's selection box take the lift too (`place_scene_instance`, `lifted_placement`).
+
 ### The hand-off by distance
 
 Roadmap G136 (2026-11-08; the owner's v36 walk: "grass's LOD shifts are incredibly drastic", "the

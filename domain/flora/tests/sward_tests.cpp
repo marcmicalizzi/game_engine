@@ -1210,6 +1210,136 @@ TEST_CASE("sward: a patch tips onto the slope, capped, and a cap of zero keeps i
   }
 }
 
+// ---- G301: a patch's base on ground steeper than its cap
+// (docs/experiments/sward-on-steep-slopes.md)
+namespace {
+constexpr f64 k_tan15 = 0.2679491924311227;
+constexpr f64 k_tan30 = 0.5773502691896257;
+constexpr f64 k_tan35 = 0.7002075382097097;
+constexpr f64 k_tan50 = 1.1917535925942100;
+f64 rising_15(const void*, i64 x_mm, i64) noexcept {
+  return k_tan15 * static_cast<f64>(x_mm) * .001;
+}
+f64 rising_30(const void*, i64 x_mm, i64) noexcept {
+  return k_tan30 * static_cast<f64>(x_mm) * .001;
+}
+f64 rising_35(const void*, i64 x_mm, i64) noexcept {
+  return k_tan35 * static_cast<f64>(x_mm) * .001;
+}
+f64 rising_50(const void*, i64 x_mm, i64) noexcept {
+  return k_tan50 * static_cast<f64>(x_mm) * .001;
+}
+// The height at world (x, z) of the plane a placed patch's base is drawn on: the plane its turn
+// lays through its position, raised by its lift (`scene_gen::Placement::lift`, the host's shear).
+// `lifted` false reads the plane main drew, the turn alone.
+f64 base_height(const scene_gen::Placement& placed, f64 x, f64 z, bool lifted) {
+  const Vec3 up = rotate(placed.rotation, Vec3::unit_y());
+  const f64 dx = x - placed.position.x;
+  const f64 dz = z - placed.position.z;
+  const f64 turned = placed.position.y - (static_cast<f64>(up.x) * dx +
+                                          static_cast<f64>(up.z) * dz) / static_cast<f64>(up.y);
+  return lifted ? turned + placed.lift.x() * dx + placed.lift.z() * dz : turned;
+}
+// The largest step between the base planes of a patch and its +x neighbour, read at the point
+// half way between their centres, over a tile of 1 m cells (cell (x, z) is id - 1 = z * 64 + x).
+f64 worst_step(const scene_gen::Placements& out, bool lifted) {
+  const scene_gen::Placement* at[64][64] = {};
+  for (const auto& placed : out.instances)
+    at[(placed.id - 1) / 64][(placed.id - 1) % 64] = &placed;
+  f64 worst = 0.0;
+  for (u32 z = 0; z < 64; ++z)
+    for (u32 x = 0; x + 1 < 64; ++x) {
+      const scene_gen::Placement* a = at[z][x];
+      const scene_gen::Placement* b = at[z][x + 1];
+      if (a == nullptr || b == nullptr) continue;
+      const f64 mx = .5 * (a->position.x + b->position.x);
+      const f64 mz = .5 * (a->position.z + b->position.z);
+      worst = std::max(worst, std::fabs(base_height(*a, mx, mz, lifted) -
+                                        base_height(*b, mx, mz, lifted)));
+    }
+  return worst;
+}
+}  // namespace
+
+TEST_CASE("sward: past its cap a patch's base meets the ground with no step between neighbours") {
+  struct Plane {
+    scene_gen::HeightFn surface;
+    f64 tan;
+  };
+  for (const Plane plane : {Plane{&rising_30, k_tan30}, Plane{&rising_35, k_tan35},
+                            Plane{&rising_50, k_tan50}}) {
+    CAPTURE(plane.tan);
+    Meadow steep(plane.surface, 15.0f);
+    const auto out = steep.tile();
+    REQUIRE(out.instances.size() == 64 * 64);
+    // The lift is the rest of the gradient past the cap, along it: (tan a - tan 15) on x, none on
+    // z, each word within half a step of 1/8192.
+    const f64 half_step = .5 / scene_gen::k_slope_unit;
+    f64 worst_corner = 0.0;
+    for (const auto& placed : out.instances) {
+      CHECK(tilt_deg(placed) == doctest::Approx(15.0).epsilon(0.001));
+      CHECK(std::fabs(placed.lift.x() - (plane.tan - k_tan15)) <= half_step + 1e-12);
+      CHECK(placed.lift.gz == 0);
+      // The patch's square (its roots' extent, a 1 m cell turned with it): each corner, turned,
+      // lifted and placed, against the ground under it.
+      for (const f32 cx : {-.5f, .5f})
+        for (const f32 cz : {-.5f, .5f}) {
+          const Vec3 r = rotate(placed.rotation, Vec3{cx, 0.0f, cz});
+          const f64 wx = placed.position.x + static_cast<f64>(r.x);
+          const f64 wy = placed.position.y + static_cast<f64>(r.y) +
+                         placed.lift.x() * static_cast<f64>(r.x) +
+                         placed.lift.z() * static_cast<f64>(r.z);
+          worst_corner = std::max(worst_corner, std::fabs(wy - plane.tan * wx));
+        }
+    }
+    // The bound: a patch's height is the ground's at the nearest millimetre of its x, so its plane
+    // is up to tan a * 0.5 mm off the ground's (0.60 mm at 50 degrees); the lift's word rounds by
+    // half a step over a corner's 0.71 m (4.3e-5 m); the turn is float32 at a metre (1e-7). 2 mm.
+    // Main's form, the turn alone, leaves a corner (tan a - tan 15) * 0.71 m off the ground: 0.22
+    // m at 30 degrees, 0.31 at 35, 0.65 at 50, past this bound a hundred times over.
+    CHECK(worst_corner < 2e-3);
+    // Between neighbours: the planes of two patches at their midpoint, each off by the same two
+    // terms over at most 0.75 m, 1.3 mm together at 50 degrees. Without the lift (main) they step
+    // by (tan a - tan 15) times their spacing, and the widest spacing of a tile's pairs is past
+    // half a metre: more than 0.15 m at 30 degrees, 0.22 at 35, 0.46 at 50. The fixture must show
+    // that step, or the case would hold nothing.
+    const f64 lifted = worst_step(out, true);
+    const f64 turned = worst_step(out, false);
+    MESSAGE("slope ", plane.tan, ": step between neighbours ", lifted, " m lifted, ", turned,
+            " m by the turn alone");
+    CHECK(lifted < 2e-3);
+    CHECK(turned > (plane.tan - k_tan15) * .5);
+  }
+}
+
+TEST_CASE("sward: at and under its cap a patch is not lifted, and a cap of 0 lifts it whole") {
+  for (const scene_gen::HeightFn surface : {&rising_10, &rising_15, &level}) {
+    Meadow under(surface, 15.0f);
+    for (const auto& placed : under.tile().instances)
+      CHECK(placed.lift == scene_gen::GroundSlope{});
+  }
+  // Ring 0 places every patch twice, its near form and its card, and a cell an edge crosses a third
+  // beneath it: each carries the cell's lift.
+  {
+    Meadow ringed(&rising_35, 15.0f);
+    const auto out = ringed.tile(0);
+    REQUIRE(out.instances.size() == 2 * 64 * 64);
+    for (u32 i = 0; i < 64 * 64; ++i) {
+      CHECK(out.instances[i].lift == out.instances[i + 64 * 64].lift);
+      CHECK(out.instances[i].lift.gx > 0);
+    }
+  }
+  // A cap of 0 keeps the patch upright, as before, and lifts its base by the whole gradient.
+  Meadow upright(&rising_20, 0.0f);
+  for (const auto& placed : upright.tile().instances) {
+    const Vec3 up = rotate(placed.rotation, Vec3::unit_y());
+    CHECK(up.x == 0.0f);
+    CHECK(up.z == 0.0f);
+    CHECK(std::fabs(placed.lift.x() - k_tan20) <= .5 / scene_gen::k_slope_unit + 1e-12);
+    CHECK(placed.lift.gz == 0);
+  }
+}
+
 TEST_CASE("sward: a tilt cap out of range is refused") {
   scene_gen::Context ctx;
   ctx.tile_size = 4;
