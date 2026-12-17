@@ -40,6 +40,8 @@ engine_module_tests(NAME water PARTS 3
           tests/wind_scene_tests.cpp
           # W161: a channel's water lit as the scene lets it, and shaded by its vertices.
           tests/channel_light_scene_tests.cpp
+          # W172: the surface over a channel's clasts, its limits and its packing; no device.
+          tests/channel_relief_tests.cpp
           # W188: a harbour's outline of any shape, as a polygon and as a fill bounded by one.
           tests/outline_tests.cpp
           # W192: a live body drawn by every rasterizer and the ray path, which agree.

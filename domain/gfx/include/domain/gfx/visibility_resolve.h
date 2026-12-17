@@ -789,6 +789,29 @@ struct WaterShading {
 // material after `set_water_material` (renderer::SceneWater::channel), as it does the open bit.
 inline constexpr u32 k_material_water_channel = 1u << 21;
 
+// `k_material_water_relief`: a channel whose scene names **its bed's clasts** (docs/subsystems/
+// water.md, "The surface over the clasts"; roadmap W172): the resolve draws the waves the flow
+// stands over them, from the bed's relief and grain carried in `uv_offset.x` and `.y` (a body's
+// amplitude and wavelength, which a channel's branch never reads). Bit 10 of the water class: the
+// terrain class's map bit, which only a terrain root (512) is read for. Without it a channel draws
+// what it drew.
+inline constexpr u32 k_material_water_relief = 1u << 10;
+// Marks a channel's water material with its bed's relief (`bed_sigma_m`, the standard deviation of
+// the bed's elevations, metres) and grain (`bed_grain_m`, the clasts' size, metres), or refuses
+// (false, nothing changed) a material that is not a channel's water and a size that is not
+// positive, so a channel whose scene names no clasts keeps today's bytes. Call it after
+// `set_water_material` and the channel bit.
+inline bool set_water_channel_relief(ResolveMaterial& material, f32 bed_sigma_m,
+                                     f32 bed_grain_m) noexcept {
+  constexpr u32 channel = k_material_water | k_material_water_channel;
+  if ((material.flags & channel) != channel) return false;
+  if (!(bed_sigma_m > 0.0f) || !(bed_grain_m > 0.0f)) return false;
+  material.uv_offset.x = bed_sigma_m;
+  material.uv_offset.y = bed_grain_m;
+  material.flags |= k_material_water_relief;
+  return true;
+}
+
 // `k_material_water_plunge`: the water body has **falls landing in it** (docs/subsystems/water.md,
 // "The plunge"; roadmap S98): the entry after its next one — after the spectrum's
 // `k_water_wave_entries` where it has `k_material_water_spectrum` — holds up to `k_water_plunges`
@@ -1021,10 +1044,10 @@ inline constexpr u32 k_material_water_flags = k_material_water_depth_map | k_mat
                                               k_material_water_spectrum_bit |
                                               k_material_water_shore | k_material_water_channel |
                                               k_material_water_plunge | k_material_water_volume |
-                                              k_material_water_live;
+                                              k_material_water_live | k_material_water_relief;
 static_assert(std::popcount(k_material_common_flags) == 17, "two common flags share a bit");
 static_assert(std::popcount(k_material_terrain_flags) == 7, "two terrain flags share a bit");
-static_assert(std::popcount(k_material_water_flags) == 8, "two water flags share a bit");
+static_assert(std::popcount(k_material_water_flags) == 9, "two water flags share a bit");
 static_assert(k_material_water_live == (1u << 18), "live water's bit is 18 of the water class");
 static_assert((k_material_terrain_flags & k_material_common_flags) == 0,
               "a terrain flag is a common flag's bit: readers that ask no class would misread it");

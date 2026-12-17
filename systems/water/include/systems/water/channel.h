@@ -203,6 +203,21 @@ void unpack_channel_hydraulic(f32 packed, f32& hydraulic_m, f32& froude) noexcep
 // rule on them keep the solve's own speed.
 inline constexpr f64 k_channel_jet_m = 0.25;
 f64 channel_travel_speed(f64 surface_speed, f64 slope) noexcept;
+// **The surface over the clasts** (W172; water.slang's `water_channel_clast_response` and
+// `water_channel_clast_amplitude`, which these mirror; water.md, "The surface over the clasts").
+// In linear potential flow a bed of height zeta e^(ikx) under `depth_m` of water whose surface runs
+// at `speed` lifts the surface by eta / zeta = 1 / (cosh kh - (G / (k U^2)) sinh kh), with
+// G = g + (sigma / rho) k^2 (the bed's and the surface's kinematic conditions and the dynamic one
+// with surface tension, derived on the page): F^2 / (F^2 - 1) in the long-wave limit, 0 in still
+// water and under deep water, and a pole at the current's stationary gravity-capillary wave. The
+// response's magnitude, its denominator never under 1e-6.
+f64 channel_clast_response(f64 wavenumber, f64 depth_m, f64 speed) noexcept;
+// The surface's amplitude over a bed component of rms `bed_m` at `wavenumber`: the response's,
+// never steeper than the standing waves' ka (`k_channel_wave_steepness`) and never more than
+// `k_channel_relief_depth_share` of the depth (the theory asks zeta << h).
+inline constexpr f64 k_channel_wave_steepness = 0.12;  // water.slang's, the standing waves' ka
+inline constexpr f64 k_channel_relief_depth_share = 0.25;
+f64 channel_clast_amplitude_m(f64 bed_m, f64 wavenumber, f64 depth_m, f64 speed) noexcept;
 // **A station's numbers describe the water that carries its discharge, not all the water at its
 // level** (W144; need 149's blotches on a slow pool; steep-streams.md, "The white's inputs per
 // vertex"). A station's speed, Froude number and fall are its conveying section's: a top width of

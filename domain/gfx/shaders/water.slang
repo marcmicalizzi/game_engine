@@ -72,7 +72,7 @@ static const uint k_material_terrain_flags_mirror =
 static const uint k_material_water_flags_mirror =
     k_material_water_depth_map | k_material_water_open | k_material_water_spectrum |
     k_material_water_shore | k_material_water_channel | k_material_water_plunge |
-    k_material_water_volume | k_material_water_live;
+    k_material_water_volume | k_material_water_live | k_material_water_relief;
 // gfx::k_material_water_live (1 << 18; R265): a body the pool lifted to a live state's surface.
 static const uint k_material_water_live = 262144u;
 void material_flag_classes_are_apart() {
@@ -2368,6 +2368,71 @@ WaterWhiteTop water_channel_white_top(float2 p, WaterChannelPhases ph, float2 al
   return o;
 }
 
+// **The surface over the clasts** (W172; water.md, "The surface over the clasts";
+// water::channel_clast_response and channel_clast_amplitude_m mirror it in double). A current over a
+// bed of clasts stands still waves over them: in linear potential flow a bed of height
+// zeta e^(ikx) under depth h and surface speed U lifts the surface by
+//   eta / zeta = 1 / (cosh kh - (G / (k U^2)) sinh kh),   G = g + (sigma / rho) k^2,
+// which is F^2 / (F^2 - 1) in the long-wave limit, nothing in still water and nothing under deep
+// water (cosh kh), and whose pole is the stationary gravity-capillary wave of the current
+// (Kennedy 1963's antidunes; the minimum phase speed 0.23 m/s below which no such wave stands). So
+// a riffle's few centimetres over gravel carry relief and a pool's metre does not. Off (no
+// `k_material_water_relief`) the channel's surface is the one it was.
+static const uint k_material_water_relief = 1024u;  // gfx::k_material_water_relief (1 << 10)
+// sigma / rho of water at 20 C, m^3 / s^2: 0.0728 N/m over 998.2 kg/m^3 (water::k_water_surface_tension,
+// k_water_density).
+static const float k_channel_tension = 7.2932e-5;
+// The relief never steeper than the standing waves' ka (k_channel_wave_steepness, a quarter of the
+// Stokes limit: the pole is a resonance the linear theory has no bound for) and never more than a
+// quarter of the depth (the theory asks zeta << h; the standing waves' own bound).
+static const float k_channel_relief_depth_share = 0.25;
+
+// |eta / zeta| for wavenumber `k` (rad/m) under `depth` metres at surface speed `speed` (m/s).
+float water_channel_clast_response(float k, float depth, float speed) {
+  const float kh = min(k * max(depth, k_channel_depth_min), 20.0);
+  const float g_eff = k_water_g + k_channel_tension * k * k;
+  const float u2k = max(speed * speed * k, 1e-6);
+  const float e = exp(kh);
+  const float ch = 0.5 * (e + 1.0 / e);
+  const float sh = 0.5 * (e - 1.0 / e);
+  const float den = ch - (g_eff / u2k) * sh;
+  return 1.0 / max(abs(den), 1e-6);
+}
+
+// The surface's amplitude, metres, over a bed component of rms height `bed` at wavenumber `k`.
+float water_channel_clast_amplitude(float bed, float k, float depth, float speed) {
+  const float a = bed * water_channel_clast_response(k, depth, speed);
+  return min(min(a, k_channel_wave_steepness / k), k_channel_relief_depth_share * max(depth, 0.0));
+}
+
+// The relief's slope (d height / d x, d height / d z) at the body-local point `p`: two octaves of
+// the gradient noise, **standing in the channel's frame** (the clasts do not move, so neither do
+// the waves over them), the first at twice the grain (a clast and its gap) with the bed's rms
+// relief `bed_sigma`, the second at half of each (a Brownian bed, height in proportion to
+// length: a choice). An octave finer than twice the footprint fades out and its slope's variance
+// is added to `lost`, which the roughness takes, so far water's reflection is broken by its lobe.
+float2 water_channel_clast_relief(float2 p, float bed_sigma, float bed_grain, float depth,
+                                  float speed, float footprint, uint seed, inout float lost) {
+  float2 slope = float2(0.0, 0.0);
+  float l = 2.0 * bed_grain;
+  float bed = bed_sigma;
+  for (uint o = 0; o < 2; ++o) {
+    const float k = k_water_two_pi / l;
+    const float a = water_channel_clast_amplitude(bed, k, depth, speed);
+    const float keep = footprint > 0.0 ? clamp(l / (2.0 * footprint) - 1.0, 0.0, 1.0) : 1.0;
+    const float scale = a / (k_channel_noise_rms * l);  // noise gradient to slope
+    if (keep > 0.0 && a > 0.0) {
+      const float2 x = p / l + float2(53.17, 29.41) * float(o + 1u);
+      slope += water_channel_noise(x, seed + 211u + 101u * o).yz * (scale * keep);
+    }
+    const float gone = scale * k_channel_noise_rms * (1.0 - keep);
+    lost += gone * gone;
+    l *= 0.5;
+    bed *= 0.5;
+  }
+  return slope;
+}
+
 struct WaterChannelSurface {
   float3 normal;
   float roughness;
@@ -2389,11 +2454,14 @@ struct WaterChannelSurface {
 // the flow, both interpolated from the vertices, so the white's every input is one smooth field
 // and no triangle's edge shows in it; the section's speed is Fr sqrt(g D), and the phase's gradient
 // gives the flow its direction alone. `tier`: the white's (`ResolveParams::water_white_tier`), 0 the
-// low tier's two rules, 1 the top tier's `water_channel_white_top`.
+// low tier's two rules, 1 the top tier's `water_channel_white_top`. `bed_sigma` and `bed_grain`:
+// the bed's clasts a scene names (W172, `water_channel_clast_relief`), 0 for none, which draws
+// what was drawn before them.
 WaterChannelSurface water_channel_surface(WaterChannelFlow f, float3 p, float3 geometric,
                                           float tau, float time, float footprint, float depth,
                                           float hydraulic, float nappe, float roughness,
-                                          float section_froude, float solved_slope, uint tier,
+                                          float section_froude, float solved_slope,
+                                          float bed_sigma, float bed_grain, uint tier,
                                           uint seed) {
   WaterChannelSurface c;
   c.foam_slope = float2(0.0, 0.0);
@@ -2511,6 +2579,11 @@ WaterChannelSurface water_channel_surface(WaterChannelFlow f, float3 p, float3 g
   // The standing waves of a near-critical reach, strongest in the thalweg.
   slope += water_channel_standing(f.gradient, section_speed, tau, section_froude, dc, footprint, seed) *
            (calm * min(profile, 1.0));
+  // The waves standing over the bed's clasts, where a scene names them (W172): at the pixel's own
+  // depth and surface speed, so a riffle is broken and a pool and still water are not.
+  if (bed_sigma > 0.0 && bed_grain > 0.0)
+    slope += water_channel_clast_relief(p.xz, bed_sigma, bed_grain, dl, c.speed, footprint, seed,
+                                        lost);
   c.normal = normalize(geometric - float3(slope.x, 0.0, slope.y));
   // The faded detail as roughness (its slope's rms), and the rapids' roughness.
   c.roughness = min(roughness + sqrt(lost) + 0.25 * calm * clamp(c.froude / 2.0, 0.0, 1.0), 1.0);

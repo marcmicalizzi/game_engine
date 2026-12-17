@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W172",
+  "reason": "W172, the surface over a channel's clasts: gpu_scene.cpp marks a channel whose scene names its bed's clasts; water.md gains the section The surface over the clasts (the response, its limits, the two fields, the relief)",
+  "date": "2026-12-16",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.gpu_scene_cpp.lines": 5,
+    "page:docs/subsystems/water.md": 5215
+  }
+}
