@@ -98,7 +98,8 @@ struct ScenePipelineDesc {
   // mesh stage. Names in the shader library, string literals.
   const char* module = nullptr;
   const char* entry = nullptr;
-  // The fragment stage's, or null for none (a cascade's depth-only draw, and every compute).
+  // The fragment stage's, or a null module for none (a cascade's depth-only draw, and every
+  // compute); a depth-only vertex draw keeps the picture's entry name, as its request always had.
   const char* fragment_module = nullptr;
   const char* fragment_entry = nullptr;
   u32 push_bytes = 0;         // a compute pipeline's push-constant block

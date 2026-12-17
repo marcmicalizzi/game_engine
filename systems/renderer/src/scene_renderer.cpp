@@ -1853,10 +1853,8 @@ bool SceneRenderer::graphics_desc_from(const ScenePipelineDesc& entry,
   out = gfx::GraphicsPipelineDesc{};
   out.vertex = stage->module;
   out.vertex_entry = entry.entry;
-  if (fragment != nullptr) {
-    out.fragment = fragment->module;
-    out.fragment_entry = entry.fragment_entry;
-  }
+  if (fragment != nullptr) out.fragment = fragment->module;
+  if (entry.fragment_entry != nullptr) out.fragment_entry = entry.fragment_entry;
   out.layout = scene_->bindless().pipeline_layout();
   out.color_format = entry.color_format;
   out.depth_format = entry.depth_format;

@@ -205,12 +205,14 @@ Vector<ScenePipelineDesc> describe_scene_pipelines(const ScenePipelineFacts& fac
       out.push_back(into_atlas(
           raster(Slot::shadow, Kind::mesh, "cluster_mesh", "mesh_main", nullptr, nullptr)));
     } else {
-      out.push_back(into_atlas(
-          raster(Slot::shadow, Kind::graphics, vertex.module, vertex.entry, nullptr, nullptr)));
+      // No fragment stage; the entry the picture's draw names is kept, so the device's request
+      // (`entries`, device.cpp) is the one it was before R383, and so is any cache keyed by it.
+      out.push_back(into_atlas(raster(Slot::shadow, Kind::graphics, vertex.module, vertex.entry,
+                                      nullptr, vertex.fragment_entry)));
       if (indexed) {
         out.push_back(into_atlas(raster(Slot::shadow_fallback, Kind::graphics,
                                         "cluster_vertex_indexed", "vs_cluster_fallback", nullptr,
-                                        nullptr)));
+                                        vertex.fragment_entry)));
       }
     }
   }
