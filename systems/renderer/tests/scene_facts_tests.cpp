@@ -682,10 +682,10 @@ TEST_CASE("renderer: a reload while the queue makes a set makes it again for the
 }
 
 // R383: an alpha-tested material and morph targets are facts of the record, read from a glTF's
-// JSON as the import reads them: `alphaMode` "MASK", or "BLEND" over a base colour image
-// (`blend_read_as_mask`), and any primitive's non-empty `targets`. With either line of
-// `read_gltf_json` taken out its CHECK goes red; the glass (BLEND with no image) holds the
-// image's half. Off any device.
+// JSON by the import's rules: `alphaMode` "MASK", or "BLEND" over a base colour texture whose
+// image is the file's own `source` (`blend_read_as_mask`); a mesh's first primitive's non-empty
+// `targets` (`begin_mesh_morph`). With either line of `read_gltf_json` taken out its CHECK goes
+// red; the glass, the basis texture and the second primitive hold the rules' other halves.
 TEST_CASE("renderer: a scene's facts carry its masked and morphed meshes") {
   const test::TempDir tmp{"renderer_scene_facts_masked"};
   const auto declared = [&tmp](const char* name, const std::string& json) {
@@ -701,9 +701,16 @@ TEST_CASE("renderer: a scene's facts carry its masked and morphed meshes") {
   CHECK(mask.masked);
   CHECK_FALSE(mask.morphed);
   const MeshDeclarations leaf =
-      declared("leaf.gltf", head + R"("materials":[{"alphaMode":"BLEND",)"
+      declared("leaf.gltf", head + R"("textures":[{"source":0}],)"
+                                   R"("materials":[{"alphaMode":"BLEND",)"
                                    R"("pbrMetallicRoughness":{"baseColorTexture":{"index":0}}}]})");
   CHECK(leaf.masked);
+  // A texture whose image is only an extension's (KHR_texture_basisu): the import keeps BLEND.
+  const MeshDeclarations basis = declared(
+      "basis.gltf", head + R"("textures":[{"extensions":{"KHR_texture_basisu":{"source":0}}}],)"
+                            R"("materials":[{"alphaMode":"BLEND","pbrMetallicRoughness":)"
+                            R"({"baseColorTexture":{"index":0}}}]})");
+  CHECK_FALSE(basis.masked);
   const MeshDeclarations glass =
       declared("glass.gltf", head + R"("materials":[{"alphaMode":"BLEND"}]})");
   CHECK_FALSE(glass.masked);
@@ -712,6 +719,11 @@ TEST_CASE("renderer: a scene's facts carry its masked and morphed meshes") {
                                     R"("targets":[{"POSITION":1}]}]}]})");
   CHECK(morph.morphed);
   CHECK_FALSE(morph.masked);
+  // Targets past the first primitive make no channel (`begin_mesh_morph`).
+  const MeshDeclarations second = declared(
+      "second.gltf", head + R"("meshes":[{"primitives":[{"attributes":{"POSITION":0}},)"
+                             R"({"attributes":{"POSITION":0},"targets":[{"POSITION":1}]}]}]})");
+  CHECK_FALSE(second.morphed);
   const MeshDeclarations still =
       declared("still.gltf", head + R"("meshes":[{"primitives":[{"attributes":{"POSITION":0},)"
                                     R"("targets":[]}]}],"materials":[{}]})");

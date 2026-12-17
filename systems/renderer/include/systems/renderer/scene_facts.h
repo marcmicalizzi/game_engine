@@ -85,6 +85,14 @@ inline constexpr u32 k_scene_fact_stochastic = 1u << 6;  // `MeshDeclarations::s
 inline constexpr u32 k_scene_fact_transmit = 1u << 7;    // as read, before the switch (R235)
 inline constexpr u32 k_scene_fact_water = 1u << 8;       // a water body's (`SceneMeshInfo::water`)
 inline constexpr u32 k_scene_fact_count = 9;
+// R383: the facts the scene's pipeline list reads and the resolve does not. A region's word and
+// the union carry them; a reader that keys a set of the resolve's pipelines by a word (R402's
+// queue keys by the undeclared facts `admit_mesh` names, none of these) takes them out first, or a
+// region that brings only these would ask for a set whose resolve is the load's. A generator's
+// file and a tile's mesh are never read for `masked` (the upload decides, from
+// `tile_meshes_masked` and the built materials): false here, and a wrong false makes the masked
+// pipelines at the renderer's creation, as before R383, never draws with a wrong one.
+inline constexpr u32 k_scene_fact_list_only = k_scene_fact_masked | k_scene_fact_morphed;
 // A fact's name in the record, or null past the last.
 const char* scene_fact_name(u32 bit_index) noexcept;
 

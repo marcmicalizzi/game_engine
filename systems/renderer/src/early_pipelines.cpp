@@ -229,19 +229,22 @@ void read_gltf_json(std::string_view text, FileFacts& out) {
   JsonValue root;
   if (!parse_json(text, root).ok) return;
   out.counted = true;  // a parsed file with no `materials` array has none of its own
-  // R383: morph targets on any primitive, which the import keeps as the mesh's channels.
+  // R383: morph targets as the import keeps them (gltf.cpp, `begin_mesh_morph`): a mesh's channels
+  // are its first primitive's targets. A mesh the default scene does not reach is still counted
+  // here, the one guess: a pipeline made for nothing (`deform_cache_main`), never one missing.
   const JsonValue* meshes = root.find("meshes");
   if (meshes != nullptr && meshes->is_array()) {
     for (const JsonValue& mesh : meshes->as_array()) {
       const JsonValue* primitives = mesh.is_object() ? mesh.find("primitives") : nullptr;
-      if (out.morphed || primitives == nullptr || !primitives->is_array()) continue;
-      for (const JsonValue& primitive : primitives->as_array()) {
-        const JsonValue* targets = primitive.is_object() ? primitive.find("targets") : nullptr;
-        if (targets != nullptr && targets->is_array() && !targets->as_array().empty())
-          out.morphed = true;
-      }
+      if (primitives == nullptr || !primitives->is_array() || primitives->as_array().empty())
+        continue;
+      const JsonValue& first = primitives->as_array()[0];
+      const JsonValue* targets = first.is_object() ? first.find("targets") : nullptr;
+      if (targets != nullptr && targets->is_array() && !targets->as_array().empty())
+        out.morphed = true;
     }
   }
+  const JsonValue* textures = root.find("textures");
   const JsonValue* materials = root.find("materials");
   if (materials == nullptr || !materials->is_array()) return;
   out.flags.resize(static_cast<u32>(materials->as_array().size()), 0u);
@@ -250,15 +253,24 @@ void read_gltf_json(std::string_view text, FileFacts& out) {
     if (asks_stochastic(material)) out.flags[index] = geometry::k_material_sampling_stochastic;
     out.flags[index] |= asks_projection(material);  // R236
     ++index;
-    // R383: alpha-tested as the import reads it: "MASK", or "BLEND" over a base colour image
-    // (gltf.cpp, `blend_read_as_mask`).
+    // R383: alpha-tested as the import reads it: "MASK", or "BLEND" over a base colour texture
+    // whose image is the file's own `source` (gltf.cpp, `blend_read_as_mask`).
     const JsonValue* alpha = material.is_object() ? material.find("alphaMode") : nullptr;
     const JsonValue* look = material.is_object() ? material.find("pbrMetallicRoughness") : nullptr;
-    const JsonValue* image =
+    const JsonValue* base =
         look != nullptr && look->is_object() ? look->find("baseColorTexture") : nullptr;
+    const f32 at = base != nullptr && base->is_object() ? json_number(base->find("index"), -1.0f)
+                                                         : -1.0f;
+    const JsonValue* texture =
+        textures != nullptr && textures->is_array() && at >= 0.0f &&
+                at < static_cast<f32>(textures->as_array().size())
+            ? &textures->as_array()[static_cast<u32>(at)]
+            : nullptr;
+    const JsonValue* source =
+        texture != nullptr && texture->is_object() ? texture->find("source") : nullptr;
+    const bool pictured = source != nullptr && source->is_number();
     if (alpha != nullptr && alpha->is_string() &&
-        (alpha->as_string() == "MASK" ||
-         (alpha->as_string() == "BLEND" && image != nullptr && image->is_object())))
+        (alpha->as_string() == "MASK" || (alpha->as_string() == "BLEND" && pictured)))
       out.masked = true;
     if (out.specular && out.transmit && out.foliage && out.reflect) continue;
     const JsonValue* ext = material.is_object() ? material.find("extensions") : nullptr;
@@ -435,7 +447,7 @@ void read_clusters(const std::string& path, u64 size, const MeshDeclarations& kn
   out.flags.resize(static_cast<u32>(materials), 0u);
   // R240: a material's foliage optics, in its alpha word (`alpha_word_with_foliage`, R164); R263: a
   // material with no roughness map whose factor alone may reflect, after that byte.
-  if ((!known.foliage || !known.reflect || !known.masked) && materials != 0 &&
+  if ((!known.foliage || !known.reflect) && materials != 0 &&
       records_of->element_size == sizeof(geometry::ClusterFileMaterial) &&
       records_of->offset <= size &&
       materials * sizeof(geometry::ClusterFileMaterial) <= size - records_of->offset) {
