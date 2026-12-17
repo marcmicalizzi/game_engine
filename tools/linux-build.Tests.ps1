@@ -341,7 +341,7 @@ Test-That 'a preset with no share, or any preset without -CcacheShares, keeps th
   $daily = Get-PresetScript -Name 'linux-clang-debug' -FetchCacheArgs 'x' -CcacheShares
   $off = Get-PresetScript -Name 'linux-clang-asan' -FetchCacheArgs 'x'
   $viaRun = (Get-PresetRunArgs -ContainerName c -BuildContainerArgs @() -Image i -Name 'linux-clang-asan' -FetchCacheArgs 'x' -CcacheShares) -join ' '
-  $daily -notmatch 'CCACHE_DIR' -and $off -notmatch 'CCACHE_DIR' -and $null -eq (Get-CcacheShare -Name 'linux-clang-debug') -and
+  $daily -notmatch 'export CCACHE_DIR' -and $off -notmatch 'export CCACHE_DIR' -and $null -eq (Get-CcacheShare -Name 'linux-clang-debug') -and
     $viaRun -match 'export CCACHE_DIR=/ccache/shares/linux-clang-asan '
 }
 

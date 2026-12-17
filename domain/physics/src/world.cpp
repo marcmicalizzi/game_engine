@@ -214,8 +214,8 @@ void World::shutdown() noexcept {
     bodies.RemoveBody(entry.id);
     bodies.DestroyBody(entry.id);
   }
-  // The adapter before the arena and both before the system, the order they were released in by
-  // hand before T369: the members alone would go after every member declared below them.
+  // The adapter, then the arena, then the rest, as the hand-written deletes did before T369: the
+  // members alone would keep the first two in order but free them after every member declared below.
   impl->job_adapter.reset();
   impl->temp_allocator.reset();
   impl.reset();

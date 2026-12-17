@@ -362,7 +362,7 @@ function Get-CcacheMaxSize { return $script:CcacheMaxSize }
 # A share of the volume of its own for a preset built too seldom for the shared cache to keep it
 # (roadmap T288, 2026-12-16; docs/ci/local-linux.md, "What the limit costs"): on 2026-12-09
 # linux-clang-no-ecs and linux-clang-asan each found 0 of their 2,085 and 2,300 compiles in the
-# cache, the third-party ones included, while the presets built every day found 97 to 99.9 %. A
+# cache, the third-party ones included, while the daily presets' full builds found a median of 99.5 %. A
 # share is a directory beside ccache's own sixteen, which the shared cache's cleanup never reads,
 # with its own limit, so the daily presets' misses cannot evict it. The size holds about four whole
 # compiles at the 0.2 MB a compile measured on 2026-10-20. Taken only with -CcacheShares
