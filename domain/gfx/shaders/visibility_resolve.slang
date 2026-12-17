@@ -316,7 +316,7 @@ static const uint k_diagnose_water_reflect_shade = 2097152u;
 static const uint k_diagnose_sweep = 4096u;
 static const uint k_diagnose_sweep_shift = 10u;
 // gfx::k_resolve_diagnose_canopy (G250): the canopy's own attenuation, a bit of the pipeline's key.
-static const uint k_diagnose_canopy = 67108864u;
+static const uint k_diagnose_canopy = 2147483648u;
 static uint g_sweep = 0u;
 bool diagnosed(uint bit) {
   if ((k_resolve_diagnose & bit) != 0u) return true;

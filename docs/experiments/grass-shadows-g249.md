@@ -858,7 +858,7 @@ forms carry 1.5 to 4 (flora.md, "Near and far"), and a cooked sward declaring it
 follow-on that lets the switch become a default.
 
 **Its cost** (on, to be measured): **off, nothing**. The switch is read when the renderer is
-made and keys the resolve's pipelines through bit 26 of the diagnostic word
+made and keys the resolve's pipelines through bit 31 of the diagnostic word
 (`gfx::k_resolve_diagnose_canopy`, set by `resolve_diagnose_word` on every tier), so a renderer made
 with the leaf area at 0 draws from pipelines the driver has folded the term out of — no test, no
 load, no triangle kept live past the sun's query — as `k_scene_specular` gave back R234's 0.12 ms

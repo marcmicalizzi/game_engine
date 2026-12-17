@@ -1796,19 +1796,24 @@ static_assert((k_resolve_diagnose_webs &
                   0u,
               "R389's bit is its own");
 // **G250: the canopy's own attenuation** (`renderer.sward.canopy_lai`, off; grass-shadows-g249.md,
-// "10. The canopy's own attenuation (G250)"): bit 26, set where the leaf area is above 0 when the
+// "10. The canopy's own attenuation (G250)"): bit 31, set where the leaf area is above 0 when the
 // renderer is made, whatever the shadows, and read by `sward_canopy` in visibility_resolve.slang.
+// The top bit because the open rows take 23 (R273) and 26 to 29 (R383), and because
+// `renderer.resolve.diagnose`'s range ends below it, so no one sets it by hand; it is never a
+// measurement bit, so the sweep's run-time word and its packing never carry it, and every holder
+// of the word on the way (the tunable's cast, `ScenePipelineFacts`, the early key, `Specialization`,
+// the shader's `uint`) is unsigned 32-bit.
 // A bit of the pipeline's key, as R325's is, and not a ninth constant (`Specialization` holds
 // eight and the family sets eight; gfx.md, "Specialization constants"): off, the driver folds
 // the term, its loads and the triangle it keeps live out, and the pipeline is the one the tree
 // compiles without it. Neither a measurement bit nor the sweep's.
-inline constexpr u32 k_resolve_diagnose_canopy = 67108864u;
+inline constexpr u32 k_resolve_diagnose_canopy = 2147483648u;
 static_assert((k_resolve_diagnose_canopy &
                (k_resolve_diagnose_measure | k_resolve_diagnose_sweep |
                 k_resolve_diagnose_sun_pass | k_resolve_diagnose_pass_water | (15u << 8u) |
                 k_resolve_diagnose_water_reflect_lite | 8388608u | k_resolve_diagnose_hit_lamps |
-                k_resolve_diagnose_webs)) == 0u,
-              "G250's bit is its own: not R273's 23, not R389's 25");
+                k_resolve_diagnose_webs | 67108864u | 134217728u | 268435456u | 536870912u)) == 0u,
+              "G250's bit is its own: not R273's 23, R389's 25 or R383's 26 to 29");
 // The terms the sweep steps through after the word 0, in order (R316's row): every ray, the sun's
 // ray, the bounce's read, the layered ground, every material texture, the lights loop, foliage's
 // optics, the sky's terms, the water tier; then R319's split of the tier: the water's own pixels,
