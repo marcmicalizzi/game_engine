@@ -371,7 +371,7 @@ tunables::Float resolve_half_rate_sides{
 // the sun's shadow in a pass of its own; both key the resolve's pipeline
 // (gfx::k_spec_resolve_diagnose).
 tunables::Int resolve_diagnose{
-    "renderer.resolve.diagnose", 0, 0, 536870911,
+    "renderer.resolve.diagnose", 0, 0, 1073741823,
     "Measurement only, a wrong picture by design: parts of the resolve taken out at its compile, "
     "a bit each (the sun's shadow rays 1, the lights' 2, reflection, refraction and through rays "
     "4, R283; the material's layers 32, the lights loop's shading 64, the water tier 128, R287; "
@@ -379,7 +379,9 @@ tunables::Int resolve_diagnose{
     "65536, R316; the water's own pixels 131072, the wet ground 262144, the open sea's test "
     "524288, R319; the water's reflection not traced 1048576, its hit a constant 2097152, R325; "
     "the reflected hit's ambient without the bounce's cache 134217728, its ground's root material "
-    "268435456, R329; 8, 16, 256 to 4095 and 4194304 to 134217727 are not this tunable's)"};
+    "268435456, R329; the wet ground's walk counted into the pixel's codes 536870912, R330, the "
+    "one bit kept where the resolve does not trace; 8, 16, 256 to 4095 and 4194304 to 134217727 "
+    "are not this tunable's)"};
 // R316 (docs/experiments/resolve-in-passes.md, "Each term timed out"): the measurement form of the
 // resolve's pipeline, and the word it takes out at run time frame by frame.
 tunables::Int resolve_sweep{

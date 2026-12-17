@@ -815,6 +815,18 @@ TEST_CASE("renderer: the resolve's sweep steps its word by the frame") {
                          gfx::k_resolve_diagnose_water_reflect_root;
   CHECK((resolve_diagnose_of(traced) & k_r329) == 0u);
   CHECK(resolve_stop_word(38) == resolve_stop_tunable(38));
+  // R330's count is a bit of the pipeline's word on both tiers, the one measurement the untraced
+  // tier keeps, and never a sweep's term. Fails if `resolve_diagnose_word` drops it untraced.
+  struct RestoreDiagnose {
+    ~RestoreDiagnose() { (void)tunables::apply_overrides("renderer.resolve.diagnose=0"); }
+  } restore_diagnose;
+  CHECK((resolve_diagnose_of(maps) & gfx::k_resolve_diagnose_wet_count) == 0u);
+  REQUIRE(tunables::apply_overrides("renderer.resolve.diagnose=536870912"));
+  CHECK(resolve_diagnose_of(maps) == gfx::k_resolve_diagnose_wet_count);
+  CHECK((resolve_diagnose_of(traced) & gfx::k_resolve_diagnose_wet_count) != 0u);
+  CHECK(resolve_diagnose_of(direct) == 0u);
+  for (const u32 term : gfx::k_resolve_sweep_terms)
+    CHECK((term & gfx::k_resolve_diagnose_wet_count) == 0u);
 }
 
 // **The measurement form draws the frame as set at its word 0** (R316): a resolve pipeline made

@@ -553,6 +553,110 @@ TEST_CASE("resolve: the water's reflection shortcut keys its pipeline and leaves
   CHECK(moved.pixels == 0u);
 }
 
+// **R330's count** (`gfx::k_resolve_diagnose_wet_count`; docs/experiments/resolve-in-passes.md,
+// "The wet ground counted"): on the basin, with no traced shadows (the bit is the one measurement
+// the untraced tier keeps, and the plain water module compiles in seconds), a renderer made with
+// the bit writes the wet ground's walk into every pixel's codes and keeps the ids. Every ground
+// pixel the walk asked is marked; a pixel the basin's record reaches lies in its box; the basin has
+// one record and no banks' tree, so a pixel inside is in one box and tests no tree record; and a
+// pixel not asked is black. Fails if the bit does not reach the pipeline's word on this tier, or
+// the walk does not count.
+TEST_CASE("resolve: the wet ground's walk counted into the pixels' codes") {
+  gfx::Device device;
+  std::string error;
+  if (!device.create(renderer_test::device_options(), &error)) {
+    REQUIRE_MESSAGE(renderer_test::device_profile().empty(), error);
+    MESSAGE("renderer unavailable here: " << error);
+    return;
+  }
+  if (!device.features().buffer_int64_atomics) {
+    MESSAGE("no 64-bit buffer atomics here");
+    return;
+  }
+  const test::TempDir tmp("resolve_wet_count");
+  ScopedTunable sweep("renderer.resolve.sweep", "0");
+  ScopedTunable diagnose("renderer.resolve.diagnose", "0");
+  const std::string path = tmp.file("basin.json");
+  {
+    std::ofstream file(path, std::ios::binary);
+    file << k_basin;
+  }
+  SceneDesc desc;
+  REQUIRE_MESSAGE(read_scene_file(path, desc, error), error);
+  desc.ddc = tmp.file("ddc");
+  SceneData data;
+  REQUIRE_MESSAGE(load_scene(desc, data, error), error);
+  RenderSettings settings;
+  settings.shadows = ShadowMode::Off;
+  ResolvedSettings resolved;
+  resolve_settings(settings, device.features(), &data, resolved);
+  REQUIRE(check_availability(resolved, device.features()) == RenderAvailability::Ok);
+  REQUIRE(!resolved.shadows);
+  GpuScene scene;
+  REQUIRE_MESSAGE(scene.create(device, data, resolved, &error), error);
+  REQUIRE(scene.has_water());
+  SceneRenderer::Desc rd;
+  rd.width = 480;
+  rd.height = 320;
+  SceneRenderer plain;
+  REQUIRE_MESSAGE(plain.create(device, scene, resolved, rd, &error), error);
+  diagnose.set("536870912");
+  SceneRenderer counted;
+  REQUIRE_MESSAGE(counted.create(device, scene, resolved, rd, &error), error);
+  diagnose.set("0");
+  CHECK((plain.resolve_diagnose() & gfx::k_resolve_diagnose_wet_count) == 0u);
+  CHECK(counted.resolve_diagnose() ==
+        (plain.resolve_diagnose() | gfx::k_resolve_diagnose_wet_count));
+  FrameDesc frame;
+  frame.camera.position = WorldPos{-14.0, 12.0, -14.0};
+  frame.camera.target = WorldPos{40.0, -6.0, 40.0};
+  frame.sky_time_s = 0.0;
+  frame.world_time_s = 3.0;
+  CaptureChannels channels;
+  channels.ids = true;
+  CapturedFrame picture;
+  REQUIRE_MESSAGE(plain.capture(frame, channels, picture, &error), error);
+  CapturedFrame codes;
+  REQUIRE_MESSAGE(counted.capture(frame, channels, codes, &error), error);
+  CHECK(codes.ids == picture.ids);
+  const u32 pixels = codes.width * codes.height;
+  REQUIRE(codes.color.size() == u64{pixels} * 4u);
+  u32 ground = 0;
+  u32 inside = 0;
+  u32 reached = 0;
+  u32 reached_outside = 0;    // a reached pixel in no record's box
+  u32 marked_off_ground = 0;  // red or green on a pixel the walk did not ask
+  u32 odd = 0;                // a box count other than the basin's one, or a tree record tested
+  for (u32 p = 0; p < pixels; ++p) {
+    const u8 r = codes.color[u64{p} * 4];
+    const u8 g = codes.color[u64{p} * 4 + 1];
+    const u8 b = codes.color[u64{p} * 4 + 2];
+    const bool asked = b >= gfx::k_wet_count_ground;
+    const bool in_box = r >= gfx::k_wet_count_inside;
+    const bool wet = g >= gfx::k_wet_count_reached;
+    ground += asked ? 1u : 0u;
+    inside += in_box ? 1u : 0u;
+    reached += wet ? 1u : 0u;
+    reached_outside += wet && !in_box ? 1u : 0u;
+    marked_off_ground += !asked && (r != 0u || g != 0u) ? 1u : 0u;
+    if (asked && ((in_box && r != gfx::k_wet_count_inside + 1u) || (!in_box && r != 0u) ||
+                  b != gfx::k_wet_count_ground))
+      ++odd;
+  }
+  MESSAGE("wet count: " << ground << " ground px of " << pixels << ", " << inside
+                        << " inside a box, " << reached << " reached; reached outside a box "
+                        << reached_outside << ", marked off the ground " << marked_off_ground
+                        << ", odd codes " << odd);
+  CHECK(ground > 1000u);
+  CHECK(inside > 100u);
+  CHECK(reached > 100u);
+  CHECK(inside < ground);
+  CHECK(reached <= inside);
+  CHECK(reached_outside == 0u);
+  CHECK(marked_off_ground == 0u);
+  CHECK(odd == 0u);
+}
+
 // **R325's shortcut**, the long form (ENGINE_WATER_RESOLVE_LONG_CASES=1; roadmap T325): a water
 // pixel's reflected hit shaded by fewer terms. On the basin with a
 // layered ground (one tinted layer, which the full form's hit takes through the layers' blend and

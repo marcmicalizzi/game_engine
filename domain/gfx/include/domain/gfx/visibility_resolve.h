@@ -1732,12 +1732,25 @@ inline constexpr u32 k_resolve_diagnose_water_reflect_shade = 2097152u;
 // word, which the sweep's run-time word carries at 3 and 4 (`resolve_sweep_pack`).
 inline constexpr u32 k_resolve_diagnose_water_reflect_ambient = 134217728u;
 inline constexpr u32 k_resolve_diagnose_water_reflect_root = 268435456u;
+// R330's count (resolve-in-passes.md, "The wet ground counted"), bit 29, a measurement bit of the
+// pipeline's word that the sweep never carries, and the one measurement bit the word keeps where
+// the resolve does not trace (`resolve_diagnose_word`): every pixel a water module shades writes
+// what the wet ground's walk did there in place of a colour, for a capture to count. The codes, 0
+// to 255 written straight into the target: red 128 where the pixel lies inside some shore record's
+// box (a body's, or a channel stretch's square) plus the boxes it lies in up to 127; green 128
+// where a record reaches it (a wetness, a film, foam or a sheet above zero) plus the swashes it
+// asked up to 127; blue 1 for a ground pixel the walk asked plus the banks' tree records it tested
+// up to 254. A pixel the walk did not ask as ground (water, sky, the open sea, a plant) is black.
+inline constexpr u32 k_resolve_diagnose_wet_count = 536870912u;
+inline constexpr u32 k_wet_count_inside = 128u;
+inline constexpr u32 k_wet_count_reached = 128u;
+inline constexpr u32 k_wet_count_ground = 1u;
 inline constexpr u32 k_resolve_diagnose_measure =  // the measurement's bits
     7u | 32u | 64u | 128u | k_resolve_diagnose_ground | k_resolve_diagnose_foliage |
     k_resolve_diagnose_bounce | k_resolve_diagnose_sky | k_resolve_diagnose_water_pixels |
     k_resolve_diagnose_wet | k_resolve_diagnose_open_sea | k_resolve_diagnose_water_reflect |
     k_resolve_diagnose_water_reflect_shade | k_resolve_diagnose_water_reflect_ambient |
-    k_resolve_diagnose_water_reflect_root;
+    k_resolve_diagnose_water_reflect_root | k_resolve_diagnose_wet_count;
 // R316: **the measurement form**. A resolve pipeline made with this bit takes out, at run time,
 // the measurement bits the frame's `ResolveParams::resolve_stop` carries above
 // `k_resolve_sweep_shift` (`renderer.resolve.sweep`), so one load times every term against the
@@ -1753,7 +1766,7 @@ inline constexpr u32 k_resolve_sweep_packed =
     k_resolve_diagnose_water_reflect_ambient | k_resolve_diagnose_water_reflect_root;
 inline constexpr u32 k_resolve_sweep_pack_shift = 24u;
 inline constexpr u32 k_resolve_sweep_carried =  // the measurement bits a sweep's word carries
-    k_resolve_diagnose_measure;
+    k_resolve_diagnose_measure & ~k_resolve_diagnose_wet_count;
 constexpr u32 resolve_sweep_pack(u32 term) noexcept {
   return (term & ~k_resolve_sweep_packed) |
          ((term & k_resolve_sweep_packed) >> k_resolve_sweep_pack_shift);

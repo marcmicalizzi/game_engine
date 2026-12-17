@@ -420,7 +420,8 @@ gfx::Specialization resolve_specialization(bool foliage, bool light_cap, bool sp
 u32 resolve_diagnose_word(bool shadows) noexcept {
   // R316: the measurement form wherever the switch is on; its rays' terms do nothing untraced.
   const u32 sweep = resolve_sweep_tunable() ? gfx::k_resolve_diagnose_sweep : 0u;
-  if (!shadows) return sweep;
+  // R330's count asks no ray, so it is the one measurement kept on the untraced tier.
+  if (!shadows) return sweep | (resolve_diagnose_tunable() & gfx::k_resolve_diagnose_wet_count);
   return (resolve_diagnose_tunable() & gfx::k_resolve_diagnose_measure) |
          (sun_pass_tunable() ? gfx::k_resolve_diagnose_sun_pass : 0u) | sweep |
          water_reflect_lite_word();  // R325, by halves since R329

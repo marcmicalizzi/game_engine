@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R330",
+  "reason": "R330: the wet ground counted, its section on resolve-in-passes.md",
+  "date": "2026-12-16",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/experiments/resolve-in-passes.md": 3045
+  }
+}
