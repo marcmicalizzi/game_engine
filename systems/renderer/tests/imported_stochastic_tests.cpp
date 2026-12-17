@@ -4,7 +4,8 @@
 // any mesh is — the file's own `extras.sampling`, or the scene's `Mesh.sampling` for a file that
 // does not say — and drawn in the albedo view. The repeat is measured, not looked at: how much of
 // the picture is the picture one texture period along. Skipped with a message on a machine with no
-// Vulkan device, as every renderer test is; the scene-file case needs no device.
+// Vulkan device, as every renderer test is; the scene-file case and the two-folder case (F27)
+// need no device.
 #include "test_device.h"
 
 #include <core/math/math.h>
@@ -12,6 +13,7 @@
 #include <domain/gfx/device.h>
 #include <domain/gfx/visibility_resolve.h>
 #include <foundation/image/png.h>
+#include <foundation/io/vfs.h>
 #include <systems/renderer/capture.h>
 #include <systems/renderer/early_pipelines.h>
 #include <systems/renderer/gpu_scene.h>
@@ -499,6 +501,93 @@ TEST_CASE("renderer: a scene's Mesh.sampling sets its materials' sampling over t
     CHECK_FALSE(predicts(plain_container, {{-1, true}, {0, false}}));
     CHECK_FALSE(predicts(plain_container, {{1, true}}));  // refused by the load: past its one
   }
+}
+
+// **A byte-identical glTF in a second folder reads its own folder's images** (F27; renderer.md,
+// "Built textures"). The cache's key covers a glTF's bytes and its buffers' and never an image it
+// names by path (assets.md, "Source hash"), so the plane copied into a second folder beside another
+// `image.png` hits the entry the first folder's load wrote, and that entry records the first
+// glTF's path. The hit must still read the image beside the file the scene names: its image folder,
+// and the source hash and key of its built texture, are the ones a cold load of the second folder
+// gives through a root of its own, and not the first folder's. Then both in one scene, the entry
+// warm: each its own. No device; the textures are built on the CPU, 64 texels a side.
+TEST_CASE("renderer: a byte-identical glTF in a second folder reads its own folder's images") {
+  const test::TempDir tmp("engine_renderer_two_folders");
+  const std::filesystem::path root = tmp.native();
+  REQUIRE(write_plane(root / "first", ""));
+  REQUIRE(write_plane(root / "second", ""));
+  {  // the second folder's image: other bytes under the same name
+    std::vector<u8> rgba(k_texture * k_texture * 4);
+    for (u32 y = 0; y < k_texture; ++y) {
+      for (u32 x = 0; x < k_texture; ++x) {
+        u8* t = &rgba[(y * k_texture + x) * 4];
+        for (u32 c = 0; c < 3; ++c)
+          t[c] = noise(x + 101, y + 37, c);
+        t[3] = 255;
+      }
+    }
+    Vector<u8> png;
+    REQUIRE(image::encode_png(k_texture, k_texture, 4,
+                              std::span<const u8>(rgba.data(), rgba.size()), png));
+    REQUIRE(write_file((root / "second" / "image.png").string(), png.data(), png.size()));
+  }
+  const std::string first = (root / "first" / "plane.gltf").string();
+  const std::string second = (root / "second" / "plane.gltf").string();
+
+  // What one load gives each of its meshes: the cache's word, the folder its images are read from,
+  // and its one image's built texture by source hash and key.
+  struct Seen {
+    std::string cache;
+    std::string image_dir;
+    u64 source_hash = 0;
+    u64 key = 0;
+  };
+  const auto load = [&](const std::vector<std::string>& meshes, const std::string& ddc) {
+    SceneDesc desc;
+    for (const std::string& mesh : meshes)
+      desc.meshes.push_back(mesh);
+    desc.cache = true;
+    desc.ddc = ddc;
+    SceneData data;
+    std::string error;
+    REQUIRE_MESSAGE(load_scene(desc, data, error), error);
+    REQUIRE(data.sources.size() == meshes.size());
+    std::vector<Seen> seen;
+    for (const SourceMesh& source : data.sources) {
+      REQUIRE(source.textures.size() == 1);
+      Seen s;
+      s.cache = source.cache;
+      s.image_dir = source.image_dir;
+      s.source_hash = source.textures[0].source_hash;
+      s.key = source.textures[0].key;
+      seen.push_back(std::move(s));
+    }
+    return seen;
+  };
+  const std::string ddc = (root / "ddc").string();
+  const std::vector<Seen> a = load({first}, ddc);
+  CHECK(a[0].cache == "miss");
+  CHECK(a[0].image_dir == std::string(io::parent_path(first)));
+  const std::vector<Seen> b = load({second}, ddc);
+  CHECK(b[0].cache == "hit");  // the premise: one entry for the two files
+  const std::vector<Seen> cold = load({second}, (root / "ddc-second").string());
+  CHECK(cold[0].cache == "miss");
+  CHECK(cold[0].image_dir == std::string(io::parent_path(second)));
+  REQUIRE(cold[0].key != 0);
+  CHECK(cold[0].source_hash != a[0].source_hash);  // the two images are other bytes
+  CHECK(cold[0].key != a[0].key);
+  MESSAGE("first folder " << a[0].image_dir << "; the hit's " << b[0].image_dir);
+  CHECK(b[0].image_dir == cold[0].image_dir);
+  CHECK(b[0].source_hash == cold[0].source_hash);
+  CHECK(b[0].key == cold[0].key);
+
+  const std::vector<Seen> both = load({first, second}, ddc);
+  CHECK(both[0].cache == "hit");
+  CHECK(both[1].cache == "hit");
+  CHECK(both[0].image_dir == a[0].image_dir);
+  CHECK(both[0].key == a[0].key);
+  CHECK(both[1].image_dir == cold[0].image_dir);
+  CHECK(both[1].key == cold[0].key);
 }
 
 // **The layered ground draws the same bytes beside a stochastic mesh as without one** (R304;

@@ -30,6 +30,7 @@
 #include <domain/geometry/material_sampling.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/gpu_scene.h>
+#include <systems/renderer/scene_facts.h>
 
 #include <algorithm>
 #include <cstring>
@@ -285,6 +286,7 @@ bool GpuScene::admit_mesh(u32 mesh, const PlacementMeshData& data, std::string* 
   u32 projection_refused = 0;  // materials whose projection is refused (R236), said once a mesh
   u32 first_unprojected = 0;
   const char* projection_reason = nullptr;
+  u32 undeclared = 0;  // R378: `k_scene_fact_*` this mesh asks of pipelines the scene lacks
   for (u32 m = 0; m < own; ++m) {
     assets::Material from = mesh_data.materials[m];
     // The masked pipelines are chosen when the scene is made: an alpha-tested material in a scene
@@ -315,6 +317,7 @@ bool GpuScene::admit_mesh(u32 mesh, const PlacementMeshData& data, std::string* 
         (declared.x != 0.0f || declared.y != 0.0f || declared.z != 0.0f || declared.w != 0.0f)) {
       made[m].specular = Vec4{};
       if (zeroed++ == 0) first_zeroed = m;
+      undeclared |= k_scene_fact_specular;
     }
     // A smooth surface's reflection (R71) is chosen from the load's materials, as the stochastic
     // module is: a tile's smooth material in a scene whose load had none draws as before.
@@ -324,6 +327,7 @@ bool GpuScene::admit_mesh(u32 mesh, const PlacementMeshData& data, std::string* 
                       log::field("reason",
                                  "no material of the load is under the reflection's roughness, "
                                  "and the resolve was chosen from the load's"));
+      undeclared |= k_scene_fact_reflect;
     }
     // A projection by the surface's facing (R236) where the file asked for it and the scene's
     // resolve was made with the projection's lines, which is chosen from the load's materials as
@@ -343,6 +347,7 @@ bool GpuScene::admit_mesh(u32 mesh, const PlacementMeshData& data, std::string* 
         first_unprojected = m;
         projection_reason = refused;
       }
+      if (!has_projected_materials_) undeclared |= k_scene_fact_projection;
     }
     // Stochastic sampling (R131) where the set asked for it and the scene's resolve is the
     // stochastic one, which is chosen from the load's materials when the scene is made.
@@ -359,6 +364,9 @@ bool GpuScene::admit_mesh(u32 mesh, const PlacementMeshData& data, std::string* 
                         log::field("mesh", name), log::field("material", m),
                         log::field("reason", refused));
       }
+      // Only the scene's want of the module is undeclared: a refusal of the material's own (its
+      // images) would be refused by the stochastic module as well.
+      if (!has_stochastic_materials_) undeclared |= k_scene_fact_stochastic;
     }
   }
   // **Said once a mesh for the life of the scene**, by its identity (its source's hash and the path
@@ -393,6 +401,16 @@ bool GpuScene::admit_mesh(u32 mesh, const PlacementMeshData& data, std::string* 
                       log::field("mesh", name), log::field("material", first_unprojected),
                       log::field("materials", projection_refused),
                       log::field("reason", projection_reason));
+    }
+  }
+  // R378: what this mesh brought that the scene's pipelines were not made for, a fact once a mesh
+  // (scene_facts.h): drawn by its fallback as said above, counted, and recorded at `destroy` so
+  // the next load makes it before its first frame.
+  if (undeclared != 0) {
+    const u64 identity =
+        hash_combine(data.source.source_hash, hash_bytes(name.data(), name.size()));
+    for (u32 bit = 0; bit < k_scene_fact_count; ++bit) {
+      if ((undeclared & (1u << bit)) != 0) note_undeclared(identity, 1u << bit);
     }
   }
   made[own].albedo = Vec4{0.8f, 0.8f, 0.8f, 0.6f};  // the load's default for a part with none
@@ -552,6 +570,56 @@ void GpuScene::retire_mesh(u32 mesh) noexcept {
   for (const u64 key : slot.textures)
     release_texture(key);
   slot = MeshSlot{};
+}
+
+// ---- a tile's undeclared facts (R378; scene_facts.h)
+// ------------------------------------------------------------------------------------------------
+
+void GpuScene::take_undeclared_facts() noexcept {
+  undeclared_said_.clear();
+  undeclared_facts_ = 0;
+  undeclared_count_ = 0;
+  facts_record_ = data_ != nullptr ? data_->facts_record : std::string();
+  // Only a scene with a mesh room meets a tile's mesh, as only it takes `tile_meshes_specular`: a
+  // fact a tile brought in a session before is made now, as a generator's declaration is.
+  if (mesh_room_.slots == 0 || data_ == nullptr) return;
+  const u32 before = data_->undeclared_facts;
+  has_stochastic_materials_ = has_stochastic_materials_ || (before & k_scene_fact_stochastic) != 0;
+  has_projected_materials_ = has_projected_materials_ || (before & k_scene_fact_projection) != 0;
+  has_specular_materials_ = has_specular_materials_ || (before & k_scene_fact_specular) != 0;
+  has_reflective_materials_ = has_reflective_materials_ || (before & k_scene_fact_reflect) != 0;
+  if (before != 0)
+    ENGINE_LOG_INFO(log_renderer, "facts a tile brought before, made from the first frame",
+                    log::field("facts", static_cast<u64>(before)),
+                    log::field("record", std::string_view(facts_record_)));
+}
+
+void GpuScene::note_undeclared(u64 mesh_identity, u32 fact) {
+  const u64 key = hash_combine(mesh_identity, static_cast<u64>(fact));
+  const auto at = std::lower_bound(undeclared_said_.begin(), undeclared_said_.end(), key);
+  if (at != undeclared_said_.end() && *at == key) return;
+  undeclared_said_.insert(at, key);  // grows only when a new mesh brings a new fact
+  ++undeclared_count_;
+  undeclared_facts_ |= fact;
+  u32 bit = 0;
+  while (bit < k_scene_fact_count && fact != (1u << bit))
+    ++bit;
+  ENGINE_LOG_WARN(
+      log_renderer, "a tile's mesh needs a pipeline the scene was not made with",
+      log::field("fact", std::string_view(scene_fact_name(bit) != nullptr ? scene_fact_name(bit)
+                                                                          : "unknown")),
+      log::field("count", static_cast<u64>(undeclared_count_)),
+      log::field("record", std::string_view(facts_record_)));
+}
+
+void GpuScene::record_undeclared() noexcept {
+  if (undeclared_facts_ == 0 || facts_record_.empty()) return;
+  const bool recorded = record_undeclared_facts(facts_record_, undeclared_facts_);
+  ENGINE_LOG_INFO(log_renderer, "a tile's undeclared facts recorded for the next load",
+                  log::field("facts", static_cast<u64>(undeclared_facts_)),
+                  log::field("record", std::string_view(facts_record_)),
+                  log::field("written", recorded));
+  undeclared_facts_ = 0;  // once: a second `destroy` writes nothing
 }
 
 }  // namespace engine::renderer

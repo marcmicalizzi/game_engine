@@ -1624,12 +1624,22 @@ exit 0
     Test-That 'a capture that reads no frames: no frames, and why (T260)' {
       $byId['noframes'].state -eq 'no frames' -and $byId['noframes'].why -match 'renderer\.frame\.zones'
     }
-    Test-That 'the raw files are gone in each, deleted by the step itself and named: the report, the export, the database, the refusal''s stream (T260)' {
+    Test-That 'the raw files are gone in each, deleted by the step itself and named: the report, the export, the refusal''s stream (T260)' {
       @(Get-ChildItem -LiteralPath $qOut -Recurse -File | Where-Object { $_.Name -match '\.(nsys-rep|qdstrm|sqlite)$|^profile\.jsonl$' }).Count -eq 0 -and
         (@($byId['present'].raw_deleted) -join ',') -match 'profile\.jsonl' -and (@($byId['present'].raw_deleted) -join ',') -match 'profile\.nsys-rep' -and
-        (@($byId['present'].raw_deleted) -join ',') -match 'profile\.sqlite' -and (@($byId['refuse'].raw_deleted) -join ',') -match 'profile\.qdstrm' -and
+        (@($byId['refuse'].raw_deleted) -join ',') -match 'profile\.qdstrm' -and
         (@($byId['noframes'].raw_deleted) -join ',') -match 'profile\.nsys-rep' -and @($q1.Verdict.occupancy.raw_left_by_the_step).Count -eq 0
     }
+    # T287: the read exports the capture once. `nsys stats` (a second export, to SQLite, that nothing
+    # reads) runs only under `read -Stats`, so the step never asks for it and no database is made.
+    # And the entry's table carries what the read cost (`reduction`): the stand-in's export is the
+    # session's start, 8 names and 61 instants of 8 metrics, 497 lines.
+    Test-That 'the step''s read exports once: no nsys stats, no database made, and the read''s cost in the entry (T287)' {
+      $red = $byId['present'].occupancy.reduction
+      ($q1.Calls -match 'nsys stats').Count -eq 0 -and ($q1.Calls -match 'nsys export present').Count -eq 1 -and
+        (@($byId['present'].raw_deleted) -join ',') -notmatch 'profile\.sqlite' -and
+        $null -ne $red -and $red.seconds -gt 0 -and $red.lines -eq 497 -and $red.metric_rows -eq 488 -and $red.instants -eq 61 -and $null -ne $red.phases.parse
+    } { $q1.Calls; $byId['present'].occupancy.reduction | ConvertTo-Json -Depth 3 -Compress }
     $env:ENGINE_NSYS = Join-Path $standins 'no-such-nsys.exe'
     $q2 = Invoke-Gate 'batchQ2' ($busyGreen + @{ budgets = 0 }) @('-Skip', 'linux') 'occupancy-absent'
     Test-That 'the capture tool absent: every flight not run with its one line, nothing captured, nothing left, the gate green (T260)' {

@@ -43,11 +43,16 @@ class GpuTimer {
   // milliseconds after the frame's first mark (R285: the begin mark is read back anyway, so a
   // counter sample taken on the host's clock can be dealt to the zone that holds it). `start_ms` is
   // 0 when the frame's span did not come back: the first mark is read with the last, in the span's
-  // one read, never alone.
+  // one read, never alone. `start_ns` and `ns` are the same two as whole nanoseconds, each rounded
+  // once from the ticks times the period (R289): what the frame record carries, exact to the timer,
+  // where the milliseconds are the same products divided by a million.
   struct Zone {
     const char* name = "";
     f64 ms = 0.0;
     f64 start_ms = 0.0;
+    u64 start_ns = 0;
+    u64 ns = 0;
+    u32 depth = 0;  // how many zones were open round it when it began (R406): 0 at the top
   };
   // The frame `results()` describe, mark to mark (see "The frame's own span" above). `valid` when
   // both marks came back; `first_ns` and `last_ns` are on the host's clock and zero when the device
@@ -72,7 +77,10 @@ class GpuTimer {
   // Reads the slot's previous results and resets its queries. Call right after
   // FrameContext::begin_frame() with FrameContext::slot().
   void begin_frame(CommandList commands, u32 slot);
-  // Zones nest in declaration order only (no overlap); `name` must outlive the results.
+  // Zones nest (R406: a class's draw inside the resolve's zone), `k_max_depth` deep, and never
+  // overlap otherwise: `end` closes the zone opened last. `name` must outlive the results. A
+  // nested zone is listed in `results()` in the order it began, after the zone round it.
+  static constexpr u32 k_max_depth = 4;
   void begin(CommandList commands, const char* name);
   void end(CommandList commands);
   // The frame's last mark: call after its last zone and before its commands are submitted. A frame
@@ -84,6 +92,7 @@ class GpuTimer {
   const FrameSpan& frame_span() const noexcept { return span_; }
   // Whether the marks are placed on the host's clock (the device calibrates).
   bool calibrated() const noexcept { return calibrated_; }
+  // The zones' milliseconds, those at the top alone (a nested zone's are inside one counted).
   f64 total_ms() const noexcept;
   // Sum of `name` across results(), 0 when absent.
   f64 ms(const char* name) const noexcept;
@@ -92,7 +101,8 @@ class GpuTimer {
   struct Slot {
     QueryPoolHandle pool;
     Vector<const char*> names;  // zones recorded in this slot's last frame
-    u32 used = 0;               // queries written
+    Vector<u32> depths;         // and each one's depth, as `Zone::depth`
+    u32 used = 0;               // queries taken, two a zone
     u8 marks = 0;               // the frame's marks written: 1 the first, 2 the last
   };
   bool calibrate() noexcept;
@@ -105,7 +115,10 @@ class GpuTimer {
   Vector<u64> stamps_;
   u32 max_zones_ = 0;
   u32 current_ = 0;
-  bool open_ = false;
+  // The zones open now, innermost last: each one's end query, or `k_no_query` for a dropped zone.
+  static constexpr u32 k_no_query = ~u32{0};
+  u32 open_ends_[k_max_depth] = {};
+  u32 depth_ = 0;
   f64 period_ns_ = 0.0;
   FrameSpan span_;
   bool calibrated_ = false;

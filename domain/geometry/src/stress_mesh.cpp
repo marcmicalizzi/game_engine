@@ -1,4 +1,6 @@
 #include <domain/geometry/stress_mesh.h>
+// engine-lint: allow-libm fixture sources made at run time, not a build: their sin, cos, acos and
+// exp make an input, which a container is a function of (geometry.md, "What is not covered").
 
 #include <algorithm>
 #include <cmath>

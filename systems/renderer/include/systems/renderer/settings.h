@@ -12,6 +12,7 @@
 #include <core/containers/vector.h>
 #include <domain/gfx/cluster_cull.h>
 #include <domain/gfx/device.h>
+#include <domain/gfx/display.h>
 #include <domain/gfx/visibility_resolve.h>
 #include <systems/renderer/pair_account.h>
 
@@ -496,6 +497,11 @@ struct ResolvedSettings {
   // (`Reconstruction::provider` is `Engine`). `reconstruction_phases` is the offsets a cycle holds
   // (`k_sample_phases` without the accumulation); the weight and the two clip widths are the
   // blend's (`renderer.reconstruction.weight`, `.clip_still`, `.clip_moving`).
+  // **White balance** (R391; renderer.md, "White balance"): `renderer.display.white` and
+  // `renderer.display.white_degree`, read at load. Off on the direct path, which has no frame
+  // passes to carry it.
+  gfx::DisplayWhite white = gfx::DisplayWhite::Off;
+  f32 white_degree = 1.0f;
   Accumulation accumulation = Accumulation::Off;
   u32 reconstruction_phases = 8;
   f32 accumulation_weight = 0.1f;

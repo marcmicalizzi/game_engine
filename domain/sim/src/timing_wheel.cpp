@@ -16,6 +16,17 @@ constexpr u32 k_upper_slots[k_wheel_levels - 1] = {60u, 60u, 24u, 1024u};
 constexpr u32 k_min_level0_slots = 4u;
 constexpr u32 k_max_level0_slots = 4096u;
 
+// How many times a timer due by `to` fires from its due time through `to`: a one-shot once, a
+// periodic once per interval, by one division. The caller has checked `slot.due <= to`. The
+// wheel's levels and the far list both count through this, so a periodic is counted the same
+// wherever it waits (roadmap F35: the far list used to count one firing for all of them).
+u64 firings_by(const TimingWheel::Slot& slot, GameTime to) noexcept {
+  if ((slot.flags & k_flag_periodic) != 0 && slot.interval.us > 0) {
+    return static_cast<u64>((to.us - slot.due.us) / slot.interval.us) + 1u;
+  }
+  return 1u;
+}
+
 }  // namespace
 
 TimingWheel::TimingWheel(const TimingWheelConfig& config) {
@@ -493,19 +504,19 @@ u64 TimingWheel::count_due(GameTime to, u64 limit) const {
         if (slot.due > to) continue;
         // A periodic's firings are counted arithmetically: a daily periodic over a game year is
         // one division, not 365 visits.
-        if ((slot.flags & k_flag_periodic) != 0 && slot.interval.us > 0) {
-          count += static_cast<u64>((to.us - slot.due.us) / slot.interval.us) + 1u;
-        } else {
-          ++count;
-        }
+        count += firings_by(slot, to);
         if (count > limit) return count;
       }
     }
     if (block_end > bound[level]) return count;  // `to` is inside this block: higher levels later
   }
+  // The far list counts the same way. A daily periodic re-armed across the edge of the top
+  // level's block waits here, and a fast-forward of years has to see every one of its firings
+  // to know it is over budget and coarsen it.
   for (u32 i = heads_[far_bucket_]; i != k_invalid_slot; i = slab_[i].next) {
-    if (slab_[i].due > to) continue;
-    ++count;
+    const Slot& slot = slab_[i];
+    if (slot.due > to) continue;
+    count += firings_by(slot, to);
     if (count > limit) return count;
   }
   return count;

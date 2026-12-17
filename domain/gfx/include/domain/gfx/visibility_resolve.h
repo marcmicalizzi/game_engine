@@ -1137,10 +1137,58 @@ struct ResolveLight {
   Vec4 color_intensity{};  // rgb linear color, w radiant intensity scale
   Vec4 direction_type{};   // xyz spot direction (towards the lit surface), w k_light_point/_spot
   // x cos inner angle, y cos outer angle, z the emitter's radius: a shadow ray stops that far
-  // short of the light, so the glass round a lamp does not shadow it (R86); w unused.
+  // short of the light, so the glass round a lamp does not shadow it (R86); w 0, or on a spot
+  // with a photometric web (R389) `web_light_word`'s bits, and x and y then the cone that bounds
+  // the web, which only a pipeline made without `k_spec_scene_webs` reads.
   Vec4 spot{};
 };
 static_assert(sizeof(ResolveLight) == 64);
+
+// **A lamp's photometric web** (R389; renderer.md, "A lamp's photometric web";
+// assets/photometric.h): a spot whose `spot.w` is not zero reads its intensity each way from an
+// image of the web — `k_web_rows` rows of γ from 0 to 180 degrees, `k_web_columns` columns of C
+// from 0 wrapping, a half each, normalised by the peak its `color_intensity.w` carries — in place
+// of the cone, in `light_sample` (material.slang, `light_web`), so every reader of a light follows
+// it. The specialization constant material.slang's `k_scene_webs` is: unset it is 0 and the read
+// drops out at the driver's compile, so a pipeline made without it is the one the tree made before
+// R389; the resolve's and the bounce's pipelines take it from the diagnostic word's bit below
+// (`resolve_diagnosed`), the path tracer's from the renderer.
+inline constexpr u32 k_spec_scene_webs = 389u;
+inline constexpr u32 k_web_columns = 128;  // mirrors assets::k_web_columns
+inline constexpr u32 k_web_rows = 129;     // mirrors assets::k_web_rows
+// The web's word, one u32 in `spot.w`'s bits: the image's bindless slot plus one in the low 16
+// bits (so 0 is no web, and a slot past 65,534 has no word: the renderer refuses it), and the C0
+// axis in the high 16 as its angle round the nadir from `web_axis_basis`'s first axis, in turns
+// of 2^-16 (0.0055 degrees: at 35 m, 3 mm). An angle and not a vector, because the light has no
+// other free word, and the axis is perpendicular to the nadir, so one angle is all of it.
+inline constexpr u32 k_web_max_slot = 65534u;
+inline f32 web_light_word(u32 slot, u32 angle_turns16) noexcept {
+  return std::bit_cast<f32>(((slot + 1u) & 0xffffu) | (angle_turns16 << 16u));
+}
+// The basis the angle is measured in, the same arithmetic on both sides (material.slang's
+// `web_axis_basis`, brdf_reference.h's): world +x made perpendicular to the nadir, or +z where
+// the nadir lies within about 26 degrees of x; the second axis is nadir x first.
+inline void web_axis_basis(Vec3 nadir, Vec3& e1, Vec3& e2) noexcept {
+  const Vec3 ref = std::fabs(nadir.x) < 0.9f ? Vec3{1.0f, 0.0f, 0.0f} : Vec3{0.0f, 0.0f, 1.0f};
+  const f32 along = ref.x * nadir.x + ref.y * nadir.y + ref.z * nadir.z;
+  const Vec3 p{ref.x - nadir.x * along, ref.y - nadir.y * along, ref.z - nadir.z * along};
+  const f32 len = std::sqrt(p.x * p.x + p.y * p.y + p.z * p.z);
+  e1 = Vec3{p.x / len, p.y / len, p.z / len};
+  e2 = Vec3{nadir.y * e1.z - nadir.z * e1.y, nadir.z * e1.x - nadir.x * e1.z,
+            nadir.x * e1.y - nadir.y * e1.x};
+}
+// The C0 axis (unit, perpendicular to the unit nadir) as the word's angle, rounded to the
+// nearest turn of 2^-16 and wrapped.
+inline u32 web_axis_turns16(Vec3 nadir, Vec3 c0) noexcept {
+  Vec3 e1, e2;
+  web_axis_basis(nadir, e1, e2);
+  const f64 x = static_cast<f64>(c0.x * e1.x + c0.y * e1.y + c0.z * e1.z);
+  const f64 y = static_cast<f64>(c0.x * e2.x + c0.y * e2.y + c0.z * e2.z);
+  constexpr f64 k_radians_a_turn = 6.283185307179586476925;
+  f64 turns = std::atan2(y, x) / k_radians_a_turn;
+  if (turns < 0.0) turns += 1.0;
+  return static_cast<u32>(std::llround(turns * 65536.0)) & 0xffffu;
+}
 
 enum class ResolveMode : u32 {
   ClusterColors = 0,
@@ -1741,6 +1789,19 @@ static_assert((k_resolve_diagnose_hit_lamps &
                 k_resolve_diagnose_sun_pass | k_resolve_diagnose_pass_water | (15u << 8u) |
                 k_resolve_diagnose_water_reflect_lite | 8388608u)) == 0u,
               "R347's bit is its own: not R325's 22, not R273's 23");
+// **R389: the lamps' photometric webs** (renderer.md, "A lamp's photometric web"): bit 25 of this
+// word, set where the scene's file names a lamp with a profile (a prop's included) and its lights
+// are not put out (`scene_light_bits`), whatever the shadows. It carries the fact into the
+// pipeline's key — so the early compile predicts it from the file as it predicts R347's — and
+// `resolve_diagnosed` turns it into `k_spec_scene_webs` for material.slang, which every reader of a
+// light includes; no shader reads the bit in this word. Neither a measurement bit nor the sweep's.
+inline constexpr u32 k_resolve_diagnose_webs = 33554432u;
+static_assert((k_resolve_diagnose_webs &
+               (k_resolve_diagnose_measure | k_resolve_diagnose_sweep |
+                k_resolve_diagnose_sun_pass | k_resolve_diagnose_pass_water | (15u << 8u) |
+                k_resolve_diagnose_water_reflect_lite | 8388608u | k_resolve_diagnose_hit_lamps)) ==
+                  0u,
+              "R389's bit is its own");
 // The terms the sweep steps through after the word 0, in order (R316's row): every ray, the sun's
 // ray, the bounce's read, the layered ground, every material texture, the lights loop, foliage's
 // optics, the sky's terms, the water tier; then R319's split of the tier: the water's own pixels,

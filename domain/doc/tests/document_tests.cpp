@@ -1,4 +1,5 @@
 #include <core/json/json.h>
+#include <core/schema/type_info.h>
 #include <domain/doc/document.h>
 
 #include <doctest/doctest.h>
@@ -410,6 +411,45 @@ TEST_CASE("doc: validation against the schema registry") {
   CHECK(joined.find("parent does not exist") != std::string::npos);
   CHECK(joined.find("override record for an object no layer defines") != std::string::npos);
   CHECK(joined.find("defined in more than one layer") != std::string::npos);
+}
+
+// Roadmap F35: a struct past `validate`'s 1,024 bytes of stack is built in a heap block, placed at
+// its own alignment inside it. Every schema type is aligned to 8 today, which the block's start
+// already is, so this case holds the heap path's use (built, every field reached to the last
+// element, destroyed) rather than the alignment, which no type here can show.
+TEST_CASE("doc: validation builds a struct past the stack buffer in the heap block") {
+  const schema::TypeInfo* ledger = schema::Registry::global().find("engine.doc.test.Ledger");
+  REQUIRE(ledger != nullptr);
+  REQUIRE(ledger->size > 1024u);
+
+  Document d;
+  const u32 base = d.add_layer("base", LayerRole::Base);
+  const u32 top = d.add_layer("top", LayerRole::Feature);
+  const ObjectId a = id_of(60);
+  JsonValue entries = JsonValue::array();
+  for (u32 i = 0; i < 160; ++i)
+    entries.push_back(JsonValue(0.5 * static_cast<f64>(i)));
+  JsonValue props = JsonValue::object();
+  props["entries"] = entries;
+  d.set_edit_layer(base);
+  REQUIRE(d.apply(cmd_create(a, "engine.doc.test.Ledger", ObjectId{}, std::move(props)), nullptr,
+                  nullptr));
+  Vector<Diagnostic> diags;
+  CHECK(d.validate(diags));
+  CHECK(diags.empty());
+
+  // An override whose last element is not a number: read into the struct's last bytes, and named
+  // by its layer and its index.
+  JsonValue bad = entries;
+  bad.as_array()[159] = JsonValue("not a number");
+  d.set_edit_layer(top);
+  REQUIRE(d.apply(cmd_set(a, "entries", std::move(bad)), nullptr, nullptr));
+  CHECK_FALSE(d.validate(diags));
+  REQUIRE(diags.size() == 1);
+  CHECK(diags[0].path.find("top") != std::string::npos);
+  CHECK(diags[0].path.find("/entries") != std::string::npos);
+  CHECK(diags[0].path.find("[159]") != std::string::npos);
+  CHECK(d.validate_index());
 }
 
 // The canonical form of a composed record (doc.md, "The canonical form of a composed record"): what

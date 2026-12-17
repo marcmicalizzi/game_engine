@@ -111,7 +111,8 @@ bool write_camera(protocol::Context& ctx, const CameraWrite& write, protocol::Vi
   CameraAnswer answer;
   if (door.wait_answer(number, k_answer_wait_ms, answer) && answer.number == number) {
     if (answer.outcome != WriteOutcome::applied) {
-      return refused(error, protocol::codes::k_unavailable, write_refusal(answer.outcome));
+      return refused(error, protocol::codes::k_unavailable,
+                     write_refusal_at(answer.outcome, write.position));
     }
     out.camera = framed(answer.camera);
     out.frame = answer.frame;
@@ -120,6 +121,7 @@ bool write_camera(protocol::Context& ctx, const CameraWrite& write, protocol::Vi
     out.mode = camera_mode_name(drawn.mode);
     return true;
   }
+  door.withdraw(number);  // the handlers post one at a time: `number` is still the last posted
   const CameraDrawn drawn = door.drawn();
   out.camera = framed(drawn.camera);
   out.frame = drawn.frame;
@@ -222,8 +224,19 @@ const char* write_refusal(WriteOutcome outcome) noexcept {
     case WriteOutcome::refused_no_walker:
       return "this run has no walker (it is not a live --interactive session): camera.teleport "
              "sets a walker on its ground; send camera.set";
+    case WriteOutcome::refused_over_nothing:
+      return "nothing is under that place to stand on (a scene with no terrain has ground only "
+             "where its meshes and props collide): the walker stands where it stood";
   }
   return "";
+}
+
+std::string write_refusal_at(WriteOutcome outcome, const WorldPos& position) {
+  if (outcome != WriteOutcome::refused_over_nothing) return write_refusal(outcome);
+  char place[160];
+  std::snprintf(place, sizeof(place), "camera.teleport to (%.3f, %.3f, %.3f) refused: ", position.x,
+                position.y, position.z);
+  return std::string(place) + write_refusal(outcome);
 }
 
 // ---- the door -------------------------------------------------------------------------------
@@ -333,9 +346,12 @@ void DoorFrame::before_ticks(FlySession& session) {
   }
   if (write.kind == CameraWriteKind::set) session.set_lens(write.fov_y, write.znear);
   teleports_before_ = session.teleports();
+  session_ = &session;
+  refused_before_ = session.teleports_refused();
   session.request_teleport(write.position, yaw, pitch);
   pending_ = true;
   pending_number_ = write.number;
+  withdrawable_ = door_->withdrawn() != write.number;
 }
 
 void DoorFrame::before_camera(const renderer::Camera& current) {
@@ -350,6 +366,8 @@ void DoorFrame::before_camera(const renderer::Camera& current) {
   pending_ = true;
   pending_number_ = write.number;
   teleports_before_ = 0;
+  withdrawable_ = false;  // answered by the frame that draws it, this one
+  session_ = nullptr;
 }
 
 bool DoorFrame::await_first(const renderer::Camera& current, std::string& error) {
@@ -371,9 +389,20 @@ bool DoorFrame::await_first(const renderer::Camera& current, std::string& error)
 void DoorFrame::drawn(const renderer::Camera& camera, u64 frame, CameraMode mode, u32 teleports) {
   if (door_ == nullptr) return;
   door_->publish(camera, frame, mode);
+  // A write taken and then withdrawn is never answered: the teleport the session counts next may
+  // be a game's, after the write's own was refused over nothing (W310).
+  if (pending_ && withdrawable_ && door_->withdrawn() == pending_number_) pending_ = false;
   // A set with no session draws at once; a session's write when its tick has landed it.
   if (pending_ && (holds_ ? true : teleports > teleports_before_)) {
     door_->answer(CameraAnswer{pending_number_, WriteOutcome::applied, frame, camera});
+    pending_ = false;
+  }
+  // A walker's teleport refused over nothing is counted beside the teleports (W353): the write is
+  // answered with the refusal at once, by name, rather than `taken: false` after the handler's
+  // wait.
+  if (pending_ && !holds_ && session_ != nullptr &&
+      session_->teleports_refused() > refused_before_) {
+    door_->answer(CameraAnswer{pending_number_, WriteOutcome::refused_over_nothing, frame, camera});
     pending_ = false;
   }
 }

@@ -256,11 +256,21 @@ struct HostCallbacks {
                                     names + ")");
     return Result::NotFound;
   }
+  // A module's `out` is checked like every other pointer it hands the host (roadmap F35): a null
+  // one is a refused read, counted, and nothing is written.
   static Result read(void* host, View view, FieldRef field, Value* out) {
+    if (out == nullptr) {
+      ++self(host).stats_.refused_reads;
+      return Result::InvalidArgument;
+    }
     return self(host).read(view, field, *out);
   }
   static Result read_element(void* host, View view, FieldRef field, u64 index, Value* out) {
     ModuleHost& h = self(host);
+    if (out == nullptr) {
+      ++h.stats_.refused_reads;
+      return Result::InvalidArgument;
+    }
     *out = Value{};
     if (view.slot >= h.slots_.size() || field.index >= h.fields_.size()) {
       ++h.stats_.refused_reads;
@@ -1139,6 +1149,11 @@ void ModuleHost::unload() {
   if (module_->on_unload != nullptr) module_->on_unload(&context_);
   destroy_build(module_);
   context_.state = nullptr;
+  // No pointer into the closed library survives it (roadmap F35). The held functions keep their
+  // names, signatures and ids, so a reload of the watched file re-resolves them as every reload
+  // does (`adopt`); until then a held id's pointer is null and `find_function` says NotLoaded.
+  for (FunctionSlot& held : functions_)
+    held.pointer = nullptr;
 }
 
 bool ModuleHost::reset_state() {
@@ -1155,6 +1170,9 @@ bool ModuleHost::reset_state() {
 
 Status ModuleHost::find_function(std::string_view name, u32 signature, FunctionId& out) {
   out = FunctionId{};
+  // Asked first: the held table outlives an unload, and an answer from it would hand out an id
+  // whose function is not in any loaded build (roadmap F35).
+  if (!module_) return Status::NotLoaded;
   for (usize i = 0; i < functions_.size(); ++i) {
     const FunctionSlot& slot = functions_[static_cast<u32>(i)];
     if (slot.name != name) continue;
@@ -1162,7 +1180,6 @@ Status ModuleHost::find_function(std::string_view name, u32 signature, FunctionI
     out.index = static_cast<u32>(i);
     return Status::Ok;
   }
-  if (!module_) return Status::NotLoaded;
   for (const Module::Fn& fn : module_->exports) {
     if (fn.name != name) continue;
     if (fn.signature != signature) {

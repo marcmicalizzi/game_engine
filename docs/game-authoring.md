@@ -381,6 +381,42 @@ terms). engine-view plays sound on the default device in a window (`--audio auto
 `--audio null --audio-out heard.wav` writes what a session played to a file, which is how a test of
 your game listens. The template plays its `chirp` on E when your scene declares one.
 
+## Water a scene's wind moves
+
+Roadmap W221 (2026-12-11; the rule is [water.md, "The scene's wind"](subsystems/water.md#the-scenes-wind),
+what is read and why is [the small-water page](experiments/small-water-under-wind.md)). A pool, a
+pond or a fountain's basin moves with the wind when the scene names a wind under its sky and the
+water is a **water body** (a flat mesh with a water material is not: it stays a mirror). Nothing
+of a game module is needed:
+
+```json
+"sky": {"wind": {"speed_m_s": 4.2, "to_deg": 0, "roughness_m": 1.0}},
+"water": [{"name": "pool", "level_m": 92.9, "shape": {"polygon": [[0, 0, 0], [40, 0, 0], [40, 0, 18], [0, 0, 18]]}},
+          {"name": "basin", "level_m": 93.4, "shape": {"circle": {"center": [60, 0, 9], "radius_m": 1.5}}}]
+```
+
+- **Every body follows it** (`wind_follow` is true by default): the scene's speed and direction
+  replace the body's own `wind_m_s` and `direction_deg`. A closed body's waves grow over **its own
+  reach of water along the wind**, never more than `fetch_km`, so the same wind gives a 40 m pool
+  waves of about 1.4 cm at a third of a second and a 3 m basin ripples of a few millimetres.
+  `wind_follow: false` keeps the body's own `wind_m_s`.
+- **A wind can vary** (`track` through the day, or a `climate`): the water's sea grows and calms with
+  it. **A body only answers a wind that changes during the session** (the `;` and `'` keys, a
+  module's `wind_set`, the hand tunable) **if it drew waves at load**: a body loaded under a calm
+  draws its own sines all session.
+- **Calm is not glass by default**: with no wind, or `speed_m_s` 0, a body draws the block's four
+  sines (`wave_amplitude_m` 2 cm, `wave_length_m` 2.5 m). For a still mirror set
+  `"wave_amplitude_m": 0`.
+- **A lee** comes from the wind field (`sky.wind.field`, [wind_field](subsystems/wind_field.md#the-wind-at-a-place-as-it-is-read)),
+  built from the instances' **declared collision boxes**; a large scene names the area it wants
+  (`area_m`). Each body then takes one wind, its area's, for the whole surface. Right behind a block
+  the field's floor wind currently blows back at about the open wind (roadmap W230), so a pool
+  there is not yet calmer than one in the open.
+- **Not there yet** (roadmap W338): light air under about 1 m/s still draws ripples where real water
+  is glass; no cat's paws (the gusts' dark patches) on the water; a basin's millimetre ripples move
+  at gravity's speed rather than surface tension's; no calm strip across part of a body; nothing
+  from a fountain's jets falling into its basin.
+
 ## The HUD, and how far `nearest_placement` sees
 
 The HUD is a proof-of-concept panel, not the game UI framework

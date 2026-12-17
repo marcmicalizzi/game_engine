@@ -1,3 +1,5 @@
+#include "micromap_assembly.h"
+
 #include <core/hash/hash.h>
 #include <core/platform/random.h>
 #include <core/platform/thread.h>
@@ -482,6 +484,12 @@ void count_states(const u32* words, u32 level, u64 out[3]) noexcept {
 
 bool assemble_micromaps(std::span<const MicromapPackView> sources,
                         std::span<const MicromapRun> runs, MicromapAssembly& out) {
+  return assemble_micromaps_hashed(sources, runs, out, &hash_bytes);
+}
+
+bool assemble_micromaps_hashed(std::span<const MicromapPackView> sources,
+                               std::span<const MicromapRun> runs, MicromapAssembly& out,
+                               MicromapStatesHash hash) {
   out = MicromapAssembly{};
   gfx::MicromapStats& stats = out.stats;
   u32 triangle_count = 0;
@@ -526,9 +534,9 @@ bool assemble_micromaps(std::span<const MicromapPackView> sources,
       const u32* states = src.data.data() + record.data_offset / sizeof(u32);
       if (entry == ~0u) {
         // Shared with an earlier entry of the same level and the same words, else a new one.
-        const u64 hash =
-            hash_bytes(states, words * sizeof(u32), hash_combine(k_hash_seed, record.level));
-        const u32* earlier = by_states.find_value(hash);
+        const u64 hashed =
+            hash(states, words * sizeof(u32), hash_combine(k_hash_seed, record.level));
+        const u32* earlier = by_states.find_value(hashed);
         if (earlier != nullptr) {
           const u32 e = *earlier;
           const MicromapPackView& other = sources[out.entry_source[e]];
@@ -543,7 +551,7 @@ bool assemble_micromaps(std::span<const MicromapPackView> sources,
         }
         if (entry == ~0u) {
           entry = static_cast<u32>(out.triangles.size());
-          if (earlier == nullptr) by_states.try_emplace(hash, entry);
+          if (earlier == nullptr) by_states.try_emplace(hashed, entry);
           gfx::MicromapTriangle made;
           made.data_offset = static_cast<u32>(data_bytes);
           made.level = record.level;
@@ -576,6 +584,70 @@ bool assemble_micromaps(std::span<const MicromapPackView> sources,
   stats.index_bytes = u64{triangle_count} * sizeof(i32);
   out.total_bytes =
       data_bytes + stats.index_bytes + u64{out.triangles.size()} * gfx::k_micromap_triangle_bytes;
+  return true;
+}
+
+// ---- a bake with no store (R212) ----------------------------------------------------------------
+
+bool share_micromap_sections(const gfx::MicromapSections& sections, MicromapShared& out) {
+  out = MicromapShared{};
+  const u32 entries = static_cast<u32>(sections.triangles.size());
+  const u64 data_bytes = static_cast<u64>(sections.data.size()) * sizeof(u32);
+  // The bake's own sections, but the assembly reads through every index and record unchecked, so
+  // each is held to the sections first, as a pack's are when it is read: one pass, nothing copied.
+  for (const gfx::MicromapTriangle& r : sections.triangles) {
+    if (r.level > gfx::k_micromap_max_level || r.data_offset % sizeof(u32) != 0 ||
+        u64{r.data_offset} + gfx::micromap_entry_bytes(r.level) > data_bytes) {
+      return false;
+    }
+  }
+  // What the sharing hashes: each entry a triangle names, once (the assembly's own rule).
+  Vector<u8> named(entries, u8{0});
+  u64 hashed = 0;
+  for (const i32 index : sections.indices) {
+    if (!gfx::micromap_index_valid(index, entries)) return false;
+    if (index < 0) continue;
+    u8& seen = named[static_cast<u32>(index)];
+    if (seen != 0) continue;
+    seen = 1;
+    hashed += gfx::micromap_entry_bytes(sections.triangles[static_cast<usize>(index)].level);
+  }
+  const gfx::MicromapStats* baked = sections.stats;
+  // The texel target's histogram is the bake's to know: from its measures, or from the
+  // per-triangle levels when a writer handed none.
+  u32 wanted[k_levels] = {};
+  if (baked != nullptr) {
+    for (u32 l = 0; l < k_levels; ++l)
+      wanted[l] = baked->wanted_per_level[l];
+  } else {
+    for (const u8 w : sections.wanted)
+      if (u32{w} < k_levels) ++wanted[w];
+  }
+  out.source.indices = sections.indices;
+  out.source.triangles = sections.triangles;
+  out.source.data = sections.data;
+  MicromapRun run;
+  run.source = 0;
+  run.first = 0;
+  run.count = static_cast<u32>(sections.indices.size());
+  run.wanted = wanted;
+  if (!assemble_micromaps(std::span<const MicromapPackView>(&out.source, 1),
+                          std::span<const MicromapRun>(&run, 1), out.assembly)) {
+    out = MicromapShared{};
+    return false;
+  }
+  // What the states cannot say is the bake's: its sample points' diagnostic, its cap, its budget's
+  // drop, its time; and a proposal refused by either is an entry of its own, so the two add.
+  gfx::MicromapStats& s = out.assembly.stats;
+  if (baked != nullptr) {
+    s.micro_unknown_filter = baked->micro_unknown_filter;
+    s.dedup_mismatches += baked->dedup_mismatches;
+    s.level_cap = baked->level_cap;
+    s.levels_dropped = baked->levels_dropped;
+    s.bake_ms = baked->bake_ms;
+  }
+  out.bake_entries = entries;
+  out.hashed_bytes = hashed;
   return true;
 }
 

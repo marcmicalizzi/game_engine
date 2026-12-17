@@ -139,10 +139,16 @@ namespace {
 
 ENGINE_LOG_CATEGORY_DEFINE(log_walk, "view.walk");
 
-// **Something to stand on with no terrain** (W303): a streamed entry, or an instance that does not
-// declare `None` (an instance past the end of `instance_colliders` collides by its mesh).
+// **Something to stand on with no terrain** (W303; apps.md, "A scene with no terrain"): whatever
+// the collision makes a body for — a streamed entry; an instance that does not declare `None` (one
+// past the end of `instance_colliders`, or naming no entry of the table, collides by its mesh, as
+// scene_collision.md, "How an instance collides", has it); or a prop the scene declares for a game
+// to place, unless it declares `None` (scene_collision.md, "Props"). Until W310 the props were left
+// out, so a scene of props alone, a level a game builds of what it places, had no walker.
 bool scene_collides(const renderer::SceneData& scene) noexcept {
   if (!scene.streamed.empty()) return true;
+  for (const renderer::SceneProp& prop : scene.props)
+    if (prop.collider.shape != renderer::PropShape::none) return true;
   for (u32 i = 0; i < scene.instances.size(); ++i) {
     const u16 n = i < scene.instance_colliders.size() ? scene.instance_colliders[i] : u16{0};
     if (n == 0 || n > scene.colliders.size() ||
@@ -345,7 +351,8 @@ bool walk_params_from_json(const JsonValue& value, WalkParams& out, std::string*
   if (!value.is_object()) return fail("not an object");
   u32 version = 0;
   if (!read_u32(value, "version", version)) return fail("no version");
-  // One version: a walk from before the doors is refused (walk.h, `k_walk_version` 3).
+  // One version: a walk from before the floor under the water is refused (walk.h, `k_walk_version`
+  // 4), and one from before the doors with it.
   if (version != k_walk_version) {
     return fail("recorded with walk integration version " + std::to_string(version) +
                 ", and this engine-view walks version " + std::to_string(k_walk_version) +
@@ -563,14 +570,25 @@ struct Walker::Impl {
   // The water (walk.h, "Wading"): null, none.
   DepthFn depth = nullptr;
   const void* depth_context = nullptr;
+  // **What the feet stand over** (W307; walk.h `WadeFloor`): the first surface the collision meets
+  // straight down from `k_wade_lift_m` over `at` — the drop's own ray (`drop_at`), from the feet
+  // rather than the camera — and the terrain's rule where that is the ground's heightfield, where
+  // nothing is met over a terrain, and for the ground-follow, which stands on the terrain. False
+  // with no terrain and nothing under the point: no floor for water to stand over, so dry. Reads
+  // the collision as the last tick left it and changes nothing, so a replay finds the same floor.
+  bool floor_under(WorldPos at, WadeFloor& out) const {
+    out = WadeFloor{};
+    return physical_floor(at, out) || ground != nullptr;
+  }
   // This step's scale for the depth at the feet, and whether the chest's wall stops it: 1 and false
   // with no water, which multiplies nothing.
   f32 wade(WorldPos at, Vec3 direction) {
-    // A depth is the water's level less the terrain's surface (water.h `depth_at`), so with no
-    // terrain it is not the depth over what the feet stand on, and is not asked (W303).
-    if (depth == nullptr || ground == nullptr) return 1.0f;
+    // The depth over what the feet stand on (W307): the terrain's rule on the heightfield, the
+    // level less a mesh's surface on a mesh, with or without a terrain under it.
+    if (depth == nullptr) return 1.0f;
     const i64 asked = time::monotonic_ns();
-    const f32 d = depth(depth_context, at);
+    WadeFloor under;
+    const f32 d = floor_under(at, under) ? depth(depth_context, at, under) : 0.0f;
     ++timing.water_queries;
     timing.water_ns += time::monotonic_ns() - asked;
     if (!(d > 0.0f)) return 1.0f;
@@ -579,7 +597,8 @@ struct Walker::Impl {
     if (d >= k_wade_chest_m && (direction.x != 0.0f || direction.z != 0.0f)) {
       const WorldPos ahead{at.x + static_cast<f64>(direction.x * k_wade_probe_m), at.y,
                            at.z + static_cast<f64>(direction.z * k_wade_probe_m)};
-      if (depth(depth_context, ahead) > d) {
+      WadeFloor there;
+      if (floor_under(ahead, there) && depth(depth_context, ahead, there) > d) {
         ++stats.stopped_ticks;
         return 0.0f;
       }
@@ -847,6 +866,23 @@ struct Walker::Impl {
                     log::field("radius_tiles", params.radius_tiles));
     return true;
   }
+  // The physical walker's half of `floor_under` (W307): the drop's own ray, from over the feet.
+  // False where it meets nothing; `out` the terrain's rule where it meets the heightfield.
+  bool physical_floor(WorldPos at, WadeFloor& out) const {
+    if (!physical) return false;
+    physics::RayHit hit;
+    if (!world.cast_ray(at + DVec3{0.0, static_cast<f64>(k_wade_lift_m), 0.0},
+                        Vec3{0.0f, -20000.0f, 0.0f}, hit, scene_collision::k_scene_surfaces))
+      return false;
+    if (consumer.describe_hit(hit.body, hit.child).kind != scene_collision::HitKind::ground) {
+      out.terrain = false;
+      out.height_m = hit.position.y;
+    }
+    return true;
+  }
+#else
+  // No physics: the ground-follow stands on the terrain wherever it is (`floor_under`).
+  bool physical_floor(WorldPos, WadeFloor&) const { return false; }
 #endif
 
   // The provider's height where the walker follows the ground: its own time on still ground, the
@@ -1525,7 +1561,14 @@ WorldPos Walker::drop_at(WorldPos camera, bool stay) {
       ENGINE_LOG_WARN(log_walk, "nothing to stand on here: no terrain and no collision under it",
                       log::field("x", camera.x), log::field("y", camera.y),
                       log::field("z", camera.z));
-      if (!stay || !w.placed) return camera;
+      if (!stay) {
+        // **A refused drop leaves nobody standing** (W310): the session flies on, so `player()`
+        // says no player, as before a first drop, even where an earlier drop had put one down; the
+        // body stays where it stood, and the next drop that finds ground moves it there.
+        w.placed = false;
+        return camera;
+      }
+      if (!w.placed) return camera;
       w.move_ring(w.feet, true);
       while (w.consumer.refresh(w.feet, w.params.radius) > 0) {
       }
@@ -1696,7 +1739,7 @@ JsonValue Walker::summary_json() const {
     JsonValue none = JsonValue::object();
     none.set("ground_error", "none: there is no drawn ground to hold the collision against");
     none.set("ground_height", "none: a game's ground_height answers Unsupported");
-    none.set("wading", "not asked: a depth is measured to the terrain, and there is none");
+    none.set("wading", "measured to the collision's surface under the feet (W307)");
     none.set("ground_follow", "none: with no physics there is nothing to follow");
     out.set("without_terrain", std::move(none));
   }

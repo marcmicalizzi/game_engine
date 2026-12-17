@@ -127,12 +127,18 @@ class EventLog {
 
   // Appends one event. `record.sequence` is filled in when it was 0, so the caller learns the
   // sequence it got. Wrap a tick's worth of appends in a Database::begin() transaction: one
-  // commit per tick is the difference between thousands and tens of appends a second.
+  // commit per tick is the difference between thousands and tens of appends a second. When that
+  // transaction is rolled back, the sequences it was given name nothing, and the next append on
+  // the tile takes the first of them again: no gap is left in a tile's numbering.
   Status append(EventRecord& record);
-  // Appends a batch in one transaction of its own. Sequences are assigned per tile in order.
+  // Appends a batch in one transaction of its own. Sequences are assigned per tile in order. When
+  // it fails, its commit included, nothing was written and the sequences it filled in name nothing
+  // (a retry sets them to 0 again to be given fresh ones).
   Status append(std::span<EventRecord> records);
 
-  // The next sequence `append` would assign for a tile. Cached per tile after the first query.
+  // The next sequence `append` would assign for a tile. Cached per tile after the first query; the
+  // cache is dropped whenever the connection has rolled a transaction back since this log last
+  // looked (`Database::rollbacks`), since the rollback may have taken back rows it counted.
   Status next_sequence(TileId tile, u64& out);
 
   // Visits the tile's events with sequence >= from_sequence, in sequence order. The record and
@@ -174,12 +180,20 @@ class EventLog {
   // reads the snapshot and replays only the events after `info.sequence`. The sequence is read
   // from the file, never from this log's append cache: another connection to the same file may
   // have appended to the tile since this one last looked, and a snapshot that claimed less than
-  // the file holds would replay those events twice (store.md, "Two connections, one file").
+  // the file holds would replay those events twice (store.md, "Two connections, one file"). The
+  // sequence, the projections and the write are one transaction of its own, taken with the write
+  // lock, so the blob and the sequence it claims are one moment of the file; like the other calls
+  // that open their own, it is InvalidArgument inside a caller's transaction.
   Status snapshot(TileId tile, u64 sim_tick, i64 game_time_us, SnapshotInfo& info);
   // Reads the snapshot back and hands each packed record to `fn`. NotFound when the tile has
   // none. The records point into the snapshot blob and are valid only inside the call.
   Status load_snapshot(TileId tile, SnapshotInfo& info, ProjectionVisitor fn, void* user);
-  // Writes the tile's snapshot records back into the projections table, in one transaction.
+  // Leaves the tile's projections exactly as the snapshot has them, in one transaction: every row
+  // filed under the tile goes (a projection written after the snapshot, an entity that came in
+  // since), and each snapshot record is written as `upsert_projection` writes it, so an entity
+  // that left the tile since comes back and leaves the tile it went to
+  // (store.md, "Restoring a snapshot"). On NotFound or any failure nothing changes. The events
+  // are not touched: a load replays those after `info.sequence`.
   Status restore_snapshot(TileId tile, SnapshotInfo& info);
 
   // The whole store, table by table, in each table's key order: events by (tile, sequence),
@@ -199,6 +213,7 @@ class EventLog {
 
   Database* db_ = nullptr;
   HashMap<TileId, u64> next_sequence_;  // per-tile high-water mark, so an append is one insert
+  u64 rollbacks_seen_ = 0;              // db_->rollbacks() when next_sequence_ was last valid
   Vector<u8> loaded_blob_;              // what load_projection's returned span points into
 };
 

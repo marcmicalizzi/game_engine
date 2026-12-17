@@ -1106,8 +1106,9 @@ void check_binding_images(std::span<const SurfaceBinding> bindings,
     const f64 lengths = std::sqrt(dot3(render, render) * dot3(image, image));
     const f64 cosine = lengths > 0.0 ? dot3(render, image) / lengths : -1.0;
     if (!(cosine > 0.0)) out.reversed.push_back(t);
-    const f32 angle = static_cast<f32>(std::acos(std::clamp(cosine, -1.0, 1.0)) *
-                                       (180.0 / 3.14159265358979323846));
+    // A deviation the report prints and the tests bound, never a byte of a binding.
+    const f64 turn = std::acos(std::clamp(cosine, -1.0, 1.0));  // engine-lint: allow-libm stats
+    const f32 angle = static_cast<f32>(turn * (180.0 / 3.14159265358979323846));
     if (angle > out.deviation_max_deg || deviations.empty()) {
       out.deviation_max_deg = angle;
       out.deviation_max_triangle = t;

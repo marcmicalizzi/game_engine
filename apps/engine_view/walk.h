@@ -66,7 +66,11 @@ namespace engine::view {
 // a ring change), a house's leaf is no longer part of its static proxy, and the interact (E)
 // opens the door in front. A version 2 or 1 walk over props or houses would go somewhere else
 // under these rules, so both are refused, as every other version is.
-inline constexpr u32 k_walk_version = 3;
+// **4** (2026-12-13, W307): the water is measured to what the feet stand over (`WadeFloor`). A
+// version 3 walk would wade elsewhere over a mesh, a placement, a prop or a door in a body on a
+// terrain, on a scene with no terrain that has water (version 3 did not ask there), and wherever
+// the chest's look a quarter metre ahead met a submerged mesh; so version 3 is refused too.
+inline constexpr u32 k_walk_version = 4;
 
 // The walker's numbers: the session header's `walk` block, read from the `view.walk.*` and
 // `walk.collision.*` tunables when a live session starts, so a replay walks with the recording's.
@@ -180,9 +184,10 @@ inline f32 drawn_triangle(const f32 h[4], f32 u, f32 v) noexcept {
 // a step whose heading leads deeper (the depth a quarter metre ahead along it is greater than at
 // the feet) is not taken, so the walker stops there and wades back the way it came. No swimming
 // this stage (roadmap S86). The depth comes from whoever owns the water (engine-view asks the water
-// capability, `water::depth_at`), as a plain function of a position, so a walk through water
-// replays bit for bit; a walker with no depth function, or at a depth of 0, takes the speeds it
-// always did, to the bit (`x * 1.0f` is `x`).
+// capability, `water::depth_at` and `water::depth_over`), as a plain function of a position and of
+// what the feet stand on (`WadeFloor`, below), so a walk through water replays bit for bit; a
+// walker with no depth function, or at a depth of 0, takes the speeds it always did, to the bit
+// (`x * 1.0f` is `x`).
 inline constexpr f32 k_wade_ankle_m = 0.3f;
 inline constexpr f32 k_wade_waist_m = 1.0f;
 inline constexpr f32 k_wade_chest_m = 1.4f;
@@ -190,8 +195,23 @@ inline constexpr f32 k_wade_probe_m = 0.25f;  // how far ahead "deeper" is asked
 // The curve: 1 to the ankle, falling linearly to 0.5 at the waist and to 0.25 at the chest, and
 // 0.25 beyond (where only a step back is taken).
 f32 wade_scale(f32 depth) noexcept;
-// The depth of water at a world position, metres; 0 where there is none.
-using DepthFn = f32 (*)(const void* context, WorldPos at) noexcept;
+// **What the depth is measured to** (W307; water.md, "Wading"): the first surface of the walker's
+// collision straight down from just above the feet (`k_wade_lift_m`). Where that is the ground's
+// heightfield, where nothing is met over a terrain, and always for the ground-follow (which stands
+// on the terrain's own heights), `terrain`: the depth is the water's own, its level less the
+// terrain's surface (`water::depth_at`), the floats every walk before W307 waded. Where it is
+// anything else the collision holds (a scene's mesh, a streamed placement, a prop, a door),
+// `terrain` is false and `height_m` is that surface's height: the depth is the level less it,
+// whatever the terrain under it.
+struct WadeFloor {
+  bool terrain = true;
+  f64 height_m = 0.0;
+};
+// How far over the feet the downward ray starts: over the backend's 2 cm padding under the feet and
+// the drop's own 2 cm, so the surface the feet stand on is met however the capsule rests on it.
+inline constexpr f32 k_wade_lift_m = 0.05f;
+// The depth of water at a world position over `floor`, metres; 0 where there is none.
+using DepthFn = f32 (*)(const void* context, WorldPos at, const WadeFloor& floor) noexcept;
 
 struct WalkStats {
   u64 ticks = 0;         // ticks walked
@@ -363,8 +383,8 @@ class Walker {
              const scene_collision::ProxySource* proxies = nullptr);
   bool available() const noexcept;
   // **Whether there is a player to wait for** (apps.md, "--startup-trace"): `available()` over a
-  // terrain, and on a scene with no terrain once the walker has been put down, so a session there
-  // that only flies is ready as it always was.
+  // terrain, and on a scene with no terrain while the walker is put down — from a drop that found
+  // ground to a drop refused (W310) — so a session there that only flies is ready as it always was.
   bool player() const noexcept;
   // "physics" or "ground-follow" (or "none" before `start` or with nothing to walk on), and the
   // sentence saying why a walker is not the physical one.
@@ -383,8 +403,8 @@ class Walker {
   f32 speed_scale() const noexcept;
   f32 sprint_scale() const noexcept;
   // **The water the walker wades in** (above, "Wading"): asked at the feet before every step, and a
-  // quarter metre ahead along the heading at the chest. `context` must outlive the walker. Null:
-  // no water, the walker as it always was.
+  // quarter metre ahead along the heading at the chest, each over the floor found there
+  // (`WadeFloor`). `context` must outlive the walker. Null: no water, the walker as it always was.
   void set_water(DepthFn depth, const void* context) noexcept;
   // **A game's props** (`WalkProp`, P45): asked at every tick the walker's collision is updated
   // (a step, a drop, a teleport), after its ring and before the step, so a prop a module set down
@@ -432,7 +452,8 @@ class Walker {
   // A switch to walking: the feet on the ground under `camera` — the highest surface below it, or
   // the ground's own height where there is none — and the eye returned. **With no terrain and
   // nothing under it** (W303) the drop is refused: `refused()` says so, the camera is returned as
-  // it was and the walker is not put down; a teleport refused leaves the walker where it stood.
+  // it was and no walker is put down — one an earlier drop put down is taken up, `player()` false
+  // (W310); a teleport refused leaves the walker standing where it stood.
   WorldPos drop(WorldPos camera);
   bool refused() const noexcept;  // the last drop or teleport found nothing to stand on
   // **Whether a jump's ground is here** (W239; tileset.md, "A jump waits for its ground"): posts

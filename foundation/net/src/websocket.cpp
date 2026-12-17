@@ -1,3 +1,4 @@
+#include <core/base/assert.h>
 #include <core/hash/base64.h>
 #include <core/hash/sha1.h>
 #include <core/platform/random.h>
@@ -35,16 +36,28 @@ bool lists_token(std::string_view value, std::string_view token) noexcept {
   return false;
 }
 
-// The close codes a peer may send (RFC 6455 §7.4): the defined ones that are not reserved for
-// "no frame", and the ranges for libraries and applications.
-bool sendable_close_code(u16 code) noexcept {
-  return (code >= 1000 && code <= 1003) || (code >= 1007 && code <= 1011) ||
-         (code >= 3000 && code <= 4999);
-}
-
 bool is_control(Opcode opcode) noexcept { return static_cast<u8>(opcode) >= 0x8; }
 
 }  // namespace
+
+// The codes this end sends (websocket.h, net.md "Which close codes"): every one with a meaning in
+// the IANA registry that an endpoint may set — 1000 to 1003, 1007 to 1011 (RFC 6455 §7.4.1), 1012
+// to 1014 (registered since) — and the ranges for libraries, applications and private use
+// (§7.4.2). Not 1004 (reserved, no meaning yet), not 1005, 1006 or 1015 (never set), not
+// 1016 to 2999 (unassigned).
+bool sendable_close_code(u16 code) noexcept {
+  return (code >= 1000 && code <= 1003) || (code >= 1007 && code <= 1014) ||
+         (code >= 3000 && code <= 4999);
+}
+
+// The codes a peer may send: everything §7.4.2 gives a meaning to or keeps for one (1000 to 4999)
+// except the three §7.4.1 says MUST NOT be set. 1004 and 1016 to 2999 are accepted because the
+// registry may give them meanings this build does not know, as it did 1012 to 1014; below 1000
+// ("not used") and from 5000 (no range) a peer has broken the protocol.
+bool receivable_close_code(u16 code) noexcept {
+  return code >= 1000 && code <= 4999 && code != close_code::k_no_status &&
+         code != close_code::k_abnormal && code != close_code::k_tls_handshake;
+}
 
 std::string websocket_accept(std::string_view client_key) {
   Sha1 h;
@@ -328,7 +341,7 @@ bool WebSocket::receive(Message& out, i32 timeout_ms) {
           code = static_cast<u16>((static_cast<u8>(frame.payload[0]) << 8) |
                                   static_cast<u8>(frame.payload[1]));
           reason = frame.payload.substr(2);
-          if (!sendable_close_code(code)) {
+          if (!receivable_close_code(code)) {
             fail(close_code::k_protocol_error, "the peer sent a close code nobody may send");
             return false;
           }
@@ -387,6 +400,7 @@ bool WebSocket::receive(Message& out, i32 timeout_ms) {
 bool WebSocket::send_close(u16 code, std::string_view reason) {
   // Only the frame, under the send lock (send_frame): nothing of the reader's state is read or
   // written here, so it is safe beside a `receive` on another thread, which takes the peer's echo.
+  ENGINE_ASSERT(sendable_close_code(code), "a close code this end may not send (net.md)");
   std::string payload;
   payload.push_back(static_cast<char>(code >> 8));
   payload.push_back(static_cast<char>(code & 0xffu));
@@ -395,6 +409,7 @@ bool WebSocket::send_close(u16 code, std::string_view reason) {
 }
 
 void WebSocket::close(u16 code, std::string_view reason, i32 linger_ms) {
+  ENGINE_ASSERT(sendable_close_code(code), "a close code this end may not send (net.md)");
   if (closed_ || !socket_.valid()) return;
   if (!close_sent_) {
     std::string payload;

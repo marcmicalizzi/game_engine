@@ -112,7 +112,7 @@ float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir) {
   // them; every other frame it traces the caster bit as the shadow rays do.
   const uint ray_mask =
       (g_push.gi_step_flags & k_gi_step_bounce_mask) != 0u ? k_gi_ray_mask_bounce : k_ray_mask_caster;
-  query.TraceRayInline(g_scenes[NonUniformResourceIndex(params->scene)], flags, ray_mask, ray);
+  query.TraceRayInline(g_scenes[params->scene], flags, ray_mask, ray);
   MaskTables masks = no_mask_tables();
   masks.materials = params->materials;
   masks.cluster_materials = params->cluster_materials;

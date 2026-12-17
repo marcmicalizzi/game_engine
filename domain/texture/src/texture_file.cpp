@@ -347,7 +347,8 @@ bool write_texture_file(std::string_view path, const TextureData& data, std::str
   if (!validate_texture(data, error)) return false;
   std::string bytes;
   encode(data, bytes);
-  const io::Status status = io::write_file_atomic(path, bytes);
+  // A publish (F33): a file there held by another reader and already these bytes is the answer.
+  const io::Status status = io::publish_file(path, bytes);
   if (status != io::Status::Ok) {
     return fail(
         error, "cannot write texture file '" + std::string(path) + "': " + io::status_name(status));

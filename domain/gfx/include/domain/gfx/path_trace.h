@@ -46,8 +46,14 @@ inline constexpr u32 k_pt_dither = 4u;
 // flags do (culled on the camera ray, forced opaque after). The picture of a scene with no masked
 // material does not depend on it.
 inline constexpr u32 k_pt_alpha_masks = 8u;
+// The frame's fires and lamps (`lamps`, below) by **one a vertex**, chosen with probability w_j / W
+// (w the luminance of its unshadowed term at the vertex, W their sum) by one uniform rescaled at
+// each candidate, and weighted by W / w_j, with its one shadow ray; off, **every one a vertex** with
+// a ray each. Both are unbiased estimates of the shadowed sum; the second has no selection noise and
+// is the default (R346; docs/experiments/line-light-grounding.md, "Stage 2").
+inline constexpr u32 k_pt_one_lamp = 16u;
 
-// Mirrors PathTraceParams in path_trace.slang. 352 bytes.
+// Mirrors PathTraceParams in path_trace.slang. 384 bytes.
 struct PathTraceParams {
   // Clip space to the world direction of a primary ray, `clip_to_ray(projection, view)`
   // (view_ray.h): the camera's rotation and projection, never its position.
@@ -128,6 +134,15 @@ struct PathTraceParams {
   // attributes, or 0 for none, so a hit's tangent frame is the author's where the resolve's is. It
   // took the row's pad word: the block's size is unchanged.
   u64 extra = 0;
+  // **The frame's fires and lamps** (R346): `ResolveLight[lamp_count]` at the address the frame
+  // uploaded them to for the resolve (`SceneRenderer::frame_lamps_address`), its fires and then its
+  // lamps behind its leading lights — the range a traced hit is lit by (R347), and the resolve's own
+  // records, so each reaches both integrators in the same units with the same reach, cone and globe.
+  // `lights` above stays the leading lights alone. 0 and 0: none, and nothing of this is read. A
+  // row of its own (16 bytes, 368 to 384).
+  u64 lamps = 0;
+  u32 lamp_count = 0;
+  u32 lamps_pad = 0;
 };
 
 // A linear-space colour into the byte a UNORM target would hold, in double precision so the
@@ -139,7 +154,7 @@ inline u32 pack_unorm_rgba8(Vec4 color) noexcept {
   };
   return quantize(color.x) | (quantize(color.y) << 8) | (quantize(color.z) << 16) | (255u << 24);
 }
-static_assert(sizeof(PathTraceParams) == 368);
+static_assert(sizeof(PathTraceParams) == 384);
 static_assert(sizeof(PathTraceParams) % 16 == 0, "the block is read as float4 rows on the GPU");
 
 // Russian roulette starts after this many scattering events, so a short path is never cut and a

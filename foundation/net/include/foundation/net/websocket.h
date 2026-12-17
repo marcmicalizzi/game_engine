@@ -39,7 +39,7 @@ bool is_websocket_upgrade(const HttpRequest& request, std::string& why);
 // The 101 response to an upgrade `is_websocket_upgrade` accepted.
 std::string websocket_upgrade_response(const HttpRequest& request);
 
-// RFC 6455 §7.4.1.
+// RFC 6455 §7.4.1, and the three the IANA close-code registry has added since (1012 to 1014).
 namespace close_code {
 inline constexpr u16 k_normal = 1000;
 inline constexpr u16 k_going_away = 1001;
@@ -51,8 +51,21 @@ inline constexpr u16 k_invalid_data = 1007;
 inline constexpr u16 k_policy = 1008;
 inline constexpr u16 k_too_big = 1009;
 inline constexpr u16 k_internal = 1011;
+inline constexpr u16 k_service_restart = 1012;
 inline constexpr u16 k_try_again_later = 1013;  // the server is full now
+inline constexpr u16 k_bad_gateway = 1014;
+inline constexpr u16 k_tls_handshake = 1015;  // never sent, like 1005 and 1006
 }  // namespace close_code
+
+// **Two sets of close codes, not one** (net.md, "Which close codes"). What this end puts in a close
+// frame is a code with a meaning: 1000 to 1003 and 1007 to 1011 (RFC 6455 §7.4.1), 1012 to 1014
+// (registered since), and 3000 to 4999 for libraries and applications (§7.4.2). What it accepts
+// from a peer is wider: every code in 1000 to 4999 but the three §7.4.1 says no endpoint may set
+// (1005, 1006, 1015), so a code the registry assigns after this build — as it assigned 1012 to 1014
+// after the RFC — is reported as itself rather than turned into a 1002 (roadmap A71). The engine's
+// own closes are held to the first in debug builds; the second is what `receive` checks.
+bool sendable_close_code(u16 code) noexcept;
+bool receivable_close_code(u16 code) noexcept;
 
 enum class Opcode : u8 {
   Continuation = 0x0,

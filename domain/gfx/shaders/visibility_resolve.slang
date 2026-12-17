@@ -142,7 +142,7 @@ struct ResolveParams {
   uint display_pad;
 #endif
   uint64_t fade;         // MaskTables::fade for the shadow rays (R91); 0 in a frame with no fade
-  uint64_t fade_meshes;  // MeshDesc[], read with ade: a caster's entry to its scene pair
+  uint64_t fade_meshes;  // MeshDesc[], read with fade: a caster's entry to its scene pair
   uint64_t hit_entries;
   float shadow_ray_distance;  // k_shadow_hybrid: the ray query answers nearer the eye than this
   float shadow_ray_band;      // and the maps past this much farther, blended between
@@ -369,7 +369,7 @@ static uint g_sun_masks = 0u;
 // Whether this frame leaves `stage` out: it stops at a stage before it.
 bool stop_skips(uint stage) { return g_stop != 0u && g_stop < stage; }
 
-// The resolved pixel, for the cross-fade's hash in the shadow rays (ade_keeps): set once by the
+// The resolved pixel, for the cross-fade's hash in the shadow rays (fade_keeps): set once by the
 // entry point, so the shading functions between need no new parameter.
 static uint2 g_fade_pixel = uint2(0, 0);
 
@@ -656,7 +656,7 @@ bool shadow_ray_blocked(ResolveParams* params, uint bit, float3 origin, float3 d
                                                                 : 0u) |
         (bit == k_shadow_sun && sun_casters_solid(params, origin) ? RAY_FLAG_FORCE_OPAQUE : 0u);
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> masked;
-    masked.TraceRayInline(g_scenes[NonUniformResourceIndex(params->scene)], masked_flags,
+    masked.TraceRayInline(g_scenes[params->scene], masked_flags,
                           k_ray_mask_caster, ray);
     while (masked.Proceed()) {
       if (masked.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
@@ -698,7 +698,7 @@ bool shadow_ray_blocked(ResolveParams* params, uint bit, float3 origin, float3 d
     return masked.CommittedStatus() != COMMITTED_NOTHING;
   }
   RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> query;
-  query.TraceRayInline(g_scenes[NonUniformResourceIndex(params->scene)], flags, k_ray_mask_caster, ray);
+  query.TraceRayInline(g_scenes[params->scene], flags, k_ray_mask_caster, ray);
   while (query.Proceed()) {
   }
   return query.CommittedStatus() != COMMITTED_NOTHING;
@@ -1432,10 +1432,21 @@ float3 water_pixel(ResolveParams* params, SceneGeometry geo, InstanceDesc instan
   if (swash.surface != 0) {
     float wave_y = 0.0;
     float bank = 0.0;
+    float outline = 1.0;
     n = water_surface_normal((WaterSurface*)swash.surface, local.xz, s.uv.x, params->water_time_s,
-                             params->water_tide_phase, footprint, dropped, wave_y, bank);
+                             params->water_tide_phase, footprint, dropped, wave_y, bank, outline);
     surface_y = lerp(wave_y, local.y, bank);
     bank_share = bank;
+    // **An open body's mesh meets its plane as its surface does** (W190; water.slang,
+    // `water_open_join`): where the lift fades to the flat sea past the outline, the shading fades
+    // by the same weight to what `open_water_pixel` shades the plane by at this point.
+    if ((material.flags & k_material_water_open) != 0 && outline < 1.0) {
+      float plane_dropped = 0.0;
+      const float3 plane = water_normal_of(w, material.flags, geo.materials, index, local.xz,
+                                           params->water_time_s, footprint, depth, plane_dropped);
+      const float surface_dropped = dropped;
+      n = water_open_join(plane, plane_dropped, n, surface_dropped, outline, dropped);
+    }
   } else {
     n = water_normal_of(w, material.flags, geo.materials, index, local.xz, params->water_time_s,
                         footprint, depth, dropped);
@@ -1642,21 +1653,19 @@ bool open_water_pixel(ResolveParams* params, float2 source, uint2 noise_pixel, b
   const ResolveMaterial material = materials[index];
   WaterParams w = water_of(material);
   // The depth under the plane: the body's depth map within its square, as the mesh reads it, so the
-  // shading is continuous across the outline; past it, the level less the height of the surface
-  // the pixel would otherwise show (the ground the ray meets under the water); with none, deep.
+  // shading is continuous across the outline; past it the level less the height of the surface the
+  // pixel would otherwise show (the ground the ray meets under the water), or with none deep. The
+  // two meet inside the square, in its outer half texel, which no mesh reaches (W190; water.slang,
+  // `water_open_depth`): a ramp where that half texel spans pixels, the step it was where it does
+  // not. Past the square nothing of the map is read.
   const bool has_map = (material.flags & k_material_water_depth_map) != 0;
   WaterDepthMap map = {};
   bool in_map = false;
+  const float hit_depth = has_surface ? max(centre.y - surface.y, 0.0) : k_water_open_deep;
+  float depth = hit_depth;
   if (has_map) {
     map = water_depth_map_of(materials[index + 1]);
-    const float2 uv = map.uv_origin + local.xz * map.uv_per_m;
-    in_map = all(uv >= float2(0.0, 0.0)) && all(uv <= float2(1.0, 1.0));
-  }
-  float depth = k_water_open_deep;
-  if (in_map) {
-    depth = water_depth_sample(map, local.xz);
-  } else if (has_surface) {
-    depth = max(centre.y - surface.y, 0.0);
+    depth = water_open_depth(map, local.xz, hit_depth, in_map);
   }
   float dropped = 0.0;
   float3 n = water_normal_of(w, material.flags, geo.materials, index, local.xz,

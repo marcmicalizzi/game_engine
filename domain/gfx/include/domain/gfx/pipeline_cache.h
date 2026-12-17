@@ -63,11 +63,14 @@ inline constexpr const char* k_pipeline_cache_env = "ENGINE_PIPELINE_CACHE";
 std::string effective_pipeline_cache_dir(std::string_view options_dir,
                                          std::string_view switch_value);
 
-// Writes a cache's bytes to `path`, its directory made first, atomically (`io::write_file_atomic`):
-// a second process reading the file meanwhile sees the old file or the new one.
+// Writes a cache's bytes to `path`, its directory made first, atomically through `io::publish_file`
+// (F53): a second process reading the file meanwhile sees the old file or the new one. Over a file
+// held open without its deletion shared (Windows), the same bytes there are a success and other
+// bytes are tried `io::k_publish_tries` renames in all and then false, the file left as it was —
+// which a device's end answers with a part file beside it (T292).
 bool write_pipeline_cache_file(std::string_view path, std::string_view bytes) noexcept;
 
-// **A write a crash left behind** (T239): `io::write_file_atomic` writes `<file>.<pid>.<n>.tmp`
+// **A write a crash left behind** (T239): `io::publish_file` writes `<file>.<pid>.<n>.tmp`
 // beside the file and renames it, so a process that ended between the two leaves the temporary
 // file. Removes every `*.bin.<digits>.<digits>.tmp` in `dir`, and every part file's copy
 // (`*.bin.part-<27 hex>.<digits>.<digits>.tmp`, T292), last written more than

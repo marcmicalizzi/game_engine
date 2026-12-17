@@ -8,6 +8,7 @@
 // device.
 
 #include <core/jobs/job_system.h>
+#include <core/json/json.h>
 #include <core/memory/memory.h>
 #include <core/time/time.h>
 #include <foundation/tunables/tunables.h>
@@ -105,6 +106,55 @@ std::vector<Surf> shore(u32 n, f64 z, f64 w_m) {
   return out;
 }
 
+// S127's water, built so `audio.world.max_water` at 8 bites: `streams` stretches of a channel and
+// two falls, sent farthest first (so the first eight sent are not the eight nearest), with a few
+// refused before any cap (no flow; one past the water's 800 m reach); then a shore of surf 35 m
+// off, nearer than most of the channel and the far fall, so a stretch of surf takes a slot a
+// stretch held; and two far, faint records the surf's cull skips. With 24 streams the cap is
+// crossed in the flow table's visit, with 4 in the surf table's.
+World capped_water(u32 streams) {
+  World w;
+  for (u32 n = 0; n < streams; ++n) {
+    const u32 i = streams - 1u - n;  // the farthest first
+    const f64 z = 25.0 + 18.0 * static_cast<f64>(i);
+    const f64 x0 = -30.0 + 7.0 * static_cast<f64>(i % 5u);
+    Stretch s;
+    s.a = WorldPos{k_far + x0, 0.0, k_far + z};
+    s.b = WorldPos{k_far + x0 + 12.0, -0.3, k_far + z + 4.0};
+    s.discharge_m3s = i % 7u == 3u ? 0.0f : 0.3f + 0.05f * static_cast<f32>(i % 4u);
+    s.drop_m = 0.3f;
+    s.wet_width_m = 3.0f;
+    s.froude = 0.5f;
+    w.stretches.push_back(s);
+    if (i == streams / 2u) {  // past the water's reach: refused
+      Stretch beyond = s;
+      beyond.a.z += 900.0;
+      beyond.b.z += 900.0;
+      w.stretches.push_back(beyond);
+    }
+  }
+  for (u32 k = 0; k < 2; ++k) {
+    Stretch f;
+    f.a = WorldPos{k_far - 20.0 + 60.0 * static_cast<f64>(k), 3.0,
+                   k_far + 70.0 + 50.0 * static_cast<f64>(k)};
+    f.b = WorldPos{f.a.x, 0.0, f.a.z + 1.0};
+    f.discharge_m3s = 0.4f;
+    f.drop_m = 3.0f;
+    f.wet_width_m = 2.0f;
+    f.fall = true;
+    f.lands_on_water = k == 0u;
+    w.stretches.push_back(f);
+  }
+  w.surf = shore(12, -35.0, 900.0);
+  for (u32 k = 0; k < 2; ++k) {
+    Surf faint = w.surf[k];
+    faint.at.z = k_far - 700.0;
+    faint.power_w_m = 1e-6f;
+    w.surf.push_back(faint);
+  }
+  return w;
+}
+
 // Waits, bounded, until the stage has no refresh queued or being computed, so that the apply that
 // follows finds the result in hand: the worker's path held by construction, never by who won a
 // race. False past the bound (a worker that never ran), which the case reports after its window.
@@ -134,8 +184,11 @@ struct Session {
   bool walk = true;
   bool clock = true;  // the sky's and the world's clocks run
   bool turbulence = true;
-  Session(World world_in, jobs::JobSystem* jobs, bool turbulence_in = true)
-      : w(std::move(world_in)), turbulence(turbulence_in) {
+  bool gather_cap = true;  // S127: off only for the reference the cap is held to
+  u64 fail_write_at = 0;   // the fault seam's tick for the next `open_stage` (S127; 0: never)
+  Session(World world_in, jobs::JobSystem* jobs, bool turbulence_in = true,
+          bool gather_cap_in = true)
+      : w(std::move(world_in)), turbulence(turbulence_in), gather_cap(gather_cap_in) {
     open_stage();
     wind.kind = gfx::WindKind::fixed;
     wind.speed_m_s = 6.0;
@@ -152,6 +205,8 @@ struct Session {
     config.mode = AudioMode::Null;
     config.world = true;
     config.turbulence = turbulence;
+    config.gather_cap = gather_cap;
+    config.fault_fail_write_at_tick = fail_write_at;
     config.tick_hz = 60;
     REQUIRE(stage.open(config, nullptr, nullptr));
     stage.set_canopy(CanopySource{&w, &World::canopy});
@@ -527,4 +582,117 @@ TEST_CASE("world refresh: a reopened stage starts clean") {
   s.tick(1);
   CHECK(s.stage.world_stats().refresh_started == 1u);
   CHECK(s.stage.world_stats().refresh_skipped == 0u);
+}
+
+TEST_CASE("world refresh: a stage stopped with a refresh in flight and opened again sounds") {
+  // S127 (`open` starts a session clean) with S122's worker: the write fails at the stage's ninth
+  // tick (60 / 8: gathers at ticks 1, 8, 15, each applied three on), while the eighth's refresh is
+  // in flight, two ticks short of its apply (queued, on the worker, or written: whichever the race
+  // gives), so the stop settles it
+  // (`settle`: a queued one computed here, a running one waited for, a written one left).
+  // The stage is closed and opened again over the same world with its job system kept: the first
+  // refresh is started, its result applied at its tick, and frames are pulled again. Until S127
+  // `stopped` outlived the session and the reopened stage ticked nothing.
+  auto jobs = make_jobs();
+  Session s(world(), jobs.get());
+  s.tick(30);
+  s.fail_write_at = 9;
+  s.reopen(world());
+  s.tick(12);
+  REQUIRE(s.stage.world_refresh_settled());  // the stop settled the refresh in flight
+  const JsonValue failed = s.stage.summary_json();
+  const JsonValue* was_stopped = failed.find("stopped");
+  REQUIRE(was_stopped != nullptr);
+  REQUIRE(write_json(*was_stopped) == "true");
+  CHECK(s.stage.stats().frames == 8u * 800u);  // ticks 1 to 8 pulled, 48,000 / 60 frames each
+  s.fail_write_at = 0;
+  s.reopen(world());
+  CHECK(s.stage.stats().frames == 0u);
+  s.tick(3);
+  CHECK(s.stage.world_stats().refresh_started == 1u);
+  REQUIRE(settle(s.stage));
+  s.tick(1);
+  CHECK(s.stage.world_stats().crown_voices > 0u);
+  CHECK(s.stage.stats().frames == 4u * 800u);
+  const JsonValue again = s.stage.summary_json();
+  const JsonValue* stopped = again.find("stopped");
+  REQUIRE(stopped != nullptr);
+  CHECK(write_json(*stopped) == "false");
+}
+
+TEST_CASE("world refresh: past the cap the gather keeps exactly what the compute would keep") {
+  // S127, the row's cap clause: with `audio.world.max_water` at 8 and 40 or so records sent, a
+  // walker's 600 ticks rendered with the cap at the gather and without it (S122's snapshot, every
+  // record copied and `compute` capping what it costs) are the same bytes, the same voices to the
+  // last bit of their levels, and the same counts — so the gather kept the same sources in the
+  // order `take_water` holds them, since the beds sum them in that order and a source out of place
+  // moves a level's last bits. Once with the cap crossed in the flow table's visit, once in the
+  // surf's; the capped run again with a worker; and the capped snapshot the smaller.
+  const Tunable cap("audio.world.max_water", "8");
+  for (const u32 streams : {24u, 4u}) {
+    const auto run = [streams](bool gather_cap, jobs::JobSystem* jobs, WorldStats& stats,
+                               std::vector<WorldVoiceInfo>& voices) {
+      Session s(capped_water(streams), jobs, true, gather_cap);
+      s.tick(600);
+      stats = s.stage.world_stats();
+      voices.clear();
+      for (u32 i = 0; i < s.stage.world_voice_count(); ++i)
+        voices.push_back(s.stage.world_voice(i));
+      return s.stage.render_hash();
+    };
+    WorldStats ref{}, capped{};
+    std::vector<WorldVoiceInfo> ref_voices, capped_voices;
+    const u64 expected = run(false, nullptr, ref, ref_voices);
+    CHECK(run(true, nullptr, capped, capped_voices) == expected);
+    // The cap bites at the last refresh, and what it counted is what the compute counted.
+    CHECK(ref.water_dropped > 0u);
+    CHECK(capped.water_dropped == ref.water_dropped);
+    CHECK(capped.surf_culled == ref.surf_culled);
+    CHECK(capped.surf_culled == 2u);
+    CHECK(capped.surf_seen == ref.surf_seen);
+    CHECK(capped.stretches_seen == ref.stretches_seen);
+    CHECK(capped.refresh_started == ref.refresh_started);
+    CHECK(capped.refresh_skipped == ref.refresh_skipped);
+    CHECK(capped.commands == ref.commands);
+    CHECK(capped.stream_voices == ref.stream_voices);
+    CHECK(capped.fall_voices == ref.fall_voices);
+    CHECK(capped.surf_voices == ref.surf_voices);
+    CHECK(capped.bubbles == ref.bubbles);
+    CHECK(capped.surf_voices > 0u);
+    CHECK(capped.snapshot_bytes < ref.snapshot_bytes);
+    REQUIRE(capped_voices.size() == ref_voices.size());
+    for (u32 i = 0; i < ref_voices.size(); ++i) {
+      CHECK(capped_voices[i].kind == ref_voices[i].kind);
+      CHECK(capped_voices[i].sounding == ref_voices[i].sounding);
+      CHECK(capped_voices[i].level_db == ref_voices[i].level_db);
+      CHECK(capped_voices[i].tone_hz == ref_voices[i].tone_hz);
+    }
+    auto jobs = make_jobs();
+    WorldStats worker{};
+    std::vector<WorldVoiceInfo> worker_voices;
+    CHECK(run(true, jobs.get(), worker, worker_voices) == expected);
+    CHECK(worker.water_dropped == ref.water_dropped);
+    MESSAGE(streams << " streams: " << ref.stretches_seen << " stretches and "
+                    << ref.surf_seen + ref.surf_culled << " surf records sent or culled, "
+                    << ref.water_dropped << " dropped past the cap; the snapshot "
+                    << capped.snapshot_bytes << " bytes capped against " << ref.snapshot_bytes);
+  }
+}
+
+TEST_CASE("world refresh: past the cap a walker's ticks allocate nothing") {
+  // S127: the capped snapshot's room is `open`'s (its slots and its heap reserved at `max_water`,
+  // each table holding at most the slots of its kind), so a walk whose every gather crosses the
+  // cap allocates nothing on the tick's thread, the compute's included (no job system: it runs at
+  // the gather). Counted from the first tick, so the first gather to cross the cap is inside the
+  // count: counted after a warm-up, the slots grow once at that gather and the case would pass
+  // without `open`'s reserve.
+  const Tunable cap("audio.world.max_water", "8");
+  for (const u32 streams : {24u, 4u}) {
+    Session s(capped_water(streams), nullptr);
+    const u64 before = mem::allocations_on_thread();
+    s.tick(1260);
+    CHECK(mem::allocations_on_thread() - before == 0u);
+    CHECK(s.stage.world_stats().water_dropped > 0u);
+    CHECK(s.stage.world_stats().refresh_started > 100u);
+  }
 }

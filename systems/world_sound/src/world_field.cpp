@@ -139,7 +139,8 @@ constexpr f64 k_ears_lowpass_least_hz = 200.0;
 // into the flow; the 8 Hz top and the six sines are choices. The turbulence the head makes is each
 // ear's own: Nelke's short-term gain (Eq. 3.54 of the 2016 dissertation [F]), one value a 20 ms
 // frame of the world's clock, so a held clock holds it, Weibull-distributed with κ 2.71 (Fig. 3.22
-// [F]; its λ, 1.53, cancels in the power's factor). Γ(1 + 2 / κ), 0.916389, was computed once (Lanczos' series) and is the constant below.
+// [F]; its λ, 1.53, cancels in the power's factor). Γ(1 + 2 / κ), 0.916389, was computed once
+// (Lanczos' series) and is the constant below.
 constexpr f64 k_head_kaimal_length_m = 8.1 * 0.7 * 1.7;
 constexpr f64 k_head_turbulence_f_high = 8.0;
 constexpr u32 k_head_turbulence_sines = 6;
@@ -361,6 +362,11 @@ void WorldField::open(audio::Mixer* mixer, u32 tick_hz, const FieldConfig& confi
   // them once, to its high-water mark.
   snap_.stretches.reserve(config_.max_water);
   snap_.surf.reserve(config_.max_water);
+  // The cap at the gather (S127): a slot and a heap entry a source kept. Past the cap each table
+  // holds at most the slots of its kind (a surf record taking a stretch's slot leaves that stretch
+  // dead, and no stretch comes after the surf in a gather), so neither table outgrows this room.
+  snap_.slots.reserve(config_.max_water);
+  gather_heap_.reserve(config_.max_water);
   // A refresh is applied half its period after its snapshot (at least the next tick): time for a
   // worker, and always the same tick whatever the worker does.
   refresh_lag_ = refresh_every_ / 2 != 0 ? refresh_every_ / 2 : 1u;
@@ -637,6 +643,14 @@ void WorldField::finish() noexcept {
   counter_.wait_blocking();
 }
 
+void WorldField::release() noexcept {
+  finish();
+  mixer_ = nullptr;
+  voices_.clear();
+  water_voices_.clear();
+  stats_ = WorldStats{};
+}
+
 void WorldField::settle() noexcept {
   if (jobs_ == nullptr) return;
   u32 queued = 1;
@@ -688,6 +702,26 @@ struct SnapHash {
     f64v(p.y);
     f64v(p.z);
   }
+  void stretch(const Stretch& s) noexcept {
+    pos(s.a);
+    pos(s.b);
+    f32v(s.discharge_m3s);
+    f32v(s.drop_m);
+    f32v(s.wet_width_m);
+    f32v(s.froude);
+    word((s.fall ? 1u : 0u) | (s.lands_on_water ? 2u : 0u));
+  }
+  void surf(const Surf& s) noexcept {
+    pos(s.at);
+    f32v(s.along.x);
+    f32v(s.along.y);
+    f32v(s.length_m);
+    f32v(s.power_w_m);
+    f32v(s.height_m);
+    f32v(s.surf_similarity);
+    f32v(s.period_s);
+    f32v(s.arrival_s);
+  }
 };
 
 }  // namespace
@@ -711,28 +745,30 @@ u64 WorldField::snapshot_hash() const noexcept {
     h.f32v(c.needle_mm);
     h.f32v(c.extent_m);
   }
+  if (snap_.capped) {
+    // Capped (S127): the sources kept, slot by slot, and the counts `compute` takes from the
+    // gather, which the records no slot names still moved. A table's dead records are not read.
+    h.word(0xca99edull);
+    h.word(snap_.slots.size());
+    for (const WaterSlot& k : snap_.slots) {
+      h.word(k.surf ? 1u : 0u);
+      if (k.surf) {
+        h.surf(snap_.surf[k.index]);
+      } else {
+        h.stretch(snap_.stretches[k.index]);
+      }
+    }
+    h.word(snap_.dropped);
+    h.word(snap_.culled);
+    h.word(snap_.surf_seen);
+    return h.h;
+  }
   h.word(snap_.stretches.size());
-  for (const Stretch& s : snap_.stretches) {
-    h.pos(s.a);
-    h.pos(s.b);
-    h.f32v(s.discharge_m3s);
-    h.f32v(s.drop_m);
-    h.f32v(s.wet_width_m);
-    h.f32v(s.froude);
-    h.word((s.fall ? 1u : 0u) | (s.lands_on_water ? 2u : 0u));
-  }
+  for (const Stretch& s : snap_.stretches)
+    h.stretch(s);
   h.word(snap_.surf.size());
-  for (const Surf& s : snap_.surf) {
-    h.pos(s.at);
-    h.f32v(s.along.x);
-    h.f32v(s.along.y);
-    h.f32v(s.length_m);
-    h.f32v(s.power_w_m);
-    h.f32v(s.height_m);
-    h.f32v(s.surf_similarity);
-    h.f32v(s.period_s);
-    h.f32v(s.arrival_s);
-  }
+  for (const Surf& s : snap_.surf)
+    h.surf(s);
   return h.h;
 }
 
@@ -754,19 +790,29 @@ void WorldField::gather(const WorldPos& listener) noexcept {
     canopy_.visit(canopy_.user, listener, config_.reach_m, CrownSink{&sink, &Sink::emit});
   }
   stats_.crowns_seen = crowns_.size();
-  // The water's tables, as they send it: costing it is `compute`'s.
+  // The water's tables, as they send it: costing it is `compute`'s. Past `max_water` records the
+  // gather keeps only what `compute` would (S127: `gather_stretch`, `gather_surf`), which needs the
+  // listener before the visits.
+  snap_.listener = listener;
   snap_.stretches.clear();
   snap_.surf.clear();
+  snap_.capped = false;
+  snap_.slots.clear();
+  snap_.sent = 0;
+  snap_.dropped = 0;
+  snap_.culled = 0;
+  snap_.surf_seen = 0;
+  gather_heap_.clear();
   stats_.stretches_seen = 0;
   struct WaterSink {
     WorldField* self;
     static void stretch(void* user, const Stretch& st) noexcept {
       WorldField& f = *static_cast<WaterSink*>(user)->self;
       ++f.stats_.stretches_seen;
-      f.snap_.stretches.push_back(st);
+      f.gather_stretch(st);
     }
     static void surf(void* user, const Surf& su) noexcept {
-      static_cast<WaterSink*>(user)->self->snap_.surf.push_back(su);
+      static_cast<WaterSink*>(user)->self->gather_surf(su);
     }
   } water_sink{this};
   if (flow_.visit != nullptr)
@@ -798,7 +844,6 @@ void WorldField::gather(const WorldPos& listener) noexcept {
       }
     }
   }
-  snap_.listener = listener;
   snap_.z0 = z0;
   snap_.shelter = shelter;
   const u32 want = config_.crowns < k_max_crown_voices ? config_.crowns : k_max_crown_voices;
@@ -814,7 +859,7 @@ void WorldField::gather(const WorldPos& listener) noexcept {
   snap_.hash = snapshot_hash();
   stats_.snapshot_bytes = sizeof(Snapshot) + crowns_.size() * (sizeof(Crown) + 16u) +
                           snap_.stretches.size() * sizeof(Stretch) +
-                          snap_.surf.size() * sizeof(Surf);
+                          snap_.surf.size() * sizeof(Surf) + snap_.slots.size() * sizeof(WaterSlot);
   // **A steady world starts no refresh**: the same snapshot gives the same result, already applied.
   if (has_result_ && snap_.hash == last_hash_) {
     ++stats_.refresh_skipped;

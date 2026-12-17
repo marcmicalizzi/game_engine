@@ -231,7 +231,13 @@ class TiledArea {
   u32 off_x_ = 0, off_y_ = 0;  // the area's corner within its first tile, cells
   u32 tiles_x_ = 0, tiles_y_ = 0;
   Vector<Tile> tiles_;
+  // At most a wake and a settle a tile between two checks; reserved at `create` (W336).
   Vector<Decision> pending_;
+  // The check's readings, a tile each, made at `create` and refilled by every check, so a steady
+  // tick allocates nothing (W336; renderer.md, "The frame loop allocates nothing").
+  Vector<u8> check_within_;
+  Vector<u8> check_needed_;
+  Vector<f64> check_speeds_;
   TileAccount account_;
   u32 pages_made_ = 0;
   u64 now_ = 0;  // the tick `tick` is at, which a wake records

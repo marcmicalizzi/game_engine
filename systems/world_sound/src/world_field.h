@@ -47,6 +47,10 @@ struct FieldConfig {
   f64 water_reach_m = 800.0;  // a stream or a stretch of surf past this is not summed
   // A surf record whose bound is under the floor less 20 dB is skipped (`audio.world.surf_cull`).
   bool surf_cull = true;
+  // **The water capped at the gather** (S127; `StageConfig::gather_cap`): past `max_water` records
+  // sent, the snapshot keeps what `compute` would keep and nothing else. Off: every record copied,
+  // S122's snapshot, the reference the case holds the cap to.
+  bool gather_cap = true;
 };
 FieldConfig field_config_from_tunables() noexcept;
 // The water's tunables (S113, `audio.world.streams` and its neighbours; water_field.cpp).
@@ -71,6 +75,11 @@ class WorldField {
   // Waits for a refresh in flight and for every job the field has queued, stale ones included (the
   // stage closing, reopening, or a job system let go: nothing may call into the field after).
   void finish() noexcept;
+  // **The last session let go** (S127: a stage reopened): `finish`, then the mixer forgotten, the
+  // voices and the counts cleared, so a stage reopened without the world (or `Off`) neither ticks a
+  // field over the last session's mixer nor reports the last session's voices. `open` sets it up
+  // again; the job system is kept.
+  void release() noexcept;
   // Settles the refresh in flight only: a queued one is computed here, one a worker runs is waited
   // for; a stale job still queued behind the pool's other work is not waited for, since it finds
   // nothing queued and returns (the stage going silent mid-session; `finish` still waits for it
@@ -225,6 +234,26 @@ class WorldField {
   // The snapshot's stretch and surf record as `refresh_water` costs them (the sinks' bodies).
   void cost_stretch(const Stretch& st, const WorldPos& listener) noexcept;
   void cost_surf(const Surf& su, const WorldPos& listener) noexcept;
+  // **What a source is before its path** (S127): everything `cost_stretch` and `cost_surf` decide
+  // without the path's terms — whether the source is taken at all, where it sounds, its power
+  // before the path, its distance and its key, the very arithmetic the costs run, since they call
+  // these. `screen_stretch` answers whether `take_water` would be handed it with a power (a stretch
+  // that passes holds at least the cull's power, and the path never takes a band to zero within
+  // the reach); `screen_surf` answers 0 not seen (out of reach, or culled: counted in `culled`), 1
+  // seen with no power (`surf_seen` counts it, `take_water` refuses it), 2 seen and taken.
+  bool screen_stretch(const Stretch& st, const WorldPos& listener, WaterSource& s,
+                      f64& power) const noexcept;
+  u32 screen_surf(const Surf& su, const WorldPos& listener, WaterSource& s, f64& power,
+                  u64& culled) const noexcept;
+  // **The gather's water** (S127; world_sound.md, "The water capped at the gather"): a record the
+  // flow or surf table sends. Up to `max_water` records sent, copied as S122 copied them; at the
+  // next, `cap_snapshot` screens what is held, and from then on each record is screened and kept
+  // by `keep_water`, `take_water`'s rule slot for slot, so the snapshot holds what `compute` would
+  // keep, in the order it would hold it, and the counts it would make.
+  void gather_stretch(const Stretch& st) noexcept;
+  void gather_surf(const Surf& su) noexcept;
+  void cap_snapshot() noexcept;
+  void keep_water(f64 dist, u64 key, const Stretch* st, const Surf* su) noexcept;
   // On the tick's thread at `apply`: the water's voices given the sources `compute` chose.
   void apply_water() noexcept;
   void take_water(const WaterSource& s) noexcept;
@@ -312,17 +341,34 @@ class WorldField {
   // `compute`; `apply` comes before the next `gather`, so the two never meet.
   static constexpr u32 k_max_crown_voices = 32;
   static constexpr u32 k_max_water_voices = 16;  // a kind
+  // A water source the capped snapshot keeps (S127): `take_water`'s ranking, and its record.
+  struct WaterSlot {
+    f64 dist = 0.0;
+    u64 key = 0;
+    u32 index = 0;  // into the snapshot's `stretches` or `surf`
+    bool surf = false;
+  };
   struct Snapshot {
     WorldPos listener{};
     f64 z0 = 0.03;
     f64 shelter = 1.0;
     u64 chosen[k_max_crown_voices] = {};    // the crowns chosen now, for the hysteresis
     u64 water[3][k_max_water_voices] = {};  // each water kind's voices' sources now
-    Vector<Stretch> stretches;              // as the flow table sent them
-    Vector<Surf> surf;                      // as the surf table sent them
+    Vector<Stretch> stretches;              // as the flow table sent them (capped: kept ones)
+    Vector<Surf> surf;                      // as the surf table sent them (capped: kept ones)
+    // **Capped** (S127): past `max_water` records sent, `slots` names the sources `take_water`
+    // would keep, in the order it would hold them, and the three counts are the ones `compute`
+    // would make over everything sent; a record of `stretches` or `surf` no slot names is dead.
+    bool capped = false;
+    Vector<WaterSlot> slots;
+    u64 sent = 0;       // records the two tables sent this gather
+    u64 dropped = 0;    // capped: sent past `max_water` (`res_water_dropped_`)
+    u64 culled = 0;     // capped: surf culled before costing (`res_surf_culled_`)
+    u64 surf_seen = 0;  // capped: surf in reach (`res_surf_seen_`)
     u64 hash = 0;
   };
   Snapshot snap_;
+  Vector<u32> gather_heap_;  // `keep_water`'s farthest-first heap once the slots are full
   // **The result**: the crowns and water sources chosen, each picked crown and its path, the beds
   // (`beds_next_`, swapped in at `apply`), and what the refresh counted.
   u64 next_crowns_[k_max_crown_voices] = {};

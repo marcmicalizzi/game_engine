@@ -227,7 +227,11 @@ ENGINE_EXPECT_SIZE(32, 8, gfx::ClusterChunkParams);
 // own (a pad word, the counter's address, a pad to a whole float4 row). Still 1856: R206's LOD caps
 // took the last pad word for their table's address (`sway_lod`) and the pad word after
 // `run_capacity` for the table's count (`sway_lod_count`, R206-H1), so no pad word is left.
-ENGINE_EXPECT_SIZE(1856, 8, gfx::CullParams);
+// 1888, not 1856: the pairs the keep drops whole (G285, renderer.md, "The hand-off by distance")
+// — the frame's deform records, the meshes' motion records and the word that turns the test on,
+// with three pad words to a whole float4 row; appended, so every field before them keeps its
+// offset. The addresses are read only for a pair of an instance the keep thins.
+ENGINE_EXPECT_SIZE(1888, 8, gfx::CullParams);
 // R188's node (renderer.md, "Nodes before instances"): a sphere, its first slot, a packed span,
 // its terrain level and its anchor slot, read a thread a node by the node pass; mirrored in
 // scene.slang. And an entry of the measure list the CPU stages a frame.
@@ -410,7 +414,10 @@ static_assert(offsetof(gfx::RayVisibilityParams, flags) == 256);
 // 352, not 336: the scene grid's UV frame, the resolve's three words, which a world tile's material
 // lookup places its corner in (2026-10-06). The block had no pad word to take them, so it grew a
 // row.
-ENGINE_EXPECT_SIZE(368, 8, gfx::PathTraceParams);
+// 384, not 368: the frame's fires and lamps, an address and a count where the frame uploaded them
+// for the resolve, and a pad (R346, 2026-12-10). The block had no spare word, so it grew a row.
+ENGINE_EXPECT_SIZE(384, 8, gfx::PathTraceParams);
+static_assert(offsetof(gfx::PathTraceParams, lamps) == 368);
 
 // 112, not 64: the occlusion and emissive textures, the occlusion strength, a sampler for each
 // slot (two 16-bit halves per word, the base colour keeping `sampler`) and one UV transform (a

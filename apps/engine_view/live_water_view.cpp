@@ -1,6 +1,7 @@
 #include "live_water_view.h"
 
 #include "fly_camera.h"
+#include "main_thread_call.h"
 #include "walk.h"
 
 #include <core/json/json.h>
@@ -798,9 +799,41 @@ JsonValue look_summary(const State& s) {
   return out;
 }
 
+// W227 (water_live.md, "Beside baked water"; ADR-0081 decision 12): the reader's question before
+// it claims a start body, answered by making the domain's step on this run's device and letting it
+// go. A refusal's sentence is the one `live_water_load` then prints and the summary carries. The
+// step's making submits to the device's queue and waits, so it runs on the main thread: here when
+// the read runs there, else handed over (`main`, the window's load; main_thread_call.h).
+struct TrialHost {
+  const gfx::Device* device = nullptr;
+  MainThreadCall* main = nullptr;
+};
+TrialHost g_trial_host;  // set by `live_water_claims` before the read that asks it
+
+struct TrialAsk {
+  const gfx::Device* device;
+  const scene::LiveWater* area;
+};
+
+bool trial_on_this_thread(void* context, std::string& why) {
+  const TrialAsk& ask = *static_cast<const TrialAsk*>(context);
+  return water_live::try_live_step(*ask.device, *ask.area, water_live::LiveOptions{}, &why);
+}
+
+bool try_domain(const void* context, const scene::LiveWater& area, std::string& why) {
+  const TrialHost& host = *static_cast<const TrialHost*>(context);
+  TrialAsk ask{host.device, &area};  // lives until the answer: `ask` waits for it
+  if (host.main == nullptr) return trial_on_this_thread(&ask, why);
+  return host.main->ask(&trial_on_this_thread, &ask, why);
+}
+
 }  // namespace
-void live_water_claims(bool lifts_grid, renderer::SceneFileOptions& options) noexcept {
+void live_water_claims(bool lifts_grid, const gfx::Device& device, MainThreadCall* main_thread,
+                       renderer::SceneFileOptions& options) noexcept {
   options.live_water = lifts_grid;
+  // W227: asked by the reader only where it would claim a start body, on the main thread.
+  g_trial_host = TrialHost{&device, main_thread};
+  options.live_water_trial = {lifts_grid ? &try_domain : nullptr, &g_trial_host};
   g_look_claimed = lifts_grid && g_look.get();  // W335: read once; the load follows it
   options.live_water_look = g_look_claimed;
 }
@@ -1018,10 +1051,14 @@ bool live_water_load(const renderer::SceneData& data, const std::string& scene_p
                  m.name.c_str(), m.cells, m.edge_cells);
   }
   if (domain.live) {
-    std::string why;
-    if (!state->water.create(device, domain, water_live::LiveOptions{}, &why)) {
+    // W227: the read's trial refused the domain (`live_water_claims`), so its start body is drawn
+    // baked and the domain is not made a second time; the same sentence stands for both.
+    std::string why = data.live_water_refused;
+    const bool refused_at_read = !why.empty();
+    if (refused_at_read || !state->water.create(device, domain, water_live::LiveOptions{}, &why)) {
       // R266: the body it starts from was left out of the scene's drawing for the live domain, so
-      // running baked would draw that pool nowhere: refused, naming both.
+      // running baked would draw that pool nowhere: refused, naming both. Since W227 only a device
+      // that made the step at the read's trial and refuses it now comes here.
       if (state->start_claimed) {
         if (error != nullptr)
           *error = scene_path + ": live water \"" + domain.name +
@@ -1031,10 +1068,14 @@ bool live_water_load(const renderer::SceneData& data, const std::string& scene_p
                    "domain's tier to Baked to draw the body";
         return false;
       }
-      // ADR-0081 decision 12: said once, and the scene runs without it.
+      // ADR-0081 decision 12: said once, and the scene runs without it; W227: with its start body
+      // drawn baked, which the summary's block says too (`start_body_baked_because`).
       state->baked = why;
-      std::fprintf(stderr, "engine-view: live water \"%s\" runs baked: %s\n", domain.name.c_str(),
-                   why.c_str());
+      if (refused_at_read) state->start_baked = "the device refused the domain: " + why;
+      std::fprintf(stderr, "engine-view: live water \"%s\" runs baked: %s%s%s%s\n",
+                   domain.name.c_str(), why.c_str(), refused_at_read ? "; the baked body \"" : "",
+                   refused_at_read ? domain.start_body.c_str() : "",
+                   refused_at_read ? "\" it starts from is drawn baked" : "");
     } else {
       // ADR-0081 decision 5: a scheduler only where a capability installs a system in it.
       sim::SimSchedulerConfig config;
@@ -1444,7 +1485,8 @@ bool live_water_load(const renderer::SceneData& data, const std::string& scene_p
   return true;
 }
 
-void live_water_claims(bool, renderer::SceneFileOptions& options) noexcept {
+void live_water_claims(bool, const gfx::Device&, MainThreadCall*,
+                       renderer::SceneFileOptions& options) noexcept {
   options.live_water = false;
   options.live_water_look = false;
 }

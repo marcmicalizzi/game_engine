@@ -1992,6 +1992,10 @@ bool RenderHost::ensure_renderer(Scene& scene, const renderer::RenderSettings& s
     // the scene-sized buffers and the pipelines stay.
     return scene.view->resize(width, height, &error);
   }
+  // R377 (gfx.md, "Pipelines after the first frame"): a rebuild for new settings is a developer's
+  // re-create, counted in `reloaded` like a shader reload, and never as a pipeline made in play.
+  std::optional<gfx::PipelineReloadScope> reloading;
+  if (scene.view != nullptr && !(scene.built == settings)) reloading.emplace();
   scene.reference.reset();
   if (scene.ground != nullptr) scene.ground->finish();
   scene.view.reset();

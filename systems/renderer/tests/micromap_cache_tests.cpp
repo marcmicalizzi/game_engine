@@ -2,8 +2,11 @@
 // bake is read back"): the generation and a part's key pinned (the engine's own arithmetic, so
 // every toolchain must give the same words), every input a part's key covers moving it, a pack's
 // bytes pinned, a pack refused by its header and by its tables before anything is copied, the
-// assembly the same micromap whichever parts were stored, and the folder's pruning. No device: the
+// assembly the same micromap whichever parts were stored, a bake with no store shared by its bytes
+// (R212), and the folder's pruning. No device: the
 // read back itself and the picture are alpha_mask_tests.cpp's.
+
+#include "../src/micromap_assembly.h"
 
 #include <core/hash/hash.h>
 #include <systems/renderer/micromap_cache.h>
@@ -429,6 +432,185 @@ TEST_CASE("micromap cache: the assembly is the same micromap whichever parts wer
     CHECK(sa.data[sa.triangles[a.entry_index[e]].data_offset / 4] ==
           sb.data[sb.triangles[b.entry_index[e]].data_offset / 4]);
   }
+}
+
+// **A bake with no store, shared by its bytes** (R212; micromap_cache.h,
+// `share_micromap_sections`). A bake's own sections as its sink is handed them: six entries over
+// eight triangles, two of which are the same bytes under two entries (the same card under two
+// material indices), one the same word at another level, one a byte apart from another in its
+// last word. The bytes alike share; the word alike at another level and the entries a byte apart
+// stay apart; the bake's own measures come through; the hashing is counted; and the micromap is
+// the one an assembly of the same triangles from two sources gives whichever source is listed
+// first — numbered by the scene's order, never by which bake handed its sections over first.
+TEST_CASE("micromap cache: a bake with no store shares its entries by their bytes alone") {
+  constexpr auto k_4state = static_cast<u16>(gfx::k_micromap_format_4state);
+  // e0, e1: level 1, the same word. e2: that word at level 2 (its sixteen states, not four).
+  // e3, e5: level 3, the same four words. e4: e3 with one byte of its last word changed.
+  const gfx::MicromapTriangle records[6] = {{0, 1, k_4state},  {4, 1, k_4state},
+                                            {8, 2, k_4state},  {12, 3, k_4state},
+                                            {28, 3, k_4state}, {44, 3, k_4state}};
+  const u32 data[15] = {0x000000e4u, 0x000000e4u, 0x000000e4u, 0xffffffffu, 0x55555555u,
+                        0xaaaaaaaau, 0x000000e4u, 0xffffffffu, 0x55555555u, 0xaaaaaaaau,
+                        0x010000e4u, 0xffffffffu, 0x55555555u, 0xaaaaaaaau, 0x000000e4u};
+  const i32 indices[8] = {0, 1, gfx::k_micromap_fully_opaque, 2, 3, 4, 5, 1};
+  gfx::MicromapStats baked;
+  baked.wanted_per_level[3] = 5;
+  baked.wanted_per_level[5] = 3;
+  baked.micro_unknown_filter = 7;
+  baked.dedup_mismatches = 1;
+  baked.level_cap = 3;
+  baked.levels_dropped = 1;
+  baked.bake_ms = 2.5;
+  gfx::MicromapSections sections;
+  sections.indices = indices;
+  sections.triangles = records;
+  sections.data = data;
+  sections.stats = &baked;
+  MicromapShared shared;
+  REQUIRE(share_micromap_sections(sections, shared));
+  const MicromapAssembly& a = shared.assembly;
+  // e1 is e0's bytes and e5 is e3's: four entries of six. e2 (e0's word at level 2) and e4 (a
+  // byte apart from e3) are entries of their own.
+  CHECK(shared.bake_entries == 6);
+  CHECK(a.stats.unique_entries == 4);
+  CHECK(a.triangles.size() == 4);
+  const i32 expect[8] = {0, 0, gfx::k_micromap_fully_opaque, 1, 2, 3, 2, 0};
+  REQUIRE(a.indices.size() == 8);
+  CHECK(std::memcmp(a.indices.data(), expect, sizeof(expect)) == 0);
+  CHECK(a.triangles[1].level == 2);
+  CHECK(a.triangles[2].level == 3);
+  CHECK(a.triangles[3].level == 3);
+  CHECK(a.stats.data_bytes == 4 + 4 + 16 + 16);
+  CHECK(a.stats.unique_per_level[1] == 1);
+  CHECK(a.stats.unique_per_level[2] == 1);
+  CHECK(a.stats.unique_per_level[3] == 2);
+  CHECK(a.stats.entries_per_level[1] == 3);
+  CHECK(a.stats.entries_per_level[2] == 1);
+  CHECK(a.stats.entries_per_level[3] == 3);
+  CHECK(a.stats.special_opaque == 1);
+  // Every entry a triangle names hashed once: 4 + 4 + 4 + 16 + 16 + 16 bytes.
+  CHECK(shared.hashed_bytes == 60);
+  // What the states cannot say is the bake's; a refused proposal of either is an entry.
+  CHECK(a.stats.wanted_per_level[3] == 5);
+  CHECK(a.stats.wanted_per_level[5] == 3);
+  CHECK(a.stats.micro_unknown_filter == 7);
+  CHECK(a.stats.dedup_mismatches == 1);
+  CHECK(a.stats.level_cap == 3);
+  CHECK(a.stats.levels_dropped == 1);
+  // The same triangles as two bakes' sections, listed in either order: the same micromap.
+  const gfx::MicromapTriangle first_records[3] = {
+      {0, 1, k_4state}, {4, 1, k_4state}, {8, 2, k_4state}};
+  const u32 first_data[3] = {0x000000e4u, 0x000000e4u, 0x000000e4u};
+  const i32 first_indices[4] = {0, 1, gfx::k_micromap_fully_opaque, 2};
+  const gfx::MicromapTriangle second_records[4] = {
+      {0, 3, k_4state}, {16, 3, k_4state}, {32, 3, k_4state}, {48, 1, k_4state}};
+  const u32 second_data[13] = {0xffffffffu, 0x55555555u, 0xaaaaaaaau, 0x000000e4u, 0xffffffffu,
+                               0x55555555u, 0xaaaaaaaau, 0x010000e4u, 0xffffffffu, 0x55555555u,
+                               0xaaaaaaaau, 0x000000e4u, 0x000000e4u};
+  const i32 second_indices[4] = {0, 1, 2, 3};
+  const MicromapPackView first{{}, first_indices, first_records, first_data};
+  const MicromapPackView second{{}, second_indices, second_records, second_data};
+  const MicromapPackView in_order[2] = {first, second};
+  const MicromapPackView reversed[2] = {second, first};
+  const MicromapRun in_order_runs[2] = {{0, 0, 4, nullptr}, {1, 0, 4, nullptr}};
+  const MicromapRun reversed_runs[2] = {{1, 0, 4, nullptr}, {0, 0, 4, nullptr}};
+  for (const bool swap : {false, true}) {
+    INFO((swap ? "the second bake's sections listed first" : "in order"));
+    const std::span<const MicromapPackView> sources(swap ? reversed : in_order, 2);
+    const std::span<const MicromapRun> runs(swap ? reversed_runs : in_order_runs, 2);
+    MicromapAssembly b;
+    REQUIRE(assemble_micromaps(sources, runs, b));
+    REQUIRE(b.indices.size() == a.indices.size());
+    CHECK(std::memcmp(b.indices.data(), a.indices.data(), sizeof(expect)) == 0);
+    REQUIRE(b.triangles.size() == a.triangles.size());
+    CHECK(std::memcmp(b.triangles.data(), a.triangles.data(),
+                      a.triangles.size() * sizeof(gfx::MicromapTriangle)) == 0);
+    for (u32 e = 0; e < a.triangles.size(); ++e) {
+      const MicromapPackView& sa = shared.source;
+      const MicromapPackView& sb = sources[b.entry_source[e]];
+      const gfx::MicromapTriangle& ra = sa.triangles[a.entry_index[e]];
+      const gfx::MicromapTriangle& rb = sb.triangles[b.entry_index[e]];
+      REQUIRE(ra.level == rb.level);
+      CHECK(std::memcmp(sa.data.data() + ra.data_offset / 4, sb.data.data() + rb.data_offset / 4,
+                        static_cast<usize>(gfx::micromap_entry_bytes(ra.level))) == 0);
+    }
+  }
+  // A bake's index past its entries, or a record past its states, shares nothing.
+  {
+    const i32 past[2] = {0, 6};
+    gfx::MicromapSections bad = sections;
+    bad.indices = past;
+    MicromapShared refused;
+    CHECK_FALSE(share_micromap_sections(bad, refused));
+    CHECK(refused.assembly.indices.empty());
+    const gfx::MicromapTriangle beyond[1] = {{12, 3, k_4state}};
+    const i32 one[1] = {0};
+    bad.indices = one;
+    bad.triangles = beyond;
+    bad.data = std::span<const u32>(data, 6);  // 24 bytes; the record wants 12 + 16
+    CHECK_FALSE(share_micromap_sections(bad, refused));
+  }
+  // No measures handed over: the histogram is the per-triangle levels' (R208's `wanted`).
+  {
+    const u8 wanted[8] = {3, 3, 3, 3, 3, 5, 5, 5};
+    gfx::MicromapSections bare = sections;
+    bare.stats = nullptr;
+    bare.wanted = wanted;
+    MicromapShared from_levels;
+    REQUIRE(share_micromap_sections(bare, from_levels));
+    CHECK(from_levels.assembly.stats.wanted_per_level[3] == 5);
+    CHECK(from_levels.assembly.stats.wanted_per_level[5] == 3);
+    CHECK(from_levels.assembly.stats.micro_unknown_filter == 0);
+  }
+}
+
+namespace {
+
+// Every proposal the same hash: each entry after the first collides with it.
+u64 colliding_hash(const void*, usize, u64) noexcept { return 1; }
+
+}  // namespace
+
+// **A hash proposes, the level and the words decide** (R212; micromap_assembly.h). With a hash
+// that proposes the first entry for every later one, an entry is shared only when its level and
+// every word are the first's: e1 is e0's bytes and shares it; e2 is e0's word at another level and
+// e3 a byte apart at e0's level, and each stays an entry of its own; e4 is e3's bytes, but a
+// refused entry is never what the hash proposes, so it is refused by e0 and takes an entry too (a
+// cost, never a wrong state). Every triangle reads its own states through whatever entry it was
+// given.
+TEST_CASE("micromap cache: entries whose hashes collide are shared only when their bytes match") {
+  constexpr auto k_4state = static_cast<u16>(gfx::k_micromap_format_4state);
+  const gfx::MicromapTriangle records[5] = {
+      {0, 1, k_4state}, {4, 1, k_4state}, {8, 2, k_4state}, {12, 1, k_4state}, {16, 1, k_4state}};
+  const u32 data[5] = {0x000000e4u, 0x000000e4u, 0x000000e4u, 0x000000e5u, 0x000000e5u};
+  const i32 indices[6] = {0, 1, 2, 3, 4, 0};
+  const MicromapPackView pack{{}, indices, records, data};
+  const MicromapRun run{0, 0, 6, nullptr};
+  MicromapAssembly a;
+  REQUIRE(assemble_micromaps_hashed(std::span<const MicromapPackView>(&pack, 1),
+                                    std::span<const MicromapRun>(&run, 1), a, &colliding_hash));
+  REQUIRE(a.indices.size() == 6);
+  const i32 expect[6] = {0, 0, 1, 2, 3, 0};
+  CHECK(std::memcmp(a.indices.data(), expect, sizeof(expect)) == 0);
+  CHECK(a.stats.unique_entries == 4);
+  CHECK(a.stats.dedup_mismatches == 3);
+  // Each triangle's entry holds its own level and states, word for word.
+  for (u32 t = 0; t < 6; ++t) {
+    INFO("triangle " << t);
+    const gfx::MicromapTriangle& own = records[indices[t]];
+    const u32 e = static_cast<u32>(a.indices[t]);
+    const gfx::MicromapTriangle& held = records[a.entry_index[e]];
+    CHECK(a.triangles[e].level == own.level);
+    CHECK(held.level == own.level);
+    CHECK(std::memcmp(data + held.data_offset / 4, data + own.data_offset / 4,
+                      static_cast<usize>(gfx::micromap_entry_bytes(own.level))) == 0);
+  }
+  // The real hash shares e3 and e4 by their bytes and refuses nothing.
+  MicromapAssembly real;
+  REQUIRE(assemble_micromaps(std::span<const MicromapPackView>(&pack, 1),
+                             std::span<const MicromapRun>(&run, 1), real));
+  CHECK(real.stats.unique_entries == 3);
+  CHECK(real.stats.dedup_mismatches == 0);
 }
 
 // **What bounds the folder** (R208): a store keeps its own generation and the most recently used

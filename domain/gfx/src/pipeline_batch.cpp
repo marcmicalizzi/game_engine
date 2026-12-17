@@ -59,7 +59,14 @@ void append_entry(std::string& out, const std::string& entry, bool present) {
   out += entry;
 }
 
+// `PipelineReloadScope`s open on this thread (R377): a reload is the act of its own thread.
+thread_local u32 t_reload_depth = 0;
+
 }  // namespace
+
+PipelineReloadScope::PipelineReloadScope() noexcept { ++t_reload_depth; }
+
+PipelineReloadScope::~PipelineReloadScope() { --t_reload_depth; }
 
 const char* pipeline_kind_name(PipelineKind kind) noexcept {
   switch (kind) {
@@ -102,6 +109,9 @@ void describe_request(PipelineRecorder& recorder, PipelineRequest& request) {
   request.shader.clear();
   request.entry.clear();
   request.spirv_bytes = 0;
+  // R377: on the asking thread, when it asks; a batch's pool thread copies the answer.
+  request.reloaded = t_reload_depth > 0;
+  request.after_first_frame = recorder.first_frame && !request.reloaded;
   switch (request.kind) {
     case PipelineKind::Compute:
       add_module(recorder, request.module, seen, request.shader, request.spirv_bytes);
@@ -148,11 +158,21 @@ void record_creation(PipelineRecorder& recorder, const PipelineRequest& made, bo
   c.from_cache =
       c.feedback &&
       (made.feedback_flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT) != 0;
+  c.after_first_frame = made.after_first_frame;
+  c.reloaded = made.reloaded;
   ENGINE_LOG_INFO(log_pipelines, "pipeline created", log::field("shader", c.shader),
                   log::field("entry", c.entry), log::field("kind", pipeline_kind_name(c.kind)),
                   log::field("spirv_bytes", c.spirv_bytes), log::field("ms", c.seconds * 1.0e3),
                   log::field("batched", batched), log::field("ok", c.ok),
-                  log::field("from_cache", c.from_cache));
+                  log::field("from_cache", c.from_cache),
+                  log::field("after_first_frame", c.after_first_frame),
+                  log::field("reloaded", c.reloaded));
+  // A creation in play is a target missed (the design's target 4): said where a log reader looks.
+  if (c.after_first_frame) {
+    ENGINE_LOG_WARN(log_pipelines, "pipeline created after the first frame",
+                    log::field("shader", c.shader), log::field("entry", c.entry),
+                    log::field("ms", c.seconds * 1.0e3));
+  }
   const std::lock_guard<std::mutex> lock(recorder.mutex);
   recorder.creations.push_back(std::move(c));
 }
@@ -303,6 +323,47 @@ u64 pipeline_creation_count(const Device& device) noexcept {
   return recorder->creations.size();
 }
 
+void mark_first_frame(const Device& device) noexcept {
+  detail::PipelineRecorder* recorder = recorder_of(device);
+  if (recorder == nullptr) return;
+  const std::lock_guard<std::mutex> lock(recorder->mutex);
+  if (recorder->first_frame) return;
+  recorder->first_frame = true;
+  ENGINE_LOG_INFO(log_pipelines, "first frame", log::field("pipelines", recorder->creations.size()),
+                  log::field("pending", recorder->requests.size()));
+}
+
+void begin_pipeline_load(const Device& device) noexcept {
+  detail::PipelineRecorder* recorder = recorder_of(device);
+  if (recorder == nullptr) return;
+  const std::lock_guard<std::mutex> lock(recorder->mutex);
+  recorder->first_frame = false;
+}
+
+bool first_frame_marked(const Device& device) noexcept {
+  detail::PipelineRecorder* recorder = recorder_of(device);
+  if (recorder == nullptr) return false;
+  const std::lock_guard<std::mutex> lock(recorder->mutex);
+  return recorder->first_frame;
+}
+
+PipelineLateCounts pipeline_late_counts(const Device& device) noexcept {
+  PipelineLateCounts out;
+  detail::PipelineRecorder* recorder = recorder_of(device);
+  if (recorder == nullptr) return out;
+  const std::lock_guard<std::mutex> lock(recorder->mutex);
+  for (const PipelineCreation& c : recorder->creations) {
+    if (c.reloaded) {
+      ++out.reloaded;
+    } else if (c.after_first_frame) {
+      ++out.after_first_frame;
+    } else {
+      ++out.before_first_frame;
+    }
+  }
+  return out;
+}
+
 JsonValue pipeline_creations_json(const Device& device) {
   Vector<PipelineCreation> all;
   Vector<PipelineBatchRecord> batches;
@@ -310,9 +371,13 @@ JsonValue pipeline_creations_json(const Device& device) {
   pipeline_batches(device, batches);
   f64 sum = 0.0;
   u64 from_cache = 0;
+  u64 after_first_frame = 0;
+  u64 reloaded = 0;
   for (const PipelineCreation& c : all) {
     sum += c.seconds;
     from_cache += c.from_cache ? 1u : 0u;
+    reloaded += c.reloaded ? 1u : 0u;
+    after_first_frame += c.after_first_frame && !c.reloaded ? 1u : 0u;
   }
   JsonValue out = JsonValue::object();
   out.set("count", JsonValue(all.size()));
@@ -320,6 +385,10 @@ JsonValue pipeline_creations_json(const Device& device) {
   // How many the driver said it found in the device's pipeline cache (T239; gfx.md, "The pipeline
   // cache"): its creation feedback, never a time.
   out.set("from_cache", JsonValue(from_cache));
+  // R377 (`pipeline_late_counts`): what was made in play, and what a reload or a developer's
+  // change made; both zero on a device whose first frame was never marked.
+  out.set("after_first_frame", JsonValue(after_first_frame));
+  out.set("reloaded", JsonValue(reloaded));
   JsonValue batch_list = JsonValue::array();
   for (const PipelineBatchRecord& b : batches) {
     JsonValue one = JsonValue::object();
@@ -348,6 +417,8 @@ JsonValue pipeline_creations_json(const Device& device) {
     one.set("batched", JsonValue(c.batched));
     one.set("ok", JsonValue(c.ok));
     one.set("from_cache", JsonValue(c.from_cache));
+    if (c.after_first_frame) one.set("after_first_frame", JsonValue(true));  // R377: named
+    if (c.reloaded) one.set("reloaded", JsonValue(true));
     // The driver's own numbers (ENGINE_PIPELINE_STATISTICS=1; gfx.md, "What the driver says a
     // pipeline costs"), by its own names.
     if (!c.statistics.empty()) {

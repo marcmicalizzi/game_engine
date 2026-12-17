@@ -317,6 +317,32 @@ TEST_CASE("policy: a roles file is checked when it is read") {
   CHECK(shipped.find_role("designer")->review_required);
 }
 
+// Roadmap A63 (json.md, "Parser"): the roles file is read strictly. A key given twice in one object
+// refuses the whole file and names the key, where the parser's ordinary rule (the last one wins)
+// would let a merged or appended second "methods" widen a role without anyone seeing it; the roles
+// read before stay. The same key in two objects is not given twice.
+TEST_CASE("policy: a roles file holding a key twice is refused, naming the key") {
+  Policy p;
+  std::string error;
+  REQUIRE_MESSAGE(p.load_roles("r.json", k_roles, error), error);
+  CHECK_FALSE(p.load_roles(
+      "r.json", R"({"roles":[{"name":"qa","methods":["review.raise"],"methods":["*"]}]})", error));
+  CHECK(error.rfind("r.json: ", 0) == 0);
+  CHECK(error.find("'methods'") != std::string::npos);
+  CHECK(error.find("given twice") != std::string::npos);
+  CHECK(p.find_role("mapper") != nullptr);
+  REQUIRE(p.find_role("qa") != nullptr);
+  CHECK(p.find_role("qa")->methods.empty());  // k_roles' own qa, not the refused file's
+  CHECK_FALSE(p.load_roles(
+      "r.json", R"({"default_role":"qa","roles":[{"name":"qa"},{"name":"d"}],"default_role":"d"})",
+      error));
+  CHECK(error.find("'default_role'") != std::string::npos);
+  CHECK(p.find_role("mapper") != nullptr);
+  REQUIRE_MESSAGE(p.load_roles("r.json", R"({"roles":[{"name":"a"},{"name":"b"}]})", error), error);
+  CHECK(p.find_role("a") != nullptr);
+  CHECK(p.find_role("b") != nullptr);
+}
+
 // Every method's class (protocol.md, "What a read may do"): a read, a read that leaves a file, or a
 // write. The builtin table's three that the sort moved are pinned here so a later registration
 // cannot quietly put them back; engine-host's and the editor's are pinned by their own tests.
@@ -631,6 +657,59 @@ TEST_CASE("leases: when the document requires them, every write is covered") {
   const JsonValue info = host.ok("session.info", obj({}));
   CHECK(num(at(info, "undo_position")) == journal_before);
   CHECK(host.property(oid(30), "text") == JsonValue("n"));
+}
+
+// Roadmap A63 (protocol.md, "Two hosts, one side file"): the lease table is a write grant, so it is
+// read strictly like the roles. A `leases.json` whose object says `required` twice, the second
+// false, would read leniently as not required and let b write a tile nobody leased; read strictly,
+// the checked write is refused with 1005 naming the file and the key, a new session's open is
+// refused the same way, and the file is left as it was.
+TEST_CASE("leases: a lease table holding a key twice refuses the open and every checked write") {
+  TempDir tmp("protocol_leases_twice");
+  const std::string dir = tmp.file("doc");
+  const std::string path = dir + "/leases.json";
+  const auto read_file = [](const std::string& name) {
+    std::ifstream in(name, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  };
+  std::string twice;
+  {
+    Host host;
+    host.make_world(dir);
+    const JsonValue a = who("a"), b = who("b");
+    host.ok("lease.require", obj({{"required", JsonValue(true)}, {"attribution", a}}));
+    host.ok("lease.acquire", obj({{"layer", JsonValue("world")},
+                                  {"tiles", ranges({range(0, 0, 1, 0)})},
+                                  {"attribution", a}}));
+    // Read as written, b's write to the unleased tile (5, 5) is refused for want of a lease.
+    CHECK(host.apply_fails(one(set(oid(4), "color", JsonValue(1))), b, "world") ==
+          codes::k_lease_required);
+    const std::string written = read_file(path);
+    const usize close = written.rfind('}');
+    REQUIRE(close != std::string::npos);
+    // The table's own `required` (true) stays first; the second, appended at the outer object's
+    // end, is the one the lenient rule would keep.
+    twice = written.substr(0, close) + R"(,"required":false)" + written.substr(close);
+    {
+      std::ofstream out(path, std::ios::binary | std::ios::trunc);
+      out << twice;
+    }
+    JsonValue e;
+    CHECK(host.apply_fails(one(set(oid(4), "color", JsonValue(2))), b, "world", &e) ==
+          codes::k_io_error);
+    const std::string message(at(e, "message").as_string());
+    CHECK_MESSAGE(message.find("leases.json") != std::string::npos, message);
+    CHECK_MESSAGE(message.find("'required'") != std::string::npos, message);
+    CHECK(host.property(oid(4), "color").is_null());
+  }
+  Host second;
+  JsonValue e;
+  CHECK(second.fails("session.open", obj({{"path", JsonValue(dir)}, {"create", JsonValue(false)}}),
+                     &e) == codes::k_io_error);
+  const std::string message(at(e, "message").as_string());
+  CHECK_MESSAGE(message.find("leases.json") != std::string::npos, message);
+  CHECK_MESSAGE(message.find("'required'") != std::string::npos, message);
+  CHECK(read_file(path) == twice);
 }
 
 TEST_CASE("proposals: an owner's layer, promoted by merge, taken back by two undos") {

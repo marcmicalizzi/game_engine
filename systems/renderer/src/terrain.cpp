@@ -109,7 +109,7 @@ struct WavesGround {
 };
 
 WavesGround* make_waves(const scene::Terrain& entry) {
-  auto* g = new WavesGround{};
+  auto* g = new WavesGround{};  // engine-lint: allow-raw-new an ops table's context
   g->entry = entry;
   u64 state = static_cast<u64>(entry.seed) * 0x2545F4914F6CDD1Dull + 0x6A09E667F3BCC909ull;
   // One prevailing wind: transverse dunes run across it, so every wave's crest is within about

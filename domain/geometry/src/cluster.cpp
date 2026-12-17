@@ -126,8 +126,10 @@ f64 cosine_between(F64x3 unit_a, F64x3 unit_b) noexcept {
   return c < -1.0 ? -1.0 : (c > 1.0 ? 1.0 : c);
 }
 
+// check_cone's alone (validate_clusters): the fit itself tracks cosines and calls no C library
+// function (geometry.md, "The same bytes from every toolchain").
 f64 angle_between(F64x3 unit_a, F64x3 unit_b) noexcept {
-  return std::acos(cosine_between(unit_a, unit_b));
+  return std::acos(cosine_between(unit_a, unit_b));  // engine-lint: allow-libm validator only
 }
 
 // meshoptimizer's own limit: a cone wider than this (cos <= 0.1, about 168 degrees across) culls
@@ -258,9 +260,11 @@ bool check_cone(const ClusterMesh& mesh, const ClusterDesc& cluster, u32 index, 
   const f64 axis_length = length_d(axis_q);
   const F64x3 axis = scale_d(axis_q, 1.0 / axis_length);
   // The widest a normal may sit from the axis for "the camera is inside the cone" to imply "the
-  // camera is behind the triangle", under either reading of the packed axis (see fit_cone).
-  const f64 limit =
-      std::asin(std::min(1.0, static_cast<f64>(cone.cutoff) / std::max(1.0, axis_length)));
+  // camera is behind the triangle", under either reading of the packed axis (see fit_cone). The C
+  // library's asin is fine here: this is the validator, which keeps half the margin as slack so
+  // its verdict does not rest on the last bit, and it writes no byte of a container.
+  const f64 sine = std::min(1.0, static_cast<f64>(cone.cutoff) / std::max(1.0, axis_length));
+  const f64 limit = std::asin(sine);  // engine-lint: allow-libm the validator's slack, no byte
   const f64 half = 0.5 * static_cast<f64>(k_cone_margin);
   const F64x3 apex = widen(cluster.cone_apex);
   const char* what = nullptr;

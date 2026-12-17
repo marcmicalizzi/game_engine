@@ -14,6 +14,7 @@
 #include <test_temp_dir.h>
 
 #include <cstring>
+#include <fstream>
 #include <string>
 
 using namespace engine;
@@ -106,6 +107,34 @@ TEST_CASE("texture file: content classes are section 6, written only when classi
   REQUIRE_MESSAGE(read_texture_file_levels(path, 1, tail, &error), error);
   CHECK(tail.content_classes.size() == data.content_classes.size());
   CHECK(std::string(texture_section_name(6)) == "content_classes");
+}
+
+// **A cache entry written again while someone holds it** (roadmap F33; io.md, "Writing a file"):
+// held as MSVC's runtime opens a file (an `ifstream` shares reading and writing, never deletion),
+// which on Windows refuses the rename over it. A built texture's file is named by its key, so the
+// same bytes there are the answer: the write succeeds, leaves it and leaves no temporary. Through
+// `write_file_atomic` it failed after its retries.
+TEST_CASE("texture file: a write over a held file of the same bytes succeeds and leaves no temp") {
+  const test::TempDir tmp("texture_held");
+  const TextureData data = make_fixture();
+  const std::string path = tmp.file("held.tex");
+  std::string error;
+  REQUIRE_MESSAGE(write_texture_file(path, data, &error), error);
+  std::string first;
+  REQUIRE(io::read_file(path, first) == io::Status::Ok);
+  {
+    std::ifstream holder(path, std::ios::binary);
+    REQUIRE(holder.is_open());
+    error.clear();
+    CHECK_MESSAGE(write_texture_file(path, data, &error), error);
+  }
+  std::string after;
+  REQUIRE(io::read_file(path, after) == io::Status::Ok);
+  CHECK(after == first);
+  Vector<io::DirEntry> entries;
+  REQUIRE(io::list_directory(tmp.path(), entries) == io::Status::Ok);
+  REQUIRE(entries.size() == 1);
+  CHECK(entries[0].name == "held.tex");
 }
 
 // One file, one answer (C69): a section 6 whose elements are not bytes is not the classes

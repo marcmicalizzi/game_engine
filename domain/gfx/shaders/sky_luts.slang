@@ -3,14 +3,16 @@
 //
 //   transmittance_main  once a scene: the transmittance to the top of the air, 256 x 64
 //   multiscatter_main   once a scene, after it: Hillaire's Psi_ms, 32 x 32
-//   sky_view_main       every frame: the sky from the eye, 192 x 108
-//   aerial_main         every frame: the air between the eye and a surface, 64 x 32 x 32 slices
-//   sky_frame_main      every frame, after both: the ambient term's coefficients, the lights at the
-//                       eye and the exposure (`SkyFrame`), one workgroup
+//   sky_view_main       a frame whose block moved: the sky from the eye, 192 x 108
+//   aerial_main         the same frames: the air between the eye and a surface, 64 x 32 x 32 slices
+//   sky_frame_main      the same frames, after both: the ambient term's coefficients, the lights at
+//                       the eye and the exposure (`SkyFrame`), one workgroup
 //
 // The first two depend only on the air and the ground's albedo, so the renderer builds them when a
-// scene's sky is made; the last three depend on where the sun, the moon and the eye are, and are
-// rebuilt every frame, which is what lets a day run at any rate with no history to go stale.
+// scene's sky is made; the last three depend on where the sun, the moon and the eye are and on the
+// exposure, and are rebuilt from scratch on every frame whose block differs from the one they were
+// last built from (R284; systems/renderer sky.h, `take_frame_tables`), which is what lets a day run
+// at any rate with no history to go stale.
 // domain/gfx/tests/sky_reference.h builds every one of them again in double precision.
 
 #include "sky.slang"
@@ -234,19 +236,59 @@ void aerial_main(uint3 id : SV_DispatchThreadID) {
 
 static const uint k_sky_sh_rows = 32;
 static const uint k_sky_frame_threads = 256;
+// The frame's sums: the nine harmonics, then the level irradiance.
+static const uint k_sky_frame_sums = 10;
+static const uint k_sky_frame_words = 3 * k_sky_frame_sums;
+static const uint k_sky_frame_half = k_sky_frame_threads / 2;
 
-groupshared float4 g_sky_part[k_sky_frame_threads];
+// **The ten sums in one tree** (R284; renderer.md, "The sky's tables follow their inputs"). Each
+// sum used to be a tree of its own, ten barriers each: a hundred in one workgroup. They are one
+// tree now, a slot a thread of the lower half and a word of a sum a row (word-major, so a step's
+// threads touch consecutive words). Its shape is the one each sum had: the upper half's values
+// added to the lower half's, then strides 64 down to 1, so every sum adds the same values in the
+// same order and the table is the same bits, at nine barriers. The upper half writes its values and
+// the lower half adds its own from its registers, which is the first step without its 128 slots:
+// 15,360 bytes of shared memory.
+groupshared float g_sky_part[k_sky_frame_words * k_sky_frame_half];
 
-float3 sky_group_sum(uint thread, float3 value) {
-  g_sky_part[thread] = float4(value, 0.0);
+float sky_part(uint word, uint slot) { return g_sky_part[word * k_sky_frame_half + slot]; }
+
+void sky_part_set(uint word, uint slot, float value) {
+  g_sky_part[word * k_sky_frame_half + slot] = value;
+}
+
+// Thread 0's `sums` become the workgroup's totals; every other thread's are left as they were.
+void sky_group_sums(uint thread, inout float3 sums[k_sky_frame_sums]) {
+  if (thread >= k_sky_frame_half) {
+    const uint slot = thread - k_sky_frame_half;
+    for (uint c = 0; c < k_sky_frame_sums; ++c) {
+      sky_part_set(3 * c, slot, sums[c].x);
+      sky_part_set(3 * c + 1, slot, sums[c].y);
+      sky_part_set(3 * c + 2, slot, sums[c].z);
+    }
+  }
   GroupMemoryBarrierWithGroupSync();
-  for (uint stride = k_sky_frame_threads / 2; stride > 0; stride >>= 1) {
-    if (thread < stride) g_sky_part[thread] += g_sky_part[thread + stride];
+  if (thread < k_sky_frame_half) {
+    for (uint c = 0; c < k_sky_frame_sums; ++c) {
+      sky_part_set(3 * c, thread, sums[c].x + sky_part(3 * c, thread));
+      sky_part_set(3 * c + 1, thread, sums[c].y + sky_part(3 * c + 1, thread));
+      sky_part_set(3 * c + 2, thread, sums[c].z + sky_part(3 * c + 2, thread));
+    }
+  }
+  GroupMemoryBarrierWithGroupSync();
+  for (uint stride = k_sky_frame_half / 2; stride > 0; stride >>= 1) {
+    if (thread < stride) {
+      for (uint w = 0; w < k_sky_frame_words; ++w) {
+        sky_part_set(w, thread, sky_part(w, thread) + sky_part(w, thread + stride));
+      }
+    }
     GroupMemoryBarrierWithGroupSync();
   }
-  const float3 total = g_sky_part[0].xyz;
-  GroupMemoryBarrierWithGroupSync();
-  return total;
+  if (thread == 0) {
+    for (uint c = 0; c < k_sky_frame_sums; ++c) {
+      sums[c] = float3(sky_part(3 * c, 0), sky_part(3 * c + 1, 0), sky_part(3 * c + 2, 0));
+    }
+  }
 }
 
 [shader("compute")]
@@ -275,9 +317,13 @@ void sky_frame_main(uint3 thread_id : SV_GroupThreadID) {
     for (uint c = 0; c < 9; ++c) sh[c] += radiance * (basis[c] * d_omega);
     level += radiance * (dir.y * d_omega);
   }
-  for (uint c = 0; c < 9; ++c) sh[c] = sky_group_sum(thread, sh[c]);
-  level = sky_group_sum(thread, level);
+  float3 sums[k_sky_frame_sums];
+  for (uint c = 0; c < 9; ++c) sums[c] = sh[c];
+  sums[9] = level;
+  sky_group_sums(thread, sums);
   if (thread != 0) return;
+  for (uint c = 0; c < 9; ++c) sh[c] = sums[c];
+  level = sums[9];
   // The sky's mean radiance over its hemisphere, times pi: what a level surface would get from it if
   // every part of the sky counted as much as the zenith. The first harmonic is 0.282095 of the
   // integral, and pi / (2 pi) of the integral is half of it.

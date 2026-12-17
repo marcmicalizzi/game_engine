@@ -9,3 +9,6 @@ target_compile_definitions(engine_memory PRIVATE
 
 engine_module_tests(NAME memory
   SOURCES tests/memory_tests.cpp tests/arena_tests.cpp tests/size_table.cpp)
+
+# N threads allocating at once: what the counters and the tracking shards cost (T254).
+engine_module_bench(NAME memory SOURCES bench/memory_bench.cpp)

@@ -212,7 +212,7 @@ void ImageIdentities::save() {
   document.set("files", std::move(files));
   const std::string file = pack_index_path(ddc_, pack_hash_);
   if (io::make_directories(io::parent_path(file)) != io::Status::Ok ||
-      io::write_file_atomic(file, write_json(document)) != io::Status::Ok) {
+      io::publish_file(file, write_json(document)) != io::Status::Ok) {
     ENGINE_LOG_WARN(log_identities, "pack index not written", log::field("path", file));
     return;
   }

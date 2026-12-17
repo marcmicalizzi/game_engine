@@ -511,6 +511,45 @@ TEST_CASE(
   }
 }
 
+TEST_CASE("world_sound: a stage stopped and opened again sounds, and carries nothing of before") {
+  // S127: `open` starts a session clean. A stage whose write failed at tick 100, closed and opened
+  // again healthy, renders the scripted session exactly as a stage never opened before: the same
+  // answers, the same bytes, the same counts, and `stopped` false (until S127 the flag outlived
+  // the session, and the reopened stage stayed silent; its clips were appended to the last
+  // session's, which named a store that had gone).
+  const scene::Sound block = chirp_block();
+  StageConfig config;
+  config.mode = AudioMode::Null;
+  std::string error;
+  SoundStage fresh;
+  REQUIRE_MESSAGE(fresh.open(config, &block, &error), error);
+  const Script expected = run_script(fresh);
+  SoundStage stage;
+  StageConfig faulty = config;
+  faulty.fault_fail_write_at_tick = 100u;
+  REQUIRE_MESSAGE(stage.open(faulty, &block, &error), error);
+  (void)run_script(stage);
+  const JsonValue failed = stage.summary_json();
+  const JsonValue* was_stopped = failed.find("stopped");
+  REQUIRE(was_stopped != nullptr);
+  REQUIRE(write_json(*was_stopped) == "true");
+  REQUIRE(stage.close(&error));
+  REQUIRE_MESSAGE(stage.open(config, &block, &error), error);
+  const Script got = run_script(stage);
+  CHECK(got.answers == expected.answers);
+  CHECK(stage.render_hash() == fresh.render_hash());
+  CHECK(stage.stats().frames == fresh.stats().frames);
+  CHECK(stage.stats().plays == fresh.stats().plays);
+  CHECK(stage.stats().voices_started == fresh.stats().voices_started);
+  const JsonValue again = stage.summary_json();
+  const JsonValue* stopped = again.find("stopped");
+  REQUIRE(stopped != nullptr);
+  CHECK(write_json(*stopped) == "false");
+  CHECK(again.find("stopped_why") == nullptr);
+  CHECK(stage.close(&error));
+  CHECK(fresh.close(&error));
+}
+
 TEST_CASE("world_sound declares a determinism stance") {
   CHECK(std::string_view(k_determinism) == "derived");
 }

@@ -6,6 +6,7 @@
 #include <core/profiling/frame_capture.h>
 #include <core/profiling/startup_trace.h>
 #include <core/time/time.h>
+#include <domain/geometry/cluster.h>
 #include <domain/gfx/capture.h>
 #include <domain/gfx/dispatch.h>
 #include <domain/gfx/display.h>
@@ -67,6 +68,7 @@
 #include <shaders/tlas_references.spv.h>
 #include <shaders/vertex_expand.spv.h>
 #include <texture_feedback.h>
+#include <white_balance_pass.h>
 
 namespace engine::renderer {
 
@@ -146,9 +148,9 @@ tunables::Bool timer_view_zones{
     "multi-view pass is one zone, the first view's, and nothing between its views can order them"};
 // **Each zone's start, in the frame record** (R285; bench.md, "The read by starts"): off, a frame
 // publishes no zones and its record carries none, the frame's thread doing exactly what it did
-// before; on, `FrameGpu::zones` names the timer's zones and `frame_record` copies them (a vector
-// and a string each). Read once, when the renderer is made. `gpu-pass-metrics.ps1 record` turns it
-// on.
+// before; on, `FrameGpu::zones` names the timer's zones and `frame_record` carries them (three
+// lists of integers, the names once a file: R289). Read once, when the renderer is made.
+// `gpu-pass-metrics.ps1 record` turns it on.
 // **The pools over the deforming entries alone** (R295; docs/experiments/deform-dispatch.md): on,
 // the allocator lists the entries it gives a block and the deform and motion pools dispatch a group
 // per entry of that list; off, a group per entry of every run, a rigid one's leaving at once. The
@@ -159,7 +161,7 @@ tunables::Bool deform_dense{"renderer.deform.dense", true,
                             "gave a block (R295); off, over every visible entry, the same bytes"};
 tunables::Bool frame_zones{"renderer.frame.zones", false,
                            "Put every GPU timer zone of a frame, with its start from the frame's "
-                           "first mark, in the frame record (FrameGpu.zones), for "
+                           "first mark, in the frame record (FrameGpu.zones_ns), for "
                            "tools/gpu-pass-metrics.ps1's read by starts (R285)"};
 // **The tail's CPU table grows into room made ahead** (W155; renderer.md, "The tail's CPU table
 // grows into room made ahead"): bytes of the next growth's block faulted in a frame, between frames,
@@ -428,28 +430,73 @@ u32 resolve_diagnose_of(const ResolvedSettings& resolved) noexcept {
 }
 gfx::Specialization resolve_diagnosed(gfx::Specialization spec, u32 diagnose) noexcept {
   if (diagnose != 0u) spec.set(gfx::k_spec_resolve_diagnose, diagnose);  // R283
+  // R389: the lamps' webs read in material.slang's `light_sample`; unset, folded out.
+  if ((diagnose & gfx::k_resolve_diagnose_webs) != 0u) spec.set(gfx::k_spec_scene_webs, 1u);
   return spec;
 }
-bool scene_light_cap(std::span<const FireDesc> fires, std::span<const FireDesc> lamps,
-                     std::span<const SceneProp> props) noexcept {
+namespace {
+// R361: what the renderer will light of the file's fires, lamps and props — all of them, or with
+// `RenderSettings::scene_lights` off (`--no-lights`) none, since the frame then adds none of them
+// to the light array (`record_frame`, "The fires").
+struct LitScene {
+  u64 fires = 0;
+  u64 lamps = 0;
   bool props_light = false;
+};
+LitScene lit_scene(bool scene_lights, std::span<const FireDesc> fires,
+                   std::span<const FireDesc> lamps, std::span<const SceneProp> props) noexcept {
+  LitScene lit;
+  if (!scene_lights) return lit;
+  lit.fires = fires.size();
+  lit.lamps = lamps.size();
   for (const SceneProp& prop : props)
-    props_light = props_light || prop.fire.has_value() || prop.lamp.has_value();
-  return shadow_light_cap_compiled(fires.size(), lamps.size(), props_light);
+    lit.props_light = lit.props_light || prop.fire.has_value() || prop.lamp.has_value();
+  return lit;
 }
-u32 scene_hit_lamps(bool traced, std::span<const FireDesc> fires, std::span<const FireDesc> lamps,
-                    std::span<const SceneProp> props) noexcept {
-  bool props_light = false;
-  for (const SceneProp& prop : props)
-    props_light = props_light || prop.fire.has_value() || prop.lamp.has_value();
-  return hit_lamps_compiled(traced, fires.size(), lamps.size(), props_light)
+}  // namespace
+
+bool scene_light_cap(bool scene_lights, std::span<const FireDesc> fires,
+                     std::span<const FireDesc> lamps, std::span<const SceneProp> props) noexcept {
+  const LitScene lit = lit_scene(scene_lights, fires, lamps, props);
+  return shadow_light_cap_compiled(lit.fires, lit.lamps, lit.props_light);
+}
+u32 scene_hit_lamps(bool traced, bool scene_lights, std::span<const FireDesc> fires,
+                    std::span<const FireDesc> lamps, std::span<const SceneProp> props) noexcept {
+  const LitScene lit = lit_scene(scene_lights, fires, lamps, props);
+  return hit_lamps_compiled(traced, lit.fires, lit.lamps, lit.props_light)
              ? gfx::k_resolve_diagnose_hit_lamps
              : 0u;
 }
-bool scene_light_cap(const SceneData& data) noexcept {
-  return scene_light_cap(std::span<const FireDesc>(data.fires.data(), data.fires.size()),
-                         std::span<const FireDesc>(data.lamps.data(), data.lamps.size()),
-                         std::span<const SceneProp>(data.props.data(), data.props.size()));
+namespace {
+SceneLightBits light_bits(const ResolvedSettings& resolved, std::span<const FireDesc> fires,
+                          std::span<const FireDesc> lamps,
+                          std::span<const SceneProp> props) noexcept {
+  const bool lit = resolved.settings.scene_lights;
+  SceneLightBits bits;
+  bits.light_cap = scene_light_cap(lit, fires, lamps, props);
+  bits.hit_lamps = scene_hit_lamps(resolved.shadows && !resolved.direct, lit, fires, lamps, props);
+  // R389: a lamp's web, the scene's or a prop's, wherever the frame lights them. `web` is an
+  // index on a scene read and on a loaded one alike (`bind_webs` changes the fire set's copy), so
+  // the two forms agree, as the early compile needs.
+  bool webbed = false;
+  for (const FireDesc& lamp : lamps)
+    webbed = webbed || lamp.web != 0u;
+  for (const SceneProp& prop : props)
+    webbed = webbed || (prop.lamp.has_value() && prop.lamp->web != 0u);
+  bits.webs = lit && webbed ? gfx::k_resolve_diagnose_webs : 0u;
+  return bits;
+}
+}  // namespace
+
+SceneLightBits scene_light_bits(const ResolvedSettings& resolved, const SceneDesc& desc) noexcept {
+  return light_bits(resolved, std::span<const FireDesc>(desc.fires.data(), desc.fires.size()),
+                    std::span<const FireDesc>(desc.lamps.data(), desc.lamps.size()),
+                    std::span<const SceneProp>(desc.props.data(), desc.props.size()));
+}
+SceneLightBits scene_light_bits(const ResolvedSettings& resolved, const SceneData& data) noexcept {
+  return light_bits(resolved, std::span<const FireDesc>(data.fires.data(), data.fires.size()),
+                    std::span<const FireDesc>(data.lamps.data(), data.lamps.size()),
+                    std::span<const SceneProp>(data.props.data(), data.props.size()));
 }
 
 // **The retired set is freed on a worker** (R128; renderer.md, "A resize is swapped in, not waited
@@ -738,7 +785,13 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   scene_ = &scene;
   // The scene's fires (fire.h): its own, and the props' that a tail may place.
   fires_.reset(scene.data());
-  light_cap_ = scene_light_cap(scene.data());  // R213: the cap compiled into the resolve or not
+  // R389: the lamps' webs as images, and the fire set's lamps bound to their slots.
+  if (!create_lamp_webs(error)) return false;
+  // R213 and R347: the cap and the hits' lamp walk compiled into the resolve or not, from the
+  // lights the frame will load (R361), by the reading the early compile predicts
+  // (`scene_light_bits`)
+  const SceneLightBits lights_read = scene_light_bits(resolved, scene.data());
+  light_cap_ = lights_read.light_cap;
   far_forest_.reset(&scene.data().far_forest);
   frame_fires_.clear();
   frame_fires_.reserve(k_max_fires);
@@ -754,14 +807,8 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   resolve_diagnose_ = resolve_diagnose_of(resolved);
   // R273: a scene with a live body reads its film on the ground; every other folds it away.
   if (scene.water_live_count() != 0) resolve_diagnose_ |= gfx::k_resolve_diagnose_water_live;
-  {  // R347: the lamps at a traced hit, compiled in only where a hit can meet one
-    const SceneData& data = scene.data();
-    resolve_diagnose_ |=
-        scene_hit_lamps(resolved.shadows && !resolved.direct,
-                        std::span<const FireDesc>(data.fires.data(), data.fires.size()),
-                        std::span<const FireDesc>(data.lamps.data(), data.lamps.size()),
-                        std::span<const SceneProp>(data.props.data(), data.props.size()));
-  }
+  resolve_diagnose_ |= lights_read.hit_lamps;  // R347: only where a traced hit can meet a lamp
+  resolve_diagnose_ |= lights_read.webs;       // R389: only where a lamp names a profile
   if (sun_pass_tunable() && (resolve_diagnose_ & gfx::k_resolve_diagnose_sun_pass) == 0u) {
     ENGINE_LOG_INFO(log_renderer, "sun pass refused: this resolve traces no sun ray",
                     log::field("shadows", resolved.shadows), log::field("direct", resolved.direct));
@@ -923,10 +970,11 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
       // add five (the mesh bounds, two a cull pass) and two with the cascades; R168's exposure is
       // one of the frame passes' eight, beside the volumetrics' four, the collision's and the
       // accumulation's. One view with every feature on and four cascades opens about 57 of the 67;
-      // not raised.
+      // not raised. R406: and with the frame's zones, a zone a class's draw a view.
       !timer_.create(device, desc.frames_in_flight,
                      63 + 16 * (views - 1) + (resolved.reconstruction_inputs ? 4 : 0) +
-                         k_max_frame_steps,  // a zone a frame step (frame_step.h)
+                         k_max_frame_steps +  // a zone a frame step (frame_step.h)
+                         (frame_zones_ ? gfx::k_resolve_classes * views : 0u),
                      error)) {
     destroy();
     return false;
@@ -954,6 +1002,7 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   slot_terrain_bytes_.assign(desc.frames_in_flight, 0);
   slot_cpu_.assign(desc.frames_in_flight, FrameCpu{});
   slot_submit_ns_.assign(desc.frames_in_flight, i64{0});
+  runs_retired_.reserve(4);  // what a lay-out of the runs retires, at most (F45)
   slot_visibility_.assign(desc.frames_in_flight, -1.0f);
   constexpr gfx::BufferUsage k_address =
       gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress;
@@ -1054,6 +1103,17 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
     }
     ENGINE_LOG_INFO(log_renderer, "shader manifest", log::field("path", manifest));
   }
+  // **The load's one batch** (R377; renderer.md, "Where pipelines are created"): the sky's tables,
+  // everything `create_pipelines` makes and the overlay's two are recorded and compiled together at
+  // its end, on the device's pool, where the sky's five and the overlay's two were made one at a
+  // time before. `create_pipelines`' own batch nests in it. Nothing between here and the end uses a
+  // pipeline; the bakes, which use theirs at once, run after it, and the frame passes'
+  // registrations (`create_motion`) after them, because a nested registration's `valid()` guard
+  // would see a recorded creation's null handle and record it twice.
+  gfx::PipelineBatch load_batch(device);
+  // The device's first-frame mark is the load's (pipeline_batch.h): a renderer made on a device
+  // that has drawn frames counts its own load before its own first frame.
+  gfx::begin_pipeline_load(device);
   // The scene's sky, when it names one (sky.h): its provider made through the registry, its tables'
   // buffers and pipelines, its stars. Nothing for a scene that names none.
   profiling::TraceStage sky_stage("sky");
@@ -1072,13 +1132,20 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
 
   graph_ = new gfx::RenderGraph(device);  // shared by the slots: its views retire by slot (F34)
   graph_->set_frames(&frames_);
-  if (!create_pipelines(error) || !scene.bake_shadow_coverage(shaders_, error) ||
+  bool recorded = create_pipelines(error, /*take_early=*/false) &&
+                  overlay_.create(device, scene.bindless(), shaders_, desc_.color_format,
+                                  desc_.frames_in_flight, error);
+  if (recorded) {
+    // The compile itself, a stage of its own: "pipelines" is now the recording. The early resolve
+    // is taken after it, so the batch compiled beside the early compile (renderer.md, "Where
+    // pipelines are created").
+    ENGINE_STARTUP_STAGE("pipelines compile");
+    recorded = load_batch.end(error) && take_early_resolve(error);
+  }
+  if (!recorded || !scene.bake_shadow_coverage(shaders_, error) ||
       !scene.bake_micromaps(shaders_, error) ||
       !targets_.create(device, views_, targets_hiz_wanted(), targets_depth_wanted(), error) ||
-      !create_color_target(error) || !create_shadow_maps(error) ||
-      !overlay_.create(device, scene.bindless(), shaders_, desc_.color_format,
-                       desc_.frames_in_flight, error) ||
-      !create_motion(error)) {
+      !create_color_target(error) || !create_shadow_maps(error) || !create_motion(error)) {
     destroy();
     return false;
   }
@@ -1220,10 +1287,9 @@ bool SceneRenderer::create_frame_pass_pipelines(std::string* error) {
   if (pipelines_.resolve_linear.valid()) gfx::destroy_pipeline(device, pipelines_.resolve_linear);
   if (pipelines_.encode.valid()) gfx::destroy_pipeline(device, pipelines_.encode);
   pipelines_.resolve_linear = pipelines_.encode = {};
-  const gfx::Shader* resolve = shaders_.get(
-      resolve_module(resolved_.shadows, scene_->has_water(), scene_->has_terrain_materials(),
-                     scene_->has_stochastic_materials()),
-      error);
+  const ResolvePipelineChoice resolve_choice =  // R377: the frame's own resolve's choice
+      resolve_pipeline_choice(pipeline_facts(), resolved_.shadows, resolve_diagnose_);
+  const gfx::Shader* resolve = shaders_.get(resolve_choice.module, error);
   const gfx::Shader* encode = resolve != nullptr ? shaders_.get("frame_encode", error) : nullptr;
   if (encode == nullptr) return false;
   gfx::BindlessSet& bindless = scene_->bindless();
@@ -1234,12 +1300,7 @@ bool SceneRenderer::create_frame_pass_pipelines(std::string* error) {
   resolve_desc.fragment_entry = "fs_resolve";
   resolve_desc.layout = bindless.pipeline_layout();
   resolve_desc.color_format = k_frame_pass_format;
-  resolve_desc.specialization = resolve_diagnosed(
-      resolve_specialization(scene_->has_foliage_materials(), light_cap_,
-                             scene_->has_specular_materials(), scene_->has_reflective_materials(),
-                             scene_->has_transmitting_materials(),
-                             scene_->has_projected_materials()),
-      resolve_diagnose_);  // R283
+  resolve_desc.specialization = resolve_choice.specialization;
   gfx::GraphicsPipelineDesc encode_desc;
   encode_desc.vertex = encode->module;
   encode_desc.vertex_entry = "vs_encode";
@@ -1330,6 +1391,67 @@ void SceneRenderer::destroy_ui_layer() noexcept {
   ui_layer_ = gfx::ImageResource{};
 }
 
+// R389: the scene's webs as images, one each at its own bindless slot, and the fire set's lamps
+// bound to them. A texel is the half `resample_web` rounded, widened to a float exactly — the RHI
+// names no single-channel 16-bit format, and the 64 KiB a fixture this costs over the halves'
+// 32 KiB buys the same values. Nothing in flight reads them (they did not exist).
+bool SceneRenderer::create_lamp_webs(std::string* error) {
+  destroy_lamp_webs();
+  const Vector<LampWeb>& webs = scene_->data().lamp_webs;
+  if (webs.empty()) return true;
+  constexpr u32 k_texels = gfx::k_web_rows * gfx::k_web_columns;
+  Vector<f32> texels;
+  texels.resize(k_texels, 0.0f);
+  lamp_web_images_.reserve(webs.size());
+  lamp_web_slots_.reserve(webs.size());
+  for (const LampWeb& web : webs) {
+    if (web.image.halves.size() != k_texels) {
+      if (error != nullptr) *error = web.path + ": a web's image is not 129 x 128";
+      destroy_lamp_webs();
+      return false;
+    }
+    for (u32 i = 0; i < k_texels; ++i)
+      texels[i] = geometry::f16_to_f32(web.image.halves[i]);
+    lamp_web_images_.push_back(LampWebImage{});
+    LampWebImage& made = lamp_web_images_.back();
+    const u64 bytes = u64{k_texels} * sizeof(f32);
+    if (!gfx::upload_image_2d(*device_, gfx::k_web_columns, gfx::k_web_rows, gfx::Format::R32Sfloat,
+                              texels.data(), bytes, made.image, error) ||
+        !gfx::create_image_view(*device_, made.image, made.view, error)) {
+      destroy_lamp_webs();
+      return false;
+    }
+    made.slot = scene_->bindless().add_sampled_image(made.view, gfx::ImageLayout::ShaderReadOnly);
+    if (made.slot == gfx::BindlessSet::k_invalid_slot || made.slot > gfx::k_web_max_slot) {
+      if (error != nullptr) *error = web.path + ": no bindless slot for a lamp's web";
+      destroy_lamp_webs();
+      return false;
+    }
+    lamp_web_slots_.push_back(made.slot);
+  }
+  fires_.bind_webs(std::span<const u32>(lamp_web_slots_.data(), lamp_web_slots_.size()));
+  return true;
+}
+
+// Every caller has waited for the device, or no frame read the webs.
+void SceneRenderer::destroy_lamp_webs() noexcept {
+  if (device_ != nullptr) {
+    const bool bound = scene_ != nullptr && scene_->valid();
+    bool released = false;
+    for (LampWebImage& made : lamp_web_images_) {
+      if (made.slot != gfx::BindlessSet::k_invalid_slot && bound) {
+        scene_->bindless().release_sampled_image(made.slot, 0);
+        released = true;
+      }
+      gfx::destroy_image_view(*device_, made.view);
+      if (made.image.image.valid()) gfx::destroy_image(*device_, made.image);
+    }
+    if (released) scene_->bindless().recycle(0);
+  }
+  lamp_web_images_.clear();
+  lamp_web_slots_.clear();
+}
+
 // The first HDR frame with an overlay makes what its composite needs: the UI layer, and the frame
 // passes' linear image and pipelines when no pass made them. Nothing in flight reads any of them
 // (they did not exist), so nothing waits; every later frame finds them made.
@@ -1410,6 +1532,13 @@ bool SceneRenderer::record_texture_residency(gfx::RenderGraph& graph, u32 slot, 
 }
 
 bool SceneRenderer::create_motion(std::string* error) {
+  // R377: the passes the load registers compile in one batch — the exposure's two, the feedback's,
+  // the residency's, `accumulate`, and the first registration's linear resolve, encode and class
+  // twins — where `accumulate` and the rest were made one at a time before. Safe because each
+  // creation below runs once: only the first registration makes the frame passes' pipelines
+  // (`add_frame_pass`), and nothing here uses a pipeline before a frame records. A provider's
+  // creation (`create_reconstruction`) is its own and runs after the end.
+  gfx::PipelineBatch batch(*device_);
   // **The eye's adaptation** (exposure_pass.h; renderer.md, "Exposure: the eye's adaptation"): a
   // frame pass of the renderer's own when the tunable or the scene's sky asks for it, and nothing
   // otherwise.
@@ -1419,6 +1548,17 @@ bool SceneRenderer::create_motion(std::string* error) {
     if (!exposure_->create(*device_, *scene_, shaders_, desc_.frames_in_flight, options, error) ||
         !add_frame_pass(FramePassStage::Exposure, &ExposurePass::record_thunk, exposure_,
                         "exposure", error)) {
+      return false;
+    }
+  }
+  // **White balance** (white_balance_pass.h; renderer.md, "White balance"; R391): a frame pass of
+  // the renderer's own under `renderer.display.white`, and nothing at all when it is off.
+  if (resolved_.white != gfx::DisplayWhite::Off) {
+    white_balance_ = new WhiteBalancePass;
+    if (!white_balance_->create(*device_, *scene_, shaders_, desc_.frames_in_flight,
+                                resolved_.white, resolved_.white_degree, sky_.active(), error) ||
+        !add_frame_pass(FramePassStage::Exposure, &WhiteBalancePass::record_thunk, white_balance_,
+                        "white balance", error)) {
       return false;
     }
   }
@@ -1442,7 +1582,7 @@ bool SceneRenderer::create_motion(std::string* error) {
       return false;
     }
   }
-  if (!resolved_.reconstruction_inputs) return true;
+  if (!resolved_.reconstruction_inputs) return batch.end(error);
   motion_ = new MotionPass;
   if (!motion_->create(*device_, *scene_, views_, desc_.frames_in_flight, error)) return false;
   // What the inputs keep on the device, said once at load (renderer.md, "Sampling over time: the
@@ -1452,11 +1592,12 @@ bool SceneRenderer::create_motion(std::string* error) {
                   log::field("pool_bytes", scene_->deform_pool.size));
   // **A provider named outright** (reconstruction_pass.h; renderer.md, "Sampling over time: a
   // reconstruction provider"; R159), through the same stage as the engine's own.
-  if (resolved_.reconstruction_provider[0] != '\0') return create_reconstruction(error);
+  if (resolved_.reconstruction_provider[0] != '\0')
+    return batch.end(error) && create_reconstruction(error);
   // **The engine's own accumulation** (accumulation_pass.h; renderer.md, "Sampling over time: the
   // accumulation"), only under `renderer.reconstruction.accumulation`: a frame pass of the
   // renderer's own, after every pass that composites light.
-  if (resolved_.accumulation == Accumulation::Off) return true;
+  if (resolved_.accumulation == Accumulation::Off) return batch.end(error);
   motion_->set_phases(resolved_.reconstruction_phases);
   AccumulationPass::Options options;
   options.mean = resolved_.accumulation == Accumulation::Mean;
@@ -1488,13 +1629,20 @@ bool SceneRenderer::create_motion(std::string* error) {
                   log::field("device_bytes", accumulation_->device_bytes()),
                   log::field("linear_bytes", u64{width_} * height_ * 8),
                   log::field("inputs_bytes", motion_->device_bytes()));
-  return true;
+  return batch.end(error);
 }
 
 bool SceneRenderer::exposure_state(ExposureState& out) {
   if (exposure_ == nullptr) return false;
   frames_.wait_idle();
   out = exposure_->latest();
+  return true;
+}
+
+bool SceneRenderer::white_balance_state(WhiteBalanceBlock& out) {
+  if (white_balance_ == nullptr) return false;
+  frames_.wait_idle();
+  out = white_balance_->latest();
   return true;
 }
 
@@ -1576,7 +1724,7 @@ bool SceneRenderer::create_color_target(std::string* error) {
          gfx::create_image_view(*device_, color_, color_view_, error);  // the graph's (F34)
 }
 
-bool SceneRenderer::create_pipelines(std::string* error) {
+bool SceneRenderer::create_pipelines(std::string* error, bool take_early) {
   ENGINE_STARTUP_STAGE("pipelines");
   const gfx::Device& device = *device_;
   // **Every creation below is recorded and compiled at once, in parallel, at `batch.end`**
@@ -1604,12 +1752,12 @@ bool SceneRenderer::create_pipelines(std::string* error) {
   const gfx::Shader* fold = sw != nullptr ? shaders_.get("fold_args", error) : nullptr;
   const gfx::Shader* hiz = fold != nullptr ? shaders_.get("hiz_build", error) : nullptr;
   const gfx::Shader* vertex = hiz != nullptr ? shaders_.get("cluster_vertex", error) : nullptr;
+  // R377: the resolve's module and specialization from the one choice the early compile makes too
+  // (scene_pipeline_list.h).
+  const ResolvePipelineChoice resolve_choice =
+      resolve_pipeline_choice(pipeline_facts(), resolved_.shadows, resolve_diagnose_);
   const gfx::Shader* resolve =
-      hiz != nullptr ? shaders_.get(resolve_module(resolved_.shadows, scene_->has_water(),
-                                                   scene_->has_terrain_materials(),
-                                                   scene_->has_stochastic_materials()),
-                                    error)
-                     : nullptr;
+      hiz != nullptr ? shaders_.get(resolve_choice.module, error) : nullptr;
   if (resolve == nullptr || vertex == nullptr) return false;
   gfx::BindlessSet& bindless = scene_->bindless();
   if (resolved_.deform_pass) {
@@ -1773,12 +1921,18 @@ bool SceneRenderer::create_pipelines(std::string* error) {
             device, gi->module, "gi_sample_main",
             std::span<const gfx::DescriptorSetLayoutHandle>(&set_layout, 1),
             sizeof(gfx::GiStepPush),
-            // R347: the one bit of the resolve's word the bounce reads, the lamps at its hits;
-            // without it the word is unset and the pipeline is the one it was.
-            resolve_diagnosed(resolve_specialization(scene_->has_foliage_materials(), light_cap_,
-                                                     scene_->has_specular_materials(), false, false,
-                                                     scene_->has_projected_materials()),
-                              resolve_diagnose_ & gfx::k_resolve_diagnose_hit_lamps),
+            // R347: the one bit of the resolve's word the bounce reads, the lamps at its hits, and
+            // R389's, their webs, only where the hits are lit by lamps at all (with them off the
+            // bounce reads no lamp, so the web's constant would only cost a compile); without
+            // them the word is unset and the pipeline is the one it was.
+            resolve_diagnosed(
+                resolve_specialization(scene_->has_foliage_materials(), light_cap_,
+                                       scene_->has_specular_materials(), false, false,
+                                       scene_->has_projected_materials()),
+                resolve_diagnose_ &
+                    ((resolve_diagnose_ & gfx::k_resolve_diagnose_hit_lamps) != 0u
+                         ? (gfx::k_resolve_diagnose_hit_lamps | gfx::k_resolve_diagnose_webs)
+                         : 0u)),
             pipelines_.gi_sample, error) ||
         !gfx::create_compute_pipeline(
             device, gi->module, "gi_fold_main",
@@ -1942,34 +2096,24 @@ bool SceneRenderer::create_pipelines(std::string* error) {
   resolve_desc.fragment_entry = "fs_resolve";
   resolve_desc.layout = bindless.pipeline_layout();
   resolve_desc.color_format = desc_.color_format;
-  resolve_desc.specialization = resolve_diagnosed(
-      resolve_specialization(scene_->has_foliage_materials(), light_cap_,
-                             scene_->has_specular_materials(), scene_->has_reflective_materials(),
-                             scene_->has_transmitting_materials(),
-                             scene_->has_projected_materials()),
-      resolve_diagnose_);  // R283
+  resolve_desc.specialization = resolve_choice.specialization;  // R177 to R283, chosen once
   // The one draw's pipeline, unless the renderer is made to draw by class (R151): the same module
   // twice in one batch is the driver compiling it twice. Started on a worker when the scene file
   // was read (early_pipelines.h; R205): taken after the batch, so the rest compiles beside it.
   const bool one_draw = resolve_one_draw_built(resolve_class_mode_for(resolve_classes_tunable(),
                                                                       scene_->has_masked())) ||
                         resolved_.direct;
-  const ResolveKey key{resolve->name,
-                       resolve->hash,
-                       desc_.color_format,
-                       scene_->has_foliage_materials(),
-                       light_cap_,
-                       scene_->has_specular_materials(),
-                       bindless.capacity(),
-                       scene_->has_reflective_materials(),
-                       scene_->has_transmitting_materials(),
-                       scene_->has_projected_materials(),
-                       resolve_diagnose_};  // R283
+  const ResolveKey key = early_resolve_key(*resolve);
   const bool early = one_draw && desc_.early != nullptr && desc_.early->has(key);
   // Asked only where a compile was started and not taken: another key is then a wrong guess, and
   // is counted as one (a re-create after the take, or nothing started, is not).
   if (one_draw && desc_.early != nullptr && !early && desc_.early->stats().started)
     (void)desc_.early->take(key, pipelines_.resolve);
+  // R377: at a load the take waits for the load's batch to end (`create`), so that batch compiles
+  // on the pool while the early compile runs on its own thread, and the take waits only for what
+  // is left of it.
+  early_take_pending_ = early && !take_early;
+  if (early_take_pending_) early_resolve_desc_ = resolve_desc;
   return gfx::create_graphics_pipeline(device, vertex_desc, pipelines_.vertex, error) &&
          gfx::create_compute_pipeline(device, sw->module, "sw_raster_main", {},
                                       sizeof(gfx::ClusterDrawParams), pipelines_.software, error) &&
@@ -2000,8 +2144,35 @@ bool SceneRenderer::create_pipelines(std::string* error) {
           gfx::create_graphics_pipeline(device, resolve_desc, pipelines_.resolve, error)) &&
          create_resolve_class_pipelines(linear_wanted(), error) &&  // R151: in this batch
          batch.end(error) &&
-         (!early || desc_.early->take(key, pipelines_.resolve) ||
+         (!early || !take_early || desc_.early->take(key, pipelines_.resolve) ||
           gfx::create_graphics_pipeline(device, resolve_desc, pipelines_.resolve, error));
+}
+
+ResolveKey SceneRenderer::early_resolve_key(const gfx::Shader& resolve) const {
+  return ResolveKey{resolve.name,
+                    resolve.hash,
+                    desc_.color_format,
+                    scene_->has_foliage_materials(),
+                    light_cap_,
+                    scene_->has_specular_materials(),
+                    scene_->bindless().capacity(),
+                    scene_->has_reflective_materials(),
+                    scene_->has_transmitting_materials(),
+                    scene_->has_projected_materials(),
+                    resolve_diagnose_};  // R283
+}
+
+// R377: the early resolve taken after the load's batch (`create_pipelines`' `take_early`), or made
+// here, outside any batch, when the take finds nothing.
+bool SceneRenderer::take_early_resolve(std::string* error) {
+  if (!early_take_pending_) return true;
+  early_take_pending_ = false;
+  const gfx::Shader* resolve = shaders_.get(
+      resolve_pipeline_choice(pipeline_facts(), resolved_.shadows, resolve_diagnose_).module,
+      error);
+  if (resolve == nullptr) return false;
+  return desc_.early->take(early_resolve_key(*resolve), pipelines_.resolve) ||
+         gfx::create_graphics_pipeline(*device_, early_resolve_desc_, pipelines_.resolve, error);
 }
 
 void SceneRenderer::destroy() noexcept {
@@ -2049,6 +2220,11 @@ void SceneRenderer::destroy() noexcept {
     delete exposure_;
     exposure_ = nullptr;
   }
+  if (white_balance_ != nullptr) {
+    white_balance_->destroy();
+    delete white_balance_;
+    white_balance_ = nullptr;
+  }
   if (texture_feedback_ != nullptr) {
     texture_feedback_->destroy();
     delete texture_feedback_;
@@ -2075,6 +2251,7 @@ void SceneRenderer::destroy() noexcept {
     graph_ = nullptr;
   }
   destroy_ui_layer();
+  destroy_lamp_webs();  // R389
   destroy_linear_target();
   frame_pass_count_ = 0;
   frame_step_count_ = 0;
@@ -2121,8 +2298,12 @@ void SceneRenderer::destroy() noexcept {
   scene_ = nullptr;
   width_ = height_ = 0;
   submitted_ = 0;
+  first_frame_marked_ = false;  // the next load clears the device's mark (pipeline_batch.h)
+  early_take_pending_ = false;
   rt_observed_ = false;
   run_policy_set_ = false;
+  run_deferral_.clear();
+  run_mark_allocations_ = run_mark_buffers_ = ~u64{0};
   recorded_ = 0;
   collected_ = 0;
   flags_dirty_ = true;
@@ -2149,6 +2330,8 @@ void SceneRenderer::reset_stats() noexcept {
     folded = ~u64{0};
   rt_observed_ = false;
   run_policy_set_ = false;
+  // A step asked of the policy before goes with it (F45).
+  run_deferral_.clear();
   sample_gpu_memory();  // a reset must not leave a summary with no memory figure at all
 }
 
@@ -2417,9 +2600,52 @@ bool SceneRenderer::set_dynamic_instances(std::span<const SceneInstance> tail,
 
 bool SceneRenderer::poll_shaders(Vector<std::string>& changed, std::string* error) {
   if (shaders_.poll_changes(changed, error) == 0) return true;
+  // R377: a developer's reload, counted apart from a pipeline made in play.
+  const gfx::PipelineReloadScope reloading;
   frames_.wait_idle();
   pipelines_.destroy(*device_);
   return create_pipelines(error) && (!linear_wanted() || create_frame_pass_pipelines(error));
+}
+
+ScenePipelineFacts SceneRenderer::pipeline_facts() const {
+  ScenePipelineFacts facts;
+  facts.water = scene_->has_water();
+  facts.terrain = scene_->has_terrain_materials();
+  facts.stochastic = scene_->has_stochastic_materials();
+  facts.foliage = scene_->has_foliage_materials();
+  facts.light_cap = light_cap_;
+  facts.specular = scene_->has_specular_materials();
+  facts.reflect = scene_->has_reflective_materials();
+  facts.transmit = scene_->has_transmitting_materials();
+  facts.projection = scene_->has_projected_materials();
+  facts.masked = scene_->has_masked();
+  facts.morphed = scene_->morphed();
+  facts.dynamic = scene_->dynamic();
+  facts.trail = scene_->trail().on();
+  facts.rt_cache = scene_->rt_cache();
+  facts.sky = sky_.active();
+  facts.sky_adapted = sky_.active() && sky_.entry().exposure == scene::SkyExposure::Adapted;
+  return facts;
+}
+
+// The settings `create_motion` reads, read the same way (R377): what the load registers.
+Vector<ScenePipeline> SceneRenderer::pipeline_list() const {
+  const ScenePipelineFacts facts = pipeline_facts();
+  ScenePipelineOptions options;
+  options.diagnose = resolve_diagnose_;
+  options.classes = resolve_classes_tunable();
+  options.class_fold = resolve_class_fold_tunable();
+  options.frame_passes = linear_wanted();
+  options.exposure = exposure_options_from_tunables().adapt || facts.sky_adapted;
+  options.white_sky = resolved_.white == gfx::DisplayWhite::Sky && facts.sky;
+  options.texture_feedback = !TextureFeedback::path_wanted().empty();
+  u32 first = 0;
+  u32 count = 0;
+  options.texture_residency = scene_->texture_residency_run(first, count);
+  options.accumulation = resolved_.reconstruction_inputs &&
+                         resolved_.reconstruction_provider[0] == '\0' &&
+                         resolved_.accumulation != Accumulation::Off;
+  return scene_pipeline_list(facts, resolved_, options);
 }
 
 // The visible-pair counts of the frame that last used `slot`, per view and summed. The three
@@ -3031,6 +3257,12 @@ void SceneRenderer::begin_frame() {
     capture_frame_ = g_capture_frames.fetch_add(1, std::memory_order_relaxed) + 1;
     profiling::capture_frame(capture_frame_);
   }
+  // R377 (gfx.md, "Pipelines after the first frame"): a frame has been recorded and submitted, so
+  // what its first use made is behind the mark; every pipeline made from here on is counted late.
+  if (!first_frame_marked_ && submitted_ > 0) {
+    gfx::mark_first_frame(*device_);
+    first_frame_marked_ = true;
+  }
   // The wait for the slot first, on its own clock: it is the GPU's time, and what follows it — the
   // slot's deferred frees, its timestamps, the fold, a step of the chain's capacity — is the CPU's
   // (`FrameCpu`).
@@ -3451,6 +3683,7 @@ u64 SceneRenderer::submit_recorded(const FrameDesc& frame, std::string* error) {
       graph_->import_image("color", color, own_color ? color_view_ : frame.color_view);
   const u32 gi_before = gi_frame_;  // R327: the bounce ran this frame if its count moved
   if (!record_frame(frame, color_handle, error)) {
+    sky_.forget_frame_tables();  // R284: this frame's sky tables are never written (sky.h)
     frames_.end_frame();
     recording_ = false;
     return 0;
@@ -3475,6 +3708,7 @@ u64 SceneRenderer::submit_recorded(const FrameDesc& frame, std::string* error) {
   }
   recording_ = false;
   if (value != 0) commit_frame_steps(slot, frame.frame_index, value);  // accepted (frame_step.h)
+  if (value == 0) sky_.forget_frame_tables();  // R284: refused, so its sky tables never ran
   if (slot < slot_frame_.size()) {
     slot_frame_[slot] = frame.frame_index;
     slot_submission_[slot] = submitted_;
@@ -3536,6 +3770,7 @@ u64 SceneRenderer::submit_recorded(const FrameDesc& frame, std::string* error) {
                     log::field("slowest_pass_ms", frame_cpu_.slowest_pass_ms),
                     log::field("submit_ms", frame_cpu_.submit_ms));
   }
+  mark_run_frame();  // the next frame starts here, for the runs' step (F45)
   return value;
 }
 
@@ -3734,6 +3969,20 @@ gfx::RgBuffer add_trail_upload(gfx::RenderGraph& graph, GpuScene& scene) {
                        scene.trail().copies());
       });
   return cells;
+}
+
+// **The pairs the keep drops whole** (G285; renderer.md, "The hand-off by distance";
+// `gfx::CullParams::field_cut`): a camera view's blocks carry the deform records and the motion
+// records the pool pass reads, so the cull leaves out a field pair every part of which the pool
+// pass would collapse. Only in a frame whose pool pass poses the field — the pass on (`deform`),
+// the field's records and a field block (`flora`, the frame's part-pose region, which the pool pass
+// keeps every part without) — and only while the renderer's switch is on, which a test clears to
+// draw the same frame without the cut. A cascade's block never: it may draw an entry at rest.
+void set_field_cut(gfx::CullParams& cull, bool on, u64 deform, u64 motion, u64 flora) noexcept {
+  const bool cut = on && deform != 0 && motion != 0 && flora != 0;
+  cull.field_cut = cut ? 1u : 0u;
+  cull.field_deform = cut ? deform : 0u;
+  cull.field_motion = cut ? motion : 0u;
 }
 
 }  // namespace
@@ -4098,6 +4347,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   const bool sky_on = sky_.active();
   frame_sky_ = FrameSky{};
   u64 sky_address = 0;
+  bool sky_tables = false;  // R284: this frame records the view, aerial and frame tables (sky.h)
   // What the encode after the frame passes needs of the sky: its shoulder (the knee of the
   // display's curve, 1 for the stand-in), and the sun's light for the passes.
   f32 frame_knee = 1.0f;
@@ -4116,6 +4366,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     }
     gfx::SkyParams block;
     sky_.fill(frame_sky_, views_, frame.camera, exposure, block);
+    sky_tables = !direct && sky_.take_frame_tables(block);  // the direct path draws no sky passes
     frame_knee = block.shoulder;
     frame_sun_light = block.sun_illuminance.xyz();
     std::memcpy(resolve_bytes + sky_params_offset(views), &block, sizeof(block));
@@ -4152,6 +4403,9 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   fires_.burn_lamps(sky_on ? 1.0f / gfx::k_sky_sun_lux : 1.0f, frame_lamps_);
   stats_.lamp_lights = lit ? add_lamp_lights(frame_lamps_, frame.camera.position, lighting) : 0;
   stats_.lamps_refused = fires_.lamps_refused();
+  frame_lamps_address_ =
+      lights_address + sizeof(gfx::ResolveLight) *  // R346: R347's first light
+                           (lighting.light_count - stats_.fire_lights - stats_.lamp_lights);
   std::memcpy(resolve_bytes + sizeof(gfx::ResolveParams) * views, lighting.lights,  // by count:
               sizeof(gfx::ResolveLight) * lighting.light_count);  // no reader passes light_count
   const u32 lights_grid = write_light_grid(lighting, light_grid_cells_, resolve_bytes, views,
@@ -4527,6 +4781,8 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     cull.run_capacity = run_length;
     cull.run_drops = scene.visible.address + scene.run_drops_offset();
     scene.set_sway_lod(slot, cull);  // the cut is the calm one in a gale (R206)
+    set_field_cut(cull, field_cut_ && resolved_.deform_pass, deform_table_address,
+                  scene.flora_motion_address(), flora_table);  // the pairs dropped whole (G285)
     // A pair's instance in one load (W6), under `renderer.cull.pair_table`; 0 searches, as main.
     cull.pairs = cull_table ? scene.pair_table.address : 0;
     cull.terrain = terrain_table;
@@ -5740,9 +5996,15 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   if (sky_on) {
     sb_sky.transmittance = graph.import_buffer("sky transmittance", sky_.transmittance);
     sb_sky.multiscatter = graph.import_buffer("sky multiscatter", sky_.multiscatter);
-    sb_sky.view = graph.import_buffer("sky view", sky_.sky_view);
-    sb_sky.aerial = graph.import_buffer("sky aerial", sky_.aerial);
-    sb_sky.frame = graph.import_buffer("sky frame", sky_.frame);
+    // A frame that records none of the three (R284) reads what an earlier one wrote: named by that
+    // write, so its first reader here waits for it.
+    const gfx::PipelineStage kept_stage =
+        sky_tables ? gfx::PipelineStage::None : gfx::PipelineStage::ComputeShader;
+    const gfx::MemoryAccess kept_access =
+        sky_tables ? gfx::MemoryAccess::None : gfx::MemoryAccess::ShaderWrite;
+    sb_sky.view = graph.import_buffer("sky view", sky_.sky_view, kept_stage, kept_access);
+    sb_sky.aerial = graph.import_buffer("sky aerial", sky_.aerial, kept_stage, kept_access);
+    sb_sky.frame = graph.import_buffer("sky frame", sky_.frame, kept_stage, kept_access);
   }
   // The term's Hi-Z (R118) starts empty — everything far, nothing hidden — on a frame whose last
   // one built none, so its first frame reads no stale pyramid.
@@ -5750,6 +6012,12 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
       (occlusion && targets.hiz_dirty) || (hiz_lod && (targets.hiz_dirty || !hiz_lod_built_));
   const bool fill_flags = occlusion && flags_dirty_;
   const bool cull_on = settings.cull;
+  // **A traced frame does not clear its visibility buffer** (R284; renderer.md, "The ray path
+  // writes every word"). The trace writes every word of every view's region, a miss as 0, and the
+  // regions tile the buffer exactly; between the reset and the trace no pass of a traced frame
+  // names the buffer (no rasterizer, no two-pass occlusion, the term's Hi-Z built after the trace).
+  // The fill was a write nobody read, and the trace's write is the frame's first use of the buffer.
+  const bool fill_vis = !direct && !ray_path;
   const bool deform_on = resolved_.deform_pass;
   const u32 raster_width = targets.width;
   const u32 raster_height = targets.height;
@@ -5765,7 +6033,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
           b.write(rg_visible, gfx::Access::TransferWrite);  // the runs' drop counts (W51-5)
         }
         if (csm) b.write(rg_shadow_args, gfx::Access::TransferWrite);
-        if (!direct) b.write(rg_vis, gfx::Access::TransferWrite);
+        if (fill_vis) b.write(rg_vis, gfx::Access::TransferWrite);
         if (occlusion) b.write(rg_flags[cur_flags], gfx::Access::TransferWrite);
         if (fill_flags) b.write(rg_flags[prev_flags], gfx::Access::TransferWrite);
         if (fill_hiz) b.write(rg_hiz, gfx::Access::TransferWrite);
@@ -5813,7 +6081,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
             cb.fill_buffer(scene.shadow_args.buffer, at + sizeof(u32), sizeof(u32) * 2, 1);
           }
         }
-        if (!direct) cb.fill_buffer(targets.vis.buffer, 0, gfx::k_whole_size, 0);
+        if (fill_vis) cb.fill_buffer(targets.vis.buffer, 0, gfx::k_whole_size, 0);
         if (vertex_indexed) {
           for (u32 v = 0; v < views; ++v) {
             for (u32 run = 0; run < 2; ++run) {
@@ -7152,9 +7420,9 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     if (hiz_lod) add_hiz(0);
     hiz_lod_built_ = hiz_lod;
     if (csm) add_shadow_maps();
-    // The sky (sky.h, sky_luts.slang): the scene's two tables on its first frame, then every frame
-    // the sky from the eye and the air to a surface, and the frame's sums from the first — all four
-    // under one zone, "sky", which is the frame's and no view's. One small compute dispatch each.
+    // The sky (sky.h, sky_luts.slang): the scene's two tables on its first frame, then on a frame
+    // whose block moved the sky from the eye and the air to a surface, and the frame's sums: all
+    // four under one zone, "sky", the frame's and no view's. One small compute dispatch each.
     if (sky_on) {
       const u64* sky_push = &sky_address;
       auto add_sky = [&](const char* name, const gfx::ComputePipeline& pipeline, u32 gx, u32 gy,
@@ -7184,14 +7452,16 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
                 sb_sky.multiscatter, sb_sky.transmittance, {});
         sky_.set_tables_built();
       }
-      add_sky("sky view", sky_.view_pipeline, groups(gfx::k_sky_view_width),
-              groups(gfx::k_sky_view_height), sb_sky.view, sb_sky.transmittance,
-              sb_sky.multiscatter);
-      add_sky("sky aerial", sky_.aerial_pipeline, groups(gfx::k_sky_aerial_width),
-              groups(gfx::k_sky_aerial_height), sb_sky.aerial, sb_sky.transmittance,
-              sb_sky.multiscatter);
-      add_sky("sky frame", sky_.frame_pipeline, 1, 1, sb_sky.frame, sb_sky.view,
-              sb_sky.transmittance);
+      if (sky_tables) {  // R284: only when their block moved (sky.h, `take_frame_tables`)
+        add_sky("sky view", sky_.view_pipeline, groups(gfx::k_sky_view_width),
+                groups(gfx::k_sky_view_height), sb_sky.view, sb_sky.transmittance,
+                sb_sky.multiscatter);
+        add_sky("sky aerial", sky_.aerial_pipeline, groups(gfx::k_sky_aerial_width),
+                groups(gfx::k_sky_aerial_height), sb_sky.aerial, sb_sky.transmittance,
+                sb_sky.multiscatter);
+        add_sky("sky frame", sky_.frame_pipeline, 1, 1, sb_sky.frame, sb_sky.view,
+                sb_sky.transmittance);
+      }
     }
     // **The motion pass** (motion_pass.h; gfx.md, "Motion from the visibility buffer"; R154): one
     // thread a pixel over the finished visibility buffer. Its body is the pass's own; what it reads
@@ -7506,7 +7776,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
                               &view_frames[v].resolve_address);
             if (class_plan.classes != 0) {  // a draw per class, depth-equal (R151)
               record_resolve_class_draws(cb, class_plan, view.rect.x, view.rect.y, view.rect.width,
-                                         view.rect.height);
+                                         view.rect.height, frame_zones_ ? &timer : nullptr, v);
             } else {
               cb.draw(3, 1, 0, 0);
             }
@@ -7536,8 +7806,9 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     u32 ui_texture = ~u32{0};  // the overlay's UI layer, or none
     u32 pad = 0;
     u64 exposure = 0;  // the eye's adaptation's scale (FramePassReport::exposure), or none
+    u64 white = 0;     // the white balance's rows (FramePassReport::white, R391), or none
   };
-  static_assert(sizeof(FrameEncodePush) == 48, "frame_encode.slang's FrameEncodePush");
+  static_assert(sizeof(FrameEncodePush) == 56, "frame_encode.slang's FrameEncodePush");
   FrameEncodePush encode_push[k_max_views];
   for (u32 v = 0; v < views && (frame_passes_on || texture_residency_ != nullptr); ++v) {
     const View& view = views_[v];
@@ -7630,6 +7901,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
       push.peak_nits = levels.peak_nits;
       if (ui_layer_on) push.ui_texture = ui_layer_slot_;
       push.exposure = pass_report.exposure_address;
+      push.white = pass_report.white_address;
     }
     if (exposure_ != nullptr) stats_.exposure = exposure_->reported();
     // **The overlay into its UI layer** (overlay.h, an HDR frame's): cleared to nothing, drawn with
@@ -7664,6 +7936,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
           b.read(rg_linear, gfx::Access::SampledRead);
           if (ui_layer_on) b.read(rg_ui, gfx::Access::SampledRead);
           if (pass_report.exposure.valid()) b.read(pass_report.exposure, gfx::Access::FragmentRead);
+          if (pass_report.white.valid()) b.read(pass_report.white, gfx::Access::FragmentRead);
         },
         [&](gfx::CommandList cb, gfx::RenderGraph&) {
           cb.bind_pipeline(gfx::BindPoint::Graphics, pipelines.encode);

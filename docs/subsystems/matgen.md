@@ -857,6 +857,7 @@ bar is a photograph, and none of these is one:
   mesh (per-board placement), not the set.
 - **Ground and wood variants**: only the tiled granular roles have them (G153).
 - The numbers marked not verified on the grounding page.
+- **A leaf kind** for a species' leaf sets (G300) is designed, not built: [wetland leaf sets](../experiments/wetland-leaf-sets.md#the-kind-in-matgen).
 
 ## Capability contract (ADR-0027)
 

@@ -35,7 +35,9 @@ Since G265 the red fescue and mat-grass recipes (`tall-sod`, `tall-sod-sliver`, 
 `short-tussock`, `red_fescue`, `wavy_hairgrass`) draw their near leaves no finer than the short
 sod's, as fewer, wider leaves at the same leaf area; add `"species_width": true` to a recipe to
 cook its species' own widths beside it
-([the floor](../../../docs/experiments/grass-kinds.md#8-a-near-blade-no-finer-than-the-eye-can-hold-g265)).
+([the floor](../../../docs/experiments/grass-kinds.md#8-a-near-blade-no-finer-than-the-eye-can-hold-g265)),
+or `"leaf_floor_mm": 5` to cook it to a wider floor (G298,
+[the recipe's floor](../../../docs/experiments/sward-leaf-floor.md)).
 
 ## Dense cover and managed grass candidates
 

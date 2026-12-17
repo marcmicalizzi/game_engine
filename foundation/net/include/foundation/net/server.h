@@ -35,7 +35,8 @@ class ServerHandler {
   // A request that is not an upgrade. The response is sent and the connection closed.
   virtual void http(const HttpRequest& request, HttpResponse& response) = 0;
   // An upgrade request whose handshake is valid. False refuses it: the handshake still completes,
-  // and the connection is closed at once with `close` and `reason` — because a browser's WebSocket
+  // and the connection is closed at once with `close` (a code `sendable_close_code` takes; asserted
+  // in debug builds) and `reason` — because a browser's WebSocket
   // reports a close code and its reason to the page, and an HTTP status to nobody. `connection` is
   // the number its messages will carry, so a handler can bind what it learnt from the handshake (a
   // credential, protocol.md "Who a connection is") to the connection before its first message.

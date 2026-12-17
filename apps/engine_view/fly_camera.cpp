@@ -853,6 +853,7 @@ bool FlySession::start(const input::ActionMap& map, const SessionHeader& header,
   turn_limited_ticks_ = 0;
   teleport_pending_ = false;
   teleports_ = 0;
+  teleports_refused_ = 0;
   // **A jump waits for its ground** (W239): the header's bound in ticks (0 lands at once), and
   // either the recording's ticks to land after or, live, a list this session records into.
   landing_ = Landing{};
@@ -934,9 +935,19 @@ void FlySession::land(u64 waited, bool resident) {
   ++next_landing_;
   walker_->note_landing(ticks, resident);
   if (landing_.teleport) {
+    const WorldPos landed = walker_->teleport(landing_.at);
+    // **A teleport over nothing is no teleport** (W310; apps.md, "A scene with no terrain"): the
+    // walker stands where it stood, so the camera keeps its place, heading and pitch, the frame
+    // does not cut, and the session counts none (the walker's summary counts the refusal). The
+    // landing's tick above is still recorded, so a replay reads the same entries. The refusal is
+    // counted beside the teleports, which is what answers a door's write by name (W353).
+    if (walker_->refused()) {
+      ++teleports_refused_;
+      return;
+    }
     ++teleports_;
     teleport_view(landing_.heading, landing_.pitch);
-    state_.position = walker_->teleport(landing_.at);
+    state_.position = landed;
     previous_ = state_;  // the frame cuts to the new place rather than smearing across
   } else {
     state_.position = walker_->drop(landing_.at);

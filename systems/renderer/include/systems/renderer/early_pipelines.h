@@ -45,6 +45,7 @@ namespace engine::renderer {
 
 struct RenderSettings;
 struct ResolvedSettings;
+struct SceneFactsLookup;  // scene_facts.h (R378)
 
 // What selects the resolve's pipeline: the module (`resolve_module`, scene_renderer.cpp) by the
 // shadow rays and the scene's three material flags, the foliage specialization (R177) and the
@@ -88,7 +89,8 @@ struct ResolveVariant {
 //     `Mesh.sampling` (T150) over a mesh no file of which is read (`apply_mesh_sampling` over plain
 //     materials). Over a mesh file, the scene's word is the worker's to apply, after its read;
 //   - light_cap: the file's fires, lamps and props (`shadow_light_cap_compiled`), which the load
-//     keeps as they are;
+//     keeps as they are, read as none under `RenderSettings::scene_lights` off (R361), as the
+//     renderer reads them; the diagnostic word's hits' lamps (R347) by the same reading;
 //   - specular: a generator's `tile_meshes_specular` under the mesh room (R234). What the mesh
 //     files' own materials declare is not read here: `EarlyPipelines`' worker reads the files
 //     (`mesh_files_to_read`, `read_mesh_declarations`) before it compiles, so the load starts at
@@ -98,6 +100,23 @@ struct ResolveVariant {
 // Touches no file.
 ResolveVariant predict_resolve_variant(const SceneDesc& desc, const ResolvedSettings& resolved,
                                        gfx::Format color_format);
+
+// **What the renderer reads of the scene's lights** (R213, R347, R361): whether the shadow rays'
+// cap is compiled into the resolve, and the diagnostic word's hits' lamps bit
+// (`gfx::k_resolve_diagnose_hit_lamps`, or 0), from the lights the frame will load — the scene's
+// fires, lamps and props, or none under `RenderSettings::scene_lights` off (`--no-lights`).
+// `SceneRenderer::create` reads its loaded scene through the `SceneData` form and
+// `predict_resolve_variant` the file through the `SceneDesc` one, with the same settings, so the
+// early key agrees with the pipelines the renderer makes.
+struct SceneLightBits {
+  bool light_cap = false;
+  u32 hit_lamps = 0;
+  // R389: `gfx::k_resolve_diagnose_webs` where a lamp the frame will light names a profile (a
+  // scene's or a prop's), or 0 — whatever the shadows, since an unshadowed lamp is webbed too.
+  u32 webs = 0;
+};
+SceneLightBits scene_light_bits(const ResolvedSettings& resolved, const SceneDesc& desc) noexcept;
+SceneLightBits scene_light_bits(const ResolvedSettings& resolved, const SceneData& data) noexcept;
 
 // **What a mesh file's own materials declare that selects the resolve** (R234; renderer.md, "The
 // resolve compiles from the scene file"). One field a fact; a fact added is a field here, its lines
@@ -152,6 +171,12 @@ bool mesh_file_identity(const std::string& path, u64& identity);
 void record_reflecting_mesh(const SceneData& data, const Vector<u32>& mesh_base,
                             const Vector<gfx::ResolveMaterial>& table,
                             const Vector<u8>& table_material);
+// R378: the records under the root `records` names, by name, sorted (a listing, none read), and
+// whether a listed one holds the identity of the file at `path` now: the worker's test for a mesh
+// file, for a caller that takes the files' facts from elsewhere (`read_declarations_with_facts`).
+Vector<u64> reflect_record_names(const ReflectRecords& records);
+bool reflect_record_confirms(const ReflectRecords& records, const Vector<u64>& names,
+                             const std::string& path);
 // How many records the worker has read in this process (a listed one, for a mesh it reads).
 u64 reflect_record_reads() noexcept;
 // How many records the load has written in this process (an attempt, whether or not it landed):
@@ -269,6 +294,11 @@ class EarlyPipelines {
     // A renderer that asks with `reflect` false proves it wrong, and `take` removes it, so a record
     // made wrong by an input its identity does not cover misleads one load, never every later one.
     std::string reflect_record;
+    // R378: what became of the scene's facts record (`scene_facts_state_name`: "off", "read",
+    // "written", "unwritten") and its path. A record that was read, in a load whose key differs
+    // in a mesh-file fact, is removed by `take`, as a wrong reflect record is.
+    std::string facts = "off";
+    std::string facts_record;
   };
 
   EarlyPipelines() noexcept = default;
@@ -284,10 +314,16 @@ class EarlyPipelines {
   // declare joins the key (`specular`, `foliage`, and `stochastic`, which picks the module: the
   // worker takes it from the library after the reads); a refused start reads none of them.
   // `records` (`reflect_records_of`) is where the worker looks for what an earlier load found may
-  // reflect (R263): listed once, a record read only for a mesh file it reads.
+  // reflect (R263): listed once, a record read only for a mesh file it reads. `facts_lookup`
+  // (R378, `scene_facts_lookup`), when given, is where the scene's facts record is: found, the
+  // worker takes the mesh files' facts from it and parses none of `mesh_files` (it reads their
+  // identities for the key, and R263's records for a listed one); not found, it reads
+  // each once and writes it (`read_declarations_with_facts`, scene_facts.h). Copied: the caller's
+  // may go.
   bool start(const gfx::Device& device, const ResolveVariant& variant,
              const std::string& shader_manifest, std::string* error = nullptr,
-             Vector<MeshFileToRead> mesh_files = {}, ReflectRecords records = {});
+             Vector<MeshFileToRead> mesh_files = {}, ReflectRecords records = {},
+             const SceneFactsLookup* facts_lookup = nullptr);
 
   // For `SceneRenderer`: whether a pipeline of `key` was started and not taken. Waits for the
   // worker's mesh-file reads (the key is not final before them), never for the compile.
@@ -330,7 +366,8 @@ void start_early_resolve(EarlyPipelines& early, const gfx::Device& device, const
 
 // The load summary's `early` block, engine-view's and `render.load`'s alike (apps.md): `started`,
 // `done`, `ok`, `taken`, `mismatched`, `seconds` (the compile's, on its worker; 0 until done),
-// `shader` (the module started) and `reason` (`Stats::reason`, when there is one). A null `early`
+// `shader` (the module started), `reason` (`Stats::reason`, when there is one), and since R378
+// `facts` (`Stats::facts`) and `mesh_files_read` (`Stats::mesh_files_read`). A null `early`
 // (a mesh or a procedural scene, which starts nothing) is `{"started": false}`.
 JsonValue early_summary(const EarlyPipelines* early);
 

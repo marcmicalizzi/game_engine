@@ -93,7 +93,7 @@ Status World::create_soft_body(const SoftBodyDesc& desc, SoftBodyId& out) {
   // no-op, which is worse than a refusal.
   if (desc.pressure != 0.0f && desc.faces.empty()) return Status::InvalidArgument;
 
-  JPH::Ref<SharedSettings> shared = new SharedSettings();
+  JPH::Ref<SharedSettings> shared = new SharedSettings();  // engine-lint: allow-raw-new a Jolt Ref
   shared->mVertices.reserve(vertex_count);
   for (u32 i = 0; i < vertex_count; ++i) {
     const Vec3 p = desc.vertices[i];

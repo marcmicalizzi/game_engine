@@ -107,7 +107,7 @@ Every blade is inside its profile's source range (the forms tests hold it); noth
 raised base. No field measurement of tussock spacing or base height was found for either species
 (Davy 1980's *Biological Flora* account of *D. cespitosa*, J. Ecol. 68:1075–1096, likely has one
 and was not retrievable); the values are chosen so a tussock reads as a crown with ground around it
-at 1 m cells, and are the first numbers to replace when a source turns up.
+at 1 m cells, and are the first numbers to replace when a source turns up. Crowns placed by a stand's grounded pattern rather than a lattice are designed on [G299's page](sward-crowns-grounding.md).
 
 **The stature rule** (`sward_site_form`, `SwardStature`): per cell, two scores — tall against
 short, tussock against sod — each a bias plus weighted site terms plus a value noise; positive
@@ -1566,4 +1566,4 @@ the share of the cut's pairs that are edge cells' (the trail's and the blob's bo
 split among the eight places and the two directions, the share in the near form's band, and the
 share of thinned pairs at codes near 31; the count measures the sum directly.
 
-The count (2026-12-11: 5.5 % of the cut, past the line of 3 %) and the design of the cut it releases: [the sward's pairs dropped whole](sward-pairs-dropped-whole.md).
+The count (2026-12-11: 5.5 % of the cut, past the line of 3 %), the design of the cut it releases and its pairs a to c (13,030 pairs fewer; the span an upper bound): [the sward's pairs dropped whole](sward-pairs-dropped-whole.md).

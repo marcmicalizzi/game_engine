@@ -215,6 +215,18 @@ TEST_CASE("programs: a value with no JSON form is refused before the host sees i
         std::string::npos);
   CHECK(fake.calls.empty());
 
+  // A vec3 field takes a vector, and a vector with a component that is not finite has no JSON
+  // form either (roadmap F35): refused with its path, and the host never called.
+  FakeHost nan_vector;
+  const Outcome v = run(nan_vector,
+                        "engine.test.character({ name = 'x', "
+                        "position = vector.create(0, 0 / 0, 0) })\n");
+  CHECK(v.status == Status::RuntimeError);
+  CHECK(v.error.line == 1);
+  CHECK(v.error.message.find("test.character: params: position: ") != std::string::npos);
+  CHECK(v.error.message.find("not finite") != std::string::npos);
+  CHECK(nan_vector.calls.empty());
+
   FakeHost bad_params;
   const Outcome wrong = run(bad_params, "engine.test.character('a string')\n");
   CHECK(wrong.status == Status::RuntimeError);

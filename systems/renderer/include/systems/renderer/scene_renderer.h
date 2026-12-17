@@ -49,10 +49,12 @@
 #include <systems/renderer/lighting.h>
 #include <systems/renderer/overlay.h>
 #include <systems/renderer/rt_capacity.h>
+#include <systems/renderer/scene_pipeline_list.h>
 #include <systems/renderer/shadow_cascades.h>
 #include <systems/renderer/sky.h>
 #include <systems/renderer/streaming.h>
 #include <systems/renderer/view_set.h>
+#include <systems/renderer/white_balance.h>
 
 #include <span>
 #include <string>
@@ -676,6 +678,12 @@ struct Stats {
   // a tail's first bound, measured once, its redraws in `run_redraws`. A frame drawn in flight
   // hands back drops only past that point, so `run_drop_frames` above `run_redraws` says one did.
   u64 run_measured = 0;
+  // **Steps of the runs that waited** (F45; rt_capacity.h, `StepDeferral`): growths or shrinks the
+  // policy asked for with no run dropped that waited at least one frame for a frame already
+  // allocating or arriving, and of those the ones the window ran out on, taken on a frame that was
+  // neither. A frame drawn in flight that dropped while a step waited is in `run_drop_frames`.
+  u64 run_deferred = 0;
+  u64 run_deferred_late = 0;
   // The deformed-vertex pool's suballocation, one frame late like the visible counts and read the
   // same way — out of a host-visible copy of a device record, never from inside a frame.
   // `deform_overflow_*` is what the budget refused: those (instance, cluster) pairs drew their
@@ -891,6 +899,7 @@ struct FrameDesc {
 };
 
 class EarlyPipelines;
+struct ResolveKey;
 
 class SceneRenderer {
  public:
@@ -976,6 +985,11 @@ class SceneRenderer {
   // sums cover the frames its records cover (G133: a dozen-frame run reported thousands of frames
   // past the budget, its seconds of warm-up). Every other number folds as before.
   void count_frames(bool counted) noexcept { count_frames_ = counted; }
+  // Whether the cull pass leaves out a field pair every part of which the pool pass collapses
+  // (default true; G285, renderer.md, "The hand-off by distance"; `gfx::CullParams::field_cut`).
+  // Nothing drawn depends on it: the frames recorded from now on draw the same pictures either way,
+  // and a test clears it to hold that.
+  void field_cut(bool on) noexcept { field_cut_ = on; }
   // The scene the renderer draws, for a host that has to turn a capture's instance slots back into
   // what it handed over (`GpuScene::tail_index`).
   const GpuScene& scene() const noexcept { return *scene_; }
@@ -1006,6 +1020,11 @@ class SceneRenderer {
   // with (0 without a sky): valid until that frame's slot is recorded again.
   const FrameSky& frame_sky() const noexcept { return frame_sky_; }
   u64 sky_params_address() const noexcept { return sky_params_address_; }
+  // Where the last frame uploaded its fires and then its lamps for the resolve: `Stats::fire_lights`
+  // plus `Stats::lamp_lights` lights (`gfx::ResolveLight`) behind its leading lights, the range a
+  // traced hit is lit by (R347) and what the reference path tracer lights with (R346). Valid, like
+  // the sky's block, until that frame's slot is recorded again.
+  u64 frame_lamps_address() const noexcept { return frame_lamps_address_; }
 
   // Screen-sized resources for a new size. The GPU must be idle (the renderer waits).
   bool resize(u32 width, u32 height, std::string* error = nullptr);
@@ -1167,6 +1186,10 @@ class SceneRenderer {
   // **The eye's adaptation as the last submitted frame left it** (exposure.h): waits for the
   // device. False when adaptation is off in this renderer.
   bool exposure_state(ExposureState& out);
+  // **The white balance as the last submitted frame left it** (white_balance.h; R391): its matrix,
+  // its source white and, for `sky`, the sky sums it read. Waits for the device. False when
+  // `renderer.display.white` is off in this renderer.
+  bool white_balance_state(WhiteBalanceBlock& out);
   // The next frame has no frame before it (`FrameDesc::history_reset`, for a host that knows before
   // it has a frame to say it on). Nothing without `renderer.reconstruction.inputs`.
   void reset_history() noexcept;
@@ -1231,6 +1254,13 @@ class SceneRenderer {
   // fatal for the caller; a shader that does not compile is not a failure — it keeps its last
   // good version and its diagnostics land in `error`.
   bool poll_shaders(Vector<std::string>& changed, std::string* error = nullptr);
+
+  // **The scene's pipelines as one list** (R377; scene_pipeline_list.h; renderer.md, "Where
+  // pipelines are created"): the facts this renderer's GPU scene declares, and the list those
+  // facts, its resolved settings and the settings read at its load give. What a case holds the
+  // device's creations equal to; nothing reads it on the frame's path.
+  ScenePipelineFacts pipeline_facts() const;
+  Vector<ScenePipeline> pipeline_list() const;
 
  private:
   struct Pipelines {
@@ -1383,7 +1413,11 @@ class SceneRenderer {
     void destroy(const gfx::Device& device) noexcept;
   };
 
-  bool create_pipelines(std::string* error);
+  // `take_early` false (the load, R377): an early resolve the scene's key matches is left for
+  // `take_early_resolve`, which `create` calls once the load's batch has ended.
+  bool create_pipelines(std::string* error, bool take_early = true);
+  bool take_early_resolve(std::string* error);
+  ResolveKey early_resolve_key(const gfx::Shader& resolve) const;
   // Whether the renderer's settings read the Hi-Z (two-pass occlusion, the occlusion term of the
   // LOD threshold) and the depth image (the direct path, the resolve by pixel class while its
   // tunable names a mode and its pipelines are made) at a create or a resize.
@@ -1429,6 +1463,8 @@ class SceneRenderer {
   // The eye's adaptation (src/exposure_pass.h; R168): null unless `renderer.exposure.adapt` or the
   // scene's `Sky.exposure: Adapted`.
   class ExposurePass* exposure_ = nullptr;
+  // The white balance (src/white_balance_pass.h; R391): null unless `renderer.display.white`.
+  class WhiteBalancePass* white_balance_ = nullptr;
   // Which level of each texture the frames asked for (src/texture_feedback.h; R172): null unless
   // `renderer.textures.feedback` names a file.
   class TextureFeedback* texture_feedback_ = nullptr;
@@ -1575,11 +1611,24 @@ class SceneRenderer {
   bool ensure_ui_layer(std::string* error);
   bool create_ui_layer(std::string* error);
   void destroy_ui_layer() noexcept;
+  // **The lamps' photometric webs** (R389; renderer.md, "A lamp's photometric web"): one sampled
+  // image a web of the scene's `lamp_webs`, at one bindless slot each, made by `create` and kept
+  // until the renderer is destroyed; `lamp_web_slots_` is what `FireSet::bind_webs` was given.
+  struct LampWebImage {
+    gfx::ImageResource image;
+    gfx::ImageViewHandle view;
+    u32 slot = gfx::BindlessSet::k_invalid_slot;
+  };
+  Vector<LampWebImage> lamp_web_images_;
+  Vector<u32> lamp_web_slots_;
+  bool create_lamp_webs(std::string* error);
+  void destroy_lamp_webs() noexcept;
   // Whether the linear image is wanted: a frame pass is registered, or the UI layer exists.
   bool linear_wanted() const noexcept { return frame_pass_count_ > 0 || ui_layer_.image.valid(); }
   bool drawn_ = false;  // a frame has been submitted, so the visibility buffer holds one
   FrameSky frame_sky_;
   u64 sky_params_address_ = 0;
+  u64 frame_lamps_address_ = 0;  // frame_lamps_address()
   Vector<gfx::BufferResource> params_;       // two CullParams per view, per slot
   Vector<gfx::BufferResource> resolves_;     // one ResolveParams per view plus the lights, a slot
   Vector<gfx::BufferResource> stat_blocks_;  // host-visible copies of the argument blocks
@@ -1641,6 +1690,12 @@ class SceneRenderer {
   u32 width_ = 0;
   u32 height_ = 0;
   u64 submitted_ = 0;  // frames submitted; also the slot-warmup counter
+  // R377: the device's first frame marked (`gfx::mark_first_frame`), at the second `begin_frame`.
+  bool first_frame_marked_ = false;
+  // R377: the early resolve matched at the load and not yet taken, and the desc a failed take makes
+  // it from (`take_early_resolve`).
+  bool early_take_pending_ = false;
+  gfx::GraphicsPipelineDesc early_resolve_desc_;
   // When the frame being recorded passed its tables, its terrain, its passes' setup and its
   // graph: what a slow frame's line names (submit_frame).
   static constexpr i64 k_slow_frame_ns = 25'000'000;
@@ -1668,6 +1723,7 @@ class SceneRenderer {
   Vector<u64> rt_drop_folded_;   // per frame slot: the submission whose drop words were summed
   Vector<u8> slot_counted_;      // per frame slot: its frame counts in the drop sums
   bool count_frames_ = true;
+  bool field_cut_ = true;  // G285: `field_cut`
   bool rt_hold_ = false;  // render_offscreen is redrawing a frame it grew the chain for
   // The chain's retired buffers, released on a worker when their slot comes round (R128,
   // `renderer.rt.free_on_worker`): made on the first resize that retires anything.
@@ -1699,6 +1755,17 @@ class SceneRenderer {
   // first folded frame; the stride is its limit.
   RtCapacity run_policy_;
   bool run_policy_set_ = false;
+  // **A step that is headroom waits for a frame that allocates anyway** (F45; rt_capacity.h,
+  // `StepDeferral`): the step the policy asked for with no run dropped, and the frame thread's
+  // allocations and buffers, less a flight's bookkeeping, at the end of the last submission (the
+  // frame's start: a host's turn comes after it), which `step_runs` reads the frame's own against.
+  StepDeferral run_deferral_;
+  u64 run_mark_allocations_ = ~u64{0};
+  u64 run_mark_buffers_ = ~u64{0};
+  // The buffers a lay-out of the runs retires (four at most: the list, the vertex path's records,
+  // the pool's blocks and slots), kept so that a step allocates no list for them (F45).
+  Vector<gfx::BufferResource> runs_retired_;
+  void mark_run_frame() noexcept;  // the frame's start, for `step_runs`
   void step_runs(i64 now_ns);
   u32 first_runs() const noexcept;  // the runs' first bound for the scene (W156), 0 for the stride
   u64 submit_recorded(const FrameDesc& frame, std::string* error);  // one frame, as submitted

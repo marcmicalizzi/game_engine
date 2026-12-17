@@ -9,6 +9,7 @@
 
 #include <core/base/types.h>
 #include <domain/gfx/commands.h>
+#include <domain/gfx/gpu_timer.h>
 #include <domain/gfx/pipeline.h>
 #include <domain/gfx/resolve_classes.h>
 #include <domain/gfx/rhi.h>
@@ -64,15 +65,16 @@ gfx::Specialization resolve_specialization(bool foliage, bool light_cap, bool sp
 u32 resolve_diagnose_word(bool shadows) noexcept;
 gfx::Specialization resolve_diagnosed(gfx::Specialization spec, u32 diagnose) noexcept;
 // R213: whether a scene of these fires, lamps and props can light more lights than the cap
-// (`shadow_light_cap_compiled`, settings.h).
-bool scene_light_cap(std::span<const FireDesc> fires, std::span<const FireDesc> lamps,
-                     std::span<const SceneProp> props) noexcept;
-bool scene_light_cap(const SceneData& data) noexcept;
+// (`shadow_light_cap_compiled`, settings.h). R361: read from the lights the renderer will load,
+// so with `scene_lights` off (`RenderSettings::scene_lights`, `--no-lights`) as a scene of none.
+bool scene_light_cap(bool scene_lights, std::span<const FireDesc> fires,
+                     std::span<const FireDesc> lamps, std::span<const SceneProp> props) noexcept;
 // R347: `gfx::k_resolve_diagnose_hit_lamps` where a resolve made with `diagnose` (the word above,
 // zero with `direct`) traces shadows and the file names a fire or a lamp (`hit_lamps_compiled`),
-// else 0; the renderer and the early compile both ask it, with the same file.
-u32 scene_hit_lamps(bool traced, std::span<const FireDesc> fires, std::span<const FireDesc> lamps,
-                    std::span<const SceneProp> props) noexcept;
+// else 0; the renderer and the early compile both ask it, with the same file and the same
+// `scene_lights` (R361: off, nothing is lit, so no bit).
+u32 scene_hit_lamps(bool traced, bool scene_lights, std::span<const FireDesc> fires,
+                    std::span<const FireDesc> lamps, std::span<const SceneProp> props) noexcept;
 
 struct ResolveClassPlan {
   u32 classes = 0;  // gfx::ResolveClass bits the resolve draws; 0: the one fullscreen draw
@@ -128,7 +130,14 @@ ResolveClassPlan plan_resolve_classes(const ResolveClassFrame& frame, gfx::Pipel
 // One view's resolve as a draw per class of `plan`: the fullscreen triangle at each class's depth
 // (the viewport's depth range; the rectangle with the renderer's y flip, as every pass sets it),
 // the plain module's classes first. The bindless set and the push block are bound by the caller.
+// R406: with `zones` (the renderer's timer, given only under `renderer.frame.zones`), each class's
+// draw is a zone of its own inside the caller's `resolve` zone, named by its class and view
+// (`resolve_class_zone_name`); null, nothing is recorded.
 void record_resolve_class_draws(gfx::CommandList commands, const ResolveClassPlan& plan, u32 x,
-                                u32 y, u32 width, u32 height);
+                                u32 y, u32 width, u32 height, gfx::GpuTimer* zones = nullptr,
+                                u32 view = 0);
+// The zone a class's draw is timed in, for a view: `resolve sky` for view 0 (as the resolve's own
+// zone is `resolve`), `resolve sky.1` for view 1, and so on; "" past the classes or the views.
+const char* resolve_class_zone_name(u32 resolve_class, u32 view) noexcept;
 
 }  // namespace engine::renderer

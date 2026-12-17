@@ -7,6 +7,7 @@
 // commit.
 #include "../src/accumulation_pass.h"
 #include "../src/exposure_pass.h"
+#include "../src/white_balance_pass.h"
 
 #include <core/base/size_table.h>
 #include <systems/renderer/exposure.h>
@@ -20,4 +21,7 @@ ENGINE_EXPECT_SIZE(64, 8, renderer::AlphaCoverageParams);
 ENGINE_EXPECT_SIZE(20, 4, renderer::OverlayVertex);
 ENGINE_EXPECT_SIZE(32, 4, renderer::ExposureState);
 ENGINE_EXPECT_SIZE(96, 8, renderer::ExposureParams);
+// R391: the white balance's block (the encode reads its rows) and the sky dispatch's parameters.
+ENGINE_EXPECT_SIZE(272, 4, renderer::WhiteBalanceBlock);
+ENGINE_EXPECT_SIZE(144, 8, renderer::WhiteBalanceParams);
 ENGINE_EXPECT_SIZE(224, 8, renderer::AccumulateParams);  // R317: the second witness's state

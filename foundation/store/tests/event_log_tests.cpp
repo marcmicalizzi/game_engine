@@ -2,6 +2,7 @@
 #include <foundation/store/event_log.h>
 
 #include <doctest/doctest.h>
+#include <sqlite3.h>
 #include <test_temp_dir.h>
 
 #include <string>
@@ -530,6 +531,180 @@ TEST_CASE("store: a snapshot covers events another connection appended to its ti
   EventRecord fourth = make_event(3, 4, "four");
   REQUIRE(world.append(fourth) == Status::Ok);
   CHECK(fourth.sequence == 4);
+}
+
+namespace {
+
+// SQLite's commit hook (set through `Database::handle()`, the connection the wrapper hands out):
+// returning non-zero turns the COMMIT into a rollback, as a full disk or a lock held past the busy
+// timeout would refuse it. SQLite's own public API, so the store carries no hook for its tests.
+int refuse_commit(void*) { return 1; }
+
+void projection_at(EventLog& log, TileId tile, u64 entity, std::string_view blob) {
+  ProjectionRecord record;
+  record.entity = Id128::from_seed(21, entity);
+  record.tile = tile;
+  record.kind = 1;
+  record.version = entity;
+  record.blob = bytes_of(blob);
+  REQUIRE(log.upsert_projection(record) == Status::Ok);
+}
+
+}  // namespace
+
+// F35 (store.md, "Sequences after a rollback"): the per-tile sequence cache is a count of rows the
+// file holds, and a rollback takes rows back. A batch whose COMMIT failed, and a caller's own
+// transaction of single appends rolled back, each used to leave the cache past the file, so the
+// next append numbered the tile past a gap.
+TEST_CASE("store: a failed commit or a rolled-back append leaves no gap in a tile's sequences") {
+  Database db;
+  REQUIRE(db.open_memory() == Status::Ok);
+  EventLog log(db);
+  REQUIRE(log.open() == Status::Ok);
+
+  EventRecord first[] = {make_event(5, 1, "one"), make_event(5, 2, "two")};
+  REQUIRE(log.append(std::span<EventRecord>(first, 2)) == Status::Ok);
+  CHECK(first[1].sequence == 2);
+
+  // The batch's own commit fails: nothing of it is in the file, and the tile's next sequence is the
+  // one the batch was given first.
+  const u64 rollbacks_before = db.rollbacks();
+  sqlite3_commit_hook(db.handle(), &refuse_commit, nullptr);
+  EventRecord refused[] = {make_event(5, 3, "refused"), make_event(5, 4, "refused too")};
+  CHECK(log.append(std::span<EventRecord>(refused, 2)) != Status::Ok);
+  sqlite3_commit_hook(db.handle(), nullptr, nullptr);
+  CHECK(refused[1].sequence == 4);  // it was given 3 and 4, which now name nothing
+  CHECK(db.rollbacks() > rollbacks_before);
+  u64 count = 0;
+  REQUIRE(log.count_events(count) == Status::Ok);
+  CHECK(count == 2);
+  u64 next = 0;
+  REQUIRE(log.next_sequence(5, next) == Status::Ok);
+  CHECK(next == 3);
+  EventRecord third = make_event(5, 5, "three");
+  REQUIRE(log.append(third) == Status::Ok);
+  CHECK(third.sequence == 3);
+
+  // A tick's own transaction around single appends, rolled back by its owner: the log never sees
+  // the rollback except through the connection's count.
+  {
+    Transaction tick;
+    REQUIRE(db.begin(tick, true) == Status::Ok);
+    EventRecord a = make_event(5, 6, "taken back");
+    EventRecord b = make_event(5, 7, "taken back too");
+    REQUIRE(log.append(a) == Status::Ok);
+    REQUIRE(log.append(b) == Status::Ok);
+    CHECK(a.sequence == 4);
+    CHECK(b.sequence == 5);
+    tick.rollback();
+  }
+  EventRecord fourth = make_event(5, 8, "four");
+  REQUIRE(log.append(fourth) == Status::Ok);
+  CHECK(fourth.sequence == 4);
+
+  Seen seen;
+  REQUIRE(log.replay(5, 1, &collect_event, &seen) == Status::Ok);
+  REQUIRE(seen.sequences.size() == 4);
+  for (u32 i = 0; i < 4; ++i)
+    CHECK(seen.sequences[i] == i + 1);
+  CHECK(seen.payloads[2] == "three");
+  CHECK(seen.payloads[3] == "four");
+}
+
+// F35: a snapshot's sequence, the projections it packs and the row it writes are one transaction of
+// its own. The race that made it one (another connection writing between the statements) cannot be
+// staged on one thread without a hook in the store; what a case can hold is that it is a
+// transaction: inside a caller's, which the store does not nest, it is refused and writes nothing.
+TEST_CASE("store: a snapshot is one transaction of its own") {
+  Database db;
+  REQUIRE(db.open_memory() == Status::Ok);
+  EventLog log(db);
+  REQUIRE(log.open() == Status::Ok);
+  projection_at(log, 4, 1, "one");
+  EventRecord event = make_event(4, 1, "e");
+  REQUIRE(log.append(event) == Status::Ok);
+
+  {
+    Transaction outer;
+    REQUIRE(db.begin(outer, true) == Status::Ok);
+    SnapshotInfo refused;
+    CHECK(log.snapshot(4, 1, 1, refused) == Status::InvalidArgument);
+    CHECK(refused.record_count == 0);
+    outer.rollback();
+  }
+  SnapshotInfo none;
+  CHECK(log.load_snapshot(4, none, nullptr, nullptr) == Status::NotFound);
+
+  SnapshotInfo info;
+  REQUIRE(log.snapshot(4, 2, 2, info) == Status::Ok);
+  CHECK(info.sequence == 1);
+  CHECK(info.record_count == 1);
+  SnapshotInfo read;
+  REQUIRE(log.load_snapshot(4, read, nullptr, nullptr) == Status::Ok);
+  CHECK(read.sequence == 1);
+  CHECK(read.sim_tick == 2);
+}
+
+// F35 (store.md, "Restoring a snapshot"): a restore leaves the tile exactly as the snapshot has it.
+// It used to write the snapshot's rows over the table and leave the rest: a projection that came
+// into the tile after the snapshot stayed, and an entity that left the tile since was filed twice,
+// once under each tile, against "one (entity, kind) is one row".
+TEST_CASE("store: restoring a snapshot leaves the tile exactly as the snapshot has it") {
+  Database db;
+  REQUIRE(db.open_memory() == Status::Ok);
+  EventLog log(db);
+  REQUIRE(log.open() == Status::Ok);
+  projection_at(log, 30, 1, "stays");
+  projection_at(log, 30, 2, "leaves");
+  projection_at(log, 31, 9, "elsewhere");  // another tile's row, which the restore never touches
+  SnapshotInfo info;
+  REQUIRE(log.snapshot(30, 1, 1, info) == Status::Ok);
+  REQUIRE(info.record_count == 2);
+
+  // Since the snapshot: entity 1 changed in place, entity 2 moved to tile 31, entity 3 came in.
+  projection_at(log, 30, 1, "changed");
+  projection_at(log, 31, 2, "moved");
+  projection_at(log, 30, 3, "came in");
+
+  // A restore that fails changes nothing, the rows it cleared first included: tile 31 has rows and
+  // no snapshot, so its restore clears them and then finds nothing to write.
+  SnapshotInfo missing;
+  CHECK(log.restore_snapshot(31, missing) == Status::NotFound);
+  u64 count = 0;
+  REQUIRE(log.count_projections(31, count) == Status::Ok);
+  CHECK(count == 2);
+
+  SnapshotInfo restored;
+  REQUIRE(log.restore_snapshot(30, restored) == Status::Ok);
+  CHECK(restored.sequence == info.sequence);
+
+  Seen tile;
+  REQUIRE(log.projections_by_tile(30, &collect_projection, &tile) == Status::Ok);
+  REQUIRE(tile.entities.size() == 2);
+  ProjectionRecord loaded;
+  REQUIRE(log.load_projection(Id128::from_seed(21, 1), 1, loaded) == Status::Ok);
+  CHECK(loaded.tile == 30);
+  CHECK(std::string(reinterpret_cast<const char*>(loaded.blob.data()), loaded.blob.size()) ==
+        "stays");
+  REQUIRE(log.load_projection(Id128::from_seed(21, 2), 1, loaded) == Status::Ok);
+  CHECK(loaded.tile == 30);
+  CHECK(std::string(reinterpret_cast<const char*>(loaded.blob.data()), loaded.blob.size()) ==
+        "leaves");
+  CHECK(log.load_projection(Id128::from_seed(21, 3), 1, loaded) == Status::NotFound);
+
+  // Tile 31 holds its own row and no longer the entity that came back.
+  REQUIRE(log.count_projections(31, count) == Status::Ok);
+  CHECK(count == 1);
+  REQUIRE(log.load_projection(Id128::from_seed(21, 9), 1, loaded) == Status::Ok);
+  CHECK(loaded.tile == 31);
+  u64 total = 0;
+  Statement rows;
+  REQUIRE(db.prepare("SELECT count(*) FROM projections", rows) == Status::Ok);
+  bool row = false;
+  REQUIRE(rows.step(row) == Status::Ok);
+  REQUIRE(row);
+  total = static_cast<u64>(rows.column_i64(0));
+  CHECK(total == 3);
 }
 
 namespace {

@@ -157,6 +157,17 @@ bool in_outline(const Body& body, f32 x, f32 z) noexcept;
 // ground is at 0.
 f32 depth_at(std::span<const Body> bodies, const scene_gen::Ground& ground, WorldPos at) noexcept;
 
+// **The depth over a floor** (W307; water.md, "Wading"): the deepest of the bodies that hold the
+// point, of its level less `floor_m` — the height of what stands there, a walker's floor — never
+// below zero; 0 outside every body. A body holds the point as `depth_at` finds water: a closed body
+// in its outline, a body that fills in its region, and an open body in its outline or past it
+// where `ground`'s surface is below its level (the ground absent at 0, as `depth_at` reads it),
+// which is where the picture draws its plane. `depth_at` is this with `floor_m` the ground's
+// surface at the point; nothing else changes, and `depth_at`'s own answer is the one every other
+// reader keeps.
+f32 depth_over(std::span<const Body> bodies, const scene_gen::Ground& ground, WorldPos at,
+               f64 floor_m) noexcept;
+
 // **The surface as a mesh** (docs/subsystems/water.md, "The mesh"): the outline sampled every
 // `spacing` metres along its edge, and copies of it scaled towards the centre, `rings` of them
 // `spacing` apart along the ray through each sample, closed by a fan at the centre — so every ring
@@ -312,10 +323,19 @@ std::string body_file_stem(std::span<const u8> glb, std::span<const u8> map);
 
 // The generator's parameters, as the reader hands them: `{"bodies": [<WaterBody>...]}`, of which at
 // most one is open (a scene's sea is one plane at one level; `open` refuses a second with a
-// sentence). Its `expand` makes one mesh and one placement per body, in the block's order — mesh k
-// and instance k are body k, which is the contract the renderer's reader names a body's material by
-// — the instance at the body's centre and level, unrotated.
-JsonValue generator_params(std::span<const scene::WaterBody> bodies);
+// sentence). Its `expand` makes one mesh and one placement per body but a claimed one (below), in
+// the block's order — with none claimed, mesh k and instance k are body k, which is the contract
+// the renderer's reader names a body's material by — the instance at the body's centre and level,
+// unrotated.
+//
+// **A claimed body** (`claimed`, its index in `bodies`, as `"claimed"`; W227, water_live.md,
+// "Beside baked water"): the body a live domain starts from, which the domain draws. `open` reads
+// and checks it as every body (`read_body`, the one open body a scene), so every error names a body
+// by its place in the block; `expand` makes no mesh and no placement of it, so the meshes are the
+// other bodies' in the block's order, each placement naming its mesh. `k_no_claimed_body`: none.
+inline constexpr u32 k_no_claimed_body = ~0u;
+JsonValue generator_params(std::span<const scene::WaterBody> bodies,
+                           u32 claimed = k_no_claimed_body);
 
 // A sine and cosine in f64 from + - * / alone (a range reduction and a polynomial), so the circle's
 // points are the same bits on every toolchain; within 1e-15 of the true values.

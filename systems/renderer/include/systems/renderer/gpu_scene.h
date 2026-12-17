@@ -579,6 +579,7 @@ class GpuScene {
     bool after_carry_read = false;
   };
   bool prepare_tables(u32 slot, TableUpdate& out, std::string* error = nullptr);
+  bool tables_pending() const noexcept { return tables_changed_; }  // the next one writes (F45)
   // The mesh of instance `index`, prefix or tail; ~0 past the end and for a hole's null instance
   // (whose mesh is `null_mesh()`, one past the scene's). What a census or an id capture turns an
   // instance into, since `SceneData::instances` holds only the prefix.
@@ -654,6 +655,12 @@ class GpuScene {
   // A material row carries gfx::k_material_stochastic (R131): the resolve draws with its
   // `_stochastic` module, which only such a scene pays for.
   bool has_stochastic_materials() const noexcept { return has_stochastic_materials_; }
+  // R378 (scene_facts.h): the facts a tile's mesh brought that this scene's pipelines were not made
+  // for (`k_scene_fact_*`), drawn by their fallbacks as before, and how many (a mesh and a fact
+  // once a scene); written into the scene's facts record when the scene is destroyed, so the next
+  // load makes them before its first frame (`SceneData::undeclared_facts`).
+  u32 undeclared_facts() const noexcept { return undeclared_facts_; }
+  u32 undeclared_count() const noexcept { return undeclared_count_; }
   // Foliage optics in a material row, or a mesh room (a tile may hand one; R177, finding A7): the
   // resolve's family is made with the foliage lines; without, they fold out (resolve_classes.h).
   bool has_foliage_materials() const noexcept { return has_foliage_materials_; }
@@ -2190,6 +2197,14 @@ class GpuScene {
   u32 texture_frames_ = 3;  // frames a leaving texture stays: one more than can be in flight
   bool texture_refusal_said_ = false;
   Vector<u64> specular_refusals_said_;  // R234: meshes whose dropped reflectance was said, sorted
+  // R378: a tile's undeclared facts (gpu_scene_meshes.cpp): each (mesh, fact) counted once, sorted.
+  void take_undeclared_facts() noexcept;  // at create: the record's, under the mesh room
+  void note_undeclared(u64 mesh_identity, u32 fact);
+  void record_undeclared() noexcept;  // at destroy: into the record, best effort
+  Vector<u64> undeclared_said_;
+  std::string facts_record_;
+  u32 undeclared_facts_ = 0;
+  u32 undeclared_count_ = 0;
   mutable std::mutex texture_keys_mutex_;
   Vector<u64> texture_keys_;  // every key the table holds, sorted: `texture_resident`'s
   bool lay_out_mesh_slots(std::string* error);

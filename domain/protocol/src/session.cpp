@@ -1,3 +1,4 @@
+#include "strict_json.h"
 #include "subject_digest.h"
 
 #include <core/json/json.h>
@@ -472,8 +473,15 @@ bool Session::load_side_files(RpcError& error) {
       JsonValue value;
       ProposalBaseEntry base;
       schema::ReadContext ctx;
-      if (!parse_json(line, value).ok || !schema::from_json(base, value, ctx)) {
-        error = make_error(codes::k_io_error, path + ": a line that is not a ProposalBaseEntry");
+      // Strictly, as every side file is (strict_json.h): a base line holding `record` twice would
+      // change the proposal's merge base by the key's order.
+      const JsonParseResult parsed = detail::parse_strict_json(line, value);
+      if (!parsed.ok || !schema::from_json(base, value, ctx)) {
+        error = make_error(codes::k_io_error,
+                           path + ": " +
+                               (parsed.duplicate_key.empty()
+                                    ? std::string("a line that is not a ProposalBaseEntry")
+                                    : detail::strict_json_error(parsed)));
         return false;
       }
       ProposalTable::note_base(*entry, base.id, base.record ? &*base.record : nullptr);

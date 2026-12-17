@@ -445,4 +445,4 @@ horizon, since a pool is seen from wherever its street is in view.
 3. **Later, not proposed with an id**: a tile's lamp table (C) once a city's lamps are a generator's
    or a tiled document's (needs B); the far field's baked pools on the far ground (needs a measure of
    what the fade drops); far lamps unshadowed past a distance; the photometric profile renderer.md
-   describes ("What a photometric file would need").
+   describes ("What a photometric file needed").

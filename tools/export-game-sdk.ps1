@@ -37,8 +37,8 @@
                   a two-second recorded walk for offscreen runs; content/materials/, the material
                   pack with its LICENSES.md, when this checkout has one fetched
                   (tools/fetch-materials.ps1)
-    tools/        build-module.ps1, run-game.ps1 and package-game.ps1 (the tree's own script,
-                  which runs from this layout) with tools/lib/
+    tools/        build-module.ps1, run-game.ps1, package-game.ps1 (the tree's own script,
+                  which runs from this layout) and session-power.ps1 (T373) with tools/lib/
     sdk.json      the engine commit and whether it was dirty, the preset, the CPU baseline, the
                   hotload ABI version, the export date, the scenes carried
     README.md     what the folder is, the three commands, where the contract is documented
@@ -297,8 +297,15 @@ $session['recorded_by'] = 'synthetic: tools/export-game-sdk.ps1 (a walk for offs
 $session['scene'] = [ordered]@{ scene = ''; mesh = ''; procedural = ''; grid = 0; grid_instances = 0 }
 $session['start'] = [ordered]@{ position = @(0.0, 300.0, 0.0); yaw = 0.0; pitch = -0.2 }
 $session['ticks'] = 480
+# The walk block's version is the walker's own, read from its header: a recording at any other is
+# refused whole, and a number kept here went stale the first time the version moved without it
+# (W307, 2026-12-13: version 4, and this file still wrote 3).
+$walkHeaderFile = Join-Path $Root 'apps/engine_view/walk.h'
+if (-not (Test-Path -LiteralPath $walkHeaderFile)) { Refuse "no $walkHeaderFile to take the walk version from" }
+if ((Get-Content -LiteralPath $walkHeaderFile -Raw) -notmatch 'k_walk_version\s*=\s*(\d+)\s*;') { Refuse "$walkHeaderFile names no k_walk_version" }
+$walkVersion = [int]$Matches[1]
 $session['walk'] = [ordered]@{
-  version = 3; height = 1.8; radius = 0.3; eye_height = 1.65; speed = 1.5; sprint = 5.0
+  version = $walkVersion; height = 1.8; radius = 0.3; eye_height = 1.65; speed = 1.5; sprint = 5.0
   max_slope_deg = 40.0; step_height = 0.35; gravity = 9.81; jump_speed = 4.0
   collision = [ordered]@{ spacing_m = 1.0; radius_tiles = 1.5; max_tiles = 2; mesh_error_m = 0.05; ground_error_m = 0.05; max_refreshes = 2 }
   start_walking = $true
@@ -315,6 +322,10 @@ Copy-Item -LiteralPath (Join-Path $Root 'tools/sdk/build-module.ps1') -Destinati
 Copy-Item -LiteralPath (Join-Path $Root 'tools/sdk/run-game.ps1') -Destination (Join-Path $OutDir 'tools') -Force
 Copy-Item -LiteralPath (Join-Path $Root 'tools/package-game.ps1') -Destination (Join-Path $OutDir 'tools') -Force
 Copy-Item -LiteralPath (Join-Path $Root 'tools/lib/GameContent.psm1') -Destination (Join-Path $OutDir 'tools/lib') -Force
+# T373: the card's watts beside a session, for a game's launcher (bench.md, "The card's watts beside a
+# window session").
+Copy-Item -LiteralPath (Join-Path $Root 'tools/session-power.ps1') -Destination (Join-Path $OutDir 'tools') -Force
+Copy-Item -LiteralPath (Join-Path $Root 'tools/lib/BoardPower.psm1') -Destination (Join-Path $OutDir 'tools/lib') -Force
 
 # ---- sdk.json: what this SDK is --------------------------------------------------------------
 
@@ -388,6 +399,7 @@ at the commit above. The headers in ``include/foundation/hotload/`` are the cont
 tools/build-module.ps1 -Source <dir of .cpp and .schema> -Out <file.dll>
 tools/run-game.ps1     -Module <file.dll> -Scene content/test-scenes/desert-endless/scene.json [-Report report.json] [-Offscreen [-Frames n]]
 tools/package-game.ps1 -ModuleDll <file.dll> -Scene <scene.json> [-Out <zip>]
+& tools/session-power.ps1 -Report <report.json> -Command <engine-view> -ArgumentList @(...)   # the card's watts over a session's frames
 `````
 
 Run the worked example first: ``tools/run-game.ps1 -Module bin/game/walk_poc.dll -Scene content/test-scenes/desert-endless/scene.json``

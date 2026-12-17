@@ -625,22 +625,9 @@ static const float k_field_lean_gust = 0.8;
 static const float k_field_flutter = 0.25;
 static const float k_field_flutter_gust = 0.35;
 
-uint field_hash(uint x) {  // lowbias32, as flora_motion.cpp's hash32
-  x ^= x >> 16;
-  x *= 0x7feb352du;
-  x ^= x >> 15;
-  x *= 0x846ca68bu;
-  x ^= x >> 16;
-  return x;
-}
-
-// The instance's seed from its placement alone — its cell and its offset into it — so a whole read
-// and a streamed one, which place it at the same bits, give each blade the same phase.
-uint field_seed(InstanceDesc instance) {
-  uint h = field_hash(uint(instance.cell.x) * 0x9e3779b9u ^ asuint(instance.rows[0].w));
-  h = field_hash(h ^ (uint(instance.cell.z) * 0x85ebca6bu) ^ asuint(instance.rows[2].w));
-  return field_hash(h ^ asuint(instance.rows[1].w));
-}
+// The blade's hash, the instance's seed and the hand-off's keep (`field_hash`, `field_seed`,
+// `field_blade_hash`, `field_part_kept`) are field_rest.slang's: the cull pass runs the same keep
+// to leave out a pair whose every part this pass would collapse (G285).
 
 #ifdef FIELD_TRAIL
 // ---- the walker's trail (W222; gfx/flora_motion.h, `trail_lean`, the CPU mirror operation for
@@ -718,8 +705,7 @@ void field_vertex(MeshDesc mesh, InstanceDesc instance, DeformDesc deform, uint 
   const float4 blade = ((float4*)deform.joints)[part];  // root xyz, length
   // The blade's own hash, from its root's bits and its instance's placement: its phase below, and
   // its place in the hand-off's order.
-  const uint h = field_hash(field_hash(asuint(blade.x) * 0x9e3779b9u ^ asuint(blade.z)) ^
-                            asuint(blade.y) ^ field_seed(instance));
+  const uint h = field_blade_hash(blade, field_seed(instance));
   // ---- the hand-off by distance (G136; renderer.md, "The hand-off by distance"): a patch placed
   // as its near form and its card keeps the share of its parts its role and its root's distance
   // from the eye say (scene.slang, `handoff_keep`; for its first frames, its load-in age too), in
@@ -727,15 +713,15 @@ void field_vertex(MeshDesc mesh, InstanceDesc instance, DeformDesc deform, uint 
   // keep goes to the part's root: zero area, so no rasterizer and no ray meets it. Every vertex of
   // a part reads the same root, so the part goes whole. G272: a patch the density share thins
   // (scene.slang, `handoff_density`) is kept by the same order, with or without a role; G278: an
-  // edge cell's share by its root's place in the patch's square (`handoff_density_at`).
-  if ((instance.flags & k_instance_handoff_mask) != 0 || handoff_thinned(instance)) {
-    const float3 root_at = instance_point(instance, instance_from_eye(instance, field.eye), blade.xyz);
-    const float keep = handoff_keep(instance, length(root_at), handoff_age(instance, asuint(field.push.w)), blade.xz);
-    const float order = float(field_hash(h ^ 0x68e31da4u) >> 8) * (1.0 / 16777216.0);
-    if (!(order < keep)) {
-      position = blade.xyz;
-      return;
-    }
+  // edge cell's share by its root's place in the patch's square (`handoff_density_at`). G285: the
+  // keep is field_rest.slang's `field_part_kept`, which the cull pass calls too: this block's eye
+  // and clock (`field.eye`, `push.w`) are the ones the renderer writes into the cull's blocks
+  // (`CullParams::eye`, `handoff_tick`), from the same frame origin and `GpuScene::handoff_tick`.
+  if (field_keep_applies(instance) &&
+      !field_part_kept(instance, instance_from_eye(instance, field.eye), asuint(field.push.w),
+                       blade, h)) {
+    position = blade.xyz;
+    return;
   }
   if (fraction == 0) return;  // the root stays where it is
   const float strength = field.wind.z;

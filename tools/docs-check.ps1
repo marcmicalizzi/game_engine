@@ -24,8 +24,10 @@
     roadmap     docs/roadmap.md's item ids are unique, every id a "Depends on" cell names is a
                 row, a done row names what closed it (an ADR, a commit, a dated status note), a
                 blocked row says by what, every row has a Where link, State, Effort and
-                Reasoning use the page's own vocabulary, and no row whose first cell is an item
-                id stands outside an item table, where none of this would read it.
+                Reasoning use the page's own vocabulary, no row whose first cell is an item
+                id stands outside an item table, where none of this would read it, and a
+                proposed ADR that a done row cites has an acceptance row (one whose item begins
+                'Accept ADR-NNNN'), so a decision built and waiting on the owner is on a list.
     readme      the root README.md exists, names every layer directory and every engine_app(),
                 and links AGENTS.md, the plan, ADR, subsystems and experiments indexes, and the
                 roadmap when there is one; its layout table names every engine_module() in its
@@ -971,6 +973,8 @@ if (Test-Path -LiteralPath $roadmapPath) {
     $roadmapRows.Add([pscustomobject]@{
       Id        = $id
       Line      = $i + 1
+      Text      = $line
+      Item      = Get-RoadmapCell $cells $columns 'Item'
       State     = Get-RoadmapCell $cells $columns 'State'
       Depends   = Get-RoadmapCell $cells $columns 'Depends on'
       Effort    = Get-RoadmapCell $cells $columns 'Effort'
@@ -1017,6 +1021,33 @@ if (Test-Path -LiteralPath $roadmapPath) {
     if (-not $row.Where.Contains('](')) {
       Add-Problem $roadmapPath $row.Line 'roadmap' "$($row.Id) has no Where link: the plan section, ADR, experiment or page to read"
     }
+  }
+
+  # A proposed ADR that a done row cites has its acceptance row (roadmap T255). The page's rule is
+  # that a proposed ADR whose decision is built shows twice, the built item done and its acceptance
+  # a row of its own blocked on the owner's review, so the decisions waiting on the owner are a list
+  # someone can read and not a word in a work row's state. Nothing read the rule, and on 2026-11-30
+  # twenty-two of thirty-three proposed ADRs had no such row. A done row cites an ADR when any of its
+  # cells names it (ADR-NNNN) or links its file. An acceptance row is one whose item begins
+  # 'Accept ADR-NNNN' ('Accept ADR-NNNN and ADR-MMMM' for several): only the ADRs at the head of its
+  # item are the ones it accepts, so a row that mentions another ADR further on does not stand for
+  # that one. A proposed ADR no done row cites (a design still being written) owes no row here.
+  $acceptanceRows = @{}   # ADR number -> the id of the row that accepts it
+  foreach ($row in $roadmapRows) {
+    if ($row.Item -match '^Accept\s+(ADR-\d{4}(?:\s*(?:,|and)\s*ADR-\d{4})*)') {
+      foreach ($m in [regex]::Matches($Matches[1], 'ADR-(\d{4})')) {
+        $acceptanceRows[[int]$m.Groups[1].Value] = $row.Id
+      }
+    }
+  }
+  foreach ($number in ($adrs.Keys | Sort-Object)) {
+    if ($adrs[$number].Status -ne 'Proposed' -or $acceptanceRows.ContainsKey($number)) { continue }
+    $n = '{0:0000}' -f $number
+    $cites = 'ADR-' + $n + '(?!\d)|adr/' + $n + '-'
+    $citing = @($roadmapRows | Where-Object { $_.State -match '^done\b' -and $_.Text -match $cites })
+    if ($citing.Count -eq 0) { continue }
+    $which = if ($citing.Count -eq 1) { "the done row $($citing[0].Id) cites it" } else { "the done rows $(($citing | ForEach-Object { $_.Id }) -join ', ') cite it" }
+    Add-Problem $roadmapPath $citing[0].Line 'roadmap' "ADR-$n is proposed and $which, but no acceptance row names it: add a row whose item begins 'Accept ADR-$n', blocked on the owner's review, naming what was built under it and what accepting it settles"
   }
 }
 

@@ -112,7 +112,15 @@ bool TiledArea::create(const DomainDesc& desc, const TileRanges& ranges, std::st
   tiles_y_ = (ny + off_y_ + k_tile_cells - 1) / k_tile_cells;
   tiles_.clear();
   tiles_.resize(tiles_x_ * tiles_y_);
+  // What a steady tick would otherwise grow (W336): the check's three readings a tile each, and the
+  // decisions, of which one check queues at most a wake for a sleeping tile and a settle for an
+  // awake one, each once, and which are applied before the next check reads.
+  const u32 count = tile_count();
+  check_within_.assign(count, u8{1});
+  check_needed_.assign(count, u8{0});
+  check_speeds_.assign(count, 0.0);
   pending_.clear();
+  pending_.reserve(2u * count);
   account_ = {};
   pages_made_ = 0;
   return true;
@@ -540,10 +548,14 @@ void TiledArea::check(const TileTick& tk) {
   };
   // First every awake tile's reading: whether it stands within the bound, its fastest wave, and the
   // needs it makes. A neighbour an awake tile needs does not settle at this check; a sleeping one
-  // is woken at apply_at.
-  Vector<u8> within_all(tile_count(), u8{1});
-  Vector<u8> needed(tile_count(), u8{0});
-  Vector<f64> speeds(tile_count(), 0.0);
+  // is woken at apply_at. The three lists were made at `create` and are refilled here: `assign`
+  // reuses their capacity, so a check allocates nothing (W336).
+  Vector<u8>& within_all = check_within_;
+  Vector<u8>& needed = check_needed_;
+  Vector<f64>& speeds = check_speeds_;
+  within_all.assign(tile_count(), u8{1});
+  needed.assign(tile_count(), u8{0});
+  speeds.assign(tile_count(), 0.0);
   for (u32 i = 0; i < tile_count(); ++i) {
     Tile& t = tiles_[i];
     if (!t.awake) continue;

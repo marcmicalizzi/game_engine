@@ -52,7 +52,7 @@ the baseline cards and 4,096 Vulkan's floor). A side under 16,384 can still pass
 limit is lower: `gfx` holds every 2D image it makes to the device's own `maxImageDimension2D`
 (T191, `image_extent_fits` in `create_image_2d` and `create_sampled_image_levels`, so both
 uploads), refused with the image's extent and the limit in the message. `write_texture_file` refuses
-the same and writes through `io::write_file_atomic`.
+the same and writes through `io::publish_file` ([io](io.md#writing-a-file)): a held file of the same bytes is taken as written, and one of other bytes is retried, short waits first, for at most 160 ms.
 
 ## Formats per slot, and why
 
@@ -263,7 +263,10 @@ and the reason the cache key names nothing about the machine. What holds it:
   double precision. Encoding is a binary search over the thresholds, so it is exact rounding of the
   true curve up to the tables' own float rounding, and decoding then encoding is the identity on
   every code. The test checks every entry against `std::pow` to within an ulp — a check that the
-  table was typed right, not a dependency on the library.
+  table was typed right, not a dependency on the library. The lint's `libm` rule (roadmap T248,
+  [geometry](geometry.md#the-same-bytes-from-every-toolchain)) refuses a C library transcendental
+  in this module's engine code; the one reviewed use is the build report's PSNR, which no byte of
+  a texture reads.
 - **The filter is a polynomial**, evaluated with IEEE arithmetic in one order; with contraction off
   tree-wide every compiler computes the same floats. Normalizing a normal is a division by a
   `sqrt`, which IEEE requires to be correctly rounded.

@@ -199,6 +199,35 @@ An interface of the world's (`systems/world`), reached by a game module through 
 
 **What budget makes the shown move possible** is therefore *floor + flight's forms + the larger near field*, and *+ the smaller one* to leave the origin intact until the eye has gone. A place's near field in bytes is the number this page cannot give: T129's table does not split what a place names from what the scene holds, because today the scene holds everything. It is the first measurement of the build.
 
+### Warming a place ahead of a move that may not happen (the owner, 2026-12-14; roadmap W367)
+
+The shown move above warms its destination only once the move has begun. The owner asked for the warm as a thing of its own: "as the player gets near one [a portal], a developer may want to start warming the area on the other side of the portal in advance so that the area transitions cleanly into a sufficiently loaded environment without a load screen or a start from farthest lod", in "different levels", with the warm able to "prioritize warming the shaders, pipelines, and objects that will be in the immediate field of view first", and "the same for scripted fast-travels or scene changes". A sketch, like the table above, and not a schema.
+
+**The request.** `warm_begin` carries where the player would arrive (one or more poses: a `WorldPos`, a heading and a field of view; in this world, or a scene file and a pose in it), the **level** asked, and optionally a time after which it lapses if not renewed. It gives back a handle and an estimate from the session's measured rates: the seconds to each level, the bytes each holds by kind, and the level the budget will grant. `warm_status` (`read_only`) gives the level reached and the seconds to the next; `warm_cancel` lets it all go. **When to ask is the game's**: a portal's approach, a script's fast travel and a cutscene's cut are a game's code making this call; a volume declared in the scene that makes it with no code is a later convenience, not a second mechanism. A `travel_begin` may name a warm's handle, and then its estimate is only what the warm has not done: the shown move is a warm at the top level with a traversal, and the two are one mechanism.
+
+**The levels**, each holding what the one before it holds:
+
+| Level | What is ready | What it holds | What arriving then costs |
+|---|---|---|---|
+| `pipelines` | The destination's shader modules and pipelines, made by ADR-0087's queue from the facts its regions declare | Pipelines only, a size roadmap R404 measures | The content's whole read, with no compile on the way |
+| `cached` | Also everything derived that the destination names is built (tiles, clusters, textures) and its files are read ahead | Nothing in a pool: the builds are on disk and the reads in the system's cache | A read at the measured rate, and no build |
+| `view` | Also what the arrival's view draws is resident at that view's own detail (its geometry's pages at the cut the pose selects, its textures at the levels that cut samples, the collision under the arrival point), admitted and not drawn, holding no pairs | The view's share of the place's near field | Nothing in view; the rest arrives as streaming does, coarser first |
+| `ring` | Also the rest of the `ready_ring`: the shown move's `ready` | The place's near field | Nothing |
+
+**In view first, at every level.** The order is the arrival pose's: the pipelines of the facts its view's content declares, then that view's things nearest first and at the detail the pose will select (the cut `geometry::lod_selects` gives for a camera is computed without drawing), then outward by angle from the heading, then what is behind. With several poses named (a portal with two exits) they are taken in turn; with a point and no heading the order is by distance. So a warm cut short by the move itself has done the part the first frame needs.
+
+**It is a hint, and the budget says so.** A warm's holdings are a preload observer's share under the governor, ranked below everything drawn and below every move begun: under pressure they are the first released, a level at a time from the top, and the status says which level stands. Asked for more than the budget holds, a warm is **granted at the highest level that fits and says so**, where a shown move is refused with the bytes: the player may never go through, so a lesser warm is better than none, and `pipelines` and `cached` hold almost nothing. A warm takes nothing from what is drawn, its hand-overs go through the frame's allowance like any other, and no frame waits for it.
+
+**What it buys at a cut.** A door, a portal or a teleport at `view` draws its first frame at the destination with everything in view at its own detail: no load screen, and no start from the far tier. What was behind the player arrives over the next frames within the allowance (and a region whose pipelines are late keeps its coarser look, ADR-0087 decision 6). At `pipelines` alone the arrival is the far tier refining with no compile in it, which is already the difference between a hitch and none on a machine whose cache lacks the destination's water.
+
+**A scene change** is the same request with a scene file as the destination. Content is addressed by its hash, so what the two scenes share is held once and the warm brings the difference; the facts for its pipelines are read from the scene's own derived node (roadmap R378). Two scenes read whole both resident is the same budget statement as two near fields above.
+
+**What it is not.** A portal seen through draws its far side, which is a second view in the frame and the renderer's to design; a warm at `ring` is what that would stand on. Nothing here predicts a move the game has not named.
+
+**Where it follows the sources and where it does not.** A destination loaded before the player is there is Unreal's streaming source activated "at the location that a player will teleport to" with its Loaded state, and Cesium's `preloadFlightDestinations`; ordering by heading is the angle term. Both are in the table above. Neither page read describes a level short of loaded or an order by the arrival's own view, so the four levels and the view-first order are this page's own, to be held by counts when built: per warm the level asked, granted and reached, the seconds to each, the bytes by kind, and at the arrival the things the first frame wanted and lacked and the pipelines made after it.
+
+**What is already on the roadmap for it.** A jump that waits for its landing's ground (W239) and the renderer's layout built at a jump's target before the cut (W263) are the first two pieces of `view` for the ground alone; the pipeline queue and its warm (R402, R403) are `pipelines`, for which a warm request is one more centre of the reach, ahead of the player's own. The rest stands on the budget, the governor and the travel interface, none of them built and ADR-0063 not yet accepted.
+
 ## What must be restructured first
 
 In order. "Buys" is from T129's table and is the **most** the step can return; the share a place actually names is not measured.

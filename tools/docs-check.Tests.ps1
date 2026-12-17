@@ -9,7 +9,8 @@
   line — checks that it passes, and then breaks it one way at a time: a module with no page, a
   page with no module, a link to nothing, an anchor that is not a heading, a status the template
   does not allow, an ADR nobody indexed, a module the README's table leaves out, a dated line
-  older than the ledger's newest note. Each case asserts the
+  older than the ledger's newest note, a proposed ADR a done row cites with no acceptance row.
+  Each case asserts the
   message *and* that the run failed, because a check that reports a problem and exits 0 is worse
   than no check at all.
 
@@ -603,6 +604,66 @@ Layers: `core/` and `apps/`; `engine-cli` is the client. See [docs/plan/README.m
   Remove-Item -LiteralPath (Join-Path $root 'docs/roadmap.md')
   Set-FixtureFile $root 'README.md' ((Get-Content -LiteralPath (Join-Path $root 'README.md') -Raw).Replace("- [docs/roadmap.md](docs/roadmap.md)`n", ''))
   Test-Passes 'a tree with no roadmap owes no link to one' $root
+
+  # Roadmap T255: a proposed ADR that a done row cites has an acceptance row, one whose item begins
+  # 'Accept ADR-NNNN'. The fixture's two ADRs are accepted (R1 is done and cites ADR-0001, and owes
+  # nothing); each case adds a third, proposed, and rows that cite it. T1 is line 20.
+  Write-Host 'case: a proposed ADR and its acceptance row'
+  function Add-ProposedAdr([string]$root, [int]$number) {
+    $n = '{0:0000}' -f $number
+    Set-FixtureFile $root "docs/adr/$n-decision-$number.md" "# ADR-${n}: Decision $number`n`n- **Status:** Proposed`n- **Date:** 2026-01-0$number`n"
+    Add-FixtureLine $root 'docs/adr/README.md' "| [$n]($n-decision-$number.md) | Decision $number | Proposed |`n"
+  }
+  $citedByT1 = 'done (2026-01-02, 2ce98b21; ADR-0003 proposed)'
+
+  $root = New-Fixture
+  Add-ProposedAdr $root 3
+  Set-FixtureRoadmap $root 'done (2026-01-02, 2ce98b21)' $citedByT1
+  Test-Reports 'a proposed ADR a done row cites, with no acceptance row, is named at that row' $root `
+    "docs/roadmap.md:20: [roadmap] ADR-0003 is proposed and the done row T1 cites it, but no acceptance row names it: add a row whose item begins 'Accept ADR-0003'"
+  Add-FixtureLine $root 'docs/roadmap.md' "| T3 | Accept ADR-0003 | blocked (the owner's review) | T1 | S | design | [ADR-0003](adr/0003-decision-3.md) |`n"
+  Test-Passes 'and with its acceptance row it passes' $root
+
+  $root = New-Fixture
+  Add-ProposedAdr $root 3
+  Set-FixtureRoadmap $root '[E1](experiments/e1-thing.md)' '[the decision](adr/0003-decision-3.md)'
+  Test-Reports 'a done row that only links the ADR''s file cites it' $root `
+    'docs/roadmap.md:20: [roadmap] ADR-0003 is proposed and the done row T1 cites it'
+
+  $root = New-Fixture
+  Add-ProposedAdr $root 3
+  Set-FixtureFile $root 'docs/roadmap.md' ($fixtureRoadmap.Replace('done (ADR-0001)', 'done (ADR-0001, ADR-0003)').Replace('done (2026-01-02, 2ce98b21)', $citedByT1))
+  Test-Reports 'every done row that cites it is named, at the first one''s line' $root `
+    'docs/roadmap.md:13: [roadmap] ADR-0003 is proposed and the done rows R1, T1 cite it'
+  $result = Invoke-Check $root
+  Test-That 'and it is one problem, not one a citing row' { $result.Out -match 'docs-check: 1 problem\(s\)' }
+
+  $root = New-Fixture
+  Add-ProposedAdr $root 3
+  Set-FixtureRoadmap $root 'done (2026-01-02, 2ce98b21)' $citedByT1
+  Add-FixtureLine $root 'docs/roadmap.md' "| T3 | The owner's look at ADR-0003 | blocked (the owner's review) | T1 | S | design | [ADR-0003](adr/0003-decision-3.md) |`n"
+  Test-Reports 'a row that names the ADR but does not begin Accept is not its acceptance' $root `
+    'ADR-0003 is proposed and the done row T1 cites it, but no acceptance row names it'
+
+  $root = New-Fixture
+  Add-ProposedAdr $root 3
+  Set-FixtureRoadmap $root 'done (2026-01-02, 2ce98b21)' $citedByT1
+  Add-FixtureLine $root 'docs/roadmap.md' "| T3 | Accept ADR-0001: the first decision, which ADR-0003 builds on | blocked (the owner's review) | T1 | S | design | [ADR-0001](adr/0001-first-decision.md) |`n"
+  Test-Reports 'an acceptance row accepts only the ADRs at the head of its item' $root `
+    'ADR-0003 is proposed and the done row T1 cites it, but no acceptance row names it'
+
+  $root = New-Fixture
+  Add-ProposedAdr $root 3
+  Add-ProposedAdr $root 4
+  Set-FixtureRoadmap $root 'done (2026-01-02, 2ce98b21)' 'done (2026-01-02, 2ce98b21; ADR-0003 and ADR-0004 proposed)'
+  Test-Reports 'each proposed ADR is its own problem' $root 'ADR-0004 is proposed and the done row T1 cites it'
+  Add-FixtureLine $root 'docs/roadmap.md' "| T3 | Accept ADR-0003 and ADR-0004: two decisions | blocked (the owner's review) | T1 | S | design | [ADR-0003](adr/0003-decision-3.md) |`n"
+  Test-Passes 'one acceptance row may name several ADRs at its head' $root
+
+  $root = New-Fixture
+  Add-ProposedAdr $root 3
+  Set-FixtureRoadmap $root '| R2 | The shape |' '| R2 | The shape, after ADR-0003 |'
+  Test-Passes 'a proposed ADR that only an open row cites owes no acceptance row yet' $root
 
   Write-Host 'case: code-to-doc citations'
   # The fixture's source files spell a page `<name>@MD@`, turned into `.md` as the file is written,

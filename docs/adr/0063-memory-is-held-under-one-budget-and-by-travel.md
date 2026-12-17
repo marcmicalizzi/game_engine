@@ -1,7 +1,7 @@
 # ADR-0063: Memory is held under one budget and by travel, and fast travel has a covered form and a shown one
 
 - **Status:** Proposed
-- **Date:** 2026-11-14
+- **Date:** 2026-11-14; decision 6's warm added 2026-12-14 (roadmap W367), the record still proposed
 - **Plan references:** docs/plan/04-renderer.md §4.9 (streaming and residency: one budget policy with per-type floors, tile predictions from observer velocity), docs/plan/03-data-model.md §3.7 (the spatial partition), docs/plan/05-simulation.md §5.4 (tiers over the observer set)
 - **Docs touched:** `docs/experiments/streaming-by-travel.md` (the design, its sources and its derivations)
 
@@ -36,6 +36,7 @@ The alternatives on the table, for each of the three things to decide:
    - **Covered** (`cover` true): release to the floor all the destination does not also name, load with the whole machine, arrive settled. The peak is the floor plus the larger place, never the sum. A session's first load is this call from nowhere.
    - **Shown** (`cover` false): a preload observer at the destination builds and admits without drawing; the traversal plays in the world under decision 4; the destination's tiles enter the scene at the frame's allowance as the eye approaches. If the budget does not hold both places, the origin's near field is released at departure; if it does not hold the destination beside the floor, the call is **refused with the bytes** and the covered form is the answer.
    - **Late is never hidden.** A shown move whose destination is not ready at the traversal's end holds in flight's forms by default (`on_late: hold`) and says how late; the game may ask for its cover instead. The engine never stalls a frame to finish a load.
+   - **A warm is the same preload asked for before any move** (added 2026-12-14 on the owner's ask, before this record's review): `warm_begin` names where the player would arrive (poses in this world, or a scene and a pose in it) and one of four levels (`pipelines`, `cached`, `view`, `ring`), and is worked in the arrival view's order, what that view draws first. It is a hint: ranked under everything drawn and every move begun, released first under pressure, and granted at the highest level the budget holds instead of being refused. A `travel_begin` may name a warm's handle and keeps what it did. When to ask is the game's (a portal's approach, a scripted travel, a scene change).
 7. **Nothing here reads a generator.** The budget is the process's; the envelope reads a scene's `world` block, observers and measured times; a scene with no world block has the budget and no envelope.
 
 ## Consequences

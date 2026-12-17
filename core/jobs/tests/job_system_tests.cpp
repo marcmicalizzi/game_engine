@@ -312,6 +312,67 @@ TEST_CASE("JobSystem: stats() may be read while workers run, and only grows") {
   CHECK(grew_only.load());
 }
 
+// The outside thread's wait counts fruitless looks, not jobs (T254; jobs.md, "How an outside thread
+// waits"). Its loop used to count every look towards 256, so after its 256th job it blocked with
+// thousands of its group's still queued. The one worker is parked in a gate job until every job of
+// the group has run, so the waiting thread is the only one that can take them: it runs them all,
+// and the count it ran is a count, not a race. On the old rule it stops at 256 and blocks; the gate
+// then gives up at its deadline, the worker runs the rest, and the case fails by the count. The
+// deadline is only that bound: nothing is asserted about when anything happened.
+TEST_CASE("JobSystem: an outside thread's wait runs its group's jobs until none is queued") {
+  JobSystemConfig config;
+  config.performance_workers = 1;
+  config.efficiency_workers = 1;
+  config.pin_threads = false;
+  config.queue_capacity = 1 << 14;  // the whole group in the guest deque: no job runs inline
+  JobSystem js(config);
+  static constexpr u32 k_jobs = 10000;  // static: the captureless gate below reads it
+
+  struct Gate {
+    std::atomic<u32> ran{0};
+    std::atomic<bool> started{false};
+    std::atomic<bool> gave_up{false};
+  } gate;
+  const Job gate_job{[](void* p) {
+                       auto* g = static_cast<Gate*>(p);
+                       g->started.store(true, std::memory_order_release);
+                       const auto until =
+                           std::chrono::steady_clock::now() + std::chrono::seconds(20);
+                       while (g->ran.load(std::memory_order_acquire) < k_jobs) {
+                         if (std::chrono::steady_clock::now() >= until) {
+                           g->gave_up.store(true, std::memory_order_relaxed);
+                           return;
+                         }
+                         platform::pause_cpu();
+                       }
+                     },
+                     &gate, nullptr};
+  Counter gate_counter;
+  js.schedule(Pool::Performance, std::span<const Job>(&gate_job, 1), gate_counter);
+  // The worker has taken the gate before the group is queued: from here it runs nothing else
+  // until the gate opens.
+  while (!gate.started.load(std::memory_order_acquire))
+    std::this_thread::yield();
+
+  const Job job{[](void* p) { static_cast<Gate*>(p)->ran.fetch_add(1, std::memory_order_release); },
+                &gate, nullptr};
+  std::vector<Job> jobs(k_jobs, job);
+  const JobSystemStats before = js.stats();
+  Counter counter;
+  js.schedule(Pool::Performance, std::span<const Job>(jobs.data(), jobs.size()), counter);
+  js.wait(counter);
+  js.wait(gate_counter);
+  const JobSystemStats after = js.stats();
+
+  const u64 helped =
+      (after.helper_runs - before.helper_runs) - (after.inline_runs - before.inline_runs);
+  MESSAGE("the waiting thread ran " << helped << " of " << k_jobs << " jobs; the gate "
+                                    << std::string(gate.gave_up.load() ? "gave up" : "opened"));
+  CHECK(gate.ran.load() == k_jobs);
+  CHECK(after.inline_runs == before.inline_runs);
+  CHECK(helped > 256);
+}
+
 // A counter on the waiter's stack, destroyed the moment it reads as done (T193): the last signal
 // marks a notify in flight with its decrement, so done() waits for the notify to return, and
 // remaining() never shows the mark. Thousands of short-lived counters, each waited by spinning

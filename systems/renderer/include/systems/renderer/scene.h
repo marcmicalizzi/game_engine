@@ -18,6 +18,7 @@
 #include <core/json/json_value.h>
 #include <core/math/math.h>
 #include <domain/assets/gltf.h>
+#include <domain/assets/photometric.h>
 #include <domain/content_build/class_reads.h>
 #include <domain/geometry/cluster_file.h>
 #include <domain/geometry/cluster_lod.h>
@@ -501,6 +502,17 @@ struct PropCollider {
   Quat turn{};
   u16 parts = 1;
 };
+// **A lamp's photometric web** (R389; fire.h's `read_lamp_web`; renderer.md, "A lamp's
+// photometric web"): one fixture's file as a scene's lamps name it, read and resampled once
+// however many lamps name it, and uploaded by the renderer as one image. `path` is the file as
+// resolved against the scene's directory, which is what makes two names of one file one web.
+struct LampWeb {
+  std::string path;
+  assets::WebImage image;
+  f64 flux_lm = 0.0;    // the file's own flux, which a lamp's `flux_lm` scales to
+  f64 cut_deg = 180.0;  // the γ past which the image is dark: the bounding cone's outer angle
+};
+
 struct SceneProp {
   std::string name;
   u32 mesh = 0;
@@ -805,6 +817,9 @@ struct SceneDesc {
   // The file's `lamps` (`engine.scene.Lamp`, fire.h's `read_lamp`), at their world positions, at
   // most `k_max_lamps`. Empty: none.
   Vector<FireDesc> lamps;
+  // The photometric webs the file's lamps and its props' lamps name (R389), each once; a lamp's
+  // `FireDesc::web` is its index here plus one. Empty: no lamp names a profile.
+  Vector<LampWeb> lamp_webs;
   // Where on the Earth the scene is (`engine.scene.Georeference`, W186; scene_gen's
   // georeference.h), its form checked and nothing in it read. Null: the file says nothing of it.
   std::optional<scene::Georeference> georeference;
@@ -818,6 +833,9 @@ struct SceneDesc {
   // (`SceneFileOptions::live_water`, R266): its description as the file gave it, for the start
   // state, with no mesh and no instance made of it. Null otherwise: every body is drawn.
   std::optional<scene::WaterBody> live_water_start;
+  // Why the host cannot run that domain, when its answer to `SceneFileOptions::live_water_trial`
+  // was no (W227): the start body is then drawn baked, as every other body is. Empty otherwise.
+  std::string live_water_refused;
   // ---- content classes (C64; renderer.md, "Content classes at load") ---------------------------
   // **The policy the scene is made under** (ADR-0073 decision 5): every instance is decided on it
   // when it is admitted (`admit_instance`), before its mesh's geometry is read. `agent-default`
@@ -871,6 +889,18 @@ struct SceneFileOptions {
   // keeps its description in `SceneDesc::live_water_start`. False, and with a baked tier: every
   // body is drawn as it always was.
   bool live_water = false;
+  // **Whether the host can run that domain, asked before its body is claimed** (W227;
+  // water_live.md, "Beside baked water"; ADR-0081 decision 12). With `live_water`, the water stage
+  // asks `runs` once, for the first `Live` area, where the read would claim its start body (a body
+  // of that name that is not a grid; the reader's one rule) because the file has a grid body to
+  // draw it, before it decides the claim: no, with `why`, and the body is drawn baked and `why`
+  // kept as `SceneDesc::live_water_refused`. The host's own answer (engine-view tries the domain's
+  // step on its device), so the reader names no capability. Null: claimed as R266 left it.
+  struct LiveWaterTrial {
+    bool (*runs)(const void* context, const scene::LiveWater& area, std::string& why) = nullptr;
+    const void* context = nullptr;
+  };
+  LiveWaterTrial live_water_trial;
   // **The host looks at a mixed area live** (W335; docs/experiments/water-tile-bodies.md): only
   // engine-view with `water_live.mixed.look` on says so. A channel with a point inside an area
   // whose tier is `Mixed` then has no instance (its mesh and description stay, for the walker's and
@@ -1227,6 +1257,13 @@ struct SceneData {
   // ... or declare their own reflectance (`tile_meshes_specular`, R234): the resolve keeps its
   // declared lines from the first frame, as the masked pipelines are kept.
   bool tile_meshes_specular = false;
+  // **What a tile's mesh brought undeclared in a session before** (R378; scene_facts.h): the
+  // facts record's `undeclared` bits (`k_scene_fact_*`), which a GPU scene with a mesh room makes
+  // its pipelines for from its first frame, and the record's path, where it records what a tile
+  // brings undeclared in this one (`GpuScene::undeclared_facts`). Set by `load_scene` for a scene
+  // whose generators hand meshes (`read_undeclared_facts`); empty and zero otherwise.
+  std::string facts_record;
+  u32 undeclared_facts = 0;
   // A streamed world's own instances (`AuthoredStreaming`): what was streamed and what kept, and
   // the most pairs one tile of them holds in its innermost form — the least room a tail must have,
   // which `GpuScene::create` accounts with the prefix and the terrain rings' slots before anything
@@ -1269,7 +1306,7 @@ struct SceneData {
   // `still_wind`.
   Vector<f32> still_from;
   // Per source mesh, its mean lean at each of k_flora_lean_curve_points loads, its parts held as
-  // the pose holds them (lora_lean_curve): what a from-calm form and a far tile lean by. Empty:
+  // the pose holds them (flora_lean_curve): what a from-calm form and a far tile lean by. Empty:
   // none.
   Vector<f32> lean_curve;
   // Per loaded instance, the plane under its rim its seat fitted (`SceneInstance::slope`, G201
@@ -1309,6 +1346,7 @@ struct SceneData {
   // `FireSet`.
   Vector<FireDesc> fires;
   Vector<FireDesc> lamps;
+  Vector<LampWeb> lamp_webs;  // R389: the webs they name, uploaded by `SceneRenderer::create`
   // Carried from the `SceneDesc`: where on the Earth the scene is (W186), for `render.scenes` and
   // tools; the picture never reads it.
   std::optional<scene::Georeference> georeference;
@@ -1316,6 +1354,7 @@ struct SceneData {
   // carries the capability; the renderer reads nothing of it.
   Vector<scene::LiveWater> live_water;
   std::optional<scene::WaterBody> live_water_start;  // `SceneDesc::live_water_start` (R266)
+  std::string live_water_refused;                    // `SceneDesc::live_water_refused` (W227)
   // ---- what the scene was made under (C64; docs/content-classes.md, "What decided at
   // instantiation means") -----------------------------------------------------------------------
   // The policy it was loaded with (`SceneDesc::view_policy`), its game caps resolved against

@@ -340,6 +340,30 @@ function cycle() local t = {} t.self = t return t end
   }
 }
 
+TEST_CASE("scripting results: a vector with a component that is not finite is refused") {
+  // A vector's components are float32 numbers, so they get the check a number gets: nan and inf
+  // have no JSON form, at the top level or inside a table (roadmap F35).
+  ScriptContext context;
+  const ScriptId id = must_load(context, "vectors.luau", R"(
+function finite() return vector.create(1.5, -2, 0) end
+function nan_x() return vector.create(0 / 0, 2, 3) end
+function inf_y() return vector.create(1, math.huge, 3) end
+function neg_inf_z() return vector.create(1, 2, -math.huge) end
+function nested() return { at = { vector.create(1, 2, 3), vector.create(1, 0 / 0, 3) } } end
+)");
+  JsonValue out;
+  REQUIRE(call(context, id, "finite", &out) == Status::Ok);
+  CHECK(render(out) == "[1.5,-2,0]");
+
+  for (const char* bad : {"nan_x", "inf_y", "neg_inf_z", "nested"}) {
+    INFO(bad);
+    CHECK(call(context, id, bad, &out) == Status::InvalidArgument);
+    INFO(context.last_error().message);
+    CHECK(context.last_error().message.find("vector") != std::string::npos);
+    CHECK(context.last_error().message.find("not finite") != std::string::npos);
+  }
+}
+
 TEST_CASE("scripting arguments: numbers, strings and JSON arrive, and JSON is read-only") {
   ScriptContext context;
   const ScriptId id = must_load(context, "args.luau", R"(

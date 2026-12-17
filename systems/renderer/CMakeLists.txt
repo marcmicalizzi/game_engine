@@ -45,6 +45,12 @@ engine_module(NAME renderer LAYER systems
           src/scene_ground_plan.cpp src/sway_forms.cpp src/source_images.cpp
           src/resolve_classes.cpp src/early_pipelines.cpp src/temporal_change.cpp src/texture_feedback.cpp
           src/exposure_pass.cpp
+          # R391: the white balance, a frame pass under renderer.display.white.
+          src/white_balance_pass.cpp
+          # R377: a scene's pipelines as one list, the resolve chosen once (scene_pipeline_list.h).
+          src/scene_pipeline_list.cpp
+          # R378: the scene's facts, a derived node written at the content build (scene_facts.h).
+          src/scene_facts.cpp
           # R252: the frame steps' registration, call and commit (frame_step.h, ADR-0081).
           src/frame_step.cpp
           # R207: the micromaps' bake keyed, stored and read back (micromap_cache.h).
@@ -54,7 +60,7 @@ engine_module(NAME renderer LAYER systems
 # feedback (R172), which includes material.slang the same way; the eye's adaptation (R168), which
 # includes sky.slang for the sky's blocks.
 engine_shaders(NAME renderer SOURCES shaders/frame_encode.slang shaders/accumulate.slang
-               shaders/texture_feedback.slang shaders/exposure.slang)
+               shaders/texture_feedback.slang shaders/exposure.slang shaders/white_balance.slang)
 if(TARGET engine_shaders_renderer)
   target_link_libraries(engine_renderer PRIVATE engine_shaders_renderer)
 endif()
@@ -78,8 +84,12 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     # R236: a material mapped by its surface's own facing.
                     tests/projected_material_tests.cpp
                     tests/dynamic_instances_tests.cpp tests/fire_tests.cpp tests/lamp_tests.cpp
+                    # R389: a lamp's photometric web, read, carried and drawn.
+                    tests/lamp_web_tests.cpp
                     # R347: the lamps at the bounce's and the reflection's hits.
                     tests/hit_lamps_tests.cpp
+                    # R346: the reference path tracer lights the frame's lamps.
+                    tests/reference_lamps_tests.cpp
                     # R71: a smooth surface reflects the scene (content/test-scenes/glass-street).
                     tests/surface_reflect_tests.cpp
                     # R257: what a reflection can see when the eye cannot (content/test-scenes/glass-reach).
@@ -99,6 +109,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     # The caster policy's untraced species under a traced picture (R110).
                     tests/untraced_tests.cpp
                     tests/handoff_tests.cpp
+                    # The pairs the keep drops whole leave the cut and change no picture (G285).
+                    tests/sward_cut_tests.cpp
                     # The steps between the sward's levels, measured (G236).
                     tests/sward_steps_tests.cpp
                     # The far field at rest: past a distance the sward stands still, takes no pool
@@ -182,6 +194,12 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/resolve_class_tests.cpp
                     # R205: the resolve's pipeline started from the scene file, taken at creation.
                     tests/early_pipelines_tests.cpp
+                    # R377: the device's creations are the scene's list, and none after the first
+                    # frame but a late registration's.
+                    tests/scene_pipeline_list_tests.cpp
+                    # R378: the scene's facts record: its bytes, its key, a load that opens no mesh
+                    # file with it, and a tile's undeclared fact counted and made the next load.
+                    tests/scene_facts_tests.cpp
                     # R4 stage 1: the Hi-Z and the depth image made only for a frame that reads them.
                     tests/frame_targets_tests.cpp
                     # R168: the eye's adaptation's model on the CPU (exposure.h); no device.
@@ -231,7 +249,9 @@ if(TARGET engine::sky)
        # erg's sky at its slowest hours in float, 8- and 10-bit targets, measured along its lines.
        tests/banding_tests.cpp
        # R168: the eye's adaptation walked from noon into a room with one door and out again.
-       tests/exposure_tests.cpp)
+       tests/exposure_tests.cpp
+       # R391: the white balance, off, declared and from the sky.
+       tests/white_balance_tests.cpp)
 endif()
 # Five CTest tests over the one executable (renderer.1 to renderer.5, the files dealt by
 # cmake/test-costs.txt's seconds and the rest by name): the whole suite outgrew one test's GPU work

@@ -4,7 +4,9 @@
 // renderer.md "Lamps") are fires' lights with no flame: read, kept, placed and lit here too.
 
 #include <core/math/deterministic.h>
+#include <domain/assets/photometric.h>
 #include <domain/gfx/visibility_resolve.h>
+#include <foundation/io/vfs.h>
 #include <systems/renderer/fire.h>
 #include <systems/renderer/lighting.h>
 #include <systems/renderer/scene.h>
@@ -13,6 +15,8 @@
 #include <cmath>
 #include <scene_fire.h>
 #include <string>
+#include <string_view>
+#include <utility>
 
 namespace engine::renderer {
 
@@ -95,8 +99,54 @@ bool read_lamp(const scene::Lamp& in, FireDesc& out, std::string* error) {
     return fail("outer_cone_deg is not in (0, 180)");
   if (!in_range(in.inner_cone_deg, 0.0f, in.outer_cone_deg))
     return fail("inner_cone_deg is not in [0, outer_cone_deg]");
+  // A photometric web (R389): the web is the lamp's candela and its cone, so a block that also
+  // names either is refused rather than one of the two silently ignored; and the web's own fields
+  // on a lamp without one are an author's slip, as a cone on a point lamp is.
+  const bool webbed = !in.profile.empty();
+  if (!std::isfinite(in.c0_axis.x) || !std::isfinite(in.c0_axis.y) || !std::isfinite(in.c0_axis.z))
+    return fail("c0_axis is not three finite numbers");
+  const f64 cx = static_cast<f64>(in.c0_axis.x);
+  const f64 cy = static_cast<f64>(in.c0_axis.y);
+  const f64 cz = static_cast<f64>(in.c0_axis.z);
+  const bool c0_named = cx != 0.0 || cy != 0.0 || cz != 0.0;
+  if (!webbed && (c0_named || in.flux_lm != 0.0f))
+    return fail("c0_axis and flux_lm are read only with a profile");
+  if (webbed) {
+    if (in.intensity != 40.0f)
+      return fail(
+          "intensity is not read with a profile (the web gives the candela): leave it "
+          "out, or name flux_lm");
+    if (in.inner_cone_deg != 0.0f || in.outer_cone_deg != 45.0f)
+      return fail(
+          "inner_cone_deg and outer_cone_deg are not read with a profile (the web is "
+          "the cone): leave them out");
+    if (!in_range(in.flux_lm, 0.0f, 1.0e7f)) return fail("flux_lm is not in [0, 1e7]");
+  }
   out = FireDesc{};
-  if (spot) {
+  if (webbed) {
+    // The nadir: the direction, or straight down; the C0 axis made exactly perpendicular to it in
+    // f64, or the basis's own first axis (gfx::web_axis_basis) where the block names none.
+    const f64 nx = spot ? dx / length : 0.0;
+    const f64 ny = spot ? dy / length : -1.0;
+    const f64 nz = spot ? dz / length : 0.0;
+    out.direction = Vec3{static_cast<f32>(nx), static_cast<f32>(ny), static_cast<f32>(nz)};
+    if (c0_named) {
+      const f64 c_length = std::sqrt(cx * cx + cy * cy + cz * cz);
+      if (!(c_length >= 1.0e-6)) return fail("c0_axis is too short to have one");
+      const f64 along = (cx * nx + cy * ny + cz * nz) / c_length;
+      if (std::fabs(along) > 0.017452406437283512)  // sin 1 degree
+        return fail("c0_axis is not within a degree of perpendicular to the direction");
+      const f64 px = cx / c_length - nx * along;
+      const f64 py = cy / c_length - ny * along;
+      const f64 pz = cz / c_length - nz * along;
+      const f64 p_length = std::sqrt(px * px + py * py + pz * pz);
+      out.c0_axis = Vec3{static_cast<f32>(px / p_length), static_cast<f32>(py / p_length),
+                         static_cast<f32>(pz / p_length)};
+    } else {
+      Vec3 second{};
+      gfx::web_axis_basis(out.direction, out.c0_axis, second);
+    }
+  } else if (spot) {
     constexpr f64 k_degree = 3.14159265358979323846 / 180.0;
     out.direction = Vec3{static_cast<f32>(dx / length), static_cast<f32>(dy / length),
                          static_cast<f32>(dz / length)};
@@ -123,9 +173,62 @@ bool read_lamp(const scene::Lamp& in, FireDesc& out, std::string* error) {
   return true;
 }
 
+bool read_lamp_web(const scene::Lamp& in, std::string_view scene_dir, Vector<LampWeb>& webs,
+                   FireDesc& out, std::string* error) {
+  if (in.profile.empty()) return true;
+  const auto fail = [&](const std::string& what) {
+    if (error != nullptr) *error = "profile: " + what;
+    return false;
+  };
+  const std::string path =
+      io::is_absolute_path(in.profile) ? in.profile : io::join_path(scene_dir, in.profile);
+  u32 index = webs.size();
+  for (u32 i = 0; i < webs.size(); ++i) {
+    if (webs[i].path == path) {
+      index = i;
+      break;
+    }
+  }
+  if (index == webs.size()) {
+    LampWeb web;
+    web.path = path;
+    assets::PhotometricWeb table;
+    std::string why;
+    if (!assets::read_photometric_web(path, table, &why)) return fail(why);
+    if (!assets::resample_web(table, web.image, &why)) return fail(path + ": " + why);
+    web.flux_lm = assets::web_flux_lm(table);
+    // The cone that bounds the web, for a pipeline made without its constant: to the first row
+    // of the image past the last one with light in it, softened over ten degrees inside.
+    u32 last_lit = 0;
+    for (u32 r = 0; r < gfx::k_web_rows; ++r) {
+      for (u32 j = 0; j < gfx::k_web_columns; ++j) {
+        if (web.image.halves[r * gfx::k_web_columns + j] != 0u) last_lit = r;
+      }
+    }
+    web.cut_deg = std::min(180.0, static_cast<f64>(last_lit + 1u) * (180.0 / 128.0));
+    webs.push_back(std::move(web));
+  }
+  const LampWeb& web = webs[index];
+  f64 peak = static_cast<f64>(web.image.peak_cd);
+  if (in.flux_lm > 0.0f) {
+    if (!(web.flux_lm > 0.0)) return fail(path + ": the web gives no light to scale to flux_lm");
+    peak *= static_cast<f64>(in.flux_lm) / web.flux_lm;
+  }
+  if (!(peak <= 1.0e7))
+    return fail(path + ": a peak of " + std::to_string(peak) + " cd, past the 1e7 a lamp takes");
+  constexpr f64 k_degree = 3.14159265358979323846 / 180.0;
+  out.web = index + 1u;
+  out.intensity = static_cast<f32>(peak);
+  out.cos_outer = static_cast<f32>(std::cos(web.cut_deg * k_degree));
+  out.cos_inner = static_cast<f32>(std::cos(std::max(0.0, web.cut_deg - 10.0) * k_degree));
+  return true;
+}
+
 bool read_scene_lamps(const scene::Scene& file, const std::string& path, SceneDesc& out,
                       std::string& error) {
   out.lamps.clear();
+  out.lamp_webs.clear();
+  const std::string_view dir = io::parent_path(path);
   if (file.lamps.size() > k_max_lamps) {
     error = path + ": lamps: " + std::to_string(file.lamps.size()) + " lamps, more than the " +
             std::to_string(k_max_lamps) + " a frame lights";
@@ -134,7 +237,8 @@ bool read_scene_lamps(const scene::Scene& file, const std::string& path, SceneDe
   for (u32 i = 0; i < file.lamps.size(); ++i) {
     FireDesc lamp;
     std::string why;
-    if (!read_lamp(file.lamps[i], lamp, &why)) {
+    if (!read_lamp(file.lamps[i], lamp, &why) ||
+        !read_lamp_web(file.lamps[i], dir, out.lamp_webs, lamp, &why)) {
       error = path + ": lamps " + std::to_string(i) + " (\"" + file.lamps[i].name + "\"): " + why;
       return false;
     }
@@ -260,6 +364,9 @@ FrameFire burn_lamp(const FireDesc& desc, const WorldPos& base, f32 scale, f32 u
   out.direction = desc.direction;
   out.cos_inner = desc.cos_inner;
   out.cos_outer = desc.cos_outer;
+  // A web (R389): its slot as bound, and its C0 axis, turned by the caller with the direction.
+  out.web = desc.web;
+  out.c0_axis = desc.c0_axis;
   return out;
 }
 
@@ -303,6 +410,12 @@ u32 add_lamp_lights(std::span<const FrameFire> lamps, const WorldPos& eye,
       // beside the cone's cosines in the same vector.
       light.direction_type = Vec4{l.direction, gfx::k_light_spot};
       light.spot = Vec4{l.cos_inner, l.cos_outer, l.radius_m, 0.0f};
+      // A web (R389): its word in spot.w, the cone beside it the one that bounds the web. The
+      // angle is taken here, each frame, from the axes as placed: a few lamps' atan2, no state.
+      if (l.web != 0u) {
+        const u32 turns = gfx::web_axis_turns16(l.direction, l.c0_axis);
+        light.spot.w = gfx::web_light_word(l.web - 1u, turns);
+      }
     } else {
       light.direction_type = Vec4{0.0f, 0.0f, 0.0f, gfx::k_light_point};
       light.spot = Vec4{0.0f, 0.0f, l.radius_m, 0.0f};  // the globe: shadow rays stop at its glass
@@ -406,6 +519,24 @@ void FireSet::place_at(const SceneInstance& instance, const FireDesc& desc, u32 
         p.direction = turned_axis * (1.0f / turned_length);
     }
   }
+  // A web's C0 axis (R389) turns the same way and is then made perpendicular to the turned nadir
+  // again (a scale that is not uniform tilts the two apart); where that leaves nothing, the
+  // basis's own first axis, as an unnamed one is.
+  if (desc.web != 0u) {
+    const Vec3 scaled_c0{desc.c0_axis.x * t.scale.x, desc.c0_axis.y * t.scale.y,
+                         desc.c0_axis.z * t.scale.z};
+    const Vec3 turned_c0 = rotate(t.rotation, scaled_c0);
+    const f32 along = dot(turned_c0, p.direction);
+    const Vec3 lift = p.direction * along;  // one call a statement (MSVC's by-value miscompile)
+    const Vec3 across = turned_c0 - lift;
+    const f32 across_length = std::sqrt(dot(across, across));
+    if (across_length > 1e-6f && std::isfinite(across_length)) {
+      p.c0_axis = across * (1.0f / across_length);
+    } else {
+      Vec3 second{};
+      gfx::web_axis_basis(p.direction, p.c0_axis, second);
+    }
+  }
   out.push_back(p);
 }
 
@@ -443,7 +574,23 @@ void FireSet::burn_lamps(f32 units, Vector<FrameFire>& out) const {
   for (const Placed& p : placed_lamps_) {
     out.push_back(burn_lamp(prop_lamps_[p.desc], p.base, p.scale, units));
     out.back().direction = p.direction;  // the cone turned with its instance (place_at)
+    out.back().c0_axis = p.c0_axis;      // and a web's C0 axis with it (R389)
   }
+}
+
+void FireSet::bind_webs(std::span<const u32> slots) noexcept {
+  // `reset` copied each lamp's index plus one; here it becomes its image's slot plus one, or 0 —
+  // the bounding cone — for an index with no slot or a slot the light's word cannot hold.
+  const auto bind = [&](FireDesc& lamp) {
+    if (lamp.web == 0u) return;
+    const u32 index = lamp.web - 1u;
+    const bool held = index < slots.size() && slots[index] <= gfx::k_web_max_slot;
+    lamp.web = held ? slots[index] + 1u : 0u;
+  };
+  for (FireDesc& lamp : fixed_lamps_)
+    bind(lamp);
+  for (FireDesc& lamp : prop_lamps_)
+    bind(lamp);
 }
 
 }  // namespace engine::renderer

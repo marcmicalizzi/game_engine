@@ -109,6 +109,10 @@ struct Flown {
   std::string first;             // the first frames that allocated, for the message
   std::string allocation_sites;  // debug child output, printed only when zero is violated
   std::string provider;          // the last record's `reconstruction.provider`
+  // R289: the second flight's records whose `gpu_frame` carries `zones_ns`, and what building that
+  // flight's records allocated (the summary's `measured[].record_allocations`; ~0 when absent).
+  u32 zone_records = 0;
+  u64 record_allocations = ~u64{0};
   JsonValue summary;
 };
 
@@ -163,6 +167,10 @@ Flown fly(const test::TempDir& tmp, const std::string& name, const std::string& 
       if (const JsonValue* provider = rec->find("provider"); provider != nullptr)
         out.provider = provider->as_string();
     }
+    const JsonValue* gpu = value.find("gpu_frame");
+    const JsonValue* zones = gpu != nullptr && gpu->is_object() ? gpu->find("zones_ns") : nullptr;
+    if (zones != nullptr && zones->is_object() && number(value, "repeat") == k_repeats - 1)
+      ++out.zone_records;
     const u64 a = number(value, "allocations");
     const u64 b = number(value, "buffers");
     REQUIRE_MESSAGE(a != ~u64{0}, "a record without `allocations`: " << line.substr(0, 200));
@@ -186,6 +194,20 @@ Flown fly(const test::TempDir& tmp, const std::string& name, const std::string& 
   // The summary's block is the records' totals.
   CHECK(number(*loop, "allocations") == out.first_allocations + out.allocations);
   CHECK(number(*loop, "buffers") == out.first_buffers + out.buffers);
+  // R377 (gfx.md, "Pipelines after the first frame"): and no pipeline made in play, in either
+  // flight. The summary is written after both, so its count covers every frame.
+  const JsonValue* load = out.summary.find("load");
+  REQUIRE_MESSAGE((load != nullptr && load->find("pipelines") != nullptr),
+                  "the summary has no load.pipelines block");
+  CHECK_MESSAGE(number(*load->find("pipelines"), "after_first_frame") == 0,
+                name << ": pipelines made after the first frame: "
+                     << write_json(*load->find("pipelines"), JsonWriteOptions{.pretty = false}));
+  if (const JsonValue* windows = out.summary.find("measured"); windows != nullptr) {
+    for (usize w = 0; w < windows->size(); ++w) {
+      if (number((*windows)[w], "repeat") == k_repeats - 1)
+        out.record_allocations = number((*windows)[w], "record_allocations");
+    }
+  }
   const JsonValue* device = out.summary.find("device");
   REQUIRE(device != nullptr);
   CHECK_FALSE(device->as_string().empty());
@@ -272,6 +294,52 @@ TEST_CASE("frame loop: the desert overlook with a listener allocates nothing in 
   CHECK(flown.buffers == 0);
 }
 
+// Roadmap R289 (docs/experiments/frame-waits-on-the-card.md, "17. The zones on every record"):
+// what `renderer.frame.zones` costs a flight, the same flight with the switch off and on. The
+// record is built outside the frame-loop count by design, so the frame-loop count alone would hold
+// nothing of this row: the flight counts what building each repeat's records allocated
+// (`MeasuredWindow::record_allocations`), and of the second flight — the measured one, whose
+// records meet no zone name for the file's first time — this case holds: off, the records carry no
+// zones and building them allocates the figure below, which is what the base's `frame_record` made
+// (R289 adds one test of an empty span to that path and nothing else); on, every record carries
+// `zones_ns` and each costs exactly three allocations more (the three lists; the names are
+// `std::string`, outside the engine's count, and none is new to the file). Either way the frame
+// itself allocates nothing and makes no buffer. A device whose timer has no zones carries none and
+// says so; then the "on" figure is not judged.
+TEST_CASE(
+    "frame loop: the desert overlook with its zones on allocates nothing in its second flight" *
+    doctest::skip()) {
+  // Engine allocations building one record of the overlook's second flight with the zones off:
+  // none (2026-12-11, msvc-debug on the RTX 5090, R289's night: 0 for 96 records off, 288 on).
+  constexpr u64 k_record_allocations_off = 0;
+  const test::TempDir tmp("engine_view_frame_loop_zones");
+  const std::string file = overlook_scene(tmp);
+  if (file.empty()) return;
+  const std::string path = committed_dir("desert-overlook") + "/camera-path.json";
+  const Flown off = fly(tmp, "desert-overlook zones off", file, path,
+                        {"--tunable", "renderer.frame.zones=false"});
+  if (!off.ran) return;
+  const Flown on =
+      fly(tmp, "desert-overlook zones on", file, path, {"--tunable", "renderer.frame.zones=true"});
+  if (!on.ran) return;
+  MESSAGE("building the second flight's "
+          << k_frames << " records allocated " << off.record_allocations << " with the zones off, "
+          << on.record_allocations << " on; " << on.zone_records << " of them carried zones_ns");
+  for (const Flown* flown : {&off, &on}) {
+    CHECK_MESSAGE(flown->allocations == 0, flown->first << '\n' << flown->allocation_sites);
+    CHECK(flown->buffers == 0);
+    REQUIRE(flown->record_allocations != ~u64{0});  // the summary says what the records cost
+  }
+  CHECK(off.zone_records == 0u);
+  CHECK(off.record_allocations == k_frames * k_record_allocations_off);
+  if (on.zone_records == 0) {
+    MESSAGE(
+        "no record carries zones_ns: this device's timer has no zones; the on side stands alone");
+    return;
+  }
+  CHECK(on.zone_records == k_frames);
+  CHECK(on.record_allocations == off.record_allocations + 3 * u64{k_frames});
+}
 // Roadmap R158 (renderer.md, "Sampling over time: the accumulation"): with the engine's own
 // accumulation on, its images are made at load and at a resize and nothing in a frame, and its
 // inputs (the motion pass, last frame's buffers, the moved table) keep what they had. The same
@@ -756,17 +824,23 @@ TEST_CASE("frame loop: a streamed world's swaying trees round a standing camera 
 // other frame allocates or makes a buffer. **No worker decides which frame a tile lands in**: the
 // placements are built inside the frame's update (`world.placements.max_builds=0`), and an
 // offscreen frame waits for the ground's rebuild, so the flight is a function of its frames. **The
-// first flight's frames with nothing arrived are reported, not asserted** (roadmap F41, F43): the
-// renderer's own first-flight growth is not an arrival in the record and lands on a frame chosen by
-// timing — the ray-tracing chain's capacity step is chosen from a read-back two frames late (frame
-// 162 of the meadow's 1920x1080 walk, two frames after an arrival, whose three buffers were made on
-// the frame's thread by a path not known), and another three-buffer step whose cause is not known
-// landed on frame 7 in a release flight and on an arrival in a debug one. The world ring's lists,
-// which grew on such frames to the walk's high-water mark, are held by `world: a walk grows none of
-// the ring's lists past what configure reserved`; the ground's reserve (F28) and the tail
-// admission's (F41) fall on arrival frames and are held by the renderer's `world tiles: no
-// hand-over grows a list on the frame's thread` and `tail budget: more blocks than any commit
-// before grow no list past the declared tiles`.
+// first flight's frames with nothing arrived are held at zero too** (roadmap F45, 2026-12-11): the
+// one per-frame path F43 left there, the visible list's runs laid out again by their policy with no
+// run dropped (three buffers and one allocation, frame 152 of a debug flight of the meadow's
+// 1920x1080 walk, inferred for frames 7 and 162 of a release one), now waits up to two frames (what
+// the policy's projection covers) for a frame already allocating or arriving, retires into no list
+// (`StepDeferral`, renderer.md, "The frame loop allocates nothing"). **At this case's size the runs
+// cannot step**: they start at the pair stride, 36,864 entries (measured 2026-12-11; 49,152 with
+// five times the scatters), under the policy's one step of 65,536, which is the least it lays out
+// and the stride the most. So the assertion holds what F41 and F43 reserved, and the runs' step is
+// held by `runs' step: headroom waits for a busy frame, at most the window, and a drop does not`
+// and the meadow's flights. The runs' block of the summary is reported, and no frame of either
+// flight may reach the picture with a pair dropped (`drop_frames` above `redraws`). The world
+// ring's lists, which grew on such frames to the walk's high-water mark, are held by `world: a
+// walk grows none of the ring's lists past what configure reserved`; the ground's reserve (F28)
+// and the tail admission's (F41) fall on arrival frames and are held by the renderer's `world
+// tiles: no hand-over grows a list on the frame's thread` and `tail budget: more blocks than any
+// commit before grow no list past the declared tiles`.
 TEST_CASE("frame loop: a walk over a sward on the world's tiles allocates only as tiles arrive" *
           doctest::skip()) {
   const test::TempDir tmp("engine_view_frame_loop_sward_walk");
@@ -828,7 +902,7 @@ TEST_CASE("frame loop: a walk over a sward on the world's tiles allocates only a
       at_arrivals += repeat == 1 ? a : 0u;
       continue;
     }
-    // The first flight's: reported, not asserted (the comment above says why).
+    // The first flight's are held at zero since F45 (the comment above says why).
     (repeat == 0 ? first_outside : outside) += a;
     (repeat == 0 ? first_outside_buffers : outside_buffers) += b;
     if (a > 0 || b > 0) {
@@ -837,13 +911,21 @@ TEST_CASE("frame loop: a walk over a sward on the world's tiles allocates only a
             ": " + std::to_string(a) + " allocations, " + std::to_string(b) + " buffers";
     }
   }
-  MESSAGE("first flight (reported): " << arrivals[0] << " of " << frames
-                                      << " frames with an arrival; " << first_outside
-                                      << " allocations and " << first_outside_buffers
-                                      << " buffers outside them [" << first_listed << "]");
+  MESSAGE("first flight: " << arrivals[0] << " of " << frames << " frames with an arrival; "
+                           << first_outside << " allocations and " << first_outside_buffers
+                           << " buffers outside them [" << first_listed << "]");
   MESSAGE("second flight: " << arrivals[1] << " of " << frames << " frames with an arrival, "
                             << at_arrivals << " allocations in them; " << outside
                             << " allocations and " << outside_buffers << " buffers outside them");
+  // The runs' block over both flights and their warm-ups (`renderer::runs_summary`; F45).
+  const JsonValue* runs = flown.summary.find("runs");
+  REQUIRE_MESSAGE(runs != nullptr, "the summary has no runs block");
+  const u64 drop_frames = count(*runs, "drop_frames");
+  const u64 redraws = count(*runs, "redraws");
+  MESSAGE("runs: capacity " << count(*runs, "capacity") << ", " << count(*runs, "drops_total")
+                            << " entries dropped in " << drop_frames << " frames, " << redraws
+                            << " redrawn, " << count(*runs, "deferred") << " steps waited ("
+                            << count(*runs, "deferred_late") << " to the window's end)");
   CHECK(frames == k_frames);
   // The premise: tiles came and went in both flights, so the second is not a standing camera's.
   CHECK(arrivals[0] > 0);
@@ -853,6 +935,12 @@ TEST_CASE("frame loop: a walk over a sward on the world's tiles allocates only a
   CHECK(frames - arrivals[1] >= frames / 2);
   CHECK_MESSAGE(outside == 0, listed << '\n' << flown.allocation_sites);
   CHECK(outside_buffers == 0);
+  // F45: the first flight's too, and no frame reached the picture with a pair dropped (a dropping
+  // attempt that was not drawn again; renderer.md, "The visible list's runs are sized by the
+  // frame").
+  CHECK_MESSAGE(first_outside == 0, first_listed);
+  CHECK(first_outside_buffers == 0);
+  CHECK(drop_frames == redraws);
 }
 #endif  // ENGINE_VIEW_TESTS_FLORA
 #endif  // ENGINE_VIEW_WORLD

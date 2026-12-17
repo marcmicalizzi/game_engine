@@ -1,4 +1,6 @@
 // The side files' lock, ids and reads (side_file.h; protocol.md, "Two hosts, one side file").
+#include "strict_json.h"
+
 #include <core/platform/random.h>
 #include <core/platform/thread.h>
 #include <core/time/time.h>
@@ -36,6 +38,17 @@ std::filesystem::path native_of(std::string_view utf8) {
 // A wait that starts short, since nearly every holder lets go within a millisecond or two, and
 // grows to a few looks a frame for a holder that is saving a large document.
 u32 next_pause(u32 pause_ms) noexcept { return pause_ms >= 16 ? 16 : pause_ms * 2; }
+
+// `detail::queue_side_file_ids_for_test`: the next draws, in order, before any random one.
+std::atomic<u64> g_queued_ids[2];  // zero: none (C++20 value-initializes an atomic)
+
+u64 queued_id() noexcept {
+  for (std::atomic<u64>& queued : g_queued_ids) {
+    const u64 id = queued.exchange(0);
+    if (id != 0) return id;
+  }
+  return 0;
+}
 
 }  // namespace
 
@@ -152,25 +165,48 @@ bool lock_side_file(const io::Vfs& vfs, std::string_view path, SideFileLock& loc
   return true;
 }
 
+namespace {
+
+// 64 random bits: the system's secure source, or with none the clock and the process's address
+// space, which are still different in every process, all an id here needs.
+u64 random_bits() noexcept {
+  u8 bytes[8] = {};
+  u64 bits = 0;
+  if (platform::secure_random(std::span<u8>(bytes, sizeof(bytes)))) {
+    for (const u8 b : bytes)
+      bits = (bits << 8) | b;
+    return bits;
+  }
+  return (static_cast<u64>(time::monotonic_ns()) * 0x9E3779B97F4A7C15ull) ^
+         static_cast<u64>(time::wall_unix_ms()) ^
+         static_cast<u64>(reinterpret_cast<std::uintptr_t>(&bits));
+}
+
+}  // namespace
+
 u64 fresh_side_file_id(bool (*taken)(const void* context, u64 id), const void* context) {
   constexpr u64 k_range = u64{1} << 53;
   for (;;) {
-    u8 bytes[8] = {};
-    u64 id = 0;
-    if (platform::secure_random(std::span<u8>(bytes, sizeof(bytes)))) {
-      for (const u8 b : bytes)
-        id = (id << 8) | b;
-    } else {
-      // No secure source: the clock and the process's address space are still different in every
-      // process, which is all an id here needs.
-      id = (static_cast<u64>(time::monotonic_ns()) * 0x9E3779B97F4A7C15ull) ^
-           static_cast<u64>(time::wall_unix_ms()) ^
-           static_cast<u64>(reinterpret_cast<std::uintptr_t>(&id));
-    }
+    // A case's own draw first (`detail::queue_side_file_ids_for_test`), held to the same test.
+    u64 id = queued_id();
+    if (id == 0) id = random_bits();
     id %= k_range;
     if (id == 0 || (taken != nullptr && taken(context, id))) continue;
     return id;
   }
+}
+
+u64 fresh_side_file_id_above(u64 floor) {
+  constexpr u64 k_top = (u64{1} << 53) - 1;
+  if (floor >= k_top) return 0;
+  const u64 room = k_top - floor;
+  const u64 span = room < k_side_file_id_span ? room : k_side_file_id_span;
+  // A case's own draws first (`detail::queue_side_file_ids_for_test`), each held to the window: one
+  // at or below the floor is refused, as an id the table once held is.
+  for (u64 id = queued_id(); id != 0; id = queued_id()) {
+    if (id > floor && id - floor <= span) return id;
+  }
+  return floor + 1 + random_bits() % span;
 }
 
 namespace detail {
@@ -186,8 +222,10 @@ bool read_side_json(const io::Vfs& vfs, std::string_view path, JsonValue& value,
     error = make_error(codes::k_io_error, std::string(path) + ": " + io::status_name(s));
     return false;
   }
-  if (const JsonParseResult r = parse_json(text, value); !r.ok) {
-    error = make_error(codes::k_io_error, std::string(path) + ": " + r.message);
+  // Strictly (strict_json.h): a ledger item, a lease or a transaction given one key twice is not a
+  // file any host wrote, and is refused whole rather than read by the key's order.
+  if (const JsonParseResult r = parse_strict_json(text, value); !r.ok) {
+    error = make_error(codes::k_io_error, std::string(path) + ": " + strict_json_error(r));
     return false;
   }
   return true;
@@ -198,6 +236,11 @@ std::atomic<u32> g_fail_writes{0};  // fail_next_side_writes_for_test
 }  // namespace
 
 void fail_next_side_writes_for_test(u32 count) noexcept { g_fail_writes.store(count); }
+
+void queue_side_file_ids_for_test(u64 first, u64 second) noexcept {
+  g_queued_ids[0].store(first);
+  g_queued_ids[1].store(second);
+}
 
 bool write_side_json(const io::Vfs& vfs, std::string_view path, const JsonValue& value,
                      RpcError& error) {

@@ -43,7 +43,7 @@ struct Output::Watcher final : public IMMNotificationClient {
   ULONG STDMETHODCALLTYPE AddRef() override { return references.fetch_add(1) + 1; }
   ULONG STDMETHODCALLTYPE Release() override {
     const ULONG left = references.fetch_sub(1) - 1;
-    if (left == 0) delete this;
+    if (left == 0) delete this;  // engine-lint: allow-raw-new the count's last release
     return left;
   }
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** out) override {

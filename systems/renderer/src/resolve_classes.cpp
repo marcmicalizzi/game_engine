@@ -6,6 +6,7 @@
 #include <domain/gfx/pipeline.h>
 #include <domain/gfx/pipeline_batch.h>
 #include <systems/renderer/scene_renderer.h>
+#include <systems/renderer/view_set.h>
 
 #include <cstring>
 #include <shaders/visibility_resolve_rt_terrain_stochastic_ground.spv.h>
@@ -71,8 +72,30 @@ ResolveClassPlan plan_resolve_classes(const ResolveClassFrame& frame, gfx::Pipel
   return plan;
 }
 
+namespace {
+// R406: a class's draw's zone by view, as the resolve's own are named (scene_renderer.cpp's
+// `k_zone_names`): the timer keys zones by name, so a view's draw needs a name of its own.
+#define ENGINE_RESOLVE_CLASS_ZONES(c)                                          \
+  {"resolve " c,      "resolve " c ".1", "resolve " c ".2", "resolve " c ".3", \
+   "resolve " c ".4", "resolve " c ".5", "resolve " c ".6", "resolve " c ".7"}
+constexpr const char* k_class_zone_names[gfx::k_resolve_classes][k_max_views] = {
+    ENGINE_RESOLVE_CLASS_ZONES("sky"),      ENGINE_RESOLVE_CLASS_ZONES("rigid"),
+    ENGINE_RESOLVE_CLASS_ZONES("ground"),   ENGINE_RESOLVE_CLASS_ZONES("masked"),
+    ENGINE_RESOLVE_CLASS_ZONES("deformed"), ENGINE_RESOLVE_CLASS_ZONES("water"),
+    ENGINE_RESOLVE_CLASS_ZONES("wet")};
+#undef ENGINE_RESOLVE_CLASS_ZONES
+static_assert(k_max_views == 8, "a class's zone names, one a view");
+}  // namespace
+
+const char* resolve_class_zone_name(u32 resolve_class, u32 view) noexcept {
+  return resolve_class < gfx::k_resolve_classes && view < k_max_views
+             ? k_class_zone_names[resolve_class][view]
+             : "";
+}
+
 void record_resolve_class_draws(gfx::CommandList commands, const ResolveClassPlan& plan, u32 x,
-                                u32 y, u32 width, u32 height) {
+                                u32 y, u32 width, u32 height, gfx::GpuTimer* zones, u32 view) {
+  const u32 zone_view = view < k_max_views ? view : 0u;
   gfx::Viewport viewport{};
   viewport.x = static_cast<f32>(x);
   viewport.y = static_cast<f32>(y + height);
@@ -96,7 +119,9 @@ void record_resolve_class_draws(gfx::CommandList commands, const ResolveClassPla
       // class's own, exactly: what the classify pass wrote for the class's pixels.
       viewport.min_depth = viewport.max_depth = gfx::resolve_class_depth(c);
       commands.set_viewport(viewport);
+      if (zones != nullptr) zones->begin(commands, k_class_zone_names[c][zone_view]);
       commands.draw(3, 1, 0, 0);
+      if (zones != nullptr) zones->end(commands);
     }
   }
 }
@@ -142,8 +167,10 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
   const bool water = scene_->has_water();
   const bool terrain = scene_->has_terrain_materials();
   const bool stochastic = scene_->has_stochastic_materials();
-  const gfx::Shader* module =
-      shaders_.get(resolve_module_name(resolved_.shadows, water, terrain, stochastic), error);
+  // R377: the scene's module and specialization from the one choice (scene_pipeline_list.h).
+  const ResolvePipelineChoice choice =
+      resolve_pipeline_choice(pipeline_facts(), resolved_.shadows, resolve_diagnose_);
+  const gfx::Shader* module = shaders_.get(choice.module, error);
   if (module == nullptr) return false;
   // The module without water, for a scene with water (`modules`): the pixels that cannot touch
   // water stop carrying its registers and its tests.
@@ -182,11 +209,12 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
     desc.depth_test = true;
     desc.depth_write = false;
     desc.depth_compare = gfx::CompareOp::Equal;
+    // The undiagnosed word the folds add their class to, and the diagnosed one the choice gives.
     const gfx::Specialization spec = resolve_specialization(
         scene_->has_foliage_materials(), light_cap_, scene_->has_specular_materials(),
         scene_->has_reflective_materials(), scene_->has_transmitting_materials(),
         scene_->has_projected_materials());  // R177, R234, R71, R235, R236
-    desc.specialization = resolve_diagnosed(spec, resolve_diagnose_);  // R283
+    desc.specialization = choice.specialization;  // R283's word folded in
     if (resolve_class_fold_tunable()) {
       // R287: a pipeline a class, the class a constant (`gfx::k_resolve_diagnose_class_shift`),
       // in place of the one class pipeline of the scene's module; the water classes only where

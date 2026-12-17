@@ -24,6 +24,7 @@
 #include <mutex>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #if ENGINE_PLATFORM_WINDOWS
@@ -664,6 +665,21 @@ TEST_CASE("mcp: tools/list gives every tool a JSON Schema generated from the eng
   CHECK(at(property("open_session", "create"), "default") == JsonValue(false));
   CHECK(str(property("open_session", "path"), "description").find("manifest.json") !=
         std::string::npos);
+  // Where a relative path starts is the host's answer, never the directory engine-mcp was started
+  // in, which the host does not know (T189; protocol.md, "Where a relative path starts").
+  const std::pair<const char*, const char*> located[] = {{"open_session", "path"},
+                                                         {"benchmark", "camera_path"},
+                                                         {"build_content", "source"},
+                                                         {"save_game", "path"}};
+  for (const std::pair<const char*, const char*>& l : located) {
+    const char* tool = l.first;
+    const std::string said = str(property(tool, l.second), "description");
+    CAPTURE(tool);
+    CHECK(said.find("A relative path starts at") != std::string::npos);
+    CHECK(said.find("workspace://") != std::string::npos);
+    CHECK(said.find("relative to where engine-mcp") == std::string::npos);
+    CHECK(said.find("relative to the directory engine-mcp") == std::string::npos);
+  }
   CHECK(at(schema_of("open_session"), "required") == [] {
     JsonValue r = JsonValue::array();
     r.push_back(JsonValue("path"));
@@ -1347,6 +1363,105 @@ TEST_CASE("mcp: render tools on a machine with no GPU say so, and the rest still
   CHECK_FALSE(str(opened, "session").empty());
 }
 
+// The bridge's own files in its workspace are replaced by rename (apps.md, "The workspace"; T189):
+// a hard link or a file link left at a report's name is replaced, and the file it led to keeps its
+// bytes. `adapters` is the writer because it needs no device: with the Vulkan drivers hidden, as
+// the case above hides them, the host answers that there is none and the bridge still writes
+// adapters.json. Before T189 the report was opened and truncated in place, through either link.
+TEST_CASE("mcp: a workspace file is replaced by rename and never written through a link there") {
+  const test::TempDir tmp("mcp_bridge_links");
+  const std::string nothing = tmp.file("no-such-driver.json");
+  const ScopedEnv driver_files("VK_DRIVER_FILES", nothing);
+  const ScopedEnv icd_filenames("VK_ICD_FILENAMES", nothing);
+  const ScopedEnv disable("VK_LOADER_DRIVERS_DISABLE", "*");
+  const std::string ws = tmp.file("ws");
+  const std::string report = ws + "/adapters.json";
+  const std::string outside = tmp.file("outside.json");
+  const std::string kept = "{\"outside\":true}\n";
+  std::filesystem::create_directories(ws);
+  const auto write_outside = [&] {
+    std::ofstream f(outside, std::ios::binary | std::ios::trunc);
+    f << kept;
+  };
+  const auto contents = [](const std::string& path) {
+    std::ifstream f(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+  };
+  // io::write_file_atomic's temporary is `<file>.<pid>.<n>.tmp`; none may be left beside it.
+  const auto temporaries = [&] {
+    usize n = 0;
+    for (const std::filesystem::directory_entry& e : std::filesystem::directory_iterator(ws)) {
+      if (e.path().extension() == ".tmp") ++n;
+    }
+    return n;
+  };
+  // What the bridge wrote: its JSON report, not the outside file's bytes.
+  const auto rewritten = [&] {
+    const std::string text = contents(report);
+    JsonValue parsed;
+    return text != kept && parse_json(text, parsed).ok && parsed.is_object();
+  };
+  Mcp mcp(ws);
+  REQUIRE(mcp.ok);
+  mcp.initialize();
+
+  // A hard link, which needs no privilege on either system.
+  write_outside();
+  std::error_code ec;
+  std::filesystem::create_hard_link(outside, report, ec);
+  if (ec) {
+    MESSAGE("no hard link could be made here, so that half does not run: " << ec.message());
+  } else {
+    REQUIRE(std::filesystem::hard_link_count(outside) == 2u);
+    const JsonValue answered = mcp.tool("adapters", "{}");
+    REQUIRE_MESSAGE(!is_error(answered), text_of(answered));
+    CHECK(contents(outside) == kept);
+    CHECK(std::filesystem::hard_link_count(outside) == 1u);
+    CHECK(rewritten());
+    CHECK(temporaries() == 0u);
+  }
+
+  // A file link at the same name. It needs the privilege on Windows: said, and not run, where the
+  // process lacks it.
+  std::filesystem::remove(report, ec);
+  write_outside();
+  std::filesystem::create_symlink(outside, report, ec);
+  if (ec) {
+    MESSAGE("no file link could be made here, so that half does not run: " << ec.message());
+  } else {
+    const JsonValue answered = mcp.tool("adapters", "{}");
+    REQUIRE_MESSAGE(!is_error(answered), text_of(answered));
+    CHECK(contents(outside) == kept);
+    CHECK_FALSE(std::filesystem::is_symlink(report));
+    CHECK(rewritten());
+    CHECK(temporaries() == 0u);
+  }
+
+#if ENGINE_PLATFORM_WINDOWS
+  // A reader that does not share the file's deletion (the CRT's own open, as a viewer's) refuses
+  // the rename: the tool says the file is held open by another program and leaves it as it was,
+  // and never falls back to writing in place (the coordinator's decision on T189). POSIX's rename
+  // replaces a name held open, so this half is Windows'.
+  std::filesystem::remove(report, ec);
+  {
+    std::ofstream f(report, std::ios::binary | std::ios::trunc);
+    f << kept;
+  }
+  {
+    std::ifstream held(report, std::ios::binary);
+    REQUIRE(held.good());
+    const JsonValue answered = mcp.tool("adapters", "{}");
+    const std::string said = text_of(answered);
+    CAPTURE(said);
+    CHECK(is_error(answered));
+    CHECK(said.find("another program holds it open") != std::string::npos);
+    CHECK(said.find("adapters.json") != std::string::npos);
+  }
+  CHECK(contents(report) == kept);
+  CHECK(temporaries() == 0u);
+#endif
+}
+
 // scenes and unload where nothing is loaded, which every machine can answer: the list is empty and
 // opens no device, and an id the host never handed out is a tool error with NotFound's code and a
 // hint that points at scenes.
@@ -1397,6 +1512,17 @@ TEST_CASE("mcp: state_hash, save_game and load_game round trip a session") {
   CHECK(str(ok(saved), "state_hash") == hash);
   CHECK(text_of(saved).find("load_game opens a new session") != std::string::npos);
   CHECK(std::filesystem::exists(save + "/save.json"));
+  // The host answers the save's place portably; the link is the file that names on this machine,
+  // and it is there (T189: a file:// link made of `<root>://` text opened nothing).
+  bool linked = false;
+  const JsonValue& blocks = at(saved, "content");
+  for (usize i = 0; i < blocks.size(); ++i) {
+    if (str(blocks[i], "type") != "resource_link" || str(blocks[i], "name") != "save.json")
+      continue;
+    linked = true;
+    CHECK(std::filesystem::exists(path_of_uri(str(blocks[i], "uri"))));
+  }
+  CHECK(linked);
   const JsonValue loaded =
       mcp.tool("load_game", "{\"path\":\"" + save + "\",\"dir\":\"" + tmp.file("loaded") + "\"}");
   const std::string other = str(ok(loaded), "session");

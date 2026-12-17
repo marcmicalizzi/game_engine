@@ -1251,12 +1251,22 @@ bool Document::validate(Vector<Diagnostic>& out) const {
 
     if (info == nullptr || info->kind != schema::Kind::Struct) continue;  // already reported
     // Validate each layer's property values against the type, so the diagnostic names the layer.
-    alignas(64) std::byte storage[1024];
+    // A struct the buffer cannot hold, or one aligned past it, is built in a heap block with room
+    // for its alignment and placed at it (roadmap F35): `new[]` promises only the default new
+    // alignment, so the block's start is not enough for a type aligned past that. The alignment is
+    // schemac's, never a file's, so it is asserted rather than validated.
+    constexpr usize k_inline_align = 64;
+    alignas(k_inline_align) std::byte storage[1024];
     std::unique_ptr<std::byte[]> heap;
     std::byte* object = storage;
-    if (info->size > sizeof(storage)) {
-      heap = std::make_unique<std::byte[]>(info->size + 64);
-      object = heap.get();
+    if (info->size > sizeof(storage) || info->align > k_inline_align) {
+      ENGINE_ASSERT(info->align != 0 && (info->align & (info->align - 1)) == 0,
+                    "a schema type's alignment is a power of two");
+      usize space = usize{info->size} + usize{info->align};
+      heap = std::make_unique<std::byte[]>(space);
+      void* at = heap.get();
+      object = static_cast<std::byte*>(std::align(info->align, info->size, at, space));
+      ENGINE_ASSERT(object != nullptr, "a block of size plus alignment holds the type");
     }
     info->ops->construct(object);
     for (const Layer& layer : layers_) {

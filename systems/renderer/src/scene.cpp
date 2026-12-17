@@ -41,6 +41,7 @@
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/gpu_scene.h>  // k_max_pairs: the bound a scatter's count is held to
 #include <systems/renderer/scene.h>
+#include <systems/renderer/scene_facts.h>  // R378: a tile's undeclared facts from a session before
 #include <systems/renderer/scene_text.h>
 #include <systems/renderer/scene_wind.h>
 #include <systems/renderer/sway_forms.h>
@@ -769,7 +770,9 @@ void adopt_container(geometry::ClusterFileData& container_data, const std::strin
     out.part_material.push_back(-1);
   }
   // Relative image paths belong to the mesh the container was built from; a container that
-  // does not name one resolves them beside itself.
+  // does not name one resolves them beside itself. A glTF's cache hit sets them beside the glTF
+  // it was asked for instead (`load_source_mesh`, F27): the entry is shared by every file of the
+  // same bytes, and names only the first.
   out.image_dir = std::string(io::parent_path(container_data.source_path.empty()
                                                   ? std::string_view(container)
                                                   : std::string_view(container_data.source_path)));
@@ -1163,10 +1166,16 @@ bool load_source_mesh(const std::string& path, const SceneDesc& desc, u64 expect
     // were built (an older engine-view, a cache that lost them, `engine-content build` without
     // `--cache`): the load's texture pass builds whatever of them is missing and trusts the rest.
     adopt_container(container_data, container, desc, out, lod, pages);
-    // A glTF's cache entry: its own materials are the file's, and a default the build appended
-    // after them is not one a scene's `Mesh.sampling` names (T150), as on the miss.
-    if (!cache_path.empty())
+    if (!cache_path.empty()) {
+      // A glTF's cache entry: its own materials are the file's, and a default the build appended
+      // after them is not one a scene's `Mesh.sampling` names (T150), as on the miss.
       out.file_materials = std::min<u32>(gltf_materials, out.data.materials.size());
+      // **Its images are beside this glTF, not beside the one that wrote the entry** (F27). The key
+      // covers the file's bytes and its buffers' and never an image named by path (assets.md,
+      // "Source hash"), so a byte-identical glTF in another folder hits the same entry, whose
+      // `source_path` names the first; the miss reads them beside `path`, and so does the hit.
+      out.image_dir = std::string(io::parent_path(path));
+    }
     return true;
   }
   ENGINE_STARTUP_STAGE("mesh build");  // a miss: the import, the repairs, the DAG, the write
@@ -2092,7 +2101,7 @@ bool stream_authored(SceneDesc& resolved, Vector<SourceMesh>& sources,
     }
   }
   // **Each swaying mesh's mean lean under a unit load** (W158; renderer.md, "The far forest
-  // leans"), m per m, by the measure a placements' still form takes (lora_mean_lean): what its
+  // leans"), m per m, by the measure a placements' still form takes (flora_mean_lean): what its
   // rigid ring forms (below) and the far tiles its trees merge into lean by in a storm, so a tree
   // drawn rigid leans as the swaying tree beside it does on the mean. Only in a session that poses
   // a tail: with no sway there is no lean to agree with.
@@ -3099,7 +3108,8 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
     if (prop.lamp.has_value()) {  // fire.h: every placed instance carries it (R86)
       FireDesc lamp;
       std::string why;
-      if (!read_lamp(*prop.lamp, lamp, &why)) {
+      if (!read_lamp(*prop.lamp, lamp, &why) ||
+          !read_lamp_web(*prop.lamp, dir, out.lamp_webs, lamp, &why)) {  // R389
         error = where + " (\"" + prop.name + "\"): lamp: " + why;
         return false;
       }
@@ -3621,6 +3631,18 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
     for (const scene::LiveWater& area : file.live_water)
       if (area.tier == scene::LiveWaterTier::Live) {
         claimed = area.start_body;
+        // W227 (ADR-0081 decision 12): the host is asked whether it can run the domain before the
+        // body is claimed, so a domain its device refuses leaves the body drawn baked. Asked only
+        // where a claim would be made: the read's own rule, `claimed_water_body`.
+        const SceneFileOptions::LiveWaterTrial& live_trial = options.live_water_trial;
+        if (claimed_water_body(file, claimed) < file.water.size() && live_trial.runs != nullptr) {
+          std::string refusal;
+          if (!live_trial.runs(live_trial.context, area, refusal)) {
+            out.live_water_refused =
+                refusal.empty() ? std::string("the host cannot run it") : refusal;
+            claimed = {};
+          }
+        }
         break;
       }
   }
@@ -3731,6 +3753,17 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
       ENGINE_LOG_WARN(log_renderer, "no derived-data root above the executable",
                       log::field("from", platform::executable_directory()));
     }
+  }
+  // The two caches' stale temporaries (F53; io.md, "Writing a file"): what a killed publish, or
+  // one that kept a held entry while its own temporary was held, left beside an entry.
+  if (resolved.cache) {
+    const i64 now_ms = time::wall_unix_ms();
+    const u32 swept =
+        io::sweep_publish_temps(io::join_path(resolved.ddc, "clusters"), ".clusters", now_ms) +
+        io::sweep_publish_temps(io::join_path(resolved.ddc, "textures"), ".tex", now_ms);
+    if (swept != 0)
+      ENGINE_LOG_INFO(log_renderer, "derived-data cache: stale temporary files removed",
+                      log::field("count", static_cast<u64>(swept)));
   }
 
   const i64 build_start = time::monotonic_ns();
@@ -4224,6 +4257,12 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
     out.tile_meshes_masked = out.tile_meshes_masked || entry.tile_meshes_masked;
     out.tile_meshes_specular = out.tile_meshes_specular || entry.tile_meshes_specular;
   }
+  // R378: what a tile brought undeclared in a session before (scene_facts.h), for the GPU scene to
+  // make before its first frame; the key is the host's description's, as the early compile's is.
+  // Read, never built: the early compile's worker writes the record beside this load.
+  out.facts_record.clear();
+  out.undeclared_facts = 0;
+  if (out.tile_meshes && resolved.cache) (void)read_undeclared_facts(desc, resolved.ddc, out);
   out.dynamic = world_is_dynamic(resolved.world, !out.streamed.empty());
   out.sky = resolved.sky;
   out.wind = resolved.wind;
@@ -4231,9 +4270,11 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
   out.props = resolved.props;
   out.fires = resolved.fires;
   out.lamps = resolved.lamps;
+  out.lamp_webs = resolved.lamp_webs;  // R389
   out.georeference = resolved.georeference;
   out.live_water = resolved.live_water;
-  out.live_water_start = resolved.live_water_start;  // R266
+  out.live_water_start = resolved.live_water_start;      // R266
+  out.live_water_refused = resolved.live_water_refused;  // W227
   // The drawn leaves, by the loaded instances: a leaf whose house or own instance the load did not
   // keep is left out (S91).
   out.leaves.clear();

@@ -24,7 +24,10 @@
 // from the same atlas regions, so a file a part would store those entries again per mesh, and open
 // a file per mesh at every load). A load reads the index of every pack of its generation, reads the
 // packs that hold its parts, bakes the rest in one dispatch, stores them as a new pack, and builds
-// one micromap from all of it (`assemble_micromaps`), entries shared by their exact bytes.
+// one micromap from all of it (`assemble_micromaps`), entries shared by their exact bytes. A load
+// with no store shares its bake's entries by the same rule before it builds them
+// (`share_micromap_sections`, R212), so the micromap a load holds does not depend on whether it
+// had a derived-data root.
 //
 // **A stored pack is never trusted without its keys**: its header records its generation and each
 // part's key, and a content hash over the header and every byte of its sections, checked when the
@@ -115,6 +118,10 @@ u64 micromap_part_key(const MicromapPartKeyInput& in) noexcept;
 // material whose texture's content is not known, said in `unkeyed`), `refused` why the first pack
 // that was there was not used (`packs_refused` how many), `swept`, `pruned_packs` and
 // `pruned_generations` what the store removed, `ms` the whole stage and `key_ms` its key's share.
+// A load that baked with no store (R212) says what sharing its bake's entries by their bytes cost
+// and found: `bake_entries` the entries the bake made (shared only by material index and UV
+// words), the micromap's own being `MicromapStats::unique_entries`, and `share_hashed_bytes` the
+// states it hashed to find them (each of the bake's entries once); both 0 on a keyed load.
 struct MicromapCacheReport {
   u32 parts = 0;
   u32 baked = 0;
@@ -132,6 +139,8 @@ struct MicromapCacheReport {
   u32 pruned_generations = 0;
   f64 ms = 0.0;
   f64 key_ms = 0.0;
+  u32 bake_entries = 0;
+  u64 share_hashed_bytes = 0;
   std::string path;
   std::string unkeyed;
   std::string refused;
@@ -270,6 +279,32 @@ bool restore_assembled_micromaps(const gfx::Device& device, u32 cluster_count,
                                  std::span<const MicromapPackView> sources,
                                  const MicromapAssembly& assembly, gfx::OpacityMicromapSet& out,
                                  std::string* error);
+
+// **A bake with no store, shared by its bytes** (R212). The bake shares an entry only between
+// triangles of one material index and the same UV words; on streamed-forest, whose far tiles hold
+// the same trees' cards under other material indices, its own entries held 92.9 MB resident where
+// the same states shared by their bytes hold 5.8 MB. So a load that bakes without a derived-data
+// root runs the bake's sections through the assembly a keyed load builds from — one source, one run
+// of every masked triangle in the bake's order — and builds that: the micromap is the keyed load's,
+// a function of the triangles' states alone, and the picture the same bytes (each triangle's states
+// are the bake's; only which entry holds them changes). One pass in the triangles' order on one
+// thread, so it depends on no thread count and no completion order.
+//
+// `source` is the bake's sections as the assembly's one source (spans into `sections`, valid as
+// long as they are: the sink's call). The assembly's measures are the states'; what the states
+// cannot say is the bake's and carried over — the texel target's histogram, `micro_unknown_filter`,
+// the cap and how far the budget lowered it, `bake_ms` — and `dedup_mismatches` is the bake's and
+// the sharing's together. `bake_entries` is the bake's own entry count, `hashed_bytes` the states
+// the sharing hashed (each of the bake's entries that a triangle names, once; an entry that finds
+// an earlier one with its hash is compared once more, so at most as many bytes again are read).
+// False, with nothing assembled, when the bake's indices name an entry it does not hold.
+struct MicromapShared {
+  MicromapPackView source;
+  MicromapAssembly assembly;
+  u32 bake_entries = 0;
+  u64 hashed_bytes = 0;
+};
+bool share_micromap_sections(const gfx::MicromapSections& sections, MicromapShared& out);
 
 // ---- the folder ---------------------------------------------------------------------------------
 

@@ -1,4 +1,6 @@
 // Roles (policy.h): a roles file, the host's default identity, and the checks a call's role makes.
+#include "strict_json.h"
+
 #include <core/json/json.h>
 #include <core/schema/json_reflect.h>
 #include <core/schema/type_info.h>
@@ -80,8 +82,9 @@ bool check_patterns(const Role& role, const Vector<std::string>& list, const cha
 
 bool Policy::load_roles(std::string_view path, std::string_view text, std::string& error) {
   JsonValue value;
-  if (const JsonParseResult r = parse_json(text, value); !r.ok) {
-    error = std::string(path) + ": " + r.message;
+  // Strictly (strict_json.h): a key given twice would decide a role's writes by its order.
+  if (const JsonParseResult r = detail::parse_strict_json(text, value); !r.ok) {
+    error = std::string(path) + ": " + detail::strict_json_error(r);
     return false;
   }
   RolesFile file;

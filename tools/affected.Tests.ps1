@@ -532,6 +532,27 @@ Test-That 'a test shader keeps the shader rule: a change to its module' { ($r.Mo
 $r = Edges @('systems/renderer/tests/frame_tests.cpp', 'domain/sky/src/earth.cpp')
 Test-That 'a test source beside a source of another module adds nothing to that module''s reach' { ($r.Modules -join ',') -eq 'engine_cli,engine_view,renderer,sky' }
 
+# T238 (batch 77's first gate): a new engine-view case wrote a scene with a sky, the minimal
+# engine-view refuses such a scene, and the gate's minimal suite was the first to run it. A change
+# to engine-view's own cases, or to what they read, is owed them in msvc-minimal too (OffCases);
+# a change that only reaches them through what they link is not.
+$r = Edges @('apps/engine_view/tests/sky_view_tests.cpp')
+Test-That 'an engine-view case that changed is owed in the minimal preset too (T238)' { (@($r.OffCases) -join ',') -eq 'engine_view' -and ($r.Modules -join ',') -eq 'engine_view' }
+$r = Edges @('apps/engine_view/tests/view_process.h') @((Ref 'includes' 'apps/engine_view/tests/view_process.h' 'apps/engine_view/tests/sky_view_tests.cpp'))
+Test-That 'and so is a test header of its own (T238)' { (@($r.OffCases) -join ',') -eq 'engine_view' }
+$r = Edges @('content/test-scenes/sky/scene.json') @((Ref 'reads' 'content/test-scenes' 'apps/engine_view/tests/sky_view_tests.cpp'))
+Test-That 'and a scene its cases read (T238)' { (@($r.OffCases) -join ',') -eq 'engine_view' }
+$r = Edges @('apps/engine_view/tests/sky_view_tests.cpp', 'CMakeLists.txt')
+Test-That 'and when everything is selected it is still owed: the minimal suite is another preset (T238)' { $r.All -and (@($r.OffCases) -join ',') -eq 'engine_view' }
+foreach ($path in 'apps/engine_view/main.cpp', 'systems/renderer/src/frame.cpp', 'systems/renderer/tests/frame_tests.cpp', 'apps/engine_cli/tests/cli_tests.cpp') {
+  $r = Edges @($path)
+  Test-That "$path owes nothing in the minimal preset: no engine-view case changed (T238)" { @($r.OffCases).Count -eq 0 }
+}
+$r = Get-AffectedTests -Modules $edgeModules -Layers $layers -Changed @('apps/engine_view/tests/sky_view_tests.cpp') -Rule modules
+Test-That 'the other rules carry the field, empty (T238)' {
+  @($r.OffCases).Count -eq 0 -and @((Get-AffectedTests -Modules $edgeModules -Layers $layers -Changed @('x') -Rule all).OffCases).Count -eq 0
+}
+
 # The tools' tests by the scripts each runs (roadmap T183): the commands as CTest holds them.
 $ctestJson = @'
 {"kind":"ctestInfo","version":{"major":1,"minor":0},"tests":[
@@ -562,9 +583,9 @@ $r = Tools @('tools/affected.Tests.ps1')
 Test-That 'a test script selects its own test' { (@($r.ToolTests) -join ',') -eq 'tools.affected' -and -not (Runs $r 'tools.no_driver') }
 $r = Tools @('tools/mcp-check.ps1')
 Test-That 'a script a module''s test runs selects that test by its name' { (Runs $r 'mcp_bridge.mcp_check') -and -not (Runs $r 'mcp_bridge') -and -not (Runs $r 'tools.lint') }
-$r = Tools @('tools/remote-build.ps1')
+$r = Tools @('tools/orphan.ps1')
 Test-That 'a script no test runs selects no tools test, builds no app, and says so' {
-  -not $r.Tools -and $r.Apps.Count -eq 0 -and -not (Runs $r 'tools.lint') -and @($r.Notes | Where-Object { $_ -match 'no test runs tools/remote-build.ps1' }).Count -eq 1
+  -not $r.Tools -and $r.Apps.Count -eq 0 -and -not (Runs $r 'tools.lint') -and @($r.Notes | Where-Object { $_ -match 'no test runs tools/orphan.ps1' }).Count -eq 1
 }
 $r = Tools @('tools/shader_meter/src/main.cpp')
 Test-That 'a C++ tool under tools/ still runs every tools test' { (Runs $r 'tools.shader_cache') -and (Runs $r 'tools.lint') -and $r.Tools }
@@ -641,6 +662,55 @@ Test-That 'a block left open is not narrowed' { $d.Other }
 $d = Get-CMakeDefinitions @('function(engine_cloth)', 'endfunction()', 'engine_cloth(', '  a)')
 Test-That 'a call at the top over two lines is a command' { $d.Other -eq 'engine_cloth' }
 
+Write-Host 'what a file of tools/ names in code (T314): Get-ToolCodePaths'
+# A name counts where it stands as a path of the code, the way the closure reads it: at a word's
+# end or before a separator. `$inPath` is that test, as Get-AffectedMentions writes it.
+function Names([string[]]$words, [string]$name) {
+  $e = [regex]::Escape($name)
+  @($words | Where-Object { $_ -match "(^|[\\/])$e$|(^|[\\/])$e[\\/]" }).Count -gt 0
+}
+$ps = @(
+  '<#', '.DESCRIPTION', '  The help names help.ps1, as remote-build.ps1 -Fetch does.', '#>',
+  'param([string]$Root)',
+  '# a comment names comment.ps1',
+  'Import-Module (Join-Path $PSScriptRoot ''lib/Imported.psm1'') -Force',
+  '$joined = Join-Path $PSScriptRoot ''joined.ps1''',
+  '& $PSScriptRoot/bare.ps1 -x',
+  '$expand = "$PSScriptRoot\back\slash.ps1"',
+  '$nested = "$(Join-Path $Root ''nested.ps1'')/"',
+  '$plan = @{ Script = ''tools/table.ps1''; Args = @(''-Host'', $h) }',
+  'throw "no engine-view; build it first: tools/message.ps1 build -Preset $p"',
+  'Test-That ''a tree is built by title.ps1 build'' { $true }',
+  'Test-That ''first.ps1 build: read as a command line, a test too many'' { $true }',
+  '$shell = @(''bash'', ''-lc'', ''tools/first.sh --files x && tools/second.sh; tools/third.sh'')',
+  '$page = @"', 'A page names here.ps1 and & tools/here2.ps1', '"@',
+  '$raises = Join-Path $PSScriptRoot ''structure-raises''',
+  '$glob = "$PSScriptRoot/glob-dir/*.json"') -join "`n"
+$w = Get-ToolCodePaths -Text $ps -Name 'tools/x.ps1'
+Test-That 'PowerShell: an import, a Join-Path, a bare word, either slash, a nested string and a table''s value are paths' {
+  (Names $w 'Imported.psm1') -and (Names $w 'joined.ps1') -and (Names $w 'bare.ps1') -and (Names $w 'slash.ps1') -and
+  (Names $w 'nested.ps1') -and (Names $w 'table.ps1')
+}
+Test-That 'and a command line a shell runs names each command, at the start and after && and ;' {
+  (Names $w 'first.sh') -and (Names $w 'second.sh') -and (Names $w 'third.sh')
+}
+Test-That 'so a sentence that starts with a name is read as one too: a test too many, never too few' { Names $w 'first.ps1' }
+Test-That 'a directory read by its name is one, whole or before a separator' { (Names $w 'structure-raises') -and (Names $w 'glob-dir') }
+Test-That 'a comment, a help block, a message, a test''s title and a here-string name nothing' {
+  -not (Names $w 'help.ps1') -and -not (Names $w 'remote-build.ps1') -and -not (Names $w 'comment.ps1') -and
+  -not (Names $w 'message.ps1') -and -not (Names $w 'title.ps1') -and -not (Names $w 'here.ps1') -and -not (Names $w 'here2.ps1')
+}
+Test-That 'a name a longer name ends with is not it' { -not (Names @('tools/my-dev.ps1', 'lib/NotRule.psm1') 'dev.ps1') -and -not (Names @('lib/NotRule.psm1') 'Rule.psm1') }
+$w = Get-ToolCodePaths -Text '{"file": "tools/read.ps1", "tools/key.ps1": 1, "reason": "T303: tools/prose.ps1 names -Repeat", "list": ["tools/listed.ps1"]}' -Name 'tools/ceilings.json'
+Test-That 'JSON: a key or a value that is a path, not one in a sentence' {
+  (Names $w 'read.ps1') -and (Names $w 'key.ps1') -and (Names $w 'listed.ps1') -and -not (Names $w 'prose.ps1')
+}
+$w = Get-ToolCodePaths -Text "#!/bin/sh`n# runs tools/shcomment.ps1 one day`ndev=`"`$root/tools/dev.ps1`"`n" -Name 'tools/ci/smoke.sh'
+Test-That 'sh: a word outside the comment' { (Names $w 'dev.ps1') -and -not (Names $w 'shcomment.ps1') }
+$w = Get-ToolCodePaths -Text "@echo off`r`nrem runs remcomment.ps1`r`npowershell.exe -NoProfile -File `"%~dp0run-tests.ps1`" %*`r`n" -Name 'tools/bundle/run-tests.cmd'
+Test-That 'cmd: the script beside it by %~dp0, and not a rem line' { (Names $w 'run-tests.ps1') -and -not (Names $w 'remcomment.ps1') }
+Test-That 'an empty file names nothing' { (Get-ToolCodePaths -Text '' -Name 'tools/x.ps1').Count -eq 0 }
+
 Write-Host 'finding the references: Get-AffectedMentions over a small repository'
 # The one part that reads a tree: git grep over a repository written here, a unique directory under
 # the system temp directory, removed at the end.
@@ -676,7 +746,23 @@ try {
   Set-RepoFile 'CMakeLists.txt' "include(EngineCloth)`ninclude(EngineGlobal)`n"
   Set-RepoFile 'systems/cloth/CMakeLists.txt' "engine_cloth_setup(cloth) # EngineCloth`n"
   Set-RepoFile 'tools/lib/Rule.psm1' "function Get-Rule { }`n"
-  Set-RepoFile 'tools/dev.ps1' "Import-Module (Join-Path `$PSScriptRoot 'lib/Rule.psm1')`n"
+  Set-RepoFile 'tools/dev.ps1' "Import-Module (Join-Path `$PSScriptRoot 'lib/Rule.psm1')`nImport-Module (Join-Path `$PSScriptRoot 'lib/Ssh.psm1')`n"
+  # T314: the shapes of the real tree round tools/remote-build.ps1. gate.ps1 runs it from a table
+  # and runs dev.ps1; linux-build.Tests.ps1 joins its path; a module's comment and a script's help
+  # name it and run nothing, and dev.ps1 imports that module; slot.ps1 names dev.ps1 in a comment
+  # and a message. Under the rule before T314 the closure went remote-build -> Ssh.psm1 -> dev.ps1
+  # -> slot.ps1 -> slot.Tests.ps1, and the help's test-costs.ps1 -> test-costs.Tests.ps1.
+  Set-RepoFile 'tools/remote-build.ps1' "throw '-Filter is a -Test option: tools/remote-build.ps1 -Host <alias> -Test'`n"
+  Set-RepoFile 'tools/gate.ps1' "`$legs = @(@{ Preset = 'linux-server'; Script = 'tools/remote-build.ps1' })`n& (Join-Path `$Root 'tools/dev.ps1') test`n"
+  Set-RepoFile 'tools/gate.Tests.ps1' "& (Join-Path `$PSScriptRoot 'gate.ps1') -Root `$tree`n"
+  Set-RepoFile 'tools/linux-build.Tests.ps1' "`$remote = Join-Path `$PSScriptRoot 'remote-build.ps1'`n"
+  Set-RepoFile 'tools/lib/Ssh.psm1' "# The ssh options tools/remote-build.ps1 puts on every connection`nfunction Get-Ssh { }`n"
+  Set-RepoFile 'tools/test-costs.ps1' "<#`n.DESCRIPTION`n  A log fetched with remote-build.ps1 -Fetch is read too.`n#>`nparam()`n"
+  Set-RepoFile 'tools/test-costs.Tests.ps1' "& (Join-Path `$PSScriptRoot 'test-costs.ps1')`n"
+  Set-RepoFile 'tools/slot.ps1' "# warm: tools/dev.ps1 build`nthrow 'build it first: tools/dev.ps1 build'`n"
+  Set-RepoFile 'tools/slot.Tests.ps1' "& (Join-Path `$PSScriptRoot 'slot.ps1') list`n"
+  Set-RepoFile 'tools/linux-build.ps1' "& docker run img bash -lc 'tools/docs-gate.sh --x && tools/docs-check.sh'`n"
+  Set-RepoFile 'tools/docs-check.sh' "#!/bin/sh`n"
   Set-RepoFile 'tools/rule.Tests.ps1' "Import-Module (Join-Path `$PSScriptRoot 'lib/Rule.psm1')`n"
   Set-RepoFile 'tools/no-driver.Tests.ps1' "& (Join-Path `$PSScriptRoot 'dev.ps1') test`n"
   Set-RepoFile 'tools/my-dev.ps1' "& (Join-Path `$PSScriptRoot 'my-dev.ps1')`n"
@@ -691,7 +777,8 @@ try {
 
   $changed = @('content/flora/oak.flora.json', 'tools/gpu-lock.ps1', 'tests/support/tile_fixture.h',
                'domain/gfx/shaders/brdf.slang', 'cmake/EngineCloth.cmake', 'cmake/EngineGlobal.cmake',
-               'tools/lib/Rule.psm1', 'domain/gfx/tests/water_reference.h', 'tools/raises/R1.json', 'tools/rule.Tests.ps1')
+               'tools/lib/Rule.psm1', 'domain/gfx/tests/water_reference.h', 'tools/raises/R1.json', 'tools/rule.Tests.ps1',
+               'tools/remote-build.ps1', 'tools/lib/Ssh.psm1', 'tools/docs-check.sh')
   # From the repository's root, as `dev.ps1 test -Affected` runs it: where PowerShell expands a
   # native command's wildcards (Linux, macOS), the root's CMakeLists.txt is what `*CMakeLists.txt`
   # would turn into if the grep's pathspecs ever reached git through `& git` again.
@@ -735,6 +822,18 @@ try {
   Test-That 'a test script that names another test script runs nothing, and a changed test script is run by nothing of tools/ (T313)' {
     -not (Has 'runs' 'tools/lib/Rule.psm1' 'tools/naming.Tests.ps1') -and @($found | Where-Object { $_.kind -eq 'runs' -and $_.target -eq 'tools/rule.Tests.ps1' }).Count -eq 0
   }
+  function RunsOf([string]$target) { @($found | Where-Object { $_.kind -eq 'runs' -and $_.target -eq $target } | ForEach-Object { $_.file } | Sort-Object) }
+  Test-That 'remote-build.ps1 is run by gate.ps1''s table, by the test that joins its path, and by gate.Tests.ps1 through gate.ps1 (T314)' {
+    ((RunsOf 'tools/remote-build.ps1') -join ',') -eq 'tools/gate.ps1,tools/gate.Tests.ps1,tools/linux-build.Tests.ps1'
+  }
+  Test-That 'and not by the module whose comment names it, the script whose help does, nor what imports or runs those (T314)' {
+    $none = @('tools/lib/Ssh.psm1', 'tools/test-costs.ps1', 'tools/test-costs.Tests.ps1', 'tools/dev.ps1', 'tools/no-driver.Tests.ps1', 'tools/slot.ps1', 'tools/slot.Tests.ps1')
+    @(RunsOf 'tools/remote-build.ps1' | Where-Object { $_ -in $none }).Count -eq 0
+  }
+  Test-That 'a hub is followed from the scripts that run it: dev.ps1 from gate.ps1 and no-driver.Tests.ps1, not slot.ps1''s comment and message (T314)' {
+    ((RunsOf 'tools/lib/Ssh.psm1') -join ',') -eq 'tools/dev.ps1,tools/gate.ps1,tools/gate.Tests.ps1,tools/no-driver.Tests.ps1'
+  }
+  Test-That 'a command line a container runs names its scripts (T314)' { ((RunsOf 'tools/docs-check.sh') -join ',') -eq 'tools/linux-build.ps1' }
   Test-That 'a test header is found through the test header that includes it, in another module''s tests' {
     (Has 'includes' 'domain/gfx/tests/water_reference.h' 'domain/gfx/tests/water_helpers.h') -and
     (Has 'includes' 'domain/gfx/tests/water_reference.h' 'systems/water/tests/water_tests.cpp')
@@ -749,6 +848,40 @@ try {
 }
 finally {
   if (Test-Path -LiteralPath $repo) { Remove-Item -LiteralPath $repo -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+# The real edges T314 names, on the checkout this file is in (git grep, read-only, seconds): a
+# change to tools/remote-build.ps1 selects the tests that run it — tools.linux_build (its test
+# joins the script's path), tools.gate and tools.gate_scenarios (gate.Tests.ps1 runs gate.ps1,
+# whose leg table names it) — so a rule grown too narrow fails here; and none that reach it only
+# through a name in a comment or a message (tools.slot, tools.no_driver, tools.build_tree reach
+# dev.ps1, which the rule before T314 met through remote-build's name in tools/lib/'s comments).
+# The commands are the ones cmake/EngineTesting.cmake registers, written here because no build
+# directory is read. Skipped, saying so, where the checkout is no git work tree (a container's
+# copy of the source).
+Write-Host 'the real tree (T314): what tools/remote-build.ps1 reaches'
+$checkout = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$tracked = @(& git -C $checkout ls-files -- 'tools/remote-build.ps1' 'tools/gate.ps1' 2>$null)
+if ($LASTEXITCODE -ne 0 -or $tracked.Count -ne 2) {
+  Write-Host '  skipped: the checkout is not a git work tree that holds tools/remote-build.ps1 and tools/gate.ps1'
+} else {
+  $realRuns = @(Get-AffectedMentions -Root $checkout -Changed @('tools/remote-build.ps1') | Where-Object { $_.kind -eq 'runs' })
+  $realMap = @{
+    'tools.linux_build' = @('tools/linux-build.Tests.ps1'); 'tools.gate' = @('tools/gate.Tests.ps1')
+    'tools.gate_scenarios' = @('tools/gate.Tests.ps1'); 'tools.slot' = @('tools/slot.Tests.ps1')
+    'tools.no_driver' = @('tools/no-driver.Tests.ps1'); 'tools.build_tree' = @('tools/build-tree.Tests.ps1')
+    'tools.lint' = @('tools/lint.Tests.ps1'); 'tools.structure_check' = @('tools/structure-check.Tests.ps1')
+  }
+  $r = Get-AffectedTests -Modules $edgeModules -Layers $layers -Changed @('tools/remote-build.ps1') -Mentions $realRuns -ToolTests $realMap
+  $realFiles = @($realRuns | ForEach-Object { $_.file } | Sort-Object)
+  Write-Host "       runs: $($realFiles -join ', ')"
+  Test-That 'tools/remote-build.ps1 selects tools.linux_build, tools.gate and tools.gate_scenarios (T314)' {
+    (Runs $r 'tools.linux_build') -and (Runs $r 'tools.gate') -and (Runs $r 'tools.gate_scenarios') -and $r.Modules.Count -eq 0
+  }
+  Test-That 'and not a test that reaches it through a comment, a help block or a message: no dev.ps1, no module of tools/lib/ (T314)' {
+    -not (Runs $r 'tools.slot') -and -not (Runs $r 'tools.no_driver') -and -not (Runs $r 'tools.build_tree') -and -not (Runs $r 'tools.lint') -and
+    -not (Runs $r 'tools.structure_check') -and -not ($realFiles -contains 'tools/dev.ps1') -and @($realFiles | Where-Object { $_ -like 'tools/lib/*' }).Count -eq 0
+  }
 }
 
 Write-Host ''
