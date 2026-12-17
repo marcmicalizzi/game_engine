@@ -132,7 +132,10 @@ u64 n  = solver.advance(in, duration_s, jobs); // to exactly duration_s, the las
    So a settled sheet's speed lags: u (u + Δt g S) = u_M² ([what is left](../experiments/steep-slope-form.md#what-is-left)).
    **`Config::friction_full_implicit`** (W264, off by default) takes |**u**| at the step's end: with
    s = Δt g n² |**u***| / h^(4/3) the one positive root is (h**u**)' = (h**u**)* / ((1 + √(1 + 4s)) / 2)
-   (*derived*; the direction kept), so drive and friction balance exactly at any Δt. It stops a flow
+   (*derived*; the direction kept), so drive and friction balance exactly at any Δt. The default is
+   already the exact integral of the friction alone at a fixed depth; the lag is the split's, and
+   the switch trades that exactness (a stiff decay keeps about 1/√s where the exact keeps 1/s) for
+   the settled balance. It stops a flow
    and never reverses one, and needs only `sqrt` (`hashed` holds). Xia and Liang (2018, *Adv. Water
    Resour.* 117, 87–97) solve a fully implicit friction in closed form in an explicit scheme (CC BY;
    **abstract read**, text refused to the fetch); the formula is derived here, not taken from theirs.
