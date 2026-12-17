@@ -314,3 +314,121 @@ TEST_CASE("alpha mask: the cutoff packs into the options word, and none packs as
   CHECK(alpha_cutoff_code(0.0f) == 1);
   CHECK(alpha_cutoff_code(1.0f) == 255);
 }
+
+// ---- an atlas of tiles (G248; texture.md, "An atlas of tiles") ----------------------------------
+
+namespace {
+
+// Two 32-texel tiles side by side, both masks at the cutoff 128 and green under the cut: the left
+// an alpha ramp across x (255 - 8x, so a scale grows its covered half smoothly), the right strands
+// a texel wide every four texels (a quarter covered, as a sward card's blades are thin). Uniform
+// down y, so every figure below is a column's.
+constexpr u32 k_tile = 32;
+void two_tile_atlas(Vector<u8>& out) {
+  out.assign(2u * k_tile * k_tile * 4u, u8{0});
+  for (u32 y = 0; y < k_tile; ++y) {
+    for (u32 x = 0; x < 2u * k_tile; ++x) {
+      u8* t = out.data() + (static_cast<usize>(y) * 2u * k_tile + x) * 4u;
+      t[0] = 40;
+      t[1] = 150;
+      t[2] = 30;
+      t[3] = static_cast<u8>(x < k_tile ? 255u - 8u * x : ((x - k_tile) % 4u == 0 ? 255u : 0u));
+    }
+  }
+}
+
+// One tile's filtered coverage at `level` of `data`, its edges clamped, as the build measures it.
+f64 tile_coverage(const TextureData& data, u32 level, u32 tile, u8 cutoff) {
+  Vector<u8> rgba;
+  const TextureFileLevel& l = data.levels[level];
+  REQUIRE(decode_level(data.format, data.level_bytes(level), l.width, l.height, rgba, nullptr));
+  const u32 side = l.height;  // one row of tiles: a tile is as wide as the level is high
+  Vector<u8> one(side * side * 4u, u8{0});
+  for (u32 y = 0; y < side; ++y)
+    for (u32 x = 0; x < side * 4u; ++x)
+      one[y * side * 4u + x] = rgba[(y * l.width + tile * side) * 4u + x];
+  return alpha_coverage_filtered(std::span<const u8>(one.data(), one.size()), side, side, cutoff);
+}
+
+}  // namespace
+
+// The hand-worked case (grass-sward.md, "The card's coverage tile by tile (G248)"). Level 0: the
+// ramp tile covers 16.5 of its 32 columns' filtered surface (0.516), the strands a quarter (each
+// strand texel's four samples pass, 255 x 5/8 = 159; its neighbours' none, 255 x 3/8 = 96).
+// Level 1 under the Mitchell kernel (weights 0.391, 0.128, -0.012, -0.007 at 0.25 to 1.75 texels):
+// the ramp stays a ramp (251 - 16i), the strands become columns of 98 and 30, which pass nothing at
+// 128. **Held over the whole image** the target is the mean, 0.383: the ramp alone reaches 0.344 of
+// the level at the scale 128/89 and the strands join at 128/88 (7 x 142 + 43 >= 8 x 128, where
+// 128/89 gives 7 x 140 + 43, one short), which overshoots to 0.469; the nearer is 89's, so the
+// whole-image hold keeps the atlas's share with the ramp grown to 0.69 and **the strands at 0**,
+// and the encoder's passes (rgba8, exact) keep it (0.039 off against 0.086 the other way).
+// **Held tile by tile** the strands' own target is 0.25, met at 128/88 by their bright columns'
+// two inner samples of four (the first column, brighter under its clamped edge, all four; the
+// last, beside the clamped empty edge, one): 17 of 64, 0.266. So with the tile the strands keep
+// 0.75 to 1.5 of their level-0 share, and without it under half: the hand gives 1.06 and 0.
+TEST_CASE("alpha mask: an atlas held tile by tile keeps a thin tile's share that the whole lends") {
+  constexpr u8 k_cutoff = 128;
+  Vector<u8> pixels;
+  two_tile_atlas(pixels);
+  const std::span<const u8> source(pixels.data(), pixels.size());
+  TextureBuildOptions options;
+  options.format = FormatChoice::rgba8;
+  options.color_space = ColorSpace::srgb;
+  options.alpha_cutoff = k_cutoff;
+  TextureData whole;
+  REQUIRE(build_texture(source, 2u * k_tile, k_tile, 4, options, whole, nullptr));
+  options.coverage_tile = k_tile;
+  TextureData tiled;
+  REQUIRE(build_texture(source, 2u * k_tile, k_tile, 4, options, tiled, nullptr));
+  REQUIRE(tiled.levels.size() == whole.levels.size());
+  for (u32 i = 0; i < tiled.levels.size(); ++i) {
+    CHECK(tiled.levels[i].width == whole.levels[i].width);
+    CHECK(tiled.levels[i].height == whole.levels[i].height);
+  }
+
+  const f64 ramp0 = tile_coverage(tiled, 0, 0, k_cutoff);
+  const f64 strands0 = tile_coverage(tiled, 0, 1, k_cutoff);
+  CHECK(ramp0 == doctest::Approx(16.5 / 32.0));
+  CHECK(strands0 == doctest::Approx(0.25));
+  const f64 ramp_tiled = tile_coverage(tiled, 1, 0, k_cutoff);
+  const f64 strands_tiled = tile_coverage(tiled, 1, 1, k_cutoff);
+  const f64 strands_whole = tile_coverage(whole, 1, 1, k_cutoff);
+  const f64 ramp_whole = tile_coverage(whole, 1, 0, k_cutoff);
+  MESSAGE("level 1, tile by tile: ramp " << ramp_tiled << ", strands " << strands_tiled
+                                         << "; whole image: ramp " << ramp_whole << ", strands "
+                                         << strands_whole);
+  CHECK(strands_tiled >= 0.75 * strands0);
+  CHECK(strands_tiled <= 1.5 * strands0);
+  CHECK(std::fabs(ramp_tiled - ramp0) <= 0.1);
+  // The test can tell: the whole image's hold lends the strands' share to the ramp.
+  CHECK(strands_whole <= 0.5 * strands0);
+  CHECK(ramp_whole > ramp0 + 0.1);
+}
+
+TEST_CASE("alpha mask: a coverage tile packs into the options word, and none packs as before") {
+  TextureBuildOptions options;
+  options.alpha_cutoff = 128;
+  const u32 before = pack_texture_options(options);
+  options.coverage_tile = 128;
+  const u32 packed = pack_texture_options(options);
+  CHECK((packed & ~0x0f000000u) == before);
+  CHECK(((packed >> 24) & 0xfu) == 7u);
+  TextureBuildOptions back;
+  REQUIRE(unpack_texture_options(packed, back));
+  CHECK(back.coverage_tile == 128);
+  CHECK(texture_cache_key(7, options) != texture_cache_key(7, TextureBuildOptions{}));
+  TextureBuildOptions none;
+  REQUIRE(unpack_texture_options(before, none));
+  CHECK(none.coverage_tile == 0);
+  CHECK_FALSE(unpack_texture_options(before | (15u << 24), back));
+  // What a build refuses: a tile that is not a power of two, one that does not divide the sides,
+  // and one with no cutoff to hold.
+  CHECK(coverage_tile_fits(options, 1536, 512));
+  options.coverage_tile = 48;
+  CHECK_FALSE(coverage_tile_fits(options, 1536, 512));
+  options.coverage_tile = 1024;
+  CHECK_FALSE(coverage_tile_fits(options, 1536, 512));
+  options.coverage_tile = 128;
+  options.alpha_cutoff = 0;
+  CHECK_FALSE(coverage_tile_fits(options, 1536, 512));
+}

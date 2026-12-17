@@ -4,6 +4,7 @@
 #include <domain/flora/sward.h>
 #include <domain/geometry/cluster_lod.h>
 #include <domain/scene_gen/scene_gen.h>
+#include <domain/texture/texture_build.h>
 
 #include <doctest/doctest.h>
 #include <test_temp_dir.h>
@@ -1475,4 +1476,48 @@ TEST_CASE(
   };
   seam(cover, "drawn leaves' cover", .3, k_seam_band);
   seam(luma, "cooked ground colour's luma", .05, k_seam_luma_band);
+}
+
+// G248 (grass-sward.md, "The card's coverage tile by tile (G248)"): `card_tile_coverage` moves the
+// card atlas's colour record alone — its options gain the card tile as the coverage tile, and its
+// key follows — and off, the container's records and the recipe's key are what they were.
+TEST_CASE("sward: the card tile's coverage is asked of the card atlas alone, and off is today") {
+  flora::FloraFile file;
+  file.species = "sward";
+  file.sward.blades_m2 = 32;
+  file.sward.card_px = 32;
+  geometry::ClusterFileData off, on;
+  std::string error;
+  REQUIRE_MESSAGE(flora::build_flora_container(file, {}, 0, off, nullptr, error), error);
+  const std::string key_off = flora::canonical_flora_json(file);
+  CHECK(key_off.find("card_tile_coverage") == std::string::npos);
+  file.sward.card_tile_coverage = true;
+  REQUIRE_MESSAGE(flora::build_flora_container(file, {}, 0, on, nullptr, error), error);
+  CHECK(flora::canonical_flora_json(file).find("\"card_tile_coverage\":true") !=
+        std::string::npos);
+  REQUIRE(off.impostors.size() == 1);
+  REQUIRE(on.textures.size() == off.textures.size());
+  const i32 colour = off.materials[off.impostors[0].material].base_color_image;
+  REQUIRE(colour >= 0);
+  u32 moved = 0;
+  for (u32 i = 0; i < off.textures.size(); ++i) {
+    const geometry::ClusterFileTexture& a = off.textures[i];
+    const geometry::ClusterFileTexture& b = on.textures[i];
+    CHECK(a.source_hash == b.source_hash);  // the bake itself is the same bytes
+    CHECK(a.roles == b.roles);
+    if (a.options == b.options && a.key == b.key) continue;
+    ++moved;
+    CHECK(i == static_cast<u32>(colour));
+    texture::TextureBuildOptions before, after;
+    REQUIRE(texture::unpack_texture_options(a.options, before));
+    REQUIRE(texture::unpack_texture_options(b.options, after));
+    CHECK(before.coverage_tile == 0);
+    CHECK(after.coverage_tile == 32);
+    CHECK(after.alpha_cutoff == before.alpha_cutoff);
+    CHECK(after.alpha_cutoff != 0);
+    CHECK(b.key == texture::texture_cache_key(b.source_hash, after));
+    CHECK(texture::coverage_tile_fits(after, on.impostors[0].columns * 32,
+                                      on.impostors[0].rows * 32));
+  }
+  CHECK(moved == 1);
 }

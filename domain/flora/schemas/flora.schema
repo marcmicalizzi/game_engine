@@ -784,7 +784,7 @@ struct Tree @version(3) {
 
 /// Grass ground cover (G90, docs/experiments/grass-sward.md). Dimensions come from the named
 /// species profile; budget controls sampled blades, never silently enlarges their near width.
-struct Sward @version(8) @additive(5, 6, 7, 8) {
+struct Sward @version(9) @additive(5, 6, 7, 8, 9) {
   /// tall_fescue, perennial_ryegrass, timothy, cocksfoot, wood_melick, wavy_hairgrass, bent, red_fescue,
   /// tufted_hairgrass, mat_grass (G137).
   species: string = "perennial_ryegrass"
@@ -873,6 +873,12 @@ struct Sward @version(8) @additive(5, 6, 7, 8) {
   /// reference), and so is a floor with `species_width`. Left out of the key at 0
   /// (docs/experiments/sward-leaf-floor.md).
   leaf_floor_mm: f32 = 0.0 @unit(mm) @since(8)
+  /// G248: build the cards' colour atlas with each tile's coverage held at every level on its own
+  /// (the texture build's coverage tile, the card tile's side), where the whole atlas's hold let a
+  /// thin tile's share go to a dense one and the cards drew about half the near form's cover on the
+  /// rasterizer (grass-sward.md, "The card's coverage tile by tile (G248)"). Off by default, which
+  /// builds the atlas it always did; left out of the key when off.
+  card_tile_coverage: bool = false @since(9)
 }
 
 

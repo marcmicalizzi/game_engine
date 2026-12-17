@@ -250,6 +250,30 @@ two texels of it; such a level is a tree a few pixels across. A perfectly period
 one spacing) filters to one uniform alpha at the level whose texel spans the period, and no scale
 cuts a uniform level at a fraction; real masks are not periodic, and the test's are irregular for
 that reason.
+
+### An atlas of tiles
+
+G248 (2026-12-16, written, not yet compiled or run). The hold above keeps the **whole image's**
+share, which is what a single leaf or sprig wants and not what an atlas of separately sampled tiles
+wants: the sum is held and the share moves between tiles. A tile whose alpha is elastic (a soft
+edge that a small scale grows) takes the share a thin tile loses, because the bisection picks the
+smallest change to the level that reaches the sum, and a card sampling the thin tile draws thinner
+than its level 0 (the sward's cards: x0.55 of the near form's cover on the rasterizer at G236's
+hand-off, x0.91 on the ray path, which reads level 0;
+[grass-sward](../experiments/grass-sward.md#the-cards-coverage-tile-by-tile-g248)).
+`TextureBuildOptions::coverage_tile`, the side of the atlas's square tiles (a power of two that
+divides both sides; a mask only), builds such an atlas tile by tile: **each tile's chain is filtered
+from that tile alone**, its edges clamped, down to one texel, so no level carries a neighbour's
+alpha through the kernel's reach; at every level where a tile is two texels or more **each tile's
+filtered coverage is held to its own level 0's**, scaled, encoded and measured per tile with the
+passes fed back per tile and the pass whose worst tile landed nearest kept; past one texel a tile
+the levels are the whole image's chain again, filtered from that level's bytes and held over the
+whole image as above. The option packs into bits 24..27 of the options word (its log2), so it is
+in the key, and a build that names none keys and builds exactly what it did. Its first user is the
+sward's card atlas, behind the recipe's `card_tile_coverage` ([flora](flora.md#grass-sward-g90)).
+`alpha_mask_tests.cpp`'s "an atlas held tile by tile" is the hand-worked case: a ramp tile beside
+a tile of strands a texel wide, where the whole-image hold leaves the strands nothing at level 1
+and lends their share to the ramp, and the tiled hold keeps them at about their level-0 quarter.
 ## Determinism
 
 **A `.tex` is a function of its source's bytes and its options — not of the compiler, the

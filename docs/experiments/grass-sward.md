@@ -1567,3 +1567,54 @@ split among the eight places and the two directions, the share in the near form'
 share of thinned pairs at codes near 31; the count measures the sum directly.
 
 The count (2026-12-11: 5.5 % of the cut, past the line of 3 %), the design of the cut it releases and its pairs a to c (13,030 pairs fewer; the span an upper bound): [the sward's pairs dropped whole](sward-pairs-dropped-whole.md).
+
+## The card's coverage tile by tile (G248)
+
+2026-12-16, roadmap G248 (found by G236's measure): on the hardware rasterizer and in the cascaded
+maps the card form covers about 0.55 of what the near form does at the hand-off (0.91 to 0.96 on
+the ray path, which samples the atlas at level 0), with its top edge 5 to 15 cm lower. Written on
+2026-12-16 and not yet compiled or run.
+
+**Why.** The card atlas is one masked texture of 3 x 16 tiles (each bake group's two upright cards
+and its level one), built as any mask is: every level's alpha scaled so the share of its filtered
+surface at the cutoff stays level 0's ([texture: alpha-tested masks](../subsystems/texture.md#alpha-tested-masks)).
+That holds the **atlas's** share. The upright tiles are thin blades seen from the side, whose
+filtered alpha falls under the cutoff within a level or two; the level tiles are dense from above,
+with a soft alpha a small scale grows. The scale that restores the sum is the smallest one that
+reaches it, and the elastic tiles reach it first, so the level tiles gain the share the upright
+ones lose, and a walker, who sees the upright cards, sees them thin. The ray path reads level 0,
+where nothing was moved; the rasterizer reads the footprint's level (10 texels of a 128-texel tile
+at the hand-off, level 3 or 4).
+
+**The hand-worked case**, before any code (`alpha_mask_tests.cpp`, "an atlas held tile by tile"):
+two 32-texel tiles, a ramp (alpha 255 - 8x: the elastic tile) and strands a texel wide every four
+(a quarter covered: the thin tile). At level 1 the Mitchell kernel (weights 0.391, 0.128, -0.012,
+-0.007 at a quarter to one and three quarters of a texel) leaves the ramp a ramp and turns the
+strands into columns of 98 and 30, which pass nothing at 128. Held over the whole image (target
+0.383), the ramp alone reaches 0.344 of the level at the scale 128/89, and the strands join only at
+128/88 (seven eighths of 142 plus an eighth of 43 reaches 128; of 140 and 43 it is one short),
+overshooting to 0.469: the nearer is 89's, so **the whole-image hold leaves the strands nothing**
+and grows the ramp from 0.516 to 0.69, and the encoder's feedback passes keep it. Held tile by
+tile the strands' target is their own 0.25, met at 128/88 (17 samples of 64 a row: 0.266). The
+form passes its own case, so it was written.
+
+**The mend** (`TextureBuildOptions::coverage_tile`, [texture: an atlas of tiles](../subsystems/texture.md#an-atlas-of-tiles)):
+each tile filtered from itself alone and held to its own level-0 share at every level where it is
+two texels or more; the sward asks for it with `card_tile_coverage` (off by default, out of the
+recipe's key when off), which gives the card atlas's colour record the card tile as its coverage
+tile and moves that one record's key. The cards' triangles, the bake and every other record are
+the bytes they were; `k_sward_version` does not move, since a recipe that does not ask builds what
+it built.
+
+**What it leaves.** At the levels where a tile is one texel or less (level 7 of a 128-texel tile;
+a card under a pixel and a half across at 4K) the whole image's hold applies as before; a tile of
+uniform alpha (a thin card's level 4 or 5, where its strands have blurred together) holds all or
+nothing at the cutoff and the hold takes the nearer, which is the limit the whole-image page
+already states for a periodic mask. The bilinear tap at a tile's edge still reads its neighbour
+across the seam (the card's UVs stop one texel inside the tile at level 0, which is a half texel
+at level 1 and nothing below); per-tile filtering keeps the stored texels clean, not the tap.
+
+**Measured by G236's case** (the card side of H2 on the hardware rasterizer and the maps, with the
+recipe's `card_tile_coverage` on and off; the case's sward is built in the test, so the switch is
+the test's): the coverage ratio and the top edge's drop, before and after. The figures are the
+build's to write here.
