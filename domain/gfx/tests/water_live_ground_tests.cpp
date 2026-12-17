@@ -928,9 +928,11 @@ TEST_CASE("water: thin live water's lobe by its flow, and its film by the ground
 // rising along x towards a sun 60° up, the half vector at its normal at x = 0 with the eye
 // overhead, under a uniform film of 5 mm, so the level's slope is the plane's (0.268) and every
 // pixel is the body's sheet (roughness 0.06, a mirror) over the ground wetted to saturation 1:
-// - drawn with the grid's Manning's n 0.1 (Froude 0.68) and again with 0.04 (Froude 1.71), each is
-//   the reference with the flow's variance joined to the lobe (`water_ref::live_dropped`) within 2
-//   of 255, and the faster differs from the reference without it over most of the strip;
+// - drawn with the grid's Manning's n 0.055 (Froude 1.24) and again with 0.04 (Froude 1.71), each
+//   is the reference with the flow's variance joined to the lobe (`water_ref::live_dropped`) within
+//   2 of 255 and differs from the reference without it over most of the strip, and the two differ
+//   (under Froude 1 the lobe, under 0.015 of slope, stays within 2 of 255 of the mirror's on this
+//   strip, so it would tell nothing apart: n 0.1, Froude 0.68, drew none of its pixels off it);
 // - a level film of the same depth over level ground, with n 0.04, draws the bytes it draws with no
 //   n: still water has no speed and its lobe is the body's own.
 TEST_CASE("material resolve: thin live water's lobe widens with its flow") {
@@ -962,7 +964,7 @@ TEST_CASE("material resolve: thin live water's lobe widens with its flow") {
   const ref::Dvec3 eye_d = ref::dvec3(k_eye);
 
   std::vector<u8> pictures[2];
-  const f32 speeds[2] = {0.1f, 0.04f};
+  const f32 speeds[2] = {0.055f, 0.04f};
   for (u32 k = 0; k < 2; ++k) {
     gfx::WaterLiveGrid grid = strip_grid();
     grid.manning_n = speeds[k];
@@ -1017,9 +1019,7 @@ TEST_CASE("material resolve: thin live water's lobe widens with its flow") {
                                    << " more than 2 off the mirror's (" << path << " path)");
     CHECK(sheeted > 8000);
     CHECK(worst <= 2);
-    if (k == 1) {
-      CHECK(widened * 2 > sheeted);
-    }
+    CHECK(widened * 2 > sheeted);
   }
   const bool speeds_differ = pictures[0] != pictures[1];
   CHECK(speeds_differ);
