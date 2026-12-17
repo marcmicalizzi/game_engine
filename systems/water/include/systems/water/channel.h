@@ -228,6 +228,17 @@ inline constexpr f64 k_channel_wave_steepness = 0.12;  // water.slang's, the sta
 inline constexpr f64 k_channel_relief_depth_share = 0.25;
 f64 channel_clast_amplitude_m(f64 wavenumber, f64 sigma_m, f64 grain_m, f64 depth_m,
                               f64 speed) noexcept;
+// Where the waves fade in above the minimum phase speed, [0, 1] by the mean speed alone: with
+// r = sqrt(1 - (c_min / U)^4), the separation of the gravity and capillary roots,
+// smoothstep(0.172, 0.6, r) (from the capillary root on the drawn octave's edge to two octaves
+// clear of it) times exp(-8 pi nu k / (U r)), what a train keeps over a wavelength of viscous
+// decay while its energy leaves the stone at U r / 2 (k the deep-water root). water.md, "The
+// surface over the clasts".
+inline constexpr f64 k_channel_viscosity = 1.0e-6;  // m^2/s, water at 20 C
+f64 channel_clast_fade(f64 speed) noexcept;
+// The height drawn: the amplitude times the fade.
+f64 channel_clast_height_m(f64 wavenumber, f64 sigma_m, f64 grain_m, f64 depth_m,
+                           f64 speed) noexcept;
 // **A station's numbers describe the water that carries its discharge, not all the water at its
 // level** (W144; need 149's blotches on a slow pool; steep-streams.md, "The white's inputs per
 // vertex"). A station's speed, Froude number and fall are its conveying section's: a top width of

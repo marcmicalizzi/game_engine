@@ -25,7 +25,25 @@ void clast_probe_main(uint3 thread_id : SV_DispatchThreadID) {
   if (k > 0.0) {
     r.y = water_channel_clast_band(k, c.z, c.w);
     r.z = water_channel_clast_response(0.70710678 * k, c.x, c.y);
-    r.w = water_channel_clast_amplitude(k, c.z, c.w, c.x, c.y);
+    r.w = water_channel_clast_height(k, c.z, c.w, c.x, c.y);
   }
   ((float4*)g_params.out)[i] = r;
+}
+
+// The relief itself, one point a thread, through the same push constants: `cases` holds three
+// float4 a point — (p.x, p.z, gradient.x, gradient.z), (tau, depth, mean speed, section speed),
+// (bed rms, grain, footprint, 0) — and `out` one, (slope.x, slope.z, lost, 0). Weight 1, seed 3.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void relief_probe_main(uint3 thread_id : SV_DispatchThreadID) {
+  const uint i = thread_id.x;
+  if (i >= g_params.count) return;
+  const float4* c = (const float4*)g_params.cases;
+  const float4 a = c[3 * i];
+  const float4 b = c[3 * i + 1];
+  const float4 d = c[3 * i + 2];
+  float lost = 0.0;
+  const float2 s = water_channel_clast_relief(a.xy, float3(a.z, 0.0, a.w), b.x, d.x, d.y, b.y,
+                                              b.z, b.w, 1.0, d.z, 3u, lost);
+  ((float4*)g_params.out)[i] = float4(s, lost, 0.0);
 }

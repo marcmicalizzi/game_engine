@@ -253,6 +253,25 @@ f64 channel_clast_amplitude_m(f64 wavenumber, f64 sigma_m, f64 grain_m, f64 dept
                   k_channel_relief_depth_share * std::max(depth_m, 0.0));
 }
 
+f64 channel_clast_fade(f64 speed) noexcept {
+  constexpr f64 k_pi = 3.141592653589793;
+  const f64 tension = k_water_surface_tension / k_water_density;
+  const f64 u2 = speed * speed;
+  const f64 disc = u2 * u2 - 4.0 * k_gravity * tension;
+  if (!(disc > 0.0)) return 0.0;
+  const f64 root = std::sqrt(disc);
+  const f64 r = root / u2;
+  const f64 k = 2.0 * k_gravity / (u2 + root);
+  return smooth_step(0.17157288, 0.6, r) *
+         std::exp(-8.0 * k_pi * k_channel_viscosity * k / (speed * r));
+}
+
+f64 channel_clast_height_m(f64 wavenumber, f64 sigma_m, f64 grain_m, f64 depth_m,
+                           f64 speed) noexcept {
+  return channel_clast_amplitude_m(wavenumber, sigma_m, grain_m, depth_m, speed) *
+         channel_clast_fade(speed);
+}
+
 f64 channel_convey_width(f64 discharge_m3s, f64 speed_mps, f64 froude) noexcept {
   if (!(speed_mps > 0.0) || !(froude > 0.0)) return 1e30;
   return discharge_m3s * k_gravity * froude * froude / (speed_mps * speed_mps * speed_mps);

@@ -29,6 +29,7 @@
 #include <cstring>
 #include <fstream>
 #include <string>
+#include <vector>
 
 using namespace engine;
 using namespace engine::renderer;
@@ -328,25 +329,189 @@ TEST_CASE("water channel: the shader's waves over the clasts are their double mi
   };
   u32 standing = 0;
   for (u32 i = 0; i < count; ++i) {
-    const f64 h = cases[i].x, u = cases[i].y, sigma = cases[i].z, grain = cases[i].w;
+    const f64 h = static_cast<f64>(cases[i].x);
+    const f64 u = static_cast<f64>(cases[i].y);
+    const f64 sigma = static_cast<f64>(cases[i].z);
+    const f64 grain = static_cast<f64>(cases[i].w);
+    const Vec4 g = out[i];
     const f64 k = water::channel_stationary_k(u, h);
-    CHECK_MESSAGE(near(out[i].x, k, 1e-4, 1e-6), "case " << i << ": k " << out[i].x << " " << k);
+    CHECK_MESSAGE(near(static_cast<f64>(g.x), k, 1e-4, 1e-6), "case " << i << ": k " << g.x);
     if (!(k > 0.0)) continue;
     ++standing;
-    CHECK_MESSAGE(near(out[i].y, water::channel_clast_band_m(k, sigma, grain), 1e-4, 1e-9),
-                  "case " << i << ": band");
-    CHECK_MESSAGE(near(out[i].z, water::channel_clast_response(k / std::sqrt(2.0), h, u), 3e-3,
+    CHECK_MESSAGE(near(static_cast<f64>(g.y), water::channel_clast_band_m(k, sigma, grain), 1e-4,
                        1e-9),
+                  "case " << i << ": band");
+    CHECK_MESSAGE(near(static_cast<f64>(g.z),
+                       water::channel_clast_response(k / std::sqrt(2.0), h, u), 3e-3, 1e-9),
                   "case " << i << ": response");
-    CHECK_MESSAGE(
-        near(out[i].w, water::channel_clast_amplitude_m(k, sigma, grain, h, u), 3e-3, 1e-7),
-        "case " << i << ": amplitude " << out[i].w);
+    CHECK_MESSAGE(near(static_cast<f64>(g.w),
+                       water::channel_clast_height_m(k, sigma, grain, h, u), 3e-3, 1e-7),
+                  "case " << i << ": height " << g.w);
   }
   CHECK(standing == 6u);
   gfx::destroy_compute_pipeline(device, pipeline);
   gfx::destroy_shader_module(device, module);
   gfx::destroy_buffer(device, b_cases);
   gfx::destroy_buffer(device, b_out);
+  device.destroy();
+#else
+  MESSAGE("no clast probe in this build");
+#endif
+}
+
+TEST_CASE("water channel: the waves over the clasts fade in above the minimum phase speed") {
+  // Through the cut, in steps of 1 mm/s, at 1, 2 and 5 cm of water over the worked riffle's bed:
+  // the drawn peak slope k x height never moves by more than 0.015 a step (the fade's own steepest
+  // step is under 0.009 at 2 cm), and below the cut it is 0. Without the fade the step at the cut
+  // is the full ka of 0.12 at 1 and 2 cm.
+  const f64 tension = water::k_water_surface_tension / water::k_water_density;
+  const f64 c_min = std::pow(4.0 * water::k_gravity * tension, 0.25);
+  CHECK(water::channel_clast_fade(0.999 * c_min) == 0.0);
+  CHECK(water::channel_clast_fade(0.8) == doctest::Approx(0.9995).epsilon(1e-3));
+  for (const f64 h : {0.01, 0.02, 0.05}) {
+    f64 previous = 0.0;
+    f64 worst = 0.0;
+    for (int i = -10; i <= 80; ++i) {
+      const f64 u = c_min + 0.001 * i;
+      const f64 k = water::channel_stationary_k(u, h);
+      const f64 peak = k > 0.0 ? k * water::channel_clast_height_m(k, 0.05, 0.1, h, u) : 0.0;
+      if (i < 0) CHECK(peak == 0.0);
+      worst = std::max(worst, std::fabs(peak - previous));
+      previous = peak;
+    }
+    MESSAGE("depth " << h << ": the largest step of slope through the cut " << worst);
+    CHECK(worst < 0.015);
+  }
+}
+
+TEST_CASE("water channel: the waves over the clasts show no triangle and no power of two") {
+#if __has_include(<shaders/clast_probe.spv.h>)
+  gfx::Device device;
+  std::string error;
+  if (!device.create(gfx::DeviceOptions{}, &error)) {
+    MESSAGE(std::string("renderer unavailable here: ") + error);
+    return;
+  }
+  struct ProbeParams {
+    u64 cases = 0;
+    u64 out = 0;
+    u32 count = 0;
+    u32 pad = 0;
+  };
+  gfx::ShaderModuleHandle module = gfx::create_shader_module(
+      device, shaders::k_clast_probe_spirv, shaders::k_clast_probe_spirv_size, &error);
+  REQUIRE_MESSAGE(module.valid(), error);
+  gfx::ComputePipeline pipeline;
+  REQUIRE_MESSAGE(gfx::create_compute_pipeline(device, module, "relief_probe_main", {},
+                                               sizeof(ProbeParams), pipeline, &error),
+                  error);
+  // One dispatch: three Vec4 a point in, one out.
+  const auto relief = [&](const std::vector<Vec4>& in, std::vector<Vec4>& out) {
+    const u32 count = static_cast<u32>(in.size() / 3);
+    constexpr gfx::BufferUsage k_usage =
+        gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress;
+    gfx::BufferResource b_in, b_out;
+    REQUIRE_MESSAGE(gfx::create_buffer(device, sizeof(Vec4) * in.size(), k_usage, true, b_in,
+                                       &error),
+                    error);
+    REQUIRE_MESSAGE(gfx::create_buffer(device, sizeof(Vec4) * count, k_usage, true, b_out,
+                                       &error),
+                    error);
+    std::memcpy(b_in.mapped, in.data(), sizeof(Vec4) * in.size());
+    ProbeParams params;
+    params.cases = b_in.address;
+    params.out = b_out.address;
+    params.count = count;
+    REQUIRE_MESSAGE(gfx::submit_immediate(
+                        device,
+                        [&](gfx::CommandList cb) {
+                          cb.bind_pipeline(gfx::BindPoint::Compute, pipeline.pipeline);
+                          cb.push_constants(pipeline.layout, gfx::ShaderStage::Compute, 0,
+                                            sizeof(params), &params);
+                          cb.dispatch((count + 63) / 64, 1, 1);
+                        },
+                        &error),
+                    error);
+    const auto* o = static_cast<const Vec4*>(b_out.mapped);
+    out.assign(o, o + count);
+    gfx::destroy_buffer(device, b_in);
+    gfx::destroy_buffer(device, b_out);
+  };
+  const auto slope_gap = [](const Vec4& a, const Vec4& b) {
+    const f64 dx = static_cast<f64>(a.x) - static_cast<f64>(b.x);
+    const f64 dz = static_cast<f64>(a.y) - static_cast<f64>(b.y);
+    return std::sqrt(dx * dx + dz * dz);
+  };
+  // The riffle test's thalweg: 12 cm, a mean of 0.6706 m/s, the section's 0.745, the gravel bed.
+  const f32 v = 0.745f;
+  constexpr u32 k_points = 32;
+  // **Either side of a triangle's edge**: the same point, phase and section, and the phase's
+  // gradient 1 % longer on one side (two triangles' gradients differ by that much and more; the
+  // half float alone rounds it by 0.3 %). Today's count from the gradient moves its cross-fade by
+  // 0.2 of a layer there; the section's count does not move, so the two sides agree to float's
+  // rounding of the direction.
+  {
+    std::vector<Vec4> in;
+    for (u32 i = 0; i < k_points; ++i) {
+      const f32 x = 0.137f * static_cast<f32>(i), tau = 0.61f + 0.29f * static_cast<f32>(i);
+      for (const f32 stretch : {1.0f, 1.01f}) {
+        in.push_back(Vec4{x, 0.3f, stretch / v, 0.0f});
+        in.push_back(Vec4{tau, 0.12f, 0.6706f, v});
+        in.push_back(Vec4{0.04f, 0.08f, 0.0f, 0.0f});
+      }
+    }
+    std::vector<Vec4> out;
+    relief(in, out);
+    REQUIRE(out.size() == 2 * k_points);
+    f64 worst = 0.0, largest = 0.0;
+    for (u32 i = 0; i < k_points; ++i) {
+      worst = std::max(worst, slope_gap(out[2 * i], out[2 * i + 1]));
+      largest = std::max(largest, slope_gap(out[2 * i], Vec4{}));
+    }
+    MESSAGE("across an edge: the largest slope " << largest << ", the largest gap " << worst);
+    CHECK(largest > 0.03);  // the relief is there to compare
+    CHECK(worst < 1e-4);
+  }
+  // **Across a power of two**: the speed at which three wavelengths are 1 m (by bisection on the
+  // mirror's root), and the mean 0.1 % of an octave either side of it. Today's envelope changes
+  // seed and offset there, two independent noises; each lattice's seed now its level's, so the
+  // coarse lattice below is the fine one above and the slope moves only as k does (0.07 %).
+  {
+    const f64 target = 3.0 * k_two_pi;  // k at which 3 lambda = 1 m
+    f64 lo = 0.6, hi = 0.745;            // k falls as the speed rises: about 26 to 17.1 rad/m
+    for (int it = 0; it < 60; ++it) {
+      const f64 mid = 0.5 * (lo + hi);
+      (water::channel_stationary_k(mid, 0.12) > target ? lo : hi) = mid;
+    }
+    const f64 u0 = 0.5 * (lo + hi);
+    const f64 dk = water::channel_stationary_k(u0 * 1.0005, 0.12) -
+                   water::channel_stationary_k(u0 * 0.9995, 0.12);
+    // A speed step that moves k by 0.1 % of an octave (0.069 %) either side.
+    const f64 du = 0.001 * std::log(2.0) * target / std::fabs(dk / (0.001 * u0));
+    std::vector<Vec4> in;
+    for (u32 i = 0; i < k_points; ++i) {
+      const f32 x = 0.173f * static_cast<f32>(i), tau = 0.43f + 0.31f * static_cast<f32>(i);
+      for (const f64 u : {u0 - du, u0 + du}) {
+        in.push_back(Vec4{x, -0.2f, 1.0f / v, 0.0f});
+        in.push_back(Vec4{tau, 0.12f, static_cast<f32>(u), v});
+        in.push_back(Vec4{0.04f, 0.08f, 0.0f, 0.0f});
+      }
+    }
+    std::vector<Vec4> out;
+    relief(in, out);
+    REQUIRE(out.size() == 2 * k_points);
+    f64 worst = 0.0, largest = 0.0;
+    for (u32 i = 0; i < k_points; ++i) {
+      worst = std::max(worst, slope_gap(out[2 * i], out[2 * i + 1]));
+      largest = std::max(largest, slope_gap(out[2 * i], Vec4{}));
+    }
+    MESSAGE("across 3 lambda = 1 m (" << u0 << " m/s): the largest slope " << largest
+                                      << ", the largest gap " << worst);
+    CHECK(largest > 0.03);
+    CHECK(worst < 0.012);
+  }
+  gfx::destroy_compute_pipeline(device, pipeline);
+  gfx::destroy_shader_module(device, module);
   device.destroy();
 #else
   MESSAGE("no clast probe in this build");
