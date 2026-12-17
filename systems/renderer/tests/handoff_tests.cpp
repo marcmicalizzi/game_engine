@@ -12,16 +12,17 @@
 #include "shadow_fixture.h"
 
 #include <domain/gfx/cluster_cull.h>
+#include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/settings.h>
-#include <foundation/tunables/tunables.h>
 
 #if ENGINE_RENDERER_TESTS_FLORA
 #include <domain/scene_gen/scene_gen.h>
+#include <domain/scene_gen/seat.h>
 #endif
 
 #include <doctest/doctest.h>
@@ -424,14 +425,20 @@ struct FieldShot {
 // prefix, `role` and `band` set on its record after the load when `band` is not 0, else the
 // tunable's) or streamed (in a tail of its own, its band the tunable's, its stamp the first
 // fill's), turned `yaw` about +y (G278's edge).
+// G301: `lift` the ground's rise past the cap on the read-whole patch, `culled` false with the
+// occlusion and the cone tests off.
 bool draw_field(const gfx::Device& device, const test::TempDir& tmp, bool streamed, u8 role,
-                u32 band, FieldShot& out, std::string& error, f32 yaw = 0.0f) {
+                u32 band, FieldShot& out, std::string& error, f32 yaw = 0.0f,
+                scene_gen::GroundSlope lift = {}, bool culled = true) {
   SceneDesc desc;
   desc.meshes.push_back(tmp.file("sward.flora.json"));
   desc.ddc = tmp.file("ddc");
   desc.cache = true;
   desc.instances.push_back(anchor());
-  if (!streamed) desc.instances.push_back(patch(role, yaw));
+  if (!streamed) {
+    desc.instances.push_back(patch(role, yaw));
+    desc.instances.back().lift = lift;
+  }
   SceneData data;
   if (!load_scene(desc, data, error)) return false;
   if (!streamed && band != 0) {
@@ -446,6 +453,8 @@ bool draw_field(const gfx::Device& device, const test::TempDir& tmp, bool stream
   settings.raster = RasterMode::Hardware;
   settings.shadows = ShadowMode::Off;
   settings.lights = false;
+  settings.occlusion = culled;
+  settings.cone = culled;
   ResolvedSettings resolved;
   resolve_settings(settings, device.features(), &data, resolved);
   if (check_availability(resolved, device.features()) != RenderAvailability::Ok) {
@@ -486,6 +495,39 @@ bool draw_field(const gfx::Device& device, const test::TempDir& tmp, bool stream
 }
 
 }  // namespace
+
+// **G301: a lifted patch draws the same ids culled and unculled** (sward-on-steep-slopes.md). The
+// patch near the eye, at a share of the wind of 1, its record sheared by a rise of 0.45 along x
+// and -0.2 along z past the cap, which the pool stands back up blade by blade (deform_tests.cpp
+// holds the pool's words to the CPU mirror): with the occlusion and cone tests on it draws the ids
+// it draws with them off, so the record's spheres hold the blades the pool stood up. Not vacuous:
+// the lifted patch draws other ids than the flat one.
+TEST_CASE("renderer: a lifted field patch draws the same ids culled and unculled (G301)") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  const test::TempDir tmp("renderer_handoff_lift");
+  REQUIRE(tmp.ok());
+  REQUIRE(write_text(tmp.file("sward.flora.json"), k_sward));
+  std::string error;
+  FieldShot flat;
+  if (!draw_field(gpu.device, tmp, false, 0, 0, flat, error)) {
+    MESSAGE("field not drawn here: " << error);
+    return;
+  }
+  const scene_gen::GroundSlope lift = scene_gen::quantize_slope(0.45, -0.2);
+  FieldShot culled;
+  FieldShot open;
+  REQUIRE_MESSAGE(draw_field(gpu.device, tmp, false, 0, 0, culled, error, 0.0f, lift, true), error);
+  REQUIRE_MESSAGE(draw_field(gpu.device, tmp, false, 0, 0, open, error, 0.0f, lift, false), error);
+  MESSAGE("the patch's pixels flat, lifted and culled, lifted and not: "
+          << flat.patch_pixels << ", " << culled.patch_pixels << ", " << open.patch_pixels);
+  REQUIRE(culled.patch_pixels > 500);
+  CHECK(!same_ids_of(culled.frame, flat.frame));
+  CHECK(same_ids_of(culled.frame, open.frame));
+}
 
 TEST_CASE("renderer: the field's near form keeps every blade short of its band, none past it") {
   Gpu gpu;

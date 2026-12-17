@@ -25,7 +25,10 @@ engine_module(NAME flora LAYER domain OPTIONAL WHOLE_ARCHIVE GENERATOR mesh:flor
           src/sward.cpp src/sward_placement.cpp src/roots.cpp src/root_stem.cpp src/shrub_growth.cpp src/alpine.cpp
           src/regeneration.cpp src/axis_taper.cpp)
 
-engine_module_tests(NAME flora
+# Three parts, flora.1 to flora.3, dealt by cmake/test-costs.txt: the whole suite took 1,226 s of
+# the 1,500 s a test is given on a loaded machine (G302, 2026-12-16), and two parts would hold 612 s,
+# past the 600 s of work a part has (ENGINE_TEST_WORK_TIMEOUT_S).
+engine_module_tests(NAME flora PARTS 3
   SOURCES tests/flora_tests.cpp tests/species_tests.cpp tests/allometry_tests.cpp
           tests/impostor_tests.cpp tests/understory_tests.cpp tests/sward_tests.cpp tests/sward_exclusion_tests.cpp tests/sward_forms_tests.cpp tests/sward_cover_tests.cpp
           tests/determinism_tests.cpp tests/size_table.cpp tests/growth_rules_tests.cpp tests/maturity_tests.cpp tests/roots_tests.cpp tests/shrub_growth_tests.cpp tests/shrub_far_form_tests.cpp tests/alpine_tests.cpp

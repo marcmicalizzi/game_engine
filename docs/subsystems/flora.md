@@ -120,7 +120,7 @@ the field is identical in every ring and no request order participates):
   `max_tilt_deg` (0 to 45, default 15). **The trade:** a tilted patch leans its blades with it,
   and grass grows vertical, so the cap is **the recipe's lean**: how far its blades may lean with
   the ground, never further. The scale stays 1: silently scaling real leaf dimensions is
-  forbidden. A cap of 0 keeps every patch upright, as before (still turned and moved).
+  forbidden. A cap of 0: blades upright, the base lifted by the whole gradient.
 - **Past the cap, a lift** (G301, 2026-12-15;
   [sward on steep slopes](../experiments/sward-on-steep-slopes.md)). Until G301 a patch on ground
   steeper than its cap was a tile tipped by the cap, its downhill edge hanging `(tan a - tan cap)`
