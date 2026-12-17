@@ -885,8 +885,8 @@ TEST_CASE("resolve: the water's reflection shaded by fewer terms moves only what
         half_outside += m && !r ? 1u : 0u;
       }
       MESSAGE(std::string(layered ? "layered" : "plain")
-              << " ground, the " << (h == 0 ? "ambient" : "root") << " half moves " << half_moved
-              << " px, outside what the reflection met " << half_outside);
+              << " ground, the " << std::string(h == 0 ? "ambient" : "root") << " half moves "
+              << half_moved << " px, outside what the reflection met " << half_outside);
       CHECK(half_outside == 0u);
       if (h == 1 && layered && resolved.shadows) CHECK(half_moved > 100u);
       if (!resolved.shadows || !layered) CHECK(half_moved == 0u);
