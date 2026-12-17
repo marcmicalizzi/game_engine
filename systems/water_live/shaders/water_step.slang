@@ -527,7 +527,7 @@ void edges_main(uint3 lid : SV_GroupThreadID) {
     const bool split = side == k_edge_by_cell;
     float level = value;
     uint flux_count = count;
-    uint valued = 0u;  // a value a run (W316): 1 its flux runs' discharges, 2 its stage runs' levels
+    uint valued = 0u;  // a value a run (W316): 1 its flux runs' discharges, 2 its runs' levels
     uint first_run = 0u;
     uint run_count = 0u;
     if (split) {

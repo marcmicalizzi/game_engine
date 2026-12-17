@@ -314,7 +314,7 @@ class DeviceStep {
                               // (W316): its kinds and runs behind the ghosts
   u32 flux_sides_ = 0;        // the sides holding a flux cell, a bit a side (set_edges)
   u32 stage_sides_ = 0;       // the sides holding a stage cell
-  u32 edges_made_ = 0;        // StepParams::edges as create chose it, before set_edges' values a run
+  u32 edges_made_ = 0;        // StepParams::edges as create chose it, before values a run
   Vector<water_state::EdgeRun> runs_;  // the edges' lists; config_.edge_runs names this copy
   // A value a run (W316): the runs' block behind the kinds as the card holds it (each side's
   // valued bits, first run and run count, each edge cell's run, a value and a flux count a run),

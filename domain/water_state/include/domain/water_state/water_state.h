@@ -133,8 +133,8 @@ struct Config {
   /// kind, the same bytes. A list fits its side when every run has a known kind and at least one
   /// cell and the runs add up to the side's cells (ny for west and east, nx for south and north);
   /// with a list that does not, step() and advance() refuse (0), as for inputs that do not fit. A
-  /// side's discharge and level (Inputs) are its flux and stage cells' alike, unless the inputs give
-  /// its runs values of their own (Inputs::edge_run_discharge_m3_per_s, W316). Read at
+  /// side's discharge and level (Inputs) are its flux and stage cells' alike, unless the inputs
+  /// give its runs values of their own (Inputs::edge_run_discharge_m3_per_s, W316). Read at
   /// construction: a Solver or a card's step keeps its own copy, and its config() names that copy.
   std::array<std::span<const EdgeRun>, k_edge_count> edge_runs{};
   u32 rows_per_job = 16;  // rows a job takes when a JobSystem is given; does not change the bytes
@@ -176,11 +176,11 @@ struct Inputs {
   /// docs/subsystems/water_state.md, "A value a run"): empty, or exactly that list's length. A flux
   /// run's discharge into the rectangle over the run, m^3/s, finite and not negative, shared over
   /// that run's flux cells alone; a stage run's level in the bed's datum, m, finite, held at that
-  /// run's cells. A run of another kind's
-  /// value is not read. A side given its runs' discharges reads them in place of its one discharge
-  /// above, which is then not read, and the same for its levels; a side named by Config::edges alone
-  /// has no runs, so a value given to it does not fit. A side of one flux run (or one stage run)
-  /// given that run's value steps the bytes of the side given the same value.
+  /// run's cells. A run of another kind's value is not read. A side given its runs' discharges
+  /// reads them in place of its one discharge above, which is then not read, and the same for its
+  /// levels; a side named by Config::edges alone has no runs, so a value given to it does not fit.
+  /// A side of one flux run (or one stage run) given that run's value steps the bytes of the side
+  /// given the same value.
   std::array<std::span<const f64>, k_edge_count> edge_run_discharge_m3_per_s{};
   std::array<std::span<const f64>, k_edge_count> edge_run_level_m{};
 };
