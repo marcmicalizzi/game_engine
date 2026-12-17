@@ -79,13 +79,31 @@ bool classify_wet_stretch(WaterShore s, float3 local, float margin, float rise) 
 
 // Whether a pixel could be wet-class at all: the resolve's own ground test, and that there is a
 // record to ask. Integers and nothing else, so two shaders that ask it of one pixel agree.
+// **A live body's film** (R273; water.slang, `water_live_wetness`): the resolve reads it where the
+// pipeline carries `k_diagnose_water_live`, the classify and sun passes (which carry no such word)
+// wherever the frame names a live grid.
+bool classify_live(ResolveParams* params) {
+#ifdef RESOLVE_HALF_PASS
+  return params->water_live_count != 0;
+#else
+  return resolve_water_live() && params->water_live_count != 0;
+#endif
+}
+
+// The scene's terrain mesh, as the first shore record names it or, with none, the first live grid.
+uint classify_terrain_mesh(ResolveParams* params) {
+  if (params->water_shore_count != 0) return ((WaterShore*)params->water_shores)[0].terrain_mesh;
+  return ((WaterLiveRecord*)params->water_live)[0].terrain_mesh;
+}
+
+// The tests in the order they had before the live grids (R273), the terrain mesh read last and only
+// when the cheaper tests fail, so a pipeline without `k_diagnose_water_live` compiles what it did.
 bool classify_wettable(ResolveParams* params, uint material_flags, InstanceDesc instance) {
-  if (params->water_shore_count == 0) return false;
+  if (params->water_shore_count == 0 && !classify_live(params)) return false;
   if ((params->shadow_flags & k_shadow_wet_class_off) != 0) return false;
-  WaterShore* shores = (WaterShore*)params->water_shores;
   return (material_flags & k_water_wet_materials) != 0 ||
          (instance.flags & k_instance_uv_from_corner) != 0 || instance.terrain != 0 ||
-         instance.mesh == shores[0].terrain_mesh;
+         instance.mesh == classify_terrain_mesh(params);
 }
 
 bool classify_wet(ResolveParams* params, uint material_flags, InstanceDesc instance, float2 source,
@@ -116,6 +134,18 @@ bool classify_wet(ResolveParams* params, uint material_flags, InstanceDesc insta
   const float grid = meshes[instance.mesh].quant.w * instance.scale_max;
   const float along = max(100.0 * grid, 0.01) + 0.002 * distance;
   const float rise = along * abs(q.y) / max(distance, 1e-3) + 4.0 * grid + 0.0005 * distance + 0.02;
+  // A live body's rectangle, grown by the margin: the film may stand anywhere in it, at any height
+  // of its bed (R273), so no height is asked.
+  if (classify_live(params)) {
+    WaterLiveRecord* grids = (WaterLiveRecord*)params->water_live;
+    for (uint k = 0; k < params->water_live_count; ++k) {
+      const WaterLiveRecord r = grids[k];
+      const float3 local = position - instance_from_eye(instances[r.instance], params->eye);
+      const float2 lo = float2(r.origin_x, r.origin_z) - margin;
+      const float2 hi = lo + r.cell_m * float2(float(r.nx), float(r.ny)) + 2.0 * margin;
+      if (all(local.xz >= lo) && all(local.xz <= hi)) return true;
+    }
+  }
   uint s = 0;
   for (; s < params->water_shore_count; ++s) {
     const WaterShore shore = shores[s];

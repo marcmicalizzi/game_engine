@@ -1792,6 +1792,259 @@ WaterWetGround water_swash_saturation(WaterShore s, float2 p, float h, float t, 
   return g;
 }
 
+// ---- thin live water on the ground (R273; water.md, "Thin live water on the ground";
+// docs/experiments/live-water-surface-grounding.md, "What each reader of a live body reads") ------
+// A live body's grid as the resolve reads it (gfx::WaterLiveGrid, water_live_grid.h: the 64 bytes
+// deform.slang's `WaterLiveGrid` mirrors for the pool, its last four words named here): `state` the
+// depths (`nx * ny` f32, cell (x, z) at `z * nx + x`), `bed` the bed's heights over the datum, the
+// cells' square side, the datum less the body's level, cell (0, 0)'s low corner in the body's frame,
+// and the body's instance, its water material's place in the table and the scene's terrain mesh.
+struct WaterLiveRecord {
+  uint64_t state;
+  uint64_t bed;
+  uint nx;
+  uint ny;
+  float cell_m;
+  float level_offset;
+  float origin_x;
+  float origin_z;
+  float dry_depth_m;
+  float park_m;
+  uint instance;
+  uint material;
+  uint terrain_mesh;
+  float manning_n;  // the area's Manning's n, s m^-1/3; 0: none (R273, 2026-12-16)
+};
+// The depth at which the ground under a live film is saturated: a tenth of a millimetre, the
+// thinnest film road sensors report (reasoning, to be measured against a capture; the solver's dry
+// depth of 1e-9 m is a numerical floor, not a wetness).
+static const float k_live_wet_m = 1.0e-4;
+// The depth at which the film is whole and the body's sheet is drawn on the ground's own pixels:
+// the depth that drowns the bed's roughness, one to three times its random roughness, a smooth
+// soil's 2 mm (the grounding's §1; no terrain layer carries a roughness yet).
+static const float k_live_film_m = 2.0e-3;
+// The film's weight at a depth: nothing at `k_live_wet_m`, whole at `k_live_film_m`. The ground's
+// pixels draw the body's sheet by it and the body's own pixels its surface, so the mesh's edge
+// inside the film is no edge.
+float water_live_film(float depth) {
+  return saturate((depth - k_live_wet_m) / (k_live_film_m - k_live_wet_m));
+}
+// **The film by the ground's relief** (R273, 2026-12-16, behind `renderer.water.live_relief_mm`,
+// off; water.md, "Thin live water on the ground"): the same weight with its knee at the depth
+// `knee` that drowns the ground's own relief, the layer's word where one is carried. Whole at the
+// knee, so a film thinner than the grains stand is wet ground and not yet the sheet.
+float water_live_film_to(float depth, float knee) {
+  return saturate((depth - k_live_wet_m) / (knee - k_live_wet_m));
+}
+
+// **The lobe of running water, until R274 draws the flow's own surface** (R273, 2026-12-16; the
+// owner's answer of 2026-12-14, the run's regime's option B: docs/experiments/
+// live-water-track-regime.md, §5 step 3). Water running over rough ground is broken below a cell,
+// and its slopes' variance is folded into the lobe as the swash folds its sheet's ripples
+// (`water_roughness`: alpha'^2 = alpha^2 + sigma^2): a broken, blurred mirror over the bed with no
+// pattern, and still water the lobe it had. The flow's speed is Manning's from the level's slope
+// and the state's depth, U = |S|^(1/2) h^(2/3) / n, and its Froude number U / sqrt(g h).
+// **The rms slope by the Froude number is a judgement call** (no slope statistics of a
+// supercritical sheet were reached; W365 is to ground it), kept in this one function so a grounded
+// policy replaces it whole: nothing at rest, rising linearly to the swash's calm sheet's slope at
+// Fr 1 and on to a bore's broken front's at Fr 2, held there.
+static const float k_live_calm_slope = k_sheet_calm_slope;    // a calm supercritical sheet
+static const float k_live_broken_slope = k_sheet_bore_slope;  // a bore's broken front
+static const float k_live_calm_froude = 1.0;
+static const float k_live_broken_froude = 2.0;
+float water_live_slope_rms(float froude) {
+  if (!(froude > 0.0)) return 0.0;
+  if (froude <= k_live_calm_froude) return k_live_calm_slope * (froude / k_live_calm_froude);
+  return lerp(k_live_calm_slope, k_live_broken_slope,
+              saturate((froude - k_live_calm_froude) / (k_live_broken_froude - k_live_calm_froude)));
+}
+// The flow's slope variance (sigma^2) at a sample of depth `depth` and level slope `slope`: 0 at
+// rest, on a dry sample and where the grid names no Manning's n.
+float water_live_dropped(WaterLiveRecord g, float depth, float2 slope) {
+  if (!(g.manning_n > 0.0) || !(depth > 0.0)) return 0.0;
+  const float speed = sqrt(length(slope)) * pow(depth, 2.0 / 3.0) / g.manning_n;
+  const float sigma = water_live_slope_rms(speed / sqrt(9.81 * depth));
+  return sigma * sigma;
+}
+
+// The state at a point `p` of the body's frame: **the water's surface from wet cells only** (R273,
+// 2026-12-10; docs/experiments/live-water-track-regime.md, §4 and §5 step 1). The four cells'
+// centres round `p` (the body's mesh stands a vertex on each) carry their levels, bed plus depth; a
+// cell at or under the solver's dry depth holds no water and carries no level of its own, but the
+// one its wet neighbours among the four carry to it (`water_live_carried`), so the surface is the
+// water's and never the bank's: a dry cell's bed taken into the surface drew the sheet on the
+// ground past the waterline, up to a cell wide and ending on the dry cells' centres (2026-12-09's
+// grey patch and bright line on the hollow, both the ground's own pixels by the ids capture of
+// 2026-12-10). `surface` is that patch, bilinear; `slope` the level's slope at the four centres,
+// interpolated (2026-12-11: one field across the cells, below); `depth` the surface over the
+// state's bed, bilinear, never
+// below nothing. `wet` false where none of the four holds water (nothing else is then read);
+// `inside` false off the grid's rectangle, where nothing is read.
+struct WaterLiveSample {
+  float depth;
+  float2 slope;
+  float surface;  // the water's surface in the body's frame (the level's offset added)
+  bool wet;
+  bool inside;
+};
+// The level a dry corner of the four takes from its wet neighbours among them, given its own bed
+// `bed`, its two edge neighbours' levels `a` and `b` and the diagonal's `d`, each with whether it
+// is wet: the plane through the three where all three are; the mean of its wet edge neighbours
+// otherwise; the diagonal's where it is the one wet. **A level standing over the dry corner's bed**
+// is a front over a dry floor, where the state holds no water: the corner stands as far under its
+// bed as the level would stand over it, the park at most (W242's rule for the mesh's dry vertex),
+// so the surface meets the bed half-way between the centres and never at a dry centre's grid line.
+// A level at or under the bed (a bank) is kept, and the waterline is where it meets the drawn
+// ground.
+float water_live_carried(float bed, float park, float a, bool wa, float b, bool wb, float d,
+                         bool wd) {
+  const float level = wa && wb ? (wd ? a + b - d : 0.5 * (a + b)) : (wa ? a : (wb ? b : d));
+  return level > bed ? bed - min(level - bed, park) : level;
+}
+// A cell's level, bed plus depth, and whether it holds water, at cell (x, z) of the grid; a cell off
+// the grid is dry and nothing is read for it.
+float water_live_level_at(WaterLiveRecord g, int x, int z, out bool wet) {
+  wet = false;
+  if (x < 0 || z < 0 || x >= int(g.nx) || z >= int(g.ny)) return 0.0;
+  const uint k = uint(z) * g.nx + uint(x);
+  const float h = ((float*)g.state)[k];
+  wet = h > g.dry_depth_m;
+  return ((float*)g.bed)[k] + h;
+}
+// **The level's slope at a cell's centre along one axis** (R273, 2026-12-11), from the centre's
+// level `c` and its two neighbours' on the axis, `l` and `r`, each with whether it holds water: the
+// central difference where both neighbours are wet, one-sided from the centre where it and one
+// neighbour are, level where the centre alone is. `.y` is 1 where the centre has a slope and 0
+// where it has none, a dry centre without two wet neighbours on the axis: such a centre takes no
+// part in the pixel's mean, so a dry centre carries its wet neighbours' slope and never a level
+// one. A centre's slope is its own neighbourhood's alone, never the stencil's it is read from, so
+// the field the pixel interpolates is one field across the lines through the centres, where the
+// stencil moves to the next pair of cells.
+float2 water_live_centre_slope(float l, bool wl, float c, bool wc, float r, bool wr, float cell) {
+  if (wl && wr) return float2((r - l) / (2.0 * cell), 1.0);
+  if (wc && wr) return float2((r - c) / cell, 1.0);
+  if (wc && wl) return float2((c - l) / cell, 1.0);
+  return float2(0.0, wc ? 1.0 : 0.0);
+}
+// The four corners' slopes on one axis (`v`, in the order 00, 10, 01, 11; `has` 1 where a corner
+// has one) weighed by `b`, the bilinear weights: their weighted mean over the corners that have
+// one, or `fallback` where none of the four has.
+float water_live_mean_slope(float4 v, float4 has, float4 b, float fallback) {
+  const float4 m = b * has;
+  const float sum = m.x + m.y + m.z + m.w;
+  return sum > 0.0 ? dot(m, v) / sum : fallback;
+}
+WaterLiveSample water_live_sample(WaterLiveRecord g, float2 p) {
+  WaterLiveSample o;
+  o.depth = 0.0;
+  o.slope = float2(0.0, 0.0);
+  o.wet = false;
+  o.inside = false;
+  o.surface = 0.0;
+  const float2 f = (p - float2(g.origin_x, g.origin_z)) / g.cell_m;
+  if (!(all(f >= float2(0.0, 0.0)) && all(f <= float2(float(g.nx), float(g.ny))))) return o;
+  o.inside = true;
+  const float2 c = clamp(f - 0.5, float2(0.0, 0.0), float2(float(g.nx - 1u), float(g.ny - 1u)));
+  const uint2 i0 = min(uint2(c), uint2(g.nx - 2u, g.ny - 2u));
+  const float2 t = c - float2(i0);
+  const uint k = i0.y * g.nx + i0.x;
+  float* h = (float*)g.state;
+  const float4 raw = float4(h[k], h[k + 1u], h[k + g.nx], h[k + g.nx + 1u]);
+  // A cell at or under the solver's dry depth holds no water.
+  const bool w00 = raw.x > g.dry_depth_m;
+  const bool w10 = raw.y > g.dry_depth_m;
+  const bool w01 = raw.z > g.dry_depth_m;
+  const bool w11 = raw.w > g.dry_depth_m;
+  if (!(w00 || w10 || w01 || w11)) return o;
+  o.wet = true;
+  float* b = (float*)g.bed;
+  const float4 bed = float4(b[k], b[k + 1u], b[k + g.nx], b[k + g.nx + 1u]);
+  const float4 wet_e = bed + raw;
+  float e00 = wet_e.x;
+  float e10 = wet_e.y;
+  float e01 = wet_e.z;
+  float e11 = wet_e.w;
+  if (!w00) e00 = water_live_carried(bed.x, g.park_m, wet_e.y, w10, wet_e.z, w01, wet_e.w, w11);
+  if (!w10) e10 = water_live_carried(bed.y, g.park_m, wet_e.x, w00, wet_e.w, w11, wet_e.z, w01);
+  if (!w01) e01 = water_live_carried(bed.z, g.park_m, wet_e.x, w00, wet_e.w, w11, wet_e.y, w10);
+  if (!w11) e11 = water_live_carried(bed.w, g.park_m, wet_e.y, w10, wet_e.z, w01, wet_e.x, w00);
+  // **The slope, continuous across cells** (R273, 2026-12-11): the patch's own derivative is
+  // constant from one centre to the next along an axis and steps on every line through the
+  // centres, where the stencil moves on, which drew the hollow's run in flat bands a cell wide. The
+  // slope is the four centres' own slopes (`water_live_centre_slope`, from each centre's neighbours
+  // on the axis: the 4 x 4 block less its corners, 8 cells more than the four read above, paid on
+  // every pixel at least one of whose four cells holds water), interpolated by the bilinear weights
+  // over the centres that have one; the patch's derivative only where none of the four has, which
+  // a wet corner never lacks, so only in the grid's outer half-cell band (where `t` is clamped to 0
+  // or 1) and on lines of no weight. The ground's sheet and the live arm read the slope here; the
+  // traced hit reads the same depth and draws no sheet, so it reads no slope.
+  const int2 j = int2(i0);
+  bool wa, wb, wc, wd, we, wf, wg, wh;
+  const float ea = water_live_level_at(g, j.x - 1, j.y, wa);      // x - 1 of row 0
+  const float eb = water_live_level_at(g, j.x - 1, j.y + 1, wb);  // x - 1 of row 1
+  const float ec = water_live_level_at(g, j.x + 2, j.y, wc);      // x + 2 of row 0
+  const float ed = water_live_level_at(g, j.x + 2, j.y + 1, wd);  // x + 2 of row 1
+  const float ee = water_live_level_at(g, j.x, j.y - 1, we);      // z - 1 of column 0
+  const float ef = water_live_level_at(g, j.x + 1, j.y - 1, wf);  // z - 1 of column 1
+  const float eg = water_live_level_at(g, j.x, j.y + 2, wg);      // z + 2 of column 0
+  const float eh = water_live_level_at(g, j.x + 1, j.y + 2, wh);  // z + 2 of column 1
+  const float cm = g.cell_m;
+  const float2 x00 = water_live_centre_slope(ea, wa, wet_e.x, w00, wet_e.y, w10, cm);
+  const float2 x10 = water_live_centre_slope(wet_e.x, w00, wet_e.y, w10, ec, wc, cm);
+  const float2 x01 = water_live_centre_slope(eb, wb, wet_e.z, w01, wet_e.w, w11, cm);
+  const float2 x11 = water_live_centre_slope(wet_e.z, w01, wet_e.w, w11, ed, wd, cm);
+  const float2 z00 = water_live_centre_slope(ee, we, wet_e.x, w00, wet_e.z, w01, cm);
+  const float2 z10 = water_live_centre_slope(ef, wf, wet_e.y, w10, wet_e.w, w11, cm);
+  const float2 z01 = water_live_centre_slope(wet_e.x, w00, wet_e.z, w01, eg, wg, cm);
+  const float2 z11 = water_live_centre_slope(wet_e.y, w10, wet_e.w, w11, eh, wh, cm);
+  const float4 bw =
+      float4((1.0 - t.x) * (1.0 - t.y), t.x * (1.0 - t.y), (1.0 - t.x) * t.y, t.x * t.y);
+  const float2 facet =
+      float2(lerp(e10 - e00, e11 - e01, t.y), lerp(e01 - e00, e11 - e10, t.x)) / cm;
+  o.slope = float2(
+      water_live_mean_slope(float4(x00.x, x10.x, x01.x, x11.x), float4(x00.y, x10.y, x01.y, x11.y),
+                            bw, facet.x),
+      water_live_mean_slope(float4(z00.x, z10.x, z01.x, z11.x), float4(z00.y, z10.y, z01.y, z11.y),
+                            bw, facet.y));
+  const float level = lerp(lerp(e00, e10, t.x), lerp(e01, e11, t.x), t.y);
+  o.surface = g.level_offset + level;
+  o.depth = max(level - lerp(lerp(bed.x, bed.y, t.x), lerp(bed.z, bed.w, t.x), t.y), 0.0);
+  return o;
+}
+
+// **A ground point under a live body's thin water** (R273): what the state's depth there hands the
+// ground's material, as the swash hands it the sheet's — the saturation, whole at `k_live_wet_m`;
+// the film's weight, rising from there to whole at `k_live_film_m`; and with the film the body's
+// sheet drawn on the ground's own pixels (`water_sheet_over_ground`), its surface the state's slope
+// and its lobe the body's roughness. The wettest of `g` and this, as the shore's records combine.
+// `p` is the ground point in the body's frame. Its depth is the water's surface over the point's
+// own height (`water_live_sample`, the surface from wet cells only), so a bank pixel above the
+// water beside it reads none and the waterline is where the water's level meets the drawn ground,
+// curved as the ground is. A grid that names no water material wets the ground and draws no sheet.
+// The sheet's lobe is widened by the flow (`water_live_dropped`, from the state's own depth at the
+// sample and not the pixel's, since the flow is the cells'), as the live arm's is. `relief` is the
+// ground's relief carried by its layers (R273, 2026-12-16, behind `renderer.water.live_relief_mm`;
+// 0, the default, where none is): the film's knee is the larger of it and `k_live_film_m`.
+WaterWetGround water_live_wetness(WaterLiveRecord r, float3 p, WaterWetGround g,
+                                  float relief = 0.0) {
+  const WaterLiveSample a = water_live_sample(r, p.xz);
+  if (!a.wet) return g;
+  const float depth = max(a.surface - p.y, 0.0);
+  if (!(depth > 0.0)) return g;
+  const float film = relief > k_live_film_m ? water_live_film_to(depth, relief)
+                                            : water_live_film(depth);
+  g.s = max(g.s, saturate(depth / k_live_wet_m));
+  g.film = max(g.film, film);
+  if (film > g.sheet && r.material != 0xffffffffu) {
+    g.sheet = film;
+    g.body = r.material;
+    g.sheet_slope = a.slope;
+    g.sheet_smooth = 1.0;
+    g.sheet_dropped = water_live_dropped(r, a.depth, a.slope);
+  }
+  return g;
+}
+
 // ---- the channels' banks (S99; water.md, "Channels"; gfx::WaterShore's stretch fields) ---------
 // A channel stretch's record: `stretch_a` and `stretch_b` its two points (x, z, the surface's
 // height, the half width), instance-local; `wet_m` its bank's fringe (the spray band's included).

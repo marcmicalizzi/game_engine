@@ -467,8 +467,16 @@ struct TerrainLayerFields {
   f32 lobe = 0.0f;           // snow: the specular lobe's weight, in multiples of F0 = 0.04
   f32 thickness = 0.0f;      // snow: its height in the height blend (a layer without a map: 0.5)
   f32 wet_darkening = 0.0f;  // beach: the share of Lekner and Dorf's darkening at saturation
+  // **The ground's relief** (R273, 2026-12-16; water.md, "Thin live water on the ground"): the
+  // depth of water, metres, that drowns the layer's grains, carried in the entry's `specular.x`,
+  // a word no layer reads otherwise (R234's reflectance is the pixel's own material's, which on a
+  // layered ground is the root). Read by thin live water's film as its knee, only where
+  // `ResolveParams::water_live_flags` asks. 0, the default, writes nothing, so a palette without it
+  // packs the table it packed.
+  f32 relief_m = 0.0f;
 };
 inline void set_terrain_layer(ResolveMaterial& layer, const TerrainLayerFields& f) noexcept {
+  if (f.relief_m > 0.0f) layer.specular = Vec4{f.relief_m, 0.0f, 0.0f, 0.0f};
   layer.uv_scale = f.pitch_mm;
   layer.uv_transform = Vec4{f.mean_colour.x, f.mean_colour.y, f.mean_colour.z, f.mean_roughness};
   layer.uv_offset = Vec4{f.weight, f.porosity, f.rotation, f.mean_height};
@@ -1605,7 +1613,20 @@ struct ResolveParams {
   u32 sward_contact_steps = 0;
   f32 sward_contact_thickness_m = 0.0f;
   f32 sward_contact_reach_m = 0.0f;
+  // **Thin live water on the ground** (R273; water.md, "Thin live water on the ground"): this
+  // frame's copy of the scene's live bodies' `WaterLiveGrid` records (water_live_grid.h, its last
+  // words the body's instance, its water material and the scene's terrain mesh) and their count; 0
+  // and 0 for none. Read only by the resolve's water modules under the diagnose word's
+  // `k_resolve_diagnose_water_live`, and by the classify pass. A new 16-byte row: the block grew
+  // from 656 to 672 bytes. `water_live_flags` (the row's last word, its pad until 2026-12-16):
+  // `k_water_live_relief` where the scene's terrain layers carry a relief (R273, behind
+  // `renderer.water.live_relief_mm`, off), so a ground pixel's film takes its knee there; 0 reads
+  // no layer.
+  u64 water_live = 0;
+  u32 water_live_count = 0;
+  u32 water_live_flags = 0;
 };
+inline constexpr u32 k_water_live_relief = 1u;
 // The most `ResolveParams::light_cap_rays` can name: the resolve's ranking is this many registers.
 inline constexpr u32 k_max_light_cap_rays = 8;
 // What the lights past the cap are added at (`ResolveParams::light_cap_rays` bits 8 and 9): the
@@ -1625,7 +1646,7 @@ inline f32 water_clock(f64 time_s) noexcept {
   const f64 t = std::fmod(time_s, k_water_period_s);
   return static_cast<f32>(t < 0.0 ? t + k_water_period_s : t);
 }
-static_assert(sizeof(ResolveParams) == 656);
+static_assert(sizeof(ResolveParams) == 672);
 static_assert(sizeof(ResolveParams) % 16 == 0, "the block is read as float4 rows on the GPU");
 // R347's run-time word in `ResolveParams::light_cap_rays`' upper half (renderer.md, "What a traced
 // hit is lit by"): bits 16 to 23 the first light of the array a hit reads (behind the stand-in's
@@ -1798,6 +1819,17 @@ inline constexpr u32 k_resolve_diagnose_water_reflect_lite =
 static_assert((k_resolve_diagnose_water_reflect_lite &
                (k_resolve_diagnose_measure | k_resolve_diagnose_sweep |
                 k_resolve_diagnose_sun_pass | k_resolve_diagnose_pass_water | (15u << 8u))) == 0u);
+// **R273's switch** (water.md, "Thin live water on the ground"): bit 23 of this word, set on every
+// resolve pipeline of a scene with a live body (`GpuScene::water_live_count`), read by the water
+// modules: a ground pixel inside a live body's rectangle reads the state's depth, and a live body's
+// own pixel takes its depth from the state. A bit of the pipeline's key, so that a scene with no
+// live body compiles the pipelines it compiled before, the reading folded away by the driver; not a
+// measurement bit, and neither the sweep's nor `renderer.resolve.diagnose`'s to set.
+inline constexpr u32 k_resolve_diagnose_water_live = 8388608u;
+static_assert((k_resolve_diagnose_water_live &
+               (k_resolve_diagnose_measure | k_resolve_diagnose_sweep |
+                k_resolve_diagnose_sun_pass | k_resolve_diagnose_pass_water |
+                k_resolve_diagnose_water_reflect_lite | (15u << 8u))) == 0u);
 // **R347: the lamps at a traced hit** (`renderer.lights.hits`, off; hit_shade.slang's `hit_lamps`;
 // renderer.md, "What a traced hit is lit by"): bit 24 of this word, set where the resolve traces
 // shadows, does not draw direct, and the scene's file names a fire or a lamp

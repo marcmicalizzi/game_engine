@@ -13,6 +13,7 @@
 
 #include <core/base/types.h>
 #include <domain/gfx/visibility_resolve.h>
+#include <domain/gfx/water_live_grid.h>
 #include <domain/gfx/water_spectrum.h>
 #include <domain/gfx/water_swash.h>
 
@@ -455,6 +456,196 @@ inline Dvec3 radiance_volume(const Params& w, Dvec3 n, Dvec3 v, double from_edge
   }
   return under * (1.0 - fresnel * shore) + (sky * fresnel + glitter) * shore;
 }
+
+// water.slang's `water_sheet_over_ground`: the body's water at no depth over a ground of wet albedo
+// `albedo` and shading normal `n_b`, its surface `n` and its lobe `w.roughness`.
+inline Dvec3 sheet_over_ground(const Params& w, const Optics& o, Dvec3 v, Dvec3 n, Dvec3 n_b,
+                               Dvec3 albedo, Dvec3 sun_dir, Dvec3 sun, double sun_visibility,
+                               Dvec3 ambient, Dvec3 reflected) {
+  Path none;
+  none.t = Dvec3{0.0, -1.0, 0.0};
+  const Dvec3 under =
+      volume(o, none, n_b, albedo, sun_dir, sun, sun_visibility, sun_visibility, ambient);
+  return radiance_volume(w, n, v, std::max(w.shore, 1.0), sun_dir, sun * sun_visibility, reflected,
+                         under);
+}
+
+// ---- thin live water on the ground (R273; water.slang, "thin live water on the ground") ---------
+inline constexpr double k_live_wet_m = 1.0e-4;
+inline constexpr double k_live_film_m = 2.0e-3;
+// `water_live_film` and the saturation `water_live_wetness` hands the ground.
+inline double live_film(double depth) {
+  return brdf_ref::clamp01((depth - k_live_wet_m) / (k_live_film_m - k_live_wet_m));
+}
+inline double live_saturation(double depth) {
+  return depth > 0.0 ? brdf_ref::clamp01(depth / k_live_wet_m) : 0.0;
+}
+// `water_live_film_to`: the film with its knee at the ground's relief (R273, 2026-12-16).
+inline double live_film_to(double depth, double knee) {
+  return knee > k_live_film_m ? brdf_ref::clamp01((depth - k_live_wet_m) / (knee - k_live_wet_m))
+                              : live_film(depth);
+}
+// `water_live_slope_rms` and `water_live_dropped` (R273, 2026-12-16): the flow's slope variance
+// from Manning's speed and its Froude number, the policy a judgement call until W365 grounds it.
+inline double live_slope_rms(double froude) {
+  constexpr double calm = 0.015;
+  constexpr double broken = 0.25;
+  if (!(froude > 0.0)) return 0.0;
+  if (froude <= 1.0) return calm * froude;
+  return calm + (broken - calm) * brdf_ref::clamp01(froude - 1.0);
+}
+inline double live_dropped(const gfx::WaterLiveGrid& g, double depth, double slope_x,
+                           double slope_z) {
+  const double n = static_cast<double>(g.manning_n);
+  if (!(n > 0.0) || !(depth > 0.0)) return 0.0;
+  const double speed =
+      std::sqrt(std::sqrt(slope_x * slope_x + slope_z * slope_z)) * std::cbrt(depth * depth) / n;
+  const double sigma = live_slope_rms(speed / std::sqrt(9.81 * depth));
+  return sigma * sigma;
+}
+// `water_live_sample`: the water's surface from wet cells only (R273, 2026-12-10). The four cells'
+// centres round (x, z) of the body's frame carry their levels, bed plus depth; a cell at or under
+// the dry depth carries the level its wet neighbours among the four give it (`live_carried`); the
+// surface is that patch, bilinear, its slope the centres' own slopes interpolated (2026-12-11),
+// the depth the surface over the bed's bilinear, never below nothing; `wet` false where none of
+// the four holds water.
+struct LiveSample {
+  double depth = 0.0;
+  double slope_x = 0.0;
+  double slope_z = 0.0;
+  double surface = 0.0;  // the water's surface, in the body's frame (the level's offset added)
+  bool wet = false;
+  bool inside = false;
+};
+// `water_live_carried`: a dry corner's level from its edge neighbours `a`, `b` and its diagonal `d`
+// (each with whether it is wet): the plane through the three, the mean of the wet edge neighbours,
+// or the diagonal's; over the corner's bed (a front over a dry floor) mirrored under it, the park
+// at most.
+inline double live_carried(double bed, double park, double a, bool wa, double b, bool wb, double d,
+                           bool wd) {
+  const double level = wa && wb ? (wd ? a + b - d : 0.5 * (a + b)) : (wa ? a : (wb ? b : d));
+  return level > bed ? bed - std::min(level - bed, park) : level;
+}
+inline LiveSample live_sample(const gfx::WaterLiveGrid& g, const float* h, const float* b, double x,
+                              double z) {
+  LiveSample o;
+  const double cell = static_cast<double>(g.cell_m);
+  const double fx = (x - static_cast<double>(g.origin_x)) / cell;
+  const double fz = (z - static_cast<double>(g.origin_z)) / cell;
+  if (!(fx >= 0.0 && fz >= 0.0 && fx <= g.nx && fz <= g.ny)) return o;
+  o.inside = true;
+  const double cx = std::clamp(fx - 0.5, 0.0, static_cast<double>(g.nx - 1));
+  const double cz = std::clamp(fz - 0.5, 0.0, static_cast<double>(g.ny - 1));
+  const u32 ix = std::min(static_cast<u32>(cx), g.nx - 2);
+  const u32 iz = std::min(static_cast<u32>(cz), g.ny - 2);
+  const double tx = cx - ix;
+  const double tz = cz - iz;
+  const u32 k = iz * g.nx + ix;
+  const u32 at[4] = {k, k + 1, k + g.nx, k + g.nx + 1};  // 00, 10, 01, 11
+  bool w[4];
+  double bed[4];
+  double e[4];
+  for (u32 i = 0; i < 4; ++i) {
+    w[i] = h[at[i]] > g.dry_depth_m;
+    bed[i] = static_cast<double>(b[at[i]]);
+    e[i] = bed[i] + static_cast<double>(h[at[i]]);
+  }
+  if (!(w[0] || w[1] || w[2] || w[3])) return o;
+  o.wet = true;
+  const double park = static_cast<double>(g.park_m);
+  // Each corner's edge neighbours and diagonal, in the shader's order.
+  constexpr u32 edge_a[4] = {1, 0, 0, 1};
+  constexpr u32 edge_b[4] = {2, 3, 3, 2};
+  constexpr u32 diagonal[4] = {3, 2, 1, 0};
+  double level[4];
+  for (u32 i = 0; i < 4; ++i) {
+    level[i] = w[i] ? e[i]
+                    : live_carried(bed[i], park, e[edge_a[i]], w[edge_a[i]], e[edge_b[i]],
+                                   w[edge_b[i]], e[diagonal[i]], w[diagonal[i]]);
+  }
+  const auto bilinear = [&](const double* v) {
+    return (v[0] + (v[1] - v[0]) * tx) +
+           ((v[2] + (v[3] - v[2]) * tx) - (v[0] + (v[1] - v[0]) * tx)) * tz;
+  };
+  // The patch's own derivative: constant from one centre to the next along an axis, stepping on
+  // the lines through the centres, where the stencil moves on.
+  const double facet_x =
+      ((level[1] - level[0]) + ((level[3] - level[2]) - (level[1] - level[0])) * tz) / cell;
+  const double facet_z =
+      ((level[2] - level[0]) + ((level[3] - level[1]) - (level[2] - level[0])) * tx) / cell;
+  // **The slope, continuous across cells** (R273, 2026-12-11; `water_live_level_at`,
+  // `water_live_centre_slope`, `water_live_mean_slope`): each of the four centres' slope on an axis
+  // from its own neighbours on it — central where both are wet, one-sided from a wet centre with
+  // one, level for a wet centre alone, none for a dry centre without two wet neighbours — and the
+  // bilinear mean over the centres that have one; the patch's derivative where none has.
+  const auto level_of = [&](int col, int row, bool& wet) {
+    wet = false;
+    if (col < 0 || row < 0 || col >= static_cast<int>(g.nx) || row >= static_cast<int>(g.ny))
+      return 0.0;
+    const u32 cell_k = static_cast<u32>(row) * g.nx + static_cast<u32>(col);
+    wet = h[cell_k] > g.dry_depth_m;
+    return static_cast<double>(b[cell_k]) + static_cast<double>(h[cell_k]);
+  };
+  struct CentreSlope {
+    double value = 0.0;
+    double has = 0.0;
+  };
+  const auto centre_slope = [cell](double l, bool wl, double c, bool wc, double r, bool wr) {
+    CentreSlope s;
+    if (wl && wr) {
+      s.value = (r - l) / (2.0 * cell);
+      s.has = 1.0;
+    } else if (wc && wr) {
+      s.value = (r - c) / cell;
+      s.has = 1.0;
+    } else if (wc && wl) {
+      s.value = (c - l) / cell;
+      s.has = 1.0;
+    } else {
+      s.has = wc ? 1.0 : 0.0;
+    }
+    return s;
+  };
+  const int jx = static_cast<int>(ix);
+  const int jz = static_cast<int>(iz);
+  bool wo[8];
+  const double eo[8] = {level_of(jx - 1, jz, wo[0]), level_of(jx - 1, jz + 1, wo[1]),
+                        level_of(jx + 2, jz, wo[2]), level_of(jx + 2, jz + 1, wo[3]),
+                        level_of(jx, jz - 1, wo[4]), level_of(jx + 1, jz - 1, wo[5]),
+                        level_of(jx, jz + 2, wo[6]), level_of(jx + 1, jz + 2, wo[7])};
+  const CentreSlope along_x[4] = {centre_slope(eo[0], wo[0], e[0], w[0], e[1], w[1]),
+                                  centre_slope(e[0], w[0], e[1], w[1], eo[2], wo[2]),
+                                  centre_slope(eo[1], wo[1], e[2], w[2], e[3], w[3]),
+                                  centre_slope(e[2], w[2], e[3], w[3], eo[3], wo[3])};
+  const CentreSlope along_z[4] = {centre_slope(eo[4], wo[4], e[0], w[0], e[2], w[2]),
+                                  centre_slope(eo[5], wo[5], e[1], w[1], e[3], w[3]),
+                                  centre_slope(e[0], w[0], e[2], w[2], eo[6], wo[6]),
+                                  centre_slope(e[1], w[1], e[3], w[3], eo[7], wo[7])};
+  const double weight[4] = {(1.0 - tx) * (1.0 - tz), tx * (1.0 - tz), (1.0 - tx) * tz, tx * tz};
+  const auto mean = [&weight](const CentreSlope* s, double facet) {
+    double sum = 0.0;
+    double acc = 0.0;
+    for (u32 n = 0; n < 4; ++n) {
+      sum += weight[n] * s[n].has;
+      acc += weight[n] * s[n].has * s[n].value;
+    }
+    return sum > 0.0 ? acc / sum : facet;
+  };
+  o.slope_x = mean(along_x, facet_x);
+  o.slope_z = mean(along_z, facet_z);
+  o.surface = static_cast<double>(g.level_offset) + bilinear(level);
+  o.depth = std::max(bilinear(level) - bilinear(bed), 0.0);
+  return o;
+}
+
+// `water_live_wetness`'s depth at a ground point of height `y` in the body's frame: the water's
+// surface over the point, so a bank above the water beside it reads none and the waterline is
+// where the level meets the ground.
+inline double live_depth(const LiveSample& a, double y) {
+  return a.wet ? std::max(a.surface - y, 0.0) : 0.0;
+}
+// Whether the ground draws the body's sheet: only when the grid names a water material.
+inline bool live_sheets(const gfx::WaterLiveGrid& g) { return g.material != 0xffffffffu; }
 
 // ---- the wave as height (S100; water_waves.slang, step for step in double)
 // ----------------------- `field` is the WaterSurface's field as the CPU holds it: (depth, arrival)

@@ -331,7 +331,10 @@ ENGINE_EXPECT_SIZE(48, 8, gfx::HizParams);
 // docs/experiments/reflection-reach.md, "The far field"), a row of its own. 656, not 640: the sun's
 // contact shadow in the grass (G249 candidate c), a row of its own after R260's (the two rows
 // were written apart on one base and laid in the order batch 80's join carried them).
-ENGINE_EXPECT_SIZE(656, 8, gfx::ResolveParams);
+// 672, not 656: thin live water on the ground — this frame's live grids' address and their count
+// (R273; water.md, "Thin live water on the ground"), a row of its own that only the water modules
+// read.
+ENGINE_EXPECT_SIZE(672, 8, gfx::ResolveParams);
 // One per mesh of a scene with crowns, mirrored on the GPU (gi_cache.slang, `CrownPrior`): where
 // the mesh's grid of its own shade is, in mesh space and in the table's bytes (crown_prior.h).
 ENGINE_EXPECT_SIZE(32, 4, gfx::CrownPriorDesc);
@@ -360,7 +363,9 @@ ENGINE_EXPECT_SIZE(648, 8, gfx::WaterSurface);
 // A live body's grid (water_live_grid.h; W192, 2026-11-27), GPU-mirrored by deform.slang's
 // `WaterLiveGrid` and named by a water record's `cache` word: the state's and the bed's
 // addresses, the grid, the level's offset from the datum, the dry depth and the park depth, and
-// four reserved words to a 16-byte stride.
+// the resolve's four words to a 16-byte stride (R273: the instance, the water material, the
+// terrain mesh and, since 2026-12-16, Manning's n in what was the last reserved word; no change of
+// size).
 ENGINE_EXPECT_SIZE(64, 8, gfx::WaterLiveGrid);
 
 // The sky (sky.h; docs/subsystems/gfx.md, "The sky"): the air, the lights, the eye, the celestial

@@ -808,6 +808,8 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   // R283: the resolve's diagnostic word, and the sun pass wherever the resolve traces the sun's ray
   // (the rays, or the rays near and the maps far); refused, said once, where it traces none.
   resolve_diagnose_ = resolve_diagnose_of(resolved);
+  // R273: a scene with a live body reads its film on the ground; every other folds it away.
+  if (scene.water_live_count() != 0) resolve_diagnose_ |= gfx::k_resolve_diagnose_water_live;
   resolve_diagnose_ |= lights_read.hit_lamps;  // R347: only where a traced hit can meet a lamp
   resolve_diagnose_ |= lights_read.webs;       // R389: only where a lamp names a profile
   if (sun_pass_tunable() && (resolve_diagnose_ & gfx::k_resolve_diagnose_sun_pass) == 0u) {
@@ -5010,6 +5012,9 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     resolve.water_open_material = scene.water_open_material();
     resolve.water_shores = scene.water_shores_address();
     resolve.water_shore_count = scene.water_shore_count();
+    resolve.water_live = scene.water_live_grid_address(slot, 0);  // R273: this slot's grids
+    resolve.water_live_count = resolve.water_live != 0 ? scene.water_live_count() : 0u;
+    resolve.water_live_flags = scene.water_live_relief() ? gfx::k_water_live_relief : 0u;
     // The tide's phase (S94; water.md, "The shore"): the world clock over the M2 period, in double,
     // since the water's clock above wraps every 1,024 s.
     {
@@ -7778,6 +7783,11 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
             b.read(rg_pool, gfx::Access::FragmentRead);
             b.read(rg_slots, gfx::Access::FragmentRead);
           }
+          // R273: the ground's reading of thin live water, the live body's depth and the traced hit
+          // read the live step's state and bed through the grids' addresses.
+          if (scene.water_live_count() != 0)
+            for (const gfx::RgBuffer r : scene.water_live_reads(&graph))
+              b.read(r, gfx::Access::FragmentRead);
           read_scene(b, gfx::Access::FragmentRead, true);
           if (fading) b.read(rg_fade, gfx::Access::FragmentRead);  // the shadow rays
           // A masked candidate's pair (R186 A1), and the capped pixels' count behind the list

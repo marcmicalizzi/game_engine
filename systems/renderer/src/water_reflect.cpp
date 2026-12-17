@@ -34,6 +34,12 @@ tunables::Enum<WaterReflectLite> water_reflect_lite{
     "by fewer terms. true: both halves, R325's; ambient: the sky's harmonics without the bounce's "
     "cache; root: the ground's root material without its layers or the shore's wet band "
     "(resolve-in-passes.md, The water's own rays; R325, R329)"};
+tunables::Float water_live_relief{
+    "renderer.water.live_relief_mm", 0.0, 0.0, 50.0,
+    "A look, off until the owner has judged it: a ground relief in millimetres packed into every "
+    "terrain layer's entry at the load, which thin live water's film takes as the depth it is "
+    "whole at in place of 2 mm, so a film thinner than the grains stand draws wet ground and not "
+    "yet the sheet; 0 packs none (water.md, Thin live water on the ground; R273)"};
 
 }  // namespace
 
@@ -77,6 +83,10 @@ u32 water_reflect_lite_word() noexcept {
     case WaterReflectLite::Root: return gfx::k_resolve_diagnose_water_reflect_lite_root;
   }
   return 0u;
+}
+
+f32 water_live_relief_tunable_m() noexcept {
+  return static_cast<f32>(water_live_relief.get() * 0.001);
 }
 
 u32 water_reflect_shadow_flags(u64 frame_index) noexcept {
