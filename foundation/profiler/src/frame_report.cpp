@@ -541,10 +541,15 @@ std::string chrome_trace_json(const CaptureCopy& capture) {
     out += "}}";
   }
   // Values: each frame's laid end to end from its mark, per track, in recorded order. A value
-  // whose frame has no mark starts from when it was recorded.
+  // whose frame has no mark starts from when it was recorded. A nested value (R408: a resolve
+  // class's zone, `CaptureEvent::depth` 1) is laid inside the last value one level up, end to end
+  // with its siblings from that value's start, and moves no cursor of the levels above it, so the
+  // track's top level still sums to the frame's.
+  static constexpr u32 k_trace_depths = 8;
   struct Cursor {
     u64 frame = 0;
     i64 at_ns = 0;
+    i64 inner_ns[k_trace_depths] = {};  // where the next value of depth d + 1 goes
   };
   const FrameIndex by_index(frames);
   Vector<Cursor> marked[2];    // by frame position: where the frame's next value goes
@@ -552,7 +557,7 @@ std::string chrome_trace_json(const CaptureCopy& capture) {
   for (u32 t = 0; t < 2; ++t) {
     marked[t].resize(frames.size());
     for (u32 f = 0; f < frames.size(); ++f)
-      marked[t][f] = {frames[f].index, frames[f].begin_ns};
+      marked[t][f] = {frames[f].index, frames[f].begin_ns, {}};
   }
   for (const CaptureEvent& e : events) {
     if (e.kind != profiling::CaptureKind::value) continue;
@@ -565,9 +570,14 @@ std::string chrome_trace_json(const CaptureCopy& capture) {
     } else {
       for (Cursor& c : unmarked[track])
         if (c.frame == e.frame) cursor = &c;
-      if (cursor == nullptr) cursor = &unmarked[track].push_back({e.frame, e.begin_ns});
+      if (cursor == nullptr) cursor = &unmarked[track].push_back({e.frame, e.begin_ns, {}});
     }
     const i64 dur_ns = static_cast<i64>(e.ms * 1e6 + 0.5);
+    // Where it goes: the top level's cursor, or the next place inside its holder; past the depths
+    // the trace keeps, the deepest it keeps.
+    const u32 depth = e.depth < k_trace_depths ? e.depth : k_trace_depths - 1;
+    i64& at_ns = depth == 0 ? cursor->at_ns : cursor->inner_ns[depth - 1];
+    const i64 begin_ns = at_ns;
     sep();
     out += track == 0 ? "{\"ph\":\"X\",\"cat\":\"gpu\",\"name\":"
                       : "{\"ph\":\"X\",\"cat\":\"cpu\",\"name\":";
@@ -575,7 +585,7 @@ std::string chrome_trace_json(const CaptureCopy& capture) {
     out += ",\"pid\":1,\"tid\":";
     append_u64(out, track == 0 ? k_tid_gpu : k_tid_cpu);
     out += ",\"ts\":";
-    append_us(out, cursor->at_ns);
+    append_us(out, begin_ns);
     out += ",\"dur\":";
     append_us(out, dur_ns);
     out += ",\"args\":{\"frame\":";
@@ -583,7 +593,9 @@ std::string chrome_trace_json(const CaptureCopy& capture) {
     out += ",\"ms\":";
     append_f64(out, e.ms);
     out += "}}";
-    cursor->at_ns += dur_ns;
+    at_ns += dur_ns;
+    if (depth < k_trace_depths - 1)
+      cursor->inner_ns[depth] = begin_ns;  // its own start its children's
   }
   out += "\n],\"displayTimeUnit\":\"ms\",\"otherData\":{\"format\":\"engine.frame_capture.v1\",";
   out += "\"capture_ms\":";
