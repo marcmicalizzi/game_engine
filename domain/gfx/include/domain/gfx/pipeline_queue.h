@@ -125,12 +125,12 @@ enum class PipelineRegionState : u8 {
 };
 
 struct PipelineQueueCounts {
-  u64 cache_asks = 0;        // cache-only jobs started
-  u64 from_cache = 0;        // entries made without a compile, by the driver's word
-  u64 compile_required = 0;  // cache-only asks the driver refused
-  u64 compiled_cold = 0;     // entries made by a cold compile
-  u64 failed = 0;            // entries failed
-  u64 raised = 0;            // times an entry went from no waiting region to one
+  u64 cache_asks = 0;           // cache-only jobs started
+  u64 from_cache = 0;           // entries made without a compile, by the driver's word
+  u64 compile_required = 0;     // cache-only asks the driver refused
+  u64 compiled_cold = 0;        // entries made by a cold compile
+  u64 failed = 0;               // entries failed
+  u64 raised = 0;               // times an entry went from no waiting region to one
   u64 cold_over_allowance = 0;  // cold compiles started alone with an estimate over the allowance
   u32 cold_in_flight_peak = 0;  // the most cold compiles in flight at once
   u64 regions_wanted = 0;       // regions first wanted
@@ -192,10 +192,10 @@ class PipelineQueue {
     std::string shader;
     std::string entry;
     PipelineEntryState state = PipelineEntryState::unwanted;
-    u32 users = 0;    // regions that want it
-    u32 waiters = 0;  // of those, regions waiting for it
-    u64 order = 0;    // when it was last wanted from `unwanted`
-    u64 raised_order = 0;  // the earliest wait among its waiting regions, while `waiters` > 0
+    u32 users = 0;          // regions that want it
+    u32 waiters = 0;        // of those, regions waiting for it
+    u64 order = 0;          // when it was last wanted from `unwanted`
+    u64 raised_order = 0;   // the earliest wait among its waiting regions, while `waiters` > 0
     bool cold_job = false;  // its job in flight counts against the cold rule
   };
   struct Region {

@@ -1,9 +1,8 @@
 // The pipeline queue's rules, with no device (pipeline_queue.h; roadmap R402; ADR-0087 decisions
 // 4, 5, 6 and 10; gfx.md, "The pipeline queue").
 
-#include <domain/gfx/pipeline_queue.h>
-
 #include <core/base/assert.h>
+#include <domain/gfx/pipeline_queue.h>
 
 namespace engine::gfx {
 
@@ -94,7 +93,8 @@ void PipelineQueue::settle(Region& region, u64 now_us) {
 }
 
 void PipelineQueue::settle_regions(u64 now_us) {
-  for (Region& region : regions_) settle(region, now_us);
+  for (Region& region : regions_)
+    settle(region, now_us);
 }
 
 void PipelineQueue::made(const PipelineQueueEntryDesc& desc, u64 now_us) {
@@ -103,13 +103,10 @@ void PipelineQueue::made(const PipelineQueueEntryDesc& desc, u64 now_us) {
     case PipelineEntryState::unwanted:
     case PipelineEntryState::queued:
     case PipelineEntryState::cold:
-    case PipelineEntryState::failed:
-      entry.state = PipelineEntryState::ready;
-      break;
+    case PipelineEntryState::failed: entry.state = PipelineEntryState::ready; break;
     case PipelineEntryState::asking:
     case PipelineEntryState::creating:
-    case PipelineEntryState::ready:
-      return;  // in flight: its job settles it; made: nothing to do
+    case PipelineEntryState::ready: return;  // in flight: its job settles it; made: nothing to do
   }
   settle_regions(now_us);
 }
@@ -127,7 +124,8 @@ void PipelineQueue::want(PipelineRegionId region, const PipelineQueueEntryDesc* 
     const u32 index = find_or_add(entries[k]);
     Region& target = regions_[r];
     bool listed = false;
-    for (const u32 have : target.entries) listed = listed || have == index;
+    for (const u32 have : target.entries)
+      listed = listed || have == index;
     if (listed) continue;
     target.entries.push_back(index);
     target.raised.push_back(0);
@@ -157,14 +155,11 @@ bool PipelineQueue::wait(PipelineRegionId region, u64 now_us) {
   if (r == k_none) return false;
   Region& target = regions_[r];
   switch (target.state) {
-    case PipelineRegionState::ready:
-      return true;
+    case PipelineRegionState::ready: return true;
     case PipelineRegionState::unknown:
     case PipelineRegionState::waiting:
-    case PipelineRegionState::failed:
-      return false;
-    case PipelineRegionState::scheduled:
-      break;
+    case PipelineRegionState::failed: return false;
+    case PipelineRegionState::scheduled: break;
   }
   // `settle` keeps a scheduled region whose entries are all made ready, so it has one not made.
   target.state = PipelineRegionState::waiting;
@@ -232,8 +227,8 @@ bool PipelineQueue::next(PipelineJob& out) {
   } else {
     out.kind = PipelineJobKind::create;
     // An allowance of 0 is "one at a time, no estimate": nothing is over it.
-    const bool over = config_.cold_allowance_bytes > 0 &&
-                      entry.cold_peak_bytes > config_.cold_allowance_bytes;
+    const bool over =
+        config_.cold_allowance_bytes > 0 && entry.cold_peak_bytes > config_.cold_allowance_bytes;
     if (cold_in_flight_ == 0 && over) ++counts_.cold_over_allowance;
     entry.state = PipelineEntryState::creating;
     entry.cold_job = true;
@@ -309,13 +304,10 @@ u32 PipelineQueue::pending() const noexcept {
       case PipelineEntryState::queued:
       case PipelineEntryState::asking:
       case PipelineEntryState::cold:
-      case PipelineEntryState::creating:
-        ++count;
-        break;
+      case PipelineEntryState::creating: ++count; break;
       case PipelineEntryState::unwanted:
       case PipelineEntryState::ready:
-      case PipelineEntryState::failed:
-        break;
+      case PipelineEntryState::failed: break;
     }
   }
   return count;
@@ -323,36 +315,24 @@ u32 PipelineQueue::pending() const noexcept {
 
 const char* pipeline_entry_state_name(PipelineEntryState state) noexcept {
   switch (state) {
-    case PipelineEntryState::unwanted:
-      return "unwanted";
-    case PipelineEntryState::queued:
-      return "queued";
-    case PipelineEntryState::asking:
-      return "asking";
-    case PipelineEntryState::cold:
-      return "cold";
-    case PipelineEntryState::creating:
-      return "creating";
-    case PipelineEntryState::ready:
-      return "ready";
-    case PipelineEntryState::failed:
-      return "failed";
+    case PipelineEntryState::unwanted: return "unwanted";
+    case PipelineEntryState::queued: return "queued";
+    case PipelineEntryState::asking: return "asking";
+    case PipelineEntryState::cold: return "cold";
+    case PipelineEntryState::creating: return "creating";
+    case PipelineEntryState::ready: return "ready";
+    case PipelineEntryState::failed: return "failed";
   }
   return "?";
 }
 
 const char* pipeline_region_state_name(PipelineRegionState state) noexcept {
   switch (state) {
-    case PipelineRegionState::unknown:
-      return "unknown";
-    case PipelineRegionState::scheduled:
-      return "scheduled";
-    case PipelineRegionState::waiting:
-      return "waiting";
-    case PipelineRegionState::ready:
-      return "ready";
-    case PipelineRegionState::failed:
-      return "failed";
+    case PipelineRegionState::unknown: return "unknown";
+    case PipelineRegionState::scheduled: return "scheduled";
+    case PipelineRegionState::waiting: return "waiting";
+    case PipelineRegionState::ready: return "ready";
+    case PipelineRegionState::failed: return "failed";
   }
   return "?";
 }

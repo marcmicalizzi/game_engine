@@ -202,9 +202,8 @@ void tally_job_creation(const PipelineRequest& made) {
   if (made.result == VK_SUCCESS) {
     ++tally->made;
     const bool valid = (made.feedback_flags & VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT) != 0;
-    const bool hit =
-        (made.feedback_flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT) !=
-        0;
+    const bool hit = (made.feedback_flags &
+                      VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT) != 0;
     if (valid && hit) ++tally->from_cache;
   } else if (made.result == VK_PIPELINE_COMPILE_REQUIRED && made.cache_only) {
     ++tally->compile_required;

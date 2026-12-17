@@ -10,8 +10,8 @@
 
 #include <atomic>
 #include <set>
-#include <thread>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace engine;
@@ -48,7 +48,8 @@ std::string entry_state(const PipelineQueue& queue, PipelineKey key) {
 std::vector<PipelineJob> drain(PipelineQueue& queue) {
   std::vector<PipelineJob> jobs;
   PipelineJob job;
-  while (queue.next(job)) jobs.push_back(job);
+  while (queue.next(job))
+    jobs.push_back(job);
   return jobs;
 }
 
@@ -79,7 +80,8 @@ struct FakeCompiler {
 // Finishes every job of `jobs` through `fake` at `now_us`.
 void finish_all(PipelineQueue& queue, FakeCompiler& fake, const std::vector<PipelineJob>& jobs,
                 u64 now_us) {
-  for (const PipelineJob& job : jobs) queue.finish(job, fake.run(job), now_us);
+  for (const PipelineJob& job : jobs)
+    queue.finish(job, fake.run(job), now_us);
 }
 
 PipelineQueueConfig config(u32 max_jobs, u64 allowance, bool cache_control) {
@@ -235,8 +237,9 @@ TEST_CASE("pipeline queue: a cache-only ask is not held behind a cold compile") 
   CHECK(second[0].key == 2);
 }
 
-TEST_CASE("pipeline queue: without cache control every creation is bounded as cold, and the "
-          "feedback tells a cached one apart") {
+TEST_CASE(
+    "pipeline queue: without cache control every creation is bounded as cold, and the "
+    "feedback tells a cached one apart") {
   PipelineQueue queue(config(4, 0, false));
   FakeCompiler fake;
   fake.cached = {1};
@@ -255,8 +258,9 @@ TEST_CASE("pipeline queue: without cache control every creation is bounded as co
   CHECK(region_state(queue, 10) == "ready");
 }
 
-TEST_CASE("pipeline queue: a released region's entries are not started; one in flight finishes "
-          "and stays made") {
+TEST_CASE(
+    "pipeline queue: a released region's entries are not started; one in flight finishes "
+    "and stays made") {
   PipelineQueue queue(config(1, 0, false));
   FakeCompiler fake;
   want(queue, 10, {desc(1), desc(2)});
@@ -380,8 +384,8 @@ TEST_CASE("pipeline job outcome: a refusal, a failure, and a creation from the c
   const bool is_refusal =
       pipeline_job_outcome(refused, true).outcome == PipelineJobOutcome::compile_required;
   CHECK(is_refusal);
-  const bool maker_failed = pipeline_job_outcome(PipelineJobTally{}, false).outcome ==
-                            PipelineJobOutcome::failed;
+  const bool maker_failed =
+      pipeline_job_outcome(PipelineJobTally{}, false).outcome == PipelineJobOutcome::failed;
   CHECK(maker_failed);
   PipelineJobTally broken;
   broken.made = 1;
@@ -427,7 +431,8 @@ struct CountingMaker {
 TEST_CASE("pipeline runner: its threads make every entry a region wants, and a drain ends") {
   CountingMaker maker;
   std::vector<PipelineQueueEntryDesc> list;
-  for (PipelineKey key = 1; key <= 5; ++key) list.push_back(desc(key));
+  for (PipelineKey key = 1; key <= 5; ++key)
+    list.push_back(desc(key));
   PipelineQueueCounts counts;
   {
     PipelineRunner runner(config(3, 0, true), PipelineMaker{&maker, &CountingMaker::make});
@@ -453,7 +458,8 @@ struct HeldMaker {
     (void)job;
     auto* self = static_cast<HeldMaker*>(context);
     self->started.store(true);
-    while (!self->go.load()) std::this_thread::yield();
+    while (!self->go.load())
+      std::this_thread::yield();
     return true;
   }
 };
@@ -470,7 +476,8 @@ TEST_CASE("pipeline runner: a wait on an entry in flight raises its thread") {
   {
     PipelineRunner runner(config(1, 0, false), PipelineMaker{&maker, &HeldMaker::make});
     runner.want(10, &entry, 1);
-    while (!maker.started.load()) std::this_thread::yield();
+    while (!maker.started.load())
+      std::this_thread::yield();
     CHECK(runner.priority_raises() == 0);
     CHECK_FALSE(runner.wait(10));
     CHECK(runner.priority_raises() == 1);

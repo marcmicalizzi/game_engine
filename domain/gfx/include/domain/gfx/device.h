@@ -80,8 +80,8 @@ struct DeviceFeatures {
   // compile, which the pipeline queue's cache-only ask is (R402; pipeline_batch.h,
   // `PipelineJobScope`).
   bool pipeline_cache_control = false;
-  bool presentation = false;            // VK_KHR_swapchain is enabled
-  bool validation = false;              // the validation layer is active
+  bool presentation = false;  // VK_KHR_swapchain is enabled
+  bool validation = false;    // the validation layer is active
   // VK_EXT_debug_utils is enabled on the instance (DeviceOptions::debug_messenger, where the loader
   // has it): command-buffer labels can be recorded (RenderGraph::set_labels, R219).
   bool debug_labels = false;

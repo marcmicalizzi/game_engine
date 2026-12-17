@@ -984,8 +984,9 @@ struct FillMaker {
 // in `after_first_frame`. `pipeline_late_counts` still counts that creation `queued` (it reads
 // `queued` first), but the summary's `after_first_frame` counts every creation marked so, and
 // moves from 0 to 1.
-TEST_CASE("pipeline runner: a made pipeline is made again by the queue, as its own and never "
-          "after the first frame") {
+TEST_CASE(
+    "pipeline runner: a made pipeline is made again by the queue, as its own and never "
+    "after the first frame") {
   gfx::Device device;
   if (!gfx_test::open_device(device)) return;
   const gfx::Handles& h = device.handles();
@@ -1006,8 +1007,8 @@ TEST_CASE("pipeline runner: a made pipeline is made again by the queue, as its o
   REQUIRE(vkCreateDescriptorSetLayout(h.device, &layout_info, nullptr, &set_layout) == VK_SUCCESS);
   const gfx::DescriptorSetLayoutHandle layouts[] = {gfx::vk::wrap(set_layout)};
   gfx::ComputePipeline first;
-  REQUIRE_MESSAGE(gfx::create_compute_pipeline(device, module, "fill", layouts,
-                                               sizeof(FillParams), first, &error),
+  REQUIRE_MESSAGE(gfx::create_compute_pipeline(device, module, "fill", layouts, sizeof(FillParams),
+                                               first, &error),
                   error);
   gfx::mark_first_frame(device);
 
@@ -1030,8 +1031,8 @@ TEST_CASE("pipeline runner: a made pipeline is made again by the queue, as its o
     CHECK(runner.region_state(7) == gfx::PipelineRegionState::ready);
     counts = runner.counts();
   }
-  const u32 made = (maker.made[0].pipeline.valid() ? 1u : 0u) +
-                   (maker.made[1].pipeline.valid() ? 1u : 0u);
+  const u32 made =
+      (maker.made[0].pipeline.valid() ? 1u : 0u) + (maker.made[1].pipeline.valid() ? 1u : 0u);
   CHECK(made == 1);
   CHECK(counts.from_cache + counts.compiled_cold == 1);
   CHECK(counts.failed == 0);

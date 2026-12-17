@@ -1,11 +1,10 @@
 // The pipeline queue's runner (pipeline_runner.h; roadmap R402; ADR-0087 decisions 4 and 10;
 // gfx.md, "The pipeline queue").
 
-#include <domain/gfx/pipeline_runner.h>
-
 #include <core/platform/thread.h>
 #include <core/time/time.h>
 #include <domain/gfx/pipeline_batch.h>
+#include <domain/gfx/pipeline_runner.h>
 
 #include <string>
 
@@ -43,7 +42,8 @@ PipelineRunner::PipelineRunner(const PipelineQueueConfig& config, const Pipeline
     busy_.push_back(0);
     boosted_.push_back(0);
   }
-  for (u32 i = 0; i < count; ++i) threads_.emplace_back(&PipelineRunner::run, this, i);
+  for (u32 i = 0; i < count; ++i)
+    threads_.emplace_back(&PipelineRunner::run, this, i);
 }
 
 PipelineRunner::~PipelineRunner() {
@@ -52,7 +52,8 @@ PipelineRunner::~PipelineRunner() {
     stop_ = true;
   }
   work_.notify_all();
-  for (std::thread& thread : threads_) thread.join();
+  for (std::thread& thread : threads_)
+    thread.join();
 }
 
 void PipelineRunner::run(PipelineRunner* self, u32 index) {
@@ -65,7 +66,8 @@ void PipelineRunner::run(PipelineRunner* self, u32 index) {
   for (;;) {
     PipelineJob job;
     bool taken = false;
-    while (!self->stop_ && !(taken = self->queue_.next(job))) self->work_.wait(lock);
+    while (!self->stop_ && !(taken = self->queue_.next(job)))
+      self->work_.wait(lock);
     if (!taken) break;  // stopping: a job in flight on another thread ends on its own
     self->running_[index] = job.key;
     self->busy_[index] = 1;
@@ -121,8 +123,8 @@ bool PipelineRunner::wait(PipelineRegionId region) {
     ready = queue_.wait(region, now_us());
     // A job in flight whose entry a region now waits on runs on at normal priority.
     for (u32 i = 0; i < threads_.size(); ++i) {
-      const bool raise = busy_[i] != 0 && boosted_[i] == 0 && holds_[i] != 0 &&
-                         queue_.raised(running_[i]);
+      const bool raise =
+          busy_[i] != 0 && boosted_[i] == 0 && holds_[i] != 0 && queue_.raised(running_[i]);
       if (!raise) continue;
       boosted_[i] = 1;
       ++priority_raises_;
@@ -163,7 +165,8 @@ u32 PipelineRunner::pending() const {
 
 void PipelineRunner::drain() {
   std::unique_lock<std::mutex> lock(mutex_);
-  while (queue_.pending() != 0) idle_.wait(lock);
+  while (queue_.pending() != 0)
+    idle_.wait(lock);
 }
 
 }  // namespace engine::gfx
