@@ -136,7 +136,7 @@ TEST_CASE("renderer: the layered ground's parts are compiled into the measuremen
     }
   }
   CHECK(depth == 0);
-  CHECK(naming >= 12);  // the four values, the test and the seven folds
+  CHECK(naming >= 12);  // the four values, the test and the eight folds
   CHECK(outside == 0);
   CHECK(values_found == 4u);
   // Of the shader sources, only the parts module defines TERRAIN_PARTS_OUT.

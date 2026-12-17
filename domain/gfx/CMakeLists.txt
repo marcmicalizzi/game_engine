@@ -145,7 +145,7 @@ engine_shaders(NAME gfx_tests
           shaders/deform_group128.slang
   # R384: the layered ground's parts as measurement folds, a resolve module no engine binary
   # embeds or draws; a flight swaps its SPIR-V in by a --shaders manifest. Compiled as the resolve's
-  # sixteen are (LARGE_FUNCTION_SOURCES), so it is the drawn variant's program at word 0.
+  # own twenty are (LARGE_FUNCTION_SOURCES), so it is the drawn variant's program at word 0.
   LARGE_FUNCTION_SOURCES shaders/visibility_resolve_rt_terrain_stochastic_parts.slang)
 if(TARGET engine_gfx_tests)
   target_sources(engine_gfx_tests PRIVATE tests/compute_tests.cpp tests/frame_tests.cpp
