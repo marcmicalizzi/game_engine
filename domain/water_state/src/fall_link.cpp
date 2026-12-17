@@ -45,12 +45,12 @@ u32 fall_ring_ticks(f64 delay_s, f64 lowest_rate) noexcept {
   return static_cast<u32>(ticks) + 2u;
 }
 
-FallLink::FallLink(f64 delay_s, u32 capacity) {
-  valid_ = positive_finite(delay_s) && capacity >= 2u;
+FallLink::FallLink(f64 delay, u32 entries) {
+  valid_ = positive_finite(delay) && entries >= 2u;
   if (!valid_) return;
-  delay_s_ = delay_s;
-  capacity_ = capacity;
-  ring_.resize(capacity);
+  delay_s_ = delay;
+  capacity_ = entries;
+  ring_.resize(entries);
 }
 
 f64 FallLink::store_m3() const noexcept {

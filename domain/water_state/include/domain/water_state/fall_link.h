@@ -80,10 +80,10 @@ struct FallLinkLedger {
 /// tick at a world rate of 0 has no length, lands nothing and moves no window.
 class FallLink {
  public:
-  /// `delay_s`: the fall's time in the air, state time, positive and finite, fixed at load.
-  /// `capacity`: the most entries the ring holds, at least 2 (fall_ring_ticks). A link given
+  /// `delay`: the fall's time in the air, s of state time, positive and finite, fixed at load.
+  /// `entries`: the most entries the ring holds, at least 2 (fall_ring_ticks). A link given
   /// either otherwise is not valid(): it refuses every sum and fill, and lands nothing.
-  FallLink(f64 delay_s, u32 capacity);
+  FallLink(f64 delay, u32 entries);
 
   bool valid() const noexcept { return valid_; }
   f64 delay_s() const noexcept { return delay_s_; }
