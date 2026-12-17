@@ -270,7 +270,8 @@ sides' to the bit (the hash, the steps and every sum), and so is a north side of
 whole side; on the card the split case given its west discharge and its east level as runs' values
 is the same bytes after 10 s. Values that do not fit are refused, on the reference (one short, a
 flux run's negative, NaN or unbounded discharge, a stage run's unbounded level, a value for a side
-with no list) and on the card. **Two streams over one side**: a 32 × 32 grid of 0.25 m cells holds
+with no list) and on the card, which also refuses its values a run to a side of 258 runs (and takes
+that side's one discharge). **Two streams over one side**: a 32 × 32 grid of 0.25 m cells holds
 two L-shaped grooves, each entering over a flux run of the north side (0.02 and 0.05 m³/s) and
 leaving by a stage run of its own side (west, east), so the ledger's west and east sums are the two
 streams apart; over 240 s the account closes to 1e-12 of the water involved, the banks stay dry to

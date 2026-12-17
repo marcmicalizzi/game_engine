@@ -450,7 +450,7 @@ void Solver::ghost_edges(const Inputs& in, f64& a, f64& b) noexcept {
     const u32 first_run = run_first_[e];
     f64 conveyance_sum = 0.0;
     if (flux_cells_[e] != 0) {
-      for (usize r = 0; r < run_q.size(); ++r)
+      for (u32 r = 0; r < static_cast<u32>(run_q.size()); ++r)
         run_conveyance_[first_run + r] = 0.0;
       for (u32 k = 0; k < count; ++k) {
         if (kinds[k] != Edge::flux) continue;

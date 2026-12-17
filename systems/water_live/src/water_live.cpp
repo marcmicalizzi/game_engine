@@ -154,6 +154,7 @@ bool DeviceStep::create(const gfx::Device& device, const water_state::Config& co
   edges_ = 0;
   ghost_edges_ = false;
   by_cell_ = false;
+  run_block_.clear();  // a later create with no runs' block keeps none of an earlier one's
   flux_sides_ = 0;
   stage_sides_ = 0;
   u32 flux_cells[k_edge_count] = {};

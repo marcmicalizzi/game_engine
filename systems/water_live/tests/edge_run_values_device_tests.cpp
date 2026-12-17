@@ -305,4 +305,28 @@ TEST_CASE("water_live: a run's own value on the card is the bytes of its side's 
   bad.level_m[3] = no_list;
   CHECK_FALSE(step.set_edges(d.discharge, d.level, 0.0, bad, &error));
   CHECK(step.set_edges(d.discharge, d.level, 0.0, EdgeRunValues{}, &error));
+
+  // A side of more runs than the edges' pass keeps a sum for (256, one a thread of its workgroup)
+  // is refused its values a run: a north side of 258 one-cell runs, flux and closed by turns. The
+  // same list with no values a run is the side's one discharge, which it takes.
+  Config wide;
+  wide.nx = 258;
+  wide.ny = 4;
+  wide.cell_m = 0.25;
+  wide.gravity = k_g;
+  std::vector<EdgeRun> many;
+  std::vector<f64> many_q;
+  for (u32 r = 0; r < wide.nx; ++r) {
+    many.push_back(EdgeRun{r % 2 == 0 ? Edge::flux : Edge::closed, 1});
+    many_q.push_back(r % 2 == 0 ? 0.01 : k_nan);
+  }
+  wide.edge_runs[3] = many;
+  DeviceStep wide_step;
+  REQUIRE_MESSAGE(wide_step.create(device, wide, StepOptions{}, &error), error);
+  const std::array<f64, water_state::k_edge_count> wide_q{0.0, 0.0, 0.0, 0.5};
+  const std::array<f64, water_state::k_edge_count> wide_level{};
+  EdgeRunValues too_many;
+  too_many.discharge_m3_per_s[3] = many_q;
+  CHECK_FALSE(wide_step.set_edges(wide_q, wide_level, 0.0, too_many, &error));
+  CHECK(wide_step.set_edges(wide_q, wide_level, 0.0, EdgeRunValues{}, &error));
 }
