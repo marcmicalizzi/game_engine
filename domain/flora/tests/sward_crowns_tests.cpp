@@ -499,14 +499,17 @@ TEST_CASE("sward crowns: the tiles' crown centres have a cross-compiler pin (G29
 }
 
 TEST_CASE("sward crowns: a corner tile's leaves follow its crowns (G299)") {
-  // Each of the sixteen tiles of the tall tussock solves the lattice's turf and, for each crown
-  // its pattern placed, the leaves a crown holds at the mean density; its leaves are the same
-  // leaves as the lattice's, so the leaf area a leaf is the lattice's within 2 % (about a thousand
-  // leaves a tile, sixteen tiles: the mean's own spread is under 0.5 %). Over a set the mean crowns
-  // a cell is the density case's; so the leaves, the triangles and the leaf area a square metre.
+  // Each of the sixteen tiles of the tall tussock solves, for each crown its pattern placed, the
+  // leaves a crown holds at the mean density, and the lattice's turf; its leaves are drawn as the
+  // lattice's are, so the leaf area a leaf is the lattice's within 2 % (about 640 leaves a tile,
+  // sixteen tiles, a leaf's area spread by about 0.4 of its mean: the mean's own spread is under
+  // 0.5 %). The turf's short leaves are left out here (`between_share` 0), since a tile of more
+  // crowns holds a larger share of long leaves and its mean leaf would differ by that. Over a set
+  // the mean crowns a cell is the density case's; so the leaves and the leaf area a square metre.
   const flora::Sward lattice = [] {
     flora::Sward p = recipe(k_tussocks[0]);
     p.fit_lods = false;
+    p.between_share = 0;
     return p;
   }();
   assets::MeshData mesh;
@@ -529,6 +532,7 @@ TEST_CASE("sward crowns: a corner tile's leaves follow its crowns (G299)") {
   f64 area_a_leaf = 0;
   for (u32 t = 0; t < flora::k_sward_crown_tiles; ++t) {
     flora::Sward p = corner_recipe(k_tussocks[0], lattice.seed);
+    p.between_share = 0;
     p.crown_corners = t;
     p.triangle_budget = 100000;  // a tile of many crowns is over the lattice's; the cook's to size
     Vector<flora::SwardCrown> crowns;
