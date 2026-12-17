@@ -486,7 +486,7 @@ TEST_CASE("water_state: fall link: the same bytes twice and on every toolchain")
   };
   const u64 one = run();
   CHECK(one == run());
-  constexpr u64 k_pinned = 0;  // MSVC's number, set at the first build
+  constexpr u64 k_pinned = 16436265255046750564ull;  // MSVC 14.51, 2026-12-16
   if (one != k_pinned) MESSAGE("replacement: constexpr u64 k_pinned = " << one << "ull;");
   CHECK(one == k_pinned);
 }
