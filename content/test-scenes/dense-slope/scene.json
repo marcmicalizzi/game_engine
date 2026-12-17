@@ -1,0 +1,30 @@
+{
+  "format": "engine.scene.v1",
+  "name": "dense-slope",
+  "description": "R397 cook template: paths resolve in the cook's output outside the checkout (README.md). One dense fine-leaved sward painted whole over a hillside of up to 31 degrees, the forest proof of concept's hillside marks in small: what the primary rays pay for on a dense fine sward.",
+  "camera_path": "camera-path.json",
+  "sky": {"latitude_deg": 46.5, "day_of_year": 200, "turbidity": 2.5},
+  "terrain": {
+    "size": 129, "extent": 64, "provider": "tiles",
+    "tiles": {"heightfield": "ground.json", "cells": 32, "ddc": "ddc"},
+    "materials": {
+      "layer_budget": 4,
+      "layers": [
+        {"name": "soil", "tint": [0.08,0.06,0.025], "roughness_factor": 0.9},
+        {"name": "sward", "base_color": "d100-v0/ground-colour.png", "normal": "d100-v0/ground-normal.png",
+         "height": "d100-v0/ground-height.png", "roughness": "d100-v0/ground-roughness.png", "tile_m": 1}
+      ],
+      "detail_near_m": 27.0,
+      "detail_far_m": 64.0
+    },
+    "masks": {
+      "spacing_mm": 500, "tile_cells": 32, "height_blend": 0,
+      "priors": {"soil": "soil"},
+      "paint": [{"material": "sward", "image": "density.png"}]
+    }
+  },
+  "world": {"tile_size": 16, "rings": [{"radius": 2}, {"radius": 4}, {"radius": 6}]},
+  "placements": [{"generator": "sward", "params": {"seed": 8801, "cell_m": 1, "layer": 1,
+    "min_x": -2, "max_x": 1, "min_z": -2, "max_z": 1,
+    "families": [{"density": 1, "near": ["d100-v0/patch.clusters"], "cards": ["d100-v0/distance.clusters"]}]}}]
+}
