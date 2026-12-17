@@ -311,6 +311,7 @@ water shore_scene_tests.cpp 7  # b96-msvc-debug
 water wind_street_tests.cpp 7  # b96-msvc-debug
 water open_seam_scene_tests.cpp 6  # b96-msvc-debug
 water query_tests.cpp 6  # b96-msvc-debug
+water live_levels_tests.cpp 5  # estimate, W241: five cluster DAGs of 64 x 64 cells and two of 48 x 32 in msvc-debug
 water channel_index_tests.cpp 3  # b96-msvc-debug
 water channel_scene_tests.cpp 3  # b96-msvc-debug
 water live_body_shore_tests.cpp 3  # b96-msvc-debug
