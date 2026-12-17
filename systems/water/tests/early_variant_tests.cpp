@@ -34,7 +34,7 @@ using namespace engine::renderer;
 namespace {
 
 // A pack of one role sampled stochastically, the generated pack's `rock/granite`: what a checkout's
-// generated sets hold beside every tree role (the plasters too), its one map a 2 x 2 image.
+// generated sets hold beside every tree role (the plasters too), its five maps one 2 x 2 image.
 std::string rock_pack(const test::TempDir& tmp) {
   const std::string dir = tmp.file("pack");
   REQUIRE(io::make_directories(dir + "/rock/granite") == io::Status::Ok);
@@ -44,11 +44,13 @@ std::string rock_pack(const test::TempDir& tmp) {
   REQUIRE(io::write_file(dir + "/rock/granite/base_color.png",
                          std::string(reinterpret_cast<const char*>(png.data()), png.size())) ==
           io::Status::Ok);
+  const std::string map = R"({"file":"rock/granite/base_color.png"})";
   REQUIRE(io::write_file(dir + "/pack.json",
                          R"({"format":"engine.materials.pack/1","name":"t","version":"1",)"
                          R"("roles":{"rock/granite":{"tile_m":1,"sampling":"stochastic",)"
-                         R"("normal_convention":"opengl","maps":{)"
-                         R"("base_color":{"file":"rock/granite/base_color.png"}}}}})") ==
+                         R"("normal_convention":"opengl","maps":{"base_color":)" +
+                             map + R"(,"normal":)" + map + R"(,"roughness":)" + map +
+                             R"(,"metallic":)" + map + R"(,"height":)" + map + "}}}}") ==
           io::Status::Ok);
   REQUIRE(materials::pack_at(dir) != nullptr);
   return dir;
