@@ -126,6 +126,15 @@ TEST_CASE("live levels: a cell's range is where the pool's water stage can stand
   CHECK(same_bits(beside.hi, ground));
   CHECK(same_bits(beside.lo, std::min(ground - grid.park_m, wet_level - grid.park_m)));
 
+  // A dry bank standing over the water (-z of (1, 2) is the wet cell): the stage carries the wet
+  // level less the park under its ground, so the range reaches down to that and up to its ground.
+  const u32 bank_cell = 2u * 5u + 1u;  // (1, 2)
+  bed[bank_cell] = 0.8f;               // its ground 0.4 m, over the wet level's 0.2 m
+  const LiveHeightRange bank = live_vertex_range(grid, bed, depth, 1, 2);
+  CHECK(same_bits(bank.lo, wet_level - grid.park_m));
+  CHECK(same_bits(bank.hi, grid.level_offset + bed[bank_cell]));
+  bed[bank_cell] = 0.1f;
+
   // (2, 0) sees the wet cell across the mesh's diagonal, (-x, +z): the stage reads it.
   const LiveHeightRange diagonal = live_vertex_range(grid, bed, depth, 2, 0);
   CHECK(same_bits(diagonal.hi, ground));
@@ -422,7 +431,8 @@ TEST_CASE("live levels: a coarse cluster lies within its fitted error of the fin
         p[k] = lod.mesh.vertices[desc.vertex_offset + geometry::ClusterMesh::unpack(packed, k)];
         y[k] = static_cast<f64>(level[cell_index(grid, p[k])]);
       }
-      const f64 ax = p[0].x, az = p[0].z;
+      const f64 ax = static_cast<f64>(p[0].x);
+      const f64 az = static_cast<f64>(p[0].z);
       const f64 e1x = static_cast<f64>(p[1].x) - ax, e1z = static_cast<f64>(p[1].z) - az;
       const f64 e2x = static_cast<f64>(p[2].x) - ax, e2z = static_cast<f64>(p[2].z) - az;
       const f64 det = e1x * e2z - e2x * e1z;

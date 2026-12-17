@@ -1,15 +1,16 @@
 #pragma once
 
-// **A live grid body's levels fit to its state** (roadmap W241; docs/experiments/live-grid-levels.md;
-// docs/subsystems/water.md, "A body drawn from the live state"). A grid body's rest pose is parked
-// flat, so the cluster DAG built from it measures nothing in any collapse; since W226 the body is
-// built at one level and a far body draws every cell. This is the rule that gives a DAG of the
-// body errors the state cannot break: every transition's error is the larger of the builder's and
-// the **span of heights the pool's water stage can stand a vertex at** over the transition's
-// sphere, read this frame from the state. A coarse cluster's surface interpolates original
+// **A live grid body's levels fit to its state** (roadmap W241;
+// docs/experiments/live-grid-levels.md;
+// docs/subsystems/water.md, "A body drawn from the live state"). A grid body's rest pose is
+// parked flat, so the cluster DAG built from it measures nothing in any collapse; since W226 the
+// body is built at one level and a far body draws every cell. This is the rule that gives a DAG
+// of the body errors the state cannot break: every transition's error is the larger of the
+// builder's and the **span of heights the pool's water stage can stand a vertex at** over the
+// transition's sphere, read this frame from the state. A coarse cluster's surface interpolates original
 // vertices, each standing within that span, and so does the finest surface over the same ground,
-// so the two differ by no more than the span: a still lake's spans are its level's rounding and it
-// falls to its root, and a shore or a front keeps its cells.
+// so the two differ by no more than the span: a still lake's open water spans its level's
+// rounding and coarsens to the levels its shore allows, and a bank or a front keeps its cells.
 //
 // The rule is the CPU half, with no device: the per-cell range mirrors `live_water_vertex`
 // (domain/gfx/shaders/deform.slang) operation for operation, a min/max pyramid over the cells, a
@@ -19,9 +20,11 @@
 //
 // **Why the errors stay a DAG's**: a transition's two readers (the finer side's parent and the
 // coarser side's own) hold the same sphere and the same builder error, so they compute the same
-// float; a transition's sphere encloses every sphere below it (the builder merges them), so its
-// cells hold theirs, its cover's texels hold theirs and its span is at least theirs; so errors grow
-// towards the root on every path, and the cut stays one cluster on each, crack-free.
+// float; and each transition then takes the larger of its span and its children's own errors,
+// children first, so errors grow towards the root on every path by construction, whether or not
+// the builder's float spheres nest to the bit (they nest within its 1e-5 slack, and a cover read
+// from a sphere that pokes out of its parent's could otherwise read a cell the parent's does not).
+// The cut stays one cluster on each path, crack-free.
 
 #include <core/base/types.h>
 #include <core/containers/vector.h>
@@ -105,7 +108,9 @@ f32 live_transition_error(const LiveLevelGrid& grid, const LiveLevelPyramid& pyr
 
 // The builder's table with every transition's error fitted to the state: each cluster's parent
 // error from its parent sphere, and its own error from its own sphere unless it is original
-// geometry (level 0, own error the builder's 0). Spheres, levels and groups are copied as they are.
+// geometry (level 0, own error the builder's 0); then every transition, children first, is raised
+// to its children's own errors where the span left it under them, on both its sides. Spheres,
+// levels and groups are copied as they are.
 // `built` and `fitted` are the same length and may not overlap. A table built at one level
 // (`ClusterLodOptions::finest_only`) comes back the same bytes: every parent terminal, every own 0.
 void fit_live_levels(const LiveLevelGrid& grid, const LiveLevelPyramid& pyramid,

@@ -3,6 +3,7 @@
 #include <systems/water/live_levels.h>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 
@@ -62,7 +63,8 @@ bool build_live_level_pyramid(const LiveLevelGrid& grid, std::span<const f32> be
     if (error != nullptr) *error = "live levels: the grid has no cells";
     return false;
   }
-  // A body's grid stops at water::k_max_vertices cells; the bound here only keeps every index a u32.
+  // A body's grid stops at water::k_max_vertices cells; the bound here only keeps every index a
+  // u32.
   const u64 cells = u64{grid.nx} * u64{grid.nz};
   if (cells > (u64{1} << 30)) {
     if (error != nullptr) *error = "live levels: the grid has more cells than a pyramid indexes";
@@ -168,13 +170,77 @@ f32 live_transition_error(const LiveLevelGrid& grid, const LiveLevelPyramid& pyr
 void fit_live_levels(const LiveLevelGrid& grid, const LiveLevelPyramid& pyramid,
                      std::span<const geometry::ClusterLodDesc> built,
                      std::span<geometry::ClusterLodDesc> fitted) noexcept {
-  const std::size_t count = std::min(built.size(), fitted.size());
-  for (std::size_t i = 0; i < count; ++i) {
+  const u32 count = static_cast<u32>(std::min(built.size(), fitted.size()));
+  // Each transition's span, read by both its sides from the same sphere and error bits.
+  for (u32 i = 0; i < count; ++i) {
     geometry::ClusterLodDesc lod = built[i];
-    if (lod.level != 0) lod.own_error = live_transition_error(grid, pyramid, lod.own, lod.own_error);
+    if (lod.level != 0)
+      lod.own_error = live_transition_error(grid, pyramid, lod.own, lod.own_error);
     lod.parent_error = live_transition_error(grid, pyramid, lod.parent, lod.parent_error);
     fitted[i] = lod;
   }
+  // Then each transition takes the larger of its span and its children's own errors, children
+  // first, so an error never falls towards the root whether or not the builder's float spheres
+  // nest to the bit. A transition is named by its bound's bits: its children carry it as their
+  // parent and the clusters it made as their own (`cluster_lod.cpp` copies both from one bound).
+  const auto key_less = [](Vec4 a, f32 ea, Vec4 b, f32 eb) noexcept {
+    const u32 ka[5] = {std::bit_cast<u32>(a.x), std::bit_cast<u32>(a.y), std::bit_cast<u32>(a.z),
+                       std::bit_cast<u32>(a.w), std::bit_cast<u32>(ea)};
+    const u32 kb[5] = {std::bit_cast<u32>(b.x), std::bit_cast<u32>(b.y), std::bit_cast<u32>(b.z),
+                       std::bit_cast<u32>(b.w), std::bit_cast<u32>(eb)};
+    return std::lexicographical_compare(ka, ka + 5, kb, kb + 5);
+  };
+  Vector<u32> children;  // clusters with a parent, by their parent's bits
+  Vector<u32> made;      // clusters above level 0, by their own bound's bits
+  for (u32 i = 0; i < count; ++i) {
+    if (built[i].parent_error < geometry::k_lod_terminal_error) children.push_back(i);
+    if (built[i].level != 0) made.push_back(i);
+  }
+  const auto by_parent = [&](u32 a, u32 b) noexcept {
+    return key_less(built[a].parent, built[a].parent_error, built[b].parent, built[b].parent_error);
+  };
+  const auto by_own = [&](u32 a, u32 b) noexcept {
+    return key_less(built[a].own, built[a].own_error, built[b].own, built[b].own_error);
+  };
+  std::sort(children.begin(), children.end(), by_parent);
+  std::sort(made.begin(), made.end(), by_own);
+  // The transitions, each a run of `children`, in the order of their deepest child: a child's own
+  // transition made it, so its deepest child is shallower and it comes first.
+  struct Run {
+    u32 first;
+    u32 end;
+    u32 depth;
+  };
+  Vector<Run> runs;
+  for (u32 r = 0; r < children.size();) {
+    u32 e = r + 1;
+    u32 depth = built[children[r]].level;
+    while (e < children.size() && !by_parent(children[r], children[e])) {
+      depth = std::max(depth, built[children[e]].level);
+      ++e;
+    }
+    runs.push_back(Run{r, e, depth});
+    r = e;
+  }
+  std::stable_sort(runs.begin(), runs.end(),
+                   [](const Run& a, const Run& b) noexcept { return a.depth < b.depth; });
+  for (const Run& run : runs) {
+    f32 value = fitted[children[run.first]].parent_error;
+    for (u32 k = run.first; k < run.end; ++k)
+      value = std::max(value, fitted[children[k]].own_error);
+    for (u32 k = run.first; k < run.end; ++k) fitted[children[k]].parent_error = value;
+    // The clusters this transition made carry the same bound as their own.
+    const u32 c = children[run.first];
+    const auto made_less = [&](u32 m, u32 unused) noexcept {
+      static_cast<void>(unused);
+      return key_less(built[m].own, built[m].own_error, built[c].parent, built[c].parent_error);
+    };
+    const auto it = std::lower_bound(made.begin(), made.end(), c, made_less);
+    for (auto m = it; m != made.end(); ++m) {
+      if (key_less(built[c].parent, built[c].parent_error, built[*m].own, built[*m].own_error))
+        break;
+      fitted[*m].own_error = value;
+    }
+  }
 }
-
 }  // namespace engine::water

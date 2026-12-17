@@ -34,13 +34,13 @@ sampled beside each flight. **The fields**, per flight: from the record's summar
 `gpu_ms` for the cull, the rasterizers, the pool pass and its allocation, the cluster structures,
 the resolve and the total; from engine-view's summary line `visible_pairs_last`,
 `triangles_hw_last`, `deform_entries`, `deform_pool_used_bytes` and the overflow counts. **The
-table** is one row a distance: A, B and A less B for each field, three repeats a side flown A B,
-A B, A B with one unmeasured warm flight before them.
+table** is one row a distance: A, B and A less B for each field, from two pairs flown A B, A B,
+each flight three repeats, with one unmeasured warm flight before them.
 
 **The rule that reads it**: the fitted levels are built (the pass and its switch, below) when at
 480 m the body takes more than a twentieth of the pool's default budget (A less B of
 `deform_pool_used_bytes` over 0.4 MiB), or more than 0.05 ms of the frame's GPU total, both on the
-median of the three pairs; otherwise the row is closed with the table, the CPU rule kept for when a
+mean of the two pairs; otherwise the row is closed with the table, the CPU rule kept for when a
 world asks for more bodies. A twentieth, because the pool is the constraint the row was opened for:
 a world with twenty such bodies in view would fill it with nothing else deforming. 0.05 ms, because
 under that a pass of its own is not worth a frame's attention; the row's point is the pool, and the
@@ -72,20 +72,31 @@ and a coarse surface over a footprint can differ from the finest by all of it. T
 depth range plus the park plus the bank plus 2 m, at least 2.05 m on any body: **the coarse level
 draws beyond 4.3 km**. On the measuring scene's lake (3 m deep, a 1 m bank) it is 6.05 m and 12.6
 km. Without the 2 m ceiling, the depth alone: 4 m deep, 8.3 km; the dam break's 0.4 m, 830 m. So a
-fixed form draws a body's finest level at every distance a forest is seen from, and saves nothing.
+fixed form under the culling's reach draws a body's finest level at every distance a forest is seen
+from; one bounded by the depth alone saves only beyond a shallow body's 830 m, and a fitted span is
+never over either bound, so the fitted form draws no finer than the fixed one anywhere.
 
 **The fitted form.** Each transition's error is the larger of the builder's and the **span of
 heights the pool's water stage can stand a vertex at, over the transition's sphere, this frame**. A
-still lake's span is its level's rounding: it falls to its DAG's root (a handful of clusters) at
-every distance. A shore keeps the span of its bank (its depth and the park), a front its step, so
-those draw fine near and coarse as the step shrinks under a pixel: 0.45 m (the dam break's front)
-at 933 m. The surface between draws as coarse as its relief allows. **Its cost**, derived: a
+still lake's open water spans its level's rounding, and a flat dry floor parks flat, so each
+coarsens to the largest group that stays on its side of the shore. **The bank does not**: a
+transition whose cover holds water and the ground above it spans from the water's level less the
+park up to the parked ground, and dry relief costs levels too, since a parked vertex nobody sees
+still stands on its ground (rightly: a chord over a dry hollow would show above the ground). On
+the measuring scene the plain stands 1 m over the water, so the root spans 1.00 m (from the bank's
+-1.05 m to the plain's parked -0.05 m) and draws only beyond 2.1 km; at 480 m (a pixel is 0.23 m
+there) a transition stays at its finer side wherever its cover reaches the water and more than
+1.6 m up the slope that rises 1 m from the shore at 43 m to the rim at 50 m. **So at 480 m about
+half the body's finest clusters stay fine** (an estimate the flight settles: the annulus from 33
+to 60 m, the slope ring widened by about a group's width of 10 m, is 7,900 of the domain's 16,400
+m²), and the lake's middle and the plain coarsen. A front keeps its step the same way, fine near
+and coarse as the step shrinks under a pixel: 0.45 m (the dam break's front) at 933 m. **Its cost**, derived: a
 min/max pyramid of the cells, 4/3 × 65,536 texels of 8 bytes, 0.70 MB a 256² body; a pass a frame
 over the cells (each reads its own and up to six neighbours, as the pool's stage does per vertex)
 and a reduction per level (eight at 256²); one thread per cluster of the body, two covers of at most
 four texels each. The body's mesh with every level is about twice its one-level size (W226's
-figure on the hollow's 144 × 112 cells: 1,775,056 against 876,320 bytes). Against that: on a still
-lake the pool holds a handful of blocks where it holds every cluster today.
+figure on the hollow's 144 × 112 cells: 1,775,056 against 876,320 bytes). Against that: on the measuring
+scene at 480 m the pool holds about half the blocks it holds today, fewer on a lake with lower banks.
 
 ## The rule (written: `systems/water/live_levels.h`)
 
@@ -106,14 +117,19 @@ side's own, carry the same sphere and builder error (`cluster_lod.cpp` copies bo
 so they compute the same float, and a cut is crack-free as before. A transition's sphere encloses
 the spheres below it (the builder merges them), floor and division are monotone, a longer square
 never reads a lower level, and a texel holds every texel below it, so a transition's cover holds the
-covers below and its span is at least theirs: errors grow towards the root on every path, and the
-cut is one cluster on each. **Why it bounds what a coarse cluster loses**: its vertices are original
+covers below and its span is at least theirs. But the builder's spheres nest in floats, within its
+own 1e-5 slack and not to the bit, so a cover read from a sphere that pokes out of its parent's could
+read a cell the parent's does not. **So the fit then takes, children first, the larger of each
+transition's span and its children's own errors, on both its sides**: every own error is at most its
+parent error by construction, which is the order `validate_cluster_lod` checks and the cut needs
+(the spheres are the builder's, untouched, so its own enclosure is what it was), and the cut is one
+cluster on every path. **Why it bounds what a coarse cluster loses**: its vertices are original
 ones, each standing in its cell's range; the finest surface under it is made of vertices inside the
 grown square; both lie between the cover's lowest and highest; so they differ by no more than the
 span. A table built at one level comes back the same bytes (every parent terminal, every own 0).
 
 **Held by** `systems/water/tests/live_levels_tests.cpp` (no device): a cell's range against the
-stage's rule cell by cell, the stage's six neighbours and not the other diagonal; the pyramid against
+stage's rule cell by cell, a bank standing over the water among them, the stage's six neighbours and not the other diagonal; the pyramid against
 the cells' extremes texel by texel; a cover holding its sphere's cells and a sphere inside another
 reading no more, over 400 drawn pairs; a 64 × 64 grid's DAG fitted under a still lake, a dam's
 break and a bowl, held by the geometry's own `validate_cluster_lod` and every transition's two
@@ -145,7 +161,7 @@ vertices than off with the same picture within the threshold's own error, and of
 it draws today.
 
 **The question for the owner**, once the table is in: whether a live body's levels fitted to its
-state should be on by default. On, a far lake draws a handful of clusters and its shore and fronts
-keep their cells, so the picture moves only where a coarse cluster's error is under a pixel, and
+state should be on by default. On, a far lake's open water and flat dry ground coarsen while its
+banks and fronts keep their cells (on the measuring scene about half its clusters at 480 m), so the picture moves only where a coarse cluster's error is under a pixel, and
 the pool and the rasterizer spend what the table says the finest level costs less a pass of a few
 microseconds; off, every body draws every cell, as today.
