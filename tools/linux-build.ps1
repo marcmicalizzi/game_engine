@@ -32,7 +32,9 @@
   checkout's container compiles the same command at the same paths, so an unchanged file is a hit
   wherever it was last compiled and a fresh worktree's first build is the links plus what its
   change touched. Each preset's build prints two lines of cache statistics. ENGINE_CCACHE=0 runs
-  the compiler directly for one invocation (the launcher stays, so nothing reconfigures). **So are
+  the compiler directly for one invocation (the launcher stays, so nothing reconfigures), and
+  ENGINE_CCACHE_SHARES=1 compiles linux-clang-asan and linux-clang-no-ecs into shares of their own
+  (/ccache/shares/<preset>, 2 GB each; docs/ci/local-linux.md, "What the limit costs"). **So are
   compiled shaders**: slangc's SPIR-V goes through the shader compile cache in the same volume
   (/ccache/engine-shaders; docs/ci/what-to-run.md, "The shader cache"), and ENGINE_SHADER_CACHE=0
   compiles every shader for one invocation. Build trees stay per checkout.
@@ -448,7 +450,7 @@ function Invoke-Preset([string]$name) {
   $script:CurrentContainer = "engine-linux-$VolumeId-$PID-$name"
   $runArgs = Get-PresetRunArgs -ContainerName $script:CurrentContainer -BuildContainerArgs (Get-RunArgs 'build') -Image $image `
                                -Name $name -Jobs $JobCount -Test:$Test -Filter $Filter -Repeat $RepeatCount -Rebuild:$Rebuild `
-                               -FetchCacheArgs $FetchCacheArgs
+                               -FetchCacheArgs $FetchCacheArgs -CcacheShares:($env:ENGINE_CCACHE_SHARES -eq '1')
   # The compiler's diagnostics are the product of this script, so they go to the caller's
   # streams as they arrive. The status therefore cannot be this function's return value — that
   # is its whole output stream — and is left in a script-scoped variable instead.
