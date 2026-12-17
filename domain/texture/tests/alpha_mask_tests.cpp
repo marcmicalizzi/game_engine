@@ -360,12 +360,14 @@ f64 tile_coverage(const TextureData& data, u32 level, u32 tile, u8 cutoff) {
 // 128. **Held over the whole image** the target is the mean, 0.383: the ramp alone reaches 0.344 of
 // the level at the scale 128/89 and the strands join at 128/88 (7 x 142 + 43 >= 8 x 128, where
 // 128/89 gives 7 x 140 + 43, one short), which overshoots to 0.469; the nearer is 89's, so the
-// whole-image hold keeps the atlas's share with the ramp grown to 0.69 and **the strands at 0**,
-// and the encoder's passes (rgba8, exact) keep it (0.039 off against 0.086 the other way).
+// whole-image hold keeps the atlas's share with the ramp grown to 42 samples of 64 (0.656) and
+// **the strands at 3 of 64 (0.047)**: column 0, 98 scaled to 140 (its filter read the ramp's low
+// end, not a clamp), passes its two left samples, column 14 at 143 one; the encoder's passes
+// (rgba8, exact) keep it (0.039 off against 0.086 the other way).
 // **Held tile by tile** the strands' own target is 0.25, met at 128/88 by their bright columns'
 // two inner samples of four (the first column, brighter under its clamped edge, all four; the
 // last, beside the clamped empty edge, one): 17 of 64, 0.266. So with the tile the strands keep
-// 0.75 to 1.5 of their level-0 share, and without it under half: the hand gives 1.06 and 0.
+// 0.75 to 1.5 of their level-0 share, and without it under half: the hand gives 1.06 and 0.19.
 TEST_CASE("alpha mask: an atlas held tile by tile keeps a thin tile's share that the whole lends") {
   constexpr u8 k_cutoff = 128;
   Vector<u8> pixels;
@@ -403,6 +405,43 @@ TEST_CASE("alpha mask: an atlas held tile by tile keeps a thin tile's share that
   // The test can tell: the whole image's hold lends the strands' share to the ramp.
   CHECK(strands_whole <= 0.5 * strands0);
   CHECK(ramp_whole > ramp0 + 0.1);
+
+  // **The filter, tile by tile**, which the hold alone cannot show: a full tile beside an empty
+  // one. Filtered over the whole image, the empty tile's first column at level 1 (centred at
+  // source 32.5) reads the full tile's last three columns through the taps at 0.75, 1.25 and 1.75
+  // texels: 255 x (0.128 - 0.012 - 0.007) = 28, and the hold leaves it, since the level's share at
+  // 128 is level 0's half exactly (28 beside 227 passes no sample). Filtered from itself the empty
+  // tile is 0 at every texel, and a hold to its share of 0 changes nothing.
+  Vector<u8> halves(2u * k_tile * k_tile * 4u, u8{0});
+  for (u32 y = 0; y < k_tile; ++y)
+    for (u32 x = 0; x < k_tile; ++x)
+      halves[(y * 2u * k_tile + x) * 4u + 3u] = 255;
+  const std::span<const u8> halves_source(halves.data(), halves.size());
+  options.coverage_tile = 0;
+  TextureData halves_whole;
+  REQUIRE(build_texture(halves_source, 2u * k_tile, k_tile, 4, options, halves_whole, nullptr));
+  options.coverage_tile = k_tile;
+  TextureData halves_tiled;
+  REQUIRE(build_texture(halves_source, 2u * k_tile, k_tile, 4, options, halves_tiled, nullptr));
+  const auto empty_tile_most = [](const TextureData& data) {
+    Vector<u8> rgba;
+    const TextureFileLevel& l = data.levels[1];
+    REQUIRE(decode_level(data.format, data.level_bytes(1), l.width, l.height, rgba, nullptr));
+    u32 most = 0;
+    for (u32 y = 0; y < l.height; ++y) {
+      for (u32 x = l.height; x < l.width; ++x) {
+        const u32 a = rgba[(y * l.width + x) * 4u + 3u];
+        most = a > most ? a : most;
+      }
+    }
+    return most;
+  };
+  const u32 seam_whole = empty_tile_most(halves_whole);
+  const u32 seam_tiled = empty_tile_most(halves_tiled);
+  MESSAGE("the empty tile's largest alpha at level 1: whole " << seam_whole << ", tiled "
+                                                              << seam_tiled);
+  CHECK(seam_tiled == 0);
+  CHECK(seam_whole >= 20);  // the hand's 28
 }
 
 TEST_CASE("alpha mask: a coverage tile packs into the options word, and none packs as before") {
@@ -416,7 +455,9 @@ TEST_CASE("alpha mask: a coverage tile packs into the options word, and none pac
   TextureBuildOptions back;
   REQUIRE(unpack_texture_options(packed, back));
   CHECK(back.coverage_tile == 128);
-  CHECK(texture_cache_key(7, options) != texture_cache_key(7, TextureBuildOptions{}));
+  TextureBuildOptions untiled = options;
+  untiled.coverage_tile = 0;
+  CHECK(texture_cache_key(7, options) != texture_cache_key(7, untiled));
   TextureBuildOptions none;
   REQUIRE(unpack_texture_options(before, none));
   CHECK(none.coverage_tile == 0);

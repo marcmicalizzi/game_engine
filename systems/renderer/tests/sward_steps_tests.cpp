@@ -274,7 +274,7 @@ TEST_CASE("sward steps: each hand-off's step, the patch drawn either side of its
   const std::string patch = slashes(tmp.file("patch.flora.json"));
   REQUIRE(write_ground(ground));
   const bool card_tile = card_tile_asked();
-  MESSAGE("the card atlas held " << (card_tile ? "tile by tile (G248)" : "as a whole"));
+  MESSAGE("the card atlas held " << std::string(card_tile ? "tile by tile (G248)" : "as a whole"));
   REQUIRE(write_text(patch, card_tile ? k_patch_card_tile : k_patch));
   const u32 height = frame_height();
   const u32 width = height * 16 / 9;

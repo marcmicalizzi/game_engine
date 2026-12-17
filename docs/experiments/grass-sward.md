@@ -1593,8 +1593,9 @@ two 32-texel tiles, a ramp (alpha 255 - 8x: the elastic tile) and strands a texe
 strands into columns of 98 and 30, which pass nothing at 128. Held over the whole image (target
 0.383), the ramp alone reaches 0.344 of the level at the scale 128/89, and the strands join only at
 128/88 (seven eighths of 142 plus an eighth of 43 reaches 128; of 140 and 43 it is one short),
-overshooting to 0.469: the nearer is 89's, so **the whole-image hold leaves the strands nothing**
-and grows the ramp from 0.516 to 0.69, and the encoder's feedback passes keep it. Held tile by
+overshooting to 0.469: the nearer is 89's, so **the whole-image hold leaves the strands 0.047**
+(3 samples of 64: the first column, 98 scaled to 140, passes two, the last at 143 one) and grows
+the ramp from 0.516 to 0.656 (42 of 64), and the encoder's feedback passes keep it. Held tile by
 tile the strands' target is their own 0.25, met at 128/88 (17 samples of 64 a row: 0.266). The
 form passes its own case, so it was written.
 

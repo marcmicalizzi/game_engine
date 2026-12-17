@@ -272,8 +272,11 @@ whole image as above. The option packs into bits 24..27 of the options word (its
 in the key, and a build that names none keys and builds exactly what it did. Its first user is the
 sward's card atlas, behind the recipe's `card_tile_coverage` ([flora](flora.md#grass-sward-g90)).
 `alpha_mask_tests.cpp`'s "an atlas held tile by tile" is the hand-worked case: a ramp tile beside
-a tile of strands a texel wide, where the whole-image hold leaves the strands nothing at level 1
-and lends their share to the ramp, and the tiled hold keeps them at about their level-0 quarter.
+a tile of strands a texel wide, where the whole-image hold leaves the strands 0.047 at level 1
+and lends their share to the ramp, and the tiled hold keeps them at about their level-0 quarter;
+and a full tile beside an empty one, which the whole image's filter bleeds 28 into across the seam
+and the tiled filter leaves at 0.
+
 ## Determinism
 
 **A `.tex` is a function of its source's bytes and its options — not of the compiler, the
