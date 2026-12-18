@@ -323,6 +323,20 @@ With `tussock_spacing_m` 0 the sod layout is the bytes it was (the variant famil
 `sward_tests.cpp` hold it, and the forms tests compare a recipe spelling every new field at its
 default).
 
+**Crowns on no lattice: the pattern (G299, stage 1, 2026-12-16).** `engine.flora.Sward` 9 adds
+`crown_pattern` (`lattice`, the default, or `corners`) and four fields beside it, a tussock's only,
+each left out of the canonical text at its default, so no recipe's key or bytes move and
+`k_sward_version` does not. The solve reads a tussock's crown centres from `sward_crown_centres`
+(`sward.h`): G137's lattice in its own arithmetic, or the corner tile `crown_corners` of a set of
+sixteen, no two crowns nearer than the inhibition distance (at most 0.32 of the cell) at the mean
+density `1 / tussock_spacing_m²`, its crowns near an edge or a corner a function of that edge's or
+corner's colours alone, so they repeat exactly at whole vectors of the cell: on the tall tussock
+about 1.24 twins a crown at the cell and as many at `√2` cells, which no stand has. A crown holds the leaves a crown holds at the mean density, so a tile's leaves follow
+its crowns (the cook sizes `triangle_budget` to the set's largest tile), and a corner tile's crowns
+are never moved in from the cell's edge. Why each step is shaped as it is, the counts and the cases:
+[the grounding page](../experiments/sward-crowns-grounding.md#32-the-crown-pattern-in-the-solve).
+Placing the tiles, the classes nested and the owner's questions are later stages.
+
 **The form by site, per cell.** A `SwardFamily` names its `form` (`any`, the default, or one of the
 four); an entry names forms for every family or none (refused otherwise), and each form's density
 classes ascend to weight 1 on their own. Where it names them, the placement asks the **stature rule**

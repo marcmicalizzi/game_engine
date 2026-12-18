@@ -792,6 +792,16 @@ struct SwardShare {
   share: f32 = 0.0
 }
 
+/// How a tussock's crowns stand in its patch (G299, docs/experiments/sward-crowns-grounding.md).
+enum CrownPattern : u8 {
+  /// G137's jittered lattice of the spacing: what every recipe drew before G299.
+  lattice
+  /// A corner tile: crowns no nearer than the inhibition distance, laid so that the crowns near
+  /// every edge and corner are a function of that edge's or corner's colours; so those crowns repeat
+  /// exactly wherever the colours do, at whole vectors of the cell (the grounding page, 3.9).
+  corners
+}
+
 /// Grass ground cover (G90, docs/experiments/grass-sward.md). Dimensions come from the named
 /// species profile; budget controls sampled blades, never silently enlarges their near width.
 struct Sward @version(9) @additive(5, 6, 7, 8, 9) {
@@ -895,6 +905,28 @@ struct Sward @version(9) @additive(5, 6, 7, 8, 9) {
   /// it drew, and left out of the key (docs/experiments/grass-kinds.md, "A lawn of several kinds
   /// (G238)").
   mix: SwardShare[] = [] @since(9)
+  /// G299: how a tussock's crowns stand. `corners` draws one tile of a set of sixteen
+  /// (`crown_corners`): no two crowns nearer than `crown_inhibition_m`, at the mean density
+  /// 1 / tussock_spacing_m^2, and the crowns near an edge or a corner the same in every tile that
+  /// shares its colours, so repeated exactly at whole vectors of the cell (section 3.9)
+  /// (docs/experiments/sward-crowns-grounding.md, section 3.2). A tussock's only. Left out of the
+  /// key at `lattice`.
+  crown_pattern: CrownPattern = lattice @since(9)
+  /// G299, with `corners`: no two crown centres nearer, metres; 0 for 2.5 clump_radius_m, else
+  /// 2 clump_radius_m..tussock_spacing_m. The distance in use is at most 0.32 of the cell, and
+  /// covers at most 0.4 of the ground at the mean density; `corners` needs a clump_radius_m above
+  /// 0. Left out of the key at 0.
+  crown_inhibition_m: f32 = 0.0 @unit(m) @since(9)
+  /// G299, with `corners`: the share of crowns drawn as a clump's offspring, near an earlier crown
+  /// and held off it by two clump radii only, 0..0.9. Left out of the key at 0.
+  crown_clump_share: f32 = 0.0 @since(9)
+  /// G299, with `corners`: how far from its parent an offspring stands, metres; 0 for
+  /// 3 clump_radius_m, else crown_inhibition_m..1. Left out of the key at 0.
+  crown_clump_m: f32 = 0.0 @unit(m) @since(9)
+  /// G299, with `corners`: which tile of the set this cook is, c00 + 2 c10 + 4 c01 + 8 c11 for its
+  /// corners' colours (0 or 1; c00 at -x -z), 0..15. The cook writes it, an author does not. Left
+  /// out of the key at 0.
+  crown_corners: u32 = 0 @since(9)
 }
 
 

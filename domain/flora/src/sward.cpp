@@ -409,7 +409,323 @@ bool sward_leaf_kept(u32 i, f64 widen) noexcept {
   return widen <= 1 || i == 0 ||
          std::floor(static_cast<f64>(i) / widen) != std::floor(static_cast<f64>(i - 1) / widen);
 }
+
+// G137's tussock layout and G299's corner tile beside it: how many leaves a patch solves, how many
+// of them are the turf between the crowns, and how many each crown holds. One function, so that
+// the solve and `sward_crown_centres` count the same crowns. A sod has no crowns here.
+struct TussockCounts {
+  u32 count = 0;         // leaves solved
+  u32 between = 0;       // of them, the turf between the crowns
+  u32 crown_blades = 0;  // of them, the crowns' own
+  u32 t_side = 1;        // the lattice's crowns a side
+  u32 per_crown = 0;     // leaves a crown
+  u32 t_crowns = 0;      // crowns
+};
+TussockCounts tussock_counts(const Sward& p, u32 corner_crowns) noexcept {
+  const u32 area = static_cast<u32>(p.cell_m * p.cell_m);
+  const bool tussock = p.tussock_spacing_m > 0;
+  const f64 cell = static_cast<f64>(p.cell_m);
+  TussockCounts c;
+  c.count = std::max(2u, static_cast<u32>(p.blades_m2 * area * p.density));
+  c.between =
+      tussock ? static_cast<u32>(static_cast<f64>(c.count) * static_cast<f64>(p.between_share)) : 0;
+  c.crown_blades = c.count - c.between;
+  c.t_side =
+      tussock ? std::max(1u, static_cast<u32>(cell / static_cast<f64>(p.tussock_spacing_m) + .5))
+              : 1u;
+  c.per_crown = (c.crown_blades + c.t_side * c.t_side - 1) / (c.t_side * c.t_side);
+  c.t_crowns = tussock ? (c.crown_blades + c.per_crown - 1) / c.per_crown : 0;
+  if (tussock && p.crown_pattern == CrownPattern::corners) {
+    // G299 (sward-crowns-grounding.md, section 3.2): a crown holds what a crown holds at the mean
+    // density, 1 / spacing^2, and a tile solves the crowns its pattern placed, so its leaves follow
+    // its crowns and the set's mean is the lattice's. The turf between is the lattice's.
+    const f64 spacing = static_cast<f64>(p.tussock_spacing_m);
+    c.per_crown = std::max(
+        1u, static_cast<u32>(static_cast<f64>(c.crown_blades) * spacing * spacing / (cell * cell) +
+                             .5));
+    c.t_crowns = corner_crowns;
+    c.crown_blades = corner_crowns * c.per_crown;
+    c.count = std::max(2u, c.crown_blades + c.between);
+    c.between = c.count - c.crown_blades;
+  }
+  return c;
+}
+
+// ---- G299, the corner tiles (sward-crowns-grounding.md, section 3.2) ----------------------------
+// The construction, in one cell of side `cell` (half `h`) and the inhibition distance `d`:
+//  - a vertex's pattern stands in the square of side `cell` round it, at least d/2 inside it, so
+//    two vertices' patterns are at least d apart and need not know each other;
+//  - what is left is a band d wide along every line through the cells' middles. Within d/2 of an
+//    edge the band is that edge's seam, a function of the edge's two corners: thrown against both
+//    corners' patterns, and kept at least d/2 off the two diagonals through each of its vertices,
+//    so the four seams round a vertex, which do not know each other, stay d apart;
+//  - the rest of the bands in a cell, at least d/2 from its every edge, is the cell's cross: it
+//    knows its four corners and so its four seams, and a neighbour's cross is d away.
+// The page's first form took the seams to d from the edge; two seams round one vertex then came
+// within sqrt(2) (h - 3d/2) of each other, under d for every d over 0.2265 of the cell, the tall
+// tussock's 0.30 among them. The diagonals' margin leaves four slivers a seam with no crown, legs
+// d (1 + 1/sqrt 2) - h where that is positive: 7.3e-5 m^2 each at the tall tussock's, none at the
+// short tussock's.
+constexpr f64 k_inv_sqrt2 = .70710678118654752440;
+constexpr u32 k_crown_restarts = 8;  // fills of a region tried before its shortfall stands
+constexpr u32 k_crown_throws = 256;  // throws for one crown within one fill
+constexpr u64 k_crown_salt = 0x63726f776e706174ull;
+struct CrownSpec {
+  f64 cell = 1, half = .5, d = .3, lambda = 4, core = 0, clump_share = 0, clump_m = 0;
+  u64 seed = 1;
+};
+struct P2 {
+  f64 u = 0, v = 0;
+  bool offspring = false;
+};
+// A count with the mean `expected`: its floor, and one more with the fraction's chance.
+u32 stochastic_count(f64 expected, Rng& rng) {
+  const f64 whole = std::floor(expected);
+  return static_cast<u32>(whole) + (rng.unit() < expected - whole ? 1u : 0u);
+}
+bool too_near(const Vector<P2>& crowns, f64 u, f64 v, f64 limit_sq) {
+  for (const P2& c : crowns) {
+    const f64 du = c.u - u, dv = c.v - v;
+    if (du * du + dv * dv < limit_sq) return true;
+  }
+  return false;
+}
+// Fills a region with `asked` crowns by random sequential throws in its box [lo, hi]^2 held to
+// `inside`: a crown is kept where nothing of `fixed` and nothing it placed is nearer than d, or,
+// for an offspring, than the crowns' hard core. Up to k_crown_restarts fills, each from its own
+// stream; the first that holds `asked` stands, else the one that held most.
+template <class Inside>
+void fill_region(const CrownSpec& s, u64 key, u32 asked, f64 lo_u, f64 hi_u, f64 lo_v, f64 hi_v,
+                 const Vector<P2>& fixed, const Inside& inside, Vector<P2>& out) {
+  out.clear();
+  if (asked == 0) return;
+  Vector<P2> trial;
+  for (u32 restart = 0; restart < k_crown_restarts; ++restart) {
+    Rng rng = stream_of(s.seed ^ k_crown_salt, hash_combine(key, restart));
+    trial.clear();
+    for (u32 n = 0; n < asked; ++n) {
+      const bool offspring = !trial.empty() && rng.unit() < s.clump_share;
+      P2 parent{};
+      if (offspring) parent = trial[static_cast<u32>(rng.next() % trial.size())];
+      const f64 limit_sq = offspring ? s.core * s.core : s.d * s.d;
+      for (u32 t = 0; t < k_crown_throws; ++t) {
+        f64 u = 0, v = 0;
+        if (offspring) {
+          const f64 du = rng.symmetric() * s.clump_m, dv = rng.symmetric() * s.clump_m;
+          if (du * du + dv * dv > s.clump_m * s.clump_m) continue;
+          u = parent.u + du;
+          v = parent.v + dv;
+        } else {
+          u = lo_u + (hi_u - lo_u) * rng.unit();
+          v = lo_v + (hi_v - lo_v) * rng.unit();
+        }
+        if (!inside(u, v) || too_near(fixed, u, v, limit_sq) || too_near(trial, u, v, limit_sq))
+          continue;
+        trial.push_back(P2{u, v, offspring});
+        break;
+      }
+    }
+    if (trial.size() > out.size()) out = trial;
+    if (out.size() == asked) return;
+  }
+}
+u64 crown_key(u64 kind, u64 a, u64 b = 0, u64 c = 0, u64 e = 0) {
+  return hash_combine(hash_combine(hash_combine(hash_combine(kind, a), b), c), e);
+}
+// One vertex's pattern for colour `colour`, in the vertex's frame (u along x, v along z).
+void corner_pattern(const CrownSpec& s, u32 colour, Vector<P2>& out) {
+  const f64 reach = s.half - s.d * .5;
+  Rng count_rng = stream_of(s.seed ^ k_crown_salt, crown_key(1, colour));
+  const u32 asked = stochastic_count(s.lambda * (s.cell - s.d) * (s.cell - s.d), count_rng);
+  const Vector<P2> none;
+  fill_region(
+      s, crown_key(2, colour), asked, -reach, reach, -reach, reach, none,
+      [reach](f64 u, f64 v) { return u >= -reach && u <= reach && v >= -reach && v <= reach; },
+      out);
+}
+// The legs of the slivers the diagonals' margin takes from a seam, 0 where it takes none.
+f64 seam_sliver(const CrownSpec& s) { return std::max(0.0, s.d * (1 + k_inv_sqrt2) - s.half); }
+// One edge's seam, in the edge's frame: u along the edge from its first vertex (`a`, at -h) to its
+// second (`b`, at +h), v across it; `orientation` 0 for an edge along x, 1 along z. `ca`, `cb`:
+// the two vertices' patterns in their own frames. `asked` returns what it asked for.
+void seam_pattern(const CrownSpec& s, u32 orientation, u32 a, u32 b, const Vector<P2>& ca,
+                  const Vector<P2>& cb, Vector<P2>& out, u32& asked) {
+  Vector<P2> fixed;
+  // A vertex frame's x and z are the edge frame's u and v along x, and v and u along z.
+  for (const P2& c : ca)
+    fixed.push_back(orientation == 0 ? P2{c.u - s.half, c.v, c.offspring}
+                                     : P2{c.v - s.half, c.u, c.offspring});
+  for (const P2& c : cb)
+    fixed.push_back(orientation == 0 ? P2{c.u + s.half, c.v, c.offspring}
+                                     : P2{c.v + s.half, c.u, c.offspring});
+  const f64 r = s.d * .5, margin = s.d * k_inv_sqrt2, sliver = seam_sliver(s);
+  Rng count_rng = stream_of(s.seed ^ k_crown_salt, crown_key(3, orientation, a, b));
+  asked = stochastic_count(s.lambda * (s.d * s.d - 2 * sliver * sliver), count_rng);
+  const f64 h = s.half;
+  fill_region(
+      s, crown_key(4, orientation, a, b), asked, -r, r, -r, r, fixed,
+      [r, h, margin](f64 u, f64 v) {
+        const f64 au = u < 0 ? -u : u, av = v < 0 ? -v : v;
+        return au <= r && av <= r && h - au - av >= margin;
+      },
+      out);
+}
 }  // namespace
+
+f64 sward_crown_inhibition_m(const Sward& params) noexcept {
+  return params.crown_inhibition_m > 0 ? static_cast<f64>(params.crown_inhibition_m)
+                                       : 2.5 * static_cast<f64>(params.clump_radius_m);
+}
+
+namespace {
+// G299: whether the inhibition distance in use fits the construction: at most 0.32 of the cell and
+// covering at most 0.4 of the ground at the mean density, lambda pi (d/2)^2, which random
+// sequential throws fill well short of their limit. Past (2 + sqrt 2)^-1 = 0.293 of the cell a
+// seam loses four slivers of leg t = d (1 + 1/sqrt 2) - cell/2 to the diagonals' margin; at 0.32
+// they take 4 t^2 = 0.0086 of the cell, and past sqrt 2 - 1 = 0.414 they meet and leave a grid of
+// holes at the edges' middles (27 % of the cell empty at 0.45; sward-crowns-grounding.md, 3.2).
+constexpr f64 k_crown_inhibition_cap = .32;
+bool crown_inhibition_fits(const Sward& p) noexcept {
+  const f64 d = sward_crown_inhibition_m(p), spacing = static_cast<f64>(p.tussock_spacing_m);
+  return spacing > 0 && d <= static_cast<f64>(p.cell_m) * k_crown_inhibition_cap &&
+         d * d * k_pi * .25 <= .4 * spacing * spacing;
+}
+}  // namespace
+
+bool sward_crown_centres(const Sward& p, Vector<SwardCrown>& out, SwardCrownReport* report,
+                         Vector<SwardCrown>* known, std::string* error) {
+  out.clear();
+  if (report != nullptr) *report = {};
+  if (known != nullptr) known->clear();
+  std::string why;
+  if (!sward_in_range(p, why) || p.tussock_spacing_m == 0) {
+    if (error != nullptr) *error = why.empty() ? "engine.flora.Sward has no crowns (a sod)" : why;
+    return false;
+  }
+  const f64 cell = static_cast<f64>(p.cell_m), half = cell * .5;
+  if (p.crown_pattern == CrownPattern::lattice) {
+    // G137's lattice, in the solve's own arithmetic (it reads its crowns from here), so a recipe
+    // that names no pattern draws the bits it did.
+    const TussockCounts c = tussock_counts(p, 0);
+    const u64 seed = p.seed ^ (static_cast<u64>(p.variant) * 0x9e3779b97f4a7c15ull);
+    const f64 crown_r = static_cast<f64>(p.clump_radius_m);
+    for (u32 crown = 0; crown < c.t_crowns; ++crown) {
+      Rng crng = stream_of(seed ^ 0x7475737365ull, crown + 1);
+      const f64 s = cell / c.t_side;
+      const f64 slack = std::max(0.0, s - 2 * crown_r) * .4;
+      SwardCrown k;
+      k.x = (crown % c.t_side + .5) * s - half + crng.symmetric() * slack;
+      k.z = (crown / c.t_side + .5) * s - half + crng.symmetric() * slack;
+      out.push_back(k);
+    }
+    if (report != nullptr) report->asked = report->placed = out.size();
+    return true;
+  }
+  CrownSpec s;
+  s.cell = cell;
+  s.half = half;
+  s.d = sward_crown_inhibition_m(p);
+  const f64 spacing = static_cast<f64>(p.tussock_spacing_m);
+  s.lambda = 1.0 / (spacing * spacing);
+  s.core = 2 * static_cast<f64>(p.clump_radius_m);
+  s.clump_share = static_cast<f64>(p.crown_clump_share);
+  s.clump_m = p.crown_clump_m > 0 ? static_cast<f64>(p.crown_clump_m)
+                                  : 3 * static_cast<f64>(p.clump_radius_m);
+  s.seed = p.seed;  // never the variant: every tile of the set shares its corners and seams
+  // The corners' colours, c00 at (-h, -h), c10 at (+h, -h), c01 at (-h, +h), c11 at (+h, +h).
+  u32 colour[4] = {0, 0, 0, 0};
+  for (u32 k = 0, rest = p.crown_corners; k < 4; ++k, rest /= k_sward_crown_colours)
+    colour[k] = rest % k_sward_crown_colours;
+  Vector<P2> corner[4];
+  for (u32 k = 0; k < 4; ++k)
+    corner_pattern(s, colour[k], corner[k]);
+  const auto put = [&](f64 x, f64 z, SwardCrownRegion region, bool offspring, bool own) {
+    SwardCrown k;
+    k.x = x;
+    k.z = z;
+    k.region = region;
+    k.offspring = offspring;
+    if (own)
+      out.push_back(k);
+    else if (known != nullptr)
+      known->push_back(k);
+  };
+  // A vertex's crowns are this cell's where they stand on the cell's side of it, decided from the
+  // crown's own offset, so that the four cells round the vertex share them out exactly.
+  for (u32 k = 0; k < 4; ++k) {
+    const f64 sx = (k & 1u) != 0 ? 1.0 : -1.0, sz = (k & 2u) != 0 ? 1.0 : -1.0;
+    for (const P2& c : corner[k]) {
+      const bool own = (sx < 0 ? c.u >= 0 : c.u < 0) && (sz < 0 ? c.v >= 0 : c.v < 0);
+      put(sx * half + c.u, sz * half + c.v, SwardCrownRegion::corner, c.offspring, own);
+    }
+  }
+  // The four edges: bottom (z = -h, c00 to c10) and top (z = +h, c01 to c11) along x; left
+  // (x = -h, c00 to c01) and right (x = +h, c10 to c11) along z. The cell is on the edge's +v side
+  // for the bottom and the left, its -v side for the top and the right.
+  struct Edge {
+    u32 orientation, a, b;
+    f64 at;
+    bool cell_on_plus;
+  };
+  const Edge edges[4] = {{0, 0, 1, -half, true},
+                         {0, 2, 3, half, false},
+                         {1, 0, 2, -half, true},
+                         {1, 1, 3, half, false}};
+  Vector<P2> seam[4];
+  u32 seam_short[4] = {0, 0, 0, 0};
+  for (u32 e = 0; e < 4; ++e) {
+    const Edge& edge = edges[e];
+    u32 asked = 0;
+    seam_pattern(s, edge.orientation, colour[edge.a], colour[edge.b], corner[edge.a],
+                 corner[edge.b], seam[e], asked);
+    seam_short[e] = asked - seam[e].size();
+    for (const P2& c : seam[e]) {
+      const bool own = edge.cell_on_plus ? c.v >= 0 : c.v < 0;
+      if (edge.orientation == 0)
+        put(c.u, edge.at + c.v, SwardCrownRegion::seam, c.offspring, own);
+      else
+        put(edge.at + c.v, c.u, SwardCrownRegion::seam, c.offspring, own);
+    }
+  }
+  // The cross knows every crown of its four corners and four seams, in the cell's frame.
+  Vector<P2> fixed;
+  for (u32 k = 0; k < 4; ++k) {
+    const f64 sx = (k & 1u) != 0 ? 1.0 : -1.0, sz = (k & 2u) != 0 ? 1.0 : -1.0;
+    for (const P2& c : corner[k])
+      fixed.push_back(P2{sx * half + c.u, sz * half + c.v, c.offspring});
+  }
+  for (u32 e = 0; e < 4; ++e)
+    for (const P2& c : seam[e])
+      fixed.push_back(edges[e].orientation == 0 ? P2{c.u, edges[e].at + c.v, c.offspring}
+                                                : P2{edges[e].at + c.v, c.u, c.offspring});
+  const f64 r = s.d * .5, reach = half - r;
+  Rng count_rng = stream_of(s.seed ^ k_crown_salt, crown_key(5, p.crown_corners));
+  u32 asked = stochastic_count(s.lambda * (2 * s.d * (cell - s.d) - s.d * s.d), count_rng);
+  // A seam's shortfall is its two cells' to make up, each crown with an even chance in each, so
+  // the field's mean density holds.
+  u32 carried = 0;
+  for (u32 e = 0; e < 4; ++e)
+    for (u32 n = 0; n < seam_short[e]; ++n)
+      carried += count_rng.unit() < .5 ? 1u : 0u;
+  asked += carried;
+  Vector<P2> cross;
+  fill_region(
+      s, crown_key(6, p.crown_corners), asked, -reach, reach, -reach, reach, fixed,
+      [r, reach](f64 u, f64 v) {
+        const f64 au = u < 0 ? -u : u, av = v < 0 ? -v : v;
+        return au <= reach && av <= reach && (au <= r || av <= r);
+      },
+      cross);
+  for (const P2& c : cross)
+    put(c.u, c.v, SwardCrownRegion::cross, c.offspring, true);
+  if (report != nullptr) {
+    report->asked = asked;
+    report->placed = out.size();
+    report->carried = carried;
+    report->short_of = asked - cross.size();
+  }
+  return true;
+}
 bool sward_in_range(const Sward& p, std::string& error) {
   const char* field = nullptr;
   if (sward_profile(p.species) == nullptr)
@@ -471,6 +787,28 @@ bool sward_in_range(const Sward& p, std::string& error) {
     field = "triangle_budget (0..100000)";
   else if (p.card_px < 32 || p.card_px > 256 || (p.card_px & (p.card_px - 1)) != 0)
     field = "card_px (power of two 32..256)";
+  // G299 (sward-crowns-grounding.md, section 3.2): the crown pattern's fields, a tussock's only.
+  else if (p.crown_pattern == CrownPattern::corners && p.tussock_spacing_m == 0)
+    field = "crown_pattern (corners is a tussock's only)";
+  else if (p.crown_pattern == CrownPattern::corners && p.clump_radius_m == 0)
+    field = "crown_pattern (corners needs a clump_radius_m above 0)";  // else d is 0
+  else if (p.crown_pattern != CrownPattern::corners &&
+           (p.crown_inhibition_m != 0 || p.crown_clump_share != 0 || p.crown_clump_m != 0 ||
+            p.crown_corners != 0))
+    field = "crown_inhibition_m, crown_clump_share, crown_clump_m, crown_corners (corners only)";
+  else if (!(p.crown_inhibition_m == 0 || (p.crown_inhibition_m >= 2 * p.clump_radius_m &&
+                                           p.crown_inhibition_m <= p.tussock_spacing_m)))
+    field = "crown_inhibition_m (0, or 2 clump_radius_m..tussock_spacing_m)";
+  else if (p.crown_pattern == CrownPattern::corners && !crown_inhibition_fits(p))
+    field = "crown_inhibition_m (at most 0.32 of the cell, covering at most 0.4 of the ground)";
+  else if (!(p.crown_clump_share >= 0 && p.crown_clump_share <= .9f))
+    field = "crown_clump_share (0..0.9)";
+  else if (!(p.crown_clump_m == 0 ||
+             (static_cast<f64>(p.crown_clump_m) >= sward_crown_inhibition_m(p) &&
+              p.crown_clump_m <= 1)))
+    field = "crown_clump_m (0, or crown_inhibition_m..1)";
+  else if (p.crown_corners >= k_sward_crown_tiles)
+    field = "crown_corners (0..15)";
   if (field != nullptr) {
     error = std::string("engine.flora.Sward invalid ") + field;
     return false;
@@ -517,7 +855,13 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
       kind_count == 1 ? kinds[0].profile->width_max_m : static_cast<f32>(mean_widest);
   const f32 band_length = kind_count == 1 ? longest : static_cast<f32>(mean_longest);
   const u32 area = static_cast<u32>(p.cell_m * p.cell_m);
-  const u32 count = std::max(2u, static_cast<u32>(p.blades_m2 * area * p.density));
+  // G137's tussock layout, or G299's corner tile, whose crowns come first: its leaves follow them.
+  const bool tussock = p.tussock_spacing_m > 0;
+  const bool corners = tussock && p.crown_pattern == CrownPattern::corners;
+  Vector<SwardCrown> crown_at;
+  if (tussock && !sward_crown_centres(p, crown_at, nullptr, nullptr, error)) return false;
+  const TussockCounts layout = tussock_counts(p, crown_at.size());
+  const u32 count = layout.count;
   // G265: a profile finer than the near leaf's floor draws one leaf in `widen` at `widen` times its
   // width (grass-kinds.md, "A near blade no finer than the eye can hold (G265)"). Every leaf is
   // still solved, so those drawn are the leaves they were, wider. G238: each kind of a mix keeps
@@ -576,15 +920,13 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
   // `per_crown` of the first `crown_blades` blades, and the rest spread between them as short turf.
   // A crown moves at most 0.4 of what the spacing leaves beyond its radius, so neighbours' roots
   // stay at least a fifth of (spacing - 2 radius) apart. The sod layout below is untouched.
-  const bool tussock = p.tussock_spacing_m > 0;
-  const u32 between =
-      tussock ? static_cast<u32>(static_cast<f64>(count) * static_cast<f64>(p.between_share)) : 0;
-  const u32 crown_blades = count - between;
-  const u32 t_side =
-      tussock ? std::max(1u, static_cast<u32>(cell / static_cast<f64>(p.tussock_spacing_m) + .5))
-              : 1u;
-  const u32 per_crown = (crown_blades + t_side * t_side - 1) / (t_side * t_side);
-  const u32 t_crowns = tussock ? (crown_blades + per_crown - 1) / per_crown : 0;
+  // G299: a corner tile's crowns stand where `sward_crown_centres` put them, as many as it placed,
+  // each holding the leaves a crown holds at the mean density (`tussock_counts`).
+  const u32 between = layout.between;
+  const u32 crown_blades = layout.crown_blades;
+  const u32 per_crown = layout.per_crown;
+  const u32 t_crowns = layout.t_crowns;
+  ENGINE_ASSERT(!tussock || crown_at.size() == t_crowns, "a crown centre for every crown");
   const f64 crown_r = static_cast<f64>(p.clump_radius_m);
   // G255: a sliver sward's shoots (its coarse blades): a sod's tillers, a tussock's tillers by
   // crown, and each leaf of the turf between its own. Exact for a sod; for a tussock at most a few
@@ -632,14 +974,11 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
       const u32 local = i - crown * per_crown;
       leaf = local % p.leaves_per_tiller;
       const u32 tiller = local / p.leaves_per_tiller;
-      Rng crng = stream_of(seed ^ 0x7475737365ull, crown + 1);
       Rng trng = stream_of(seed ^ 0x74696c6c6572ull, (static_cast<u64>(crown) << 20) + tiller + 1);
       b.shoot = crown * crown_shoots + tiller;
       b.crown = crown;
-      const f64 s = cell / t_side;
-      const f64 slack = std::max(0.0, s - 2 * crown_r) * .4;
-      const D3 centre{(crown % t_side + .5) * s - half + crng.symmetric() * slack, 0,
-                      (crown / t_side + .5) * s - half + crng.symmetric() * slack};
+      // G137's lattice point and its jitter, or G299's corner tile's crown (`sward_crown_centres`).
+      const D3 centre{crown_at[crown].x, 0, crown_at[crown].z};
       shoot_angle = trng.unit() * 2 * k_pi;
       const f64 radius = std::sqrt(trng.unit()) * crown_r;
       // The raised base: a dome over the crown, its rim at the ground.
@@ -703,8 +1042,11 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
   // Roots belong to the cell; foliage may overhang it. Confining the entire leaf created bald
   // seams between tiled stands. Actual mesh bounds include the overhang for culling/streaming.
   // Translate a whole crown at a boundary so individual shoots keep their shared roots.
+  // G299: never a corner tile's crown, whose centre is its pattern's and is held d from every other
+  // across the cell's edges: its roots may stand over the edge, as its leaves do, and the cell
+  // beside it draws no crown there.
   const u32 groups_of_roots = tussock ? t_crowns + between : crowns;
-  for (u32 crown = 0; crown < groups_of_roots; ++crown) {
+  for (u32 crown = corners ? t_crowns : 0u; crown < groups_of_roots; ++crown) {
     u32 first = crown * leaves_per_crown, end = std::min(count, first + leaves_per_crown);
     if (tussock) {
       first = crown < t_crowns ? crown * per_crown : crown_blades + (crown - t_crowns);
