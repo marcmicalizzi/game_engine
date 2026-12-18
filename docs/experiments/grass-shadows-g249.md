@@ -796,3 +796,172 @@ binaries; `<bin>` is the folder holding engine-view, `<L>` the local folder). Fa
 With the sun behind, `path-east.json` in place of `path-west.json`. Look at the bare ground in the
 near right corner facing the sun (the streaks of light between the blades' shadows) and, with the
 sun behind, at the blades just below the lit tips in the lower third of the picture.
+
+## 10. A caster for the canopy past the radius, on paper (G251)
+
+**Row** G251 (2026-12-16). Its line: a shell at the sward's top carrying the gap fraction as
+coverage, swayed by the blades' wind phase, a caster only, for past the radius (section 8: the near
+casters' cost and picture both saturate near 12 m from a standing eye). **Worked by hand before any
+code, and nothing was built**: the arithmetic below says the shell as written neither saves rays nor
+keeps the look, and one set of flights with the switches that already exist decides whether the
+narrow form that survives is ever worth building. Every figure is **derived** (arithmetic on the
+figures of sections 1, 8 and 9, [grass kinds](grass-kinds.md#6-a-sward-that-covers-its-ground-g255)
+and [renderer](../subsystems/renderer.md)) unless marked otherwise; no flight was made for it.
+
+**The frame it would work in.** G237's view (section 8): the eye 1.7 m over the trail, pitched 4°
+down (the path's target 20 m ahead at 0.3 m), the camera's 55° vertical field (`camera_path.h`'s
+`fov_y`) over 2,160 rows, so 0.444 mrad a row and **5.3 mm a pixel at 12 m**: a 5–8 mm blade is one
+to one and a half pixels there, which is section 8's "a blade is under a pixel at 4K". The canopy's
+top, about 0.5 m, is 1.2 m under the eye; past a radius R it fills the rows from the horizon down to
+`atan(1.2 / R)`:
+
+| R | rows past it | share of the frame, at most |
+|---:|---:|---:|
+| 8 m | 335 | 15.5 % |
+| 12 m | 224 | 10.4 % |
+| 20 m | 135 | 6.2 % |
+| 64 m (the cards' end) | 42 | 2.0 % |
+
+So **everything past 12 m is at most a tenth of the standing picture**, at full width; on G237's
+view the 12 m line is row 1,142 and the horizon row 935. The trail in it (1.5 m wide, 12 to 64 m)
+subtends `1.7 · 1.5 / 2 · (1/12² − 1/64²)` = 0.0085 sr, **about 43,000 pixels, 0.52 %** of the
+frame, of which only the part in a stand's shadow could change.
+
+### What a light's ray meets past the radius, today and with a shell
+
+Today (sections 3 and 4) a field instance's drawn records carry 0xfe past the radius: no light's ray
+(0x01) meets them, and the untraced field has no other record. So a sun ray from any receiver past
+the radius passes through the sward and meets only what is traced (trees, rocks, buildings).
+
+| The ray leaves from | Today, past the radius | With a shell at the top |
+|---|---|---|
+| **the ground** under a stand | the trees; the stand never | the shell over it, with the whole stand's gap |
+| **a near blade** inside the radius, its ray running out past the ring | the drawn blades up to the ring, nothing past it: within `h / tan β` of the ring (2.84 m at 10°, 0.87 m at 30°, 0.29 m at 60°, for a 0.5 m stand) the blade loses the casters on its sunward side | the shell past the ring, closing that band |
+| **a blade or a card** past the radius | the trees (G250's law, when on, darkens it with no ray) | the shell above it, which is above every point of it |
+| **a tree's trunk**, a rock or a body standing in the grass past the radius | the trees; the grass round its foot never | the shell over the stand round it, down to the ground |
+
+**On the field's own pixels the shell fails.** Every drawn point of a stand is under a shell at its
+top, so a ray from any of them crosses the whole canopy's coverage: the sun share `exp(−k_s L)` at
+any height. The picture past 12 m is the canopy's top, though, and from a grazing eye what is seen
+of a canopy lies near its top. With the view's gaps and the sun's taken as independent (section 1's
+law along both rays, no hot spot; that step is this page's, no source read for it), the share of the
+seen canopy in the sun is `k_v / (k_v + k_s)` for a deep canopy, which is what the drawn blades give
+as casters and what G250's law gives point by point. On G237's tall fescue (the drawn leaf area
+3.53, grass kinds' table), χ = 0.5:
+
+| Sun | seen canopy lit, at 12 m (view 5.7°) | at 30 m (view 2.3°) | under a shell at the top |
+|---:|---:|---:|---:|
+| 10° | 0.64 | 0.82 | 0.00001 |
+| 30° | 0.85 | 0.93 | 0.024 |
+| 60° | 0.93 | 0.97 | 0.21 |
+
+A shell met by the field's own rays darkens the far meadow's direct sun to between nothing and a
+fifth of what it should be: **a dark ring at the radius**, the shards the renderer measured when a
+coarser surface stood above its own receivers ([renderer](../subsystems/renderer.md#static-structures-for-rigid-forms),
+"No LOD bias for the rays"). The repair is a coverage that takes only the leaf area the ray crosses
+(`L · min(1, Δy / h)`, Δy the rise from the ray's origin to the shell): that is G250's law point by
+point, given back as one hit-or-miss answer a ray instead of a number, at the cost of a non-opaque
+candidate in every such ray. **The field's own pixels are G250's, never a shell's.**
+
+**The ground under a stand cannot be seen past 12 m on G237's meadow**: the view's own gap through
+3.53 of leaf area at 5.7° is 10⁻⁹ by the law (2 × 10⁻⁷ with the drawn blades' measured G of 0.43,
+below), and at 2.3° nothing. On a sparse forest sward (red fescue's 0.19) it is seen, and the bake
+already shades its floor for all its light (`exp(−0.5 · canopy LAI)` in the floor's albedo,
+[flora](../subsystems/flora.md), "Near and far"); the part that follows the sun is G250's far ground,
+by the law and with no ray.
+
+**What only a caster can shade** is a receiver that is not the field: the bare trail beside a stand,
+a trunk's foot, a rock, a body. For those the shell's mean must equal the blades' it stands for, or
+the ring is there again. The share of the sun reaching such a receiver through a stand of the drawn
+leaf area L, by the blades (G at the cook's measured cover from straight above, held at other
+elevations: `G = −ln(1 − cover) / L`, 0.43 for tall fescue, 0.45 cocksfoot, 0.51 red fescue) and by
+the law at χ = 0.5 (the line's "gap fraction"):
+
+| Sun | tall fescue (L 3.53): blades / law | cocksfoot (2.40) | red fescue (0.19) |
+|---:|---:|---:|---:|
+| 10° | 0.0002 / 0.0000 | 0.002 / 0.0003 | 0.574 / 0.532 |
+| 30° | 0.048 / 0.024 | 0.116 / 0.080 | 0.824 / 0.819 |
+| 60° | 0.173 / 0.207 | 0.289 / 0.343 | 0.895 / 0.919 |
+
+The law against the blades is up to 0.054 of the sun apart (cocksfoot at 60°), half the light in a
+dense stand's shadow at 30°: small on a lit trail, but a step. **A stand-in carries the drawn blades'
+own gap, measured by the cook at the sun's elevations** (as `blade_cover_from_above` measures it from
+straight above today), and then the mean is the same on both sides of the ring by construction. The
+blades' G at other elevations is not measured anywhere: that the drawn blades act nearly spherical
+from above (0.43 to 0.51, against the erect law's 0.29) is all that is known.
+
+**The texture at the ring.** Inside it, the blades' sharp shadows (section 1: a sward's shadow on its
+own ground is sharp); outside, the shell's pattern. At 12 m both are at the pixel (5.3 mm), so a
+pattern of cells at a blade's width, each with a fixed threshold in [0, 1) that the ray's coverage is
+compared with, is the same grain in world space and moves with the sway. **A fade that costs no
+second ray**: in a band past R, a patch's own hash against its distance chooses blades or shell, the
+one function on both sides, so the ring becomes a dither of 1 m patches. Neither is built.
+
+### What it would save
+
+**Rays: nothing, on either scene.** Past the radius no light's ray meets the sward today, so a
+stand-in takes no traversal away; it adds a non-opaque candidate to every sun ray that crosses it,
+and a candidate the forced-opaque shadow query cannot take (the shell must go through the
+alpha-tested loop, or it shadows as a sheet).
+
+- **G237's meadow**: what the blades themselves cost past 12 m is section 8's radius table, one
+  flight each: 12 m to 20 m added 0.21 ms of resolve and 0.06 ms of span and changed **0.45 %** of the
+  pixels by more than 24 of 255. That is **the ceiling of what any stand-in for them could save out
+  to 20 m**, and of what it could show; past 20 m nothing was flown.
+- **The forest at 4K** (section 8's staging, the eye 14 m up): no field instance is within 12 m of
+  the eye, every field pixel is past the radius, and (d) at 12 m with (c) cost 0.01 ms of resolve and
+  0.08 ms of span, inside the spread, and changed one pixel. **No ray is saved there, at any
+  radius**: today's sun ray from a field pixel there already meets only the trees.
+
+**The structure's bytes: added, never saved.** Two forms:
+
+| Form | Forest staging (2,853 field instances; 4,926 structures a frame) | G237's meadow (6,081; 75,260 a frame) |
+|---|---|---|
+| one caster cluster a patch, posed and built a frame (as section 9's cards) | at most 2,853 more structures (+58 %), at the per-frame set's 8,832 bytes reserved each: **25.2 MB** | the patches past 12 m in view, at most 5,631 (+7.5 %): **49.7 MB**, about 0.17 ms of chain at its 29.5 ns a structure |
+| one static shell over the field, two triangles a square metre, built once and packed | at most 5,706 triangles, about 45 clusters: **about 0.07 MB** at the packed forms' 1.6 KB a cluster, one top-level record a frame | at most 12,162 triangles, about 95 clusters: **about 0.15 MB** |
+
+(The reservation is the driver's most a cluster, [renderer](../subsystems/renderer.md), "At the size
+they are"; the packed mean is 382 MiB over 250,832 clusters there; the chain's 2.22 ms over 75,260
+structures is section 8's.) The static form costs nearly nothing to keep, casts outside the frustum
+too (G252's fault does not arise for it), and sways only through its coverage's cells; the per-patch
+form is G269's machinery and costs about 0.17 ms of chain on the meadow before it shades anything.
+
+### What a ray meets, with G250, G269 and G274 beside it
+
+| Receiver | Inside the radius | Past the radius |
+|---|---|---|
+| a field pixel (blade or card) | the drawn blades with (d); with `caster_error_m` and the casters' own records, G269's cards or G274's caster rung instead; G250's law multiplies in as well | G250's law alone; no ray meets any grass |
+| the ground under a stand | the same casters (unseen on a dense stand) | the bake; G250's far ground when it lands |
+| bare ground beside a stand, a trunk's foot, a rock, a body | the same casters | **nothing**: the one place a stand-in would be the only answer |
+
+**Inside the radius G250 and the casters count the drawn leaf area twice.** G250's law takes the
+whole canopy's leaf area, and with (d), G269 or G274 on, a field pixel's ray also meets the drawn
+leaves: on G237's tall fescue that is 3.53 of the canopy's 4.0 (grass kinds, section 6), not a few
+hundredths, so the two are not to be on together there until the law takes `canopy − drawn` where a
+caster stands.
+
+### The finding, and the flights that decide the rest
+
+- **The shell as the line writes it is not built.** Met by the field's own rays it darkens the far
+  canopy to a fifth or less of its sun (the table above); made to take only the leaf area a ray
+  crosses, it is G250's law with noise and a candidate a ray. It saves no ray on either scene, and
+  costs 0.07 to 50 MB by its form.
+- **What survives is narrow**: a caster that only non-field receivers' sun rays meet past the radius,
+  carrying the drawn blades' own gap by elevation. On G237's standing view it can change the
+  trail past 12 m (**0.52 % of the frame**) and whatever else stands bare in the grass there, and
+  the blades themselves changed 0.45 % between 12 and 20 m. If it is ever built: the static
+  form; a shadow-only mask bit (bit 4: every drawn record
+  without it under the switch, the shell's record 0x10 alone, the sun's query of a non-field receiver
+  0x11 through the alpha-tested loop, the camera's mask 0xea, which at the default meets exactly what
+  0xfa meets); the dithered ring above; off, every record's bytes as today.
+- **The vertex tier's part of the line** (the nearest cascade's sward posed rather than at rest) needs
+  no shell: it is the deformed-vertex pool posing the cascade's field entries, which is G252's
+  mechanism.
+- **The flights that decide** (not yet flown): G237's meadow from both of section 9's eyes,
+  `caster_m` at 12 twice, 20 and 64 (every drawn patch to the cards' end; the cards cast past
+  about 21 m, section 7), each capture against the first 12 m one, counted over the rows past the
+  12 m line and the whole frame at more than 8 and 24 of 255. **The rule**: if 64 m against 12 m
+  changes, in either direction, more than 1 % of the frame's pixels by more than 8 of 255 in the
+  rows past the 12 m line, and more than twice what the second 12 m flight changes there, the narrow
+  form is built behind its switch and judged against that table; otherwise G251 closes with this
+  section as its reason.
