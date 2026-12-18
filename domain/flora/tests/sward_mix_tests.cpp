@@ -108,7 +108,7 @@ TEST_CASE("sward mix: a leaf takes its crown's kind's length and width (G238)") 
   REQUIRE_MESSAGE(flora::solve_sward(p, mesh, &report, &error, &motion), error);
   REQUIRE(report.sprays == 256u);
   const flora::SwardProfile* profile[2] = {flora::sward_profile("tall_fescue"),
-                                          flora::sward_profile("chewings_fescue")};
+                                           flora::sward_profile("chewings_fescue")};
   REQUIRE(profile[0] != nullptr);
   REQUIRE(profile[1] != nullptr);
   u32 of[2]{};
@@ -163,8 +163,9 @@ TEST_CASE("sward mix: each kind keeps its own one leaf in its widening at the fl
   CHECK(report.sprays == expected);
 }
 
-TEST_CASE("sward mix: the levels' errors are the kinds' at their shares, the ground the longest's "
-          "(G238)") {
+TEST_CASE(
+    "sward mix: the levels' errors are the kinds' at their shares, the ground the longest's "
+    "(G238)") {
   // Red fescue (1 mm at its widest, 40 cm at its longest) with tall fescue (13 mm, 70 cm) at 0.3:
   // the coarse rung's error is twice the shares' mean widest leaf, 2 (0.7 x 1 + 0.3 x 13) = 9.2 mm,
   // the card's half their mean longest, (0.7 x 40 + 0.3 x 70) / 2 = 24.5 cm; the ground's height
@@ -190,19 +191,19 @@ TEST_CASE("sward mix: the levels' errors are the kinds' at their shares, the gro
   flora::Motion lead_motion;
   flora::TreeReport lead_report;
   flora::TreeLevels lead_levels;
-  REQUIRE_MESSAGE(flora::solve_sward(alone, lead_mesh, &lead_report, &error, &lead_motion,
-                                     &lead_levels),
-                  error);
+  REQUIRE_MESSAGE(
+      flora::solve_sward(alone, lead_mesh, &lead_report, &error, &lead_motion, &lead_levels),
+      error);
   REQUIRE(lead_levels.levels.size() == 2);
   CHECK(lead_levels.levels[0].error == .001f * 2);
   CHECK(lead_levels.levels[1].error == .40f * .5f);
   // The ground bakes over the mix: its undrawn leaves are both kinds' at their shares.
   const flora::SwardFloor bed = flora::sward_default_floor(flora::sward_recipe_form(p));
   flora::SwardGround ground;
-  REQUIRE_MESSAGE(flora::bake_sward_ground_over(p, mesh, levels,
-                                                static_cast<f64>(report.leaf_area_index), bed, 64,
-                                                ground, &error),
-                  error);
+  REQUIRE_MESSAGE(
+      flora::bake_sward_ground_over(p, mesh, levels, static_cast<f64>(report.leaf_area_index), bed,
+                                    64, ground, &error),
+      error);
   CHECK(ground.live_cover > 0);
   CHECK(ground.live_cover <= 1);
 }

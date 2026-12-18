@@ -428,7 +428,7 @@ std::string canonical_flora_json(const FloraFile& file) {
            (name == "species_habit" && !file.sward.species_habit) ||
            (name == "species_width" && !file.sward.species_width) ||
            (name == "leaf_floor_mm" && file.sward.leaf_floor_mm == 0) ||  // G298
-           (name == "mix" && file.sward.mix.empty()) ||                  // G238
+           (name == "mix" && file.sward.mix.empty()) ||                   // G238
            // G299: the crown pattern's five, each at its default (sward-crowns-grounding.md)
            (name == "crown_pattern" && file.sward.crown_pattern == CrownPattern::lattice) ||
            (name == "crown_inhibition_m" && file.sward.crown_inhibition_m == 0) ||

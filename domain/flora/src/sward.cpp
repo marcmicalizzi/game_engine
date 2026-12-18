@@ -741,8 +741,9 @@ bool sward_in_range(const Sward& p, std::string& error) {
   else if (p.species_habit && sward_habit(p.species) == nullptr)
     field = "species_habit (red_fescue, bent or mat_grass)";
   else if (!sward_mix_in_range(p))  // G238
-    field = "mix (a sod's, at most 3 profiles besides species, each named once, each share "
-            "0.01..0.99 and their sum at most 0.99)";
+    field =
+        "mix (a sod's, at most 3 profiles besides species, each named once, each share "
+        "0.01..0.99 and their sum at most 0.99)";
   else if (!(p.leaf_floor_mm == 0 ||
              (p.leaf_floor_mm >= k_sward_leaf_floor_min_mm && p.leaf_floor_mm <= 16.0f)))
     field = "leaf_floor_mm (0, or 2.5..16)";  // G298: under the owner's finest leaf is refused
