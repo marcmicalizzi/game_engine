@@ -69,9 +69,7 @@ EdgeRunValues values_of(const Domain& d) {
 // L-shaped grooves four cells wide coming in over two flux runs of the north side (0.02 and 0.05
 // m^3/s, values of their runs) and leaving by a stage run each, the west groove's through the west
 // side and the east one's through the east, 0.10 m over the outlets' bed; banks 0.3 m up.
-bool in_west_groove(u32 x, u32 y) {
-  return y >= 4 && ((x >= 6 && x < 10) || (y < 8 && x < 10));
-}
+bool in_west_groove(u32 x, u32 y) { return y >= 4 && ((x >= 6 && x < 10) || (y < 8 && x < 10)); }
 
 Domain two_streams() {
   Domain d;

@@ -320,7 +320,7 @@ class DeviceStep {
   // valued bits, first run and run count, each edge cell's run, a value and a flux count a run),
   // which set_edges updates and uploads whole.
   Vector<u32> run_block_;
-  u32 current_ = 0;                    // the state copy that holds the state
+  u32 current_ = 0;  // the state copy that holds the state
   gfx::ShaderModuleHandle module_;
   gfx::ComputePipeline prime_;
   gfx::ComputePipeline dt_;

@@ -81,13 +81,9 @@ Run run_stream(const Config& config, const Inputs& edges) {
 // itself across x -> 31 - x, so the two outlets stand at one level.
 constexpr u32 k_side = 32;
 
-bool in_west_groove(u32 x, u32 y) {
-  return y >= 4 && ((x >= 6 && x < 10) || (y < 8 && x < 10));
-}
+bool in_west_groove(u32 x, u32 y) { return y >= 4 && ((x >= 6 && x < 10) || (y < 8 && x < 10)); }
 
-bool in_groove(u32 x, u32 y) {
-  return in_west_groove(x, y) || in_west_groove(k_side - 1 - x, y);
-}
+bool in_groove(u32 x, u32 y) { return in_west_groove(x, y) || in_west_groove(k_side - 1 - x, y); }
 
 // The path's length from the outlet, in cells, of a cell of a groove: the leg along x from the
 // outlet's face, then the leg along y from the turn.
@@ -97,9 +93,7 @@ f64 path_cells(u32 x, u32 y) {
   return 10.0 + (y - 8) + 0.5;
 }
 
-f64 two_bed(u32 x, u32 y) {
-  return in_groove(x, y) ? k_slope * path_cells(x, y) * k_cell : k_bank;
-}
+f64 two_bed(u32 x, u32 y) { return in_groove(x, y) ? k_slope * path_cells(x, y) * k_cell : k_bank; }
 
 const std::vector<EdgeRun> k_two_north{EdgeRun{Edge::closed, 6}, EdgeRun{Edge::flux, 4},
                                        EdgeRun{Edge::closed, 12}, EdgeRun{Edge::flux, 4},
@@ -190,12 +184,12 @@ TEST_CASE("water_state: values a run that do not fit the side's list are refused
     const std::vector<f64>* level;
   };
   const Bad bad[] = {
-      {3, &short_q, nullptr},          // one value short of the list
-      {3, &negative_q, nullptr},       // a flux run's discharge below zero
-      {3, &nan_q, nullptr},            // a flux run's discharge not a number
-      {3, &infinite_q, nullptr},       // a flux run's discharge unbounded
-      {2, nullptr, &infinite_level},   // a stage run's level unbounded
-      {0, &no_list, nullptr},          // the west side has no list, so no runs to name
+      {3, &short_q, nullptr},         // one value short of the list
+      {3, &negative_q, nullptr},      // a flux run's discharge below zero
+      {3, &nan_q, nullptr},           // a flux run's discharge not a number
+      {3, &infinite_q, nullptr},      // a flux run's discharge unbounded
+      {2, nullptr, &infinite_level},  // a stage run's level unbounded
+      {0, &no_list, nullptr},         // the west side has no list, so no runs to name
   };
   for (const Bad& b : bad) {
     Inputs in;
@@ -287,10 +281,10 @@ TEST_CASE("water_state: two streams over one side each bring their own discharge
   const f64 account = (volume - initial) - (came_in - left) - l.roundoff_m3;
   const f64 west_60 = l.edge_out_m3[0] - at_180.edge_out_m3[0];
   const f64 east_60 = l.edge_out_m3[1] - at_180.edge_out_m3[1];
-  MESSAGE(l.steps << " steps; in " << came_in << " m^3, out west " << l.edge_out_m3[0]
-                  << ", east " << l.edge_out_m3[1] << " m^3; account " << account << " of "
-                  << involved << "; the last 60 s west " << west_60 << " (of " << q_west * 60.0
-                  << "), east " << east_60 << " (of " << q_east * 60.0 << ") m^3");
+  MESSAGE(l.steps << " steps; in " << came_in << " m^3, out west " << l.edge_out_m3[0] << ", east "
+                  << l.edge_out_m3[1] << " m^3; account " << account << " of " << involved
+                  << "; the last 60 s west " << west_60 << " (of " << q_west * 60.0 << "), east "
+                  << east_60 << " (of " << q_east * 60.0 << ") m^3");
   CHECK(std::fabs(account) <= 1e-12 * involved);
   CHECK(bank_dry);
   CHECK(l.edge_out_m3[2] == 0.0);
