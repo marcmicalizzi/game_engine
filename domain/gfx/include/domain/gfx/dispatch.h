@@ -78,7 +78,9 @@ struct FoldArgsParams {
   u32 count_stride = 0;
   u32 args_stride = 0;
   u32 n = 0;
-  u32 pad = 0;
+  // A workgroup a 2^`group_shift` counts, the last one partial (R188 stage 2: a thread-a-listed-id
+  // pass of 64 lanes takes 6); 0 is a workgroup a count, as every other caller has.
+  u32 group_shift = 0;
 };
 static_assert(sizeof(FoldArgsParams) == 32);
 inline constexpr u32 k_fold_args_workgroup = 32;  // numthreads of fold_args_main
