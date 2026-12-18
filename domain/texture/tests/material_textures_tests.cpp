@@ -180,8 +180,9 @@ TEST_CASE("material textures: the options word round-trips and refuses what it d
   CHECK_FALSE(unpack_texture_options(0x1u, out));            // no validity bit
   CHECK_FALSE(unpack_texture_options(0x80u | 0xfu, out));    // a format past the last
   CHECK_FALSE(unpack_texture_options(0x80u | 0x300u, out));  // an edge mode past the last
-  // A bit a newer build set: bit 24, since bits 12..15 became the cap (G14).
-  CHECK_FALSE(unpack_texture_options(0x80u | 0x1000000u, out));
+  // A bit a newer build set: bit 28, since bits 12..15 became the cap (G14) and bits 24..27 the
+  // coverage tile (G248).
+  CHECK_FALSE(unpack_texture_options(0x80u | 0x10000000u, out));
   EdgeMode parsed = EdgeMode::clamp;
   CHECK(parse_edge_mode("mirror", parsed));
   CHECK(parsed == EdgeMode::mirror);

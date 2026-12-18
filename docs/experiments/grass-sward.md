@@ -1567,3 +1567,136 @@ split among the eight places and the two directions, the share in the near form'
 share of thinned pairs at codes near 31; the count measures the sum directly.
 
 The count (2026-12-11: 5.5 % of the cut, past the line of 3 %), the design of the cut it releases and its pairs a to c (13,030 pairs fewer; the span an upper bound): [the sward's pairs dropped whole](sward-pairs-dropped-whole.md).
+
+## The card's coverage tile by tile (G248)
+
+2026-12-16, roadmap G248 (found by G236's measure): on the hardware rasterizer and in the cascaded
+maps the card form covers about 0.55 of what the near form does at the hand-off (0.91 to 0.96 on
+the ray path, which samples the atlas at level 0), with its top edge 5 to 15 cm lower. Written on
+2026-12-16 and not yet compiled or run.
+
+**Why.** The card atlas is one masked texture of 3 x 16 tiles (each bake group's two upright cards
+and its level one), built as any mask is: every level's alpha scaled so the share of its filtered
+surface at the cutoff stays level 0's ([texture: alpha-tested masks](../subsystems/texture.md#alpha-tested-masks)).
+That holds the **atlas's** share. The upright tiles are thin blades seen from the side, whose
+filtered alpha falls under the cutoff within a level or two; the level tiles are dense from above,
+with a soft alpha a small scale grows. The scale that restores the sum is the smallest one that
+reaches it, and the elastic tiles reach it first, so the level tiles gain the share the upright
+ones lose, and a walker, who sees the upright cards, sees them thin. The ray path reads level 0,
+where nothing was moved; the rasterizer reads the footprint's level (10 texels of a 128-texel tile
+at the hand-off, level 3 or 4).
+
+**The hand-worked case**, before any code (`alpha_mask_tests.cpp`, "an atlas held tile by tile"):
+two 32-texel tiles, a ramp (alpha 255 - 8x: the elastic tile) and strands a texel wide every four
+(a quarter covered: the thin tile). At level 1 the Mitchell kernel (weights 0.391, 0.128, -0.012,
+-0.007 at a quarter to one and three quarters of a texel) leaves the ramp a ramp and turns the
+strands into columns of 98 and 30, which pass nothing at 128. Held over the whole image (target
+0.383), the ramp alone reaches 0.344 of the level at the scale 128/89, and the strands join only at
+128/88 (seven eighths of 142 plus an eighth of 43 reaches 128; of 140 and 43 it is one short),
+overshooting to 0.469: the nearer is 89's, so **the whole-image hold leaves the strands 0.047**
+(3 samples of 64: the first column, 98 scaled to 140, passes two, the last at 143 one) and grows
+the ramp from 0.516 to 0.656 (42 of 64), and the encoder's feedback passes keep it. Held tile by
+tile the strands' target is their own 0.25, met at 128/88 (17 samples of 64 a row: 0.266). The
+form passes its own case, so it was written.
+
+**The mend** (`TextureBuildOptions::coverage_tile`, [texture: an atlas of tiles](../subsystems/texture.md#an-atlas-of-tiles)):
+each tile filtered from itself alone and held to its own level-0 share at every level where it is
+two texels or more; the sward asks for it with `card_tile_coverage` (off by default, out of the
+recipe's key when off), which gives the card atlas's colour record the card tile as its coverage
+tile and moves that one record's key. The cards' triangles, the bake and every other record are
+the bytes they were; `k_sward_version` does not move, since a recipe that does not ask builds what
+it built.
+
+**What it leaves.** At the levels where a tile is one texel or less (level 7 of a 128-texel tile;
+a card under a pixel and a half across at 4K) the whole image's hold applies as before; a tile of
+uniform alpha (a thin card's level 4 or 5, where its strands have blurred together) holds all or
+nothing at the cutoff and the hold takes the nearer, which is the limit the whole-image page
+already states for a periodic mask. The bilinear tap at a tile's edge still reads its neighbour
+across the seam (the card's UVs stop one texel inside the tile at level 0, which is a half texel
+at level 1 and nothing below); per-tile filtering keeps the stored texels clean, not the tap.
+
+**Measured by G236's case** (the card side of H2 on the hardware rasterizer and the maps, with the
+recipe's `card_tile_coverage` on and off; the case's sward is built in the test, so the switch is
+the test's): the coverage ratio and the top edge's drop, before and after. The figures are the
+build's to write here.
+
+## The card's tone and the way it faces (G247, G266)
+
+2026-12-16, roadmaps G247 and G266. The owner on G261's `short-sod-habit` (2026-12-04): past the
+hand-off the field "looks very blocky and patchy at distance with the different colours based on
+orientation"; G236's measure: the card is 2 to 3.5 L\* darker than the blades at noon and with a
+low sun behind, lighter against it. Worked by hand before any code, from the bake and the resolve as
+they are; nothing here is measured yet.
+
+**What a card shades with.** `bake_level` stores in each texel the mean of its covered samples' face
+normals, each first turned to the card's front, renormalized; the texture build renormalizes them
+again down the chain. The card is one quad whose vertex normal is its plane's, and seen from its
+back the resolve turns the whole shading normal to the eye (`dot(shading, geometric) < 0`). Far
+off, then, an upright card shades as a sheet facing the eye along its own plane's normal, whatever
+way the blades it stands for face, with whatever lean the bake kept along its plane.
+
+**The near form's mean.** Blades upright and turned every way, two-sided, each seen on the face
+toward the eye and weighted by its area toward it: with the sun at elevation e and Δ the angle
+between the sun's and the eye's horizontal directions, the mean of the lit cosine is
+
+  (1/4) cos e [(π - Δ) cos Δ + sin Δ] = (π/4) cos e φ(Δ),
+
+φ Lambert's phase law, and the light through the blades (R164's transmittance share) takes
+φ(π - Δ). It depends on the sun and the eye and **not on the patch's turn**: the blades are turned
+every way in every patch.
+
+**The card form's.** A patch bakes three cards (`sward.cpp`): two upright at a right angle, turned
+ψ from the eye, and a level one at the blades' mid-height. With the sun at elevation e behind the
+eye and the eye looking down at a depression δ, the uprights show their area A times cos δ |cos ψ|
+and cos δ |sin ψ| lit by cos e |cos ψ| and cos e |sin ψ|, and the level card its footprint s²
+times sin δ lit by sin e, so the sun's share of the patch's tone is
+
+  [cos δ cos e + r sin δ sin e] / [cos δ (|cos ψ| + |sin ψ|) + r sin δ],   r = s² / A = s / h,
+
+s the patch's side (a quarter of a metre: `group_side` is four a metre) and h the blades' height,
+the coverages of the three taken equal. The uprights alone (r = 0) give cos e / (|cos ψ| + |sin ψ|):
+cos e for a patch square to the eye and 0.707 cos e at 45 degrees, **a ratio of 1.41 by the turn
+alone**, where the near form has none, and a mean over every turn of 0.794 cos e against the near
+form's 0.785 cos e. The level card's term does not turn, so it lowers the ratio, which comes to
+(1.414 cos δ + r sin δ) / (cos δ + r sin δ) whatever the sun. At G236's eye (1.7 m, H2 about 25 m
+out, δ = 3.9 degrees) it is **1.31 on 5 cm turf** (G302's mown sod, r = 5), 1.35 at 10 cm and
+1.38 at 20 cm: a contrast in the sun's share of 0.13 to 0.16 between a square cell and a diagonal
+one, of the order of G257's 0.197 to 0.215 between neighbouring squares (a different measure, of
+the whole pixel and not the sun's share). Against the near form's ratio of 1, the bound is what
+the eye cannot see: about 1 L* at a turf's L* of 40 is a ratio of 1.08 if the sun's share were the
+whole tone, and the level card reaches it only at r sin δ = 4.2, r = 61, a sward 4 mm high on
+25 cm patches; at 1.31 the same reading is about 3.8 L*, the size of the darkening G247 was opened
+for. So the level card does not save the card form: the turn stays in its tone. Free turns (G257's
+cards) make a mosaic of it; quarter turns made it banding, which is why the free turn was added
+(`sward_placement.cpp`). This is G266's first term, and by this count the largest; the field's
+mean darkness that G236 measured is not explained by it, and is left to G236's case to separate
+(below).
+
+**Why G247's form fails the check.** A baked normal rides its card: whatever part of it lies across
+the vertical axis turns with the patch, so every baked normal with a horizontal part keeps the turn
+in the tone, and one with none makes the card a level sheet, whose lit cosine is sin e and has no Δ
+at all (and whose up part the back-face turn flips to down wherever the stored normal keeps any
+part along the plane's normal, which 8-bit and BC5 rounding leave). No baked normal is the near
+form's mean under the three suns of G236's case, so G247 as its line words it is not written.
+
+**The form that passes.** The near form's law itself, as a shading law of the card's material: the
+foliage response's share of normals that are not the sheet's (R164's `spread`, today a sphere's)
+taken about the instance's up axis instead, (π/4) |l_h| [φ(Δ) + share φ(π - Δ)], l_h the light's
+part across that axis. It is the near form's mean by construction and owes nothing to the card's
+plane. The sphere that exists would take the turn out with no shader change (the card material's
+foliage byte), but its mean is the wrong canopy's: (2/3) φ(α), α the angle between the sun and the
+eye, gives 0.657 with a 10 degree sun behind the eye where the upright blades give 0.773 (-15 %),
+0.406 against 0.393 with a 60 degree sun behind (+3 %), and 0.212 against 0.125 with a 60 degree
+sun to the side (+70 %). The upright law is a term of `brdf.slang` beside the sphere's, mirrored in
+`brdf_reference.h`, given its axis by the resolve, the traced hit's shading and the path tracer,
+chosen by a bit of the card's material and compiled out where no material of the scene has it
+(`k_scene_foliage` already gates every foliage line). It changes files the resolve includes, so it
+is a change of its own, measured on G236's case at the three suns against these numbers.
+
+**G266's other terms**, each to be switched alone on G236's case and on the owner's view: the
+variants of a density class differing in tone (draw one variant), the density classes changing by
+whole cells (G257, at the card level), and the card's coverage on each tile (G248, written above
+behind `card_tile_coverage`; G236's case takes `ENGINE_SWARD_STEPS_CARD_TILE=1`). G302's look at
+mown turf (2026-12-16: ryegrass at 5 cm and 16,384 blades a square metre, a visible line where the
+far form starts and a woven pattern of rows on the hill past it) is the case the mend is judged on,
+with a meadow of several patches beside it, since one repeated patch makes the rows plainer.

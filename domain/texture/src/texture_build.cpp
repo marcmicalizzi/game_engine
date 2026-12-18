@@ -29,9 +29,21 @@ constexpr u32 k_pack_edge_x_shift = 8;
 constexpr u32 k_pack_edge_y_shift = 10;
 constexpr u32 k_pack_cap_shift = 12;
 constexpr u32 k_pack_cutoff_shift = 16;
+constexpr u32 k_pack_tile_shift = 24;  // G248: the coverage tile's log2, 0 for none
 constexpr u32 k_pack_known = 0xfu | k_pack_srgb | k_pack_normal | k_pack_mips | k_pack_valid |
                              (3u << k_pack_edge_x_shift) | (3u << k_pack_edge_y_shift) |
-                             (0xfu << k_pack_cap_shift) | (0xffu << k_pack_cutoff_shift);
+                             (0xfu << k_pack_cap_shift) | (0xffu << k_pack_cutoff_shift) |
+                             (0xfu << k_pack_tile_shift);
+
+// `coverage_tile` as the four bits it packs to: log2 of a power of two from 2 to 16,384, else 0
+// (none; a build refuses a tile that is not one of those, so a 0 here never keys a tiled build).
+u32 pack_coverage_tile(u32 tile) noexcept {
+  if (tile < 2 || tile > 16384u || (tile & (tile - 1u)) != 0) return 0;
+  u32 log2 = 0;
+  while ((1u << log2) < tile)
+    ++log2;
+  return log2;
+}
 
 // `needed_side` as the four bits it packs to: 0 for none (or one past the largest side, which can
 // leave nothing out), else log2 of the next power of two up, plus one.
@@ -126,7 +138,15 @@ u32 pack_texture_options(const TextureBuildOptions& options) noexcept {
   word |= static_cast<u32>(options.edge_y) << k_pack_edge_y_shift;
   word |= pack_needed_side(options.needed_side) << k_pack_cap_shift;
   word |= static_cast<u32>(options.alpha_cutoff) << k_pack_cutoff_shift;
+  word |= pack_coverage_tile(options.coverage_tile) << k_pack_tile_shift;
   return word | k_pack_valid;
+}
+
+bool coverage_tile_fits(const TextureBuildOptions& options, u32 width, u32 height) noexcept {
+  const u32 tile = options.coverage_tile;
+  if (tile == 0) return true;
+  return options.alpha_cutoff != 0 && pack_coverage_tile(tile) != 0 && width % tile == 0 &&
+         height % tile == 0;
 }
 
 u32 texture_levels_dropped(u32 width, u32 height, u32 needed_side) noexcept {
@@ -166,6 +186,9 @@ bool unpack_texture_options(u32 packed, TextureBuildOptions& out) noexcept {
   out.alpha_cutoff = static_cast<u8>((packed >> k_pack_cutoff_shift) & 0xffu);
   const u32 cap = (packed >> k_pack_cap_shift) & 0xfu;
   out.needed_side = cap == 0 ? 0u : 1u << (cap - 1);
+  const u32 tile = (packed >> k_pack_tile_shift) & 0xfu;
+  if (tile > 14) return false;
+  out.coverage_tile = tile == 0 ? 0u : 1u << tile;
   return true;
 }
 
@@ -409,6 +432,97 @@ void preserve_alpha_coverage(Vector<u8>& rgba, u32 width, u32 height, u8 cutoff,
     px[i * 4 + 3] = table[px[i * 4 + 3]];
 }
 
+namespace {
+
+// ---- an atlas of tiles (G248; texture.md, "An atlas of tiles") ----------------------------------
+
+// One square tile of an RGBA8 image, `side` texels from (x0, y0), copied out into `tile` and back.
+void copy_tile_out(const u8* rgba, u32 width, u32 x0, u32 y0, u32 side, Vector<u8>& tile) {
+  tile.resize(side * side * 4u);
+  for (u32 y = 0; y < side; ++y) {
+    std::memcpy(tile.data() + static_cast<usize>(y) * side * 4u,
+                rgba + (static_cast<usize>(y0 + y) * width + x0) * 4u,
+                static_cast<usize>(side) * 4u);
+  }
+}
+void copy_tile_in(const Vector<u8>& tile, u32 side, u8* rgba, u32 width, u32 x0, u32 y0) {
+  for (u32 y = 0; y < side; ++y) {
+    std::memcpy(rgba + (static_cast<usize>(y0 + y) * width + x0) * 4u,
+                tile.data() + static_cast<usize>(y) * side * 4u, static_cast<usize>(side) * 4u);
+  }
+}
+
+// How many levels a tile of `tile` texels has down to one texel: log2(tile) + 1.
+u32 tile_levels(u32 tile) noexcept {
+  u32 levels = 1;
+  for (u32 s = tile; s > 1; s >>= 1)
+    ++levels;
+  return levels;
+}
+
+// The chain of an atlas of `tile`-texel tiles: each tile filtered from itself alone (its edges
+// clamped, which is what the build measures a tile's coverage with) down to one texel, the tiles
+// laid back in their places, so that no level of a tile carries its neighbours' alpha through the
+// kernel's two-texel reach; then, while the image is still more than one texel, the whole image's
+// chain again from the one-texel-a-tile level (its 8-bit bytes: the whole image's chain at those
+// levels is a blend of tiles and holds nothing a tile owns). The sizes are the whole image's
+// chain's, level for level, because the sides are whole numbers of tiles and `tile` a power of two.
+void build_tiled_mip_chain(std::span<const u8> rgba, u32 width, u32 height, u32 tile, MipMode mode,
+                           Vector<MipLevel>& out, jobs::JobSystem* pool, EdgeMode edge_x,
+                           EdgeMode edge_y) {
+  const u32 across = width / tile;
+  const u32 down = height / tile;
+  const u32 levels = tile_levels(tile);
+  out.clear();
+  out.reserve(levels);
+  for (u32 i = 0; i < levels; ++i) {
+    MipLevel level;
+    level.width = across * (tile >> i);
+    level.height = down * (tile >> i);
+    level.rgba.assign(level.width * level.height * 4u, u8{0});
+    out.push_back(std::move(level));
+  }
+  Vector<u8> one;
+  Vector<MipLevel> own;
+  for (u32 ty = 0; ty < down; ++ty) {
+    for (u32 tx = 0; tx < across; ++tx) {
+      copy_tile_out(rgba.data(), width, tx * tile, ty * tile, tile, one);
+      build_mip_chain(std::span<const u8>(one.data(), one.size()), tile, tile, mode, true, own,
+                      pool);
+      for (u32 i = 0; i < levels; ++i) {
+        const u32 side = tile >> i;
+        copy_tile_in(own[i].rgba, side, out[i].rgba.data(), out[i].width, tx * side, ty * side);
+      }
+    }
+  }
+  if (across > 1 || down > 1) {
+    Vector<MipLevel> tail;
+    const MipLevel& last = out[levels - 1];
+    build_mip_chain(std::span<const u8>(last.rgba.data(), last.rgba.size()), last.width,
+                    last.height, mode, true, tail, pool, edge_x, edge_y);
+    for (u32 i = 1; i < tail.size(); ++i)
+      out.push_back(std::move(tail[i]));
+  }
+}
+
+// Each tile's filtered coverage at the cutoff, its edges clamped: what a tile's level is held to.
+void tile_coverages(const u8* rgba, u32 width, u32 height, u32 side, u8 cutoff,
+                    Vector<f64>& out) {
+  const u32 across = width / side;
+  const u32 down = height / side;
+  out.assign(across * down, 0.0);
+  Vector<u8> one;
+  for (u32 ty = 0; ty < down; ++ty) {
+    for (u32 tx = 0; tx < across; ++tx) {
+      copy_tile_out(rgba, width, tx * side, ty * side, side, one);
+      out[ty * across + tx] =
+          alpha_coverage_filtered(std::span<const u8>(one.data(), one.size()), side, side, cutoff);
+    }
+  }
+}
+
+}  // namespace
+
 bool build_texture(std::span<const u8> rgba, u32 width, u32 height, u32 source_channels,
                    const TextureBuildOptions& options, TextureData& out, jobs::JobSystem* pool,
                    std::string* error, TextureBuildReport* report) {
@@ -423,6 +537,12 @@ bool build_texture(std::span<const u8> rgba, u32 width, u32 height, u32 source_c
     return fail(error, "the source pixels are shorter than width x height x 4");
   TextureFormat format = TextureFormat::bc7;
   if (!resolve_texture_format(options, source_channels, format, error)) return false;
+  if (!coverage_tile_fits(options, width, height)) {
+    return fail(error, "a coverage tile of " + std::to_string(options.coverage_tile) +
+                           " texels is not a power of two from 2 to 16384 dividing " +
+                           std::to_string(width) + "x" + std::to_string(height) +
+                           " under a named cutoff");
+  }
 
   const bool srgb = options.color_space == ColorSpace::srgb && !options.normal_map;
   const MipMode mode =
@@ -464,8 +584,22 @@ bool build_texture(std::span<const u8> rgba, u32 width, u32 height, u32 source_c
   // chain is still filtered down to the kept level and that level alone is kept.
   const u32 dropped = texture_levels_dropped(width, height, options.needed_side);
   Vector<MipLevel> chain;
-  build_mip_chain(source, width, height, mode, options.mips || dropped != 0, chain, pool,
-                  options.edge_x, options.edge_y);
+  // **An atlas of tiles** (G248): a mask whose options name a coverage tile is filtered tile by
+  // tile and held tile by tile below; anything else is the chain it always was.
+  const bool tiled = masked && options.coverage_tile != 0 && (options.mips || dropped != 0);
+  if (tiled) {
+    build_tiled_mip_chain(source, width, height, options.coverage_tile, mode, chain, pool,
+                          options.edge_x, options.edge_y);
+  } else {
+    build_mip_chain(source, width, height, mode, options.mips || dropped != 0, chain, pool,
+                    options.edge_x, options.edge_y);
+  }
+  // Each tile's own share at level 0, the uncapped source's, as the whole image's is below.
+  Vector<f64> tile_share;
+  if (tiled) {
+    tile_coverages(source.data(), width, height, options.coverage_tile, options.alpha_cutoff,
+                   tile_share);
+  }
   // What a linear sampler draws of level 0 (the ray loops test it there, and a rasterizer does
   // wherever the mask is magnified): the coverage every level below is held to — the source's
   // level 0, capped or not, so the levels kept hold the share they hold uncapped.
@@ -524,6 +658,62 @@ bool build_texture(std::span<const u8> rgba, u32 width, u32 height, u32 source_c
     // is fed back into the target and the level is scaled again from its unscaled alpha, at most
     // `k_coverage_passes` times: deterministic, because the encoder is, and only a mask pays it.
     unscaled = level.rgba;
+    // **A level of an atlas of tiles** (G248) whose tiles are two texels or more: each tile held to
+    // its own level-0 share, scaled, encoded and measured as the whole level is below, the passes
+    // fed back tile by tile and the pass whose worst tile landed closest kept. Past two texels a
+    // tile, the whole level's hold below.
+    const u32 level_of_source = i + dropped;
+    const u32 side = tiled && level_of_source < 15 ? options.coverage_tile >> level_of_source : 0u;
+    if (side >= 2) {
+      const u32 across = level.width / side;
+      const u32 tiles = across * (level.height / side);
+      Vector<f64> target(tile_share);
+      Vector<f64> miss(tiles, 0.0);
+      Vector<u8> one;
+      f64 best_worst = std::numeric_limits<f64>::infinity();
+      bool last_is_best = true;
+      for (u32 pass = 0; pass < k_coverage_passes; ++pass) {
+        level.rgba = unscaled;
+        for (u32 t = 0; t < tiles; ++t) {
+          const u32 x0 = (t % across) * side;
+          const u32 y0 = (t / across) * side;
+          copy_tile_out(level.rgba.data(), level.width, x0, y0, side, one);
+          preserve_alpha_coverage(one, side, side, options.alpha_cutoff, target[t]);
+          copy_tile_in(one, side, level.rgba.data(), level.width, x0, y0);
+        }
+        encode_level(format, std::span<const u8>(level.rgba.data(), level.rgba.size()), level.width,
+                     level.height, perceptual, blocks, pool);
+        if (!decode_level(format, std::span<const u8>(blocks.data(), blocks.size()), level.width,
+                          level.height, check, nullptr)) {
+          break;
+        }
+        f64 worst = 0.0;
+        for (u32 t = 0; t < tiles; ++t) {
+          copy_tile_out(check.data(), level.width, (t % across) * side, (t / across) * side, side,
+                        one);
+          const f64 measured = alpha_coverage_filtered(std::span<const u8>(one.data(), one.size()),
+                                                       side, side, options.alpha_cutoff);
+          miss[t] = tile_share[t] - measured;
+          worst = std::fmax(worst, std::fabs(miss[t]));
+        }
+        last_is_best = worst < best_worst;
+        if (last_is_best) {
+          best_worst = worst;
+          best_blocks.assign(blocks.data(), blocks.data() + blocks.size());
+          best_rgba = level.rgba;
+        }
+        if (worst <= k_coverage_slack) break;
+        for (u32 t = 0; t < tiles; ++t) {
+          const f64 next = target[t] + miss[t];
+          target[t] = next < 0.0 ? 0.0 : (next > 1.0 ? 1.0 : next);
+        }
+      }
+      if (!last_is_best && best_blocks.size() == blocks.size()) {
+        std::memcpy(blocks.data(), best_blocks.data(), blocks.size());
+        level.rgba = best_rgba;
+      }
+      continue;
+    }
     if (level.width == 1 && level.height == 1) {
       // **One texel holds all or nothing**, and a card two pixels across is drawn from the blend
       // of this level with the one above. So it is stored where that blend is decided by the

@@ -23,6 +23,7 @@
 #include <domain/geometry/material_sampling.h>
 #include <domain/materials/materials.h>
 #include <domain/texture/material_textures.h>
+#include <domain/texture/texture_build.h>
 #include <foundation/image/decode.h>
 #include <foundation/image/png.h>
 
@@ -420,15 +421,16 @@ std::string canonical_flora_json(const FloraFile& file) {
   }
   // G255: a sward field added since version 3 enters the key only away from its default, so a
   // recipe that does not use it keeps the key, and the derived data, it had (flora.md, "Grass
-  // sward"). G256's two fields, G261's, G265's and G298's are written the same way.
+  // sward"). G256's two fields, G261's, G265's, G298's and G248's are written the same way.
   const auto at_default = [&file](const auto& name) {
     return (name == "sliver" && !file.sward.sliver) ||
            (name == "coarse_crown" && !file.sward.coarse_crown) ||
            (name == "shared_base" && !file.sward.shared_base) ||
            (name == "species_habit" && !file.sward.species_habit) ||
            (name == "species_width" && !file.sward.species_width) ||
-           (name == "leaf_floor_mm" && file.sward.leaf_floor_mm == 0) ||  // G298
-           (name == "caster_leaves" && file.sward.caster_leaves == 0);    // G274
+           (name == "leaf_floor_mm" && file.sward.leaf_floor_mm == 0) ||        // G298
+           (name == "caster_leaves" && file.sward.caster_leaves == 0) ||        // G274
+           (name == "card_tile_coverage" && !file.sward.card_tile_coverage);  // G248
   };
   if (JsonValue* sward = canonical.find("sward"); sward != nullptr) {
     JsonValue kept = JsonValue::object();
@@ -990,6 +992,26 @@ bool build_flora_container(const FloraFile& file, const geometry::ClusterLodOpti
   apply_flora_materials(file, pack, out);
   Vector<f32> coverage;
   if (has_chain && !bake_chain(mesh, chain, out, coverage, error, hosts)) return false;
+  // G248 (flora.md, "Grass sward (G90)"; texture.md, "An atlas of tiles"): a sward that asks for
+  // its cards' coverage held tile by tile has its card atlas's colour built with the card tile as
+  // the coverage tile, which moves that one record's options and key. Off, every record is the
+  // one `fill_cluster_texture_records` wrote, byte for byte.
+  if (has_chain && file.species == "sward" && file.sward.card_tile_coverage) {
+    for (const geometry::ClusterFileImpostor& impostor : out.impostors) {
+      if (impostor.material >= out.materials.size()) continue;
+      const i32 image = out.materials[impostor.material].base_color_image;
+      if (image < 0 || static_cast<u32>(image) >= out.textures.size()) continue;
+      geometry::ClusterFileTexture& record = out.textures[static_cast<u32>(image)];
+      texture::TextureBuildOptions options;
+      if (record.source_hash == 0 || !texture::unpack_texture_options(record.options, options) ||
+          options.alpha_cutoff == 0) {
+        continue;
+      }
+      options.coverage_tile = impostor.tile_px;
+      record.options = texture::pack_texture_options(options);
+      record.key = texture::texture_cache_key(record.source_hash, options);
+    }
+  }
   // Section 39 (geometry.md, "Two errors"): each cluster's own and parent coverage error. An
   // authored level's are its own and the next level's; the leaves' parent is the first level's; the
   // bark's transitions all take the star's, which its hand-over meets, so both errors rise along
