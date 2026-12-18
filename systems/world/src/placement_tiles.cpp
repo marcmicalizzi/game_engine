@@ -1335,6 +1335,8 @@ void PlacementTiles::admit() {
 // walk at the room's size nothing past the first fill had anything to give, and no new tile was
 // drawn (the forest's deposits, `far_rings` 3 at the default 256 MiB).
 bool PlacementTiles::yield_farthest(const Rank& wanting) {
+  ENGINE_STARTUP_STAGE("meshes yield");  // a farther tile's meshes given up (W285)
+  profiling::trace_count(tiles_.size());  // the tiles looked at
   u32 farthest = ~0u;
   Rank far_rank;
   // Only a tile that holds a mesh in the room has room to give: a waiting tile whose build is still
@@ -1658,8 +1660,13 @@ void PlacementTiles::commit(void* context) {
   // has finished, within its allowance.
   const i64 meshes_start = time::monotonic_ns();
   self->stats_.due_ns += meshes_start - due_start;
-  self->meshes_.begin_commit(self->build_budget_ == 0);
-  self->admit_meshes();
+  {
+    // The frame record's `world.meshes_ms` less `meshes end commit`, as a stage whose children name
+    // its parts (W285; world.md, "What a commit's meshes cost").
+    ENGINE_STARTUP_STAGE("placements meshes");
+    self->meshes_.begin_commit(self->build_budget_ == 0);
+    self->admit_meshes();
+  }
   self->stats_.meshes_ns += time::monotonic_ns() - meshes_start;
   self->commit_tail();
   // After the tail is handed on, so nothing the renderer draws names a mesh this lets go.

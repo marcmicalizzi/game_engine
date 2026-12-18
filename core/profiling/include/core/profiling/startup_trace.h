@@ -112,6 +112,10 @@ bool trace_depends(u32 stage, u32 on) noexcept;
 // Blocked time and items, added to this thread's innermost open stage (nothing when none is open).
 void trace_wait(i64 ns) noexcept;
 void trace_items(u64 n) noexcept;
+// A figure for the open stage alone (bytes staged, slots looked at), never added to
+// `LoadProgress::items`: that sum is what a load shows as its work done (meshes, tiles, instances
+// stood), and a measurement's bytes would swamp it (W285). Nothing when no stage is open.
+void trace_count(u64 n) noexcept;
 // The stage open on this thread, or `k_trace_none`.
 u32 trace_current() noexcept;
 // An instant: its id. A summary reads the first milestone of each name.
