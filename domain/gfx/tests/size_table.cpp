@@ -152,7 +152,9 @@ ENGINE_EXPECT_SIZE(128, 8, gfx::ClusterDrawParams);
 // rest distance references the cache instead of being built (renderer.md, "The far field at rest").
 ENGINE_EXPECT_SIZE(208, 8, gfx::ClusterRecordParams);  // W51-5: run_length, a pad word
 // The cache's tables, read through an address (R101). 120, not 112: the args block its passes
-// are dispatched from, so a pass with nothing to do dispatches no thread (R106).
+// are dispatched from, so a pass with nothing to do dispatches no thread (R106). 136, not 120
+// (R268): `other`, the address of the second slot class's block, with `small_most` and `class_index`,
+// by which a key finds the class its cluster's triangle count puts it in.
 ENGINE_EXPECT_SIZE(136, 8, gfx::ClusterCacheTables);
 // The keep block a frame past its chain's capacity cuts through (rt_keep.h, R174): the frame's eye,
 // four addresses and the keys' length, read by `clas_records.slang`'s keep passes through
