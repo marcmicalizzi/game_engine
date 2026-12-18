@@ -416,23 +416,43 @@ TEST_CASE("geometry: a caster rung's clusters are drawn by no cut") {
 }
 
 // G274: the validator a host runs on content (`content.lod`) takes a caster rung's clusters as
-// what they are, and still refuses one whose errors are out of order or above level 0.
+// what they are beside a part the picture draws, as a sward's container holds them, and still
+// refuses a rung whose errors are out of order or above level 0. A mesh of a rung alone draws
+// nothing at any threshold, and the validator's empty cut refuses it.
 TEST_CASE("geometry: validate_cluster_lod accepts a caster rung and refuses a broken one") {
   Vector<Vec3> positions;
   Vector<u32> indices;
   append_terrain(24, 4.0f, positions, indices);
   ClusterLodOptions options;
   options.finest_only = true;
-  ClusterLodMesh part;
+  ClusterLodMesh drawn;
+  ClusterLodMesh rung;
   std::string why;
-  REQUIRE_MESSAGE(build_cluster_lod(positions, indices, options, part, &why), why);
-  REQUIRE_MESSAGE(validate_cluster_lod(part, indices, &why), why);
-  REQUIRE_MESSAGE(make_caster_rung(part, 0.03f, 0.1f, &why), why);
-  CHECK_MESSAGE(validate_cluster_lod(part, indices, &why), why);
-  ClusterLodMesh swapped = part;
-  swapped.lod[0].own_error = 0.2f;  // over the negated parent's 0.1
-  CHECK_FALSE(validate_cluster_lod(swapped, indices, &why));
-  ClusterLodMesh raised = part;
-  raised.lod[0].level = 1;
-  CHECK_FALSE(validate_cluster_lod(raised, indices, &why));
+  REQUIRE_MESSAGE(build_cluster_lod(positions, indices, options, drawn, &why), why);
+  REQUIRE_MESSAGE(validate_cluster_lod(drawn, indices, &why), why);
+  rung = drawn;
+  REQUIRE_MESSAGE(make_caster_rung(rung, 0.03f, 0.1f, &why), why);
+  CHECK_FALSE(validate_cluster_lod(rung, indices, &why));  // a rung alone: the cut is empty
+  const ClusterLodMesh both_parts[2] = {drawn, rung};
+  ClusterLodMesh merged;
+  Vector<u32> part_of_cluster;
+  REQUIRE_MESSAGE(merge_cluster_lod(both_parts, merged, &part_of_cluster, &why), why);
+  // The merged source: the second part's source vertices follow the first part's.
+  Vector<u32> source;
+  for (const u32 i : indices)
+    source.push_back(i);
+  for (const u32 i : indices)
+    source.push_back(i + positions.size());
+  CHECK_MESSAGE(validate_cluster_lod(merged, source, &why), why);
+  u32 first_rung = ~0u;
+  for (u32 c = 0; c < part_of_cluster.size() && first_rung == ~0u; ++c)
+    if (part_of_cluster[c] == 1u) first_rung = c;
+  REQUIRE(first_rung != ~0u);
+  REQUIRE(lod_caster_only(merged.lod[first_rung]));
+  ClusterLodMesh swapped = merged;
+  swapped.lod[first_rung].own_error = 0.2f;  // over the negated parent's 0.1
+  CHECK_FALSE(validate_cluster_lod(swapped, source, &why));
+  ClusterLodMesh raised = merged;
+  raised.lod[first_rung].level = 1;
+  CHECK_FALSE(validate_cluster_lod(raised, source, &why));
 }
