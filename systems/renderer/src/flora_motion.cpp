@@ -112,7 +112,7 @@ tunables::Float sward_contact_reach_m{
 // own attenuation (G250)"), off until the owner has walked it. The range is the grassland survey's
 // (Scurlock, Asner and Gower 2001: 0.29 to 5.0) with room past it; the sward's forms carry 1.5 to 4
 // (flora.md, "Near and far").
-tunables::Float sward_canopy_lai{
+tunables::Float sward_canopy_leaf_area{
     "renderer.sward.canopy_lai", 0.0, 0.0, 8.0,
     "The leaf area index of the canopy a field-kind patch (the sward, the meadow) stands for: a "
     "pixel of it takes the sun through the gap law for the leaf area above its height in its "
@@ -278,7 +278,9 @@ SwardContact sward_contact_tunables() noexcept {
   out.reach_m = static_cast<f32>(sward_contact_reach_m.get());
   return out;
 }
-f32 sward_canopy_lai_tunable() noexcept { return static_cast<f32>(sward_canopy_lai.get()); }
+f32 sward_canopy_lai_tunable() noexcept {
+  return static_cast<f32>(sward_canopy_leaf_area.get());
+}
 f32 sward_canopy_lai() noexcept {
   const bool casters = sward_caster_m_tunable() > 0.0f || sward_contact_tunables().length_m > 0.0f;
   return casters ? 0.0f : sward_canopy_lai_tunable();
