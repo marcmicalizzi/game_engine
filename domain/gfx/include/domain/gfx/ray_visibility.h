@@ -76,7 +76,7 @@ struct RayVisibilityParams {
   MaskTables masks;     // 0: no alpha-tested material in the frame
   u32 flags = 0;        // k_ray_visibility_no_tie_scan; 0 is the tie rule
   u32 pad_ = 0;
-  u64 tie_counts = 0;   // u32[k_tie_count_words] for this view (R298, in R293's pad); 0: none
+  u64 tie_counts = 0;  // u32[k_tie_count_words] for this view (R298, in R293's pad); 0: none
 };
 static_assert(sizeof(RayVisibilityParams) == 272);
 

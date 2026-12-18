@@ -5291,7 +5291,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
       if (frame_fade > 0.0f && scene.has_masked()) ray.masks.fade = scene.fade_address(v);
       ray.caster_base = casters ? scene.visible_base(0, gfx::k_caster_run) : ~u32{0};
       ray.flags = resolved_.trace_tie_scan ? 0u : gfx::k_ray_visibility_no_tie_scan;  // R293
-      set_tie_count(ray, slot, v);  // R298
+      set_tie_count(ray, slot, v);                                                    // R298
       vf.ray_address = ray_params_[slot].address + sizeof(gfx::RayVisibilityParams) * v;
       std::memcpy(static_cast<u8*>(ray_params_[slot].mapped) + sizeof(gfx::RayVisibilityParams) * v,
                   &ray, sizeof(ray));

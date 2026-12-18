@@ -1495,7 +1495,8 @@ class SceneRenderer {
   // R298: the ray pass's count words of the frame that last had `slot`, added to `tie_totals_`,
   // logged and zeroed, and this frame's number written (src/scene_renderer_ties.cpp).
   void fold_tie_counts(u32 slot, u64 frame_index) noexcept;
-  // Sets the count's flag and view `v`'s words in `slot` on the view's ray parameters, when counting.
+  // Sets the count's flag and view `v`'s words in `slot` on the view's ray parameters, when
+  // counting.
   void set_tie_count(gfx::RayVisibilityParams& ray, u32 slot, u32 v) const noexcept;
   // Where view `v`'s count words are in `slot`'s ray block: behind every view's parameters.
   u64 tie_counts_offset(u32 v) const noexcept;
