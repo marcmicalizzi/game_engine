@@ -1162,6 +1162,8 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
     ENGINE_STARTUP_STAGE("pipelines compile");
     recorded = load_batch.end(error) && take_early_resolve(error);
   }
+  // R402: the pipeline queue, after the load's own list, for what a tile's mesh brings in play.
+  if (recorded) recorded = create_pipeline_queue(error);
   if (!recorded || !scene.bake_shadow_coverage(shaders_, error) ||
       !scene.bake_micromaps(shaders_, error) ||
       !targets_.create(device, views_, targets_hiz_wanted(), targets_depth_wanted(),
@@ -1314,14 +1316,8 @@ bool SceneRenderer::create_frame_pass_pipelines(std::string* error) {
   const gfx::Shader* encode = resolve != nullptr ? shaders_.get("frame_encode", error) : nullptr;
   if (encode == nullptr) return false;
   gfx::BindlessSet& bindless = scene_->bindless();
-  gfx::GraphicsPipelineDesc resolve_desc;
-  resolve_desc.vertex = resolve->module;
-  resolve_desc.vertex_entry = "vs_fullscreen";
-  resolve_desc.fragment = resolve->module;
-  resolve_desc.fragment_entry = "fs_resolve";
-  resolve_desc.layout = bindless.pipeline_layout();
-  resolve_desc.color_format = k_frame_pass_format;
-  resolve_desc.specialization = resolve_choice.specialization;
+  const gfx::GraphicsPipelineDesc resolve_desc = resolve_desc_of(
+      *resolve, resolve_choice.specialization, k_frame_pass_format, bindless.pipeline_layout());
   gfx::GraphicsPipelineDesc encode_desc;
   encode_desc.vertex = encode->module;
   encode_desc.vertex_entry = "vs_encode";
@@ -1912,10 +1908,7 @@ bool SceneRenderer::create_pipelines(std::string* error, bool take_early) {
     if (!gfx::create_compute_pipeline(
             device, half->module, "half_sun_main",
             std::span<const gfx::DescriptorSetLayoutHandle>(&set_layout, 1), sizeof(u64),
-            resolve_specialization(scene_->has_foliage_materials(), light_cap_,
-                                   scene_->has_specular_materials(), false, false,
-                                   scene_->has_projected_materials()),
-            pipelines_.half_sun, error)) {
+            fact_specialization(pipeline_facts()), pipelines_.half_sun, error)) {
       return false;
     }
     // R283: the sun pass, from the same module, where the resolve's pipelines read its mask; told
@@ -1924,9 +1917,7 @@ bool SceneRenderer::create_pipelines(std::string* error, bool take_early) {
         !gfx::create_compute_pipeline(
             device, half->module, "sun_pass_main",
             std::span<const gfx::DescriptorSetLayoutHandle>(&set_layout, 1), sizeof(u64),
-            resolve_diagnosed(resolve_specialization(scene_->has_foliage_materials(), light_cap_,
-                                                     scene_->has_specular_materials(), false, false,
-                                                     scene_->has_projected_materials()),
+            resolve_diagnosed(fact_specialization(pipeline_facts()),
                               scene_->has_water() ? gfx::k_resolve_diagnose_pass_water : 0u),
             pipelines_.sun_pass, error)) {
       return false;
@@ -1950,15 +1941,7 @@ bool SceneRenderer::create_pipelines(std::string* error, bool take_early) {
             // R389's, their webs, only where the hits are lit by lamps at all (with them off the
             // bounce reads no lamp, so the web's constant would only cost a compile); without
             // them the word is unset and the pipeline is the one it was.
-            resolve_diagnosed(
-                resolve_specialization(scene_->has_foliage_materials(), light_cap_,
-                                       scene_->has_specular_materials(), false, false,
-                                       scene_->has_projected_materials()),
-                resolve_diagnose_ &
-                    ((resolve_diagnose_ & gfx::k_resolve_diagnose_hit_lamps) != 0u
-                         ? (gfx::k_resolve_diagnose_hit_lamps | gfx::k_resolve_diagnose_webs)
-                         : 0u)),
-            pipelines_.gi_sample, error) ||
+            gi_sample_specialization(pipeline_facts()), pipelines_.gi_sample, error) ||
         !gfx::create_compute_pipeline(
             device, gi->module, "gi_fold_main",
             std::span<const gfx::DescriptorSetLayoutHandle>(&set_layout, 1),
@@ -2114,14 +2097,9 @@ bool SceneRenderer::create_pipelines(std::string* error, bool take_early) {
       }
     }
   }
-  gfx::GraphicsPipelineDesc resolve_desc;
-  resolve_desc.vertex = resolve->module;
-  resolve_desc.vertex_entry = "vs_fullscreen";
-  resolve_desc.fragment = resolve->module;
-  resolve_desc.fragment_entry = "fs_resolve";
-  resolve_desc.layout = bindless.pipeline_layout();
-  resolve_desc.color_format = desc_.color_format;
-  resolve_desc.specialization = resolve_choice.specialization;  // R177 to R283, chosen once
+  // R177 to R283, chosen once; described as the queue describes it (R402)
+  gfx::GraphicsPipelineDesc resolve_desc = resolve_desc_of(
+      *resolve, resolve_choice.specialization, desc_.color_format, bindless.pipeline_layout());
   // The one draw's pipeline, unless the renderer is made to draw by class (R151): the same module
   // twice in one batch is the driver compiling it twice. Started on a worker when the scene file
   // was read (early_pipelines.h; R205): taken after the batch, so the rest compiles beside it.
@@ -2204,6 +2182,13 @@ void SceneRenderer::destroy() noexcept {
   restore_frame_priority();  // R228: what it changed of a thread, put back
   if (device_ == nullptr) return;
   const gfx::Device& device = *device_;
+  // R402: the queue's thread ends first: it creates on this device and reads the scene's set, and
+  // the gate goes with it. The set is let go before the wait, so the wait is for the one job in
+  // flight, never for a cold compile nobody needs (renderer.md, "A tile's mesh waits for its
+  // pipelines").
+  drop_fact_set();
+  runner_.reset();
+  if (scene_ != nullptr) scene_->set_fact_gate(GpuScene::FactGate{});
   // A streamed world's changes since the last reset, once: what a run's changes cost the renderer
   // on the CPU and the GPU, which no per-frame record says whole.
   if (stats_.tiles.changes > 0 && scene_ != nullptr) {
@@ -2281,6 +2266,8 @@ void SceneRenderer::destroy() noexcept {
   frame_pass_count_ = 0;
   frame_step_count_ = 0;
   targets_.destroy(device);
+  if (retired_held_) retired_set_.destroy(device);  // R402: a swap's, after the wait above
+  retired_held_ = false;
   pipelines_.destroy(device);
   // The overlay's textures and sampler live in the scene's bindless set; a scene destroyed first
   // took them with it (as `destroy_shadow_maps` allows for).
@@ -2392,7 +2379,20 @@ bool SceneRenderer::admit_mesh(u32 mesh, const PlacementMeshData& data, std::str
     if (error != nullptr) *error = "a mesh is admitted between frames, not inside one";
     return false;
   }
-  return scene_->admit_mesh(mesh, data, error);
+  if (runner_ == nullptr) return scene_->admit_mesh(mesh, data, error);
+  // R402: a mesh held for its pipelines is held again without its materials being read.
+  if (mesh_held(mesh, data)) {
+    if (error != nullptr) *error = data.source.path + ": held until its pipelines are made";
+    return false;
+  }
+  const bool admitted = scene_->admit_mesh(mesh, data, error);
+  const u32 first = scene_->mesh_room().first_mesh;
+  if (mesh >= first && mesh - first < held_.size()) {
+    held_[mesh - first] = (admitted || scene_->admit_held() == 0)
+                              ? HeldMesh{}
+                              : HeldMesh{data.source.source_hash, scene_->admit_held()};
+  }
+  return admitted;
 }
 
 bool SceneRenderer::retire_mesh(u32 mesh, std::string* error) {
@@ -2401,6 +2401,8 @@ bool SceneRenderer::retire_mesh(u32 mesh, std::string* error) {
     if (error != nullptr) *error = "a mesh is retired between frames, not inside one";
     return false;
   }
+  const u32 first = scene_->mesh_room().first_mesh;
+  if (mesh >= first && mesh - first < held_.size()) held_[mesh - first] = HeldMesh{};  // R402
   scene_->retire_mesh(mesh);
   return true;
 }
@@ -2626,9 +2628,16 @@ bool SceneRenderer::set_dynamic_instances(std::span<const SceneInstance> tail,
 
 bool SceneRenderer::poll_shaders(Vector<std::string>& changed, std::string* error) {
   if (shaders_.poll_changes(changed, error) == 0) return true;
+  return reload_pipelines(error);
+}
+
+bool SceneRenderer::reload_pipelines(std::string* error) {
   // R377: a developer's reload, counted apart from a pipeline made in play.
   const gfx::PipelineReloadScope reloading;
+  drop_fact_set();  // R402: a set being made is made from the modules a reload replaces
   frames_.wait_idle();
+  if (retired_held_) retired_set_.destroy(*device_);
+  retired_held_ = false;
   pipelines_.destroy(*device_);
   return create_pipelines(error) && (!linear_wanted() || create_frame_pass_pipelines(error));
 }
@@ -3315,6 +3324,7 @@ void SceneRenderer::begin_frame() {
   // the worker (R128), as the slot's deferred frees did in `begin_frame` above.
   release_rt_retired(frames_.slot());
   free_retired_tlas(false);
+  adopt_fact_set();  // R402: a tile's pipelines made since, in at this frame's boundary
   timer_.begin_frame(commands_, frames_.slot());
   // **The wait by what the GPU was doing** (W155; renderer.md, "What a slot wait was"): the frame
   // waited for is the one whose marks the timer just read, so its first and last commands on the
@@ -3756,6 +3766,7 @@ u64 SceneRenderer::submit_recorded(const FrameDesc& frame, std::string* error) {
   }
   ++recorded_;
   ++submitted_;
+  ++frames_ever_;
   ++stats_.frames;
   targets_.hiz_dirty = false;
   flags_dirty_ = false;

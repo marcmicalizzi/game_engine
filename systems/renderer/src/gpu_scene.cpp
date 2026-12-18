@@ -7055,6 +7055,9 @@ bool GpuScene::water_refract_body(const WorldEye& eye, f32& level, f32& floor,
 }
 
 void GpuScene::destroy() noexcept {
+  // R402: the renderer that set the gate ends its queue's thread first, which creates against this
+  // scene's layouts.
+  ENGINE_ASSERT(fact_gate_.hold == nullptr, "the renderer is destroyed before its scene");
   record_undeclared();  // R378: what a tile brought undeclared, for the next load
   ground_.reset();
   ground_time_s_ = 0.0;

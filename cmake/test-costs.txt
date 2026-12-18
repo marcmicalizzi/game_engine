@@ -276,7 +276,7 @@ renderer frame_step_tests.cpp 7  # b97-msvc-debug
 renderer atlas_lod_tests.cpp 6  # b97-msvc-debug
 renderer terrain_materials_tests.cpp 6  # b97-msvc-debug
 renderer ground_motion_tests.cpp 5  # b97-msvc-debug
-renderer scene_facts_tests.cpp 5  # b97-msvc-debug
+renderer scene_facts_tests.cpp 30  # R402, estimated 2026-12-16 (no device): to be measured
 renderer sun_region_tests.cpp 5  # b97-msvc-debug
 renderer terrain_clock_tests.cpp 5  # b97-msvc-debug
 renderer authored_scene_tests.cpp 4  # b97-msvc-debug
