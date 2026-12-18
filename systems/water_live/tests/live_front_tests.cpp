@@ -1,7 +1,8 @@
 // The drawn front's own-cell step on the reference (roadmap W250; live_front.h says what is
 // measured and why): the dam break and the hollow stepped a tick a frame by domain/water_state's
 // solver, as the card steps them, each frame's freshly wet cells and the edge they move, drawn by
-// the rule as built and by the fresh front's candidate from the same states.
+// the rule as built, by the fresh front's candidate and by the candidate's weight kept from frame
+// to frame (W282) from the same states.
 #include "live_front.h"
 
 #include <domain/water_state/water_state.h>
@@ -52,12 +53,16 @@ TEST_CASE("water_live: a dam break's fresh cells and the drawn edge, on the refe
   const Field f = field_of(d);
   Measure built;
   Measure fresh;
+  Measure kept;
   fresh.rule = Rule::fresh_front;
+  kept.rule = Rule::kept;
   follow_dam(built, f);
   follow_dam(fresh, f);
-  run_reference(d, f, 300, {&built, &fresh});  // the line's five seconds
+  follow_dam(kept, f);
+  run_reference(d, f, 300, {&built, &fresh, &kept});  // the line's five seconds
   built.report("dam break, reference, as built");
   fresh.report("dam break, reference, fresh front");
+  kept.report("dam break, reference, kept");
   // The front crossed dry floor every way it was measured: cells wetted, each beside the water it
   // came from, and the followed line's edge ran on from the dam.
   CHECK(built.wettings > 0);
@@ -68,6 +73,8 @@ TEST_CASE("water_live: a dam break's fresh cells and the drawn edge, on the refe
   // candidate does not either here: the hollow's case below tells the two apart.
   for (const Track& t : built.tracks)
     CHECK(t.retreats == 0u);
+  // W282 (2026-12-16): the weight kept from frame to frame, held to the row's acceptance.
+  check_kept(built, fresh, kept);
 }
 
 TEST_CASE("water_live: a hollow's fresh cells and the drawn edge, on the reference") {
@@ -76,12 +83,16 @@ TEST_CASE("water_live: a hollow's fresh cells and the drawn edge, on the referen
   const Field f = field_of(d);
   Measure built;
   Measure fresh;
+  Measure kept;
   fresh.rule = Rule::fresh_front;
+  kept.rule = Rule::kept;
   follow_hollow(built);
   follow_hollow(fresh);
-  run_reference(d, f, 1200, {&built, &fresh});  // twenty seconds: the hollow fills and spills
+  follow_hollow(kept);
+  run_reference(d, f, 1200, {&built, &fresh, &kept});  // twenty seconds: the hollow fills, spills
   built.report("hollow, reference, as built");
   fresh.report("hollow, reference, fresh front");
+  kept.report("hollow, reference, kept");
   CHECK(built.wettings > 0);
   CHECK(built.jumps > 0);
   CHECK(built.source_cells > 0);
@@ -90,4 +101,6 @@ TEST_CASE("water_live: a hollow's fresh cells and the drawn edge, on the referen
   for (const Track& t : built.tracks)
     CHECK(t.retreats == 0u);
   CHECK(fresh.tracks[0].retreats > 0u);
+  // W282: where the candidate moved back, the kept weight is held not to.
+  check_kept(built, fresh, kept);
 }

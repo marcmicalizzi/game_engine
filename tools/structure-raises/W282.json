@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W282",
+  "reason": "W282: the live front tests row names the kept rule's acceptance beside W250's measurement",
+  "date": "2026-12-16",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/water_live.md": 190
+  }
+}
