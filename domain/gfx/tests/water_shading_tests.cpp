@@ -1720,10 +1720,17 @@ TEST_CASE("material resolve: thin live water is drawn on the ground's pixels as 
         w, clear, v, up, up, wetted, sun, ref::splat(1.0), 1.0, ref::splat(sky), ref::splat(0.0));
     const double dry = (a / ref::k_pi) * std::sin(k_elevation) + a * sky;
     const double share = sheet.x / dry;
+    // W164 (2026-12-18): the grounding's sum, 0.51 x (0.8 x 0.0914 + 0.98 x 0.0425) x 0.949 =
+    // 0.0556, counted the water's top twice (the factor already holds its two transmissions), which
+    // W164 removes: counted once it is 0.51 x 1.146321 x (0.8 x 0.0914 + 0.934 x 0.0425) x 0.949 =
+    // 0.0626 against 0.1339, 0.4675, where the reference read 0.467561 at its first run.
+    constexpr double k_counted_once =
+        0.51 * 1.146321 * (0.8 * 0.0914 + 0.934 * 0.0425) * 0.949 / 0.1339;
     MESSAGE("the worked film: wet factor " << factor / a << ", " << share
-                                           << " of the dry soil (the grounding's 0.0556 / 0.1339)");
+                                           << " of the dry soil (the grounding's counted once, "
+                                           << k_counted_once << ")");
     CHECK(std::abs(factor / a - 0.51) < 0.005);
-    CHECK(std::abs(share - 0.0556 / 0.1339) < 0.01);
+    CHECK(std::abs(share - k_counted_once) < 0.01);
   }
 
   gfx::Device device;
