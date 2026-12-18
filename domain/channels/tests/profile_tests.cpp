@@ -289,6 +289,11 @@ TEST_CASE("profile: a step is critical at its crest, falls, shoots, jumps and me
   // the crest is stepped with the harmonic mean of the two sections' friction slopes, which moves
   // its stations' levels by millimetres; every check above against the fixture's own numbers
   // holds unchanged.
+  // Taken again for W172, from 8629341850483424636: WaterChannel version 8's two new fields,
+  // `bed_sigma_m` and `bed_grain_m`, are written as 0 (to_json writes a default), which moves the
+  // text and no number in it. The value below is msvc-debug's, and the Linux containers must
+  // reproduce it.
+  MESSAGE("profile text hash " << hash_bytes(text.data(), text.size()));
   CHECK(hash_bytes(text.data(), text.size()) == 8629341850483424636ull);
 }
 

@@ -1223,6 +1223,7 @@ float3 water_white_water(ResolveParams* params, Surface s, float3 plane, float r
 // held the volume tier — the ground's material under the water, two shadow queries, the
 // reflection's and the refraction's traces — once more for channels alone, in a pipeline whose
 // first compile is the longest wait of a cold load (water.md, "What a first load waits for").
+// `bed`: the bed's relief and grain, metres, where the scene names its clasts (W172), else zero.
 struct WaterChannelPixel {
   float3 normal;
   float3 plane;      // the surface's own plane, facing out of the water: its vertices' normals
@@ -1239,7 +1240,7 @@ struct WaterChannelPixel {
 
 WaterChannelPixel water_channel_pixel(ResolveParams* params, SceneGeometry geo, TriangleFetch tri,
                                       Surface s, WaterParams w, float3 local, float footprint,
-                                      float depth, bool has_map) {
+                                      float depth, bool has_map, float2 bed) {
   VertexAttributes* attributes = (VertexAttributes*)geo.attributes;
   const float2 uv0 = decode_half2(attributes[tri.local[0]].uv_half2);
   const float2 uv1 = decode_half2(attributes[tri.local[1]].uv_half2);
@@ -1305,8 +1306,8 @@ WaterChannelPixel water_channel_pixel(ResolveParams* params, SceneGeometry geo, 
   const float3 plane = normalize(s.normal);
   const WaterChannelSurface c =
       water_channel_surface(f, local, plane, s.uv.x, params->water_time_s, footprint, depth,
-                            hydraulic, nappe, w.roughness, section_froude, solved_slope,
-                            params->water_white_tier, w.seed);
+                            hydraulic, nappe, w.roughness, section_froude, solved_slope, bed.x,
+                            bed.y, params->water_white_tier, w.seed);
   WaterChannelPixel o;
   o.normal = c.normal;
   o.plane = plane;
@@ -1403,8 +1404,12 @@ float3 water_pixel(ResolveParams* params, SceneGeometry geo, InstanceDesc instan
   float white_wrap = 0.0;
   float3 white_plane = dot(s.geometric, s.normal) < 0.0 ? -s.geometric : s.geometric;
   if ((material.flags & k_material_water_channel) != 0 && geo.attributes != 0) {
+    // The bed's clasts, where the scene names them (W172; water.slang, `water_channel_clast_relief`):
+    // a channel's amplitude and wavelength slots carry its bed's relief and grain.
+    const float2 bed = (material.flags & k_material_water_relief) != 0
+                           ? float2(w.amplitude, w.wavelength) : float2(0.0, 0.0);
     const WaterChannelPixel c =
-        water_channel_pixel(params, geo, tri, s, w, local, footprint, depth, has_map);
+        water_channel_pixel(params, geo, tri, s, w, local, footprint, depth, has_map, bed);
     n = c.normal;
     w.roughness = c.roughness;
     depth = c.depth;
