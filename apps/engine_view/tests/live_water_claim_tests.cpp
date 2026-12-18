@@ -481,8 +481,9 @@ TEST_CASE("engine-view: a live mask region beside a village's plan loads (W224)"
   std::string synth_output;
   {
     const std::vector<std::string_view> argv = {
-        content, "terrain-synth", tmp.file("ground.json"), "--kind", "flat", "--size", "129",
-        "--spacing-mm", "500", "--origin-mm", "-32000,-32000"};
+        content,        "terrain-synth", tmp.file("ground.json"), "--kind", "flat",
+        "--size",       "129",           "--spacing-mm",          "500",    "--origin-mm",
+        "-32000,-32000"};
     (void)view_test::run_program(std::span<const std::string_view>(argv.data(), argv.size()),
                                  synth_output);
   }
@@ -500,8 +501,8 @@ TEST_CASE("engine-view: a live mask region beside a village's plan loads (W224)"
 )";
   REQUIRE(io::write_file(tmp.file("scene.json"), text) == io::Status::Ok);
   const Run run =
-      run_view({"--scene", tmp.file("scene.json"), "--offscreen", "--frames", "2", "--width",
-                "64", "--height", "36", "--audio", "off", "--ddc", tmp.file("ddc")});
+      run_view({"--scene", tmp.file("scene.json"), "--offscreen", "--frames", "2", "--width", "64",
+                "--height", "36", "--audio", "off", "--ddc", tmp.file("ddc")});
   CHECK(run.output.find("still names live water") == std::string::npos);
   if constexpr (!k_claim_both) {
     if (run.exit_code != 3) CHECK(run.exit_code == 1);
@@ -537,8 +538,9 @@ TEST_CASE("engine-view: a live mask region under a world block takes the load's 
   std::string synth_output;
   {
     const std::vector<std::string_view> argv = {
-        content, "terrain-synth", tmp.file("steps.json"), "--kind", "steps", "--size", "129",
-        "--spacing-mm", "250", "--seed", "0", "--origin-mm", "-16000,-16000"};
+        content,  "terrain-synth", tmp.file("steps.json"), "--kind", "steps",
+        "--size", "129",           "--spacing-mm",         "250",    "--seed",
+        "0",      "--origin-mm",   "-16000,-16000"};
     (void)view_test::run_program(std::span<const std::string_view>(argv.data(), argv.size()),
                                  synth_output);
   }
@@ -554,8 +556,8 @@ TEST_CASE("engine-view: a live mask region under a world block takes the load's 
 )";
   REQUIRE(io::write_file(tmp.file("scene.json"), text) == io::Status::Ok);
   const Run run =
-      run_view({"--scene", tmp.file("scene.json"), "--offscreen", "--frames", "2", "--width",
-                "64", "--height", "36", "--audio", "off", "--ddc", tmp.file("ddc")});
+      run_view({"--scene", tmp.file("scene.json"), "--offscreen", "--frames", "2", "--width", "64",
+                "--height", "36", "--audio", "off", "--ddc", tmp.file("ddc")});
   if constexpr (!k_claim_both) {
     if (run.exit_code != 3) CHECK(run.exit_code == 1);
   } else if (run.exit_code == 3) {

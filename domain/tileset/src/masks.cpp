@@ -203,10 +203,8 @@ f64 cells_distance(const Region& r, f64 x, f64 z) noexcept {
   // A cast of a value at or above zero is its floor: no libm call, as the file's head says.
   const f64 u = (x - r.gx) / r.cell;
   const f64 v = (z - r.gz) / r.cell;
-  const bool on_grid =
-      u >= 0 && v >= 0 && u < static_cast<f64>(r.nx) && v < static_cast<f64>(r.nz);
-  const bool inside =
-      on_grid && r.in[static_cast<u32>(v) * r.nx + static_cast<u32>(u)] != 0;
+  const bool on_grid = u >= 0 && v >= 0 && u < static_cast<f64>(r.nx) && v < static_cast<f64>(r.nz);
+  const bool inside = on_grid && r.in[static_cast<u32>(v) * r.nx + static_cast<u32>(u)] != 0;
   f64 best = r.cap * r.cap;
   const f64 span = r.cap / r.cell + 1.0;
   const f64 rows = static_cast<f64>(r.nz);
@@ -670,8 +668,7 @@ bool validate_mask_inputs(const MaskInputs& in, std::string& error) {
     const bool cells = r.cells.has_value();
     const u32 outlines = (circle ? 1u : 0u) + (r.polygon.size() >= 3 ? 1u : 0u) + (cells ? 1u : 0u);
     if (outlines != 1 || (!circle && !cells && !r.polygon.empty() && r.polygon.size() < 3))
-      return fail(where +
-                  " needs one outline: a polygon of 3 or more points, a radius, or cells");
+      return fail(where + " needs one outline: a polygon of 3 or more points, a radius, or cells");
     if (cells) {
       // W224: the grid within a live domain's own bound, and the runs covering it exactly.
       const scene::TerrainMaskCells& c = *r.cells;

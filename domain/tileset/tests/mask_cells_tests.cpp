@@ -66,7 +66,8 @@ scene::TerrainMaskRegion pond(const char* name) {
   return r;
 }
 
-// Cells at 0.5 m: `rows` of `along` characters, '#' in and '.' out, the first row at the corner's z.
+// Cells at 0.5 m: `rows` of `along` characters, '#' in and '.' out, the first row at the corner's
+// z.
 scene::TerrainMaskCells cells_of(f64 x, f64 z, std::initializer_list<const char*> rows) {
   scene::TerrainMaskCells c;
   c.corner = WorldPos{x, 0, z};
@@ -96,8 +97,9 @@ TEST_CASE("tileset masks: cells that make a square lay what the square as a poly
   CellsFixture fx;
   // A 4 m square at (2, 2)-(6, 6): 8 by 8 cells of 0.5 m, all in, and the same square's corners.
   scene::TerrainMaskRegion as_cells = pond("cells");
-  as_cells.cells = cells_of(2, 2, {"########", "########", "########", "########", "########",
-                                   "########", "########", "########"});
+  as_cells.cells = cells_of(2, 2,
+                            {"########", "########", "########", "########", "########", "########",
+                             "########", "########"});
   scene::TerrainMaskRegion as_polygon = pond("polygon");
   for (const WorldPos q :
        {WorldPos{2, 0, 2}, WorldPos{6, 0, 2}, WorldPos{6, 0, 6}, WorldPos{2, 0, 6}})

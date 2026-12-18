@@ -904,8 +904,9 @@ bool start_cells(const void*, const scene::LiveWater& area,
     return false;
   }
   if (water_live::wet_cells(domain, out) == 0) {
-    why = "its water at tick 0 wets no cell, so it has no outline to give (an area that fills "
-          "later is the outline following the state, which is not built)";
+    why =
+        "its water at tick 0 wets no cell, so it has no outline to give (an area that fills "
+        "later is the outline following the state, which is not built)";
     return false;
   }
   g_mask_cells = out;
@@ -1081,7 +1082,8 @@ bool live_water_load(const renderer::SceneData& data, const std::string& scene_p
                 std::bit_cast<u64>(now.corner.x) == std::bit_cast<u64>(g_mask_cells.corner.x) &&
                 std::bit_cast<u64>(now.corner.z) == std::bit_cast<u64>(g_mask_cells.corner.z) &&
                 now.runs.size() == g_mask_cells.runs.size();
-    for (u32 k = 0; same && k < now.runs.size(); ++k) same = now.runs[k] == g_mask_cells.runs[k];
+    for (u32 k = 0; same && k < now.runs.size(); ++k)
+      same = now.runs[k] == g_mask_cells.runs[k];
     state->mask_cells_match = same;
   }
   // W240 (water_live.md, "When."): the domain's whole making, of which the bed is the sampler, the
@@ -1295,7 +1297,7 @@ JsonValue live_water_summary() {
   out.set("tier", s.mixed ? "mixed" : (s.live && s.baked.empty() ? "live" : "baked"));
   if (!s.baked.empty()) out.set("baked_because", s.baked);
   if (!s.body_not_drawn.empty()) out.set("body_not_drawn", s.body_not_drawn);  // W212
-  if (s.mask_cells_checked) {  // W224
+  if (s.mask_cells_checked) {                                                  // W224
     JsonValue cells = JsonValue::object();
     cells.set("wet_cells", s.mask_wet_cells);
     cells.set("matches_start", s.mask_cells_match);
