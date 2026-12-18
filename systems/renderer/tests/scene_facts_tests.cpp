@@ -627,7 +627,7 @@ TEST_CASE("renderer: with the pipeline queue a tile's new fact holds its mesh un
   rig.renderer.drain_pipeline_queue();  // the cases' wait; never the frame's thread
   CHECK(stochastic_resolves(gpu.device) == made_before + 1);
   CHECK(queued_stochastic_resolves(gpu.device) == queued_before + 1);  // by the queue's thread
-  CHECK_FALSE(rig.scene.has_stochastic_materials());  // made, not yet drawn
+  CHECK_FALSE(rig.scene.has_stochastic_materials());                   // made, not yet drawn
   CHECK_FALSE(rig.admit_stochastic(0));  // held still, by `mesh_held`: no second request
   const gfx::PipelineHandle plain = rig.renderer.drawn_resolve_pipeline();
 

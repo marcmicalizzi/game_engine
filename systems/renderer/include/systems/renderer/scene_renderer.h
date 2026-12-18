@@ -1542,8 +1542,8 @@ class SceneRenderer {
     const gfx::Shader* gi = nullptr;    // where the bounce is on
     bool one_draw = false;
     bool linear = false;
-    bool refused = false;  // a module could not be had: held for good, said once
-    bool failed = false;   // its region failed: the same
+    bool refused = false;        // a module could not be had: held for good, said once
+    bool failed = false;         // its region failed: the same
     bool fallback_said = false;  // a later fact it does not cover draws its fallback: said once
     bool said = false;
     FactPipelines made;
@@ -1569,9 +1569,9 @@ class SceneRenderer {
   gfx::Specialization gi_sample_specialization(const ScenePipelineFacts& facts) const;
   std::unique_ptr<gfx::PipelineRunner> runner_;
   FactSet pending_;
-  FactPipelines retired_;  // the set a swap took out, until the frames that drew with it are done
-  u64 retired_at_ = 0;     // `frames_ever_` at that swap
-  u64 frames_ever_ = 0;    // frames submitted, never reset: `submitted_` is the stats' and resets
+  FactPipelines retired_;    // the set a swap took out, until the frames that drew with it are done
+  u64 retired_at_ = 0;       // `frames_ever_` at that swap
+  u64 frames_ever_ = 0;      // frames submitted, never reset: `submitted_` is the stats' and resets
   u64 fact_generation_ = 0;  // one more at every `drop_fact_set`: a set asked again is a new key
   bool retired_held_ = false;
   u32 made_facts_ = 0;  // the facts adopted over the load's

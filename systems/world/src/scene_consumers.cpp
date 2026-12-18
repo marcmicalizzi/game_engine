@@ -52,11 +52,11 @@ void connect_scene_meshes(PlacementTiles& placements, renderer::SceneRenderer& r
   config.linger = mesh_linger_tunable();
   config.admissions = mesh_admissions_tunable();
   config.admission_bytes = mesh_admission_bytes_tunable();
-  placements.set_meshes(config,
-                        TileMeshSink{&renderer, &mesh_fits, &mesh_admit, &mesh_retire,
-                                     &mesh_texture, &mesh_release_texture, &mesh_texture_resident,
-                                     &mesh_held},
-                        jobs);
+  placements.set_meshes(
+      config,
+      TileMeshSink{&renderer, &mesh_fits, &mesh_admit, &mesh_retire, &mesh_texture,
+                   &mesh_release_texture, &mesh_texture_resident, &mesh_held},
+      jobs);
 }
 
 void add_scene_consumers(World& world, GroundTiles* ground, PlacementTiles* placements) {

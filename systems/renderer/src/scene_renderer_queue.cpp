@@ -22,12 +22,11 @@
 // the runner's lock while a set is pending, and swaps five handles at a frame's boundary. The
 // pipelines a swap takes out are destroyed once the frames that drew with them are done.
 
-#include <systems/renderer/scene_renderer.h>
-
 #include <core/hash/hash.h>
 #include <core/log/log.h>
 #include <systems/renderer/frame_pass.h>
 #include <systems/renderer/scene_facts.h>
+#include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/settings.h>
 
 #include <renderer_log.h>
@@ -50,10 +49,9 @@ void SceneRenderer::FactPipelines::destroy(const gfx::Device& device) noexcept {
 
 // The resolve's pipeline as every maker of it describes it: the frame's own, its linear twin and
 // the queue's (the module and its specialization from `resolve_pipeline_choice`).
-gfx::GraphicsPipelineDesc SceneRenderer::resolve_desc_of(const gfx::Shader& resolve,
-                                                         const gfx::Specialization& specialization,
-                                                         gfx::Format format,
-                                                         gfx::PipelineLayoutHandle layout) noexcept {
+gfx::GraphicsPipelineDesc SceneRenderer::resolve_desc_of(
+    const gfx::Shader& resolve, const gfx::Specialization& specialization, gfx::Format format,
+    gfx::PipelineLayoutHandle layout) noexcept {
   gfx::GraphicsPipelineDesc desc;
   desc.vertex = resolve.module;
   desc.vertex_entry = "vs_fullscreen";
@@ -94,8 +92,9 @@ bool SceneRenderer::create_pipeline_queue(std::string* error) {
                         resolved_.direct;
   if (!one_draw) {
     ENGINE_LOG_INFO(log_renderer, "the pipeline queue stays off",
-                    log::field("reason", "renderer.resolve.classes draws the resolve by class, "
-                                         "whose pipelines the queue's set does not name"));
+                    log::field("reason",
+                               "renderer.resolve.classes draws the resolve by class, "
+                               "whose pipelines the queue's set does not name"));
     return true;
   }
   gfx::PipelineQueueConfig config;
@@ -154,8 +153,8 @@ void SceneRenderer::request_fact_set(u32 lack) {
   if (set.resolve != nullptr && resolved_.shadows)
     set.half = shaders_.get("resolve_half_sun", &why);
   if (set.resolve != nullptr && resolved_.gi_mode != GiMode::Off)
-    set.gi = shaders_.get(scene_->has_terrain_materials() ? "gi_update_terrain" : "gi_update",
-                          &why);
+    set.gi =
+        shaders_.get(scene_->has_terrain_materials() ? "gi_update_terrain" : "gi_update", &why);
   set.one_draw = true;  // `create_pipeline_queue` keeps the queue off otherwise
   set.linear = linear_wanted();
   if (set.resolve == nullptr || (resolved_.shadows && set.half == nullptr) ||
@@ -209,18 +208,18 @@ bool SceneRenderer::make_fact_pipelines(FactSet& set) const {
   const gfx::DescriptorSetLayoutHandle set_layout = bindless.layout();
   const std::span<const gfx::DescriptorSetLayoutHandle> layouts(&set_layout, 1);
   std::string* error = &set.error;
-  if (set.one_draw &&
-      !gfx::create_graphics_pipeline(device,
-                                     resolve_desc_of(*set.resolve, choice.specialization,
-                                                     desc_.color_format, bindless.pipeline_layout()),
-                                     set.made.resolve, error)) {
+  if (set.one_draw && !gfx::create_graphics_pipeline(
+                          device,
+                          resolve_desc_of(*set.resolve, choice.specialization, desc_.color_format,
+                                          bindless.pipeline_layout()),
+                          set.made.resolve, error)) {
     return false;
   }
-  if (set.linear &&
-      !gfx::create_graphics_pipeline(device,
-                                     resolve_desc_of(*set.resolve, choice.specialization,
-                                                     k_frame_pass_format, bindless.pipeline_layout()),
-                                     set.made.resolve_linear, error)) {
+  if (set.linear && !gfx::create_graphics_pipeline(
+                        device,
+                        resolve_desc_of(*set.resolve, choice.specialization, k_frame_pass_format,
+                                        bindless.pipeline_layout()),
+                        set.made.resolve_linear, error)) {
     return false;
   }
   if (set.half != nullptr) {
@@ -231,17 +230,16 @@ bool SceneRenderer::make_fact_pipelines(FactSet& set) const {
     if ((resolve_diagnose_ & gfx::k_resolve_diagnose_sun_pass) != 0u &&
         !gfx::create_compute_pipeline(
             device, set.half->module, "sun_pass_main", layouts, sizeof(u64),
-            resolve_diagnosed(spec, set.pipeline_facts.water ? gfx::k_resolve_diagnose_pass_water
-                                                             : 0u),
+            resolve_diagnosed(spec,
+                              set.pipeline_facts.water ? gfx::k_resolve_diagnose_pass_water : 0u),
             set.made.sun_pass, error)) {
       return false;
     }
   }
   return set.gi == nullptr ||
-         gfx::create_compute_pipeline(device, set.gi->module, "gi_sample_main", layouts,
-                                      sizeof(gfx::GiStepPush),
-                                      gi_sample_specialization(set.pipeline_facts),
-                                      set.made.gi_sample, error);
+         gfx::create_compute_pipeline(
+             device, set.gi->module, "gi_sample_main", layouts, sizeof(gfx::GiStepPush),
+             gi_sample_specialization(set.pipeline_facts), set.made.gi_sample, error);
 }
 
 // At a frame's start, after its slot's wait and before anything is recorded: the pipelines a swap

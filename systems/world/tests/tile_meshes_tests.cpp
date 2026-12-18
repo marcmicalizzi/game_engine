@@ -62,7 +62,7 @@ struct Recorder {
   bool hold = false;
   u32 held_asks = 0;
   Vector<u32> refused_held;  // meshes `admit` refused while `hold` was set
-  u32 held_refusals = 0;      // admissions refused for a hold
+  u32 held_refusals = 0;     // admissions refused for a hold
 
   const Held* find(u32 mesh) const {
     for (const Held& h : held)
