@@ -35,6 +35,7 @@
 #include <systems/water_live/tiles.h>
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <limits>
@@ -404,8 +405,10 @@ bool drawn_height(const void* context, f64 x, f64 z, f64& out) {
 
 // Whether the ground is drawn from the world's tiles: a tiles ground (the forest's kind), or a
 // world that asks for its ground as tiles.
-bool drawn_from_tiles(const renderer::SceneData& data) {
-  return renderer::terrain_provider(data.terrain) == "tiles" || data.world.ground;
+// Asked of the terrain and the world, not the scene's data, since W224's mask region asks it of
+// the read's composed ground before there is a `SceneData`.
+bool drawn_from_tiles(const renderer::TerrainDesc& terrain, const renderer::WorldDesc& world) {
+  return renderer::terrain_provider(terrain) == "tiles" || world.ground;
 }
 
 // The finest drawn lattice's index of world metres `m` along one axis.
@@ -419,12 +422,12 @@ i64 lattice_index(const DrawnWindow& w, f64 m, bool z_axis) {
 // The window of the finest drawn lattice under the domain, asked for once: a tiles ground's tile
 // source at its finest world ring's spacing, a terrain grid's provider on its own lattice (the
 // part of the window off the grid is left NaN, so a cell there refuses the load by name).
-bool make_window(const renderer::SceneData& data, const scene::LiveWater& block,
-                 const renderer::TerrainSampler& sampler, DrawnWindow& w, std::string* error) {
-  const renderer::TerrainDesc& terrain = data.terrain;
-  w.tiled = drawn_from_tiles(data);
+bool make_window(const renderer::TerrainDesc& terrain, const renderer::WorldDesc& world,
+                 const scene::LiveWater& block, const renderer::TerrainSampler& sampler,
+                 DrawnWindow& w, std::string* error) {
+  w.tiled = drawn_from_tiles(terrain, world);
   if (w.tiled) {
-    const renderer::TerrainTilesDesc tiles = renderer::terrain_tiles_desc(data.world);
+    const renderer::TerrainTilesDesc tiles = renderer::terrain_tiles_desc(world);
     const i64 tile_mm = static_cast<i64>(std::llround(static_cast<f64>(tiles.tile_size) * 1000.0));
     const u32 cells = renderer::terrain_tile_cells(tiles, 0);
     w.lattice = renderer::terrain_ring_lattice(tile_mm / static_cast<i64>(cells == 0 ? 1 : cells));
@@ -526,6 +529,11 @@ struct State {
   bool start_claimed = false;  // R266: the reader made no mesh of it (`live_water_start`)
   std::string start_baked;     // R266: why an unclaimed start body stays drawn baked, or empty
   std::string body_not_drawn;  // W212: why the scene's grid body stays parked, or empty
+  // W224: whether a mask region named this area at the read, and whether the outline it took is
+  // this domain's water at tick 0, cell for cell (`mask_cells` in the summary).
+  bool mask_cells_checked = false;
+  bool mask_cells_match = false;
+  u64 mask_wet_cells = 0;
   // W223: what the rule beside baked water asked of the water's footprints, and took.
   u64 baked_cells_asked = 0;
   f64 baked_check_ms = 0.0;
@@ -841,10 +849,78 @@ bool try_domain(const void* context, const scene::LiveWater& area, std::string& 
   return host.main->ask(&trial_on_this_thread, &ask, why);
 }
 
+// W224: the outline the last mask region naming a live area took at the read, and the area's
+// name, for the load to hold against the domain it makes.
+scene::TerrainMaskCells g_mask_cells;
+std::string g_mask_area;
+bool g_mask_cells_made = false;
+
+// W224 (water_live.md, "A mask region over a live domain"): a ground mask region's outline, the
+// area's wet cells at tick 0, made as `live_water_load` makes the domain: its bed from the
+// composed ground when it asks, on the same drawn lattice, and its start body from the file's
+// bodies. The rule beside baked water is the load's to ask, not the outline's. **A live area
+// only**: a baked one draws its start body baked with a floor bed (`live_water_load` clears
+// `bed_from_ground`), and a mixed one starts as its channels' reach, so neither starts as the
+// state this would make, and the outline would not be the water drawn.
+bool start_cells(const void*, const scene::LiveWater& area,
+                 std::span<const scene::WaterBody> bodies, const renderer::TerrainDesc& terrain,
+                 const renderer::WorldDesc& world, scene::TerrainMaskCells& out, std::string& why) {
+  if (area.tier == scene::LiveWaterTier::Mixed) {
+    why = "a mixed area's water at tick 0 is its channels' reach, which no mask outline takes yet";
+    return false;
+  }
+  if (area.tier == scene::LiveWaterTier::Baked) {
+    why = "a baked area draws its start body as it is, which the body's own outline gives";
+    return false;
+  }
+  scene::LiveWater live = area;
+  live.tier = scene::LiveWaterTier::Live;
+  std::unique_ptr<renderer::TerrainSampler> sampler;
+  DrawnWindow window;
+  water_live::DomainGround ground;
+  std::string error;
+  if (live.bed_from_ground && terrain.enabled) {
+    sampler = std::make_unique<renderer::TerrainSampler>(terrain);
+    if (!sampler->ok()) {
+      why = "live_water.bed_from_ground: " + sampler->error();
+      return false;
+    }
+    if (!make_window(terrain, world, live, *sampler, window, &error)) {
+      why = error;
+      return false;
+    }
+    ground = water_live::DomainGround{&drawn_height, &window};
+  }
+  Vector<scene::WaterBody> start;  // the start body alone: the only body the outline reads
+  for (const scene::WaterBody& body : bodies)
+    if (!live.start_body.empty() && body.name == live.start_body && !body.shape.grid.has_value())
+      start.push_back(body);
+  water_live::DomainWaters waters;
+  waters.bodies = {start.data(), start.size()};
+  water_live::DomainDesc domain;
+  if (!water_live::domain_from_block(live, domain, &error, ground.height ? &ground : nullptr,
+                                     &waters)) {
+    why = error;
+    return false;
+  }
+  if (water_live::wet_cells(domain, out) == 0) {
+    why = "its water at tick 0 wets no cell, so it has no outline to give (an area that fills "
+          "later is the outline following the state, which is not built)";
+    return false;
+  }
+  g_mask_cells = out;
+  g_mask_area = area.name;
+  g_mask_cells_made = true;
+  return true;
+}
+
 }  // namespace
 void live_water_claims(bool lifts_grid, const gfx::Device& device, MainThreadCall* main_thread,
                        renderer::SceneFileOptions& options) noexcept {
   options.live_water = lifts_grid;
+  // W224: asked for a mask region naming a live area, whatever this run does with the area.
+  options.live_water_cells = {&start_cells, nullptr};
+  g_mask_cells_made = false;
   // W227: asked by the reader only where it would claim a start body, on the main thread.
   g_trial_host = TrialHost{&device, main_thread};
   options.live_water_trial = {lifts_grid ? &try_domain : nullptr, &g_trial_host};
@@ -939,7 +1015,7 @@ bool live_water_load(const renderer::SceneData& data, const std::string& scene_p
       return false;
     }
     window = std::make_unique<DrawnWindow>();
-    if (!make_window(data, *block, *sampler, *window, error)) {
+    if (!make_window(data.terrain, data.world, *block, *sampler, *window, error)) {
       if (error != nullptr) *error = scene_path + ": " + *error;
       return false;
     }
@@ -993,6 +1069,20 @@ bool live_water_load(const renderer::SceneData& data, const std::string& scene_p
                                             ground.height ? &ground : nullptr, &waters)) {
     if (error != nullptr) *error = scene_path + ": " + *error;
     return false;
+  }
+  // W224: a mask region named this area at the read; the outline it took is this domain's water at
+  // tick 0 cell for cell when the read made the bed as the load does (the world filled first).
+  if (g_mask_cells_made && g_mask_area == chosen->name) {
+    scene::TerrainMaskCells now;
+    state->mask_wet_cells = water_live::wet_cells(domain, now);
+    state->mask_cells_checked = true;
+    bool same = now.nx == g_mask_cells.nx && now.nz == g_mask_cells.nz &&
+                std::bit_cast<u32>(now.cell_m) == std::bit_cast<u32>(g_mask_cells.cell_m) &&
+                std::bit_cast<u64>(now.corner.x) == std::bit_cast<u64>(g_mask_cells.corner.x) &&
+                std::bit_cast<u64>(now.corner.z) == std::bit_cast<u64>(g_mask_cells.corner.z) &&
+                now.runs.size() == g_mask_cells.runs.size();
+    for (u32 k = 0; same && k < now.runs.size(); ++k) same = now.runs[k] == g_mask_cells.runs[k];
+    state->mask_cells_match = same;
   }
   // W240 (water_live.md, "When."): the domain's whole making, of which the bed is the sampler, the
   // window and the centres alone, and the rule beside baked water `baked_check_ms`.
@@ -1205,6 +1295,12 @@ JsonValue live_water_summary() {
   out.set("tier", s.mixed ? "mixed" : (s.live && s.baked.empty() ? "live" : "baked"));
   if (!s.baked.empty()) out.set("baked_because", s.baked);
   if (!s.body_not_drawn.empty()) out.set("body_not_drawn", s.body_not_drawn);  // W212
+  if (s.mask_cells_checked) {  // W224
+    JsonValue cells = JsonValue::object();
+    cells.set("wet_cells", s.mask_wet_cells);
+    cells.set("matches_start", s.mask_cells_match);
+    out.set("mask_cells", std::move(cells));
+  }
   out.set("nx", u64{s.grid.nx});
   out.set("ny", u64{s.grid.ny});
   out.set("cell_m", static_cast<f64>(s.grid.cell_m));
