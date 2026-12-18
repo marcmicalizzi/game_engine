@@ -341,6 +341,7 @@ water channel_scene_tests.cpp 6  # b97-msvc-debug
 water outline_index_tests.cpp 6  # b97-msvc-debug
 water query_tests.cpp 6  # b97-msvc-debug
 water live_body_scene_tests.cpp 5  # b97-msvc-debug
+water ripple_tests.cpp 5  # W338 estimate, not measured: four scene reads of a pool
 water wind_street_tests.cpp 3  # b97-msvc-debug
 water channel_light_scene_tests.cpp 2  # b97-msvc-debug
 water live_body_shore_tests.cpp 2  # b97-msvc-debug

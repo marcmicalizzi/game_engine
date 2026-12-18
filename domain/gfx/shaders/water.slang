@@ -72,9 +72,11 @@ static const uint k_material_terrain_flags_mirror =
 static const uint k_material_water_flags_mirror =
     k_material_water_depth_map | k_material_water_open | k_material_water_spectrum |
     k_material_water_shore | k_material_water_channel | k_material_water_plunge |
-    k_material_water_volume | k_material_water_live;
+    k_material_water_volume | k_material_water_live | k_material_water_capillary;
 // gfx::k_material_water_live (1 << 18; R265): a body the pool lifted to a live state's surface.
 static const uint k_material_water_live = 262144u;
+// gfx::k_material_water_capillary (1 << 11; W338 stage 1): the table was drawn with the ripples.
+static const uint k_material_water_capillary = 2048u;
 void material_flag_classes_are_apart() {
   static_assert(0u == (k_material_water_flags_mirror & k_material_common_flags_mirror),
                 "a water flag is a common flag's bit (gfx::k_material_water_flags)");
@@ -197,11 +199,11 @@ WaterWave* water_waves(uint64_t materials, uint index) {
 // `dropped` is the mean square slope the footprint left out of the normal (S100 stage B), which
 // `water_roughness` gives to the lobe.
 float3 water_normal_spectrum(WaterWave* waves, float2 p, float time, float footprint, float depth,
-                             out float dropped) {
+                             bool capillary, out float dropped) {
   WaterSum sum = (WaterSum)0;
   const float calm = clamp(depth / k_water_calm_depth, 0.0, 1.0);
   for (uint i = 0; i < k_water_waves; ++i)
-    water_wave_add(waves[i], p, time, footprint, calm, 0.0, sum);
+    water_wave_add(waves[i], p, time, footprint, calm, 0.0, capillary, sum);
   dropped = sum.dropped;
   return normalize(float3(-sum.grad.x, 1.0 - min(sum.lift, k_water_max_lift), -sum.grad.y));
 }
@@ -255,7 +257,8 @@ float3 water_normal_of(WaterParams w, uint flags, uint64_t materials, uint index
                        float time, float footprint, float depth, out float dropped) {
   dropped = 0.0;
   if ((flags & k_material_water_spectrum) != 0)
-    return water_normal_spectrum(water_waves(materials, index), p, time, footprint, depth, dropped);
+    return water_normal_spectrum(water_waves(materials, index), p, time, footprint, depth,
+                                 (flags & k_material_water_capillary) != 0, dropped);
   return water_normal(w, p, time, footprint, depth);
 }
 

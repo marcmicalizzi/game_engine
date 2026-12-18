@@ -5239,7 +5239,7 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
           gfx::WaterWave waves[gfx::k_water_waves];
           for (u32 w = 0; w < gfx::k_water_waves; ++w)
             waves[w] = data_->mesh_info[m].water->waves[w];
-          gfx::set_water_spectrum(material, wave_entries, waves);
+          gfx::set_water_spectrum(material, wave_entries, waves, data_->mesh_info[m].water->ripples);
         }
         // The volume tier (`RenderSettings::water_quality` high; water.md, "Translucent by
         // volume"): the body's optics in the entry right after its material, which no cluster
