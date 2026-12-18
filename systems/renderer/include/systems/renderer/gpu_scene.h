@@ -1216,6 +1216,10 @@ class GpuScene {
   // Whether the tail's trees sway: a dynamic scene with a mesh the tail may name that does.
   bool flora_tail() const noexcept { return flora_tail_; }
   u64 flora_motion_address() const noexcept { return flora() ? flora_motion_.address : 0; }
+  // Its records, one 4-byte record a vertex of the load: the resolve reads it within them (G250).
+  u32 flora_motion_vertices() const noexcept {
+    return flora() ? static_cast<u32>(flora_motion_.size / 4u) : 0u;
+  }
   // Poses every tree's parts for this frame into `slot`'s region and returns its address (0 with no
   // trees): the wind the frame names, or the ground's record at the sky's hour `sky_time_s` (the
   // weather follows the day), or the tunables'; the sway runs on the world clock `world_time_s`

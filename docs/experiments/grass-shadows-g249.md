@@ -796,3 +796,120 @@ binaries; `<bin>` is the folder holding engine-view, `<L>` the local folder). Fa
 With the sun behind, `path-east.json` in place of `path-west.json`. Look at the bare ground in the
 near right corner facing the sun (the streaks of light between the blades' shadows) and, with the
 sun behind, at the blades just below the lit tips in the lower third of the picture.
+
+## 12. The canopy's own attenuation (G250)
+
+**Written on 2026-12-16 without a compiler: not yet compiled or run.** Candidate (a) of section 3,
+behind `renderer.sward.canopy_lai` (the canopy's leaf area index; 0, the default, is off).
+
+**What it does.** A field-kind pixel (the caster policy's `{false, 1, true}`: the sward, the
+meadow, the wetland and alpine field species) whose mesh carries a motion contract takes the sun
+times the gap law of section 1, `exp(−k(β, χ) Ω L_above)`, in the resolve (`sward_canopy` in
+`visibility_resolve.slang`, the law itself in `domain/gfx/shaders/canopy.slang`), in the shaded and
+the shadow views alike, multiplied into the sun's visibility beside the contact shadow:
+
+- **L_above** is the canopy's leaf area (the tunable, Ω folded in) times the patch's density share
+  where the point stands (`handoff_density_at`: G272's thinning and G278's painted edge, so a
+  thinned patch stands for a thinner canopy), times `1 − h`, h the point's arc fraction along its
+  blade: the motion contract's record (section 36, 0 at the root, 1 at the tip), which the scene
+  already uploads for the flora stage. Leaf area spread evenly over the height is section 1's
+  stand-in; the arc fraction stands for the height, exact for a straight blade, and a drooping
+  blade's tip reads less leaf area above it than its height would.
+- **k** is Campbell's ellipsoidal coefficient with χ = 0.5 (erect grass: wheat at flag-leaf
+  ligulation, section 1), Ω = 1 (random placement: a sward is not sown in rows), at the sun's
+  elevation over the patch's own plane (its mesh's +y through the instance). Section 1's constants
+  and table were read on 2026-11-29. **Campbell's constants (1.774, 1.182, −0.733) are quoted from
+  the paper that cites them**, Albasha 2020 (eq. 12): the original, Campbell 1986, "Extinction
+  coefficients for radiation in plant canopies calculated using an ellipsoidal inclination angle
+  distribution", *Agric. For. Meteorol.* 36:317–321, was looked for again on 2026-12-16 and not
+  opened (a search found its citation and a radiative-transfer toolkit's page naming it without the
+  formula; the SunScan manual's different-looking approximation, 1.702 / 1.12 / −0.708, stands
+  unread). At χ = 1 they give D = 2.0013, so k = 0.4997 / sin β, not exactly section 1's 0.5.
+- **The cards** take the same law through their own records (the sward's bake groups are motion
+  parts), so a card's lower half darkens as the blades it stands for do. A card mesh with no
+  contract asks nothing.
+- **What asks nothing**: the switch at 0; a scene with no motion stream; a triangle whose three
+  records are all zero (a rigid field species: litter; and the one root triangle of a patch's first
+  blade, whose records are zero too). Each returns exactly 1, so the sun keeps its bytes.
+
+**With G245's occlusion byte.** The sward vertex's `ao` byte (section 41, `89 + 166 · arc`, baked
+at the cook) is the same depth darkening for light from every side, and the resolve does not read
+it yet (G245, open). The two compose by kind: **the law takes the sun alone, the ao byte the sky's
+and the bounce's light alone**; G245 must not multiply the sun, or the base's sun is taken twice.
+Until G245 lands the base's sky light stays unattenuated, so at a low sun a base reads as lit by
+the sky and not the sun.
+
+**Beside the near casters: refused.** The law takes the whole canopy's leaf area, the drawn blades'
+included, where the cook's ground takes only the undrawn (`canopy − drawn`, `sward.cpp`). How much
+a kind draws (grass kinds, section 6, the measured drawn leaf area against its form's canopy):
+red fescue 0.19 of 4.0, mat-grass 0.14 of 4.0, wavy hair-grass 0.07 of 2.0, bent 0.24 of 2.0 —
+3.5 to 12 % of their canopies — and cocksfoot 2.40 of 4.0 and G237's tall fescue 3.53 of 4.0 (and
+G255's slivers' 1.81 of 4.0, the same section). Under the rays with neither caster on the drawn blades cast no shadow on the grass, and the law is
+the only answer. **Not refused, and open: the cascaded maps.** The caster policy's `{false, 1,
+true}` casts a field kind's rest pose into the nearest cascade, so under `--shadows csm` (and
+`auto` without ray queries) the drawn blades already shade the grass within that cascade's reach,
+and the law counts them twice there as it would beside (d). The refusal does not cover it, because
+on that tier it would turn the law off everywhere; the mend below covers it the same way (the
+cascade's reach in place of the radius). **Wherever the drawn blades cast on the grass** —
+(d)'s near casters (`renderer.sward.caster_m`, with G269's coarser cut under it), (c)'s contact
+march (`renderer.sward.contact_m`), and G274's rung once it lands — the law would take the drawn
+share a second time: on tall fescue at 53° (k = 0.528) the blades leave a base
+`exp(−0.528 · 3.53)` = 0.155 of the sun, the whole canopy's law alone gives 0.121, and the two
+together 0.019. **So the switch is refused there**: `sward_canopy_lai()` reads 0 whenever either
+caster tunable is above 0, the renderer says so once at its making ("canopy attenuation refused
+beside the near casters", with both values), the pipeline is made without the term, and a caster
+switched on later zeroes the frame's words. The case "renderer.sward.canopy_lai is refused beside
+the near casters" holds it (red on the draft before this, where the law ran regardless).
+Refused, a dense kind's base under (d) keeps the drawn blades' 0.155 against the whole canopy's
+0.121, within a factor of 1.3; a thin kind's keeps nearly the full sun, as without the law.
+
+**What the mend would take.** The law should take, where the point's own rays meet the drawn
+blades, only `canopy − drawn` — and the whole canopy past the casters' radius. Two things are
+missing. The mesh's drawn leaf area is known only to the cook (`leaf_area_index` in `cook_sward`,
+`sward.cpp`) and reaches neither the container nor the renderer: it needs a field of the sward's
+container (a new section or a word of an existing one; append-only either way), the loader to
+carry it to a per-mesh word the resolve can read (`gfx::MeshDesc` has no spare one, and the
+density share's band word is the instance's, written per placement), and the canopy's own leaf
+area beside it (today one tunable). And (d)'s choice is per instance, by its origin's distance from
+the eye (`near_field` in `tlas_references.slang`), with no fade band: the resolve would need the
+radius (a word of `ResolveParams`) and the same test on the same operands, so that no ring shows,
+while (c)'s reach is per pixel along the sun's line and has no radius to mirror. The container
+field and the per-mesh word are a stream this row does not grow; it stops at the refusal.
+
+**The floor beside the roots.** The sward's floor folds `exp(−0.5 · canopy LAI)` (about 0.29 at
+2.5) into its albedo for all its light and is not under the law, so with the switch on at a low sun
+the floor between the roots reads brighter than the roots beside it. The owner will see it on the
+walk; it is the far ground's item below.
+
+**What it does not do yet.** *The far ground* (the sward's terrain layer, whose far colour is the
+canopy at 10°, and whose near image already folds `exp(−0.5 · canopy LAI)` into the floor's albedo)
+is not under the law: the resolve cannot tell a sward's layer from another, and applying the law on
+top of the bake would count the canopy twice; the layer's bake and the law have to be taken apart
+together (part of the follow-on). *The bounce*, *the backlit sun's estimate* (R177's tier) and *the
+reference path tracer* do not take the factor: with the switch on they disagree with the resolve by
+it, which is why it is a candidate. *Per mesh*: the canopy's leaf area is one value a frame; the
+forms carry 1.5 to 4 (flora.md, "Near and far"), and a cooked sward declaring its own is the
+follow-on that lets the switch become a default.
+
+**Its cost** (on, to be measured): **off, nothing**. The switch is read when the renderer is
+made and keys the resolve's pipelines through bit 31 of the diagnostic word
+(`gfx::k_resolve_diagnose_canopy`, set by `resolve_diagnose_word` on every tier), so a renderer made
+with the leaf area at 0 draws from pipelines the driver has folded the term out of — no test, no
+load, no triangle kept live past the sun's query — as `k_scene_specular` gave back R234's 0.12 ms
+(gfx.md, "Specialization constants"). It is a bit of that word and not a ninth constant because
+`Specialization` holds eight and the resolve's family sets all eight. The SPIR-V still changes
+(the struct's row, the include), so every resolve module compiles anew once. **Raised after the
+renderer was made**, the leaf area writes its words each frame into pipelines without the term and
+nothing changes until the renderer is made again (a reload, as the other bits of the word); lowered
+to 0 after, the words go to 0 and the term returns 1 from its first test. The early compile
+predicts the bit from the same tunable (`resolve_diagnose_of`), so a load that keeps it finds its
+pipelines compiled. On, three
+u32 reads of the motion stream, one square root and one exponential a field-kind pixel. Measured as
+a pair on G237's meadow at the owner's settings at 3840 x 2160, the switch at 0 against 2.5, with
+the resolve's milliseconds and the board's watts.
+
+**Held by** `domain/gfx/tests/canopy_tests.cpp` (no device: the mirror `canopy_reference.h` against
+section 1's table; the f32 form against the mirror) and `systems/renderer/tests/untraced_tests.cpp`
+("renderer.sward.canopy_lai darkens a field pixel by its depth in the canopy": off, no contract and
+a tip keep their bytes; mid-depth and root darken, the root more, and the shader's factor at both
+is the double mirror's within 2 of 255 on the shadow view: the case that holds the shader).

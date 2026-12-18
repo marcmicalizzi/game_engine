@@ -178,6 +178,7 @@ gfx deform_tests.cpp 3  # b97-msvc-debug
 gfx rt_cluster_tests.cpp 3  # b97-msvc-debug
 gfx sampling_tests.cpp 3  # b97-msvc-debug
 gfx shader_library_tests.cpp 3  # b97-msvc-debug
+gfx canopy_tests.cpp 2  # estimate, G250 (no device): the build measures it
 gfx gi_cache_key_tests.cpp 2  # b97-msvc-debug
 gfx light_grid_tests.cpp 2  # b97-msvc-debug
 gfx adapter_tests.cpp 1  # b97-msvc-debug
@@ -269,7 +270,7 @@ renderer flythrough_tests.cpp 10  # b97-msvc-debug
 renderer reference_tests.cpp 10  # b97-msvc-debug
 renderer motion_tests.cpp 8  # b97-msvc-debug
 renderer surface_reflect_tests.cpp 8  # b97-msvc-debug
-renderer untraced_tests.cpp 8  # b97-msvc-debug
+renderer untraced_tests.cpp 14  # estimate, G250 adds nine draws: the build measures it
 renderer banding_tests.cpp 7  # b97-msvc-debug
 renderer cooked_load_tests.cpp 7  # b97-msvc-debug
 renderer frame_step_tests.cpp 7  # b97-msvc-debug
