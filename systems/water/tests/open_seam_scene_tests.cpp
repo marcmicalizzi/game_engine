@@ -30,6 +30,7 @@
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/settings.h>
+#include <systems/renderer/terrain.h>
 
 #include <doctest/doctest.h>
 #include <test_device.h>  // systems/renderer/tests
@@ -42,6 +43,7 @@
 #include <string>
 #include <vector>
 #include <water_reference.h>  // domain/gfx/tests
+#include <wet_reference.h>    // domain/gfx/tests
 
 using namespace engine;
 using namespace engine::renderer;
@@ -366,9 +368,10 @@ void report(const char* what, const Step& s, const test::TempDir& tmp, const Sea
 // W190 its normal faded flat with the lift while the plane's waves stayed whole, so the outline
 // drew as a line.
 //
-// **The bed's step is kept out of the measure.** At the high tier the bed under the mesh is wet
-// (W161's factor) and under the plane dry, a step this row leaves to W164. The water here is made
-// too deep and too dark for the bed to show: the floor is at least 30 m under the level at the
+// **The bed is kept out of the measure.** At the high tier the bed under the mesh and under the
+// plane is one wet bed since W164 (`water_pixel_volume`'s `under_water`; the case after this one
+// holds it), but this case is the join's, so its water is made too deep and too dark for the bed
+// to show: the floor is at least 30 m under the level at the
 // outline (the basin is 40 m deep and the outline 4 m from its centre, a fifteenth of its radius),
 // and `absorption` is at least 0.4 per metre in every channel, so light that reaches the bed and
 // comes back has crossed at least 60 m of water and kept at most exp(-0.4 * 60) = 3.8e-11 of
@@ -403,6 +406,153 @@ TEST_CASE("water open seam: a lifted open body's mesh meets its plane as one sur
     for (u32 ch = 0; ch < 3; ++ch)
       CHECK(s.edge[ch] <= s.bound[ch]);
   }
+  device.destroy();
+}
+
+namespace {
+
+// `seam_scene`'s body and wind in a basin `basin_m` deep, its water clear: about pure water's
+// absorption near 650, 550 and 450 nm (Pope and Fry 1997: 0.34, 0.06 and 0.01 per metre), rounded
+// up, so the bed shows through metres of it in green and blue.
+std::string bed_scene(u32 basin_m) {
+  return std::string(R"({
+  "format": "engine.scene.v1",
+  "name": "open-seam-bed-test",
+  "terrain": {"size": 129, "extent": 128, "seed": 2, "dune_height": 0,
+              "basins": [{"center": [0, 0], "radius": 60, "depth": )") +
+         std::to_string(basin_m) + R"(}]},
+  "water": [{"name": "sea", "level_m": -1, "open": true, "shore_m": 0, "depth_fade_m": 12,
+             "shape": {"polygon": [[-12, 0, -4], [12, 0, -4], [12, 0, 4], [-12, 0, 4]]},
+             "wind_follow": false, "direction_deg": 90, "wind_m_s": 5, "fetch_km": 1,
+             "absorption": [0.35, 0.06, 0.02]}]
+}
+)";
+}
+
+constexpr u32 k_bed_basin_m = 6;    // about 4.9 m of water at the outline: deep for these waves
+constexpr u32 k_deep_basin_m = 40;  // seam_scene's: about 38 m, where the bed is all but gone
+
+}  // namespace
+
+// **The bed is one bed across a lifted open body's outline** (W164, 2026-12-14; water.md, "One
+// count of the top"). The mesh's pixels and the plane's both shade through `water_pixel_volume`,
+// whose bed under water takes saturation 1 and the film whole (`under_water`), and whose top is
+// whole on both sides here: the body's `shore_m` is 0, so `top` is 1 under the mesh and under the
+// plane alike. Until W164 only the mesh's caller wetted its bed (`bottom_s` in `water_pixel`) and
+// the plane's stayed dry, a step at the outline wherever the bed shows. The water here is clear and
+// about 4.9 m deep at the outline, deep water for the 1.7 m waves (so the lift and the join are as
+// the case above has them), and the step across it is held to the same bound (`step_at`), the
+// output's dither off.
+//
+// **What the revert moves, derived from the frame.** The revert is the form before W164:
+// `water_pixel_volume`'s `wet_s` its caller's `bared_s` alone, with the mesh's call in
+// `water_pixel` passing saturation 1 wherever it has depth, so the mesh's bed is wet and the
+// plane's dry. It multiplies the plane's bed, channel by channel, by a / D(a) for a ground of
+// albedo a — Lekner and Dorf's wet albedo at a whole film is D(a) = a (1 - r_e)(1 - r_i) /
+// (1 - r_i a), `wet_reference::albedo(a, 1, 0.5, 1)` — and leaves the water over it as it is, so it
+// adds k = a / D(a) - 1 of the bed's own share of the plane's light. The bed under the plane's row
+// (its points within 9 m of the middle in x and 4 to 7 m along z, all within 11 m of the basin's
+// centre) is the basin's floor, `terrain_surface` there: 0.36, 0.40, 0.22 linear. The case takes
+// the brightest of nine points over that patch, channel by channel, and lifts it by one whole code
+// of the 8-bit sRGB the terrain's colour is baked to (`bake_terrain_maps`): its half-code rounding
+// and half a code more for a block compressor's endpoint over a patch of one colour. k falls as a
+// rises, so that is the smallest k the drawn bed can have: 0.68, 0.65 and 0.82 (0.69, 0.65 and
+// 0.82 at the floor's own values). The bed's share is at least the plane's light here less the
+// same plane's over the 38 m basin (`k_deep_basin_m`): the deep shot has the same water over the
+// first 4.9 m and adds only light of its own past it (more water's in-scatter, a dimmer bed), so
+// the difference is no more than the bed's share. The move is then at least
+// code(L + k (L - L_deep)) - code(L) in a channel, L the plane row's light, with the encode's 2.2
+// power (display.slang's `display_encode`; with no sky the tone is the identity below its knee),
+// and the case requires it to reach twice the step's bound in at least one channel: a frame in
+// which the bed did not show enough to catch the revert fails here instead of holding nothing.
+//
+// **Which channel carries it, worked with the reference's terms.** The row is seen about 36
+// degrees from the vertical, 26 under the surface (sin 36 / 1.333); the stand-in sun is 53 degrees
+// up at 1 and its sky (0.55, 0.70, 0.90); the bed under the tier is lit by the sun and the ambient
+// alone (no lamp reaches it, water.md). The bed, 4.95 m down (the bowl's depth (1 - r^2)^2 at
+// r = 4 / 60 is 5.947 m under the plain, the level 1 m under it), is the floor's wet albedo times
+// Lekner and Dorf's single count, 1.146: 0.244, 0.278, 0.138 (the ground's material factor is 1,
+// white, over the baked map, so the map's colour is the albedo); lit by the sun at the bed's
+// cosine, about 0.89, through 0.98 of the top, and the sky at 0.934, it sends up about 0.19, 0.25
+// and 0.15 before the water. Down and back is about 11 m, which at the absorption here (and
+// scattering of order 0.05 a metre) keeps about 0.012, 0.30 and 0.46, so the bed's share is about
+// 0.002, 0.075 and 0.069 linear; the surface's Fresnel of the sky (0.025 at 36 degrees) and the
+// in-scatter add about 0.04 more in each. Green: L near 0.115, code 95, and the revert's 0.65 x
+// 0.075 makes it 112, about 17 codes; blue near 0.109, code 93, and 0.82 x 0.069 makes it 113,
+// about 19 codes; red under a code. Twice a bound of 2.5 to 3 codes is 5 to 6, so the revert's
+// own move is about three times it in green and blue. The case's prediction sits under that:
+// L - L_deep is the bed's share less the in-scatter the 38 m column adds past 4.9 m (the most in
+// blue, whose extinction is the least), so expect it to clear twice the bound by about two to one
+// in green and by less in blue; red carries nothing.
+TEST_CASE("water open seam: a lifted open body's mesh and its plane stand on one wet bed") {
+  if (!gpu_here()) return;
+  const test::TempDir tmp("water_open_seam_bed");
+  gfx::Device device;
+  std::string error;
+  REQUIRE_MESSAGE(device.create(renderer_test::device_options(), &error), error);
+  // The bed under the plane's row, channel by channel, from the scene as it loads (the shots below
+  // load it the same way): the brightest of nine points over the row's patch of the basin's floor,
+  // one whole code of the bake's 8-bit sRGB above it.
+  const auto one_code_up = [](f64 a) {
+    const f64 s = a <= 0.0031308 ? 12.92 * a : 1.055 * std::pow(a, 1.0 / 2.4) - 0.055;
+    const f64 up = std::min(s + 1.0 / 255.0, 1.0);
+    return up <= 0.04045 ? up / 12.92 : std::pow((up + 0.055) / 1.055, 2.4);
+  };
+  std::array<f64, 3> k_rev{};
+  {
+    const std::string path = tmp.file("bed.json");
+    {
+      std::ofstream file(path, std::ios::binary);
+      file << bed_scene(k_bed_basin_m);
+    }
+    SceneDesc desc;
+    REQUIRE_MESSAGE(read_scene_file(path, desc, error), error);
+    desc.ddc = tmp.file("ddc");
+    SceneData data;
+    REQUIRE_MESSAGE(load_scene(desc, data, error), error);
+    const TerrainSampler field(data.terrain);
+    std::array<f64, 3> bed{0.0, 0.0, 0.0};
+    for (const f32 x : {-9.0f, 0.0f, 9.0f}) {
+      for (const f32 z : {4.0f, 5.5f, 7.0f}) {
+        const TerrainSurface ground = terrain_surface(field, x, z);
+        bed[0] = std::max(bed[0], static_cast<f64>(ground.albedo.x));
+        bed[1] = std::max(bed[1], static_cast<f64>(ground.albedo.y));
+        bed[2] = std::max(bed[2], static_cast<f64>(ground.albedo.z));
+      }
+    }
+    namespace wet = gfx::wet_reference;
+    for (u32 ch = 0; ch < 3; ++ch) {
+      const f64 a = one_code_up(bed[ch]);
+      k_rev[ch] = a / wet::albedo(a, 1.0, 0.5, 1.0) - 1.0;
+    }
+  }
+  SeamShot clear;
+  shoot(device, tmp, bed_scene(k_bed_basin_m), WaterQuality::High, clear);
+  REQUIRE(clear.lifted);
+  SeamShot deep;
+  shoot(device, tmp, bed_scene(k_deep_basin_m), WaterQuality::High, deep);
+  const Profile p = profile(clear);
+  const Profile q = profile(deep);
+  REQUIRE(q.z.size() == p.z.size());  // one camera, one level, one outline: the same rows
+  const Step s = step_at(p, 4.0);
+  REQUIRE(s.found);
+  report("bed-high", s, tmp, clear);
+  const usize plane = s.k + 1;  // the first row past the outline
+  const auto lin = [](f64 code) { return std::pow(code / 255.0, 2.2); };
+  const auto code_of = [](f64 v) { return 255.0 * std::pow(std::max(v, 0.0), 1.0 / 2.2); };
+  bool catches = false;
+  for (u32 ch = 0; ch < 3; ++ch) {
+    CHECK(s.edge[ch] <= s.bound[ch]);
+    const f64 light = lin(p.color[plane][ch]);
+    const f64 bed_share = light - lin(q.color[plane][ch]);
+    const f64 moved = code_of(light + k_rev[ch] * bed_share) - p.color[plane][ch];
+    MESSAGE("channel " << ch << ": a revert moves the plane's row by at least " << moved
+                       << " codes against twice the bound, " << 2.0 * s.bound[ch] << " (k "
+                       << k_rev[ch] << ", the bed's share " << bed_share << " linear)");
+    const bool caught = moved >= 2.0 * s.bound[ch];
+    catches = catches || caught;
+  }
+  CHECK(catches);
   device.destroy();
 }
 

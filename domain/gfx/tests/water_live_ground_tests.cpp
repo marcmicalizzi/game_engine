@@ -344,12 +344,14 @@ void draw_strip(gfx::Device& device, const Strip& strip, const StripMaterials& m
   frames.destroy();
 }
 
-// The ground wetted at saturation 1 under the strip's soil.
+// The ground wetted at saturation 1 under the strip's soil, under a whole film, its top taken off
+// because the sheet draws it (W164, `wet_ground_untop`; water.md, "One count of the top").
 ref::Dvec3 wetted_soil(const StripMaterials& m) {
   namespace wet = gfx::wet_reference;
   const ref::Dvec3 soil = ref::dvec3(m.table[0].albedo);
-  return ref::Dvec3{wet::albedo(soil.x, 1.0, 0.5), wet::albedo(soil.y, 1.0, 0.5),
-                    wet::albedo(soil.z, 1.0, 0.5)};
+  return ref::Dvec3{wet::untop_of(wet::albedo(soil.x, 1.0, 0.5, 1.0), 1.0),
+                    wet::untop_of(wet::albedo(soil.y, 1.0, 0.5, 1.0), 1.0),
+                    wet::untop_of(wet::albedo(soil.z, 1.0, 0.5, 1.0), 1.0)};
 }
 
 // The ground the reach and the branches' strip lie on: a plane rising along x by `reach_rise()`,

@@ -855,12 +855,14 @@ float terrain_filter_combination(float alpha2, float slope_second, float3 mean_s
 
 // **The wet response** (S99; wet_ground.slang; terrain.md, "Wet ground"): the sampled ground at
 // saturation `s` under a film of weight `film`, over a substrate of `porosity` — darker by Lekner
-// and Dorf scaled by the porosity, its roughness lowered towards the film's — before any light
-// sees it, so the sun's lobe, the sky's ambient, the shadows and the reflection all read the wet
-// surface. s = 0 is the sample untouched, to the bit.
+// and Dorf scaled by the porosity in the damp grains' share and whole in the film's (W164), its
+// roughness lowered towards the film's — before any light sees it, so the sun's lobe, the sky's
+// ambient, the shadows and the reflection all read the wet surface. The film's top is counted at
+// the light's and the view's angles by the resolve, which knows them (`wet_ground_film_top`).
+// s = 0 is the sample untouched, to the bit.
 MaterialSample terrain_wet(MaterialSample sampled, float s, float film, float porosity) {
   if (!(s > 0.0)) return sampled;
-  sampled.albedo = wet_ground_albedo(sampled.albedo, s, porosity);
+  sampled.albedo = wet_ground_albedo(sampled.albedo, s, porosity, film);
   sampled.roughness = wet_ground_roughness(sampled.roughness, s, film);
   return sampled;
 }

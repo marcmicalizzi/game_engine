@@ -183,7 +183,9 @@ float3 water_refraction(ResolveParams* params, SceneGeometry geo, WaterOptics o,
                                         ray_bias, params->sun.xyz, 1e30);
     light += brdf_direct(surface, l, beam * vis);
   }
-  const float3 sky_in = ambient * (1.0 - k_water_f0) *
+  // The sky in at a level top's diffuse transmission, 1 - r_e, as the bed beside it takes it
+  // (W164; `water_volume`), so a stone and the bed it stands on are lit by one sky.
+  const float3 sky_in = ambient * k_wet_diffuse_in *
                         exp(-o.extinction * (depth * k_water_diffuse_path)) * (0.5 + 0.5 * n.y);
   const float n_dot_v = max(dot(n, surface.view), 0.0);
   light += sky_in * (brdf_env_albedo(surface, n_dot_v) * (1.0 - metallic) +
