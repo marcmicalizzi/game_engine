@@ -37,6 +37,7 @@
 #include <domain/physics/soft_body.h>
 #include <domain/physics/types.h>
 
+#include <memory>
 #include <span>
 
 namespace engine::jobs {
@@ -380,7 +381,7 @@ class World {
   friend class CharacterBody;
   friend class BuiltShape;
   struct Impl;
-  Impl* impl_ = nullptr;
+  std::unique_ptr<Impl> impl_;
 };
 
 }  // namespace engine::physics

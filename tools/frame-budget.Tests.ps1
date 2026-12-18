@@ -569,6 +569,31 @@ try {
   Set-Content -LiteralPath $keptFile -Value $good
   Add-Content -LiteralPath $fakeExe -Value 'rebuilt'
   Test-That 'one whose engine-view is not the bytes its record names is refused' { $k = Read-KeptBinary -Dir $keptDir; -not $k.Ok -and $k.Why -match 'not the' }
+  # T328: the occupancy column, read by the occupancy pair alone. The budgets' Ok never moves with it.
+  Set-Content -LiteralPath $fakeExe -Value 'not an engine'
+  $budgetsGreen = [pscustomobject]@{ state = 'green'; rests_on = @('front'); pair_chains = [pscustomobject]@{} }
+  $writeKept = { param($occupancy) New-KeptRecord -Exe $fakeExe -Commit 'c0ffee' -Batch 'b98' -Budgets $budgetsGreen -Occupancy $occupancy | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $keptFile }
+  & $writeKept ([ordered]@{ recorded = 'yes'; state = 'red'; entries = @() })
+  $kRed = Read-KeptBinary -Dir $keptDir
+  $jRed = Get-Content -LiteralPath $keptFile -Raw | ConvertFrom-Json
+  & $writeKept ([pscustomobject]@{ recorded = 'yes'; state = 'inconclusive' })
+  $kInc = Read-KeptBinary -Dir $keptDir
+  & $writeKept $null
+  $kNone = Read-KeptBinary -Dir $keptDir
+  $jNone = Get-Content -LiteralPath $keptFile -Raw | ConvertFrom-Json
+  $old = Get-Content -LiteralPath $keptFile -Raw | ConvertFrom-Json; $old.PSObject.Properties.Remove('occupancy'); $old | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $keptFile
+  $kOld = Read-KeptBinary -Dir $keptDir
+  Test-That 'the record keeps the verdict''s occupancy column, and a verdict with none says so (T328)' {
+    $jRed.occupancy.recorded -eq 'yes' -and $jRed.occupancy.state -eq 'red' -and @($jRed.occupancy.PSObject.Properties).Count -eq 2 -and
+      $jNone.occupancy.recorded -eq 'not in the verdict' -and $jNone.occupancy.state -eq ''
+  }
+  Test-That 'a binary whose gate held the occupancy column red is a reference for the budgets and not for the occupancy pair (T328)' {
+    $kRed.Ok -and -not $kRed.OccupancyOk -and $kRed.OccupancyState -eq 'red' -and $kRed.OccupancyWhy -match 'occupancy column red'
+  }
+  Test-That 'an inconclusive column and a verdict with no column are references for both; a record from before T328 is refused by the occupancy pair alone' {
+    $kInc.Ok -and $kInc.OccupancyOk -and $kInc.OccupancyState -eq 'inconclusive' -and $kNone.Ok -and $kNone.OccupancyOk -and
+      $kOld.Ok -and -not $kOld.OccupancyOk -and $kOld.OccupancyWhy -match 'records no occupancy column'
+  }
 } finally { Remove-Item -Recurse -Force -LiteralPath $keptDir -ErrorAction SilentlyContinue }
 
 Write-Host 'a budget file the gate refuses'

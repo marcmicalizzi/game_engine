@@ -34,6 +34,36 @@ What a tie needs is two triangles that a ray meets at bit-equal distances. Water
 
 **A shortcut** (a tie's winner changed for time) would be the switch itself, off: its error is the count above, owed, and it is not proposed for the owner's judgement before that count and the pairs exist.
 
+## Where a tie can exist
+
+Written 2026-12-16 (R298), not yet compiled or run. **What stands is the count; the form that would have used it was written, read, and taken out, because on every scene the pages fly it would skip nothing.**
+
+**The count.** `renderer.trace.tie_count` (off; read when a renderer is made) sets `gfx::k_ray_visibility_tie_count`, and the pass adds, once a wave, into four words a view behind the slot's ray parameters (`RayVisibilityParams::tie_counts`, in R293's pad, so the struct stays 272 bytes): the hit pixels, every one of which takes the second look, so this is how many second looks the frame makes; the pixels the second look gave to another surface; and of them, those it gave to another triangle of the first hit's own cluster. The renderer reads the words when the slot comes around, logs them as `ray tie counters`, and adds them to `SceneRenderer::tie_counts()`. The picture is the rule's word for word, and the case holds it on the coincident copies and on a lone sheet; on the sheet, where no surface lies on another, a change is a ray through a shared edge reported on both triangles at one distance, which this page assumed a traversal never does, and the case prints it instead. What the looks cost is the `trace` zone with `renderer.trace.tie_scan` on against off, as interleaved pairs; the count's atomics make a counted flight a count, never a timing. **The count off costs nothing**: the pass is one body with two entry points, `trace_main` and `trace_count_main`, and `counting` is a constant in each, so the pipeline a renderer makes with the count off compiles to the rule alone, as the base did (no register held across the second look for the count, no branch, no wave op); the count's pipeline is chosen when a renderer is made. That rests on the compiler folding a constant argument through a forced inline, which the first build can confirm from the two entry points' SPIR-V sizes.
+
+**The form taken out: a gap per cluster and per instance.** A tie at distance t needs two surfaces within rounding of t, so a cluster whose triangles stand farther than 2^-16 t from every other surface a cut can draw beside them cannot tie, and its second look can be skipped. The draft measured a mesh-space gap per cluster (separating axes, shared corners proven to meet only there) and a world-space gap per instance (between padded boxes) at load, and skipped the look where both cleared the reach. The read found the counterexample: **a slab lying on the terrain** is hit first, its instance's gap was measured against the loaded rigid instances only, and the terrain's levels (deformed, moved by the fields every frame) and ring chunks (slots past the table) never counted as partners, so the slab kept pixels the rule gives the ground. Closed, the rule reads: **what has no measured gap counts as touching; an instance near anything that can move, be re-levelled or arrive later (a deformed instance without a bound, a terrain level, a tail's or a tile's instance) has a gap of zero.** Every top-level record is a scene slot (`GpuScene::tlas_record`), so a slot past the table is the default case and falls on the safe side.
+
+**What is left to skip: nothing, on all three scenes.**
+
+These zeros are by construction, from the closed rule, not counted: every hit there is unknown or touches the ground.
+
+- **The forest.** Its trees are a streamed tail and it stands on a terrain. Every hit is a tail tree or the ground, both unknown, so every look stays. That is 0 of the 4.3 to 6.3 million covered pixels at each marker.
+- **The grove.** It stands on a terrain, so every instance touches the ground: 0 %.
+- **The desert overlook.** Its ruins and sand are a terrain with instances on it: 0 %.
+
+Grass makes it worse, not better, since a blade's box meets the ground. A bit cannot do better than a gap: a bit is a gap of zero or of infinity.
+
+**Which form could still pay, and why its share is small too.** The ground can be bounded rather than counted as everywhere. A terrain tile's per-frame height range, plus the pool's padding the cull pass already trusts, is a box per tile. A cluster whose world box clears every ground tile under it, and every other instance's box, is free of partners outside its mesh. **So a crown is free of the ground, while its trunk is not.**
+
+That frees a crown only from other instances. Its own mesh is the other half of the gap. A tree's crown is cards: two-sided ones built as back-to-back sheets, and crossing ones. Both touch inside the mesh (gap zero). So do a level's parent and child where both are drawn, which the foliage threshold, the occlusion term and the cross-fade make possible. On the forest, then, the pixels freed are those on rigid crown clusters whose own cards neither cross nor double. No figure here measures that, and by construction of the tree generator's crowns it is small: a few percent of the covered pixels at most, not the bulk.
+
+What it would cost:
+- a per-frame box per ground tile;
+- a world box per drawn cluster, tested against the tiles under it;
+- the mesh-space gap pass at load. On a fine large mesh that pass needs the bounds the read asked for.
+- two more loads per hit in the ray pass, and whatever they cost the first query's occupancy.
+
+Against that, the most it can save is the second traversal on those pixels. R293's single flights put the whole `trace` zone at 3.1 to 3.3 ms walking and 1.6 to 1.9 ms standing, and its paired cost is not yet flown. **The count's flight decides whether even that is worth a row.** It gives the share of looks that change a pixel, and the zone's pair gives what all the looks cost. If the looks cost little, no form pays.
+
 ## For the owner
 
 Nothing to look at yet: the switch draws a wrong tie by design and the owner's look at it waits for the pairs. When they exist, the line is `--tunable renderer.trace.tie_scan=false` added to the forest's `--raster rt` launch, and what to watch is the frame time and the meter, not the picture (a lost tie changes which of two coincident surfaces a pixel names, which on copies of one surface draws the same colour).

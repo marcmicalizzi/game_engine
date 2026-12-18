@@ -407,6 +407,7 @@ ENGINE_EXPECT_SIZE(400, 4, gfx::ShadowMapParams);
 ENGINE_EXPECT_SIZE(272, 8, gfx::RayVisibilityParams);
 static_assert(offsetof(gfx::RayVisibilityParams, masks) == 224);
 static_assert(offsetof(gfx::RayVisibilityParams, flags) == 256);
+static_assert(offsetof(gfx::RayVisibilityParams, tie_counts) == 264);  // R298, in R293's pad
 
 // 256: the reference path tracer's block (docs/plan/04-renderer.md §4.8). It is not in a frame
 // path — one dispatch per batch of samples, minutes per picture allowed — so it carries all

@@ -14,6 +14,9 @@
 #include <core/containers/vector.h>
 #include <domain/nav/nav_mesh.h>
 
+#include <memory>
+#include <utility>
+
 namespace engine::nav {
 namespace {
 
@@ -57,16 +60,12 @@ Status Crowd::init(NavMesh& mesh, const CrowdOptions& options) {
   auto* nav = static_cast<dtNavMesh*>(mesh.backend());
   if (nav == nullptr) return Status::NotFound;
 
-  auto* impl = new Impl();
+  auto impl = std::make_unique<Impl>();
   impl->options = options;
   impl->crowd = dtAllocCrowd();
-  if (impl->crowd == nullptr) {
-    delete impl;
-    return Status::BackendError;
-  }
+  if (impl->crowd == nullptr) return Status::BackendError;
   if (!impl->crowd->init(static_cast<int>(options.max_agents), options.max_agent_radius, nav)) {
     dtFreeCrowd(impl->crowd);
-    delete impl;
     return Status::BackendError;
   }
   // The crowd's own filter has to agree with the engine's flag convention, or an agent walks
@@ -77,15 +76,14 @@ Status Crowd::init(NavMesh& mesh, const CrowdOptions& options) {
   }
   impl->by_index.resize(options.max_agents);
   impl->agents.reserve(options.max_agents);
-  impl_ = impl;
+  impl_ = std::move(impl);
   return Status::Ok;
 }
 
 void Crowd::shutdown() noexcept {
   if (impl_ == nullptr) return;
   if (impl_->crowd != nullptr) dtFreeCrowd(impl_->crowd);
-  delete impl_;
-  impl_ = nullptr;
+  impl_.reset();
 }
 
 Status Crowd::add_agent(const AgentDesc& desc, AgentId& out) {

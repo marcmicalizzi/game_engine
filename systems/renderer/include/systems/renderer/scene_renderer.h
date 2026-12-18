@@ -901,6 +901,16 @@ struct FrameDesc {
 class EarlyPipelines;
 struct ResolveKey;
 
+// R298's count (`renderer.trace.tie_count`): the words of `gfx::k_tie_count_*` added up over the
+// views and frames a renderer collected. Every hit takes the second look, so `hits` is how many
+// second looks were made.
+struct RayTieCounts {
+  u64 frames = 0;  // view-frames counted
+  u64 hits = 0;
+  u64 changed = 0;               // pixels the second look gave to another surface
+  u64 changed_same_cluster = 0;  // of them, another triangle of the first hit's own cluster
+};
+
 class SceneRenderer {
  public:
   struct Desc {
@@ -998,6 +1008,9 @@ class SceneRenderer {
   // calls it again at the end, which is when the contention it reports actually matters.
   void sample_gpu_memory() noexcept;
   const ResolvedSettings& settings() const noexcept { return resolved_; }
+  // R298's count (`renderer.trace.tie_count`; `gfx::k_tie_count_*`): every view's counters added
+  // up over the frames collected since the renderer was made, each also logged as ray tie counters.
+  const RayTieCounts& tie_counts() const noexcept { return tie_totals_; }
   // The geometry residency this renderer drives; inactive for a scene uploaded whole. A caller
   // that wants to measure convergence from cold calls `reset_residency()` on it.
   GeometryStreamer& streamer() noexcept { return streamer_; }
@@ -1411,8 +1424,9 @@ class SceneRenderer {
     u32 depth_width = 0;       // the depth image's size: the whole target, every view's rectangle
     u32 depth_height = 0;
     // The half pass's answers, one u32 per 2x2 block of every view's region, back to back (R126;
-    // renderer.md, "A shading rate by region"): made by the first frame that records the pass,
-    // so a frame at full rate keeps none resident.
+    // renderer.md, "A shading rate by region"), each view's followed by the sun pass's mask, a bit
+    // a pixel, where the renderer runs the sun pass (R283, R288): made by the first frame that
+    // records either pass, so a frame at full rate keeps none resident.
     gfx::BufferResource half;
     u64 half_words = 0;
     Vector<ViewTarget> views;
@@ -1421,8 +1435,10 @@ class SceneRenderer {
     // 2 x dispatches per view: stable storage for the pass bodies, which capture by pointer.
     Vector<gfx::HizParams> hiz_levels;
     bool hiz_dirty = true;
+    // `want_sun_mask`: the renderer's resolve reads the sun pass (R283), fixed for its life, so
+    // each view's share of `half` takes the mask behind its blocks; without it, the blocks alone.
     bool create(const gfx::Device& device, const ViewSet& views, bool want_hiz, bool want_depth,
-                std::string* error);
+                bool want_sun_mask, std::string* error);
     // Makes the Hi-Z and the depth image if a frame wants them and they are not made: at a create
     // or a resize, or at the frame a setting first asks for one (never in a steady state, since a
     // made target is kept until the next resize). A new pyramid is marked dirty, so it is cleared.
@@ -1493,6 +1509,15 @@ class SceneRenderer {
                                 const FramePassView* views, const gfx::FrameEye& eye,
                                 std::string* error);
   u32 view_count() const noexcept { return views_.size(); }
+  // R298: the ray pass's count words of the frame that last had `slot`, added to `tie_totals_`,
+  // logged and zeroed, and this frame's number written (src/scene_renderer_ties.cpp).
+  void fold_tie_counts(u32 slot, u64 frame_index) noexcept;
+  // Sets the count's flag and view `v`'s words in `slot` on the view's ray parameters, when
+  // counting.
+  void set_tie_count(gfx::RayVisibilityParams& ray, u32 slot, u32 v) const noexcept;
+  // Where view `v`'s count words are in `slot`'s ray block: behind every view's parameters.
+  u64 tie_counts_offset(u32 v) const noexcept;
+  RayTieCounts tie_totals_;
   // The frame steps (frame_step.h; src/frame_step.cpp): called by `record_frame` before its first
   // pass and by `submit_recorded` after an accepted submission.
   bool record_frame_steps(gfx::RenderGraph& graph, gfx::BindlessSet& bindless, u32 slot,

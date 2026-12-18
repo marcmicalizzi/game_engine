@@ -476,6 +476,39 @@ the cache for the machine (the shaders' with it), and every checkout's next buil
 job is untouched: it installs no ccache and passes no launcher. Caching there is `actions/cache`
 over a ccache directory keyed by the preset, a row of its own when hosted minutes matter.
 
+#### What the limit costs
+
+The volume has stood at its limit since at least 2026-11-23 (`Cache size (GB): 30.0 / 30.0
+(99.98%)` on every run since), so every miss evicts something: ccache's cleanup runs after a result
+is written and removes the least recently used by modification time, which a hit renews (ccache
+4.9.1's manual, read 2026-12-16). Read from the two lines every run prints, in the logs the runs
+kept (roadmap T288, 2026-12-16; no container was started for it):
+
+| Runs | Compiles each | From the cache | What it measures |
+|---|---|---|---|
+| The gate's containers, 2026-11-23 to 12-16 (37 gates and re-gates, 123 runs) | 0 to 1,133 | 51 compiled nothing, 21 found every compile, the rest 0 to 99.9 %, most under 12 % | the join, not the limit: the gate's warm volumes compile only what the stack changed, which no checkout had compiled unless the join had built the same tip first |
+| A checkout's full build, 2026-11-25 to 12-14 (122 runs of 1,500 compiles or more, the presets built every day) | 2,093 to 2,321 | 71 to 100 %, the median 99.5 %, 83 runs at 97 % or more | the limit for the presets built every day: what misses is the row's own change |
+| `linux-clang-no-ecs` and `linux-clang-asan`, 2026-12-09 | 2,085 and 2,300 | **0 %** | the limit for a preset built seldom: every compile missed, the third-party ones too, whose sources had not changed (evicted, or never compiled at those flags since the last change of the toolchain; no log of either preset's previous container build was kept) |
+
+So 30 GB holds the presets built every day and costs them nothing measurable, and cost each of
+the two seldom builds read its whole compile (whether by eviction or as a first build since the
+image last changed, one log each cannot tell; the second share build of the run that turns the
+switch on is the read that can).
+Raising the limit for everyone would buy that preset back only if the cache's horizon (the age of
+its oldest result) grew past the time between its builds, at whatever that costs on Docker's disk.
+A share of its own costs only that preset's size: `ENGINE_CCACHE_SHARES=1` compiles
+`linux-clang-asan` and `linux-clang-no-ecs` into `/ccache/shares/<preset>`, 2 GB each, beside
+ccache's sixteen level directories, which the shared cache's cleanup never reads; the daily presets'
+misses cannot evict it, and its own size line names the share (`Get-CcacheShare` in
+`tools/lib/LinuxVolumes.psm1`). The 2 GB is four whole compiles at the 0.2 MB a compile measured on
+2026-10-20; the size the first build in a share reports is the check on it. It is off until it is
+turned on, and with it off every preset compiles into the shared cache as before; turning it off
+again leaves the shares in the volume (up to 4 GB) until they are removed by hand, `rm -rf
+/ccache/shares/<preset>` in a shell container (`-Shell`), or the volume goes. **Not yet
+measured**: the shared cache's horizon, which says whether 30 GB is more than the daily presets
+need; it is read by listing the volume's results by age in a read-only container, and until it is
+read the limit stays at 30 GB.
+
 #### The Windows half
 
 `tools/dev.ps1 configure` puts the same tool in front of MSVC

@@ -329,6 +329,21 @@ Test-That 'without -Rebuild nothing is removed' {
   $s = Get-PresetScript -Name 'linux-gcc-release' -FetchCacheArgs 'x'
   $s -notmatch 'find /src/build' -and $s -notmatch 'rm -rf'
 }
+# T288: a preset built too seldom for the shared cache to keep it compiles into a share of its own,
+# set before the configure and both snapshots, and only with -CcacheShares (ENGINE_CCACHE_SHARES=1).
+Test-That 'with -CcacheShares a preset that has a share compiles into it from the first line after set -e' {
+  $s = @((Get-PresetScript -Name 'linux-clang-asan' -FetchCacheArgs 'x' -CcacheShares) -split "`n")
+  $s[1] -eq 'export CCACHE_DIR=/ccache/shares/linux-clang-asan CCACHE_MAXSIZE=2G' -and
+    (Get-CcacheShare -Name 'linux-clang-no-ecs').Dir -eq '/ccache/shares/linux-clang-no-ecs' -and
+    (Get-CcacheShare -Name 'linux-clang-no-ecs').Dir.StartsWith((Get-SharedVolume ccache).Mount + '/shares/')
+}
+Test-That 'a preset with no share, or any preset without -CcacheShares, keeps the shared cache' {
+  $daily = Get-PresetScript -Name 'linux-clang-debug' -FetchCacheArgs 'x' -CcacheShares
+  $off = Get-PresetScript -Name 'linux-clang-asan' -FetchCacheArgs 'x'
+  $viaRun = (Get-PresetRunArgs -ContainerName c -BuildContainerArgs @() -Image i -Name 'linux-clang-asan' -FetchCacheArgs 'x' -CcacheShares) -join ' '
+  $daily -notmatch 'export CCACHE_DIR' -and $off -notmatch 'export CCACHE_DIR' -and $null -eq (Get-CcacheShare -Name 'linux-clang-debug') -and
+    $viaRun -match 'export CCACHE_DIR=/ccache/shares/linux-clang-asan '
+}
 
 # --- the test filter reaches CTest as one argument (roadmap T299) ------------------------------------
 #

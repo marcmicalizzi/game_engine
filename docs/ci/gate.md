@@ -164,6 +164,13 @@ through `cmd` or a Unix shell. In order:
    the card (exit 75) runs again by name, and `engine_editor` does when it is a suite's only failure
    (its end-to-end cases depend on which window the desktop has in front, A40). Nothing else is run
    again: a failure is a verdict. Each second look is named in the suite's line and the verdict file.
+   **A second look carries its run's tag** (T291, 2026-12-16): wave one's console, holds and kept
+   logs are `<batch>-<preset>-rerun-<name>`, the weaker card's `weaker-card-rerun-<name>` and the
+   device half's `device-rerun-<name>`. Until T291 every one was `rerun-<name>`, so a part that gave
+   up in wave one and again as the weaker card left one console, the second's, and one holds log
+   holding both, and the costs `tools/after-gate.ps1` reads from wave one's holds could be the weaker
+   card's. The suite's `rerun_logs` (and `weaker_card.rerun_logs`) names each second look by its
+   test, status, exit, tag, console, holds and kept logs; `reruns` keeps its `<name>: <status>` lines.
 5. **Only when every suite is green**: the listener check and the weaker card's
    leg (the renderer's parts, `water`'s, `water_live.gpu`, `scene_collision.gpu` and `engine_cli.gpu`
    as a Titan Xp, T162; the two device parts since batch 87, W295; its console, holds
@@ -655,7 +662,7 @@ a busy over's inconclusive is settled by one.
   already rests on `tolerance.pair.chain_most` (3) pairs in a row pairs nothing more (`busy`, saying
   so; a budget file with no `chain_most` pairs nothing, as the budgets'). The chain rides in the
   budgets' map as `occupancy:<id>` (`Merge-OccupancyPairChains`), so `tools/after-gate.ps1` keeps it in
-  `kept.json` with the budgets' own and needs no change; a flight whose column a pair turned green
+  `kept.json` with the budgets' own; a flight whose column a pair turned green
   (`paired` over a busy over) is one more than the kept binary's, a quiet red never lengthens a chain
   whatever its pair read, and a flight within its limits by itself is not named. A pair whose flights
   recorded no table, or flew in more than one session state, is `busy`, saying which.
@@ -672,9 +679,17 @@ a busy over's inconclusive is settled by one.
   green and `pair-over` red; what it cannot settle (`busy`) leaves it inconclusive. The
   kept binary is read as the budgets read it (`Read-KeptBinary`): its `kept.json`, its budgets
   decided green, its `engine-view` the bytes the record names; one that is not a reference flies
-  nothing, leaves the limit's state and says why. `kept.json` records no occupancy state, so a binary
-  merged by hand past an occupancy red (batch 88's) is a reference; refusing it would need
-  `tools/after-gate.ps1` to record that state.
+  nothing, leaves the limit's state and says why. **A binary merged by hand past an occupancy red is
+  no reference for this pair** (T328, 2026-12-16): `kept.json` keeps the kept gate's occupancy
+  column (`occupancy.recorded` and `.state`, written by `tools/after-gate.ps1`), and
+  `Read-KeptBinary`'s `OccupancyOk` is false when that state was `red`, or when the record keeps no
+  column (one written before T328, which cannot say it was not red; a gate whose kept binary was
+  recorded before T328 pairs no occupancy over for that reason: the limit's own state stands, so that
+  gate is unmeasured there, never newly red, and the next merge's `tools/after-gate.ps1` heals it,
+  provided it is the merged tree's copy that runs, since an older copy writes no column again). Until T328 batch 88's binary, merged past its occupancy
+  red, would have been a reference. A column with no state (skipped, not run, no limits) or an
+  inconclusive one is not refused; a step that threw after judging keeps the state it judged, so a
+  `failed` record holding `red` is refused, and the budgets' pair reads none of it.
 - **The verdict**: each paired entry's `pair` holds `against` (the kept binary as `Read-KeptBinary`
   says it), `kept_sha256`, `verdict`, `why`, `chain`, `rows` (line, statistic, the kept and tip
   numbers, the difference, the floor, the state), `flights` (each flight's state, why, session,
@@ -710,9 +725,12 @@ Held by `tools.gpu_pass_metrics` (the lines a pair reads; `pass`, `paired`, `pai
 share unpaired, a zone one tip flight lacks, the chain's end with and without `chain_most`, a flight
 with no table, two session states, no floor; a quiet red
 that stays red with a `paired` pair and writes no chain, a busy over a `paired` pair turns green with
-its chain one more; three kept folders that are no reference, each leaving the limit's state) and
+its chain one more; three kept folders that are no reference, each leaving the limit's state, and
+two the budgets would take, one merged past an occupancy red and one recorded before T328, which
+fly nothing for this pair) and
 `tools.gate`'s unit part (the pair's console lines under a comma culture, the chains' ride in the
-budgets' map with none for a quiet red, the `OCCUPANCY RED:` line's why).
+budgets' map with none for a quiet red, the `OCCUPANCY RED:` line's why); the record's occupancy
+column, written and read, by `tools.frame_budget` and by `tools.gate`'s after-gate case (T328).
 
 ### What the owner decides about the pair
 
@@ -875,7 +893,8 @@ merge commit), the release binaries are copied out whole (the next batch's "main
 into a `-CopyTo` that holds this copy and nothing older, with `kept.json` beside it: the commit,
 the batch, the verdict's file name (no path of the machine), the engine-view's SHA-256 and the verdict's budgets, their state,
 `rests_on` and `pair_chains`, which the next gate's `-BudgetPrevious` checks the bytes against and
-reads the chains from, `KEPT` on the console), installed into the local folder's
+reads the chains from, and the verdict's occupancy column, its `recorded` and `state` (`not in the
+verdict` when it holds none), which the occupancy pair reads (T328), `KEPT` on the console), installed into the local folder's
 `bin-interactive` (a file in use by a running session is reported as NOT INSTALLED and left;
 nothing is forced and no process is stopped; each installed file is compared with its source by
 hash), the SDK is exported from the gate worktree **with `<verdict's folder>/<batch>-sdk-export.cwd`

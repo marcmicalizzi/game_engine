@@ -359,6 +359,25 @@ function Get-SharedVolume {
 
 function Get-CcacheMaxSize { return $script:CcacheMaxSize }
 
+# A share of the volume of its own for a preset built too seldom for the shared cache to keep it
+# (roadmap T288, 2026-12-16; docs/ci/local-linux.md, "What the limit costs"): on 2026-12-09
+# linux-clang-no-ecs and linux-clang-asan each found 0 of their 2,085 and 2,300 compiles in the
+# cache, the third-party ones included, while the daily presets' full builds found a median of 99.5 %. A
+# share is a directory beside ccache's own sixteen, which the shared cache's cleanup never reads,
+# with its own limit, so the daily presets' misses cannot evict it. The size holds about four whole
+# compiles at the 0.2 MB a compile measured on 2026-10-20. Taken only with -CcacheShares
+# (ENGINE_CCACHE_SHARES=1); without it every preset compiles into the shared cache, as before.
+$script:CcacheShares = [ordered]@{
+  'linux-clang-asan' = '2G'
+  'linux-clang-no-ecs' = '2G'
+}
+
+function Get-CcacheShare {
+  param([Parameter(Mandatory)][string]$Name)
+  if ($script:CcacheShares.Contains($Name)) { return [pscustomobject]@{ Dir = "/ccache/shares/$Name"; MaxSize = $script:CcacheShares[$Name] } }
+  return $null
+}
+
 # The shader compile cache's store in a container (roadmap T76; docs/ci/what-to-run.md, "The shader
 # cache"): a directory of the compiler cache's volume, so it is the machine's like ccache's results,
 # goes with that volume when it is removed, and needs no volume, label or sweep rule of its own.
@@ -463,13 +482,18 @@ function Get-PresetScript {
     [string]$Filter,
     [ValidateRange(0, [int]::MaxValue)][int]$Repeat = 0,
     [switch]$Rebuild,
-    [Parameter(Mandatory)][string]$FetchCacheArgs
+    [Parameter(Mandatory)][string]$FetchCacheArgs,
+    [switch]$CcacheShares
   )
   $lines = @()
   # -e: a configure or build that fails ends the run with its own status. Without it the script
   # went on to `ctest`, which ran the *previous* build's binaries, passed, and made the container's
   # exit status 0: a -Test run printed "ok" over a compile error (2026-09-23, docs/ci/local-linux.md).
   $lines += 'set -eo pipefail'
+  # A preset with a share of its own (Get-CcacheShare, T288) compiles into it from the configure on,
+  # so both snapshots and the size line read the share; every other preset keeps the shared cache.
+  $share = if ($CcacheShares) { Get-CcacheShare -Name $Name } else { $null }
+  if ($share) { $lines += "export CCACHE_DIR=$($share.Dir) CCACHE_MAXSIZE=$($share.MaxSize)" }
   $lines += $script:CcacheReport
   # -Rebuild removes the preset's tree but ninja's two records, `.ninja_log` (each edge's command
   # hash) and `.ninja_deps` (the headers each object read). The third-party objects live under
@@ -544,9 +568,11 @@ function Get-PresetRunArgs {
     [string]$Filter,
     [int]$Repeat = 0,
     [switch]$Rebuild,
-    [Parameter(Mandatory)][string]$FetchCacheArgs
+    [Parameter(Mandatory)][string]$FetchCacheArgs,
+    [switch]$CcacheShares
   )
-  $text = Get-PresetScript -Name $Name -Jobs $Jobs -Test:$Test -Filter $Filter -Repeat $Repeat -Rebuild:$Rebuild -FetchCacheArgs $FetchCacheArgs
+  $text = Get-PresetScript -Name $Name -Jobs $Jobs -Test:$Test -Filter $Filter -Repeat $Repeat -Rebuild:$Rebuild -FetchCacheArgs $FetchCacheArgs `
+                           -CcacheShares:$CcacheShares
   $runArgs = @('run', '--name', $ContainerName) + @($BuildContainerArgs) + @($Image, 'bash', '-lc', $text)
   if ($Test -and $Filter) { $runArgs += @('bash', $Filter) }
   return , $runArgs
@@ -627,6 +653,6 @@ function Resolve-SyncStatus {
 Export-ModuleMember -Function Get-ShortHash, Get-CheckoutVolumeId, Get-CheckoutVolumeName, ConvertTo-CheckoutRoot,
   ConvertTo-RootKey, Get-VolumeLabels, ConvertFrom-WorktreePorcelain, ConvertFrom-ContainerMounts,
   ConvertFrom-DockerSize, Format-DockerSize, New-VolumeFact, New-CheckoutFact, Get-VolumeVerdict,
-  Get-OwnVolumeVerdict, Format-VolumeVerdict, Get-SharedVolume, Get-CcacheMaxSize, Get-BuildContainerArgs,
+  Get-OwnVolumeVerdict, Format-VolumeVerdict, Get-SharedVolume, Get-CcacheMaxSize, Get-CcacheShare, Get-BuildContainerArgs,
   Get-CcacheReportScript, Get-PresetScript, Get-PresetRunArgs, Get-LinuxPresetNames, Get-ShaderCacheDir,
   Get-SyncScript, Get-RsyncVanishedScript, Resolve-SyncStatus

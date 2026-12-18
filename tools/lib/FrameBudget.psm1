@@ -589,6 +589,12 @@ function Get-PairJsonl([string]$Dir, [string]$Id, [string]$Side, [int]$N) { retu
   A folder with no record, a record missing a field, one whose budgets were not green (a binary
   merged past an inconclusive or red step by hand is no reference), or whose engine-view is not the
   bytes the record names, is no previous binary: Ok is false and Why says so.
+  The record also keeps the kept gate's occupancy column (T328), which only the occupancy pair reads
+  (tools/gpu-pass-metrics.ps1, Invoke-OccupancyPair): OccupancyOk is false, and OccupancyWhy says
+  why, when that column was red (a binary merged past an occupancy red by hand) or when the record
+  keeps no column at all (one written before T328, which cannot say it was not red). A column that
+  judged nothing (skipped, failed, no limits) or was inconclusive is not refused. The budgets' pair
+  reads Ok alone and is unchanged.
 #>
 $script:KeptFormat = 'engine.kept-binary.v1'
 # The engine-view of a folder of binaries, by its name on either system (`engine-view.exe` first),
@@ -604,7 +610,8 @@ function Find-KeptEngineView([string]$Dir) {
 function Read-KeptBinary {
   [CmdletBinding()]
   param([Parameter(Mandatory)] [string]$Dir)
-  $no = { param([string]$why) [pscustomobject]@{ Ok = $false; Why = $why; Exe = ''; Sha256 = ''; Commit = ''; Batch = ''; PairChains = @{}; Said = '' } }
+  $no = { param([string]$why) [pscustomobject]@{ Ok = $false; Why = $why; Exe = ''; Sha256 = ''; Commit = ''; Batch = ''; PairChains = @{}; Said = ''
+                                                 OccupancyOk = $false; OccupancyState = ''; OccupancyWhy = $why } }
   $exe = Find-KeptEngineView -Dir $Dir
   if (-not $exe) { return (& $no "no engine-view in $Dir") }
   $file = Join-Path $Dir 'kept.json'
@@ -626,16 +633,27 @@ function Read-KeptBinary {
   $said = 'the gated binary of {0} ({1}), engine-view {2}' -f $commit.Substring(0, [math]::Min(12, $commit.Length)), $k.batch, $sha.Substring(0, 16)
   $resting = @($chains.Keys | Where-Object { $chains[$_] -gt 0 } | Sort-Object)
   if ($resting.Count) { $said += ", itself resting on pairs: $(@($resting | ForEach-Object { "$_ ($($chains[$_]) in a row)" }) -join ', ')" }
-  return [pscustomobject]@{ Ok = $true; Why = ''; Exe = $exe; Sha256 = $sha; Commit = $commit; Batch = "$($k.batch)"; PairChains = $chains; Said = $said }
+  # The occupancy pair's own reading (T328): the column's state as the kept gate's verdict held it.
+  $occ = $k.PSObject.Properties['occupancy']
+  $occState = if ($null -ne $occ -and $null -ne $occ.Value) { "$($occ.Value.state)" } else { '' }
+  $occWhy = if ($null -eq $occ -or $null -eq $occ.Value) {
+              "kept.json in $Dir records no occupancy column (written before T328): the occupancy pair takes only a binary whose column is known not to have been red; the next merge's tools/after-gate.ps1, run from the merged tree, writes a record that has one"
+            } elseif ($occState -eq 'red') {
+              "the binary kept in $Dir had its occupancy column red: a binary merged past an occupancy red is no reference for the occupancy pair"
+            } else { '' }
+  return [pscustomobject]@{ Ok = $true; Why = ''; Exe = $exe; Sha256 = $sha; Commit = $commit; Batch = "$($k.batch)"; PairChains = $chains; Said = $said
+                            OccupancyOk = ($occWhy -eq ''); OccupancyState = $occState; OccupancyWhy = $occWhy }
 }
 
 # The record tools/after-gate.ps1 writes beside the binary it keeps (Read-KeptBinary reads it): the
 # budgets' pair chains are the kept gate's (tools/gate.ps1, Complete-Budgets): a run completed by a
 # pair is one more than its previous binary's, a run that passed by a flight of its own is not named
-# (zero). A verdict that records none (a gate that paired nothing) keeps an empty map.
+# (zero). A verdict that records none (a gate that paired nothing) keeps an empty map. The occupancy
+# column (T328) is the verdict's `occupancy` record's `recorded` and `state` as they stand, or
+# `not in the verdict` and no state when the verdict holds none (a gate before T260).
 function New-KeptRecord {
   [CmdletBinding()]
-  param([Parameter(Mandatory)] [string]$Exe, [string]$Commit = '', [string]$Batch = '', [string]$Verdict = '', $Budgets = $null)
+  param([Parameter(Mandatory)] [string]$Exe, [string]$Commit = '', [string]$Batch = '', [string]$Verdict = '', $Budgets = $null, $Occupancy = $null)
   Set-StrictMode -Off
   $rests = @(); $chains = [ordered]@{}; $state = ''
   if ($Budgets) {
@@ -645,11 +663,14 @@ function New-KeptRecord {
     if ($pc -is [Collections.IDictionary]) { foreach ($n in @($pc.Keys | Sort-Object)) { $chains["$n"] = [int]$pc[$n] } }
     elseif ($null -ne $pc) { foreach ($p in @($pc.PSObject.Properties | Sort-Object Name)) { $chains["$($p.Name)"] = [int]$p.Value } }
   }
+  $occ = [ordered]@{ recorded = 'not in the verdict'; state = '' }
+  if ($Occupancy) { $occ.recorded = "$($Occupancy.recorded)"; $occ.state = "$($Occupancy.state)" }
   return [ordered]@{
     format = $script:KeptFormat; commit = $Commit; batch = $Batch; verdict = $Verdict
     engine_view = (Split-Path -Leaf $Exe); engine_view_sha256 = (Get-FileHash -LiteralPath $Exe -Algorithm SHA256).Hash.ToLowerInvariant()
     kept = (Get-Date).ToString('s', [Globalization.CultureInfo]::InvariantCulture)
     budgets = [ordered]@{ state = $state; rests_on = $rests; pair_chains = $chains }
+    occupancy = $occ
   }
 }
 

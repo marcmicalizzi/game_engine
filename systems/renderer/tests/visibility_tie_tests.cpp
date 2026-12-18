@@ -606,3 +606,119 @@ TEST_CASE("visibility ties: back-to-back faces resolve the same way every run an
                         << " captures with and without occlusion culling differ from the first");
   CHECK(unstable == 0);
 }
+
+namespace {
+
+// One flat face of 12 x 12 quads, its corners computed once and shared by index: its triangles meet
+// only at shared corners and edges, so no surface lies on another.
+MeshSource sheet_mesh() {
+  MeshSource m;
+  add_face(m, Vec3{-1.0f, -1.0f, 0.0f}, Vec3{2.0f, 0.0f, 0.0f}, Vec3{0.0f, 2.0f, 0.0f}, 12);
+  return m;
+}
+
+// The ray path's first capture of `mesh` over `paddings` with `renderer.trace.tie_count` set as
+// asked (and put back to off), `k_repeats` frames drawn, and what the renderer counted over them.
+struct Counted {
+  CapturedFrame first;
+  RayTieCounts counts;
+  bool ran = false;
+};
+
+void count_ties(const gfx::Device& device, const MeshSource& mesh, std::span<const f32> paddings,
+                bool on, Counted& out, bool scan_off = false) {
+  REQUIRE(tunables::apply_overrides(on ? "renderer.trace.tie_count=true"
+                                       : "renderer.trace.tie_count=false"));
+  REQUIRE(tunables::apply_overrides(scan_off ? "renderer.trace.tie_scan=false"
+                                             : "renderer.trace.tie_scan=true"));
+  struct Restore {
+    ~Restore() {
+      (void)tunables::apply_overrides("renderer.trace.tie_count=false");
+      (void)tunables::apply_overrides("renderer.trace.tie_scan=true");
+    }
+  } restore;
+  RenderSettings s;
+  s.shadows = ShadowMode::Off;
+  s.occlusion = false;
+  s.raster = RasterMode::RayTrace;
+  Rig rig;
+  if (!rig.build(device, mesh, paddings, s)) {
+    REQUIRE_MESSAGE(!rig.unavailable.empty(), rig.error);
+    MESSAGE("ray path unavailable here: " << rig.unavailable);
+    return;
+  }
+  const FrameDesc frame = frame_at(k_eye, Vec3{0.0f, 0.0f, 0.0f});
+  std::string error;
+  REQUIRE_MESSAGE(rig.renderer.capture(frame, all_channels(), out.first, &error), error);
+  for (u32 r = 1; r < k_repeats; ++r) {
+    CapturedFrame again;
+    REQUIRE_MESSAGE(rig.renderer.capture(frame, all_channels(), again, &error), error);
+  }
+  out.counts = rig.renderer.tie_counts();
+  out.ran = true;
+}
+
+}  // namespace
+
+// R298's measurement: with `renderer.trace.tie_count` every hit takes the second look, as the rule
+// has it, and the pass counts the looks and what they changed. The picture is the rule's word for
+// word. On the coincident copies every covered pixel is a tie between instances, so a change is
+// never within one cluster; on the lone sheet no surface lies on another, so a change there is a
+// ray through a shared edge reported on both triangles at one distance, which the case reports
+// rather than assumes (the page's open question). The counts are exact: every collected frame
+// draws the same `covered` pixels.
+TEST_CASE("visibility ties: renderer.trace.tie_count counts every second look and changes none") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  if (!gpu.device.features().ray_query) {
+    MESSAGE("no ray queries on " << gpu.device.adapter().name << ": the ray path is not drawn");
+    return;
+  }
+  const MeshSource box = box_mesh();
+  const Vector<f32> copies(k_copies, 0.0f);
+  const std::span<const f32> many(copies.data(), copies.size());
+  Counted rule;
+  Counted counted;
+  count_ties(gpu.device, box, many, false, rule);
+  if (!rule.ran) return;
+  count_ties(gpu.device, box, many, true, counted);
+  REQUIRE(counted.ran);
+  CHECK(compare(rule.first, counted.first).total() == 0);
+  CHECK(not_won_by(counted.first, k_copies - 1) == 0);
+  CHECK(rule.counts.frames == 0);  // off: nothing counted
+  const RayTieCounts& c = counted.counts;
+  MESSAGE("copies: " << c.frames << " frames counted, " << c.hits << " second looks, " << c.changed
+                     << " changed a pixel");
+  REQUIRE(c.frames > 0);
+  CHECK(c.hits == c.frames * counted.first.covered);
+  // What the second look changed is exactly where the first query alone differs from the rule:
+  // the frames repeat, as R293's case relies on, so each frame changes the same pixels.
+  Counted first_only;
+  count_ties(gpu.device, box, many, false, first_only, true);
+  REQUIRE(first_only.ran);
+  const Difference lost = compare(rule.first, first_only.first);
+  MESSAGE("copies: the first query alone differs at " << lost.ids << " pixels; "
+                                                      << c.changed_same_cluster
+                                                      << " changes stayed within one cluster");
+  CHECK(c.changed == c.frames * lost.ids);
+
+  const MeshSource sheet = sheet_mesh();
+  const f32 one[1] = {0.0f};
+  const std::span<const f32> alone(one, 1);
+  Counted sheet_rule;
+  Counted sheet_counted;
+  count_ties(gpu.device, sheet, alone, false, sheet_rule);
+  count_ties(gpu.device, sheet, alone, true, sheet_counted);
+  REQUIRE(sheet_counted.ran);
+  CHECK(compare(sheet_rule.first, sheet_counted.first).total() == 0);
+  const RayTieCounts& s = sheet_counted.counts;
+  MESSAGE("sheet: " << s.hits << " second looks, " << s.changed << " changed ("
+                    << s.changed_same_cluster << " within one cluster): rays through a shared "
+                    << "edge reported twice");
+  REQUIRE(s.frames > 0);
+  CHECK(s.hits == s.frames * sheet_counted.first.covered);
+  CHECK(s.hits > 0);
+}

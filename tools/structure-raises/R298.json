@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R298",
+  "reason": "R298: the ray path's second-look count, off: record_frame sets the view's count flag and words and reads the words back when a slot comes around (two lines); gfx.md's tie rule names the count and where its finding is",
+  "date": "2026-12-16",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.record_frame.lines": 2,
+    "page:docs/subsystems/gfx.md": 403
+  }
+}

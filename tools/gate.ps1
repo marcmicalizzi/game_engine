@@ -259,13 +259,15 @@ function Start-DevTest([string]$preset, [string]$filter, [string]$tag, [hashtabl
   if ($Jobs -gt 0) { $a += @('-Jobs', "$Jobs") }
   if ($preset -in 'msvc-minimal', 'msvc-no-ecs') { $a += '-SkipInvariantGpu' }
   $saved = @{}
-  $environment['ENGINE_GPU_LOCK_LOG'] = Join-Path $Logs "$Batch-$preset-$tag-holds.jsonl"
+  $console = Join-Path $Logs "$Batch-$preset-$tag.log"
+  $holds = Join-Path $Logs "$Batch-$preset-$tag-holds.jsonl"
+  $environment['ENGINE_GPU_LOCK_LOG'] = $holds
   foreach ($k in $environment.Keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $environment[$k]) }
   try {
     $before = Get-KeptNames $preset
-    $p = Start-GateProcess -Script $dev -Arguments $a -Log (Join-Path $Logs "$Batch-$preset-$tag.log") -WorkingDirectory $Root -NoWait
+    $p = Start-GateProcess -Script $dev -Arguments $a -Log $console -WorkingDirectory $Root -NoWait
   } finally { foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) } }
-  [pscustomobject]@{ Preset = $preset; Tag = $tag; Process = $p; Before = $before }
+  [pscustomobject]@{ Preset = $preset; Tag = $tag; Process = $p; Before = $before; Console = $console; Holds = $holds }
 }
 
 function Complete-DevTest($run) {
@@ -280,7 +282,7 @@ function Complete-DevTest($run) {
     $copied += $dst
     $keptLogs.Add(@{ Preset = $run.Preset; Path = $dst })
   }
-  [pscustomobject]@{ Exit = $code; Logs = $copied }
+  [pscustomobject]@{ Exit = $code; Logs = $copied; Tag = $run.Tag; Console = $run.Console; Holds = $run.Holds }
 }
 
 function New-WaveItem([string]$preset, [string]$filter, [string]$tag = 'suite', [switch]$Merge) {
@@ -298,7 +300,7 @@ function Invoke-Wave([object[]]$items, [string]$label, [hashtable]$environment =
     $done = $dones[$i]
     $preset = $runs[$i].Preset
     # `tests` beside the filter: how many tests the suite's kept logs hold, its reruns' included (T271).
-    $suite = [ordered]@{ ok = $false; filter = $items[$i].Filter; tests = 0; exits = @($done.Exit); logs = @($done.Logs); reruns = @(); failed = @(); gave_up = @(); incomplete = @() }
+    $suite = [ordered]@{ ok = $false; filter = $items[$i].Filter; tests = 0; exits = @($done.Exit); logs = @($done.Logs); reruns = @(); rerun_logs = @(); failed = @(); gave_up = @(); incomplete = @() }
     # The split line's device half completes the record wave one began for the same suite (T286): one
     # suite, one verdict, its state read over both halves' logs and their second looks.
     $earlier = if ($items[$i].Merge -and $script:result.suites.Contains($preset)) { $script:result.suites[$preset] } else { $null }
@@ -308,19 +310,28 @@ function Invoke-Wave([object[]]$items, [string]$label, [hashtable]$environment =
     # verdict on its tests, even beside its first half's records (as a whole suite that kept none is).
     $ownRecords = $state.Records
     foreach ($name in (Get-RerunPlan -State $state)) {
+      # A second look carries its run's tag (T291): wave one's are `rerun-<name>`, the weaker card's
+      # `weaker-card-rerun-<name>` and the device half's `device-rerun-<name>`, so a part that gives
+      # up in wave one and again as the weaker card keeps two consoles, two holds logs and two kept
+      # logs, and the second never overwrites the first's console or appends to its holds.
+      $rerunTag = if ($items[$i].Tag -eq 'suite') { "rerun-$name" } else { "$($items[$i].Tag)-rerun-$name" }
       "RERUN $preset $name alone $(Stamp)"
-      $again = Complete-DevTest (Start-DevTest $preset "^$([regex]::Escape($name))$" "rerun-$name" $environment.Clone())
+      $again = Complete-DevTest (Start-DevTest $preset "^$([regex]::Escape($name))$" $rerunTag $environment.Clone())
       $suite.exits += $again.Exit
       $suite.logs += $again.Logs
       if (-not (Test-RunExplained -Exit $again.Exit -Logs $again.Logs)) { $unexplained += $again.Exit }
       $after = Get-SuiteState -Logs $again.Logs
       $now = if ($after.Tests.Contains($name)) { $after.Tests[$name].Status } else { 'no record' }
-      "RERUN $preset ${name}: $now (exit $($again.Exit))"
+      "RERUN $preset ${name}: $now (exit $($again.Exit); tagged $rerunTag)"
       $suite.reruns += "$name`: $now"
+      # The verdict names each second look by its own logs (T291).
+      $suite.rerun_logs += , ([ordered]@{ test = $name; status = $now; exit = $again.Exit; tag = $rerunTag
+                                          console = $again.Console; holds = $again.Holds; logs = @($again.Logs) })
     }
     if ($earlier) {
       $suite.filter = "$($earlier.filter) ; $($suite.filter)"
       $suite.exits = @($earlier.exits) + @($suite.exits); $suite.logs = @($earlier.logs) + @($suite.logs); $suite.reruns = @($earlier.reruns) + @($suite.reruns)
+      $suite.rerun_logs = @($earlier.rerun_logs) + @($suite.rerun_logs)
     }
     $state = Get-SuiteState -Logs $suite.logs
     $suite.tests = $state.Tests.Count
@@ -739,7 +750,8 @@ if ($suitesGreen) {
   if (Test-Runs 'weaker-card') {
     $saved = $result.suites['msvc-debug']
     # Its own tag (T286): under 'suite' its console log and its holds were written over wave one's
-    # msvc-debug ones (gate b83's suite console is the weaker card's; its holds log holds both).
+    # msvc-debug ones (gate b83's suite console is the weaker card's; its holds log holds both). Its
+    # second looks carry it too (T291), `weaker-card-rerun-<name>`, beside wave one's `rerun-<name>`.
     Invoke-Wave @(New-WaveItem 'msvc-debug' (Get-WeakerCardFilter) 'weaker-card') 'WEAKER CARD' @{ ENGINE_GFX_TEST_DEVICE = $WeakerCard }
     $result.weaker_card = $result.suites['msvc-debug']; $result.suites['msvc-debug'] = $saved
   }

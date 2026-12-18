@@ -40,6 +40,17 @@ namespace engine::gfx {
 // first, as a ray query alone gives it. A wrong tie by design, for measurement only
 // (`renderer.trace.tie_scan=false`); zero, the default, is the rule.
 inline constexpr u32 k_ray_visibility_no_tie_scan = 1u;
+// **The second look's count** (R298; primary-rays-second-look.md, "Where a tie can exist"): the
+// pass's second entry point, `trace_count_main`, adds, once per wave, into `tie_counts`
+// (`k_tie_count_words` words for the view, host-visible, read back by the renderer when the slot
+// comes around): the hit pixels, each of which takes the second look; the pixels the second look
+// changed; and of them, those whose winner is the first hit's own cluster (another triangle of
+// it). The picture is the rule's: it only adds. With the count off the pass is the base's program.
+inline constexpr u32 k_tie_count_hits = 0u;
+inline constexpr u32 k_tie_count_changed = 1u;
+inline constexpr u32 k_tie_count_changed_same_cluster = 2u;
+inline constexpr u32 k_tie_count_frame = 3u;  // the renderer's: frame index + 1, 0 for none
+inline constexpr u32 k_tie_count_words = 4u;
 
 // Mirrors RayVisibilityParams in ray_visibility.slang. 272 bytes.
 struct RayVisibilityParams {
@@ -64,7 +75,8 @@ struct RayVisibilityParams {
   u64 hit_entries = 0;  // u32[]: compact geometry index to original visible entry; 0: direct
   MaskTables masks;     // 0: no alpha-tested material in the frame
   u32 flags = 0;        // k_ray_visibility_no_tie_scan; 0 is the tie rule
-  u32 pad_[3] = {};
+  u32 pad_ = 0;
+  u64 tie_counts = 0;  // u32[k_tie_count_words] for this view (R298, in R293's pad); 0: none
 };
 static_assert(sizeof(RayVisibilityParams) == 272);
 

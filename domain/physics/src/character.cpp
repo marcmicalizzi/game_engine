@@ -13,6 +13,8 @@
 #include <bit>
 #include <cfloat>
 #include <cmath>
+#include <memory>
+#include <utility>
 
 namespace engine::physics {
 
@@ -103,9 +105,10 @@ bool valid_config(const CharacterConfig& c) noexcept {
 // it stands" and what a ground query returns. Null, with the backend's sentence logged, on failure.
 JPH::RefConst<JPH::Shape> standing_capsule(f32 height, f32 radius) {
   const f32 half_cylinder = 0.5f * (height - 2.0f * radius);
+  const JPH::Ref<JPH::Shape> capsule =
+      new JPH::CapsuleShape(half_cylinder, radius);  // engine-lint: allow-raw-new a Jolt Ref
   JPH::RotatedTranslatedShapeSettings shape_settings(JPH::Vec3(0.0f, 0.5f * height, 0.0f),
-                                                     JPH::Quat::sIdentity(),
-                                                     new JPH::CapsuleShape(half_cylinder, radius));
+                                                     JPH::Quat::sIdentity(), capsule.GetPtr());
   const JPH::ShapeSettings::ShapeResult shape = shape_settings.Create();
   if (shape.HasError()) {
     ENGINE_LOG_ERROR(log_physics, "character shape build failed",
@@ -199,10 +202,7 @@ CharacterBody::CharacterBody() noexcept = default;
 
 CharacterBody::~CharacterBody() { destroy(); }
 
-void CharacterBody::destroy() noexcept {
-  delete impl_;
-  impl_ = nullptr;
-}
+void CharacterBody::destroy() noexcept { impl_.reset(); }
 
 const CharacterConfig& CharacterBody::config() const noexcept {
   static const CharacterConfig k_none;
@@ -220,7 +220,8 @@ Status CharacterBody::create(World& world, const CharacterConfig& config, WorldP
   if (standing == nullptr || (config.crouch_height > 0.0f && crouching == nullptr))
     return Status::BackendError;
 
-  JPH::Ref<JPH::CharacterVirtualSettings> settings = new JPH::CharacterVirtualSettings();
+  JPH::Ref<JPH::CharacterVirtualSettings> settings =
+      new JPH::CharacterVirtualSettings();  // engine-lint: allow-raw-new a Jolt Ref
   settings->mShape = standing;
   settings->mMaxSlopeAngle = config.max_slope_deg * k_degrees_to_radians;
   settings->mMass = config.mass;
@@ -229,15 +230,15 @@ Status CharacterBody::create(World& world, const CharacterConfig& config, WorldP
   // wall's normal leans.
   settings->mSupportingVolume = JPH::Plane(JPH::Vec3::sAxisY(), -config.radius);
 
-  Impl* impl = new Impl();
+  auto impl = std::make_unique<Impl>();
   impl->system = &world.impl_->system;
-  impl->temp = world.impl_->temp_allocator;
+  impl->temp = world.impl_->temp_allocator.get();
   impl->config = config;
   impl->standing = standing;
   impl->crouching = crouching;
   impl->dt = 1.0f / static_cast<f32>(config.step_hz);
-  impl->character =
-      new JPH::CharacterVirtual(settings, to_jph(feet), JPH::Quat::sIdentity(), 0, impl->system);
+  impl->character = new JPH::CharacterVirtual(  // engine-lint: allow-raw-new a Jolt Ref
+      settings, to_jph(feet), JPH::Quat::sIdentity(), 0, impl->system);
   impl->character->SetListener(&impl->listener);
   // Walking down a slope keeps the feet on it (the stick-to-floor sweep reaches at least a step
   // down, and half a metre, the backend's own default, on anything shallower), and walking into a
@@ -248,7 +249,7 @@ Status CharacterBody::create(World& world, const CharacterConfig& config, WorldP
   impl->character->RefreshContacts(impl->broad_phase_filter(), impl->object_filter(), {}, {},
                                    *impl->temp);
   impl->hash = hash_character_state(hash_combine(k_hash_seed, config.id), impl->state());
-  impl_ = impl;
+  impl_ = std::move(impl);
   return Status::Ok;
 }
 

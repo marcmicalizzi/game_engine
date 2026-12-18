@@ -538,8 +538,10 @@ function Get-OccupancyStepVerdict($Entries) {
   finds none and decodes its textures (bench.md, "Frame budgets": the erg's pairing that lied); the bounded wait for a quiet
   machine comes before each. Each flight's folder is `<Dir>/pair/<side>-<n>` and its raw files are
   deleted in a `finally`, as the gate flight's are. -KeptDir is read as the budgets read it
-  (Read-KeptBinary: its kept.json, its budgets decided green, its engine-view the bytes it names); one
-  that is no reference flies nothing and leaves the limit's state. The kept binary's chain for this
+  (Read-KeptBinary: its kept.json, its budgets decided green, its engine-view the bytes it
+  names), and then by its occupancy column (T328: refused when the kept gate held it red, or
+  when the record keeps none); one that is no reference flies nothing and leaves the limit's
+  state. The kept binary's chain for this
   flight is its kept.json's `budgets.pair_chains["occupancy:<id>"]` (tools/gate.ps1 writes it there,
   so tools/after-gate.ps1 keeps it with no change of its own).
 #>
@@ -548,6 +550,9 @@ function Invoke-OccupancyPair {
   $p = [ordered]@{ against = ''; kept_sha256 = ''; verdict = 'busy'; why = ''; chain = 0; rows = @(); flights = @(); state_before = $Before; state = $Before }
   $k = Read-KeptBinary -Dir $KeptDir
   if (-not $k.Ok) { $p.why = "not paired: $($k.Why)"; return $p }
+  # A binary merged by hand past an occupancy red is no reference for this pair (T328); the budgets'
+  # pair reads it as before.
+  if (-not $k.OccupancyOk) { $p.why = "not paired: $($k.OccupancyWhy)"; return $p }
   $p.against = $k.Said; $p.kept_sha256 = $k.Sha256
   $key = "occupancy:$Id"
   $p.chain = if ($k.PairChains.ContainsKey($key)) { [int]$k.PairChains[$key] } else { 0 }

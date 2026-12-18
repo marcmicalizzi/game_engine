@@ -413,6 +413,10 @@ struct ResolvedSettings {
   // The field kinds out of the ray path's primary structures (`renderer.trace.field_out`, R321;
   // frame-waits-on-the-card.md, "The walk without the sward"): a wrong picture by design.
   bool trace_field_out = false;
+  // R298: the second look counted (`renderer.trace.tie_count`; primary-rays-second-look.md, "Where
+  // a tie can exist"): every hit, the pixels the look changed, and of them those within one
+  // cluster.
+  bool trace_tie_count = false;
   // The frame draws the sun's cascaded shadow maps and the resolve filters them: `Cascaded`, or
   // `Auto` on a device without ray queries, on a path that rasterizes the picture into the
   // visibility buffer in one list per pass (hw, vertex). Together with `shadows` only in the

@@ -658,7 +658,7 @@ constexpr gfx::BufferUsage k_target_buffer_usage =
 // exactly the size and layout they have always been. The pyramid and the depth image are laid out
 // here and made only when wanted (`ensure`).
 bool SceneRenderer::Targets::create(const gfx::Device& device, const ViewSet& set, bool want_hiz,
-                                    bool want_depth, std::string* error) {
+                                    bool want_depth, bool want_sun_mask, std::string* error) {
   destroy(device);
   width = set.source_width();
   height = set.source_height();
@@ -700,9 +700,11 @@ bool SceneRenderer::Targets::create(const gfx::Device& device, const ViewSet& se
   half_words = 0;
   for (u32 v = 0; v < set.size(); ++v) {
     views[v].half_offset = half_words;
-    // R283: or the sun pass's mask, a bit a pixel, whichever is the more words.
-    half_words += std::max(gfx::half_rate_blocks(views[v].width, views[v].height),
-                           gfx::sun_pass_words(views[v].width, views[v].height));
+    // R283, R288: and behind them the sun pass's mask, a bit a pixel, where the renderer runs the
+    // sun pass, so a frame that runs both keeps both answers (`sun_pass_mask` in
+    // visibility_resolve.slang finds it from the region); without the switch, the blocks alone.
+    half_words += gfx::half_rate_blocks(views[v].width, views[v].height);
+    if (want_sun_mask) half_words += gfx::sun_pass_words(views[v].width, views[v].height);
   }
   hiz_levels.resize(level_base);
   hiz_words = hiz_elements;
@@ -1034,8 +1036,12 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
                             stat_blocks_[slot], error);
     if (ok) std::memset(stat_blocks_[slot].mapped, 0, stat_bytes);
     if (ok && resolved_.ray_path) {
-      ok = gfx::create_buffer(device, sizeof(gfx::RayVisibilityParams) * views, k_address, true,
-                              ray_params_[slot], error);
+      // Behind every view's parameters, every view's R298 count words (scene_renderer_ties.cpp).
+      ok = gfx::create_buffer(
+          device,
+          (sizeof(gfx::RayVisibilityParams) + sizeof(u32) * gfx::k_tie_count_words) * u64{views},
+          k_address, true, ray_params_[slot], error);
+      if (ok) std::memset(ray_params_[slot].mapped, 0, ray_params_[slot].size);
     }
   }
   if (!ok) {
@@ -1158,7 +1164,8 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   }
   if (!recorded || !scene.bake_shadow_coverage(shaders_, error) ||
       !scene.bake_micromaps(shaders_, error) ||
-      !targets_.create(device, views_, targets_hiz_wanted(), targets_depth_wanted(), error) ||
+      !targets_.create(device, views_, targets_hiz_wanted(), targets_depth_wanted(),
+                       (resolve_diagnose_ & gfx::k_resolve_diagnose_sun_pass) != 0u, error) ||
       !create_color_target(error) || !create_shadow_maps(error) || !create_motion(error)) {
     destroy();
     return false;
@@ -1889,7 +1896,7 @@ bool SceneRenderer::create_pipelines(std::string* error, bool take_early) {
     if (trace == nullptr) return false;
     const gfx::DescriptorSetLayoutHandle set_layout = bindless.layout();
     if (!gfx::create_compute_pipeline(
-            device, trace->module, "trace_main",
+            device, trace->module, resolved_.trace_tie_count ? "trace_count_main" : "trace_main",
             std::span<const gfx::DescriptorSetLayoutHandle>(&set_layout, 1), sizeof(u64),
             pipelines_.trace, error)) {
       return false;
@@ -2364,7 +2371,8 @@ bool SceneRenderer::resize(u32 width, u32 height, std::string* error) {
   if (!views_.build(desc_.views, width_, height_, error)) return false;
   fill_view_layout();
   // What the current settings read (a frame that asks for more makes it then: `Targets::ensure`).
-  if (!targets_.create(*device_, views_, targets_hiz_wanted(), targets_depth_wanted(), error) ||
+  if (!targets_.create(*device_, views_, targets_hiz_wanted(), targets_depth_wanted(),
+                       (resolve_diagnose_ & gfx::k_resolve_diagnose_sun_pass) != 0u, error) ||
       !create_color_target(error)) {
     return false;
   }
@@ -4610,6 +4618,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
       counts[gfx::k_hidden_frame] = static_cast<u32>(frame.frame_index) + 1u;
     }
   }
+  fold_tie_counts(slot, frame.frame_index);  // R298's count, as the occlusion counters above
 
   // ---- a shading rate by region (R126; renderer.md, "A shading rate by region") --------------
   // The sun's ray once per 2x2 block of one pair in the frame's sides, by a quarter-size pass
@@ -4623,13 +4632,14 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   gfx::RgBuffer rg_half{};  // the answers, in the graph while the pass is recorded
   gfx::RgBuffer rg_gi{};  // the world-space cache (R69), in the graph while its passes are recorded
   // R283: the sun pass, every frame whose resolve was made to read it and shades (the shaded
-  // picture or the shadow view, the two that ask the sun); it writes where the half pass would, so
-  // the two never run together and the half pass stands aside.
+  // picture or the shadow view, the two that ask the sun). R288: the half pass keeps its columns
+  // beside it — first, in a pass of its own — and the sun pass leaves the blocks it took alone, so
+  // the switch moves no pixel of a wide frame's sides (`sun_pass_said_blocked`).
   const bool sun_on = !direct && (resolve_diagnose_ & gfx::k_resolve_diagnose_sun_pass) != 0u &&
                       pipelines_.sun_pass.pipeline.valid() &&
                       (shade_mode == static_cast<u32>(gfx::ResolveMode::Shaded) ||
                        shade_mode == static_cast<u32>(gfx::ResolveMode::Shadow));
-  bool half_on = !sun_on && !direct && shadows && (!csm || resolved_.hybrid) &&
+  bool half_on = !direct && shadows && (!csm || resolved_.hybrid) &&
                  pipelines_.half_sun.pipeline.valid() && (half_sides > 0.0f || half_centre) &&
                  (shade_mode == static_cast<u32>(gfx::ResolveMode::Shaded) ||
                   shade_mode == static_cast<u32>(gfx::ResolveMode::Shadow));
@@ -5194,10 +5204,17 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
       resolve.half_x0 = half_windows[v].x0;
       resolve.half_x1 = half_windows[v].x1;
     }
+    if (sun_on) {
+      resolve.half_sun = targets_.half.address + target.half_offset * sizeof(u32);  // R283
+      // R288: a view the half pass leaves at full rate names every column full rate, so neither
+      // the sun pass nor the resolve reads a block of it (`half_sun_answer`).
+      if (!half_on || half_windows[v].columns == 0) {
+        resolve.half_x0 = 0;
+        resolve.half_x1 = target.width;
+      }
+    }
     // The world-space cache (R69): what the sample and fold passes read from this same block, and
     // what the resolve's ambient reads (`scene_ambient`, material.slang).
-    if (sun_on)
-      resolve.half_sun = targets_.half.address + target.half_offset * sizeof(u32);  // R283
     if (gi_on) {
       resolve.gi_cells = gi_cache_.address;
       resolve.gi_flags = gi_flags;
@@ -5274,6 +5291,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
       if (frame_fade > 0.0f && scene.has_masked()) ray.masks.fade = scene.fade_address(v);
       ray.caster_base = casters ? scene.visible_base(0, gfx::k_caster_run) : ~u32{0};
       ray.flags = resolved_.trace_tie_scan ? 0u : gfx::k_ray_visibility_no_tie_scan;  // R293
+      set_tie_count(ray, slot, v);                                                    // R298
       vf.ray_address = ray_params_[slot].address + sizeof(gfx::RayVisibilityParams) * v;
       std::memcpy(static_cast<u8*>(ray_params_[slot].mapped) + sizeof(gfx::RayVisibilityParams) * v,
                   &ray, sizeof(ray));
@@ -7608,38 +7626,45 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     // answer per block that the resolve takes instead of tracing. A pass of its own, not three
     // lanes of a quad masked off, because a masked lane saves no warp time. **The sun pass** (R283,
     // docs/experiments/resolve-in-passes.md) is the same pass at every pixel, a thread a pixel and
-    // a bit a pixel, recorded here in its place, timed in the same bucket.
+    // a bit a pixel, recorded here in its place, timed in the same bucket — or, where the half pass
+    // also runs (R288), after it.
     if (half_on || sun_on) {
       rg_half = graph.import_buffer("half sun", targets_.half);
+      // What both passes read: the visibility, what a receiver's reconstruction reads, and the
+      // frame's structures. Called by each setup, which runs here; no body holds it.
+      const auto sun_reads = [&](gfx::PassBuilder& b) {
+        b.read(rg_vis, gfx::Access::ComputeRead);
+        if (cull_on && deform_on) b.read(rg_pair_entries, gfx::Access::ComputeRead);
+        if (occlusion) b.read(rg_hiz, gfx::Access::ComputeRead);  // the tiles' coverage
+        if (deform_on) {
+          b.read(rg_pool, gfx::Access::ComputeRead);
+          b.read(rg_slots, gfx::Access::ComputeRead);
+        }
+        // A deformed receiver's normals (D2), which the reconstruction reads as the resolve does:
+        // undeclared, the pass read them before the frame's normal pass had finished (R283).
+        if (rg_normals.valid()) b.read(rg_normals, gfx::Access::ComputeRead);
+        read_scene(b, gfx::Access::ComputeRead, true);
+        if (fading) b.read(rg_fade, gfx::Access::ComputeRead);
+        b.read(rg_visible, gfx::Access::ComputeRead);  // a masked candidate's pair (R186 A1)
+        b.read(rt.tlas, gfx::Access::RayQueryRead);
+        b.read(rt.hit_entries, gfx::Access::ComputeRead);
+        b.read(rt.blas_data, gfx::Access::RayQueryRead);
+        read_clas(b, gfx::Access::RayQueryRead);
+        if (rt_cache) b.read(rt.cache_slots, gfx::Access::RayQueryRead);
+      };
+      // The half pass where it runs; else the sun pass alone, R283's frame as it was.
       graph.add_pass(
           "half sun", gfx::PassKind::Compute,
           [&](gfx::PassBuilder& b) {
-            b.read(rg_vis, gfx::Access::ComputeRead);
-            if (cull_on && deform_on) b.read(rg_pair_entries, gfx::Access::ComputeRead);
-            if (occlusion) b.read(rg_hiz, gfx::Access::ComputeRead);  // the tiles' coverage
-            if (deform_on) {
-              b.read(rg_pool, gfx::Access::ComputeRead);
-              b.read(rg_slots, gfx::Access::ComputeRead);
-            }
-            // A deformed receiver's normals (D2), which the reconstruction reads as the resolve does:
-            // undeclared, the pass read them before the frame's normal pass had finished (R283).
-            if (rg_normals.valid()) b.read(rg_normals, gfx::Access::ComputeRead);
-            read_scene(b, gfx::Access::ComputeRead, true);
-            if (fading) b.read(rg_fade, gfx::Access::ComputeRead);
-            b.read(rg_visible, gfx::Access::ComputeRead);  // a masked candidate's pair (R186 A1)
-            b.read(rt.tlas, gfx::Access::RayQueryRead);
-            b.read(rt.hit_entries, gfx::Access::ComputeRead);
-            b.read(rt.blas_data, gfx::Access::RayQueryRead);
-            read_clas(b, gfx::Access::RayQueryRead);
-            if (rt_cache) b.read(rt.cache_slots, gfx::Access::RayQueryRead);
+            sun_reads(b);
             b.write(rg_half, gfx::Access::ComputeWrite);
           },
           [&](gfx::CommandList cb, gfx::RenderGraph&) {
-            const gfx::ComputePipeline& pass = sun_on ? pipelines.sun_pass : pipelines.half_sun;
+            const gfx::ComputePipeline& pass = half_on ? pipelines.half_sun : pipelines.sun_pass;
             cb.bind_pipeline(gfx::BindPoint::Compute, pass.pipeline);
             bindless.bind(cb, gfx::BindPoint::Compute);
             timer.begin(cb, "half sun");
-            for (u32 v = 0; v < views && sun_on; ++v) {
+            for (u32 v = 0; v < views && !half_on; ++v) {
               cb.push_constants(pass.layout, gfx::ShaderStage::Compute, 0, sizeof(u64),
                                 &view_frames[v].resolve_address);
               cb.dispatch(gfx::sun_pass_words_per_row(view_frames[v].width),
@@ -7657,6 +7682,31 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
             }
             timer.end(cb);
           });
+      // **The sun pass beside the half pass** (R288): a pass of its own after it, because it reads
+      // the blocks the half pass wrote (`half_sun_answer`) to leave the pixels they answer alone,
+      // and the graph orders that read behind the write; it writes only the mask behind the
+      // blocks. Timed in the same bucket, so `gpu_half_sun` is the two together.
+      if (half_on && sun_on) {
+        graph.add_pass(
+            "sun pass", gfx::PassKind::Compute,
+            [&](gfx::PassBuilder& b) {
+              sun_reads(b);
+              b.write(rg_half, gfx::Access::ComputeReadWrite);
+            },
+            [&](gfx::CommandList cb, gfx::RenderGraph&) {
+              cb.bind_pipeline(gfx::BindPoint::Compute, pipelines.sun_pass.pipeline);
+              bindless.bind(cb, gfx::BindPoint::Compute);
+              timer.begin(cb, "half sun");
+              for (u32 v = 0; v < views; ++v) {
+                cb.push_constants(pipelines.sun_pass.layout, gfx::ShaderStage::Compute, 0,
+                                  sizeof(u64), &view_frames[v].resolve_address);
+                cb.dispatch(
+                    gfx::sun_pass_words_per_row(view_frames[v].width),
+                    (view_frames[v].height + gfx::k_sun_pass_rows - 1) / gfx::k_sun_pass_rows, 1);
+              }
+              timer.end(cb);
+            });
+      }
     }
     // **Indirect light: the world-space cache** (R69; renderer.md, "Indirect light: the
     // world-space cache"): every view's sample pass — its sampled pixels touch their cells and
