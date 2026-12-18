@@ -135,7 +135,8 @@ LiveLevelCover live_level_cover(const LiveLevelGrid& grid, const LiveLevelPyrami
   const u32 extent = std::max(x1 - x0 + 1, z1 - z0 + 1);
   const u32 top = pyramid.width.size() - 1;
   u32 level = 0;
-  while (level < top && (u32{1} << level) < extent) ++level;
+  while (level < top && (u32{1} << level) < extent)
+    ++level;
   cover.level = level;
   cover.x0 = x0 >> level;
   cover.x1 = x1 >> level;
@@ -167,8 +168,7 @@ f32 live_transition_error(const LiveLevelGrid& grid, const LiveLevelPyramid& pyr
   return std::max(built_error, span);
 }
 
-void build_live_level_index(std::span<const geometry::ClusterLodDesc> built,
-                            LiveLevelIndex& out) {
+void build_live_level_index(std::span<const geometry::ClusterLodDesc> built, LiveLevelIndex& out) {
   out.children.clear();
   out.made.clear();
   out.runs.clear();
@@ -219,15 +219,13 @@ void build_live_level_index(std::span<const geometry::ClusterLodDesc> built,
   }
   // By the deepest child: a child's own transition made it, so its deepest child is shallower
   // and it comes first.
-  std::stable_sort(out.runs.begin(), out.runs.end(),
-                   [](const LiveLevelRun& a, const LiveLevelRun& b) noexcept {
-                     return a.depth < b.depth;
-                   });
+  std::stable_sort(
+      out.runs.begin(), out.runs.end(),
+      [](const LiveLevelRun& a, const LiveLevelRun& b) noexcept { return a.depth < b.depth; });
 }
 
 void fit_live_levels(const LiveLevelGrid& grid, const LiveLevelPyramid& pyramid,
-                     const LiveLevelIndex& index,
-                     std::span<const geometry::ClusterLodDesc> built,
+                     const LiveLevelIndex& index, std::span<const geometry::ClusterLodDesc> built,
                      std::span<geometry::ClusterLodDesc> fitted) noexcept {
   if (built.size() != index.cluster_count || fitted.size() != index.cluster_count) return;
   // Each transition's span, read by both its sides from the same sphere and error bits.
@@ -245,8 +243,10 @@ void fit_live_levels(const LiveLevelGrid& grid, const LiveLevelPyramid& pyramid,
     f32 value = fitted[index.children[run.first]].parent_error;
     for (u32 k = run.first; k < run.end; ++k)
       value = std::max(value, fitted[index.children[k]].own_error);
-    for (u32 k = run.first; k < run.end; ++k) fitted[index.children[k]].parent_error = value;
-    for (u32 k = run.made_first; k < run.made_end; ++k) fitted[index.made[k]].own_error = value;
+    for (u32 k = run.first; k < run.end; ++k)
+      fitted[index.children[k]].parent_error = value;
+    for (u32 k = run.made_first; k < run.made_end; ++k)
+      fitted[index.made[k]].own_error = value;
   }
 }
 }  // namespace engine::water

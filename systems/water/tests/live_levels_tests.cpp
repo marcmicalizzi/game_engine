@@ -2,9 +2,8 @@
 // docs/experiments/live-grid-levels.md): the per-cell range the pool's water stage can stand a
 // vertex in, the pyramid over it, a sphere's cover, and a grid's DAG with its errors fitted, which
 // keeps the DAG's two properties under any state and bounds what a coarse cluster loses. No device.
-#include <systems/water/live_levels.h>
-
 #include <domain/geometry/cluster_lod.h>
+#include <systems/water/live_levels.h>
 
 #include <doctest/doctest.h>
 
@@ -255,9 +254,9 @@ TEST_CASE("live levels: a grid's DAG with its errors fitted stays a DAG under an
   grid_mesh(grid, -0.45f, positions, indices);
   geometry::ClusterLodMesh built;
   std::string error;
-  REQUIRE_MESSAGE(geometry::build_cluster_lod(positions, indices, geometry::ClusterLodOptions{},
-                                              built, &error),
-                  error);
+  REQUIRE_MESSAGE(
+      geometry::build_cluster_lod(positions, indices, geometry::ClusterLodOptions{}, built, &error),
+      error);
   REQUIRE(built.level_cluster_counts.size() >= 3);  // a flat grid simplifies to a few levels
   const u32 cells = 64u * 64u;
   Vector<f32> bed(cells, 0.0f);
@@ -344,7 +343,7 @@ TEST_CASE("live levels: a grid's DAG with its errors fitted stays a DAG under an
   // falls as far as the builder lets it; the dam's 0.45 m front and the bowl's shore keep their
   // finest clusters where they are, so both draw more.
   MESSAGE("triangles of the 0.1 m cut: still " << triangles_at[0] << ", dam " << triangles_at[1]
-                                                << ", bowl " << triangles_at[2]);
+                                               << ", bowl " << triangles_at[2]);
   CHECK(triangles_at[0] < triangles_at[1]);
   CHECK(triangles_at[0] < triangles_at[2]);
 }
@@ -364,9 +363,9 @@ TEST_CASE("live levels: a still lake keeps the builder's errors; one level is un
   CHECK(pyramid.texels.back().lo == 0.0f);
   CHECK(pyramid.texels.back().hi == 0.0f);
   geometry::ClusterLodMesh built;
-  REQUIRE_MESSAGE(geometry::build_cluster_lod(positions, indices, geometry::ClusterLodOptions{},
-                                              built, &error),
-                  error);
+  REQUIRE_MESSAGE(
+      geometry::build_cluster_lod(positions, indices, geometry::ClusterLodOptions{}, built, &error),
+      error);
   std::vector<geometry::ClusterLodDesc> fitted(built.lod.size());
   const std::span<const geometry::ClusterLodDesc> built_table(built.lod.data(), built.lod.size());
   LiveLevelIndex index;
@@ -388,7 +387,7 @@ TEST_CASE("live levels: a still lake keeps the builder's errors; one level is un
   REQUIRE_MESSAGE(geometry::build_cluster_lod(positions, indices, one, finest, &error), error);
   std::vector<geometry::ClusterLodDesc> fitted_finest(finest.lod.size());
   const std::span<const geometry::ClusterLodDesc> finest_table(finest.lod.data(),
-                                                              finest.lod.size());
+                                                               finest.lod.size());
   LiveLevelIndex finest_index;
   build_live_level_index(finest_table, finest_index);
   CHECK(finest_index.runs.empty());  // every parent terminal: no transition
@@ -406,9 +405,9 @@ TEST_CASE("live levels: a coarse cluster lies within its fitted error of the fin
   grid_mesh(grid, -0.65f, positions, indices);
   std::string error;
   geometry::ClusterLodMesh lod;
-  REQUIRE_MESSAGE(geometry::build_cluster_lod(positions, indices, geometry::ClusterLodOptions{},
-                                              lod, &error),
-                  error);
+  REQUIRE_MESSAGE(
+      geometry::build_cluster_lod(positions, indices, geometry::ClusterLodOptions{}, lod, &error),
+      error);
   Vector<f32> bed(64u * 64u, 0.0f);
   Vector<f32> depth(64u * 64u, 0.0f);
   Vector<f32> level(64u * 64u, 0.0f);
@@ -432,8 +431,8 @@ TEST_CASE("live levels: a coarse cluster lies within its fitted error of the fin
   // and the f64 interpolation's, both far under 1e-6 m.
   constexpr f64 k_slack = 1.0e-6;
   u32 checked = 0;
-  f64 largest = 0.0;      // the largest difference met
-  u32 over_built = 0;     // points the builder's own error would not have covered
+  f64 largest = 0.0;   // the largest difference met
+  u32 over_built = 0;  // points the builder's own error would not have covered
   for (u32 c = 0; c < lod.lod.size(); ++c) {
     if (lod.lod[c].level == 0) continue;
     const geometry::ClusterDesc& desc = lod.mesh.clusters[c];
@@ -474,8 +473,8 @@ TEST_CASE("live levels: a coarse cluster lies within its fitted error of the fin
       }
     }
   }
-  MESSAGE("points checked " << checked << ", largest difference " << largest << " m, "
-                            << over_built << " beyond the builder's own error");
+  MESSAGE("points checked " << checked << ", largest difference " << largest << " m, " << over_built
+                            << " beyond the builder's own error");
   CHECK(checked > 0);
   // The case's teeth: with the builder's errors (the fit taken out) the step's 0.3 m lies beyond
   // them at some point, by more than five orders of magnitude of the slack.
