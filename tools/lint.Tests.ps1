@@ -772,18 +772,18 @@ void release(Body* b) { if (b->drop() == 0) delete b; }  // engine-lint: allow-r
 
   # The Pending list (roadmap T369): the owners T15's count found are reported and do not fail.
   $root = New-Fixture
-  Set-FixtureFile $root 'domain/nav/src/crowd.cpp' "namespace engine::nav {`nstruct Impl {};`nImpl* make() { return new Impl(); }`n}`n"
+  Set-FixtureFile $root 'systems/renderer/src/reconstruction_pass.cpp' "namespace engine::renderer {`nstruct Impl {};`nImpl* make() { return new Impl(); }`n}`n"
   $result = Invoke-Lint $root
   Test-That 'a raw new in a file on the Pending list is reported as known and does not fail' {
-    $result.Code -eq 0 -and $result.Out.Contains('known violation') -and $result.Out.Contains('domain/nav/src/crowd.cpp:3: [raw-new]')
+    $result.Code -eq 0 -and $result.Out.Contains('known violation') -and $result.Out.Contains('systems/renderer/src/reconstruction_pass.cpp:3: [raw-new]')
   }
 
   # A Pending list only shrinks: an entry whose file the rule finds nothing in any more is refused,
   # and on the repository the lists are written for (a copy of the lint run with its own root), an
   # entry whose file is gone.
   $root = New-Fixture
-  Set-FixtureFile $root 'domain/nav/src/crowd.cpp' "#include <memory>`nnamespace engine::nav {`nstruct Impl {};`nstd::unique_ptr<Impl> make() { return std::make_unique<Impl>(); }`n}`n"
-  Test-Reports 'a raw-new Pending entry whose file is mended is refused' $root 'domain/nav/src/crowd.cpp: [raw-new] is on the rule''s Pending list and the rule finds nothing in it any more'
+  Set-FixtureFile $root 'systems/renderer/src/reconstruction_pass.cpp' "#include <memory>`nnamespace engine::renderer {`nstruct Impl {};`nstd::unique_ptr<Impl> make() { return std::make_unique<Impl>(); }`n}`n"
+  Test-Reports 'a raw-new Pending entry whose file is mended is refused' $root 'systems/renderer/src/reconstruction_pass.cpp: [raw-new] is on the rule''s Pending list and the rule finds nothing in it any more'
 
   $root = New-Fixture
   New-Item -ItemType Directory -Force -Path (Join-Path $root 'tools') | Out-Null

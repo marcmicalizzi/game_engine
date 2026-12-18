@@ -17,6 +17,8 @@
 
 #include <cmath>
 #include <cstring>
+#include <memory>
+#include <utility>
 
 namespace engine::nav {
 namespace {
@@ -197,14 +199,13 @@ Status NavMesh::init(const NavMeshOptions& options) {
     return Status::LimitReached;
   }
 
-  auto* impl = new Impl();
+  auto impl = std::make_unique<Impl>();
   impl->options = options;
   impl->mesh = dtAllocNavMesh();
   impl->query = dtAllocNavMeshQuery();
   if (impl->mesh == nullptr || impl->query == nullptr) {
     if (impl->mesh != nullptr) dtFreeNavMesh(impl->mesh);
     if (impl->query != nullptr) dtFreeNavMeshQuery(impl->query);
-    delete impl;
     return Status::BackendError;
   }
 
@@ -219,18 +220,16 @@ Status NavMesh::init(const NavMeshOptions& options) {
   if (dtStatusFailed(impl->mesh->init(&nav_params))) {
     dtFreeNavMesh(impl->mesh);
     dtFreeNavMeshQuery(impl->query);
-    delete impl;
     return Status::BackendError;
   }
   if (dtStatusFailed(impl->query->init(impl->mesh, static_cast<int>(options.max_search_nodes)))) {
     dtFreeNavMesh(impl->mesh);
     dtFreeNavMeshQuery(impl->query);
-    delete impl;
     return Status::BackendError;
   }
   impl->path_scratch.resize(options.max_path_polys);
   impl->links.reserve(options.max_off_mesh_links);
-  impl_ = impl;
+  impl_ = std::move(impl);
   return Status::Ok;
 }
 
@@ -239,8 +238,7 @@ void NavMesh::shutdown() noexcept {
   // dtNavMesh frees every tile it owns (DT_TILE_FREE_DATA) in its destructor.
   if (impl_->query != nullptr) dtFreeNavMeshQuery(impl_->query);
   if (impl_->mesh != nullptr) dtFreeNavMesh(impl_->mesh);
-  delete impl_;
-  impl_ = nullptr;
+  impl_.reset();
 }
 
 const NavMeshOptions& NavMesh::options() const noexcept {

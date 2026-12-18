@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T343",
+  "reason": "bench.md gains the measured cost of Nsight's own export beside the read's cost it completes (T343)",
+  "date": "2026-12-16",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/bench.md": 1452
+  }
+}
