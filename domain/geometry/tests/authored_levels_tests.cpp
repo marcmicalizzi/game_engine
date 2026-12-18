@@ -442,7 +442,7 @@ TEST_CASE("geometry: validate_cluster_lod accepts a caster rung and refuses a br
   for (const u32 i : indices)
     source.push_back(i);
   for (const u32 i : indices)
-    source.push_back(i + positions.size());
+    source.push_back(i + static_cast<u32>(positions.size()));
   CHECK_MESSAGE(validate_cluster_lod(merged, source, &why), why);
   u32 first_rung = ~0u;
   for (u32 c = 0; c < part_of_cluster.size() && first_rung == ~0u; ++c)
