@@ -953,7 +953,7 @@ TEST_CASE("renderer: renderer.sward.canopy_lai darkens a field pixel by its dept
   u32 asked = 0, bare_changed = 0, tip_changed = 0, mid_darker = 0, root_darker = 0;
   for (u32 px = 0; px < k_width * k_height; ++px) {
     if (instance_at(none, px) != k_cube || none.frame.color[u64{px} * 4] != 255) continue;
-    const u64 r = u64{px} * 4;
+    const u32 r = px * 4;
     asked += 1;
     bare_changed += p_bare.frame.color[r] != 255 ? 1u : 0u;
     tip_changed += p_tip.frame.color[r] != 255 ? 1u : 0u;
@@ -998,7 +998,7 @@ TEST_CASE("renderer: renderer.sward.canopy_lai darkens a field pixel by its dept
   u32 mid_off = 0, root_off = 0;
   for (u32 px = 0; px < k_width * k_height; ++px) {
     if (instance_at(none, px) != k_cube || none.frame.color[u64{px} * 4] != 255) continue;
-    const u64 r = u64{px} * 4;
+    const u32 r = px * 4;
     mid_off += off_by(p_mid.frame.color[r], t_mid);
     root_off += off_by(p_root.frame.color[r], t_root);
   }
