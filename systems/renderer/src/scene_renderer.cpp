@@ -1036,8 +1036,12 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
                             stat_blocks_[slot], error);
     if (ok) std::memset(stat_blocks_[slot].mapped, 0, stat_bytes);
     if (ok && resolved_.ray_path) {
-      ok = gfx::create_buffer(device, sizeof(gfx::RayVisibilityParams) * views, k_address, true,
-                              ray_params_[slot], error);
+      // Behind every view's parameters, every view's R298 count words (scene_renderer_ties.cpp).
+      ok = gfx::create_buffer(
+          device,
+          (sizeof(gfx::RayVisibilityParams) + sizeof(u32) * gfx::k_tie_count_words) * u64{views},
+          k_address, true, ray_params_[slot], error);
+      if (ok) std::memset(ray_params_[slot].mapped, 0, ray_params_[slot].size);
     }
   }
   if (!ok) {
@@ -1892,7 +1896,7 @@ bool SceneRenderer::create_pipelines(std::string* error, bool take_early) {
     if (trace == nullptr) return false;
     const gfx::DescriptorSetLayoutHandle set_layout = bindless.layout();
     if (!gfx::create_compute_pipeline(
-            device, trace->module, "trace_main",
+            device, trace->module, resolved_.trace_tie_count ? "trace_count_main" : "trace_main",
             std::span<const gfx::DescriptorSetLayoutHandle>(&set_layout, 1), sizeof(u64),
             pipelines_.trace, error)) {
       return false;
@@ -4614,6 +4618,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
       counts[gfx::k_hidden_frame] = static_cast<u32>(frame.frame_index) + 1u;
     }
   }
+  fold_tie_counts(slot, frame.frame_index);  // R298's count, as the occlusion counters above
 
   // ---- a shading rate by region (R126; renderer.md, "A shading rate by region") --------------
   // The sun's ray once per 2x2 block of one pair in the frame's sides, by a quarter-size pass
@@ -5286,6 +5291,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
       if (frame_fade > 0.0f && scene.has_masked()) ray.masks.fade = scene.fade_address(v);
       ray.caster_base = casters ? scene.visible_base(0, gfx::k_caster_run) : ~u32{0};
       ray.flags = resolved_.trace_tie_scan ? 0u : gfx::k_ray_visibility_no_tie_scan;  // R293
+      set_tie_count(ray, slot, v);  // R298
       vf.ray_address = ray_params_[slot].address + sizeof(gfx::RayVisibilityParams) * v;
       std::memcpy(static_cast<u8*>(ray_params_[slot].mapped) + sizeof(gfx::RayVisibilityParams) * v,
                   &ray, sizeof(ray));

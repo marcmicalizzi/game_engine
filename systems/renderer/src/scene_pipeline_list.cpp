@@ -88,7 +88,9 @@ Vector<ScenePipeline> scene_pipeline_list(const ScenePipelineFacts& facts,
     add(out, "pair_expand", "pair_shift_main");
     add(out, "pair_expand", "pair_expand_runs_main");
   }
-  if (resolved.ray_path) add(out, "ray_visibility", "trace_main");
+  if (resolved.ray_path) {
+    add(out, "ray_visibility", resolved.trace_tie_count ? "trace_count_main" : "trace_main");
+  }
   if (resolved.shadows) {
     add(out, "resolve_half_sun", "half_sun_main");
     if ((options.diagnose & gfx::k_resolve_diagnose_sun_pass) != 0u)

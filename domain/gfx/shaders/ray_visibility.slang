@@ -55,10 +55,16 @@ struct RayVisibilityParams {
   uint64_t hit_entries;
   MaskTables masks;    // 0: no alpha-tested material (renderer.md, "Alpha-tested geometry")
   uint flags;          // k_no_tie_scan, below; 0 is the tie rule
+  uint pad;
+  uint64_t tie_counts;  // uint[k_tie_count_words] for this view (R298); 0: not counted
 };
 
 // gfx::k_ray_visibility_no_tie_scan: trace no second look (R293, a wrong tie for measurement).
 static const uint k_no_tie_scan = 1u;
+// gfx::k_tie_count_*: the count's words (R298; `trace_count_main`).
+static const uint k_tie_count_hits = 0u;
+static const uint k_tie_count_changed = 1u;
+static const uint k_tie_count_changed_same_cluster = 2u;
 
 struct RayPush {
   uint64_t params;
@@ -107,9 +113,20 @@ bool candidate_passes(RayVisibilityParams* params, uint2 pair, uint primitive, f
                          pixel);
 }
 
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void trace_main(uint3 id : SV_DispatchThreadID) {
+// One count word, added once per wave: `n` lanes of it said yes.
+void add_count(RayVisibilityParams* params, uint word, bool yes) {
+  const uint n = WaveActiveCountBits(yes);
+  if (WaveIsFirstLane() && n != 0u) {
+    Atomic<uint>* counts = (Atomic<uint>*)params->tie_counts;
+    counts[word].add(n);
+  }
+}
+
+// The pass's body, once. `counting` is a constant in each entry point below, so `trace_main`
+// compiles to the rule alone, as before R298, and the count's work exists only in
+// `trace_count_main`, the pipeline of a renderer made with `renderer.trace.tie_count`.
+[ForceInline]
+void trace_pixel(uint3 id, bool counting) {
   RayVisibilityParams* params = (RayVisibilityParams*)g_push.params;
   if (id.x >= params->width || id.y >= params->height) return;
   // Pixel center to clip space: row 0 is the top of the image, clip y points up.
@@ -202,6 +219,7 @@ void trace_main(uint3 id : SV_DispatchThreadID) {
     // the candidates are then held to the distance exactly). Forcing every candidate non-opaque is
     // what makes the traversal report them rather than commit one; it also reports the shadow
     // casters the first query culled, which the entry range leaves out again.
+    const uint first_key = key;  // R298's count: what the second look changed
     RayDesc tie = ray;
     tie.TMin = t * 0.999999;
     tie.TMax = t * 1.000001;
@@ -221,8 +239,27 @@ void trace_main(uint3 id : SV_DispatchThreadID) {
       }
       key = max(key, hit_key(params, entry, scan.CandidatePrimitiveIndex()));
     }
+    if (counting) {
+      add_count(params, k_tie_count_hits, true);
+      add_count(params, k_tie_count_changed, key != first_key);
+      add_count(params, k_tie_count_changed_same_cluster,
+                key != first_key && (key >> 8) == (first_key >> 8));
+    }
     value = (uint64_t(asuint(depth)) << 32) | uint64_t(key);
   }
   uint64_t* output = (uint64_t*)params->output;
   output[id.y * params->width + id.x] = value;
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void trace_main(uint3 id : SV_DispatchThreadID) {
+  trace_pixel(id, false);
+}
+
+// R298: the same pass with every second look counted (`renderer.trace.tie_count`).
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void trace_count_main(uint3 id : SV_DispatchThreadID) {
+  trace_pixel(id, true);
 }
