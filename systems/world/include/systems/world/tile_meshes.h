@@ -64,6 +64,12 @@ struct TileMeshSink {
                      std::string* why) = nullptr;
   void (*release_texture)(void* context, u64 key) = nullptr;
   bool (*texture_resident)(void* context, u64 key) = nullptr;
+  // **A mesh held for its pipelines** (R402; ADR-0087 decision 6; `SceneRenderer::mesh_held`):
+  // true while the sink holds `mesh` until the pipelines it needs are made. Asked before an
+  // admission and again after one the sink refused: a held mesh is `not_ready`, never failed, so
+  // its tile goes on drawing what it drew. Null: nothing is ever held (a host with no renderer, and
+  // the renderer with `renderer.pipelines.queue` off answers false).
+  bool (*held)(void* context, u32 mesh, const renderer::PlacementMeshData& data) = nullptr;
 };
 
 struct TileMeshConfig {
@@ -114,6 +120,7 @@ struct TileMeshStats {
   u64 evicted = 0;   // retirements made for room: a lingering mesh, or a farther tile's
   u64 refused = 0;   // admissions the room refused
   u64 deferred = 0;  // admissions a commit's allowance left for the next
+  u64 held = 0;      // admissions the sink held for the mesh's pipelines (R402)
   // Withholds declined (W51-5b): a mesh a nearer tile asked for in the same commit, or one holding
   // texture progress, kept rather than let go when a farther tile's ticket was kept from asking.
   u64 kept_asked = 0;
@@ -177,7 +184,7 @@ class TileMeshes {
   void begin_commit(bool whole);
   enum class Admit : u8 {
     done,       // resident (now, or already)
-    not_ready,  // still building: ask again at a later commit
+    not_ready,  // still building, or held for its pipelines (R402): ask again at a later commit
     deferred,   // built, and this commit's allowance is spent
     no_room,    // built, and the room has no run for it: the caller may make some and ask again
     failed,     // it could not be built, or the sink refused it for another reason

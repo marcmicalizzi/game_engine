@@ -1606,6 +1606,23 @@ class GpuScene {
   // nothing changed, for a mesh that is no free slot, one with no clusters or more than
   // `max_clusters`, a cluster past the scene's per-cluster limits, or no room in an arena.
   bool admit_mesh(u32 mesh, const PlacementMeshData& data, std::string* error = nullptr);
+  // **A tile's mesh held for its pipelines** (R402; renderer.md, "A tile's mesh waits for its
+  // pipelines"): `admit_mesh` asks the gate with the `k_scene_fact_*` bits the mesh brings that the
+  // scene's pipelines lack, after its materials are read and before anything is staged. True holds
+  // the admission back: false with `admit_held()` naming those bits, nothing staged, nothing drawn
+  // by the fallbacks R378 left, and the facts recorded for the next load all the same. A null gate
+  // (the default, and `renderer.pipelines.queue` off) never holds.
+  struct FactGate {
+    void* context = nullptr;
+    bool (*hold)(void* context, u32 facts) = nullptr;
+  };
+  void set_fact_gate(const FactGate& gate) noexcept { fact_gate_ = gate; }
+  // The bits the last `admit_mesh` was held for; 0 when it was not held.
+  u32 admit_held() const noexcept { return admit_held_; }
+  // **The facts of `bits` drawn from now on**, as a load that declared them draws them
+  // (`take_undeclared_facts`): the queue's pipelines for them are in. Between frames.
+  void adopt_facts(u32 bits) noexcept;
+
   // Lets scene mesh `mesh` go. The caller's contract: no instance of the tail names it.
   void retire_mesh(u32 mesh) noexcept;
   bool mesh_resident(u32 mesh) const noexcept;
@@ -2203,6 +2220,10 @@ class GpuScene {
   // R378: a tile's undeclared facts (gpu_scene_meshes.cpp): each (mesh, fact) counted once, sorted.
   void take_undeclared_facts() noexcept;  // at create: the record's, under the mesh room
   void note_undeclared(u64 mesh_identity, u32 fact);
+  // Each of `bits` noted for the mesh `data` names (by its source and its path).
+  void note_undeclared_facts(const PlacementMeshData& data, u32 bits);
+  FactGate fact_gate_;  // R402
+  u32 admit_held_ = 0;
   void record_undeclared() noexcept;  // at destroy: into the record, best effort
   Vector<u64> undeclared_said_;
   std::string facts_record_;

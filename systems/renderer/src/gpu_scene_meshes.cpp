@@ -208,6 +208,7 @@ bool GpuScene::stage_bytes(u64 bytes, gfx::BufferResource& staging, u64& at, std
 }
 
 bool GpuScene::admit_mesh(u32 mesh, const PlacementMeshData& data, std::string* error) {
+  admit_held_ = 0;  // R402: set again below only when the gate holds this one
   const auto fail = [&](std::string sentence) {
     if (error != nullptr) *error = std::move(sentence);
     return false;
@@ -369,6 +370,15 @@ bool GpuScene::admit_mesh(u32 mesh, const PlacementMeshData& data, std::string* 
       if (!has_stochastic_materials_) undeclared |= k_scene_fact_stochastic;
     }
   }
+  // R402 (ADR-0087 decision 6): with a gate, the facts the scene's pipelines lack are made by the
+  // queue while the tile keeps what it drew, rather than drawn by the fallbacks above, which are
+  // then neither applied nor said. Nothing is staged; the facts are recorded for the next load.
+  if (undeclared != 0 && fact_gate_.hold != nullptr &&
+      fact_gate_.hold(fact_gate_.context, undeclared)) {
+    note_undeclared_facts(data, undeclared);
+    admit_held_ = undeclared;
+    return fail(name + ": held until the pipelines its materials need are made (R402)");
+  }
   // **Said once a mesh for the life of the scene**, by its identity (its source's hash and the path
   // the scene names it by), not once an admission: a streamed world re-admits the same mesh every
   // time its tile comes back. The set grows only when a new mesh is refused, never in a steady
@@ -406,13 +416,7 @@ bool GpuScene::admit_mesh(u32 mesh, const PlacementMeshData& data, std::string* 
   // R378: what this mesh brought that the scene's pipelines were not made for, a fact once a mesh
   // (scene_facts.h): drawn by its fallback as said above, counted, and recorded at `destroy` so
   // the next load makes it before its first frame.
-  if (undeclared != 0) {
-    const u64 identity =
-        hash_combine(data.source.source_hash, hash_bytes(name.data(), name.size()));
-    for (u32 bit = 0; bit < k_scene_fact_count; ++bit) {
-      if ((undeclared & (1u << bit)) != 0) note_undeclared(identity, 1u << bit);
-    }
-  }
+  if (undeclared != 0) note_undeclared_facts(data, undeclared);
   made[own].albedo = Vec4{0.8f, 0.8f, 0.8f, 0.6f};  // the load's default for a part with none
   if (!take_range(free_mesh_clusters_, nc, slot.clusters)) {
     return fail(name + ": the mesh room has no run of " + std::to_string(nc) +
@@ -584,14 +588,28 @@ void GpuScene::take_undeclared_facts() noexcept {
   // fact a tile brought in a session before is made now, as a generator's declaration is.
   if (mesh_room_.slots == 0 || data_ == nullptr) return;
   const u32 before = data_->undeclared_facts;
-  has_stochastic_materials_ = has_stochastic_materials_ || (before & k_scene_fact_stochastic) != 0;
-  has_projected_materials_ = has_projected_materials_ || (before & k_scene_fact_projection) != 0;
-  has_specular_materials_ = has_specular_materials_ || (before & k_scene_fact_specular) != 0;
-  has_reflective_materials_ = has_reflective_materials_ || (before & k_scene_fact_reflect) != 0;
+  adopt_facts(before);
   if (before != 0)
     ENGINE_LOG_INFO(log_renderer, "facts a tile brought before, made from the first frame",
                     log::field("facts", static_cast<u64>(before)),
                     log::field("record", std::string_view(facts_record_)));
+}
+
+// The four facts a tile's mesh can bring (`admit_mesh`), drawn as the load's own from now on: at
+// create for the record's, and by the renderer once the queue's pipelines for them are in (R402).
+void GpuScene::adopt_facts(u32 bits) noexcept {
+  has_stochastic_materials_ = has_stochastic_materials_ || (bits & k_scene_fact_stochastic) != 0;
+  has_projected_materials_ = has_projected_materials_ || (bits & k_scene_fact_projection) != 0;
+  has_specular_materials_ = has_specular_materials_ || (bits & k_scene_fact_specular) != 0;
+  has_reflective_materials_ = has_reflective_materials_ || (bits & k_scene_fact_reflect) != 0;
+}
+
+void GpuScene::note_undeclared_facts(const PlacementMeshData& data, u32 bits) {
+  const std::string& name = data.source.path;
+  const u64 identity = hash_combine(data.source.source_hash, hash_bytes(name.data(), name.size()));
+  for (u32 bit = 0; bit < k_scene_fact_count; ++bit) {
+    if ((bits & (1u << bit)) != 0) note_undeclared(identity, 1u << bit);
+  }
 }
 
 void GpuScene::note_undeclared(u64 mesh_identity, u32 fact) {

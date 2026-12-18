@@ -57,6 +57,12 @@ struct Recorder {
   u32 per_mesh = ~0u;
   u32 asked_most = 0;
   Vector<renderer::SceneInstance> tail;
+  // R402: a sink that holds every mesh for its pipelines while `hold` is set, as the renderer's
+  // queue does (`SceneRenderer::mesh_held`); `held_asks` counts the table's questions.
+  bool hold = false;
+  u32 held_asks = 0;
+  Vector<u32> refused_held;  // meshes `admit` refused while `hold` was set
+  u32 held_refusals = 0;      // admissions refused for a hold
 
   const Held* find(u32 mesh) const {
     for (const Held& h : held)
@@ -74,6 +80,15 @@ struct Recorder {
   static bool admit(void* context, u32 mesh, const renderer::PlacementMeshData& data,
                     std::string* error) {
     auto* self = static_cast<Recorder*>(context);
+    if (self->hold) {
+      bool known = false;
+      for (const u32 refused : self->refused_held)
+        known = known || refused == mesh;
+      if (!known) self->refused_held.push_back(mesh);
+      ++self->held_refusals;
+      if (error != nullptr) *error = "held until its pipelines are made";
+      return false;
+    }
     if (self->find(mesh) != nullptr) {
       if (error != nullptr) *error = "the slot holds a mesh";
       return false;
@@ -116,7 +131,23 @@ struct Recorder {
   TileMeshSink sink() {
     // No texture hooks: this host draws nothing, and its builds leave the textures out.
     return TileMeshSink{this,    &Recorder::fits, &Recorder::admit, &Recorder::retire,
-                        nullptr, nullptr,         nullptr};
+                        nullptr, nullptr,         nullptr,          nullptr};
+  }
+  // Holds only a mesh its own `admit` refused while `hold` was set, as the renderer holds only
+  // what `admit_mesh` held: so the first commit runs the table's check after a refused admission
+  // and every later one its check before.
+  static bool held_for_pipelines(void* context, u32 mesh, const renderer::PlacementMeshData&) {
+    auto* self = static_cast<Recorder*>(context);
+    ++self->held_asks;
+    if (!self->hold) return false;
+    for (const u32 refused : self->refused_held)
+      if (refused == mesh) return true;
+    return false;
+  }
+  TileMeshSink sink_that_holds() {
+    TileMeshSink with = sink();
+    with.held = &Recorder::held_for_pipelines;
+    return with;
   }
 };
 
@@ -243,6 +274,58 @@ TEST_CASE("tile meshes: nothing exists before its tile, and nothing stays after 
   CHECK(told.admissions == told.retirements);
   CHECK(placements.meshes().stats().known == 0);
   CHECK(placements.meshes().stats().bytes == 0);
+  CHECK(told.violations == 0);
+}
+
+// R402 (ADR-0087 decision 6): a mesh the sink holds for its pipelines is not ready, never failed:
+// its first admission is refused and the table asks the sink whether that was a hold; later
+// commits ask before the admission, so it is refused once. Its tile draws what it drew (here
+// nothing, a first build), and it is admitted, with its tile, the commit the hold ends. Without
+// the question after a refusal, the refusal reads as a failure: the tile's instances of the mesh
+// are dropped and never come back (`failures` 1, and none of the tile's two instances).
+TEST_CASE("tile meshes: a mesh held for its pipelines waits, and comes in when they are made") {
+  test::TempDir tmp{"engine_world_tile_meshes_held"};
+  const renderer::SceneData scene = scene_of(tmp, R"({"reach":4,"n":10})");
+  Recorder told;
+  told.hold = true;
+  PlacementTiles placements;
+  PlacementTilesConfig config;
+  config.ring_count = 1;
+  std::string error;
+  REQUIRE_MESSAGE(placements.create(scene, config, &error), error);
+  placements.set_meshes(room(16, 1u << 20, 2), told.sink_that_holds());
+  placements.set_run_sink(&Recorder::runs, &told);
+  World world(ring(0.5f));  // the observer's tile alone
+  add_scene_consumers(world, nullptr, &placements);
+
+  step(world, placements, at(0, 0), 0);
+  CHECK(told.admissions == 0);
+  CHECK(told.held_refusals == 1);  // asked once, refused for the hold
+  CHECK(told.held_asks >= 2);      // before the admission (false), and after its refusal (true)
+  CHECK(told.held.empty());
+  CHECK(placements.meshes().stats().failures == 0);
+  CHECK(placements.meshes().stats().held >= 1);
+  CHECK(placements.meshes().stats().resident == 0);
+  CHECK(placements.tile_instances(TileCoord{0, 0}).empty());  // a first build: nothing meanwhile
+  const u64 held_once = placements.meshes().stats().held;
+
+  // Held again before its admission is asked: one more hold a commit, no refusal, no failure.
+  step(world, placements, at(0, 0), 1);
+  step(world, placements, at(0, 0), 2);
+  CHECK(told.admissions == 0);
+  CHECK(told.held_refusals == 1);  // held before its admission: not asked again
+  CHECK(placements.meshes().stats().failures == 0);
+  CHECK(placements.meshes().stats().held >= held_once + 2);
+
+  // The pipelines are in: the next commit admits it, and the tile draws its build.
+  told.hold = false;
+  step(world, placements, at(0, 0), 3);
+  CHECK(told.admissions == 1);
+  REQUIRE(told.held.size() == 1);
+  CHECK(told.held[0].mesh == k_first_mesh);
+  CHECK(placements.meshes().stats().resident == 1);
+  CHECK(placements.tile_instances(TileCoord{0, 0}).size() == 2);
+  CHECK(told.log.find("+7 t ") != std::string::npos);
   CHECK(told.violations == 0);
 }
 
@@ -518,7 +601,7 @@ struct TexturedRoom : Recorder {
     return TileMeshSink{static_cast<Recorder*>(this),  &Recorder::fits,
                         &TexturedRoom::admit_textured, &TexturedRoom::retire_textured,
                         &TexturedRoom::texture,        &TexturedRoom::release,
-                        &TexturedRoom::resident};
+                        &TexturedRoom::resident,       nullptr};
   }
 };
 

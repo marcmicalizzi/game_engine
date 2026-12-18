@@ -286,6 +286,14 @@ tunables::Bool cull_pair_table{
     "renderer.cull.pair_table", true,
     "The cull and the cascades' cull read a pair's instance from the pair table instead of "
     "searching first_pair (W6); false searches, as before W6"};
+// **The pipeline queue** (R402; renderer.md, "A tile's mesh waits for its pipelines"): read once,
+// at the load (`SceneRenderer::create`). Off: a tile's mesh that brings a fact the load's
+// pipelines lack draws by its fallback and the fact is recorded for the next load (R378).
+tunables::Bool pipelines_queue{
+    "renderer.pipelines.queue", false,
+    "A tile's mesh that needs pipelines the load did not make is held, its tile drawing what it "
+    "drew, while a queue on a thread of its own makes them (R402); false draws it by its "
+    "fallback, as before"};
 // **Instances culled before their pairs** (R16, R173; renderer.md, "The cull culls instances
 // first"): read once a frame in `record_frame`.
 tunables::Bool cull_instances{
@@ -308,6 +316,7 @@ tunables::Bool cull_node_guard{
     "With renderer.cull.nodes, check every frame that each live instance's sphere is inside its "
     "node's and count those that are not (R188's guard; on in debug builds)"};
 }  // namespace
+bool pipeline_queue_tunable() noexcept { return pipelines_queue.get(); }
 bool cull_pair_table_tunable() noexcept { return cull_pair_table.get(); }
 bool cull_instances_tunable() noexcept { return cull_instances.get(); }
 bool cull_nodes_tunable() noexcept { return cull_nodes.get(); }

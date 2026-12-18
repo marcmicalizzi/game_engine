@@ -501,6 +501,13 @@ TileMeshes::Admit TileMeshes::admit(u32 slot) {
     collect_entry(entry);
     if (entry.state.load(std::memory_order_acquire) == State::failed) return Admit::failed;
   }
+  // R402: held for its pipelines, as it was at the last commit: asked before its textures, the
+  // allowance and the room, so a held mesh takes none of them, makes no room by letting another
+  // mesh go, and costs the sink a comparison.
+  if (sink_.held != nullptr && sink_.held(sink_.context, scene_mesh(slot), entry.data)) {
+    ++stats_.held;
+    return Admit::not_ready;
+  }
   if (entry.clusters != 0 && entry.clusters <= config_.max_clusters && !admit_textures(entry))
     return Admit::deferred;
   // The allowance (a budgeted commit's): a count, and bytes — a mesh larger than all of it goes
@@ -538,6 +545,10 @@ TileMeshes::Admit TileMeshes::admit(u32 slot) {
   std::string why;
   reserve(entry, false);  // in, or failed: either way it holds no room of the table's
   if (sink_.admit != nullptr && !sink_.admit(sink_.context, scene_mesh(slot), entry.data, &why)) {
+    if (sink_.held != nullptr && sink_.held(sink_.context, scene_mesh(slot), entry.data)) {
+      ++stats_.held;  // held now: built, its textures in, waiting for its pipelines (R402)
+      return Admit::not_ready;
+    }
     entry.state.store(State::failed, std::memory_order_release);
     entry.error = why;
     --stats_.waiting;

@@ -16,6 +16,7 @@
 #include <domain/gfx/device.h>
 #include <domain/gfx/pipeline_batch.h>
 #include <foundation/io/vfs.h>
+#include <foundation/tunables/tunables.h>
 #include <systems/renderer/early_pipelines.h>
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/gpu_scene.h>
@@ -560,4 +561,122 @@ TEST_CASE("renderer: a tile's undeclared stochastic material is counted once and
   CHECK(stochastic_resolves(gpu.device) > before);
   REQUIRE_MESSAGE(second.admit_stochastic(0), second.error);
   CHECK(second.scene.undeclared_count() == 0);
+}
+
+namespace {
+
+// `renderer.pipelines.queue` for one case, put back after it.
+struct QueueOn {
+  tunables::Tunable* tunable = nullptr;
+  std::string previous;
+  QueueOn() {
+    tunable = tunables::find("renderer.pipelines.queue");
+    REQUIRE(tunable != nullptr);
+    tunable->append_value(previous);
+    REQUIRE(tunable->set_from_text("true"));
+  }
+  ~QueueOn() {
+    if (tunable != nullptr) (void)tunable->set_from_text(previous);
+  }
+};
+
+// The stochastic resolves made so far, and of them those the queue's thread made.
+u32 queued_stochastic_resolves(const gfx::Device& device) {
+  Vector<gfx::PipelineCreation> all;
+  gfx::pipeline_creations(device, all);
+  u32 n = 0;
+  for (const gfx::PipelineCreation& c : all) {
+    const bool stochastic = c.shader.find("_stochastic") != std::string::npos;
+    if (stochastic && c.entry == "vs_fullscreen/fs_resolve" && c.queued) ++n;
+  }
+  return n;
+}
+
+}  // namespace
+
+// R402 (ADR-0087 decisions 4 and 6): with the queue on, the same tile is held rather than drawn by
+// its fallback — nothing of it staged, the fact recorded for the next load all the same — while
+// the stochastic resolve is made by the queue's thread (counted queued); it is not drawn until a
+// frame's boundary puts it in, and then the mesh is admitted with its own materials. Three arms go
+// red: the gate taken out of `GpuScene::admit_mesh` admits the mesh at once (the first
+// CHECK_FALSE), the swap without `adopt_facts` leaves the scene's stochastic fact off after the
+// frame, and `adopt_facts` without the swap of the handles leaves the plain resolve drawn (the
+// two CHECKs after `abort_frame`).
+TEST_CASE("renderer: with the pipeline queue a tile's new fact holds its mesh until it is made") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  const QueueOn queue;
+  const test::TempDir tmp{"renderer_scene_facts_queue"};
+  const SceneDesc desc = slab_scene(tmp);
+  Rig rig;
+  REQUIRE_MESSAGE(rig.build(gpu.device, desc), rig.error);
+  REQUIRE(rig.renderer.pipeline_queue_on());
+  REQUIRE(rig.scene.mesh_room().slots >= 1);
+  CHECK_FALSE(rig.scene.has_stochastic_materials());
+  const u32 first = rig.scene.mesh_room().first_mesh;
+  const u32 made_before = stochastic_resolves(gpu.device);
+  const u32 queued_before = queued_stochastic_resolves(gpu.device);
+
+  CHECK_FALSE(rig.admit_stochastic(0));  // held: the gate's
+  CHECK(rig.scene.admit_held() == k_scene_fact_stochastic);
+  CHECK(rig.scene.undeclared_facts() == k_scene_fact_stochastic);  // recorded all the same
+  CHECK_FALSE(rig.scene.mesh_resident(first));
+  rig.renderer.drain_pipeline_queue();  // the cases' wait; never the frame's thread
+  CHECK(stochastic_resolves(gpu.device) == made_before + 1);
+  CHECK(queued_stochastic_resolves(gpu.device) == queued_before + 1);  // by the queue's thread
+  CHECK_FALSE(rig.scene.has_stochastic_materials());  // made, not yet drawn
+  CHECK_FALSE(rig.admit_stochastic(0));  // held still, by `mesh_held`: no second request
+  const gfx::PipelineHandle plain = rig.renderer.drawn_resolve_pipeline();
+
+  rig.renderer.begin_frame();  // the frame's boundary puts the set in
+  rig.renderer.abort_frame();
+  CHECK(rig.scene.has_stochastic_materials());
+  CHECK(rig.renderer.drawn_resolve_pipeline().valid());
+  CHECK(rig.renderer.drawn_resolve_pipeline() != plain);  // the queue's, drawn from now
+  REQUIRE_MESSAGE(rig.admit_stochastic(0), rig.error);
+  CHECK(rig.scene.admit_held() == 0);
+  CHECK(rig.scene.mesh_resident(first));
+  // Nothing more was made, on any thread, for the admission.
+  CHECK(stochastic_resolves(gpu.device) == made_before + 1);
+}
+
+// R402: a reload (a changed shader) between a set's making and its swap forgets the set; the held
+// mesh asks again under the same modules and facts, and the set is made again rather than
+// answered by the forgotten entry, which stands `ready` with its pipelines destroyed. The arm:
+// `fact_generation_` taken out of the key gives the second request the first one's entry, no
+// second creation is counted, and the frame swaps in a null resolve (the last three CHECKs).
+TEST_CASE("renderer: a reload while the queue makes a set makes it again for the same facts") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  const QueueOn queue;
+  const test::TempDir tmp{"renderer_scene_facts_queue_reload"};
+  const SceneDesc desc = slab_scene(tmp);
+  Rig rig;
+  REQUIRE_MESSAGE(rig.build(gpu.device, desc), rig.error);
+  REQUIRE(rig.renderer.pipeline_queue_on());
+  REQUIRE(rig.scene.mesh_room().slots >= 1);
+  const u32 queued_before = queued_stochastic_resolves(gpu.device);
+
+  CHECK_FALSE(rig.admit_stochastic(0));  // held, and its set asked for
+  rig.renderer.drain_pipeline_queue();
+  CHECK(queued_stochastic_resolves(gpu.device) == queued_before + 1);
+  REQUIRE_MESSAGE(rig.renderer.reload_pipelines(&rig.error), rig.error);  // forgets the set
+  CHECK_FALSE(rig.scene.has_stochastic_materials());
+  const gfx::PipelineHandle plain = rig.renderer.drawn_resolve_pipeline();
+
+  CHECK_FALSE(rig.admit_stochastic(0));  // held again: asked for again, same modules and facts
+  rig.renderer.drain_pipeline_queue();
+  rig.renderer.begin_frame();
+  rig.renderer.abort_frame();
+  CHECK(rig.scene.has_stochastic_materials());
+  CHECK(queued_stochastic_resolves(gpu.device) == queued_before + 2);  // made again
+  CHECK(rig.renderer.drawn_resolve_pipeline().valid());
+  CHECK(rig.renderer.drawn_resolve_pipeline() != plain);
+  REQUIRE_MESSAGE(rig.admit_stochastic(0), rig.error);
 }

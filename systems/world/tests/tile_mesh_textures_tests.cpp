@@ -118,7 +118,8 @@ struct Scene {
                         &Scene::retire,
                         &Scene::texture,
                         &Scene::release_texture,
-                        &Scene::texture_resident};
+                        &Scene::texture_resident,
+                        nullptr};
   }
 };
 
