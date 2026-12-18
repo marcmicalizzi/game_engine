@@ -3,6 +3,7 @@
 // is a count of arrays the page states, not a type here. What is pinned is the account every case
 // and the card's step compare against, so a field added to it is a decision someone sees.
 #include <core/base/size_table.h>
+#include <domain/water_state/fall_link.h>
 #include <domain/water_state/water_state.h>
 
 using namespace engine;
@@ -10,3 +11,4 @@ using namespace engine;
 ENGINE_EXPECT_SIZE(40, 8, water_state::CarriedLedger);
 ENGINE_EXPECT_SIZE(256, 8, water_state::Ledger);  // W251: one sum an edge, four doubles
 ENGINE_EXPECT_SIZE(4, 1, water_state::Edges);
+ENGINE_EXPECT_SIZE(72, 8, water_state::FallLinkLedger);  // W255: eight sums and the merges

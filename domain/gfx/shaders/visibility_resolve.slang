@@ -236,6 +236,15 @@ struct ResolveParams {
   uint sward_contact_steps;
   float sward_contact_thickness_m;
   float sward_contact_reach_m;
+#ifdef RESOLVE_WATER
+  // Thin live water on the ground (gfx::ResolveParams::water_live; R273): this frame's copy of the
+  // live bodies' grids (water.slang, `WaterLiveRecord`) and their count. Only the water modules
+  // name the row; it is the block's last, so the plain ones end before it. `water_live_flags`:
+  // `k_water_live_relief` where the terrain's layers carry a relief (R273, 2026-12-16).
+  uint64_t water_live;
+  uint water_live_count;
+  uint water_live_flags;
+#endif
 };
 // gfx::k_max_light_cap_rays: the most `light_cap_rays` names, the ranking's registers (R213).
 static const uint k_max_light_cap_rays = 8u;
@@ -303,6 +312,30 @@ static const uint k_diagnose_open_sea = 524288u;
 // the ray traced with what it met shaded as a constant.
 static const uint k_diagnose_water_reflect = 1048576u;
 static const uint k_diagnose_water_reflect_shade = 2097152u;
+// R329's two halves of R325's shortcut (gfx::k_resolve_diagnose_water_reflect_ambient, `_root`;
+// water_reflect.slang): the reflected hit's ambient without the bounce's cache, and its ground's
+// root material. The run-time word carries them at bits 3 and 4 (gfx::resolve_sweep_pack).
+static const uint k_diagnose_water_reflect_ambient = 134217728u;
+static const uint k_diagnose_water_reflect_root = 268435456u;
+static const uint k_diagnose_sweep_packed = 24u;  // bits 3 and 4 of the run-time word
+static const uint k_diagnose_sweep_pack_shift = 24u;
+// **R330's count** (gfx::k_resolve_diagnose_wet_count; resolve-in-passes.md, "The wet ground
+// counted"): a measurement of the pipeline's word alone, never the sweep's. Every pixel the water
+// modules shade writes what the wet ground's walk did there (gfx::k_wet_count_*) instead of a
+// colour: the record boxes it lies in, the swashes it asked, the banks' records it tested.
+static const uint k_diagnose_wet_count = 536870912u;
+bool wet_counting() { return (k_resolve_diagnose & k_diagnose_wet_count) != 0u; }
+static bool g_wet_ground = false;
+static uint g_wet_boxes = 0u;
+static uint g_wet_swashes = 0u;
+static uint g_wet_tests = 0u;
+// **R273's switch** (gfx::k_resolve_diagnose_water_live): set on every resolve pipeline of a scene
+// with a live body, so a scene with none folds the live readings away at the driver's compile and
+// compiles the pipelines it did. Not a measurement bit.
+static const uint k_diagnose_water_live = 8388608u;
+bool resolve_water_live() { return (k_resolve_diagnose & k_diagnose_water_live) != 0u; }
+// gfx::k_water_live_relief, a bit of `ResolveParams::water_live_flags` (R273, 2026-12-16).
+static const uint k_water_live_relief = 1u;
 // **The measurement form** (R316; gfx::k_resolve_diagnose_sweep): a pipeline made with this bit
 // also takes out, at run time, the terms of the word `ResolveParams::resolve_stop` carries above
 // `gfx::k_resolve_sweep_shift` (`renderer.resolve.sweep`), so one load times every term against the
@@ -1386,6 +1419,31 @@ float3 water_pixel(ResolveParams* params, SceneGeometry geo, InstanceDesc instan
     depth = water_depth_sample(map, local.xz);
   }
   if (live) depth = max(has_map ? depth : depth + local.y, 0.0);
+  // **The state's own depth** (R273, R265's mend): where the frame names this body's grid, the depth
+  // at the pixel is the state's, read as the ground's pixels beside it read it, in place of the
+  // drawn ground's map lifted (no clip, no difference between the map's ground and the bed). **Its
+  // normal is the same sample's** (R273, 2026-12-10): the slope of the water's surface from wet
+  // cells only, which the ground's pixels beside it draw their sheet by, and not the mesh's
+  // interpolated normal, which on a wet-to-dry triangle leans towards a dry vertex's level one.
+  // Its lobe is widened by the flow (R273, 2026-12-16; water.slang, `water_live_dropped`), as the
+  // ground's sheet beside it is, so running water is a blurred mirror and still water the body's.
+  bool live_read = false;
+  float2 live_slope = float2(0.0, 0.0);
+  float live_dropped = 0.0;
+  if (live && resolve_water_live()) {
+    WaterLiveRecord* grids = (WaterLiveRecord*)params->water_live;
+    for (uint k = 0; k < params->water_live_count; ++k) {
+      if (grids[k].material != index) continue;
+      const WaterLiveSample a = water_live_sample(grids[k], local.xz);
+      if (a.inside) {
+        depth = a.depth;
+        live_slope = a.slope;
+        live_dropped = water_live_dropped(grids[k], a.depth, a.slope);
+        live_read = true;
+      }
+      break;
+    }
+  }
   // What the one call below is made with (S108): a body's from its waves, its shore and its swash,
   // a channel's from its flow (`water_channel_pixel`). `white` is white water laid over the result:
   // a channel's foam, a body's plunge.
@@ -1419,13 +1477,19 @@ float3 water_pixel(ResolveParams* params, SceneGeometry geo, InstanceDesc instan
   } else if (live) {
     // The live body's surface is the state's (R265): its normal is the lifted mesh's own, the pool's
     // central differences interpolated (the sines, the spectrum, the shore and the swash are a still
-    // body's, and none is read). **A film fades to its wet bed** as its depth goes to nothing, over
-    // S108's last 3 cm (`k_channel_shore_depth`: 2 cm of water mirrors the sky as a metre does), so
-    // the waterline is where the state's depth ends and not a line of the mesh; a pixel with no
-    // depth left is the bed alone, wet.
-    n = dot(s.normal, s.geometric) < 0.0 ? -s.normal : s.normal;
+    // body's, and none is read). The waterline is where the state's depth ends and not a line of the
+    // mesh; a pixel with no depth left is the bed alone, wet. **Where the frame reads the film on
+    // the ground** (R273) the surface fades in by the film's weight, whole at 2 mm
+    // (`water_live_film`), since the ground's pixels beside it draw the same sheet by the same
+    // weight (`water_live_wetness`) and the two are one surface, as the swash's sheet is (water.md,
+    // "One sheet"); elsewhere a film fades to its wet bed over S108's last 3 cm
+    // (`k_channel_shore_depth`: 2 cm of water mirrors the sky as a metre does).
+    n = live_read ? water_sheet_normal(float3(0.0, 1.0, 0.0), live_slope, 1.0)
+                  : (dot(s.normal, s.geometric) < 0.0 ? -s.normal : s.normal);
     w.shore = 1.0;
-    edge = clamp(depth / k_channel_shore_depth, 0.0, 1.0);
+    if (live_dropped > 0.0) w.roughness = water_roughness(w.roughness, live_dropped);  // R273
+    edge = resolve_water_live() ? water_live_film(depth)
+                                : clamp(depth / k_channel_shore_depth, 0.0, 1.0);
     if (!(depth > 0.0)) bared_wet = 1.0;
   } else {
   // The body's record of a wind or a tide (S94; water.md, "The shore"), found by its material, and
@@ -1748,6 +1812,37 @@ WaterWetGround water_ground_wetness_of(ResolveParams* params, ResolveMaterial ma
   g.sheet_smooth = 1.0;
   g.sheet_dropped = 0.0;
   g.planed = 0.0;
+  // **Thin live water** (R273; water.slang, `water_live_wetness`): a ground point inside a live
+  // body's rectangle takes the state's depth there, by the same ground test. Only where the scene
+  // has a live body (the pipeline's `k_diagnose_water_live`), so every other folds it away.
+  if (resolve_water_live() && params->water_live_count != 0 && !stop_skips(k_stop_water)) {
+    WaterLiveRecord* grids = (WaterLiveRecord*)params->water_live;
+    InstanceDesc* bodies = (InstanceDesc*)params->instances;
+    const bool on_ground = (material.flags & k_water_wet_materials) != 0 ||
+                           (instance.flags & k_instance_uv_from_corner) != 0 ||
+                           instance.terrain != 0 || instance.mesh == grids[0].terrain_mesh;
+    // **The ground's relief, carried in its layers' entries** (R273, 2026-12-16, the owner's
+    // carrier; behind `renderer.water.live_relief_mm`, off, which alone sets the flag): the largest
+    // relief, metres, in the `specular.x` word of the layers the pixel's layered root names, a word
+    // no layer reads otherwise. The largest and not the mask's blend: the blend's weights are the
+    // material's to find, after this reading (water.md says what that leaves). Only the terrain
+    // variant names a layered root; every other module reads none.
+    float relief = 0.0;
+#ifdef MATERIAL_TERRAIN
+    if ((params->water_live_flags & k_water_live_relief) != 0u &&
+        (material.flags & k_material_terrain_layers) != 0u) {
+      ResolveMaterial* table = (ResolveMaterial*)params->materials;
+      const TerrainRecord rec = ((TerrainRecord*)params->materials)[terrain_record_index(material)];
+      for (uint l = 0; l < rec.layer_count; ++l)
+        relief = max(relief, table[rec.first_layer + l].specular.x);
+    }
+#endif
+    for (uint k = 0; on_ground && k < params->water_live_count; ++k) {
+      const WaterLiveRecord r = grids[k];
+      const float3 local = position - instance_from_eye(bodies[r.instance], params->eye);
+      g = water_live_wetness(r, local, g, relief);
+    }
+  }
   if (params->water_shore_count == 0 || stop_skips(k_stop_water)) return g;
   WaterShore* shores = (WaterShore*)params->water_shores;
   InstanceDesc* instances = (InstanceDesc*)params->instances;
@@ -1755,12 +1850,14 @@ WaterWetGround water_ground_wetness_of(ResolveParams* params, ResolveMaterial ma
                       (instance.flags & k_instance_uv_from_corner) != 0 || instance.terrain != 0 ||
                       instance.mesh == shores[0].terrain_mesh;
   if (!ground) return g;
+  if (wet_counting()) g_wet_ground = true;  // R330
   uint b = 0;
   for (; b < params->water_shore_count; ++b) {
     const WaterShore shore = shores[b];
     if (water_shore_channel(shore)) break;  // the bodies' records end where the banks' tree starts
     const float3 local = position - instance_from_eye(instances[shore.instance], params->eye);
     if (any(local.xz < shore.lo) || any(local.xz > shore.hi)) continue;
+    if (wet_counting()) ++g_wet_boxes;  // R330
     if (!water_swash_on(shore) && !(shore.tide_m > 0.0)) {
       g.s = max(g.s, water_wet_saturation(local.y, shore.wet_m));
       continue;
@@ -1774,6 +1871,7 @@ WaterWetGround water_ground_wetness_of(ResolveParams* params, ResolveMaterial ma
       screen_position_gradients_at(tri, at, dp_dx, dp_dy);
       footprint = max(length(dp_dx), length(dp_dy));
     }
+    if (wet_counting()) ++g_wet_swashes;  // R330
     const WaterWetGround here = water_swash_saturation(
         shore, local.xz, local.y, params->water_time_s, params->water_tide_phase, footprint,
         params->water_white_tier);
@@ -1802,6 +1900,10 @@ WaterWetGround water_ground_wetness_of(ResolveParams* params, ResolveMaterial ma
       const float2 hi = shores[b].hi;
       const float4 head = shores[b].stretch_a;
       const bool inside = all(local.xz >= lo) && all(local.xz <= hi);
+      if (wet_counting()) {  // R330: a record tested, and a stretch's square the point is inside
+        ++g_wet_tests;
+        if (inside && head.w >= 0.0) ++g_wet_boxes;
+      }
       if (head.w < 0.0) {
         const bool level = local.y >= head.x && local.y <= head.y;
         b = inside && level ? b + 1 : max(shores[b].material, b + 1);
@@ -1883,8 +1985,11 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   g_stop = params->resolve_stop & 0xffu;
   g_count = (params->resolve_stop & k_stop_count) != 0u;
   // R316: the run-time word, read only by the measurement form (above, `diagnosed`).
-  if ((k_resolve_diagnose & k_diagnose_sweep) != 0u)
-    g_sweep = params->resolve_stop >> k_diagnose_sweep_shift;
+  if ((k_resolve_diagnose & k_diagnose_sweep) != 0u) {
+    const uint word = params->resolve_stop >> k_diagnose_sweep_shift;
+    g_sweep = (word & ~k_diagnose_sweep_packed) |
+              ((word & k_diagnose_sweep_packed) << k_diagnose_sweep_pack_shift);  // R329
+  }
   // SV_Position is in the target's pixels; this view's rectangle starts at (view_x, view_y).
   // Without a resample the picture's extent *is* the source's, so `out_width` and `out_height` are
   // read only where they can differ — which is why a caller that draws one rectilinear view fills
@@ -1942,6 +2047,7 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
     if (sky_folded || tiles[(pixel.y >> 5) * params->coverage_pitch + (pixel.x >> 5)] == 0) {
       // R287: a surface class's helper lane
       if (folded != 0u && !sky_folded) return float4(0, 0, 0, 0);
+      if (wet_counting()) return float4(0, 0, 0, 1);  // R330
 #ifdef RESOLVE_WATER
       if (g_count) return float4(0, 0, 0, 1);
       return empty_pixel(params, source, noise_pixel);
@@ -1953,6 +2059,7 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   uint64_t* visibility = (uint64_t*)params->visibility;
   const uint64_t value = visibility[pixel.y * params->width + pixel.x];
   if (value == 0 && folded != 0u) return float4(0, 0, 0, 0);  // R287: as above
+  if (value == 0 && wet_counting()) return float4(0, 0, 0, 1);  // R330
 #ifdef RESOLVE_WATER
   if (value == 0 && g_count) return float4(0, 0, 0, 1);
   if (value == 0) return empty_pixel(params, source, noise_pixel);
@@ -2047,7 +2154,8 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   // The open sea in front of a surface that is not water (water.md, "To the horizon"): the ground
   // below the level, seen through the plane, is under the sea.
   if ((material.flags & k_material_water) == 0 && resolve_water_tier() &&
-      !diagnosed(k_diagnose_open_sea) && !stop_skips(k_stop_water) && !g_count) {  // R319
+      !diagnosed(k_diagnose_open_sea) && !stop_skips(k_stop_water) && !g_count &&
+      !wet_counting()) {  // R319, R330
     float4 sea;
     if (open_water_pixel(params, source, noise_pixel, true, length(from_eye), s.position, sea))
       return sea;
@@ -2113,6 +2221,16 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
     wet_planed = wet.planed;
   }
 #endif
+  // R330: the walk's count in place of the pixel's colour (gfx::k_wet_count_*), black for a pixel
+  // the walk did not ask as ground: water, and every pixel of a module without water.
+  if (wet_counting()) {
+    if (!g_wet_ground) return float4(0.0, 0.0, 0.0, 1.0);
+    const bool reached = wet_s > 0.0 || wet_film > 0.0 || wet_foam > 0.0 || wet_sheet > 0.0;
+    const float r = float((g_wet_boxes > 0u ? 128u : 0u) + min(g_wet_boxes, 127u));
+    const float g = float((reached ? 128u : 0u) + min(g_wet_swashes, 127u));
+    const float b = float(1u + min(g_wet_tests, 254u));
+    return float4(r / 255.0, g / 255.0, b / 255.0, 1.0);
+  }
 #ifdef MATERIAL_TERRAIN
   // A layered ground's material is `sample_terrain_material`'s whole: it reads the root's maps
   // itself, at the map's own UV. Until R148 the root was read here first, at the mesh's UV, for

@@ -52,6 +52,7 @@ struct ScenePipelineFacts {
   bool rt_cache = false;     // the resident cluster structure cache (`GpuScene::rt_cache`)
   bool sky = false;          // a sky the scene names (`SkyPass::active`)
   bool sky_adapted = false;  // that sky asks for the eye's adaptation (`SkyExposure::Adapted`)
+  bool sky_glow = false;     // that sky declares a lit region's glow (`SkyPass::has_glow`, W350)
   bool operator==(const ScenePipelineFacts&) const noexcept = default;
 };
 

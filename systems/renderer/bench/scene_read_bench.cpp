@@ -1,5 +1,6 @@
 // What a scene file's text costs to read before anything of it is expanded, opened or loaded
-// (roadmap D40): `read_scene_text`, the first stage of `read_scene_file`, with no device and no
+// (roadmap D40): the scene's one grammar (`scene_gen::read_scene_text`, F55), the first stage of
+// `read_scene_file`, with no device and no
 // generator. The forest staging's file is 172,866,850 bytes, of which 101 MB are its 470,641
 // instances; the synthetic text here is that many instances of the staging's own shape, written
 // as the engine writes a scene. `ENGINE_BENCH_SCENE` names a real file to read instead.
@@ -7,9 +8,9 @@
 // Run alone (`--filter=renderer.scene.read_text`) for its peaks to be its own (bench_peak.h).
 
 #include <core/base/types.h>
+#include <domain/scene_gen/scene_text.h>
 #include <foundation/bench/bench.h>
 #include <foundation/io/vfs.h>
-#include <systems/renderer/scene_text.h>
 
 #include <test_paths.h>
 
@@ -103,7 +104,7 @@ ENGINE_BENCH(scene_read_text, "renderer.scene.read_text") {
   while (state.keep_running()) {
     scene::Scene file;
     std::string error;
-    ENGINE_VERIFY(renderer::read_scene_text(text, "bench", false, file, error),
+    ENGINE_VERIFY(scene_gen::read_scene_text(text, "bench", {}, file, error),
                   "scene bench: the text did not read");
     bench::keep(file.instances.size());
   }

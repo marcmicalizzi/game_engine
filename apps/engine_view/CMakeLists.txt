@@ -172,6 +172,8 @@ list(APPEND _view_tests tests/live_water_view_tests.cpp)
 list(APPEND _view_tests tests/live_water_claim_tests.cpp)  # R266: a start body is not drawn twice
 # A live domain beside the scene's baked water (W223): the rule by the drawn water, the edges.
 list(APPEND _view_tests tests/live_water_meets_tests.cpp)
+# A scene's edge kinds (W279): an outflow-only edge takes nothing in, an open one does.
+list(APPEND _view_tests tests/live_water_edges_tests.cpp)
 # A live grid body at its finest level at any `--lod` (W226): the ids at two thresholds.
 list(APPEND _view_tests tests/live_water_lod_tests.cpp)
 # A scene's list of areas (W252, W312): two not baked refused, a mixed one carried baked.
@@ -206,6 +208,9 @@ if(TARGET engine::hotload)
                           tests/player_boom_tests.cpp tests/player_orbit_tests.cpp
                           tests/player_gait_tests.cpp
                           game_runner.cpp game_props.cpp)
+  # Every reader of a scene file gives one answer (F55; scene_gen.md, "A scene file's one
+  # grammar"): the load, the props read, the actor read and the world sound's, linked together here.
+  list(APPEND _view_tests tests/scene_grammar_tests.cpp)
   # How a run ends and what clock its frames are drawn by (roadmap P44): the result panel, the new
   # run, and the drawn sun on the runner's clock, end to end (tests/game_end_tests.cpp). The HUD's
   # sizing (tests/game_hud_tests.cpp) lays ImGui's frame out with no device, so the overlay is

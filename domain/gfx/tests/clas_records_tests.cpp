@@ -28,6 +28,7 @@
 
 #include <cstring>
 #include <shaders/clas_records.spv.h>
+#include <shaders/clas_records_field_out.spv.h>
 #include <shaders/tlas_references.spv.h>
 #include <string>
 #include <vector>
@@ -176,11 +177,16 @@ struct RecordsFixture {
   // ~0u for none, and whether the frame is traced-primary (`k_cluster_records_untraced_drawn`).
   u32 untraced = ~0u;
   bool untraced_drawn = false;
+  // R321: the untraced instance is a field kind as well (`k_instance_shadow_rest`), and the frame
+  // runs the bucketing pass of the module that leaves the field kinds' drawn entries out
+  // (clas_records_field_out.slang).
+  bool field = false;
+  bool field_out = false;
   gfx::BufferResource clusters, vertices, index8, instances, visible_buffer, count_buffer,
       caster_count_buffer, slots, instance_counts, records, record_count, blas_records, meshes,
       deform_table, deform_slots, pool;
-  gfx::ShaderModuleHandle module = {};
-  gfx::ComputePipeline bucket, emit;
+  gfx::ShaderModuleHandle module = {}, module_out = {};
+  gfx::ComputePipeline bucket, bucket_out, emit;
   RangesPasses ranges;
   bool ready = false;
 
@@ -209,6 +215,8 @@ struct RecordsFixture {
     }
     instance_table[k_deformed].deform = 0;
     if (untraced < k_instances) instance_table[untraced].flags |= gfx::k_instance_untraced;
+    if (untraced < k_instances && field)
+      instance_table[untraced].flags |= gfx::k_instance_shadow_rest;
     gfx::DeformDesc deform{};
     deform.stages = gfx::k_deform_stage_procedural | gfx::k_deform_wave;
     // Even clusters of both instances, interleaved, walking down: the last entry is beyond the
@@ -311,6 +319,13 @@ struct RecordsFixture {
         error);
     REQUIRE_MESSAGE(ranges.create(device, module, false, &error), error);
     REQUIRE(gfx::create_compute_pipeline(device, module, "emit_main", {}, push, emit, &error));
+    // R321: the bucketing pass of the module that leaves the field kinds out.
+    module_out = gfx::create_shader_module(device, shaders::k_clas_records_field_out_spirv,
+                                           shaders::k_clas_records_field_out_spirv_size, &error);
+    REQUIRE(module_out.valid());
+    REQUIRE_MESSAGE(gfx::create_compute_pipeline(device, module_out, "records_main", {}, push,
+                                                 bucket_out, &error),
+                    error);
     ready = true;
     return true;
   }
@@ -347,7 +362,7 @@ struct RecordsFixture {
           cb.fill_buffer(instance_counts.buffer, 0, gfx::k_whole_size, 0);
           // The bucketing pass covers the drawn run and the caster run; the ranges the blocks of
           // instances; the emit pass the slots.
-          const gfx::ComputePipeline* passes[2] = {&bucket, &emit};
+          const gfx::ComputePipeline* passes[2] = {field_out ? &bucket_out : &bucket, &emit};
           const u32 groups[2] = {(2 * pair_count + 63) / 64, (pair_count + 63) / 64};
           for (u32 p = 0; p < 2; ++p) {
             if (p == 1) ranges.record(cb, params, instance_counts);
@@ -372,7 +387,9 @@ struct RecordsFixture {
   }
   // Whether the records take instance `k`'s drawn entries and its casters (R110): an untraced
   // instance's drawn ones in a traced-primary frame alone, its casters never.
-  bool takes_drawn(u32 k) const { return k != untraced || untraced_drawn; }
+  bool takes_drawn(u32 k) const {
+    return k != untraced || (untraced_drawn && !(field && field_out));
+  }
   bool takes_casters(u32 k) const { return k != untraced; }
   // The drawn entries and casters the list holds for instance `k`, as the records take them.
   u32 drawn_of(u32 k) const {
@@ -473,9 +490,11 @@ struct RecordsFixture {
   ~RecordsFixture() {
     if (!device.valid()) return;
     gfx::destroy_compute_pipeline(device, bucket);
+    gfx::destroy_compute_pipeline(device, bucket_out);
     ranges.destroy(device);
     gfx::destroy_compute_pipeline(device, emit);
     if (module.valid()) gfx::destroy_shader_module(device, module);
+    if (module_out.valid()) gfx::destroy_shader_module(device, module_out);
     for (gfx::BufferResource* b :
          {&clusters, &vertices, &index8, &instances, &visible_buffer, &count_buffer,
           &caster_count_buffer, &slots, &instance_counts, &records, &record_count, &blas_records,
@@ -603,6 +622,47 @@ TEST_CASE(
     MESSAGE(std::string(primary ? "traced picture: " : "rasterized picture: ")
             << f.drawn_out()[k_deformed] << " drawn entries of the untraced instance built, "
             << total << " records in all");
+  }
+}
+
+TEST_CASE("clas records: the field kinds' drawn entries left out under R321's switch alone") {
+  // **R321's measurement switch** (clas_records_field_out.slang; frame-waits-on-the-card.md, "The
+  // walk without the sward"). In a traced-primary frame the untraced instance's drawn entries are
+  // built (above); flagged a field kind as well (`k_instance_shadow_rest`) they are left out with
+  // the switch, and only then: the switch on an instance that is untraced and no field kind, or a
+  // field kind with the switch off, builds what it built. The other instance's records are the
+  // same throughout. Fails if the switch leaves out anything but a field kind's drawn entries.
+  struct Case {
+    bool field;
+    bool out;
+  };
+  for (const Case c : {Case{true, false}, Case{true, true}, Case{false, true}}) {
+    CAPTURE(c.field);
+    CAPTURE(c.out);
+    RecordsFixture f;
+    f.field = c.field;
+    if (!f.create(true, k_deformed)) return;
+    f.untraced_drawn = true;
+    f.field_out = c.out;
+    f.run(f.pair_count);
+    u32 total = 0;
+    for (u32 k = 0; k < k_instances; ++k) {
+      CHECK(f.drawn_out()[k] == f.drawn_of(k));
+      CHECK(f.casters_out()[k] == f.casters_of(k));
+      CHECK(f.first_out()[k] == total);
+      total += f.drawn_of(k) + f.casters_of(k);
+    }
+    CHECK((f.drawn_out()[k_deformed] == 0) == (c.field && c.out));
+    CHECK(f.drawn_out()[0] > 0);
+    CHECK(f.record_word(0) == total);
+    CHECK(f.record_word(1) == total);
+    Vector<u32> seen;
+    f.check_records(total, seen);
+    u32 unseen = 0;
+    for (u32 e = 0; e < seen.size(); ++e)
+      unseen += seen[e] != (f.listed(e) ? 1u : 0u);
+    CHECK(unseen == 0);
+    f.check_blas_records();
   }
 }
 

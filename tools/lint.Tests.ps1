@@ -793,6 +793,58 @@ void release(Body* b) { if (b->drop() == 0) delete b; }  // engine-lint: allow-r
   Test-That 'on its own root, a raw-new Pending entry whose file is gone is refused' {
     $code -eq 1 -and $out.Contains('domain/audio/src/backend.cpp: [raw-new] is on the rule''s Pending list and is not in the tree')
   }
+
+  # `scene-read` (F55; scene_gen.md, "A scene file's one grammar"): a scene file is read in one
+  # place. The home may read one, and a reader that goes through it passes.
+  $root = New-Fixture
+  Set-FixtureFile $root 'domain/scene_gen/src/scene_text.cpp' "namespace engine::scene_gen {`nbool read_scene_text(std::string_view text, scene::Scene& out) {`n  return schema::read_json_text(out, text, ctx, parsed);`n}`n}`n"
+  Set-FixtureFile $root 'systems/world_sound/src/world_sound.cpp' "namespace engine::world_sound {`nbool read(const std::string& path) {`n  scene::Scene file;`n  return scene_gen::read_scene_file_text(path, {}, file, error);`n}`n}`n"
+  Test-That 'the home reads a scene, and a reader through it passes' { (Invoke-Lint $root).Code -eq 0 }
+
+  # A reader of its own, in each spelling the rule reads: a from_json of a declared scene, a
+  # read_json_text of one named with engine:: in a bench, and a type_of<scene::Scene> read.
+  $root = New-Fixture
+  Set-FixtureFile $root 'apps/engine_view/game_props.cpp' "namespace engine::view {`nbool read(const JsonValue& root) {`n  scene::Scene file;`n  return schema::from_json(file, root, context);`n}`n}`n"
+  Test-Reports 'a from_json of a scene::Scene outside the home is reported' $root 'apps/engine_view/game_props.cpp:4: [scene-read]'
+  Test-Reports 'and the message names the home' $root 'scene_gen::read_scene_text or read_scene_file_text'
+
+  $root = New-Fixture
+  Set-FixtureFile $root 'domain/tileset/bench/heights_bench.cpp' "engine::scene::Scene file;`nbool ok = schema::read_json_text(file, text, ctx, parsed);`n"
+  Test-Reports 'a bench is held to it, the type named with engine::' $root 'domain/tileset/bench/heights_bench.cpp:2: [scene-read]'
+
+  $root = New-Fixture
+  Set-FixtureFile $root 'systems/water/src/cook.cpp' "bool ok = schema::read_json_text(schema::type_of<scene::Scene>(), &object, text, ctx, parsed);`n"
+  Test-Reports 'a read through type_of<scene::Scene> is reported' $root 'systems/water/src/cook.cpp:1: [scene-read]'
+
+  # A round trip that is not a file's reading says so, with its reason, on the line or above it.
+  $root = New-Fixture
+  Set-FixtureFile $root 'domain/ruins/tests/ruins_tests.cpp' "scene::Scene back;`n// engine-lint: allow-scene-read a fragment the case made, through its JSON and back`nREQUIRE(schema::from_json(back, json, ctx));`n"
+  Test-That 'an allow-scene-read marker with its reason on the line above opts a read out' { (Invoke-Lint $root).Code -eq 0 }
+
+  $root = New-Fixture
+  Set-FixtureFile $root 'domain/ruins/tests/ruins_tests.cpp' "scene::Scene back;`nREQUIRE(schema::from_json(back, json, ctx));  // engine-lint: allow-scene-read`n"
+  Test-Reports 'an allow-scene-read marker with no reason is reported' $root 'domain/ruins/tests/ruins_tests.cpp:2: [scene-read] an allow-scene-read marker says why'
+
+  # Not reads of a scene: a comment, a type whose name begins with Scene, another type's from_json,
+  # a function whose name ends in from_json, and a write of a scene.
+  $root = New-Fixture
+  Set-FixtureFile $root 'systems/renderer/src/camera_path.cpp' "// scene::Scene file; schema::from_json(file, root, ctx) was the old way`nscene::SceneProp prop;`nCameraPath path;`nbool a = schema::from_json(path, json, ctx);`nbool b = view::session_from_json(prop, header, &error);`nbool c = schema::write_json_text(schema::type_of<scene::Scene>(), &s, out);`n"
+  Test-That 'a comment, another type, a session_from_json and a write are not scene reads' { (Invoke-Lint $root).Code -eq 0 }
+
+  # The lines are joined before they are read: a call broken after its parenthesis, as clang-format
+  # breaks one at 100 columns, is reported at the line it starts on, and so is a type_of on the next.
+  $root = New-Fixture
+  Set-FixtureFile $root 'apps/engine_content/terrain_commands.cpp' "scene::Scene file;`nconst bool ok = schema::read_json_text(`n    file, text, ctx, parsed, options);`n"
+  Test-Reports 'a read broken after its parenthesis is reported at its first line' $root 'apps/engine_content/terrain_commands.cpp:2: [scene-read]'
+
+  $root = New-Fixture
+  Set-FixtureFile $root 'systems/water/src/cook.cpp' "int x = 0;`nbool ok = schema::read_json_text(`n    schema::type_of<scene::Scene>(), &object, text, ctx, parsed);`n"
+  Test-Reports 'a type_of<scene::Scene> on the line after its read is reported' $root 'systems/water/src/cook.cpp:2: [scene-read]'
+
+  # `const` after the type is not a name: a from_json(const ...) of something else is not a read.
+  $root = New-Fixture
+  Set-FixtureFile $root 'apps/engine_view/game_props.cpp' "void show(scene::Scene const& shown);`nbool GameProps::from_json(const JsonValue& root, std::string& error);`n"
+  Test-That 'a scene::Scene const& parameter names no const, and from_json(const is not a read' { (Invoke-Lint $root).Code -eq 0 }
 } finally {
   foreach ($r in $roots) {
     if ($KeepTemp) {

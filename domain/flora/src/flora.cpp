@@ -30,6 +30,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace engine::flora {
@@ -1063,6 +1064,25 @@ bool generator_foliage(const JsonValue& root) {
   return false;
 }
 
+// R396: every role a flora file's build may look up (`apply_flora_materials`): `<prefix>/<part>`
+// for a part of some species' list, or an evergreen juvenile's needles. Read without the file, so
+// it is any species' part under any prefix; a pack's other roles (a rock's, a plaster's) never
+// reach a tree, and the early compile leaves their stochastic sampling out of a scene of trees.
+bool generator_takes_role(std::string_view role) {
+  const usize slash = role.find('/');
+  if (slash == std::string_view::npos) return false;
+  const std::string_view part = role.substr(slash + 1);
+  if (part == "juvenile_needle") return true;
+  const std::span<const PartRole> lists[] = {k_palm_parts, k_conifer_parts, k_tree_parts,
+                                             k_fern_parts, k_tuft_parts,    k_herb_parts};
+  for (const std::span<const PartRole> parts : lists) {
+    for (const PartRole& candidate : parts) {
+      if (part == candidate.part) return true;
+    }
+  }
+  return false;
+}
+
 constexpr assets::MeshGeneratorDesc k_flora_generator{
     .name = "flora",
     .source_hash = generator_source_hash,
@@ -1073,6 +1093,7 @@ constexpr assets::MeshGeneratorDesc k_flora_generator{
     // load reads none of a forest's thousands of trees (C72).
     .names_hosts = false,
     .foliage = generator_foliage,
+    .takes_role = generator_takes_role,
 };
 const assets::MeshGeneratorRegistrar k_flora_registrar{k_flora_generator};
 

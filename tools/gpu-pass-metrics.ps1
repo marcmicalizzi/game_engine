@@ -75,7 +75,10 @@
           resolve's labels where the capture holds them, else against its runs of pixel warps, and
           the zones are shifted by what the check finds when it is past -TieToleranceMs; with no
           tie (no first mark, no session clock) one frame's layout is placed at each run of pixel
-          warps. Prints per zone its ms a frame, share of the frame, instants, SM issue, warps in
+          warps. A zone wholly inside another (a resolve class's draw inside the resolve's) is
+          the innermost's: its instants, and its milliseconds out of the holder's, so the holder's
+          row reads only what no zone inside it holds (R408). Prints per zone its ms a frame,
+          share of the frame, instants, SM issue, warps in
           flight by kind, SMs active and DRAM read and write; then every other rate the set
           samples for the zones of 0.2 ms or more; then, in a labelled capture, the two joins side
           by side where a label is named as a zone, both dealing an instant at the same point.
@@ -1371,9 +1374,12 @@ function Invoke-ByStarts {
     $same = @($frames | Where-Object { $_.zones.Count -eq $modal -and @($_.zones | Where-Object { & $isResolve $_.name }).Count -gt 0 })
     if ($same.Count -eq 0 -or $runs.Count -eq 0) { Set-OccWhy "The read by starts: no clock tie (session clock $sessionClockNs, $uncal of $withZones records with no first mark) and no layout to anchor ($($same.Count) frames with a resolve zone, $($runs.Count) runs): nothing dealt."; return }
     $tmpl = for ($k = 0; $k -lt $modal; $k++) {
-      $off = [Collections.Generic.List[double]]::new(); $len = [Collections.Generic.List[double]]::new()
-      foreach ($f in $same) { $r0 = [double](@($f.zones | Where-Object { & $isResolve $_.name })[0].start_ms); $off.Add([double]$f.zones[$k].start_ms - $r0); $len.Add([double]$f.zones[$k].ms) }
-      $off.Sort(); $len.Sort(); [pscustomobject]@{ name = [string]$same[0].zones[$k].name; off = Get-Q $off 0.5; ms = Get-Q $len 0.5 }
+      # The median start and the median end, not the median length (R408): a zone inside another in
+      # every frame starts no earlier and ends no later than it at the median too, so the layout
+      # keeps the nesting, where a median start plus a median length can end past the holder.
+      $off = [Collections.Generic.List[double]]::new(); $end = [Collections.Generic.List[double]]::new()
+      foreach ($f in $same) { $r0 = [double](@($f.zones | Where-Object { & $isResolve $_.name })[0].start_ms); $o = [double]$f.zones[$k].start_ms - $r0; $off.Add($o); $end.Add($o + [double]$f.zones[$k].ms) }
+      $off.Sort(); $end.Sort(); $o = Get-Q $off 0.5; [pscustomobject]@{ name = [string]$same[0].zones[$k].name; off = $o; ms = (Get-Q $end 0.5) - $o }
     }
     $spanL = [Collections.Generic.List[double]]::new(); foreach ($f in $same) { $spanL.Add($f.span) }; $spanL.Sort(); $spanM = Get-Q $spanL 0.5
     $first = ($tmpl | Measure-Object off -Minimum).Minimum
@@ -1390,6 +1396,20 @@ function Invoke-ByStarts {
   if ($tied) { "  $mode" }
   # Deal: the zones in start order, every instant (its middle) to the zone that holds it.
   $zo = [int[]](0..($zs.Count - 1)); $zk = $zs.ToArray(); [Array]::Sort($zk, $zo)
+  # [Array]::Sort is not stable: a run of zones with one start goes back to the records' order, in
+  # which a nested zone comes after the zone round it (the timer lists it so), R408.
+  for ($a = 0; $a -lt $zk.Length; ) { $b = $a + 1; while ($b -lt $zk.Length -and $zk[$b] -eq $zk[$a]) { $b++ }; if ($b - $a -gt 1) { [Array]::Sort($zo, $a, $b - $a) }; $a = $b }
+  # The nesting (R408): a zone wholly inside an earlier one is nested in it (R406: each class's draw
+  # inside the resolve's), one deeper, and its length is taken from the holder's own milliseconds,
+  # so a row's milliseconds and its instants describe the same stretch of the frame and the column
+  # sums to the zones' frame once. A class zone that carries its resolve's own two stamps is inside
+  # it by the records' order above. Zones of two frames are never wholly one inside the other.
+  $zd = [int[]]::new($zs.Count); $inner = [double[]]::new($zs.Count); $stack = [Collections.Generic.List[int]]::new(); $nests = 0
+  foreach ($c in $zo) {
+    while ($stack.Count -and $ze[$c] -gt $ze[$stack[$stack.Count - 1]]) { $stack.RemoveAt($stack.Count - 1) }
+    if ($stack.Count) { $p = $stack[$stack.Count - 1]; $zd[$c] = $zd[$p] + 1; $inner[$p] += $ze[$c] - $zs[$c]; $nests++ }
+    $stack.Add($c)
+  }
   $acc = @{}; $zi = 0; $fi = 0; $dealt = @{}   # row -> the zone it was dealt to (the labels' cross-table)
   $winFrames = @{}; $zoneMs = @{}
   for ($k = 0; $k -lt $rows.Count; $k++) {
@@ -1398,13 +1418,15 @@ function Invoke-ByStarts {
     while ($zi -lt $zo.Length -and $ze[$zo[$zi]] -le $h) { $zi++ }
     $name = $null
     # Zones of one frame do not overlap but where one holds others (R406: each class's draw inside
-    # the resolve's zone), and then the instant goes to the innermost that holds it; a later zone
-    # can start before an earlier one ends otherwise only across frames, so look at the next few.
+    # the resolve's zone), and then the instant goes to the innermost that holds it, the deepest by
+    # the nesting above (R408: by depth, not by the nearer end, which two zones with the same stamps
+    # tie on); a later zone can start before an earlier one ends otherwise only across frames, so
+    # look at the next few.
     $held = -1
     for ($q = $zi; $q -lt [math]::Min($zo.Length, $zi + 12); $q++) {
       $c = $zo[$q]
       if ($zs[$c] -gt $h) { break }
-      if ($h -lt $ze[$c] -and ($held -lt 0 -or $ze[$c] -le $ze[$held])) { $held = $c }
+      if ($h -lt $ze[$c] -and ($held -lt 0 -or $zd[$c] -gt $zd[$held] -or ($zd[$c] -eq $zd[$held] -and $ze[$c] -le $ze[$held]))) { $held = $c }
     }
     if ($held -ge 0) { $name = $zn[$held] }
     if (-not $name) {
@@ -1419,7 +1441,8 @@ function Invoke-ByStarts {
   # (its first instant stands for the period before it).
   $nWin = 0; $spanSum = 0.0; $wLo = $tLo - $period
   for ($q = 0; $q -lt $fs.Count; $q++) { $mid = ($fs[$q] + $fe[$q]) / 2; if ($mid -ge $wLo -and $mid -le $tHi) { $nWin++; $spanSum += ($fe[$q] - $fs[$q]) / 1e6 } }
-  for ($q = 0; $q -lt $zs.Count; $q++) { $mid = ($zs[$q] + $ze[$q]) / 2; if ($mid -ge $wLo -and $mid -le $tHi) { $zoneMs[$zn[$q]] = $zoneMs[$zn[$q]] + ($ze[$q] - $zs[$q]) / 1e6 } }
+  # A zone's own: its length less the zones inside it (R408), as its instants are.
+  for ($q = 0; $q -lt $zs.Count; $q++) { $mid = ($zs[$q] + $ze[$q]) / 2; if ($mid -ge $wLo -and $mid -le $tHi) { $zoneMs[$zn[$q]] = $zoneMs[$zn[$q]] + ($ze[$q] - $zs[$q] - $inner[$q]) / 1e6 } }
   $nWin = [math]::Max(1, $nWin); $spanMean = $spanSum / $nWin
   # Get-Q's rank over the column sorted in C# (T287: the PowerShell loop here was half the read by starts).
   $pick = { param($rs, $c, $p) if ($c -lt 0) { return [double]::NaN }; $l = [EngineNsys.ExportReader]::Sorted($rs, $c); if ($l.Length -eq 0) { return [double]::NaN }; return $l[[int][math]::Floor($p * ($l.Length - 1))] }
@@ -1542,6 +1565,7 @@ function Invoke-ByStarts {
       '{0} | {1:F3} / {2:F3} | {3} / {4} | {5:F0} / {6:F0} | {7:F0} / {8:F0} | {9:F1}%' -f $n, $m1, $m2, $a.Count, $b.Count, $i1, $i2, $w1, $w2, (100 * $mx)
     }
     "  (a pass whose labels read under a tenth of a millisecond is listed and not counted in the agreement: those are the ranges Nsight ends at once)"
+    if ($nests -gt 0) { "  (by starts a zone with zones inside it reads its own milliseconds and instants, its length less theirs, where its label holds them all: $nests zones of the frames read are nested)" }
     # Where each label's instants went by starts (S4 of the R285 review): a label whose instants the
     # zones give to a neighbour is a label and a zone that do not cover the same work.
     ''

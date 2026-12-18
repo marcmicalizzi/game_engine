@@ -329,6 +329,20 @@ namespace {
 
 constexpr const char* k_zone = "water_live";
 
+// An edge's kind as a scene names it (W279; water_live.md, "An edge's kind"), for the load's lines
+// and the summary's inflows.
+const char* edge_kind_name(water_state::Edge kind) {
+  switch (kind) {
+    case water_state::Edge::closed: return "wall";
+    case water_state::Edge::open: return "open";
+    case water_state::Edge::outflow: return "outflow-only";
+    case water_state::Edge::flux: return "flux";
+    case water_state::Edge::stage: return "stage";
+    case water_state::Edge::critical: return "critical";
+  }
+  return "wall";
+}
+
 // W335 (docs/experiments/water-tile-bodies.md): ADR-0083 decision 6(b)'s switch, off, read once a
 // load, by `live_water_claims` for the scene's read.
 tunables::Bool g_look{"water_live.mixed.look", false,
@@ -1023,8 +1037,10 @@ bool live_water_load(const renderer::SceneData& data, const std::string& scene_p
     state->baked_cost.push_back(footprint_cost(footprints, cost));
   state->baked_sampler_ms = footprint_sampler_ms(footprints);
   // W223 (water_live.md, "A stream that runs in" and "An open edge meets the water beside it"):
-  // said once at the load, each stream that runs in and each open edge that gives its water to
-  // baked water.
+  // said once at the load, each stream that runs in and each edge that is not a wall that gives its
+  // water to baked water, each edge named by its kind (W279).
+  const water_state::Edge kinds[4] = {domain.edges.west, domain.edges.east, domain.edges.south,
+                                      domain.edges.north};
   state->inflows = domain.inflows;
   for (const water_live::EdgeInflow& in : domain.inflows)
     if (in.taken)
@@ -1035,20 +1051,21 @@ bool live_water_load(const renderer::SceneData& data, const std::string& scene_p
                    in.discharge_m3s, in.last - in.first + 1);
     else
       std::fprintf(stderr,
-                   "engine-view: live water \"%s\": the baked channel \"%s\" ends at its open %s "
-                   "edge and is not taken in: a source on an open edge draws water in through "
-                   "it (W229)\n",
-                   domain.name.c_str(), in.channel.c_str(), water_live::k_edge_names[in.edge]);
+                   "engine-view: live water \"%s\": the baked channel \"%s\" ends at its %s %s "
+                   "edge and is not taken in: an edge that is neither a wall nor outflow-only "
+                   "brings water in of its own (W229, W279)\n",
+                   domain.name.c_str(), in.channel.c_str(), edge_kind_name(kinds[in.edge]),
+                   water_live::k_edge_names[in.edge]);
   for (u32 e = 0; e < 4; ++e) {
     state->meets[e] = domain.meets[e];
     const water_live::EdgeMeets& m = domain.meets[e];
     if (!domain.live || m.name.empty()) continue;
     std::fprintf(stderr,
-                 "engine-view: live water \"%s\": its open %s edge hands what crosses it to the "
+                 "engine-view: live water \"%s\": its %s %s edge hands what crosses it to the "
                  "baked %s \"%s\" (%u of its %u cells), counted; the baked water does nothing "
                  "with it yet (W194)\n",
-                 domain.name.c_str(), water_live::k_edge_names[e], m.channel ? "channel" : "body",
-                 m.name.c_str(), m.cells, m.edge_cells);
+                 domain.name.c_str(), edge_kind_name(kinds[e]), water_live::k_edge_names[e],
+                 m.channel ? "channel" : "body", m.name.c_str(), m.cells, m.edge_cells);
   }
   if (domain.live) {
     // W227: the read's trial refused the domain (`live_water_claims`), so its start body is drawn
@@ -1275,12 +1292,13 @@ JsonValue live_water_summary() {
     by_water.push_back(std::move(item));
   }
   out.set("baked_by_water", std::move(by_water));
-  // W223: each open edge, what it meets and what crossed it; the card's ledger keeps a sum an edge
-  // (W228), so each edge's own volume is reported whatever the count of open edges.
+  // W223: each edge that is not a wall (W279: whatever its kind), what it meets and what crossed
+  // it; the card's ledger keeps a sum an edge (W228), so each edge's own volume is reported
+  // whatever the count of such edges, and their sum is `open_out_m3`.
   const water_state::Edge sides[4] = {edges.west, edges.east, edges.south, edges.north};
   JsonValue crossings = JsonValue::array();
   for (u32 e = 0; e < 4; ++e) {
-    if (sides[e] != water_state::Edge::open) continue;
+    if (sides[e] == water_state::Edge::closed) continue;
     const water_live::EdgeMeets& m = s.meets[e];
     JsonValue item = JsonValue::object();
     item.set("edge", water_live::k_edge_names[e]);
@@ -1301,7 +1319,7 @@ JsonValue live_water_summary() {
     item.set("discharge_m3s", in.discharge_m3s);
     item.set("cells", u64{in.last - in.first + 1});
     item.set("taken", in.taken);
-    if (!in.taken) item.set("why", "open edge");
+    if (!in.taken) item.set("why", std::string(edge_kind_name(sides[in.edge])) + " edge");
     inflows.push_back(std::move(item));
   }
   out.set("inflows", std::move(inflows));

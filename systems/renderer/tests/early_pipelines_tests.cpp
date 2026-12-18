@@ -35,6 +35,7 @@
 #include <test_temp_dir.h>
 
 #include <cstring>
+#include <span>
 #include <string>
 #include <utility>
 
@@ -1337,25 +1338,27 @@ struct ScopedTunable {
 };
 
 // R267: a pack of one role, sampled stochastically (the generated pack's `rock/granite`), its one
-// map a 2 x 2 image.
-std::string stochastic_pack(const test::TempDir& tmp) {
-  const std::string dir = tmp.file("pack");
-  REQUIRE(io::make_directories(dir + "/rock/granite") == io::Status::Ok);
+// map a 2 x 2 image; R396 names another role in a directory of its own (`dir`), since a pack is
+// read once a directory.
+std::string stochastic_pack(const test::TempDir& tmp, const std::string& role = "rock/granite",
+                            const char* dir_name = "pack") {
+  const std::string dir = tmp.file(dir_name);
+  REQUIRE(io::make_directories(dir + "/" + role) == io::Status::Ok);
   Vector<u8> png;
   const Vector<u8> pixels(16, u8{128});
   REQUIRE(image::encode_png(2, 2, 4, pixels, png));
-  REQUIRE(io::write_file(dir + "/rock/granite/base_color.png",
-                         std::string(reinterpret_cast<const char*>(png.data()), png.size())) ==
-          io::Status::Ok);
+  const std::string image = role + "/base_color.png";
+  REQUIRE(io::write_file(dir + "/" + image, std::string(reinterpret_cast<const char*>(png.data()),
+                                                        png.size())) == io::Status::Ok);
+  const std::string map = R"({"file":")" + image + R"("})";
   REQUIRE(io::write_file(dir + "/pack.json",
                          R"({"format":"engine.materials.pack/1","name":"t","version":"1",)"
-                         R"("roles":{"rock/granite":{"tile_m":1,"sampling":"stochastic",)"
-                         R"("normal_convention":"opengl","maps":{)"
-                         R"("base_color":{"file":"rock/granite/base_color.png"},)"
-                         R"("normal":{"file":"rock/granite/base_color.png"},)"
-                         R"("roughness":{"file":"rock/granite/base_color.png"},)"
-                         R"("metallic":{"file":"rock/granite/base_color.png"},)"
-                         R"("height":{"file":"rock/granite/base_color.png"}}}}})") ==
+                         R"("roles":{")" +
+                             role +
+                             R"(":{"tile_m":1,"sampling":"stochastic",)"
+                             R"("normal_convention":"opengl","maps":{"base_color":)" +
+                             map + R"(,"normal":)" + map + R"(,"roughness":)" + map +
+                             R"(,"metallic":)" + map + R"(,"height":)" + map + "}}}}") ==
           io::Status::Ok);
   return dir;
 }
@@ -1404,9 +1407,28 @@ TEST_CASE("renderer: a sward's blades are the early compile's foliage when they 
   CHECK(read_declarations(files, ReflectRecords{}, {}, false, true).declared.foliage);
 }
 
+// A generator registered by the case alone that declares no roles (`takes_role` null), as the
+// rocks' does: its files may take any role of the pack (R396). Never built from.
+namespace {
+bool no_roles_hash(std::span<const u8>, u64& out, std::string&) {
+  out = 0;
+  return true;
+}
+bool no_roles_build(std::span<const u8>, const assets::MeshGeneratorInputs&,
+                    const geometry::ClusterLodOptions&, u32, geometry::ClusterFileData&,
+                    std::string& error) {
+  error = "the case's generator builds nothing";
+  return false;
+}
+const assets::MeshGeneratorDesc k_no_roles{
+    .name = "r396noroles", .source_hash = no_roles_hash, .build = no_roles_build};
+}  // namespace
+
 // R267, the meadow's way round: a world's placement of built containers (the meadow's sward
 // families) generates nothing, so the pack's stochastic role is not guessed to reach it; a
-// placement whose tiles hand meshes, or a generator's file the scene names, still is.
+// placement whose tiles hand meshes still is, and so is a generator's file whose generator does
+// not say which roles its files take (an unknown one, the rocks'). Since R396 a generator that
+// says (flora's `<species>/<part>`) is reached by those roles alone.
 TEST_CASE("renderer: the stochastic guess reaches generated meshes and not placed containers") {
   const test::TempDir tmp{"renderer_early_r267"};
   const std::string pack = stochastic_pack(tmp);
@@ -1423,14 +1445,36 @@ TEST_CASE("renderer: the stochastic guess reaches generated meshes and not place
   SceneDesc tiled = placed;
   tiled.streamed[0].tile_meshes = true;
   CHECK(predict_resolve_variant(tiled, resolved, gfx::Format::R8G8B8A8Unorm).stochastic);
+  // A recipe of a generator this build does not carry: its roles are unknown, so it may take any.
   SceneDesc handed = placed;
-  handed.recipes.push_back(MeshRecipe{"rocks/0.flora.json", "{}"});
+  handed.recipes.push_back(MeshRecipe{"rocks/0.unknown.json", "{}"});
   CHECK(predict_resolve_variant(handed, resolved, gfx::Format::R8G8B8A8Unorm).stochastic);
+  // A generator this build carries that declares no roles (the rocks'): any, the guess as it was.
+  REQUIRE(assets::MeshGeneratorRegistry::global().add(k_no_roles));
+  SceneDesc silent = placed;
+  silent.recipes.push_back(MeshRecipe{"rocks/0.r396noroles.json", "{}"});
+  CHECK(predict_resolve_variant(silent, resolved, gfx::Format::R8G8B8A8Unorm).stochastic);
+  SceneDesc silent_named = hills();
+  silent_named.materials = pack;
+  silent_named.meshes.push_back(tmp.file("boulder.r396noroles.json"));
+  CHECK(predict_resolve_variant(silent_named, resolved, gfx::Format::R8G8B8A8Unorm).stochastic);
 #if ENGINE_RENDERER_TESTS_FLORA
+  // R396: a flora file, named or handed, takes `<species>/<part>` roles alone
+  // (`MeshGeneratorDesc::takes_role`), so the pack's rock never reaches it (wind-street's oaks)...
   SceneDesc named = hills();
   named.materials = pack;
-  named.meshes.push_back(tmp.file("boulder.flora.json"));
+  named.meshes.push_back(tmp.file("oak.flora.json"));
+  CHECK_FALSE(predict_resolve_variant(named, resolved, gfx::Format::R8G8B8A8Unorm).stochastic);
+  SceneDesc tree = placed;
+  tree.recipes.push_back(MeshRecipe{"trees/0.flora.json", "{}"});
+  CHECK_FALSE(predict_resolve_variant(tree, resolved, gfx::Format::R8G8B8A8Unorm).stochastic);
+  // ...and a pack whose stochastic role is a tree's part reaches both.
+  const std::string bark = stochastic_pack(tmp, "broadleaf/bark", "bark-pack");
+  REQUIRE(materials::pack_at(bark) != nullptr);
+  named.materials = bark;
   CHECK(predict_resolve_variant(named, resolved, gfx::Format::R8G8B8A8Unorm).stochastic);
+  tree.materials = bark;
+  CHECK(predict_resolve_variant(tree, resolved, gfx::Format::R8G8B8A8Unorm).stochastic);
 #endif
 }
 

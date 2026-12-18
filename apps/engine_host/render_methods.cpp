@@ -217,21 +217,13 @@ void fill_stats(const renderer::Stats& in, const renderer::ViewSet& views,
   out.visible_min = in.visible_min == ~u32{0} ? 0u : in.visible_min;
   out.visible_max = in.visible_max;
   out.cpu_ms_per_frame = in.cpu_ms_per_frame();
-  out.gpu_ms.cull = in.cull_ms();
-  out.gpu_ms.hw = in.hw_ms();
-  out.gpu_ms.sw = in.sw_ms();
-  out.gpu_ms.hiz = in.hiz_ms();
-  out.gpu_ms.resolve = in.resolve_ms();
-  out.gpu_ms.rt = in.rt_ms();
-  out.gpu_ms.clas = in.clas_ms();
-  out.gpu_ms.deform = in.deform_ms();
-  out.gpu_ms.trace = in.trace_ms();
-  out.gpu_ms.shadow = in.shadow_ms();
-  out.gpu_ms.shadow_cull = in.shadow_cull_ms();
-  out.gpu_ms.total = in.total_ms();
+  // Every bucket of the pass list (R258; renderer.md, "The pass list"), the timed frames' mean, as
+  // engine-view's record names them: a bucket the list gains and `RenderGpuMs` lacks does not
+  // compile, so the protocol's result can no longer fall behind the record.
+#define ENGINE_HOST_PASS_MS(name, top) out.gpu_ms.name = in.gpu_##name / in.timed();
+  ENGINE_RENDERER_PASS_BUCKETS(ENGINE_HOST_PASS_MS)
+#undef ENGINE_HOST_PASS_MS
   out.gpu_ms.frames = in.timed_frames;
-  out.gpu_ms.sky = in.sky_ms();
-  out.gpu_ms.terrain_upload = in.gpu_terrain_upload / in.timed();
   // A sky's frame, under engine-view's `sun.sky` keys (renderer::SkyStats).
   if (in.sky.active) {
     protocol::RenderSkyStats sky;
@@ -607,9 +599,8 @@ bool load_session(protocol::Context& ctx, RenderHost& host,
           continue;
         }
         const Mat4& fit = scene->data.mesh_fit[placement.mesh];
-        gfx::set_instance_placement(scene->data.instances[index],
-                                    mat4_from_transform(placement.transform) * fit,
-                                    renderer::instance_translation(placement, fit));
+        // With its lift, as the GPU's table has it (G301).
+        renderer::place_scene_instance(scene->data.instances[index], placement, fit);
       }
       if (scene->view != nullptr && !changes.moved.empty() &&
           !scene->view->move_instances(changes.moved, changes.placements, &message)) {

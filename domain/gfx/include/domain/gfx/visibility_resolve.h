@@ -467,8 +467,16 @@ struct TerrainLayerFields {
   f32 lobe = 0.0f;           // snow: the specular lobe's weight, in multiples of F0 = 0.04
   f32 thickness = 0.0f;      // snow: its height in the height blend (a layer without a map: 0.5)
   f32 wet_darkening = 0.0f;  // beach: the share of Lekner and Dorf's darkening at saturation
+  // **The ground's relief** (R273, 2026-12-16; water.md, "Thin live water on the ground"): the
+  // depth of water, metres, that drowns the layer's grains, carried in the entry's `specular.x`,
+  // a word no layer reads otherwise (R234's reflectance is the pixel's own material's, which on a
+  // layered ground is the root). Read by thin live water's film as its knee, only where
+  // `ResolveParams::water_live_flags` asks. 0, the default, writes nothing, so a palette without it
+  // packs the table it packed.
+  f32 relief_m = 0.0f;
 };
 inline void set_terrain_layer(ResolveMaterial& layer, const TerrainLayerFields& f) noexcept {
+  if (f.relief_m > 0.0f) layer.specular = Vec4{f.relief_m, 0.0f, 0.0f, 0.0f};
   layer.uv_scale = f.pitch_mm;
   layer.uv_transform = Vec4{f.mean_colour.x, f.mean_colour.y, f.mean_colour.z, f.mean_roughness};
   layer.uv_offset = Vec4{f.weight, f.porosity, f.rotation, f.mean_height};
@@ -1605,7 +1613,20 @@ struct ResolveParams {
   u32 sward_contact_steps = 0;
   f32 sward_contact_thickness_m = 0.0f;
   f32 sward_contact_reach_m = 0.0f;
+  // **Thin live water on the ground** (R273; water.md, "Thin live water on the ground"): this
+  // frame's copy of the scene's live bodies' `WaterLiveGrid` records (water_live_grid.h, its last
+  // words the body's instance, its water material and the scene's terrain mesh) and their count; 0
+  // and 0 for none. Read only by the resolve's water modules under the diagnose word's
+  // `k_resolve_diagnose_water_live`, and by the classify pass. A new 16-byte row: the block grew
+  // from 656 to 672 bytes. `water_live_flags` (the row's last word, its pad until 2026-12-16):
+  // `k_water_live_relief` where the scene's terrain layers carry a relief (R273, behind
+  // `renderer.water.live_relief_mm`, off), so a ground pixel's film takes its knee there; 0 reads
+  // no layer.
+  u64 water_live = 0;
+  u32 water_live_count = 0;
+  u32 water_live_flags = 0;
 };
+inline constexpr u32 k_water_live_relief = 1u;
 // The most `ResolveParams::light_cap_rays` can name: the resolve's ranking is this many registers.
 inline constexpr u32 k_max_light_cap_rays = 8;
 // What the lights past the cap are added at (`ResolveParams::light_cap_rays` bits 8 and 9): the
@@ -1625,7 +1646,7 @@ inline f32 water_clock(f64 time_s) noexcept {
   const f64 t = std::fmod(time_s, k_water_period_s);
   return static_cast<f32>(t < 0.0 ? t + k_water_period_s : t);
 }
-static_assert(sizeof(ResolveParams) == 656);
+static_assert(sizeof(ResolveParams) == 672);
 static_assert(sizeof(ResolveParams) % 16 == 0, "the block is read as float4 rows on the GPU");
 // R347's run-time word in `ResolveParams::light_cap_rays`' upper half (renderer.md, "What a traced
 // hit is lit by"): bits 16 to 23 the first light of the array a hit reads (behind the stand-in's
@@ -1725,11 +1746,32 @@ inline constexpr u32 k_resolve_diagnose_open_sea = 524288u;
 // out.
 inline constexpr u32 k_resolve_diagnose_water_reflect = 1048576u;
 inline constexpr u32 k_resolve_diagnose_water_reflect_shade = 2097152u;
+// R329's two halves of R325's shortcut (docs/experiments/resolve-in-passes.md, "The reflected
+// hit's two halves"), measurement bits as R325's, on a water pixel's own reflected hit only: the
+// hit's ambient the sky's harmonics alone (no bounce's cache, no crown's prior), and a ground hit's
+// root material at the mesh's UV (no layers' blend, no shore's wet band). Bits 27 and 28 of this
+// word, which the sweep's run-time word carries at 3 and 4 (`resolve_sweep_pack`).
+inline constexpr u32 k_resolve_diagnose_water_reflect_ambient = 134217728u;
+inline constexpr u32 k_resolve_diagnose_water_reflect_root = 268435456u;
+// R330's count (resolve-in-passes.md, "The wet ground counted"), bit 29, a measurement bit of the
+// pipeline's word that the sweep never carries, and the one measurement bit the word keeps where
+// the resolve does not trace (`resolve_diagnose_word`): every pixel a water module shades writes
+// what the wet ground's walk did there in place of a colour, for a capture to count. The codes, 0
+// to 255 written straight into the target: red 128 where the pixel lies inside some shore record's
+// box (a body's, or a channel stretch's square) plus the boxes it lies in up to 127; green 128
+// where a record reaches it (a wetness, a film, foam or a sheet above zero) plus the swashes it
+// asked up to 127; blue 1 for a ground pixel the walk asked plus the banks' tree records it tested
+// up to 254. A pixel the walk did not ask as ground (water, sky, the open sea, a plant) is black.
+inline constexpr u32 k_resolve_diagnose_wet_count = 536870912u;
+inline constexpr u32 k_wet_count_inside = 128u;
+inline constexpr u32 k_wet_count_reached = 128u;
+inline constexpr u32 k_wet_count_ground = 1u;
 inline constexpr u32 k_resolve_diagnose_measure =  // the measurement's bits
     7u | 32u | 64u | 128u | k_resolve_diagnose_ground | k_resolve_diagnose_foliage |
     k_resolve_diagnose_bounce | k_resolve_diagnose_sky | k_resolve_diagnose_water_pixels |
     k_resolve_diagnose_wet | k_resolve_diagnose_open_sea | k_resolve_diagnose_water_reflect |
-    k_resolve_diagnose_water_reflect_shade;
+    k_resolve_diagnose_water_reflect_shade | k_resolve_diagnose_water_reflect_ambient |
+    k_resolve_diagnose_water_reflect_root | k_resolve_diagnose_wet_count;
 // R316: **the measurement form**. A resolve pipeline made with this bit takes out, at run time,
 // the measurement bits the frame's `ResolveParams::resolve_stop` carries above
 // `k_resolve_sweep_shift` (`renderer.resolve.sweep`), so one load times every term against the
@@ -1737,8 +1779,25 @@ inline constexpr u32 k_resolve_diagnose_measure =  // the measurement's bits
 // moved the word down from bit 12 to bit 10 for its two bits, which bit 21 lands on bit 31.
 inline constexpr u32 k_resolve_diagnose_sweep = 4096u;
 inline constexpr u32 k_resolve_sweep_shift = 10u;
-static_assert((k_resolve_diagnose_measure << k_resolve_sweep_shift) >> k_resolve_sweep_shift ==
-                  k_resolve_diagnose_measure,
+// R329: the run-time word had no bit left above bit 10 for R329's two (bit 21 lands on 31), so
+// they ride it at bits 3 and 4, which no measurement bit holds (the sun pass's and its water bit,
+// pipeline bits the sweep never carries), and the resolve moves them back up on reading
+// (visibility_resolve.slang, `fs_resolve`).
+inline constexpr u32 k_resolve_sweep_packed =
+    k_resolve_diagnose_water_reflect_ambient | k_resolve_diagnose_water_reflect_root;
+inline constexpr u32 k_resolve_sweep_pack_shift = 24u;
+inline constexpr u32 k_resolve_sweep_carried =  // the measurement bits a sweep's word carries
+    k_resolve_diagnose_measure & ~k_resolve_diagnose_wet_count;
+constexpr u32 resolve_sweep_pack(u32 term) noexcept {
+  return (term & ~k_resolve_sweep_packed) |
+         ((term & k_resolve_sweep_packed) >> k_resolve_sweep_pack_shift);
+}
+static_assert(((k_resolve_sweep_packed >> k_resolve_sweep_pack_shift) &
+               k_resolve_diagnose_measure) == 0u,
+              "R329's two bits land where no measurement bit is");
+static_assert((resolve_sweep_pack(k_resolve_sweep_carried) << k_resolve_sweep_shift) >>
+                      k_resolve_sweep_shift ==
+                  resolve_sweep_pack(k_resolve_sweep_carried),
               "the sweep's word fits above the stop word");
 static_assert((k_resolve_diagnose_measure & k_resolve_diagnose_sweep) == 0u);
 // **R325's shortcut** (`renderer.water.reflect_lite`, off; water_reflect.slang): bit 22 of this
@@ -1750,10 +1809,27 @@ static_assert((k_resolve_diagnose_measure & k_resolve_diagnose_sweep) == 0u);
 // away and the pipeline is the one the tree compiles without it (resolve-in-passes.md, "The water's
 // own rays"); on, it is a second pipeline from the same SPIR-V. Neither a measurement bit nor the
 // sweep's: `renderer.resolve.diagnose` cannot set it.
-inline constexpr u32 k_resolve_diagnose_water_reflect_lite = 4194304u;
+// **R329: a half each.** Bit 22 is now the ambient half alone and bit 26 the root material half
+// (`renderer.water.reflect_lite` `ambient` and `root`); R325's whole shortcut (`true`) sets both,
+// and `k_resolve_diagnose_water_reflect_lite` names the two.
+inline constexpr u32 k_resolve_diagnose_water_reflect_lite_ambient = 4194304u;
+inline constexpr u32 k_resolve_diagnose_water_reflect_lite_root = 67108864u;
+inline constexpr u32 k_resolve_diagnose_water_reflect_lite =
+    k_resolve_diagnose_water_reflect_lite_ambient | k_resolve_diagnose_water_reflect_lite_root;
 static_assert((k_resolve_diagnose_water_reflect_lite &
                (k_resolve_diagnose_measure | k_resolve_diagnose_sweep |
                 k_resolve_diagnose_sun_pass | k_resolve_diagnose_pass_water | (15u << 8u))) == 0u);
+// **R273's switch** (water.md, "Thin live water on the ground"): bit 23 of this word, set on every
+// resolve pipeline of a scene with a live body (`GpuScene::water_live_count`), read by the water
+// modules: a ground pixel inside a live body's rectangle reads the state's depth, and a live body's
+// own pixel takes its depth from the state. A bit of the pipeline's key, so that a scene with no
+// live body compiles the pipelines it compiled before, the reading folded away by the driver; not a
+// measurement bit, and neither the sweep's nor `renderer.resolve.diagnose`'s to set.
+inline constexpr u32 k_resolve_diagnose_water_live = 8388608u;
+static_assert((k_resolve_diagnose_water_live &
+               (k_resolve_diagnose_measure | k_resolve_diagnose_sweep |
+                k_resolve_diagnose_sun_pass | k_resolve_diagnose_pass_water |
+                k_resolve_diagnose_water_reflect_lite | (15u << 8u))) == 0u);
 // **R347: the lamps at a traced hit** (`renderer.lights.hits`, off; hit_shade.slang's `hit_lamps`;
 // renderer.md, "What a traced hit is lit by"): bit 24 of this word, set where the resolve traces
 // shadows, does not draw direct, and the scene's file names a fire or a lamp
@@ -1790,7 +1866,9 @@ static_assert((k_resolve_diagnose_webs &
 // every ray's term less this word's), and the three parts together (the tier's picture); then
 // R325's: the water's reflection not traced, the reflection's hit a constant (its trace is the
 // first's term less this one's), and the water's pixels with the sun's ray (the water's two sun
-// rays are the sun's term less this word's excess over the water's pixels').
+// rays are the sun's term less this word's excess over the water's pixels'); then R329's two
+// halves of R325's shortcut, the reflected hit's ambient without the cache and its ground's root
+// material, each the hit's shading less what that half leaves out.
 inline constexpr u32 k_resolve_sweep_terms[] = {
     k_resolve_diagnose_sun | k_resolve_diagnose_lights | k_resolve_diagnose_hits,
     k_resolve_diagnose_sun,
@@ -1809,7 +1887,9 @@ inline constexpr u32 k_resolve_sweep_terms[] = {
     k_resolve_diagnose_water_pixels | k_resolve_diagnose_wet | k_resolve_diagnose_open_sea,
     k_resolve_diagnose_water_reflect,  // R325
     k_resolve_diagnose_water_reflect_shade,
-    k_resolve_diagnose_water_pixels | k_resolve_diagnose_sun};
+    k_resolve_diagnose_water_pixels | k_resolve_diagnose_sun,
+    k_resolve_diagnose_water_reflect_ambient,  // R329
+    k_resolve_diagnose_water_reflect_root};
 inline constexpr u32 k_resolve_sweep_term_count =
     static_cast<u32>(sizeof(k_resolve_sweep_terms) / sizeof(k_resolve_sweep_terms[0]));
 // R287: bits 8 to 11 of the word hold a resolve class plus one on that class's own pipeline

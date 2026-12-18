@@ -28,6 +28,7 @@
 #include <domain/scene_gen/far_tile.h>
 #include <domain/scene_gen/georeference.h>
 #include <domain/scene_gen/scene_gen.h>
+#include <domain/scene_gen/scene_text.h>
 #include <domain/scene_gen/sky.h>
 #include <domain/scene_gen/water_channel.h>
 #include <domain/texture/material_textures.h>
@@ -42,7 +43,6 @@
 #include <systems/renderer/gpu_scene.h>  // k_max_pairs: the bound a scatter's count is held to
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_facts.h>  // R378: a tile's undeclared facts from a session before
-#include <systems/renderer/scene_text.h>
 #include <systems/renderer/scene_wind.h>
 #include <systems/renderer/sway_forms.h>
 #include <systems/renderer/terrain.h>
@@ -1583,6 +1583,7 @@ bool expand_placements(const scene::Scene& file, const std::string& path, const 
       instance.transform = p.turn();
       instance.origin = p.position;
       instance.handoff = p.handoff;  // the near and far forms' hand-off (G136)
+      instance.lift = p.lift;        // its base on ground past its tilt cap (G301)
       // A generator's placement stands on `context.ground`: the load seats it (G201 stage 2).
       instance.grounded = true;
       out.instances.push_back(instance);
@@ -2718,30 +2719,6 @@ bool read_scene_file(const std::string& path, SceneDesc& out, std::string& error
 
 namespace {
 
-// The file's `water_channels`, read as a tree before it is mapped: dropped for the water's cook,
-// which writes them (W120), and a block of versions 3 to 5 read through `WaterChannel`'s migration
-// — a scene stores no version, so the block itself says which it is (water_channel.h).
-bool prepare_water_channels(JsonValue& value, schema::ReadContext& ctx, void* without) {
-  if (*static_cast<const bool*>(without)) value = JsonValue::array();
-  JsonValue root = JsonValue::object();
-  root.set("water_channels", std::move(value));
-  const bool ok = scene_gen::migrate_scene_water_channels(root, ctx);
-  value = std::move(*root.find("water_channels"));
-  return ok;
-}
-
-// The file's `live_water`, read as a tree before it is mapped (W252): since `Scene` version 16 a
-// list of areas; one object is version 15's one block, read as a list of one. A scene stores no
-// version, so the block's shape says which it is (water_live.md, "A mixed area").
-bool prepare_live_water(JsonValue& value, schema::ReadContext&, void*) {
-  if (value.is_object()) {
-    JsonValue list = JsonValue::array();
-    list.push_back(std::move(value));
-    value = std::move(list);
-  }
-  return true;
-}
-
 // A declared body (`engine.scene.PropCollision`): a prop's (P45) and, since `Instance` version 5,
 // an instance's (W206). False for a box that is not one: a half extent at or under zero, or a
 // number that is not finite.
@@ -2791,66 +2768,13 @@ const char* read_collider(const scene::PropCollision& c, PropCollider& out) noex
 
 }  // namespace
 
-bool read_scene_text(std::string_view text, const std::string& path, bool without_water_channels,
-                     scene::Scene& out, std::string& error) {
-  // One grammar, and it is the schema's: an unknown field is refused with its path rather than
-  // skipped, because a misspelt `"ground"` that quietly did nothing would float a building. Read
-  // straight from the text, with no tree of the whole file (D40; core/schema/json_text.h): a forest
-  // staging's file is 172 MB, and the tree path's verdicts are kept word for word.
-  bool without = without_water_channels;
-  const schema::TreeField trees[2] = {{"water_channels", &prepare_water_channels, &without},
-                                      {"live_water", &prepare_live_water, nullptr}};
-  schema::TextReadOptions options;
-  options.tree_fields = std::span<const schema::TreeField>(trees, 2);
-  // **Strictly** (C64; renderer.md, "Content classes at load"): a key given twice anywhere refuses
-  // the file, naming the key, because the parser's ordinary rule (the last one wins) would let a
-  // text merge or an append lose an instance's raise, or anything else the file says.
-  options.parse.refuse_duplicate_keys = true;
-  schema::ReadContext ctx;
-  JsonParseResult parsed;
-  profiling::TraceStage read_stage("schema read");
-  const bool read = schema::read_json_text(out, text, ctx, parsed, options);
-  read_stage.end();
-  if (!parsed.ok) {
-    error = std::string(path) + ":" + std::to_string(parsed.line) + ": " + parsed.message;
-    if (!parsed.duplicate_key.empty())
-      error += " ('" + parsed.duplicate_key + "' is given twice in one object)";
-    return false;
-  }
-  if (!read || !ctx.ok()) {
-    error = path + ": " + schema_errors(ctx);
-    return false;
-  }
-  return true;
-}
-
 bool read_scene_props(const std::string& path, Vector<SceneProp>& out, std::string& error) {
   out.clear();
-  std::string text;
-  const io::Status status = io::read_file(path, text);
-  if (status != io::Status::Ok) {
-    error = std::string("cannot read ") + path + ": " + io::status_name(status);
-    return false;
-  }
-  // Straight from the text, with no tree of the whole file (D40).
+  // The file's one grammar (F55; scene_gen/scene_text.h), as `read_scene_file` reads it: a file
+  // this refuses the load refuses, and the other way round.
   scene::Scene file;
-  schema::ReadContext ctx;
-  JsonParseResult parsed;
-  schema::TextReadOptions strict;  // the same strict grammar as `read_scene_text` (C64)
-  strict.parse.refuse_duplicate_keys = true;
-  const schema::TreeField live{"live_water", &prepare_live_water, nullptr};  // W252
-  strict.tree_fields = std::span<const schema::TreeField>(&live, 1);
-  const bool read = schema::read_json_text(file, text, ctx, parsed, strict);
-  if (!parsed.ok) {
-    error = std::string(path) + ":" + std::to_string(parsed.line) + ": " + parsed.message;
-    if (!parsed.duplicate_key.empty())
-      error += " ('" + parsed.duplicate_key + "' is given twice in one object)";
+  if (!scene_gen::read_scene_file_text(path, scene_gen::SceneTextOptions{}, file, error))
     return false;
-  }
-  if (!read || !ctx.ok()) {
-    error = path + ": " + schema_errors(ctx);
-    return false;
-  }
   for (const scene::Prop& prop : file.props)
     out.push_back(SceneProp{prop.name, 0});
   return true;
@@ -2864,13 +2788,16 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
     error = std::string("cannot read ") + path + ": " + io::status_name(status);
     return false;
   }
+  // The file's one grammar (F55; scene_gen/scene_text.h): every reader of a scene file reads it
+  // there, so a file this load takes no other reader refuses. Its format is checked there too.
   scene::Scene file;
-  if (!read_scene_text(text, path, options.without_water_channels, file, error)) return false;
+  scene_gen::SceneTextOptions grammar;
+  grammar.without_water_channels = options.without_water_channels;
+  profiling::TraceStage read_stage("schema read");
+  const bool text_read = scene_gen::read_scene_text(text, path, grammar, file, error);
+  read_stage.end();
+  if (!text_read) return false;
   ENGINE_STARTUP_STAGE("scene expand");  // the providers, the placements, the instances
-  if (!file.format.empty() && file.format != "engine.scene.v1") {
-    error = path + ": format is '" + file.format + "', not engine.scene.v1";
-    return false;
-  }
   if (file.meshes.empty() && !file.terrain.has_value() && file.ruins.empty() &&
       file.placements.empty()) {
     error = path +
@@ -4184,9 +4111,7 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
       return false;
     }
     gfx::InstanceDesc instance{};
-    gfx::set_instance_placement(instance,
-                                mat4_from_transform(source.transform) * fit_of_mesh[source.mesh],
-                                instance_translation(source, fit_of_mesh[source.mesh]));
+    place_scene_instance(instance, source, fit_of_mesh[source.mesh]);
     instance.mesh = source.mesh;
     instance.first_pair = pair_count;
     // The cull pass inflates every sphere of a deformed instance by this, in the instance's own
@@ -4347,8 +4272,7 @@ bool make_instance(const SceneData& scene, const SceneInstance& source, u32 firs
 void place_instance(const SceneInstance& source, const Mat4& fit, u32 first_pair,
                     gfx::InstanceDesc& out) {
   out = gfx::InstanceDesc{};
-  gfx::set_instance_placement(out, mat4_from_transform(source.transform) * fit,
-                              instance_translation(source, fit));
+  place_scene_instance(out, source, fit);
   out.mesh = source.mesh;
   out.first_pair = first_pair;
   out.bounds_padding = source.bounds_padding;
@@ -4415,6 +4339,45 @@ WorldPos instance_translation(const SceneInstance& source, const Mat4& fit) noex
   local.position = Vec3{};
   const Mat4 placed = mat4_from_transform(local) * fit;
   return source.origin + DVec3{source.transform.position} + DVec3{placed.c[3].xyz()};
+}
+
+void lifted_placement(const SceneInstance& source, const Mat4& fit, Mat4& linear,
+                      WorldPos& at) noexcept {
+  linear = mat4_from_transform(source.transform) * fit;
+  at = instance_translation(source, fit);
+  if (source.lift == scene_gen::GroundSlope{}) return;
+  // G301 (docs/experiments/sward-on-steep-slopes.md): y += lx x + lz z of every column, so a point
+  // keeps its x and z and rises by the ground's rest along them; the fit's offset (the translation
+  // `instance_translation` added through the rotation and scale) rises with it, in f64.
+  const f32 lx = static_cast<f32>(source.lift.x());
+  const f32 lz = static_cast<f32>(source.lift.z());
+  for (u32 c = 0; c < 3; ++c)
+    linear.c[c].y = linear.c[c].y + lx * linear.c[c].x + lz * linear.c[c].z;
+  Transform3 turn = source.transform;
+  turn.position = Vec3{};
+  const Vec3 offset = (mat4_from_transform(turn) * fit).c[3].xyz();
+  at.y += static_cast<f64>(lx * offset.x + lz * offset.z);
+}
+
+void place_scene_instance(gfx::InstanceDesc& out, const SceneInstance& source,
+                          const Mat4& fit) noexcept {
+  Mat4 sheared;
+  WorldPos at;
+  lifted_placement(source, fit, sheared, at);
+  gfx::set_instance_placement(out, sheared, at);
+  if (source.lift == scene_gen::GroundSlope{}) return;
+  const Mat4 linear = mat4_from_transform(source.transform) * fit;
+  const f32 lx = static_cast<f32>(source.lift.x());
+  const f32 lz = static_cast<f32>(source.lift.z());
+  // The bound the unsheared columns give, times the shear's norm: |I + e_y l^T| is
+  // (|l| + sqrt(|l|^2 + 4)) / 2, which the longest sheared column (sqrt(1 + |l|^2) at most) is not.
+  const f32 sx = length(linear.c[0].xyz());
+  const f32 sy = length(linear.c[1].xyz());
+  const f32 sz = length(linear.c[2].xyz());
+  const f32 hi = sx > sy ? (sx > sz ? sx : sz) : (sy > sz ? sy : sz);
+  const f32 l = std::sqrt(lx * lx + lz * lz);
+  out.scale_max = hi * (0.5f * (l + std::sqrt(l * l + 4.0f)));
+  out.flags &= ~gfx::k_instance_uniform_scale;
 }
 
 void update_scene_bounds(SceneData& out) {

@@ -11,6 +11,7 @@
 #include <domain/gfx/pipeline_batch.h>
 #include <domain/gfx/pipeline_cache.h>
 #include <domain/gfx/pipeline_keep.h>
+#include <domain/gfx/pipeline_runner.h>
 #include <domain/gfx/shader_library.h>
 #include <foundation/io/vfs.h>
 
@@ -945,6 +946,112 @@ TEST_CASE("pipeline creations: counted after the first frame, and a reload apart
   gfx::destroy_compute_pipeline(device, late);
   for (gfx::ComputePipeline& p : reloaded)
     gfx::destroy_compute_pipeline(device, p);
+  vkDestroyDescriptorSetLayout(h.device, set_layout, nullptr);
+  gfx::destroy_shader_module(device, module);
+}
+
+namespace {
+
+// R402's maker for the case below: the fill pipeline, once for an ask and once more if the ask was
+// refused. A refused ask returns false from the create call with `made` left empty; the scope's
+// tally says why, so the maker answers true.
+struct FillMaker {
+  const gfx::Device* device = nullptr;
+  gfx::ShaderModuleHandle module;
+  gfx::DescriptorSetLayoutHandle layout;
+  gfx::ComputePipeline made[2];
+  std::atomic<u32> calls{0};
+
+  static bool make(void* context, const gfx::PipelineJob& job) {
+    auto* self = static_cast<FillMaker*>(context);
+    const u32 call = self->calls.fetch_add(1);
+    if (call >= 2 || job.key != 1) return false;
+    const gfx::DescriptorSetLayoutHandle layouts[] = {self->layout};
+    (void)gfx::create_compute_pipeline(*self->device, self->module, "fill", layouts,
+                                       sizeof(FillParams), self->made[call]);
+    return true;
+  }
+};
+
+}  // namespace
+
+// R402 (pipeline_runner.h; gfx.md, "The pipeline queue"): a pipeline the device has made once is
+// made again by the queue's runner on a thread of its own, its first job a cache-only ask where
+// the device offers one. Every creation the runner makes is the queue's and none counts as made
+// after the first frame, though the device's first frame is marked. Whether the driver answers
+// the ask from the cache or refuses it (and the compile follows) is the driver's, so the case
+// holds the sum and not which. The revert it is for: `describe_request` without `!request.queued`
+// in `after_first_frame`. `pipeline_late_counts` still counts that creation `queued` (it reads
+// `queued` first), but the summary's `after_first_frame` counts every creation marked so, and
+// moves from 0 to 1.
+TEST_CASE(
+    "pipeline runner: a made pipeline is made again by the queue, as its own and never "
+    "after the first frame") {
+  gfx::Device device;
+  if (!gfx_test::open_device(device)) return;
+  const gfx::Handles& h = device.handles();
+  std::string error;
+  gfx::ShaderModuleHandle module =
+      gfx::create_shader_module(device, shaders::k_fill_spirv, shaders::k_fill_spirv_size, &error);
+  REQUIRE_MESSAGE(module.valid(), error);
+  VkDescriptorSetLayoutBinding binding{};
+  binding.binding = 0;
+  binding.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+  binding.descriptorCount = 1;
+  binding.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+  VkDescriptorSetLayoutCreateInfo layout_info{};
+  layout_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+  layout_info.bindingCount = 1;
+  layout_info.pBindings = &binding;
+  VkDescriptorSetLayout set_layout = VK_NULL_HANDLE;
+  REQUIRE(vkCreateDescriptorSetLayout(h.device, &layout_info, nullptr, &set_layout) == VK_SUCCESS);
+  const gfx::DescriptorSetLayoutHandle layouts[] = {gfx::vk::wrap(set_layout)};
+  gfx::ComputePipeline first;
+  REQUIRE_MESSAGE(gfx::create_compute_pipeline(device, module, "fill", layouts, sizeof(FillParams),
+                                               first, &error),
+                  error);
+  gfx::mark_first_frame(device);
+
+  FillMaker maker;
+  maker.device = &device;
+  maker.module = module;
+  maker.layout = layouts[0];
+  gfx::PipelineQueueConfig config;
+  config.max_jobs = 2;
+  config.cache_control = device.features().pipeline_cache_control;
+  gfx::PipelineQueueEntryDesc entry;
+  entry.key = 1;
+  entry.shader = "fill";
+  entry.entry = "fill";
+  gfx::PipelineQueueCounts counts;
+  {
+    gfx::PipelineRunner runner(config, gfx::PipelineMaker{&maker, &FillMaker::make});
+    runner.want(7, &entry, 1);
+    runner.drain();
+    CHECK(runner.region_state(7) == gfx::PipelineRegionState::ready);
+    counts = runner.counts();
+  }
+  const u32 made =
+      (maker.made[0].pipeline.valid() ? 1u : 0u) + (maker.made[1].pipeline.valid() ? 1u : 0u);
+  CHECK(made == 1);
+  CHECK(counts.from_cache + counts.compiled_cold == 1);
+  CHECK(counts.failed == 0);
+  const u64 asks_expected = config.cache_control ? 1u : 0u;
+  CHECK(counts.cache_asks == asks_expected);
+  const gfx::PipelineLateCounts late = gfx::pipeline_late_counts(device);
+  CHECK(late.before_first_frame == 1);
+  CHECK(late.after_first_frame == 0);
+  CHECK(late.queued == 1);
+  const JsonValue summary = gfx::pipeline_creations_json(device);
+  const JsonValue* after = summary.find("after_first_frame");
+  REQUIRE(after != nullptr);
+  u64 after_count = 0;
+  REQUIRE(after->get_u64(after_count));
+  CHECK(after_count == 0);
+
+  for (gfx::ComputePipeline& p : maker.made)
+    gfx::destroy_compute_pipeline(device, p);
+  gfx::destroy_compute_pipeline(device, first);
   vkDestroyDescriptorSetLayout(h.device, set_layout, nullptr);
   gfx::destroy_shader_module(device, module);
 }

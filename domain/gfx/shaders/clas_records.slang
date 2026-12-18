@@ -400,6 +400,11 @@ void records_main(uint3 thread_id : SV_DispatchThreadID) {
     const uint field = k_instance_untraced | k_instance_shadow_rest;
     if (!untraced_drawn() || (caster && ((instance.flags & field) != field || !caster_instances())))
       return;
+#ifdef RECORDS_FIELD_OUT
+    // R321 (measurement only; clas_records_field_out.slang): the field kinds' drawn entries out,
+    // their casters kept. A module of its own, so the plain module's bytes are as they were.
+    if (!caster && (instance.flags & field) == field) return;
+#endif
   }
   uint* slots = (uint*)g_params.slots;
   if (caster) {

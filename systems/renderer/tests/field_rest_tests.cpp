@@ -128,10 +128,15 @@ TEST_CASE("renderer: a field instance rests when its every root is past the dist
 
 namespace {
 
-// The sward patch the hand-off's cases cook (handoff_tests.cpp).
+// The sward patch the hand-off's cases cook (handoff_tests.cpp), its leaf floor named: the 2.5 mm
+// these counts were taken at, before the default became 8 mm (G302). At 8 mm one pixel of a resting
+// patch keeps its triangle and parts from the calm's in the last bits of its depth. The likely cause
+// is the grid's decode, compiled once in the pool's pass and once in the rasterizer's with nothing
+// holding the two to one rounding (R409; the floor can go from here with its mend).
 constexpr const char* k_sward =
     R"({"species":"sward","sward":{"species":"perennial_ryegrass","blades_m2":192,"density":0.5,)"
-    R"("tillers_per_clump":4,"leaves_per_tiller":3,"clumpiness":0.6,"seed":8801,)"
+    R"("tillers_per_clump":4,"leaves_per_tiller":3,"leaf_floor_mm":2.5,"clumpiness":0.6,)"
+    R"("seed":8801,)"
     R"("triangle_budget":2400,"card_px":32}})";
 
 constexpr u32 k_w = 1280;

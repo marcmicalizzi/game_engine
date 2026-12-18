@@ -42,7 +42,9 @@
 #include <shaders/alpha_coverage.spv.h>
 #include <shaders/clas_chunks.spv.h>
 #include <shaders/clas_records.spv.h>
+#include <shaders/clas_records_field_out.spv.h>
 #include <shaders/clas_records_trail.spv.h>
+#include <shaders/clas_records_trail_field_out.spv.h>
 #include <shaders/cluster_cull.spv.h>
 #include <shaders/cluster_mesh.spv.h>
 #include <shaders/cluster_sw_raster.spv.h>
@@ -420,10 +422,11 @@ gfx::Specialization resolve_specialization(bool foliage, bool light_cap, bool sp
 u32 resolve_diagnose_word(bool shadows) noexcept {
   // R316: the measurement form wherever the switch is on; its rays' terms do nothing untraced.
   const u32 sweep = resolve_sweep_tunable() ? gfx::k_resolve_diagnose_sweep : 0u;
-  if (!shadows) return sweep;
+  // R330's count asks no ray, so it is the one measurement kept on the untraced tier.
+  if (!shadows) return sweep | (resolve_diagnose_tunable() & gfx::k_resolve_diagnose_wet_count);
   return (resolve_diagnose_tunable() & gfx::k_resolve_diagnose_measure) |
          (sun_pass_tunable() ? gfx::k_resolve_diagnose_sun_pass : 0u) | sweep |
-         (water_reflect_lite_tunable() ? gfx::k_resolve_diagnose_water_reflect_lite : 0u);  // R325
+         water_reflect_lite_word();  // R325, by halves since R329
 }
 u32 resolve_diagnose_of(const ResolvedSettings& resolved) noexcept {
   return resolved.direct ? 0u : resolve_diagnose_word(resolved.shadows);
@@ -805,6 +808,8 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   // R283: the resolve's diagnostic word, and the sun pass wherever the resolve traces the sun's ray
   // (the rays, or the rays near and the maps far); refused, said once, where it traces none.
   resolve_diagnose_ = resolve_diagnose_of(resolved);
+  // R273: a scene with a live body reads its film on the ground; every other folds it away.
+  if (scene.water_live_count() != 0) resolve_diagnose_ |= gfx::k_resolve_diagnose_water_live;
   resolve_diagnose_ |= lights_read.hit_lamps;  // R347: only where a traced hit can meet a lamp
   resolve_diagnose_ |= lights_read.webs;       // R389: only where a lamp names a profile
   if (sun_pass_tunable() && (resolve_diagnose_ & gfx::k_resolve_diagnose_sun_pass) == 0u) {
@@ -815,6 +820,11 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   if ((resolve_diagnose_ & measured) != 0u) {  // R283 M5: said once
     ENGINE_LOG_WARN(log_renderer, "resolve diagnostic word: a wrong picture by design",
                     log::field("word", resolve_diagnose_));
+  }
+  if (resolved.trace_field_out) {  // R321: said once, as the word is
+    ENGINE_LOG_WARN(log_renderer,
+                    "field kinds out of the drawn structures: a wrong picture by design",
+                    log::field("switch", "renderer.trace.field_out"));
   }
   height_ = desc.height;
   // R283 S2: a Panini view samples its source off the pixel's centre, which the pass cannot know,
@@ -1085,6 +1095,12 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
                         shaders::k_deform_alloc_trail_spirv_size);
   shaders_.add_embedded("clas_records_trail", shaders::k_clas_records_trail_spirv,
                         shaders::k_clas_records_trail_spirv_size);
+  // R321: the bucketing pass without the field kinds, loaded only with renderer.trace.field_out.
+  shaders_.add_embedded("clas_records_field_out", shaders::k_clas_records_field_out_spirv,
+                        shaders::k_clas_records_field_out_spirv_size);
+  shaders_.add_embedded("clas_records_trail_field_out",
+                        shaders::k_clas_records_trail_field_out_spirv,
+                        shaders::k_clas_records_trail_field_out_spirv_size);
   shaders_.add_embedded("pair_expand", shaders::k_pair_expand_spirv,
                         shaders::k_pair_expand_spirv_size);
   shaders_.add_embedded("motion", shaders::k_motion_spirv, shaders::k_motion_spirv_size);
@@ -1791,10 +1807,14 @@ bool SceneRenderer::create_pipelines(std::string* error, bool take_early) {
     }
   }
   if (resolved_.rt_chain) {
-    const gfx::Shader* records =
-        shaders_.get(scene_->trail().on() ? "clas_records_trail" : "clas_records", error);
+    const bool trail = scene_->trail().on();
+    const gfx::Shader* records = shaders_.get(trail ? "clas_records_trail" : "clas_records", error);
+    // R321 (measurement only): the bucketing pass from the module that leaves the field kinds out.
+    const char* field_out = trail ? "clas_records_trail_field_out" : "clas_records_field_out";
+    const gfx::Shader* bucket =
+        records != nullptr && resolved_.trace_field_out ? shaders_.get(field_out, error) : records;
     const gfx::Shader* references =
-        records != nullptr ? shaders_.get("tlas_references", error) : nullptr;
+        bucket != nullptr ? shaders_.get("tlas_references", error) : nullptr;
     const gfx::Shader* chunks =
         references != nullptr ? shaders_.get("clas_chunks", error) : nullptr;
     if (chunks == nullptr) return false;
@@ -1807,7 +1827,7 @@ bool SceneRenderer::create_pipelines(std::string* error, bool take_early) {
         !gfx::create_compute_pipeline(device, references->module, "blas_compact_main", {},
                                       sizeof(gfx::TlasReferenceParams), pipelines_.blas_compact,
                                       error) ||
-        !gfx::create_compute_pipeline(device, records->module, "records_main", {},
+        !gfx::create_compute_pipeline(device, bucket->module, "records_main", {},
                                       sizeof(gfx::ClusterRecordParams), pipelines_.records,
                                       error)) {
       return false;
@@ -2623,6 +2643,7 @@ ScenePipelineFacts SceneRenderer::pipeline_facts() const {
   facts.rt_cache = scene_->rt_cache();
   facts.sky = sky_.active();
   facts.sky_adapted = sky_.active() && sky_.entry().exposure == scene::SkyExposure::Adapted;
+  facts.sky_glow = sky_.active() && sky_.has_glow();
   return facts;
 }
 
@@ -2897,11 +2918,12 @@ std::atomic<u64> g_capture_frames{0};
 // The frame that last used `slot` into the frame capture, when it began with the capture on:
 // every GPU timer zone under its own name, and the frame's CPU spans (`FrameCpu`), against the
 // number the frame began with (renderer.md, "The frame capture"). Nothing when the capture is off.
+// A nested zone (a resolve class's) carries its depth, so the trace lays it inside its holder.
 void SceneRenderer::record_capture(u32 slot) const {
   const u64 frame = slot < slot_capture_.size() ? slot_capture_[slot] : 0;
   if (frame == 0 || !profiling::capture_enabled()) return;
   for (const gfx::GpuTimer::Zone& zone : timer_.results())
-    profiling::capture_value(profiling::CaptureTrack::gpu, zone.name, frame, zone.ms);
+    profiling::capture_value(profiling::CaptureTrack::gpu, zone.name, frame, zone.ms, zone.depth);
   if (slot >= slot_cpu_.size()) return;
   const FrameCpu& cpu = slot_cpu_[slot];
   const struct {
@@ -4345,6 +4367,10 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   const bool sky_on = sky_.active();
   frame_sky_ = FrameSky{};
   u64 sky_address = 0;
+  // The sky passes' pushes, read when the graph records: the block and the frame's glow (W350),
+  // zeros where there is none, and the glow's transfer's, which names the table whatever the lamps.
+  gfx::SkyPush sky_push{};
+  gfx::SkyPush transfer_push{};
   bool sky_tables = false;  // R284: this frame records the view, aerial and frame tables (sky.h)
   // What the encode after the frame passes needs of the sky: its shoulder (the knee of the
   // display's curve, 1 for the stand-in), and the sun's light for the passes.
@@ -4364,11 +4390,16 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     }
     gfx::SkyParams block;
     sky_.fill(frame_sky_, views_, frame.camera, exposure, block);
-    sky_tables = !direct && sky_.take_frame_tables(block);  // the direct path draws no sky passes
+    sky_.fill_glow(frame_sky_, sky_push.glow);
+    // The direct path draws no sky passes.
+    sky_tables = !direct && sky_.take_frame_tables(block, sky_push.glow);
     frame_knee = block.shoulder;
     frame_sun_light = block.sun_illuminance.xyz();
     std::memcpy(resolve_bytes + sky_params_offset(views), &block, sizeof(block));
     sky_address = resolves_[slot].address + sky_params_offset(views);
+    sky_push.params = sky_address;
+    transfer_push.params = sky_address;
+    transfer_push.glow.table = sky_.glow.address;
     SkyStats& s = stats_.sky;
     s.active = true;
     s.time_s = frame_sky_.time_s;
@@ -4981,6 +5012,9 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     resolve.water_open_material = scene.water_open_material();
     resolve.water_shores = scene.water_shores_address();
     resolve.water_shore_count = scene.water_shore_count();
+    resolve.water_live = scene.water_live_grid_address(slot, 0);  // R273: this slot's grids
+    resolve.water_live_count = resolve.water_live != 0 ? scene.water_live_count() : 0u;
+    resolve.water_live_flags = scene.water_live_relief() ? gfx::k_water_live_relief : 0u;
     // The tide's phase (S94; water.md, "The shore"): the world clock over the M2 period, in double,
     // since the water's clock above wraps every 1,024 s.
     {
@@ -5987,7 +6021,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   linear_clear.float32[3] = 0.0f;
   // The sky's tables and sums (sky.h). The star table is written once at create and read here only.
   struct SkyBuffers {
-    gfx::RgBuffer transmittance, multiscatter, view, aerial, frame;
+    gfx::RgBuffer transmittance, multiscatter, view, aerial, frame, glow;
   } sb_sky{};
   if (sky_on) {
     sb_sky.transmittance = graph.import_buffer("sky transmittance", sky_.transmittance);
@@ -6001,6 +6035,16 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     sb_sky.view = graph.import_buffer("sky view", sky_.sky_view, kept_stage, kept_access);
     sb_sky.aerial = graph.import_buffer("sky aerial", sky_.aerial, kept_stage, kept_access);
     sb_sky.frame = graph.import_buffer("sky frame", sky_.frame, kept_stage, kept_access);
+    // The glow's table (W350): its rows are written in every frame that reads them, but its
+    // transfer only in the frame that builds the scene's tables, so any later frame names that
+    // write, as the three tables above do.
+    if (sky_.has_glow()) {
+      const bool built = sky_.tables_built();
+      sb_sky.glow =
+          graph.import_buffer("sky glow", sky_.glow,
+                              built ? gfx::PipelineStage::ComputeShader : gfx::PipelineStage::None,
+                              built ? gfx::MemoryAccess::ShaderWrite : gfx::MemoryAccess::None);
+    }
   }
   // The term's Hi-Z (R118) starts empty — everything far, nothing hidden — on a frame whose last
   // one built none, so its first frame reads no stale pyramid.
@@ -7418,45 +7462,58 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     if (csm) add_shadow_maps();
     // The sky (sky.h, sky_luts.slang): the scene's two tables on its first frame, then on a frame
     // whose block moved the sky from the eye and the air to a surface, and the frame's sums: all
-    // four under one zone, "sky", the frame's and no view's. One small compute dispatch each.
+    // four under one zone, "sky", the frame's and no view's. One small compute dispatch each. A sky
+    // with a glow (W350) adds its transfer to the first frame and its rows before the view.
     if (sky_on) {
-      const u64* sky_push = &sky_address;
-      auto add_sky = [&](const char* name, const gfx::ComputePipeline& pipeline, u32 gx, u32 gy,
-                         gfx::RgBuffer write, gfx::RgBuffer read_a, gfx::RgBuffer read_b) {
+      // `reads_back`: the pass reads what it writes (the glow's rows read its transfer).
+      auto add_sky = [&](const char* name, const gfx::SkyPush* push,
+                         const gfx::ComputePipeline& pipeline, u32 gx, u32 gy, gfx::RgBuffer write,
+                         gfx::RgBuffer read_a, gfx::RgBuffer read_b, gfx::RgBuffer read_c,
+                         bool reads_back) {
         graph.add_pass(
             name, gfx::PassKind::Compute,
-            [&, write, read_a, read_b](gfx::PassBuilder& b) {
+            [&, write, read_a, read_b, read_c, reads_back](gfx::PassBuilder& b) {
               if (read_a.valid()) b.read(read_a, gfx::Access::ComputeRead);
               if (read_b.valid()) b.read(read_b, gfx::Access::ComputeRead);
-              b.write(write, gfx::Access::ComputeWrite);
+              if (read_c.valid()) b.read(read_c, gfx::Access::ComputeRead);
+              b.write(write,
+                      reads_back ? gfx::Access::ComputeReadWrite : gfx::Access::ComputeWrite);
             },
-            [&, gx, gy, sky_push, p = &pipeline](gfx::CommandList cb, gfx::RenderGraph&) {
+            [&, gx, gy, push, p = &pipeline](gfx::CommandList cb, gfx::RenderGraph&) {
               timer.begin(cb, "sky");
               cb.bind_pipeline(gfx::BindPoint::Compute, p->pipeline);
-              cb.push_constants(p->layout, gfx::ShaderStage::Compute, 0, sizeof(u64), sky_push);
+              cb.push_constants(p->layout, gfx::ShaderStage::Compute, 0, sizeof(gfx::SkyPush),
+                                push);
               cb.dispatch(gx, gy, 1);
               timer.end(cb);
             });
       };
       auto groups = [](u32 extent) { return (extent + 7) / 8; };
       if (!sky_.tables_built()) {
-        add_sky("sky transmittance", sky_.transmittance_pipeline,
+        add_sky("sky transmittance", &sky_push, sky_.transmittance_pipeline,
                 groups(gfx::k_sky_transmittance_width), groups(gfx::k_sky_transmittance_height),
-                sb_sky.transmittance, {}, {});
-        add_sky("sky multiscatter", sky_.multiscatter_pipeline,
+                sb_sky.transmittance, {}, {}, {}, false);
+        add_sky("sky multiscatter", &sky_push, sky_.multiscatter_pipeline,
                 groups(gfx::k_sky_multiscatter_size), groups(gfx::k_sky_multiscatter_size),
-                sb_sky.multiscatter, sb_sky.transmittance, {});
+                sb_sky.multiscatter, sb_sky.transmittance, {}, {}, false);
+        if (sky_.has_glow())
+          add_sky("sky glow transfer", &transfer_push, sky_.glow_transfer_pipeline, 1, 1,
+                  sb_sky.glow, sb_sky.transmittance, {}, {}, false);
         sky_.set_tables_built();
       }
       if (sky_tables) {  // R284: only when their block moved (sky.h, `take_frame_tables`)
-        add_sky("sky view", sky_.view_pipeline, groups(gfx::k_sky_view_width),
+        if (sky_push.glow.table != 0)
+          add_sky("sky glow", &sky_push, sky_.glow_pipeline,
+                  (gfx::k_sky_glow_threads + gfx::k_sky_glow_group - 1) / gfx::k_sky_glow_group, 1,
+                  sb_sky.glow, sb_sky.transmittance, {}, {}, true);
+        add_sky("sky view", &sky_push, sky_.view_pipeline, groups(gfx::k_sky_view_width),
                 groups(gfx::k_sky_view_height), sb_sky.view, sb_sky.transmittance,
-                sb_sky.multiscatter);
-        add_sky("sky aerial", sky_.aerial_pipeline, groups(gfx::k_sky_aerial_width),
+                sb_sky.multiscatter, sb_sky.glow, false);
+        add_sky("sky aerial", &sky_push, sky_.aerial_pipeline, groups(gfx::k_sky_aerial_width),
                 groups(gfx::k_sky_aerial_height), sb_sky.aerial, sb_sky.transmittance,
-                sb_sky.multiscatter);
-        add_sky("sky frame", sky_.frame_pipeline, 1, 1, sb_sky.frame, sb_sky.view,
-                sb_sky.transmittance);
+                sb_sky.multiscatter, sb_sky.glow, false);
+        add_sky("sky frame", &sky_push, sky_.frame_pipeline, 1, 1, sb_sky.frame, sb_sky.view,
+                sb_sky.transmittance, {}, false);
       }
     }
     // **The motion pass** (motion_pass.h; gfx.md, "Motion from the visibility buffer"; R154): one
@@ -7726,6 +7783,11 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
             b.read(rg_pool, gfx::Access::FragmentRead);
             b.read(rg_slots, gfx::Access::FragmentRead);
           }
+          // R273: the ground's reading of thin live water, the live body's depth and the traced hit
+          // read the live step's state and bed through the grids' addresses.
+          if (scene.water_live_count() != 0)
+            for (const gfx::RgBuffer r : scene.water_live_reads(&graph))
+              b.read(r, gfx::Access::FragmentRead);
           read_scene(b, gfx::Access::FragmentRead, true);
           if (fading) b.read(rg_fade, gfx::Access::FragmentRead);  // the shadow rays
           // A masked candidate's pair (R186 A1), and the capped pixels' count behind the list

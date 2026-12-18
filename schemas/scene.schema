@@ -1544,6 +1544,33 @@ struct SkyDate @version(1) {
   day: u32 = 1
 }
 
+/// **A lit region's glow in the night sky** (`Sky.glow`; W350; docs/subsystems/sky.md, "A city's
+/// glow"; docs/experiments/city-sky-glow-grounding.md): the air over a lit city scattering the
+/// light its ground sends up, declared by the clear sky's artificial zenith luminance at the
+/// scene's centre (an atlas's ratio times its natural reference, or a meter's reading less the
+/// natural sky) and drawn by the renderer as Garstang's emission from a disc round the scene's
+/// origin, scattered by the sky's own air and scaled so its zenith is the declared value. The same
+/// in every direction in this first form (the eye at the disc's centre). Off with the sun at or
+/// above the elevation at which the engine's own clear sky gives the level ground 16 lux (a street
+/// lamp's photocontrol), fully on a degree below it. Refused with a sentence: a zenith out of
+/// (0, 1000] mcd/m^2, a radius out of [0.5, 200] km, an uplight out of [0, 0.5], a reflectance out
+/// of [0, 1], a colour with a negative or non-finite channel or no luminance.
+struct SkyGlow @version(1) {
+  /// The clear sky's artificial zenith luminance at the ground at the scene's centre, mcd/m^2,
+  /// (0, 1000]: a large European centre measured 11.3 (Berlin), its outskirts 2 to 6.
+  zenith_mcd_m2: f32 = 0
+  /// The lit region's radius round the scene's origin, km, [0.5, 200].
+  radius_km: f32 = 10 @unit(km)
+  /// Garstang's F: the share of the emitted light the fittings send straight up, [0, 0.5]. 0.15 the
+  /// atlases' average city, 0.10 a typical community, near 0.03 a shielded one.
+  uplight: f32 = 0.15
+  /// Garstang's G: the lit ground's reflectance, [0, 1].
+  reflectance: f32 = 0.15
+  /// The light's colour as it leaves the ground, linear Rec. 709 (scaled to a luminance of 1 when
+  /// read). Null: a 4,000 K blackbody, a white LED city; about 2,100 K is high-pressure sodium.
+  color: vec3? = null
+}
+
 /// A scene's sky (docs/subsystems/sky.md, ADR-0048): a physical atmosphere lit by a sun and a moon
 /// that a sky provider places on the world's calendar at the scene's latitude, from the one clock the
 /// ground's wind reads (game time since the world's epoch, which is midnight), with stars over it.
@@ -1558,7 +1585,7 @@ struct SkyDate @version(1) {
 /// also a `day_of_year` or a `moon_age_days` other than its default is refused with a sentence
 /// naming the field to drop, as is a scene whose terrain gives a `time` (its hour by hand) beside a
 /// civil sky. With none of the four, the sky draws exactly what it drew.
-struct Sky @version(4) @additive(4) {
+struct Sky @version(5) @additive(4, 5) {
   /// The sky provider that draws it, by the name it registered under (docs/subsystems/scene_gen.md):
   /// "earth", the sky capability's. Empty: "earth". A name the executable does not carry is refused
   /// with a sentence naming it.
@@ -1618,6 +1645,9 @@ struct Sky @version(4) @additive(4) {
   /// The civil form: the clock's offset from UTC, hours in [-14, 14], east positive: -4 is Toronto
   /// in summer (EDT), -5 in winter (EST), 0 UTC, 11 Sydney in summer (AEDT).
   utc_offset_h: f64? = null @since(4)
+  /// **A lit region's glow** (W350; `SkyGlow`): the night sky over a city. Null, the default: no
+  /// glow, and the sky's tables are the bytes they were.
+  glow: SkyGlow? @since(5)
 }
 
 /// A fire's smoke (docs/subsystems/volumetrics.md, "Fire"): a plume leaving the flame's top, rising
@@ -2295,6 +2325,35 @@ struct LiveWaterSource @version(1) {
   discharge_m3s: f32 = 0
 }
 
+/// What an edge of a live domain does (`LiveWaterEdge.kind`, read from `LiveWater` version 4, W279;
+/// docs/subsystems/water_live.md, "An edge's kind"): the step's own kinds (water_state::Edge, the
+/// same values in the same order). `Wall` lets nothing pass. `Open` copies the edge cell into its
+/// ghost, so whatever the cell carries out leaves, and where its flow points in it brings water in
+/// from nothing (kept for a supercritical outflow). `Outflow`: open where the edge cell's flow
+/// points out or is still, a wall where it points in, so nothing ever comes in. `Flux`: a
+/// discharge in (`LiveWaterEdge.discharge_m3s`), a subcritical inflow. `Stage`: a level held
+/// outside the edge (`LiveWaterEdge.level_m`), a subcritical outflow or a still water's level.
+/// `Critical`: a brink, the water leaving at critical depth.
+enum LiveWaterEdgeKind : u8 {
+  Wall = 0
+  Open = 1
+  Outflow = 2
+  Flux = 3
+  Stage = 4
+  Critical = 5
+}
+
+/// One edge of a live domain (`LiveWater.west` and its three, version 4, W279): its kind and the
+/// value that kind reads. A value its kind does not read is refused at the load, so a misspelt kind
+/// never leaves a discharge or a level quietly unread.
+struct LiveWaterEdge @version(1) {
+  kind: LiveWaterEdgeKind = Wall
+  /// A `Flux` edge's discharge in, m^3/s, 0 or above, shared over the edge's wet cells.
+  discharge_m3s: f32 = 0
+  /// A `Stage` edge's level, a world height (the domain's datum is not taken from it).
+  level_m: f64 = 0 @unit(m)
+}
+
 /// A live domain (ADR-0080, ADR-0081; docs/subsystems/water_live.md, "A scene's domain" and "A
 /// domain over a scene's own ground"; roadmaps W191, W211): one rectangle of shallow water stepped
 /// on the card by the world's 60 Hz ticks. Its bed is a flat floor at the datum, or the scene's own
@@ -2305,8 +2364,12 @@ struct LiveWaterSource @version(1) {
 /// baked body. **Version 3 (W252, ADR-0083 decision 1) makes it one area of a list**
 /// (`Scene.live_water`) and adds the tier `Mixed`, whose area names no water: no boxes, ramps,
 /// regions, sources, open edges or start body, its bed from the ground, its water a channel's live
-/// reach found from the channel's own stations.
-struct LiveWater @version(3) @additive(2) {
+/// reach found from the channel's own stations. **Version 4 (W279) names each edge's kind and its
+/// value** (`west`, `east`, `south`, `north`, a `LiveWaterEdge` each) where version 2 named an edge
+/// open or not (`open_west` and its three, gone): a scene stores no version, so the scene's reader
+/// tells the two by their keys and reads `open_<side>` true as that side `Open` and false as a
+/// `Wall` (scene_gen/scene_text.cpp). A mixed area's edges are all walls: its edges are the reach's.
+struct LiveWater @version(4) @additive(2) {
   name: string
   tier: LiveWaterTier = Baked
   /// The domain's low corner (its least world x and z); its y is the datum the bed is measured from.
@@ -2320,12 +2383,6 @@ struct LiveWater @version(3) @additive(2) {
   boxes: LiveWaterBox[]
   ramps: LiveWaterRamp[]
   water: LiveWaterRegion[]
-  /// Which edges let water leave (a transmissive edge, its outflow counted): west is the least x,
-  /// east the greatest, south the least z, north the greatest. False, the default: a wall.
-  open_west: bool = false @since(2)
-  open_east: bool = false @since(2)
-  open_south: bool = false @since(2)
-  open_north: bool = false @since(2)
   /// Water entering at a constant discharge from tick 0 (`LiveWaterSource`).
   sources: LiveWaterSource[] @since(2)
   /// The bed is the scene's own ground: each cell's bed is the drawn ground's height at the cell's
@@ -2335,6 +2392,13 @@ struct LiveWater @version(3) @additive(2) {
   /// outline inside the footprint, with `water` over it (the highest wins). The body must lie
   /// wholly inside the domain. Empty: none.
   start_body: string @since(2)
+  /// What each edge does, and the discharge or level it holds (`LiveWaterEdge`): west is the least
+  /// x, east the greatest, south the least z, north the greatest. The default: a wall. Every edge
+  /// but a wall counts what crosses it.
+  west: LiveWaterEdge @since(4)
+  east: LiveWaterEdge @since(4)
+  south: LiveWaterEdge @since(4)
+  north: LiveWaterEdge @since(4)
 }
 
 /// A scene: meshes, placements of them, and an optional terrain. Version 5 added `placements`,

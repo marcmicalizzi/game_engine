@@ -244,9 +244,28 @@ const SwardProfile* sward_profile(std::string_view name) noexcept {
     if (p.name == name) return &p;
   return nullptr;
 }
+namespace {
+// A recipe's grown leaf: the profile's length at the middle of its growth range (G137's reading,
+// shared by `sward_recipe_form` and G302's rule).
+f64 sward_grown_length_m(const SwardProfile& profile, const Sward& p) noexcept {
+  return lerp(static_cast<f64>(profile.length_min_m), static_cast<f64>(profile.length_max_m),
+              .5 * (static_cast<f64>(p.growth_min) + static_cast<f64>(p.growth)));
+}
+}  // namespace
+f64 sward_drawn_height_m(const Sward& params) noexcept {
+  const SwardProfile* profile = sward_profile(params.species);
+  if (profile == nullptr) return 0;
+  const f64 grown = sward_grown_length_m(*profile, params);
+  const f64 cut = static_cast<f64>(params.cut_height_m);
+  return cut > 0 && cut < grown ? cut : grown;
+}
+f64 sward_default_leaf_floor_m(const Sward& params) noexcept {
+  return sward_drawn_height_m(params) < k_sward_short_height_m ? k_sward_short_leaf_floor_m
+                                                               : k_sward_leaf_floor_m;
+}
 f64 sward_leaf_floor_m(const Sward& params) noexcept {
   return params.leaf_floor_mm > 0 ? static_cast<f64>(params.leaf_floor_mm) / 1000.0
-                                  : k_sward_leaf_floor_m;
+                                  : sward_default_leaf_floor_m(params);
 }
 f64 sward_drawn_width_scale(const SwardProfile& profile, f64 floor_m) noexcept {
   const f64 mean =
@@ -284,8 +303,9 @@ bool sward_in_range(const Sward& p, std::string& error) {
     field = "coarse_crown and shared_base (each needs sliver)";
   else if (p.species_habit && sward_habit(p.species) == nullptr)
     field = "species_habit (red_fescue, bent or mat_grass)";
-  else if (!(p.leaf_floor_mm == 0 || (p.leaf_floor_mm >= 2.5f && p.leaf_floor_mm <= 16.0f)))
-    field = "leaf_floor_mm (0, or 2.5..16)";  // G298: under the owner's floor is refused
+  else if (!(p.leaf_floor_mm == 0 ||
+             (p.leaf_floor_mm >= k_sward_leaf_floor_min_mm && p.leaf_floor_mm <= 16.0f)))
+    field = "leaf_floor_mm (0, or 2.5..16)";  // G298: under the owner's finest leaf is refused
   else if (p.leaf_floor_mm > 0 && p.species_width)
     field = "leaf_floor_mm and species_width (one or the other)";
   else if (!(p.density >= .0625f && p.density <= 1))
@@ -861,10 +881,7 @@ SwardForm sward_recipe_form(const Sward& p) noexcept {
   const SwardProfile* profile = sward_profile(p.species);
   const bool tussock = p.tussock_spacing_m > 0;
   if (profile == nullptr) return tussock ? SwardForm::short_tussock : SwardForm::short_sod;
-  const f64 grown =
-      lerp(static_cast<f64>(profile->length_min_m), static_cast<f64>(profile->length_max_m),
-           .5 * (static_cast<f64>(p.growth_min) + static_cast<f64>(p.growth)));
-  const bool tall = grown >= .2;
+  const bool tall = sward_grown_length_m(*profile, p) >= .2;
   return tussock ? (tall ? SwardForm::tall_tussock : SwardForm::short_tussock)
                  : (tall ? SwardForm::tall_sod : SwardForm::short_sod);
 }

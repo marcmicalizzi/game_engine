@@ -43,8 +43,8 @@ inline constexpr const char* k_mixed_kept_baked =
 bool station_live(const scene::WaterChannel& channel, u32 i) noexcept;
 
 /// A mixed area names no water (decision 1(a)): false, with a sentence, for one with boxes, ramps,
-/// regions, sources, an open edge or a start body, one whose bed is not the ground, and one whose
-/// corner is not on its own cells' grid in the world.
+/// regions, sources, an edge that is not a wall (W279) or a start body, one whose bed is not the
+/// ground, and one whose corner is not on its own cells' grid in the world.
 bool check_mixed_area(const scene::LiveWater& area, std::string* error);
 
 /// One channel's live reach inside an area, and the edges its two ends meet (decision 4).

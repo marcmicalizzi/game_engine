@@ -1119,6 +1119,8 @@ class GpuScene {
   const gfx::WaterLiveGrid* water_live_grid(u32 k) const noexcept {
     return k < water_live_load_.size() ? &water_live_load_[k] : nullptr;
   }
+  // R273 (2026-12-16): the terrain's layers carry a relief (`renderer.water.live_relief_mm`).
+  bool water_live_relief() const noexcept { return water_live_relief_; }
   // **The scene's wind on the water** (scene_wind.h; gfx.md, "The wind a scene names"; W136): the
   // copies that bring every body that draws a wave table to the sea of sky time `sky_time_s`, made
   // by the frame's "water wind" transfer into `materials` and `water_surfaces()`; empty when
@@ -1970,11 +1972,12 @@ class GpuScene {
     f32 bounds_padding = 0.0f;
     Transform3 transform;
     u8 handoff = 0;
+    scene_gen::GroundSlope lift{};  // G301: a bank steepened past the cap changes only this
     bool operator==(const InstanceKey&) const = default;
   };
   static InstanceKey key_of(const SceneInstance& instance) noexcept {
     return InstanceKey{instance.mesh, instance.bounds_padding, instance.transform,
-                       instance.handoff};
+                       instance.handoff, instance.lift};
   }
   // A tail block's load-in stamp (G136): the tick its instances came at, kept while the caller's
   // version of them stands; 0 on the first fill.
@@ -2314,13 +2317,14 @@ class GpuScene {
     u32 slot = 0;
     u32 mesh = 0;
     f32 base = 0.0f;
+    f32 lift = 0.0f;  // G301: the stand-up's reach, added after the sway (`field_slot_padding`)
   };
   Vector<FieldSlot> field_slots_;
   Vector<u32> field_at_;  // per slot, its place in `field_slots_` (~0: none)
   f32 sway_padding_of(u32 mesh, f32 base);
   bool repad_tree(u32 at);
   bool repad_field(u32 at);
-  void add_field_slot(u32 slot, u32 mesh, f32 base);
+  void add_field_slot(u32 slot, u32 mesh, f32 base, f32 lift);
   void drop_field_slot(u32 slot) noexcept;
   // The far forest leans (W154-2; flora_motion.h, `still_lean_record`): every tail slot that holds
   // a still form, with its record at rest; the lean each still mesh takes at the walk's wind; and a
@@ -2596,6 +2600,7 @@ class GpuScene {
   gfx::BufferResource water_live_zero_;
   gfx::BufferResource water_live_grids_;
   Vector<WorldPos> water_live_corners_;
+  bool water_live_relief_ = false;
   mutable const gfx::RenderGraph* water_live_graph_ = nullptr;
   mutable gfx::RgBuffer water_live_reads_[2];
   mutable u32 water_live_read_count_ = 0;

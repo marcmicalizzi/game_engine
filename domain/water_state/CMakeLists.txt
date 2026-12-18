@@ -7,12 +7,13 @@
 
 engine_module(NAME water_state LAYER domain OPTIONAL
   DEPS base containers math jobs
-  SOURCES src/water_state.cpp)
+  SOURCES src/water_state.cpp src/fall_link.cpp)
 
 engine_module_tests(NAME water_state
   SOURCES tests/water_state_tests.cpp tests/hollow_tests.cpp tests/moving_water_tests.cpp
           tests/film_push_tests.cpp
-          tests/vertical_drop_tests.cpp
+          tests/fall_link_tests.cpp
+          tests/vertical_drop_tests.cpp tests/friction_step_tests.cpp
           tests/edge_tests.cpp tests/edge_runs_tests.cpp tests/steep_bed_tests.cpp tests/size_table.cpp)
 
 # One step of a square grid at three sizes, in cells a second (plan 11 §11.8).

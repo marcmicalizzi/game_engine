@@ -6,12 +6,15 @@
 #include <domain/sky/ephemeris.h>
 #include <domain/sky/sky.h>
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 
 namespace engine::sky {
 
 namespace {
+
+constexpr f64 k_pi = 3.14159265358979323846;
 
 // The seed of the star table every Earth sky draws: the stars are Earth's, not a scene's.
 constexpr u32 k_star_seed = 1u;
@@ -23,6 +26,9 @@ struct EarthSky {
   CivilCalendar civil_calendar;
   scene_gen::Atmosphere air;
   Vector<scene_gen::Star> stars;
+  // A lit region's glow (W350), when the entry declares one.
+  bool has_glow = false;
+  scene_gen::SkyGlowModel glow;
 };
 
 void earth_destroy(void* state) noexcept { delete static_cast<EarthSky*>(state); }
@@ -54,6 +60,10 @@ void earth_state(const void* state, f64 time_s, scene_gen::SkyState& out) noexce
   out.celestial_z = vec3(e.celestial_z);
   out.day_of_year = e.day_of_year;
   out.hour = e.hour;
+  if (sky.has_glow) {
+    const f64 elevation = std::asin(std::clamp(e.sun.y, -1.0, 1.0)) * (180.0 / k_pi);
+    out.glow_on = static_cast<f32>(glow_on_share(elevation));
+  }
 }
 
 const scene_gen::Atmosphere* earth_air(const void* state) noexcept {
@@ -65,10 +75,16 @@ std::span<const scene_gen::Star> earth_star_table(const void* state) noexcept {
   return std::span<const scene_gen::Star>(sky.stars.data(), sky.stars.size());
 }
 
+const scene_gen::SkyGlowModel* earth_glow(const void* state) noexcept {
+  const auto& sky = *static_cast<const EarthSky*>(state);
+  return sky.has_glow ? &sky.glow : nullptr;
+}
+
 constexpr scene_gen::SkyOps k_earth_ops{.destroy = &earth_destroy,
                                         .state = &earth_state,
                                         .atmosphere = &earth_air,
-                                        .stars = &earth_star_table};
+                                        .stars = &earth_star_table,
+                                        .glow = &earth_glow};
 
 bool in_range(f64 v, f64 lo, f64 hi) noexcept { return std::isfinite(v) && v >= lo && v <= hi; }
 
@@ -118,6 +134,39 @@ std::string civil_refusal(const scene::Sky& entry) {
   return {};
 }
 
+// A lit region's glow (W350; sky.md, "A city's glow"): each field within its range, and the model
+// the renderer draws from — the colour taken to a luminance of 1 (a 4,000 K blackbody when the
+// entry names none) and the zenith in sun units per steradian. Empty: the block is fine, and `out`
+// holds it; otherwise the sentence that refuses it.
+std::string glow_refusal(const scene::SkyGlow& g, scene_gen::SkyGlowModel& out) {
+  if (!(std::isfinite(g.zenith_mcd_m2) && g.zenith_mcd_m2 > 0.0f && g.zenith_mcd_m2 <= 1000.0f))
+    return "sky.glow.zenith_mcd_m2 must be within (0, 1000] (Berlin's centre measured 11.3)";
+  if (!in_range(static_cast<f64>(g.radius_km), 0.5, 200.0))
+    return "sky.glow.radius_km must be within [0.5, 200]";
+  if (!in_range(static_cast<f64>(g.uplight), 0.0, 0.5))
+    return "sky.glow.uplight must be within [0, 0.5]";
+  if (!in_range(static_cast<f64>(g.reflectance), 0.0, 1.0))
+    return "sky.glow.reflectance must be within [0, 1]";
+  Vec3 color = blackbody_color(k_glow_default_kelvin);
+  if (g.color.has_value()) {
+    const Vec3 c = *g.color;
+    const f64 lum = 0.2126 * static_cast<f64>(c.x) + 0.7152 * static_cast<f64>(c.y) +
+                    0.0722 * static_cast<f64>(c.z);
+    const bool channels = in_range(static_cast<f64>(c.x), 0.0, 1.0e6) &&
+                          in_range(static_cast<f64>(c.y), 0.0, 1.0e6) &&
+                          in_range(static_cast<f64>(c.z), 0.0, 1.0e6);
+    if (!channels || !(lum > 1.0e-6))
+      return "sky.glow.color must be finite and not negative, with some luminance";
+    color = c * static_cast<f32>(1.0 / lum);
+  }
+  out.color = color;
+  out.zenith = static_cast<f32>(static_cast<f64>(g.zenith_mcd_m2) * 1.0e-3 / k_sun_lux);
+  out.radius_km = g.radius_km;
+  out.uplight = g.uplight;
+  out.reflectance = g.reflectance;
+  return {};
+}
+
 bool earth_make(const scene::Sky& entry, scene_gen::SkyProvider& out, std::string* error) {
   auto refuse = [&](const char* what) {
     if (error != nullptr) *error = what;
@@ -134,7 +183,14 @@ bool earth_make(const scene::Sky& entry, scene_gen::SkyProvider& out, std::strin
     return refuse("sky.turbidity must be within [1, 10]");
   if (!in_range(static_cast<f64>(entry.ground_albedo), 0.0, 1.0))
     return refuse("sky.ground_albedo must be within [0, 1]");
+  scene_gen::SkyGlowModel glow;
+  if (entry.glow.has_value()) {
+    const std::string why = glow_refusal(*entry.glow, glow);
+    if (!why.empty()) return refuse(why.c_str());
+  }
   auto* sky = new EarthSky{};  // engine-lint: allow-raw-new an ops table's context
+  sky->has_glow = entry.glow.has_value();
+  sky->glow = glow;
   sky->calendar.latitude_deg = static_cast<f64>(entry.latitude_deg);
   sky->calendar.day_of_year = static_cast<f64>(entry.day_of_year);
   sky->calendar.moon_age_days = static_cast<f64>(entry.moon_age_days);

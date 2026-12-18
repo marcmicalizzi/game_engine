@@ -1212,6 +1212,9 @@ bool Device::create(const DeviceOptions& options, std::string* error) {
   e13.shaderDemoteToHelperInvocation = on(caps_.shader_demote_to_helper_invocation);
   e13.subgroupSizeControl = on(caps_.subgroup_size_control);
   e13.computeFullSubgroups = on(caps_.compute_full_subgroups);
+  // R402: the pipeline queue's cache-only ask (pipeline_batch.h, `PipelineJobScope`).
+  e13.pipelineCreationCacheControl = on(caps_.pipeline_creation_cache_control);
+  impl->features.pipeline_cache_control = caps_.pipeline_creation_cache_control != 0;
 
   VkPhysicalDeviceMeshShaderFeaturesEXT mesh{};
   mesh.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT;
@@ -1884,7 +1887,8 @@ struct CreationFeedback {
 };
 
 VkResult make_graphics_pipeline(const Device& device, const GraphicsPipelineDesc& desc,
-                                VkPipeline& pipeline, u32& feedback_flags) {
+                                VkPipeline& pipeline, u32& feedback_flags,
+                                VkPipelineCreateFlags extra_flags) {
   VkPipelineShaderStageCreateInfo stages[2]{};
   stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
   stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
@@ -1966,7 +1970,7 @@ VkResult make_graphics_pipeline(const Device& device, const GraphicsPipelineDesc
   info.pColorBlendState = &blend;
   info.pDynamicState = &dynamic;
   info.layout = vk::native(desc.layout);
-  info.flags = statistics_flags(device);
+  info.flags = statistics_flags(device) | extra_flags;
   CreationFeedback feedback(rendering.pNext, stage_count);
   rendering.pNext = &feedback.info;
   const VkResult result = vkCreateGraphicsPipelines(
@@ -2007,7 +2011,8 @@ bool create_mesh_pipeline(const Device& device, const MeshPipelineDesc& desc, Pi
 namespace {
 
 VkResult make_mesh_pipeline(const Device& device, const MeshPipelineDesc& desc,
-                            VkPipeline& pipeline, u32& feedback_flags) {
+                            VkPipeline& pipeline, u32& feedback_flags,
+                            VkPipelineCreateFlags extra_flags) {
   VkPipelineShaderStageCreateInfo stages[3]{};
   u32 stage_count = 0;
   if (desc.task) {
@@ -2081,7 +2086,7 @@ VkResult make_mesh_pipeline(const Device& device, const MeshPipelineDesc& desc,
   info.pColorBlendState = &blend;
   info.pDynamicState = &dynamic;
   info.layout = vk::native(desc.layout);
-  info.flags = statistics_flags(device);
+  info.flags = statistics_flags(device) | extra_flags;
   CreationFeedback feedback(rendering.pNext, stage_count);
   rendering.pNext = &feedback.info;
   const VkResult result = vkCreateGraphicsPipelines(
@@ -2092,7 +2097,8 @@ VkResult make_mesh_pipeline(const Device& device, const MeshPipelineDesc& desc,
 
 VkResult make_compute_pipeline(const Device& device, ShaderModuleHandle module, const char* entry,
                                PipelineLayoutHandle layout, const Specialization& spec,
-                               VkPipeline& pipeline, u32& feedback_flags) {
+                               VkPipeline& pipeline, u32& feedback_flags,
+                               VkPipelineCreateFlags extra_flags) {
   VkComputePipelineCreateInfo info{};
   info.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
   info.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -2102,7 +2108,7 @@ VkResult make_compute_pipeline(const Device& device, ShaderModuleHandle module, 
   SpecializationStorage specialization;
   info.stage.pSpecializationInfo = specialization_info(device, spec, specialization);
   info.layout = vk::native(layout);
-  info.flags = statistics_flags(device);
+  info.flags = statistics_flags(device) | extra_flags;
   CreationFeedback feedback(info.pNext, 1);
   info.pNext = &feedback.info;
   const VkResult result = vkCreateComputePipelines(
@@ -2115,11 +2121,23 @@ bool create_or_record(const Device& device, detail::PipelineRequest& request, st
   detail::PipelineRecorder* recorder = device.handles().pipelines;
   if (recorder != nullptr) {
     detail::describe_request(*recorder, request);
-    if (detail::record_if_batched(*recorder, request)) return true;
+    // R402: a job's creation is made at once, never at the end of a batch its maker opened, so
+    // its scope tallies it and a cache-only ask stays one.
+    if (!request.queued && detail::record_if_batched(*recorder, request)) return true;
   }
-  request.begin_ns = time::monotonic_ns();
-  request.result = detail::make_pipeline(device, request);  // sets `end_ns`
-  if (recorder != nullptr) detail::record_creation(*recorder, request, false);
+  if (request.cache_only && !device.features().pipeline_cache_control) {
+    // R402: a device without the flag cannot be asked. The ask is refused here, unmade, so the
+    // queue takes the entry through the cold path, inside its memory allowance, and counts it
+    // compiled cold; an ask let through would compile unbounded and count as from the cache.
+    request.result = VK_PIPELINE_COMPILE_REQUIRED;
+  } else {
+    request.begin_ns = time::monotonic_ns();
+    request.result = detail::make_pipeline(device, request);  // sets `end_ns`
+  }
+  // A cache-only ask the driver refused made nothing: it is the job's tally, not a creation.
+  const bool refused = request.cache_only && request.result == VK_PIPELINE_COMPILE_REQUIRED;
+  if (recorder != nullptr && !refused) detail::record_creation(*recorder, request, false);
+  detail::tally_job_creation(request);
   return detail::finish_request(device, request, error);
 }
 
@@ -2128,23 +2146,28 @@ bool create_or_record(const Device& device, detail::PipelineRequest& request, st
 namespace {
 
 VkResult make_request(const Device& device, detail::PipelineRequest& request) {
+  // R402 (`PipelineJobScope`): a cache-only ask fails rather than compile.
+  // (An assignment, as `statistics_flags` returns its bit: no conditional mixing an enumerator
+  // with a plain 0, which GCC's -Wextra refuses.)
+  VkPipelineCreateFlags extra = 0;
+  if (request.cache_only) extra = VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT;
   switch (request.kind) {
     case PipelineKind::Compute:
       return make_compute_pipeline(device, request.module, request.entries[0].c_str(),
                                    request.layout, request.specialization, request.pipeline,
-                                   request.feedback_flags);
+                                   request.feedback_flags, extra);
     case PipelineKind::Graphics: {
       GraphicsPipelineDesc desc = request.graphics;
       desc.vertex_entry = request.entries[0].c_str();
       desc.fragment_entry = request.entries[1].c_str();
-      return make_graphics_pipeline(device, desc, request.pipeline, request.feedback_flags);
+      return make_graphics_pipeline(device, desc, request.pipeline, request.feedback_flags, extra);
     }
     case PipelineKind::Mesh: {
       MeshPipelineDesc desc = request.mesh;
       desc.task_entry = request.entries[0].c_str();
       desc.mesh_entry = request.entries[1].c_str();
       desc.fragment_entry = request.entries[2].c_str();
-      return make_mesh_pipeline(device, desc, request.pipeline, request.feedback_flags);
+      return make_mesh_pipeline(device, desc, request.pipeline, request.feedback_flags, extra);
     }
   }
   return VK_ERROR_UNKNOWN;

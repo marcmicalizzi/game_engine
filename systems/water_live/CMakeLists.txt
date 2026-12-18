@@ -29,6 +29,7 @@ endif()
 engine_module_tests(NAME water_live
   SOURCES tests/water_live_tests.cpp tests/water_live_device_tests.cpp tests/live_water_tests.cpp
     tests/live_water_device_tests.cpp tests/size_table.cpp tests/live_water_meets_tests.cpp
+    tests/live_water_edge_kinds_tests.cpp
     tests/live_front_tests.cpp tests/live_front_device_tests.cpp
     tests/water_live_edge_device_tests.cpp tests/riser_device_tests.cpp
     tests/mixed_area_tests.cpp tests/mixed_area_device_tests.cpp tests/edge_runs_device_tests.cpp

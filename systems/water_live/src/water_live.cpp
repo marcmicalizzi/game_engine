@@ -1,9 +1,8 @@
-#include <systems/water_live/water_live.h>
-
 #include <core/containers/vector.h>
 #include <domain/gfx/commands.h>
 #include <domain/gfx/gpu_timer.h>
 #include <domain/gfx/render_graph.h>
+#include <systems/water_live/water_live.h>
 
 #include <algorithm>
 #include <array>
@@ -120,6 +119,11 @@ bool DeviceStep::create(const gfx::Device& device, const water_state::Config& co
                         const StepOptions& options, std::string* error) {
   destroy();
   if (config.nx == 0 || config.ny == 0) return fail(error, "water_live: an empty grid");
+  // The card's step caps the push at one cell and takes the friction in the default form (W309,
+  // W264): a configuration asking otherwise is refused, not run differently from the reference.
+  if (config.push_cap_cells != 1.0 || config.friction_full_implicit)
+    return fail(error,
+                "water_live: the card runs the reference's default push cap and friction only");
   config_ = config;
   options_ = options;
   source_every_ = 1;

@@ -42,7 +42,9 @@ soil's parameters and the carried quantities' sources and exchange are the calle
 never kept.
 
 **Public API.** `include/domain/water_state/water_state.h`: `Config` (with a `CarriedConfig` per
-quantity), `Inputs`, `Ledger` (with a `CarriedLedger` per quantity), `Solver`.
+quantity), `Inputs`, `Ledger` (with a `CarriedLedger` per quantity), `Solver`;
+`include/domain/water_state/fall_link.h`: `FallLink`, `FallLinkLedger`, `Foot` and
+`add_foot_sources`, `SleepingEnd`, and the fall's closed forms ("A fall as a link").
 
 **Depends on.** `base`, `containers`, `math` (the deterministic `exp` and `log`), `jobs`.
 
@@ -115,6 +117,9 @@ u64 n  = solver.advance(in, duration_s, jobs); // to exactly duration_s, the las
    [the cap](../experiments/steep-slope-form.md#the-cap-at-one-cells-width)): past it the bed is a riser, which
    pushes only the lower cell's water, and a lake at rest over it stays exact (in floating point whenever the
    computed h_L − h_H is at least the capped fall, which past the cap holds by a margin of Δz − Δx).
+   The cap is `Config::push_cap_cells` cells' width (W309): 1, ADR-0086's, by default, and the drop's
+   cases also run tan 30° and none (infinity), the variants [the drop](../experiments/vertical-drop-cap.md)
+   compares. The card's step reads the default alone; its mirror is a later step.
 4. **The dissipation** of the transport, below.
 5. **Clamp and sources.** A depth a rounding error below zero is set to zero and the water that
    added is counted (`Ledger::roundoff_m3`). Then the source: h += Δt s for s ≥ 0, and for s < 0 the
@@ -126,6 +131,18 @@ u64 n  = solver.advance(in, duration_s, jobs); // to exactly duration_s, the las
    d(h**u**)/dt = −g n² |**u**| (h**u**) / h^(4/3) with |**u**| held at its value after the update):
    (h**u**)' = (h**u**)* / (1 + Δt g n² |**u***| / h^(4/3)). It can stop a flow and never reverse
    one, at any Δt. h^(1/3) is `det::exp(det::log(h) / 3)`.
+   So a settled sheet's speed lags: u (u + Δt g S) = u_M² ([what is left](../experiments/steep-slope-form.md#what-is-left)).
+   **`Config::friction_full_implicit`** (W264, off by default) takes |**u**| at the step's end: with
+   s = Δt g n² |**u***| / h^(4/3) the one positive root is (h**u**)' = (h**u**)* / ((1 + √(1 + 4s)) / 2)
+   (*derived*; the direction kept), so drive and friction balance exactly at any Δt. The default is
+   already the exact integral of the friction alone at a fixed depth; the lag is the split's, and
+   the switch trades that exactness (a stiff decay keeps about 1/√s where the exact keeps 1/s) for
+   the settled balance. It stops a flow
+   and never reverses one, and needs only `sqrt` (`hashed` holds). Xia and Liang (2018, *Adv. Water
+   Resour.* 117, 87–97) solve a fully implicit friction in closed form in an explicit scheme (CC BY;
+   **abstract read**, text refused to the fetch); the formula is derived here, not taken from theirs.
+   The card keeps the default form (its mirror is a later step), so the default is unchanged.
+   `friction_step_tests.cpp` holds it.
 8. **Dry cells and outputs.** Under `dry_depth_m` the momenta are set to zero. The outputs are the
    final state's: the speed, the bed stress ρ g n² |**u**| **u** / h^(1/3), and the dissipation.
 9. **The carried quantities' sources**, below.
@@ -309,6 +326,8 @@ why. Measured on MSVC 14.51, `msvc-debug` unless named, 2026-11-25:
 | `the same bytes twice and at any thread count` | the rough slope with everything on, 20 s: twice on one thread, once on four workers three rows a job | the same state hash all three times | equal |
 | `the slope's bytes are the same on every toolchain` | the same run's hash | the hash MSVC gave, 8090025143624673352 | pinned |
 | the steep bed (W260) | `steep_bed_tests.cpp`: a lake on a 45° bank, a uniform sheet at six slopes, a dam break down a slope; the push's cap ([ADR-0086](../adr/0086-the-film-push-on-a-falling-bed-capped-at-a-cell.md)): a film at a riser of 40 and 10 cells' width gaining at most 1.1 g Δt in its first tick, and a lake over stairs of risers three cells tall unmoved to the bit; `film_push_tests.cpp` (W292): a small grid through the push's edge values stepped to the branching form's state hash, which another form of the push must give to the bit | [the cases](../experiments/steep-slope-form.md#the-cases-before-and-after) | |
+| the drop's caps (W309) | `vertical_drop_tests.cpp`: the drop at three ratios and two grids under the cap at 45°, 30° and none | each steady; toe 30° > 45° > none per grid; none the same at both grids, 45° 2 % deeper at the finer | ordered |
+| the friction over a step (W264) | `friction_step_tests.cpp`: the six sheets at the reference's own step, fully implicit; one stiff step on a flat bed | within 5 % of the normal depth and nearer than the default; each form its closed form to 1e-14 | |
 | `a step refuses inputs that do not fit the grid` | a bed of the wrong size | nothing changes, the step returns 0 | |
 
 The dry bed's error is larger and converges more slowly than the wet one's: at the front the depth
@@ -492,6 +511,124 @@ asserted list these columns do not build the second start at twice the head with
 within the bound of each other, the two discharges' heads in the ratio 5^(2/3), the tie to the
 steady solve (W176's), or the two-dimensional run equal to the column to the bit.
 
+## A fall as a link
+
+(W255, the reference's half: `include/domain/water_state/fall_link.h`; the design is "Falls live in
+the mixed tier (W256)" below and [live-falls-grounding](../experiments/live-falls-grounding.md#the-fall-as-a-link).
+The card's half, the foot's momentum, the tiles' rule and the policy's tunable are not built: "Not
+yet built".) A free nappe is in the air for √(2H/g) whatever its discharge, so a fall between two
+live places is a **link**: the water the lip's critical edge passes in a tick lands in the pool a
+fixed length of **state time** later. `FallLink` is that link with no level, position or tile of its
+own; whoever steps the two places calls it once a tick.
+
+**A tick, in this order.** (1) `release(t)`: what lands in the tick's `t` seconds of state time
+leaves the ring; `add_foot_sources` turns it into a rate over the tick on the pool's cells under the
+landing segment, so the step's sub-steps share it by their lengths. (2) The two places step the
+tick, in either order: the pool's source was fixed before the step and the lip's sum is read after
+it, so neither step reads the other. (3) `push(lip, t)`: the lip's sum over the tick, the critical
+edge's own ledger sum (`Ledger::edge_out_m3`) after the tick less before it. Read before write
+means **water never lands in the tick it left**; a tick longer than the delay (a world rate over
+60 D: 38 on the forest stream's 2 m, 86 on a 10 m fall) lands that tick's due water at the start of
+the next, counted `late_m3`, and the volume stays exact. With several links, every link releases
+before any place steps and every link pushes after every place has stepped.
+
+**The ring.** Each entry is one tick's sum, spread evenly over the state time the tick lasted and
+landing the delay later: a window [end − span, end) measured from the start of the next tick to be
+released. A push adds [D − t, D); a release of t moves every window t nearer and takes from each
+whose window starts inside the tick. A tick at a world rate of 0 has no length: it lands nothing and
+moves no window, so nothing lands while the state stands still. The delay is never a count of ticks:
+at four times the world rate the forest stream's fall lands in tick 9 (from 0), where a count of 38
+ticks would land it 2.53 s after it left, 1.89 s late.
+
+**The split by length.** It is exact. A window that ends inside the tick gives all it holds; one that
+starts inside it gives `held × share`, the share its window's part inside the tick. The piece is
+formed so that it and what stays add to what was held exactly: rest = fl(held − estimate), piece =
+fl(held − rest). When the first subtraction rounds, the estimate was under half of held, so rest is
+at least half of held and Sterbenz's lemma makes the second exact; when it does not round, the
+second gives the estimate back. So **an entry's pieces add up to its sum to the bit**; what a
+release's sum of pieces and a full ring's merges round away is two-summed into `roundoff_m3`, so the
+link's account, in + filled = out + dropped + store + roundoff, closes to the rounding of its
+accumulators alone.
+
+**The ring's size, and a ring that would overflow.** At a world rate r the ring holds at most
+floor(60 D / r) + 2 entries (those wholly in the air, one partly landed, one just pushed), whatever
+mix of rates of at least r came before; `fall_ring_ticks(D, r_lowest)` sizes it at load, 24 bytes an
+entry: 155 entries (3.7 KB) for the forest stream's 2 m at a lowest rate of 0.25, 344 (8.3 KB) for
+a 10 m fall. The ring's size is the caller's: none is refused, and one under what the slowest rate
+wants merges rather than losing water. Under the rate it was sized for, a full ring merges each new
+sum into its newest entry,
+the merged window covering both: no water is lost (the sum's rounding is counted by a two-sum in
+`roundoff_m3`, the merges in `merges`), and the merged water's landing is smeared over at most
+the merged span, never ending later than the newest sum's own window.
+
+**The two cases, worked by hand** (the grounding's table; D = √(2H/g), Q t a tick's sum, t = r/60;
+the 10 m fall is held to the whole sheet's time, and the broken sheet's longer one is the
+grounding's, not built):
+
+| | the forest stream over 2 m | a 10 m fall at 1 m³/s |
+|---|---|---|
+| delay D | 0.638551 s | 1.427843 s |
+| first water, rate 1: tick (from 0), share of the first sum | 38, 0.6869 | 85, 0.3294 |
+| first water, rate 4 | 9, 0.4217 | 21, 0.5824 |
+| in the air, woken or steady at Q (any rate above 0) | Q D = 0.0639 m³ | 1.428 m³ |
+| in the air between a tick's release and its push, steady | Q (D − t): 0.0622 m³ at rate 1 | 1.411 m³ |
+| steady at ten times | 0.639 m³ | 14.28 m³ |
+| 20 ticks at 1, then four times: first water | tick 24 | — |
+| 20 ticks at 1, 100 at 0, then 1: first water | tick 138; nothing lands or moves in the 100 | — |
+
+**The two ends.** A wake fills the empty ring with Q D landing evenly over the next delay, the
+baked answer's water in the air (ADR-0080's fourth decision), so a woken link carries Q from its
+first tick; a retirement returns the lip's input to the solved discharge and the ring drains its
+live water within one delay (the caller's input, nothing of the link's); a save drops what is in the
+air, counted (`dropped_m3`), and a load fills it again. **A source that runs dry** pushes nothing
+(a sum of 0 makes no entry), and the ring empties one delay after the lip's last water. **A far end
+as high as the near one, or higher**, is no fall: `free_fall_delay_s` gives 0 for a drop that is not
+positive, a link made with no delay is not `valid()`, and it refuses every sum, counted in
+`refused_m3`; a drop under three critical depths is no free fall either (`is_free_fall`), and the
+caller asks at load. A drop that shrinks at run time (a pool risen by a surge) is not followed: the
+delay is fixed at load, the case the grounding's scene names as uncovered. **A negative lip sum**
+(the critical edge passing water into the place above, which its outward ghost makes rare) is not
+taken and is counted apart (`backflow_m3`), since a fall cannot run uphill.
+
+**Many falls into one pool.** `add_foot_sources` adds the feet's rates in ascending id (a fall's
+identity), never the list's order, so a pool fed by several links steps the same bytes however they
+are listed: a cell's sum of three or more rates depends on the order of its additions, and a case
+builds one that does. Each link is a ring of its own, so the links' order matters nowhere else.
+
+**The chain's account.** With the reach above (surface s_u, its flux edge's net out e_u, its clamps'
+round-off r_u), the link and the pool (s_p, its stage edge's out e_p, r_p), no water is made or
+lost when s_u + store + s_p + e_u + e_p + refused + dropped + roundoff = initial_u + initial_p +
+filled + backflow + r_u + r_p, to the rounding of the sums: the lip's sums are taken, refused or
+counted as backflow, and what lands is the pool's source (its own ledger's `source_m3`, within the
+step's rounding of a rate times its sub-steps).
+
+**The cases** (`tests/fall_link_tests.cpp`, eleven, first run 2026-12-17; each bound's derivation is beside
+it): the table's first water, ticks and shares; a rate changed in flight and a rate of 0, every tick
+held to the case's own account from absolute state time; every piece exact by two-sum; a tick
+longer than the delay; a full ring; a wake and a save; what is no fall; the feet by id over every
+order of three; the same bytes twice, MSVC's number pinned for the Linux compilers; and **the two
+falls between two stepped places**: a 16 m reach at 2e-4 started on its drawdown with the critical
+edge at the lip, a pool 6 m long with a stage edge beyond, the foot the column at the projectile's
+distance; woken, then stepped until the reach's volume moves by under a thousandth of Q in a second
+(τ = S / 1.5 Q, a ceiling of 7.3 τ that fails the case), then 10 s in which the lip is held to what
+the flux edge put in and what landed to what the link took, within that thousandth, and the lip's
+discharge to the critical relation within 7.6 % (the edge's own law, which holds with no link),
+20 s dry, 20 s at ten times, 3 s at four times the rate, 60 ticks at 0 (both places' hashes
+and the ring unchanged), 5 s at half, a save and a load, 2 s more. Held: every tick's landed water
+within 1e-10 of the largest sum, the chain's account within 18 ulps a tick of the water involved,
+no merge, no late water, and the pool's sources within 24 ulps a tick of what landed; the full
+ring's account to second-order rounding, and a merge's rounding to the bit.
+Measured at the first run (2026-12-17, `msvc-debug`): the forest stream settled after 78 s (τ 37 s,
+ceiling 274 s) and the tall fall after 23 s (τ 11 s, ceiling 85 s); over the window the lip passed
+1.00075 m³ against the 1 m³ the flux edge put in and 10.0047 against 10 (0.75 and 0.47 of the
+thousandth allowed: the forest stream's is the nearer); the lip's q against the critical relation
+−0.65 % and −0.05 %; the chain's account −5.0e-13 of 118.8 m³ and 1.2e-12 of 933.4 m³; the largest
+per-tick difference in what landed 2.6e-14 m³ of sums up to 0.064 m³ and 1.4e-13 of 1.43 m³; no
+merge and no late water in either; 5.6 s and 4.2 s, the nine others under 2 ms each. The pinned hash
+is MSVC 19.51's, and Clang 18 (`linux-clang-debug`) and GCC 13 (`linux-gcc-release`) reproduce it.
+**Cost.** Nothing until a caller makes a link: no frame reads the reference. A release walks the
+entries in the air, at most floor(60 D / r) + 2 a fall a tick, and a push writes one; the card's
+half is where a cost will be measured.
 ## Determinism
 
 `k_determinism` is `hashed`: a step is a function of the state's bytes, the inputs' bytes and Δt.
@@ -542,6 +679,10 @@ device and need nothing.
   bed that steps"), not held until a reconstruction keeps moving steady states (W199).
 - The ground's store draining and drying between wettings, and a water table for gaining reaches.
 - A law for the carried quantities' exchange with the bed (W178's): the hook is in, the law is not.
+- **A fall as a link, beyond the reference's ring** (W255): the ring on the card beside the step, the
+  foot's horizontal momentum (an input for a momentum source, which `Inputs` does not have), the
+  four cases of a sleeping or awake place at either end with `SleepingEnd` as a tunable where tiles
+  are woken, and a lip that is one run of a side (its own sum, which `Ledger` keeps a side).
 
 ## Testing
 
@@ -739,7 +880,7 @@ Cell for cell: each of the edge's cells is asked the predicate the rule beside b
 
 **The lip** is ADR-0083's critical edge: the edge cell's specific energy passes at critical, q = √g (2E/3)^(3/2), and what crosses in a tick, summed over its sub-steps, is the fall's input. The drawdown is 3 to 4 d_c: under one 0.25 m cell on the forest stream, three to four cells on a tall fall; the hydrostatic step stands the water at d_c at the edge where the real brink stands at 0.715 d_c, so the last cells' level is over-stated by up to 0.285 d_c, **12 mm** and **64 mm** (*derived*). That is the forest stream's whole retirement bound, so the settle check leaves out 4 d_c behind a critical edge; the drawn brink's 0.715 d_c is the picture's to draw down (S98's), not the edge's case, which holds critical depth as ADR-0083's fourth decision says. The brink re-forms in 0.19 to 0.43 s (11 to 26 ticks), against the 7 to 13 s a pool behind it takes to change, so the steady relation holds there; a dam-break front breaks it for a second and the edge's count stays exact.
 
-**The link.** A free nappe from a level lip falls in **√(2H/g) whatever the discharge**, so its delay is a length of **state time** fixed at load, never a count of ticks: a tick carries 1/60 s times the world rate and none at a rate of 0 (ADR-0081). That is 38 ticks over the forest stream's 2 m drop and 86 for a 10 m fall at a world rate of 1 only, a quarter as many at four times (*derived*); a fixed 38 ticks would land the 2 m fall 2.5 s late at four times, and land water at a rate of 0 while the state stands still. A face's film speed goes as q^(2/5), and its delay is taken at the solved discharge (a choice; the error is a fraction of a second). The link is a ring of ticks' lip sums **on the card**, beside the step (a read-back arrives later than a 2 m fall lands), each kept with its tick's length; it releases what has been in flight for the delay, a tick's sum split by length where the delay ends inside it, shared over the releasing tick's sub-steps by their lengths, so the volume is exact. **The water in flight is counted** in the ledger as the link's own store, Q √(2H/g): 0.064 m³ and 1.4 m³ on the two cases.
+**The link.** A free nappe from a level lip falls in **√(2H/g) whatever the discharge**, so its delay is a length of **state time** fixed at load, never a count of ticks: a tick carries 1/60 s times the world rate and none at a rate of 0 (ADR-0081). That is 38 ticks over the forest stream's 2 m drop and 86 for a 10 m fall at a world rate of 1 only, a quarter as many at four times (*derived*); a fixed 38 ticks would land the 2 m fall 2.53 s after it left at four times, 1.89 s late, and land water at a rate of 0 while the state stands still. A face's film speed goes as q^(2/5), and its delay is taken at the solved discharge (a choice; the error is a fraction of a second). The link is a ring of ticks' lip sums **on the card**, beside the step (a read-back arrives later than a 2 m fall lands), each kept with its tick's length; it releases what has been in flight for the delay, a tick's sum split by length where the delay ends inside it, shared over the releasing tick's sub-steps by their lengths, so the volume is exact. **The water in flight is counted** in the ledger as the link's own store, Q √(2H/g): 0.064 m³ and 1.4 m³ on the two cases.
 
 | upper tile | lower tile | the link |
 |---|---|---|
@@ -781,7 +922,7 @@ the scheduler, or another capability, and it can be removed from the build the s
 | LOD policy | none | the reference has one resolution; the water's grid and LOD are W173's design |
 | Determinism | `water_state::k_determinism` = `hashed` | above, "Determinism" |
 | Zero cost when unused | plan 11 §11.10: nothing exists until a caller makes a `Solver` | a scene with none allocates and runs nothing |
-| Tests and size table | `tests/water_state_tests.cpp`, `tests/hollow_tests.cpp`; `tests/size_table.cpp` pins `Ledger`, `CarriedLedger` and `Edges` (the state has no per-cell struct) | the cases above |
+| Tests and size table | `tests/water_state_tests.cpp`, `tests/hollow_tests.cpp`, `tests/fall_link_tests.cpp`; `tests/size_table.cpp` pins `Ledger`, `CarriedLedger`, `Edges` and `FallLinkLedger` (the state has no per-cell struct) | the cases above |
 | Bench | `domain/water_state/bench/water_state_bench.cpp` | one step at three grids; the numbers are under "Testing" |
 | Removal proof | `ENGINE_WITH_WATER_STATE`, off in the minimal build | works |
 

@@ -215,6 +215,9 @@ inline Dvec4 bilinear(const Table& t, double u, double v, bool wrap_x) {
 
 struct Tables {
   Table transmittance, multiscatter, sky_view, aerial;  // aerial: height = 32 * slices
+  // A lit region's glow (W350), when there is one: the transfer f_ms by height (1 x 32) and the
+  // rows `glow_main` writes behind it (1 x the rest of `gfx::k_sky_glow_texels`).
+  Table glow_transfer, glow_rows;
 };
 
 // ---- transmittance ------------------------------------------------------------------------------
@@ -435,13 +438,247 @@ inline void march(const Sky& s, const Tables& tables, double r0, double h0, Dvec
   }
 }
 
-inline Table build_sky_view(const Sky& s, const Tables& tables) {
+// ---- a lit region's glow (W350; sky_luts.slang's glow passes) ----------------------------------
+//
+// The same Garstang emission from a disc round the eye, the same inner quadrature (8 azimuths, 4
+// zenith angles a term: the reflected light uniform in the cosine, the fittings' uniform in
+// -ln cos), the same transmittance ratio, phase functions and f_ms series, and the same marches.
+
+// `gfx::SkyGlow`, widened. `target` is the zenith's luminance the rows are scaled to.
+struct Glow {
+  Dvec3 color;
+  double target = 0.0;
+  double radius = 10.0;
+  double uplight = 0.15;
+  double reflectance = 0.15;
+  double reference_height = static_cast<double>(gfx::k_sky_min_altitude_km);
+};
+
+inline Glow glow_from(const gfx::SkyGlow& g) {
+  Glow out;
+  out.color = dvec3(g.color);
+  out.target = static_cast<double>(g.color.w);
+  out.radius = static_cast<double>(g.disc.x);
+  out.uplight = static_cast<double>(g.disc.y);
+  out.reflectance = static_cast<double>(g.disc.z);
+  out.reference_height = static_cast<double>(g.disc.w);
+  return out;
+}
+
+inline Table build_glow_transfer(const Sky& s) {
+  const u32 n = gfx::k_sky_glow_transfer_rows;
+  Table t;
+  t.width = 1;
+  t.height = n;
+  t.texels.resize(n);
+  for (u32 y = 0; y < n; ++y) {
+    const double h = saturate(unit_from_tex((y + 0.5) / n, n)) * (s.top - s.bottom);
+    const double r = s.bottom + h;
+    Dvec3 f_sum{};
+    for (u32 j = 0; j < 8; ++j) {
+      const double mu = 1.0 - 2.0 * (j + 0.5) / 8.0;
+      const bool ground = hits_ground(s.bottom, r, h, mu);
+      const double t_max = ground ? distance_to_ground(s.bottom, r, h, mu)
+                                  : distance_to_top(s.bottom, s.top, r, h, mu);
+      const double dt = t_max / 20.0;
+      Dvec3 throughput = splat(1.0);
+      for (u32 k = 0; k < 20; ++k) {
+        const double ts = (k + 0.5) * dt;
+        const Medium m = medium(s, height_along(s.bottom, r, h, mu, ts));
+        const Dvec3 taken = div3(absorbed(m.extinction * dt), max3(m.extinction, 1e-9));
+        f_sum = f_sum + throughput * (m.rayleigh + m.mie) * taken;
+        throughput = throughput * exp3(m.extinction * -dt);
+      }
+    }
+    const Dvec3 f = f_sum * (1.0 / 8.0);
+    t.texels[y] = {f.x, f.y, f.z, 1.0};
+  }
+  return t;
+}
+
+inline Dvec3 glow_transfer(const Sky& s, const Tables& tables, double h) {
+  const double n = gfx::k_sky_glow_transfer_rows;
+  const double v = tex_from_unit(saturate(h / (s.top - s.bottom)), n);
+  return rgb(bilinear(tables.glow_transfer, 0.5, v, false));
+}
+
+inline bool glow_span(double qx, double qz, double ex, double ez, double radius, double& near_d,
+                      double& far_d) {
+  near_d = 0.0;
+  far_d = 0.0;
+  const double b = qx * ex + qz * ez;
+  const double c = qx * qx + qz * qz - radius * radius;
+  const double disc = b * b - c;
+  if (disc <= 0.0) return false;
+  const double root = std::sqrt(disc);
+  far_d = root - b;
+  if (far_d <= 0.0) return false;
+  near_d = std::max(-b - root, 0.0);
+  return true;
+}
+
+inline Dvec3 glow_carried(const Sky& s, const Tables& tables, double r, double h, double c) {
+  const Dvec3 from_ground = transmittance(s, tables, s.bottom, 0.0, c);
+  const Dvec3 from_point = transmittance(s, tables, r, h, c);
+  const Dvec3 ratio = div3(from_ground, max3(from_point, 1.0e-20));
+  return {std::min(ratio.x, 1.0), std::min(ratio.y, 1.0), std::min(ratio.z, 1.0)};
+}
+
+inline void glow_sample(const Sky& s, const Tables& tables, double r, double h, double ex,
+                        double ez, double c, double w, Dvec3 view, Dvec3& rayleigh, Dvec3& mie,
+                        Dvec3& mean) {
+  const double sn = std::sqrt(std::max(1.0 - c * c, 0.0));
+  const Dvec3 towards{sn * ex, -c, sn * ez};
+  const double nu = dot(view, towards);
+  const Dvec3 carried = glow_carried(s, tables, r, h, c) * w;
+  rayleigh = rayleigh + carried * phase_rayleigh(nu);
+  mie = mie + carried * phase_mie(nu, s.mie_g);
+  mean = mean + carried;
+}
+
+// sky_luts.slang's `sky_glow_scattering`: per unit length at a point of medium m and height h whose
+// foot is (qx, qz) km from the disc's centre, towards the eye along `view`.
+inline Dvec3 glow_scattering(const Sky& s, const Tables& tables, const Glow& g, const Medium& m,
+                             double qx, double qz, double h, Dvec3 view) {
+  const double hs = std::max(h, 1.0e-3);
+  const double r = s.bottom + hs;
+  const double reflected = g.reflectance * (1.0 - g.uplight) / k_pi;
+  const u32 azimuths = gfx::k_sky_glow_azimuths;
+  const u32 zeniths = gfx::k_sky_glow_zeniths;
+  const double d_phi = 2.0 * k_pi / azimuths;
+  Dvec3 rayleigh{}, mie{}, mean{};
+  for (u32 a = 0; a < azimuths; ++a) {
+    const double phi = (a + 0.5) * d_phi;
+    const double ex = std::cos(phi);
+    const double ez = std::sin(phi);
+    double near_d = 0.0;
+    double far_d = 0.0;
+    if (!glow_span(qx, qz, ex, ez, g.radius, near_d, far_d)) continue;
+    const double c0 = hs / std::sqrt(hs * hs + near_d * near_d);
+    const double c1 = hs / std::sqrt(hs * hs + far_d * far_d);
+    const double s0 = 0.5 * std::log(1.0 + near_d * near_d / (hs * hs));
+    const double s1 = 0.5 * std::log(1.0 + far_d * far_d / (hs * hs));
+    for (u32 k = 0; k < zeniths; ++k) {
+      const double x = (k + 0.5) / zeniths;
+      const double c_r = c0 + (c1 - c0) * x;
+      const double w_r = d_phi * (c0 - c1) / zeniths * reflected;
+      glow_sample(s, tables, r, hs, ex, ez, c_r, w_r, view, rayleigh, mie, mean);
+      const double c_d = std::exp(-(s0 + (s1 - s0) * x));
+      const double theta = std::acos(clampd(c_d, 0.0, 1.0));
+      const double t2 = theta * theta;
+      const double w_d = (s1 - s0) / (zeniths * azimuths) * 0.554 * g.uplight * t2 * t2;
+      glow_sample(s, tables, r, hs, ex, ez, c_d, w_d, view, rayleigh, mie, mean);
+    }
+  }
+  const Dvec3 f_ms = glow_transfer(s, tables, hs);
+  const Dvec3 multiple =
+      (m.rayleigh + m.mie) * div3(f_ms, splat(1.0) - f_ms) * mean * (1.0 / (4.0 * k_pi));
+  return g.color * (m.rayleigh * rayleigh + m.mie * mie + multiple);
+}
+
+inline Dvec3 glow_emitted(const Glow& g, double c) {
+  const double theta = std::acos(clampd(c, 0.0, 1.0));
+  const double t2 = theta * theta;
+  const double l = g.reflectance * (1.0 - g.uplight) / k_pi +
+                   0.554 * g.uplight * t2 * t2 / (2.0 * k_pi * std::max(c, 1.0e-4));
+  return g.color * l;
+}
+
+inline Dvec3 glow_march(const Sky& s, const Tables& tables, const Glow& g, double r0, double h0,
+                        Dvec3 dir, double t_max, u32 samples, Dvec3& throughput) {
+  const double mu = dir.y;
+  Dvec3 radiance{};
+  double t_prev = 0.0;
+  for (u32 i = 0; i < samples; ++i) {
+    const double f = static_cast<double>(i + 1) / samples;
+    const double t_next = t_max * f * f;
+    const double dt = t_next - t_prev;
+    const double t = t_prev + 0.5 * dt;
+    t_prev = t_next;
+    const double h = height_along(s.bottom, r0, h0, mu, t);
+    const Medium m = medium(s, h);
+    const Dvec3 in_s = glow_scattering(s, tables, g, m, dir.x * t, dir.z * t, h, dir);
+    radiance =
+        radiance + throughput * in_s * div3(absorbed(m.extinction * dt), max3(m.extinction, 1e-9));
+    throughput = throughput * exp3(m.extinction * -dt);
+  }
+  return radiance;
+}
+
+// The rows behind the transfer, row r of the table at r + k_sky_glow_transfer_rows on the GPU.
+inline Table build_glow(const Sky& s, const Tables& tables, const Glow& g) {
+  const u32 base = gfx::k_sky_glow_transfer_rows;
+  Table out;
+  out.width = 1;
+  out.height = gfx::k_sky_glow_texels - base;
+  out.texels.resize(out.height);
+  const double h0 = s.altitude;
+  const double r0 = s.bottom + h0;
+  for (u32 row = 0; row < gfx::k_sky_view_height; ++row) {
+    const Dvec3 dir = view_direction(s, h0, 0.0, (row + 0.5) / gfx::k_sky_view_height);
+    const bool ground = hits_ground(s.bottom, r0, h0, dir.y);
+    const double t_max = ground ? distance_to_ground(s.bottom, r0, h0, dir.y)
+                                : distance_to_top(s.bottom, s.top, r0, h0, dir.y);
+    Dvec3 throughput = splat(1.0);
+    Dvec3 radiance = glow_march(s, tables, g, r0, h0, dir, t_max, 32, throughput);
+    if (ground && t_max * std::sqrt(dir.x * dir.x + dir.z * dir.z) <= g.radius)
+      radiance = radiance + throughput * glow_emitted(g, -dir.y);
+    out.texels[gfx::k_sky_glow_view_row - base + row] = {radiance.x, radiance.y, radiance.z, 1.0};
+  }
+  const u32 hgt = gfx::k_sky_aerial_height;
+  const u32 depth = gfx::k_sky_aerial_depth;
+  for (u32 y = 0; y < hgt; ++y) {
+    const Dvec3 dir = view_direction(s, h0, 0.0, (y + 0.5) / hgt);
+    Dvec3 radiance{};
+    Dvec3 throughput = splat(1.0);
+    double t_prev = 0.0;
+    for (u32 k = 1; k <= depth; ++k) {
+      const double f = static_cast<double>(k) / depth;
+      const double t_end = static_cast<double>(gfx::k_sky_aerial_distance_km) * f * f;
+      const double dt = (t_end - t_prev) / 2.0;
+      for (u32 sub = 0; sub < 2; ++sub) {
+        const double ts = t_prev + (sub + 0.5) * dt;
+        const double hc = std::max(height_along(s.bottom, r0, h0, dir.y, ts), 0.0);
+        const Medium m = medium(s, hc);
+        const Dvec3 in_s = glow_scattering(s, tables, g, m, dir.x * ts, dir.z * ts, hc, dir);
+        radiance = radiance +
+                   throughput * in_s * div3(absorbed(m.extinction * dt), max3(m.extinction, 1e-9));
+        throughput = throughput * exp3(m.extinction * -dt);
+      }
+      t_prev = t_end;
+      out.texels[gfx::k_sky_glow_aerial_row - base + (k - 1) * hgt + y] = {radiance.x, radiance.y,
+                                                                           radiance.z, 1.0};
+    }
+  }
+  const double hr = g.reference_height;
+  const double rr = s.bottom + hr;
+  Dvec3 throughput = splat(1.0);
+  const Dvec3 zenith = glow_march(s, tables, g, rr, hr, Dvec3{0.0, 1.0, 0.0},
+                                  distance_to_top(s.bottom, s.top, rr, hr, 1.0), 32, throughput);
+  out.texels[gfx::k_sky_glow_reference_row - base] = {zenith.x, zenith.y, zenith.z, 1.0};
+  return out;
+}
+
+// sky_luts.slang's `sky_glow_scale`.
+inline double glow_scale(const Glow& g, const Tables& tables) {
+  const Dvec4 z =
+      tables.glow_rows.texels[gfx::k_sky_glow_reference_row - gfx::k_sky_glow_transfer_rows];
+  const double y = luminance(rgb(z));
+  return y > 0.0 ? g.target / y : 0.0;
+}
+
+inline Dvec3 glow_row(const Tables& tables, u32 gpu_row) {
+  return rgb(tables.glow_rows.texels[gpu_row - gfx::k_sky_glow_transfer_rows]);
+}
+
+inline Table build_sky_view(const Sky& s, const Tables& tables, const Glow* glow = nullptr) {
   Table t;
   t.width = gfx::k_sky_view_width;
   t.height = gfx::k_sky_view_height;
   t.texels.resize(static_cast<usize>(t.width) * t.height);
   const double h = s.altitude;
   const double r = s.bottom + h;
+  const double scale = glow != nullptr ? glow_scale(*glow, tables) : 0.0;
   for (u32 y = 0; y < t.height; ++y) {
     for (u32 x = 0; x < t.width; ++x) {
       const Dvec3 dir = view_direction(s, h, (x + 0.5) / t.width, (y + 0.5) / t.height);
@@ -463,6 +700,8 @@ inline Table build_sky_view(const Sky& s, const Tables& tables) {
         }
         radiance = radiance + throughput * lit * s.ground_albedo * (1.0 / k_pi);
       }
+      if (glow != nullptr)
+        radiance = radiance + glow_row(tables, gfx::k_sky_glow_view_row + y) * scale;
       t.texels[static_cast<usize>(y) * t.width + x] = {radiance.x, radiance.y, radiance.z, 1.0};
     }
   }
@@ -477,7 +716,7 @@ inline Dvec3 view_radiance(const Sky& s, const Tables& tables, Dvec3 dir) {
 
 // ---- aerial perspective ------------------------------------------------------------------------
 
-inline Table build_aerial(const Sky& s, const Tables& tables) {
+inline Table build_aerial(const Sky& s, const Tables& tables, const Glow* glow = nullptr) {
   const u32 w = gfx::k_sky_aerial_width;
   const u32 hgt = gfx::k_sky_aerial_height;
   const u32 depth = gfx::k_sky_aerial_depth;
@@ -488,6 +727,7 @@ inline Table build_aerial(const Sky& s, const Tables& tables) {
   const double h0 = s.altitude;
   const double r0 = s.bottom + h0;
   const bool moon_on = (s.flags & gfx::k_sky_moon) != 0u;
+  const double scale = glow != nullptr ? glow_scale(*glow, tables) : 0.0;
   for (u32 y = 0; y < hgt; ++y) {
     for (u32 x = 0; x < w; ++x) {
       const Dvec3 dir = view_direction(s, h0, (x + 0.5) / w, (y + 0.5) / hgt);
@@ -518,8 +758,12 @@ inline Table build_aerial(const Sky& s, const Tables& tables) {
           throughput = throughput * exp3(m.extinction * -dt);
         }
         t_prev = t_end;
+        Dvec3 written = radiance;
+        if (glow != nullptr)
+          written =
+              radiance + glow_row(tables, gfx::k_sky_glow_aerial_row + (k - 1) * hgt + y) * scale;
         out.texels[(static_cast<usize>(k - 1) * hgt + y) * w + x] = {
-            radiance.x, radiance.y, radiance.z, (throughput.x + throughput.y + throughput.z) / 3.0};
+            written.x, written.y, written.z, (throughput.x + throughput.y + throughput.z) / 3.0};
       }
     }
   }
@@ -777,12 +1021,17 @@ inline Dvec3 pixel_direction(const Mat4& clip_to_ray, double ndc_x, double ndc_y
   return normalize(d);
 }
 
-inline Tables build_tables(const Sky& s) {
+// Every table; with a glow (W350), its transfer and rows first, as the renderer records them.
+inline Tables build_tables(const Sky& s, const Glow* glow = nullptr) {
   Tables tables;
   tables.transmittance = build_transmittance(s);
   tables.multiscatter = build_multiscatter(s, tables);
-  tables.sky_view = build_sky_view(s, tables);
-  tables.aerial = build_aerial(s, tables);
+  if (glow != nullptr) {
+    tables.glow_transfer = build_glow_transfer(s);
+    tables.glow_rows = build_glow(s, tables, *glow);
+  }
+  tables.sky_view = build_sky_view(s, tables, glow);
+  tables.aerial = build_aerial(s, tables, glow);
   return tables;
 }
 

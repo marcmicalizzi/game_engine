@@ -150,8 +150,8 @@ TEST_CASE("water_live: an open edge meets the baked water drawn just past it, or
   // W223, part 2 (water_live.md, "An open edge meets the water beside it"): the north edge at
   // z = -48 against the brook's sheet, the south edge open on dry ground.
   scene::LiveWater block = meets_block();
-  block.open_north = true;
-  block.open_south = true;
+  block.north.kind = scene::LiveWaterEdgeKind::Open;
+  block.south.kind = scene::LiveWaterEdgeKind::Open;
   std::vector<scene::WaterChannel> channels{brook()};
   water_live::DomainWaters waters;
   waters.channels = {channels.data(), channels.size()};
@@ -230,13 +230,28 @@ TEST_CASE("water_live: a channel that runs in through an edge is a source of its
   CHECK(d.source_m_per_s[1 * 8 + 3] == 0.0);  // the edge's own row only
   // Through an open edge it is listed and not taken: a source on an open edge's own row draws
   // water in through the copied ghost (W229), so the stream adds nothing.
-  block.open_south = true;
+  block.south.kind = scene::LiveWaterEdgeKind::Open;
   REQUIRE(water_live::domain_from_block(block, d, &error, nullptr, &waters));
   REQUIRE(d.inflows.size() == 1);
   CHECK_FALSE(d.inflows[0].taken);
   CHECK(d.source_m_per_s.empty());
   CHECK(d.discharge_m3s == 0.0);
-  block.open_south = false;
+  // Through an outflow-only edge it is taken, as through a wall (W279: the edge lets nothing in of
+  // its own); through a flux edge it is not, since that edge brings in its own discharge.
+  block.south.kind = scene::LiveWaterEdgeKind::Outflow;
+  REQUIRE_MESSAGE(water_live::domain_from_block(block, d, &error, nullptr, &waters), error);
+  REQUIRE(d.inflows.size() == 1);
+  CHECK(d.inflows[0].taken);
+  CHECK(d.discharge_m3s == doctest::Approx(0.3));
+  CHECK(d.source_m_per_s[0 * 8 + 2] == doctest::Approx(0.3));
+  block.south.kind = scene::LiveWaterEdgeKind::Flux;
+  block.south.discharge_m3s = 0.1f;
+  REQUIRE_MESSAGE(water_live::domain_from_block(block, d, &error, nullptr, &waters), error);
+  REQUIRE(d.inflows.size() == 1);
+  CHECK_FALSE(d.inflows[0].taken);
+  CHECK(d.source_m_per_s.empty());
+  block.south.discharge_m3s = 0.0f;
+  block.south.kind = scene::LiveWaterEdgeKind::Wall;
   // Its last stretch at a slant: taken within 60 degrees of the edge's inward normal (50 here),
   // not past it (70).
   channels[0].points[0] =

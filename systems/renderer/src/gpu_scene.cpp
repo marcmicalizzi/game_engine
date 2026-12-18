@@ -11,6 +11,7 @@
 #include <domain/geometry/material_sampling.h>
 #include <domain/gfx/bindless.h>
 #include <domain/gfx/commands.h>
+#include <domain/gfx/flora_motion.h>  // G301: a lifted field instance's reach (`field_lift_reach`)
 #include <domain/gfx/image_chunks.h>
 #include <domain/gfx/pipeline.h>
 #include <domain/gfx/water_flux.h>
@@ -27,6 +28,7 @@
 #include <systems/renderer/page_source.h>
 #include <systems/renderer/rt_capacity.h>
 #include <systems/renderer/terrain_materials.h>
+#include <systems/renderer/water_reflect.h>  // R273: the relief's stand-in
 #include <systems/renderer/water_refract.h>
 
 #include <algorithm>
@@ -1273,8 +1275,9 @@ void GpuScene::acquire_tail_tree(u32 slot, const SceneInstance& source) {
     // written again, and nothing the poser runs. A tile of a meadow costs the room nothing.
     gfx::InstanceDesc& placed = instance_table_[slot];
     placed.deform = field_deform_[mesh];
-    add_field_slot(slot, mesh, placed.bounds_padding);
-    placed.bounds_padding = sway_padding_of(mesh, placed.bounds_padding);
+    const f32 lift = gfx::field_lift_reach(placed) * flora_blade_max(shape);  // G301
+    add_field_slot(slot, mesh, placed.bounds_padding, lift);
+    placed.bounds_padding = field_slot_padding(flora_padding_of(mesh), placed.bounds_padding, lift);
     flora_stats_.max_padding =
         std::max(flora_stats_.max_padding, placed.bounds_padding * placed.scale_max);
     return;
@@ -2870,8 +2873,14 @@ bool GpuScene::upload_geometry(const ResolvedSettings& resolved, std::string* er
       if (flora_level && flora_meshes_[mesh_index].field) {
         // Grass: its mesh's shared record, its spheres padded by the sway's bound as a tree's are.
         gfx::InstanceDesc& placed = instance_table_[i];
-        add_field_slot(i, mesh_index, placed.bounds_padding);
-        placed.bounds_padding = sway_padding_of(mesh_index, placed.bounds_padding);
+        // G301: the pool stands a lifted patch's blades back up after the wind turns them, a vertex
+        // at most the rise times its blade's length further (gfx::field_lift_reach), so that is
+        // added to the sway's padding, not max'ed with it (`field_slot_padding`).
+        const f32 lift =
+            gfx::field_lift_reach(placed) * flora_blade_max(flora_meshes_[mesh_index]);
+        add_field_slot(i, mesh_index, placed.bounds_padding, lift);
+        placed.bounds_padding =
+            field_slot_padding(flora_padding_of(mesh_index), placed.bounds_padding, lift);
         placed.deform = field_deform_[mesh_index];
         whole_mesh_vertices += next - part.first_vertex;
         flora_stats_.max_padding =
@@ -3372,6 +3381,23 @@ bool GpuScene::make_water_live(Vector<u32>& live_of, std::string* error) {
     grid.origin_z = static_cast<f32>(-0.5 * static_cast<f64>(g.cell_m) * static_cast<f64>(g.nz));
     grid.dry_depth_m = 1.0e-9f;
     grid.park_m = static_cast<f32>(gfx::k_water_bank_park_m);
+    grid.instance = i;  // R273: the resolve's way to the body's frame; its material comes later
+    grid.terrain_mesh = data_->terrain.enabled ? data_->terrain_mesh : 0xffffffffu;
+    // R273 (2026-12-16): the Manning's n of the live area whose grid this is, by the host's own
+    // rule (the same corner, cells and cell size: engine-view's live water; the cells as the
+    // domain counts them, its size over the cell rounded), for the lobe a running film widens to;
+    // none where no area matches.
+    for (const scene::LiveWater& area : data_->live_water) {
+      const f64 cell = static_cast<f64>(area.cell_m);
+      const bool same =
+          area.cell_m == g.cell_m && cell > 0.0 &&
+          std::round(static_cast<f64>(area.size.x) / cell) == static_cast<f64>(g.nx) &&
+          std::round(static_cast<f64>(area.size.y) / cell) == static_cast<f64>(g.nz) &&
+          std::fabs(area.origin.x - g.corner.x) < 1e-6 &&
+          std::fabs(area.origin.y - g.corner.y) < 1e-6 &&
+          std::fabs(area.origin.z - g.corner.z) < 1e-6;
+      if (same) grid.manning_n = area.manning;
+    }
     live_of[i] = water_live_load_.size();
     water_live_load_.push_back(grid);
     water_live_instances_.push_back(i);
@@ -4759,6 +4785,11 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
   // record's negative first tile row read as every flag from bit 3 up, water and the alpha mask
   // among them). The scan below that asks what the table holds reads only the materials.
   Vector<u8> table_material;
+  // R273 (2026-12-16): the terrain layers' entries a relief was packed into, whose `specular` word
+  // is the relief and not a reflectance, so the scene's specular count below skips them.
+  Vector<u32> relief_layers;
+  const f32 live_relief_m = water_live_relief_tunable_m();
+  water_live_relief_ = false;
   Vector<u32> cluster_material(cluster_count_);
   // The coverage errors (geometry.md, "Two errors"), only where a mesh carries them: empty, or a
   // word per cluster with `k_lod_no_coverage` for every cluster of a mesh with none.
@@ -5286,6 +5317,13 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
               fields.rotation = layer.rotation_deg * (k_pi / 180.0f);
               fields.mean_height = layer.height.empty() ? 0.0f : source.alpha_cutoff;
             }
+            // R273: the ground's relief for thin live water's film, a stand-in for every layer
+            // until a layer declares its own (`renderer.water.live_relief_mm`, 0: none).
+            if (live_relief_m > 0.0f) {
+              fields.relief_m = live_relief_m;
+              relief_layers.push_back(static_cast<u32>(material_table.size()));
+              water_live_relief_ = true;
+            }
             gfx::set_terrain_layer(material, fields);
             if (!layer.height.empty()) material.flags |= gfx::k_material_terrain_height;
             if (layer.formation) material.flags |= gfx::k_material_terrain_formation;
@@ -5477,7 +5515,9 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
     if ((material.flags & gfx::k_material_foliage_mask) != 0) has_foliage_materials_ = true;
     // The packed record, not the extension bit: a material stating the defaults stores zero (R234).
     const Vec4& s = material.specular;
-    if (s.x != 0.0f || s.y != 0.0f || s.z != 0.0f || s.w != 0.0f) ++specular;
+    const bool relief = std::find(relief_layers.begin(), relief_layers.end(), e) !=
+                        relief_layers.end();  // R273: a layer's relief, not a reflectance
+    if (!relief && (s.x != 0.0f || s.y != 0.0f || s.z != 0.0f || s.w != 0.0f)) ++specular;
     if (gfx::material_reflects(material)) ++reflective;  // R71
     if (gfx::material_transmits(material)) ++transmitting;  // R235
     if (gfx::material_projected(material)) ++projected;  // R236
@@ -6718,6 +6758,15 @@ bool GpuScene::upload_water_shores(std::string* error) {
   if (water_shores_.size != 0) gfx::destroy_buffer(*device_, water_shores_);
   water_shores_ = gfx::BufferResource{};
   water_shore_count_ = 0;
+  // R273: each live grid names its body's water material, which the table holds only by now, in
+  // every slot's copy (the sheet a ground pixel draws is that material's water).
+  for (u32 k = 0; k < water_live_load_.size(); ++k) {
+    const u32 m = data_->instances[water_live_instances_[k]].mesh;
+    water_live_load_[k].material = m < mesh_material_base_.size() ? mesh_material_base_[m] : ~0u;
+    auto* copies = static_cast<gfx::WaterLiveGrid*>(water_live_grids_.mapped);
+    for (u32 s = 0; s < k_joint_slots && copies != nullptr; ++s)
+      copies[u64{s} * water_live_load_.size() + k].material = water_live_load_[k].material;
+  }
   Vector<gfx::WaterShore> shores;
   Vector<gfx::WaterShore> banks;
   u32 bank_reference = ~0u;
@@ -7266,8 +7315,7 @@ bool GpuScene::place_instances(std::span<const u32> indices,
     // 2026-10-31 a moved instance lost them (an untraced one became traced, a static form was built
     // per frame); found by R111, whose tile hand-off moves instances.
     const u32 kept = entry.flags & ~gfx::k_instance_uniform_scale;
-    gfx::set_instance_placement(entry, mat4_from_transform(placements[i].transform) * fit,
-                                instance_translation(placements[i], fit));
+    place_scene_instance(entry, placements[i], fit);  // G301: with its lift, if it has one
     entry.flags |= kept;
   }
   // **A move rides the next frame** (renderer.md, "Moving an instance"). In a dynamic scene the

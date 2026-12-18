@@ -16,7 +16,7 @@
       "file": "systems/renderer/src/scene_renderer.cpp",
       "function": "SceneRenderer::record_frame",
       "why": "every pass and every feature flag of a frame",
-      "ceiling": 4108
+      "ceiling": 4148
     },
     {
       "id": "renderer.record_frame.add_pass",
@@ -32,21 +32,21 @@
       "measure": "file-lines",
       "file": "systems/renderer/src/gpu_scene.cpp",
       "why": "every feature's GPU state",
-      "ceiling": 7318
+      "ceiling": 7366
     },
     {
       "id": "renderer.gpu_scene_h.lines",
       "measure": "file-lines",
       "file": "systems/renderer/include/systems/renderer/gpu_scene.h",
       "why": "every feature's GPU state",
-      "ceiling": 2759
+      "ceiling": 2764
     },
     {
       "id": "engine_view.main_cpp.lines",
       "measure": "file-lines",
       "file": "apps/engine_view/main.cpp",
       "why": "every play feature and every flag",
-      "ceiling": 6506
+      "ceiling": 6507
     },
     {
       "id": "engine_view.run_view.lines",
@@ -93,7 +93,7 @@
       "path": "apps/engine_view",
       "macro_prefix": "ENGINE_VIEW_",
       "why": "the same, in every source file of the app and its tests",
-      "ceiling": 169
+      "ceiling": 171
     },
     {
       "id": "engine_host.ops_methods.if_engine_host",
@@ -107,19 +107,19 @@
       "id": "page:docs/subsystems/renderer.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/renderer.md",
-      "ceiling": 1742815
+      "ceiling": 1747743
     },
     {
       "id": "page:docs/subsystems/apps.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/apps.md",
-      "ceiling": 835414
+      "ceiling": 835928
     },
     {
       "id": "page:docs/subsystems/gfx.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/gfx.md",
-      "ceiling": 437919
+      "ceiling": 444575
     },
     {
       "id": "page:docs/subsystems/geometry.md",
@@ -131,7 +131,7 @@
       "id": "page:docs/subsystems/flora.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/flora.md",
-      "ceiling": 278063
+      "ceiling": 279833
     },
     {
       "id": "page:docs/plan/05-simulation.md",
@@ -149,13 +149,13 @@
       "id": "page:docs/subsystems/water.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/water.md",
-      "ceiling": 355276
+      "ceiling": 379387
     },
     {
       "id": "page:docs/subsystems/protocol.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/protocol.md",
-      "ceiling": 328505
+      "ceiling": 328780
     },
     {
       "id": "page:docs/experiments/e10-generated-props.md",
@@ -179,7 +179,7 @@
       "id": "page:AGENTS.md",
       "measure": "page-bytes",
       "file": "AGENTS.md",
-      "ceiling": 78197
+      "ceiling": 78825
     },
     {
       "id": "page:docs/subsystems/rocks.md",
@@ -215,7 +215,7 @@
       "id": "page:docs/subsystems/scene_gen.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/scene_gen.md",
-      "ceiling": 115232
+      "ceiling": 122771
     },
     {
       "id": "page:docs/subsystems/texture.md",
@@ -251,43 +251,43 @@
       "id": "page:docs/subsystems/world_sound.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/world_sound.md",
-      "ceiling": 123372
+      "ceiling": 123831
     },
     {
       "id": "page:docs/experiments/README.md",
       "measure": "page-bytes",
       "file": "docs/experiments/README.md",
-      "ceiling": 127833
+      "ceiling": 128635
     },
     {
       "id": "page:docs/subsystems/water_live.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/water_live.md",
-      "ceiling": 142645
+      "ceiling": 146833
     },
     {
       "id": "page:docs/experiments/grass-kinds.md",
       "measure": "page-bytes",
       "file": "docs/experiments/grass-kinds.md",
-      "ceiling": 112608
+      "ceiling": 112606
     },
     {
       "id": "page:docs/subsystems/water_state.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/water_state.md",
-      "ceiling": 116951
+      "ceiling": 129130
     },
     {
       "id": "page:docs/experiments/frame-waits-on-the-card.md",
       "measure": "page-bytes",
       "file": "docs/experiments/frame-waits-on-the-card.md",
-      "ceiling": 213450
+      "ceiling": 215858
     },
     {
       "id": "page:docs/experiments/resolve-in-passes.md",
       "measure": "page-bytes",
       "file": "docs/experiments/resolve-in-passes.md",
-      "ceiling": 175115
+      "ceiling": 182918
     },
     {
       "id": "page:docs/experiments/grass-sward.md",
@@ -299,7 +299,13 @@
       "id": "page:docs/subsystems/bench.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/bench.md",
-      "ceiling": 108308
+      "ceiling": 108983
+    },
+    {
+      "id": "page:docs/experiments/live-water-surface-grounding.md",
+      "measure": "page-bytes",
+      "file": "docs/experiments/live-water-surface-grounding.md",
+      "ceiling": 100099
     }
   ],
   "rebaselines": [
@@ -8560,6 +8566,293 @@
           "id": "page:docs/subsystems/bench.md",
           "old": 108127,
           "new": 108308
+        }
+      ]
+    },
+    {
+      "date": "2026-12-17",
+      "by": "Marc Micalizzi",
+      "reason": "",
+      "commit": "74972eb6a",
+      "folded": [
+        {
+          "name": "F55",
+          "reason": "F55: a scene file's one grammar (scene_gen.md's section; a sentence on each reader's page; AGENTS.md's checked rule; engine-view's case of every reader, the world sound's half behind its switch)",
+          "date": "2026-12-15",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "engine_view.if_engine_view": 2,
+            "page:docs/subsystems/renderer.md": 112,
+            "page:docs/subsystems/apps.md": 91,
+            "page:AGENTS.md": 628,
+            "page:docs/subsystems/scene_gen.md": 5880,
+            "page:docs/subsystems/world_sound.md": 459,
+            "page:docs/subsystems/water_live.md": 101
+          }
+        },
+        {
+          "name": "G301",
+          "reason": "G301: a sward patch past its tilt cap is lifted onto the ground; the pool's stand-up, a lifted field slot's padding summed with the sway's, the host's and editor's lifted records, the tail key's lift, and the pages that say so",
+          "date": "2026-12-17",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "renderer.gpu_scene_cpp.lines": 7,
+            "renderer.gpu_scene_h.lines": 2,
+            "page:docs/subsystems/renderer.md": 1240,
+            "page:docs/subsystems/flora.md": 1204,
+            "page:docs/subsystems/scene_gen.md": 910,
+            "page:docs/experiments/README.md": 313,
+            "page:docs/experiments/grass-kinds.md": -2
+          }
+        },
+        {
+          "name": "G302",
+          "reason": "G302: the engine's sward leaf floor is a rule of the recipe (8 mm, 5 mm under 10 cm), described where the floor is; the detail is on the experiment page",
+          "date": "2026-12-16",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/flora.md": 566
+          }
+        },
+        {
+          "name": "R258",
+          "reason": "R258: the protocol's run means name every pass bucket; the pass list, protocol and benchmark lines say so",
+          "date": "2026-12-16",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 609,
+            "page:docs/subsystems/apps.md": 49,
+            "page:docs/subsystems/protocol.md": 275
+          }
+        },
+        {
+          "name": "R273",
+          "reason": "R273 step 3 and the relief look (2026-12-16): the live grid's Manning's n joined from its live area at the load, the relief's stand-in packed into the terrain layers and skipped by the specular count, the frame's relief flag, and the page's account of both, with the lobe case's slow film chosen by the references (2026-12-17)",
+          "date": "2026-12-17",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "renderer.record_frame.lines": 8,
+            "renderer.gpu_scene_cpp.lines": 41,
+            "renderer.gpu_scene_h.lines": 3,
+            "page:docs/subsystems/renderer.md": 211,
+            "page:docs/subsystems/apps.md": 223,
+            "page:docs/subsystems/water.md": 22917,
+            "page:docs/experiments/README.md": 489,
+            "page:docs/experiments/live-water-surface-grounding.md": 99
+          }
+        },
+        {
+          "name": "R321",
+          "reason": "R321: the switch's paragraph on frame-waits-on-the-card.md (a module of its own, the WARN, the report's field), the report's field set in engine-view's main.cpp (one line) and named on apps.md; record_frame back at main's",
+          "date": "2026-12-16",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "engine_view.main_cpp.lines": 1,
+            "page:docs/subsystems/apps.md": 151,
+            "page:docs/experiments/frame-waits-on-the-card.md": 2408
+          }
+        },
+        {
+          "name": "R329",
+          "reason": "R329: the reflected hit's two halves, their section on resolve-in-passes.md, water.md's line on the shortcut by halves, renderer.md's specialization row naming bit 26",
+          "date": "2026-12-16",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 25,
+            "page:docs/subsystems/water.md": 329,
+            "page:docs/experiments/resolve-in-passes.md": 3264
+          }
+        },
+        {
+          "name": "R330",
+          "reason": "R330: the count's page section, with the banks' tree case, the saturation and the count read alone; and R329's page wording (a CPU mirror, no case for the ambient half)",
+          "date": "2026-12-16",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/experiments/resolve-in-passes.md": 4539
+          }
+        },
+        {
+          "name": "R396",
+          "reason": "R396: the early compile's stochastic guess and the generator's declared roles on renderer.md's early-compile paragraph and its closing list of cases; water.md says which water module the early compile starts and the case that holds it",
+          "date": "2026-12-16",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 563,
+            "page:docs/subsystems/water.md": 865
+          }
+        },
+        {
+          "name": "R402",
+          "reason": "R402: gfx.md describes the new public headers pipeline_queue.h and pipeline_runner.h, the job scope, the cache-only ask and how a waited job is raised, in one paragraph and two header lines; the rules' detail and reasons are on the design page and in the header",
+          "date": "2026-12-16",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/gfx.md": 2915
+          }
+        },
+        {
+          "name": "R408",
+          "reason": "R408: the renderer page says how the class zones' sum is held from both sides, with the measured figures, and how the frame capture's trace nests a class inside its resolve; bench.md says the read by starts takes a nested zone's milliseconds out of its holder's and lays a layout by median starts and ends",
+          "date": "2026-12-17",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 818,
+            "page:docs/subsystems/bench.md": 675
+          }
+        },
+        {
+          "name": "W255",
+          "reason": "W255: the fall link's section on the water_state page, with the settle, the ring's exact account, the unwritten parts named, and the first run's measured figures",
+          "date": "2026-12-17",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/water_state.md": 10270
+          }
+        },
+        {
+          "name": "W264",
+          "reason": "W309 and W264: the push cap and the fully implicit friction, two switches of the reference, each said once on its step with what it trades, and a row each in the cases table",
+          "date": "2026-12-17",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/water_live.md": 111,
+            "page:docs/subsystems/water_state.md": 1909
+          }
+        },
+        {
+          "name": "W279",
+          "reason": "W279: a live domain's edges named by kind is the change's point: water_live.md's paragraph An edge's kind (every kind, its value, the refusals, the migration from the open flags, a kind not among the six refused at the read, the case) and scene_gen.md's line on the grammar reading the old flags",
+          "date": "2026-12-16",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/scene_gen.md": 370,
+            "page:docs/subsystems/water_live.md": 3976
+          }
+        },
+        {
+          "name": "W350",
+          "reason": "A lit region's sky glow: its passes and graph declarations in record_frame, its sections and format line in renderer.md and gfx.md",
+          "date": "2026-12-14",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "renderer.record_frame.lines": 32,
+            "page:docs/subsystems/renderer.md": 1350,
+            "page:docs/subsystems/gfx.md": 3741,
+            "page:docs/subsystems/scene_gen.md": 379
+          }
+        }
+      ],
+      "changes": [
+        {
+          "id": "renderer.record_frame.lines",
+          "old": 4108,
+          "new": 4148
+        },
+        {
+          "id": "renderer.gpu_scene_cpp.lines",
+          "old": 7318,
+          "new": 7366
+        },
+        {
+          "id": "renderer.gpu_scene_h.lines",
+          "old": 2759,
+          "new": 2764
+        },
+        {
+          "id": "engine_view.main_cpp.lines",
+          "old": 6506,
+          "new": 6507
+        },
+        {
+          "id": "engine_view.if_engine_view",
+          "old": 169,
+          "new": 171
+        },
+        {
+          "id": "page:docs/subsystems/renderer.md",
+          "old": 1742815,
+          "new": 1747743
+        },
+        {
+          "id": "page:docs/subsystems/apps.md",
+          "old": 835414,
+          "new": 835928
+        },
+        {
+          "id": "page:docs/subsystems/gfx.md",
+          "old": 437919,
+          "new": 444575
+        },
+        {
+          "id": "page:docs/subsystems/flora.md",
+          "old": 278063,
+          "new": 279833
+        },
+        {
+          "id": "page:docs/subsystems/water.md",
+          "old": 355276,
+          "new": 379387
+        },
+        {
+          "id": "page:docs/subsystems/protocol.md",
+          "old": 328505,
+          "new": 328780
+        },
+        {
+          "id": "page:AGENTS.md",
+          "old": 78197,
+          "new": 78825
+        },
+        {
+          "id": "page:docs/subsystems/scene_gen.md",
+          "old": 115232,
+          "new": 122771
+        },
+        {
+          "id": "page:docs/subsystems/world_sound.md",
+          "old": 123372,
+          "new": 123831
+        },
+        {
+          "id": "page:docs/experiments/README.md",
+          "old": 127833,
+          "new": 128635
+        },
+        {
+          "id": "page:docs/subsystems/water_live.md",
+          "old": 142645,
+          "new": 146833
+        },
+        {
+          "id": "page:docs/experiments/grass-kinds.md",
+          "old": 112608,
+          "new": 112606
+        },
+        {
+          "id": "page:docs/subsystems/water_state.md",
+          "old": 116951,
+          "new": 129130
+        },
+        {
+          "id": "page:docs/experiments/frame-waits-on-the-card.md",
+          "old": 213450,
+          "new": 215858
+        },
+        {
+          "id": "page:docs/experiments/resolve-in-passes.md",
+          "old": 175115,
+          "new": 182918
+        },
+        {
+          "id": "page:docs/subsystems/bench.md",
+          "old": 108308,
+          "new": 108983
+        },
+        {
+          "id": "page:docs/experiments/live-water-surface-grounding.md",
+          "old": 100000,
+          "new": 100099
         }
       ]
     }

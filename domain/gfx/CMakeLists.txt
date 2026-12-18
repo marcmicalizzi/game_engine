@@ -29,6 +29,8 @@ engine_shaders(NAME gfx SOURCES shaders/cluster_mesh.slang shaders/cluster_cull.
                              shaders/deform.slang shaders/deform_alloc.slang
                              # W222: the three with the walker's trail, drawn only when renderer.trail.enabled is on at load.
                              shaders/deform_trail.slang shaders/deform_alloc_trail.slang shaders/clas_records_trail.slang
+                             # R321 (measurement only): the records with the field kinds' drawn entries left out.
+                             shaders/clas_records_field_out.slang shaders/clas_records_trail_field_out.slang
                              # T165: folded arguments for the dispatches whose counts the GPU writes.
                              shaders/fold_args.slang
                              shaders/path_trace.slang shaders/pair_expand.slang
@@ -68,7 +70,7 @@ engine_module(NAME gfx LAYER domain
           src/requirements.cpp src/test_profile.cpp src/device_lost.cpp src/vma.cpp
           src/frame.cpp src/render_graph.cpp src/commands.cpp src/rhi_vulkan.cpp
           src/bindless.cpp src/swapchain.cpp src/capture.cpp src/shader_library.cpp src/pipeline_cache.cpp
-          src/pipeline_batch.cpp
+          src/pipeline_batch.cpp src/pipeline_queue.cpp src/pipeline_runner.cpp
           src/gpu_timer.cpp src/acceleration.cpp src/cluster_acceleration.cpp src/opacity_micromap.cpp
           src/display_probe.cpp src/rt_keep.cpp src/image_chunks.cpp src/light_grid.cpp
           src/wind_place.cpp)
@@ -125,6 +127,9 @@ engine_module_tests(NAME gfx PARTS 2 CONFIG_INVARIANT
           # The sky mirror's direct and diffuse light on level ground against published clear-sky
           # models (sky_reference.h, R182); no device.
           tests/sky_balance_tests.cpp
+          # A lit region's glow in the sky mirror: thin air's closed form, linearity, a city's dome
+          # and the 16 lux switch (sky_reference.h, W350); no device.
+          tests/sky_glow_tests.cpp
           # The keep rule of a frame past the ray tracing chain's capacity (rt_keep.h, R174); no
           # device.
           tests/rt_keep_tests.cpp
@@ -132,7 +137,10 @@ engine_module_tests(NAME gfx PARTS 2 CONFIG_INVARIANT
           tests/device_lost_tests.cpp
           # Which lights reach a point (light_grid.h, R87): the grid never leaves out a light that
           # reaches; no device.
-          tests/light_grid_tests.cpp)
+          tests/light_grid_tests.cpp
+          # The pipeline queue's rules through a fake compiler (pipeline_queue.h, R402); no
+          # device.
+          tests/pipeline_queue_tests.cpp)
 
 # Shaders used by the RHI's own tests: the first .slang through the toolchain.
 engine_shaders(NAME gfx_tests
@@ -167,6 +175,7 @@ if(TARGET engine_gfx_tests)
                                           tests/sky_tests.cpp tests/reconstruct_tests.cpp
                                           tests/world_eye_tests.cpp
                                           tests/water_shading_tests.cpp tests/terrain_material_tests.cpp
+                                          tests/water_live_ground_tests.cpp
                                           tests/wet_ground_tests.cpp
                                           tests/stochastic_material_tests.cpp
                                           tests/formation_tests.cpp)
