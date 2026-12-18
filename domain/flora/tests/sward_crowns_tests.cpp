@@ -548,7 +548,7 @@ TEST_CASE("sward crowns: the tiles' crown centres have a cross-compiler pin (G29
   // folded bit for bit. The construction compares squared distances and draws from integer
   // streams; no square root and no transcendental decide a crown, so every toolchain at either
   // baseline gives these bits. The pin is MSVC's (x64, v3), taken on the first run.
-  constexpr u64 k_pin = 0;
+  constexpr u64 k_pin = 5509679331211496202ull;
   u64 bits = 0;
   for (const char* file : k_tussocks) {
     TileSet set;
