@@ -602,7 +602,7 @@ objects. The same night another row's flora library came out LNK1107 twice, past
 recompiled with `CCACHE_RECACHE=1`, while the machine's free commit fell from 53 GB to 29 GB, and a
 third build at parallel level 4 with 38 GB free linked: so the rebuild runs narrower, and the line
 says the sizes and the free commit, to see whether a short file and a short machine go together. A second failure, or an LNK1236 on an object the graph does not show,
-fails as before. The recognition is tested on the gate's own lines in `tools.linux_build`
+fails as before. **A second refusal is not always bad bytes** (2026-12-18, batch 98's join): `collision_draw.cpp.obj` again, the object the repair had just compiled linked into three executables and was refused by a fourth, and the next build linked the same bytes (roadmap T377). The recognition is tested on the gate's own lines in `tools.linux_build`
 (`Find-CorruptObjectError`, `Get-CorruptObjectRepair` in `tools/lib/CompilerCache.psm1`). Keeping
 the output means `cmake --build` writes to a pipe, so Ninja prints each step on its own line
 instead of rewriting one status line.

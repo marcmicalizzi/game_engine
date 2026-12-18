@@ -1,0 +1,15 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "b98-join",
+  "reason": "the join: R329 and R330 forest results on the resolve page, W164 second-read figures dated on the grounding page and water.md, and gfx.md saying where G274 fields went once R188 had the pad words",
+  "date": "2026-12-18",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.gpu_scene_cpp.lines": -1,
+    "page:docs/subsystems/renderer.md": -2,
+    "page:docs/subsystems/gfx.md": 81,
+    "page:docs/subsystems/water.md": 41,
+    "page:docs/experiments/resolve-in-passes.md": 2435,
+    "page:docs/experiments/live-water-surface-grounding.md": 212
+  }
+}

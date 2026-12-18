@@ -1684,8 +1684,9 @@ TEST_CASE("material resolve: a live body's bared bed is filmed ground in the sun
 // bytes the frame draws with the reading taken out (no grid named); with the reading taken out the
 // sheet's pixels are dry ground, which differs; and a pipeline without the switch
 // (`k_resolve_diagnose_water_live`) draws the same bytes with the grid named and without. The
-// worked figure of the grounding (0.42 of the dry soil's brightness for a whole film over level
-// soil at that sun, before the film's reflection of the sky) is held only as the reference's own
+// worked figure of the grounding (0.47 of the dry soil's brightness since W164 counted the water's
+// top once, 0.42 before, for a whole film over level soil at that sun, before the film's
+// reflection of the sky) is held only as the reference's own
 // sum at the worked sky and view, within a hundredth: the drawn quad leans and is seen from
 // overhead under no sky, so its ratio is another. The soil's albedo, 0.0789, is the one at which
 // the engine's wet factor is the grounding's 0.51.

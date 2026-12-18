@@ -648,7 +648,20 @@ R325's shortcut returns 1.75 ms of the forest's standing resolve and turns the l
 
 **The first sweep (2026-12-17, 09:47, batch 97's gated binary, the forest's lake pose held at 3840 × 2160).** Medians over 210 records a word, three cycles kept of four, `gi sample` at 0.73 to 0.74 ms on every word. **The ambient half returns 1.03 ms and the root half 0.77 ms** of a resolve of 9.79; the sum, 1.81, is what R325 measured for its shortcut (1.72 to 1.82), so the halves add and neither hides in the other. The constant in place of the whole hit's shading returns 2.91, so each half alone leaves 1.88 and 2.14 ms of it. Flown on a desktop in use (other programs at 9 to 21 % of the processors), one flight of the three, so each figure is an upper bound until the other two agree.
 
-**Owed**: two more standing sweeps at the owner's settings; and captures held still on the lake, each half against the full form (pixels over 2 and over 8 of 255, the floor of two `false` runs beside them). The scripts are the batch's forest set.
+**The other two sweeps (2026-12-17, 21:10 and 21:15, the same binary and pose, the desktop idle: other programs at 7 and 11 % of the processors).** The ambient half returns 1.02 and 1.04 ms and the root half 0.80 and 0.80 ms of a resolve of 8.98 and 8.96; the constant returns 2.66 and 2.65. The three flights agree on each half to 0.03 ms, so the first sweep's bound was the cost: **1.03 ms for the ambient half and 0.80 ms for the root half**, the medians of three, and 1.82 together.
+
+**The captures (2026-12-17, 21:21 to 21:40, held still on the lake, each against a `false` run).** Pixels of the frame's 8,294,400 whose largest colour channel differs by more than 2 and by more than 8 of 255 codes, and the largest difference:
+
+| run | over 2 codes | over 8 codes | largest |
+|---|---|---|---|
+| a second `false` run (the floor) | 1.20 % | 0.09 % | 39 |
+| `ambient` | 10.84 % | 0.74 % | 38 |
+| `root` | 12.72 % | 9.41 % | 125 |
+| `true` (both) | 17.38 % | 11.50 % | 128 |
+
+The ambient half moves a tenth of the frame by a few codes and no pixel further than two full runs differ from each other; the root half moves nearly a tenth of the frame by more than 8 codes, some by half the range. Looked at on a sheet of the four (the coordinator, 2026-12-17): the ambient half reads as the full reflection, and the root half, alone or with the other, turns the reflected bank pale cream, which is the fault R325's shortcut had. **The ambient half is the one that holds the picture**, at 1.03 ms of the 1.82 the two return.
+
+**Owed**: the owner's look at the four; then `renderer.water.reflect_lite` meaning the ambient half alone, in place of both, off until that look.
 
 ## The wet ground counted (R330, 2026-12-16)
 
@@ -660,7 +673,16 @@ R324's mask returned 0.016 ms of the forest's walk while the walk with every cel
 
 **Held by a case** (`resolve_class_water_tests.cpp`, "the wet ground's walk counted into the pixels' codes"): on the basin with no traced shadows the bit reaches the pipeline's word, the ids are the picture's, every ground pixel is marked, a reached pixel lies in its record's box, a box count is the basin's one record and no tree record is tested, and nothing off the ground is marked. A second ("the wet ground's walk counted over a banks' tree and a swash") adds a wind to the basin, so its record runs a swash, and a brook beside it, whose stretches make a banks' tree, and captures the codes with the banks walked and skipped (`renderer.water.banks`): blue past 1 on the ground with the tree walked and nowhere with it skipped, red higher with the tree than without where a stretch's square holds the pixel, and green's low bits on the pixels that asked a swash; each check reads one count, and goes red with that count's increment dropped.
 
-**Owed**: the forest's grounded walk counted at a few held poses along it (the batch's forest set reduces each capture to the two shares and the tree records over each), and only if the reached share is well under the boxed share is the finer predicate (R330's second half) built.
+**The forest counted (2026-12-17, 21:42 to 21:50, batch 97's gated binary, four poses held at 3840 × 2160, the desktop idle).** Shares of each frame's 8,294,400 pixels, and the banks' tree records a pixel tests, as a mean:
+
+| pose | ground, of the frame | inside a box, of the ground | reached, of the ground | tests a ground pixel | tests a reached pixel |
+|---|---|---|---|---|---|
+| the lake | 11.6 % | 86.9 % | 5.9 % | 19.1 | 45.3 |
+| the walk at 225 m | 30.9 % | 100.0 % | none | 16.9 | n/a |
+| the walk at 360 m | 45.1 % | 81.3 % | none | 4.5 | n/a |
+| the walk at 495 m | 46.5 % | 82.8 % | 604 pixels | 10.3 | 49.1 |
+
+No reached pixel lay outside a box, no count saturated and no pixel off the ground carried a code. **The boxes cover four fifths of the ground or all of it, and a record reaches a seventeenth of it at the lake and next to none along the walk**, so R324's mask over the boxes could return nothing, and the walk's time is spent on ground no record reaches: 17 tree records a pixel across a third of the frame at 225 m, for no wet pixel at all. **The reached share is far under the boxed share, so the finer predicate is worth building**: a mask from each bank stretch's own line and reach, at a cell the count's tests can size, kept if the walk returns at least 0.3 ms.
 
 ## The layered ground's registers, and the pass they do not yet pay for (R305, 2026-12-07)
 

@@ -344,6 +344,7 @@ water outline_index_tests.cpp 6  # b97-msvc-debug
 water query_tests.cpp 6  # b97-msvc-debug
 water live_body_scene_tests.cpp 5  # b97-msvc-debug
 water wind_street_tests.cpp 3  # b97-msvc-debug
+water open_seam_scene_tests.cpp 3  # estimate, W164 b98 (b97's 1 s plus a device case of two shots); the gate's log replaces it
 water channel_light_scene_tests.cpp 2  # b97-msvc-debug
 water live_body_shore_tests.cpp 2  # b97-msvc-debug
 water outline_tests.cpp 2  # b97-msvc-debug
@@ -355,6 +356,5 @@ water fill_tests.cpp 1  # b97-msvc-debug
 water lifted_tail_tests.cpp 1  # b97-msvc-debug
 water live_claim_trial_tests.cpp 1  # b97-msvc-debug
 water mesh_pin_tests.cpp 1  # b97-msvc-debug
-water open_seam_scene_tests.cpp 1  # b97-msvc-debug
 water shore_scene_tests.cpp 1  # b97-msvc-debug
 water tileset_ground_tests.cpp 1  # b97-msvc-debug
