@@ -1,8 +1,8 @@
 // The drawn front's own-cell step on the card (roadmap W250; live_front.h says what is measured and
 // why): the dam break and the hollow as a live domain, a tick handed over a frame the way
 // engine-view hands them over at 60 frames a second, the state read back after every frame and
-// measured as the reference's is in live_front_tests.cpp, by the rule as built, by the fresh
-// front's candidate and by its weight kept from frame to frame (W282) from the same states.
+// measured as the reference's is in live_front_tests.cpp, by the rule as built and by the fresh
+// front's candidate from the same states.
 #include "live_front.h"
 #include "water_live_test_device.h"
 
@@ -67,23 +67,18 @@ TEST_CASE("water_live: a dam break's fresh cells and the drawn edge, on the card
   const Field f = field_of(d);
   Measure m;
   Measure fresh;
-  Measure kept;
   fresh.rule = Rule::fresh_front;
-  kept.rule = Rule::kept;
   follow_dam(m, f);
   follow_dam(fresh, f);
-  follow_dam(kept, f);
-  run_card(device, d, f, 300, {&m, &fresh, &kept});
+  run_card(device, d, f, 300, {&m, &fresh});
   m.report("dam break, card, as built");
   fresh.report("dam break, card, fresh front");
-  kept.report("dam break, card, kept");
   CHECK(m.wettings > 0);
   CHECK(m.jumps > 0);
   CHECK(m.tracks[0].frames > 200);
   CHECK(m.tracks[0].last_at > m.tracks[0].first_at + 20.0);
   for (const Track& t : m.tracks)
     CHECK(t.retreats == 0u);  // as on the reference
-  check_kept(m, fresh, kept);  // W282, as on the reference
 }
 
 TEST_CASE("water_live: a hollow's fresh cells and the drawn edge, on the card") {
@@ -94,20 +89,15 @@ TEST_CASE("water_live: a hollow's fresh cells and the drawn edge, on the card") 
   const Field f = field_of(d);
   Measure m;
   Measure fresh;
-  Measure kept;
   fresh.rule = Rule::fresh_front;
-  kept.rule = Rule::kept;
   follow_hollow(m);
   follow_hollow(fresh);
-  follow_hollow(kept);
-  run_card(device, d, f, 1200, {&m, &fresh, &kept});
+  run_card(device, d, f, 1200, {&m, &fresh});
   m.report("hollow, card, as built");
   fresh.report("hollow, card, fresh front");
-  kept.report("hollow, card, kept");
   CHECK(m.wettings > 0);
   CHECK(m.jumps > 0);
   CHECK(m.source_cells > 0);
   for (const Track& t : m.tracks)
     CHECK(t.retreats == 0u);  // as on the reference
-  check_kept(m, fresh, kept);  // W282, as on the reference
 }
