@@ -2289,3 +2289,91 @@ TEST_CASE("alpha mask: the sun pass lets the sun through the same holes, byte fo
     CHECK(differ == 0);
   }
 }
+
+// **The sun pass on a wide frame** (R288; renderer.md, "A shading rate by region"): on a 3:1 frame
+// the half pass keeps its side columns beside the switch, the sun pass traces only what the
+// resolve would have traced itself, and the switch moves no pixel — in the shaded picture and the
+// shadow view, from under the quad and from above it. Each renderer draws three frames: the sides'
+// share none (the sun pass alone, R283's frame), the default (the owner's thirds) and 0.45 a side
+// (most of the frame, so the mask's shadow lies in the sides from every view), so a frame of each
+// kind is drawn after one of the other through the one buffer.
+//
+// What the case beats, in pixels against a bound of 0 (the picture is the same function's answer
+// on both sides, so there is nothing to allow): R283's frame (the sun pass replacing the half
+// pass) draws the 0.45 frame at full rate, so it differs by every `taken` pixel of the half pass;
+// a resolve that read only the mask where the pass skipped the taken blocks would draw every taken
+// blocked pixel lit, `dark_taken` of them in the shadow views. Both are held above 0 below.
+TEST_CASE("alpha mask: on a wide frame the sun pass keeps the half pass's sides, byte for byte") {
+  Fixture fx;
+  HalfRateRestore restore;
+  struct Restore {
+    ~Restore() { (void)tunables::apply_overrides("renderer.shadow.sun_pass=false"); }
+  } sun_restore;
+  const u32 width = 3 * k_size;
+  const f32 most = 0.45f;
+  ShotView above;
+  above.eye = Vec3{-2.5f, 4.0f, -2.5f};
+  above.target = Vec3{-0.4f, 0.0f, -0.4f};
+  above.mode = static_cast<u32>(gfx::ResolveMode::Shaded);
+  ShotView low_shadow = half_rate_low_view();
+  low_shadow.mode = static_cast<u32>(gfx::ResolveMode::Shadow);
+  ShotView above_shadow = above;
+  above_shadow.mode = low_shadow.mode;
+  // A pixel of a half-rate block whose four pixels are one covered pair, black in the shadow view:
+  // a block the half pass took, blocked (a pixel facing away is grey, and lit is white).
+  const gfx::HalfRateWindow window = gfx::half_rate_window(most, false, width, 0, width, width);
+  const auto dark_taken = [&](const CapturedFrame& f) {
+    u32 n = 0;
+    for (u32 y = 0; y + 1 < k_size; y += 2) {
+      for (u32 x = 0; x + 1 < width; x += 2) {
+        if (x >= window.x0 && x < window.x1) continue;
+        const u32 p[4] = {y * width + x, y * width + x + 1, (y + 1) * width + x,
+                          (y + 1) * width + x + 1};
+        bool one_pair = true;
+        for (u32 i = 0; one_pair && i < 4; ++i)
+          one_pair = covered(f, p[i]) && same_pair(f, p[0], p[i]);
+        if (!one_pair) continue;
+        for (u32 i = 0; i < 4; ++i)
+          if (f.color[p[i] * 4] == 0) ++n;
+      }
+    }
+    return n;
+  };
+  u32 taken = 0;
+  u32 dark = 0;
+  for (const ShotView& view : {half_rate_low_view(), above, low_shadow, above_shadow}) {
+    std::string skip;
+    REQUIRE(tunables::apply_overrides("renderer.shadow.sun_pass=false"));
+    const std::vector<CapturedFrame> off =
+        shoot_half_rate(fx.caster_masked, width, view, {"0", "-1", "0.45"}, skip);
+    if (!skip.empty()) {
+      MESSAGE("skipped: " << skip);
+      return;
+    }
+    REQUIRE(tunables::apply_overrides("renderer.shadow.sun_pass=true"));
+    const std::vector<CapturedFrame> on =
+        shoot_half_rate(fx.caster_masked, width, view, {"0", "-1", "0.45"}, skip);
+    REQUIRE(tunables::apply_overrides("renderer.shadow.sun_pass=false"));
+    REQUIRE(off.size() == 3);
+    REQUIRE(on.size() == 3);
+    u32 differ[3] = {0, 0, 0};
+    for (u32 i = 0; i < 3; ++i) {
+      for (u32 p = 0; p < width * k_size; ++p) {
+        if (!same_pixel(off[i], on[i], p)) ++differ[i];
+      }
+    }
+    const HalfRateDiff d = half_rate_diff(off[0], off[2], most);
+    const u32 view_dark = view.mode == low_shadow.mode ? dark_taken(off[2]) : 0u;
+    MESSAGE("wide frame, mode " << view.mode << ": differ " << differ[0] << " / " << differ[1]
+                                << " / " << differ[2] << "; at 0.45 a side " << d.taken
+                                << " taken px, " << view_dark << " of them dark");
+    CHECK(differ[0] == 0);  // the sun pass alone
+    CHECK(differ[1] == 0);  // the owner's thirds
+    CHECK(differ[2] == 0);  // most of the frame at half rate
+    CHECK(d.centre == 0);   // R126's rule holds on this frame too: only taken pixels move
+    taken += d.taken;
+    dark += view_dark;
+  }
+  CHECK(taken > 0);  // the witness against R283's frame
+  CHECK(dark > 0);   // and against a resolve that reads the mask alone
+}

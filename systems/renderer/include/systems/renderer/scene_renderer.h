@@ -1394,8 +1394,9 @@ class SceneRenderer {
     u32 depth_width = 0;       // the depth image's size: the whole target, every view's rectangle
     u32 depth_height = 0;
     // The half pass's answers, one u32 per 2x2 block of every view's region, back to back (R126;
-    // renderer.md, "A shading rate by region"): made by the first frame that records the pass,
-    // so a frame at full rate keeps none resident.
+    // renderer.md, "A shading rate by region"), each view's followed by the sun pass's mask, a bit
+    // a pixel, where the renderer runs the sun pass (R283, R288): made by the first frame that
+    // records either pass, so a frame at full rate keeps none resident.
     gfx::BufferResource half;
     u64 half_words = 0;
     Vector<ViewTarget> views;
@@ -1404,8 +1405,10 @@ class SceneRenderer {
     // 2 x dispatches per view: stable storage for the pass bodies, which capture by pointer.
     Vector<gfx::HizParams> hiz_levels;
     bool hiz_dirty = true;
+    // `want_sun_mask`: the renderer's resolve reads the sun pass (R283), fixed for its life, so
+    // each view's share of `half` takes the mask behind its blocks; without it, the blocks alone.
     bool create(const gfx::Device& device, const ViewSet& views, bool want_hiz, bool want_depth,
-                std::string* error);
+                bool want_sun_mask, std::string* error);
     // Makes the Hi-Z and the depth image if a frame wants them and they are not made: at a create
     // or a resize, or at the frame a setting first asks for one (never in a steady state, since a
     // made target is kept until the next resize). A new pyramid is marked dirty, so it is cleared.

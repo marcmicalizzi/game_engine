@@ -169,7 +169,8 @@ struct ResolveParams {
   float light_tolerance;
   // A shading rate by region (gfx::ResolveParams::half_sun; renderer.md, "A shading rate by
   // region"; R126): the half pass's answer per 2x2 block outside the full-rate columns
-  // [half_x0, half_x1), or 0 for none. Only the ray-traced modules read it.
+  // [half_x0, half_x1), or 0 for none; under the sun pass the mask follows the blocks (R288,
+  // `sun_pass_mask`). Only the ray-traced modules read it.
   uint64_t half_sun;
   uint half_x0;
   uint half_x1;
@@ -890,12 +891,29 @@ float shadow_visibility(ResolveParams* params, uint bit, uint owner, float3 posi
 
 // **The sun pass's answer** for this view's `pixel` (R283; resolve_half_sun.slang, `sun_pass_main`):
 // a bit a pixel, 1 where the sun's ray from the pixel's own surface is blocked, in rows of
-// `(width + 31) / 32` words at `ResolveParams::half_sun`, which under the sun pass holds the mask
-// and not the half pass's blocks (the renderer records the one or the other).
+// `(width + 31) / 32` words. R288: the mask lies behind the half pass's blocks in the view's one
+// buffer at `ResolveParams::half_sun` — a word a 2x2 block first, then the mask — so a frame can
+// hold both answers and the block's address and the row's layout are unchanged.
+uint* sun_pass_mask(ResolveParams* params) {
+  const uint blocks = ((params->width + 1u) >> 1) * ((params->height + 1u) >> 1);
+  return (uint*)(params->half_sun + uint64_t(blocks) * 4u);
+}
 bool sun_pass_blocked(ResolveParams* params, uint2 pixel) {
   const uint pitch = (params->width + 31u) >> 5;
-  const uint word = ((uint*)params->half_sun)[pixel.y * pitch + (pixel.x >> 5)];
+  const uint word = sun_pass_mask(params)[pixel.y * pitch + (pixel.x >> 5)];
   return ((word >> (pixel.x & 31u)) & 1u) != 0u;
+}
+// **Both answers in one buffer** (R288): the pixel's own sun answer under the sun pass. Where the
+// half pass took this pixel's block for its pair, the block's — exactly where the resolve without
+// the switch takes it (`half_sun_answer`), so a wide frame's side columns are the half pass's
+// picture with the switch on or off — and the pass's bit everywhere else, which is every pixel the
+// resolve would have traced itself; the pass asks no ray for a taken block's pixel. A view the half
+// pass leaves at full rate names every column full rate (`half_x0` 0, `half_x1` its width), so
+// there this is the bit alone.
+bool sun_pass_said_blocked(ResolveParams* params, uint2 pixel, uint pair) {
+  const uint block = half_sun_answer(params, pixel, pair);
+  if (block != k_half_none) return block != 0u;
+  return sun_pass_blocked(params, pixel);
 }
 
 // **The sun's contact shadow in the grass** (G249 candidate c; gfx::ResolveParams::sward_contact_*;
@@ -2295,10 +2313,11 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
                 : dot(surface.normal, params->sun.xyz) <= 0.0) {
       return float4(0.5, 0.5, 0.5, 1.0);
     }
-    // The sun pass's answer (R283), read only by a pipeline made with it.
+    // The sun pass's answer (R283), or the half pass's block where it took this pixel's (R288),
+    // read only by a pipeline made with it.
     const bool shadow_from_pass = (k_resolve_diagnose & k_diagnose_sun_pass) != 0u;
     bool shadow_pass_blocked = false;
-    if (shadow_from_pass) shadow_pass_blocked = sun_pass_blocked(params, pixel);
+    if (shadow_from_pass) shadow_pass_blocked = sun_pass_said_blocked(params, pixel, pair);
 #ifdef RESOLVE_RAY_SHADOWS
     // The half pass asks a foliage block's ray from the light's side too (resolve_half_sun.slang),
     // so a sheet lit through itself takes its block's answer like any other pixel (R164-2).
@@ -2372,10 +2391,11 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
     } else if (foliage ? foliage_lights(material, surface, params->sun.xyz)
                        : dot(surface.normal, params->sun.xyz) > 0.0) {
       g_count_sun = g_count;
-      // The sun pass's answer (R283; above, the shadow view's), read only by a pipeline made with it.
+      // The sun pass's answer (R283, R288; above, the shadow view's), read only by a pipeline made
+      // with it.
       const bool sun_from_pass = (k_resolve_diagnose & k_diagnose_sun_pass) != 0u;
       bool sun_pass_said = false;
-      if (sun_from_pass) sun_pass_said = sun_pass_blocked(params, pixel);
+      if (sun_from_pass) sun_pass_said = sun_pass_said_blocked(params, pixel, pair);
 #ifdef RESOLVE_RAY_SHADOWS
       // The half pass's answer where this pixel's block was taken for its pair (R126), a foliage
       // block's asked from the light's side of its plane as this pixel's own ray would be.
