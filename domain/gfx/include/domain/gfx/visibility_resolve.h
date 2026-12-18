@@ -1858,6 +1858,47 @@ static_assert((k_resolve_diagnose_webs &
                 k_resolve_diagnose_water_reflect_lite | 8388608u | k_resolve_diagnose_hit_lamps)) ==
                   0u,
               "R389's bit is its own");
+// **R384: the layered ground by its parts** (docs/experiments/resolve-build-up-ladder.md, "The
+// layered ground by its parts"): a measurement (a wrong picture by design, set by
+// `renderer.resolve.diagnose` where the resolve traces shadows) read only by the measurement module
+// `visibility_resolve_rt_terrain_stochastic_parts` (terrain_material.slang, TERRAIN_PARTS_OUT),
+// which a flight draws in its variant's place through a `--shaders` manifest: every module the
+// engine draws is compiled without it. Bit 30 asks for the ground's parts, and a code in bits 17
+// to 19 says which one a flight folds out: the mask's slots but the first (and W68's layers past
+// the first), every map read of a layer (each at its means), the side planes of a layer's
+// projection (the top plane alone), a stochastic layer's lattice tiles but the first, the
+// projection and the tiles, or all four. The code rides the water's three measurement bits, whose
+// only readers in the resolve stand under RESOLVE_WATER, and the parts module refuses RESOLVE_WATER
+// (#error), so in the one module that reads the code those bits have no other meaning. One bit and
+// a field rather than four bits, because bits 26 to 29 are R329's and R330's and 31 is G250's.
+// The shader's copies are held to these (ground_parts_tests.cpp).
+inline constexpr u32 k_resolve_diagnose_ground_parts = 1073741824u;  // bit 30
+inline constexpr u32 k_resolve_diagnose_ground_part_shift = 17u;
+inline constexpr u32 k_resolve_diagnose_ground_part_field = 7u
+                                                            << k_resolve_diagnose_ground_part_shift;
+inline constexpr u32 k_resolve_ground_part_blend = 1u;
+inline constexpr u32 k_resolve_ground_part_detail = 2u;
+inline constexpr u32 k_resolve_ground_part_projection = 3u;
+inline constexpr u32 k_resolve_ground_part_tiles = 4u;
+inline constexpr u32 k_resolve_ground_part_projection_tiles = 5u;
+inline constexpr u32 k_resolve_ground_part_all = 6u;
+// The word a flight sets for one part's code (1 to 6).
+constexpr u32 resolve_diagnose_ground_word(u32 part) noexcept {
+  return k_resolve_diagnose_ground_parts | (part << k_resolve_diagnose_ground_part_shift);
+}
+static_assert(k_resolve_diagnose_ground_part_field ==
+                  (k_resolve_diagnose_water_pixels | k_resolve_diagnose_wet |
+                   k_resolve_diagnose_open_sea),
+              "R384's code rides the water's three bits alone, which a water module reads");
+static_assert((k_resolve_ground_part_all & ~7u) == 0u, "every code fits the field's three bits");
+static_assert((k_resolve_diagnose_ground_parts &
+               (k_resolve_diagnose_measure | k_resolve_diagnose_sweep |
+                k_resolve_diagnose_sun_pass | k_resolve_diagnose_pass_water | (15u << 8u) |
+                k_resolve_diagnose_water_reflect_lite | k_resolve_diagnose_water_live |
+                k_resolve_diagnose_hit_lamps | k_resolve_diagnose_webs | (15u << 26u) |
+                2147483648u)) == 0u,
+              "R384's bit is its own: not R273's 23, R347's 24, R389's 25, R329's 26 to 28, "
+              "R330's 29 or G250's 31");
 // The terms the sweep steps through after the word 0, in order (R316's row): every ray, the sun's
 // ray, the bounce's read, the layered ground, every material texture, the lights loop, foliage's
 // optics, the sky's terms, the water tier; then R319's split of the tier: the water's own pixels,
