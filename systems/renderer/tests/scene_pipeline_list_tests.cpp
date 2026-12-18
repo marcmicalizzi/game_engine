@@ -10,11 +10,17 @@
 #include <core/math/math.h>
 #include <core/math/world.h>
 #include <domain/gfx/device.h>
+#include <domain/gfx/cluster_acceleration.h>
+#include <domain/gfx/cluster_cull.h>
+#include <domain/gfx/dispatch.h>
+#include <domain/gfx/gi_cache.h>
 #include <domain/gfx/pipeline_batch.h>
+#include <domain/gfx/visibility_resolve.h>
 #include <systems/renderer/capture.h>
 #include <systems/renderer/frame_pass.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/scene.h>
+#include <systems/renderer/scene_pipeline_descs.h>
 #include <systems/renderer/scene_pipeline_list.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/settings.h>
@@ -254,4 +260,226 @@ TEST_CASE("renderer: two loads on one device each make none after their first fr
     CHECK(counts.reloaded == 0);
     CHECK(counts.before_first_frame > 0);
   }
+}
+
+namespace {
+
+// R383: what the old `create_pipelines` gave each slot, written out from it (the side-by-side in
+// roadmap R383's read) and not from `describe_scene_pipelines`: the push block, whether the
+// bindless set is set 0, the stage kind, the attachments and depth state, and the
+// specializations a case can name without the renderer's private helpers. Empty when every field
+// is the old one; otherwise which field of which pipeline differs.
+std::string field_error(const ScenePipelineDesc& d, const ScenePipelineFacts& facts,
+                        const ResolvedSettings& resolved, const ScenePipelineOptions& options,
+                        gfx::Format colour) {
+  using Slot = ScenePipelineSlot;
+  using Kind = ScenePipelineKind;
+  const ScenePipeline name = scene_pipeline_of(d);
+  const std::string who = name.shader + " " + name.entry + " (slot " +
+                          std::to_string(static_cast<u32>(d.slot)) + ", index " +
+                          std::to_string(static_cast<u32>(d.index)) + "): ";
+  const bool mesh_path = !resolved.direct && !resolved.vertex_path && !resolved.ray_path &&
+                         resolved.settings.raster != RasterMode::Software;
+  u32 push = 0;
+  bool set = false;
+  Kind kind = Kind::compute;
+  switch (d.slot) {
+    case Slot::deform:
+    case Slot::deform_cache: push = sizeof(gfx::DeformParams); break;
+    case Slot::deform_alloc_tiles:
+    case Slot::deform_alloc_scan:
+    case Slot::deform_alloc_place: push = sizeof(gfx::DeformAllocParams); break;
+    case Slot::motion: push = sizeof(u64); break;
+    case Slot::clas_chunks: push = sizeof(gfx::ClusterChunkParams); break;
+    case Slot::tlas_references:
+    case Slot::blas_compact: push = sizeof(gfx::TlasReferenceParams); break;
+    case Slot::records:
+    case Slot::record_count:
+    case Slot::record_ranges:
+    case Slot::record_keep_cut:
+    case Slot::record_keep_ties:
+    case Slot::record_keep_fine:
+    case Slot::record_kept_count:
+    case Slot::record_kept:
+    case Slot::record_emit:
+    case Slot::cache: push = sizeof(gfx::ClusterRecordParams); break;
+    case Slot::pair_expand:
+    case Slot::pair_shift:
+    case Slot::pair_expand_runs: push = sizeof(PairExpandParams); break;
+    case Slot::trace:
+    case Slot::half_sun:
+    case Slot::sun_pass:
+      push = sizeof(u64);
+      set = true;
+      break;
+    case Slot::gi_sample:
+    case Slot::gi_fold:
+      push = sizeof(gfx::GiStepPush);
+      set = true;
+      break;
+    case Slot::expand: push = sizeof(gfx::VertexExpandParams); break;
+    case Slot::software: push = sizeof(gfx::ClusterDrawParams); break;
+    case Slot::fold: push = sizeof(gfx::FoldArgsParams); break;
+    case Slot::cull:
+    case Slot::cull_instances:
+    case Slot::cull_items:
+    case Slot::mesh_bounds:
+    case Slot::cull_nodes:
+    case Slot::cull_node_instances:
+    case Slot::cull_node_measure:
+    case Slot::cull_node_guard: push = sizeof(u64); break;
+    case Slot::hiz: push = sizeof(gfx::HizParams); break;
+    case Slot::direct:
+    case Slot::hardware:
+    case Slot::hardware_masked: kind = Kind::mesh; break;
+    case Slot::shadow:
+    case Slot::shadow_masked: kind = mesh_path ? Kind::mesh : Kind::graphics; break;
+    case Slot::vertex_fallback:
+    case Slot::shadow_fallback:
+    case Slot::vertex_fallback_masked:
+    case Slot::vertex_masked:
+    case Slot::shadow_fallback_masked:
+    case Slot::vertex:
+    case Slot::resolve: kind = Kind::graphics; break;
+  }
+  if (d.kind != kind) return who + "kind";
+  if (d.push_bytes != push) return who + "push_bytes " + std::to_string(d.push_bytes);
+  if (d.bindless_set != set) return who + "bindless_set";
+  const bool atlas = d.slot == Slot::shadow || d.slot == Slot::shadow_fallback ||
+                     d.slot == Slot::shadow_masked || d.slot == Slot::shadow_fallback_masked;
+  const bool depth = atlas || d.slot == Slot::direct;
+  const gfx::Format colour_wanted =
+      d.slot == Slot::direct || d.slot == Slot::resolve ? colour : gfx::Format::Undefined;
+  if (d.color_format != colour_wanted) return who + "color_format";
+  if (d.depth_format != (depth ? gfx::Format::D32Sfloat : gfx::Format::Undefined))
+    return who + "depth_format";
+  if (d.depth_test != depth || d.depth_write != depth) return who + "depth test or write";
+  // The specializations: only the sun pass's word, the bounce's and the resolve's are set.
+  const bool specialized = d.slot == Slot::half_sun || d.slot == Slot::sun_pass ||
+                           d.slot == Slot::gi_sample || d.slot == Slot::resolve;
+  if (!specialized && d.specialization.count != 0) return who + "specialization set";
+  u32 word = 0;
+  bool has_word = false;
+  for (u32 i = 0; i < d.specialization.count; ++i) {
+    if (d.specialization.ids[i] != gfx::k_spec_resolve_diagnose) continue;
+    word = d.specialization.values[i];
+    has_word = true;
+  }
+  if (d.slot == Slot::sun_pass) {
+    const bool water_word = has_word && (word & gfx::k_resolve_diagnose_pass_water) != 0u;
+    if (water_word != facts.water) return who + "the sun pass's water word";
+  }
+  if (d.slot == Slot::half_sun && has_word) return who + "a diagnose word on the half-rate sun";
+  if (d.slot == Slot::resolve) {
+    const ResolvePipelineChoice choice =
+        resolve_pipeline_choice(facts, resolved.shadows, options.diagnose);
+    const gfx::Specialization& want = choice.specialization;
+    bool same = want.count == d.specialization.count;
+    for (u32 i = 0; same && i < want.count; ++i)
+      same = want.ids[i] == d.specialization.ids[i] && want.values[i] == d.specialization.values[i];
+    if (!same) return who + "the resolve's specialization";
+  }
+  return {};
+}
+
+}  // namespace
+
+// R383: `create_pipelines` creates `describe_scene_pipelines`' list, and the list's names are the
+// hand-written list's (`scene_pipeline_list`) less the overlay's two, on every raster path and
+// every switch the creation reads — so the descriptions a worker could compile before the upload
+// are the pipelines the renderer asks for, and the device case above holds the creation to the
+// same names. Each (slot, index) is filled once: a slot described twice would leak its first
+// pipeline. Off any device.
+TEST_CASE("renderer: the scene's pipeline descriptions are its list on every tier") {
+  using Path = u32;
+  constexpr Path k_mesh = 0, k_direct = 1, k_vertex = 2, k_indexed = 3, k_ray = 4, k_software = 5;
+  u32 cases = 0;
+  const auto compare = [&cases](const ScenePipelineFacts& facts, const ResolvedSettings& resolved,
+                                const ScenePipelineOptions& options, const std::string& label) {
+    const Vector<ScenePipelineDesc> descs =
+        describe_scene_pipelines(facts, resolved, options, gfx::Format::R8G8B8A8Unorm);
+    Vector<ScenePipeline> described;
+    for (const ScenePipelineDesc& d : descs)
+      described.push_back(scene_pipeline_of(d));
+    ScenePipeline overlay;
+    overlay.shader = "overlay";
+    overlay.entry = "vs_overlay/fs_overlay";
+    described.push_back(overlay);
+    described.push_back(overlay);
+    Vector<ScenePipeline> listed = scene_pipeline_list(facts, resolved, options);
+    sort_list(described);
+    sort_list(listed);
+    INFO(label);
+    const bool same = described == listed;
+    CHECK(same);
+    u32 repeated = 0;
+    for (u32 i = 0; i < descs.size(); ++i) {
+      for (u32 j = i + 1; j < descs.size(); ++j) {
+        const bool twice = descs[i].slot == descs[j].slot && descs[i].index == descs[j].index;
+        repeated += twice ? 1u : 0u;
+      }
+    }
+    CHECK(repeated == 0);
+    // Every field against the old function's, the first that differs named.
+    u32 wrong = 0;
+    std::string first;
+    for (const ScenePipelineDesc& d : descs) {
+      const std::string error =
+          field_error(d, facts, resolved, options, gfx::Format::R8G8B8A8Unorm);
+      if (!error.empty() && first.empty()) first = error;
+      wrong += error.empty() ? 0u : 1u;
+    }
+    CHECK_MESSAGE(wrong == 0, first);
+    ++cases;
+  };
+  // The rasterizers with what reads them: the maps, the masked variants, the shadow rays, the sun
+  // pass's word, the bounce and the ground's layers.
+  for (Path path = k_mesh; path <= k_software; ++path) {
+    for (u32 bits = 0; bits < 256; ++bits) {
+      ResolvedSettings resolved;
+      resolved.direct = path == k_direct;
+      resolved.vertex_path = path == k_vertex || path == k_indexed;
+      resolved.vertex_indexed = path == k_indexed;
+      resolved.ray_path = path == k_ray;
+      resolved.settings.raster = path == k_software ? RasterMode::Software : RasterMode::Hardware;
+      resolved.csm = (bits & 1u) != 0;
+      resolved.shadows = (bits & 4u) != 0;
+      resolved.gi_mode = (bits & 16u) != 0 ? GiMode::Bounce : GiMode::Off;
+      ScenePipelineFacts facts;
+      facts.masked = (bits & 2u) != 0;
+      facts.terrain = (bits & 32u) != 0;
+      facts.water = (bits & 64u) != 0;  // the sun pass's word, the resolve's module
+      facts.foliage = (bits & 128u) != 0;  // the shared specialization
+      ScenePipelineOptions options;
+      options.diagnose = (bits & 8u) != 0 ? gfx::k_resolve_diagnose_sun_pass : 0u;
+      compare(facts, resolved, options,
+              "path " + std::to_string(path) + " bits " + std::to_string(bits));
+    }
+  }
+  // The passes beside the rasterizers: the deform pool with morphs and the trail, the chain with
+  // its cache and R321's bucketing module, a streamed world's pairs and the motion pass.
+  for (u32 bits = 0; bits < 256; ++bits) {
+    ResolvedSettings resolved;
+    resolved.deform_pass = (bits & 1u) != 0;
+    resolved.rt_chain = (bits & 2u) != 0;
+    resolved.reconstruction_inputs = (bits & 4u) != 0;
+    resolved.trace_field_out = (bits & 128u) != 0;
+    ScenePipelineFacts facts;
+    facts.morphed = (bits & 8u) != 0;
+    facts.trail = (bits & 16u) != 0;
+    facts.rt_cache = (bits & 32u) != 0;
+    facts.dynamic = (bits & 64u) != 0;
+    compare(facts, resolved, ScenePipelineOptions{}, "passes bits " + std::to_string(bits));
+  }
+  // The resolve by class (R151) leaves the one draw out of both: the class split is not described.
+  ScenePipelineOptions classes;
+  classes.classes = ResolveClassMode::Draws;
+  const Vector<ScenePipelineDesc> split =
+      describe_scene_pipelines(ScenePipelineFacts{}, ResolvedSettings{}, classes,
+                               gfx::Format::R8G8B8A8Unorm);
+  u32 resolves = 0;
+  for (const ScenePipelineDesc& d : split)
+    resolves += d.slot == ScenePipelineSlot::resolve ? 1u : 0u;
+  CHECK(resolves == 0);
+  CHECK(cases == 6 * 256 + 256);
 }
