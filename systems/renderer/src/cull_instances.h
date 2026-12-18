@@ -161,8 +161,8 @@ struct CullInstances {
   // With nodes: the frame's measure and guard if not yet recorded, then the node pass of the same
   // runs, its fold and the instance pass over the survivors' slots (R188 stage 1).
   template <class ReadTables>
-  void add_node_passes(gfx::RenderGraph& graph, const CullZones& zones, CullRetest role,
-                       u64 params, u32 first_run, u32 run_stride, u32 count, gfx::RgBuffer hiz,
+  void add_node_passes(gfx::RenderGraph& graph, const CullZones& zones, CullRetest role, u64 params,
+                       u32 first_run, u32 run_stride, u32 count, gfx::RgBuffer hiz,
                        ReadTables& read_tables);
   // A cull pass's reads of the items and their dispatch.
   void declare_items(gfx::PassBuilder& b) const {
@@ -175,17 +175,13 @@ struct CullInstances {
     return items.address + u64{run} * (u64{capacity} + 1u) * 8u;
   }
   // The bytes from one view's retest list to the next.
-  u64 retest_stride() const noexcept {
-    return ((u64{retest_capacity} + 2u) * 4u + 15u) & ~u64{15};
-  }
+  u64 retest_stride() const noexcept { return ((u64{retest_capacity} + 2u) * 4u + 15u) & ~u64{15}; }
   // In a cull pass's body: run `run`'s pair pass, indirect.
   void dispatch_items(gfx::CommandList cb, u32 run) const noexcept {
     cb.dispatch_indirect(args.buffer, u64{run} * 16u);
   }
   // The retest is this group's to write or read this frame.
-  bool retests(CullRetest role) const noexcept {
-    return retest_on && role != CullRetest::none;
-  }
+  bool retests(CullRetest role) const noexcept { return retest_on && role != CullRetest::none; }
   // In a pass body: the census copy of `count` runs from `first_run` on, `run_stride` apart, and
   // with `lists` the views' retest counts.
   void record_census_copy(gfx::CommandList cb, u32 first_run, u32 run_stride, u32 count,
@@ -198,9 +194,8 @@ void record_cull_fold(gfx::CommandList cb, const gfx::ComputePipeline& fold, u64
 
 template <class ReadTables>
 void CullInstances::add_instance_pass(gfx::RenderGraph& graph, const CullZones& zones,
-                                      CullRetest role, u64 params, u32 first_run,
-                                      u32 run_stride, u32 count, gfx::RgBuffer hiz,
-                                      ReadTables& read_tables) {
+                                      CullRetest role, u64 params, u32 first_run, u32 run_stride,
+                                      u32 count, gfx::RgBuffer hiz, ReadTables& read_tables) {
   if (!active || count == 0) return;
   if (bounds_due) {
     bounds_due = false;
@@ -239,8 +234,7 @@ void CullInstances::add_instance_pass(gfx::RenderGraph& graph, const CullZones& 
           b.write(rg_items, gfx::Access::ComputeReadWrite);
         },
         [this, zones, params, first_run, run_stride, count,
-         read_list = listed && role == CullRetest::read](gfx::CommandList cb,
-                                                            gfx::RenderGraph&) {
+         read_list = listed && role == CullRetest::read](gfx::CommandList cb, gfx::RenderGraph&) {
           timer->begin(cb, zones.instances);
           cb.bind_pipeline(gfx::BindPoint::Compute, instances_pipeline->pipeline);
           const u64 groups =
@@ -268,8 +262,8 @@ void CullInstances::add_instance_pass(gfx::RenderGraph& graph, const CullZones& 
           b.write(rg_retest_args, gfx::Access::ComputeWrite);
         }
       },
-      [this, zones, first_run, run_stride, count,
-       fold_list = listed && role == CullRetest::write](gfx::CommandList cb, gfx::RenderGraph&) {
+      [this, zones, first_run, run_stride, count, fold_list = listed && role == CullRetest::write](
+          gfx::CommandList cb, gfx::RenderGraph&) {
         timer->begin(cb, zones.fold);
         record_cull_fold(
             cb, *fold_pipeline, run_items(first_run), args.address + u64{first_run} * 16u,
@@ -296,8 +290,8 @@ void CullInstances::add_instance_pass(gfx::RenderGraph& graph, const CullZones& 
         if (listed && role == CullRetest::write) b.read(rg_retest, gfx::Access::TransferRead);
         b.write(rg_census, gfx::Access::TransferWrite);
       },
-      [this, first_run, run_stride, count,
-       lists = listed && role == CullRetest::write](gfx::CommandList cb, gfx::RenderGraph&) {
+      [this, first_run, run_stride, count, lists = listed && role == CullRetest::write](
+          gfx::CommandList cb, gfx::RenderGraph&) {
         record_census_copy(cb, first_run, run_stride, count, lists);
       });
 }

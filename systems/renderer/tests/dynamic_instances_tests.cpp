@@ -1020,15 +1020,15 @@ TEST_CASE("renderer: the second occlusion pass retests what the first hid behind
     REQUIRE_MESSAGE(wall_capture(gpu.device, settings, true, shot, &census, redrawn, error), error);
     const Difference d = compare(shot, expected);
     MESSAGE(label << ": " << d.ids << " id, " << d.depth << " depth and " << d.color
-                  << " colour differences; " << redrawn << " redraws; census over "
-                  << census.frames << " frames: first " << census.instances_tested[0]
-                  << " tested, " << census.instances_kept[0] << " kept; second "
-                  << census.instances_kept[1] << " kept; " << census.nodes_kept[0] << " and "
-                  << census.nodes_kept[1] << " nodes kept; " << census.retest_listed << " listed");
+                  << " colour differences; " << redrawn << " redraws; census over " << census.frames
+                  << " frames: first " << census.instances_tested[0] << " tested, "
+                  << census.instances_kept[0] << " kept; second " << census.instances_kept[1]
+                  << " kept; " << census.nodes_kept[0] << " and " << census.nodes_kept[1]
+                  << " nodes kept; " << census.retest_listed << " listed");
     CHECK(d.ids == 0);
     CHECK(d.depth == 0);
     CHECK(d.color == 0);
-    CHECK(redrawn == 0u);  // a redraw's first pass would read B's own pyramid
+    CHECK(redrawn == 0u);          // a redraw's first pass would read B's own pyramid
     REQUIRE(census.frames == 1u);  // the captured frame alone
     CHECK(census.runs[0] == 1u);   // one view: a first and a second pass
     CHECK(census.runs[1] == 1u);

@@ -157,8 +157,8 @@ bool CullNodes::prepare(const gfx::Device& device, gfx::FrameContext& frames, bo
     // TransferSrc: the census copies each run's two words out (R188 stage 0).
     if (!gfx::create_buffer(
             device, item_bytes,
-            k_storage | gfx::BufferUsage::TransferDst | gfx::BufferUsage::TransferSrc, false,
-            items, error)) {
+            k_storage | gfx::BufferUsage::TransferDst | gfx::BufferUsage::TransferSrc, false, items,
+            error)) {
       return false;
     }
   }

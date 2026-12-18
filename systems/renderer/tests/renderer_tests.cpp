@@ -1680,8 +1680,7 @@ TEST_CASE("renderer: occlusion culling's Hi-Z and coverage mask change no pixel"
     }
     MESSAGE(std::string(view_layout_name(layout))
             << (retest ? " retest" : "") << " " << k_width << "x" << k_height << ": " << a.covered
-            << " covered px, "
-            << colour_mismatch << " colour differences, " << surface_mismatch
+            << " covered px, " << colour_mismatch << " colour differences, " << surface_mismatch
             << " surface differences");
     CHECK(colour_mismatch == 0);
     CHECK(surface_mismatch == 0);

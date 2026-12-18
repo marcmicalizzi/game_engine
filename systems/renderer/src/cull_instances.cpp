@@ -48,9 +48,9 @@ void record_cull_fold(gfx::CommandList cb, const gfx::ComputePipeline& fold, u64
 }
 
 bool CullInstances::prepare(const gfx::Device& device, gfx::FrameContext& frames, bool want,
-                            u32 view_count, u32 cascade_runs, bool retest_wanted,
-                            u32 instances_now, u32 pair_count, u64 table_bytes, u64 meshes,
-                            bool meshes_written, std::string* error) {
+                            u32 view_count, u32 cascade_runs, bool retest_wanted, u32 instances_now,
+                            u32 pair_count, u64 table_bytes, u64 meshes, bool meshes_written,
+                            std::string* error) {
   // Every entry of the table: until R173's fix this was the null mesh's index plus one, which a
   // scene read whole does not have (`null_mesh()` is 0 there), so only mesh 0's sphere was ever
   // measured and every other mesh's instances were tested by whatever the buffer held — a point at
@@ -79,8 +79,8 @@ bool CullInstances::prepare(const gfx::Device& device, gfx::FrameContext& frames
     // TransferSrc: the census copies each run's count words out (R188 stage 0).
     if (!gfx::create_buffer(
             device, u64{runs} * (u64{capacity} + 1u) * 8u,
-            k_storage | gfx::BufferUsage::TransferDst | gfx::BufferUsage::TransferSrc, false,
-            items, error)) {
+            k_storage | gfx::BufferUsage::TransferDst | gfx::BufferUsage::TransferSrc, false, items,
+            error)) {
       active = false;
       return false;
     }
@@ -107,8 +107,8 @@ bool CullInstances::prepare(const gfx::Device& device, gfx::FrameContext& frames
 
 bool CullInstances::prepare_nodes(const gfx::Device& device, gfx::FrameContext& frames, bool want,
                                   const GpuScene& scene, const GpuScene::TableUpdate& tables,
-                                  const GpuScene::RecordUpdate& records, u32 frame_slot,
-                                  bool guard, std::string* error) {
+                                  const GpuScene::RecordUpdate& records, u32 frame_slot, bool guard,
+                                  std::string* error) {
   // The slot's last census, before this frame lays its own out: the slot's frame is done.
   if (frame_slot < census_frames.size() && census_frames[frame_slot].recorded &&
       frame_slot < census.size() && census[frame_slot].mapped != nullptr) {
