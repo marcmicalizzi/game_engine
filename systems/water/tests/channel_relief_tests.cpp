@@ -36,7 +36,7 @@ using namespace engine::renderer;
 
 namespace {
 
-constexpr f64 k_two_pi = 6.283185307179586;
+constexpr f64 k_full_turn = 6.283185307179586;
 
 // A riffle beside channel_scene_tests.cpp's pool, with `bed` spliced into the block: a uniform
 // reach, every number a closed form of steady flow in a rectangular section at Manning's n 0.04
@@ -136,14 +136,14 @@ TEST_CASE("water channel: the clasts' response keeps potential flow's limits") {
     CHECK(water::channel_clast_response(k, h, u) == doctest::Approx(expected).epsilon(1e-4));
   }
   // **Still water stands no wave**: with no current the denominator is G sinh kh / 1e-6.
-  CHECK(water::channel_clast_response(k_two_pi / 0.2, 0.1, 0.0) < 1e-6);
+  CHECK(water::channel_clast_response(k_full_turn / 0.2, 0.1, 0.0) < 1e-6);
   // **A pool's metre hides its stones**: kh is 31 (held at 20), the response e^-20 of a riffle's.
-  CHECK(water::channel_clast_response(k_two_pi / 0.2, 1.0, 0.5) < 1e-6);
+  CHECK(water::channel_clast_response(k_full_turn / 0.2, 1.0, 0.5) < 1e-6);
   // **A riffle carries them**: 10 cm of water at 1 m/s over clasts 10 cm across (the field's
   // wavelength twice that): cosh pi - (G / k U^2) sinh pi = 11.59 - 0.3146 * 11.55 = 7.96, so the
   // surface keeps 0.126 of the bed's relief.
   {
-    const f64 k = k_two_pi / 0.2;
+    const f64 k = k_full_turn / 0.2;
     const f64 g_eff =
         water::k_gravity + water::k_water_surface_tension / water::k_water_density * k * k;
     const f64 kh = k * 0.1;
@@ -475,7 +475,7 @@ TEST_CASE("water channel: the waves over the clasts show no triangle and no powe
   // seed and offset there, two independent noises; each lattice's seed now its level's, so the
   // coarse lattice below is the fine one above and the slope moves only as k does (0.07 %).
   {
-    const f64 target = 3.0 * k_two_pi;  // k at which 3 lambda = 1 m
+    const f64 target = 3.0 * k_full_turn;  // k at which 3 lambda = 1 m
     f64 lo = 0.6, hi = 0.745;           // k falls as the speed rises: about 26 to 17.1 rad/m
     for (int it = 0; it < 60; ++it) {
       const f64 mid = 0.5 * (lo + hi);
