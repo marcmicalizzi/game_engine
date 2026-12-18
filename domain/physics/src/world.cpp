@@ -215,7 +215,8 @@ void World::shutdown() noexcept {
     bodies.DestroyBody(entry.id);
   }
   // The adapter, then the arena, then the rest, as the hand-written deletes did before T369: the
-  // members alone would keep the first two in order but free them after every member declared below.
+  // members alone would keep the first two in order but free them after every member declared
+  // below.
   impl->job_adapter.reset();
   impl->temp_allocator.reset();
   impl.reset();
@@ -722,9 +723,9 @@ Status World::step(f32 dt_seconds, u32 sub_steps) {
 
   if (has_soft_bodies) impl_->job_adapter->add_soft_body_ns(time::monotonic_ns() - pre_pass_start);
 
-  const JPH::EPhysicsUpdateError error = impl_->system.Update(
-      dt_seconds, static_cast<int>(sub_steps), impl_->temp_allocator.get(),
-      impl_->job_adapter.get());
+  const JPH::EPhysicsUpdateError error =
+      impl_->system.Update(dt_seconds, static_cast<int>(sub_steps), impl_->temp_allocator.get(),
+                           impl_->job_adapter.get());
 
   // The last sub-step's soft-body phase has no next-step job to close its window, so the end of
   // the update closes it. Every earlier sub-step closed itself when the backend queued the job
