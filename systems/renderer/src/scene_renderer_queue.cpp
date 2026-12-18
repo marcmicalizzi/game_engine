@@ -24,6 +24,7 @@
 
 #include <core/hash/hash.h>
 #include <core/log/log.h>
+#include <domain/gfx/gi_cache.h>
 #include <systems/renderer/frame_pass.h>
 #include <systems/renderer/scene_facts.h>
 #include <systems/renderer/scene_renderer.h>
@@ -247,7 +248,7 @@ bool SceneRenderer::make_fact_pipelines(FactSet& set) const {
 void SceneRenderer::adopt_fact_set() {
   if (runner_ == nullptr) return;
   if (retired_held_ && frames_ever_ >= retired_at_ + frames_.frames_in_flight()) {
-    retired_.destroy(*device_);
+    retired_set_.destroy(*device_);
     retired_held_ = false;
   }
   if (pending_.facts == 0) return;
@@ -282,7 +283,7 @@ void SceneRenderer::adopt_fact_set() {
     std::swap(pipelines_.sun_pass, made.sun_pass);
   }
   if (pending_.gi != nullptr) std::swap(pipelines_.gi_sample, made.gi_sample);
-  retired_ = made;
+  retired_set_ = made;
   made = FactPipelines{};
   retired_at_ = frames_ever_;
   retired_held_ = true;

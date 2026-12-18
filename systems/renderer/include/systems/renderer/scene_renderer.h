@@ -1569,8 +1569,8 @@ class SceneRenderer {
   gfx::Specialization gi_sample_specialization(const ScenePipelineFacts& facts) const;
   std::unique_ptr<gfx::PipelineRunner> runner_;
   FactSet pending_;
-  FactPipelines retired_;    // the set a swap took out, until the frames that drew with it are done
-  u64 retired_at_ = 0;       // `frames_ever_` at that swap
+  FactPipelines retired_set_;  // the set a swap took out, until the frames that drew with it end
+  u64 retired_at_ = 0;         // `frames_ever_` at that swap
   u64 frames_ever_ = 0;      // frames submitted, never reset: `submitted_` is the stats' and resets
   u64 fact_generation_ = 0;  // one more at every `drop_fact_set`: a set asked again is a new key
   bool retired_held_ = false;

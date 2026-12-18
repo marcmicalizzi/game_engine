@@ -2259,7 +2259,7 @@ void SceneRenderer::destroy() noexcept {
   frame_pass_count_ = 0;
   frame_step_count_ = 0;
   targets_.destroy(device);
-  if (retired_held_) retired_.destroy(device);  // R402: a swap's, after the wait above
+  if (retired_held_) retired_set_.destroy(device);  // R402: a swap's, after the wait above
   retired_held_ = false;
   pipelines_.destroy(device);
   // The overlay's textures and sampler live in the scene's bindless set; a scene destroyed first
@@ -2628,7 +2628,7 @@ bool SceneRenderer::reload_pipelines(std::string* error) {
   const gfx::PipelineReloadScope reloading;
   drop_fact_set();  // R402: a set being made is made from the modules a reload replaces
   frames_.wait_idle();
-  if (retired_held_) retired_.destroy(*device_);
+  if (retired_held_) retired_set_.destroy(*device_);
   retired_held_ = false;
   pipelines_.destroy(*device_);
   return create_pipelines(error) && (!linear_wanted() || create_frame_pass_pipelines(error));
