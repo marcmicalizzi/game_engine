@@ -124,8 +124,8 @@ Vector<ScenePipelineDesc> describe_scene_pipelines(const ScenePipelineFacts& fac
                             params, v));
       out.push_back(compute(Slot::record_kept, records,
                             plain ? "ranges_kept_main" : "ranges_kept_cached_main", params, v));
-      out.push_back(compute(Slot::record_emit, records, plain ? "emit_main" : "emit_cached_main",
-                            params, v));
+      out.push_back(
+          compute(Slot::record_emit, records, plain ? "emit_main" : "emit_cached_main", params, v));
     }
     // The resident cluster structure cache's four passes, from the same module.
     if (facts.rt_cache) {
@@ -167,8 +167,8 @@ Vector<ScenePipelineDesc> describe_scene_pipelines(const ScenePipelineFacts& fac
   // Indirect light (R69): the terrain module where the scene has terrain layers.
   if (resolved.gi_mode != GiMode::Off) {
     const char* gi = facts.terrain ? "gi_update_terrain" : "gi_update";
-    ScenePipelineDesc sample = compute(Slot::gi_sample, gi, "gi_sample_main",
-                                       sizeof(gfx::GiStepPush));
+    ScenePipelineDesc sample =
+        compute(Slot::gi_sample, gi, "gi_sample_main", sizeof(gfx::GiStepPush));
     sample.bindless_set = true;
     sample.specialization = scene_gi_sample_specialization(facts, options.diagnose);
     out.push_back(sample);
@@ -179,15 +179,14 @@ Vector<ScenePipelineDesc> describe_scene_pipelines(const ScenePipelineFacts& fac
   // The picture's vertex draw: indexed where the device allows it (its own module, and a fallback
   // with `cluster_vertex`'s fragment stage), the capacity draw otherwise.
   const char* vertex_module = indexed ? "cluster_vertex_indexed" : "cluster_vertex";
-  const ScenePipelineDesc vertex =
-      raster(Slot::vertex, Kind::graphics, vertex_module,
-             indexed ? "vs_cluster_indexed" : "vs_cluster", vertex_module,
-             indexed ? "fs_visibility_indexed" : "fs_visibility");
+  const ScenePipelineDesc vertex = raster(
+      Slot::vertex, Kind::graphics, vertex_module, indexed ? "vs_cluster_indexed" : "vs_cluster",
+      vertex_module, indexed ? "fs_visibility_indexed" : "fs_visibility");
   if (indexed) {
     out.push_back(raster(Slot::vertex_fallback, Kind::graphics, "cluster_vertex_indexed",
                          "vs_cluster_fallback", "cluster_vertex", "fs_visibility"));
-    out.push_back(compute(Slot::expand, "vertex_expand", "expand_main",
-                          sizeof(gfx::VertexExpandParams)));
+    out.push_back(
+        compute(Slot::expand, "vertex_expand", "expand_main", sizeof(gfx::VertexExpandParams)));
   }
   if (direct) {
     ScenePipelineDesc d =
@@ -213,9 +212,9 @@ Vector<ScenePipelineDesc> describe_scene_pipelines(const ScenePipelineFacts& fac
       out.push_back(into_atlas(raster(Slot::shadow, Kind::graphics, vertex.module, vertex.entry,
                                       nullptr, vertex.fragment_entry)));
       if (indexed) {
-        out.push_back(into_atlas(raster(Slot::shadow_fallback, Kind::graphics,
-                                        "cluster_vertex_indexed", "vs_cluster_fallback", nullptr,
-                                        vertex.fragment_entry)));
+        out.push_back(
+            into_atlas(raster(Slot::shadow_fallback, Kind::graphics, "cluster_vertex_indexed",
+                              "vs_cluster_fallback", nullptr, vertex.fragment_entry)));
       }
     }
   }
@@ -237,17 +236,17 @@ Vector<ScenePipelineDesc> describe_scene_pipelines(const ScenePipelineFacts& fac
       if (resolved.csm) {
         out.push_back(into_atlas(raster(Slot::shadow_masked, Kind::graphics, m,
                                         "vs_cluster_indexed_masked", m, "fs_mask_depth_indexed")));
-        out.push_back(into_atlas(raster(Slot::shadow_fallback_masked, Kind::graphics, m,
-                                        "vs_cluster_fallback_masked", m,
-                                        "fs_mask_depth_fallback")));
+        out.push_back(
+            into_atlas(raster(Slot::shadow_fallback_masked, Kind::graphics, m,
+                              "vs_cluster_fallback_masked", m, "fs_mask_depth_fallback")));
       }
     } else {
       const char* m = "cluster_vertex";
       out.push_back(raster(Slot::vertex_masked, Kind::graphics, m, "vs_cluster_masked", m,
                            "fs_visibility_masked"));
       if (resolved.csm) {
-        out.push_back(into_atlas(raster(Slot::shadow_masked, Kind::graphics, m,
-                                        "vs_cluster_masked", m, "fs_mask_depth")));
+        out.push_back(into_atlas(raster(Slot::shadow_masked, Kind::graphics, m, "vs_cluster_masked",
+                                        m, "fs_mask_depth")));
       }
     }
   }
@@ -258,8 +257,8 @@ Vector<ScenePipelineDesc> describe_scene_pipelines(const ScenePipelineFacts& fac
                         sizeof(gfx::ClusterDrawParams)));
   out.push_back(compute(Slot::fold, "fold_args", "fold_args_main", sizeof(gfx::FoldArgsParams)));
   const u32 word = sizeof(u64);
-  out.push_back(compute(Slot::cull, "cluster_cull", indexed ? "cull_vertex_main" : "cull_main",
-                        word));
+  out.push_back(
+      compute(Slot::cull, "cluster_cull", indexed ? "cull_vertex_main" : "cull_main", word));
   out.push_back(compute(Slot::cull_instances, "cluster_cull", "cull_instances_main", word));
   out.push_back(compute(Slot::cull_items, "cluster_cull",
                         indexed ? "cull_items_vertex_main" : "cull_items_main", word));

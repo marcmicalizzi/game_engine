@@ -708,8 +708,8 @@ TEST_CASE("renderer: a scene's facts carry its masked and morphed meshes") {
   // A texture whose image is only an extension's (KHR_texture_basisu): the import keeps BLEND.
   const MeshDeclarations basis = declared(
       "basis.gltf", head + R"("textures":[{"extensions":{"KHR_texture_basisu":{"source":0}}}],)"
-                            R"("materials":[{"alphaMode":"BLEND","pbrMetallicRoughness":)"
-                            R"({"baseColorTexture":{"index":0}}}]})");
+                           R"("materials":[{"alphaMode":"BLEND","pbrMetallicRoughness":)"
+                           R"({"baseColorTexture":{"index":0}}}]})");
   CHECK_FALSE(basis.masked);
   const MeshDeclarations glass =
       declared("glass.gltf", head + R"("materials":[{"alphaMode":"BLEND"}]})");
@@ -722,7 +722,7 @@ TEST_CASE("renderer: a scene's facts carry its masked and morphed meshes") {
   // Targets past the first primitive make no channel (`begin_mesh_morph`).
   const MeshDeclarations second = declared(
       "second.gltf", head + R"("meshes":[{"primitives":[{"attributes":{"POSITION":0}},)"
-                             R"({"attributes":{"POSITION":0},"targets":[{"POSITION":1}]}]}]})");
+                            R"({"attributes":{"POSITION":0},"targets":[{"POSITION":1}]}]}]})");
   CHECK_FALSE(second.morphed);
   const MeshDeclarations still =
       declared("still.gltf", head + R"("meshes":[{"primitives":[{"attributes":{"POSITION":0},)"

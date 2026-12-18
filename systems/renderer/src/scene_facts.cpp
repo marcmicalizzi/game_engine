@@ -27,9 +27,9 @@ namespace {
 
 constexpr std::string_view k_format = "engine.scene_facts/1";
 // In the order of the bits, which is the order of the names.
-constexpr const char* k_fact_names[k_scene_fact_count] = {
-    "foliage",  "masked",     "morphed",  "projection", "reflect",
-    "specular", "stochastic", "transmit", "water"};
+constexpr const char* k_fact_names[k_scene_fact_count] = {"foliage",    "masked",   "morphed",
+                                                          "projection", "reflect",  "specular",
+                                                          "stochastic", "transmit", "water"};
 
 std::atomic<u64> g_facts_reads{0};
 std::atomic<u64> g_facts_writes{0};
@@ -138,7 +138,7 @@ u32 scene_fact_bits(const MeshDeclarations& d) noexcept {
 
 void apply_scene_fact_bits(u32 bits, bool through, MeshDeclarations& d) noexcept {
   d.foliage = d.foliage || (bits & k_scene_fact_foliage) != 0;
-  d.masked = d.masked || (bits & k_scene_fact_masked) != 0;    // R383
+  d.masked = d.masked || (bits & k_scene_fact_masked) != 0;     // R383
   d.morphed = d.morphed || (bits & k_scene_fact_morphed) != 0;  // R383
   d.projection = d.projection || (bits & k_scene_fact_projection) != 0;
   d.reflect = d.reflect || (bits & k_scene_fact_reflect) != 0;

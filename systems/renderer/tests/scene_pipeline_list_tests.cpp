@@ -9,9 +9,9 @@
 
 #include <core/math/math.h>
 #include <core/math/world.h>
-#include <domain/gfx/device.h>
 #include <domain/gfx/cluster_acceleration.h>
 #include <domain/gfx/cluster_cull.h>
+#include <domain/gfx/device.h>
 #include <domain/gfx/dispatch.h>
 #include <domain/gfx/gi_cache.h>
 #include <domain/gfx/pipeline_batch.h>
@@ -448,7 +448,7 @@ TEST_CASE("renderer: the scene's pipeline descriptions are its list on every tie
       ScenePipelineFacts facts;
       facts.masked = (bits & 2u) != 0;
       facts.terrain = (bits & 32u) != 0;
-      facts.water = (bits & 64u) != 0;  // the sun pass's word, the resolve's module
+      facts.water = (bits & 64u) != 0;     // the sun pass's word, the resolve's module
       facts.foliage = (bits & 128u) != 0;  // the shared specialization
       ScenePipelineOptions options;
       options.diagnose = (bits & 8u) != 0 ? gfx::k_resolve_diagnose_sun_pass : 0u;
@@ -474,9 +474,8 @@ TEST_CASE("renderer: the scene's pipeline descriptions are its list on every tie
   // The resolve by class (R151) leaves the one draw out of both: the class split is not described.
   ScenePipelineOptions classes;
   classes.classes = ResolveClassMode::Draws;
-  const Vector<ScenePipelineDesc> split =
-      describe_scene_pipelines(ScenePipelineFacts{}, ResolvedSettings{}, classes,
-                               gfx::Format::R8G8B8A8Unorm);
+  const Vector<ScenePipelineDesc> split = describe_scene_pipelines(
+      ScenePipelineFacts{}, ResolvedSettings{}, classes, gfx::Format::R8G8B8A8Unorm);
   u32 resolves = 0;
   for (const ScenePipelineDesc& d : split)
     resolves += d.slot == ScenePipelineSlot::resolve ? 1u : 0u;

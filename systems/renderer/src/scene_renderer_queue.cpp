@@ -22,14 +22,13 @@
 // the runner's lock while a set is pending, and swaps five handles at a frame's boundary. The
 // pipelines a swap takes out are destroyed once the frames that drew with them are done.
 
-#include <systems/renderer/scene_renderer.h>
-
 #include <core/hash/hash.h>
 #include <core/log/log.h>
 #include <domain/gfx/gi_cache.h>
 #include <systems/renderer/frame_pass.h>
 #include <systems/renderer/scene_facts.h>
 #include <systems/renderer/scene_pipeline_descs.h>
+#include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/settings.h>
 
 #include <renderer_log.h>

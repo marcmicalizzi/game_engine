@@ -273,13 +273,12 @@ void read_gltf_json(std::string_view text, FileFacts& out) {
     const JsonValue* look = material.is_object() ? material.find("pbrMetallicRoughness") : nullptr;
     const JsonValue* base =
         look != nullptr && look->is_object() ? look->find("baseColorTexture") : nullptr;
-    const f32 at = base != nullptr && base->is_object() ? json_number(base->find("index"), -1.0f)
-                                                         : -1.0f;
-    const JsonValue* texture =
-        textures != nullptr && textures->is_array() && at >= 0.0f &&
-                at < static_cast<f32>(textures->as_array().size())
-            ? &textures->as_array()[static_cast<u32>(at)]
-            : nullptr;
+    const f32 at =
+        base != nullptr && base->is_object() ? json_number(base->find("index"), -1.0f) : -1.0f;
+    const JsonValue* texture = textures != nullptr && textures->is_array() && at >= 0.0f &&
+                                       at < static_cast<f32>(textures->as_array().size())
+                                   ? &textures->as_array()[static_cast<u32>(at)]
+                                   : nullptr;
     const JsonValue* source =
         texture != nullptr && texture->is_object() ? texture->find("source") : nullptr;
     const bool pictured = source != nullptr && source->is_number();
