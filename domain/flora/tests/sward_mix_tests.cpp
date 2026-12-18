@@ -292,7 +292,7 @@ TEST_CASE("sward mix: the lawn recipes cost what the page works by hand (G238)")
   };
   for (const Row row : {Row{"bluegrass.flora.json", 614}, Row{"guelph-sun.flora.json", 563},
                         Row{"guelph-shade.flora.json", 0}, Row{"sports.flora.json", 0}}) {
-    INFO(row.file);
+    INFO(std::string(row.file));
     const flora::Sward p = lawn_recipe(row.file);
     Vector<u8> kinds;
     REQUIRE(flora::sward_crown_kinds(p, kinds));
