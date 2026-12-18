@@ -1,6 +1,6 @@
 # R188: instances in a hierarchy
 
-*Status 2026-11-19, batch 70: **stage 1 is built**, behind `renderer.cull.nodes` (off), as [nodes before instances](../subsystems/renderer.md#nodes-before-instances) describes; where it departs from the design below is said there and in "Stage 1 as built" at the end. 2026-12-16: **stages 0 and 2 are written, not yet compiled or run**, behind `renderer.cull.census` and `renderer.cull.retest` (both off), as "Stages 0 and 2 as written" at the end says. Stage 3 is not built.*
+*Status 2026-11-19, batch 70: **stage 1 is built**, behind `renderer.cull.nodes` (off), as [nodes before instances](../subsystems/renderer.md#nodes-before-instances) describes; where it departs from the design below is said there and in "Stage 1 as built" at the end. 2026-12-16: **stages 0 and 2 are written**, built and their cases green 2026-12-17 (batch 98; flights owed), behind `renderer.cull.census` and `renderer.cull.retest` (both off), as "Stages 0 and 2 as written" at the end says. Stage 3 is not built.*
 
 *2026-11-18, batch 69. A design, nothing built: the row ran while the batch's gate held the machine, so no binary was flown and every number below is read from a record that exists (named where it is used) or computed from one in a scratch script that only computes; a number that needs a run is marked **to measure** with the command that takes it. The research was read on this run, from the sources' own text where it could be had (the list at the end says how far each was read).*
 
@@ -159,7 +159,7 @@ Traced, a surviving rock spends 64 lanes on 51 clusters to draw one or two. That
 
 ## Stages 0 and 2 as written
 
-*2026-12-16. Written without a compiler: not yet compiled or run. Every number this section needs is **to measure**, by the flights named below; none is given here.*
+*2026-12-16, written without a compiler; built on MSVC 2026-12-17 (batch 98), the first build clean, the cases green on the RTX 5090. Every flight number this section needs is still **to measure**, by the flights named below. What the box case counted on the card (200 × 150, one view, the census on the captured frame alone, every picture equal to the pass over every pair's, no redraw): the box covers 110 pixels from B; with the retest off the first pass tested 65 instances and kept 2, the second kept 3; with it on the first listed 3 (its 2 and the box) and the second kept 3; with the nodes too the first kept 1 node of 2 and listed 2, the second kept both, and 51 instances were tested from node items in the first pass.*
 
 **Stage 0 is the measurement, and it is written first, whole.** Stage 2 does not wait for its answer, because the answer cannot change stage 2's shape: stage 2 removes tests from the second occlusion pass and moves no pair, so the only thing stage 0 can say about it is how much it buys, which its own pair measures. What stage 0 decides is the next row: whether the traced remainder is the survivors' whole DAGs (the hierarchy below the instance) or the instance pass, as "Where the remainder goes" reasons it is the former.
 
