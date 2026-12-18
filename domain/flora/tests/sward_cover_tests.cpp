@@ -515,7 +515,9 @@ TEST_CASE("sward floor: no profile's drawn near leaf is finer than the short sod
       CHECK(k == report.sprays);
     }
   }
-  CHECK(widened == 3);  // red fescue, wavy hair-grass and mat-grass
+  // red fescue, wavy hair-grass and mat-grass; G238's chewings and hard fescue (0.5 mm at their
+  // mean)
+  CHECK(widened == 5);
 }
 
 TEST_CASE("sward floor: the tall sod's fewer, wider leaves keep its leaf area and cover (G265)") {
