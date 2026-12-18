@@ -149,6 +149,7 @@ flora impostor_tests.cpp 115  # b97-msvc-debug
 flora flora_tests.cpp 103  # b97-msvc-debug
 flora allometry_tests.cpp 48  # b97-msvc-debug
 flora sward_forms_tests.cpp 47  # b97-msvc-debug
+flora sward_mix_tests.cpp 44  # b98-s6-msvc-debug
 flora maturity_tests.cpp 41  # b97-msvc-debug
 flora growth_rules_tests.cpp 31  # b97-msvc-debug
 flora shrub_far_form_tests.cpp 21  # b97-msvc-debug
@@ -156,6 +157,7 @@ flora determinism_tests.cpp 7  # b97-msvc-debug
 flora skirt_tests.cpp 7  # b97-msvc-debug
 flora shrub_growth_tests.cpp 6  # b97-msvc-debug
 flora alpine_tests.cpp 3  # b97-msvc-debug
+flora sward_crowns_tests.cpp 3  # b98-s6-msvc-debug
 flora regeneration_tests.cpp 3  # b97-msvc-debug
 flora axis_taper_tests.cpp 2  # b97-msvc-debug
 flora roots_tests.cpp 2  # b97-msvc-debug
