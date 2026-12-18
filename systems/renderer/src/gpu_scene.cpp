@@ -998,7 +998,7 @@ void GpuScene::note_fresh(u32 begin, u32 end) {
 
 bool GpuScene::create_table_set(TableSet& set, std::string* error) {
   ENGINE_STARTUP_STAGE("tiles table set made");  // a growth's part (W285)
-  profiling::trace_count(instance_capacity_);  // the slots it holds
+  profiling::trace_count(instance_capacity_);    // the slots it holds
   set.pending.clear();
   set.all = true;
   set.shift.clear();

@@ -3028,10 +3028,10 @@ TEST_CASE("dynamic instances: a growth of the capacity is one stage, its table s
   constexpr u32 k_boxes = 2500;
   Vector<SceneInstance> boxes;
   for (u32 i = 0; i < k_boxes; ++i) {
-    boxes.push_back(placed(0,
-                           Vec3{-8.0f + 0.01f * static_cast<f32>(i % 1000),
-                                0.1f * static_cast<f32>(i / 1000), -9.0f},
-                           0.01f));
+    boxes.push_back(placed(
+        0,
+        Vec3{-8.0f + 0.01f * static_cast<f32>(i % 1000), 0.1f * static_cast<f32>(i / 1000), -9.0f},
+        0.01f));
   }
   const Tile tile = make_tile(4000, boxes);
   Vector<SceneInstance> tail;

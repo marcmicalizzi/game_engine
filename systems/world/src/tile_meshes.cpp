@@ -449,7 +449,7 @@ bool TileMeshes::admit_textures(Entry& entry) {
     TileMeshSink::Texture got = TileMeshSink::Texture::refused;
     {
       ENGINE_STARTUP_STAGE("meshes texture");  // its images made and its levels staged (W285)
-      profiling::trace_count(bytes);  // the bytes staged (0: the scene had it)
+      profiling::trace_count(bytes);           // the bytes staged (0: the scene had it)
       got = sink_.texture(sink_.context, texture, &why);
     }
     if (got != TileMeshSink::Texture::held) {
@@ -557,7 +557,7 @@ TileMeshes::Admit TileMeshes::admit(u32 slot) {
   reserve(entry, false);  // in, or failed: either way it holds no room of the table's
   bool refused_by_sink = false;
   if (sink_.admit != nullptr) {
-    ENGINE_STARTUP_STAGE("meshes admit");  // its streams staged for the device (W285)
+    ENGINE_STARTUP_STAGE("meshes admit");   // its streams staged for the device (W285)
     profiling::trace_count(entry.payload);  // the bytes staged
     refused_by_sink = !sink_.admit(sink_.context, scene_mesh(slot), entry.data, &why);
   }
