@@ -470,7 +470,7 @@ constexpr f64 k_inv_sqrt2 = .70710678118654752440;
 constexpr u32 k_crown_restarts = 8;  // fills of a region tried before its shortfall stands
 constexpr u32 k_crown_throws = 256;  // throws for one crown within one fill
 constexpr u64 k_crown_salt = 0x63726f776e706174ull;
-struct CrownSpec {
+struct TileSpec {
   f64 cell = 1, half = .5, d = .3, lambda = 4, core = 0, clump_share = 0, clump_m = 0;
   u64 seed = 1;
 };
@@ -495,7 +495,7 @@ bool too_near(const Vector<P2>& crowns, f64 u, f64 v, f64 limit_sq) {
 // for an offspring, than the crowns' hard core. Up to k_crown_restarts fills, each from its own
 // stream; the first that holds `asked` stands, else the one that held most.
 template <class Inside>
-void fill_region(const CrownSpec& s, u64 key, u32 asked, f64 lo_u, f64 hi_u, f64 lo_v, f64 hi_v,
+void fill_region(const TileSpec& s, u64 key, u32 asked, f64 lo_u, f64 hi_u, f64 lo_v, f64 hi_v,
                  const Vector<P2>& fixed, const Inside& inside, Vector<P2>& out) {
   out.clear();
   if (asked == 0) return;
@@ -533,7 +533,7 @@ u64 crown_key(u64 kind, u64 a, u64 b = 0, u64 c = 0, u64 e = 0) {
   return hash_combine(hash_combine(hash_combine(hash_combine(kind, a), b), c), e);
 }
 // One vertex's pattern for colour `colour`, in the vertex's frame (u along x, v along z).
-void corner_pattern(const CrownSpec& s, u32 colour, Vector<P2>& out) {
+void corner_pattern(const TileSpec& s, u32 colour, Vector<P2>& out) {
   const f64 reach = s.half - s.d * .5;
   Rng count_rng = stream_of(s.seed ^ k_crown_salt, crown_key(1, colour));
   const u32 asked = stochastic_count(s.lambda * (s.cell - s.d) * (s.cell - s.d), count_rng);
@@ -544,11 +544,11 @@ void corner_pattern(const CrownSpec& s, u32 colour, Vector<P2>& out) {
       out);
 }
 // The legs of the slivers the diagonals' margin takes from a seam, 0 where it takes none.
-f64 seam_sliver(const CrownSpec& s) { return std::max(0.0, s.d * (1 + k_inv_sqrt2) - s.half); }
+f64 seam_sliver(const TileSpec& s) { return std::max(0.0, s.d * (1 + k_inv_sqrt2) - s.half); }
 // One edge's seam, in the edge's frame: u along the edge from its first vertex (`a`, at -h) to its
 // second (`b`, at +h), v across it; `orientation` 0 for an edge along x, 1 along z. `ca`, `cb`:
 // the two vertices' patterns in their own frames. `asked` returns what it asked for.
-void seam_pattern(const CrownSpec& s, u32 orientation, u32 a, u32 b, const Vector<P2>& ca,
+void seam_pattern(const TileSpec& s, u32 orientation, u32 a, u32 b, const Vector<P2>& ca,
                   const Vector<P2>& cb, Vector<P2>& out, u32& asked) {
   Vector<P2> fixed;
   // A vertex frame's x and z are the edge frame's u and v along x, and v and u along z.
@@ -621,7 +621,7 @@ bool sward_crown_centres(const Sward& p, Vector<SwardCrown>& out, SwardCrownRepo
     if (report != nullptr) report->asked = report->placed = out.size();
     return true;
   }
-  CrownSpec s;
+  TileSpec s;
   s.cell = cell;
   s.half = half;
   s.d = sward_crown_inhibition_m(p);
