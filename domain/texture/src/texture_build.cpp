@@ -506,8 +506,7 @@ void build_tiled_mip_chain(std::span<const u8> rgba, u32 width, u32 height, u32 
 }
 
 // Each tile's filtered coverage at the cutoff, its edges clamped: what a tile's level is held to.
-void tile_coverages(const u8* rgba, u32 width, u32 height, u32 side, u8 cutoff,
-                    Vector<f64>& out) {
+void tile_coverages(const u8* rgba, u32 width, u32 height, u32 side, u8 cutoff, Vector<f64>& out) {
   const u32 across = width / side;
   const u32 down = height / side;
   out.assign(across * down, 0.0);
