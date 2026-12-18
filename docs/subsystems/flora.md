@@ -237,6 +237,20 @@ unorm8 bytes per **cluster** vertex after page reordering. Phase needs no stored
 Current main ignores section 41 in shading; its gradient AO and colour controls are not yet
 visually effective. UVs cover each blade, and cards address their own atlas rectangle.
 
+**A seed mix (G238)**: `mix` names up to three kinds beside `species` (`k_sward_mix_most`), each
+with its share of the patch's crowns, the lead taking what they leave; five lawn profiles join the
+table (`kentucky_bluegrass`, `creeping_bentgrass`, `chewings_fescue`, `hard_fescue`,
+`annual_bluegrass`). A crown is one kind, the kinds' crowns their shares to one crown by the largest
+remainder, dealt by a shuffle in a stream of its own (`sward_crown_kinds`); each leaf takes its
+kind's ranges, stance and widening against the floor, counted along its own kind's leaves; the
+coarse and card errors are the kinds' widest and longest leaves at their shares (the lead's with no
+mix), the far forms' size the longest kind's, and the ground's undrawn leaves and height scale
+(`sward_height_scale_m`) the kinds'; a cook's provenance adds each kind's `drawn_width_scales`
+(`sward_kind_drawn_width_scale`). Shares beside the lead sum to at most 0.99, with a millionth of
+slack for their f32s. A sod's only; empty is every recipe before it, its bytes
+and its key unchanged, so `k_sward_version` does not move. The kinds' colour waits on section 41's
+reader (G245) ([a lawn of several kinds](../experiments/grass-kinds.md#9-a-lawn-of-several-kinds-g238);
+recipes in [`content/test-scenes/lawn/`](../../content/test-scenes/lawn/README.md)).
 `engine-content flora patch.flora.json patch.clusters --no-materials --sward-assets <outside-dir>`
 also writes a 256² top-view colour/normal/height/roughness set, a `distance.clusters` cut at
 20 m (projection scale 2160, 1000 px geometric/coverage thresholds, fade 0.1), and `provenance.json`.
@@ -308,6 +322,20 @@ G138's band, below):
 With `tussock_spacing_m` 0 the sod layout is the bytes it was (the variant family's pins in
 `sward_tests.cpp` hold it, and the forms tests compare a recipe spelling every new field at its
 default).
+
+**Crowns on no lattice: the pattern (G299, stage 1, 2026-12-16).** `engine.flora.Sward` 9 adds
+`crown_pattern` (`lattice`, the default, or `corners`) and four fields beside it, a tussock's only,
+each left out of the canonical text at its default, so no recipe's key or bytes move and
+`k_sward_version` does not. The solve reads a tussock's crown centres from `sward_crown_centres`
+(`sward.h`): G137's lattice in its own arithmetic, or the corner tile `crown_corners` of a set of
+sixteen, no two crowns nearer than the inhibition distance (at most 0.32 of the cell) at the mean
+density `1 / tussock_spacing_m²`, its crowns near an edge or a corner a function of that edge's or
+corner's colours alone, so they repeat exactly at whole vectors of the cell: on the tall tussock
+about 1.24 twins a crown at the cell and as many at `√2` cells, which no stand has. A crown holds the leaves a crown holds at the mean density, so a tile's leaves follow
+its crowns (the cook sizes `triangle_budget` to the set's largest tile), and a corner tile's crowns
+are never moved in from the cell's edge. Why each step is shaped as it is, the counts and the cases:
+[the grounding page](../experiments/sward-crowns-grounding.md#32-the-crown-pattern-in-the-solve).
+Placing the tiles, the classes nested and the owner's questions are later stages.
 
 **The form by site, per cell.** A `SwardFamily` names its `form` (`any`, the default, or one of the
 four); an entry names forms for every family or none (refused otherwise), and each form's density

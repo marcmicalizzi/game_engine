@@ -1215,6 +1215,142 @@ them.
 **Open.** The floor is by width; bent's leaves are short, and a long fine leaf may read as static
 for its length too (row G271 proposes it, after the owner's walk).
 
+## 9. A lawn of several kinds (G238)
+
+**Row** G238, 2026-12-16: a lawn's kinds as profiles, and a seed mix of up to four of them in one
+sward, at today's densities and band. Section 2 holds the mixes, the mowing heights and the
+counts read before; this section adds what a profile needs, read the same way (status words as
+there). Several floras refused the fetch (Flora of North America, PlantNET's eFlora, Kew GrassBase,
+eFloras' Flora of China): their figures are named only where a search returned them, as excerpts,
+and none is pinned.
+
+### The kinds, read
+
+| Kind | Leaf, length × width | Section | Habit | Colour | Source | Status |
+|---|---|---|---|---|---|---|
+| Kentucky bluegrass (*Poa pratensis*) | 5–30 cm; 0.4–4.5 mm (ssp. *pratensis* basal 1.5–4) | flat or folded; folded in the bud; tip boat-shaped, creased, two clear lines by the midrib | rhizomes | "dark green" | Go Botany; NC State TurfFiles | read |
+| the same | (1.5–)10–20(–35) cm × (1.5–)2–4 mm, "flat or folded" | | loose tufts from slender rhizomes | "soft, bright green to greyish green" | Flora of New Zealand V (2000) | read |
+| Creeping bentgrass (*Agrostis stolonifera*) | 2–10 cm × 2–5 mm | flat, "slightly folded or rolled inwards"; rolled in the bud; upper surface ridged | stolons | not stated | Go Botany; NC State TurfFiles | read |
+| Chewings fescue (*Festuca rubra* ssp. *commutata*) | the species: (2–)10(–25) cm × 0.3–0.7 mm | "elliptic to rounded or regularly hexagonal" (rolled); folded in the bud; "bristle-like with whitish cast" | caespitose, no rhizomes (the subspecies) | not stated | Flora of New Zealand V; NC State TurfFiles (fine fescues) | read |
+| Hard fescue (*Festuca trachyphylla*) | 8–30 cm, plicate, 0.4–0.6 mm wide, 0.75–1.15 mm deep, "stiffish (hard)" | folded (plicate) | densely tufted, no rhizomes | "yellowish green or bluish gray green or deep green (sometimes glaucous)" | Aiken, Dallwitz, McJannet and Consaul, *Festuca of North America* (DELTA) | read |
+| Annual bluegrass (*Poa annua*) | 1–10 cm × 1–6 mm | flat, slightly folded or rolled | tufted | Flora of China "light to dark green" | Go Botany; Flora of China | read; excerpt |
+| Perennial ryegrass (the table's) | 2–5 mm | folded in the bud; lower surface "smooth and glossy" | bunch | "bright green" | NC State TurfFiles | read |
+
+**The seed's weight and its count.** A label gives each kind's share by weight (Penn State, read:
+"Percent by weight of pure seed"). Perennial ryegrass has about 250,000 seeds a pound and Kentucky
+bluegrass about 1.5 million, and "PRG should not make up more than 20% of the mixture unless you
+want predominately a PRG stand" (Cornell, [Safe Sports Fields](https://safesportsfields.cals.cornell.edu/?p=144),
+read; its own example, 70 % ryegrass and 30 % bluegrass by weight "a 50:50 mix", does not follow
+from its counts, which give 28:72 by seed). Bluegrass at 2.2 million a pound, tall fescue 225,000 and
+creeping bentgrass 7 to 7.9 million are Michigan State and UMass tables seen as search excerpts;
+no fine fescue count was read. **So a label's shares are not the stand's**: by seed, Guelph's 60/20
+bluegrass to ryegrass is 18 to 1 at Cornell's counts, and the ryegrass, which establishes fastest, is
+the one the extension pages hold down. No count of an established lawn's composition by kind was read.
+
+**Tillers by mowing height.** Mowing lower within a kind's range raises its shoots and makes its
+leaves finer and flatter, and below its range thins it (section 2; Razmjoo and others 1995 and
+Sheffer and others 1978 seen only as excerpts: 43 bluegrass cultivars densest near a 25 mm cut, 24 %
+fewer shoots at 10 mm, leaves more horizontal as the cut falls). No count a square metre for a
+bluegrass or fescue lawn was read, so the drawn densities stay the recipe's.
+
+**The cut tip.** A mown leaf ends square at the cut (the solve's `clip_blade`, unchanged). That a
+ryegrass tip frays to a whitish end under a dull mower is common advice that no source read states;
+its colour waits on section 41 being read (G245).
+
+### The choices
+
+- **Five profiles**, appended to `k_profiles` so no existing one moves: `kentucky_bluegrass` 5–30 cm ×
+  2–4 mm (Go Botany's length; NC State's width, Flora of New Zealand's usual); `creeping_bentgrass`
+  2–10 cm × 2–5 mm; `chewings_fescue` 2–25 cm × 0.3–0.7 mm (the species', as Flora of New Zealand
+  gives it); `hard_fescue` 8–30 cm × 0.4–0.6 mm (the plicate width, as red fescue's profile takes the
+  rolled one); `annual_bluegrass` 1–10 cm × 1–6 mm. No tiller count is pinned (the counts read are a
+  green's and a red fescue amenity lawn's, both excerpts or abstracts). The section, the colour and
+  the habit stay on this page: at the floor every lawn kind is drawn wider than its own leaf
+  (below), so the section has nothing to draw yet, and the colour has no reader until G245.
+- **A mix is shares of crowns** (`Sward.mix`, up to three kinds beside `species`, the lead taking what
+  they leave): a crown is one plant of one kind, so the shares are of shoots, not of seed by weight
+  and not of area; a recipe taken from a label converts by the counts above or, lacking them, takes
+  the label's figures as the stand's and says so (the lawn recipes in `content/test-scenes/lawn/` do,
+  **chosen**). Each kind's crowns are its share rounded down and the rest to the largest remainders,
+  so a patch holds its shares to one crown (a draw a crown would miss by a few at 64 crowns: a
+  standard deviation of 3.2 crowns at a fifth), dealt by a shuffle in a stream of its own. A crown of
+  the sod layout at clumpiness 0 spreads its shoots over its own square of the patch (an eighth of a
+  metre across at 64 crowns), which stands for a rhizomatous kind's patch; a bunch kind's crown is a
+  tuft at the recipe's clumpiness. A tussock with a mix is refused (G299's crowns are another row's).
+- **Each kind draws its own leaf**: its length and width ranges, its own widening against the
+  recipe's floor (one leaf in its own `widen`, counted along its own leaves, so each kind's leaf area
+  and cover hold), and its stance where `species_habit` is on and its habit was read. The floor's rule
+  reads the lead's height (a lawn's is its cut). The levels' errors are the kinds' widest and longest
+  leaves at their shares (with no mix the lead's, as before), so the near band ends where the mix's
+  mean leaf would hand over; a kind wider than the mean steps a little coarser (below). The far
+  forms' size (the cards' feature and texel, the ground's height image) is the longest kind's.
+- **A share** is a decimal of at most two places in practice: the shares beside the lead may sum to
+  0.99, held with a millionth of slack, since three f32s miss their decimals by under 1e-7 together
+  (0.33 three times sums to 0.99000004 as f32s). Held to one crown, a share is coarse in a small
+  patch: within 1/64 at 64 crowns, 1/16 at 16, so the sports mix's 5 % of annual bluegrass is 3 crowns
+  of 64.
+- **The far form**: the cards are baked from every kind's drawn leaves in each bake group, so the card
+  is the mix as drawn; the ground's undrawn leaves are drawn kind by kind at the shares, and its height
+  image is scaled to the longest kind. The far colour is the canopy's, the same for every kind, until
+  G245 gives a kind its colour.
+
+**What a mown height does to each kind.** One cut for all (one mower): every leaf longer than it ends
+square at it, and a kind whose leaves are shorter keeps its pointed tips among the cut ones
+(bentgrass at 2 cm and annual bluegrass at 1 cm, under a 7.5 cm cut, for much of their range). At the
+engine's floor a cut lawn is short, so every kind is drawn at 5 mm: bluegrass 5/3 times its mean,
+ryegrass 1.25, the fine fescues 6.7 to 10. **So in a drawn mix the kinds differ by their number of
+drawn leaves, their lengths under the cut and their stance, not by width**, and the fine fescue of a
+Guelph lawn is a few wide leaves in the near picture (32 of 563, holding its leaf area); the kinds'
+widths show only with `species_width` or a lower `leaf_floor_mm`, which is G246's question.
+
+**The cost, worked by hand.** A lawn cut at 7.5 cm, 1,024 leaves a square metre, 16 to a crown, three
+segments (`content/test-scenes/lawn/`): a ribbon the cut reaches is 6 triangles near and 4 coarse, 8
+and 6 vertices, one that leans under the cut 5 and 3, 7 and 5, and the cards at most 96 triangles and
+192 vertices a patch. The hand count took every drawn leaf as cut; the first build (2026-12-17) found
+74 of bluegrass's 614 and 107 of Guelph's 563 leaning under 7.5 cm, so the triangles below are the
+solve's and the vertices the cooked container's (`engine-content info`, its clusters' own).
+
+| Patch | Leaves drawn | Triangles (near + coarse + cards) | Vertices | Index bytes |
+|---|---|---|---|---|
+| bluegrass alone | 614 (one in 5/3) | 3,610 + 2,382 + 96 = 6,088 | 8,705 | 73,056 |
+| Guelph's 60/20/20 | 365 + 166 + 32 = 563 | 3,271 + 2,145 + 96 = 5,512 | 7,922 | 66,144 |
+
+A patch of the mix is 9 % fewer triangles than one of its lead alone, because each kind keeps its own
+share of the leaf area at the floor; a mix is one mesh, where three kinds as families would be three
+of them. Every vertex keeps its rows (a position on the 16-bit grid, 6 bytes, the four bytes of
+section 41 and the motion rows). The cooked containers (`engine-content flora`, 2026-12-17) are
+1,051,444 bytes for bluegrass and 980,264 for Guelph's, 0.93 of it, of which the geometry is 403,703
+and 368,806 (0.91) and the two 1536 × 512 card images the rest. `sward mix: the lawn recipes cost
+what the page works by hand` pins the four recipes' triangles and both rows' leaves.
+
+**A lawn is not a patch.** The near rung hands over where its coarse rung's error is a pixel, about
+2 w f for an error of 2 w (section 8's table, f = 2,074.7 px at 3840 × 2160), and the near band costs
+the frame what its area does. Had a mix's error been its widest kind's, Guelph's ryegrass (6 mm)
+would carry the whole near band from bluegrass's 16.6 m to 24.9 m, 2.25 times the area. Worked for a
+standing eye (the ground from 3.27 m, a horizontal field of 85.5°, so a band from r1 to r2 is about
+0.746 (r2² − r1²) m²), with the coarse rung out to the cards' 25 m:
+
+| Lawn | Near band ends | Near m² × triangles | Coarse m² × triangles | In view |
+|---|---|---|---|---|
+| bluegrass alone (4 mm) | 16.6 m | 198 × 3,610 = 0.71 M | 261 × 2,382 = 0.62 M | 1.34 M |
+| Guelph's, the widest kind's band (6 mm) | 24.9 m | 455 × 3,271 = 1.49 M | 4 × 2,145 = 0.01 M | 1.50 M |
+| Guelph's, the shares' mean (3.8 mm, **built**) | 15.8 m | 178 × 3,271 = 0.58 M | 281 × 2,145 = 0.60 M | 1.18 M |
+
+So the widest kind's band would cost the lawn 12 % more triangles than bluegrass alone, and twice the
+near band's, which is the cost G258 measured (the near band's pairs, not the coarse rung's). The
+built band is the shares' mean widest leaf (`Sward.mix`'s kinds, 0.6 × 4 + 0.2 × 6 + 0.2 × 1 =
+3.8 mm), 11 % under bluegrass alone (the patches' triangles the first build's, above); the price
+is that a kind wider than the mean steps coarser at the hand-off: Guelph's ryegrass is 1.6 px
+across at 15.8 m where alone it steps at 1, a fifth of the shoots. The sports mix's band is 4.4 mm
+(18.3 m), the shaded mix's 2.4 mm (10.0 m), where chewings alone would end at 2.9 m. The cards'
+error is the shares' mean longest leaf the same way (Guelph's 0.30 m, bluegrass's own). These are
+triangles: what the frame pays is pairs and the trace, a flight's to measure (G246's).
+
+### What it does not do
+
+The kinds' colour (G245's bytes), clover and the lawn's weeds as parts (G244), a lawn's density and
+its own band (G246), the turf surface past the blades (G239), and the lawn on a mesh (G229).
+
 ## Not read
 
 | Source | What it would have given |

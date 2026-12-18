@@ -152,7 +152,6 @@ bool sward_assets(const flora::FloraFile& file, const geometry::ClusterFileData&
                                      static_cast<f64>(report.leaf_area_index), floor_parts, pixels,
                                      ground, &error))
     return false;
-  const auto* profile = flora::sward_profile(file.sward.species);
   for (const auto& item : {std::pair{"ground-colour.png", &ground.colour},
                            std::pair{"ground-normal.png", &ground.normal}}) {
     if (image::write_png(path(item.first), pixels, pixels, 4, *item.second) != io::Status::Ok) {
@@ -216,7 +215,8 @@ bool sward_assets(const flora::FloraFile& file, const geometry::ClusterFileData&
   provenance.set("foliage_px", JsonValue(static_cast<f64>(cut.foliage_px)));
   provenance.set("form_policy",
                  JsonValue("authored clump cards only; transition acceptance pending"));
-  provenance.set("ground_height_scale_m", JsonValue(static_cast<f64>(profile->length_max_m)));
+  // G238: the longest kind's leaf, which the ground's height image is scaled to.
+  provenance.set("ground_height_scale_m", JsonValue(flora::sward_height_scale_m(file.sward)));
   // G141: what the ground was composed over, and its two colours (flora.md, "Near and far").
   JsonValue under = JsonValue::object();
   under.set("form", JsonValue(std::string(form_names[static_cast<u32>(floor_form)])));
@@ -260,6 +260,13 @@ bool sward_assets(const flora::FloraFile& file, const geometry::ClusterFileData&
   // floor's leaves (`rendered_blades`) and triangles stand beside the cover above.
   provenance.set("leaf_floor_m", JsonValue(flora::sward_leaf_floor_m(file.sward)));
   provenance.set("drawn_width_scale", JsonValue(flora::sward_drawn_width_scale(file.sward)));
+  // G238: a mix's kinds are each drawn at their own scale, the lead's first (the one above).
+  if (!file.sward.mix.empty()) {
+    JsonValue scales = JsonValue::array();
+    for (u32 k = 0; k <= static_cast<u32>(file.sward.mix.size()); ++k)
+      scales.push_back(JsonValue(flora::sward_kind_drawn_width_scale(file.sward, k)));
+    provenance.set("drawn_width_scales", std::move(scales));
+  }
   provenance.set("near_triangles", JsonValue(chain.leaf_index_end / 3));
   provenance.set("triangles_all_rungs", JsonValue(report.triangles));
   provenance.set("modeled_leaf_area_m2", JsonValue(static_cast<f64>(report.leaf_area_m2)));

@@ -28,6 +28,18 @@ constexpr SwardProfile k_profiles[] = {
     // caespitose; Nardus stricta blades 4-30 cm x 0.5-1 mm, caespitose (grass-sward.md).
     {"tufted_hairgrass", .10f, .60f, .002f, .005f, 0, 0, "open panicle"},
     {"mat_grass", .04f, .30f, .0005f, .001f, 0, 0, "one-sided spike"},
+    // G238, a lawn's kinds (grass-kinds.md, "A lawn of several kinds (G238)"). Kentucky bluegrass:
+    // blades 5-30 cm (Go Botany), 2-4 mm (NC State TurfFiles; Flora of New Zealand V's usual).
+    {"kentucky_bluegrass", .05f, .30f, .002f, .004f, 0, 0, "panicle"},
+    // Creeping bentgrass: blades 2-10 cm x 2-5 mm (Go Botany; NC State TurfFiles' 2-5 mm).
+    {"creeping_bentgrass", .02f, .10f, .002f, .005f, 0, 0, "panicle"},
+    // Chewings fescue, the red fescue with no rhizomes: the species' blades 2-25 cm x 0.3-0.7 mm,
+    // round in section (Flora of New Zealand V, Festuca rubra).
+    {"chewings_fescue", .02f, .25f, .0003f, .0007f, 0, 0, "panicle"},
+    // Hard fescue: blades 8-30 cm, plicate, 0.4-0.6 mm wide (Aiken and others, DELTA).
+    {"hard_fescue", .08f, .30f, .0004f, .0006f, 0, 0, "panicle"},
+    // Annual bluegrass: blades 1-10 cm x 1-6 mm (Go Botany).
+    {"annual_bluegrass", .01f, .10f, .001f, .006f, 0, 0, "panicle"},
 };
 // G261, `species_habit` (grass-kinds.md, "A shoot that stands as its species does (G261)"): the
 // share of a leaf's length its erect sheath holds, the angle from upright at which the blade
@@ -64,6 +76,7 @@ struct Blade {
   u32 shoot =
       0;  // G255: the leaves of one shoot share it (a sliver's coarse blade stands for them)
   u32 crown = 0;  // G256: the leaves of one crown share it (`coarse_crown`'s blade stands for them)
+  u8 kind = 0;    // G238: the leaf's kind in the recipe's mix, 0 the lead
 };
 // What fit_lods scales in one coarse blade: its rows of edge pairs, and whether a pointed tip
 // follows.
@@ -279,6 +292,114 @@ f64 sward_drawn_width_scale(const Sward& params) noexcept {
              : sward_drawn_width_scale(*profile, sward_leaf_floor_m(params));
 }
 namespace {
+// G238 (grass-kinds.md, "A lawn of several kinds (G238)"): one kind a patch draws, its profile and
+// what its leaves are drawn wider by at the recipe's floor.
+struct SwardKind {
+  const SwardProfile* profile = nullptr;
+  f64 widen = 1;
+};
+// The kinds a recipe draws, the lead first, and their count: one for a recipe that names no mix,
+// whose lead is drawn exactly as before. The floor is the recipe's (its lead's height decides it).
+// Assumes the recipe is in range.
+u32 sward_kinds(const Sward& p, SwardKind (&out)[k_sward_mix_most + 1]) noexcept {
+  ENGINE_ASSERT(p.mix.size() <= k_sward_mix_most, "a mix in range");
+  const f64 floor_m = sward_leaf_floor_m(p);
+  u32 n = 0;
+  out[n++] = {sward_profile(p.species), sward_drawn_width_scale(p)};
+  for (const SwardShare& s : p.mix) {
+    const SwardProfile* profile = sward_profile(s.species);
+    out[n++] = {profile, p.species_width ? 1.0 : sward_drawn_width_scale(*profile, floor_m)};
+  }
+  return n;
+}
+// A mix in range: a sod's, at most three kinds beside the lead, each a profile named once and not
+// the lead, each share 0.01..0.99 and their sum at most 0.99, so the lead keeps at least 0.01.
+bool sward_mix_in_range(const Sward& p) noexcept {
+  if (p.mix.empty()) return true;
+  if (p.mix.size() > k_sward_mix_most || p.tussock_spacing_m > 0) return false;
+  f64 sum = 0;
+  for (u32 k = 0; k < p.mix.size(); ++k) {
+    const SwardShare& s = p.mix[k];
+    if (sward_profile(s.species) == nullptr || s.species == p.species) return false;
+    for (u32 j = 0; j < k; ++j)
+      if (p.mix[j].species == s.species) return false;
+    if (!(s.share >= .01f && s.share <= .99f)) return false;
+    sum += static_cast<f64>(s.share);
+  }
+  // Shares are written as decimals and read as f32: each is within half an f32 ulp below 1 of what
+  // was written (under 3e-8), so three are within 9e-8 of the written sum. 1e-6 of slack takes
+  // every two-decimal mix that sums to 0.99 (.33 three times, .49 and .5) and still refuses 0.991.
+  return sum <= .99 + 1e-6;
+}
+// G238: kind k's share of a patch's crowns: the mix's entry, or the lead's 1 minus their sum.
+f64 sward_kind_share(const Sward& p, u32 k) noexcept {
+  if (k > 0) return static_cast<f64>(p.mix[k - 1].share);
+  f64 lead = 1;
+  for (const SwardShare& s : p.mix)
+    lead -= static_cast<f64>(s.share);
+  return lead;
+}
+}  // namespace
+bool sward_crown_kinds(const Sward& p, Vector<u8>& out) {
+  out.clear();
+  std::string why;
+  if (!sward_in_range(p, why) || p.tussock_spacing_m > 0) return false;
+  // `solve_sward`'s leaves and crowns for a sod.
+  const u32 area = static_cast<u32>(p.cell_m * p.cell_m);
+  const u32 count = std::max(2u, static_cast<u32>(p.blades_m2 * area * p.density));
+  const u32 leaves_per_crown = p.leaves_per_tiller * p.tillers_per_clump;
+  const u32 crowns = (count + leaves_per_crown - 1) / leaves_per_crown;
+  out.assign(crowns, u8{0});
+  if (p.mix.empty()) return true;
+  // Each kind's crowns: its share of them rounded down, then one more each to the kinds with the
+  // largest remainders, the earlier kind first on a tie, so the shares hold to a crown.
+  const u32 kinds = static_cast<u32>(p.mix.size()) + 1;
+  u32 crowns_of[k_sward_mix_most + 1]{};
+  f64 rest[k_sward_mix_most + 1]{};
+  u32 given = 0;
+  for (u32 k = 0; k < kinds; ++k) {
+    const f64 exact = sward_kind_share(p, k) * static_cast<f64>(crowns);
+    crowns_of[k] = static_cast<u32>(std::floor(exact));
+    rest[k] = exact - static_cast<f64>(crowns_of[k]);
+    given += crowns_of[k];
+  }
+  for (; given < crowns; ++given) {
+    u32 best = 0;
+    for (u32 k = 1; k < kinds; ++k)
+      if (rest[k] > rest[best]) best = k;
+    ++crowns_of[best];
+    rest[best] = -1;
+  }
+  u32 at = 0;
+  for (u32 k = 0; k < kinds; ++k)
+    for (u32 j = 0; j < crowns_of[k] && at < crowns; ++j)
+      out[at++] = static_cast<u8>(k);
+  // Dealt over the patch by a shuffle from the recipe's seed and variant, a stream of its own, so
+  // no other draw of the patch moves.
+  const u64 seed = p.seed ^ (static_cast<u64>(p.variant) * 0x9e3779b97f4a7c15ull);
+  Rng deal = stream_of(seed ^ 0x6d6978ull, 1);  // "mix"
+  for (u32 i = crowns; i-- > 1;) {
+    const u32 j = static_cast<u32>(deal.next() % (static_cast<u64>(i) + 1));
+    std::swap(out[i], out[j]);
+  }
+  return true;
+}
+f64 sward_height_scale_m(const Sward& p) noexcept {
+  const SwardProfile* lead = sward_profile(p.species);
+  if (lead == nullptr) return 0;
+  f32 longest = lead->length_max_m;
+  for (const SwardShare& s : p.mix)
+    if (const SwardProfile* profile = sward_profile(s.species); profile != nullptr)
+      longest = std::max(longest, profile->length_max_m);
+  return static_cast<f64>(longest);
+}
+f64 sward_kind_drawn_width_scale(const Sward& p, u32 kind) noexcept {
+  if (sward_profile(p.species) == nullptr || !sward_mix_in_range(p)) return 1;
+  SwardKind kinds[k_sward_mix_most + 1];
+  const u32 n = sward_kinds(p, kinds);
+  return kind < n ? kinds[kind].widen : 1;
+}
+namespace {
 // G265: whether leaf `i` of a sward drawn `widen` times its species' width is one of those drawn:
 // the first, and from there the first index past each further multiple of `widen`, so
 // ceil(count / widen) leaves stand for `count` at the same leaf area. Whole by index, never by
@@ -288,7 +409,323 @@ bool sward_leaf_kept(u32 i, f64 widen) noexcept {
   return widen <= 1 || i == 0 ||
          std::floor(static_cast<f64>(i) / widen) != std::floor(static_cast<f64>(i - 1) / widen);
 }
+
+// G137's tussock layout and G299's corner tile beside it: how many leaves a patch solves, how many
+// of them are the turf between the crowns, and how many each crown holds. One function, so that
+// the solve and `sward_crown_centres` count the same crowns. A sod has no crowns here.
+struct TussockCounts {
+  u32 count = 0;         // leaves solved
+  u32 between = 0;       // of them, the turf between the crowns
+  u32 crown_blades = 0;  // of them, the crowns' own
+  u32 t_side = 1;        // the lattice's crowns a side
+  u32 per_crown = 0;     // leaves a crown
+  u32 t_crowns = 0;      // crowns
+};
+TussockCounts tussock_counts(const Sward& p, u32 corner_crowns) noexcept {
+  const u32 area = static_cast<u32>(p.cell_m * p.cell_m);
+  const bool tussock = p.tussock_spacing_m > 0;
+  const f64 cell = static_cast<f64>(p.cell_m);
+  TussockCounts c;
+  c.count = std::max(2u, static_cast<u32>(p.blades_m2 * area * p.density));
+  c.between =
+      tussock ? static_cast<u32>(static_cast<f64>(c.count) * static_cast<f64>(p.between_share)) : 0;
+  c.crown_blades = c.count - c.between;
+  c.t_side = tussock
+                 ? std::max(1u, static_cast<u32>(cell / static_cast<f64>(p.tussock_spacing_m) + .5))
+                 : 1u;
+  c.per_crown = (c.crown_blades + c.t_side * c.t_side - 1) / (c.t_side * c.t_side);
+  c.t_crowns = tussock ? (c.crown_blades + c.per_crown - 1) / c.per_crown : 0;
+  if (tussock && p.crown_pattern == CrownPattern::corners) {
+    // G299 (sward-crowns-grounding.md, section 3.2): a crown holds what a crown holds at the mean
+    // density, 1 / spacing^2, and a tile solves the crowns its pattern placed, so its leaves follow
+    // its crowns and the set's mean is the lattice's. The turf between is the lattice's.
+    const f64 spacing = static_cast<f64>(p.tussock_spacing_m);
+    c.per_crown = std::max(
+        1u, static_cast<u32>(static_cast<f64>(c.crown_blades) * spacing * spacing / (cell * cell) +
+                             .5));
+    c.t_crowns = corner_crowns;
+    c.crown_blades = corner_crowns * c.per_crown;
+    c.count = std::max(2u, c.crown_blades + c.between);
+    c.between = c.count - c.crown_blades;
+  }
+  return c;
+}
+
+// ---- G299, the corner tiles (sward-crowns-grounding.md, section 3.2) ----------------------------
+// The construction, in one cell of side `cell` (half `h`) and the inhibition distance `d`:
+//  - a vertex's pattern stands in the square of side `cell` round it, at least d/2 inside it, so
+//    two vertices' patterns are at least d apart and need not know each other;
+//  - what is left is a band d wide along every line through the cells' middles. Within d/2 of an
+//    edge the band is that edge's seam, a function of the edge's two corners: thrown against both
+//    corners' patterns, and kept at least d/2 off the two diagonals through each of its vertices,
+//    so the four seams round a vertex, which do not know each other, stay d apart;
+//  - the rest of the bands in a cell, at least d/2 from its every edge, is the cell's cross: it
+//    knows its four corners and so its four seams, and a neighbour's cross is d away.
+// The page's first form took the seams to d from the edge; two seams round one vertex then came
+// within sqrt(2) (h - 3d/2) of each other, under d for every d over 0.2265 of the cell, the tall
+// tussock's 0.30 among them. The diagonals' margin leaves four slivers a seam with no crown, legs
+// d (1 + 1/sqrt 2) - h where that is positive: 7.3e-5 m^2 each at the tall tussock's, none at the
+// short tussock's.
+constexpr f64 k_inv_sqrt2 = .70710678118654752440;
+constexpr u32 k_crown_restarts = 8;  // fills of a region tried before its shortfall stands
+constexpr u32 k_crown_throws = 256;  // throws for one crown within one fill
+constexpr u64 k_crown_salt = 0x63726f776e706174ull;
+struct TileSpec {
+  f64 cell = 1, half = .5, d = .3, lambda = 4, core = 0, clump_share = 0, clump_m = 0;
+  u64 seed = 1;
+};
+struct P2 {
+  f64 u = 0, v = 0;
+  bool offspring = false;
+};
+// A count with the mean `expected`: its floor, and one more with the fraction's chance.
+u32 stochastic_count(f64 expected, Rng& rng) {
+  const f64 whole = std::floor(expected);
+  return static_cast<u32>(whole) + (rng.unit() < expected - whole ? 1u : 0u);
+}
+bool too_near(const Vector<P2>& crowns, f64 u, f64 v, f64 limit_sq) {
+  for (const P2& c : crowns) {
+    const f64 du = c.u - u, dv = c.v - v;
+    if (du * du + dv * dv < limit_sq) return true;
+  }
+  return false;
+}
+// Fills a region with `asked` crowns by random sequential throws in its box [lo, hi]^2 held to
+// `inside`: a crown is kept where nothing of `fixed` and nothing it placed is nearer than d, or,
+// for an offspring, than the crowns' hard core. Up to k_crown_restarts fills, each from its own
+// stream; the first that holds `asked` stands, else the one that held most.
+template <class Inside>
+void fill_region(const TileSpec& s, u64 key, u32 asked, f64 lo_u, f64 hi_u, f64 lo_v, f64 hi_v,
+                 const Vector<P2>& fixed, const Inside& inside, Vector<P2>& out) {
+  out.clear();
+  if (asked == 0) return;
+  Vector<P2> trial;
+  for (u32 restart = 0; restart < k_crown_restarts; ++restart) {
+    Rng rng = stream_of(s.seed ^ k_crown_salt, hash_combine(key, restart));
+    trial.clear();
+    for (u32 n = 0; n < asked; ++n) {
+      const bool offspring = !trial.empty() && rng.unit() < s.clump_share;
+      P2 parent{};
+      if (offspring) parent = trial[static_cast<u32>(rng.next() % trial.size())];
+      const f64 limit_sq = offspring ? s.core * s.core : s.d * s.d;
+      for (u32 t = 0; t < k_crown_throws; ++t) {
+        f64 u = 0, v = 0;
+        if (offspring) {
+          const f64 du = rng.symmetric() * s.clump_m, dv = rng.symmetric() * s.clump_m;
+          if (du * du + dv * dv > s.clump_m * s.clump_m) continue;
+          u = parent.u + du;
+          v = parent.v + dv;
+        } else {
+          u = lo_u + (hi_u - lo_u) * rng.unit();
+          v = lo_v + (hi_v - lo_v) * rng.unit();
+        }
+        if (!inside(u, v) || too_near(fixed, u, v, limit_sq) || too_near(trial, u, v, limit_sq))
+          continue;
+        trial.push_back(P2{u, v, offspring});
+        break;
+      }
+    }
+    if (trial.size() > out.size()) out = trial;
+    if (out.size() == asked) return;
+  }
+}
+u64 crown_key(u64 kind, u64 a, u64 b = 0, u64 c = 0, u64 e = 0) {
+  return hash_combine(hash_combine(hash_combine(hash_combine(kind, a), b), c), e);
+}
+// One vertex's pattern for colour `colour`, in the vertex's frame (u along x, v along z).
+void corner_pattern(const TileSpec& s, u32 colour, Vector<P2>& out) {
+  const f64 reach = s.half - s.d * .5;
+  Rng count_rng = stream_of(s.seed ^ k_crown_salt, crown_key(1, colour));
+  const u32 asked = stochastic_count(s.lambda * (s.cell - s.d) * (s.cell - s.d), count_rng);
+  const Vector<P2> none;
+  fill_region(
+      s, crown_key(2, colour), asked, -reach, reach, -reach, reach, none,
+      [reach](f64 u, f64 v) { return u >= -reach && u <= reach && v >= -reach && v <= reach; },
+      out);
+}
+// The legs of the slivers the diagonals' margin takes from a seam, 0 where it takes none.
+f64 seam_sliver(const TileSpec& s) { return std::max(0.0, s.d * (1 + k_inv_sqrt2) - s.half); }
+// One edge's seam, in the edge's frame: u along the edge from its first vertex (`a`, at -h) to its
+// second (`b`, at +h), v across it; `orientation` 0 for an edge along x, 1 along z. `ca`, `cb`:
+// the two vertices' patterns in their own frames. `asked` returns what it asked for.
+void seam_pattern(const TileSpec& s, u32 orientation, u32 a, u32 b, const Vector<P2>& ca,
+                  const Vector<P2>& cb, Vector<P2>& out, u32& asked) {
+  Vector<P2> fixed;
+  // A vertex frame's x and z are the edge frame's u and v along x, and v and u along z.
+  for (const P2& c : ca)
+    fixed.push_back(orientation == 0 ? P2{c.u - s.half, c.v, c.offspring}
+                                     : P2{c.v - s.half, c.u, c.offspring});
+  for (const P2& c : cb)
+    fixed.push_back(orientation == 0 ? P2{c.u + s.half, c.v, c.offspring}
+                                     : P2{c.v + s.half, c.u, c.offspring});
+  const f64 r = s.d * .5, margin = s.d * k_inv_sqrt2, sliver = seam_sliver(s);
+  Rng count_rng = stream_of(s.seed ^ k_crown_salt, crown_key(3, orientation, a, b));
+  asked = stochastic_count(s.lambda * (s.d * s.d - 2 * sliver * sliver), count_rng);
+  const f64 h = s.half;
+  fill_region(
+      s, crown_key(4, orientation, a, b), asked, -r, r, -r, r, fixed,
+      [r, h, margin](f64 u, f64 v) {
+        const f64 au = u < 0 ? -u : u, av = v < 0 ? -v : v;
+        return au <= r && av <= r && h - au - av >= margin;
+      },
+      out);
+}
 }  // namespace
+
+f64 sward_crown_inhibition_m(const Sward& params) noexcept {
+  return params.crown_inhibition_m > 0 ? static_cast<f64>(params.crown_inhibition_m)
+                                       : 2.5 * static_cast<f64>(params.clump_radius_m);
+}
+
+namespace {
+// G299: whether the inhibition distance in use fits the construction: at most 0.32 of the cell and
+// covering at most 0.4 of the ground at the mean density, lambda pi (d/2)^2, which random
+// sequential throws fill well short of their limit. Past (2 + sqrt 2)^-1 = 0.293 of the cell a
+// seam loses four slivers of leg t = d (1 + 1/sqrt 2) - cell/2 to the diagonals' margin; at 0.32
+// they take 4 t^2 = 0.0086 of the cell, and past sqrt 2 - 1 = 0.414 they meet and leave a grid of
+// holes at the edges' middles (27 % of the cell empty at 0.45; sward-crowns-grounding.md, 3.2).
+constexpr f64 k_crown_inhibition_cap = .32;
+bool crown_inhibition_fits(const Sward& p) noexcept {
+  const f64 d = sward_crown_inhibition_m(p), spacing = static_cast<f64>(p.tussock_spacing_m);
+  return spacing > 0 && d <= static_cast<f64>(p.cell_m) * k_crown_inhibition_cap &&
+         d * d * k_pi * .25 <= .4 * spacing * spacing;
+}
+}  // namespace
+
+bool sward_crown_centres(const Sward& p, Vector<SwardCrown>& out, SwardCrownReport* report,
+                         Vector<SwardCrown>* known, std::string* error) {
+  out.clear();
+  if (report != nullptr) *report = {};
+  if (known != nullptr) known->clear();
+  std::string why;
+  if (!sward_in_range(p, why) || p.tussock_spacing_m == 0) {
+    if (error != nullptr) *error = why.empty() ? "engine.flora.Sward has no crowns (a sod)" : why;
+    return false;
+  }
+  const f64 cell = static_cast<f64>(p.cell_m), half = cell * .5;
+  if (p.crown_pattern == CrownPattern::lattice) {
+    // G137's lattice, in the solve's own arithmetic (it reads its crowns from here), so a recipe
+    // that names no pattern draws the bits it did.
+    const TussockCounts c = tussock_counts(p, 0);
+    const u64 seed = p.seed ^ (static_cast<u64>(p.variant) * 0x9e3779b97f4a7c15ull);
+    const f64 crown_r = static_cast<f64>(p.clump_radius_m);
+    for (u32 crown = 0; crown < c.t_crowns; ++crown) {
+      Rng crng = stream_of(seed ^ 0x7475737365ull, crown + 1);
+      const f64 s = cell / c.t_side;
+      const f64 slack = std::max(0.0, s - 2 * crown_r) * .4;
+      SwardCrown k;
+      k.x = (crown % c.t_side + .5) * s - half + crng.symmetric() * slack;
+      k.z = (crown / c.t_side + .5) * s - half + crng.symmetric() * slack;
+      out.push_back(k);
+    }
+    if (report != nullptr) report->asked = report->placed = out.size();
+    return true;
+  }
+  TileSpec s;
+  s.cell = cell;
+  s.half = half;
+  s.d = sward_crown_inhibition_m(p);
+  const f64 spacing = static_cast<f64>(p.tussock_spacing_m);
+  s.lambda = 1.0 / (spacing * spacing);
+  s.core = 2 * static_cast<f64>(p.clump_radius_m);
+  s.clump_share = static_cast<f64>(p.crown_clump_share);
+  s.clump_m = p.crown_clump_m > 0 ? static_cast<f64>(p.crown_clump_m)
+                                  : 3 * static_cast<f64>(p.clump_radius_m);
+  s.seed = p.seed;  // never the variant: every tile of the set shares its corners and seams
+  // The corners' colours, c00 at (-h, -h), c10 at (+h, -h), c01 at (-h, +h), c11 at (+h, +h).
+  u32 colour[4] = {0, 0, 0, 0};
+  for (u32 k = 0, rest = p.crown_corners; k < 4; ++k, rest /= k_sward_crown_colours)
+    colour[k] = rest % k_sward_crown_colours;
+  Vector<P2> corner[4];
+  for (u32 k = 0; k < 4; ++k)
+    corner_pattern(s, colour[k], corner[k]);
+  const auto put = [&](f64 x, f64 z, SwardCrownRegion region, bool offspring, bool own) {
+    SwardCrown k;
+    k.x = x;
+    k.z = z;
+    k.region = region;
+    k.offspring = offspring;
+    if (own)
+      out.push_back(k);
+    else if (known != nullptr)
+      known->push_back(k);
+  };
+  // A vertex's crowns are this cell's where they stand on the cell's side of it, decided from the
+  // crown's own offset, so that the four cells round the vertex share them out exactly.
+  for (u32 k = 0; k < 4; ++k) {
+    const f64 sx = (k & 1u) != 0 ? 1.0 : -1.0, sz = (k & 2u) != 0 ? 1.0 : -1.0;
+    for (const P2& c : corner[k]) {
+      const bool own = (sx < 0 ? c.u >= 0 : c.u < 0) && (sz < 0 ? c.v >= 0 : c.v < 0);
+      put(sx * half + c.u, sz * half + c.v, SwardCrownRegion::corner, c.offspring, own);
+    }
+  }
+  // The four edges: bottom (z = -h, c00 to c10) and top (z = +h, c01 to c11) along x; left
+  // (x = -h, c00 to c01) and right (x = +h, c10 to c11) along z. The cell is on the edge's +v side
+  // for the bottom and the left, its -v side for the top and the right.
+  struct Edge {
+    u32 orientation, a, b;
+    f64 at;
+    bool cell_on_plus;
+  };
+  const Edge edges[4] = {{0, 0, 1, -half, true},
+                         {0, 2, 3, half, false},
+                         {1, 0, 2, -half, true},
+                         {1, 1, 3, half, false}};
+  Vector<P2> seam[4];
+  u32 seam_short[4] = {0, 0, 0, 0};
+  for (u32 e = 0; e < 4; ++e) {
+    const Edge& edge = edges[e];
+    u32 asked = 0;
+    seam_pattern(s, edge.orientation, colour[edge.a], colour[edge.b], corner[edge.a],
+                 corner[edge.b], seam[e], asked);
+    seam_short[e] = asked - seam[e].size();
+    for (const P2& c : seam[e]) {
+      const bool own = edge.cell_on_plus ? c.v >= 0 : c.v < 0;
+      if (edge.orientation == 0)
+        put(c.u, edge.at + c.v, SwardCrownRegion::seam, c.offspring, own);
+      else
+        put(edge.at + c.v, c.u, SwardCrownRegion::seam, c.offspring, own);
+    }
+  }
+  // The cross knows every crown of its four corners and four seams, in the cell's frame.
+  Vector<P2> fixed;
+  for (u32 k = 0; k < 4; ++k) {
+    const f64 sx = (k & 1u) != 0 ? 1.0 : -1.0, sz = (k & 2u) != 0 ? 1.0 : -1.0;
+    for (const P2& c : corner[k])
+      fixed.push_back(P2{sx * half + c.u, sz * half + c.v, c.offspring});
+  }
+  for (u32 e = 0; e < 4; ++e)
+    for (const P2& c : seam[e])
+      fixed.push_back(edges[e].orientation == 0 ? P2{c.u, edges[e].at + c.v, c.offspring}
+                                                : P2{edges[e].at + c.v, c.u, c.offspring});
+  const f64 r = s.d * .5, reach = half - r;
+  Rng count_rng = stream_of(s.seed ^ k_crown_salt, crown_key(5, p.crown_corners));
+  u32 asked = stochastic_count(s.lambda * (2 * s.d * (cell - s.d) - s.d * s.d), count_rng);
+  // A seam's shortfall is its two cells' to make up, each crown with an even chance in each, so
+  // the field's mean density holds.
+  u32 carried = 0;
+  for (u32 e = 0; e < 4; ++e)
+    for (u32 n = 0; n < seam_short[e]; ++n)
+      carried += count_rng.unit() < .5 ? 1u : 0u;
+  asked += carried;
+  Vector<P2> cross;
+  fill_region(
+      s, crown_key(6, p.crown_corners), asked, -reach, reach, -reach, reach, fixed,
+      [r, reach](f64 u, f64 v) {
+        const f64 au = u < 0 ? -u : u, av = v < 0 ? -v : v;
+        return au <= reach && av <= reach && (au <= r || av <= r);
+      },
+      cross);
+  for (const P2& c : cross)
+    put(c.u, c.v, SwardCrownRegion::cross, c.offspring, true);
+  if (report != nullptr) {
+    report->asked = asked;
+    report->placed = out.size();
+    report->carried = carried;
+    report->short_of = asked - cross.size();
+  }
+  return true;
+}
 bool sward_in_range(const Sward& p, std::string& error) {
   const char* field = nullptr;
   if (sward_profile(p.species) == nullptr)
@@ -303,6 +740,10 @@ bool sward_in_range(const Sward& p, std::string& error) {
     field = "coarse_crown and shared_base (each needs sliver)";
   else if (p.species_habit && sward_habit(p.species) == nullptr)
     field = "species_habit (red_fescue, bent or mat_grass)";
+  else if (!sward_mix_in_range(p))  // G238
+    field =
+        "mix (a sod's, at most 3 profiles besides species, each named once, each share "
+        "0.01..0.99 and their sum at most 0.99)";
   else if (!(p.leaf_floor_mm == 0 ||
              (p.leaf_floor_mm >= k_sward_leaf_floor_min_mm && p.leaf_floor_mm <= 16.0f)))
     field = "leaf_floor_mm (0, or 2.5..16)";  // G298: under the owner's finest leaf is refused
@@ -347,6 +788,28 @@ bool sward_in_range(const Sward& p, std::string& error) {
     field = "triangle_budget (0..100000)";
   else if (p.card_px < 32 || p.card_px > 256 || (p.card_px & (p.card_px - 1)) != 0)
     field = "card_px (power of two 32..256)";
+  // G299 (sward-crowns-grounding.md, section 3.2): the crown pattern's fields, a tussock's only.
+  else if (p.crown_pattern == CrownPattern::corners && p.tussock_spacing_m == 0)
+    field = "crown_pattern (corners is a tussock's only)";
+  else if (p.crown_pattern == CrownPattern::corners && p.clump_radius_m == 0)
+    field = "crown_pattern (corners needs a clump_radius_m above 0)";  // else d is 0
+  else if (p.crown_pattern != CrownPattern::corners &&
+           (p.crown_inhibition_m != 0 || p.crown_clump_share != 0 || p.crown_clump_m != 0 ||
+            p.crown_corners != 0))
+    field = "crown_inhibition_m, crown_clump_share, crown_clump_m, crown_corners (corners only)";
+  else if (!(p.crown_inhibition_m == 0 || (p.crown_inhibition_m >= 2 * p.clump_radius_m &&
+                                           p.crown_inhibition_m <= p.tussock_spacing_m)))
+    field = "crown_inhibition_m (0, or 2 clump_radius_m..tussock_spacing_m)";
+  else if (p.crown_pattern == CrownPattern::corners && !crown_inhibition_fits(p))
+    field = "crown_inhibition_m (at most 0.32 of the cell, covering at most 0.4 of the ground)";
+  else if (!(p.crown_clump_share >= 0 && p.crown_clump_share <= .9f))
+    field = "crown_clump_share (0..0.9)";
+  else if (!(p.crown_clump_m == 0 ||
+             (static_cast<f64>(p.crown_clump_m) >= sward_crown_inhibition_m(p) &&
+              p.crown_clump_m <= 1)))
+    field = "crown_clump_m (0, or crown_inhibition_m..1)";
+  else if (p.crown_corners >= k_sward_crown_tiles)
+    field = "crown_corners (0..15)";
   if (field != nullptr) {
     error = std::string("engine.flora.Sward invalid ") + field;
     return false;
@@ -366,17 +829,55 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
     if (error) *error = why;
     return false;
   }
-  const auto& profile = *sward_profile(p.species);
-  const SwardHabit* habit = p.species_habit ? sward_habit(p.species) : nullptr;  // G261
+  // G238: the patch's kinds, the lead first (one with no mix), and each crown's kind.
+  SwardKind kinds[k_sward_mix_most + 1];
+  const u32 kind_count = sward_kinds(p, kinds);
+  Vector<u8> crown_kind;  // empty with no mix: every leaf the lead's, and no draw made
+  if (!p.mix.empty() && !sward_crown_kinds(p, crown_kind)) {
+    if (error) *error = "engine.flora.Sward invalid mix";
+    return false;
+  }
+  const u32 lpc = p.leaves_per_tiller * p.tillers_per_clump;  // a sod's crown, as below
+  const auto leaf_kind = [&crown_kind, lpc](u32 leaf) -> u32 {
+    return crown_kind.empty() ? 0u : crown_kind[leaf / lpc];
+  };
+  // The longest leaf of any kind, which the far forms must hold, and the widest and longest leaf
+  // the levels' errors are set by: the lead's with no mix, and a mix's kinds' at their shares, so a
+  // fifth of wide ryegrass in a bluegrass lawn does not carry the whole near band half as far again
+  // (grass-kinds.md, "The cost, worked by hand"); its own leaves step a little coarser.
+  f32 longest = 0;
+  f64 mean_widest = 0, mean_longest = 0;
+  for (u32 k = 0; k < kind_count; ++k) {
+    longest = std::max(longest, kinds[k].profile->length_max_m);
+    mean_widest += sward_kind_share(p, k) * static_cast<f64>(kinds[k].profile->width_max_m);
+    mean_longest += sward_kind_share(p, k) * static_cast<f64>(kinds[k].profile->length_max_m);
+  }
+  const f32 band_width =
+      kind_count == 1 ? kinds[0].profile->width_max_m : static_cast<f32>(mean_widest);
+  const f32 band_length = kind_count == 1 ? longest : static_cast<f32>(mean_longest);
   const u32 area = static_cast<u32>(p.cell_m * p.cell_m);
-  const u32 count = std::max(2u, static_cast<u32>(p.blades_m2 * area * p.density));
+  // G137's tussock layout, or G299's corner tile, whose crowns come first: its leaves follow them.
+  const bool tussock = p.tussock_spacing_m > 0;
+  const bool corners = tussock && p.crown_pattern == CrownPattern::corners;
+  Vector<SwardCrown> crown_at;
+  if (tussock && !sward_crown_centres(p, crown_at, nullptr, nullptr, error)) return false;
+  const TussockCounts layout = tussock_counts(p, crown_at.size());
+  const u32 count = layout.count;
   // G265: a profile finer than the near leaf's floor draws one leaf in `widen` at `widen` times its
   // width (grass-kinds.md, "A near blade no finer than the eye can hold (G265)"). Every leaf is
-  // still solved, so those drawn are the leaves they were, wider.
-  const f64 widen = sward_drawn_width_scale(p);
+  // still solved, so those drawn are the leaves they were, wider. G238: each kind of a mix keeps
+  // its own one in `widen` by its own leaves' order, which with one kind is the leaf's index.
+  bool widened = false;
+  for (u32 k = 0; k < kind_count; ++k)
+    widened = widened || kinds[k].widen > 1;
   u32 drawn = 0;
-  for (u32 i = 0; i < count; ++i)
-    drawn += sward_leaf_kept(i, widen) ? 1u : 0u;
+  {
+    u32 seen[k_sward_mix_most + 1]{};
+    for (u32 i = 0; i < count; ++i) {
+      const u32 k = leaf_kind(i);
+      drawn += sward_leaf_kept(seen[k]++, kinds[k].widen) ? 1u : 0u;
+    }
+  }
   const u32 group_side = 4u * static_cast<u32>(p.cell_m);
   const u32 groups = group_side * group_side;
   // A cut leaf can have one extra end triangle. Budget conservatively before allocating.
@@ -420,15 +921,13 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
   // `per_crown` of the first `crown_blades` blades, and the rest spread between them as short turf.
   // A crown moves at most 0.4 of what the spacing leaves beyond its radius, so neighbours' roots
   // stay at least a fifth of (spacing - 2 radius) apart. The sod layout below is untouched.
-  const bool tussock = p.tussock_spacing_m > 0;
-  const u32 between =
-      tussock ? static_cast<u32>(static_cast<f64>(count) * static_cast<f64>(p.between_share)) : 0;
-  const u32 crown_blades = count - between;
-  const u32 t_side =
-      tussock ? std::max(1u, static_cast<u32>(cell / static_cast<f64>(p.tussock_spacing_m) + .5))
-              : 1u;
-  const u32 per_crown = (crown_blades + t_side * t_side - 1) / (t_side * t_side);
-  const u32 t_crowns = tussock ? (crown_blades + per_crown - 1) / per_crown : 0;
+  // G299: a corner tile's crowns stand where `sward_crown_centres` put them, as many as it placed,
+  // each holding the leaves a crown holds at the mean density (`tussock_counts`).
+  const u32 between = layout.between;
+  const u32 crown_blades = layout.crown_blades;
+  const u32 per_crown = layout.per_crown;
+  const u32 t_crowns = layout.t_crowns;
+  ENGINE_ASSERT(!tussock || crown_at.size() == t_crowns, "a crown centre for every crown");
   const f64 crown_r = static_cast<f64>(p.clump_radius_m);
   // G255: a sliver sward's shoots (its coarse blades): a sod's tillers, a tussock's tillers by
   // crown, and each leaf of the turf between its own. Exact for a sod; for a tussock at most a few
@@ -438,7 +937,7 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
   if (p.sliver) {
     const u32 all_shoots = tussock ? t_crowns * crown_shoots + between : (count + lpt - 1) / lpt;
     // G265: a widened sward draws no more shoots than leaves.
-    const u32 shoots = widen > 1 ? std::min(drawn, all_shoots) : all_shoots;
+    const u32 shoots = widened ? std::min(drawn, all_shoots) : all_shoots;
     const u32 sliver_triangles = (drawn + shoots) * (1 + cut_extra) + groups * 6;
     if (sliver_triangles > budget) {
       out = {};
@@ -476,14 +975,11 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
       const u32 local = i - crown * per_crown;
       leaf = local % p.leaves_per_tiller;
       const u32 tiller = local / p.leaves_per_tiller;
-      Rng crng = stream_of(seed ^ 0x7475737365ull, crown + 1);
       Rng trng = stream_of(seed ^ 0x74696c6c6572ull, (static_cast<u64>(crown) << 20) + tiller + 1);
       b.shoot = crown * crown_shoots + tiller;
       b.crown = crown;
-      const f64 s = cell / t_side;
-      const f64 slack = std::max(0.0, s - 2 * crown_r) * .4;
-      const D3 centre{(crown % t_side + .5) * s - half + crng.symmetric() * slack, 0,
-                      (crown / t_side + .5) * s - half + crng.symmetric() * slack};
+      // G137's lattice point and its jitter, or G299's corner tile's crown (`sward_crown_centres`).
+      const D3 centre{crown_at[crown].x, 0, crown_at[crown].z};
       shoot_angle = trng.unit() * 2 * k_pi;
       const f64 radius = std::sqrt(trng.unit()) * crown_r;
       // The raised base: a dome over the crown, its rim at the ground.
@@ -507,6 +1003,10 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
     const f64 grow =
         turf ? static_cast<f64>(p.between_growth) * rng.unit()
              : lerp(static_cast<f64>(p.growth_min), static_cast<f64>(p.growth), rng.unit());
+    // G238: the leaf's kind (its crown's) gives its ranges and its stance; the draws are the same.
+    b.kind = static_cast<u8>(leaf_kind(i));
+    const SwardProfile& profile = *kinds[b.kind].profile;
+    const SwardHabit* habit = p.species_habit ? sward_habit(profile.name) : nullptr;  // G261
     b.length =
         lerp(static_cast<f64>(profile.length_min_m), static_cast<f64>(profile.length_max_m), grow);
     b.width = lerp(static_cast<f64>(profile.width_min_m), static_cast<f64>(profile.width_max_m),
@@ -543,8 +1043,11 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
   // Roots belong to the cell; foliage may overhang it. Confining the entire leaf created bald
   // seams between tiled stands. Actual mesh bounds include the overhang for culling/streaming.
   // Translate a whole crown at a boundary so individual shoots keep their shared roots.
+  // G299: never a corner tile's crown, whose centre is its pattern's and is held d from every other
+  // across the cell's edges: its roots may stand over the edge, as its leaves do, and the cell
+  // beside it draws no crown there.
   const u32 groups_of_roots = tussock ? t_crowns + between : crowns;
-  for (u32 crown = 0; crown < groups_of_roots; ++crown) {
+  for (u32 crown = corners ? t_crowns : 0u; crown < groups_of_roots; ++crown) {
     u32 first = crown * leaves_per_crown, end = std::min(count, first + leaves_per_crown);
     if (tussock) {
       first = crown < t_crowns ? crown * per_crown : crown_blades + (crown - t_crowns);
@@ -567,16 +1070,19 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
     }
   }
   // G265: the leaves drawn, each `widen` times as wide, in their order (a crown's and a shoot's
-  // leaves stay contiguous for the coarse rung). From here a leaf is one of these.
-  if (widen > 1) {
+  // leaves stay contiguous for the coarse rung). From here a leaf is one of these. G238: each kind
+  // by its own `widen` and its own leaves' order, as `drawn` was counted.
+  if (widened) {
     u32 kept = 0;
+    u32 seen[k_sward_mix_most + 1]{};
     for (u32 i = 0; i < count; ++i) {
-      if (!sward_leaf_kept(i, widen)) continue;
+      const u32 k = blades[i].kind;
+      if (!sward_leaf_kept(seen[k]++, kinds[k].widen)) continue;
       if (kept != i) {
         blades[kept] = blades[i];
         axes[kept] = std::move(axes[i]);
       }
-      blades[kept].width *= widen;
+      blades[kept].width *= kinds[k].widen;
       ++kept;
     }
     blades.resize(kept);
@@ -656,8 +1162,9 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
   // G265: the species' widest leaf, not the drawn one, so a widened sward hands its near leaves to
   // the coarse rung where its species' did, and that rung's blades (a shoot's or a crown's summed
   // width) are the ones the owner walked; only the near side of the step moves, toward them.
-  coarse.error = profile.width_max_m * 2;
-  coarse.feature_m = profile.length_max_m;
+  // G238: of a mix, its kinds' widest leaf at their shares (`band_width`; the lead's with no mix).
+  coarse.error = band_width * 2;
+  coarse.feature_m = longest;
   // Empty jobs distinguish a geometric rung from baked impostors in the sward build.
   // Keep every shoot and its width. Removing leaves from unrelated crowns made sparse
   // patches shift across the LOD boundary; reduce curve sampling instead.
@@ -701,8 +1208,8 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
   coarse.parent_of_element.assign(elements, 0u);  // every group's ribbons stand under the cards
   chain.levels.push_back(std::move(coarse));
   TreeLevel cards;
-  cards.error = std::max(.05f, profile.length_max_m * .5f);
-  cards.feature_m = profile.length_max_m;
+  cards.error = std::max(.05f, band_length * .5f);
+  cards.feature_m = longest;
   cards.tile_px = p.card_px;
   cards.alpha_cutoff = p.card_cutoff;
   cards.columns = group_side * 3;
@@ -776,7 +1283,7 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
   for (u32 i = near_end; i < out.indices.size(); ++i)
     cards.indices.push_back(out.indices[i]);
   out.indices.resize(near_end);
-  cards.texel_m = profile.length_max_m / (2 * p.card_px);
+  cards.texel_m = longest / (2 * p.card_px);
   cards.parallax_m = cards.error;
   chain.levels.push_back(std::move(cards));
   if (p.fit_lods) fit_lods(out, chain, coarse_first_vertex, shapes);
@@ -1070,8 +1577,9 @@ bool bake_sward_ground_over(const Sward& params, const assets::MeshData& mesh,
                             u32 pixels, SwardGround& out, std::string* error) {
   out = {};
   const SwardProfile* profile = sward_profile(params.species);
-  if (profile == nullptr || mesh.materials.empty() || pixels < 8 || pixels > 4096) {
-    if (error) *error = "sward ground: needs a solved sward and 8..4096 pixels";
+  if (profile == nullptr || !sward_mix_in_range(params) || mesh.materials.empty() || pixels < 8 ||
+      pixels > 4096) {
+    if (error) *error = "sward ground: needs a solved sward, a mix in range and 8..4096 pixels";
     return false;
   }
   const f64 shares = bed.mix.thatch + bed.mix.moss + bed.mix.soil;
@@ -1101,31 +1609,61 @@ bool bake_sward_ground_over(const Sward& params, const assets::MeshData& mesh,
   // are the profile's, their lengths as seen from above half its grown range.
   const f64 undrawn = std::max(0.0, canopy_lai - drawn_lai);
   out.live_target = 1 - det::exp(-k_sward_extinction * undrawn);
+  // G238: a mix's undrawn leaves are its kinds' at their shares (of the shoots, so of the leaves),
+  // each kind by a draw of a stream of its own; the leaf area they share is the shares' mean.
+  SwardKind kinds[k_sward_mix_most + 1];
+  const u32 kind_count = sward_kinds(params, kinds);
+  f64 kind_share[k_sward_mix_most + 1]{};
+  for (u32 k = 0; k < kind_count; ++k)
+    kind_share[k] = sward_kind_share(params, k);
+  const auto half_length = [&kinds](u32 k, bool longest) {
+    return .5 * static_cast<f64>(longest ? kinds[k].profile->length_max_m
+                                         : kinds[k].profile->length_min_m);
+  };
+  f64 leaf_area = 0;
+  for (u32 k = 0; k < kind_count; ++k)
+    leaf_area += kind_share[k] * .25 *
+                 (static_cast<f64>(kinds[k].profile->width_min_m) +
+                  static_cast<f64>(kinds[k].profile->width_max_m)) *
+                 (half_length(k, false) + half_length(k, true));
   const f64 w0 = static_cast<f64>(profile->width_min_m),
             w1 = static_cast<f64>(profile->width_max_m);
   const f64 l0 = .5 * static_cast<f64>(profile->length_min_m);
   const f64 l1 = .5 * static_cast<f64>(profile->length_max_m);
-  const f64 leaf_area = .25 * (w0 + w1) * (l0 + l1);
+  if (kind_count == 1) leaf_area = .25 * (w0 + w1) * (l0 + l1);  // today's arithmetic, to the bit
   const u32 leaves =
       out.live_target > 0
           ? static_cast<u32>(
                 -det::log(1 - std::min(out.live_target, .999)) * cell_m * cell_m / leaf_area + .5)
           : 0u;
   struct Leaf {
-    f64 above, cx, cy, angle, half, width, tone;
+    f64 above, cx, cy, angle, half, width, tone, top;
   };
   Vector<Leaf> live;
   live.reserve(leaves);
   Rng lr = stream_of(bed.seed ^ 0x6c697665ull, 1);
+  Rng kr = stream_of(bed.seed ^ 0x6b696e64ull, 1);  // "kind": drawn only for a mix
   for (u32 k = 0; k < leaves; ++k) {
+    f64 a0 = w0, a1 = w1, h0 = l0, h1 = l1;
+    if (kind_count > 1) {
+      const f64 u = kr.unit();
+      u32 kind = 0;
+      for (f64 below = kind_share[0]; kind + 1 < kind_count && u >= below;)
+        below += kind_share[++kind];
+      a0 = static_cast<f64>(kinds[kind].profile->width_min_m);
+      a1 = static_cast<f64>(kinds[kind].profile->width_max_m);
+      h0 = half_length(kind, false);
+      h1 = half_length(kind, true);
+    }
     Leaf leaf;
     leaf.above = lr.unit() * undrawn;
     leaf.cx = lr.unit() * cell_m;
     leaf.cy = lr.unit() * cell_m;
     leaf.angle = lr.unit() * k_pi;
-    leaf.half = .5 * lerp(l0, l1, lr.unit());
-    leaf.width = lerp(w0, w1, lr.unit());
+    leaf.half = .5 * lerp(h0, h1, lr.unit());
+    leaf.width = lerp(a0, a1, lr.unit());
     leaf.tone = det::exp(-k_sward_extinction * leaf.above) * (.85 + .3 * lr.unit());
+    leaf.top = .5 * (h0 + h1);
     live.push_back(leaf);
   }
   std::sort(live.begin(), live.end(), [](const Leaf& a, const Leaf& b) {
@@ -1135,9 +1673,9 @@ bool bake_sward_ground_over(const Sward& params, const assets::MeshData& mesh,
   live_cover.assign(n, 0.0);
   const f64 texel_m = cell_m / pixels;
   const f64 blade_roughness = static_cast<f64>(mesh.materials[0].roughness);
-  const f64 length = static_cast<f64>(profile->length_max_m);
-  const f64 leaf_top = .5 * (l0 + l1);
+  const f64 length = sward_height_scale_m(params);  // G238: the longest kind's
   for (const Leaf& leaf : live) {
+    const f64 leaf_top = leaf.top;
     const f64 dx = det::cos(leaf.angle), dy = det::sin(leaf.angle);
     const f64 reach = leaf.half + leaf.width + texel_m;
     const i64 x0 = static_cast<i64>(std::floor((leaf.cx - reach) / texel_m));

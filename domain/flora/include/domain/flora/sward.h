@@ -80,6 +80,23 @@ f64 sward_drawn_width_scale(const SwardProfile& profile, f64 floor_m) noexcept;
 // The same for a recipe, at its floor (`sward_leaf_floor_m`): 1 when it asks for its species' own
 // width (`species_width`) or names no profile.
 f64 sward_drawn_width_scale(const Sward& params) noexcept;
+// ---- G238, a lawn of several kinds (grass-kinds.md, "A lawn of several kinds (G238)") ----------
+// A recipe's `mix` names up to this many kinds beside its lead `species`: four kinds a patch.
+inline constexpr u32 k_sward_mix_most = 3;
+// The kind of each crown of a sod's patch, in the solve's crown order: 0 the lead, k the mix's k-th
+// entry. Each kind holds its share of the crowns (the lead 1 minus the mix's) rounded down, and the
+// crowns left go one each to the largest remainders, the earlier kind first on a tie, so a patch
+// holds its shares to a crown; they are dealt over the patch by a shuffle from the recipe's seed
+// and variant in a stream no other draw reads. All zero, with no draw, for a recipe that names no
+// mix. False with `out` empty for a recipe out of range or a tussock.
+bool sward_crown_kinds(const Sward& params, Vector<u8>& out);
+// What the ground's height image is scaled to (and a cook's `ground_height_scale_m`): the longest
+// `length_max_m` of the recipe's kinds, its lead's with no mix. 0 for a recipe naming no profile.
+f64 sward_height_scale_m(const Sward& params) noexcept;
+// How many times its species' width kind `kind` of the recipe is drawn at: 0 the lead (what
+// `sward_drawn_width_scale(params)` gives), 1.. the mix's entries in order; 1 past the last kind or
+// for a recipe out of range.
+f64 sward_kind_drawn_width_scale(const Sward& params, u32 kind) noexcept;
 bool sward_in_range(const Sward& params, std::string& error);
 bool solve_sward(const Sward& params, assets::MeshData& out, TreeReport* report, std::string* error,
                  Motion* motion, TreeLevels* levels = nullptr,
@@ -100,6 +117,45 @@ SwardCoverage measure_sward_coverage(const assets::MeshData& mesh, const TreeLev
 // view grazes; grass-sward.md, "Coverage against elevation").
 SwardCoverage measure_sward_coverage_at(const assets::MeshData& mesh, const TreeLevels& levels,
                                         f64 elevation_deg);
+
+// ---- G299, where a tussock's crowns stand (docs/experiments/sward-crowns-grounding.md) ---------
+// A vertex of the cell grid takes one of `k_sward_crown_colours` colours, and a corner tile is the
+// patch cooked for its four corners' colours: `k_sward_crown_tiles` tiles a density class.
+inline constexpr u32 k_sward_crown_colours = 2;
+inline constexpr u32 k_sward_crown_tiles = 16;
+// Where a crown came from: a corner's pattern (one a colour), an edge's seam (one an ordered pair
+// of colours and an orientation), the cell's own cross, or G137's lattice.
+enum class SwardCrownRegion : u8 { corner, seam, cross, lattice };
+// One crown's centre, metres, in the cell's frame (its centre at the origin, x and z the mesh's).
+struct SwardCrown {
+  f64 x = 0, z = 0;
+  SwardCrownRegion region = SwardCrownRegion::lattice;
+  bool offspring = false;  // drawn near an earlier crown of its region (`crown_clump_share`)
+};
+// What a corner tile's cross asked and what the tile holds. A seam that runs out of room hands its
+// shortfall to the crosses of the two cells beside it, each crown with an even chance in each
+// (`carried`, what this tile's cross took on for its four seams); a cross that runs out of room is
+// `short_of`, and lowers the field's density by that much (the density case holds the mean).
+struct SwardCrownReport {
+  u32 asked = 0;     // the cross's count, `carried` included (a lattice: its crowns)
+  u32 placed = 0;    // the crowns the tile holds, its corners' and seams' shares included
+  u32 carried = 0;   // the seams' shortfall its cross took on
+  u32 short_of = 0;  // what its cross could not place
+};
+// The inhibition distance in use, metres: `crown_inhibition_m`, or 2.5 clump_radius_m where it is 0
+// (sward-crowns-grounding.md, section 2.3: Hovanes et al. 2018's scale on the tall tussock).
+f64 sward_crown_inhibition_m(const Sward& params) noexcept;
+// A tussock recipe's crown centres, in the order the solve gives each crown its leaves: with
+// `lattice` G137's jittered lattice, the same bits the solve drew before G299; with `corners` the
+// tile `crown_corners` of the set, its crowns in four steps (each a corner's pattern, each edge's
+// seam, the cell's cross, offspring among them), every distance compared squared, every draw from
+// an integer stream: no square root and no transcendental, so the same bits on every toolchain.
+// `known`, where given, takes the crowns of the tile's four corners' patterns and four seams that
+// stand in a neighbouring cell (the ones both cells draw the same), in this cell's frame. False
+// for a recipe out of range or not a tussock, with the reason in `error`.
+bool sward_crown_centres(const Sward& params, Vector<SwardCrown>& out,
+                         SwardCrownReport* report = nullptr, Vector<SwardCrown>* known = nullptr,
+                         std::string* error = nullptr);
 
 // G137, the stature rule (flora.md, "Growth forms by site"). What a cell's site gives it: the
 // wetness (0..1), the slope in degrees, the shade (0..1) and two values of the mosaic noise (0..1).

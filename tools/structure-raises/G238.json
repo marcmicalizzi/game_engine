@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "G238",
+  "reason": "G238: a lawn of several kinds, its section on grass-kinds.md with the lawn's cost worked by hand and then corrected by the first build (a leaf leaning under the cut draws 8 triangles, not 10), and the seed mix's paragraph on flora.md",
+  "date": "2026-12-17",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/flora.md": 1328,
+    "page:docs/experiments/grass-kinds.md": 11801
+  }
+}
