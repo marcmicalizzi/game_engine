@@ -476,9 +476,8 @@ void water_wind_frame(std::span<WaterWindBody> bodies, f64 sky_time_s,
     if (kind == 0) {
       std::memcpy(waves, b.load_waves, sizeof(waves));
     } else {
-      const gfx::SeaState state = kind == 1
-                                      ? gfx::sea_state(held, quantum, b.fetch_m, b.ripples)
-                                      : gfx::sea_state(b.sea, quantum, b.fetch_m, b.ripples);
+      const gfx::SeaState state = kind == 1 ? gfx::sea_state(held, quantum, b.fetch_m, b.ripples)
+                                            : gfx::sea_state(b.sea, quantum, b.fetch_m, b.ripples);
       gfx::WaterWaveGrid grid = b.grid;
       if (kind == 1) {
         // The hand's grid, drawn again only when the hand moves (a scene sea under it keeps its

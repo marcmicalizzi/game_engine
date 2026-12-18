@@ -1494,12 +1494,12 @@ TEST_CASE(
       const u32 vertex = c.vertex_offset + v;
       const f32 rx = origin.x + static_cast<f32>(scene.lod.mesh.quantized[vertex * 3]) * step;
       const f32 rz = origin.z + static_cast<f32>(scene.lod.mesh.quantized[vertex * 3 + 2]) * step;
-      const f64 slow = water_ref::vertex_lift(gravity, field.data(), static_cast<f64>(rx),
-                                              static_cast<f64>(rz), 0.0, static_cast<f64>(clock),
-                                              0.0);
-      const f64 quick = water_ref::vertex_lift(fast, field.data(), static_cast<f64>(rx),
-                                               static_cast<f64>(rz), 0.0, static_cast<f64>(clock),
-                                               0.0);
+      const f64 slow =
+          water_ref::vertex_lift(gravity, field.data(), static_cast<f64>(rx), static_cast<f64>(rz),
+                                 0.0, static_cast<f64>(clock), 0.0);
+      const f64 quick =
+          water_ref::vertex_lift(fast, field.data(), static_cast<f64>(rx), static_cast<f64>(rz),
+                                 0.0, static_cast<f64>(clock), 0.0);
       ++counted;
       if (std::fabs(quick - slow) > 2e-3 + 0.02 * std::fabs(quick)) ++apart;
     }
