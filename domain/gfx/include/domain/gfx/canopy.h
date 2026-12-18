@@ -1,7 +1,7 @@
 // The canopy's own attenuation on the CPU (G250; docs/experiments/grass-shadows-g249.md, "12. The
 // canopy's own attenuation (G250)"): what the renderer writes into `ResolveParams::canopy_*`, and
-// `canopy_gap`, shaders/canopy.slang's function operation for operation in f32. The double-precision
-// mirror the two are held to is tests/canopy_reference.h.
+// `canopy_gap`, shaders/canopy.slang's function operation for operation in f32. The
+// double-precision mirror the two are held to is tests/canopy_reference.h.
 #pragma once
 
 #include <core/base/types.h>
@@ -15,8 +15,8 @@ namespace engine::gfx {
 // Baret, Abichou and others 2021, read; the page's table). 1 is the spherical distribution the
 // sward's ground bake uses (`exp(-0.5 L)` from straight above).
 inline constexpr f32 k_canopy_chi = 0.5f;
-// The clumping index: 1, leaves placed at random (chosen on the page: Liu 2021 read 0.67 to 0.79 for
-// wheat in rows, and a sward is not sown in rows).
+// The clumping index: 1, leaves placed at random (chosen on the page: Liu 2021 read 0.67 to 0.79
+// for wheat in rows, and a sward is not sown in rows).
 inline constexpr f32 k_canopy_clumping = 1.0f;
 // shaders/canopy.slang's `k_canopy_min_sin`.
 inline constexpr f32 k_canopy_min_sin = 1e-4f;

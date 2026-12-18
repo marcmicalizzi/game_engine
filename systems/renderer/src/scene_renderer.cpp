@@ -832,13 +832,12 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
                     log::field("shadows", resolved.shadows), log::field("direct", resolved.direct));
   }
   if (sward_canopy_lai_tunable() > 0.0f && sward_canopy_lai() == 0.0f) {  // G250: said once
-    ENGINE_LOG_WARN(log_renderer,
-                    "canopy attenuation refused beside the near casters",
+    ENGINE_LOG_WARN(log_renderer, "canopy attenuation refused beside the near casters",
                     log::field("caster_m", sward_caster_m_tunable()),
                     log::field("contact_m", sward_contact_tunables().length_m));
   }
   const u32 measured = gfx::k_resolve_diagnose_measure | gfx::k_resolve_diagnose_sweep |  // R316
-                       gfx::k_resolve_diagnose_ground_parts;                            // R384
+                       gfx::k_resolve_diagnose_ground_parts;                              // R384
   if ((resolve_diagnose_ & measured) != 0u) {  // R283 M5: said once
     ENGINE_LOG_WARN(log_renderer, "resolve diagnostic word: a wrong picture by design",
                     log::field("word", resolve_diagnose_));

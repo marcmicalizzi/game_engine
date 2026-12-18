@@ -115,9 +115,9 @@ tunables::Float sward_contact_reach_m{
 tunables::Float sward_canopy_lai{
     "renderer.sward.canopy_lai", 0.0, 0.0, 8.0,
     "The leaf area index of the canopy a field-kind patch (the sward, the meadow) stands for: a "
-    "pixel of it takes the sun through the gap law for the leaf area above its height in its blade, "
-    "so the base darkens at a low sun as a real sward's does (G250; 1.5 to 4 for the sward's "
-    "forms); 0, the default, is off"};
+    "pixel of it takes the sun through the gap law for the leaf area above its height in its "
+    "blade, so the base darkens at a low sun as a real sward's does (G250; 1.5 to 4 for the "
+    "sward's forms); 0, the default, is off"};
 // **Light through a blade** (G237; docs/experiments/grass-kinds.md, "7. Light through a blade"):
 // off until the owner has walked it.
 tunables::Bool sward_transmission{

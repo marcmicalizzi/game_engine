@@ -17,7 +17,6 @@
 // this camera, so its clusters are all casters and the picture has none of it to draw.
 #include "shadow_fixture.h"
 
-#include <canopy_reference.h>
 #include <domain/gfx/cluster_acceleration.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/gi_cache.h>
@@ -33,6 +32,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <canopy_reference.h>
 #include <cmath>
 #include <string>
 
@@ -140,7 +140,8 @@ Picture draw(const gfx::Device& device, const Options& options) {
                   error);
   const ScopedTunable canopy("renderer.sward.canopy_lai", std::to_string(options.canopy_lai));
   // A cube given a field's contract is posed by the field stage: with no wind it stands at rest to
-  // the bit (deform.slang's field pose), so every canopy run draws the same pixels; 1 is the default.
+  // the bit (deform.slang's field pose), so every canopy run draws the same pixels; 1 is the
+  // default.
   const ScopedTunable calm("renderer.flora.wind_strength",
                            options.canopy_fraction >= 0.0f ? "0" : "1");
   data.sources[k_cube].species = "sward";  // the field species' policy: never met by a light's ray
@@ -1043,8 +1044,8 @@ TEST_CASE("renderer: renderer.sward.canopy_lai is refused beside the near caster
       asked += 1;
       changed += p_on.frame.color[u64{px} * 4] != p_off.frame.color[u64{px} * 4] ? 1u : 0u;
     }
-    MESSAGE((contact ? "contact" : "casters") << ": lit cube pixels " << asked
-                                              << ", changed by the leaf area " << changed);
+    MESSAGE(std::string(contact ? "contact" : "casters")
+            << ": lit cube pixels " << asked << ", changed by the leaf area " << changed);
     CHECK(asked > 200);
     CHECK(changed == 0);
   }

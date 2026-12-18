@@ -1919,12 +1919,12 @@ static_assert((k_resolve_diagnose_ground_parts &
 // The top bit because 23 is R273's, 26 to 28 R329's, 29 R330's and 30 R384's, and because
 // `renderer.resolve.diagnose`'s range ends below it, so no one sets it by hand; it is never a
 // measurement bit, so the sweep's run-time word and its packing never carry it, and every holder
-// of the word on the way (the tunable's cast, `ScenePipelineFacts`, the early key, `Specialization`,
-// the shader's `uint`) is unsigned 32-bit.
-// A bit of the pipeline's key, as R325's is, and not a ninth constant (`Specialization` holds
-// eight and the family sets eight; gfx.md, "Specialization constants"): off, the driver folds
-// the term, its loads and the triangle it keeps live out, and the pipeline is the one the tree
-// compiles without it. Neither a measurement bit nor the sweep's.
+// of the word on the way (the tunable's cast, `ScenePipelineFacts`, the early key,
+// `Specialization`, the shader's `uint`) is unsigned 32-bit. A bit of the pipeline's key, as R325's
+// is, and not a ninth constant (`Specialization` holds eight and the family sets eight; gfx.md,
+// "Specialization constants"): off, the driver folds the term, its loads and the triangle it keeps
+// live out, and the pipeline is the one the tree compiles without it. Neither a measurement bit nor
+// the sweep's.
 inline constexpr u32 k_resolve_diagnose_canopy = 2147483648u;
 static_assert((k_resolve_diagnose_canopy &
                (k_resolve_diagnose_measure | k_resolve_diagnose_sweep |

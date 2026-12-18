@@ -52,12 +52,12 @@ TEST_CASE("gfx: the canopy's sunlit share under a leaf area of one is the page's
 TEST_CASE("gfx: canopy_gap is the mirror in f32") {
   // The shader's rearranged form, run in f32 as the GPU runs it, against the cotangent form in
   // double, over the leaf areas a sward's forms carry (canopy LAI 1.5 to 4, flora.md) and past
-  // them, every depth share, and the sun from 2 degrees to the zenith. The bound: tau is about eight
-  // rounded f32 operations (each within half an ulp, 6e-8 relative), so it is within 5e-7 of itself
-  // relative; exp turns that into T * tau * 5e-7, and wherever T is above 1e-7 tau is below 16.2,
-  // so under 1e-5 T, with exp's own two ulps 3e-5 T; below 1e-7 (a deep point at a grazing sun,
-  // where f32 may underflow to 0) the absolute 1e-7 holds it. The denominator is the renderer's,
-  // computed in double and rounded once.
+  // them, every depth share, and the sun from 2 degrees to the zenith. The bound: tau is about
+  // eight rounded f32 operations (each within half an ulp, 6e-8 relative), so it is within 5e-7 of
+  // itself relative; exp turns that into T * tau * 5e-7, and wherever T is above 1e-7 tau is
+  // below 16.2, so under 1e-5 T, with exp's own two ulps 3e-5 T; below 1e-7 (a deep point at a
+  // grazing sun, where f32 may underflow to 0) the absolute 1e-7 holds it. The denominator is the
+  // renderer's, computed in double and rounded once.
   u32 compared = 0;
   for (const double chi : {0.5, 1.0, 2.0}) {
     const double d = gfx::canopy_denominator(chi);
