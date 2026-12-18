@@ -80,6 +80,23 @@ f64 sward_drawn_width_scale(const SwardProfile& profile, f64 floor_m) noexcept;
 // The same for a recipe, at its floor (`sward_leaf_floor_m`): 1 when it asks for its species' own
 // width (`species_width`) or names no profile.
 f64 sward_drawn_width_scale(const Sward& params) noexcept;
+// ---- G238, a lawn of several kinds (grass-kinds.md, "A lawn of several kinds (G238)") ----------
+// A recipe's `mix` names up to this many kinds beside its lead `species`: four kinds a patch.
+inline constexpr u32 k_sward_mix_most = 3;
+// The kind of each crown of a sod's patch, in the solve's crown order: 0 the lead, k the mix's k-th
+// entry. Each kind holds its share of the crowns (the lead 1 minus the mix's) rounded down, and the
+// crowns left go one each to the largest remainders, the earlier kind first on a tie, so a patch
+// holds its shares to a crown; they are dealt over the patch by a shuffle from the recipe's seed
+// and variant in a stream no other draw reads. All zero, with no draw, for a recipe that names no
+// mix. False with `out` empty for a recipe out of range or a tussock.
+bool sward_crown_kinds(const Sward& params, Vector<u8>& out);
+// What the ground's height image is scaled to (and a cook's `ground_height_scale_m`): the longest
+// `length_max_m` of the recipe's kinds, its lead's with no mix. 0 for a recipe naming no profile.
+f64 sward_height_scale_m(const Sward& params) noexcept;
+// How many times its species' width kind `kind` of the recipe is drawn at: 0 the lead (what
+// `sward_drawn_width_scale(params)` gives), 1.. the mix's entries in order; 1 past the last kind or
+// for a recipe out of range.
+f64 sward_kind_drawn_width_scale(const Sward& params, u32 kind) noexcept;
 bool sward_in_range(const Sward& params, std::string& error);
 bool solve_sward(const Sward& params, assets::MeshData& out, TreeReport* report, std::string* error,
                  Motion* motion, TreeLevels* levels = nullptr,

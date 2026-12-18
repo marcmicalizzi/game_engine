@@ -1,0 +1,12 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "G238",
+  "reason": "G238: a lawn of several kinds, its section on grass-kinds.md with the lawn's cost worked by hand, and the seed mix's paragraph on flora.md",
+  "date": "2026-12-16",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/flora.md": 1328,
+    "page:docs/experiments/README.md": 25,
+    "page:docs/experiments/grass-kinds.md": 11250
+  }
+}
