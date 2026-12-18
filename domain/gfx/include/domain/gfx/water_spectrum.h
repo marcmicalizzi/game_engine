@@ -153,8 +153,8 @@ inline constexpr f64 k_water_max_lift = 0.7;
 inline constexpr f64 k_water_micro_share = 0.7;
 // The envelope's cells a clock period for a wave of `cycles` whose group travels at `group` of its
 // crests' speed (`water_capillary_group_ratio` with the ripples, one half without): the group
-// travels cycles × group wavelengths a period. With one half it is cycles / 8 rounded, to the bit what it was before W338 (cycles ×
-// 0.5 and the division by 4 are exact).
+// travels cycles × group wavelengths a period. With one half it is cycles / 8 rounded, to the bit
+// what it was before W338 (cycles × 0.5 and the division by 4 are exact).
 inline f64 water_envelope_cells(f64 cycles, f64 group = 0.5) noexcept {
   return std::max(1.0, std::floor(cycles * group / k_water_group_along + 0.5));
 }
@@ -174,9 +174,9 @@ inline f64 water_envelope_cells(f64 cycles, f64 group = 0.5) noexcept {
 inline constexpr f64 k_water_ripple_onset_m_s = 0.6;
 inline constexpr f64 k_water_ripple_whole_m_s = 1.5;
 inline f64 water_ripple_share(f64 u10) noexcept {
-  const f64 x = std::clamp((u10 - k_water_ripple_onset_m_s) /
-                               (k_water_ripple_whole_m_s - k_water_ripple_onset_m_s),
-                           0.0, 1.0);
+  const f64 x = std::clamp(
+      (u10 - k_water_ripple_onset_m_s) / (k_water_ripple_whole_m_s - k_water_ripple_onset_m_s), 0.0,
+      1.0);
   return x * x * (3.0 - 2.0 * x);
 }
 // **The capillary-gravity relation.** ω² = g k + (σ/ρ) k³ on deep water (the relation is

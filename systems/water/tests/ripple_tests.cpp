@@ -15,13 +15,13 @@
 
 #include <doctest/doctest.h>
 #include <test_temp_dir.h>
-#include <water_reference.h>  // domain/gfx/tests
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <fstream>
 #include <string>
+#include <water_reference.h>  // domain/gfx/tests
 
 using namespace engine;
 using namespace engine::renderer;
@@ -197,8 +197,8 @@ TEST_CASE("water ripples: the band at 1.7 cm moves at 0.23 m/s, its envelope wit
   const f64 rigid = apart(true);
   const f64 slid = apart(false);
   MESSAGE("the 1.7 cm band a quarter second on: " << rigid << " m apart with its own group speed, "
-                                                  << slid << " m at gravity's half (bound "
-                                                  << bound << " m)");
+                                                  << slid << " m at gravity's half (bound " << bound
+                                                  << " m)");
   CHECK(rigid <= bound);
   // 0.42 of a cell over ten cells: the envelope moves by a good part of its own size somewhere.
   CHECK(slid > 100.0 * bound);
@@ -474,12 +474,10 @@ TEST_CASE("water ripples: a light wind walked up and down never jumps on any pat
   const Walk track_off = walk_track(false, fetch);
   const Walk hand_off = walk_hand(false, fetch);
   const Walk live_off = walk_live(false, fetch);
-  MESSAGE("largest step, on / off (m): track " << track_on.largest_step_m << " / "
-                                               << track_off.largest_step_m << ", hand "
-                                               << hand_on.largest_step_m << " / "
-                                               << hand_off.largest_step_m << ", live "
-                                               << live_on.largest_step_m << " / "
-                                               << live_off.largest_step_m);
+  MESSAGE("largest step, on / off (m): track "
+          << track_on.largest_step_m << " / " << track_off.largest_step_m << ", hand "
+          << hand_on.largest_step_m << " / " << hand_off.largest_step_m << ", live "
+          << live_on.largest_step_m << " / " << live_off.largest_step_m);
   CHECK(track_on.largest_step_m <= bound);
   CHECK(hand_on.largest_step_m <= bound);
   CHECK(live_on.largest_step_m <= bound);
@@ -598,10 +596,9 @@ TEST_CASE("water ripples: the shore's trains and whitecaps take the drawn sea") 
   };
   const auto swell_term = [](const gfx::SeaState& s, f64 omega) {
     const f64 p = 2.0 * gfx::k_wind_pi / s.swell_period_s;
-    return gfx::jonswap(omega,
-                        s.swell_height_m * s.swell_height_m / 16.0 * (p * p * p * p) /
-                            gfx::sea_jonswap_unit(),
-                        p);
+    return gfx::jonswap(
+        omega,
+        s.swell_height_m * s.swell_height_m / 16.0 * (p * p * p * p) / gfx::sea_jonswap_unit(), p);
   };
   const gfx::SeaState light = state_at(0.8, true);
   REQUIRE(light.sea_height_m > 0.0);
