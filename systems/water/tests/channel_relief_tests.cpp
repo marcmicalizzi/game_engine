@@ -144,8 +144,8 @@ TEST_CASE("water channel: the clasts' response keeps potential flow's limits") {
   // surface keeps 0.126 of the bed's relief.
   {
     const f64 k = k_two_pi / 0.2;
-    const f64 g_eff = water::k_gravity + water::k_water_surface_tension / water::k_water_density *
-                                             k * k;
+    const f64 g_eff =
+        water::k_gravity + water::k_water_surface_tension / water::k_water_density * k * k;
     const f64 kh = k * 0.1;
     const f64 expected = 1.0 / (std::cosh(kh) - g_eff / k * std::sinh(kh));
     CHECK(water::channel_clast_response(k, 0.1, 1.0) == doctest::Approx(expected).epsilon(1e-12));
@@ -210,10 +210,10 @@ TEST_CASE("water channel: the wave that stands over the clasts, its length and i
   {
     const f64 kd = 3.0, h = 0.1, u = 0.97;
     const f64 share = water::k_channel_relief_depth_share * h;
-    const f64 unbounded =
-        0.5 * (water::channel_clast_response(kd / std::sqrt(2.0), h, u) +
-               water::channel_clast_response(kd * std::sqrt(2.0), h, u)) *
-        water::channel_clast_band_m(kd, 0.05, 0.1);
+    const f64 unbounded = 0.5 *
+                          (water::channel_clast_response(kd / std::sqrt(2.0), h, u) +
+                           water::channel_clast_response(kd * std::sqrt(2.0), h, u)) *
+                          water::channel_clast_band_m(kd, 0.05, 0.1);
     CHECK(unbounded > share);
     CHECK(water::k_channel_wave_steepness / kd > share);
     CHECK(water::channel_clast_amplitude_m(kd, 0.05, 0.1, h, u) == doctest::Approx(share));
@@ -281,10 +281,10 @@ TEST_CASE("water channel: the shader's waves over the clasts are their double mi
   // depth, mean speed, bed rms, grain: the riffle, the run, the riffle test's thalweg, a shallow
   // near-critical sheet, a pool too slow for any wave, a Froude number over 1, a deep wave just
   // over the minimum phase speed, and a film.
-  const Vec4 cases[] = {{0.1f, 0.8f, 0.05f, 0.1f},  {0.25f, 0.6f, 0.05f, 0.1f},
+  const Vec4 cases[] = {{0.1f, 0.8f, 0.05f, 0.1f},      {0.25f, 0.6f, 0.05f, 0.1f},
                         {0.12f, 0.6706f, 0.04f, 0.08f}, {0.05f, 0.6f, 0.05f, 0.1f},
-                        {0.6f, 0.15f, 0.05f, 0.1f}, {0.1f, 1.0f, 0.05f, 0.1f},
-                        {0.3f, 0.235f, 0.05f, 0.1f}, {0.02f, 0.35f, 0.05f, 0.1f}};
+                        {0.6f, 0.15f, 0.05f, 0.1f},     {0.1f, 1.0f, 0.05f, 0.1f},
+                        {0.3f, 0.235f, 0.05f, 0.1f},    {0.02f, 0.35f, 0.05f, 0.1f}};
   constexpr u32 count = sizeof(cases) / sizeof(cases[0]);
   struct ProbeParams {
     u64 cases = 0;
@@ -338,14 +338,14 @@ TEST_CASE("water channel: the shader's waves over the clasts are their double mi
     CHECK_MESSAGE(near(static_cast<f64>(g.x), k, 1e-4, 1e-6), "case " << i << ": k " << g.x);
     if (!(k > 0.0)) continue;
     ++standing;
-    CHECK_MESSAGE(near(static_cast<f64>(g.y), water::channel_clast_band_m(k, sigma, grain), 1e-4,
-                       1e-9),
-                  "case " << i << ": band");
+    CHECK_MESSAGE(
+        near(static_cast<f64>(g.y), water::channel_clast_band_m(k, sigma, grain), 1e-4, 1e-9),
+        "case " << i << ": band");
     CHECK_MESSAGE(near(static_cast<f64>(g.z),
                        water::channel_clast_response(k / std::sqrt(2.0), h, u), 3e-3, 1e-9),
                   "case " << i << ": response");
-    CHECK_MESSAGE(near(static_cast<f64>(g.w),
-                       water::channel_clast_height_m(k, sigma, grain, h, u), 3e-3, 1e-7),
+    CHECK_MESSAGE(near(static_cast<f64>(g.w), water::channel_clast_height_m(k, sigma, grain, h, u),
+                       3e-3, 1e-7),
                   "case " << i << ": height " << g.w);
   }
   CHECK(standing == 6u);
@@ -411,11 +411,9 @@ TEST_CASE("water channel: the waves over the clasts show no triangle and no powe
     constexpr gfx::BufferUsage k_usage =
         gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress;
     gfx::BufferResource b_in, b_out;
-    REQUIRE_MESSAGE(gfx::create_buffer(device, sizeof(Vec4) * in.size(), k_usage, true, b_in,
-                                       &error),
-                    error);
-    REQUIRE_MESSAGE(gfx::create_buffer(device, sizeof(Vec4) * count, k_usage, true, b_out,
-                                       &error),
+    REQUIRE_MESSAGE(
+        gfx::create_buffer(device, sizeof(Vec4) * in.size(), k_usage, true, b_in, &error), error);
+    REQUIRE_MESSAGE(gfx::create_buffer(device, sizeof(Vec4) * count, k_usage, true, b_out, &error),
                     error);
     std::memcpy(b_in.mapped, in.data(), sizeof(Vec4) * in.size());
     ProbeParams params;
@@ -478,7 +476,7 @@ TEST_CASE("water channel: the waves over the clasts show no triangle and no powe
   // coarse lattice below is the fine one above and the slope moves only as k does (0.07 %).
   {
     const f64 target = 3.0 * k_two_pi;  // k at which 3 lambda = 1 m
-    f64 lo = 0.6, hi = 0.745;            // k falls as the speed rises: about 26 to 17.1 rad/m
+    f64 lo = 0.6, hi = 0.745;           // k falls as the speed rises: about 26 to 17.1 rad/m
     for (int it = 0; it < 60; ++it) {
       const f64 mid = 0.5 * (lo + hi);
       (water::channel_stationary_k(mid, 0.12) > target ? lo : hi) = mid;
@@ -559,7 +557,8 @@ TEST_CASE("water channel: a bed's clasts break the riffle's surface and nothing 
     const bool own = a.ids[p * k_id_words] == shots[0].channel;
     channel += own ? 1u : 0u;
     bool same = true;
-    for (u32 c = 0; c < 4; ++c) same = same && a.color[p * 4 + c] == b.color[p * 4 + c];
+    for (u32 c = 0; c < 4; ++c)
+      same = same && a.color[p * 4 + c] == b.color[p * 4 + c];
     if (!same) {
       if (own) {
         ++moved;
@@ -577,8 +576,7 @@ TEST_CASE("water channel: a bed's clasts break the riffle's surface and nothing 
   }
   MESSAGE(std::string("channel pixels ") + std::to_string(channel) + ", moved " +
           std::to_string(moved) + ", elsewhere " + std::to_string(moved_elsewhere) +
-          ", neighbour luma off " + std::to_string(rough_off) + " on " +
-          std::to_string(rough_on));
+          ", neighbour luma off " + std::to_string(rough_off) + " on " + std::to_string(rough_on));
   CHECK(channel > 500u);
   CHECK(moved > channel / 4);
   CHECK(moved_elsewhere == 0u);

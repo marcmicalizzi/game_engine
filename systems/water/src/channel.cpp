@@ -61,8 +61,8 @@ bool read_channel(const scene::WaterChannel& block, Channel& out, std::string* e
   if (!(block.turbidity >= 0.0f) || !finite(block.turbidity))
     return fail("its turbidity must not be negative");
   // The bed's clasts (W172; water.md, "The surface over the clasts"): both or neither.
-  if (!(block.bed_sigma_m >= 0.0f) || !finite(block.bed_sigma_m) ||
-      !(block.bed_grain_m >= 0.0f) || !finite(block.bed_grain_m))
+  if (!(block.bed_sigma_m >= 0.0f) || !finite(block.bed_sigma_m) || !(block.bed_grain_m >= 0.0f) ||
+      !finite(block.bed_grain_m))
     return fail("its bed_sigma_m and bed_grain_m must not be negative");
   if ((block.bed_sigma_m > 0.0f) != (block.bed_grain_m > 0.0f))
     return fail("it names one of bed_sigma_m and bed_grain_m; a bed's clasts need both");
@@ -210,8 +210,8 @@ f64 channel_travel_speed(f64 surface_speed, f64 slope) noexcept {
 }
 
 f64 channel_clast_response(f64 wavenumber, f64 depth_m, f64 speed) noexcept {
-  const f64 kh = std::min(wavenumber * std::max(depth_m, static_cast<f64>(k_channel_depth_min_m)),
-                          20.0);
+  const f64 kh =
+      std::min(wavenumber * std::max(depth_m, static_cast<f64>(k_channel_depth_min_m)), 20.0);
   const f64 tension = k_water_surface_tension / k_water_density;
   const f64 g_eff = k_gravity + tension * wavenumber * wavenumber;
   const f64 u2k = std::max(speed * speed * wavenumber, 1e-6);

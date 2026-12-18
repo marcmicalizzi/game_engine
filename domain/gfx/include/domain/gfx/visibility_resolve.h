@@ -1052,12 +1052,11 @@ inline constexpr u32 k_material_water_spectrum_bit = 256u;  // water_spectrum.h'
 // wind"): the branch moves each band's envelope at the capillary-gravity relation's group speed
 // over its crests', from the band's own k, where without it the speed is gravity's half.
 inline constexpr u32 k_material_water_capillary = 1u << 11;
-inline constexpr u32 k_material_water_flags = k_material_water_depth_map | k_material_water_open |
-                                              k_material_water_spectrum_bit |
-                                              k_material_water_shore | k_material_water_channel |
-                                              k_material_water_plunge | k_material_water_volume |
-                                              k_material_water_live | k_material_water_relief |
-                                              k_material_water_capillary;
+inline constexpr u32 k_material_water_flags =
+    k_material_water_depth_map | k_material_water_open | k_material_water_spectrum_bit |
+    k_material_water_shore | k_material_water_channel | k_material_water_plunge |
+    k_material_water_volume | k_material_water_live | k_material_water_relief |
+    k_material_water_capillary;
 static_assert(std::popcount(k_material_common_flags) == 17, "two common flags share a bit");
 static_assert(std::popcount(k_material_terrain_flags) == 7, "two terrain flags share a bit");
 static_assert(std::popcount(k_material_water_flags) == 10, "two water flags share a bit");
