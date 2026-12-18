@@ -10,7 +10,11 @@
 
 #include <doctest/doctest.h>
 
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <functional>
+#include <mutex>
 #include <thread>
 
 using namespace engine;
@@ -276,6 +280,91 @@ TEST_CASE("nav: a tile whose floor was destroyed removes itself") {
   CHECK(queue.apply_ready(mesh, &graph) == 1);
   CHECK(mesh.tile_count() == 0);
   CHECK(graph.node_count() == 0);
+}
+
+namespace {
+
+// A worker held at `RebuildQueueOptions::after_build` until the case lets it go, and what it saw.
+struct Park {
+  std::mutex mutex;
+  std::condition_variable changed;
+  bool parked = false;
+  bool released = false;
+  RebuildQueue* queue = nullptr;
+  u32 in_flight_seen = 0;
+};
+
+void park_here(void* context) {
+  Park& park = *static_cast<Park*>(context);
+  const u32 in_flight = park.queue->stats().in_flight;
+  std::unique_lock<std::mutex> lock(park.mutex);
+  park.in_flight_seen = in_flight;
+  park.parked = true;
+  park.changed.notify_all();
+  park.changed.wait(lock, [&park] { return park.released; });
+}
+
+void let_go(Park& park) {
+  {
+    std::lock_guard<std::mutex> guard(park.mutex);
+    park.released = true;
+  }
+  park.changed.notify_all();
+}
+
+}  // namespace
+
+// T376: a worker is counted in flight for as long as it can reach the queue, so a `shutdown` on
+// another thread cannot free the queue under it. The worker is parked after its build, at the last
+// point before it lets go of the queue; it cannot move, so the case asserts no race: while it is
+// parked its slot is still counted and `shutdown` has not returned, and once it goes, `shutdown`
+// returns. Before T376 the slot was already released there and the worker locked the queue again
+// afterwards: `in_flight` read 0, and a `shutdown` let through would have freed the queue under it
+// (the case then lets the worker go before any shutdown rather than show that).
+TEST_CASE("nav: shutdown waits for a worker until it has let go of the queue") {
+  jobs::JobSystemConfig config;
+  config.performance_workers = 1;
+  config.efficiency_workers = 1;
+  jobs::JobSystem jobs_system(config);
+
+  Park park;
+  RebuildQueue queue;
+  park.queue = &queue;
+  RebuildQueueOptions options = queue_options(&jobs_system);
+  options.max_in_flight = 1;
+  options.after_build = &park_here;
+  options.after_build_context = &park;
+  REQUIRE(queue.init(options) == Status::Ok);
+  // However the case ends, the worker is let go before the queue and the job system are.
+  struct Release {
+    Park& held;
+    ~Release() { let_go(held); }
+  } release{park};
+
+  const Soup soup = floor_with_wall(0.0f);
+  REQUIRE(queue.request(request_for(soup, TileCoord{0, 0})) == Status::Ok);
+  queue.dispatch();
+  {
+    std::unique_lock<std::mutex> lock(park.mutex);
+    REQUIRE(
+        park.changed.wait_for(lock, std::chrono::seconds(120), [&park] { return park.parked; }));
+  }
+  CHECK(park.in_flight_seen == 1);
+  if (park.in_flight_seen != 1) return;
+
+  std::atomic<bool> returned{false};
+  std::thread stopper([&queue, &returned] {
+    queue.shutdown();
+    returned.store(true);
+  });
+  // Whatever this waits, a counted worker that cannot move keeps `shutdown` waiting.
+  std::this_thread::sleep_for(std::chrono::milliseconds(200));
+  const bool returned_while_parked = returned.load();
+  let_go(park);
+  stopper.join();
+  CHECK_FALSE(returned_while_parked);
+  CHECK(returned.load());
+  CHECK_FALSE(queue.initialized());
 }
 
 TEST_CASE("nav: bad requests are refused before anything is copied") {
