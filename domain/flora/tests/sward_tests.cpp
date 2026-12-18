@@ -1646,7 +1646,7 @@ TEST_CASE(
 TEST_CASE("sward: a caster rung is cooked only where the recipe asks, between ribbons and cards") {
   // G237's meadow recipe (content/test-scenes/meadow/dense.flora.json): at the default 256 leaves
   // a square metre the nearest like leaf stands too far for any rung under the cards (grass
-  // shadows, section 10's table), and the build is the meadow's.
+  // shadows, section 11's table), and the build is the meadow's.
   flora::Sward off;
   off.species = "tall_fescue";
   off.blades_m2 = 1024;
@@ -1788,8 +1788,7 @@ TEST_CASE("sward: the card tile's coverage is asked of the card atlas alone, and
   CHECK(key_off.find("card_tile_coverage") == std::string::npos);
   file.sward.card_tile_coverage = true;
   REQUIRE_MESSAGE(flora::build_flora_container(file, {}, 0, on, nullptr, error), error);
-  CHECK(flora::canonical_flora_json(file).find("\"card_tile_coverage\":true") !=
-        std::string::npos);
+  CHECK(flora::canonical_flora_json(file).find("\"card_tile_coverage\":true") != std::string::npos);
   REQUIRE(off.impostors.size() == 1);
   REQUIRE(on.textures.size() == off.textures.size());
   const i32 colour = off.materials[off.impostors[0].material].base_color_image;

@@ -374,10 +374,11 @@ TEST_CASE(
 }
 
 // G274 (geometry.md, "A rung the picture never draws"): a part built at one level and marked as a
-// caster rung's is drawn by no cut at any distance, carries the errors it was given, and a part that
-// is not one level and terminal is refused, changing nothing; `validate_cluster_lod` accepts the
-// marked part and refuses one whose errors are out of order. Done wrongly (the sign kept positive)
-// the view at 100 m selects every cluster: own 0.03 m projects to 0.56 px there and +0.1 m to 1.9.
+// caster rung's is drawn by no cut at any distance, carries the errors it was given, and a part
+// that is not one level and terminal is refused, changing nothing; `validate_cluster_lod` accepts
+// the marked part and refuses one whose errors are out of order. Done wrongly (the sign kept
+// positive) the view at 100 m selects every cluster: there own 0.03 m projects to 0.56 px and the
+// parent's +0.1 m to 1.9.
 TEST_CASE("geometry: a caster rung's clusters are drawn by no cut") {
   Vector<Vec3> positions;
   Vector<u32> indices;
@@ -389,8 +390,8 @@ TEST_CASE("geometry: a caster rung's clusters are drawn by no cut") {
   REQUIRE_MESSAGE(build_cluster_lod(positions, indices, options, part, &why), why);
   REQUIRE(part.lod.size() > 1);
   ClusterLodMesh refused = part;
-  CHECK_FALSE(make_caster_rung(refused, 0.05f, 0.05f, &why));  // the parent not above it
-  CHECK_FALSE(make_caster_rung(refused, 0.0f, 0.1f, &why));    // no error of its own
+  CHECK_FALSE(make_caster_rung(refused, 0.05f, 0.05f, &why));      // the parent not above it
+  CHECK_FALSE(make_caster_rung(refused, 0.0f, 0.1f, &why));        // no error of its own
   CHECK(refused.lod[0].parent_error == part.lod[0].parent_error);  // refused, nothing changed
   REQUIRE_MESSAGE(make_caster_rung(part, 0.03f, 0.1f, &why), why);
   CHECK_FALSE(make_caster_rung(part, 0.03f, 0.1f, &why));  // no longer terminal: refused

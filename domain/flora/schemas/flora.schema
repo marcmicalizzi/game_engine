@@ -876,12 +876,12 @@ struct Sward @version(9) @additive(5, 6, 7, 8, 9) {
   /// (`species_width` is the reference), and so is a floor with `species_width`. Left out of the
   /// key at 0 (docs/experiments/sward-leaf-floor.md).
   leaf_floor_mm: f32 = 0.0 @unit(mm) @since(8)
-  /// G274: a rung for the sun's rays alone, which no picture draws: one ribbon (one sliver with
-  /// `sliver`) a run of this many near leaves of one shoot and one bake group, on the run's first
-  /// leaf's axis at the run's summed width, so the cover from above holds. 0 builds none (today's
-  /// container, left out of the key); 2..8. Cast in place of the coarse ribbons by
-  /// `renderer.sward.caster_error_m` at or past its measured error and under the cards'
-  /// (docs/experiments/grass-shadows-g249.md, section 10, has why 3).
+  /// G274: a rung for the sun's rays alone, which no picture draws: a pruned stand, one drawn
+  /// leaf in this many kept (chosen farthest first by the distance a sun ray sees) and widened to
+  /// carry the leaf area of those it stands for, so the cover from above holds. 0 builds none
+  /// (today's container, left out of the key); 2..8, refused with `sliver`. Cast in place of the
+  /// coarse ribbons by `renderer.sward.caster_error_m` at or past its measured error and under the
+  /// cards' (docs/experiments/grass-shadows-g249.md, section 11, has why 3).
   caster_leaves: u32 = 0 @since(9)
   /// G248: build the cards' colour atlas with each tile's coverage held at every level on its own
   /// (the texture build's coverage tile, the card tile's side), where the whole atlas's hold let a

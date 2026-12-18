@@ -797,7 +797,7 @@ With the sun behind, `path-east.json` in place of `path-west.json`. Look at the 
 near right corner facing the sun (the streaks of light between the blades' shadows) and, with the
 sun behind, at the blades just below the lit tips in the lower third of the picture.
 
-## 10. A rung for the sun's rays (G274)
+## 11. A rung for the sun's rays (G274)
 
 **Row** G274 (2026-12-16). Section 9 left two ends: the cards as the near casters save about 2 ms
 from the west and 2.3 to 3.0 from the east and lose the blades' fine shadows; the coarse ribbons

@@ -1700,7 +1700,7 @@ TEST_CASE("flora motion: a birch's load-bearing stem is still held at a quarter"
 
 #endif
 
-// G274 (grass-shadows-g249.md, section 10): the table of caster rungs is a mesh's rung error where
+// G274 (grass-shadows-g249.md, section 11): the table of caster rungs is a mesh's rung error where
 // it has one and 0 where not, and a cull block without G269's radius is written to the bytes it
 // was, whatever the table holds; with the radius, the table's address and count. No device.
 TEST_CASE("renderer: the caster rungs' table and the cull block's words") {

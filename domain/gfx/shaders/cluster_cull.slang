@@ -255,7 +255,7 @@ bool near_field_casts(CullParams* params, InstanceDesc instance, float3 from_eye
          dot(from_eye, from_eye) < params->raster.z * params->raster.z;
 }
 
-// **A caster rung** (G274; docs/experiments/grass-shadows-g249.md, section 10): the world error of
+// **A caster rung** (G274; docs/experiments/grass-shadows-g249.md, section 11): the world error of
 // the instance's mesh's rung that no picture draws (`geometry::lod_caster_only`: a cluster whose
 // parent error is negative, minus the error of the chain's level above it), times the instance's
 // largest scale, the operation `own_error` takes below, so the two compare as equals; 0 for a mesh

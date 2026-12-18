@@ -3,8 +3,8 @@
 // scene already owns, read where it stands, so asking costs a walk over the members and no device
 // call. Its own file so that the hub `gpu_scene.cpp` does not grow for a report.
 
-#include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/flora_motion.h>
+#include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/shadow_cascades.h>
 
 #include <initializer_list>

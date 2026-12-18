@@ -295,8 +295,8 @@ bool widen_lod_spheres(ClusterLodMesh& mesh, f32 from_error, Vec4 sphere,
 // (cluster_cull.slang, `near_field_casts`), and casts the rung where the world error it accepts
 // lies in [`error`, `parent_error`).
 inline bool lod_caster_only(const ClusterLodDesc& lod) noexcept { return lod.parent_error < 0.0f; }
-// Marks every cluster of `part` (built with `ClusterLodOptions::finest_only`, so one level and every
-// group terminal) as a caster rung's: own error `error`, parent error `-parent_error`. Fails,
+// Marks every cluster of `part` (built with `ClusterLodOptions::finest_only`, so one level and
+// every group terminal) as a caster rung's: own error `error`, parent error `-parent_error`. Fails,
 // changing nothing, unless 0 < error < parent_error < k_lod_terminal_error and every cluster of
 // the part is terminal at level 0 (a part with a chain of its own would lose it).
 bool make_caster_rung(ClusterLodMesh& part, f32 error, f32 parent_error,

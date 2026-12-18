@@ -782,7 +782,7 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
   cards.parallax_m = cards.error;
   chain.levels.push_back(std::move(cards));
   if (p.fit_lods) fit_lods(out, chain, coarse_first_vertex, shapes);
-  // G274 (flora.md, "The near sward's caster rung"; grass-shadows-g249.md, section 10): a rung no
+  // G274 (flora.md, "The near sward's caster rung"; grass-shadows-g249.md, section 11): a rung no
   // picture draws, for the near field's caster cut alone. A pruned stand: one drawn leaf in
   // `caster_leaves` kept on its own axis at two segments, widened so that it carries the leaf area
   // of those it stands for. The kept leaves are chosen farthest first by the distance a sun ray

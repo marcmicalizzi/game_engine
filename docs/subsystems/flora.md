@@ -234,7 +234,7 @@ provenance says whether it was built, its leaves, triangles and error. It is a p
 the container, its clusters marked by geometry's `make_caster_rung`
 ([geometry](geometry.md#a-rung-the-picture-never-draws)); `renderer.sward.caster_error_m` at or
 past its error and under the cards' casts it in place of the coarse ribbons
-([grass shadows, section 10](../experiments/grass-shadows-g249.md#10-a-rung-for-the-suns-rays-g274)).
+([grass shadows, section 11](../experiments/grass-shadows-g249.md#11-a-rung-for-the-suns-rays-g274)).
 It is not counted in the report's triangles or the budget, since it is never drawn.
 The 2400/m² default budget still counts every emitted level and refuses an insufficient cap.
 Uncut default patches cost 1280 near + 768 coarse + at most 96 card triangles at 2.5 mm; at the

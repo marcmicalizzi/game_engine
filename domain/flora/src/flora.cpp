@@ -428,8 +428,8 @@ std::string canonical_flora_json(const FloraFile& file) {
            (name == "shared_base" && !file.sward.shared_base) ||
            (name == "species_habit" && !file.sward.species_habit) ||
            (name == "species_width" && !file.sward.species_width) ||
-           (name == "leaf_floor_mm" && file.sward.leaf_floor_mm == 0) ||        // G298
-           (name == "caster_leaves" && file.sward.caster_leaves == 0) ||        // G274
+           (name == "leaf_floor_mm" && file.sward.leaf_floor_mm == 0) ||      // G298
+           (name == "caster_leaves" && file.sward.caster_leaves == 0) ||      // G274
            (name == "card_tile_coverage" && !file.sward.card_tile_coverage);  // G248
   };
   if (JsonValue* sward = canonical.find("sward"); sward != nullptr) {
@@ -884,10 +884,11 @@ bool build_flora_container(const FloraFile& file, const geometry::ClusterLodOpti
     parts.push_back(std::move(part));
     part_material.push_back(static_cast<u32>(primitive.material));
   }
-  // G274 (flora.md, "The near sward's caster rung"): the rung no picture draws is a part of its own,
-  // its clusters built at one level with nothing simplified (`finest_only`), then marked as a caster
-  // rung's (geometry's `make_caster_rung`: its own error, the cards' negated as its parent's), and
-  // drawn, where a light meets it, in the leaves' material. A mesh with none builds what it did.
+  // G274 (flora.md, "The near sward's caster rung"): the rung no picture draws is a part of its
+  // own, its clusters built at one level with nothing simplified (`finest_only`), then marked as a
+  // caster rung's (geometry's `make_caster_rung`: its own error, the cards' negated as its
+  // parent's), and drawn, where a light meets it, in the leaves' material. A mesh with none builds
+  // what it did.
   if (!chain.caster_indices.empty()) {
     geometry::ClusterLodOptions options = lod;
     options.normal_cones = !mesh.materials[leaf_material].double_sided;

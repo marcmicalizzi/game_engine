@@ -143,8 +143,8 @@ struct TreeLevels {
   // G274: a rung no picture draws, built for the near field's caster cut alone (flora.md, "The near
   // sward's caster rung"): its triangles over the mesh's positions, its error, and the error of the
   // level above it in the chain (the cards'), which the container build turns into its clusters'
-  // negative parent error (geometry's `make_caster_rung`). Empty, and both errors 0, for none: every
-  // solver but a sward that asks for one (`Sward::caster_leaves`).
+  // negative parent error (geometry's `make_caster_rung`). Empty, and both errors 0, for none:
+  // every solver but a sward that asks for one (`Sward::caster_leaves`).
   Vector<u32> caster_indices;
   f32 caster_error = 0.0f;
   f32 caster_parent_error = 0.0f;

@@ -149,7 +149,7 @@ u32 sward_gi_step_flags(const gfx::TlasReferenceParams& references) noexcept;
 // instance's coarser cut as its casters, and `sward_casters` sets `gfx::k_field_caster_coarse`
 // for the same frame. Otherwise z and w are 0 and the raster words are what they were.
 Vec4 sward_cull_raster(f32 sw_px, f32 raster_mode, bool own_records) noexcept;
-// **The caster rungs** (G274; grass-shadows-g249.md, section 10): per mesh of `parts`, the error of
+// **The caster rungs** (G274; grass-shadows-g249.md, section 11): per mesh of `parts`, the error of
 // its caster rung (the own error of the first cluster `geometry::lod_caster_only` names in the
 // mesh's range of `lod`; a sward's cook builds one only where its recipe asks), 0 for a mesh with
 // none. Returns the meshes that have one: with 0 the renderer uploads no table.

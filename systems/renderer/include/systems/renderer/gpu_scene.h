@@ -717,7 +717,7 @@ class GpuScene {
     return std::span<const u32>(sky_facing_.data(), sky_facing_.size());
   }
   u32 sky_facing_count() const noexcept { return sky_facing_count_; }
-  // G274: each mesh's caster rung error (`caster_rung_meshes`, flora_motion.h), and how many have one.
+  // G274: each mesh's caster rung error (`caster_rung_meshes`) and how many meshes have one.
   std::span<const f32> caster_rungs() const noexcept { return caster_rungs_; }
   u32 caster_rung_count() const noexcept { return caster_rung_count_; }
   PlaceBytes place_bytes() const noexcept;  // what the place holds, by kind (place_bytes.h, T138)
