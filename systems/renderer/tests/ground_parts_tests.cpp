@@ -29,14 +29,15 @@ std::vector<std::string> read_lines(const std::string& path) {
   std::vector<std::string> lines;
   std::ifstream in(path);
   std::string line;
-  while (std::getline(in, line)) lines.push_back(line);
+  while (std::getline(in, line))
+    lines.push_back(line);
   return lines;
 }
 
 bool starts_with_directive(const std::string& line, const char* directive) {
   const std::size_t first = line.find_first_not_of(" \t");
-  return first != std::string::npos && line.compare(first, std::string(directive).size(),
-                                                    directive) == 0;
+  return first != std::string::npos &&
+         line.compare(first, std::string(directive).size(), directive) == 0;
 }
 
 }  // namespace
@@ -108,15 +109,15 @@ TEST_CASE("renderer: the layered ground's parts are compiled into the measuremen
   const struct {
     const char* name;
     u32 value;
-  } k_values[] = {{"k_terrain_parts_on = ", gfx::k_resolve_diagnose_ground_parts},
-                  {"k_terrain_part_shift = ", gfx::k_resolve_diagnose_ground_part_shift},
-                  {"k_terrain_part_blend = ", gfx::k_resolve_ground_part_blend},
-                  {"k_terrain_part_detail = ", gfx::k_resolve_ground_part_detail},
-                  {"k_terrain_part_projection = ", gfx::k_resolve_ground_part_projection},
-                  {"k_terrain_part_tiles = ", gfx::k_resolve_ground_part_tiles},
-                  {"k_terrain_part_projection_tiles = ",
-                   gfx::k_resolve_ground_part_projection_tiles},
-                  {"k_terrain_part_all = ", gfx::k_resolve_ground_part_all}};
+  } k_values[] = {
+      {"k_terrain_parts_on = ", gfx::k_resolve_diagnose_ground_parts},
+      {"k_terrain_part_shift = ", gfx::k_resolve_diagnose_ground_part_shift},
+      {"k_terrain_part_blend = ", gfx::k_resolve_ground_part_blend},
+      {"k_terrain_part_detail = ", gfx::k_resolve_ground_part_detail},
+      {"k_terrain_part_projection = ", gfx::k_resolve_ground_part_projection},
+      {"k_terrain_part_tiles = ", gfx::k_resolve_ground_part_tiles},
+      {"k_terrain_part_projection_tiles = ", gfx::k_resolve_ground_part_projection_tiles},
+      {"k_terrain_part_all = ", gfx::k_resolve_ground_part_all}};
   for (const std::string& line : lines) {
     if (starts_with_directive(line, "#if")) {
       ++depth;
@@ -172,7 +173,8 @@ TEST_CASE("renderer: the layered ground's parts are compiled into the measuremen
     if (!reads) continue;
     ++field_reads;
     bool under_water = false;
-    for (const bool water : water_blocks) under_water = under_water || water;
+    for (const bool water : water_blocks)
+      under_water = under_water || water;
     if (!under_water) {
       ++field_reads_dry;
       MESSAGE("a field bit read outside #ifdef RESOLVE_WATER: " << line);
