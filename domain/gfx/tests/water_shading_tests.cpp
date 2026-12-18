@@ -1581,8 +1581,15 @@ static void check_live_body(double k_sun, bool low_sun) {
         const ref::Dvec3 n_live = ref::normalize(ref::Dvec3{-a.slope_x, 1.0, -a.slope_z});
         const ref::Dvec3 v = ref::normalize(eye_d - p);
         const wref::Path path = wref::path(n_live, v, depth, 0.0, 0.0);
-        const ref::Dvec3 under =
-            wref::volume(o, path, up_d, bed, sun_ref, ref::splat(k_sun), 1.0, 1.0, ref::splat(0.0));
+        // W164: the tier's top in its share, the live film's, and the bed's own in the rest, as
+        // the first comparison above takes them.
+        const double live_edge = wref::live_film(depth);
+        const double cos_view = std::max(v.y, ref::k_min_n_dot_v);
+        const ref::Dvec3 bed{wet::bed_of_dry(sand.x, live_edge, cos_view),
+                             wet::bed_of_dry(sand.y, live_edge, cos_view),
+                             wet::bed_of_dry(sand.z, live_edge, cos_view)};
+        const ref::Dvec3 under = wref::volume(o, path, up_d, bed, sun_ref, ref::splat(k_sun), 1.0,
+                                              1.0, ref::splat(0.0), live_edge);
         wref::Params w_flow = w;
         w_flow.roughness = wref::roughness_with(
             w.roughness, wref::live_dropped(grid, a.depth, a.slope_x, a.slope_z));
