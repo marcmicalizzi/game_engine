@@ -168,8 +168,9 @@ void pairs_within(const Field& f, f64 reach, u32 margin, const Visit& visit) {
 
 }  // namespace
 
-TEST_CASE("sward crowns: a corner-tiled field is regular within a crown's reach and repeats only "
-          "at the cell's vectors (G299)") {
+TEST_CASE(
+    "sward crowns: a corner-tiled field is regular within a crown's reach and repeats only "
+    "at the cell's vectors (G299)") {
   // Per recipe: the sets read, the field's side, and the lattice's pitch (its old wavenumbers).
   struct Read {
     const char* file;
@@ -198,8 +199,7 @@ TEST_CASE("sward crowns: a corner-tiled field is regular within a crown's reach 
       Field f;
       corner_field(set, 77 + set_index, read.side, cell, f);
       pairs_within(f, d * 1.01, 0, [&](u32, u32, f64 q) { nearest_sq = std::min(nearest_sq, q); });
-      const f64 density =
-          static_cast<f64>(f.crowns.size()) / (read.side * read.side * cell * cell);
+      const f64 density = static_cast<f64>(f.crowns.size()) / (read.side * read.side * cell * cell);
       u32 counted = 0;
       for (u32 cz = 2; cz + 2 < read.side; ++cz)
         for (u32 cx = 2; cx + 2 < read.side; ++cx)
@@ -597,8 +597,8 @@ TEST_CASE("sward crowns: a corner tile's leaves follow its crowns (G299)") {
   const f64 spacing = static_cast<f64>(lattice.tussock_spacing_m);
   const f64 cell = static_cast<f64>(lattice.cell_m);
   const u32 per_crown = std::max(
-      1u, static_cast<u32>(static_cast<f64>(count - between) * spacing * spacing / (cell * cell) +
-                           .5));
+      1u,
+      static_cast<u32>(static_cast<f64>(count - between) * spacing * spacing / (cell * cell) + .5));
   const f64 widen = flora::sward_drawn_width_scale(lattice);
   f64 area_a_leaf = 0;
   for (u32 t = 0; t < flora::k_sward_crown_tiles; ++t) {
@@ -613,9 +613,9 @@ TEST_CASE("sward crowns: a corner tile's leaves follow its crowns (G299)") {
     const u32 leaves = std::max(2u, crowns.size() * per_crown + between);
     u32 drawn = 0;  // G265's rule, as `sward_leaf_kept` keeps them
     for (u32 i = 0; i < leaves; ++i) {
-      const bool kept = widen <= 1 || i == 0 ||
-                        std::floor(static_cast<f64>(i) / widen) !=
-                            std::floor(static_cast<f64>(i - 1) / widen);
+      const bool kept =
+          widen <= 1 || i == 0 ||
+          std::floor(static_cast<f64>(i) / widen) != std::floor(static_cast<f64>(i - 1) / widen);
       drawn += kept ? 1u : 0u;
     }
     INFO("tile " << t << ": " << crowns.size() << " crowns");

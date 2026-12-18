@@ -430,9 +430,9 @@ TussockCounts tussock_counts(const Sward& p, u32 corner_crowns) noexcept {
   c.between =
       tussock ? static_cast<u32>(static_cast<f64>(c.count) * static_cast<f64>(p.between_share)) : 0;
   c.crown_blades = c.count - c.between;
-  c.t_side =
-      tussock ? std::max(1u, static_cast<u32>(cell / static_cast<f64>(p.tussock_spacing_m) + .5))
-              : 1u;
+  c.t_side = tussock
+                 ? std::max(1u, static_cast<u32>(cell / static_cast<f64>(p.tussock_spacing_m) + .5))
+                 : 1u;
   c.per_crown = (c.crown_blades + c.t_side * c.t_side - 1) / (c.t_side * c.t_side);
   c.t_crowns = tussock ? (c.crown_blades + c.per_crown - 1) / c.per_crown : 0;
   if (tussock && p.crown_pattern == CrownPattern::corners) {
