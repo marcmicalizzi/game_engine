@@ -261,8 +261,7 @@ struct RtCacheClassPlan {
   u32 large_slots = 0;  // slot 0 included; 0 for no large class
 };
 RtCacheClassPlan rt_cache_class_plan(u64 small_clusters, u64 large_clusters, u64 small_bytes,
-                                     u64 large_bytes, u64 ceiling_bytes,
-                                     u64 slot_ceiling) noexcept;
+                                     u64 large_bytes, u64 ceiling_bytes, u64 slot_ceiling) noexcept;
 
 // **The first capacity, from what the scene knows** (renderer.md, "The ray tracing chain's
 // memory"). Before any frame has said what it builds, the chain is sized for `estimate` — every

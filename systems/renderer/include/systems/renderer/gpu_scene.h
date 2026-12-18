@@ -2736,10 +2736,10 @@ class GpuScene {
   u64 rt_cache_bytes_ = 0;
   u64 rt_cache_stride_ = 0;
   u64 rt_cache_scratch_bytes_ = 0;
-  u32 rt_cache_small_slots_ = 0;    // R268: the small class's, slot 0 included; 0 for none
-  u64 rt_cache_small_stride_ = 0;   // and each one's bytes
-  u64 rt_cache_small_offset_ = 0;   // where its slot 0 is, in bytes past the first block's
-  u32 rt_cache_small_most_ = 0;     // the most triangles a cluster of it holds
+  u32 rt_cache_small_slots_ = 0;   // R268: the small class's, slot 0 included; 0 for none
+  u64 rt_cache_small_stride_ = 0;  // and each one's bytes
+  u64 rt_cache_small_offset_ = 0;  // where its slot 0 is, in bytes past the first block's
+  u32 rt_cache_small_most_ = 0;    // the most triangles a cluster of it holds
   // R268 (gpu_scene_rt_cache.cpp): the served clusters counted by `rt_cache_class_bin` and said at
   // load with the driver's bytes a slot at each bound, and, with `renderer.rt.cache_small_
   // triangles`, the small class planned under the ceiling: `first_slots` becomes the first block's.

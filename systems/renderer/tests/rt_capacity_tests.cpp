@@ -855,7 +855,8 @@ TEST_CASE("rt capacity: the cache's two slot classes share a ceiling by their ne
   constexpr u64 k_large = 8832;
   constexpr u64 k_none = 0x7fffffffu;
   // Both fit: each class its two forms a cluster and its slot 0, as one class has today.
-  const RtCacheClassPlan fits = rt_cache_class_plan(100, 50, k_small, k_large, u64{1} << 30, k_none);
+  const RtCacheClassPlan fits =
+      rt_cache_class_plan(100, 50, k_small, k_large, u64{1} << 30, k_none);
   CHECK(fits.small_slots == 201);
   CHECK(fits.large_slots == 101);
   // Past 256 MiB: the need is 80,001 small and 40,001 large slots, 558,091,392 bytes, so the
@@ -1689,9 +1690,8 @@ TEST_CASE("rt cache: two slot classes trace the one-size cache's picture") {
       against_frame.ids += frame.ids;
       const RtStats& rt = classed.renderer.stats().rt;
       MESSAGE("at " << distance << " radii: " << rt.cache_misses << " misses, " << rt.cache_built
-                    << " built, " << rt.cache_occupied << " slots occupied, "
-                    << rt.cache_evictions << " evictions and " << rt.cache_overflow
-                    << " overflowed so far");
+                    << " built, " << rt.cache_occupied << " slots occupied, " << rt.cache_evictions
+                    << " evictions and " << rt.cache_overflow << " overflowed so far");
     }
     const RtStats& rt = classed.renderer.stats().rt;
     CHECK(rt.cache_evictions > 0);

@@ -152,10 +152,9 @@ bool GpuScene::make_rt_step(const gfx::Device& device, const RtStepInputs& in, R
                             out.references, error) &&
          gfx::create_buffer(device, u64{in.references} * sizeof(u32) * in.reference_lists,
                             k_address, false, out.reference_keys, error) &&
-         gfx::create_buffer(device,
-                            u64{in.references} * gfx::k_cluster_cache_miss_bytes *
-                                in.reference_lists,
-                            k_address, false, out.misses, error);
+         gfx::create_buffer(
+             device, u64{in.references} * gfx::k_cluster_cache_miss_bytes * in.reference_lists,
+             k_address, false, out.misses, error);
     lap(out.cost.references_ns);
   }
   ok = ok && gfx::create_cluster_blas_set(device, in.blas_structures, in.capacity + in.references,

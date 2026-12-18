@@ -7214,7 +7214,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
           gfx::k_cluster_cache_args_assign, gfx::k_cluster_cache_args_references};
       // **The small slot class** (R268; renderer.md, "The cache's slots by size"): the same passes
       // over its own block, the same buffers past the first block's, so the graph's declarations
-      // are the first's; its push block names its block. 0 with one class: nothing more is recorded.
+      // are the first's; its push block names its block. 0 with one class: nothing more recorded.
       const u64 small_cache = rt_cache ? scene.rt_cache_small_tables_address(slot) : 0;
       const bool two_classes = small_cache != 0;
       static constexpr const char* k_cache_small_names[4] = {
@@ -7250,8 +7250,8 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
               }
             },
             // By value: the body runs at the graph's execute, after these locals' block has closed.
-            [&, k, small_class, args_offset, small_cache,
-             two_classes](gfx::CommandList cb, gfx::RenderGraph&) {
+            [&, k, small_class, args_offset, small_cache, two_classes](gfx::CommandList cb,
+                                                                       gfx::RenderGraph&) {
               gfx::ClusterRecordParams params = record_params;
               if (small_class) params.cache = small_cache;
               // The "cache" zones as before, over both classes' passes where there are two (R268):
@@ -7317,8 +7317,8 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
                 timer.begin(cb, "clas cache small");
                 gfx::build_cluster_set_explicit(
                     cb, scene.rt_cache_small_limits, scene.rt_cache_small_records,
-                    scene.rt_cache_small_count, scene.rt_cache_small_destinations,
-                    scene.rt_scratch, scene.rt_cache_alignment);
+                    scene.rt_cache_small_count, scene.rt_cache_small_destinations, scene.rt_scratch,
+                    scene.rt_cache_alignment);
                 timer.end(cb);
               });
         }
