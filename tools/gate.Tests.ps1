@@ -1104,13 +1104,17 @@ foreach ($e in 'flora', 'tools.lint', 'renderer.1@gpu;config_invariant', 'engine
     ($s.Calls -match 'barrier-(timeout|abandoned)').Count -eq 0 -and
       (Get-CallTime $s.Calls 'test-start msvc-minimal 1$') -gt $waveOneEnd -and (Get-CallTime $s.Calls 'test-start msvc-release 0$') -gt $waveOneEnd
   }
+  # T291: the device half's second look also carries its tag, and the merge keeps it in the one record.
   Test-That 'a give-up in the device half is looked at alone once wave two has ended, and the suite''s record is both halves'' (T286)' {
     $m = $s.Verdict.suites.'msvc-minimal'
     $s.Out -match 'RERUN msvc-minimal engine_view\.1: passed' -and
       (Get-CallTime $s.Calls 'test-start msvc-minimal 2$') -gt (Get-CallTime $s.Calls 'test-end msvc-(release 0|minimal 1)$' -Last) -and
       $m.ok -and $m.tests -eq 5 -and $m.filter -eq '^(b|tools\.lint|renderer\.1)$ ; ^(engine_view\.1|water\.2)$' -and @($m.exits).Count -eq 3 -and
       $m.reruns -contains 'engine_view.1: passed' -and $s.Verdict.suites.'msvc-no-ecs'.tests -eq 2 -and @($s.Verdict.suites.PSObject.Properties).Count -eq 4 -and
-      (Test-Path -LiteralPath (Join-Path $s.Logs 'lineSplit-msvc-minimal-device.log')) -and (Test-Path -LiteralPath (Join-Path $s.Logs 'lineSplit-msvc-minimal-suite.log'))
+      (Test-Path -LiteralPath (Join-Path $s.Logs 'lineSplit-msvc-minimal-device.log')) -and (Test-Path -LiteralPath (Join-Path $s.Logs 'lineSplit-msvc-minimal-suite.log')) -and
+      @($m.rerun_logs).Count -eq 1 -and @($m.rerun_logs)[0].tag -eq 'device-rerun-engine_view.1' -and
+      (Split-Path -Leaf @($m.rerun_logs)[0].console) -eq 'lineSplit-msvc-minimal-device-rerun-engine_view.1.log' -and
+      (Test-Path -LiteralPath (Join-Path $s.Logs 'lineSplit-msvc-minimal-device-rerun-engine_view.1.log'))
   }
   # The same split, but the device half's run exits 0 and keeps no CTest log: its tests never ran,
   # and its first half's records must not stand for them.
@@ -1205,6 +1209,45 @@ foreach ($e in 'flora', 'tools.lint', 'renderer.1@gpu;config_invariant', 'engine
     $w.Code -eq 1 -and ($w.Verdict.red -contains 'listeners') -and ($w.Verdict.red -contains 'budgets') -and ($w.Verdict.red -contains 'weaker card msvc-debug') -and
       -not $w.Verdict.weaker_card.ok -and $w.Verdict.suites.'msvc-debug'.ok -and $w.Out -match 'SUITE msvc-debug FAILED \(failed: renderer\.1\)'
   }
+
+  # ---- T291: a part that gives up in wave one and again as the weaker card ------------------------
+  # Each second look's console says which run it was, so a console written over by the other is seen.
+  # Before T291 both were tagged `rerun-renderer.2`: the weaker card's console replaced wave one's, no
+  # `weaker-card-rerun-` file existed, and the verdict held no record naming either look's logs.
+  $twice = @{
+    test = @{
+      'msvc-debug'   = @(@{ records = @('a:passed', 'renderer.2:gaveup') }, @{ records = @('renderer.2:passed'); stdout = 'wave one second look' },
+                         @{ records = @('renderer.1:passed', 'renderer.2:gaveup') }, @{ records = @('renderer.2:passed'); stdout = 'weaker card second look' })
+      'msvc-minimal' = $suiteGreen['msvc-minimal']; 'msvc-no-ecs' = $suiteGreen['msvc-no-ecs']; 'msvc-release' = $suiteGreen['msvc-release']
+    }
+  }
+  $tw = Invoke-Gate 'batchT' $twice @('-Skip', 'linux')
+  $twOne = @($tw.Verdict.suites.'msvc-debug'.rerun_logs)
+  $twWeak = @($tw.Verdict.weaker_card.rerun_logs)
+  $twConsoleOne = Join-Path $tw.Logs 'batchT-msvc-debug-rerun-renderer.2.log'
+  $twConsoleWeak = Join-Path $tw.Logs 'batchT-msvc-debug-weaker-card-rerun-renderer.2.log'
+  Test-That 'a part that gives up in wave one and again as the weaker card keeps two consoles and two kept logs, each its own run''s (T291)' {
+    $one = if (Test-Path -LiteralPath $twConsoleOne) { Get-Content -LiteralPath $twConsoleOne -Raw } else { '' }
+    $weak = if (Test-Path -LiteralPath $twConsoleWeak) { Get-Content -LiteralPath $twConsoleWeak -Raw } else { '' }
+    $tw.Code -eq 0 -and $tw.Verdict.green -and $tw.Verdict.integrity.faults -eq 0 -and
+      $one -match 'wave one second look' -and $one -notmatch 'weaker card' -and $weak -match 'weaker card second look' -and
+      @(Get-ChildItem -LiteralPath $tw.Logs -Filter 'batchT-msvc-debug-rerun-renderer.2-LastTest-*.log').Count -eq 1 -and
+      @(Get-ChildItem -LiteralPath $tw.Logs -Filter 'batchT-msvc-debug-weaker-card-rerun-renderer.2-LastTest-*.log').Count -eq 1 -and
+      $tw.Out -match 'RERUN msvc-debug renderer\.2: passed \(exit 0; tagged rerun-renderer\.2\)' -and
+      $tw.Out -match 'RERUN msvc-debug renderer\.2: passed \(exit 0; tagged weaker-card-rerun-renderer\.2\)'
+  } { $tw.Out }
+  Test-That 'the verdict names each second look by its own console, holds and kept log, wave one''s under the suite and the weaker card''s under weaker_card (T291)' {
+    $twOne.Count -eq 1 -and $twWeak.Count -eq 1 -and
+      $twOne[0].test -eq 'renderer.2' -and $twOne[0].status -eq 'passed' -and $twOne[0].tag -eq 'rerun-renderer.2' -and
+      (Split-Path -Leaf $twOne[0].console) -eq 'batchT-msvc-debug-rerun-renderer.2.log' -and
+      (Split-Path -Leaf $twOne[0].holds) -eq 'batchT-msvc-debug-rerun-renderer.2-holds.jsonl' -and
+      @($twOne[0].logs).Count -eq 1 -and (Split-Path -Leaf @($twOne[0].logs)[0]) -like 'batchT-msvc-debug-rerun-renderer.2-LastTest-*.log' -and
+      $twWeak[0].test -eq 'renderer.2' -and $twWeak[0].status -eq 'passed' -and $twWeak[0].tag -eq 'weaker-card-rerun-renderer.2' -and
+      (Split-Path -Leaf $twWeak[0].console) -eq 'batchT-msvc-debug-weaker-card-rerun-renderer.2.log' -and
+      (Split-Path -Leaf $twWeak[0].holds) -eq 'batchT-msvc-debug-weaker-card-rerun-renderer.2-holds.jsonl' -and
+      @($twWeak[0].logs).Count -eq 1 -and (Split-Path -Leaf @($twWeak[0].logs)[0]) -like 'batchT-msvc-debug-weaker-card-rerun-renderer.2-LastTest-*.log' -and
+      $tw.Verdict.suites.'msvc-debug'.reruns -contains 'renderer.2: passed' -and $tw.Verdict.weaker_card.reruns -contains 'renderer.2: passed'
+  } { $tw.Verdict | ConvertTo-Json -Depth 6 }
 
   # ---- T220: the budgets inconclusive, flown again alone, and a follow-up that completes them -----
   $busyGreen = @{ test = @{
@@ -1704,7 +1747,9 @@ exit 0
   $lookLog = Join-Path $av 'bA-msvc-debug-rerun-x.2-LastTest-2.log'; Write-Text $lookLog (Format-CTestLog @('x.2:passed'))
   # The suite's run kept its holds beside its log; the second look's did not (T273).
   $suiteHolds = Join-Path $av 'bA-msvc-debug-suite-holds.jsonl'; Write-Text $suiteHolds "{}`n"
-  Write-Text $verdictA (@{ batch = 'bA'; tip = $gtip; green = $true; red = @(); suites = @{ 'msvc-debug' = @{ logs = @($suiteLog, $lookLog) } } } | ConvertTo-Json -Depth 5)
+  # Its occupancy column inconclusive (T328): after-gate keeps it in kept.json for the occupancy pair.
+  Write-Text $verdictA (@{ batch = 'bA'; tip = $gtip; green = $true; red = @(); suites = @{ 'msvc-debug' = @{ logs = @($suiteLog, $lookLog) } }
+                        occupancy = @{ recorded = 'yes'; state = 'inconclusive' } } | ConvertTo-Json -Depth 5)
   $install = Join-Path $base 'install'
   $copy = Join-Path $base 'bin-main'
   $sdk = Join-Path $base 'sdk'
@@ -1744,7 +1789,8 @@ exit 0
     $kr = Read-KeptBinary -Dir $copy
     $kj = Get-Content -LiteralPath (Join-Path $copy 'kept.json') -Raw | ConvertFrom-Json
     -not $kr.Ok -and $kr.Why -match "budgets '', not green" -and $kj.commit -eq $gtip -and $kj.batch -eq 'bA' -and $kj.engine_view_sha256 -eq (Get-FileHash -LiteralPath (Find-KeptEngineView -Dir $copy) -Algorithm SHA256).Hash.ToLowerInvariant() -and
-      $kj.budgets.state -eq '' -and @($kj.budgets.pair_chains.PSObject.Properties).Count -eq 0 -and $a -match 'KEPT engine-view [0-9a-f]{16}, budgets not in the verdict, pair chains none'
+      $kj.budgets.state -eq '' -and @($kj.budgets.pair_chains.PSObject.Properties).Count -eq 0 -and $a -match 'KEPT engine-view [0-9a-f]{16}, budgets not in the verdict, pair chains none, occupancy inconclusive' -and
+      $kj.occupancy.recorded -eq 'yes' -and $kj.occupancy.state -eq 'inconclusive' -and $kr.OccupancyWhy -match "budgets '', not green"
   }
   Test-That 'after-gate exports the SDK in a directory of its own, never the gate worktree, and does not push without -Push' {
     (Test-Path -LiteralPath (Join-Path $sdk 'sdk.json')) -and $a -match 'PUSH not taken' -and (& git -C $origin rev-parse main) -ne $gtip -and
