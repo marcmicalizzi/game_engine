@@ -1,14 +1,15 @@
 # Crowns and tufts that stand on no lattice (G299)
 
-Grounded and designed on 2026-12-14; **nothing is built, cooked or run**. Stage 1, the pattern in the
-solve, was written on 2026-12-16 and corrects section 3.2's seams (two seams round a vertex could come
-nearer than the inhibition distance on the tall tussock), section 3.6's residual and section 3.7's
-cases; it is not yet compiled or run. Read again the same day, the corner tiles as built repeat about
-half the tall tussock's crowns exactly at the cell's vectors, and no form of this stage's size keeps that
-under what an eye would find; section 3.9 works it, and stage 1 ends with that finding. The row: the owner, walking the
-forest proof of concept, found the small tufts "very regularly spaced, something to consider unlikely to
-happen in nature" (as the forest session reports it), and the tussock forms' crowns line up in rows across
-cells. This page reads what the sward does today from the code, grounds what a real stand of tussocks and
+Grounded and designed on 2026-12-14. Stage 1, the pattern in the solve, was written on 2026-12-16 and
+corrects section 3.2's seams (two seams round a vertex could come nearer than the inhibition distance on
+the tall tussock), section 3.6's residual and section 3.7's cases; it was built and its cases run on
+2026-12-17 (3.7, nothing cooked into a scene or flown). Read again on 2026-12-16, the corner tiles as
+built repeat about half the tall tussock's crowns exactly at the cell's vectors, and no form of this
+stage's size keeps that under what an eye would find; section 3.9 works it, and stage 1 ends with that
+finding. The row: the owner, walking the forest proof of concept, found the small tufts "very
+regularly spaced, something to consider unlikely to happen in nature" (as the forest session reports
+it), and the tussock forms' crowns line up in rows across cells.
+This page reads what the sward does today from the code, grounds what a real stand of tussocks and
 bunch grasses looks like in the statistics ecologists use, and then designs the engine's answer in its own
 terms, with the cases that would hold it and the stages it would be built in. The questions that are the
 owner's are at the end.
@@ -356,6 +357,14 @@ from that spread:
 | the tiles' crown centres have a cross-compiler pin | 16 tiles of both tussocks at one seed, and their lattices | MSVC's fold, taken on the first run |
 | a corner tile's leaves follow its crowns | the tall tussock's 16 tiles, fitted off | each tile's leaves `between + crowns × per crown` as G265 keeps them; leaf area a leaf within 2 % of the lattice's |
 
+**As first run (2026-12-17, msvc-debug, x64 v3), every case green but the pin, red by design.** The
+old pitch's structure factor, corners against the lattice: 0.057 against 0.549 (tall) and 0.017 against
+0.446 (short); at the cell's wavenumbers 0.035 against 0.0018 and 0.011 against 0.00007, the lattice's
+own period being the cell. The twins a crown at the cell 1.22 (tall) and 1.60 (short). Crowns a cell
+3.980 of 4 and 15.992 of 16, of which the seams 0.689 and 0.471, the carried share 0.009 and 0.005 and
+the short 0.0005 and 0. Leaf area a leaf 0.002794 against the lattice's 0.002771 m² (0.8 %). The pin is
+the fold 5509679331211496202, which GCC and Clang have not yet reproduced (the join's containers).
+
 The row's acceptance beyond the cases is the coordinator's: a fixture of one tussock species painted full
 over a field of cells, the pair statistic read from the cooked instances, a top and a standing view opened,
 and the frame's time on it against today's, interleaved with watts.
@@ -364,11 +373,11 @@ and the frame's time on it against today's, interleaved with watts.
 
 1. **The pattern** (the solve, `sward.h`'s pure function and the recipe's fields, the first four and the
    last two cases of 3.7). Needs nothing; places nothing differently, and cooks the bytes it did for every
-   recipe that names no pattern. **Written 2026-12-16, not yet compiled or run**, with section 3.2's seams
-   corrected and the cases read over many sets (3.7). **It ends with section 3.9's finding**: in a cell of
-   1 or 2 m no form of this stage's size keeps the repeats at the cell's vectors under what an eye finds, so
-   the construction stays as written, d is capped at 0.32 of the cell, the cases count the twins, and the
-   choice goes to the owner with question 2.
+   recipe that names no pattern. **Written 2026-12-16, built and run 2026-12-17** (3.7), with section
+   3.2's seams corrected and the cases read over many sets (3.7). **It ends with section 3.9's
+   finding**: in a cell of 1 or 2 m no form of this stage's size keeps the repeats at the cell's
+   vectors under what an eye finds, so the construction stays as written, d is capped at 0.32 of the
+   cell, the cases count the twins, and the choice goes to the owner with question 2.
 2. **The tiles placed** (`tools/sward-cook.ps1` cooking a family's sixteen tiles a class with `corners`,
    the placement's colours, no turn, the cards with their near forms, the cards turned by group; the
    placement and card cases). Needs stage 1. Then the fixture, the views and the frame pair.
