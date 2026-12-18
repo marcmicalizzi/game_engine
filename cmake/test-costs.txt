@@ -296,6 +296,7 @@ renderer terrain_generator_tests.cpp 2  # b97-msvc-debug
 renderer terrain_shadow_tests.cpp 2  # b97-msvc-debug
 renderer visibility_tie_tests.cpp 2  # b97-msvc-debug
 renderer white_balance_tests.cpp 2  # b97-msvc-debug
+renderer flora_water_tests.cpp 1  # W182 estimate, 2026-12-16: CPU only, eight cases; the build measures it
 renderer crown_prior_measure_tests.cpp 1  # b97-msvc-debug
 renderer exposure_model_tests.cpp 1  # b97-msvc-debug
 renderer far_tile_tests.cpp 1  # b97-msvc-debug

@@ -43,6 +43,7 @@
 #include <systems/renderer/crown_priors.h>
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/flora_poser.h>
+#include <systems/renderer/flora_water.h>
 #include <systems/renderer/micromap_cache.h>
 #include <systems/renderer/pair_account.h>
 #include <systems/renderer/place_bytes.h>
@@ -1310,6 +1311,18 @@ class GpuScene {
     u64 pose_ns_sum = 0;
     u64 pose_ns_max = 0;
     u64 posed_frames = 0;
+    // **The trees' water** (W182; flora.md, "Motion under water"), with `renderer.flora.water` on
+    // and a host that answers: the swaying trees held with an answer, the wet ones and those under
+    // a drawn train, the bodies' drawn trains, and the questions — summed over the frames that
+    // posed with water, and the most in one frame. A tree is asked once, so the sum is the trees
+    // and a steady frame asks none.
+    u32 water_trees = 0;
+    u32 water_wet = 0;
+    u32 water_drawn = 0;
+    u32 water_trains = 0;
+    u64 water_asks = 0;
+    u32 water_asks_max = 0;
+    u64 water_frames = 0;
   };
   const FloraStats& flora_stats() const noexcept { return flora_stats_; }
   // Per slot, a swaying tree's farthest tip's move since the last frame (x, m) and its crown's
@@ -2301,6 +2314,10 @@ class GpuScene {
   std::unique_ptr<WindPlaces> wind_places_;  // the wind at a place (W215): null with no field
   void wind_places_frame(f64 sky_time_s, f64 world_time_s, const gfx::WindLive& live);
   void wind_places_pose(FloraPoseFrame& frame, f64 sky_time_s, const gfx::WindLive& live);
+  Vector<FloraWaterAt> flora_water_;       // each swaying instance's water, asked once (W182)
+  Vector<FloraDrawnTrain> flora_trains_;   // the bodies' drawn trains, kept at the load (W182)
+  const void* flora_water_user_ = nullptr;  // the host the answers came from
+  void flora_water_pose(FloraPoseFrame& pose, const FrameFlora& frame);  // flora_water.cpp
   f32 wind_places_ceiling() const noexcept;
   // The padding ladder (W154-2): its rungs, what the scene's meshes can take, and the walk a step
   // makes over the swaying records (the trees in `flora_instances_`, the grass in `field_slots_`).
