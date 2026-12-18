@@ -53,6 +53,7 @@ bool GpuScene::rt_step_inputs(u32 capacity, u32 references, bool beyond_budget, 
   }
   out.capacity = capacity;
   out.references = references;
+  out.reference_lists = rt_cache_small_slots_ != 0 ? 2u : 1u;  // R268: a list a slot class
   // **The swap** (R116): the old buffers go to `retired`. The cache's references swap with them
   // (R130): each frame slot reads its own copy of the cache's table, written when its frame is
   // recorded (`rt_cache_tables_address`), so a frame in flight keeps the copy naming the old ones.
@@ -149,10 +150,12 @@ bool GpuScene::make_rt_step(const gfx::Device& device, const RtStepInputs& in, R
     ok = ok &&
          gfx::create_buffer(device, u64{in.references} * sizeof(u64), k_record_usage, false,
                             out.references, error) &&
-         gfx::create_buffer(device, u64{in.references} * sizeof(u32), k_address, false,
-                            out.reference_keys, error) &&
-         gfx::create_buffer(device, u64{in.references} * gfx::k_cluster_cache_miss_bytes, k_address,
-                            false, out.misses, error);
+         gfx::create_buffer(device, u64{in.references} * sizeof(u32) * in.reference_lists,
+                            k_address, false, out.reference_keys, error) &&
+         gfx::create_buffer(device,
+                            u64{in.references} * gfx::k_cluster_cache_miss_bytes *
+                                in.reference_lists,
+                            k_address, false, out.misses, error);
     lap(out.cost.references_ns);
   }
   ok = ok && gfx::create_cluster_blas_set(device, in.blas_structures, in.capacity + in.references,

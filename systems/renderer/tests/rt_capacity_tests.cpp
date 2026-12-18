@@ -838,6 +838,52 @@ TEST_CASE("rt capacity: the device's budget is scaled by the micromaps' slot gro
   CHECK(rt_device_budget_mib(~u64{0}, 8832, 6144) == k_rt_budget_ceiling_mib);
 }
 
+// **The cache's slots by size** (R268): a cluster's bin is the smallest bound at or over its
+// triangles, and a ceiling shared by two classes gives each its need where both fit and one factor
+// of it where they do not, under the ceiling's bytes and slots. The slot bytes are T129's with
+// micromaps on the RTX 5090 (2,560 at 32 triangles, 8,832 at 124).
+TEST_CASE("rt capacity: the cache's two slot classes share a ceiling by their need") {
+  CHECK(rt_cache_class_bin(1) == 0);
+  CHECK(rt_cache_class_bin(32) == 0);
+  CHECK(rt_cache_class_bin(33) == 1);
+  CHECK(rt_cache_class_bin(48) == 1);
+  CHECK(rt_cache_class_bin(64) == 2);
+  CHECK(rt_cache_class_bin(96) == 3);
+  CHECK(rt_cache_class_bin(97) == 4);
+  CHECK(rt_cache_class_bin(124) == 4);
+  constexpr u64 k_small = 2560;
+  constexpr u64 k_large = 8832;
+  constexpr u64 k_none = 0x7fffffffu;
+  // Both fit: each class its two forms a cluster and its slot 0, as one class has today.
+  const RtCacheClassPlan fits = rt_cache_class_plan(100, 50, k_small, k_large, u64{1} << 30, k_none);
+  CHECK(fits.small_slots == 201);
+  CHECK(fits.large_slots == 101);
+  // Past 256 MiB: the need is 80,001 small and 40,001 large slots, 558,091,392 bytes, so the
+  // factor is 268,435,456 / 558,091,392 = 0.4809883: 38,479.55 and 19,240.01 slots, floored (a
+  // unit either way for the doubles), 268,433,920 bytes. One class at 8,832 bytes holds 30,393, so
+  // the two hold more than 1.8 times as many.
+  constexpr u64 k_256 = u64{256} << 20;
+  const RtCacheClassPlan cut = rt_cache_class_plan(40000, 20000, k_small, k_large, k_256, k_none);
+  CHECK(cut.small_slots >= 38478);
+  CHECK(cut.small_slots <= 38479);
+  CHECK(cut.large_slots >= 19239);
+  CHECK(cut.large_slots <= 19240);
+  CHECK(u64{cut.small_slots} * k_small + u64{cut.large_slots} * k_large <= k_256);
+  CHECK(u64{cut.small_slots} + cut.large_slots > k_256 / k_large * 18 / 10);
+  // The slot ceiling binds alike, slot 0s included.
+  const RtCacheClassPlan slots = rt_cache_class_plan(100, 100, k_small, k_large, u64{1} << 30, 101);
+  CHECK(u64{slots.small_slots} + slots.large_slots <= 101);
+  CHECK(slots.small_slots >= 2);
+  CHECK(slots.large_slots >= 2);
+  // A class with no cluster gets no slot; a ceiling under four slots leaves each its floor.
+  const RtCacheClassPlan one = rt_cache_class_plan(0, 70, k_small, k_large, u64{1} << 30, k_none);
+  CHECK(one.small_slots == 0);
+  CHECK(one.large_slots == 141);
+  const RtCacheClassPlan floor = rt_cache_class_plan(10, 10, k_small, k_large, 1, k_none);
+  CHECK(floor.small_slots == 2);
+  CHECK(floor.large_slots == 2);
+}
+
 // The cluster cache's ceiling follows the device too (R114): a sixty-fourth of the heaps, never
 // under the 256 MiB every card had before nor over 1,024; the tunable, when it is not zero, as
 // given.
@@ -1543,6 +1589,139 @@ TEST_CASE("rt cache: a full cache evicts the least recently drawn and the pictur
     CHECK(rt.cache_overflow == 0);  // every frame on its own did
     CHECK(differ.colour == 0);
     CHECK(differ.ids == 0);
+  }
+  device.destroy();
+}
+
+// **The cache's two slot classes** (R268; renderer.md, "The cache's slots by size"): with
+// `renderer.rt.cache_small_triangles` between the scene's smallest and largest cluster, both
+// classes hold slots, the flight evicts and overflows, and every picture is the one-size cache's
+// and the per-frame build's, colour and ids, word for word. On a classed cache with room, a frame
+// that misses nothing after one that missed builds nothing (`cache_misses`, `cache_built` 0). Which
+// class a miss went to is not read back: no counter is kept per class. Off (0) is the one-size
+// cache, which the other cases here hold to today's bytes.
+TEST_CASE("rt cache: two slot classes trace the one-size cache's picture") {
+  ScopedTunable on("renderer.rt.cache", "true");
+  gfx::Device device;
+  std::string error;
+  if (!device.create(renderer_test::device_options(), &error) || !traces(device)) {
+    MESSAGE("tracing unavailable: " << error);
+    return;
+  }
+  {  // the scenes and renderers go before the device they were made on
+    RenderSettings settings;
+    settings.raster = RasterMode::Hardware;
+    settings.shadows = ShadowMode::RayTraced;
+    settings.lights = false;
+    const f32 near_at = 0.8f;
+    const f32 far_at = 9.0f;
+    Rig per_frame;
+    {
+      ScopedTunable off("renderer.rt.cache", "false");
+      REQUIRE_MESSAGE(per_frame.build(device, settings, error), error);
+    }
+    // The bound: halfway between the scene's smallest and largest cluster, so each class has some.
+    u32 fewest = ~0u;
+    u32 most = 0;
+    for (const geometry::ClusterDesc& cluster : per_frame.data.lod.mesh.clusters) {
+      fewest = std::min<u32>(fewest, cluster.triangle_count);
+      most = std::max<u32>(most, cluster.triangle_count);
+    }
+    MESSAGE("the scene's clusters hold " << fewest << " to " << most << " triangles");
+    REQUIRE(fewest < most);
+    const std::string bound = std::to_string((fewest + most) / 2);
+    // Room for under half the near cut: both classes evict, and the first frame overflows.
+    u32 near_alone = 0;
+    {
+      Rig probe;
+      REQUIRE_MESSAGE(probe.build(device, settings, error), error);
+      for (u64 index = 0; index < 2; ++index)
+        REQUIRE_MESSAGE(
+            probe.renderer.render_offscreen(frame_at(probe.data, near_at, index), &error), error);
+      near_alone = probe.renderer.stats().rt.cache_occupied;
+    }
+    REQUIRE(near_alone > 8);
+    const std::string slots = std::to_string(near_alone / 2);
+    Rig one_size;
+    Rig classed;
+    {
+      ScopedTunable tight("renderer.rt.cache_slots", slots.c_str());
+      REQUIRE_MESSAGE(one_size.build(device, settings, error), error);
+      ScopedTunable two("renderer.rt.cache_small_triangles", bound.c_str());
+      REQUIRE_MESSAGE(classed.build(device, settings, error), error);
+    }
+    REQUIRE(classed.scene.rt_cache());
+    REQUIRE(classed.scene.rt_cache_small_slots() >= 2);  // both classes hold slots
+    CHECK(one_size.scene.rt_cache_small_slots() == 0);
+    const f32 distances[] = {near_at, far_at, near_at, far_at, near_at, near_at};
+    u64 frame_index = 0;
+    Pictures against_one;
+    Pictures against_frame;
+    for (const f32 distance : distances) {
+      for (u32 k = 0; k < 2; ++k, ++frame_index) {
+        for (Rig* rig : {&per_frame, &one_size, &classed})
+          REQUIRE_MESSAGE(
+              rig->renderer.render_offscreen(frame_at(rig->data, distance, frame_index), &error),
+              error);
+      }
+      const u32 shadow_view = static_cast<u32>(gfx::ResolveMode::Shadow);
+      CapturedFrame a;
+      CapturedFrame b;
+      CapturedFrame c;
+      REQUIRE_MESSAGE(
+          per_frame.renderer.capture(frame_at(per_frame.data, distance, frame_index, shadow_view),
+                                     {.color = true, .ids = true}, a, &error),
+          error);
+      REQUIRE_MESSAGE(
+          one_size.renderer.capture(frame_at(one_size.data, distance, frame_index, shadow_view),
+                                    {.color = true, .ids = true}, b, &error),
+          error);
+      REQUIRE_MESSAGE(
+          classed.renderer.capture(frame_at(classed.data, distance, frame_index, shadow_view),
+                                   {.color = true, .ids = true}, c, &error),
+          error);
+      ++frame_index;
+      const Pictures one = compare(b, c);
+      const Pictures frame = compare(a, c);
+      against_one.colour += one.colour;
+      against_one.ids += one.ids;
+      against_frame.colour += frame.colour;
+      against_frame.ids += frame.ids;
+      const RtStats& rt = classed.renderer.stats().rt;
+      MESSAGE("at " << distance << " radii: " << rt.cache_misses << " misses, " << rt.cache_built
+                    << " built, " << rt.cache_occupied << " slots occupied, "
+                    << rt.cache_evictions << " evictions and " << rt.cache_overflow
+                    << " overflowed so far");
+    }
+    const RtStats& rt = classed.renderer.stats().rt;
+    CHECK(rt.cache_evictions > 0);
+    CHECK(rt.cache_overflow > 0);
+    CHECK(against_one.colour == 0);
+    CHECK(against_one.ids == 0);
+    CHECK(against_frame.colour == 0);
+    CHECK(against_frame.ids == 0);
+    // **An idle frame after a frame that missed** builds nothing, on a classed cache with room for
+    // the whole cut (the tight one above misses on every near frame): the first near frame misses
+    // into the cache, the second hits every key, so it neither misses nor builds.
+    Rig roomy;
+    {
+      ScopedTunable two("renderer.rt.cache_small_triangles", bound.c_str());
+      REQUIRE_MESSAGE(roomy.build(device, settings, error), error);
+    }
+    REQUIRE(roomy.scene.rt_cache_small_slots() >= 2);
+    REQUIRE_MESSAGE(roomy.renderer.render_offscreen(frame_at(roomy.data, near_at, 0), &error),
+                    error);
+    const u32 first_misses = roomy.renderer.stats().rt.cache_misses;
+    REQUIRE_MESSAGE(roomy.renderer.render_offscreen(frame_at(roomy.data, near_at, 1), &error),
+                    error);
+    const RtStats& idle = roomy.renderer.stats().rt;
+    MESSAGE("the roomy cache: " << first_misses << " misses on the first frame, "
+                                << idle.cache_misses << " and " << idle.cache_built
+                                << " built on the second");
+    CHECK(first_misses > 0);
+    CHECK(idle.cache_misses == 0);
+    CHECK(idle.cache_built == 0);
+    CHECK(idle.cache_overflow == 0);
   }
   device.destroy();
 }

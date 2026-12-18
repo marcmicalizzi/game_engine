@@ -923,11 +923,16 @@ class GpuScene {
   u32 rt_cache_clusters() const noexcept { return rt_cache_clusters_; }
   u64 rt_cache_bytes() const noexcept { return rt_cache_bytes_; }
   u64 rt_cache_slot_bytes() const noexcept { return rt_cache_stride_; }
+  // R268: the small class's slots (slot 0 included) and their bytes, 0 with one class.
+  u32 rt_cache_small_slots() const noexcept { return rt_cache_small_slots_; }
+  u64 rt_cache_small_slot_bytes() const noexcept { return rt_cache_small_stride_; }
   // The cache's table for the frame recorded in frame slot `slot`, written now with the buffers
   // the scene holds (R130): one copy a slot, so a frame in flight keeps the copy it was recorded
-  // with across a swapped resize of the references. 0 without the cache.
+  // with across a swapped resize of the references. 0 without the cache. The small class's block
+  // of that copy is `rt_cache_small_tables_address` (R268), 0 with one class.
   static constexpr u32 k_rt_cache_table_copies = 4;  // more than the most frames in flight (3)
   u64 rt_cache_tables_address(u32 slot) noexcept;
+  u64 rt_cache_small_tables_address(u32 slot) const noexcept;
   // The frame's stamp for the cache's least-recently-drawn rule: a new one every recorded frame.
   u32 next_rt_cache_frame() noexcept { return ++rt_cache_frame_; }
   // Whether `instance`'s structures come from the cache: the records pass's `instance_cached`.
@@ -1919,6 +1924,13 @@ class GpuScene {
   RtCacheBuffers rt_cache_buffers;
   gfx::ClusterSetLimits rt_cache_limits;  // the misses' explicit build: `slots` clusters
   u32 rt_cache_alignment = 0;
+  // **The small slot class** (R268; renderer.md, "The cache's slots by size"), `max_clusters` 0
+  // for none: the same buffers past the first block's slots, its build's limits, and where its
+  // explicit build reads its records, destinations and count, and the first block's count with it.
+  gfx::ClusterSetLimits rt_cache_small_limits;
+  u64 rt_cache_small_records = 0, rt_cache_small_destinations = 0, rt_cache_small_count = 0;
+  u64 rt_cache_first_count = 0;
+  u64 rt_cache_small_args_offset = 0;  // bytes into `rt_cache_buffers.args`
 
  private:
   bool upload_geometry(const ResolvedSettings& resolved, std::string* error);
@@ -2724,6 +2736,16 @@ class GpuScene {
   u64 rt_cache_bytes_ = 0;
   u64 rt_cache_stride_ = 0;
   u64 rt_cache_scratch_bytes_ = 0;
+  u32 rt_cache_small_slots_ = 0;    // R268: the small class's, slot 0 included; 0 for none
+  u64 rt_cache_small_stride_ = 0;   // and each one's bytes
+  u64 rt_cache_small_offset_ = 0;   // where its slot 0 is, in bytes past the first block's
+  u32 rt_cache_small_most_ = 0;     // the most triangles a cluster of it holds
+  // R268 (gpu_scene_rt_cache.cpp): the served clusters counted by `rt_cache_class_bin` and said at
+  // load with the driver's bytes a slot at each bound, and, with `renderer.rt.cache_small_
+  // triangles`, the small class planned under the ceiling: `first_slots` becomes the first block's.
+  bool plan_rt_cache_classes(const gfx::ClusterSetLimits& limits, u64 large_bytes,
+                             u64 ceiling_bytes, u64 slot_ceiling, u64& first_slots,
+                             std::string* error);
   u32 rt_cache_ceiling_mib_ = 0;  // rt_cache_ceiling_mib()
   RtBudgetSource rt_cache_ceiling_source_ = RtBudgetSource::Device;
   u32 rt_cache_frame_ = 0;

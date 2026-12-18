@@ -163,7 +163,7 @@ struct RecordParams {
   uint caster_offset;
 };
 
-// Mirrors gfx::ClusterCacheTables (120 bytes).
+// Mirrors gfx::ClusterCacheTables (136 bytes: R268's `other`, `small_most`, `class_index`).
 struct CacheTables {
   uint64_t bases;              // uint per mesh: its first cluster's key / 3, or ~0
   uint64_t keys;               // uint per key: its slot, or a mark
@@ -175,8 +175,8 @@ struct CacheTables {
   uint64_t miss_destinations;  // uint64_t per slot
   uint64_t references;         // uint64_t per cached reference
   uint64_t reference_keys;     // uint per cached reference: the pending ones' dense indices
-  // uint[4 + k_cache_ages + 1]: free count, threshold, quota, taken, ages, then the slots occupied
-  // (kept from frame to frame)
+  // uint[4 + k_cache_ages + 3]: free count, threshold, quota, taken, ages, the slots occupied
+  // (kept from frame to frame), then the class's claims and its assigned count (R268)
   uint64_t scratch;
   uint64_t slot_base;
   uint64_t args;  // uint[k_cache_args_words]: the cache passes' dispatches, then the pending count
@@ -184,6 +184,12 @@ struct CacheTables {
   uint slot_count;
   uint mesh_count;
   uint reference_capacity;
+  // R268: the cache's second slot class (gfx::ClusterCacheTables::other). In the first block, the
+  // small class's block and the most triangles a cluster of it holds; in the small block, the first
+  // block and 0. `other` 0 is one class, the cache before R268.
+  uint64_t other;
+  uint small_most;
+  uint class_index;  // 0 the first block (the set's most), 1 the small class's
 };
 
 [[vk::push_constant]] ConstantBuffer<RecordParams> g_params;
@@ -210,6 +216,11 @@ static const uint k_scratch_occupied = k_scratch_cleared;
 // The frame's own records before its misses (gfx::k_cluster_cache_scratch_built): word 0 of the
 // record count as the ranges left it, copied by the slot scan, which `cache_assign_main` raises.
 static const uint k_scratch_built = k_scratch_occupied + 1;
+// R268 (gfx::k_cluster_cache_scratch_claimed, _assigned): this block's misses claimed this frame,
+// cleared by the ranges' first pass, and the misses it gave slots, which its explicit build reads
+// as its count when the cache has two classes.
+static const uint k_scratch_claimed = k_scratch_built + 1;
+static const uint k_scratch_assigned = k_scratch_built + 2;
 // The args block (gfx::k_cluster_cache_args_*): four dispatches of three words — the slot scan, the
 // eviction, the misses' slots, the pending references — then the pending references' count.
 static const uint k_args_scan = 0;
@@ -546,13 +557,37 @@ void ranges_count<let kCache : int>(uint group, uint t) {
       uint* scratch = (uint*)tables->scratch;
       // Word 10 is the slots occupied after the frame: the count the last frame with misses left,
       // unless this one has misses too (`cache_assign_main` writes it again then).
-      if (t < 6) record_count[k_count_misses + t] = t == 4 ? scratch[k_scratch_occupied] : 0u;
-      if (t < k_scratch_cleared) scratch[t] = 0;
+      // With two slot classes (R268) the small class's block is cleared alike, and the slots
+      // occupied are both blocks'.
+      // (Plain branches, not `?:`, which may read both sides: `other` 0 is no block to read.)
+      CacheTables* small = (CacheTables*)tables->other;
+      uint* small_scratch = scratch;
+      uint small_occupied = 0;
+      if (tables->other != 0) {
+        small_scratch = (uint*)small->scratch;
+        small_occupied = small_scratch[k_scratch_occupied];
+      }
+      if (t < 6) {
+        record_count[k_count_misses + t] =
+            t == 4 ? scratch[k_scratch_occupied] + small_occupied : 0u;
+      }
+      // The claims and the assigned count too (R268): the assigned count is each class's explicit
+      // build's count with two classes, and only a frame with a miss writes it, so left standing
+      // an idle frame would build the last miss frame's records into their slots again.
+      if (t < k_scratch_cleared || t == k_scratch_claimed || t == k_scratch_assigned) {
+        scratch[t] = 0;
+        if (tables->other != 0) small_scratch[t] = 0;
+      }
       // Every dispatch of the cache's passes empty, `x` 0 and `y`, `z` 1, until a miss or a pending
       // reference of this frame's emit pass grows it.
       uint* args = (uint*)tables->args;
       if (t < k_args_pending) args[t] = t % 3 == 0 ? 0u : 1u;
       if (t == k_args_pending) args[t] = 0;
+      if (tables->other != 0) {
+        uint* small_args = (uint*)small->args;
+        if (t < k_args_pending) small_args[t] = t % 3 == 0 ? 0u : 1u;
+        if (t == k_args_pending) small_args[t] = 0;
+      }
     } else if (t < 6) {
       record_count[k_count_misses + t] = 0;
     }
@@ -1133,6 +1168,17 @@ uint64_t cluster_vertex_address(MeshDesc mesh, InstanceDesc instance, ClusterDes
 // and the eviction by the frame's first miss, the misses' slots by every 64th, the pending
 // references by every 64th of those — so a frame that misses nothing dispatches no thread past
 // this pass, and one whose references are all resident none either.
+// The frame's first miss opens the slot scan and the eviction over a block's slots.
+void open_slot_walk(CacheTables* tables) {
+  Atomic<uint>* args = (Atomic<uint>*)tables->args;
+  const uint slot_groups = (tables->slot_count + k_cache_workgroup - 1) / k_cache_workgroup;
+  const uint3 folded = folded_args(slot_groups);
+  args[k_args_scan].store(folded.x);
+  args[k_args_scan + 1].store(folded.y);
+  args[k_args_evict].store(folded.x);
+  args[k_args_evict + 1].store(folded.y);
+}
+
 void emit_cached(uint dense, uint cluster_id, MeshDesc mesh, InstanceDesc instance,
                  uint visible_index) {
   CacheTables* tables = cache_tables();
@@ -1155,6 +1201,17 @@ void emit_cached(uint dense, uint cluster_id, MeshDesc mesh, InstanceDesc instan
   const uint local = cluster_id - mesh.first_cluster;
   uint* bases = (uint*)tables->bases;
   const uint key = (bases[instance.mesh] + local) * k_cache_forms + form;
+  // **Two slot classes** (R268): a cluster of at most `small_most` triangles is the small class's,
+  // whose block holds its slots, stamps, misses and pending references; the keys and the
+  // references are one table for both, and a key's slot is its class's. The class is the cluster's
+  // own triangle count, so a key is always in the same class.
+  CacheTables* first = tables;
+  if (tables->other != 0) {
+    ClusterDesc* descs = (ClusterDesc*)g_params.clusters;
+    if (descs[cluster_id].triangle_count <= tables->small_most) {
+      tables = (CacheTables*)tables->other;
+    }
+  }
   Atomic<uint>* keys = (Atomic<uint>*)tables->keys;
   const uint value = keys[key].load();
   uint64_t* references = (uint64_t*)tables->references;
@@ -1180,14 +1237,15 @@ void emit_cached(uint dense, uint cluster_id, MeshDesc mesh, InstanceDesc instan
   if (keys[key].compareExchange(value, k_cache_claim) != value) return;
   Atomic<uint>* counts = (Atomic<uint>*)g_params.record_count;
   const uint index = counts[k_count_misses].add(1);
+  Atomic<uint>* scratch = (Atomic<uint>*)tables->scratch;
+  // This block's own count of claims (R268): with one class it is `index`.
+  const uint claimed = scratch[k_scratch_claimed].add(1);
   if (index == 0) {
-    // The frame's first miss: the slot scan and the eviction walk the slots.
-    const uint slot_groups = (tables->slot_count + k_cache_workgroup - 1) / k_cache_workgroup;
-    const uint3 folded = folded_args(slot_groups);
-    args[k_args_scan].store(folded.x);
-    args[k_args_scan + 1].store(folded.y);
-    args[k_args_evict].store(folded.x);
-    args[k_args_evict + 1].store(folded.y);
+    // The frame's first miss: the slot scan and the eviction walk the slots — of both classes
+    // where there are two, since the first block's assign pass places every class's misses past
+    // the slots in the frame's own set from both blocks' counts (`cache_assign_main`).
+    open_slot_walk(first);
+    if (first->other != 0) open_slot_walk((CacheTables*)first->other);
   }
   // Every miss is listed, past the slots too (R114): `cache_assign_main` gives the ones the cache
   // has no slot for a record in the frame's own set. A miss is a pending reference's key claimed
@@ -1196,7 +1254,14 @@ void emit_cached(uint dense, uint cluster_id, MeshDesc mesh, InstanceDesc instan
     keys[key].store(k_cache_overflow);  // counted by `cache_assign_main`, from word 6
     return;
   }
-  if (index % k_cache_workgroup == 0) folded_append(args + k_args_assign, index / k_cache_workgroup);
+  // The first block's assign pass grows by every miss of the frame, so with two classes it has a
+  // thread 0 for the totals whichever class missed (R268); the small block's by its own.
+  if (index % k_cache_workgroup == 0) {
+    folded_append((Atomic<uint>*)first->args + k_args_assign, index / k_cache_workgroup);
+  }
+  if (tables != first && claimed % k_cache_workgroup == 0) {
+    folded_append(args + k_args_assign, claimed / k_cache_workgroup);
+  }
   const bool opaque = !caster && !masked;
   const uint geometry = local | k_cache_geometry | (caster ? k_cache_caster : 0u);
   uint4* misses = (uint4*)tables->misses;
@@ -1208,7 +1273,6 @@ void emit_cached(uint dense, uint cluster_id, MeshDesc mesh, InstanceDesc instan
   // (a hit, stamped this frame) keeps its slot, which the eviction never takes, and the ranges keep
   // the frame's own instances' casters before the overflow is placed, so a drawn miss can still go
   // without room while a caster holds a slot or room.
-  Atomic<uint>* scratch = (Atomic<uint>*)tables->scratch;
   const uint at = caster ? tables->reference_capacity - 1u - scratch[k_scratch_casters].add(1)
                          : scratch[k_scratch_drawn].add(1);
   misses[at] = uint4(key, cluster_id, geometry | ((opaque ? k_geometry_opaque : 0u) << 29), 0u);
@@ -1375,8 +1439,8 @@ void cache_evict_main(uint3 thread_id : SV_DispatchThreadID,
   CacheTables* tables = cache_tables();
   uint* words = (uint*)tables->scratch;
   if (group_thread.x == 0) {
-    uint* record_count = (uint*)g_params.record_count;
-    const uint misses = min(record_count[k_count_misses], tables->slot_count);
+    // This block's misses (R268: with one class, the frame's, the record count's word 6).
+    const uint misses = min(words[k_scratch_claimed], tables->slot_count);
     const uint free = words[0];
     const uint need = misses > free ? misses - free : 0u;
     uint threshold = k_cache_ages;  // none
@@ -1447,6 +1511,41 @@ ClusterRecord cache_record(uint4 miss) {
   return record;
 }
 
+// A block's counts for the assign pass (R268): its claims, the misses it listed (its drawn ones
+// from the list's front, its casters' from the back), the free slots the scan and the eviction
+// found, the misses those slots take, and its slots, slot 0 included.
+struct ClassCounts {
+  uint claimed;
+  uint listed;
+  uint drawn;
+  uint free;
+  uint assigned;
+  uint slots;
+};
+
+ClassCounts class_counts(CacheTables* t) {
+  uint* words = (uint*)t->scratch;
+  ClassCounts c;
+  c.claimed = words[k_scratch_claimed];
+  c.drawn = words[k_scratch_drawn];
+  c.listed = c.drawn + words[k_scratch_casters];
+  c.free = words[0];
+  c.assigned = min(c.listed, c.free);
+  c.slots = t->slot_count;
+  return c;
+}
+
+ClassCounts no_class() {
+  ClassCounts c;
+  c.claimed = 0;
+  c.listed = 0;
+  c.drawn = 0;
+  c.free = 0;
+  c.assigned = 0;
+  c.slots = 1;  // slot 0 alone: no slot occupied
+  return c;
+}
+
 // Every miss its slot, in miss order, and its build record and destination. **A miss past the free
 // slots** — only when this frame's own new clusters outnumber every slot it did not draw — **is
 // built in the frame's own set** (R114): its record appended to the frame's records after the
@@ -1468,34 +1567,67 @@ void cache_assign_main(uint3 thread_id : SV_DispatchThreadID) {
   CacheTables* tables = cache_tables();
   uint* record_count = (uint*)g_params.record_count;
   uint* scratch = (uint*)tables->scratch;
-  const uint claimed = record_count[k_count_misses];
-  const uint misses = min(claimed, tables->reference_capacity);
-  const uint free = scratch[0];
-  const uint assigned = min(misses, free);
-  // The frame's own records as the ranges kept them (the slot scan's copy: word 0 is this pass's
-  // thread 0's to raise), and what its set holds past them.
+  // This block's counts and, with two slot classes (R268), the other's: `first` the set's most,
+  // `small` the small class (all zero with one class, when this is the cache before R268).
+  const ClassCounts mine = class_counts(tables);
+  ClassCounts first = mine;
+  ClassCounts small = no_class();
+  if (tables->other != 0) {
+    const ClassCounts theirs = class_counts((CacheTables*)tables->other);
+    if (tables->class_index == 0) {
+      small = theirs;
+    } else {
+      first = theirs;
+      small = mine;
+    }
+  }
+  const uint free = mine.free;
+  // The frame's own records as the ranges kept them (the slot scan's copy: word 0 is the first
+  // block's thread 0's to raise), and what its set holds past them.
   const uint built = scratch[k_scratch_built];
   const uint room = g_params.capacity > built ? g_params.capacity - built : 0u;
   const uint i = folded_thread(thread_id, 64);  // grown folded by the emit pass (T165)
-  if (i == 0) {
-    const uint occupied = tables->slot_count - 1 - free + assigned;
-    record_count[k_count_miss_built] = assigned;
-    record_count[k_count_occupied] = occupied;
+  if (i == 0 && tables->class_index == 0) {
+    // The frame's totals, over both classes where there are two (the first block's assign pass
+    // runs on any miss of the frame, the emit pass sees to it).
+    const uint claimed = first.claimed + small.claimed;
+    const uint listed = first.listed + small.listed;
+    const uint assigned = first.assigned + small.assigned;
+    const uint occupied = first.slots - 1 - first.free + first.assigned;
     scratch[k_scratch_occupied] = occupied;
-    const uint placed = min(misses - assigned, room);
+    scratch[k_scratch_assigned] = first.assigned;
+    uint small_occupied = 0;
+    if (tables->other != 0) {
+      small_occupied = small.slots - 1 - small.free + small.assigned;
+      uint* small_scratch = (uint*)((CacheTables*)tables->other)->scratch;
+      small_scratch[k_scratch_occupied] = small_occupied;
+      small_scratch[k_scratch_assigned] = small.assigned;
+    }
+    record_count[k_count_miss_built] = assigned;
+    record_count[k_count_occupied] = occupied + small_occupied;
+    const uint placed = min(listed - assigned, room);
     record_count[k_count_miss_overflow] = claimed - assigned;
     record_count[k_count_miss_unbuilt] = claimed - assigned - placed;
     record_count[0] = built + placed;
     record_count[1] += claimed - assigned;
   }
-  if (i >= misses) return;
+  if (i >= mine.listed) return;
   // The drawn misses, then the casters' from the list's back (R264, the emit pass).
-  const uint drawn = scratch[k_scratch_drawn];
+  const uint drawn = mine.drawn;
   uint4* list = (uint4*)tables->misses;
   const uint4 miss = list[i < drawn ? i : tables->reference_capacity - 1u - (i - drawn)];
   Atomic<uint>* keys = (Atomic<uint>*)tables->keys;
   if (i >= free) {
-    const uint own = i - free;
+    // Its place in the frame's room: every class's drawn misses past its slots, the first block's
+    // then the small one's, before any class's casters (R264's order kept across the classes,
+    // R268). With one class this is `i - free`.
+    const uint drawn_first = first.drawn > first.free ? first.drawn - first.free : 0u;
+    const uint drawn_small = small.drawn > small.free ? small.drawn - small.free : 0u;
+    const uint casters_first = first.listed - first.assigned - drawn_first;
+    const bool second = tables->class_index != 0;
+    const uint own = i < drawn ? (second ? drawn_first : 0u) + (i - free)
+                               : drawn_first + drawn_small + (second ? casters_first : 0u) +
+                                     (i - max(free, drawn));
     if (own >= room) {
       keys[miss.x].store(k_cache_overflow);  // neither had room: the inactive structure
       return;
