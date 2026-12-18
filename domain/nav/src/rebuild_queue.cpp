@@ -78,11 +78,8 @@ struct RebuildQueue::Impl {
   void erase_pending(u32 index);
   Task* take_locked();
   void pump();
-  // The body: build, record, release the slot and, with `take_next`, take the next tile in the
-  // same lock (returned, its slot already counted). Nothing of the queue is touched after that
-  // lock, because the slot it releases may be the last one `shutdown` waits for (T376).
-  static Task* build(Task* task, bool take_next);
-  static void run(void* data);  // the job entry point: build, then keep the pipeline full
+  static void build(Task* task);  // the body: build, record, release the slot
+  static void run(void* data);    // the job entry point: build, then keep the pipeline full
 };
 
 void RebuildQueue::Impl::erase_pending(u32 index) {
@@ -127,7 +124,7 @@ RebuildQueue::Impl::Task* RebuildQueue::Impl::take_locked() {
   return task.release();
 }
 
-RebuildQueue::Impl::Task* RebuildQueue::Impl::build(Task* raw, bool take_next) {
+void RebuildQueue::Impl::build(Task* raw) {
   std::unique_ptr<Task> task(raw);
   Impl* self = task->owner;
 
@@ -143,10 +140,7 @@ RebuildQueue::Impl::Task* RebuildQueue::Impl::build(Task* raw, bool take_next) {
   const i64 elapsed = time::monotonic_ns() - started;
   const u64 thread = this_thread_id();
   task.reset();
-  if (self->options.after_build != nullptr)
-    self->options.after_build(self->options.after_build_context);
 
-  Task* next = nullptr;
   {
     std::lock_guard<std::mutex> guard(self->mutex);
     self->stats.built += 1;
@@ -159,21 +153,17 @@ RebuildQueue::Impl::Task* RebuildQueue::Impl::build(Task* raw, bool take_next) {
     }
     ENGINE_ASSERT(self->in_flight > 0, "nav: a build finished that was never dispatched");
     self->in_flight -= 1;
-    if (take_next) next = self->take_locked();
-    // Under the lock, not after it: once it is released a `shutdown` that sees no slot in flight
-    // frees the queue, condition variable and all (T376).
-    self->idle.notify_all();
   }
-  return next;
+  self->idle.notify_all();
 }
 
 void RebuildQueue::Impl::run(void* data) {
+  auto* task = static_cast<Task*>(data);
+  Impl* self = task->owner;
+  build(task);
   // Keep the pipeline full from the worker that just freed a slot, rather than waiting for the
-  // next request to notice: the slot this build releases takes the next tile in the same lock, and
-  // this worker builds it. Until T376 the worker released its slot and then called `pump`, which
-  // locked the queue again: a `shutdown` that saw the slot free between the two had freed it.
-  for (Task* task = static_cast<Task*>(data); task != nullptr;)
-    task = build(task, true);
+  // next request to notice.
+  self->pump();
 }
 
 void RebuildQueue::Impl::pump() {
@@ -194,7 +184,7 @@ void RebuildQueue::Impl::pump() {
     }
     // No job system: build here, in this loop rather than through `run`, so draining a queue of
     // a hundred tiles is a hundred iterations and not a hundred stack frames.
-    build(task, false);
+    build(task);
   }
 }
 

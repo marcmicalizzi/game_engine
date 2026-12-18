@@ -164,13 +164,7 @@ mesh, which is stale and walkable, and that beats an unbounded queue during a co
 
 **Shutdown waits.** There is no way to cancel a Recast build mid-pipeline, so `shutdown()` clears
 the pending set and then blocks until the in-flight builds finish. A queue that freed itself under
-a running build would be a use-after-free, not a fast shutdown. **A worker is counted in flight
-for as long as it can reach the queue** (T376): the lock that releases its slot also takes the next
-tile for it, and notifies `shutdown` before it lets go, so nothing of the queue is touched after the
-count can read zero. Until T376 a worker released its slot and then locked the queue again to keep
-the pipeline full, and a `shutdown` that saw the slot free between the two freed the queue under
-it. `RebuildQueueOptions::after_build` is the seam its case parks a worker at (`queue_tests.cpp`);
-null in every real use.
+a running build would be a use-after-free, not a fast shutdown.
 
 ## The region graph, and why a coarse tier exists
 

@@ -69,13 +69,6 @@ struct RebuildQueueOptions {
   // been skipped fifty times at the default scores as if it were at 250 m and eventually wins.
   // Without it a queue kept busy by tiles near an observer never builds a far one at all.
   f32 starvation_relief = 5.0f;
-
-  // A test's seam (T376), null in every real use: called with `after_build_context` on the thread
-  // that ran a build, after the build and before that thread touches the queue for the last time
-  // (the lock that releases its slot). A case parks a worker here to show that `shutdown` cannot
-  // return while the worker can still reach the queue.
-  void (*after_build)(void* context) = nullptr;
-  void* after_build_context = nullptr;
 };
 
 struct RebuildQueueStats {
