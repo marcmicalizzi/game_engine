@@ -220,9 +220,9 @@ bool flora_drawn_wave(const FloraDrawnTrain& train, Vec2 local, FloraWaterPoint&
   f32 incident = texel_mix(2);
   f32 kept = texel_mix(3);
   if (!(incident > 0.0f) && !(kept > 0.0f)) incident = kept = 1.0f;
-  const f64 height = gfx::water_wave_height(static_cast<f64>(train.height_m), k0,
-                                            static_cast<f64>(depth)) *
-                     static_cast<f64>(incident) * static_cast<f64>(kept);
+  const f64 height =
+      gfx::water_wave_height(static_cast<f64>(train.height_m), k0, static_cast<f64>(depth)) *
+      static_cast<f64>(incident) * static_cast<f64>(kept);
   if (!(height > 0.0)) return false;
   // The way it travels: up the arrival's slope (the cell's own differences), the deep-water way
   // where the arrival is flat.

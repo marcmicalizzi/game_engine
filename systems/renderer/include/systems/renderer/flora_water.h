@@ -119,10 +119,10 @@ bool flora_water_tunable() noexcept;
 // orbital velocity's amplitude at the bed, u = omega (H / 2) / sinh(k h), with its excursion
 // u / omega. A depth, a height or a period that is not positive answers zero everywhere.
 struct FloraWaveOrbit {
-  f64 k = 0.0;            // rad/m
-  f64 omega = 0.0;        // rad/s
-  f32 velocity = 0.0f;    // m/s, the amplitude at the bed
-  f32 excursion = 0.0f;   // m, velocity / omega
+  f64 k = 0.0;           // rad/m
+  f64 omega = 0.0;       // rad/s
+  f32 velocity = 0.0f;   // m/s, the amplitude at the bed
+  f32 excursion = 0.0f;  // m, velocity / omega
 };
 FloraWaveOrbit flora_wave_orbit(f32 height_m, f32 period_s, f32 depth_m) noexcept;
 
@@ -134,10 +134,10 @@ struct FloraWaterAt {
   // second row of the instance's 3x4, so a tilted or scaled instance's parts are wet where the
   // world says.
   Vec3 up_row{0.0f, 1.0f, 0.0f};
-  f32 level = 0.0f;  // the surface over the instance's origin, metres
-  f32 metres = 1.0f;  // metres a mesh unit (the instance's scale)
-  Vec3 current{};     // mesh frame, unit direction times the speed in m/s
-  Vec3 wave_to{};     // mesh frame, unit; zero for no wave
+  f32 level = 0.0f;           // the surface over the instance's origin, metres
+  f32 metres = 1.0f;          // metres a mesh unit (the instance's scale)
+  Vec3 current{};             // mesh frame, unit direction times the speed in m/s
+  Vec3 wave_to{};             // mesh frame, unit; zero for no wave
   f32 wave_velocity = 0.0f;   // m/s at the bed
   f32 wave_excursion = 0.0f;  // m
   f64 wave_omega = 0.0;       // rad/s

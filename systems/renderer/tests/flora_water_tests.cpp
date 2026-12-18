@@ -258,8 +258,7 @@ TEST_CASE("flora water: the host's answer is put in the instance's mesh frame") 
   // An instance scaled by 2, its foot 1 m up at x = 10: the surface 5 m up, a current of 0.5 m/s.
   const Vec4 rows[3] = {Vec4{2.0f, 0.0f, 0.0f, 10.0f}, Vec4{0.0f, 2.0f, 0.0f, 1.0f},
                         Vec4{0.0f, 0.0f, 2.0f, 0.0f}};
-  const Vec3 inverse[3] = {Vec3{0.5f, 0.0f, 0.0f}, Vec3{0.0f, 0.5f, 0.0f},
-                           Vec3{0.0f, 0.0f, 0.5f}};
+  const Vec3 inverse[3] = {Vec3{0.5f, 0.0f, 0.0f}, Vec3{0.0f, 0.5f, 0.0f}, Vec3{0.0f, 0.0f, 0.5f}};
   FloraWaterPoint point;
   point.wet = true;
   point.level = 5.0;
@@ -324,15 +323,14 @@ TEST_CASE("flora water: a tree feels the train as drawn where it stands, its way
   there.depth = 1.75f;
   const Vec4 rows[3] = {Vec4{1.0f, 0.0f, 0.0f, 101.5f}, Vec4{0.0f, 1.0f, 0.0f, 0.0f},
                         Vec4{0.0f, 0.0f, 1.0f, 0.5f}};
-  const Vec3 inverse[3] = {Vec3{1.0f, 0.0f, 0.0f}, Vec3{0.0f, 1.0f, 0.0f},
-                           Vec3{0.0f, 0.0f, 1.0f}};
+  const Vec3 inverse[3] = {Vec3{1.0f, 0.0f, 0.0f}, Vec3{0.0f, 1.0f, 0.0f}, Vec3{0.0f, 0.0f, 1.0f}};
   FloraWaterAt a;
   FloraWaterAt b;
   flora_water_at(here, rows, inverse, WorldPos{101.5, 0.0, 0.5}, a);
   flora_water_at(there, rows, inverse, WorldPos{101.5, 0.0, 2.5}, b);
   CHECK(a.wave_phase == doctest::Approx(b.wave_phase));
-  CHECK(a.wave_phase == doctest::Approx(-std::fmod(6.283185307179586 / 8.0 * 3.0,
-                                                   6.283185307179586)));
+  CHECK(a.wave_phase ==
+        doctest::Approx(-std::fmod(6.283185307179586 / 8.0 * 3.0, 6.283185307179586)));
   // Off the grid, and on the bank, there is no train.
   FloraWaterPoint none;
   CHECK_FALSE(flora_drawn_wave(train, Vec2{-0.5f, 1.0f}, none));
@@ -353,8 +351,8 @@ TEST_CASE("flora water: the angle goes as the flow across a part, with no step n
   for (u32 k = 0; k <= 180; ++k) {
     const f32 a = 0.5f * static_cast<f32>(k) * 0.017453292f;  // 0 to 90 degrees
     const FloraWaterAt w = stream(Vec3{0.5f * std::sin(a), 0.0f, 0.5f * std::cos(a)});
-    const f32 angle = length(flora_water_turn(w, d, 1.0f, 0.1f, 1.1f, k_flora_max_wind, 3.0e38f,
-                                              0.0));
+    const f32 angle =
+        length(flora_water_turn(w, d, 1.0f, 0.1f, 1.1f, k_flora_max_wind, 3.0e38f, 0.0));
     if (k == 0) CHECK(angle == 0.0f);
     widest = std::fmax(widest, std::fabs(angle - last));
     last = angle;
@@ -426,7 +424,7 @@ TEST_CASE("flora water: a tree that leaves takes its answer with it, and the one
   }
   // A moved tree that had not been asked yet: the answers stop at the hole, and it is asked.
   Vector<FloraWaterAt> part;
-  part.push_back(stream(Vec3{}));  // only the first of the three was asked
+  part.push_back(stream(Vec3{}));         // only the first of the three was asked
   flora_remove_instance(trees, part, 0);  // the last (13, never asked here) moves to 0
   CHECK(part.size() == 0);
 }

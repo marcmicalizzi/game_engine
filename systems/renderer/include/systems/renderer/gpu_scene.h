@@ -2314,8 +2314,8 @@ class GpuScene {
   std::unique_ptr<WindPlaces> wind_places_;  // the wind at a place (W215): null with no field
   void wind_places_frame(f64 sky_time_s, f64 world_time_s, const gfx::WindLive& live);
   void wind_places_pose(FloraPoseFrame& frame, f64 sky_time_s, const gfx::WindLive& live);
-  Vector<FloraWaterAt> flora_water_;       // each swaying instance's water, asked once (W182)
-  Vector<FloraDrawnTrain> flora_trains_;   // the bodies' drawn trains, kept at the load (W182)
+  Vector<FloraWaterAt> flora_water_;        // each swaying instance's water, asked once (W182)
+  Vector<FloraDrawnTrain> flora_trains_;    // the bodies' drawn trains, kept at the load (W182)
   const void* flora_water_user_ = nullptr;  // the host the answers came from
   void flora_water_pose(FloraPoseFrame& pose, const FrameFlora& frame);  // flora_water.cpp
   f32 wind_places_ceiling() const noexcept;
