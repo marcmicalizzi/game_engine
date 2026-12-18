@@ -228,10 +228,13 @@ leaves (the most their fine axes lie apart at one row), so a leaf stands for its
 any shoot; consecutive leaves of one shoot stand in opposite ranks and would lie most of a leaf
 apart. Its error is measured at the cook (the largest distance from a drawn leaf to the kept one
 standing for it, plus half the width the ribbon adds), lifted just over the coarse rung's, and a
-rung that cannot stand under the cards' error is not built: on G237's recipe one in three stands
-at about 0.24 m against the cards' 0.35, on the default recipe only one in two does. The cook's
+rung that cannot stand under the cards' error is not built: at the 8 mm leaf floor, on G237's
+recipe one in three measured 0.229 m against the cards' 0.35, and the default recipe builds none
+(0.110 m at one in two and 0.168 at one in three, over its cards' 0.10). The cook's
 provenance says whether it was built, its leaves, triangles and error. It is a part of its own in
-the container, its clusters marked by geometry's `make_caster_rung`
+the container, built over the solver's whole vertex array like the drawn part, so the container
+reads the sward's per-vertex attributes by a cluster vertex's source modulo the solver's vertex
+count, as the motion records are read; its clusters are marked by geometry's `make_caster_rung`
 ([geometry](geometry.md#a-rung-the-picture-never-draws)); `renderer.sward.caster_error_m` at or
 past its error and under the cards' casts it in place of the coarse ribbons
 ([grass shadows, section 11](../experiments/grass-shadows-g249.md#11-a-rung-for-the-suns-rays-g274)).

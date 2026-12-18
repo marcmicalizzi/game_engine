@@ -802,7 +802,8 @@ sun behind, at the blades just below the lit tips in the lower third of the pict
 **Row** G274 (2026-12-16). Section 9 left two ends: the cards as the near casters save about 2 ms
 from the west and 2.3 to 3.0 from the east and lose the blades' fine shadows; the coarse ribbons
 keep them and save nothing. This row cooks a rung between, for the casters only. **Written before
-any build or flight**: the arithmetic and the design are below; the cook's own error, the counts and
+any build or flight**: the arithmetic and the design are below. First built on 2026-12-18 at main's
+8 mm leaf floor (G302), when the cook's first error was measured (below); the counts, the flights and
 the pictures are owed to the handed run, and nothing here is promised before them.
 
 **The errors the rung must stand between.** In the code at the base (`sward.cpp`, `solve_sward`)
@@ -865,12 +866,18 @@ all 25 rows and every leaf, its clumped roots included), the largest over the fo
 **The form taken: the pruned stand, its kept leaves chosen farthest first, one in three** (`caster_leaves` 3). Its error is honest (the measured distance, the largest over the patch, plus half the
 width the ribbon adds), it stands under the cards on G237's recipe, and it keeps 342 of 1,024
 leaves, 1,026 triangles a patch against the near rung's 5,120 and the coarse rung's 3,072. **Its
-error is a range until the cook measures it**: 0.24 m by the table's three-row model; 0.18 to 0.36 m
+error was a range until the cook measured it** (0.229 m, below): 0.24 m by the table's three-row model; 0.18 to 0.36 m
 by a second worked estimate (342 kept leaves covering a space of roots and tips of about 0.3 m⁵, a
 covering radius near 0.18 m, farthest first's maximum one to two times that). The thinner patches
 the meadow's cook also makes stand farther, about 0.25, 0.28 and 0.32 m at three quarters, a half
 and a quarter of the density; one that builds no rung casts the coarse ribbons at D's setting, and
-the stage says which. On the default recipe it builds at n = 2 (about 0.30 m) and not at 3.
+the stage says which. **Measured on the first build** (2026-12-18, the 8 mm floor): on G237's recipe
+at full density the cook measured **0.229 m** against the cards' 0.35 (the case's own line; the
+coarse ribbons' 26 mm), inside the worked range and under the table's 0.24. The default recipe
+(perennial ryegrass, cards at 0.10 m) builds **no rung** at either n: at n = 2 it keeps 64 leaves and
+measures 0.110 m, at 3 it keeps 43 and measures 0.168 m, both over its cards, so the table's
+default rows, worked at the old 2.5 mm floor and against tall fescue's cards, do not hold. The thinner
+patches' errors were not measured that night.
 **What it keeps is the texture of the blades' shadows, not their places**: streaks of a leaf's shape
 at a third of the density, three times as wide, each within about a quarter of a metre of a leaf the
 picture draws, against the cards' 25 cm groups at 0.35 m. Whether that is the shadow section 9 missed

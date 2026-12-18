@@ -1,8 +1,8 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "G274",
-  "reason": "G274: the caster rung's sections in geometry.md, flora.md (the pruned stand and its measured error), renderer.md and gfx.md (the cull block's table); gpu_scene.h and record_frame as before",
-  "date": "2026-12-16",
+  "reason": "G274: the caster rung's sections in geometry.md, flora.md (the pruned stand, its measured error at the 8 mm floor, the attributes read over two parts), renderer.md and gfx.md; gpu_scene.h and record_frame as before; with G248's measured figures in texture.md and grass-sward.md, recorded here in one pass",
+  "date": "2026-12-18",
   "by": "Marc Micalizzi",
   "deltas": {
     "renderer.record_frame.lines": 1,
@@ -10,6 +10,8 @@
     "page:docs/subsystems/renderer.md": 514,
     "page:docs/subsystems/gfx.md": 440,
     "page:docs/subsystems/geometry.md": 1719,
-    "page:docs/subsystems/flora.md": 1578
+    "page:docs/subsystems/flora.md": 1880,
+    "page:docs/subsystems/texture.md": 26,
+    "page:docs/experiments/grass-sward.md": 596
   }
 }

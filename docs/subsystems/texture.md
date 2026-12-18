@@ -253,7 +253,7 @@ that reason.
 
 ### An atlas of tiles
 
-G248 (2026-12-16, written, not yet compiled or run). The hold above keeps the **whole image's**
+G248 (2026-12-16; built 2026-12-18, its case reading the hand-worked figures). The hold above keeps the **whole image's**
 share, which is what a single leaf or sprig wants and not what an atlas of separately sampled tiles
 wants: the sum is held and the share moves between tiles. A tile whose alpha is elastic (a soft
 edge that a small scale grows) takes the share a thin tile loses, because the bisection picks the

@@ -1573,7 +1573,7 @@ The count (2026-12-11: 5.5 % of the cut, past the line of 3 %), the design of th
 2026-12-16, roadmap G248 (found by G236's measure): on the hardware rasterizer and in the cascaded
 maps the card form covers about 0.55 of what the near form does at the hand-off (0.91 to 0.96 on
 the ray path, which samples the atlas at level 0), with its top edge 5 to 15 cm lower. Written on
-2026-12-16 and not yet compiled or run.
+2026-12-16 and first built on 2026-12-18 (MSVC, its CPU cases run; G236's device measure owed).
 
 **Why.** The card atlas is one masked texture of 3 x 16 tiles (each bake group's two upright cards
 and its level one), built as any mask is: every level's alpha scaled so the share of its filtered
@@ -1597,7 +1597,11 @@ overshooting to 0.469: the nearer is 89's, so **the whole-image hold leaves the 
 (3 samples of 64: the first column, 98 scaled to 140, passes two, the last at 143 one) and grows
 the ramp from 0.516 to 0.656 (42 of 64), and the encoder's feedback passes keep it. Held tile by
 tile the strands' target is their own 0.25, met at 128/88 (17 samples of 64 a row: 0.266). The
-form passes its own case, so it was written.
+form passes its own case, so it was written. **The build read the hand's numbers exactly**
+(2026-12-18, the case's own line): level 1 tile by tile, the ramp 0.515625 and the strands
+0.265625; held over the whole image, the ramp 0.65625 and the strands 0.046875; and beside a full
+tile, the empty tile's largest alpha at level 1 is 28 filtered over the whole image and 0 tile by
+tile.
 
 **The mend** (`TextureBuildOptions::coverage_tile`, [texture: an atlas of tiles](../subsystems/texture.md#an-atlas-of-tiles)):
 each tile filtered from itself alone and held to its own level-0 share at every level where it is
@@ -1617,8 +1621,10 @@ at level 1 and nothing below); per-tile filtering keeps the stored texels clean,
 
 **Measured by G236's case** (the card side of H2 on the hardware rasterizer and the maps, with the
 recipe's `card_tile_coverage` on and off; the case's sward is built in the test, so the switch is
-the test's): the coverage ratio and the top edge's drop, before and after. The figures are the
-build's to write here.
+the test's): the coverage ratio and the top edge's drop, before and after. Not yet measured: on
+2026-12-18 the case ran with the switch off and failed nothing, but its part gave up waiting for
+the machine's GPU lock before the switch's run, so both figures are owed to the next run of
+`ENGINE_SWARD_STEPS_CARD_TILE=1`.
 
 ## The card's tone and the way it faces (G247, G266)
 
