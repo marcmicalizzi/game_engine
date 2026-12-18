@@ -52,6 +52,9 @@ struct RtStepInputs {
   bool swap = false;             // made beside the scene's set: the chunks both hold are kept
   bool keep_frame_set = false;   // the capacity stays: only the references' side is made
   bool swap_references = false;  // the cache's three reference buffers are made
+  // The misses' lists and the reference keys' lists, one each a slot class (R268): 2 with the
+  // cache's small class, whose block reads the second half of each.
+  u32 reference_lists = 1;
   u32 chunk_clusters = 0;        // the new layout's chunk
   u32 kept_chunks = 0;           // the scene's chunks [0, kept) stay
   u64 kept_scratch_bytes = 0;    // what a build of the kept chunks' largest needs

@@ -852,6 +852,210 @@ TEST_CASE("dynamic instances: the cull draws the same with nodes before instance
   run_tiles(gpu.device, settings, "nodes, the vertex path", 2);
 }
 
+// R188 stage 2 behind `renderer.cull.retest` (docs/experiments/instance-hierarchy.md, "Stages 0
+// and 2 as written"): off by default; on, a view's second occlusion pass tests only the instances,
+// or with the nodes the nodes, its first kept or rejected by the Hi-Z alone. The tiled world —
+// blocks placed, freed, reused, rewritten and moved — draws the loaded scene's ids, depth and
+// colour at every step with it on, the nodes off and on, through the camera's two occlusion passes
+// beside the cascades' runs, and through the vertex path.
+TEST_CASE("dynamic instances: the cull draws the same with the second pass retesting the first's") {
+  CHECK_FALSE(cull_retest_tunable());
+  CHECK_FALSE(cull_census_tunable());
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE(gpu.why);
+    return;
+  }
+  struct Restore {
+    ~Restore() {
+      (void)tunables::apply_overrides("renderer.cull.retest=false");
+      (void)tunables::apply_overrides("renderer.cull.nodes=false");
+    }
+  } restore;
+  REQUIRE(tunables::apply_overrides("renderer.cull.retest=true"));
+  REQUIRE(cull_retest_tunable());
+  RenderSettings settings;
+  settings.raster = RasterMode::Hardware;
+  settings.shadows = ShadowMode::Cascaded;
+  settings.occlusion = true;
+  for (const bool nodes : {false, true}) {
+    REQUIRE(tunables::apply_overrides(nodes ? "renderer.cull.nodes=true"
+                                            : "renderer.cull.nodes=false"));
+    run_tiles(gpu.device, settings,
+              nodes ? "retest, nodes, hw, occlusion, cascades" : "retest, hw, occlusion, cascades",
+              2);
+  }
+  REQUIRE(tunables::apply_overrides("renderer.cull.nodes=false"));
+  settings.raster = RasterMode::Vertex;
+  settings.shadows = ShadowMode::Off;
+  run_tiles(gpu.device, settings, "retest, the vertex path", 2);
+}
+
+namespace {
+
+FrameDesc frame_looking(Vec3 eye, Vec3 target) {
+  FrameDesc frame;
+  frame.camera.position = absolute(WorldPos::origin(), eye);
+  frame.camera.target = absolute(WorldPos::origin(), target);
+  return frame;
+}
+
+// A wall (a box of half-size 2.5 standing on the ground at the origin), a box behind it at
+// (0, 0, -5), and `k_behind` boxes behind both eyes. From `k_eye_a` the wall hides the box; from
+// `k_eye_b`, looking straight at it along z = -5, nothing does, while last frame's depth from A
+// still holds the wall's front face (about 11.5 m away) where the box (18 m away) now projects:
+// so B's first pass rejects the box by the Hi-Z alone, and only a second pass that retests it
+// draws it.
+// 62 behind, so the ground, the wall and they fill the first node's 64 slots and the box is slot
+// 64, alone in the second node: its node's sphere is its own, hidden from A as the box is.
+constexpr u32 k_behind = 62;
+const Vec3 k_eye_a{0.0f, 3.0f, 14.0f};
+const Vec3 k_eye_b{18.0f, 3.0f, -5.0f};
+const Vec3 k_hidden_at{0.0f, 0.0f, -5.0f};
+
+Vector<SceneInstance> wall_scene(bool with_box) {
+  Vector<SceneInstance> out;
+  out.push_back(placed(1, Vec3{0.0f, -1.0f, 0.0f}, 12.0f));  // the ground
+  out.push_back(placed(0, Vec3{0.0f, 1.5f, 0.0f}, 2.5f));    // the wall
+  // Behind A (whose eye looks down -z from z = 14) and behind B (down -x from x = 18): the
+  // frustum rejects them in both passes, so the first pass never lists them.
+  for (u32 i = 0; i < k_behind; ++i)
+    out.push_back(placed(0, Vec3{30.0f + 2.0f * static_cast<f32>(i), 0.0f, 30.0f}, 0.5f));
+  if (with_box) out.push_back(placed(0, k_hidden_at, 0.6f));
+  return out;
+}
+
+// Three frames from A, then B's frame captured: the frame whose first pass reads A's depth.
+bool wall_capture(const gfx::Device& device, const RenderSettings& settings, bool with_box,
+                  CapturedFrame& out, SceneRenderer::CullCensus* census, u64& redrawn,
+                  std::string& error) {
+  const Vector<SceneInstance> instances = wall_scene(with_box);
+  Rig rig;
+  if (!rig.build(device, std::span<const SceneInstance>(instances.data(), instances.size()), false,
+                 settings)) {
+    error = rig.error;
+    return false;
+  }
+  for (u32 f = 0; f < 3; ++f) {
+    if (!rig.renderer.render_offscreen(frame_looking(k_eye_a, Vec3{0.0f, 0.0f, 0.0f}), &error))
+      return false;
+  }
+  // The census counts the captured frame alone, so its sums are that frame's first and second
+  // pass; a redraw (a frame whose runs dropped) would read B's own pyramid, and is counted.
+  const u64 redraws = rig.renderer.stats().run_redraws;
+  if (census != nullptr && !tunables::apply_overrides("renderer.cull.census=true")) {
+    error = "renderer.cull.census did not take";
+    return false;
+  }
+  const bool captured =
+      rig.renderer.capture(frame_looking(k_eye_b, k_hidden_at), channels(), out, &error);
+  (void)tunables::apply_overrides("renderer.cull.census=false");
+  if (!captured) return false;
+  redrawn = rig.renderer.stats().run_redraws - redraws;
+  // Two more frames from B, so the captured frame's slot comes round and its census is summed.
+  for (u32 f = 0; f < 2; ++f) {
+    if (!rig.renderer.render_offscreen(frame_looking(k_eye_b, k_hidden_at), &error)) return false;
+  }
+  rig.renderer.wait_idle();
+  if (census != nullptr) (void)rig.renderer.cull_census(*census);
+  return true;
+}
+
+}  // namespace
+
+// **The second pass retests what the first hid behind last frame's depth** (R188 stage 2), and
+// the census counts it (stage 0). The scene read whole, drawn by the pass over every pair with the
+// census off, is the expected picture: the box behind the wall from A, in view from B. The instance
+// pass draws it the same with the retest off, on, and on with the nodes. The census is on for the
+// captured frame alone, so its sums are B's two passes: the second keeps more than the first (the
+// box, which A's depth hid from the first) in every mode, which is the fixture's own proof; with
+// the retest on, the first lists more than it keeps (the box, or with the nodes the box's node,
+// alone in the second node), which is the retest's. Were pass 1 to list its survivors alone
+// (a hand revert of `cull_instances_main`, or with the nodes of `cull_nodes_main`), the list would
+// equal what pass 1 kept and the second pass could keep no more: red before any pixel is compared,
+// and then every pixel the box covers (`box_pixels`, a few dozen at 200 × 150) differs against 0.
+TEST_CASE("renderer: the second occlusion pass retests what the first hid behind last frame") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE(gpu.why);
+    return;
+  }
+  struct Restore {
+    ~Restore() {
+      (void)tunables::apply_overrides("renderer.cull.instances=true");
+      (void)tunables::apply_overrides("renderer.cull.retest=false");
+      (void)tunables::apply_overrides("renderer.cull.nodes=false");
+      (void)tunables::apply_overrides("renderer.cull.census=false");
+    }
+  } restore;
+  RenderSettings settings;
+  settings.raster = RasterMode::Hardware;
+  settings.shadows = ShadowMode::Off;
+  settings.occlusion = true;
+  std::string error;
+  u64 redrawn = 0;
+  REQUIRE(tunables::apply_overrides("renderer.cull.instances=false"));
+  CapturedFrame expected;
+  REQUIRE_MESSAGE(wall_capture(gpu.device, settings, true, expected, nullptr, redrawn, error),
+                  error);
+  CapturedFrame without_box;
+  REQUIRE_MESSAGE(wall_capture(gpu.device, settings, false, without_box, nullptr, redrawn, error),
+                  error);
+  const u32 box_pixels = compare(expected, without_box).ids;
+  MESSAGE("the box covers " << box_pixels << " pixels from B");
+  REQUIRE(box_pixels > 0u);  // the case is about a box B sees
+  REQUIRE(tunables::apply_overrides("renderer.cull.instances=true"));
+  const u64 instances = wall_scene(true).size();
+  for (u32 mode = 0; mode < 3; ++mode) {
+    const bool retest = mode != 0;
+    const bool nodes = mode == 2;
+    REQUIRE(tunables::apply_overrides(retest ? "renderer.cull.retest=true"
+                                             : "renderer.cull.retest=false"));
+    REQUIRE(tunables::apply_overrides(nodes ? "renderer.cull.nodes=true"
+                                            : "renderer.cull.nodes=false"));
+    const std::string label =
+        mode == 0 ? "census, no retest" : (mode == 1 ? "census, retest" : "census, retest, nodes");
+    CapturedFrame shot;
+    SceneRenderer::CullCensus census;
+    REQUIRE_MESSAGE(wall_capture(gpu.device, settings, true, shot, &census, redrawn, error), error);
+    const Difference d = compare(shot, expected);
+    MESSAGE(label << ": " << d.ids << " id, " << d.depth << " depth and " << d.color
+                  << " colour differences; " << redrawn << " redraws; census over " << census.frames
+                  << " frames: first " << census.instances_tested[0] << " tested, "
+                  << census.instances_kept[0] << " kept; second " << census.instances_kept[1]
+                  << " kept; " << census.nodes_kept[0] << " and " << census.nodes_kept[1]
+                  << " nodes kept; " << census.retest_listed << " listed");
+    CHECK(d.ids == 0);
+    CHECK(d.depth == 0);
+    CHECK(d.color == 0);
+    CHECK(redrawn == 0u);          // a redraw's first pass would read B's own pyramid
+    REQUIRE(census.frames == 1u);  // the captured frame alone
+    CHECK(census.runs[0] == 1u);   // one view: a first and a second pass
+    CHECK(census.runs[1] == 1u);
+    CHECK(census.items[0] >= census.instances_kept[0]);  // a kept instance appends an item or more
+    // Counted on the GPU: B's first pass did not keep the box, its second did.
+    const bool second_keeps_more = census.instances_kept[1] > census.instances_kept[0];
+    CHECK(second_keeps_more);
+    if (mode == 0) {
+      CHECK(census.instances_tested[0] == instances);
+      CHECK(census.instances_tested[1] == instances);
+      CHECK(census.retest_listed == 0u);
+    } else if (mode == 1) {
+      // The first pass listed the box beside what it kept, and not the boxes behind both eyes.
+      const bool listed_more = census.retest_listed > census.instances_kept[0];
+      CHECK(listed_more);
+      const bool behind_unlisted = census.retest_listed + k_behind <= census.instances_tested[0];
+      CHECK(behind_unlisted);
+    } else {
+      // The box's node, hidden from the first pass, listed, and kept by the second.
+      const bool listed_more = census.retest_listed > census.nodes_kept[0];
+      CHECK(listed_more);
+      const bool second_keeps_its_node = census.nodes_kept[1] > census.nodes_kept[0];
+      CHECK(second_keeps_its_node);
+    }
+  }
+}
+
 // W51-5 (renderer.md, "The visible list's runs are sized by the frame"). A tiled world drawn with
 // every run as long as its stride, then with runs exactly as long as the fullest run the frames
 // filled, draws the loaded scene's ids, depth and colour both ways, and drops nothing; with runs

@@ -307,7 +307,21 @@ tunables::Bool cull_node_guard{
     "renderer.cull.node_guard", k_node_guard_default,
     "With renderer.cull.nodes, check every frame that each live instance's sphere is inside its "
     "node's and count those that are not (R188's guard; on in debug builds)"};
+// **R188 stages 0 and 2** (docs/experiments/instance-hierarchy.md, "Stages 0 and 2 as written"):
+// both off, both read once a frame. The census changes nothing drawn and nothing timed but its
+// copies; the retest changes which instances (or nodes) a second occlusion pass tests, never which
+// pairs it keeps.
+tunables::Bool cull_census{
+    "renderer.cull.census", false,
+    "Count what every cull run's node and instance passes tested, kept and appended, read back "
+    "and summed (SceneRenderer::cull_census; R188 stage 0)"};
+tunables::Bool cull_retest{
+    "renderer.cull.retest", false,
+    "With occlusion's two passes, the second tests only the instances (or, with "
+    "renderer.cull.nodes, the nodes) the first kept or rejected by the Hi-Z alone (R188 stage 2)"};
 }  // namespace
+bool cull_census_tunable() noexcept { return cull_census.get(); }
+bool cull_retest_tunable() noexcept { return cull_retest.get(); }
 bool cull_pair_table_tunable() noexcept { return cull_pair_table.get(); }
 bool cull_instances_tunable() noexcept { return cull_instances.get(); }
 bool cull_nodes_tunable() noexcept { return cull_nodes.get(); }

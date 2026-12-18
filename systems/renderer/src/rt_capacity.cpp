@@ -123,6 +123,12 @@ tunables::Int rt_cache_mib{
 tunables::Int rt_cache_slots{"renderer.rt.cache_slots", 0, 0, 1 << 30,
                              "A ceiling on the cluster cache's slots beside its MiB, for "
                              "measurement and the eviction test; 0 is none"};
+tunables::Int rt_cache_small_triangles{
+    "renderer.rt.cache_small_triangles", 0, 0, 124,
+    "The cluster cache's second, smaller slot class (R268): a served cluster of "
+    "at most this many triangles (32, 48, 64 or 96) takes a slot the driver sizes "
+    "for that most; 0 is one size, every slot the set's most (the rule before "
+    "R268)"};
 tunables::Int rt_reference_mib{"renderer.rt.reference_mib", k_default_rt_reference_mib, 1, 1 << 20,
                                "Most device memory the frame's references to the cluster cache "
                                "may take, in MiB; past it a frame drops whole instances"};
@@ -232,6 +238,61 @@ u32 rt_device_cache_mib(u64 device_local_bytes) noexcept {
 RtBudget resolve_rt_cache_mib(u32 tunable_mib, u64 device_local_bytes) noexcept {
   if (tunable_mib != 0) return {tunable_mib, RtBudgetSource::Tunable};
   return {rt_device_cache_mib(device_local_bytes), RtBudgetSource::Device};
+}
+
+u32 rt_cache_class_bin(u32 triangles) noexcept {
+  for (u32 b = 0; b + 1 < k_rt_cache_class_bins; ++b) {
+    if (triangles <= k_rt_cache_class_bounds[b]) return b;
+  }
+  return k_rt_cache_class_bins - 1;
+}
+
+u32 rt_cache_small_triangles_tunable() noexcept {
+  return static_cast<u32>(rt_cache_small_triangles.get());
+}
+
+RtCacheClassPlan rt_cache_class_plan(u64 small_clusters, u64 large_clusters, u64 small_bytes,
+                                     u64 large_bytes, u64 ceiling_bytes,
+                                     u64 slot_ceiling) noexcept {
+  RtCacheClassPlan plan;
+  // A class asks both forms of its clusters and its own inactive slot 0. Clusters are under 2^32
+  // and a slot a few kilobytes, so neither product below can overflow.
+  const u64 small_need = small_clusters != 0 ? 2 * small_clusters + 1 : 0;
+  const u64 large_need = large_clusters != 0 ? 2 * large_clusters + 1 : 0;
+  const u64 need_slots = small_need + large_need;
+  if (need_slots == 0) return plan;
+  const u64 need_bytes = small_need * small_bytes + large_need * large_bytes;
+  // One factor for both classes: the smaller of what the bytes and the slots allow.
+  f64 factor = 1.0;
+  if (need_bytes > ceiling_bytes) {
+    factor = static_cast<f64>(ceiling_bytes) / static_cast<f64>(need_bytes);
+  }
+  if (need_slots > slot_ceiling) {
+    factor = std::min(factor, static_cast<f64>(slot_ceiling) / static_cast<f64>(need_slots));
+  }
+  const auto cut = [factor](u64 need) -> u64 {
+    if (need == 0) return 0;
+    const u64 kept = static_cast<u64>(static_cast<f64>(need) * factor);
+    return std::clamp<u64>(kept, 2, need);
+  };
+  u64 small = cut(small_need);
+  u64 large = cut(large_need);
+  // A product in doubles can land a unit over a ceiling: give back a slot of the larger class
+  // until both ceilings hold, or both classes are at their floor of two.
+  const auto over = [&]() {
+    return small * small_bytes + large * large_bytes > ceiling_bytes ||
+           small + large > slot_ceiling;
+  };
+  while (over() && (small > 2 || large > 2)) {
+    if (large > 2 && (large >= small || small <= 2)) {
+      --large;
+    } else {
+      --small;
+    }
+  }
+  plan.small_slots = static_cast<u32>(std::min<u64>(small, 0x7fffffffu));
+  plan.large_slots = static_cast<u32>(std::min<u64>(large, 0x7fffffffu));
+  return plan;
 }
 
 u32 rt_drop_bound(u32 wanted, u32 capacity, u32 limit, u32 references_wanted,

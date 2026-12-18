@@ -168,8 +168,18 @@ struct CullParams {
   uint64_t field_deform; // offset 1856
   uint64_t field_motion; // offset 1864
   uint field_cut;        // offset 1872
-  uint field_pad[3];     // the block is 1,888 bytes
+  // gfx::CullParams::cull_flags / retest (R188 stages 0 and 2): k_cull_census counts survivors and
+  // tested slots into the items' pad words; `retest` is a view's list between its two occlusion
+  // passes (`instance_verdict`, `append_retest`, below). The block is 1,888 bytes.
+  uint cull_flags;       // offset 1876
+  uint64_t retest;       // offset 1880
 };
+
+// gfx::k_cull_census and the verdicts of gfx::k_cull_rejected / k_cull_hidden / k_cull_kept.
+static const uint k_cull_census = 1u;
+static const uint k_cull_rejected = 0u;
+static const uint k_cull_hidden = 1u;
+static const uint k_cull_kept = 2u;
 
 // gfx::CullParams::hiz_flags and the debug counters' layout (gfx::k_hidden_*).
 static const uint k_cull_hiz_lod_only = 1;
@@ -1183,15 +1193,19 @@ void cull_vertex_main(uint3 thread_id : SV_DispatchThreadID) {
 // Mirrors gfx::k_cull_item_pairs.
 static const uint k_cull_item_pairs = 32u;
 
-// Whether any pair of instance `i` can survive this run.
-bool instance_may_survive(CullParams* params, uint i) {
+// Whether any pair of instance `i` can survive this run: `k_cull_kept`, else `k_cull_hidden` when
+// the Hi-Z alone rejected it, else `k_cull_rejected`. Every test before the Hi-Z reads only what a
+// view's two occlusion blocks share — the instance, its mesh's sphere, the eye, the planes, the
+// caster volumes and the policy — so an instance pass 1 rejected before the Hi-Z, pass 2 rejects
+// with the same arithmetic (R188 stage 2, `append_retest` below).
+uint instance_verdict(CullParams* params, uint i) {
   InstanceDesc* instances = (InstanceDesc*)params->instances;
   const InstanceDesc instance = instances[i];
   MeshDesc* meshes = (MeshDesc*)params->meshes;
-  if (meshes[instance.mesh].cluster_count == 0) return false;  // a hole's null instance
+  if (meshes[instance.mesh].cluster_count == 0) return k_cull_rejected;  // a hole's null instance
   if (params->cascade != 0) {  // the caster policy, as `cull_instance_pair` applies it
     const uint nearest = (instance.flags & k_instance_cascade_mask) >> k_instance_cascade_shift;
-    if (nearest != 0 && params->cascade >= nearest) return false;
+    if (nearest != 0 && params->cascade >= nearest) return k_cull_rejected;
   }
   const float4 bound = ((float4*)params->mesh_bounds)[instance.mesh];
   float padding = instance.bounds_padding * instance.scale_max;
@@ -1218,35 +1232,77 @@ bool instance_may_survive(CullParams* params, uint i) {
     if (outside) {
       if (params->casters == 0 || params->caster_volume_count == 0 ||
           !in_caster_volume(params, center, radius)) {
-        return false;
+        return k_cull_rejected;
       }
     } else if (params->cascade != 0 && params->caster_volume_count != 0 &&
                !in_caster_volume(params, center, radius)) {
-      return false;
+      return k_cull_rejected;
     }
   }
   // Hidden whole behind last frame's or pass 1's depth: not where an occluded pair still asks for
   // its pages (streaming, which asks before it tests) or is counted (the term's debug counters).
   if (params->hiz != 0 && (params->hiz_flags & k_cull_hiz_lod_only) == 0 &&
       params->streaming == 0 && params->hidden_counts == 0 && occluded(params, center, radius)) {
-    return false;
+    return k_cull_hidden;
   }
-  return true;
+  return k_cull_kept;
 }
 
-// One thread an instance; a survivor appends one item a run of k_cull_item_pairs of its clusters,
-// one atomic a wave.
+bool instance_may_survive(CullParams* params, uint i) {
+  return instance_verdict(params, i) == k_cull_kept;
+}
+
+// **The second pass retests the first's survivors and Hi-Z rejections alone** (R188 stage 2;
+// docs/experiments/instance-hierarchy.md, "Stages 0 and 2 as written"). A view's two occlusion
+// blocks are copies but for the pass, their outputs and the Hi-Z's contents, so a test before the
+// Hi-Z gives pass 2 what it gave pass 1: pass 1 lists every id it kept or rejected by the Hi-Z
+// alone (`listed`), one atomic a wave, and pass 2 reads its ids from that list. Every lane of the
+// wave calls it. A culled set changes only if an unlisted id would have survived pass 2, which
+// needs a test before the Hi-Z to answer differently for the same inputs; the instance pass (or
+// the node pass) stays as conservative as before, so the pair pass still decides every pair.
+void append_retest(CullParams* params, uint id, bool listed) {
+  const uint total = WaveActiveCountBits(listed);
+  if (total == 0u) return;
+  const uint before = WavePrefixCountBits(listed);
+  uint base = 0u;
+  if (WaveIsFirstLane()) {
+    Atomic<uint>* count = (Atomic<uint>*)params->retest;
+    base = count->add(total);
+  }
+  base = WaveReadLaneFirst(base) + before;
+  if (listed) ((uint*)(params->retest + 8u))[base] = id;
+}
+
+// Thread `t`'s id in a pass 2 that reads the list, or `t` itself; ~0 past the list's end.
+uint retest_id(CullParams* params, uint t) {
+  if (params->retest == 0 || params->pass != 2) return t;
+  return t < ((uint*)params->retest)[0] ? ((uint*)(params->retest + 8u))[t] : 0xffffffffu;
+}
+
+// One thread an instance (or, in a pass 2 that reads the list, a listed instance); a survivor
+// appends one item a run of k_cull_item_pairs of its clusters, one atomic a wave. With nodes the
+// node pass keeps the list and this entry point is not run.
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void cull_instances_main(uint3 thread_id : SV_DispatchThreadID) {
   CullParams* params = (CullParams*)g_push.params;
-  const uint i = folded_thread(thread_id, 64);
-  append_instance_items(params, i, i < params->instance_count && instance_may_survive(params, i));
+  const uint i = retest_id(params, folded_thread(thread_id, 64));
+  const uint verdict =
+      i < params->instance_count ? instance_verdict(params, i) : k_cull_rejected;
+  if (params->retest != 0 && params->pass == 1) {
+    append_retest(params, i, verdict != k_cull_rejected);
+  }
+  append_instance_items(params, i, verdict == k_cull_kept);
 }
 
 // A surviving instance's items, a run of k_cull_item_pairs of its clusters, one atomic a wave. Every
-// lane of the wave calls it.
+// lane of the wave calls it. With `k_cull_census` the wave's survivors are added to the pad word
+// behind the run's count (R188 stage 0).
 void append_instance_items(CullParams* params, uint i, bool survives) {
+  if ((params->cull_flags & k_cull_census) != 0u) {
+    const uint kept = WaveActiveCountBits(survives);
+    if (WaveIsFirstLane() && kept != 0u) ((Atomic<uint>*)(params->items + 4u))->add(kept);
+  }
   uint n = 0;
   if (survives) {
     InstanceDesc* instances = (InstanceDesc*)params->instances;
@@ -1391,13 +1447,14 @@ void node_sphere(CullParams* params, CullNodeDesc node, out float3 center, out f
 }
 
 // Whether any instance of a node can survive this run: the instance pass's tests, in its order, on
-// the node's sphere. A node of mixed terrain levels is never culled.
-bool node_may_survive(CullParams* params, CullNodeDesc node) {
-  if (((node.span >> 8) & 0xffu) == 0u) return false;  // nothing live: holes or a free id
-  if (node.terrain == k_cull_node_mixed_terrain) return true;
+// the node's sphere, with its verdicts (`instance_verdict`). A node of mixed terrain levels is never
+// culled.
+uint node_verdict(CullParams* params, CullNodeDesc node) {
+  if (((node.span >> 8) & 0xffu) == 0u) return k_cull_rejected;  // nothing live: holes, a free id
+  if (node.terrain == k_cull_node_mixed_terrain) return k_cull_kept;
   if (params->cascade != 0) {  // the caster policy, by the node's largest
     const uint nearest = (node.span >> 16) & 0xffu;
-    if (nearest != 0 && params->cascade >= nearest) return false;
+    if (nearest != 0 && params->cascade >= nearest) return k_cull_rejected;
   }
   float3 center;
   float radius;
@@ -1414,29 +1471,35 @@ bool node_may_survive(CullParams* params, CullNodeDesc node) {
     if (outside) {
       if (params->casters == 0 || params->caster_volume_count == 0 ||
           !in_caster_volume(params, center, radius)) {
-        return false;
+        return k_cull_rejected;
       }
     } else if (params->cascade != 0 && params->caster_volume_count != 0 &&
                !in_caster_volume(params, center, radius)) {
-      return false;
+      return k_cull_rejected;
     }
   }
   if (params->hiz != 0 && (params->hiz_flags & k_cull_hiz_lod_only) == 0 &&
       params->streaming == 0 && params->hidden_counts == 0 && occluded(params, center, radius)) {
-    return false;
+    return k_cull_hidden;
   }
-  return true;
+  return k_cull_kept;
 }
 
-// **The node pass**: one thread a node of the frame's table; a survivor appends its id, one atomic
+// **The node pass**: one thread a node of the frame's table (or, in a pass 2 that reads the list,
+// a node pass 1 listed: R188 stage 2, `append_retest` above); a survivor appends its id, one atomic
 // a wave.
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void cull_nodes_main(uint3 thread_id : SV_DispatchThreadID) {
   CullParams* params = (CullParams*)g_push.params;
-  const uint n = folded_thread(thread_id, 64);
-  const bool keep =
-      n < params->node_count && node_may_survive(params, ((CullNodeDesc*)params->nodes)[n]);
+  const uint n = retest_id(params, folded_thread(thread_id, 64));
+  const uint verdict = n < params->node_count
+                           ? node_verdict(params, ((CullNodeDesc*)params->nodes)[n])
+                           : k_cull_rejected;
+  if (params->retest != 0 && params->pass == 1) {
+    append_retest(params, n, verdict != k_cull_rejected);
+  }
+  const bool keep = verdict == k_cull_kept;
   const uint total = WaveActiveCountBits(keep);
   if (total == 0u) return;
   const uint before = WavePrefixCountBits(keep);
@@ -1460,9 +1523,13 @@ void cull_node_instances_main(uint3 group_id : SV_GroupID, uint3 lane : SV_Group
   const uint n = ((uint*)(params->node_items + 8u))[k];
   const CullNodeDesc node = ((CullNodeDesc*)params->nodes)[n];
   const uint i = node.first_slot + lane.x;
-  append_instance_items(params, i,
-                        lane.x < (node.span & 0xffu) && i < params->instance_count &&
-                            instance_may_survive(params, i));
+  const bool tested = lane.x < (node.span & 0xffu) && i < params->instance_count;
+  // The census (R188 stage 0): the slots this run's instance pass tested, behind its node count.
+  if ((params->cull_flags & k_cull_census) != 0u) {
+    const uint slots = WaveActiveCountBits(tested);
+    if (WaveIsFirstLane() && slots != 0u) ((Atomic<uint>*)(params->node_items + 4u))->add(slots);
+  }
+  append_instance_items(params, i, tested && instance_may_survive(params, i));
 }
 
 // **The measure**: a workgroup a listed node, a lane a slot. The anchor is the first live slot; the

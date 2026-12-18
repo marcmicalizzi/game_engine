@@ -1635,7 +1635,16 @@ TEST_CASE("renderer: occlusion culling's Hi-Z and coverage mask change no pixel"
   // Not a multiple of the 32-pixel tile on either axis, and a surround's thirds are not either.
   constexpr u32 k_width = 302;
   constexpr u32 k_height = 154;
-  for (const ViewLayout layout : {ViewLayout::Single, ViewLayout::Surround3}) {
+  // The second leg: R188 stage 2, the second pass over the first's list (`renderer.cull.retest`),
+  // one view and three, so each view's own list is read by its own second pass.
+  struct Restore {
+    ~Restore() { (void)tunables::apply_overrides("renderer.cull.retest=false"); }
+  } restore;
+  for (const u32 leg : {0u, 1u, 2u, 3u}) {
+    const bool retest = leg >= 2u;
+    const ViewLayout layout = (leg & 1u) != 0u ? ViewLayout::Surround3 : ViewLayout::Single;
+    REQUIRE(tunables::apply_overrides(retest ? "renderer.cull.retest=true"
+                                             : "renderer.cull.retest=false"));
     RenderSettings on;
     on.shadows = ShadowMode::Off;
     on.views = layout;
@@ -1670,8 +1679,8 @@ TEST_CASE("renderer: occlusion culling's Hi-Z and coverage mask change no pixel"
         if (a.ids[p * k_id_words + w] != b.ids[p * k_id_words + w]) ++surface_mismatch;
     }
     MESSAGE(std::string(view_layout_name(layout))
-            << " " << k_width << "x" << k_height << ": " << a.covered << " covered px, "
-            << colour_mismatch << " colour differences, " << surface_mismatch
+            << (retest ? " retest" : "") << " " << k_width << "x" << k_height << ": " << a.covered
+            << " covered px, " << colour_mismatch << " colour differences, " << surface_mismatch
             << " surface differences");
     CHECK(colour_mismatch == 0);
     CHECK(surface_mismatch == 0);

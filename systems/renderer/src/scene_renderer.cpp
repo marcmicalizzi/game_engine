@@ -3045,8 +3045,8 @@ void SceneRenderer::collect_slot(u32 slot) {
                   last.gpu_clas + last.gpu_blas + last.gpu_tlas + cache_ms(timer_) +
                   timer_.ms("far tlas instances") + timer_.ms("far tlas");
     // The instance passes and the meshes' spheres are the cull's (R16, R173): counted in its zones.
-    last.gpu_cull += timer_.ms("cull instances") + timer_.ms("mesh bounds");
-    last.gpu_shadow_cull = timer_.ms("shadow cull") + timer_.ms("shadow cull instances");
+    last.gpu_cull += cull_zones_ms(timer_, k_cull_zones) + timer_.ms("mesh bounds");  // R188 s0
+    last.gpu_shadow_cull = timer_.ms("shadow cull") + cull_zones_ms(timer_, k_shadow_cull_zones);
     last.gpu_shadow = last.gpu_shadow_cull + timer_.ms("shadow");
     last.gpu_pair_expand = timer_.ms("pair expand");
     last.gpu_tables = timer_.ms("table carry") + timer_.ms("pair shift") + timer_.ms("table copy") +
@@ -4168,10 +4168,10 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     mask_tables.attributes = scene.attributes.address;
   }
   const u32 cascade_runs = csm ? scene.shadow_cascades() : 0u;
-  if (!cull_instances_->prepare(*device_, frames_, cull_instances_tunable() && settings.cull,
-                                views * 2 + cascade_runs, instance_count, pair_count,
-                                scene.meshes.size, scene.meshes.address, !records_.meshes.empty(),
-                                error) ||  // R16, R173
+  if (!cull_instances_->prepare(*device_, frames_, cull_instances_tunable() && settings.cull, views,
+                                cascade_runs, cull_retest_tunable() && occlusion, instance_count,
+                                pair_count, scene.meshes.size, scene.meshes.address,
+                                !records_.meshes.empty(), error) ||  // R16, R173, R188 stage 2
       !cull_instances_->prepare_nodes(*device_, frames_, cull_nodes_tunable(), scene, tables_,
                                       records_, slot, cull_node_guard_tunable(), error))  // R188
     return false;
@@ -6429,9 +6429,9 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     read_scene(b, gfx::Access::ComputeRead, false);
   };
   auto add_cull = [&](u32 block, u32 list) {
-    cull_instances_->add_instance_pass(graph, "cull instances", params_[slot].address, block, 2,
-                                       views, instance_count, occlusion ? rg_hiz : gfx::RgBuffer{},
-                                       cull_reads);
+    cull_instances_->add_instance_pass(  // R188 stage 2: pass 1 lists, pass 2 reads
+        graph, k_cull_zones, block == 0 ? CullRetest::write : CullRetest::read,
+        params_[slot].address, block, 2, views, occlusion ? rg_hiz : gfx::RgBuffer{}, cull_reads);
     graph.add_pass(
         "cull", gfx::PassKind::Compute,
         [&, list](gfx::PassBuilder& b) {
@@ -6814,8 +6814,8 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   auto add_shadow_maps = [&]() {
     const u32 count = cascades_drawn;
     if (count == 0) return;
-    cull_instances_->add_instance_pass(graph, "shadow cull instances", params_[slot].address,
-                                       views * 2, 1, count, instance_count, gfx::RgBuffer{},
+    cull_instances_->add_instance_pass(graph, k_shadow_cull_zones, CullRetest::none,
+                                       params_[slot].address, views * 2, 1, count, gfx::RgBuffer{},
                                        cull_reads);
     graph.add_pass(
         "shadow cull", gfx::PassKind::Compute,
@@ -7212,9 +7212,17 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
       static constexpr u32 k_cache_args[4] = {
           gfx::k_cluster_cache_args_scan, gfx::k_cluster_cache_args_evict,
           gfx::k_cluster_cache_args_assign, gfx::k_cluster_cache_args_references};
-      const auto add_cache_pass = [&](u32 k) {
+      // **The small slot class** (R268; renderer.md, "The cache's slots by size"): the same passes
+      // over its own block, the same buffers past the first block's, so the graph's declarations
+      // are the first's; its push block names its block. 0 with one class: nothing more recorded.
+      const u64 small_cache = rt_cache ? scene.rt_cache_small_tables_address(slot) : 0;
+      const bool two_classes = small_cache != 0;
+      static constexpr const char* k_cache_small_names[4] = {
+          "cache scan small", "cache evict small", "cache assign small", "cache references small"};
+      const auto add_cache_pass = [&](u32 k, bool small_class) {
+        const u64 args_offset = small_class ? scene.rt_cache_small_args_offset : 0;
         graph.add_pass(
-            k_cache_names[k], gfx::PassKind::Compute,
+            small_class ? k_cache_small_names[k] : k_cache_names[k], gfx::PassKind::Compute,
             [&, k](gfx::PassBuilder& b) {
               b.read(rt.cache_args, gfx::Access::IndirectRead);
               if (k == 3) {
@@ -7241,40 +7249,79 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
                 b.write(rt.cache_references, gfx::Access::ComputeReadWrite);
               }
             },
-            [&, k](gfx::CommandList cb, gfx::RenderGraph&) {
-              if (k == 0 || k == 3) timer.begin(cb, "cache");
+            // By value: the body runs at the graph's execute, after these locals' block has closed.
+            [&, k, small_class, args_offset, small_cache, two_classes](gfx::CommandList cb,
+                                                                       gfx::RenderGraph&) {
+              gfx::ClusterRecordParams params = record_params;
+              if (small_class) params.cache = small_cache;
+              // The "cache" zones as before, over both classes' passes where there are two (R268):
+              // the first opens each, the last of the class order closes it.
+              const bool begins = !small_class && (k == 0 || k == 3);
+              const bool ends = (k == 2 || k == 3) && (small_class || !two_classes);
+              if (begins) timer.begin(cb, "cache");
               cb.bind_pipeline(gfx::BindPoint::Compute, pipelines.cache[k].pipeline);
               cb.push_constants(pipelines.cache[k].layout, gfx::ShaderStage::Compute, 0,
-                                sizeof(record_params), &record_params);
+                                sizeof(params), &params);
               cb.dispatch_indirect(scene.rt_cache_buffers.args.buffer,
-                                   u64{k_cache_args[k]} * sizeof(u32));
-              if (k == 2 || k == 3) timer.end(cb);
+                                   args_offset + u64{k_cache_args[k]} * sizeof(u32));
+              if (ends) timer.end(cb);
             });
       };
       if (rt_cache) {
-        for (u32 k = 0; k < 3; ++k)
-          add_cache_pass(k);
+        // R268: the scans, then the evictions, of both classes before either assign pass, which
+        // reads both blocks' free counts to place the misses past the slots in the frame's set;
+        // the first block's assign writes the frame's totals, the small one's after it.
+        for (u32 k = 0; k < 3; ++k) {
+          add_cache_pass(k, false);
+          if (two_classes) add_cache_pass(k, true);
+        }
         graph.add_pass(
             "clas cache", gfx::PassKind::Compute,
             [&](gfx::PassBuilder& b) {
               b.read(rt.cache_miss_records, gfx::Access::AccelerationBuildRead);
               b.read(rt.cache_miss_destinations, gfx::Access::AccelerationBuildRead);
               b.read(rt.record_count, gfx::Access::AccelerationBuildRead);
+              if (two_classes) b.read(rt.cache_scratch, gfx::Access::AccelerationBuildRead);
               b.write(rt.cache_slots, gfx::Access::AccelerationBuildWrite);
               b.write(rt.scratch, gfx::Access::AccelerationBuildWrite);  // R186 D1
               read_scene(b, gfx::Access::AccelerationBuildRead, false);
             },
-            [&](gfx::CommandList cb, gfx::RenderGraph&) {
+            [&, two_classes](gfx::CommandList cb, gfx::RenderGraph&) {
               // Explicit destinations: each miss into the slot `cache assign` gave it, the count
-              // the record count's word 7, which is zero on a frame that drew nothing new.
+              // the record count's word 7, which is zero on a frame that drew nothing new — with
+              // two classes, the first block's own (R268), word 7 being both classes'.
               timer.begin(cb, "clas cache");
-              gfx::build_cluster_set_explicit(cb, scene.rt_cache_limits,
-                                              scene.rt_cache_buffers.miss_records.address,
-                                              scene.record_count.address + 7 * sizeof(u32),
-                                              scene.rt_cache_buffers.miss_destinations.address,
-                                              scene.rt_scratch, scene.rt_cache_alignment);
+              gfx::build_cluster_set_explicit(
+                  cb, scene.rt_cache_limits, scene.rt_cache_buffers.miss_records.address,
+                  two_classes ? scene.rt_cache_first_count
+                              : scene.record_count.address + 7 * sizeof(u32),
+                  scene.rt_cache_buffers.miss_destinations.address, scene.rt_scratch,
+                  scene.rt_cache_alignment);
               timer.end(cb);
             });
+        // The small class's misses (R268): its own build, under its own limits — a cluster of it
+        // is built as the driver sizes a set of that most, which is what its slot holds — its own
+        // pass, since the two builds share the scratch and the graph orders them.
+        if (two_classes) {
+          graph.add_pass(
+              "clas cache small", gfx::PassKind::Compute,
+              [&](gfx::PassBuilder& b) {
+                b.read(rt.cache_miss_records, gfx::Access::AccelerationBuildRead);
+                b.read(rt.cache_miss_destinations, gfx::Access::AccelerationBuildRead);
+                b.read(rt.cache_scratch, gfx::Access::AccelerationBuildRead);
+                b.write(rt.cache_slots, gfx::Access::AccelerationBuildWrite);
+                b.write(rt.scratch, gfx::Access::AccelerationBuildWrite);
+                read_scene(b, gfx::Access::AccelerationBuildRead, false);
+              },
+              [&](gfx::CommandList cb, gfx::RenderGraph&) {
+                timer.begin(cb, "clas cache small");
+                gfx::build_cluster_set_explicit(
+                    cb, scene.rt_cache_small_limits, scene.rt_cache_small_records,
+                    scene.rt_cache_small_count, scene.rt_cache_small_destinations, scene.rt_scratch,
+                    scene.rt_cache_alignment);
+                timer.end(cb);
+              });
+        }
       }
       // Each chunk's count, after every pass that moves the built count (the cache's assign pass
       // raises it for the misses the frame builds itself). One chunk reads the built count itself.
@@ -7332,7 +7379,10 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
       // Every pending reference's address — a slot's, or for a miss the frame built itself the
       // address its build just wrote (R114) — before the bottom-level build reads them; timed with
       // the cache's other passes.
-      if (rt_cache) add_cache_pass(3);
+      if (rt_cache) {
+        add_cache_pass(3, false);
+        if (two_classes) add_cache_pass(3, true);  // the small class's pending references (R268)
+      }
       // **Only the instances that reference anything are built** (R143; tlas_references.slang,
       // `blas_compact_main`): the ranges' per-instance records, without the empty ones, and their
       // count in the record count's word 12, which the build reads. Timed with the build, as

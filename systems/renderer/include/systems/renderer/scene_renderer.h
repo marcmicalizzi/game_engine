@@ -1100,6 +1100,23 @@ class SceneRenderer {
   // found outside their node's sphere and instances checked, summed over every frame the guard ran
   // (`renderer.cull.node_guard`, on in debug builds); false when it never ran. Read after a wait.
   bool cull_node_guard(u32& failures, u32& checked) const noexcept;
+  // **The cull's census** (R188 stage 0; docs/experiments/instance-hierarchy.md, "Stages 0 and 2
+  // as written"), with `renderer.cull.census` on: what each cull run's node and instance passes
+  // tested, kept and appended, summed over the frames read back, by the kind of run — 0 a view's
+  // single or first occlusion pass, 1 its second, 2 a cascade's. `nodes_tested` is 0 without the
+  // nodes; a second pass that reads the retest list (`renderer.cull.retest`) tests what the first
+  // listed. False when no frame was read back. Read after a wait.
+  struct CullCensus {
+    u64 frames = 0;
+    u64 runs[3] = {};
+    u64 nodes_tested[3] = {};
+    u64 nodes_kept[3] = {};
+    u64 instances_tested[3] = {};
+    u64 instances_kept[3] = {};
+    u64 items[3] = {};
+    u64 retest_listed = 0;  // ids the first passes listed for the second, every view
+  };
+  bool cull_census(CullCensus& out) const noexcept;
 
   // **The resolve by pixel class** (R151; renderer.md, "The resolve by pixel class"). The classes
   // the last recorded frame's resolve drew, as a mask of `gfx::ResolveClass` bits (0: the one

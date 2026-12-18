@@ -6171,11 +6171,18 @@ bool GpuScene::create_rt_cache(std::string* error) {
       resolve_rt_cache_mib(rt_cache_mib_tunable(), memory.device_local_bytes);
   rt_cache_ceiling_mib_ = cache_ceiling.mib;
   rt_cache_ceiling_source_ = cache_ceiling.source;
-  const u64 ceiling = u64{cache_ceiling.mib} * 1024 * 1024 / one.structure_bytes;
+  const u64 ceiling_bytes = u64{cache_ceiling.mib} * 1024 * 1024;
+  const u64 ceiling = ceiling_bytes / one.structure_bytes;
   // Under bit 31 of a key (`k_cache_frame`, clas_records.slang), which marks a structure the frame
   // built in its own set.
   const u64 slot_ceiling = rt_cache_slots_tunable() != 0 ? rt_cache_slots_tunable() : 0x7fffffffu;
-  const u64 slot_total = std::min<u64>({2 * cached + 1, ceiling, slot_ceiling});
+  u64 slot_total = std::min<u64>({2 * cached + 1, ceiling, slot_ceiling});
+  // R268 (gpu_scene_rt_cache.cpp): the served clusters by size, said at load, and the small slot
+  // class where `renderer.rt.cache_small_triangles` asks for one; `slot_total` is then the first's.
+  if (!plan_rt_cache_classes(limits, one.structure_bytes, ceiling_bytes, slot_ceiling, slot_total,
+                             error)) {
+    return false;
+  }
   if (slot_total < 2) {
     rt_cache_base_.clear();
     rt_cache_meshes_ = 0;
@@ -6192,8 +6199,17 @@ bool GpuScene::create_rt_cache(std::string* error) {
   rt_cache_limits = limits;
   rt_cache_alignment = sizes.alignment;
   rt_cache_stride_ = sizes.structure_bytes;
-  rt_cache_scratch_bytes_ = sizes.scratch_bytes;
+  rt_cache_scratch_bytes_ = std::max(rt_cache_scratch_bytes_, sizes.scratch_bytes);
   const u32 slot_count = static_cast<u32>(slot_total);
+  // R268: the small class's slots follow the first block's in every per-slot buffer, and its
+  // scratch, args and tables follow the first's; one block each with one class, as before.
+  const u32 classes = rt_cache_small_slots_ != 0 ? 2u : 1u;
+  const u32 all_slots = slot_count + rt_cache_small_slots_;
+  const u64 align = sizes.alignment != 0 ? sizes.alignment : 1;
+  rt_cache_small_offset_ = (u64{slot_count} * rt_cache_stride_ + align - 1) / align * align;
+  const u64 slot_bytes =
+      classes == 2 ? rt_cache_small_offset_ + u64{rt_cache_small_slots_} * rt_cache_small_stride_
+                   : u64{slot_count} * rt_cache_stride_;
   const u64 keys = cached * gfx::k_cluster_cache_forms;
   RtCacheBuffers& c = rt_cache_buffers;
   constexpr gfx::BufferUsage k_record_usage = k_address | gfx::BufferUsage::AccelerationBuildInput;
@@ -6202,40 +6218,47 @@ bool GpuScene::create_rt_cache(std::string* error) {
                                             gfx::BufferUsage::Storage;
   // Every key empty, every slot free but slot 0, held by a mark no key is.
   Vector<u32> empty_keys(static_cast<u32>(keys), gfx::k_cluster_cache_empty);
-  Vector<u32> owners(slot_count, gfx::k_cluster_cache_empty);
+  Vector<u32> owners(all_slots, gfx::k_cluster_cache_empty);
   owners[0] = gfx::k_cluster_cache_claim;
-  Vector<u32> zeros(std::max(slot_count, gfx::k_cluster_cache_scratch_words), 0u);
+  if (classes == 2) owners[slot_count] = gfx::k_cluster_cache_claim;  // the small slot 0
+  const u32 scratch_words = gfx::k_cluster_cache_scratch_words * classes;
+  Vector<u32> zeros(std::max(all_slots, scratch_words), 0u);
   // The args block starts every dispatch empty (`ranges_count_cached_main` writes it again every
   // frame, before anything reads it).
-  u32 empty_args[gfx::k_cluster_cache_args_words] = {};
-  for (u32 w = 0; w + 2 < gfx::k_cluster_cache_args_pending; w += 3)
+  u32 empty_args[2 * gfx::k_cluster_cache_args_words] = {};
+  for (u32 w = 0; w + 2 < gfx::k_cluster_cache_args_pending; w += 3) {
     empty_args[w + 1] = empty_args[w + 2] = 1u;
+    empty_args[gfx::k_cluster_cache_args_words + w + 1] = 1u;
+    empty_args[gfx::k_cluster_cache_args_words + w + 2] = 1u;
+  }
+  const u64 args_bytes = u64{gfx::k_cluster_cache_args_words} * sizeof(u32) * classes;
   bool ok =
       gfx::upload_buffer(device, rt_cache_base_.data(), u64{rt_cache_base_.size()} * sizeof(u32),
                          k_address, c.bases, error) &&
       gfx::upload_buffer(device, empty_keys.data(), keys * sizeof(u32), k_address, c.keys, error) &&
-      gfx::upload_buffer(device, owners.data(), u64{slot_count} * sizeof(u32), k_address, c.owners,
+      gfx::upload_buffer(device, owners.data(), u64{all_slots} * sizeof(u32), k_address, c.owners,
                          error) &&
-      gfx::upload_buffer(device, zeros.data(), u64{slot_count} * sizeof(u32), k_address, c.stamps,
+      gfx::upload_buffer(device, zeros.data(), u64{all_slots} * sizeof(u32), k_address, c.stamps,
                          error) &&
-      gfx::create_buffer(device, u64{slot_count} * sizeof(u32), k_address, false, c.free_list,
+      gfx::create_buffer(device, u64{all_slots} * sizeof(u32), k_address, false, c.free_list,
                          error) &&
       // The misses' list is the references' length (`resize_ray_tracing`): a frame can miss more
       // keys than the cache has slots (R114), never more than it references.
-      gfx::create_buffer(device, u64{slot_count} * gfx::k_cluster_build_record_bytes,
-                         k_record_usage, false, c.miss_records, error) &&
-      gfx::create_buffer(device, u64{slot_count} * sizeof(u64), k_record_usage, false,
+      gfx::create_buffer(device, u64{all_slots} * gfx::k_cluster_build_record_bytes, k_record_usage,
+                         false, c.miss_records, error) &&
+      gfx::create_buffer(device, u64{all_slots} * sizeof(u64), k_record_usage, false,
                          c.miss_destinations, error) &&
       // Zeroed: the slots occupied, its last word, carries from frame to frame and starts at none.
-      gfx::upload_buffer(device, zeros.data(),
-                         u64{gfx::k_cluster_cache_scratch_words} * sizeof(u32), k_address,
-                         c.scratch, error) &&
-      gfx::upload_buffer(device, empty_args, sizeof(empty_args),
-                         k_address | gfx::BufferUsage::Indirect, c.args, error) &&
-      gfx::create_buffer(device, u64{slot_count} * rt_cache_stride_ + one.alignment, k_structures,
-                         false, c.slots, error) &&
-      // One copy a frame slot (R130, `rt_cache_tables_address`).
-      gfx::create_buffer(device, sizeof(gfx::ClusterCacheTables) * k_rt_cache_table_copies,
+      // Read by the explicit builds as their counts with two classes (R268), hence the usage.
+      gfx::upload_buffer(device, zeros.data(), u64{scratch_words} * sizeof(u32),
+                         k_address | gfx::BufferUsage::AccelerationBuildInput, c.scratch, error) &&
+      gfx::upload_buffer(device, empty_args, args_bytes, k_address | gfx::BufferUsage::Indirect,
+                         c.args, error) &&
+      gfx::create_buffer(device, slot_bytes + one.alignment, k_structures, false, c.slots, error) &&
+      // One copy a frame slot (R130, `rt_cache_tables_address`), and one more set for the small
+      // class's block (R268).
+      gfx::create_buffer(device,
+                         sizeof(gfx::ClusterCacheTables) * k_rt_cache_table_copies * classes,
                          k_address, true, c.tables, error);
   // Slot 0: one triangle whose every vertex's x is NaN, which the device treats as inactive — a
   // structure nothing can hit, for a reference whose key had no slot.
@@ -6277,6 +6300,25 @@ bool GpuScene::create_rt_cache(std::string* error) {
                 gfx::MemoryAccess::MemoryRead | gfx::MemoryAccess::MemoryWrite);
           },
           error);
+      // The small class's slot 0 (R268): the same structure at its own block's first slot, built
+      // under its own limits as every structure of that class is.
+      if (ok && classes == 2) {
+        const u64 small_base = slot_base + rt_cache_small_offset_;
+        std::memcpy(destination_once.mapped, &small_base, sizeof(small_base));
+        gfx::ClusterSetLimits small_single = rt_cache_small_limits;
+        small_single.max_clusters = 1;
+        ok = gfx::submit_immediate(
+            device,
+            [&](gfx::CommandList cb) {
+              gfx::build_cluster_set_explicit(cb, small_single, record_once.address, 0,
+                                              destination_once.address, scratch_once,
+                                              one.alignment);
+              gfx::acceleration_build_barrier(
+                  cb, gfx::PipelineStage::AllCommands,
+                  gfx::MemoryAccess::MemoryRead | gfx::MemoryAccess::MemoryWrite);
+            },
+            error);
+      }
     }
     for (gfx::BufferResource* b :
          {&vertices_once, &indices_once, &record_once, &destination_once, &scratch_once})
@@ -6287,6 +6329,15 @@ bool GpuScene::create_rt_cache(std::string* error) {
     return false;
   }
   rt_cache_slots_ = slot_count;
+  if (classes == 2) {  // where the small class's explicit build reads (R268)
+    rt_cache_small_records =
+        c.miss_records.address + u64{slot_count} * gfx::k_cluster_build_record_bytes;
+    rt_cache_small_destinations = c.miss_destinations.address + u64{slot_count} * sizeof(u64);
+    rt_cache_first_count =
+        c.scratch.address + u64{gfx::k_cluster_cache_scratch_assigned} * sizeof(u32);
+    rt_cache_small_count = rt_cache_first_count + u64{gfx::k_cluster_cache_scratch_words} * 4;
+    rt_cache_small_args_offset = u64{gfx::k_cluster_cache_args_words} * sizeof(u32);
+  }
   rt_cache_clusters_ = static_cast<u32>(cached);
   rt_cache_bytes_ = c.bases.size + c.keys.size + c.owners.size + c.stamps.size + c.free_list.size +
                     c.miss_records.size + c.miss_destinations.size + c.scratch.size + c.args.size +
@@ -6338,10 +6389,44 @@ void GpuScene::write_rt_cache_tables(u32 copy) noexcept {
   tables.slot_count = rt_cache_slots_ != 0 ? rt_cache_slots_ : rt_cache_limits.max_clusters;
   tables.mesh_count = rt_cache_base_.size();
   tables.reference_capacity = c.references.address != 0 ? rt_reference_capacity_ : 0u;
+  // **The small class's block** (R268): the same buffers past the first block's slots, scratch
+  // and args, and its own region of the misses and the reference keys (two lists of the
+  // references' length, `RtStepInputs::reference_lists`); `bases`, `keys` and `references` are
+  // the first's. Each names the other.
+  const bool classed = rt_cache_small_slots_ != 0;
+  gfx::ClusterCacheTables small = tables;
+  if (classed) {
+    const u64 first_slot_count = tables.slot_count;
+    const u64 refs = tables.reference_capacity;
+    small.owners = c.owners.address + first_slot_count * sizeof(u32);
+    small.stamps = c.stamps.address + first_slot_count * sizeof(u32);
+    small.free_list = c.free_list.address + first_slot_count * sizeof(u32);
+    small.misses =
+        c.misses.address != 0 ? c.misses.address + refs * gfx::k_cluster_cache_miss_bytes : 0;
+    small.miss_records = rt_cache_small_records;
+    small.miss_destinations = rt_cache_small_destinations;
+    small.reference_keys =
+        c.reference_keys.address != 0 ? c.reference_keys.address + refs * sizeof(u32) : 0;
+    small.scratch = c.scratch.address + u64{gfx::k_cluster_cache_scratch_words} * sizeof(u32);
+    small.args = c.args.address + rt_cache_small_args_offset;
+    small.slot_base = tables.slot_base + rt_cache_small_offset_;
+    small.slot_stride = static_cast<u32>(rt_cache_small_stride_);
+    small.slot_count = rt_cache_small_slots_;
+    small.small_most = 0;
+    small.class_index = 1;
+  }
   for (u32 i = 0; i < k_rt_cache_table_copies; ++i) {
     if (copy < k_rt_cache_table_copies && i != copy) continue;
-    std::memcpy(static_cast<u8*>(c.tables.mapped) + u64{i} * sizeof(tables), &tables,
-                sizeof(tables));
+    u8* first = static_cast<u8*>(c.tables.mapped) + u64{i} * sizeof(tables);
+    u8* second =
+        static_cast<u8*>(c.tables.mapped) + u64{k_rt_cache_table_copies + i} * sizeof(tables);
+    if (classed) {
+      tables.other = c.tables.address + u64{k_rt_cache_table_copies + i} * sizeof(tables);
+      tables.small_most = rt_cache_small_most_;
+      small.other = c.tables.address + u64{i} * sizeof(tables);
+      std::memcpy(second, &small, sizeof(small));
+    }
+    std::memcpy(first, &tables, sizeof(tables));
   }
 }
 
@@ -6358,6 +6443,11 @@ void GpuScene::destroy_rt_cache() noexcept {
   rt_cache_bytes_ = rt_cache_stride_ = rt_cache_scratch_bytes_ = 0;
   rt_cache_limits = gfx::ClusterSetLimits{};
   rt_cache_alignment = 0;
+  rt_cache_small_limits = gfx::ClusterSetLimits{};  // R268: one class again
+  rt_cache_small_slots_ = rt_cache_small_most_ = 0;
+  rt_cache_small_stride_ = rt_cache_small_offset_ = 0;
+  rt_cache_small_records = rt_cache_small_destinations = rt_cache_small_count = 0;
+  rt_cache_first_count = rt_cache_small_args_offset = 0;
   rt_cache_ceiling_mib_ = 0;
   rt_reference_capacity_ = rt_reference_limit_ = 0;
   rt_bytes_per_reference_ = 0;
@@ -6685,8 +6775,10 @@ bool GpuScene::lay_out_ray_tracing(std::string* error, RelayoutRetired* retired)
     const u64 before = blas_probe.data_bytes + blas_probe.scratch_bytes;
     const u64 after = blas_sizes.data_bytes + blas_sizes.scratch_bytes;
     const u64 blas_growth = after > before ? after - before : 0;
-    rt_bytes_per_reference_ = (blas_growth + k_probe - 1) / k_probe + sizeof(u64) + sizeof(u32) +
-                              gfx::k_cluster_cache_miss_bytes;
+    // A reference key and a misses entry a slot class (R268: two lists with the small class).
+    const u64 lists = rt_cache_small_slots_ != 0 ? 2 : 1;
+    rt_bytes_per_reference_ = (blas_growth + k_probe - 1) / k_probe + sizeof(u64) +
+                              lists * (sizeof(u32) + gfx::k_cluster_cache_miss_bytes);
     rt_reference_limit_ = static_cast<u32>(std::max<u64>(
         1, std::min(u64{rt_reference_mib_tunable()} * 1024 * 1024 / rt_bytes_per_reference_,
                     u64{rt_union_clusters_})));

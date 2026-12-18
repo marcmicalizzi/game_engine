@@ -236,6 +236,33 @@ u32 rt_device_cache_mib(u64 device_local_bytes) noexcept;
 // The `renderer.rt.cache_mib` tunable when it is not zero, else the device's rule, and which.
 RtBudget resolve_rt_cache_mib(u32 tunable_mib, u64 device_local_bytes) noexcept;
 
+// **The cache's slots by the triangles a cluster holds** (renderer.md, "The cache's slots by
+// size"; docs/experiments/cluster-cache-slots.md; roadmap R268). Every slot is the driver's most
+// for a cluster of the set's limits (124 triangles: 6,144 bytes, 8,832 with micromaps, on the RTX
+// 5090), and T129 measured that most as linear in the triangles a set allows (2,560 bytes with
+// micromaps at 32). The load counts the served clusters by these bins and asks the driver for a
+// slot of each bound, so the slots a MiB a class would buy are known from the log before any form
+// is chosen. A bin is the smallest bound at or over the cluster's triangles; the last is "more".
+inline constexpr u32 k_rt_cache_class_bins = 5;
+inline constexpr u32 k_rt_cache_class_bounds[k_rt_cache_class_bins - 1] = {32, 48, 64, 96};
+u32 rt_cache_class_bin(u32 triangles) noexcept;
+// `renderer.rt.cache_small_triangles` (0): with a bound of `k_rt_cache_class_bounds` under the
+// set's most, a served cluster of at most that many triangles takes a slot of a second, smaller
+// class, sized by the driver for a set of that most; 0 is one size, every slot the set's most.
+u32 rt_cache_small_triangles_tunable() noexcept;
+// **How a ceiling is shared between the two classes.** Each class asks the drawn and the caster
+// forms of its clusters and its own inactive slot 0 (`2 * clusters + 1`); where both fit under the
+// ceiling's bytes and `slot_ceiling` (slot 0s included), each gets what it asks, as one class does
+// today; past either, both are cut by one factor, so each keeps its share of the scene's need, and
+// never under 2 (its slot 0 and one more) where it has a cluster. A class with no cluster gets no
+// slot. The bytes of the result never pass `ceiling_bytes` unless two slots of each class do.
+struct RtCacheClassPlan {
+  u32 small_slots = 0;  // slot 0 included; 0 for no small class
+  u32 large_slots = 0;  // slot 0 included; 0 for no large class
+};
+RtCacheClassPlan rt_cache_class_plan(u64 small_clusters, u64 large_clusters, u64 small_bytes,
+                                     u64 large_bytes, u64 ceiling_bytes, u64 slot_ceiling) noexcept;
+
 // **The first capacity, from what the scene knows** (renderer.md, "The ray tracing chain's
 // memory"). Before any frame has said what it builds, the chain is sized for `estimate` — every
 // pair a frame could build, which is the scene's pairs less the static forms' (they are built once,

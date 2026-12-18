@@ -15,7 +15,7 @@ struct FoldParams {
   uint count_stride;  // bytes
   uint args_stride;   // bytes
   uint n;             // counts to fold
-  uint pad;
+  uint group_shift;   // a workgroup a 2^group_shift counts (R188 stage 2); 0 a workgroup a count
 };
 
 [[vk::push_constant]] ConstantBuffer<FoldParams> g_params;
@@ -27,7 +27,11 @@ void fold_args_main(uint3 thread_id : SV_DispatchThreadID) {
   if (i >= g_params.n) return;
   const uint count = *(uint*)(g_params.counts + uint64_t(i) * g_params.count_stride);
   uint* args = (uint*)(g_params.args + uint64_t(i) * g_params.args_stride);
-  const uint3 folded = folded_args(count);
+  // The groups that cover `count` threads, rounded up without passing 2^32.
+  const uint shift = g_params.group_shift;
+  const uint groups =
+      shift == 0u ? count : (count >> shift) + ((count & ((1u << shift) - 1u)) != 0u ? 1u : 0u);
+  const uint3 folded = folded_args(groups);
   args[0] = folded.x;
   args[1] = folded.y;
   args[2] = folded.z;
