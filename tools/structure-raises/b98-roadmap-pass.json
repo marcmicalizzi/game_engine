@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "b98-roadmap-pass",
+  "reason": "R288's status on the sun pass page says it was built and merged with batch 98",
+  "date": "2026-12-18",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/experiments/resolve-in-passes.md": 46
+  }
+}
