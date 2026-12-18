@@ -216,6 +216,23 @@ for the engine's; under 2.5 (`k_sward_leaf_floor_min_mm`) is refused, and so is 
 recipe naming no floor draws to `sward_default_leaf_floor_m`, 5 mm where `sward_drawn_height_m`
 (its lower cut, else its leaf at mid-growth) is under 10 cm, else 8 mm. A floor named is kept; no
 floor named cooks the bytes of naming the rule's, and 2.5 mm named the old default's.
+**The near sward's caster rung** (G274): `caster_leaves`, 0 (left out of the key, today's
+container) or 2 to 8 without `sliver`, cooks a rung that no picture draws, for the sun's rays
+through the near blades alone. It is a pruned stand: one drawn leaf in that many kept on its own
+axis at two segments and widened to carry the leaf area of the leaves it stands for, posed by its
+own part. The kept leaves are chosen farthest first by the distance a sun ray sees between two
+leaves (the most their fine axes lie apart at one row), so a leaf stands for its likes nearby on
+any shoot; consecutive leaves of one shoot stand in opposite ranks and would lie most of a leaf
+apart. Its error is measured at the cook (the largest distance from a drawn leaf to the kept one
+standing for it, plus half the width the ribbon adds), lifted just over the coarse rung's, and a
+rung that cannot stand under the cards' error is not built: on G237's recipe one in three stands
+at about 0.24 m against the cards' 0.35, on the default recipe only one in two does. The cook's
+provenance says whether it was built, its leaves, triangles and error. It is a part of its own in
+the container, its clusters marked by geometry's `make_caster_rung`
+([geometry](geometry.md#a-rung-the-picture-never-draws)); `renderer.sward.caster_error_m` at or
+past its error and under the cards' casts it in place of the coarse ribbons
+([grass shadows, section 10](../experiments/grass-shadows-g249.md#10-a-rung-for-the-suns-rays-g274)).
+It is not counted in the report's triangles or the budget, since it is never drawn.
 The 2400/m² default budget still counts every emitted level and refuses an insufficient cap.
 Uncut default patches cost 1280 near + 768 coarse + at most 96 card triangles at 2.5 mm; at the
 engine's 8 mm the default ryegrass draws one leaf in two. Dense candidate

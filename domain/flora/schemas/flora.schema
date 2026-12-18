@@ -784,7 +784,7 @@ struct Tree @version(3) {
 
 /// Grass ground cover (G90, docs/experiments/grass-sward.md). Dimensions come from the named
 /// species profile; budget controls sampled blades, never silently enlarges their near width.
-struct Sward @version(8) @additive(5, 6, 7, 8) {
+struct Sward @version(9) @additive(5, 6, 7, 8, 9) {
   /// tall_fescue, perennial_ryegrass, timothy, cocksfoot, wood_melick, wavy_hairgrass, bent, red_fescue,
   /// tufted_hairgrass, mat_grass (G137).
   species: string = "perennial_ryegrass"
@@ -876,6 +876,13 @@ struct Sward @version(8) @additive(5, 6, 7, 8) {
   /// (`species_width` is the reference), and so is a floor with `species_width`. Left out of the
   /// key at 0 (docs/experiments/sward-leaf-floor.md).
   leaf_floor_mm: f32 = 0.0 @unit(mm) @since(8)
+  /// G274: a rung for the sun's rays alone, which no picture draws: one ribbon (one sliver with
+  /// `sliver`) a run of this many near leaves of one shoot and one bake group, on the run's first
+  /// leaf's axis at the run's summed width, so the cover from above holds. 0 builds none (today's
+  /// container, left out of the key); 2..8. Cast in place of the coarse ribbons by
+  /// `renderer.sward.caster_error_m` at or past its measured error and under the cards'
+  /// (docs/experiments/grass-shadows-g249.md, section 10, has why 3).
+  caster_leaves: u32 = 0 @since(9)
 }
 
 

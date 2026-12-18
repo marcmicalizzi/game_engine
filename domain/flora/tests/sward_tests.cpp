@@ -1635,3 +1635,139 @@ TEST_CASE(
   seam(cover, "drawn leaves' cover", .3, k_seam_band);
   seam(luma, "cooked ground colour's luma", .05, k_seam_luma_band);
 }
+
+// G274 (flora.md, "The near sward's caster rung"): `caster_leaves` 0 cooks no rung and the solve's
+// mesh and chain are the ones it was; 3 appends a rung no picture draws, its error between the
+// coarse ribbons' and the cards', fewer triangles than the coarse rung's, and in the container one
+// part of clusters every one of which `lod_caster_only` names with the cards' error negated. Done
+// wrongly (the rung left in the near primitive's indices, or the chain's errors moved by it) the
+// first checks fail; the sign or the part lost, the container's.
+TEST_CASE("sward: a caster rung is cooked only where the recipe asks, between ribbons and cards") {
+  // G237's meadow recipe (content/test-scenes/meadow/dense.flora.json): at the default 256 leaves
+  // a square metre the nearest like leaf stands too far for any rung under the cards (grass
+  // shadows, section 10's table), and the build is the meadow's.
+  flora::Sward off;
+  off.species = "tall_fescue";
+  off.blades_m2 = 1024;
+  off.clumpiness = 0.2f;
+  off.growth_min = 0.45f;
+  off.triangle_budget = 8500;
+  off.seed = 8801;
+  flora::Sward on = off;
+  on.caster_leaves = 3;
+  assets::MeshData mesh_off, mesh_on;
+  flora::TreeLevels levels_off, levels_on;
+  std::string error;
+  REQUIRE_MESSAGE(flora::solve_sward(off, mesh_off, nullptr, &error, nullptr, &levels_off), error);
+  REQUIRE_MESSAGE(flora::solve_sward(on, mesh_on, nullptr, &error, nullptr, &levels_on), error);
+  CHECK(levels_off.caster_indices.empty());
+  CHECK(levels_off.caster_error == 0.0f);
+  // The rung is appended: every index and every earlier position the off recipe's, to the byte.
+  REQUIRE(mesh_on.indices.size() == mesh_off.indices.size());
+  CHECK(std::memcmp(mesh_on.indices.data(), mesh_off.indices.data(),
+                    mesh_off.indices.size() * sizeof(u32)) == 0);
+  REQUIRE(mesh_on.positions.size() > mesh_off.positions.size());
+  CHECK(std::memcmp(mesh_on.positions.data(), mesh_off.positions.data(),
+                    mesh_off.positions.size() * sizeof(Vec3)) == 0);
+  REQUIRE(levels_on.levels.size() == levels_off.levels.size());
+  for (u32 k = 0; k < levels_on.levels.size(); ++k)
+    CHECK(levels_on.levels[k].error == levels_off.levels[k].error);
+  // The rung (the build's first question: a run whose leaves part further than the cards' error
+  // builds none, and this REQUIRE says so).
+  REQUIRE_FALSE(levels_on.caster_indices.empty());
+  const f32 coarse = levels_on.levels.front().error;
+  const f32 cards = levels_on.levels.back().error;
+  INFO("rung error " << levels_on.caster_error << " m, coarse " << coarse << ", cards " << cards);
+  CHECK(levels_on.caster_error > coarse);
+  CHECK(levels_on.caster_error < cards);
+  CHECK(levels_on.caster_parent_error == cards);
+  CHECK(levels_on.caster_indices.size() < levels_on.levels.front().indices.size());
+  // In the container: one part of clusters the picture never draws, the cards' error negated.
+  flora::FloraFile file;
+  file.species = "sward";
+  file.sward = on;
+  geometry::ClusterFileData data;
+  REQUIRE_MESSAGE(flora::build_flora_container(file, {}, 0, data, nullptr, error), error);
+  u32 rung = 0;
+  for (const geometry::ClusterLodDesc& lod : data.mesh.lod) {
+    if (!geometry::lod_caster_only(lod)) continue;
+    ++rung;
+    CHECK(lod.own_error == levels_on.caster_error);
+    CHECK(lod.parent_error == -cards);
+  }
+  CHECK(rung > 0u);
+  // The container passes the validator a host runs on content, its source taken back through
+  // `vertex_source` from level 0 as `content.lod` takes it (apps/engine_host/ops_methods.cpp).
+  Vector<u32> source_indices;
+  const geometry::ClusterMesh& clusters = data.mesh.mesh;
+  for (u32 c = 0; c < clusters.clusters.size(); ++c) {
+    if (data.mesh.lod[c].level != 0) continue;
+    const geometry::ClusterDesc& desc = clusters.clusters[c];
+    for (u32 t = 0; t < desc.triangle_count; ++t) {
+      const u32 packed = clusters.triangles[desc.triangle_offset + t];
+      for (u32 k = 0; k < 3; ++k)
+        source_indices.push_back(
+            clusters.vertex_source[desc.vertex_offset + geometry::ClusterMesh::unpack(packed, k)]);
+    }
+  }
+  CHECK_MESSAGE(geometry::validate_cluster_lod(data.mesh, source_indices, &error), error);
+  // The recipe's range: 1 and 9 refused, and a rung beside slivers.
+  flora::Sward refused = on;
+  refused.caster_leaves = 1;
+  CHECK_FALSE(flora::solve_sward(refused, mesh_off, nullptr, &error, nullptr, nullptr));
+  refused.caster_leaves = 9;
+  CHECK_FALSE(flora::solve_sward(refused, mesh_off, nullptr, &error, nullptr, nullptr));
+  refused.caster_leaves = 3;
+  refused.sliver = true;
+  CHECK_FALSE(flora::solve_sward(refused, mesh_off, nullptr, &error, nullptr, nullptr));
+  file.sward = off;
+  geometry::ClusterFileData plain;
+  REQUIRE_MESSAGE(flora::build_flora_container(file, {}, 0, plain, nullptr, error), error);
+  CHECK(plain.mesh.lod.size() + rung == data.mesh.lod.size());
+}
+// G274: a recipe whose leaves are partly dropped (G265's floor: `leaf_floor_mm` 16 draws one tall
+// fescue leaf in two at twice its width) builds its rung over the drawn leaves alone, widened once:
+// one kept a pair of drawn leaves, and the rung's leaf area the near rung's to within the two
+// segments' shoulder. Read by solve order, the rung would pass the drawn leaves' end; widened
+// twice, its area would be about twice the near rung's.
+TEST_CASE("sward: a caster rung over partly dropped leaves reads the drawn leaves, widened once") {
+  flora::Sward p;
+  p.species = "tall_fescue";
+  p.blades_m2 = 1024;
+  p.clumpiness = 0.2f;
+  p.growth_min = 0.45f;
+  p.triangle_budget = 8500;
+  p.seed = 8801;
+  p.leaf_floor_mm = 16.0f;
+  p.caster_leaves = 2;
+  assets::MeshData mesh;
+  flora::TreeReport report;
+  flora::TreeLevels levels;
+  std::string error;
+  REQUIRE_MESSAGE(flora::solve_sward(p, mesh, &report, &error, nullptr, &levels), error);
+  const bool dropped = report.sprays < p.blades_m2;
+  REQUIRE(dropped);
+  CHECK(levels.caster_kept == (report.sprays + 1) / 2);
+  INFO("rung error " << levels.caster_error << " m, measured " << levels.caster_measured_m);
+  REQUIRE_FALSE(levels.caster_indices.empty());
+  const auto area_of = [&](const u32* indices, u32 index_count) {
+    f64 total = 0;
+    for (u32 t = 0; t + 2 < index_count; t += 3) {
+      const Vec3 a = mesh.positions[indices[t]];
+      const Vec3 b = mesh.positions[indices[t + 1]];
+      const Vec3 c = mesh.positions[indices[t + 2]];
+      const auto d = [](f32 to, f32 from) { return static_cast<f64>(to) - static_cast<f64>(from); };
+      const f64 ux = d(b.x, a.x), uy = d(b.y, a.y), uz = d(b.z, a.z);
+      const f64 vx = d(c.x, a.x), vy = d(c.y, a.y), vz = d(c.z, a.z);
+      const f64 cx = uy * vz - uz * vy, cy = uz * vx - ux * vz, cz = ux * vy - uy * vx;
+      total += 0.5 * std::sqrt(cx * cx + cy * cy + cz * cz);
+    }
+    return total;
+  };
+  const f64 near_area = area_of(mesh.indices.data(), levels.leaf_index_end);
+  const f64 rung_area = area_of(levels.caster_indices.data(), levels.caster_indices.size());
+  const f64 ratio = rung_area / near_area;
+  INFO("rung leaf area over the near rung's: " << ratio);
+  CHECK(ratio > 0.8);
+  CHECK(ratio < 1.25);
+}

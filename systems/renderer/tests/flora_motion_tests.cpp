@@ -1699,3 +1699,40 @@ TEST_CASE("flora motion: a birch's load-bearing stem is still held at a quarter"
 }
 
 #endif
+
+// G274 (grass-shadows-g249.md, section 10): the table of caster rungs is a mesh's rung error where
+// it has one and 0 where not, and a cull block without G269's radius is written to the bytes it
+// was, whatever the table holds; with the radius, the table's address and count. No device.
+TEST_CASE("renderer: the caster rungs' table and the cull block's words") {
+  Vector<geometry::ClusterLodDesc> lod;
+  lod.resize(5, geometry::ClusterLodDesc{});
+  for (geometry::ClusterLodDesc& d : lod)
+    d.parent_error = geometry::k_lod_terminal_error;
+  lod[3].own_error = 0.04f;  // mesh 1's rung: its second and third clusters
+  lod[3].parent_error = -0.1f;
+  lod[4].own_error = 0.04f;
+  lod[4].parent_error = -0.1f;
+  Vector<geometry::ClusterMeshPart> parts;
+  parts.resize(2, geometry::ClusterMeshPart{});
+  parts[0].first_cluster = 0;
+  parts[0].cluster_count = 2;
+  parts[1].first_cluster = 2;
+  parts[1].cluster_count = 3;
+  Vector<f32> rungs;
+  CHECK(caster_rung_meshes(lod, parts, rungs) == 1u);
+  REQUIRE(rungs.size() == 2u);
+  CHECK(rungs[0] == 0.0f);
+  CHECK(rungs[1] == 0.04f);
+  gfx::CullParams after;
+  after.raster = Vec4{8.0f, 2.0f, 0.0f, 0.0f};  // no radius: the coarser cut is off
+  set_sward_caster_rungs(after, 0x1000u, 2u);
+  CHECK(after.caster_rungs == 0u);  // the pad words' zeros, as every block before G274 wrote
+  CHECK(after.caster_rung_count == 0u);
+  after.raster = Vec4{8.0f, 2.0f, 12.0f, 0.05f};
+  set_sward_caster_rungs(after, 0x1000u, 2u);
+  CHECK(after.caster_rungs == 0x1000u);
+  CHECK(after.caster_rung_count == 2u);
+  set_sward_caster_rungs(after, 0u, 2u);  // no table uploaded: nothing read
+  CHECK(after.caster_rungs == 0u);
+  CHECK(after.caster_rung_count == 0u);
+}

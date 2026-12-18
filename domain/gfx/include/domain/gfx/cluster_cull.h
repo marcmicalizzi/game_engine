@@ -420,7 +420,15 @@ struct CullParams {
   u64 field_deform = 0;
   u64 field_motion = 0;
   u32 field_cut = 0;
-  u32 field_pad[3] = {};
+  // **The near field's caster rungs** (G274; cluster_cull.slang, `near_field_casts`): a float per
+  // mesh under `caster_rung_count`, the mesh-space error of its caster rung (the clusters
+  // `geometry::lod_caster_only` names), 0 for a mesh with none. With `raster.w` at or past a
+  // mesh's (times the instance's largest scale), a near field instance of it casts that rung and
+  // none of its chain's levels under it, until `raster.w` reaches the rung's parent error and the
+  // chain's next level takes over. Read only beside `raster.z`; 0 in either reads nothing. In the
+  // pad words after `field_cut`, so the block is 1,888 bytes and every other offset is unchanged.
+  u32 caster_rung_count = 0;
+  u64 caster_rungs = 0;
 };
 static_assert(sizeof(CullParams) == 1888);
 static_assert(offsetof(CullParams, sky_facing) == 1752);
@@ -440,6 +448,8 @@ static_assert(offsetof(CullParams, sway_lod) == 1848);
 static_assert(offsetof(CullParams, field_deform) == 1856);
 static_assert(offsetof(CullParams, field_motion) == 1864);
 static_assert(offsetof(CullParams, field_cut) == 1872);
+static_assert(offsetof(CullParams, caster_rung_count) == 1876);
+static_assert(offsetof(CullParams, caster_rungs) == 1880);
 
 // **A node of the cull** (R188 stage 1; renderer.md, "Nodes before instances"): up to
 // `k_cull_node_slots` consecutive instance slots of one block of the layout. Mirrored once, in
