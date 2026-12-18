@@ -960,13 +960,15 @@ bool build_flora_container(const FloraFile& file, const geometry::ClusterLodOpti
   out.structural_parts = std::move(motion.structure);  // section 37, where the species emits it
   out.seat = motion.seat;  // section 42, for a tree whose stem stands on the ground (G201)
   if (!sward_attributes.empty()) {
-    for (u32 source : out.mesh.mesh.vertex_source) {
-      if (source >= sward_attributes.size()) {
-        error = "sward attributes do not cover cluster source vertices";
-        return false;
-      }
-      out.sward_vertices.push_back(sward_attributes[source]);
+    // One a solver vertex. Every part is built over the solver's whole vertex array (G274's caster
+    // rung is a second part), and the merge shifts a part's sources by the parts before it, so the
+    // solver's vertex is the source modulo that count, as `motion_records` reads it.
+    if (sward_attributes.size() != mesh.positions.size()) {
+      error = "sward attributes do not cover cluster source vertices";
+      return false;
     }
+    for (u32 source : out.mesh.mesh.vertex_source)
+      out.sward_vertices.push_back(sward_attributes[source % sward_attributes.size()]);
   }
   out.cluster_material.reserve(part_of_cluster.size());
   for (const u32 part : part_of_cluster)
