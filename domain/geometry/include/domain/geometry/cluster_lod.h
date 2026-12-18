@@ -282,6 +282,26 @@ Vec4 authored_lod_sphere(const ClusterLodMesh& mesh, f32 from_error, Vec4 with =
 bool widen_lod_spheres(ClusterLodMesh& mesh, f32 from_error, Vec4 sphere,
                        std::string* error = nullptr);
 
+// ---- a rung for the casters only (G274; geometry.md, "A rung the picture never draws") ---------
+//
+// A part whose clusters no picture draws and only a light's coarser cut may cast: a sward's
+// fewer, wider ribbons standing for its near leaves (flora.md, "The near sward's caster rung").
+// Its clusters carry their own error, `error`, and **a negative parent error**, minus the error of
+// the level above them in the mesh's own chain (`parent_error`, the sward's cards). A negative
+// parent error projects to a negative length, which every threshold accepts, so `lod_selects`,
+// the cull pass, a cascade's texel cut and the streaming cut all find the parent acceptable and
+// never draw the cluster, with no reader told: the picture's cut over the rest of the mesh is the
+// one it was, one cluster on every path. Only the cull pass's near-field caster cut reads the sign
+// (cluster_cull.slang, `near_field_casts`), and casts the rung where the world error it accepts
+// lies in [`error`, `parent_error`).
+inline bool lod_caster_only(const ClusterLodDesc& lod) noexcept { return lod.parent_error < 0.0f; }
+// Marks every cluster of `part` (built with `ClusterLodOptions::finest_only`, so one level and
+// every group terminal) as a caster rung's: own error `error`, parent error `-parent_error`. Fails,
+// changing nothing, unless 0 < error < parent_error < k_lod_terminal_error and every cluster of
+// the part is terminal at level 0 (a part with a chain of its own would lose it).
+bool make_caster_rung(ClusterLodMesh& part, f32 error, f32 parent_error,
+                      std::string* why = nullptr);
+
 // ---- an authored hierarchy: one sphere a sub-tree (geometry.md, "Authored levels") -------------
 //
 // `build_cluster_lod_levels` gives every authored transition one sphere, so a 115 m crown switches

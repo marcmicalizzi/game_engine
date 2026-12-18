@@ -85,10 +85,27 @@ struct TextureBuildOptions {
   // the uncapped texture's exactly. Part of the options and so of the key: a build that states no
   // cap keeps the key it always had.
   u32 needed_side = 0;
+  // **An atlas of tiles whose coverage is held tile by tile** (texture.md, "An atlas of tiles";
+  // roadmap G248): 0, the default, holds a mask's coverage over the whole image as above. Otherwise
+  // the side of the atlas's square tiles in texels, a power of two from 2 to 16,384 that divides
+  // both sides of the source, and only for a mask (`alpha_cutoff` not zero): each tile's chain is
+  // filtered from that tile alone, its edges clamped, down to the level where it is one texel, and
+  // at every level where it is two texels or more each tile's filtered coverage is held to that
+  // tile's own at level 0. The levels past one texel a tile are the whole image's again, filtered
+  // from that level. A whole-image hold keeps the atlas's sum and lets it move between tiles: a
+  // tile whose mask is elastic (soft alpha that a small scale grows) takes the share a thin tile
+  // loses, and a card that samples the thin tile is drawn thinner (the sward's cards, x0.55 of the
+  // near form on the rasterizer at G236's hand-off). Part of the options and so of the key: a build
+  // that states no tile keeps the key it always had.
+  u32 coverage_tile = 0;
 };
 
 // The largest `needed_side` (2^14, the build's largest side).
 inline constexpr u32 k_max_needed_side = 16384;
+
+// Whether `options.coverage_tile` can be built over a `width` x `height` source: zero, or a power
+// of two from 2 to 16,384 that divides both sides, with a cutoff named.
+bool coverage_tile_fits(const TextureBuildOptions& options, u32 width, u32 height) noexcept;
 
 // How many of the source's levels a build with `needed_side` leaves out: the largest `k` whose
 // level, `max(1, width >> k)` by `max(1, height >> k)`, still has a shorter side of at least
@@ -141,8 +158,9 @@ bool parse_edge_mode(std::string_view name, EdgeMode& out) noexcept;
 // record's "no texture wanted" — bits 8..9 `edge_x` and 10..11 `edge_y`, bits 16..23 the mask's
 // `alpha_cutoff`, bits 12..15 the cap (`needed_side`: 0 for none, else log2 of it plus one; a
 // `needed_side` that is not a power of two packs as the next one up, and one past
-// `k_max_needed_side` as no cap). Clamped edges, no cutoff and no cap pack to zero there, so every
-// word written before any of them existed means what it meant (and keys the same texture).
+// `k_max_needed_side` as no cap), bits 24..27 the coverage tile (`coverage_tile`: 0 for none, else
+// log2 of it, 1 to 14; G248). Clamped edges, no cutoff, no cap and no tile pack to zero there, so
+// every word written before any of them existed means what it meant (and keys the same texture).
 // `unpack` refuses a word with unknown bits, an unknown format or an unknown edge mode.
 u32 pack_texture_options(const TextureBuildOptions& options) noexcept;
 bool unpack_texture_options(u32 packed, TextureBuildOptions& out) noexcept;

@@ -1,0 +1,12 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "G248",
+  "reason": "G248: the texture build's tiled coverage hold on texture.md, the recipe's switch on flora.md, and the hand-worked case on grass-sward.md",
+  "date": "2026-12-16",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/flora.md": 321,
+    "page:docs/subsystems/texture.md": 2016,
+    "page:docs/experiments/grass-sward.md": 3934
+  }
+}

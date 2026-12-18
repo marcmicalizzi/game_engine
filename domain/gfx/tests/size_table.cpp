@@ -233,7 +233,11 @@ ENGINE_EXPECT_SIZE(32, 8, gfx::ClusterChunkParams);
 // — the frame's deform records, the meshes' motion records and the word that turns the test on,
 // with three pad words to a whole float4 row; appended, so every field before them keeps its
 // offset. The addresses are read only for a pair of an instance the keep thins.
-ENGINE_EXPECT_SIZE(1888, 8, gfx::CullParams);
+// 1904, not 1888: R188's census flags and retest list have the three pad words behind `field_cut`,
+// and G274's caster rungs (a count, a pad word, the table's address) are a row of their own
+// behind them. Both rows were written for those pad words; the join gave them to R188, whose
+// device cases had run, and appended G274's, so every field before them keeps its offset.
+ENGINE_EXPECT_SIZE(1904, 8, gfx::CullParams);
 // R188's node (renderer.md, "Nodes before instances"): a sphere, its first slot, a packed span,
 // its terrain level and its anchor slot, read a thread a node by the node pass; mirrored in
 // scene.slang. And an entry of the measure list the CPU stages a frame.

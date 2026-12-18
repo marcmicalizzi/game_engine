@@ -44,7 +44,7 @@ struct StreamParams {
 static const uint k_caster_volume_planes = 13;
 static const uint k_max_caster_volumes = 5;
 
-// Read through a device address; mirrors gfx::CullParams (1888 bytes).
+// Read through a device address; mirrors gfx::CullParams (1904 bytes).
 struct CullParams {
   float4 planes[6];  // inward-facing, normalized: dot(n, p) + w >= 0 inside
   float4 camera;     // xyz this view's eye in the frame's space, w = znear
@@ -170,9 +170,14 @@ struct CullParams {
   uint field_cut;        // offset 1872
   // gfx::CullParams::cull_flags / retest (R188 stages 0 and 2): k_cull_census counts survivors and
   // tested slots into the items' pad words; `retest` is a view's list between its two occlusion
-  // passes (`instance_verdict`, `append_retest`, below). The block is 1,888 bytes.
+  // passes (`instance_verdict`, `append_retest`, below).
   uint cull_flags;       // offset 1876
   uint64_t retest;       // offset 1880
+  // gfx::CullParams::caster_rung_count / caster_rungs (G274): a float per mesh, its caster rung's
+  // error, 0 none (`near_field_casts`, below); 0 reads nothing.
+  uint caster_rung_count;  // offset 1888, a row of their own behind R188's
+  uint caster_rung_pad;    // offset 1892
+  uint64_t caster_rungs;   // offset 1896; the block is 1,904 bytes
 };
 
 // gfx::k_cull_census and the verdicts of gfx::k_cull_rejected / k_cull_hidden / k_cull_kept.
@@ -260,6 +265,16 @@ bool near_field_casts(CullParams* params, InstanceDesc instance, float3 from_eye
   const uint field = k_instance_untraced | k_instance_shadow_rest;
   return params->raster.z > 0.0 && params->cascade == 0 && (instance.flags & field) == field &&
          dot(from_eye, from_eye) < params->raster.z * params->raster.z;
+}
+
+// **A caster rung** (G274; docs/experiments/grass-shadows-g249.md, section 11): the world error of
+// the instance's mesh's rung that no picture draws (`geometry::lod_caster_only`: a cluster whose
+// parent error is negative, minus the error of the chain's level above it), times the instance's
+// largest scale, the operation `own_error` takes below, so the two compare as equals; 0 for a mesh
+// with none or past the table, and with no table. Read only for a pair `near_field_casts` keeps.
+float caster_rung_error(CullParams* params, InstanceDesc instance) {
+  if (params->caster_rungs == 0 || instance.mesh >= params->caster_rung_count) return 0.0;
+  return ((float*)params->caster_rungs)[instance.mesh] * instance.scale_max;
 }
 
 uint pack_splits(float own, float parent) {
@@ -1005,11 +1020,24 @@ void cull_instance_pair(CullParams* params, uint pair, uint instance_index, bool
       if (!drawn) {
         if (counting && plain_drawn) count_hidden(params, k_hidden_finer);
         // The near field's coarser cut (G269, `near_field_casts`): the picture's test or the world
-        // error, on both sides of the transition, and switched at once (no fade band).
-        if (!field_cast || !(own_ok || own_error <= params->raster.w) ||
-            parent_ok || parent_error <= params->raster.w) {
-          return;
+        // error, on both sides of the transition, and switched at once (no fade band). With a
+        // caster rung (G274, `caster_rung_error`): the rung's clusters cast where the world error
+        // lies in [their own, their negated parent's), and a chain cluster under the rung casts
+        // nothing once the error reaches it, so the rung stands in the chain's place between its
+        // coarse level and the next; with no rung in the table the rung casts nothing.
+        bool casts = false;
+        if (field_cast) {
+          const float rung = caster_rung_error(params, instance);
+          const float error_m = params->raster.w;
+          if (lod.parent_error < 0.0) {
+            casts = rung > 0.0 && own_error <= error_m && error_m < -parent_error;
+          } else {
+            const bool under_rung = own_error < rung && rung <= error_m;
+            casts = (own_ok || own_error <= error_m) && !parent_ok &&
+                    !(parent_error <= error_m) && !under_rung;
+          }
         }
+        if (!casts) return;
         caster = true;
         split_own = 0.0;
         split_parent = 1.0;

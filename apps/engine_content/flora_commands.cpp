@@ -269,6 +269,19 @@ bool sward_assets(const flora::FloraFile& file, const geometry::ClusterFileData&
   }
   provenance.set("near_triangles", JsonValue(chain.leaf_index_end / 3));
   provenance.set("triangles_all_rungs", JsonValue(report.triangles));
+  // G274 (flora.md, "The near sward's caster rung"): whether the recipe's caster rung was built,
+  // its leaves, triangles and error, and what the cook measured either way, so a flight refuses a
+  // scene whose rung was never built.
+  if (file.sward.caster_leaves != 0) {
+    const bool built = !chain.caster_indices.empty();
+    provenance.set("caster_rung_built", JsonValue(built));
+    provenance.set("caster_rung_leaves", JsonValue(chain.caster_kept));
+    provenance.set("caster_rung_triangles", JsonValue(chain.caster_indices.size() / 3u));
+    provenance.set("caster_rung_error_m", JsonValue(chain.caster_error));
+    provenance.set("caster_rung_measured_m", JsonValue(chain.caster_measured_m));
+    provenance.set("caster_rung_cards_error_m",
+                   JsonValue(chain.levels.empty() ? 0.0f : chain.levels.back().error));
+  }
   provenance.set("modeled_leaf_area_m2", JsonValue(static_cast<f64>(report.leaf_area_m2)));
   provenance.set("modeled_leaf_area_index", JsonValue(static_cast<f64>(report.leaf_area_index)));
   provenance.set("effective_card_cutoff",

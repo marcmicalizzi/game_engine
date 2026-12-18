@@ -1647,6 +1647,10 @@ class SceneRenderer {
   // cascade's cull reads (gfx::CullParams::sky_facing); empty where no mesh is one.
   gfx::BufferResource sky_facing_;
   u32 sky_facing_count_ = 0;
+  // Each mesh's caster rung error (G274; flora_motion.h, `caster_rung_meshes`), a float a mesh;
+  // empty where no mesh has one. A camera run with G269's coarser cut reads it.
+  gfx::BufferResource caster_rungs_;
+  u32 caster_rung_count_ = 0;
   // The cache's own frame count: its stamps' clock and the sample pass's rotation, counted by the
   // frames that record its passes rather than taken from `FrameDesc::frame_index`, which a caller
   // that captures one pose again and again leaves at zero.

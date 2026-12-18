@@ -927,6 +927,19 @@ struct Sward @version(9) @additive(5, 6, 7, 8, 9) {
   /// corners' colours (0 or 1; c00 at -x -z), 0..15. The cook writes it, an author does not. Left
   /// out of the key at 0.
   crown_corners: u32 = 0 @since(9)
+  /// G274: a rung for the sun's rays alone, which no picture draws: a pruned stand, one drawn
+  /// leaf in this many kept (chosen farthest first by the distance a sun ray sees) and widened to
+  /// carry the leaf area of those it stands for, so the cover from above holds. 0 builds none
+  /// (today's container, left out of the key); 2..8, refused with `sliver`. Cast in place of the
+  /// coarse ribbons by `renderer.sward.caster_error_m` at or past its measured error and under the
+  /// cards' (docs/experiments/grass-shadows-g249.md, section 11, has why 3).
+  caster_leaves: u32 = 0 @since(9)
+  /// G248: build the cards' colour atlas with each tile's coverage held at every level on its own
+  /// (the texture build's coverage tile, the card tile's side), where the whole atlas's hold let a
+  /// thin tile's share go to a dense one and the cards drew about half the near form's cover on the
+  /// rasterizer (grass-sward.md, "The card's coverage tile by tile (G248)"). Off by default, which
+  /// builds the atlas it always did; left out of the key when off.
+  card_tile_coverage: bool = false @since(9)
 }
 
 

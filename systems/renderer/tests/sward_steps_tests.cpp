@@ -115,6 +115,11 @@ using namespace engine::renderer::shadow_fixture;
 // grass-sward.md's coverage table), perennial ryegrass, a 1 m cell, its card at the cook's fit.
 constexpr const char* k_patch =
     R"({"species":"sward","sward":{"species":"perennial_ryegrass","seed":8801}})";
+// G248 (grass-sward.md, "The card's coverage tile by tile (G248)"): the same patch with its card
+// atlas held tile by tile, when `ENGINE_SWARD_STEPS_CARD_TILE` is 1; unset, the case is G236's.
+constexpr const char* k_patch_card_tile =
+    R"({"species":"sward","sward":{"species":"perennial_ryegrass","seed":8801,)"
+    R"("card_tile_coverage":true}})";
 
 std::string slashes(const std::filesystem::path& p) {
   std::string s = p.string();
@@ -189,6 +194,21 @@ bool write_text(const std::string& path, const std::string& text) {
 constexpr f64 k_pi_d = 3.14159265358979323846;
 constexpr f32 k_fov_y = 0.9599310886f;  // the renderer's 55 degrees
 
+bool card_tile_asked() {
+  long on = 0;
+#if defined(_WIN32)
+  char* v = nullptr;
+  std::size_t size = 0;
+  if (_dupenv_s(&v, &size, "ENGINE_SWARD_STEPS_CARD_TILE") == 0 && v != nullptr)
+    on = std::strtol(v, nullptr, 10);
+  std::free(v);
+#else
+  const char* v = std::getenv("ENGINE_SWARD_STEPS_CARD_TILE");
+  if (v != nullptr) on = std::strtol(v, nullptr, 10);
+#endif
+  return on == 1;
+}
+
 u32 frame_height() {
   long h = 0;
 #if defined(_WIN32)
@@ -253,7 +273,9 @@ TEST_CASE("sward steps: each hand-off's step, the patch drawn either side of its
   const std::string ground = slashes(tmp.file("ground.gltf"));
   const std::string patch = slashes(tmp.file("patch.flora.json"));
   REQUIRE(write_ground(ground));
-  REQUIRE(write_text(patch, k_patch));
+  const bool card_tile = card_tile_asked();
+  MESSAGE("the card atlas held " << std::string(card_tile ? "tile by tile (G248)" : "as a whole"));
+  REQUIRE(write_text(patch, card_tile ? k_patch_card_tile : k_patch));
   const u32 height = frame_height();
   const u32 width = height * 16 / 9;
   const f32 proj = static_cast<f32>(height) * 0.5f / std::tan(k_fov_y * 0.5f);

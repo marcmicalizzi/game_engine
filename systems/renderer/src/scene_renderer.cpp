@@ -1227,6 +1227,18 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
       sky_facing_count_ = static_cast<u32>(sky.size());
     }
   }
+  // The caster rungs (G274; flora_motion.h, `caster_rung_meshes`): a float a mesh, uploaded only
+  // where a mesh carries one, and read only by a frame with G269's coarser cut.
+  if (scene.caster_rung_count() > 0) {
+    const std::span<const f32> rungs = scene.caster_rungs();
+    if (!gfx::upload_buffer(device, rungs.data(), u64{rungs.size()} * sizeof(f32),
+                            gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress,
+                            caster_rungs_, error)) {
+      destroy();
+      return false;
+    }
+    caster_rung_count_ = static_cast<u32>(rungs.size());
+  }
   cull_instances_ = new CullInstances;  // R16, R173: its buffers come with the first frame
   cull_instances_->bind(pipelines_.cull_instances, pipelines_.fold, pipelines_.mesh_bounds,
                         device.caps(), timer_);
@@ -2284,6 +2296,8 @@ void SceneRenderer::destroy() noexcept {
   gi_crown_count_ = 0;
   gfx::destroy_buffer(device, sky_facing_);
   sky_facing_count_ = 0;
+  gfx::destroy_buffer(device, caster_rungs_);
+  caster_rung_count_ = 0;
   gi_count_ = 0;
   gi_reset_ = true;
   shaders_.destroy();
@@ -4812,6 +4826,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     cull.fade = frame_fade;
     cull.fade_turn = fade_turn;
     cull.raster = sward_cull_raster(settings.sw_px, raster_mode, ray_path && caster_instances);
+    set_sward_caster_rungs(cull, caster_rungs_.address, caster_rung_count_);  // G274
     cull.cluster_count = cluster_count;
     cull.count_index = count_index;
     cull.cone_cull = settings.cone ? 1u : 0u;

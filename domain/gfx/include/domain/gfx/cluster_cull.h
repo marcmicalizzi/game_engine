@@ -166,7 +166,7 @@ struct MaskTables {
 };
 static_assert(sizeof(MaskTables) == 32);
 
-// Mirrors CullParams in cluster_cull.slang. 1888 bytes.
+// Mirrors CullParams in cluster_cull.slang. 1904 bytes.
 //
 // **Everything here is in the frame's space** (`eye`, above): the planes come from a
 // view-projection built with the frame's eye at the origin, `camera.xyz` is where this view's eye
@@ -416,12 +416,12 @@ struct CullParams {
   // to every reader, so the cut changes no picture. The renderer sets it on a camera view's blocks
   // in a frame whose pool pass poses the field (`SceneRenderer::field_cut`), never on a cascade's,
   // which may draw an entry at its rest pose. 0 in any of the three drops nothing. Appended in two
-  // rows of their own, so the block is 1,888 bytes and every field before them keeps its offset.
+  // rows of their own, to 1,888 bytes then, and every field before them keeps its offset.
   u64 field_deform = 0;
   u64 field_motion = 0;
   u32 field_cut = 0;
   // **R188 stages 0 and 2** (docs/experiments/instance-hierarchy.md, "Stages 0 and 2 as written"),
-  // in the block's last pad words, so its size and every other offset are unchanged.
+  // in the three pad words behind `field_cut`, so every other offset is unchanged.
   // `cull_flags` (`k_cull_census`): the instance pass adds its survivors to the pad word of its
   // run's `items`, and the instance pass from node items the slots it tested to the pad word of its
   // run's `node_items`, for the census the renderer reads back; 0 writes neither, as before.
@@ -432,8 +432,19 @@ struct CullParams {
   // 0, and every cascade's and single pass's block, tests every instance or node, as before.
   u32 cull_flags = 0;
   u64 retest = 0;
+  // **The near field's caster rungs** (G274; cluster_cull.slang, `near_field_casts`): a float per
+  // mesh under `caster_rung_count`, the mesh-space error of its caster rung (the clusters
+  // `geometry::lod_caster_only` names), 0 for a mesh with none. With `raster.w` at or past a
+  // mesh's (times the instance's largest scale), a near field instance of it casts that rung and
+  // none of its chain's levels under it, until `raster.w` reaches the rung's parent error and the
+  // chain's next level takes over. Read only beside `raster.z`; 0 in either reads nothing. A row
+  // of their own behind R188's two words (a u32, a pad word, a u64: both rows were written for
+  // `field_cut`'s pad words, and R188 has them), so the block is 1,904 bytes and every other
+  // offset is unchanged.
+  u32 caster_rung_count = 0;
+  u64 caster_rungs = 0;
 };
-static_assert(sizeof(CullParams) == 1888);
+static_assert(sizeof(CullParams) == 1904);
 static_assert(offsetof(CullParams, cull_flags) == 1876);
 static_assert(offsetof(CullParams, retest) == 1880);
 inline constexpr u32 k_cull_census = 1u;
@@ -459,6 +470,8 @@ static_assert(offsetof(CullParams, sway_lod) == 1848);
 static_assert(offsetof(CullParams, field_deform) == 1856);
 static_assert(offsetof(CullParams, field_motion) == 1864);
 static_assert(offsetof(CullParams, field_cut) == 1872);
+static_assert(offsetof(CullParams, caster_rung_count) == 1888);
+static_assert(offsetof(CullParams, caster_rungs) == 1896);
 
 // **A node of the cull** (R188 stage 1; renderer.md, "Nodes before instances"): up to
 // `k_cull_node_slots` consecutive instance slots of one block of the layout. Mirrored once, in

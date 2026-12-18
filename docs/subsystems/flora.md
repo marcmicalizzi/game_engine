@@ -91,6 +91,9 @@ distinct from the unchanged Tuft solver. [Grounding and limitations](../experime
 record the ten botanical profiles, field tiller counts, source dimensions and rendering papers;
 [grass for a whole world](../experiments/grass-kinds.md) (G235) the kinds a world needs, mown turf first, and the plan.
 [The trail a walker leaves](../experiments/trail-in-cover.md) (W222) lays a walked sward down along the way it was walked, behind `renderer.trail.enabled`.
+`card_tile_coverage` (G248, off by default and out of the key when off) builds the cards' colour
+atlas with each tile's coverage held at every level on its own ([texture: an atlas of tiles](texture.md#an-atlas-of-tiles)),
+where the whole atlas's hold drew the cards at about half the near form's cover on the rasterizer.
 The public pure API is `sward_profiles`, `sward_profile`, `sward_in_range`, `solve_sward` and
 `bake_sward_ground`, `bake_sward_ground_over` (G141) and `measure_sward_coverage` in `domain/flora/sward.h`. `k_sward_version` keys only sward output; adding it
 does not invalidate or change accepted tree/understory meshes. The shared catalogue has one
@@ -216,6 +219,26 @@ for the engine's; under 2.5 (`k_sward_leaf_floor_min_mm`) is refused, and so is 
 recipe naming no floor draws to `sward_default_leaf_floor_m`, 5 mm where `sward_drawn_height_m`
 (its lower cut, else its leaf at mid-growth) is under 10 cm, else 8 mm. A floor named is kept; no
 floor named cooks the bytes of naming the rule's, and 2.5 mm named the old default's.
+**The near sward's caster rung** (G274): `caster_leaves`, 0 (left out of the key, today's
+container) or 2 to 8 without `sliver`, cooks a rung that no picture draws, for the sun's rays
+through the near blades alone. It is a pruned stand: one drawn leaf in that many kept on its own
+axis at two segments and widened to carry the leaf area of the leaves it stands for, posed by its
+own part. The kept leaves are chosen farthest first by the distance a sun ray sees between two
+leaves (the most their fine axes lie apart at one row), so a leaf stands for its likes nearby on
+any shoot; consecutive leaves of one shoot stand in opposite ranks and would lie most of a leaf
+apart. Its error is measured at the cook (the largest distance from a drawn leaf to the kept one
+standing for it, plus half the width the ribbon adds), lifted just over the coarse rung's, and a
+rung that cannot stand under the cards' error is not built: at the 8 mm leaf floor, on G237's
+recipe one in three measured 0.229 m against the cards' 0.35, and the default recipe builds none
+(0.110 m at one in two and 0.168 at one in three, over its cards' 0.10). The cook's
+provenance says whether it was built, its leaves, triangles and error. It is a part of its own in
+the container, built over the solver's whole vertex array like the drawn part, so the container
+reads the sward's per-vertex attributes by a cluster vertex's source modulo the solver's vertex
+count, as the motion records are read; its clusters are marked by geometry's `make_caster_rung`
+([geometry](geometry.md#a-rung-the-picture-never-draws)); `renderer.sward.caster_error_m` at or
+past its error and under the cards' casts it in place of the coarse ribbons
+([grass shadows, section 11](../experiments/grass-shadows-g249.md#11-a-rung-for-the-suns-rays-g274)).
+It is not counted in the report's triangles or the budget, since it is never drawn.
 The 2400/m² default budget still counts every emitted level and refuses an insufficient cap.
 Uncut default patches cost 1280 near + 768 coarse + at most 96 card triangles at 2.5 mm; at the
 engine's 8 mm the default ryegrass draws one leaf in two. Dense candidate

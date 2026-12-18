@@ -23,6 +23,7 @@
 #include <domain/geometry/material_sampling.h>
 #include <domain/materials/materials.h>
 #include <domain/texture/material_textures.h>
+#include <domain/texture/texture_build.h>
 #include <foundation/image/decode.h>
 #include <foundation/image/png.h>
 
@@ -420,7 +421,7 @@ std::string canonical_flora_json(const FloraFile& file) {
   }
   // G255: a sward field added since version 3 enters the key only away from its default, so a
   // recipe that does not use it keeps the key, and the derived data, it had (flora.md, "Grass
-  // sward"). G256's two fields, G261's, G265's and G298's are written the same way.
+  // sward"). G256's two fields, G261's, G265's, G298's and G248's are written the same way.
   const auto at_default = [&file](const auto& name) {
     return (name == "sliver" && !file.sward.sliver) ||
            (name == "coarse_crown" && !file.sward.coarse_crown) ||
@@ -434,7 +435,9 @@ std::string canonical_flora_json(const FloraFile& file) {
            (name == "crown_inhibition_m" && file.sward.crown_inhibition_m == 0) ||
            (name == "crown_clump_share" && file.sward.crown_clump_share == 0) ||
            (name == "crown_clump_m" && file.sward.crown_clump_m == 0) ||
-           (name == "crown_corners" && file.sward.crown_corners == 0);
+           (name == "crown_corners" && file.sward.crown_corners == 0) ||
+           (name == "caster_leaves" && file.sward.caster_leaves == 0) ||      // G274
+           (name == "card_tile_coverage" && !file.sward.card_tile_coverage);  // G248
   };
   if (JsonValue* sward = canonical.find("sward"); sward != nullptr) {
     JsonValue kept = JsonValue::object();
@@ -825,6 +828,7 @@ bool build_flora_container(const FloraFile& file, const geometry::ClusterLodOpti
   Vector<u32> part_material;
   Vector<u32> part_first_authored;  // the part's first DAG level that is an authored one
   u32 leaf_part = ~0u;              // the part the chain's leaves are
+  u32 leaf_material = 0;            // G274: their material, which a caster rung's part takes
   for (const assets::Primitive& primitive : mesh.primitives) {
     geometry::ClusterLodOptions options = lod;
     options.normal_cones = !mesh.materials[static_cast<u32>(primitive.material)].double_sided;
@@ -843,7 +847,10 @@ bool build_flora_container(const FloraFile& file, const geometry::ClusterLodOpti
     // card, every card in the next level's, the last in the star, so each card switches on its own
     // sub-tree's sphere and the far side of a crown is cards while the near side is leaves.
     const bool nested = leaves && chain.leaf_element.size() * 3u == primitive.index_count;
-    if (leaves) leaf_part = parts.size();
+    if (leaves) {
+      leaf_part = parts.size();
+      leaf_material = static_cast<u32>(primitive.material);
+    }
     bool built = false;
     if (file.species == "roots") {
       // Preserve every terrain station at both rungs; generic decimation can bridge a hollow.
@@ -883,6 +890,28 @@ bool build_flora_container(const FloraFile& file, const geometry::ClusterLodOpti
         leaves ? part.level_cluster_counts.size() - static_cast<u32>(leaf_levels.size()) : ~0u);
     parts.push_back(std::move(part));
     part_material.push_back(static_cast<u32>(primitive.material));
+  }
+  // G274 (flora.md, "The near sward's caster rung"): the rung no picture draws is a part of its
+  // own, its clusters built at one level with nothing simplified (`finest_only`), then marked as a
+  // caster rung's (geometry's `make_caster_rung`: its own error, the cards' negated as its
+  // parent's), and drawn, where a light meets it, in the leaves' material. A mesh with none builds
+  // what it did.
+  if (!chain.caster_indices.empty()) {
+    geometry::ClusterLodOptions options = lod;
+    options.normal_cones = !mesh.materials[leaf_material].double_sided;
+    options.finest_only = true;
+    geometry::ClusterLodMesh part;
+    std::string part_error;
+    if (!geometry::build_cluster_lod(mesh.positions, chain.caster_indices, options, part,
+                                     &part_error, attributes) ||
+        !geometry::make_caster_rung(part, chain.caster_error, chain.caster_parent_error,
+                                    &part_error)) {
+      error = "the cluster build refused the sward's caster rung: " + part_error;
+      return false;
+    }
+    part_first_authored.push_back(~0u);
+    parts.push_back(std::move(part));
+    part_material.push_back(leaf_material);
   }
   if (has_tree) {
     // The one transition the parts share is the star's: the bark's hand-over and the impostor's own
@@ -938,13 +967,15 @@ bool build_flora_container(const FloraFile& file, const geometry::ClusterLodOpti
   out.structural_parts = std::move(motion.structure);  // section 37, where the species emits it
   out.seat = motion.seat;  // section 42, for a tree whose stem stands on the ground (G201)
   if (!sward_attributes.empty()) {
-    for (u32 source : out.mesh.mesh.vertex_source) {
-      if (source >= sward_attributes.size()) {
-        error = "sward attributes do not cover cluster source vertices";
-        return false;
-      }
-      out.sward_vertices.push_back(sward_attributes[source]);
+    // One a solver vertex. Every part is built over the solver's whole vertex array (G274's caster
+    // rung is a second part), and the merge shifts a part's sources by the parts before it, so the
+    // solver's vertex is the source modulo that count, as `motion_records` reads it.
+    if (sward_attributes.size() != mesh.positions.size()) {
+      error = "sward attributes do not cover cluster source vertices";
+      return false;
     }
+    for (u32 source : out.mesh.mesh.vertex_source)
+      out.sward_vertices.push_back(sward_attributes[source % sward_attributes.size()]);
   }
   out.cluster_material.reserve(part_of_cluster.size());
   for (const u32 part : part_of_cluster)
@@ -971,6 +1002,26 @@ bool build_flora_container(const FloraFile& file, const geometry::ClusterLodOpti
   apply_flora_materials(file, pack, out);
   Vector<f32> coverage;
   if (has_chain && !bake_chain(mesh, chain, out, coverage, error, hosts)) return false;
+  // G248 (flora.md, "Grass sward (G90)"; texture.md, "An atlas of tiles"): a sward that asks for
+  // its cards' coverage held tile by tile has its card atlas's colour built with the card tile as
+  // the coverage tile, which moves that one record's options and key. Off, every record is the
+  // one `fill_cluster_texture_records` wrote, byte for byte.
+  if (has_chain && file.species == "sward" && file.sward.card_tile_coverage) {
+    for (const geometry::ClusterFileImpostor& impostor : out.impostors) {
+      if (impostor.material >= out.materials.size()) continue;
+      const i32 image = out.materials[impostor.material].base_color_image;
+      if (image < 0 || static_cast<u32>(image) >= out.textures.size()) continue;
+      geometry::ClusterFileTexture& record = out.textures[static_cast<u32>(image)];
+      texture::TextureBuildOptions options;
+      if (record.source_hash == 0 || !texture::unpack_texture_options(record.options, options) ||
+          options.alpha_cutoff == 0) {
+        continue;
+      }
+      options.coverage_tile = impostor.tile_px;
+      record.options = texture::pack_texture_options(options);
+      record.key = texture::texture_cache_key(record.source_hash, options);
+    }
+  }
   // Section 39 (geometry.md, "Two errors"): each cluster's own and parent coverage error. An
   // authored level's are its own and the next level's; the leaves' parent is the first level's; the
   // bark's transitions all take the star's, which its hand-over meets, so both errors rise along
