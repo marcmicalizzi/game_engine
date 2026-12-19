@@ -109,7 +109,7 @@ bool gfx_device_here() {
   gfx::Device probe;
   std::string why;
   if (!probe.create(gfx::DeviceOptions{}, &why)) {
-    MESSAGE(std::string("renderer unavailable here: ") + why);
+    MESSAGE("renderer unavailable here: " << why);
     return false;
   }
   const bool atomics = probe.features().buffer_int64_atomics;
@@ -275,7 +275,7 @@ TEST_CASE("water channel: the shader's waves over the clasts are their double mi
   gfx::Device device;
   std::string error;
   if (!device.create(gfx::DeviceOptions{}, &error)) {
-    MESSAGE(std::string("renderer unavailable here: ") + error);
+    MESSAGE("renderer unavailable here: " << error);
     return;
   }
   // depth, mean speed, bed rms, grain: the riffle, the run, the riffle test's thalweg, a shallow
@@ -389,7 +389,7 @@ TEST_CASE("water channel: the waves over the clasts show no triangle and no powe
   gfx::Device device;
   std::string error;
   if (!device.create(gfx::DeviceOptions{}, &error)) {
-    MESSAGE(std::string("renderer unavailable here: ") + error);
+    MESSAGE("renderer unavailable here: " << error);
     return;
   }
   struct ProbeParams {
@@ -574,9 +574,8 @@ TEST_CASE("water channel: a bed's clasts break the riffle's surface and nothing 
       rough_on += lb > lb1 ? lb - lb1 : lb1 - lb;
     }
   }
-  MESSAGE(std::string("channel pixels ") + std::to_string(channel) + ", moved " +
-          std::to_string(moved) + ", elsewhere " + std::to_string(moved_elsewhere) +
-          ", neighbour luma off " + std::to_string(rough_off) + " on " + std::to_string(rough_on));
+  MESSAGE("channel pixels " << channel << ", moved " << moved << ", elsewhere " << moved_elsewhere
+                            << ", neighbour luma off " << rough_off << " on " << rough_on);
   CHECK(channel > 500u);
   CHECK(moved > channel / 4);
   CHECK(moved_elsewhere == 0u);
