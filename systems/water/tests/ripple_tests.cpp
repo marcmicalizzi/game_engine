@@ -512,8 +512,8 @@ TEST_CASE("water ripples: a varying wind under the onset draws glass, not the fo
   "format": "engine.scene.v1",
   "name": "ripple-track",
   "terrain": {"size": 65, "extent": 32, "seed": 4, "dune_height": 0.6, "dune_wavelength": 12},
-  "wind": {"track": [{"hour": 0, "speed_m_s": 0.3, "to_deg": 30},
-                     {"hour": 12, "speed_m_s": 0.55, "to_deg": 30}]},
+  "sky": {"wind": {"track": [{"hour": 0, "speed_m_s": 0.3, "to_deg": 30},
+                              {"hour": 12, "speed_m_s": 0.55, "to_deg": 30}]}},
   "water": [{"name": "pool", "level_m": 0.2, "fetch_km": 0.4,
     "shape": {"circle": {"center": [3, 0, -6], "radius_m": 4}}, "wind_m_s": 0.5}]
 }
@@ -672,8 +672,8 @@ TEST_CASE("water ripples: a varying wind over the onset loads the relation's ban
   "format": "engine.scene.v1",
   "name": "ripple-varying",
   "terrain": {"size": 65, "extent": 32, "seed": 4, "dune_height": 0.6, "dune_wavelength": 12},
-  "wind": {"track": [{"hour": 0, "speed_m_s": 0.8, "to_deg": 30},
-                     {"hour": 12, "speed_m_s": 1.4, "to_deg": 30}]},
+  "sky": {"wind": {"track": [{"hour": 0, "speed_m_s": 0.8, "to_deg": 30},
+                              {"hour": 12, "speed_m_s": 1.4, "to_deg": 30}]}},
   "water": [{"name": "pool", "level_m": 0.2, "fetch_km": 0.4,
     "shape": {"circle": {"center": [3, 0, -6], "radius_m": 4}}, "wind_m_s": 1.2}]
 }
