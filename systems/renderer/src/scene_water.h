@@ -46,4 +46,19 @@ bool read_scene_water_channels(const scene::Scene& file, const std::string& path
                                const std::string& dir, const TerrainSampler& ground, bool look,
                                SceneDesc& out, std::string& error);
 
+// W224 (water_live.md, "A mask region over a live domain"): the ground mask regions that name a
+// live area (`TerrainMaskRegion.live_water`), checked as the terrain block is read: the region
+// names no other outline, the file has an area of that name, and the host answers
+// `SceneFileOptions::live_water_cells`. False with a sentence naming the region otherwise.
+bool check_live_mask_regions(const scene::Scene& file, const scene::TerrainMasks& masks,
+                             const SceneFileOptions& options, std::string& error);
+
+// W224: each such region of `out.terrain.masks` given its outline, the area's wet cells at tick 0
+// as the host makes them (`live_water_cells`, asked with `out.terrain` less its masks and
+// `out.world`), and its name taken out, so the build and its key see cells and never a name. Run
+// after the ground is composed and before the read's sampler is made. Nothing for a scene with no
+// such region. False with the host's sentence, naming the region and the area.
+bool resolve_live_mask_regions(const scene::Scene& file, const SceneFileOptions& options,
+                               SceneDesc& out, std::string& error);
+
 }  // namespace engine::renderer

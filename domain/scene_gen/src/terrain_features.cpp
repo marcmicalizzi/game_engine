@@ -112,7 +112,8 @@ bool resolve_mask_water(std::span<const scene::WaterBody> water, scene::TerrainM
                         std::string* error) {
   for (scene::TerrainMaskRegion& region : masks.regions) {
     if (region.water_body.empty()) continue;
-    if (!region.polygon.empty() || region.radius_m > 0) {
+    if (!region.polygon.empty() || region.radius_m > 0 || region.cells.has_value() ||
+        !region.live_water.empty()) {
       if (error != nullptr)
         *error = "terrain.masks: region \"" + region.name + "\" names the water body \"" +
                  region.water_body + "\" and an outline of its own; give it one";
