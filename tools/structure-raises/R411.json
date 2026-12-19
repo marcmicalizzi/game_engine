@@ -1,0 +1,14 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R411",
+  "reason": "R411: engine-view hands the early compile's facts key to the load (two lines a host path: the start's result kept on the desc, the hand-off after load_scene); renderer.md and apps.md say how the key is formed once a load and the two new counts of summary.load.early",
+  "date": "2026-12-18",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "engine_view.main_cpp.lines": 4,
+    "engine_view.run_view.lines": 2,
+    "engine_view.run_offscreen.lines": 2,
+    "page:docs/subsystems/renderer.md": 740,
+    "page:docs/subsystems/apps.md": 303
+  }
+}

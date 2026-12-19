@@ -271,6 +271,78 @@ TEST_CASE("renderer: a reflect record written after the facts record is read bes
   CHECK((held.facts & k_scene_fact_reflect) == 0u);
 }
 
+// R411: the worker forms the key once a load and hands the load what its own thread used to read
+// again (`read_undeclared_facts`): the record's path and its undeclared facts. Held by counts: the
+// worker reads each mesh file's identity once (its key; R263's records list none here), what it
+// hands is what the load's own read would have given, and a file whose bytes changed is another
+// key, so the record is not taken and a new one is written. Taken out (`out.undeclared` in
+// `read_declarations_with_facts`), the second read hands 0 where the load's own reads `stochastic`.
+// An early compile that was never started hands nothing, and nothing is handed to a desc the host
+// did not mark or a scene whose tiles hand no mesh.
+TEST_CASE("renderer: the worker's facts key is read once a load and handed to the load") {
+  const test::TempDir tmp{"renderer_scene_facts_handed"};
+  SceneDesc desc;
+  const std::string a = write(tmp, "a.gltf", gltf_with(k_plain));
+  desc.meshes.push_back(a);
+  desc.meshes.push_back(write(tmp, "b.gltf", gltf_with(k_specular)));
+  desc.file_hash = 29;
+  desc.cache = true;
+  desc.ddc = tmp.file("ddc");
+  const Vector<MeshFileToRead> files = mesh_files_to_read(desc);
+  REQUIRE(files.size() == 2);
+  const bool blades = sward_transmission_tunable();
+
+  u64 before = mesh_identity_reads();
+  const SceneFactsReads first = read_declarations_with_facts(
+      files, ReflectRecords{}, {}, true, blades, scene_facts_lookup(desc, true));
+  CHECK(first.state == SceneFactsState::written);
+  CHECK(mesh_identity_reads() - before == 2);  // each file's identity once, for the key
+  CHECK(first.undeclared == 0u);
+  REQUIRE_FALSE(first.path.empty());
+
+  // A session met an undeclared fact and recorded it; the next load's worker reads the record and
+  // hands its undeclared facts, which are what the load's own thread would have read.
+  REQUIRE(record_undeclared_facts(first.path, k_scene_fact_stochastic));
+  before = mesh_identity_reads();
+  const SceneFactsReads second = read_declarations_with_facts(
+      files, ReflectRecords{}, {}, true, blades, scene_facts_lookup(desc, true));
+  CHECK(second.state == SceneFactsState::read);
+  CHECK(second.reads.opened == 0);
+  CHECK(mesh_identity_reads() - before == 2);
+  CHECK(second.path == first.path);
+  CHECK(second.undeclared == k_scene_fact_stochastic);
+  SceneData own;
+  REQUIRE(read_undeclared_facts(desc, desc.ddc, own));
+  CHECK(own.facts_record == second.path);
+  CHECK(own.undeclared_facts == second.undeclared);
+
+  // One file's bytes change: another key, the record is not taken, a new one is written.
+  REQUIRE(io::write_file(a, gltf_with(k_stochastic)) == io::Status::Ok);
+  const SceneFactsReads third = read_declarations_with_facts(
+      files, ReflectRecords{}, {}, true, blades, scene_facts_lookup(desc, true));
+  CHECK(third.state == SceneFactsState::written);
+  CHECK(third.path != first.path);
+  CHECK(third.undeclared == 0u);
+  CHECK(third.reads.declared.stochastic);
+
+  // Nothing started, or not handed: the load's data stays as the load left it.
+  EarlyPipelines idle;
+  SceneData data;
+  data.tile_meshes = true;
+  data.facts_record = "kept";
+  CHECK_FALSE(hand_early_facts(desc, idle, data));  // `facts_from_early` not set
+  CHECK(data.facts_record == "kept");
+  SceneDesc handed = desc;
+  handed.facts_from_early = true;
+  data.tile_meshes = false;
+  CHECK_FALSE(hand_early_facts(handed, idle, data));  // no mesh handed with a tile
+  CHECK(data.facts_record == "kept");
+  data.tile_meshes = true;
+  CHECK_FALSE(hand_early_facts(handed, idle, data));  // never started: no key, no record
+  CHECK(data.facts_record.empty());
+  CHECK(data.undeclared_facts == 0u);
+}
+
 // A record's `undeclared` facts are made only by a scene with a mesh room, on the worker as on the
 // GPU scene (`GpuScene::take_undeclared_facts`), so the two keys agree; a scene the prediction
 // reads without a room takes the union alone.

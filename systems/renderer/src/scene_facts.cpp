@@ -470,6 +470,7 @@ SceneFactsReads read_declarations_with_facts(const Vector<MeshFileToRead>& files
   u32 opened = 0;
   if (read_scene_facts(out.path, lookup.input.meshes.size(), record) && record.blades == blades) {
     out.state = SceneFactsState::read;
+    out.undeclared = record.undeclared;  // R411: what `read_undeclared_facts` would have read
   } else {
     record = build_scene_facts(lookup.input, blades, &opened);
     const bool wrote = write_scene_facts(out.path, record);

@@ -732,6 +732,10 @@ struct SceneDesc {
   u32 heightfield_grid = 257;  // vertices a side, when a mesh path is empty
   std::string ddc;             // derived-data root; empty and `cache` looks one up
   bool cache = true;           // read and write <ddc>/clusters/<key>.clusters
+  // R411: the early compile's worker forms the scene facts record's key (`start_early_resolve`
+  // returned true), so `load_scene` reads no mesh file's identity for it and the host hands the
+  // worker's path and undeclared facts over after the load (`hand_early_facts`, scene_facts.h).
+  bool facts_from_early = false;
   // The material pack a generated mesh's parts fall back to (docs/subsystems/materials.md): a
   // directory holding `pack.json`. Empty and the repository's own, `<repo>/content/materials`, is
   // looked up (`materials::default_pack_dir`) whatever `ddc` and `cache` say — except in a test or

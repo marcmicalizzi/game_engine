@@ -2444,8 +2444,9 @@ int run_offscreen(Options& options, Interactive& interactive) {
         break;
       }
       read_rules(options, desc);
-      renderer::start_early_resolve(early_resolve, device, desc, options.settings,
-                                    offscreen_format(options), options.shaders);
+      desc.facts_from_early =  // R411: the facts key formed once, on the worker
+          renderer::start_early_resolve(early_resolve, device, desc, options.settings,
+                                        offscreen_format(options), options.shaders);
     } else {
       desc.meshes.push_back(options.mesh);
     }
@@ -2481,6 +2482,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
         exit_code = fail("mesh", error);
         break;
       }
+      (void)renderer::hand_early_facts(desc, early_resolve, scene_data);  // R411
     }
     startup.milestone("scene_loaded");
     view::attach_solo_scene(scene_data);  // a module-less session hears its crowns (S112-2)
@@ -4841,8 +4843,9 @@ int run_view(int argc, char** argv) {
           return false;
         }
         read_rules(options, desc);
-        renderer::start_early_resolve(early_resolve, device, desc, options.settings,
-                                      swapchain.format(), options.shaders);
+        desc.facts_from_early =  // R411: the facts key formed once, on the worker
+            renderer::start_early_resolve(early_resolve, device, desc, options.settings,
+                                          swapchain.format(), options.shaders);
       } else {
         desc.meshes.push_back(options.mesh);  // empty: the procedural heightfield
       }
@@ -4879,6 +4882,7 @@ int run_view(int argc, char** argv) {
         exit_code = fail("mesh", error);
         return false;
       }
+      (void)renderer::hand_early_facts(desc, early_resolve, scene_data);  // R411
       load_stage.end();
       startup.milestone("scene_loaded");
       view::attach_solo_scene(scene_data);  // a module-less session hears its crowns (S112-2)
