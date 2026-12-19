@@ -126,6 +126,17 @@ inline constexpr f32 k_water_refract_min_m = 0.15f;
 inline constexpr f32 k_water_refract_ground_m = 0.08f;
 // The light left of what lies past this many extinction lengths: 1 of 255 (ln 255).
 inline constexpr f32 k_water_refract_extinctions = 5.5413f;
+// **What stands in the water, whole to its waterline** (roadmap W369; water.md, "What is under the
+// water"; `renderer.water.refract_objects`, off). The specialization constant
+// water_refract.slang's `k_water_refract_objects` is: 1 where the switch is on, and then the ray is
+// asked from `k_water_refract_objects_min_m` of path and its hit is the ground only by what it is
+// (a terrain level's tile, a tile placed at its corner, a ground material, the scene's terrain
+// mesh), never by how high it stands over the depth map's ground. Unset, it is 0 and the two rules
+// above stand, so a pipeline made without it is the one made before W369.
+inline constexpr u32 k_spec_water_refract_objects = 369u;
+// The refraction ray's shortest path with the switch on, metres: a centimetre of water over the
+// ground hides nothing, a few centimetres can hide a stone's or a post's foot.
+inline constexpr f32 k_water_refract_objects_min_m = 0.01f;
 
 // The maps' share of a hybrid pixel's visibility at `distance` from the eye: 0 nearer than
 // `ray_distance` (the ray's answer alone), 1 past `ray_distance + band` (the maps' alone), linear

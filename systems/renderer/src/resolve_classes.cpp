@@ -5,8 +5,10 @@
 #include <domain/gfx/capture.h>
 #include <domain/gfx/pipeline.h>
 #include <domain/gfx/pipeline_batch.h>
+#include <domain/gfx/visibility_resolve.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/view_set.h>
+#include <systems/renderer/water_refract.h>
 
 #include <cstring>
 #include <shaders/visibility_resolve_rt_terrain_stochastic_ground.spv.h>
@@ -239,6 +241,9 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
         } else {
           folded.specialization = resolve_diagnosed(
               spec, resolve_diagnose_ | ((c + 1u) << gfx::k_resolve_diagnose_class_shift));
+          // W369: the choice's own switch (`resolve_pipeline_choice`), which `spec` predates.
+          if (resolved_.shadows && water && water_refract_objects_tunable())
+            folded.specialization.set(gfx::k_spec_water_refract_objects, 1u);
         }
         if (!gfx::create_graphics_pipeline(device, folded, pipelines_.resolve_class_folded[f][c],
                                            error)) {
