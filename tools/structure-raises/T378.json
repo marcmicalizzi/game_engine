@@ -1,0 +1,13 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T378",
+  "reason": "T378: a marker capture is drawn inside the run; the path's markers take a run of the path of their own, and apps.md says what a marker capture is now",
+  "date": "2026-12-18",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "engine_view.main_cpp.lines": 14,
+    "engine_view.run_offscreen.lines": 7,
+    "engine_view.if_engine_view": 1,
+    "page:docs/subsystems/apps.md": 2035
+  }
+}

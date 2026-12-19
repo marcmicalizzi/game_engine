@@ -541,6 +541,100 @@ TEST_CASE("engine-view: a replay draws the same markers twice and flies the comm
   CHECK(write_json(*trajectory_of(summary)) == write_json(expected));
 }
 
+#if ENGINE_VIEW_TESTS_FLORA && ENGINE_VIEW_TESTS_DUNES
+// T378 (apps.md, "Marker captures are frames of a run"): a replay's marker is the run's own frame
+// of its tick. A short walk into a swaying sward, standing in it looking down at the feet, and a
+// marker pressed there on a frame's last tick: the marker's capture and `--capture-every`'s capture
+// of that frame, from two replays of the one log, are the same bytes — the walker's push, the wind
+// and the clocks are the run's. Until T378 the marker was drawn after the run with no walker, and
+// the blades round the feet stood as no frame of the walk had drawn them.
+TEST_CASE("engine-view: a replay's marker is the frame of its tick, the walker in the grass") {
+  const test::TempDir tmp("engine_view_marker_frame");
+  // authored_view_tests.cpp's sward, its patches packed round the walk: eighty within 5 m.
+  REQUIRE(io::write_file(tmp.file("sward.flora.json"),
+                         R"({"species":"sward","sward":{"species":"perennial_ryegrass",)"
+                         R"("blades_m2":192,"density":0.5,"tillers_per_clump":4,)"
+                         R"("leaves_per_tiller":3,"clumpiness":0.6,"seed":8801,)"
+                         R"("triangle_budget":2400,"card_px":32}})") == io::Status::Ok);
+  const std::string scene = tmp.file("scene.json");
+  REQUIRE(io::write_file(scene,
+                         R"({"format":"engine.scene.v1","name":"sward-marker",)"
+                         R"("terrain":{"size":65,"extent":200,"seed":7,"dune_height":0.05,)"
+                         R"("dune_wavelength":60,"generator":"Waves"},)"
+                         R"("meshes":[{"name":"sward","path":"sward.flora.json"}],)"
+                         R"("scatters":[{"mesh":0,"center":[0,0,0],"radius_min":0,"radius_max":5,)"
+                         R"("count":80,"seed":21}]})") == io::Status::Ok);
+  // W from tick 4 to 120 (under a metre), the marker at tick 240: the last tick of frame 59 at a
+  // replay's four ticks a frame, the one frame of the 70 that `--capture-every 60` captures.
+  input::InputLog keys;
+  keys.set_map(view::default_fly_map());
+  const auto key = [&](u64 tick, u32 code, bool down) {
+    keys.record(input::RawEvent{SimTick{tick}, input::Source::Key, code, down ? 1.0f : 0.0f, 0});
+  };
+  key(4, 26, true);  // W
+  key(120, 26, false);
+  key(240, 16, true);  // M
+  key(241, 16, false);
+  view::SessionHeader header;
+  header.ticks = 280;
+  header.scene = scene;
+  header.start.position = WorldPos{-0.5, 1.7, 0.5};
+  header.start.yaw = 0.8f;
+  header.start.pitch = -1.3f;  // the feet and the blades round them
+  header.has_walk = true;
+  header.walking = true;
+  keys.set_session(view::session_to_json(header));
+  const std::string log = tmp.file("walk.jsonl");
+  REQUIRE(keys.save(log) == io::Status::Ok);
+  const auto replay = [&](std::vector<std::string> extra) {
+    std::vector<std::string> args = {"--replay-input",
+                                     log,
+                                     "--scene",
+                                     scene,
+                                     "--offscreen",
+                                     "--width",
+                                     "320",
+                                     "--height",
+                                     "180",
+                                     "--shadows",
+                                     "off",
+                                     "--tunable",
+                                     "renderer.flora.motion=true",
+                                     "--tunable",
+                                     "renderer.flora.wind_strength=2",
+                                     "--ddc",
+                                     tmp.file("ddc")};
+    args.insert(args.end(), extra.begin(), extra.end());
+    return run_view(args);
+  };
+  const Run marked = replay({"--marker-captures", tmp.file("marks")});
+  if (marked.exit_code == 3) {
+    MESSAGE("engine-view unavailable here: " << marked.output);
+    return;
+  }
+  REQUIRE_MESSAGE(marked.exit_code == 0, marked.output);
+  const Run every = replay({"--capture", tmp.file("run.png"), "--capture-every", "60"});
+  REQUIRE_MESSAGE(every.exit_code == 0, every.output);
+  JsonValue summary;
+  REQUIRE_MESSAGE(summary_of(every, summary), every.output);
+  const JsonValue* flora = summary.find("flora");
+  REQUIRE(flora != nullptr);
+  REQUIRE(flora->is_object());
+  u64 field_instances = 0;
+  REQUIRE(flora->find("field_instances") != nullptr);
+  CHECK(flora->find("field_instances")->get_u64(field_instances));
+  CHECK(field_instances == 80);
+  const std::string mark = read_text(tmp.file("marks/tick-0000240.png"));
+  const std::string frame = read_text(tmp.file("run-00059.png"));
+  REQUIRE(!mark.empty());
+  REQUIRE(!frame.empty());
+  if (mark != frame) tmp.keep();
+  CHECK_MESSAGE(
+      mark == frame,
+      "the marker's capture is not the run's frame of its tick; both kept in " << tmp.path());
+}
+#endif
+
 TEST_CASE("engine-view: a live session fed through its window replays to its own trajectory") {
   const test::TempDir tmp("engine_view_live");
   const std::string log = fixture();
