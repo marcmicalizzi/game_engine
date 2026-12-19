@@ -102,6 +102,10 @@ LiveLevelCover live_level_cover(const LiveLevelGrid& grid, const LiveLevelPyrami
 // The highest hi less the lowest lo over the cover's texels, metres; never negative.
 f32 live_level_span(const LiveLevelPyramid& pyramid, const LiveLevelCover& cover) noexcept;
 
+// **Assumes no caster rung**: every parent error under `k_lod_terminal_error` is read as a
+// transition's (the index's children and the fit alike), which would take a caster rung's negative
+// errors (G274) for one. No water body carries a rung; one that did needs them told apart first.
+
 // One transition's error: the builder's where it is terminal (`k_lod_terminal_error`), else the
 // larger of the builder's and the span over its sphere.
 f32 live_transition_error(const LiveLevelGrid& grid, const LiveLevelPyramid& pyramid, Vec4 sphere,

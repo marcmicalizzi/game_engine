@@ -1160,7 +1160,7 @@ and the law counts them twice there as it would beside (d). The refusal does not
 on that tier it would turn the law off everywhere; the mend below covers it the same way (the
 cascade's reach in place of the radius). **Wherever the drawn blades cast on the grass** —
 (d)'s near casters (`renderer.sward.caster_m`, with G269's coarser cut under it), (c)'s contact
-march (`renderer.sward.contact_m`), and G274's rung once it lands — the law would take the drawn
+march (`renderer.sward.contact_m`), and G274's rung — the law would take the drawn
 share a second time: on tall fescue at 53° (k = 0.528) the blades leave a base
 `exp(−0.528 · 3.53)` = 0.155 of the sun, the whole canopy's law alone gives 0.121, and the two
 together 0.019. **So the switch is refused there**: `sward_canopy_lai()` reads 0 whenever either

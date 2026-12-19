@@ -299,8 +299,8 @@ the bit, and over the last 60 s each side passes its own run's discharge to 2 % 
 flux face passes its share exactly; the settling is the stream's, damped over about 26 s). Read on
 2026-12-18: 6,701 steps, 16.80 m³ in, 4.726 out west and 11.74 east, the account −3.0e-13 of
 34.82 m³, and the last 60 s 1.2 m³ west and 3.0 east, each its run's discharge to the six figures
-printed (that run's log was not kept; a run on 2026-12-19 read the same figures, kept in
-`game_engine_local\coordinator\b99\s6\mend-green.LastTest.log`); the stream given its runs'
+printed (that run's log was not kept; a run on 2026-12-19 printed 4.7255 out west and 11.7355
+east, the same to the figures above); the stream given its runs'
 values was the stream given its sides' to the bit (404 steps in 20 s, in both forms). Made to fail
 once (2026-12-19) with each run's discharge shared over all the side's flux cells by conveyance,
 the last 60 s passed 0.511 m³ of 1.2 west and 1.723 of 3.0 east, −57 % and −43 %, 29 and 21 times

@@ -181,9 +181,10 @@ bool check_live_mask_regions(const scene::Scene& file, const scene::TerrainMasks
       error = where + "\", which the scene's live_water does not have";
       return false;
     }
-    // Only engine-view answers the hook (live_water_view.cpp); engine-host, engine-editor and
-    // engine-content read with it null in every build, so the sentence names the one host that
-    // loads the region and the outlines it may carry instead (masks_check_tests.cpp holds it).
+    // Only engine-view answers the hook (live_water_view.cpp), and not under `--reference`;
+    // engine-host, engine-editor, engine-content and the ground-only read (`SceneGround`) read with
+    // it null in every build, so the sentence names the one host that loads the region and the
+    // outlines it may carry instead (masks_check_tests.cpp holds it).
     if (options.live_water_cells.cells == nullptr) {
       error = where +
               "\", whose wet cells at tick 0 are its outline, and this host does not make the "
