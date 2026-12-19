@@ -11,7 +11,7 @@
 #include <domain/geometry/material_sampling.h>
 #include <domain/gfx/bindless.h>
 #include <domain/gfx/commands.h>
-#include <domain/gfx/flora_motion.h>  // G301: a lifted field instance's reach (`field_lift_reach`)
+#include <domain/gfx/flora_motion.h>  // G301, G307: a lifted field slot's reaches
 #include <domain/gfx/image_chunks.h>
 #include <domain/gfx/pipeline.h>
 #include <domain/gfx/water_flux.h>

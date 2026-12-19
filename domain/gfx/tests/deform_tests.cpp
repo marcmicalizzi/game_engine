@@ -1994,8 +1994,8 @@ TEST_CASE("deform: a lifted field's pool stands every blade up on its root, as t
   constexpr gfx::BufferUsage k_storage = gfx::BufferUsage::Storage;
   constexpr gfx::BufferUsage k_address = k_storage | gfx::BufferUsage::ShaderDeviceAddress;
 
-  // The record: a yaw of 0.4 rad tipped 15 degrees about z (the cap's tip, as `patch_rotation`
-  // turns a patch past its cap: R = T Y), its row 1 sheared by the ground's rise past the cap,
+  // The record: a yaw of 0.4 rad tipped 15 degrees about z (R = T Y, a tip like the cap's, though
+  // the placement never pairs it with a lift that has a z part), its row 1 sheared by a rise,
   // row 1 += 0.45 row 0 - 0.2 row 2. G307: the tip is what gives the pool's spread
   // (`gfx::field_lift_spread`) something to move; with none, u is e_y and the spread is zero, and
   // a shader that dropped it would still match. Here it moves the roots at (2, 0.5, -1) and

@@ -263,8 +263,17 @@ the tail pad a lifted field slot by the sway's bound plus both reaches
   ground's plane; without the spread the edge roots stand 17.0 to 24.1 mm short, which the case
   checks the fixture has.
 - `renderer: on the forest's 27.6 degree bank neighbouring patches meet (G307)`: two neighbours
-  on the forest's plane, the facing roots' gap at the ground 38.0 mm across the z edge and 6.0 mm
-  across the x edge as the record draws them, under 0.5 mm as the pool poses them.
+  on the forest's plane, paired facing roots 37.98 mm apart at the ground across the z edge and
+  6.01 mm across the x edge as the record draws them (the pairs slide along the fall line:
+  straight across the seam the bare widths are 37.4 and 0.84 mm), under 0.5 mm as the pool poses
+  them.
+- `sward: past its cap the spread gives each patch its level plan, so neighbours meet`
+  (`domain/flora/tests/sward_tests.cpp`), the case over the placement: the sward placed on a bank
+  of 27.6 degrees steepening by 0.01 a metre, so every +x neighbour's gradient differs; for every
+  pair of settled lifted patches the strip at the ground between their roots' reach, with the
+  spread written out in double from each patch's turn (flora does not link gfx), under 0.1 mm;
+  without it at least 38.4 mm. It holds the placement's half (every lifted patch is a tip about
+  the contour whose spread gives back the level plan); the renderer's cases hold the pool's.
 - `renderer: a lifted field slot pads by the spread of its widest root (G307)`: the widest root,
   the spread's reach `1 / cos 15 - 1`, no root moved further than their product, the padding the
   stand-up's reach plus 24.9 mm, and nothing at the cap.
@@ -282,7 +291,9 @@ The pool pass runs `field_lift` once a vertex of every field instance: one bit t
 of uniform scale (every unlifted sward patch), some forty multiplies, a `field_fade` and two square roots where it is. The cull pads
 a lifted instance's spheres. G307's spread adds about eight multiplies and one reciprocal a vertex
 of a lifted instance, nothing where none is lifted, nothing resident, and 24.9 mm to a lifted
-slot's padding at scale 1, which lets a few more edge clusters through the frustum test; it is
-owed as a pair on a scene past the cap at about 50 degrees (the dense slope at twice its relief),
-3840 x 2160, traced primaries and shadows with the bounce, no upscaler. The frame is measured by a pair on the meadow's ground at three times
+slot's padding at scale 1, which enters the frustum test and both LOD spheres, so a lifted
+patch's cut may shift a little as well. **Not measured**: the cost is owed as a pair at 3840 x
+2160, traced primaries and shadows with the bounce, no upscaler, on the dense slope at its
+relief (26 to 31 degrees) and at twice it (about 50 degrees), main against this row, and no
+figure stands for it until those legs are flown. The frame is measured by a pair on the meadow's ground at three times
 its relief (owner's settings, `--terrain-far 0`, offscreen), main's tip against this one's.

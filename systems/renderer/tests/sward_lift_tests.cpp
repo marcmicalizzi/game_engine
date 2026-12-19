@@ -343,9 +343,13 @@ TEST_CASE("renderer: a lifted patch's posed roots cover its plan cell, as on the
 // metre apart. Read here as the gap at the ground between the facing roots of two neighbours on
 // that plane (uphill 81 degrees from +x), at other quarter-turns as neighbours may be. With no
 // spread the gap is the tip's plan shortfall along the gradient, `(1 - cos 15) |g . n|`, carried
-// up the plane by 1 / cos 27.6: 38.0 mm across the z edge (sin 81) and 6.0 mm across the x edge
-// (cos 81). With it, each root is within 1e-4 m of its level place on the plane (the case above),
-// so two are within 2e-4; the bound 5e-4 is 76 times under the z edge's revert.
+// up the plane by 1 / cos 27.6: 37.98 mm between paired roots across the z edge (sin 81) and
+// 6.01 mm across the x edge (cos 81). Those pairs slide along the fall line; measured straight
+// across the seam the bare widths are 37.4 and 0.84 mm. Each bare distance is held to 0.3 mm of
+// its arithmetic: a root's height is within 1e-4 m of the plane (the case above), so a pair's
+// within 2e-4. The fixture's strip is what those two hold; the mend is what the two posed checks
+// hold: with the spread each root is at its level place, two within 2e-4 m, under 5e-4, and with
+// it reverted the posed distances are the bare ones, 76 and 12 times the bound.
 TEST_CASE("renderer: on the forest's 27.6 degree bank neighbouring patches meet (G307)") {
   constexpr f64 k_slope = 27.6;
   constexpr f64 k_uphill = 81.0;
@@ -356,8 +360,8 @@ TEST_CASE("renderer: on the forest's 27.6 degree bank neighbouring patches meet 
           " mm bare, ", across.posed * 1000.0, " mm posed");
   CHECK(up.pairs == 9u);
   CHECK(across.pairs == 9u);
-  CHECK(up.bare == doctest::Approx(0.03798).epsilon(0.01));
-  CHECK(across.bare == doctest::Approx(0.006015).epsilon(0.02));
+  CHECK(std::fabs(up.bare - 0.037976) < 3e-4);       // (1 - cos 15) sin 81 / cos 27.6
+  CHECK(std::fabs(across.bare - 0.0060149) < 3e-4);  // (1 - cos 15) cos 81 / cos 27.6
   CHECK(up.posed < 5e-4);
   CHECK(across.posed < 5e-4);
 }
@@ -366,7 +370,8 @@ TEST_CASE("renderer: on the forest's 27.6 degree bank neighbouring patches meet 
 // (1 / cos 15 - 1) times its plan distance from the centre, 0.0353 * 0.707 = 24.9 mm for a 1 m
 // patch's corner at scale 1, a translation G301's stand-up reach (the rise times the longest
 // blade) does not hold; `field_lift_padding` adds the two. With the spread's term gone the slot
-// is short by those 24.9 mm, past the 1e-3 tolerance below twenty-five times.
+// is short by those 24.9 mm: the bound on that term below is 1e-5 m (float32 over a 0.23 m sum,
+// 1.5e-8, and the reach's word 6e-8 relative), 2,494 times under it.
 TEST_CASE("renderer: a lifted field slot pads by the spread of its widest root (G307)") {
   FloraMesh grass;
   for (const Vec3 pivot : {Vec3{.5f, 0.0f, .5f}, Vec3{-.2f, 0.0f, .1f}, Vec3{}}) {
@@ -384,16 +389,16 @@ TEST_CASE("renderer: a lifted field slot pads by the spread of its widest root (
   const gfx::FieldLift lift = gfx::field_lift(record);
   REQUIRE(lift.on);
   const f32 reach = gfx::field_lift_spread_reach(record);
-  CHECK(reach == doctest::Approx(1.0 / 0.96592583 - 1.0).epsilon(1e-3));
+  CHECK(std::fabs(static_cast<f64>(reach) - 0.0352762) < 1e-5);  // 1 / cos 15 - 1
   for (const geometry::ClusterFileMotionPart& part : grass.parts) {
     const f32 moved = length(gfx::field_lift_spread(lift, part.pivot, 1.0f));
     CHECK(moved <= reach * flora_root_reach(grass) * 1.0001f);
   }
   const f32 corner = length(gfx::field_lift_spread(lift, Vec3{.5f, 0.0f, .5f}, 1.0f));
-  CHECK(corner == doctest::Approx(reach * flora_root_reach(grass)).epsilon(1e-3));
+  CHECK(std::fabs(corner - reach * flora_root_reach(grass)) < 1e-6f);  // arm A: 0, 0.0249 off
   const f32 stand_up = gfx::field_lift_reach(record) * flora_blade_max(grass);
   const f32 padding = field_lift_padding(record, grass);
-  CHECK(padding - stand_up == doctest::Approx(0.0249).epsilon(1e-2));
+  CHECK(std::fabs(static_cast<f64>(padding - stand_up) - 0.0249441) < 1e-5);  // arm C: 0
   // At the cap a patch is not lifted: no spread, no padding, the record main always wrote.
   place_scene_instance(record, sward_patch(15.0, 0.0, 0), Mat4::identity());
   CHECK_FALSE(gfx::field_lift(record).on);
