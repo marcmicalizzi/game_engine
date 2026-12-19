@@ -280,11 +280,12 @@ the threads in order, counting the run's flux cells alone), into a workgroup slo
 whose sides carry no values a run: no case before W316 moves (the one that reads a list of several
 runs of one kind, `edge_runs_device_tests.cpp`'s, keeps its kind's nibble and bytes). The step's
 module with these lines compiles in 313 MB and 2.4 s (`water_step.cost`, a cache miss, 2026-12-18,
-beside other builds, so the seconds are an upper bound) against W305's 321 MB and 1.6 s.
+beside other builds, so the seconds are an upper bound; that run's log was not kept) against
+W305's 321 MB and 1.6 s.
 
-The cases (`edge_run_values_tests.cpp`, and water_live's `edge_run_values_device_tests.cpp`), first
-run 2026-12-18 in msvc-debug. The stream above, its north discharge and its south level given as its runs' values (the
-other runs' values and the sides' one values NaN, none read), is the stream given them as the
+The cases (`edge_run_values_tests.cpp`, first run 2026-12-18 in msvc-debug, and water_live's
+`edge_run_values_device_tests.cpp`, not yet run). The stream above, its north discharge and its
+south level given as its runs' values (the other runs' values and the sides' one values NaN, none read), is the stream given them as the
 sides' to the bit (the hash, the steps and every sum), and so is a north side of one flux run of the
 whole side; on the card the split case given its west discharge and its east level as runs' values
 is the same bytes after 10 s. Values that do not fit are refused, on the reference (one short, a
@@ -298,12 +299,16 @@ the bit, and over the last 60 s each side passes its own run's discharge to 2 % 
 flux face passes its share exactly; the settling is the stream's, damped over about 26 s). Read on
 2026-12-18: 6,701 steps, 16.80 m³ in, 4.726 out west and 11.74 east, the account −3.0e-13 of
 34.82 m³, and the last 60 s 1.2 m³ west and 3.0 east, each its run's discharge to the six figures
-printed; the stream given its runs' values was the stream given its sides' to the bit (404 steps
-in 20 s, in both forms). Read as
-the side's one discharge shared over both runs, the two inlets take near 0.035 each, +75 % and
-−30 %. The card holds the two streams, and a west side of two flux runs of one kind given 0.02 and
-0.06, to the reference at W175's bounds as the split case is (the depth in L1; the momenta reported,
-since the streams turn).
+printed (that run's log was not kept; a run on 2026-12-19 read the same figures, kept in
+`game_engine_local\coordinator\b99\s6\mend-green.LastTest.log`); the stream given its runs'
+values was the stream given its sides' to the bit (404 steps in 20 s, in both forms). Made to fail
+once (2026-12-19) with each run's discharge shared over all the side's flux cells by conveyance,
+the last 60 s passed 0.511 m³ of 1.2 west and 1.723 of 3.0 east, −57 % and −43 %, 29 and 21 times
+the bound; read instead as the side's one discharge shared over both runs (the form before W316,
+not run), the two inlets would take near 0.035 each, about +75 % and −30 %. The card holds the
+two streams, and a west side of two flux runs of one kind given 0.02 and 0.06, to the reference at
+W175's bounds as the split case is (the depth in L1; the momenta reported, since the streams
+turn).
 
 **The bed and its roughness.** `Inputs::bed_m` and `Inputs::manning` are read at every step and
 nothing derived from either is kept, so a step may find them changed: a bed raised or scoured, a bed

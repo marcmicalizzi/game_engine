@@ -231,10 +231,11 @@ TEST_CASE("water_state: two streams over one side each bring their own discharge
   //     flux run's face passes its share exactly (water_state.md, "Edges"), and the settling is
   //     W280's: friction damps the start's surge over h^(4/3) / (g n^2 |u|), about 26 s in the west
   //     groove (0.1 m at 0.2 m/s) and 20 s in the east (0.13 m at 0.38 m/s), so by 180 s about 1e-3
-  //     of it is left in the slower. Read wrongly, as the side's one discharge of 0.07 shared over
-  //     both runs' eight cells by conveyance (the form before W316), the two grooves' inlets stand
-  //     at near one depth and each takes near 0.035: the west moves by about +75 % and the east by
-  //     about -30 %, 37 and 15 times the bound.
+  //     of it is left in the slower. Made to fail with each run's discharge shared over all eight
+  //     of the side's flux cells by conveyance, the west passes 0.511 m^3 of 1.2 and the east
+  //     1.723 of 3 over the last 60 s, -57 % and -43 %, 29 and 21 times the bound (2026-12-19);
+  //     read as the side's one discharge of 0.07 shared over both runs (the form before W316),
+  //     each inlet would take near 0.035, about +75 % and -30 %.
   Config config;
   config.nx = k_side;
   config.ny = k_side;
