@@ -423,6 +423,13 @@ void trace_items(u64 n) noexcept {
   s.slots[t_current].items.fetch_add(n, std::memory_order_relaxed);
 }
 
+void trace_count(u64 n) noexcept {
+  if (t_current == k_trace_none) return;
+  State& s = state();
+  if (!s.slots || t_current >= s.capacity) return;
+  s.slots[t_current].items.fetch_add(n, std::memory_order_relaxed);
+}
+
 u32 trace_current() noexcept { return t_current; }
 
 u32 trace_milestone(const char* name, std::string_view detail) noexcept {
