@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W368",
+  "reason": "W368 and W369 (batch 99 page row, read from the source): water.md's What it does not do under What is under the water gains the two ground-keyed rules of water_refraction that hide an object's foot and anything in shallow water; water_live.md gains how a fixed thing stands in a live bed today (boxes: a dam, a staircase, a bared halo) and what the resolve does with it",
+  "date": "2026-12-18",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/water.md": 1096,
+    "page:docs/subsystems/water_live.md": 1059
+  }
+}
