@@ -1219,11 +1219,8 @@ void GpuScene::release_tail_tree(u32 slot) noexcept {
   // instance alone, so the order the poser runs them in reaches no byte.
   const u32 last = flora_instances_.size() - 1;
   const u32 at = tree.at;
-  if (tree.at != last) {
-    flora_instances_[tree.at] = flora_instances_[last];
-    tail_trees_[tail_tree_of_slot_[flora_instances_[tree.at].instance]].at = tree.at;
-  }
-  flora_instances_.pop_back();
+  flora_remove_instance(flora_instances_, flora_water_, at);  // its water answer moves with it
+  if (at != last) tail_trees_[tail_tree_of_slot_[flora_instances_[at].instance]].at = at;
   // A step's walk past `at` but not past the tree moved into it: written now (W154-2).
   if (ladder_walking_ && at < last && at < ladder_tree_at_ && last >= ladder_tree_at_)
     repad_tree(at);
@@ -2699,6 +2696,7 @@ bool GpuScene::upload_geometry(const ResolvedSettings& resolved, std::string* er
       }
     }
     flora_instances_.clear();
+    flora_water_.clear();  // W182: the new trees are asked again
     field_slots_.clear();
     field_at_.clear();
     still_slots_.clear();
@@ -2776,6 +2774,7 @@ bool GpuScene::upload_geometry(const ResolvedSettings& resolved, std::string* er
     water_surface_of_.assign(instance_count_, ~0u);
     water_deforms_.clear();
     water_surf_.clear();  // S113: the ears' surf records, once a body mesh (`surf_table`)
+    flora_trains_.clear();  // W182: the drawn trains the trees in water feel
     water_surf_first_.assign(data_->mesh_info.size(), 0u);
     water_surf_count_.assign(data_->mesh_info.size(), 0u);
     {
@@ -2793,6 +2792,11 @@ bool GpuScene::upload_geometry(const ResolvedSettings& resolved, std::string* er
         gfx::WaterSurface surface;
         Vector<f32> field;
         water_surface_of(water, n, surface, field);
+        if (flora_water_tunable()) {  // W182: the train as drawn, for the trees standing in it
+          flora_trains_.emplace_back();
+          flora_drawn_train(i, surface, {field.data(), field.size()}, flora_trains_.back());
+          if (flora_trains_.back().size == 0) flora_trains_.pop_back();
+        }
         if (data_->heard && surf_scanned[m] == 0) {  // the field in hand, not a second build
           surf_scanned[m] = 1;
           const i64 scan_start = time::monotonic_ns();
@@ -3853,6 +3857,7 @@ u64 GpuScene::flora_frame(u32 slot, const FrameFlora& frame, u64 frame_index, f6
   inputs.state = std::span<FloraPartState>(flora_state_.data(), flora_state_.size());
   inputs.region = reinterpret_cast<gfx::FloraPartPose*>(region + gfx::k_flora_field_frame_bytes);
   const i64 pose_start = time::monotonic_ns();
+  flora_water_pose(pose_frame, frame);  // each tree's water at its foot (W182; off by default)
   const FloraPoseResult posed = flora_poser_.pose(inputs, pose_frame);
   const i64 pose_ns = time::monotonic_ns() - pose_start;
   flora_stats_.pose_ns_sum += static_cast<u64>(pose_ns);
@@ -7234,6 +7239,8 @@ void GpuScene::destroy() noexcept {
   flora_meshes_.clear();
   flora_bounds_.clear();
   flora_instances_.clear();
+  flora_water_.clear();  // W182: asked again for the next load's trees
+  flora_trains_.clear();
   field_slots_.clear();
   field_at_.clear();
   still_slots_.clear();

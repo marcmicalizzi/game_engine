@@ -304,6 +304,7 @@ renderer crown_prior_measure_tests.cpp 1  # b98-msvc-debug
 renderer deform_dense_tests.cpp 1  # b98-msvc-debug
 renderer exposure_model_tests.cpp 1  # b98-msvc-debug
 renderer far_tile_tests.cpp 1  # b98-msvc-debug
+renderer flora_water_tests.cpp 1  # W182 estimate, 2026-12-16: CPU only, eight cases; the build measures it
 renderer formation_scene_tests.cpp 1  # b98-msvc-debug
 renderer hostile_scene_tests.cpp 1  # b98-msvc-debug
 renderer imported_streams_tests.cpp 1  # b98-msvc-debug
@@ -343,6 +344,7 @@ water resolve_class_water_tests.cpp 9  # b98-msvc-debug
 water shore_scene_tests.cpp 9  # b98-msvc-debug
 water dry_bank_scene_tests.cpp 6  # b98-msvc-debug
 water query_tests.cpp 6  # b98-msvc-debug
+water live_levels_tests.cpp 5  # estimate, W241: five cluster DAGs of 64 x 64 cells and two of 48 x 32 in msvc-debug
 water wind_street_tests.cpp 3  # b98-msvc-debug
 water live_body_shore_tests.cpp 2  # b98-msvc-debug
 water outline_tests.cpp 2  # b98-msvc-debug
