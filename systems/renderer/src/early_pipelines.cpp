@@ -1121,8 +1121,10 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
       stats_.facts = scene_facts_state_name(with_facts.state);  // R378
       stats_.facts_record = with_facts.path;
       stats_.facts_undeclared = with_facts.undeclared;  // R411: handed to the load
-      // Counted on this thread's window: another thread's identity reads in it would be counted
-      // too, which only the load's own pass could add, and a handed load makes none (R411).
+      // Every thread's identity reads in this thread's read window are counted: a handed load
+      // makes none of its own, but the GPU scene's R263 read can fall into it where the load did
+      // not wait for the worker (engine-host's first render after `render.load`, and engine-view
+      // with no root) (R411).
       stats_.key_identities = static_cast<u32>(mesh_identity_reads() - identities_before);
       stats_.mesh_files_read = opened;
       stats_.read = true;

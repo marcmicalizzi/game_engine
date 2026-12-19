@@ -128,8 +128,10 @@ jump asks for `include_flags = k_flag_walk`.
 Three sentences, and they are the whole contract:
 
 1. `request()` copies the geometry and returns. Any thread.
-2. Builds run on the job system's **efficiency pool**, one tile per job, touching nothing but
-   their own copy of the input.
+2. Builds run on the job system's **efficiency pool**, touching nothing but their own copy of the
+   input. A job builds its tile and then, while the slot it frees finds a pending tile, that one
+   too (T376: the lock that drops a worker's count is its last touch of the queue, so it takes its
+   next tile inside that lock instead of locking the queue again afterwards).
 3. `apply_ready()` installs finished tiles, **in tile order**, on the calling thread, and is the
    only thing that touches a `NavMesh`.
 
@@ -170,7 +172,10 @@ tile for it, and notifies `shutdown` before it lets go, so nothing of the queue 
 count can read zero. Until T376 a worker released its slot and then locked the queue again to keep
 the pipeline full, and a `shutdown` that saw the slot free between the two freed the queue under
 it. `RebuildQueueOptions::after_build` is the seam its case parks a worker at (`queue_tests.cpp`);
-null in every real use.
+null in every real use. **What that case holds, and what it cannot see**: that the worker is counted
+at the seam, which is before the lock. That nothing touches the queue after the lock (the notify
+inside it, no `pump()` after the loop) is held by reading, with the gate's sanitizer presets a net
+that catches a touch only by chance; a stress case they can catch it in is T379.
 
 ## The region graph, and why a coarse tier exists
 

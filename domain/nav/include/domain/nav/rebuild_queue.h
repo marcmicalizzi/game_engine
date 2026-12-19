@@ -5,7 +5,8 @@
 //
 // **The threading contract, in three sentences.** `request()` copies the geometry and returns
 // immediately; it may be called from any thread. Builds run on the job system's **efficiency**
-// pool, one tile per job, and touch nothing but their own copy of the input. Finished tiles wait
+// pool and touch nothing but their own copy of the input; a job builds its tile and then, while
+// the slot it frees finds a pending tile, that one too (T376). Finished tiles wait
 // in a ready list until `apply_ready()` — which may only be called from the thread that owns the
 // NavMesh — installs them, in tile order, so the mesh's contents never depend on which worker
 // finished first.
