@@ -343,6 +343,7 @@ water resolve_class_water_tests.cpp 9  # b98-msvc-debug
 water shore_scene_tests.cpp 9  # b98-msvc-debug
 water dry_bank_scene_tests.cpp 6  # b98-msvc-debug
 water query_tests.cpp 6  # b98-msvc-debug
+water ripple_tests.cpp 5  # W338 estimate, not measured: four scene reads of a pool
 water wind_street_tests.cpp 3  # b98-msvc-debug
 water live_body_shore_tests.cpp 2  # b98-msvc-debug
 water outline_tests.cpp 2  # b98-msvc-debug
