@@ -32,6 +32,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <canopy_reference.h>
 #include <cmath>
 #include <string>
 
@@ -99,6 +100,10 @@ struct Options {
   f32 caster_error_m = 0.0f;
   bool own_records = false;
   Vec3 level_shift{};
+  // G250: renderer.sward.canopy_lai, and the cube given a field's motion contract (one part, every
+  // vertex at this arc fraction along it, 0 the root and 1 the tip); below 0 it carries none.
+  f32 canopy_lai = 0.0f;
+  f32 canopy_fraction = -1.0f;
 };
 
 // A tunable set from text for a scope, put back after it.
@@ -133,8 +138,31 @@ Picture draw(const gfx::Device& device, const Options& options) {
   std::string error;
   REQUIRE_MESSAGE(make_scene(options.caster, data, error, 0.0f, Vec3{}, options.level_shift),
                   error);
+  const ScopedTunable canopy("renderer.sward.canopy_lai", std::to_string(options.canopy_lai));
+  // A cube given a field's contract is posed by the field stage: with no wind it stands at rest to
+  // the bit (deform.slang's field pose), so every canopy run draws the same pixels; 1 is the
+  // default.
+  const ScopedTunable calm("renderer.flora.wind_strength",
+                           options.canopy_fraction >= 0.0f ? "0" : "1");
   data.sources[k_cube].species = "sward";  // the field species' policy: never met by a light's ray
   if (options.ground_field) data.sources[k_ground].species = "sward";
+  if (options.canopy_fraction >= 0.0f) {
+    // One blade's contract over the whole cube: a parentless part rooted at the mesh's origin, and
+    // every vertex's record at the one fraction (never all zero: 0 is the "no contract" word).
+    const u32 first = data.parts[k_cube].first_vertex;
+    const u32 end = k_cube + 1 < data.parts.size()
+                        ? data.parts[k_cube + 1].first_vertex
+                        : static_cast<u32>(data.lod.mesh.vertices.size());
+    geometry::ClusterFileMotionPart part;
+    part.pivot = Vec3{};
+    part.direction = Vec3{0.0f, 1.0f, 0.0f};
+    part.length = 1.0f;
+    data.sources[k_cube].motion_parts.push_back(part);
+    geometry::ClusterFileMotionVertex record;
+    record.part = 0;
+    record.weight = static_cast<u16>(std::max(1.0f, options.canopy_fraction * 65535.0f + 0.5f));
+    data.sources[k_cube].motion_vertices.resize(end - first, record);
+  }
   if (options.leaf) {
     // A leaf as an exporter states one (two-sided, KHR_materials_diffuse_transmission's share).
     assets::Material leaf;
@@ -887,4 +915,138 @@ TEST_CASE("renderer: renderer.sward.caster_m and contact_m together shadow a pix
   CHECK(overlap > 100);
   CHECK(mismatched == 0);
   CHECK(id_differences_of(pair, rays) == 0);
+}
+
+TEST_CASE("renderer: renderer.sward.canopy_lai darkens a field pixel by its depth in the canopy") {
+  // G250 (docs/experiments/grass-shadows-g249.md, "12. The canopy's own attenuation (G250)"): the
+  // field-kind cube given one blade's motion contract, shadows off and the shadow view, so the sun
+  // term is the law alone. Off (the leaf area 0), and on over a mesh with no contract or at a
+  // blade's tip, the sun-facing cube's bytes are the off run's; on at mid-depth and at the root it
+  // darkens them, the root more. The law's numbers are canopy_tests.cpp's, with no device; this
+  // case holds the resolve's wiring: the switch, the gate on the contract, the depth share's sign.
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  Options off{};
+  off.shadows = ShadowMode::Off;
+  off.canopy_fraction = 0.0f;  // the root (stored as the least nonzero fraction)
+  const Picture none = draw(gpu.device, off);
+  REQUIRE(none.available);
+  Options bare = off;  // the switch on, the mesh with no contract
+  bare.canopy_lai = 2.0f;
+  bare.canopy_fraction = -1.0f;
+  Options tip = bare;  // on, every vertex at the blade's tip: nothing above it
+  tip.canopy_fraction = 1.0f;
+  Options mid = bare;
+  mid.canopy_fraction = 0.5f;
+  Options root = bare;
+  root.canopy_fraction = 0.0f;
+  const Picture p_bare = draw(gpu.device, bare);
+  const Picture p_tip = draw(gpu.device, tip);
+  const Picture p_mid = draw(gpu.device, mid);
+  const Picture p_root = draw(gpu.device, root);
+  // The cube's pixels the sun term was asked for (255 off: facing the sun, no shadow asked), and
+  // how many of them each run changed, and whether the root's is darker than the mid-depth's on
+  // every one of them.
+  u32 asked = 0, bare_changed = 0, tip_changed = 0, mid_darker = 0, root_darker = 0;
+  for (u32 px = 0; px < k_width * k_height; ++px) {
+    if (instance_at(none, px) != k_cube || none.frame.color[u64{px} * 4] != 255) continue;
+    const u32 r = px * 4;
+    asked += 1;
+    bare_changed += p_bare.frame.color[r] != 255 ? 1u : 0u;
+    tip_changed += p_tip.frame.color[r] != 255 ? 1u : 0u;
+    mid_darker += p_mid.frame.color[r] < 255 ? 1u : 0u;
+    root_darker += p_root.frame.color[r] < p_mid.frame.color[r] ? 1u : 0u;
+  }
+  MESSAGE("sun-facing cube pixels " << asked << ": changed with no contract " << bare_changed
+                                    << ", at the tip " << tip_changed << "; darker at mid-depth "
+                                    << mid_darker << ", darker at the root than mid-depth "
+                                    << root_darker);
+  // Every run draws the same pixels (the wind held at 0), so a pose that moved fails here by name.
+  CHECK(id_differences_of(p_root, none) == 0);
+  CHECK(id_differences_of(p_mid, none) == 0);
+  CHECK(id_differences_of(p_tip, none) == 0);
+  CHECK(id_differences_of(p_bare, none) == 0);
+  CHECK(asked > 200);
+  CHECK(bare_changed == 0);
+  CHECK(tip_changed == 0);
+  CHECK(mid_darker == asked);
+  CHECK(root_darker == asked);
+  // **The shader against the mirror**: the shadow view returns the sun term T as its colour
+  // (visibility_resolve.slang, mode 6) before any display encode or dither; the frame's encode
+  // pass runs for the shaded mode alone, so the view draws straight into the case's colour target,
+  // `SceneRenderer::Desc`'s default R8G8B8A8Unorm, and the capture copies those bytes: a pixel
+  // reads round(255 T), as this fixture's other shadow-view cases read 255 lit, 0 blocked and 128
+  // facing away. The fixture's sun is normalize(0.4, 0.8, 0.45) (shadow_fixture.h), the cube
+  // rotated about +y alone, so the elevation over the patch's plane is asin of that y, 53.0
+  // degrees; chi 0.5, Omega 1, share 1 (no band word), the share above 1 - weight / 65535.
+  // T = 0.590 at mid-depth and 0.348 at the root: codes 150.4 and 88.7. The bound, 2 codes: the
+  // rounding's half, the f32 law's 3e-5 T (0.01 code), and the rest spare; a slip in the
+  // shader's law (chi once, not squared; the wrong elevation; the depth's sign) moves the root by
+  // 12 codes or more.
+  const double sin_beta = 0.8 / std::sqrt(0.4 * 0.4 + 0.8 * 0.8 + 0.45 * 0.45);
+  const double beta = std::asin(sin_beta);
+  const double mid_w = std::floor(0.5 * 65535.0 + 0.5) / 65535.0;
+  const double root_w = 1.0 / 65535.0;
+  const double t_mid = gfx::canopy_reference::gap(2.0, 1.0, 0.5, beta, 1.0 - mid_w);
+  const double t_root = gfx::canopy_reference::gap(2.0, 1.0, 0.5, beta, 1.0 - root_w);
+  const auto off_by = [](u8 code, double want) {
+    return std::abs(static_cast<double>(code) - 255.0 * want) > 2.0 ? 1u : 0u;
+  };
+  u32 mid_off = 0, root_off = 0;
+  for (u32 px = 0; px < k_width * k_height; ++px) {
+    if (instance_at(none, px) != k_cube || none.frame.color[u64{px} * 4] != 255) continue;
+    const u32 r = px * 4;
+    mid_off += off_by(p_mid.frame.color[r], t_mid);
+    root_off += off_by(p_root.frame.color[r], t_root);
+  }
+  MESSAGE("T mid " << t_mid << " (" << 255.0 * t_mid << " codes), root " << t_root << " ("
+                   << 255.0 * t_root << "); pixels off by more than 2: " << mid_off << ", "
+                   << root_off);
+  CHECK(mid_off == 0);
+  CHECK(root_off == 0);
+}
+
+TEST_CASE("renderer: renderer.sward.canopy_lai is refused beside the near casters") {
+  // G250 (docs/experiments/grass-shadows-g249.md, "Beside the near casters: refused"): where the
+  // drawn blades already cast on the grass (renderer.sward.caster_m, or the contact march's
+  // renderer.sward.contact_m), the law would take their leaf area a second time. G237's tall
+  // fescue draws 3.53 of its canopy's 4.0, so at 53 degrees (k = 0.528) the drawn blades' own
+  // shadows leave a base exp(-0.528 * 3.53) = 0.155 of the sun, the whole canopy's law alone
+  // 0.121, and the two together 0.019. No mesh's drawn share reaches the resolve, so the switch
+  // gives way: with either caster on, the root's sun term is the casters' alone, the bytes of the
+  // same run with the leaf area 0. The ids are held equal first. Red where the law runs regardless.
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  for (const bool contact : {false, true}) {
+    Options off{};
+    off.shadows = ShadowMode::Off;
+    off.canopy_fraction = 0.0f;  // the root: the whole canopy above it
+    if (contact) {
+      off.contact_m = 2.0f;
+    } else {
+      off.caster_m = 100.0f;  // the cube's origin is about 6 m from the eye
+    }
+    Options on = off;
+    on.canopy_lai = 2.0f;
+    const Picture p_off = draw(gpu.device, off);
+    REQUIRE(p_off.available);
+    const Picture p_on = draw(gpu.device, on);
+    CHECK(id_differences_of(p_on, p_off) == 0);
+    u32 asked = 0, changed = 0;
+    for (u32 px = 0; px < k_width * k_height; ++px) {
+      if (instance_at(p_off, px) != k_cube || p_off.frame.color[u64{px} * 4] == 0) continue;
+      asked += 1;
+      changed += p_on.frame.color[u64{px} * 4] != p_off.frame.color[u64{px} * 4] ? 1u : 0u;
+    }
+    MESSAGE(std::string(contact ? "contact" : "casters")
+            << ": lit cube pixels " << asked << ", changed by the leaf area " << changed);
+    CHECK(asked > 200);
+    CHECK(changed == 0);
+  }
 }

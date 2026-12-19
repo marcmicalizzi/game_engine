@@ -54,6 +54,7 @@
 
 #include "alpha_mask.slang"
 #include "brdf.slang"
+#include "canopy.slang"
 #include "display.slang"
 #include "ground_detail.slang"
 #include "material.slang"
@@ -237,6 +238,11 @@ struct ResolveParams {
   uint sward_contact_steps;
   float sward_contact_thickness_m;
   float sward_contact_reach_m;
+  // The canopy's own attenuation (gfx::ResolveParams::sward_motion, canopy_*; G250): 0 is off.
+  // Before R273's row, which only the water modules declare and which stays the block's last.
+  uint64_t sward_motion;
+  float canopy_lai_over_d;
+  uint sward_motion_vertices;
 #ifdef RESOLVE_WATER
   // Thin live water on the ground (gfx::ResolveParams::water_live; R273): this frame's copy of the
   // live bodies' grids (water.slang, `WaterLiveRecord`) and their count. Only the water modules
@@ -348,6 +354,8 @@ static const uint k_water_live_relief = 1u;
 // alone and the driver folds the run-time half away with the rest.
 static const uint k_diagnose_sweep = 4096u;
 static const uint k_diagnose_sweep_shift = 10u;
+// gfx::k_resolve_diagnose_canopy (G250): the canopy's own attenuation, a bit of the pipeline's key.
+static const uint k_diagnose_canopy = 2147483648u;
 static uint g_sweep = 0u;
 bool diagnosed(uint bit) {
   if ((k_resolve_diagnose & bit) != 0u) return true;
@@ -978,6 +986,46 @@ float sward_contact(ResolveParams* params, InstanceDesc instance, uint material_
     return 0.0;
   }
   return 1.0;
+}
+
+// **The canopy's own attenuation** (G250, G249 candidate a; gfx::ResolveParams::sward_motion and
+// canopy_*; canopy.slang; docs/experiments/grass-shadows-g249.md, "12. The canopy's own attenuation
+// (G250)"). A drawn sward carries 0.07 to 3.53 of its canopy's 1.5 to 4.0 leaf area (the kinds:
+// grass-kinds.md, section 6), so the sun reaches most of their bases as it reaches no real
+// sward's; beside the near casters the switch is refused (`sward_canopy_lai`). A field-kind pixel
+// (the caster policy's `{false, 1, true}`) whose mesh carries a motion contract takes the sun times
+// the gap law for the leaf area above it:
+// the canopy's, `canopy_lai_over_d`, times its patch's density share where the point stands
+// (`handoff_density_at`, G272 and G278), times the share of it above the point, `1 - h`, h the
+// point's arc fraction along its blade (the motion record's high half, 0 at the root and 1 at the
+// tip: leaf area spread evenly over the height, the page's stand-in), at the sun's elevation over
+// the patch's own plane (its mesh's +y through the instance). A mesh whose three corners carry no
+// record (a rigid field species: litter) asks nothing, nor does a pixel with the switch at 0: both
+// return exactly 1, so the sun they multiply keeps its bytes. It reads the frame's posed triangle
+// only for the point's place in the patch; the share above is the rest record's, which travels
+// with the blade as it bends.
+float sward_canopy(ResolveParams* params, InstanceDesc instance, TriangleFetch tri, float3 b) {
+  // gfx::k_resolve_diagnose_canopy: a pipeline made with the leaf area at 0 folds all of this out.
+  if ((k_resolve_diagnose & k_diagnose_canopy) == 0u) return 1.0;
+  if (!(params->canopy_lai_over_d > 0.0) || params->sward_motion == 0) return 1.0;
+  const uint field = k_instance_untraced | k_instance_shadow_rest;
+  if ((instance.flags & field) != field) return 1.0;
+  // A vertex past the stream's records (one the load did not upload) reads as no contract.
+  const uint last = max(tri.local[0], max(tri.local[1], tri.local[2]));
+  if (last >= params->sward_motion_vertices) return 1.0;
+  uint* motion = (uint*)params->sward_motion;
+  const uint r0 = motion[tri.local[0]];
+  const uint r1 = motion[tri.local[1]];
+  const uint r2 = motion[tri.local[2]];
+  if ((r0 | r1 | r2) == 0u) return 1.0;
+  const float height =
+      (b.x * float(r0 >> 16) + b.y * float(r1 >> 16) + b.z * float(r2 >> 16)) * (1.0 / 65535.0);
+  const float3 in_mesh = b.x * tri.in_mesh[0] + b.y * tri.in_mesh[1] + b.z * tri.in_mesh[2];
+  const float share = handoff_density_at(instance, in_mesh.xz);
+  const float3 up =
+      normalize(float3(instance.rows[0].y, instance.rows[1].y, instance.rows[2].y));
+  return canopy_gap(params->canopy_lai_over_d * share, k_canopy_chi,
+                    dot(up, params->sun.xyz), saturate(1.0 - height));
 }
 
 // The hemisphere ambient along `x` and along `-x` before the scene's cache scales it — the sky's
@@ -2422,7 +2470,8 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
                         foliage ? ray_side(s.geometric, params->sun.xyz) : s.geometric, ray_bias,
                         params->sun.xyz, 1e30, shadow_from_pass, shadow_pass_blocked) *
                     sward_contact(params, instance, material.flags, s.position, s.geometric,
-                                  pixel);  // G249
+                                  pixel) *                  // G249
+                    sward_canopy(params, instance, tri, at.b);  // G250
     return float4(v, v, v, 1.0);
   }
 
@@ -2503,7 +2552,8 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
                                                     ray_bias, params->sun.xyz, 1e30, sun_from_pass,
                                                     sun_pass_said) *
                                 sward_contact(params, instance, material.flags, s.position,
-                                              s.geometric, pixel);
+                                              s.geometric, pixel) *
+                                sward_canopy(params, instance, tri, at.b);  // G250
       g_count_sun = false;
 #ifdef RESOLVE_RAY_SHADOWS
       g_sun_block = k_half_none;  // the lights' queries trace their own rays

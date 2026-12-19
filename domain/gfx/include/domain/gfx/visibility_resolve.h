@@ -1614,15 +1614,29 @@ struct ResolveParams {
   u32 sward_contact_steps = 0;
   f32 sward_contact_thickness_m = 0.0f;
   f32 sward_contact_reach_m = 0.0f;
+  // **The canopy's own attenuation** (G250; canopy.h; docs/experiments/grass-shadows-g249.md, "12.
+  // The canopy's own attenuation (G250)"): a field-kind pixel whose mesh carries a motion contract
+  // takes the sun times the gap law for the leaf area above it, its share of the canopy from its
+  // height in its blade (the motion record's arc fraction) and its patch's density share.
+  // `sward_motion`: the scene's motion vertex stream (`GpuScene::flora_motion_address`, u32 a
+  // scene-wide vertex), 0 for none; `canopy_lai_over_d`: Omega L / D(chi), 0, the default, is off
+  // and multiplies nothing; `sward_motion_vertices`: how many records the stream holds, past which
+  // a vertex reads as no contract (a vertex the load did not upload, never past the buffer). Chi is
+  // `k_canopy_chi` on both sides (canopy.h, canopy.slang). A new 16-byte row at 656, laid before
+  // R273's (batch 98's join) so that R273's row, which only the water modules declare, stays the
+  // block's last: the block grew from 672 to 688 bytes.
+  u64 sward_motion = 0;
+  f32 canopy_lai_over_d = 0.0f;
+  u32 sward_motion_vertices = 0;
   // **Thin live water on the ground** (R273; water.md, "Thin live water on the ground"): this
   // frame's copy of the scene's live bodies' `WaterLiveGrid` records (water_live_grid.h, its last
   // words the body's instance, its water material and the scene's terrain mesh) and their count; 0
   // and 0 for none. Read only by the resolve's water modules under the diagnose word's
   // `k_resolve_diagnose_water_live`, and by the classify pass. A new 16-byte row: the block grew
-  // from 656 to 672 bytes. `water_live_flags` (the row's last word, its pad until 2026-12-16):
-  // `k_water_live_relief` where the scene's terrain layers carry a relief (R273, behind
-  // `renderer.water.live_relief_mm`, off), so a ground pixel's film takes its knee there; 0 reads
-  // no layer.
+  // from 656 to 672 bytes, and the row sits at 672 since G250's (688 in all). `water_live_flags`
+  // (the row's last word, its pad until 2026-12-16): `k_water_live_relief` where the scene's
+  // terrain layers carry a relief (R273, behind `renderer.water.live_relief_mm`, off), so a ground
+  // pixel's film takes its knee there; 0 reads no layer.
   u64 water_live = 0;
   u32 water_live_count = 0;
   u32 water_live_flags = 0;
@@ -1647,7 +1661,7 @@ inline f32 water_clock(f64 time_s) noexcept {
   const f64 t = std::fmod(time_s, k_water_period_s);
   return static_cast<f32>(t < 0.0 ? t + k_water_period_s : t);
 }
-static_assert(sizeof(ResolveParams) == 672);
+static_assert(sizeof(ResolveParams) == 688);
 static_assert(sizeof(ResolveParams) % 16 == 0, "the block is read as float4 rows on the GPU");
 // R347's run-time word in `ResolveParams::light_cap_rays`' upper half (renderer.md, "What a traced
 // hit is lit by"): bits 16 to 23 the first light of the array a hit reads (behind the stand-in's
@@ -1900,6 +1914,27 @@ static_assert((k_resolve_diagnose_ground_parts &
                 2147483648u)) == 0u,
               "R384's bit is its own: not R273's 23, R347's 24, R389's 25, R329's 26 to 28, "
               "R330's 29 or G250's 31");
+// **G250: the canopy's own attenuation** (`renderer.sward.canopy_lai`, off; grass-shadows-g249.md,
+// "12. The canopy's own attenuation (G250)"): bit 31, set where the leaf area is above 0 when the
+// renderer is made, whatever the shadows, and read by `sward_canopy` in visibility_resolve.slang.
+// The top bit because 23 is R273's, 26 to 28 R329's, 29 R330's and 30 R384's, and because
+// `renderer.resolve.diagnose`'s range ends below it, so no one sets it by hand; it is never a
+// measurement bit, so the sweep's run-time word and its packing never carry it, and every holder
+// of the word on the way (the tunable's cast, `ScenePipelineFacts`, the early key,
+// `Specialization`, the shader's `uint`) is unsigned 32-bit. A bit of the pipeline's key, as R325's
+// is, and not a ninth constant (`Specialization` holds eight and the family sets eight; gfx.md,
+// "Specialization constants"): off, the driver folds the term, its loads and the triangle it keeps
+// live out, and the pipeline is the one the tree compiles without it. Neither a measurement bit nor
+// the sweep's.
+inline constexpr u32 k_resolve_diagnose_canopy = 2147483648u;
+static_assert((k_resolve_diagnose_canopy &
+               (k_resolve_diagnose_measure | k_resolve_diagnose_sweep |
+                k_resolve_diagnose_sun_pass | k_resolve_diagnose_pass_water | (15u << 8u) |
+                k_resolve_diagnose_water_reflect_lite | k_resolve_diagnose_water_live |
+                k_resolve_diagnose_hit_lamps | k_resolve_diagnose_webs |
+                k_resolve_diagnose_ground_parts)) == 0u,
+              "G250's bit is its own: not R273's 23, R347's 24, R389's 25, R329's 26 to 28, "
+              "R330's 29 or R384's 30");
 // The terms the sweep steps through after the word 0, in order (R316's row): every ray, the sun's
 // ray, the bounce's read, the layered ground, every material texture, the lights loop, foliage's
 // optics, the sky's terms, the water tier; then R319's split of the tier: the water's own pixels,
