@@ -278,7 +278,9 @@ after another, each in the order the side's sum takes (a thread's stretch of the
 the threads in order, counting the run's flux cells alone), into a workgroup slot a run, so
 `set_edges` refuses values a run for a side of more than 256 runs. Nothing changes for a domain
 whose sides carry no values a run: no case before W316 moves (the one that reads a list of several
-runs of one kind, `edge_runs_device_tests.cpp`'s, keeps its kind's nibble and bytes).
+runs of one kind, `edge_runs_device_tests.cpp`'s, keeps its kind's nibble and bytes). The step's
+module with these lines compiles in 313 MB and 2.4 s (`water_step.cost`, a cache miss, 2026-12-18,
+beside other builds, so the seconds are an upper bound) against W305's 321 MB and 1.6 s.
 
 The cases (`edge_run_values_tests.cpp`, and water_live's `edge_run_values_device_tests.cpp`), first
 run 2026-12-18 in msvc-debug. The stream above, its north discharge and its south level given as its runs' values (the
