@@ -21,4 +21,4 @@ As R410 flew it (the owner's settings; the kept binaries name every root, since 
 <bin>\engine-view.exe --scene content\test-scenes\pool-under-trees\scene.json --camera-path content\test-scenes\pool-under-trees\camera-stream.json --ddc <ddc> --materials content\materials --offscreen --audio off --width 3840 --height 2160 --raster rt --shadows rt --tunable renderer.shadow.micromaps=true --tunable renderer.gi.mode=bounce --tunable renderer.gi.guide=true --tunable renderer.gi.memory=true --tunable renderer.reconstruction.accumulation=on --frames 300 --repeat 3 --warmup 240 --wait-quiet 20 --benchmark out.jsonl
 ```
 
-What it measured is on [the resolve in passes](../../../docs/experiments/resolve-in-passes.md) (R410's section).
+What it measured is on [the resolve's rise between batch 94 and batch 98](../../../docs/experiments/resolve-rise-b94-b98.md).

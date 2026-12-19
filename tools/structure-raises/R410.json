@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R410",
+  "reason": "R410: the experiments index names the page of the resolve's rise between batch 94 and batch 98",
+  "date": "2026-12-18",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/experiments/README.md": 475
+  }
+}
