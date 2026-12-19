@@ -49,7 +49,7 @@ void PipelineQueue::raise(Region& region, u32 slot) {
   region.raised[slot] = 1;
   if (entry.waiters == 0) {
     entry.raised_order = region.wait_order;
-    ++counts_.raised;
+    ++counts_of(region.kind).raised;  // the waiting region's kind
   }
   ++entry.waiters;
 }
@@ -77,16 +77,17 @@ void PipelineQueue::settle(Region& region, u64 now_us) {
     else if (state != PipelineEntryState::ready)
       all_made = false;
   }
+  PipelineQueueCounts& counts = counts_of(region.kind);
   if (any_failed) {
     lower(region);
     region.state = PipelineRegionState::failed;
-    ++counts_.regions_failed;
+    ++counts.regions_failed;
     return;
   }
   if (!all_made) return;
   if (region.state == PipelineRegionState::waiting) {
     const u64 waited = now_us >= region.wait_start_us ? now_us - region.wait_start_us : 0;
-    if (waited > counts_.longest_wait_us) counts_.longest_wait_us = waited;
+    if (waited > counts.longest_wait_us) counts.longest_wait_us = waited;
   }
   lower(region);
   region.state = PipelineRegionState::ready;
@@ -112,13 +113,14 @@ void PipelineQueue::made(const PipelineQueueEntryDesc& desc, u64 now_us) {
 }
 
 void PipelineQueue::want(PipelineRegionId region, const PipelineQueueEntryDesc* entries,
-                         u32 count) {
+                         u32 count, PipelineWantKind kind) {
   u32 r = region_index(region);
   if (r == k_none) {
     r = regions_.size();
     Region& added = regions_.emplace_back();
     added.id = region;
-    ++counts_.regions_wanted;
+    added.kind = kind;
+    ++counts_of(kind).regions_wanted;
   }
   for (u32 k = 0; k < count; ++k) {
     const u32 index = find_or_add(entries[k]);
@@ -131,6 +133,7 @@ void PipelineQueue::want(PipelineRegionId region, const PipelineQueueEntryDesc* 
     target.raised.push_back(0);
     Entry& entry = entries_[index];
     ++entry.users;
+    if (target.kind == PipelineWantKind::settings) ++entry.settings_users;
     if (entry.state == PipelineEntryState::unwanted) {
       entry.state = PipelineEntryState::queued;
       entry.order = next_order_++;
@@ -165,7 +168,7 @@ bool PipelineQueue::wait(PipelineRegionId region, u64 now_us) {
   target.state = PipelineRegionState::waiting;
   target.wait_start_us = now_us;
   target.wait_order = next_wait_order_++;
-  ++counts_.regions_late;
+  ++counts_of(target.kind).regions_late;
   for (u32 slot = 0; slot < target.entries.size(); ++slot) {
     const PipelineEntryState state = entries_[target.entries[slot]].state;
     if (state != PipelineEntryState::ready && state != PipelineEntryState::failed)
@@ -183,6 +186,10 @@ void PipelineQueue::release(PipelineRegionId region) {
     Entry& entry = entries_[index];
     ENGINE_ASSERT(entry.users > 0, "an entry counts the regions that want it");
     --entry.users;
+    if (gone.kind == PipelineWantKind::settings) {
+      ENGINE_ASSERT(entry.settings_users > 0, "an entry counts the settings regions that want it");
+      --entry.settings_users;
+    }
     const bool not_started =
         entry.state == PipelineEntryState::queued || entry.state == PipelineEntryState::cold;
     if (entry.users == 0 && not_started) entry.state = PipelineEntryState::unwanted;
@@ -219,23 +226,25 @@ bool PipelineQueue::next(PipelineJob& out) {
   out.entry = pick;
   out.key = entry.key;
   out.raised = entry.waiters > 0;
+  entry.counted = job_kind(entry);
+  PipelineQueueCounts& counts = counts_of(entry.counted);
   if (pick == ask) {
     out.kind = PipelineJobKind::cache_only;
     entry.state = PipelineEntryState::asking;
     entry.cold_job = false;
-    ++counts_.cache_asks;
+    ++counts.cache_asks;
   } else {
     out.kind = PipelineJobKind::create;
     // An allowance of 0 is "one at a time, no estimate": nothing is over it.
     const bool over =
         config_.cold_allowance_bytes > 0 && entry.cold_peak_bytes > config_.cold_allowance_bytes;
-    if (cold_in_flight_ == 0 && over) ++counts_.cold_over_allowance;
+    if (cold_in_flight_ == 0 && over) ++counts.cold_over_allowance;
     entry.state = PipelineEntryState::creating;
     entry.cold_job = true;
     ++cold_in_flight_;
     cold_bytes_in_flight_ += entry.cold_peak_bytes;
-    if (cold_in_flight_ > counts_.cold_in_flight_peak)
-      counts_.cold_in_flight_peak = cold_in_flight_;
+    // The cold compiles in flight of both kinds, since they share the allowance (R405).
+    if (cold_in_flight_ > counts.cold_in_flight_peak) counts.cold_in_flight_peak = cold_in_flight_;
   }
   ++in_flight_;
   return true;
@@ -252,30 +261,33 @@ void PipelineQueue::finish(const PipelineJob& job, const PipelineJobResult& resu
     cold_bytes_in_flight_ -= entry.cold_peak_bytes;
     entry.cold_job = false;
   }
+  // The kind fixed when the job started: a region of the other kind wanting the entry since does
+  // not move a job's counts from one side to the other.
+  PipelineQueueCounts& counts = counts_of(entry.counted);
   switch (result.outcome) {
     case PipelineJobOutcome::made:
       if (job.kind == PipelineJobKind::cache_only)
-        ++counts_.from_cache;
+        ++counts.from_cache;
       else if (config_.cache_control)
-        ++counts_.compiled_cold;  // asked for only after the driver said a compile was needed
+        ++counts.compiled_cold;  // asked for only after the driver said a compile was needed
       else if (result.from_cache)
-        ++counts_.from_cache;
+        ++counts.from_cache;
       else
-        ++counts_.compiled_cold;
+        ++counts.compiled_cold;
       entry.state = PipelineEntryState::ready;
       break;
     case PipelineJobOutcome::compile_required:
       if (job.kind == PipelineJobKind::cache_only) {
-        ++counts_.compile_required;
+        ++counts.compile_required;
         entry.state = entry.users > 0 ? PipelineEntryState::cold : PipelineEntryState::unwanted;
       } else {
         // A creation allowed to compile cannot be refused for needing one: a runner's fault.
-        ++counts_.failed;
+        ++counts.failed;
         entry.state = PipelineEntryState::failed;
       }
       break;
     case PipelineJobOutcome::failed:
-      ++counts_.failed;
+      ++counts.failed;
       entry.state = PipelineEntryState::failed;
       break;
   }
@@ -311,6 +323,25 @@ u32 PipelineQueue::pending() const noexcept {
     }
   }
   return count;
+}
+
+PipelineRegionProgress PipelineQueue::region_progress(PipelineRegionId region) const noexcept {
+  PipelineRegionProgress out;
+  const u32 r = region_index(region);
+  if (r == k_none) return out;
+  const Region& target = regions_[r];
+  out.entries = target.entries.size();
+  for (const u32 index : target.entries) {
+    const PipelineEntryState state = entries_[index].state;
+    if (state == PipelineEntryState::ready) ++out.made;
+    if (state == PipelineEntryState::failed) ++out.failed;
+  }
+  return out;
+}
+
+PipelineWantKind PipelineQueue::job_kind(const Entry& entry) noexcept {
+  return entry.users > 0 && entry.settings_users == entry.users ? PipelineWantKind::settings
+                                                                : PipelineWantKind::streaming;
 }
 
 const char* pipeline_entry_state_name(PipelineEntryState state) noexcept {

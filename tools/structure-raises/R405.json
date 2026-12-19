@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R405",
+  "reason": "gfx.md gains the pipeline queue's second kind of region and the settings swap's rules, a header and a paragraph (R405 part 1)",
+  "date": "2026-12-18",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/gfx.md": 1248
+  }
+}
