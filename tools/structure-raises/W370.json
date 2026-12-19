@@ -1,11 +1,11 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "W370",
-  "reason": "W370: the experiments index gains the underwater grounding page's row; water.md's Not yet gains the one-sentence pointer to it (an eye under a body's surface is drawn as if above it)",
-  "date": "2026-12-18",
+  "reason": "W370: the experiments index gains the underwater grounding page's row; water.md's Not yet gains the one-sentence pointer to it (an eye under a body's surface is drawn as if above it). 2026-12-19, after its reading: the index row says the mend is to be made (W325 open, the rule designed) and gives the traced range; the pointer says a lifted body's ceiling is the mirror and a still one's is dropped by the cone test",
+  "date": "2026-12-19",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/subsystems/water.md": 236,
-    "page:docs/experiments/README.md": 763
+    "page:docs/subsystems/water.md": 291,
+    "page:docs/experiments/README.md": 794
   }
 }
