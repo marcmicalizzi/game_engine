@@ -37,6 +37,82 @@ Vec3 linear_of(const gfx::InstanceDesc& record, Vec3 v) {
   return {dot(record.rows[0].xyz(), v), dot(record.rows[1].xyz(), v),
           dot(record.rows[2].xyz(), v)};
 }
+
+// G307: a patch placed as `patch_rotation` places one (sward_placement.cpp): a yaw of `quarters`
+// quarter-turns, tipped by the 15 degree cap about the contour axis (-gz, 0, gx) / |g|, and,
+// past the cap, lifted by the rest of the gradient. The ground rises along `uphill_deg` from +x.
+constexpr f64 k_rad = 0.017453292519943295;
+Quat sward_yaw(u32 quarters) {
+  return quat_from_axis_angle(Vec3::unit_y(), static_cast<f32>(quarters) * 1.5707963f);
+}
+SceneInstance sward_patch(f64 slope_deg, f64 uphill_deg, u32 quarters) {
+  const f64 rise = std::tan(slope_deg * k_rad);
+  const f64 ux = std::cos(uphill_deg * k_rad);
+  const f64 uz = std::sin(uphill_deg * k_rad);
+  SceneInstance out{0, Transform3{}};
+  const f32 angle = slope_deg > 15.0 ? k_deg15 : static_cast<f32>(slope_deg * k_rad);
+  const Vec3 axis{static_cast<f32>(-uz), 0.0f, static_cast<f32>(ux)};
+  out.transform.rotation = quat_from_axis_angle(axis, angle) * sward_yaw(quarters);
+  if (slope_deg > 15.0)
+    out.lift = scene_gen::quantize_slope(ux * (rise - k_tan15), uz * (rise - k_tan15));
+  return out;
+}
+// The ground's height over a plan point, the plane through the patch's centre.
+f64 plane_height(f64 slope_deg, f64 uphill_deg, Vec3 at) {
+  return std::tan(slope_deg * k_rad) * (std::cos(uphill_deg * k_rad) * static_cast<f64>(at.x) +
+                                        std::sin(uphill_deg * k_rad) * static_cast<f64>(at.z));
+}
+// Root k of a 9 x 9 lattice over the patch's square, [-0.5, 0.5] a side: its edges are the cell's
+// (a level patch's crowns are kept inside the cell, G257, so its roots reach its edges).
+Vec3 lattice_root(u32 k) {
+  return {static_cast<f32>(k % 9) * .125f - .5f, 0.0f, static_cast<f32>(k / 9) * .125f - .5f};
+}
+// Where the pool draws a root, mesh space to the patch's centre: the record's linear map of the
+// root moved by the spread at a share of 1 (deform.slang's `field_lift_apply`; at the root the
+// stand-up moves nothing).
+Vec3 posed_root(const gfx::InstanceDesc& record, const gfx::FieldLift& lift, Vec3 root) {
+  return linear_of(record, root + gfx::field_lift_spread(lift, root, 1.0f));
+}
+// The seam between patch A at the origin (no yaw) and its neighbour one cell along `step` (+x or
+// +z) at `quarters_b` quarter-turns, both on one plane: each pair of facing roots at the same
+// place along the shared edge, their distance at the ground as the record draws them (`bare`)
+// and as the pool poses them (`posed`), the largest over the edge's nine pairs.
+struct SeamGap {
+  u32 pairs = 0;
+  f64 bare = 0.0;
+  f64 posed = 0.0;
+};
+SeamGap seam_gap(f64 slope_deg, f64 uphill_deg, Vec3 step, u32 quarters_b) {
+  const SceneInstance a = sward_patch(slope_deg, uphill_deg, 0);
+  const SceneInstance b = sward_patch(slope_deg, uphill_deg, quarters_b);
+  gfx::InstanceDesc record_a{};
+  gfx::InstanceDesc record_b{};
+  place_scene_instance(record_a, a, Mat4::identity());
+  place_scene_instance(record_b, b, Mat4::identity());
+  const gfx::FieldLift lift_a = gfx::field_lift(record_a);
+  const gfx::FieldLift lift_b = gfx::field_lift(record_b);
+  const Vec3 b_at{step.x, static_cast<f32>(plane_height(slope_deg, uphill_deg, step)), step.z};
+  SeamGap out;
+  for (u32 i = 0; i < 81; ++i) {
+    const Vec3 root_a = lattice_root(i);
+    const Vec3 level_a = rotate(sward_yaw(0), root_a);
+    if (std::fabs(dot(level_a, step) - .5f) > 1e-4f) continue;
+    for (u32 j = 0; j < 81; ++j) {
+      const Vec3 root_b = lattice_root(j);
+      const Vec3 level_b = rotate(sward_yaw(quarters_b), root_b);
+      const Vec3 along =
+          (level_b - step * dot(level_b, step)) - (level_a - step * dot(level_a, step));
+      if (std::fabs(dot(level_b, step) + .5f) > 1e-4f || length(along) > 1e-4f) continue;
+      ++out.pairs;
+      const Vec3 apart = b_at + linear_of(record_b, root_b) - linear_of(record_a, root_a);
+      const Vec3 spread_apart =
+          b_at + posed_root(record_b, lift_b, root_b) - posed_root(record_a, lift_a, root_a);
+      out.bare = std::max(out.bare, static_cast<f64>(length(apart)));
+      out.posed = std::max(out.posed, static_cast<f64>(length(spread_apart)));
+    }
+  }
+  return out;
+}
 }  // namespace
 
 TEST_CASE("renderer: a lifted placement is its turn sheared, and no lift is main's record") {
@@ -202,4 +278,125 @@ TEST_CASE(
   CHECK(std::memcmp(placed.rows, record.rows, sizeof(record.rows)) == 0);
   CHECK(placed.scale_max == record.scale_max);
   CHECK((placed.flags & gfx::k_instance_uniform_scale) == 0u);
+}
+// G307 (docs/experiments/sward-on-steep-slopes.md, the plan covered): past the cap the tip draws
+// a patch's roots at cos 15 of their plan place along the gradient, and neither the shear nor the
+// stand-up moves a root, so a patch stops
+// (1 - cos 15) / 2 = 17.0 mm short at each edge across the fall line. The pool's spread moves
+// each blade whole along the base plane, so its root stands at the level patch's plan place.
+// Bounds: the plan is the record's float32 rows and the spread's few products, each about 1e-7
+// of a metre, so 1e-6 or so; 1e-4 holds a hundred times that, and the least shortfall the revert
+// leaves over these slopes, directions and turns (17.0 mm, the fall line along an axis) is 170
+// times it. The height: the lift's two words round by half of 1/8192 each, over a corner's 0.71 m
+// that is 6.1e-5 m, and the tip's float angle 1e-8; under the 1e-4 the G301 case above holds.
+TEST_CASE("renderer: a lifted patch's posed roots cover its plan cell, as on the level (G307)") {
+  for (const f64 slope_deg : {27.6, 40.0, 50.0}) {
+    for (const f64 uphill_deg : {0.0, 45.0, 81.0}) {
+      for (const u32 quarters : {0u, 1u}) {
+        CAPTURE(slope_deg);
+        CAPTURE(uphill_deg);
+        CAPTURE(quarters);
+        const SceneInstance patch = sward_patch(slope_deg, uphill_deg, quarters);
+        gfx::InstanceDesc record{};
+        place_scene_instance(record, patch, Mat4::identity());
+        const gfx::FieldLift lift = gfx::field_lift(record);
+        REQUIRE(lift.on);
+        f64 worst_plan = 0.0;
+        f64 worst_height = 0.0;
+        f64 worst_short = 0.0;  // the revert's: the edge roots' shortfall with no spread
+        for (u32 k = 0; k < 81; ++k) {
+          const Vec3 root = lattice_root(k);
+          const Vec3 level = rotate(sward_yaw(quarters), root);  // the level patch's plan place
+          const Vec3 drawn = posed_root(record, lift, root);
+          worst_plan = std::max({worst_plan, std::fabs(static_cast<f64>(drawn.x - level.x)),
+                                 std::fabs(static_cast<f64>(drawn.z - level.z))});
+          worst_height = std::max(
+              worst_height,
+              std::fabs(static_cast<f64>(drawn.y) - plane_height(slope_deg, uphill_deg, drawn)));
+          const Vec3 bare = linear_of(record, root);
+          const f64 short_m =
+              static_cast<f64>(length(Vec3{bare.x - level.x, 0.0f, bare.z - level.z}));
+          worst_short = std::max(worst_short, short_m);
+        }
+        CHECK(worst_plan < 1e-4);    // without the spread: 17.0 to 24.1 mm at the edges
+        CHECK(worst_height < 1e-4);  // still on the ground's plane
+        CHECK(worst_short > 0.0165);  // the fixture has the strip to close: (1 - cos 15) / 2
+        // The spread is a translation: a blade above its root is still `s R (v - root)` from
+        // its moved root, and a share of 0 moves nothing (the record at the rest distance).
+        const Vec3 root{.5f, 0.0f, .25f};
+        const Vec3 tip = root + Vec3{.05f, .3f, 0.0f};
+        const Vec3 move = gfx::field_lift_spread(lift, root, 1.0f);
+        const Vec3 blade =
+            linear_of(record, gfx::field_lift_position(lift, tip, root, 1.0f) + move) -
+            linear_of(record, root + move);
+        CHECK(length(blade - rotate(patch.transform.rotation, tip - root)) < 1e-4f);
+        const Vec3 none = gfx::field_lift_spread(lift, root, 0.0f);
+        CHECK(length(none) == 0.0f);
+      }
+    }
+  }
+}
+
+// G307, the forest's view of 2026-12-18 (the owner's mark 4): a hillside of 27.6 degrees, by a
+// plane fitted to the walk's positions, falling within about 9 degrees of the grid's z axis,
+// shows a bare seam a few centimetres wide along the contour at every row of patches, about a
+// metre apart. Read here as the gap at the ground between the facing roots of two neighbours on
+// that plane (uphill 81 degrees from +x), at other quarter-turns as neighbours may be. With no
+// spread the gap is the tip's plan shortfall along the gradient, `(1 - cos 15) |g . n|`, carried
+// up the plane by 1 / cos 27.6: 38.0 mm across the z edge (sin 81) and 6.0 mm across the x edge
+// (cos 81). With it, each root is within 1e-4 m of its level place on the plane (the case above),
+// so two are within 2e-4; the bound 5e-4 is 76 times under the z edge's revert.
+TEST_CASE("renderer: on the forest's 27.6 degree bank neighbouring patches meet (G307)") {
+  constexpr f64 k_slope = 27.6;
+  constexpr f64 k_uphill = 81.0;
+  const SeamGap up = seam_gap(k_slope, k_uphill, Vec3{0.0f, 0.0f, 1.0f}, 1);
+  const SeamGap across = seam_gap(k_slope, k_uphill, Vec3{1.0f, 0.0f, 0.0f}, 3);
+  MESSAGE("27.6 degree bank, uphill 81 degrees from x: across the z edge ", up.bare * 1000.0,
+          " mm bare, ", up.posed * 1000.0, " mm posed; across the x edge ", across.bare * 1000.0,
+          " mm bare, ", across.posed * 1000.0, " mm posed");
+  CHECK(up.pairs == 9u);
+  CHECK(across.pairs == 9u);
+  CHECK(up.bare == doctest::Approx(0.03798).epsilon(0.01));
+  CHECK(across.bare == doctest::Approx(0.006015).epsilon(0.02));
+  CHECK(up.posed < 5e-4);
+  CHECK(across.posed < 5e-4);
+}
+
+// G307: a lifted field slot's spheres take the spread too. The pool moves a root by at most
+// (1 / cos 15 - 1) times its plan distance from the centre, 0.0353 * 0.707 = 24.9 mm for a 1 m
+// patch's corner at scale 1, a translation G301's stand-up reach (the rise times the longest
+// blade) does not hold; `field_lift_padding` adds the two. With the spread's term gone the slot
+// is short by those 24.9 mm, past the 1e-3 tolerance below twenty-five times.
+TEST_CASE("renderer: a lifted field slot pads by the spread of its widest root (G307)") {
+  FloraMesh grass;
+  for (const Vec3 pivot : {Vec3{.5f, 0.0f, .5f}, Vec3{-.2f, 0.0f, .1f}, Vec3{}}) {
+    geometry::ClusterFileMotionPart part{};
+    part.pivot = pivot;
+    part.length = .36f;
+    grass.parts.push_back(part);
+  }
+  CHECK(flora_root_reach(grass) == doctest::Approx(0.70711).epsilon(1e-5));
+  // Uphill along the diagonal, no turn: the corner (0.5, 0, 0.5) lies along the gradient, so the
+  // spread moves it by the whole reach.
+  const SceneInstance patch = sward_patch(40.0, 45.0, 0);
+  gfx::InstanceDesc record{};
+  place_scene_instance(record, patch, Mat4::identity());
+  const gfx::FieldLift lift = gfx::field_lift(record);
+  REQUIRE(lift.on);
+  const f32 reach = gfx::field_lift_spread_reach(record);
+  CHECK(reach == doctest::Approx(1.0 / 0.96592583 - 1.0).epsilon(1e-3));
+  for (const geometry::ClusterFileMotionPart& part : grass.parts) {
+    const f32 moved = length(gfx::field_lift_spread(lift, part.pivot, 1.0f));
+    CHECK(moved <= reach * flora_root_reach(grass) * 1.0001f);
+  }
+  const f32 corner = length(gfx::field_lift_spread(lift, Vec3{.5f, 0.0f, .5f}, 1.0f));
+  CHECK(corner == doctest::Approx(reach * flora_root_reach(grass)).epsilon(1e-3));
+  const f32 stand_up = gfx::field_lift_reach(record) * flora_blade_max(grass);
+  const f32 padding = field_lift_padding(record, grass);
+  CHECK(padding - stand_up == doctest::Approx(0.0249).epsilon(1e-2));
+  // At the cap a patch is not lifted: no spread, no padding, the record main always wrote.
+  place_scene_instance(record, sward_patch(15.0, 0.0, 0), Mat4::identity());
+  CHECK_FALSE(gfx::field_lift(record).on);
+  CHECK(gfx::field_lift_spread_reach(record) == 0.0f);
+  CHECK(field_lift_padding(record, grass) == 0.0f);
 }

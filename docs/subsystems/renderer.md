@@ -7353,12 +7353,12 @@ steeper than its tilt cap carries a lift, which `place_scene_instance` draws as 
 of the record after its turn, so the base lies on the ground; the record's scale bound is the
 shear's norm and its uniform-scale bit is clear. `field_vertex` reads the shear from the rows
 (`gfx::field_lift`, no flag bit) and, by the wind's share (`field_fade`), writes each blade as the
-turn alone would draw it on its sheared root, at every way out past the keep, with the wind's axis
-taken through the turn rather than the sheared 3x3. At a share of 0 it writes nothing, so the rest
-distance hands over with no change of state; an instance of uniform scale (every unlifted patch)
-pays one bit test. The load, the tail and the sway's repad pad a lifted field instance's spheres
-by the sway's bound **plus** its rise times the mesh's longest blade (`field_slot_padding`): the
-pool turns a vertex by the wind and then stands it up, so the two add. The host's moved records
+turn alone would draw it on its sheared root, moved whole along the base plane to the root's plan
+place in its cell (G307, `gfx::field_lift_spread`), at every
+way out past the keep, the wind's axis taken through the turn. At a share of 0 it writes nothing,
+so the rest distance hands over with no change of state; an instance of uniform scale pays one
+bit test. The load, the tail and the sway's repad pad a lifted field's spheres by the sway's
+bound **plus** the stand-up's and the spread's reaches (`field_lift_padding`): they add. The host's moved records
 and the editor's selection box take the lift too (`place_scene_instance`, `lifted_placement`).
 
 ### The hand-off by distance
