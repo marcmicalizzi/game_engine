@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "G307",
+  "reason": "G307: flora.md's sward bullet past the cap gains one read-from-the-source sentence pointing at the plan-covered section of sward-on-steep-slopes.md (the 34 mm strip a metre past a 15 degree cap)",
+  "date": "2026-12-18",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/flora.md": 309
+  }
+}
