@@ -39,7 +39,7 @@ engine_module(NAME renderer LAYER systems
           src/pair_account.cpp src/ground_sample.cpp src/ring_forms.cpp src/scene_admission.cpp
           src/terrain_time.cpp
           src/terrain_rings.cpp src/terrain_tiles.cpp src/sky.cpp src/request.cpp
-          src/overlay.cpp src/scene_leaves.cpp src/scene_water.cpp src/water_surf.cpp src/scene_wind.cpp src/wind_places.cpp src/scene_flora.cpp src/flora_motion.cpp src/trail_field.cpp
+          src/overlay.cpp src/scene_leaves.cpp src/scene_water.cpp src/water_surf.cpp src/scene_wind.cpp src/wind_places.cpp src/scene_flora.cpp src/flora_motion.cpp src/flora_water.cpp src/trail_field.cpp
           src/flora_poser.cpp src/flora_census.cpp src/sway_lod.cpp src/scene_fire.cpp src/far_forest.cpp src/far_tile.cpp src/far_offered.cpp src/water_reflect.cpp
           src/water_refract.cpp src/surface_reflect.cpp src/reflect_far.cpp
           src/scene_ground_plan.cpp src/sway_forms.cpp src/source_images.cpp
@@ -49,6 +49,8 @@ engine_module(NAME renderer LAYER systems
           src/white_balance_pass.cpp
           # R377: a scene's pipelines as one list, the resolve chosen once (scene_pipeline_list.h).
           src/scene_pipeline_list.cpp
+          # R383: the list as descriptions, what create_pipelines creates (scene_pipeline_descs.h).
+          src/scene_pipeline_descs.cpp
           # R378: the scene's facts, a derived node written at the content build (scene_facts.h).
           src/scene_facts.cpp
           # R252: the frame steps' registration, call and commit (frame_step.h, ADR-0081).
@@ -156,6 +158,9 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/seat_scene_tests.cpp
                     # The sand's detail on the renderer's own ground, the waves.
                     tests/ground_detail_tests.cpp
+                    # R384: the layered ground's parts reach the resolve's word, and are compiled
+                    # into the measurement module alone.
+                    tests/ground_parts_tests.cpp
                     # The world's tiles on the CPU: the first fill, a tile's mesh and its seams,
                     # the set's keys, rebuilds and windows, from a tile source of the test's own.
                     tests/terrain_tiles_tests.cpp
@@ -182,6 +187,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/flora_motion_tests.cpp
                     # The trees in a storm: the streamlining law, the bend's cap, the lag (W154).
                     tests/flora_storm_tests.cpp
+                    # Plants under water move with it: the water's load, its wet share, the waves (W182).
+                    tests/flora_water_tests.cpp
                     # The trees posed on a pool: every worker count the serial loop's bytes.
                     tests/flora_poser_tests.cpp
                     tests/wind_places_tests.cpp

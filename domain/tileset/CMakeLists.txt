@@ -25,7 +25,7 @@ engine_module(NAME tileset LAYER domain OPTIONAL WHOLE_ARCHIVE GENERATOR ground:
 # suite runs alone in a CTest run with jobs (docs/ci/what-to-run.md, "Jobs").
 engine_module_tests(NAME tileset WALL_CLOCK
   SOURCES tests/tileset_tests.cpp tests/determinism_tests.cpp tests/mask_tests.cpp tests/cut_tests.cpp
-          tests/size_table.cpp)
+          tests/mask_cells_tests.cpp tests/size_table.cpp)
 
 # What a mask level's reads cost on several threads at once and at load, on a level of the forest's
 # size (T182; tileset.md, "Read without a lock"); many heights through the provider's bounded cache,

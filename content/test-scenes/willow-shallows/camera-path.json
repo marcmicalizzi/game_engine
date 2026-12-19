@@ -1,0 +1,13 @@
+{
+  "format": "engine.camera-path.v1",
+  "name": "willow-shallows",
+  "description": "Twenty seconds: standing on the sand behind the two rows of willows, looking out across them into the bay, then walking along the waterline past their wet feet.",
+  "interpolation": "Smooth",
+  "fps": 60,
+  "znear": 0.1,
+  "keys": [
+    {"time": 0.0, "position": [-52.0, 2.0, 0.0], "ground": true, "target": [-10.0, 1.0, 0.0]},
+    {"time": 10.0, "position": [-28.0, 1.8, -22.0], "ground": true, "target": [-20.0, 1.0, 0.0]},
+    {"time": 20.0, "position": [-14.0, 1.8, -20.0], "ground": true, "target": [-8.0, 0.5, 8.0]}
+  ]
+}
