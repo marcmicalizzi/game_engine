@@ -695,12 +695,18 @@ TEST_CASE("engine-view: a replay's marker is the frame of its tick, the walker i
   CHECK_MESSAGE(
       mark == frame,
       "the marker's capture is not the run's frame of its tick; both kept in " << tmp.path());
+  // And a third replay that asks for neither: its last picture is both of theirs.
+  const Run bare = replay({"--capture", tmp.file("bare.png")});
+  REQUIRE_MESSAGE(bare.exit_code == 0, bare.output);
+  const std::string bare_last = read_text(tmp.file("bare.png"));
   const std::string marked_last = read_text(tmp.file("marked.png"));
   const std::string every_last = read_text(tmp.file("run.png"));
-  REQUIRE(!marked_last.empty());
-  if (marked_last != every_last) tmp.keep();
-  CHECK_MESSAGE(marked_last == every_last,
-                "asking for a marker changed the run's last picture; both kept in " << tmp.path());
+  REQUIRE(!bare_last.empty());
+  if (marked_last != bare_last || every_last != bare_last) tmp.keep();
+  CHECK_MESSAGE(marked_last == bare_last,
+                "asking for a marker changed the run's last picture; kept in " << tmp.path());
+  CHECK_MESSAGE(every_last == bare_last,
+                "--capture-every changed the run's last picture; kept in " << tmp.path());
 }
 #endif
 
