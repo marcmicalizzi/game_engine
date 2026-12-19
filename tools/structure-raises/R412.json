@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R412",
+  "reason": "R412: the experiments index gains its row for far-stand-reflectance-grounding.md, the far stand's grounding and measurement design (one row)",
+  "date": "2026-12-18",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/experiments/README.md": 601
+  }
+}
