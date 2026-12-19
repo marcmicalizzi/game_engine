@@ -448,9 +448,8 @@ namespace {
   if (cells == nullptr || cells->find("wet_cells") == nullptr ||
       cells->find("matches_start") == nullptr)
     return false;
-  wet = cells->find("wet_cells")->as_uint();
-  matches = cells->find("matches_start")->as_bool();
-  return true;
+  // Read by value, not by kind: the reader gives a count that fits an i64 as an Int.
+  return cells->find("wet_cells")->get_u64(wet) && cells->find("matches_start")->get_bool(matches);
 }
 
 // The masks block both cases below give their ground: a floor of soil, and a mud bed whose
@@ -481,9 +480,11 @@ TEST_CASE("engine-view: a live mask region beside a village's plan loads (W224)"
       (view.parent_path() / ("engine-content" + view.extension().string())).generic_string();
   std::string synth_output;
   {
+    // The path is held by name: a view of `tmp.file(...)`'s own string outlives it.
+    const std::string field = tmp.file("ground.json");
     const std::vector<std::string_view> argv = {
-        content,        "terrain-synth", tmp.file("ground.json"), "--kind", "flat",
-        "--size",       "129",           "--spacing-mm",          "500",    "--origin-mm",
+        content,        "terrain-synth", field,          "--kind", "flat",
+        "--size",       "129",           "--spacing-mm", "500",    "--origin-mm",
         "-32000,-32000"};
     (void)view_test::run_program(std::span<const std::string_view>(argv.data(), argv.size()),
                                  synth_output);
@@ -538,9 +539,11 @@ TEST_CASE("engine-view: a live mask region under a world block takes the load's 
       (view.parent_path() / ("engine-content" + view.extension().string())).generic_string();
   std::string synth_output;
   {
+    // Held by name, as above.
+    const std::string field = tmp.file("steps.json");
     const std::vector<std::string_view> argv = {
-        content,  "terrain-synth", tmp.file("steps.json"), "--kind", "steps",
-        "--size", "129",           "--spacing-mm",         "250",    "--seed",
+        content,  "terrain-synth", field,          "--kind", "steps",
+        "--size", "129",           "--spacing-mm", "250",    "--seed",
         "0",      "--origin-mm",   "-16000,-16000"};
     (void)view_test::run_program(std::span<const std::string_view>(argv.data(), argv.size()),
                                  synth_output);
