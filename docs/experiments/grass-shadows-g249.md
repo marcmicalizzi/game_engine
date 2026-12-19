@@ -1107,7 +1107,7 @@ run-to-run figure; the cook's rung error and leaves; and the owner's walk of D b
 
 ## 12. The canopy's own attenuation (G250)
 
-**Written on 2026-12-16 without a compiler: not yet compiled or run.** Candidate (a) of section 3,
+**Written on 2026-12-16 without a compiler; built on MSVC on 2026-12-18 (batch 99) at its first build, its four mirror cases and its two device cases green; its fail-once and the pair are owed.** Candidate (a) of section 3,
 behind `renderer.sward.canopy_lai` (the canopy's leaf area index; 0, the default, is off).
 
 **What it does.** A field-kind pixel (the caster policy's `{false, 1, true}`: the sward, the
