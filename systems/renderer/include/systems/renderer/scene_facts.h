@@ -68,10 +68,8 @@ namespace engine::renderer {
 
 // Bumped when a record written before means something else now (a fact read by another rule, the
 // region's side, the key's terms). Part of the key, so an old record is never found, not refused.
-// Still 1 at R383 (batch 99: the step is another row's that night), which added `masked` and
-// `morphed` and renumbered the bits to keep the names in order: a record is read by its names, so
-// one written before reads both as false, and nothing reads them yet. The first reader of them
-// (R383's worker compiling the list) moves the version, unless a step has moved it since.
+// Still 1 since R383 added `masked` and `morphed`: a record is read by its names, so one written
+// before reads both as false, and nothing reads them yet; their first reader moves the version.
 inline constexpr u32 k_scene_facts_version = 1;
 // A region's side in world tiles (ADR-0087 decision 2: "a set of its tiles"). Part of the key
 // through the version, and written into the record for whoever reads it.
