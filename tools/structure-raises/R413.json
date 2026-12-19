@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R413",
+  "reason": "the experiments index gains the paragraph for the foliage reading, a new page (R413 to R417, G309, G310)",
+  "date": "2026-12-19",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/experiments/README.md": 558
+  }
+}
