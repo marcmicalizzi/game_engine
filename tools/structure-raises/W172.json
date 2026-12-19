@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W172",
+  "reason": "W172: the waves that stand over a channel's clasts, their root, band, height, fade above the cut, pattern and a bend's limit, worked on the water page for a riffle, a run and a pool; gpu_scene.cpp marks a channel's material with them",
+  "date": "2026-12-16",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.gpu_scene_cpp.lines": 5,
+    "page:docs/subsystems/water.md": 12723
+  }
+}

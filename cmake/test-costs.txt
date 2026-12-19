@@ -334,6 +334,7 @@ water refract_scene_tests.cpp 93  # b98-msvc-debug
 water wind_scene_tests.cpp 68  # b98-msvc-debug
 water swash_scene_tests.cpp 46  # b98-msvc-debug
 water water_scene_tests.cpp 36  # b98-msvc-debug
+water channel_relief_tests.cpp 40  # W172 estimate, 2026-12-16: three loads of the brook, to measure
 water channel_scene_tests.cpp 34  # b98-msvc-debug
 water live_body_scene_tests.cpp 12  # b98-msvc-debug
 water reflect_scene_tests.cpp 12  # b98-msvc-debug
