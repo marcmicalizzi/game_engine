@@ -558,7 +558,8 @@ TEST_CASE("engine-view: a live mask region under a world block takes the load's 
   REQUIRE(io::write_file(tmp.file("scene.json"), text) == io::Status::Ok);
   const Run run =
       run_view({"--scene", tmp.file("scene.json"), "--offscreen", "--frames", "2", "--width", "64",
-                "--height", "36", "--audio", "off", "--ddc", tmp.file("ddc")});
+                "--height", "36", "--audio", "off", "--ddc", tmp.file("ddc"), "--terrain-far",
+                "0"});
   if constexpr (!k_claim_both) {
     if (run.exit_code != 3) CHECK(run.exit_code == 1);
   } else if (run.exit_code == 3) {
