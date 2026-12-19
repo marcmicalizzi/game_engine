@@ -200,6 +200,8 @@ struct FileFacts {
   // R235: a material seen through.
   bool transmit = false;
   bool reflect = false;  // R263: by its factor alone
+  bool masked = false;   // R383: an alpha-tested material
+  bool morphed = false;  // R383: morph targets
 };
 
 bool equal_ignoring_case(std::string_view a, std::string_view b) noexcept {
@@ -241,6 +243,22 @@ void read_gltf_json(std::string_view text, FileFacts& out) {
   JsonValue root;
   if (!parse_json(text, root).ok) return;
   out.counted = true;  // a parsed file with no `materials` array has none of its own
+  // R383: morph targets as the import keeps them (gltf.cpp, `begin_mesh_morph`): a mesh's channels
+  // are its first primitive's targets. A mesh the default scene does not reach is still counted
+  // here, the one guess: a pipeline made for nothing (`deform_cache_main`), never one missing.
+  const JsonValue* meshes = root.find("meshes");
+  if (meshes != nullptr && meshes->is_array()) {
+    for (const JsonValue& mesh : meshes->as_array()) {
+      const JsonValue* primitives = mesh.is_object() ? mesh.find("primitives") : nullptr;
+      if (primitives == nullptr || !primitives->is_array() || primitives->as_array().empty())
+        continue;
+      const JsonValue& first = primitives->as_array()[0];
+      const JsonValue* targets = first.is_object() ? first.find("targets") : nullptr;
+      if (targets != nullptr && targets->is_array() && !targets->as_array().empty())
+        out.morphed = true;
+    }
+  }
+  const JsonValue* textures = root.find("textures");
   const JsonValue* materials = root.find("materials");
   if (materials == nullptr || !materials->is_array()) return;
   out.flags.resize(static_cast<u32>(materials->as_array().size()), 0u);
@@ -249,6 +267,24 @@ void read_gltf_json(std::string_view text, FileFacts& out) {
     if (asks_stochastic(material)) out.flags[index] = geometry::k_material_sampling_stochastic;
     out.flags[index] |= asks_projection(material);  // R236
     ++index;
+    // R383: alpha-tested as the import reads it: "MASK", or "BLEND" over a base colour texture
+    // whose image is the file's own `source` (gltf.cpp, `blend_read_as_mask`).
+    const JsonValue* alpha = material.is_object() ? material.find("alphaMode") : nullptr;
+    const JsonValue* look = material.is_object() ? material.find("pbrMetallicRoughness") : nullptr;
+    const JsonValue* base =
+        look != nullptr && look->is_object() ? look->find("baseColorTexture") : nullptr;
+    const f32 at =
+        base != nullptr && base->is_object() ? json_number(base->find("index"), -1.0f) : -1.0f;
+    const JsonValue* texture = textures != nullptr && textures->is_array() && at >= 0.0f &&
+                                       at < static_cast<f32>(textures->as_array().size())
+                                   ? &textures->as_array()[static_cast<u32>(at)]
+                                   : nullptr;
+    const JsonValue* source =
+        texture != nullptr && texture->is_object() ? texture->find("source") : nullptr;
+    const bool pictured = source != nullptr && source->is_number();
+    if (alpha != nullptr && alpha->is_string() &&
+        (alpha->as_string() == "MASK" || (alpha->as_string() == "BLEND" && pictured)))
+      out.masked = true;
     if (out.specular && out.transmit && out.foliage && out.reflect) continue;
     const JsonValue* ext = material.is_object() ? material.find("extensions") : nullptr;
     const JsonValue* sided = material.is_object() ? material.find("doubleSided") : nullptr;
@@ -379,6 +415,10 @@ void read_clusters(const std::string& path, u64 size, const MeshDeclarations& kn
   const geometry::ClusterFileSection* generator = nullptr;   // G237: what made it
   u64 materials = 0;
   for (const geometry::ClusterFileSection& section : sections) {
+    // R383: morph channels, which the load keeps (`ClusterMesh::morph_channels`).
+    if (section.kind == static_cast<u32>(geometry::ClusterSection::MorphChannels) &&
+        section.element_count != 0)
+      out.morphed = true;
     if (section.kind == static_cast<u32>(geometry::ClusterSection::Generator)) {
       generator = &section;
       continue;
@@ -441,6 +481,7 @@ void read_clusters(const std::string& path, u64 size, const MeshDeclarations& kn
         out.reflect =
             out.reflect || (geometry::decode_optional_image(m.metallic_roughness_image) < 0 &&
                             factor_reflects(m.roughness, sided, transmit, spread));
+        out.masked = out.masked || geometry::alpha_word_mode(m.alpha) == assets::k_alpha_mask;
       }
     }
   }
@@ -565,6 +606,8 @@ bool read_mesh_declarations(const std::string& path, MeshDeclarations& out,
   out.specular = out.specular || facts.specular;
   out.transmit = out.transmit || facts.transmit;  // R235
   out.reflect = out.reflect || facts.reflect;     // R263
+  out.masked = out.masked || facts.masked;        // R383
+  out.morphed = out.morphed || facts.morphed;     // R383
   // The file's own ask, then the scene's word over it in order (T150): the load's one rule.
   if (!facts.counted) {
     plain_stand_in(sampling, facts.flags);
@@ -774,7 +817,9 @@ DeclarationReads read_declarations(const Vector<MeshFileToRead>& files,
   // **The mesh files' declarations, on the worker and not on the load's thread** (renderer.md,
   // "The resolve compiles from the scene file"): one read a file, in the scene's order, until every
   // fact the key takes from them is known. A fact added to `MeshDeclarations` adds its term to
-  // `known` and its field to the worker's key; the loop stays the one pass.
+  // `known` and its field to the worker's key; the loop stays the one pass. R383's `masked`
+  // and `morphed` are not the key's, so they hold no read open: the facts record, which reads
+  // every file, carries them.
   const auto known = [through](const MeshDeclarations& d) {
     return d.specular && d.stochastic && d.foliage && d.projection && d.reflect &&
            (d.transmit || !through);
