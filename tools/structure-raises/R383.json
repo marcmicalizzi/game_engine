@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R383",
+  "reason": "R383: the pipeline list as descriptions, the facts record's masked and morphed with their guesses, and the hand-worked bound for compiling the list early",
+  "date": "2026-12-16",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 2428
+  }
+}

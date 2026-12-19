@@ -1,0 +1,305 @@
+// A scene's pipelines as descriptions (scene_pipeline_descs.h; renderer.md, "Where pipelines are
+// created"; roadmap R383). Every condition here was `SceneRenderer::create_pipelines`' own, read
+// off the same facts and settings: the creation now walks this list, and the off-device case holds
+// its names equal to `scene_pipeline_list`'s on every tier, so the hand-written list stays the
+// second witness it was.
+#include "resolve_classes.h"
+
+#include <domain/gfx/cluster_acceleration.h>
+#include <domain/gfx/cluster_cull.h>
+#include <domain/gfx/dispatch.h>
+#include <domain/gfx/gi_cache.h>
+#include <domain/gfx/visibility_resolve.h>
+#include <systems/renderer/gpu_scene.h>
+#include <systems/renderer/scene_pipeline_descs.h>
+
+#include <string>
+
+namespace engine::renderer {
+
+namespace {
+
+ScenePipelineDesc compute(ScenePipelineSlot slot, const char* module, const char* entry,
+                          u32 push_bytes, u8 index = 0) {
+  ScenePipelineDesc d;
+  d.slot = slot;
+  d.index = index;
+  d.kind = ScenePipelineKind::compute;
+  d.module = module;
+  d.entry = entry;
+  d.push_bytes = push_bytes;
+  return d;
+}
+
+// A graphics or mesh pipeline over the bindless set's layout, with no attachment yet.
+ScenePipelineDesc raster(ScenePipelineSlot slot, ScenePipelineKind kind, const char* module,
+                         const char* entry, const char* fragment_module,
+                         const char* fragment_entry) {
+  ScenePipelineDesc d;
+  d.slot = slot;
+  d.kind = kind;
+  d.module = module;
+  d.entry = entry;
+  d.fragment_module = fragment_module;
+  d.fragment_entry = fragment_entry;
+  return d;
+}
+
+// The same into the cascades' atlas: depth tested and written.
+ScenePipelineDesc into_atlas(ScenePipelineDesc d) {
+  d.depth_format = k_shadow_depth_format;
+  d.depth_test = true;
+  d.depth_write = true;
+  return d;
+}
+
+}  // namespace
+
+gfx::Specialization scene_fact_specialization(const ScenePipelineFacts& facts) noexcept {
+  return resolve_specialization(facts.foliage, facts.light_cap, facts.specular, false, false,
+                                facts.projection);
+}
+
+gfx::Specialization scene_gi_sample_specialization(const ScenePipelineFacts& facts,
+                                                   u32 diagnose) noexcept {
+  const u32 lamps = (diagnose & gfx::k_resolve_diagnose_hit_lamps) != 0u
+                        ? (gfx::k_resolve_diagnose_hit_lamps | gfx::k_resolve_diagnose_webs)
+                        : 0u;
+  return resolve_diagnosed(scene_fact_specialization(facts), diagnose & lamps);
+}
+
+Vector<ScenePipelineDesc> describe_scene_pipelines(const ScenePipelineFacts& facts,
+                                                   const ResolvedSettings& resolved,
+                                                   const ScenePipelineOptions& options,
+                                                   gfx::Format color_format) {
+  using Slot = ScenePipelineSlot;
+  using Kind = ScenePipelineKind;
+  Vector<ScenePipelineDesc> out;
+  // The mesh-shader pipelines only for a path that draws with them (`create_pipelines` says why).
+  const bool direct = resolved.direct;
+  const bool mesh_pipeline = !resolved.direct && !resolved.vertex_path && !resolved.ray_path &&
+                             resolved.settings.raster != RasterMode::Software;
+  const bool indexed = resolved.vertex_indexed;
+  if (resolved.deform_pass) {
+    const char* deform = facts.trail ? "deform_trail" : "deform";  // W222: chosen at the load
+    const char* alloc = facts.trail ? "deform_alloc_trail" : "deform_alloc";
+    const u32 params = sizeof(gfx::DeformParams);
+    const u32 places = sizeof(gfx::DeformAllocParams);
+    out.push_back(compute(Slot::deform, deform, "deform_main", params));
+    if (facts.morphed)
+      out.push_back(compute(Slot::deform_cache, deform, "deform_cache_main", params));
+    out.push_back(compute(Slot::deform_alloc_tiles, alloc, "deform_alloc_tiles_main", places));
+    out.push_back(compute(Slot::deform_alloc_scan, alloc, "deform_alloc_scan_main", places));
+    out.push_back(compute(Slot::deform_alloc_place, alloc, "deform_alloc_place_main", places));
+  }
+  if (resolved.reconstruction_inputs)
+    out.push_back(compute(Slot::motion, "motion", "motion_main", sizeof(u64)));
+  if (resolved.rt_chain) {
+    const char* records = facts.trail ? "clas_records_trail" : "clas_records";
+    const u32 params = sizeof(gfx::ClusterRecordParams);
+    const u32 references = sizeof(gfx::TlasReferenceParams);
+    out.push_back(compute(Slot::clas_chunks, "clas_chunks", "clas_chunks_main",
+                          sizeof(gfx::ClusterChunkParams)));
+    out.push_back(
+        compute(Slot::tlas_references, "tlas_references", "tlas_references_main", references));
+    out.push_back(compute(Slot::blas_compact, "tlas_references", "blas_compact_main", references));
+    // R321 (measurement only): the bucketing pass from the module that leaves the field kinds out.
+    const char* bucket = facts.trail ? "clas_records_trail_field_out" : "clas_records_field_out";
+    out.push_back(compute(Slot::records, resolved.trace_field_out ? bucket : records,
+                          "records_main", params));
+    // The ranges and the emit pass in their plain variants, and — with a cache — the cached ones
+    // beside them (R106).
+    const u8 variants = static_cast<u8>(facts.rt_cache ? 2 : 1);
+    for (u8 v = 0; v < variants; ++v) {
+      const bool plain = v == 0;
+      out.push_back(compute(Slot::record_count, records,
+                            plain ? "ranges_count_main" : "ranges_count_cached_main", params, v));
+      out.push_back(compute(Slot::record_ranges, records,
+                            plain ? "ranges_main" : "ranges_cached_main", params, v));
+      out.push_back(compute(Slot::record_keep_cut, records, "keep_cut_main", params, v));
+      out.push_back(compute(Slot::record_keep_ties, records, "keep_ties_main", params, v));
+      out.push_back(compute(Slot::record_keep_fine, records, "keep_fine_main", params, v));
+      out.push_back(compute(Slot::record_kept_count, records,
+                            plain ? "ranges_kept_count_main" : "ranges_kept_count_cached_main",
+                            params, v));
+      out.push_back(compute(Slot::record_kept, records,
+                            plain ? "ranges_kept_main" : "ranges_kept_cached_main", params, v));
+      out.push_back(
+          compute(Slot::record_emit, records, plain ? "emit_main" : "emit_cached_main", params, v));
+    }
+    // The resident cluster structure cache's four passes, from the same module.
+    if (facts.rt_cache) {
+      const char* entries[4] = {"cache_scan_main", "cache_evict_main", "cache_assign_main",
+                                "cache_references_main"};
+      for (u8 k = 0; k < 4; ++k)
+        out.push_back(compute(Slot::cache, records, entries[k], params, k));
+    }
+  }
+  // A streamed world's pair-table expansion.
+  if (facts.dynamic) {
+    const u32 params = sizeof(PairExpandParams);
+    out.push_back(compute(Slot::pair_expand, "pair_expand", "pair_expand_main", params));
+    out.push_back(compute(Slot::pair_shift, "pair_expand", "pair_shift_main", params));
+    out.push_back(compute(Slot::pair_expand_runs, "pair_expand", "pair_expand_runs_main", params));
+  }
+  if (resolved.ray_path) {
+    // R298: the tie count's entry where the measurement is on (renderer.trace.tie_count).
+    ScenePipelineDesc trace =
+        compute(Slot::trace, "ray_visibility",
+                resolved.trace_tie_count ? "trace_count_main" : "trace_main", sizeof(u64));
+    trace.bindless_set = true;
+    out.push_back(trace);
+  }
+  // The half-rate sun pass (R126), and R283's sun pass where the resolve's word asks for it, told
+  // whether the resolve shades water by the water's model.
+  if (resolved.shadows) {
+    ScenePipelineDesc half =
+        compute(Slot::half_sun, "resolve_half_sun", "half_sun_main", sizeof(u64));
+    half.bindless_set = true;
+    half.specialization = scene_fact_specialization(facts);
+    out.push_back(half);
+    if ((options.diagnose & gfx::k_resolve_diagnose_sun_pass) != 0u) {
+      ScenePipelineDesc sun = half;
+      sun.slot = Slot::sun_pass;
+      sun.entry = "sun_pass_main";
+      sun.specialization = resolve_diagnosed(scene_fact_specialization(facts),
+                                             facts.water ? gfx::k_resolve_diagnose_pass_water : 0u);
+      out.push_back(sun);
+    }
+  }
+  // Indirect light (R69): the terrain module where the scene has terrain layers.
+  if (resolved.gi_mode != GiMode::Off) {
+    const char* gi = facts.terrain ? "gi_update_terrain" : "gi_update";
+    ScenePipelineDesc sample =
+        compute(Slot::gi_sample, gi, "gi_sample_main", sizeof(gfx::GiStepPush));
+    sample.bindless_set = true;
+    sample.specialization = scene_gi_sample_specialization(facts, options.diagnose);
+    out.push_back(sample);
+    ScenePipelineDesc fold = compute(Slot::gi_fold, gi, "gi_fold_main", sizeof(gfx::GiStepPush));
+    fold.bindless_set = true;
+    out.push_back(fold);
+  }
+  // The picture's vertex draw: indexed where the device allows it (its own module, and a fallback
+  // with `cluster_vertex`'s fragment stage), the capacity draw otherwise.
+  const char* vertex_module = indexed ? "cluster_vertex_indexed" : "cluster_vertex";
+  const ScenePipelineDesc vertex = raster(
+      Slot::vertex, Kind::graphics, vertex_module, indexed ? "vs_cluster_indexed" : "vs_cluster",
+      vertex_module, indexed ? "fs_visibility_indexed" : "fs_visibility");
+  if (indexed) {
+    out.push_back(raster(Slot::vertex_fallback, Kind::graphics, "cluster_vertex_indexed",
+                         "vs_cluster_fallback", "cluster_vertex", "fs_visibility"));
+    out.push_back(
+        compute(Slot::expand, "vertex_expand", "expand_main", sizeof(gfx::VertexExpandParams)));
+  }
+  if (direct) {
+    ScenePipelineDesc d =
+        raster(Slot::direct, Kind::mesh, "cluster_mesh", "mesh_main", "cluster_mesh", "fs_color");
+    d.color_format = color_format;
+    d.depth_format = gfx::Format::D32Sfloat;
+    d.depth_test = true;
+    d.depth_write = true;
+    out.push_back(d);
+  }
+  if (mesh_pipeline) {
+    out.push_back(raster(Slot::hardware, Kind::mesh, "cluster_mesh", "mesh_main", "cluster_mesh",
+                         "fs_visibility"));
+  }
+  // The cascaded maps: the picture's own rasterizer with no fragment stage.
+  if (resolved.csm) {
+    if (mesh_pipeline) {
+      out.push_back(into_atlas(
+          raster(Slot::shadow, Kind::mesh, "cluster_mesh", "mesh_main", nullptr, nullptr)));
+    } else {
+      // No fragment stage; the entry the picture's draw names is kept, so the device's request
+      // (`entries`, device.cpp) is the one it was before R383, and so is any cache keyed by it.
+      out.push_back(into_atlas(raster(Slot::shadow, Kind::graphics, vertex.module, vertex.entry,
+                                      nullptr, vertex.fragment_entry)));
+      if (indexed) {
+        out.push_back(
+            into_atlas(raster(Slot::shadow_fallback, Kind::graphics, "cluster_vertex_indexed",
+                              "vs_cluster_fallback", nullptr, vertex.fragment_entry)));
+      }
+    }
+  }
+  // The masked variants, only for a scene with an alpha-tested material.
+  if (facts.masked && (mesh_pipeline || resolved.vertex_path)) {
+    if (mesh_pipeline) {
+      out.push_back(raster(Slot::hardware_masked, Kind::mesh, "cluster_mesh", "mesh_main_masked",
+                           "cluster_mesh", "fs_visibility_masked"));
+      if (resolved.csm) {
+        out.push_back(into_atlas(raster(Slot::shadow_masked, Kind::mesh, "cluster_mesh",
+                                        "mesh_main_masked", "cluster_mesh", "fs_mask_depth")));
+      }
+    } else if (indexed) {
+      const char* m = "cluster_vertex_indexed";
+      out.push_back(raster(Slot::vertex_fallback_masked, Kind::graphics, m,
+                           "vs_cluster_fallback_masked", m, "fs_visibility_fallback_masked"));
+      out.push_back(raster(Slot::vertex_masked, Kind::graphics, m, "vs_cluster_indexed_masked", m,
+                           "fs_visibility_indexed_masked"));
+      if (resolved.csm) {
+        out.push_back(into_atlas(raster(Slot::shadow_masked, Kind::graphics, m,
+                                        "vs_cluster_indexed_masked", m, "fs_mask_depth_indexed")));
+        out.push_back(
+            into_atlas(raster(Slot::shadow_fallback_masked, Kind::graphics, m,
+                              "vs_cluster_fallback_masked", m, "fs_mask_depth_fallback")));
+      }
+    } else {
+      const char* m = "cluster_vertex";
+      out.push_back(raster(Slot::vertex_masked, Kind::graphics, m, "vs_cluster_masked", m,
+                           "fs_visibility_masked"));
+      if (resolved.csm) {
+        out.push_back(into_atlas(raster(Slot::shadow_masked, Kind::graphics, m, "vs_cluster_masked",
+                                        m, "fs_mask_depth")));
+      }
+    }
+  }
+  // What every renderer makes: the picture's vertex draw, the software rasterizer, the fold, the
+  // cull pass's entries and the Hi-Z.
+  out.push_back(vertex);
+  out.push_back(compute(Slot::software, "cluster_sw_raster", "sw_raster_main",
+                        sizeof(gfx::ClusterDrawParams)));
+  out.push_back(compute(Slot::fold, "fold_args", "fold_args_main", sizeof(gfx::FoldArgsParams)));
+  const u32 word = sizeof(u64);
+  out.push_back(
+      compute(Slot::cull, "cluster_cull", indexed ? "cull_vertex_main" : "cull_main", word));
+  out.push_back(compute(Slot::cull_instances, "cluster_cull", "cull_instances_main", word));
+  out.push_back(compute(Slot::cull_items, "cluster_cull",
+                        indexed ? "cull_items_vertex_main" : "cull_items_main", word));
+  out.push_back(compute(Slot::mesh_bounds, "cluster_cull", "mesh_bounds_main", word));
+  out.push_back(compute(Slot::cull_nodes, "cluster_cull", "cull_nodes_main", word));
+  out.push_back(
+      compute(Slot::cull_node_instances, "cluster_cull", "cull_node_instances_main", word));
+  out.push_back(compute(Slot::cull_node_measure, "cluster_cull", "cull_node_measure_main", word));
+  out.push_back(compute(Slot::cull_node_guard, "cluster_cull", "cull_node_guard_main", word));
+  out.push_back(compute(Slot::hiz, "hiz_build", "hiz_build_main", sizeof(gfx::HizParams)));
+  // The resolve's one draw, unless the renderer is made to draw by class (R151): its module and
+  // specialization from the one choice (`resolve_pipeline_choice`).
+  const ResolveClassMode mode = resolve_class_mode_for(options.classes, facts.masked);
+  if (resolve_one_draw_built(mode) || direct) {
+    const ResolvePipelineChoice choice =
+        resolve_pipeline_choice(facts, resolved.shadows, options.diagnose);
+    ScenePipelineDesc resolve = raster(Slot::resolve, Kind::graphics, choice.module,
+                                       "vs_fullscreen", choice.module, "fs_resolve");
+    resolve.color_format = color_format;
+    resolve.specialization = choice.specialization;
+    out.push_back(resolve);
+  }
+  return out;
+}
+
+ScenePipeline scene_pipeline_of(const ScenePipelineDesc& desc) {
+  ScenePipeline p;
+  p.shader = desc.module;
+  p.entry = desc.entry;
+  if (desc.fragment_module != nullptr) {
+    if (std::string(desc.fragment_module) != p.shader) {
+      p.shader += '+';
+      p.shader += desc.fragment_module;
+    }
+    p.entry += '/';
+    p.entry += desc.fragment_entry;
+  }
+  return p;
+}
+
+}  // namespace engine::renderer
