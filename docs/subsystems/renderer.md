@@ -6395,11 +6395,11 @@ the conifers have had a star of their own since G120 ([flora](flora.md#the-conif
 **How it casts** (ADR-0059 decision 4). The far forest carries no caster policy and casts as any
 rigid instance: under traced shadows its drawn clusters are in the ray tracing chain and cast, and
 its trees shadow each other and the far ground; the cascades take it where their frusta reach it,
-which past the ring is the two farthest (their light-space boxes reach past their far splits). **Untraced was the intent, and is not possible
-today**: `GpuScene::place_instances` sets a moved instance's flags from its placement alone
-(`set_instance_placement`), so a policy's bits — and `k_instance_static_rt` — would be gone after
-the first hand-off and the far forest would be traced or not by when its tile last moved. The same
-loses an untraced actor's policy when a game moves it; the fix is that file's (reported).
+which past the ring is the two farthest (their light-space boxes reach past their far splits). **Untraced was the intent, and is a
+choice not yet made**: since 2026-10-31 `GpuScene::place_instances` keeps every flag but the
+uniform-scale bit across a move, so a policy would survive the hand-off. What is missing is a
+writer of the far tiles' bits and a light to replace the rays
+([R412's grounding](../experiments/far-stand-reflectance-grounding.md)).
 
 **The derived-data entry.** Each far tile is `<ddc>/far_forest/<key>.far` (`k_far_forest_version`), **A hit names only its tile's parts** (T194): every cluster's part index is compared with the tile's part count as it is; the count of parts used was `p + 1`, which wrapped to 0 for an index of 0xFFFFFFFF and took the entry as a hit ("far forest hostile: a cached tile naming a part past its tile's is rebuilt"). **And its clusters stay in its streams** (T198, the class T187 mended for `.clusters` files): a cluster whose vertex or triangle run leaves its stream, a triangle naming a vertex its cluster lacks, or a quantized stream that is not three coordinates a vertex (with its one pad word) makes the entry a miss, built again ("far forest hostile: a cached tile whose cluster leaves its streams is rebuilt").
 its DAG's streams and the part of every cluster, keyed by the version, the tile, the world's tile

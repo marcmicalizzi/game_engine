@@ -1,10 +1,11 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "R412",
-  "reason": "R412: the experiments index gains its row for far-stand-reflectance-grounding.md, the far stand's grounding and measurement design (one row)",
-  "date": "2026-12-18",
+  "reason": "R412: the experiments index gains its row for far-stand-reflectance-grounding.md, the far stand's grounding and measurement design (one row). 2026-12-19, after its reading: the row says the untraced stand-in moved to the rasterized path and the paper's numbers are not yet checked a second time; renderer.md's stale sentence on the far forest's policy bits is replaced by a shorter one",
+  "date": "2026-12-19",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/experiments/README.md": 601
+    "page:docs/subsystems/renderer.md": -72,
+    "page:docs/experiments/README.md": 680
   }
 }

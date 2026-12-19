@@ -22,8 +22,14 @@ forest needs exist (`gfx::k_instance_untraced`, bit 6, R110: drawn, out of every
 the cascade bits 2 to 4), and the far tiles simply carry none: a far tile's mesh has no generator
 section, so `mesh_caster_policy` gives it 0 and it is traced and cascaded as any rigid instance.
 The renderer page's "Untraced was the intent, and is not possible today" is stale on that point.
-What an untraced far forest still lacks is a decision, not a mechanism: which bits the far tiles
-take, and what lights them instead, which is this page.
+What an untraced far forest still lacks is one write and a decision. The write: nothing sets a far
+tile's bits today (its `SourceMesh` has no species, `far_forest.cpp`'s `make_source`, so
+`mesh_caster_policy` gives 0), so the switch ORs them into the far tiles' instances beside
+`mesh_policy_` in `GpuScene::create`, found by `FarForestData::tiles[].instance` and never by a
+mesh's name. The decision: which bits they take, and what lights them instead, which is this page.
+ADR-0059 is Proposed, and its first "Revisit when" line (`place_instances` keeps the policy bits)
+has been met since 2026-10-31: when the switch's default changes, its decision 4 is updated there
+while it is Proposed, or superseded by a new ADR if it has been accepted by then.
 
 ## The sources, and how far each was read
 
@@ -32,7 +38,7 @@ take, and what lights them instead, which is this page.
 | Bruneton, E. and Neyret, F., *Real-time Realistic Rendering and Lighting of Forests*, Computer Graphics Forum 31(2pt1), 373–382, 2012 | **in full**, the owner's copy as extracted text (some symbols lost in the extraction) | doi 10.1111/j.1467-8659.2012.03016.x; HAL hal-00650120 |
 | Wanner, W., Strahler, A. H. et al., *Global retrieval of bidirectional reflectance and albedo over land from EOS MODIS and MISR data: theory and algorithm*, J. Geophys. Res. 102(D14), 17143–17161, 1997 | **in full** as text (UCL Discovery's copy, item 1337845); its equations came through garbled | doi 10.1029/96JD03295 |
 | Lucht, W., Schaaf, C. B. and Strahler, A. H., *An algorithm for the retrieval of albedo from space using semiempirical BRDF models*, IEEE TGRS 38(2), 977–998, 2000 | **text in full**; its equations (39)–(44), the LiSparse-R kernel, are images the text extraction does not carry | doi 10.1109/36.841980 |
-| Jiao, Z., Schaaf, C. B. et al. (with Li, X. and Strahler, A. H.), *A method for improving hotspot directional signatures in BRDF models used for MODIS* | **in full**, the author manuscript on NASA NTRS | NTRS 20170002736 |
+| Jiao, Z., Schaaf, C. B. et al. (with Li, X. and Strahler, A. H.), *A method for improving hotspot directional signatures in BRDF models used for MODIS*, *Remote Sensing of Environment*, 2016 (the year and journal as a search index gives them; volume and pages to be checked before a C₁ or C₂ is pinned) | **in full**, the author manuscript on NASA NTRS | NTRS 20170002736 |
 | Strahler, A. H., *Geometric-optical modeling of a conifer forest canopy* (progress report, Hunter College) | **in full** (three pages) | NTRS 19860004330, the work published as Li and Strahler 1985 |
 | Li, X. and Strahler, A. H., *Geometric-optical modeling of a conifer forest canopy*, IEEE TGRS GE-23(5), 705–721, 1985 | **not reached** (no open copy); only the report above | doi 10.1109/TGRS.1985.289389 |
 | Li, X. and Strahler, A. H., *Geometric-optical bidirectional reflectance modeling of a conifer forest canopy*, IEEE TGRS GE-24(6), 906–919, 1986 | **abstract only**, as an index reports it | doi 10.1109/TGRS.1986.289706 |
@@ -47,6 +53,16 @@ So the equations below are the published model as the sources I could read state
 Bruneton and Neyret write it in their own notation; where a formula was read in neither (the
 overlap's closed form, the dense kernel), it is written in its standard published form and marked,
 to be checked against Wanner et al. 1995 or the ATBD before a number is pinned.
+
+**Numbers taken from a paper by this page's writer and not yet checked a second time** (the page's
+reader could reach neither text: HAL and the publisher refused Bruneton and Neyret, and Jiao et
+al.'s manuscript would not extract): from Bruneton and Neyret, the tables' 131 kB, the hotspot
+term's a₁ = 0.2 and a₂ = 20, the switch where a tree is about 3 pixels, and the shade's 0.6 ms of a
+30 ms frame; from Jiao et al., C₁ from 0.3 to 1.2, C₂ from 1° to 6°, the optimum of 0.4 and 4.5°,
+and Bréon et al. 2002's 1° to 2°. They stay as read, marked † where they stand below; none is
+pinned until a second reading confirms it. Bréon et al. 2002, Chen and Cihlar 1997 and Liang and
+Strahler 1993 are not in the table above: their numbers are second-hand, through Jiao et al. and
+Bruneton and Neyret.
 
 ## The geometric-optical model
 
@@ -114,10 +130,10 @@ the formula, not a source's number) — a broad brightening away from the sun, w
 forest's "brighter facing away from the sun". The leaves' is narrow and is not in the model at
 all: Jiao et al. (read) fit it as a factor (1 + C₁ e^(−ξ/C₂)) on the volume kernel, after Chen and
 Cihlar 1997, over POLDER's data with C₁ from 0.3 to 1.2 and C₂ from 1° to 6° (an optimum of C₁ 0.4,
-C₂ 4.5° on one tile), and cite Bréon et al. 2002's factor with a characteristic angle ξ₀ of 1° to
-2°, 1.5° typical; Jiao et al. also find the kernel's h/b and b/r barely move the hotspot across
+C₂ 4.5° on one tile)†, and cite Bréon et al. 2002's factor with a characteristic angle ξ₀ of 1° to
+2°, 1.5° typical†; Jiao et al. also find the kernel's h/b and b/r barely move the hotspot across
 their reasonable range. Bruneton and Neyret's hotspot term F = 1 − a₁[1 − exp(−a₂ ξ)] is the same
-shape, with a₁ = 0.2 and a₂ = 20 (a width of 1/a₂ rad, 2.9°) in their comparison with Liang and
+shape, with a₁ = 0.2 and a₂ = 20† (a width of 1/a₂ rad, 2.9°) in their comparison with Liang and
 Strahler 1993's radiative-transfer plots.
 
 **Where it fails**, as the sources say it:
@@ -152,7 +168,7 @@ which removes the Poisson, spheroid and opacity assumptions at once:
 - **D(λ′)**, 1D: the ground's sky visibility under the stand, an integral of G over the hemisphere.
 - **E(θ_v, λ′)**, 2D: the crowns' sky visibility averaged over their seen part.
 
-Eight densities and sixteen of each angle, about 10 minutes on a GTX 470, **131 kB in all** for one
+Eight densities and sixteen of each angle, about 10 minutes on a GTX 470, **131 kB in all**† for one
 tree model, aspect, distribution law and foliage density (which is about two bytes an entry over
 2 × 16³ × 8 + 8 + 16 × 8 entries: my arithmetic). A spatially varying aspect adds a dimension to D
 and E only, since G and T are taken on rescaled trees. At run time a far pixel is eq. 13:
@@ -162,11 +178,11 @@ L = k_g Ī_g + (k_g + k_ḡ) J̄_g + (1 − k_g − k_ḡ) [ (k_t/(k_t + k_t̄))
 with Ī the sun's part over the lit part and J̄ the sky's over the seen part, from the same lighting
 as their near trees, so the two models agree in the mean. Around it: a coverage map of one small
 disk a tree, so that the far shade puts crowns where the trees stand (λ replaced by δ(x)/A); the
-switch from trees to the shade **where a tree is about 3 pixels**; smoothstep transitions inside each
+switch from trees to the shade **where a tree is about 3 pixels**†; smoothstep transitions inside each
 model and between them; and one coverage mask a tree, since a shared mask covers a rather than
 1 − (1 − a)ⁿ (noted on R156). Their check is the one R412 puts first (their Fig. 7): a patch's
 radiance against distance at several view directions, as a ratio to the near value, close to 1;
-the shade cost 0.6 ms of a 30 ms frame at 1024 × 768.
+the shade cost 0.6 ms of a 30 ms frame at 1024 × 768†.
 
 ## What a far tile already holds
 
@@ -204,8 +220,8 @@ distance flown; and the same pose's ratio between configurations, so that each h
 the far forest traced, untraced and absent can be read off one table.
 
 **The scenes, the engine's own.** (1) **A dense stand**, written by the flight beside its outputs:
-`content/test-scenes/streamed-forest`'s four species (`content/flora/oak`, `birch`, `spruce-tall`,
-`spruce-young`), its 32 m tiles and four rings (48, 192, 512, 1,088 m), but 9,000 trees on a disc
+`content/test-scenes/streamed-forest`'s four species (`content/flora/oak.flora.json`,
+`birch.flora.json`, `spruce-tall.flora.json`, `spruce-young.flora.json`), its 32 m tiles and four rings (48, 192, 512, 1,088 m), but 9,000 trees on a disc
 of 400 m (λ ≈ 0.018 m⁻², m near 1 for 4 m crowns) over all but flat `Waves` ground, so the patch is
 a plane and the reducer's projection exact. (2) **`streamed-forest` itself**, read as it is: 3,000
 trees on 950 m, λ ≈ 0.001 m⁻², the sparse end. Neither names a sky, so `--sun 0,30` sets the sun
@@ -225,13 +241,15 @@ with the world's ring completed there before the picture (read in `apps/engine_v
 
 **The configurations**, every one `--offscreen --width 3840 --height 2160 --present-format linear`
 (the exposed radiance before any curve, as an EXR), `--sun 0,30`, the derived data and materials
-named, accumulation off (no temporal sampling in a measurement):
+named, accumulation off (no temporal sampling in a measurement). Every flight, the timing flight
+included, is at native 3840 × 2160 with no upscaler or reconstruction (owner, 2026-11-14).
 
 | Name | Flags | What it is |
 |---|---|---|
 | traced | `--raster rt --shadows rt`, micromaps on | today's far forest: traced, cascaded |
 | far-off | the same, `--far-forest off` | nothing past the ring |
-| untraced-proxy | `--raster rt --shadows hybrid --shadow-ray-distance 1050 --shadow-ray-band 0 --shadow-distance 1050` | nothing past 1,050 m casts: a stand-in for an untraced far forest, until the far tiles can carry the policy bits (then a flag of their own replaces it); it also unshadows the outer ring's last tile and any far relief |
+| traced-hw | `--raster hw --shadows rt` | the rasterized picture with traced shadows: the reference the untraced proxy is read against |
+| untraced-proxy | `--raster hw --shadows hybrid --shadow-ray-distance 1050 --shadow-ray-band 0 --shadow-distance 1050`, read against a `--raster hw --shadows rt` run of the same poses | no receiver past 1,050 m is shadowed: a stand-in for an untraced far forest's far ground and crowns, until the far tiles can carry the policy bits (then a flag of their own replaces it). It runs only on the rasterized path, because on the ray path `--shadows hybrid` is rays alone (`resolve_settings`). It keeps a far tree's shadow on a receiver nearer than 1,050 m, which an untraced far forest would not, and it unshadows the outer ring's last tile and any far relief |
 | csm | `--raster hw --shadows csm` | the raster path's far forest, in the two farthest cascades |
 | traced-bounce | traced, with `renderer.gi.mode=bounce` and its guide | the owner's lighting, for the ratio with the bounce in it |
 
@@ -246,7 +264,7 @@ star from 868 m) — so a step between two rows that straddle a boundary is that
 reducer writes a CSV and a Markdown table and keeps, of each configuration's EXRs, only the four
 the row's acceptance wants (the hotspot set and the into-the-sun set, nearest and at 1,280 m); a
 4K half-float EXR is tens of megabytes, and the whole flight's would be tens of gigabytes.
-A second, short flight times the far forest's cost (traced, untraced-proxy, csm: the δ 30°, β 90°
+A second, short flight times the far forest's cost (traced, traced-hw, untraced-proxy, csm: the δ 30°, β 90°
 poses past 1,280 m held 2 s, `--benchmark` with three repeats and `--wait-quiet`), and the reducer
 copies the GPU medians of its summary.
 
@@ -262,8 +280,10 @@ from a checkout's root with `msvc-release` built, every configuration's argument
 scene, the path, the runs and the per-configuration reduction; `r412-reduce.ps1`, the reducer (its
 EXR reader is C# compiled by `Add-Type`, ZIP and uncompressed scanline files). What was not checked
 because nothing ran: that a scene outside the checkout reads meshes by absolute path, that marker
-captures honour `--present-format linear` as `--capture` does, that `--shadows hybrid` runs under
-`--raster rt`, the exact tunable names for accumulation and the bounce, and the summary's field
+captures honour `--present-format linear` as `--capture` does (that `--shadows hybrid` is rays
+alone under `--raster rt` was found on reading, `settings.cpp`'s `resolve_settings`, and the
+proxy moved to `--raster hw`; the flight's files written on 2026-12-18 still fly it under
+`--raster rt` and are to be changed to the table above before they run), the exact tunable names for accumulation and the bounce, and the summary's field
 names; each is a line the builder reads in the first run's log. The dense stand's load is the
 memory cost to watch: `turnover.json`'s 30,000 trees and scatter took 35 GB of commit.
 
@@ -289,12 +309,12 @@ mechanism above), and the resolve lights what the rays no longer reach:
   `WorldCell` is), in a grid of record indices over the far forest's tile bounds.
 - **`shade`** (a later step, and the owner's to choose, below): past the distance where a tree is
   about 3 pixels a far tile is not drawn, and its ground pixel takes eq. 13 whole, with G, T, D and E
-  measured once per species mix on the near forms — the engine's version of the paper.
+  measured once per mesh mix (`FarTileMix`) on the near forms — the engine's version of the paper.
 
 **What it holds resident** (estimates, at the v23 region's 1,812 far tiles): a tile's record of
 32 bytes (its plane, λ, E[r²], the mix's crown ratios packed, its table index), 58 kB; the grid,
 4 bytes a tile over the forest's bounds, a few kB; a mesh's crown record, 16 bytes over 251 meshes,
-4 kB; the E₃ table, 256 bytes. `shade` adds 131 kB a table set (the paper's size), a few sets a
+4 kB; the E₃ table, 256 bytes. `shade` adds 131 kB† a table set (the paper's size), a few sets a
 world. Nothing that grows with the screen.
 
 **What a pixel costs** (an estimate, not a measurement): a record and a grid read, three tangents
@@ -302,9 +322,13 @@ from cosines, one arccosine and its sine, two exponentials and a table read — 
 hundred instructions on the far pixels alone. At 3840 × 2160 with every pixel a far one, 8.3 M
 pixels × ~100 instructions is about 1 × 10⁹ lane-instructions, some tens of microseconds of an RTX
 5090's arithmetic, and plausibly 0.05 to 0.1 ms with its memory traffic; a frame with a third of its
-pixels far, a third of that. Against it the untraced far forest saves its shadow rays and its
-structures (the v23 frames drew 30,000 to 56,000 far pairs, every one in the per-frame chain under
-traced shadows) and its cascade draws (0.16 to 0.32 ms at 1080p, the far forest's measurement). The
+pixels far, a third of that. Against it the untraced far forest saves its caster entries and every
+shadow ray's hits on it. In a frame whose picture is rasterized it also saves its drawn entries in
+the per-frame chain; in a traced-primary frame (`--raster rt`) those stay, because the primary rays
+must meet it (`k_cluster_records_untraced_drawn`). It also saves its cascade draws (0.16 to 0.32 ms
+at 1080p, the far forest's measurement). The far tiles held 30,000 to 56,000 pairs before the cull
+at the v23 poses, and they added 8,060 to 27,348 visible pairs to a traced frame (the ridge's and
+the south lake's, [far forest](far-forest-2026-10-31.md)'s rt rows). The
 flight's cost column is what turns this into a number.
 
 **What stays open until the flight**: whether the step exists at all (the far forest traced may
@@ -319,12 +343,18 @@ a plane of 15–30° is the next flight).
 
 1. **Past the ring, should far trees keep their own shadows or take the stand's average?** Kept
    (traced, as today), the far stand shows each crown's shadow blotch out to the horizon and costs
-   its rays and structures every frame; averaged (`statistics`), no far tree casts, the stand's mean
-   brightness by bearing, the hotspot and the dark ground under the crowns are kept by formula for
-   about 0.05–0.1 ms at 4K, and the blotches go. Recommended: decide on the flight's table; if the
-   untraced ratio departs, `statistics` past the ring.
+   its shadow rays and its share of the ray tracing structures every frame; averaged (the
+   `statistics` setting), no far tree casts a shadow, while the stand's mean brightness by bearing,
+   the bright patch facing away from the sun and the dark ground under the crowns are kept by
+   formula, for an estimated 0.05–0.1 ms at 3840 × 2160 (an estimate from instruction counts;
+   nothing has been measured), and the blotches go. Recommended: decide on the flight's table; if
+   the untraced stand's brightness departs from the traced one's, use `statistics` past the ring.
 2. **Past the distance where a tree is about 3 pixels (about 15 km for a 20 m tree at 4K), should a
-   stand be drawn as shade on the ground with no tree at all?** Yes removes the masked cards that
-   shimmer there and cost the traced path most (R156), and loses the trees' silhouettes on far
-   ridgelines; no keeps the crosses. Recommended: yes, as `shade`, but only once a world is larger
-   than the proof of concept's 2 km region, which today never draws that far.
+   stand be drawn as shade on the ground with no tree at all?** Yes removes the masked leaf cards
+   that shimmer at that distance without temporal sampling and cost the traced path most (roadmap
+   row R156, `docs/roadmap.md`), and loses the trees' silhouettes on far ridgelines; no keeps the
+   far trees as the flat crossed cards they are drawn as today. Its frame cost here is not estimated
+   (the paper's own figure, 0.6 ms of a 30 ms frame at 1024 × 768, is not yet checked a second
+   time); it holds about 131 kB of tables a mix of meshes, the paper's size.
+   Recommended: yes, as a later `shade` setting, but only once a world is larger than the proof of
+   concept's 2 km region, which today never draws that far.
