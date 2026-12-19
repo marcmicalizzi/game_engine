@@ -262,7 +262,11 @@ static const uint k_max_light_cap_rays = 8u;
 // `sun_pass_main`) where it traced a ray, and the picture is the same. The fifth is set on the sun
 // pass's own pipeline alone: the resolve it feeds shades water by the water's model, which asks its
 // own rays, so the pass asks none for a water pixel.
+// R384's measurement module declares it before its includes, so the layered ground's parts
+// (terrain_material.slang, TERRAIN_PARTS_OUT) can read it; every other module declares it here.
+#ifndef RESOLVE_DIAGNOSE_DECLARED
 [vk::constant_id(283)] const uint k_resolve_diagnose = 0u;
+#endif
 static const uint k_diagnose_sun = 1u;
 static const uint k_diagnose_lights = 2u;
 static const uint k_diagnose_hits = 4u;

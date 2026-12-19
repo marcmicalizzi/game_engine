@@ -305,6 +305,7 @@ renderer deform_dense_tests.cpp 1  # b98-msvc-debug
 renderer exposure_model_tests.cpp 1  # b98-msvc-debug
 renderer far_tile_tests.cpp 1  # b98-msvc-debug
 renderer formation_scene_tests.cpp 1  # b98-msvc-debug
+renderer ground_parts_tests.cpp 1  # estimate, R384 2026-12-16: CPU only, a source read
 renderer hostile_scene_tests.cpp 1  # b98-msvc-debug
 renderer imported_streams_tests.cpp 1  # b98-msvc-debug
 renderer micromap_cache_tests.cpp 1  # b98-msvc-debug

@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R384",
+  "reason": "R384: a measurement module of the layered ground's parts, in the tests' shader set and drawn by no engine binary",
+  "date": "2026-12-16",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "gfx.resolve_modules": 1
+  }
+}

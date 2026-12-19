@@ -150,7 +150,11 @@ engine_shaders(NAME gfx_tests
           shaders/terrain_mask_probe.slang shaders/deform_alloc_reference.slang
           shaders/formation_probe.slang
           # R303: the pool pass at its old group width, held to the shipped module's bytes.
-          shaders/deform_group128.slang)
+          shaders/deform_group128.slang
+  # R384: the layered ground's parts as measurement folds, a resolve module no engine binary
+  # embeds or draws; a flight swaps its SPIR-V in by a --shaders manifest. Compiled as the resolve's
+  # own twenty are (LARGE_FUNCTION_SOURCES), so it is the drawn variant's program at word 0.
+  LARGE_FUNCTION_SOURCES shaders/visibility_resolve_rt_terrain_stochastic_parts.slang)
 if(TARGET engine_gfx_tests)
   target_sources(engine_gfx_tests PRIVATE tests/compute_tests.cpp tests/frame_tests.cpp
                                           tests/device_memory_tests.cpp tests/image_chunks_tests.cpp

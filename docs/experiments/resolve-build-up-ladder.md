@@ -101,7 +101,7 @@ Which term of the land's shader takes it past the instruction caches, and does t
 
 ## What is not here yet
 
-- The driver binaries of the land's rungs on the binary that was flown, and the ground's own parts: its layers' blend, its detail and its projection (R384).
+- The driver binaries of the land's rungs on the binary that was flown, and the ground's own parts: its layers' blend, its detail and its projection. The instrument for the parts and the two splits sized from what is measured are [below](#the-layered-ground-by-its-parts) (R384); its flight is owed.
 - What holds the land's resolve at 23 % once neither its misses nor the sun's rays do. No set on this card gives a stall reason.
 - A class's draw is not a zone of its own, so the classes' figures are read together (R406).
 
@@ -271,3 +271,66 @@ The eleven flights flew on Sunday 2026-12-13 from 07:18:44 to 07:52:34, after th
 - **R319's three parts, each alone on the floor.** The open sea's test adds nothing to the floor's binary. The wet ground adds 0.32 MB (0.30 to the plain module), so its rung is 0.44 to 0.46 MB, over the 0.3 MB line: the wet class cannot meet 5 s as one piece. The water's own pixels add 0.73 to 0.75 MB. Together the three are 1.1 MB of the tier's 1.8 to 1.9 MB on the floor (W-water less W-floor). The rest is what the tier adds to the land's terms again.
 - **R325's two rungs against the whole return far more than predicted.** With the reflection not traced, the whole is 0.95 MB and 44 s smaller (2.11 against 3.06 MB, 65.4 against 109.6 s). With its hit a constant, 0.85 MB and 35 s smaller. They are four tenths and a third of the whole's seconds. The prediction above was under a tenth of 91 s. So R380's pass for the reflected hit returns about 35 to 44 s of this scene's compile, and the whole without it is still 65 to 75 s.
 - **The variant.** Both modules compile in proportion to their own bytes. The plain one is 2.6 to 7.4 s quicker a rung, the most on the whole. The stochastic module is created cold beside it on every load of this scene and drawn on none of them (the log line above): 100 to 110 s of a cold start that nothing draws (roadmap R396). The guess that chose it was the pack's: the scene's oaks are generated, and a generated mesh was read as reaching every stochastic role of the pack, here the generated rock and plaster sets'. Since R396 (2026-12-16) a flora file reaches only `<species>/<part>` roles, so the early compile starts the plain module; the cold load without that compile is measured after the merge.
+
+### The layered ground by its parts
+
+Roadmap R384, written on 2026-12-16 and not yet compiled or flown. The ladder holds the layered ground as one bit: 0.52 MB of fragment binary on a base of 0.27 to 0.33 MB, and 17.0 s as its own module. To reach 5 s it has to leave the pixel's program or split into pieces of about 0.1 MB each. This section adds the instrument that divides it, sizes the two splits from figures already measured, and gives the rule that will choose between them once the flight has run. The land's terms flown on 2026-12-15 (above) add one more fact. **With the water out, the layered ground is what overflows the instruction caches**: the misses fall from 16 % to 3 % without it. It is also the term that costs about 0.4 ms for sharing a program with the bounce's read.
+
+**The instrument.** It uses bit 30 of the resolve's diagnose word (`gfx::k_resolve_diagnose_ground_parts`) with a code in bits 17 to 19 that says which part (`gfx::resolve_diagnose_ground_word`). It is a measurement like R316's: it gives a wrong picture by design and is set by `renderer.resolve.diagnose`, which now takes 0 to 2147483647. It is one bit and a field rather than four bits because bits 26 to 29 are R329's and R330's and bit 31 is G250's. The field is the water's three measurement bits (the water's own pixels, the wet ground, the open sea's test). Every test of those bits in the resolve stands under `RESOLVE_WATER`, and the parts module refuses that define, so in the one module that reads the code they have no other meaning. `static_assert`s in `visibility_resolve.h` and the source case hold both facts. The word is read only by a measurement module, `visibility_resolve_rt_terrain_stochastic_parts`. That module is the traced layered-ground variant with stochastic mesh materials (the village's draw, and the forest's module without its water) with `TERRAIN_PARTS_OUT` defined as the word. It is in the tests' shader set and embedded in no engine binary. A flight puts its SPIR-V in the variant's place with a `--shaders` manifest, R297's way (the resolve in passes, "To read a rung again"). Every module the engine draws is compiled without the define, so its text is what it was. The roadmap row named the ground's blend, detail and projection; the lattice's tiles are the fourth part because they are the stochastic layer's own unrolled loop.
+
+| Code (word) | What is folded out, in `terrain_material.slang` | Already read in scratch |
+|---|---|---|
+| 1, blend (1073872896) | the mask's slots but the first, the height blend, and W68's layers past the first (`sample_terrain_material`) | R297's rx3, two layers a pixel: 0.19 MB of the forest's 0.89 MB module without water; rx2, the height blend never taken: 0.009 MB |
+| 2, detail (1074003968) | every map read of a layer, which leaves each layer at its means (`terrain_layer_sample`) | none |
+| 3, projection (1074135040) | a layer's side planes, leaving the top plane alone at the whole share (`terrain_layer_sample`'s stochastic and tiled loops, and the blend's axes) | none |
+| 4, tiles (1074266112) | a stochastic layer's lattice tiles but the first (`terrain_hex_sample`) | none |
+
+The row's "detail" has two readings, and the bit takes one of them: the layers' own map reads. The other reading is W42's ground detail, the ripples drawn after the ground's call. It sits outside the ground's bit already, and R297's rung rw65536 read it at 56 KB, so it gets no bit here. Two other parts are left unfolded. The first is R99's responses and the formation bands (`terrain_respond`, `terrain_formation_band`); they get a fifth bit if the four parts leave more than 0.1 MB unexplained. The second is the ground met at a ray's hit (`terrain_hit_material`): R305's hitX read it at 0.38 MB of the forest's draw. That one is the bounce's and the reflection's read and not the pixel's, and neither split below takes it out.
+
+**The parts are nested, not separate pieces.** The detail fold returns before a layer's stochastic and tiled loops, so it also takes out everything the projection and tiles folds take out inside a layer. The projection fold drops two planes, and with them those planes' lattice tiles. The blend fold drops three slots, each with all three of the others inside it. The shares are therefore not added. The pieces are read as differences (below), and one rung more, P-projtiles (code 5, projection and tiles together, 1074397184), gives the union the subtraction needs.
+
+**The flight.** It runs in R382's conditions on the village: 640 × 360, one batch thread, the engine's cache off, the driver's disk cache in an empty directory for each rung, statistics on, the classes off, and the owner's settings. The binary is the branch's own `msvc-release` engine-view, because the word passes the new bits only from this change. Each rung is one process under its own GPU lock.
+
+**The gate comes first and stops everything after it.** It is three flights:
+
+- **P-probe**: the floor's word (123111) on the parts module. It fills the chain's derived-data root, and it stops red if the logged resolve's SPIR-V is not the parts module's, because that means the swap did not take.
+- **P-variant**: word 0 with no swap. This is the drawn module, R382's V-whole again on this binary.
+- **P-zero**: the parts module at word 0. A specialization of 0 folds every part's test away, so its B should be P-variant's.
+
+**A difference of up to 1 % of B is allowed** (about 9 KB of the village's 891 KB). Over that, the gate stops with the two figures, and none of the remaining rungs fly. The 1 % is there because P-zero's SPIR-V is not the variant's bytes: it keeps the unfolded tests, which the driver should remove. A residue of a few kilobytes would move a predicted second by 1.4 % (B enters at the power 1.4). That is a fifth of the fit's 6.9 % spread, so it is below anything the seconds can resolve. It is also under the smallest share this section reads (R297's height blend: 9 KB stands at the edge, and every other piece is ten times that). The shares are read against P-zero, and the difference is printed beside them.
+
+**Then the parts**, smallest program first:
+
+- **P-noground**: 8192, the base with the whole ground out (R382's V-noground: 378,752 B).
+- **P-parts**: code 6, the four together (1074528256).
+- **P-detail**, **P-projtiles**, **P-blend**, **P-projection** and **P-tiles**.
+
+The reducer reads every share against P-zero (P-zero's B less the rung's) and reports these pieces:
+
+| Piece | Read as | What a split would hold |
+|---|---|---|
+| the ground at one slot | P-blend's B less P-noground's | the program one layer of the mask costs, with every part in it |
+| the slots past the first | P-blend's share | three copies of the above, and the height blend |
+| the tiles past the first | P-tiles' share | in all four slots |
+| the side planes, less their tiles | P-projtiles' share less P-tiles' | in all four slots |
+| the maps' own reads | P-detail's share less P-projtiles' | in all four slots |
+| what the four leave | P-parts' B less P-noground's | |
+
+Each rung's seconds are read against the fit with its own S and B. **A rung whose B equals P-zero's is red**: its fold did not take. The program is the module's, and its specialization depends on no scene data, so every part's code is in it whatever the village's layers are.
+
+**The two splits, sized from what is measured.** Seconds are by the page's fit, t = 1.073 · S^1.60 + 18.29 · B^1.40 (MB), quoted with its rms error of ±6.9 % (its stochastic points ran 1.16 to 1.19 times the fit before this one). The S of a module of its own is 1.46 times its B, as on the village, unless it was measured.
+
+| Split | The module | B, MB | Seconds by the fit (±6.9 %) | What the frame risks |
+|---|---|---:|---:|---|
+| **A, the ground's material in a pass of its own**: the pass | R305's passB: the decode, the reconstruction and `sample_terrain_material` in a compute entry (S 0.225 MB, measured) | 0.49 | 6.8 (6.4 to 7.3) | a buffer of 48 B a pixel (398 MB at 3840 × 2160; 133 MB packed to 16 B, which R305 called a shortcut), written and read once a frame. That is about 0.8 GB of traffic at 4K: 0.8 ms for each TB/s the card sustains on it, or about 0.45 ms at the 1.8 TB/s R305 used, which is an inference and not a measurement. Plus a second decode and reconstruction. |
+| A: the village's land as one program, reading it | V-noground's 378,752 B plus the read's 0.03 (R305: cutA at w128, 409,600 B, less w8320, 379,648 B) | about 0.41 | 5.7 (5.3 to 6.1) | what A returns: the ground's 0.49 to 0.60 ms of the stand-in's 3.0 ms resolve (R305, folded) moves to the pass, and the 0.4 ms of sharing with the bounce's read is what a division can return (above) |
+| A: the village's land with its classes split, reading it | R373's three mesh classes without the ground (0.32 to 0.33, each a module of its own) plus the read's 0.03 | about 0.36 a class | 4.8 (4.4 to 5.1) a class | as above, plus the classify pass and a draw per class |
+| A: the forest's land without water reading it | cutA at w128, measured | 0.41 | 5.7 (5.3 to 6.1) | as above |
+| **B, the ground split by its parts** | not known until the parts fly; each piece would need about 0.1 MB or less over the land's base | at most 0.37 a piece | 5.0 (4.6 to 5.3) a piece at the line | the classify pass and a draw per class (R406's zones are not read yet), and per-pixel facts no scene declares (a pixel's layer count, which projections it keeps), so a classification has to compute them every frame; the 0.4 ms of sharing is not returned unless the bounce's read leaves too |
+
+- **Provisional choice: A, the pass.** It rests on three points.
+  - B's pieces are not facts a scene declares, so B has to classify pixels by their ground every frame, and the module count grows with every piece.
+  - A's land side is over the line as one program: 5.7 s on both scenes, 5.3 to 6.1 with the spread. It is within the fit's error of the line (4.4 to 5.1) only with the village's classes split, which the flight runs off. So A alone does not bring the land under 5 s; it needs the classes split as well, or the land's next term out (the sun's rays or the bounce's read, above).
+  - A's own pass is 6.8 s (6.4 to 7.3), over by 1.4 to 2.3 s, and that is what the flight can settle. If **the slots past the first are 0.12 MB or more**, a pass that loops over the mask's four slots at run time instead of unrolling them keeps about one slot's program and comes in under the line. Then A stands. If not, the pass splits again by the largest piece the table names.
+- **B instead** if a split by parts can hold every piece under the line. That needs the ground at one slot to be 0.1 MB or less, so that a program a layer is under the line. Or, with the ground at one slot over that, it needs each in-slot piece at one slot (the tiles, the side planes and the maps' reads, each divided by the four slots) and what the four leave to be 0.1 MB or less. Either way, the parts could then each be a class's fact without a pass's traffic.
+- **The frame cost A risks** is the buffer's traffic against what it returns. By arithmetic, the traffic at 4K is 0.8 ms at 1 TB/s and about 0.45 ms at the 1.8 TB/s R305 inferred. It returns up to the 0.4 ms of sharing, and moves the ground's own 0.5 to 0.6 ms to a pass that runs with a cooler instruction cache. Neither figure has been flown as a pass. A's gain is the compile: one 17 s program becomes a pass of about 7 s and a land of about 6 (5 to 5.1 with its classes split), created in parallel.
