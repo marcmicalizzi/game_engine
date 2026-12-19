@@ -564,9 +564,10 @@ TileMeshes::Admit TileMeshes::admit(u32 slot) {
   reserve(entry, false);  // in, or failed: either way it holds no room of the table's
   bool refused_by_sink = false;
   if (sink_.admit != nullptr) {
-    ENGINE_STARTUP_STAGE("meshes admit");   // its streams staged for the device (W285)
-    profiling::trace_count(entry.payload);  // the bytes staged
+    ENGINE_STARTUP_STAGE("meshes admit");  // its streams staged for the device (W285)
     refused_by_sink = !sink_.admit(sink_.context, scene_mesh(slot), entry.data, &why);
+    // The bytes staged, when they were: a mesh held for its pipelines (R402) staged none.
+    if (!refused_by_sink) profiling::trace_count(entry.payload);
   }
   if (refused_by_sink) {
     if (sink_.held != nullptr && sink_.held(sink_.context, scene_mesh(slot), entry.data)) {

@@ -1140,3 +1140,48 @@ TEST_CASE("tile meshes: a commit's admissions and retirements are stages of the 
   CHECK(meshes == commits);
   CHECK(told.violations == 0);
 }
+
+// W285 with R402 (world.md, "What a commit's meshes cost"): a mesh the sink holds for its pipelines
+// opens one `meshes admit` that stages nothing, so it counts no bytes; the commit that admits it
+// opens another that counts them. Counted at the refusal, the trace's bytes staged would sum two
+// meshes' payloads for the one the scene took.
+TEST_CASE("tile meshes: a mesh held for its pipelines counts no bytes staged") {
+  test::TempDir tmp{"engine_world_tile_meshes_held_trace"};
+  const renderer::SceneData scene = scene_of(tmp, R"({"reach":4,"n":10})");
+  Recorder told;
+  told.hold = true;
+  PlacementTiles placements;
+  PlacementTilesConfig config;
+  config.ring_count = 1;
+  std::string error;
+  REQUIRE_MESSAGE(placements.create(scene, config, &error), error);
+  placements.set_meshes(room(16, 1u << 20, 2), told.sink_that_holds());
+  placements.set_run_sink(&Recorder::runs, &told);
+  World world(ring(0.5f));  // the observer's tile alone
+  add_scene_consumers(world, nullptr, &placements);
+  profiling::TraceOptions options;
+  options.sample_ms = 0;  // no sampler thread: the stages alone
+  options.capacity = 4096;
+  REQUIRE(profiling::trace_start(options));
+  step(world, placements, at(0, 0), 0);  // refused for the hold, once
+  told.hold = false;
+  step(world, placements, at(0, 0), 1);  // admitted
+  profiling::trace_stop();
+  Vector<profiling::TraceEvent> events;
+  profiling::trace_snapshot(events);
+  const u32 dropped = profiling::trace_dropped();
+  profiling::trace_reset();
+  CHECK(dropped == 0);
+  REQUIRE(told.held_refusals == 1);
+  REQUIRE(told.admissions == 1);
+  u32 admits = 0;
+  u32 counted = 0;
+  for (const profiling::TraceEvent& e : events) {
+    if (e.kind != profiling::TraceKind::stage || std::strcmp(e.name, "meshes admit") != 0) continue;
+    ++admits;
+    counted += e.items != 0 ? 1u : 0u;
+  }
+  CHECK(admits == told.admissions + told.held_refusals);  // the hold's stage, and the admission's
+  CHECK(counted == told.admissions);                      // bytes only where they were staged
+  CHECK(told.violations == 0);
+}
