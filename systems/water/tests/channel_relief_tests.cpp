@@ -2,7 +2,7 @@
 // roadmap W172): the response a current over a bed of clasts gives its surface, against the limits
 // of linear potential flow it must keep; its two bounds; the description's two fields read and
 // refused; and the material's packing, which leaves a channel that names no clasts its bytes; on a
-// GPU, the brook with and without its bed's clasts.
+// GPU, a riffle 12 cm deep over flat ground with and without its bed's clasts.
 #include "channel_fixture.h"
 
 #include <core/math/math.h>
@@ -11,11 +11,13 @@
 #include <domain/gfx/pipeline.h>
 #include <domain/gfx/resources.h>
 #include <domain/gfx/visibility_resolve.h>
+#include <domain/scene_gen/scene_gen.h>
 #include <systems/renderer/capture.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/settings.h>
+#include <systems/renderer/terrain.h>
 #include <systems/water/channel.h>
 
 #include <doctest/doctest.h>
@@ -38,29 +40,67 @@ namespace {
 
 constexpr f64 k_full_turn = 6.283185307179586;
 
-// A riffle beside channel_scene_tests.cpp's pool, with `bed` spliced into the block: a uniform
-// reach, every number a closed form of steady flow in a rectangular section at Manning's n 0.04
-// (as the brook there is): 12 cm of normal depth in 3 m on a slope of 0.015, 25 x 0.12^(2/3) x
-// 0.015^(1/2) = 0.745 m/s, Froude 0.687 (under the standing waves' window), 0.268 m3/s. At the
-// thalweg the vertical's mean is 0.9 of that, 0.671 m/s: the wave that stands is 0.29 m long and,
-// over a gravel bed of 4 cm rms decorrelating over 8 cm, held to the steepness bound, 5.5 mm, an
-// rms slope of 0.085 beside the detail's 0.005. (The brook of 0.35 to 0.5 m at 2 to 3.2 m/s is
-// near critical and past it, where these waves give way to the standing waves or stand oblique.)
-bool write_brook(const std::string& path, const std::string& bed) {
+// **The riffle**, with `bed` spliced into its block: a uniform reach, every number a closed form of
+// steady flow in a rectangular section at Manning's n 0.04 (as channel_scene_tests.cpp's brook
+// is): 12 cm of normal depth in 3 m on a slope of 0.015, 25 x 0.12^(2/3) x 0.015^(1/2) = 0.745
+// m/s, Froude 0.687 (under the standing waves' window), 0.268 m3/s. At the thalweg the vertical's
+// mean is 0.9 of that, 0.671 m/s: the wave that stands is 0.29 m long and, over a gravel bed of 4
+// cm rms decorrelating over 8 cm, held to the steepness bound, 5.5 mm, an rms slope of 0.085
+// beside the detail's 0.005. **The depth the branch reads is the channel's depth map's**, the
+// level less the ground the scene draws (`build_channel_depth_map`), not the solve's `depth_m`;
+// so the reach lies over flat ground, each point's level 12 cm over the ground under it as the
+// field gives it (`flat_ground`), and the case holds the map to that before it looks. (Until
+// 2026-12-19 the riffle stood at channel_scene_tests.cpp's brook's levels, 1 to 2 m over the
+// dunes: the branch read water metres deep, over which the same clasts stand a wave of ka 1e-3 to
+// 5e-6, and only the sheet's outermost row, where the map falls to 0, moved.) The slope stays the
+// description's, from which the speed and the Froude number follow; the level falls only by the
+// field's millimetres.
+constexpr u32 k_riffle_points = 5;
+constexpr f64 k_riffle_x[k_riffle_points] = {-6.0, -3.0, 0.0, 3.0, 6.0};
+constexpr f64 k_riffle_z = 4.0;
+constexpr f64 k_riffle_depth = 0.12;  // the block's depth_m, at every point
+// The flat field (wet_ground_scene_tests.cpp's): `default_bands` keeps a centimetre of dune where
+// the height is 0, so the field's height is read, never taken as 0.
+constexpr const char* k_flat_terrain =
+    R"("terrain": {"size": 65, "extent": 32, "seed": 4, "dune_height": 0})";
+
+// The field's height under each of the riffle's points: the surface the reader builds the
+// channel's depth map from (`TerrainSampler::provider().view()`, scene_water.cpp), read from a
+// scene that names the field alone.
+void flat_ground(const test::TempDir& tmp, f64 (&ground)[k_riffle_points]) {
+  const std::string path = tmp.file("ground.json");
+  {
+    std::ofstream out(path, std::ios::binary);
+    out << "{\n  \"format\": \"engine.scene.v1\",\n  \"name\": \"channel-relief-ground\",\n  "
+        << k_flat_terrain << "\n}\n";
+    REQUIRE(static_cast<bool>(out));
+  }
+  SceneDesc desc;
+  std::string error;
+  REQUIRE_MESSAGE(read_scene_file(path, desc, error), error);
+  const TerrainSampler sampler(desc.terrain);
+  REQUIRE_MESSAGE(sampler.ok(), sampler.error());
+  const scene_gen::Ground field = sampler.provider().view();
+  for (u32 i = 0; i < k_riffle_points; ++i)
+    ground[i] = field.surface(WorldPos{k_riffle_x[i], 0.0, k_riffle_z});
+}
+
+bool write_brook(const std::string& path, const std::string& bed,
+                 const f64 (&ground)[k_riffle_points]) {
   std::ofstream out(path, std::ios::binary);
-  out << R"({
-  "format": "engine.scene.v1",
-  "name": "channel-relief-test",
-  "terrain": {"size": 65, "extent": 32, "seed": 4, "dune_height": 0.6, "dune_wavelength": 12},
-  "water": [{"name": "pool", "level_m": 0.2,
-    "shape": {"circle": {"center": [3, 0, -6], "radius_m": 4}}, "wind_follow": false,
-    "wave_amplitude_m": 0}],
-  "water_channels": [{"name": "riffle",
-    "points": [[-12, 2.0, 4], [0, 1.82, 4], [12, 1.64, 4]],
-    "width_m": [3, 3, 3], "depth_m": [0.12, 0.12, 0.12], "slope": [0.015, 0.015, 0.015],
-    "discharge_m3s": [0.2682, 0.2682, 0.2682], "speed_mps": [0.745, 0.745, 0.745],
-    "froude": [0.687, 0.687, 0.687], "wet_left_m": [1.5, 1.5, 1.5],
-    "wet_right_m": [1.5, 1.5, 1.5], "flags": [0, 0, 0], "seed": 3)"
+  out.precision(17);
+  out << "{\n  \"format\": \"engine.scene.v1\",\n  \"name\": \"channel-relief-test\",\n  "
+      << k_flat_terrain << ",\n  \"water_channels\": [{\"name\": \"riffle\",\n    \"points\": [";
+  for (u32 i = 0; i < k_riffle_points; ++i)
+    out << (i > 0 ? ", [" : "[") << k_riffle_x[i] << ", " << (ground[i] + k_riffle_depth) << ", "
+        << k_riffle_z << "]";
+  out << R"(],
+    "width_m": [3, 3, 3, 3, 3], "depth_m": [0.12, 0.12, 0.12, 0.12, 0.12],
+    "slope": [0.015, 0.015, 0.015, 0.015, 0.015],
+    "discharge_m3s": [0.2682, 0.2682, 0.2682, 0.2682, 0.2682],
+    "speed_mps": [0.745, 0.745, 0.745, 0.745, 0.745],
+    "froude": [0.687, 0.687, 0.687, 0.687, 0.687], "wet_left_m": [1.5, 1.5, 1.5, 1.5, 1.5],
+    "wet_right_m": [1.5, 1.5, 1.5, 1.5, 1.5], "flags": [0, 0, 0, 0, 0], "seed": 3)"
       << bed << "}]\n}\n";
   return static_cast<bool>(out);
 }
@@ -96,9 +136,19 @@ void shoot(const gfx::Device& device, const std::string& path, const std::string
   }
   CaptureChannels channels;
   channels.ids = true;
+  // **Near enough to see the wave**: the branch fades a layer finer than twice the footprint, the
+  // larger of the position's two screen derivatives on the surface's plane (`water_pixel`), into
+  // the roughness. A pixel is 2 tan(27.5 deg) / 320 = 3.254e-3 rad of the 55-degree field on the
+  // axis (less off it), so on the water (y 0.12) the footprint is about d x 3.254e-3 / sin(e) at a
+  // distance d and an elevation e: on the thalweg at x = 0, 7.43 m at 36.1 deg, 0.041 m; at x = 3,
+  // 8.01 m at 33.1 deg, 0.048 m; at the far bank's corner in view (x 6, z 2.5), 10.56 m at 24.5
+  // deg, 0.083 m. The wave is about 0.29 m: 7.1, 6.1 and 3.5 footprints, so a layer is kept whole
+  // (clamp(lambda / (2 fp) - 1, 0, 1)) wherever it spans four, nearly all the sheet, and about
+  // three quarters of it at that corner. From the old eye, 17 to 31 m off at 12 to 20 deg, the
+  // footprint was 0.16 to 0.50 m and the wave went wholly to the roughness.
   FrameDesc frame;
-  frame.camera.position = WorldPos{-14.0, 8.0, -12.0};
-  frame.camera.target = WorldPos{2.0, 0.5, 0.0};
+  frame.camera.position = WorldPos{0.0, 4.5, 10.0};
+  frame.camera.target = WorldPos{0.0, 0.1, 4.0};
   frame.sky_time_s = 0.0;
   frame.world_time_s = 10.0;
   REQUIRE_MESSAGE(renderer.capture(frame, channels, out.frame, &error), error);
@@ -517,15 +567,97 @@ TEST_CASE("water channel: the waves over the clasts show no triangle and no powe
 }
 
 TEST_CASE("water channel: a bed's clasts break the riffle's surface and nothing else") {
-  if (!gfx_device_here()) return;
   const test::TempDir tmp("water_channel_relief");
+  f64 ground[k_riffle_points] = {};
+  flat_ground(tmp, ground);
   const std::string plain = tmp.file("plain.json");
   const std::string zero = tmp.file("zero.json");
   const std::string boulders = tmp.file("boulders.json");
-  REQUIRE(write_brook(plain, ""));
-  REQUIRE(write_brook(zero, R"(, "bed_sigma_m": 0, "bed_grain_m": 0)"));
+  REQUIRE(write_brook(plain, "", ground));
+  REQUIRE(write_brook(zero, R"(, "bed_sigma_m": 0, "bed_grain_m": 0)", ground));
   // A gravel bed, 4 cm rms decorrelating over 8 cm (write_brook has what it stands).
-  REQUIRE(write_brook(boulders, R"(, "bed_sigma_m": 0.04, "bed_grain_m": 0.08)"));
+  REQUIRE(write_brook(boulders, R"(, "bed_sigma_m": 0.04, "bed_grain_m": 0.08)", ground));
+  // **The premise, before the picture** (no device): the depth the branch will read, decoded from
+  // the loaded scene's map as the reader's comment gives it (scene.h, `SceneWaterDepth`), at the
+  // three inner points on the thalweg, is the level less the ground there and the solve's 12 cm. A
+  // fixture whose water stands over its ground fails here, by name, and not on the picture. The
+  // map is aligned to its 0.25 m texel from the channel's whole-metre origin (`read_channel`,
+  // `build_channel_depth_map`), so each point is a texel's centre: its level and ground are the
+  // point's own, and the map holds them to a 16-bit step of (depth_max + bank_max) / 65535, about
+  // 3.3e-5 m; a centimetre is three hundred steps, and a sheet standing over its ground misses it
+  // by its height.
+  {
+    SceneDesc desc;
+    std::string error;
+    REQUIRE_MESSAGE(read_scene_file(plain, desc, error), error);
+    const TerrainSampler sampler(desc.terrain);
+    REQUIRE_MESSAGE(sampler.ok(), sampler.error());
+    const scene_gen::Ground field = sampler.provider().view();
+    const SceneInstance* sheet = nullptr;
+    const SceneWaterDepth* map = nullptr;
+    for (const SceneInstance& instance : desc.instances) {
+      if (instance.mesh >= desc.mesh_info.size()) continue;
+      const SceneMeshInfo& info = desc.mesh_info[instance.mesh];
+      if (!info.water.has_value() || !info.water->channel) continue;
+      sheet = &instance;
+      map = &info.water->depth;
+    }
+    REQUIRE(sheet != nullptr);
+    REQUIRE(map != nullptr);
+    REQUIRE(map->size >= 2u);
+    MESSAGE("the riffle's map: " << map->size << " texels a side from (" << map->origin.x << ", "
+                                 << map->origin.y << ") at " << map->texel_m << " m, depth_max "
+                                 << map->depth_max << ", bank_max " << map->bank_max);
+    // Where the instance stands: its origin plus its offset (scene.h, `SceneInstance::origin`).
+    const f64 at_x = sheet->origin.x + static_cast<f64>(sheet->transform.position.x);
+    const f64 at_z = sheet->origin.z + static_cast<f64>(sheet->transform.position.z);
+    const f64 texel = static_cast<f64>(map->texel_m);
+    const f64 range = static_cast<f64>(map->depth_max) + static_cast<f64>(map->bank_max);
+    // The level along the thalweg: the points' levels, linear along each stretch (`channel_at`).
+    const auto level_at = [&](f64 x) {
+      u32 k = 0;
+      while (k + 2 < k_riffle_points && x > k_riffle_x[k + 1]) ++k;
+      const f64 t = (x - k_riffle_x[k]) / (k_riffle_x[k + 1] - k_riffle_x[k]);
+      const f64 from = ground[k] + k_riffle_depth;
+      const f64 to = ground[k + 1] + k_riffle_depth;
+      return from + (to - from) * t;
+    };
+    for (u32 s = 1; s + 1 < k_riffle_points; ++s) {
+      const f64 fi = std::round((k_riffle_x[s] - at_x - static_cast<f64>(map->origin.x)) / texel);
+      const f64 fj = std::round((k_riffle_z - at_z - static_cast<f64>(map->origin.y)) / texel);
+      REQUIRE(fi >= 0.0);
+      REQUIRE(fj >= 0.0);
+      REQUIRE(fi < static_cast<f64>(map->size));
+      REQUIRE(fj < static_cast<f64>(map->size));
+      const u32 ti = static_cast<u32>(fi);
+      const u32 tj = static_cast<u32>(fj);
+      const f64 x = at_x + static_cast<f64>(map->origin.x) + fi * texel;
+      const f64 z = at_z + static_cast<f64>(map->origin.y) + fj * texel;
+      const f64 depth = static_cast<f64>(map->texels[tj * map->size + ti]) / 65535.0 * range -
+                        static_cast<f64>(map->bank_max);
+      const f64 under = field.surface(WorldPos{x, 0.0, z});
+      const f64 want = level_at(x) - under;
+      // What the branch makes of that depth (water.slang, `water_channel_surface`): the vertical's
+      // mean from the section's speed and the profile, and the wave that stands at it, by the
+      // double mirror. Printed for the first build, not held: the CPU cases hold the mirror.
+      const f64 section = 0.687 * std::sqrt(water::k_gravity * k_riffle_depth);
+      const f64 mean =
+          section * std::min(water::k_channel_conveyance *
+                                 std::pow(std::max(depth, 1e-3) / k_riffle_depth, 2.0 / 3.0),
+                             water::k_channel_profile_max);
+      const f64 k = water::channel_stationary_k(mean, std::max(depth, 1e-3));
+      const f64 slope =
+          k > 0.0 ? k * water::channel_clast_height_m(k, 0.04, 0.08, std::max(depth, 1e-3), mean)
+                  : 0.0;
+      MESSAGE("thalweg at x " << x << ", z " << z << ": the map's depth " << depth
+                              << ", the level less the ground " << want << " (ground " << under
+                              << "); mean " << mean << " m/s, the wave "
+                              << (k > 0.0 ? k_full_turn / k : 0.0) << " m, ka " << slope);
+      CHECK(std::fabs(depth - want) < 0.01);
+      CHECK(std::fabs(depth - k_riffle_depth) < 0.01);
+    }
+  }
+  if (!gfx_device_here()) return;
   gfx::Device device;
   std::string error;
   REQUIRE_MESSAGE(device.create(gfx::DeviceOptions{}, &error), error);
@@ -543,39 +675,59 @@ TEST_CASE("water channel: a bed's clasts break the riffle's surface and nothing 
   CHECK(std::equal(a.color.begin(), a.color.end(), shots[1].frame.color.begin()));
   // **On**: the channel's pixels move and no other pixel does (a channel's sheet casts no shadow
   // and stops no ray, S108; nothing else reads its material's two slots). And the surface is
-  // broken: the summed difference in luma between horizontal neighbours that are both the
-  // channel's grows, since a mirror of the sky is smooth from pixel to pixel and a relief of 0.085
-  // rms slope sends each pixel's reflection to another part of the sky and the banks.
+  // broken: the summed difference in luma between horizontal neighbours grows, since a mirror of
+  // the sky is smooth from pixel to pixel and a relief of 0.085 rms slope sends each pixel's
+  // reflection to another part of the sky and the banks. **Both are counted inside the sheet**: a
+  // pixel whose four neighbours are the channel's as well, and a pair of two such. At the outline
+  // the map's depth falls to 0 across a texel and passes through every riffle's depth, so the
+  // relief draws a line there over any water; counted inside, that line passes for neither a
+  // broken riffle nor a rougher one, and a quarter of the whole sheet must move within it.
   const CapturedFrame& b = shots[2].frame;
+  const u32 width = a.width;
   const u32 pixels = a.width * a.height;
+  const auto own = [&](u32 p) { return a.ids[p * k_id_words] == shots[0].channel; };
+  const auto interior = [&](u32 p) {
+    const u32 x = p % width;
+    const u32 y = p / width;
+    return own(p) && x > 0 && x + 1 < width && y > 0 && y + 1 < a.height && own(p - 1) &&
+           own(p + 1) && own(p - width) && own(p + width);
+  };
   u32 channel = 0;
+  u32 inner_count = 0;
   u32 moved = 0;
+  u32 moved_edge = 0;
   u32 moved_elsewhere = 0;
   u64 rough_off = 0;
   u64 rough_on = 0;
   for (u32 p = 0; p < pixels; ++p) {
-    const bool own = a.ids[p * k_id_words] == shots[0].channel;
-    channel += own ? 1u : 0u;
+    const bool mine = own(p);
+    const bool inner = interior(p);
+    channel += mine ? 1u : 0u;
+    inner_count += inner ? 1u : 0u;
     bool same = true;
     for (u32 c = 0; c < 4; ++c)
       same = same && a.color[p * 4 + c] == b.color[p * 4 + c];
     if (!same) {
-      if (own) {
+      if (inner) {
         ++moved;
+      } else if (mine) {
+        ++moved_edge;
       } else {
         ++moved_elsewhere;
       }
     }
-    const bool right = (p % a.width) + 1 < a.width;
-    if (own && right && a.ids[(p + 1) * k_id_words] == shots[0].channel) {
+    // An inner pixel is never on the image's right column, so p + 1 is in the image.
+    if (inner && interior(p + 1)) {
       const u32 la = luma(a, p), la1 = luma(a, p + 1);
       const u32 lb = luma(b, p), lb1 = luma(b, p + 1);
       rough_off += la > la1 ? la - la1 : la1 - la;
       rough_on += lb > lb1 ? lb - lb1 : lb1 - lb;
     }
   }
-  MESSAGE("channel pixels " << channel << ", moved " << moved << ", elsewhere " << moved_elsewhere
-                            << ", neighbour luma off " << rough_off << " on " << rough_on);
+  MESSAGE("channel pixels " << channel << " (inside " << inner_count << "), moved inside "
+                            << moved << ", on the outline " << moved_edge << ", elsewhere "
+                            << moved_elsewhere << "; inside, neighbour luma off " << rough_off
+                            << " on " << rough_on);
   CHECK(channel > 500u);
   CHECK(moved > channel / 4);
   CHECK(moved_elsewhere == 0u);
