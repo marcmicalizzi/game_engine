@@ -438,8 +438,9 @@ namespace {
 
 // W224: the outline a mask region took at the read, held by the load against the domain it made
 // (`mask_cells` in the summary's `live_water`): its wet cells, and whether it is the domain's
-// water at tick 0 cell for cell. False when the summary names none.
-bool mask_cells_of(const Run& run, u64& wet, bool& matches) {
+// water at tick 0 cell for cell. False when the summary names none. Its callers sit behind
+// `if constexpr (!k_claim_both)`, so a build with either capability off never needs it.
+[[maybe_unused]] bool mask_cells_of(const Run& run, u64& wet, bool& matches) {
   JsonValue summary;
   if (!summary_of(run, summary)) return false;
   const JsonValue* block = summary.find("live_water");
