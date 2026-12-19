@@ -79,8 +79,9 @@ bool write_pool_scene(const std::string& path, f64 wind_m_s) {
   return static_cast<bool>(out);
 }
 
-// The table the reader drew for the scene's one water body.
-Vector<gfx::WaterWave> pool_table(const std::string& path) {
+// The table the reader drew for the scene's one water body, and when asked the fetch it drew it
+// over (`SceneWater::fetch_m`).
+Vector<gfx::WaterWave> pool_table(const std::string& path, f64* fetch_m = nullptr) {
   SceneDesc desc;
   std::string error;
   REQUIRE_MESSAGE(read_scene_file(path, desc, error), error);
@@ -88,6 +89,7 @@ Vector<gfx::WaterWave> pool_table(const std::string& path) {
   for (u32 i = 0; i < desc.mesh_info.size(); ++i)
     if (desc.mesh_info[i].water.has_value()) body = i;
   REQUIRE(body != ~0u);
+  if (fetch_m != nullptr) *fetch_m = static_cast<f64>(desc.mesh_info[body].water->fetch_m);
   return desc.mesh_info[body].water->waves;
 }
 
@@ -397,19 +399,30 @@ f64 walk_wind(f64 hour) {
   return h < 12.0 ? 0.25 * h : 0.25 * (24.0 - h);
 }
 
-// What a walk saw: the largest change of the drawn height between two looks, and whether a swell
-// ever stood higher than the largest sea drawn before it.
+// What a walk saw: the largest change of the drawn height between two looks judged, whether a
+// swell judged ever stood higher than the largest sea drawn before it, the largest swell judged,
+// and the largest drawn sea over the looks judged and over a track's first period (`primed_sea_m`).
 struct Walk {
   f64 largest_step_m = 0.0;
   f64 largest_sea_m = 0.0;
+  f64 primed_sea_m = 0.0;
+  f64 judged_sea_m = 0.0;
+  f64 largest_swell_m = 0.0;
   bool swell_over_sea = false;
 };
 
-void look(Walk& walk, const gfx::SeaState& s, f64& last) {
+// A look at `s`. Judged, its step from the last look and its swell against the largest sea drawn
+// before it count; not judged (a track's first period), it only sets the last height and adds its
+// drawn sea to the largest.
+void look(Walk& walk, const gfx::SeaState& s, f64& last, bool judge = true) {
   const f64 h = s.height_m();
-  walk.largest_step_m = std::max(walk.largest_step_m, std::fabs(h - last));
+  if (judge) {
+    walk.largest_step_m = std::max(walk.largest_step_m, std::fabs(h - last));
+    walk.largest_swell_m = std::max(walk.largest_swell_m, s.swell_height_m);
+    walk.judged_sea_m = std::max(walk.judged_sea_m, s.drawn_sea_m());
+    if (s.swell_height_m > walk.largest_sea_m + 1e-9) walk.swell_over_sea = true;
+  }
   last = h;
-  if (s.swell_height_m > walk.largest_sea_m + 1e-9) walk.swell_over_sea = true;
   walk.largest_sea_m = std::max(walk.largest_sea_m, s.drawn_sea_m());
 }
 
@@ -417,6 +430,15 @@ void look(Walk& walk, const gfx::SeaState& s, f64& last) {
 // (`sea_state` over a track: the load's grid and a varying redraw), a wind set by hand (a fixed
 // wind's state at each speed: scene_wind.cpp's held wind), and a live wind (`sea_step` a minute at
 // a time: scene_wind.cpp's live sea). Each looks every ten minutes, a wind step of 0.042 m/s.
+//
+// The track walks two periods and judges the second. Its state at a time is a function of the
+// time alone (`sea_state` steps a fresh state over the 72 h before the half-hour grid's point at or
+// under it), and on this track it is periodic with the track's 24 h: the history is three whole
+// periods, the half-hour grid divides the day, so a look a day later steps the same winds over the
+// same steps. The first look of a walk's first day therefore already carries the swell of the day
+// before, made by a sea no look of that day has drawn yet. Walked a period first, every look judged
+// holds its swell against the largest sea the walk draws in a whole period, which is every sea of
+// the history that made it.
 Walk walk_track(bool ripples, f64 fetch_m) {
   gfx::WindDesc w;
   w.kind = gfx::WindKind::track;
@@ -425,8 +447,10 @@ Walk walk_track(bool ripples, f64 fetch_m) {
     w.track.push_back(gfx::WindKey{static_cast<f64>(i), walk_wind(static_cast<f64>(i)), 30.0});
   Walk walk;
   f64 last = gfx::sea_state(w, 0.0, fetch_m, ripples).height_m();
-  for (u32 i = 1; i <= 144; ++i)
-    look(walk, gfx::sea_state(w, 600.0 * static_cast<f64>(i), fetch_m, ripples), last);
+  for (u32 i = 1; i <= 288; ++i) {
+    if (i == 145) walk.primed_sea_m = walk.largest_sea_m;
+    look(walk, gfx::sea_state(w, 600.0 * static_cast<f64>(i), fetch_m, ripples), last, i > 144);
+  }
   return walk;
 }
 
@@ -464,7 +488,10 @@ Walk walk_live(bool ripples, f64 fetch_m) {
 // by at most 1 cm a look — the onset's steepest slope, about 0.054 m a m/s at 1.05 m/s for a
 // fetch-limited sea of 1.6e-3 U (F / g)^(1/2) (the law's form, `water_grown_fetch`), is 7 mm over
 // the history's half-hour step of 0.125 m/s — and leaves no swell higher than the sea that made
-// it. Off, the sea starts at 1 m/s whole, a step of about 2.3 cm, which the walk shows larger.
+// it. Off, the sea starts at 1 m/s whole, a step of about 2.3 cm, which the walk shows larger. The
+// varying wind's track is periodic, so it is walked a period before it is judged (`walk_track`):
+// the period judged draws the seas the first drew, to the rounding of the hour each step's wind is
+// read at. Then one step of `sea_step` each way a sea passes to swell, which the walks cannot see.
 TEST_CASE("water ripples: a light wind walked up and down never jumps on any path") {
   const f64 fetch = 2000.0;
   const f64 bound = 0.01;
@@ -478,6 +505,11 @@ TEST_CASE("water ripples: a light wind walked up and down never jumps on any pat
           << track_on.largest_step_m << " / " << track_off.largest_step_m << ", hand "
           << hand_on.largest_step_m << " / " << hand_off.largest_step_m << ", live "
           << live_on.largest_step_m << " / " << live_off.largest_step_m);
+  MESSAGE("track on: largest drawn sea over the first day " << track_on.primed_sea_m
+                                                           << " m, over the day judged "
+                                                           << track_on.judged_sea_m
+                                                           << " m; largest swell judged "
+                                                           << track_on.largest_swell_m << " m");
   CHECK(track_on.largest_step_m <= bound);
   CHECK(hand_on.largest_step_m <= bound);
   CHECK(live_on.largest_step_m <= bound);
@@ -488,11 +520,63 @@ TEST_CASE("water ripples: a light wind walked up and down never jumps on any pat
   CHECK(live_on.largest_sea_m > 0.0);
   CHECK(hand_off.largest_step_m > hand_on.largest_step_m);
   CHECK(live_off.largest_step_m > live_on.largest_step_m);
+  // The premise: the day judged is the day primed. Winds are read at `fmod(fmod(t / 3600, p) + p,
+  // p)` h; whole steps' middles are odd quarter hours, exact both days, and only the last partial
+  // step's wind and the look's own round apart a day on, by half an ulp of the hour (3.6e-15 h),
+  // through a sea law continuous there: far under the part in 10^9 the swell's comparison allows.
+  CHECK(track_on.judged_sea_m == doctest::Approx(track_on.primed_sea_m).epsilon(1e-9));
+
+  // **A sea passes to swell at the share it was drawn with** (wind.h, `sea_step`'s `drawn`), seen
+  // one step at a time: a whole share's swell leaves the sea a little at a time and stays under
+  // every sea a walk draws, so no walk sees it. A 2 cm sea of 1 s drawn at 0.9 m/s's share (7/27):
+  const f64 share = gfx::water_ripple_share(0.9);
+  // (a) The wind falls to 0.5 m/s, under the onset: the sea passes whole to swell at its share, and
+  // the swell drains for the step's second, its energy e-folding over fetch / c_g, c_g = g T / 4π.
+  gfx::SeaState fall;
+  fall.ripples = true;
+  fall.sea_height_m = 0.02;
+  fall.sea_period_s = 1.0;
+  fall.sea_fetch_m = 100.0;
+  fall.sea_share = share;
+  gfx::sea_step(fall, gfx::WindSample{0.5, gfx::wind_unit(30.0)}, 1.0, 2000.0);
+  const f64 group = gfx::k_water_spectrum_g * 1.0 / (4.0 * gfx::k_wind_pi);
+  const f64 fallen = 0.02 * share * std::exp(-0.5 * 1.0 / (2000.0 / group));
+  // (b) The wind holds at 0.9 m/s along the sea over 100 m, where the sea stands over the height
+  // the fetch holds: the excess passes to swell at its share (the step drains the swell before,
+  // so the new swell is the excess's share whole).
+  gfx::SeaState held_sea;
+  held_sea.ripples = true;
+  held_sea.sea_height_m = 0.02;
+  held_sea.sea_period_s = 1.0;
+  held_sea.sea_fetch_m = 100.0;
+  held_sea.sea_to = gfx::wind_unit(30.0);
+  held_sea.sea_share = share;
+  gfx::sea_step(held_sea, gfx::WindSample{0.9, gfx::wind_unit(30.0)}, 1.0, 100.0);
+  const f64 held = gfx::sea_height(0.9, gfx::water_grown_fetch(0.9, 100.0));
+  MESSAGE("one step: the sea fallen under the onset leaves a swell of "
+          << fall.swell_height_m << " m (formula " << fallen << " m), the sea held at 100 m "
+          << held << " m leaves " << held_sea.swell_height_m << " m of its 0.02 m");
+  // Every term is a double the step computes by the same operations or a square and its root, a
+  // few roundings of a part in 2^53 each, so a part in 10^12 holds them; a whole share's swell is
+  // 27/7 of the drawn one in (a) and in (b).
+  CHECK(fall.sea_height_m == 0.0);
+  CHECK(fall.sea_share == gfx::water_ripple_share(0.5));
+  CHECK(fall.swell_height_m == doctest::Approx(fallen).epsilon(1e-12));
+  REQUIRE(held < 0.02);
+  const f64 excess = std::sqrt(0.02 * 0.02 - held * held) * share;
+  CHECK(held_sea.swell_height_m == doctest::Approx(excess).epsilon(1e-12));
 }
 
+// This case and the file's last read a scene with a sky, whose provider ("earth") the water tests
+// link only where the oasis pool's three capabilities are all built (this module's CMakeLists.txt),
+// so they stand where wind_scene_tests.cpp's sky scenes do. The other two scene cases read no sky.
+#if ENGINE_WATER_TESTS_DUNES
+
 // **A varying wind that stays under the onset is glass** (wind.h, `water_wind_range`;
-// scene_water.cpp): a track between 0.3 and 0.55 m/s raises no sea and gives no grid; the reader
-// then draws the table with no waves, where off it draws the block's four sines (no table).
+// scene_water.cpp): a track between 0.3 and 0.55 m/s raises no sea and gives no grid, over any
+// fetch (the direct check takes 400 m; the pool is closed, so its own fetch is its reach along the
+// wind, a few metres, and the block's `fetch_km` only caps it); the reader then draws the table
+// with no waves, where off it draws the block's four sines (no table).
 TEST_CASE("water ripples: a varying wind under the onset draws glass, not the four sines") {
   gfx::WindDesc w;
   w.kind = gfx::WindKind::track;
@@ -512,8 +596,8 @@ TEST_CASE("water ripples: a varying wind under the onset draws glass, not the fo
   "format": "engine.scene.v1",
   "name": "ripple-track",
   "terrain": {"size": 65, "extent": 32, "seed": 4, "dune_height": 0.6, "dune_wavelength": 12},
-  "wind": {"track": [{"hour": 0, "speed_m_s": 0.3, "to_deg": 30},
-                     {"hour": 12, "speed_m_s": 0.55, "to_deg": 30}]},
+  "sky": {"wind": {"track": [{"hour": 0, "speed_m_s": 0.3, "to_deg": 30},
+                              {"hour": 12, "speed_m_s": 0.55, "to_deg": 30}]}},
   "water": [{"name": "pool", "level_m": 0.2, "fetch_km": 0.4,
     "shape": {"circle": {"center": [3, 0, -6], "radius_m": 4}}, "wind_m_s": 0.5}]
 }
@@ -529,6 +613,8 @@ TEST_CASE("water ripples: a varying wind under the onset draws glass, not the fo
   for (const gfx::WaterWave& wave : on)
     CHECK(wave.amplitude == 0.0f);
 }
+
+#endif  // ENGINE_WATER_TESTS_DUNES
 
 // **The three wiring points** (scene_wind.cpp: the body's switch, the load grid's table and the
 // live redraw): a live body loaded with the ripples under a live wind of 1.2 m/s redraws the
@@ -659,10 +745,16 @@ TEST_CASE("water ripples: the switch reaches the body's water and its surface fl
   }
 }
 
+#if ENGINE_WATER_TESTS_DUNES  // a sky in the scene, as the glass case above
+
 // **A varying wind over the onset draws the relation's bands at the load** (scene_water.cpp, the
-// varying branch): a scene track between 0.8 and 1.4 m/s over a 400 m fetch gives the pool a grid
-// table either way; with the switch some band's wavenumber is under gravity's at its frequency
-// (the capillary-gravity root), without it every band's is gravity's.
+// varying branch): a scene track between 0.8 and 1.4 m/s over the pool. The pool is closed, so its
+// fetch is its own reach along the wind over its depth map (`closed_fetch_m`), a few metres across
+// a 4 m circle, which the block's `fetch_km` only caps; there the track's top raises a sea of
+// millimetres. With the switch the grid takes a wind sea of any height (`water_wind_range`), and
+// some band's wavenumber is under gravity's at its frequency (the capillary-gravity root). Without
+// it the grid takes a sea only over 1 cm, so the pool has none and draws its block's four sines
+// (no table), as the glass case's does without the switch.
 TEST_CASE("water ripples: a varying wind over the onset loads the relation's bands") {
   test::TempDir tmp("water-ripples-varying");
   const std::string path = tmp.file("track.json");
@@ -672,8 +764,8 @@ TEST_CASE("water ripples: a varying wind over the onset loads the relation's ban
   "format": "engine.scene.v1",
   "name": "ripple-varying",
   "terrain": {"size": 65, "extent": 32, "seed": 4, "dune_height": 0.6, "dune_wavelength": 12},
-  "wind": {"track": [{"hour": 0, "speed_m_s": 0.8, "to_deg": 30},
-                     {"hour": 12, "speed_m_s": 1.4, "to_deg": 30}]},
+  "sky": {"wind": {"track": [{"hour": 0, "speed_m_s": 0.8, "to_deg": 30},
+                              {"hour": 12, "speed_m_s": 1.4, "to_deg": 30}]}},
   "water": [{"name": "pool", "level_m": 0.2, "fetch_km": 0.4,
     "shape": {"circle": {"center": [3, 0, -6], "radius_m": 4}}, "wind_m_s": 1.2}]
 }
@@ -691,11 +783,25 @@ TEST_CASE("water ripples: a varying wind over the onset loads the relation's ban
     return n;
   };
   ScopedTunable ripples("renderer.water.ripples", "false");
-  const Vector<gfx::WaterWave> off = pool_table(path);
+  f64 fetch_m = 0.0;
+  const Vector<gfx::WaterWave> off = pool_table(path, &fetch_m);
   ripples.set("true");
   const Vector<gfx::WaterWave> on = pool_table(path);
-  REQUIRE(off.size() == gfx::k_water_waves);
+  // Why off has no table: the largest sea the track raises, its top's over the pool's own fetch (a
+  // history's sea is never over the fetch-limited sea of the strongest wind, and a swell never over
+  // its sea), is under the 1 cm `water_wind_range` takes a sea from without the ripples (wind.h,
+  // `least_sea_m`). The fetch is the pool's reach, not the block's 400 m.
+  const f64 top_sea_m = gfx::sea_height(1.4, gfx::water_grown_fetch(1.4, fetch_m));
+  const u32 bands = under_gravity(on);
+  MESSAGE("the pool's fetch " << fetch_m << " m, its sea at 1.4 m/s " << top_sea_m
+                              << " m; tables off " << off.size() << ", on " << on.size()
+                              << ", bands on under gravity's wavenumber " << bands);
+  CHECK(fetch_m > 0.0);
+  CHECK(fetch_m < 400.0);
+  CHECK(top_sea_m < 0.01);
+  CHECK(off.size() == 0u);
   REQUIRE(on.size() == gfx::k_water_waves);
-  CHECK(under_gravity(off) == 0u);
-  CHECK(under_gravity(on) > 0u);
+  CHECK(bands > 0u);
 }
+
+#endif  // ENGINE_WATER_TESTS_DUNES
