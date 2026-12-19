@@ -344,7 +344,6 @@ water resolve_class_water_tests.cpp 9  # b98-msvc-debug
 water shore_scene_tests.cpp 9  # b98-msvc-debug
 water dry_bank_scene_tests.cpp 6  # b98-msvc-debug
 water query_tests.cpp 6  # b98-msvc-debug
-water live_levels_tests.cpp 5  # estimate, W241: five cluster DAGs of 64 x 64 cells and two of 48 x 32 in msvc-debug
 water wind_street_tests.cpp 3  # b98-msvc-debug
 water live_body_shore_tests.cpp 2  # b98-msvc-debug
 water outline_tests.cpp 2  # b98-msvc-debug
@@ -357,6 +356,7 @@ water early_variant_tests.cpp 1  # b98-msvc-debug
 water fill_tests.cpp 1  # b98-msvc-debug
 water lifted_tail_tests.cpp 1  # b98-msvc-debug
 water live_claim_trial_tests.cpp 1  # b98-msvc-debug
+water live_levels_tests.cpp 1  # b99-s5 msvc-debug: six CPU cases, 0.56 s, 2026-12-18
 water mesh_pin_tests.cpp 1  # b98-msvc-debug
 water outline_index_tests.cpp 1  # b98-msvc-debug
 water tileset_ground_tests.cpp 1  # b98-msvc-debug

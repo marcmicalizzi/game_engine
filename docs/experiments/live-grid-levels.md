@@ -3,7 +3,8 @@
 Roadmap W241, 2026-12-16. **Status: the measurement designed whole and its scene committed; the two
 forms weighed by arithmetic and one chosen; its rule written on the CPU with its cases
 (`systems/water/live_levels.h`); the pass that runs it on the card and its switch designed, not
-written. Nothing on this page has been compiled, run or flown yet.**
+written. The rule compiled and its six cases pass (2026-12-18); nothing on this page has been
+flown yet.**
 
 ## The question
 
