@@ -282,7 +282,9 @@ Change compare(const PlungeShot& with, const PlungeShot& without) {
 
 // **White water on the live body where the state holds water, cut where it holds a film.** Two
 // states, each drawn with the grid body's plunges as read and cleared: 0.3 m everywhere (`edge`,
-// the film's fade, is 1) and a 5 mm film everywhere (`edge` = 5 / 30 of the 3 cm fade).
+// the film's fade, is 1) and a 0.4 mm film everywhere (`edge` = 0.3 / 1.9, about a sixth: since
+// R273 a live body that reads its film fades it from 0.1 to 2 mm, `water_live_film`, where it faded
+// over S108's 3 cm when this case was first written with a 5 mm film).
 //
 // Over the water the disc's part on the grid is the circle segment beyond the drawn rectangle's
 // west side, 0.625 m from the foot, out to where the disc's white is under a hundredth (r / R about
@@ -310,8 +312,8 @@ TEST_CASE("water: a fall's foot at a live body's edge draws white water on the l
   PlungeShot film_without;
   shoot(device, tmp, 0.3f, true, wet_with);
   shoot(device, tmp, 0.3f, false, wet_without);
-  shoot(device, tmp, 0.005f, true, film_with);
-  shoot(device, tmp, 0.005f, false, film_without);
+  shoot(device, tmp, 0.0004f, true, film_with);
+  shoot(device, tmp, 0.0004f, false, film_without);
   device.destroy();
   const Change wet = compare(wet_with, wet_without);
   const Change film = compare(film_with, film_without);
