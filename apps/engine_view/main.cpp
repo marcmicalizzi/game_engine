@@ -1302,6 +1302,19 @@ void take_folded(const renderer::SceneRenderer& renderer, u64& folded,
   if (present_ids != nullptr) present_ids->push_back(p.present_id);
 }
 
+// `take_folded` at every fold the renderer makes (`SceneRenderer::set_fold_listener`, T378): a
+// replay's marker drawn inside its loop draws through `capture`, whose `begin_frame`s fold the
+// loop's frames before the loop's own next one, and `stats().last` keeps only the latest of them.
+struct FoldTaker {
+  u64* folded = nullptr;
+  PendingFrame (*pending)[k_pending_frames] = nullptr;
+  Vector<scene::FrameRecord>* records = nullptr;
+  static void take(void* context, const renderer::SceneRenderer& renderer) {
+    FoldTaker& self = *static_cast<FoldTaker*>(context);
+    take_folded(renderer, *self.folded, *self.pending, *self.records);
+  }
+};
+
 // Each record's `shown_ms` and `latency_ms` (view::DisplayTimes), by the present id kept beside it.
 void fill_display_times(const view::DisplayTimes& times, std::span<const u64> present_ids,
                         std::span<scene::FrameRecord> records) {
@@ -2836,6 +2849,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
       u32 cursor = 0;
       i64 previous_start = 0;
       const i64 started = time::monotonic_ns();
+      i64 captures_ns = 0;  // the captures' wall time, out of `timed_seconds` (T378)
       bool ok = true;
       for (u32 f = 0; f < frames; ++f) {
         // `--memory-report`'s first snapshot, between frames and out of their clocks (T168).
@@ -2950,48 +2964,77 @@ int run_offscreen(Options& options, Interactive& interactive) {
         previous_start = start;
         ++submissions;
         ++rendered;
-        // `--capture-every n` (T140): the n-th frame drawn again by the capture, at the ticks it
-        // was drawn at, which steps nothing; its submissions counted, so later records still match.
-        // `--marker-captures` (T378): a marker is drawn the same way, inside the run, on the frame
-        // that ran its tick — the walker, the wind, the clocks, what gathers over frames and the
-        // world as the run had them then — from the camera after its tick. On a frame's last tick
-        // that is the frame itself, and one picture serves both.
+        // `--capture-every n` (T140) and `--marker-captures` (T378): the frame just submitted, read
+        // back, not drawn again (`SceneRenderer::read_last_frame`), so asking for a picture leaves
+        // the run's history, its bounce and its counters as they were without one. A marker on a
+        // frame's last tick is that frame — the walker, the wind, the clocks, what gathers over
+        // frames and the world as the run had them — and one picture serves both names. A marker
+        // on an earlier tick of the frame is drawn by the capture from its own tick's camera and
+        // clocks: that one draw feeds the history (apps.md, "Marker captures are frames of a
+        // run"). The normals channel is a frame of its own, so with it the frame is drawn again.
+        // Every fold a draw makes of the loop's frames is taken into the records as it is made,
+        // and the captures' time is taken out of the records' clocks and `timed_seconds`.
         const auto& markers = session.trajectory().markers;
+        const bool marks = !options.marker_captures.empty();
+        const u64 now_tick = session.tick().value;
         const bool every = capture_this_frame(options, f);
-        if (every ||
-            (marker_next < markers.size() && markers[marker_next].tick <= session.tick().value)) {
+        const auto marker_due = [&] {
+          return marks && marker_next < markers.size() && markers[marker_next].tick <= now_tick;
+        };
+        if (every || marker_due()) {
+          const i64 capture_started = time::monotonic_ns();
+          const i64 capture_cpu = profiling::thread_cpu_ns();
           const u64 drawn = view_renderer.stats().frames;
-          renderer::CapturedFrame shot;
-          if (every && (!view_renderer.capture(frame, options.capture_channels, shot, &error) ||
-                        !write_shot(every_frame_path(options.capture, f), shot, error))) {
+          FoldTaker taker{&folded, &pending, &records};
+          view_renderer.set_fold_listener(&FoldTaker::take, &taker);
+          // The loop's own frame, read before anything else is drawn over it.
+          bool frame_wanted = every;
+          for (u32 m = marker_next;
+               marks && m < markers.size() && markers[m].tick <= now_tick; ++m)
+            frame_wanted = frame_wanted || (markers[m].tick == now_tick && !session.orbit());
+          renderer::CapturedFrame frame_shot;
+          if (frame_wanted) {
+            ok = options.capture_channels.normals
+                     ? view_renderer.capture(frame, options.capture_channels, frame_shot, &error)
+                     : view_renderer.read_last_frame(options.capture_channels, frame_shot, &error);
+            if (!ok) error = "capture: " + error;
+          }
+          if (ok && every && !write_shot(every_frame_path(options.capture, f), frame_shot, error)) {
             error = "capture: " + error;
             ok = false;
-            break;
           }
-          bool shot_is_frame = every;
-          for (; ok && marker_next < markers.size() &&
-                 markers[marker_next].tick <= session.tick().value;
-               ++marker_next) {
+          for (; ok && marker_due(); ++marker_next) {
             const view::FlyMarker& marker = markers[marker_next];
+            const std::string file = marker_tick_path(options, marker.tick);
+            // The marker's camera, on its frame too: with a body worn this is where the body notes
+            // the marker's eye and the boom its length (`PlayerBody::note_marker`, `note_boom`).
             renderer::FrameDesc at = frame;
             at.camera = player_camera(
                 session, marker.state,
                 view::fly_view(marker.state, interactive.header.fov_y, interactive.header.znear),
                 marker.third_person, marker.tick);
-            at.frame_index = marker.tick * view::k_frame_index_hz / tick_hz;
-            set_clocks(at);
-            const bool on_frame = marker.tick == session.tick().value && !session.orbit();
-            if (!shot_is_frame || !on_frame) {
-              ok = view_renderer.capture(at, options.capture_channels, shot, &error);
-              shot_is_frame = on_frame;
+            if (marker.tick == now_tick && !session.orbit()) {
+              ok = write_shot(file, frame_shot, error);
+            } else {
+              at.frame_index = marker.tick * view::k_frame_index_hz / tick_hz;
+              set_clocks(at);
+              renderer::CapturedFrame shot;
+              ok = view_renderer.capture(at, options.capture_channels, shot, &error) &&
+                   write_shot(file, shot, error);
             }
-            ok = ok && write_shot(marker_tick_path(options, marker.tick), shot, error);
+            if (!ok) error = "marker-captures: " + error;
           }
-          if (!ok) {
-            error = "marker-captures: " + error;
-            break;
-          }
+          view_renderer.set_fold_listener(nullptr, nullptr);
           submissions += view_renderer.stats().frames - drawn;
+          // Out of the clocks, as `--memory-report`'s snapshot is: the wait, the readback, the
+          // encode and the file write are no frame's.
+          const i64 paused = time::monotonic_ns() - capture_started;
+          previous_start += paused;
+          p.spans.start += paused;
+          p.spans.end += paused;
+          p.start_cpu += profiling::thread_cpu_ns() - capture_cpu;
+          captures_ns += paused;
+          if (!ok) break;
         }
         // The game ended the run (end_run, or an export that failed): this frame was its last.
         if (game_over()) break;
@@ -3012,7 +3055,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
         view_renderer.abort_frame();
       }
       view_renderer.wait_idle();
-      timed_seconds = static_cast<f64>(time::monotonic_ns() - started) / 1.0e9;
+      timed_seconds = static_cast<f64>(time::monotonic_ns() - started - captures_ns) / 1.0e9;
       g_report.frame_window.ended(timed_seconds * 1000.0);  // T373: the replay's window
       if (!options.benchmark.empty()) {
         view_renderer.sample_gpu_memory();

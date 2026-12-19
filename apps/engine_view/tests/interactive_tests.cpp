@@ -541,6 +541,65 @@ TEST_CASE("engine-view: a replay draws the same markers twice and flies the comm
   CHECK(write_json(*trajectory_of(summary)) == write_json(expected));
 }
 
+// T378: a picture asked of a replay's frame loop loses its benchmark no record. A marker drawn
+// inside the loop folds the loop's frame before it through the capture's own `begin_frame`, and
+// `--capture-every` has drawn its frames the same way since T140: the folds are taken as they are
+// made, so the committed session's 120 frames are 120 records with markers, with every-n
+// captures and with neither, the same frames in the same order — the inputs of one set of
+// percentiles.
+TEST_CASE("engine-view: a replay's benchmark keeps every record with markers and captures") {
+  const test::TempDir tmp("engine_view_replay_records");
+  const std::string log = fixture();
+  if (!test::path_exists(log)) {
+    MESSAGE("the session fixture is not in this bundle");
+    return;
+  }
+  const auto frames_of = [&](const char* name, std::vector<std::string> extra,
+                             std::vector<u64>& frames) {
+    std::vector<std::string> args = {"--replay-input", log,   "--width", "256",
+                                     "--height",       "160", "--ddc",   tmp.file("ddc"),
+                                     "--benchmark",    tmp.file(std::string(name) + ".jsonl")};
+    args.insert(args.end(), extra.begin(), extra.end());
+    const Run run = run_view(args);
+    if (run.exit_code == 3) return false;
+    REQUIRE_MESSAGE(run.exit_code == 0, run.output);
+    const std::string text = read_text(tmp.file(std::string(name) + ".jsonl"));
+    std::vector<std::string> lines;
+    for (usize begin = 0; begin < text.size();) {
+      const usize end = text.find('\n', begin);
+      const usize stop = end == std::string::npos ? text.size() : end;
+      if (stop > begin) lines.push_back(text.substr(begin, stop - begin));
+      begin = stop + 1;
+    }
+    CAPTURE(name);
+    REQUIRE(lines.size() == 121);  // 480 ticks at four a frame, and the summary
+    for (usize i = 0; i + 1 < lines.size(); ++i) {
+      JsonValue record;
+      REQUIRE(parse_json(lines[i], record).ok);
+      u64 frame = 0;  // a default the writer may leave out
+      if (record.find("frame") != nullptr) REQUIRE(record.find("frame")->get_u64(frame));
+      frames.push_back(frame);
+    }
+    return true;
+  };
+  std::vector<u64> plain, marked, every;
+  if (!frames_of("plain", {}, plain)) {
+    MESSAGE("engine-view unavailable here");
+    return;
+  }
+  REQUIRE(frames_of("marked", {"--marker-captures", tmp.file("marks")}, marked));
+  REQUIRE(frames_of("every", {"--capture", tmp.file("run.png"), "--capture-every", "30"}, every));
+  for (u64 i = 0; i < plain.size(); ++i)
+    CHECK(plain[i] == i);
+  CHECK(marked == plain);
+  CHECK(every == plain);
+  // The five markers' pictures and the four every-n frames were written all the same.
+  CHECK(test::path_exists(tmp.file("marks/tick-0000060.png")));
+  CHECK(test::path_exists(tmp.file("marks/tick-0000475.png")));
+  CHECK(test::path_exists(tmp.file("run-00029.png")));
+  CHECK(test::path_exists(tmp.file("run-00119.png")));
+}
+
 #if ENGINE_VIEW_TESTS_FLORA && ENGINE_VIEW_TESTS_DUNES
 // T378 (apps.md, "Marker captures are frames of a run"): a replay's marker is the run's own frame
 // of its tick. A short walk into a swaying sward, standing in it looking down at the feet, and a
@@ -607,7 +666,11 @@ TEST_CASE("engine-view: a replay's marker is the frame of its tick, the walker i
     args.insert(args.end(), extra.begin(), extra.end());
     return run_view(args);
   };
-  const Run marked = replay({"--marker-captures", tmp.file("marks")});
+  // Each replay's final capture too: since T378 a marker and an every-n frame are the run's frame
+  // read back, not drawn again, so asking for either leaves the run as it was (the history, the
+  // bounce, the counters), and the two replays' last pictures are the same bytes.
+  const Run marked =
+      replay({"--marker-captures", tmp.file("marks"), "--capture", tmp.file("marked.png")});
   if (marked.exit_code == 3) {
     MESSAGE("engine-view unavailable here: " << marked.output);
     return;
@@ -632,6 +695,12 @@ TEST_CASE("engine-view: a replay's marker is the frame of its tick, the walker i
   CHECK_MESSAGE(
       mark == frame,
       "the marker's capture is not the run's frame of its tick; both kept in " << tmp.path());
+  const std::string marked_last = read_text(tmp.file("marked.png"));
+  const std::string every_last = read_text(tmp.file("run.png"));
+  REQUIRE(!marked_last.empty());
+  if (marked_last != every_last) tmp.keep();
+  CHECK_MESSAGE(marked_last == every_last,
+                "asking for a marker changed the run's last picture; both kept in " << tmp.path());
 }
 #endif
 

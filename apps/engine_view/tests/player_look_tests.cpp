@@ -293,6 +293,21 @@ TEST_CASE(
   REQUIRE(wm->size() == 2);
   const JsonValue& near_a = (*wm)[0];
   const JsonValue& near_b = (*wm)[1];
+  // The premise (T378): each marker's eye is read on its own frame's pose now, no longer both on
+  // the pose the replay ended on, so the comparison below holds only if the walker stood between
+  // ticks 60 and 160 — landed from its start 3 m up, the camera not moved. Printed and held
+  // first, so a red below with this green is the head's pose moving, not the walker.
+  const JsonValue* near_t = at(sw, {"interactive", "trajectory", "markers"});
+  REQUIRE(near_t != nullptr);
+  REQUIRE(near_t->size() == 2);
+  for (u32 axis = 0; axis < 3; ++axis) {
+    const f64 a = element((*near_t)[0].find("position"), axis);
+    const f64 b = element((*near_t)[1].find("position"), axis);
+    CAPTURE(axis);
+    CAPTURE(a);
+    CAPTURE(b);
+    CHECK(std::fabs(b - a) < 1e-4);
+  }
   CHECK(number(near_b.find("pitch_deg")) == doctest::Approx(-20.0).epsilon(2e-2));
   const JsonValue* near_down = near_b.find("down_deg");
   REQUIRE(near_down != nullptr);
