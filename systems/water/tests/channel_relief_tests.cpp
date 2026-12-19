@@ -445,8 +445,8 @@ TEST_CASE("water channel: the waves over the clasts show no triangle and no powe
   constexpr u32 k_points = 32;
   // **Either side of a triangle's edge**: the same point, phase and section, and the phase's
   // gradient 1 % longer on one side (two triangles' gradients differ by that much and more; the
-  // half float alone rounds it by 0.3 %). Today's count from the gradient moves its cross-fade by
-  // 0.2 of a layer there; the section's count does not move, so the two sides agree to float's
+  // half float alone rounds it by 0.3 %). A count taken from the gradient would move its cross-fade
+  // by 0.2 of a layer there; the section's count does not move, so the two sides agree to float's
   // rounding of the direction.
   {
     std::vector<Vec4> in;
@@ -471,9 +471,9 @@ TEST_CASE("water channel: the waves over the clasts show no triangle and no powe
     CHECK(worst < 1e-4);
   }
   // **Across a power of two**: the speed at which three wavelengths are 1 m (by bisection on the
-  // mirror's root), and the mean 0.1 % of an octave either side of it. Today's envelope changes
-  // seed and offset there, two independent noises; each lattice's seed now its level's, so the
-  // coarse lattice below is the fine one above and the slope moves only as k does (0.07 %).
+  // mirror's root), and the mean 0.1 % of an octave either side of it. An envelope whose seed and
+  // offset changed there would be two independent noises; each lattice's seed is its level's, so
+  // the coarse lattice below is the fine one above and the slope moves only as k does (0.07 %).
   {
     const f64 target = 3.0 * k_full_turn;  // k at which 3 lambda = 1 m
     f64 lo = 0.6, hi = 0.745;           // k falls as the speed rises: about 26 to 17.1 rad/m
