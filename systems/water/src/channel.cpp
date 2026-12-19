@@ -254,7 +254,8 @@ f64 channel_clast_amplitude_m(f64 wavenumber, f64 sigma_m, f64 grain_m, f64 dept
 }
 
 f64 channel_clast_fade(f64 speed) noexcept {
-  constexpr f64 k_pi = 3.141592653589793;
+  // In double, apart from core/math's float `k_pi` (MSVC's C4459 refuses the shadow).
+  constexpr f64 k_half_turn = 3.141592653589793;
   const f64 tension = k_water_surface_tension / k_water_density;
   const f64 u2 = speed * speed;
   const f64 disc = u2 * u2 - 4.0 * k_gravity * tension;
@@ -263,7 +264,7 @@ f64 channel_clast_fade(f64 speed) noexcept {
   const f64 r = root / u2;
   const f64 k = 2.0 * k_gravity / (u2 + root);
   return smooth_step(0.17157288, 0.6, r) *
-         std::exp(-8.0 * k_pi * k_channel_viscosity * k / (speed * r));
+         std::exp(-8.0 * k_half_turn * k_channel_viscosity * k / (speed * r));
 }
 
 f64 channel_clast_height_m(f64 wavenumber, f64 sigma_m, f64 grain_m, f64 depth_m,
