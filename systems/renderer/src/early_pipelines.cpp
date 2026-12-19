@@ -731,10 +731,18 @@ std::string reflect_record_path(const std::string& ddc, std::string_view mesh_pa
   return record_file(ddc, record_name_hash(mesh_path));
 }
 
+namespace {
+// R411: every file `mesh_file_identity` opened, on any thread (`mesh_identity_reads`).
+std::atomic<u64> g_identity_reads{0};
+}  // namespace
+
+u64 mesh_identity_reads() noexcept { return g_identity_reads.load(std::memory_order_relaxed); }
+
 bool mesh_file_identity(const std::string& path, u64& identity) {
   const MeshFileKind kind = mesh_file_kind(path);
   io::FileInfo info;
   if (kind == MeshFileKind::none || io::stat_file(path, info) != io::Status::Ok) return false;
+  g_identity_reads.fetch_add(1, std::memory_order_relaxed);
   if (kind == MeshFileKind::clusters) {
     // The header holds the hash of every byte after it (`ClusterFileHeader::content_hash`).
     geometry::ClusterFileHeader header;
@@ -1064,6 +1072,7 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
     predicted_facts.reflect = predicted.reflect;               // R263
     DeclarationReads reads;
     SceneFactsReads with_facts;
+    const u64 identities_before = mesh_identity_reads();
     {
       ENGINE_STARTUP_STAGE("early resolve mesh reads");
       // R378: from the scene's facts record where there is one (no mesh file opened), else the
@@ -1111,6 +1120,10 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
       stats_.reflect_record = reads.reflect_record;        // R263: removed if proven wrong
       stats_.facts = scene_facts_state_name(with_facts.state);  // R378
       stats_.facts_record = with_facts.path;
+      stats_.facts_undeclared = with_facts.undeclared;  // R411: handed to the load
+      // Counted on this thread's window: another thread's identity reads in it would be counted
+      // too, which only the load's own pass could add, and a handed load makes none (R411).
+      stats_.key_identities = static_cast<u32>(mesh_identity_reads() - identities_before);
       stats_.mesh_files_read = opened;
       stats_.read = true;
     }
@@ -1265,7 +1278,13 @@ EarlyPipelines::Stats EarlyPipelines::stats() const {
   return stats_;
 }
 
-void start_early_resolve(EarlyPipelines& early, const gfx::Device& device, const SceneDesc& desc,
+EarlyPipelines::Stats EarlyPipelines::stats_after_reads() const {
+  std::unique_lock<std::mutex> lock(mutex_);
+  wait_for_reads(lock);
+  return stats_;
+}
+
+bool start_early_resolve(EarlyPipelines& early, const gfx::Device& device, const SceneDesc& desc,
                          const RenderSettings& settings, gfx::Format color_format,
                          const std::string& shader_manifest) {
   ResolvedSettings resolved;
@@ -1281,12 +1300,31 @@ void start_early_resolve(EarlyPipelines& early, const gfx::Device& device, const
   const SceneFactsLookup lookup = scene_facts_lookup(desc, room);
   // No argument reads a mesh file: the mesh files (and the facts record, and each file's identity
   // for its key) are read on the worker, after `start`'s refusals, so a refused start reads none of
-  // them. The load's thread reads the identities again for the undeclared facts of a scene whose
-  // tiles hand meshes (`read_undeclared_facts`), and never writes the record.
+  // them. R411: the load takes the record's path and its undeclared facts from the worker
+  // (`hand_early_facts`) where this returns true, so no mesh file's identity is read twice; a host
+  // that loads without a started worker reads them on its own thread (`read_undeclared_facts`).
+  const bool with_root = !lookup.root.empty();
   if (!early.start(device, predict_resolve_variant(desc, resolved, color_format), shader_manifest,
                    &why, mesh_files_to_read(desc), reflect_records_of(desc), &lookup)) {
     ENGINE_LOG_INFO(log_renderer, "early pipeline not started", log::field("reason", why));
+    return false;
   }
+  return with_root;
+}
+
+bool hand_early_facts(const SceneDesc& desc, const EarlyPipelines& early, SceneData& data) {
+  if (!desc.facts_from_early || !data.tile_meshes) return false;
+  // After the worker's reads. Its key is the one `read_undeclared_facts` would form from the desc
+  // as it was at the start (the same input but its regions, `scene_facts_input`; the same switch),
+  // and it is the one used on purpose: a mesh the host appends after the start (`--player`'s body,
+  // engine-view) is in neither the worker's key nor the record, so the record the GPU scene names
+  // is the one the worker wrote and a tile's undeclared facts are recorded and taken next load.
+  // The wait is a stage of its own, so a load by stage shows it inside `load scene`.
+  ENGINE_STARTUP_STAGE("wait for early facts");
+  const EarlyPipelines::Stats stats = early.stats_after_reads();
+  data.facts_record = stats.facts_record;
+  data.undeclared_facts = stats.facts_record.empty() ? 0u : stats.facts_undeclared;
+  return !stats.facts_record.empty();
 }
 
 JsonValue early_summary(const EarlyPipelines* early) {
@@ -1308,6 +1346,11 @@ JsonValue early_summary(const EarlyPipelines* early) {
   // how many files the worker opened.
   out.set("facts", JsonValue(s.facts));
   out.set("mesh_files_read", JsonValue(s.mesh_files_read));
+  // R411: the mesh files whose identity the worker read for the record's key, and every identity
+  // this process read on any thread: equal on a load the worker hands its key to, twice the first
+  // where the load's thread formed the key again.
+  out.set("key_identities", JsonValue(s.key_identities));
+  out.set("identities_read", JsonValue(mesh_identity_reads()));
   return out;
 }
 

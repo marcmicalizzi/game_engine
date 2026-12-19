@@ -9,7 +9,8 @@
 // worker opens every mesh file for (`read_declarations`, early_pipelines.h). This record keeps the
 // answer under the derived-data root, so a load that finds it parses no mesh file for its
 // prediction. It still reads each file's identity for the key (below): a container's header, but a
-// `.gltf` or a generator's file whole, on the worker; making that cheaper is owed (R378):
+// `.gltf` or a generator's file whole, on the worker, once a load since R411 (the load's thread
+// takes the worker's answer, `hand_early_facts`); a lighter identity is still owed (R378):
 //
 //     <ddc>/scene-facts/<16 hex>.json
 //
@@ -205,6 +206,7 @@ struct SceneFactsReads {
   DeclarationReads reads;  // what `read_declarations` returns: the facts and the files opened
   SceneFactsState state = SceneFactsState::off;
   std::string path;  // the record's, when there is a root and a key
+  u32 undeclared = 0;  // R411: a record read's `undeclared` facts (0 when written or not read)
 };
 // **The worker's reads with a record** (off any device, for the cases): with `lookup.root` empty
 // or no key, `read_declarations` as before. Otherwise the record at the key: found, its union (and
@@ -226,5 +228,7 @@ SceneFactsReads read_declarations_with_facts(const Vector<MeshFileToRead>& files
 // scene of many glTF files) and the record if it is there, and never builds one: with none yet,
 // the path is kept for the worker's record and `undeclared_facts` is zero. False with no key.
 bool read_undeclared_facts(const SceneDesc& desc, const std::string& ddc, SceneData& data);
+// R411: where the early compile's worker formed the key, the host hands its answer over instead
+// (`hand_early_facts`, early_pipelines.h), and the load's thread reads no identity.
 
 }  // namespace engine::renderer

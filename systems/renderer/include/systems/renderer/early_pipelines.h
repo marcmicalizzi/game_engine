@@ -308,6 +308,11 @@ class EarlyPipelines {
     // in a mesh-file fact, is removed by `take`, as a wrong reflect record is.
     std::string facts = "off";
     std::string facts_record;
+    // R411: the record's `undeclared` facts as the worker read them (0 when it wrote the record or
+    // found none), handed to the load (`hand_early_facts`, scene_facts.h) so its thread forms no key
+    // of its own; and the mesh files whose identity the worker read for the key and R263's records.
+    u32 facts_undeclared = 0;
+    u32 key_identities = 0;
   };
 
   EarlyPipelines() noexcept = default;
@@ -346,6 +351,9 @@ class EarlyPipelines {
   void destroy() noexcept;
 
   Stats stats() const;
+  // R411: `stats()` once the worker's mesh-file reads are done (at once when nothing was started),
+  // so the facts record's path and its `undeclared` facts are final. Never waits for the compile.
+  Stats stats_after_reads() const;
 
  private:
   void join() noexcept;
@@ -368,16 +376,36 @@ class EarlyPipelines {
 
 // What both hosts call the moment the scene file is read: the settings resolved without the scene
 // (`resolve_settings` with no `SceneData`), the variant the file names, and `start`. Never fails a
-// load: what was not started is said in the log, and the renderer then makes its own.
-void start_early_resolve(EarlyPipelines& early, const gfx::Device& device, const SceneDesc& desc,
+// load: what was not started is said in the log, and the renderer then makes its own. True when
+// the worker was started with a derived-data root to find the scene's facts record under (R411):
+// the worker then forms the record's key, and a load started after this call takes the record's
+// path and `undeclared` facts from it (`SceneDesc::facts_from_early`, `hand_early_facts`) rather
+// than reading every mesh file's identity a second time on its own thread.
+bool start_early_resolve(EarlyPipelines& early, const gfx::Device& device, const SceneDesc& desc,
                          const RenderSettings& settings, gfx::Format color_format,
                          const std::string& shader_manifest);
+
+// **The load's half handed over** (R411; scene_facts.h, `read_undeclared_facts`): where
+// `desc.facts_from_early`, `load_scene` forms no facts key and the host calls this after the load
+// and before the GPU scene is made. It waits for the worker's reads (never its compile) and takes
+// the record's path and the `undeclared` facts the worker read, for a scene whose generators hand
+// meshes (`data.tile_meshes`). So a load reads each mesh file's identity once, on the worker, and a
+// record is still found only by every file's identity now: a file whose bytes changed is another
+// key. False, leaving `data` as the load left it, when the desc was not handed or the scene hands
+// no mesh.
+bool hand_early_facts(const SceneDesc& desc, const EarlyPipelines& early, SceneData& data);
+
+// Mesh files whose identity (`mesh_file_identity`) this process has read, on any thread: what
+// `summary.load.early.identities_read` reports (R411), so a load is seen to read each once.
+u64 mesh_identity_reads() noexcept;
 
 // The load summary's `early` block, engine-view's and `render.load`'s alike (apps.md): `started`,
 // `done`, `ok`, `taken`, `mismatched`, `seconds` (the compile's, on its worker; 0 until done),
 // `shader` (the module started), `reason` (`Stats::reason`, when there is one), and since R378
-// `facts` (`Stats::facts`) and `mesh_files_read` (`Stats::mesh_files_read`). A null `early`
-// (a mesh or a procedural scene, which starts nothing) is `{"started": false}`.
+// `facts` (`Stats::facts`) and `mesh_files_read` (`Stats::mesh_files_read`); since R411
+// `key_identities` (`Stats::key_identities`, the worker's identity reads) and `identities_read`
+// (`mesh_identity_reads`, the process's, every thread). A null `early` (a mesh or a procedural
+// scene, which starts nothing) is `{"started": false}`.
 JsonValue early_summary(const EarlyPipelines* early);
 
 }  // namespace engine::renderer

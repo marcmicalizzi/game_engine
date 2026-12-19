@@ -4185,9 +4185,13 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
   // R378: what a tile brought undeclared in a session before (scene_facts.h), for the GPU scene to
   // make before its first frame; the key is the host's description's, as the early compile's is.
   // Read, never built: the early compile's worker writes the record beside this load.
+  // R411: not where the worker forms the key: the host hands its answer over (`hand_early_facts`).
   out.facts_record.clear();
   out.undeclared_facts = 0;
-  if (out.tile_meshes && resolved.cache) (void)read_undeclared_facts(desc, resolved.ddc, out);
+  if (out.tile_meshes && resolved.cache && !desc.facts_from_early) {
+    ENGINE_STARTUP_STAGE("load undeclared facts");
+    (void)read_undeclared_facts(desc, resolved.ddc, out);
+  }
   out.dynamic = world_is_dynamic(resolved.world, !out.streamed.empty());
   out.sky = resolved.sky;
   out.wind = resolved.wind;

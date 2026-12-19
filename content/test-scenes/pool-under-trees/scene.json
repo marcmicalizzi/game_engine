@@ -1,0 +1,88 @@
+{
+  "format": "engine.scene.v1",
+  "name": "pool-under-trees: a live pool under trees with a baked reach beside it (R410)",
+  "description": "The forest's camp stream in the engine's own terms, for measuring what water costs the resolve under traced primaries and shadows with the bounce (roadmap R410): live-water-hollow's ground, sky, domain and source with the pond filled at tick 0, so the live pool stands from the first frame and the source's run reaches it; a baked reach of brook (a channel of five stations, live-water-mixed's) along the pond's north side outside the domain; and eight of the grove's trees round the pond, two oaks leaning over its shore. It uses nothing newer than batch 94's binaries read (the domain's open edge in its version-2 form, which the reader still takes), so one file is flown by every kept binary from batch 94 on. It names the engine's generated soil (engine-content matgen --role ground/soil) and nothing git ignores beside it.",
+  "camera_path": "camera-stream.json",
+  "sky": {
+    "latitude_deg": 31.1,
+    "day_of_year": 100,
+    "turbidity": 2.2,
+    "ground_albedo": 0.3
+  },
+  "meshes": [
+    {"name": "oak", "path": "../../flora/oak.flora.json"},
+    {"name": "spruce-tall", "path": "../../flora/spruce-tall.flora.json"},
+    {"name": "spruce-young", "path": "../../flora/spruce-young.flora.json"}
+  ],
+  "instances": [
+    {"mesh": 0, "name": "oak over the north shore", "translation": [9.0, 0.0, 9.5], "ground": true, "yaw_deg": 20},
+    {"mesh": 0, "name": "oak over the south shore", "translation": [17.0, 0.0, -9.5], "ground": true, "yaw_deg": 200, "scale": [0.9, 0.9, 0.9]},
+    {"mesh": 0, "name": "oak past the reach", "translation": [3.0, 0.0, 21.0], "ground": true, "yaw_deg": 120, "scale": [1.1, 1.1, 1.1]},
+    {"mesh": 1, "name": "spruce west of the pond", "translation": [2.0, 0.0, -9.0], "ground": true, "yaw_deg": 30},
+    {"mesh": 1, "name": "spruce past the reach", "translation": [16.0, 0.0, 21.5], "ground": true, "yaw_deg": 250, "scale": [0.9, 0.9, 0.9]},
+    {"mesh": 2, "name": "young spruce at the pond's east", "translation": [23.0, 0.0, 9.0], "ground": true, "yaw_deg": 80},
+    {"mesh": 2, "name": "young spruce on the reach's bank", "translation": [11.0, 0.0, 19.5], "ground": true, "yaw_deg": 170, "scale": [0.8, 0.8, 0.8]},
+    {"mesh": 2, "name": "young spruce south", "translation": [9.0, 0.0, -12.0], "ground": true, "yaw_deg": 320, "scale": [1.2, 1.2, 1.2]}
+  ],
+  "terrain": {
+    "size": 209,
+    "extent": 26,
+    "seed": 1,
+    "dune_height": 0,
+    "dune_wavelength": 40,
+    "time": 61200.0,
+    "ridges": [{"from": [-12, -30], "to": [-12, 30], "height": 2, "width": 20, "roughness": 0},
+               {"from": [-30, -5], "to": [5, -5], "height": 0.6, "width": 4.5, "roughness": 0},
+               {"from": [-30, 5], "to": [5, 5], "height": 0.6, "width": 4.5, "roughness": 0},
+               {"from": [21, -6], "to": [40, -6], "height": 0.6, "width": 2.5, "roughness": 0},
+               {"from": [21, 6], "to": [40, 6], "height": 0.6, "width": 2.5, "roughness": 0}],
+    "basins": [{"center": [0, 0], "radius": 3.5, "depth": 0.65},
+               {"center": [13.5, 0], "radius": 9, "depth": 0.85},
+               {"center": [40, 0], "radius": 22, "depth": 3.5}],
+    "materials": {
+      "layers": [
+        {"name": "soil", "base_color": "../../materials/generated/ground/soil/base_color.png", "normal": "../../materials/generated/ground/soil/normal.png",
+         "roughness": "../../materials/generated/ground/soil/roughness.png", "height": "../../materials/generated/ground/soil/height.png", "tile_m": 2, "porosity": 0.7}
+      ]
+    }
+  },
+  "live_water": [{
+    "name": "pool",
+    "tier": "Live",
+    "origin": [-10, -1.5, -14],
+    "size": [36, 28],
+    "cell_m": 0.25,
+    "manning": 0.04,
+    "bed_from_ground": true,
+    "open_east": true,
+    "water": [{"min": [14.5, 5], "max": [33, 23], "level_m": 1.2}],
+    "sources": [{"min": [3, 13], "max": [5, 15], "discharge_m3s": 0.6}]
+  }],
+  "water": [
+    {
+      "name": "pool",
+      "level_m": 0,
+      "shape": {"grid": {"corner": [-10, -1.5, -14], "nx": 144, "nz": 112, "cell_m": 0.25}},
+      "wave_amplitude_m": 0,
+      "wet_m": 0,
+      "foam_m": 0,
+      "depth_fade_m": 1.0,
+      "roughness": 0.06,
+      "absorption": [0.6, 0.12, 0.06],
+      "scattering": [0.04, 0.07, 0.085],
+      "transmission": 1,
+      "turbidity": 0.3
+    }
+  ],
+  "water_channels": [
+    {"name": "reach",
+     "points": [[5, 0.12, 16.5], [10, 0.12, 16.5], [15, 0.12, 16.5], [20, 0.12, 16.5], [25, 0.12, 16.5]],
+     "width_m": [3.5, 3.5, 3.5, 3.5, 3.5], "depth_m": [0.2, 0.2, 0.2, 0.2, 0.2],
+     "slope": [0.0003, 0.0003, 0.0003, 0.0003, 0.0003],
+     "discharge_m3s": [0.1, 0.1, 0.1, 0.1, 0.1],
+     "speed_mps": [0.143, 0.143, 0.143, 0.143, 0.143],
+     "froude": [0.102, 0.102, 0.102, 0.102, 0.102],
+     "wet_left_m": [1.75, 1.75, 1.75, 1.75, 1.75], "wet_right_m": [1.75, 1.75, 1.75, 1.75, 1.75],
+     "flags": [0, 0, 0, 0, 0]}
+  ]
+}
