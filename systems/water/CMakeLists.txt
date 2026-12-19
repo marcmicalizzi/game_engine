@@ -41,7 +41,7 @@ engine_module_tests(NAME water PARTS 3
           # W161: a channel's water lit as the scene lets it, and shaded by its vertices.
           tests/channel_light_scene_tests.cpp
           # W172: the surface over a channel's clasts, its limits and its packing, and on a GPU
-          # the brook with and without them.
+          # a riffle 12 cm deep over flat ground with and without them.
           tests/channel_relief_tests.cpp
           # W188: a harbour's outline of any shape, as a polygon and as a fill bounded by one.
           tests/outline_tests.cpp

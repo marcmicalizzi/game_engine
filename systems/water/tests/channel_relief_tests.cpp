@@ -140,12 +140,12 @@ void shoot(const gfx::Device& device, const std::string& path, const std::string
   // larger of the position's two screen derivatives on the surface's plane (`water_pixel`), into
   // the roughness. A pixel is 2 tan(27.5 deg) / 320 = 3.254e-3 rad of the 55-degree field on the
   // axis (less off it), so on the water (y 0.12) the footprint is about d x 3.254e-3 / sin(e) at a
-  // distance d and an elevation e: on the thalweg at x = 0, 7.43 m at 36.1 deg, 0.041 m; at x = 3,
-  // 8.01 m at 33.1 deg, 0.048 m; at the far bank's corner in view (x 6, z 2.5), 10.56 m at 24.5
-  // deg, 0.083 m. The wave is about 0.29 m: 7.1, 6.1 and 3.5 footprints, so a layer is kept whole
-  // (clamp(lambda / (2 fp) - 1, 0, 1)) wherever it spans four, nearly all the sheet, and about
-  // three quarters of it at that corner. From the old eye, 17 to 31 m off at 12 to 20 deg, the
-  // footprint was 0.16 to 0.50 m and the wave went wholly to the roughness.
+  // distance d and an elevation e. The sheet is 4 m wide (z 2 to 6: the 3 m wet and 0.5 m under
+  // each bank). On the thalweg at x = 0, 7.43 m at 36.1 deg, 0.041 m; at x = 3, 8.01 m at 33.1 deg,
+  // 0.048 m; at the far corner in view (x 6, z 2), 10.92 m at 23.6 deg, 0.089 m; at the near edge
+  // (z 6), 5.93 m at 47.6 deg, 0.026 m. The wave is about 0.29 m: 7.1, 6.1, 3.3 and 11 footprints,
+  // so a layer is kept whole (clamp(lambda / (2 fp) - 1, 0, 1)) wherever it spans four, nearly all
+  // the sheet, and about 0.64 of it at that corner. The old eye's footprint was 0.16 to 0.50 m.
   FrameDesc frame;
   frame.camera.position = WorldPos{0.0, 4.5, 10.0};
   frame.camera.target = WorldPos{0.0, 0.1, 4.0};
