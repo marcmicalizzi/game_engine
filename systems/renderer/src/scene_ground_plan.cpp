@@ -81,9 +81,18 @@ bool plan_scene_ground(const scene::Scene& file, const std::string& path, const 
   // **The ground as it was before any edit**: the terrain entry less its tile set's edits, the
   // scene's own included, which is the ground `Context::uncut()` hands every later call. So a plan
   // is a function of the entry, the seed and this ground: no entry plans on another's edits, and
-  // the entries' order moves no plan.
+  // the entries' order moves no plan. **Less any mask region naming a live area** (W224,
+  // 2026-12-16): it is not resolved until the ground is planned, so a provider made with it here
+  // would refuse it, and a mask moves no height and no planner reads one. Every other region
+  // stays, so a bad mask is still refused here, before the set is built (T122's early refusal).
   TerrainDesc unedited_terrain = out.terrain;
   if (unedited_terrain.tiles.has_value()) unedited_terrain.tiles->edits.clear();
+  if (unedited_terrain.masks.has_value()) {
+    decltype(unedited_terrain.masks->regions) resolved;
+    for (auto& region : unedited_terrain.masks->regions)
+      if (region.live_water.empty()) resolved.push_back(std::move(region));
+    unedited_terrain.masks->regions = std::move(resolved);
+  }
   const TerrainSampler unedited(unedited_terrain);
   if (out.terrain.enabled && !unedited.ok()) {
     error = path + ": " + unedited.error();

@@ -1391,6 +1391,9 @@ carries neither, and the walker stands still, so tiles are built at the load alo
 and on the blob under the birches (the three poses' after pictures are flown); a ring-0 card laying
 the edge (G279); the square and feather declared by the patch (G280). G277 was not reached.
 
+The design that replaces the coded line with brushed shapes and a block of shares a cell (G308,
+2026-12-18, nothing built): [the sward painted by brush](sward-brush-paint.md).
+
 ## A step between two covers
 
 G282, 2026-12-07 (batch 88). At batch 87's look after the merge the walked meadow's blob under the

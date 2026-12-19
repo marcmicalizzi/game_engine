@@ -414,6 +414,22 @@ uint cell_kind(uint e, uint k) {
   return ((uint*)g_step.ghosts)[kinds_word() + 2u * k_edge_count + ghost_slot(e, k) - 2u];
 }
 
+// A value a run (W316), behind the kinds, in 32-bit words: each side's valued bits (1: its flux
+// runs' discharges, 2: its stage runs' levels; set_edges), each side's first run and its count of
+// runs, each edge cell's run in its side's list, then per run its value (a float: a flux run's
+// discharge, a stage run's level from the grid's datum; set_edges) and its flux cells (create).
+// Read only for a split side whose valued bits are not zero; DeviceStep::create writes it with the
+// kinds and set_edges the values (the reference's edge_run_, run_first_ and run_flux_cells_).
+uint runs_word() { return kinds_word() + 2u * k_edge_count + 2u * (g_step.nx + g_step.ny); }
+
+uint run_of(uint e, uint k) {
+  return ((uint*)g_step.ghosts)[runs_word() + 3u * k_edge_count + ghost_slot(e, k) - 2u];
+}
+
+uint run_slot_word(uint slot) {
+  return runs_word() + 3u * k_edge_count + 2u * (g_step.nx + g_step.ny) + 2u * slot;
+}
+
 // The face between edge e's cell c (its k-th) and its ghost; cn and ct the cell's velocities along
 // the face's axis and across it. The reference's edge_face_x and edge_face_y.
 Face edge_face(float g, uint e, uint k, Cell c, float cn, float ct) {
@@ -477,6 +493,7 @@ float flux_ghost_root(float sqrt_g, float r, float q) {
 groupshared float s_conv[k_group_cells];
 groupshared float s_ga[k_group_cells];
 groupshared float s_gb[k_group_cells];
+groupshared float s_run_sum[k_group_cells];  // a valued side's flux runs' conveyance sums (W316)
 
 // One workgroup: every flux, stage or critical edge's ghosts and their fastest speeds. A flux
 // edge's conveyance is summed in a fixed order (each thread a run of the edge's cells in order,
@@ -510,12 +527,46 @@ void edges_main(uint3 lid : SV_GroupThreadID) {
     const bool split = side == k_edge_by_cell;
     float level = value;
     uint flux_count = count;
+    uint valued = 0u;  // a value a run (W316): 1 its flux runs' discharges, 2 its runs' levels
+    uint first_run = 0u;
+    uint run_count = 0u;
     if (split) {
       level = ((float*)g_step.ghosts)[kinds_word() + k_edge_count + e];
       flux_count = ((uint*)g_step.ghosts)[kinds_word() + e];
+      valued = ((uint*)g_step.ghosts)[runs_word() + e];
+      first_run = ((uint*)g_step.ghosts)[runs_word() + k_edge_count + e];
+      run_count = ((uint*)g_step.ghosts)[runs_word() + 2u * k_edge_count + e];
+    }
+    // A side whose runs carry their own discharges sums each flux run's conveyance on its own: the
+    // same threads' runs of the side's cells in order, then the runs in order, as the side's sum
+    // below, counting only the run's flux cells, so a side of one flux run sums what it summed. The
+    // loop and its barriers are uniform: every thread reads the same counts.
+    if ((valued & 1u) != 0u) {
+      const uint chunk = (count + k_group_cells - 1u) / k_group_cells;
+      const uint begin = t * chunk;
+      const uint end = min(begin + chunk, count);
+      for (uint r = 0u; r < run_count; ++r) {
+        if (((uint*)g_step.ghosts)[run_slot_word(first_run + r) + 1u] == 0u) continue;
+        float part = 0.0;
+        for (uint k = begin; k < end; ++k) {
+          const bool mine = cell_kind(e, k) == k_edge_flux && run_of(e, k) == r;
+          const float ck = mine ? conveyance(edge_cell(e, k)) : 0.0;
+          precise float p = part + ck;
+          part = p;
+        }
+        s_conv[t] = part;
+        GroupMemoryBarrierWithGroupSync();
+        float total = 0.0;
+        for (uint j = 0u; j < k_group_cells; ++j) {
+          precise float p = total + s_conv[j];
+          total = p;
+        }
+        if (t == 0u) s_run_sum[r] = total;
+        GroupMemoryBarrierWithGroupSync();
+      }
     }
     float conveyance_sum = 0.0;
-    if (side == k_edge_flux || split) {
+    if ((side == k_edge_flux || split) && (valued & 1u) == 0u) {
       const uint run = (count + k_group_cells - 1u) / k_group_cells;
       const uint begin = t * run;
       const uint end = min(begin + run, count);
@@ -551,13 +602,28 @@ void edges_main(uint3 lid : SV_GroupThreadID) {
       float hg = 0.0;
       float out_g = 0.0;
       float tg = ut;
+      // A valued side's cell takes its run's value, sum and flux cells (W316); else the side's.
+      float cell_value = value;
+      float cell_sum = conveyance_sum;
+      uint cell_sharers = flux_count;
+      float cell_level = level;
+      if (valued != 0u) {
+        const uint r = run_of(e, k);
+        const uint slot = run_slot_word(first_run + r);
+        if (kind == k_edge_flux && (valued & 1u) != 0u) {
+          cell_value = ((float*)g_step.ghosts)[slot];
+          cell_sum = s_run_sum[r];
+          cell_sharers = ((uint*)g_step.ghosts)[slot + 1u];
+        }
+        if (kind == k_edge_stage && (valued & 2u) != 0u) cell_level = ((float*)g_step.ghosts)[slot];
+      }
       if (kind == k_edge_flux) {
         float share;
-        if (conveyance_sum > 0.0) {
-          precise float dk = value * conveyance(i);
-          share = div_op(dk, conveyance_sum);
+        if (cell_sum > 0.0) {
+          precise float dk = cell_value * conveyance(i);
+          share = div_op(dk, cell_sum);
         } else {
-          share = div_op(value, float(flux_count));
+          share = div_op(cell_value, float(cell_sharers));
         }
         const float q = div_op(share, g_step.cell_m);
         precise float twice_c = 2.0 * c;
@@ -571,7 +637,7 @@ void edges_main(uint3 lid : SV_GroupThreadID) {
         }
         tg = 0.0;
       } else if (kind == k_edge_stage) {
-        precise float depth = level - bed[i];
+        precise float depth = cell_level - bed[i];
         hg = depth > 0.0 ? depth : 0.0;
         if (wet && hg >= dry) {
           precise float ghg = g * hg;
