@@ -7,40 +7,46 @@
 namespace engine::gfx {
 
 PipelineSwap::PipelineSwap(PipelineListKey drawn_list, const PipelineSwapConfig& config) noexcept
-    : config_(config), drawn_(drawn_list) {
+    : config_(config), drawn_list_(drawn_list) {
   if (config_.frames_in_flight == 0) config_.frames_in_flight = 1;
+}
+
+void PipelineSwap::clear_pending() noexcept {
+  pending_ = 0;
+  pending_list_ = 0;
+  waited_ = 0;
 }
 
 PipelineSwapAsk PipelineSwap::ask(PipelineListKey list) noexcept {
   ENGINE_ASSERT(list != 0, "a list asked for is named");
   PipelineSwapAsk out;
-  if (list == pending_) {
+  if (pending_ != 0 && list == pending_list_) {
     ++counts_.unchanged;  // already being made
     return out;
   }
   if (pending_ != 0) {
-    // Superseded, not queued behind: its region goes, and it is never drawn.
-    out.release = pending_region_;
+    // Superseded, not queued behind: its region goes, its table is never drawn.
+    out.release = pending_region();
+    out.superseded = pending_;
     ++counts_.superseded;
-    pending_ = 0;
-    pending_region_ = 0;
-    waited_ = 0;
-  } else if (list == drawn_) {
+    clear_pending();
+  } else if (list == drawn_list_) {
     ++counts_.unchanged;  // drawn already, nothing pending
     state_ = PipelineSwapState::idle;
     return out;
   }
-  if (list == drawn_) {
+  if (list == drawn_list_) {
     // Back to the drawn list: the pending change is gone and nothing new is made.
     state_ = PipelineSwapState::idle;
     return out;
   }
   ++counts_.asked;
-  pending_ = list;
-  pending_region_ = next_region_++;
+  pending_ = next_table_++;
+  pending_list_ = list;
   waited_ = 0;
   state_ = PipelineSwapState::pending;
-  out.want = pending_region_;
+  out.table = pending_;
+  out.want = pending_region();
   return out;
 }
 
@@ -54,30 +60,27 @@ PipelineSwapStep PipelineSwap::boundary(u64 frame, PipelineRegionState pending_s
   if (pending_ == 0) return out;
   switch (pending_state) {
     case PipelineRegionState::failed:
-      out.release = pending_region_;
+      out.release = pending_region();
       out.failed = pending_;
       ++counts_.failed;
-      pending_ = 0;
-      pending_region_ = 0;
-      waited_ = 0;
+      clear_pending();
       state_ = PipelineSwapState::failed;
       return out;
     case PipelineRegionState::ready:
       if (retiring_ != 0) {
-        // The last swap's list is still in a frame in flight: one list retires at a time.
+        // The last swap's table is still in a frame in flight: one table retires at a time.
         ++counts_.held_by_retired;
         break;
       }
       retiring_ = drawn_;
       retire_at_ = frame + config_.frames_in_flight;
+      out.release = pending_region();
       drawn_ = pending_;
+      drawn_list_ = pending_list_;
       out.swapped = true;
-      out.release = pending_region_;
       ++counts_.swapped;
       if (waited_ > counts_.longest_frames) counts_.longest_frames = waited_;
-      pending_ = 0;
-      pending_region_ = 0;
-      waited_ = 0;
+      clear_pending();
       state_ = PipelineSwapState::idle;
       return out;
     case PipelineRegionState::unknown:

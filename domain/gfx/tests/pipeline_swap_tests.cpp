@@ -115,7 +115,7 @@ TEST_CASE("pipeline swap: a frame is given the old list until every entry of the
   for (u64 frame = 1; frame <= 8; ++frame) {
     const PipelineSwapStep step = boundary(swap, queue, frame);
     if (step.swapped) swap_frame = frame;
-    drawn_by_frame.push_back(swap.drawn());
+    drawn_by_frame.push_back(swap.drawn_list());
     const PipelineRegionProgress progress = queue.region_progress(asked.want);
     INFO("frame " << frame << ": " << progress.made << " of " << progress.entries << " made");
     (void)run_one(queue, fake, frame * 1000);
@@ -140,7 +140,7 @@ TEST_CASE("pipeline swap: the swap is made once, at a boundary, and its region i
   REQUIRE(run_one(queue, fake, 10));
   // Made between two boundaries: the list a frame was given does not change until the next one.
   CHECK(region_state(queue, asked.want) == "ready");
-  CHECK(swap.drawn() == 100);
+  CHECK(swap.drawn_list() == 100);
   const PipelineSwapStep first = boundary(swap, queue, 1);
   CHECK(first.swapped);
   CHECK(first.release == asked.want);
@@ -150,7 +150,7 @@ TEST_CASE("pipeline swap: the swap is made once, at a boundary, and its region i
     swaps += boundary(swap, queue, frame).swapped ? 1u : 0u;
   CHECK(swaps == 1);
   CHECK(swap.counts().swapped == 1);
-  CHECK(swap.drawn() == 200);
+  CHECK(swap.drawn_list() == 200);
   CHECK(swap.pending() == 0);
 }
 
@@ -181,16 +181,21 @@ TEST_CASE("pipeline swap: a superseded list is released, not started further, an
   std::vector<PipelineListKey> drawn;
   for (u64 frame = 2; frame <= 5; ++frame) {
     (void)boundary(swap, queue, frame);
-    drawn.push_back(swap.drawn());
+    drawn.push_back(swap.drawn_list());
     (void)run_one(queue, fake, frame * 1000);
   }
   bool b_drawn = false;
   for (const PipelineListKey list : drawn)
     b_drawn = b_drawn || list == 200;
   CHECK_FALSE(b_drawn);
-  CHECK(swap.drawn() == 300);
+  CHECK(swap.drawn_list() == 300);
   CHECK(entry_state(queue, 12) == "unwanted");
   CHECK(fake.cached.count(12) == 0);  // no job was ever started for it
+  CHECK(c.superseded == b.table);
+  // A job is counted under the kind it started as: 11 started as a settings job and finished after
+  // its region was released (no region wanting it at its finish), and is still the settings'.
+  CHECK(queue.counts(PipelineWantKind::settings).compiled_cold == 2);  // 11 and 21
+  CHECK(queue.counts().compiled_cold == 0);
   CHECK(swap.counts().superseded == 1);
   CHECK(swap.counts().swapped == 1);
 }
@@ -220,30 +225,65 @@ TEST_CASE("pipeline swap: the old list is kept until the frames in flight that d
   PipelineSwapConfig config;
   config.frames_in_flight = 2;
   PipelineSwap swap(100, config);
-  REQUIRE(swap.ask(200).want != 0);
-  // The swap at frame 10: frame 9 was the last to draw 100, and its slot has been waited on by
-  // frame 11's start at the earliest; the rule keeps it one frame longer, to frame 12, as R402b's
-  // fact set does.
+  const PipelineSwapAsk b = swap.ask(200);
+  REQUIRE(b.table != 0);
+  CHECK(b.table != k_load_table);
+  // The swap at frame 10: frame 9 was the last to draw the load's table, and its slot has been
+  // waited on by frame 11's start at the earliest; the rule keeps it one frame longer, to frame
+  // 12, as R402b's fact set does.
   const PipelineSwapStep at_10 = swap.boundary(10, PipelineRegionState::ready);
   CHECK(at_10.swapped);
   CHECK(at_10.retire == 0);
-  CHECK(swap.retiring() == 100);
-  // A second change made ready at frame 11 waits for 100 to go: one list retires at a time.
-  REQUIRE(swap.ask(300).want != 0);
+  CHECK(swap.retiring() == k_load_table);
+  CHECK(swap.drawn() == b.table);
+  // A second change made ready at frame 11 waits for the load's table to go: one at a time.
+  const PipelineSwapAsk c = swap.ask(300);
+  REQUIRE(c.table != 0);
   const PipelineSwapStep at_11 = swap.boundary(11, PipelineRegionState::ready);
   CHECK_FALSE(at_11.swapped);
   CHECK(at_11.retire == 0);
-  CHECK(swap.drawn() == 200);
+  CHECK(swap.drawn_list() == 200);
   CHECK(swap.counts().held_by_retired == 1);
   // Frame 12: 100 is handed back first, then 300 goes in and 200 retires in its turn.
   const PipelineSwapStep at_12 = swap.boundary(12, PipelineRegionState::ready);
-  CHECK(at_12.retire == 100);
+  CHECK(at_12.retire == k_load_table);
   CHECK(at_12.swapped);
-  CHECK(swap.drawn() == 300);
-  CHECK(swap.retiring() == 200);
+  CHECK(swap.drawn_list() == 300);
+  CHECK(swap.drawn() == c.table);
+  CHECK(swap.retiring() == b.table);
   CHECK(swap.boundary(13, PipelineRegionState::unknown).retire == 0);
-  CHECK(swap.boundary(14, PipelineRegionState::unknown).retire == 200);
+  CHECK(swap.boundary(14, PipelineRegionState::unknown).retire == b.table);
   CHECK(swap.counts().retired == 2);
+  CHECK(swap.counts().swapped == 2);
+}
+
+TEST_CASE("pipeline swap: a list asked again while its old table retires is a new table, and "
+          "nothing drawn is retired") {
+  // A to B to A within the frames in flight: the key A recurs, the tables do not. Were tables
+  // named by their key, the boundary that puts the second A in would also hand back A to be
+  // destroyed: the table just put in.
+  PipelineSwapConfig config;
+  config.frames_in_flight = 2;
+  PipelineSwap swap(100, config);
+  const PipelineSwapAsk b = swap.ask(200);
+  REQUIRE(b.table != 0);
+  CHECK(swap.boundary(10, PipelineRegionState::ready).swapped);  // B in, the load's A retiring
+  const PipelineSwapAsk a_again = swap.ask(100);  // back to A while the first A retires
+  REQUIRE(a_again.table != 0);
+  CHECK(a_again.table != k_load_table);
+  CHECK(a_again.table != b.table);
+  u32 load_retired = 0;
+  u32 drawn_retired = 0;
+  for (u64 frame = 11; frame <= 20; ++frame) {
+    const PipelineSwapStep step = swap.boundary(frame, PipelineRegionState::ready);
+    load_retired += step.retire == k_load_table ? 1u : 0u;
+    drawn_retired += step.retire != 0 && step.retire == swap.drawn() ? 1u : 0u;
+  }
+  CHECK(load_retired == 1);   // the first A's table, exactly once
+  CHECK(drawn_retired == 0);  // never the table a frame is given
+  CHECK(swap.drawn() == a_again.table);
+  CHECK(swap.drawn_list() == 100);
+  CHECK(swap.counts().retired == 2);  // the load's and B's
   CHECK(swap.counts().swapped == 2);
 }
 
@@ -254,15 +294,15 @@ TEST_CASE("pipeline swap: a list that fails is never drawn and the drawn list st
   PipelineSwap swap(100, PipelineSwapConfig{});
   const PipelineSwapAsk asked = swap.ask(200);
   want(queue, asked.want, {desc(1), desc(2)}, PipelineWantKind::settings);
-  PipelineListKey failed = 0;
+  PipelineTableId failed = 0;
   for (u64 frame = 1; frame <= 5; ++frame) {
     const PipelineSwapStep step = boundary(swap, queue, frame);
     CHECK_FALSE(step.swapped);
     if (step.failed != 0) failed = step.failed;
-    CHECK(swap.drawn() == 100);
+    CHECK(swap.drawn_list() == 100);
     (void)run_one(queue, fake, frame * 1000);
   }
-  CHECK(failed == 200);
+  CHECK(failed == asked.table);
   CHECK(swap.state() == PipelineSwapState::failed);
   CHECK(swap.counts().failed == 1);
   CHECK(region_state(queue, asked.want) == "unknown");  // released
@@ -311,7 +351,7 @@ TEST_CASE("pipeline swap: the queue's allowance holds across a change and a supe
   CHECK(queue.counts(PipelineWantKind::streaming).cold_in_flight_peak == 1);
   CHECK(queue.counts(PipelineWantKind::settings).cold_in_flight_peak == 1);
   CHECK(boundary(swap, queue, 1).swapped);
-  CHECK(swap.drawn() == 300);
+  CHECK(swap.drawn_list() == 300);
 }
 
 TEST_CASE("pipeline queue: a settings change's counts are its own and streaming's are its own") {
