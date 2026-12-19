@@ -1269,8 +1269,13 @@ bool start_early_resolve(EarlyPipelines& early, const gfx::Device& device, const
 
 bool hand_early_facts(const SceneDesc& desc, const EarlyPipelines& early, SceneData& data) {
   if (!desc.facts_from_early || !data.tile_meshes) return false;
-  // After the worker's reads, whose key is the one `read_undeclared_facts` would form: the same
-  // input but its regions (`scene_facts_input`; no region is in the key), the same switch.
+  // After the worker's reads. Its key is the one `read_undeclared_facts` would form from the desc
+  // as it was at the start (the same input but its regions, `scene_facts_input`; the same switch),
+  // and it is the one used on purpose: a mesh the host appends after the start (`--player`'s body,
+  // engine-view) is in neither the worker's key nor the record, so the record the GPU scene names
+  // is the one the worker wrote and a tile's undeclared facts are recorded and taken next load.
+  // The wait is a stage of its own, so a load by stage shows it inside `load scene`.
+  ENGINE_STARTUP_STAGE("wait for early facts");
   const EarlyPipelines::Stats stats = early.stats_after_reads();
   data.facts_record = stats.facts_record;
   data.undeclared_facts = stats.facts_record.empty() ? 0u : stats.facts_undeclared;
