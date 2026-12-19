@@ -73,7 +73,8 @@ stood back up where the pool poses it.** The placement keeps main's rotation, ca
 the gradient the rotation did not take, `l = (|g| - tan cap) * g / |g|`, as a lift; the renderer
 draws the record `s W R`, with `W = I + e_y l^T`, so a point keeps its x and z and rises by
 `l . (x, z)`. Every root is on the ground's plane, the plan footprint is the cap's own `cos cap`
-(97 % at 15 degrees, what main covers at the cap today, so nothing changes at it), and every
+(97 % at 15 degrees, what main covers at the cap today, so nothing changes at it; on a bank seen
+face-on that 3 % is a bare strip every metre, G307, [the plan covered](#the-plan-covered-g307-read-from-the-source)), and every
 reader that draws the record draws a base with no step. Inside the rest distance the pool writes
 each blade as `s R` alone would draw it on its sheared root (below), so near blades lean by the cap
 and are not stretched. Past it the record is drawn sheared by the residual, which is the smaller
@@ -178,6 +179,35 @@ one before it, at the walker's standing and crouched eyes: **the rows of steps a
 the grass stands upright out of the bank and follows its curve with no edge between patches. The
 pictures are kept in the local folder (`game_engine_local\coordinator\b97\morning\G301\`), never
 committed.
+
+## The plan covered (G307, read from the source)
+
+Read on 2026-12-18 from main `dbefd9103`, not run. On a bank past the cap the forest still shows
+bare seams a few leaves wide between rows of patches (its need 202, v83 on the same world bytes).
+The arithmetic gives one cause. The cap's tip (`patch_rotation`, `sward_placement.cpp`) takes a
+root at distance `d` along the gradient to plan `d cos cap`. The shear (`lifted_placement`) keeps
+x and z, and the pool's stand-up keeps the root. A patch's roots fill its cell on the level (its
+crowns are kept inside it, G257), so past the cap they fill `cos 15° = 0.966` of it along the
+gradient. That leaves a strip of `1 - cos 15° = 34.1 mm` in plan between each patch and its
+uphill neighbour: 39, 44.5 and 53 mm along the ground at 30, 40 and 50 degrees, five or six 8 mm
+leaves. The strip opens across the gradient: by `34.1 cos²ψ` mm across the grid's x edges and
+`34.1 sin²ψ` mm across its z edges, for a fall line at ψ to x. At ψ = 45° every cell has 17 mm
+borders. No case saw it: the first case above checks the corners of the turned square, which are
+already pulled in, and the vertical step at the neighbours' midpoint, which is zero.
+
+One seam worked through: neighbours at 38° and 42°, a metre apart down the fall line (`h'' =
+0.119 /m`). Their facing roots stand at plan 0.483 and 0.517, a gap of 34.1 mm. Their base planes
+meet at the midpoint with no step, and each edge is 13.9 mm under the hollow's ground, which is
+curvature (`h'' / 8` at the cell's edge) and not a gap.
+
+**Not known.** The forest describes the seams as running down the fall line. This cause opens
+none along it, so the window grab decides between it and a cause not yet found, for example a
+tussock form's crowns on a lattice on steep ground. **The mend proposed** (not built): where the
+pool poses a lifted patch, it moves each blade whole along the base plane by
+`u_xz (u_xz · r) / (u_y (1 + u_y))`. That puts every root at the level patch's plan place. The
+record stays G301's, so every reader of it and every G301 case are unchanged. Slopes at and
+under the cap keep main's `1 - cos a` strip, which is the owner's choice. The run that confirms
+it, the diff and the new case are kept with the batch's notes for a builder.
 
 ## The cost, to be measured
 

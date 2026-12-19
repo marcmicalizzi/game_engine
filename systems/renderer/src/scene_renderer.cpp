@@ -7,6 +7,7 @@
 #include <core/profiling/startup_trace.h>
 #include <core/time/time.h>
 #include <domain/geometry/cluster.h>
+#include <domain/gfx/canopy.h>
 #include <domain/gfx/capture.h>
 #include <domain/gfx/dispatch.h>
 #include <domain/gfx/display.h>
@@ -22,6 +23,7 @@
 #include <systems/renderer/eye_shell.h>
 #include <systems/renderer/gi_preroll.h>
 #include <systems/renderer/lighting.h>
+#include <systems/renderer/scene_pipeline_descs.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/surface_reflect.h>
 #include <systems/renderer/water_reflect.h>
@@ -98,14 +100,25 @@ void set_light_cap(gfx::ResolveParams& resolve, u32 word, bool cull,
   resolve.light_cap_share = shadow_light_cap_share_tunable();
   resolve.light_cap_count = cull ? scene.visible.address + light_cap_offset(scene) : 0;
 }
-// The sun's contact shadow in the grass (G249 candidate c; renderer.sward.contact_*, read once a
-// frame): a length of 0, the default, asks nothing.
-void set_sward_contact(gfx::ResolveParams& resolve) noexcept {
+// The grass's own shadows in the resolve, read once a frame: the sun's contact shadow (G249
+// candidate c; renderer.sward.contact_*), a length of 0, the default, asking nothing; and the
+// canopy's own attenuation (G250; renderer.sward.canopy_lai), whose leaf area of 0, the default,
+// writes the row's three words as zeros, which the resolve reads as off. `motion`: the scene's
+// motion vertex stream (`GpuScene::flora_motion_address`), 0 with none; `records`, its length.
+void set_sward_light(gfx::ResolveParams& resolve, u64 motion, u32 records) noexcept {
   const SwardContact contact = sward_contact_tunables();
   resolve.sward_contact_m = contact.length_m;
   resolve.sward_contact_steps = contact.steps;
   resolve.sward_contact_thickness_m = contact.thickness_m;
   resolve.sward_contact_reach_m = contact.reach_m;
+  const f32 lai = sward_canopy_lai();  // 0 beside the near casters: refused
+  const bool canopy = lai > 0.0f && motion != 0;
+  resolve.sward_motion = canopy ? motion : 0;
+  resolve.canopy_lai_over_d =
+      canopy ? static_cast<f32>(static_cast<f64>(gfx::k_canopy_clumping) * static_cast<f64>(lai) /
+                                gfx::canopy_denominator(static_cast<f64>(gfx::k_canopy_chi)))
+             : 0.0f;
+  resolve.sward_motion_vertices = canopy ? records : 0u;
 }
 // The deformed-vertex pool's allocation record, copied in behind every view's block: it is one
 // record for the frame, not one per view, because the pool's budget is the frame's.
@@ -250,7 +263,7 @@ u32 write_light_grid(const FrameLighting& lighting, Vector<u32>& cells, u8* reso
 }
 // The depth atlas's format: 32-bit float, because a cascade's depth range is the scene's extent
 // along the light — kilometres on the desert overlook — and 16 bits of that is 8 cm.
-constexpr gfx::Format k_shadow_format = gfx::Format::D32Sfloat;
+constexpr gfx::Format k_shadow_format = k_shadow_depth_format;  // scene_pipeline_descs.h
 
 // The sky is `renderer::k_sky` in `lighting.h`, and there are now **three** things that have to
 // be the same number rather than two. The resolve pass's clear value and `ResolveParams::sky`,
@@ -421,10 +434,13 @@ gfx::Specialization resolve_specialization(bool foliage, bool light_cap, bool sp
 }
 u32 resolve_diagnose_word(bool shadows) noexcept {
   // R316: the measurement form wherever the switch is on; its rays' terms do nothing untraced.
-  const u32 sweep = resolve_sweep_tunable() ? gfx::k_resolve_diagnose_sweep : 0u;
+  // G250: the canopy's term in the pipeline only where its leaf area is above 0, on every tier.
+  const u32 sweep = (resolve_sweep_tunable() ? gfx::k_resolve_diagnose_sweep : 0u) |
+                    (sward_canopy_lai() > 0.0f ? gfx::k_resolve_diagnose_canopy : 0u);
   // R330's count asks no ray, so it is the one measurement kept on the untraced tier.
   if (!shadows) return sweep | (resolve_diagnose_tunable() & gfx::k_resolve_diagnose_wet_count);
-  return (resolve_diagnose_tunable() & gfx::k_resolve_diagnose_measure) |
+  const u32 measured = gfx::k_resolve_diagnose_measure | gfx::k_resolve_diagnose_ground_parts;
+  return (resolve_diagnose_tunable() & measured) |  // R384: the ground's parts as well
          (sun_pass_tunable() ? gfx::k_resolve_diagnose_sun_pass : 0u) | sweep |
          water_reflect_lite_word();  // R325, by halves since R329
 }
@@ -818,7 +834,13 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
     ENGINE_LOG_INFO(log_renderer, "sun pass refused: this resolve traces no sun ray",
                     log::field("shadows", resolved.shadows), log::field("direct", resolved.direct));
   }
-  const u32 measured = gfx::k_resolve_diagnose_measure | gfx::k_resolve_diagnose_sweep;  // R316
+  if (sward_canopy_lai_tunable() > 0.0f && sward_canopy_lai() == 0.0f) {  // G250: said once
+    ENGINE_LOG_WARN(log_renderer, "canopy attenuation refused beside the near casters",
+                    log::field("caster_m", sward_caster_m_tunable()),
+                    log::field("contact_m", sward_contact_tunables().length_m));
+  }
+  const u32 measured = gfx::k_resolve_diagnose_measure | gfx::k_resolve_diagnose_sweep |  // R316
+                       gfx::k_resolve_diagnose_ground_parts;                              // R384
   if ((resolve_diagnose_ & measured) != 0u) {  // R283 M5: said once
     ENGINE_LOG_WARN(log_renderer, "resolve diagnostic word: a wrong picture by design",
                     log::field("word", resolve_diagnose_));
@@ -1760,365 +1782,41 @@ bool SceneRenderer::create_pipelines(std::string* error, bool take_early) {
   // (pipeline_batch.h; gfx.md, "Pipelines created in parallel"): nothing here uses a pipeline
   // before the end, and an early return compiles nothing.
   gfx::PipelineBatch batch(device);
-  // **The mesh-shader pipelines are built only for a path that draws with them**, and
-  // `cluster_mesh` is not even loaded otherwise. On a device without VK_EXT_mesh_shader
-  // `resolve_settings` has already moved hw, direct and auto to the vertex path, and building a
-  // mesh pipeline anyway fails `create_mesh_pipeline` — and with it the whole renderer, whatever
-  // path was resolved. Every other pipeline below runs on any device `check_availability`
-  // accepted, so it is built as before. The first GPU run on the Pascal server found this: 13 of
+  // R383: **what is created is `describe_scene_pipelines`' list** (scene_pipeline_descs.h), a
+  // function of the facts and the settings alone, so a worker that compiles it before the upload
+  // asks for these very pipelines. The mesh-shader pipelines are in it only for a path that draws
+  // with them, and `cluster_mesh` is not even loaded otherwise. On a device without
+  // VK_EXT_mesh_shader `resolve_settings` has already moved hw, direct and auto to the vertex path,
+  // and building a mesh pipeline anyway fails `create_mesh_pipeline` — and with it the whole
+  // renderer, whatever path was resolved. The first GPU run on the Pascal server found this: 13 of
   // the renderer's cases and every `render.*` capture failed there, while the settings said
   // "vertex" (docs/ci/self-hosted-runners.md, "The first run on the Titan Xp").
-  const bool direct_pipeline = resolved_.direct;
-  const bool mesh_pipeline = !resolved_.direct && !resolved_.vertex_path && !resolved_.ray_path &&
-                             resolved_.settings.raster != RasterMode::Software;
-  const gfx::Shader* mesh = nullptr;
-  if (direct_pipeline || mesh_pipeline) {
-    mesh = shaders_.get("cluster_mesh", error);
-    if (mesh == nullptr) return false;
-  }
-  const gfx::Shader* cull = shaders_.get("cluster_cull", error);
-  const gfx::Shader* sw = cull != nullptr ? shaders_.get("cluster_sw_raster", error) : nullptr;
-  const gfx::Shader* fold = sw != nullptr ? shaders_.get("fold_args", error) : nullptr;
-  const gfx::Shader* hiz = fold != nullptr ? shaders_.get("hiz_build", error) : nullptr;
-  const gfx::Shader* vertex = hiz != nullptr ? shaders_.get("cluster_vertex", error) : nullptr;
-  // R377: the resolve's module and specialization from the one choice the early compile makes too
-  // (scene_pipeline_list.h).
-  const ResolvePipelineChoice resolve_choice =
-      resolve_pipeline_choice(pipeline_facts(), resolved_.shadows, resolve_diagnose_);
-  const gfx::Shader* resolve =
-      hiz != nullptr ? shaders_.get(resolve_choice.module, error) : nullptr;
-  if (resolve == nullptr || vertex == nullptr) return false;
-  gfx::BindlessSet& bindless = scene_->bindless();
-  if (resolved_.deform_pass) {
-    const bool trail = scene_->trail().on();  // W222: chosen once, at the load
-    const gfx::Shader* deform = shaders_.get(trail ? "deform_trail" : "deform", error);
-    const gfx::Shader* alloc =
-        deform != nullptr ? shaders_.get(trail ? "deform_alloc_trail" : "deform_alloc", error)
-                          : nullptr;
-    if (alloc == nullptr ||
-        !gfx::create_compute_pipeline(device, deform->module, "deform_main", {},
-                                      sizeof(gfx::DeformParams), pipelines_.deform, error) ||
-        (scene_->morphed() && !gfx::create_compute_pipeline(
-                                  device, deform->module, "deform_cache_main", {},
-                                  sizeof(gfx::DeformParams), pipelines_.deform_cache, error)) ||
-        !gfx::create_compute_pipeline(device, alloc->module, "deform_alloc_tiles_main", {},
-                                      sizeof(gfx::DeformAllocParams), pipelines_.deform_alloc_tiles,
-                                      error) ||
-        !gfx::create_compute_pipeline(device, alloc->module, "deform_alloc_scan_main", {},
-                                      sizeof(gfx::DeformAllocParams), pipelines_.deform_alloc_scan,
-                                      error) ||
-        !gfx::create_compute_pipeline(device, alloc->module, "deform_alloc_place_main", {},
-                                      sizeof(gfx::DeformAllocParams), pipelines_.deform_alloc_place,
-                                      error)) {
-      return false;
+  ScenePipelineOptions options;
+  options.diagnose = resolve_diagnose_;
+  options.classes = resolve_classes_tunable();
+  const ScenePipelineFacts facts = pipeline_facts();
+  const Vector<ScenePipelineDesc> list =
+      describe_scene_pipelines(facts, resolved_, options, desc_.color_format);
+  const ScenePipelineDesc* resolve_entry = nullptr;
+  for (const ScenePipelineDesc& entry : list) {
+    if (entry.slot == ScenePipelineSlot::resolve) {
+      resolve_entry = &entry;  // below: it may come from the early compile
+      continue;
     }
+    if (!create_described(entry, error)) return false;
   }
-  if (resolved_.reconstruction_inputs) {
-    const gfx::Shader* motion = shaders_.get("motion", error);
-    if (motion == nullptr ||
-        !gfx::create_compute_pipeline(device, motion->module, "motion_main", {}, sizeof(u64),
-                                      pipelines_.motion, error)) {
-      return false;
-    }
-  }
-  if (resolved_.rt_chain) {
-    const bool trail = scene_->trail().on();
-    const gfx::Shader* records = shaders_.get(trail ? "clas_records_trail" : "clas_records", error);
-    // R321 (measurement only): the bucketing pass from the module that leaves the field kinds out.
-    const char* field_out = trail ? "clas_records_trail_field_out" : "clas_records_field_out";
-    const gfx::Shader* bucket =
-        records != nullptr && resolved_.trace_field_out ? shaders_.get(field_out, error) : records;
-    const gfx::Shader* references =
-        bucket != nullptr ? shaders_.get("tlas_references", error) : nullptr;
-    const gfx::Shader* chunks =
-        references != nullptr ? shaders_.get("clas_chunks", error) : nullptr;
-    if (chunks == nullptr) return false;
-    if (!gfx::create_compute_pipeline(device, chunks->module, "clas_chunks_main", {},
-                                      sizeof(gfx::ClusterChunkParams), pipelines_.clas_chunks,
-                                      error) ||
-        !gfx::create_compute_pipeline(device, references->module, "tlas_references_main", {},
-                                      sizeof(gfx::TlasReferenceParams), pipelines_.tlas_references,
-                                      error) ||
-        !gfx::create_compute_pipeline(device, references->module, "blas_compact_main", {},
-                                      sizeof(gfx::TlasReferenceParams), pipelines_.blas_compact,
-                                      error) ||
-        !gfx::create_compute_pipeline(device, bucket->module, "records_main", {},
-                                      sizeof(gfx::ClusterRecordParams), pipelines_.records,
-                                      error)) {
-      return false;
-    }
-    // The ranges and the emit pass in their plain variants, and — with a cache — the cached ones
-    // beside them: a frame of a scene the cache serves no instance of takes the plain ones (R106).
-    const u32 variants = scene_->rt_cache() ? 2u : 1u;
-    for (u32 v = 0; v < variants; ++v) {
-      const char* names[8] = {v == 0 ? "ranges_count_main" : "ranges_count_cached_main",
-                              v == 0 ? "ranges_main" : "ranges_cached_main",
-                              "keep_cut_main",
-                              "keep_ties_main",
-                              "keep_fine_main",
-                              v == 0 ? "ranges_kept_count_main" : "ranges_kept_count_cached_main",
-                              v == 0 ? "ranges_kept_main" : "ranges_kept_cached_main",
-                              v == 0 ? "emit_main" : "emit_cached_main"};
-      gfx::ComputePipeline* outs[8] = {
-          &pipelines_.record_count[v],     &pipelines_.record_ranges[v],
-          &pipelines_.record_keep_cut[v],  &pipelines_.record_keep_ties[v],
-          &pipelines_.record_keep_fine[v], &pipelines_.record_kept_count[v],
-          &pipelines_.record_kept[v],      &pipelines_.record_emit[v]};
-      for (u32 k = 0; k < 8; ++k) {
-        if (!gfx::create_compute_pipeline(device, records->module, names[k], {},
-                                          sizeof(gfx::ClusterRecordParams), *outs[k], error)) {
-          return false;
-        }
-      }
-    }
-    // The resident cluster structure cache's four passes (renderer.md, "The resident cluster
-    // structure cache"), from the same module.
-    if (scene_->rt_cache()) {
-      const char* entries[4] = {"cache_scan_main", "cache_evict_main", "cache_assign_main",
-                                "cache_references_main"};
-      for (u32 k = 0; k < 4; ++k) {
-        if (!gfx::create_compute_pipeline(device, records->module, entries[k], {},
-                                          sizeof(gfx::ClusterRecordParams), pipelines_.cache[k],
-                                          error)) {
-          return false;
-        }
-      }
-    }
-  }
-  // A streamed world's pair-table expansion, which only a scene whose instances come and go runs.
-  if (scene_->dynamic()) {
-    const gfx::Shader* pairs = shaders_.get("pair_expand", error);
-    if (pairs == nullptr ||
-        !gfx::create_compute_pipeline(device, pairs->module, "pair_expand_main", {},
-                                      sizeof(PairExpandParams), pipelines_.pair_expand, error) ||
-        !gfx::create_compute_pipeline(device, pairs->module, "pair_shift_main", {},
-                                      sizeof(PairExpandParams), pipelines_.pair_shift, error) ||
-        !gfx::create_compute_pipeline(device, pairs->module, "pair_expand_runs_main", {},
-                                      sizeof(PairExpandParams), pipelines_.pair_expand_runs,
-                                      error)) {
-      return false;
-    }
-  }
-  if (resolved_.ray_path) {
-    const gfx::Shader* trace = shaders_.get("ray_visibility", error);
-    if (trace == nullptr) return false;
-    const gfx::DescriptorSetLayoutHandle set_layout = bindless.layout();
-    if (!gfx::create_compute_pipeline(
-            device, trace->module, resolved_.trace_tie_count ? "trace_count_main" : "trace_main",
-            std::span<const gfx::DescriptorSetLayoutHandle>(&set_layout, 1), sizeof(u64),
-            pipelines_.trace, error)) {
-      return false;
-    }
-  }
-  // The half-rate sun pass (R126; renderer.md, "A shading rate by region"): wherever the resolve
-  // traces shadows, so a tunable can turn it on in any frame. One small module; nothing runs it
-  // until a frame records the pass.
-  if (resolved_.shadows) {
-    const gfx::Shader* half = shaders_.get("resolve_half_sun", error);
-    if (half == nullptr) return false;
-    const gfx::DescriptorSetLayoutHandle set_layout = bindless.layout();
-    if (!gfx::create_compute_pipeline(
-            device, half->module, "half_sun_main",
-            std::span<const gfx::DescriptorSetLayoutHandle>(&set_layout, 1), sizeof(u64),
-            fact_specialization(pipeline_facts()), pipelines_.half_sun, error)) {
-      return false;
-    }
-    // R283: the sun pass, from the same module, where the resolve's pipelines read its mask; told
-    // whether the resolve shades water by the water's model, whose pixels it then skips.
-    if ((resolve_diagnose_ & gfx::k_resolve_diagnose_sun_pass) != 0u &&
-        !gfx::create_compute_pipeline(
-            device, half->module, "sun_pass_main",
-            std::span<const gfx::DescriptorSetLayoutHandle>(&set_layout, 1), sizeof(u64),
-            resolve_diagnosed(fact_specialization(pipeline_facts()),
-                              scene_->has_water() ? gfx::k_resolve_diagnose_pass_water : 0u),
-            pipelines_.sun_pass, error)) {
-      return false;
-    }
-  }
-  // **Indirect light: the world-space cache** (R69; renderer.md, "Indirect light: the world-space
-  // cache"): its sample and fold passes, one module, wherever `renderer.gi.mode` is on (which
-  // `resolve_settings` allows only with the shadow rays, whose query the sample pass traces).
-  if (resolved_.gi_mode != GiMode::Off) {
-    // The terrain module where the scene has terrain layers, as the resolve picks its own: a
-    // bounce's hit on the ground then takes the ground's own material (stage 5).
-    const gfx::Shader* gi =
-        shaders_.get(scene_->has_terrain_materials() ? "gi_update_terrain" : "gi_update", error);
-    if (gi == nullptr) return false;
-    const gfx::DescriptorSetLayoutHandle set_layout = bindless.layout();
-    if (!gfx::create_compute_pipeline(
-            device, gi->module, "gi_sample_main",
-            std::span<const gfx::DescriptorSetLayoutHandle>(&set_layout, 1),
-            sizeof(gfx::GiStepPush),
-            // R347: the one bit of the resolve's word the bounce reads, the lamps at its hits, and
-            // R389's, their webs, only where the hits are lit by lamps at all (with them off the
-            // bounce reads no lamp, so the web's constant would only cost a compile); without
-            // them the word is unset and the pipeline is the one it was.
-            gi_sample_specialization(pipeline_facts()), pipelines_.gi_sample, error) ||
-        !gfx::create_compute_pipeline(
-            device, gi->module, "gi_fold_main",
-            std::span<const gfx::DescriptorSetLayoutHandle>(&set_layout, 1),
-            sizeof(gfx::GiStepPush), pipelines_.gi_fold, error)) {
-      return false;
-    }
-  }
-  gfx::GraphicsPipelineDesc vertex_desc;
-  vertex_desc.vertex = vertex->module;
-  vertex_desc.vertex_entry = "vs_cluster";
-  vertex_desc.fragment = vertex->module;
-  vertex_desc.fragment_entry = "fs_visibility";
-  vertex_desc.layout = bindless.pipeline_layout();
-  // The vertex path's culled draw is indexed where the device allows it (ResolvedSettings::
-  // vertex_indexed): its own module, because SV_PrimitiveID in that fragment stage is the Geometry
-  // capability, and a fallback that capacity-draws what the index budget had no room for with
-  // cluster_vertex's own fragment stage. The cull's entry point writes the draw's records.
-  if (resolved_.vertex_indexed) {
-    const gfx::Shader* indexed = shaders_.get("cluster_vertex_indexed", error);
-    const gfx::Shader* expand = indexed != nullptr ? shaders_.get("vertex_expand", error) : nullptr;
-    if (expand == nullptr) return false;
-    gfx::GraphicsPipelineDesc fallback_desc = vertex_desc;
-    fallback_desc.vertex = indexed->module;
-    fallback_desc.vertex_entry = "vs_cluster_fallback";
-    vertex_desc.vertex = indexed->module;
-    vertex_desc.vertex_entry = "vs_cluster_indexed";
-    vertex_desc.fragment = indexed->module;
-    vertex_desc.fragment_entry = "fs_visibility_indexed";
-    if (!gfx::create_graphics_pipeline(device, fallback_desc, pipelines_.vertex_fallback, error) ||
-        !gfx::create_compute_pipeline(device, expand->module, "expand_main", {},
-                                      sizeof(gfx::VertexExpandParams), pipelines_.expand, error)) {
-      return false;
-    }
-  }
-  if (direct_pipeline) {
-    gfx::MeshPipelineDesc direct_desc;
-    direct_desc.mesh = mesh->module;
-    direct_desc.fragment = mesh->module;
-    direct_desc.fragment_entry = "fs_color";
-    direct_desc.layout = bindless.pipeline_layout();
-    direct_desc.color_format = desc_.color_format;
-    direct_desc.depth_format = gfx::Format::D32Sfloat;
-    direct_desc.depth_test = true;
-    direct_desc.depth_write = true;
-    if (!gfx::create_mesh_pipeline(device, direct_desc, pipelines_.direct, error)) return false;
-  }
-  if (mesh_pipeline) {
-    gfx::MeshPipelineDesc hw_desc;
-    hw_desc.mesh = mesh->module;
-    hw_desc.fragment = mesh->module;
-    hw_desc.fragment_entry = "fs_visibility";
-    hw_desc.layout = bindless.pipeline_layout();
-    if (!gfx::create_mesh_pipeline(device, hw_desc, pipelines_.hardware, error)) return false;
-  }
-  // **The shadow maps are drawn by the picture's own rasterizer**: the same mesh stage, or the
-  // same vertex stage (indexed with its fallback, or the capacity draw), with no fragment stage
-  // and the depth atlas as the attachment — so a cascade's triangles come off the same 16-bit grid
-  // (or the same pool block) through the same arithmetic as the picture's, which is what lets the
-  // resolve compare a receiver's own plane against them. Reversed depth, like everything else.
-  if (resolved_.csm) {
-    if (mesh_pipeline) {
-      gfx::MeshPipelineDesc shadow_desc;
-      shadow_desc.mesh = mesh->module;
-      shadow_desc.fragment = {};
-      shadow_desc.layout = bindless.pipeline_layout();
-      shadow_desc.depth_format = k_shadow_format;
-      shadow_desc.depth_test = true;
-      shadow_desc.depth_write = true;
-      if (!gfx::create_mesh_pipeline(device, shadow_desc, pipelines_.shadow, error)) return false;
-    } else {
-      gfx::GraphicsPipelineDesc shadow_desc = vertex_desc;
-      shadow_desc.fragment = {};
-      shadow_desc.depth_format = k_shadow_format;
-      shadow_desc.depth_test = true;
-      shadow_desc.depth_write = true;
-      if (!gfx::create_graphics_pipeline(device, shadow_desc, pipelines_.shadow, error)) {
-        return false;
-      }
-      if (resolved_.vertex_indexed) {
-        shadow_desc.vertex_entry = "vs_cluster_fallback";  // same module as the indexed draw's
-        if (!gfx::create_graphics_pipeline(device, shadow_desc, pipelines_.shadow_fallback,
-                                           error)) {
-          return false;
-        }
-      }
-    }
-  }
-  // **The masked variants** (renderer.md, "Alpha-tested geometry"): only for a scene with an
-  // alpha-tested material, so every other scene builds and draws exactly what it did. Each is its
-  // rasterizer's own module with the masked entry points: the mesh stage, the capacity draw's
-  // vertex stage, or the indexed draw's and its fallback's; the cascades' take the same vertex or
-  // mesh stage with a fragment stage that only discards.
-  if (scene_->has_masked() && (mesh_pipeline || resolved_.vertex_path)) {
-    const gfx::Shader* indexed =
-        resolved_.vertex_indexed ? shaders_.get("cluster_vertex_indexed", error) : nullptr;
-    if (resolved_.vertex_indexed && indexed == nullptr) return false;
-    if (mesh_pipeline) {
-      gfx::MeshPipelineDesc masked_desc;
-      masked_desc.mesh = mesh->module;
-      masked_desc.mesh_entry = "mesh_main_masked";
-      masked_desc.fragment = mesh->module;
-      masked_desc.fragment_entry = "fs_visibility_masked";
-      masked_desc.layout = bindless.pipeline_layout();
-      if (!gfx::create_mesh_pipeline(device, masked_desc, pipelines_.hardware_masked, error))
-        return false;
-      if (resolved_.csm) {
-        masked_desc.fragment_entry = "fs_mask_depth";
-        masked_desc.depth_format = k_shadow_format;
-        masked_desc.depth_test = true;
-        masked_desc.depth_write = true;
-        if (!gfx::create_mesh_pipeline(device, masked_desc, pipelines_.shadow_masked, error))
-          return false;
-      }
-    } else {
-      gfx::GraphicsPipelineDesc masked_desc = vertex_desc;
-      gfx::GraphicsPipelineDesc fallback_desc = vertex_desc;
-      if (resolved_.vertex_indexed) {
-        masked_desc.vertex = masked_desc.fragment = indexed->module;
-        masked_desc.vertex_entry = "vs_cluster_indexed_masked";
-        masked_desc.fragment_entry = "fs_visibility_indexed_masked";
-        fallback_desc.vertex = fallback_desc.fragment = indexed->module;
-        fallback_desc.vertex_entry = "vs_cluster_fallback_masked";
-        fallback_desc.fragment_entry = "fs_visibility_fallback_masked";
-        if (!gfx::create_graphics_pipeline(device, fallback_desc, pipelines_.vertex_fallback_masked,
-                                           error)) {
-          return false;
-        }
-      } else {
-        masked_desc.vertex = masked_desc.fragment = vertex->module;
-        masked_desc.vertex_entry = "vs_cluster_masked";
-        masked_desc.fragment_entry = "fs_visibility_masked";
-      }
-      if (!gfx::create_graphics_pipeline(device, masked_desc, pipelines_.vertex_masked, error))
-        return false;
-      if (resolved_.csm) {
-        masked_desc.fragment_entry =
-            resolved_.vertex_indexed ? "fs_mask_depth_indexed" : "fs_mask_depth";
-        masked_desc.depth_format = k_shadow_format;
-        masked_desc.depth_test = true;
-        masked_desc.depth_write = true;
-        if (!gfx::create_graphics_pipeline(device, masked_desc, pipelines_.shadow_masked, error))
-          return false;
-        if (resolved_.vertex_indexed) {
-          fallback_desc.fragment_entry = "fs_mask_depth_fallback";
-          fallback_desc.depth_format = k_shadow_format;
-          fallback_desc.depth_test = true;
-          fallback_desc.depth_write = true;
-          if (!gfx::create_graphics_pipeline(device, fallback_desc,
-                                             pipelines_.shadow_fallback_masked, error)) {
-            return false;
-          }
-        }
-      }
-    }
-  }
-  // R177 to R283, chosen once; described as the queue describes it (R402)
-  gfx::GraphicsPipelineDesc resolve_desc = resolve_desc_of(
-      *resolve, resolve_choice.specialization, desc_.color_format, bindless.pipeline_layout());
   // The one draw's pipeline, unless the renderer is made to draw by class (R151): the same module
   // twice in one batch is the driver compiling it twice. Started on a worker when the scene file
   // was read (early_pipelines.h; R205): taken after the batch, so the rest compiles beside it.
-  const bool one_draw = resolve_one_draw_built(resolve_class_mode_for(resolve_classes_tunable(),
-                                                                      scene_->has_masked())) ||
-                        resolved_.direct;
-  const ResolveKey key = early_resolve_key(*resolve);
+  const bool one_draw = resolve_entry != nullptr;
+  gfx::GraphicsPipelineDesc resolve_desc;
+  const gfx::Shader* resolve = nullptr;
+  if (one_draw) {
+    resolve = shaders_.get(resolve_entry->module, error);
+    if (resolve == nullptr || !graphics_desc_from(*resolve_entry, resolve_desc, error))
+      return false;
+  }
+  const ResolveKey key = one_draw ? early_resolve_key(*resolve) : ResolveKey{};
   const bool early = one_draw && desc_.early != nullptr && desc_.early->has(key);
   // Asked only where a compile was started and not taken: another key is then a wrong guess, and
   // is counted as one (a re-create after the take, or nothing started, is not).
@@ -2129,38 +1827,147 @@ bool SceneRenderer::create_pipelines(std::string* error, bool take_early) {
   // is left of it.
   early_take_pending_ = early && !take_early;
   if (early_take_pending_) early_resolve_desc_ = resolve_desc;
-  return gfx::create_graphics_pipeline(device, vertex_desc, pipelines_.vertex, error) &&
-         gfx::create_compute_pipeline(device, sw->module, "sw_raster_main", {},
-                                      sizeof(gfx::ClusterDrawParams), pipelines_.software, error) &&
-         gfx::create_compute_pipeline(device, fold->module, "fold_args_main", {},
-                                      sizeof(gfx::FoldArgsParams), pipelines_.fold, error) &&
-         gfx::create_compute_pipeline(device, cull->module,
-                                      resolved_.vertex_indexed ? "cull_vertex_main" : "cull_main",
-                                      {}, sizeof(u64), pipelines_.cull, error) &&
-         gfx::create_compute_pipeline(device, cull->module, "cull_instances_main", {}, sizeof(u64),
-                                      pipelines_.cull_instances, error) &&
-         gfx::create_compute_pipeline(
-             device, cull->module,
-             resolved_.vertex_indexed ? "cull_items_vertex_main" : "cull_items_main", {},
-             sizeof(u64), pipelines_.cull_items, error) &&
-         gfx::create_compute_pipeline(device, cull->module, "mesh_bounds_main", {}, sizeof(u64),
-                                      pipelines_.mesh_bounds, error) &&
-         gfx::create_compute_pipeline(device, cull->module, "cull_nodes_main", {}, sizeof(u64),
-                                      pipelines_.cull_nodes, error) &&
-         gfx::create_compute_pipeline(device, cull->module, "cull_node_instances_main", {},
-                                      sizeof(u64), pipelines_.cull_node_instances, error) &&
-         gfx::create_compute_pipeline(device, cull->module, "cull_node_measure_main", {},
-                                      sizeof(u64), pipelines_.cull_node_measure, error) &&
-         gfx::create_compute_pipeline(device, cull->module, "cull_node_guard_main", {}, sizeof(u64),
-                                      pipelines_.cull_node_guard, error) &&
-         gfx::create_compute_pipeline(device, hiz->module, "hiz_build_main", {},
-                                      sizeof(gfx::HizParams), pipelines_.hiz, error) &&
-         (!one_draw || early ||
+  return (!one_draw || early ||
           gfx::create_graphics_pipeline(device, resolve_desc, pipelines_.resolve, error)) &&
          create_resolve_class_pipelines(linear_wanted(), error) &&  // R151: in this batch
          batch.end(error) &&
          (!early || !take_early || desc_.early->take(key, pipelines_.resolve) ||
           gfx::create_graphics_pipeline(device, resolve_desc, pipelines_.resolve, error));
+}
+
+// R383: the renderer's pipeline a description fills.
+SceneRenderer::PipelineSlotRef SceneRenderer::pipeline_slot(ScenePipelineSlot slot,
+                                                            u8 index) noexcept {
+  ENGINE_ASSERT(index < 4, "a slot's index is a records variant (2) or a cache pass (4)");
+  const u32 v = index < 2 ? index : 0u;  // `record_*` hold two
+  Pipelines& p = pipelines_;
+  PipelineSlotRef out;
+  switch (slot) {
+    case ScenePipelineSlot::deform: out.compute = &p.deform; break;
+    case ScenePipelineSlot::deform_cache: out.compute = &p.deform_cache; break;
+    case ScenePipelineSlot::deform_alloc_tiles: out.compute = &p.deform_alloc_tiles; break;
+    case ScenePipelineSlot::deform_alloc_scan: out.compute = &p.deform_alloc_scan; break;
+    case ScenePipelineSlot::deform_alloc_place: out.compute = &p.deform_alloc_place; break;
+    case ScenePipelineSlot::motion: out.compute = &p.motion; break;
+    case ScenePipelineSlot::clas_chunks: out.compute = &p.clas_chunks; break;
+    case ScenePipelineSlot::tlas_references: out.compute = &p.tlas_references; break;
+    case ScenePipelineSlot::blas_compact: out.compute = &p.blas_compact; break;
+    case ScenePipelineSlot::records: out.compute = &p.records; break;
+    case ScenePipelineSlot::record_count: out.compute = &p.record_count[v]; break;
+    case ScenePipelineSlot::record_ranges: out.compute = &p.record_ranges[v]; break;
+    case ScenePipelineSlot::record_keep_cut: out.compute = &p.record_keep_cut[v]; break;
+    case ScenePipelineSlot::record_keep_ties: out.compute = &p.record_keep_ties[v]; break;
+    case ScenePipelineSlot::record_keep_fine: out.compute = &p.record_keep_fine[v]; break;
+    case ScenePipelineSlot::record_kept_count: out.compute = &p.record_kept_count[v]; break;
+    case ScenePipelineSlot::record_kept: out.compute = &p.record_kept[v]; break;
+    case ScenePipelineSlot::record_emit: out.compute = &p.record_emit[v]; break;
+    case ScenePipelineSlot::cache: out.compute = &p.cache[index]; break;
+    case ScenePipelineSlot::pair_expand: out.compute = &p.pair_expand; break;
+    case ScenePipelineSlot::pair_shift: out.compute = &p.pair_shift; break;
+    case ScenePipelineSlot::pair_expand_runs: out.compute = &p.pair_expand_runs; break;
+    case ScenePipelineSlot::trace: out.compute = &p.trace; break;
+    case ScenePipelineSlot::half_sun: out.compute = &p.half_sun; break;
+    case ScenePipelineSlot::sun_pass: out.compute = &p.sun_pass; break;
+    case ScenePipelineSlot::gi_sample: out.compute = &p.gi_sample; break;
+    case ScenePipelineSlot::gi_fold: out.compute = &p.gi_fold; break;
+    case ScenePipelineSlot::vertex_fallback: out.pipeline = &p.vertex_fallback; break;
+    case ScenePipelineSlot::expand: out.compute = &p.expand; break;
+    case ScenePipelineSlot::direct: out.pipeline = &p.direct; break;
+    case ScenePipelineSlot::hardware: out.pipeline = &p.hardware; break;
+    case ScenePipelineSlot::shadow: out.pipeline = &p.shadow; break;
+    case ScenePipelineSlot::shadow_fallback: out.pipeline = &p.shadow_fallback; break;
+    case ScenePipelineSlot::hardware_masked: out.pipeline = &p.hardware_masked; break;
+    case ScenePipelineSlot::shadow_masked: out.pipeline = &p.shadow_masked; break;
+    case ScenePipelineSlot::vertex_fallback_masked: out.pipeline = &p.vertex_fallback_masked; break;
+    case ScenePipelineSlot::vertex_masked: out.pipeline = &p.vertex_masked; break;
+    case ScenePipelineSlot::shadow_fallback_masked: out.pipeline = &p.shadow_fallback_masked; break;
+    case ScenePipelineSlot::vertex: out.pipeline = &p.vertex; break;
+    case ScenePipelineSlot::software: out.compute = &p.software; break;
+    case ScenePipelineSlot::fold: out.compute = &p.fold; break;
+    case ScenePipelineSlot::cull: out.compute = &p.cull; break;
+    case ScenePipelineSlot::cull_instances: out.compute = &p.cull_instances; break;
+    case ScenePipelineSlot::cull_items: out.compute = &p.cull_items; break;
+    case ScenePipelineSlot::mesh_bounds: out.compute = &p.mesh_bounds; break;
+    case ScenePipelineSlot::cull_nodes: out.compute = &p.cull_nodes; break;
+    case ScenePipelineSlot::cull_node_instances: out.compute = &p.cull_node_instances; break;
+    case ScenePipelineSlot::cull_node_measure: out.compute = &p.cull_node_measure; break;
+    case ScenePipelineSlot::cull_node_guard: out.compute = &p.cull_node_guard; break;
+    case ScenePipelineSlot::hiz: out.compute = &p.hiz; break;
+    case ScenePipelineSlot::resolve: out.pipeline = &p.resolve; break;
+  }
+  return out;
+}
+
+// R383: a graphics description's stages from the library, over the scene's set's layout.
+bool SceneRenderer::graphics_desc_from(const ScenePipelineDesc& entry,
+                                       gfx::GraphicsPipelineDesc& out, std::string* error) {
+  const gfx::Shader* stage = shaders_.get(entry.module, error);
+  const gfx::Shader* fragment = entry.fragment_module != nullptr && stage != nullptr
+                                    ? shaders_.get(entry.fragment_module, error)
+                                    : nullptr;
+  if (stage == nullptr || (entry.fragment_module != nullptr && fragment == nullptr)) return false;
+  out = gfx::GraphicsPipelineDesc{};
+  out.vertex = stage->module;
+  out.vertex_entry = entry.entry;
+  if (fragment != nullptr) out.fragment = fragment->module;
+  if (entry.fragment_entry != nullptr) out.fragment_entry = entry.fragment_entry;
+  out.layout = scene_->bindless().pipeline_layout();
+  out.color_format = entry.color_format;
+  out.depth_format = entry.depth_format;
+  out.depth_test = entry.depth_test;
+  out.depth_write = entry.depth_write;
+  out.specialization = entry.specialization;
+  return true;
+}
+
+// R383: one description created into its slot, inside the caller's batch.
+bool SceneRenderer::create_described(const ScenePipelineDesc& entry, std::string* error) {
+  const gfx::Device& device = *device_;
+  const PipelineSlotRef slot = pipeline_slot(entry.slot, entry.index);
+  switch (entry.kind) {
+    case ScenePipelineKind::compute: {
+      ENGINE_ASSERT(slot.compute != nullptr, "a compute description fills a compute slot");
+      const gfx::Shader* shader = shaders_.get(entry.module, error);
+      if (shader == nullptr || slot.compute == nullptr) return false;
+      const gfx::DescriptorSetLayoutHandle set_layout = scene_->bindless().layout();
+      const std::span<const gfx::DescriptorSetLayoutHandle> sets =
+          entry.bindless_set ? std::span<const gfx::DescriptorSetLayoutHandle>(&set_layout, 1)
+                             : std::span<const gfx::DescriptorSetLayoutHandle>();
+      return gfx::create_compute_pipeline(device, shader->module, entry.entry, sets,
+                                          entry.push_bytes, entry.specialization, *slot.compute,
+                                          error);
+    }
+    case ScenePipelineKind::graphics: {
+      ENGINE_ASSERT(slot.pipeline != nullptr, "a graphics description fills a pipeline slot");
+      gfx::GraphicsPipelineDesc desc;
+      return slot.pipeline != nullptr && graphics_desc_from(entry, desc, error) &&
+             gfx::create_graphics_pipeline(device, desc, *slot.pipeline, error);
+    }
+    case ScenePipelineKind::mesh: {
+      ENGINE_ASSERT(slot.pipeline != nullptr, "a mesh description fills a pipeline slot");
+      const gfx::Shader* stage = shaders_.get(entry.module, error);
+      const gfx::Shader* fragment = entry.fragment_module != nullptr && stage != nullptr
+                                        ? shaders_.get(entry.fragment_module, error)
+                                        : nullptr;
+      if (stage == nullptr || (entry.fragment_module != nullptr && fragment == nullptr) ||
+          slot.pipeline == nullptr)
+        return false;
+      gfx::MeshPipelineDesc desc;
+      desc.mesh = stage->module;
+      desc.mesh_entry = entry.entry;
+      if (fragment != nullptr) {
+        desc.fragment = fragment->module;
+        desc.fragment_entry = entry.fragment_entry;
+      }
+      desc.layout = scene_->bindless().pipeline_layout();
+      desc.color_format = entry.color_format;
+      desc.depth_format = entry.depth_format;
+      desc.depth_test = entry.depth_test;
+      desc.depth_write = entry.depth_write;
+      return gfx::create_mesh_pipeline(device, desc, *slot.pipeline, error);
+    }
+  }
+  return false;
 }
 
 ResolveKey SceneRenderer::early_resolve_key(const gfx::Shader& resolve) const {
@@ -5174,7 +4981,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     // shadows are traced, and 0 traces every light.
     resolve.light_tolerance = shadow_light_tolerance_tunable();
     set_light_cap(resolve, light_cap_word, settings.cull, scene);  // R213
-    set_sward_contact(resolve);
+    set_sward_light(resolve, scene.flora_motion_address(), scene.flora_motion_vertices());
     resolve.water_white_tier = water_white_tier_tunable();  // W139
     if (resolved_.hybrid) {
       // **Rays near, maps far** (R102): every light is traced as above within the ray distance of

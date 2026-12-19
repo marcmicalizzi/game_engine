@@ -9,7 +9,8 @@
 // worker opens every mesh file for (`read_declarations`, early_pipelines.h). This record keeps the
 // answer under the derived-data root, so a load that finds it parses no mesh file for its
 // prediction. It still reads each file's identity for the key (below): a container's header, but a
-// `.gltf` or a generator's file whole, on the worker; making that cheaper is owed (R378):
+// `.gltf` or a generator's file whole, on the worker, once a load since R411 (the load's thread
+// takes the worker's answer, `hand_early_facts`); a lighter identity is still owed (R378):
 //
 //     <ddc>/scene-facts/<16 hex>.json
 //
@@ -68,6 +69,8 @@ namespace engine::renderer {
 
 // Bumped when a record written before means something else now (a fact read by another rule, the
 // region's side, the key's terms). Part of the key, so an old record is never found, not refused.
+// Still 1 since R383 added `masked` and `morphed`: a record is read by its names, so one written
+// before reads both as false, and nothing reads them yet; their first reader moves the version.
 inline constexpr u32 k_scene_facts_version = 1;
 // A region's side in world tiles (ADR-0087 decision 2: "a set of its tiles"). Part of the key
 // through the version, and written into the record for whoever reads it.
@@ -75,13 +78,23 @@ inline constexpr u32 k_scene_facts_region_tiles = 4;
 
 // One fact a bit, in the order of their names (so a record's lists are sorted by construction).
 inline constexpr u32 k_scene_fact_foliage = 1u << 0;     // `MeshDeclarations::foliage`
-inline constexpr u32 k_scene_fact_projection = 1u << 1;  // `MeshDeclarations::projection`
-inline constexpr u32 k_scene_fact_reflect = 1u << 2;     // `MeshDeclarations::reflect`
-inline constexpr u32 k_scene_fact_specular = 1u << 3;    // `MeshDeclarations::specular`
-inline constexpr u32 k_scene_fact_stochastic = 1u << 4;  // `MeshDeclarations::stochastic`
-inline constexpr u32 k_scene_fact_transmit = 1u << 5;    // as read, before the switch (R235)
-inline constexpr u32 k_scene_fact_water = 1u << 6;       // a water body's (`SceneMeshInfo::water`)
-inline constexpr u32 k_scene_fact_count = 7;
+inline constexpr u32 k_scene_fact_masked = 1u << 1;      // `MeshDeclarations::masked` (R383)
+inline constexpr u32 k_scene_fact_morphed = 1u << 2;     // `MeshDeclarations::morphed` (R383)
+inline constexpr u32 k_scene_fact_projection = 1u << 3;  // `MeshDeclarations::projection`
+inline constexpr u32 k_scene_fact_reflect = 1u << 4;     // `MeshDeclarations::reflect`
+inline constexpr u32 k_scene_fact_specular = 1u << 5;    // `MeshDeclarations::specular`
+inline constexpr u32 k_scene_fact_stochastic = 1u << 6;  // `MeshDeclarations::stochastic`
+inline constexpr u32 k_scene_fact_transmit = 1u << 7;    // as read, before the switch (R235)
+inline constexpr u32 k_scene_fact_water = 1u << 8;       // a water body's (`SceneMeshInfo::water`)
+inline constexpr u32 k_scene_fact_count = 9;
+// R383: the facts the scene's pipeline list reads and the resolve does not. A region's word and
+// the union carry them; a reader that keys a set of the resolve's pipelines by a word (R402's
+// queue keys by the undeclared facts `admit_mesh` names, none of these) takes them out first, or a
+// region that brings only these would ask for a set whose resolve is the load's. A generator's
+// file and a tile's mesh are never read for `masked` (the upload decides, from
+// `tile_meshes_masked` and the built materials): false here, and a wrong false makes the masked
+// pipelines at the renderer's creation, as before R383, never draws with a wrong one.
+inline constexpr u32 k_scene_fact_list_only = k_scene_fact_masked | k_scene_fact_morphed;
 // A fact's name in the record, or null past the last.
 const char* scene_fact_name(u32 bit_index) noexcept;
 
@@ -193,6 +206,7 @@ struct SceneFactsReads {
   DeclarationReads reads;  // what `read_declarations` returns: the facts and the files opened
   SceneFactsState state = SceneFactsState::off;
   std::string path;  // the record's, when there is a root and a key
+  u32 undeclared = 0;  // R411: a record read's `undeclared` facts (0 when written or not read)
 };
 // **The worker's reads with a record** (off any device, for the cases): with `lookup.root` empty
 // or no key, `read_declarations` as before. Otherwise the record at the key: found, its union (and
@@ -214,5 +228,7 @@ SceneFactsReads read_declarations_with_facts(const Vector<MeshFileToRead>& files
 // scene of many glTF files) and the record if it is there, and never builds one: with none yet,
 // the path is kept for the worker's record and `undeclared_facts` is zero. False with no key.
 bool read_undeclared_facts(const SceneDesc& desc, const std::string& ddc, SceneData& data);
+// R411: where the early compile's worker formed the key, the host hands its answer over instead
+// (`hand_early_facts`, early_pipelines.h), and the load's thread reads no identity.
 
 }  // namespace engine::renderer

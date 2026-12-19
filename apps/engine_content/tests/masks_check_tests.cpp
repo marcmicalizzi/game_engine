@@ -458,3 +458,41 @@ TEST_CASE("masks: the check composes the ground the entries plan, as the load do
   CHECK_MESSAGE(load(tmp.file("roomy.json"), std::string(), desc, error), error);
   CHECK(mask_archives(tmp.file("ddc")).size() == 1);
 }
+
+TEST_CASE("masks: a region naming a live area is refused by a host that makes no start (W224)") {
+  // A region whose outline is a live area's wet cells at tick 0 (water_live.md, "A mask region over
+  // a live domain") is resolved only by a host that answers `SceneFileOptions::live_water_cells`,
+  // which is engine-view alone. The check and an in-process read (engine-host's `render.load`)
+  // leave it null and refuse the region in one sentence that names a host that loads it and what
+  // to give the region instead. Before the mend the sentence sent the author to "a host built with"
+  // the capability, which engine-content and engine-host are, and they refused all the same.
+  const test::TempDir tmp("engine_content_masks_live");
+  const Output synth = run({"terrain-synth", tmp.file("flat.json"), "--kind", "flat", "--size",
+                            "33", "--spacing-mm", "1000", "--origin-mm", "-16000,-16000"});
+  REQUIRE_MESSAGE(synth.exit_code == 0, synth.text);
+  const std::string scene = tmp.file("live.json");
+  REQUIRE(io::write_file(scene, R"({"format": "engine.scene.v1", "name": "masks-live",
+  "terrain": {"size": 17, "extent": 16, "provider": "tiles",
+    "tiles": {"heightfield": "flat.json", "cells": 16},
+    "materials": {"layer_budget": 4, "layers": [{"name": "soil"}, {"name": "mud"}]},
+    "masks": {"spacing_mm": 1000, "tile_cells": 16, "regions": [
+      {"name": "pond bed", "live_water": "pond", "bed": "mud", "margin": "soil", "margin_m": 1,
+       "feather_m": 0.5, "wet_m": 2}]}},
+  "live_water": [{"name": "pond", "tier": "Live", "origin": [-8, -0.5, -8], "size": [8, 8],
+    "cell_m": 0.25, "manning": 0.03, "bed_from_ground": true,
+    "water": [{"min": [0, 0], "max": [8, 8], "level_m": 0.7}]}]}
+)") == io::Status::Ok);
+  const std::string sentence =
+      "terrain.masks: region \"pond bed\" names the live water \"pond\", whose wet cells at tick 0 "
+      "are its outline, and this host does not make the live water's start state: load the scene "
+      "in engine-view built with ENGINE_WITH_WATER_LIVE, or give the region a polygon, a circle "
+      "(center and radius_m) or a water_body in place of live_water";
+  renderer::SceneDesc desc;
+  std::string error;
+  CHECK_FALSE(load(scene, tmp.file("ddc"), desc, error));
+  CHECK_MESSAGE(error.find(sentence) != std::string::npos, error);
+  const Output refused = run({"masks", "check", scene, "--ddc", tmp.file("ddc")}, true);
+  CAPTURE(refused.text);
+  CHECK(refused.exit_code == 1);
+  CHECK(refused.text.find(sentence) != std::string::npos);
+}

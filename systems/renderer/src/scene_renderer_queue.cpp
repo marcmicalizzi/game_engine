@@ -27,6 +27,7 @@
 #include <domain/gfx/gi_cache.h>
 #include <systems/renderer/frame_pass.h>
 #include <systems/renderer/scene_facts.h>
+#include <systems/renderer/scene_pipeline_descs.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/settings.h>
 
@@ -65,20 +66,21 @@ gfx::GraphicsPipelineDesc SceneRenderer::resolve_desc_of(
 }
 
 // The constants the half-rate sun pass, the sun pass and the bounce share with the resolve (R126,
-// R283, R69): of the facts a tile can bring, the declared reflectance and the projection.
+// R283, R69): of the facts a tile can bring, the declared reflectance and the projection. R383: the
+// load's list describes them by the same functions (scene_pipeline_descs.h), with the renderer's
+// own light cap, which `pipeline_facts` carries.
 gfx::Specialization SceneRenderer::fact_specialization(const ScenePipelineFacts& facts) const {
-  return resolve_specialization(facts.foliage, light_cap_, facts.specular, false, false,
-                                facts.projection);
+  ScenePipelineFacts capped = facts;
+  capped.light_cap = light_cap_;
+  return scene_fact_specialization(capped);
 }
 
 // The bounce's sample (R347, R389): the one bit of the resolve's word it reads, the lamps at its
 // hits and their webs, only where its hits are lit by lamps at all.
 gfx::Specialization SceneRenderer::gi_sample_specialization(const ScenePipelineFacts& facts) const {
-  return resolve_diagnosed(
-      fact_specialization(facts),
-      resolve_diagnose_ & ((resolve_diagnose_ & gfx::k_resolve_diagnose_hit_lamps) != 0u
-                               ? (gfx::k_resolve_diagnose_hit_lamps | gfx::k_resolve_diagnose_webs)
-                               : 0u));
+  ScenePipelineFacts capped = facts;
+  capped.light_cap = light_cap_;
+  return scene_gi_sample_specialization(capped, resolve_diagnose_);
 }
 
 // At the load, after its own list: only with the tunable on and a mesh room (the one way a fact
