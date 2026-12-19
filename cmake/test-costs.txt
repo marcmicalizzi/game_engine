@@ -178,6 +178,7 @@ gfx shader_library_tests.cpp 4  # b98-msvc-debug
 gfx deform_tests.cpp 3  # b98-msvc-debug
 gfx rt_cluster_tests.cpp 3  # b98-msvc-debug
 gfx sampling_tests.cpp 3  # b98-msvc-debug
+gfx canopy_tests.cpp 2  # estimate, G250 (no device): the build measures it
 gfx gi_cache_key_tests.cpp 2  # b98-msvc-debug
 gfx light_grid_tests.cpp 2  # b98-msvc-debug
 gfx swapchain_tests.cpp 2  # b98-msvc-debug
@@ -252,12 +253,12 @@ renderer world_translation_tests.cpp 23  # b98-msvc-debug
 renderer flythrough_tests.cpp 19  # b98-msvc-debug
 renderer ground_detail_rings_tests.cpp 19  # b98-msvc-debug
 renderer sky_scene_tests.cpp 19  # b98-msvc-debug
+renderer untraced_tests.cpp 19  # estimate, G250: main's 13 and nine draws; the build measures it
 renderer field_rest_tests.cpp 14  # b98-msvc-debug
 renderer mesh_texture_tests.cpp 14  # b98-msvc-debug
 renderer trail_tests.cpp 14  # b98-msvc-debug
 renderer early_pipelines_tests.cpp 13  # b98-msvc-debug
 renderer hit_lamps_tests.cpp 13  # b98-msvc-debug
-renderer untraced_tests.cpp 13  # b98-msvc-debug
 renderer banding_tests.cpp 12  # b98-msvc-debug
 renderer projected_material_tests.cpp 12  # b98-msvc-debug
 renderer trail_field_tests.cpp 12  # b98-msvc-debug
@@ -306,6 +307,7 @@ renderer exposure_model_tests.cpp 1  # b98-msvc-debug
 renderer far_tile_tests.cpp 1  # b98-msvc-debug
 renderer flora_water_tests.cpp 1  # b99-s5 msvc-debug: twelve CPU cases, 0.01 s, 2026-12-18
 renderer formation_scene_tests.cpp 1  # b98-msvc-debug
+renderer ground_parts_tests.cpp 1  # estimate, R384 2026-12-16: CPU only, a source read
 renderer hostile_scene_tests.cpp 1  # b98-msvc-debug
 renderer imported_streams_tests.cpp 1  # b98-msvc-debug
 renderer micromap_cache_tests.cpp 1  # b98-msvc-debug

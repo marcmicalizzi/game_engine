@@ -7,6 +7,7 @@
 #include <core/profiling/startup_trace.h>
 #include <core/time/time.h>
 #include <domain/geometry/cluster.h>
+#include <domain/gfx/canopy.h>
 #include <domain/gfx/capture.h>
 #include <domain/gfx/dispatch.h>
 #include <domain/gfx/display.h>
@@ -98,14 +99,25 @@ void set_light_cap(gfx::ResolveParams& resolve, u32 word, bool cull,
   resolve.light_cap_share = shadow_light_cap_share_tunable();
   resolve.light_cap_count = cull ? scene.visible.address + light_cap_offset(scene) : 0;
 }
-// The sun's contact shadow in the grass (G249 candidate c; renderer.sward.contact_*, read once a
-// frame): a length of 0, the default, asks nothing.
-void set_sward_contact(gfx::ResolveParams& resolve) noexcept {
+// The grass's own shadows in the resolve, read once a frame: the sun's contact shadow (G249
+// candidate c; renderer.sward.contact_*), a length of 0, the default, asking nothing; and the
+// canopy's own attenuation (G250; renderer.sward.canopy_lai), whose leaf area of 0, the default,
+// writes the row's three words as zeros, which the resolve reads as off. `motion`: the scene's
+// motion vertex stream (`GpuScene::flora_motion_address`), 0 with none; `records`, its length.
+void set_sward_light(gfx::ResolveParams& resolve, u64 motion, u32 records) noexcept {
   const SwardContact contact = sward_contact_tunables();
   resolve.sward_contact_m = contact.length_m;
   resolve.sward_contact_steps = contact.steps;
   resolve.sward_contact_thickness_m = contact.thickness_m;
   resolve.sward_contact_reach_m = contact.reach_m;
+  const f32 lai = sward_canopy_lai();  // 0 beside the near casters: refused
+  const bool canopy = lai > 0.0f && motion != 0;
+  resolve.sward_motion = canopy ? motion : 0;
+  resolve.canopy_lai_over_d =
+      canopy ? static_cast<f32>(static_cast<f64>(gfx::k_canopy_clumping) * static_cast<f64>(lai) /
+                                gfx::canopy_denominator(static_cast<f64>(gfx::k_canopy_chi)))
+             : 0.0f;
+  resolve.sward_motion_vertices = canopy ? records : 0u;
 }
 // The deformed-vertex pool's allocation record, copied in behind every view's block: it is one
 // record for the frame, not one per view, because the pool's budget is the frame's.
@@ -421,10 +433,13 @@ gfx::Specialization resolve_specialization(bool foliage, bool light_cap, bool sp
 }
 u32 resolve_diagnose_word(bool shadows) noexcept {
   // R316: the measurement form wherever the switch is on; its rays' terms do nothing untraced.
-  const u32 sweep = resolve_sweep_tunable() ? gfx::k_resolve_diagnose_sweep : 0u;
+  // G250: the canopy's term in the pipeline only where its leaf area is above 0, on every tier.
+  const u32 sweep = (resolve_sweep_tunable() ? gfx::k_resolve_diagnose_sweep : 0u) |
+                    (sward_canopy_lai() > 0.0f ? gfx::k_resolve_diagnose_canopy : 0u);
   // R330's count asks no ray, so it is the one measurement kept on the untraced tier.
   if (!shadows) return sweep | (resolve_diagnose_tunable() & gfx::k_resolve_diagnose_wet_count);
-  return (resolve_diagnose_tunable() & gfx::k_resolve_diagnose_measure) |
+  const u32 measured = gfx::k_resolve_diagnose_measure | gfx::k_resolve_diagnose_ground_parts;
+  return (resolve_diagnose_tunable() & measured) |  // R384: the ground's parts as well
          (sun_pass_tunable() ? gfx::k_resolve_diagnose_sun_pass : 0u) | sweep |
          water_reflect_lite_word();  // R325, by halves since R329
 }
@@ -818,7 +833,13 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
     ENGINE_LOG_INFO(log_renderer, "sun pass refused: this resolve traces no sun ray",
                     log::field("shadows", resolved.shadows), log::field("direct", resolved.direct));
   }
-  const u32 measured = gfx::k_resolve_diagnose_measure | gfx::k_resolve_diagnose_sweep;  // R316
+  if (sward_canopy_lai_tunable() > 0.0f && sward_canopy_lai() == 0.0f) {  // G250: said once
+    ENGINE_LOG_WARN(log_renderer, "canopy attenuation refused beside the near casters",
+                    log::field("caster_m", sward_caster_m_tunable()),
+                    log::field("contact_m", sward_contact_tunables().length_m));
+  }
+  const u32 measured = gfx::k_resolve_diagnose_measure | gfx::k_resolve_diagnose_sweep |  // R316
+                       gfx::k_resolve_diagnose_ground_parts;                              // R384
   if ((resolve_diagnose_ & measured) != 0u) {  // R283 M5: said once
     ENGINE_LOG_WARN(log_renderer, "resolve diagnostic word: a wrong picture by design",
                     log::field("word", resolve_diagnose_));
@@ -5174,7 +5195,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     // shadows are traced, and 0 traces every light.
     resolve.light_tolerance = shadow_light_tolerance_tunable();
     set_light_cap(resolve, light_cap_word, settings.cull, scene);  // R213
-    set_sward_contact(resolve);
+    set_sward_light(resolve, scene.flora_motion_address(), scene.flora_motion_vertices());
     resolve.water_white_tier = water_white_tier_tunable();  // W139
     if (resolved_.hybrid) {
       // **Rays near, maps far** (R102): every light is traced as above within the ray distance of

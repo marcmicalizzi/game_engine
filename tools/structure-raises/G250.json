@@ -1,0 +1,12 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "G250",
+  "reason": "G250: section 12 of the grass-shadows page, the canopy law, joined after G251 and G274 took sections 10 and 11, and its built status; the line in the sward-shadows bullet and the canopy law bound on the motion stream",
+  "date": "2026-12-19",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.gpu_scene_h.lines": 4,
+    "page:docs/subsystems/renderer.md": 341,
+    "page:docs/experiments/grass-shadows-g249.md": 2783
+  }
+}
