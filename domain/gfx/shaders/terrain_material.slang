@@ -299,6 +299,42 @@ static const uint k_terrain_lever_maps = 4u;
 static const uint k_terrain_lever_layers = 8u;
 static const uint k_terrain_levers = TERRAIN_FOOTPRINT_LEVERS;
 
+// **R384: the layered ground by its parts** (gfx::k_resolve_diagnose_ground_parts;
+// docs/experiments/resolve-build-up-ladder.md, "The layered ground by its parts"). Measurement
+// folds, a wrong picture by design each, compiled only where TERRAIN_PARTS_OUT is defined: the one
+// module visibility_resolve_rt_terrain_stochastic_parts.slang, which defines it as the resolve's
+// diagnose word, so every other module that includes this file is the text it was. Bit 30 of the
+// word says the ground's parts are asked for, and a code in bits 17 to 19 says which (the water's
+// three measurement bits, whose only readers stand under RESOLVE_WATER, which this module refuses):
+// 1 the blend, every mask slot but the first (and W68's layers past the first); 2 the detail, every
+// map read of a layer (each layer its means); 3 the projection, the side planes (the top plane
+// alone, at the whole share); 4 the tiles, a stochastic layer's lattice tiles but the first; 5 the
+// projection and the tiles; 6 all four. The values are the C++ word's (visibility_resolve.h).
+#ifdef TERRAIN_PARTS_OUT
+#ifdef RESOLVE_WATER
+#error "R384: the ground's parts ride the water's measurement bits; a water module cannot read them"
+#endif
+static const uint k_terrain_parts_on = 1073741824u;  // bit 30
+static const uint k_terrain_part_shift = 17u;
+static const uint k_terrain_part_blend = 1u;
+static const uint k_terrain_part_detail = 2u;
+static const uint k_terrain_part_projection = 3u;
+static const uint k_terrain_part_tiles = 4u;
+static const uint k_terrain_part_projection_tiles = 5u;
+static const uint k_terrain_part_all = 6u;
+uint terrain_part_code() {
+  if ((TERRAIN_PARTS_OUT & k_terrain_parts_on) == 0u) return 0u;
+  return (TERRAIN_PARTS_OUT >> k_terrain_part_shift) & 7u;
+}
+bool terrain_part_out(uint part) {
+  const uint code = terrain_part_code();
+  if (code == k_terrain_part_all) return true;
+  if (code == k_terrain_part_projection_tiles)
+    return part == k_terrain_part_projection || part == k_terrain_part_tiles;
+  return code == part;
+}
+#endif
+
 // The lattice's cell in the plane's UV (one repeat is 1): neighbouring lattice points are
 // |s^-1 (1, 0)| = 28/97 = 0.2887 apart (1 / (2 sqrt 3) with the skew's rational 97/28), so a tile
 // dominates a hexagon about that wide.
@@ -452,6 +488,9 @@ void terrain_hex_sample(ResolveMaterial layer, TerrainHex lattice, float2 uv, fl
     r[k] = terrain_layer_mean_roughness(layer);
     h[k] = terrain_layer_mean_height(layer);
     d[k] = float2(0.0);
+#ifdef TERRAIN_PARTS_OUT
+    if (terrain_part_out(k_terrain_part_tiles) && k != 0u) continue;  // R384: the first tile alone
+#endif
     if ((alone && k != nearest) || hex.weight[k] <= 0.0) continue;
     const float2 turn = hex.turn[k];
     const float2 p = uv + hex.shift[k];
@@ -533,6 +572,14 @@ TerrainLayerSample terrain_layer_sample(SceneGeometry geo, ResolveMaterial layer
   r.roughness = 0.0;
   r.bump = float3(0.0);
   r.height = 0.0;
+#ifdef TERRAIN_PARTS_OUT
+  if (terrain_part_out(k_terrain_part_detail)) {  // R384: the layer at its means, no map read
+    r.colour = terrain_layer_mean_colour(layer);
+    r.roughness = terrain_layer_mean_roughness(layer);
+    r.height = 0.5;
+    return r;
+  }
+#endif
   const bool heights = (layer.flags & k_material_terrain_height) != 0;
   const bool mapped = (layer.flags & k_material_terrain_map) != 0;
   if (mapped) {
@@ -565,6 +612,9 @@ TerrainLayerSample terrain_layer_sample(SceneGeometry geo, ResolveMaterial layer
     const float3 kept = terrain_kept_projections(axes, far);
     [unroll] for (uint axis = 0; axis < 3; ++axis) {
       if (kept[axis] <= 0.0) continue;
+#ifdef TERRAIN_PARTS_OUT
+      if (terrain_part_out(k_terrain_part_projection) && axis != 1u) continue;  // R384
+#endif
       const float2 uv = axis == 0 ? phase.zy : (axis == 1 ? phase.xz : phase.xy);
       const float2 du = axis == 0 ? dx.zy : (axis == 1 ? dx.xz : dx.xy);
       const float2 dv = axis == 0 ? dy.zy : (axis == 1 ? dy.xz : dy.xy);
@@ -595,6 +645,9 @@ TerrainLayerSample terrain_layer_sample(SceneGeometry geo, ResolveMaterial layer
     const float3 dx = dp_dx * scale;
     const float3 dy = dp_dy * scale;
     [unroll] for (uint axis = 0; axis < 3; ++axis) {
+#ifdef TERRAIN_PARTS_OUT
+      if (terrain_part_out(k_terrain_part_projection) && axis != 1u) continue;  // R384
+#endif
       const float2 uv = axis == 0 ? phase.zy : (axis == 1 ? phase.xz : phase.xy);
       const float2 du = axis == 0 ? dx.zy : (axis == 1 ? dx.xz : dx.xy);
       const float2 dv = axis == 0 ? dy.zy : (axis == 1 ? dy.xz : dy.xy);
@@ -926,6 +979,9 @@ MaterialSample sample_terrain_material(SceneGeometry geo, ResolveMaterial root, 
   float3 axes = terrain_projection_normal(n, geometric);
   axes *= axes;
   axes /= max(axes.x + axes.y + axes.z, 1e-12);
+#ifdef TERRAIN_PARTS_OUT
+  if (terrain_part_out(k_terrain_part_projection)) axes = float3(0.0, 1.0, 0.0);  // R384
+#endif
   const float fade = 1.0 - smoothstep(rec.detail_near_m, rec.detail_far_m, distance_m);
   // The pixel's footprint on the ground, millimetres (zero for the path tracer, whose rays carry
   // none): the mask's mip and R99's glint cells follow it.
@@ -957,6 +1013,9 @@ MaterialSample sample_terrain_material(SceneGeometry geo, ResolveMaterial root, 
       [unroll] for (uint c = 0; c < 4; ++c) {
         const uint index = (mask.table >> (8 * c)) & 0xFFu;
         weight[c] = index == 0xFFu || index >= rec.layer_count ? 0.0 : mask.weights[c];
+#ifdef TERRAIN_PARTS_OUT
+        if (terrain_part_out(k_terrain_part_blend) && c != 0u) weight[c] = 0.0;  // R384
+#endif
         layers[c].colour = float3(0.0);
         layers[c].roughness = 0.0;
         layers[c].bump = float3(0.0);
@@ -1001,6 +1060,9 @@ MaterialSample sample_terrain_material(SceneGeometry geo, ResolveMaterial root, 
                      (response[c] & k_material_terrain_snow) != 0u;
         total += weight[c];
       }
+#ifdef TERRAIN_PARTS_OUT
+      if (terrain_part_out(k_terrain_part_blend)) any_height = false;  // R384: no height blend
+#endif
       if (total > 0.0) {
         const float cover = min(total, 1.0);
         // Height blend (Mishkinis 2013): where weights overlap, the layer standing higher shows.
@@ -1089,6 +1151,9 @@ MaterialSample sample_terrain_material(SceneGeometry geo, ResolveMaterial root, 
     float lobe = 1.0;
     float wind = 0.0;
     for (uint i = 0; i < rec.layer_count; ++i) {
+#ifdef TERRAIN_PARTS_OUT
+      if (terrain_part_out(k_terrain_part_blend) && i != 0u) break;  // R384: the first layer alone
+#endif
       ResolveMaterial layer = table[rec.first_layer + i];
       if (!variance_enabled) layer.flags &= ~k_material_normal_variance;
       float coverage = terrain_layer_weight(layer);

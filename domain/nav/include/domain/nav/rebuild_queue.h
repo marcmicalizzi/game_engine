@@ -5,7 +5,8 @@
 //
 // **The threading contract, in three sentences.** `request()` copies the geometry and returns
 // immediately; it may be called from any thread. Builds run on the job system's **efficiency**
-// pool, one tile per job, and touch nothing but their own copy of the input. Finished tiles wait
+// pool and touch nothing but their own copy of the input; a job builds its tile and then, while
+// the slot it frees finds a pending tile, that one too (T376). Finished tiles wait
 // in a ready list until `apply_ready()` — which may only be called from the thread that owns the
 // NavMesh — installs them, in tile order, so the mesh's contents never depend on which worker
 // finished first.
@@ -69,6 +70,13 @@ struct RebuildQueueOptions {
   // been skipped fifty times at the default scores as if it were at 250 m and eventually wins.
   // Without it a queue kept busy by tiles near an observer never builds a far one at all.
   f32 starvation_relief = 5.0f;
+
+  // A test's seam (T376), null in every real use: called with `after_build_context` on the thread
+  // that ran a build, after the build and before that thread touches the queue for the last time
+  // (the lock that releases its slot). A case parks a worker here to show that `shutdown` cannot
+  // return while the worker can still reach the queue.
+  void (*after_build)(void* context) = nullptr;
+  void* after_build_context = nullptr;
 };
 
 struct RebuildQueueStats {

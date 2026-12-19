@@ -14,7 +14,8 @@ engine_module_tests(NAME water_state
           tests/film_push_tests.cpp
           tests/fall_link_tests.cpp
           tests/vertical_drop_tests.cpp tests/friction_step_tests.cpp
-          tests/edge_tests.cpp tests/edge_runs_tests.cpp tests/steep_bed_tests.cpp tests/size_table.cpp)
+          tests/edge_tests.cpp tests/edge_runs_tests.cpp tests/steep_bed_tests.cpp tests/size_table.cpp
+          tests/edge_run_values_tests.cpp)
 
 # One step of a square grid at three sizes, in cells a second (plan 11 §11.8).
 engine_module_bench(NAME water_state
