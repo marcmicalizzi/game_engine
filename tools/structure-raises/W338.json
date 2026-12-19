@@ -1,10 +1,11 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "W338",
-  "reason": "W338 stage 1: the water page's paragraph on ripples under a light wind, the onset in the sea state, the shore's readers of the drawn sea and the capillary-gravity bands behind renderer.water.ripples",
-  "date": "2026-12-16",
+  "reason": "W338 stage 1: the water page's paragraph on ripples under a light wind, the onset in the sea state, the shore's readers of the drawn sea and the capillary-gravity bands behind renderer.water.ripples; gpu_scene.cpp passes the body's switch to set_water_spectrum, one wrapped line",
+  "date": "2026-12-18",
   "by": "Marc Micalizzi",
   "deltas": {
+    "renderer.gpu_scene_cpp.lines": 1,
     "page:docs/subsystems/water.md": 1504
   }
 }
