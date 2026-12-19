@@ -548,6 +548,7 @@ TEST_CASE("progress follows the plan's stages, rises monotonically and reaches e
       {
         ENGINE_STARTUP_STAGE_DETAIL("cluster read", "tree.clusters");  // not the plan's: detail
         trace_items(5);
+        trace_count(1'000'000);  // a measurement for the trace alone: the progress never sees it
         spin_us(2000);
         look();
         CHECK(std::string(p.stage) == "read");
