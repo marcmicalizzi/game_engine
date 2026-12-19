@@ -520,10 +520,10 @@ TEST_CASE("water ripples: a light wind walked up and down never jumps on any pat
   CHECK(live_on.largest_sea_m > 0.0);
   CHECK(hand_off.largest_step_m > hand_on.largest_step_m);
   CHECK(live_off.largest_step_m > live_on.largest_step_m);
-  // The walk's premise: the day judged is the day the walk was primed with. A step's wind is read
-  // at its middle's hour, `fmod(t / 3600, 24)`; the division rounds a day apart by up to an ulp of
-  // 96 h (1.4e-14 h, a wind 3.5e-15 m/s apart), carried through 144 steps of a smooth sea law, well
-  // under the part in 10^9 the swell's own comparison allows.
+  // The premise: the day judged is the day primed. Winds are read at `fmod(fmod(t / 3600, p) + p,
+  // p)` h; whole steps' middles are odd quarter hours, exact both days, and only the last partial
+  // step's wind and the look's own round apart a day on, by half an ulp of the hour (3.6e-15 h),
+  // through a sea law continuous there: far under the part in 10^9 the swell's comparison allows.
   CHECK(track_on.judged_sea_m == doctest::Approx(track_on.primed_sea_m).epsilon(1e-9));
 
   // **A sea passes to swell at the share it was drawn with** (wind.h, `sea_step`'s `drawn`), seen
