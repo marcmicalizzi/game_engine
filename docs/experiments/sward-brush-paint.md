@@ -333,6 +333,8 @@ before and after at 3840 x 2160 traced, and the scene's bytes.
    1 m square steps beyond about 30 m, where a metre is still about 26 pixels wide on a 4K screen.
    I recommend keeping it.
 
+**Answered (the owner, 2026-12-19).** Both as recommended: a painted edge fades over 25 cm with the ragged outline on by default, each brush keeping its own softness; and the ragged edge is kept on the cards from about 30 m to 80 m, its cost still to be measured.
+
 ## Not known, and what would settle it
 
 - Whether a ring-1 card has a deform entry and whether it is drawn from a static structure:

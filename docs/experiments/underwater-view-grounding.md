@@ -113,6 +113,8 @@ And the open sea's plane is not asked when `eye_water` names a body that is not 
 1. **The window**: should the circle of sky seen from under the water show only the sky (about 0.3 ms a 4K frame in all, an estimate), or also the trees and the shore above it, traced (an estimated 1.5 to 2.1 ms more where the surface fills a third of the frame, and 4.5 to 6.3 ms looking straight up, where it fills the whole frame; nothing measured)? Recommended: the sky first, the trace judged after.
 2. **Outside the window**: should the mirror the surface makes there show only the water's own blue-green glow (no cost), or the bed and what stands in the water reflected in it, traced (about the same as the window's trace: 1.5 to 2 ms at 4K where that ring fills a third of the frame)? Recommended: the glow first.
 
+**Answered (the owner, 2026-12-19).** Both as recommended: the window shows the sky alone first, and the mirror outside it the water's own glow first; each traced form is judged after, on its measurement.
+
 ## Not settled here
 
 The lake's depth at mark 14 (above); the confirmation run; every cost (estimates only); whether the lake's deep bed is joined to the sea below −6 m, which decides whether W325 alone would mend the forest's view; the Fresnel-from-below form, which no opened source backs yet; whether the host's in-water test and the 16-byte row run while `renderer.water.underwater` is off, which the open sea's rule (not behind the switch) would need; and what the exposure does as the eye crosses the surface, since the (1 − R) n² gain is radiance in water and a camera behind a flat port divides by n² again.

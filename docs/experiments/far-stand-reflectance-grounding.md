@@ -358,3 +358,5 @@ a plane of 15–30° is the next flight).
    time); it holds about 131 kB of tables a mix of meshes, the paper's size.
    Recommended: yes, as a later `shade` setting, but only once a world is larger than the proof of
    concept's 2 km region, which today never draws that far.
+
+**Answered (the owner, 2026-12-19).** The second as recommended: yes, a stand past that distance as shade with no tree, a later `shade` setting and only once a world is larger than 2 km. The first waits for the flight's table, as recommended.
