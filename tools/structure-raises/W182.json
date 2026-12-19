@@ -1,0 +1,19 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W182",
+  "reason": "W182: a tree's water answer moves with the tree when a tile leaves, the drawn trains built only with the feature on, and apps.md's account of the report's water block",
+  "date": "2026-12-16",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.gpu_scene_cpp.lines": 7,
+    "renderer.gpu_scene_h.lines": 17,
+    "engine_view.main_cpp.lines": 33,
+    "engine_view.run_view.lines": 4,
+    "engine_view.run_offscreen.lines": 4,
+    "engine_view.main_cpp.if_engine_view": 2,
+    "engine_view.if_engine_view": 2,
+    "page:docs/subsystems/apps.md": 525,
+    "page:docs/subsystems/flora.md": 3690,
+    "page:docs/experiments/README.md": 524
+  }
+}

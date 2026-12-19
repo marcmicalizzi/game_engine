@@ -183,6 +183,11 @@ struct FloraWindDefault {
 };
 FloraWindDefault flora_wind_default() noexcept;
 
+// What the host's water says at a point, and the question that asks it (flora_water.h, W182).
+struct FloraWaterPoint;
+using FloraWaterFn = bool (*)(const void* user, WorldPos at, FloraWaterPoint& out) noexcept;
+struct FloraWaterAt;
+
 // **What a frame says sways the trees** (`FrameDesc::flora`). The wind: unset, it is the scene
 // ground's record at the sky's hour (`FrameDesc::sky_time_s`: the weather follows the day) where
 // the ground says one, and the `renderer.flora.wind_*` tunables' where it does not; set, it is
@@ -200,6 +205,11 @@ struct FrameFlora {
   f32 walker_height = 1.8f;
   // Whether the walker's feet are on the ground: a walker in the air lays no trail (W222).
   bool walker_grounded = true;
+  // **The water at a point** (W182; flora_water.h): the host's question, asked at each swaying
+  // instance's foot once, when the tree is placed, with `renderer.flora.water` on. Null asks
+  // nothing.
+  FloraWaterFn water = nullptr;
+  const void* water_user = nullptr;
 };
 
 // The wind at an instance, in the instance's mesh frame: where it blows **to** (a unit vector) and
@@ -390,9 +400,12 @@ f32 flora_gust(f64 time_s, u32 seed) noexcept;
 
 // One frame's poses for one instance: `out` and `state` parallel to `mesh.parts`. `ticks` is the
 // frame ticks since this instance's last poses (0 on its first), which the push's ease advances by.
+// `water` (W182; flora_water.h), when it names wet water, turns each part by the water's share of
+// its length and the wind by the rest; null, or dry, poses the wind's alone, to the bit.
 void flora_part_poses(const FloraMesh& mesh, const FloraWind& wind, f64 time_s, u32 seed,
                       const FloraPush& push, u32 ticks, std::span<FloraPartState> state,
-                      std::span<gfx::FloraPartPose> out) noexcept;
+                      std::span<gfx::FloraPartPose> out,
+                      const FloraWaterAt* water = nullptr) noexcept;
 
 // **A field mesh's padding at a fixed angle** (W222's trail): the most a vertex moves when every
 // part turns by `angle` radians about its pivot (a hair over, as the rung's), which bounds a blade

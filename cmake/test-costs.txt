@@ -304,6 +304,7 @@ renderer crown_prior_measure_tests.cpp 1  # b98-msvc-debug
 renderer deform_dense_tests.cpp 1  # b98-msvc-debug
 renderer exposure_model_tests.cpp 1  # b98-msvc-debug
 renderer far_tile_tests.cpp 1  # b98-msvc-debug
+renderer flora_water_tests.cpp 1  # b99-s5 msvc-debug: twelve CPU cases, 0.01 s, 2026-12-18
 renderer formation_scene_tests.cpp 1  # b98-msvc-debug
 renderer hostile_scene_tests.cpp 1  # b98-msvc-debug
 renderer imported_streams_tests.cpp 1  # b98-msvc-debug
@@ -355,6 +356,7 @@ water early_variant_tests.cpp 1  # b98-msvc-debug
 water fill_tests.cpp 1  # b98-msvc-debug
 water lifted_tail_tests.cpp 1  # b98-msvc-debug
 water live_claim_trial_tests.cpp 1  # b98-msvc-debug
+water live_levels_tests.cpp 1  # b99-s5 msvc-debug: six CPU cases, 0.56 s, 2026-12-18
 water mesh_pin_tests.cpp 1  # b98-msvc-debug
 water outline_index_tests.cpp 1  # b98-msvc-debug
 water tileset_ground_tests.cpp 1  # b98-msvc-debug
