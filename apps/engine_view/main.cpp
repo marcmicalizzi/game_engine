@@ -637,6 +637,16 @@ JsonValue flora_summary(const renderer::GpuScene& scene) {
           JsonValue(f.posed_frames > 0 ? static_cast<f64>(f.pose_ns_sum) / frames / 1.0e6 : 0.0));
   out.set("pose_ms_max", JsonValue(static_cast<f64>(f.pose_ns_max) / 1.0e6));
   out.set("posed_frames", JsonValue(f.posed_frames));
+  // The trees' water (W182): what was asked, so a flight that asked nothing says so.
+  JsonValue water = JsonValue::object();
+  water.set("trees", JsonValue(static_cast<u64>(f.water_trees)));
+  water.set("wet", JsonValue(static_cast<u64>(f.water_wet)));
+  water.set("drawn", JsonValue(static_cast<u64>(f.water_drawn)));
+  water.set("trains", JsonValue(static_cast<u64>(f.water_trains)));
+  water.set("asks", JsonValue(f.water_asks));
+  water.set("asks_max", JsonValue(static_cast<u64>(f.water_asks_max)));
+  water.set("frames", JsonValue(f.water_frames));
+  out.set("water", std::move(water));
   return out;
 }
 
@@ -1567,6 +1577,21 @@ struct Wading {
     out.index = p.index;
     return true;
   }
+  // **The trees' water** (W182; renderer/flora_water.h): the same query at a swaying tree's foot,
+  // once a tree: wet or dry, the level, the depth and the current. The swell its plants feel is
+  // the train the GPU scene draws there, which it adds itself. Asked only with
+  // `renderer.flora.water` on.
+  static bool flora(const void* self, WorldPos at, renderer::FloraWaterPoint& out) noexcept {
+    const Wading& w = *static_cast<const Wading*>(self);
+    water::WaterPoint p;
+    w.query.sample(at, p);
+    out = renderer::FloraWaterPoint{};
+    out.wet = p.wet;
+    out.level = p.level;
+    out.depth = p.depth;
+    out.current = p.velocity;  // the waves are the GPU scene's drawn train, not asked here
+    return true;
+  }
   void attach(const renderer::SceneData& scene, view::Walker& walker) {
     bodies.clear();
 #if ENGINE_VIEW_GAME
@@ -2464,8 +2489,9 @@ int run_offscreen(Options& options, Interactive& interactive) {
         break;
       }
       read_rules(options, desc);
-      renderer::start_early_resolve(early_resolve, device, desc, options.settings,
-                                    offscreen_format(options), options.shaders);
+      desc.facts_from_early =  // R411: the facts key formed once, on the worker
+          renderer::start_early_resolve(early_resolve, device, desc, options.settings,
+                                        offscreen_format(options), options.shaders);
     } else {
       desc.meshes.push_back(options.mesh);
     }
@@ -2501,6 +2527,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
         exit_code = fail("mesh", error);
         break;
       }
+      (void)renderer::hand_early_facts(desc, early_resolve, scene_data);  // R411
     }
     startup.milestone("scene_loaded");
     view::attach_solo_scene(scene_data);  // a module-less session hears its crowns (S112-2)
@@ -2912,6 +2939,10 @@ int run_offscreen(Options& options, Interactive& interactive) {
             player_camera(session, session.state(), session.camera(), session.third_person());
         frame.frame_index = session.frame_index();
         view::set_frame_walker(walker, session.walking(), frame.flora);  // the trees' push
+#if ENGINE_VIEW_WATER
+        frame.flora.water = &Wading::flora;  // the trees' water (W182), asked when it is on
+        frame.flora.water_user = &wading;
+#endif
 #if ENGINE_VIEW_WALK_PHYSICS
         if (collision_draw.draw
                 .valid()) {  // P62: the walker's capsule, and its ring round the feet
@@ -4898,8 +4929,9 @@ int run_view(int argc, char** argv) {
           return false;
         }
         read_rules(options, desc);
-        renderer::start_early_resolve(early_resolve, device, desc, options.settings,
-                                      swapchain.format(), options.shaders);
+        desc.facts_from_early =  // R411: the facts key formed once, on the worker
+            renderer::start_early_resolve(early_resolve, device, desc, options.settings,
+                                          swapchain.format(), options.shaders);
       } else {
         desc.meshes.push_back(options.mesh);  // empty: the procedural heightfield
       }
@@ -4936,6 +4968,7 @@ int run_view(int argc, char** argv) {
         exit_code = fail("mesh", error);
         return false;
       }
+      (void)renderer::hand_early_facts(desc, early_resolve, scene_data);  // R411
       load_stage.end();
       startup.milestone("scene_loaded");
       view::attach_solo_scene(scene_data);  // a module-less session hears its crowns (S112-2)
@@ -5922,6 +5955,10 @@ int run_view(int argc, char** argv) {
                    session.walking() ? view::CameraMode::walk : view::CameraMode::fly,
                    session.teleports());
         view::set_frame_walker(walker, session.walking(), frame.flora);  // the trees' push
+#if ENGINE_VIEW_WATER
+        frame.flora.water = &Wading::flora;  // the trees' water (W182), asked when it is on
+        frame.flora.water_user = &wading;
+#endif
 #if ENGINE_VIEW_WALK_PHYSICS
         if (collision_draw.draw
                 .valid()) {  // P62: the walker's capsule, and its ring round the feet

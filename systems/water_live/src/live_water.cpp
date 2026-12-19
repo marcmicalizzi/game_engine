@@ -1152,4 +1152,30 @@ bool LiveWater::read_account(Account& out, std::string* error) {
   return true;
 }
 
+// W224 (water_live.md, "A mask region over a live domain"): wet as the read-back counts it, a
+// depth above zero, so the outline and `wet_cells` of a state read at tick 0 are the same cells.
+u64 wet_cells(const DomainDesc& domain, scene::TerrainMaskCells& out) {
+  out = scene::TerrainMaskCells{};
+  out.corner = domain.grid.origin;
+  out.nx = domain.grid.nx;
+  out.nz = domain.grid.ny;
+  out.cell_m = domain.grid.cell_m;
+  const u32 cells = domain.grid.nx * domain.grid.ny;
+  u64 wet = 0;
+  u32 run = 0;
+  bool in = false;  // the runs start with the cells out
+  for (u32 c = 0; c < cells; ++c) {
+    const bool here = c < domain.depth_m.size() && domain.depth_m[c] > 0.0;
+    if (here != in) {
+      out.runs.push_back(run);
+      run = 0;
+      in = here;
+    }
+    ++run;
+    if (here) ++wet;
+  }
+  out.runs.push_back(run);
+  return wet;
+}
+
 }  // namespace engine::water_live

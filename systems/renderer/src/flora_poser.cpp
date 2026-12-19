@@ -3,6 +3,7 @@
 #include <core/platform/topology.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/flora_poser.h>
+#include <systems/renderer/flora_water.h>
 #include <systems/renderer/wind_places.h>
 
 #include <algorithm>
@@ -70,7 +71,8 @@ FloraPoseResult flora_pose_instances(const FloraPoseInputs& in, const FloraPoseF
     const std::span<FloraPartState> state = in.state.subspan(fi.first_part, parts);
     gfx::FloraPartPose* out = in.region + fi.first_part;
     flora_part_poses(tree, wind, frame.time_s, fi.seed, push, ticks, state,
-                     std::span<gfx::FloraPartPose>(out, parts));
+                     std::span<gfx::FloraPartPose>(out, parts),
+                     frame.water != nullptr ? frame.water + i : nullptr);
     for (const FloraPartState& s : state)
       result.pushed_parts += s.ease > 0.0f ? 1u : 0u;
     for (u32 p = 0; p < parts && !result.moving; ++p)

@@ -285,6 +285,28 @@ Solver::Solver(const Config& config) : config_(config) {
     }
     base += count;
   }
+  // A value a run (W316): each edge cell's run in its side's list, and each run's flux cells. Only
+  // a list that fits is walked; a side with no list keeps run 0, which no value names.
+  edge_run_.resize(edge_cells, 0u);
+  run_flux_cells_.resize(listed, 0u);
+  run_conveyance_.resize(listed, 0.0);
+  for (u32 e = 0, base = 0, first = 0; e < k_edge_count; ++e) {
+    const u32 count = e < 2 ? ny : nx;
+    const std::span<const EdgeRun> runs = config_.edge_runs[e];
+    const u32 length = static_cast<u32>(runs.size());
+    run_first_[e] = first;
+    if (edges_fit_) {
+      u32 along = 0;  // a list that fits adds up to its side's cells, so this stays in u32
+      for (u32 r = 0; r < length; ++r) {
+        for (u32 k = 0; k < runs[r].cells; ++k)
+          edge_run_[base + along + k] = r;
+        along += runs[r].cells;
+        run_flux_cells_[first + r] = runs[r].kind == Edge::flux ? runs[r].cells : 0u;
+      }
+    }
+    first += length;
+    base += count;
+  }
 }
 
 bool Solver::inputs_fit(const Inputs& in) const noexcept {
@@ -306,11 +328,25 @@ bool Solver::inputs_fit(const Inputs& in) const noexcept {
   }
   if (!edges_fit_) return false;
   for (u32 e = 0; e < k_edge_count; ++e) {
-    if (flux_cells_[e] != 0) {
+    // A value a run (W316): none, or one a run of the side's list, each read (and so checked) at a
+    // run of its kind alone. A side given them does not read its one value, so that is not checked.
+    const std::span<const EdgeRun> runs = config_.edge_runs[e];
+    const std::span<const f64> run_q = in.edge_run_discharge_m3_per_s[e];
+    const std::span<const f64> run_level = in.edge_run_level_m[e];
+    if (!run_q.empty() && run_q.size() != runs.size()) return false;
+    if (!run_level.empty() && run_level.size() != runs.size()) return false;
+    for (usize r = 0; r < runs.size(); ++r) {
+      if (!run_q.empty() && runs[r].kind == Edge::flux &&
+          (!(run_q[r] >= 0.0) || !std::isfinite(run_q[r])))
+        return false;
+      if (!run_level.empty() && runs[r].kind == Edge::stage && !std::isfinite(run_level[r]))
+        return false;
+    }
+    if (flux_cells_[e] != 0 && run_q.empty()) {
       const f64 q = in.edge_discharge_m3_per_s[e];
       if (!(q >= 0.0) || !std::isfinite(q)) return false;
     }
-    if (edge_stage_[e] && !std::isfinite(in.edge_level_m[e])) return false;
+    if (edge_stage_[e] && run_level.empty() && !std::isfinite(in.edge_level_m[e])) return false;
   }
   return true;
 }
@@ -408,9 +444,16 @@ void Solver::ghost_edges(const Inputs& in, f64& a, f64& b) noexcept {
     };
     // A flux edge shares its discharge by each wet cell's conveyance h^(5/3) / n (Manning's law per
     // strip of the section), summed along the edge in its order; with no wet cell, evenly. On a
-    // side split by cells, over its flux cells alone.
+    // side split by cells, over its flux cells alone; with a value a run (W316), each flux run's
+    // discharge over that run's flux cells, its sum taken in the same order over the run alone.
+    const std::span<const f64> run_q = in.edge_run_discharge_m3_per_s[e];
+    const std::span<const f64> run_level = in.edge_run_level_m[e];
+    const u32* run_of = edge_run_.data() + base;
+    const u32 first_run = run_first_[e];
     f64 conveyance_sum = 0.0;
     if (flux_cells_[e] != 0) {
+      for (u32 r = 0; r < static_cast<u32>(run_q.size()); ++r)
+        run_conveyance_[first_run + r] = 0.0;
       for (u32 k = 0; k < count; ++k) {
         if (kinds[k] != Edge::flux) continue;
         const u32 i = cell_of(k);
@@ -422,7 +465,10 @@ void Solver::ghost_edges(const Inputs& in, f64& a, f64& b) noexcept {
           conveyance = h * cb * cb / n;
         }
         ghost_h_[base + k] = conveyance;  // kept here until the shares are known
-        conveyance_sum += conveyance;
+        if (run_q.empty())
+          conveyance_sum += conveyance;
+        else
+          run_conveyance_[first_run + run_of[k]] += conveyance;
       }
     }
     for (u32 k = 0; k < count; ++k) {
@@ -438,16 +484,26 @@ void Solver::ghost_edges(const Inputs& in, f64& a, f64& b) noexcept {
       f64 out_g = 0.0;
       f64 tg = ut;
       if (kind == Edge::flux) {
-        const f64 discharge = in.edge_discharge_m3_per_s[e];
-        const f64 share = conveyance_sum > 0.0 ? discharge * ghost_h_[base + k] / conveyance_sum
-                                               : discharge / static_cast<f64>(flux_cells_[e]);
+        // The side's discharge over its flux cells, or (W316) the cell's run's over the run's.
+        f64 discharge = in.edge_discharge_m3_per_s[e];
+        f64 sum = conveyance_sum;
+        u32 sharers = flux_cells_[e];
+        if (!run_q.empty()) {
+          const u32 r = run_of[k];
+          discharge = run_q[r];
+          sum = run_conveyance_[first_run + r];
+          sharers = run_flux_cells_[first_run + r];
+        }
+        const f64 share = sum > 0.0 ? discharge * ghost_h_[base + k] / sum
+                                    : discharge / static_cast<f64>(sharers);
         const f64 q = share / config_.cell_m;  // into the rectangle, m^2/s
         const f64 s = flux_ghost_root(sqrt_g, out + 2.0 * c, q);
         hg = s * s;
         out_g = hg > 0.0 ? -q / hg : 0.0;
         tg = 0.0;  // the discharge's momentum is normal to the edge
       } else if (kind == Edge::stage) {
-        const f64 depth = in.edge_level_m[e] - bed[i];
+        const f64 level = run_level.empty() ? in.edge_level_m[e] : run_level[run_of[k]];
+        const f64 depth = level - bed[i];
         hg = depth > 0.0 ? depth : 0.0;
         // The outgoing characteristic u_out + 2 sqrt(g h) kept from the cell; a dry cell has none,
         // and the body beyond it stands at rest.
