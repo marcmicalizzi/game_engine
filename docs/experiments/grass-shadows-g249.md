@@ -930,7 +930,7 @@ form is G269's machinery and costs about 0.17 ms of chain on the meadow before i
 
 | Receiver | Inside the radius | Past the radius |
 |---|---|---|
-| a field pixel (blade or card) | the drawn blades with (d); with `caster_error_m` and the casters' own records, G269's cards or G274's caster rung instead; G250's law multiplies in as well | G250's law alone; no ray meets any grass |
+| a field pixel (blade or card) | the drawn blades with (d); with `caster_error_m` and the casters' own records, G269's cards or G274's caster rung instead; G250's law is refused while either caster is on (section 12) | G250's law alone; no ray meets any grass |
 | the ground under a stand | the same casters (unseen on a dense stand) | the bake; G250's far ground when it lands |
 | bare ground beside a stand, a trunk's foot, a rock, a body | the same casters | **nothing**: the one place a stand-in would be the only answer |
 

@@ -171,8 +171,10 @@ struct SwardContact {
 SwardContact sward_contact_tunables() noexcept;
 // `renderer.sward.canopy_lai` (G250; docs/experiments/grass-shadows-g249.md, "12. The canopy's own
 // attenuation (G250)"), **off by default**: the leaf area index of the canopy a field-kind patch
-// stands for, read once a frame; above 0 the resolve takes a field-kind pixel's sun through the gap
-// law for the leaf area above it (`gfx::ResolveParams::canopy_lai_over_d`). 0 asks nothing.
+// stands for, read once a frame and, as a pipeline's key, at the renderer's making (so raising it
+// from 0 later asks nothing until a reload); above 0 the resolve takes a field-kind pixel's sun
+// through the gap law for the leaf area above it (`gfx::ResolveParams::canopy_lai_over_d`). 0 asks
+// nothing.
 f32 sward_canopy_lai_tunable() noexcept;
 // The leaf area the law takes: the tunable's, or 0 — **refused** — wherever the drawn blades
 // already cast on the grass (`renderer.sward.caster_m` or `renderer.sward.contact_m` above 0),

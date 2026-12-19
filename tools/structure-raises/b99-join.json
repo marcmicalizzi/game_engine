@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "b99-join",
+  "reason": "the second reads' corrections of fact on pages the rows changed: the resolve block's size on water.md, the canopy law refused beside the casters on the grass-shadows page",
+  "date": "2026-12-19",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/water.md": 42,
+    "page:docs/experiments/grass-shadows-g249.md": 28
+  }
+}
