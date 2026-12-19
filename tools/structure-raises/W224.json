@@ -1,11 +1,11 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "W224",
-  "reason": "W224: the section on a mask region over a live domain, the row's first part, with its mends (the edge index's cost a point and a level, the outline's distance from the waterline); and the tileset page names the level hash W224 re-pinned (two fields of a region's JSON enter the mask key) beside T109's",
-  "date": "2026-12-18",
+  "reason": "W224: the section on a mask region over a live domain, the row's first part, with its mends (the edge index's cost a point and a level, the outline's distance from the waterline); and the tileset page names the level hash W224 re-pinned (two fields of a region's JSON enter the mask key) beside T109's; the mend (2026-12-19): the refusal in a host that makes no start state names engine-view and the region's other outlines, and the hosts that give it",
+  "date": "2026-12-19",
   "by": "Marc Micalizzi",
   "deltas": {
     "page:docs/subsystems/tileset.md": 124,
-    "page:docs/subsystems/water_live.md": 6134
+    "page:docs/subsystems/water_live.md": 6690
   }
 }
