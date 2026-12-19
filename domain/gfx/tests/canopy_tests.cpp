@@ -83,7 +83,8 @@ TEST_CASE("gfx: canopy_gap keeps a tip's sun, and a sun in the plane reaches no 
   // The ends the resolve relies on: a share of 0 above (a blade's tip), or a leaf area of 0 (the
   // switch off), is exactly 1, so the sun it multiplies keeps its bytes; a sun at or below the
   // canopy's plane reaches no point with leaves above it, and still reaches the tips.
-  const f32 lai_over_d = static_cast<f32>(2.0 / gfx::canopy_denominator(gfx::k_canopy_chi));
+  const f64 denominator = gfx::canopy_denominator(static_cast<f64>(gfx::k_canopy_chi));
+  const f32 lai_over_d = static_cast<f32>(2.0 / denominator);
   CHECK(gfx::canopy_gap(lai_over_d, gfx::k_canopy_chi, 0.8f, 0.0f) == 1.0f);
   CHECK(gfx::canopy_gap(0.0f, gfx::k_canopy_chi, 0.8f, 1.0f) == 1.0f);
   CHECK(gfx::canopy_gap(lai_over_d, gfx::k_canopy_chi, 0.0f, 0.5f) == 0.0f);
