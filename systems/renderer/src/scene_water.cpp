@@ -163,6 +163,74 @@ u32 claimed_water_body(const scene::Scene& file, std::string_view start_body) no
   return claim;
 }
 
+bool check_live_mask_regions(const scene::Scene& file, const scene::TerrainMasks& masks,
+                             const SceneFileOptions& options, std::string& error) {
+  for (const scene::TerrainMaskRegion& region : masks.regions) {
+    if (region.live_water.empty()) continue;
+    const std::string where =
+        "terrain.masks: region \"" + region.name + "\" names the live water \"" + region.live_water;
+    if (!region.water_body.empty() || !region.polygon.empty() || region.radius_m > 0 ||
+        region.cells.has_value()) {
+      error = where + "\" and an outline of its own; give it one";
+      return false;
+    }
+    bool found = false;
+    for (const scene::LiveWater& area : file.live_water)
+      found = found || area.name == region.live_water;
+    if (!found) {
+      error = where + "\", which the scene's live_water does not have";
+      return false;
+    }
+    // Only engine-view answers the hook (live_water_view.cpp); engine-host, engine-editor and
+    // engine-content read with it null in every build, so the sentence names the one host that
+    // loads the region and the outlines it may carry instead (masks_check_tests.cpp holds it).
+    if (options.live_water_cells.cells == nullptr) {
+      error = where +
+              "\", whose wet cells at tick 0 are its outline, and this host does not make the "
+              "live water's start state: load the scene in engine-view built with "
+              "ENGINE_WITH_WATER_LIVE, or give the region a polygon, a circle (center and "
+              "radius_m) or a water_body in place of live_water";
+      return false;
+    }
+  }
+  return true;
+}
+
+bool resolve_live_mask_regions(const scene::Scene& file, const SceneFileOptions& options,
+                               SceneDesc& out, std::string& error) {
+  if (!out.terrain.masks.has_value()) return true;
+  bool any = false;
+  for (const scene::TerrainMaskRegion& region : out.terrain.masks->regions)
+    any = any || !region.live_water.empty();
+  if (!any) return true;
+  // The ground the host samples is the composed one with no masks: a mask changes no height, and a
+  // provider handed a region still naming its area would refuse it (tileset's validation).
+  TerrainDesc bare = out.terrain;
+  bare.masks.reset();
+  for (scene::TerrainMaskRegion& region : out.terrain.masks->regions) {
+    if (region.live_water.empty()) continue;
+    const scene::LiveWater* area = nullptr;
+    for (const scene::LiveWater& a : file.live_water)
+      if (a.name == region.live_water) area = &a;
+    const SceneFileOptions::LiveWaterCells& host = options.live_water_cells;
+    if (area == nullptr || host.cells == nullptr) {  // check_live_mask_regions refused these
+      error = "terrain.masks: region \"" + region.name + "\" names live water it cannot resolve";
+      return false;
+    }
+    scene::TerrainMaskCells cells;
+    std::string why;
+    if (!host.cells(host.context, *area, {file.water.data(), file.water.size()}, bare, out.world,
+                    cells, why)) {
+      error = "terrain.masks: region \"" + region.name + "\": the live water \"" + area->name +
+              "\" gives no outline: " + why;
+      return false;
+    }
+    region.cells = std::move(cells);
+    region.live_water.clear();
+  }
+  return true;
+}
+
 bool read_scene_water(const scene::Scene& file, const std::string& path, const std::string& dir,
                       const TerrainSampler& ground, std::string_view claimed, SceneDesc& out,
                       std::string& error) {

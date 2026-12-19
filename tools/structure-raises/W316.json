@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W316",
+  "reason": "W316 (2026-12-16): water_state.md says what a value a run is on the reference and on the card (the spans, what is read and refused, the fold of a side of one run, the valued side and the block behind the kinds, the 256-run limit) and what its cases hold, the limit's refusal among them, with the reference cases' first readings and the step module's compile cost (2026-12-18); water_live.md says a side of one kind may take the split path once its runs carry values; the mend (2026-12-19): the fail-once arm's readings as it ran them, which case files have run, and which readings' logs were not kept",
+  "date": "2026-12-19",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/water_live.md": 150,
+    "page:docs/subsystems/water_state.md": 4875
+  }
+}

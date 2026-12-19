@@ -928,6 +928,21 @@ struct SceneFileOptions {
     const void* context = nullptr;
   };
   LiveWaterTrial live_water_trial;
+  // **A ground mask region's outline from a live area's wet cells** (W224; water_live.md, "A mask
+  // region over a live domain"). A region naming `live_water` takes as its outline the cells of
+  // that area whose water at tick 0 has depth: `cells` is asked once a region, after the ground is
+  // composed and before the read's own sampler is made (so the mask level and its key see the
+  // cells), with the area as the file gives it, the file's water bodies (its start body's), and the
+  // composed terrain and world, the masks taken out; it writes the cells, or false with `why`. The
+  // host that carries the live water answers (engine-view makes the area's start state as its load
+  // will), so the reader names no capability. Null: such a region refuses the read, naming it.
+  struct LiveWaterCells {
+    bool (*cells)(const void* context, const scene::LiveWater& area,
+                  std::span<const scene::WaterBody> bodies, const TerrainDesc& terrain,
+                  const WorldDesc& world, scene::TerrainMaskCells& out, std::string& why) = nullptr;
+    const void* context = nullptr;
+  };
+  LiveWaterCells live_water_cells;
   // **The host looks at a mixed area live** (W335; docs/experiments/water-tile-bodies.md): only
   // engine-view with `water_live.mixed.look` on says so. A channel with a point inside an area
   // whose tier is `Mixed` then has no instance (its mesh and description stay, for the walker's and
