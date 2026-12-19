@@ -383,6 +383,10 @@ TEST_CASE(
         1e-4);
 
   // (b) Looking down, 80 degrees: the body against the ground alone.
+  // T378: each picture is its run's own frame of tick 160 now, not one drawn after the run, eight
+  // frames at the marker's camera. Both runs replay one log, but the eye is the face's with the
+  // body and the walker's without, so what the frames streamed or handed off can differ by that
+  // offset and is counted here with the body: the bound holds the body's presence, not its size.
   const Diff seen = diff(png("bare", "0000160"), png("body", "0000160"));
   MESSAGE("looking down, the body changes " << seen.total << " of 64,000 pixels: " << seen.lower
                                             << " in the lower half, " << seen.upper
@@ -568,6 +572,10 @@ TEST_CASE(
   CHECK(down_head.total > 0);
   // (b) Looking down, the chest and the shoulders are seen from the face, as they were from the
   // walker's eye: the body changes the lower half against the bare scene from the same camera.
+  // T378: what this no longer holds. The bare run stands at the marker's position from its first
+  // tick while the face run walked there, and each picture is now its run's own frame of tick 160,
+  // not one drawn after the run at the marker's camera: what the two travels streamed or handed
+  // off differently is counted with the body. The bound holds the body's presence, not its size.
   const Diff down_bare = diff(png("bare-down", "0000160"), png("face", "0000160"));
   MESSAGE("looking down, the body changes " << down_bare.total << " pixels: " << down_bare.lower
                                             << " in the lower half, " << down_bare.central

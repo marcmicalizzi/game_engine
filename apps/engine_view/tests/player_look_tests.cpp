@@ -278,6 +278,11 @@ TEST_CASE(
   // Said, not asserted: on RiggedFigure at 88 degrees the two counts are within a few percent (the
   // picture is the body's shadow and the top of its shoulders either way); the owner's report
   // concerns the authored bodies, which a test cannot hold.
+  // What these no longer hold (T378): until then each picture was drawn after its run, eight
+  // frames at the marker's camera, so the bare and the worn pictures had the same frames behind
+  // them. Now each is its run's own frame of tick 160, and the bare run stands where the worn one
+  // walked to: a streamed page, a ground chunk or a hand-off the two travels left apart is
+  // counted here as body. A lower bound still holds the body's presence, no longer its size.
   CHECK(chest_s.lower_central > 0);
   CHECK(chest_p.lower_central > 0);
 

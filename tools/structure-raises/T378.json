@@ -1,7 +1,7 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "T378",
-  "reason": "T378 (2026-12-19): a replay reads a marker's and an every-n frame back instead of drawing it, keeps a draw's folds into its records and takes its captures out of the clocks; record_frame notes whether its frame may be read back; apps.md and renderer.md say what a marker now changes",
+  "reason": "T378 (2026-12-19): a replay reads a marker's and an every-n frame back instead of drawing it, keeps a draw's folds into its records and takes its captures out of the clocks; record_frame notes whether its frame may be read back; apps.md and renderer.md say what a marker now changes and how a caller takes every fold",
   "date": "2026-12-19",
   "by": "Marc Micalizzi",
   "deltas": {
@@ -9,7 +9,7 @@
     "engine_view.main_cpp.lines": 57,
     "engine_view.run_offscreen.lines": 37,
     "engine_view.if_engine_view": 1,
-    "page:docs/subsystems/renderer.md": 341,
-    "page:docs/subsystems/apps.md": 4691
+    "page:docs/subsystems/renderer.md": 731,
+    "page:docs/subsystems/apps.md": 4914
   }
 }

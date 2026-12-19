@@ -571,7 +571,8 @@ TEST_CASE("engine-view: a replay's benchmark keeps every record with markers and
       if (stop > begin) lines.push_back(text.substr(begin, stop - begin));
       begin = stop + 1;
     }
-    CAPTURE(name);
+    const std::string label = name;
+    CAPTURE(label);
     REQUIRE(lines.size() == 121);  // 480 ticks at four a frame, and the summary
     for (usize i = 0; i + 1 < lines.size(); ++i) {
       JsonValue record;
@@ -582,11 +583,25 @@ TEST_CASE("engine-view: a replay's benchmark keeps every record with markers and
     }
     return true;
   };
+  // The guard: a replay draws its log's markers only with `--marker-captures`. Without it the
+  // row's first form wrote them to the working folder (`io::join_path("", name)`), which the
+  // plain replay inherits from this process: nothing there may be new after it. Read, never
+  // removed; a file left by an older run keeps its time and passes.
+  namespace fs = std::filesystem;
+  std::error_code fs_error;
+  const fs::path stray = fs::current_path(fs_error) / "tick-0000060.png";
+  const bool stray_before = fs::exists(stray, fs_error);
+  const fs::file_time_type stray_time =
+      stray_before ? fs::last_write_time(stray, fs_error) : fs::file_time_type{};
   std::vector<u64> plain, marked, every;
   if (!frames_of("plain", {}, plain)) {
     MESSAGE("engine-view unavailable here");
     return;
   }
+  const std::string stray_name = stray.string();
+  CAPTURE(stray_name);
+  CHECK((!fs::exists(stray, fs_error) ||
+         (stray_before && fs::last_write_time(stray, fs_error) == stray_time)));
   REQUIRE(frames_of("marked", {"--marker-captures", tmp.file("marks")}, marked));
   REQUIRE(frames_of("every", {"--capture", tmp.file("run.png"), "--capture-every", "30"}, every));
   for (u64 i = 0; i < plain.size(); ++i)
@@ -661,6 +676,11 @@ TEST_CASE("engine-view: a replay's marker is the frame of its tick, the walker i
                                      "renderer.flora.motion=true",
                                      "--tunable",
                                      "renderer.flora.wind_strength=2",
+                                     // A history, on every replay alike (T378): with the
+                                     // accumulation off a frame drawn twice or a frame late is
+                                     // the same bytes, and the checks below could not see one.
+                                     "--tunable",
+                                     "renderer.reconstruction.accumulation=on",
                                      "--ddc",
                                      tmp.file("ddc")};
     args.insert(args.end(), extra.begin(), extra.end());
