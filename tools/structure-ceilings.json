@@ -32,21 +32,21 @@
       "measure": "file-lines",
       "file": "systems/renderer/src/gpu_scene.cpp",
       "why": "every feature's GPU state",
-      "ceiling": 7461
+      "ceiling": 7475
     },
     {
       "id": "renderer.gpu_scene_h.lines",
       "measure": "file-lines",
       "file": "systems/renderer/include/systems/renderer/gpu_scene.h",
       "why": "every feature's GPU state",
-      "ceiling": 2812
+      "ceiling": 2833
     },
     {
       "id": "engine_view.main_cpp.lines",
       "measure": "file-lines",
       "file": "apps/engine_view/main.cpp",
       "why": "every play feature and every flag",
-      "ceiling": 6509
+      "ceiling": 6546
     },
     {
       "id": "engine_view.run_view.lines",
@@ -54,7 +54,7 @@
       "file": "apps/engine_view/main.cpp",
       "function": "run_view",
       "why": "the windowed loop",
-      "ceiling": 2683
+      "ceiling": 2689
     },
     {
       "id": "engine_view.run_offscreen.lines",
@@ -62,14 +62,14 @@
       "file": "apps/engine_view/main.cpp",
       "function": "run_offscreen",
       "why": "the offscreen loop",
-      "ceiling": 1262
+      "ceiling": 1268
     },
     {
       "id": "gfx.resolve_modules",
       "measure": "shader-modules",
       "match": "visibility_resolve*.slang",
       "why": "every surface feature doubles the material resolve's module count",
-      "ceiling": 20
+      "ceiling": 21
     },
     {
       "id": "schemas.scene_root.fields",
@@ -85,7 +85,7 @@
       "path": "apps/engine_view/main.cpp",
       "macro_prefix": "ENGINE_VIEW_",
       "why": "a capability wired into the viewer by hand",
-      "ceiling": 88
+      "ceiling": 90
     },
     {
       "id": "engine_view.if_engine_view",
@@ -93,7 +93,7 @@
       "path": "apps/engine_view",
       "macro_prefix": "ENGINE_VIEW_",
       "why": "the same, in every source file of the app and its tests",
-      "ceiling": 171
+      "ceiling": 173
     },
     {
       "id": "engine_host.ops_methods.if_engine_host",
@@ -107,13 +107,13 @@
       "id": "page:docs/subsystems/renderer.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/renderer.md",
-      "ceiling": 1757159
+      "ceiling": 1763788
     },
     {
       "id": "page:docs/subsystems/apps.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/apps.md",
-      "ceiling": 835928
+      "ceiling": 837443
     },
     {
       "id": "page:docs/subsystems/gfx.md",
@@ -131,7 +131,7 @@
       "id": "page:docs/subsystems/flora.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/flora.md",
-      "ceiling": 284690
+      "ceiling": 288689
     },
     {
       "id": "page:docs/plan/05-simulation.md",
@@ -149,7 +149,7 @@
       "id": "page:docs/subsystems/water.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/water.md",
-      "ceiling": 385201
+      "ceiling": 386732
     },
     {
       "id": "page:docs/subsystems/protocol.md",
@@ -173,7 +173,7 @@
       "id": "page:docs/subsystems/world.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/world.md",
-      "ceiling": 180128
+      "ceiling": 183613
     },
     {
       "id": "page:AGENTS.md",
@@ -239,7 +239,7 @@
       "id": "page:docs/subsystems/tileset.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/tileset.md",
-      "ceiling": 137803
+      "ceiling": 137927
     },
     {
       "id": "page:docs/subsystems/audio.md",
@@ -257,13 +257,13 @@
       "id": "page:docs/experiments/README.md",
       "measure": "page-bytes",
       "file": "docs/experiments/README.md",
-      "ceiling": 129020
+      "ceiling": 133028
     },
     {
       "id": "page:docs/subsystems/water_live.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/water_live.md",
-      "ceiling": 146833
+      "ceiling": 154870
     },
     {
       "id": "page:docs/experiments/grass-kinds.md",
@@ -275,7 +275,7 @@
       "id": "page:docs/subsystems/water_state.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/water_state.md",
-      "ceiling": 129130
+      "ceiling": 134018
     },
     {
       "id": "page:docs/experiments/frame-waits-on-the-card.md",
@@ -287,13 +287,13 @@
       "id": "page:docs/experiments/resolve-in-passes.md",
       "measure": "page-bytes",
       "file": "docs/experiments/resolve-in-passes.md",
-      "ceiling": 186853
+      "ceiling": 186899
     },
     {
       "id": "page:docs/experiments/grass-sward.md",
       "measure": "page-bytes",
       "file": "docs/experiments/grass-sward.md",
-      "ceiling": 138534
+      "ceiling": 138711
     },
     {
       "id": "page:docs/subsystems/bench.md",
@@ -306,6 +306,12 @@
       "measure": "page-bytes",
       "file": "docs/experiments/live-water-surface-grounding.md",
       "ceiling": 100311
+    },
+    {
+      "id": "page:docs/experiments/grass-shadows-g249.md",
+      "measure": "page-bytes",
+      "file": "docs/experiments/grass-shadows-g249.md",
+      "ceiling": 102797
     }
   ],
   "rebaselines": [
@@ -9120,6 +9126,298 @@
           "id": "page:docs/experiments/live-water-surface-grounding.md",
           "old": 100099,
           "new": 100311
+        }
+      ]
+    },
+    {
+      "date": "2026-12-19",
+      "by": "Marc Micalizzi",
+      "reason": "",
+      "commit": "1ba16ff2c",
+      "folded": [
+        {
+          "name": "b98-roadmap-pass",
+          "reason": "R288's status on the sun pass page says it was built and merged with batch 98",
+          "date": "2026-12-18",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/experiments/resolve-in-passes.md": 46
+          }
+        },
+        {
+          "name": "b99-join",
+          "reason": "Batch 99's join: the readers' mends and the join's own notes on apps.md, water.md, the experiments index, water_live.md, water_state.md and the grass-shadows page: what each merged row's page owed its reader, and that the device cases of W316 and W224 ran on a card at the join",
+          "date": "2026-12-19",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/apps.md": 278,
+            "page:docs/subsystems/water.md": 42,
+            "page:docs/experiments/README.md": 35,
+            "page:docs/subsystems/water_live.md": 138,
+            "page:docs/subsystems/water_state.md": 13,
+            "page:docs/experiments/grass-shadows-g249.md": 14
+          }
+        },
+        {
+          "name": "G250",
+          "reason": "G250: section 12 of the grass-shadows page, the canopy law, joined after G251 and G274 took sections 10 and 11, and its built status; the line in the sward-shadows bullet and the canopy law bound on the motion stream",
+          "date": "2026-12-19",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "renderer.gpu_scene_h.lines": 4,
+            "page:docs/subsystems/renderer.md": 341,
+            "page:docs/experiments/grass-shadows-g249.md": 2783
+          }
+        },
+        {
+          "name": "G307",
+          "reason": "G307: flora.md's sward bullet past the cap gains one read-from-the-source sentence pointing at the plan-covered section of sward-on-steep-slopes.md (the 34 mm strip a metre past a 15 degree cap)",
+          "date": "2026-12-18",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/flora.md": 309
+          }
+        },
+        {
+          "name": "G308",
+          "reason": "G308 (2026-12-18): the experiments index gains the line for the new design page of the sward painted by brush (sward-brush-paint.md), and grass-sward.md one pointer sentence to it after the painted edge's owed paragraph; the design itself lives on its own page so the sward's page does not grow. 2026-12-19, after its reading: the index line names the page's mended sections, where the blades' edge meets the ground and the pinned changes named as decisions",
+          "date": "2026-12-19",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/experiments/README.md": 534,
+            "page:docs/experiments/grass-sward.md": 177
+          }
+        },
+        {
+          "name": "R383",
+          "reason": "R383: the pipeline list as descriptions, the facts record's masked and morphed with their guesses, the hand-worked bound for compiling the list early, and the note that an older facts record reads them false",
+          "date": "2026-12-19",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 2522
+          }
+        },
+        {
+          "name": "R384",
+          "reason": "R384: a measurement module of the layered ground's parts, in the tests' shader set and drawn by no engine binary",
+          "date": "2026-12-16",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "gfx.resolve_modules": 1
+          }
+        },
+        {
+          "name": "R410",
+          "reason": "R410: the experiments index names the page of the resolve's rise between batch 94 and batch 98; after the second read its row says what the harness recorded of quiet and how much of the forest's rise the scene explains",
+          "date": "2026-12-19",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/experiments/README.md": 802
+          }
+        },
+        {
+          "name": "R411",
+          "reason": "R411: engine-view hands the early compile's facts key to the load (two lines a host path: the start's result kept on the desc, the hand-off after load_scene); renderer.md and apps.md say how the key is formed once a load and the two new counts of summary.load.early, and after the second read what a --player session now records, the wait's stage, engine-host's second read owed, the device case and what each count equals",
+          "date": "2026-12-19",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "engine_view.main_cpp.lines": 4,
+            "engine_view.run_view.lines": 2,
+            "engine_view.run_offscreen.lines": 2,
+            "page:docs/subsystems/renderer.md": 2021,
+            "page:docs/subsystems/apps.md": 712
+          }
+        },
+        {
+          "name": "R412",
+          "reason": "R412: the experiments index gains its row for far-stand-reflectance-grounding.md, the far stand's grounding and measurement design (one row). 2026-12-19, after its reading: the row says the untraced stand-in moved to the rasterized path and the paper's numbers are not yet checked a second time; renderer.md's stale sentence on the far forest's policy bits is replaced by a shorter one",
+          "date": "2026-12-19",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": -72,
+            "page:docs/experiments/README.md": 680
+          }
+        },
+        {
+          "name": "W182",
+          "reason": "W182: a tree's water answer moves with the tree when a tile leaves, the drawn trains built only with the feature on, and apps.md's account of the report's water block",
+          "date": "2026-12-16",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "renderer.gpu_scene_cpp.lines": 7,
+            "renderer.gpu_scene_h.lines": 17,
+            "engine_view.main_cpp.lines": 33,
+            "engine_view.run_view.lines": 4,
+            "engine_view.run_offscreen.lines": 4,
+            "engine_view.main_cpp.if_engine_view": 2,
+            "engine_view.if_engine_view": 2,
+            "page:docs/subsystems/apps.md": 525,
+            "page:docs/subsystems/flora.md": 3690,
+            "page:docs/experiments/README.md": 524
+          }
+        },
+        {
+          "name": "W224",
+          "reason": "W224: the section on a mask region over a live domain, the row's first part, with its mends (the edge index's cost a point and a level, the outline's distance from the waterline); and the tileset page names the level hash W224 re-pinned (two fields of a region's JSON enter the mask key) beside T109's; the mend (2026-12-19): the refusal in a host that makes no start state names engine-view and the region's other outlines, and the hosts that give it",
+          "date": "2026-12-19",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/tileset.md": 124,
+            "page:docs/subsystems/water_live.md": 6690
+          }
+        },
+        {
+          "name": "W241",
+          "reason": "W241: the experiments index names the live grid levels page and says it is built (2026-12-18), and water.md points at it from the body's LOD note",
+          "date": "2026-12-18",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/water.md": 102,
+            "page:docs/experiments/README.md": 639
+          }
+        },
+        {
+          "name": "W285",
+          "reason": "W285: a commit's meshes and a growth's parts named as trace stages with their counts, the two searches for room among them, and the pages' paragraphs saying how to read them (self time, the trace's fill, the CPU tick); after the second read of batch 99, world.md says what a mesh held for its pipelines records and names the case that holds it",
+          "date": "2026-12-19",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "renderer.gpu_scene_cpp.lines": 7,
+            "page:docs/subsystems/renderer.md": 1817,
+            "page:docs/subsystems/world.md": 3485
+          }
+        },
+        {
+          "name": "W316",
+          "reason": "W316 (2026-12-16): water_state.md says what a value a run is on the reference and on the card (the spans, what is read and refused, the fold of a side of one run, the valued side and the block behind the kinds, the 256-run limit) and what its cases hold, the limit's refusal among them, with the reference cases' first readings and the step module's compile cost (2026-12-18); water_live.md says a side of one kind may take the split path once its runs carry values; the mend (2026-12-19): the fail-once arm's readings as it ran them, which case files have run, and which readings' logs were not kept",
+          "date": "2026-12-19",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/water_live.md": 150,
+            "page:docs/subsystems/water_state.md": 4875
+          }
+        },
+        {
+          "name": "W368",
+          "reason": "W368 and W369 (batch 99 page row, read from the source): water.md's What it does not do under What is under the water gains the two ground-keyed rules of water_refraction that hide an object's foot and anything in shallow water; water_live.md gains how a fixed thing stands in a live bed today (boxes: a dam, a staircase, a bared halo) and what the resolve does with it",
+          "date": "2026-12-18",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/water.md": 1096,
+            "page:docs/subsystems/water_live.md": 1059
+          }
+        },
+        {
+          "name": "W370",
+          "reason": "W370: the experiments index gains the underwater grounding page's row; water.md's Not yet gains the one-sentence pointer to it (an eye under a body's surface is drawn as if above it). 2026-12-19, after its reading: the index row says the mend is to be made (W325 open, the rule designed) and gives the traced range; the pointer says a lifted body's ceiling is the mirror and a still one's is dropped by the cone test",
+          "date": "2026-12-19",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/water.md": 291,
+            "page:docs/experiments/README.md": 794
+          }
+        }
+      ],
+      "changes": [
+        {
+          "id": "renderer.gpu_scene_cpp.lines",
+          "old": 7461,
+          "new": 7475
+        },
+        {
+          "id": "renderer.gpu_scene_h.lines",
+          "old": 2812,
+          "new": 2833
+        },
+        {
+          "id": "engine_view.main_cpp.lines",
+          "old": 6509,
+          "new": 6546
+        },
+        {
+          "id": "engine_view.run_view.lines",
+          "old": 2683,
+          "new": 2689
+        },
+        {
+          "id": "engine_view.run_offscreen.lines",
+          "old": 1262,
+          "new": 1268
+        },
+        {
+          "id": "gfx.resolve_modules",
+          "old": 20,
+          "new": 21
+        },
+        {
+          "id": "engine_view.main_cpp.if_engine_view",
+          "old": 88,
+          "new": 90
+        },
+        {
+          "id": "engine_view.if_engine_view",
+          "old": 171,
+          "new": 173
+        },
+        {
+          "id": "page:docs/subsystems/renderer.md",
+          "old": 1757159,
+          "new": 1763788
+        },
+        {
+          "id": "page:docs/subsystems/apps.md",
+          "old": 835928,
+          "new": 837443
+        },
+        {
+          "id": "page:docs/subsystems/flora.md",
+          "old": 284690,
+          "new": 288689
+        },
+        {
+          "id": "page:docs/subsystems/water.md",
+          "old": 385201,
+          "new": 386732
+        },
+        {
+          "id": "page:docs/subsystems/world.md",
+          "old": 180128,
+          "new": 183613
+        },
+        {
+          "id": "page:docs/subsystems/tileset.md",
+          "old": 137803,
+          "new": 137927
+        },
+        {
+          "id": "page:docs/experiments/README.md",
+          "old": 129020,
+          "new": 133028
+        },
+        {
+          "id": "page:docs/subsystems/water_live.md",
+          "old": 146833,
+          "new": 154870
+        },
+        {
+          "id": "page:docs/subsystems/water_state.md",
+          "old": 129130,
+          "new": 134018
+        },
+        {
+          "id": "page:docs/experiments/resolve-in-passes.md",
+          "old": 186853,
+          "new": 186899
+        },
+        {
+          "id": "page:docs/experiments/grass-sward.md",
+          "old": 138534,
+          "new": 138711
+        },
+        {
+          "id": "page:docs/experiments/grass-shadows-g249.md",
+          "old": 100000,
+          "new": 102797
         }
       ]
     }

@@ -124,6 +124,9 @@ engine_module_tests(NAME gfx PARTS 2 CONFIG_INVARIANT
           # Foliage optics' closed forms against a sphere of normals (brdf_reference.h, R164); no
           # device.
           tests/foliage_reference_tests.cpp
+          # The canopy's gap law (canopy.h, canopy_reference.h, G250): the mirror against the
+          # grounding page's table and the f32 form the shader runs against the mirror; no device.
+          tests/canopy_tests.cpp
           # The sky mirror's direct and diffuse light on level ground against published clear-sky
           # models (sky_reference.h, R182); no device.
           tests/sky_balance_tests.cpp
@@ -150,7 +153,11 @@ engine_shaders(NAME gfx_tests
           shaders/terrain_mask_probe.slang shaders/deform_alloc_reference.slang
           shaders/formation_probe.slang
           # R303: the pool pass at its old group width, held to the shipped module's bytes.
-          shaders/deform_group128.slang)
+          shaders/deform_group128.slang
+  # R384: the layered ground's parts as measurement folds, a resolve module no engine binary
+  # embeds or draws; a flight swaps its SPIR-V in by a --shaders manifest. Compiled as the resolve's
+  # own twenty are (LARGE_FUNCTION_SOURCES), so it is the drawn variant's program at word 0.
+  LARGE_FUNCTION_SOURCES shaders/visibility_resolve_rt_terrain_stochastic_parts.slang)
 if(TARGET engine_gfx_tests)
   target_sources(engine_gfx_tests PRIVATE tests/compute_tests.cpp tests/frame_tests.cpp
                                           tests/device_memory_tests.cpp tests/image_chunks_tests.cpp

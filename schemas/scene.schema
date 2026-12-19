@@ -1100,10 +1100,25 @@ struct TerrainMaterials @version(1) {
   detail_far_m: f32 = 128
 }
 
+/// A region's outline as cells (W224; water_live.md, "A mask region over a live domain"): a grid of
+/// `nx` by `nz` square cells of side `cell_m` whose low corner is `corner` (x and z; y is not read),
+/// the region the union of the cells marked in. `runs` marks them row by row, rows along world z
+/// from the corner and cells along world x within a row, as alternating counts of cells out and
+/// cells in, starting with out (a leading 0 when the first cell is in); the counts sum to nx * nz.
+/// The host writes it from a live domain's wet cells; any number of pieces, holes included.
+struct TerrainMaskCells @version(1) {
+  corner: worldpos @unit(m)
+  nx: u32 = 0
+  nz: u32 = 0
+  cell_m: f32 = 0 @unit(m)
+  runs: u32[]
+}
+
 /// A region of the ground given its own material (renderer.md, "Ground materials by place"): a
 /// polygon of world positions (x and z; y is not read; simple, either winding) or a circle (`radius_m`
-/// above zero about `center`), or a scene water body's shape by its name.
-struct TerrainMaskRegion @version(1) {
+/// above zero about `center`), or a scene water body's shape by its name, or (version 2, W224) the
+/// wet cells of a live area's water at tick 0 by the area's name, or those cells written out.
+struct TerrainMaskRegion @version(2) @additive(2) {
   name: string
   polygon: worldpos[]
   center: worldpos @unit(m)
@@ -1111,6 +1126,12 @@ struct TerrainMaskRegion @version(1) {
   /// A body of the scene's `water` whose outline this region takes (its polygon or circle); the
   /// region names no polygon or circle of its own then.
   water_body: string
+  /// An area of the scene's `live_water` whose wet cells at tick 0 this region takes as its outline
+  /// (`cells`, written by the host that makes the area's start state); the region names no other
+  /// outline then. Empty: none.
+  live_water: string @since(2)
+  /// The outline as cells (`TerrainMaskCells`); exclusive with the polygon and the circle.
+  cells: TerrainMaskCells? @since(2)
   /// The palette layer the region is given outright, over everything below it.
   material: string
   /// The palette layer that stands in for the priors' soil inside the region; the priors' scree,

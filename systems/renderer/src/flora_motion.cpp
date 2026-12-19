@@ -4,6 +4,7 @@
 #include <domain/gfx/gi_cache.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/flora_motion.h>
+#include <systems/renderer/flora_water.h>
 
 #include <cmath>
 
@@ -108,6 +109,16 @@ tunables::Float sward_contact_thickness_m{
 tunables::Float sward_contact_reach_m{
     "renderer.sward.contact_reach_m", 30.0, 0.0, 600.0,
     "Metres from the eye inside which the contact shadow is marched (G249)"};
+// **The canopy's own attenuation** (G250; docs/experiments/grass-shadows-g249.md, "12. The canopy's
+// own attenuation (G250)"), off until the owner has walked it. The range is the grassland survey's
+// (Scurlock, Asner and Gower 2001: 0.29 to 5.0) with room past it; the sward's forms carry 1.5 to 4
+// (flora.md, "Near and far").
+tunables::Float sward_canopy_leaf_area{
+    "renderer.sward.canopy_lai", 0.0, 0.0, 8.0,
+    "The leaf area index of the canopy a field-kind patch (the sward, the meadow) stands for: a "
+    "pixel of it takes the sun through the gap law for the leaf area above its height in its "
+    "blade, so the base darkens at a low sun as a real sward's does (G250; 1.5 to 4 for the "
+    "sward's forms); 0, the default, is off"};
 // **Light through a blade** (G237; docs/experiments/grass-kinds.md, "7. Light through a blade"):
 // off until the owner has walked it.
 tunables::Bool sward_transmission{
@@ -290,6 +301,13 @@ SwardContact sward_contact_tunables() noexcept {
   out.thickness_m = static_cast<f32>(sward_contact_thickness_m.get());
   out.reach_m = static_cast<f32>(sward_contact_reach_m.get());
   return out;
+}
+f32 sward_canopy_lai_tunable() noexcept {
+  return static_cast<f32>(sward_canopy_leaf_area.get());
+}
+f32 sward_canopy_lai() noexcept {
+  const bool casters = sward_caster_m_tunable() > 0.0f || sward_contact_tunables().length_m > 0.0f;
+  return casters ? 0.0f : sward_canopy_lai_tunable();
 }
 bool sward_transmission_tunable() noexcept { return sward_transmission.get(); }
 f32 flora_rest_pose_cascades_m_tunable() noexcept {
@@ -596,7 +614,7 @@ f32 flora_gust(f64 time_s, u32 seed) noexcept {
 
 void flora_part_poses(const FloraMesh& mesh, const FloraWind& wind, f64 time_s, u32 seed,
                       const FloraPush& push, u32 ticks, std::span<FloraPartState> state,
-                      std::span<gfx::FloraPartPose> out) noexcept {
+                      std::span<gfx::FloraPartPose> out, const FloraWaterAt* water) noexcept {
   const u32 n = mesh.part_count();
   if (state.size() < n || out.size() < n) return;
   // The load (W154): the strength to a mean day, the species' streamlining law past it, held at
@@ -643,6 +661,16 @@ void flora_part_poses(const FloraMesh& mesh, const FloraWind& wind, f64 time_s, 
           }
           omega = k * (angle / kl);
         }
+      }
+    }
+    // ---- the water's (W182; flora_water.h): the wet share of the part's length takes the water's
+    // turn and the rest the wind's. A dry part, or no water, leaves the wind's rotation as it was.
+    if (water != nullptr && water->wet && mesh.compliance[p] > 0.0f) {
+      const f32 share = flora_wet_share(*water, part.pivot, d, part.length);
+      if (share > 0.0f) {
+        const Vec3 turn = flora_water_turn(*water, d, part.length, mesh.compliance[p],
+                                           mesh.streamline, mesh.hold, wind.max_load, time_s);
+        omega = omega * (1.0f - share) + turn * share;
       }
     }
     // ---- the walker's push, eased

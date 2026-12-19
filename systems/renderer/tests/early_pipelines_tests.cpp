@@ -26,6 +26,7 @@
 #include <systems/renderer/early_pipelines.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/scene.h>
+#include <systems/renderer/scene_facts.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/settings.h>
 
@@ -379,6 +380,73 @@ TEST_CASE("renderer: a variant the scene did not name costs one more compile, no
   CHECK(read.stats().reason.find("specular") != std::string::npos);
   REQUIRE(redrawn.color.size() == drawn.color.size());
   CHECK(std::memcmp(redrawn.color.data(), drawn.color.data(), drawn.color.size()) == 0);
+}
+
+// R411's hand-off on its positive path: a worker started as the hosts start it
+// (`start_early_resolve`) reads the scene's facts record, a load marked `facts_from_early` forms no
+// key of its own, and `hand_early_facts` gives the load the record's path and the undeclared facts
+// the worker read, each mesh file's identity read once in the process, on the worker. Taken out
+// (the worker's `stats_.facts_undeclared` write), the handed facts are 0 where the record holds
+// `stochastic`; taken out (`load_scene`'s `!desc.facts_from_early`), the load forms the key itself
+// and the identities are read twice.
+TEST_CASE("renderer: a started worker hands the load its facts record and its undeclared facts") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  // One triangle a load can build, placed once, and a streamed entry whose tiles hand meshes.
+  SceneDesc desc;
+  desc.meshes.push_back(gpu.tmp.file("triangle.gltf"));
+  REQUIRE(io::write_file(desc.meshes[0], triangle_gltf("{}")) == io::Status::Ok);
+  desc.instances.push_back(SceneInstance{});
+  StreamedPlacements entry;
+  entry.generator = "test";
+  entry.meshes.push_back(0);
+  entry.tile_meshes = true;
+  desc.streamed.push_back(std::move(entry));
+  desc.file_hash = 31;
+  desc.cache = true;
+  desc.ddc = gpu.tmp.file("ddc");
+
+  // The first load's worker writes the record (its one builder); a session then records in it a
+  // fact a tile brought undeclared.
+  std::string record;
+  {
+    EarlyPipelines first;
+    REQUIRE(start_early_resolve(first, gpu.device, desc, RenderSettings{},
+                                gfx::Format::R8G8B8A8Unorm, std::string()));
+    const EarlyPipelines::Stats stats = first.stats_after_reads();
+    CHECK(stats.facts == "written");
+    CHECK(stats.facts_undeclared == 0u);
+    record = stats.facts_record;
+    first.destroy();
+  }
+  REQUIRE_FALSE(record.empty());
+  REQUIRE(record_undeclared_facts(record, k_scene_fact_stochastic));
+
+  // The next load: the worker reads the record, the load forms no key, the host hands it over.
+  SceneDesc handed = desc;
+  const u64 before = mesh_identity_reads();
+  EarlyPipelines early;
+  handed.facts_from_early = start_early_resolve(early, gpu.device, handed, RenderSettings{},
+                                                gfx::Format::R8G8B8A8Unorm, std::string());
+  REQUIRE(handed.facts_from_early);
+  SceneData data;
+  std::string error;
+  REQUIRE_MESSAGE(load_scene(handed, data, error), error);
+  REQUIRE(data.tile_meshes);
+  CHECK(data.facts_record.empty());  // the load's own pass did not run
+  CHECK(data.undeclared_facts == 0u);
+  REQUIRE(hand_early_facts(handed, early, data));
+  CHECK(data.facts_record == record);
+  CHECK(data.undeclared_facts == k_scene_fact_stochastic);
+  const EarlyPipelines::Stats stats = early.stats_after_reads();
+  CHECK(stats.facts == "read");
+  CHECK(stats.mesh_files_read == 0);  // the record answered: no mesh file parsed
+  CHECK(stats.key_identities == 1u);  // the one file's identity, for the key
+  CHECK(mesh_identity_reads() - before == stats.key_identities);  // none on the load's thread
+  early.destroy();
 }
 
 // The prediction's rules off any device: each flag the file can name, read as the GPU scene's own

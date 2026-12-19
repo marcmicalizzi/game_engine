@@ -197,6 +197,12 @@ struct DomainWaters {
 bool domain_from_block(const scene::LiveWater& block, DomainDesc& out, std::string* error,
                        const DomainGround* ground = nullptr, const DomainWaters* waters = nullptr);
 
+/// **The domain's wet cells at tick 0, as a ground mask region's outline** (W224; water_live.md,
+/// "A mask region over a live domain"): the cells whose depth at tick 0 is above zero, written as
+/// `scene::TerrainMaskCells` runs over the domain's own grid (its corner, its cells, their side).
+/// Returns how many cells are wet.
+u64 wet_cells(const DomainDesc& domain, scene::TerrainMaskCells& out);
+
 /// The rule beside baked water alone (`domain_from_block` calls it for a live domain): false with a
 /// sentence naming the domain and the body or channel. With `waters.drawn`, a water is refused only
 /// where it is drawn at a cell's centre inside the domain (W223), and `cells_asked`, when given,

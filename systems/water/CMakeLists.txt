@@ -16,7 +16,7 @@ engine_module(NAME water LAYER systems OPTIONAL WHOLE_ARCHIVE
   GENERATOR placement:water placement:water_channel
   DEPS base containers math hash json schema schemas io log geometry scene_gen
   SOURCES src/water.cpp src/fill.cpp src/outline_mesh.cpp src/channel.cpp src/scene_generator.cpp src/query.cpp
-          src/outline_index.cpp)
+          src/outline_index.cpp src/live_levels.cpp)
 
 # water_tests.cpp: the shapes, the mesh and its depths over a synthetic ground, `depth_at`, the
 # GLB, the generator through the registry, and the renderer's material packing; no device.
@@ -61,6 +61,8 @@ engine_module_tests(NAME water PARTS 3
           tests/mesh_pin_tests.cpp
           # W227: a read whose host cannot run a live domain draws its start body; no device.
           tests/live_claim_trial_tests.cpp
+          # W241: a live grid body's levels fit to its state, on the CPU; no device.
+          tests/live_levels_tests.cpp
           # W190: an open body's plane meets its outline and its depth map's square as one surface.
           tests/open_seam_scene_tests.cpp
   DEPS renderer gfx tunables)

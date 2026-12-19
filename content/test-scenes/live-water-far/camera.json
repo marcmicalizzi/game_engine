@@ -1,0 +1,5 @@
+{
+ "format":"engine.camera-path.v1","name":"The lake from 120 m, 15 degrees over its level","fps":60,
+ "keys":[{"time":0,"position":[0,30.06,115.91],"target":[0,-1,0]},
+         {"time":10,"position":[0,30.06,115.91],"target":[0,-1,0]}]
+}

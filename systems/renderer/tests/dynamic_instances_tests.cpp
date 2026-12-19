@@ -21,6 +21,7 @@
 
 #include <core/math/math.h>
 #include <core/memory/memory.h>
+#include <core/profiling/startup_trace.h>
 #include <domain/anim/skeleton.h>
 #include <domain/geometry/cluster.h>
 #include <domain/geometry/cluster_lod.h>
@@ -3204,4 +3205,94 @@ TEST_CASE("dynamic instances: no grouping of hand-overs grows a list on the fram
   CHECK(second_end > first_end);  // the grouping reached past what the first pass grew
   CHECK(made == 0);
   CHECK(made_buffers == 0);
+}
+
+// **A growth's parts are stages of the trace** (W285; renderer.md, "What a hand-over's parts
+// cost"): a tail past the instance capacity grows it once, under the hand-over's table fitting,
+// and makes every table set again beneath that one growth, each stage counting its slots.
+TEST_CASE("dynamic instances: a growth of the capacity is one stage, its table sets beneath it") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE(gpu.why);
+    return;
+  }
+  RenderSettings settings;
+  settings.raster = RasterMode::Hardware;
+  settings.shadows = ShadowMode::Off;
+  settings.occlusion = true;
+  const Vector<SceneInstance> head = prefix();
+  Rig rig;
+  REQUIRE_MESSAGE(rig.build(gpu.device, std::span<const SceneInstance>(head.data(), head.size()),
+                            true, settings),
+                  rig.error);
+  std::string error;
+  rig.renderer.begin_frame();
+  REQUIRE_MESSAGE(rig.renderer.submit_frame(frame_at(k_eye), &error) != 0, error);
+  // Past the load's capacity, which is the head's count and half again in pages of 1,024 slots.
+  constexpr u32 k_boxes = 2500;
+  Vector<SceneInstance> boxes;
+  for (u32 i = 0; i < k_boxes; ++i) {
+    boxes.push_back(placed(
+        0,
+        Vec3{-8.0f + 0.01f * static_cast<f32>(i % 1000), 0.1f * static_cast<f32>(i / 1000), -9.0f},
+        0.01f));
+  }
+  const Tile tile = make_tile(4000, boxes);
+  Vector<SceneInstance> tail;
+  Vector<DynamicBlock> blocks;
+  const Tile* held[1] = {&tile};
+  tail_of(std::span<const Tile* const>(held, 1), tail, blocks);
+  profiling::TraceOptions options;
+  options.sample_ms = 0;  // no sampler thread: the stages alone
+  options.capacity = 4096;
+  REQUIRE(profiling::trace_start(options));
+  const bool handed = rig.renderer.set_dynamic_instances(
+      std::span<const SceneInstance>(tail.data(), tail.size()),
+      std::span<const DynamicBlock>(blocks.data(), blocks.size()), &error);
+  profiling::trace_stop();
+  Vector<profiling::TraceEvent> events;
+  profiling::trace_snapshot(events);
+  const u32 dropped = profiling::trace_dropped();
+  profiling::trace_reset();
+  REQUIRE_MESSAGE(handed, error);
+  CHECK(dropped == 0);
+  const auto named = [](const profiling::TraceEvent& e, const char* name) {
+    return e.kind == profiling::TraceKind::stage && std::strcmp(e.name, name) == 0;
+  };
+  const auto parent_of = [&events](const profiling::TraceEvent& e) {
+    const profiling::TraceEvent* found = nullptr;
+    for (const profiling::TraceEvent& other : events) {
+      if (other.kind == profiling::TraceKind::stage && other.id == e.parent) found = &other;
+    }
+    return found;
+  };
+  u32 fits = 0;
+  u32 grown = 0;
+  u32 grown_under = 0;
+  u64 grown_items = 0;
+  u32 sets = 0;
+  u32 sets_under = 0;
+  for (const profiling::TraceEvent& e : events) {
+    const profiling::TraceEvent* parent = parent_of(e);
+    if (named(e, "tiles fit tables")) {
+      ++fits;
+    } else if (named(e, "tiles capacity grown")) {
+      ++grown;
+      grown_items = e.items;
+      grown_under += parent != nullptr && named(*parent, "tiles fit tables") ? 1u : 0u;
+    } else if (named(e, "tiles table set made")) {
+      ++sets;
+      sets_under += parent != nullptr && named(*parent, "tiles fit tables") ? 1u : 0u;
+    }
+  }
+  MESSAGE("one hand-over of " << k_boxes << " boxes: " << grown << " growth to " << grown_items
+                              << " slots, " << sets << " table sets made");
+  CHECK(fits == 1);
+  CHECK(grown == 1);
+  CHECK(grown_under == 1);
+  CHECK(grown_items >= k_boxes);  // the slots it grew to, counted by the stage
+  CHECK(sets >= 2);               // every set, two at the least, made again by the one growth
+  CHECK(sets_under == sets);
+  rig.renderer.begin_frame();
+  REQUIRE_MESSAGE(rig.renderer.submit_frame(frame_at(k_eye), &error) != 0, error);
 }

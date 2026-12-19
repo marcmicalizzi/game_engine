@@ -25,6 +25,7 @@
 
 #include <core/base/assert.h>
 #include <core/log/log.h>
+#include <core/profiling/startup_trace.h>  // stages only: timing, never logic
 #include <domain/geometry/material_sampling.h>
 #include <domain/gfx/bindless.h>
 #include <domain/texture/texture_build.h>
@@ -303,13 +304,21 @@ GpuScene::TextureAdmit GpuScene::acquire_texture(const PlacementTexture& texture
     if (made.variance.image.valid()) gfx::destroy_image(*device_, made.variance);
   };
   const u32 levels = t.levels.size();
-  if (!gfx::create_sampled_image_levels(*device_, t.width, t.height, format, levels, made.image,
-                                        &error) ||
-      !gfx::create_image_view(*device_, made.image, made.view, &error) ||
-      (variance &&
-       (!gfx::create_sampled_image_levels(*device_, t.width, t.height, gfx::Format::Bc4Unorm,
-                                          levels, made.variance, &error) ||
-        !gfx::create_image_view(*device_, made.variance, made.variance_view, &error)))) {
+  // The device's images, made on the committing thread: a stage of the trace of its own (W285;
+  // renderer.md, "What a hand-over's parts cost"), so a flight says what a texture's arrival cost.
+  bool images_made = false;
+  {
+    ENGINE_STARTUP_STAGE("meshes texture images");
+    images_made =
+        gfx::create_sampled_image_levels(*device_, t.width, t.height, format, levels, made.image,
+                                         &error) &&
+        gfx::create_image_view(*device_, made.image, made.view, &error) &&
+        (!variance ||
+         (gfx::create_sampled_image_levels(*device_, t.width, t.height, gfx::Format::Bc4Unorm,
+                                           levels, made.variance, &error) &&
+          gfx::create_image_view(*device_, made.variance, made.variance_view, &error)));
+  }
+  if (!images_made) {
     undo();
     return refuse("the device made no image for it: " + error);
   }
