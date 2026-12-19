@@ -304,7 +304,7 @@ renderer crown_prior_measure_tests.cpp 1  # b98-msvc-debug
 renderer deform_dense_tests.cpp 1  # b98-msvc-debug
 renderer exposure_model_tests.cpp 1  # b98-msvc-debug
 renderer far_tile_tests.cpp 1  # b98-msvc-debug
-renderer flora_water_tests.cpp 1  # W182 estimate, 2026-12-16: CPU only, eight cases; the build measures it
+renderer flora_water_tests.cpp 1  # b99-s5 msvc-debug: twelve CPU cases, 0.01 s, 2026-12-18
 renderer formation_scene_tests.cpp 1  # b98-msvc-debug
 renderer hostile_scene_tests.cpp 1  # b98-msvc-debug
 renderer imported_streams_tests.cpp 1  # b98-msvc-debug

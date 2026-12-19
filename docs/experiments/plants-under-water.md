@@ -5,7 +5,7 @@ current and its waves, as it is by the wind where it is dry. This page holds the
 before the design, the numbers taken from them, what the engine chose where they give only limits,
 and what is left. The rules that follow are on [flora](../subsystems/flora.md#motion-under-water);
 the code is `systems/renderer/flora_water.h`. Nothing here is measured yet: written 2026-12-16
-without a compiler, not yet compiled or run.
+without a compiler; compiled and its cases passing since 2026-12-18; its cost not yet flown.
 
 ## Sources, and how far each was read
 
