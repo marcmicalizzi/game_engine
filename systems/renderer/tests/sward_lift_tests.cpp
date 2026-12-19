@@ -8,12 +8,21 @@
 #include <domain/scene_gen/seat.h>
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/scene.h>
+#if ENGINE_RENDERER_TESTS_FLORA
+#include <core/schema/json_reflect.h>
+#include <domain/flora/flora.h>
+#include <domain/flora/sward.h>
+#include <domain/scene_gen/scene_gen.h>
+#endif
 
 #include <doctest/doctest.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <span>
+#include <string>
+#include <vector>
 
 using namespace engine;
 using namespace engine::renderer;
@@ -405,3 +414,148 @@ TEST_CASE("renderer: a lifted field slot pads by the spread of its widest root (
   CHECK(gfx::field_lift_spread_reach(record) == 0.0f);
   CHECK(field_lift_padding(record, grass) == 0.0f);
 }
+#if ENGINE_RENDERER_TESTS_FLORA
+// G307, the acceptance's case over the placement: the sward placed through the registry on a bank
+// of 27.6 degrees at x = 0 (the forest's hillside of 2026-12-18) steepening by 0.01 a metre along
+// x (about 49 degrees 64 m on), so every +x neighbour stands on a gradient of its own; each
+// placement handed to the record as a host hands it (`place_scene_instance`) and each lattice root
+// posed as the pool poses it (`posed_root`: the record's map and `gfx::field_lift_spread`). For
+// every pair of settled, lifted +x neighbours, the plan strip between A's farthest +x root and B's
+// farthest -x root, carried up the bank by the ground's own slope at each.
+namespace {
+f64 bank_g307(const void*, i64 x_mm, i64) noexcept {
+  const f64 x = static_cast<f64>(x_mm) * .001;
+  return 0.52279 * x + 0.005 * x * x;
+}
+f64 bank_g307_stretch(f64 x) {
+  const f64 rise = 0.52279 + 0.01 * x;
+  return std::sqrt(1.0 + rise * rise);
+}
+struct BankMasks {
+  scene_gen::GroundMaskInfo info;
+  std::vector<u32> words;
+};
+const scene_gen::GroundMaskOps k_bank_masks{
+    .present = [](const void*, i32, i32) noexcept { return true; },
+    .info =
+        [](const void* state, scene_gen::GroundMaskInfo& out) noexcept {
+          out = static_cast<const BankMasks*>(state)->info;
+          return true;
+        },
+    .tile =
+        [](const void* state, i32, i32, std::span<u32> out) noexcept {
+          const auto& g = *static_cast<const BankMasks*>(state);
+          for (usize i = 0; i < g.words.size(); ++i)
+            out[i] = g.words[i];
+          return true;
+        }};
+// A settled near form is turned by whole quarter turns: on this bank (fall line along x, tipped
+// about z) its turned x axis then has no z, or all of it.
+bool quarter_turned(const scene_gen::Placement& placed) {
+  const f32 z = std::fabs(rotate(placed.rotation, Vec3::unit_x()).z);
+  return z < 1e-4f || z > 1.0f - 1e-4f;
+}
+}  // namespace
+
+TEST_CASE("renderer: the sward placed past its cap meets its neighbours as the pool poses it") {
+  BankMasks masks;
+  masks.info.cells = 64;
+  masks.info.spacing_mm = 1000;
+  masks.info.palette = 2;
+  masks.info.tile_max_x = 0;
+  masks.info.tile_max_z = 0;
+  masks.words.assign(scene_gen::mask_tile_words(64), 0u);
+  masks.words[0] = 0xffff0001u;
+  for (u32 i = 0; i < scene_gen::mask_points(64); ++i)
+    masks.words[i + 1] = 255;
+  scene_gen::Context ctx;
+  ctx.tile_size = 64;
+  ctx.ring = scene_gen::k_no_ring;
+  ctx.ground.context = &masks;
+  ctx.ground.surface_fn = &bank_g307;
+  ctx.ground.masks_fn = [](const void* s, scene_gen::GroundMasks& out, std::string*) {
+    out = {&k_bank_masks, s};
+    return true;
+  };
+  flora::SwardPlacements p;
+  p.layer = 1;
+  p.max_tilt_deg = 15.0f;
+  flora::SwardFamily family;
+  family.near.push_back("near.clusters");
+  family.cards.push_back("cards.clusters");
+  p.families.push_back(family);
+  const scene_gen::PlacementGeneratorDesc* gen =
+      scene_gen::GeneratorRegistry::global().find_placement("sward");
+  REQUIRE(gen != nullptr);
+  void* state = nullptr;
+  std::string error;
+  REQUIRE_MESSAGE(gen->open(schema::to_json(p), ctx, &state, &error), error);
+  scene_gen::Placements out;
+  const bool tiled = gen->tile(state, {0, 0}, ctx, out, &error);
+  gen->close(state);
+  REQUIRE_MESSAGE(tiled, error);
+  REQUIRE(out.instances.size() == 64 * 64);
+
+  // Each placement's plan reach along x, posed and as the record draws it, from its position.
+  struct Reach {
+    f64 posed_plus = -1.0, posed_minus = 1.0, bare_plus = -1.0, bare_minus = 1.0;
+  };
+  const auto reach_of = [](const scene_gen::Placement& placed) {
+    SceneInstance instance{placed.mesh, Transform3{}};
+    instance.transform.rotation = placed.rotation;
+    instance.transform.scale = placed.scale;
+    instance.lift = placed.lift;
+    gfx::InstanceDesc record{};
+    place_scene_instance(record, instance, Mat4::identity());
+    const gfx::FieldLift lift = gfx::field_lift(record);
+    Reach r;
+    for (u32 k = 0; k < 81; ++k) {
+      const Vec3 root = lattice_root(k);
+      const f64 posed = static_cast<f64>(posed_root(record, lift, root).x);
+      const f64 bare = static_cast<f64>(linear_of(record, root).x);
+      r.posed_plus = std::max(r.posed_plus, posed);
+      r.posed_minus = std::min(r.posed_minus, posed);
+      r.bare_plus = std::max(r.bare_plus, bare);
+      r.bare_minus = std::min(r.bare_minus, bare);
+    }
+    return r;
+  };
+  const scene_gen::Placement* at[64][64] = {};
+  for (const scene_gen::Placement& placed : out.instances)
+    at[(placed.id - 1) / 64][(placed.id - 1) % 64] = &placed;
+  u32 pairs = 0;
+  f64 worst_posed = 0.0;
+  f64 least_bare = 1.0;
+  for (u32 z = 0; z < 64; ++z)
+    for (u32 x = 0; x + 1 < 64; ++x) {
+      const scene_gen::Placement* a = at[z][x];
+      const scene_gen::Placement* b = at[z][x + 1];
+      if (a == nullptr || b == nullptr || a->lift.gx == 0 || b->lift.gx == 0) continue;
+      if (!quarter_turned(*a) || !quarter_turned(*b)) continue;
+      ++pairs;
+      CHECK(b->lift.gx > a->lift.gx);  // the two gradients differ: the bank steepens along x
+      const Reach ra = reach_of(*a);
+      const Reach rb = reach_of(*b);
+      const f64 ax = a->position.x;
+      const f64 bx = b->position.x;
+      const f64 mid = .5 * (ax + bx);
+      // The strip in plan (B's farthest -x root less A's farthest +x root), at the ground.
+      const f64 posed = (bx + rb.posed_minus - (ax + ra.posed_plus)) * bank_g307_stretch(mid);
+      const f64 bare = (bx + rb.bare_minus - (ax + ra.bare_plus)) * bank_g307_stretch(mid);
+      worst_posed = std::max(worst_posed, std::fabs(posed));
+      least_bare = std::min(least_bare, bare);
+    }
+  MESSAGE("G307 bank from 27.6 degrees: " << pairs << " settled lifted +x pairs, posed "
+                                          << worst_posed * 1000.0 << " mm at most, bare "
+                                          << least_bare * 1000.0 << " mm at least, at the ground");
+  // Most of the tile is past the cap and settled (G272: a read outside a world is settled).
+  CHECK(pairs > 1000u);
+  // Posed: a float32 record over a half-metre root (about 1e-7 m), cell centres apart by a whole
+  // metre and the stretch at most 1.53: 1e-4 holds it a thousand times. Bare (the record alone,
+  // and the pool with the spread reverted): `(1 - cos 15)` of a metre of plan, 34.07 mm, carried
+  // up the bank, 38.6 mm at the first pair and wider on: 386 times the posed bound. The bare
+  // check holds the fixture (it passes either way); the posed one holds the mend.
+  CHECK(worst_posed < 1e-4);
+  CHECK(least_bare > 0.038);
+}
+#endif

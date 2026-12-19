@@ -267,13 +267,13 @@ the tail pad a lifted field slot by the sway's bound plus both reaches
   6.01 mm across the x edge as the record draws them (the pairs slide along the fall line:
   straight across the seam the bare widths are 37.4 and 0.84 mm), under 0.5 mm as the pool poses
   them.
-- `sward: past its cap the spread gives each patch its level plan, so neighbours meet`
-  (`domain/flora/tests/sward_tests.cpp`), the case over the placement: the sward placed on a bank
-  of 27.6 degrees steepening by 0.01 a metre, so every +x neighbour's gradient differs; for every
-  pair of settled lifted patches the strip at the ground between their roots' reach, with the
-  spread written out in double from each patch's turn (flora does not link gfx), under 0.1 mm;
-  without it at least 38.4 mm. It holds the placement's half (every lifted patch is a tip about
-  the contour whose spread gives back the level plan); the renderer's cases hold the pool's.
+- `renderer: the sward placed past its cap meets its neighbours as the pool poses it`, the case
+  over the placement (where the flora capability is linked): the sward placed through the
+  registry on a bank of 27.6 degrees steepening by 0.01 a metre, so every +x neighbour's gradient
+  differs, each placement handed to its record by `place_scene_instance` and its roots posed by
+  `gfx::field_lift_spread`; for every pair of settled lifted patches the strip at the ground
+  between their roots, under 0.1 mm posed, at least 38.6 mm as the record draws it. With the
+  spread's factor reverted the posed strip is the bare one, and the case fails.
 - `renderer: a lifted field slot pads by the spread of its widest root (G307)`: the widest root,
   the spread's reach `1 / cos 15 - 1`, no root moved further than their product, the padding the
   stand-up's reach plus 24.9 mm, and nothing at the cap.
