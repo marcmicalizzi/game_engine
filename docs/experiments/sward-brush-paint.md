@@ -34,7 +34,7 @@ keep in the pool pass.
   (G282). The code rides in bits 2-7 of `Placement::handoff` and bits 10-15 of
   `gfx::InstanceDesc::band`, which is full (the record is 96 bytes, pinned).
 - **The keep.** `deform.slang` collapses a part to its root when `field_part_kept`
-  (`field_rest.slang`; the cull pass calls it too since G285) says its hashed order is past
+  (`field_rest.slang`; since G285 the cull pass calls its slack form, `field_part_kept_within`) says its hashed order is past
   `handoff_keep`, whose density factor is `handoff_density_at(instance, blade.xz)`: the even share,
   or the coded line at the part's root in the patch's own frame. `gfx::handoff_density_at` is its
   CPU mirror.
@@ -45,8 +45,12 @@ keep in the pool pass.
 - **Exclusion clears whole cells.** A cell is skipped when its centre lies within an earlier
   placement's disc plus the cell's half-diagonal (`context.earlier`, `earlier.radius +
   .7071067811865476 * cell`) or when `Context::excluded_mm` says so at its centre. The earlier
-  footprints are discs from the meshes' bounds (`systems/world/src/placement_tiles.cpp`, the reader
-  in `systems/renderer/src/scene.cpp`; W98's row), so a deadwood pile 2 by 3 m whose mesh reaches 1.8 m stands in a
+  footprints are each placement's disc from its mesh's ground reach
+  (`systems/world/src/placement_tiles.cpp`, the reader in `systems/renderer/src/scene.cpp`),
+  followed by the shapes the earlier entries hand (a route's tread bands, a bridge's shapes; R144),
+  and the sward reads every one of them by its `radius` alone, so a band reaches it as its bounding
+  disc, half its length plus its half-width, and only the exclusion's footprint kind tests the
+  exact shape, at the cell's centre; so a deadwood pile 2 by 3 m whose mesh reaches 1.8 m stands in a
   cleared disc about 2.5 m in radius drawn as whole squares (the reach an example, not read from
   the forest's pile). `Exclusion::footprint_distance_mm` exists for
   "a reader that wants a margin of its own past a shape", naming the sward, and nothing but its
@@ -59,7 +63,7 @@ nine points, and one line a cell. That is what the owner saw.
 
 | Edge | What is described | Source, and how far it was read | What the design takes |
 |---|---|---|---|
-| A trodden path | Footpaths carry a zonation across them: trampling-tolerant grasses (*Lolium perenne*, *Poa pratensis*) hold the margins, white clover only the outer zone | Bates, G.H. 1935, "The vegetation of footpaths, sidewalks, cart-tracks and gateways", *J. Ecol.* 23: 470-487, doi:10.2307/2256132 — **not read; the zonation from search summaries citing it**, and the margins' two grasses from the abstract of a 1938 *J. Ecol.* paper, "Life forms of pasture plants in relation to treading", which ascribes them to their buds lying below the surface | A path's edge is a band, not a line: the cover thins and shortens across it, and the class at the margin is a shorter, tougher one than the field's |
+| A trodden path | Footpaths carry a zonation across them: trampling-tolerant grasses (*Lolium perenne*, *Poa pratensis*) hold the margins, white clover only the outer zone | Bates, G.H. 1935, "The vegetation of footpaths, sidewalks, cart-tracks and gateways", *J. Ecol.* 23: 470-487, doi:10.2307/2256132 — **not read; the zonation from search summaries citing it**, and the margins' two grasses from the abstract of a 1938 *J. Ecol.* paper, Bates, G.H. 1938 (the author as the page's reader names it, not checked against the paper), "Life forms of pasture plants in relation to treading", which ascribes them to their buds lying below the surface | A path's edge is a band, not a line: the cover thins and shortens across it, and the class at the margin is a shorter, tougher one than the field's |
 | A trodden path | Caespitose or matted graminoids are the most resistant to trampling and erect forbs the least; cover after trampling falls curvilinearly with passes | Cole, D.N. 1995, "Experimental trampling of vegetation. I/II", *J. Appl. Ecol.* 32: 203-214 and 215-224 — **abstracts only** (as on [trail-in-cover.md](trail-in-cover.md)) | The fringe keeps grass after the forbs have gone: a path brush lays a short sod's layer over its margin and soil in its tread |
 | A wall's foot | Walls often carry a narrow corridor of vegetation at their base unlike the field's, because machinery cannot get close | Bunce, B. 2017, "The biodiversity of a dry-stone wall", ialeUK newsletter, autumn 2017 (iale.uk/node/8222) — **read**; no width given | Grass grows to the foot (W98's own need: it stood 1.6 m back); the footprint brush's margin is 0, its feather narrow, and a taller strip at the base is a second layer an author may lay |
 | A wood's margin | Edge influence on ground vegetation in boreal forests is generally weak and reaches under 20 m | Harper, K.A. et al. 2015, *J. Ecol.* 103(3): 550-562, doi:10.1111/1365-2745.12398 — **abstract**; Harper et al. 2005, *Conserv. Biol.* 19(3): 768-782, cited for magnitude and distance following the contrast between the two sides, **not read** (its PDF did not decode here) | A wood's margin is a wide soft brush, metres to tens of metres, not an edge a cell wide |
@@ -147,9 +151,15 @@ bytes an instance.
   with no word of the record spent.
 - **Where the block rides.** Not in `InstanceDesc`, which is full. A deformed instance has a
   `DeformDesc` entry the pool pass reads, and the scene-wide arrays only the pool reads ride in
-  `DeformParams` (cluster_cull.h says why). So `DeformParams` and the cull's params gain one
-  address, a `u32` per deform entry giving its block's offset in a scene-wide block pool, 0 for
-  none. A thinned cell's block bit replaces today's edge bit in the band word (`k_band_edge`),
+  `DeformParams` (cluster_cull.h says why). But `DeformParams` is at its push block's 128-byte
+  limit (`cluster_cull.h`, `static_assert(sizeof(DeformParams) == 128)`;
+  `domain/gfx/tests/size_table.cpp`: "the next address this pass needs goes behind one of these"),
+  and `DeformDesc`'s last pad word went to `first_part`, so the table — a `u32` per deform entry
+  giving its block's offset in a scene-wide block pool, 0 for none — rides behind one indirection
+  the pass reads once a workgroup, as the morph stream's six addresses ride behind
+  `DeformParams::morph`: a seventh address in `MorphParams` (48 to 56 bytes) or a block of its own
+  in place of one of the existing addresses, chosen at stage 2; `CullParams`, which is addressed
+  and not pushed, gains it as a field. A thinned cell's block bit replaces today's edge bit in the band word (`k_band_edge`),
   whose five code bits are then unused for that instance. Read, not confirmed: that every
   field-kind instance the pool poses has its own deform entry (gpu_scene.cpp keeps one
   `deform_descs_` entry a deformed instance), and whether a ring-1 card has one at all.
@@ -186,6 +196,16 @@ same expectation, so the 50 % line stands where the paint's does to within the c
 the ground's layer: the edge there is 0.25 m wide steps of a ragged line at about 21 px a metre
 (2,074 / d px a metre at 4K under that view), where today it is 1 m cells.
 
+**Where the blades stop and the ground goes on.** Inside the near band the blades' edge is the
+block's 12.5 cm, while the ground's layer beneath them is the strokes' box-filtered coverage at the
+mask's spacing, a ramp about two lattice steps wide (1 m on the walked meadow): beside a 15 to
+25 cm brushed edge a walker would see the grass layer's colour run past the last blade onto the
+path, or bare soil under the edge's last blades. Stage 3 decides which of these the near ground
+does — reads the same composite at the block's pitch where a sward's block exists, or keeps the
+lattice and lets the edge's blades overhang its ramp — and the stage-2 and stage-3 pictures of the
+forest's mark 9 are judged beside photographs of a trodden path's margin, a wall's foot and a
+wood's edge taken from a standing eye at 2 to 10 m.
+
 **Ring 1's uneven cells are posed.** Ring 1's card is past the pool's reach, so to lay a block it
 has to be posed: its parts collapse to their roots by the block, and it is built into the frame's
 cluster structures from the pool. A ring-1 card is 3 clusters (G236). At the walked meadow's
@@ -198,6 +218,18 @@ cull — costs 13 more pairs every uneven cell and meets the static structures a
 traced against (renderer.md: a static structure is built whole), so a dropped group would still be
 hit by a primary ray; it is the fallback if the pose's cost is over a line. Which ring-1 cards are
 static is not read.
+
+**The pose's worst case, estimated.** The count is bounded by the edge in view, not by an example:
+about 1.8 uneven cells a metre of edge (below, "Resident"), so a ring-1 card count of 1.8 × L for
+L metres of painted edge between the inner ring and about 80 m. A densely brushed meadow with 2 km
+of edge in that band is about 3,600 posed cards: 10,800 clusters, about 0.22 ms of `clas` at the
+measured 20.5 ns a cluster, and in the pool pass 192 vertices a card (16 bake groups of 12
+vertices, G236's card) — about 690,000 posed vertices and their pool blocks, on top of the near
+band's. How the pool's budget treats them is stage 5's to settle: a cluster the budget has no room
+for draws its rest pose (`gfx::k_no_pool_slot`), which for a posed card is the whole card, so
+under pressure the edge falls back to whole cells and never to a hole; whether posed cards take
+their room after the near band's patches (the near edge first) or share it is chosen there, and
+the count above is what it is sized against. None of these numbers is measured.
 
 ## An exclusion that is a shape
 
@@ -212,7 +244,7 @@ static is not read.
 - **The entry says how grass meets a thing.** `SwardPlacements` gains `footprint_margin_m` (0,
   to the foot), `footprint_feather_m` (0.15) and `footprint_ragged_m` (0.05), authored defaults
   from the wall's and the pile's readings above, not measured.
-- **A thing's own outline.** The earlier footprints are discs from mesh bounds today; a pile's disc
+- **A thing's own outline.** A placement's own footprint is a disc from its mesh's ground reach today; a pile's disc
   is round and larger than the pile. A mesh's ground outline — the convex hull of its vertices
   within a contact height of its base, simplified to at most 16 points — is computed by the content
   build and kept in the container as a new section kind (`cluster_file.h`, append-only), and the
@@ -237,6 +269,24 @@ ring is about 1,800 cells, two blocks each (near form and card), 260 kB; ring 1'
 block each. Under a megabyte for a world painted as densely as the walked meadow, against 0 today.
 The composite's `Field` is held by the mask provider while tiles build: the strokes' own bytes.
 
+## What it changes that is pinned (decisions to be made)
+
+- `schemas/scene.schema`'s `TerrainMasks` and `TerrainMaskRegion` (both `@version(1)`) gain
+  `strokes` and `ragged_m`/`ragged_scale_m`, and `domain/flora/schemas/flora.schema`'s
+  `SwardPlacements` (`@version(4)`) gains `paint_blocks` and the three footprint fields: each a
+  version bump with `@since` and `@additive` (schemas/README.md). `mask_key` hashes the whole
+  `TerrainMasks` JSON, so whether the new defaults change every existing scene's mask level key
+  (every level rebuilt once) and whether `k_mask_version` (4) moves is decided at stage 3.
+- The ground outline is a new section kind in `cluster_file.h` (append-only): whether
+  `k_cluster_cache_version` (16) moves so cached containers gain it, or a cached container without
+  it keeps its disc until rebuilt, and whether `determinism_tests.cpp`'s pinned hashes move, is
+  decided at stage 4.
+- `gfx::InstanceDesc::band` bit 10 changes meaning from the coded edge to "a block is present"
+  (and bits 11-15 go unused for that instance) in `cluster_cull.h`, `scene.slang` and
+  `flora_motion.h` alike; the fallback's 16-bit group mask would take a role-less instance's bits
+  16-31. `CullParams` (1,904 bytes) and `DeformParams`' indirection move size-table entries, each
+  with its reason.
+
 ## The stages, a night each
 
 1. **The block on the CPU, behind `SwardPlacements.paint_blocks` (off).** The composite's point
@@ -246,7 +296,8 @@ The composite's `Field` is held by the mask provider while tiles build: the stro
    (today 0.108 and 0.074 mean distance), the drawn density's 1 m harmonic along a diagonal edge
    against G278's, the blocks' bytes equal on MSVC, Clang and GCC. The bounds are set after the
    result, between the two states.
-2. **The renderer reads it.** The block pool, `DeformParams`' and the cull's address, the third
+2. **The renderer reads it.** The block pool, its address behind `DeformParams`' indirection and
+   in `CullParams`, the third
    form of `handoff_density_at` in `scene.slang` and its mirror; the inner ring's card with its own
    block; `handoff_tests.cpp`'s device case by the line's place, not only its side. The walked
    meadow flown A B B A against main at the owner's settings; the forest's mark 9 drawn again.
@@ -271,14 +322,16 @@ before and after at 3840 x 2160 traced, and the scene's bytes.
 
 ## For the owner
 
-1. **How soft should a brushed edge be by default?** A 50 cm fade (G278's trail) hides any grid
-   best from far off and reads as a worn margin; a 15 cm fade with ragged clumps reads as a cut or
-   trodden edge up close and shows the 25 cm card steps sooner from far off; the cost is the same.
-   I recommend 25 cm with the outline's raggedness on, and the brush's own control for the rest.
-2. **Should ring 1's edges be posed?** Posed, a painted edge stays ragged out past the inner ring
-   (about 80 m), for an estimated 0.06 ms a frame per thousand edge cells in view; not posed, it is
-   free and the 1 m steps come back past the inner ring, where a metre is still about 26 pixels at
-   4K. I recommend posing them.
+1. When grass is painted with a brush, how soft should its edge be by default? A 50 cm fade hides
+   every trace of the 1 m grid from afar and reads like a worn margin. A 15 cm fade with ragged
+   clumps reads up close like a cut or trodden edge, but from about 25 m it shows 25 cm steps
+   sooner. Either costs the same. I recommend 25 cm with the ragged outline on; each brush keeps
+   its own softness control.
+2. Should the ragged painted edge be kept for grass from about 30 m out to about 80 m, where it is
+   drawn as flat picture cards? Keeping it costs an estimated 0.06 ms a frame for every thousand
+   edge squares in view, and that cost has not been measured. Without it, the edge goes back to
+   1 m square steps beyond about 30 m, where a metre is still about 26 pixels wide on a 4K screen.
+   I recommend keeping it.
 
 ## Not known, and what would settle it
 

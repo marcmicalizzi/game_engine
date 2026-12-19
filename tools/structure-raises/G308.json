@@ -1,11 +1,11 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "G308",
-  "reason": "G308 (2026-12-18): the experiments index gains the line for the new design page of the sward painted by brush (sward-brush-paint.md), and grass-sward.md one pointer sentence to it after the painted edge's owed paragraph; the design itself lives on its own page so the sward's page does not grow",
-  "date": "2026-12-18",
+  "reason": "G308 (2026-12-18): the experiments index gains the line for the new design page of the sward painted by brush (sward-brush-paint.md), and grass-sward.md one pointer sentence to it after the painted edge's owed paragraph; the design itself lives on its own page so the sward's page does not grow. 2026-12-19, after its reading: the index line names the page's mended sections, where the blades' edge meets the ground and the pinned changes named as decisions",
+  "date": "2026-12-19",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/experiments/README.md": 428,
+    "page:docs/experiments/README.md": 534,
     "page:docs/experiments/grass-sward.md": 177
   }
 }
