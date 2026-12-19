@@ -284,7 +284,7 @@ beside other builds, so the seconds are an upper bound; that run's log was not k
 W305's 321 MB and 1.6 s.
 
 The cases (`edge_run_values_tests.cpp`, first run 2026-12-18 in msvc-debug, and water_live's
-`edge_run_values_device_tests.cpp`, not yet run). The stream above, its north discharge and its
+`edge_run_values_device_tests.cpp`, first run on a card 2026-12-19 in msvc-release). The stream above, its north discharge and its
 south level given as its runs' values (the other runs' values and the sides' one values NaN, none read), is the stream given them as the
 sides' to the bit (the hash, the steps and every sum), and so is a north side of one flux run of the
 whole side; on the card the split case given its west discharge and its east level as runs' values
