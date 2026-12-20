@@ -233,6 +233,35 @@ The literature, for its part, says **this** water over **this** dark soil should
 
 **Where a live body's waterline lies on a shallow bank** (W233, 2026-11-30): the meniscus, the bed's roughness and a wind's run-up against the drawn edge of a live body's mesh, the present rule measured and the design, are [their own page](live-waterline-grounding.md).
 
+## Still water baked and live: the fixture that parts the causes
+
+(Roadmap W373, written 2026-12-19, not yet compiled or run.) **Still shallow water should draw the same whether a baked body or a live area at rest draws it.** In the forest's trial it did not: the live pools read as dark still mirrors with a hard waterline where the baked ones were clear shallow water over a sandy bed with a soft shore (the opening pool 0.68 m at its deepest, the wet margin 0.23 m; 55 % and 35 % of the two views' pixels moved by more than 8 codes). How much of a bed shows is the water's own absorption and scattering over its depth, which is the same for both arms; so whatever differs is one of **three causes mixed in that pair**, and none of them is called found here:
+
+| Cause | What it is | The term it moves |
+|---|---|---|
+| The bed changed | The opening pool's sand went with its mask region when the body went live (W372), so the live pool lies on soil | the bed's light (its albedo), and only where the bed shows |
+| The shore band | The baked body's wet band (`wet_m`, [water](../subsystems/water.md#the-shore)) has no live counterpart yet (W360's wet band, held; W282's edge) | the waterline: the ground beside the water |
+| The two arms at one depth over one bed | Whatever the water branch's baked and live arms do differently with the same water (`water_pixel` in `visibility_resolve.slang`) | read below: the reflection, the in-scatter, the bed's light, the waterline |
+
+**What the code says the third cause holds**, read by function on main at f10407662 and not yet measured. The live arm sets the shore weight to the film's (`w.shore` 1, `edge` = `water_live_film(depth)`, whole past 2 mm), where a baked body with a depth map fades its reflection and its glitter over `shore_m` from the map's waterline (`water_shore_distance`, the depth over the map's slope; `shore_m` 2 m by default). A baked pool 0.25 m deep and 2.2 m across is inside that fade everywhere, so its surface reflects at most a fraction of the sky the live pool reflects whole; the volume tier counts the top by the same weight (W164's `top`), so the bed's light moves with it by up to 1/0.934. The normal (the sines at no amplitude against the state's level slope), the depth (the map against the state) and the march (the map, lifted by nothing for a level pool) should agree; the fixture's premise holds the depths.
+
+**The fixture** (`systems/water/tests/still_pool_pair_tests.cpp`, on a GPU). One hollow, a basin of the renderer's ground 1 m deep and 6 m in radius, filled to 0.25 m and to 0.7 m at its deepest; one bed, the terrain's own material under both arms; one sky, the stand-in, shadows off so the reflection is the sky along the reflected view in both; one camera, 2.5 m over the plain from the south-west. The baked arm is a body that fills the bowl; the live arm is a grid body of 48 × 48 cells of 0.25 m whose state is **written, not stepped**, so it is at rest by construction: each cell's bed the ground its own depth map holds at its centre, its depth the level less that bed, its momenta zero. Before any picture it asserts its premise — both arms' depth at three stations within 5 mm of each other and of the design (the drawn ground's triangles lie within 3.5 mm of the bowl on its 0.5 m lattice), and the bed's material the same table entry — and then only what must already be true: both arms draw water where the hollow is, and ground 5 cm over the level is the same bytes in both. **Everything else is printed**, over interior pixels only (a pixel and its four neighbours water in both arms): the mean step in codes, the largest and the share past 8 codes.
+
+**How the terms are parted, with no line added to the resolve.** The volume tier's model is linear in the water's `transmission` (which scales the bed's light alone) and in its `scattering` with the extinction held (which scales the in-scatter alone), so three draws an arm, each a scene the same in both arms, part three terms in the exposed radiance: transmission 0 with the scattering moved into the absorption is **the surface's reflection** alone; transmission 0 is that and **the in-scatter**; the whole adds **the bed's light**. **The waterline** is read from the ids (pixels water in one arm only, and how far from the design's waterline) and from two baked draws more: its shore band at 0.3 m, by the ground pixels it changes, and its shore fade made 1 cm, against the live arm. At one depth over one bed the gathers, the transmittances and the bed's albedo cancel between the arms, so each term's ratio, baked over live, is the model's in double with no light's scale in it: the reflection the ratio of the shore weights; the in-scatter the ratio of (1 − F k); the bed's light between the beam's and the sky's top counts times that. Each drawn ratio is printed against it. **What the fixture parts**: the three terms and the waterline, at a pixel. **What it can only bound together**: the bed's light's split between the sun and the sky (the ratio is held only to the interval the two give), and each arm's absolute light against the model (it would need the bed's albedo and the light's scale on the processor; a terrain layer of known flat albedo, or the light's scale read from the resolve's block, would part it). **What it leaves out**: the traced tier (the scene in the reflection, the refraction ray, the shadows), which the forest's pair drew, and the moving parts that are other rows' (R274's flow, W338's ripples, R273's film).
+
+**The bound, from the first run** (left empty until it is run; each row in display codes over interior pixels, and the term ratios as drawn against the model):
+
+| Depth | Draw | Mean | Largest | Share past 8 codes | Ratio off the model (mean, worst) |
+|---|---|---|---|---|---|
+| 0.25 m | the whole picture | | | | |
+| 0.25 m | the reflection alone | | | | |
+| 0.25 m | with the in-scatter | | | | |
+| 0.25 m | the whole, the baked shore fade off | | | | |
+| 0.7 m | the whole picture | | | | |
+| 0.7 m | the reflection alone | | | | |
+| 0.7 m | with the in-scatter | | | | |
+| 0.7 m | the whole, the baked shore fade off | | | | |
+
 ## Sources
 
 - Allmaras, R. R. and others (1966). Total porosity and random roughness of the interrow zone as influenced by tillage. USDA Conservation Research Report 7 (excerpt; the random-roughness index).
