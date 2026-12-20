@@ -1,4 +1,6 @@
 #include <systems/world/world_log.h>
+#include <systems/world/placement_tiles.h>
+#include <systems/world/tile_meshes.h>
 
 #include <algorithm>
 #include <cmath>
@@ -89,6 +91,17 @@ TileWorldSummary WorldLog::summary(const World& world) const {
     out.consumers.push_back(std::move(c));
   }
   return out;
+}
+
+void add_mesh_room_counts(TileWorldSummary& summary, const PlacementTilesStats& placements,
+                          const TileMeshStats& meshes) {
+  summary.mesh_reservations_taken = meshes.reservations_taken;
+  summary.mesh_rebuilds_refused = meshes.rebuilds_refused;
+  summary.mesh_waiting_peak_bytes = meshes.host_bytes_peak;
+  summary.mesh_withheld_peak = placements.mesh_starved_peak;
+  summary.mesh_takes_declined = meshes.takes_declined;
+  summary.mesh_rebuilds_waited = meshes.rebuilds_waited;
+  summary.mesh_rebuilds_capped = meshes.rebuilds_capped;
 }
 
 }  // namespace engine::world

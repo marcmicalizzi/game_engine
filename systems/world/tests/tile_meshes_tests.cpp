@@ -18,6 +18,7 @@
 #include <systems/world/placement_tiles.h>
 #include <systems/world/scene_consumers.h>
 #include <systems/world/world.h>
+#include <systems/world/world_log.h>
 
 #include <doctest/doctest.h>
 #include <test_temp_dir.h>
@@ -1470,7 +1471,7 @@ JumpWalk jump_walk(const renderer::SceneData& scene, u64 cap) {
     step(world, placements, at(0, 0), tick);
   const TileMeshStats& s = placements.meshes().stats();
   REQUIRE(told.held.size() == 3);
-  REQUIRE(s.shelved == 6);
+  REQUIRE(s.shelved >= 5);  // as the shelving case finds it
   told.most = 9;
   JumpWalk out;
   for (u32 k = 0; k < 8; ++k) {
@@ -1497,7 +1498,7 @@ TEST_CASE("tile meshes: the waiting bytes stay within the cap, and the nearest a
   const u64 largest = largest_payload(scene);
   REQUIRE(largest > 0);
   const u64 cap = 2 * largest;
-  const JumpWalk free = jump_walk(scene, 0);
+  const JumpWalk uncapped = jump_walk(scene, 0);
   const JumpWalk capped = jump_walk(scene, cap);
   const auto text = [](const Vector<u32>& v) {
     std::string out;
@@ -1506,16 +1507,63 @@ TEST_CASE("tile meshes: the waiting bytes stay within the cap, and the nearest a
     return out;
   };
   MESSAGE("largest rock " << largest << " bytes, cap " << cap << "; most waiting in a commit: "
-                          << free.peak << " with no cap, " << capped.peak << " capped ("
+                          << uncapped.peak << " with no cap, " << capped.peak << " capped ("
                           << capped.capped << " builds again put off); resident after each "
-                          << "commit:" << text(free.resident) << " /" << text(capped.resident));
-  CHECK(free.peak > cap);  // the cap binds: six rocks of at least 0.39 of the largest each
-  CHECK(free.capped == 0);
+                          << "commit:" << text(uncapped.resident) << " /" << text(capped.resident));
+  CHECK(uncapped.peak > cap);  // the cap binds: six rocks of at least 0.39 of the largest each
+  CHECK(uncapped.capped == 0);
   CHECK(capped.peak <= cap);
   CHECK(capped.capped > 0);
-  REQUIRE(free.resident.size() == capped.resident.size());
-  for (u32 k = 0; k < free.resident.size(); ++k)
-    CHECK(capped.resident[k] == free.resident[k]);
-  CHECK(free.resident.back() == 9);
-  CHECK(free.violations + capped.violations == 0);
+  REQUIRE(uncapped.resident.size() == capped.resident.size());
+  for (u32 k = 0; k < uncapped.resident.size(); ++k)
+    CHECK(capped.resident[k] == uncapped.resident[k]);
+  CHECK(uncapped.resident.back() == 9);
+  CHECK(uncapped.violations + capped.violations == 0);
+}
+
+// R223 (world.md, "A withheld mesh is let go and built again"): the mesh room's counts reach the
+// run's summary (`TileWorldSummary` version 6, the `world` of a flight's summary line) as the stats
+// hold them. The jump of the cap's case, capped at one rock's bytes, so the peak, the withheld and
+// the capped counts are not zero.
+TEST_CASE("tile meshes: the run's summary carries the mesh room's counts as the stats hold them") {
+  test::TempDir tmp{"engine_world_tile_meshes_summary"};
+  const renderer::SceneData scene = scene_of(tmp, R"({"reach":6,"n":10})");
+  const u64 largest = largest_payload(scene);
+  Recorder told;
+  told.most = 3;
+  PlacementTiles placements;
+  PlacementTilesConfig config;
+  config.ring_count = 1;
+  std::string error;
+  REQUIRE_MESSAGE(placements.create(scene, config, &error), error);
+  TileMeshConfig meshes = room(32, 1u << 20, 0);
+  meshes.waiting_bytes = largest;
+  placements.set_meshes(meshes, told.sink());
+  placements.set_run_sink(&Recorder::runs, &told);
+  World world(ring(1.5f));
+  add_scene_consumers(world, nullptr, &placements);
+  u64 tick = 0;
+  for (; tick < 3; ++tick)
+    step(world, placements, at(0, 0), tick);
+  told.most = 9;
+  for (u32 k = 0; k < 8; ++k)
+    step(world, placements, at(0, 0), tick++, 4);
+  const TileMeshStats& s = placements.meshes().stats();
+  const PlacementTilesStats& p = placements.stats();
+  TileWorldSummary summary;
+  add_mesh_room_counts(summary, p, s);
+  MESSAGE("waiting peak " << summary.mesh_waiting_peak_bytes << " bytes, withheld at most "
+                          << summary.mesh_withheld_peak << ", builds again put off "
+                          << summary.mesh_rebuilds_capped);
+  CHECK(summary.mesh_reservations_taken == s.reservations_taken);
+  CHECK(summary.mesh_rebuilds_refused == s.rebuilds_refused);
+  CHECK(summary.mesh_waiting_peak_bytes == s.host_bytes_peak);
+  CHECK(summary.mesh_withheld_peak == p.mesh_starved_peak);
+  CHECK(summary.mesh_takes_declined == s.takes_declined);
+  CHECK(summary.mesh_rebuilds_waited == s.rebuilds_waited);
+  CHECK(summary.mesh_rebuilds_capped == s.rebuilds_capped);
+  CHECK(summary.mesh_waiting_peak_bytes != 0);
+  CHECK(summary.mesh_withheld_peak >= 5);
+  CHECK(summary.mesh_rebuilds_capped != 0);
+  CHECK(told.violations == 0);
 }

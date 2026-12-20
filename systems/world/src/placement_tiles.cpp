@@ -1527,6 +1527,7 @@ void PlacementTiles::admit_meshes() {
     tiles_.erase(key);
   }
   stats_.mesh_starved = starved;
+  stats_.mesh_starved_peak = std::max(stats_.mesh_starved_peak, starved);
   if (newly != 0) {
     // Which bound bound: the room's clusters (the budget), said with what it holds.
     const TileMeshStats& held = meshes_.stats();

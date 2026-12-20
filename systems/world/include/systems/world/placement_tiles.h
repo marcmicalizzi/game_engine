@@ -213,6 +213,7 @@ struct PlacementTilesStats {
   u32 mesh_waiting = 0;
   u32 mesh_starved = 0;
   u64 mesh_yielded = 0;
+  u32 mesh_starved_peak = 0;  // the most tiles the room withheld at once, over the run (R223)
   // Now, by the ring each drawn tile is in: its tiles, instances and pairs, and the tiles withheld
   // there — what a streamed world's accounting reports (renderer.md, "The pair accounting").
   u32 ring_tiles[k_max_rings] = {};
