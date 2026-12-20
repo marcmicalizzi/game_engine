@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <span>
 #include <string>
 #include <vector>
@@ -408,11 +409,23 @@ TEST_CASE("renderer: a lifted field slot pads by the spread of its widest root (
   const f32 stand_up = gfx::field_lift_reach(record) * flora_blade_max(grass);
   const f32 padding = field_lift_padding(record, grass);
   CHECK(std::fabs(static_cast<f64>(padding - stand_up) - 0.0249441) < 1e-5);  // arm C: 0
+  // The lifted value is the two products' sum to the bit, as before the unlifted early return.
+  CHECK(padding == stand_up + reach * flora_root_reach(grass));
   // At the cap a patch is not lifted: no spread, no padding, the record main always wrote.
   place_scene_instance(record, sward_patch(15.0, 0.0, 0), Mat4::identity());
   CHECK_FALSE(gfx::field_lift(record).on);
   CHECK(gfx::field_lift_spread_reach(record) == 0.0f);
   CHECK(field_lift_padding(record, grass) == 0.0f);
+  // And an unlifted slot's padding does not read the mesh: a part no walk could survive (0 times
+  // an infinite length or root is NaN) still pads by exactly +0, which only the return before the
+  // walks gives. It holds that no product is taken; that the loop is skipped follows from the
+  // code's shape and is not counted.
+  FloraMesh unread = grass;
+  unread.parts[0].length = std::numeric_limits<f32>::infinity();
+  unread.parts[0].pivot.x = std::numeric_limits<f32>::infinity();
+  const f32 unlifted = field_lift_padding(record, unread);
+  CHECK(unlifted == 0.0f);
+  CHECK_FALSE(std::signbit(unlifted));
 }
 #if ENGINE_RENDERER_TESTS_FLORA
 // G307, the acceptance's case over the placement: the sward placed through the registry on a bank

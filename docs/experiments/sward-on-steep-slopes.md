@@ -310,8 +310,12 @@ of uniform scale (every unlifted sward patch), some forty multiplies, a `field_f
 a lifted instance's spheres. G307's spread adds about eight multiplies and one reciprocal a vertex
 of a lifted instance, nothing where none is lifted, nothing resident, and 24.9 mm to a lifted
 slot's padding at scale 1, which enters the frustum test and both LOD spheres, so a lifted
-patch's cut may shift a little as well. **Not measured**: the cost is owed as a pair at 3840 x
-2160, traced primaries and shadows with the bounce, no upscaler, on the dense slope at its
-relief (26 to 31 degrees) and at twice it (about 50 degrees), main against this row, and no
-figure stands for it until those legs are flown. The frame is measured by a pair on the meadow's ground at three times
-its relief (owner's settings, `--terrain-far 0`, offscreen), main's tip against this one's.
+patch's cut may shift a little as well. On the CPU, `renderer::field_lift_padding` evaluates the
+lift once and returns 0 for an unlifted slot before it reads the mesh's parts (2026-12-20), so
+a slot under the cap, written by the tail or the upload, does the work it did before G307; a
+case holds that an unlifted slot's padding is +0 whatever the parts hold.
+**Not measured**: the cost is owed as a pair at 3840 x 2160, traced primaries and shadows with
+the bounce, no upscaler, on the dense slope at its relief (26 to 31 degrees) and at twice it
+(about 50 degrees), main against this row, and no figure stands for it until those legs are flown.
+The frame is measured by a pair on the meadow's ground at three times its relief (owner's
+settings, `--terrain-far 0`, offscreen), main's tip against this one's.
