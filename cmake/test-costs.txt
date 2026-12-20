@@ -308,7 +308,6 @@ renderer white_balance_tests.cpp 1  # b98-msvc-debug
 water refract_scene_tests.cpp 215  # estimate, W369: 12 captures more at about 10 s each
 water wind_scene_tests.cpp 68  # b98-msvc-debug
 water still_pool_pair_tests.cpp 60  # W373 estimate, to measure: 20 loads, 16 GPU scenes, 32 renderers, 64 frames; dry_bank 1 s a renderer, plus two first pipeline compiles in debug
-water_live still_pool_settled_tests.cpp 40  # W373 estimate, to measure: 4 loads, 6 GPU scenes, 6 renderers, 12 frames, two settles of up to 60 s of state; in water_live.gpu, which is not parted
 water swash_scene_tests.cpp 46  # b98-msvc-debug
 water water_scene_tests.cpp 36  # b98-msvc-debug
 water channel_scene_tests.cpp 34  # b98-msvc-debug

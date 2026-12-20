@@ -48,9 +48,9 @@ engine_module_tests(NAME water_live
 if(TARGET engine_water_live_tests AND TARGET engine_shaders_water_live)
   target_link_libraries(engine_water_live_tests PRIVATE engine_shaders_water_live)
 endif()
-# W373: the still pool's settled arm (tests/still_pool_settled_tests.cpp), a live area filled from
-# a seed and stepped to rest on the card, drawn by the renderer beside the baked body over one
-# hollow. The renderer, the water capability's bodies and the terrain's basin are linked as a host
+# W373: the still pool's third arm (tests/still_pool_settled_tests.cpp), a live area made at its
+# level and stepped on the card to show it stays at rest, drawn by the renderer beside the baked
+# body over one hollow. The renderer, the water capability's bodies and the terrain's basin are linked as a host
 # links them (their registrars name the generators), and the file is compiled only where all three
 # are; it is one of the DEVICE_FILES above, which need not be compiled in every configuration.
 if(TARGET engine_water_live_tests AND TARGET engine::renderer AND TARGET engine::water

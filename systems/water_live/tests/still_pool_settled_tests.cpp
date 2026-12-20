@@ -1,24 +1,33 @@
-// W373's settled arm: still shallow water drawn by a baked body and by a live area that the step
-// has brought to rest, over one hollow, one bed, one sky and one camera. The page:
-// docs/experiments/live-water-surface-grounding.md,
+// W373's third arm: still shallow water drawn by a baked body and by a live area made at its level
+// and stepped to show it stays at rest, by the rest measure below, over one hollow, one bed, one
+// sky and one camera. It fills nothing and settles nothing: the area's first water is already the
+// pool at the design level, so the step starts at rest and the arm shows that it stays there. The
+// page: docs/experiments/live-water-surface-grounding.md,
 // "Still water baked and live: the fixture that parts the causes". The first arm's cases are
 // systems/water/tests/still_pool_pair_tests.cpp, whose live arm is a state written at rest; this
-// file is the same hollow with the live area's own first water and settle, so the difference
-// between the two live arms is what the step adds to a still pool (the domain's dry depth and its
-// film at the waterline, the bed sampled at the cells' centres), and the difference against the
-// baked arm is the row's question again with that included. It stays a fixture and a comparison:
-// it asserts its premise and only what must already be true, and prints every difference.
+// file is the same hollow with the state made by the live area itself and then run through the
+// step, so the difference between the two live arms is what the step adds to a still pool (the
+// domain's dry depth and its film at the waterline; the bed is the map's in both, by design), and
+// the difference against the baked arm is the row's question again with that included. It stays a
+// fixture and a comparison: it asserts its premise and only what must already be true, and prints
+// every difference. "Settled" in the names below is this arm's name, the state the step left.
 //
 // The area: a live domain the grid body's own grid (48 cells of 0.25 m over the bowl, its datum
 // under the floor), its bed the scene's ground (`bed_from_ground`) read where the first arm reads
-// it, from the grid body's own depth map, and its first water a region filled from a seed at the
+// it, from the grid body's own depth map, and its first water a region flooded from a seed at the
 // bowl's centre at the design level (W371, `LiveWaterRegion` version 2's `seed`): the flood stops
-// where the bowl's bed rises over the level, so the pool is the bowl's water and nothing else.
-// Walls, no source, Manning's n 0.03. It names no start body, so nothing is claimed and the grid
-// body draws with its own block's optics, which are the baked body's; it names no mask region, so
-// the bed is the one terrain material in both arms (the row's first cause held out). The step runs
-// on the card through `DeviceStep::advance`, submitted and waited for, until the state is at rest
-// by the measure below, and the renderer then reads the state the step left.
+// where the bowl's bed rises over the level, so tick 0 is the first arm's written state to float
+// rounding, which the premise checks cell by cell before any step. Walls, no source, Manning's n
+// 0.03. It names no start body, so nothing is claimed and the grid body draws with its own
+// block's optics, which are the baked body's; it names no mask region, so the bed is the one
+// terrain material in both arms (the row's first cause held out). The step runs on the card
+// through `DeviceStep::advance`, submitted and waited for, round by round until the rest measure
+// holds, and the renderer then reads the state the step left.
+//
+// Of the three things a live area adds to the drawing, this arm exercises one: the domain's dry
+// depth and film, through the step. Its optics come from its own block, not from a claimed body
+// (no start body), and no mask region names the area, so its material is not the live area's: the
+// second and the third are not present here, and both are made by the host's read alone.
 //
 // This file is compiled only where the renderer, the water capability and the terrain capability
 // are linked into this module's tests (CMakeLists.txt), and is one of its DEVICE_FILES.
@@ -72,6 +81,8 @@ constexpr f64 k_level_cell_m = 0.02;
 // and no cell's depth moved by more than `k_rest_depth_m` over the last `k_settle_s` of the
 // state's time (a fiftieth of the premise's bound). The step is advanced `k_settle_s` at a time,
 // at most `k_settle_rounds` times; a pool that is not at rest by then fails the premise by name.
+// The pool starts at rest (tick 0 is held to the written state by the same depth), so the rounds
+// show it stays there; they are not a settling time.
 constexpr f64 k_rest_flux_m2s = 1e-4;
 constexpr f64 k_rest_depth_m = 1e-4;
 constexpr f64 k_settle_s = 5.0;
@@ -394,7 +405,7 @@ struct ObjectsHeld {
   ObjectsHeld& operator=(const ObjectsHeld&) = delete;
 };
 
-void settle_and_compare(f64 level, const std::string& label) {
+void step_and_compare(f64 level, const std::string& label) {
   const ObjectsHeld objects_held;
   const test::TempDir tmp("water_live_still_pool_settled");
   SceneData baked;
@@ -431,6 +442,11 @@ void settle_and_compare(f64 level, const std::string& label) {
                   error);
   REQUIRE(domain.grid.nx == k_cells);
   REQUIRE(domain.grid.ny == k_cells);
+  // The first arm's state written at rest: tick 0's premise reads it, and so does the second
+  // picture.
+  std::vector<f32> written_planes;
+  std::vector<f32> written_bed;
+  written_state(live, level, written_planes, written_bed);
 
   gfx::Device device;
   if (!water_live_test::open_device(device)) return;
@@ -454,13 +470,33 @@ void settle_and_compare(f64 level, const std::string& label) {
     REQUIRE_MESSAGE(step.read_state(std::span<f64>(depth), std::span<f64>(hu),
                                     std::span<f64>(hv), &error),
                     error);
+    // **Tick 0 is the written state**: the seed's flood at the design level against the first
+    // arm's state, cell by cell. A dry area, a seed that missed the hollow, a region that cut the
+    // bowl or a flood to another level each leaves cells whose depth differs by more than the
+    // rest measure's depth, and the premise fails by name before any step.
     u64 wet0 = 0;
-    for (const f64 d : depth)
-      wet0 += d > 0.0 ? 1u : 0u;
-    MESSAGE(label << ": the seed's flood wets " << wet0 << " of " << cells << " cells at tick 0");
-    CHECK_MESSAGE(wet0 > 0u, "the fixture's premise: the seed's flood wets no cell");
+    u64 wet_written = 0;
+    u64 differ0 = 0;
+    f64 largest0 = 0.0;
+    for (u64 i = 0; i < cells; ++i) {
+      const f64 written = static_cast<f64>(written_planes[i]);
+      wet0 += depth[i] > 0.0 ? 1u : 0u;
+      wet_written += written > 0.0 ? 1u : 0u;
+      const f64 d = std::fabs(depth[i] - written);
+      largest0 = std::max(largest0, d);
+      differ0 += d > k_rest_depth_m ? 1u : 0u;
+    }
+    MESSAGE(label << ": at tick 0 the flood wets " << wet0 << " of " << cells
+                  << " cells, the written state " << wet_written << "; " << differ0
+                  << " cells differ by more than " << k_rest_depth_m << " m, the largest by "
+                  << largest0 << " m");
+    CHECK(wet_written > 0u);
+    CHECK_MESSAGE(differ0 == 0u,
+                  "the fixture's premise: the area's first water is not the written state");
 
-    // **At rest, by the state**: advanced k_settle_s at a time until no flux and no depth moves.
+    // **Stays at rest, by the state**: advanced k_settle_s at a time, round by round, until no
+    // flux and no depth moves; a state that is not at rest by the last round stops the case
+    // before any picture is read.
     bool rest = false;
     f64 settled_s = 0.0;
     for (u32 round = 0; round < k_settle_rounds && !rest; ++round) {
@@ -481,7 +517,11 @@ void settle_and_compare(f64 level, const std::string& label) {
                     << " m^2/s, the largest depth moved over the last " << k_settle_s << " s "
                     << moved << " m");
     }
-    CHECK_MESSAGE(rest, "the fixture's premise: the settled arm is not at rest");
+    REQUIRE_MESSAGE(rest, "the fixture's premise: the settled arm is not at rest");
+    // The copy the last step wrote, taken before `read_account`, which sets the step's current
+    // copy back to the committed one (the same parity today only because `advance` records whole
+    // batches of an even count).
+    const u32 last_copy = step.current_copy();
 
     // The account: walls and no source, so the volume is tick 0's to single precision's round-off.
     water_live::Account account;
@@ -533,28 +573,27 @@ void settle_and_compare(f64 level, const std::string& label) {
                     "the fixture's premise: the two arms' depths differ");
     }
 
-    // The pictures: the baked body, the first arm's state written at rest, and the settled state
-    // as the step left it (the copy that holds it, and the bed the step reads).
+    // The pictures: the baked body, the first arm's state written at rest, and the state as the
+    // step left it (the copy the last step wrote, and the bed the step reads).
     shoot(device, baked, 0, 0, level, baked_shot);
     {
-      std::vector<f32> planes;
-      std::vector<f32> bed;
-      written_state(live, level, planes, bed);
       constexpr gfx::BufferUsage k_usage =
           gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress;
       gfx::BufferResource planes_buffer;
       gfx::BufferResource bed_buffer;
-      REQUIRE_MESSAGE(gfx::upload_buffer(device, planes.data(), planes.size() * sizeof(f32),
-                                         k_usage, planes_buffer, &error),
+      REQUIRE_MESSAGE(gfx::upload_buffer(device, written_planes.data(),
+                                         written_planes.size() * sizeof(f32), k_usage,
+                                         planes_buffer, &error),
                       error);
-      REQUIRE_MESSAGE(gfx::upload_buffer(device, bed.data(), bed.size() * sizeof(f32), k_usage,
-                                         bed_buffer, &error),
+      REQUIRE_MESSAGE(gfx::upload_buffer(device, written_bed.data(),
+                                         written_bed.size() * sizeof(f32), k_usage, bed_buffer,
+                                         &error),
                       error);
       shoot(device, live, planes_buffer.address, bed_buffer.address, level, written_shot);
       gfx::destroy_buffer(device, bed_buffer);
       gfx::destroy_buffer(device, planes_buffer);
     }
-    const u64 state_address = step.state_buffer(step.current_copy()).address;
+    const u64 state_address = step.state_buffer(last_copy).address;
     const u64 bed_address = step.bed_buffer().address;
     shoot(device, live, state_address, bed_address, level, settled_shot);
     water.destroy();
@@ -607,10 +646,12 @@ void settle_and_compare(f64 level, const std::string& label) {
 
 }  // namespace
 
-TEST_CASE("water_live still pool: a settled area against the baked body at 0.25 m (W373)") {
-  settle_and_compare(-k_basin_depth + 0.25, "settled 0.25 m");
+TEST_CASE("water_live still pool: an area made at its level stays at rest, against the baked "
+          "body at 0.25 m (W373)") {
+  step_and_compare(-k_basin_depth + 0.25, "settled 0.25 m");
 }
 
-TEST_CASE("water_live still pool: a settled area against the baked body at 0.7 m (W373)") {
-  settle_and_compare(-k_basin_depth + 0.7, "settled 0.7 m");
+TEST_CASE("water_live still pool: an area made at its level stays at rest, against the baked "
+          "body at 0.7 m (W373)") {
+  step_and_compare(-k_basin_depth + 0.7, "settled 0.7 m");
 }
