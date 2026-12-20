@@ -34,7 +34,7 @@ ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, b
       resolve_diagnosed(resolve_specialization(facts.foliage, facts.light_cap, facts.specular,
                                                facts.reflect, facts.transmit, facts.projection),
                         diagnose);
-  // W369 (`renderer.water.refract_objects`, off): only the traced water modules declare it, so
+  // W369 (`renderer.water.refract_objects`, on): only the traced water modules declare it, so
   // only their pipelines carry it; off, every pipeline's word is the one it was.
   if (shadows && facts.water && water_refract_objects_tunable())
     out.specialization.set(gfx::k_spec_water_refract_objects, 1u);

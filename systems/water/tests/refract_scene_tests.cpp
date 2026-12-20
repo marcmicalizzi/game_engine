@@ -9,12 +9,13 @@
 // under the water is dimmed by Beer–Lambert over its refracted path up to the surface, against
 // the double-precision reference (`water_reference.h`'s `submerged_sun`).
 //
-// W369 (`renderer.water.refract_objects`, off): with the switch, what stands in the water is whole
-// to its waterline — a stone lower than the old ground margin, a post in water shallower than the
-// old 0.15 m of path, a plank under a live body's 10 cm — and the bare pool still draws what it
-// drew, its ground now told by what it is, as does a pool with no shore record and no live grid,
-// whose ground the block names (`ResolveParams::water_ground_mesh`, 2026-12-20). Off, the
-// pipelines and the pictures are the ones before.
+// W369 (`renderer.water.refract_objects`, on since 2026-12-20): with the switch, what stands in
+// the water is whole to its waterline — a stone lower than the old ground margin, a post in water
+// shallower than the old 0.15 m of path, a plank under a live body's 10 cm — and the bare pool
+// still draws what it drew, its ground now told by what it is, as does a pool with no shore record
+// and no live grid, whose ground the block names (`ResolveParams::water_ground_mesh`). Off, the
+// pipelines and the pictures are the ones before. Every case sets the switch for each shot and
+// puts it back to its default.
 #include <core/json/json.h>
 #include <core/math/math.h>
 #include <core/math/world.h>
@@ -117,12 +118,13 @@ u32 spec_value(const gfx::Specialization& spec, u32 id, u32 none) {
 
 }  // namespace
 
-TEST_CASE("water refract: the objects switch is off and moves no pipeline while it is") {
+TEST_CASE("water refract: the objects switch is on, and moves no pipeline while it is off") {
   struct Reset {
-    ~Reset() { (void)tunables::apply_overrides("renderer.water.refract_objects=false"); }
+    ~Reset() { (void)tunables::apply_overrides("renderer.water.refract_objects=true"); }
   } reset;
   ScenePipelineFacts facts;
   facts.water = true;
+  CHECK(water_refract_objects_tunable());  // the default (W369, 2026-12-20)
   REQUIRE(tunables::apply_overrides("renderer.water.refract_objects=false"));
   CHECK(!water_refract_objects_tunable());
   const ResolvePipelineChoice off = resolve_pipeline_choice(facts, true, 0);
@@ -350,7 +352,7 @@ struct Restore {
   ~Restore() {
     (void)tunables::apply_overrides("renderer.water.refract=1");
     (void)tunables::apply_overrides("renderer.water.refract_volume=true");
-    (void)tunables::apply_overrides("renderer.water.refract_objects=false");
+    (void)tunables::apply_overrides("renderer.water.refract_objects=true");  // the default
     (void)tunables::apply_overrides("renderer.resolve.diagnose=0");
   }
 };
