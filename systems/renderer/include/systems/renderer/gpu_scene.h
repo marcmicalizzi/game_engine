@@ -1636,7 +1636,7 @@ class GpuScene {
   // scene's pipelines lack, after its materials are read and before anything is staged. True holds
   // the admission back: false with `admit_held()` naming those bits, nothing staged, nothing drawn
   // by the fallbacks R378 left, and the facts recorded for the next load all the same. A null gate
-  // (the default, and `renderer.pipelines.queue` off) never holds.
+  // (a scene's own default, and the renderer's with `renderer.pipelines.queue` off) never holds.
   struct FactGate {
     void* context = nullptr;
     bool (*hold)(void* context, u32 facts) = nullptr;

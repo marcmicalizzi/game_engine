@@ -1076,7 +1076,8 @@ class SceneRenderer {
   bool admit_mesh(u32 mesh, const PlacementMeshData& data, std::string* error = nullptr);
   bool retire_mesh(u32 mesh, std::string* error = nullptr);
   // **The pipeline queue** (R402; renderer.md, "A tile's mesh waits for its pipelines";
-  // ADR-0087 decisions 4 to 6 and 10). With `renderer.pipelines.queue` on, read at the load, a
+  // ADR-0087 decisions 4 to 6 and 10). With `renderer.pipelines.queue` on (the default since
+  // batch 100), read at the load, a
   // scene with a mesh room makes the pipelines a tile's mesh needs and the load did not make on a
   // `gfx::PipelineRunner` of its own: `admit_mesh` holds the mesh (false, `mesh_held` true), the
   // tile goes on drawing what it drew, the set is made off the frame's thread, and `begin_frame`

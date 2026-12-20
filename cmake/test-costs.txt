@@ -178,6 +178,7 @@ gfx occlusion_lod_tests.cpp 1  # b98-msvc-debug
 gfx occlusion_tests.cpp 1  # b98-msvc-debug
 gfx opacity_micromap_tests.cpp 1  # b98-msvc-debug
 gfx pipeline_queue_tests.cpp 1  # b98-msvc-debug
+gfx pipeline_swap_tests.cpp 1  # estimate (R405, 2026-12-18): no device, as pipeline_queue_tests
 gfx raster_tests.cpp 1  # b98-msvc-debug
 gfx render_graph_tests.cpp 1  # b98-msvc-debug
 gfx requirements_tests.cpp 1  # b98-msvc-debug

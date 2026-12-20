@@ -107,11 +107,11 @@ void PipelineRunner::made(const PipelineQueueEntryDesc& desc) {
   idle_.notify_all();
 }
 
-void PipelineRunner::want(PipelineRegionId region, const PipelineQueueEntryDesc* entries,
-                          u32 count) {
+void PipelineRunner::want(PipelineRegionId region, const PipelineQueueEntryDesc* entries, u32 count,
+                          PipelineWantKind kind) {
   {
     const std::lock_guard<std::mutex> lock(mutex_);
-    queue_.want(region, entries, count);
+    queue_.want(region, entries, count, kind);
   }
   work_.notify_all();
 }
@@ -148,9 +148,14 @@ PipelineRegionState PipelineRunner::region_state(PipelineRegionId region) const 
   return queue_.region_state(region);
 }
 
-PipelineQueueCounts PipelineRunner::counts() const {
+PipelineQueueCounts PipelineRunner::counts(PipelineWantKind kind) const {
   const std::lock_guard<std::mutex> lock(mutex_);
-  return queue_.counts();
+  return queue_.counts(kind);
+}
+
+PipelineRegionProgress PipelineRunner::region_progress(PipelineRegionId region) const {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  return queue_.region_progress(region);
 }
 
 u32 PipelineRunner::priority_raises() const {

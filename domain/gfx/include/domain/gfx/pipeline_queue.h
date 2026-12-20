@@ -38,6 +38,13 @@
 //   - **Release** (`release`): a region unloaded or cancelled gives its entries up. An entry no
 //     region wants any more is not started; one in flight finishes and stays made. Destroying a
 //     made pipeline is the release rule's, R404, after its measurement: this queue never does.
+//   - **A settings change is a region of its own kind** (R405; decision 9): the list a change of
+//     settings, a shader reload or a developer's change asks for is wanted as a region of kind
+//     `PipelineWantKind::settings` in the same queue, so it shares the one cold compile and the
+//     memory allowance with streaming, and is counted apart from it (`counts(kind)`): a region's
+//     counts are its kind's, and a job's are the kind of the regions that wanted its entry when it
+//     started, `settings` only when every one of them was a settings region (an entry streaming
+//     wants too would have been made for streaming anyway). `counts()` is streaming's.
 //
 // **Not synchronized.** One owner calls it, or every call is made under one lock (the runner's).
 // Times are the caller's, in microseconds, and are only stored and subtracted.
@@ -139,6 +146,21 @@ struct PipelineQueueCounts {
   u64 longest_wait_us = 0;      // the longest a late region waited, in the caller's time
 };
 
+// Why a region's entries are wanted (R405): a streamed region's arrival, or a settings change's
+// new list. The two share the queue's order and its cold rule and keep their counts apart.
+enum class PipelineWantKind : u8 {
+  streaming,
+  settings,
+};
+inline constexpr u32 k_pipeline_want_kinds = 2;
+
+// How far a region's entries are (R405: a settings change's progress, which a host may show).
+struct PipelineRegionProgress {
+  u32 entries = 0;  // entries the region wants
+  u32 made = 0;     // of those, made
+  u32 failed = 0;   // of those, failed
+};
+
 class PipelineQueue {
  public:
   explicit PipelineQueue(const PipelineQueueConfig& config) noexcept;
@@ -150,8 +172,10 @@ class PipelineQueue {
   void made(const PipelineQueueEntryDesc& desc, u64 now_us = 0);
 
   // The streamer scheduled `region` and it needs `entries` (decision 5); a region wanted again
-  // adds what it did not name before. An entry already ready costs nothing.
-  void want(PipelineRegionId region, const PipelineQueueEntryDesc* entries, u32 count);
+  // adds what it did not name before. An entry already ready costs nothing. `kind` is read when
+  // the region is first wanted and kept: a region wanted again keeps the kind it was first given.
+  void want(PipelineRegionId region, const PipelineQueueEntryDesc* entries, u32 count,
+            PipelineWantKind kind = PipelineWantKind::streaming);
 
   // The region's content is ready at `now_us`. True when every entry it wanted is made: it may be
   // shown, and was not late. False otherwise: it is counted late once, waits from `now_us`, and
@@ -182,7 +206,13 @@ class PipelineQueue {
   u32 cold_in_flight() const noexcept { return cold_in_flight_; }
   // Entries wanted and not yet made or failed, in flight included.
   u32 pending() const noexcept;
-  const PipelineQueueCounts& counts() const noexcept { return counts_; }
+  // The region's entries, made and failed; all zero for a region the queue does not know.
+  PipelineRegionProgress region_progress(PipelineRegionId region) const noexcept;
+  // Streaming's counts, which every caller before R405 read; `counts(kind)` either kind's.
+  const PipelineQueueCounts& counts() const noexcept { return counts(PipelineWantKind::streaming); }
+  const PipelineQueueCounts& counts(PipelineWantKind kind) const noexcept {
+    return counts_[static_cast<u32>(kind)];
+  }
 
  private:
   struct Entry {
@@ -192,14 +222,18 @@ class PipelineQueue {
     std::string shader;
     std::string entry;
     PipelineEntryState state = PipelineEntryState::unwanted;
-    u32 users = 0;          // regions that want it
-    u32 waiters = 0;        // of those, regions waiting for it
-    u64 order = 0;          // when it was last wanted from `unwanted`
-    u64 raised_order = 0;   // the earliest wait among its waiting regions, while `waiters` > 0
-    bool cold_job = false;  // its job in flight counts against the cold rule
+    u32 users = 0;           // regions that want it
+    u32 settings_users = 0;  // of those, settings regions (R405)
+    u32 waiters = 0;         // of those, regions waiting for it
+    u64 order = 0;           // when it was last wanted from `unwanted`
+    u64 raised_order = 0;    // the earliest wait among its waiting regions, while `waiters` > 0
+    bool cold_job = false;   // its job in flight counts against the cold rule
+    // The kind its job in flight is counted under, fixed when the job starts (R405).
+    PipelineWantKind counted = PipelineWantKind::streaming;
   };
   struct Region {
     PipelineRegionId id = 0;
+    PipelineWantKind kind = PipelineWantKind::streaming;
     Vector<u32> entries;  // indices into `entries_`, each once
     Vector<u8> raised;    // per entry: 1 while this region counts among its `waiters`
     PipelineRegionState state = PipelineRegionState::scheduled;
@@ -220,6 +254,11 @@ class PipelineQueue {
   // `now_us`); one with a failed entry becomes failed. Ready and failed regions stay as they are.
   void settle(Region& region, u64 now_us);
   void settle_regions(u64 now_us);
+  // The kind a job for `entry` is counted under if it starts now (R405).
+  static PipelineWantKind job_kind(const Entry& entry) noexcept;
+  PipelineQueueCounts& counts_of(PipelineWantKind kind) noexcept {
+    return counts_[static_cast<u32>(kind)];
+  }
 
   static constexpr u32 k_none = 0xffffffffu;
 
@@ -232,7 +271,7 @@ class PipelineQueue {
   u32 in_flight_ = 0;
   u32 cold_in_flight_ = 0;
   u64 cold_bytes_in_flight_ = 0;
-  PipelineQueueCounts counts_;
+  PipelineQueueCounts counts_[k_pipeline_want_kinds];  // by `PipelineWantKind`
 };
 
 const char* pipeline_entry_state_name(PipelineEntryState state) noexcept;
