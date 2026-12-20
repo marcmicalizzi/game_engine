@@ -344,6 +344,14 @@ Test-That 'a preset with no share, or any preset without -CcacheShares, keeps th
   $daily -notmatch 'export CCACHE_DIR' -and $off -notmatch 'export CCACHE_DIR' -and $null -eq (Get-CcacheShare -Name 'linux-clang-debug') -and
     $viaRun -match 'export CCACHE_DIR=/ccache/shares/linux-clang-asan '
 }
+# T288, batch 100 (the owner, 2026-12-19): the shares are on unless ENGINE_CCACHE_SHARES is 0, and
+# linux-build.ps1 asks Test-CcacheSharesOn with that variable, so an unset variable is the shares.
+Test-That 'the shares are on unless ENGINE_CCACHE_SHARES is 0, and linux-build.ps1 asks that' {
+  $line = @(Get-Content -LiteralPath $buildScript | Where-Object { $_ -match '-CcacheShares:' })
+  (Test-CcacheSharesOn $null) -and (Test-CcacheSharesOn '') -and (Test-CcacheSharesOn '1') -and
+    -not (Test-CcacheSharesOn '0') -and $line.Count -eq 1 -and
+    $line[0] -match '-CcacheShares:\(Test-CcacheSharesOn \$env:ENGINE_CCACHE_SHARES\)'
+}
 
 # --- the test filter reaches CTest as one argument (roadmap T299) ------------------------------------
 #

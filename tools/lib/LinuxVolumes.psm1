@@ -365,8 +365,10 @@ function Get-CcacheMaxSize { return $script:CcacheMaxSize }
 # cache, the third-party ones included, while the daily presets' full builds found a median of 99.5 %. A
 # share is a directory beside ccache's own sixteen, which the shared cache's cleanup never reads,
 # with its own limit, so the daily presets' misses cannot evict it. The size holds about four whole
-# compiles at the 0.2 MB a compile measured on 2026-10-20. Taken only with -CcacheShares
-# (ENGINE_CCACHE_SHARES=1); without it every preset compiles into the shared cache, as before.
+# compiles at the 0.2 MB a compile measured on 2026-10-20. Taken only with -CcacheShares; without
+# it every preset compiles into the shared cache, as before. linux-build.ps1 passes it unless
+# ENGINE_CCACHE_SHARES is 0 (Test-CcacheSharesOn): on by default since batch 100, the owner's word
+# of 2026-12-19, up to the 4 GB of Docker's disk the two shares' limits add up to.
 $script:CcacheShares = [ordered]@{
   'linux-clang-asan' = '2G'
   'linux-clang-no-ecs' = '2G'
@@ -376,6 +378,14 @@ function Get-CcacheShare {
   param([Parameter(Mandatory)][string]$Name)
   if ($script:CcacheShares.Contains($Name)) { return [pscustomobject]@{ Dir = "/ccache/shares/$Name"; MaxSize = $script:CcacheShares[$Name] } }
   return $null
+}
+
+# Whether a run compiles the presets that have a share into it: yes unless ENGINE_CCACHE_SHARES is
+# 0 (T288; unset, empty or any other value is on), so the default is the shares and a run that
+# wants the shared cache for them says so.
+function Test-CcacheSharesOn {
+  param([AllowNull()][AllowEmptyString()][string]$Value)
+  return $Value -ne '0'
 }
 
 # The shader compile cache's store in a container (roadmap T76; docs/ci/what-to-run.md, "The shader
@@ -653,6 +663,6 @@ function Resolve-SyncStatus {
 Export-ModuleMember -Function Get-ShortHash, Get-CheckoutVolumeId, Get-CheckoutVolumeName, ConvertTo-CheckoutRoot,
   ConvertTo-RootKey, Get-VolumeLabels, ConvertFrom-WorktreePorcelain, ConvertFrom-ContainerMounts,
   ConvertFrom-DockerSize, Format-DockerSize, New-VolumeFact, New-CheckoutFact, Get-VolumeVerdict,
-  Get-OwnVolumeVerdict, Format-VolumeVerdict, Get-SharedVolume, Get-CcacheMaxSize, Get-CcacheShare, Get-BuildContainerArgs,
+  Get-OwnVolumeVerdict, Format-VolumeVerdict, Get-SharedVolume, Get-CcacheMaxSize, Get-CcacheShare, Test-CcacheSharesOn, Get-BuildContainerArgs,
   Get-CcacheReportScript, Get-PresetScript, Get-PresetRunArgs, Get-LinuxPresetNames, Get-ShaderCacheDir,
   Get-SyncScript, Get-RsyncVanishedScript, Resolve-SyncStatus
