@@ -1608,11 +1608,13 @@ tile.
 
 **The mend** (`TextureBuildOptions::coverage_tile`, [texture: an atlas of tiles](../subsystems/texture.md#an-atlas-of-tiles)):
 each tile filtered from itself alone and held to its own level-0 share at every level where it is
-two texels or more; the sward asks for it with `card_tile_coverage` (off by default, out of the
-recipe's key when off), which gives the card atlas's colour record the card tile as its coverage
-tile and moves that one record's key. The cards' triangles, the bake and every other record are
-the bytes they were; `k_sward_version` does not move, since a recipe that does not ask builds what
-it built.
+two texels or more; the sward asks for it with `card_tile_coverage` (out of the recipe's key when
+off), which gives the card atlas's colour record the card tile as its coverage tile and moves that
+one record's key. The cards' triangles, the bake and every other record are the bytes they were;
+`k_sward_version` does not move, since a recipe that does not ask builds what it built. **On by
+default since G266** (the owner, 2026-12-18 and 2026-12-19): a recipe that names nothing now
+carries `"card_tile_coverage":true` in its key, so every cooked sward's card atlas is rebuilt once,
+under a new key, and a recipe that names it `false` keeps G248's atlas and its old key.
 
 **What it leaves.** At the levels where a tile is one texel or less (level 7 of a 128-texel tile;
 a card under a pixel and a half across at 4K) the whole image's hold applies as before; a tile of
@@ -1626,8 +1628,8 @@ at level 1 and nothing below); per-tile filtering keeps the stored texels clean,
 recipe's `card_tile_coverage` on and off; the case's sward is built in the test, so the switch is
 the test's): the coverage ratio and the top edge's drop, before and after. Not yet measured: on
 2026-12-18 the case ran with the switch off and failed nothing, but its part gave up waiting for
-the machine's GPU lock before the switch's run, so both figures are owed to the next run of
-`ENGINE_SWARD_STEPS_CARD_TILE=1`.
+the machine's GPU lock before the switch's run, so both figures are owed. Since G266 the case
+holds the atlas tile by tile unless `ENGINE_SWARD_STEPS_CARD_TILE=0` names it off.
 
 ## The card's tone and the way it faces (G247, G266)
 
@@ -1705,7 +1707,7 @@ is a change of its own, measured on G236's case at the three suns against these 
 **G266's other terms**, each to be switched alone on G236's case and on the owner's view: the
 variants of a density class differing in tone (draw one variant), the density classes changing by
 whole cells (G257, at the card level), and the card's coverage on each tile (G248, written above
-behind `card_tile_coverage`; G236's case takes `ENGINE_SWARD_STEPS_CARD_TILE=1`). G302's look at
+as `card_tile_coverage`, on by default since G266; G236's case takes `ENGINE_SWARD_STEPS_CARD_TILE=0` for the atlas before it). G302's look at
 mown turf (2026-12-16: ryegrass at 5 cm and 16,384 blades a square metre, a visible line where the
 far form starts and a woven pattern of rows on the hill past it) is the case the mend is judged on,
 with a meadow of several patches beside it, since one repeated patch makes the rows plainer.

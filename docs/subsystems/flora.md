@@ -91,7 +91,7 @@ distinct from the unchanged Tuft solver. [Grounding and limitations](../experime
 record the ten botanical profiles, field tiller counts, source dimensions and rendering papers;
 [grass for a whole world](../experiments/grass-kinds.md) (G235) the kinds a world needs, mown turf first, and the plan.
 [The trail a walker leaves](../experiments/trail-in-cover.md) (W222) lays a walked sward down along the way it was walked, behind `renderer.trail.enabled`.
-`card_tile_coverage` (G248, off by default and out of the key when off) builds the cards' colour
+`card_tile_coverage` (G248; on by default since G266, and out of the key when off, which builds the atlas as before G248) builds the cards' colour
 atlas with each tile's coverage held at every level on its own ([texture: an atlas of tiles](texture.md#an-atlas-of-tiles)),
 where the whole atlas's hold drew the cards at about half the near form's cover on the rasterizer.
 The public pure API is `sward_profiles`, `sward_profile`, `sward_in_range`, `solve_sward` and

@@ -422,6 +422,8 @@ std::string canonical_flora_json(const FloraFile& file) {
   // G255: a sward field added since version 3 enters the key only away from its default, so a
   // recipe that does not use it keeps the key, and the derived data, it had (flora.md, "Grass
   // sward"). G256's two fields, G261's, G265's, G298's and G248's are written the same way.
+  // G248's `card_tile_coverage` is left out when false although G266 made true its default: false
+  // builds the bytes the old key named, and true does not, so the key moves with the bytes.
   const auto at_default = [&file](const auto& name) {
     return (name == "sliver" && !file.sward.sliver) ||
            (name == "coarse_crown" && !file.sward.coarse_crown) ||

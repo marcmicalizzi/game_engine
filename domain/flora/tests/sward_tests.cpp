@@ -1775,12 +1775,17 @@ TEST_CASE("sward: a caster rung over partly dropped leaves reads the drawn leave
 
 // G248 (grass-sward.md, "The card's coverage tile by tile (G248)"): `card_tile_coverage` moves the
 // card atlas's colour record alone — its options gain the card tile as the coverage tile, and its
-// key follows — and off, the container's records and the recipe's key are what they were.
-TEST_CASE("sward: the card tile's coverage is asked of the card atlas alone, and off is today") {
+// key follows — and off, the container's records and the recipe's key are what they were. G266
+// (the owner, 2026-12-18) made it the default: a recipe that names nothing asks for it, and its key
+// says so; a recipe that names it off keeps G248's atlas and the key it had.
+TEST_CASE("sward: the card tile's coverage is asked of the card atlas alone, on by default") {
   flora::FloraFile file;
   file.species = "sward";
   file.sward.blades_m2 = 32;
   file.sward.card_px = 32;
+  CHECK(file.sward.card_tile_coverage);  // G266: on by default
+  CHECK(flora::canonical_flora_json(file).find("\"card_tile_coverage\":true") != std::string::npos);
+  file.sward.card_tile_coverage = false;
   geometry::ClusterFileData off, on;
   std::string error;
   REQUIRE_MESSAGE(flora::build_flora_container(file, {}, 0, off, nullptr, error), error);

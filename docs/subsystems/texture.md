@@ -270,7 +270,7 @@ passes fed back per tile and the pass whose worst tile landed nearest kept; past
 the levels are the whole image's chain again, filtered from that level's bytes and held over the
 whole image as above. The option packs into bits 24..27 of the options word (its log2), so it is
 in the key, and a build that names none keys and builds exactly what it did. Its first user is the
-sward's card atlas, behind the recipe's `card_tile_coverage` ([flora](flora.md#grass-sward-g90)).
+sward's card atlas, through the recipe's `card_tile_coverage`, on by default since G266 ([flora](flora.md#grass-sward-g90)).
 `alpha_mask_tests.cpp`'s "an atlas held tile by tile" is the hand-worked case: a ramp tile beside
 a tile of strands a texel wide, where the whole-image hold leaves the strands 0.047 at level 1
 and lends their share to the ramp, and the tiled hold keeps them at about their level-0 quarter;
