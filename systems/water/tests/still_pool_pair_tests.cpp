@@ -267,10 +267,13 @@ void hold_premise(const SceneData& baked, const SceneData& live, const State& st
                   "the fixture's premise: the two arms' depths differ");
   }
   // The bed under the water is the terrain's material in both: the optics' ground is the terrain
-  // mesh's first table entry (gpu_scene.cpp: `optics.sampler = mesh_material_base[terrain_mesh]`),
-  // so the same terrain block (one string), the same terrain mesh index and the same meshes before
-  // it give the same entry. The GPU scene has no accessor for its table, so the entry is held
-  // through what decides it.
+  // mesh's first table entry (gpu_scene.cpp: `optics.sampler = mesh_material_base[terrain_mesh]`).
+  // What is held here is the same terrain mesh, by its place: one terrain block (one string), the
+  // same index, and the meshes before it water or not alike. The entry's number is the table's size
+  // when the terrain is laid, and a water mesh lays a number of entries the GPU scene decides as it
+  // packs (its source's materials, the optics entry after a volume or a depth map, the waves, the
+  // plunges, the default), with no accessor; so the earlier meshes' source material counts are
+  // printed beside it, not held.
   MESSAGE(std::string(label) << ": the terrain mesh, the bed's material, baked "
                              << baked.terrain_mesh << " of " << baked.mesh_info.size()
                              << ", live " << live.terrain_mesh << " of "
@@ -286,6 +289,11 @@ void hold_premise(const SceneData& baked, const SceneData& live, const State& st
   for (u32 m = 0; m < before; ++m) {
     const bool baked_water = baked.mesh_info[m].water.has_value();
     const bool live_water = live.mesh_info[m].water.has_value();
+    const u64 baked_materials = baked.sources[m].data.materials.size();
+    const u64 live_materials = live.sources[m].data.materials.size();
+    MESSAGE(std::string(label) << ": mesh " << m << " before the terrain, water " << baked_water
+                               << " and " << live_water << ", source materials " << baked_materials
+                               << " and " << live_materials);
     CHECK_MESSAGE(baked_water == live_water,
                   "the fixture's premise: the meshes before the terrain differ");
   }
