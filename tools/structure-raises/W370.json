@@ -1,0 +1,14 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W370",
+  "reason": "W370 (2026-12-19): the eye under a body's surface asked once a frame by engine-view's two interactive loops from the query it holds for wading (Wading::eye), handed to the resolve in record_frame by one call, and water.md's section on it",
+  "date": "2026-12-19",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.record_frame.lines": 1,
+    "engine_view.main_cpp.lines": 14,
+    "engine_view.run_view.lines": 1,
+    "engine_view.run_offscreen.lines": 1,
+    "page:docs/subsystems/water.md": 2786
+  }
+}

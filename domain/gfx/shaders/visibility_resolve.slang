@@ -251,6 +251,12 @@ struct ResolveParams {
   uint64_t water_live;
   uint water_live_count;
   uint water_live_flags;
+  // The eye under a body's surface (gfx::ResolveParams::eye_water_*; W370): `k_eye_water_*` and
+  // the body's level less the eye's height; 0 the eye dry. After R273's, the water modules' alone.
+  uint eye_water_flags;
+  float eye_water_depth_m;
+  uint eye_water_pad0;
+  uint eye_water_pad1;
 #endif
 };
 // gfx::k_max_light_cap_rays: the most `light_cap_rays` names, the ranking's registers (R213).
@@ -347,6 +353,9 @@ static const uint k_diagnose_water_live = 8388608u;
 bool resolve_water_live() { return (k_resolve_diagnose & k_diagnose_water_live) != 0u; }
 // gfx::k_water_live_relief, a bit of `ResolveParams::water_live_flags` (R273, 2026-12-16).
 static const uint k_water_live_relief = 1u;
+// gfx::k_eye_water_in and k_eye_water_open, `ResolveParams::eye_water_flags`' bits (W370).
+static const uint k_eye_water_in = 1u;
+static const uint k_eye_water_open = 2u;
 // **The measurement form** (R316; gfx::k_resolve_diagnose_sweep): a pipeline made with this bit
 // also takes out, at run time, the terms of the word `ResolveParams::resolve_stop` carries above
 // `gfx::k_resolve_sweep_shift` (`renderer.resolve.sweep`), so one load times every term against the
@@ -1781,6 +1790,10 @@ bool open_water_pixel(ResolveParams* params, float2 source, uint2 noise_pixel, b
                       float surface_distance, float3 surface, out float4 color) {
   color = float4(0.0, 0.0, 0.0, 1.0);
   if (params->water_open_instance == 0xffffffffu || params->mode != 3) return false;
+  // W370: an eye in a closed body's water sees no other body's plane. Under a lake its bed below
+  // the sea's level was drawn as the sea, a second surface with a shore lower than the eye.
+  if ((params->eye_water_flags & (k_eye_water_in | k_eye_water_open)) == k_eye_water_in)
+    return false;
   const SceneGeometry geo = geometry_of(params);
   const InstanceDesc instance = ((InstanceDesc*)params->instances)[params->water_open_instance];
   const float3 centre = instance_from_eye(instance, params->eye);

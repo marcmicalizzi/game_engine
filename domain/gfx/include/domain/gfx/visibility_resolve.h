@@ -1651,8 +1651,21 @@ struct ResolveParams {
   u64 water_live = 0;
   u32 water_live_count = 0;
   u32 water_live_flags = 0;
+  // **The eye under a body's surface** (W370; water.md, "An eye under the water";
+  // renderer/water_eye.h): `k_eye_water_*` from the host's answer at the eye, and the body's level
+  // less the eye's height, metres (above the eye positive). 0 is the eye dry, and the resolve draws
+  // what it drew. Read only by the resolve's water modules, which alone declare the row, after
+  // R273's. The last two words are pad. A new 16-byte row: the block grew from 688 to 704 bytes.
+  u32 eye_water_flags = 0;
+  f32 eye_water_depth_m = 0.0f;
+  u32 eye_water_pad0 = 0;
+  u32 eye_water_pad1 = 0;
 };
 inline constexpr u32 k_water_live_relief = 1u;
+// `ResolveParams::eye_water_flags`: the eye stands in a body's water; that body is the open sea.
+// With the first and not the second, the open sea's plane is never drawn (W370).
+inline constexpr u32 k_eye_water_in = 1u;
+inline constexpr u32 k_eye_water_open = 2u;
 // The most `ResolveParams::light_cap_rays` can name: the resolve's ranking is this many registers.
 inline constexpr u32 k_max_light_cap_rays = 8;
 // What the lights past the cap are added at (`ResolveParams::light_cap_rays` bits 8 and 9): the
@@ -1672,7 +1685,7 @@ inline f32 water_clock(f64 time_s) noexcept {
   const f64 t = std::fmod(time_s, k_water_period_s);
   return static_cast<f32>(t < 0.0 ? t + k_water_period_s : t);
 }
-static_assert(sizeof(ResolveParams) == 688);
+static_assert(sizeof(ResolveParams) == 704);
 static_assert(sizeof(ResolveParams) % 16 == 0, "the block is read as float4 rows on the GPU");
 // R347's run-time word in `ResolveParams::light_cap_rays`' upper half (renderer.md, "What a traced
 // hit is lit by"): bits 16 to 23 the first light of the array a hit reads (behind the stand-in's

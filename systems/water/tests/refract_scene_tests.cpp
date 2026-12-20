@@ -31,6 +31,7 @@
 #include <systems/renderer/scene_pipeline_list.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/settings.h>
+#include <systems/renderer/water_eye.h>
 #include <systems/renderer/water_refract.h>
 
 #include <doctest/doctest.h>
@@ -153,6 +154,33 @@ TEST_CASE("water refract: the objects switch is on by default and off moves no p
       resolve_pipeline_choice(full, true, gfx::k_resolve_diagnose_webs);
   CHECK(most.specialization.count == 9u);
   CHECK(most.specialization.count <= gfx::k_max_specialization);
+}
+
+// W370 (water_eye.h): the host's answer at the eye, from the query's and the eye's height. In
+// where wet and under the level by more than the band, out where dry or over it by more, and
+// between the last frame's answer, so a view at the waterline does not flicker.
+TEST_CASE("water eye: in under the band, out over it, the last answer between") {
+  const f64 level = -2.0;
+  const f64 band = k_eye_water_band_m;
+  const EyeWater dry{};
+  const EyeWater under = eye_water_next(dry, true, level, false, level - 0.7);
+  CHECK(under.in_water);
+  CHECK(!under.open);
+  CHECK(under.level == level);
+  CHECK(!eye_water_next(dry, false, level, false, level - 0.7).in_water);  // dry column: out
+  CHECK(!eye_water_next(under, true, level, false, level + band + 0.01).in_water);
+  // Inside the band either side of the level: the last frame's answer, in or out.
+  CHECK(eye_water_next(under, true, level, false, level + 0.5 * band).in_water);
+  CHECK(eye_water_next(under, true, level, false, level - 0.5 * band).in_water);
+  CHECK(!eye_water_next(dry, true, level, false, level - 0.5 * band).in_water);
+  CHECK(eye_water_next(dry, true, level, true, level - 1.0).open);  // the open sea says so
+  // As the resolve reads it: dry writes the block's zeros; in, the flag and the depth over the eye.
+  gfx::ResolveParams block;
+  eye_water_resolve(dry, level - 0.7, block);
+  CHECK(block.eye_water_flags == 0u);
+  eye_water_resolve(under, level - 0.7, block);
+  CHECK(block.eye_water_flags == gfx::k_eye_water_in);
+  CHECK(std::fabs(block.eye_water_depth_m - 0.7f) < 1e-5f);
 }
 
 #if ENGINE_WATER_TESTS_DUNES
@@ -307,6 +335,7 @@ struct Restore {
     (void)tunables::apply_overrides("renderer.water.refract=1");
     (void)tunables::apply_overrides("renderer.water.refract_volume=true");
     (void)tunables::apply_overrides("renderer.water.refract_objects=true");
+    (void)tunables::apply_overrides("renderer.resolve.diagnose=0");
   }
 };
 
@@ -328,6 +357,8 @@ struct ShotDesc {
   RasterMode raster = RasterMode::Hardware;
   // W369: a live body's depths, cell (i, j) at j * 64 + i over a bed at the datum; null for none.
   const std::vector<f32>* live_depths = nullptr;
+  EyeWater eye_water{};  // W370: the host's answer at the eye (`FrameDesc::eye_water`)
+  u32 diagnose = 0;      // W370: `renderer.resolve.diagnose`, a measurement's word
   u32 width = 480;
   u32 height = 320;
 };
@@ -344,6 +375,8 @@ void shoot(const gfx::Device& device, const test::TempDir& tmp, const ShotDesc& 
                                              : "renderer.water.refract_volume=false"));
   REQUIRE(tunables::apply_overrides(d.objects ? "renderer.water.refract_objects=true"
                                               : "renderer.water.refract_objects=false"));
+  const std::string diagnose = "renderer.resolve.diagnose=" + std::to_string(d.diagnose);
+  REQUIRE(tunables::apply_overrides(diagnose));
   {
     std::ofstream file(tmp.file("log.gltf"), std::ios::binary);
     file << box_gltf(d.log_hx, d.log_h, d.log_hz, d.log_color);
@@ -421,6 +454,7 @@ void shoot_scene(const gfx::Device& device, const ShotDesc& d, const SceneData& 
   frame.camera.fov_y = 60.0f * 3.14159265f / 180.0f;
   frame.sky_time_s = 0.0;
   frame.world_time_s = 3.0;
+  frame.eye_water = d.eye_water;
   CaptureChannels channels;
   channels.ids = true;
   channels.light = d.linear;
@@ -720,6 +754,56 @@ TEST_CASE("water refract: what lies under a live body's shallow water is seen, w
     const bool close = own[k] * 100u <= own[0] * 115u && own[0] * 100u <= own[k] * 115u;
     CHECK(close);
   }
+}
+
+// W370, the stray lower surface (docs/experiments/underwater-view-grounding.md, "The mend, and the
+// case that holds it gone"). A pond filling a basin 8 m deep at -1.5 m, and an open sea at -3 m
+// laid over dry ground off in a corner; the eye 0.7 m under the pond, looking down across its
+// floor. The open sea's plane is drawn wherever a pixel's ray meets its level before the pixel's
+// surface and the eye is above that level, so the pond's floor below -3 m was drawn as the sea, a
+// surface with a shore of its own lower than the eye. With the host's answer that the eye is in
+// the pond's water the frame is the frame with the sea's test taken out (R319's measurement bit),
+// to the byte: no pixel is the sea's. Without the answer the two differ on the floor.
+TEST_CASE("water eye: an eye in a closed body's water sees no open sea's plane") {
+  if (!gpu_here()) return;
+  const test::TempDir tmp("water_eye_sea");
+  Restore restore;
+  gfx::Device device;
+  std::string error;
+  REQUIRE_MESSAGE(device.create(gfx::DeviceOptions{}, &error), error);
+  const std::string scene = R"({
+  "format": "engine.scene.v1",
+  "name": "w370-under",
+  "terrain": {"size": 129, "extent": 64, "seed": 2, "dune_height": 0,
+              "basins": [{"center": [0, 0], "radius": 14, "depth": 8}]},
+  "water": [
+    {"name": "pond", "level_m": -1.5, "shape": {"fill": {"seed": [0, 0, 0], "max_extent_m": 30}},
+     "wind_follow": false, "wave_amplitude_m": 0.03, "wave_length_m": 1.5, "wet_m": 1.0,
+     "foam_m": 0},
+    {"name": "sea", "level_m": -3.0, "open": true,
+     "shape": {"polygon": [[20, 0, 20], [28, 0, 20], [28, 0, 28], [20, 0, 28]]}}
+  ]
+})";
+  ShotDesc d;
+  d.scene = scene.c_str();
+  d.eye = WorldPos{4.0, -2.2, 0.0};
+  d.target = WorldPos{-6.0, -6.5, 0.0};
+  Shot today[1], in_water[1], no_sea[1];
+  shoot(device, tmp, d, 1, today);  // no answer from the host: the eye taken for dry
+  d.eye_water.in_water = true;
+  d.eye_water.level = -1.5;
+  shoot(device, tmp, d, 1, in_water);
+  d.eye_water = EyeWater{};
+  d.diagnose = gfx::k_resolve_diagnose_open_sea;
+  shoot(device, tmp, d, 1, no_sea);
+  device.destroy();
+  const Changes sea = changes(no_sea[0].frame, today[0].frame, ~0u);
+  const Changes mended = changes(no_sea[0].frame, in_water[0].frame, ~0u);
+  MESSAGE("under the pond: the sea's plane drawn on " << sea.changed << " pixels without the eye's "
+                                                      << "answer, " << mended.changed << " with it");
+  CHECK(today[0].frame.ids == no_sea[0].frame.ids);  // the plane is shading: no surface moves
+  CHECK(sea.changed > 1000u);  // the floor below -3 m, drawn as the sea before the mend
+  CHECK(in_water[0].frame.color == no_sea[0].frame.color);
 }
 
 TEST_CASE("water refract: the submerged volume puts what is under the frame in the water") {

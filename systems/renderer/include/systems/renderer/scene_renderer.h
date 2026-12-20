@@ -57,6 +57,7 @@
 #include <systems/renderer/sky.h>
 #include <systems/renderer/streaming.h>
 #include <systems/renderer/view_set.h>
+#include <systems/renderer/water_eye.h>
 #include <systems/renderer/white_balance.h>
 
 #include <memory>
@@ -900,6 +901,9 @@ struct FrameDesc {
   // again. The host says it, as every reconstruction method requires; nothing reads it in a
   // renderer without `renderer.reconstruction.inputs`.
   bool history_reset = false;
+  // **The eye under a body's surface** (W370; water_eye.h): the host's answer at the eye, asked of
+  // its water query once a frame. Unset is dry, and the frame draws what it drew.
+  EyeWater eye_water{};
 };
 
 class EarlyPipelines;

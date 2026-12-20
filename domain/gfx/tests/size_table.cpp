@@ -342,8 +342,9 @@ ENGINE_EXPECT_SIZE(48, 8, gfx::HizParams);
 // read. 688, not 672: the canopy's own attenuation (G250) — the motion stream's address, the
 // canopy's leaf area over Campbell's denominator, and the stream's record count — a row of its own,
 // joined after R273's (batch 98) but laid before it, at 656, so that R273's row, which only the
-// water modules declare, stays the block's last.
-ENGINE_EXPECT_SIZE(688, 8, gfx::ResolveParams);
+// water modules declare, stays the block's last. 704 since W370's row after R273's: the host's
+// answer at the eye (its flags and depth, two pad words), which only the water modules declare.
+ENGINE_EXPECT_SIZE(704, 8, gfx::ResolveParams);
 // One per mesh of a scene with crowns, mirrored on the GPU (gi_cache.slang, `CrownPrior`): where
 // the mesh's grid of its own shade is, in mesh space and in the table's bytes (crown_prior.h).
 ENGINE_EXPECT_SIZE(32, 4, gfx::CrownPriorDesc);
