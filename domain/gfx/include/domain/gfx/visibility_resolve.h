@@ -127,7 +127,7 @@ inline constexpr f32 k_water_refract_ground_m = 0.08f;
 // The light left of what lies past this many extinction lengths: 1 of 255 (ln 255).
 inline constexpr f32 k_water_refract_extinctions = 5.5413f;
 // **What stands in the water, whole to its waterline** (roadmap W369; water.md, "What is under the
-// water"; `renderer.water.refract_objects`, off). The specialization constant
+// water"; `renderer.water.refract_objects`, on by default). The specialization constant
 // water_refract.slang's `k_water_refract_objects` is: 1 where the switch is on, and then the ray is
 // asked from `k_water_refract_objects_min_m` of path and its hit is the ground only by what it is
 // (a terrain level's tile, a tile placed at its corner, a ground material, the scene's terrain

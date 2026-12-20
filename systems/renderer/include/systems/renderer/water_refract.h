@@ -66,12 +66,12 @@ bool water_refract_tunable(u64 frame_index) noexcept;
 // what the frame's cut holds, which is the test's way to show what the volume adds.
 bool water_refract_volume_tunable() noexcept;
 
-// `renderer.water.refract_objects` (false; roadmap W369): what stands in the water is seen whole
-// to its waterline — the refraction ray asked from a centimetre of path, its hit the ground only
-// by what it is (water_refract.slang, `k_water_refract_objects`). Read where the resolve's
-// pipeline is chosen (`resolve_pipeline_choice`), so a change takes effect with the next
-// pipelines made, as `renderer.water.reflect_lite` does; off, the pipelines are the ones made
-// before it.
+// `renderer.water.refract_objects` (true since the owner's answer of 2026-12-19; roadmap W369):
+// what stands in the water is seen whole to its waterline — the refraction ray asked from a
+// centimetre of path, its hit the ground only by what it is (water_refract.slang,
+// `k_water_refract_objects`). Read where the resolve's pipeline is chosen
+// (`resolve_pipeline_choice`), so a change takes effect with the next pipelines made, as
+// `renderer.water.reflect_lite` does; false makes the pipelines made before W369.
 bool water_refract_objects_tunable() noexcept;
 
 }  // namespace engine::renderer

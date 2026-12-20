@@ -9,10 +9,11 @@
 // under the water is dimmed by Beer–Lambert over its refracted path up to the surface, against
 // the double-precision reference (`water_reference.h`'s `submerged_sun`).
 //
-// W369 (`renderer.water.refract_objects`, off): with the switch, what stands in the water is whole
-// to its waterline — a stone lower than the old ground margin, a post in water shallower than the
-// old 0.15 m of path, a plank under a live body's 10 cm — and the bare pool still draws what it
-// drew, its ground now told by what it is. Off, the pipelines and the pictures are the ones before.
+// W369 (`renderer.water.refract_objects`, on by default): with the switch, what stands in the
+// water is whole to its waterline — a stone lower than the old ground margin, a post in water
+// shallower than the old 0.15 m of path, a plank under a live body's 10 cm — and the bare pool
+// still draws what it drew, its ground now told by what it is. Off, the pipelines and the pictures
+// are the ones before. Every shot is taken at the default unless it names the switch.
 #include <core/json/json.h>
 #include <core/math/math.h>
 #include <core/math/world.h>
@@ -114,10 +115,12 @@ u32 spec_value(const gfx::Specialization& spec, u32 id, u32 none) {
 
 }  // namespace
 
-TEST_CASE("water refract: the objects switch is off and moves no pipeline while it is") {
+// The owner's answer of 2026-12-19 made the switch the default; off, no pipeline carries it.
+TEST_CASE("water refract: the objects switch is on by default and off moves no pipeline") {
   struct Reset {
-    ~Reset() { (void)tunables::apply_overrides("renderer.water.refract_objects=false"); }
+    ~Reset() { (void)tunables::apply_overrides("renderer.water.refract_objects=true"); }
   } reset;
+  CHECK(water_refract_objects_tunable());  // the default, before any override
   ScenePipelineFacts facts;
   facts.water = true;
   REQUIRE(tunables::apply_overrides("renderer.water.refract_objects=false"));
@@ -303,7 +306,7 @@ struct Restore {
   ~Restore() {
     (void)tunables::apply_overrides("renderer.water.refract=1");
     (void)tunables::apply_overrides("renderer.water.refract_volume=true");
-    (void)tunables::apply_overrides("renderer.water.refract_objects=false");
+    (void)tunables::apply_overrides("renderer.water.refract_objects=true");
   }
 };
 
@@ -313,7 +316,7 @@ struct ShotDesc {
   WorldPos target{};
   bool refract = true;
   bool volume = true;
-  bool objects = false;  // W369: `renderer.water.refract_objects`
+  bool objects = true;  // W369: `renderer.water.refract_objects`, its default
   bool light_volumes = true;
   bool linear = false;  // capture the linear radiance (`DisplayEncoding::Linear`)
   const char* log_color = "0.85, 0.8, 0.2";
@@ -512,9 +515,10 @@ TEST_CASE("water refract: a pool over bare ground draws what it drew") {
   d.refract = false;
   shoot(device, tmp, d, 1, off);
   d.refract = true;
+  d.objects = false;  // the ray as it was before W369
   shoot(device, tmp, d, 1, on);
-  // W369: with the switch the ground is told by what it is, not by the margin: every ray that
-  // meets the ground's mesh must still be rejected, or the ground is shaded as a hit here.
+  // W369: with the switch (the default) the ground is told by what it is, not by the margin: every
+  // ray that meets the ground's mesh must still be rejected, or the ground is shaded as a hit here.
   d.objects = true;
   shoot(device, tmp, d, 1, objects);
   device.destroy();
@@ -595,6 +599,7 @@ TEST_CASE("water refract: a stone 6 cm tall on the bed is seen through the surfa
   d.refract = false;
   shoot(device, tmp, d, 1, no_ray);
   d.refract = true;
+  d.objects = false;  // the ray as it was before W369
   shoot(device, tmp, d, 1, today);
   d.objects = true;
   shoot(device, tmp, d, 1, whole);
@@ -641,6 +646,7 @@ TEST_CASE("water refract: a post standing in shallow water is whole at its water
   d.refract = false;
   shoot(device, tmp, d, 1, no_ray);
   d.refract = true;
+  d.objects = false;  // the ray as it was before W369
   shoot(device, tmp, d, 1, today);
   d.objects = true;
   shoot(device, tmp, d, 1, whole);
@@ -684,6 +690,7 @@ TEST_CASE("water refract: what lies under a live body's shallow water is seen, w
   d.log_h = 0.03f;
   d.log_hz = 0.5f;
   Shot today[1], whole[1];
+  d.objects = false;  // the ray as it was before W369
   shoot(device, tmp, d, 1, today);
   d.objects = true;
   shoot(device, tmp, d, 1, whole);
@@ -692,8 +699,8 @@ TEST_CASE("water refract: what lies under a live body's shallow water is seen, w
   CHECK(today[0].frame.ids == whole[0].frame.ids);
   CHECK(seen > 200u);
 
-  // The plank above the surface, on the three paths (the switch off: it is not what this holds).
-  d.objects = false;
+  // The plank above the surface, on the three paths, at the default (the switch on).
+  d.objects = true;
   d.log_h = 0.15f;
   d.set_raster = true;
   const RasterMode paths[3] = {RasterMode::Hardware, RasterMode::Vertex, RasterMode::RayTrace};
