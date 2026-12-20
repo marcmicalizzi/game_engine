@@ -320,6 +320,42 @@ Acceptance is the row's: the forest's two marks with no step at the grid's pitch
 no square round the pile, a far view whose edge does not move between levels, the frame's cost
 before and after at 3840 x 2160 traced, and the scene's bytes.
 
+### Stage 1 as built (batch 100)
+
+`SwardPlacements.paint_blocks` (v5, off) turns it on. A shared cell reads its paint at
+`scene_gen::k_paint_block_pitch_m` texels: 8 x 8 a 1 m cell, 16 x 16 a 2 m one
+(`k_paint_block_max_side`). It reads them through the level's point read where its provider has
+one (`GroundMaskOps::point`, a fourth op, optional and null). Otherwise it reads the mask tile's
+bilinear, as G278's nine are read. The cell's density is the texels' mean.
+
+A cell is uneven where a texel is more than one step of 255 from that mean. An uneven cell draws
+the class at its densest texel, unthinned. It hands a `scene_gen::PaintBlock`, that class's share
+at each texel in the patch's own frame, turned with its quarter turn. G278's line is not fit and
+G282's cover is not placed. The inner ring's card thins evenly to the block's mean.
+
+The blocks ride beside the instances in `Placements::blocks`, keyed by the instance's place in the
+list, because `Placement` is full at 72 bytes. `scene_gen::paint_block_share` is the CPU's bilinear
+over the texel centres, clamped to the block. Its `gfx` mirror is stage 2's.
+
+No renderer reads a block yet. With the switch on, an uneven cell would draw its class over the
+whole patch, so the switch stays off until stage 2.
+
+The page's answered defaults belong to the later stages, which build the strokes and the cards.
+Those defaults are a painted edge that fades over 25 cm with the ragged outline on, and the ragged
+edge kept on the cards from about 30 m to 80 m.
+
+`sward_tests.cpp` holds the stage's three cases (G308). The first reads the share. The second
+measures a straight painted line against the patches laid by blocks, read from the lattice and
+from an exact point read, beside G278's. The third is G282's step between two covers as one patch
+and its block.
+
+Still owed:
+
+- the tile set's point op, which the strokes need;
+- a 2 m cell's case;
+- the drawn density's 1 m harmonic;
+- the blocks' bytes held equal across the three compilers.
+
 ## For the owner
 
 1. When grass is painted with a brush, how soft should its edge be by default? A 50 cm fade hides

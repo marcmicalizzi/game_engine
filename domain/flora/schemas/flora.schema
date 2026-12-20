@@ -1254,7 +1254,7 @@ struct MeadowSpecies @version(1) {
 }
 /// The sward placement registry's parameters. The paint already contains shade, wet margins,
 /// slopes and excluded trails; do not apply those factors twice at runtime.
-struct SwardPlacements @version(4) {
+struct SwardPlacements @version(5) @additive(5) {
   seed: u64 = 1
   /// Patch edge, metres: 1 or 2. Must divide the context tile size.
   cell_m: f32 = 1.0 @unit(m)
@@ -1290,4 +1290,11 @@ struct SwardPlacements @version(4) {
   community: MeadowSpecies[] @since(3)
   /// G140: the site's moisture and light, read by the community and by the stature rule's wetness.
   meadow: MeadowRule @since(3)
+  /// G308, stage 1 (docs/experiments/sward-brush-paint.md): where the paint is uneven across a
+  /// shared patch's square (the inner ring and a read outside a world), the patch draws the class
+  /// at its densest texel and hands a block of 12.5 cm texels, the share of that class the paint
+  /// asks for at each (`scene_gen::PaintBlock`), in place of G278's coded line and G282's cover
+  /// beneath. No renderer reads the block yet (stage 2), so it stays off: on, such a patch draws
+  /// its class unthinned.
+  paint_blocks: bool = false @since(5)
 }

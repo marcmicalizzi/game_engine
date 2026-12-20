@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "G308",
+  "reason": "G308 stage 1: the sward's paint-block switch and the masks' point read, each a pointer to the brush-paint page's as-built section",
+  "date": "2026-12-19",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/flora.md": 212,
+    "page:docs/subsystems/scene_gen.md": 202
+  }
+}

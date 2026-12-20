@@ -543,6 +543,7 @@ void hand_off(const Entry& entry, const Vector<Quat>& card_turns, scene_gen::Pla
   const u32 nears = out.instances.size();
   ENGINE_ASSERT(card_turns.size() == nears, "one card turn per near form");
   out.instances.reserve(2 * nears);
+  u32 next_block = 0;  // G308: the blocks name near forms in the list's order
   for (u32 i = 0; i < nears; ++i) {
     // Both forms keep the patch's density share (G272): the card thins as its near form does,
     // evenly (G278): it keeps the free turn, so its square is not the one the edge was fit to, and
@@ -557,6 +558,17 @@ void hand_off(const Entry& entry, const Vector<Quat>& card_turns, scene_gen::Pla
           mean += scene_gen::edge_share(code, (static_cast<f32>(n) + 0.5f) * 0.125f - 0.5f,
                                         (static_cast<f32>(j) + 0.5f) * 0.125f - 0.5f) *
                   (1.0f / 64.0f);
+      card.handoff = static_cast<u8>(thinning_code(mean, 0.5) << scene_gen::k_handoff_thin_shift);
+    }
+    // G308, stage 1: a block's card thins evenly to the block's mean, as an edge's does (its own
+    // block in its own frame is stage 2's).
+    if (next_block < out.blocks.size() && out.blocks[next_block].instance == i) {
+      const scene_gen::PaintBlock& block = out.blocks[next_block++];
+      const u32 count = block.side * block.side;
+      f32 mean = 0;
+      for (u32 t = 0; t < count; ++t)
+        mean += static_cast<f32>(block.share[t]);
+      mean /= 255.0f * static_cast<f32>(count);
       card.handoff = static_cast<u8>(thinning_code(mean, 0.5) << scene_gen::k_handoff_thin_shift);
     }
     card.handoff = static_cast<u8>(card.handoff | scene_gen::k_handoff_far);
@@ -825,6 +837,57 @@ void cell_paint(const scene_gen::GroundMaskInfo& info, std::span<const u32> word
     }
   }
 }
+// **G308, stage 1** (docs/experiments/sward-brush-paint.md,
+// "How a shared patch is cut below the cell"):
+// the paint at the texels of a cell's block, in the world's frame (texel (i, j) of `side` at world
+// x offset (i + 0.5) pitch - half from the cell's centre, z likewise), `out[side * j + i]`. Through
+// the level's point read where its provider has one, the shapes exact at the texel; otherwise the
+// mask tile's bilinear, as `cell_paint` reads its nine, from the words of the tile that holds the
+// centre (its far side on the tile's last points).
+void block_paint(const scene_gen::GroundMasks& masks, const scene_gen::GroundMaskInfo& info,
+                 std::span<const u32> words, const scene_gen::MaskTileRef& centre, u32 layer,
+                 i64 x_mm, i64 z_mm, f64 cell_m, u32 side, f32* out) {
+  const f64 pitch = cell_m / static_cast<f64>(side);
+  const f64 per_point = 1000.0 / static_cast<f64>(info.spacing_mm);
+  const f64 last = static_cast<f64>(info.cells);
+  const auto point = [&](i64 whole, f64 frac, f64 by, i64& at, f64& part) {
+    const f64 p = std::clamp(static_cast<f64>(whole) + frac + by, 0.0, last);
+    at = std::min(static_cast<i64>(p), static_cast<i64>(info.cells) - 1);
+    part = p - static_cast<f64>(at);
+  };
+  for (u32 j = 0; j < side; ++j) {
+    const f64 dz = (static_cast<f64>(j) + .5) * pitch - .5 * cell_m;
+    for (u32 i = 0; i < side; ++i) {
+      const f64 dx = (static_cast<f64>(i) + .5) * pitch - .5 * cell_m;
+      f32& v = out[side * j + i];
+      if (masks.ops->point != nullptr) {
+        const f64 ox = dx * 1000.0, oz = dz * 1000.0;
+        const f64 wx = std::floor(ox), wz = std::floor(oz);
+        v = 0.0f;
+        if (!masks.ops->point(masks.state, x_mm + static_cast<i64>(wx), ox - wx,
+                              z_mm + static_cast<i64>(wz), oz - wz, layer, v))
+          v = 0.0f;
+        continue;
+      }
+      scene_gen::MaskTileRef ref = centre;
+      point(centre.point_x, centre.frac_x, dx * per_point, ref.point_x, ref.frac_x);
+      point(centre.point_z, centre.frac_z, dz * per_point, ref.point_z, ref.frac_z);
+      v = layer_density(words, scene_gen::mask_sample(info, words, ref, 0), layer);
+    }
+  }
+}
+// The world texel a patch's texel (i, j) lies on under `quarter` quarter turns of the patch's yaw
+// (`patch_rotation` takes the patch's (x, z) to the world's (x cos + z sin, z cos - x sin)): a
+// square block's texel centres map onto texel centres, so the block is the world's permuted.
+u32 block_world_texel(u32 quarter, u32 i, u32 j, u32 side) {
+  const u32 n = side - 1u;
+  switch (quarter % 4u) {
+    case 1: return side * (n - i) + j;
+    case 2: return side * (n - j) + (n - i);
+    case 3: return side * i + (n - j);
+    default: return side * j + i;
+  }
+}
 // A cell is an edge where its paint spans at least 0.6 of the class at its densest point (the
 // trail's 0 to 255 spans the whole class, the blob's 0 to 42 two thirds of the quarter class; a
 // graded field of 0.42 a metre, the forms' pinned fixture, 0.56 at most) and the edge's shape at
@@ -912,6 +975,39 @@ bool fit_edge(const SwardPlacements& p, const Vector<u32>& list, const f32 (&pai
   code = chosen;
   quarter = turn;
   thinnest = lo;
+  return true;
+}
+// G308: whether a cell whose block paint is `texels` (`block_paint`'s, the world's frame, before
+// the bank's factor) lays a block: uneven where a texel differs from the texels' mean by more than
+// one step of 255. Then the class at or above its densest texel, and each texel of the patch's
+// frame (turned by `quarter`, `block_world_texel`) its paint over that class, of 255. False, and
+// nothing set, where the cell stays even.
+bool lay_block(const SwardPlacements& p, const Vector<u32>& list, f32* texels, u32 side, f32 bank,
+               u32 quarter, f32 half_m, u32& family, scene_gen::PaintBlock& block) {
+  const u32 count = side * side;
+  f32 hi = 0, mean = 0;
+  for (u32 t = 0; t < count; ++t) {
+    texels[t] *= bank;
+    hi = std::max(hi, texels[t]);
+    mean += texels[t];
+  }
+  mean /= static_cast<f32>(count);
+  bool uneven = false;
+  for (u32 t = 0; t < count; ++t)
+    uneven = uneven || std::fabs(texels[t] - mean) > 1.0f / 255.0f;
+  u32 top = 0;
+  f32 unused = 1.0f;
+  if (!uneven || !share_family(p, list, hi, top, unused)) return false;
+  const f32 at = p.families[top].density;
+  block.half_m = half_m;
+  block.side = side;
+  for (u32 j = 0; j < side; ++j) {
+    for (u32 i = 0; i < side; ++i) {
+      const f32 v = std::min(1.0f, texels[block_world_texel(quarter, i, j, side)] / at);
+      block.share[side * j + i] = static_cast<u8>(v * 255.0f + 0.5f);
+    }
+  }
+  family = top;
   return true;
 }
 // G257 (grass-sward.md, "Cells that tile and a ground image that wraps"): a cell whose density lies
@@ -1149,6 +1245,10 @@ bool tile(void* state, scene_gen::TileCoord at, const scene_gen::Context& contex
   bool row_set = false;
   Vector<Forb> forbs;
   Vector<Quat> card_turns;  // ring 0: each near form's card's turn, in the near forms' order
+  // G308: a cell's block paint, the world's frame, kept for the call (empty with blocks off).
+  Vector<f32> texels(
+      p.paint_blocks ? scene_gen::k_paint_block_max_side * scene_gen::k_paint_block_max_side : 0u);
+  scene_gen::PaintBlock block;  // G308: the block a cell lays, written whole by `lay_block`
   const u64 width = static_cast<u64>(static_cast<i64>(p.max_x) - p.min_x + 1);
   const u64 tile_id = static_cast<u64>(static_cast<i64>(at.z) - p.min_z) * width +
                       static_cast<u64>(static_cast<i64>(at.x) - p.min_x);
@@ -1190,7 +1290,22 @@ bool tile(void* state, scene_gen::TileCoord at, const scene_gen::Context& contex
       const bool shared = out.kind == 0;
       f32 paint[9] = {};
       bool crossed = false;
-      if (shared && p.cell_m == 1) {
+      // G308: with blocks, the block's texels in the world's frame are read where the nine were.
+      const bool blocked = shared && p.paint_blocks;
+      const u32 side =
+          blocked ? static_cast<u32>(p.cell_m / scene_gen::k_paint_block_pitch_m + 0.5f) : 0u;
+      if (blocked) {
+        block_paint(masks, info, words, ref, p.layer, x_mm, z_mm, static_cast<f64>(p.cell_m), side,
+                    texels.data());
+        // The cell's density is its texels' mean, so an even cell reads the paint the block would
+        // (the point read's, where the provider has one) and not the lattice's at its centre.
+        f32 mean = 0;
+        for (u32 t = 0; t < side * side; ++t) {
+          crossed = crossed || texels[t] != texels[0];
+          mean += texels[t];
+        }
+        density = mean / static_cast<f32>(side * side);
+      } else if (shared && p.cell_m == 1) {
         cell_paint(info, words, ref, p.layer, 1.0, paint);
         for (const f32 v : paint)
           crossed = crossed || v != paint[4];
@@ -1277,6 +1392,7 @@ bool tile(void* state, scene_gen::TileCoord at, const scene_gen::Context& contex
       const u32 hashed = quarter;
       bool edge = false;
       f32 thinnest = 0;  // G282: an edge's thinnest painted point, drawn beneath it
+      bool laid = false;  // G308: a block lays the paint below the cell
       if (shared) {
         f32 share = 1.0f;
         const bool even = share_family(p, entry.form_families[form], density, upper, share);
@@ -1284,14 +1400,19 @@ bool tile(void* state, scene_gen::TileCoord at, const scene_gen::Context& contex
         // G278: a cell a painted edge crosses draws the class at its densest point with the edge's
         // shape laid across the patch (its code in the thinning's bits beside the edge bit), turned
         // so the shape's line meets the paint's. A 1 m cell only: the renderer lays the shape over
-        // a patch a metre square.
-        if (crossed) {
+        // a patch a metre square. G308: with blocks, the class at its densest texel instead, and
+        // the block of that class's shares, turned with the patch; G278's line is not fit.
+        if (crossed && blocked) {
+          laid = lay_block(p, entry.form_families[form], texels.data(), side, bank, quarter,
+                           static_cast<f32>(.5 * cell), upper, block);
+          if (laid) thinning = 0;
+        } else if (crossed) {
           for (f32& v : paint)
             v *= bank;
           edge = fit_edge(p, entry.form_families[form], paint, unit_of(random, 13), hashed, upper,
                           thinning, quarter, thinnest);
         }
-        if (!even && !edge) continue;
+        if (!even && !edge && !laid) continue;
       } else if (!picked) {
         continue;
       }
@@ -1333,6 +1454,10 @@ bool tile(void* state, scene_gen::TileCoord at, const scene_gen::Context& contex
       // tipped onto the ground. Wetness-specific morphology requires separately cooked families,
       // and the scale stays 1: silently scaling real leaf dimensions is forbidden.
       out.instances.push_back(placed);
+      if (laid) {  // G308: the block names its patch by its place in the list
+        block.instance = static_cast<u32>(out.instances.size() - 1);
+        out.blocks.push_back(block);
+      }
       // G282 (grass-sward.md, "A step between two covers"): where an edge's far side is a thinner
       // cover and not bare ground, the cell draws that cover beneath the edge: the class at or
       // above its thinnest point, thinned to it, evenly over the cell, at its centre on the hashed
