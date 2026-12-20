@@ -320,7 +320,7 @@ Acceptance is the row's: the forest's two marks with no step at the grid's pitch
 no square round the pile, a far view whose edge does not move between levels, the frame's cost
 before and after at 3840 x 2160 traced, and the scene's bytes.
 
-### Stage 1 as built (batch 100)
+### Stage 1 as built (2026-12-19)
 
 `SwardPlacements.paint_blocks` (v5, off) turns it on. A shared cell reads its paint at
 `scene_gen::k_paint_block_pitch_m` texels: 8 x 8 a 1 m cell, 16 x 16 a 2 m one

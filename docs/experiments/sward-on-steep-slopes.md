@@ -211,7 +211,7 @@ ground, 0.8 mm of it across the edge, which no eye finds.
 
 ### The mend: each root stood out to its cell, in the pool (G307, written 2026-12-18)
 
-Written on 2026-12-18. It was built and run on 2026-12-19 in batch 100, and the measured numbers
+Written on 2026-12-18. It was built and run on 2026-12-19, and the measured numbers
 follow the cases below. Where the pool poses a lifted patch it moves
 each blade whole along the base plane, every vertex by its root's offset (`gfx::field_lift_spread`,
 deform.slang's `field_lift_apply`):
@@ -286,7 +286,7 @@ the tail pad a lifted field slot by the sway's bound plus both reaches
 
 G301's four cases are unchanged: none calls the spread or reads a posed root's plan place.
 
-**Measured** (MSVC msvc-debug, 2026-12-19, batch 100):
+**Measured** (MSVC msvc-debug, 2026-12-19):
 
 - On the forest's 27.6 degree bank, the paired roots across the z edge are 37.97 mm apart as the
   record draws them and 0.0083 mm as the pool poses them. Across the x edge they are 5.99 mm and
@@ -301,8 +301,7 @@ Each case was made to fail once through CTest.
 - With `field_lift_padding`'s spread term dropped, the slot's padding case fails alone.
 
 The device case is owed, and so is its arm (the shader's spread dropped in `field_lift_apply`).
-Neither ran in batch 100, because no place on the card came free before the night's cut. With no
-driver, the device case skips and the rest of `gfx.2` passes.
+Neither ran on 2026-12-19. With no driver, the device case skips and the rest of `gfx.2` passes.
 
 ## The cost, to be measured
 
