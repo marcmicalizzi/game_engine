@@ -203,6 +203,14 @@ bool domain_from_block(const scene::LiveWater& block, DomainDesc& out, std::stri
 /// Returns how many cells are wet.
 u64 wet_cells(const DomainDesc& domain, scene::TerrainMaskCells& out);
 
+/// **One pool of the domain's wet cells at tick 0** (W372; water_live.md, "A mask region over a
+/// live domain"): the connected piece (four neighbours, wet as `wet_cells` counts it) holding the
+/// cell under world (`x`, `z`), written over the domain's whole grid as `wet_cells` writes all of
+/// them, so the pieces of every seed in an area are disjoint and together are its wet cells. False,
+/// with a sentence, for a point off the domain or over a dry cell. `wet` is the piece's cells.
+bool wet_piece(const DomainDesc& domain, f64 x, f64 z, scene::TerrainMaskCells& out, u64& wet,
+               std::string* why);
+
 /// The rule beside baked water alone (`domain_from_block` calls it for a live domain): false with a
 /// sentence naming the domain and the body or channel. With `waters.drawn`, a water is refused only
 /// where it is drawn at a cell's centre inside the domain (W223), and `cells_asked`, when given,

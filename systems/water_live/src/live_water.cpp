@@ -1240,4 +1240,69 @@ u64 wet_cells(const DomainDesc& domain, scene::TerrainMaskCells& out) {
   return wet;
 }
 
+// W372 (water_live.md, "A mask region over a live domain"): the four-neighbour piece of the wet
+// cells holding the point's cell, by the same flood the start state's fills take, then its runs.
+bool wet_piece(const DomainDesc& domain, f64 x, f64 z, scene::TerrainMaskCells& out, u64& wet,
+               std::string* why) {
+  out = scene::TerrainMaskCells{};
+  wet = 0;
+  const u32 row = domain.grid.nx;
+  const u32 rows = domain.grid.ny;
+  const u32 cells = row * rows;
+  const f64 cell = static_cast<f64>(domain.grid.cell_m);
+  const f64 fx = (x - domain.grid.origin.x) / cell;
+  const f64 fz = (z - domain.grid.origin.z) / cell;
+  if (!(cell > 0.0) || domain.depth_m.size() != cells ||
+      !(fx >= 0.0 && fz >= 0.0 && fx < static_cast<f64>(row) && fz < static_cast<f64>(rows)))
+    return fail(why, "the point (" + metres(x) + ", " + metres(z) + ") lies off the live water \"" +
+                         domain.name + "\"");
+  const u32 first = static_cast<u32>(fz) * row + static_cast<u32>(fx);
+  if (!(domain.depth_m[first] > 0.0))
+    return fail(why, "the point (" + metres(x) + ", " + metres(z) + ") is over a dry cell (" +
+                         std::to_string(first % row) + ", " + std::to_string(first / row) +
+                         ") of the live water \"" + domain.name +
+                         "\" at tick 0: a piece is named by a point over its water");
+  Vector<u8> in;
+  in.resize(cells, 0);
+  Vector<u32> todo;
+  todo.push_back(first);
+  in[first] = 1;
+  while (!todo.empty()) {
+    const u32 i = todo.back();
+    todo.pop_back();
+    ++wet;
+    const u32 cx = i % row;
+    const u32 cy = i / row;
+    u32 next[4];
+    u32 n = 0;
+    if (cx > 0) next[n++] = i - 1;
+    if (cx + 1 < row) next[n++] = i + 1;
+    if (cy > 0) next[n++] = i - row;
+    if (cy + 1 < rows) next[n++] = i + row;
+    for (u32 m = 0; m < n; ++m) {
+      const u32 j = next[m];
+      if (in[j] != 0 || !(domain.depth_m[j] > 0.0)) continue;
+      in[j] = 1;
+      todo.push_back(j);
+    }
+  }
+  out.corner = domain.grid.origin;
+  out.nx = row;
+  out.nz = rows;
+  out.cell_m = domain.grid.cell_m;
+  u32 run = 0;
+  bool inside_run = false;  // the runs start with the cells out
+  for (u32 c = 0; c < cells; ++c) {
+    const bool here = in[c] != 0;
+    if (here != inside_run) {
+      out.runs.push_back(run);
+      run = 0;
+      inside_run = here;
+    }
+    ++run;
+  }
+  out.runs.push_back(run);
+  return true;
+}
+
 }  // namespace engine::water_live

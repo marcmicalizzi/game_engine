@@ -166,6 +166,12 @@ u32 claimed_water_body(const scene::Scene& file, std::string_view start_body) no
 bool check_live_mask_regions(const scene::Scene& file, const scene::TerrainMasks& masks,
                              const SceneFileOptions& options, std::string& error) {
   for (const scene::TerrainMaskRegion& region : masks.regions) {
+    if (region.live_water.empty() && region.live_seed.has_value()) {  // W372
+      error = "terrain.masks: region \"" + region.name +
+              "\" names a live_seed and no live_water: the seed names a piece of a live area's "
+              "water, so name the area too";
+      return false;
+    }
     if (region.live_water.empty()) continue;
     const std::string where =
         "terrain.masks: region \"" + region.name + "\" names the live water \"" + region.live_water;
@@ -220,14 +226,16 @@ bool resolve_live_mask_regions(const scene::Scene& file, const SceneFileOptions&
     }
     scene::TerrainMaskCells cells;
     std::string why;
+    const WorldPos* seed = region.live_seed.has_value() ? &*region.live_seed : nullptr;  // W372
     if (!host.cells(host.context, *area, {file.water.data(), file.water.size()}, bare, out.world,
-                    cells, why)) {
+                    seed, cells, why)) {
       error = "terrain.masks: region \"" + region.name + "\": the live water \"" + area->name +
               "\" gives no outline: " + why;
       return false;
     }
     region.cells = std::move(cells);
     region.live_water.clear();
+    region.live_seed.reset();
   }
   return true;
 }

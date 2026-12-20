@@ -936,10 +936,13 @@ struct SceneFileOptions {
   // composed terrain and world, the masks taken out; it writes the cells, or false with `why`. The
   // host that carries the live water answers (engine-view makes the area's start state as its load
   // will), so the reader names no capability. Null: such a region refuses the read, naming it.
+  // `seed` (W372): the region's `live_seed`, the point naming one connected piece of those cells,
+  // or null for all of them.
   struct LiveWaterCells {
     bool (*cells)(const void* context, const scene::LiveWater& area,
                   std::span<const scene::WaterBody> bodies, const TerrainDesc& terrain,
-                  const WorldDesc& world, scene::TerrainMaskCells& out, std::string& why) = nullptr;
+                  const WorldDesc& world, const WorldPos* seed, scene::TerrainMaskCells& out,
+                  std::string& why) = nullptr;
     const void* context = nullptr;
   };
   LiveWaterCells live_water_cells;

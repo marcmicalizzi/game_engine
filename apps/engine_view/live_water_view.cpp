@@ -862,9 +862,12 @@ bool g_mask_cells_made = false;
 // only**: a baked one draws its start body baked with a floor bed (`live_water_load` clears
 // `bed_from_ground`), and a mixed one starts as its channels' reach, so neither starts as the
 // state this would make, and the outline would not be the water drawn.
+// W372: with a seed, the one piece of those cells holding the seed's cell (`wet_piece`), found
+// on the same start state; the load's check below holds the area's whole outline.
 bool start_cells(const void*, const scene::LiveWater& area,
                  std::span<const scene::WaterBody> bodies, const renderer::TerrainDesc& terrain,
-                 const renderer::WorldDesc& world, scene::TerrainMaskCells& out, std::string& why) {
+                 const renderer::WorldDesc& world, const WorldPos* seed,
+                 scene::TerrainMaskCells& out, std::string& why) {
   if (area.tier == scene::LiveWaterTier::Mixed) {
     why = "a mixed area's water at tick 0 is its channels' reach, which no mask outline takes yet";
     return false;
@@ -909,9 +912,16 @@ bool start_cells(const void*, const scene::LiveWater& area,
         "later is the outline following the state, which is not built)";
     return false;
   }
-  g_mask_cells = out;
+  g_mask_cells = out;  // the whole area's, which the load holds its domain against
   g_mask_area = area.name;
   g_mask_cells_made = true;
+  if (seed != nullptr) {
+    u64 piece = 0;
+    if (!water_live::wet_piece(domain, seed->x, seed->z, out, piece, &error)) {
+      why = "its live_seed: " + error;
+      return false;
+    }
+  }
   return true;
 }
 

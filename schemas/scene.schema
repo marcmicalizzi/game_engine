@@ -1117,8 +1117,9 @@ struct TerrainMaskCells @version(1) {
 /// A region of the ground given its own material (renderer.md, "Ground materials by place"): a
 /// polygon of world positions (x and z; y is not read; simple, either winding) or a circle (`radius_m`
 /// above zero about `center`), or a scene water body's shape by its name, or (version 2, W224) the
-/// wet cells of a live area's water at tick 0 by the area's name, or those cells written out.
-struct TerrainMaskRegion @version(2) @additive(2) {
+/// wet cells of a live area's water at tick 0 by the area's name, or those cells written out, or
+/// (version 3, W372) one connected piece of those cells, named by a point inside it.
+struct TerrainMaskRegion @version(3) @additive(2, 3) {
   name: string
   polygon: worldpos[]
   center: worldpos @unit(m)
@@ -1130,6 +1131,11 @@ struct TerrainMaskRegion @version(2) @additive(2) {
   /// (`cells`, written by the host that makes the area's start state); the region names no other
   /// outline then. Empty: none.
   live_water: string @since(2)
+  /// With `live_water`, the region takes only the piece of the area's wet cells at tick 0 (four
+  /// neighbours) that holds the cell under this point (x and z; y is not read), so one area of
+  /// several pools gives each pool a region of its own. A point over a dry cell is refused. Null:
+  /// every wet cell of the area.
+  live_seed: worldpos? @unit(m) @since(3)
   /// The outline as cells (`TerrainMaskCells`); exclusive with the polygon and the circle.
   cells: TerrainMaskCells? @since(2)
   /// The palette layer the region is given outright, over everything below it.
