@@ -40,6 +40,9 @@ engine_module_tests(NAME water PARTS 3
           tests/wind_scene_tests.cpp
           # W161: a channel's water lit as the scene lets it, and shaded by its vertices.
           tests/channel_light_scene_tests.cpp
+          # W172: the surface over a channel's clasts, its limits and its packing, and on a GPU
+          # a riffle 12 cm deep over flat ground with and without them.
+          tests/channel_relief_tests.cpp
           # W188: a harbour's outline of any shape, as a polygon and as a fill bounded by one.
           tests/outline_tests.cpp
           # W192: a live body drawn by every rasterizer and the ray path, which agree.
@@ -48,6 +51,8 @@ engine_module_tests(NAME water PARTS 3
           tests/live_body_shore_tests.cpp
           # W215: the wind street's trees and pools read the wind at their places; no device.
           tests/wind_street_tests.cpp
+          # W338: ripples under a light wind, the onset and the capillary-gravity bands; no device.
+          tests/ripple_tests.cpp
           # W234: many channels' stretches by place answer as the scan of every stretch; no device.
           tests/channel_index_tests.cpp
           # W246: a body's outline bounded by place answers as without it; no device.
@@ -68,6 +73,12 @@ if(TARGET engine_water_tests)
   # the renderer's test profile (test_device.h).
   target_include_directories(engine_water_tests PRIVATE ${CMAKE_SOURCE_DIR}/domain/gfx/tests
                                                         ${CMAKE_SOURCE_DIR}/systems/renderer/tests)
+endif()
+# W172: water.slang's waves over the clasts, read back from a compute probe and held to their
+# double mirror in channel.h (channel_relief_tests.cpp; tests/shaders/clast_probe.slang).
+engine_shaders(NAME water_tests SOURCES tests/shaders/clast_probe.slang)
+if(TARGET engine_water_tests AND TARGET engine_shaders_water_tests)
+  target_link_libraries(engine_water_tests PRIVATE engine_shaders_water_tests)
 endif()
 # W215: the wind street's field is built through the wind field capability's builder.
 engine_test_generators(engine_water_tests wind_field)

@@ -454,14 +454,35 @@ struct SeaState {
   f64 groundswell_period_s = 0.0;
   Vec2 groundswell_to{1.0f, 0.0f};
   f64 groundswell_s = 25.0;
+  // **Ripples under a light wind** (W338 stage 1; water_spectrum.h, "ripples under a light wind"):
+  // with `ripples` the wind sea starts over 0.6 m/s, not at 1 m/s (`sea_blows`), and what is drawn
+  // of it is `sea_share` of `sea_height_m`, the onset's share at the wind now (`sea_onset_share`);
+  // the height the sea grows by stays whole, so its growth is the law's. A sea that passes to swell
+  // takes the share it was drawn with, so a swell is never higher than the sea that made it.
+  // Without `ripples` the share is 1 and every state the one before W338.
+  bool ripples = false;
+  f64 sea_share = 1.0;
+  f64 drawn_sea_m() const noexcept { return sea_height_m * sea_share; }
   f64 height_m() const noexcept {
-    return std::sqrt(sea_height_m * sea_height_m + swell_height_m * swell_height_m +
+    const f64 sea = drawn_sea_m();
+    return std::sqrt(sea * sea + swell_height_m * swell_height_m +
                      groundswell_height_m * groundswell_height_m);
   }
   bool has_groundswell() const noexcept {
     return groundswell_height_m > 0.0 && groundswell_period_s > 0.0;
   }
 };
+
+// Whether a wind of `u` m/s raises a sea: from 1 m/s (`k_sea_min_wind_m_s`), or with the ripples
+// (W338 stage 1) over the onset's 0.6 m/s, where its share starts from nothing.
+inline bool sea_blows(f64 u, bool ripples) noexcept {
+  return ripples ? u > k_water_ripple_onset_m_s : u >= k_sea_min_wind_m_s;
+}
+// The share of the wind sea drawn at a wind of `u` m/s (`SeaState::sea_share`): 1 without the
+// ripples, the onset's smoothstep with them.
+inline f64 sea_onset_share(f64 u, bool ripples) noexcept {
+  return ripples ? water_ripple_share(u) : 1.0;
+}
 
 // The arriving swell of `w` at `time_s` into `s` (none: left as it was).
 inline void sea_add_groundswell(SeaState& s, const WindDesc& w, f64 time_s) noexcept {
@@ -492,13 +513,15 @@ inline void to_swell(SeaState& s, f64 height, f64 period, Vec2 to) noexcept {
 // One step of the history: `dt` seconds of wind `w` over water whose fetch is `fetch_m`.
 inline void sea_step(SeaState& s, const WindSample& w, f64 dt, f64 fetch_m) noexcept {
   const f64 u = w.speed_m_s;
-  const bool blows = u >= k_sea_min_wind_m_s && fetch_m > 0.0;
+  const bool blows = sea_blows(u, s.ripples) && fetch_m > 0.0;
+  // W338: what of the sea was drawn (1 without the ripples), which is what passes to swell.
+  const f64 drawn = s.sea_share;
   // The sea the wind no longer drives becomes swell.
   if (s.sea_height_m > 0.0) {
     const f64 c = static_cast<f64>(s.sea_to.x) * static_cast<f64>(w.to.x) +
                   static_cast<f64>(s.sea_to.y) * static_cast<f64>(w.to.y);
     if (!blows || c < k_sea_turn_cos) {
-      wind_detail::to_swell(s, s.sea_height_m, s.sea_period_s, s.sea_to);
+      wind_detail::to_swell(s, s.sea_height_m * drawn, s.sea_period_s, s.sea_to);
       s.sea_height_m = 0.0;
       s.sea_period_s = 0.0;
       s.sea_fetch_m = 0.0;
@@ -512,6 +535,7 @@ inline void sea_step(SeaState& s, const WindSample& w, f64 dt, f64 fetch_m) noex
   }
   s.wind_m_s = u;
   s.wind_to = w.to;
+  s.sea_share = sea_onset_share(u, s.ripples);
   if (!blows) return;
   const f64 cap = water_grown_fetch(u, fetch_m);
   f64 fe = 0.0;
@@ -520,7 +544,8 @@ inline void sea_step(SeaState& s, const WindSample& w, f64 dt, f64 fetch_m) noex
     if (fe > cap) {
       const f64 held = sea_height(u, cap);
       const f64 excess = s.sea_height_m * s.sea_height_m - held * held;
-      if (excess > 0.0) wind_detail::to_swell(s, std::sqrt(excess), s.sea_period_s, s.sea_to);
+      if (excess > 0.0)
+        wind_detail::to_swell(s, std::sqrt(excess) * drawn, s.sea_period_s, s.sea_to);
       fe = cap;
     }
   }
@@ -534,15 +559,20 @@ inline void sea_step(SeaState& s, const WindSample& w, f64 dt, f64 fetch_m) noex
 // **The sea state at sky time `time_s`** over water of fetch `fetch_m`: the steps of the history
 // on the clock's fixed grid, the last one partial, each at the wind of its middle. A fixed wind's
 // is its fetch-limited sea, without stepping.
-inline SeaState sea_state(const WindDesc& w, f64 time_s, f64 fetch_m) noexcept {
+// With `ripples` (W338 stage 1) the state carries the onset (`SeaState::ripples`), and every step
+// of its history does.
+inline SeaState sea_state(const WindDesc& w, f64 time_s, f64 fetch_m,
+                          bool ripples = false) noexcept {
   SeaState s;
+  s.ripples = ripples;
   sea_add_groundswell(s, w, time_s);
   if (w.kind == WindKind::none) return s;
   if (!w.varies()) {
     const WindSample now = wind_at(w, time_s);
     s.wind_m_s = now.speed_m_s;
     s.wind_to = now.to;
-    if (now.speed_m_s >= k_sea_min_wind_m_s && fetch_m > 0.0) {
+    s.sea_share = sea_onset_share(now.speed_m_s, ripples);
+    if (sea_blows(now.speed_m_s, ripples) && fetch_m > 0.0) {
       s.sea_fetch_m = water_grown_fetch(now.speed_m_s, fetch_m);
       s.sea_to = now.to;
       s.sea_height_m = sea_height(now.speed_m_s, s.sea_fetch_m);
@@ -565,7 +595,8 @@ inline SeaState sea_state(const WindDesc& w, f64 time_s, f64 fetch_m) noexcept {
   // together, so a pair from two winds put the peak off by the step's change in wind and moved it
   // at once at every step's end — the table's bands and the shore's two trains jumped every half
   // hour. Under the wind now the same height has its own fetch, continuous in the time.
-  if (s.sea_height_m > 0.0 && now.speed_m_s >= k_sea_min_wind_m_s) {
+  s.sea_share = sea_onset_share(now.speed_m_s, ripples);
+  if (s.sea_height_m > 0.0 && sea_blows(now.speed_m_s, ripples)) {
     const f64 cap = water_grown_fetch(now.speed_m_s, fetch_m);
     s.sea_fetch_m = std::min(sea_fetch_for(now.speed_m_s, s.sea_height_m), cap);
     s.sea_period_s = 2.0 * k_wind_pi / jonswap_peak(now.speed_m_s, s.sea_fetch_m);
@@ -576,11 +607,14 @@ inline SeaState sea_state(const WindDesc& w, f64 time_s, f64 fetch_m) noexcept {
 // The sea state's spectral density at `omega` (m² s): the wind sea's at its own shape and the
 // swell's at JONSWAP's mean shape scaled to its variance H² / 16 — what the table draws its bands
 // from, and what shares the sea between the shore's two trains (W136-2; gfx.md, "The shore's train
-// follows the sea").
+// follows the sea"). The wind sea's term is the drawn sea's (W338 stage 1): its energy times the
+// onset's share squared (`SeaState::sea_share`, 1 without the ripples), so the trains' split and
+// the whitecaps read the sea the picture draws.
 inline f64 sea_density(const SeaState& s, f64 omega) noexcept {
   f64 d = 0.0;
   if (s.sea_height_m > 0.0 && s.sea_fetch_m > 0.0 && s.wind_m_s > 0.0)
-    d += jonswap(omega, jonswap_shape(s.wind_m_s, s.sea_fetch_m),
+    d += s.sea_share * s.sea_share *
+         jonswap(omega, jonswap_shape(s.wind_m_s, s.sea_fetch_m),
                  jonswap_peak(s.wind_m_s, s.sea_fetch_m));
   if (s.swell_height_m > 0.0 && s.swell_period_s > 0.0) {
     const f64 p = 2.0 * k_wind_pi / s.swell_period_s;
@@ -643,7 +677,11 @@ struct WaterWaveGrid {
 inline constexpr f64 k_water_grid_max_ratio = 32.0;
 
 // The table for `s` on `grid`, the phases and spreads from `seed`. With no swell and `grid` the
-// fixed wind's this is `water_spectrum(s.wind_m_s, fetch, s.sea_to, seed)` to the bit.
+// fixed wind's this is `water_spectrum(s.wind_m_s, fetch, s.sea_to, seed, out, s.ripples)` to the
+// bit. A state with the ripples (W338 stage 1; `SeaState::ripples`): the wind sea drawn at its
+// share (`SeaState::sea_share`, the onset at the wind now; the swells keep theirs, the share they
+// were drawn with having gone with them), and every band's wavenumber the capillary-gravity
+// relation's.
 inline void water_spectrum_on_grid(const SeaState& s, WaterWaveGrid grid, u32 seed,
                                    WaterWave (&out)[k_water_waves]) noexcept {
   for (WaterWave& w : out)
@@ -665,20 +703,24 @@ inline void water_spectrum_on_grid(const SeaState& s, WaterWaveGrid grid, u32 se
   const f64 step = (std::log(grid.hi) - lo) / static_cast<f64>(k_water_waves);
   const f64 two_pi = 6.283185307179586;
   const f64 nu = sea ? jonswap_nu(s.wind_m_s, s.sea_fetch_m) : 0.0;
+  // W338: the drawn share of the wind sea's energy, as `water_spectrum` takes it.
+  const bool ripples = s.ripples;
+  const f64 calm = s.sea_share * s.sea_share;
   f64 ka[k_water_waves];
   f64 breaking[k_water_waves];
   for (u32 i = 0; i < k_water_waves; ++i) {
     const f64 a0 = std::exp(lo + step * static_cast<f64>(i));
     const f64 a1 = std::exp(lo + step * static_cast<f64>(i + 1));
     const f64 omega = std::sqrt(a0 * a1);
-    const f64 s_sea = sea ? jonswap(omega, shape, peak) : 0.0;
+    f64 s_sea = sea ? jonswap(omega, shape, peak) : 0.0;
+    if (ripples) s_sea *= calm;
     const f64 s_swell = swell ? jonswap(omega, swell_alpha, swell_peak) : 0.0;
     f64 density = s_sea;
     if (swell) density += s_swell;
     // The arriving swell's variance in the band, integrated (W136-3): narrow, so not sampled.
     const f64 v_ground = ground ? groundswell_band_variance(s, a0, a1) : 0.0;
     const f64 amplitude = std::sqrt(2.0 * (density * (a1 - a0) + v_ground));
-    const f64 k = omega * omega / k_water_spectrum_g;
+    const f64 k = ripples ? water_capillary_k(omega) : omega * omega / k_water_spectrum_g;
     // The band's direction and spread: the wind sea's where it holds the band, the swell's where
     // the swell does (Donelan-Banner about each one's own peak), the arriving swell's where it does
     // (Goda's spreading at its distance's s_max).
@@ -743,12 +785,16 @@ inline WaterWaveGrid water_grid_on(WaterWaveGrid grid, f64 omega) noexcept {
   grid.hi *= std::exp(shift);
   return grid;
 }
-inline WaterWindRange water_wind_range(const WindDesc& w, f64 fetch_m) noexcept {
+// With `ripples` (W338 stage 1) the states carry the onset, and a wind sea of any height gives the
+// grid its bands: a light wind's is millimetres, under the 1 cm a sea needs without them.
+inline WaterWindRange water_wind_range(const WindDesc& w, f64 fetch_m,
+                                       bool ripples = false) noexcept {
   WaterWindRange r;
+  const f64 least_sea_m = ripples ? 0.0 : 0.01;
   f64 lo = 0.0;
   f64 hi = 0.0;
   const auto take = [&](const SeaState& s) {
-    if (s.sea_height_m > 0.01) {
+    if (s.sea_height_m > least_sea_m && s.sea_share > 0.0) {
       const f64 p = jonswap_peak(s.wind_m_s, s.sea_fetch_m);
       lo = lo > 0.0 ? std::min(lo, p) : p;
       hi = std::max(hi, p);
@@ -772,11 +818,11 @@ inline WaterWindRange water_wind_range(const WindDesc& w, f64 fetch_m) noexcept 
     if (s.height_m() > r.max_height_m) {
       r.max_state = s;
       r.max_height_m = s.height_m();
-      r.max_period_s = s.sea_height_m >= s.swell_height_m ? s.sea_period_s : s.swell_period_s;
+      r.max_period_s = s.drawn_sea_m() >= s.swell_height_m ? s.sea_period_s : s.swell_period_s;
     }
   };
   if (!w.sea_varies()) {
-    take(sea_state(w, 0.0, fetch_m));
+    take(sea_state(w, 0.0, fetch_m, ripples));
   } else {
     f64 span = 0.0;
     if (w.kind == WindKind::track) span = std::max(w.period_h, 1.0) * k_wind_hour_s;
@@ -784,7 +830,7 @@ inline WaterWindRange water_wind_range(const WindDesc& w, f64 fetch_m) noexcept 
     if (w.swell.varies()) span = std::max(span, std::max(w.swell.period_h, 1.0) * k_wind_hour_s);
     const u32 samples = 240;
     for (u32 i = 0; i < samples; ++i)
-      take(sea_state(w, span * (static_cast<f64>(i) + 0.5) / samples, fetch_m));
+      take(sea_state(w, span * (static_cast<f64>(i) + 0.5) / samples, fetch_m, ripples));
   }
   if (lo > 0.0) {
     r.grid.lo = k_water_band_low * lo;

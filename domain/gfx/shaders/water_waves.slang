@@ -149,12 +149,23 @@ struct WaterSum {
   float dropped;
 };
 
+// gfx::water_capillary_group_ratio (W338 stage 1): the group speed over the phase speed at k under
+// the capillary-gravity relation, (1 + 3B) / (2 (1 + B)) with B = (σ/ρ) k² / g, σ/ρ
+// gfx::k_water_tension.
+static const float k_water_tension_shader = 7.29e-5;  // gfx::k_water_tension, m³/s²
+float water_capillary_group_ratio(float k) {
+  const float b = k_water_tension_shader * k * k / 9.81;
+  return (1.0 + 3.0 * b) / (2.0 * (1.0 + b));
+}
+
 // One wave of a table at body-local p and the clock t: `share` scales it (the shore's calm), and
 // `young` is grown^(-4/3) - 1 where the sea is younger than the table's (0: as grown). A wave
 // shorter than twice the `footprint` (metres: a pixel's, or the mesh's spacing for the lift) is
-// left out, and whole at four times it.
+// left out, and whole at four times it. `capillary` (W338 stage 1; gfx::k_material_water_capillary,
+// gfx::k_water_surface_capillary): the table was drawn with the ripples, so the envelope moves at
+// the capillary-gravity relation's group speed over the crests', from the wave's own k.
 void water_wave_add(WaterWave wave, float2 p, float t, float footprint, float share, float young,
-                    inout WaterSum r) {
+                    bool capillary, inout WaterSum r) {
   if (!(wave.amplitude > 0.0)) return;
   const float lambda = k_water_two_pi / wave.k;
   const float keep = footprint > 0.0 ? clamp(lambda / (2.0 * footprint) - 1.0, 0.0, 1.0) : 1.0;
@@ -173,7 +184,11 @@ void water_wave_add(WaterWave wave, float2 p, float t, float footprint, float sh
   const float angle = k_water_two_pi * cyc;
   const float sn = sin(angle);
   const float cs = cos(angle);
-  const float cells = max(1.0, floor(wave.cycles / (2.0 * k_water_group_along) + 0.5));
+  // The envelope's cells a clock period (gfx::water_envelope_cells): its group travels `speed`
+  // halves of the crests' cycles, one without the ripples (gravity's, as before W338: cycles × 1
+  // is exact, so the cells are the bytes they were) and twice the relation's ratio with them.
+  const float speed = capillary ? 2.0 * water_capillary_group_ratio(wave.k) : 1.0;
+  const float cells = max(1.0, floor(wave.cycles * speed / (2.0 * k_water_group_along) + 0.5));
   const float2 across = float2(-dir.y, dir.x);
   const float inv_u = 1.0 / (lambda * k_water_group_along);
   const float inv_v = 1.0 / (lambda * k_water_group_across * crest);
@@ -250,6 +265,7 @@ static const float k_water_bank_park = 0.05;       // gfx::k_water_bank_park_m
 static const float k_water_mesh_inside = 0.8;      // gfx::k_water_mesh_inside
 static const uint k_water_surface_spectrum = 1u;   // gfx::k_water_surface_spectrum
 static const uint k_water_surface_open = 2u;       // gfx::k_water_surface_open
+static const uint k_water_surface_capillary = 4u;  // gfx::k_water_surface_capillary (W338)
 static const float k_water_train_deep_kd = 1.0;    // gfx::k_water_train_deep_kd
 static const float k_water_train_shallow_kd = 0.35;
 static const uint k_water_surface_waves = 16u;     // gfx::k_water_waves
@@ -537,8 +553,9 @@ WaterHeight water_height(WaterSurface* s, float2 p, WaterField f, float t, float
   if (w_off > 0.0 || dw != 0.0) {
     if ((s->flags & k_water_surface_spectrum) != 0) {
       const float young = pow(max(f.grown, 1e-4), -4.0 / 3.0) - 1.0;
+      const bool capillary = (s->flags & k_water_surface_capillary) != 0;
       for (uint i = 0; i < k_water_surface_waves; ++i)
-        water_wave_add(s->waves[i], p, t, wave_footprint, 1.0, young, off);
+        water_wave_add(s->waves[i], p, t, wave_footprint, 1.0, young, capillary, off);
     } else {
       for (uint i = 0; i < 4; ++i) {
         const float lambda = s->wavelength * k_water_length[i];

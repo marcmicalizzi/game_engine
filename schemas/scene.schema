@@ -1992,8 +1992,11 @@ struct WaterBody @version(6) {
 /// is not the points' long; a width, depth or discharge that is not positive; a negative slope,
 /// speed, Froude number or wet reach; an unknown flag; a head or a lip without its foot.
 ///
-/// Version 7 adds `derived_from`: what wrote a block that is not its author's own.
-struct WaterChannel @version(7) {
+/// Version 7 adds `derived_from`: what wrote a block that is not its author's own. Version 8 adds
+/// `bed_sigma_m` and `bed_grain_m`: the bed's clasts, which the draw stands waves over (W172);
+/// additive, both 0 when absent, so a version 7 block reads as itself with no clasts and an older
+/// block still walks to the sentence that refuses it.
+struct WaterChannel @version(8) @additive(8) {
   name: string
   /// The centreline, downstream, world positions; each point's y is the **water surface's**
   /// height there: the solved level. There is no second level.
@@ -2078,6 +2081,15 @@ struct WaterChannel @version(7) {
   /// that names an entry it does not, and solves every block that names none — whatever the
   /// block is called. Any writer of channels may declare itself here; no reader draws by it.
   derived_from: string @since(7)
+  /// **The bed's clasts under the water** (W172; docs/subsystems/water.md, "The surface over the
+  /// clasts"): the standard deviation of the bed's elevations about its mean, metres, and the
+  /// clasts' size across, metres (a D84). Both or neither, each >= 0. With both the draw stands
+  /// the waves a current raises over such a bed, at each pixel's depth and speed: a riffle is
+  /// broken and its reflection with it, a pool is not. 0, the default: none, and the channel is
+  /// drawn as before. No reader derives either from the other (the two are not tied by one ratio
+  /// across beds) or from `manning_n`.
+  bed_sigma_m: f32 = 0 @since(8) @unit(m)
+  bed_grain_m: f32 = 0 @since(8) @unit(m)
 }
 
 /// One bed of a formation's sequence (`Formation`; renderer.md, "Formation bands"; the grounding,

@@ -318,6 +318,7 @@ water resolve_class_water_tests.cpp 9  # b98-msvc-debug
 water shore_scene_tests.cpp 9  # b98-msvc-debug
 water dry_bank_scene_tests.cpp 6  # b98-msvc-debug
 water query_tests.cpp 6  # b98-msvc-debug
+water channel_relief_tests.cpp 5  # W172: b99-s4 msvc-debug with the device 4.3 s (2026-12-18); a riffle over flat ground, three loads
 water wind_street_tests.cpp 3  # b98-msvc-debug
 water live_body_shore_tests.cpp 2  # b98-msvc-debug
 water outline_tests.cpp 2  # b98-msvc-debug
@@ -333,6 +334,7 @@ water live_claim_trial_tests.cpp 1  # b98-msvc-debug
 water live_levels_tests.cpp 1  # b99-s5 msvc-debug: six CPU cases, 0.56 s, 2026-12-18
 water mesh_pin_tests.cpp 1  # b98-msvc-debug
 water outline_index_tests.cpp 1  # b98-msvc-debug
+water ripple_tests.cpp 1  # W338: b100-s4 msvc-debug, fifteen CPU cases, 0.77 s, 2026-12-19
 water tileset_ground_tests.cpp 1  # b98-msvc-debug
 engine_content tissue_tests.cpp 204  # b99c-msvc-debug
 engine_content flora_tests.cpp 95  # b99c-msvc-debug

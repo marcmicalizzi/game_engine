@@ -286,6 +286,10 @@ inline constexpr f64 k_water_mesh_inside = 0.8;
 // `WaterSurface::flags`.
 inline constexpr u32 k_water_surface_spectrum = 1u;  // the waves are the sixteen below
 inline constexpr u32 k_water_surface_open = 2u;      // open: the lift fades in from the outline
+// W338 stage 1 (water_spectrum.h, "ripples under a light wind"): the table was drawn with the
+// ripples, so each band's envelope moves at the capillary-gravity relation's group speed from its
+// own k (the material's `k_material_water_capillary` for the resolve).
+inline constexpr u32 k_water_surface_capillary = 4u;
 // The deep-water source of the arrival field: water at least this many deep-water peak wavelengths
 // over 2 pi deep (k0 d >= 1: tanh(1) = 0.76, where shoaling starts to matter) starts the train.
 inline constexpr f64 k_water_train_deep_kd = 1.0;
