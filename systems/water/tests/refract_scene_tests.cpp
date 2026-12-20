@@ -800,7 +800,8 @@ TEST_CASE("water eye: an eye in a closed body's water sees no open sea's plane")
   const Changes sea = changes(no_sea[0].frame, today[0].frame, ~0u);
   const Changes mended = changes(no_sea[0].frame, in_water[0].frame, ~0u);
   MESSAGE("under the pond: the sea's plane drawn on " << sea.changed << " pixels without the eye's "
-                                                      << "answer, " << mended.changed << " with it");
+                                                      << "answer, " << mended.changed
+                                                      << " with it");
   CHECK(today[0].frame.ids == no_sea[0].frame.ids);  // the plane is shading: no surface moves
   CHECK(sea.changed > 1000u);  // the floor below -3 m, drawn as the sea before the mend
   CHECK(in_water[0].frame.color == no_sea[0].frame.color);
