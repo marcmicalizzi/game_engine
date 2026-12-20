@@ -796,7 +796,16 @@ TEST_CASE("water eye: an eye in a closed body's water sees no open sea's plane")
   d.eye_water = EyeWater{};
   d.diagnose = gfx::k_resolve_diagnose_open_sea;
   shoot(device, tmp, d, 1, no_sea);
+  // From over the pond the pond's own surface is each floor pixel's surface, so the sea's test
+  // never reached it: the same pair the same bytes, with the mend as without it.
+  Shot above[1], above_no_sea[1];
+  d.eye = WorldPos{4.0, 1.5, 0.0};
+  d.target = WorldPos{-6.0, -5.0, 0.0};
+  shoot(device, tmp, d, 1, above_no_sea);
+  d.diagnose = 0;
+  shoot(device, tmp, d, 1, above);
   device.destroy();
+  CHECK(above[0].frame.color == above_no_sea[0].frame.color);
   const Changes sea = changes(no_sea[0].frame, today[0].frame, ~0u);
   const Changes mended = changes(no_sea[0].frame, in_water[0].frame, ~0u);
   MESSAGE("under the pond: the sea's plane drawn on " << sea.changed << " pixels without the eye's "
