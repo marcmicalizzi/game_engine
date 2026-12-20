@@ -1,12 +1,12 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "W369",
-  "reason": "W369 (2026-12-18): water.md gains the refraction's objects switch (what it changes, what else moves with it on, its estimated cost and its cases, and its place among the switches); gfx.md and renderer.md say the specialization limit is twelve and why",
+  "reason": "W369 (2026-12-18; on by default 2026-12-19): water.md gains the refraction's objects switch (what it changes, what else moves with it on, its estimated cost and its cases, its place among the switches, and that it is the default since the owner's answer); gfx.md and renderer.md say the specialization limit is twelve and why",
   "date": "2026-12-18",
   "by": "Marc Micalizzi",
   "deltas": {
     "page:docs/subsystems/renderer.md": 242,
     "page:docs/subsystems/gfx.md": 114,
-    "page:docs/subsystems/water.md": 3326
+    "page:docs/subsystems/water.md": 3594
   }
 }
