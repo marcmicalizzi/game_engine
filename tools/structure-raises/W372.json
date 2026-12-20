@@ -5,7 +5,6 @@
   "date": "2026-12-20",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/subsystems/flora.md": -6,
     "page:docs/subsystems/tileset.md": 54,
     "page:docs/subsystems/water_live.md": 2038
   }
