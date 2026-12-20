@@ -161,11 +161,14 @@ float water_capillary_group_ratio(float k) {
 // One wave of a table at body-local p and the clock t: `share` scales it (the shore's calm), and
 // `young` is grown^(-4/3) - 1 where the sea is younger than the table's (0: as grown). A wave
 // shorter than twice the `footprint` (metres: a pixel's, or the mesh's spacing for the lift) is
-// left out, and whole at four times it. `capillary` (W338 stage 1; gfx::k_material_water_capillary,
-// gfx::k_water_surface_capillary): the table was drawn with the ripples, so the envelope moves at
-// the capillary-gravity relation's group speed over the crests', from the wave's own k.
-void water_wave_add(WaterWave wave, float2 p, float t, float footprint, float share, float young,
-                    bool capillary, inout WaterSum r) {
+// left out, and whole at four times it. `kCapillary` 1 (W338 stage 1;
+// gfx::k_material_water_capillary, gfx::k_water_surface_capillary): the table was drawn with the
+// ripples, so the envelope moves at the capillary-gravity relation's group speed over the crests',
+// from the wave's own k. It is a compile-time argument, and a caller tests its bit once outside
+// its loop over the waves, so the body a wave runs with the bit clear is the one before W338,
+// operation for operation.
+void water_wave_add<let kCapillary : int>(WaterWave wave, float2 p, float t, float footprint,
+                                          float share, float young, inout WaterSum r) {
   if (!(wave.amplitude > 0.0)) return;
   const float lambda = k_water_two_pi / wave.k;
   const float keep = footprint > 0.0 ? clamp(lambda / (2.0 * footprint) - 1.0, 0.0, 1.0) : 1.0;
@@ -184,11 +187,14 @@ void water_wave_add(WaterWave wave, float2 p, float t, float footprint, float sh
   const float angle = k_water_two_pi * cyc;
   const float sn = sin(angle);
   const float cs = cos(angle);
-  // The envelope's cells a clock period (gfx::water_envelope_cells): its group travels `speed`
-  // halves of the crests' cycles, one without the ripples (gravity's, as before W338: cycles × 1
-  // is exact, so the cells are the bytes they were) and twice the relation's ratio with them.
-  const float speed = capillary ? 2.0 * water_capillary_group_ratio(wave.k) : 1.0;
-  const float cells = max(1.0, floor(wave.cycles * speed / (2.0 * k_water_group_along) + 0.5));
+  // The envelope's cells a clock period (gfx::water_envelope_cells): its group travels half the
+  // crests' cycles without the ripples (gravity's, as before W338) and `speed` halves of them,
+  // twice the relation's ratio, with them.
+  float cells = max(1.0, floor(wave.cycles / (2.0 * k_water_group_along) + 0.5));
+  if (kCapillary != 0) {
+    const float speed = 2.0 * water_capillary_group_ratio(wave.k);
+    cells = max(1.0, floor(wave.cycles * speed / (2.0 * k_water_group_along) + 0.5));
+  }
   const float2 across = float2(-dir.y, dir.x);
   const float inv_u = 1.0 / (lambda * k_water_group_along);
   const float inv_v = 1.0 / (lambda * k_water_group_across * crest);
@@ -553,9 +559,14 @@ WaterHeight water_height(WaterSurface* s, float2 p, WaterField f, float t, float
   if (w_off > 0.0 || dw != 0.0) {
     if ((s->flags & k_water_surface_spectrum) != 0) {
       const float young = pow(max(f.grown, 1e-4), -4.0 / 3.0) - 1.0;
-      const bool capillary = (s->flags & k_water_surface_capillary) != 0;
-      for (uint i = 0; i < k_water_surface_waves; ++i)
-        water_wave_add(s->waves[i], p, t, wave_footprint, 1.0, young, capillary, off);
+      // W338: the capillary bit is tested once here, not once a wave (`water_wave_add`).
+      if ((s->flags & k_water_surface_capillary) != 0) {
+        for (uint i = 0; i < k_water_surface_waves; ++i)
+          water_wave_add<1>(s->waves[i], p, t, wave_footprint, 1.0, young, off);
+      } else {
+        for (uint i = 0; i < k_water_surface_waves; ++i)
+          water_wave_add<0>(s->waves[i], p, t, wave_footprint, 1.0, young, off);
+      }
     } else {
       for (uint i = 0; i < 4; ++i) {
         const float lambda = s->wavelength * k_water_length[i];

@@ -203,8 +203,14 @@ float3 water_normal_spectrum(WaterWave* waves, float2 p, float time, float footp
                              bool capillary, out float dropped) {
   WaterSum sum = (WaterSum)0;
   const float calm = clamp(depth / k_water_calm_depth, 0.0, 1.0);
-  for (uint i = 0; i < k_water_waves; ++i)
-    water_wave_add(waves[i], p, time, footprint, calm, 0.0, capillary, sum);
+  // W338: the capillary bit is tested once here, not once a wave (`water_wave_add`).
+  if (capillary) {
+    for (uint i = 0; i < k_water_waves; ++i)
+      water_wave_add<1>(waves[i], p, time, footprint, calm, 0.0, sum);
+  } else {
+    for (uint i = 0; i < k_water_waves; ++i)
+      water_wave_add<0>(waves[i], p, time, footprint, calm, 0.0, sum);
+  }
   dropped = sum.dropped;
   return normalize(float3(-sum.grad.x, 1.0 - min(sum.lift, k_water_max_lift), -sum.grad.y));
 }
