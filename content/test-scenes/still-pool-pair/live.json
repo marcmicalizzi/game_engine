@@ -17,8 +17,8 @@
   "instances": [
     {"mesh": 0, "name": "oak on the far bank", "translation": [6.0, 0.0, 7.0], "ground": true, "yaw_deg": 20},
     {"mesh": 1, "name": "spruce on the far bank's east", "translation": [9.5, 0.0, 2.0], "ground": true, "yaw_deg": 250},
-    {"mesh": 1, "name": "spruce on the far bank's north", "translation": [1.0, 0.0, 10.0], "ground": true, "yaw_deg": 30, "scale": [0.9, 0.9, 0.9]},
-    {"mesh": 2, "name": "young spruce north-west", "translation": [-4.5, 0.0, 9.0], "ground": true, "yaw_deg": 170},
+    {"mesh": 1, "name": "spruce on the far bank's south", "translation": [1.0, 0.0, 10.0], "ground": true, "yaw_deg": 30, "scale": [0.9, 0.9, 0.9]},
+    {"mesh": 2, "name": "young spruce south-west", "translation": [-4.5, 0.0, 9.0], "ground": true, "yaw_deg": 170},
     {"mesh": 2, "name": "young spruce east", "translation": [10.0, 0.0, -3.5], "ground": true, "yaw_deg": 80, "scale": [0.8, 0.8, 0.8]}
   ],
   "terrain": {

@@ -1,3 +1,3 @@
-{"format":"engine.camera-path.v1","name":"Low on the south-west shore, aimed where the far bank's mirror image meets its shore under the oak","fps":60,"znear":0.1,
+{"format":"engine.camera-path.v1","name":"Low on the north-west shore, aimed where the far bank's mirror image meets its shore under the oak","fps":60,"znear":0.1,
  "keys":[{"time":0,"position":[-5,0.9,-5],"target":[4.6,-0.25,4.6]},
          {"time":600,"position":[-5,0.9,-5],"target":[4.6,-0.25,4.6]}]}
