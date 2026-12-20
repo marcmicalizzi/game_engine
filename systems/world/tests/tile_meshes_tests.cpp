@@ -1825,14 +1825,19 @@ TEST_CASE("tile meshes: the waiting bytes stay within the cap, and the nearest a
 namespace {
 
 // A walk on which first builds arrive every commit (R223, the case below). Nine rocks shut out
-// standing at (0, 0) with whole updates and shelved; one budgeted step, still shut, to (2, 0)'s
-// centre, where columns 2 and 3 enter (six first builds) and columns -1 and 0 leave; then the room
-// opens and the walker steps between 1.4 and 2.0 tiles along x, so column 0 and column 3 enter and
-// leave by turns — one first build and then three, every commit — while (1, 0), whose rock is
-// shelved, is the nearest tile or 32 m off. Whether (1, 0) is drawn after each opened commit.
+// standing at (0, 0) with whole updates and shelved; then the room opens with a budgeted jump to
+// (2, 0)'s centre, where columns 2 and 3 enter and columns -1 and 0 leave. A first build is
+// collected in the commit it is built in, so that commit holds six first builds waiting when it
+// asks: (2, 0)'s, the nearest, is admitted first, and (1, 0) — shelved, 32 m off, first of the
+// 32 m tiles since tile keys order by x — is asked next with the other five still waiting. Then
+// the walker steps between 1.4 and 2.0 tiles along x: (0, 0) enters at 1.4 and (3, -1) and (3, 1)
+// at 2.0 (the ring keeps a tile to 1.15 of its radius, so (3, 0) stays), one first build and then
+// two every commit, the ring holding eight tiles and nine, while (1, 0) is the nearest or 32 m
+// off. Whether (1, 0) is drawn after the jump and after each step; the in-commit peak of the
+// jump's waiting bytes.
 struct FirstBuildsWalk {
   Vector<u8> near_drawn;
-  u64 peak = 0;          // host bytes waiting within a budgeted commit, first builds included
+  u64 jump_peak = 0;     // host bytes waiting within the jump's commit, first builds included
   u64 rebuild_peak = 0;  // the builds again started and not yet admitted
   u32 violations = 0;
 };
@@ -1856,15 +1861,15 @@ FirstBuildsWalk first_builds_walk(const renderer::SceneData& scene, u64 cap) {
   const TileMeshStats& s = placements.meshes().stats();
   REQUIRE(s.resident == 0);
   REQUIRE(s.shelved >= 3);  // column 1's among them: nothing went in
-  step(world, placements, at(2.0, 0), tick++, 64);
-  REQUIRE(s.resident == 0);
   told.most = ~0u;
   FirstBuildsWalk out;
+  step(world, placements, at(2.0, 0), tick++, 64);  // the jump
+  out.jump_peak = s.commit_host_bytes_peak;
+  out.near_drawn.push_back(placements.tile_instances(TileCoord{1, 0}).empty() ? 0 : 1);
   for (u32 k = 0; k < 8; ++k) {
     step(world, placements, at(k % 2 == 0 ? 1.4 : 2.0, 0), tick++, 64);
     out.near_drawn.push_back(placements.tile_instances(TileCoord{1, 0}).empty() ? 0 : 1);
   }
-  out.peak = s.host_bytes_peak_budgeted;
   out.rebuild_peak = s.rebuild_bytes_peak;
   out.violations = told.violations;
   return out;
@@ -1873,12 +1878,14 @@ FirstBuildsWalk first_builds_walk(const renderer::SceneData& scene, u64 cap) {
 }  // namespace
 
 // R223 (world.md, "A withheld mesh is let go and built again", the taking bounded): the cap counts
-// builds again alone, so first builds arriving faster than the allowance drains them never keep
-// the nearest tile's shelved rock from being built again. With a cap of one rock — the tightest
-// there is — (1, 0) is drawn after exactly the commits it is drawn after with no cap. Counting
-// first builds against the cap, as the first draft did, put its build again off from the first
-// opened commit for as long as the six first builds collected there, and those arriving behind
-// them, held more than the cap: the premise below, that the waiting bytes pass the cap.
+// builds again alone, so first builds waiting for the allowance never keep the nearest tile's
+// shelved rock from being built again. With a cap of one rock — the tightest there is — (1, 0)'s
+// build again starts in the jump's commit, it is admitted in the next, the first step's, as with
+// no cap, and it is drawn after exactly the commits it is drawn after with no cap. The premise is
+// read at the commit (1, 0) is asked: the jump's waiting bytes pass two rocks, so with (2, 0)'s
+// admitted ahead of it more than the cap still waits. Counted against the cap, those first builds
+// would put (1, 0)'s build again off at the jump, and it could be drawn after the second step at
+// the soonest.
 TEST_CASE("tile meshes: first builds arriving every commit never hold the nearest build again") {
   test::TempDir tmp{"engine_world_tile_meshes_first_builds"};
   const renderer::SceneData scene = scene_of(tmp, R"({"reach":6,"n":10})");
@@ -1886,12 +1893,13 @@ TEST_CASE("tile meshes: first builds arriving every commit never hold the neares
   REQUIRE(largest > 0);
   const FirstBuildsWalk uncapped = first_builds_walk(scene, 0);
   const FirstBuildsWalk capped = first_builds_walk(scene, largest);
-  REQUIRE(uncapped.peak > largest);  // the first builds alone wait past the cap
-  REQUIRE(capped.peak > largest);
+  REQUIRE(uncapped.jump_peak > 2 * largest);  // past the cap with any one rock admitted
+  REQUIRE(capped.jump_peak > 2 * largest);
   REQUIRE(uncapped.near_drawn.size() == capped.near_drawn.size());
+  CHECK(capped.near_drawn[0] == 0);  // built again in the jump's commit, not yet in
+  CHECK(capped.near_drawn[1] == 1);  // admitted at the first step, the nearest tile
   for (u32 k = 0; k < uncapped.near_drawn.size(); ++k)
     CHECK(capped.near_drawn[k] == uncapped.near_drawn[k]);
-  CHECK(uncapped.near_drawn.back() == 1);
   CHECK(capped.rebuild_peak <= largest);  // one build again at a time, or alone
   CHECK(uncapped.violations + capped.violations == 0);
 }
