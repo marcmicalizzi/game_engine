@@ -1,10 +1,12 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "W373",
-  "reason": "W373: the grounding page the row links gains its section, Still water baked and live: the three causes, what the code says the arms do differently, what the live arm is and what a live area adds, the fixture and how it parts the terms with no resolve line, the third arm (a live area made at its level, held to the written state at tick 0 and stepped to show it stays at rest) and the empty table the first runs fill",
+  "reason": "W373: the grounding page the row links gains its section, Still water baked and live: the three causes, what the code says the arms do differently, what the live arm is and what a live area adds, the fixture and how it parts the terms with no resolve line, the third arm (a live area made at its level, held to the written state at tick 0 and stepped to show it stays at rest) and the empty table the first runs fill; then the shore fade behind renderer.water.shore_fade, said where the fade is (water.md, The shore), in the resolve family's constants (renderer.md) and as the fourth thing the still pair parts, with its empty table (the grounding page)",
   "date": "2026-12-20",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/experiments/live-water-surface-grounding.md": 10179
+    "page:docs/subsystems/renderer.md": 414,
+    "page:docs/subsystems/water.md": 4467,
+    "page:docs/experiments/live-water-surface-grounding.md": 12444
   }
 }

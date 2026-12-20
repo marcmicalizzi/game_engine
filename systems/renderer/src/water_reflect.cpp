@@ -40,6 +40,18 @@ tunables::Float water_live_relief{
     "terrain layer's entry at the load, which thin live water's film takes as the depth it is "
     "whole at in place of 2 mm, so a film thinner than the grains stand draws wet ground and not "
     "yet the sheet; 0 packs none (water.md, Thin live water on the ground; R273)"};
+// W373: the three answers in the order of `gfx::k_water_shore_fade_*`, so a choice's index is the
+// specialization constant's value.
+enum class WaterShoreFade : u32 { Baked, Both, Neither };
+constexpr const char* k_water_shore_fade_choices[] = {"baked", "both", "neither"};
+tunables::Enum<WaterShoreFade> water_shore_fade{
+    "renderer.water.shore_fade", WaterShoreFade::Baked, k_water_shore_fade_choices,
+    "Which still water fades its top in from the waterline, two looks the owner judges on "
+    "pictures, read when the renderer is made (a value off the default is its own resolve "
+    "pipelines): baked, the default, fades a baked body's reflection in over its shore_m and a "
+    "live body's not at all; both fades a live body's too, from the state's waterline; neither "
+    "fades no still body's, its top whole past the last 3 cm of depth (water.md, The shore; "
+    "W373)"};
 
 }  // namespace
 
@@ -83,6 +95,18 @@ u32 water_reflect_lite_word() noexcept {
     case WaterReflectLite::Root: return gfx::k_resolve_diagnose_water_reflect_lite_root;
   }
   return 0u;
+}
+
+u32 water_shore_fade_tunable() noexcept {
+  static_assert(static_cast<u32>(WaterShoreFade::Both) == gfx::k_water_shore_fade_both);
+  static_assert(static_cast<u32>(WaterShoreFade::Neither) == gfx::k_water_shore_fade_neither);
+  return static_cast<u32>(water_shore_fade.get());
+}
+
+void water_shore_fade_specialize(gfx::Specialization& spec, bool water) noexcept {
+  const u32 value = water_shore_fade_tunable();
+  if (water && value != gfx::k_water_shore_fade_baked)
+    spec.set(gfx::k_spec_water_shore_fade, value);
 }
 
 f32 water_live_relief_tunable_m() noexcept {

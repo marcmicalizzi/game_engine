@@ -276,6 +276,25 @@ The literature, for its part, says **this** water over **this** dark soil should
 | 0.7 m | settled against baked, the whole | | | | — |
 | 0.7 m | settled against written, the whole | | | | — |
 
+**The fade, the fourth thing the pair parts** (2026-12-20; written, not yet compiled or run). The code's own reading above names the baked body's shore fade as the largest difference of the third cause, and the owner judges on pictures which water should take it (2026-12-20): so `renderer.water.shore_fade` builds both answers beside today's ([water](../subsystems/water.md#the-shore)): `baked`, the default and today's picture; `both`, a live body fading as a baked one does, from the state's waterline; `neither`, no still body fading, the top whole past the last 3 cm of depth. The fade is not the surface's physics — a surface mirrors by its angle alone whatever the depth under it, and what depth changes is the light from the bed — but a device that hid a flat mesh's line; which look is kept is the owner's, and no value is called chosen here. The pair draws each value: at `both` the baked arm is its default bytes and the live arm moves; at `neither` the live arm is its default bytes and the baked arm moves (both asserted), and how near the arms come is printed, over interior pixels, for the whole picture and the reflection alone; beside `neither` the baked draw with `shore_m` 0.01 at the default is printed as a reading. The pictures for judging are taken in `content/test-scenes/still-pool-pair` ([README](../../content/test-scenes/still-pool-pair/README.md)), six viewpoints, each baked and live at each value.
+
+| Depth | Value | Draw | Mean | Largest | Share past 8 codes |
+|---|---|---|---|---|---|
+| 0.25 m | baked (default) | the whole picture | | | |
+| 0.25 m | baked (default) | the reflection alone | | | |
+| 0.25 m | both | the whole picture | | | |
+| 0.25 m | both | the reflection alone | | | |
+| 0.25 m | neither | the whole picture | | | |
+| 0.25 m | neither | the reflection alone | | | |
+| 0.25 m | baked (default) | the whole, the baked `shore_m` 0.01 | | | |
+| 0.7 m | baked (default) | the whole picture | | | |
+| 0.7 m | baked (default) | the reflection alone | | | |
+| 0.7 m | both | the whole picture | | | |
+| 0.7 m | both | the reflection alone | | | |
+| 0.7 m | neither | the whole picture | | | |
+| 0.7 m | neither | the reflection alone | | | |
+| 0.7 m | baked (default) | the whole, the baked `shore_m` 0.01 | | | |
+
 ## Sources
 
 - Allmaras, R. R. and others (1966). Total porosity and random roughness of the interrow zone as influenced by tillage. USDA Conservation Research Report 7 (excerpt; the random-roughness index).

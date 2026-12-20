@@ -1604,10 +1604,16 @@ float3 water_pixel(ResolveParams* params, SceneGeometry geo, InstanceDesc instan
     // (`k_channel_shore_depth`: 2 cm of water mirrors the sky as a metre does).
     n = live_read ? water_sheet_normal(float3(0.0, 1.0, 0.0), live_slope, 1.0)
                   : (dot(s.normal, s.geometric) < 0.0 ? -s.normal : s.normal);
-    w.shore = 1.0;
+    // W373 `both` (`renderer.water.shore_fade`): the top fades in over the body's own `shore_m` as
+    // a baked body's does, from the state's waterline: the state's depth over the drawn ground's
+    // slope, the map lifted to the pixel's own surface (`map.lift`), so wherever the state stands.
+    // The smaller of that and the film's weight, so the waterline's millimetres stay the film's.
+    const bool fade = k_water_shore_fade == 1u && has_map;
+    if (!fade) w.shore = 1.0;
     if (live_dropped > 0.0) w.roughness = water_roughness(w.roughness, live_dropped);  // R273
     edge = resolve_water_live() ? water_live_film(depth)
                                 : clamp(depth / k_channel_shore_depth, 0.0, 1.0);
+    if (fade) edge = min(edge * w.shore, water_shore_distance(map, local.xz, depth));
     if (!(depth > 0.0)) bared_wet = 1.0;
   } else {
   // The body's record of a wind or a tide (S94; water.md, "The shore"), found by its material, and
@@ -1742,6 +1748,12 @@ float3 water_pixel(ResolveParams* params, SceneGeometry geo, InstanceDesc instan
       foam = water_foam(w, foam_m, local.xz, edge, params->water_time_s, footprint);
     }
   }
+  // W373 `neither` (`renderer.water.shore_fade`): a still body's top is whole wherever it has water
+  // but its last `k_channel_shore_depth`, as a live body's is with no film read; the foam above kept
+  // the distance. An open body's plane and a lifted body's sheet already reflect to their edge.
+  if (k_water_shore_fade == 2u && (material.flags & k_material_water_open) == 0 &&
+      swash.surface == 0)
+    edge = w.shore * clamp(depth / k_channel_shore_depth, 0.0, 1.0);
   // A fall's plunge into this body (k_material_water_plunge; water.md, "The plunge"; S98).
   white = water_plunge_foam(geo.materials, index, material.flags, local.xz,
                             params->water_time_s, footprint, w.seed);

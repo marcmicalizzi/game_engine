@@ -22,12 +22,17 @@
 #include <core/math/world.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/display.h>
+#include <domain/gfx/pipeline.h>
+#include <domain/gfx/resolve_classes.h>
+#include <domain/gfx/visibility_resolve.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/scene.h>
+#include <systems/renderer/scene_pipeline_list.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/settings.h>
+#include <systems/renderer/water_reflect.h>
 
 #include <doctest/doctest.h>
 #include <test_device.h>
@@ -37,6 +42,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -708,6 +714,235 @@ TEST_CASE("water still pair: baked and live at rest, term by term, at 0.25 m") {
 
 TEST_CASE("water still pair: baked and live at rest, term by term, at 0.7 m") {
   compare(-k_basin_depth + 0.7, "0.7 m");
+}
+
+// ---- W373: the shore fade behind `renderer.water.shore_fade` ----------------------------------
+// A baked body's top fades in over its `shore_m` from the map's waterline and a live body's does
+// not (water.md, "The shore"). The setting builds both answers beside today's: `both` fades the
+// live body's too, `neither` fades no still body's. Its default is today's picture, held here three
+// ways: the pipelines' words carry nothing at the default; the setting never touched and set to
+// `baked` by name draw the same bytes; each other value leaves the arm it does not touch at its
+// default bytes and moves the one it does. How near the two arms come under each value is printed,
+// never pinned: the owner judges the looks on pictures.
+
+namespace {
+
+// The setting held at `value` while this lives, and what it found put back after; a null `value`
+// holds nothing, so the draws take whatever the process holds (the case requires the default).
+struct FadeHeld {
+  tunables::Tunable* tunable = nullptr;
+  std::string previous;
+  explicit FadeHeld(const char* value) {
+    if (value == nullptr) return;
+    tunable = tunables::find("renderer.water.shore_fade");
+    REQUIRE(tunable != nullptr);
+    tunable->append_value(previous);
+    REQUIRE(tunable->set_from_text(value));
+  }
+  ~FadeHeld() {
+    if (tunable != nullptr) (void)tunable->set_from_text(previous);
+  }
+  FadeHeld(const FadeHeld&) = delete;
+  FadeHeld& operator=(const FadeHeld&) = delete;
+};
+
+// The value `gfx::k_spec_water_shore_fade` has in `spec`, or ~0 where it is not set.
+u32 shore_fade_in(const gfx::Specialization& spec) {
+  for (u32 i = 0; i < spec.count; ++i)
+    if (spec.ids[i] == gfx::k_spec_water_shore_fade) return spec.values[i];
+  return ~0u;
+}
+
+// One value's draws: each arm whole, and each arm's reflection alone (the pair's SurfaceOnly).
+struct FadeShots {
+  Shot baked, live, baked_surface, live_surface;
+};
+constexpr u32 k_draw_baked = 1u;
+constexpr u32 k_draw_live = 2u;
+constexpr u32 k_draw_baked_surface = 4u;
+constexpr u32 k_draw_live_surface = 8u;
+
+// Draws the arms `which` names with the setting at `value` (null: untouched), from scenes loaded
+// while it is held, since the resolve's pipelines are chosen at the load's early compile and made
+// at `SceneRenderer::create`.
+void shoot_fade(gfx::Device& device, const test::TempDir& tmp, const char* value, f64 level,
+                const State& state, u32 which, FadeShots& out) {
+  const FadeHeld held(value);
+  const Arm arms[4] = {Arm::Baked, Arm::Live, Arm::Baked, Arm::Live};
+  Shot* shots[4] = {&out.baked, &out.live, &out.baked_surface, &out.live_surface};
+  for (u32 i = 0; i < 4; ++i) {
+    if ((which & (1u << i)) == 0) continue;
+    SceneData data;
+    load(tmp, arms[i], i < 2 ? Variant::Whole : Variant::SurfaceOnly, level, data);
+    shoot(device, data, arms[i] == Arm::Live ? &state : nullptr, level, *shots[i]);
+  }
+}
+
+// The pixels whose display codes or exposed light differ, byte for byte, between two draws.
+u32 changed_pixels(const Shot& a, const Shot& b) {
+  u32 changed = 0;
+  for (u32 p = 0; p < k_width * k_height; ++p) {
+    const f32* x = a.light.light.data() + u64{p} * 3u;
+    const f32* y = b.light.light.data() + u64{p} * 3u;
+    const bool differs = code_step(a.codes, b.codes, p) != 0 || std::memcmp(x, y, 12) != 0;
+    changed += differs ? 1u : 0u;
+  }
+  return changed;
+}
+
+// Ground standing over the level by `k_off_band_m`, compared between the two arms: how many such
+// pixels there are and how many of them differ (the pair's own off-water check).
+u32 off_water_changed(const Shot& baked, const Shot& live, f64 level, u32& off) {
+  u32 changed = 0;
+  off = 0;
+  for (u32 p = 0; p < k_width * k_height; ++p) {
+    if (is_water(baked, p) || is_water(live, p)) continue;
+    f64 q[3];
+    if (!point_of(baked, p, level, q) || !(q[1] > level + k_off_band_m)) continue;
+    ++off;
+    changed += code_step(baked.codes, live.codes, p) != 0 ? 1u : 0u;
+  }
+  return changed;
+}
+
+void compare_fade(f64 level, const char* label) {
+  const ObjectsHeld objects_held;
+  REQUIRE_MESSAGE(water_shore_fade_tunable() == gfx::k_water_shore_fade_baked,
+                  "renderer.water.shore_fade is not at its default when the case starts");
+  const test::TempDir tmp("water_still_pool_fade");
+  gfx::Device device;
+  std::string why;
+  if (!device.create(renderer_test::device_options(), &why)) {
+    MESSAGE("renderer unavailable here: " << why);
+    return;
+  }
+  if (!device.features().buffer_int64_atomics) {
+    MESSAGE("no 64-bit buffer atomics here");
+    device.destroy();
+    return;
+  }
+  FadeShots untouched, by_name, both, neither;
+  Shot unfaded;
+  {
+    SceneData l_whole;
+    load(tmp, Arm::Live, Variant::Whole, level, l_whole);
+    const State state = still_state(l_whole, level);
+    const u32 wholes = k_draw_baked | k_draw_live;
+    shoot_fade(device, tmp, nullptr, level, state,
+               wholes | k_draw_baked_surface | k_draw_live_surface, untouched);
+    shoot_fade(device, tmp, "baked", level, state, wholes, by_name);
+    shoot_fade(device, tmp, "both", level, state, wholes | k_draw_live_surface, both);
+    shoot_fade(device, tmp, "neither", level, state, wholes | k_draw_baked_surface, neither);
+    SceneData b_unfaded;
+    load(tmp, Arm::Baked, Variant::NoShoreFade, level, b_unfaded);
+    shoot(device, b_unfaded, nullptr, level, unfaded);
+  }
+  device.destroy();
+  if (!untouched.baked.drawn || !untouched.live.drawn) return;
+
+  // **Asserted: what the construction makes true.** The default by name is the untouched setting;
+  // each value leaves the arm it does not touch at its default bytes and moves the other; ground
+  // over the level stays the same bytes in both arms.
+  const u32 name_baked = changed_pixels(untouched.baked, by_name.baked);
+  const u32 name_live = changed_pixels(untouched.live, by_name.live);
+  const u32 both_baked = changed_pixels(untouched.baked, both.baked);
+  const u32 both_live = changed_pixels(untouched.live, both.live);
+  const u32 neither_baked = changed_pixels(untouched.baked, neither.baked);
+  const u32 neither_live = changed_pixels(untouched.live, neither.live);
+  u32 off_both = 0, off_neither = 0;
+  const u32 off_both_changed = off_water_changed(both.baked, both.live, level, off_both);
+  const u32 off_neither_changed =
+      off_water_changed(neither.baked, neither.live, level, off_neither);
+  MESSAGE(std::string(label) << ": pixels moved from the untouched setting, baked and live: by "
+                             << "name " << name_baked << " and " << name_live << ", both "
+                             << both_baked << " and " << both_live << ", neither "
+                             << neither_baked << " and " << neither_live << "; ground over the "
+                             << "level changed between the arms " << off_both_changed << " of "
+                             << off_both << " (both), " << off_neither_changed << " of "
+                             << off_neither << " (neither)");
+  CHECK(name_baked == 0u);
+  CHECK(name_live == 0u);
+  CHECK(both_baked == 0u);
+  CHECK(both_live > 0u);
+  CHECK(neither_live == 0u);
+  CHECK(neither_baked > 0u);
+  CHECK(off_both > 2000u);
+  CHECK(off_both_changed == 0u);
+  CHECK(off_neither > 2000u);
+  CHECK(off_neither_changed == 0u);
+
+  // **Printed, not pinned: how near the arms come under each value**, interior pixels, the pair's
+  // three numbers. The arm a value does not touch is drawn once, at the default (its bytes are the
+  // same under the value, above and by construction for the reflection alone).
+  print_codes("the whole picture, at the default", untouched.baked, untouched.live, label);
+  print_codes("the whole picture, at both", untouched.baked, both.live, label);
+  print_codes("the whole picture, at neither", neither.baked, untouched.live, label);
+  if (untouched.baked_surface.drawn && untouched.live_surface.drawn) {
+    print_codes("the reflection alone, at the default", untouched.baked_surface,
+                untouched.live_surface, label);
+    if (both.live_surface.drawn)
+      print_codes("the reflection alone, at both", untouched.baked_surface, both.live_surface,
+                  label);
+    if (neither.baked_surface.drawn)
+      print_codes("the reflection alone, at neither", neither.baked_surface,
+                  untouched.live_surface, label);
+  }
+  if (unfaded.drawn)
+    print_codes("the whole, the baked shore_m 0.01, at the default", unfaded, untouched.live,
+                label);
+}
+
+}  // namespace
+
+TEST_CASE("water still pair: the shore fade keys the water pipelines only off its default (W373)") {
+  const ObjectsHeld objects_held;
+  REQUIRE(gfx::k_resolve_class_water_mask != 0u);
+  ScenePipelineFacts wet;
+  wet.water = true;
+  const ScenePipelineFacts dry;
+  u32 counts[2] = {0u, 0u};  // the default's word, untraced and traced
+  {
+    const FadeHeld held("baked");
+    CHECK(water_shore_fade_tunable() == gfx::k_water_shore_fade_baked);
+    for (u32 traced = 0; traced < 2; ++traced) {
+      const ResolvePipelineChoice choice = resolve_pipeline_choice(wet, traced != 0, 0);
+      CHECK(shore_fade_in(choice.specialization) == ~0u);
+      counts[traced] = choice.specialization.count;
+    }
+    for (u32 c = 0; c < gfx::k_resolve_classes; ++c) {
+      gfx::Specialization folded;
+      water_shore_fade_specialize(folded, (gfx::k_resolve_class_water_mask & (1u << c)) != 0);
+      CHECK(folded.count == 0u);
+    }
+  }
+  const char* values[2] = {"both", "neither"};
+  const u32 words[2] = {gfx::k_water_shore_fade_both, gfx::k_water_shore_fade_neither};
+  for (u32 v = 0; v < 2; ++v) {
+    const FadeHeld held(values[v]);
+    CHECK(water_shore_fade_tunable() == words[v]);
+    for (u32 traced = 0; traced < 2; ++traced) {
+      // Every water module declares it, traced or not (W369's constant is the traced ones' alone).
+      const ResolvePipelineChoice choice = resolve_pipeline_choice(wet, traced != 0, 0);
+      CHECK(shore_fade_in(choice.specialization) == words[v]);
+      CHECK(choice.specialization.count == counts[traced] + 1u);
+      const ResolvePipelineChoice no_water = resolve_pipeline_choice(dry, traced != 0, 0);
+      CHECK(shore_fade_in(no_water.specialization) == ~0u);
+    }
+    for (u32 c = 0; c < gfx::k_resolve_classes; ++c) {
+      const bool water_class = (gfx::k_resolve_class_water_mask & (1u << c)) != 0;
+      gfx::Specialization folded;
+      water_shore_fade_specialize(folded, water_class);
+      CHECK(shore_fade_in(folded) == (water_class ? words[v] : ~0u));
+    }
+  }
+}
+
+TEST_CASE("water still pair: the shore fade's three values against each arm's default at 0.25 m") {
+  compare_fade(-k_basin_depth + 0.25, "0.25 m");
+}
+
+TEST_CASE("water still pair: the shore fade's three values against each arm's default at 0.7 m") {
+  compare_fade(-k_basin_depth + 0.7, "0.7 m");
 }
 
 #endif  // ENGINE_WATER_TESTS_DUNES

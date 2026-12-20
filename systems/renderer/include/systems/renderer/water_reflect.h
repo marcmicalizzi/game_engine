@@ -33,6 +33,7 @@
 
 #include <core/base/types.h>
 #include <core/math/math.h>
+#include <domain/gfx/pipeline.h>
 #include <systems/renderer/caster_volume.h>
 
 namespace engine::renderer {
@@ -73,5 +74,17 @@ u32 water_reflect_lite_word() noexcept;
 // live water's film to take its knee at, read when a scene is loaded; 0 packs none. A stand-in
 // for each layer's own relief until a layer declares one, there to be looked at before it is kept.
 f32 water_live_relief_tunable_m() noexcept;
+
+// `renderer.water.shore_fade` (`baked`; roadmap W373; water.md, "The shore"): which still water
+// fades its top in from the waterline, as the value of `gfx::k_spec_water_shore_fade` —
+// `gfx::k_water_shore_fade_baked` (0, the default), `..._both` or `..._neither`. Read when the
+// renderer is made; set on a pipeline's word only off the default, so the default is the pipeline
+// made before W373.
+u32 water_shore_fade_tunable() noexcept;
+
+// Sets `gfx::k_spec_water_shore_fade` on `spec` to that value where `water` and the value is not
+// the default, and leaves `spec` as it was otherwise: the one rule `resolve_pipeline_choice` (the
+// scene's water) and the class fold (a water class) both take.
+void water_shore_fade_specialize(gfx::Specialization& spec, bool water) noexcept;
 
 }  // namespace engine::renderer
