@@ -303,7 +303,7 @@ cover and not bare ground the cell places a second patch beneath the edge's, tha
 thinned evenly to it, with the cell's id (G282, [a step between two
 covers](../experiments/grass-sward.md#a-step-between-two-covers)).
 `paint_blocks` (G308 stage 1, off: no renderer reads a block yet) lays an uneven cell's paint in a
-block of 12.5 cm texels instead ([brush paint](../experiments/sward-brush-paint.md#stage-1-as-built-batch-100)).
+block of 12.5 cm texels instead ([brush paint](../experiments/sward-brush-paint.md#stage-1-as-built-2026-12-19)).
 The finite lattice gives collision-free nonzero u32 IDs, one a cell (the cover beneath an edge
 shares its cell's); windows exceeding that ID space are refused. **Ring 0 places each patch twice** (G136, 2026-11-08): its near form, named
 `k_handoff_near`, and after every near form its card, `k_handoff_far`, at the same place and turn
