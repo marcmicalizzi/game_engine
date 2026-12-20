@@ -304,7 +304,7 @@ renderer terrain_rings_tests.cpp 1  # b98-msvc-debug
 renderer tile_layout_tests.cpp 1  # b98-msvc-debug
 renderer vertex_id_tests.cpp 1  # b98-msvc-debug
 renderer white_balance_tests.cpp 1  # b98-msvc-debug
-water refract_scene_tests.cpp 93  # b98-msvc-debug
+water refract_scene_tests.cpp 215  # estimate, W369: 12 captures more at about 10 s each
 water wind_scene_tests.cpp 68  # b98-msvc-debug
 water swash_scene_tests.cpp 46  # b98-msvc-debug
 water water_scene_tests.cpp 36  # b98-msvc-debug
