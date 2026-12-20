@@ -107,4 +107,67 @@ No mend was built tonight: the cut that would answer it (one written-out copy of
 
 **The owner's question**: on the engine's own test scene, batch 98 (most likely its fix to how light reaches the bed and films of water) made the resolve about 0.17 ms dearer on every 4K view and about 0.35 ms where water is in view (0.41 by the one quiet pair), which is about 0.35 ms of the forest's 6.35 ms rise at its camp stream and at most 0.29 ms of its 2.4 ms over its pool, the rest still unexplained and the row kept open on the forest's own view; for this 0.17 to 0.35 ms only, keep it as it is (the cost stays and nothing else changes), or open a performance row to win it back by making that water code smaller (the picture stays the same, a night's work and a measurement on the forest)?
 
+## The folds R410 owed, batch 97's share, and one call for two traces (R418, 2026-12-19, batch 100)
+
+**The mend.** `water_pixel_volume` traced the water's reflection twice where the module traces: once
+for the top and once inside `wet_film_mirror` for the film over its bed, two written-out copies of
+`water_reflection` (the trace and the hit's shading). Batch 100 sends both through one `[loop]` over
+the two rays (`0859c9996`): the same rays with the same inputs, the top's first when the top shows
+and the film's when the film does, so the picture is the old one by construction, and the film's
+mirror is split into its sky and its weighing (`wet_film_sky`, `wet_film_weigh`) so the filmed
+ground's own call is the same function as before. A module without rays keeps the old path.
+
+| module (release SPIR-V bytes) | main `f10407662` | with the mend | |
+|---|---|---|---|
+| `visibility_resolve_rt_water_terrain` (this scene's) | 7,791,944 | 6,741,052 | −13.5 % |
+| `…_rt_water_terrain_stochastic` | 8,268,404 | 7,132,136 | −13.7 % |
+| `…_rt_water` | 5,482,060 | 4,779,896 | −12.8 % |
+| `…_rt_water_stochastic` | 5,958,740 | 5,171,200 | −13.2 % |
+| `…_rt_water_ground` | 4,604,048 | 4,077,284 | −11.4 % |
+| `…_rt_water_sky` | 978,252 | 802,852 | −17.9 % |
+| a water module without rays | | 24 bytes less | |
+| every module without water | | the same size | |
+
+The driver's account (`ENGINE_PIPELINE_STATISTICS=1`, TM and TA on `camera-stream.json`): 168
+fragment registers on both, the fragment binary 6,656,256 bytes on main (batch 98's figure above, to
+the byte) and **5,915,392 with the mend, 1.7 % over batch 94's 5,816,960**. A module without water
+compiles none of the changed functions, so a scene with no water runs not one instruction more.
+
+**The flights.** As above: the kept binaries of batches 97, 98 and 99 run where they stand, and
+slot 1's own `msvc-release` builds of main and of the mend (`t-main`, `t-A`) from one folder; three
+pairs a side on `camera-west.json` interleaved 97, 98, 99, main, mend, then the two folds 97 and
+98, a pair each; three a side on `camera-stream.json`. Each binary's first run cold and thrown
+away. Before 22:30 the machine was quiet but for the forest staging loads of R413 between flights
+under the same GPU lock; after it, the night's builds.
+
+| view, what is folded | batch 97 | batch 98 | batch 99 | main | the mend | quiet |
+|---|---|---|---|---|---|---|
+| outside the domain, nothing | 1.745 (1.733 to 1.751) | 1.812 (1.809 to 1.813) | 1.818 | 1.816 | **1.805** (1.803 to 1.807) | 11 of 15 |
+| outside the domain, the water's reflection not traced (1048576) | 1.757 | 1.817 | | | | 2 of 4 |
+| outside the domain, every ray (7) | 1.664 | 1.630 | | | | 2 of 4 |
+| the reach and the pool, nothing | 4.381 (4.188 to 4.489) | | | 4.747 (4.666 to 4.861) | 4.706 (4.597 to 4.923) | 0 of 9 |
+
+(Resolve milliseconds, the mean of the flights' medians; on the dry view the spread within a side
+is 0.018 ms or less, and the board drew 410 to 420 W on every flight there.)
+
+- **The reflection's second trace is not the dry view's cost.** With the water's reflection not
+  traced at all, batch 98 still pays 0.060 ms more than batch 97 on a view with no water; with every
+  ray folded out it pays 0.034 ms *less*. The mend, which takes a seventh of the program away and
+  leaves the program 1.7 % over batch 94's, buys 0.011 ms on that view. So the program's size is
+  not what a dry pixel pays: the dry view's rise is in the water tier (R410's fold) and needs the
+  rays, and it is not the reflection's trace.
+- **Batch 97 holds most of the dry view's rise.** Batch 97 reads 1.745 tonight where batch 94 read
+  1.636 last night (batch 98 read 1.809 then and 1.812 tonight, so the two nights agree); of the
+  0.17 ms R410 measured on this view about 0.11 is batch 97's, which changed the same module (R273's
+  live switch, `33f2f5168`), and 0.07 batch 98's. Batch 94 was not flown tonight, so the split rests
+  on two nights.
+- **At the stream the mend is within the noise**: all nine flights beside the night's builds, the
+  medians in two modes (batch 97 4.19 once and 4.47 twice; main 4.67 to 4.86); the p95 is the steady
+  figure, 4.65 on batch 97, 5.04 on main and 5.10 with the mend.
+
+**Against the row's acceptance**: the dry view with the mend is 1.805 ms against batch 97's 1.745,
+0.06 ms over, which is not within noise (0.018). The wet view's rise against batch 97 is +0.37 ms
+on main and +0.33 with the mend, upper bounds all. What is left of the dry view's rise is named by
+what it is not: not the reflection's trace, not the program's size, not the registers.
+
 **For the budget scenes**: no budget scene of ours holds a live pool under trees, which is why no gate of batches 95 to 98 saw this. A proposed entry, not added: `pool-under-trees`, the view `camera-stream.json` at 3840×2160 under `--raster rt --shadows rt` with the bounce, its budget batch 98's 4.76 ms resolve and 8.42 ms span with the gate's usual margin.
