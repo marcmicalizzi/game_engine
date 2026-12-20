@@ -1592,6 +1592,18 @@ struct Wading {
     out.current = p.velocity;  // the waves are the GPU scene's drawn train, not asked here
     return true;
   }
+  // **The water at the eye** (W370; renderer/water_eye.h): the same query at the frame's eye, once
+  // a frame, a body's answer only (a channel's medium is a row of its own), with the last frame's
+  // answer kept inside the band either side of the level.
+  renderer::EyeWater eye_last{};
+  renderer::EyeWater eye(WorldPos at) noexcept {
+    water::WaterPoint p;
+    query.sample(at, p);
+    const bool body = p.wet && p.source == 1u && p.index < bodies.size();  // 1: k_water_body
+    const bool sea = body && bodies[p.index].open;
+    eye_last = renderer::eye_water_next(eye_last, body, p.level, sea, at.y);
+    return eye_last;
+  }
   void attach(const renderer::SceneData& scene, view::Walker& walker) {
     bodies.clear();
 #if ENGINE_VIEW_GAME
@@ -2942,6 +2954,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
 #if ENGINE_VIEW_WATER
         frame.flora.water = &Wading::flora;  // the trees' water (W182), asked when it is on
         frame.flora.water_user = &wading;
+        frame.eye_water = wading.eye(frame.camera.position);  // W370: the eye under the water
 #endif
 #if ENGINE_VIEW_WALK_PHYSICS
         if (collision_draw.draw
@@ -5958,6 +5971,7 @@ int run_view(int argc, char** argv) {
 #if ENGINE_VIEW_WATER
         frame.flora.water = &Wading::flora;  // the trees' water (W182), asked when it is on
         frame.flora.water_user = &wading;
+        frame.eye_water = wading.eye(frame.camera.position);  // W370: the eye under the water
 #endif
 #if ENGINE_VIEW_WALK_PHYSICS
         if (collision_draw.draw

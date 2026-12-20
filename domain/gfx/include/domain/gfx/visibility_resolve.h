@@ -126,6 +126,17 @@ inline constexpr f32 k_water_refract_min_m = 0.15f;
 inline constexpr f32 k_water_refract_ground_m = 0.08f;
 // The light left of what lies past this many extinction lengths: 1 of 255 (ln 255).
 inline constexpr f32 k_water_refract_extinctions = 5.5413f;
+// **What stands in the water, whole to its waterline** (roadmap W369; water.md, "What is under the
+// water"; `renderer.water.refract_objects`, on by default). The specialization constant
+// water_refract.slang's `k_water_refract_objects` is: 1 where the switch is on, and then the ray is
+// asked from `k_water_refract_objects_min_m` of path and its hit is the ground only by what it is
+// (a terrain level's tile, a tile placed at its corner, a ground material, the scene's terrain
+// mesh), never by how high it stands over the depth map's ground. Unset, it is 0 and the two rules
+// above stand, so a pipeline made without it is the one made before W369.
+inline constexpr u32 k_spec_water_refract_objects = 369u;
+// The refraction ray's shortest path with the switch on, metres: a centimetre of water over the
+// ground hides nothing, a few centimetres can hide a stone's or a post's foot.
+inline constexpr f32 k_water_refract_objects_min_m = 0.01f;
 
 // The maps' share of a hybrid pixel's visibility at `distance` from the eye: 0 nearer than
 // `ray_distance` (the ray's answer alone), 1 past `ray_distance + band` (the maps' alone), linear
@@ -1667,8 +1678,21 @@ struct ResolveParams {
   u64 water_live = 0;
   u32 water_live_count = 0;
   u32 water_live_flags = 0;
+  // **The eye under a body's surface** (W370; water.md, "An eye under the water";
+  // renderer/water_eye.h): `k_eye_water_*` from the host's answer at the eye, and the body's level
+  // less the eye's height, metres (above the eye positive). 0 is the eye dry, and the resolve draws
+  // what it drew. Read only by the resolve's water modules, which alone declare the row, after
+  // R273's. The last two words are pad. A new 16-byte row: the block grew from 688 to 704 bytes.
+  u32 eye_water_flags = 0;
+  f32 eye_water_depth_m = 0.0f;
+  u32 eye_water_pad0 = 0;
+  u32 eye_water_pad1 = 0;
 };
 inline constexpr u32 k_water_live_relief = 1u;
+// `ResolveParams::eye_water_flags`: the eye stands in a body's water; that body is the open sea.
+// With the first and not the second, the open sea's plane is never drawn (W370).
+inline constexpr u32 k_eye_water_in = 1u;
+inline constexpr u32 k_eye_water_open = 2u;
 // The most `ResolveParams::light_cap_rays` can name: the resolve's ranking is this many registers.
 inline constexpr u32 k_max_light_cap_rays = 8;
 // What the lights past the cap are added at (`ResolveParams::light_cap_rays` bits 8 and 9): the
@@ -1688,7 +1712,7 @@ inline f32 water_clock(f64 time_s) noexcept {
   const f64 t = std::fmod(time_s, k_water_period_s);
   return static_cast<f32>(t < 0.0 ? t + k_water_period_s : t);
 }
-static_assert(sizeof(ResolveParams) == 688);
+static_assert(sizeof(ResolveParams) == 704);
 static_assert(sizeof(ResolveParams) % 16 == 0, "the block is read as float4 rows on the GPU");
 // R347's run-time word in `ResolveParams::light_cap_rays`' upper half (renderer.md, "What a traced
 // hit is lit by"): bits 16 to 23 the first light of the array a hit reads (behind the stand-in's

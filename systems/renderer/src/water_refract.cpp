@@ -21,6 +21,12 @@ tunables::Bool water_refract_volume{
     "renderer.water.refract_volume", true,
     "Build what the refracted view reaches outside the frustum, under the water, into the frame's "
     "structures as casters (water.md, What is under the water; S86)"};
+tunables::Bool water_refract_objects{
+    "renderer.water.refract_objects", true,
+    "What stands in the water is seen whole to its waterline: the refraction ray asked from 1 cm "
+    "of path, its hit the ground only by what it is and not by its height over the depth map; "
+    "false keeps the 0.15 m skip and the ground margin. Read when the resolve's pipelines are made "
+    "(water.md, What is under the water; W369)"};
 
 struct D2 {
   f64 x = 0.0;
@@ -181,5 +187,7 @@ bool water_refract_tunable(u64 frame_index) noexcept {
 }
 
 bool water_refract_volume_tunable() noexcept { return water_refract_volume.get(); }
+
+bool water_refract_objects_tunable() noexcept { return water_refract_objects.get(); }
 
 }  // namespace engine::renderer
