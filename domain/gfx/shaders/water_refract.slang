@@ -45,11 +45,11 @@ static const float k_water_refract_ground_m = 0.08;       // gfx::k_water_refrac
 static const float k_water_refract_extinctions = 5.5413;  // gfx::k_water_refract_extinctions
 
 // **What stands in the water, whole to its waterline** (roadmap W369; water.md, "What is under the
-// water"; `renderer.water.refract_objects`, on by default). The two rules above are keyed on the
-// ground and not on what the view meets: no ray under 0.15 m of path, and a hit within the margin
-// of the map's ground taken for the ground. Wherever either holds the pixel shows the march's bed,
-// which for a view aimed at a submerged face lies behind or under the object (the map holds none):
-// a band of bed under a rock's waterline in shallow water, a stone lower than the margin unseen.
+// water"; `renderer.water.refract_objects`, off). The two rules above are keyed on the ground and
+// not on what the view meets: no ray under 0.15 m of path, and a hit within the margin of the map's
+// ground taken for the ground. Wherever either holds the pixel shows the march's bed, which for a
+// view aimed at a submerged face lies behind or under the object (the map holds none): a band of
+// bed under a rock's waterline in shallow water, a stone lower than the margin not seen at all.
 // With this constant set the ray is asked from a centimetre of path, and its hit is the ground only
 // by what it is: the tests of the wet class's ground (resolve_class.slang, `classify_wettable`,
 // which is included after this file), with the terrain mesh found as it finds it — the first shore
