@@ -300,8 +300,9 @@ Each case was made to fail once through CTest.
   fail, and the bank's pairs are 37.97 and 5.99 mm apart posed.
 - With `field_lift_padding`'s spread term dropped, the slot's padding case fails alone.
 
-The device case's arm (the shader's spread dropped in `field_lift_apply`) is owed. So is the case
-on the device itself; neither ran in batch 100 (see below).
+The device case is owed, and so is its arm (the shader's spread dropped in `field_lift_apply`).
+Neither ran in batch 100, because no place on the card came free before the night's cut. With no
+driver, the device case skips and the rest of `gfx.2` passes.
 
 ## The cost, to be measured
 
