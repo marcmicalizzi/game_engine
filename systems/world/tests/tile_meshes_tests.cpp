@@ -1411,3 +1411,111 @@ TEST_CASE("tile meshes: a mesh refused at its admission waits, until its wait en
   CHECK(early.waited == 1);
   CHECK(off.violations + on.violations + early.violations == 0);
 }
+
+namespace {
+
+// The most host bytes one rock's streams hold: a room that takes every rock, one admission a
+// commit, so each commit's admitted bytes are one rock's payload (R223, the case below).
+u64 largest_payload(const renderer::SceneData& scene) {
+  Recorder told;
+  PlacementTiles placements;
+  PlacementTilesConfig config;
+  config.ring_count = 1;
+  std::string error;
+  REQUIRE_MESSAGE(placements.create(scene, config, &error), error);
+  TileMeshConfig meshes = room(32, 1u << 20, 0);
+  meshes.admissions = 1;
+  placements.set_meshes(meshes, told.sink());
+  placements.set_run_sink(&Recorder::runs, &told);
+  World world(ring(1.5f));
+  add_scene_consumers(world, nullptr, &placements);
+  const TileMeshStats& s = placements.meshes().stats();
+  u64 largest = 0;
+  u64 before = 0;
+  for (u64 tick = 0; tick < 14; ++tick) {
+    step(world, placements, at(0, 0), tick, 64);
+    largest = std::max(largest, s.admitted_bytes - before);
+    before = s.admitted_bytes;
+  }
+  REQUIRE(told.held.size() == 9);
+  return largest;
+}
+
+// A room of three rocks filled standing at (0, 0) with whole updates — the six rocks it cannot take
+// shelved — then grown to hold all nine, which builds the six again at once: a jump's worth of
+// builds again at the allowance's two admissions a commit. The rocks resident after each budgeted
+// commit, and the most host bytes built meshes held within any of those commits.
+struct JumpWalk {
+  Vector<u32> resident;
+  u64 peak = 0;
+  u64 capped = 0;
+  u32 violations = 0;
+};
+JumpWalk jump_walk(const renderer::SceneData& scene, u64 cap) {
+  Recorder told;
+  told.most = 3;
+  PlacementTiles placements;
+  PlacementTilesConfig config;
+  config.ring_count = 1;
+  std::string error;
+  REQUIRE_MESSAGE(placements.create(scene, config, &error), error);
+  TileMeshConfig meshes = room(32, 1u << 20, 0);
+  meshes.waiting_bytes = cap;
+  placements.set_meshes(meshes, told.sink());
+  placements.set_run_sink(&Recorder::runs, &told);
+  World world(ring(1.5f));
+  add_scene_consumers(world, nullptr, &placements);
+  u64 tick = 0;
+  for (; tick < 3; ++tick)
+    step(world, placements, at(0, 0), tick);
+  const TileMeshStats& s = placements.meshes().stats();
+  REQUIRE(told.held.size() == 3);
+  REQUIRE(s.shelved == 6);
+  told.most = 9;
+  JumpWalk out;
+  for (u32 k = 0; k < 8; ++k) {
+    step(world, placements, at(0, 0), tick++, 4);
+    out.resident.push_back(static_cast<u32>(told.held.size()));
+    out.peak = std::max(out.peak, s.commit_host_bytes_peak);
+  }
+  out.capped = s.rebuilds_capped;
+  out.violations = told.violations;
+  return out;
+}
+
+}  // namespace
+
+// R223 (world.md, "A withheld mesh is let go and built again", the taking bounded): the host bytes
+// of built meshes waiting for the allowance are capped by a number. With no cap (the rule before
+// R223) the six rocks built again at once all wait built, admitted two a commit. With a cap of two
+// of the largest rock — what the allowance's two admissions a commit can take — no commit holds
+// more than the cap, and the rocks arrive in exactly the commits they arrived in with no cap: the
+// nearest are asked first every commit, so the two the allowance admits next are always built.
+TEST_CASE("tile meshes: the waiting bytes stay within the cap, and the nearest arrive as before") {
+  test::TempDir tmp{"engine_world_tile_meshes_waiting_cap"};
+  const renderer::SceneData scene = scene_of(tmp, R"({"reach":6,"n":10})");
+  const u64 largest = largest_payload(scene);
+  REQUIRE(largest > 0);
+  const u64 cap = 2 * largest;
+  const JumpWalk free = jump_walk(scene, 0);
+  const JumpWalk capped = jump_walk(scene, cap);
+  const auto text = [](const Vector<u32>& v) {
+    std::string out;
+    for (const u32 n : v)
+      out += " " + std::to_string(n);
+    return out;
+  };
+  MESSAGE("largest rock " << largest << " bytes, cap " << cap << "; most waiting in a commit: "
+                          << free.peak << " with no cap, " << capped.peak << " capped ("
+                          << capped.capped << " builds again put off); resident after each "
+                          << "commit:" << text(free.resident) << " /" << text(capped.resident));
+  CHECK(free.peak > cap);  // the cap binds: six rocks of at least 0.39 of the largest each
+  CHECK(free.capped == 0);
+  CHECK(capped.peak <= cap);
+  CHECK(capped.capped > 0);
+  REQUIRE(free.resident.size() == capped.resident.size());
+  for (u32 k = 0; k < free.resident.size(); ++k)
+    CHECK(capped.resident[k] == free.resident[k]);
+  CHECK(free.resident.back() == 9);
+  CHECK(free.violations + capped.violations == 0);
+}

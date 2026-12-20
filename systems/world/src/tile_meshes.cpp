@@ -297,6 +297,8 @@ void TileMeshes::collect_entry(Entry& entry) {
   entry.collected = true;
   --stats_.building;
   ++stats_.builds;
+  promised_bytes_ -= entry.promised;  // R223: its bytes wait as `host_bytes` now, or not at all
+  entry.promised = 0;
   stats_.build_ns += entry.build_ns;
   stats_.max_build_ns = std::max(stats_.max_build_ns, entry.build_ns);
   if (entry.state.load(std::memory_order_acquire) == State::failed) {
@@ -313,6 +315,9 @@ void TileMeshes::collect_entry(Entry& entry) {
   entry.payload = entry.data.payload_bytes();
   ++stats_.waiting;
   stats_.host_bytes += entry.payload;
+  // R223: the peak is here, between the builds collected and the commit's admissions.
+  stats_.commit_host_bytes_peak = std::max(stats_.commit_host_bytes_peak, stats_.host_bytes);
+  stats_.host_bytes_peak = std::max(stats_.host_bytes_peak, stats_.host_bytes);
 }
 
 // **A withheld mesh is let go and built again** (world.md, the section of that name; W51-5): the
@@ -583,10 +588,27 @@ TileMeshes::Admit TileMeshes::admit(u32 slot) {
       entry.refused = commit_;
       return Admit::no_room;
     }
+    // **The waiting bytes, capped** (R223): built meshes wait in host memory for the allowance,
+    // and those built again wait under reservations the room's free total bounds and nothing else
+    // (150 and 171 MiB after a jump on the staging, where the base held 9.8). A build again starts
+    // only while what waits and what is being built again stay within the cap, or alone when
+    // nothing does; once the cap stops one, every later one this commit waits too, so a farther
+    // mesh never starts ahead of a nearer one. A deferral, not a refusal: the caller makes no room
+    // and withholds nothing, and the admissions that drain the bytes go on.
+    if (!whole_ && config_.waiting_bytes != 0) {
+      const u64 waiting = stats_.host_bytes + promised_bytes_;
+      if (capped_ || (waiting != 0 && waiting + entry.payload > config_.waiting_bytes)) {
+        capped_ = true;
+        ++stats_.rebuilds_capped;
+        return Admit::deferred;
+      }
+    }
     entry.shelved = false;
     --stats_.shelved;
     ++stats_.rebuilds;
     reserve(entry, true);
+    entry.promised = entry.payload;
+    promised_bytes_ += entry.promised;
     start_build(entry);
     if (!whole_) return Admit::not_ready;
     // A whole commit (a restart, a capture's fill) waits for every build, this one included.
@@ -705,6 +727,8 @@ void TileMeshes::drop(u32 slot) {
     }
   }
   if (!entry.collected) --stats_.building;
+  promised_bytes_ -= entry.promised;  // R223: a build again let go before it was collected
+  entry.promised = 0;
   reserve(entry, false);
   release_textures(entry);  // a mesh let go while it waited for its textures
   by_identity_.erase(entry.identity);
