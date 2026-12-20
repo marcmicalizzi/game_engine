@@ -51,28 +51,28 @@ static const float k_water_refract_extinctions = 5.5413;  // gfx::k_water_refrac
 // view aimed at a submerged face lies behind or under the object (the map holds none): a band of
 // bed under a rock's waterline in shallow water, a stone lower than the margin not seen at all.
 // With this constant set the ray is asked from a centimetre of path, and its hit is the ground only
-// by what it is: the tests of the wet class's ground (resolve_class.slang, `classify_wettable`,
-// which is included after this file), with the terrain mesh found as it finds it — the first shore
-// record's, else the first live grid's, else none. A body with no map keeps the margin on the
-// march's own distance, since nothing else tells its end. Unset (every pipeline the switch is off
-// for), the lines below fold out at the driver's compile and the rules above stand.
+// by what it is: the tests of the wet class's ground (resolve_class.slang, `classify_wettable`),
+// with the scene's terrain mesh named by the block itself (`ResolveParams::water_ground_mesh`, the
+// mesh plus one, 0 for none) rather than by the first shore record or live grid, which a body with
+// no shore band, no wind, no tide and no live state does not have. A body with no map keeps the
+// margin on the march's own distance, since nothing else tells its end. Unset (every pipeline the
+// switch is off for), the lines below fold out at the driver's compile and the rules above stand.
 // gfx::k_spec_water_refract_objects
 [vk::constant_id(369)] const bool k_water_refract_objects = false;
 static const float k_water_refract_objects_min_m = 0.01;  // gfx::k_water_refract_objects_min_m
 
-uint water_refract_terrain_mesh(ResolveParams* params) {
-  if (params->water_shore_count != 0) return ((WaterShore*)params->water_shores)[0].terrain_mesh;
-  if (params->water_live_count != 0)
-    return ((WaterLiveRecord*)params->water_live)[0].terrain_mesh;
-  return 0xffffffffu;
-}
-
-// Whether a hit is the ground, by what it is (above): a terrain level's tile, a tile placed at its
-// corner, a ground material, or the scene's terrain mesh.
+// Whether a hit is kept as the march's answer, by what it is (above). **The water class first**: a
+// water material's flags are the water class's, whose bit 10 (`k_material_water_relief`, W172) is
+// the terrain map's bit inside `k_water_wet_materials`, so the mask means ground only on a material
+// that is not water. A water surface the ray meets under the water (a channel's sheet where it runs
+// under a pond's, a lifted sheet at a grazing angle) is no thing standing in it: the march's bed
+// stands, relief or none. Then the ground: a terrain level's tile, a tile placed at its corner, a
+// ground material, or the scene's terrain mesh.
 bool water_refract_is_ground(ResolveParams* params, uint material_flags, InstanceDesc instance) {
+  if ((material_flags & k_material_water) != 0u) return true;
   return instance.terrain != 0u || (instance.flags & k_instance_uv_from_corner) != 0u ||
          (material_flags & k_water_wet_materials) != 0u ||
-         instance.mesh == water_refract_terrain_mesh(params);
+         (params->water_ground_mesh != 0u && instance.mesh + 1u == params->water_ground_mesh);
 }
 
 // The sun's beam under a level surface at `depth`, normal to it: the irradiance `sun` arriving at

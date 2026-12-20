@@ -12,7 +12,9 @@
 // W369 (`renderer.water.refract_objects`, off): with the switch, what stands in the water is whole
 // to its waterline — a stone lower than the old ground margin, a post in water shallower than the
 // old 0.15 m of path, a plank under a live body's 10 cm — and the bare pool still draws what it
-// drew, its ground now told by what it is. Off, the pipelines and the pictures are the ones before.
+// drew, its ground now told by what it is, as does a pool with no shore record and no live grid,
+// whose ground the block names (`ResolveParams::water_ground_mesh`, 2026-12-20). Off, the
+// pipelines and the pictures are the ones before.
 #include <core/json/json.h>
 #include <core/math/math.h>
 #include <core/math/world.h>
@@ -151,6 +153,21 @@ TEST_CASE("water refract: the objects switch is off and moves no pipeline while 
       resolve_pipeline_choice(full, true, gfx::k_resolve_diagnose_webs);
   CHECK(most.specialization.count == 9u);
   CHECK(most.specialization.count <= gfx::k_max_specialization);
+}
+
+// W369: the block's word for the scene's ground. Zeros say no ground, so a block a host never
+// filled tells no mesh; mesh 0 is a mesh like any other and is told as 1; the word is the row's
+// last, where the water modules' declaration of the block ends (visibility_resolve.slang).
+TEST_CASE("water refract: the block names the scene's ground by its mesh plus one") {
+  CHECK(gfx::water_ground_word(0xffffffffu) == 0u);
+  CHECK(gfx::water_ground_word(0u) == 1u);
+  CHECK(gfx::water_ground_word(7u) == 8u);
+  const gfx::ResolveParams block{};
+  CHECK(block.water_ground_mesh == 0u);
+  const auto* base = reinterpret_cast<const u8*>(&block);
+  const auto* word = reinterpret_cast<const u8*>(&block.water_ground_mesh);
+  const usize at = static_cast<usize>(word - base);
+  CHECK(at + sizeof(u32) == sizeof(gfx::ResolveParams));
 }
 
 // W370 (water_eye.h): the host's answer at the eye, from the query's and the eye's height. In
@@ -325,6 +342,8 @@ struct Shot {
   u32 water_instance = ~0u;
   u32 log_instance = ~0u;  // W369: the first instance of the `log` mesh (mesh 0)
   Stats stats;
+  u32 shores = 0;  // W369: the scene's shore records (`GpuScene::water_shore_count`)
+  u32 live = 0;    // and its live grids
 };
 
 struct Restore {
@@ -470,6 +489,8 @@ void shoot_scene(const gfx::Device& device, const ShotDesc& d, const SceneData& 
     out[s].water_instance = water_instance;
     out[s].log_instance = log_instance;
     out[s].stats = renderer.stats();
+    out[s].shores = scene.water_shore_count();
+    out[s].live = scene.water_live_count();
   }
 }
 
@@ -567,6 +588,51 @@ TEST_CASE("water refract: a pool over bare ground draws what it drew") {
   CHECK(water > 20000u);
   CHECK(off[0].frame.ids == on[0].frame.ids);
   CHECK(off[0].frame.color == on[0].frame.color);  // the ground stays the depth map's, to the bit
+}
+
+// W369, the ground told in every scene. The bare pool with no shore band (`wet_m` 0), no wind and
+// no tide, so the scene writes no shore record, and no live grid: until the block named the
+// scene's terrain mesh (`ResolveParams::water_ground_mesh`) the refraction found it only through
+// those records, so with the switch on every ray that met the plain ground under this pool (whose
+// material carries no ground bit: no `detail` block, no layers) took it for something standing in
+// the water and shaded it as one. The premise is asserted first: no record of either kind, the
+// traced refraction on in both shots, and the pool in the picture. Then the switch on draws the
+// switch off's bytes: every ground hit rejected as the ground, as the bare pool above with its
+// record. Taking the block's word out of `water_refract_is_ground` makes the colour check fail.
+TEST_CASE("water refract: a pool with no shore record still has its ground told") {
+  if (!gpu_here()) return;
+  const test::TempDir tmp("water_refract_unrecorded");
+  Restore restore;
+  gfx::Device device;
+  std::string error;
+  REQUIRE_MESSAGE(device.create(gfx::DeviceOptions{}, &error), error);
+  const std::string scene = pool_scene("", false, R"(, "wet_m": 0)");
+  ShotDesc d;
+  d.scene = scene.c_str();
+  d.eye = WorldPos{-6.0, -0.5, -6.0};
+  d.target = WorldPos{6.0, -5.0, 6.0};
+  Shot off[1], objects[1];
+  shoot(device, tmp, d, 1, off);
+  d.objects = true;
+  shoot(device, tmp, d, 1, objects);
+  device.destroy();
+  REQUIRE(off[0].water_instance != ~0u);
+  MESSAGE("the unrecorded pool: " << off[0].shores << " shore records, " << off[0].live
+                                  << " live grids");
+  REQUIRE(off[0].shores == 0u);
+  REQUIRE(off[0].live == 0u);
+  REQUIRE(objects[0].shores == 0u);
+  REQUIRE(off[0].stats.water_refract);
+  REQUIRE(objects[0].stats.water_refract);
+  u32 water = 0;
+  for (u32 p = 0; p < off[0].frame.width * off[0].frame.height; ++p)
+    water += is_water(off[0].frame, p, off[0].water_instance) ? 1u : 0u;
+  const Changes c = changes(off[0].frame, objects[0].frame, off[0].water_instance);
+  MESSAGE("the unrecorded pool: " << water << " water pixels, " << c.changed
+                                  << " changed by the switch (" << c.off_water << " off the water)");
+  REQUIRE(water > 20000u);
+  CHECK(off[0].frame.ids == objects[0].frame.ids);
+  CHECK(off[0].frame.color == objects[0].frame.color);
 }
 
 TEST_CASE("water refract: a log on the bed is seen through the surface") {

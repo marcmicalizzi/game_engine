@@ -131,7 +131,9 @@ inline constexpr f32 k_water_refract_extinctions = 5.5413f;
 // water_refract.slang's `k_water_refract_objects` is: 1 where the switch is on, and then the ray is
 // asked from `k_water_refract_objects_min_m` of path and its hit is the ground only by what it is
 // (a terrain level's tile, a tile placed at its corner, a ground material, the scene's terrain
-// mesh), never by how high it stands over the depth map's ground. Unset, it is 0 and the two rules
+// mesh as `ResolveParams::water_ground_mesh` names it; a water surface is passed, its class asked
+// before the ground mask), never by how high it stands over the depth map's ground. Unset, it is
+// 0 and the two rules
 // above stand, so a pipeline made without it is the one made before W369.
 inline constexpr u32 k_spec_water_refract_objects = 369u;
 // The refraction ray's shortest path with the switch on, metres: a centimetre of water over the
@@ -1682,12 +1684,25 @@ struct ResolveParams {
   // renderer/water_eye.h): `k_eye_water_*` from the host's answer at the eye, and the body's level
   // less the eye's height, metres (above the eye positive). 0 is the eye dry, and the resolve draws
   // what it drew. Read only by the resolve's water modules, which alone declare the row, after
-  // R273's. The last two words are pad. A new 16-byte row: the block grew from 688 to 704 bytes.
+  // R273's. The third word is pad. A new 16-byte row: the block grew from 688 to 704 bytes.
   u32 eye_water_flags = 0;
   f32 eye_water_depth_m = 0.0f;
   u32 eye_water_pad0 = 0;
-  u32 eye_water_pad1 = 0;
+  // **The scene's own ground, for the traced refraction** (W369; water.md, "What is under the
+  // water"): the scene's terrain mesh plus one, as `water_ground_word` makes it, and 0 for a scene
+  // with no terrain. Plus one so that the zeros of a block nobody filled say "no ground", since
+  // mesh 0 is a mesh like any other. `water_refract.slang` reads it to tell a refraction ray's hit
+  // on the ground from a thing standing in the water, in every scene: a body with no shore record
+  // and no live grid included, where nothing else names the terrain's mesh. Read only by the traced
+  // water modules, and only where `k_spec_water_refract_objects` is set. The row's last word, its
+  // pad until 2026-12-20; the block stays 704 bytes.
+  u32 water_ground_mesh = 0;
 };
+// `ResolveParams::water_ground_mesh` for a scene whose terrain mesh is `terrain_mesh`
+// (`0xffffffff`: none): the mesh plus one, 0 for none.
+inline constexpr u32 water_ground_word(u32 terrain_mesh) noexcept {
+  return terrain_mesh == 0xffffffffu ? 0u : terrain_mesh + 1u;
+}
 inline constexpr u32 k_water_live_relief = 1u;
 // `ResolveParams::eye_water_flags`: the eye stands in a body's water; that body is the open sea.
 // With the first and not the second, the open sea's plane is never drawn (W370).
