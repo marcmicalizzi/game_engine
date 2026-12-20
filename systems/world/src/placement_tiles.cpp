@@ -1337,6 +1337,7 @@ void PlacementTiles::admit() {
 bool PlacementTiles::yield_farthest(const Rank& wanting) {
   ENGINE_STARTUP_STAGE("meshes yield");   // a farther tile's meshes given up (W285)
   profiling::trace_count(tiles_.size());  // the tiles looked at
+  const f32 band = mesh_band();
   u32 farthest = ~0u;
   Rank far_rank;
   // Only a tile that holds a mesh in the room has room to give: a waiting tile whose build is still
@@ -1355,6 +1356,9 @@ bool PlacementTiles::yield_farthest(const Rank& wanting) {
     rank.ring = block.ring;
     rank.key = tiles_.key_at(i);
     rank.score = ring_ != nullptr ? ring_->score_of(tile_of_key(rank.key)) : 0.0f;
+    // Every tile here holds room, so each takes `admit_meshes`' band (R223), and `wanting` took
+    // it there if it held any: one order for the asking and the giving.
+    rank.score -= band;
     rank.index = i;
     const auto after = [](const Rank& a, const Rank& b) {
       if (a.ring != b.ring) return a.ring > b.ring;
@@ -1411,12 +1415,26 @@ void PlacementTiles::admit_meshes() {
   stats_.mesh_starved = 0;
   if (!meshes_.enabled()) return;
   waiting_.clear();
+  // **The band** (R223; world.md, "A withheld mesh is let go and built again"): a tile holding
+  // room — a mesh of its build or of what it drew resident, or one being built again under its
+  // reservation — counts as `take_band_m` metres nearer, here and in `yield_farthest`, so a walker
+  // pacing between two waiting tiles leaves the one being built its room until the other is nearer
+  // by more than the band. The ring is compared first, so an inner ring's tile is never behind.
+  const f32 band = mesh_band();
+  const auto holds_room = [this](const TileBlock& block) {
+    for (const u32 slot : block.tickets)
+      if (meshes_.resident(slot) || meshes_.reserved(slot)) return true;
+    for (const u32 slot : block.held_tickets)
+      if (meshes_.resident(slot)) return true;
+    return false;
+  };
   for (u32 i = 0; i < tiles_.size(); ++i) {
     if (!tiles_.value_at(i).waiting) continue;
     Rank rank;
     rank.ring = tiles_.value_at(i).ring;
     rank.key = tiles_.key_at(i);
     rank.score = ring_ != nullptr ? ring_->score_of(tile_of_key(rank.key)) : 0.0f;
+    if (band > 0.0f && holds_room(tiles_.value_at(i))) rank.score -= band;
     rank.index = i;
     waiting_.push_back(rank);
   }
@@ -1443,9 +1461,10 @@ void PlacementTiles::admit_meshes() {
       while (result == TileMeshes::Admit::no_room && !full) {
         // What nobody names, then a farther mesh's reservation (R218: nothing drawn changes; only
         // when the mesh would fit with none), then a farther tile's resident meshes: the head of
-        // the order waits only for what nearer tiles hold.
+        // the order waits only for what nearer tiles hold. A taking the count a commit declined
+        // (R223) is not made up by a yield, which would throw more work away than the taking.
         if (!meshes_.evict_lingering() && !meshes_.release_farther_reservation(slot) &&
-            !yield_farthest(rank)) {
+            (meshes_.taking_declined() || !yield_farthest(rank))) {
           break;
         }
         result = meshes_.admit(slot);
@@ -1475,10 +1494,11 @@ void PlacementTiles::admit_meshes() {
         ++stats_.failures;
         continue;
       }
-      if (result == TileMeshes::Admit::no_room) {
+      if (result == TileMeshes::Admit::no_room || result == TileMeshes::Admit::waiting) {
         // Withheld, by this refusal or a nearer tile's: the mesh gives its host copy back and is
         // built again when the room can take it (world.md, "A withheld mesh is let go and built
-        // again").
+        // again"). One in its refused wait (R223) is withheld the same, with no room made for it,
+        // so nothing farther goes in ahead of it.
         meshes_.withhold(slot);
         refused = true;
         full = true;

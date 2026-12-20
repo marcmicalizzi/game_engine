@@ -1185,3 +1185,130 @@ TEST_CASE("tile meshes: a mesh held for its pipelines counts no bytes staged") {
   CHECK(counted == told.admissions);                      // bytes only where they were staged
   CHECK(told.violations == 0);
 }
+
+namespace {
+
+// R223's fixture: rocks every tile names alone, untextured, measured in a room that holds them all
+// (the least and the most clusters a rock has).
+struct RockSizes {
+  u32 least = ~0u;
+  u32 most = 0;
+};
+RockSizes rock_sizes(const renderer::SceneData& scene) {
+  RockSizes out;
+  Recorder told;
+  PlacementTiles placements;
+  PlacementTilesConfig config;
+  config.ring_count = 1;
+  std::string error;
+  REQUIRE_MESSAGE(placements.create(scene, config, &error), error);
+  placements.set_meshes(room(32, 1u << 20, 0), told.sink());
+  placements.set_run_sink(&Recorder::runs, &told);
+  World world(ring(1.5f));
+  add_scene_consumers(world, nullptr, &placements);
+  for (u64 tick = 0; tick < 2; ++tick)
+    step(world, placements, at(0, 0), tick);
+  REQUIRE(told.held.size() == 9);
+  for (const Recorder::Held& h : told.held) {
+    out.least = std::min(out.least, h.clusters);
+    out.most = std::max(out.most, h.clusters);
+  }
+  return out;
+}
+
+// What one pacing walk did (R223, the case below).
+struct Pacing {
+  u64 taken = 0;
+  u64 declined = 0;
+  u64 rebuilds = 0;
+  u64 yielded = 0;
+  bool near_drawn = false;  // tile (0, 0)
+  bool far_drawn = false;   // tile (1, 0)
+  u32 violations = 0;
+};
+
+// Tiles (0, 0) and (1, 0) alone in a ring of 0.75 tiles (24 m), the walker 3.2 m either side of
+// the border between them: 12.8 m from one centre and 19.2 m from the other, a gap of 6.4 m that
+// flips sides every commit. The room holds one rock and a half, never two, and nothing is in it:
+// both rocks are refused once (the room shut) and shelved, then the room opens and the walker
+// paces, `swaps` commits after the first, budgeted.
+Pacing pace(const renderer::SceneData& scene, const RockSizes& sizes, f32 band_m, u32 takes,
+            u32 swaps) {
+  Recorder told;
+  told.room = sizes.most + sizes.most / 2;
+  told.most = 0;  // shut: every rock refused at its first admission
+  PlacementTiles placements;
+  PlacementTilesConfig config;
+  config.ring_count = 1;
+  std::string error;
+  REQUIRE_MESSAGE(placements.create(scene, config, &error), error);
+  TileMeshConfig meshes = room(32, 1u << 20, 0);
+  meshes.take_band_m = band_m;
+  meshes.takes_per_commit = takes;
+  placements.set_meshes(meshes, told.sink());
+  placements.set_run_sink(&Recorder::runs, &told);
+  World world(ring(0.75f));
+  add_scene_consumers(world, nullptr, &placements);
+  u64 tick = 0;
+  for (; tick < 2; ++tick)
+    step(world, placements, at(0.4, 0), tick, 64);
+  const TileMeshStats& s = placements.meshes().stats();
+  REQUIRE(s.shelved == 2);
+  REQUIRE(s.resident == 0);
+  told.most = ~0u;  // open: room for one rock
+  step(world, placements, at(0.4, 0), tick++, 64);  // (0, 0) is nearer: its rock is built again
+  REQUIRE(s.rebuilds == 1);
+  const u64 taken = s.reservations_taken;
+  const u64 yielded = placements.stats().mesh_yielded;
+  for (u32 k = 0; k < swaps; ++k)
+    step(world, placements, at(k % 2 == 0 ? 0.6 : 0.4, 0), tick++, 64);
+  Pacing out;
+  out.taken = s.reservations_taken - taken;
+  out.declined = s.takes_declined;
+  out.rebuilds = s.rebuilds;
+  out.yielded = placements.stats().mesh_yielded - yielded;
+  out.near_drawn = !placements.tile_instances(TileCoord{0, 0}).empty();
+  out.far_drawn = !placements.tile_instances(TileCoord{1, 0}).empty();
+  out.violations = told.violations;
+  return out;
+}
+
+}  // namespace
+
+// R223 (world.md, "A withheld mesh is let go and built again", the taking bounded): a walker
+// pacing between two waiting tiles. With no band (the rule before R223) the tile the walker is
+// nearer takes the other's reservation every commit, so each swap throws a build away and neither
+// tile is ever drawn: one taking a swap, exactly, by the commit-by-commit trace on the page. With a
+// band wider than the 6.4 m gap the rock being built keeps its room, is admitted the commit after
+// and is never yielded back: no taking. With a band narrower than the gap the nearer tile still
+// takes at once, every swap — a tile nearer by more than the band never waits behind a farther
+// one. A count of one a commit changes nothing here, where one taking a commit is all there is.
+TEST_CASE("tile meshes: a walker pacing between two waiting tiles throws no build away a swap") {
+  test::TempDir tmp{"engine_world_tile_meshes_pacing"};
+  const renderer::SceneData scene = scene_of(tmp, R"({"reach":4,"n":10})");
+  const RockSizes sizes = rock_sizes(scene);
+  REQUIRE(sizes.least > 0);
+  REQUIRE(2 * sizes.least > sizes.most + sizes.most / 2);  // one rock at a time
+  constexpr u32 k_swaps = 8;
+  const Pacing off = pace(scene, sizes, 0.0f, 0, k_swaps);
+  const Pacing narrow = pace(scene, sizes, 4.0f, 0, k_swaps);
+  const Pacing wide = pace(scene, sizes, 16.0f, 0, k_swaps);
+  const Pacing counted = pace(scene, sizes, 0.0f, 1, k_swaps);
+  MESSAGE("over " << k_swaps << " swaps, reservations taken: no band " << off.taken
+                  << ", 4 m band " << narrow.taken << ", 16 m band " << wide.taken
+                  << ", one a commit " << counted.taken << "; builds again " << off.rebuilds
+                  << ", " << narrow.rebuilds << ", " << wide.rebuilds << ", " << counted.rebuilds);
+  CHECK(off.taken == k_swaps);
+  CHECK(off.rebuilds == 1 + k_swaps);
+  CHECK(!off.near_drawn);
+  CHECK(!off.far_drawn);
+  CHECK(narrow.taken == k_swaps);  // nearer by 6.4 m, more than the band: taken at once
+  CHECK(wide.taken == 0);
+  CHECK(wide.rebuilds == 1);
+  CHECK(wide.yielded == 0);
+  CHECK(wide.near_drawn);
+  CHECK(!wide.far_drawn);
+  CHECK(counted.taken == k_swaps);
+  CHECK(counted.declined == 0);
+  CHECK(off.violations + narrow.violations + wide.violations + counted.violations == 0);
+}

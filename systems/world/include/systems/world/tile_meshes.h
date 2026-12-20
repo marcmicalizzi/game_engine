@@ -87,12 +87,31 @@ struct TileMeshConfig {
   // (`world.meshes.admissions`, `world.meshes.admission_kib`). A whole commit admits everything.
   u32 admissions = 2;
   u64 admission_bytes = 4ull * 1024 * 1024;
+  // **The taking, bounded** (R223; world.md, "A withheld mesh is let go and built again"). Each 0
+  // is the rule before R223, and none applies to a whole commit (a restart, a capture's fill),
+  // which settles the scene as it always did. Metres a tile holding room — a mesh of it resident,
+  // or one being built again under a reservation — counts as nearer in the mesh room's order and
+  // in the yield's (`world.meshes.take_band_m`, read by `PlacementTiles`): a walker pacing
+  // between two waiting tiles leaves the one being built its room until the other is nearer by
+  // more than this. Reservations a budgeted commit may take (`world.meshes.takes_per_commit`).
+  // Commits a mesh refused at its own admission waits before it is built again, unless a mesh is
+  // retired meanwhile (`world.meshes.refused_wait`). Host bytes of built meshes waiting for the
+  // allowance, past which no shelved mesh is built again (`world.meshes.waiting_mib`; a mesh
+  // larger than all of it is built alone).
+  f32 take_band_m = 0.0f;
+  u32 takes_per_commit = 0;
+  u32 refused_wait = 0;
+  u64 waiting_bytes = 0;
 };
 
 // The tunables' values, for a host filling a `TileMeshConfig`.
 u32 mesh_linger_tunable() noexcept;
 u32 mesh_admissions_tunable() noexcept;
 u64 mesh_admission_bytes_tunable() noexcept;
+f32 mesh_take_band_tunable() noexcept;
+u32 mesh_takes_per_commit_tunable() noexcept;
+u32 mesh_refused_wait_tunable() noexcept;
+u64 mesh_waiting_bytes_tunable() noexcept;
 
 struct TileMeshStats {
   // Now.
@@ -132,6 +151,15 @@ struct TileMeshStats {
   // run of their own, which fragmentation can leave beside a free total: a build thrown away,
   // counted apart from `rebuilds` (in the room's warning).
   u64 rebuilds_refused = 0;
+  // R223: the most host bytes built meshes held waiting, over the run and within the last commit
+  // (the peak is inside a commit, between the builds collected and the admissions).
+  u64 host_bytes_peak = 0;
+  u64 commit_host_bytes_peak = 0;
+  // R223's bounds at work, 0 with them off: takings the count a commit declined, admissions a
+  // refused mesh's wait answered, and shelved meshes the waiting bytes' cap left unbuilt a commit.
+  u64 takes_declined = 0;
+  u64 rebuilds_waited = 0;
+  u64 rebuilds_capped = 0;
   u64 failures = 0;  // meshes that could not be built
   // Their textures (R147), over the run: the ones a commit uploaded and their staged bytes, the
   // ones a mesh found in the scene already, and the meshes that draw their constants because a
@@ -176,6 +204,9 @@ class TileMeshes {
   // Its clusters (a tile's pairs are counted from them) and reach on the ground; 0 until built.
   u32 clusters(u32 slot) const noexcept;
   bool resident(u32 slot) const noexcept { return state(slot) == State::resident; }
+  // Being built again under a reservation (W51-5b): with `resident`, what makes a tile hold room
+  // for R223's band.
+  bool reserved(u32 slot) const noexcept;
 
   // ---- a commit's half -------------------------------------------------------------------------
   // `whole`: this commit admits everything it can, and waits for every build first (a restart, a
@@ -188,6 +219,10 @@ class TileMeshes {
     deferred,   // built, and this commit's allowance is spent
     no_room,    // built, and the room has no run for it: the caller may make some and ask again
     failed,     // it could not be built, or the sink refused it for another reason
+    // R223: refused at its own admission within `refused_wait` commits, no mesh retired since:
+    // withheld as `no_room` is, and the caller makes no room for it (nothing let go, nothing
+    // yielded), since it would not be built.
+    waiting,
   };
   Admit admit(u32 slot);
   // **The room withheld this mesh** (world.md, "A withheld mesh is let go and built again"): a
@@ -207,8 +242,12 @@ class TileMeshes {
   // asking tile's own later meshes (one build thrown away; the tile needs both) — is let go, and
   // the mesh shelved again (or, still building, keeps its build). Only when the mesh of `asking`
   // would fit with no reservation at all: one refused for want of a run of its own takes none.
-  // False: none was let go.
+  // False: none was let go. **R223**: a budgeted commit takes at most `takes_per_commit`; past it
+  // the call lets none go and `taking_declined` is true until the next call, so the caller makes
+  // no room by a yield in its place (a farther tile's resident meshes are more work thrown away
+  // than a build).
   bool release_farther_reservation(u32 asking);
+  bool taking_declined() const noexcept { return taking_declined_; }
   // After the tail has been handed on (nothing names a mesh this retires): every mesh unnamed for
   // `linger` commits goes, and every entry nobody names that never became resident.
   void end_commit();
@@ -247,6 +286,15 @@ class TileMeshes {
   u64 commit_ = 0;  // commits begun: what an unnamed entry's age is counted in
   bool in_commit_ = false;
   bool texture_refusing_ = false;  // the last texture asked for was refused: said once per change
+  // R223: reservations taken this commit, whether the last taking was declined for the count, the
+  // clusters retired over the run (what ends a refused mesh's wait early), the payloads of builds
+  // again not yet collected (what the waiting bytes' cap counts beside `host_bytes`), and whether
+  // the cap stopped a build this commit (every farther one then waits too, so the order holds).
+  u32 commit_takes_ = 0;
+  bool taking_declined_ = false;
+  u64 retired_clusters_ = 0;
+  u64 promised_bytes_ = 0;
+  bool capped_ = false;
   TileMeshStats stats_;
 };
 

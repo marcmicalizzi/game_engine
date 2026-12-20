@@ -733,6 +733,11 @@ class PlacementTiles {
   // The farthest drawn tile past `wanting` that names a mesh gives its meshes up (it is built
   // again, and waits). False: there is none, and `wanting` is the one withheld.
   bool yield_farthest(const Rank& wanting);
+  // The metres a tile holding room counts as nearer in the mesh room's order (R223,
+  // `TileMeshConfig::take_band_m`): none in a whole commit, which settles the scene by place alone.
+  f32 mesh_band() const noexcept {
+    return build_budget_ != 0 ? meshes_.config().take_band_m : 0.0f;
+  }
   u32 mesh_refusals_logged_ = 0;
   InstanceSink sink_ = nullptr;
   void* sink_context_ = nullptr;
