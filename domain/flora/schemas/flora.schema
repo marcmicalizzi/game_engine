@@ -937,9 +937,11 @@ struct Sward @version(9) @additive(5, 6, 7, 8, 9) {
   /// G248: build the cards' colour atlas with each tile's coverage held at every level on its own
   /// (the texture build's coverage tile, the card tile's side), where the whole atlas's hold let a
   /// thin tile's share go to a dense one and the cards drew about half the near form's cover on the
-  /// rasterizer (grass-sward.md, "The card's coverage tile by tile (G248)"). Off by default, which
-  /// builds the atlas it always did; left out of the key when off.
-  card_tile_coverage: bool = false @since(9)
+  /// rasterizer (grass-sward.md, "The card's coverage tile by tile (G248)"). On by default since
+  /// G266 (the owner, 2026-12-18), so a recipe that names nothing asks for it and its key carries
+  /// it; `false` builds the atlas G248 found, and is left out of the key, so such a recipe keeps
+  /// the key and the derived data it had.
+  card_tile_coverage: bool = true @since(9)
 }
 
 

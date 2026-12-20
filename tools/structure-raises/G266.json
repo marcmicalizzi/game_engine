@@ -1,0 +1,12 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "G266",
+  "reason": "G266 switches card_tile_coverage on by default: texture.md and grass-sward.md say where the default now stands and what a recipe naming it false keeps",
+  "date": "2026-12-19",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/flora.md": -4,
+    "page:docs/subsystems/texture.md": 27,
+    "page:docs/experiments/grass-sward.md": 370
+  }
+}

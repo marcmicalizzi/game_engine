@@ -600,7 +600,8 @@ flora::Sward tall_sod_crown() {
 TEST_CASE("sward floor: a recipe names its floor, never under the owner's, out of the key at 0") {
   // G298 (docs/experiments/sward-leaf-floor.md). The key: the canonical text of the patch the
   // walked `g265-crown` cook wrote on 2026-12-05 (its provenance's `recipe`), which a recipe that
-  // names no floor must keep word for word, and a floor that is named enters.
+  // names no floor must keep word for word, and a floor that is named enters. G266 moved it once:
+  // `card_tile_coverage` is on by default since, so the recipe's key carries it.
   const std::string recipe =
       R"({"species":"sward","sward":{"species":"red_fescue","seed":8801,"blades_m2":16384,)"
       R"("sliver":true,"coarse_crown":true,"segments":3,"growth_min":0.55,"growth":1.0,)"
@@ -611,7 +612,8 @@ TEST_CASE("sward floor: a recipe names its floor, never under the owner's, out o
   REQUIRE_MESSAGE(flora::read_flora_file(recipe, file, error), error);
   CHECK(flora::canonical_flora_json(file) ==
         R"({"species":"sward","sward":{"between_growth":0.25,"between_share":0.0,)"
-        R"("blades_m2":16384,"card_cutoff":0.5,"card_px":128,"cell_m":1.0,)"
+        R"("blades_m2":16384,"card_cutoff":0.5,"card_px":128,"card_tile_coverage":true,)"
+        R"("cell_m":1.0,)"
         R"("clump_radius_m":0.03999999910593033,"clumpiness":0.10000000149011612,)"
         R"("coarse_crown":true,"crown_base_m":0.0,"cut_height_m":0.0,"cut_variation":0.0,)"
         R"("density":1.0,"detail_tier":"rich","fit_lods":true,"growth":1.0,)"
