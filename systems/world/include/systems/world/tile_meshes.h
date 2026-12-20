@@ -267,7 +267,7 @@ class TileMeshes {
   bool admit_textures(Entry& entry);
   void release_textures(Entry& entry);
   bool room_for(const Entry& entry) const;
-  void reserve(Entry& entry, bool on) noexcept;
+  void reserve(Entry& entry, bool on, bool frees = true) noexcept;
 
   renderer::PlacementMeshOptions options_;
   TileMeshConfig config_;
@@ -286,13 +286,14 @@ class TileMeshes {
   u64 commit_ = 0;  // commits begun: what an unnamed entry's age is counted in
   bool in_commit_ = false;
   bool texture_refusing_ = false;  // the last texture asked for was refused: said once per change
-  // R223: reservations taken this commit, whether the last taking was declined for the count, the
-  // clusters retired over the run (what ends a refused mesh's wait early), the payloads of builds
+  // R223: reservations taken this commit, whether the last taking was declined for the count, an
+  // epoch moved wherever the room's free total can grow for a waiting mesh (a retirement, a
+  // reservation let go other than into a residency: what ends a refused mesh's wait early), the payloads of builds
   // again not yet collected (what the waiting bytes' cap counts beside `host_bytes`), and whether
   // the cap stopped a build this commit (every farther one then waits too, so the order holds).
   u32 commit_takes_ = 0;
   bool taking_declined_ = false;
-  u64 retired_clusters_ = 0;
+  u64 room_epoch_ = 0;
   u64 promised_bytes_ = 0;
   bool capped_ = false;
   TileMeshStats stats_;

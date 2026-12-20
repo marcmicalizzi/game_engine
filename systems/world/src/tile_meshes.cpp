@@ -110,10 +110,10 @@ struct TileMeshes::Entry {
   u32 reserved_clusters = 0;
   u32 reserved_materials = 0;
   // R223: refused at its own admission, it is not built again through commit `wait_until` unless
-  // the table's retired clusters have moved from `wait_retired`; and a build again's payload, not
-  // yet collected, as the waiting bytes' cap counts it (0: none promised).
+  // the room's epoch has moved from `wait_epoch`; and a build again's payload, not yet collected,
+  // as the waiting bytes' cap counts it (0: none promised).
   u64 wait_until = 0;
-  u64 wait_retired = 0;
+  u64 wait_epoch = 0;
   u64 promised = 0;
   // Its textures (R147): how many of `data.textures` are in the scene, and the references the
   // table holds on them until the mesh is admitted and holds its own.
@@ -172,7 +172,7 @@ void TileMeshes::create(const renderer::PlacementMeshOptions& options, const Til
   in_commit_ = false;
   commit_takes_ = 0;
   taking_declined_ = false;
-  retired_clusters_ = 0;
+  room_epoch_ = 0;
   promised_bytes_ = 0;
   capped_ = false;
   stats_ = TileMeshStats{};
@@ -355,15 +355,15 @@ void TileMeshes::withhold(u32 slot) {
   release_textures(entry);  // the scene may let a texture go that only this mesh wanted
   // Built again and refused by its own admission: that build is thrown away (R218 review, L4).
   if (entry.reserved && entry.refused == commit_) ++stats_.rebuilds_refused;
+  reserve(entry, false);
   // **Refused, it waits** (R223): refused by its own admission after the caller made what room it
-  // could, it is not built again for `refused_wait` commits unless a mesh is retired meanwhile —
-  // the only change that frees a run, since a reservation let go frees none and the caller has
-  // already taken what reservations could help.
+  // could, it is not built again for `refused_wait` commits unless the room's free total grows for
+  // it meanwhile — a mesh retired, or another mesh's reservation let go (`room_epoch_`, read after
+  // its own reservation went just above, so its own release does not end its wait).
   if (!whole_ && config_.refused_wait != 0 && entry.refused == commit_) {
     entry.wait_until = commit_ + config_.refused_wait;
-    entry.wait_retired = retired_clusters_;
+    entry.wait_epoch = room_epoch_;
   }
-  reserve(entry, false);
   entry.textures_in = 0;
   entry.data = renderer::PlacementMeshData{};
   entry.shelved = true;
@@ -404,9 +404,11 @@ bool TileMeshes::room_for(const Entry& entry) const {
   return u64{used_clusters_} + clusters + entry.clusters <= config_.clusters;
 }
 
-void TileMeshes::reserve(Entry& entry, bool on) noexcept {
+void TileMeshes::reserve(Entry& entry, bool on, bool frees) noexcept {
   if (entry.reserved == on) return;
   entry.reserved = on;
+  // A reservation let go other than into a residency frees room for every other mesh (R223).
+  if (!on && frees) ++room_epoch_;
   if (on) {
     entry.reserved_clusters = entry.clusters;
     entry.reserved_materials = entry.materials;
@@ -578,9 +580,9 @@ TileMeshes::Admit TileMeshes::admit(u32 slot) {
     // room, and all that fitted alone were built again in one commit, the rest shelved again a
     // commit or two later — the host commit W51-5 gave back, taken again for builds wasted.
     // **R223**: one refused at its own admission waits out `refused_wait` commits first, or until
-    // a mesh is retired; the caller makes no room for it meanwhile, and withholds it as no room.
+    // the room's free total grows; the caller makes no room for it meanwhile, and withholds it.
     if (!whole_ && config_.refused_wait != 0 && commit_ <= entry.wait_until &&
-        retired_clusters_ == entry.wait_retired) {
+        room_epoch_ == entry.wait_epoch) {
       ++stats_.rebuilds_waited;
       return Admit::waiting;
     }
@@ -662,7 +664,9 @@ TileMeshes::Admit TileMeshes::admit(u32 slot) {
   }
   const i64 start = time::monotonic_ns();
   std::string why;
-  reserve(entry, false);  // in, or failed: either way it holds no room of the table's
+  // In, or failed: either way it holds no room of the table's. Not a growth of the free total if it
+  // goes in (the reservation becomes the residency); the failure below says so itself (R223).
+  reserve(entry, false, false);
   bool refused_by_sink = false;
   if (sink_.admit != nullptr) {
     ENGINE_STARTUP_STAGE("meshes admit");  // its streams staged for the device (W285)
@@ -677,6 +681,7 @@ TileMeshes::Admit TileMeshes::admit(u32 slot) {
     }
     entry.state.store(State::failed, std::memory_order_release);
     entry.error = why;
+    ++room_epoch_;  // its room was the reservation just let go, and nothing took it (R223)
     --stats_.waiting;
     stats_.host_bytes -= entry.payload;
     release_textures(entry);
@@ -742,7 +747,7 @@ void TileMeshes::retire(u32 slot, bool for_room) {
   Entry& entry = *entries_[slot];
   if (sink_.retire != nullptr) sink_.retire(sink_.context, scene_mesh(slot));
   used_clusters_ -= entry.clusters;
-  retired_clusters_ += entry.clusters;  // ends a refused mesh's wait (R223)
+  ++room_epoch_;  // the room's free total grew: ends a refused mesh's wait (R223)
   --stats_.resident;
   stats_.clusters -= entry.clusters;
   stats_.bytes -= u64{entry.clusters} * config_.cluster_bytes;

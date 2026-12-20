@@ -1330,8 +1330,8 @@ struct AfterRefusal {
 // are refused with the room shut and shelved by whole updates, where no wait is set (a budgeted
 // refusal of a first build would set one, and the build again below would answer it); then the
 // room holds one mesh (as a room that has a run for one does) and both are built again, since a
-// reservation counts against the clusters and not the run. The next commit admits (0, 0)'s and refuses (1, 0)'s at its own admission: a build
-// thrown away, `rebuilds_refused`. Then the room holds two (`walk_away` false), or stays at one
+// reservation counts against the clusters and not the run. The next commit admits (0, 0)'s and
+// refuses (1, 0)'s at its own admission: a build thrown away, `rebuilds_refused`. Then the room holds two (`walk_away` false), or stays at one
 // while the walker moves to (1, 0)'s centre and (0, 0) is let go and retired (`walk_away` true).
 AfterRefusal after_refusal(const renderer::SceneData& scene, u32 wait, bool walk_away,
                            u32 commits) {
@@ -1381,8 +1381,8 @@ AfterRefusal after_refusal(const renderer::SceneData& scene, u32 wait, bool walk
 // retired. With no wait (the rule before R223) the room's next opening builds it in the very next
 // commit. With a wait of four commits it is withheld through the four after its refusal — each an
 // admission the wait answered, and no room made for it — and built in the fifth. With a wait of a
-// thousand it is built the commit after (0, 0)'s mesh is retired: the retirement is the change of
-// the room's free total that ends a wait early, so a mesh that fits and is wanted is always built.
+// thousand it is built the commit after (0, 0)'s mesh is retired: the retirement is a change of the
+// room's free total, and any ends a wait early (the next case has a reservation let go), so a mesh that fits and is wanted is always built.
 TEST_CASE("tile meshes: a mesh refused at its admission waits, until its wait ends or a retirement") {
   test::TempDir tmp{"engine_world_tile_meshes_refused_wait"};
   const renderer::SceneData scene = scene_of(tmp, R"({"reach":4,"n":10})");
@@ -1414,6 +1414,104 @@ TEST_CASE("tile meshes: a mesh refused at its admission waits, until its wait en
   CHECK(early.rebuilt[1] == 1);
   CHECK(early.waited == 1);
   CHECK(off.violations + on.violations + early.violations == 0);
+}
+
+namespace {
+
+// A rock a tile names, untextured, for a case that drives the table alone (R223, below).
+scene_gen::PlacementMesh plain_rock(i32 x, i32 z) {
+  scene_gen::PlacementMesh mesh;
+  mesh.path = test::tile_rock_path(x, z);
+  mesh.name = "rock";
+  mesh.recipe = test::tile_rock_recipe(x, z, 12);
+  mesh.reach = test::k_tile_rock_reach;
+  return mesh;
+}
+
+}  // namespace
+
+// R223 (world.md, "A withheld mesh is let go and built again", the taking bounded): a refused
+// mesh's wait ends when the room's free total grows for it, whatever grows it — here a reservation
+// let go, with no mesh retired. Driven through the table in the order a commit's tiles ask: rocks
+// a, b and c refused with the room shut by a whole commit (no wait) and shelved; a room of one mesh
+// builds a and b again (a reservation counts against the clusters, not the run), admits a and
+// refuses b at its own admission, and b waits a thousand commits. Then the room holds two, and c,
+// a nearer tile's rock, is built again under its reservation while b waits; c's tile leaves the
+// ring while c is being built, the commit's end lets c go and its reservation with it, and b is
+// built again the commit after. Read by retirements alone, b would wait out its thousand.
+TEST_CASE("tile meshes: a refused mesh's wait ends when a nearer build again is let go") {
+  test::TempDir tmp{"engine_world_tile_meshes_wait_epoch"};
+  test::register_tile_rocks();
+  renderer::PlacementMeshOptions options;
+  options.ddc = tmp.file("ddc");
+  options.cache = true;
+  Recorder told;
+  told.most = 0;
+  TileMeshConfig config = room(32, 1u << 20, 0);
+  config.refused_wait = 1000;
+  TileMeshes meshes;
+  meshes.create(options, config, told.sink(), nullptr);
+  std::string error;
+  const u32 a = meshes.acquire(plain_rock(0, 0), "", &error);
+  REQUIRE_MESSAGE(a != TileMeshes::k_none, error);
+  const u32 b = meshes.acquire(plain_rock(1, 0), "", &error);
+  REQUIRE_MESSAGE(b != TileMeshes::k_none, error);
+  const u32 c = meshes.acquire(plain_rock(0, 1), "", &error);
+  REQUIRE_MESSAGE(c != TileMeshes::k_none, error);
+  const TileMeshStats& s = meshes.stats();
+  // Shut, whole: each refused and shelved, and no wait set.
+  meshes.begin_commit(true);
+  for (const u32 slot : {a, b, c}) {
+    CHECK(meshes.admit(slot) == TileMeshes::Admit::no_room);
+    meshes.withhold(slot);
+  }
+  meshes.end_commit();
+  REQUIRE(s.shelved == 3);
+  // A room of one mesh: a and b built again under their reservations (c is not asked).
+  told.most = 1;
+  meshes.begin_commit(false);
+  CHECK(meshes.admit(a) == TileMeshes::Admit::not_ready);
+  CHECK(meshes.admit(b) == TileMeshes::Admit::not_ready);
+  meshes.end_commit();
+  REQUIRE(s.rebuilds == 2);
+  // a in; b refused at its own admission, withheld, and waiting.
+  meshes.begin_commit(false);
+  CHECK(meshes.admit(a) == TileMeshes::Admit::done);
+  CHECK(meshes.admit(b) == TileMeshes::Admit::no_room);
+  meshes.withhold(b);
+  meshes.end_commit();
+  REQUIRE(s.rebuilds_refused == 1);
+  REQUIRE(s.rebuilds_waited == 0);
+  // Room for two: c built again under its reservation; b's wait answers (a reservation taken
+  // moves nothing).
+  told.most = 2;
+  meshes.begin_commit(false);
+  CHECK(meshes.admit(c) == TileMeshes::Admit::not_ready);
+  CHECK(meshes.admit(b) == TileMeshes::Admit::waiting);
+  meshes.withhold(b);
+  meshes.end_commit();
+  CHECK(s.rebuilds == 3);
+  CHECK(meshes.reserved(c));
+  // c's tile leaves the ring while c is being built: collected, then let go unnamed at the
+  // commit's end with its reservation. b was asked before that, and still waited.
+  meshes.release(c);
+  meshes.begin_commit(false);
+  CHECK(meshes.admit(b) == TileMeshes::Admit::waiting);
+  meshes.withhold(b);
+  meshes.end_commit();
+  CHECK_FALSE(meshes.reserved(c));
+  // The commit after: the room grew for b, which is built again.
+  meshes.begin_commit(false);
+  CHECK(meshes.admit(b) == TileMeshes::Admit::not_ready);
+  meshes.end_commit();
+  CHECK(s.rebuilds == 4);
+  CHECK(s.rebuilds_waited == 2);
+  CHECK(s.resident == 1);
+  CHECK(told.violations == 0);
+  meshes.release(a);
+  meshes.release(b);
+  meshes.begin_commit(false);
+  meshes.end_commit();
 }
 
 namespace {
