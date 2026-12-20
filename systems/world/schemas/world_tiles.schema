@@ -188,7 +188,7 @@ struct TileHandover @version(2) {
 /// that came or went over the run with what keeping them took on the committing thread.
 /// Version 6 (R223): the mesh room's counts — reservations taken, meshes built again and refused,
 /// the peak of the waiting bytes, the most tiles withheld at once — and what its bounds declined.
-struct TileWorldSummary @version(6) {
+struct TileWorldSummary @version(6) @additive(6) {
   format: string = "engine.world-log.v1"
   tile_size: f32 = 0
   radius: f32[]
@@ -264,9 +264,10 @@ struct TileWorldSummary @version(6) {
   /// The mesh room over the run (docs/subsystems/world.md, "A withheld mesh is let go and built
   /// again"; `world::add_mesh_room_counts`): reservations a nearer mesh took from a farther one and
   /// meshes built again that their own admission refused — each a build thrown away — the most
-  /// host bytes built meshes held waiting for the allowance, and the most tiles the room withheld
-  /// at once (`TileMeshStats::reservations_taken`, `rebuilds_refused`, `host_bytes_peak`,
-  /// `PlacementTilesStats::mesh_starved_peak`).
+  /// host bytes built meshes held waiting for the allowance within a budgeted commit (a fill's or
+  /// a restart's whole commits are `mesh_waiting_peak_all_bytes`), and the most tiles the room
+  /// withheld at once (`TileMeshStats::reservations_taken`, `rebuilds_refused`,
+  /// `host_bytes_peak_budgeted`, `PlacementTilesStats::mesh_starved_peak`).
   mesh_reservations_taken: u64 = 0 @since(6)
   mesh_rebuilds_refused: u64 = 0 @since(6)
   mesh_waiting_peak_bytes: u64 = 0 @since(6)
@@ -276,4 +277,11 @@ struct TileWorldSummary @version(6) {
   mesh_takes_declined: u64 = 0 @since(6)
   mesh_rebuilds_waited: u64 = 0 @since(6)
   mesh_rebuilds_capped: u64 = 0 @since(6)
+  /// The waiting bytes' other peaks: over every commit, whole ones included (`host_bytes_peak`);
+  /// at the end of a budgeted commit, after its admissions, which is what the withholding
+  /// warning's `waiting_host_mib` reads (`host_bytes_settled_peak`); and the builds again started
+  /// and not yet admitted, what the cap bounds (`rebuild_bytes_peak`).
+  mesh_waiting_peak_all_bytes: u64 = 0 @since(6)
+  mesh_waiting_settled_peak_bytes: u64 = 0 @since(6)
+  mesh_rebuild_peak_bytes: u64 = 0 @since(6)
 }

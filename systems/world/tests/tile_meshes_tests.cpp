@@ -1384,7 +1384,7 @@ AfterRefusal after_refusal(const renderer::SceneData& scene, u32 wait, bool walk
 // thousand it is built the commit after (0, 0)'s mesh is retired: the retirement is a change of the
 // room's free total, and any ends a wait early (the next case has a reservation let go), so a mesh
 // that fits and is wanted is always built.
-TEST_CASE("tile meshes: a mesh refused at its admission waits, until its wait ends or a retirement") {
+TEST_CASE("tile meshes: a mesh refused at admission waits, until its wait ends or a retirement") {
   test::TempDir tmp{"engine_world_tile_meshes_refused_wait"};
   const renderer::SceneData scene = scene_of(tmp, R"({"reach":4,"n":10})");
   const AfterRefusal off = after_refusal(scene, 0, false, 6);
@@ -1704,47 +1704,60 @@ TEST_CASE("tile meshes: first builds arriving every commit never hold the neares
 
 // R223 (world.md, "A withheld mesh is let go and built again"): the mesh room's counts reach the
 // run's summary (`TileWorldSummary` version 6, the `world` of a flight's summary line) as the stats
-// hold them. The jump of the cap's case, capped at one rock's bytes, so the peak, the withheld and
-// the capped counts are not zero.
+// hold them, on a walk where the two the row names are neither zero nor equal, so a count left
+// out or two swapped fails: the pacing case's two tiles with no band, three swaps (three
+// reservations taken), then the room shut while the nearer tile's rock is being built again, so
+// its own admission refuses it (one build again refused).
 TEST_CASE("tile meshes: the run's summary carries the mesh room's counts as the stats hold them") {
   test::TempDir tmp{"engine_world_tile_meshes_summary"};
-  const renderer::SceneData scene = scene_of(tmp, R"({"reach":6,"n":10})");
-  const u64 largest = largest_payload(scene);
+  const renderer::SceneData scene = scene_of(tmp, R"({"reach":4,"n":10})");
+  const RockSizes sizes = rock_sizes(scene);
+  REQUIRE(2 * sizes.least > sizes.most + sizes.most / 2);  // one rock at a time
   Recorder told;
-  told.most = 3;
+  told.room = sizes.most + sizes.most / 2;
+  told.most = 0;
   PlacementTiles placements;
   PlacementTilesConfig config;
   config.ring_count = 1;
   std::string error;
   REQUIRE_MESSAGE(placements.create(scene, config, &error), error);
-  TileMeshConfig meshes = room(32, 1u << 20, 0);
-  meshes.waiting_bytes = largest;
-  placements.set_meshes(meshes, told.sink());
+  placements.set_meshes(room(32, 1u << 20, 0), told.sink());
   placements.set_run_sink(&Recorder::runs, &told);
-  World world(ring(1.5f));
+  World world(ring(0.75f));
   add_scene_consumers(world, nullptr, &placements);
   u64 tick = 0;
-  for (; tick < 3; ++tick)
-    step(world, placements, at(0, 0), tick);
-  told.most = 9;
-  for (u32 k = 0; k < 8; ++k)
-    step(world, placements, at(0, 0), tick++, 4);
+  for (; tick < 2; ++tick)
+    step(world, placements, at(0.4, 0), tick);  // shut, whole: both shelved
+  told.most = ~0u;
+  step(world, placements, at(0.4, 0), tick++, 64);  // (0, 0)'s rock built again
+  constexpr u32 k_swaps = 3;
+  for (u32 k = 0; k < k_swaps; ++k)
+    step(world, placements, at(k % 2 == 0 ? 0.6 : 0.4, 0), tick++, 64);
+  told.most = 0;  // (1, 0)'s rock, built again at the last swap, is refused at its admission
+  step(world, placements, at(0.6, 0), tick++, 64);
   const TileMeshStats& s = placements.meshes().stats();
   const PlacementTilesStats& p = placements.stats();
+  REQUIRE(s.reservations_taken == k_swaps);
+  REQUIRE(s.rebuilds_refused == 1);
   TileWorldSummary summary;
   add_mesh_room_counts(summary, p, s);
-  MESSAGE("waiting peak " << summary.mesh_waiting_peak_bytes << " bytes, withheld at most "
-                          << summary.mesh_withheld_peak << ", builds again put off "
-                          << summary.mesh_rebuilds_capped);
+  MESSAGE("reservations taken " << summary.mesh_reservations_taken << ", builds again refused "
+                                << summary.mesh_rebuilds_refused << ", waiting peak "
+                                << summary.mesh_waiting_peak_bytes << " bytes");
   CHECK(summary.mesh_reservations_taken == s.reservations_taken);
   CHECK(summary.mesh_rebuilds_refused == s.rebuilds_refused);
-  CHECK(summary.mesh_waiting_peak_bytes == s.host_bytes_peak);
+  CHECK(summary.mesh_reservations_taken != 0);
+  CHECK(summary.mesh_rebuilds_refused != 0);
+  CHECK(summary.mesh_reservations_taken != summary.mesh_rebuilds_refused);
+  CHECK(summary.mesh_waiting_peak_bytes == s.host_bytes_peak_budgeted);
+  CHECK(summary.mesh_waiting_peak_all_bytes == s.host_bytes_peak);
+  CHECK(summary.mesh_waiting_settled_peak_bytes == s.host_bytes_settled_peak);
+  CHECK(summary.mesh_rebuild_peak_bytes == s.rebuild_bytes_peak);
+  CHECK(summary.mesh_waiting_peak_bytes != 0);
   CHECK(summary.mesh_withheld_peak == p.mesh_starved_peak);
+  CHECK(summary.mesh_withheld_peak != 0);
   CHECK(summary.mesh_takes_declined == s.takes_declined);
   CHECK(summary.mesh_rebuilds_waited == s.rebuilds_waited);
   CHECK(summary.mesh_rebuilds_capped == s.rebuilds_capped);
-  CHECK(summary.mesh_waiting_peak_bytes != 0);
-  CHECK(summary.mesh_withheld_peak >= 5);
-  CHECK(summary.mesh_rebuilds_capped != 0);
   CHECK(told.violations == 0);
 }
