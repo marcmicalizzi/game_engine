@@ -350,6 +350,14 @@ void TileMeshes::withhold(u32 slot) {
   release_textures(entry);  // the scene may let a texture go that only this mesh wanted
   // Built again and refused by its own admission: that build is thrown away (R218 review, L4).
   if (entry.reserved && entry.refused == commit_) ++stats_.rebuilds_refused;
+  // **Refused, it waits** (R223): refused by its own admission after the caller made what room it
+  // could, it is not built again for `refused_wait` commits unless a mesh is retired meanwhile —
+  // the only change that frees a run, since a reservation let go frees none and the caller has
+  // already taken what reservations could help.
+  if (!whole_ && config_.refused_wait != 0 && entry.refused == commit_) {
+    entry.wait_until = commit_ + config_.refused_wait;
+    entry.wait_retired = retired_clusters_;
+  }
   reserve(entry, false);
   entry.textures_in = 0;
   entry.data = renderer::PlacementMeshData{};
@@ -564,6 +572,13 @@ TileMeshes::Admit TileMeshes::admit(u32 slot) {
     // for one mesh starts one build: every shelved mesh used to be asked against the same free
     // room, and all that fitted alone were built again in one commit, the rest shelved again a
     // commit or two later — the host commit W51-5 gave back, taken again for builds wasted.
+    // **R223**: one refused at its own admission waits out `refused_wait` commits first, or until
+    // a mesh is retired; the caller makes no room for it meanwhile, and withholds it as no room.
+    if (!whole_ && config_.refused_wait != 0 && commit_ <= entry.wait_until &&
+        retired_clusters_ == entry.wait_retired) {
+      ++stats_.rebuilds_waited;
+      return Admit::waiting;
+    }
     if (!room_for(entry)) {
       entry.refused = commit_;
       return Admit::no_room;
@@ -703,6 +718,7 @@ void TileMeshes::retire(u32 slot, bool for_room) {
   Entry& entry = *entries_[slot];
   if (sink_.retire != nullptr) sink_.retire(sink_.context, scene_mesh(slot));
   used_clusters_ -= entry.clusters;
+  retired_clusters_ += entry.clusters;  // ends a refused mesh's wait (R223)
   --stats_.resident;
   stats_.clusters -= entry.clusters;
   stats_.bytes -= u64{entry.clusters} * config_.cluster_bytes;

@@ -1312,3 +1312,102 @@ TEST_CASE("tile meshes: a walker pacing between two waiting tiles throws no buil
   CHECK(counted.declined == 0);
   CHECK(off.violations + narrow.violations + wide.violations + counted.violations == 0);
 }
+
+namespace {
+
+// What happened to a mesh refused at its own admission after it was built again (R223, the case
+// below): its builds again counted after each commit that followed the refusal, and the
+// admissions its wait answered.
+struct AfterRefusal {
+  Vector<u64> rebuilt;  // builds again since the refusal, after each commit
+  u64 waited = 0;
+  u64 refused = 0;
+  u32 violations = 0;
+};
+
+// Tiles (0, 0) and (1, 0) as the pacing case has them, the walker 12.8 m from (0, 0). Both rocks
+// are refused with the room shut and shelved; then the room holds one mesh (as a room that has a
+// run for one does) and both are built again, since a reservation counts against the clusters and
+// not the run. The next commit admits (0, 0)'s and refuses (1, 0)'s at its own admission: a build
+// thrown away, `rebuilds_refused`. Then the room holds two (`walk_away` false), or stays at one
+// while the walker moves to (1, 0)'s centre and (0, 0) is let go and retired (`walk_away` true).
+AfterRefusal after_refusal(const renderer::SceneData& scene, u32 wait, bool walk_away,
+                           u32 commits) {
+  Recorder told;
+  told.most = 0;
+  PlacementTiles placements;
+  PlacementTilesConfig config;
+  config.ring_count = 1;
+  std::string error;
+  REQUIRE_MESSAGE(placements.create(scene, config, &error), error);
+  TileMeshConfig meshes = room(32, 1u << 20, 0);
+  meshes.refused_wait = wait;
+  placements.set_meshes(meshes, told.sink());
+  placements.set_run_sink(&Recorder::runs, &told);
+  World world(ring(0.75f));
+  add_scene_consumers(world, nullptr, &placements);
+  u64 tick = 0;
+  for (; tick < 2; ++tick)
+    step(world, placements, at(0.4, 0), tick, 64);
+  const TileMeshStats& s = placements.meshes().stats();
+  REQUIRE(s.shelved == 2);
+  told.most = 1;
+  step(world, placements, at(0.4, 0), tick++, 64);
+  REQUIRE(s.rebuilds == 2);
+  step(world, placements, at(0.4, 0), tick++, 64);
+  REQUIRE(s.resident == 1);
+  REQUIRE(s.rebuilds_refused == 1);
+  AfterRefusal out;
+  out.refused = s.rebuilds_refused;
+  const u64 rebuilds = s.rebuilds;
+  if (!walk_away) told.most = 2;
+  for (u32 k = 0; k < commits; ++k) {
+    step(world, placements, walk_away ? at(1.0, 0) : at(0.4, 0), tick++, 64);
+    out.rebuilt.push_back(s.rebuilds - rebuilds);
+  }
+  out.waited = s.rebuilds_waited;
+  out.violations = told.violations;
+  return out;
+}
+
+}  // namespace
+
+// R223 (world.md, "A withheld mesh is let go and built again", the taking bounded): a mesh built
+// again and refused at its own admission is not built again until its wait ends or a mesh is
+// retired. With no wait (the rule before R223) the room's next opening builds it in the very next
+// commit. With a wait of four commits it is withheld through the four after its refusal — each an
+// admission the wait answered, and no room made for it — and built in the fifth. With a wait of a
+// thousand it is built the commit after (0, 0)'s mesh is retired: the retirement is the change of
+// the room's free total that ends a wait early, so a mesh that fits and is wanted is always built.
+TEST_CASE("tile meshes: a mesh refused at its admission waits, until its wait ends or a retirement") {
+  test::TempDir tmp{"engine_world_tile_meshes_refused_wait"};
+  const renderer::SceneData scene = scene_of(tmp, R"({"reach":4,"n":10})");
+  const AfterRefusal off = after_refusal(scene, 0, false, 6);
+  const AfterRefusal on = after_refusal(scene, 4, false, 6);
+  const AfterRefusal early = after_refusal(scene, 1000, true, 3);
+  const auto text = [](const Vector<u64>& v) {
+    std::string out;
+    for (const u64 n : v)
+      out += " " + std::to_string(n);
+    return out;
+  };
+  MESSAGE("builds again after each commit since the refusal: no wait" << text(off.rebuilt)
+                                                                      << "; four commits"
+                                                                      << text(on.rebuilt)
+                                                                      << "; a thousand, (0, 0) "
+                                                                         "retired"
+                                                                      << text(early.rebuilt));
+  REQUIRE(off.rebuilt.size() == 6);
+  REQUIRE(on.rebuilt.size() == 6);
+  REQUIRE(early.rebuilt.size() == 3);
+  CHECK(off.rebuilt[0] == 1);
+  CHECK(off.waited == 0);
+  for (u32 k = 0; k < 4; ++k)
+    CHECK(on.rebuilt[k] == 0);
+  CHECK(on.rebuilt[4] == 1);
+  CHECK(on.waited == 4);
+  CHECK(early.rebuilt[0] == 0);  // asked before the retirement, at the end of that commit
+  CHECK(early.rebuilt[1] == 1);
+  CHECK(early.waited == 1);
+  CHECK(off.violations + on.violations + early.violations == 0);
+}
