@@ -178,6 +178,7 @@ gfx occlusion_lod_tests.cpp 1  # b98-msvc-debug
 gfx occlusion_tests.cpp 1  # b98-msvc-debug
 gfx opacity_micromap_tests.cpp 1  # b98-msvc-debug
 gfx pipeline_queue_tests.cpp 1  # b98-msvc-debug
+gfx pipeline_swap_tests.cpp 1  # estimate (R405, 2026-12-18): no device, as pipeline_queue_tests
 gfx raster_tests.cpp 1  # b98-msvc-debug
 gfx render_graph_tests.cpp 1  # b98-msvc-debug
 gfx requirements_tests.cpp 1  # b98-msvc-debug
@@ -304,7 +305,7 @@ renderer terrain_rings_tests.cpp 1  # b98-msvc-debug
 renderer tile_layout_tests.cpp 1  # b98-msvc-debug
 renderer vertex_id_tests.cpp 1  # b98-msvc-debug
 renderer white_balance_tests.cpp 1  # b98-msvc-debug
-water refract_scene_tests.cpp 93  # b98-msvc-debug
+water refract_scene_tests.cpp 215  # estimate, W369: 12 captures more at about 10 s each
 water wind_scene_tests.cpp 68  # b98-msvc-debug
 water swash_scene_tests.cpp 46  # b98-msvc-debug
 water water_scene_tests.cpp 36  # b98-msvc-debug
@@ -317,6 +318,7 @@ water resolve_class_water_tests.cpp 9  # b98-msvc-debug
 water shore_scene_tests.cpp 9  # b98-msvc-debug
 water dry_bank_scene_tests.cpp 6  # b98-msvc-debug
 water query_tests.cpp 6  # b98-msvc-debug
+water channel_relief_tests.cpp 5  # W172: b99-s4 msvc-debug with the device 4.3 s (2026-12-18); a riffle over flat ground, three loads
 water wind_street_tests.cpp 3  # b98-msvc-debug
 water live_body_shore_tests.cpp 2  # b98-msvc-debug
 water outline_tests.cpp 2  # b98-msvc-debug
@@ -332,6 +334,7 @@ water live_claim_trial_tests.cpp 1  # b98-msvc-debug
 water live_levels_tests.cpp 1  # b99-s5 msvc-debug: six CPU cases, 0.56 s, 2026-12-18
 water mesh_pin_tests.cpp 1  # b98-msvc-debug
 water outline_index_tests.cpp 1  # b98-msvc-debug
+water ripple_tests.cpp 1  # W338: b100-s4 msvc-debug, fifteen CPU cases, 0.77 s, 2026-12-19
 water tileset_ground_tests.cpp 1  # b98-msvc-debug
 engine_content tissue_tests.cpp 204  # b99c-msvc-debug
 engine_content flora_tests.cpp 95  # b99c-msvc-debug

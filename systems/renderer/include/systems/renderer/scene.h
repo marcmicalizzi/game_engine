@@ -261,6 +261,11 @@ struct SceneWater {
   // load from the wind and the fetch: `gfx::k_water_waves` of them for every body with a wind, or
   // none, and then the material's four sines.
   Vector<gfx::WaterWave> waves;
+  // **Ripples under a light wind** (W338 stage 1; water.md, "Ripples under a light wind"): the
+  // table above, and every redraw of it, takes the onset and the capillary-gravity bands
+  // (`gfx::water_spectrum`'s `ripples`). The `renderer.water.ripples` tunable's value when the
+  // scene was read; false, the default, is the table as before W338.
+  bool ripples = false;
   // **The scene's wind** (gfx.md, "The water reads the wind"; W136): the body follows the scene's
   // wind
   // (`Sky.wind`; the body's `wind_follow`): its wind and direction are the scene's. A varying one's
@@ -936,10 +941,13 @@ struct SceneFileOptions {
   // composed terrain and world, the masks taken out; it writes the cells, or false with `why`. The
   // host that carries the live water answers (engine-view makes the area's start state as its load
   // will), so the reader names no capability. Null: such a region refuses the read, naming it.
+  // `seed` (W372): the region's `live_seed`, the point naming one connected piece of those cells,
+  // or null for all of them.
   struct LiveWaterCells {
     bool (*cells)(const void* context, const scene::LiveWater& area,
                   std::span<const scene::WaterBody> bodies, const TerrainDesc& terrain,
-                  const WorldDesc& world, scene::TerrainMaskCells& out, std::string& why) = nullptr;
+                  const WorldDesc& world, const WorldPos* seed, scene::TerrainMaskCells& out,
+                  std::string& why) = nullptr;
     const void* context = nullptr;
   };
   LiveWaterCells live_water_cells;

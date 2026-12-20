@@ -662,7 +662,7 @@ bool validate_mask_inputs(const MaskInputs& in, std::string& error) {
     const std::string where = "region \"" + r.name + "\"";
     if (!r.water_body.empty())
       return fail(where + " still names a water body; the host resolves it before a build");
-    if (!r.live_water.empty())
+    if (!r.live_water.empty() || r.live_seed.has_value())  // W372: the seed goes with the area
       return fail(where + " still names live water; the host resolves it before a build");
     const bool circle = r.radius_m > 0;
     const bool cells = r.cells.has_value();

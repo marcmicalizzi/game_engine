@@ -203,6 +203,42 @@ void unpack_channel_hydraulic(f32 packed, f32& hydraulic_m, f32& froude) noexcep
 // rule on them keep the solve's own speed.
 inline constexpr f64 k_channel_jet_m = 0.25;
 f64 channel_travel_speed(f64 surface_speed, f64 slope) noexcept;
+// **The surface over the clasts** (W172; water.slang's `water_channel_clast_response` and
+// `water_channel_clast_amplitude`, which these mirror; water.md, "The surface over the clasts").
+// In linear potential flow a bed of height zeta e^(ikx) under `depth_m` of water whose surface runs
+// at `speed` lifts the surface by eta / zeta = 1 / (cosh kh - (G / (k U^2)) sinh kh), with
+// G = g + (sigma / rho) k^2 (the bed's and the surface's kinematic conditions and the dynamic one
+// with surface tension, derived on the page): F^2 / (F^2 - 1) in the long-wave limit, 0 in still
+// water and under deep water, and a pole at the current's stationary gravity-capillary wave. The
+// response's magnitude, its denominator never under 1e-6.
+f64 channel_clast_response(f64 wavenumber, f64 depth_m, f64 speed) noexcept;
+// The wave that stands (rad/m) under a current `speed` (the vertical's mean) over `depth_m`: the
+// gravity root of U^2 k = (g + (sigma / rho) k^2) tanh(k h), by four Newton steps from the
+// deep-water root as the shader takes them; 0 where none stands along the flow (U under the
+// minimum phase speed, about 0.23 m/s, or a Froude number of 1 or more).
+f64 channel_stationary_k(f64 speed, f64 depth_m) noexcept;
+// The bed's rms relief in the octave about `wavenumber`, for a bed of rms `sigma_m` decorrelating
+// exponentially over `grain_m`: sigma sqrt((2 / pi)(atan(sqrt2 k l) - atan(k l / sqrt2))).
+f64 channel_clast_band_m(f64 wavenumber, f64 sigma_m, f64 grain_m) noexcept;
+// The amplitude of the wave that stands at `wavenumber` over that band: the band's relief times
+// the response at the octave's two edges, averaged (at the wavenumber itself the response is its
+// pole), never steeper than the standing waves' ka (`k_channel_wave_steepness`) and never more
+// than `k_channel_relief_depth_share` of the depth (the theory asks zeta << h).
+inline constexpr f64 k_channel_wave_steepness = 0.12;  // water.slang's, the standing waves' ka
+inline constexpr f64 k_channel_relief_depth_share = 0.25;
+f64 channel_clast_amplitude_m(f64 wavenumber, f64 sigma_m, f64 grain_m, f64 depth_m,
+                              f64 speed) noexcept;
+// Where the waves fade in above the minimum phase speed, [0, 1] by the mean speed alone: with
+// r = sqrt(1 - (c_min / U)^4), the separation of the gravity and capillary roots,
+// smoothstep(0.172, 0.6, r) (from the capillary root on the drawn octave's edge to two octaves
+// clear of it) times exp(-8 pi nu k / (U r)), what a train keeps over a wavelength of viscous
+// decay while its energy leaves the stone at U r / 2 (k the deep-water root). water.md, "The
+// surface over the clasts".
+inline constexpr f64 k_channel_viscosity = 1.0e-6;  // m^2/s, water at 20 C
+f64 channel_clast_fade(f64 speed) noexcept;
+// The height drawn: the amplitude times the fade.
+f64 channel_clast_height_m(f64 wavenumber, f64 sigma_m, f64 grain_m, f64 depth_m,
+                           f64 speed) noexcept;
 // **A station's numbers describe the water that carries its discharge, not all the water at its
 // level** (W144; need 149's blotches on a slow pool; steep-streams.md, "The white's inputs per
 // vertex"). A station's speed, Froude number and fall are its conveying section's: a top width of

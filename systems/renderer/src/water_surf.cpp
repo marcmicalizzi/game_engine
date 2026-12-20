@@ -51,6 +51,7 @@ void water_surface_of(const SceneWater& water, const WaterSwashNumbers& n, gfx::
   out.mesh_grade = map.mesh_grade;
   if (water.waves.size() == gfx::k_water_waves) {
     out.flags |= gfx::k_water_surface_spectrum;
+    if (water.ripples) out.flags |= gfx::k_water_surface_capillary;  // W338 stage 1
     for (u32 i = 0; i < gfx::k_water_waves; ++i)
       out.waves[i] = water.waves[i];
   }

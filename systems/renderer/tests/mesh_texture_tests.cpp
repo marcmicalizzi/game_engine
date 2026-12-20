@@ -21,6 +21,7 @@
 #include <systems/renderer/capture.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/scene.h>
+#include <systems/renderer/scene_facts.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/settings.h>
 
@@ -886,6 +887,12 @@ TEST_CASE("mesh textures: a tile's declared reflectance is drawn only where a ge
     MESSAGE("renderer unavailable here: " << gpu.why);
     return;
   }
+  // The stand-in's 4 % is the pipeline queue's off side since batch 100 turned the queue on by
+  // default (the owner, 2026-12-19): on, the untold scene holds its tiles for the declared lines.
+  struct QueueBack {
+    ~QueueBack() { (void)tunables::apply_overrides("renderer.pipelines.queue=true"); }
+  } queue_back;
+  REQUIRE(tunables::apply_overrides("renderer.pipelines.queue=false"));
   const u32 look = 0;
   test::TempDir tmp{"engine_renderer_mesh_textures_specular"};
   Rig closed;
@@ -927,6 +934,86 @@ TEST_CASE("mesh textures: a tile's declared reflectance is drawn only where a ge
   CHECK(zeroed.color == 0);
   const Difference drawn = compare(a, told, n, stated_none);
   MESSAGE("ior 3.0 tiles in a scene told, against the same rocks stating nothing: "
+          << drawn.rock_color << " of " << drawn.rock_pixels << " rock pixels differ");
+  CHECK(drawn.ids == 0);
+  CHECK(drawn.rock_color > 1000);
+}
+
+// The same rule's other side, the default since the owner's answer of 2026-12-19 (R402, ADR-0087
+// decision 6): with the pipeline queue on, the untold scene holds its ior 3.0 tiles rather than
+// zero them, its queue makes the declared lines, and once a frame's boundary puts them in the
+// tiles admit with their records whole and draw what the told scene draws, to the byte, which is
+// not the rocks stating nothing. The arm: `facts.specular` left out of `request_fact_set` makes
+// the set without the declared lines, so the untold picture is no longer the told one (the
+// CHECK on `same.color`).
+TEST_CASE("mesh textures: with the pipeline queue an untold scene draws a declared reflectance") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  struct QueueOn {
+    tunables::Tunable* tunable = nullptr;
+    std::string previous;
+    QueueOn() : tunable(tunables::find("renderer.pipelines.queue")) {
+      REQUIRE(tunable != nullptr);
+      tunable->append_value(previous);
+      REQUIRE(tunable->set_from_text("true"));
+    }
+    ~QueueOn() {
+      if (tunable != nullptr) (void)tunable->set_from_text(previous);
+    }
+  } queue_on;
+  const u32 look = 0;
+  test::TempDir tmp{"engine_renderer_mesh_textures_specular_queue"};
+  Rig told;
+  REQUIRE_MESSAGE(
+      told.build(gpu.device, describe(tmp, false, look), plain(), true, look, false, true),
+      told.error);
+  CHECK(told.scene.has_specular_materials());
+  Rig untold;
+  REQUIRE_MESSAGE(untold.build(gpu.device, describe(tmp, false, look), plain(), true, look),
+                  untold.error);
+  REQUIRE(untold.renderer.pipeline_queue_on());
+  CHECK_FALSE(untold.scene.has_specular_materials());
+  Rig stated_none;  // the same rocks stating nothing, in a scene told to expect a reflectance
+  REQUIRE_MESSAGE(
+      stated_none.build(gpu.device, describe(tmp, false, look), plain(), true, look, false, true),
+      stated_none.error);
+
+  CHECK_FALSE(untold.admit(0, 0, true, -1.0f, 3.0f));  // held by the gate, nothing staged
+  CHECK(untold.scene.admit_held() == k_scene_fact_specular);
+  CHECK_FALSE(untold.scene.mesh_resident(untold.scene.mesh_room().first_mesh));
+  untold.renderer.drain_pipeline_queue();              // the case's wait; never the frame's thread
+  CHECK_FALSE(untold.scene.has_specular_materials());  // made, not yet drawn
+  untold.renderer.begin_frame();                       // the frame's boundary puts the set in
+  untold.renderer.abort_frame();
+  CHECK(untold.scene.has_specular_materials());
+  untold.error.clear();
+
+  for (Rig* rig : {&told, &untold, &stated_none}) {
+    const f32 ior = rig == &stated_none ? -1.0f : 3.0f;
+    for (u32 t = 0; t < k_tiles; ++t)
+      REQUIRE_MESSAGE(rig->admit(t, t, true, -1.0f, ior), rig->error);
+    REQUIRE_MESSAGE(rig->hand_over(k_in_order), rig->error);
+  }
+  CHECK(untold.scene.admit_held() == 0);
+  CapturedFrame a;
+  CapturedFrame u;
+  CapturedFrame n;
+  REQUIRE_MESSAGE(told.shoot(a), told.error);
+  REQUIRE_MESSAGE(untold.shoot(u), untold.error);
+  REQUIRE_MESSAGE(stated_none.shoot(n), stated_none.error);
+  const Difference same = compare(u, untold, a, told);
+  MESSAGE("ior 3.0 tiles in a scene not told, its set made by the queue, against the told scene: "
+          << same.depth << " depths, " << same.color << " colours, " << same.ids << " ids over "
+          << same.rock_pixels << " rock pixels");
+  CHECK(same.rock_pixels > 3000);
+  CHECK(same.depth == 0);
+  CHECK(same.ids == 0);
+  CHECK(same.color == 0);
+  const Difference drawn = compare(u, untold, n, stated_none);
+  MESSAGE("the same, against the rocks stating nothing: "
           << drawn.rock_color << " of " << drawn.rock_pixels << " rock pixels differ");
   CHECK(drawn.ids == 0);
   CHECK(drawn.rock_color > 1000);

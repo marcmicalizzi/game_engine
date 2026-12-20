@@ -581,6 +581,22 @@ struct Rig {
   }
 };
 
+// `renderer.pipelines.queue` set to `value` for one case, put back after it: on is the default
+// since batch 100, so the fallback's case sets it off and the queue's cases set it on outright.
+struct QueueSet {
+  tunables::Tunable* tunable = nullptr;
+  std::string previous;
+  explicit QueueSet(const char* value) {
+    tunable = tunables::find("renderer.pipelines.queue");
+    REQUIRE(tunable != nullptr);
+    tunable->append_value(previous);
+    REQUIRE(tunable->set_from_text(value));
+  }
+  ~QueueSet() {
+    if (tunable != nullptr) (void)tunable->set_from_text(previous);
+  }
+};
+
 }  // namespace
 
 // The acceptance's case: a tile with an undeclared stochastic material is drawn by its fallback,
@@ -588,13 +604,15 @@ struct Rig {
 // goes, and the next load makes the stochastic resolve before its first frame, so the same tile
 // admitted again is undeclared no more. Taken out (`take_undeclared_facts` not called), the second
 // load's scene has no stochastic material, its resolve is the plain one, and the count after the
-// admission is 1, not 0.
+// admission is 1, not 0. The fallback is the queue's off side since batch 100 turned the queue on
+// by default (the owner, 2026-12-19), so the case sets it off: on, the first admission is held.
 TEST_CASE("renderer: a tile's undeclared stochastic material is counted once and made next load") {
   Gpu gpu;
   if (!gpu.ok) {
     MESSAGE("skipped: " << gpu.why);
     return;
   }
+  const QueueSet queue{"false"};
   const test::TempDir tmp{"renderer_scene_facts_undeclared"};
   const SceneDesc desc = slab_scene(tmp);
   // The record the early compile's worker writes at the load (its one builder): a load's own
@@ -637,21 +655,6 @@ TEST_CASE("renderer: a tile's undeclared stochastic material is counted once and
 
 namespace {
 
-// `renderer.pipelines.queue` for one case, put back after it.
-struct QueueOn {
-  tunables::Tunable* tunable = nullptr;
-  std::string previous;
-  QueueOn() {
-    tunable = tunables::find("renderer.pipelines.queue");
-    REQUIRE(tunable != nullptr);
-    tunable->append_value(previous);
-    REQUIRE(tunable->set_from_text("true"));
-  }
-  ~QueueOn() {
-    if (tunable != nullptr) (void)tunable->set_from_text(previous);
-  }
-};
-
 // The stochastic resolves made so far, and of them those the queue's thread made.
 u32 queued_stochastic_resolves(const gfx::Device& device) {
   Vector<gfx::PipelineCreation> all;
@@ -680,7 +683,7 @@ TEST_CASE("renderer: with the pipeline queue a tile's new fact holds its mesh un
     MESSAGE("skipped: " << gpu.why);
     return;
   }
-  const QueueOn queue;
+  const QueueSet queue{"true"};
   const test::TempDir tmp{"renderer_scene_facts_queue"};
   const SceneDesc desc = slab_scene(tmp);
   Rig rig;
@@ -726,7 +729,7 @@ TEST_CASE("renderer: a reload while the queue makes a set makes it again for the
     MESSAGE("skipped: " << gpu.why);
     return;
   }
-  const QueueOn queue;
+  const QueueSet queue{"true"};
   const test::TempDir tmp{"renderer_scene_facts_queue_reload"};
   const SceneDesc desc = slab_scene(tmp);
   Rig rig;

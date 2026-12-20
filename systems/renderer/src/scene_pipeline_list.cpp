@@ -8,6 +8,7 @@
 #include <domain/gfx/resolve_classes.h>
 #include <domain/gfx/visibility_resolve.h>
 #include <systems/renderer/scene_pipeline_list.h>
+#include <systems/renderer/water_refract.h>
 
 #include <string>
 #include <utility>
@@ -33,6 +34,10 @@ ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, b
       resolve_diagnosed(resolve_specialization(facts.foliage, facts.light_cap, facts.specular,
                                                facts.reflect, facts.transmit, facts.projection),
                         diagnose);
+  // W369 (`renderer.water.refract_objects`, off): only the traced water modules declare it, so
+  // only their pipelines carry it; off, every pipeline's word is the one it was.
+  if (shadows && facts.water && water_refract_objects_tunable())
+    out.specialization.set(gfx::k_spec_water_refract_objects, 1u);
   return out;
 }
 

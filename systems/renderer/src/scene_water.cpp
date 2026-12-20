@@ -17,6 +17,7 @@
 #include <domain/scene_gen/scene_gen.h>
 #include <domain/scene_gen/water_channel.h>
 #include <foundation/io/vfs.h>
+#include <foundation/tunables/tunables.h>
 
 #include <algorithm>
 #include <cmath>
@@ -27,6 +28,15 @@
 namespace engine::renderer {
 
 namespace {
+
+// **Ripples under a light wind** (W338 stage 1; water.md, "Ripples under a light wind"): read once
+// when a scene is read, into every body's `SceneWater::ripples`. Off, the default: every table is
+// the one it was before W338.
+tunables::Bool water_ripples{
+    "renderer.water.ripples", false,
+    "Small water under a light wind (W338 stage 1): every wave table's sea is glass at and under "
+    "0.6 m/s and whole from 1.5, and its short bands take the capillary-gravity relation's "
+    "wavenumber and group speed; read when a scene is read. Off: the table as before W338"};
 
 // The water generator's parameters (systems/water's `generator_params`, which this module cannot
 // call): the block's bodies under "bodies", and the claimed body's index under "claimed" (W227).
@@ -166,6 +176,12 @@ u32 claimed_water_body(const scene::Scene& file, std::string_view start_body) no
 bool check_live_mask_regions(const scene::Scene& file, const scene::TerrainMasks& masks,
                              const SceneFileOptions& options, std::string& error) {
   for (const scene::TerrainMaskRegion& region : masks.regions) {
+    if (region.live_water.empty() && region.live_seed.has_value()) {  // W372
+      error = "terrain.masks: region \"" + region.name +
+              "\" names a live_seed and no live_water: the seed names a piece of a live area's "
+              "water, so name the area too";
+      return false;
+    }
     if (region.live_water.empty()) continue;
     const std::string where =
         "terrain.masks: region \"" + region.name + "\" names the live water \"" + region.live_water;
@@ -220,14 +236,16 @@ bool resolve_live_mask_regions(const scene::Scene& file, const SceneFileOptions&
     }
     scene::TerrainMaskCells cells;
     std::string why;
+    const WorldPos* seed = region.live_seed.has_value() ? &*region.live_seed : nullptr;  // W372
     if (!host.cells(host.context, *area, {file.water.data(), file.water.size()}, bare, out.world,
-                    cells, why)) {
+                    seed, cells, why)) {
       error = "terrain.masks: region \"" + region.name + "\": the live water \"" + area->name +
               "\" gives no outline: " + why;
       return false;
     }
     region.cells = std::move(cells);
     region.live_water.clear();
+    region.live_seed.reset();
   }
   return true;
 }
@@ -283,6 +301,7 @@ bool read_scene_water(const scene::Scene& file, const std::string& path, const s
   // After the authored meshes and instances, and that order is nothing a host may rely on or need
   // to predict: engine-view's clip loader asks each mesh's `origin` and never opens a generated
   // one as a clip source (docs/subsystems/apps.md, "Mixed scenes"), whatever its index.
+  const bool ripples = water_ripples.get();  // W338: once a scene, every body alike
   for (u32 k = 0, p = 0; k < file.water.size(); ++k) {
     if (k == claim) continue;  // R266: mesh p is body k, the claimed body handed to no generator
     const u32 mesh = out.meshes.size();
@@ -313,6 +332,7 @@ bool read_scene_water(const scene::Scene& file, const std::string& path, const s
       wind = static_cast<f32>(now.speed_m_s);
     }
     water.wind_m_s = wind;
+    water.ripples = ripples;
     water.depth = read_depth_map(placed.meshes[p].path);
     water.fetch_m = file.water[k].fetch_km * 1000.0f;
     if (!file.water[k].open && (wind > 0.0f || scene_wind))
@@ -346,7 +366,13 @@ bool read_scene_water(const scene::Scene& file, const std::string& path, const s
     }
     if ((scene_swell || (scene_wind && out.wind.varies())) && water.fetch_m > 0.0f) {
       const gfx::WaterWindRange range =
-          gfx::water_wind_range(water.sea, static_cast<f64>(water.fetch_m));
+          gfx::water_wind_range(water.sea, static_cast<f64>(water.fetch_m), ripples);
+      if (!range.grid.valid() && ripples) {
+        // W338: a wind that never passes the onset raises nothing: glass, the table with no
+        // waves, rather than the block's four sines (no grid: every redraw keeps it so).
+        for (u32 i = 0; i < gfx::k_water_waves; ++i)
+          water.waves.push_back(gfx::WaterWave{});
+      }
       if (range.grid.valid()) {
         water.grid = range.grid;
         water.wind_max_height_m = static_cast<f32>(range.max_height_m);
@@ -371,7 +397,7 @@ bool read_scene_water(const scene::Scene& file, const std::string& path, const s
     } else if (wind > 0.0f && water.fetch_m > 0.0f) {
       gfx::WaterWave waves[gfx::k_water_waves];
       gfx::water_spectrum(static_cast<f64>(wind), static_cast<f64>(water.fetch_m),
-                          water.shading.direction, file.water[k].seed, waves);
+                          water.shading.direction, file.water[k].seed, waves, ripples);
       for (const gfx::WaterWave& wave : waves)
         water.waves.push_back(wave);
     }

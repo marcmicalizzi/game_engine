@@ -372,7 +372,9 @@ bool same_sections(const std::vector<SectionHash>& a, const std::vector<SectionH
 // floor cooks the bytes one naming the floor the rule chose cooks, and one naming G265's 2.5 mm,
 // the least a recipe may name, cooks the bytes the engine's floor cooked before G302. Red fescue
 // (0.75 mm at its mean, grown to 21.5 cm here) is widened at every floor, 3.33, 6.67 and 10.67
-// times; mown to 5 cm it is short.
+// times; mown to 5 cm it is short. The old bytes' recipe names G248's `card_tile_coverage` false
+// as well since G266 made true the default (batch 100): on, the card atlas's colour record moves
+// and section 32 with it, and off is the atlas the old binary built.
 TEST_CASE("engine-content flora: a sward naming no floor cooks the rule's bytes, 2.5 mm the old") {
   const test::TempDir tmp("engine_content_sward_floor");
   REQUIRE(tmp.ok());
@@ -382,7 +384,8 @@ TEST_CASE("engine-content flora: a sward naming no floor cooks the rule's bytes,
   };
   const auto none = cooked_sections(tmp, "none", recipe(""));
   const auto eight = cooked_sections(tmp, "eight", recipe(R"(,"leaf_floor_mm":8)"));
-  const auto least = cooked_sections(tmp, "least", recipe(R"(,"leaf_floor_mm":2.5)"));
+  const auto least = cooked_sections(
+      tmp, "least", recipe(R"(,"leaf_floor_mm":2.5,"card_tile_coverage":false)"));
   REQUIRE(!none.empty());
   CHECK_MESSAGE(same_sections(none, eight), "no floor:\n"
                                                 << section_table(none) << "8 mm:\n"

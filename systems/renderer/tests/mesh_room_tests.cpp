@@ -341,13 +341,28 @@ TEST_CASE("mesh room: a mesh is not resident before it is admitted and is gone a
 
 // A declared reflectance in a scene that did not say its tiles hand one (R234's masked rule) is
 // dropped from the record and said once a mesh for the scene's life, by count: a mesh that comes
-// and goes and comes back, through another slot, is one line; another mesh is a second.
+// and goes and comes back, through another slot, is one line; another mesh is a second. The drop
+// is the pipeline queue's off side since batch 100 turned the queue on by default (the owner,
+// 2026-12-19; R402, ADR-0087 decision 6), so the case sets it off before the load: on, the first
+// admission is held until the declared lines are made and nothing is dropped or said.
 TEST_CASE("mesh room: a dropped reflectance is said once a mesh, not once an admission") {
   Gpu gpu;
   if (!gpu.ok) {
     MESSAGE("renderer unavailable here: " << gpu.why);
     return;
   }
+  struct QueueOff {
+    tunables::Tunable* tunable = nullptr;
+    std::string previous;
+    QueueOff() : tunable(tunables::find("renderer.pipelines.queue")) {
+      REQUIRE(tunable != nullptr);
+      tunable->append_value(previous);
+      REQUIRE(tunable->set_from_text("false"));
+    }
+    ~QueueOff() {
+      if (tunable != nullptr) (void)tunable->set_from_text(previous);
+    }
+  } queue_off;
   test::TempDir tmp{"engine_renderer_mesh_room_specular"};
   Rig rig;
   REQUIRE_MESSAGE(rig.build(gpu.device, describe(tmp, false), plain(), true), rig.error);

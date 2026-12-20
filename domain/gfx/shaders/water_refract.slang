@@ -14,6 +14,7 @@
 // hit on a terrain level's tile, or within `k_water_refract_ground_m` (plus 0.5% of the eye's
 // distance to the surface) above the map's ground under it, is the ground: rejected, the march's
 // answer kept. Below that margin an object's last few centimetres above the bed read as the bed.
+// With `k_water_refract_objects` (W369, below) the ground is told by what it is instead.
 //
 // **The hit's light under the water.** Its material is decoded as `shade_hit` (hit_shade.slang)
 // decodes one — the base colour at the mip the ray's footprint selects, a terrain hit's first
@@ -43,6 +44,37 @@ static const float k_water_refract_min_m = 0.15;          // gfx::k_water_refrac
 static const float k_water_refract_ground_m = 0.08;       // gfx::k_water_refract_ground_m
 static const float k_water_refract_extinctions = 5.5413;  // gfx::k_water_refract_extinctions
 
+// **What stands in the water, whole to its waterline** (roadmap W369; water.md, "What is under the
+// water"; `renderer.water.refract_objects`, off). The two rules above are keyed on the ground and
+// not on what the view meets: no ray under 0.15 m of path, and a hit within the margin of the map's
+// ground taken for the ground. Wherever either holds the pixel shows the march's bed, which for a
+// view aimed at a submerged face lies behind or under the object (the map holds none): a band of
+// bed under a rock's waterline in shallow water, a stone lower than the margin not seen at all.
+// With this constant set the ray is asked from a centimetre of path, and its hit is the ground only
+// by what it is: the tests of the wet class's ground (resolve_class.slang, `classify_wettable`,
+// which is included after this file), with the terrain mesh found as it finds it — the first shore
+// record's, else the first live grid's, else none. A body with no map keeps the margin on the
+// march's own distance, since nothing else tells its end. Unset (every pipeline the switch is off
+// for), the lines below fold out at the driver's compile and the rules above stand.
+// gfx::k_spec_water_refract_objects
+[vk::constant_id(369)] const bool k_water_refract_objects = false;
+static const float k_water_refract_objects_min_m = 0.01;  // gfx::k_water_refract_objects_min_m
+
+uint water_refract_terrain_mesh(ResolveParams* params) {
+  if (params->water_shore_count != 0) return ((WaterShore*)params->water_shores)[0].terrain_mesh;
+  if (params->water_live_count != 0)
+    return ((WaterLiveRecord*)params->water_live)[0].terrain_mesh;
+  return 0xffffffffu;
+}
+
+// Whether a hit is the ground, by what it is (above): a terrain level's tile, a tile placed at its
+// corner, a ground material, or the scene's terrain mesh.
+bool water_refract_is_ground(ResolveParams* params, uint material_flags, InstanceDesc instance) {
+  return instance.terrain != 0u || (instance.flags & k_instance_uv_from_corner) != 0u ||
+         (material_flags & k_water_wet_materials) != 0u ||
+         instance.mesh == water_refract_terrain_mesh(params);
+}
+
 // The sun's beam under a level surface at `depth`, normal to it: the irradiance `sun` arriving at
 // the surface (normal to the beam) as it enters the water (`water_sun_in`: foreshortened at the
 // level surface, Schlick's share let in, R277), dimmed by Beer–Lambert over the refracted path up
@@ -64,7 +96,9 @@ float3 water_refraction(ResolveParams* params, SceneGeometry geo, WaterOptics o,
   if ((params->shadow_flags & k_shadow_water_refract) == 0 || params->scene == k_no_scene) {
     return under;
   }
-  if (!(path.length >= k_water_refract_min_m)) return under;
+  const float min_m =
+      k_water_refract_objects ? k_water_refract_objects_min_m : k_water_refract_min_m;
+  if (!(path.length >= min_m)) return under;
   const float down = max(-path.t.y, 1e-3);
   const float clearest = max(min(o.extinction.x, min(o.extinction.y, o.extinction.z)), 1e-4);
   RayDesc ray;
@@ -80,10 +114,10 @@ float3 water_refraction(ResolveParams* params, SceneGeometry geo, WaterOptics o,
   const float depth = t * down;
   const float to_surface = length(s.position - params->camera.xyz);
   const float margin = k_water_refract_ground_m + 0.005 * to_surface;
-  if (has_map) {
+  if (has_map && !k_water_refract_objects) {
     const float2 at = local.xz + path.t.xz * t;
     if (water_depth_sample(map, at) - depth < margin) return under;
-  } else if (t > path.length - margin / down) {
+  } else if (!has_map && t > path.length - margin / down) {
     return under;
   }
 
@@ -100,6 +134,10 @@ float3 water_refraction(ResolveParams* params, SceneGeometry geo, WaterOptics o,
                                   float3(1.0 - hit.bary.x - hit.bary.y, hit.bary.x, hit.bary.y),
                                   ray.Origin);
   const ResolveMaterial material = material_of(geo, instance, entry.y);
+  // W369: with the switch, the ground by what it is; anything else is what stands in the water,
+  // seen to its last centimetre over the bed.
+  if (k_water_refract_objects && water_refract_is_ground(params, material.flags, instance))
+    return under;
   float3 albedo = float3(0.0);
   float roughness = 1.0;
   float metallic = 0.0;

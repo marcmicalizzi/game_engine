@@ -663,7 +663,9 @@ TEST_CASE("tileset masks determinism: the fixture's level hashes to the pinned v
   // no byte of the archive moved. Before: "a8298a209cc92c73".
   // Re-pinned 2026-12-18 (W224): two fields of a region's JSON (`live_water`, `cells`) enter the
   // key, which seeds the level's hash; the archive is unchanged. Before: "fceeeee3a1295eb7".
-  constexpr const char* k_level = "9dda17109253f9d2";
+  // Re-pinned 2026-12-19 (W372): one more field of a region's JSON (`live_seed`) enters the key
+  // the same way; the archive is unchanged. Before: "9dda17109253f9d2".
+  constexpr const char* k_level = "47a4d0b43a549702";
   constexpr const char* k_archive = "75eef7ec443e0e7e";
   Fixture fx;
   MaskBuildResult built;
@@ -714,7 +716,7 @@ TEST_CASE("tileset masks determinism: the cook on the pool writes the pinned byt
   REQUIRE_MESSAGE(build_mask_level(fx.set, fx.in, fx.tmp.file("serial"), serial, fx.error),
                   fx.error);
   const std::string want = archive_hash(serial);
-  CHECK(want == "75eef7ec443e0e7e 9dda17109253f9d2");  // W224 moved the level's key (above)
+  CHECK(want == "75eef7ec443e0e7e 47a4d0b43a549702");  // W372 moved the level's key (above)
   MaskBudgetReport alone;
   REQUIRE_MESSAGE(check_mask_budget(fx.set, fx.in, alone, fx.error), fx.error);
   u32 run = 0;

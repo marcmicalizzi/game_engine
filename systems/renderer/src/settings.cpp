@@ -287,10 +287,11 @@ tunables::Bool cull_pair_table{
     "The cull and the cascades' cull read a pair's instance from the pair table instead of "
     "searching first_pair (W6); false searches, as before W6"};
 // **The pipeline queue** (R402; renderer.md, "A tile's mesh waits for its pipelines"): read once,
-// at the load (`SceneRenderer::create`). Off: a tile's mesh that brings a fact the load's
+// at the load (`SceneRenderer::create`). On by default since batch 100 (the owner, 2026-12-19: a
+// new tile waits for its own pipeline). Off: a tile's mesh that brings a fact the load's
 // pipelines lack draws by its fallback and the fact is recorded for the next load (R378).
 tunables::Bool pipelines_queue{
-    "renderer.pipelines.queue", false,
+    "renderer.pipelines.queue", true,
     "A tile's mesh that needs pipelines the load did not make is held, its tile drawing what it "
     "drew, while a queue on a thread of its own makes them (R402); false draws it by its "
     "fallback, as before"};

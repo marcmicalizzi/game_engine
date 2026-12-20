@@ -1460,6 +1460,59 @@ TEST_CASE(
   run(water, lifted);
   compare(surface, "the spectrum's bands in a lee on a mesh", 4u);
 
+  // (3b) W338 stage 1: a table drawn with the ripples (`gfx::k_water_surface_capillary`) moves each
+  // band's envelope at the capillary-gravity relation's group speed from its k. One band at the
+  // slowest wave (k = (g / (σ/ρ))^(1/2), 366.8 /m, 1.71 cm), where that speed is the crests' own
+  // and twice gravity's half, on a mesh spacing set to 2 mm so the footprint keeps it; the same
+  // reference. The revert this catches is a shader that ignores the flag: the envelope then sits
+  // cycles × (1 − 0.5) / 4 × 37.25 / 1024 = 63 cells behind (13826 cycles), and the reference's two
+  // lifts differ by more than `compare`'s own bound (2 mm and 2 % of the lift) at more than a
+  // hundred vertices, counted below, every one of which `compare` would count wrong.
+  gfx::WaterSurface fast = surface;
+  for (gfx::WaterWave& w : fast.waves)
+    w = gfx::WaterWave{};
+  const f64 k_min = std::sqrt(gfx::k_water_spectrum_g / gfx::k_water_tension);
+  const f64 omega_min = std::sqrt(2.0 * gfx::k_water_spectrum_g * k_min);
+  fast.waves[0].k = static_cast<f32>(k_min);
+  fast.waves[0].amplitude = 0.05f;
+  // One cycle under the clock's nearest (13826): odd, so cycles × 2 × ratio / 8 is 3456.25 and the
+  // shader's float ratio and the reference's double one round the cells alike, where 13826 would
+  // put them on a half.
+  fast.waves[0].cycles = static_cast<f32>(
+      std::floor(omega_min * gfx::k_water_period_s / 6.283185307179586 + 0.5) - 1.0);
+  fast.waves[0].phase = 0.375f;
+  fast.mesh_far_m = 0.002f;
+  fast.mesh_near_m = 0.002f;
+  fast.flags |= gfx::k_water_surface_capillary;
+  gfx::WaterSurface gravity = fast;
+  gravity.flags &= ~gfx::k_water_surface_capillary;
+  u32 apart = 0;
+  u32 counted = 0;
+  for (u32 e = 0; e < cut_count; ++e) {
+    const geometry::ClusterDesc& c = scene.lod.mesh.clusters[scene.cut[e]];
+    for (u32 v = 0; v < c.vertex_count; ++v) {
+      const u32 vertex = c.vertex_offset + v;
+      const f32 rx = origin.x + static_cast<f32>(scene.lod.mesh.quantized[vertex * 3]) * step;
+      const f32 rz = origin.z + static_cast<f32>(scene.lod.mesh.quantized[vertex * 3 + 2]) * step;
+      const f64 slow =
+          water_ref::vertex_lift(gravity, field.data(), static_cast<f64>(rx), static_cast<f64>(rz),
+                                 0.0, static_cast<f64>(clock), 0.0);
+      const f64 quick =
+          water_ref::vertex_lift(fast, field.data(), static_cast<f64>(rx), static_cast<f64>(rz),
+                                 0.0, static_cast<f64>(clock), 0.0);
+      ++counted;
+      if (std::fabs(quick - slow) > 2e-3 + 0.02 * std::fabs(quick)) ++apart;
+    }
+  }
+  MESSAGE("water stage, the slowest wave at its own group speed: "
+          << apart << " of " << counted << " vertices apart from gravity's");
+  CHECK(apart > 100u);
+  gfx::BufferResource fast_surface;
+  REQUIRE(gfx::upload_buffer(device, &fast, sizeof(fast), k_address, fast_surface, &error));
+  water.joints = fast_surface.address;
+  run(water, lifted);
+  compare(fast, "the slowest wave, its envelope at its crests' speed", 4u);
+
   // (4) S102's second pass (water_flux.h): a second train crossing the first — eight of its waves
   // in the first's seven, from 25 degrees off — and an energy-flux field: the incident share
   // rising along the shore from 0.6 to 1.4, the share breaking left falling to a half in the
@@ -1494,6 +1547,7 @@ TEST_CASE(
 
   gfx::destroy_buffer(device, flux_field);
   gfx::destroy_buffer(device, flux_surface);
+  gfx::destroy_buffer(device, fast_surface);
   gfx::destroy_buffer(device, lee_field);
   gfx::destroy_buffer(device, lee_surface);
   gfx::destroy_buffer(device, still_buffer);
@@ -1978,7 +2032,8 @@ TEST_CASE("deform: a live water body stands at the bed plus the depth its state 
 // up on their roots**, on the device. The grid's cut drawn as a field instance whose record is a
 // turn sheared vertically by the ground's rest past the cap, calm, with no rest distance (a share
 // of the wind of 1 at every root): every vertex the pool writes is `gfx::field_lift_position` of
-// its rest position about its part's root, the CPU mirror of deform.slang's `field_lift_apply`,
+// its rest position about its part's root plus its root's `gfx::field_lift_spread` (G307), the CPU
+// mirror of deform.slang's `field_lift_apply`,
 // which every way out of `field_vertex` past the keep calls. A vertex at a fraction of 0 (a root)
 // and one above it take the same path in a calm, so both are here. sward_lift_tests.cpp holds the
 // mirror to the record's own linear map off the device.
@@ -1993,16 +2048,23 @@ TEST_CASE("deform: a lifted field's pool stands every blade up on its root, as t
   constexpr gfx::BufferUsage k_storage = gfx::BufferUsage::Storage;
   constexpr gfx::BufferUsage k_address = k_storage | gfx::BufferUsage::ShaderDeviceAddress;
 
-  // The record: a yaw of 0.4 rad, its row 1 sheared by the ground's rise past the cap.
+  // The record: a yaw of 0.4 rad tipped 15 degrees about z (R = T Y, a tip like the cap's, though
+  // the placement never pairs it with a lift that has a z part), its row 1 sheared by a rise,
+  // row 1 += 0.45 row 0 - 0.2 row 2. G307: the tip is what gives the pool's spread
+  // (`gfx::field_lift_spread`) something to move; with none, u is e_y and the spread is zero, and
+  // a shader that dropped it would still match. Here it moves the roots at (2, 0.5, -1) and
+  // (-3, 0, 2) by 51 and 70 mm, past the bound below (1e-5 of 1 + |want|) by over a thousand.
   const f32 c = std::cos(0.4f);
   const f32 s = std::sin(0.4f);
+  const f32 tip_c = std::cos(0.2617994f);
+  const f32 tip_s = std::sin(0.2617994f);
+  const f32 tip[3][3] = {{tip_c, -tip_s, 0.0f}, {tip_s, tip_c, 0.0f}, {0.0f, 0.0f, 1.0f}};
+  const f32 yaw[3][3] = {{c, 0.0f, s}, {0.0f, 1.0f, 0.0f}, {-s, 0.0f, c}};
   Mat4 world = Mat4::identity();
-  world.at(0, 0) = c;
-  world.at(0, 2) = s;
-  world.at(2, 0) = -s;
-  world.at(2, 2) = c;
-  world.at(1, 0) = 0.45f;
-  world.at(1, 2) = -0.2f;
+  for (u32 i = 0; i < 3; ++i)
+    for (u32 j = 0; j < 3; ++j)
+      world.at(i, j) = tip[i][0] * yaw[0][j] + tip[i][1] * yaw[1][j] + tip[i][2] * yaw[2][j];
+  for (u32 j = 0; j < 3; ++j) world.at(1, j) += 0.45f * world.at(0, j) - 0.2f * world.at(2, j);
   gfx::InstanceDesc record;
   gfx::set_instance_transform(record, world);
   record.flags &= ~gfx::k_instance_uniform_scale;
@@ -2098,7 +2160,8 @@ TEST_CASE("deform: a lifted field's pool stands every blade up on its root, as t
                       origin.y + static_cast<f32>(scene.lod.mesh.quantized[vertex * 3 + 1]) * step,
                       origin.z + static_cast<f32>(scene.lod.mesh.quantized[vertex * 3 + 2]) * step};
       const Vec3 root = blades[vertex % 3].xyz();
-      const Vec3 want = gfx::field_lift_position(lift, rest, root, share);
+      const Vec3 want = gfx::field_lift_position(lift, rest, root, share) +
+                        gfx::field_lift_spread(lift, root, share);  // G307
       const Vec3 got{pool[slot * 3], pool[slot * 3 + 1], pool[slot * 3 + 2]};
       const f32 err = length(got - want);
       worst = std::max(worst, err);

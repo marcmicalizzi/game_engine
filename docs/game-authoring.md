@@ -412,10 +412,13 @@ of a game module is needed:
   (`area_m`). Each body then takes one wind, its area's, for the whole surface. Right behind a block
   the field's floor wind currently blows back at about the open wind (roadmap W230), so a pool
   there is not yet calmer than one in the open.
-- **Not there yet** (roadmap W338): light air under about 1 m/s still draws ripples where real water
-  is glass; no cat's paws (the gusts' dark patches) on the water; a basin's millimetre ripples move
-  at gravity's speed rather than surface tension's; no calm strip across part of a body; nothing
-  from a fountain's jets falling into its basin.
+- **Light air and the shortest ripples** (roadmap W338, stage 1): with the tunable
+  `renderer.water.ripples` set (off by default; read when the scene is read), water under 0.6 m/s
+  is glass, a breeze's sea comes in by 1.5 m/s, and a basin's millimetre ripples take surface
+  tension's wavenumber and speed. Off, every body draws what it drew before.
+- **Not there yet** (roadmap W338, stages 2 and 3): no cat's paws (the gusts' dark patches) on the
+  water; no calm strip across part of a body; nothing from a fountain's jets falling into its
+  basin.
 
 ## The HUD, and how far `nearest_placement` sees
 

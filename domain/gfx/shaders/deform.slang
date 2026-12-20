@@ -699,6 +699,7 @@ struct FieldLift {
   float3 rise;  // h = R^T l
   float3 row0;  // R's rows 0 and 2: the wind's axis goes through R, not the shear
   float3 row2;
+  float spread;  // G307: 1 / (u_y (1 + u_y)), gfx::FieldLift::spread
 };
 
 FieldLift field_lift(InstanceDesc instance) {
@@ -708,6 +709,7 @@ FieldLift field_lift(InstanceDesc instance) {
   result.rise = float3(0.0, 0.0, 0.0);
   result.row0 = float3(0.0, 0.0, 0.0);
   result.row2 = float3(0.0, 0.0, 0.0);
+  result.spread = 0.0;
   if ((instance.flags & k_instance_uniform_scale) != 0u) return result;
   const float3 r0 = instance.rows[0].xyz;
   const float3 r1 = instance.rows[1].xyz;
@@ -728,11 +730,19 @@ FieldLift field_lift(InstanceDesc instance) {
   result.rise = h;
   result.row0 = r0 * (1.0 / s);
   result.row2 = r2 * (1.0 / s);
+  result.spread = u.y > 0.0 ? 1.0 / (u.y * (1.0 + u.y)) : 0.0;
   return result;
 }
 
 float3 field_lift_position(FieldLift lift, float3 position, float3 root, float share) {
   return position - lift.up * (dot(lift.rise, position - root) * share);
+}
+
+// G307 (gfx::field_lift_spread): the blade moved whole along the base plane, by its root's share
+// of the plan the cap's tip took, so its root stands at the level patch's plan place.
+float3 field_lift_spread(FieldLift lift, float3 root, float share) {
+  const float3 across = float3(lift.up.x, 0.0, lift.up.z);
+  return across * ((lift.up.x * root.x + lift.up.z * root.z) * lift.spread * share);
 }
 
 float3 field_lift_normal(FieldLift lift, float3 normal, float share) {
@@ -744,7 +754,9 @@ float3 field_lift_normal(FieldLift lift, float3 normal, float share) {
 void field_lift_apply(FieldLift lift, float3 root, float share, inout float3 position,
                       inout uint normal_word) {
   if (!lift.on || !(share > 0.0)) return;
-  position = field_lift_position(lift, position, root, share);
+  // G307: and the blade whole, out along the base plane to its root's plan place in the cell.
+  position =
+      field_lift_position(lift, position, root, share) + field_lift_spread(lift, root, share);
   if (g_params.normal_pool == 0) return;
   const float3 n = field_lift_normal(lift, decode_oct(normal_word), share);
   const float len = length(n);
