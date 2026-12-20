@@ -1327,9 +1327,10 @@ struct AfterRefusal {
 };
 
 // Tiles (0, 0) and (1, 0) as the pacing case has them, the walker 12.8 m from (0, 0). Both rocks
-// are refused with the room shut and shelved; then the room holds one mesh (as a room that has a
-// run for one does) and both are built again, since a reservation counts against the clusters and
-// not the run. The next commit admits (0, 0)'s and refuses (1, 0)'s at its own admission: a build
+// are refused with the room shut and shelved by whole updates, where no wait is set (a budgeted
+// refusal of a first build would set one, and the build again below would answer it); then the
+// room holds one mesh (as a room that has a run for one does) and both are built again, since a
+// reservation counts against the clusters and not the run. The next commit admits (0, 0)'s and refuses (1, 0)'s at its own admission: a build
 // thrown away, `rebuilds_refused`. Then the room holds two (`walk_away` false), or stays at one
 // while the walker moves to (1, 0)'s centre and (0, 0) is let go and retired (`walk_away` true).
 AfterRefusal after_refusal(const renderer::SceneData& scene, u32 wait, bool walk_away,
@@ -1349,15 +1350,17 @@ AfterRefusal after_refusal(const renderer::SceneData& scene, u32 wait, bool walk
   add_scene_consumers(world, nullptr, &placements);
   u64 tick = 0;
   for (; tick < 2; ++tick)
-    step(world, placements, at(0.4, 0), tick, 64);
+    step(world, placements, at(0.4, 0), tick);  // whole: no wait for a refused first build
   const TileMeshStats& s = placements.meshes().stats();
   REQUIRE(s.shelved == 2);
+  REQUIRE(s.rebuilds_waited == 0);
   told.most = 1;
   step(world, placements, at(0.4, 0), tick++, 64);
   REQUIRE(s.rebuilds == 2);
   step(world, placements, at(0.4, 0), tick++, 64);
   REQUIRE(s.resident == 1);
   REQUIRE(s.rebuilds_refused == 1);
+  REQUIRE(s.rebuilds_waited == 0);  // the premise answered no wait: `waited` is the walk's alone
   AfterRefusal out;
   out.refused = s.rebuilds_refused;
   const u64 rebuilds = s.rebuilds;
