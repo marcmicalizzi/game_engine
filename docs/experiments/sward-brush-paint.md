@@ -349,6 +349,17 @@ measures a straight painted line against the patches laid by blocks, read from t
 from an exact point read, beside G278's. The third is G282's step between two covers as one patch
 and its block.
 
+Measured on MSVC, 2026-12-19, 16 x 16 samples a cell:
+
+| Case | Today's mend | With blocks |
+|---|---|---|
+| The line, mean distance from the lattice's paint | G278's coded line 0.108 (even 0.197) | 0.0046, 103 blocks over 101 crossed cells |
+| The line, mean distance from the line itself | the lattice's block 0.247 | the point read's block 0.035 |
+| The step, mean distance from the paint | G282's edge and cover 0.074 (even 0.185) | 0.0060, 36 blocks over 36 border cells, none under the floor |
+
+The second row is the point read's reason. A block read from the lattice lays the lattice's ramp,
+a metre wide on this mask.
+
 Still owed:
 
 - the tile set's point op, which the strokes need;

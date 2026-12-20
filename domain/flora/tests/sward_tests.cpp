@@ -1249,14 +1249,16 @@ struct G308Drawn {
 // (docs/experiments/sward-brush-paint.md, "How a shared patch is cut below the cell").
 // G278's case's line and its measure, with `paint_blocks` on: every cell the paint is uneven
 // across draws the class at its densest texel and a block of 12.5 cm texels of that class's
-// share, turned with the patch, in place of the coded line and its fit; still at its centre on a quarter turn, with no
-// edge bit. Over the cells the line crosses, sampled 16 x 16 a cell, the drawn density's mean
+// share, turned with the patch, in place of the coded line and its fit; still at its centre on a
+// quarter turn, with no edge bit. Over the cells the line crosses, sampled 16 x 16 a cell, the drawn density's mean
 // distance from the paint as the mask's bilinear makes it is `lattice` (G278's coded line drew it
 // at 0.108, the even share at 0.197). And with the level's point read holding the line itself, the
 // distance from the line is `exact`, against `coarse`, the lattice's block's distance from the same
 // line: the block lays the shape the provider resolves at the texel, not the lattice's metre-wide
-// ramp. The ring-0 card of a block's patch thins evenly to the block's mean. The bounds lie between
-// the states they part.
+// ramp. The ring-0 card of a block's patch thins evenly to the block's mean. Measured (MSVC,
+// 2026-12-19): 101 cells crossed, 103 blocks from the lattice and 90 from the point read (it sees
+// the line itself, which misses some cells the lattice's ramp reaches); `lattice` 0.0046, `exact`
+// 0.035, `coarse` 0.247. The bounds lie between the states they part.
 TEST_CASE("sward: a painted edge laid by blocks follows the paint below the cell (G308)") {
   const u32 side = scene_gen::mask_mip_side(64, 0);
   const auto paint_lattice = [&](Meadow& meadow) {
@@ -1322,7 +1324,7 @@ TEST_CASE("sward: a painted edge laid by blocks follows the paint below the cell
   CHECK(exact_drawn.edges == 0u);
   CHECK(lattice_drawn.off_centre == 0u);
   CHECK(exact_drawn.off_centre == 0u);
-  CHECK(crossed > 60);
+  CHECK(crossed > 60u);
   CHECK(lattice_drawn.blocks >= crossed - 4);
   CHECK(exact_drawn.blocks > 60u);
   CHECK(lattice < 0.05);  // G278's coded line: 0.108
@@ -1352,7 +1354,8 @@ TEST_CASE("sward: a painted edge laid by blocks follows the paint below the cell
 // its block, so no cover beneath is needed and none is placed. Sampled 16 x 16 a cell over the
 // border cells, no drawn density lies under the cell's thinnest painted point by more than one step
 // of 255 of the class, and its mean distance from the paint is `laid` (G282's edge and cover:
-// 0.074; the even share 0.185).
+// 0.074; the even share 0.185). Measured (MSVC, 2026-12-19): 36 border cells, 36 blocks, none
+// under the floor, `laid` 0.0060.
 TEST_CASE("sward: a step between two covers is one patch and its block (G308)") {
   constexpr u32 k_blob = 24;
   MaskGround ground;
