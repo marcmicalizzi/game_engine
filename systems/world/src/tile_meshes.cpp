@@ -297,12 +297,11 @@ void TileMeshes::collect_entry(Entry& entry) {
   entry.collected = true;
   --stats_.building;
   ++stats_.builds;
-  promised_bytes_ -= entry.promised;  // R223: its bytes wait as `host_bytes` now, or not at all
-  entry.promised = 0;
   stats_.build_ns += entry.build_ns;
   stats_.max_build_ns = std::max(stats_.max_build_ns, entry.build_ns);
   if (entry.state.load(std::memory_order_acquire) == State::failed) {
     reserve(entry, false);
+    unpromise(entry);  // R223: a build again that failed holds nothing against the cap
     ++stats_.failures;
     ENGINE_LOG_WARN(log_world_meshes, "a tile's mesh was not built",
                     log::field("mesh", entry.mesh.path), log::field("error", entry.error));
@@ -318,6 +317,9 @@ void TileMeshes::collect_entry(Entry& entry) {
   // R223: the peak is here, between the builds collected and the commit's admissions.
   stats_.commit_host_bytes_peak = std::max(stats_.commit_host_bytes_peak, stats_.host_bytes);
   stats_.host_bytes_peak = std::max(stats_.host_bytes_peak, stats_.host_bytes);
+  if (!whole_) {  // a fill or a restart collects every first build before it admits any
+    stats_.host_bytes_peak_budgeted = std::max(stats_.host_bytes_peak_budgeted, stats_.host_bytes);
+  }
 }
 
 // **A withheld mesh is let go and built again** (world.md, the section of that name; W51-5): the
@@ -369,6 +371,7 @@ void TileMeshes::withhold(u32 slot) {
   entry.shelved = true;
   --stats_.waiting;
   stats_.host_bytes -= entry.payload;
+  unpromise(entry);
   ++stats_.shelved;
 }
 
@@ -402,6 +405,11 @@ bool TileMeshes::room_for(const Entry& entry) const {
   if (sink_.fits != nullptr)
     return sink_.fits(sink_.context, entry.clusters, entry.materials, clusters, materials);
   return u64{used_clusters_} + clusters + entry.clusters <= config_.clusters;
+}
+
+void TileMeshes::unpromise(Entry& entry) noexcept {
+  promised_bytes_ -= entry.promised;
+  entry.promised = 0;
 }
 
 void TileMeshes::reserve(Entry& entry, bool on, bool frees) noexcept {
@@ -485,6 +493,7 @@ bool TileMeshes::release_farther_reservation(u32 asking) {
     entry.shelved = true;
     --stats_.waiting;
     stats_.host_bytes -= entry.payload;
+    unpromise(entry);
     ++stats_.shelved;
   }
   return true;
@@ -593,12 +602,13 @@ TileMeshes::Admit TileMeshes::admit(u32 slot) {
     // **The waiting bytes, capped** (R223): built meshes wait in host memory for the allowance,
     // and those built again wait under reservations the room's free total bounds and nothing else
     // (150 and 171 MiB after a jump on the staging, where the base held 9.8). A build again starts
-    // only while what waits and what is being built again stay within the cap, or alone when
-    // nothing does; once the cap stops one, every later one this commit waits too, so a farther
+    // only while the builds again started and not yet admitted stay within the cap, or alone when
+    // there are none; once the cap stops one, every later one this commit waits too, so a farther
     // mesh never starts ahead of a nearer one. A deferral, not a refusal: the caller makes no room
-    // and withholds nothing, and the admissions that drain the bytes go on.
+    // and withholds nothing. First builds are not counted: they are not its to hold, and counted
+    // they kept the nearest ring's build again waiting for as long as farther first builds came.
     if (!whole_ && config_.waiting_bytes != 0) {
-      const u64 waiting = stats_.host_bytes + promised_bytes_;
+      const u64 waiting = promised_bytes_;  // builds again alone: first builds are not its to hold
       if (capped_ || (waiting != 0 && waiting + entry.payload > config_.waiting_bytes)) {
         capped_ = true;
         ++stats_.rebuilds_capped;
@@ -611,6 +621,7 @@ TileMeshes::Admit TileMeshes::admit(u32 slot) {
     reserve(entry, true);
     entry.promised = entry.payload;
     promised_bytes_ += entry.promised;
+    stats_.rebuild_bytes_peak = std::max(stats_.rebuild_bytes_peak, promised_bytes_);
     start_build(entry);
     if (!whole_) return Admit::not_ready;
     // A whole commit (a restart, a capture's fill) waits for every build, this one included.
@@ -652,6 +663,7 @@ TileMeshes::Admit TileMeshes::admit(u32 slot) {
                   std::to_string(config_.max_clusters) + " (renderer.meshes.max_clusters)";
     --stats_.waiting;
     stats_.host_bytes -= entry.payload;
+    unpromise(entry);
     entry.data = renderer::PlacementMeshData{};
     ++stats_.failures;
     ENGINE_LOG_WARN(log_world_meshes, "a tile's mesh was refused",
@@ -684,6 +696,7 @@ TileMeshes::Admit TileMeshes::admit(u32 slot) {
     ++room_epoch_;  // its room was the reservation just let go, and nothing took it (R223)
     --stats_.waiting;
     stats_.host_bytes -= entry.payload;
+    unpromise(entry);
     release_textures(entry);
     entry.data = renderer::PlacementMeshData{};
     ++stats_.failures;
@@ -709,6 +722,7 @@ TileMeshes::Admit TileMeshes::admit(u32 slot) {
   commit_bytes_ += entry.payload;
   --stats_.waiting;
   stats_.host_bytes -= entry.payload;
+  unpromise(entry);
   ++stats_.resident;
   stats_.clusters += entry.clusters;
   stats_.bytes += u64{entry.clusters} * config_.cluster_bytes;
@@ -732,8 +746,7 @@ void TileMeshes::drop(u32 slot) {
     }
   }
   if (!entry.collected) --stats_.building;
-  promised_bytes_ -= entry.promised;  // R223: a build again let go before it was collected
-  entry.promised = 0;
+  unpromise(entry);  // R223: a build again let go, built or not
   reserve(entry, false);
   release_textures(entry);  // a mesh let go while it waited for its textures
   by_identity_.erase(entry.identity);
@@ -783,6 +796,10 @@ bool TileMeshes::evict_lingering() {
 void TileMeshes::end_commit() {
   ENGINE_STARTUP_STAGE("meshes end commit");
   in_commit_ = false;
+  // R223: what waits once the commit has admitted what it could, as the room's warning reads it.
+  if (!whole_) {
+    stats_.host_bytes_settled_peak = std::max(stats_.host_bytes_settled_peak, stats_.host_bytes);
+  }
   for (u32 slot = 0; slot < entries_.size(); ++slot) {
     if (entries_[slot] == nullptr) continue;
     Entry& entry = *entries_[slot];

@@ -1382,7 +1382,8 @@ AfterRefusal after_refusal(const renderer::SceneData& scene, u32 wait, bool walk
 // commit. With a wait of four commits it is withheld through the four after its refusal — each an
 // admission the wait answered, and no room made for it — and built in the fifth. With a wait of a
 // thousand it is built the commit after (0, 0)'s mesh is retired: the retirement is a change of the
-// room's free total, and any ends a wait early (the next case has a reservation let go), so a mesh that fits and is wanted is always built.
+// room's free total, and any ends a wait early (the next case has a reservation let go), so a mesh
+// that fits and is wanted is always built.
 TEST_CASE("tile meshes: a mesh refused at its admission waits, until its wait ends or a retirement") {
   test::TempDir tmp{"engine_world_tile_meshes_refused_wait"};
   const renderer::SceneData scene = scene_of(tmp, R"({"reach":4,"n":10})");
@@ -1550,6 +1551,7 @@ u64 largest_payload(const renderer::SceneData& scene) {
 struct JumpWalk {
   Vector<u32> resident;
   u64 peak = 0;
+  u64 rebuild_peak = 0;  // the builds again started and not yet admitted: what the cap bounds
   u64 capped = 0;
   u32 violations = 0;
 };
@@ -1580,6 +1582,7 @@ JumpWalk jump_walk(const renderer::SceneData& scene, u64 cap) {
     out.resident.push_back(static_cast<u32>(told.held.size()));
     out.peak = std::max(out.peak, s.commit_host_bytes_peak);
   }
+  out.rebuild_peak = s.rebuild_bytes_peak;
   out.capped = s.rebuilds_capped;
   out.violations = told.violations;
   return out;
@@ -1611,14 +1614,91 @@ TEST_CASE("tile meshes: the waiting bytes stay within the cap, and the nearest a
                           << uncapped.peak << " with no cap, " << capped.peak << " capped ("
                           << capped.capped << " builds again put off); resident after each "
                           << "commit:" << text(uncapped.resident) << " /" << text(capped.resident));
-  CHECK(uncapped.peak > cap);  // the cap binds: six rocks of at least 0.39 of the largest each
+  // The cap binds: the six built again at once hold more than two of the largest.
+  REQUIRE(uncapped.rebuild_peak > cap);
+  CHECK(uncapped.peak > cap);
   CHECK(uncapped.capped == 0);
   CHECK(capped.peak <= cap);
+  CHECK(capped.rebuild_peak <= cap);
   CHECK(capped.capped > 0);
   REQUIRE(uncapped.resident.size() == capped.resident.size());
   for (u32 k = 0; k < uncapped.resident.size(); ++k)
     CHECK(capped.resident[k] == uncapped.resident[k]);
   CHECK(uncapped.resident.back() == 9);
+  CHECK(uncapped.violations + capped.violations == 0);
+}
+
+namespace {
+
+// A walk on which first builds arrive every commit (R223, the case below). Nine rocks shut out
+// standing at (0, 0) with whole updates and shelved; one budgeted step, still shut, to (2, 0)'s
+// centre, where columns 2 and 3 enter (six first builds) and columns -1 and 0 leave; then the room
+// opens and the walker steps between 1.4 and 2.0 tiles along x, so column 0 and column 3 enter and
+// leave by turns — one first build and then three, every commit — while (1, 0), whose rock is
+// shelved, is the nearest tile or 32 m off. Whether (1, 0) is drawn after each opened commit.
+struct FirstBuildsWalk {
+  Vector<u8> near_drawn;
+  u64 peak = 0;          // host bytes waiting within a budgeted commit, first builds included
+  u64 rebuild_peak = 0;  // the builds again started and not yet admitted
+  u32 violations = 0;
+};
+FirstBuildsWalk first_builds_walk(const renderer::SceneData& scene, u64 cap) {
+  Recorder told;
+  told.most = 0;
+  PlacementTiles placements;
+  PlacementTilesConfig config;
+  config.ring_count = 1;
+  std::string error;
+  REQUIRE_MESSAGE(placements.create(scene, config, &error), error);
+  TileMeshConfig meshes = room(32, 1u << 20, 0);
+  meshes.waiting_bytes = cap;
+  placements.set_meshes(meshes, told.sink());
+  placements.set_run_sink(&Recorder::runs, &told);
+  World world(ring(1.5f));
+  add_scene_consumers(world, nullptr, &placements);
+  u64 tick = 0;
+  for (; tick < 2; ++tick)
+    step(world, placements, at(0, 0), tick);
+  const TileMeshStats& s = placements.meshes().stats();
+  REQUIRE(s.resident == 0);
+  REQUIRE(s.shelved >= 3);  // column 1's among them: nothing went in
+  step(world, placements, at(2.0, 0), tick++, 64);
+  REQUIRE(s.resident == 0);
+  told.most = ~0u;
+  FirstBuildsWalk out;
+  for (u32 k = 0; k < 8; ++k) {
+    step(world, placements, at(k % 2 == 0 ? 1.4 : 2.0, 0), tick++, 64);
+    out.near_drawn.push_back(placements.tile_instances(TileCoord{1, 0}).empty() ? 0 : 1);
+  }
+  out.peak = s.host_bytes_peak_budgeted;
+  out.rebuild_peak = s.rebuild_bytes_peak;
+  out.violations = told.violations;
+  return out;
+}
+
+}  // namespace
+
+// R223 (world.md, "A withheld mesh is let go and built again", the taking bounded): the cap counts
+// builds again alone, so first builds arriving faster than the allowance drains them never keep
+// the nearest tile's shelved rock from being built again. With a cap of one rock — the tightest
+// there is — (1, 0) is drawn after exactly the commits it is drawn after with no cap. Counting
+// first builds against the cap, as the first draft did, put its build again off from the first
+// opened commit for as long as the six first builds collected there, and those arriving behind
+// them, held more than the cap: the premise below, that the waiting bytes pass the cap.
+TEST_CASE("tile meshes: first builds arriving every commit never hold the nearest build again") {
+  test::TempDir tmp{"engine_world_tile_meshes_first_builds"};
+  const renderer::SceneData scene = scene_of(tmp, R"({"reach":6,"n":10})");
+  const u64 largest = largest_payload(scene);
+  REQUIRE(largest > 0);
+  const FirstBuildsWalk uncapped = first_builds_walk(scene, 0);
+  const FirstBuildsWalk capped = first_builds_walk(scene, largest);
+  REQUIRE(uncapped.peak > largest);  // the first builds alone wait past the cap
+  REQUIRE(capped.peak > largest);
+  REQUIRE(uncapped.near_drawn.size() == capped.near_drawn.size());
+  for (u32 k = 0; k < uncapped.near_drawn.size(); ++k)
+    CHECK(capped.near_drawn[k] == uncapped.near_drawn[k]);
+  CHECK(uncapped.near_drawn.back() == 1);
+  CHECK(capped.rebuild_peak <= largest);  // one build again at a time, or alone
   CHECK(uncapped.violations + capped.violations == 0);
 }
 

@@ -97,11 +97,14 @@ void add_mesh_room_counts(TileWorldSummary& summary, const PlacementTilesStats& 
                           const TileMeshStats& meshes) {
   summary.mesh_reservations_taken = meshes.reservations_taken;
   summary.mesh_rebuilds_refused = meshes.rebuilds_refused;
-  summary.mesh_waiting_peak_bytes = meshes.host_bytes_peak;
+  summary.mesh_waiting_peak_bytes = meshes.host_bytes_peak_budgeted;
   summary.mesh_withheld_peak = placements.mesh_starved_peak;
   summary.mesh_takes_declined = meshes.takes_declined;
   summary.mesh_rebuilds_waited = meshes.rebuilds_waited;
   summary.mesh_rebuilds_capped = meshes.rebuilds_capped;
+  summary.mesh_waiting_peak_all_bytes = meshes.host_bytes_peak;
+  summary.mesh_waiting_settled_peak_bytes = meshes.host_bytes_settled_peak;
+  summary.mesh_rebuild_peak_bytes = meshes.rebuild_bytes_peak;
 }
 
 }  // namespace engine::world

@@ -155,6 +155,12 @@ struct TileMeshStats {
   // (the peak is inside a commit, between the builds collected and the admissions).
   u64 host_bytes_peak = 0;
   u64 commit_host_bytes_peak = 0;
+  // The same peak over budgeted commits alone (a fill's or a restart's whole commit collects
+  // every first build before it admits one), and the most bytes of builds again, started or
+  // built and not yet admitted, shelved or let go: what the waiting bytes' cap bounds.
+  u64 host_bytes_peak_budgeted = 0;
+  u64 host_bytes_settled_peak = 0;  // at a budgeted commit's end, after its admissions
+  u64 rebuild_bytes_peak = 0;
   // R223's bounds at work, 0 with them off: takings the count a commit declined, admissions a
   // refused mesh's wait answered, and shelved meshes the waiting bytes' cap left unbuilt a commit.
   u64 takes_declined = 0;
@@ -268,6 +274,8 @@ class TileMeshes {
   void release_textures(Entry& entry);
   bool room_for(const Entry& entry) const;
   void reserve(Entry& entry, bool on, bool frees = true) noexcept;
+  // R223: a build again's bytes off the cap's count, as it leaves host memory or is let go.
+  void unpromise(Entry& entry) noexcept;
 
   renderer::PlacementMeshOptions options_;
   TileMeshConfig config_;
@@ -288,11 +296,14 @@ class TileMeshes {
   bool texture_refusing_ = false;  // the last texture asked for was refused: said once per change
   // R223: reservations taken this commit, whether the last taking was declined for the count, an
   // epoch moved wherever the room's free total can grow for a waiting mesh (a retirement, a
-  // reservation let go other than into a residency: what ends a refused mesh's wait early), the payloads of builds
-  // again not yet collected (what the waiting bytes' cap counts beside `host_bytes`), and whether
-  // the cap stopped a build this commit (every farther one then waits too, so the order holds).
+  // reservation let go other than into a residency: what ends a refused mesh's wait early), the
+  // payloads of builds again from their start until they leave host memory or are let go (all the
+  // waiting bytes' cap counts: first builds are not its to hold), whether the cap stopped a build
+  // this commit (every farther one then waits too, so the order holds), and whether the count a
+  // commit declined a taking this commit (the reservation it spared is kept through the commit).
   u32 commit_takes_ = 0;
   bool taking_declined_ = false;
+  bool commit_declined_ = false;
   u64 room_epoch_ = 0;
   u64 promised_bytes_ = 0;
   bool capped_ = false;
