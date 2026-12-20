@@ -11,6 +11,7 @@
 #include <domain/geometry/cluster.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/resources.h>
+#include <foundation/tunables/tunables.h>
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/scene.h>
@@ -927,6 +928,63 @@ TEST_CASE("tail budget: more blocks than any commit before grow no list past the
   CHECK(scene.tile_layout().blocks().size() == k_tiles);
   CHECK(made == 0);
   CHECK(made_buffers == 0);
+  scene.destroy();
+}
+
+// R413 (renderer.md, "What a ring's sway costs"): the measurement's lever. A ring the still mask
+// names places its trees rigid — no record, no pose, so no pool block — at the padding a swaying
+// tree of the mesh takes, so the cull's choice over them is the one it made while they swayed; the
+// budget counts no record for them; and the other rings sway as before.
+TEST_CASE("tail budget: a ring the still mask names places its trees rigid and takes no record") {
+  const test::TempDir tmp("renderer_tail_still_rings");
+  REQUIRE(tmp.ok());
+  Rig rig(tmp);
+  if (!rig.ok) {
+    MESSAGE("skipped: " << rig.why);
+    return;
+  }
+  std::string error;
+  const u32 n = rig.reserve / 4;
+  REQUIRE(n >= 1);
+  struct Restore {
+    ~Restore() { (void)tunables::apply_overrides("renderer.flora.still_rings=0"); }
+  } restore;
+  REQUIRE(tunables::apply_overrides("renderer.flora.still_rings=2"));  // ring 1 alone
+  CHECK(flora_still_rings_tunable() == 2u);
+  GpuScene scene;
+  REQUIRE_MESSAGE(scene.create(rig.device, rig.data, rig.resolved, &error), error);
+  REQUIRE(scene.flora_tail());
+  GpuScene::TileChange change;
+  const Tile tiles[] = {{1, 0.0, n, 0}, {2, 1000.0, n, 1}, {3, 2000.0, n, 2}};
+  REQUIRE_MESSAGE(commit(scene, tiles, change, error), error);
+  CHECK(scene.dynamic_instance_count() == 3 * n);
+  // Rings 0 and 2 sway, a record a tree; ring 1's trees take none.
+  CHECK(scene.flora_stats().tail_records == 2 * n);
+  CHECK(scene.flora_stats().ring_stilled == n);
+  CHECK(scene.flora_stats().still_rings == 2u);
+  CHECK(change.withheld_tiles == 0);
+  // A rigid tree of ring 1 is padded as a swaying one: every placed palm's sphere padding is equal.
+  f32 swaying = -1.0f;
+  f32 rigid = -1.0f;
+  u32 rigid_count = 0;
+  for (u32 slot = 0; scene.instance_record(slot) != nullptr; ++slot) {
+    const gfx::InstanceDesc& placed = *scene.instance_record(slot);
+    if (placed.mesh != 0 || scene.rt_instance_rank(slot) == 0) continue;  // the tail's palms
+    const bool still = placed.deform == gfx::k_invalid_deform;
+    rigid_count += still ? 1u : 0u;
+    f32& seen = still ? rigid : swaying;
+    if (seen < 0.0f) seen = placed.bounds_padding;
+    CHECK(placed.bounds_padding == seen);
+  }
+  CHECK(rigid_count == n);
+  CHECK(swaying > 0.0f);
+  CHECK(rigid == swaying);
+  // The mask off: the same tiles again, moved, sway every ring.
+  REQUIRE(tunables::apply_overrides("renderer.flora.still_rings=0"));
+  const Tile again[] = {{4, 3000.0, n, 0}, {5, 4000.0, n, 1}, {6, 5000.0, n, 2}};
+  REQUIRE_MESSAGE(commit(scene, again, change, error), error);
+  CHECK(scene.flora_stats().tail_records == 3 * n);
+  CHECK(scene.flora_stats().still_rings == 0u);
   scene.destroy();
 }
 

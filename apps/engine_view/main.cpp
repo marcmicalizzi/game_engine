@@ -637,6 +637,7 @@ JsonValue flora_summary(const renderer::GpuScene& scene) {
           JsonValue(f.posed_frames > 0 ? static_cast<f64>(f.pose_ns_sum) / frames / 1.0e6 : 0.0));
   out.set("pose_ms_max", JsonValue(static_cast<f64>(f.pose_ns_max) / 1.0e6));
   out.set("posed_frames", JsonValue(f.posed_frames));
+  out.set("rings", scene.sway_rings_summary());  // R413: the trees by ring, when counted
   // The trees' water (W182): what was asked, so a flight that asked nothing says so.
   JsonValue water = JsonValue::object();
   water.set("trees", JsonValue(static_cast<u64>(f.water_trees)));

@@ -1,10 +1,14 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "R413",
-  "reason": "the experiments index gains the paragraph for the foliage reading, a new page (R413 to R417, G309, G310)",
+  "reason": "the experiments index gains the paragraph for the foliage reading, a new page (R413 to R417, G309, G310); then R413: the ring census and the still-rings lever, a measurement of what a ring of swaying trees costs; its counters in FloraStats, the mask in the tile write and the admission, its summary key, and the page section naming them",
   "date": "2026-12-19",
   "by": "Marc Micalizzi",
   "deltas": {
+    "renderer.gpu_scene_cpp.lines": 15,
+    "renderer.gpu_scene_h.lines": 14,
+    "engine_view.main_cpp.lines": 1,
+    "page:docs/subsystems/renderer.md": 1575,
     "page:docs/experiments/README.md": 558
   }
 }

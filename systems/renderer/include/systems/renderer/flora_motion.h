@@ -121,6 +121,11 @@ bool flora_motion_tunable() noexcept;
 // form still does.
 bool flora_tail_tunable() noexcept;
 f32 flora_sway_m_tunable() noexcept;
+// `renderer.flora.still_rings` (R413; renderer.md, "What a ring's sway costs"): a mask over the
+// tail's rings, bit r for ring r, whose trees are placed rigid — no record, no pose, no pool block —
+// at the padding their sway would give them, so the cull chooses over them what it chose; 0, the
+// default, sways every ring the rules sway. A measurement's lever, read when a tile is written.
+u32 flora_still_rings_tunable() noexcept;
 // `renderer.flora.padding_records` (W154-2): the swaying instances' records a step of the padding
 // ladder rewrites in one frame, at least 1.
 u32 flora_padding_records_tunable() noexcept;
