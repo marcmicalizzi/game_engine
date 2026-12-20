@@ -830,7 +830,7 @@ void note_boom(const view::FlyBoom& boom, f32 full, i64 cast_ns, const renderer:
   if (marker_tick != ~u64{0}) {
     if (g_boom.markers.size() < 64)
       g_boom.markers.push_back(BoomStats::Marker{marker_tick, camera.position, boom.back_m});
-    return;  // a marker's capture, not the last frame's camera
+    return;  // a capture after the run, not the last frame's camera
   }
   g_boom.have_last = true;
   g_boom.last = camera.position;
@@ -1311,19 +1311,6 @@ void take_folded(const renderer::SceneRenderer& renderer, u64& folded,
   records.push_back(std::move(record));
   if (present_ids != nullptr) present_ids->push_back(p.present_id);
 }
-
-// `take_folded` at every fold the renderer makes (`SceneRenderer::set_fold_listener`, T378): a
-// replay's marker drawn inside its loop draws through `capture`, whose `begin_frame`s fold the
-// loop's frames before the loop's own next one, and `stats().last` keeps only the latest of them.
-struct FoldTaker {
-  u64* folded = nullptr;
-  PendingFrame (*pending)[k_pending_frames] = nullptr;
-  Vector<scene::FrameRecord>* records = nullptr;
-  static void take(void* context, const renderer::SceneRenderer& renderer) {
-    FoldTaker& self = *static_cast<FoldTaker*>(context);
-    take_folded(renderer, *self.folded, *self.pending, *self.records);
-  }
-};
 
 // Each record's `shown_ms` and `latency_ms` (view::DisplayTimes), by the present id kept beside it.
 void fill_display_times(const view::DisplayTimes& times, std::span<const u64> present_ids,
@@ -2304,13 +2291,6 @@ std::string every_frame_path(std::string stem, u32 f) {
   std::snprintf(suffix, sizeof(suffix), "-%05u%s", f, exr ? ".exr" : ".png");
   return stem + suffix;
 }
-// `--marker-captures` of a replay: `<dir>/tick-NNNNNNN.png` (or .exr), the tick the marker was on.
-std::string marker_tick_path(const Options& options, u64 tick) {
-  char name[40];
-  std::snprintf(name, sizeof(name), "tick-%07llu%s", static_cast<unsigned long long>(tick),
-                options.capture_exr ? ".exr" : ".png");
-  return io::join_path(options.marker_captures, name);
-}
 
 // Waits up to `seconds` for a quiet machine, sampling every five, the way the bench harness's
 // `--wait-quiet` does (docs/subsystems/bench.md), and says on stderr which way it ended.
@@ -2691,7 +2671,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
     // A frame's characters (animation.h, "The clock"). A replay's world was brought up to the
     // session's tick by the tick observer, so its frames only take the matrices as they stand; any
     // other run steps the world on the frame clock first — up to frame f's own step, f + 1, as the
-    // window's frame f — and a frame drawn again (the final capture) steps nothing more.
+    // window's frame f — and a frame drawn again (a marker, the final capture) steps nothing more.
     // A timed flight draws its characters at rest (`renderer::fly_camera_path` hands the frames
     // no joints), so the passes after it leave them at rest too and the census still compares
     // like with like.
@@ -2861,12 +2841,6 @@ int run_offscreen(Options& options, Interactive& interactive) {
         }
         machine_start = before;
       }
-      if (!options.marker_captures.empty() &&
-          io::make_directories(options.marker_captures) != io::Status::Ok) {
-        exit_code = fail("marker-captures", "cannot create " + options.marker_captures);
-        break;
-      }
-      u32 marker_next = 0;  // the first marker not yet drawn (T378)
       const u64 end = interactive.header.ticks;
       records.reserve(frames);
       view_renderer.reset_stats();
@@ -2876,7 +2850,6 @@ int run_offscreen(Options& options, Interactive& interactive) {
       u32 cursor = 0;
       i64 previous_start = 0;
       const i64 started = time::monotonic_ns();
-      i64 captures_ns = 0;  // the captures' wall time, out of `timed_seconds` (T378)
       bool ok = true;
       for (u32 f = 0; f < frames; ++f) {
         // `--memory-report`'s first snapshot, between frames and out of their clocks (T168).
@@ -2995,77 +2968,18 @@ int run_offscreen(Options& options, Interactive& interactive) {
         previous_start = start;
         ++submissions;
         ++rendered;
-        // `--capture-every n` (T140) and `--marker-captures` (T378): the frame just submitted, read
-        // back, not drawn again (`SceneRenderer::read_last_frame`), so asking for a picture leaves
-        // the run's history, its bounce and its counters as they were without one. A marker on a
-        // frame's last tick is that frame — the walker, the wind, the clocks, what gathers over
-        // frames and the world as the run had them — and one picture serves both names. A marker
-        // on an earlier tick of the frame is drawn by the capture from its own tick's camera and
-        // clocks: that one draw feeds the history (apps.md, "Marker captures are frames of a
-        // run"). The normals channel is a frame of its own, so with it the frame is drawn again.
-        // Every fold a draw makes of the loop's frames is taken into the records as it is made,
-        // and the captures' time is taken out of the records' clocks and `timed_seconds`.
-        const auto& markers = session.trajectory().markers;
-        const bool marks = !options.marker_captures.empty();
-        const u64 now_tick = session.tick().value;
-        const bool every = capture_this_frame(options, f);
-        const auto marker_due = [&] {
-          return marks && marker_next < markers.size() && markers[marker_next].tick <= now_tick;
-        };
-        if (every || marker_due()) {
-          const i64 capture_started = time::monotonic_ns();
-          const i64 capture_cpu = profiling::thread_cpu_ns();
+        // `--capture-every n` (T140): the n-th frame drawn again by the capture, at the ticks it
+        // was drawn at, which steps nothing; its submissions counted, so later records still match.
+        if (capture_this_frame(options, f)) {
           const u64 drawn = view_renderer.stats().frames;
-          FoldTaker taker{&folded, &pending, &records};
-          view_renderer.set_fold_listener(&FoldTaker::take, &taker);
-          // The loop's own frame, read before anything else is drawn over it.
-          bool frame_wanted = every;
-          for (u32 m = marker_next;
-               marks && m < markers.size() && markers[m].tick <= now_tick; ++m)
-            frame_wanted = frame_wanted || (markers[m].tick == now_tick && !session.orbit());
-          renderer::CapturedFrame frame_shot;
-          if (frame_wanted) {
-            ok = options.capture_channels.normals
-                     ? view_renderer.capture(frame, options.capture_channels, frame_shot, &error)
-                     : view_renderer.read_last_frame(options.capture_channels, frame_shot, &error);
-            if (!ok) error = "capture: " + error;
-          }
-          if (ok && every && !write_shot(every_frame_path(options.capture, f), frame_shot, error)) {
+          renderer::CapturedFrame shot;
+          if (!view_renderer.capture(frame, options.capture_channels, shot, &error) ||
+              !write_shot(every_frame_path(options.capture, f), shot, error)) {
             error = "capture: " + error;
             ok = false;
+            break;
           }
-          for (; ok && marker_due(); ++marker_next) {
-            const view::FlyMarker& marker = markers[marker_next];
-            const std::string file = marker_tick_path(options, marker.tick);
-            // The marker's camera, on its frame too: with a body worn this is where the body notes
-            // the marker's eye and the boom its length (`PlayerBody::note_marker`, `note_boom`).
-            renderer::FrameDesc at = frame;
-            at.camera = player_camera(
-                session, marker.state,
-                view::fly_view(marker.state, interactive.header.fov_y, interactive.header.znear),
-                marker.third_person, marker.tick);
-            if (marker.tick == now_tick && !session.orbit()) {
-              ok = write_shot(file, frame_shot, error);
-            } else {
-              at.frame_index = marker.tick * view::k_frame_index_hz / tick_hz;
-              set_clocks(at);
-              renderer::CapturedFrame shot;
-              ok = view_renderer.capture(at, options.capture_channels, shot, &error) &&
-                   write_shot(file, shot, error);
-            }
-            if (!ok) error = "marker-captures: " + error;
-          }
-          view_renderer.set_fold_listener(nullptr, nullptr);
           submissions += view_renderer.stats().frames - drawn;
-          // Out of the clocks, as `--memory-report`'s snapshot is: the wait, the readback, the
-          // encode and the file write are no frame's.
-          const i64 paused = time::monotonic_ns() - capture_started;
-          previous_start += paused;
-          p.spans.start += paused;
-          p.spans.end += paused;
-          p.start_cpu += profiling::thread_cpu_ns() - capture_cpu;
-          captures_ns += paused;
-          if (!ok) break;
         }
         // The game ended the run (end_run, or an export that failed): this frame was its last.
         if (game_over()) break;
@@ -3086,7 +3000,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
         view_renderer.abort_frame();
       }
       view_renderer.wait_idle();
-      timed_seconds = static_cast<f64>(time::monotonic_ns() - started - captures_ns) / 1.0e9;
+      timed_seconds = static_cast<f64>(time::monotonic_ns() - started) / 1.0e9;
       g_report.frame_window.ended(timed_seconds * 1000.0);  // T373: the replay's window
       if (!options.benchmark.empty()) {
         view_renderer.sample_gpu_memory();
@@ -3421,13 +3335,51 @@ int run_offscreen(Options& options, Interactive& interactive) {
       summary.occlusion_check = check;
     }
 
-    // ---- a picture of every marker of a path, each inside a run of the path (T378) ------------
-    // A replay's markers are drawn in its frame loop, above. A path's are drawn in a run of the
-    // path of their own, from its first frame, a frame a camera as the plain run flies it, each
-    // marker's frame drawn by the capture: the world, the clocks and what gathers over frames are
-    // that frame's as the run reached it. Until T378 a marker was drawn after the run from a cut —
-    // the world filled whole at its camera, eight frames, then the picture — and the grass a run
-    // had stood up was drawn otherwise (apps.md, "Marker captures are frames of a run").
+    // ---- a picture of every marker of a replay: the camera after the tick it was pressed on ----
+    //
+    // Drawn from the marker's own camera and clock (the tick at 60 Hz), after the frames and not
+    // among them, so the picture depends on the tick sequence alone — which is what makes two
+    // replays' captures the same bytes.
+    if (interactive.on && !options.marker_captures.empty()) {
+      if (io::make_directories(options.marker_captures) != io::Status::Ok) {
+        exit_code = fail("marker-captures", "cannot create " + options.marker_captures);
+        break;
+      }
+      bool ok = true;
+      for (const view::FlyMarker& marker : session.trajectory().markers) {
+        renderer::FrameDesc frame;
+        frame.camera =
+            view::fly_view(marker.state, interactive.header.fov_y, interactive.header.znear);
+        // With a body worn, the eye at its face for the marker's look, on the pose the replay ended
+        // on (P58; player.h).
+        frame.camera =
+            player_camera(session, marker.state, frame.camera, marker.third_person, marker.tick);
+        frame.frame_index = marker.tick * view::k_frame_index_hz / tick_hz;
+        frame.sky_time_s = sun_at(frame.frame_index);
+        frame.world_time_s = clock.world_at(frame.frame_index);
+        animate_frame(frame, 0);  // the pose the replay ended on: the world never steps back
+        ok = world_before(frame.camera, WorldStep::complete, 0, 0, false);
+        for (u32 k = 0; k < 8 && ok; ++k)
+          ok = view_renderer.render_offscreen(frame, &error);
+        renderer::CapturedFrame shot;
+        ok = ok && view_renderer.capture(frame, options.capture_channels, shot, &error);
+        if (!ok) break;
+        char name[40];
+        std::snprintf(name, sizeof(name), "tick-%07llu%s",
+                      static_cast<unsigned long long>(marker.tick),
+                      options.capture_exr ? ".exr" : ".png");
+        const std::string file = io::join_path(options.marker_captures, name);
+        if (!write_shot(file, shot, error)) {
+          ok = false;
+          break;
+        }
+      }
+      if (!ok) {
+        exit_code = fail("marker-captures", error);
+        break;
+      }
+    }
+    // ---- a picture of every marker, for the README and the write-up -------------------------
     if (!interactive.on && !options.marker_captures.empty()) {
       if (!have_path) {
         exit_code = fail("marker-captures", "there is no camera path to take markers from");
@@ -3437,42 +3389,33 @@ int run_offscreen(Options& options, Interactive& interactive) {
         exit_code = fail("marker-captures", "cannot create " + options.marker_captures);
         break;
       }
-      u32 last_marker = 0;
+      bool ok = true;
       for (const renderer::CameraPathMarker& marker : path.markers) {
         const u32 f = renderer::marker_frame(path, marker.frame, frames);
-        last_marker = f > last_marker ? f : last_marker;
-      }
-      bool ok = true;
-      renderer::CapturedFrame shot;
-      for (u32 f = 0; f <= last_marker && ok && !path.markers.empty(); ++f) {
-        ok = world_before(camera_at(f), f == 0 ? WorldStep::restart : WorldStep::budgeted, 0, f,
-                          false);
         renderer::FrameDesc frame;
         frame.camera = camera_at(f);
         frame.frame_index = f;
         frame.sky_time_s = sun_at(frame.frame_index);
         frame.world_time_s = clock.world_at(frame.frame_index);
-        animate_frame(frame, u64{f} + 1);
-        bool shot_taken = false;
-        for (const renderer::CameraPathMarker& marker : path.markers) {
-          if (!ok || renderer::marker_frame(path, marker.frame, frames) != f) continue;
-          if (!shot_taken) {
-            ok = view_renderer.capture(frame, options.capture_channels, shot, &error);
-            shot_taken = ok;
-          }
-          char prefix[16];
-          std::snprintf(prefix, sizeof(prefix), "%05u-", f);
-          const std::string file =
-              io::join_path(options.marker_captures, std::string(prefix) + file_stem(marker.name) +
-                                                         (options.capture_exr ? ".exr" : ".png"));
-          ok = ok && write_shot(file, shot, error);
-        }
-        if (ok && !shot_taken) {
-          view_renderer.begin_frame();
-          ok = view_renderer.submit_frame(frame, &error) != 0;
+        animate_frame(frame, u64{f} + 1, false);  // W191: a marker steps no water
+        // A few frames at the marker's camera first, so a streamed scene has its pages and the
+        // occlusion history is this view's, and then the picture — and a streamed world its ring.
+        ok = world_before(frame.camera, WorldStep::complete, 0, f, false);
+        for (u32 k = 0; k < 8 && ok; ++k)
+          ok = view_renderer.render_offscreen(frame, &error);
+        renderer::CapturedFrame shot;
+        ok = ok && view_renderer.capture(frame, options.capture_channels, shot, &error);
+        if (!ok) break;
+        char prefix[16];
+        std::snprintf(prefix, sizeof(prefix), "%05u-", f);
+        const std::string file =
+            io::join_path(options.marker_captures, std::string(prefix) + file_stem(marker.name) +
+                                                       (options.capture_exr ? ".exr" : ".png"));
+        if (!write_shot(file, shot, error)) {
+          ok = false;
+          break;
         }
       }
-      view_renderer.wait_idle();
       if (!ok) {
         exit_code = fail("marker-captures", error);
         break;
