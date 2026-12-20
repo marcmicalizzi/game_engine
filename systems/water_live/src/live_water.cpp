@@ -721,6 +721,7 @@ bool domain_from_block(const scene::LiveWater& block, DomainDesc& out, std::stri
       }
       f64 level = -std::numeric_limits<f64>::infinity();
       for (const scene::LiveWaterRegion& region : block.water) {
+        if (region.seed.has_value()) continue;  // W371: flooded below, once the bed is whole
         if (inside(cx, cz, region.min, region.max))
           level = std::max(level, static_cast<f64>(region.level_m));
       }
@@ -767,6 +768,64 @@ bool domain_from_block(const scene::LiveWater& block, DomainDesc& out, std::stri
         if (!fill.bound.empty() && !in_polygon(fill.bound, block.origin.x + (j % row + 0.5) * cell,
                                                block.origin.z + (j / row + 0.5) * cell))
           continue;
+        seen[j] = 1;
+        todo.push_back(j);
+      }
+    }
+  }
+  // W371 (water_live.md, "A region filled from a seed"): a region with a seed is flooded on the
+  // domain's grid from the seed's cell over the cells whose bed is below its level, four
+  // neighbours, stopped at its rectangle (a cell's centre inside it, as an unseeded region decides),
+  // so a hollow under the level that its water does not reach stays dry. The highest level wins
+  // as it does over a rectangle: a flooded cell's depth is the larger of the two. A baked block
+  // floods none, as it floods no start body: it steps nothing over a floor it does not sample.
+  for (u32 k = 0; out.live && k < static_cast<u32>(block.water.size()); ++k) {
+    const scene::LiveWaterRegion& region = block.water[k];
+    if (!region.seed.has_value()) continue;
+    const std::string who = "live_water.water[" + std::to_string(k) + "]";
+    const Vec2 seed_at = *region.seed;
+    const f64 sx_m = static_cast<f64>(seed_at.x);
+    const f64 sz_m = static_cast<f64>(seed_at.y);
+    if (!inside(sx_m, sz_m, region.min, region.max))
+      return fail(error, who + ".seed lies outside the region's rectangle");
+    const f64 fx = sx_m / cell;
+    const f64 fz = sz_m / cell;
+    if (!(fx >= 0.0 && fz >= 0.0 && fx < static_cast<f64>(out.grid.nx) &&
+          fz < static_cast<f64>(out.grid.ny)))
+      return fail(error, who + ".seed lies outside the domain");
+    const u32 row = out.grid.nx;
+    const u32 rows = out.grid.ny;
+    const u32 first = static_cast<u32>(fz) * row + static_cast<u32>(fx);
+    const f64 level = static_cast<f64>(region.level_m);
+    const auto in_bound = [&](u32 i) {
+      const f64 at_x = (static_cast<f64>(i % row) + 0.5) * cell;
+      const f64 at_z = (static_cast<f64>(i / row) + 0.5) * cell;
+      return inside(at_x, at_z, region.min, region.max);
+    };
+    if (!in_bound(first))
+      return fail(error, who + ".seed's cell has its centre outside the region's rectangle");
+    if (!(out.bed_m[first] < level))
+      return fail(error, who + ": the bed at its seed stands at or above its level");
+    Vector<u8> seen;
+    seen.resize(cells, 0);
+    Vector<u32> todo;
+    todo.push_back(first);
+    seen[first] = 1;
+    while (!todo.empty()) {
+      const u32 i = todo.back();
+      todo.pop_back();
+      out.depth_m[i] = std::max(out.depth_m[i], level - out.bed_m[i]);
+      const u32 x = i % row;
+      const u32 y = i / row;
+      u32 next[4];
+      u32 n = 0;
+      if (x > 0) next[n++] = i - 1;
+      if (x + 1 < row) next[n++] = i + 1;
+      if (y > 0) next[n++] = i - row;
+      if (y + 1 < rows) next[n++] = i + row;
+      for (u32 m = 0; m < n; ++m) {
+        const u32 j = next[m];
+        if (seen[j] != 0 || !(out.bed_m[j] < level) || !in_bound(j)) continue;
         seen[j] = 1;
         todo.push_back(j);
       }
@@ -847,6 +906,9 @@ bool try_live_step(const gfx::Device& device, const scene::LiveWater& block,
   scene::LiveWater shape = block;
   shape.bed_from_ground = false;
   shape.start_body.clear();
+  // W371: a seeded region floods the bed it is read over, which the trial does not sample.
+  for (scene::LiveWaterRegion& region : shape.water)
+    region.seed.reset();
   DomainDesc domain;
   if (!domain_from_block(shape, domain, why)) return false;
   return try_live_step(device, domain, options, why);

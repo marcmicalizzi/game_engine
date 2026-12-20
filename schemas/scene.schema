@@ -2330,11 +2330,17 @@ struct LiveWaterRamp @version(1) {
 
 /// Water standing at tick 0 (`LiveWater.water`): over the rectangle from `min` to `max` the surface
 /// is at `level_m` above the datum, so a cell holds `level_m` less its bed, or nothing where the bed
-/// stands above it, at rest. Where regions overlap the highest level wins.
-struct LiveWaterRegion @version(1) {
+/// stands above it, at rest. Where regions overlap the highest level wins. **Version 2 (W371)**: a
+/// region with a `seed` is filled from it as a body's `WaterFill` is, the flood on the domain's
+/// grid from the seed's cell over the cells (four neighbours) whose bed is below the level, stopped
+/// at the rectangle, so a hollow under the level that the water does not reach stays dry.
+struct LiveWaterRegion @version(2) @additive(2) {
   min: vec2
   max: vec2
   level_m: f32 = 0 @unit(m)
+  /// The point the region fills from, metres from the domain's low corner along world x and z as
+  /// `min` and `max` are; inside the rectangle, its bed below the level. Null: the whole rectangle.
+  seed: vec2? @since(2)
 }
 
 /// A source of a live domain (`LiveWater.sources`, W211): `discharge_m3s` cubic metres a second
