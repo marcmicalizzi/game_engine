@@ -886,6 +886,12 @@ TEST_CASE("mesh textures: a tile's declared reflectance is drawn only where a ge
     MESSAGE("renderer unavailable here: " << gpu.why);
     return;
   }
+  // The stand-in's 4 % is the pipeline queue's off side since batch 100 turned the queue on by
+  // default (the owner, 2026-12-19): on, the untold scene holds its tiles for the declared lines.
+  struct QueueBack {
+    ~QueueBack() { (void)tunables::apply_overrides("renderer.pipelines.queue=true"); }
+  } queue_back;
+  REQUIRE(tunables::apply_overrides("renderer.pipelines.queue=false"));
   const u32 look = 0;
   test::TempDir tmp{"engine_renderer_mesh_textures_specular"};
   Rig closed;
