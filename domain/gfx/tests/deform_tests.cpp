@@ -1460,6 +1460,59 @@ TEST_CASE(
   run(water, lifted);
   compare(surface, "the spectrum's bands in a lee on a mesh", 4u);
 
+  // (3b) W338 stage 1: a table drawn with the ripples (`gfx::k_water_surface_capillary`) moves each
+  // band's envelope at the capillary-gravity relation's group speed from its k. One band at the
+  // slowest wave (k = (g / (σ/ρ))^(1/2), 366.8 /m, 1.71 cm), where that speed is the crests' own
+  // and twice gravity's half, on a mesh spacing set to 2 mm so the footprint keeps it; the same
+  // reference. The revert this catches is a shader that ignores the flag: the envelope then sits
+  // cycles × (1 − 0.5) / 4 × 37.25 / 1024 = 63 cells behind (13826 cycles), and the reference's two
+  // lifts differ by more than `compare`'s own bound (2 mm and 2 % of the lift) at more than a
+  // hundred vertices, counted below, every one of which `compare` would count wrong.
+  gfx::WaterSurface fast = surface;
+  for (gfx::WaterWave& w : fast.waves)
+    w = gfx::WaterWave{};
+  const f64 k_min = std::sqrt(gfx::k_water_spectrum_g / gfx::k_water_tension);
+  const f64 omega_min = std::sqrt(2.0 * gfx::k_water_spectrum_g * k_min);
+  fast.waves[0].k = static_cast<f32>(k_min);
+  fast.waves[0].amplitude = 0.05f;
+  // One cycle under the clock's nearest (13826): odd, so cycles × 2 × ratio / 8 is 3456.25 and the
+  // shader's float ratio and the reference's double one round the cells alike, where 13826 would
+  // put them on a half.
+  fast.waves[0].cycles = static_cast<f32>(
+      std::floor(omega_min * gfx::k_water_period_s / 6.283185307179586 + 0.5) - 1.0);
+  fast.waves[0].phase = 0.375f;
+  fast.mesh_far_m = 0.002f;
+  fast.mesh_near_m = 0.002f;
+  fast.flags |= gfx::k_water_surface_capillary;
+  gfx::WaterSurface gravity = fast;
+  gravity.flags &= ~gfx::k_water_surface_capillary;
+  u32 apart = 0;
+  u32 counted = 0;
+  for (u32 e = 0; e < cut_count; ++e) {
+    const geometry::ClusterDesc& c = scene.lod.mesh.clusters[scene.cut[e]];
+    for (u32 v = 0; v < c.vertex_count; ++v) {
+      const u32 vertex = c.vertex_offset + v;
+      const f32 rx = origin.x + static_cast<f32>(scene.lod.mesh.quantized[vertex * 3]) * step;
+      const f32 rz = origin.z + static_cast<f32>(scene.lod.mesh.quantized[vertex * 3 + 2]) * step;
+      const f64 slow =
+          water_ref::vertex_lift(gravity, field.data(), static_cast<f64>(rx), static_cast<f64>(rz),
+                                 0.0, static_cast<f64>(clock), 0.0);
+      const f64 quick =
+          water_ref::vertex_lift(fast, field.data(), static_cast<f64>(rx), static_cast<f64>(rz),
+                                 0.0, static_cast<f64>(clock), 0.0);
+      ++counted;
+      if (std::fabs(quick - slow) > 2e-3 + 0.02 * std::fabs(quick)) ++apart;
+    }
+  }
+  MESSAGE("water stage, the slowest wave at its own group speed: "
+          << apart << " of " << counted << " vertices apart from gravity's");
+  CHECK(apart > 100u);
+  gfx::BufferResource fast_surface;
+  REQUIRE(gfx::upload_buffer(device, &fast, sizeof(fast), k_address, fast_surface, &error));
+  water.joints = fast_surface.address;
+  run(water, lifted);
+  compare(fast, "the slowest wave, its envelope at its crests' speed", 4u);
+
   // (4) S102's second pass (water_flux.h): a second train crossing the first — eight of its waves
   // in the first's seven, from 25 degrees off — and an energy-flux field: the incident share
   // rising along the shore from 0.6 to 1.4, the share breaking left falling to a half in the
@@ -1494,6 +1547,7 @@ TEST_CASE(
 
   gfx::destroy_buffer(device, flux_field);
   gfx::destroy_buffer(device, flux_surface);
+  gfx::destroy_buffer(device, fast_surface);
   gfx::destroy_buffer(device, lee_field);
   gfx::destroy_buffer(device, lee_surface);
   gfx::destroy_buffer(device, still_buffer);

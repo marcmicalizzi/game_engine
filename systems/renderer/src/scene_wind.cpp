@@ -243,8 +243,8 @@ void body_drawn(const WaterWindBody& b, gfx::SeaState& sea, gfx::WaterWaveGrid& 
     return;
   }
   const gfx::WindDesc own = fixed_wind(b.load_wind_m_s, body_to_deg(b.direction));
-  sea = gfx::sea_state(own, 0.0, b.fetch_m);
-  grid = b.grid.valid() ? b.grid : gfx::water_wind_range(own, b.fetch_m).grid;
+  sea = gfx::sea_state(own, 0.0, b.fetch_m, b.ripples);
+  grid = b.grid.valid() ? b.grid : gfx::water_wind_range(own, b.fetch_m, b.ripples).grid;
 }
 
 // Whether a drawn state moved by more than a part in a thousand (or a direction by about a
@@ -274,8 +274,9 @@ void water_surface_follow(const WaterWindBody& b, const gfx::SeaState& state, u3
   const bool swell_train = b.sky_swell || (b.swell && swell_here);
   if (swell_train) {
     const f64 hs = state.groundswell_height_m;
-    const f64 hw = std::sqrt(state.sea_height_m * state.sea_height_m +
-                             state.swell_height_m * state.swell_height_m);
+    // The drawn sea (W338 stage 1: the onset's share of it; the whole sea without the ripples).
+    const f64 sea = state.drawn_sea_m();
+    const f64 hw = std::sqrt(sea * sea + state.swell_height_m * state.swell_height_m);
     const f64 h = std::sqrt(hs * hs + hw * hw);
     const f64 p1 = static_cast<f64>(load.period_s);
     const f64 p2 = load.cross_period_s > 0.0f ? static_cast<f64>(load.cross_period_s) : p1;
@@ -370,8 +371,8 @@ void water_wind_frame(std::span<WaterWindBody> bodies, f64 sky_time_s,
           // Set from the first frame (the hand tunable at launch): that wind's grown sea at once,
           // on the grid the hand wind draws it on.
           const gfx::WindDesc w = fixed_wind(here_wind.speed_m_s, here.to_deg);
-          b.live_sea = gfx::sea_state(w, 0.0, b.fetch_m);
-          b.live_grid = gfx::water_wind_range(w, b.fetch_m).grid;
+          b.live_sea = gfx::sea_state(w, 0.0, b.fetch_m, b.ripples);
+          b.live_grid = gfx::water_wind_range(w, b.fetch_m, b.ripples).grid;
           if (!b.live_grid.valid()) b.live_grid = b.grid;
         } else {
           body_drawn(b, b.live_sea, b.live_grid);
@@ -396,7 +397,7 @@ void water_wind_frame(std::span<WaterWindBody> bodies, f64 sky_time_s,
       } else {
         gfx::sea_add_groundswell(state, b.sea, quantum);
       }
-      const f64 now[5]{state.sea_height_m, state.sea_period_s, state.swell_height_m,
+      const f64 now[5]{state.drawn_sea_m(), state.sea_period_s, state.swell_height_m,
                        state.groundswell_height_m, static_cast<f64>(state.sea_to.x)};
       if (b.key_kind == 3 && !live_moved(b.live_key, now)) continue;
       for (u32 i = 0; i < 5; ++i)
@@ -475,8 +476,8 @@ void water_wind_frame(std::span<WaterWindBody> bodies, f64 sky_time_s,
     if (kind == 0) {
       std::memcpy(waves, b.load_waves, sizeof(waves));
     } else {
-      const gfx::SeaState state = kind == 1 ? gfx::sea_state(held, quantum, b.fetch_m)
-                                            : gfx::sea_state(b.sea, quantum, b.fetch_m);
+      const gfx::SeaState state = kind == 1 ? gfx::sea_state(held, quantum, b.fetch_m, b.ripples)
+                                            : gfx::sea_state(b.sea, quantum, b.fetch_m, b.ripples);
       gfx::WaterWaveGrid grid = b.grid;
       if (kind == 1) {
         // The hand's grid, drawn again only when the hand moves (a scene sea under it keeps its
@@ -488,7 +489,7 @@ void water_wind_frame(std::span<WaterWindBody> bodies, f64 sky_time_s,
             // A scene wind that varies under a hand swell: its own grid, widened to the swell.
             range_of.kind = gfx::WindKind::none;
           }
-          const gfx::WaterWindRange range = gfx::water_wind_range(range_of, b.fetch_m);
+          const gfx::WaterWindRange range = gfx::water_wind_range(range_of, b.fetch_m, b.ripples);
           b.hand_grid = range.grid;
           if (held.varies() && b.grid.valid()) {
             b.hand_grid = b.grid;
@@ -665,6 +666,7 @@ std::span<const WaterWindUpload> GpuScene::water_wind_frame(f64 sky_time_s,
       b.grid = water.grid;
       b.fetch_m = static_cast<f64>(water.fetch_m);
       b.seed = water.shading.seed;
+      b.ripples = water.ripples;  // W338
       b.direction = water.shading.direction;
       b.swell =
           water.body.open && water.body.swell_height_m > 0.0f && water.body.swell_period_s > 0.0f;
