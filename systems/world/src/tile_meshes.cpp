@@ -183,6 +183,8 @@ void TileMeshes::create(const renderer::PlacementMeshOptions& options, const Til
   taking_declined_ = false;
   room_epoch_ = 0;
   promised_bytes_ = 0;
+  commit_declined_ = false;
+  waits_begun_ = false;
   capped_ = false;
   stats_ = TileMeshStats{};
   entries_.resize(config.slots);
@@ -357,10 +359,13 @@ void TileMeshes::withhold(u32 slot) {
       ++stats_.kept_asked;
       return;
     }
-    // R223: a build again whose reservation the count a commit spared this commit keeps it until
-    // the next commit's taking or admission: shelved here, the build the count declined to throw
-    // away would go anyway (`takes_declined`; held by the count's case).
-    if (entry.reserved && commit_declined_) return;
+    // R223: after the count a commit declined a taking, every build again withheld in that commit
+    // keeps its reservation until the next commit's taking or admission (`kept_declined`): shelved
+    // here, the build the count declined to throw away would go anyway (the count's case).
+    if (entry.reserved && commit_declined_) {
+      ++stats_.kept_declined;
+      return;
+    }
     if (entry.textures_in != 0 || !entry.held.empty()) {
       ++stats_.kept_textures;
       return;
@@ -373,11 +378,13 @@ void TileMeshes::withhold(u32 slot) {
   reserve(entry, false);
   // **Refused, it waits** (R223): refused by its own admission after the caller made what room it
   // could, it is not built again for `refused_wait` commits unless the room's free total grows for
-  // it meanwhile — a mesh retired, or another mesh's reservation let go (`room_epoch_`, read after
-  // its own reservation went just above, so its own release does not end its wait).
+  // it after this commit — a mesh retired, a reservation dropped or let go by a failure. The epoch
+  // it compares is taken at `end_commit`, not here: the farther builds again withheld behind it
+  // in this commit let their reservations go, and none can help it (reservations could not answer
+  // its refusal, or every one not asked this commit was taken already).
   if (!whole_ && config_.refused_wait != 0 && entry.refused == commit_) {
     entry.wait_until = commit_ + config_.refused_wait;
-    entry.wait_epoch = room_epoch_;
+    waits_begun_ = true;
   }
   entry.textures_in = 0;
   entry.data = renderer::PlacementMeshData{};
@@ -397,6 +404,7 @@ void TileMeshes::begin_commit(bool whole) {
   commit_takes_ = 0;
   taking_declined_ = false;
   commit_declined_ = false;
+  waits_begun_ = false;
   capped_ = false;
   stats_.commit_host_bytes_peak = stats_.host_bytes;
   // **A commit's parts are stages of the trace** (W285; world.md, "What a commit's meshes cost"):
@@ -497,7 +505,7 @@ bool TileMeshes::release_farther_reservation(u32 asking) {
   }
   ++commit_takes_;
   Entry& entry = *entries_[chosen];
-  reserve(entry, false);
+  reserve(entry, false, false);  // the room goes to the asking mesh: no growth for a waiting one
   ++stats_.reservations_taken;
   if (entry.collected && entry.state.load(std::memory_order_acquire) == State::built &&
       !entry.shelved) {
@@ -811,6 +819,16 @@ bool TileMeshes::evict_lingering() {
 void TileMeshes::end_commit() {
   ENGINE_STARTUP_STAGE("meshes end commit");
   in_commit_ = false;
+  // R223: the waits begun this commit compare the epoch as the commit left it, before the drops
+  // and retirements below, which are growth after the refusal and end a wait.
+  if (waits_begun_) {
+    for (const auto& waiting : entries_) {
+      if (waiting != nullptr && waiting->wait_until == commit_ + config_.refused_wait) {
+        waiting->wait_epoch = room_epoch_;
+      }
+    }
+    waits_begun_ = false;
+  }
   // R223: what waits once the commit has admitted what it could, as the room's warning reads it.
   if (!whole_) {
     stats_.host_bytes_settled_peak = std::max(stats_.host_bytes_settled_peak, stats_.host_bytes);

@@ -147,6 +147,7 @@ struct TileMeshStats {
   // texture progress, kept rather than let go when a farther tile's ticket was kept from asking.
   u64 kept_asked = 0;
   u64 kept_textures = 0;
+  u64 kept_declined = 0;  // R223: builds again kept reserved through a commit that declined a taking
   // Reservations a nearer mesh took from a farther one (R218): each a build thrown away, finished
   // or in flight, so a walker pacing between two waiting tiles shows here (in the room's warning).
   u64 reservations_taken = 0;
@@ -307,6 +308,7 @@ class TileMeshes {
   u32 commit_takes_ = 0;
   bool taking_declined_ = false;
   bool commit_declined_ = false;
+  bool waits_begun_ = false;  // a refused wait began this commit: `end_commit` takes its epoch
   u64 room_epoch_ = 0;
   u64 promised_bytes_ = 0;
   bool capped_ = false;

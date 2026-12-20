@@ -1645,6 +1645,70 @@ TEST_CASE("tile meshes: a refused mesh's wait ends when a nearer build again is 
   meshes.end_commit();
 }
 
+// R223 (world.md, "A withheld mesh is let go and built again", the taking bounded): the farther
+// builds again withheld behind a refused mesh in its own commit do not end its wait, since none of
+// them can help it. Rocks a, n (the nearer) and f (the farther) shut out by a whole commit; a room
+// of one mesh builds all three again (a reservation counts against the clusters, not the run);
+// the next commit admits a, refuses n at its own admission, and withholds f behind it unasked,
+// which lets f's reservation go in that same commit. At the commit after, n still waits.
+TEST_CASE("tile meshes: builds again withheld behind a refused mesh do not end its wait") {
+  test::TempDir tmp{"engine_world_tile_meshes_wait_behind"};
+  test::register_tile_rocks();
+  renderer::PlacementMeshOptions options;
+  options.ddc = tmp.file("ddc");
+  options.cache = true;
+  Recorder told;
+  told.most = 0;
+  TileMeshConfig config = room(32, 1u << 20, 0);
+  config.refused_wait = 1000;
+  TileMeshes meshes;
+  meshes.create(options, config, told.sink(), nullptr);
+  std::string error;
+  const u32 a = meshes.acquire(plain_rock(0, 0), "", &error);
+  REQUIRE_MESSAGE(a != TileMeshes::k_none, error);
+  const u32 n = meshes.acquire(plain_rock(1, 0), "", &error);
+  REQUIRE_MESSAGE(n != TileMeshes::k_none, error);
+  const u32 f = meshes.acquire(plain_rock(2, 0), "", &error);
+  REQUIRE_MESSAGE(f != TileMeshes::k_none, error);
+  const TileMeshStats& s = meshes.stats();
+  meshes.begin_commit(true);  // shut, whole: each refused and shelved, no wait set
+  for (const u32 slot : {a, n, f}) {
+    CHECK(meshes.admit(slot) == TileMeshes::Admit::no_room);
+    meshes.withhold(slot);
+  }
+  meshes.end_commit();
+  REQUIRE(s.shelved == 3);
+  told.most = 1;  // all three built again, each under its reservation
+  meshes.begin_commit(false);
+  for (const u32 slot : {a, n, f})
+    CHECK(meshes.admit(slot) == TileMeshes::Admit::not_ready);
+  meshes.end_commit();
+  REQUIRE(s.rebuilds == 3);
+  // a in; n refused at its own admission and withheld; f withheld behind it, never asked.
+  meshes.begin_commit(false);
+  CHECK(meshes.admit(a) == TileMeshes::Admit::done);
+  CHECK(meshes.admit(n) == TileMeshes::Admit::no_room);
+  meshes.withhold(n);
+  meshes.withhold(f);
+  meshes.end_commit();
+  REQUIRE(s.rebuilds_refused == 1);
+  CHECK_FALSE(meshes.reserved(f));  // its reservation went in n's commit
+  CHECK(s.shelved == 2);
+  // The commit after: n still waits, and nothing is built again.
+  meshes.begin_commit(false);
+  CHECK(meshes.admit(n) == TileMeshes::Admit::waiting);
+  meshes.withhold(n);
+  meshes.end_commit();
+  CHECK(s.rebuilds_waited == 1);
+  CHECK(s.rebuilds == 3);
+  CHECK(told.violations == 0);
+  meshes.release(a);
+  meshes.release(n);
+  meshes.release(f);
+  meshes.begin_commit(false);
+  meshes.end_commit();
+}
+
 namespace {
 
 // The most host bytes one rock's streams hold: a room that takes every rock, one admission a
