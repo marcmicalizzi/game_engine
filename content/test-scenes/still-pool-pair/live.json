@@ -1,0 +1,64 @@
+{
+  "format": "engine.scene.v1",
+  "name": "still-pool-pair, live: one still pool in a shelving hollow, drawn by a live area at rest (W373)",
+  "description": "The still pool of roadmap W373 drawn by a live area at rest, for pictures of the shore fade (renderer.water.shore_fade) beside baked.json, which is this file with the pool drawn by a baked body and nothing else changed: the same hollow, trees, sky, ground and water, the pool a live domain 24 m square at 0.25 m cells over the hollow, its edges closed and no source, its first water a region flooded from a seed at the hollow's centre to the baked body's level at tick 0 (W371), so it stands at rest from the first frame, drawn through a grid body on the domain's cells. It names the engine's generated soil (engine-content matgen --role ground/soil) and nothing git ignores beside it.",
+  "camera_path": "camera-across.json",
+  "sky": {
+    "latitude_deg": 31.1,
+    "day_of_year": 100,
+    "turbidity": 2.2,
+    "ground_albedo": 0.3
+  },
+  "meshes": [
+    {"name": "oak", "path": "../../flora/oak.flora.json"},
+    {"name": "spruce-tall", "path": "../../flora/spruce-tall.flora.json"},
+    {"name": "spruce-young", "path": "../../flora/spruce-young.flora.json"}
+  ],
+  "instances": [
+    {"mesh": 0, "name": "oak on the far bank", "translation": [6.0, 0.0, 7.0], "ground": true, "yaw_deg": 20},
+    {"mesh": 1, "name": "spruce on the far bank's east", "translation": [9.5, 0.0, 2.0], "ground": true, "yaw_deg": 250},
+    {"mesh": 1, "name": "spruce on the far bank's north", "translation": [1.0, 0.0, 10.0], "ground": true, "yaw_deg": 30, "scale": [0.9, 0.9, 0.9]},
+    {"mesh": 2, "name": "young spruce north-west", "translation": [-4.5, 0.0, 9.0], "ground": true, "yaw_deg": 170},
+    {"mesh": 2, "name": "young spruce east", "translation": [10.0, 0.0, -3.5], "ground": true, "yaw_deg": 80, "scale": [0.8, 0.8, 0.8]}
+  ],
+  "terrain": {
+    "size": 129,
+    "extent": 32,
+    "seed": 2,
+    "dune_height": 0,
+    "time": 61200.0,
+    "basins": [{"center": [0, 0], "radius": 10, "depth": 0.8}],
+    "materials": {
+      "layers": [
+        {"name": "soil", "base_color": "../../materials/generated/ground/soil/base_color.png", "normal": "../../materials/generated/ground/soil/normal.png",
+         "roughness": "../../materials/generated/ground/soil/roughness.png", "height": "../../materials/generated/ground/soil/height.png", "tile_m": 2, "porosity": 0.7}
+      ]
+    }
+  },
+  "live_water": [{
+    "name": "pool",
+    "tier": "Live",
+    "origin": [-12, -1.5, -12],
+    "size": [24, 24],
+    "cell_m": 0.25,
+    "manning": 0.03,
+    "bed_from_ground": true,
+    "water": [{"min": [0, 0], "max": [24, 24], "level_m": 1.2, "seed": [12, 12]}]
+  }],
+  "water": [
+    {
+      "name": "pool",
+      "level_m": -0.3,
+      "shape": {"grid": {"corner": [-12, -1.5, -12], "nx": 96, "nz": 96, "cell_m": 0.25}},
+      "wind_follow": false,
+      "wave_amplitude_m": 0,
+      "foam_m": 0,
+      "wet_m": 0,
+      "shore_m": 2,
+      "absorption": [0.609, 0.138, 0.102],
+      "scattering": [0.31, 0.316, 0.289],
+      "transmission": 1,
+      "turbidity": 0
+    }
+  ]
+}
