@@ -1978,7 +1978,8 @@ TEST_CASE("deform: a live water body stands at the bed plus the depth its state 
 // up on their roots**, on the device. The grid's cut drawn as a field instance whose record is a
 // turn sheared vertically by the ground's rest past the cap, calm, with no rest distance (a share
 // of the wind of 1 at every root): every vertex the pool writes is `gfx::field_lift_position` of
-// its rest position about its part's root, the CPU mirror of deform.slang's `field_lift_apply`,
+// its rest position about its part's root plus its root's `gfx::field_lift_spread` (G307), the CPU
+// mirror of deform.slang's `field_lift_apply`,
 // which every way out of `field_vertex` past the keep calls. A vertex at a fraction of 0 (a root)
 // and one above it take the same path in a calm, so both are here. sward_lift_tests.cpp holds the
 // mirror to the record's own linear map off the device.
@@ -1993,16 +1994,23 @@ TEST_CASE("deform: a lifted field's pool stands every blade up on its root, as t
   constexpr gfx::BufferUsage k_storage = gfx::BufferUsage::Storage;
   constexpr gfx::BufferUsage k_address = k_storage | gfx::BufferUsage::ShaderDeviceAddress;
 
-  // The record: a yaw of 0.4 rad, its row 1 sheared by the ground's rise past the cap.
+  // The record: a yaw of 0.4 rad tipped 15 degrees about z (R = T Y, a tip like the cap's, though
+  // the placement never pairs it with a lift that has a z part), its row 1 sheared by a rise,
+  // row 1 += 0.45 row 0 - 0.2 row 2. G307: the tip is what gives the pool's spread
+  // (`gfx::field_lift_spread`) something to move; with none, u is e_y and the spread is zero, and
+  // a shader that dropped it would still match. Here it moves the roots at (2, 0.5, -1) and
+  // (-3, 0, 2) by 51 and 70 mm, past the bound below (1e-5 of 1 + |want|) by over a thousand.
   const f32 c = std::cos(0.4f);
   const f32 s = std::sin(0.4f);
+  const f32 tip_c = std::cos(0.2617994f);
+  const f32 tip_s = std::sin(0.2617994f);
+  const f32 tip[3][3] = {{tip_c, -tip_s, 0.0f}, {tip_s, tip_c, 0.0f}, {0.0f, 0.0f, 1.0f}};
+  const f32 yaw[3][3] = {{c, 0.0f, s}, {0.0f, 1.0f, 0.0f}, {-s, 0.0f, c}};
   Mat4 world = Mat4::identity();
-  world.at(0, 0) = c;
-  world.at(0, 2) = s;
-  world.at(2, 0) = -s;
-  world.at(2, 2) = c;
-  world.at(1, 0) = 0.45f;
-  world.at(1, 2) = -0.2f;
+  for (u32 i = 0; i < 3; ++i)
+    for (u32 j = 0; j < 3; ++j)
+      world.at(i, j) = tip[i][0] * yaw[0][j] + tip[i][1] * yaw[1][j] + tip[i][2] * yaw[2][j];
+  for (u32 j = 0; j < 3; ++j) world.at(1, j) += 0.45f * world.at(0, j) - 0.2f * world.at(2, j);
   gfx::InstanceDesc record;
   gfx::set_instance_transform(record, world);
   record.flags &= ~gfx::k_instance_uniform_scale;
@@ -2098,7 +2106,8 @@ TEST_CASE("deform: a lifted field's pool stands every blade up on its root, as t
                       origin.y + static_cast<f32>(scene.lod.mesh.quantized[vertex * 3 + 1]) * step,
                       origin.z + static_cast<f32>(scene.lod.mesh.quantized[vertex * 3 + 2]) * step};
       const Vec3 root = blades[vertex % 3].xyz();
-      const Vec3 want = gfx::field_lift_position(lift, rest, root, share);
+      const Vec3 want = gfx::field_lift_position(lift, rest, root, share) +
+                        gfx::field_lift_spread(lift, root, share);  // G307
       const Vec3 got{pool[slot * 3], pool[slot * 3 + 1], pool[slot * 3 + 2]};
       const f32 err = length(got - want);
       worst = std::max(worst, err);

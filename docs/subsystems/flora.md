@@ -140,8 +140,9 @@ the field is identical in every ring and no request order participates):
   point and takes none. The cap is the recipe's: a recipe that names its own keeps it, and a cap
   of 0 gives upright blades on a base lifted by the whole gradient. Read from the source (G307,
   2026-12-18): the tip still draws the roots at `cos cap` of their cell along the gradient, a
-  34 mm strip a metre past a 15 degree cap, which shows on a bank seen face-on
-  ([the plan covered](../experiments/sward-on-steep-slopes.md#the-plan-covered-g307-read-from-the-source)).
+  34 mm strip a metre past a 15 degree cap, which shows on a bank seen face-on; the pool moves
+  each posed blade whole along the base plane to its root's plan place (built 2026-12-19;
+  [the plan covered](../experiments/sward-on-steep-slopes.md#the-plan-covered-g307-read-from-the-source)).
 
 **Where it does not grow (G135, 2026-11-08).** The patch's *moved* centre is asked of the scene's exclusion ([scene_gen](scene_gen.md#exclusion)) after the earlier-footprint test: no patch in a terrain hole, in a stream's bed and banks (half the water's width plus the dressed bank's reach, 0.25 w + 0.4 m) or under water. Beyond a stream's bank the mask's density is multiplied by a **riparian factor**, 0.2 at the bank's edge rising on a smoothstep to 1 over 3 m, before the density classes are interpolated, so grass on a bank is sparser and falls to the shorter, thinner classes (the patch's blades are never scaled, as above, so the height falls through the class it is drawn from). The curve is a design choice with a stated default, not a fit: riparian vegetation changes structure over a few metres across a bank with disturbance and moisture (Naiman and Decamps 1997); the numbers are `k_riparian_floor` and `k_riparian_reach_m` in `exclusion.h` to be tuned by eye. A scene with no holes, channels or water hands the placement no exclusion and places every patch it did, to the bit (`sward_exclusion_tests.cpp`).
 
@@ -301,6 +302,8 @@ The line lays the paint's rise above the cell's thinnest point; where that point
 cover and not bare ground the cell places a second patch beneath the edge's, that point's class
 thinned evenly to it, with the cell's id (G282, [a step between two
 covers](../experiments/grass-sward.md#a-step-between-two-covers)).
+`paint_blocks` (G308 stage 1, off: no renderer reads a block yet) lays an uneven cell's paint in a
+block of 12.5 cm texels instead ([brush paint](../experiments/sward-brush-paint.md#stage-1-as-built-batch-100)).
 The finite lattice gives collision-free nonzero u32 IDs, one a cell (the cover beneath an edge
 shares its cell's); windows exceeding that ID space are refused. **Ring 0 places each patch twice** (G136, 2026-11-08): its near form, named
 `k_handoff_near`, and after every near form its card, `k_handoff_far`, at the same place and turn

@@ -111,6 +111,13 @@ struct GroundMaskOps {
   // Tile (tx, tz)'s words (`mask_tile_words(cells)` of them). False: no tile there (no layer is
   // authored on it, or it lies past the level), and nothing written.
   bool (*tile)(const void* state, i32 tx, i32 tz, std::span<u32> words) noexcept = nullptr;
+  // **The composite at a point** (G308; docs/experiments/sward-brush-paint.md, "How a shared patch
+  // is cut below the cell"): palette layer `layer`'s weight at (`x_mm` + `x_frac`, `z_mm` +
+  // `z_frac`) as the level's inputs make it there, its shapes resolved at the point rather than as
+  // the lattice's bilinear samples. Optional: null where the provider holds no inputs, and a reader
+  // then reads the tile's bilinear (`mask_sample`). False, and `weight` 0, where nothing is there.
+  bool (*point)(const void* state, i64 x_mm, f64 x_frac, i64 z_mm, f64 z_frac, u32 layer,
+                f32& weight) noexcept = nullptr;
 };
 
 // Non-owning: valid while the provider that returned it lives.
