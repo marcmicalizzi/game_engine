@@ -461,6 +461,9 @@ struct SeaState {
   // takes the share it was drawn with, so a swell is never higher than the sea that made it.
   // Without `ripples` the share is 1 and every state the one before W338.
   bool ripples = false;
+  // Every byte is defined: a state is compared by its bytes (wind_tests.cpp) and may be hashed,
+  // and the seven bytes after the bool were padding whose contents no compiler promises.
+  u8 pad[7]{};
   f64 sea_share = 1.0;
   f64 drawn_sea_m() const noexcept { return sea_height_m * sea_share; }
   f64 height_m() const noexcept {
