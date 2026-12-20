@@ -799,6 +799,7 @@ bool PlacementTiles::install(TileBlock& block, Generated& built) {
   for (const u32 slot : block.tickets)
     wait = wait || !meshes_.resident(slot);
   if (wait) {
+    if (!block.waiting) block.waiting_since = mesh_commits_;  // R223: from its first wait
     block.waiting = true;
     if (block.held_instances.empty()) block.pairs = 0;  // it draws nothing meanwhile
   } else {
@@ -1357,7 +1358,7 @@ bool PlacementTiles::yield_farthest(const Rank& wanting) {
     rank.key = tiles_.key_at(i);
     rank.score = ring_ != nullptr ? ring_->score_of(tile_of_key(rank.key)) : 0.0f;
     // Every tile here holds room, so each takes `admit_meshes`' band (R223), and `wanting` took
-    // it there if it held any: one order for the asking and the giving.
+    // it there if it held any or had waited the band's bound: one order for asking and giving.
     rank.score -= band;
     rank.index = i;
     const auto after = [](const Rank& a, const Rank& b) {
@@ -1415,12 +1416,20 @@ void PlacementTiles::admit_meshes() {
   stats_.mesh_starved = 0;
   if (!meshes_.enabled()) return;
   waiting_.clear();
+  ++mesh_commits_;
   // **The band** (R223; world.md, "A withheld mesh is let go and built again"): a tile holding
   // room — a mesh of its build or of what it drew resident, or one being built again under its
   // reservation — counts as `take_band_m` metres nearer, here and in `yield_farthest`, so a walker
   // pacing between two waiting tiles leaves the one being built its room until the other is nearer
   // by more than the band. The ring is compared first, so an inner ring's tile is never behind.
+  // **Bounded in commits**: a tile that has waited `take_band_commits` commits takes the band too,
+  // so the plain distance decides between it and a holder again, here and in the yield, which
+  // compares against this rank (0: the band never lapses).
   const f32 band = mesh_band();
+  const u64 lapse = meshes_.config().take_band_commits;
+  const auto lapsed = [this, lapse](const TileBlock& block) {
+    return lapse != 0 && mesh_commits_ - block.waiting_since >= lapse;
+  };
   const auto holds_room = [this](const TileBlock& block) {
     for (const u32 slot : block.tickets)
       if (meshes_.resident(slot) || meshes_.reserved(slot)) return true;
@@ -1434,7 +1443,8 @@ void PlacementTiles::admit_meshes() {
     rank.ring = tiles_.value_at(i).ring;
     rank.key = tiles_.key_at(i);
     rank.score = ring_ != nullptr ? ring_->score_of(tile_of_key(rank.key)) : 0.0f;
-    if (band > 0.0f && holds_room(tiles_.value_at(i))) rank.score -= band;
+    const TileBlock& block = tiles_.value_at(i);
+    if (band > 0.0f && (holds_room(block) || lapsed(block))) rank.score -= band;
     rank.index = i;
     waiting_.push_back(rank);
   }

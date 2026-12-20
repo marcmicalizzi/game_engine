@@ -53,6 +53,7 @@ void connect_scene_meshes(PlacementTiles& placements, renderer::SceneRenderer& r
   config.admissions = mesh_admissions_tunable();
   config.admission_bytes = mesh_admission_bytes_tunable();
   config.take_band_m = mesh_take_band_tunable();
+  config.take_band_commits = mesh_take_band_commits_tunable();
   config.takes_per_commit = mesh_takes_per_commit_tunable();
   config.refused_wait = mesh_refused_wait_tunable();
   config.waiting_bytes = mesh_waiting_bytes_tunable();

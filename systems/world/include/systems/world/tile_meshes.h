@@ -93,12 +93,14 @@ struct TileMeshConfig {
   // or one being built again under a reservation — counts as nearer in the mesh room's order and
   // in the yield's (`world.meshes.take_band_m`, read by `PlacementTiles`): a walker pacing
   // between two waiting tiles leaves the one being built its room until the other is nearer by
-  // more than this. Reservations a budgeted commit may take (`world.meshes.takes_per_commit`).
-  // Commits a mesh refused at its own admission waits before it is built again, unless a mesh is
-  // retired meanwhile (`world.meshes.refused_wait`). Host bytes of built meshes waiting for the
-  // allowance, past which no shelved mesh is built again (`world.meshes.waiting_mib`; a mesh
-  // larger than all of it is built alone).
+  // more than this, for at most `take_band_commits` commits of the nearer tile's waiting
+  // (`world.meshes.take_band_commits`; 0: no bound). Reservations a budgeted commit may take
+  // (`world.meshes.takes_per_commit`). Commits a mesh refused at its own admission waits before it
+  // is built again, unless the room's free total grows meanwhile (`world.meshes.refused_wait`).
+  // Bytes of builds again started and not yet admitted, past which no shelved mesh is built again
+  // (`world.meshes.waiting_mib`; a mesh larger than all of it is built alone).
   f32 take_band_m = 0.0f;
+  u32 take_band_commits = 8;
   u32 takes_per_commit = 0;
   u32 refused_wait = 0;
   u64 waiting_bytes = 0;
@@ -109,6 +111,7 @@ u32 mesh_linger_tunable() noexcept;
 u32 mesh_admissions_tunable() noexcept;
 u64 mesh_admission_bytes_tunable() noexcept;
 f32 mesh_take_band_tunable() noexcept;
+u32 mesh_take_band_commits_tunable() noexcept;
 u32 mesh_takes_per_commit_tunable() noexcept;
 u32 mesh_refused_wait_tunable() noexcept;
 u64 mesh_waiting_bytes_tunable() noexcept;

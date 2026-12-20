@@ -1225,6 +1225,7 @@ struct Pacing {
   u64 yielded = 0;
   bool near_drawn = false;  // tile (0, 0)
   bool far_drawn = false;   // tile (1, 0)
+  Vector<u8> far_by_commit;  // whether (1, 0) was drawn after each commit of the walk
   u32 violations = 0;
 };
 
@@ -1232,9 +1233,10 @@ struct Pacing {
 // the border between them: 12.8 m from one centre and 19.2 m from the other, a gap of 6.4 m that
 // flips sides every commit. The room holds one rock and a half, never two, and nothing is in it:
 // both rocks are refused once (the room shut) and shelved, then the room opens and the walker
-// paces, `swaps` commits after the first, budgeted.
+// paces, `swaps` commits after the first, budgeted. With `stay` the walker steps to (1, 0)'s side
+// once and stays there, 12.8 m from it and 19.2 m from (0, 0), for the band's bound in commits.
 Pacing pace(const renderer::SceneData& scene, const RockSizes& sizes, f32 band_m, u32 takes,
-            u32 swaps) {
+            u32 swaps, u32 band_commits = 0, bool stay = false) {
   Recorder told;
   told.room = sizes.most + sizes.most / 2;
   told.most = 0;  // shut: every rock refused at its first admission
@@ -1246,6 +1248,7 @@ Pacing pace(const renderer::SceneData& scene, const RockSizes& sizes, f32 band_m
   TileMeshConfig meshes = room(32, 1u << 20, 0);
   meshes.take_band_m = band_m;
   meshes.takes_per_commit = takes;
+  meshes.take_band_commits = band_commits;  // 0: the band never lapses
   placements.set_meshes(meshes, told.sink());
   placements.set_run_sink(&Recorder::runs, &told);
   World world(ring(0.75f));
@@ -1261,9 +1264,11 @@ Pacing pace(const renderer::SceneData& scene, const RockSizes& sizes, f32 band_m
   REQUIRE(s.rebuilds == 1);
   const u64 taken = s.reservations_taken;
   const u64 yielded = placements.stats().mesh_yielded;
-  for (u32 k = 0; k < swaps; ++k)
-    step(world, placements, at(k % 2 == 0 ? 0.6 : 0.4, 0), tick++, 64);
   Pacing out;
+  for (u32 k = 0; k < swaps; ++k) {
+    step(world, placements, at(stay || k % 2 == 0 ? 0.6 : 0.4, 0), tick++, 64);
+    out.far_by_commit.push_back(placements.tile_instances(TileCoord{1, 0}).empty() ? 0 : 1);
+  }
   out.taken = s.reservations_taken - taken;
   out.declined = s.takes_declined;
   out.rebuilds = s.rebuilds;
@@ -1314,6 +1319,130 @@ TEST_CASE("tile meshes: a walker pacing between two waiting tiles throws no buil
   CHECK(off.violations + narrow.violations + wide.violations + counted.violations == 0);
 }
 
+// R223 (world.md, "A withheld mesh is let go and built again", the taking bounded): the band holds
+// a nearer tile back for at most `take_band_commits` commits of its waiting. The walker steps to
+// (1, 0)'s side and stays, 6.4 m nearer it than (0, 0), whose rock is in. With a 16 m band that
+// never lapses (0) (1, 0) is never drawn, which is what the bound is for; with bounds of six and
+// eight it is drawn and (0, 0) yields once, and the bound of eight draws it exactly two commits
+// after the bound of six, since both count from the commit (1, 0) began to wait.
+TEST_CASE("tile meshes: the band lapses for a tile that has waited its bound in commits") {
+  test::TempDir tmp{"engine_world_tile_meshes_band_bound"};
+  const renderer::SceneData scene = scene_of(tmp, R"({"reach":4,"n":10})");
+  const RockSizes sizes = rock_sizes(scene);
+  REQUIRE(2 * sizes.least > sizes.most + sizes.most / 2);  // one rock at a time
+  constexpr u32 k_stand = 16;
+  const Pacing never = pace(scene, sizes, 16.0f, 0, k_stand, 0, true);
+  const Pacing six = pace(scene, sizes, 16.0f, 0, k_stand, 6, true);
+  const Pacing eight = pace(scene, sizes, 16.0f, 0, k_stand, 8, true);
+  const auto first = [](const Vector<u8>& drawn) {
+    for (u32 k = 0; k < drawn.size(); ++k)
+      if (drawn[k] != 0) return static_cast<i32>(k);
+    return -1;
+  };
+  const i32 at_six = first(six.far_by_commit);
+  const i32 at_eight = first(eight.far_by_commit);
+  MESSAGE("standing 6.4 m nearer (1, 0) behind a 16 m band, (1, 0) first drawn after commit "
+          << first(never.far_by_commit) << " with no bound, " << at_six << " with six, "
+          << at_eight << " with eight");
+  CHECK(first(never.far_by_commit) == -1);
+  CHECK(never.near_drawn);
+  CHECK(never.yielded == 0);
+  REQUIRE(at_six > 0);  // the bound fell after the walker stopped, not before
+  CHECK(at_eight == at_six + 2);
+  CHECK(six.far_drawn);
+  CHECK(eight.far_drawn);
+  CHECK_FALSE(six.near_drawn);
+  CHECK(six.yielded == 1);
+  CHECK(eight.yielded == 1);
+  CHECK(never.violations + six.violations + eight.violations == 0);
+}
+
+namespace {
+
+// What a commit's takings came to with and without the count a commit (R223, the case below).
+struct TakeCount {
+  u64 taken_first = 0;  // in the commit both near tiles ask
+  u64 declined_first = 0;
+  u64 taken_second = 0;  // and over it and the next
+  u64 declined_second = 0;
+  u64 yielded = 0;
+  u32 violations = 0;
+};
+
+// The four tiles a ring of one tile (32 m) holds around the corner they share, at(0.5, 0.5); no
+// other tile is within 44 m of either place below. The room holds two rocks and never three. With
+// the room shut and whole updates all four are shelved; the room opens with the walker at x 0.7
+// tiles, so column 1 is nearer (18.7 m against 27.5) and its two rocks are built again under
+// their reservations, column 0 refused for them and withheld; then the walker steps to x 0.3,
+// column 0 is the nearer, and both its tiles ask in one commit for room column 1 reserved.
+TakeCount take_count(const renderer::SceneData& scene, const RockSizes& sizes, u32 takes) {
+  Recorder told;
+  told.room = 2 * sizes.most;
+  told.most = 0;
+  PlacementTiles placements;
+  PlacementTilesConfig config;
+  config.ring_count = 1;
+  std::string error;
+  REQUIRE_MESSAGE(placements.create(scene, config, &error), error);
+  TileMeshConfig meshes = room(32, 1u << 20, 0);
+  meshes.takes_per_commit = takes;
+  placements.set_meshes(meshes, told.sink());
+  placements.set_run_sink(&Recorder::runs, &told);
+  World world(ring(1.0f));
+  add_scene_consumers(world, nullptr, &placements);
+  u64 tick = 0;
+  for (; tick < 2; ++tick)
+    step(world, placements, at(0.5, 0.5), tick);  // shut, whole: all four shelved, no wait
+  const TileMeshStats& s = placements.meshes().stats();
+  REQUIRE(s.shelved == 4);
+  told.most = ~0u;
+  step(world, placements, at(0.7, 0.5), tick++, 64);
+  REQUIRE(s.rebuilds == 2);  // column 1's two, under their reservations
+  REQUIRE(s.reservations_taken == 0);
+  const u64 yielded = placements.stats().mesh_yielded;
+  TakeCount out;
+  step(world, placements, at(0.3, 0.5), tick++, 64);
+  out.taken_first = s.reservations_taken;
+  out.declined_first = s.takes_declined;
+  step(world, placements, at(0.3, 0.5), tick++, 64);
+  out.taken_second = s.reservations_taken;
+  out.declined_second = s.takes_declined;
+  out.yielded = placements.stats().mesh_yielded - yielded;
+  out.violations = told.violations;
+  return out;
+}
+
+}  // namespace
+
+// R223 (world.md, "A withheld mesh is let go and built again", the taking bounded): the count a
+// commit binds where a commit has more takings than it allows. Both near tiles ask in one commit
+// for the room the two farther tiles' builds again reserve. With no count each takes one: as many
+// takings as near tiles, in that commit. With one a commit the first takes, the second's taking
+// is declined and made up by no yield, the reservation it spared is kept through the commit, and
+// the second near tile takes it at the next: the same takings, one commit apart.
+TEST_CASE("tile meshes: the count a commit declines takings past it, and keeps what it spares") {
+  test::TempDir tmp{"engine_world_tile_meshes_take_count"};
+  const renderer::SceneData scene = scene_of(tmp, R"({"reach":4,"n":10})");
+  const RockSizes sizes = rock_sizes(scene);
+  REQUIRE(sizes.least > 0);
+  REQUIRE(3 * sizes.least > 2 * sizes.most);  // two rocks fit the room, three never
+  constexpr u64 k_near = 2;                   // column 0's tiles, and column 1's reservations
+  const TakeCount off = take_count(scene, sizes, 0);
+  const TakeCount one = take_count(scene, sizes, 1);
+  MESSAGE("takings in the commit both near tiles ask: " << off.taken_first << " with no count, "
+                                                       << one.taken_first << " with one ("
+                                                       << one.declined_first << " declined)");
+  CHECK(off.taken_first == k_near);
+  CHECK(off.declined_first == 0);
+  CHECK(one.taken_first == 1);
+  CHECK(one.declined_first == k_near - 1);
+  CHECK(one.taken_second == k_near);  // the spared reservation, taken a commit later
+  CHECK(one.declined_second == k_near - 1);
+  CHECK(off.yielded == 0);
+  CHECK(one.yielded == 0);  // no yield in a declined taking's place
+  CHECK(off.violations + one.violations == 0);
+}
+
 namespace {
 
 // What happened to a mesh refused at its own admission after it was built again (R223, the case
@@ -1331,8 +1460,9 @@ struct AfterRefusal {
 // refusal of a first build would set one, and the build again below would answer it); then the
 // room holds one mesh (as a room that has a run for one does) and both are built again, since a
 // reservation counts against the clusters and not the run. The next commit admits (0, 0)'s and
-// refuses (1, 0)'s at its own admission: a build thrown away, `rebuilds_refused`. Then the room holds two (`walk_away` false), or stays at one
-// while the walker moves to (1, 0)'s centre and (0, 0) is let go and retired (`walk_away` true).
+// refuses (1, 0)'s at its own admission: a build thrown away, `rebuilds_refused`. Then the room
+// holds two (`walk_away` false), or stays at one while the walker moves to (1, 0)'s centre and
+// (0, 0) is let go and retired (`walk_away` true).
 AfterRefusal after_refusal(const renderer::SceneData& scene, u32 wait, bool walk_away,
                            u32 commits) {
   Recorder told;

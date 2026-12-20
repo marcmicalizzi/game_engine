@@ -514,6 +514,7 @@ class PlacementTiles {
     // mesh, which draws its build at once as it always did.
     bool waiting = false;
     bool starved = false;  // waiting, and the mesh room refused it at the last commit
+    u64 waiting_since = 0;  // R223: `admit_meshes`' count when it began to wait (the band's bound)
     // The pair budget's memory of it (T131): drawn at the last commit; let go by the budget once
     // since it was held, and the commit it was let go at.
     bool admitted = false;
@@ -653,6 +654,7 @@ class PlacementTiles {
   void mark_due(TileBlock& block) noexcept;
   u64 next_serial_ = 0;
   u64 commits_ = 0;  // admissions made: what a hold-off is counted in
+  u64 mesh_commits_ = 0;  // R223: `admit_meshes` calls, what the band's bound is counted in
   // The surface a job in flight stands its tiles on, kept until the job is collected when
   // `restand` moves on (`stand_` is the newest).
   std::unique_ptr<renderer::TerrainSampler> job_stand_;

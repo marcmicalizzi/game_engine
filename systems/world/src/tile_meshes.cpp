@@ -52,6 +52,12 @@ tunables::Float meshes_take_band_m{
     "counts as nearer when the room's order is decided, so a walker pacing between two waiting "
     "tiles does not throw a build away a swap. 0: the plain distance"};
 
+tunables::Int meshes_take_band_commits{
+    "world.meshes.take_band_commits", 8, 0, 1 << 20,
+    "Commits a waiting tile may be held behind a farther one by world.meshes.take_band_m, counted "
+    "from when it began to wait; past them it takes the band too, and the plain distance decides. "
+    "8: four times the two commits a build again takes to come back. 0: the band never lapses"};
+
 tunables::Int meshes_takes_per_commit{
     "world.meshes.takes_per_commit", 0, 0, 1 << 20,
     "Reservations of meshes being built again a budgeted commit may take for a nearer mesh (each "
@@ -75,6 +81,9 @@ u64 mesh_admission_bytes_tunable() noexcept {
   return static_cast<u64>(meshes_admission_kib.get()) * 1024;
 }
 f32 mesh_take_band_tunable() noexcept { return static_cast<f32>(meshes_take_band_m.get()); }
+u32 mesh_take_band_commits_tunable() noexcept {
+  return static_cast<u32>(meshes_take_band_commits.get());
+}
 u32 mesh_takes_per_commit_tunable() noexcept {
   return static_cast<u32>(meshes_takes_per_commit.get());
 }
@@ -348,6 +357,10 @@ void TileMeshes::withhold(u32 slot) {
       ++stats_.kept_asked;
       return;
     }
+    // R223: a build again whose reservation the count a commit spared this commit keeps it until
+    // the next commit's taking or admission: shelved here, the build the count declined to throw
+    // away would go anyway (`takes_declined`; held by the count's case).
+    if (entry.reserved && commit_declined_) return;
     if (entry.textures_in != 0 || !entry.held.empty()) {
       ++stats_.kept_textures;
       return;
@@ -383,6 +396,7 @@ void TileMeshes::begin_commit(bool whole) {
   commit_bytes_ = 0;
   commit_takes_ = 0;
   taking_declined_ = false;
+  commit_declined_ = false;
   capped_ = false;
   stats_.commit_host_bytes_peak = stats_.host_bytes;
   // **A commit's parts are stages of the trace** (W285; world.md, "What a commit's meshes cost"):
@@ -478,6 +492,7 @@ bool TileMeshes::release_farther_reservation(u32 asking) {
   if (!whole_ && config_.takes_per_commit != 0 && commit_takes_ >= config_.takes_per_commit) {
     taking_declined_ = true;
     ++stats_.takes_declined;
+    commit_declined_ = true;
     return false;
   }
   ++commit_takes_;
