@@ -374,6 +374,28 @@ inline f32 flora_blade_max(const FloraMesh& mesh) noexcept {
     longest = part.length > longest ? part.length : longest;
   return longest;
 }
+// G307: a field mesh's widest root from its centre in plan, mesh space: per unit of a lifted
+// instance's spread (`gfx::field_lift_spread_reach`), the most the pool moves a root out to its
+// plan place in the cell (0.707 for a 1 m patch's corner).
+inline f32 flora_root_reach(const FloraMesh& mesh) noexcept {
+  f32 widest = 0.0f;
+  for (const geometry::ClusterFileMotionPart& part : mesh.parts) {
+    const f32 r = length(Vec3{part.pivot.x, 0.0f, part.pivot.z});
+    widest = r > widest ? r : widest;
+  }
+  return widest;
+}
+// What a lifted field slot adds to its spheres' padding (`field_slot_padding`'s `lift`): G301's
+// stand-up, the rise times the longest blade, plus G307's spread, a translation the stand-up's
+// reach does not hold, the spread's reach times the widest root. Both move a vertex after the
+// sway, so they add. 0 for an instance not lifted, found before the mesh is read: an unlifted
+// slot (every slot under the cap) walks no part and evaluates the lift once, as before G307.
+inline f32 field_lift_padding(const gfx::InstanceDesc& placed, const FloraMesh& mesh) noexcept {
+  const gfx::FieldLift lift = gfx::field_lift(placed);
+  if (!lift.on) return 0.0f;
+  return gfx::field_lift_reach(lift) * flora_blade_max(mesh) +
+         gfx::field_lift_spread_reach(lift) * flora_root_reach(mesh);
+}
 // A field slot's padding: the sway's bound or the slot's own base, whichever is more, **plus** the
 // stand-up's reach of a lifted instance. A sum, not a third term of the max: the pool turns a
 // vertex by the wind and then stands it up, so the two moves add. An instance with no lift adds 0.

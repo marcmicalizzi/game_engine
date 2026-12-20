@@ -496,3 +496,33 @@ TEST_CASE("masks: a region naming a live area is refused by a host that makes no
   CHECK(refused.exit_code == 1);
   CHECK(refused.text.find(sentence) != std::string::npos);
 }
+
+TEST_CASE("masks: a region's live seed with no live area is refused, naming the region (W372)") {
+  // A `live_seed` names one pool of a live area's water (water_live.md, "A mask region over a live
+  // domain"); on a region that names no area it would be read by no one, so every reader refuses
+  // it, the check among them, before the region's own outline is looked at.
+  const test::TempDir tmp("engine_content_masks_seed");
+  const Output synth = run({"terrain-synth", tmp.file("flat.json"), "--kind", "flat", "--size",
+                            "33", "--spacing-mm", "1000", "--origin-mm", "-16000,-16000"});
+  REQUIRE_MESSAGE(synth.exit_code == 0, synth.text);
+  const std::string scene = tmp.file("seed.json");
+  REQUIRE(io::write_file(scene, R"({"format": "engine.scene.v1", "name": "masks-seed",
+  "terrain": {"size": 17, "extent": 16, "provider": "tiles",
+    "tiles": {"heightfield": "flat.json", "cells": 16},
+    "materials": {"layer_budget": 4, "layers": [{"name": "soil"}, {"name": "mud"}]},
+    "masks": {"spacing_mm": 1000, "tile_cells": 16, "regions": [
+      {"name": "pond bed", "live_seed": [-4, 0, -4], "center": [-4, 0, -4], "radius_m": 3,
+       "bed": "mud", "margin": "soil", "margin_m": 1, "feather_m": 0.5, "wet_m": 2}]}}}
+)") == io::Status::Ok);
+  const std::string sentence =
+      "terrain.masks: region \"pond bed\" names a live_seed and no live_water: the seed names a "
+      "piece of a live area's water, so name the area too";
+  renderer::SceneDesc desc;
+  std::string error;
+  CHECK_FALSE(load(scene, tmp.file("ddc"), desc, error));
+  CHECK_MESSAGE(error.find(sentence) != std::string::npos, error);
+  const Output refused = run({"masks", "check", scene, "--ddc", tmp.file("ddc")}, true);
+  CAPTURE(refused.text);
+  CHECK(refused.exit_code == 1);
+  CHECK(refused.text.find(sentence) != std::string::npos);
+}

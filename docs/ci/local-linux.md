@@ -496,14 +496,21 @@ image last changed, one log each cannot tell; the second share build of the run 
 switch on is the read that can).
 Raising the limit for everyone would buy that preset back only if the cache's horizon (the age of
 its oldest result) grew past the time between its builds, at whatever that costs on Docker's disk.
-A share of its own costs only that preset's size: `ENGINE_CCACHE_SHARES=1` compiles
-`linux-clang-asan` and `linux-clang-no-ecs` into `/ccache/shares/<preset>`, 2 GB each, beside
+A share of its own costs only that preset's size: `linux-clang-asan` and `linux-clang-no-ecs`
+compile into `/ccache/shares/<preset>`, 2 GB each, beside
 ccache's sixteen level directories, which the shared cache's cleanup never reads; the daily presets'
 misses cannot evict it, and its own size line names the share (`Get-CcacheShare` in
 `tools/lib/LinuxVolumes.psm1`). The 2 GB is four whole compiles at the 0.2 MB a compile measured on
-2026-10-20; the size the first build in a share reports is the check on it. It is off until it is
-turned on, and with it off every preset compiles into the shared cache as before; turning it off
-again leaves the shares in the volume (up to 4 GB) until they are removed by hand, `rm -rf
+2026-10-20; the size the first build in a share reports is the check on it. **On by default since
+batch 100** (the owner, 2026-12-19: up to 4 GB of Docker's disk, the two limits together;
+`Test-CcacheSharesOn`); `ENGINE_CCACHE_SHARES=0` compiles every preset into the shared cache as
+before. **The first run under shares starts cold**: the share is a new, empty directory and the
+shared cache's results for that preset are never read from it, so every compile the run makes
+misses; nothing reconfigures (the directory is the container's environment, not the configure
+line), so a checkout whose tree for the preset is built compiles only what changed, and a fresh one
+compiles the preset whole, 2,085 or 2,300 compiles, which is what the two presets paid in the shared
+cache on 2026-12-09 at 0 %. The presets with no share, the gate's three among them, are untouched.
+Turning the shares off again leaves them in the volume (up to 4 GB) until they are removed by hand, `rm -rf
 /ccache/shares/<preset>` in a shell container (`-Shell`), or the volume goes. **Not yet
 measured**: the shared cache's horizon, which says whether 30 GB is more than the daily presets
 need; it is read by listing the volume's results by age in a read-only container, and until it is

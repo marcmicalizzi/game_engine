@@ -229,6 +229,9 @@ struct FieldLift {
   Vec3 rise{};  // h: the lift in the mesh's frame
   Vec3 row0{};  // R's rows 0 and 2 (the record's over s): what the wind's axis is taken through
   Vec3 row2{};
+  // G307: 1 / (u_y (1 + u_y)), the spread's factor: a root at r moves by u_xz (u_xz . r) times it
+  // times the share, which puts it at the level patch's plan place (`field_lift_spread`).
+  f32 spread = 0.0f;
 };
 inline FieldLift field_lift(const InstanceDesc& instance) noexcept {
   FieldLift result;
@@ -251,6 +254,9 @@ inline FieldLift field_lift(const InstanceDesc& instance) noexcept {
   result.rise = h;
   result.row0 = r0 * (1.0f / s);
   result.row2 = r2 * (1.0f / s);
+  // u_y is the cos of the cap's tip, at least cos 45 degrees (`max_tilt_deg` is 0..45), so the
+  // factor is at most 0.83. A record tipped past a quarter turn is no sward's: it takes no spread.
+  result.spread = u.y > 0.0f ? 1.0f / (u.y * (1.0f + u.y)) : 0.0f;
   return result;
 }
 inline Vec3 field_lift_position(const FieldLift& lift, Vec3 position, Vec3 root,
@@ -263,9 +269,35 @@ inline Vec3 field_lift_normal(const FieldLift& lift, Vec3 normal, f32 share) noe
 // How far the pool moves a vertex of a lifted instance from where its record puts it, per metre of
 // the vertex's distance from its blade's root, mesh space: |h|, 0 for an instance not lifted. The
 // renderer pads a lifted field instance's spheres by it times the scene's longest blade.
-inline f32 field_lift_reach(const InstanceDesc& instance) noexcept {
-  const FieldLift lift = field_lift(instance);
+inline f32 field_lift_reach(const FieldLift& lift) noexcept {
   return lift.on ? length(lift.rise) : 0.0f;
+}
+inline f32 field_lift_reach(const InstanceDesc& instance) noexcept {
+  return field_lift_reach(field_lift(instance));
+}
+// **G307: each root stood out to its cell** (experiments/sward-on-steep-slopes.md, the mend under
+// the plan covered). The cap's tip draws a patch's roots at cos(cap) of their plan place along the
+// gradient, and neither the shear nor the stand-up moves a root, so past the
+// cap neighbours part by (1 - cos cap) a metre in plan (34 mm at 15 degrees). The pool adds this
+// to every posed vertex of a blade, the same for each (its root's), which moves the blade whole
+// along the base plane: in mesh space `u_xz (u_xz . r) / (u_y (1 + u_y))` is
+// `(1 / cos t - 1)(g_m . r) g_m`, `g_m` the uphill direction in the mesh and `t` the tip, and
+// through the record it takes the root's plan place to the level patch's, still on the ground's
+// plane. No square root, and no division by a small |u_xz|. A share of 0 moves nothing, so the
+// record at the rest distance is unchanged; the record itself is G301's.
+inline Vec3 field_lift_spread(const FieldLift& lift, Vec3 root, f32 share) noexcept {
+  const Vec3 across{lift.up.x, 0.0f, lift.up.z};
+  return across * ((lift.up.x * root.x + lift.up.z * root.z) * lift.spread * share);
+}
+// How far the spread moves a root, per metre of the root's plan distance from the patch's centre,
+// mesh space: 1 / cos(tip) - 1 (0.0353 at 15 degrees), 0 for an instance not lifted. The renderer
+// pads a lifted field instance's spheres by it times the mesh's widest root
+// (`renderer::field_lift_padding`).
+inline f32 field_lift_spread_reach(const FieldLift& lift) noexcept {
+  return lift.on && lift.up.y > 0.0f ? 1.0f / lift.up.y - 1.0f : 0.0f;
+}
+inline f32 field_lift_spread_reach(const InstanceDesc& instance) noexcept {
+  return field_lift_spread_reach(field_lift(instance));
 }
 
 // ---- the walker's trail (W222; docs/experiments/trail-in-cover.md) ------------------------------

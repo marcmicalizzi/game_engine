@@ -2093,6 +2093,7 @@ void SceneRenderer::destroy() noexcept {
   if (scene_ == nullptr || !scene_->valid()) overlay_.detach_bindless();
   overlay_.destroy();
   drawn_ = false;
+  last_own_target_ = false;
   sky_.destroy();
   frame_sky_ = FrameSky{};
   sky_params_address_ = 0;
@@ -2973,6 +2974,8 @@ void SceneRenderer::collect_slot(u32 slot) {
   // them, so a pipelined flight (engine-view's camera paths) never filled `Stats::gi` and
   // `renderer.gi.log` printed nothing there (stages 2 and 3 both met it).
   fold_gi(slot);
+  // T378: the fold is whole; whoever records frames takes it now (`set_fold_listener`).
+  if (fold_listener_ != nullptr) fold_listener_(fold_context_, *this);
 }
 
 // The sky's sums of the frame that last used this slot (gfx::SkyFrame): the exposure it was drawn
@@ -4861,6 +4864,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     resolve.water_live = scene.water_live_grid_address(slot, 0);  // R273: this slot's grids
     resolve.water_live_count = resolve.water_live != 0 ? scene.water_live_count() : 0u;
     resolve.water_live_flags = scene.water_live_relief() ? gfx::k_water_live_relief : 0u;
+    eye_water_resolve(frame.eye_water, frame.camera.position.y, resolve);  // W370 (water_eye.h)
     // The tide's phase (S94; water.md, "The shore"): the world clock over the M2 period, in double,
     // since the water's clock above wraps every 1,024 s.
     {
@@ -8102,14 +8106,43 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   terrain_frame_.retire.clear();
   if (slot < slot_terrain_bytes_.size()) slot_terrain_bytes_[slot] = terrain_bytes;
   drawn_ = drawn_ || compiled;
+  // T378: whether `read_last_frame` may read this frame's colour: drawn into the own target.
+  last_own_target_ =
+      compiled && !frame.color.image.valid() && frame.final_layout == gfx::ImageLayout::TransferSrc;
   return compiled;
 }
 
 bool SceneRenderer::read_last_frame(const CaptureChannels& channels, CapturedFrame& out,
                                     std::string* error) {
-  if (channels.color || channels.light || channels.normals) {
-    if (error != nullptr) *error = "the last frame's ids and depth only: its colour was presented";
+  // T378: the colour and the light too, where the last frame drew into the renderer's own target
+  // and left it to be read (an offscreen run's frame); a presented frame's colour is the
+  // swapchain's. The normals are a frame of their own (`capture`), never a read.
+  const bool picture = channels.color || channels.light;
+  if (channels.normals || (picture && !last_own_target_)) {
+    if (error != nullptr) {
+      *error = channels.normals ? "the normals take a frame of their own: capture them"
+                                : "the last frame's ids and depth only: its colour was presented";
+    }
     return false;
+  }
+  if (picture) {
+    if (!drawn_) {
+      if (error != nullptr) *error = "no frame has been drawn yet";
+      return false;
+    }
+    if (channels.any_visibility() && resolved_.direct) {
+      if (error != nullptr) *error = "the direct raster path writes no visibility buffer";
+      return false;
+    }
+    // One target and one visibility buffer, written by every frame: once the device is idle they
+    // hold the last one, which is what `capture` reads after its own draw.
+    frames_.wait_idle();
+    out = CapturedFrame{};
+    out.width = width_;
+    out.height = height_;
+    if (!read_color(channels, out, error)) return false;
+    if (channels.any_visibility() && !read_visibility(out, channels, error)) return false;
+    return !channels.motion || read_motion(out, error);
   }
   if (resolved_.direct) {
     if (error != nullptr) *error = "the direct raster path writes no visibility buffer";
@@ -8190,6 +8223,37 @@ bool SceneRenderer::capture(const FrameDesc& frame, const CaptureChannels& chann
   if (resolve_classes_drawn_ != 0 && resolve_class_measure_tunables().census) {
     log_resolve_class_census();
   }
+  if ((channels.color || channels.light) && !read_color(channels, out, error)) return false;
+  if (channels.any_visibility() && !read_visibility(out, channels, error)) return false;
+  if (channels.motion && !read_motion(out, error)) return false;
+  if (channels.normals) {
+    // The normal is what the resolve reconstructs, and only the resolve knows it: a second
+    // frame in the normals view mode is the honest way to read one back, and it costs exactly
+    // one more frame.
+    FrameDesc second = first;
+    second.view_mode = 4;  // gfx::ResolveMode::Normals
+    if (!render_offscreen(second, error)) return false;
+    gfx::Capture shot;
+    Vector<u8> rgba;
+    if (!gfx::capture_image(*device_, color_, gfx::ImageLayout::TransferSrc, shot, error) ||
+        !gfx::capture_to_rgba8(shot, rgba)) {
+      if (error != nullptr && error->empty()) *error = "unsupported color format";
+      return false;
+    }
+    out.normals.resize(shot.width * shot.height * 3);
+    for (u32 i = 0; i < shot.width * shot.height; ++i) {
+      out.normals[i * 3 + 0] = rgba[i * 4 + 0];
+      out.normals[i * 3 + 1] = rgba[i * 4 + 1];
+      out.normals[i * 3 + 2] = rgba[i * 4 + 2];
+    }
+  }
+  return true;
+}
+
+// The colour and the light of the renderer's own target, as the frame that last drew into it left
+// it at `TransferSrc`: `capture`'s after its draw, and `read_last_frame`'s after a wait (T378).
+bool SceneRenderer::read_color(const CaptureChannels& channels, CapturedFrame& out,
+                               std::string* error) {
   if (channels.color && desc_.display != gfx::DisplayEncoding::Sdr) {
     // PQ codes or half floats reduced to 8 bits would be a picture of nothing (E39): an HDR or
     // linear picture is read back as its light.
@@ -8215,29 +8279,6 @@ bool SceneRenderer::capture(const FrameDesc& frame, const CaptureChannels& chann
     }
     out.width = shot.width;
     out.height = shot.height;
-  }
-  if (channels.any_visibility() && !read_visibility(out, channels, error)) return false;
-  if (channels.motion && !read_motion(out, error)) return false;
-  if (channels.normals) {
-    // The normal is what the resolve reconstructs, and only the resolve knows it: a second
-    // frame in the normals view mode is the honest way to read one back, and it costs exactly
-    // one more frame.
-    FrameDesc second = first;
-    second.view_mode = 4;  // gfx::ResolveMode::Normals
-    if (!render_offscreen(second, error)) return false;
-    gfx::Capture shot;
-    Vector<u8> rgba;
-    if (!gfx::capture_image(*device_, color_, gfx::ImageLayout::TransferSrc, shot, error) ||
-        !gfx::capture_to_rgba8(shot, rgba)) {
-      if (error != nullptr && error->empty()) *error = "unsupported color format";
-      return false;
-    }
-    out.normals.resize(shot.width * shot.height * 3);
-    for (u32 i = 0; i < shot.width * shot.height; ++i) {
-      out.normals[i * 3 + 0] = rgba[i * 4 + 0];
-      out.normals[i * 3 + 1] = rgba[i * 4 + 1];
-      out.normals[i * 3 + 2] = rgba[i * 4 + 2];
-    }
   }
   return true;
 }

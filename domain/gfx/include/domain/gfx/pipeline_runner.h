@@ -71,11 +71,14 @@ class PipelineRunner {
   // `PipelineQueue`'s calls under the runner's lock, with the runner's clock (microseconds of
   // `time::monotonic_ns`); each wakes the threads.
   void made(const PipelineQueueEntryDesc& desc);
-  void want(PipelineRegionId region, const PipelineQueueEntryDesc* entries, u32 count);
+  void want(PipelineRegionId region, const PipelineQueueEntryDesc* entries, u32 count,
+            PipelineWantKind kind = PipelineWantKind::streaming);
   bool wait(PipelineRegionId region);
   void release(PipelineRegionId region);
   PipelineRegionState region_state(PipelineRegionId region) const;
-  PipelineQueueCounts counts() const;
+  PipelineRegionProgress region_progress(PipelineRegionId region) const;
+  // Streaming's counts by default, as before R405; a settings change's are asked for by kind.
+  PipelineQueueCounts counts(PipelineWantKind kind = PipelineWantKind::streaming) const;
   u32 pending() const;
   // Jobs run at normal priority because a region waited on their entry: started so, or raised in
   // flight. Attempts: Linux refuses most of them (above).

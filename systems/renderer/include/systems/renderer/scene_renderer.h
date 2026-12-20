@@ -57,6 +57,7 @@
 #include <systems/renderer/sky.h>
 #include <systems/renderer/streaming.h>
 #include <systems/renderer/view_set.h>
+#include <systems/renderer/water_eye.h>
 #include <systems/renderer/white_balance.h>
 
 #include <memory>
@@ -900,6 +901,9 @@ struct FrameDesc {
   // again. The host says it, as every reconstruction method requires; nothing reads it in a
   // renderer without `renderer.reconstruction.inputs`.
   bool history_reset = false;
+  // **The eye under a body's surface** (W370; water_eye.h): the host's answer at the eye, asked of
+  // its water query once a frame. Unset is dry, and the frame draws what it drew.
+  EyeWater eye_water{};
 };
 
 class EarlyPipelines;
@@ -993,6 +997,17 @@ class SceneRenderer {
   }
   const Stats& stats() const noexcept { return stats_; }
   void reset_stats() noexcept;
+  // **Every fold as it is made** (T378): called at the end of each fold `begin_frame` makes, with
+  // `stats().last` the frame just folded and `stats().folded` already counted. `stats().last` holds
+  // one frame, so a caller that lets frames of its own be drawn between the frames it records
+  // (engine-view's replay drawing a marker inside its loop: `capture`'s `begin_frame` folds the
+  // loop's frame before) takes each fold here, not the last one after. Null, the default, calls
+  // nothing; the caller clears it before `context` goes.
+  using FoldListener = void (*)(void* context, const SceneRenderer& renderer);
+  void set_fold_listener(FoldListener listener, void* context) noexcept {
+    fold_listener_ = listener;
+    fold_context_ = context;
+  }
   // Whether the frames submitted from now on count in the run's ray tracing drop sums
   // (`RtStats::overflow_frames`, `dropped_instances`, `dropped_caster_instances`; default true). A
   // flight turns it off for its warm-up and drain frames, which are drawn and not measured, so the
@@ -1076,7 +1091,8 @@ class SceneRenderer {
   bool admit_mesh(u32 mesh, const PlacementMeshData& data, std::string* error = nullptr);
   bool retire_mesh(u32 mesh, std::string* error = nullptr);
   // **The pipeline queue** (R402; renderer.md, "A tile's mesh waits for its pipelines";
-  // ADR-0087 decisions 4 to 6 and 10). With `renderer.pipelines.queue` on, read at the load, a
+  // ADR-0087 decisions 4 to 6 and 10). With `renderer.pipelines.queue` on (the default since
+  // batch 100), read at the load, a
   // scene with a mesh room makes the pipelines a tile's mesh needs and the load did not make on a
   // `gfx::PipelineRunner` of its own: `admit_mesh` holds the mesh (false, `mesh_held` true), the
   // tile goes on drawing what it drew, the set is made off the frame's thread, and `begin_frame`
@@ -1196,6 +1212,11 @@ class SceneRenderer {
   // swapchain. What a window's click is answered from, where `capture` would need a target of the
   // renderer's own; offscreen it reads what the last `render_offscreen` or `capture` drew. False,
   // with `error`, before any frame, under `--raster direct`, or for any other channel.
+  // **The colour and the light too** (T378), and the motion beside them, when the last frame drew
+  // into the renderer's own target at `TransferSrc` (an offscreen frame, as engine-view's replay
+  // draws them): that frame's picture as `capture` would read it after drawing it, with no frame
+  // drawn — which is how a replay's marker and `--capture-every` read their frame without feeding
+  // the history a second draw. The normals are never read: they are a frame of their own.
   bool read_last_frame(const CaptureChannels& channels, CapturedFrame& out,
                        std::string* error = nullptr);
 
@@ -1520,6 +1541,7 @@ class SceneRenderer {
   void fill_view_layout() noexcept;
   bool read_visibility(CapturedFrame& out, const CaptureChannels& channels, std::string* error);
   bool read_motion(CapturedFrame& out, std::string* error);
+  bool read_color(const CaptureChannels& channels, CapturedFrame& out, std::string* error);
   bool create_motion(std::string* error);
   bool create_reconstruction(std::string* error);  // reconstruction_pass.cpp (R159)
   // Sampling over time's inputs (src/motion_pass.h): null unless `renderer.reconstruction.inputs`.
@@ -1772,6 +1794,9 @@ class SceneRenderer {
   // Whether the linear image is wanted: a frame pass is registered, or the UI layer exists.
   bool linear_wanted() const noexcept { return frame_pass_count_ > 0 || ui_layer_.image.valid(); }
   bool drawn_ = false;  // a frame has been submitted, so the visibility buffer holds one
+  bool last_own_target_ = false;  // and it drew into `color_`, left at TransferSrc (T378)
+  FoldListener fold_listener_ = nullptr;  // set_fold_listener (T378)
+  void* fold_context_ = nullptr;
   FrameSky frame_sky_;
   u64 sky_params_address_ = 0;
   u64 frame_lamps_address_ = 0;  // frame_lamps_address()

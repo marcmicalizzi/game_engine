@@ -53,7 +53,9 @@ struct ComputePipeline {
 // same picture and the same price as a module compiled without it, from one SPIR-V and no second
 // build. A constant the module does not declare changes nothing (Vulkan's rule); one the pipeline
 // does not set keeps the module's default. Every stage of the pipeline is given the same values.
-inline constexpr u32 k_max_specialization = 8;
+// Twelve since W369: the resolve's family could already fill eight (six scene facts, the
+// diagnostic word and the lamps' webs), and the refraction's switch is a ninth.
+inline constexpr u32 k_max_specialization = 12;
 struct Specialization {
   u32 ids[k_max_specialization] = {};
   u32 values[k_max_specialization] = {};

@@ -342,6 +342,47 @@ constexpr f32 edge_share(u32 code, f32 x, f32 z) noexcept {
   return amplitude * (keep < 0.0f ? 0.0f : (keep > 1.0f ? 1.0f : keep));
 }
 
+// **A cell's paint below the cell** (G308; docs/experiments/sward-brush-paint.md, "How a shared
+// patch is cut below the cell"): where the paint is not even across a shared patch's square, the
+// sward hands the share of the patch's class the paint asks for at each texel of a block over the
+// square in the patch's own frame (its mesh space: texel (i, j) centred at x = (i + 0.5) pitch -
+// half, z likewise), read at the tile build from the paint at that texel's world point. It replaces
+// G278's one coded line and G282's cover beneath for that patch (its `handoff` carries neither), so
+// an edge of any shape is laid at the block's pitch. The placement's own record is unchanged
+// (`Placement` is full): the block names it by its index in `Placements::instances`. Stage 1 of the
+// page: written by the sward behind `SwardPlacements.paint_blocks` (off) and read by no renderer
+// yet.
+inline constexpr f32 k_paint_block_pitch_m = 0.125f;
+inline constexpr u32 k_paint_block_max_side = 16;  // a 2 m cell at the pitch
+struct PaintBlock {
+  u32 instance = 0;   // the placement it lays: an index of `Placements::instances`
+  f32 half_m = 0.5f;  // the square's half-extent in the patch's frame, metres
+  u32 side = 8;       // texels a side, 2..k_paint_block_max_side
+  // The share of the patch's class, of 255, rows of x in order of z.
+  u8 share[k_paint_block_max_side * k_paint_block_max_side]{};
+};
+// The share a block lays at (`x`, `z`) of its patch's own frame: bilinear between the texels'
+// centres and clamped to them (a root never leaves its cell, so the outer half-texel takes its
+// texel's value). The renderer's read will mirror it operation for operation (stage 2).
+inline f32 paint_block_share(const PaintBlock& block, f32 x, f32 z) noexcept {
+  const f32 per = static_cast<f32>(block.side) / (2.0f * block.half_m);
+  const f32 last = static_cast<f32>(block.side - 1u);
+  f32 tx = (x + block.half_m) * per - 0.5f;
+  f32 tz = (z + block.half_m) * per - 0.5f;
+  tx = tx < 0.0f ? 0.0f : (tx > last ? last : tx);
+  tz = tz < 0.0f ? 0.0f : (tz > last ? last : tz);
+  u32 ix = static_cast<u32>(tx), iz = static_cast<u32>(tz);
+  if (ix > block.side - 2u) ix = block.side - 2u;
+  if (iz > block.side - 2u) iz = block.side - 2u;
+  const f32 fx = tx - static_cast<f32>(ix), fz = tz - static_cast<f32>(iz);
+  const u32 at = iz * block.side + ix;
+  const f32 s00 = static_cast<f32>(block.share[at]), s10 = static_cast<f32>(block.share[at + 1u]);
+  const f32 s01 = static_cast<f32>(block.share[at + block.side]);
+  const f32 s11 = static_cast<f32>(block.share[at + block.side + 1u]);
+  return ((s00 * (1.0f - fx) + s10 * fx) * (1.0f - fz) + (s01 * (1.0f - fx) + s11 * fx) * fz) *
+         (1.0f / 255.0f);
+}
+
 // What a generator made. `expand` fills `meshes` with what its instances index.
 //
 // **`tile` hands its meshes with its placements** (R142; scene_gen.md, "A tile's meshes"): a
@@ -367,6 +408,10 @@ struct Placements {
   Vector<PlacementMesh> meshes;
   Vector<Placement> instances;
   FootprintList shapes;
+  // G308: the paint blocks of the instances whose paint is uneven across their square
+  // (`PaintBlock`), in the order of the instances they name. Empty unless a generator writes them
+  // (the sward, behind `paint_blocks`).
+  Vector<PaintBlock> blocks;
   // The things made — buildings — for a host's summary.
   u32 things = 0;
   // For `tile`: which representation it drew the tile in, the generator's own numbering (the
@@ -376,6 +421,7 @@ struct Placements {
     meshes.clear();
     instances.clear();
     shapes.clear();
+    blocks.clear();
     things = 0;
     kind = 0;
   }

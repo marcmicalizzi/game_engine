@@ -11,7 +11,7 @@
 #include <domain/geometry/material_sampling.h>
 #include <domain/gfx/bindless.h>
 #include <domain/gfx/commands.h>
-#include <domain/gfx/flora_motion.h>  // G301: a lifted field instance's reach (`field_lift_reach`)
+#include <domain/gfx/flora_motion.h>  // G301, G307: a lifted field slot's reaches
 #include <domain/gfx/image_chunks.h>
 #include <domain/gfx/pipeline.h>
 #include <domain/gfx/water_flux.h>
@@ -1274,7 +1274,7 @@ void GpuScene::acquire_tail_tree(u32 slot, const SceneInstance& source) {
     // written again, and nothing the poser runs. A tile of a meadow costs the room nothing.
     gfx::InstanceDesc& placed = instance_table_[slot];
     placed.deform = field_deform_[mesh];
-    const f32 lift = gfx::field_lift_reach(placed) * flora_blade_max(shape);  // G301
+    const f32 lift = field_lift_padding(placed, shape);  // G301's stand-up, G307's spread
     add_field_slot(slot, mesh, placed.bounds_padding, lift);
     placed.bounds_padding = field_slot_padding(flora_padding_of(mesh), placed.bounds_padding, lift);
     flora_stats_.max_padding =
@@ -2884,11 +2884,10 @@ bool GpuScene::upload_geometry(const ResolvedSettings& resolved, std::string* er
       if (flora_level && flora_meshes_[mesh_index].field) {
         // Grass: its mesh's shared record, its spheres padded by the sway's bound as a tree's are.
         gfx::InstanceDesc& placed = instance_table_[i];
-        // G301: the pool stands a lifted patch's blades back up after the wind turns them, a vertex
-        // at most the rise times its blade's length further (gfx::field_lift_reach), so that is
+        // G301: the pool stands a lifted patch's blades back up after the wind turns them, and
+        // G307 moves each out to its plan place, so the two reaches (`field_lift_padding`) are
         // added to the sway's padding, not max'ed with it (`field_slot_padding`).
-        const f32 lift =
-            gfx::field_lift_reach(placed) * flora_blade_max(flora_meshes_[mesh_index]);
+        const f32 lift = field_lift_padding(placed, flora_meshes_[mesh_index]);
         add_field_slot(i, mesh_index, placed.bounds_padding, lift);
         placed.bounds_padding =
             field_slot_padding(flora_padding_of(mesh_index), placed.bounds_padding, lift);
@@ -5193,8 +5192,13 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
         if (water && data_->mesh_info[m].water->body.open)
           material.flags |= gfx::k_material_water_open;
         // A channel (water.md, "Channels"; S96): its UV.x is the flow phase.
-        if (water && data_->mesh_info[m].water->channel)
+        if (water && data_->mesh_info[m].water->channel) {
           material.flags |= gfx::k_material_water_channel;
+          // Its bed's clasts, where the scene names them (water.md, "The surface over the
+          // clasts"; W172); a channel that names none keeps its bytes.
+          const scene::WaterChannel& bed = data_->mesh_info[m].water->channel_source;
+          (void)gfx::set_water_channel_relief(material, bed.bed_sigma_m, bed.bed_grain_m);
+        }
         // A body drawn from a live state (water.md, "A body drawn from the live state"; R265).
         if (water && !data_->mesh_info[m].water->channel &&
             data_->mesh_info[m].water->body.shape.grid.has_value())
@@ -5251,7 +5255,8 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
           gfx::WaterWave waves[gfx::k_water_waves];
           for (u32 w = 0; w < gfx::k_water_waves; ++w)
             waves[w] = data_->mesh_info[m].water->waves[w];
-          gfx::set_water_spectrum(material, wave_entries, waves);
+          gfx::set_water_spectrum(material, wave_entries, waves,
+                                  data_->mesh_info[m].water->ripples);
         }
         // The volume tier (`RenderSettings::water_quality` high; water.md, "Translucent by
         // volume"): the body's optics in the entry right after its material, which no cluster

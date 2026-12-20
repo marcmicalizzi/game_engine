@@ -126,6 +126,17 @@ inline constexpr f32 k_water_refract_min_m = 0.15f;
 inline constexpr f32 k_water_refract_ground_m = 0.08f;
 // The light left of what lies past this many extinction lengths: 1 of 255 (ln 255).
 inline constexpr f32 k_water_refract_extinctions = 5.5413f;
+// **What stands in the water, whole to its waterline** (roadmap W369; water.md, "What is under the
+// water"; `renderer.water.refract_objects`, off). The specialization constant
+// water_refract.slang's `k_water_refract_objects` is: 1 where the switch is on, and then the ray is
+// asked from `k_water_refract_objects_min_m` of path and its hit is the ground only by what it is
+// (a terrain level's tile, a tile placed at its corner, a ground material, the scene's terrain
+// mesh), never by how high it stands over the depth map's ground. Unset, it is 0 and the two rules
+// above stand, so a pipeline made without it is the one made before W369.
+inline constexpr u32 k_spec_water_refract_objects = 369u;
+// The refraction ray's shortest path with the switch on, metres: a centimetre of water over the
+// ground hides nothing, a few centimetres can hide a stone's or a post's foot.
+inline constexpr f32 k_water_refract_objects_min_m = 0.01f;
 
 // The maps' share of a hybrid pixel's visibility at `distance` from the eye: 0 nearer than
 // `ray_distance` (the ray's answer alone), 1 past `ray_distance + band` (the maps' alone), linear
@@ -797,6 +808,29 @@ struct WaterShading {
 // material after `set_water_material` (renderer::SceneWater::channel), as it does the open bit.
 inline constexpr u32 k_material_water_channel = 1u << 21;
 
+// `k_material_water_relief`: a channel whose scene names **its bed's clasts** (docs/subsystems/
+// water.md, "The surface over the clasts"; roadmap W172): the resolve draws the waves the flow
+// stands over them, from the bed's relief and grain carried in `uv_offset.x` and `.y` (a body's
+// amplitude and wavelength, which a channel's branch never reads). Bit 10 of the water class: the
+// terrain class's map bit, which only a terrain root (512) is read for. Without it a channel draws
+// what it drew.
+inline constexpr u32 k_material_water_relief = 1u << 10;
+// Marks a channel's water material with its bed's relief (`bed_sigma_m`, the standard deviation of
+// the bed's elevations, metres) and grain (`bed_grain_m`, the clasts' size, metres), or refuses
+// (false, nothing changed) a material that is not a channel's water and a size that is not
+// positive, so a channel whose scene names no clasts keeps today's bytes. Call it after
+// `set_water_material` and the channel bit.
+inline bool set_water_channel_relief(ResolveMaterial& material, f32 bed_sigma_m,
+                                     f32 bed_grain_m) noexcept {
+  constexpr u32 channel = k_material_water | k_material_water_channel;
+  if ((material.flags & channel) != channel) return false;
+  if (!(bed_sigma_m > 0.0f) || !(bed_grain_m > 0.0f)) return false;
+  material.uv_offset.x = bed_sigma_m;
+  material.uv_offset.y = bed_grain_m;
+  material.flags |= k_material_water_relief;
+  return true;
+}
+
 // `k_material_water_plunge`: the water body has **falls landing in it** (docs/subsystems/water.md,
 // "The plunge"; roadmap S98): the entry after its next one — after the spectrum's
 // `k_water_wave_entries` where it has `k_material_water_spectrum` — holds up to `k_water_plunges`
@@ -1004,8 +1038,8 @@ inline void set_water_shore(ResolveMaterial& water, ResolveMaterial& entry, f32 
 //   common   0-5 (mipped, normal_rg, uv_transform, ground_detail, water, alpha_mask), 9 (terrain
 //            root), 13 (normal_variance), 17 (stochastic), 24-31 (foliage optics, two codes)
 //   terrain  10-12, 14-16, 18 (a layer's projection, height, stochastic tiles, response, formation)
-//   water    6-8 (depth map, open, spectrum), 18 (live, R265), 20-23 (shore, channel, plunge,
-//            volume)
+//   water    6-8 (depth map, open, spectrum), 10 (a channel's clasts, W172), 11 (the ripples,
+//            W338), 18 (live, R265), 20-23 (shore, channel, plunge, volume)
 //   surface  19 (may reflect, R71), 20 (seen through, R235; 21 kept for its map's stage), 22-23
 //            (projected, in the world's space; R236), on a material with no class marker: not
 //            water, no terrain root, no foliage byte
@@ -1025,14 +1059,18 @@ inline constexpr u32 k_material_terrain_flags =
     k_material_terrain_snow | k_material_terrain_sand | k_material_terrain_beach |
     k_material_terrain_formation;
 inline constexpr u32 k_material_water_spectrum_bit = 256u;  // water_spectrum.h's, asserted there
-inline constexpr u32 k_material_water_flags = k_material_water_depth_map | k_material_water_open |
-                                              k_material_water_spectrum_bit |
-                                              k_material_water_shore | k_material_water_channel |
-                                              k_material_water_plunge | k_material_water_volume |
-                                              k_material_water_live;
+// **The table was drawn with the ripples** (W338 stage 1; water_spectrum.h, "ripples under a light
+// wind"): the branch moves each band's envelope at the capillary-gravity relation's group speed
+// over its crests', from the band's own k, where without it the speed is gravity's half.
+inline constexpr u32 k_material_water_capillary = 1u << 11;
+inline constexpr u32 k_material_water_flags =
+    k_material_water_depth_map | k_material_water_open | k_material_water_spectrum_bit |
+    k_material_water_shore | k_material_water_channel | k_material_water_plunge |
+    k_material_water_volume | k_material_water_live | k_material_water_relief |
+    k_material_water_capillary;
 static_assert(std::popcount(k_material_common_flags) == 17, "two common flags share a bit");
 static_assert(std::popcount(k_material_terrain_flags) == 7, "two terrain flags share a bit");
-static_assert(std::popcount(k_material_water_flags) == 8, "two water flags share a bit");
+static_assert(std::popcount(k_material_water_flags) == 10, "two water flags share a bit");
 static_assert(k_material_water_live == (1u << 18), "live water's bit is 18 of the water class");
 static_assert((k_material_terrain_flags & k_material_common_flags) == 0,
               "a terrain flag is a common flag's bit: readers that ask no class would misread it");
@@ -1640,8 +1678,21 @@ struct ResolveParams {
   u64 water_live = 0;
   u32 water_live_count = 0;
   u32 water_live_flags = 0;
+  // **The eye under a body's surface** (W370; water.md, "An eye under the water";
+  // renderer/water_eye.h): `k_eye_water_*` from the host's answer at the eye, and the body's level
+  // less the eye's height, metres (above the eye positive). 0 is the eye dry, and the resolve draws
+  // what it drew. Read only by the resolve's water modules, which alone declare the row, after
+  // R273's. The last two words are pad. A new 16-byte row: the block grew from 688 to 704 bytes.
+  u32 eye_water_flags = 0;
+  f32 eye_water_depth_m = 0.0f;
+  u32 eye_water_pad0 = 0;
+  u32 eye_water_pad1 = 0;
 };
 inline constexpr u32 k_water_live_relief = 1u;
+// `ResolveParams::eye_water_flags`: the eye stands in a body's water; that body is the open sea.
+// With the first and not the second, the open sea's plane is never drawn (W370).
+inline constexpr u32 k_eye_water_in = 1u;
+inline constexpr u32 k_eye_water_open = 2u;
 // The most `ResolveParams::light_cap_rays` can name: the resolve's ranking is this many registers.
 inline constexpr u32 k_max_light_cap_rays = 8;
 // What the lights past the cap are added at (`ResolveParams::light_cap_rays` bits 8 and 9): the
@@ -1661,7 +1712,7 @@ inline f32 water_clock(f64 time_s) noexcept {
   const f64 t = std::fmod(time_s, k_water_period_s);
   return static_cast<f32>(t < 0.0 ? t + k_water_period_s : t);
 }
-static_assert(sizeof(ResolveParams) == 688);
+static_assert(sizeof(ResolveParams) == 704);
 static_assert(sizeof(ResolveParams) % 16 == 0, "the block is read as float4 rows on the GPU");
 // R347's run-time word in `ResolveParams::light_cap_rays`' upper half (renderer.md, "What a traced
 // hit is lit by"): bits 16 to 23 the first light of the array a hit reads (behind the stand-in's

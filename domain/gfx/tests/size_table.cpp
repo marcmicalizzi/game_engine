@@ -25,6 +25,7 @@
 #include <domain/gfx/water_live_grid.h>
 #include <domain/gfx/water_spectrum.h>
 #include <domain/gfx/water_swash.h>
+#include <domain/gfx/wind.h>
 
 #include <cstddef>
 #include <type_traits>
@@ -342,8 +343,9 @@ ENGINE_EXPECT_SIZE(48, 8, gfx::HizParams);
 // read. 688, not 672: the canopy's own attenuation (G250) — the motion stream's address, the
 // canopy's leaf area over Campbell's denominator, and the stream's record count — a row of its own,
 // joined after R273's (batch 98) but laid before it, at 656, so that R273's row, which only the
-// water modules declare, stays the block's last.
-ENGINE_EXPECT_SIZE(688, 8, gfx::ResolveParams);
+// water modules declare, stays the block's last. 704 since W370's row after R273's: the host's
+// answer at the eye (its flags and depth, two pad words), which only the water modules declare.
+ENGINE_EXPECT_SIZE(704, 8, gfx::ResolveParams);
 // One per mesh of a scene with crowns, mirrored on the GPU (gi_cache.slang, `CrownPrior`): where
 // the mesh's grid of its own shade is, in mesh space and in the table's bytes (crown_prior.h).
 ENGINE_EXPECT_SIZE(32, 4, gfx::CrownPriorDesc);
@@ -447,6 +449,9 @@ ENGINE_EXPECT_SIZE(128, 4, gfx::ResolveMaterial);
 // them take five material entries after a water material's next one (they filled five of 112
 // bytes; at 128 since R234 the table keeps five, water_spectrum.h says why).
 ENGINE_EXPECT_SIZE(32, 4, gfx::WaterWave);
+// The sea a wind raises (wind.h), compared by its bytes: 104 before W338, 120 since, its ripples'
+// bool, seven bytes of explicit zero pad and the drawn share, so no byte of it is padding.
+ENGINE_EXPECT_SIZE(120, 8, gfx::SeaState);
 // A fall's foot in a body (visibility_resolve.h; S98, water.md "The plunge"), GPU-mirrored by
 // water.slang's `WaterPlunge`: seven of them filled one 112-byte material entry, and still do
 // (`k_water_plunges`); the eighth row of a 128-byte entry is zero.
