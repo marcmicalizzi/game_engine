@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R223",
+  "reason": "R223: the page states the taking's band, count, wait and cap, their order and ties, why each default is 0, and the summary's version 6",
+  "date": "2026-12-19",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/world.md": 4775
+  }
+}
