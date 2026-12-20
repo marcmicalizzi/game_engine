@@ -22,6 +22,7 @@
 #include <core/math/world.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/display.h>
+#include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/scene.h>
@@ -471,8 +472,31 @@ struct Arms {
   Shot whole, no_bed, surface;
 };
 
+// W369's switch, `renderer.water.refract_objects`, held false for every arm of a case and put back
+// after it, so the pair compares the same programs whichever way the default stands. At
+// `ShadowMode::Off` it reaches no pipeline (resolve_classes.cpp and scene_pipeline_list.cpp set
+// its constant only with traced shadows, and the refraction ray is compiled only into the traced
+// water modules, visibility_resolve.slang's RESOLVE_RAY_SHADOWS); held here so a traced variant
+// added later states its own value instead of inheriting the default's. It is read when the
+// resolve's pipelines are made, at `SceneRenderer::create`, so it is set before any arm is drawn.
+struct ObjectsHeld {
+  tunables::Tunable* tunable = nullptr;
+  std::string previous;
+  ObjectsHeld() : tunable(tunables::find("renderer.water.refract_objects")) {
+    REQUIRE(tunable != nullptr);
+    tunable->append_value(previous);
+    REQUIRE(tunable->set_from_text("false"));
+  }
+  ~ObjectsHeld() {
+    if (tunable != nullptr) (void)tunable->set_from_text(previous);
+  }
+  ObjectsHeld(const ObjectsHeld&) = delete;
+  ObjectsHeld& operator=(const ObjectsHeld&) = delete;
+};
+
 // Draws the pair at `level`, holds what must be true and prints every term's difference.
 void compare(f64 level, const char* label) {
+  const ObjectsHeld objects_held;
   const test::TempDir tmp("water_still_pool_pair");
   gfx::Device device;
   std::string why;
