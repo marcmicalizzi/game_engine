@@ -1509,6 +1509,8 @@ bool expand(void* state, const scene_gen::Context& context, scene_gen::Placement
     for (i64 x = entry.params.min_x; x <= entry.params.max_x; ++x) {
       if (!tile(state, {static_cast<i32>(x), static_cast<i32>(z)}, context, one, error))
         return false;
+      // G308: a tile's paint blocks are not carried: the whole read hands no block until the
+      // page's stage 2 gives them a reader (docs/experiments/sward-brush-paint.md).
       for (const auto& p : one.instances)
         out.instances.push_back(p);
     }

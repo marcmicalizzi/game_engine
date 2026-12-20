@@ -1295,6 +1295,7 @@ struct SwardPlacements @version(5) @additive(5) {
   /// at its densest texel and hands a block of 12.5 cm texels, the share of that class the paint
   /// asks for at each (`scene_gen::PaintBlock`), in place of G278's coded line and G282's cover
   /// beneath. No renderer reads the block yet (stage 2), so it stays off: on, such a patch draws
-  /// its class unthinned.
+  /// its class unthinned. A tile call hands its blocks; the whole read (`expand`) carries none
+  /// until stage 2.
   paint_blocks: bool = false @since(5)
 }

@@ -337,6 +337,10 @@ The blocks ride beside the instances in `Placements::blocks`, keyed by the insta
 list, because `Placement` is full at 72 bytes. `scene_gen::paint_block_share` is the CPU's bilinear
 over the texel centres, clamped to the block. Its `gfx` mirror is stage 2's.
 
+Only a tile call hands blocks. The whole read outside a streamed world (the generator's `expand`)
+appends each tile's instances and carries no block until stage 2 gives the blocks a reader (said
+2026-12-20).
+
 No renderer reads a block yet. With the switch on, an uneven cell would draw its class over the
 whole patch, so the switch stays off until stage 2.
 
