@@ -25,6 +25,7 @@
 #include <domain/gfx/water_live_grid.h>
 #include <domain/gfx/water_spectrum.h>
 #include <domain/gfx/water_swash.h>
+#include <domain/gfx/wind.h>
 
 #include <cstddef>
 #include <type_traits>
@@ -448,6 +449,9 @@ ENGINE_EXPECT_SIZE(128, 4, gfx::ResolveMaterial);
 // them take five material entries after a water material's next one (they filled five of 112
 // bytes; at 128 since R234 the table keeps five, water_spectrum.h says why).
 ENGINE_EXPECT_SIZE(32, 4, gfx::WaterWave);
+// The sea a wind raises (wind.h), compared by its bytes: 104 before W338, 120 since, its ripples'
+// bool, seven bytes of explicit zero pad and the drawn share, so no byte of it is padding.
+ENGINE_EXPECT_SIZE(120, 8, gfx::SeaState);
 // A fall's foot in a body (visibility_resolve.h; S98, water.md "The plunge"), GPU-mirrored by
 // water.slang's `WaterPlunge`: seven of them filled one 112-byte material entry, and still do
 // (`k_water_plunges`); the eighth row of a 128-byte entry is zero.
