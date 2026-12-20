@@ -5,7 +5,7 @@
 // The fixture asserts its own premise and only what must already be true; every difference between
 // the two arms is printed, not bounded: the row's bound is written from the first run.
 //
-// The hollow is a basin of the renderer's ground (a bowl 1 m deep, 6 m in radius, in a level plain),
+// The hollow is a basin of the renderer's ground (a bowl 1 m deep, 6 m in radius, in level ground),
 // filled to 0.25 m and to 0.7 m at its deepest. The baked arm is a body that fills the bowl at that
 // level; the live arm is a grid body over the bowl whose state is written, not stepped: each cell's
 // bed is the ground the grid body's own depth map holds at its centre and its depth the level less
@@ -271,18 +271,23 @@ void hold_premise(const SceneData& baked, const SceneData& live, const State& st
   // so the same terrain block (one string), the same terrain mesh index and the same meshes before
   // it give the same entry. The GPU scene has no accessor for its table, so the entry is held
   // through what decides it.
-  MESSAGE(std::string(label) << ": the terrain mesh, the bed's material, baked " << baked.terrain_mesh
-                             << " of " << baked.mesh_info.size() << ", live " << live.terrain_mesh
-                             << " of " << live.mesh_info.size());
-  REQUIRE(baked.terrain.enabled);
-  REQUIRE(live.terrain.enabled);
+  MESSAGE(std::string(label) << ": the terrain mesh, the bed's material, baked "
+                             << baked.terrain_mesh << " of " << baked.mesh_info.size()
+                             << ", live " << live.terrain_mesh << " of "
+                             << live.mesh_info.size());
+  const bool baked_has_ground = baked.terrain_mesh < baked.mesh_info.size();
+  const bool live_has_ground = live.terrain_mesh < live.mesh_info.size();
+  REQUIRE(baked_has_ground);
+  REQUIRE(live_has_ground);
   CHECK_MESSAGE(baked.terrain_mesh == live.terrain_mesh,
                 "the fixture's premise: the bed's material is not the same table entry");
   CHECK(baked.mesh_info.size() == live.mesh_info.size());
-  const u32 before = std::min(baked.terrain_mesh, static_cast<u32>(baked.mesh_info.size()));
-  for (u32 m = 0; m < before && m < live.mesh_info.size(); ++m) {
-    const bool same_kind = baked.mesh_info[m].water.has_value() == live.mesh_info[m].water.has_value();
-    CHECK_MESSAGE(same_kind, "the fixture's premise: the meshes before the terrain differ");
+  const u32 before = std::min(baked.terrain_mesh, live.terrain_mesh);
+  for (u32 m = 0; m < before; ++m) {
+    const bool baked_water = baked.mesh_info[m].water.has_value();
+    const bool live_water = live.mesh_info[m].water.has_value();
+    CHECK_MESSAGE(baked_water == live_water,
+                  "the fixture's premise: the meshes before the terrain differ");
   }
 }
 
