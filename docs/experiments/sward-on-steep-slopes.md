@@ -200,18 +200,100 @@ One seam worked through: neighbours at 38° and 42°, a metre apart down the fal
 meet at the midpoint with no step, and each edge is 13.9 mm under the hollow's ground, which is
 curvature (`h'' / 8` at the cell's edge) and not a gap.
 
-**Not known.** The forest describes the seams as running down the fall line. This cause opens
-none along it, so the window grab decides between it and a cause not yet found, for example a
-tussock form's crowns on a lattice on steep ground. **The mend proposed** (not built): where the
-pool poses a lifted patch, it moves each blade whole along the base plane by
-`u_xz (u_xz · r) / (u_y (1 + u_y))`. That puts every root at the level patch's plan place. The
-record stays G301's, so every reader of it and every G301 case are unchanged. Slopes at and
-under the cap keep main's `1 - cos a` strip, which is the owner's choice. The run that confirms
-it, the diff and the new case are kept with the batch's notes for a builder.
+**Which way the seams run (2026-12-18).** The forest's first report had the seams down the fall
+line, which this cause cannot open. Its window grab of the owner's mark 4, read again the same
+day, has them **across the slope, along the contour**: one a row of patches about a metre apart,
+each a few centimetres wide, on a hillside of 27.6 degrees (a plane fitted to the walk's
+positions) falling within about 9 degrees of the grid's z axis. That is this strip: across each
+z edge the facing roots part by `34.1 cos 9° = 33.7 mm` in plan, **38.0 mm at the ground**
+(`/ cos 27.6°`), 33.2 mm of it across the edge; across the x edges they part by 6.0 mm at the
+ground, 0.8 mm of it across the edge, which no eye finds.
+
+### The mend: each root stood out to its cell, in the pool (G307, written 2026-12-18)
+
+Written on 2026-12-18 and not yet compiled or run. Where the pool poses a lifted patch it moves
+each blade whole along the base plane, every vertex by its root's offset (`gfx::field_lift_spread`,
+deform.slang's `field_lift_apply`):
+
+    Δ = u_xz (u_xz · r) / (u_y (1 + u_y)) · f
+
+With `u = R^T e_y = sin t g_m + cos t e_y` (`t` the tip, `g_m` the uphill direction in the mesh),
+that is `(1 / cos t - 1)(g_m · r) g_m · f`, with no square root and no division by a small
+`|u_xz|`; through the record, `M Δ = s (1 - cos t)(g_m · r)(g, |g|)`, a move along the ground's
+plane that takes the root's plan place from `cos t (g_m · r)` to the level patch's `g_m · r`. The
+blade's vertices all move by their root's Δ, so the blade moves whole and no normal changes; a
+leaf is not stretched. At a share of 0 Δ is zero, so the rest distance hands over with no change
+of state. `field_lift` keeps the factor `1 / (u_y (1 + u_y))` (at most 0.83, since `u_y` is the
+cos of a tip of at most 45 degrees; a record tipped past a quarter turn takes none).
+
+**Why the pool and not the record.** Everything that draws the record as it is (the rest pose
+past 120 m, the cascades, an entry the pool's budget refused, the resident ray structures) would
+need a plan stretch along the gradient. A stretch makes rows 0 and 2 of `s W R` stop being
+`s R`'s, which is how `field_lift` knows a lifted instance (every flag bit is taken). So the
+record, the placement and G301's cases are unchanged, and the pool, which already moves every
+vertex of a lifted patch, moves the blade too.
+
+**The cull's padding.** The spread is a translation the stand-up's reach does not hold: at most
+`1 / cos t - 1` (0.0353 at 15 degrees) times the mesh's widest root in plan
+(`renderer::flora_root_reach`, 0.707 for a 1 m patch's corner), 24.9 mm at scale 1. The load and
+the tail pad a lifted field slot by the sway's bound plus both reaches
+(`renderer::field_lift_padding`); the sway's repad reads the slot's stored term and follows.
+
+**What it leaves.**
+
+- **Under the cap.** A slope of 15 degrees or less is turned by the whole slope and never lifted,
+  so its plan strip `1 - cos a` stays as main has always drawn it (15 mm at 10 degrees, 34 mm at
+  15), and the strip stops at the cap. Closing it there means recognising a tilted, unlifted
+  field instance, which costs every field vertex a cross product where level ground pays nothing
+  today. That is the owner's question.
+- **Past the rest distance** (120 m, faded over 40 m) the record's strip remains: 34 mm against a
+  pixel of 5.8 cm at 4K there.
+- **Curvature.** A patch's edge sits `h'' / 8` off the ground on a curved bank (15 mm on the hollow
+  worked above), which this does not touch: it hides no ground from above.
+- **The cascades** cast the record, which still has the strip. Under `--shadows rt` the shadows
+  come from the pool's blades.
+- The walker's and the trail's root (`instance_point(..., blade.xyz)`) stay the unmoved root, at
+  most 25 mm off.
+
+**The cases** (`systems/renderer/tests/sward_lift_tests.cpp`, on the CPU):
+
+- `renderer: a lifted patch's posed roots cover its plan cell, as on the level (G307)`: at 27.6,
+  40 and 50 degrees, uphill along x, the diagonal and 81 degrees from x, at two turns, every root
+  of a 9 x 9 lattice over the square posed within 0.1 mm of its level plan place and on the
+  ground's plane; without the spread the edge roots stand 17.0 to 24.1 mm short, which the case
+  checks the fixture has.
+- `renderer: on the forest's 27.6 degree bank neighbouring patches meet (G307)`: two neighbours
+  on the forest's plane, paired facing roots 37.98 mm apart at the ground across the z edge and
+  6.01 mm across the x edge as the record draws them (the pairs slide along the fall line:
+  straight across the seam the bare widths are 37.4 and 0.84 mm), under 0.5 mm as the pool poses
+  them.
+- `renderer: the sward placed past its cap meets its neighbours as the pool poses it`, the case
+  over the placement (where the flora capability is linked): the sward placed through the
+  registry on a bank of 27.6 degrees steepening by 0.01 a metre, so every +x neighbour's gradient
+  differs, each placement handed to its record by `place_scene_instance` and its roots posed by
+  `gfx::field_lift_spread`; for every pair of settled lifted patches the strip at the ground
+  between their roots, under 0.1 mm posed, at least 38.6 mm as the record draws it. With the
+  spread's factor reverted the posed strip is the bare one, and the case fails.
+- `renderer: a lifted field slot pads by the spread of its widest root (G307)`: the widest root,
+  the spread's reach `1 / cos 15 - 1`, no root moved further than their product, the padding the
+  stand-up's reach plus 24.9 mm, and nothing at the cap.
+- On the device, `deform: a lifted field's pool stands every blade up on its root, as the CPU
+  mirror` (`domain/gfx/tests/deform_tests.cpp`) now tips its record 15 degrees before the shear
+  (with no tip `u` is `e_y` and the spread is zero), and holds every pool word to
+  `field_lift_position` plus `field_lift_spread`; with the shader's spread dropped, the roots at
+  (2, 0.5, -1) and (-3, 0, 2) are 51 and 70 mm off.
+
+G301's four cases are unchanged: none calls the spread or reads a posed root's plan place.
 
 ## The cost, to be measured
 
 The pool pass runs `field_lift` once a vertex of every field instance: one bit test where it is
 of uniform scale (every unlifted sward patch), some forty multiplies, a `field_fade` and two square roots where it is. The cull pads
-a lifted instance's spheres. The frame is measured by a pair on the meadow's ground at three times
+a lifted instance's spheres. G307's spread adds about eight multiplies and one reciprocal a vertex
+of a lifted instance, nothing where none is lifted, nothing resident, and 24.9 mm to a lifted
+slot's padding at scale 1, which enters the frustum test and both LOD spheres, so a lifted
+patch's cut may shift a little as well. **Not measured**: the cost is owed as a pair at 3840 x
+2160, traced primaries and shadows with the bounce, no upscaler, on the dense slope at its
+relief (26 to 31 degrees) and at twice it (about 50 degrees), main against this row, and no
+figure stands for it until those legs are flown. The frame is measured by a pair on the meadow's ground at three times
 its relief (owner's settings, `--terrain-far 0`, offscreen), main's tip against this one's.
