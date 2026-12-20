@@ -1,10 +1,12 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "W372",
-  "reason": "W372: a mask region naming one pool of a live area by a seed, where the piece is cut, its refusals, what of a mask level moves once (its key and manifest hash) and what does not (its tile archive), and a seeded region on a baked block (water_live.md)",
+  "reason": "W372: a mask region naming one pool of a live area by a seed, where the piece is cut, its refusals, what of a mask level moves once (its key and manifest hash) and what does not (its tile archive), and a seeded region on a baked block (water_live.md); the fixture level hash it moved, quoted with the one before (tileset.md)",
   "date": "2026-12-20",
   "by": "Marc Micalizzi",
   "deltas": {
+    "page:docs/subsystems/flora.md": -6,
+    "page:docs/subsystems/tileset.md": 54,
     "page:docs/subsystems/water_live.md": 2038
   }
 }
