@@ -107,12 +107,12 @@ No mend was built tonight: the cut that would answer it (one written-out copy of
 
 **The owner's question**: on the engine's own test scene, batch 98 (most likely its fix to how light reaches the bed and films of water) made the resolve about 0.17 ms dearer on every 4K view and about 0.35 ms where water is in view (0.41 by the one quiet pair), which is about 0.35 ms of the forest's 6.35 ms rise at its camp stream and at most 0.29 ms of its 2.4 ms over its pool, the rest still unexplained and the row kept open on the forest's own view; for this 0.17 to 0.35 ms only, keep it as it is (the cost stays and nothing else changes), or open a performance row to win it back by making that water code smaller (the picture stays the same, a night's work and a measurement on the forest)?
 
-## The folds R410 owed, batch 97's share, and one call for two traces (R418, 2026-12-19, batch 100)
+## The folds R410 owed, batch 97's share, and one call for two traces (R418, 2026-12-19)
 
 **The mend.** `water_pixel_volume` traced the water's reflection twice where the module traces: once
 for the top and once inside `wet_film_mirror` for the film over its bed, two written-out copies of
-`water_reflection` (the trace and the hit's shading). Batch 100 sends both through one `[loop]` over
-the two rays (`0859c9996`): the same rays with the same inputs, the top's first when the top shows
+`water_reflection` (the trace and the hit's shading). R418's mend sends both through one `[loop]` over
+the two rays (`water_pixel_volume`, with `wet_film_sky` and `wet_film_weigh` beside it): the same rays with the same inputs, the top's first when the top shows
 and the film's when the film does, so the picture is the old one by construction, and the film's
 mirror is split into its sky and its weighing (`wet_film_sky`, `wet_film_weigh`) so the filmed
 ground's own call is the same function as before. A module without rays keeps the old path.
@@ -134,7 +134,7 @@ the byte) and **5,915,392 with the mend, 1.7 % over batch 94's 5,816,960**. A mo
 compiles none of the changed functions, so a scene with no water runs not one instruction more.
 
 **The flights.** As above: the kept binaries of batches 97, 98 and 99 run where they stand, and
-slot 1's own `msvc-release` builds of main and of the mend (`t-main`, `t-A`) from one folder; three
+this row's own `msvc-release` builds of main and of the mend (`t-main`, `t-A`) from one folder; three
 pairs a side on `camera-west.json` interleaved 97, 98, 99, main, mend, then the two folds 97 and
 98, a pair each; three a side on `camera-stream.json`. Each binary's first run cold and thrown
 away. Before 22:30 the machine was quiet but for the forest staging loads of R413 between flights
