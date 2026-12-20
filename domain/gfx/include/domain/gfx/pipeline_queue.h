@@ -225,9 +225,9 @@ class PipelineQueue {
     u32 users = 0;           // regions that want it
     u32 settings_users = 0;  // of those, settings regions (R405)
     u32 waiters = 0;         // of those, regions waiting for it
-    u64 order = 0;          // when it was last wanted from `unwanted`
-    u64 raised_order = 0;   // the earliest wait among its waiting regions, while `waiters` > 0
-    bool cold_job = false;  // its job in flight counts against the cold rule
+    u64 order = 0;           // when it was last wanted from `unwanted`
+    u64 raised_order = 0;    // the earliest wait among its waiting regions, while `waiters` > 0
+    bool cold_job = false;   // its job in flight counts against the cold rule
     // The kind its job in flight is counted under, fixed when the job starts (R405).
     PipelineWantKind counted = PipelineWantKind::streaming;
   };

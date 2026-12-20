@@ -107,8 +107,8 @@ void PipelineRunner::made(const PipelineQueueEntryDesc& desc) {
   idle_.notify_all();
 }
 
-void PipelineRunner::want(PipelineRegionId region, const PipelineQueueEntryDesc* entries,
-                          u32 count, PipelineWantKind kind) {
+void PipelineRunner::want(PipelineRegionId region, const PipelineQueueEntryDesc* entries, u32 count,
+                          PipelineWantKind kind) {
   {
     const std::lock_guard<std::mutex> lock(mutex_);
     queue_.want(region, entries, count, kind);

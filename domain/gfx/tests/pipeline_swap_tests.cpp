@@ -200,8 +200,9 @@ TEST_CASE("pipeline swap: a superseded list is released, not started further, an
   CHECK(swap.counts().swapped == 1);
 }
 
-TEST_CASE("pipeline swap: the drawn list asked again drops the pending change; the pending one "
-          "asked again changes nothing") {
+TEST_CASE(
+    "pipeline swap: the drawn list asked again drops the pending change; the pending one "
+    "asked again changes nothing") {
   PipelineSwap swap(100, PipelineSwapConfig{});
   CHECK(swap.ask(100).want == 0);  // nothing pending: the drawn list is not made again
   CHECK(swap.counts().unchanged == 1);
@@ -257,8 +258,9 @@ TEST_CASE("pipeline swap: the old list is kept until the frames in flight that d
   CHECK(swap.counts().swapped == 2);
 }
 
-TEST_CASE("pipeline swap: a list asked again while its old table retires is a new table, and "
-          "nothing drawn is retired") {
+TEST_CASE(
+    "pipeline swap: a list asked again while its old table retires is a new table, and "
+    "nothing drawn is retired") {
   // A to B to A within the frames in flight: the key A recurs, the tables do not. Were tables
   // named by their key, the boundary that puts the second A in would also hand back A to be
   // destroyed: the table just put in.

@@ -112,8 +112,8 @@ void PipelineQueue::made(const PipelineQueueEntryDesc& desc, u64 now_us) {
   settle_regions(now_us);
 }
 
-void PipelineQueue::want(PipelineRegionId region, const PipelineQueueEntryDesc* entries,
-                         u32 count, PipelineWantKind kind) {
+void PipelineQueue::want(PipelineRegionId region, const PipelineQueueEntryDesc* entries, u32 count,
+                         PipelineWantKind kind) {
   u32 r = region_index(region);
   if (r == k_none) {
     r = regions_.size();

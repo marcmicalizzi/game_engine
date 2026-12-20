@@ -83,18 +83,18 @@ struct PipelineSwapConfig {
 // What `ask` hands back: the table to make, the region to want its entries under, and what a
 // superseded change leaves.
 struct PipelineSwapAsk {
-  PipelineTableId table = 0;        // the new pending table, to make into; 0: none
-  PipelineRegionId want = 0;        // want the asked list's entries under it (kind settings)
-  PipelineRegionId release = 0;     // a superseded change's region, to release on the queue
-  PipelineTableId superseded = 0;   // that change's table: destroyed once its job has ended
+  PipelineTableId table = 0;       // the new pending table, to make into; 0: none
+  PipelineRegionId want = 0;       // want the asked list's entries under it (kind settings)
+  PipelineRegionId release = 0;    // a superseded change's region, to release on the queue
+  PipelineTableId superseded = 0;  // that change's table: destroyed once its job has ended
 };
 
 // What `boundary` hands back.
 struct PipelineSwapStep {
-  bool swapped = false;            // this frame draws the table `drawn()` names, put in now
-  PipelineTableId retire = 0;      // a table whose pipelines may be destroyed now; 0: none
-  PipelineRegionId release = 0;    // a swapped or failed change's region, to release; 0: none
-  PipelineTableId failed = 0;      // a pending table that failed now and will never be drawn
+  bool swapped = false;          // this frame draws the table `drawn()` names, put in now
+  PipelineTableId retire = 0;    // a table whose pipelines may be destroyed now; 0: none
+  PipelineRegionId release = 0;  // a swapped or failed change's region, to release; 0: none
+  PipelineTableId failed = 0;    // a pending table that failed now and will never be drawn
 };
 
 enum class PipelineSwapState : u8 {
@@ -104,15 +104,15 @@ enum class PipelineSwapState : u8 {
 };
 
 struct PipelineSwapCounts {
-  u64 asked = 0;             // asks that named a list other than the drawn and the pending ones
-  u64 unchanged = 0;         // asks for the list already drawn with nothing pending, or pending
-  u64 superseded = 0;        // pending changes replaced by a later ask before their swap
-  u64 swapped = 0;           // swaps made
-  u64 failed = 0;            // pending changes whose table failed
-  u64 retired = 0;           // tables handed back for destruction after their last frame
-  u64 frames_waited = 0;     // boundaries at which a change pended and was not swapped
-  u64 longest_frames = 0;    // the most boundaries one change waited before its swap
-  u64 held_by_retired = 0;   // boundaries a ready change waited for the last swap's table to go
+  u64 asked = 0;            // asks that named a list other than the drawn and the pending ones
+  u64 unchanged = 0;        // asks for the list already drawn with nothing pending, or pending
+  u64 superseded = 0;       // pending changes replaced by a later ask before their swap
+  u64 swapped = 0;          // swaps made
+  u64 failed = 0;           // pending changes whose table failed
+  u64 retired = 0;          // tables handed back for destruction after their last frame
+  u64 frames_waited = 0;    // boundaries at which a change pended and was not swapped
+  u64 longest_frames = 0;   // the most boundaries one change waited before its swap
+  u64 held_by_retired = 0;  // boundaries a ready change waited for the last swap's table to go
 };
 
 class PipelineSwap {
