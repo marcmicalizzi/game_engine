@@ -1,3 +1,4 @@
+#include <domain/gfx/resolve_classes.h>
 #include <domain/gfx/visibility_resolve.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/water_reflect.h>
@@ -47,7 +48,7 @@ constexpr const char* k_water_shore_fade_choices[] = {"baked", "both", "neither"
 tunables::Enum<WaterShoreFade> water_shore_fade{
     "renderer.water.shore_fade", WaterShoreFade::Baked, k_water_shore_fade_choices,
     "Which still water fades its top in from the waterline, two looks the owner judges on "
-    "pictures, read when the renderer is made (a value off the default is its own resolve "
+    "pictures, set before the renderer is made (a value off the default is its own resolve "
     "pipelines): baked, the default, fades a baked body's reflection in over its shore_m and a "
     "live body's not at all; both fades a live body's too, from the state's waterline; neither "
     "fades no still body's, its top whole past the last 3 cm of depth (water.md, The shore; "
@@ -107,6 +108,10 @@ void water_shore_fade_specialize(gfx::Specialization& spec, bool water) noexcept
   const u32 value = water_shore_fade_tunable();
   if (water && value != gfx::k_water_shore_fade_baked)
     spec.set(gfx::k_spec_water_shore_fade, value);
+}
+
+void water_shore_fade_specialize_class(gfx::Specialization& spec, u32 resolve_class) noexcept {
+  water_shore_fade_specialize(spec, (gfx::k_resolve_class_water_mask & (1u << resolve_class)) != 0);
 }
 
 f32 water_live_relief_tunable_m() noexcept {

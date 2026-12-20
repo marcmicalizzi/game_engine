@@ -790,6 +790,17 @@ u32 changed_pixels(const Shot& a, const Shot& b) {
   return changed;
 }
 
+// The same, parted by what `a` drew there: the body's pixels (the water's id) and the rest.
+void changed_parted(const Shot& a, const Shot& b, u32& water, u32& rest) {
+  water = rest = 0;
+  for (u32 p = 0; p < k_width * k_height; ++p) {
+    const f32* x = a.light.light.data() + u64{p} * 3u;
+    const f32* y = b.light.light.data() + u64{p} * 3u;
+    if (code_step(a.codes, b.codes, p) == 0 && std::memcmp(x, y, 12) == 0) continue;
+    ++(is_water(a, p) ? water : rest);
+  }
+}
+
 // Ground standing over the level by `k_off_band_m`, compared between the two arms: how many such
 // pixels there are and how many of them differ (the pair's own off-water check).
 u32 off_water_changed(const Shot& baked, const Shot& live, f64 level, u32& off) {
@@ -839,6 +850,13 @@ void compare_fade(f64 level, const char* label) {
   }
   device.destroy();
   if (!untouched.baked.drawn || !untouched.live.drawn) return;
+  // Where the default drew, every value draws: a shot that did not is a fault, not a count.
+  REQUIRE(by_name.baked.drawn);
+  REQUIRE(by_name.live.drawn);
+  REQUIRE(both.baked.drawn);
+  REQUIRE(both.live.drawn);
+  REQUIRE(neither.baked.drawn);
+  REQUIRE(neither.live.drawn);
 
   // **Asserted: what the construction makes true.** The default by name is the untouched setting;
   // each value leaves the arm it does not touch at its default bytes and moves the other; ground
@@ -849,13 +867,21 @@ void compare_fade(f64 level, const char* label) {
   const u32 both_live = changed_pixels(untouched.live, both.live);
   const u32 neither_baked = changed_pixels(untouched.baked, neither.baked);
   const u32 neither_live = changed_pixels(untouched.live, neither.live);
+  // `both` moves the live body's pixels (its top faded from the state's waterline) and the ground's
+  // inside the live film (`water_live_wetness`: the ground keeps its own film's mirror there in
+  // place of the body's whole sheet). Both are the value; the body's are what is asserted, since
+  // the ground's move without the body's fade too.
+  u32 both_live_water = 0, both_live_ground = 0;
+  changed_parted(untouched.live, both.live, both_live_water, both_live_ground);
   u32 off_both = 0, off_neither = 0;
   const u32 off_both_changed = off_water_changed(both.baked, both.live, level, off_both);
   const u32 off_neither_changed =
       off_water_changed(neither.baked, neither.live, level, off_neither);
   MESSAGE(std::string(label) << ": pixels moved from the untouched setting, baked and live: by "
                              << "name " << name_baked << " and " << name_live << ", both "
-                             << both_baked << " and " << both_live << ", neither "
+                             << both_baked << " and " << both_live << " (the body's "
+                             << both_live_water << ", the rest " << both_live_ground
+                             << "), neither "
                              << neither_baked << " and " << neither_live << "; ground over the "
                              << "level changed between the arms " << off_both_changed << " of "
                              << off_both << " (both), " << off_neither_changed << " of "
@@ -864,6 +890,7 @@ void compare_fade(f64 level, const char* label) {
   CHECK(name_live == 0u);
   CHECK(both_baked == 0u);
   CHECK(both_live > 0u);
+  CHECK(both_live_water > 0u);
   CHECK(neither_live == 0u);
   CHECK(neither_baked > 0u);
   CHECK(off_both > 2000u);
@@ -894,6 +921,10 @@ void compare_fade(f64 level, const char* label) {
 
 }  // namespace
 
+// No device. Holds the choice (`resolve_pipeline_choice`) and the two helpers the choice and the
+// class fold call; the fold's own call of `water_shore_fade_specialize_class` is read, not run. No
+// device arm holds the fold either: at the tunables' defaults `renderer.resolve.classes` is off and
+// every draw is the one fullscreen draw of the choice's pipeline.
 TEST_CASE("water still pair: the shore fade keys the water pipelines only off its default (W373)") {
   const ObjectsHeld objects_held;
   REQUIRE(gfx::k_resolve_class_water_mask != 0u);
@@ -911,7 +942,7 @@ TEST_CASE("water still pair: the shore fade keys the water pipelines only off it
     }
     for (u32 c = 0; c < gfx::k_resolve_classes; ++c) {
       gfx::Specialization folded;
-      water_shore_fade_specialize(folded, (gfx::k_resolve_class_water_mask & (1u << c)) != 0);
+      water_shore_fade_specialize_class(folded, c);
       CHECK(folded.count == 0u);
     }
   }
@@ -931,7 +962,7 @@ TEST_CASE("water still pair: the shore fade keys the water pipelines only off it
     for (u32 c = 0; c < gfx::k_resolve_classes; ++c) {
       const bool water_class = (gfx::k_resolve_class_water_mask & (1u << c)) != 0;
       gfx::Specialization folded;
-      water_shore_fade_specialize(folded, water_class);
+      water_shore_fade_specialize_class(folded, c);
       CHECK(shore_fade_in(folded) == (water_class ? words[v] : ~0u));
     }
   }

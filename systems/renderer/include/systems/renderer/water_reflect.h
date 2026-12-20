@@ -78,13 +78,19 @@ f32 water_live_relief_tunable_m() noexcept;
 // `renderer.water.shore_fade` (`baked`; roadmap W373; water.md, "The shore"): which still water
 // fades its top in from the waterline, as the value of `gfx::k_spec_water_shore_fade` —
 // `gfx::k_water_shore_fade_baked` (0, the default), `..._both` or `..._neither`. Read when the
-// renderer is made; set on a pipeline's word only off the default, so the default is the pipeline
-// made before W373.
+// resolve's pipeline is chosen (`resolve_pipeline_choice`, at the renderer's making and at every
+// later choice, as W369's switch), so it is set before the renderer is made; set on a pipeline's
+// word only off the default, so the default's words are the ones before W373.
 u32 water_shore_fade_tunable() noexcept;
 
 // Sets `gfx::k_spec_water_shore_fade` on `spec` to that value where `water` and the value is not
-// the default, and leaves `spec` as it was otherwise: the one rule `resolve_pipeline_choice` (the
-// scene's water) and the class fold (a water class) both take.
+// the default, and leaves `spec` as it was otherwise: the one rule `resolve_pipeline_choice` takes
+// with the scene's water.
 void water_shore_fade_specialize(gfx::Specialization& spec, bool water) noexcept;
+
+// The same for the class fold's pipeline of `resolve_class`: set on the classes whose pixels may
+// run the water module (`gfx::k_resolve_class_water_mask`, the water and the wet ground, which
+// holds the ground inside a live grid's film), so the mask is read here alone.
+void water_shore_fade_specialize_class(gfx::Specialization& spec, u32 resolve_class) noexcept;
 
 }  // namespace engine::renderer

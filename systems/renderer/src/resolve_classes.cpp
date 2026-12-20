@@ -246,8 +246,7 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
           if (resolved_.shadows && water && water_refract_objects_tunable())
             folded.specialization.set(gfx::k_spec_water_refract_objects, 1u);
           // W373: the choice's other water switch, on the water classes alone, off the default.
-          water_shore_fade_specialize(folded.specialization,
-                                      (gfx::k_resolve_class_water_mask & (1u << c)) != 0);
+          water_shore_fade_specialize_class(folded.specialization, c);
         }
         if (!gfx::create_graphics_pipeline(device, folded, pipelines_.resolve_class_folded[f][c],
                                            error)) {
