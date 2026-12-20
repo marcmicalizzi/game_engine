@@ -1109,17 +1109,26 @@ float3 water_scene_ambient(ResolveParams* params, Surface s, float3 normal, floa
 // function for the filmed ground in air and the bared bottom inside a body's mesh, so the pixel and
 // not only its bed is one at the mesh's edge; the film's way out (`wet_ground_top`) is taken at the
 // same normal and cosine, what is not reflected being what is transmitted. The caller weights it
-// by the film's share.
+// by the film's share. Its two halves, the sky along the mirrored view and the film's Fresnel over
+// what came back, are functions of their own so the volume tier can trace the mirror in the same
+// written-out call as its top's reflection (R418, below).
+float3 wet_film_sky(ResolveParams* params, SkyParams* sky, bool has_sky, float3 r) {
+  float3 reflected = params->sky.rgb;
+  if (has_sky) reflected = sky_environment(sky, (SkyFrame*)sky->frame, r);
+  return reflected;
+}
+float3 wet_film_weigh(float3 reflected, float3 normal, float3 view, float roughness) {
+  const float n_dot_v = max(dot(normal, view), 0.0);
+  return reflected * brdf_env_specular(float3(k_wet_film_f0), roughness, n_dot_v).x;
+}
 float3 wet_film_mirror(ResolveParams* params, SkyParams* sky, bool has_sky, Surface s,
                        float3 normal, float3 view, float roughness, float ray_bias) {
   const float3 r = reflect(-view, normal);
-  float3 reflected = params->sky.rgb;
-  if (has_sky) reflected = sky_environment(sky, (SkyFrame*)sky->frame, r);
+  float3 reflected = wet_film_sky(params, sky, has_sky, r);
 #ifdef RESOLVE_RAY_SHADOWS
   reflected = water_reflection(params, s, r, ray_bias, reflected, false);
 #endif
-  const float n_dot_v = max(dot(normal, view), 0.0);
-  return reflected * brdf_env_specular(float3(k_wet_film_f0), roughness, n_dot_v).x;
+  return wet_film_weigh(reflected, normal, view, roughness);
 }
 
 // **The volume tier** (`k_material_water_volume`; water.slang, "the volume tier"): what is under
@@ -1235,11 +1244,32 @@ float3 water_pixel_volume(ResolveParams* params, SceneGeometry geo, InstanceDesc
     reflected = params->sky.rgb;
   }
   ambient = water_scene_ambient(params, s, s.normal, ambient);  // W161
+  // The film's mirror in the share the tier draws no top (W164; below).
+  const float mirror = bed_film * (1.0 - top);
 #ifdef RESOLVE_RAY_SHADOWS
   // R129: the scene, or the sky. Not traced where the water's top weighs nothing (W164, `top`), so
   // a bared pixel traces the film's mirror alone, as the filmed ground beside the mesh does, and a
-  // pixel of the fade traces both.
-  if (top > 0.0) reflected = water_reflection(params, s, r, ray_bias, reflected, true);
+  // pixel of the fade traces both. **The two are one written-out call** (R418,
+  // resolve-rise-b94-b98.md): slangc writes every call to `water_reflection` out whole, its trace
+  // and its hit's shading, and a second call site for the film's mirror made the module a seventh
+  // larger, which every pixel of it paid, water or not. So the loop runs the top's ray (0) and the
+  // mirror's (1), each where it weighs anything, through one copy, each ray and its fallback the
+  // values the two calls were given: the same rays, the same bytes.
+  const float3 film_r = reflect(-view, n_b);
+  float3 film_reflected = float3(0.0);
+  if (mirror > 0.0) film_reflected = wet_film_sky(params, sky, has_sky, film_r);
+  const uint first_ray = top > 0.0 ? 0u : 1u;
+  const uint end_ray = mirror > 0.0 ? 2u : 1u;
+  [loop] for (uint which = first_ray; which < end_ray; ++which) {
+    const bool own = which == 0u;
+    const float3 met = water_reflection(params, s, own ? r : film_r, ray_bias,
+                                        own ? reflected : film_reflected, own);
+    if (own) {
+      reflected = met;
+    } else {
+      film_reflected = met;
+    }
+  }
 #endif
   float3 under = water_volume(o, path, n_b, albedo, params->sun.xyz, sun, sun_surface,
                               sun_bottom, ambient, top);
@@ -1258,11 +1288,15 @@ float3 water_pixel_volume(ResolveParams* params, SceneGeometry geo, InstanceDesc
                                          sun * sun_surface, reflected, under);
   // The film's mirror in the share the tier draws no top (W164): whole on a bared bottom, as on the
   // filmed ground beside the mesh, and handing over to the water's own reflection as the shore's
-  // fade does. A ray more on a pixel of the fade or a bared one, where the module traces.
-  const float mirror = bed_film * (1.0 - top);
+  // fade does. A ray more on a pixel of the fade or a bared one, where the module traces (traced
+  // above, in the top's loop, R418).
   if (mirror > 0.0) {
+#ifdef RESOLVE_RAY_SHADOWS
+    radiance += mirror * wet_film_weigh(film_reflected, n_b, view, k_wet_film_roughness);
+#else
     radiance += mirror * wet_film_mirror(params, sky, has_sky, s, n_b, view,
                                          k_wet_film_roughness, ray_bias);
+#endif
   }
   return water_foam_over(radiance, foam, sun * sun_surface, params->sun.xyz, ambient);
 }
