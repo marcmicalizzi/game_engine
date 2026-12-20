@@ -1606,14 +1606,21 @@ float3 water_pixel(ResolveParams* params, SceneGeometry geo, InstanceDesc instan
                   : (dot(s.normal, s.geometric) < 0.0 ? -s.normal : s.normal);
     // W373 `both` (`renderer.water.shore_fade`): the top fades in over the body's own `shore_m` as
     // a baked body's does, from the state's waterline: the state's depth over the drawn ground's
-    // slope, the map lifted to the pixel's own surface (`map.lift`), so wherever the state stands.
-    // The smaller of that and the film's weight, so the waterline's millimetres stay the film's.
+    // slope. The slope is the lifted map's own (`map.lift`), taken about the map's depth here,
+    // `dm`, and scaled to the state's depth, so the centre and its neighbours are one surface's.
+    // Where the state is wet and the lifted map is dry (`dm` 0) the top is nothing and the film's
+    // mirror alone is drawn. The smaller of that and the film's weight, so the waterline's
+    // millimetres stay the film's.
     const bool fade = k_water_shore_fade == 1u && has_map;
     if (!fade) w.shore = 1.0;
     if (live_dropped > 0.0) w.roughness = water_roughness(w.roughness, live_dropped);  // R273
     edge = resolve_water_live() ? water_live_film(depth)
                                 : clamp(depth / k_channel_shore_depth, 0.0, 1.0);
-    if (fade) edge = min(edge * w.shore, water_shore_distance(map, local.xz, depth));
+    if (fade) {
+      const float dm = water_depth_sample(map, local.xz);
+      const float d = dm > 0.0 ? water_shore_distance(map, local.xz, dm) * (depth / dm) : 0.0;
+      edge = min(edge * w.shore, d);
+    }
     if (!(depth > 0.0)) bared_wet = 1.0;
   } else {
   // The body's record of a wind or a tide (S94; water.md, "The shore"), found by its material, and
