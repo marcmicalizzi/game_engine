@@ -58,6 +58,8 @@ engine_module_tests(NAME water PARTS 3
           tests/live_claim_trial_tests.cpp
           # W241: a live grid body's levels fit to its state, on the CPU; no device.
           tests/live_levels_tests.cpp
+          # W360: a fall's foot at a live domain's edge is the grid body's plunge, drawn on its state.
+          tests/live_plunge_tests.cpp
           # W190: an open body's plane meets its outline and its depth map's square as one surface.
           tests/open_seam_scene_tests.cpp
   DEPS renderer gfx tunables)
