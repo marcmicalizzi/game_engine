@@ -4191,7 +4191,9 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     for (u32 d = 0; d < statics.size(); ++d) {
       if (!scene.skinned()) table[d] = statics[d];
       if (const u64 grid = scene.water_live_cache(slot, d)) table[d].cache = grid;  // W192
-      if (d < weighted) table[d].weights = weights_base + u64{d} * 2 * channels * sizeof(f32);
+      // A field record's `weights` is the scene's paint pool (G308), never a slot's weights.
+      if (d < weighted && (table[d].stages & gfx::k_deform_flora_field) == 0)
+        table[d].weights = weights_base + u64{d} * 2 * channels * sizeof(f32);
     }
     deform_table_address = scene.deform_frame_address(slot);
     // The cached entries whose static weights changed since the last frame (all of them after a

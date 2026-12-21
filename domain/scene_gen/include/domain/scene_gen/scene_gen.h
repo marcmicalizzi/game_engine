@@ -349,9 +349,10 @@ constexpr f32 edge_share(u32 code, f32 x, f32 z) noexcept {
 // half, z likewise), read at the tile build from the paint at that texel's world point. It replaces
 // G278's one coded line and G282's cover beneath for that patch (its `handoff` carries neither), so
 // an edge of any shape is laid at the block's pitch. The placement's own record is unchanged
-// (`Placement` is full): the block names it by its index in `Placements::instances`. Stage 1 of the
-// page: written by the sward behind `SwardPlacements.paint_blocks` (off) and read by no renderer
-// yet.
+// (`Placement` is full): the block names it by its index in `Placements::instances`. Written by the
+// sward behind `SwardPlacements.paint_blocks` (off); since stage 2 (2026-12-20) the patch's own
+// thinning code is the block's mean, which a reader with no block draws, and a read-whole scene's
+// blocks reach the pool pass and the cull (`gfx::paint_pool_share`, its mirror below).
 inline constexpr f32 k_paint_block_pitch_m = 0.125f;
 inline constexpr u32 k_paint_block_max_side = 16;  // a 2 m cell at the pitch
 struct PaintBlock {
@@ -363,7 +364,7 @@ struct PaintBlock {
 };
 // The share a block lays at (`x`, `z`) of its patch's own frame: bilinear between the texels'
 // centres and clamped to them (a root never leaves its cell, so the outer half-texel takes its
-// texel's value). The renderer's read will mirror it operation for operation (stage 2).
+// texel's value). `gfx::paint_pool_share` and scene.slang's mirror it operation for operation.
 inline f32 paint_block_share(const PaintBlock& block, f32 x, f32 z) noexcept {
   const f32 per = static_cast<f32>(block.side) / (2.0f * block.half_m);
   const f32 last = static_cast<f32>(block.side - 1u);

@@ -534,6 +534,39 @@ float handoff_density_at(InstanceDesc instance, float2 at) {
   const float keep = 0.5 + (along - line) * (1.0 / 0.5);
   return amplitude * saturate(keep);
 }
+// gfx::paint_pool_share, operation for operation (G308 stage 2; cluster_cull.h, "the paint
+// block"): the share the scene's paint pool (`pool`, a field record's `weights`; 0: none) lays for
+// instance `index` at `at` (x, z of the patch's own frame), bilinear between its texels' centres and
+// clamped to them, or `otherwise` (the band's share) where the pool names no block for it.
+static const uint k_paint_block_header_words = 2u;  // gfx::k_paint_block_header_words
+float paint_texel(uint* texels, uint t) {
+  return float((texels[t >> 2] >> ((t & 3u) * 8u)) & 0xffu);
+}
+float paint_pool_share(uint64_t pool, uint index, float2 at, float otherwise) {
+  if (pool == 0) return otherwise;
+  uint* words = (uint*)pool;
+  if (index >= words[0]) return otherwise;
+  const uint at_block = words[1u + index];
+  if (at_block == 0u) return otherwise;
+  const uint side = words[at_block];
+  const float half_m = asfloat(words[at_block + 1u]);
+  uint* texels = (uint*)(pool + uint64_t(at_block + k_paint_block_header_words) * 4u);
+  const float per = float(side) / (2.0 * half_m);
+  const float last = float(side - 1u);
+  const float tx = clamp((at.x + half_m) * per - 0.5, 0.0, last);
+  const float tz = clamp((at.y + half_m) * per - 0.5, 0.0, last);
+  const uint ix = min(uint(tx), side - 2u);
+  const uint iz = min(uint(tz), side - 2u);
+  const float fx = tx - float(ix);
+  const float fz = tz - float(iz);
+  const uint t = iz * side + ix;
+  const float s00 = paint_texel(texels, t);
+  const float s10 = paint_texel(texels, t + 1u);
+  const float s01 = paint_texel(texels, t + side);
+  const float s11 = paint_texel(texels, t + side + 1u);
+  return ((s00 * (1.0 - fx) + s10 * fx) * (1.0 - fz) + (s01 * (1.0 - fx) + s11 * fx) * fz) *
+         (1.0 / 255.0);
+}
 // Frames since the instance's stamp at the clock `tick`; a stamp of 0 is settled.
 uint handoff_age(InstanceDesc instance, uint tick) {
   const uint stamp = (instance.flags >> k_instance_stamp_shift) & k_instance_stamp_mask;
@@ -542,12 +575,13 @@ uint handoff_age(InstanceDesc instance, uint tick) {
 // The share of its parts an instance keeps at `d` metres from the view's eye, `age` frames after
 // its stamp, times its density share (G272) at its root `at` (G278): gfx::handoff_keep, operation
 // for operation. The share alone for an instance with no role.
-float handoff_keep(InstanceDesc instance, float d, uint age, float2 at) {
+// `handoff_keep_share` is the same with the density share already read (G308: a paint block's at
+// the root, `paint_pool_share`, in place of the band's).
+float handoff_keep_share(InstanceDesc instance, float d, uint age, float density) {
   const uint role = instance.flags & k_instance_handoff_mask;
   const float from = handoff_from(instance);
   const float to = handoff_to(instance);
   const float width = to - from;
-  const float density = handoff_density_at(instance, at);
   const float grown =
       age >= k_handoff_ramp_frames ? 1.0 : float(age) / float(k_handoff_ramp_frames);
   if (role == k_instance_handoff_near) {
@@ -559,6 +593,9 @@ float handoff_keep(InstanceDesc instance, float d, uint age, float2 at) {
     return max(share, 1.0 - grown) * density;
   }
   return density;
+}
+float handoff_keep(InstanceDesc instance, float d, uint age, float2 at) {
+  return handoff_keep_share(instance, d, age, handoff_density_at(instance, at));
 }
 // The cull pass's test: true when a sphere `distance` metres from the view's eye (its centre) with
 // `radius` holds nothing the instance draws — a near form's sphere wholly at or past `to`, a

@@ -1219,7 +1219,17 @@ struct G308Drawn {
       CHECK((blocks == 0 || block.instance > previous));  // in the instances' order
       previous = block.instance;
       const scene_gen::Placement& placed = out.instances[block.instance];
-      CHECK(scene_gen::handoff_thinning(placed.handoff) == 0u);
+      // Stage 2 (2026-12-20): the patch carries its block's mean as its thinning code, one at
+      // least, for a reader with no block; a reader with one reads the block in its place.
+      const u32 code = scene_gen::handoff_thinning(placed.handoff);
+      CHECK(code >= 1u);
+      CHECK(code <= 30u);
+      f64 mean = 0;
+      for (u32 t = 0; t < block.side * block.side; ++t)
+        mean += static_cast<f64>(block.share[t]) / 255.0;
+      mean /= static_cast<f64>(block.side * block.side);
+      const f64 kept = (31.0 - static_cast<f64>(code)) / 31.0;
+      CHECK(std::fabs(kept - std::clamp(mean, 1.0 / 31.0, 30.0 / 31.0)) <= 0.5 / 31.0 + 1e-3);
       const u32 cell = placed.id - 1;
       laid[cell / 64][cell % 64] = &block;
       ++blocks;
@@ -1330,20 +1340,45 @@ TEST_CASE("sward: a painted edge laid by blocks follows the paint below the cell
   CHECK(lattice < 0.05);  // G278's coded line: 0.108
   CHECK(exact < 0.06);
   CHECK(coarse > 2.0 * exact);
-  // The inner ring: a block's patch keeps its block, and its card thins to the block's mean.
+  // The inner ring: a block's patch keeps its block, and since stage 2 (2026-12-20) its card has a
+  // block of its own in its own frame (the free turn), the near block read at each of its texels'
+  // centres, after every near form's block; the card thins to its own block's mean.
   const auto ring0 = lattice_meadow.tile(0);
   const u32 nears = static_cast<u32>(ring0.instances.size() / 2);
-  REQUIRE(ring0.blocks.size() == lattice_out.blocks.size());
-  for (const auto& block : ring0.blocks) {
+  const u32 near_blocks = lattice_out.blocks.size();
+  REQUIRE(ring0.blocks.size() == 2 * near_blocks);
+  for (u32 k = 0; k < near_blocks; ++k) {
+    const scene_gen::PaintBlock& block = ring0.blocks[k];
+    const scene_gen::PaintBlock& laid = ring0.blocks[near_blocks + k];
     REQUIRE(block.instance < nears);
+    REQUIRE(laid.instance == nears + block.instance);
+    REQUIRE(laid.side == block.side);
     f64 mean = 0;
-    for (u32 t = 0; t < block.side * block.side; ++t)
-      mean += static_cast<f64>(block.share[t]) / 255.0;
-    mean /= static_cast<f64>(block.side * block.side);
-    const scene_gen::Placement& card = ring0.instances[nears + block.instance];
+    for (u32 t = 0; t < laid.side * laid.side; ++t)
+      mean += static_cast<f64>(laid.share[t]) / 255.0;
+    mean /= static_cast<f64>(laid.side * laid.side);
+    const scene_gen::Placement& near = ring0.instances[block.instance];
+    const scene_gen::Placement& card = ring0.instances[laid.instance];
     CHECK(scene_gen::handoff_role(card.handoff) == scene_gen::k_handoff_far);
     const u32 code = scene_gen::handoff_thinning(card.handoff);
-    CHECK(std::fabs((31.0 - static_cast<f64>(code)) / 31.0 - mean) <= 0.5 / 31.0 + 1e-3);
+    const f64 kept = (31.0 - static_cast<f64>(code)) / 31.0;
+    CHECK(std::fabs(kept - std::clamp(mean, 1.0 / 31.0, 30.0 / 31.0)) <= 0.5 / 31.0 + 1e-3);
+    // Each card texel lays the near block's share where its centre stands, to the byte.
+    const Vec3 nx = rotate(near.rotation, Vec3::unit_x());
+    const Vec3 nz = rotate(near.rotation, Vec3::unit_z());
+    const f32 pitch = 2.0f * laid.half_m / static_cast<f32>(laid.side);
+    for (u32 j = 0; j < laid.side; ++j) {
+      for (u32 i = 0; i < laid.side; ++i) {
+        const f32 cx = (static_cast<f32>(i) + 0.5f) * pitch - laid.half_m;
+        const f32 cz = (static_cast<f32>(j) + 0.5f) * pitch - laid.half_m;
+        const Vec3 o = rotate(card.rotation, Vec3{cx, 0.0f, cz});
+        const f32 u = o.x * nx.x + o.y * nx.y + o.z * nx.z;
+        const f32 v = o.x * nz.x + o.y * nz.y + o.z * nz.z;
+        CHECK(std::fabs(static_cast<f64>(scene_gen::paint_block_share(laid, cx, cz)) -
+                        static_cast<f64>(scene_gen::paint_block_share(block, u, v))) <=
+              0.5 / 255.0 + 1e-6);
+      }
+    }
   }
 }
 

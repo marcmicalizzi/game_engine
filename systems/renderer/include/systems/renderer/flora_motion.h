@@ -49,6 +49,7 @@
 #include <domain/gfx/cluster_acceleration.h>
 #include <domain/gfx/cluster_cull.h>
 #include <domain/gfx/flora_motion.h>
+#include <domain/scene_gen/scene_gen.h>
 
 #include <span>
 #include <string_view>
@@ -513,5 +514,14 @@ f32 flora_lean_on_curve(
 f32 flora_padding_at_load(const FloraMesh& mesh, std::span<const Vec3> vertices,
                           std::span<const geometry::ClusterFileMotionVertex> motion,
                           f32 load) noexcept;
+
+// **The scene's paint pool** (G308 stage 2; gfx/cluster_cull.h, "the paint block"): the words the
+// GPU scene uploads for `blocks` (`SceneData::paint_blocks`, in their instances' order) over a
+// scene of `instance_count` instances — the count, a word an instance (0, or its block's word
+// offset), then the blocks, header and texels four to a word — which `gfx::paint_pool_share` and
+// scene.slang's read. A block naming an instance past the count, or a second block for one, is
+// left out. Empty `out` when no block is laid: the scene has no pool.
+void paint_pool_words(std::span<const scene_gen::PaintBlock> blocks, u32 instance_count,
+                      Vector<u32>& out);
 
 }  // namespace engine::renderer

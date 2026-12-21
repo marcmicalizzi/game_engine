@@ -2770,10 +2770,23 @@ bool GpuScene::upload_geometry(const ResolvedSettings& resolved, std::string* er
                                 flora_field_parts_, error)) {
           return false;
         }
+        // G308 stage 2: the load's paint blocks as one pool, its address in every field record's
+        // `weights` (a field record has no morph channel), which the pool pass and the cull's keep
+        // read (gfx::paint_pool_share). No block, no pool: the word stays 0.
+        Vector<u32> paint;
+        paint_pool_words({data_->paint_blocks.data(), data_->paint_blocks.size()},
+                         data_->instances.size(), paint);
+        gfx::destroy_buffer(device, paint_pool_);
+        if (!paint.empty() &&
+            !gfx::upload_buffer(device, paint.data(), u64{paint.size()} * sizeof(u32), k_address,
+                                paint_pool_, error)) {
+          return false;
+        }
         for (u32 m = 0; m < flora_meshes_.size(); ++m) {
           const FloraMesh& mesh = flora_meshes_[m];
           if (mesh.part_count() == 0 || !mesh.field) continue;
           gfx::DeformDesc desc{};
+          desc.weights = paint.empty() ? 0u : paint_pool_.address;
           desc.stages = gfx::k_deform_stage_flora | gfx::k_deform_flora_field;
           desc.first_vertex = data_->parts[m].first_vertex;
           desc.joint_count = mesh.part_count();
@@ -3242,7 +3255,8 @@ bool GpuScene::create_morph(const ResolvedSettings& resolved, std::string* error
   }
   for (u32 d = 0; d < deform_descs_.size(); ++d) {
     gfx::DeformDesc& desc = deform_descs_[d];
-    desc.weights = morph_weights.address;  // the frame overrides this with its own slot
+    // The frame overrides this with its own slot; a field record's is the paint pool (G308).
+    if ((desc.stages & gfx::k_deform_flora_field) == 0) desc.weights = morph_weights.address;
     if (cache_offset[d] != ~0u) {
       desc.cache = static_cache.address + u64{cache_offset[d]} * sizeof(gfx::DeformCacheVertex);
     }
@@ -7265,6 +7279,7 @@ void GpuScene::destroy() noexcept {
   gfx::destroy_buffer(device, sway_caps_);
   sway_lod_on_ = false;
   gfx::destroy_buffer(device, flora_field_parts_);
+  gfx::destroy_buffer(device, paint_pool_);
   trail_.destroy(device);
   flora_meshes_.clear();
   flora_bounds_.clear();
