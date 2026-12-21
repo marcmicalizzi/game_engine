@@ -5607,7 +5607,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
                                                     : gfx::PipelineStage::FragmentShader,
                            gfx::MemoryAccess::ShaderSampledRead);
   }
-  const gfx::RgBuffer rg_vis = graph.import_buffer("visibility", targets.vis);
+  const gfx::RgBuffer rg_vis = import_kept(graph, "visibility", targets.vis, motion_ != nullptr);
   const gfx::RgBuffer rg_hiz = hiz_on ? graph.import_buffer("hiz", targets.hiz) : gfx::RgBuffer{};
   const gfx::RgBuffer rg_stats = graph.import_buffer("stats", stat_blocks_[slot]);
   // A streamed world's table set, on the frame that brings it up to date: the changed instance
@@ -5670,11 +5670,11 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   const bool motion_pool = motion_on && resolved_.deform_pass && motion_->has_pool();
   gfx::RgBuffer rg_motion{};
   gfx::RgBuffer rg_prev_pool{};
-  if (motion_on) rg_motion = graph.import_buffer("motion", motion_->output());
+  if (motion_on) rg_motion = import_kept(graph, "motion", motion_->output(), true);  // R421
   // The points' depths a frame ago, beside the vectors, where the accumulation asked (R194).
   gfx::RgBuffer rg_motion_depth{};
   if (motion_on && motion_->depth().buffer.valid())
-    rg_motion_depth = graph.import_buffer("motion depth", motion_->depth());
+    rg_motion_depth = import_kept(graph, "motion depth", motion_->depth(), true);
   if (motion_pool) rg_prev_pool = graph.import_buffer("deform pool before", motion_->prev_pool());
   // The terrain levels' fields: every field buffer this frame's table names, which the pool pass
   // reads, and the ones the host handed over, which this frame copies in from their staging. A

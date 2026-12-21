@@ -15,6 +15,7 @@
 // second write) and `record` (the pass's dispatches).
 
 #include <domain/gfx/motion.h>
+#include <domain/gfx/render_graph.h>
 #include <systems/renderer/scene_renderer.h>
 
 #include <span>
@@ -25,6 +26,24 @@ namespace engine::renderer {
 // The most instances the moved table holds. An instance moved past it is not followed: its motion
 // is the camera's, as a rigid instance's that never moved is, and the renderer says so once.
 inline constexpr u32 k_motion_moved_capacity = 4096;
+
+// **A buffer the frame before read is imported naming that read** (R421; renderer.md, "The frames
+// in flight share the chain"). With the inputs on, the visibility buffer a frame draws into is the
+// one the frame before read as last frame's (the accumulation and the reconstruction at the
+// compute stage, and the frame before that one's resolve at the fragment stage, which at three
+// frames in flight may not be done), and the motion buffer and its depths likewise. The graph puts
+// no barrier before a first write behind an import that names no last use, and the queue orders
+// nothing between two submissions, so the first write of each (the "reset" pass's fill or the
+// "trace" pass for the visibility buffer, the "motion" pass for the other two) was ordered behind
+// those reads only by whichever barriers of the frame happened to chain. `named` false is the
+// import as it was, for a renderer without the inputs, whose frame is not changed by this.
+inline gfx::RgBuffer import_kept(gfx::RenderGraph& graph, const char* name,
+                                 const gfx::BufferResource& buffer, bool named) {
+  if (!named) return graph.import_buffer(name, buffer);
+  return graph.import_buffer(
+      name, buffer, gfx::PipelineStage::ComputeShader | gfx::PipelineStage::FragmentShader,
+      gfx::MemoryAccess::MemoryRead);
+}
 
 class MotionPass {
  public:

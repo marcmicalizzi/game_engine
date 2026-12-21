@@ -14,6 +14,7 @@
 // (`gfx::flora_bend` over the poses `flora_pose_instances` gives, `anim::skin_positions`), over
 // three frames with two in flight, so "last frame's inputs" is read from the other frame slot's
 // part poses and bone matrices both ways round.
+#include "../src/motion_pass.h"
 #include "test_device.h"
 
 #include <core/math/math.h>
@@ -24,6 +25,7 @@
 #include <domain/gfx/device.h>
 #include <domain/gfx/flora_motion.h>
 #include <domain/gfx/motion.h>
+#include <domain/gfx/render_graph.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
 #include <systems/renderer/flora_motion.h>
@@ -930,6 +932,65 @@ TEST_CASE("frame places: a failed recording is written again where it was and la
   CHECK(places.frames_in_flight() == 2u);
   CHECK_FALSE(places.previous(last));
   CHECK(places.write() == place_at(0));
+}
+
+// ---- R421: a buffer the frame before read is imported naming that read -------------------------
+//
+// No device: a graph of imports compiles without one (gfx's "a declared write names the read in
+// its barriers" is the form). `import_kept` (motion_pass.h) is the import `record_frame` makes of
+// the visibility buffer, the motion buffer and its depths with the inputs on: the frame before
+// read them as last frame's at the compute stage, and the frame before that one's resolve read the
+// visibility buffer at the fragment stage. The graph puts no barrier before a first write behind
+// an import that names no last use, so the first write of each (the "reset" pass's fill in a
+// rasterized frame, the "trace" pass in a traced one, the "motion" pass) must be given one by the
+// import. Import them naming nothing again and the first three counts below fall to 0, 0 and 1.
+TEST_CASE("motion: the first write of a buffer the frame before read waits for that read") {
+  using gfx::MemoryAccess;
+  using gfx::PipelineStage;
+  gfx::Device device;  // never opened: compile() touches no device for imported resources
+  gfx::BufferResource fake{};
+  fake.size = 256;
+  gfx::RenderGraph graph(device);
+  const gfx::RgBuffer filled = import_kept(graph, "visibility of a rasterized frame", fake, true);
+  const gfx::RgBuffer traced = import_kept(graph, "visibility of a traced frame", fake, true);
+  const gfx::RgBuffer motion = import_kept(graph, "motion", fake, true);
+  const gfx::RgBuffer plain = import_kept(graph, "visibility without the inputs", fake, false);
+  auto add = [&](const char* name, gfx::PassKind kind, auto&& setup) {
+    graph.add_pass(name, kind, setup, [](gfx::CommandList, gfx::RenderGraph&) {});
+  };
+  add("reset", gfx::PassKind::Transfer, [&](gfx::PassBuilder& b) {
+    b.write(filled, gfx::Access::TransferWrite);
+    b.write(plain, gfx::Access::TransferWrite);
+  });
+  add("trace", gfx::PassKind::Compute,
+      [&](gfx::PassBuilder& b) { b.write(traced, gfx::Access::ComputeWrite); });
+  add("motion", gfx::PassKind::Compute, [&](gfx::PassBuilder& b) {
+    b.read(traced, gfx::Access::ComputeRead);
+    b.write(motion, gfx::Access::ComputeWrite);
+  });
+  std::string error;
+  REQUIRE_MESSAGE(graph.compile(&error), error);
+  const PipelineStage readers = PipelineStage::ComputeShader | PipelineStage::FragmentShader;
+  auto has = [](MemoryAccess mask, MemoryAccess bits) { return (mask & bits) == bits; };
+  // reset: the fill of the kept buffer stands behind every compute and fragment read before it;
+  // the import that names nothing gives the same pass's other fill no barrier, as it always did.
+  REQUIRE(graph.pass_barrier_count(0) == 1);
+  CHECK(graph.pass_barrier(0, 0).src_stage == readers);
+  CHECK(has(graph.pass_barrier(0, 0).src_access, MemoryAccess::MemoryRead));
+  CHECK(has(graph.pass_barrier(0, 0).dst_access, MemoryAccess::TransferWrite));
+  // trace: a traced frame fills nothing, and its first write is the trace's own.
+  REQUIRE(graph.pass_barrier_count(1) == 1);
+  CHECK(graph.pass_barrier(1, 0).src_stage == readers);
+  CHECK(graph.pass_barrier(1, 0).dst_stage == PipelineStage::ComputeShader);
+  // motion: behind this frame's write of the visibility buffer, in the order declared, and then
+  // the motion buffer's own first write behind the frame before's reads of it.
+  REQUIRE(graph.pass_barrier_count(2) == 2);
+  CHECK(graph.pass_barrier(2, 0).src_stage == PipelineStage::ComputeShader);
+  CHECK(graph.pass_barrier(2, 1).src_stage == readers);
+  CHECK(has(graph.pass_barrier(2, 1).src_access, MemoryAccess::MemoryRead));
+  CHECK(graph.pass_barrier(2, 1).dst_stage == PipelineStage::ComputeShader);
+  CHECK(graph.stats().buffer_barriers == 4);
+  graph.reset();
 }
 
 // A skinned actor walking: each frame its tip joint bends further and the instance takes a step,
