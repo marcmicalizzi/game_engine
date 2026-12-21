@@ -194,6 +194,7 @@ bool SceneRenderer::request_settings(const ResolvedSettings& next, std::string* 
     swap_entries_.clear();
     swap_dropped_.clear();
   }
+  swap_failed_ = false;             // a change asked anew: what an earlier one failed is told
   if (ask.table == 0) return true;  // the drawn list again, or the pending one
   pending_settings_ = target;
   swap_dropped_ = dropped;
@@ -334,6 +335,7 @@ bool SceneRenderer::adopt_settings_swap(std::string* error) {
     pending_table_ = Pipelines{};
     swap_entries_.clear();
     swap_dropped_.clear();
+    swap_failed_ = true;  // the old settings draw, not the asked ones: the caller's to learn
     if (!swap_failed_said_) {
       swap_failed_said_ = true;
       ENGINE_LOG_WARN(log_renderer, "a settings change's pipelines failed; the old ones draw",
@@ -350,13 +352,18 @@ bool SceneRenderer::adopt_settings_swap(std::string* error) {
   ResolvedSettings before = resolved_;
   bool ok = scene_->fit_cascades(pending_settings_, error);
   if (ok && cascades != cascades_before && !make_cascade_blocks(cascades, error)) {
-    (void)scene_->fit_cascades(before, nullptr);  // back to the count the blocks are sized by
+    // Back to the count the blocks are sized by. Should that fail too, the scene keeps the new
+    // count and the blocks the old, so the maps go off: no pass sizes a write by a count the
+    // blocks do not hold (the invariant where `record_frame` reads the count).
+    if (!scene_->fit_cascades(before, nullptr)) resolved_.csm = false;
     ok = false;
   }
   if (!ok) {
-    // Nothing of the change is in: the old pipelines and the old room draw, and any later change
-    // is a rebuild (`swap_broken_`), since the book says the new list is drawn.
+    // None of the change's pipelines is in: the old ones draw in the old room, or, where the room
+    // could not be put back, with no maps; any later change is a rebuild (`swap_broken_`), since
+    // the book says the new list is drawn, and the caller learns of it (`settings_swap_failed`).
     swap_broken_ = true;
+    swap_failed_ = true;
     pending_table_.destroy(*device_);
     pending_table_ = Pipelines{};
     swap_entries_.clear();
@@ -366,9 +373,11 @@ bool SceneRenderer::adopt_settings_swap(std::string* error) {
   destroy_shadow_maps();
   copy_map_settings(resolved_, pending_settings_);
   if (!create_shadow_maps(error)) {
-    // No atlas to draw the maps into: the frames draw no maps (the cascades' room stays made).
+    // No atlas to draw the maps into: the new pipelines go in and the frames draw no maps (the
+    // cascades' room stays made at the new count, which the blocks hold).
     resolved_.csm = false;
     swap_broken_ = true;
+    swap_failed_ = true;
     ok = false;
   }
   // The new pipelines in by slot; the drawn ones into the pending table, which retires.

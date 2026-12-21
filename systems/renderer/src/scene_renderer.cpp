@@ -2050,6 +2050,7 @@ void SceneRenderer::destroy() noexcept {
   swap_runner_.reset();
   swap_.reset();
   swap_broken_ = false;
+  swap_failed_ = false;
   if (scene_ != nullptr) scene_->set_fact_gate(GpuScene::FactGate{});
   // A streamed world's changes since the last reset, once: what a run's changes cost the renderer
   // on the CPU and the GPU, which no per-frame record says whole.
@@ -4069,6 +4070,9 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     mask_tables.cluster_materials = scene.cluster_materials.address;
     mask_tables.attributes = scene.attributes.address;
   }
+  // R405's invariant: the cull and statistics blocks, `resolved_` and the scene agree on the count
+  // of cascades, or the maps are off (`resolved_.csm` false) and no pass sizes a write by it; a
+  // settings swap that cannot keep the three together turns the maps off (scene_renderer_swap.cpp).
   const u32 cascade_runs = csm ? scene.shadow_cascades() : 0u;
   if (!cull_instances_->prepare(*device_, frames_, cull_instances_tunable() && settings.cull, views,
                                 cascade_runs, cull_retest_tunable() && occlusion, instance_count,

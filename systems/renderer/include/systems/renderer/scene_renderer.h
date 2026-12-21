@@ -1361,6 +1361,10 @@ class SceneRenderer {
   void finish_settings_swap();
   gfx::PipelineSwapState settings_swap_state() const noexcept;
   u64 settings_swaps() const noexcept;  // changes swapped in since the load
+  // The last asked change was not put in whole (its pipelines failed, or its room or atlas could
+  // not be made), so the settings drawn are not the asked ones: the caller rebuilds, as for a
+  // change the swap does not make. A plain read of a flag the frame's start sets.
+  bool settings_swap_failed() const noexcept { return swap_failed_; }
 
  private:
   struct Pipelines {
@@ -1700,6 +1704,7 @@ class SceneRenderer {
   std::string swap_error_;  // the maker's
   bool swap_failed_said_ = false;
   bool swap_broken_ = false;  // a change's room could not be made: every later change rebuilds
+  bool swap_failed_ = false;  // the last asked change is not what draws (`settings_swap_failed`)
   u64 swap_clock_skip_ = 0;   // frames `finish_settings_swap`'s waits completed, on the swap's clock
 
   const gfx::Device* device_ = nullptr;
