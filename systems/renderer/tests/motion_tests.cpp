@@ -22,6 +22,7 @@
 #include <domain/anim/skeleton.h>
 #include <domain/geometry/cluster.h>
 #include <domain/geometry/cluster_lod.h>
+#include <domain/geometry/stress_mesh.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/flora_motion.h>
 #include <domain/gfx/motion.h>
@@ -1206,6 +1207,126 @@ TEST_CASE("motion: no frame in flight rewrites the bones last frame's are read f
   }
   bones_by_place(gpu.device, 2);
   bones_by_place(gpu.device, 3);
+}
+
+// The pose weights (R419's third table): a morphed instance's pose half is written each frame
+// into the region of the frame's place, and its record's `weights` word names that region, so the
+// next frame's second pool write reads it as last frame's. The static half is the scene's and no
+// frame writes it, so a recording shows as the one region whose pose half changed.
+namespace {
+
+// The morph sphere of `geometry::stress_mesh.h` as a one-instance `SceneData`, with its channels:
+// `renderer_tests.cpp`'s `make_morph_scene` and `morph_rig`, which are local to that file.
+bool make_morph_ball(const geometry::MorphFixtureMesh& source, SceneData& out,
+                     std::string& error) {
+  geometry::AttributeSource attributes;
+  attributes.normals = std::span<const Vec3>(source.normals.data(), source.normals.size());
+  attributes.uvs = std::span<const Vec2>(source.uvs.data(), source.uvs.size());
+  attributes.morph =
+      std::span<const geometry::MorphChannelSource>(source.morph.data(), source.morph.size());
+  if (!geometry::build_cluster_lod(
+          std::span<const Vec3>(source.positions.data(), source.positions.size()),
+          std::span<const u32>(source.indices.data(), source.indices.size()),
+          geometry::ClusterLodOptions{}, out.lod, &error, attributes)) {
+    return false;
+  }
+  geometry::ClusterMeshPart part;
+  part.cluster_count = out.lod.mesh.clusters.size();
+  part.leaf_cluster_count = out.lod.level_cluster_counts[0];
+  part.quant_origin = out.lod.mesh.quant_origin;
+  part.quant_scale = out.lod.mesh.quant_scale;
+  part.morph_channel_count = out.lod.mesh.morph_channels.size();
+  out.parts.push_back(part);
+  SourceMesh mesh_source;
+  mesh_source.part_material.push_back(-1);
+  mesh_source.part_of_cluster.resize(part.cluster_count, 0u);
+  out.sources.push_back(std::move(mesh_source));
+  gfx::InstanceDesc instance{};
+  gfx::set_instance_transform(instance, Mat4::identity());
+  instance.first_pair = 0;
+  out.pair_count = part.cluster_count;
+  out.instances.push_back(instance);
+  out.instance_joints.push_back(0u);
+  update_scene_bounds(out);
+  return true;
+}
+
+// The morph sphere with its pose weights a step further each frame for `k_frames` frames at
+// `in_flight` frames in flight: each recording's write of the pose half lands in the region of the
+// place the renderer said it would write, and with one recording a frame that is neither of the
+// two regions before it.
+void weights_by_place(const gfx::Device& device, u32 in_flight) {
+  CAPTURE(in_flight);
+  ScopedTunable inputs("renderer.reconstruction.inputs", "true");
+  geometry::MorphFixtureOptions options;
+  options.segments = 48;
+  options.rings = 24;
+  options.channels = 4;
+  options.falloff = 0.4f;
+  options.amplitude = 0.25f;
+  geometry::MorphFixtureMesh source;
+  geometry::build_morph_sphere(options, source);
+  Rig rig;
+  REQUIRE_MESSAGE(make_morph_ball(source, rig.data, rig.error), rig.error);
+  REQUIRE_MESSAGE(rig.finish(device, plain_settings(), in_flight), rig.error);
+  REQUIRE(rig.resolved.deform_pass);
+  REQUIRE(rig.renderer.frames_in_flight() == in_flight);
+  REQUIRE(rig.scene.morphed());
+  REQUIRE_FALSE(rig.scene.skinned());
+  REQUIRE(rig.scene.morph_weights.mapped != nullptr);
+  const u32 channels = rig.scene.morph_channel_count();
+  REQUIRE(channels == 4u);
+  const u64 region = rig.scene.morph_weight_floats() * sizeof(f32);
+  REQUIRE(region >= u64{2} * channels * sizeof(f32));  // two halves a record
+  REQUIRE(rig.scene.morph_weights.size >= region * FramePlaces::k_places);
+  MESSAGE("pose weights: " << region << " bytes a region, " << rig.scene.morph_weights.size
+                           << " in the buffer, " << channels << " channels");
+  const Camera camera =
+      orbit_camera_at(rig.data.center, rig.data.radius, 6.0f, radians(90.0f), k_orbit_pitch);
+  constexpr u32 k_frames = 8;
+  u32 written[k_frames] = {};
+  u64 recordings[k_frames] = {};
+  Vector<u8> before(static_cast<u32>(region * FramePlaces::k_places));
+  Vector<f32> pose(channels, 0.0f);
+  u32 held = 0;
+  for (u32 k = 0; k < k_frames; ++k) {
+    CAPTURE(k);
+    // No two frames' spans alike, so a region's bytes change whenever a recording writes it.
+    for (u32 c = 0; c < channels; ++c)
+      pose[c] = 0.05f * static_cast<f32>(k + 1) + 0.01f * static_cast<f32>(c);
+    FrameDesc frame;
+    frame.camera = camera;
+    frame.morph_weights = std::span<const f32>(pose.data(), pose.size());
+    frame.frame_index = k;
+    frame.history_reset = k == 0;
+    std::memcpy(before.data(), rig.scene.morph_weights.mapped, before.size());
+    const FramePlace told = rig.renderer.frame_places().write();
+    const u64 commits = rig.renderer.frame_places().commits();
+    std::string why;
+    REQUIRE_MESSAGE(rig.renderer.render_offscreen(frame, &why), why);
+    recordings[k] = rig.renderer.frame_places().commits() - commits;
+    REQUIRE(recordings[k] >= 1);
+    written[k] = regions_written(rig.scene.morph_weights, region, before);
+    // Where the renderer said the recordings would write, and nowhere else: by the place.
+    CHECK(written[k] == places_told(told, recordings[k]));
+    if (k >= 1) CHECK(rig.renderer.motion_reads_last_inputs() == (in_flight < 3));
+    if (k < 2 || recordings[k] != 1 || recordings[k - 1] != 1 || recordings[k - 2] != 1) continue;
+    CHECK((written[k] & written[k - 1]) == 0u);  // what the frame in flight reads as its own
+    CHECK((written[k] & written[k - 2]) == 0u);  // and what its second write reads as last frame's
+    ++held;
+  }
+  CHECK(held >= 4u);  // a frame is one recording once the first frames' growth is over
+}
+
+}  // namespace
+
+TEST_CASE("motion: no frame in flight rewrites the pose weights last frame's are read from") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  weights_by_place(gpu.device, 2);
 }
 
 #if ENGINE_RENDERER_TESTS_FLORA
