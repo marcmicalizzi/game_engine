@@ -293,6 +293,52 @@ TEST_CASE("water channel: the bed's clasts are both named or neither, and never 
   negative.bed_sigma_m = -0.01f;
   negative.bed_grain_m = 0.1f;
   refused(negative, "must not be negative");
+  // A grain with no relief is a smooth bed (W172's default bed: how a scene says none), read.
+  scene::WaterChannel smooth = channel_fixture::step();
+  smooth.bed_grain_m = 0.1f;
+  CHECK_MESSAGE(water::read_channel(smooth, out, &why), why);
+}
+
+// **The default bed and the smooth one** (visibility_resolve.h, `gfx::water_channel_bed`; the GPU
+// scene's one caller): a channel that names its clasts draws them as named whatever the default; a
+// smooth bed (a grain, no relief) leaves the material's bytes as a channel's with no relief, with
+// the default bed on or off; a channel that names neither takes the default bed when it is on, the
+// relief bit and the two numbers, and with it off keeps its bytes. Held with no device: the
+// material's bytes are all the bed gives the resolve.
+TEST_CASE("water channel: a channel naming no bed takes the default one, a smooth bed none") {
+  gfx::WaterShading shading;
+  gfx::ResolveMaterial plain{};
+  gfx::set_water_material(plain, shading);
+  plain.flags |= gfx::k_material_water_channel;
+  const auto material_of = [&](f32 sigma, f32 grain, bool default_bed) {
+    gfx::ResolveMaterial m = plain;
+    const gfx::WaterChannelBed bed = gfx::water_channel_bed(sigma, grain, default_bed);
+    (void)gfx::set_water_channel_relief(m, bed.sigma_m, bed.grain_m);
+    return m;
+  };
+  for (u32 pass = 0; pass < 2; ++pass) {
+    const bool default_bed = pass == 1;
+    INFO(std::string(default_bed ? "default bed on" : "default bed off"));
+    const gfx::ResolveMaterial smooth = material_of(0.0f, 0.1f, default_bed);
+    CHECK(std::memcmp(&smooth, &plain, sizeof(plain)) == 0);
+    const gfx::ResolveMaterial named = material_of(0.03f, 0.08f, default_bed);
+    CHECK((named.flags & gfx::k_material_water_relief) != 0);
+    CHECK(named.uv_offset.x == 0.03f);
+    CHECK(named.uv_offset.y == 0.08f);
+    const gfx::ResolveMaterial none = material_of(0.0f, 0.0f, default_bed);
+    const bool relief = (none.flags & gfx::k_material_water_relief) != 0;
+    CHECK(relief == default_bed);
+    if (default_bed) {
+      CHECK(none.uv_offset.x == gfx::k_water_channel_bed_sigma_m);
+      CHECK(none.uv_offset.y == gfx::k_water_channel_bed_grain_m);
+    } else {
+      CHECK(std::memcmp(&none, &plain, sizeof(plain)) == 0);
+    }
+  }
+  // The build's own default, whichever it is, is one of the two passes above.
+  const gfx::WaterChannelBed built = gfx::water_channel_bed(0.0f, 0.0f);
+  const bool takes_default = built.sigma_m > 0.0f;
+  CHECK(takes_default == gfx::k_water_channel_default_bed);
 }
 
 TEST_CASE("water channel: a bed's clasts mark only a channel's water, and none keeps its bytes") {
@@ -573,7 +619,9 @@ TEST_CASE("water channel: a bed's clasts break the riffle's surface and nothing 
   const std::string plain = tmp.file("plain.json");
   const std::string zero = tmp.file("zero.json");
   const std::string boulders = tmp.file("boulders.json");
-  REQUIRE(write_brook(plain, "", ground));
+  // W172's default bed: `plain` says a smooth bed (a grain, no relief), which draws the mirror
+  // whatever the default; `zero` names none, the default bed's.
+  REQUIRE(write_brook(plain, R"(, "bed_sigma_m": 0, "bed_grain_m": 0.08)", ground));
   REQUIRE(write_brook(zero, R"(, "bed_sigma_m": 0, "bed_grain_m": 0)", ground));
   // A gravel bed, 4 cm rms decorrelating over 8 cm (write_brook has what it stands).
   REQUIRE(write_brook(boulders, R"(, "bed_sigma_m": 0.04, "bed_grain_m": 0.08)", ground));
@@ -670,9 +718,12 @@ TEST_CASE("water channel: a bed's clasts break the riffle's surface and nothing 
   REQUIRE(shots[0].channel != ~0u);
   REQUIRE(a.color.size() == shots[1].frame.color.size());
   REQUIRE(a.color.size() == shots[2].frame.color.size());
-  // **Off is today**: a block that names its clasts as zero is the block that names none, byte
-  // for byte (the reader, the packing and the branch all take 0 as none).
-  CHECK(std::equal(a.color.begin(), a.color.end(), shots[1].frame.color.begin()));
+  // **A smooth bed is today's**, and a block that names no bed is it while the default bed is off
+  // (`gfx::k_water_channel_default_bed`), byte for byte; with the default on, the block that names
+  // none draws the default bed, so its picture is not the smooth one.
+  const bool same_as_smooth =
+      std::equal(a.color.begin(), a.color.end(), shots[1].frame.color.begin());
+  CHECK(same_as_smooth == !gfx::k_water_channel_default_bed);
   // **On**: the channel's pixels move and no other pixel does (a channel's sheet casts no shadow
   // and stops no ray, S108; nothing else reads its material's two slots). And the surface is
   // broken: the summed difference in luma between horizontal neighbours grows, since a mirror of

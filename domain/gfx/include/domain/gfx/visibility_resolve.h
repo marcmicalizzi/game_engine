@@ -830,6 +830,32 @@ inline bool set_water_channel_relief(ResolveMaterial& material, f32 bed_sigma_m,
   material.flags |= k_material_water_relief;
   return true;
 }
+// **A channel's bed when its scene names none** (W172; water.md, "The surface over the clasts").
+// A channel that names either number draws as named: both positive, its clasts; `bed_sigma_m` 0
+// with a positive `bed_grain_m`, a bed of that grain lying flat — the way a scene says a smooth bed,
+// drawn as before W172. A channel that names neither (both 0, the schema's defaults) takes the
+// default bed when `k_water_channel_default_bed` is set: 5 cm of relief over a 10 cm grain, the
+// cobble-gravel bed the page works its riffle on (its numbers are a choice, not a measurement:
+// the page says what was and was not read for them). Unset, it draws as before.
+inline constexpr f32 k_water_channel_bed_sigma_m = 0.05f;
+inline constexpr f32 k_water_channel_bed_grain_m = 0.1f;
+inline constexpr bool k_water_channel_default_bed = false;
+struct WaterChannelBed {
+  f32 sigma_m = 0.0f;
+  f32 grain_m = 0.0f;
+};
+inline WaterChannelBed water_channel_bed(f32 bed_sigma_m, f32 bed_grain_m,
+                                         bool default_bed = k_water_channel_default_bed) noexcept {
+  WaterChannelBed bed;
+  if (bed_sigma_m > 0.0f || bed_grain_m > 0.0f) {
+    bed.sigma_m = bed_sigma_m;
+    bed.grain_m = bed_grain_m;
+  } else if (default_bed) {
+    bed.sigma_m = k_water_channel_bed_sigma_m;
+    bed.grain_m = k_water_channel_bed_grain_m;
+  }
+  return bed;
+}
 
 // `k_material_water_plunge`: the water body has **falls landing in it** (docs/subsystems/water.md,
 // "The plunge"; roadmap S98): the entry after its next one — after the spectrum's

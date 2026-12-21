@@ -5194,10 +5194,12 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
         // A channel (water.md, "Channels"; S96): its UV.x is the flow phase.
         if (water && data_->mesh_info[m].water->channel) {
           material.flags |= gfx::k_material_water_channel;
-          // Its bed's clasts, where the scene names them (water.md, "The surface over the
-          // clasts"; W172); a channel that names none keeps its bytes.
-          const scene::WaterChannel& bed = data_->mesh_info[m].water->channel_source;
-          (void)gfx::set_water_channel_relief(material, bed.bed_sigma_m, bed.bed_grain_m);
+          // Its bed's clasts, as the scene names them or the default bed where it names none
+          // (water.md, "The surface over the clasts"; W172: `gfx::water_channel_bed`).
+          const scene::WaterChannel& source = data_->mesh_info[m].water->channel_source;
+          const gfx::WaterChannelBed bed =
+              gfx::water_channel_bed(source.bed_sigma_m, source.bed_grain_m);
+          (void)gfx::set_water_channel_relief(material, bed.sigma_m, bed.grain_m);
         }
         // A body drawn from a live state (water.md, "A body drawn from the live state"; R265).
         if (water && !data_->mesh_info[m].water->channel &&
