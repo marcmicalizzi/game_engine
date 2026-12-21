@@ -18,6 +18,8 @@
 #include <domain/gfx/device.h>
 #include <domain/gfx/resources.h>
 #include <systems/renderer/capture.h>
+#include <systems/renderer/frame_places.h>
+#include <systems/renderer/frame_step.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_renderer.h>
@@ -27,6 +29,7 @@
 #include <test_temp_dir.h>
 
 #include <cmath>
+#include <cstring>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -300,6 +303,136 @@ void agree(State state, const std::string& name, u32 min_share) {
 
 TEST_CASE("water live body: the rasterizers and the ray path agree on a wet grid") {
   agree(State::Clear, "clear", 10);
+}
+
+// R420 (renderer.md, "The frame's place"): a host that writes a live body's depths on the CPU
+// each frame, as engine-view does under the switch for looking, keeps a plane for each frame
+// place and points that place's grid copy at it. The next frame's second pool write reads the
+// plane through last frame's grid copy, so a plane kept by frame slot is written under that read
+// at two frames in flight. No clock decides this case: a frame step of the test's own writes the
+// plane of the place it is handed, and over eight frames the plane a recording writes is the one
+// the renderer named and neither of the two the frames before wrote.
+namespace {
+
+struct PlaneStep {
+  const GpuScene* scene = nullptr;
+  gfx::BufferResource planes[FramePlaces::k_places];
+  gfx::BufferResource bed;
+  f32 depth_m = 0.3f;
+  u32 written = 0;  // a bit a plane, since the case cleared it
+  u32 calls = 0;
+};
+
+bool plane_step(const FrameStepContext& context, void* user, std::string* error) {
+  PlaneStep& step = *static_cast<PlaneStep*>(user);
+  const u32 place = context.place.index();
+  f32* plane = static_cast<f32*>(step.planes[place].mapped);
+  for (u32 c = 0; c < k_nx * k_nz; ++c) plane[c] = step.depth_m;
+  step.written |= 1u << place;
+  ++step.calls;
+  if (step.scene->set_water_live_source(0, step.planes[place].address, step.bed.address,
+                                        context.place))
+    return true;
+  if (error != nullptr) *error = "the test's plane step found no live body";
+  return false;
+}
+
+}  // namespace
+
+TEST_CASE("water live body: no frame in flight rewrites the plane last frame's is read from") {
+  const test::TempDir tmp("water_live_body_place");
+  REQUIRE(tmp.ok());
+  gfx::Device device;
+  std::string error;
+  if (!device.create(gfx::DeviceOptions{}, &error)) {
+    MESSAGE("renderer unavailable here: " << error);
+    return;
+  }
+  if (!device.features().buffer_int64_atomics) {
+    MESSAGE("no 64-bit buffer atomics here");
+    device.destroy();
+    return;
+  }
+  const std::string path = tmp.file("scene.json");
+  {
+    std::ofstream file(path, std::ios::binary);
+    file << k_scene;
+  }
+  SceneDesc desc;
+  REQUIRE_MESSAGE(read_scene_file(path, desc, error), error);
+  desc.ddc = tmp.file("ddc");
+  SceneData data;
+  REQUIRE_MESSAGE(load_scene(desc, data, error), error);
+  RenderSettings settings;
+  settings.shadows = ShadowMode::Off;
+  ResolvedSettings resolved;
+  resolve_settings(settings, device.features(), &data, resolved);
+  const RenderAvailability availability = check_availability(resolved, device.features());
+  if (availability != RenderAvailability::Ok) {
+    MESSAGE("not drawn here: " << unavailable_reason(availability, device));
+    device.destroy();
+    return;
+  }
+  PlaneStep step;
+  const u64 bytes = u64{k_nx} * k_nz * sizeof(f32);
+  constexpr gfx::BufferUsage k_usage =
+      gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress;
+  REQUIRE_MESSAGE(gfx::create_buffer(device, bytes, k_usage, true, step.bed, &error), error);
+  std::memset(step.bed.mapped, 0, bytes);
+  for (gfx::BufferResource& plane : step.planes) {
+    REQUIRE_MESSAGE(gfx::create_buffer(device, bytes, k_usage, true, plane, &error), error);
+    std::memset(plane.mapped, 0, bytes);
+  }
+  MESSAGE("depth planes: " << bytes << " bytes a place, " << FramePlaces::k_places << " places");
+  {
+    GpuScene scene;
+    REQUIRE_MESSAGE(scene.create(device, data, resolved, &error), error);
+    REQUIRE(scene.water_live_count() == 1);
+    step.scene = &scene;
+    SceneRenderer renderer;
+    SceneRenderer::Desc rd;
+    rd.width = k_width;
+    rd.height = k_height;
+    rd.frames_in_flight = 2;
+    REQUIRE_MESSAGE(renderer.create(device, scene, resolved, rd, &error), error);
+    REQUIRE_MESSAGE(renderer.add_frame_step(plane_step, nullptr, &step, "test planes", &error),
+                    error);
+    constexpr u32 k_frames = 8;
+    u32 written[k_frames] = {};
+    u64 recordings[k_frames] = {};
+    u32 held = 0;
+    for (u32 k = 0; k < k_frames; ++k) {
+      CAPTURE(k);
+      FrameDesc frame;
+      frame.camera.position = WorldPos{9.0, 5.0, 10.0};
+      frame.camera.target = WorldPos{-2.0, 0.2, 0.0};
+      frame.frame_index = k;
+      step.depth_m = 0.2f + 0.02f * static_cast<f32>(k);
+      step.written = 0;
+      const u32 calls = step.calls;
+      const FramePlace told = renderer.frame_places().write();
+      const u64 commits = renderer.frame_places().commits();
+      REQUIRE_MESSAGE(renderer.render_offscreen(frame, &error), error);
+      recordings[k] = renderer.frame_places().commits() - commits;
+      REQUIRE(recordings[k] >= 1);
+      REQUIRE(step.calls - calls == recordings[k]);  // the step is called once a recording
+      written[k] = step.written;
+      u32 expected = 0;
+      for (u64 r = 0; r < recordings[k] && r < FramePlaces::k_places; ++r)
+        expected |= 1u << ((told.index() + static_cast<u32>(r)) % FramePlaces::k_places);
+      // The step was handed the place the renderer's own tables were written in.
+      CHECK(written[k] == expected);
+      if (k < 2 || recordings[k] != 1 || recordings[k - 1] != 1 || recordings[k - 2] != 1) continue;
+      CHECK((written[k] & written[k - 1]) == 0u);  // what the frame in flight reads as its own
+      CHECK((written[k] & written[k - 2]) == 0u);  // and what its second write reads as last frame's
+      ++held;
+    }
+    CHECK(held >= 4u);  // a frame is one recording once the first frames' growth is over
+    renderer.destroy();  // waits for the device: no frame reads a plane after this
+  }
+  for (gfx::BufferResource& plane : step.planes) gfx::destroy_buffer(device, plane);
+  gfx::destroy_buffer(device, step.bed);
+  device.destroy();
 }
 
 TEST_CASE("water live body: the rasterizers and the ray path agree across a front") {

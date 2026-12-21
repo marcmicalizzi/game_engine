@@ -8695,7 +8695,12 @@ in flight ("motion: no frame in flight rewrites the bones last frame's are read 
 holds that the second write is given last frame's table at two and never at three), and in
 `systems/water`'s `lifted_tail_tests.cpp` one lifted pool's clock words in the deform table
 ("water: no frame in flight rewrites the lifted body's clock last frame's is read from"): each
-frame's write lands in the named region and in neither of the two regions before it.
+frame's write lands in the named region and in neither of the two regions before it. **A host's
+own region** (R420) is held in `systems/water`'s `live_body_scene_tests.cpp` by a frame step of
+the test's own, which writes a depth plane of the place it is handed and points a grid body at it
+("water live body: no frame in flight rewrites the plane last frame's is read from"): the plane a
+recording writes is the place the renderer named and neither of the two before it, which a step
+keyed by `FrameStepContext::slot` fails at two frames in flight.
 
 ## Sampling over time: the accumulation
 
