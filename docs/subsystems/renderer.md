@@ -6425,7 +6425,9 @@ growing by the tiles' clusters and nothing else moving, `statistics` refused by 
 the bits kept across two hand-offs, the ids word for word under both on the rasterized and the
 traced path, the hand-off's drawn count after each hand-off, and the ground under traced shadows
 lifted where a far tree's shadow was and never darkened, over the held tiles as well (the ring's own
-ground, told by each pixel's terrain cluster and that cluster's centre on the CPU).
+ground, told by each pixel's terrain triangle, from the id's cluster and triangle words, and that
+triangle's centroid on the CPU, to a 4 m quad), once the case has found such ground in view and a
+shadow on it under `off`, each asserted apart as the claim's premise.
 
 **The derived-data entry.** Each far tile is `<ddc>/far_forest/<key>.far` (`k_far_forest_version`), **A hit names only its tile's parts** (T194): every cluster's part index is compared with the tile's part count as it is; the count of parts used was `p + 1`, which wrapped to 0 for an index of 0xFFFFFFFF and took the entry as a hit ("far forest hostile: a cached tile naming a part past its tile's is rebuilt"). **And its clusters stay in its streams** (T198, the class T187 mended for `.clusters` files): a cluster whose vertex or triangle run leaves its stream, a triangle naming a vertex its cluster lacks, or a quantized stream that is not three coordinates a vertex (with its one pad word) makes the entry a miss, built again ("far forest hostile: a cached tile whose cluster leaves its streams is rebuilt").
 its DAG's streams and the part of every cluster, keyed by the version, the tile, the world's tile

@@ -652,9 +652,9 @@ struct StandView {
   Vector<u32> tile_flags;     // each far tile's instance flags after the hand-offs below
   Vector<u32> far_instances;  // each far tile's instance
   u32 prefix = 0;             // the load's instances: the terrain and the far tiles
-  // Per cluster of the scene: 1 where it is a terrain cluster whose centre lies over a held tile,
-  // by the terrain instance's cell and 3x4 on the CPU, so a ground pixel's tile is its cluster's.
-  Vector<u8> near_cluster;
+  // Per pixel of the picture: 1 where it is terrain whose triangle's centroid lies over a held
+  // tile, by the id's cluster and triangle words and the instance's cell and 3x4 on the CPU.
+  Vector<u8> near_pixel;
 };
 
 StandView draw_stand(const gfx::Device& device, const test::TempDir& tmp, const char* light,
@@ -717,34 +717,53 @@ StandView draw_stand(const gfx::Device& device, const test::TempDir& tmp, const 
     out.far_instances.push_back(tile.instance);
   }
   out.prefix = data.instances.size();
-  // The terrain's clusters over the held tiles, by centre: the prefix's instances that are not a
-  // far tile are the terrain alone in this scene, placed by their cell and 3x4 like any instance.
+  // The ground over the held tiles, by pixel: a terrain pixel's triangle (the id's cluster word,
+  // the scene's cluster index, and its triangle word, motion_tests.cpp's reading) has its
+  // centroid over a held tile, placed by the instance's cell and 3x4 like any instance; the
+  // prefix's instances that are not a far tile are the terrain alone in this scene. A quad is 4 m
+  // here, so the split is to a triangle, not to a cluster as large as a tile.
   const f64 tile_m = static_cast<f64>(data.world.tile_size);
-  out.near_cluster.assign(data.lod.mesh.clusters.size(), u8{0});
-  for (u32 i = 0; i < data.instances.size(); ++i) {
+  const geometry::ClusterMesh& merged = data.lod.mesh;
+  out.near_pixel.assign(k_w * k_h, u8{0});
+  for (u32 px = 0; px < k_w * k_h; ++px) {
+    const u32* id = &out.view.frame.ids[u64{px} * k_id_words];
+    if (id[0] >= data.instances.size()) continue;  // nothing, or the tail
     bool far_tile = false;
     for (const u32 f : out.far_instances)
-      far_tile = far_tile || f == i;
+      far_tile = far_tile || f == id[0];
     if (far_tile) continue;
-    const gfx::InstanceDesc& placed = data.instances[i];
+    const gfx::InstanceDesc& placed = data.instances[id[0]];
+    if (placed.mesh >= data.parts.size()) continue;
     const geometry::ClusterMeshPart& part = data.parts[placed.mesh];
-    for (u32 c = part.first_cluster; c < part.first_cluster + part.cluster_count; ++c) {
-      const Vec3 m = data.lod.mesh.clusters[c].center;
-      const Vec4& rx = placed.rows[0];
-      const Vec4& rz = placed.rows[2];
-      const f64 x = static_cast<f64>(placed.cell.x) * k_world_cell_m +
-                    static_cast<f64>(rx.x) * static_cast<f64>(m.x) +
-                    static_cast<f64>(rx.y) * static_cast<f64>(m.y) +
-                    static_cast<f64>(rx.z) * static_cast<f64>(m.z) + static_cast<f64>(rx.w);
-      const f64 z = static_cast<f64>(placed.cell.z) * k_world_cell_m +
-                    static_cast<f64>(rz.x) * static_cast<f64>(m.x) +
-                    static_cast<f64>(rz.y) * static_cast<f64>(m.y) +
-                    static_cast<f64>(rz.z) * static_cast<f64>(m.z) + static_cast<f64>(rz.w);
-      const i32 tx = static_cast<i32>(std::floor(x / tile_m));
-      const i32 tz = static_cast<i32>(std::floor(z / tile_m));
-      for (const auto& [hx, hz] : held) {
-        if (hx == tx && hz == tz) out.near_cluster[c] = 1;
+    if (id[1] < part.first_cluster || id[1] - part.first_cluster >= part.cluster_count) continue;
+    const geometry::ClusterDesc& cluster = merged.clusters[id[1]];
+    if (id[2] >= cluster.triangle_count) continue;
+    const u32 packed = merged.triangles[cluster.triangle_offset + id[2]];
+    f64 m[3] = {0.0, 0.0, 0.0};
+    bool inside = true;
+    for (u32 k = 0; k < 3; ++k) {
+      const u32 v = cluster.vertex_offset + geometry::ClusterMesh::unpack(packed, k);
+      if (v >= merged.vertices.size()) {
+        inside = false;
+        break;
       }
+      m[0] += static_cast<f64>(merged.vertices[v].x) / 3.0;
+      m[1] += static_cast<f64>(merged.vertices[v].y) / 3.0;
+      m[2] += static_cast<f64>(merged.vertices[v].z) / 3.0;
+    }
+    if (!inside) continue;
+    const Vec4& rx = placed.rows[0];
+    const Vec4& rz = placed.rows[2];
+    const f64 x = static_cast<f64>(placed.cell.x) * k_world_cell_m +
+                  static_cast<f64>(rx.x) * m[0] + static_cast<f64>(rx.y) * m[1] +
+                  static_cast<f64>(rx.z) * m[2] + static_cast<f64>(rx.w);
+    const f64 z = static_cast<f64>(placed.cell.z) * k_world_cell_m +
+                  static_cast<f64>(rz.x) * m[0] + static_cast<f64>(rz.y) * m[1] +
+                  static_cast<f64>(rz.z) * m[2] + static_cast<f64>(rz.w);
+    const i32 tx = static_cast<i32>(std::floor(x / tile_m));
+    const i32 tz = static_cast<i32>(std::floor(z / tile_m));
+    for (const auto& [hx, hz] : held) {
+      if (hx == tx && hz == tz) out.near_pixel[px] = 1;
     }
   }
   renderer.destroy();
@@ -817,10 +836,15 @@ TEST_CASE(
   u32 dark_lit = 0;
   u32 lifted = 0;
   u32 darkened = 0;
-  // Near ground: terrain pixels whose cluster (the id's second word) lies over a held tile, which
-  // the tail draws; a far tile's shadow there is the row's case, a far stand darkening the ring.
-  REQUIRE(off.near_cluster.size() == lit.near_cluster.size());
+  // Near ground: terrain pixels whose triangle lies over a held tile, which the tail draws; a far
+  // tile's shadow there is the row's case, a far stand darkening the ring. The premise first: the
+  // picture has such ground (the ids are both arms', so `off`'s marks serve both).
+  REQUIRE(off.near_pixel.size() == u64{k_w} * k_h);
   u32 near_ground = 0;
+  for (u32 px = 0; px < k_w * k_h; ++px)
+    near_ground += off.near_pixel[px] != 0 && terrain_pixel(off, px) ? 1u : 0u;
+  REQUIRE_MESSAGE(near_ground > 0, "premise: no terrain triangle over the held tiles is in view");
+  u32 dark_off_near = 0;
   u32 lifted_near = 0;
   u32 darkened_near = 0;
   for (u32 px = 0; px < k_w * k_h; ++px) {
@@ -832,23 +856,25 @@ TEST_CASE(
     dark_lit += b == 0 ? 1u : 0u;
     lifted += a == 0 && b != 0 ? 1u : 0u;
     darkened += a != 0 && b == 0 ? 1u : 0u;
-    const u32 cluster = off.view.frame.ids[u64{px} * k_id_words + 1];
-    if (cluster >= off.near_cluster.size() || off.near_cluster[cluster] == 0) continue;
-    ++near_ground;
+    if (off.near_pixel[px] == 0) continue;
+    dark_off_near += a == 0 ? 1u : 0u;
     lifted_near += a == 0 && b != 0 ? 1u : 0u;
     darkened_near += a != 0 && b == 0 ? 1u : 0u;
   }
   MESSAGE("ground pixels " << ground << ": shadowed " << dark_off << " under off, " << dark_lit
                            << " under untraced; lifted " << lifted << ", darkened " << darkened
-                           << "; over the held tiles " << near_ground << ", lifted " << lifted_near
-                           << ", darkened " << darkened_near);
+                           << "; over the held tiles " << near_ground << ", shadowed under off "
+                           << dark_off_near << ", lifted " << lifted_near << ", darkened "
+                           << darkened_near);
   CHECK(ground > 1000);
   CHECK(lifted > 0);      // a far tree's traced shadow was there under off
   CHECK(darkened == 0);   // and taking casters away never adds a shadow
   CHECK(dark_lit < dark_off);
-  CHECK(near_ground > 0);
-  CHECK(lifted_near > 0);  // a far tile's shadow on the ring's ground under off, gone untraced
   CHECK(darkened_near == 0);
+  // The premise of the near claim: some shadow on the ring's ground under off (a far tree's or a
+  // held tile's own). Without it the scatter put no shadow there, and the claim cannot be read.
+  REQUIRE_MESSAGE(dark_off_near > 0, "premise: no shadow on the held tiles' ground under off");
+  CHECK(lifted_near > 0);  // a far tile's shadow on the ring's ground under off, gone untraced
 }
 
 TEST_CASE("far forest: under stand_light=untraced the ray path's camera rays still meet the tiles") {
