@@ -26,8 +26,8 @@ worktree went from about half an hour to three minutes ([Measured times](#with-t
 The first run after a change to the toolchain or a compile flag is still a cold one, for the
 machine; [Scheduling](#scheduling-warm-early-one-at-a-time) says how to keep that off the critical path.
 
-It does **not** replace `ci.yml`: the workflow is still what gates a push, and the self-hosted GPU
-runners ([self-hosted runners](self-hosted-runners.md)) are still the only machines that execute a
+It does **not** replace `ci.yml`: the workflow is still what builds a fresh checkout on machines
+nobody here set up ([the hosted jobs](hosted-ci.md)), and a container has no GPU, so it executes no
 shader. This is the compiler-and-CPU half of the gate, moved to where the work happens.
 
 ## The command

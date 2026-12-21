@@ -373,6 +373,14 @@ if(ENGINE_PWSH)
   endfunction()
   cmake_language(DEFER CALL _engine_register_gate_scenarios)
 
+  # What a hosted job's public annotations say of a red build or suite (tools/ci/annotate-failure.ps1,
+  # docs/ci/hosted-ci.md), over logs written in the test.
+  add_test(NAME tools.annotate_failure
+    COMMAND "${ENGINE_PWSH}" -NoProfile -ExecutionPolicy Bypass
+            -File "${CMAKE_SOURCE_DIR}/tools/ci/annotate-failure.Tests.ps1"
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+  set_tests_properties(tools.annotate_failure PROPERTIES LABELS "tools")
+
   # The disk-write reporter's arithmetic (T185) over canned counter samples: no counter is read.
   add_test(NAME tools.disk_writes
     COMMAND "${ENGINE_PWSH}" -NoProfile -ExecutionPolicy Bypass

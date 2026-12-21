@@ -7,9 +7,12 @@ on:
     branches: [main]
   pull_request:
 
+# A new push to a pull request replaces its run. On main a run finishes: of the 40 runs before
+# 2026-12-21, 23 were cancelled by the next push, and the sanitizer job takes two to three hours,
+# so main often had no verdict. GitHub keeps one waiting run a group, the newest.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # The documentation diff gate (AGENTS.md, "Documentation moves with the code"): a change to an
@@ -63,12 +66,33 @@ jobs:
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
+      # What a job says to a reader who is not signed in is its annotations, never its log, so the
+      # build and the suite keep their output in a file, and a step after them says which build step or
+      # test failed (tools/ci/annotate-failure.ps1; docs/ci/hosted-ci.md). `exit $LASTEXITCODE` is
+      # the program's own code, which the pipe would otherwise lose.
+      - name: The runner
+        run: tools/ci/annotate-failure.ps1 -Kind facts -Job ${{ matrix.preset }}
+        shell: pwsh
       - name: Configure
         run: cmake --preset ${{ matrix.preset }}
       - name: Build
-        run: cmake --build --preset ${{ matrix.preset }} -- -k 0
+        id: build
+        run: |
+          cmake --build --preset ${{ matrix.preset }} -- -k 0 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/build.log"
+          exit $LASTEXITCODE
+        shell: pwsh
       - name: Test
-        run: ctest --preset ${{ matrix.preset }}
+        id: test
+        run: |
+          ctest --preset ${{ matrix.preset }} 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/test.log"
+          exit $LASTEXITCODE
+        shell: pwsh
+      - name: What failed
+        if: failure() && (steps.build.outcome == 'failure' || steps.test.outcome == 'failure')
+        run: |
+          $kind = '${{ steps.build.outcome }}' -eq 'failure' ? 'build' : 'test'
+          tools/ci/annotate-failure.ps1 -Kind $kind -Log "$env:RUNNER_TEMP/$kind.log" -Job ${{ matrix.preset }}
+        shell: pwsh
       - name: Module graph
         run: Get-Content build/${{ matrix.preset }}/modules.json
         shell: pwsh
@@ -111,11 +135,25 @@ jobs:
             libwayland-dev libxkbcommon-dev libegl1-mesa-dev libgl1-mesa-dev libdrm-dev libgbm-dev \
             libxtst-dev libdecor-0-dev libudev-dev
           cmake --version && ninja --version && clang++ --version && g++ --version && pwsh --version
+      - name: The runner
+        run: tools/ci/annotate-failure.ps1 -Kind facts -Job ${{ matrix.preset }}
+        shell: pwsh
       - name: Configure
         run: cmake --preset ${{ matrix.preset }}
+      # `shell: bash` named outright is what turns pipefail on, so the pipe keeps the exit code.
       - name: Build
-        run: cmake --build --preset ${{ matrix.preset }} -- -k 0
+        id: build
+        run: cmake --build --preset ${{ matrix.preset }} -- -k 0 2>&1 | tee "$RUNNER_TEMP/build.log"
+        shell: bash
       - name: Test
-        run: ctest --preset ${{ matrix.preset }}
+        id: test
+        run: ctest --preset ${{ matrix.preset }} 2>&1 | tee "$RUNNER_TEMP/test.log"
+        shell: bash
+      - name: What failed
+        if: failure() && (steps.build.outcome == 'failure' || steps.test.outcome == 'failure')
+        run: |
+          $kind = '${{ steps.build.outcome }}' -eq 'failure' ? 'build' : 'test'
+          tools/ci/annotate-failure.ps1 -Kind $kind -Log "$env:RUNNER_TEMP/$kind.log" -Job ${{ matrix.preset }}
+        shell: pwsh
       - name: Module graph
         run: cat build/${{ matrix.preset }}/modules.json
