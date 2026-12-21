@@ -131,8 +131,19 @@ mesh and measured at 1.00–1.09× its path length; and a DetourCrowd wrap sized
 rebuild latency is measured — [E11](10-roadmap-risks.md#105-experiments-to-run-before-committing)'s
 first data point — and it is a range rather than a number: 7.2 / 32.3 / 133.4 ms for 32, 64 and
 128 m tiles at 0.25 m cells, and 2.0 / 8.4 / 42.5 ms for the same tiles at half the resolution
-with monotone regions and no detail mesh. Temporary obstacles (Detour's tile cache), automatic
-jump-link generation, and formation movement are pending. See [nav](../subsystems/nav.md).
+with monotone regions and no detail mesh. Temporary obstacles (Detour's tile cache) and
+formation movement are pending. See [nav](../subsystems/nav.md).
+
+**Status (jump links, 2026-12-21): the first stage is built.** Roadmap S31's first stage finds
+drops off ledges and jumps across gaps from a built tile and offers them as off-mesh links
+([nav](../subsystems/nav.md#jump-links)): a tile build can keep its solid voxel columns, a pure
+function walks the mesh's open edges and keeps the landings whose path is clear at the agent's
+radius and height, in a fixed order that GCC and Clang agree on, and a set adds a list to the mesh
+and the region graph and takes a tile's links out of both when the tile goes. Off by default. The
+defaults are the engine walker's own jump and sprint; **the published human figures the row asks
+for were not read** (the page says which numbers are choices). Not built: heights through the
+rebuild queue, one-way links in the undirected region graph, pruning by the walk a link saves,
+and the row's formations and per-agent crowd filters.
 
 **Status (physics).** `domain/physics` skeleton with Jolt 5.6, 2026-09-17: rigid bodies, shapes (box, sphere, capsule, convex hull, triangle mesh, heightfield, compound), ray and shape casts, drained contact events, the debris pool with its hard cap, and XPBD soft bodies behind the engine's own types, running Jolt's jobs on `core/jobs` with cross-platform determinism on (measured at 1.6–3.6%, not the estimated 8%); character controllers, constraints, and rollback state are pending. See [physics](../subsystems/physics.md).
 

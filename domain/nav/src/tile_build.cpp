@@ -225,8 +225,9 @@ Aabb3 tile_bounds(const NavBuildParams& params, TileCoord coord, bool expanded) 
 // --- the build ----------------------------------------------------------------------------
 
 Status build_tile(const NavBuildParams& params, TileCoord coord, const TileGeometry& geometry,
-                  NavTileData& out, TileBuildStats* stats) {
+                  NavTileData& out, TileBuildStats* stats, TileHeights* heights) {
   if (stats != nullptr) *stats = TileBuildStats{};
+  if (heights != nullptr) *heights = TileHeights{};
   if (!validate(params)) return Status::InvalidArgument;
   if (geometry.indices.size() % 3 != 0) return Status::InvalidArgument;
   const usize triangle_count = geometry.indices.size() / 3;
@@ -293,7 +294,21 @@ Status build_tile(const NavBuildParams& params, TileCoord coord, const TileGeome
   }
 
   out = NavTileData{};
-  if (tri_areas.empty()) return Status::Ok;  // a tile with nothing in it is a legal empty tile
+  if (heights != nullptr) {
+    // The field's frame is known before any voxel is: a tile with no geometry still answers
+    // "nothing solid here", which is what a jump across an empty tile's corner needs to hear.
+    heights->coord = coord;
+    heights->origin = Vec3(tile.min.x - pad, 0.0f, tile.min.z - pad);
+    heights->cell_size = cs;
+    heights->cell_height = ch;
+    heights->width = static_cast<u32>(tile_voxels + border * 2);
+    heights->depth = static_cast<u32>(tile_voxels + border * 2);
+    heights->border = static_cast<u32>(border);
+  }
+  if (tri_areas.empty()) {
+    if (heights != nullptr) heights->built = true;
+    return Status::Ok;  // a tile with nothing in it is a legal empty tile
+  }
 
   y_min = max_f(y_min, params.height_min) - ch;
   y_max = min_f(y_max, params.height_max) + params.agent_height + ch;
@@ -359,6 +374,32 @@ Status build_tile(const NavBuildParams& params, TileCoord coord, const TileGeome
 
   if (stats != nullptr)
     stats->span_count = static_cast<u32>(rcGetHeightFieldSpanCount(&ctx, *hf.get()));
+
+  if (heights != nullptr) {
+    // Every span, walkable or not: the filters above changed areas and no extent, and what a
+    // jump's arc must not pass through is whatever is solid. Copied here because the compaction
+    // below keeps only the open space above walkable spans and the field is freed on return.
+    const rcHeightfield& field = *hf.get();
+    const u32 columns = static_cast<u32>(field.width) * static_cast<u32>(field.height);
+    heights->origin.y = field.bmin[1];
+    heights->column_first.resize(columns + 1);
+    u32 total = 0;
+    for (u32 c = 0; c < columns; ++c) {
+      heights->column_first[c] = total;
+      for (const rcSpan* span = field.spans[c]; span != nullptr; span = span->next)
+        ++total;
+    }
+    heights->column_first[columns] = total;
+    heights->spans.resize(total * 2);
+    u32 at = 0;
+    for (u32 c = 0; c < columns; ++c) {
+      for (const rcSpan* span = field.spans[c]; span != nullptr; span = span->next) {
+        heights->spans[at++] = static_cast<u16>(span->smin);
+        heights->spans[at++] = static_cast<u16>(span->smax);
+      }
+    }
+    heights->built = true;
+  }
 
   OwnedCompact chf(rcAllocCompactHeightfield());
   if (!chf) return Status::BackendError;

@@ -13,7 +13,7 @@ engine_module(NAME nav LAYER domain OPTIONAL CAPABILITY NAV
   DEPS base containers math jobs log time
   EXTERNAL_DEPS Recast Detour DetourCrowd
   SOURCES src/tile_build.cpp src/tile_format.cpp src/nav_mesh.cpp src/crowd.cpp
-          src/region_graph.cpp src/rebuild_queue.cpp)
+          src/region_graph.cpp src/rebuild_queue.cpp src/jump_links.cpp)
 
 # Recast's headers are third party, so the engine's warning policy applies to our code only.
 # Nothing outside src/ includes them: the public headers speak core/math and core/containers.
@@ -25,7 +25,8 @@ target_include_directories(engine_nav SYSTEM PRIVATE
 
 engine_module_tests(NAME nav
   SOURCES tests/tile_tests.cpp tests/path_tests.cpp tests/region_tests.cpp
-          tests/queue_tests.cpp tests/crowd_tests.cpp tests/size_table.cpp
+          tests/queue_tests.cpp tests/crowd_tests.cpp tests/jump_link_tests.cpp
+          tests/size_table.cpp
   DEPS jobs)
 
 # E11's first data point: rebuild latency for one tile at three tile sizes, and the rate the

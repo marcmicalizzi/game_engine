@@ -205,6 +205,41 @@ struct TileBuildStats {
   u32 triangles_rasterized = 0;  // after the per-triangle bounds reject
 };
 
+// The solid voxel columns of one tile, kept past the build when a caller asks `build_tile` for
+// them. The polygon mesh says where an agent can stand and nothing about what is above or between:
+// the walls, the ceilings and the bars are in the voxels Recast rasterized and then threw away.
+// Jump-link generation needs exactly those to tell a clear arc from one through a wall
+// (jump_links.h), so the build can hand them over instead of freeing them.
+//
+// They are **not** part of a tile's bytes: a tile built with and without them is the same bytes,
+// and a build that did not ask copies nothing. A plain struct with its fields in the open, because
+// it is a table to read and has no invariant a method could protect.
+//
+// The field covers the tile's square and the build's border on every side (`border` cells, the
+// agent's radius plus three), on the same world-aligned cell grid every tile uses, so two
+// neighbours' fields overlap by two borders and agree there in x and z. They do **not** share a
+// vertical origin: `origin.y` is fitted to each tile's own geometry.
+struct TileHeights {
+  TileCoord coord{};
+  Vec3 origin{};  // the minimum corner of column (0, 0); y is the height of span unit 0
+  f32 cell_size = 0.0f;
+  f32 cell_height = 0.0f;
+  u32 width = 0;   // columns along x, the border on both sides included
+  u32 depth = 0;   // columns along z
+  u32 border = 0;  // cells of border on each side
+  // Column (x, z) owns `spans[2 * column_first[z * width + x]]` up to the next column's first:
+  // (bottom, top) pairs in `cell_height` units above `origin.y`, ascending. `column_first` has
+  // `width * depth + 1` entries, or none at all for a tile with no geometry, where every column
+  // is empty.
+  Vector<u32> column_first;
+  Vector<u16> spans;
+  // Set by a build that got as far as the voxels (or found no triangles): the field then says
+  // what is solid. A default-constructed one says nothing, and a reader treats it as unknown.
+  bool built = false;
+
+  u32 span_count() const noexcept { return spans.size() / 2; }
+};
+
 // The triangle soup one tile is built from. `vertices` is world space and `indices` three per
 // triangle; `areas` is one `Area` per triangle and may be empty, in which case every triangle
 // steep enough to fail `agent_max_slope_degrees` becomes `Area::Null` and the rest
@@ -229,8 +264,13 @@ struct TileGeometry {
 // Triangles outside the tile's column are skipped before rasterization, so a caller may hand the
 // same soup to every tile of a region; a caller that can cheaply pre-cull should, because the
 // reject is per triangle and not free.
+//
+// `heights`, when given, receives the tile's solid columns (`TileHeights`, above). It changes
+// nothing about `out`: the same bytes with it and without, and a build that passes null pays one
+// pointer test.
 Status build_tile(const NavBuildParams& params, TileCoord coord, const TileGeometry& geometry,
-                  NavTileData& out, TileBuildStats* stats = nullptr);
+                  NavTileData& out, TileBuildStats* stats = nullptr,
+                  TileHeights* heights = nullptr);
 
 // The tile's world bounds on the grid, without building anything. `expanded` adds the border the
 // voxel pipeline needs on each side, which is what a caller pre-culling geometry has to use.

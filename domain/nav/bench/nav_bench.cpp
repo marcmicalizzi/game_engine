@@ -10,6 +10,7 @@
 #include <core/containers/vector.h>
 #include <core/jobs/job_system.h>
 #include <core/math/math.h>
+#include <domain/nav/jump_links.h>
 #include <domain/nav/nav_mesh.h>
 #include <domain/nav/rebuild_queue.h>
 #include <domain/nav/region_graph.h>
@@ -107,6 +108,33 @@ TileGeometry view_of(const Soup& soup) {
   return geometry;
 }
 
+// The same ground with something to drop off and jump across on it: in every 16 m square either a
+// terrace 1.6 m high, whose four faces are drops, or two platforms 3 m high with a metre of air
+// between them, which is a jump. A box's top is wound to face down, so each gets a floor laid on
+// it.
+Soup make_ledge_scene(f32 side) {
+  Soup soup = make_scene(side);
+  auto add_block = [&soup](Vec3 lo, Vec3 hi) {
+    add_box(soup, lo, hi);
+    add_quad(soup, Vec3(lo.x, hi.y, lo.z), Vec3(lo.x, hi.y, hi.z), Vec3(hi.x, hi.y, hi.z),
+             Vec3(hi.x, hi.y, lo.z));
+  };
+  const u32 squares = static_cast<u32>(side) / 16u;
+  for (u32 i = 0; i < squares; ++i) {
+    for (u32 j = 0; j < squares; ++j) {
+      const f32 x0 = static_cast<f32>(i) * 16.0f;
+      const f32 z0 = static_cast<f32>(j) * 16.0f;
+      if (((i + j) & 1u) == 0u) {
+        add_block(Vec3(x0 + 4.0f, 0.0f, z0 + 4.0f), Vec3(x0 + 12.0f, 1.6f, z0 + 12.0f));
+      } else {
+        add_block(Vec3(x0 + 2.0f, 0.0f, z0 + 3.0f), Vec3(x0 + 7.5f, 3.0f, z0 + 13.0f));
+        add_block(Vec3(x0 + 8.5f, 0.0f, z0 + 3.0f), Vec3(x0 + 14.0f, 3.0f, z0 + 13.0f));
+      }
+    }
+  }
+  return soup;
+}
+
 }  // namespace
 
 // One tile, single-threaded, at three tile sizes. The geometry handed over is exactly the tile's
@@ -153,6 +181,53 @@ ENGINE_BENCH_ARGS(nav_build_tile_coarse, "nav.build.tile_coarse", 32, 64, 128) {
     bench::keep(built.poly_count());
   }
   state.set_items(1);
+}
+
+// What asking for a tile's heights adds to its build: the same tiles as `nav.build.tile`, with the
+// solid spans copied out before the pipeline frees them. A build that does not ask is
+// `nav.build.tile` itself, unchanged.
+ENGINE_BENCH_ARGS(nav_build_tile_heights, "nav.build.tile_heights", 32, 64, 128) {
+  const f32 side = static_cast<f32>(state.arg());
+  const NavBuildParams params = bench_params(side);
+  const Soup soup = make_scene(side);
+  const TileGeometry geometry = view_of(soup);
+
+  TileHeights kept;
+  while (state.keep_running()) {
+    NavTileData built;
+    const Status status = build_tile(params, TileCoord{0, 0}, geometry, built, nullptr, &kept);
+    bench::keep(status);
+    bench::keep(kept.span_count());
+  }
+  state.set_items(1);
+  state.set_bytes(kept.spans.size() * sizeof(u16) + kept.column_first.size() * sizeof(u32));
+}
+
+// Finding one tile's jump links, the tile and its heights already built: the ledge scene at two
+// tile sizes. Items are the samples taken along open edges, which is the unit the cost follows;
+// the links found are a few hundredths of that (docs/subsystems/nav.md has the counts).
+ENGINE_BENCH_ARGS(nav_jump_links_find, "nav.jump_links.find", 32, 64) {
+  const f32 side = static_cast<f32>(state.arg());
+  const NavBuildParams params = bench_params(side);
+  const Soup soup = make_ledge_scene(side);
+  const TileGeometry geometry = view_of(soup);
+
+  NavTileData tile;
+  TileHeights heights;
+  build_tile(params, TileCoord{0, 0}, geometry, tile, nullptr, &heights);
+  const JumpLinkTile input{&tile, &heights};
+  const JumpLinkParams link_params;
+
+  Vector<JumpLink> links;
+  JumpLinkStats stats;
+  while (state.keep_running()) {
+    const Status status = find_jump_links(link_params, TileCoord{0, 0},
+                                          std::span<const JumpLinkTile>(&input, 1), links, &stats);
+    bench::keep(status);
+    bench::keep(links.size());
+  }
+  state.set_items(stats.samples);
+  bench::keep(stats.landings_tested);
 }
 
 // What the queue sustains: sixteen 64 m tiles of the same scene, dispatched together, at one,
