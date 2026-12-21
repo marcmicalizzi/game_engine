@@ -30,13 +30,14 @@ namespace engine::renderer {
 namespace {
 
 // **Ripples under a light wind** (W338 stage 1; water.md, "Ripples under a light wind"): read once
-// when a scene is read, into every body's `SceneWater::ripples`. Off, the default: every table is
-// the one it was before W338.
+// when a scene is read, into every body's `SceneWater::ripples`. On, the default since 2026-12-21
+// (the owner, 2026-12-19: on once its cost is measured); off, every table is the one before W338.
 tunables::Bool water_ripples{
-    "renderer.water.ripples", false,
-    "Small water under a light wind (W338 stage 1): every wave table's sea is glass at and under "
-    "0.6 m/s and whole from 1.5, and its short bands take the capillary-gravity relation's "
-    "wavenumber and group speed; read when a scene is read. Off: the table as before W338"};
+    "renderer.water.ripples", true,
+    "Small water under a light wind (W338 stage 1; on by default): every wave table's sea is glass "
+    "at and under 0.6 m/s and whole from 1.5, and its short bands take the capillary-gravity "
+    "relation's wavenumber and group speed; read when a scene is read. Off: the table as before "
+    "W338"};
 
 // The water generator's parameters (systems/water's `generator_params`, which this module cannot
 // call): the block's bodies under "bodies", and the claimed body's index under "claimed" (W227).

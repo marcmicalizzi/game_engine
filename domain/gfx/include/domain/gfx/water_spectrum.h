@@ -163,7 +163,7 @@ inline f64 water_envelope_cells(f64 cycles, f64 group = 0.5) noexcept {
 // docs/experiments/small-water-under-wind.md, "The model within the frame budget (W338)";
 // docs/subsystems/water.md, "Ripples under a light wind". Two things a table does with the ripples
 // on (`water_spectrum`'s and `water_spectrum_on_grid`'s `ripples`; the renderer's
-// `renderer.water.ripples`, off) that it did not before:
+// `renderer.water.ripples`, on by default) that it did not before:
 //
 // **The onset.** Wind waves start at a friction velocity near 2 cm/s (Kahma and Donelan 1988),
 // which over aerodynamically smooth water (z0 = 0.11 ν_air / u*, the form Banner et al. 1999 quote
