@@ -4154,8 +4154,8 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   // exactly what a procedural deformer already does.
   u64 deform_table_address = scene.deform_table.address;
   // **The trees' poses** (renderer.md, "The flora stage"): every swaying instance's parts posed
-  // from the frame's wind and walker into this slot's region of the part-pose table, on the CPU and
-  // in place, before the pool pass reads them. Zero, and nothing written, in a scene with no tree.
+  // from the frame's wind and walker into the pose ring's next region (T383), on the CPU and in
+  // place, before the pool pass reads them. Zero, and nothing written, in a scene with no tree.
   // The frame's clocks (clocks.h): the sky's hour, the scene's epoch plus the frame's sky seconds.
   const f64 sky_time_s = scene.epoch_s() + frame.sky_time_s;
   const u64 flora_table =
