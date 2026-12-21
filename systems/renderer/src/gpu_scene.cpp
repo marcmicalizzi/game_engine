@@ -3171,7 +3171,7 @@ u64 GpuScene::stream_params_address(u32 slot) const noexcept {
 //   - the stream's six arrays and the `gfx::MorphParams` block that names them. They are the
 //     *scene's*: `merge_cluster_meshes` concatenated every mesh's channels and keyed the slices
 //     by the global cluster index, so one block serves every mesh and every view of a frame.
-//   - one weights region per frame slot, `2 * channels` floats per deformed instance. The static
+//   - one weights region per frame place, `2 * channels` floats per deformed instance. The static
 //     half is written once here and again whenever the settings' weights change; the pose half is
 //     what a frame writes from `FrameDesc::morph_weights`.
 //   - the static shape caches, handed out in instance order until the budget runs out. An
@@ -3542,7 +3542,7 @@ u32 GpuScene::take_static_cache_rebuilds() noexcept {
 
 // **The trees' device side** (renderer.md, "The flora stage"): the scene's motion vertex stream —
 // each tree mesh's records at its run of the merged vertex streams, zero for every other mesh,
-// which no rigid instance reads — and the part-pose table, a region per frame slot like the joint
+// which no rigid instance reads — and the part-pose table, a region a frame place like the joint
 // matrices, host-visible and persistently mapped, so a frame's poses are written in place. Every
 // region starts at rest. The ground the wind is asked of is the sand detail's when the scene has
 // one, and one made here for a terrain that has none.
@@ -3688,7 +3688,7 @@ void GpuScene::flora_counts(bool policy) noexcept {
   flora_stats_.workers = flora_poser_.worker_count();
   flora_stats_.tail_records = tail_trees_.size();
   // What the tail's room costs: its records in the table and every per-frame copy, and its parts'
-  // poses in every slot's region and their push state.
+  // poses in every place's region and their push state.
   const u64 tail_parts = u64{flora_part_capacity_ - load_flora_parts_};
   flora_stats_.tail_bytes =
       u64{deform_capacity_ - load_deforms_} * sizeof(gfx::DeformDesc) *
@@ -3913,6 +3913,7 @@ u64 GpuScene::flora_frame(u32 slot, FramePlace place, const FrameFlora& frame, u
   flora_stats_.pose_ns_sum += static_cast<u64>(pose_ns);
   flora_stats_.pose_ns_max = std::max(flora_stats_.pose_ns_max, static_cast<u64>(pose_ns));
   ++flora_stats_.posed_frames;
+  flora_stats_.posed_place = ring;  // the region just written, for the case that holds it (T383)
   flora_stats_.pushed_parts = posed.pushed_parts;
   flora_moving_ = posed.moving || field_moving;
   measure_motion(place, eye);  // the census's (R206): nothing unless it measures

@@ -657,7 +657,7 @@ void look_tick(State& s, f64 rate) {
 bool record_look(const renderer::FrameStepContext& context, void* user, std::string* error) {
   (void)error;  // nothing here fails: a place is always one of the planes
   State& s = *static_cast<State*>(user);
-  const u32 place = context.place.index();  // below `FramePlaces::k_places`, the planes a tile
+  const u32 place = context.place.index();  // which of a tile's planes this frame writes
   const renderer::GpuScene& scene = s.renderer->scene();
   const f32 dry = water_live::StepParams{}.dry_depth_m;
   u32 live = 0;

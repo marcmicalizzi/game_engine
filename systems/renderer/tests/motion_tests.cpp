@@ -589,7 +589,7 @@ TEST_CASE("motion: a deformed surface's pixels are measured from last frame's sh
 // frame's, the pixel's ray met with the first triangle in double, and the point carried to the
 // second by its barycentrics. The pass reads the same corners out of its two pools, so the two
 // agree to the pools' float rounding and the half float's step, and a "last frame" that is really
-// this frame's (the other slot's region rewritten, or never read) leaves the deformer's whole
+// this frame's (the other place's region rewritten, or never read) leaves the deformer's whole
 // motion as the error.
 namespace {
 
@@ -889,6 +889,23 @@ TEST_CASE("frame places: no recording writes a region a frame on the card was to
   CHECK(rewritten_under_reader(3, k_steps, 0u, true) > 0u);
 }
 
+// Four frames in flight is a count the three places do not hold, whatever the tables: the fourth
+// recording writes the first's place, and the first is not waited for. `SceneRenderer::create`
+// refuses it for a scene with a place-keyed table by this answer; no device is needed to hold it.
+TEST_CASE("frame places: more frames in flight than places is a count no table holds") {
+  static_assert(FramePlaces::fits(1) && FramePlaces::fits(FramePlaces::k_places));
+  static_assert(!FramePlaces::fits(FramePlaces::k_places + 1));
+  FramePlaces places;
+  places.reset(FramePlaces::k_places + 1);
+  const FramePlace first = places.write();
+  for (u32 k = 0; k < FramePlaces::k_places; ++k)
+    places.commit();
+  CHECK(places.write() == first);  // the place of a recording that may still be on the card
+  FramePlace last;
+  CHECK_FALSE(places.previous(last));  // and last frame's is not handed over either
+  CHECK_FALSE(FramePlaces::fits(FramePlaces::k_places + 1));
+}
+
 TEST_CASE("frame places: a failed recording is written again where it was and last frame's stays") {
   FramePlaces places;
   places.reset(2);
@@ -996,8 +1013,8 @@ TEST_CASE("motion: the first write of a buffer the frame before read waits for t
 
 // A skinned actor walking: each frame its tip joint bends further and the instance takes a step,
 // under a still camera, so a pixel's motion is its bones' and its step's together. Three frames
-// with two in flight: the second reads the first's bone matrices out of slot 0's region while it
-// draws from slot 1's, and the third the other way round. Fails if the pool's second write reads
+// with two in flight: the second reads the first's bone matrices out of place 0's region while it
+// draws from place 1's, and the third from place 2's. Fails if the pool's second write reads
 // this frame's matrices (the bend's motion, up to pixels, is left as the error), and without the
 // moved table (the step's). Drawn by the mesh path and again by the vertex tier's indexed draw
 // (`RasterMode::Vertex`, which every card takes when asked), whose visibility buffers are the same.
@@ -1529,6 +1546,11 @@ void pose_places(const gfx::Device& device, const SceneDesc& desc, u32 in_flight
     REQUIRE(recordings[k] >= 1);
     // One pose a recording and one step a recording: the place counts frames, not records.
     CHECK(rig.scene.flora_stats().posed_frames - posed == recordings[k]);
+    // The region the poses went into is the place's, read from the write itself and not from the
+    // renderer's owner: with the write taken by frame slot again this is red at the third frame
+    // of two in flight (slot 0, place 2). At three in flight the two count alike and it holds
+    // nothing.
+    if (recordings[k] == 1) CHECK(rig.scene.flora_stats().posed_place == told.index());
     FramePlace last;
     if (in_flight < FramePlaces::k_places) {
       REQUIRE(places.previous(last));

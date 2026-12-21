@@ -932,7 +932,21 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   if ((scene.flora() || scene.flora_tail()) && desc.frames_in_flight > k_joint_slots) {
     if (error != nullptr) {
       *error = "a scene whose trees sway supports at most " + std::to_string(k_joint_slots) +
-               " frames in flight; its part-pose table has one region per frame slot";
+               " frames in flight; its part-pose table has one region per frame place";
+    }
+    destroy();
+    return false;
+  }
+  // And every other table kept by the frame's place (frame_places.h): a morphed mesh's weights, a
+  // lifted or a live water body's records and grid copies. A recording writes the place the third
+  // recording before it wrote, and with more frames in flight than places that frame may still be
+  // on the card reading it.
+  if ((scene.has_frame_table() || scene.morphed() || scene.water_live_count() > 0) &&
+      !FramePlaces::fits(desc.frames_in_flight)) {
+    if (error != nullptr) {
+      *error = "a scene with a per-frame deform table supports at most " +
+               std::to_string(FramePlaces::k_places) +
+               " frames in flight; its tables have one region per frame place";
     }
     destroy();
     return false;

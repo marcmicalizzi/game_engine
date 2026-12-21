@@ -1228,7 +1228,7 @@ class GpuScene {
   //
   // The scene's channel array is every mesh's concatenated, and `geometry::ClusterMeshPart`
   // records each mesh's run. What lives here is the GPU side of it: the stream's six arrays
-  // behind one `gfx::MorphParams` block, one weights region per deformed instance per frame slot
+  // behind one `gfx::MorphParams` block, one weights region per deformed instance per frame place
   // (the static half and the pose half, which is what the two stages read), the normal pool the
   // chain writes beside the positions, and the static shape caches.
   u32 morph_channel_count() const noexcept { return morph_channel_count_; }
@@ -1305,7 +1305,7 @@ class GpuScene {
     // A streamed world's trees (renderer.md, "Streamed trees sway"): how many of `instances` are
     // the tail's now, the records the tail has made (each its mesh's, reused when a tree of that
     // mesh leaves), and the bytes its room costs — the deform records and their per-frame copies,
-    // the part poses of every slot's region, the push state.
+    // the part poses of every place's region, the push state.
     u32 tail_instances = 0;
     u32 tail_records = 0;
     u64 tail_bytes = 0;
@@ -1335,7 +1335,7 @@ class GpuScene {
     u32 casters_nearest = 0;   // cast into fewer than every cascade
     u32 casters_rest = 0;      // a cascade draws them at rest
     u32 untraced = 0;          // never in the chain's records
-    u64 pose_table_bytes = 0;  // the part-pose table, every slot's region with its field block
+    u64 pose_table_bytes = 0;  // the part-pose table, every place's region with its field block
     // Commits the tail's budget refused whole (`renderer.flora.tail_budget_mib`; renderer.md, "A
     // commit past the tail's budget withholds its farthest tiles"): since R137 only a commit whose
     // nearest changed block alone would pass the budget.
@@ -1357,6 +1357,7 @@ class GpuScene {
     u64 pose_ns_sum = 0;
     u64 pose_ns_max = 0;
     u64 posed_frames = 0;
+    u32 posed_place = 0;  // the region the last of them wrote: the frame's place (frame_places.h)
     // **The trees' water** (W182; flora.md, "Motion under water"), with `renderer.flora.water` on
     // and a host that answers: the swaying trees held with an answer, the wet ones and those under
     // a drawn train, the bodies' drawn trains, and the questions — summed over the frames that
@@ -1582,7 +1583,7 @@ class GpuScene {
   // that did not runs its static stage every frame, which is a cost and not a defect.
   u64 static_cache_bytes() const noexcept { return static_cache_bytes_; }
   u32 static_cached_instances() const noexcept { return static_cached_instances_; }
-  // One frame slot's weights region: `2 * morph_channel_count()` floats per deform entry, the
+  // One frame place's weights region: `2 * morph_channel_count()` floats per deform entry, the
   // static half first. The frame writes the pose half from `FrameDesc::morph_weights` and leaves
   // the static half alone, which is what makes a weights change a *scene* event.
   f32* morph_weight_slot(FramePlace place) noexcept {
@@ -2703,7 +2704,7 @@ class GpuScene {
   Vector<u32> water_surface_of_;
   Vector<u32> water_deforms_;
   // W192: the live bodies' records and instances, their grids as loaded, the zero buffer their
-  // grids read until a source is set, and the grids' slot copies (k_joint_slots x count, mapped).
+  // grids read until a source is set, and the grids' place copies (k_joint_slots x count, mapped).
   Vector<u32> water_live_deforms_;
   Vector<u32> water_live_instances_;
   Vector<gfx::WaterLiveGrid> water_live_load_;

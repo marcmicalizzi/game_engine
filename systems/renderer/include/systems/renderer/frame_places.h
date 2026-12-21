@@ -58,6 +58,12 @@ class FramePlaces {
   // The regions a place-keyed table has. `gpu_scene.h` holds it equal to `k_joint_slots`, the
   // count those tables were made with before they were keyed by place.
   static constexpr u32 k_places = 3;
+  // Whether a renderer with this many frames in flight may write a place-keyed table at all. A
+  // recording writes the place the recording `k_places` before it wrote, and the frame's start has
+  // waited only for the one `in_flight` before, so past `k_places` that frame may still be on the
+  // card, reading the place as its own. `SceneRenderer::create` refuses such a count for a scene
+  // that has one of the tables.
+  static constexpr bool fits(u32 in_flight) noexcept { return in_flight <= k_places; }
 
   // A renderer's start: no frame committed, so `previous` answers none until one is. The count is
   // the renderer's frames in flight, which decides whether last frame's place may be read at all.
