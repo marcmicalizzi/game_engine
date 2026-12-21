@@ -893,8 +893,8 @@ TEST_CASE("motion: a walking skinned actor's pixels follow its bones and its ste
 // still camera: every pixel of it follows its part's two poses. The poses are the poser's own
 // function run beside the renderer (`flora_pose_instances`, over a tree laid out as `GpuScene`
 // lays it out), and a vertex's bend is `gfx::flora_bend`, the stage's mirror. Three frames with
-// two in flight, as for the actor: last frame's poses come out of the other slot's region of the
-// part-pose table. Fails if the second write reads this frame's poses.
+// two in flight, as for the actor: last frame's poses come out of the pose ring's region before
+// this frame's (T383). Fails if the second write reads this frame's poses.
 TEST_CASE("motion: a swaying tree's pixels follow its parts' poses") {
   const test::TempDir tmp("renderer_motion_palm");
   REQUIRE(tmp.ok());

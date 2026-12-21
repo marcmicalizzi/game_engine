@@ -342,8 +342,8 @@ gfx::DeformParams MotionPass::previous(const gfx::DeformParams& current) const n
   p.pool = prev_pool_.address;
   p.normal_pool = 0;  // positions only: nothing shades from last frame's normals
   // The deformer's clock is a number, so last frame's is good wherever there was a last frame; the
-  // table and the part poses are regions of per-slot buffers, good only while last frame's slot
-  // has not been rewritten.
+  // table is a per-slot region, good only while last frame's slot has not been rewritten (and see
+  // R419: the next frame can write it under this read); the part poses are the pose ring's (T383).
   if (had_history_) p.time = prev_deform_time_;
   if (prev_inputs_) p.deform = prev_deform_table_;
   if (prev_poses_) p.flora = prev_flora_;

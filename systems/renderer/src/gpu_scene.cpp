@@ -3857,7 +3857,7 @@ u64 GpuScene::flora_frame(u32 slot, const FrameFlora& frame, u64 frame_index, f6
   flora_stats_.wind_strength = strength;
   flora_stats_.wind_to = to;
   // **The field block** (renderer.md, "The field kind"): the grass's wind, gust field, flutter
-  // clock and walker for the pool pass, written in place at the head of this slot's region. Not a
+  // clock and walker for the pool pass, written in place at the head of the ring's region. Not a
   // pose: nothing on the CPU knows a blade.
   bool field_moving = false;
   if (flora_field_) {
