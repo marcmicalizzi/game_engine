@@ -254,3 +254,103 @@ TEST_CASE("renderer: a renderer swapped to the maps draws what one loaded with t
   renderer.destroy();
   scene.destroy();
 }
+
+// On the device, the vertex path (the indexed draw's headers, records and indices where the device
+// has them) and, in the second round, every instance deformed (the pool's per-run blocks, slots and
+// dispatch arguments and the mesh table): a renderer loaded with four cascades and swapped to two
+// draws what one loaded with two draws, and swapped back what one loaded with four draws by then.
+// Four first, so the pool the load made fits both counts. The rounds draw on with the clock, so
+// the second change is compared with a renderer that drew four frames.
+TEST_CASE("renderer: a renderer on the vertex path swapped between cascade counts draws the same") {
+  gfx::Device device;
+  std::string error;
+  if (!device.create(renderer_test::device_options(), &error)) {
+    MESSAGE("skipped: no Vulkan device: " << error);
+    return;
+  }
+  if (!device.features().buffer_int64_atomics) {
+    MESSAGE("skipped: " << device.adapter().name << " has no 64-bit buffer atomics");
+    return;
+  }
+  SceneData data;
+  REQUIRE_MESSAGE(load_scene(hills(), data, error), error);
+  CaptureChannels channels;
+  channels.color = true;
+  channels.ids = true;
+  SceneRenderer::Desc rd;
+  rd.width = k_width;
+  rd.height = k_height;
+  for (const bool deform : {false, true}) {
+    CAPTURE(deform);
+    RenderSettings asked4 = with_shadows(ShadowMode::Cascaded);
+    asked4.raster = RasterMode::Vertex;
+    asked4.shadow_cascades = 4;
+    if (deform) {
+      asked4.deform = true;
+      asked4.deform_kind = gfx::k_deform_wave;
+      asked4.deform_amplitude = 0.04f;
+    }
+    RenderSettings asked2 = asked4;
+    asked2.shadow_cascades = 2;
+    ResolvedSettings csm4;
+    ResolvedSettings csm2;
+    resolve_settings(asked4, device.features(), &data, csm4);
+    resolve_settings(asked2, device.features(), &data, csm2);
+    if (check_availability(csm4, device.features()) != RenderAvailability::Ok || !csm4.csm ||
+        !csm4.vertex_path) {
+      MESSAGE("skipped: the cascaded maps on the vertex path are unavailable on this device");
+      return;
+    }
+    MESSAGE("vertex path, indexed draw " << csm4.vertex_indexed << ", deform pass "
+                                         << csm4.deform_pass);
+    REQUIRE(csm4.shadow_cascades == 4);
+    REQUIRE(csm2.shadow_cascades == 2);
+    REQUIRE(settings_change(csm4, csm2) == SettingsChange::swap);
+
+    const auto loaded_picture = [&](const ResolvedSettings& resolved, u32 frames,
+                                    CapturedFrame& out) {
+      GpuScene scene;
+      REQUIRE_MESSAGE(scene.create(device, data, resolved, &error), error);
+      SceneRenderer renderer;
+      REQUIRE_MESSAGE(renderer.create(device, scene, resolved, rd, &error), error);
+      for (u32 f = 0; f < frames; ++f)
+        REQUIRE_MESSAGE(renderer.capture(looking(), channels, out, &error), error);
+      renderer.destroy();
+      scene.destroy();
+    };
+    CapturedFrame want2;
+    CapturedFrame want4;
+    loaded_picture(csm2, 2, want2);
+    loaded_picture(csm4, 4, want4);
+    if (want2.color == want4.color) MESSAGE("two and four cascades draw the same bytes here");
+
+    GpuScene scene;
+    REQUIRE_MESSAGE(scene.create(device, data, csm4, &error), error);
+    SceneRenderer renderer;
+    REQUIRE_MESSAGE(renderer.create(device, scene, csm4, rd, &error), error);
+    REQUIRE_MESSAGE(renderer.request_settings(csm2, &error), error);
+    renderer.finish_settings_swap();
+    CapturedFrame got;
+    REQUIRE_MESSAGE(renderer.capture(looking(), channels, got, &error), error);
+    REQUIRE_MESSAGE(renderer.capture(looking(), channels, got, &error), error);
+    CHECK(renderer.settings_swaps() == 1);
+    CHECK_FALSE(renderer.settings_swap_failed());
+    CHECK(renderer.settings().shadow_cascades == 2);
+    CHECK(scene.shadow_cascades() == 2);
+    CHECK(got.ids == want2.ids);
+    CHECK(got.color == want2.color);
+
+    REQUIRE_MESSAGE(renderer.request_settings(csm4, &error), error);
+    renderer.finish_settings_swap();
+    REQUIRE_MESSAGE(renderer.capture(looking(), channels, got, &error), error);
+    REQUIRE_MESSAGE(renderer.capture(looking(), channels, got, &error), error);
+    CHECK(renderer.settings_swaps() == 2);
+    CHECK_FALSE(renderer.settings_swap_failed());
+    CHECK(renderer.settings().shadow_cascades == 4);
+    CHECK(scene.shadow_cascades() == 4);
+    CHECK(got.ids == want4.ids);
+    CHECK(got.color == want4.color);
+    renderer.destroy();
+    scene.destroy();
+  }
+}
