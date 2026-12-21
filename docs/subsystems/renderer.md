@@ -7254,7 +7254,7 @@ tile commit, and `flora.rings` is null. The commit reads the mask once and hands
 (`commit_still_rings_`), so the admission's budget and the slots' writes agree though another thread
 sets it. `tail_budget_tests.cpp` holds the mask: a named ring's palms take no record and are padded
 exactly as the swaying ones, and under a budget two rings fill, a third ring's tile is admitted only
-while the mask names a ring. The numbers are on
+while the mask names a ring. No case holds the census's counts yet. The numbers are on
 [the reading's page](../experiments/massive-dynamic-foliage-reading-2026-12.md).
 
 ### The field kind
