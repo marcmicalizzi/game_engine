@@ -1165,7 +1165,7 @@ void bones_by_place(const gfx::Device& device, u32 in_flight) {
   constexpr u32 k_frames = 8;
   u32 written[k_frames] = {};
   u64 recordings[k_frames] = {};
-  Vector<u8> before(region * FramePlaces::k_places);
+  Vector<u8> before(static_cast<u32>(region * FramePlaces::k_places));
   u32 held = 0;
   for (u32 k = 0; k < k_frames; ++k) {
     CAPTURE(k);
