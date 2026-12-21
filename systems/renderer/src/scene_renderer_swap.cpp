@@ -358,7 +358,7 @@ void SceneRenderer::adopt_settings_swap() {
   if (ok && cascades != cascades_before && !make_cascade_blocks(cascades, &why)) {
     // Back to the count the blocks are sized by. Should that fail too, the scene keeps the new
     // count and the blocks the old, so the maps go off: no pass sizes a write by a count the
-    // blocks do not hold (the invariant where `record_frame` reads the count).
+    // blocks do not hold (the invariant stated in `fold_visible`, where the count is read).
     if (!scene_->fit_cascades(before, nullptr)) resolved_.csm = false;
     ok = false;
   }

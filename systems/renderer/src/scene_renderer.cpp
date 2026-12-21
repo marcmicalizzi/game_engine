@@ -2631,6 +2631,10 @@ void SceneRenderer::fold_visible(u32 slot) {
   stats_.shadow_fallback = 0;
   for (u32& pairs : stats_.shadow_pairs_per_cascade)
     pairs = 0;
+  // R405's invariant, which every reader of the count here and in `record_frame` rests on: the
+  // cull and statistics blocks, `resolved_` and the scene agree on the count of cascades, or the
+  // maps are off (`resolved_.csm` false) and nothing sizes a write or a read by it; a settings swap
+  // that cannot keep the three together turns the maps off (scene_renderer_swap.cpp).
   if (resolved_.csm) {
     const u32* shadow = stats + shadow_stat_base(view_count());
     const u32 count_word = resolved_.vertex_path ? 1u : 0u;
@@ -4065,9 +4069,6 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     mask_tables.cluster_materials = scene.cluster_materials.address;
     mask_tables.attributes = scene.attributes.address;
   }
-  // R405's invariant: the cull and statistics blocks, `resolved_` and the scene agree on the count
-  // of cascades, or the maps are off (`resolved_.csm` false) and no pass sizes a write by it; a
-  // settings swap that cannot keep the three together turns the maps off (scene_renderer_swap.cpp).
   const u32 cascade_runs = csm ? scene.shadow_cascades() : 0u;
   if (!cull_instances_->prepare(*device_, frames_, cull_instances_tunable() && settings.cull, views,
                                 cascade_runs, cull_retest_tunable() && occlusion, instance_count,
