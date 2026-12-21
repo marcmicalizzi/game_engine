@@ -1,8 +1,9 @@
 // The surface over a channel's clasts (docs/subsystems/water.md, "The surface over the clasts";
 // roadmap W172): the response a current over a bed of clasts gives its surface, against the limits
 // of linear potential flow it must keep; its two bounds; the description's two fields read and
-// refused; and the material's packing, which leaves a channel that names no clasts its bytes; on a
-// GPU, a riffle 12 cm deep over flat ground with and without its bed's clasts.
+// refused; the material's packing, which leaves a material given no relief its bytes; and the bed a
+// channel takes when its scene names none (`gfx::water_channel_bed`); on a GPU, a riffle 12 cm deep
+// over flat ground with a smooth bed, with no bed named, and with its bed's clasts.
 #include "channel_fixture.h"
 
 #include <core/math/math.h>

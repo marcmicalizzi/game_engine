@@ -821,17 +821,19 @@ struct WaterShading {
 // material after `set_water_material` (renderer::SceneWater::channel), as it does the open bit.
 inline constexpr u32 k_material_water_channel = 1u << 21;
 
-// `k_material_water_relief`: a channel whose scene names **its bed's clasts** (docs/subsystems/
+// `k_material_water_relief`: a channel drawn over **its bed's clasts**, the bed its scene names or
+// the default one `water_channel_bed` (below) gives a channel that names none (docs/subsystems/
 // water.md, "The surface over the clasts"; roadmap W172): the resolve draws the waves the flow
 // stands over them, from the bed's relief and grain carried in `uv_offset.x` and `.y` (a body's
 // amplitude and wavelength, which a channel's branch never reads). Bit 10 of the water class: the
 // terrain class's map bit, which only a terrain root (512) is read for. Without it a channel draws
-// what it drew.
+// a smooth bed's surface, which is what every channel drew before W172.
 inline constexpr u32 k_material_water_relief = 1u << 10;
 // Marks a channel's water material with its bed's relief (`bed_sigma_m`, the standard deviation of
 // the bed's elevations, metres) and grain (`bed_grain_m`, the clasts' size, metres), or refuses
 // (false, nothing changed) a material that is not a channel's water and a size that is not
-// positive, so a channel whose scene names no clasts keeps today's bytes. Call it after
+// positive, so a bed with no relief leaves the material's bytes as they were. Which bed a channel
+// has is `water_channel_bed`'s to say (below): call this with its answer, after
 // `set_water_material` and the channel bit.
 inline bool set_water_channel_relief(ResolveMaterial& material, f32 bed_sigma_m,
                                      f32 bed_grain_m) noexcept {
@@ -850,7 +852,8 @@ inline bool set_water_channel_relief(ResolveMaterial& material, f32 bed_sigma_m,
 // default bed when `k_water_channel_default_bed` is set: 3 cm of relief over a 10 cm grain, where
 // twice the relief is about a stone's short axis for stones some 0.6 as thick as they are wide (the
 // owner's choice of 2026-12-21, as the smooth bed's spelling is, and not a measurement: the page
-// says what was and was not read for it). Unset, it draws as before.
+// says what was and was not read for it). Unset, it draws as before (the owner, 2026-12-19: on once
+// its cost is measured).
 inline constexpr f32 k_water_channel_bed_sigma_m = 0.03f;
 inline constexpr f32 k_water_channel_bed_grain_m = 0.1f;
 inline constexpr bool k_water_channel_default_bed = false;
