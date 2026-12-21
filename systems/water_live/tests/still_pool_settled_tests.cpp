@@ -542,7 +542,7 @@ void step_and_compare(f64 level, const std::string& label) {
     u64 level_cells = 0;
     for (u64 i = 0; i < cells; ++i) {
       if (!(depth[i] > k_level_cell_m)) continue;
-      const f64 surface = k_datum + domain.bed_m[i] + depth[i];
+      const f64 surface = k_datum + domain.bed_m[static_cast<u32>(i)] + depth[i];
       level_lo = std::min(level_lo, surface);
       level_hi = std::max(level_hi, surface);
       ++level_cells;
