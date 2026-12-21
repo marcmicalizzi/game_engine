@@ -43,7 +43,7 @@ engine_module_tests(NAME water_live
   DEVICE_FILES water_live_device_tests.cpp live_water_device_tests.cpp live_front_device_tests.cpp
     water_live_edge_device_tests.cpp riser_device_tests.cpp mixed_area_device_tests.cpp
     edge_runs_device_tests.cpp mixed_area_live_tests.cpp live_water_trial_device_tests.cpp
-    edge_run_values_device_tests.cpp still_pool_settled_tests.cpp)
+    edge_run_values_device_tests.cpp still_pool_settled_tests.cpp live_body_motion_tests.cpp)
 # The SPIR-V case reads the embedded module, and the device cases hold it to the reference.
 if(TARGET engine_water_live_tests AND TARGET engine_shaders_water_live)
   target_link_libraries(engine_water_live_tests PRIVATE engine_shaders_water_live)
@@ -55,7 +55,11 @@ endif()
 # are; it is one of the DEVICE_FILES above, which need not be compiled in every configuration.
 if(TARGET engine_water_live_tests AND TARGET engine::renderer AND TARGET engine::water
    AND TARGET engine::terrain)
-  target_sources(engine_water_live_tests PRIVATE tests/still_pool_settled_tests.cpp)
+  # R422's measurement (tests/live_body_motion_tests.cpp) is drawn by the renderer over the same
+  # ground, so it is compiled where the still pool's arm is; its one case is `doctest::skip()` and
+  # no CTest run names it until the row is decided.
+  target_sources(engine_water_live_tests PRIVATE tests/still_pool_settled_tests.cpp
+    tests/live_body_motion_tests.cpp)
   target_link_libraries(engine_water_live_tests PRIVATE engine::renderer)
   engine_test_generators(engine_water_live_tests water terrain)
 endif()

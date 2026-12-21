@@ -281,6 +281,20 @@ frame in flight rewrites the plane last frame's is read from` (`systems/water`'s
 frames the plane a recording writes is the one the renderer named and neither of the two the
 frames before wrote. engine-view's own step is read and not run by a case.
 
+**A live domain's own motion is measured, not yet held** (R422, 2026-12-21; written, not compiled
+or run). A live body's vertices stand at the bed plus the depth, so its motion between two frames
+is the change of its depths. The state has two copies and every sub-step writes the other, and
+last frame's grid copy names the copy that was current after last frame's step, so by reading
+the pool's second write finds this frame's state, or a sub-step of it, where it wants last
+frame's, and a moving body's own motion would measure as zero. `water_live motion: a live body's
+motion is the change of its depths (R422)` (`tests/live_body_motion_tests.cpp`) measures it: a
+mound 0.4 m high falling in still water 0.3 m deep, four ticks a frame through a frame step as
+engine-view's `record_step` records them, the depths read back before and after the captured
+frame, and each cell whose surface moved 0.3 px or more projected at both depths through the
+frame's own matrix against the motion channel's vector there. It asserts first that the body
+moved, prints what it measured, and is `doctest::skip()`: no suite runs it until the row is
+decided, and it runs by name with `--no-skip`. No mend is made before the fault is seen.
+
 ## Capability contract (ADR-0027)
 
 This is a capability: it was added without editing `core/`, `foundation/`, the render graph,
