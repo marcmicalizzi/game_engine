@@ -264,7 +264,7 @@ struct SceneWater {
   // **Ripples under a light wind** (W338 stage 1; water.md, "Ripples under a light wind"): the
   // table above, and every redraw of it, takes the onset and the capillary-gravity bands
   // (`gfx::water_spectrum`'s `ripples`). The `renderer.water.ripples` tunable's value when the
-  // scene was read; false, the default, is the table as before W338.
+  // scene was read (true by default since 2026-12-20); false is the table as before W338.
   bool ripples = false;
   // **The scene's wind** (gfx.md, "The water reads the wind"; W136): the body follows the scene's
   // wind
