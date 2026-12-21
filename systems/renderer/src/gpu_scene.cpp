@@ -1453,7 +1453,7 @@ bool GpuScene::admit_tail_blocks(std::span<const SceneInstance> tail,
   tail_candidates_.clear();
   tail_block_meshes_.clear();
   tail_block_first_.clear();
-  const u32 still = flora_still_rings_tunable();  // R413: a ring placed rigid takes no record
+  const u32 still = commit_still_rings_;  // R413: a ring placed rigid takes no record
   for (u32 b = 0; b < blocks.size(); ++b) {
     if (requests_[b].same) continue;
     TailCandidate candidate;
@@ -1727,6 +1727,9 @@ bool GpuScene::set_dynamic_instances(std::span<const SceneInstance> tail,
     block_stamps_.swap(stamps_kept_);
   }
   withheld_any_ = false;
+  // R413: the mask is an atomic another thread may set, so the admission's budget and the slots'
+  // writes read it once here and agree.
+  commit_still_rings_ = flora_still_rings_tunable();
   if (flora_tail_parts_) {
     if (!admit_tail_blocks(tail, blocks, change, error)) return false;
     if (withheld_any_) blocks = std::span<const DynamicBlock>(admitted_.data(), admitted_.size());
@@ -1852,7 +1855,7 @@ bool GpuScene::write_slots(std::span<const SceneInstance> tail,
   part.reset();
   resizing.reset();
   ENGINE_STARTUP_STAGE("tiles slots written");
-  const u32 still_rings = flora_tail_ ? flora_still_rings_tunable() : 0u;  // R413
+  const u32 still_rings = flora_tail_ ? commit_still_rings_ : 0u;  // R413, read once a commit
   flora_stats_.still_rings = still_rings;
   for (const SlotWrite& write : writes) {
     if (write.inst_count == 0) continue;

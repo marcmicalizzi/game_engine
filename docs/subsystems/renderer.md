@@ -7249,8 +7249,11 @@ record for it. A flight with one ring named against one with none gives that rin
 the pool pass, the cluster build and the bottom-level build by the passes' own timers, with no
 timer inside a pass; the picture differs by the ring's sway and nothing else. The load's trees (rank
 0) are not reached by the mask. Off, the census is one tunable read a posed frame and the mask one a
-tile commit, and `flora.rings` is null. `tail_budget_tests.cpp` holds the mask: a named ring's palms
-take no record and are padded exactly as the swaying ones. The numbers are on
+tile commit, and `flora.rings` is null. The commit reads the mask once and hands it to both halves
+(`commit_still_rings_`), so the admission's budget and the slots' writes agree though another thread
+sets it. `tail_budget_tests.cpp` holds the mask: a named ring's palms take no record and are padded
+exactly as the swaying ones, and under a budget two rings fill, a third ring's tile is admitted only
+while the mask names a ring. The numbers are on
 [the reading's page](../experiments/massive-dynamic-foliage-reading-2026-12.md).
 
 ### The field kind

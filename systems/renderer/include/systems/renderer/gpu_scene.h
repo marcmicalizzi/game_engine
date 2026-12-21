@@ -2489,6 +2489,7 @@ class GpuScene {
   u64 tail_bound_records_ = 0;     // the records the last admitted commit leaves, by the bound
   Vector<DynamicBlock> admitted_;  // the blocks a commit admitted, when it withheld any
   bool withheld_any_ = false;
+  u32 commit_still_rings_ = 0;  // R413: the still-rings mask, read once a commit for both halves
   WorldPos tail_eye_{};
   bool tail_eye_known_ = false;
   Vector<TailTree> tail_trees_;

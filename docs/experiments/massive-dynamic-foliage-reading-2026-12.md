@@ -1,6 +1,6 @@
 # Path-traced animated forests at scale, against this renderer (a reading, 2026-12-19)
 
-**A reading, and since batch 100 the first measurement it asked for** ([R413's, below](#the-measurement-r413-2026-12-19-batch-100); nothing else here was built or run). The owner found NVIDIA's forest demo two days after it
+**A reading, and since 2026-12-19 the first measurement it asked for** ([R413's, below](#the-measurement-r413-2026-12-19); nothing else here was built or run). The owner found NVIDIA's forest demo two days after it
 was published; this page says what it does, which parts this renderer already has, which it lacks,
 and what would have to be measured before any of it is taken. Row ids are in
 [the roadmap](../roadmap.md).
@@ -117,15 +117,15 @@ exceed the nominal angle; here the still rule reads one session-wide wind).
 before could take a coarser form and no pose; its presence stays, since shadows and the bounce
 still need what the eye does not see.
 
-## The measurement (R413, 2026-12-19, batch 100)
+## The measurement (R413, 2026-12-19)
 
 **How it was flown.** The forest's staging (v41: its scene, derived data and materials, read and
 not written but for the engine's own stamp on the micromap generation it read, the `used` file
-every load writes), its standing view along the coordinator's standing path, 300 frames three times
+every load writes), its standing view along the after-merge loads' `standing-path.json`, 300 frames three times
 (901 records), at the forest's setting: 3840×2160, `--raster rt --shadows rt`, the bounce with its
 guide and memory, the opacity micromaps, the accumulation on, wind 0.7, the world's tiles with the
-far terrain at 6; `--offscreen`, `--wait-quiet 20`, a pipeline cache of the run's own. Slot 1's
-`msvc-release` engine-view at `b6b6d3e0a`, its first load cold and thrown away. The levers are
+far terrain at 6; `--offscreen`, `--wait-quiet 20`, a pipeline cache of the run's own. The probe's
+`msvc-release` engine-view, its first load cold and thrown away. The levers are
 [the renderer's two](../subsystems/renderer.md#what-a-rings-sway-costs): the census counts the
 trees the poser holds by ring, and the still mask places a named ring's trees rigid at their sway's
 padding, so a load with a ring still against one with none is that ring's sway, pass by pass, by
@@ -168,7 +168,11 @@ ring's share of it is good to a few tenths.)
 So at this view a rigid-part form would buy back at most the 0.3 ms and the 1.2 ms of pose the two
 rings cost, and add up to 141,585 instances; the pose, not the card, is the larger share, and ring
 1's is the larger. A view nearer the trees or under a gale was not flown, and the census reads the
-trees the poser holds, not the ones drawn.
+trees the poser holds, not the ones drawn, so the row stays open for a walk of the forest's path.
+A tree placed still is padded once, at the rung of its write: the padding ladder walks only the
+swaying trees, so the cull keeps its choice over it while the ladder holds that rung, which holds
+for a measurement from a load. Since 2026-12-20 the mask is read once a tile commit, so the
+admission's budget and the slots' writes agree when another thread sets it.
 
 ## What does not carry over
 
