@@ -1,0 +1,13 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R417",
+  "reason": "R417: the census loop reads each frame's ids for the coverage count behind renderer.rt.census_coverage, and the summary takes its coverage block; the pages describe the census and the lever weighed",
+  "date": "2026-12-20",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "engine_view.main_cpp.lines": 8,
+    "engine_view.run_offscreen.lines": 8,
+    "page:docs/subsystems/renderer.md": 665,
+    "page:docs/subsystems/apps.md": 444
+  }
+}
