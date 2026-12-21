@@ -413,13 +413,9 @@ of a game module is needed:
   the field's floor wind currently blows back at about the open wind (roadmap W230), so a pool
   there is not yet calmer than one in the open.
 - **Light air and the shortest ripples** (roadmap W338, stage 1): with the tunable
-  `renderer.water.ripples` set (on by default; read when the scene is read), water under 0.6 m/s
+  `renderer.water.ripples` set (off by default; read when the scene is read), water under 0.6 m/s
   is glass, a breeze's sea comes in by 1.5 m/s, and a basin's millimetre ripples take surface
-  tension's wavenumber and speed. Set it off (`--tunable renderer.water.ripples=false`) and every
-  body draws what it drew before W338. An open body that follows the wind of a ground that gives a
-  direction only, such as Dunes or Waves, takes that wind at 1 m/s (the ground says no speed), so
-  with the default it draws less than half the sea it did: name a `wind_m_s` and
-  `"wind_follow": false` for a sea of your own.
+  tension's wavenumber and speed. Off, every body draws what it drew before.
 - **Not there yet** (roadmap W338, stages 2 and 3): no cat's paws (the gusts' dark patches) on the
   water; no calm strip across part of a body; nothing from a fountain's jets falling into its
   basin.
