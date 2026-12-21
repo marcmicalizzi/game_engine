@@ -896,6 +896,9 @@ bool lod_occluded_foliage_only_tunable() noexcept;
 bool cull_pair_table_tunable() noexcept;
 // `renderer.pipelines.queue` (R402; scene_renderer.h, "The pipeline queue"): on since batch 100.
 bool pipeline_queue_tunable() noexcept;
+// `renderer.pipelines.swap` (R405; scene_renderer.h, "A settings change swapped at a frame's
+// boundary"): on by default (the owner, 2026-12-19); off, a host rebuilds for a settings change.
+bool pipeline_swap_tunable() noexcept;
 // `renderer.cull.instances` (true): every cull run tests each instance's sphere first and culls
 // only the survivors' pairs, with no lookup (R16, R173; renderer.md, "The cull culls instances
 // first"); off runs the pass over every pair, as before.

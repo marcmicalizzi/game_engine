@@ -1314,6 +1314,40 @@ bool SceneRenderer::create_shadow_maps(std::string* error) {
   return true;
 }
 
+// R405 (scene_renderer_swap.cpp): each slot's cull block and statistics block, which `create`
+// sized by the cascades, made again for `cascades`, every new one before any old one goes; the
+// device is idle. A statistics block starts zeroed, as at `create`, so a frame recorded before the
+// swap and folded after it folds zeros.
+bool SceneRenderer::make_cascade_blocks(u32 cascades, std::string* error) {
+  const gfx::Device& device = *device_;
+  const u32 views = views_.size();
+  constexpr gfx::BufferUsage k_address =
+      gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress;
+  const u64 stat_bytes = gi_stat_offset(views, cascades) + sizeof(u32) * gfx::k_gi_stat_copy_words;
+  const u32 slots = static_cast<u32>(params_.size());
+  Vector<gfx::BufferResource> params(slots, gfx::BufferResource{});
+  Vector<gfx::BufferResource> stats(slots, gfx::BufferResource{});
+  bool ok = true;
+  for (u32 slot = 0; slot < slots && ok; ++slot) {
+    ok = gfx::create_buffer(device,
+                            sizeof(gfx::CullParams) * (2 * views + cascades) +
+                                u64{views} * gfx::k_hidden_words * sizeof(u32),
+                            k_address, true, params[slot], error) &&
+         gfx::create_buffer(device, stat_bytes, gfx::BufferUsage::TransferDst, true, stats[slot],
+                            error);
+    if (ok) std::memset(stats[slot].mapped, 0, stat_bytes);
+  }
+  for (u32 slot = 0; slot < slots; ++slot) {
+    gfx::destroy_buffer(device, ok ? params_[slot] : params[slot]);
+    gfx::destroy_buffer(device, ok ? stat_blocks_[slot] : stats[slot]);
+    if (ok) {
+      params_[slot] = params[slot];
+      stat_blocks_[slot] = stats[slot];
+    }
+  }
+  return ok;
+}
+
 // The GPU is idle (destroy waits), so the slots are released as of now.
 void SceneRenderer::destroy_shadow_maps() noexcept {
   if (device_ == nullptr) return;
@@ -1838,9 +1872,14 @@ bool SceneRenderer::create_pipelines(std::string* error, bool take_early) {
 // R383: the renderer's pipeline a description fills.
 SceneRenderer::PipelineSlotRef SceneRenderer::pipeline_slot(ScenePipelineSlot slot,
                                                             u8 index) noexcept {
+  return slot_in(pipelines_, slot, index);
+}
+
+// R405: the same slot in any table, the pending one a settings change is made into among them.
+SceneRenderer::PipelineSlotRef SceneRenderer::slot_in(Pipelines& p, ScenePipelineSlot slot,
+                                                      u8 index) noexcept {
   ENGINE_ASSERT(index < 4, "a slot's index is a records variant (2) or a cache pass (4)");
   const u32 v = index < 2 ? index : 0u;  // `record_*` hold two
-  Pipelines& p = pipelines_;
   PipelineSlotRef out;
   switch (slot) {
     case ScenePipelineSlot::deform: out.compute = &p.deform; break;
@@ -2007,6 +2046,10 @@ void SceneRenderer::destroy() noexcept {
   // pipelines").
   drop_fact_set();
   runner_.reset();
+  drop_settings_swap();  // R405: the same for a settings change's runner
+  swap_runner_.reset();
+  swap_.reset();
+  swap_broken_ = false;
   if (scene_ != nullptr) scene_->set_fact_gate(GpuScene::FactGate{});
   // A streamed world's changes since the last reset, once: what a run's changes cost the renderer
   // on the CPU and the GPU, which no per-frame record says whole.
@@ -2087,6 +2130,8 @@ void SceneRenderer::destroy() noexcept {
   targets_.destroy(device);
   if (retired_held_) retired_set_.destroy(device);  // R402: a swap's, after the wait above
   retired_held_ = false;
+  retiring_table_.destroy(device);  // R405: a settings swap's, after the same wait
+  retiring_table_ = Pipelines{};
   pipelines_.destroy(device);
   // The overlay's textures and sampler live in the scene's bindless set; a scene destroyed first
   // took them with it (as `destroy_shadow_maps` allows for).
@@ -2460,9 +2505,12 @@ bool SceneRenderer::reload_pipelines(std::string* error) {
   // R377: a developer's reload, counted apart from a pipeline made in play.
   const gfx::PipelineReloadScope reloading;
   drop_fact_set();  // R402: a set being made is made from the modules a reload replaces
+  drop_settings_swap();  // R405: so is a settings change's
   frames_.wait_idle();
   if (retired_held_) retired_set_.destroy(*device_);
   retired_held_ = false;
+  retiring_table_.destroy(*device_);  // R405: the frames that drew it are done (the wait above)
+  retiring_table_ = Pipelines{};
   pipelines_.destroy(*device_);
   return create_pipelines(error) && (!linear_wanted() || create_frame_pass_pipelines(error));
 }
@@ -3146,6 +3194,14 @@ void SceneRenderer::begin_frame() {
   // Between frames: a little of the tail's next CPU table block, ahead of its growth (W155).
   if (scene_ != nullptr && scene_->dynamic())
     scene_->prepare_table_room(static_cast<usize>(table_room_kib.get()) * 1024u);
+  // R405: a settings change made since, in at this frame's start, before its first command.
+  if (swap_ != nullptr) {
+    std::string why;
+    if (!adopt_settings_swap(&why)) {
+      ENGINE_LOG_ERROR(log_renderer, "a settings change could not be put in",
+                       log::field("error", std::string_view(why)));
+    }
+  }
   commands_ = frames_.begin_frame();
   // The slot's last frame has completed: the chain's buffers retired while it was recorded go to
   // the worker (R128), as the slot's deferred frees did in `begin_frame` above.

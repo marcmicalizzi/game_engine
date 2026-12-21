@@ -764,6 +764,22 @@ class GpuScene {
   // nothing** (W51-5b): a make that fails destroys what was made and leaves the scene exactly as
   // it was, runs, buffers and records, and returns false with the sentence.
   bool fit_runs(u32 capacity, Vector<gfx::BufferResource>* retired, std::string* error);
+  // **The cascades' room made again for a settings change** (R405; renderer.md, "A settings change
+  // swapped at a frame's boundary"): `resolved`'s maps (`copy_map_settings`) become the scene's,
+  // and where they change the count of cascades, every buffer that count sizes — the visible list,
+  // the vertex path's records, headers and indices, the cascades' argument block, and with the pool
+  // its per-entry slots, its allocator's scratch, its dispatch blocks and its worst case — is made
+  // again at the new count and every mesh record pointed at it, as `fit_runs` does: all or nothing,
+  // the old destroyed at once. **The device is idle** (the caller waited, as a resize does). No
+  // scene keeps the cascades' room for a mode it is not in (the owner, 2026-12-20).
+  bool fit_cascades(const ResolvedSettings& resolved, std::string* error);
+  // The pool itself is not made again (its address is in blocks the morph, the trees and the moving
+  // ground keep): whether `cascades` needs no larger worst case than the pool has. A count that
+  // does is a rebuild; a smaller one keeps the pool it has until the next.
+  bool cascades_fit_pool(u32 cascades) const noexcept {
+    return pool_vertices_for(cascades) <= deform_pool_vertices_;
+  }
+  u32 pool_vertices_for(u32 cascades) const noexcept;
   // Bytes into `draw_args[pass]` / `sw_args` where this view's indirect block is.
   u64 args_offset(u32 view) const noexcept { return u64{view} * gfx::k_draw_args_bytes; }
   // Bytes into `deform_args` where this (view, run)'s indirect dispatch block is.
@@ -2731,6 +2747,7 @@ class GpuScene {
   u32 deform_pool_vertices_ = 0;
   u64 deform_pool_bytes_ = 0;
   u64 deform_whole_mesh_bytes_ = 0;
+  u32 deform_pool_budget_ = 0;  // the pool's budget before the whole meshes clamp it (R405)
   u64 template_bytes_ = 0;
   u64 rt_bytes_ = 0;
   u64 rt_scene_bytes_ = 0;  // the chain's scene-sized part, which a resize leaves alone

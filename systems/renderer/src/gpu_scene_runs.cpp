@@ -12,6 +12,7 @@
 
 #include <domain/gfx/device.h>
 #include <systems/renderer/gpu_scene.h>
+#include <systems/renderer/settings_swap.h>
 
 #include <string>
 
@@ -128,6 +129,119 @@ bool GpuScene::fit_runs(u32 capacity, Vector<gfx::BufferResource>* retired, std:
         pending_mesh_writes_.push_back(m);
     }
   }
+  return true;
+}
+
+// The pool's worst case at `cascades`, as `create` sized it: the whole meshes once a view and once
+// a cascade under the pool's budget, or the budget unclamped for a tail that may carry trees.
+u32 GpuScene::pool_vertices_for(u32 cascades) const noexcept {
+  if (!deform_ || flora_tail_) return deform_pool_vertices_;
+  const u64 whole = deform_whole_mesh_bytes_ / (3 * sizeof(f32));
+  const u64 worst = whole * (u64{view_count_} + u64{cascades});
+  const u64 room = worst < deform_pool_budget_ ? worst : u64{deform_pool_budget_};
+  return static_cast<u32>(room > 0 ? room : 1u);
+}
+
+// R405 (renderer.md, "A settings change swapped at a frame's boundary"): the count of cascades is
+// one more dimension of the runs, so a change of it lays out what `fit_runs` lays out and the three
+// blocks the cascades alone size, the same way: everything new made beside the old, the old
+// destroyed only once all of it is, and a failure leaves the scene as it was. The device is idle.
+bool GpuScene::fit_cascades(const ResolvedSettings& resolved, std::string* error) {
+  const u32 cascades = resolved.csm ? resolved.shadow_cascades : 0u;
+  if (cascades == cascade_count_) {
+    copy_map_settings(resolved_, resolved);
+    return true;
+  }
+  const gfx::Device& device = *device_;
+  constexpr gfx::BufferUsage k_args = k_address | gfx::BufferUsage::Indirect |
+                                      gfx::BufferUsage::TransferDst | gfx::BufferUsage::TransferSrc;
+  const u32 before = cascade_count_;
+  const u64 before_run_bytes = visible_run_bytes_;
+  const bool indexed = vertex_records.buffer.valid();
+  gfx::BufferResource old_visible = visible;
+  gfx::BufferResource old_records = vertex_records;
+  visible = gfx::BufferResource{};
+  vertex_records = gfx::BufferResource{};
+  cascade_count_ = cascades;
+  gfx::BufferResource new_shadow_args;
+  gfx::BufferResource new_headers;
+  gfx::BufferResource new_indices;
+  gfx::BufferResource new_blocks;
+  gfx::BufferResource new_slots;
+  gfx::BufferResource new_args;
+  gfx::BufferResource new_meshes;
+  bool ok = make_run_buffer(false, error) && (!indexed || make_run_buffer(true, error));
+  if (ok && cascades > 0) {
+    ok = gfx::create_buffer(device, u64{gfx::k_draw_args_bytes} * cascades, k_args, false,
+                            new_shadow_args, error);
+  }
+  if (ok && indexed) {
+    const u64 runs = u64{2} * view_count_ + cascades;
+    ok = gfx::create_buffer(device, runs * sizeof(gfx::VertexDrawHeader), k_args, false,
+                            new_headers, error) &&
+         gfx::create_buffer(device, runs * vertex_index_capacity_ * gfx::k_vertex_draw_index_bytes,
+                            k_address | gfx::BufferUsage::Index, false, new_indices, error);
+  }
+  // The pool itself is not made again (its normals, the morph and the moving ground's blocks name
+  // it by address): a count that needs a larger worst case is refused before it is asked
+  // (`cascades_fit_pool`), and a smaller one keeps the pool it has.
+  if (ok && pool_vertices_for(cascades) > deform_pool_vertices_) {
+    if (error != nullptr) *error = "the deformed-vertex pool's worst case grows with the cascades";
+    ok = false;
+  }
+  if (ok && deform_) {
+    ok = gfx::create_buffer(device, deform_block_bytes(), k_address, false, new_blocks, error) &&
+         gfx::create_buffer(device, deform_slot_bytes(), k_address, false, new_slots, error) &&
+         gfx::create_buffer(
+             device, u64{gfx::k_draw_args_bytes} * (k_visible_runs * view_count_ + cascades),
+             k_args, false, new_args, error);
+    if (ok) {
+      Vector<gfx::MeshDesc> descs = mesh_descs_;
+      for (gfx::MeshDesc& desc : descs)
+        desc.deform_slots = new_slots.address;
+      ok = gfx::upload_buffer(device, descs.data(), descs.size() * sizeof(gfx::MeshDesc),
+                              k_storage, new_meshes, error);
+    }
+  }
+  if (!ok) {
+    for (gfx::BufferResource* made : {&visible, &vertex_records, &new_shadow_args, &new_headers,
+                                      &new_indices, &new_blocks, &new_slots, &new_args,
+                                      &new_meshes}) {
+      gfx::destroy_buffer(device, *made);
+    }
+    visible = old_visible;
+    vertex_records = old_records;
+    cascade_count_ = before;
+    visible_run_bytes_ = before_run_bytes;
+    return false;
+  }
+  gfx::destroy_buffer(device, old_visible);
+  gfx::destroy_buffer(device, old_records);
+  gfx::destroy_buffer(device, shadow_args);
+  shadow_args = new_shadow_args;
+  if (indexed) {
+    gfx::destroy_buffer(device, vertex_headers);
+    gfx::destroy_buffer(device, vertex_indices);
+    vertex_headers = new_headers;
+    vertex_indices = new_indices;
+  }
+  if (deform_) {
+    gfx::destroy_buffer(device, deform_blocks);
+    gfx::destroy_buffer(device, deform_slots);
+    gfx::destroy_buffer(device, deform_args);
+    deform_blocks = new_blocks;
+    deform_slots = new_slots;
+    deform_args = new_args;
+    for (gfx::MeshDesc& desc : mesh_descs_)
+      desc.deform_slots = deform_slots.address;
+    for (RingSlots& ring : ring_slots_) {
+      for (TerrainSlot& slot : ring.slots)
+        slot.desc.deform_slots = deform_slots.address;
+    }
+    gfx::destroy_buffer(device, meshes);
+    meshes = new_meshes;
+  }
+  copy_map_settings(resolved_, resolved);
   return true;
 }
 
