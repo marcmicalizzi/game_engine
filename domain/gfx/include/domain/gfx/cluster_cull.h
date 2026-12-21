@@ -693,9 +693,9 @@ struct DeformDesc {
   // tree's. It took the record's pad word; 0 on everything else.
   u32 first_part = 0;
   u64 joints = 0;  // anim::JointMatrix[joint_count]: three float4 rows each, or 0
-  // f32[2 * channel_count]: the **static** weights first, then the **pose** weights. One array
-  // rather than two addresses because the two are the same shape, are written by the same host
-  // code, and a second pointer would cost eight bytes on every deformed instance to save nothing.
+  // f32[2 * channel_count]: the **static** weights first, then the **pose** weights (one array:
+  // a second address would cost eight bytes a deformed instance for nothing). A field record has
+  // no morph and carries its sward's paint pool's address here instead (G308; 0 with no pool).
   u64 weights = 0;
   // float3 per vertex of this instance's mesh — the static stage's result, kept between frames.
   // Zero means the instance has no cache slot (its mesh is bigger than the budget had room for,
