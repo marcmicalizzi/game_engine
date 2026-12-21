@@ -145,7 +145,8 @@ inline constexpr f32 k_water_refract_objects_min_m = 0.01f;
 // (1) fades a live body's too, from the state's waterline; `neither` (2) fades no still body's, its
 // top whole past the last `k_channel_shore_depth` of depth as a live body's is. Unset, it is 0, so
 // a pipeline made without it is the one made before W373; set only off the default, on the water
-// classes of a scene with water.
+// classes of a scene with water. (The wet ground's reach, R330, is the water modules' other
+// constant: `k_spec_water_wet_reach`, 330, in wet_reach.h beside the table it reads.)
 inline constexpr u32 k_spec_water_shore_fade = 373u;
 inline constexpr u32 k_water_shore_fade_baked = 0u;
 inline constexpr u32 k_water_shore_fade_both = 1u;

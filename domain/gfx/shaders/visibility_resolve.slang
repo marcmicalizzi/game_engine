@@ -1099,6 +1099,7 @@ void foliage_raw_ambient_pair(ResolveParams* params, SkyParams* sky, bool has_sk
 #include "water_reflect.slang"
 #include "water_refract.slang"  // S86: what is under the water
 #endif
+#include "wet_reach.slang"  // R330: where the wet ground's walk can find anything
 // **What the scene lets through reaches under the water** (W161; water.md, "Translucent by
 // volume"): every ambient term the water takes — the bed's light and the volume's scattered light
 // coming down through the surface, the foam's, the white's — is the hemisphere `harmonics` scaled
@@ -2000,6 +2001,9 @@ WaterWetGround water_ground_wetness_of(ResolveParams* params, ResolveMaterial ma
                       instance.mesh == shores[0].terrain_mesh;
   if (!ground) return g;
   if (wet_counting()) g_wet_ground = true;  // R330
+  // Where no record can wet the pixel, what the walk would add: nothing (wet_reach.slang; the
+  // constant folds it away unless `renderer.water.wet_reach` is on).
+  if (k_water_wet_reach && !water_wet_reach_holds(params, position)) return g;
   uint b = 0;
   for (; b < params->water_shore_count; ++b) {
     const WaterShore shore = shores[b];
