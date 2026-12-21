@@ -850,10 +850,11 @@ inline bool set_water_channel_relief(ResolveMaterial& material, f32 bed_sigma_m,
 // default bed when `k_water_channel_default_bed` is set: 3 cm of relief over a 10 cm grain, where
 // twice the relief is about a stone's short axis for stones some 0.6 as thick as they are wide (the
 // owner's choice of 2026-12-21, as the smooth bed's spelling is, and not a measurement: the page
-// says what was and was not read for it). Unset, it draws as before.
+// says what was and was not read for it). Unset, it draws as before. Set since 2026-12-20 (the
+// owner, 2026-12-19: on once its cost is measured).
 inline constexpr f32 k_water_channel_bed_sigma_m = 0.03f;
 inline constexpr f32 k_water_channel_bed_grain_m = 0.1f;
-inline constexpr bool k_water_channel_default_bed = false;
+inline constexpr bool k_water_channel_default_bed = true;
 struct WaterChannelBed {
   f32 sigma_m = 0.0f;
   f32 grain_m = 0.0f;
