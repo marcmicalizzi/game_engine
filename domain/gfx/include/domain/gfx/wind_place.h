@@ -141,7 +141,8 @@ struct WindFieldBox {
 // time, where the tile bounds only what is kept. The grids are built one sector at a time at about
 // 50 bytes a cell (wind_field's `u`, `v`, `w`, gusts, the solve's two f64 arrays and two byte
 // arrays), so 16 million cells peak under 0.9 GiB with the largest tile beside them
-// (docs/subsystems/wind_field.md, "What it costs").
+// (docs/subsystems/wind_field.md, "What it costs"); by multigrid at up to 60 bytes a cell, 0.9 GiB
+// before the tile ("The solve by multigrid" there).
 inline constexpr u64 k_wind_field_max_sector_cells = 16'000'000;
 
 // What a build did, for the load's summary.

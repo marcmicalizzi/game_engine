@@ -34,7 +34,8 @@ Layout layout_of(u32 nx, u32 ny, u32 nz) noexcept;
 
 /// The system on the build's own grid. `faces` holds each fluid cell's open faces (bit 0 west,
 /// 1 east, 2 below, 3 above, 4 south, 5 north; 0 in a solid cell), `div0` the zones' divergence
-/// (0 in a solid cell), `lambda` the unknown, all zero on entry; each in `at`'s layout.
+/// (0 in a solid cell), `lambda` the unknown, all zero on entry; each in `at`'s layout. A fluid
+/// cell's closed side (west, east, south, north) has a solid cell behind it.
 struct System {
   Layout at;
   f64 cx = 0.0;  // the horizontal faces' coupling, alpha_h^2 / cell_m^2
@@ -53,13 +54,15 @@ struct Limits {
   const void* stop_context = nullptr;
 };
 
-enum class End : u8 { converged, ceiling, stopped };
+/// `diverged`: a residual was not a finite number, so `lambda` is no answer and none is to be read.
+enum class End : u8 { converged, ceiling, stopped, diverged };
 
 struct Outcome {
   End end = End::ceiling;
   u32 sweeps = 0;       // of the build's own grid
   u32 cycles = 0;       // whole V-cycles
-  u64 cell_sweeps = 0;  // cells relaxed, over every level
+  u64 cell_sweeps = 0;  // cells relaxed, over every level; the two transfer passes are not in it
+  f64 last_factor = 0.0;  // the last cycle's: the largest residual after it over the one before it
   u64 bytes = 0;        // what the solve allocated (the coarser levels and the columns' scratch)
 };
 

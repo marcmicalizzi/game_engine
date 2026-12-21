@@ -1,5 +1,6 @@
 #include "multigrid.h"
 
+#include <core/base/assert.h>
 #include <core/math/deterministic.h>
 #include <domain/wind_field/wind_field.h>
 
@@ -611,6 +612,13 @@ bool build_block_field(const BlockDesc& desc, BlockField& f, std::string* error)
         const u32 c = slot(i, j, k);
         div0[c] = cell_divergence(f, i, j, k);
         faces[c] = open_faces(f, i, j, k);
+        // The multigrid reads all four neighbours across and trusts a closed side's to be 0.
+        ENGINE_ASSERT(!desc.multigrid ||
+                          (((faces[c] & 1u) || f.solid[cell_index(f, i - 1, j, k)]) &&
+                           ((faces[c] & 2u) || f.solid[cell_index(f, i + 1, j, k)]) &&
+                           ((faces[c] & 16u) || f.solid[cell_index(f, i, j, k - 1)]) &&
+                           ((faces[c] & 32u) || f.solid[cell_index(f, i, j, k + 1)])),
+                      "wind_field: a closed side of a fluid cell has a solid cell behind it");
       }
   u32 iteration = 0;
   // **By multigrid** (W298; wind_field.md, "The solve by multigrid"; src/multigrid.cpp): the same
@@ -625,8 +633,12 @@ bool build_block_field(const BlockDesc& desc, BlockField& f, std::string* error)
     f.iterations = solved.sweeps;
     f.cycles = solved.cycles;
     f.cell_sweeps = solved.cell_sweeps;
+    f.cycle_factor = solved.last_factor;
     f.omega = 1.0;
     if (solved.end == multigrid::End::stopped) return refuse("the build was stopped");
+    // Refused and never solved again by the other solver: a tile whose solve diverged is a fault to
+    // be seen, not a field to be handed on.
+    if (solved.end == multigrid::End::diverged) return refuse("the multigrid solve diverged");
   } else {
     f.omega = desc.sor_omega > 0.0 ? desc.sor_omega : fitted_omega(f.nx, f.ny, f.nz, cx, cy);
   }

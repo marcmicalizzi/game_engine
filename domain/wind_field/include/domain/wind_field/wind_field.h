@@ -160,7 +160,7 @@ struct BlockDesc {
   /// `stop_context` before each relaxation sweep; when it answers true the build gives up, false
   /// and "the build was stopped", `iterations` the sweeps done. The tile builder passes the
   /// renderer's flag, so a scene's release waits for one sweep and not for a solve of hours. A
-  /// multigrid solve asks before each smoothing of each level, two sweeps in one walk of the grid.
+  /// multigrid solve asks before each smoothing of each level: two sweeps and one other pass.
   bool (*stop)(const void* context) = nullptr;
   const void* stop_context = nullptr;
 };
@@ -205,11 +205,13 @@ struct BlockField {
   Vector<f64> turbulence;  // a cell's gust factor over the free wind's, nx * ny * nz
   Vector<u8> solid;        // nx * ny * nz, index (k * ny + j) * nx + i
   // The sweeps of this grid, whichever solve ran; a multigrid's whole cycles beside them (0 for the
-  // line solve), and the cells relaxed over every level, which is what the two solves' work is
-  // compared by (W298).
+  // line solve), the cells relaxed over every level (a cycle's two other passes a level, the
+  // residual's and the correction's, are not in it), and the last cycle's own factor, its largest
+  // residual over the one before (W298).
   u32 iterations = 0;
   u32 cycles = 0;
   u64 cell_sweeps = 0;
+  f64 cycle_factor = 0.0;
   f64 omega = 0.0;  // the over-relaxation the solve used (fitted unless the desc named one)
   f64 divergence_before = 0.0;  // the zones' field's largest |div| cell / U_ref
   f64 divergence_after = 0.0;
@@ -232,6 +234,8 @@ f64 free_profile(const BlockField& field, f64 y_m) noexcept;
 /// arrays pass the index type (2^32 entries), moduli not over zero, or an over-relaxation neither 0
 /// (fitted) nor inside (0, 2), or a sector past the sixteen. The desc is validated, never asserted:
 /// W215 feeds it a scene's data.
+/// Also false for a stop asked ("the build was stopped") and for a multigrid whose residual was not
+/// a finite number ("the multigrid solve diverged"): `field` then holds no answer.
 bool build_block_field(const BlockDesc& desc, BlockField& field, std::string* error = nullptr);
 
 /// The bytes a build of this grid holds at its peak, counted from its arrays: the field's own and

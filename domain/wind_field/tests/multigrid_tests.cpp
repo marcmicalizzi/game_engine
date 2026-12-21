@@ -4,6 +4,8 @@
 // to within a step. The switch is off by default, and the off side's bytes are the goldens of
 // wind_field_tests.cpp ("the sector table and an encoded build are the same bytes everywhere"),
 // which name no solver. Every count here is a function of the desc; no case reads a clock.
+#include "../src/multigrid.h"
+
 #include <core/math/deterministic.h>
 #include <domain/wind_field/wind_field.h>
 
@@ -13,6 +15,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <thread>
 
@@ -135,12 +138,12 @@ TEST_CASE("wind_field: the multigrid solve is the line solve's field within one 
 }
 
 // **The cycles do not grow with the grid**, which a relaxation's sweeps do and is what the method
-// is for. Held to the published figure for a mass-consistent model, a factor of 0.28 a cycle
-// (Mandel et al. 2021): no more cycles than that factor needs from the divergence met to the
-// tolerance, on each grid. Four times the plan and twice the height, with the line solve's sweeps
-// beside.
-TEST_CASE("wind_field: the multigrid's cycles are the method's and do not grow with the grid") {
-  constexpr f64 k_published = 0.28;
+// is for. Four times the plan and twice the height, with the line solve's sweeps beside. The factor
+// a cycle is printed, the average over the solve and the last cycle's own (nearer what a long solve
+// would settle at), and held under a half on average: **a choice**, with its reason on the
+// grounding page ("What the cases hold"); no published figure is for this operator.
+TEST_CASE("wind_field: the multigrid's cycles do not grow with the grid") {
+  constexpr f64 k_most_factor = 0.5;
   const Block block;
   const u32 grids[3][3] = {{48, 30, 48}, {48, 60, 48}, {96, 30, 96}};
   u32 fewest = ~0u, most = 0;
@@ -150,13 +153,16 @@ TEST_CASE("wind_field: the multigrid's cycles are the method's and do not grow w
     REQUIRE(build_block_field(d, line));
     d.multigrid = true;
     REQUIRE(build_block_field(d, cycled));
-    const u32 bound = cycles_at(k_published, cycled, d.tolerance);
+    const u32 bound = cycles_at(k_most_factor, cycled, d.tolerance);
     const f64 factor = std::pow(cycled.divergence_after / cycled.divergence_before,
                                 1.0 / static_cast<f64>(std::max(cycled.cycles, 1u)));
     MESSAGE(g[0], " x ", g[1], " x ", g[2], ": ", cycled.cycles, " cycles (", bound,
-            " at 0.28), a factor of ", factor, " a cycle, ", cycled.cell_sweeps,
-            " cells relaxed; line ", line.iterations, " sweeps, ", line.cell_sweeps);
+            " at most), a factor of ", factor, " a cycle on average and ", cycled.cycle_factor,
+            " the last, ", cycled.cell_sweeps, " cells relaxed; line ", line.iterations,
+            " sweeps, ", line.cell_sweeps);
     CHECK(cycled.divergence_after < d.tolerance);
+    CHECK(cycled.iterations < d.max_iterations);
+    CHECK(cycled.cycle_factor > 0.0);
     CHECK(cycled.cycles <= bound);
     fewest = std::min(fewest, cycled.cycles);
     most = std::max(most, cycled.cycles);
@@ -327,12 +333,65 @@ TEST_CASE("wind_field: a multigrid build takes grids of any shape, the open fiel
   CHECK(capped.divergence_after < capped.divergence_before);
 }
 
+// **A solve that diverges says so** (wind_field.md, "The solve by multigrid"), and is never handed
+// on as converged: the largest residual is found by a comparison, which a NaN passes under. The
+// solve is asked directly with an open field whose divergence is a NaN in one cell; then with one
+// so large (1e300) that it is finite in the build's own grid and not in the coarser levels' f32,
+// so that the first cycle itself makes the field no number, met by the next cycle's residual and,
+// with the ceiling at that one cycle, by the last look past it. Then the build: a modulus whose
+// square is no finite number passes the desc's checks, and the build refuses with the reason.
+TEST_CASE("wind_field: a multigrid that diverges is refused and never called converged") {
+  const multigrid::Layout at = multigrid::layout_of(8, 4, 8);
+  const auto end_of = [&at](f64 everywhere, f64 in_one, u32 max_sweeps) {
+    Vector<u8> faces;
+    Vector<f64> div0, lambda;
+    faces.resize(at.entries, u8{0});
+    div0.resize(at.entries, 0.0);
+    lambda.resize(at.entries, 0.0);
+    for (u32 k = 0; k < at.nz; ++k)
+      for (u32 j = 0; j < at.ny; ++j)
+        for (u32 i = 0; i < at.nx; ++i) {
+          const u32 c = at.origin + k * at.plane + j * at.row + i;
+          faces[c] = j == 0 ? u8{59} : u8{63};  // every side open but the ground's (bit 2)
+          div0[c] = everywhere;
+        }
+    div0[at.origin + 3 * at.plane + at.row + 3] = in_one;
+    multigrid::System system;
+    system.at = at;
+    system.cx = 1.0;
+    system.cy = 1.0;
+    system.cell_m = 1.0;
+    system.faces = faces.data();
+    system.div0 = div0.data();
+    system.lambda = lambda.data();
+    multigrid::Limits limits;
+    limits.tolerance = 1.0e-4;
+    limits.max_sweeps = max_sweeps;
+    return multigrid::solve(system, limits).end;
+  };
+  CHECK(end_of(0.1, 0.2, 400) == multigrid::End::converged);
+  CHECK(end_of(0.1, std::numeric_limits<f64>::quiet_NaN(), 400) == multigrid::End::diverged);
+  CHECK(end_of(0.1, 1.0e300, 400) == multigrid::End::diverged);
+  CHECK(end_of(0.1, 1.0e300, 4) == multigrid::End::diverged);
+
+  const Block block;
+  BlockDesc d = block.desc(24, 12, 24);
+  d.multigrid = true;
+  d.alpha_h = 1.0e200;
+  BlockField f;
+  std::string error;
+  CHECK_FALSE(build_block_field(d, f, &error));
+  CHECK(error == "the multigrid solve diverged");
+}
+
 // **What a build holds a cell** (wind_field.md, "What a multigrid holds"): the renderer's runners
 // are counted against their budget at 52 bytes a cell for the line solve and 60 for this one, so
 // the count from the arrays is held under both on a city's grids; and by hand on one cell. By line:
 // six faces, the gusts, lambda, div0 and the two scratch doubles (11 doubles) and two bytes, 90. By
 // multigrid: the field's 57 bytes, 18 padded cells of 17 bytes, three scratch rows of 16 and one
-// coarser level's 18 padded cells of 20, 771.
+// coarser level's 18 padded cells of 20, 771. This case holds the count, not the allocation: what
+// ties the multigrid's own arrays to the count is the assert at the end of `multigrid::solve`'s
+// set-up, checked in a debug build only, and nothing ties the line solve's.
 TEST_CASE("wind_field: a build's bytes a cell are the figures the runners' budget counts by") {
   CHECK(build_bytes(1, 1, 1, false) == 90u);
   CHECK(build_bytes(1, 1, 1, true) == 771u);

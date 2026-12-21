@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 // The method and its numbers are docs/experiments/wind-field-multigrid.md's; what the engine chose
 // is on docs/subsystems/wind_field.md, "The solve by multigrid".
@@ -54,6 +55,9 @@ struct FineOperator {
   f64 above(u32 c) const noexcept { return above_of[faces[c]]; }
   f64 live(u32 c) const noexcept { return live_of[faces[c]]; }
   f64 source(u32 c) const noexcept { return 2.0 * div0[c]; }
+  // All four neighbours, whatever the mask says: right only because **what stands behind a fluid
+  // cell's closed side is a solid cell, whose lambda is 0** (`build_block_field` asserts it where
+  // it fills the mask). A side closed between two fluid cells would need its own coupling here.
   f64 across(u32 c) const noexcept {
     return cx * (x[c - 1] + x[c + 1] + x[c - plane] + x[c + plane]);
   }
@@ -281,14 +285,16 @@ u64 smooth(const Op& op, const Layout& g, Vector<f64>& pivot, Vector<f64>& carry
 
 // **What is left, handed down**: each cell's residual added into its parent's source (the sum of
 // the fine equations is the coarse one), the coarse unknown set to 0; returns the largest
-// |residual|.
+// |residual|, or infinity where any of them is not a finite number. The largest alone would not say
+// so (a comparison with a NaN is false, so it is passed over): `stray` is a sum of zeros until a
+// residual is infinite or a NaN, and a NaN from then on.
 template <class Op>
 f64 restrict_residual(const Op& op, const Layout& g, Level& out) noexcept {
   std::fill(out.b.begin(), out.b.end(), 0.0f);
   std::fill(out.x.begin(), out.x.end(), 0.0f);
   const Layout& c = out.at;
   const u32 shift = out.x_axis.shift;
-  f64 worst = 0.0;
+  f64 worst = 0.0, stray = 0.0;
   for (u32 k = 0; k < g.nz; ++k)
     for (u32 j = 0; j < g.ny; ++j) {
       const u32 from = g.origin + k * g.plane + j * g.row;
@@ -302,9 +308,10 @@ f64 restrict_residual(const Op& op, const Layout& g, Level& out) noexcept {
         out.b[to + (i >> shift)] += static_cast<f32>(r);
         const f64 size = std::fabs(r);
         worst = size > worst ? size : worst;
+        stray += r * 0.0;
       }
     }
-  return worst;
+  return stray == 0.0 ? worst : std::numeric_limits<f64>::infinity();
 }
 
 // **The correction, handed up**: linear across the wind's plane from the parent's centre and the
@@ -425,12 +432,22 @@ Outcome solve(const System& system, const Limits& limits) {
   };
 
   // The residual handed down is also the divergence left (half of it, a cell over U_ref), so the
-  // tolerance is read once a cycle and costs no pass of its own.
+  // tolerance is read once a cycle and costs no pass of its own. **A residual that is not finite
+  // ends the solve as diverged**: the cycle is no proven contraction among buildings (the grounding
+  // page), and one grown past what a coarser level's f32 holds comes back as an infinity or a NaN.
+  const f64 k_endless = std::numeric_limits<f64>::infinity();
+  f64 before = 0.0;
   while (out.sweeps < limits.max_sweeps) {
     if (stopped()) return out;
     out.cell_sweeps += smooth(fine, g, pivot, carry);
     out.sweeps += k_sweeps;
     const f64 worst = restrict_residual(fine, g, levels[0]);
+    if (worst == k_endless) {
+      out.end = End::diverged;
+      return out;
+    }
+    if (out.cycles > 0) out.last_factor = worst / before;  // `before` was over the tolerance
+    before = worst;
     if (0.5 * worst * system.cell_m < limits.tolerance) {
       out.end = End::converged;
       return out;
@@ -454,6 +471,9 @@ Outcome solve(const System& system, const Limits& limits) {
     out.sweeps += k_sweeps;
     ++out.cycles;
   }
+  // The ceiling came after a cycle whose residual nothing has read: one more pass, only here.
+  if (out.sweeps > 0 && restrict_residual(fine, g, levels[0]) == k_endless)
+    out.end = End::diverged;
   return out;
 }
 
