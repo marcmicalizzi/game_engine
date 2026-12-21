@@ -16,7 +16,7 @@
       "file": "systems/renderer/src/scene_renderer.cpp",
       "function": "SceneRenderer::record_frame",
       "why": "every pass and every feature flag of a frame",
-      "ceiling": 4245
+      "ceiling": 4248
     },
     {
       "id": "renderer.record_frame.add_pass",
@@ -32,21 +32,21 @@
       "measure": "file-lines",
       "file": "systems/renderer/src/gpu_scene.cpp",
       "why": "every feature's GPU state",
-      "ceiling": 7480
+      "ceiling": 7517
     },
     {
       "id": "renderer.gpu_scene_h.lines",
       "measure": "file-lines",
       "file": "systems/renderer/include/systems/renderer/gpu_scene.h",
       "why": "every feature's GPU state",
-      "ceiling": 2833
+      "ceiling": 2881
     },
     {
       "id": "engine_view.main_cpp.lines",
       "measure": "file-lines",
       "file": "apps/engine_view/main.cpp",
       "why": "every play feature and every flag",
-      "ceiling": 6617
+      "ceiling": 6618
     },
     {
       "id": "engine_view.run_view.lines",
@@ -107,19 +107,19 @@
       "id": "page:docs/subsystems/renderer.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/renderer.md",
-      "ceiling": 1764762
+      "ceiling": 1778086
     },
     {
       "id": "page:docs/subsystems/apps.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/apps.md",
-      "ceiling": 842357
+      "ceiling": 842578
     },
     {
       "id": "page:docs/subsystems/gfx.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/gfx.md",
-      "ceiling": 446861
+      "ceiling": 447555
     },
     {
       "id": "page:docs/subsystems/geometry.md",
@@ -131,7 +131,7 @@
       "id": "page:docs/subsystems/flora.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/flora.md",
-      "ceiling": 289003
+      "ceiling": 289337
     },
     {
       "id": "page:docs/plan/05-simulation.md",
@@ -149,7 +149,7 @@
       "id": "page:docs/subsystems/water.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/water.md",
-      "ceiling": 408852
+      "ceiling": 423282
     },
     {
       "id": "page:docs/subsystems/protocol.md",
@@ -173,7 +173,7 @@
       "id": "page:docs/subsystems/world.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/world.md",
-      "ceiling": 183613
+      "ceiling": 191668
     },
     {
       "id": "page:AGENTS.md",
@@ -257,13 +257,13 @@
       "id": "page:docs/experiments/README.md",
       "measure": "page-bytes",
       "file": "docs/experiments/README.md",
-      "ceiling": 133586
+      "ceiling": 134502
     },
     {
       "id": "page:docs/subsystems/water_live.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/water_live.md",
-      "ceiling": 158650
+      "ceiling": 159947
     },
     {
       "id": "page:docs/experiments/grass-kinds.md",
@@ -305,7 +305,7 @@
       "id": "page:docs/experiments/live-water-surface-grounding.md",
       "measure": "page-bytes",
       "file": "docs/experiments/live-water-surface-grounding.md",
-      "ceiling": 100311
+      "ceiling": 113071
     },
     {
       "id": "page:docs/experiments/grass-shadows-g249.md",
@@ -9649,6 +9649,193 @@
           "id": "page:docs/experiments/grass-sward.md",
           "old": 138711,
           "new": 139081
+        }
+      ]
+    },
+    {
+      "date": "2026-12-21",
+      "by": "Marc Micalizzi",
+      "reason": "",
+      "commit": "49f39f932",
+      "folded": [
+        {
+          "name": "G308",
+          "reason": "G308 stage 2: the scene's paint pool, uploaded with the field records and its address in their free weights word; the morph setup and the per-frame table's morph weights skip field records; the renderer's and flora pages say how a block is read",
+          "date": "2026-12-21",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "renderer.record_frame.lines": 2,
+            "renderer.gpu_scene_cpp.lines": 15,
+            "renderer.gpu_scene_h.lines": 1,
+            "page:docs/subsystems/renderer.md": 1338,
+            "page:docs/subsystems/flora.md": 334
+          }
+        },
+        {
+          "name": "R223",
+          "reason": "R223: the page states the taking's band and its bound in commits, the count and what it keeps, the wait, what ends it and what each release can admit, the cap and what it counts, their order and ties, why each default is 0, the summary's version 6 and which peak the row's figures were",
+          "date": "2026-12-21",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/world.md": 8055
+          }
+        },
+        {
+          "name": "R405",
+          "reason": "R405 part 2: a settings change of the shadow maps swapped into the running renderer; GpuScene gains fit_cascades and the pool's check, gpu_scene.cpp keeps the pool's budget, and renderer.md, gfx.md and apps.md say how, renderer.md also what each failed swap leaves, what the swap compares and which cases hold it",
+          "date": "2026-12-21",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "renderer.gpu_scene_cpp.lines": 1,
+            "renderer.gpu_scene_h.lines": 17,
+            "page:docs/subsystems/renderer.md": 7645,
+            "page:docs/subsystems/apps.md": 221,
+            "page:docs/subsystems/gfx.md": 490
+          }
+        },
+        {
+          "name": "R413-page",
+          "reason": "R413: one sentence on renderer.md saying no case holds the census's counts yet, added after the second read (2026-12-21)",
+          "date": "2026-12-21",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 39
+          }
+        },
+        {
+          "name": "R413",
+          "reason": "R413: the ring census and the still-rings lever, a measurement of what a ring of swaying trees costs; its counters in FloraStats, the mask read once a commit for the tile write and the admission, its summary key, the page section naming them, and the experiments index line saying what the measurement found",
+          "date": "2026-12-20",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "renderer.gpu_scene_cpp.lines": 18,
+            "renderer.gpu_scene_h.lines": 15,
+            "engine_view.main_cpp.lines": 1,
+            "page:docs/subsystems/renderer.md": 1845,
+            "page:docs/experiments/README.md": 271
+          }
+        },
+        {
+          "name": "T383-pose-ring",
+          "reason": "T383: the part-pose table rotates over its three regions so the motion pass never reads last frame's poses from a region the next frame is rewriting; the ring, its accessor and member, the lesson on k_joint_slots, and the inputs section saying what the race was, what the ring costs once, and what is still open (R419)",
+          "date": "2026-12-21",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "renderer.gpu_scene_cpp.lines": 3,
+            "renderer.gpu_scene_h.lines": 5,
+            "page:docs/subsystems/renderer.md": 1952
+          }
+        },
+        {
+          "name": "W360",
+          "reason": "W360: the plunge on a live grid body (water.md), what the claimed start body's losses come back as and what the decisions keep in the queries (water_live.md), and the row's grounding page indexed (experiments README); then its measured outcome on the card in batch 95's night (water.md, water_live.md); then, in batch 99, the picture case's film under R273's fade and no taken roadmap id named",
+          "date": "2026-12-19",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/water.md": 2846,
+            "page:docs/experiments/README.md": 645,
+            "page:docs/subsystems/water_live.md": 1297
+          }
+        },
+        {
+          "name": "W369",
+          "reason": "W369 (2026-12-20): the refraction's ground named by the resolve block in every scene (one line of record_frame's block fill, GpuScene's accessor, the water page's account) and the default on",
+          "date": "2026-12-20",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "renderer.record_frame.lines": 1,
+            "renderer.gpu_scene_h.lines": 10,
+            "page:docs/subsystems/renderer.md": 91,
+            "page:docs/subsystems/water.md": 1628
+          }
+        },
+        {
+          "name": "W373",
+          "reason": "W373: the grounding page the row links gains its section, Still water baked and live: the three causes, what the code says the arms do differently, what the live arm is and what a live area adds, the fixture and how it parts the terms with no resolve line, the third arm (a live area made at its level, held to the written state at tick 0 and stepped to show it stays at rest) and the empty table the first runs fill; then the shore fade behind renderer.water.shore_fade, said where the fade is (water.md, The shore: each value, when the setting is read, what the default keeps), in the resolve family's constants (renderer.md's table, gfx.md's count) and as the fourth thing the still pair parts, with its empty table (the grounding page); on 2026-12-21 the first build's premise as measured and the two sections' dates",
+          "date": "2026-12-20",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 414,
+            "page:docs/subsystems/gfx.md": 204,
+            "page:docs/subsystems/water.md": 5258,
+            "page:docs/experiments/live-water-surface-grounding.md": 12760
+          }
+        },
+        {
+          "name": "W374",
+          "reason": "W374: the section on a thin sheet over the drawn ground in water.md, the rule that mends the drawing's error with its fade from the bound to twice it and the cost under the bound, the way weighed and not built, what it reaches through the traced hit, and its three cases with what holds the one sheet",
+          "date": "2026-12-21",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/water.md": 4698
+          }
+        }
+      ],
+      "changes": [
+        {
+          "id": "renderer.record_frame.lines",
+          "old": 4245,
+          "new": 4248
+        },
+        {
+          "id": "renderer.gpu_scene_cpp.lines",
+          "old": 7480,
+          "new": 7517
+        },
+        {
+          "id": "renderer.gpu_scene_h.lines",
+          "old": 2833,
+          "new": 2881
+        },
+        {
+          "id": "engine_view.main_cpp.lines",
+          "old": 6617,
+          "new": 6618
+        },
+        {
+          "id": "page:docs/subsystems/renderer.md",
+          "old": 1764762,
+          "new": 1778086
+        },
+        {
+          "id": "page:docs/subsystems/apps.md",
+          "old": 842357,
+          "new": 842578
+        },
+        {
+          "id": "page:docs/subsystems/gfx.md",
+          "old": 446861,
+          "new": 447555
+        },
+        {
+          "id": "page:docs/subsystems/flora.md",
+          "old": 289003,
+          "new": 289337
+        },
+        {
+          "id": "page:docs/subsystems/water.md",
+          "old": 408852,
+          "new": 423282
+        },
+        {
+          "id": "page:docs/subsystems/world.md",
+          "old": 183613,
+          "new": 191668
+        },
+        {
+          "id": "page:docs/experiments/README.md",
+          "old": 133586,
+          "new": 134502
+        },
+        {
+          "id": "page:docs/subsystems/water_live.md",
+          "old": 158650,
+          "new": 159947
+        },
+        {
+          "id": "page:docs/experiments/live-water-surface-grounding.md",
+          "old": 100311,
+          "new": 113071
         }
       ]
     }
