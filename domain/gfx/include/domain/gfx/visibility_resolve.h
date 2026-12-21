@@ -848,9 +848,9 @@ inline bool set_water_channel_relief(ResolveMaterial& material, f32 bed_sigma_m,
 // with a positive `bed_grain_m`, a bed of that grain lying flat — the way a scene says a smooth bed,
 // drawn as before W172. A channel that names neither (both 0, the schema's defaults) takes the
 // default bed when `k_water_channel_default_bed` is set: 3 cm of relief over a 10 cm grain, where
-// twice the relief is about a stone's short axis for stones some 0.6 as thick as they are wide (a
-// choice, not a measurement: the page says what was and was not read for it). Unset, it draws as
-// before.
+// twice the relief is about a stone's short axis for stones some 0.6 as thick as they are wide (the
+// owner's choice of 2026-12-21, as the smooth bed's spelling is, and not a measurement: the page
+// says what was and was not read for it). Unset, it draws as before.
 inline constexpr f32 k_water_channel_bed_sigma_m = 0.03f;
 inline constexpr f32 k_water_channel_bed_grain_m = 0.1f;
 inline constexpr bool k_water_channel_default_bed = false;
