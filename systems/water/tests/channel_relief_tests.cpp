@@ -270,7 +270,7 @@ TEST_CASE("water channel: the wave that stands over the clasts, its length and i
   }
 }
 
-TEST_CASE("water channel: the bed's clasts are both named or neither, and never negative") {
+TEST_CASE("water channel: a bed names both, neither or a grain alone, never a relief alone") {
   water::Channel out;
   std::string why;
   scene::WaterChannel named = channel_fixture::step();
@@ -733,7 +733,8 @@ TEST_CASE("water channel: a bed's clasts break the riffle's surface and nothing 
   // the map's depth falls to 0 across a texel and passes through every riffle's depth, so the
   // relief draws a line there over any water; counted inside, that line passes for neither a
   // broken riffle nor a rougher one, and a quarter of the whole sheet must move within it.
-  const CapturedFrame& b = shots[2].frame;
+  // The same three checks hold the boulders and, with the default bed on, the block that names no
+  // bed (W172: the default bed must break the riffle and move nothing but the channel, too).
   const u32 width = a.width;
   const u32 pixels = a.width * a.height;
   const auto own = [&](u32 p) { return a.ids[p * k_id_words] == shots[0].channel; };
@@ -743,51 +744,56 @@ TEST_CASE("water channel: a bed's clasts break the riffle's surface and nothing 
     return own(p) && x > 0 && x + 1 < width && y > 0 && y + 1 < a.height && own(p - 1) &&
            own(p + 1) && own(p - width) && own(p + width);
   };
-  u32 channel = 0;
-  u32 inner_count = 0;
-  u32 moved = 0;
-  u32 moved_edge = 0;
-  u32 moved_elsewhere = 0;
-  u64 rough_off = 0;
-  u64 rough_on = 0;
-  for (u32 p = 0; p < pixels; ++p) {
-    const bool mine = own(p);
-    const bool inner = interior(p);
-    channel += mine ? 1u : 0u;
-    inner_count += inner ? 1u : 0u;
-    bool same = true;
-    for (u32 c = 0; c < 4; ++c)
-      same = same && a.color[p * 4 + c] == b.color[p * 4 + c];
-    if (!same) {
-      if (inner) {
-        ++moved;
-      } else if (mine) {
-        ++moved_edge;
-      } else {
-        ++moved_elsewhere;
+  const auto against_smooth = [&](const CapturedFrame& b, const char* name) {
+    INFO(std::string(name));
+    u32 channel = 0;
+    u32 inner_count = 0;
+    u32 moved = 0;
+    u32 moved_edge = 0;
+    u32 moved_elsewhere = 0;
+    u64 rough_off = 0;
+    u64 rough_on = 0;
+    for (u32 p = 0; p < pixels; ++p) {
+      const bool mine = own(p);
+      const bool inner = interior(p);
+      channel += mine ? 1u : 0u;
+      inner_count += inner ? 1u : 0u;
+      bool same = true;
+      for (u32 c = 0; c < 4; ++c)
+        same = same && a.color[p * 4 + c] == b.color[p * 4 + c];
+      if (!same) {
+        if (inner) {
+          ++moved;
+        } else if (mine) {
+          ++moved_edge;
+        } else {
+          ++moved_elsewhere;
+        }
+      }
+      // An inner pixel is never on the image's right column, so p + 1 is in the image.
+      if (inner && interior(p + 1)) {
+        const u32 la = luma(a, p), la1 = luma(a, p + 1);
+        const u32 lb = luma(b, p), lb1 = luma(b, p + 1);
+        rough_off += la > la1 ? la - la1 : la1 - la;
+        rough_on += lb > lb1 ? lb - lb1 : lb1 - lb;
       }
     }
-    // An inner pixel is never on the image's right column, so p + 1 is in the image.
-    if (inner && interior(p + 1)) {
-      const u32 la = luma(a, p), la1 = luma(a, p + 1);
-      const u32 lb = luma(b, p), lb1 = luma(b, p + 1);
-      rough_off += la > la1 ? la - la1 : la1 - la;
-      rough_on += lb > lb1 ? lb - lb1 : lb1 - lb;
+    MESSAGE(name << ": channel pixels " << channel << " (inside " << inner_count
+                 << "), moved inside " << moved << ", on the outline " << moved_edge
+                 << ", elsewhere " << moved_elsewhere << "; inside, neighbour luma off "
+                 << rough_off << " on " << rough_on);
+    CHECK(channel > 500u);
+    CHECK(moved > channel / 4);
+    CHECK(moved_elsewhere == 0u);
+    CHECK(rough_on > rough_off);
+    if (moved_elsewhere != 0u || moved <= channel / 4 || rough_on <= rough_off) {
+      tmp.keep();
+      CaptureFiles files;
+      std::string why;
+      (void)write_capture(tmp.path(), "plain", a, files, why);
+      (void)write_capture(tmp.path(), name, b, files, why);
     }
-  }
-  MESSAGE("channel pixels " << channel << " (inside " << inner_count << "), moved inside "
-                            << moved << ", on the outline " << moved_edge << ", elsewhere "
-                            << moved_elsewhere << "; inside, neighbour luma off " << rough_off
-                            << " on " << rough_on);
-  CHECK(channel > 500u);
-  CHECK(moved > channel / 4);
-  CHECK(moved_elsewhere == 0u);
-  CHECK(rough_on > rough_off);
-  if (moved_elsewhere != 0u || moved <= channel / 4 || rough_on <= rough_off) {
-    tmp.keep();
-    CaptureFiles files;
-    std::string why;
-    (void)write_capture(tmp.path(), "plain", a, files, why);
-    (void)write_capture(tmp.path(), "boulders", b, files, why);
-  }
+  };
+  against_smooth(shots[2].frame, "boulders");
+  if constexpr (gfx::k_water_channel_default_bed) against_smooth(shots[1].frame, "no_bed");
 }
