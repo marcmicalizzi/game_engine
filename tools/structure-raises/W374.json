@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W374",
+  "reason": "W374: the section on a thin sheet over the drawn ground in water.md, the rule that mends the drawing's error, the way weighed and not built, and its two cases",
+  "date": "2026-12-20",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/water.md": 3118
+  }
+}

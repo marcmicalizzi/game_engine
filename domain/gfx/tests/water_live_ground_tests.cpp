@@ -141,28 +141,23 @@ StripMaterials strip_materials(const gfx::WaterShading& still) {
   return m;
 }
 
-// The strip drawn from the eye overhead under a sun `sun_ref` of radiance `sun` and a black sky,
-// with the resolve pipeline a scene with a live body makes: `drawn` with the grid named,
-// `taken_out` without; `path` the rasterizer's name.
-void draw_strip(gfx::Device& device, const Strip& strip, const StripMaterials& m,
-                gfx::WaterLiveGrid grid, const std::vector<f32>& depths,
-                const std::vector<f32>& beds, ref::Dvec3 sun_ref, double sun,
-                std::vector<u8>& drawn, std::vector<u8>& taken_out, std::string& path) {
+// A ground mesh (`positions`, `normals`, `indices`) drawn from the eye overhead under a sun
+// `sun_ref` of radiance `sun` and a black sky, with the resolve pipeline a scene with a live body
+// makes: `drawn` with the grid named, `taken_out` without; `path` the rasterizer's name.
+void draw_ground(gfx::Device& device, const std::vector<Vec3>& positions,
+                 const std::vector<Vec3>& normals, const std::vector<u32>& indices,
+                 const StripMaterials& m, gfx::WaterLiveGrid grid, const std::vector<f32>& depths,
+                 const std::vector<f32>& beds, ref::Dvec3 sun_ref, double sun,
+                 std::vector<u8>& drawn, std::vector<u8>& taken_out, std::string& path) {
   std::string error;
-  std::vector<Vec2> uvs(strip.positions.size(), Vec2{0.0f, 0.0f});
-  std::vector<u32> indices;
-  for (u32 i = 0; i < k_columns; ++i) {
-    const u32 a = 2 * i;  // (x_i, -5), (x_i, 5), (x_i+1, -5), (x_i+1, 5)
-    for (const u32 v : {a, a + 3, a + 2, a, a + 1, a + 3})
-      indices.push_back(v);
-  }
+  std::vector<Vec2> uvs(positions.size(), Vec2{0.0f, 0.0f});
   geometry::ClusterMesh mesh;
   {
     geometry::AttributeSource source;
-    source.normals = strip.normals;
+    source.normals = normals;
     source.uvs = uvs;
-    REQUIRE(geometry::build_clusters(strip.positions, indices, geometry::ClusterBuildOptions{},
-                                     mesh, &error, source));
+    REQUIRE(geometry::build_clusters(positions, indices, geometry::ClusterBuildOptions{}, mesh,
+                                     &error, source));
   }
   const u32 cluster_count = static_cast<u32>(mesh.clusters.size());
   REQUIRE(cluster_count > 0);
@@ -342,6 +337,109 @@ void draw_strip(gfx::Device& device, const Strip& strip, const StripMaterials& m
     gfx::destroy_buffer(device, *b);
   }
   frames.destroy();
+}
+
+// The strip drawn as `draw_ground` draws a mesh: each column two triangles.
+void draw_strip(gfx::Device& device, const Strip& strip, const StripMaterials& m,
+                gfx::WaterLiveGrid grid, const std::vector<f32>& depths,
+                const std::vector<f32>& beds, ref::Dvec3 sun_ref, double sun,
+                std::vector<u8>& drawn, std::vector<u8>& taken_out, std::string& path) {
+  std::vector<u32> indices;
+  for (u32 i = 0; i < k_columns; ++i) {
+    const u32 a = 2 * i;  // (x_i, -5), (x_i, 5), (x_i+1, -5), (x_i+1, 5)
+    for (const u32 v : {a, a + 3, a + 2, a, a + 1, a + 3})
+      indices.push_back(v);
+  }
+  draw_ground(device, strip.positions, strip.normals, indices, m, grid, depths, beds, sun_ref, sun,
+              drawn, taken_out, path);
+}
+
+// **The renderer's own ground with a twist** (W374, 2026-12-20): the surface y = s x + tau x z
+// drawn as the world's ring 0 draws ground, quads of 0.5 m on its lattice each split on one
+// diagonal (from its low corner to its high one), and under it a grid whose cells' centres sit at
+// the quads' centres, its bed the surface at each centre. The bed's bilinear is the surface itself
+// (x z is bilinear), and the drawn triangles stand over it by tau v (h - u) at a point (u, v) of a
+// quad of side h on its low triangle and tau u (h - v) on its high one, never under it, a quarter
+// of the quad's twist at its centre: the drawing's error, which a load reports as
+// `bed_point_diff_max_m`. With tau 0.1 that is 6.25 mm, and a film of 3 mm lies over the bed, so
+// where the triangles stand over it by more than 3 mm they stand over the water's surface too.
+constexpr double k_twist_rise = 0.1;
+constexpr double k_twist = 0.1;
+constexpr f32 k_twist_film = 0.003f;
+constexpr u32 k_twist_quads = 20;  // 0.5 m quads over [-5, 5]
+double twist_surface(double x, double z) { return k_twist_rise * x + k_twist * x * z; }
+struct Twist {
+  std::vector<Vec3> positions;
+  std::vector<Vec3> normals;
+  std::vector<u32> indices;
+  // The drawn ground's height at (x, z): the quad's triangle, linear on it.
+  double height(double x, double z) const {
+    constexpr double h = 10.0 / k_twist_quads;
+    const u32 i = std::min(static_cast<u32>(std::max((x + 5.0) / h, 0.0)), k_twist_quads - 1);
+    const u32 j = std::min(static_cast<u32>(std::max((z + 5.0) / h, 0.0)), k_twist_quads - 1);
+    const double x0 = -5.0 + h * i;
+    const double z0 = -5.0 + h * j;
+    const double u = (x - x0) / h;
+    const double v = (z - z0) / h;
+    const u32 row = k_twist_quads + 1;
+    const auto y = [&](u32 a, u32 b) {
+      return static_cast<double>(positions[(j + b) * row + (i + a)].y);
+    };
+    // Low triangle (u >= v): corners (0,0), (1,0), (1,1); high: (0,0), (1,1), (0,1).
+    if (u >= v) return y(0, 0) + (y(1, 0) - y(0, 0)) * (u - v) + (y(1, 1) - y(0, 0)) * v;
+    return y(0, 0) + (y(0, 1) - y(0, 0)) * (v - u) + (y(1, 1) - y(0, 0)) * u;
+  }
+  // Where pixel (x, y)'s view ray meets the drawn ground.
+  ref::Dvec3 point(u32 x, u32 y) const {
+    const ref::Dvec3 eye = ref::dvec3(k_eye);
+    const ref::Dvec3 dir = ref::pixel_direction(
+        eye, ref::dvec3(k_target), ref::dvec3(k_view_up), static_cast<double>(k_fov_y), 1.0,
+        k_frame, k_frame, static_cast<double>(x) + 0.5, static_cast<double>(y) + 0.5);
+    double t = -eye.y / dir.y;
+    for (u32 step = 0; step < 6; ++step) {
+      const ref::Dvec3 at = eye + dir * t;
+      t = (height(at.x, at.z) - eye.y) / dir.y;
+    }
+    return eye + dir * t;
+  }
+};
+// One shading normal for every vertex (the plane's, s along x), so the ground's own light is the
+// same wherever the ray meets it and the case watches the water alone.
+ref::Dvec3 twist_normal() { return ref::normalize(ref::Dvec3{-k_twist_rise, 1.0, 0.0}); }
+Twist make_twist() {
+  Twist t;
+  constexpr double h = 10.0 / k_twist_quads;
+  const ref::Dvec3 n = twist_normal();
+  const Vec3 n_f{static_cast<f32>(n.x), static_cast<f32>(n.y), static_cast<f32>(n.z)};
+  for (u32 j = 0; j <= k_twist_quads; ++j) {
+    for (u32 i = 0; i <= k_twist_quads; ++i) {
+      const double x = -5.0 + h * i;
+      const double z = -5.0 + h * j;
+      t.positions.push_back(
+          Vec3{static_cast<f32>(x), static_cast<f32>(twist_surface(x, z)), static_cast<f32>(z)});
+      t.normals.push_back(n_f);
+    }
+  }
+  const u32 row = k_twist_quads + 1;
+  for (u32 j = 0; j < k_twist_quads; ++j) {
+    for (u32 i = 0; i < k_twist_quads; ++i) {
+      const u32 a = j * row + i;  // (0,0); a + 1 (1,0); a + row (0,1); a + row + 1 (1,1)
+      // Counter-clockwise seen from above (+y), the eye's side: the low triangle (0,0), (1,1),
+      // (1,0) and the high one (0,0), (0,1), (1,1), as the strip's columns wind.
+      for (const u32 v : {a, a + row + 1, a + 1, a, a + row, a + row + 1})
+        t.indices.push_back(v);
+    }
+  }
+  return t;
+}
+// The twist's state: every cell the film deep, its bed the surface at its centre.
+void twist_state(std::vector<f32>& depths, std::vector<f32>& beds) {
+  depths.assign(k_cells * k_cells, k_twist_film);
+  beds.assign(k_cells * k_cells, 0.0f);
+  for (u32 z = 0; z < k_cells; ++z) {
+    for (u32 x = 0; x < k_cells; ++x)
+      beds[z * k_cells + x] = static_cast<f32>(twist_surface(cell_centre(x), cell_centre(z)));
+  }
 }
 
 // The ground wetted at saturation 1 under the strip's soil, under a whole film, its top taken off
@@ -1130,5 +1228,181 @@ TEST_CASE("material resolve: thin live water's lobe widens with its flow") {
   MESSAGE("a still film: " << differ << " bytes differ with n 0.04 and with none");
   CHECK(with_n.size() == u64{k_frame} * k_frame * 4);
   CHECK(differ == 0);
+  device.destroy();
+}
+
+// **A thin sheet's depth on the drawn ground is the state's** (W374, 2026-12-20; water.md, "Thin
+// live water on the ground"), with no device, on the reference the shader mirrors:
+// - over the twisted ground, every point of a lattice over [-4.4, 4.4] on both axes, all four of
+//   whose cells hold water, reads the state's own depth (the live arm's) within 1e-9, and some of
+//   them stand over the state's surface, where the rule before it read none;
+// - the same ground with its bed half a metre under the drawn triangles (a bank over the water,
+//   R273's) reads none anywhere;
+// - with the cells from column 12 on dry, the depth across the line through centre 11, where the
+//   stencil turns from four wet cells to three, steps by no more than 1e-6, and just short of the
+//   dry centre 12 the depth is the surface over the point's own height, R273's waterline.
+TEST_CASE("water reference: a thin sheet's depth on the drawn ground is the state's") {
+  const gfx::WaterLiveGrid grid = strip_grid();
+  const Twist twist = make_twist();
+  std::vector<f32> depths;
+  std::vector<f32> beds;
+  twist_state(depths, beds);
+  u32 points = 0;
+  u32 state_depth = 0;
+  u32 over = 0;
+  double drawn_off = 0.0;
+  for (int j = 0; j <= 88; ++j) {
+    for (int i = 0; i <= 88; ++i) {
+      const double x = -4.4 + 0.1 * i + 0.013;
+      const double z = -4.4 + 0.1 * j + 0.007;
+      const double y = twist.height(x, z);
+      const wref::LiveSample a = wref::live_sample(grid, depths.data(), beds.data(), x, z);
+      REQUIRE(a.wet);
+      REQUIRE(a.share == doctest::Approx(1.0));
+      ++points;
+      drawn_off = std::max(drawn_off, y - a.bed);
+      if (std::abs(wref::live_depth(a, y) - a.depth) < 1.0e-9) ++state_depth;
+      if (y > a.surface) ++over;
+    }
+  }
+  MESSAGE("the twist: " << state_depth << " of " << points << " points read the state's depth, "
+                        << over << " stand over its surface; the drawn ground at most "
+                        << drawn_off * 1000.0 << " mm over the bed");
+  CHECK(state_depth == points);
+  CHECK(over > 100);
+  CHECK(drawn_off < 0.0063);
+  CHECK(drawn_off > 0.005);
+
+  // A bank: the bed half a metre under the drawn ground, the cells as deep as before.
+  std::vector<f32> sunk = beds;
+  for (f32& b : sunk)
+    b -= 0.5f;
+  u32 bank_wet = 0;
+  for (int j = 0; j <= 88; ++j) {
+    for (int i = 0; i <= 88; ++i) {
+      const double x = -4.4 + 0.1 * i + 0.013;
+      const double z = -4.4 + 0.1 * j + 0.007;
+      const wref::LiveSample a = wref::live_sample(grid, depths.data(), sunk.data(), x, z);
+      if (wref::live_depth(a, twist.height(x, z)) > 0.0) ++bank_wet;
+    }
+  }
+  CHECK(bank_wet == 0);
+
+  // The waterline: columns 12 on dry.
+  std::vector<f32> edged = depths;
+  for (u32 zc = 0; zc < k_cells; ++zc) {
+    for (u32 xc = 12; xc < k_cells; ++xc)
+      edged[zc * k_cells + xc] = 0.0f;
+  }
+  const double line = cell_centre(11);
+  const double dry_centre = cell_centre(12);
+  double step = 0.0;
+  double at_dry = 0.0;
+  for (int j = 0; j <= 40; ++j) {
+    const double z = -4.0 + 0.2 * j + 0.003;
+    const auto depth_at = [&](double x) {
+      const wref::LiveSample a = wref::live_sample(grid, edged.data(), beds.data(), x, z);
+      return wref::live_depth(a, twist.height(x, z));
+    };
+    step = std::max(step, std::abs(depth_at(line - 1.0e-7) - depth_at(line + 1.0e-7)));
+    const double x = dry_centre - 1.0e-9;
+    const wref::LiveSample a = wref::live_sample(grid, edged.data(), beds.data(), x, z);
+    REQUIRE(a.wet);
+    const double own = std::max(a.surface - twist.height(x, z), 0.0);
+    at_dry = std::max(at_dry, std::abs(wref::live_depth(a, twist.height(x, z)) - own));
+  }
+  MESSAGE("the waterline: a step of " << step << " m across the line through centre 11; " << at_dry
+                                      << " m off R273's depth at the dry centre");
+  CHECK(step < 1.0e-6);
+  CHECK(at_dry < 1.0e-8);
+}
+
+// **A thin sheet on the renderer's own ground draws no stripe** (W374, 2026-12-20; the forest's
+// need 208): the twisted ground drawn as the world's ring 0 draws it, 0.5 m quads split on one
+// diagonal, standing up to 6.25 mm over the state's bed, under 3 mm of still water in every cell.
+// Before W374 a ground pixel read the water's surface over its own height, so wherever the
+// triangles stood over the surface it read none and the sheet was cut into the drawing's stripes.
+// - every pixel over [-4.4, 4.4] on both axes is darker than the same pixel with no grid named
+//   (none drawn without water), the ones whose ground stands over the state's surface counted;
+// - every one is the body's sheet over the ground wetted to saturation 1 at the state's own depth
+//   (the depth the body's own pixels read, so the two surfaces draw one sheet across a stripe's
+//   edge), within 2 of 255 of the reference.
+TEST_CASE("material resolve: a thin live sheet on twisted ground is never cut by it") {
+  gfx::Device device;
+  if (!gfx_test::open_device(device)) return;
+  if (!gfx_test::require(device, {gfx_test::Need::VisibilityBuffer})) return;
+
+  constexpr double k_elevation = 16.7 * k_pi_d / 180.0;
+  constexpr double k_sun = 3.0;
+  const Twist twist = make_twist();
+  gfx::WaterShading still;
+  still.shallow = Vec3{0.30f, 0.55f, 0.50f};
+  still.deep = Vec3{0.02f, 0.06f, 0.08f};
+  still.roughness = 0.06f;
+  still.depth_fade_m = 1.0f;
+  const StripMaterials materials = strip_materials(still);
+  const gfx::WaterLiveGrid grid = strip_grid();
+  std::vector<f32> depths;
+  std::vector<f32> beds;
+  twist_state(depths, beds);
+  const ref::Dvec3 sun_ref{-std::cos(k_elevation), std::sin(k_elevation), 0.0};
+  std::vector<u8> drawn;
+  std::vector<u8> taken_out;
+  std::string path;
+  draw_ground(device, twist.positions, twist.normals, twist.indices, materials, grid, depths, beds,
+              sun_ref, k_sun, drawn, taken_out, path);
+
+  wref::Params w = wref::params_of(materials.table[1]);
+  w.roughness = wref::roughness_with(w.roughness, 0.0);
+  const wref::Optics o = wref::optics_of(materials.table[2]);
+  const ref::Dvec3 wetted = wetted_soil(materials);
+  const ref::Dvec3 eye_d = ref::dvec3(k_eye);
+  const ref::Dvec3 n_ground = twist_normal();
+  int worst = 0;
+  u32 sheeted = 0;
+  u32 darker = 0;
+  u32 over = 0;
+  u32 over_darker = 0;
+  for (u32 y = 0; y < k_frame; ++y) {
+    for (u32 x = 0; x < k_frame; ++x) {
+      const ref::Dvec3 p = twist.point(x, y);
+      if (std::abs(p.x) > 4.4 || std::abs(p.z) > 4.4) continue;
+      const u64 at = (u64{y} * k_frame + x) * 4;
+      const wref::LiveSample a = wref::live_sample(grid, depths.data(), beds.data(), p.x, p.z);
+      REQUIRE(a.wet);
+      const double depth = wref::live_depth(a, p.y);
+      REQUIRE(std::abs(depth - a.depth) < 1.0e-6);
+      REQUIRE(wref::live_film(depth) == 1.0);
+      REQUIRE(wref::live_saturation(depth) == 1.0);
+      const bool is_darker = int{taken_out[at + 1]} > int{drawn[at + 1]} + 4;
+      if (is_darker) ++darker;
+      // The drawn ground over the state's surface by more than the 16-bit grid's step: where the
+      // rule before W374 read no water.
+      if (p.y > a.surface + 2.0e-4) {
+        ++over;
+        if (is_darker) ++over_darker;
+      }
+      const ref::Dvec3 n_sheet = ref::normalize(ref::Dvec3{-a.slope_x, 1.0, -a.slope_z});
+      const ref::Dvec3 v = ref::normalize(eye_d - p);
+      const ref::Dvec3 linear =
+          wref::sheet_over_ground(w, o, v, n_sheet, n_ground, wetted, sun_ref, ref::splat(k_sun),
+                                  1.0, ref::splat(0.0), ref::splat(0.0));
+      const u8 expect[3] = {ref::display(linear.x), ref::display(linear.y), ref::display(linear.z)};
+      for (u32 c = 0; c < 3; ++c)
+        worst = std::max(worst, std::abs(int{drawn[at + c]} - int{expect[c]}));
+      ++sheeted;
+    }
+  }
+  MESSAGE("a thin sheet on twisted ground: "
+          << darker << " of " << sheeted << " pixels darker than dry, " << over_darker << " of "
+          << over
+          << " whose ground stands over the water's surface; "
+             "the sheet worst "
+          << worst << " of 255 against the reference (" << path << " path)");
+  CHECK(sheeted > 10000);
+  CHECK(darker == sheeted);
+  CHECK(over > 300);
+  CHECK(over_darker == over);
+  CHECK(worst <= 2);
   device.destroy();
 }
