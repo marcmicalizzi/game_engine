@@ -65,6 +65,8 @@ engine_module_tests(NAME water PARTS 3
           tests/live_levels_tests.cpp
           # W190: an open body's plane meets its outline and its depth map's square as one surface.
           tests/open_seam_scene_tests.cpp
+          # W373: still water drawn baked and live over one hollow, compared term by term.
+          tests/still_pool_pair_tests.cpp
   DEPS renderer gfx tunables)
 if(TARGET engine_water_tests)
   target_compile_definitions(engine_water_tests PRIVATE ENGINE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")

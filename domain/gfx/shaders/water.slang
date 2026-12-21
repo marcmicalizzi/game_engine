@@ -1853,6 +1853,10 @@ static const float k_live_film_m = 2.0e-3;
 float water_live_film(float depth) {
   return saturate((depth - k_live_wet_m) / (k_live_film_m - k_live_wet_m));
 }
+// **Which still water fades its top in from the waterline** (W373, `renderer.water.shore_fade`;
+// water.md, "The shore"): 0 `baked`, the default, a baked body over its `shore_m` and a live one not
+// at all; 1 `both`; 2 `neither` (visibility_resolve.slang, `water_pixel`). Set only off the default.
+[vk::constant_id(373)] const uint k_water_shore_fade = 0u;  // gfx::k_spec_water_shore_fade
 // **The film by the ground's relief** (R273, 2026-12-16, behind `renderer.water.live_relief_mm`,
 // off; water.md, "Thin live water on the ground"): the same weight with its knee at the depth
 // `knee` that drowns the ground's own relief, the layer's word where one is carried. Whole at the
@@ -2059,7 +2063,10 @@ WaterWetGround water_live_wetness(WaterLiveRecord r, float3 p, WaterWetGround g,
                                             : water_live_film(depth);
   g.s = max(g.s, saturate(depth / k_live_wet_m));
   g.film = max(g.film, film);
-  if (film > g.sheet && r.material != 0xffffffffu) {
+  // W373 `both`: the body's top fades in from the waterline, so the ground's pixels inside the film
+  // keep their own film's mirror, which the body's pixels beside them draw in the share they draw no
+  // top, rather than the body's whole sheet.
+  if (film > g.sheet && r.material != 0xffffffffu && k_water_shore_fade != 1u) {
     g.sheet = film;
     g.body = r.material;
     g.sheet_slope = a.slope;
