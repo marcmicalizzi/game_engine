@@ -506,11 +506,24 @@ struct FarView {
   u32 far_pixels = 0;   // pixels of a far tile's instance
   u32 tree_pixels = 0;  // pixels of any tree: the tail's or the far forest's
   u32 far_in_held = 0;  // far pixels whose tile the tail holds: must be none
-  u32 drawn_tiles = 0;
+  u32 drawn_tiles = 0;  // the hand-off's drawn count after this tail
+  u32 held_far = 0;     // far tiles the tail's blocks name: the ones the hand-off parks
 };
 
-// `posed`, when given, is the frame to draw (R412's view and camera), and the colour is captured
-// with the ids.
+// The far tiles a tail's blocks name, each once: what a hand-off of those blocks parks.
+u32 far_tiles_named(const SceneData& data, std::span<const DynamicBlock> blocks) {
+  u32 named = 0;
+  for (const FarForestTile& tile : data.far_forest.tiles) {
+    for (const DynamicBlock& block : blocks) {
+      if (block.count == 0 || block.key != tile.key) continue;
+      ++named;
+      break;
+    }
+  }
+  return named;
+}
+
+// `posed`, when given, is the frame to draw (R412's view and camera).
 FarView draw(const gfx::Device& device, SceneRenderer& renderer, const SceneData& data,
              std::span<const std::pair<i32, i32>> held, const FrameDesc* posed = nullptr) {
   FarView out;
@@ -522,6 +535,9 @@ FarView draw(const gfx::Device& device, SceneRenderer& renderer, const SceneData
                       std::span<const SceneInstance>(tail.data(), tail.size()),
                       std::span<const DynamicBlock>(blocks.data(), blocks.size()), &error),
                   error);
+  out.held_far =
+      far_tiles_named(data, std::span<const DynamicBlock>(blocks.data(), blocks.size()));
+  out.drawn_tiles = renderer.far_forest().drawn_count();
   (void)device;
   FrameDesc frame;
   frame.camera.position = WorldPos{10.0, 45.0, -230.0};
@@ -529,7 +545,6 @@ FarView draw(const gfx::Device& device, SceneRenderer& renderer, const SceneData
   if (posed != nullptr) frame = *posed;
   CaptureChannels channels;
   channels.ids = true;
-  channels.color = posed != nullptr;
   REQUIRE_MESSAGE(renderer.capture(frame, channels, out.frame, &error), error);
   REQUIRE_MESSAGE(renderer.capture(frame, channels, out.frame, &error), error);
   const u32 prefix = data.instances.size();
@@ -637,6 +652,9 @@ struct StandView {
   Vector<u32> tile_flags;     // each far tile's instance flags after the hand-offs below
   Vector<u32> far_instances;  // each far tile's instance
   u32 prefix = 0;             // the load's instances: the terrain and the far tiles
+  // Per cluster of the scene: 1 where it is a terrain cluster whose centre lies over a held tile,
+  // by the terrain instance's cell and 3x4 on the CPU, so a ground pixel's tile is its cluster's.
+  Vector<u8> near_cluster;
 };
 
 StandView draw_stand(const gfx::Device& device, const test::TempDir& tmp, const char* light,
@@ -679,17 +697,56 @@ StandView draw_stand(const gfx::Device& device, const test::TempDir& tmp, const 
                       std::span<const SceneInstance>(tail.data(), tail.size()),
                       std::span<const DynamicBlock>(blocks.data(), blocks.size()), &error),
                   error);
+  // The first hand-off took: the tiles it named are parked (a refused one only logs a warning).
+  const u32 tiles = data.far_forest.tiles.size();
+  const u32 parked =
+      far_tiles_named(data, std::span<const DynamicBlock>(blocks.data(), blocks.size()));
+  REQUIRE(parked > 0);
+  REQUIRE(renderer.far_forest().drawn_count() == tiles - parked);
   // `draw` hands over `held`, which puts every tile the tail does not hold back at its corner.
   FrameDesc frame;
   frame.camera.position = WorldPos{0.0, 160.0, -160.0};
   frame.camera.target = WorldPos{0.0, 0.0, 0.0};
   frame.view_mode = static_cast<u32>(gfx::ResolveMode::Shadow);
   out.view = draw(device, renderer, data, held, &frame);
+  // And the second: every tile back but the held ones the tail names.
+  REQUIRE(out.view.held_far > 0);
+  REQUIRE(out.view.drawn_tiles == tiles - out.view.held_far);
   for (const FarForestTile& tile : data.far_forest.tiles) {
     out.tile_flags.push_back(scene.instance_flags(tile.instance));
     out.far_instances.push_back(tile.instance);
   }
   out.prefix = data.instances.size();
+  // The terrain's clusters over the held tiles, by centre: the prefix's instances that are not a
+  // far tile are the terrain alone in this scene, placed by their cell and 3x4 like any instance.
+  const f64 tile_m = static_cast<f64>(data.world.tile_size);
+  out.near_cluster.assign(data.lod.mesh.clusters.size(), u8{0});
+  for (u32 i = 0; i < data.instances.size(); ++i) {
+    bool far_tile = false;
+    for (const u32 f : out.far_instances)
+      far_tile = far_tile || f == i;
+    if (far_tile) continue;
+    const gfx::InstanceDesc& placed = data.instances[i];
+    const geometry::ClusterMeshPart& part = data.parts[placed.mesh];
+    for (u32 c = part.first_cluster; c < part.first_cluster + part.cluster_count; ++c) {
+      const Vec3 m = data.lod.mesh.clusters[c].center;
+      const Vec4& rx = placed.rows[0];
+      const Vec4& rz = placed.rows[2];
+      const f64 x = static_cast<f64>(placed.cell.x) * k_world_cell_m +
+                    static_cast<f64>(rx.x) * static_cast<f64>(m.x) +
+                    static_cast<f64>(rx.y) * static_cast<f64>(m.y) +
+                    static_cast<f64>(rx.z) * static_cast<f64>(m.z) + static_cast<f64>(rx.w);
+      const f64 z = static_cast<f64>(placed.cell.z) * k_world_cell_m +
+                    static_cast<f64>(rz.x) * static_cast<f64>(m.x) +
+                    static_cast<f64>(rz.y) * static_cast<f64>(m.y) +
+                    static_cast<f64>(rz.z) * static_cast<f64>(m.z) + static_cast<f64>(rz.w);
+      const i32 tx = static_cast<i32>(std::floor(x / tile_m));
+      const i32 tz = static_cast<i32>(std::floor(z / tile_m));
+      for (const auto& [hx, hz] : held) {
+        if (hx == tx && hz == tz) out.near_cluster[c] = 1;
+      }
+    }
+  }
   renderer.destroy();
   scene.destroy();
   return out;
@@ -760,6 +817,12 @@ TEST_CASE(
   u32 dark_lit = 0;
   u32 lifted = 0;
   u32 darkened = 0;
+  // Near ground: terrain pixels whose cluster (the id's second word) lies over a held tile, which
+  // the tail draws; a far tile's shadow there is the row's case, a far stand darkening the ring.
+  REQUIRE(off.near_cluster.size() == lit.near_cluster.size());
+  u32 near_ground = 0;
+  u32 lifted_near = 0;
+  u32 darkened_near = 0;
   for (u32 px = 0; px < k_w * k_h; ++px) {
     if (!terrain_pixel(off, px)) continue;
     ++ground;
@@ -769,13 +832,23 @@ TEST_CASE(
     dark_lit += b == 0 ? 1u : 0u;
     lifted += a == 0 && b != 0 ? 1u : 0u;
     darkened += a != 0 && b == 0 ? 1u : 0u;
+    const u32 cluster = off.view.frame.ids[u64{px} * k_id_words + 1];
+    if (cluster >= off.near_cluster.size() || off.near_cluster[cluster] == 0) continue;
+    ++near_ground;
+    lifted_near += a == 0 && b != 0 ? 1u : 0u;
+    darkened_near += a != 0 && b == 0 ? 1u : 0u;
   }
   MESSAGE("ground pixels " << ground << ": shadowed " << dark_off << " under off, " << dark_lit
-                           << " under untraced; lifted " << lifted << ", darkened " << darkened);
+                           << " under untraced; lifted " << lifted << ", darkened " << darkened
+                           << "; over the held tiles " << near_ground << ", lifted " << lifted_near
+                           << ", darkened " << darkened_near);
   CHECK(ground > 1000);
   CHECK(lifted > 0);      // a far tree's traced shadow was there under off
   CHECK(darkened == 0);   // and taking casters away never adds a shadow
   CHECK(dark_lit < dark_off);
+  CHECK(near_ground > 0);
+  CHECK(lifted_near > 0);  // a far tile's shadow on the ring's ground under off, gone untraced
+  CHECK(darkened_near == 0);
 }
 
 TEST_CASE("far forest: under stand_light=untraced the ray path's camera rays still meet the tiles") {
@@ -802,6 +875,15 @@ TEST_CASE("far forest: under stand_light=untraced the ray path's camera rays sti
   }
   const StandView lit = draw_stand(gpu.device, tmp, "untraced", RasterMode::RayTrace, centre);
   REQUIRE(lit.available);
+  // This arm's own tiles are untraced, as the hardware case checks of its arm.
+  const u32 policy_bits = gfx::k_instance_cascade_mask | gfx::k_instance_untraced |
+                          gfx::k_instance_shadow_rest;
+  REQUIRE(off.tile_flags.size() == lit.tile_flags.size());
+  for (u32 t = 0; t < lit.tile_flags.size(); ++t) {
+    CAPTURE(t);
+    CHECK((off.tile_flags[t] & policy_bits) == 0u);
+    CHECK((lit.tile_flags[t] & policy_bits) == far_stand_policy(FarStandLight::Untraced));
+  }
   MESSAGE("ray path far pixels: " << off.view.far_pixels << " under off, " << lit.view.far_pixels
                                   << " under untraced");
   CHECK(lit.view.far_pixels > 200);

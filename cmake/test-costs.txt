@@ -258,7 +258,7 @@ renderer streamed_tail_tests.cpp 4  # b98-msvc-debug
 renderer sward_cut_tests.cpp 4  # b98-msvc-debug
 renderer terrain_shadow_tests.cpp 4  # b98-msvc-debug
 renderer exposure_tests.cpp 3  # b98-msvc-debug
-renderer far_forest_tests.cpp 3  # b98-msvc-debug
+renderer far_forest_tests.cpp 40  # estimate, R412: four cases, seven streamed loads; the build measures it
 renderer imported_stochastic_tests.cpp 3  # b98-msvc-debug
 renderer lamp_tests.cpp 3  # b98-msvc-debug
 renderer reference_tests.cpp 3  # b98-msvc-debug
