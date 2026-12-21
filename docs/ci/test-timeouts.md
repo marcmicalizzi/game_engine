@@ -156,6 +156,12 @@ sand, not the first layer` 315 s and 299 s of it. A deal made from warm costs ca
 the merge's gate, which runs warm, does not meet it. A cold card does: the part still ends inside
 its `TIMEOUT` of work plus queue, 2,400 s, but not inside the 600 s of work the deal planned for it.
 
+**The table holds a cold figure after a night that changes the water's shaders** (T386, 2026-12-21):
+the merge's gate then meets the pipelines cold itself, and its rows, 324 s for this file and 453 s
+for `reflect_scene_tests.cpp`, are what the suite's four parts are dealt by until a warm gate writes
+them again ([the water suite in four parts](parts-and-the-line.md#the-water-suite-in-four-parts-t386)).
+The parts named above are the three of 2026-12-09.
+
 **When the long form runs.** A change to the water reflection's shortcut (`renderer.water.reflect_lite`,
 `gfx::k_resolve_diagnose_water_reflect_lite`, `shade_hit`'s `lite` in `domain/gfx/shaders/hit_shade.slang`, which `water_reflect.slang` computes from the word) or to
 what the layered ground's reflected hit reads runs it once on a device before it is handed over:

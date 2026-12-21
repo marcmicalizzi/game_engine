@@ -32,7 +32,35 @@ runs in `tools/test-costs.ps1 -Predict -Budget <s>` (exit 3 and an `OVER` line),
 table is checked before it is committed.
 
 At the base of batch 83 the table deals `renderer` 599, 599, 599 and 598 s (one second inside),
-`water` 407, 249 and 249, `gfx` 145 and 145.
+`water` 407, 249 and 249, `gfx` 145 and 145. By the table of 2026-12-21 (T386): `renderer` in five
+451, 451, 451, 450 and 450 s, `flora` in three 353, 353 and 352, `gfx` 152 and 152, `water` in four
+479, 478, 478 and 478, and the end-to-end suites, which are not held to it, `engine_view` 546, 546,
+545 and 545 and `engine_content` 238, 239 and 238. `engine_view` is the nearest the line, 54 s
+under.
+
+## The water suite in four parts (T386)
+
+The step after the merge of 2026-12-21 refused the table it had written: `water.1 is 638 s by the
+cost table, past the 600 s of work a part has; PARTS 4 fits it (its largest part 479 s)`. All three
+parts were past it (638, 638 and 637 s), so main kept the older rows until this row raised the
+`PARTS` and took the refused table in the same commit, byte for byte.
+
+**What grew was the driver's compiles and not the cases.** That night's rows changed the water
+resolve's shaders, so the merge's gate met them with nothing in the driver's cache. By the
+`gfx.pipelines` lines of its `msvc-debug` log, creating pipelines covered 370, 118 and 1,040 s of
+the three parts' 388, 333 and 1,373 s (`Test time`, waits included; creations side by side on
+several threads counted once): the traced resolve with terrain 307 s, the traced stochastic one 115,
+the traced one about 105 s three times over in `water.1` alone. The rows before it, most of them the
+gate of 2026-12-18's, whose driver had met the shaders (9 s for `resolve_class_water_tests.cpp`,
+which now has 324), sum to 655 s; these sum to 1,913.
+
+**What four parts do not promise.** The table is written again after every green gate, and a gate
+that finds the pipelines in the driver's cache will write small rows again, by which the files are
+dealt otherwise. Dealt over four by the older, warm rows, this gate's seconds would have been 388,
+253, 548 and 724 s: a part past its 600 s on the first cold gate after a warm one. It would not have
+failed there (a part's `TIMEOUT` is work plus queue, 2,400 s, and the old deal's `water.3` passed
+with 1,373 s), but it holds the card longer than the deal planned. Dealing by a cold column is
+roadmap T329.
 
 ## The table, written after every green gate
 

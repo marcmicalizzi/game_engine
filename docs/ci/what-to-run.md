@@ -1061,16 +1061,15 @@ Every CTest test has a `TIMEOUT`: a test with none of its own gets 1,500 s, CTes
 
 `engine_module_tests(... PARTS <n>)` and now `engine_app(... E2E_PARTS <n>)` register one executable
 as `<name>.1` to `<name>.<n>`, each running its own source files' cases through doctest's
-`--source-file=` filter. `engine_view` has four parts and `gfx` two (with `renderer`'s five), and
-`water` three since gate b82 (T268, 2026-12-02): its own work was 911 s in `msvc-debug` with no
-wait, about 560 s of it the driver's first compiles of the water resolve's pipelines (the traced
-one with terrain 286 s, the traced one 88 and 94 s, the plain one 25 s twice; roadmap R205; a case's
-duration also holds its wait for the GPU lock, and a compile's own time is the `ms=` of its
-`gfx.pipelines` line, T269), and it
-timed out at 2,400 s in `msvc-no-ecs` behind 1,491 s of the other suites' holds. The compiles were
-no slower than gate b81's (288 s, 90 s, 25 s); that gate's `msvc-debug` was answered from the
-driver's cache for two of them and this one's for none, 87 minutes after `msvc-no-ecs` compiled
-the same module; a run that names one pipeline cache for its suites compiles each once
+`--source-file=` filter. `engine_view` has four parts, `gfx` two, `renderer` five and `water` four
+(T386, 2026-12-21; three since gate b82, T268). Most of water's work is the driver's first compiles
+of the water resolve's pipelines, so its seconds follow what the driver's cache kept: 911 s in
+`msvc-debug` at gate b82, about 560 s of it those compiles (the traced one with terrain 286 s;
+gate b81's cache had answered two), with a timeout at 2,400 s in `msvc-no-ecs` behind 1,491 s
+of the other suites' holds; 1,913 s on 2026-12-21, where the rows before it said 655
+([the water suite in four parts](parts-and-the-line.md#the-water-suite-in-four-parts-t386)). A
+case's duration also holds its wait for the GPU lock; a compile's own time is the `ms=` of its
+`gfx.pipelines` line, and a run that names one pipeline cache for its suites compiles each once
 ([a run's pipeline cache](a-runs-pipeline-cache.md), T269). The
 deal (`_engine_test_parts`, `cmake/EngineModule.cmake`, calling `engine_deal_test_files` in
 `cmake/EngineTestDeal.cmake`, which needs no project, so `tools/test-costs.ps1 -Predict` and
