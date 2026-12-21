@@ -40,8 +40,8 @@ Vec3 posed_tip(const gfx::FloraPartPose& pose, Vec3 tip) noexcept {
 
 }  // namespace
 
-// The last frame's poses are the region of the slot before this one, which no frame writes again
-// for `k_joint_slots - 1` frames, so both are on the host's mapping as the pool pass reads them.
+// `slot` is the pose ring's region (T383): last frame's poses are the ring's region before it,
+// which no frame writes again for `k_joint_slots - 1` frames, so both are on the host's mapping.
 void GpuScene::measure_motion(u32 slot, const WorldEye& eye) {
   if (!census_motion.get()) {
     motion_.clear();

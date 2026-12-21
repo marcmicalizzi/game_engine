@@ -146,7 +146,9 @@ inline constexpr u32 k_vertex_index_budget = 1u << 20;
 // `FrameContext::slot()`, and a slot is not reused until the GPU has finished the frame that last
 // used it, so N regions make the host write safe against N frames in flight with no barrier and
 // no staging copy. Three rather than two so a renderer created with three frames in flight fits;
-// `SceneRenderer::create` refuses more than this rather than overrunning the buffer.
+// `SceneRenderer::create` refuses more than this rather than overrunning the buffer. **That holds
+// only for the frame's own reads** (T383): a region the *next* frame reads too (the motion pass's
+// last frame) is rewritten by the frame after, under the reader, so it rotates (`flora_frame`).
 inline constexpr u32 k_joint_slots = 3;
 
 // **The tail's trees' first room** (renderer.md, "Streamed trees sway"): records and parts a
@@ -1255,9 +1257,10 @@ class GpuScene {
   u32 flora_motion_vertices() const noexcept {
     return flora() ? static_cast<u32>(flora_motion_.size / 4u) : 0u;
   }
-  // Poses every tree's parts for this frame into `slot`'s region and returns its address (0 with no
-  // trees): the wind the frame names, or the ground's record at the sky's hour `sky_time_s` (the
-  // weather follows the day), or the tunables'; the sway runs on the world clock `world_time_s`
+  // Poses every tree's parts into the pose ring's next region (`flora_region()`, a region a call,
+  // never `slot`'s, which keeps the sway caps alone: T383) and returns its address (0 with no
+  // trees): the frame's wind, or the ground's record at the sky's hour `sky_time_s` (the weather
+  // follows the day), or the tunables'; the sway runs on the world clock `world_time_s`
   // (clocks.h), and the push's ease advances by the frame ticks since the last call. Allocates
   // nothing; the instances are posed on the poser's pool when the scene made one (flora_poser.h),
   // to the same bytes as on this thread.
@@ -1266,6 +1269,7 @@ class GpuScene {
   u64 flora_frame(u32 slot, const FrameFlora& frame, u64 frame_index, f64 world_time_s,
                   f64 sky_time_s, const WorldEye& eye = WorldEye{},
                   const gfx::WindLive& live = {}) noexcept;
+  u32 flora_region() const noexcept { return flora_region_; }
   // **The padding follows the wind** (W154-2; flora_motion.h, "the padding follows the wind"):
   // once a frame, after `water_wind_frame` and before the tables and records are prepared, chooses
   // the ladder's rung from the trees' wind's ceiling and rewrites at most
@@ -2378,6 +2382,7 @@ class GpuScene {
   u32 flora_parts_ = 0;
   gfx::BufferResource flora_motion_;  // geometry::ClusterFileMotionVertex per scene-wide vertex
   gfx::BufferResource flora_poses_;   // k_joint_slots regions of gfx::FloraPartPose[flora_parts_]
+  u32 flora_region_ = k_joint_slots - 1;  // the region the last `flora_frame` wrote (T383)
   std::unique_ptr<TerrainSampler> flora_ground_;
   FloraStats flora_stats_;
   Vector<Vec2> motion_;  // `flora_motion()`: the census's, and only while it measures (R206)

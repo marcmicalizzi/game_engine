@@ -1029,4 +1029,57 @@ TEST_CASE("motion: a swaying tree's pixels follow its parts' poses") {
     CHECK(worst <= k_tolerance_px);
   }
 }
+
+// T383: the pool pass's second write reads last frame's region of the part-pose table (its poses
+// and the field block before them) while that frame may still be on the card. With the regions
+// taken by frame slot, the next frame's CPU wrote the same region under that read whenever the
+// CPU ran ahead, and an accumulated replay of a walk in grass drew other bytes on every run. No
+// clock decides this case: whatever the timing, the region a frame writes is neither of the two
+// the frame before it (two in flight) reads.
+TEST_CASE("motion: no frame in flight rewrites the part-pose region last frame's are read from") {
+  const test::TempDir tmp("renderer_motion_pose_ring");
+  REQUIRE(tmp.ok());
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  ScopedTunable inputs("renderer.reconstruction.inputs", "true");
+  const std::string path = tmp.file("young.flora.json");
+  {
+    std::ofstream f(path, std::ios::binary);
+    f << R"({"species":"date_palm","palm":{"seed":4,"height_m":3.5,"frond_count":10,)"
+         R"("leaflet_count":12,"dead_skirt_fronds":3,"triangle_budget":9000}})";
+  }
+  SceneDesc desc;
+  desc.meshes.push_back(path);
+  desc.ddc = tmp.file("ddc");
+  desc.cache = true;
+  Rig rig;
+  REQUIRE_MESSAGE(rig.build(gpu.device, desc, plain_settings()), rig.error);
+  REQUIRE(rig.renderer.frames_in_flight() == 2);
+  REQUIRE(rig.scene.flora_stats().instances == 1);
+  constexpr u32 k_frames = 8;
+  u32 region[k_frames] = {};
+  for (u32 k = 0; k < k_frames; ++k) {
+    FrameDesc frame;
+    frame.camera.position = WorldPos{0.0, 2.0, 7.0};
+    frame.camera.target = WorldPos{0.0, 2.0, 0.0};
+    frame.frame_index = 60 + k;
+    frame.world_time_s = 2.0 + 0.25 * static_cast<f64>(k);
+    frame.flora.wind_set = true;
+    frame.flora.wind_to = Vec2{-1.0f, 0.0f};
+    frame.flora.wind_strength = 1.5f;
+    frame.history_reset = k == 0;
+    std::string why;
+    REQUIRE_MESSAGE(rig.renderer.render_offscreen(frame, &why), why);
+    region[k] = rig.scene.flora_region();
+    REQUIRE(region[k] < k_joint_slots);
+  }
+  for (u32 k = 2; k < k_frames; ++k) {
+    CAPTURE(k);
+    CHECK(region[k] != region[k - 1]);  // what the frame in flight poses from
+    CHECK(region[k] != region[k - 2]);  // and what its second write reads as last frame's
+  }
+}
 #endif  // ENGINE_RENDERER_TESTS_FLORA

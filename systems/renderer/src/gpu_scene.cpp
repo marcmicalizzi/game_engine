@@ -3812,9 +3812,12 @@ u64 GpuScene::flora_frame(u32 slot, const FrameFlora& frame, u64 frame_index, f6
     return 0;
   }
   write_sway_caps(slot);  // the LOD caps (R206), before any pass of this frame reads them
-  u8* region = static_cast<u8*>(flora_poses_.mapped) + u64{slot} * flora_region_bytes();
+  // The pose ring's next region, never the frame slot's (T383): the motion pass's second write
+  // reads last frame's, which a slot's region would have the next frame rewrite under it.
+  const u32 ring = flora_region_ = (flora_region_ + 1) % k_joint_slots;
+  u8* region = static_cast<u8*>(flora_poses_.mapped) + u64{ring} * flora_region_bytes();
   const u64 poses_address =
-      flora_poses_.address + u64{slot} * flora_region_bytes() + gfx::k_flora_field_frame_bytes;
+      flora_poses_.address + u64{ring} * flora_region_bytes() + gfx::k_flora_field_frame_bytes;
   // The wind in the ground plane: the frame's, the ground's record at the sky's hour (the weather
   // follows the day, clocks.h), or the tunables'.
   Vec2 to{1.0f, 0.0f};
@@ -3861,8 +3864,8 @@ u64 GpuScene::flora_frame(u32 slot, const FrameFlora& frame, u64 frame_index, f6
     gfx::FloraFieldFrame block;
     flora_field_frame(to, strength, world_time_s, eye, frame, block, field_rest_.hold,
                       flora_hold_load());
-    flora_field_rest(field_rest_, frame, block);  // the far field at rest (R152)
-    trail_.frame(*device_, slot, frame, eye, world_time_s, block);  // W222
+    flora_field_rest(field_rest_, frame, block);                    // the far field at rest (R152)
+    trail_.frame(*device_, ring, frame, eye, world_time_s, block);  // W222, the block's region
     // The hand-off's clock (G136): what the pool pass counts a patch's load-in age from.
     const u32 tick = handoff_tick();
     std::memcpy(&block.push.w, &tick, sizeof(tick));
@@ -3903,7 +3906,7 @@ u64 GpuScene::flora_frame(u32 slot, const FrameFlora& frame, u64 frame_index, f6
   ++flora_stats_.posed_frames;
   flora_stats_.pushed_parts = posed.pushed_parts;
   flora_moving_ = posed.moving || field_moving;
-  measure_motion(slot, eye);  // the census's (R206): nothing unless it measures
+  measure_motion(ring, eye);  // the census's (R206): nothing unless it measures
   count_sway_rings();         // R413's: nothing unless it counts
   return poses_address;
 }

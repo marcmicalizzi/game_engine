@@ -1,0 +1,12 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T383-pose-ring",
+  "reason": "T383: the part-pose table rotates over its three regions so the motion pass never reads last frame's poses from a region the next frame is rewriting; the ring, its accessor and member, the lesson on k_joint_slots, and the inputs section saying what the race was and what is still open",
+  "date": "2026-12-21",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.gpu_scene_cpp.lines": 3,
+    "renderer.gpu_scene_h.lines": 5,
+    "page:docs/subsystems/renderer.md": 1697
+  }
+}

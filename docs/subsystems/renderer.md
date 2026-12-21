@@ -8519,11 +8519,24 @@ pool of the same size, with last frame's values in those three fields (`MotionPa
 no normal pool. No shader changed, and a stage a capability adds later gets motion by being run
 twice. It is exact at a cut change (the blocks are this frame's) and costs the pool pass again
 whatever the resolution or the number of views. What "last frame's" is good for: the clock is a
-number, so wherever there was a last frame; the table and the part poses are regions of per-slot
-buffers, so only while last frame's slot has not been rewritten (two or more frames in flight) and
-the scene's tables did not change under them (a streamed world's tail). Where they are not, the
-second write reads this frame's inputs and a deformed vertex's motion is its instance's and the
-camera's. **Not in it: a moving terrain's levels**, whose second write reads this frame's table
+number, so wherever there was a last frame; the table is a region of a per-slot buffer, so only
+while last frame's slot has not been rewritten (two or more frames in flight) and the scene's
+tables did not change under it (a streamed world's tail). **The part poses, and the field block
+before them, are the pose ring's** (T383, 2026-12-21): `GpuScene::flora_frame` writes each frame
+into the next of the table's `k_joint_slots` regions (`flora_region()`), never into its frame
+slot's, and the trail's copy follows the block into the same region. By frame slot, the frame
+after this one took the region this frame's second write reads, and wrote it on the CPU while this
+frame could still be on the card, whenever the CPU ran ahead: a release replay of a walk in moving
+grass with the accumulation on drew other bytes on every run (thousands of pixels at the blades,
+up to 38 of 255), and a debug build, a busy machine or the accumulation off never showed it. In
+the ring a region is written again three frames on, by a frame that waited for this one, so the
+poses are read from last frame's while fewer than `k_joint_slots` frames are in flight; at three,
+the second write reads this frame's poses. The bytes a frame reads are the ones it always meant to
+read, so a picture the race did not touch is unchanged. Where last frame's are not good, the second
+write reads this frame's inputs and a deformed vertex's motion is its instance's and the camera's.
+**Still open, the same race on the table**: a skinned, morphed or lifted-water scene's per-frame
+deform table (and the bone matrices and weights its records name) is a frame slot's region, which
+the next frame rewrites under this frame's second write at two frames in flight. **Not in it: a moving terrain's levels**, whose second write reads this frame's table
 (last frame's fields may already be on their way back to the scene), so a dune ground in
 time-lapse has no motion of its own; and the shadow cascades' runs, which no pixel names. **Way
 (a)**, keeping last frame's pool with its slots and a pair-to-entry table per view, was not built:
@@ -8587,7 +8600,11 @@ inputs out of the other slot's region, a skinned bar that bends further and step
 (the bones and the moved table together, on the mesh path and again on the vertex tier's indexed
 draw) and a young palm swaying in a wind, each against its deformer's CPU mirror (`anim::skin_positions`;
 `gfx::flora_bend` over the poses `flora_pose_instances` gives a tree laid out as `GpuScene` lays
-it out): 0.0032 px and 0.0024 px at worst under vectors of 4 px.
+it out): 0.0032 px and 0.0024 px at worst under vectors of 4 px. Those captures wait for the card
+each frame, so they cannot see a region rewritten under a frame still on it; the pose ring is held
+by bookkeeping instead, which no clock decides (T383): over eight frames of the palm with two in
+flight, the region a frame writes is neither the one the frame before it poses from nor the one
+its second write reads as last frame's.
 
 ## Sampling over time: the accumulation
 
