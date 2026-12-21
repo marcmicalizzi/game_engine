@@ -3196,13 +3196,8 @@ void SceneRenderer::begin_frame() {
   if (scene_ != nullptr && scene_->dynamic())
     scene_->prepare_table_room(static_cast<usize>(table_room_kib.get()) * 1024u);
   // R405: a settings change made since, in at this frame's start, before its first command.
-  if (swap_ != nullptr) {
-    std::string why;
-    if (!adopt_settings_swap(&why)) {
-      ENGINE_LOG_ERROR(log_renderer, "a settings change could not be put in",
-                       log::field("error", std::string_view(why)));
-    }
-  }
+  // No string here: a debug build's heap proxy would make every frame after a change allocate.
+  if (swap_ != nullptr) adopt_settings_swap();
   commands_ = frames_.begin_frame();
   // The slot's last frame has completed: the chain's buffers retired while it was recorded go to
   // the worker (R128), as the slot's deferred frees did in `begin_frame` above.

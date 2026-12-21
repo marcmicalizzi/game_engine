@@ -314,8 +314,9 @@ bool SceneRenderer::create_swap_entry(const SwapEntry& entry, std::string* error
   return false;
 }
 
-// At a frame's start, after its slot's wait and before its first command.
-bool SceneRenderer::adopt_settings_swap(std::string* error) {
+// At a frame's start, after its slot's wait and before its first command. A failure is logged here
+// and told by `settings_swap_failed`; a frame with nothing to swap makes no string.
+void SceneRenderer::adopt_settings_swap() {
   const gfx::PipelineRegionId region = swap_->pending_region();
   gfx::PipelineRegionState state = gfx::PipelineRegionState::unknown;
   if (region != 0) {
@@ -341,17 +342,20 @@ bool SceneRenderer::adopt_settings_swap(std::string* error) {
       ENGINE_LOG_WARN(log_renderer, "a settings change's pipelines failed; the old ones draw",
                       log::field("error", std::string_view(swap_error_)));
     }
-    return true;
+    return;
   }
-  if (!step.swapped) return true;
+  if (!step.swapped) return;
   if (!swap_entries_.empty() && step.release != 0) swap_runner_->release(step.release);
   // The room: memory and no pipeline, once, with the device idle, as a resize makes its targets.
+  // The error's text is made here, on the swap's frame alone: a string on every frame's path is a
+  // heap proxy a frame in a debug build (renderer.md, "The frame loop allocates nothing").
+  std::string why;
   frames_.wait_idle();
   const u32 cascades = pending_settings_.csm ? pending_settings_.shadow_cascades : 0u;
   const u32 cascades_before = resolved_.csm ? resolved_.shadow_cascades : 0u;
   ResolvedSettings before = resolved_;
-  bool ok = scene_->fit_cascades(pending_settings_, error);
-  if (ok && cascades != cascades_before && !make_cascade_blocks(cascades, error)) {
+  bool ok = scene_->fit_cascades(pending_settings_, &why);
+  if (ok && cascades != cascades_before && !make_cascade_blocks(cascades, &why)) {
     // Back to the count the blocks are sized by. Should that fail too, the scene keeps the new
     // count and the blocks the old, so the maps go off: no pass sizes a write by a count the
     // blocks do not hold (the invariant where `record_frame` reads the count).
@@ -368,17 +372,20 @@ bool SceneRenderer::adopt_settings_swap(std::string* error) {
     pending_table_ = Pipelines{};
     swap_entries_.clear();
     swap_dropped_.clear();
-    return false;
+    ENGINE_LOG_ERROR(log_renderer, "a settings change could not be put in",
+                     log::field("error", std::string_view(why)), log::field("maps", resolved_.csm));
+    return;
   }
   destroy_shadow_maps();
   copy_map_settings(resolved_, pending_settings_);
-  if (!create_shadow_maps(error)) {
+  if (!create_shadow_maps(&why)) {
     // No atlas to draw the maps into: the new pipelines go in and the frames draw no maps (the
     // cascades' room stays made at the new count, which the blocks hold).
     resolved_.csm = false;
     swap_broken_ = true;
     swap_failed_ = true;
-    ok = false;
+    ENGINE_LOG_ERROR(log_renderer, "a settings change's atlas could not be made; no maps draw",
+                     log::field("error", std::string_view(why)));
   }
   // The new pipelines in by slot; the drawn ones into the pending table, which retires.
   const auto exchange = [this](ScenePipelineSlot slot, u8 index) {
@@ -399,7 +406,6 @@ bool SceneRenderer::adopt_settings_swap(std::string* error) {
                   log::field("cascades", cascades), log::field("frame", frames_ever_));
   swap_entries_.clear();
   swap_dropped_.clear();
-  return ok;
 }
 
 // Before the pipelines are made again (a shader reload) and at `destroy`: a pending change is let

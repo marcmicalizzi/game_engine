@@ -1691,7 +1691,7 @@ class SceneRenderer {
   static PipelineSlotRef slot_in(Pipelines& table, ScenePipelineSlot slot, u8 index) noexcept;
   static bool make_swap_entry(void* context, const gfx::PipelineJob& job);
   bool create_swap_entry(const SwapEntry& entry, std::string* error);
-  bool adopt_settings_swap(std::string* error);  // at a frame's start, before its first command
+  void adopt_settings_swap();  // at a frame's start, before its first command
   bool make_cascade_blocks(u32 cascades, std::string* error);  // the cull and statistics blocks
   void drop_settings_swap() noexcept;  // a pending change forgotten, its job in flight ended
   std::unique_ptr<gfx::PipelineRunner> swap_runner_;  // made at the first change, with `swap_`
