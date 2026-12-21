@@ -1453,11 +1453,13 @@ bool GpuScene::admit_tail_blocks(std::span<const SceneInstance> tail,
   tail_candidates_.clear();
   tail_block_meshes_.clear();
   tail_block_first_.clear();
+  const u32 still = commit_still_rings_;  // R413: a ring placed rigid takes no record
   for (u32 b = 0; b < blocks.size(); ++b) {
     if (requests_[b].same) continue;
     TailCandidate candidate;
     candidate.block = b;
     candidate.ring = blocks[b].ring;
+    const bool stilled = blocks[b].ring < 8 && ((still >> blocks[b].ring) & 1u) != 0;
     f64 lo_x = 0.0, hi_x = 0.0, lo_z = 0.0, hi_z = 0.0;
     bool first = true;
     const u32 begin = tail_block_meshes_.size();
@@ -1469,7 +1471,8 @@ bool GpuScene::admit_tail_blocks(std::span<const SceneInstance> tail,
       lo_z = first || z < lo_z ? z : lo_z;
       hi_z = first || z > hi_z ? z : hi_z;
       first = false;
-      if (source.mesh < mesh_count && tail_sways(source.mesh) && !flora_meshes_[source.mesh].field)
+      if (!stilled && source.mesh < mesh_count && tail_sways(source.mesh) &&
+          !flora_meshes_[source.mesh].field)
         tail_block_meshes_.push_back(source.mesh);
     }
     candidate.trees = tail_block_meshes_.size() - begin;
@@ -1724,6 +1727,9 @@ bool GpuScene::set_dynamic_instances(std::span<const SceneInstance> tail,
     block_stamps_.swap(stamps_kept_);
   }
   withheld_any_ = false;
+  // R413: the mask is an atomic another thread may set, so the admission's budget and the slots'
+  // writes read it once here and agree.
+  commit_still_rings_ = flora_still_rings_tunable();
   if (flora_tail_parts_) {
     if (!admit_tail_blocks(tail, blocks, change, error)) return false;
     if (withheld_any_) blocks = std::span<const DynamicBlock>(admitted_.data(), admitted_.size());
@@ -1849,6 +1855,8 @@ bool GpuScene::write_slots(std::span<const SceneInstance> tail,
   part.reset();
   resizing.reset();
   ENGINE_STARTUP_STAGE("tiles slots written");
+  const u32 still_rings = flora_tail_ ? commit_still_rings_ : 0u;  // R413, read once a commit
+  flora_stats_.still_rings = still_rings;
   for (const SlotWrite& write : writes) {
     if (write.inst_count == 0) continue;
     // Written with its number: nothing pending applies to it (T154).
@@ -1899,7 +1907,16 @@ bool GpuScene::write_slots(std::span<const SceneInstance> tail,
         }
         tail_keys_[slot] = key_of(source);
         first_pair += part_of(source.mesh).cluster_count;
-        if (flora_tail_ && tail_sways(source.mesh)) acquire_tail_tree(slot, source);
+        if (flora_tail_ && tail_sways(source.mesh)) {
+          // R413's lever: a tree of a ring the mask names is placed rigid at its sway's padding.
+          if (block->ring < 8 && ((still_rings >> block->ring) & 1u) != 0 &&
+              !flora_meshes_[source.mesh].field) {
+            desc.bounds_padding = sway_padding_of(source.mesh, desc.bounds_padding);
+            ++flora_stats_.ring_stilled;
+          } else {
+            acquire_tail_tree(slot, source);
+          }
+        }
         // A still form leans with the wind past its rule's (W154-2), from its record as written.
         if (flora_tail_ && source.mesh < data_->still_lean.size() &&
             data_->still_lean[source.mesh] > 0.0f)
@@ -3872,6 +3889,7 @@ u64 GpuScene::flora_frame(u32 slot, const FrameFlora& frame, u64 frame_index, f6
   flora_stats_.pushed_parts = posed.pushed_parts;
   flora_moving_ = posed.moving || field_moving;
   measure_motion(slot, eye);  // the census's (R206): nothing unless it measures
+  count_sway_rings();         // R413's: nothing unless it counts
   return poses_address;
 }
 // ---- terrain levels (renderer.md, "The dunes in time-lapse")

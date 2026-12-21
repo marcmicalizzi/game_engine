@@ -7234,6 +7234,28 @@ back. (3) The old 308-allocation second flight, with or without sway, is address
 2026-10-26 allocation hunt: tile output scratch and tile instance/tag storage are retained, and
 both versions of the test now require zero ([measurement](../experiments/streamed-tree-allocations-2026-10-26.md)).
 
+### What a ring's sway costs
+
+Roadmap R413 (2026-12-19), a measurement's two levers, both off. **`renderer.flora.ring_census`**
+counts, every posed frame, the trees the poser holds by their slot's rank in the drop order (0 the
+load's, a tail tree's ring + 1, the last rank everything past) and their parts, into fixed arrays
+(`GpuScene::FloraStats::ring_*`, `count_sway_rings` in `flora_census.cpp`); the summary's
+`flora.rings` gives each rank's mean and most, and the instances a split into one rigid piece a part,
+or two, would add (a tree of `n` parts becomes `n` or `2n` instances). **`renderer.flora.still_rings`**
+is a mask over the tail's rings, bit r for ring r: a tree of a named ring is placed rigid — no
+record, so no pose and no pool block — at the padding its sway would give it (`sway_padding_of`), so
+the cull chooses over it the clusters it chose while it swayed, and the tail's budget counts no
+record for it. A flight with one ring named against one with none gives that ring's sway's share of
+the pool pass, the cluster build and the bottom-level build by the passes' own timers, with no
+timer inside a pass; the picture differs by the ring's sway and nothing else. The load's trees (rank
+0) are not reached by the mask. Off, the census is one tunable read a posed frame and the mask one a
+tile commit, and `flora.rings` is null. The commit reads the mask once and hands it to both halves
+(`commit_still_rings_`), so the admission's budget and the slots' writes agree though another thread
+sets it. `tail_budget_tests.cpp` holds the mask: a named ring's palms take no record and are padded
+exactly as the swaying ones, and under a budget two rings fill, a third ring's tile is admitted only
+while the mask names a ring. The numbers are on
+[the reading's page](../experiments/massive-dynamic-foliage-reading-2026-12.md).
+
 ### The field kind
 
 Roadmap R95 (2026-10-25), G90's engine half. **Grass is posed on the GPU, from the wind at the

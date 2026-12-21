@@ -5,6 +5,7 @@
 #include <domain/gfx/cluster_cull.h>
 #include <domain/gfx/flora_motion.h>
 #include <foundation/tunables/tunables.h>
+#include <systems/renderer/flora_motion.h>
 #include <systems/renderer/gpu_scene.h>
 
 #include <algorithm>
@@ -17,6 +18,17 @@ tunables::Bool census_motion{"renderer.rt.census_motion", false,
                              "Measure every swaying tree's motion a frame (its parts' tips against "
                              "the last frame's pose) and its crown's distance, for engine-view "
                              "--census's histogram of the deforming entries (R206)"};
+// R413 (renderer.md, "What a ring's sway costs"): the swaying trees counted by ring every posed
+// frame, and the mask of the tail's rings placed rigid.
+tunables::Bool census_rings{"renderer.flora.ring_census", false,
+                            "Count the swaying trees and their parts by ring every posed frame, "
+                            "for the summary's flora.rings (R413); off, the default, counts "
+                            "nothing"};
+tunables::Int still_rings{"renderer.flora.still_rings", 0, 0, 255,
+                          "A mask over the tail's rings (bit r for ring r) whose trees are placed "
+                          "rigid at their sway's padding, for a measurement of what a ring's sway "
+                          "costs (R413); 0, the default, sways what the rules sway. Read when a "
+                          "tile is written"};
 
 // A part's tip as the pose puts it: the bend at its whole weight, then its ancestors' frame.
 Vec3 posed_tip(const gfx::FloraPartPose& pose, Vec3 tip) noexcept {
@@ -70,6 +82,61 @@ void GpuScene::measure_motion(u32 slot, const WorldEye& eye) {
                                dot(placed.rows[2].xyz(), centre)};
     motion_[tree.instance] = Vec2{most * placed.scale_max, std::max(length(from_eye), 1e-3f)};
   }
+}
+
+u32 flora_still_rings_tunable() noexcept { return static_cast<u32>(still_rings.get()); }
+
+// **The swaying trees by ring** (R413): every tree the poser holds, by its slot's rank in the drop
+// order (0 the load's, a tail tree's ring + 1), and its parts. What splitting each part into one
+// rigid piece, or two, would add is read off the parts: a tree of `n` parts becomes `n` or `2 n`
+// instances. A frame's counts into fixed arrays; nothing allocates.
+void GpuScene::count_sway_rings() {
+  if (!census_rings.get()) return;
+  constexpr u32 ranks = FloraStats::k_ring_ranks;
+  u32 trees[ranks] = {};
+  u32 parts[ranks] = {};
+  for (const FloraInstance& tree : flora_instances_) {
+    if (tree.mesh >= flora_meshes_.size()) continue;
+    const u32 rank = std::min(rt_instance_rank(tree.instance), ranks - 1);
+    ++trees[rank];
+    parts[rank] += flora_meshes_[tree.mesh].part_count();
+  }
+  for (u32 r = 0; r < ranks; ++r) {
+    flora_stats_.ring_trees[r] += trees[r];
+    flora_stats_.ring_parts[r] += parts[r];
+    flora_stats_.ring_trees_max[r] = std::max(flora_stats_.ring_trees_max[r], trees[r]);
+    flora_stats_.ring_parts_max[r] = std::max(flora_stats_.ring_parts_max[r], parts[r]);
+  }
+  ++flora_stats_.ring_frames;
+}
+
+// The summary's `flora.rings`: null unless the census counted a frame or a ring was placed rigid.
+JsonValue GpuScene::sway_rings_summary() const {
+  const FloraStats& f = flora_stats_;
+  if (f.ring_frames == 0 && f.still_rings == 0) return JsonValue{};
+  JsonValue out = JsonValue::object();
+  out.set("frames", JsonValue(f.ring_frames));
+  out.set("still_rings", JsonValue(static_cast<u64>(f.still_rings)));
+  out.set("stilled", JsonValue(f.ring_stilled));
+  JsonValue ranks = JsonValue::array();
+  const f64 frames = f.ring_frames > 0 ? static_cast<f64>(f.ring_frames) : 1.0;
+  for (u32 r = 0; r < FloraStats::k_ring_ranks; ++r) {
+    JsonValue rank = JsonValue::object();
+    rank.set("rank", JsonValue(static_cast<u64>(r)));
+    const f64 trees = static_cast<f64>(f.ring_trees[r]) / frames;
+    const f64 parts = static_cast<f64>(f.ring_parts[r]) / frames;
+    rank.set("trees_mean", JsonValue(trees));
+    rank.set("trees_max", JsonValue(static_cast<u64>(f.ring_trees_max[r])));
+    rank.set("parts_mean", JsonValue(parts));
+    rank.set("parts_max", JsonValue(static_cast<u64>(f.ring_parts_max[r])));
+    // The instances a split adds over the trees themselves, at the mean: one rigid piece a part,
+    // and two.
+    rank.set("added_one_mean", JsonValue(parts - trees));
+    rank.set("added_two_mean", JsonValue(2.0 * parts - trees));
+    ranks.push_back(std::move(rank));
+  }
+  out.set("ranks", std::move(ranks));
+  return out;
 }
 
 }  // namespace engine::renderer

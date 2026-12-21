@@ -480,6 +480,7 @@ world::TileWorldSummary ViewWorld::summary() const {
   summary.released = s.released;
   summary.returned = s.returned;
   summary.mesh_yielded = s.mesh_yielded;
+  world::add_mesh_room_counts(summary, s, placements_.meshes().stats());  // R223
   summary.handoff_cells = s.handoff_cells;
   summary.handoff_cells_in = s.handoff_cells_in;
   summary.handoff_instances = s.handoff_instances;

@@ -1335,7 +1335,20 @@ class GpuScene {
     u64 water_asks = 0;
     u32 water_asks_max = 0;
     u64 water_frames = 0;
+    // **The swaying trees by ring** (R413; flora_census.cpp), with `renderer.flora.ring_census`:
+    // per rank (0 the load's, a tail tree's ring + 1, the last everything past), the trees posed
+    // and their parts, summed over the frames counted and the most in one; and the tail trees
+    // `renderer.flora.still_rings` placed rigid, with the mask they were placed under.
+    static constexpr u32 k_ring_ranks = 6;
+    u64 ring_trees[k_ring_ranks] = {};
+    u64 ring_parts[k_ring_ranks] = {};
+    u32 ring_trees_max[k_ring_ranks] = {};
+    u32 ring_parts_max[k_ring_ranks] = {};
+    u64 ring_frames = 0;
+    u32 still_rings = 0;
+    u64 ring_stilled = 0;
   };
+  JsonValue sway_rings_summary() const;  // the summary's `flora.rings` (R413)
   const FloraStats& flora_stats() const noexcept { return flora_stats_; }
   // Per slot, a swaying tree's farthest tip's move since the last frame (x, m) and its crown's
   // distance (y): the census's, `renderer.rt.census_motion` (R206, flora_census.cpp); empty
@@ -2071,6 +2084,7 @@ class GpuScene {
   void measure_host_reads(const SceneData& data, const ResolvedSettings& resolved);
   FloraInstance flora_instance(u32 instance, u32 mesh, u32 first_part, u32 key) const noexcept;
   void measure_motion(u32 slot, const WorldEye& eye);  // flora_census.cpp (R206): fills `motion_`
+  void count_sway_rings();  // flora_census.cpp (R413): the trees by ring, when counted
   bool make_sway_caps(std::string* error);             // sway_lod.cpp (R206), the LOD caps
   void note_sway_base(u32 mesh, f32 base) noexcept;
   f32 sway_cap_of(u32 mesh) const noexcept;
@@ -2475,6 +2489,7 @@ class GpuScene {
   u64 tail_bound_records_ = 0;     // the records the last admitted commit leaves, by the bound
   Vector<DynamicBlock> admitted_;  // the blocks a commit admitted, when it withheld any
   bool withheld_any_ = false;
+  u32 commit_still_rings_ = 0;  // R413: the still-rings mask, read once a commit for both halves
   WorldPos tail_eye_{};
   bool tail_eye_known_ = false;
   Vector<TailTree> tail_trees_;
