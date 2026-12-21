@@ -6400,15 +6400,24 @@ which past the ring is the two farthest (their light-space boxes reach past thei
 is `renderer.far_forest.stand_light=off`, the default. **Untraced is a setting now** (R412, written
 2026-12-20, not yet compiled or run): `renderer.far_forest.stand_light=untraced` gives every far
 tile's instance `k_instance_untraced` and the cascade field at 1 (no cascade), the water surface's
-bits and never the rest-pose bit, and changes nothing else. The setting is read once at the load
-(`far_forest_tunables`) into `FarForestData::stand_light`, and the bits come from the one place a
-mesh takes a policy, `mesh_caster_policy` (`pair_account.cpp`), which finds a far tile's mesh by the
+bits and never the rest-pose bit. The shadow rays are not the only ones that stop meeting it: the
+rays of a reflection (water's and a smooth surface's), of a refraction and of the bounce trace the
+frame's structures with the caster bit or the bounce's, and an untraced instance has neither
+(`trace_scene_hit`, `gi_bounce`), and the reflections' far field, where a load builds one
+(`renderer.reflect.far`, off by default), leaves untraced instances out (`reflect_far.cpp`). **So
+under `untraced` a far tile drops out of a water surface's reflection**, where under `off` it is
+seen if the frame's structures hold it. Neither scene of the measurement's flight holds water, and
+no configuration of it flies `untraced` with the bounce. The tile's mesh, its cache key and where
+it is drawn are `off`'s. The setting is read once at the load (`far_forest_tunables`)
+into `FarForestData::stand_light`, and the bits come from the one place a mesh takes a policy, `mesh_caster_policy` (`pair_account.cpp`), which finds a far tile's mesh by the
 tiles' own run of meshes (`far_forest_mesh`: the load appends them one a tile with nothing between),
 never by a name. So `GpuScene::create`'s per-mesh policy ORs them into each tile's instance, the
 pair accounting counts the tiles' pairs as untraced, and the two agree; since 2026-10-31
 `GpuScene::place_instances` keeps every flag but the uniform-scale bit across a move, so the
-hand-off's parking and restoring keep them, and no other write reaches a far tile (the tail's
-`write_slots` writes tail slots, never the prefix). A host that changes the setting after the load
+hand-off's parking and restoring keep them. One other write reaches a far tile, the still forms'
+lean walk (`GpuScene::relean_far`, `scene_wind.cpp`, W158): it writes the 3x4, the scale bound and
+the uniform-scale bit alone and keeps every other flag, as a move does. The tail's `write_slots`
+writes tail slots, never the prefix. A host that changes the setting after the load
 sees it at the next load. Under it no light's ray meets a far tree and no cascade draws one, so the
 far trees stop shadowing each other and the ground; in a picture that is rasterized their drawn
 entries leave the per-frame chain too, and in a traced one (`--raster rt`) the records still build
