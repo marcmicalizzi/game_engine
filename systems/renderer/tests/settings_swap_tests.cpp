@@ -1,0 +1,238 @@
+// Which settings changes a running renderer swaps and which it rebuilds (roadmap R405, its second
+// part; settings_swap.h; renderer.md, "A settings change swapped at a frame's boundary"). What
+// must hold, off the device: a change of the shadow maps alone — on or off, how many cascades, how
+// large, how far — on a path that draws maps is a swap; the same settings are unchanged; and any
+// other difference, or a change of the maps that moves the rays, is a rebuild, today's path.
+
+#include "test_device.h"
+
+#include <core/math/math.h>
+#include <core/math/world.h>
+#include <domain/gfx/device.h>
+#include <domain/gfx/pipeline_swap.h>
+#include <systems/renderer/capture.h>
+#include <systems/renderer/gpu_scene.h>
+#include <systems/renderer/scene.h>
+#include <systems/renderer/scene_renderer.h>
+#include <systems/renderer/settings.h>
+#include <systems/renderer/settings_swap.h>
+
+#include <doctest/doctest.h>
+
+#include <string>
+
+using namespace engine;
+using namespace engine::renderer;
+
+namespace {
+
+constexpr u32 k_width = 256;
+constexpr u32 k_height = 144;
+
+// A heightfield with no water, no sky and no generated mesh, lit by the default sun: what the
+// maps shadow.
+SceneDesc hills() {
+  SceneDesc desc;
+  desc.meshes.push_back("");
+  desc.heightfield_grid = 65;
+  desc.cache = false;
+  return desc;
+}
+
+FrameDesc looking() {
+  FrameDesc frame;
+  const Vec3 eye{0.0f, 3.0f, 0.0f};
+  const Vec3 towards = normalize(Vec3{0.35f, -0.12f, -1.0f});
+  frame.camera.position = absolute(WorldPos::origin(), eye);
+  frame.camera.target = absolute(WorldPos::origin(), eye + towards * 100.0f);
+  frame.camera.fov_y = 60.0f * 3.14159265f / 180.0f;
+  frame.camera.znear = 0.05f;
+  frame.dt_s = 1.0 / 60.0;
+  return frame;
+}
+
+// A device that can draw the maps and has no rays: what `--shadows auto` resolves to maps on.
+gfx::DeviceFeatures maps_device() {
+  gfx::DeviceFeatures features;
+  features.mesh_shader = true;
+  features.buffer_int64_atomics = true;
+  return features;
+}
+
+// A device with ray queries as well, for a change that moves the rays.
+gfx::DeviceFeatures ray_device() {
+  gfx::DeviceFeatures features = maps_device();
+  features.ray_query = true;
+  features.acceleration_structure = true;
+  features.cluster_acceleration_structure = true;  // what traced shadows ask of a device
+  return features;
+}
+
+ResolvedSettings resolved_for(const RenderSettings& asked, const gfx::DeviceFeatures& features) {
+  ResolvedSettings out;
+  resolve_settings(asked, features, nullptr, out);
+  return out;
+}
+
+RenderSettings with_shadows(ShadowMode mode) {
+  RenderSettings asked;
+  asked.shadows = mode;
+  return asked;
+}
+
+}  // namespace
+
+TEST_CASE("renderer: a change of the shadow maps alone is a swap") {
+  const gfx::DeviceFeatures device = maps_device();
+  const ResolvedSettings off = resolved_for(with_shadows(ShadowMode::Off), device);
+  const ResolvedSettings csm = resolved_for(with_shadows(ShadowMode::Cascaded), device);
+  REQUIRE_FALSE(off.csm);
+  REQUIRE(csm.csm);
+  CHECK(settings_change(off, off) == SettingsChange::unchanged);
+  CHECK(settings_change(csm, csm) == SettingsChange::unchanged);
+  CHECK(settings_change(off, csm) == SettingsChange::swap);
+  CHECK(settings_change(csm, off) == SettingsChange::swap);
+
+  // Another count of cascades, another size, another reach: a swap.
+  RenderSettings two = with_shadows(ShadowMode::Cascaded);
+  two.shadow_cascades = 2;
+  const ResolvedSettings csm2 = resolved_for(two, device);
+  REQUIRE(csm2.shadow_cascades == 2);
+  CHECK(settings_change(csm, csm2) == SettingsChange::swap);
+  RenderSettings small = with_shadows(ShadowMode::Cascaded);
+  small.shadow_map = k_default_shadow_map / 2;
+  CHECK(settings_change(csm, resolved_for(small, device)) == SettingsChange::swap);
+  RenderSettings near = with_shadows(ShadowMode::Cascaded);
+  near.shadow_distance = 40.0f;
+  CHECK(settings_change(csm, resolved_for(near, device)) == SettingsChange::swap);
+}
+
+TEST_CASE("renderer: a change of anything but the maps is a rebuild") {
+  const gfx::DeviceFeatures device = maps_device();
+  const ResolvedSettings csm = resolved_for(with_shadows(ShadowMode::Cascaded), device);
+  // The culling: the same maps, another pass.
+  RenderSettings no_occlusion = with_shadows(ShadowMode::Cascaded);
+  no_occlusion.occlusion = false;
+  CHECK(settings_change(csm, resolved_for(no_occlusion, device)) == SettingsChange::rebuild);
+  // The rasterizer: the vertex path draws the same maps with other pipelines and other runs.
+  RenderSettings vertex = with_shadows(ShadowMode::Cascaded);
+  vertex.raster = RasterMode::Vertex;
+  CHECK(settings_change(csm, resolved_for(vertex, device)) == SettingsChange::rebuild);
+}
+
+TEST_CASE("renderer: a change of the maps that moves the rays is a rebuild") {
+  const gfx::DeviceFeatures device = ray_device();
+  const ResolvedSettings off = resolved_for(with_shadows(ShadowMode::Off), device);
+  const ResolvedSettings rays = resolved_for(with_shadows(ShadowMode::RayTraced), device);
+  REQUIRE(rays.shadows);
+  CHECK(settings_change(off, rays) == SettingsChange::rebuild);
+  CHECK(settings_change(rays, off) == SettingsChange::rebuild);
+}
+
+TEST_CASE("renderer: the maps' settings are copied whole and nothing else") {
+  const gfx::DeviceFeatures device = maps_device();
+  ResolvedSettings to = resolved_for(with_shadows(ShadowMode::Off), device);
+  RenderSettings asked = with_shadows(ShadowMode::Cascaded);
+  asked.shadow_cascades = 3;
+  asked.occlusion = false;
+  const ResolvedSettings from = resolved_for(asked, device);
+  copy_map_settings(to, from);
+  CHECK(to.csm == from.csm);
+  CHECK(to.shadow_cascades == 3);
+  CHECK(to.settings.shadows == ShadowMode::Cascaded);
+  CHECK(to.settings.shadow_cascades == 3);
+  CHECK(to.settings.occlusion);  // not the maps'
+  CHECK(std::string(settings_change_name(SettingsChange::swap)) == "swap");
+}
+
+// On the device: a renderer loaded with no maps and asked for them draws, from the swap on, what a
+// renderer loaded with them draws; asked back, what one loaded without them draws. Frames before
+// the ask are drawn so the swap happens in play, with the cascades' room made on its frame.
+TEST_CASE("renderer: a renderer swapped to the maps draws what one loaded with them draws") {
+  gfx::Device device;
+  std::string error;
+  if (!device.create(renderer_test::device_options(), &error)) {
+    MESSAGE("skipped: no Vulkan device: " << error);
+    return;
+  }
+  if (!device.features().buffer_int64_atomics) {
+    MESSAGE("skipped: " << device.adapter().name << " has no 64-bit buffer atomics");
+    return;
+  }
+  SceneData data;
+  REQUIRE_MESSAGE(load_scene(hills(), data, error), error);
+  // The hardware rasterizer, so the maps are drawn whatever the device's rays.
+  RenderSettings asked_off = with_shadows(ShadowMode::Off);
+  RenderSettings asked_csm = with_shadows(ShadowMode::Cascaded);
+  ResolvedSettings off;
+  ResolvedSettings csm;
+  resolve_settings(asked_off, device.features(), &data, off);
+  resolve_settings(asked_csm, device.features(), &data, csm);
+  if (check_availability(csm, device.features()) != RenderAvailability::Ok || !csm.csm) {
+    MESSAGE("skipped: the cascaded maps are unavailable on this device");
+    return;
+  }
+  REQUIRE(settings_change(off, csm) == SettingsChange::swap);
+  CaptureChannels channels;
+  channels.color = true;
+  channels.ids = true;
+  SceneRenderer::Desc rd;
+  rd.width = k_width;
+  rd.height = k_height;
+
+  // The pictures of renderers loaded each way, two frames each.
+  const auto loaded_picture = [&](const ResolvedSettings& resolved, CapturedFrame& out) {
+    GpuScene scene;
+    REQUIRE_MESSAGE(scene.create(device, data, resolved, &error), error);
+    SceneRenderer renderer;
+    REQUIRE_MESSAGE(renderer.create(device, scene, resolved, rd, &error), error);
+    REQUIRE_MESSAGE(renderer.capture(looking(), channels, out, &error), error);
+    REQUIRE_MESSAGE(renderer.capture(looking(), channels, out, &error), error);
+    renderer.destroy();
+    scene.destroy();
+  };
+  CapturedFrame want_off;
+  CapturedFrame want_csm;
+  loaded_picture(off, want_off);
+  loaded_picture(csm, want_csm);
+  REQUIRE(want_off.color != want_csm.color);  // the maps darken something
+
+  GpuScene scene;
+  REQUIRE_MESSAGE(scene.create(device, data, off, &error), error);
+  SceneRenderer renderer;
+  REQUIRE_MESSAGE(renderer.create(device, scene, off, rd, &error), error);
+  // Asked before any frame: the first frame's start swaps, and the two frames are the maps'.
+  REQUIRE_MESSAGE(renderer.request_settings(csm, &error), error);
+  renderer.finish_settings_swap();
+  CHECK(renderer.settings_swap_state() == gfx::PipelineSwapState::pending);
+  CapturedFrame got;
+  REQUIRE_MESSAGE(renderer.capture(looking(), channels, got, &error), error);
+  CHECK(renderer.settings_swaps() == 1);
+  CHECK(renderer.settings_swap_state() == gfx::PipelineSwapState::idle);
+  CHECK(renderer.settings().csm);
+  REQUIRE_MESSAGE(renderer.capture(looking(), channels, got, &error), error);
+  CHECK(got.ids == want_csm.ids);
+  CHECK(got.color == want_csm.color);
+
+  // Asked back to none in play, after frames drawn with them: the next two are the plain ones'.
+  REQUIRE_MESSAGE(renderer.request_settings(off, &error), error);
+  renderer.finish_settings_swap();
+  REQUIRE_MESSAGE(renderer.capture(looking(), channels, got, &error), error);
+  REQUIRE_MESSAGE(renderer.capture(looking(), channels, got, &error), error);
+  CHECK(renderer.settings_swaps() == 2);
+  CHECK_FALSE(renderer.settings().csm);
+  CHECK(got.ids == want_off.ids);
+  CHECK(got.color == want_off.color);
+
+  // A change that is not the maps' is refused, and the renderer draws on as it was.
+  RenderSettings asked_vertex = asked_off;
+  asked_vertex.raster = RasterMode::Vertex;
+  ResolvedSettings vertex;
+  resolve_settings(asked_vertex, device.features(), &data, vertex);
+  std::string why;
+  CHECK_FALSE(renderer.request_settings(vertex, &why));
+  CHECK_FALSE(why.empty());
+  CHECK(renderer.settings_swaps() == 2);
+  renderer.destroy();
+  scene.destroy();
+}

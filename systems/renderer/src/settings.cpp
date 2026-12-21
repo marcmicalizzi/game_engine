@@ -295,6 +295,15 @@ tunables::Bool pipelines_queue{
     "A tile's mesh that needs pipelines the load did not make is held, its tile drawing what it "
     "drew, while a queue on a thread of its own makes them (R402); false draws it by its "
     "fallback, as before"};
+// **A settings change swapped at a frame's boundary** (R405; renderer.md, "A settings change
+// swapped at a frame's boundary"): read by a host when the settings change. On by default (the
+// owner, 2026-12-19: the view keeps the old look until the new pipelines are ready); off, a change
+// is the rebuild it was.
+tunables::Bool pipelines_swap{
+    "renderer.pipelines.swap", true,
+    "A change of the shadow maps' mode in a running host makes the new pipelines on a thread of "
+    "their own while the old ones draw, and swaps them in at a frame's start (R405); false "
+    "rebuilds the scene and the renderer, as before"};
 // **Instances culled before their pairs** (R16, R173; renderer.md, "The cull culls instances
 // first"): read once a frame in `record_frame`.
 tunables::Bool cull_instances{
@@ -332,6 +341,7 @@ tunables::Bool cull_retest{
 bool cull_census_tunable() noexcept { return cull_census.get(); }
 bool cull_retest_tunable() noexcept { return cull_retest.get(); }
 bool pipeline_queue_tunable() noexcept { return pipelines_queue.get(); }
+bool pipeline_swap_tunable() noexcept { return pipelines_swap.get(); }
 bool cull_pair_table_tunable() noexcept { return cull_pair_table.get(); }
 bool cull_instances_tunable() noexcept { return cull_instances.get(); }
 bool cull_nodes_tunable() noexcept { return cull_nodes.get(); }

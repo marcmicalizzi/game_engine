@@ -26,6 +26,7 @@
 #include <systems/renderer/flythrough.h>
 #include <systems/renderer/named_parts.h>
 #include <systems/renderer/settings.h>
+#include <systems/renderer/settings_swap.h>
 
 #include <atomic>
 #include <cmath>
@@ -1982,6 +1983,26 @@ bool RenderHost::ensure_renderer(Scene& scene, const renderer::RenderSettings& s
     // Only the frame size changed: the screen-sized targets are the renderer's to recreate, and
     // the scene-sized buffers and the pipelines stay.
     return scene.view->resize(width, height, &error);
+  }
+  // R405 (renderer.md, "A settings change swapped at a frame's boundary"): a change of the shadow
+  // maps alone is asked of the renderer, which makes what the new settings lack on a thread of its
+  // own and swaps it in at the call's first frame; the GPU scene, the ground and every other
+  // pipeline stay. The call waits for the new pipelines here, between calls, so its frames are
+  // the new settings' from the first, as a rebuilt renderer's would be. Anything else, or with
+  // `renderer.pipelines.swap` off, is the rebuild below.
+  if (scene.view != nullptr && !ground_state && renderer::pipeline_swap_tunable()) {
+    renderer::ResolvedSettings next;
+    renderer::resolve_settings(settings, dev->features(), &scene.data, next);
+    std::string why;
+    if (renderer::check_availability(next, dev->features()) == renderer::RenderAvailability::Ok &&
+        renderer::settings_change(scene.resolved, next) == renderer::SettingsChange::swap &&
+        scene.view->request_settings(next, &why)) {
+      scene.view->finish_settings_swap();
+      renderer::copy_map_settings(scene.resolved, next);
+      scene.reference.reset();  // it was made beside the settings before
+      scene.built = settings;
+      return scene.view->resize(width, height, &error);
+    }
   }
   // R377 (gfx.md, "Pipelines after the first frame"): a rebuild for new settings is a developer's
   // re-create, counted in `reloaded` like a shader reload, and never as a pipeline made in play.

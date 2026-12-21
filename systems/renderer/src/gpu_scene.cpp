@@ -2995,6 +2995,7 @@ bool GpuScene::upload_geometry(const ResolvedSettings& resolved, std::string* er
     deform_pool_vertices_ = pool_budget_vertices(
         resolved,
         flora_tail_ ? ~u64{0} : whole_mesh_vertices * (u64{view_count_} + u64{cascade_count_}));
+    deform_pool_budget_ = pool_budget_vertices(resolved, ~u64{0});  // R405: `fit_cascades`
     // The load's records, and room past them for the tail's trees (a free list per mesh, grown
     // between frames by `relayout`).
     load_deforms_ = deform_descs_.size();
