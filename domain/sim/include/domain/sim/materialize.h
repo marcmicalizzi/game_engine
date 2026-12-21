@@ -37,8 +37,9 @@
 // `TickPhase::Persist`, every `writeback_every` ticks, the target reports which writable fields
 // changed since they were last materialized or written, and they become one transaction of
 // `SetProperty` commands attributed to `system`, handed to a sink that commits them — the host
-// commits them to its session (journal, save) and logs them in the store. Nothing else writes the
-// document from the world.
+// commits them to its session (journal, save) and logs them in the store. What a capability knows
+// of a record no entity stands for joins the same transaction (`WriteBackSource`). Nothing else
+// writes the document from the world.
 
 #include <core/base/macros.h>
 #include <core/base/types.h>
@@ -186,6 +187,22 @@ struct TileSource {
   void (*arrivals)(void* context, Vector<Id128>& out) = nullptr;
 };
 
+// **What the world knows of a record it does not hold** (docs/subsystems/sim.md, "Write-back"). The
+// target reports the writable fields of the components it holds; a capability that keeps something
+// true of a record with no entity — a resident sent somewhere by an event while its tile is not
+// simulated — has no component to change, and says it here instead, at the same flush, into the
+// same transaction, through the same `@writeback` rows of the record's mapping.
+//
+// `collect` appends the changes made since the last call and forgets them, as the target's does. It
+// names rows of the record's own mapping that carry `@writeback` and only records the target does
+// not hold: a held record's changes are its components'. Order does not matter (the driver sorts),
+// and a record that has left the document since is dropped rather than refusing the batch.
+struct WriteBackSource {
+  void* context = nullptr;
+  const char* name = nullptr;
+  void (*collect)(void* context, Vector<WriteBackChange>& out) = nullptr;
+};
+
 struct MaterializeConfig {
   // The tier records are materialized at: LOD2 by default, as [05
   // §5.5](../../../docs/plan/05-simulation.md#55-reconciliation-when-a-tile-activates) step 4 has
@@ -321,6 +338,9 @@ class Materializer {
   // brings records in by tile is this driver, so the only place a capability can say "this record
   // is in that tile now" without editing the ring or the scheduler is here.
   void add_tile_source(const TileSource& source);
+  // Registers a source of write-back changes for records the target does not hold
+  // (`WriteBackSource` above). A driver with none flushes exactly what its target reports.
+  void add_writeback_source(const WriteBackSource& source);
   // Whether this driver has passed `tile` and not let go of it since.
   bool tile_live(doc::TileCoord tile) const noexcept;
   // Brings in the records the sources report as having arrived in a live tile since the last call,
@@ -433,6 +453,7 @@ class Materializer {
   // Records the document has not caught up with: the sources, the tiles passed and not let go of
   // (keyed as `filed_` is), and a pass's scratch for what the sources place in its tile.
   Vector<TileSource> sources_;
+  Vector<WriteBackSource> writeback_sources_;
   HashSet<u64> live_tiles_;
   Vector<Id128> claims_;
   Vector<MappingState> mappings_;

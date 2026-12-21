@@ -94,6 +94,29 @@ u32 Materializer::flush_writeback(SimTick tick, GameTime time) {
   if (target_.collect_writeback == nullptr || document_ == nullptr) return 0;
   changes_.clear();
   target_.collect_writeback(target_.context, changes_);
+  const u32 from_target = changes_.size();
+  for (const WriteBackSource& source : writeback_sources_) {
+    if (source.collect != nullptr) source.collect(source.context, changes_);
+  }
+  if (changes_.size() != from_target) {
+    // A record the document has let go of since would have the whole transaction refused, and every
+    // other record's changes with it.
+    u32 kept = from_target;
+    for (u32 i = from_target; i < changes_.size(); ++i) {
+      if (!document_->exists(changes_[i].record)) continue;
+      if (kept != i) changes_[kept] = std::move(changes_[i]);
+      ++kept;
+    }
+    while (changes_.size() > kept)
+      changes_.pop_back();
+    // One order for the batch whoever reported a change: by record, then by row, as the target's
+    // own are and as everything below that walks a record's changes together expects.
+    std::stable_sort(changes_.begin(), changes_.end(),
+                     [](const WriteBackChange& a, const WriteBackChange& b) {
+                       if (!(a.record == b.record)) return a.record < b.record;
+                       return a.row < b.row;
+                     });
+  }
   if (changes_.empty()) return 0;
 
   WriteBackBatch batch;
@@ -843,6 +866,10 @@ u32 Materializer::dematerialize(std::span<const Id128> ids) {
 }
 
 void Materializer::add_tile_source(const TileSource& source) { sources_.push_back(source); }
+
+void Materializer::add_writeback_source(const WriteBackSource& source) {
+  writeback_sources_.push_back(source);
+}
 
 bool Materializer::tile_live(doc::TileCoord tile) const noexcept {
   return live_tiles_.contains(tile_key(tile));

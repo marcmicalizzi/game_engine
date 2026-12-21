@@ -74,7 +74,7 @@ At 10^6 LOD3 NPCs with about 5 events per game-day each, running at one game-min
 - **Runaway prevention:** a hard cap on `depth` (drop and log beyond it); a per-tick event budget per system with deferral to the next tick; consequence-driven state variables that saturate and decay toward a baseline; no zero-delay self-loops (a system's reaction to its own event type is scheduled at least one tick later); conservation checks (population, currency) as test invariants and telemetry alerts.
 - Telemetry: event rates per type, depth histograms, top causal chains. Exposed to agents for balancing.
 
-**Status (2026-11-17, roadmap S12).** Built as the capability `domain/events` ([events](../subsystems/events.md)): schema-typed events delivered at `EventsIn` and `EventsOut` in an order sorted by (tick, phase, source, key, sequence), whatever the thread count; every measure above is a count over that order and counted per tick, except the saturating variables and conservation checks, which are the consumers' (S53–S55). A subscriber's wall time is reported, never acted on.
+**Status (2026-11-17, roadmap S12).** Built as the capability `domain/events` ([events](../subsystems/events.md)): schema-typed events delivered at `EventsIn` and `EventsOut` in an order sorted by (tick, phase, source, key, sequence), whatever the thread count; every measure above is a count over that order and counted per tick, except the saturating variables and conservation checks, which are the consumers' (S53–S55). A subscriber's wall time is reported, never acted on. What an event does to a resident's day is an override its routine's closed form consults first (S53, [npc](../subsystems/npc.md#an-override)).
 
 ## 5.8 Destruction
 

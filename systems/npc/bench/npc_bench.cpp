@@ -144,6 +144,29 @@ ENGINE_BENCH_ARGS(npc_transition, "npc.transition", 10000) {
   state.set_items(delivered);
 }
 
+// The same with an override to come on every resident (npc.md, "An override"), a thousand years on:
+// every closed form looks its resident up and finds one, and no transition is the override's. The
+// row above is what a world with no override pays.
+ENGINE_BENCH_ARGS(npc_transition_overridden, "npc.transition.overridden", 10000) {
+  const u32 residents = population(state);
+  World world(residents);
+  world.driver.materialize(world.document);
+  RoutineOverride later;
+  later.from_us = 365'000 * k_day_us;
+  later.until_us = later.from_us + k_day_us;
+  for (u32 i = 0; i < residents; ++i)
+    (void)world.npc.set_override(resident_id(1, i), later);
+  u64 delivered = 0;
+  i64 at = k_morning;
+  while (state.keep_running()) {
+    at += k_day_us;
+    const sim::FastForwardResult r = world.npc.fast_forward(GameTime{at}, u64{1} << 40);
+    delivered = r.delivered;
+    bench::keep(delivered);
+  }
+  state.set_items(delivered);
+}
+
 // The summary of a game week over every held resident; items are residents.
 ENGINE_BENCH_ARGS(npc_summarize, "npc.summarize", 1000, 10000, 100000) {
   const u32 residents = population(state);

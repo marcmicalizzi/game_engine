@@ -951,3 +951,74 @@ TEST_CASE("sim: a tile source places records the document has not caught up with
     CHECK_FALSE(rig.driver.tile_live(doc::TileCoord{1, 0}));
   }
 }
+
+namespace {
+
+// A capability that knows something of records nothing holds (WriteBackSource).
+struct FakeWriteBackSource {
+  std::vector<WriteBackChange> pending;
+  static void collect(void* context, Vector<WriteBackChange>& out) {
+    auto* self = static_cast<FakeWriteBackSource*>(context);
+    for (const WriteBackChange& change : self->pending)
+      out.push_back(change);
+    self->pending.clear();
+  }
+};
+
+}  // namespace
+
+TEST_CASE("sim: a write-back source's changes join the target's transaction, in one order") {
+  // Write-back (sim.md): the target holds A (10) and reports it; the source knows of records the
+  // driver does not hold, one before A in id order and one after, given out of order, and one the
+  // document no longer has.
+  doc::Document d = yard_on_a_grid();
+  create(d, 10, k_crate, 0, props({{"position", vec3(5, 0, 5)}}));
+  Rig rig;
+  DocumentSink sink;
+  sink.document = &d;
+  FakeWriteBackSource source;
+  rig.driver.set_writeback_sink(WriteBackSink{&sink, &DocumentSink::commit});
+  rig.driver.add_writeback_source(
+      WriteBackSource{&source, "fake", &FakeWriteBackSource::collect});
+  rig.driver.materialize(d, MaterializeScope::of_tile(doc::TileCoord{0, 0}));
+  REQUIRE(rig.driver.holds(id_of(10)));
+  REQUIRE_FALSE(rig.driver.holds(id_of(2)));
+  REQUIRE_FALSE(rig.driver.holds(id_of(3)));
+  // Nothing to say costs no commit.
+  CHECK(rig.driver.flush_writeback(SimTick{1}, GameTime{1}) == 0);
+  CHECK(sink.commits == 0);
+
+  const schema::MaterializeInfo* crate = schema::MaterializeRegistry::global().find(k_crate);
+  REQUIRE(crate != nullptr);
+  auto change_of = [&](u64 n, JsonValue value) {
+    WriteBackChange change;
+    change.record = id_of(n);
+    change.mapping = crate;
+    change.row = 0;  // Body.position <- position
+    change.value = std::move(value);
+    return change;
+  };
+  rig.world.pending.push_back(change_of(10, vec3(6, 0, 6)));
+  source.pending.push_back(change_of(77, vec3(0, 0, 0)));  // never in the document
+  source.pending.push_back(change_of(3, vec3(26, 0, 6)));
+  source.pending.push_back(change_of(2, vec3(16, 0, 6)));
+  CHECK(rig.driver.flush_writeback(SimTick{2}, GameTime{2}) == 3);
+  CHECK(sink.commits == 1);
+  const doc::Patch& patch = d.journal().back();
+  CHECK(patch.attribution.actor == "system");
+  REQUIRE(patch.forward.size() == 3);
+  CHECK(patch.forward[0].id == id_of(2));
+  CHECK(patch.forward[1].id == id_of(3));
+  CHECK(patch.forward[2].id == id_of(10));
+  CHECK(*d.property(id_of(3), "position") == vec3(26, 0, 6));
+  // A record nothing holds is not reported as one the world moved, and is not brought in.
+  Vector<TileMove> moves;
+  rig.driver.take_moved(moves);
+  CHECK(moves.empty());
+  CHECK_FALSE(rig.driver.holds(id_of(3)));
+
+  // The source alone, with nothing from the target.
+  source.pending.push_back(change_of(2, vec3(17, 0, 6)));
+  CHECK(rig.driver.flush_writeback(SimTick{3}, GameTime{3}) == 1);
+  CHECK(*d.property(id_of(2), "position") == vec3(17, 0, 6));
+}

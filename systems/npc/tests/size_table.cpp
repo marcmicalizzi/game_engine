@@ -14,6 +14,11 @@ using namespace engine;
 ENGINE_EXPECT_SIZE(40, 8, npc::NpcState);
 ENGINE_EXPECT_SIZE(80, 8, npc::NpcRoutine);
 ENGINE_EXPECT_SIZE(12, 4, npc::NpcPlace);
+// What interrupts a resident's routine, on every resident's entity whether it has one or not: two
+// times, a state and a role, padded to 24. The capability's own copy is the plain struct below, kept
+// only for the residents that have one.
+ENGINE_EXPECT_SIZE(24, 8, npc::NpcOverride);
+ENGINE_EXPECT_SIZE(24, 8, npc::RoutineOverride);
 // The capability's per-resident arrays: the drawn variation (two day plans of twelve minute
 // offsets, the days-off mask and the routine) and the current point.
 ENGINE_EXPECT_SIZE(28, 2, npc::DayPlan);

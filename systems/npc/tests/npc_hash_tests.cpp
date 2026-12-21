@@ -111,7 +111,8 @@ struct Run {
   }
 
   Run(const sim::RunRecord& record, sim::HashLog& log, bool door_run = false,
-      ecs::WritebackScan scan = ecs::WritebackScan::Changed, u64 plant_at = 0)
+      ecs::WritebackScan scan = ecs::WritebackScan::Changed, u64 plant_at = 0,
+      u64 errands_every = 0, u64 left_out = 0)
       : sim(world_config(record.hz)),
         scheduler(scheduler_config(record)),
         records(sim.world(), records_config(scan)),
@@ -171,6 +172,18 @@ struct Run {
       planter.begin_tick = &Run::plant;
       scheduler.add_system(planter);
     }
+    if (errands_every != 0) {
+      errand_every = errands_every;
+      errand_left_out = left_out;
+      driver.add_writeback_source(npc.writeback_source());
+      // Where a bus delivers a tick's events: EventsIn, after the wheel, on the world's thread.
+      sim::SystemDesc events;
+      events.name = "test.events";
+      events.phase = sim::TickPhase::EventsIn;
+      events.context = this;
+      events.begin_tick = &Run::send;
+      scheduler.add_system(events);
+    }
     if (with_door) {
       driver.set_writeback_sink(sim::WriteBackSink{this, &Run::commit});
       driver.set_writeback_every(k_cadence);
@@ -205,6 +218,33 @@ struct Run {
     if (context.tick.value != self->plant_tick) return;
     const flecs::entity e = ecs::entity_for(self->sim.world(), self->planted);
     if (NpcState* state = e.try_get_mut<NpcState>()) state->next_event += 1;  // and no `modified`
+  }
+
+  // The world's events, a function of the tick: every `errand_every` ticks one sends a resident
+  // home or to its place of leisure for forty minutes, now or from a quarter of an hour on, and
+  // every fifth calls the one before it back. The one at tick `errand_left_out` does not happen.
+  u64 errand_every = 0;
+  u64 errand_left_out = 0;
+  u64 errands_set = 0;
+  static void send(sim::SystemContext& context) {
+    auto* self = static_cast<Run*>(context.context);
+    const u64 at = context.tick.value;
+    if (at % self->errand_every != 0 || at == self->errand_left_out) return;
+    const u64 n = at / self->errand_every;
+    const auto resident = [](u64 k) {
+      return resident_id(42, static_cast<u32>((k * 13) % k_residents));
+    };
+    if (n % 5 == 0) {
+      (void)self->npc.clear_override(resident(n - 1));
+      return;
+    }
+    RoutineOverride o;
+    o.from_us = context.time.us + (n % 2 == 0 ? 0 : 15 * k_us_per_minute);
+    o.until_us = o.from_us + 40 * k_us_per_minute;
+    o.state = n % 3 == 0 ? ResidentState::Leisure : ResidentState::AtHome;
+    o.place = n % 3 == 0 ? PlaceRole::Leisure : PlaceRole::Home;
+    self->errands_set +=
+        self->npc.set_override(resident(n), o) == OverrideResult::Set ? u64{1} : u64{0};
   }
 
   // A write-back committed the way a session would, and hashed: the tick and every change.
@@ -534,4 +574,51 @@ TEST_CASE("npc: write-back by change detection writes what the scan of every res
   CHECK(d.tick <= k_plant + k_cadence);
   REQUIRE(d.tables.size() == 1);
   CHECK(d.tables[0].table == "writeback");
+}
+
+// Roadmap S53: what a replay sees of an override. Events raised inside the tick send residents
+// somewhere and call them back, on the write-back's cadence and off it; a run made again from the
+// seed raises the same events and hashes the same at every phase of every tick, the document's
+// write-backs included, with nothing recorded for them. One event left out is found at its own
+// tick, in the phase it was raised in, which is also when an override takes effect.
+TEST_CASE("npc: overrides set by a tick's events replay to one hash, and a missing one shows") {
+  constexpr u64 k_until = 6'000;
+  constexpr u64 k_every = 50;
+  constexpr u64 k_missing = 1'850;  // the 37th: one that is set, not one that is called back
+  sim::RunRecord record;
+  record.seed = 42;
+  record.hz = k_hz;
+  record.start_time_us = k_morning;
+  record.ticks = k_until;
+
+  sim::HashLog logs[3];
+  u64 set[3] = {};
+  u64 written[3] = {};
+  for (u32 side = 0; side < 3; ++side) {
+    Run run(record, logs[side], true, ecs::WritebackScan::Changed, 0, k_every,
+            side == 2 ? k_missing : 0);
+    for (u64 i = 0; i < k_until; ++i)
+      run.tick->step();
+    set[side] = run.errands_set;
+    written[side] = run.writeback_hash;
+    CHECK(run.npc.stats().overrides_ended > 0);
+    CHECK(run.npc.stats().overrides_cleared > 0);
+    CHECK(run.hash->stats().refused == 0);
+  }
+  CHECK(set[0] == k_until / k_every * 4 / 5);
+  CHECK(logs[0].table_index("engine.npc.NpcOverride") != ~0u);
+  const sim::Divergence again = sim::first_divergence(logs[0], logs[1]);
+  CHECK_FALSE(again.found);
+  CHECK_FALSE(again.rows_differ);
+  CHECK(written[0] == written[1]);
+
+  CHECK(set[2] + 1 == set[0]);
+  const sim::Divergence missing = sim::first_divergence(logs[0], logs[2]);
+  REQUIRE(missing.found);
+  CHECK(missing.tick == k_missing);
+  CHECK(missing.phase == sim::TickPhase::EventsIn);
+  bool named = false;
+  for (u32 t = 0; t < missing.tables.size(); ++t)
+    named = named || missing.tables[t].table == "engine.npc.NpcOverride";
+  CHECK(named);
 }

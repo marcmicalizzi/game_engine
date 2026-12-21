@@ -412,6 +412,8 @@ RuntimeWorld::RuntimeWorld(std::string session_id, SimTick start_tick, GameTime 
   // it now, wherever their records are, and the document consumer's settle brings in those whose
   // routines walk them into a live tile between passes.
   driver_.add_tile_source(npc_.tile_source());
+  // And what an event did to a resident nothing holds reaches the document at the same flush.
+  driver_.add_writeback_source(npc_.writeback_source());
 #endif
 #endif
   driver_.set_writeback_sink(sim::WriteBackSink{this, &RuntimeWorld::commit_writeback});
