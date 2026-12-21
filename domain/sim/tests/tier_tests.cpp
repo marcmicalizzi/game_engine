@@ -1,14 +1,19 @@
 // LOD tier assignment (docs/plan/05-simulation.md §5.4): the observer function, hysteresis, the
 // per-tick rate limits, deterministic change order, and independence from the worker count.
 
+#include "../src/tier_scoring.h"
+
 #include <core/containers/vector.h>
 #include <core/jobs/job_system.h>
 #include <domain/sim/tiers.h>
 
 #include <doctest/doctest.h>
 
+#include <bit>
 #include <cmath>
 #include <cstring>
+#include <limits>
+#include <vector>
 
 using namespace engine;
 using namespace engine::sim;
@@ -331,6 +336,252 @@ TEST_CASE(
     CHECK(std::memcmp(changes.data(), reference_changes.data(),
                       static_cast<usize>(changes.size()) * sizeof(TierChange)) == 0);
   }
+}
+
+// --- the batch kernel against the scalar function (docs/subsystems/sim.md, "The batch kernel on
+// trial"): bits, never a tolerance, because a tier that changed would change a replay. ------------
+
+TEST_CASE("tiers: a batch of scores is the scalar function's bits on awkward inputs") {
+  using d = std::numeric_limits<f64>;
+  using f = std::numeric_limits<f32>;
+  // Signed zeros, denormals, squares that underflow and overflow, a distance that is a denormal
+  // float, one past the largest float, a cell's edge and the value before it, a band's boundary,
+  // the largest finite value on both sides (their difference overflows), the infinities and NaN.
+  const f64 coordinates[] = {0.0,
+                             -0.0,
+                             d::denorm_min(),
+                             d::min(),
+                             1.0e-160,
+                             1.0e-40,
+                             0.1,
+                             32.0,
+                             64.0,
+                             std::nextafter(64.0, 0.0),
+                             -419072.0,
+                             1.0e8,
+                             1.0e39,
+                             1.0e200,
+                             d::max(),
+                             -d::max(),
+                             d::infinity(),
+                             -d::infinity(),
+                             d::quiet_NaN()};
+  const f32 importances[] = {1.0f,
+                             0.0625f,
+                             std::nextafter(0.0625f, 0.0f),
+                             0.0f,
+                             -0.0f,
+                             -3.0f,
+                             f::denorm_min(),
+                             f::max(),
+                             f::infinity(),
+                             f::quiet_NaN()};
+  constexpr u32 k_coordinates = static_cast<u32>(std::size(coordinates));
+
+  Vector<WorldPos> positions;
+  Vector<f32> importance;
+  for (u32 a = 0; a < k_coordinates; ++a) {
+    for (u32 b = 0; b < k_coordinates; ++b) {
+      for (const f32 weight : importances) {
+        positions.push_back(WorldPos{coordinates[a], coordinates[b], 0.0});
+        importance.push_back(weight);
+        positions.push_back(
+            WorldPos{coordinates[b], 0.5, coordinates[(3u * a + b + 1u) % k_coordinates]});
+        importance.push_back(weight);
+      }
+    }
+  }
+
+  // Taken one, two, up to all eight at a time. The fourth's product with a small importance
+  // underflows to zero, so a distance over it is infinite and a zero distance over it NaN; the
+  // fifth's with a large one overflows, so a finite distance over it is zero and an infinite one
+  // NaN. `add` takes the last one's weight as 1.
+  struct Watcher {
+    WorldPos position;
+    f32 weight;
+  };
+  const Watcher watchers[] = {{WorldPos{0.0, 0.0, 0.0}, 1.0f},
+                              {WorldPos{1.0e8, 0.0, -419072.0}, 0.5f},
+                              {WorldPos{64.0, 32.0, 0.0}, 2.0f},
+                              {WorldPos{32.0, 0.0, 0.0}, f::denorm_min()},
+                              {WorldPos{-1.0e39, 0.0, 0.0}, f::max()},
+                              {WorldPos{d::max(), 0.0, 0.0}, 1.0f},
+                              {WorldPos{d::infinity(), 0.0, 0.0}, f::infinity()},
+                              {WorldPos{d::quiet_NaN(), 0.0, 0.0}, f::quiet_NaN()}};
+  const f32 least_importances[] = {0.0625f, 0.0f, -1.0f, f::quiet_NaN()};
+
+  const u32 count = positions.size();
+  Vector<f32> batch(count, -1.0f);
+  u32 zeros = 0;
+  u32 denormals = 0;
+  u32 beyond = 0;
+  for (const f32 least : least_importances) {
+    TierParams params = four_tiers();
+    params.min_importance = least;
+    ObserverSet observers;
+    for (const Watcher& watcher : watchers) {
+      observers.add(watcher.position, watcher.weight);
+      sim::detail::score_run(positions.data(), importance.data(), count, observers, params,
+                             batch.data());
+      u32 differ = 0;
+      u32 first = count;
+      for (u32 i = 0; i < count; ++i) {
+        const f32 one = TierAssignment::score(positions[i], importance[i], observers, params);
+        if (std::bit_cast<u32>(one) != std::bit_cast<u32>(batch[i])) {
+          if (first == count) first = i;
+          ++differ;
+        }
+        if (one == 0.0f) ++zeros;
+        if (one > 0.0f && one < f::min()) ++denormals;
+        if (one == f::max()) ++beyond;
+      }
+      CAPTURE(observers.size());
+      CAPTURE(least);
+      CAPTURE(first);
+      CHECK(differ == 0);
+    }
+  }
+  // The inputs reach what they are there for.
+  CHECK(zeros > 0);
+  CHECK(denormals > 0);
+  CHECK(beyond > 0);
+}
+
+TEST_CASE("tiers: a batch takes any length from any start and touches nothing past its end") {
+  const Population world = spread(64);
+  ObserverSet observers;
+  observers.add(WorldPos{512.0, 0.0, 512.0}, 1.0f);
+  observers.add(WorldPos{3000.0, 0.0, 900.0}, 2.0f);
+  const TierParams params = four_tiers();
+  constexpr f32 k_untouched = -7.0f;  // no score is negative
+  constexpr u32 k_width = sim::detail::k_score_width;
+  const u32 lengths[] = {0u, 1u, 2u, k_width - 1u, k_width, k_width + 1u, 2u * k_width - 1u,
+                         2u * k_width, 2u * k_width + 1u, 33u};
+  for (u32 start = 0; start <= k_width; ++start) {
+    for (const u32 length_of_run : lengths) {
+      CAPTURE(start);
+      CAPTURE(length_of_run);
+      // Allocated to the element, so a read past the end is AddressSanitizer's to report.
+      const u32 end = start + length_of_run;
+      const std::vector<WorldPos> positions(world.positions.data(), world.positions.data() + end);
+      const std::vector<f32> importance(world.importance.data(), world.importance.data() + end);
+      std::vector<f32> scores(end + 1u, k_untouched);
+      sim::detail::score_run(positions.data() + start, importance.data() + start, length_of_run,
+                             observers, params, scores.data() + start);
+      u32 differ = 0;
+      for (u32 i = start; i < end; ++i) {
+        const f32 one = TierAssignment::score(positions[i], importance[i], observers, params);
+        if (std::bit_cast<u32>(one) != std::bit_cast<u32>(scores[i])) ++differ;
+      }
+      CHECK(differ == 0);
+      u32 written_outside = scores[end] == k_untouched ? 0u : 1u;
+      for (u32 i = 0; i < start; ++i) {
+        if (scores[i] != k_untouched) ++written_outside;
+      }
+      CHECK(written_outside == 0);
+    }
+  }
+}
+
+namespace {
+
+// `assign_tiers` with no rate limit, an entity at a time through the public scalar functions.
+void assign_one_at_a_time(Population& population, const ObserverSet& observers,
+                          const TierParams& params, Vector<TierChange>& changes) {
+  TierParams widened = params;
+  for (f32& boundary : widened.boundaries)
+    boundary *= 1.0f + params.hysteresis;
+  for (u32 i = 0; i < population.positions.size(); ++i) {
+    const f32 value =
+        TierAssignment::score(population.positions[i], population.importance[i], observers, params);
+    const u8 current = population.tiers[i];
+    const u8 tight = TierAssignment::tier_of(value, params);
+    const u8 wide = TierAssignment::tier_of(value, widened);
+    const u8 to = tight < current ? tight : (wide > current ? wide : current);
+    if (to == current) continue;
+    population.tiers[i] = to;
+    changes.push_back(TierChange{i, current, to});
+  }
+}
+
+}  // namespace
+
+TEST_CASE("tiers: the pass over batches is the pass an entity at a time with its changes") {
+  const TierParams params = four_tiers();
+  // Whole metres in a far cell, so an entity put at a band's boundary is there exactly.
+  constexpr WorldPos k_first{419072.0, 0.0, -419072.0};
+  constexpr f64 k_edges[] = {0.0, 32.0, 40.0, 128.0, 160.0, 1024.0, 1280.0};
+  constexpr u32 k_count = 10'007;  // no multiple of the batch, the block or the grain
+
+  jobs::JobSystemConfig config;
+  config.performance_workers = 4;
+  config.efficiency_workers = 1;
+  jobs::JobSystem jobs_system(config);
+
+  Population seeded = spread(k_count);
+  for (u32 i = 0; i < k_count; ++i) {
+    WorldPos& p = seeded.positions[i];
+    p = k_first + DVec3{p.x - 2048.0, 0.0, p.z - 2048.0};
+    seeded.tiers[i] = static_cast<u8>(i % 4u);
+    if (i % 16u != 0u) continue;
+    p = k_first + DVec3{k_edges[(i / 16u) % std::size(k_edges)], 0.0, 0.0};
+    seeded.importance[i] = 1.0f;
+  }
+
+  ObserverSet observers;
+  u32 changed = 0;
+  for (u32 o = 0; o < 8; ++o) {
+    // The first is where the exact entities are measured from; the rest stand round it, and the
+    // last of them by the origin, 600 km off.
+    const f64 step = static_cast<f64>(o);
+    const WorldPos beside = k_first + DVec3{-257.0 * step, 0.0, 191.0 * step};
+    const f32 weight = o % 2u == 0u ? 1.0f : 0.5f + 0.5f * static_cast<f32>(o);
+    observers.add(o == 7 ? WorldPos::origin() : beside, weight);
+    CAPTURE(o);
+
+    Population one_at_a_time = seeded;
+    Population batched = seeded;
+    Population threaded = seeded;
+    TierAssignment batches;
+    TierAssignment threads(&jobs_system);
+    threads.set_grain(511);  // every range ends in the middle of a batch
+    for (u32 tick = 0; tick < 4; ++tick) {
+      CAPTURE(tick);
+      Vector<TierChange> expected;
+      Vector<TierChange> from_batches;
+      Vector<TierChange> from_threads;
+      assign_one_at_a_time(one_at_a_time, observers, params, expected);
+      batches.assign_tiers(batched.input(), observers, params, from_batches);
+      threads.assign_tiers(threaded.input(), observers, params, from_threads);
+      changed += expected.size();
+
+      if (o == 0 && tick == 0) {
+        // The exact entities are where they were put: 0, 32 and 40 m from the only observer.
+        CHECK(batches.last_scores()[0] == 0.0f);
+        CHECK(batches.last_scores()[16] == 32.0f);
+        CHECK(batches.last_scores()[32] == 40.0f);
+      }
+      CHECK(batched.tiers == one_at_a_time.tiers);
+      CHECK(threaded.tiers == one_at_a_time.tiers);
+      REQUIRE(from_batches.size() == expected.size());
+      REQUIRE(from_threads.size() == expected.size());
+      if (!expected.empty()) {
+        const usize bytes = static_cast<usize>(expected.size()) * sizeof(TierChange);
+        CHECK(std::memcmp(from_batches.data(), expected.data(), bytes) == 0);
+        CHECK(std::memcmp(from_threads.data(), expected.data(), bytes) == 0);
+      }
+
+      // Everyone but the exact entities walks, so bands are crossed both ways.
+      for (u32 i = 0; i < k_count; ++i) {
+        if (i % 16u == 0u) continue;
+        const f64 stride = 3.0 * static_cast<f64>(i % 13u) - 18.0;
+        one_at_a_time.positions[i].x += stride;
+        batched.positions[i].x += stride;
+        threaded.positions[i].x += stride;
+      }
+    }
+  }
+  CHECK(changed > 0);
 }
 
 TEST_CASE("tiers: the tier count is configurable and out-of-range tiers are clamped") {

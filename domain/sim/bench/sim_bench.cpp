@@ -241,6 +241,22 @@ ENGINE_BENCH_ARGS(tiers_score_scalar, "sim.tiers.score.scalar", 1, 3, 8) {
   state.set_items(k_entities);
 }
 
+ENGINE_BENCH_ARGS(tiers_score_batch, "sim.tiers.score.batch", 1, 3, 8) {
+  Vector<WorldPos> positions;
+  Vector<f32> importance;
+  tier_population(positions, importance);
+  ObserverSet observers;
+  tier_observers(observers, static_cast<u32>(state.arg()));
+  const TierParams params{};
+  Vector<f32> scores(k_entities, 0.0f);
+  while (state.keep_running()) {
+    sim::detail::score_run(positions.data(), importance.data(), k_entities, observers, params,
+                           scores.data());
+    bench::keep(scores[k_entities - 1u]);
+  }
+  state.set_items(k_entities);
+}
+
 ENGINE_BENCH(tiers_bands, "sim.tiers.bands") {
   Vector<WorldPos> positions;
   Vector<f32> importance;
