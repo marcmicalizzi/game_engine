@@ -1,6 +1,6 @@
 # Path-traced animated forests at scale, against this renderer (a reading, 2026-12-19)
 
-**A reading: nothing here was built or run.** The owner found NVIDIA's forest demo two days after it
+**A reading, and since 2026-12-19 the first measurement it asked for** ([R413's, below](#the-measurement-r413-2026-12-19); nothing else here was built or run). The owner found NVIDIA's forest demo two days after it
 was published; this page says what it does, which parts this renderer already has, which it lacks,
 and what would have to be measured before any of it is taken. Row ids are in
 [the roadmap](../roadmap.md).
@@ -232,6 +232,63 @@ them):
   instance written each frame from the visibility buffer and read by the next frame's cull; and,
   under `hw`, a rule for how it meets the two-pass occlusion, which already reads last frame's
   depth for the same instances. None of it is written.
+
+## The measurement (R413, 2026-12-19)
+
+**How it was flown.** The forest's staging (v41: its scene, derived data and materials, read and
+not written but for the engine's own stamp on the micromap generation it read, the `used` file
+every load writes), its standing view along the after-merge loads' `standing-path.json`, 300 frames three times
+(901 records), at the forest's setting: 3840×2160, `--raster rt --shadows rt`, the bounce with its
+guide and memory, the opacity micromaps, the accumulation on, wind 0.7, the world's tiles with the
+far terrain at 6; `--offscreen`, `--wait-quiet 20`, a pipeline cache of the run's own. The probe's
+`msvc-release` engine-view, its first load cold and thrown away. The levers are
+[the renderer's two](../subsystems/renderer.md#what-a-rings-sway-costs): the census counts the
+trees the poser holds by ring, and the still mask places a named ring's trees rigid at their sway's
+padding, so a load with a ring still against one with none is that ring's sway, pass by pass, by
+the passes' own timers. An RTX 5090; the loads before 22:30 ran with others' CPU 4 to 15 % and the
+card idle at their ends (L3 to L6 quiet by the harness, L1 and L2 not), M1 beside the night's builds
+(others' CPU 47 to 55 %, not quiet: its card times are the card's, its CPU pose an upper bound).
+Board watts 418 to 427 in every load.
+
+**What sways.** 590 trees: the load's one (850 parts) and the tail's 589, **293 in ring 0 with
+16,298 parts and 296 in ring 1 with 54,789**; nothing past ring 1, which the still rule already
+holds rigid. The pose tables hold 38.4 MB for them.
+
+| load | rings still | cluster build | bottom-level build | top level | pool pass | motion | ray pass | GPU total | span | CPU pose, mean | tail room |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| L1, L4 to L6, M2 (none, and rings 2, 3) | — | 0.20 | 0.20 | 0.58 | 0.01 | 0.24 | 1.44 | 15.71 to 15.78 | 15.92 to 16.04 | 1.21 to 1.37 ms (M2 0.74) | 40.9 MB |
+| L2 | 0 | 0.16 | 0.21 | 0.59 | 0.01 | 0.18 | 1.41 | 15.57 | 15.80 | 1.05 | 31.6 MB |
+| L3 | 1 | 0.18 | 0.20 | 0.59 | 0.01 | 0.14 | 1.45 | 15.63 | 15.82 | 0.73 | 9.6 MB |
+| M1 | 0 and 1 | 0.13 | 0.20 | 0.59 | 0.01 | 0.14 | 1.36 | 15.44 | 15.63 | 0.12 | 2.3 MB |
+
+(GPU milliseconds, medians of each load's 901 records; the five loads with every tree swaying
+agree within 0.01 ms in every pass but the total and span, which they hold within 0.07 and 0.12.
+The CPU's pose is the summary's mean over the posed frames, the cold load's included, and it is the
+noisy column: M2, beside the night's builds at 22:55, read 0.74 ms with every tree swaying, so a
+ring's share of it is good to a few tenths.)
+
+- **The swaying trees cost this frame about 0.3 ms of 15.9 on the card and 1.2 ms of the
+  poser's CPU.** Ring 0's 293 trees: 0.04 ms of cluster build (1,482 of 6,189 clusters built a
+  frame), 0.06 of the motion pass, 0.15 to 0.2 of the total. Ring 1's 296: 0.02 of cluster build,
+  0.10 of the motion pass, 0.1 of the total, and 0.6 ms of the pose and 31 MB of the tail's room,
+  since its trees carry three times the parts of ring 0's.
+- **The pool pass and the bottom-level build are not where it goes**: the pool pass is 0.01 ms with
+  every ring swaying and with none, and the bottom-level build 0.20 in every load. A swaying tree's
+  per-frame cost here is its cluster build and its motion vectors on the card, and its pose on the
+  CPU.
+- **What a split into rigid pieces would add** (R414's count): one piece a part adds 16,005
+  instances in ring 0 and 54,493 in ring 1; two pieces a part 32,303 and 109,282. The scene's
+  instance table holds 1.6 million slots at this view, so two pieces a part over both rings is 9 %
+  more slots, and every one a top-level instance the frame writes.
+
+So at this view a rigid-part form would buy back at most the 0.3 ms and the 1.2 ms of pose the two
+rings cost, and add up to 141,585 instances; the pose, not the card, is the larger share, and ring
+1's is the larger. A view nearer the trees or under a gale was not flown, and the census reads the
+trees the poser holds, not the ones drawn, so the row stays open for a walk of the forest's path.
+A tree placed still is padded once, at the rung of its write: the padding ladder walks only the
+swaying trees, so the cull keeps its choice over it while the ladder holds that rung, which holds
+for a measurement from a load. Since 2026-12-20 the mask is read once a tile commit, so the
+admission's budget and the slots' writes agree when another thread sets it.
 
 ## What does not carry over
 

@@ -146,7 +146,9 @@ inline constexpr u32 k_vertex_index_budget = 1u << 20;
 // `FrameContext::slot()`, and a slot is not reused until the GPU has finished the frame that last
 // used it, so N regions make the host write safe against N frames in flight with no barrier and
 // no staging copy. Three rather than two so a renderer created with three frames in flight fits;
-// `SceneRenderer::create` refuses more than this rather than overrunning the buffer.
+// `SceneRenderer::create` refuses more than this rather than overrunning the buffer. **That holds
+// only for the frame's own reads** (T383): a region the *next* frame reads too (the motion pass's
+// last frame) is rewritten by the frame after, under the reader, so it rotates (`flora_frame`).
 inline constexpr u32 k_joint_slots = 3;
 
 // **The tail's trees' first room** (renderer.md, "Streamed trees sway"): records and parts a
@@ -640,6 +642,16 @@ class GpuScene {
     return water_shore_count_ != 0 ? water_shores_.address : 0u;
   }
   u32 water_shore_count() const noexcept { return water_shore_count_; }
+  // **The scene's own ground, for the traced refraction** (W369; water.md, "What is under the
+  // water"): its terrain mesh plus one, 0 without a terrain (`gfx::water_ground_word`) — what
+  // `ResolveParams::water_ground_mesh` carries. The shore records' and the live grids' own
+  // `terrain_mesh` are taken from the same two fields, so the three never disagree; this one is
+  // there in a scene with neither record.
+  u32 water_ground_mesh() const noexcept {
+    const bool ground =
+        data_ != nullptr && data_->terrain.enabled && data_->terrain_mesh < data_->parts.size();
+    return gfx::water_ground_word(ground ? data_->terrain_mesh : 0xffffffffu);
+  }
   // The water reflects the scene (R129; water_reflect.h): the plane a frame's mirrored caster
   // volume is fit to — the open body's level when the scene has one, else the level of the body
   // nearest `eye` (the distance from the eye to the body's depth map's square, or to its instance's
@@ -764,6 +776,22 @@ class GpuScene {
   // nothing** (W51-5b): a make that fails destroys what was made and leaves the scene exactly as
   // it was, runs, buffers and records, and returns false with the sentence.
   bool fit_runs(u32 capacity, Vector<gfx::BufferResource>* retired, std::string* error);
+  // **The cascades' room made again for a settings change** (R405; renderer.md, "A settings change
+  // swapped at a frame's boundary"): `resolved`'s maps (`copy_map_settings`) become the scene's,
+  // and where they change the count of cascades, every buffer that count sizes — the visible list,
+  // the vertex path's records, headers and indices, the cascades' argument block, and with the pool
+  // its per-entry slots, its allocator's scratch, its dispatch blocks and its worst case — is made
+  // again at the new count and every mesh record pointed at it, as `fit_runs` does: all or nothing,
+  // the old destroyed at once. **The device is idle** (the caller waited, as a resize does). No
+  // scene keeps the cascades' room for a mode it is not in (the owner, 2026-12-20).
+  bool fit_cascades(const ResolvedSettings& resolved, std::string* error);
+  // The pool itself is not made again (its address is in blocks the morph, the trees and the moving
+  // ground keep): whether `cascades` needs no larger worst case than the pool has. A count that
+  // does is a rebuild; a smaller one keeps the pool it has until the next.
+  bool cascades_fit_pool(u32 cascades) const noexcept {
+    return pool_vertices_for(cascades) <= deform_pool_vertices_;
+  }
+  u32 pool_vertices_for(u32 cascades) const noexcept;
   // Bytes into `draw_args[pass]` / `sw_args` where this view's indirect block is.
   u64 args_offset(u32 view) const noexcept { return u64{view} * gfx::k_draw_args_bytes; }
   // Bytes into `deform_args` where this (view, run)'s indirect dispatch block is.
@@ -1229,9 +1257,10 @@ class GpuScene {
   u32 flora_motion_vertices() const noexcept {
     return flora() ? static_cast<u32>(flora_motion_.size / 4u) : 0u;
   }
-  // Poses every tree's parts for this frame into `slot`'s region and returns its address (0 with no
-  // trees): the wind the frame names, or the ground's record at the sky's hour `sky_time_s` (the
-  // weather follows the day), or the tunables'; the sway runs on the world clock `world_time_s`
+  // Poses every tree's parts into the pose ring's next region (`flora_region()`, a region a call,
+  // never `slot`'s, which keeps the sway caps alone: T383) and returns its address (0 with no
+  // trees): the frame's wind, or the ground's record at the sky's hour `sky_time_s` (the weather
+  // follows the day), or the tunables'; the sway runs on the world clock `world_time_s`
   // (clocks.h), and the push's ease advances by the frame ticks since the last call. Allocates
   // nothing; the instances are posed on the poser's pool when the scene made one (flora_poser.h),
   // to the same bytes as on this thread.
@@ -1240,6 +1269,7 @@ class GpuScene {
   u64 flora_frame(u32 slot, const FrameFlora& frame, u64 frame_index, f64 world_time_s,
                   f64 sky_time_s, const WorldEye& eye = WorldEye{},
                   const gfx::WindLive& live = {}) noexcept;
+  u32 flora_region() const noexcept { return flora_region_; }
   // **The padding follows the wind** (W154-2; flora_motion.h, "the padding follows the wind"):
   // once a frame, after `water_wind_frame` and before the tables and records are prepared, chooses
   // the ladder's rung from the trees' wind's ceiling and rewrites at most
@@ -1335,7 +1365,20 @@ class GpuScene {
     u64 water_asks = 0;
     u32 water_asks_max = 0;
     u64 water_frames = 0;
+    // **The swaying trees by ring** (R413; flora_census.cpp), with `renderer.flora.ring_census`:
+    // per rank (0 the load's, a tail tree's ring + 1, the last everything past), the trees posed
+    // and their parts, summed over the frames counted and the most in one; and the tail trees
+    // `renderer.flora.still_rings` placed rigid, with the mask they were placed under.
+    static constexpr u32 k_ring_ranks = 6;
+    u64 ring_trees[k_ring_ranks] = {};
+    u64 ring_parts[k_ring_ranks] = {};
+    u32 ring_trees_max[k_ring_ranks] = {};
+    u32 ring_parts_max[k_ring_ranks] = {};
+    u64 ring_frames = 0;
+    u32 still_rings = 0;
+    u64 ring_stilled = 0;
   };
+  JsonValue sway_rings_summary() const;  // the summary's `flora.rings` (R413)
   const FloraStats& flora_stats() const noexcept { return flora_stats_; }
   // Per slot, a swaying tree's farthest tip's move since the last frame (x, m) and its crown's
   // distance (y): the census's, `renderer.rt.census_motion` (R206, flora_census.cpp); empty
@@ -2071,6 +2114,7 @@ class GpuScene {
   void measure_host_reads(const SceneData& data, const ResolvedSettings& resolved);
   FloraInstance flora_instance(u32 instance, u32 mesh, u32 first_part, u32 key) const noexcept;
   void measure_motion(u32 slot, const WorldEye& eye);  // flora_census.cpp (R206): fills `motion_`
+  void count_sway_rings();  // flora_census.cpp (R413): the trees by ring, when counted
   bool make_sway_caps(std::string* error);             // sway_lod.cpp (R206), the LOD caps
   void note_sway_base(u32 mesh, f32 base) noexcept;
   f32 sway_cap_of(u32 mesh) const noexcept;
@@ -2338,6 +2382,7 @@ class GpuScene {
   u32 flora_parts_ = 0;
   gfx::BufferResource flora_motion_;  // geometry::ClusterFileMotionVertex per scene-wide vertex
   gfx::BufferResource flora_poses_;   // k_joint_slots regions of gfx::FloraPartPose[flora_parts_]
+  u32 flora_region_ = k_joint_slots - 1;  // the region the last `flora_frame` wrote (T383)
   std::unique_ptr<TerrainSampler> flora_ground_;
   FloraStats flora_stats_;
   Vector<Vec2> motion_;  // `flora_motion()`: the census's, and only while it measures (R206)
@@ -2475,6 +2520,7 @@ class GpuScene {
   u64 tail_bound_records_ = 0;     // the records the last admitted commit leaves, by the bound
   Vector<DynamicBlock> admitted_;  // the blocks a commit admitted, when it withheld any
   bool withheld_any_ = false;
+  u32 commit_still_rings_ = 0;  // R413: the still-rings mask, read once a commit for both halves
   WorldPos tail_eye_{};
   bool tail_eye_known_ = false;
   Vector<TailTree> tail_trees_;
@@ -2500,6 +2546,7 @@ class GpuScene {
   gfx::FloraFieldFrame field_last_;  // the last frame's field block, for the census
   TrailState trail_;                 // the walker's trail (W222; trail_field.h)
   gfx::BufferResource flora_field_parts_;
+  gfx::BufferResource paint_pool_;  // G308: the load's paint blocks (`paint_pool_words`), or none
   bool flora_field_ = false;
   bool flora_tail_parts_ = false;  // the tail may name a mesh posed by parts: it reserves room
   Vector<u32> mesh_policy_;
@@ -2731,6 +2778,7 @@ class GpuScene {
   u32 deform_pool_vertices_ = 0;
   u64 deform_pool_bytes_ = 0;
   u64 deform_whole_mesh_bytes_ = 0;
+  u32 deform_pool_budget_ = 0;  // the pool's budget before the whole meshes clamp it (R405)
   u64 template_bytes_ = 0;
   u64 rt_bytes_ = 0;
   u64 rt_scene_bytes_ = 0;  // the chain's scene-sized part, which a resize leaves alone

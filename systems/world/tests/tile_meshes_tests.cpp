@@ -18,6 +18,7 @@
 #include <systems/world/placement_tiles.h>
 #include <systems/world/scene_consumers.h>
 #include <systems/world/world.h>
+#include <systems/world/world_log.h>
 
 #include <doctest/doctest.h>
 #include <test_temp_dir.h>
@@ -1183,5 +1184,782 @@ TEST_CASE("tile meshes: a mesh held for its pipelines counts no bytes staged") {
   }
   CHECK(admits == told.admissions + told.held_refusals);  // the hold's stage, and the admission's
   CHECK(counted == told.admissions);                      // bytes only where they were staged
+  CHECK(told.violations == 0);
+}
+
+namespace {
+
+// R223's fixture: rocks every tile names alone, untextured, measured in a room that holds them all
+// (the least and the most clusters a rock has).
+struct RockSizes {
+  u32 least = ~0u;
+  u32 most = 0;
+};
+RockSizes rock_sizes(const renderer::SceneData& scene) {
+  RockSizes out;
+  Recorder told;
+  PlacementTiles placements;
+  PlacementTilesConfig config;
+  config.ring_count = 1;
+  std::string error;
+  REQUIRE_MESSAGE(placements.create(scene, config, &error), error);
+  placements.set_meshes(room(32, 1u << 20, 0), told.sink());
+  placements.set_run_sink(&Recorder::runs, &told);
+  World world(ring(1.5f));
+  add_scene_consumers(world, nullptr, &placements);
+  for (u64 tick = 0; tick < 2; ++tick)
+    step(world, placements, at(0, 0), tick);
+  REQUIRE(told.held.size() == 9);
+  for (const Recorder::Held& h : told.held) {
+    out.least = std::min(out.least, h.clusters);
+    out.most = std::max(out.most, h.clusters);
+  }
+  return out;
+}
+
+// What one pacing walk did (R223, the case below).
+struct Pacing {
+  u64 taken = 0;
+  u64 declined = 0;
+  u64 rebuilds = 0;
+  u64 yielded = 0;
+  bool near_drawn = false;  // tile (0, 0)
+  bool far_drawn = false;   // tile (1, 0)
+  Vector<u8> far_by_commit;  // whether (1, 0) was drawn after each commit of the walk
+  u32 violations = 0;
+};
+
+// Tiles (0, 0) and (1, 0) alone in a ring of 0.75 tiles (24 m), the walker 3.2 m either side of
+// the border between them: 12.8 m from one centre and 19.2 m from the other, a gap of 6.4 m that
+// flips sides every commit. The room holds one rock and a half, never two, and nothing is in it:
+// both rocks are refused once (the room shut) and shelved, then the room opens and the walker
+// paces, `swaps` commits after the first, budgeted. With `stay` the walker steps to (1, 0)'s side
+// once and stays there, 12.8 m from it and 19.2 m from (0, 0), for the band's bound in commits.
+Pacing pace(const renderer::SceneData& scene, const RockSizes& sizes, f32 band_m, u32 takes,
+            u32 swaps, u32 band_commits = 0, bool stay = false) {
+  Recorder told;
+  told.room = sizes.most + sizes.most / 2;
+  told.most = 0;  // shut: every rock refused at its first admission
+  PlacementTiles placements;
+  PlacementTilesConfig config;
+  config.ring_count = 1;
+  std::string error;
+  REQUIRE_MESSAGE(placements.create(scene, config, &error), error);
+  TileMeshConfig meshes = room(32, 1u << 20, 0);
+  meshes.take_band_m = band_m;
+  meshes.takes_per_commit = takes;
+  meshes.take_band_commits = band_commits;  // 0: the band never lapses
+  placements.set_meshes(meshes, told.sink());
+  placements.set_run_sink(&Recorder::runs, &told);
+  World world(ring(0.75f));
+  add_scene_consumers(world, nullptr, &placements);
+  u64 tick = 0;
+  for (; tick < 2; ++tick)
+    step(world, placements, at(0.4, 0), tick, 64);
+  const TileMeshStats& s = placements.meshes().stats();
+  REQUIRE(s.shelved == 2);
+  REQUIRE(s.resident == 0);
+  told.most = ~0u;  // open: room for one rock
+  step(world, placements, at(0.4, 0), tick++, 64);  // (0, 0) is nearer: its rock is built again
+  REQUIRE(s.rebuilds == 1);
+  const u64 taken = s.reservations_taken;
+  const u64 yielded = placements.stats().mesh_yielded;
+  Pacing out;
+  for (u32 k = 0; k < swaps; ++k) {
+    step(world, placements, at(stay || k % 2 == 0 ? 0.6 : 0.4, 0), tick++, 64);
+    out.far_by_commit.push_back(placements.tile_instances(TileCoord{1, 0}).empty() ? 0 : 1);
+  }
+  out.taken = s.reservations_taken - taken;
+  out.declined = s.takes_declined;
+  out.rebuilds = s.rebuilds;
+  out.yielded = placements.stats().mesh_yielded - yielded;
+  out.near_drawn = !placements.tile_instances(TileCoord{0, 0}).empty();
+  out.far_drawn = !placements.tile_instances(TileCoord{1, 0}).empty();
+  out.violations = told.violations;
+  return out;
+}
+
+}  // namespace
+
+// R223 (world.md, "A withheld mesh is let go and built again", the taking bounded): a walker
+// pacing between two waiting tiles. With no band (the rule before R223) the tile the walker is
+// nearer takes the other's reservation every commit, so each swap throws a build away and neither
+// tile is ever drawn: one taking a swap, exactly, by the commit-by-commit trace on the page. With a
+// band wider than the 6.4 m gap the rock being built keeps its room, is admitted the commit after
+// and is never yielded back: no taking. With a band narrower than the gap the nearer tile still
+// takes at once, every swap — a tile nearer by more than the band never waits behind a farther
+// one. A count of one a commit changes nothing here, where one taking a commit is all there is.
+TEST_CASE("tile meshes: a walker pacing between two waiting tiles throws no build away a swap") {
+  test::TempDir tmp{"engine_world_tile_meshes_pacing"};
+  const renderer::SceneData scene = scene_of(tmp, R"({"reach":4,"n":10})");
+  const RockSizes sizes = rock_sizes(scene);
+  REQUIRE(sizes.least > 0);
+  REQUIRE(2 * sizes.least > sizes.most + sizes.most / 2);  // one rock at a time
+  constexpr u32 k_swaps = 8;
+  const Pacing off = pace(scene, sizes, 0.0f, 0, k_swaps);
+  const Pacing narrow = pace(scene, sizes, 4.0f, 0, k_swaps);
+  const Pacing wide = pace(scene, sizes, 16.0f, 0, k_swaps);
+  const Pacing counted = pace(scene, sizes, 0.0f, 1, k_swaps);
+  MESSAGE("over " << k_swaps << " swaps, reservations taken: no band " << off.taken
+                  << ", 4 m band " << narrow.taken << ", 16 m band " << wide.taken
+                  << ", one a commit " << counted.taken << "; builds again " << off.rebuilds
+                  << ", " << narrow.rebuilds << ", " << wide.rebuilds << ", " << counted.rebuilds);
+  CHECK(off.taken == k_swaps);
+  CHECK(off.rebuilds == 1 + k_swaps);
+  CHECK(!off.near_drawn);
+  CHECK(!off.far_drawn);
+  CHECK(narrow.taken == k_swaps);  // nearer by 6.4 m, more than the band: taken at once
+  CHECK(wide.taken == 0);
+  CHECK(wide.rebuilds == 1);
+  CHECK(wide.yielded == 0);
+  CHECK(wide.near_drawn);
+  CHECK(!wide.far_drawn);
+  CHECK(counted.taken == k_swaps);
+  CHECK(counted.declined == 0);
+  CHECK(off.violations + narrow.violations + wide.violations + counted.violations == 0);
+}
+
+// R223 (world.md, "A withheld mesh is let go and built again", the taking bounded): the band holds
+// a nearer tile back for at most `take_band_commits` commits of its waiting. The walker steps to
+// (1, 0)'s side and stays, 6.4 m nearer it than (0, 0), whose rock is in. With a 16 m band that
+// never lapses (0) (1, 0) is never drawn, which is what the bound is for; with bounds of six and
+// eight it is drawn and (0, 0) yields once, and the bound of eight draws it exactly two commits
+// after the bound of six, since both count from the commit (1, 0) began to wait.
+TEST_CASE("tile meshes: the band lapses for a tile that has waited its bound in commits") {
+  test::TempDir tmp{"engine_world_tile_meshes_band_bound"};
+  const renderer::SceneData scene = scene_of(tmp, R"({"reach":4,"n":10})");
+  const RockSizes sizes = rock_sizes(scene);
+  REQUIRE(2 * sizes.least > sizes.most + sizes.most / 2);  // one rock at a time
+  constexpr u32 k_stand = 16;
+  const Pacing never = pace(scene, sizes, 16.0f, 0, k_stand, 0, true);
+  const Pacing six = pace(scene, sizes, 16.0f, 0, k_stand, 6, true);
+  const Pacing eight = pace(scene, sizes, 16.0f, 0, k_stand, 8, true);
+  const auto first = [](const Vector<u8>& drawn) {
+    for (u32 k = 0; k < drawn.size(); ++k)
+      if (drawn[k] != 0) return static_cast<i32>(k);
+    return -1;
+  };
+  const i32 at_six = first(six.far_by_commit);
+  const i32 at_eight = first(eight.far_by_commit);
+  MESSAGE("standing 6.4 m nearer (1, 0) behind a 16 m band, (1, 0) first drawn after commit "
+          << first(never.far_by_commit) << " with no bound, " << at_six << " with six, "
+          << at_eight << " with eight");
+  CHECK(first(never.far_by_commit) == -1);
+  CHECK(never.near_drawn);
+  CHECK(never.yielded == 0);
+  REQUIRE(at_six > 0);  // the bound fell after the walker stopped, not before
+  CHECK(at_eight == at_six + 2);
+  CHECK(six.far_drawn);
+  CHECK(eight.far_drawn);
+  CHECK_FALSE(six.near_drawn);
+  CHECK(six.yielded == 1);
+  CHECK(eight.yielded == 1);
+  CHECK(never.violations + six.violations + eight.violations == 0);
+}
+
+namespace {
+
+// What a commit's takings came to with and without the count a commit (R223, the case below).
+struct TakeCount {
+  u64 taken_first = 0;  // in the commit both near tiles ask
+  u64 declined_first = 0;
+  u64 taken_second = 0;  // and over it and the next
+  u64 declined_second = 0;
+  u64 yielded = 0;
+  u32 violations = 0;
+};
+
+// The four tiles a ring of one tile (32 m) holds around the corner they share, at(0.5, 0.5); no
+// other tile is within 44 m of either place below. The room holds two rocks and never three. With
+// the room shut and whole updates all four are shelved; the room opens with the walker at x 0.7
+// tiles, so column 1 is nearer (18.7 m against 27.5) and its two rocks are built again under
+// their reservations, column 0 refused for them and withheld; then the walker steps to x 0.3,
+// column 0 is the nearer, and both its tiles ask in one commit for room column 1 reserved.
+TakeCount take_count(const renderer::SceneData& scene, const RockSizes& sizes, u32 takes) {
+  Recorder told;
+  told.room = 2 * sizes.most;
+  told.most = 0;
+  PlacementTiles placements;
+  PlacementTilesConfig config;
+  config.ring_count = 1;
+  std::string error;
+  REQUIRE_MESSAGE(placements.create(scene, config, &error), error);
+  TileMeshConfig meshes = room(32, 1u << 20, 0);
+  meshes.takes_per_commit = takes;
+  placements.set_meshes(meshes, told.sink());
+  placements.set_run_sink(&Recorder::runs, &told);
+  World world(ring(1.0f));
+  add_scene_consumers(world, nullptr, &placements);
+  u64 tick = 0;
+  for (; tick < 2; ++tick)
+    step(world, placements, at(0.5, 0.5), tick);  // shut, whole: all four shelved, no wait
+  const TileMeshStats& s = placements.meshes().stats();
+  REQUIRE(s.shelved == 4);
+  told.most = ~0u;
+  step(world, placements, at(0.7, 0.5), tick++, 64);
+  REQUIRE(s.rebuilds == 2);  // column 1's two, under their reservations
+  REQUIRE(s.reservations_taken == 0);
+  const u64 yielded = placements.stats().mesh_yielded;
+  TakeCount out;
+  step(world, placements, at(0.3, 0.5), tick++, 64);
+  out.taken_first = s.reservations_taken;
+  out.declined_first = s.takes_declined;
+  step(world, placements, at(0.3, 0.5), tick++, 64);
+  out.taken_second = s.reservations_taken;
+  out.declined_second = s.takes_declined;
+  out.yielded = placements.stats().mesh_yielded - yielded;
+  out.violations = told.violations;
+  return out;
+}
+
+}  // namespace
+
+// R223 (world.md, "A withheld mesh is let go and built again", the taking bounded): the count a
+// commit binds where a commit has more takings than it allows. Both near tiles ask in one commit
+// for the room the two farther tiles' builds again reserve. With no count each takes one: as many
+// takings as near tiles, in that commit. With one a commit the first takes, the second's taking
+// is declined and made up by no yield, the reservation it spared is kept through the commit, and
+// the second near tile takes it at the next: the same takings, one commit apart.
+TEST_CASE("tile meshes: the count a commit declines takings past it, and keeps what it spares") {
+  test::TempDir tmp{"engine_world_tile_meshes_take_count"};
+  const renderer::SceneData scene = scene_of(tmp, R"({"reach":4,"n":10})");
+  const RockSizes sizes = rock_sizes(scene);
+  REQUIRE(sizes.least > 0);
+  REQUIRE(3 * sizes.least > 2 * sizes.most);  // two rocks fit the room, three never
+  constexpr u64 k_near = 2;                   // column 0's tiles, and column 1's reservations
+  const TakeCount off = take_count(scene, sizes, 0);
+  const TakeCount one = take_count(scene, sizes, 1);
+  MESSAGE("takings in the commit both near tiles ask: " << off.taken_first << " with no count, "
+                                                       << one.taken_first << " with one ("
+                                                       << one.declined_first << " declined)");
+  CHECK(off.taken_first == k_near);
+  CHECK(off.declined_first == 0);
+  CHECK(one.taken_first == 1);
+  CHECK(one.declined_first == k_near - 1);
+  CHECK(one.taken_second == k_near);  // the spared reservation, taken a commit later
+  CHECK(one.declined_second == k_near - 1);
+  CHECK(off.yielded == 0);
+  CHECK(one.yielded == 0);  // no yield in a declined taking's place
+  CHECK(off.violations + one.violations == 0);
+}
+
+namespace {
+
+// What happened to a mesh refused at its own admission after it was built again (R223, the case
+// below): its builds again counted after each commit that followed the refusal, and the
+// admissions its wait answered.
+struct AfterRefusal {
+  Vector<u64> rebuilt;  // builds again since the refusal, after each commit
+  u64 waited = 0;
+  u64 refused = 0;
+  u32 violations = 0;
+};
+
+// Tiles (0, 0) and (1, 0) as the pacing case has them, the walker 12.8 m from (0, 0). Both rocks
+// are refused with the room shut and shelved by whole updates, where no wait is set (a budgeted
+// refusal of a first build would set one, and the build again below would answer it); then the
+// room holds one mesh (as a room that has a run for one does) and both are built again, since a
+// reservation counts against the clusters and not the run. The next commit admits (0, 0)'s and
+// refuses (1, 0)'s at its own admission: a build thrown away, `rebuilds_refused`. Then the room
+// holds two (`walk_away` false), or stays at one while the walker moves to (1, 0)'s centre and
+// (0, 0) is let go and retired (`walk_away` true).
+AfterRefusal after_refusal(const renderer::SceneData& scene, u32 wait, bool walk_away,
+                           u32 commits) {
+  Recorder told;
+  told.most = 0;
+  PlacementTiles placements;
+  PlacementTilesConfig config;
+  config.ring_count = 1;
+  std::string error;
+  REQUIRE_MESSAGE(placements.create(scene, config, &error), error);
+  TileMeshConfig meshes = room(32, 1u << 20, 0);
+  meshes.refused_wait = wait;
+  placements.set_meshes(meshes, told.sink());
+  placements.set_run_sink(&Recorder::runs, &told);
+  World world(ring(0.75f));
+  add_scene_consumers(world, nullptr, &placements);
+  u64 tick = 0;
+  for (; tick < 2; ++tick)
+    step(world, placements, at(0.4, 0), tick);  // whole: no wait for a refused first build
+  const TileMeshStats& s = placements.meshes().stats();
+  REQUIRE(s.shelved == 2);
+  REQUIRE(s.rebuilds_waited == 0);
+  told.most = 1;
+  step(world, placements, at(0.4, 0), tick++, 64);
+  REQUIRE(s.rebuilds == 2);
+  step(world, placements, at(0.4, 0), tick++, 64);
+  REQUIRE(s.resident == 1);
+  REQUIRE(s.rebuilds_refused == 1);
+  REQUIRE(s.rebuilds_waited == 0);  // the premise answered no wait: `waited` is the walk's alone
+  AfterRefusal out;
+  out.refused = s.rebuilds_refused;
+  const u64 rebuilds = s.rebuilds;
+  if (!walk_away) told.most = 2;
+  for (u32 k = 0; k < commits; ++k) {
+    step(world, placements, walk_away ? at(1.0, 0) : at(0.4, 0), tick++, 64);
+    out.rebuilt.push_back(s.rebuilds - rebuilds);
+  }
+  out.waited = s.rebuilds_waited;
+  out.violations = told.violations;
+  return out;
+}
+
+}  // namespace
+
+// R223 (world.md, "A withheld mesh is let go and built again", the taking bounded): a mesh built
+// again and refused at its own admission is not built again until its wait ends or a mesh is
+// retired. With no wait (the rule before R223) the room's next opening builds it in the very next
+// commit. With a wait of four commits it is withheld through the four after its refusal — each an
+// admission the wait answered, and no room made for it — and built in the fifth. With a wait of a
+// thousand it is built the commit after (0, 0)'s mesh is retired: the retirement is a change of the
+// room's free total, and any ends a wait early (the next case has a reservation let go), so a mesh
+// that fits and is wanted is always built.
+TEST_CASE("tile meshes: a mesh refused at admission waits, until its wait ends or a retirement") {
+  test::TempDir tmp{"engine_world_tile_meshes_refused_wait"};
+  const renderer::SceneData scene = scene_of(tmp, R"({"reach":4,"n":10})");
+  const AfterRefusal off = after_refusal(scene, 0, false, 6);
+  const AfterRefusal on = after_refusal(scene, 4, false, 6);
+  const AfterRefusal early = after_refusal(scene, 1000, true, 3);
+  const auto text = [](const Vector<u64>& v) {
+    std::string out;
+    for (const u64 n : v)
+      out += " " + std::to_string(n);
+    return out;
+  };
+  MESSAGE("builds again after each commit since the refusal: no wait" << text(off.rebuilt)
+                                                                      << "; four commits"
+                                                                      << text(on.rebuilt)
+                                                                      << "; a thousand, (0, 0) "
+                                                                         "retired"
+                                                                      << text(early.rebuilt));
+  REQUIRE(off.rebuilt.size() == 6);
+  REQUIRE(on.rebuilt.size() == 6);
+  REQUIRE(early.rebuilt.size() == 3);
+  CHECK(off.rebuilt[0] == 1);
+  CHECK(off.waited == 0);
+  for (u32 k = 0; k < 4; ++k)
+    CHECK(on.rebuilt[k] == 0);
+  CHECK(on.rebuilt[4] == 1);
+  CHECK(on.waited == 4);
+  CHECK(early.rebuilt[0] == 0);  // asked before the retirement, at the end of that commit
+  CHECK(early.rebuilt[1] == 1);
+  CHECK(early.waited == 1);
+  CHECK(off.violations + on.violations + early.violations == 0);
+}
+
+namespace {
+
+// A rock a tile names, untextured, for a case that drives the table alone (R223, below).
+scene_gen::PlacementMesh plain_rock(i32 x, i32 z) {
+  scene_gen::PlacementMesh mesh;
+  mesh.path = test::tile_rock_path(x, z);
+  mesh.name = "rock";
+  mesh.recipe = test::tile_rock_recipe(x, z, 12);
+  mesh.reach = test::k_tile_rock_reach;
+  return mesh;
+}
+
+}  // namespace
+
+// R223 (world.md, "A withheld mesh is let go and built again", the taking bounded): a refused
+// mesh's wait ends when the room's free total grows for it, whatever grows it — here a reservation
+// let go, with no mesh retired. Driven through the table in the order a commit's tiles ask: rocks
+// a, b and c refused with the room shut by a whole commit (no wait) and shelved; a room of one mesh
+// builds a and b again (a reservation counts against the clusters, not the run), admits a and
+// refuses b at its own admission, and b waits a thousand commits. Then the room holds two, and c,
+// a nearer tile's rock, is built again under its reservation while b waits; c's tile leaves the
+// ring while c is being built, the commit's end lets c go and its reservation with it, and b is
+// built again the commit after. Read by retirements alone, b would wait out its thousand.
+TEST_CASE("tile meshes: a refused mesh's wait ends when a nearer build again is let go") {
+  test::TempDir tmp{"engine_world_tile_meshes_wait_epoch"};
+  test::register_tile_rocks();
+  renderer::PlacementMeshOptions options;
+  options.ddc = tmp.file("ddc");
+  options.cache = true;
+  Recorder told;
+  told.most = 0;
+  TileMeshConfig config = room(32, 1u << 20, 0);
+  config.refused_wait = 1000;
+  TileMeshes meshes;
+  meshes.create(options, config, told.sink(), nullptr);
+  std::string error;
+  const u32 a = meshes.acquire(plain_rock(0, 0), "", &error);
+  REQUIRE_MESSAGE(a != TileMeshes::k_none, error);
+  const u32 b = meshes.acquire(plain_rock(1, 0), "", &error);
+  REQUIRE_MESSAGE(b != TileMeshes::k_none, error);
+  const u32 c = meshes.acquire(plain_rock(0, 1), "", &error);
+  REQUIRE_MESSAGE(c != TileMeshes::k_none, error);
+  const TileMeshStats& s = meshes.stats();
+  // Shut, whole: each refused and shelved, and no wait set.
+  meshes.begin_commit(true);
+  for (const u32 slot : {a, b, c}) {
+    CHECK(meshes.admit(slot) == TileMeshes::Admit::no_room);
+    meshes.withhold(slot);
+  }
+  meshes.end_commit();
+  REQUIRE(s.shelved == 3);
+  // A room of one mesh: a and b built again under their reservations (c is not asked).
+  told.most = 1;
+  meshes.begin_commit(false);
+  CHECK(meshes.admit(a) == TileMeshes::Admit::not_ready);
+  CHECK(meshes.admit(b) == TileMeshes::Admit::not_ready);
+  meshes.end_commit();
+  REQUIRE(s.rebuilds == 2);
+  // a in; b refused at its own admission, withheld, and waiting.
+  meshes.begin_commit(false);
+  CHECK(meshes.admit(a) == TileMeshes::Admit::done);
+  CHECK(meshes.admit(b) == TileMeshes::Admit::no_room);
+  meshes.withhold(b);
+  meshes.end_commit();
+  REQUIRE(s.rebuilds_refused == 1);
+  REQUIRE(s.rebuilds_waited == 0);
+  // Room for two: c built again under its reservation; b's wait answers (a reservation taken
+  // moves nothing).
+  told.most = 2;
+  meshes.begin_commit(false);
+  CHECK(meshes.admit(c) == TileMeshes::Admit::not_ready);
+  CHECK(meshes.admit(b) == TileMeshes::Admit::waiting);
+  meshes.withhold(b);
+  meshes.end_commit();
+  CHECK(s.rebuilds == 3);
+  CHECK(meshes.reserved(c));
+  // c's tile leaves the ring while c is being built: collected, then let go unnamed at the
+  // commit's end with its reservation. b was asked before that, and still waited.
+  meshes.release(c);
+  meshes.begin_commit(false);
+  CHECK(meshes.admit(b) == TileMeshes::Admit::waiting);
+  meshes.withhold(b);
+  meshes.end_commit();
+  CHECK_FALSE(meshes.reserved(c));
+  // The commit after: the room grew for b, which is built again.
+  meshes.begin_commit(false);
+  CHECK(meshes.admit(b) == TileMeshes::Admit::not_ready);
+  meshes.end_commit();
+  CHECK(s.rebuilds == 4);
+  CHECK(s.rebuilds_waited == 2);
+  CHECK(s.resident == 1);
+  CHECK(told.violations == 0);
+  meshes.release(a);
+  meshes.release(b);
+  meshes.begin_commit(false);
+  meshes.end_commit();
+}
+
+// R223 (world.md, "A withheld mesh is let go and built again", the taking bounded): the farther
+// builds again withheld behind a refused mesh in its own commit do not end its wait, since none of
+// them can help it. Rocks a, n (the nearer) and f (the farther) shut out by a whole commit; a room
+// of one mesh builds all three again (a reservation counts against the clusters, not the run);
+// the next commit admits a, refuses n at its own admission, and withholds f behind it unasked,
+// which lets f's reservation go in that same commit. At the commit after, n still waits.
+TEST_CASE("tile meshes: builds again withheld behind a refused mesh do not end its wait") {
+  test::TempDir tmp{"engine_world_tile_meshes_wait_behind"};
+  test::register_tile_rocks();
+  renderer::PlacementMeshOptions options;
+  options.ddc = tmp.file("ddc");
+  options.cache = true;
+  Recorder told;
+  told.most = 0;
+  TileMeshConfig config = room(32, 1u << 20, 0);
+  config.refused_wait = 1000;
+  TileMeshes meshes;
+  meshes.create(options, config, told.sink(), nullptr);
+  std::string error;
+  const u32 a = meshes.acquire(plain_rock(0, 0), "", &error);
+  REQUIRE_MESSAGE(a != TileMeshes::k_none, error);
+  const u32 n = meshes.acquire(plain_rock(1, 0), "", &error);
+  REQUIRE_MESSAGE(n != TileMeshes::k_none, error);
+  const u32 f = meshes.acquire(plain_rock(2, 0), "", &error);
+  REQUIRE_MESSAGE(f != TileMeshes::k_none, error);
+  const TileMeshStats& s = meshes.stats();
+  meshes.begin_commit(true);  // shut, whole: each refused and shelved, no wait set
+  for (const u32 slot : {a, n, f}) {
+    CHECK(meshes.admit(slot) == TileMeshes::Admit::no_room);
+    meshes.withhold(slot);
+  }
+  meshes.end_commit();
+  REQUIRE(s.shelved == 3);
+  told.most = 1;  // all three built again, each under its reservation
+  meshes.begin_commit(false);
+  for (const u32 slot : {a, n, f})
+    CHECK(meshes.admit(slot) == TileMeshes::Admit::not_ready);
+  meshes.end_commit();
+  REQUIRE(s.rebuilds == 3);
+  // a in; n refused at its own admission and withheld; f withheld behind it, never asked.
+  meshes.begin_commit(false);
+  CHECK(meshes.admit(a) == TileMeshes::Admit::done);
+  CHECK(meshes.admit(n) == TileMeshes::Admit::no_room);
+  meshes.withhold(n);
+  meshes.withhold(f);
+  meshes.end_commit();
+  REQUIRE(s.rebuilds_refused == 1);
+  CHECK_FALSE(meshes.reserved(f));  // its reservation went in n's commit
+  CHECK(s.shelved == 2);
+  // The commit after: n still waits, and nothing is built again.
+  meshes.begin_commit(false);
+  CHECK(meshes.admit(n) == TileMeshes::Admit::waiting);
+  meshes.withhold(n);
+  meshes.end_commit();
+  CHECK(s.rebuilds_waited == 1);
+  CHECK(s.rebuilds == 3);
+  CHECK(told.violations == 0);
+  meshes.release(a);
+  meshes.release(n);
+  meshes.release(f);
+  meshes.begin_commit(false);
+  meshes.end_commit();
+}
+
+namespace {
+
+// The most host bytes one rock's streams hold: a room that takes every rock, one admission a
+// commit, so each commit's admitted bytes are one rock's payload (R223, the case below).
+u64 largest_payload(const renderer::SceneData& scene) {
+  Recorder told;
+  PlacementTiles placements;
+  PlacementTilesConfig config;
+  config.ring_count = 1;
+  std::string error;
+  REQUIRE_MESSAGE(placements.create(scene, config, &error), error);
+  TileMeshConfig meshes = room(32, 1u << 20, 0);
+  meshes.admissions = 1;
+  placements.set_meshes(meshes, told.sink());
+  placements.set_run_sink(&Recorder::runs, &told);
+  World world(ring(1.5f));
+  add_scene_consumers(world, nullptr, &placements);
+  const TileMeshStats& s = placements.meshes().stats();
+  u64 largest = 0;
+  u64 before = 0;
+  for (u64 tick = 0; tick < 14; ++tick) {
+    step(world, placements, at(0, 0), tick, 64);
+    largest = std::max(largest, s.admitted_bytes - before);
+    before = s.admitted_bytes;
+  }
+  REQUIRE(told.held.size() == 9);
+  return largest;
+}
+
+// A room of three rocks filled standing at (0, 0) with whole updates — the six rocks it cannot take
+// shelved — then grown to hold all nine, which builds the six again at once: a jump's worth of
+// builds again at the allowance's two admissions a commit. The rocks resident after each budgeted
+// commit, and the most host bytes built meshes held within any of those commits.
+struct JumpWalk {
+  Vector<u32> resident;
+  u64 peak = 0;
+  u64 rebuild_peak = 0;  // the builds again started and not yet admitted: what the cap bounds
+  u64 capped = 0;
+  u32 violations = 0;
+};
+JumpWalk jump_walk(const renderer::SceneData& scene, u64 cap) {
+  Recorder told;
+  told.most = 3;
+  PlacementTiles placements;
+  PlacementTilesConfig config;
+  config.ring_count = 1;
+  std::string error;
+  REQUIRE_MESSAGE(placements.create(scene, config, &error), error);
+  TileMeshConfig meshes = room(32, 1u << 20, 0);
+  meshes.waiting_bytes = cap;
+  placements.set_meshes(meshes, told.sink());
+  placements.set_run_sink(&Recorder::runs, &told);
+  World world(ring(1.5f));
+  add_scene_consumers(world, nullptr, &placements);
+  u64 tick = 0;
+  for (; tick < 3; ++tick)
+    step(world, placements, at(0, 0), tick);
+  const TileMeshStats& s = placements.meshes().stats();
+  REQUIRE(told.held.size() == 3);
+  REQUIRE(s.shelved >= 5);  // as the shelving case finds it
+  told.most = 9;
+  JumpWalk out;
+  for (u32 k = 0; k < 8; ++k) {
+    step(world, placements, at(0, 0), tick++, 4);
+    out.resident.push_back(static_cast<u32>(told.held.size()));
+    out.peak = std::max(out.peak, s.commit_host_bytes_peak);
+  }
+  out.rebuild_peak = s.rebuild_bytes_peak;
+  out.capped = s.rebuilds_capped;
+  out.violations = told.violations;
+  return out;
+}
+
+}  // namespace
+
+// R223 (world.md, "A withheld mesh is let go and built again", the taking bounded): the host bytes
+// of built meshes waiting for the allowance are capped by a number. With no cap (the rule before
+// R223) the six rocks built again at once all wait built, admitted two a commit. With a cap of two
+// of the largest rock — what the allowance's two admissions a commit can take — no commit holds
+// more than the cap, and the rocks arrive in exactly the commits they arrived in with no cap: the
+// nearest are asked first every commit, so the two the allowance admits next are always built.
+TEST_CASE("tile meshes: the waiting bytes stay within the cap, and the nearest arrive as before") {
+  test::TempDir tmp{"engine_world_tile_meshes_waiting_cap"};
+  const renderer::SceneData scene = scene_of(tmp, R"({"reach":6,"n":10})");
+  const u64 largest = largest_payload(scene);
+  REQUIRE(largest > 0);
+  const u64 cap = 2 * largest;
+  const JumpWalk uncapped = jump_walk(scene, 0);
+  const JumpWalk capped = jump_walk(scene, cap);
+  const auto text = [](const Vector<u32>& v) {
+    std::string out;
+    for (const u32 n : v)
+      out += " " + std::to_string(n);
+    return out;
+  };
+  MESSAGE("largest rock " << largest << " bytes, cap " << cap << "; most waiting in a commit: "
+                          << uncapped.peak << " with no cap, " << capped.peak << " capped ("
+                          << capped.capped << " builds again put off); resident after each "
+                          << "commit:" << text(uncapped.resident) << " /" << text(capped.resident));
+  // The cap binds: the six built again at once hold more than two of the largest.
+  REQUIRE(uncapped.rebuild_peak > cap);
+  CHECK(uncapped.peak > cap);
+  CHECK(uncapped.capped == 0);
+  CHECK(capped.peak <= cap);
+  CHECK(capped.rebuild_peak <= cap);
+  CHECK(capped.capped > 0);
+  REQUIRE(uncapped.resident.size() == capped.resident.size());
+  for (u32 k = 0; k < uncapped.resident.size(); ++k)
+    CHECK(capped.resident[k] == uncapped.resident[k]);
+  CHECK(uncapped.resident.back() == 9);
+  CHECK(uncapped.violations + capped.violations == 0);
+}
+
+namespace {
+
+// A walk on which first builds arrive every commit (R223, the case below). Nine rocks shut out
+// standing at (0, 0) with whole updates and shelved; then the room opens with a budgeted jump to
+// (2, 0)'s centre, where columns 2 and 3 enter and columns -1 and 0 leave. A first build is
+// collected in the commit it is built in, so that commit holds six first builds waiting when it
+// asks: (2, 0)'s, the nearest, is admitted first, and (1, 0) — shelved, 32 m off, first of the
+// 32 m tiles since tile keys order by x — is asked next with the other five still waiting. Then
+// the walker steps between 1.4 and 2.0 tiles along x: (0, 0) enters at 1.4 and (3, -1) and (3, 1)
+// at 2.0 (the ring keeps a tile to 1.15 of its radius, so (3, 0) stays), one first build and then
+// two every commit, the ring holding eight tiles and nine, while (1, 0) is the nearest or 32 m
+// off. Whether (1, 0) is drawn after the jump and after each step; the in-commit peak of the
+// jump's waiting bytes.
+struct FirstBuildsWalk {
+  Vector<u8> near_drawn;
+  u64 jump_peak = 0;     // host bytes waiting within the jump's commit, first builds included
+  u64 rebuild_peak = 0;  // the builds again started and not yet admitted
+  u32 violations = 0;
+};
+FirstBuildsWalk first_builds_walk(const renderer::SceneData& scene, u64 cap) {
+  Recorder told;
+  told.most = 0;
+  PlacementTiles placements;
+  PlacementTilesConfig config;
+  config.ring_count = 1;
+  std::string error;
+  REQUIRE_MESSAGE(placements.create(scene, config, &error), error);
+  TileMeshConfig meshes = room(32, 1u << 20, 0);
+  meshes.waiting_bytes = cap;
+  placements.set_meshes(meshes, told.sink());
+  placements.set_run_sink(&Recorder::runs, &told);
+  World world(ring(1.5f));
+  add_scene_consumers(world, nullptr, &placements);
+  u64 tick = 0;
+  for (; tick < 2; ++tick)
+    step(world, placements, at(0, 0), tick);
+  const TileMeshStats& s = placements.meshes().stats();
+  REQUIRE(s.resident == 0);
+  REQUIRE(s.shelved >= 3);  // column 1's among them: nothing went in
+  told.most = ~0u;
+  FirstBuildsWalk out;
+  step(world, placements, at(2.0, 0), tick++, 64);  // the jump
+  out.jump_peak = s.commit_host_bytes_peak;
+  out.near_drawn.push_back(placements.tile_instances(TileCoord{1, 0}).empty() ? 0 : 1);
+  for (u32 k = 0; k < 8; ++k) {
+    step(world, placements, at(k % 2 == 0 ? 1.4 : 2.0, 0), tick++, 64);
+    out.near_drawn.push_back(placements.tile_instances(TileCoord{1, 0}).empty() ? 0 : 1);
+  }
+  out.rebuild_peak = s.rebuild_bytes_peak;
+  out.violations = told.violations;
+  return out;
+}
+
+}  // namespace
+
+// R223 (world.md, "A withheld mesh is let go and built again", the taking bounded): the cap counts
+// builds again alone, so first builds waiting for the allowance never keep the nearest tile's
+// shelved rock from being built again. With a cap of one rock — the tightest there is — (1, 0)'s
+// build again starts in the jump's commit, it is admitted in the next, the first step's, as with
+// no cap, and it is drawn after exactly the commits it is drawn after with no cap. The premise is
+// read at the commit (1, 0) is asked: the jump's waiting bytes pass two rocks, so with (2, 0)'s
+// admitted ahead of it more than the cap still waits. Counted against the cap, those first builds
+// would put (1, 0)'s build again off at the jump, and it could be drawn after the second step at
+// the soonest.
+TEST_CASE("tile meshes: first builds arriving every commit never hold the nearest build again") {
+  test::TempDir tmp{"engine_world_tile_meshes_first_builds"};
+  const renderer::SceneData scene = scene_of(tmp, R"({"reach":6,"n":10})");
+  const u64 largest = largest_payload(scene);
+  REQUIRE(largest > 0);
+  const FirstBuildsWalk uncapped = first_builds_walk(scene, 0);
+  const FirstBuildsWalk capped = first_builds_walk(scene, largest);
+  REQUIRE(uncapped.jump_peak > 2 * largest);  // past the cap with any one rock admitted
+  REQUIRE(capped.jump_peak > 2 * largest);
+  REQUIRE(uncapped.near_drawn.size() == capped.near_drawn.size());
+  CHECK(capped.near_drawn[0] == 0);  // built again in the jump's commit, not yet in
+  CHECK(capped.near_drawn[1] == 1);  // admitted at the first step, the nearest tile
+  for (u32 k = 0; k < uncapped.near_drawn.size(); ++k)
+    CHECK(capped.near_drawn[k] == uncapped.near_drawn[k]);
+  CHECK(capped.rebuild_peak <= largest);  // one build again at a time, or alone
+  CHECK(uncapped.violations + capped.violations == 0);
+}
+
+// R223 (world.md, "A withheld mesh is let go and built again"): the mesh room's counts reach the
+// run's summary (`TileWorldSummary` version 6, the `world` of a flight's summary line) as the stats
+// hold them, on a walk where the two the row names are neither zero nor equal, so a count left
+// out or two swapped fails: the pacing case's two tiles with no band, three swaps (three
+// reservations taken), then the room shut while the nearer tile's rock is being built again, so
+// its own admission refuses it (one build again refused).
+TEST_CASE("tile meshes: the run's summary carries the mesh room's counts as the stats hold them") {
+  test::TempDir tmp{"engine_world_tile_meshes_summary"};
+  const renderer::SceneData scene = scene_of(tmp, R"({"reach":4,"n":10})");
+  const RockSizes sizes = rock_sizes(scene);
+  REQUIRE(2 * sizes.least > sizes.most + sizes.most / 2);  // one rock at a time
+  Recorder told;
+  told.room = sizes.most + sizes.most / 2;
+  told.most = 0;
+  PlacementTiles placements;
+  PlacementTilesConfig config;
+  config.ring_count = 1;
+  std::string error;
+  REQUIRE_MESSAGE(placements.create(scene, config, &error), error);
+  placements.set_meshes(room(32, 1u << 20, 0), told.sink());
+  placements.set_run_sink(&Recorder::runs, &told);
+  World world(ring(0.75f));
+  add_scene_consumers(world, nullptr, &placements);
+  u64 tick = 0;
+  for (; tick < 2; ++tick)
+    step(world, placements, at(0.4, 0), tick);  // shut, whole: both shelved
+  told.most = ~0u;
+  step(world, placements, at(0.4, 0), tick++, 64);  // (0, 0)'s rock built again
+  constexpr u32 k_swaps = 3;
+  for (u32 k = 0; k < k_swaps; ++k)
+    step(world, placements, at(k % 2 == 0 ? 0.6 : 0.4, 0), tick++, 64);
+  told.most = 0;  // (1, 0)'s rock, built again at the last swap, is refused at its admission
+  step(world, placements, at(0.6, 0), tick++, 64);
+  const TileMeshStats& s = placements.meshes().stats();
+  const PlacementTilesStats& p = placements.stats();
+  REQUIRE(s.reservations_taken == k_swaps);
+  REQUIRE(s.rebuilds_refused == 1);
+  TileWorldSummary summary;
+  add_mesh_room_counts(summary, p, s);
+  MESSAGE("reservations taken " << summary.mesh_reservations_taken << ", builds again refused "
+                                << summary.mesh_rebuilds_refused << ", waiting peak "
+                                << summary.mesh_waiting_peak_bytes << " bytes");
+  CHECK(summary.mesh_reservations_taken == s.reservations_taken);
+  CHECK(summary.mesh_rebuilds_refused == s.rebuilds_refused);
+  CHECK(summary.mesh_reservations_taken != 0);
+  CHECK(summary.mesh_rebuilds_refused != 0);
+  CHECK(summary.mesh_reservations_taken != summary.mesh_rebuilds_refused);
+  CHECK(summary.mesh_waiting_peak_bytes == s.host_bytes_peak_budgeted);
+  CHECK(summary.mesh_waiting_peak_all_bytes == s.host_bytes_peak);
+  CHECK(summary.mesh_waiting_settled_peak_bytes == s.host_bytes_settled_peak);
+  CHECK(summary.mesh_rebuild_peak_bytes == s.rebuild_bytes_peak);
+  CHECK(summary.mesh_waiting_peak_bytes != 0);
+  CHECK(summary.mesh_withheld_peak == p.mesh_starved_peak);
+  CHECK(summary.mesh_withheld_peak != 0);
+  CHECK(summary.mesh_takes_declined == s.takes_declined);
+  CHECK(summary.mesh_rebuilds_waited == s.rebuilds_waited);
+  CHECK(summary.mesh_rebuilds_capped == s.rebuilds_capped);
   CHECK(told.violations == 0);
 }

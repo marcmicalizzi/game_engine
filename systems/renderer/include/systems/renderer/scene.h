@@ -28,6 +28,7 @@
 #include <domain/gfx/water_spectrum.h>
 #include <domain/gfx/water_swash.h>
 #include <domain/gfx/wind.h>
+#include <domain/scene_gen/scene_gen.h>
 #include <domain/scene_gen/seat.h>
 #include <domain/texture/texture_file.h>
 #include <foundation/content_class/content_class.h>
@@ -717,6 +718,10 @@ struct SceneDesc {
   // whole read's placement entries fill it; empty for every scene whose meshes are all files.
   Vector<MeshRecipe> recipes;
   Vector<SceneInstance> instances;  // empty: one identity instance of every mesh
+  // **The sward's paint blocks** (G308 stage 2; docs/experiments/sward-brush-paint.md): a placement
+  // entry's `scene_gen::Placements::blocks`, each naming its instance by its place in `instances`,
+  // in that order. The load renames them by the loaded place (`SceneData::paint_blocks`).
+  Vector<scene_gen::PaintBlock> paint_blocks;
   // The leaves the read hung (`SceneLeaf`, the whole read's instances): one instance of each leaf's
   // mesh after every other instance and before the terrain's, beside each instance of a mesh that
   // declares one. Empty for a scene with none.
@@ -1251,6 +1256,10 @@ struct SceneData {
   // `scale_max`, and the uniform-scale flag filled in. `material_base` and `deform` are the GPU
   // scene's to fill, because both depend on tables it lays out.
   Vector<gfx::InstanceDesc> instances;
+  // **The sward's paint blocks** (G308 stage 2): `SceneDesc::paint_blocks` renamed by the loaded
+  // instance each lays, in that order, which the GPU scene lays out as its paint pool
+  // (`gfx::paint_pool_share`). Empty: no block, and no pool.
+  Vector<scene_gen::PaintBlock> paint_blocks;
   // Bone matrices per instance, parallel to `instances`, or empty when nothing is skinned. It is
   // the *capacity* an instance was declared with, not what a frame hands over; the GPU scene reads
   // it to decide which instances get a skinning `gfx::DeformDesc`.

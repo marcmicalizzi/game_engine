@@ -32,6 +32,7 @@ struct PairAccount {
   u64 frame_pairs(bool ray_path) const noexcept {
     return minimum_pairs() - static_pairs - (ray_path ? untraced_static_pairs : untraced_pairs);
   }
+  bool operator==(const PairAccount&) const = default;  // R405: so `ResolvedSettings` compares
 };
 
 // Uses the very capacities lay_out_rings consumes, including every far level's slots.

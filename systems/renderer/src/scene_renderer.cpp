@@ -1314,6 +1314,40 @@ bool SceneRenderer::create_shadow_maps(std::string* error) {
   return true;
 }
 
+// R405 (scene_renderer_swap.cpp): each slot's cull block and statistics block, which `create`
+// sized by the cascades, made again for `cascades`, every new one before any old one goes; the
+// device is idle. A statistics block starts zeroed, as at `create`, so a frame recorded before the
+// swap and folded after it folds zeros.
+bool SceneRenderer::make_cascade_blocks(u32 cascades, std::string* error) {
+  const gfx::Device& device = *device_;
+  const u32 views = views_.size();
+  constexpr gfx::BufferUsage k_address =
+      gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress;
+  const u64 stat_bytes = gi_stat_offset(views, cascades) + sizeof(u32) * gfx::k_gi_stat_copy_words;
+  const u32 slots = static_cast<u32>(params_.size());
+  Vector<gfx::BufferResource> params(slots, gfx::BufferResource{});
+  Vector<gfx::BufferResource> stats(slots, gfx::BufferResource{});
+  bool ok = true;
+  for (u32 slot = 0; slot < slots && ok; ++slot) {
+    ok = gfx::create_buffer(device,
+                            sizeof(gfx::CullParams) * (2 * views + cascades) +
+                                u64{views} * gfx::k_hidden_words * sizeof(u32),
+                            k_address, true, params[slot], error) &&
+         gfx::create_buffer(device, stat_bytes, gfx::BufferUsage::TransferDst, true, stats[slot],
+                            error);
+    if (ok) std::memset(stats[slot].mapped, 0, stat_bytes);
+  }
+  for (u32 slot = 0; slot < slots; ++slot) {
+    gfx::destroy_buffer(device, ok ? params_[slot] : params[slot]);
+    gfx::destroy_buffer(device, ok ? stat_blocks_[slot] : stats[slot]);
+    if (ok) {
+      params_[slot] = params[slot];
+      stat_blocks_[slot] = stats[slot];
+    }
+  }
+  return ok;
+}
+
 // The GPU is idle (destroy waits), so the slots are released as of now.
 void SceneRenderer::destroy_shadow_maps() noexcept {
   if (device_ == nullptr) return;
@@ -1838,9 +1872,14 @@ bool SceneRenderer::create_pipelines(std::string* error, bool take_early) {
 // R383: the renderer's pipeline a description fills.
 SceneRenderer::PipelineSlotRef SceneRenderer::pipeline_slot(ScenePipelineSlot slot,
                                                             u8 index) noexcept {
+  return slot_in(pipelines_, slot, index);
+}
+
+// R405: the same slot in any table, the pending one a settings change is made into among them.
+SceneRenderer::PipelineSlotRef SceneRenderer::slot_in(Pipelines& p, ScenePipelineSlot slot,
+                                                      u8 index) noexcept {
   ENGINE_ASSERT(index < 4, "a slot's index is a records variant (2) or a cache pass (4)");
   const u32 v = index < 2 ? index : 0u;  // `record_*` hold two
-  Pipelines& p = pipelines_;
   PipelineSlotRef out;
   switch (slot) {
     case ScenePipelineSlot::deform: out.compute = &p.deform; break;
@@ -2007,6 +2046,11 @@ void SceneRenderer::destroy() noexcept {
   // pipelines").
   drop_fact_set();
   runner_.reset();
+  drop_settings_swap();  // R405: the same for a settings change's runner
+  swap_runner_.reset();
+  swap_.reset();
+  swap_broken_ = false;
+  swap_failed_ = false;
   if (scene_ != nullptr) scene_->set_fact_gate(GpuScene::FactGate{});
   // A streamed world's changes since the last reset, once: what a run's changes cost the renderer
   // on the CPU and the GPU, which no per-frame record says whole.
@@ -2087,6 +2131,8 @@ void SceneRenderer::destroy() noexcept {
   targets_.destroy(device);
   if (retired_held_) retired_set_.destroy(device);  // R402: a swap's, after the wait above
   retired_held_ = false;
+  retiring_table_.destroy(device);  // R405: a settings swap's, after the same wait
+  retiring_table_ = Pipelines{};
   pipelines_.destroy(device);
   // The overlay's textures and sampler live in the scene's bindless set; a scene destroyed first
   // took them with it (as `destroy_shadow_maps` allows for).
@@ -2460,9 +2506,12 @@ bool SceneRenderer::reload_pipelines(std::string* error) {
   // R377: a developer's reload, counted apart from a pipeline made in play.
   const gfx::PipelineReloadScope reloading;
   drop_fact_set();  // R402: a set being made is made from the modules a reload replaces
+  drop_settings_swap();  // R405: so is a settings change's
   frames_.wait_idle();
   if (retired_held_) retired_set_.destroy(*device_);
   retired_held_ = false;
+  retiring_table_.destroy(*device_);  // R405: the frames that drew it are done (the wait above)
+  retiring_table_ = Pipelines{};
   pipelines_.destroy(*device_);
   return create_pipelines(error) && (!linear_wanted() || create_frame_pass_pipelines(error));
 }
@@ -2582,6 +2631,10 @@ void SceneRenderer::fold_visible(u32 slot) {
   stats_.shadow_fallback = 0;
   for (u32& pairs : stats_.shadow_pairs_per_cascade)
     pairs = 0;
+  // R405's invariant, which every reader of the count here and in `record_frame` rests on: the
+  // cull and statistics blocks, `resolved_` and the scene agree on the count of cascades, or the
+  // maps are off (`resolved_.csm` false) and nothing sizes a write or a read by it; a settings swap
+  // that cannot keep the three together turns the maps off (scene_renderer_swap.cpp).
   if (resolved_.csm) {
     const u32* shadow = stats + shadow_stat_base(view_count());
     const u32 count_word = resolved_.vertex_path ? 1u : 0u;
@@ -3146,6 +3199,9 @@ void SceneRenderer::begin_frame() {
   // Between frames: a little of the tail's next CPU table block, ahead of its growth (W155).
   if (scene_ != nullptr && scene_->dynamic())
     scene_->prepare_table_room(static_cast<usize>(table_room_kib.get()) * 1024u);
+  // R405: a settings change made since, in at this frame's start, before its first command.
+  // No string here: a debug build's heap proxy would make every frame after a change allocate.
+  if (swap_ != nullptr) adopt_settings_swap();
   commands_ = frames_.begin_frame();
   // The slot's last frame has completed: the chain's buffers retired while it was recorded go to
   // the worker (R128), as the slot's deferred frees did in `begin_frame` above.
@@ -4098,8 +4154,8 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   // exactly what a procedural deformer already does.
   u64 deform_table_address = scene.deform_table.address;
   // **The trees' poses** (renderer.md, "The flora stage"): every swaying instance's parts posed
-  // from the frame's wind and walker into this slot's region of the part-pose table, on the CPU and
-  // in place, before the pool pass reads them. Zero, and nothing written, in a scene with no tree.
+  // from the frame's wind and walker into the pose ring's next region (T383), on the CPU and in
+  // place, before the pool pass reads them. Zero, and nothing written, in a scene with no tree.
   // The frame's clocks (clocks.h): the sky's hour, the scene's epoch plus the frame's sky seconds.
   const f64 sky_time_s = scene.epoch_s() + frame.sky_time_s;
   const u64 flora_table =
@@ -4191,7 +4247,9 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     for (u32 d = 0; d < statics.size(); ++d) {
       if (!scene.skinned()) table[d] = statics[d];
       if (const u64 grid = scene.water_live_cache(slot, d)) table[d].cache = grid;  // W192
-      if (d < weighted) table[d].weights = weights_base + u64{d} * 2 * channels * sizeof(f32);
+      // A field record's `weights` is the scene's paint pool (G308), never a slot's weights.
+      if (d < weighted && (table[d].stages & gfx::k_deform_flora_field) == 0)
+        table[d].weights = weights_base + u64{d} * 2 * channels * sizeof(f32);
     }
     deform_table_address = scene.deform_frame_address(slot);
     // The cached entries whose static weights changed since the last frame (all of them after a
@@ -4865,6 +4923,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     resolve.water_live_count = resolve.water_live != 0 ? scene.water_live_count() : 0u;
     resolve.water_live_flags = scene.water_live_relief() ? gfx::k_water_live_relief : 0u;
     eye_water_resolve(frame.eye_water, frame.camera.position.y, resolve);  // W370 (water_eye.h)
+    resolve.water_ground_mesh = scene.water_ground_mesh();  // W369: the refraction's ground
     // The tide's phase (S94; water.md, "The shore"): the world clock over the M2 period, in double,
     // since the water's clock above wraps every 1,024 s.
     {

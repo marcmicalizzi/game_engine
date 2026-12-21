@@ -40,12 +40,56 @@ tunables::Int meshes_admission_kib{
     "KiB of meshes a budgeted commit stages for the device, at most (a mesh larger than all of it "
     "goes alone). 0 is unlimited"};
 
+// **The taking, bounded** (R223; world.md, "A withheld mesh is let go and built again"). Every
+// default is 0, the rule before R223: the row's figures (634 reservations taken and 41 meshes built
+// again refused in one flight of the forest's staging, 150 and 171 MiB of built meshes waiting
+// after a jump where the base held 9.8) say how often each happens and not which width, count, wait
+// or cap stops it without delaying a tile the walker wants, so each default is the flight's to
+// choose (docs/subsystems/world.md, the section above).
+tunables::Float meshes_take_band_m{
+    "world.meshes.take_band_m", 0.0, 0.0, 1.0e5,
+    "Metres a tile holding room in the mesh room (a mesh resident, or one being built again) "
+    "counts as nearer when the room's order is decided, so a walker pacing between two waiting "
+    "tiles does not throw a build away a swap. 0: the plain distance"};
+
+tunables::Int meshes_take_band_commits{
+    "world.meshes.take_band_commits", 8, 0, 1 << 20,
+    "Commits a waiting tile may be held behind a farther one by world.meshes.take_band_m, counted "
+    "from when it began to wait; past them it takes the band too, and the plain distance decides. "
+    "8: four times the two commits a build again takes to come back. 0: the band never lapses"};
+
+tunables::Int meshes_takes_per_commit{
+    "world.meshes.takes_per_commit", 0, 0, 1 << 20,
+    "Reservations of meshes being built again a budgeted commit may take for a nearer mesh (each "
+    "a build thrown away). 0 is unlimited"};
+
+tunables::Int meshes_refused_wait{
+    "world.meshes.refused_wait", 0, 0, 1 << 20,
+    "Commits a mesh the room refused at its own admission waits before it is built again, unless "
+    "a mesh is retired meanwhile. 0: built again as soon as the room says it fits"};
+
+tunables::Int meshes_waiting_mib{
+    "world.meshes.waiting_mib", 0, 0, 1 << 20,
+    "MiB of built meshes waiting in host memory for the allowance past which no withheld mesh is "
+    "built again that commit (one larger than all of it is built alone). 0 is unlimited"};
+
 }  // namespace
 
 u32 mesh_linger_tunable() noexcept { return static_cast<u32>(meshes_linger.get()); }
 u32 mesh_admissions_tunable() noexcept { return static_cast<u32>(meshes_admissions.get()); }
 u64 mesh_admission_bytes_tunable() noexcept {
   return static_cast<u64>(meshes_admission_kib.get()) * 1024;
+}
+f32 mesh_take_band_tunable() noexcept { return static_cast<f32>(meshes_take_band_m.get()); }
+u32 mesh_take_band_commits_tunable() noexcept {
+  return static_cast<u32>(meshes_take_band_commits.get());
+}
+u32 mesh_takes_per_commit_tunable() noexcept {
+  return static_cast<u32>(meshes_takes_per_commit.get());
+}
+u32 mesh_refused_wait_tunable() noexcept { return static_cast<u32>(meshes_refused_wait.get()); }
+u64 mesh_waiting_bytes_tunable() noexcept {
+  return static_cast<u64>(meshes_waiting_mib.get()) * 1024 * 1024;
 }
 
 // One mesh some tile names, or named: its slot is its index. The job that builds it touches
@@ -74,6 +118,12 @@ struct TileMeshes::Entry {
   bool reserved = false;
   u32 reserved_clusters = 0;
   u32 reserved_materials = 0;
+  // R223: refused at its own admission, it is not built again through commit `wait_until` unless
+  // the room's epoch has moved from `wait_epoch`; and a build again's payload, not yet collected,
+  // as the waiting bytes' cap counts it (0: none promised).
+  u64 wait_until = 0;
+  u64 wait_epoch = 0;
+  u64 promised = 0;
   // Its textures (R147): how many of `data.textures` are in the scene, and the references the
   // table holds on them until the mesh is admitted and holds its own.
   u32 textures_in = 0;
@@ -129,6 +179,13 @@ void TileMeshes::create(const renderer::PlacementMeshOptions& options, const Til
   commit_bytes_ = 0;
   commit_ = 0;
   in_commit_ = false;
+  commit_takes_ = 0;
+  taking_declined_ = false;
+  room_epoch_ = 0;
+  promised_bytes_ = 0;
+  commit_declined_ = false;
+  waits_begun_ = false;
+  capped_ = false;
   stats_ = TileMeshStats{};
   entries_.resize(config.slots);
   free_.reserve(config.slots);
@@ -147,6 +204,10 @@ TileMeshes::State TileMeshes::state(u32 slot) const noexcept {
 
 u32 TileMeshes::clusters(u32 slot) const noexcept {
   return slot < entries_.size() && entries_[slot] != nullptr ? entries_[slot]->clusters : 0u;
+}
+
+bool TileMeshes::reserved(u32 slot) const noexcept {
+  return slot < entries_.size() && entries_[slot] != nullptr && entries_[slot]->reserved;
 }
 
 u32 TileMeshes::acquire(const scene_gen::PlacementMesh& mesh, std::string_view dir,
@@ -251,6 +312,7 @@ void TileMeshes::collect_entry(Entry& entry) {
   stats_.max_build_ns = std::max(stats_.max_build_ns, entry.build_ns);
   if (entry.state.load(std::memory_order_acquire) == State::failed) {
     reserve(entry, false);
+    unpromise(entry);  // R223: a build again that failed holds nothing against the cap
     ++stats_.failures;
     ENGINE_LOG_WARN(log_world_meshes, "a tile's mesh was not built",
                     log::field("mesh", entry.mesh.path), log::field("error", entry.error));
@@ -263,6 +325,12 @@ void TileMeshes::collect_entry(Entry& entry) {
   entry.payload = entry.data.payload_bytes();
   ++stats_.waiting;
   stats_.host_bytes += entry.payload;
+  // R223: the peak is here, between the builds collected and the commit's admissions.
+  stats_.commit_host_bytes_peak = std::max(stats_.commit_host_bytes_peak, stats_.host_bytes);
+  stats_.host_bytes_peak = std::max(stats_.host_bytes_peak, stats_.host_bytes);
+  if (!whole_) {  // a fill or a restart collects every first build before it admits any
+    stats_.host_bytes_peak_budgeted = std::max(stats_.host_bytes_peak_budgeted, stats_.host_bytes);
+  }
 }
 
 // **A withheld mesh is let go and built again** (world.md, the section of that name; W51-5): the
@@ -291,6 +359,13 @@ void TileMeshes::withhold(u32 slot) {
       ++stats_.kept_asked;
       return;
     }
+    // R223: after the count a commit declined a taking, every build again withheld in that commit
+    // keeps its reservation until the next commit's taking or admission (`kept_declined`): shelved
+    // here, the build the count declined to throw away would go anyway (the count's case).
+    if (entry.reserved && commit_declined_) {
+      ++stats_.kept_declined;
+      return;
+    }
     if (entry.textures_in != 0 || !entry.held.empty()) {
       ++stats_.kept_textures;
       return;
@@ -301,11 +376,22 @@ void TileMeshes::withhold(u32 slot) {
   // Built again and refused by its own admission: that build is thrown away (R218 review, L4).
   if (entry.reserved && entry.refused == commit_) ++stats_.rebuilds_refused;
   reserve(entry, false);
+  // **Refused, it waits** (R223): refused by its own admission after the caller made what room it
+  // could, it is not built again for `refused_wait` commits unless the room's free total grows for
+  // it after this commit — a mesh retired, a reservation dropped or let go by a failure. The epoch
+  // it compares is taken at `end_commit`, not here: the farther builds again withheld behind it
+  // in this commit let their reservations go, and none can help it (reservations could not answer
+  // its refusal, or every one not asked this commit was taken already).
+  if (!whole_ && config_.refused_wait != 0 && entry.refused == commit_) {
+    entry.wait_until = commit_ + config_.refused_wait;
+    waits_begun_ = true;
+  }
   entry.textures_in = 0;
   entry.data = renderer::PlacementMeshData{};
   entry.shelved = true;
   --stats_.waiting;
   stats_.host_bytes -= entry.payload;
+  unpromise(entry);
   ++stats_.shelved;
 }
 
@@ -315,6 +401,12 @@ void TileMeshes::begin_commit(bool whole) {
   whole_ = whole;
   commit_admissions_ = 0;
   commit_bytes_ = 0;
+  commit_takes_ = 0;
+  taking_declined_ = false;
+  commit_declined_ = false;
+  waits_begun_ = false;
+  capped_ = false;
+  stats_.commit_host_bytes_peak = stats_.host_bytes;
   // **A commit's parts are stages of the trace** (W285; world.md, "What a commit's meshes cost"):
   // the builds collected, each admission, each texture's read, images and upload, each search for
   // room, each mesh shelved, retired or dropped, and the end. With the trace off a stage is two
@@ -337,9 +429,16 @@ bool TileMeshes::room_for(const Entry& entry) const {
   return u64{used_clusters_} + clusters + entry.clusters <= config_.clusters;
 }
 
-void TileMeshes::reserve(Entry& entry, bool on) noexcept {
+void TileMeshes::unpromise(Entry& entry) noexcept {
+  promised_bytes_ -= entry.promised;
+  entry.promised = 0;
+}
+
+void TileMeshes::reserve(Entry& entry, bool on, bool frees) noexcept {
   if (entry.reserved == on) return;
   entry.reserved = on;
+  // A reservation let go other than into a residency frees room for every other mesh (R223).
+  if (!on && frees) ++room_epoch_;
   if (on) {
     entry.reserved_clusters = entry.clusters;
     entry.reserved_materials = entry.materials;
@@ -376,6 +475,7 @@ void TileMeshes::reserve(Entry& entry, bool on) noexcept {
 // most one call per reservation in a refused commit — about reservations times slots, 45 x 4,096
 // after the staging's jumps — with no allocation and no sort.
 bool TileMeshes::release_farther_reservation(u32 asking) {
+  taking_declined_ = false;
   if (asking >= entries_.size() || entries_[asking] == nullptr) return false;
   // A search of every slot a call (W285): its stage counts the slots looked at.
   ENGINE_STARTUP_STAGE("meshes reservation search");
@@ -394,8 +494,18 @@ bool TileMeshes::release_farther_reservation(u32 asking) {
       chosen = slot;
   }
   if (chosen == k_none) return false;
+  // **The count a commit** (R223): past it a budgeted commit takes none, and the caller makes no
+  // room by a yield in its place. Asked only once a reservation could be taken, so the declines
+  // counted are takings that would have happened.
+  if (!whole_ && config_.takes_per_commit != 0 && commit_takes_ >= config_.takes_per_commit) {
+    taking_declined_ = true;
+    ++stats_.takes_declined;
+    commit_declined_ = true;
+    return false;
+  }
+  ++commit_takes_;
   Entry& entry = *entries_[chosen];
-  reserve(entry, false);
+  reserve(entry, false, false);  // the room goes to the asking mesh: no growth for a waiting one
   ++stats_.reservations_taken;
   if (entry.collected && entry.state.load(std::memory_order_acquire) == State::built &&
       !entry.shelved) {
@@ -406,6 +516,7 @@ bool TileMeshes::release_farther_reservation(u32 asking) {
     entry.shelved = true;
     --stats_.waiting;
     stats_.host_bytes -= entry.payload;
+    unpromise(entry);
     ++stats_.shelved;
   }
   return true;
@@ -500,14 +611,40 @@ TileMeshes::Admit TileMeshes::admit(u32 slot) {
     // for one mesh starts one build: every shelved mesh used to be asked against the same free
     // room, and all that fitted alone were built again in one commit, the rest shelved again a
     // commit or two later — the host commit W51-5 gave back, taken again for builds wasted.
+    // **R223**: one refused at its own admission waits out `refused_wait` commits first, or until
+    // the room's free total grows; the caller makes no room for it meanwhile, and withholds it.
+    if (!whole_ && config_.refused_wait != 0 && commit_ <= entry.wait_until &&
+        room_epoch_ == entry.wait_epoch) {
+      ++stats_.rebuilds_waited;
+      return Admit::waiting;
+    }
     if (!room_for(entry)) {
       entry.refused = commit_;
       return Admit::no_room;
+    }
+    // **The waiting bytes, capped** (R223): built meshes wait in host memory for the allowance,
+    // and those built again wait under reservations the room's free total bounds and nothing else
+    // (150 and 171 MiB after a jump on the staging, where the base held 9.8). A build again starts
+    // only while the builds again started and not yet admitted stay within the cap, or alone when
+    // there are none; once the cap stops one, every later one this commit waits too, so a farther
+    // mesh never starts ahead of a nearer one. A deferral, not a refusal: the caller makes no room
+    // and withholds nothing. First builds are not counted: they are not its to hold, and counted
+    // they kept the nearest ring's build again waiting for as long as farther first builds came.
+    if (!whole_ && config_.waiting_bytes != 0) {
+      const u64 waiting = promised_bytes_;  // builds again alone: first builds are not its to hold
+      if (capped_ || (waiting != 0 && waiting + entry.payload > config_.waiting_bytes)) {
+        capped_ = true;
+        ++stats_.rebuilds_capped;
+        return Admit::deferred;
+      }
     }
     entry.shelved = false;
     --stats_.shelved;
     ++stats_.rebuilds;
     reserve(entry, true);
+    entry.promised = entry.payload;
+    promised_bytes_ += entry.promised;
+    stats_.rebuild_bytes_peak = std::max(stats_.rebuild_bytes_peak, promised_bytes_);
     start_build(entry);
     if (!whole_) return Admit::not_ready;
     // A whole commit (a restart, a capture's fill) waits for every build, this one included.
@@ -549,6 +686,7 @@ TileMeshes::Admit TileMeshes::admit(u32 slot) {
                   std::to_string(config_.max_clusters) + " (renderer.meshes.max_clusters)";
     --stats_.waiting;
     stats_.host_bytes -= entry.payload;
+    unpromise(entry);
     entry.data = renderer::PlacementMeshData{};
     ++stats_.failures;
     ENGINE_LOG_WARN(log_world_meshes, "a tile's mesh was refused",
@@ -561,7 +699,9 @@ TileMeshes::Admit TileMeshes::admit(u32 slot) {
   }
   const i64 start = time::monotonic_ns();
   std::string why;
-  reserve(entry, false);  // in, or failed: either way it holds no room of the table's
+  // In, or failed: either way it holds no room of the table's. Not a growth of the free total if it
+  // goes in (the reservation becomes the residency); the failure below says so itself (R223).
+  reserve(entry, false, false);
   bool refused_by_sink = false;
   if (sink_.admit != nullptr) {
     ENGINE_STARTUP_STAGE("meshes admit");  // its streams staged for the device (W285)
@@ -576,8 +716,10 @@ TileMeshes::Admit TileMeshes::admit(u32 slot) {
     }
     entry.state.store(State::failed, std::memory_order_release);
     entry.error = why;
+    ++room_epoch_;  // its room was the reservation just let go, and nothing took it (R223)
     --stats_.waiting;
     stats_.host_bytes -= entry.payload;
+    unpromise(entry);
     release_textures(entry);
     entry.data = renderer::PlacementMeshData{};
     ++stats_.failures;
@@ -603,6 +745,7 @@ TileMeshes::Admit TileMeshes::admit(u32 slot) {
   commit_bytes_ += entry.payload;
   --stats_.waiting;
   stats_.host_bytes -= entry.payload;
+  unpromise(entry);
   ++stats_.resident;
   stats_.clusters += entry.clusters;
   stats_.bytes += u64{entry.clusters} * config_.cluster_bytes;
@@ -626,6 +769,7 @@ void TileMeshes::drop(u32 slot) {
     }
   }
   if (!entry.collected) --stats_.building;
+  unpromise(entry);  // R223: a build again let go, built or not
   reserve(entry, false);
   release_textures(entry);  // a mesh let go while it waited for its textures
   by_identity_.erase(entry.identity);
@@ -639,6 +783,7 @@ void TileMeshes::retire(u32 slot, bool for_room) {
   Entry& entry = *entries_[slot];
   if (sink_.retire != nullptr) sink_.retire(sink_.context, scene_mesh(slot));
   used_clusters_ -= entry.clusters;
+  ++room_epoch_;  // the room's free total grew: ends a refused mesh's wait (R223)
   --stats_.resident;
   stats_.clusters -= entry.clusters;
   stats_.bytes -= u64{entry.clusters} * config_.cluster_bytes;
@@ -674,6 +819,20 @@ bool TileMeshes::evict_lingering() {
 void TileMeshes::end_commit() {
   ENGINE_STARTUP_STAGE("meshes end commit");
   in_commit_ = false;
+  // R223: the waits begun this commit compare the epoch as the commit left it, before the drops
+  // and retirements below, which are growth after the refusal and end a wait.
+  if (waits_begun_) {
+    for (const auto& waiting : entries_) {
+      if (waiting != nullptr && waiting->wait_until == commit_ + config_.refused_wait) {
+        waiting->wait_epoch = room_epoch_;
+      }
+    }
+    waits_begun_ = false;
+  }
+  // R223: what waits once the commit has admitted what it could, as the room's warning reads it.
+  if (!whole_) {
+    stats_.host_bytes_settled_peak = std::max(stats_.host_bytes_settled_peak, stats_.host_bytes);
+  }
   for (u32 slot = 0; slot < entries_.size(); ++slot) {
     if (entries_[slot] == nullptr) continue;
     Entry& entry = *entries_[slot];
