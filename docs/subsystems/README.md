@@ -93,6 +93,7 @@ One page per module, created in the same change that creates the module. Templat
 | village | domain | [village.md](village.md) |
 | water_state | domain | [water_state.md](water_state.md) |
 | wind_field | domain | [wind_field.md](wind_field.md) |
+| perception | domain | [perception.md](perception.md) |
 | renderer | systems | [renderer.md](renderer.md) |
 | animation | systems | [animation.md](animation.md) |
 | audio_system (capability) | systems | [audio_system.md](audio_system.md) |

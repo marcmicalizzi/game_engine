@@ -121,7 +121,7 @@ How it scales down: the banks are what it holds — 64 bytes a record and the ar
 
 ## What is left open
 
-- **No consumer yet.** S53 (routine overrides), S54 (economy and factions), S55 (perception) and the world-mutation guard of 05 §5.9 are the bus's first users and are their rows' work.
+- **One consumer, and no host for it yet.** S55's hearing is the first: `perception::SoundInbox` registers `engine.perception.Sound` and keeps a tick's sounds in delivery order ([perception](perception.md#the-bus)), driven so far by its own case and by no host. S53 (routine overrides), S54 (economy and factions), S139 (scent) and the world-mutation guard of 05 §5.9 are their rows' work.
 - **Not served over the protocol.** The report and the counters are a C++ API; a `session.events` beside engine-host's existing store events is the host's row.
 - **The store's event log** records write-backs and, through `DoorBinding` and the door, the bus's external raises with their origin (S18); no host makes a bus yet, so no host writes them.
 - **Parallel delivery.** Delivery is serial. Subscribers that declared which resources their handlers touch could be delivered to in waves, as systems are; nothing needs it at today's rates.

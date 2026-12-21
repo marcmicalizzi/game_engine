@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "S55",
+  "reason": "S55: plan 05 section 5.15's hearing row carries its built status, and the experiments index a row for the hearing grounding page",
+  "date": "2026-12-21",
+  "by": "Claude",
+  "deltas": {
+    "page:docs/plan/05-simulation.md": 677,
+    "page:docs/experiments/README.md": 808
+  }
+}
