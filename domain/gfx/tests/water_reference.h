@@ -661,14 +661,21 @@ inline LiveSample live_sample(const gfx::WaterLiveGrid& g, const float* h, const
 // `k_live_drawn_m`: how far the drawn ground may stand from the state's bed and be taken for it
 // (W374, 2026-12-20).
 inline constexpr double k_live_drawn_m = 0.05;
-// `water_live_wetness`'s depth at a ground point of height `y` in the body's frame: the water's
-// surface over the point's height taken as the bed's where it lies within `k_live_drawn_m` of it,
-// weighed by the wet corners' share (W374): the state's own depth where all four cells hold water,
-// the surface over the point's own height at a dry centre, so a bank above the water beside it
-// reads none and the waterline is where the level meets the ground.
+// `water_live_wetness`'s depth at a ground point of height `y` in the body's frame, operation for
+// operation (W374): the water's surface over the point's height lowered toward the bed by the
+// share times sign(d) max(min(|d|, 2k - |d|), 0), d its height over the bed and k
+// `k_live_drawn_m`, written as a clamp of d to that reach. Where all four cells hold water, ground
+// within k of the bed reads the state's own depth (relief the bed does not have draws under the
+// sheet there, the cost of the mend); from k to 2k the lowering fades; ground past 2k is read at
+// its own height, relief the water stops at. At a dry centre the share is 0: the surface over the
+// point's own height, so a bank above the water beside it reads none and the waterline is where
+// the level meets the ground.
 inline double live_depth(const LiveSample& a, double y) {
   if (!a.wet) return 0.0;
-  const double drawn = a.share * std::clamp(y - a.bed, -k_live_drawn_m, k_live_drawn_m);
+  const double rise = y - a.bed;
+  const double reach =
+      std::max(std::min(std::abs(rise), 2.0 * k_live_drawn_m - std::abs(rise)), 0.0);
+  const double drawn = a.share * std::clamp(rise, -reach, reach);
   return std::max(a.surface - (y - drawn), 0.0);
 }
 // Whether the ground draws the body's sheet: only when the grid names a water material.

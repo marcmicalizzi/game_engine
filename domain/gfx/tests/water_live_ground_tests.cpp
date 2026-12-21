@@ -1317,6 +1317,70 @@ TEST_CASE("water reference: a thin sheet's depth on the drawn ground is the stat
   CHECK(at_dry < 1.0e-8);
 }
 
+// **The lowering fades out from the bound to twice it** (W374, 2026-12-21; water.md, "A thin sheet
+// over the drawn ground"), with no device, on the reference the shader mirrors. The twist's state
+// with every cell 0.2 m deep (D), so the share is 1 at every point of the lattice, and the ground
+// set at a stated height over the bilinear bed, in metres and not in `k_live_drawn_m`, so the case
+// goes red if the bound is raised or lowered or the fade taken out. With k = 0.05 the height read
+// is the bed's for d <= k, the bed's plus 2 (d - k) from k to 2k, and the ground's own past 2k:
+// - d = 0.04 (0.8 k): the state's depth, D = 0.2;
+// - d = 0.075 (1.5 k): the lowering half faded, k - (d - k) = 0.025, so the height read is the
+//   bed's plus 0.05 and the depth D - 0.05 = 0.15 (the clamp it replaced read 0.175; the bound
+//   raised tenfold, 0.2);
+// - d = 0.1 (2 k) and d = 0.15 (3 k): the surface over the ground's own height exactly, 0.1 and
+//   0.05 (the clamp read 0.15 and 0.1);
+// - a bank 0.125 (2.5 k) over a sheet 0.1 (2 k) deep reads none (the clamp read 0.025);
+// - continuous at k and at 2k: the depth falls at most twice as fast as the ground rises, so two
+//   points 1 mm apart, 0.5 mm each side, differ by at most 2 mm (1 mm at k, 1.5 mm at 2k); a cut
+//   to the ground's own height at either would step by 50 mm or more.
+TEST_CASE("water reference: the drawn ground's lowering fades out from the bound to twice it") {
+  const gfx::WaterLiveGrid grid = strip_grid();
+  std::vector<f32> depths;
+  std::vector<f32> beds;
+  twist_state(depths, beds);
+  std::vector<f32> deep(depths.size(), 0.2f);
+  std::vector<f32> shallower(depths.size(), 0.1f);
+  double under = 0.0;
+  double faded = 0.0;
+  double own = 0.0;
+  double bank = 0.0;
+  double at_k = 0.0;
+  double at_2k = 0.0;
+  u32 points = 0;
+  for (int j = 0; j <= 88; ++j) {
+    for (int i = 0; i <= 88; ++i) {
+      const double x = -4.4 + 0.1 * i + 0.013;
+      const double z = -4.4 + 0.1 * j + 0.007;
+      const wref::LiveSample a = wref::live_sample(grid, deep.data(), beds.data(), x, z);
+      REQUIRE(a.wet);
+      REQUIRE(a.share == doctest::Approx(1.0));
+      ++points;
+      const auto over = [&](double d) { return wref::live_depth(a, a.bed + d); };
+      under = std::max(under, std::abs(over(0.04) - a.depth));
+      faded = std::max(faded, std::abs(over(0.075) - (a.depth - 0.05)));
+      for (const double d : {0.1, 0.15})
+        own = std::max(own, std::abs(over(d) - std::max(a.surface - (a.bed + d), 0.0)));
+      at_k = std::max(at_k, std::abs(over(0.0495) - over(0.0505)));
+      at_2k = std::max(at_2k, std::abs(over(0.0995) - over(0.1005)));
+      const wref::LiveSample s = wref::live_sample(grid, shallower.data(), beds.data(), x, z);
+      REQUIRE(s.wet);
+      bank = std::max(bank, wref::live_depth(s, s.bed + 0.125));
+    }
+  }
+  MESSAGE("the fade over " << points << " points: " << under << " m off the state's depth at 0.04, "
+                           << faded << " m off 0.15 at 0.075, " << own
+                           << " m off the ground's own height at 0.1 and 0.15, the bank " << bank
+                           << " m deep; steps of " << at_k << " and " << at_2k
+                           << " m across 1 mm at the bound and twice it");
+  CHECK(points == 89u * 89u);
+  CHECK(under < 1.0e-9);
+  CHECK(faded < 1.0e-9);
+  CHECK(own < 1.0e-9);
+  CHECK(bank == 0.0);
+  CHECK(at_k < 0.002 + 1.0e-9);
+  CHECK(at_2k < 0.002 + 1.0e-9);
+}
+
 // **A thin sheet on the renderer's own ground draws no stripe** (W374, 2026-12-20; the forest's
 // need 208): the twisted ground drawn as the world's ring 0 draws it, 0.5 m quads split on one
 // diagonal, standing up to 6.25 mm over the state's bed, under 3 mm of still water in every cell.
