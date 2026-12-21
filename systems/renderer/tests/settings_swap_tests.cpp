@@ -242,13 +242,16 @@ TEST_CASE("renderer: a renderer swapped to the maps draws what one loaded with t
   CHECK(got.ids == want_off.ids);
   CHECK(got.color == want_off.color);
 
-  // A change that is not the maps' is refused, and the renderer draws on as it was.
-  RenderSettings asked_vertex = asked_off;
-  asked_vertex.raster = RasterMode::Vertex;
-  ResolvedSettings vertex;
-  resolve_settings(asked_vertex, device.features(), &data, vertex);
+  // A change that is not the maps' is refused, and the renderer draws on as it was. The cull's
+  // occlusion pass, because it is a change on every device: the vertex path asked of a device with
+  // no mesh shaders is the path it already draws, a request that changes nothing and is taken.
+  RenderSettings asked_other = asked_off;
+  asked_other.occlusion = !asked_off.occlusion;
+  ResolvedSettings other;
+  resolve_settings(asked_other, device.features(), &data, other);
+  REQUIRE(settings_change(off, other) == SettingsChange::rebuild);
   std::string why;
-  CHECK_FALSE(renderer.request_settings(vertex, &why));
+  CHECK_FALSE(renderer.request_settings(other, &why));
   CHECK_FALSE(why.empty());
   CHECK(renderer.settings_swaps() == 2);
   renderer.destroy();
@@ -303,6 +306,11 @@ TEST_CASE("renderer: a renderer on the vertex path swapped between cascade count
     }
     MESSAGE("vertex path, indexed draw " << csm4.vertex_indexed << ", deform pass "
                                          << csm4.deform_pass);
+    // The round holds what it is for: the pool's pass in the deformed round and not in the plain
+    // one, and the indexed draw wherever the device can make it.
+    REQUIRE(csm4.deform_pass == deform);
+    if (device.features().geometry_shader && device.features().full_draw_index_uint32)
+      REQUIRE(csm4.vertex_indexed);
     REQUIRE(csm4.shadow_cascades == 4);
     REQUIRE(csm2.shadow_cascades == 2);
     REQUIRE(settings_change(csm4, csm2) == SettingsChange::swap);
