@@ -11,7 +11,9 @@
 #include "shadow_fixture.h"
 
 #include <core/json/json.h>
+#include <domain/gfx/cluster_cull.h>
 #include <domain/gfx/device.h>
+#include <domain/gfx/visibility_resolve.h>
 #include <domain/scene_gen/scene_gen.h>
 #include <foundation/io/vfs.h>
 #include <foundation/tunables/tunables.h>
@@ -19,6 +21,7 @@
 #include <systems/renderer/far_forest.h>
 #include <systems/renderer/far_forest_handoff.h>
 #include <systems/renderer/gpu_scene.h>
+#include <systems/renderer/pair_account.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/settings.h>
@@ -93,6 +96,37 @@ TEST_CASE("far forest: the hand-off draws every tile the tail does not, and only
   CHECK(none.hand_over(std::span<const DynamicBlock>(blocks, 3)) == 0);
 }
 
+TEST_CASE("far forest: a stand light's bits are untraced and no cascade, and off is none") {
+  // R412 (renderer.md, "How it casts"): `untraced` is the water surface's bits (S107), never the
+  // rest-pose bit, which with untraced would make the tile a field kind to the cull and the resolve.
+  CHECK(far_stand_policy(FarStandLight::Off) == 0u);
+  const u32 untraced = far_stand_policy(FarStandLight::Untraced);
+  CHECK(untraced == (gfx::k_instance_untraced | (1u << gfx::k_instance_cascade_shift)));
+  CHECK((untraced & gfx::k_instance_shadow_rest) == 0u);
+  CHECK((untraced & gfx::k_instance_uniform_scale) == 0u);
+  // "The 0 nearest": every cascade's cull block names c + 1 >= 1, so a field of 1 keeps it out of
+  // all (cluster_cull.slang, the caster policy's test).
+  const u32 nearest = (untraced & gfx::k_instance_cascade_mask) >> gfx::k_instance_cascade_shift;
+  CHECK(nearest == 1u);
+  CHECK(far_stand_policy(FarStandLight::Statistics) == untraced);
+  // A far tile's mesh is found by the tiles' own run of meshes, never by a name or a search.
+  FarForestData far;
+  CHECK_FALSE(far_forest_mesh(far, 0));
+  for (u32 k = 0; k < 3; ++k) {
+    FarForestTile tile;
+    tile.mesh = 7 + k;
+    tile.instance = 40 + k;
+    far.tiles.push_back(tile);
+  }
+  CHECK_FALSE(far_forest_mesh(far, 6));
+  CHECK(far_forest_mesh(far, 7));
+  CHECK(far_forest_mesh(far, 9));
+  CHECK_FALSE(far_forest_mesh(far, 10));
+  CHECK_FALSE(far_forest_mesh(far, 0xFFFFFFFFu));
+  far.tiles[1].mesh = 99;  // a run with a gap is not trusted past it
+  CHECK_FALSE(far_forest_mesh(far, 8));
+}
+
 #if ENGINE_RENDERER_TESTS_FLORA
 
 namespace {
@@ -157,6 +191,31 @@ void entries(const std::string& ddc, Vector<std::pair<std::string, std::string>>
     out.push_back({e.name, std::move(bytes)});
   }
   std::sort(out.begin(), out.end());
+}
+
+// A tunable set from text for a scope and put back after it (untraced_tests.cpp's): the stand
+// light is read at the load, so the other cases in the binary see the default again.
+struct ScopedTunable {
+  tunables::Tunable* tunable = nullptr;
+  std::string previous;
+  ScopedTunable(const char* name, const std::string& value) {
+    tunable = tunables::find(name);
+    REQUIRE(tunable != nullptr);
+    tunable->append_value(previous);
+    REQUIRE(tunable->set_from_text(value));
+  }
+  ~ScopedTunable() {
+    if (tunable != nullptr) (void)tunable->set_from_text(previous);
+  }
+  ScopedTunable(const ScopedTunable&) = delete;
+  ScopedTunable& operator=(const ScopedTunable&) = delete;
+};
+
+// A streamed load with the far forest on, under `renderer.far_forest.stand_light=<light>`.
+bool load_lit(const test::TempDir& tmp, const char* light, SceneDesc& desc, SceneData& data,
+              std::string& error) {
+  const ScopedTunable stand("renderer.far_forest.stand_light", std::string(light));
+  return load(tmp, tmp.file("ddc"), true, 2, desc, data, error);
 }
 
 }  // namespace
@@ -253,6 +312,74 @@ TEST_CASE(
   CHECK(std::equal(
       again.lod.mesh.vertices.begin(), again.lod.mesh.vertices.end(), one.lod.mesh.vertices.begin(),
       [](const Vec3& p, const Vec3& q) { return p.x == q.x && p.y == q.y && p.z == q.z; }));
+}
+
+TEST_CASE(
+    "far forest: renderer.far_forest.stand_light gives the far tiles their bits at the load, and "
+    "nothing else") {
+  // R412 (renderer.md, "How it casts"). The setting is read once at the load
+  // (`far_forest_tunables`) and carried in `FarForestData::stand_light`; `mesh_caster_policy` is the
+  // one place a far tile's mesh takes bits, read by both the GPU scene's per-mesh policy
+  // (`GpuScene::create`) and the pair accounting, so the two agree by construction.
+  if (!generator_present()) {
+    MESSAGE("no authored generator in this build");
+    return;
+  }
+  const test::TempDir tmp("renderer_far_stand");
+  REQUIRE(tmp.ok());
+  REQUIRE(prepare(tmp));
+  std::string error;
+  SceneDesc off_desc;
+  SceneData off;
+  REQUIRE_MESSAGE(load_lit(tmp, "off", off_desc, off, error), error);
+  SceneDesc lit_desc;
+  SceneData lit;
+  REQUIRE_MESSAGE(load_lit(tmp, "untraced", lit_desc, lit, error), error);
+  REQUIRE(!off.far_forest.empty());
+  REQUIRE(off.far_forest.tiles.size() == lit.far_forest.tiles.size());
+  CHECK(off.far_forest.stand_light == FarStandLight::Off);
+  CHECK(lit.far_forest.stand_light == FarStandLight::Untraced);
+  // The meshes are the same: the setting is a policy, never part of a tile's bytes or key (the
+  // second load read every tile the first wrote).
+  CHECK(lit.far_forest.stats.cache_hits == off.far_forest.stats.tiles);
+  CHECK(lit.pair_count == off.pair_count);
+  REQUIRE(lit.parts.size() == off.parts.size());
+  u32 far_meshes = 0;
+  u64 far_pairs = 0;
+  for (u32 m = 0; m < off.parts.size(); ++m) {
+    CAPTURE(m);
+    const bool far = far_forest_mesh(off.far_forest, m);
+    CHECK(far == far_forest_mesh(lit.far_forest, m));
+    // Off is main's: no far tile takes a bit (it has no species), and no other mesh moves.
+    if (far) {
+      CHECK(mesh_caster_policy(off, m) == 0u);
+      CHECK(mesh_caster_policy(lit, m) == far_stand_policy(FarStandLight::Untraced));
+      ++far_meshes;
+      far_pairs += off.parts[m].cluster_count;
+    } else {
+      CHECK(mesh_caster_policy(lit, m) == mesh_caster_policy(off, m));
+    }
+  }
+  CHECK(far_meshes == off.far_forest.stats.tiles);
+  CHECK(far_pairs == off.far_forest.stats.clusters);
+  // Every far tile's own instance is of its mesh, so the per-mesh policy reaches exactly the tiles.
+  for (const FarForestTile& tile : lit.far_forest.tiles) {
+    REQUIRE(tile.instance < lit.instances.size());
+    CHECK(lit.instances[tile.instance].mesh == tile.mesh);
+  }
+  // The pair accounting counts the tiles' pairs as untraced under the arm, and only then.
+  ResolvedSettings resolved;
+  const PairAccount a_off = account_pairs(off, resolved, nullptr);
+  const PairAccount a_lit = account_pairs(lit, resolved, nullptr);
+  CHECK(a_lit.untraced_pairs == a_off.untraced_pairs + far_pairs);
+  CHECK(a_lit.static_pairs == a_off.static_pairs);
+  CHECK(a_lit.prefix_pairs == a_off.prefix_pairs);
+  // `statistics` is refused by name at the read, never taken as `untraced`.
+  SceneDesc stats_desc;
+  SceneData stats;
+  CHECK_FALSE(load_lit(tmp, "statistics", stats_desc, stats, error));
+  CHECK(error.find("renderer.far_forest.stand_light") != std::string::npos);
+  CHECK(error.find("statistics") != std::string::npos);
 }
 
 // Hostile (T194, fuzzing-design.md's fourth list): a far tile's cache entry ends with a part index
@@ -382,8 +509,10 @@ struct FarView {
   u32 drawn_tiles = 0;
 };
 
+// `posed`, when given, is the frame to draw (R412's view and camera), and the colour is captured
+// with the ids.
 FarView draw(const gfx::Device& device, SceneRenderer& renderer, const SceneData& data,
-             std::span<const std::pair<i32, i32>> held) {
+             std::span<const std::pair<i32, i32>> held, const FrameDesc* posed = nullptr) {
   FarView out;
   std::string error;
   Vector<SceneInstance> tail;
@@ -397,8 +526,10 @@ FarView draw(const gfx::Device& device, SceneRenderer& renderer, const SceneData
   FrameDesc frame;
   frame.camera.position = WorldPos{10.0, 45.0, -230.0};
   frame.camera.target = WorldPos{0.0, 4.0, 0.0};
+  if (posed != nullptr) frame = *posed;
   CaptureChannels channels;
   channels.ids = true;
+  channels.color = posed != nullptr;
   REQUIRE_MESSAGE(renderer.capture(frame, channels, out.frame, &error), error);
   REQUIRE_MESSAGE(renderer.capture(frame, channels, out.frame, &error), error);
   const u32 prefix = data.instances.size();
@@ -492,6 +623,195 @@ TEST_CASE(
   CHECK(everything_held.far_pixels == 0);
   // And with no tile held the far forest draws the four as well.
   CHECK(nothing_held.far_pixels > with_far.far_pixels);
+}
+
+namespace {
+
+// R412's pictures: one load under a stand light, drawn under `raster` with traced shadows in the
+// shadow view (black where the sun's ray is blocked, white where it arrives, grey facing away),
+// the ring holding `held`, from above the forest's edge so the ground between the trees shows.
+struct StandView {
+  bool available = true;
+  std::string why;
+  FarView view;
+  Vector<u32> tile_flags;     // each far tile's instance flags after the hand-offs below
+  Vector<u32> far_instances;  // each far tile's instance
+  u32 prefix = 0;             // the load's instances: the terrain and the far tiles
+};
+
+StandView draw_stand(const gfx::Device& device, const test::TempDir& tmp, const char* light,
+                     RasterMode raster, std::span<const std::pair<i32, i32>> held) {
+  StandView out;
+  std::string error;
+  SceneDesc desc;
+  SceneData data;
+  REQUIRE_MESSAGE(load_lit(tmp, light, desc, data, error), error);
+  REQUIRE(!data.far_forest.empty());
+  RenderSettings settings;
+  settings.raster = raster;
+  settings.shadows = ShadowMode::RayTraced;
+  ResolvedSettings resolved;
+  resolve_settings(settings, device.features(), &data, resolved);
+  const RenderAvailability availability = check_availability(resolved, device.features());
+  if (availability != RenderAvailability::Ok) {
+    out.available = false;
+    out.why = unavailable_reason(availability, device);
+    return out;
+  }
+  GpuScene scene;
+  REQUIRE_MESSAGE(scene.create(device, data, resolved, &error), error);
+  SceneRenderer renderer;
+  SceneRenderer::Desc rdesc;
+  rdesc.width = k_w;
+  rdesc.height = k_h;
+  REQUIRE_MESSAGE(renderer.create(device, scene, resolved, rdesc, &error), error);
+  // Every far tile parked and put back once before the picture: the hand-off's moves must keep the
+  // policy (`place_instances` keeps every bit but the uniform scale's).
+  Vector<std::pair<i32, i32>> all;
+  for (const FarForestTile& tile : data.far_forest.tiles)
+    all.push_back({tile.x, tile.z});
+  Vector<SceneInstance> tail;
+  Vector<DynamicBlock> blocks;
+  REQUIRE_MESSAGE(make_tail(data, std::span<const std::pair<i32, i32>>(all.data(), all.size()),
+                            tail, blocks, error),
+                  error);
+  REQUIRE_MESSAGE(renderer.set_dynamic_instances(
+                      std::span<const SceneInstance>(tail.data(), tail.size()),
+                      std::span<const DynamicBlock>(blocks.data(), blocks.size()), &error),
+                  error);
+  // `draw` hands over `held`, which puts every tile the tail does not hold back at its corner.
+  FrameDesc frame;
+  frame.camera.position = WorldPos{0.0, 160.0, -160.0};
+  frame.camera.target = WorldPos{0.0, 0.0, 0.0};
+  frame.view_mode = static_cast<u32>(gfx::ResolveMode::Shadow);
+  out.view = draw(device, renderer, data, held, &frame);
+  for (const FarForestTile& tile : data.far_forest.tiles) {
+    out.tile_flags.push_back(scene.instance_flags(tile.instance));
+    out.far_instances.push_back(tile.instance);
+  }
+  out.prefix = data.instances.size();
+  renderer.destroy();
+  scene.destroy();
+  return out;
+}
+
+// Terrain pixels: neither nothing, nor a far tile, nor the tail (the terrain is the prefix's one
+// other instance in this scene).
+bool terrain_pixel(const StandView& v, u32 px) {
+  const u32 instance = v.view.frame.ids[u64{px} * k_id_words];
+  if (instance == ~0u || instance >= v.prefix) return false;
+  for (const u32 f : v.far_instances) {
+    if (f == instance) return false;
+  }
+  return true;
+}
+
+}  // namespace
+
+TEST_CASE(
+    "far forest: under stand_light=untraced a far tile casts no traced shadow and is drawn as "
+    "before") {
+  // R412 part 1 (renderer.md, "How it casts"). Under `off` the far tiles are rigid casters, so under
+  // traced shadows their trees darken ground; under `untraced` no light's ray meets them: no ground
+  // pixel is darker than under `off`, some are lifted, and the ids are the same word for word, since
+  // nothing drawn moves. Both arms are one load's scene (the same prefix, the same slots).
+  if (!generator_present()) {
+    MESSAGE("no authored generator in this build");
+    return;
+  }
+  shadow_fixture::Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  const test::TempDir tmp("renderer_far_stand_gpu");
+  REQUIRE(tmp.ok());
+  REQUIRE(prepare(tmp));
+  const std::pair<i32, i32> centre[] = {{-1, -1}, {0, -1}, {-1, 0}, {0, 0}};
+  const StandView off = draw_stand(gpu.device, tmp, "off", RasterMode::Hardware, centre);
+  if (!off.available) {
+    MESSAGE("traced shadows on the hardware raster are unavailable here: " << off.why);
+    return;
+  }
+  const StandView lit = draw_stand(gpu.device, tmp, "untraced", RasterMode::Hardware, centre);
+  REQUIRE(lit.available);
+  // The policy survived the load and two hand-offs: every tile's instance, under each arm.
+  const u32 policy_bits = gfx::k_instance_cascade_mask | gfx::k_instance_untraced |
+                          gfx::k_instance_shadow_rest;
+  REQUIRE(off.tile_flags.size() == lit.tile_flags.size());
+  for (u32 t = 0; t < off.tile_flags.size(); ++t) {
+    CAPTURE(t);
+    CHECK((off.tile_flags[t] & policy_bits) == 0u);
+    CHECK((lit.tile_flags[t] & policy_bits) == far_stand_policy(FarStandLight::Untraced));
+  }
+  // The same scene drawn: the ids, word for word.
+  REQUIRE(off.view.frame.ids.size() == lit.view.frame.ids.size());
+  u32 id_differences = 0;
+  for (u64 w = 0; w < off.view.frame.ids.size(); ++w)
+    id_differences += off.view.frame.ids[w] != lit.view.frame.ids[w] ? 1u : 0u;
+  CHECK(id_differences == 0);
+  CHECK(off.view.far_pixels > 200);
+  CHECK(off.view.far_in_held == 0);
+  // The ground: lifted where a far tree's traced shadow was, never darkened. The terrain is the
+  // load's one other prefix instance; a far tile's own pixels and the tail's are left out.
+  REQUIRE(off.prefix == lit.prefix);
+  u32 ground = 0;
+  u32 dark_off = 0;
+  u32 dark_lit = 0;
+  u32 lifted = 0;
+  u32 darkened = 0;
+  for (u32 px = 0; px < k_w * k_h; ++px) {
+    if (!terrain_pixel(off, px)) continue;
+    ++ground;
+    const u8 a = off.view.frame.color[u64{px} * 4];
+    const u8 b = lit.view.frame.color[u64{px} * 4];
+    dark_off += a == 0 ? 1u : 0u;
+    dark_lit += b == 0 ? 1u : 0u;
+    lifted += a == 0 && b != 0 ? 1u : 0u;
+    darkened += a != 0 && b == 0 ? 1u : 0u;
+  }
+  MESSAGE("ground pixels " << ground << ": shadowed " << dark_off << " under off, " << dark_lit
+                           << " under untraced; lifted " << lifted << ", darkened " << darkened);
+  CHECK(ground > 1000);
+  CHECK(lifted > 0);      // a far tree's traced shadow was there under off
+  CHECK(darkened == 0);   // and taking casters away never adds a shadow
+  CHECK(dark_lit < dark_off);
+}
+
+TEST_CASE("far forest: under stand_light=untraced the ray path's camera rays still meet the tiles") {
+  // R110's contract for an untraced instance, held for the far tiles (R412): on the ray path the
+  // structures are the picture, and `k_cluster_records_untraced_drawn` keeps the tiles' drawn
+  // entries in the chain, so the ids are the `off` arm's word for word and the far trees are there.
+  if (!generator_present()) {
+    MESSAGE("no authored generator in this build");
+    return;
+  }
+  shadow_fixture::Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  const test::TempDir tmp("renderer_far_stand_rt");
+  REQUIRE(tmp.ok());
+  REQUIRE(prepare(tmp));
+  const std::pair<i32, i32> centre[] = {{-1, -1}, {0, -1}, {-1, 0}, {0, 0}};
+  const StandView off = draw_stand(gpu.device, tmp, "off", RasterMode::RayTrace, centre);
+  if (!off.available) {
+    MESSAGE("the ray path is unavailable here: " << off.why);
+    return;
+  }
+  const StandView lit = draw_stand(gpu.device, tmp, "untraced", RasterMode::RayTrace, centre);
+  REQUIRE(lit.available);
+  MESSAGE("ray path far pixels: " << off.view.far_pixels << " under off, " << lit.view.far_pixels
+                                  << " under untraced");
+  CHECK(lit.view.far_pixels > 200);
+  CHECK(lit.view.far_pixels == off.view.far_pixels);
+  CHECK(lit.view.far_in_held == 0);
+  REQUIRE(off.view.frame.ids.size() == lit.view.frame.ids.size());
+  u32 id_differences = 0;
+  for (u64 w = 0; w < off.view.frame.ids.size(); ++w)
+    id_differences += off.view.frame.ids[w] != lit.view.frame.ids[w] ? 1u : 0u;
+  CHECK(id_differences == 0);
 }
 
 #endif
