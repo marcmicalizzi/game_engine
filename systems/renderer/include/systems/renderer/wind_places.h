@@ -162,6 +162,9 @@ struct WindPlacesConfig {
   // **The runners' memory budget** (W297; wind_field.md, "What the runners may hold"), bytes: the
   // GPU scene fills it from `renderer.wind.field_memory_mib`; the default, no bound, is the cases'.
   u64 memory_bytes = ~u64{0};
+  // **The tiles' solve** (W298; wind_field.md, "The solve by multigrid"): the GPU scene fills it
+  // from `renderer.wind.field_multigrid`, off by default; it moves what a runner holds a cell.
+  bool multigrid = false;
   // **The plan as the load sized it** (W297; `size_scene_wind_field`), read during `start` only:
   // where its boxes hash as the start's own and it planned as many tiles, its largest grid is
   // taken and no tile is sized again; else (null, a scene made by hand, boxes moved since) the
@@ -177,6 +180,11 @@ struct WindPlacesConfig {
 // of doubles (W293: 16 bytes a column) are inside the figure on a grid at least twelve layers
 // high and up to 4 bytes a cell over it on one of four; a solve that holds more a cell moves it.
 inline constexpr u64 k_wind_runner_bytes_per_cell = 52;
+// The same for a multigrid solve (W298; wind_field.md, "What a multigrid holds"): the coarser
+// levels' f32 arrays, about 7 bytes a cell of the sector's grid, and the solve's empty border.
+// `wind_field::build_bytes` counts it from the arrays: a grid at least 100 cells across each way
+// and 40 layers high is under the figure, a smaller one a little over it (61.9 at 48 by 30 by 48).
+inline constexpr u64 k_wind_runner_multigrid_bytes_per_cell = 60;
 inline constexpr u32 k_wind_runners_max = 64;
 // `renderer.wind.field_memory_mib`'s default: the default's four runners on the city fixture's
 // largest grid (8.86 million cells, 439 MiB a runner), two at the build's ceiling (793 MiB).
@@ -185,7 +193,8 @@ inline constexpr u32 k_wind_runners_budget_mib = 2048;
 // holds at `largest_sector_cells` each, and never fewer than one (a single runner's peak is bounded
 // by the build's own ceiling, `gfx::k_wind_field_max_sector_cells`). A plan that solves nothing
 // (no box reaches any tile: 0 cells) holds nothing and starts what was asked.
-u32 wind_field_runners(u32 asked, u64 budget_bytes, u64 largest_sector_cells) noexcept;
+u32 wind_field_runners(u32 asked, u64 budget_bytes, u64 largest_sector_cells,
+                       u64 bytes_per_cell = k_wind_runner_bytes_per_cell) noexcept;
 
 // The field's state for one scene: the builds on their workers, the tiles that are there, and what
 // the readers sampled from them.
@@ -238,7 +247,12 @@ class WindPlaces {
   // cut), the largest sector grid of the plan's tiles and a runner's peak bytes from it.
   u32 runners() const noexcept;
   u64 largest_sector_cells() const noexcept { return largest_cells_; }
-  u64 runner_peak_bytes() const noexcept { return largest_cells_ * k_wind_runner_bytes_per_cell; }
+  u64 runner_peak_bytes() const noexcept { return largest_cells_ * runner_bytes_per_cell(); }
+  // What a runner holds a cell, by the solve the field was started with (W298).
+  u64 runner_bytes_per_cell() const noexcept {
+    return config_.multigrid ? k_wind_runner_multigrid_bytes_per_cell
+                             : k_wind_runner_bytes_per_cell;
+  }
   // The tiles the runners have finished, rebuilt ones counted again (read on any thread), and the
   // tiles they have started.
   u32 tiles_built() const noexcept { return tiles_built_.load(std::memory_order_acquire); }

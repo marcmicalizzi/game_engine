@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <span>
 #include <string>
@@ -264,6 +265,54 @@ TEST_CASE("wind_field: a tile whose stop is set gives up at its first sweep") {
   CHECK_FALSE(builder->build(d, tile, nullptr, &error));
   CHECK(error == "the build was stopped");
   CHECK(asked == 1u);
+}
+
+// **A tile by multigrid is the line solve's tile within a step** (W298; wind_field.md, "The solve
+// by multigrid"): the desc's switch reaches every sector's solve, the report counts its cycles and
+// the cells it relaxed, every cell and sector of the tile is within one of the encoding's steps of
+// the line solve's with the gusts the same bytes (the zones', which no solve moves), and the build
+// is the same bytes twice.
+TEST_CASE("wind_field: a tile built by multigrid is the line solve's within one step") {
+  const gfx::WindFieldBuilder* builder = gfx::find_wind_field_builder("field");
+  REQUIRE(builder != nullptr);
+  const gfx::WindFieldBox block{32.0, 32.0, 8.0, 8.0, 1.0, 0.0, 0.0, 12.0};
+  gfx::WindFieldBuildDesc d = block_tile(&block, 1);
+  gfx::WindFieldTile line, cycled, again;
+  gfx::WindFieldBuildReport by_line, by_cycles;
+  std::string error;
+  REQUIRE(builder->build(d, line, &by_line, &error));
+  d.multigrid = true;
+  REQUIRE(builder->build(d, cycled, &by_cycles, &error));
+  REQUIRE(builder->build(d, again, nullptr, &error));
+  REQUIRE(cycled.cells.size() == line.cells.size());
+  u32 stepped = 0, beyond = 0, gusts = 0;
+  for (u32 n = 0; n < line.cells.size(); ++n) {
+    const gfx::WindCell a = line.cells[n], b = cycled.cells[n];
+    const i32 most = std::max({std::abs(i32{a.along} - i32{b.along}),
+                               std::abs(i32{a.across} - i32{b.across}),
+                               std::abs(i32{a.up} - i32{b.up})});
+    stepped += most == 1 ? 1u : 0u;
+    beyond += most > 1 ? 1u : 0u;
+    gusts += a.turbulence != b.turbulence ? 1u : 0u;
+  }
+  u32 without = 0, cycles = 0;
+  for (u32 s = 0; s < gfx::k_wind_place_sectors; ++s) {
+    CHECK(by_line.sector_cycles[s] == 0u);
+    without += by_cycles.sector_cycles[s] == 0u ? 1u : 0u;
+    cycles = std::max(cycles, by_cycles.sector_cycles[s]);
+  }
+  MESSAGE("a 64 m tile, one block: multigrid ", cycles, " cycles at most, ", by_cycles.sweeps_max,
+          " sweeps, ", by_cycles.cell_sweeps, " cells relaxed; line ", by_line.sweeps_max,
+          " sweeps, ", by_line.cell_sweeps, "; cells a step apart ", stepped, ", more than a step ",
+          beyond, " of ", line.cells.size());
+  CHECK(by_line.cell_sweeps > 0u);
+  CHECK(by_cycles.cell_sweeps > 0u);
+  CHECK(by_cycles.capped == 0u);
+  CHECK(without == 0u);
+  CHECK(beyond == 0u);
+  CHECK(gusts == 0u);
+  CHECK(std::memcmp(cycled.cells.data(), again.cells.data(),
+                    cycled.cells.size() * sizeof(gfx::WindCell)) == 0);
 }
 
 // **Each sector says where it is** (W277; wind_field.md, "What a city tile costs"): the report

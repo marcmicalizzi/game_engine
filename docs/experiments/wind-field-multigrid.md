@@ -1,0 +1,35 @@
+# A multigrid for the wind field's mass-consistent step (W298, grounding)
+
+Roadmap W298 (2026-12-21). [The wind field](../subsystems/wind_field.md#the-solve)'s build solves one linear system a sector: Σ c_n (λ_n − λ) = −2 div₀ over a fluid cell's open faces, λ 0 one cell past the open sides and top. W293's line relaxation takes the vertical coupling whole and iterates the horizontal one, and its sweeps still grow with the grid: 80 to 136 on a city's outskirts, 160 to 200 on its core, 194.4 s a core tile. This page holds what is published about solving such a system by multigrid, read before the solve was written, and what was taken from each source. **Nothing here is measured by the engine yet**: the solve is written ([wind_field](../subsystems/wind_field.md#the-solve-by-multigrid)) and not compiled or run; the last section names what will be measured and beside what.
+
+**How each source was read**: **[F]** the paper's text fetched and read; **[A]** its abstract or a search engine's excerpt only; **[N]** not read, named because the others lean on it, and no figure of it is used. Formulas and choices were taken from papers, no code was read. QES-Winds, whose solver is the closest relative, is GPL-3.0, which [ADR-0014](../adr/0014-apache-2-license-and-dependency-policy.md) excludes, and was not opened.
+
+## The sources
+
+**Mandel, Farguell, Kochanski, Mallia and Hilburn 2021**, *Simple finite elements and multigrid for efficient mass-consistent wind downscaling in a coupled fire-atmosphere model*, arXiv:2101.08453, CC BY 4.0 **[F]**. The same variational problem, on eight-node hexahedra with λ at the corners. Its multigrid relaxes vertical lines, the columns ordered red-black across the ground in four groups; coarsens by two across, and up only where the grid's height and the penalty make it worth it (adaptive semicoarsening); interpolates linearly, restricts by the interpolation's transpose, builds the coarse matrices from the two (Galerkin), and takes four smoothing steps a cycle. **Its convergence factor is about 0.28 a cycle**, beside the 0.1 it quotes from Brandt for a Poisson problem on a regular grid. The cycle's kind is not named and no table of iterations is given.
+
+**Dedner, Müller and Scheichl**, *Efficient Multigrid Preconditioners for Atmospheric Flow Simulations at High Aspect Ratio*, arXiv:1408.2981 **[F]** (its licence was not noted; formulas and figures only). The pressure equation of an atmosphere's model, cell-centred, strongly coupled up and weakly across, the shape of the wind field's system. **It coarsens across only** and never up, relaxes whole columns by the Thomas algorithm with no over-relaxation (their ρ is 1), hands the residual down as **the sum of the four fine cells'**, interpolates the correction linearly, and smooths twice before and twice after. It observes **about 0.1 a V-cycle**, "no more than 5 to 7" cycles for five orders of the residual. Why it works it takes from Börm and Hiptmair 2001 (*Numerical Algorithms* 26) **[N]**: for coefficients that factorise into a horizontal and a vertical part, the rate is bounded by that of ordinary multigrid on a family of horizontal problems, one a vertical mode, so the vertical anisotropy leaves the count alone. A wind field with buildings does not factorise, so the bound does not hold there; the smoother and the coarsening are the same.
+
+**Teunissen and Ebert**, *Afivo: a framework for quadtree/octree AMR with shared-memory parallelization and geometric multigrid methods*, arXiv:1701.04329 **[F]** (its licence was not noted). Cell-centred geometric multigrid with red-black relaxation, two sweeps down and two up. It interpolates a cell's correction from **the parent and the next coarse cell on each axis, weights ½, ¼, ¼** in the plane (its 2-1-1 interpolation); each further full cycle takes the residual by about 0.07.
+
+**Not read**: Mohr and Wienands 2004, *Cell-centred multigrid revisited* (**[A]**); Trottenberg, Oosterlee and Schüller 2001, *Multigrid* (**[N]**). The rule that the orders of the interpolation and the restriction together pass the equation's order (2) is remembered as Hemker's and was not found readable: the linear interpolation with a summed residual meets it as remembered, and a constant interpolation would not.
+
+## What was taken
+
+| Choice | Taken | From |
+|---|---|---|
+| Coarsening | by two across each axis until it has one column, never up | Dedner et al.; the roadmap row asks it |
+| Smoother | whole columns, no over-relaxation, coloured by the parity of i + k | both atmosphere papers; two colours are enough for a five-point plan |
+| Sweeps | two before and two after | Dedner et al., Afivo |
+| Restriction | the sum of the fine cells' residuals | Dedner et al. |
+| Interpolation | the parent and the next cell on each axis, ½, ¼, ¼ | Afivo |
+| Coarsest grid | one column, solved whole | the engine's: a column solve is exact, so nothing is left to choose |
+| Cycle | V | Dedner et al. |
+
+**The coarse grids' faces are the engine's own choice**, because no source read says how a cell-centred scheme carries a building's walls down. A coarse face takes the sum of its open fine faces' couplings, times the fine distance over the coarse one between the two cells' centres: with no building that is exactly the equation written again on the coarse cells, and with one, a coarse face is open in proportion to what is open of it. Mandel et al.'s Galerkin product would carry the walls exactly and couples each cell to its diagonal neighbours too, which breaks the two colours and more than doubles the coarse arrays. **What this may cost**: where a coarse cell holds air on both sides of a wall, the correction it hands back is one value for both sides, which the smoother has to take apart; the factor a cycle among buildings may therefore be worse than any figure above, and a bad enough geometry could keep a cycle from converging at all. If it does, the usual mend is to let conjugate gradients carry the cycle as their preconditioner (three more doubles a cell), which is Dedner et al.'s own use of theirs.
+
+## What the figures predict, and what is to be measured
+
+A build's zones leave a largest divergence near 1 over the reference wind and the tolerance is 10⁻⁴, so four orders: 4 cycles at 0.1 a cycle and about 7 at 0.28. A cycle relaxes the build's own grid four times and the coarser ones, a third of its cells together, as often, so 7 cycles relax about 40 grids' worth of cells against the line solve's 160 to 200 on a core tile's sector: **four to five times fewer if the published factor holds**, and near nothing gained on a grid the line solve ends in 32 sweeps. That is arithmetic, not a measurement.
+
+To be measured, each beside the line solve on the same machine in the same hour, with the machine's state: the cycles, the factor a cycle and the cells relaxed on the cases' grids (printed by the cases); the benches `wind_field.tile_direction` and `wind_field.tower_direction` with their `_multigrid` twins; and the city fixture's core and outskirts tiles by the long form, sweeps, cycles, seconds and the zones' share.

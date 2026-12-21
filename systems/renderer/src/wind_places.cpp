@@ -48,6 +48,12 @@ tunables::Int wind_field_keep{
     "The most wind field tiles kept round the eye (W277): only the nearest this many are built, "
     "and a tile past the bound is given back (and built again, to the same bytes, if the eye "
     "returns); read at the field's start"};
+tunables::Bool wind_field_multigrid{
+    "renderer.wind.field_multigrid", false,
+    "A scene's wind field's tiles are solved by multigrid cycles instead of the line relaxation "
+    "(W298): the same tolerance in fewer passes over a sector's grid, each cell within one step of "
+    "the encoding of the line solve's, and 60 bytes a cell a runner instead of 52. Read at the "
+    "field's start"};
 
 std::string field_of(const std::string& path, const char* what) {
   return path + ": sky.wind.field" + what;
@@ -556,9 +562,10 @@ bool WindPlaces::ask_stop(const void* self) {
   return true;
 }
 
-u32 wind_field_runners(u32 asked, u64 budget_bytes, u64 largest_sector_cells) noexcept {
+u32 wind_field_runners(u32 asked, u64 budget_bytes, u64 largest_sector_cells,
+                       u64 bytes_per_cell) noexcept {
   const u32 want = std::clamp(asked, 1u, k_wind_runners_max);
-  const u64 peak = largest_sector_cells * k_wind_runner_bytes_per_cell;
+  const u64 peak = largest_sector_cells * bytes_per_cell;
   if (peak == 0) return want;
   const u64 held = budget_bytes / peak;
   return held >= want ? want : std::max(static_cast<u32>(held), 1u);
@@ -626,6 +633,7 @@ bool WindPlaces::start(const SceneData& data, const WindFieldOptIn& opt_in, std:
     // A release stops every tile under way at its solve's next sweep.
     d.stop = &ask_stop;
     d.stop_context = this;
+    d.multigrid = config.multigrid;  // W298
     centre_x_.push_back(static_cast<f64>(d.corner_x_mm) * 0.001 + 0.5 * d.cell_m * d.nx);
     centre_z_.push_back(static_cast<f64>(d.corner_z_mm) * 0.001 + 0.5 * d.cell_m * d.nz);
   }
@@ -647,7 +655,8 @@ bool WindPlaces::start(const SceneData& data, const WindFieldOptIn& opt_in, std:
     largest_cells_ = wind_plan_largest_cells(
         *builder_, std::span<const gfx::WindFieldBuildDesc>(descs_.data(), descs_.size()));
   const u32 asked = std::clamp(config.workers, 1u, k_wind_runners_max);
-  config_.workers = wind_field_runners(asked, config.memory_bytes, largest_cells_);
+  config_.workers =
+      wind_field_runners(asked, config.memory_bytes, largest_cells_, runner_bytes_per_cell());
   if (config_.workers < asked)
     ENGINE_LOG_WARN(log_renderer, "the wind field starts fewer runners than asked, by its memory",
                     log::field("asked", asked), log::field("started", config_.workers),
@@ -749,6 +758,7 @@ void WindPlaces::runner(void* self_ptr) {
       r.zone_places += one.zone_places;
       r.zone_visits += one.zone_visits;
       r.capped += one.capped;
+      r.cell_sweeps += one.cell_sweeps;
       self.tiles_built_.fetch_add(1u, std::memory_order_acq_rel);
     }
     self.done_cv_.notify_all();
@@ -937,7 +947,8 @@ void GpuScene::wind_places_frame(f64 sky_time_s, f64 world_time_s, const gfx::Wi
     config.keep = static_cast<u32>(wind_field_keep.get());
     config.await_eye = true;
     config.memory_bytes = static_cast<u64>(wind_field_memory_mib.get()) << 20;
-    config.sized = &data_->wind_sized;  // the load's sizing (W297)
+    config.multigrid = wind_field_multigrid.get();  // W298
+    config.sized = &data_->wind_sized;              // the load's sizing (W297)
     if (!read_scene_wind_field(*data_->sky->wind->field, "the scene", opt_in, error) ||
         !wind_places_->start(*data_, opt_in, &error, config))
       wind_places_->fail(error);
