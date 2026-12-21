@@ -62,6 +62,7 @@ bool SceneRenderer::record_frame_steps(gfx::RenderGraph& graph, gfx::BindlessSet
   context.device = device_;
   context.bindless = &bindless;
   context.slot = slot;
+  context.place = places_.write();
   context.frames_in_flight = desc_.frames_in_flight;
   context.frame_index = frame_index;
   for (u32 s = 0; s < frame_step_count_; ++s) {

@@ -75,11 +75,17 @@ class MotionPass {
   // Before the scene writes `indices`' new placements: each one's transform as it stands, for the
   // instances not yet in the table. False once, when the table is full.
   bool note_moves(const GpuScene& scene, std::span<const u32> indices);
-  void prepare(const Frame& frame, const ViewSet& views, const GpuScene& scene);
+  // `places` is the renderer's (frame_places.h): the place this recording's tables were written
+  // in, and whether last frame's may be read.
+  void prepare(const Frame& frame, const ViewSet& views, const GpuScene& scene,
+               const FramePlaces& places);
   // The pool pass's block for its second write: `current` with last frame's inputs and the second
-  // pool. With no last frame to read (the first frame, one frame in flight, a table change) the
-  // inputs are this frame's, and a deformed vertex's motion is its instance's and the camera's.
+  // pool. With no last frame to read (the first frame, as many frames in flight as places, a table
+  // change, a recording before this one that was never submitted) the inputs are this frame's, and
+  // a deformed vertex's motion is its instance's and the camera's.
   gfx::DeformParams previous(const gfx::DeformParams& current) const noexcept;
+  // Whether the last prepared recording's second write is given last frame's deform table.
+  bool reads_last_inputs() const noexcept { return prev_inputs_; }
   void record(gfx::CommandList cb, const gfx::ComputePipeline& pipeline, gfx::GpuTimer& timer,
               u32 slot) const;
 
@@ -156,6 +162,7 @@ class MotionPass {
   struct Last {
     bool valid = false;
     u32 slot = 0;
+    FramePlace place;  // the place its tables were written in
     WorldPos eye{};
     gfx::FrameEye gpu_eye;
     Mat4 view_proj[k_max_views];  // un-offset

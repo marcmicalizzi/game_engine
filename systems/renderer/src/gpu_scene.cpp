@@ -2965,8 +2965,8 @@ bool GpuScene::upload_geometry(const ResolvedSettings& resolved, std::string* er
         if (i < water_surface_of_.size() && water_surface_of_[i] != ~0u)
           desc.joints =
               water_surfaces_.address + u64{water_surface_of_[i]} * sizeof(gfx::WaterSurface);
-        if (water_live) {  // W192: slot 0's copy of its grid; a frame names its own slot's
-          desc.cache = water_live_grid_address(0, water_live_of[i]);
+        if (water_live) {  // W192: place 0's copy of its grid; a frame names its own place's
+          desc.cache = water_live_grid_address(place_at(0), water_live_of[i]);
           water_live_deforms_[water_live_of[i]] = deform_descs_.size();
         }
         water_deforms_.push_back(deform_descs_.size());
@@ -3320,7 +3320,7 @@ void GpuScene::set_static_weights(std::span<const f32> weights) {
   // Every slot, not just the current one: the static weights are the scene's, so a slot the frame
   // loop has not reached yet must already hold them rather than the previous character's.
   for (u32 slot = 0; slot < k_joint_slots; ++slot) {
-    f32* region = morph_weight_slot(slot);
+    f32* region = morph_weight_slot(place_at(slot));
     for (u32 d = 0; d < deform_descs_.size(); ++d) {
       const u32 first = deform_descs_[d].first_channel;
       const u32 count = deform_descs_[d].channel_count;
@@ -3363,7 +3363,7 @@ bool GpuScene::set_instance_static_weights(u32 instance, std::span<const f32> we
   // Every slot, as `set_static_weights` writes them: a slot the frame loop has not reached yet
   // must already hold the new shape. Only this entry's static half; every other instance keeps its.
   for (u32 slot = 0; slot < k_joint_slots; ++slot) {
-    f32* statics = morph_weight_slot(slot) + u64{d} * 2 * morph_channel_count_;
+    f32* statics = morph_weight_slot(place_at(slot)) + u64{d} * 2 * morph_channel_count_;
     for (u32 c = 0; c < channels; ++c)
       statics[c] = c < weights.size() ? weights[c] : 0.0f;
   }
@@ -3475,40 +3475,46 @@ bool GpuScene::make_water_live(Vector<u32>& live_of, std::string* error) {
   return true;
 }
 
-// Each slot's copy of a live record names that slot's copy of its grid. The copies are written here,
-// with the table; a skinned or morphed frame rewrites its records from the static table, whose live
-// record names slot 0's grid, and the frame's recording puts its own slot's grid back in each
-// (scene_renderer.cpp), so every slot reads its own (water.md, "A body drawn from the live
-// state").
+// Each place's copy of a live record names that place's copy of its grid (frame_places.h). The
+// copies are written here, with the table; a skinned or morphed frame rewrites its records from the
+// static table, whose live record names place 0's grid, and the frame's recording puts its own
+// place's grid back in each (scene_renderer.cpp), so every place reads its own (water.md, "A body
+// drawn from the live state").
 void GpuScene::stamp_water_live_slots() noexcept {
   if (deform_frames.mapped == nullptr) return;
-  for (u32 slot = 0; slot < k_joint_slots; ++slot) {
+  for (u32 p = 0; p < k_joint_slots; ++p) {
     for (u32 k = 0; k < water_live_deforms_.size(); ++k) {
       const u32 d = water_live_deforms_[k];
-      if (d < deform_capacity_) deform_frame(slot)[d].cache = water_live_grid_address(slot, k);
+      if (d >= deform_capacity_) continue;
+      deform_frame(place_at(p))[d].cache = water_live_grid_address(place_at(p), k);
     }
   }
 }
 
-u64 GpuScene::water_live_grid_address(u32 slot, u32 k) const noexcept {
-  if (k >= water_live_load_.size() || slot >= k_joint_slots) return 0;
+u64 GpuScene::water_live_grid_address(FramePlace place, u32 k) const noexcept {
+  if (k >= water_live_load_.size()) return 0;
   return water_live_grids_.address +
-         (u64{slot} * water_live_load_.size() + k) * sizeof(gfx::WaterLiveGrid);
+         (u64{place.index()} * water_live_load_.size() + k) * sizeof(gfx::WaterLiveGrid);
 }
 
-bool GpuScene::set_water_live_source(u32 k, u64 state, u64 bed, u32 slot,
+bool GpuScene::set_water_live_source(u32 k, u64 state, u64 bed, FramePlace place,
                                      f32 dry_depth_m) const noexcept {
   if (k >= water_live_load_.size() || water_live_grids_.mapped == nullptr) return false;
-  if (slot != ~0u && slot >= k_joint_slots) return false;
   gfx::WaterLiveGrid grid = water_live_load_[k];
   grid.state = state != 0 ? state : water_live_zero_.address;
   grid.bed = bed != 0 ? bed : water_live_zero_.address;
   if (dry_depth_m >= 0.0f) grid.dry_depth_m = dry_depth_m;
   auto* copies = static_cast<gfx::WaterLiveGrid*>(water_live_grids_.mapped);
-  for (u32 s = 0; s < k_joint_slots; ++s) {
-    if (slot == ~0u || s == slot) copies[u64{s} * water_live_load_.size() + k] = grid;
-  }
+  copies[u64{place.index()} * water_live_load_.size() + k] = grid;
   return true;
+}
+
+// A stand-in set once between frames: every place's copy.
+bool GpuScene::set_water_live_source(u32 k, u64 state, u64 bed) const noexcept {
+  bool set = true;
+  for (u32 p = 0; p < k_joint_slots; ++p)
+    set = set_water_live_source(k, state, bed, place_at(p)) && set;
+  return set;
 }
 
 void GpuScene::set_water_live_reads(const gfx::RenderGraph* graph, gfx::RgBuffer state,
@@ -3718,7 +3724,7 @@ void GpuScene::put_deform_record(u32 index, const gfx::DeformDesc& desc) noexcep
   // frame's copy, which a skinned frame's rewrite of its own never reached (renderer.md).
   if (deform_frames.mapped != nullptr) {
     for (u32 slot = 0; slot < k_joint_slots; ++slot)
-      deform_frame(slot)[index] = desc;
+      deform_frame(place_at(slot))[index] = desc;
   }
 }
 
@@ -3755,7 +3761,7 @@ bool GpuScene::make_deform_tables(bool frames, std::string* error) {
       const u64 room = u64{deform_capacity_} * sizeof(gfx::DeformDesc);
       ENGINE_ASSERT(deform_frames.size >= room * k_joint_slots, "the copies hold the capacity");
       for (u32 slot = 0; slot < k_joint_slots; ++slot)
-        std::memcpy(deform_frame(slot), deform_descs_.data(), used < room ? used : room);
+        std::memcpy(deform_frame(place_at(slot)), deform_descs_.data(), used < room ? used : room);
     }
     stamp_water_live_slots();
     return true;
@@ -3766,7 +3772,7 @@ bool GpuScene::make_deform_tables(bool frames, std::string* error) {
     return false;
   }
   for (u32 slot = 0; slot < k_joint_slots; ++slot) {
-    if (used > 0) std::memcpy(deform_frame(slot), deform_descs_.data(), used);
+    if (used > 0) std::memcpy(deform_frame(place_at(slot)), deform_descs_.data(), used);
   }
   stamp_water_live_slots();
   return true;

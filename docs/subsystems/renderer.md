@@ -8611,7 +8611,7 @@ of each and is not built. The alternative R419 named, last frame's table kept in
 own as the moved table is, costs a second `memcpy` of every bone matrix a frame and a second set
 of regions, and cannot reach a host's depth planes without copying those too.
 
-**After a change.** A renderer made again (a settings change that rebuilds, a device lost) starts
+**After a change.** A renderer made again (a settings change that rebuilds) starts
 at the first place with nothing committed, and its first frame reads no last frame; the regions
 keep whatever an older renderer wrote and no frame of that renderer is left on the card
 (`destroy` waits). A settings change swapped at a frame's boundary (`adopt_settings_swap`,
@@ -8674,7 +8674,7 @@ frame before it measures zero; a rigid instance moved and scaled follows its two
 the same, and stands still a frame later; a deformed surface (the procedural deformer) through the
 two pools matches the still scene's vectors with its clock held, moves when the clock does and
 stops when it does not; and, with two frames in flight over three frames so each reads last frame's
-inputs out of another region (the table's the other slot's, the poses' the ring's last), a skinned bar that bends further and steps each frame
+inputs out of another region (the table's the place before, the poses' the ring's last), a skinned bar that bends further and steps each frame
 (the bones and the moved table together, on the mesh path and again on the vertex tier's indexed
 draw) and a young palm swaying in a wind, each against its deformer's CPU mirror (`anim::skin_positions`;
 `gfx::flora_bend` over the poses `flora_pose_instances` gives a tree laid out as `GpuScene` lays
@@ -8682,7 +8682,20 @@ it out): 0.0032 px and 0.0024 px at worst under vectors of 4 px. Those captures 
 each frame, so they cannot see a region rewritten under a frame still on it; the pose ring is held
 by bookkeeping instead, which no clock decides (T383): over eight frames of the palm with two in
 flight, the region a frame writes is neither the one the frame before it poses from nor the one
-its second write reads as last frame's.
+its second write reads as last frame's. **The frame's place** (R419) is held the same way, and
+first with no device: over every pattern of failed recordings in twelve, at one, two and three
+frames in flight, no recording writes a region a frame on the card was told to read as its own or
+as last frame's, where the same model by frame slot does at two and at three ("frame places: no
+recording writes a region a frame on the card was told to read"); a failed recording is written
+again where it was, and three frames in flight are never handed last frame's place; and a place
+is no integer, so a table's region asked for by a frame slot does not compile (the `static_assert`s
+beside them). On a device, the bytes a recording writes on the host are compared with the place
+the renderer named: the skinned bar's bone matrices over eight frames at two and at three frames
+in flight ("motion: no frame in flight rewrites the bones last frame's are read from", which also
+holds that the second write is given last frame's table at two and never at three), and in
+`systems/water`'s `lifted_tail_tests.cpp` one lifted pool's clock words in the deform table
+("water: no frame in flight rewrites the lifted body's clock last frame's is read from"): each
+frame's write lands in the named region and in neither of the two regions before it.
 
 ## Sampling over time: the accumulation
 

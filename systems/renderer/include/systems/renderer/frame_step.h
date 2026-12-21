@@ -46,6 +46,7 @@
 // `frames_in_flight` frames of its time land in `unbucketed`, not in `frame_steps`.
 
 #include <core/base/types.h>
+#include <systems/renderer/frame_places.h>
 
 #include <string>
 
@@ -76,6 +77,13 @@ struct FrameStepContext {
   // (its staging, its read-back) are one per slot, written while the slot's previous frame is known
   // to be done — `begin_frame` waited for it.
   u32 slot = 0;
+  // The frame's place (frame_places.h; renderer.md, "The frame's place"): what a step hands the
+  // scene for the frame's passes to read (`GpuScene::set_water_live_source`), and any host-visible
+  // region of its own those passes reach through it, is kept by place and never by slot — the next
+  // frame's second pool write reads this recording's as last frame's, and by slot the frame after
+  // would be writing it (R419, R420). The same in every call of one recording; a recording that
+  // fails is handed the same place again.
+  FramePlace place;
   u32 frames_in_flight = 0;
   u64 frame_index = 0;  // `FrameDesc::frame_index`: the same in every recording of one frame
 };

@@ -44,6 +44,7 @@
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/flora_poser.h>
 #include <systems/renderer/flora_water.h>
+#include <systems/renderer/frame_places.h>
 #include <systems/renderer/micromap_cache.h>
 #include <systems/renderer/pair_account.h>
 #include <systems/renderer/place_bytes.h>
@@ -147,9 +148,10 @@ inline constexpr u32 k_vertex_index_budget = 1u << 20;
 // used it, so N regions make the host write safe against N frames in flight with no barrier and
 // no staging copy. Three rather than two so a renderer created with three frames in flight fits;
 // `SceneRenderer::create` refuses more than this rather than overrunning the buffer. **That holds
-// only for the frame's own reads** (T383): a region the *next* frame reads too (the motion pass's
-// last frame) is rewritten by the frame after, under the reader, so it rotates (`flora_frame`).
+// only for the frame's own reads** (T383, R419): a region the *next* frame reads too (the motion
+// pass's last frame) is taken by the frame's place, never its slot (frame_places.h).
 inline constexpr u32 k_joint_slots = 3;
+static_assert(FramePlaces::k_places == k_joint_slots, "a place-keyed table has a region a place");
 
 // **The tail's trees' first room** (renderer.md, "Streamed trees sway"): records and parts a
 // dynamic scene with trees reserves past the load's before any tile arrives, grown half as much
@@ -1089,9 +1091,9 @@ class GpuScene {
   //
   // The renderer's half of docs/subsystems/animation.md's contract. A frame hands over one
   // contiguous span of `anim::JointMatrix` and one `InstanceJoints` per instance; the frame
-  // copies the span into this slot's region of `joints` with **one memcpy**, rewrites this
-  // slot's copy of the deform table so each skinned instance's `DeformDesc::joints` points into
-  // that region, and passes the slot's table address to the pool pass through
+  // copies the span into its place's region of `joints` with **one memcpy**, rewrites that
+  // place's copy of the deform table so each skinned instance's `DeformDesc::joints` points into
+  // that region, and passes the place's table address to the pool pass through
   // `gfx::DeformParams::deform`. Nothing is allocated and nothing is uploaded per instance.
   //
   // **Why there are two deform tables.** `MeshDesc::deform` is baked into an array uploaded once,
@@ -1099,8 +1101,8 @@ class GpuScene {
   // `pool_offset` alone, which never changes. Only `joints` and `joint_count` change per frame,
   // and only `deform.slang` reads them, through a push constant. So the static table stays
   // exactly what it was (device-local, written once, what a non-skinned `--deform` run uses) and
-  // the per-frame one is a separate host-visible buffer with a region per slot. A skinned scene
-  // therefore has no host write racing a device read, and a rigid one has no second table at all.
+  // the per-frame one is a separate host-visible buffer with a region per place (frame_places.h:
+  // the next frame's second pool write reads it as last frame's, so never per frame slot, R419).
   bool skinned() const noexcept { return skinned_; }
   // **The water bodies the pool lifts** (S100; water.md, "The mesh"): their deform records, whose
   // clock and tide words a frame writes into its own copy of the table (`deform_frame`).
@@ -1110,7 +1112,7 @@ class GpuScene {
   }
   // **The bodies drawn from a live state** (W192; water.md, "A body drawn from the live state"):
   // a body whose shape is a grid has a water record whose `cache` word names its
-  // `gfx::WaterLiveGrid`, one copy per frame slot in a host-visible buffer, so a host can name each
+  // `gfx::WaterLiveGrid`, one copy per frame place in a host-visible buffer, so a host can name each
   // recording's state copy without racing a frame in flight. Until a source is set the grid reads
   // a zero bed and a zero depth, which is dry everywhere: every vertex parked under the datum.
   // `water_live_deforms()[k]` is live body k's record; its `water_live_instance(k)` its instance.
@@ -1121,24 +1123,25 @@ class GpuScene {
   u32 water_live_instance(u32 k) const noexcept {
     return k < water_live_instances_.size() ? water_live_instances_[k] : ~0u;
   }
-  // Slot `slot`'s copy of live body k's grid, for that slot's copy of the record.
-  u64 water_live_grid_address(u32 slot, u32 k) const noexcept;
-  // The same for deform record `d`: its slot's grid when `d` is a live body's record, else 0 (a
-  // frame that rewrites its records from the static table puts each slot's grid back by it).
-  u64 water_live_cache(u32 slot, u32 d) const noexcept {
+  // Place `place`'s copy of live body k's grid, for that place's copy of the record.
+  u64 water_live_grid_address(FramePlace place, u32 k) const noexcept;
+  // The same for deform record `d`: its place's grid when `d` is a live body's record, else 0 (a
+  // frame that rewrites its records from the static table puts each place's grid back by it).
+  u64 water_live_cache(FramePlace place, u32 d) const noexcept {
     for (u32 k = 0; k < water_live_deforms_.size(); ++k)
-      if (water_live_deforms_[k] == d) return water_live_grid_address(slot, k);
+      if (water_live_deforms_[k] == d) return water_live_grid_address(place, k);
     return 0;
   }
   // Live body k reads `state` (plane 0 of a copy: nx * nz f32 depths) and `bed` (nx * nz f32 above
-  // the grid's datum) in frame slot `slot`'s recordings, or in every slot's with `~0u` (a stand-in
+  // the grid's datum) in the recordings of frame place `place` (a frame step's
+  // `FrameStepContext::place`, never its slot: R419), or, without one, in every place's (a stand-in
   // set once between frames). Both addresses must outlive the recordings that read them; 0 for
-  // either goes back to the zero buffer. False past the live bodies.
-  // Const because it writes only the grids' host-visible copies, which a const scene's renderer
-  // hands a host (`SceneRenderer::scene`).
+  // either goes back to the zero buffer. False past the live bodies. Const because it writes only
+  // the grids' host-visible copies, which a const scene's renderer hands a host.
   // `dry_depth_m` at or above zero replaces the grid's dry depth with the state's own.
-  bool set_water_live_source(u32 k, u64 state, u64 bed, u32 slot = ~0u,
+  bool set_water_live_source(u32 k, u64 state, u64 bed, FramePlace place,
                              f32 dry_depth_m = -1.0f) const noexcept;
+  bool set_water_live_source(u32 k, u64 state, u64 bed) const noexcept;
   // **The state's barrier** (W192): the state and bed as `graph` imported them this recording, which
   // the pool pass declares as reads so the graph orders it after the step that wrote them, not by
   // the luck of a global barrier. Cleared by naming another graph; none for a stand-in source.
@@ -1197,23 +1200,24 @@ class GpuScene {
     return {deform_descs_.data(), deform_descs_.size()};
   }
   u64 joint_bytes() const noexcept { return u64{max_joints_} * sizeof(anim::JointMatrix); }
-  anim::JointMatrix* joint_slot(u32 slot) noexcept {
-    return static_cast<anim::JointMatrix*>(joints.mapped) + u64{slot} * max_joints_;
+  anim::JointMatrix* joint_slot(FramePlace place) noexcept {
+    return static_cast<anim::JointMatrix*>(joints.mapped) + u64{place.index()} * max_joints_;
   }
-  u64 joint_slot_address(u32 slot) const noexcept {
-    return joints.address + u64{slot} * joint_bytes();
+  u64 joint_slot_address(FramePlace place) const noexcept {
+    return joints.address + u64{place.index()} * joint_bytes();
   }
   // Whether the scene has a **per-frame** copy of the deform table. Skinning forces one (the bone
   // matrices are per frame) and so do morph channels (the pose weights are), and a frame writes
   // it and passes its address instead of the scene's static one.
   bool has_frame_table() const noexcept { return deform_frames.mapped != nullptr; }
-  // A region a slot, `deform_capacity()` entries apart: the entries a scene read whole has, and
+  // A region a place, `deform_capacity()` entries apart: the entries a scene read whole has, and
   // room past them for a streamed world's trees (renderer.md, "Streamed trees sway").
-  gfx::DeformDesc* deform_frame(u32 slot) noexcept {
-    return static_cast<gfx::DeformDesc*>(deform_frames.mapped) + u64{slot} * deform_capacity_;
+  gfx::DeformDesc* deform_frame(FramePlace place) noexcept {
+    return static_cast<gfx::DeformDesc*>(deform_frames.mapped) +
+           u64{place.index()} * deform_capacity_;
   }
-  u64 deform_frame_address(u32 slot) const noexcept {
-    return deform_frames.address + u64{slot} * deform_capacity_ * sizeof(gfx::DeformDesc);
+  u64 deform_frame_address(FramePlace place) const noexcept {
+    return deform_frames.address + u64{place.index()} * deform_capacity_ * sizeof(gfx::DeformDesc);
   }
   u32 deform_capacity() const noexcept { return deform_capacity_; }
   // The load's entries: the ones a morph weight, a joint run or a static cache can belong to. A
@@ -1581,12 +1585,12 @@ class GpuScene {
   // One frame slot's weights region: `2 * morph_channel_count()` floats per deform entry, the
   // static half first. The frame writes the pose half from `FrameDesc::morph_weights` and leaves
   // the static half alone, which is what makes a weights change a *scene* event.
-  f32* morph_weight_slot(u32 slot) noexcept {
-    return static_cast<f32*>(morph_weights.mapped) + u64{slot} * morph_weight_floats();
+  f32* morph_weight_slot(FramePlace place) noexcept {
+    return static_cast<f32*>(morph_weights.mapped) + u64{place.index()} * morph_weight_floats();
   }
   u64 morph_weight_floats() const noexcept { return u64{load_deforms_} * 2 * morph_channel_count_; }
-  u64 morph_weight_slot_address(u32 slot) const noexcept {
-    return morph_weights.address + u64{slot} * morph_weight_floats() * sizeof(f32);
+  u64 morph_weight_slot_address(FramePlace place) const noexcept {
+    return morph_weights.address + u64{place.index()} * morph_weight_floats() * sizeof(f32);
   }
   // True while a static weights change has not yet been written into every instance's cache. The
   // frame clears it by dispatching `deform_cache_main` once per cached instance.

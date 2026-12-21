@@ -577,11 +577,12 @@ bool record_step(const renderer::FrameStepContext& context, void* user, std::str
   State& state = *static_cast<State*>(user);
   if (!state.water.record(*context.graph, context.timer, k_zone, context.slot, error)) return false;
   // W192 (water.md, "A body drawn from the live state"): the body's grid reads this recording's
-  // current copy, and the pool pass declares the step's buffers as reads.
+  // current copy, and the pool pass declares the step's buffers as reads. The grid's copy is the
+  // frame's place's, never the slot's (R419): the next frame reads it as last frame's.
   if (state.body != ~0u && state.renderer != nullptr) {
     const water_live::StateView view = state.water.reader(*context.graph);
     const renderer::GpuScene& scene = state.renderer->scene();
-    scene.set_water_live_source(state.body, view.state_address, view.bed_address, context.slot,
+    scene.set_water_live_source(state.body, view.state_address, view.bed_address, context.place,
                                 water_live::StepParams{}.dry_depth_m);  // the solver's default
     scene.set_water_live_reads(context.graph, view.state, view.bed);
   }
@@ -665,14 +666,14 @@ bool record_look(const renderer::FrameStepContext& context, void* user, std::str
     if (body == ~0u) continue;
     if (s.tiles->awake(t)) ++owed;
     if (!s.bodies.drawn(t)) {
-      (void)scene.set_water_live_source(body, 0, 0, context.slot);
+      (void)scene.set_water_live_source(body, 0, 0, context.place);
       continue;
     }
     const gfx::BufferResource& depth = s.look_depth[t * renderer::k_joint_slots + context.slot];
     s.bodies.depths(*s.tiles, t,
                     {static_cast<f32*>(depth.mapped),
                      usize{water_live::k_tile_cells} * water_live::k_tile_cells});
-    (void)scene.set_water_live_source(body, depth.address, s.look_bed[t].address, context.slot,
+    (void)scene.set_water_live_source(body, depth.address, s.look_bed[t].address, context.place,
                                       dry);
     ++live;
   }

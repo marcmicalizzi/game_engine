@@ -95,14 +95,15 @@ struct Rig {
   SceneRenderer renderer;
   std::string error;
 
-  bool build(const gfx::Device& device, const SceneDesc& desc, const RenderSettings& settings) {
+  bool build(const gfx::Device& device, const SceneDesc& desc, const RenderSettings& settings,
+             u32 in_flight = 2) {
     if (!load_scene(desc, data, error)) return false;
-    return finish(device, settings);
+    return finish(device, settings, in_flight);
   }
 
   // The same from a `SceneData` the caller filled in itself (the skinned bar), with two frames in
-  // flight: the motion pass's "last frame" is the other slot's inputs.
-  bool finish(const gfx::Device& device, const RenderSettings& settings) {
+  // flight unless asked: the motion pass's "last frame" is the place before this frame's.
+  bool finish(const gfx::Device& device, const RenderSettings& settings, u32 in_flight = 2) {
     resolve_settings(settings, device.features(), &data, resolved);
     const RenderAvailability availability = check_availability(resolved, device.features());
     if (availability != RenderAvailability::Ok) {
@@ -113,7 +114,7 @@ struct Rig {
     SceneRenderer::Desc rd;
     rd.width = k_width;
     rd.height = k_height;
-    rd.frames_in_flight = 2;
+    rd.frames_in_flight = in_flight;
     return renderer.create(device, scene, resolved, rd, &error);
   }
 };
@@ -1023,6 +1024,127 @@ TEST_CASE("motion: a walking skinned actor's pixels follow its bones and its ste
   }
   walking_actor(gpu.device, RasterMode::Hardware);
   walking_actor(gpu.device, RasterMode::Vertex);
+}
+
+// ---- R419: the tables a later frame reads are addressed by the frame's place ------------------
+//
+// The motion captures above wait for the card each frame, so they can never see a region written
+// under a frame still on it, and a case that tried to catch the race by timing would be the flake
+// it is meant to prevent. These hold the bookkeeping the race follows from, which no clock
+// decides: which bytes a recording writes on the host, against which the frames that could still
+// be on the card were told to read. `GpuScene::joints`, `deform_frames` and `morph_weights` are
+// host-visible, so a recording's write is seen as the regions whose bytes changed.
+
+// A place-keyed table hands a region over for a place and for nothing an integer converts to: the
+// call with a frame slot does not compile. (Written as concepts: an ill-formed call outside a
+// template is an error, not false.)
+template <class S, class P>
+concept names_table_region = requires(S& s, P p) {
+  s.deform_frame(p);
+  s.deform_frame_address(p);
+  s.joint_slot(p);
+  s.joint_slot_address(p);
+  s.morph_weight_slot(p);
+  s.morph_weight_slot_address(p);
+  s.water_live_grid_address(p, 0u);
+  s.water_live_cache(p, 0u);
+};
+template <class S, class P>
+concept sets_live_source = requires(const S& s, P p) {
+  s.set_water_live_source(0u, u64{0}, u64{0}, p);
+};
+static_assert(names_table_region<GpuScene, FramePlace>);
+static_assert(!names_table_region<GpuScene, u32>);
+static_assert(sets_live_source<GpuScene, FramePlace>);
+static_assert(!sets_live_source<GpuScene, u32>);
+
+namespace {
+
+// The regions of a place-keyed buffer (`FramePlaces::k_places` of `region` bytes each) in which
+// any byte differs from the copy in `before`, a bit a region.
+u32 regions_written(const gfx::BufferResource& buffer, u64 region, const Vector<u8>& before) {
+  const u8* now = static_cast<const u8*>(buffer.mapped);
+  u32 bits = 0;
+  for (u32 p = 0; p < FramePlaces::k_places; ++p) {
+    if (std::memcmp(now + p * region, before.data() + p * region, region) != 0) bits |= 1u << p;
+  }
+  return bits;
+}
+
+// The places `recordings` recordings write, the first of them `first`, a bit a place.
+u32 places_told(FramePlace first, u64 recordings) {
+  u32 bits = 0;
+  for (u64 r = 0; r < recordings && r < FramePlaces::k_places; ++r)
+    bits |= 1u << ((first.index() + static_cast<u32>(r)) % FramePlaces::k_places);
+  return bits;
+}
+
+// The skinned bar bending further each frame for `k_frames` frames at `in_flight` frames in
+// flight. Each frame's write of the bone matrices lands in the region of the place the renderer
+// said it would write, and with one recording a frame that is neither of the two regions before
+// it. At two in flight the second write is given last frame's table; at three it is not.
+void bones_by_place(const gfx::Device& device, u32 in_flight) {
+  CAPTURE(in_flight);
+  ScopedTunable inputs("renderer.reconstruction.inputs", "true");
+  SkinnedBar bar;
+  build_skinned_bar(bar);
+  Rig rig;
+  REQUIRE_MESSAGE(make_bar_scene(bar, 1.0f, rig.data, rig.error), rig.error);
+  REQUIRE_MESSAGE(rig.finish(device, plain_settings(), in_flight), rig.error);
+  REQUIRE(rig.resolved.deform_pass);
+  REQUIRE(rig.renderer.frames_in_flight() == in_flight);
+  REQUIRE(rig.scene.skinned());
+  REQUIRE(rig.scene.joints.mapped != nullptr);
+  const u64 region = rig.scene.joint_bytes();
+  MESSAGE("bone matrices: " << region << " bytes a region, " << rig.scene.joints.size
+                            << " in the buffer; deform table " << rig.scene.deform_frames.size);
+  const InstanceJoints runs[1] = {{0u, 2u}};
+  const Camera camera =
+      orbit_camera_at(rig.data.center, rig.data.radius, 30.0f, radians(90.0f), k_orbit_pitch);
+  constexpr u32 k_frames = 8;
+  u32 written[k_frames] = {};
+  u64 recordings[k_frames] = {};
+  Vector<u8> before(region * FramePlaces::k_places);
+  u32 held = 0;
+  for (u32 k = 0; k < k_frames; ++k) {
+    CAPTURE(k);
+    Vector<anim::JointMatrix> matrices;
+    bar_matrices(bar, 5.0f + 4.0f * static_cast<f32>(k), matrices);
+    FrameDesc frame;
+    frame.camera = camera;
+    frame.joints = std::span<const anim::JointMatrix>(matrices.data(), matrices.size());
+    frame.instance_joints = std::span<const InstanceJoints>(runs, 1);
+    frame.frame_index = k;
+    frame.history_reset = k == 0;
+    std::memcpy(before.data(), rig.scene.joints.mapped, before.size());
+    const FramePlace told = rig.renderer.frame_places().write();
+    const u64 commits = rig.renderer.frame_places().commits();
+    std::string why;
+    REQUIRE_MESSAGE(rig.renderer.render_offscreen(frame, &why), why);
+    recordings[k] = rig.renderer.frame_places().commits() - commits;
+    REQUIRE(recordings[k] >= 1);
+    written[k] = regions_written(rig.scene.joints, region, before);
+    // Where the renderer said the recordings would write, and nowhere else: by the place.
+    CHECK(written[k] == places_told(told, recordings[k]));
+    if (k >= 1) CHECK(rig.renderer.motion_reads_last_inputs() == (in_flight < 3));
+    if (k < 2 || recordings[k] != 1 || recordings[k - 1] != 1 || recordings[k - 2] != 1) continue;
+    CHECK((written[k] & written[k - 1]) == 0u);  // what the frame in flight reads as its own
+    CHECK((written[k] & written[k - 2]) == 0u);  // and what its second write reads as last frame's
+    ++held;
+  }
+  CHECK(held >= 4u);  // a frame is one recording once the first frames' growth is over
+}
+
+}  // namespace
+
+TEST_CASE("motion: no frame in flight rewrites the bones last frame's are read from") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  bones_by_place(gpu.device, 2);
+  bones_by_place(gpu.device, 3);
 }
 
 #if ENGINE_RENDERER_TESTS_FLORA
