@@ -317,6 +317,7 @@ water open_seam_scene_tests.cpp 10  # b98-msvc-debug
 water wet_ground_scene_tests.cpp 10  # b98-msvc-debug
 water resolve_class_water_tests.cpp 9  # b98-msvc-debug
 water shore_scene_tests.cpp 9  # b98-msvc-debug
+water reflect_ambient_scene_tests.cpp 8  # estimate, R329 (2026-12-21), to measure: one load, three renderers, 292 frames of 480 x 320 with the bounce, warm; cold it adds the traced water module for bit 22 alone
 water dry_bank_scene_tests.cpp 6  # b98-msvc-debug
 water query_tests.cpp 6  # b98-msvc-debug
 water channel_relief_tests.cpp 5  # W172: b99-s4 msvc-debug with the device 4.3 s (2026-12-18); a riffle over flat ground, three loads

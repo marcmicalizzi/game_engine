@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R329",
+  "reason": "R329: the ambient half over a shaded bank, its section on resolve-in-passes.md (which way the half errs, the case, what is owed) and water.md naming where it errs and the case",
+  "date": "2026-12-21",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/water.md": 253,
+    "page:docs/experiments/resolve-in-passes.md": 3850
+  }
+}
