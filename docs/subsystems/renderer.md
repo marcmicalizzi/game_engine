@@ -166,7 +166,7 @@ A mesh with morph channels ([geometry](geometry.md)) is **deformed whatever the 
 
 **The stream, once per scene.** `GpuScene::create_morph` uploads the six arrays `merge_cluster_meshes` concatenated — the channel records, the per-cluster slice directory, the slices, the delta indices, and the two delta streams — and one `gfx::MorphParams` block naming them. They are the *scene's*: the slices are keyed by the global cluster index and the channels by the global channel index, so one block serves every mesh and every view of a frame, the way `StreamParams` serves the page table.
 
-**The weights, on the same contract the joint matrices travel on.** Each deformed instance has `2 x channel_count` floats: the **static** half and the **pose** half. The static half is the scene's — `RenderSettings::morph_static_weights`, written at create and again through `GpuScene::set_static_weights`, which marks the caches dirty — and the pose half is the frame's, `FrameDesc::morph_weights`, one plain span the caller samples from a clip's weight tracks (`anim::Clip::sample(time, pose, weights)`) and the renderer copies into this slot's region. A morphed scene therefore always has the **per-frame** copy of the deform table that skinning already forced, because each record has to point at this slot's weights.
+**The weights, on the same contract the joint matrices travel on.** Each deformed instance has `2 x channel_count` floats: the **static** half and the **pose** half. The static half is the scene's — `RenderSettings::morph_static_weights`, written at create and again through `GpuScene::set_static_weights`, which marks the caches dirty — and the pose half is the frame's, `FrameDesc::morph_weights`, one plain span the caller samples from a clip's weight tracks (`anim::Clip::sample(time, pose, weights)`) and the renderer copies into the region of this frame's place ([the frame's place](#the-frames-place)). A morphed scene therefore always has the **per-frame** copy of the deform table that skinning already forced, because each record has to point at this place's weights.
 
 **The caches, budgeted.** `RenderSettings::static_shape_kib` (4 MiB by default, 16 bytes a mesh vertex) is handed out in instance order; an instance that gets none runs its static stage every frame over the cut, which is the same picture for more work. When the weights change, the frame dispatches `deform_cache_main` once per cached instance — over the whole mesh, not the cut — and the next frames read the cache. The summary reports `morph_channels`, `morph_static_cache_bytes` and `morph_cached_instances`, so "did this character get a cache?" is a number rather than a guess.
 
@@ -187,7 +187,7 @@ That is the whole interface, and it is spans rather than a system because **the 
 
 **An instance with no matrices this frame draws its rest pose.** A `count` of zero, or an instance the array does not reach, leaves `DeformDesc::joints` at zero, and `deform_skin` then writes the rest position into the pool. That is what an instance at animation LOD3 — no pool slot — looks like from here. The alternative, marking it `k_invalid_deform` for the frame, would mean rewriting the instance table mid-frame, which is a per-instance upload to save a pool write the cut had already paid for.
 
-**The upload: one memcpy, and two deform tables.** `GpuScene` allocates a host-visible, persistently mapped joint buffer with `k_joint_slots` regions, one per frame in flight, so the host write never races a device read and needs no staging copy and no barrier; `SceneRenderer::create` refuses more frames in flight than there are regions rather than letting a character twitch one frame in ten. A frame copies the whole span into its slot's region with **one memcpy** and then walks the deform table once, rewriting the two words that change.
+**The upload: one memcpy, and two deform tables.** `GpuScene` allocates a host-visible, persistently mapped joint buffer with `k_joint_slots` regions, one per frame in flight, so the host write never races a device read and needs no staging copy and no barrier; `SceneRenderer::create` refuses more frames in flight than there are regions rather than letting a character twitch one frame in ten. A frame copies the whole span into its place's region with **one memcpy** and then walks the deform table once, rewriting the two words that change.
 
 The two words are the problem that shapes the rest. `MeshDesc::deform` is baked into an array uploaded at create, and `scene.slang`'s `load_position` reads it on every position read of every rasterizer — for `pool_offset` alone, which never changes. Only `joints` and `joint_count` change per frame, and only `deform.slang` reads them, through a push constant. So the static table stays exactly what it was (device-local, written once, what a `--deform` run without skinning still uses) and the per-frame one is a **separate** host-visible buffer with a region per slot, whose address goes into `DeformParams::deform`. A skinned scene therefore has no host write racing a device read; a rigid one has no second table at all, and no allocation, and no changed instruction.
 
@@ -8635,7 +8635,13 @@ drawn more than once (`render_offscreen`'s growth, the measured runs' redraw, a 
 and its normals frame) is a frame of its own on the card and steps once, so a redraw reads the
 recording before it as its last frame, as it did by slot. The motion pass keeps the place its
 last prepared recording wrote and reads last frame's inputs only when that is the place the owner
-calls last committed: a recording prepared and never submitted is nobody's last frame.
+calls last committed: a recording prepared and never submitted is nobody's last frame. **What a
+failed recording does not get back is the trail's rows**: `TrailState::frame` takes a region's
+dirty rows at the write, and their copy to the card is a pass of the recording that failed, so
+the recording after it, which takes only the rows dirtied since, leaves that region on the card
+without them until they change again. The loss is older than the place (by the ring it showed
+three frames on) and is not mended here; the mend is the taken rows marked dirty again when a
+recording is not committed.
 
 **What the second write reads**, for every such table (the deform table and through it the bones,
 the pose weights and the grid copies; the part poses and their field block and through it the
@@ -8651,9 +8657,22 @@ Wherever last frame's may not be read (three frames in flight, the first frame, 
 a change of the scene's tables, a recording before this one that failed or was refused) the
 second write reads this frame's table and poses: a deformed vertex's motion is then its
 instance's and the camera's, and the accumulation, which measures from the motion pass's serial,
-starts again after a failed frame in any case. **One frame in flight changes**: last frame's
-inputs are readable there where by slot they were not, so a deformed vertex's own motion is
-measured; no case or host draws the inputs at one in flight.
+starts again after a failed frame in any case. That is the deform inputs' last frame; the
+camera's and the moved instances' last frame are the motion pass's own, and after a recording
+that failed past its `prepare` they are still the failed recording's, as they were. **One frame
+in flight changes**: last frame's inputs are readable there where by slot they were not, so a
+deformed vertex's own motion is measured; no case draws the inputs at one in flight, and a host
+can (`engine-view --frames-in-flight 1`). **The recording after a frame slot that carried no
+recording changes at the default two**: a window's present-only submission behind a measured
+frame (`submit_frame`) and `abort_frame` use a slot and write no table, so by slot the recording
+after one had last frame's own slot and its second write read this frame's inputs; by place it
+reads last frame's, which is the right side. No golden, hash or budget is fed by a windowed run
+with the inputs on. **With the inputs off nothing changes at any count**: a frame then reads only
+what it wrote, and the place names another region for it. That is why the cases that run three
+frames in flight (`dynamic_instances_tests.cpp`'s tiles and its skinned rig) draw what they drew.
+**More frames in flight than places** is refused by `SceneRenderer::create` for a scene with any
+of these tables (`FramePlaces::fits`): the fourth recording would write the first's place, and
+the first is not waited for.
 
 **What it costs: no memory and no copy.** Every table already had three regions; by slot the
 third was untouched at two frames in flight. A region's bytes: 48 a bone matrix of the scene's
@@ -8677,7 +8696,8 @@ history was reset. In a scene with no tree, no deformed mesh and no live water t
 all the same and nothing is addressed by it. **A host's own region** follows it through the frame
 step's context: `FrameStepContext::place` beside `slot` (a step's read-backs and staging stay per
 slot; what it hands the scene for the pool pass to read is per place), which is how
-engine-view's depth planes under the switch for looking are kept (R420).
+engine-view's depth planes under the switch for looking are kept (R420;
+[water_live](water_live.md#a-mixed-area), "What engine-view keeps by the frame's place").
 
 **The motion pass** is `motion.slang`, one thread a pixel over the finished visibility buffer,
 recorded before the resolve; [gfx](gfx.md#motion-from-the-visibility-buffer) has the block and
@@ -8730,7 +8750,7 @@ frame before it measures zero; a rigid instance moved and scaled follows its two
 the same, and stands still a frame later; a deformed surface (the procedural deformer) through the
 two pools matches the still scene's vectors with its clock held, moves when the clock does and
 stops when it does not; and, with two frames in flight over three frames so each reads last frame's
-inputs out of another region (the table's the place before, the poses' the ring's last), a skinned bar that bends further and steps each frame
+inputs out of another region (the table's and the poses' alike, the place before), a skinned bar that bends further and steps each frame
 (the bones and the moved table together, on the mesh path and again on the vertex tier's indexed
 draw) and a young palm swaying in a wind, each against its deformer's CPU mirror (`anim::skin_positions`;
 `gfx::flora_bend` over the poses `flora_pose_instances` gives a tree laid out as `GpuScene` lays

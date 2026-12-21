@@ -5,10 +5,11 @@
   "date": "2026-12-21",
   "by": "Marc Micalizzi",
   "deltas": {
-    "renderer.gpu_scene_cpp.lines": 9,
-    "renderer.gpu_scene_h.lines": 4,
-    "page:docs/subsystems/renderer.md": 8384,
+    "renderer.gpu_scene_cpp.lines": 10,
+    "renderer.gpu_scene_h.lines": 5,
+    "page:docs/subsystems/renderer.md": 10245,
     "page:docs/subsystems/water.md": 213,
-    "page:docs/subsystems/animation.md": 111
+    "page:docs/subsystems/animation.md": 111,
+    "page:docs/subsystems/water_live.md": 2082
   }
 }
