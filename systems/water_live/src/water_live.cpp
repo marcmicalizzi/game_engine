@@ -31,10 +31,7 @@ constexpr gfx::BufferUsage k_state_usage =
 f32 infinity() noexcept { return std::numeric_limits<f32>::infinity(); }
 
 // The buffers as one graph sees them.
-struct Imports {
-  gfx::RgBuffer state[2];
-  gfx::RgBuffer bed, manning, source, partials, ledger, staging, faces_x, faces_y, ghosts;
-};
+using Imports = StepBuffers;
 
 Imports import_all(gfx::RenderGraph& graph, const gfx::BufferResource (&state)[2],
                    const gfx::BufferResource& bed, const gfx::BufferResource& manning,
@@ -729,6 +726,77 @@ void DeviceStep::record(gfx::RenderGraph& graph, u32 count, f32 max_dt, gfx::Gpu
                                         staging_, faces_x_buffer_, faces_y_buffer_, ghosts_)};
   for (u32 s = 0; s < count; ++s)
     add_step(graph, imports, max_dt, timer);
+}
+
+bool DeviceStep::accept_feet(std::string* error) {
+  if (!valid()) return fail(error, "water_live: no device");
+  if (accepts_feet()) return true;
+  if ((flags_ & k_flag_source) != 0u)
+    return fail(error, "water_live: accept_feet comes before set_source");
+  gfx::BufferResource planes;
+  if (!gfx::create_buffer(*device_, 4 * u64{cells_} * sizeof(f32),
+                          gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress |
+                              gfx::BufferUsage::TransferDst,
+                          false, planes, error))
+    return false;
+  const bool cleared = run_graph(
+      *device_,
+      [&](gfx::RenderGraph& graph) {
+        const gfx::RgBuffer to =
+            graph.import_buffer("water.source", planes, gfx::PipelineStage::ComputeShader,
+                                gfx::MemoryAccess::ShaderWrite);
+        graph.add_pass(
+            "water.feet.clear", gfx::PassKind::Transfer,
+            [&](gfx::PassBuilder& b) { b.write(to, gfx::Access::TransferWrite); },
+            [to](gfx::CommandList commands, gfx::RenderGraph& g) {
+              commands.fill_buffer(g.buffer(to).buffer, 0, gfx::k_whole_size, 0);
+            });
+      },
+      error);
+  if (!cleared) {
+    gfx::destroy_buffer(*device_, planes);
+    return false;
+  }
+  // Every submission that read the one plane was waited for (set-up precedes any recording).
+  gfx::destroy_buffer(*device_, source_);
+  source_ = planes;
+  flags_ |= k_flag_feet;
+  return true;
+}
+
+StepBuffers DeviceStep::import_buffers(gfx::RenderGraph& graph) const {
+  return import_all(graph, state_, bed_, manning_, source_, partials_, ledger_, staging_,
+                    faces_x_buffer_, faces_y_buffer_, ghosts_);
+}
+
+void DeviceStep::record_tick(gfx::RenderGraph& graph, const StepBuffers& buffers, f32 length_s,
+                             u32 slots) {
+  // record_ticks' boundary: the tick's length is the time the card has left.
+  graph.add_pass(
+      "water.tick", gfx::PassKind::Transfer,
+      [&](gfx::PassBuilder& b) { b.write(buffers.ledger, gfx::Access::TransferWrite); },
+      [ledger = buffers.ledger, length_s](gfx::CommandList commands, gfx::RenderGraph& g) {
+        commands.update_buffer(g.buffer(ledger).buffer, offsetof(WaterLedger, remaining_s),
+                               sizeof length_s, &length_s);
+      });
+  const GraphImports imports{buffers};
+  for (u32 s = 0; s < slots; ++s)
+    add_step(graph, imports, infinity(), nullptr);
+}
+
+void DeviceStep::record_flush(gfx::RenderGraph& graph, const StepBuffers& buffers) {
+  const StepParams p = params(current_);  // max_dt 0: a flush
+  graph.add_pass(
+      "water.flush", gfx::PassKind::Compute,
+      [&](gfx::PassBuilder& b) {
+        b.write(buffers.partials, gfx::Access::ComputeReadWrite);
+        b.write(buffers.ledger, gfx::Access::ComputeReadWrite);
+      },
+      [this, p](gfx::CommandList commands, gfx::RenderGraph&) {
+        commands.bind_pipeline(gfx::BindPoint::Compute, dt_.pipeline);
+        commands.push_constants(dt_.layout, gfx::ShaderStage::Compute, 0, sizeof p, &p);
+        commands.dispatch(1, 1, 1);
+      });
 }
 
 StepImports DeviceStep::import_for_reader(gfx::RenderGraph& graph) const {

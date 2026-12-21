@@ -123,7 +123,107 @@ bool TiledArea::create(const DomainDesc& desc, const TileRanges& ranges, std::st
   pending_.reserve(2u * count);
   account_ = {};
   pages_made_ = 0;
+  for (bool& lip : lip_)
+    lip = false;
+  feet_ = false;
+  landing_ = false;
+  landed_before_ = false;
+  land_m_.clear();
+  land_x_.clear();
+  land_y_.clear();
   return true;
+}
+
+// ---- a fall's two ends (W255) -------------------------------------------------------------------
+
+void TiledArea::expect_lip(u32 side) {
+  lip_[side] = true;
+  for (Tile& t : tiles_)
+    t.dirty = true;
+}
+
+void TiledArea::accept_feet() {
+  if (feet_) return;
+  feet_ = true;
+  const u32 cells = nx_ * ny_;
+  land_m_.assign(cells, 0.0);
+  land_x_.assign(cells, 0.0);
+  land_y_.assign(cells, 0.0);
+  for (Tile& t : tiles_)
+    t.dirty = true;
+}
+
+bool TiledArea::land(const water_state::Foot& foot, f64 tick_s) {
+  if (!feet_) return false;
+  const f64 cell = static_cast<f64>(desc_.grid.cell_m);
+  const std::span<const water_state::Foot> one(&foot, 1);
+  // The momentum first: it refuses all the water's call refuses and more, so a refusal lands
+  // nothing.
+  if (!water_state::add_foot_momentum(one, tick_s, cell * cell, {land_x_.data(), land_x_.size()},
+                                      {land_y_.data(), land_y_.size()}))
+    return false;
+  if (!water_state::add_foot_sources(one, tick_s, cell * cell, {land_m_.data(), land_m_.size()}))
+    return false;
+  landing_ = landing_ || foot.volume_m3 > 0.0;
+  return true;
+}
+
+f64 TiledArea::asleep_share(std::span<const u32> cells) const noexcept {
+  if (cells.empty()) return 1.0;
+  u32 asleep = 0;
+  for (const u32 cell : cells)
+    asleep += tiles_[tile_of_cell(cell)].awake ? 0u : 1u;
+  return static_cast<f64>(asleep) / static_cast<f64>(cells.size());
+}
+
+f64 TiledArea::baked_out_m3s(u32 tile, u32 side) const noexcept {
+  if (!on_edge(tile, side)) return 0.0;
+  const TileRect r = rect(tile);
+  const f64 outward = side == k_edge_west || side == k_edge_south ? -1.0 : 1.0;
+  const Vector<f64>& momentum =
+      side == k_edge_west || side == k_edge_east ? desc_.hu_m2s : desc_.hv_m2s;
+  if (momentum.empty()) return 0.0;
+  f64 out = 0.0;
+  for (u32 k = 0; k < side_length(r, side); ++k) {
+    u32 x = 0;
+    u32 y = 0;
+    side_cell(r, side, k, x, y);
+    out += outward * momentum[y * nx_ + x] * static_cast<f64>(desc_.grid.cell_m);
+  }
+  return out;
+}
+
+void TiledArea::need(u32 tile, u64 tick) {
+  if (tiles_[tile].awake) return;
+  const u64 apply_at = tick + k_check_ticks;
+  for (const Decision& d : pending_)
+    if (d.tile == tile && d.wake) return;
+  pending_.push_back(Decision{apply_at, tile, true});
+}
+
+// The tick's feet into the awake tiles' grids: a grid's source is the area's own and the feet's, on
+// the tile's own cells only (a halo's is its own tile's). Run again on the first tick that lands
+// nothing, to take the last one's rates out.
+void TiledArea::load_feet() {
+  if (!landing_ && !landed_before_) return;
+  for (u32 i = 0; i < tile_count(); ++i) {
+    Tile& t = tiles_[i];
+    if (!t.awake) continue;
+    if (t.dirty) make_grid(i);
+    const TileRect r = rect(i);
+    const u32 gnx = t.grid->config().nx;
+    for (u32 y = 0; y < r.ny; ++y) {
+      for (u32 x = 0; x < r.nx; ++x) {
+        const u32 k = (r.y0 + y - t.gy0) * gnx + (r.x0 + x - t.gx0);
+        const u32 c = (r.y0 + y) * nx_ + r.x0 + x;
+        const f64 own = desc_.source_m_per_s.empty() ? 0.0 : desc_.source_m_per_s[c];
+        t.source[k] = own + land_m_[c];
+        t.push_x[k] = land_x_[c];
+        t.push_y[k] = land_y_[c];
+      }
+    }
+  }
+  landed_before_ = landing_;
 }
 
 TileRect TiledArea::rect(u32 tile) const noexcept {
@@ -385,6 +485,21 @@ void TiledArea::make_grid(u32 tile) {
   c.ny = r.ny + hs + hn;
   c.cell_m = static_cast<f64>(desc_.grid.cell_m);
   c.edges = t.edges.edges;
+  // A lip's side (W255) is listed: its own cells keep the edge's kind and a halo's end cells are
+  // walls, so what the side let out is what this tile's cells let out and no crossing is counted
+  // by two tiles. Those cells' own update is thrown away, so no cell of the tile sees the wall.
+  water_state::EdgeRun lip_runs[4][3];
+  for (u32 side = 0; side < 4; ++side) {
+    if (!lip_[side] || !t.edges.area_edge[side]) continue;
+    const bool x_side = side == k_edge_west || side == k_edge_east;
+    const u32 low = x_side ? hs : hw;
+    const u32 high = x_side ? hn : he;
+    u32 runs = 0;
+    if (low != 0) lip_runs[side][runs++] = {water_state::Edge::closed, low};
+    lip_runs[side][runs++] = {side_kind(t.edges.edges, side), side_length(r, side)};
+    if (high != 0) lip_runs[side][runs++] = {water_state::Edge::closed, high};
+    c.edge_runs[side] = std::span<const water_state::EdgeRun>(lip_runs[side], runs);
+  }
   t.grid = std::make_unique<water_state::Solver>(c);
   const u32 n = c.nx * c.ny;
   t.bed.resize(n);
@@ -392,6 +507,11 @@ void TiledArea::make_grid(u32 tile) {
   t.source.clear();
   if (desc_.manning > 0.0) t.manning.resize(n);
   if (!desc_.source_m_per_s.empty()) t.source.resize(n);
+  if (feet_) {  // falls land here (W255): load_feet lays a tick's landing over these
+    t.source.assign(n, 0.0);
+    t.push_x.assign(n, 0.0);
+    t.push_y.assign(n, 0.0);
+  }
   for (u32 y = 0; y < c.ny; ++y) {
     for (u32 x = 0; x < c.nx; ++x) {
       const u32 k = y * c.nx + x;
@@ -401,7 +521,8 @@ void TiledArea::make_grid(u32 tile) {
       t.bed[k] = desc_.bed_m[i];
       if (!t.manning.empty()) t.manning[k] = desc_.manning;
       // A source acts on the tile's own cells only: a halo's is its own tile's.
-      if (!t.source.empty()) t.source[k] = tile_of(ax, ay) == tile ? desc_.source_m_per_s[i] : 0.0;
+      if (!desc_.source_m_per_s.empty())
+        t.source[k] = tile_of(ax, ay) == tile ? desc_.source_m_per_s[i] : 0.0;
     }
   }
   t.dirty = false;
@@ -468,6 +589,10 @@ f64 TiledArea::substep(f64 max_dt) {
       in.bed_m = {t.bed.data(), t.bed.size()};
       if (!t.manning.empty()) in.manning = {t.manning.data(), t.manning.size()};
       if (!t.source.empty()) in.source_m_per_s = {t.source.data(), t.source.size()};
+      if (feet_) {
+        in.momentum_source_x_m2_per_s2 = {t.push_x.data(), t.push_x.size()};
+        in.momentum_source_y_m2_per_s2 = {t.push_y.data(), t.push_y.size()};
+      }
       for (u32 e = 0; e < 4; ++e) {
         in.edge_discharge_m3_per_s[e] = t.edges.discharge_m3s[e];
         in.edge_level_m[e] = t.edges.level_datum_m[e];
@@ -509,6 +634,7 @@ f64 TiledArea::substep(f64 max_dt) {
       const f64 out = l.edge_out_m3[e];
       if (t.edges.area_edge[e]) {
         account_.edge_out_m3 += out;
+        t.side_out_m3[e] += out;
         continue;
       }
       account_.seam_out_m3 += out;
@@ -524,6 +650,7 @@ f64 TiledArea::substep(f64 max_dt) {
 
 u64 TiledArea::advance(f64 duration_s) {
   if (awake_count() == 0 || !(duration_s > 0.0)) return 0;
+  load_feet();
   u64 steps = 0;
   f64 remaining = duration_s;
   while (remaining > 0.0) {
@@ -626,6 +753,11 @@ void TiledArea::check(const TileTick& tk) {
 }
 
 void TiledArea::tick(const TileTick& tk) {
+  begin_tick(tk);
+  finish_tick(tk);
+}
+
+void TiledArea::begin_tick(const TileTick& tk) {
   now_ = tk.tick;
   // The decisions read at tick - k_check_ticks, in the order they were read. One that arrives late
   // (the card's form) is applied at the tick it arrives, and counted there.
@@ -639,7 +771,7 @@ void TiledArea::tick(const TileTick& tk) {
     Tile& t = tiles_[dec.tile];
     if (dec.wake) {
       wake(dec.tile, TileWake::need);
-    } else if (t.awake && !t.held && t.settled_run) {
+    } else if (t.awake && !t.held && !t.linked && t.settled_run) {
       retire(dec.tile, true);
     }
   }
@@ -669,9 +801,22 @@ void TiledArea::tick(const TileTick& tk) {
     Tile& t = tiles_[i];
     t.held = nearest <= ranges_.wake_m + ranges_.hysteresis_m;
     if (nearest <= ranges_.wake_m) wake(i, TileWake::observer);
-    if (t.awake && t.reason == TileWake::observer && !t.held) retire(i, false);
+    if (t.awake && t.reason == TileWake::observer && !t.held && !t.linked) retire(i, false);
+    t.linked = false;  // a fall that still holds it asks again this tick (hold_linked)
   }
+}
+
+void TiledArea::finish_tick(const TileTick& tk) {
+  for (Tile& t : tiles_)
+    for (f64& out : t.side_out_m3)
+      out = 0.0;
   if (tk.length_s > 0.0) advance(tk.length_s);
+  if (landing_) {
+    std::fill(land_m_.begin(), land_m_.end(), 0.0);
+    std::fill(land_x_.begin(), land_x_.end(), 0.0);
+    std::fill(land_y_.begin(), land_y_.end(), 0.0);
+    landing_ = false;
+  }
   if (tk.tick % k_check_ticks == 0) check(tk);
 }
 

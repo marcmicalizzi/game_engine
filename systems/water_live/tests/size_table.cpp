@@ -1,6 +1,7 @@
 // Size table for systems/water_live (ADR-0019): the structs the card mirrors
 // (shaders/water_step.slang's WaterStepParams, WaterPartial and WaterLedger).
 #include <core/base/size_table.h>
+#include <systems/water_live/device_fall.h>
 #include <systems/water_live/water_live.h>
 
 using namespace engine;
@@ -13,3 +14,7 @@ ENGINE_EXPECT_SIZE(128, 8, water_live::StepParams);
 ENGINE_EXPECT_SIZE(32, 4, water_live::WaterPartial);
 // W228: one TwoSum pair an edge in place of one for all four, 48 to 72 bytes: three pairs more.
 ENGINE_EXPECT_SIZE(72, 4, water_live::WaterLedger);
+// W255: a fall's ring on the card, shaders/water_fall.slang's FallRecord at the buffer's head (a
+// multiple of eight, so the entries behind it, a float2 each, stand aligned) and WaterFallParams.
+ENGINE_EXPECT_SIZE(80, 4, water_live::FallRecord);
+ENGINE_EXPECT_SIZE(104, 8, water_live::FallParams);

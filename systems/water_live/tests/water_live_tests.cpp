@@ -1,5 +1,6 @@
 // The water_live cases that open no device (docs/subsystems/water_live.md, "Invariants"); the
 // reference's cases on the card are tests/water_live_device_tests.cpp.
+#include <systems/water_live/device_fall.h>
 #include <systems/water_live/water_live.h>
 
 #include <doctest/doctest.h>
@@ -7,7 +8,9 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstring>
+#include <shaders/water_fall.spv.h>
 #include <shaders/water_step.spv.h>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -39,6 +42,16 @@ TEST_CASE("water_live: the mirrored structs keep the shader's offsets") {
   CHECK(offsetof(water_live::WaterLedger, remaining_s) == 56u);
   CHECK(offsetof(water_live::WaterLedger, dt) == 60u);
   CHECK(offsetof(water_live::WaterLedger, steps) == 64u);
+  // shaders/water_fall.slang's (W255).
+  CHECK(offsetof(water_live::FallParams, side) == 32u);
+  CHECK(offsetof(water_live::FallParams, first) == 48u);
+  CHECK(offsetof(water_live::FallParams, share) == 64u);
+  CHECK(offsetof(water_live::FallParams, per_cell) == 72u);
+  CHECK(offsetof(water_live::FallParams, given_m3) == 92u);
+  CHECK(offsetof(water_live::FallParams, flags) == 96u);
+  CHECK(offsetof(water_live::FallRecord, roundoff_hi) == 48u);
+  CHECK(offsetof(water_live::FallRecord, seen_hi) == 56u);
+  CHECK(offsetof(water_live::FallRecord, pushes) == 76u);
 }
 
 TEST_CASE("water_live: a step that was never created refuses every call") {
@@ -60,16 +73,16 @@ TEST_CASE("water_live: the hash is FNV-1a over the floats' bytes") {
   CHECK(water_live::hash_floats(a) != water_live::hash_floats(b));
 }
 
-TEST_CASE("water_live: the step's SPIR-V forbids contraction and asks for no fused multiply-add") {
+static void check_no_contraction(const unsigned char* spirv, usize bytes, const char* module) {
   // `precise` reaches the SPIR-V as NoContraction (decoration 42) on the results it governs, which
   // forbids a driver from fusing a multiply and an add; GLSL.std.450 Fma (instruction 50) would
   // fuse on purpose. Counted over the embedded module (docs/experiments/water-step-on-the-card.md,
   // "The same bytes on every device").
-  const usize words = shaders::k_water_step_spirv_size / 4;
+  const usize words = bytes / 4;
   REQUIRE(words > 5);
-  auto word = [](usize i) {
+  auto word = [spirv](usize i) {
     u32 w = 0;
-    std::memcpy(&w, shaders::k_water_step_spirv + 4 * i, 4);
+    std::memcpy(&w, spirv + 4 * i, 4);
     return w;
   };
   REQUIRE(word(0) == 0x07230203u);
@@ -91,13 +104,13 @@ TEST_CASE("water_live: the step's SPIR-V forbids contraction and asks for no fus
     }
     if (op == 11) {  // OpExtInstImport: is it GLSL.std.450?
       char name[16] = {};
-      std::memcpy(name, shaders::k_water_step_spirv + 4 * (i + 2), count > 2 ? 12 : 0);
+      std::memcpy(name, spirv + 4 * (i + 2), count > 2 ? 12 : 0);
       if (std::string_view{name}.starts_with("GLSL.std.450")) glsl_set = word(i + 1);
     }
     if (op == 12 && count >= 5 && word(i + 3) == glsl_set && word(i + 4) == 50) ++fma;
     i += count;
   }
-  MESSAGE("water_step.spv: " << float_arith << " float add/sub/mul/div, " << no_contraction
+  MESSAGE(std::string_view{module} << ": " << float_arith << " float add/sub/mul/div, " << no_contraction
                              << " NoContraction decorations, " << fma << " Fma");
   // `-fp-mode precise` decorates every float add, subtract, multiply and divide (and a few more
   // results), so there are at least as many decorations as those operations.
@@ -109,4 +122,15 @@ TEST_CASE("water_live: the step's SPIR-V forbids contraction and asks for no fus
     if (!std::binary_search(decorated.begin(), decorated.end(), id)) ++undecorated;
   CHECK(undecorated == 0u);
   CHECK(fma == 0u);
+}
+
+TEST_CASE("water_live: the step's SPIR-V forbids contraction and asks for no fused multiply-add") {
+  check_no_contraction(shaders::k_water_step_spirv, shaders::k_water_step_spirv_size,
+                       "water_step.spv");
+}
+
+TEST_CASE("water_live: the fall ring's SPIR-V forbids contraction as the step's does") {
+  // An entry's split is exact only with no fused multiply-add (W255).
+  check_no_contraction(shaders::k_water_fall_spirv, shaders::k_water_fall_spirv_size,
+                       "water_fall.spv");
 }
