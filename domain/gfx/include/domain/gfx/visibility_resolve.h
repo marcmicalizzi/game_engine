@@ -1974,10 +1974,22 @@ inline constexpr u32 k_resolve_ground_part_projection = 3u;
 inline constexpr u32 k_resolve_ground_part_tiles = 4u;
 inline constexpr u32 k_resolve_ground_part_projection_tiles = 5u;
 inline constexpr u32 k_resolve_ground_part_all = 6u;
-// The word a flight sets for one part's code (1 to 6).
+// **R224's count** (docs/experiments/gi-cache-read.md, "R224: a pixel's read counted"): the field's
+// last code takes no part out. The same module writes what the pixel's read of the bounce's cache
+// did, its faces, levels, probes and hits, as the pixel's codes in place of its colour
+// (gi_cache.slang; `gi_read_count_of`, gi_cache.h, reads them back). The field is full with it: the
+// next measurement of the resolve needs a module or a word of its own.
+inline constexpr u32 k_resolve_ground_part_read_count = 7u;
+// The word a flight sets for one part's code (1 to 6), or for the count (7).
 constexpr u32 resolve_diagnose_ground_word(u32 part) noexcept {
   return k_resolve_diagnose_ground_parts | (part << k_resolve_diagnose_ground_part_shift);
 }
+inline constexpr u32 k_resolve_diagnose_read_count =
+    resolve_diagnose_ground_word(k_resolve_ground_part_read_count);
+static_assert(k_resolve_diagnose_read_count == 1074659328u &&
+                  k_resolve_diagnose_read_count ==
+                      (k_resolve_diagnose_ground_parts | k_resolve_diagnose_ground_part_field),
+              "R224's code is the whole field, so a test of every bit of its word is the code's");
 static_assert(k_resolve_diagnose_ground_part_field ==
                   (k_resolve_diagnose_water_pixels | k_resolve_diagnose_wet |
                    k_resolve_diagnose_open_sea),

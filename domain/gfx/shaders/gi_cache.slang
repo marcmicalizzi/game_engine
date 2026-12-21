@@ -339,6 +339,42 @@ float gi_spread_detail(GiLevelRead own, float u, float var_u) {
   return max(about - own.cell_noise / own.cells - var_u, 0.0);
 }
 
+#ifdef TERRAIN_PARTS_OUT
+// **R224's count: what a pixel's read does** (gfx::k_resolve_diagnose_read_count, gfx::GiReadCount;
+// docs/experiments/gi-cache-read.md, "R224: a pixel's read counted"). A measurement, a wrong
+// picture by design, compiled only in the module that defines TERRAIN_PARTS_OUT as the resolve's
+// diagnose word (visibility_resolve_rt_terrain_stochastic_parts.slang), whose other codes take the
+// layered ground's parts out (terrain_material.slang). With bit 30 and all three bits of the
+// code's field set, the walk below adds up what it did and `fs_resolve` returns the sums as the
+// pixel's codes where it would have shaded on: one 24-bit word, red its low byte. The shifts and
+// the caps are the C++ side's (gi_cache.h); a sum past its cap is written as the cap.
+static const uint k_gi_count_word = 1074659328u;  // bit 30, and 7 at bits 17 to 19
+static const uint k_gi_count_hits_shift = 7u;
+static const uint k_gi_count_first_shift = 14u;
+static const uint k_gi_count_second_shift = 17u;
+static const uint k_gi_count_empty_shift = 20u;
+static const uint k_gi_count_probes_cap = 127u;
+static const uint k_gi_count_levels_cap = 7u;
+static const uint k_gi_count_empty_cap = 15u;
+static uint g_gi_count_faces = 0u;
+static uint g_gi_count_probes = 0u;  // buckets looked up
+static uint g_gi_count_hits = 0u;    // of those, the ones that held the cell's key
+static uint g_gi_count_first = 0u;   // levels read on the first face, one after another
+static uint g_gi_count_second = 0u;  // and on the second, where the normal is near a face's edge
+static uint g_gi_count_empty = 0u;   // levels of either face where no probe hit
+bool gi_counting() { return (TERRAIN_PARTS_OUT & k_gi_count_word) == k_gi_count_word; }
+float4 gi_count_codes() {
+  const uint word =
+      min(g_gi_count_probes, k_gi_count_probes_cap) |
+      (min(g_gi_count_hits, k_gi_count_probes_cap) << k_gi_count_hits_shift) |
+      (min(g_gi_count_first, k_gi_count_levels_cap) << k_gi_count_first_shift) |
+      (min(g_gi_count_second, k_gi_count_levels_cap) << k_gi_count_second_shift) |
+      (min(g_gi_count_empty, k_gi_count_empty_cap) << k_gi_count_empty_shift);
+  return float4(float(word & 255u) / 255.0, float((word >> 8) & 255u) / 255.0,
+                float((word >> 16) & 255u) / 255.0, 1.0);
+}
+#endif
+
 GiLevelRead gi_read_level(uint64_t cache, uint count, int64_t3 mm, uint l, uint face,
                           uint confident, bool measured = false) {
   GiLevelRead out;
@@ -358,12 +394,21 @@ GiLevelRead gi_read_level(uint64_t cache, uint count, int64_t3 mm, uint l, uint 
                                  terrain_floor_div(shifted.y, size),
                                  terrain_floor_div(shifted.z, size));
   const float3 f = float3(shifted - base * size) / float(size);
+#ifdef TERRAIN_PARTS_OUT
+  const uint gi_count_hits_before = g_gi_count_hits;  // R224
+#endif
   for (uint corner = 0u; corner < 8u; ++corner) {
     const int64_t3 o = int64_t3(corner & 1u, (corner >> 1) & 1u, (corner >> 2) & 1u);
     const float3 w3 = lerp(1.0 - f, f, float3(o));
     const float w = w3.x * w3.y * w3.z;
     if (w <= 0.0) continue;
     const uint slot = gi_find(cache, count, gi_hash(base + o, l, face));
+#ifdef TERRAIN_PARTS_OUT
+    if (gi_counting()) {  // R224: a probe, and whether it found its key
+      ++g_gi_count_probes;
+      if (slot != k_gi_no_slot) ++g_gi_count_hits;
+    }
+#endif
     if (slot == k_gi_no_slot) continue;
     uint samples;
     const float3 mean = gi_mean(cache, count, slot, samples);
@@ -385,6 +430,16 @@ GiLevelRead gi_read_level(uint64_t cache, uint count, int64_t3 mm, uint l, uint 
       out.cell_noise += c * variance;
     }
   }
+#ifdef TERRAIN_PARTS_OUT
+  if (gi_counting()) {  // R224: a level of the face being walked, and whether every probe missed
+    if (g_gi_count_faces > 1u) {
+      ++g_gi_count_second;
+    } else {
+      ++g_gi_count_first;
+    }
+    if (g_gi_count_hits == gi_count_hits_before) ++g_gi_count_empty;
+  }
+#endif
   return out;
 }
 
@@ -413,6 +468,9 @@ GiLevelRead gi_read_level(uint64_t cache, uint count, int64_t3 mm, uint l, uint 
 float gi_read_face(uint64_t cache, uint count, int64_t3 mm, uint level, uint levels, uint face,
                    uint confident, bool reveal, out float3 acc, bool measured = false) {
   acc = float3(0.0);
+#ifdef TERRAIN_PARTS_OUT
+  if (gi_counting()) ++g_gi_count_faces;  // R224
+#endif
   float remaining = 1.0;
   float variance = 0.0;  // R171: the answer's variance times its share squared
   const uint last = min(level + levels, k_gi_levels);

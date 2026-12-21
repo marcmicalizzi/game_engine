@@ -6,7 +6,10 @@
 // which a flight swaps in by a `--shaders` manifest. Nothing here opens a device: the first case
 // holds the word's plumbing for every code, the second that the folds are compiled into that
 // module alone, so every module the engine draws is the text it was, that the field's bits have no
-// other reader in that module, and that the shader's values are the C++ word's.
+// other reader in that module, and that the shader's values are the C++ word's; the third holds the
+// same of the field's last code, R224's count of the bounce's read (gi-cache-read.md, "R224: a
+// pixel's read counted"), whose device case is in gi_cache_tests.cpp.
+#include <domain/gfx/gi_cache.h>
 #include <domain/gfx/visibility_resolve.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/settings.h>
@@ -63,7 +66,8 @@ TEST_CASE("renderer: the layered ground's parts reach the resolve's word, never 
   for (const u32 part :
        {gfx::k_resolve_ground_part_blend, gfx::k_resolve_ground_part_detail,
         gfx::k_resolve_ground_part_projection, gfx::k_resolve_ground_part_tiles,
-        gfx::k_resolve_ground_part_projection_tiles, gfx::k_resolve_ground_part_all}) {
+        gfx::k_resolve_ground_part_projection_tiles, gfx::k_resolve_ground_part_all,
+        gfx::k_resolve_ground_part_read_count}) {  // R224's count rides the same field
     const u32 word = gfx::resolve_diagnose_ground_word(part);
     INFO("part " << part << ", word " << word);
     const u32 code = (word & gfx::k_resolve_diagnose_ground_part_field) >>
@@ -194,4 +198,115 @@ TEST_CASE("renderer: the layered ground's parts are compiled into the measuremen
   }
   REQUIRE(defining.size() == 1u);
   CHECK(defining[0] == "visibility_resolve_rt_terrain_stochastic_parts.slang");
+}
+
+// R224 (docs/experiments/gi-cache-read.md, "R224: a pixel's read counted"): the field's last code
+// counts the bounce's read. In every shader source each line that names the count sits inside
+// `#ifdef TERRAIN_PARTS_OUT`, which the case above holds to the parts module alone, so every other
+// module's text is what it was without the count; the walk's five sums are each added to once; the
+// shader's word, shifts and caps are the C++ side's; and a word packed as the shader packs it is
+// read back field by field. No device.
+TEST_CASE("renderer: the bounce's read is counted in the measurement module alone") {
+  // The word's layout, both ends: a whole ladder on two faces, and every field at its cap.
+  const auto packed = [](u32 probes, u32 hits, u32 first, u32 second, u32 empty) {
+    const u32 word = probes | (hits << gfx::k_gi_count_hits_shift) |
+                     (first << gfx::k_gi_count_first_shift) |
+                     (second << gfx::k_gi_count_second_shift) |
+                     (empty << gfx::k_gi_count_empty_shift);
+    REQUIRE(word < (1u << 24));
+    return gfx::gi_read_count_of(static_cast<u8>(word & 255u), static_cast<u8>((word >> 8) & 255u),
+                                 static_cast<u8>(word >> 16));
+  };
+  const gfx::GiReadCount young = packed(64, 21, 4, 3, 2);
+  CHECK(young.probes == 64u);
+  CHECK(young.hits == 21u);
+  CHECK(young.first == 4u);
+  CHECK(young.second == 3u);
+  CHECK(young.empty == 2u);
+  CHECK(young.faces() == 2u);
+  CHECK(young.levels() == 7u);
+  CHECK(young.trips() == 12u);  // five levels that hit at two reads, two empty ones at one
+  CHECK_FALSE(young.capped());
+  CHECK(packed(127, 0, 1, 0, 0).capped());
+  CHECK(packed(0, 127, 1, 0, 0).capped());
+  CHECK(packed(0, 0, 7, 0, 0).capped());
+  CHECK(packed(0, 0, 1, 7, 0).capped());
+  CHECK(packed(0, 0, 1, 0, 15).capped());
+  CHECK(gfx::gi_read_count_of(0, 0, 0).faces() == 0u);
+
+  const std::string dir =
+      test::data_path(ENGINE_SOURCE_DIR "/domain/gfx/shaders", "domain/gfx/shaders");
+  if (!test::path_exists(dir + "/gi_cache.slang")) {
+    MESSAGE("no shader sources here (" << dir << "): nothing to read");
+    return;
+  }
+  const struct {
+    const char* name;
+    u32 value;
+  } k_values[] = {{"k_gi_count_word = ", gfx::k_resolve_diagnose_read_count},
+                  {"k_gi_count_hits_shift = ", gfx::k_gi_count_hits_shift},
+                  {"k_gi_count_first_shift = ", gfx::k_gi_count_first_shift},
+                  {"k_gi_count_second_shift = ", gfx::k_gi_count_second_shift},
+                  {"k_gi_count_empty_shift = ", gfx::k_gi_count_empty_shift},
+                  {"k_gi_count_probes_cap = ", gfx::k_gi_count_probes_cap},
+                  {"k_gi_count_levels_cap = ", gfx::k_gi_count_levels_cap},
+                  {"k_gi_count_empty_cap = ", gfx::k_gi_count_empty_cap}};
+  const char* const k_sums[] = {"++g_gi_count_faces;", "++g_gi_count_probes;",
+                                "++g_gi_count_hits;",  "++g_gi_count_first;",
+                                "++g_gi_count_second;", "++g_gi_count_empty;"};
+  u32 values_found = 0;
+  u32 added[6] = {};
+  u32 returned = 0;  // `fs_resolve` hands the codes out in one place
+  u32 outside = 0;
+  for (const auto& entry : std::filesystem::directory_iterator(dir)) {
+    if (entry.path().extension() != ".slang") continue;
+    const std::string file = entry.path().filename().string();
+    int depth = 0;
+    int parts_depth = 0;  // the depth a TERRAIN_PARTS_OUT block opened at, 0 for none
+    for (const std::string& line : read_lines(entry.path().string())) {
+      if (starts_with_directive(line, "#if")) {
+        ++depth;
+        if (starts_with_directive(line, "#ifdef TERRAIN_PARTS_OUT") && parts_depth == 0)
+          parts_depth = depth;
+        continue;
+      }
+      if (starts_with_directive(line, "#endif")) {
+        if (depth == parts_depth) parts_depth = 0;
+        --depth;
+        continue;
+      }
+      // An #else of the block is the other modules' text.
+      if (starts_with_directive(line, "#el") && depth == parts_depth) parts_depth = 0;
+      // `gi_count` alone is the cache's own cell count (`ResolveParams::gi_count`), everywhere.
+      const bool names = line.find("k_gi_count_") != std::string::npos ||
+                         line.find("g_gi_count_") != std::string::npos ||
+                         line.find("gi_count_codes") != std::string::npos ||
+                         line.find("gi_count_hits_before") != std::string::npos ||
+                         line.find("gi_counting") != std::string::npos;
+      if (!names) continue;
+      if (parts_depth == 0) {
+        ++outside;
+        MESSAGE("outside #ifdef TERRAIN_PARTS_OUT: " << file << ": " << line);
+      }
+      for (const auto& v : k_values) {
+        const std::size_t at = line.find(v.name);
+        if (at == std::string::npos) continue;
+        INFO(std::string(v.name));
+        CHECK(std::stoul(line.substr(at + std::string(v.name).size())) == v.value);
+        ++values_found;
+      }
+      for (u32 i = 0; i < 6; ++i)
+        added[i] += line.find(k_sums[i]) != std::string::npos ? 1u : 0u;
+      returned += line.find("return gi_count_codes()") != std::string::npos ? 1u : 0u;
+    }
+    INFO(file);
+    CHECK(depth == 0);
+  }
+  CHECK(outside == 0u);
+  CHECK(values_found == 8u);
+  for (u32 i = 0; i < 6; ++i) {
+    INFO(std::string(k_sums[i]));
+    CHECK(added[i] == 1u);
+  }
+  CHECK(returned == 1u);
 }
