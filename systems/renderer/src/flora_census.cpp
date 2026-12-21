@@ -40,19 +40,22 @@ Vec3 posed_tip(const gfx::FloraPartPose& pose, Vec3 tip) noexcept {
 
 }  // namespace
 
-// `slot` is the pose ring's region (T383): last frame's poses are the ring's region before it,
-// which no frame writes again for `k_joint_slots - 1` frames, so both are on the host's mapping.
-void GpuScene::measure_motion(u32 slot, const WorldEye& eye) {
+// `place` is the frame's (frame_places.h; T383): last frame's poses are the region of the place
+// before it, which no frame writes again for `k_joint_slots - 1` frames, so both are on the
+// host's mapping. (After a recording that failed, the place before is still the last submitted
+// frame's, and this frame's region is posed again: the measure is this frame against that one.)
+void GpuScene::measure_motion(FramePlace place, const WorldEye& eye) {
   if (!census_motion.get()) {
     motion_.clear();
     return;
   }
-  if (flora_poses_.mapped == nullptr || k_joint_slots < 2 || slot >= k_joint_slots) return;
+  const u32 slot = place.index();
+  if (flora_poses_.mapped == nullptr || k_joint_slots < 2) return;
   motion_.assign(instance_table_.size(), Vec2{0.0f, 0.0f});
   // A tree is measured only where the slot held the same tree, posed, the frame before: a tree a
   // tile has just brought (or a record handed on to another) would read another's last pose.
   if (motion_last_.size() < instance_table_.size()) motion_last_.resize(instance_table_.size(), 0);
-  const u32 before = (slot + k_joint_slots - 1) % k_joint_slots;
+  const u32 before = FramePlaces::before(place).index();
   const u8* base = static_cast<const u8*>(flora_poses_.mapped) + gfx::k_flora_field_frame_bytes;
   const auto* now =
       reinterpret_cast<const gfx::FloraPartPose*>(base + u64{slot} * flora_region_bytes());

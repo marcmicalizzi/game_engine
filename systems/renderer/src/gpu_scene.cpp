@@ -3806,8 +3806,9 @@ u32 GpuScene::block_stamp(const DynamicBlock& block) {
   return stamp;
 }
 
-u64 GpuScene::flora_frame(u32 slot, const FrameFlora& frame, u64 frame_index, f64 world_time_s,
-                          f64 sky_time_s, const WorldEye& eye, const gfx::WindLive& live) noexcept {
+u64 GpuScene::flora_frame(u32 slot, FramePlace place, const FrameFlora& frame, u64 frame_index,
+                          f64 world_time_s, f64 sky_time_s, const WorldEye& eye,
+                          const gfx::WindLive& live) noexcept {
   ++flora_frames_;  // what a given-back record's age is counted in
   // Where the eye stands, for the next commit's nearest-first admission past the tail's budget.
   set_tail_eye(to_world(eye));
@@ -3818,9 +3819,11 @@ u64 GpuScene::flora_frame(u32 slot, const FrameFlora& frame, u64 frame_index, f6
     return 0;
   }
   write_sway_caps(slot);  // the LOD caps (R206), before any pass of this frame reads them
-  // The pose ring's next region, never the frame slot's (T383): the motion pass's second write
-  // reads last frame's, which a slot's region would have the next frame rewrite under it.
-  const u32 ring = flora_region_ = (flora_region_ + 1) % k_joint_slots;
+  // The region of the frame's place, never the frame slot's (T383; frame_places.h): the motion
+  // pass's second write reads last frame's, which a slot's region would have the next frame
+  // rewrite under it. The renderer's owner steps it at the submission, so a recording that failed
+  // is posed again into the same region and last frame's stays whole.
+  const u32 ring = place.index();
   u8* region = static_cast<u8*>(flora_poses_.mapped) + u64{ring} * flora_region_bytes();
   const u64 poses_address =
       flora_poses_.address + u64{ring} * flora_region_bytes() + gfx::k_flora_field_frame_bytes;
@@ -3912,7 +3915,7 @@ u64 GpuScene::flora_frame(u32 slot, const FrameFlora& frame, u64 frame_index, f6
   ++flora_stats_.posed_frames;
   flora_stats_.pushed_parts = posed.pushed_parts;
   flora_moving_ = posed.moving || field_moving;
-  measure_motion(ring, eye);  // the census's (R206): nothing unless it measures
+  measure_motion(place, eye);  // the census's (R206): nothing unless it measures
   count_sway_rings();         // R413's: nothing unless it counts
   return poses_address;
 }

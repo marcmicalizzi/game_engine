@@ -161,8 +161,7 @@ class MotionPass {
  private:
   struct Last {
     bool valid = false;
-    u32 slot = 0;
-    FramePlace place;  // the place its tables were written in
+    FramePlace place;  // the place its tables and poses were written in
     WorldPos eye{};
     gfx::FrameEye gpu_eye;
     Mat4 view_proj[k_max_views];  // un-offset
@@ -189,8 +188,7 @@ class MotionPass {
   u64 prev_deform_table_ = 0;
   f32 prev_deform_time_ = 0.0f;
   u64 prev_flora_ = 0;
-  bool prev_inputs_ = false;
-  bool prev_poses_ = false;  // and the part poses' region (T383)
+  bool prev_inputs_ = false;  // last frame's table and part poses may be read (frame_places.h)
   u32 view_count_ = 0;
   u32 view_width_[k_max_views] = {};
   u32 view_height_[k_max_views] = {};

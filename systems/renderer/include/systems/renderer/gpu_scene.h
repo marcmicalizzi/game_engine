@@ -1261,8 +1261,9 @@ class GpuScene {
   u32 flora_motion_vertices() const noexcept {
     return flora() ? static_cast<u32>(flora_motion_.size / 4u) : 0u;
   }
-  // Poses every tree's parts into the pose ring's next region (`flora_region()`, a region a call,
-  // never `slot`'s, which keeps the sway caps alone: T383) and returns its address (0 with no
+  // Poses every tree's parts into the region of the frame's place (frame_places.h: the renderer's,
+  // the one index of every table a later frame reads; never `slot`'s, which keeps the sway caps
+  // alone: T383, R419) and returns its address (0 with no
   // trees): the frame's wind, or the ground's record at the sky's hour `sky_time_s` (the weather
   // follows the day), or the tunables'; the sway runs on the world clock `world_time_s`
   // (clocks.h), and the push's ease advances by the frame ticks since the last call. Allocates
@@ -1270,10 +1271,9 @@ class GpuScene {
   // to the same bytes as on this thread.
   // `eye` is the frame's origin: the field kind's gust waves are phased at it (renderer.md, "The
   // field kind"), and the region's field block is written every frame a field mesh exists.
-  u64 flora_frame(u32 slot, const FrameFlora& frame, u64 frame_index, f64 world_time_s,
-                  f64 sky_time_s, const WorldEye& eye = WorldEye{},
+  u64 flora_frame(u32 slot, FramePlace place, const FrameFlora& frame, u64 frame_index,
+                  f64 world_time_s, f64 sky_time_s, const WorldEye& eye = WorldEye{},
                   const gfx::WindLive& live = {}) noexcept;
-  u32 flora_region() const noexcept { return flora_region_; }
   // **The padding follows the wind** (W154-2; flora_motion.h, "the padding follows the wind"):
   // once a frame, after `water_wind_frame` and before the tables and records are prepared, chooses
   // the ladder's rung from the trees' wind's ceiling and rewrites at most
@@ -2117,7 +2117,8 @@ class GpuScene {
   void measure_flora_padding();  // gpu_scene_place.cpp, with `measure_host_reads` (T138)
   void measure_host_reads(const SceneData& data, const ResolvedSettings& resolved);
   FloraInstance flora_instance(u32 instance, u32 mesh, u32 first_part, u32 key) const noexcept;
-  void measure_motion(u32 slot, const WorldEye& eye);  // flora_census.cpp (R206): fills `motion_`
+  // flora_census.cpp (R206): fills `motion_` from the poses of `place` and of the place before.
+  void measure_motion(FramePlace place, const WorldEye& eye);
   void count_sway_rings();  // flora_census.cpp (R413): the trees by ring, when counted
   bool make_sway_caps(std::string* error);             // sway_lod.cpp (R206), the LOD caps
   void note_sway_base(u32 mesh, f32 base) noexcept;
@@ -2386,7 +2387,6 @@ class GpuScene {
   u32 flora_parts_ = 0;
   gfx::BufferResource flora_motion_;  // geometry::ClusterFileMotionVertex per scene-wide vertex
   gfx::BufferResource flora_poses_;   // k_joint_slots regions of gfx::FloraPartPose[flora_parts_]
-  u32 flora_region_ = k_joint_slots - 1;  // the region the last `flora_frame` wrote (T383)
   std::unique_ptr<TerrainSampler> flora_ground_;
   FloraStats flora_stats_;
   Vector<Vec2> motion_;  // `flora_motion()`: the census's, and only while it measures (R206)

@@ -317,22 +317,18 @@ void MotionPass::prepare(const Frame& frame, const ViewSet& views, const GpuScen
     blocks[v] = p;
   }
   // What the pool pass's second write reads: last frame's table, clock and part poses, where they
-  // are still what last frame wrote and no frame can write them under the read. The table's region
-  // is the frame's place's (frame_places.h; R419): last frame's is good when the owner hands its
-  // place over (fewer frames in flight than places) and it is the place this pass's last prepared
-  // recording wrote, so a recording prepared and never submitted is nobody's last frame; and the
-  // scene's tables did not change under it. The poses are still the scene's pose ring's (T383),
-  // rewritten `k_joint_slots` frames on: at that many frames in flight they are not read.
+  // are still what last frame wrote and no frame can write them under the read. Both are regions
+  // of the frame's place (frame_places.h; T383, R419), so one rule holds them: last frame's is
+  // good when the owner hands its place over (fewer frames in flight than places) and it is the
+  // place this pass's last prepared recording wrote, so a recording prepared and never submitted
+  // is nobody's last frame; and the scene's tables did not change under it.
   FramePlace before;
   const bool handed = places.previous(before);
   prev_inputs_ = last_.valid && handed && before == last_.place && !frame.tables_changed;
-  prev_poses_ = last_.valid && last_.slot != frame.slot && !frame.tables_changed &&
-                params_.size() < k_joint_slots;
   prev_deform_table_ = last_.deform_table;
   prev_deform_time_ = last_.deform_time;
   prev_flora_ = last_.flora;
   last_.valid = true;
-  last_.slot = frame.slot;
   last_.place = places.write();
   last_.eye = frame.eye;
   last_.gpu_eye = frame.gpu_eye;
@@ -349,11 +345,11 @@ gfx::DeformParams MotionPass::previous(const gfx::DeformParams& current) const n
   p.pool = prev_pool_.address;
   p.normal_pool = 0;  // positions only: nothing shades from last frame's normals
   // The deformer's clock is a number, so last frame's is good wherever there was a last frame; the
-  // table is the last committed place's region, which no frame in flight writes (frame_places.h,
-  // R419); the part poses are the pose ring's (T383).
+  // table and the part poses are the last committed place's regions, which no frame in flight
+  // writes (frame_places.h; T383, R419).
   if (had_history_) p.time = prev_deform_time_;
   if (prev_inputs_) p.deform = prev_deform_table_;
-  if (prev_poses_) p.flora = prev_flora_;
+  if (prev_inputs_) p.flora = prev_flora_;
   return p;
 }
 

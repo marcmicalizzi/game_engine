@@ -4164,13 +4164,13 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   const FramePlace place = places_.write();
   u64 deform_table_address = scene.deform_table.address;
   // **The trees' poses** (renderer.md, "The flora stage"): every swaying instance's parts posed
-  // from the frame's wind and walker into the pose ring's next region (T383), on the CPU and in
+  // from the frame's wind and walker into the frame's place's region (T383), on the CPU and in
   // place, before the pool pass reads them. Zero, and nothing written, in a scene with no tree.
   // The frame's clocks (clocks.h): the sky's hour, the scene's epoch plus the frame's sky seconds.
   const f64 sky_time_s = scene.epoch_s() + frame.sky_time_s;
   const u64 flora_table =
-      scene.flora_frame(slot, frame.flora, frame.frame_index, frame.world_time_s, sky_time_s,
-                        frame_origin, frame.wind);
+      scene.flora_frame(slot, place, frame.flora, frame.frame_index, frame.world_time_s,
+                        sky_time_s, frame_origin, frame.wind);
   // **The far field at rest** (renderer.md, "The far field at rest"; R152): the frame's field
   // block, which the pool's allocator and the chain's records ask whether an instance rests.
   const u64 field_block =

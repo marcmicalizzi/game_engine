@@ -8679,10 +8679,17 @@ inputs out of another region (the table's the place before, the poses' the ring'
 draw) and a young palm swaying in a wind, each against its deformer's CPU mirror (`anim::skin_positions`;
 `gfx::flora_bend` over the poses `flora_pose_instances` gives a tree laid out as `GpuScene` lays
 it out): 0.0032 px and 0.0024 px at worst under vectors of 4 px. Those captures wait for the card
-each frame, so they cannot see a region rewritten under a frame still on it; the pose ring is held
-by bookkeeping instead, which no clock decides (T383): over eight frames of the palm with two in
-flight, the region a frame writes is neither the one the frame before it poses from nor the one
-its second write reads as last frame's. **The frame's place** (R419) is held the same way, and
+each frame, so they cannot see a region rewritten under a frame still on it; the poses' region is
+held by bookkeeping instead, which no clock decides (T383; the region is the frame's place's since
+R419, the pose ring of T383 moved onto the one owner): over eight frames of the palm with two in
+flight, counted by recordings and not by calls, the place a frame writes is neither the one the
+frame before it poses from nor the one its second write reads as last frame's, and each recording
+is one pose and one step; at three frames in flight last frame's place is never handed over and
+the second write is never given last frame's inputs ("motion: three frames in flight never read
+last frame's part poses", red if the count is dropped from `FramePlaces::previous`); and a
+recording a frame step fails leaves the place where it was, the last submitted frame's region
+unwritten, and the frame after it reading no last frame ("motion: a recording that fails leaves
+the frame's place and last frame's poses"). **The frame's place** (R419) is held the same way, and
 first with no device: over every pattern of failed recordings in twelve, at one, two and three
 frames in flight, no recording writes a region a frame on the card was told to read as its own or
 as last frame's, where the same model by frame slot does at two and at three ("frame places: no

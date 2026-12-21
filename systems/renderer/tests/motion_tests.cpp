@@ -1152,7 +1152,7 @@ TEST_CASE("motion: no frame in flight rewrites the bones last frame's are read f
 // still camera: every pixel of it follows its part's two poses. The poses are the poser's own
 // function run beside the renderer (`flora_pose_instances`, over a tree laid out as `GpuScene`
 // lays it out), and a vertex's bend is `gfx::flora_bend`, the stage's mirror. Three frames with
-// two in flight, as for the actor: last frame's poses come out of the pose ring's region before
+// two in flight, as for the actor: last frame's poses come out of the frame's place's region before
 // this frame's (T383). Fails if the second write reads this frame's poses.
 TEST_CASE("motion: a swaying tree's pixels follow its parts' poses") {
   const test::TempDir tmp("renderer_motion_palm");
@@ -1294,7 +1294,80 @@ TEST_CASE("motion: a swaying tree's pixels follow its parts' poses") {
 // taken by frame slot, the next frame's CPU wrote the same region under that read whenever the
 // CPU ran ahead, and an accumulated replay of a walk in grass drew other bytes on every run. No
 // clock decides this case: whatever the timing, the region a frame writes is neither of the two
-// the frame before it (two in flight) reads.
+// the frame before it (two in flight) reads. The region is the frame's place's now (R419), so the
+// case reads the renderer's owner and the bytes: a frame is counted by its recordings (each a
+// frame of its own on the card, each a commit), never by the calls to `flora_frame`.
+namespace {
+
+std::string write_young_palm(const test::TempDir& tmp) {
+  const std::string path = tmp.file("young.flora.json");
+  std::ofstream f(path, std::ios::binary);
+  f << R"({"species":"date_palm","palm":{"seed":4,"height_m":3.5,"frond_count":10,)"
+       R"("leaflet_count":12,"dead_skirt_fronds":3,"triangle_budget":9000}})";
+  return path;
+}
+
+// Frame `k` of the palm in a wind, its sway's clock a quarter second on each frame.
+FrameDesc palm_frame(u32 k) {
+  FrameDesc frame;
+  frame.camera.position = WorldPos{0.0, 2.0, 7.0};
+  frame.camera.target = WorldPos{0.0, 2.0, 0.0};
+  frame.frame_index = 60 + k;
+  frame.world_time_s = 2.0 + 0.25 * static_cast<f64>(k);
+  frame.flora.wind_set = true;
+  frame.flora.wind_to = Vec2{-1.0f, 0.0f};
+  frame.flora.wind_strength = 1.5f;
+  frame.history_reset = k == 0;
+  return frame;
+}
+
+// Eight frames of the palm at `in_flight` frames in flight: every recording is one commit and
+// writes the place the owner named, a frame of one recording writes neither of the two places
+// before it, and the second write is given last frame's inputs below three in flight and never at
+// three.
+void pose_places(const gfx::Device& device, const SceneDesc& desc, u32 in_flight) {
+  CAPTURE(in_flight);
+  Rig rig;
+  REQUIRE_MESSAGE(rig.build(device, desc, plain_settings(), in_flight), rig.error);
+  REQUIRE(rig.renderer.frames_in_flight() == in_flight);
+  REQUIRE(rig.scene.flora_stats().instances == 1);
+  const FramePlaces& places = rig.renderer.frame_places();
+  constexpr u32 k_frames = 8;
+  u32 region[k_frames] = {};
+  u64 recordings[k_frames] = {};
+  u32 held = 0;
+  for (u32 k = 0; k < k_frames; ++k) {
+    CAPTURE(k);
+    const u64 commits = places.commits();
+    const u64 posed = rig.scene.flora_stats().posed_frames;
+    const FramePlace told = places.write();
+    std::string why;
+    REQUIRE_MESSAGE(rig.renderer.render_offscreen(palm_frame(k), &why), why);
+    recordings[k] = places.commits() - commits;
+    REQUIRE(recordings[k] >= 1);
+    // One pose a recording and one step a recording: the place counts frames, not records.
+    CHECK(rig.scene.flora_stats().posed_frames - posed == recordings[k]);
+    FramePlace last;
+    if (in_flight < FramePlaces::k_places) {
+      REQUIRE(places.previous(last));
+      region[k] = last.index();  // the place the frame's last recording wrote
+      CHECK(place_at(told.index() + static_cast<u32>(recordings[k]) - 1u) == last);
+      if (k >= 1) CHECK(rig.renderer.motion_reads_last_inputs());
+    } else {
+      CHECK_FALSE(places.previous(last));  // the count's guard
+      CHECK_FALSE(rig.renderer.motion_reads_last_inputs());
+      region[k] = FramePlaces::before(places.write()).index();
+    }
+    if (k < 2 || recordings[k] != 1 || recordings[k - 1] != 1 || recordings[k - 2] != 1) continue;
+    CHECK(region[k] != region[k - 1]);  // what the frame in flight poses from
+    CHECK(region[k] != region[k - 2]);  // and what its second write reads as last frame's
+    ++held;
+  }
+  CHECK(held >= 4u);  // a frame is one recording once the first frames' growth is over
+}
+
+}  // namespace
+
 TEST_CASE("motion: no frame in flight rewrites the part-pose region last frame's are read from") {
   const test::TempDir tmp("renderer_motion_pose_ring");
   REQUIRE(tmp.ok());
@@ -1304,41 +1377,102 @@ TEST_CASE("motion: no frame in flight rewrites the part-pose region last frame's
     return;
   }
   ScopedTunable inputs("renderer.reconstruction.inputs", "true");
-  const std::string path = tmp.file("young.flora.json");
-  {
-    std::ofstream f(path, std::ios::binary);
-    f << R"({"species":"date_palm","palm":{"seed":4,"height_m":3.5,"frond_count":10,)"
-         R"("leaflet_count":12,"dead_skirt_fronds":3,"triangle_budget":9000}})";
-  }
   SceneDesc desc;
-  desc.meshes.push_back(path);
+  desc.meshes.push_back(write_young_palm(tmp));
+  desc.ddc = tmp.file("ddc");
+  desc.cache = true;
+  pose_places(gpu.device, desc, 2);
+}
+
+// The count's guard (T383's second read, R419): at three frames in flight the three regions are
+// all a frame on the card may be reading as its own, so last frame's place is never handed over
+// and the second write reads this frame's table and poses. Drop `frames_in_flight_ >= k_places`
+// from `FramePlaces::previous` and this case goes red at its first `CHECK_FALSE`, and the
+// no-device case of three frames in flight with it.
+TEST_CASE("motion: three frames in flight never read last frame's part poses") {
+  const test::TempDir tmp("renderer_motion_pose_three");
+  REQUIRE(tmp.ok());
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  ScopedTunable inputs("renderer.reconstruction.inputs", "true");
+  SceneDesc desc;
+  desc.meshes.push_back(write_young_palm(tmp));
+  desc.ddc = tmp.file("ddc");
+  desc.cache = true;
+  pose_places(gpu.device, desc, 3);
+}
+
+// A recording that fails after the poses were written (a frame step's refusal; engine-host answers
+// with an error and draws again at its next call): the place does not step, so the frame drawn
+// after it poses into the failed recording's region again, the last submitted frame's region is
+// not written, and the failed recording is nobody's last frame. Stepped at the write, as the pose
+// ring was, the frame after the failure wrote the region the frame on the card read as last
+// frame's: `CHECK(after == failed)` below is the line that fails.
+namespace {
+
+struct FailOnce {
+  bool fail = false;
+  u32 failures = 0;
+};
+
+bool fail_once_step(const FrameStepContext&, void* user, std::string* error) {
+  FailOnce& step = *static_cast<FailOnce*>(user);
+  if (!step.fail) return true;
+  step.fail = false;
+  ++step.failures;
+  if (error != nullptr) *error = "the test step failed";
+  return false;
+}
+
+}  // namespace
+
+TEST_CASE("motion: a recording that fails leaves the frame's place and last frame's poses") {
+  const test::TempDir tmp("renderer_motion_pose_fail");
+  REQUIRE(tmp.ok());
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  ScopedTunable inputs("renderer.reconstruction.inputs", "true");
+  SceneDesc desc;
+  desc.meshes.push_back(write_young_palm(tmp));
   desc.ddc = tmp.file("ddc");
   desc.cache = true;
   Rig rig;
   REQUIRE_MESSAGE(rig.build(gpu.device, desc, plain_settings()), rig.error);
-  REQUIRE(rig.renderer.frames_in_flight() == 2);
-  REQUIRE(rig.scene.flora_stats().instances == 1);
-  constexpr u32 k_frames = 8;
-  u32 region[k_frames] = {};
-  for (u32 k = 0; k < k_frames; ++k) {
-    FrameDesc frame;
-    frame.camera.position = WorldPos{0.0, 2.0, 7.0};
-    frame.camera.target = WorldPos{0.0, 2.0, 0.0};
-    frame.frame_index = 60 + k;
-    frame.world_time_s = 2.0 + 0.25 * static_cast<f64>(k);
-    frame.flora.wind_set = true;
-    frame.flora.wind_to = Vec2{-1.0f, 0.0f};
-    frame.flora.wind_strength = 1.5f;
-    frame.history_reset = k == 0;
-    std::string why;
-    REQUIRE_MESSAGE(rig.renderer.render_offscreen(frame, &why), why);
-    region[k] = rig.scene.flora_region();
-    REQUIRE(region[k] < k_joint_slots);
+  FailOnce step;
+  std::string why;
+  REQUIRE_MESSAGE(rig.renderer.add_frame_step(fail_once_step, nullptr, &step, "test fail", &why),
+                  why);
+  for (u32 k = 0; k < 4; ++k) {
+    REQUIRE_MESSAGE(rig.renderer.render_offscreen(palm_frame(k), &why), why);
   }
-  for (u32 k = 2; k < k_frames; ++k) {
-    CAPTURE(k);
-    CHECK(region[k] != region[k - 1]);  // what the frame in flight poses from
-    CHECK(region[k] != region[k - 2]);  // and what its second write reads as last frame's
-  }
+  CHECK(rig.renderer.motion_reads_last_inputs());
+  const FramePlaces& places = rig.renderer.frame_places();
+  const FramePlace failed = places.write();
+  const u64 commits = places.commits();
+  FramePlace last;
+  REQUIRE(places.previous(last));
+  step.fail = true;
+  CHECK_FALSE(rig.renderer.render_offscreen(palm_frame(4), &why));
+  CHECK(step.failures == 1u);
+  CHECK(places.commits() == commits);  // nothing was submitted
+  const FramePlace after = places.write();
+  CHECK(after == failed);  // written again where it was
+  FramePlace still;
+  REQUIRE(places.previous(still));
+  CHECK(still == last);  // the last submitted frame's region is the one read, and is not written
+  REQUIRE_MESSAGE(rig.renderer.render_offscreen(palm_frame(5), &why), why);
+  CHECK(places.commits() > commits);
+  // The failed recording was prepared and never submitted: the frame after it reads no last frame.
+  // (One recording: a redraw of frame 5 would read its own first recording, rightly.)
+  if (places.commits() == commits + 1) CHECK_FALSE(rig.renderer.motion_reads_last_inputs());
+  REQUIRE_MESSAGE(rig.renderer.render_offscreen(palm_frame(6), &why), why);
+  CHECK(rig.renderer.motion_reads_last_inputs());  // and the one after that does again
+  rig.renderer.remove_frame_step(fail_once_step, &step);
 }
 #endif  // ENGINE_RENDERER_TESTS_FLORA
