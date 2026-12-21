@@ -1,6 +1,7 @@
 // The validators (docs/subsystems/city.md, "Validators"): what each rule of the plan and of a
 // building guards, measured on the description alone, categorized and never repaired.
 #include "grid.h"
+#include "rule_limits.h"
 
 #include <core/hash/hash.h>
 #include <core/jobs/job_system.h>
@@ -208,11 +209,8 @@ void validate_building(const Plan& plan, const Building& b, Report& out) {
   }
   // Structure: the grid's bays against the structure's span.
   {
-    i32 limit = r.max_span_cm;
-    if (b.archetype == Archetype::TerracedHouse || b.archetype == Archetype::DetachedHouse)
-      limit = r.max_span_house_cm;
-    if (b.archetype == Archetype::Warehouse) limit = r.max_span_hall_cm;
-    const i32 span = std::max(b.bay_x_cm, b.bay_z_cm);
+    const i32 limit = limits::span_limit_cm(r, b.archetype);
+    const i32 span = limits::span_cm(b.bay_x_cm, b.bay_z_cm);
     if (span > limit) out.add(Rule::StructureSpan, 0, 0, span, limit);
   }
   if (b.stage == Stage::Massing) return;
@@ -360,9 +358,8 @@ void validate_building(const Plan& plan, const Building& b, Report& out) {
     if (small < r.min_width_cm[k] || large < r.min_depth_cm[k])
       out.add(Rule::FitRoom, sp.floor, s, small, r.min_width_cm[k]);
     if (sp.kind == SpaceKind::Bedroom) {
-      const i32 bw = r.bed_width_cm + r.bed_clearance_cm;
-      const i32 bl = r.bed_length_cm + r.bed_clearance_cm;
-      if (!(small >= bw && large >= bl)) out.add(Rule::FitBed, sp.floor, s, small, bw);
+      if (!limits::bed_fits(r, small, large))
+        out.add(Rule::FitBed, sp.floor, s, small, limits::bed_space(r).across_cm);
     }
     if (sp.kind == SpaceKind::Corridor && small < b.corridor_cm)
       out.add(Rule::FitCorridor, sp.floor, s, small, b.corridor_cm);

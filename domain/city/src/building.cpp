@@ -11,6 +11,7 @@
 // Every dimension is integer centimetres in the building's frame (x along the front, z away from
 // the street), every choice a draw of the lot's seed.
 #include "grid.h"
+#include "rule_limits.h"
 #include "walls.h"
 
 #include <core/hash/hash.h>
@@ -85,7 +86,7 @@ struct Maker {
 
   bool fail(const char* what) {
     if (error != nullptr) {
-      char text[160];
+      char text[320];
       std::snprintf(text, sizeof(text), "lot %u (%s): %s", lot.id, archetype_name(lot.archetype),
                     what);
       *error = text;
@@ -134,7 +135,8 @@ struct Maker {
 
   i32 program_width(UnitKind k) const noexcept {
     const i32 living = r.min_width_cm[static_cast<u32>(SpaceKind::LivingKitchen)];
-    const i32 bed = r.min_width_cm[static_cast<u32>(SpaceKind::Bedroom)];
+    // A bedroom as wide as its minimum and its bed ask for at this bar's room depth.
+    const i32 bed = bar_bedroom_cm;
     i32 need = living;
     switch (k) {
       case UnitKind::OneBed: need = living + bed + r.partition_cm; break;
@@ -225,6 +227,19 @@ struct Maker {
     }
   }
   Vector<std::pair<i32, UnitKind>> scratch_units;
+  // The least width of a bedroom in this bar, set once its depth is known (bar()).
+  i32 bar_bedroom_cm = 0;
+
+  // Two limits that leave nothing between them: the build fails with a sentence naming both.
+  bool contradiction(const char* what, const char* least, i32 least_cm, const char* most,
+                     i32 most_cm) {
+    char text[240];
+    std::snprintf(text, sizeof(text),
+                  "the building rules contradict each other: %s is at least %d cm (%s) and at "
+                  "most %d cm (%s)",
+                  what, least_cm, least, most_cm, most);
+    return fail(text);
+  }
 
   // The stair cores of a bar of `n` floors: as many stairs as the threshold and the travel distance
   // ask for, spread evenly along it, alternately on the street side and the back side when there is
@@ -321,10 +336,30 @@ struct Maker {
     i32 side = style.setback_side_cm;
     if (a == Archetype::ApartmentTower || civic) side = std::max(side, 600);
     const Rect avail{side, style.setback_front_cm, W - side, D - style.setback_rear_cm};
-    if (avail.width() < 4 * r.module_cm || avail.depth() < r.unit_depth_min_cm + c)
+    // A unit's depth, corridor to facade, is one bay of the frame, so it lies between the least a
+    // unit needs — the rules' minimum, and in a dwelling the service band with a bedroom's smaller
+    // side behind it — and the most the rules and the span allow. In whole decimetres, like the
+    // depth itself.
+    const bool dwellings = a == Archetype::ApartmentTower || a == Archetype::MidRiseOverShops;
+    const limits::RoomSides bedroom = limits::bedroom_sides(r);
+    i32 depth_min = r.unit_depth_min_cm;
+    const char* depth_min_of = "unit_depth_min";
+    if (dwellings && grid::ceil_to(r.service_band_cm + bedroom.small_cm, 10) > depth_min) {
+      depth_min = grid::ceil_to(r.service_band_cm + bedroom.small_cm, 10);
+      depth_min_of = "service_band and a bedroom holding its bed with bed_clearance";
+    }
+    const i32 span = limits::span_limit_cm(r, a);
+    const i32 depth_max = std::min(r.unit_depth_max_cm, span);
+    if (grid::floor_to(depth_max, 10) < depth_min)
+      return contradiction("a unit's depth", depth_min_of, depth_min,
+                           span < r.unit_depth_max_cm ? "max_span" : "unit_depth_max", depth_max);
+    if (span < 2 * r.module_cm)
+      return contradiction("a structural bay", "two of module", 2 * r.module_cm, "max_span", span);
+    if (avail.width() < 4 * r.module_cm || avail.depth() < depth_min + c)
       return fail("the lot leaves no room for a bar");
-    // The structural bay: three modules, or half the width where that is narrower, never below two.
-    i32 bay = 3 * r.module_cm;
+    // The structural bay: three modules where the span allows them, or half the width where that
+    // is narrower, never below two.
+    i32 bay = std::min(3 * r.module_cm, grid::floor_to(span, r.module_cm));
     if (avail.width() < 2 * bay)
       bay = std::max(2 * r.module_cm, grid::floor_to(avail.width() / 2, r.module_cm));
     // Depth: the deepest bar that still leaves two bays under the coverage, double-loaded when two
@@ -332,13 +367,16 @@ struct Maker {
     const i64 max_area = grid::mul_q(b.lot_rect.area(), style.coverage_q);
     const i32 depth_cap = static_cast<i32>(std::min<i64>(avail.depth(), max_area / (2 * i64{bay})));
     i32 da = 0, db = 0;
-    if (depth_cap >= 2 * r.unit_depth_min_cm + c) {
-      da = db = grid::floor_to(std::min(r.unit_depth_max_cm, (depth_cap - c) / 2), 10);
-    } else if (depth_cap >= r.unit_depth_min_cm + c) {
-      da = grid::floor_to(std::min(r.unit_depth_max_cm, depth_cap - c), 10);
+    if (depth_cap >= 2 * depth_min + c) {
+      da = db = grid::floor_to(std::min(depth_max, (depth_cap - c) / 2), 10);
+    } else if (depth_cap >= depth_min + c) {
+      da = grid::floor_to(std::min(depth_max, depth_cap - c), 10);
     } else {
       return fail("the coverage leaves no room for a bar");
     }
+    // A bedroom's rooms band is the unit's depth less the service band: the bed lies along it
+    // where it is deep enough and across it otherwise, and the bedroom is as wide as that asks.
+    bar_bedroom_cm = limits::bedroom_width_cm(bedroom, da - r.service_band_cm);
     const i32 depth = da + c + db;
     // Width: whole bays, under the coverage, a tower no wider than twice its depth.
     i32 bays = avail.width() / bay;
@@ -466,10 +504,17 @@ struct Maker {
     const i32 side = terraced ? 0 : style.setback_side_cm;
     const Rect avail{side, style.setback_front_cm, W - side, D - style.setback_rear_cm};
     const i32 strip = r.stair_cm / 2;
-    const i32 min_depth =
-        2 * (r.service_band_cm + r.min_depth_cm[static_cast<u32>(SpaceKind::Bedroom)]);
-    if (avail.width() < strip + r.min_width_cm[static_cast<u32>(SpaceKind::Bedroom)] ||
-        avail.depth() < min_depth)
+    // A house's bedrooms lie with the bed along the depth: the back one behind the bathroom is the
+    // shallowest, so the house is at least twice the service band and a bedroom's larger side, and
+    // each half of it is one span of the house's walls.
+    const limits::RoomSides bedroom = limits::bedroom_sides(r);
+    const i32 span = limits::span_limit_cm(r, lot.archetype);
+    const i32 min_depth = 2 * (r.service_band_cm + bedroom.large_cm);
+    if (min_depth > 2 * span)
+      return contradiction("half a house's depth",
+                           "service_band and a bedroom holding its bed with bed_clearance",
+                           min_depth / 2, "max_span_house", span);
+    if (avail.width() < strip + bedroom.small_cm || avail.depth() < min_depth)
       return fail("the lot leaves no room for a house");
     i32 hw = avail.width();
     if (!terraced) {
@@ -480,19 +525,33 @@ struct Maker {
         std::max(
             min_depth,
             grid::floor_to(between(seed(k_purpose_house, 1), min_depth, min_depth + 200), 10)));
+    hd = std::min(hd, 2 * span);
     const i64 max_area = grid::mul_q(b.lot_rect.area(), style.coverage_q);
     while (i64{hw} * hd > max_area && hd > min_depth)
       hd = std::max(min_depth, hd - 50);
     if (i64{hw} * hd > max_area && !terraced) hw = static_cast<i32>(max_area / hd / 10 * 10);
-    if (hw < strip + r.min_width_cm[static_cast<u32>(SpaceKind::Bedroom)])
+    // A terraced house fills its lot's width, so one still over the coverage at its least depth
+    // has no smaller form: refused here, where it would otherwise be built to fail site.coverage.
+    if (hw < strip + bedroom.small_cm || i64{hw} * hd > max_area)
       return fail("the coverage leaves no room for a house");
+    // Columns of rooms across the rest, none wider than a house's span and none narrower than a
+    // bedroom: a detached house whose columns would be is a column narrower, each then as wide as
+    // the span; a terraced one fills its lot and has no other width.
+    i32 rest = hw - strip;
+    i32 cols = std::max(1, (rest + r.max_span_house_cm - 1) / r.max_span_house_cm);
+    if (cols > 1 && rest / cols < bedroom.small_cm) {
+      if (terraced)
+        return fail(
+            "the house's columns of rooms, none wider than max_span_house, are narrower "
+            "than a bedroom holding its bed with bed_clearance");
+      --cols;
+      rest = cols * r.max_span_house_cm;
+      hw = strip + rest;
+    }
     const i32 x0 = avail.x0 + (terraced ? 0 : grid::floor_to((avail.width() - hw) / 2, 10));
     b.footprint = Rect{x0, avail.z0, x0 + hw, avail.z0 + hd};
     b.exposed[1] = terraced ? 0 : 1;
     b.exposed[3] = terraced ? 0 : 1;
-    // Columns of rooms across the rest, none wider than a house's span.
-    const i32 rest = hw - strip;
-    const i32 cols = std::max(1, (rest + r.max_span_house_cm - 1) / r.max_span_house_cm);
     b.bay_x_cm = std::max(strip, (rest + cols - 1) / cols);
     b.bay_z_cm = hd / 2;
     const u32 n = floor_count(2, 3, r.floor_cm, r.floor_cm);

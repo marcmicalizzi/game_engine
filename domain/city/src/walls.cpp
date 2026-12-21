@@ -17,6 +17,7 @@
 #include "walls.h"
 
 #include "grid.h"
+#include "rule_limits.h"
 
 #include <algorithm>
 
@@ -389,8 +390,8 @@ void make_zones(Building& b, const Rules& r) {
       case SpaceKind::Bedroom: {
         // The bed along the longer side, its head against the far wall, with its clearance.
         const bool along_z = d >= w;
-        const i32 bw = r.bed_width_cm + r.bed_clearance_cm;
-        const i32 bl = r.bed_length_cm + r.bed_clearance_cm;
+        const i32 bw = limits::bed_space(r).across_cm;
+        const i32 bl = limits::bed_space(r).along_cm;
         const i32 zw = along_z ? std::min(bw, w) : std::min(bl, w);
         const i32 zd = along_z ? std::min(bl, d) : std::min(bw, d);
         zone(s, ZoneKind::Bed, Rect{cx - zw / 2, cz - zd / 2, cx - zw / 2 + zw, cz - zd / 2 + zd});

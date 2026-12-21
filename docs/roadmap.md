@@ -1580,7 +1580,7 @@ Desert Survival first, Island City second ([ADR-0022](adr/0022-consumer-game-ord
 | P23 | E18: the building grammar's yield | done (10 §10.5 2026-09-25) | P22 | M | research | [E18](experiments/e18-island-city-yield.md) |
 | P24 | The owner's fly-through over the city proxies | blocked (the owner's session) | P22 | S | design | [ADR-0044](adr/0044-island-city-plan-and-building-grammar.md) |
 | P25 | Accept ADR-0044 | blocked (the owner's review, after P24) | P24 | S | design | [ADR-0044](adr/0044-island-city-plan-and-building-grammar.md) |
-| P26 | The grammar reads span and bed clearance | open | P22 | S | routine | [E18](experiments/e18-island-city-yield.md#what-it-decides) |
+| P26 | The grammar reads span and bed clearance | done (2026-12-21: a bar's bay is clamped to `max_span` and a bedroom is cut to hold its bed and `bed_clearance`, by the arithmetic the two validators use, `domain/city/src/rule_limits.h`; E18's 200 buildings all pass at a 7 m span, 4,918 units where 158 of 4,838 passed, and at a 1.5 m clearance, 4,789 where 3,697 passed, with 35% fewer bedrooms; contradictory limits fail the build naming both; no default byte moved and `k_generator_version` stays 1; proven in `linux-clang-debug` and `linux-gcc-release`, not on MSVC) | P22 | S | routine | [E18](experiments/e18-island-city-yield.md#what-it-decides) |
 | P27 | City kits and a facade far tier | open | G42, G43 | L | design | [city](subsystems/city.md#what-is-left-open) |
 | P28 | Point towers, courtyards, L footprints, a station | open | P22 | M | design | [city](subsystems/city.md#what-is-left-open) |
 | P29 | Island mountain, wilderness and ocean | open | G36, S63 | L | design | [13 §13.2](plan/13-reference-consumer-games.md#mountain-wilderness-and-ocean) |

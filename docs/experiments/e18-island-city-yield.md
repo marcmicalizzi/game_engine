@@ -61,6 +61,37 @@ The same island and the same 200 lots, with one building rule changed. "Reads it
 | `units_per_elevator` 60 → 20 | yes (more cars) | 200 / 200 | 3,641 / 3,641 | — but the towers hold 671 units where they held 1,799: wider cores no longer fit their bars at full height, and the core rule keeps the tallest floor count that fits |
 | bedroom minimum 2.6 × 2.8 → 3.0 × 3.2 m | yes (unit widths and house depths come from the minimums) | 200 / 200 | 4,789 / 4,789 | — |
 
+### 2026-12-21: the grammar reads the span and the bed clearance
+
+Roadmap P26 taught the grammar the two rules the table above found it not reading ([city](../subsystems/city.md#limits-the-grammar-reads)): a bar's bay is clamped to `max_span`, and a bedroom is as wide and as deep as its bed and clearance ask, by the functions the validators judge them with. The same island, the same 200 lots, `linux-clang-debug` and `linux-gcc-release` (the same counts from both), a cloud container with no GPU; no validator changed. The first two rows of "one limit changed at a time" are now:
+
+| change | buildings passing | units passing | dwellings | bedrooms | residents | workplaces |
+|---|---|---|---|---|---|---|
+| none | 200 / 200 | 4,838 / 4,838 | 2,168 | 2,266 | 4,797 | 20,212 |
+| `max_span` 9 → 7 m | 200 / 200 (was 90) | 4,918 / 4,918 (was 158 / 4,838) | 2,187 | 2,295 | 4,856 | 17,054 |
+| `bed_clearance` 0.6 → 1.5 m | 200 / 200 (was 136) | 4,789 / 4,789 (was 3,697 / 4,838) | 2,119 | 1,476 | 3,958 | 20,212 |
+| both | 200 / 200 | 4,869 / 4,869 | 2,138 | 1,512 | 4,024 | 17,054 |
+| `max_span` 9 → 6.4 m (the least unit depth) | 200 / 200 | 4,938 / 4,938 | 2,193 | 2,302 | 4,872 | 15,422 |
+
+Units a building, before and after (the houses and the warehouses are one unit each throughout):
+
+| archetype | buildings | none | span 7 m | clearance 1.5 m | both | span 6.4 m |
+|---|---|---|---|---|---|---|
+| apartment tower | 29 | 62.0 (1,799) | 62.0 (1,799) | 60.4 (1,753) | 60.4 (1,753) | 62.0 (1,799) |
+| mid-rise over shops | 29 | 11.1 (322) | 11.8 (343) | 11.0 (319) | 11.7 (340) | 12.0 (349) |
+| office | 29 | 55.8 (1,619) | 57.9 (1,678) | 55.8 (1,619) | 57.9 (1,678) | 58.3 (1,692) |
+| civic shell | 28 | 36.2 (1,013) | 36.2 (1,013) | 36.2 (1,013) | 36.2 (1,013) | 36.2 (1,013) |
+| **all 200** | 200 | 24.2 (4,838) | 24.6 (4,918) | 23.9 (4,789) | 24.3 (4,869) | 24.7 (4,938) |
+
+No building lost more than 9% of its units in any row (the least kept, of 200: 100%, 91%, 91%, 100%). Every one of the default island's 7,990 building lots builds and passes in all four stressed rows too (77,650 units by default; 81,521, 77,057, 80,786 and 81,801).
+
+- **The verdict no longer moves; the building does, and the cost is on the page instead of in the failures.** A shorter span is a shallower bar: the width rule may then give it more bays under the same coverage, and mid-rise and offices gain a few units while the floor shrinks, and the workplaces, counted by area, fall 16% at 7 m and 24% at 6.4 m. A larger clearance is a wider bedroom (3.1 m where it was 2.6 m), and unit widths are whole 2 m modules: a one-bedroom unit goes from three modules to four and a three-bedroom from six to seven, so a run that held one holds the next program down. **Units barely move (−1%) and bedrooms fall 35%**, 2,266 to 1,476, with 17% of the residents. Nothing fails and no validator counts it — the same blind spot as the elevator row above, and the same missing density check.
+- **Just inside feasible on the bed's side is 2.6 m**, where a house's half (the service band and a bedroom 4.6 m deep) is exactly the 7 m its walls span: 192 of the 200 build and pass, and 8 terraced houses are refused with a sentence: 7 whose lot's width cuts into columns narrower than that bedroom, 1 over its coverage at that depth. The plan cuts lots without reading the clearance.
+- **Contradictory limits fail the build with both named** (a 6.3 m span under the 6.4 m unit depth; a 2.7 m clearance in a house), where before they made 110 failing buildings.
+- **No default byte moved**: the seven archetype hashes, the plan's, and every building of six default islands (76,182) hash as before, so the generator's version stays 1.
+
+The case that used these two limits as its examples of "a limit the grammar does not adapt to" now uses two it still ignores: `max_span_hall` at 10 m (a warehouse's bay along its front is 12 m whatever the hall spans; 17 of 140 buildings fail `structure.span`) and `stair_separation` at 0.9 (73 of 140 fail `egress.separation`).
+
 ### CPU cost
 
 `engine_city_bench`, `linux-gcc-release`, two quiet runs (medians of the first; the second within 7%); the default island at seed 2026, 7,990 building lots:
@@ -85,7 +116,7 @@ A building at `Rooms` is 45 times one at `Floors`; validating it adds 7%. The re
 
 ## What it decides
 
-- The grammar's rules are the validators' rules plus a layout; a new validator is a new question to the grammar, and the stressed sets are how to ask it. The next rules to teach the grammar, by this table: read `max_span` when choosing a bar's depth, read the bed clearance when cutting bedrooms.
+- The grammar's rules are the validators' rules plus a layout; a new validator is a new question to the grammar, and the stressed sets are how to ask it. The next rules to teach the grammar, by this table: read `max_span` when choosing a bar's depth, read the bed clearance when cutting bedrooms. (2026-12-21: both done, roadmap P26; [the new rows](#2026-12-21-the-grammar-reads-the-span-and-the-bed-clearance).)
 - The validator set as it stands: reachability, egress, daylight, fit, services, structure and site cover what 13 §13.2 lists (reachability, furniture fit, light, egress) and three more; E18 adds one missing check to it, density.
 - The yield test (`validate_tests.cpp`) holds the default island's 200 buildings at 1.0: any failure there is a grammar change that broke one of its own rules.
 
