@@ -1296,8 +1296,9 @@ struct SwardPlacements @version(5) @additive(5) {
   /// shared patch's square (the inner ring and a read outside a world), the patch draws the class
   /// at its densest texel and hands a block of 12.5 cm texels, the share of that class the paint
   /// asks for at each (`scene_gen::PaintBlock`), in place of G278's coded line and G282's cover
-  /// beneath. No renderer reads the block yet (stage 2), so it stays off: on, such a patch draws
-  /// its class unthinned. A tile call hands its blocks; the whole read (`expand`) carries none
-  /// until stage 2.
+  /// beneath. Stage 2 (2026-12-20): the patch carries the block's mean as its thinning code, the
+  /// inner ring's card a block of its own, the whole read (`expand`) carries the blocks, and the
+  /// renderer reads a read-whole scene's blocks part by part (`gfx::paint_pool_share`); a streamed
+  /// tile's blocks have no pool yet and thin evenly to their mean, so it stays off.
   paint_blocks: bool = false @since(5)
 }

@@ -980,4 +980,27 @@ f32 flora_padding_at_load(const FloraMesh& mesh, std::span<const Vec3> vertices,
   return worst;
 }
 
+void paint_pool_words(std::span<const scene_gen::PaintBlock> blocks, u32 instance_count,
+                      Vector<u32>& out) {
+  out.clear();
+  if (blocks.empty() || instance_count == 0) return;
+  out.assign(1u + instance_count, 0u);
+  out[0] = instance_count;
+  for (const scene_gen::PaintBlock& block : blocks) {
+    if (block.instance >= instance_count || out[1u + block.instance] != 0) continue;
+    if (block.side < 2 || block.side > scene_gen::k_paint_block_max_side) continue;
+    out[1u + block.instance] = out.size();
+    out.push_back(block.side);
+    out.push_back(std::bit_cast<u32>(block.half_m));
+    const u32 texels = block.side * block.side;
+    for (u32 t = 0; t < texels; t += 4) {
+      u32 word = 0;
+      for (u32 k = 0; k < 4 && t + k < texels; ++k)
+        word |= static_cast<u32>(block.share[t + k]) << (8u * k);
+      out.push_back(word);
+    }
+  }
+  static_assert(gfx::k_paint_block_header_words == 2, "the header is the side and the half-extent");
+}
+
 }  // namespace engine::renderer

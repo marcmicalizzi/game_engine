@@ -213,6 +213,7 @@ struct PlacementTilesStats {
   u32 mesh_waiting = 0;
   u32 mesh_starved = 0;
   u64 mesh_yielded = 0;
+  u32 mesh_starved_peak = 0;  // the most tiles the room withheld at once, over the run (R223)
   // Now, by the ring each drawn tile is in: its tiles, instances and pairs, and the tiles withheld
   // there — what a streamed world's accounting reports (renderer.md, "The pair accounting").
   u32 ring_tiles[k_max_rings] = {};
@@ -513,6 +514,7 @@ class PlacementTiles {
     // mesh, which draws its build at once as it always did.
     bool waiting = false;
     bool starved = false;  // waiting, and the mesh room refused it at the last commit
+    u64 waiting_since = 0;  // R223: `admit_meshes`' count when it began to wait (the band's bound)
     // The pair budget's memory of it (T131): drawn at the last commit; let go by the budget once
     // since it was held, and the commit it was let go at.
     bool admitted = false;
@@ -652,6 +654,7 @@ class PlacementTiles {
   void mark_due(TileBlock& block) noexcept;
   u64 next_serial_ = 0;
   u64 commits_ = 0;  // admissions made: what a hold-off is counted in
+  u64 mesh_commits_ = 0;  // R223: `admit_meshes` calls, what the band's bound is counted in
   // The surface a job in flight stands its tiles on, kept until the job is collected when
   // `restand` moves on (`stand_` is the newest).
   std::unique_ptr<renderer::TerrainSampler> job_stand_;
@@ -733,6 +736,11 @@ class PlacementTiles {
   // The farthest drawn tile past `wanting` that names a mesh gives its meshes up (it is built
   // again, and waits). False: there is none, and `wanting` is the one withheld.
   bool yield_farthest(const Rank& wanting);
+  // The metres a tile holding room counts as nearer in the mesh room's order (R223,
+  // `TileMeshConfig::take_band_m`): none in a whole commit, which settles the scene by place alone.
+  f32 mesh_band() const noexcept {
+    return build_budget_ != 0 ? meshes_.config().take_band_m : 0.0f;
+  }
   u32 mesh_refusals_logged_ = 0;
   InstanceSink sink_ = nullptr;
   void* sink_context_ = nullptr;

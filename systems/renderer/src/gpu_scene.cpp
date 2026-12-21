@@ -1453,11 +1453,13 @@ bool GpuScene::admit_tail_blocks(std::span<const SceneInstance> tail,
   tail_candidates_.clear();
   tail_block_meshes_.clear();
   tail_block_first_.clear();
+  const u32 still = commit_still_rings_;  // R413: a ring placed rigid takes no record
   for (u32 b = 0; b < blocks.size(); ++b) {
     if (requests_[b].same) continue;
     TailCandidate candidate;
     candidate.block = b;
     candidate.ring = blocks[b].ring;
+    const bool stilled = blocks[b].ring < 8 && ((still >> blocks[b].ring) & 1u) != 0;
     f64 lo_x = 0.0, hi_x = 0.0, lo_z = 0.0, hi_z = 0.0;
     bool first = true;
     const u32 begin = tail_block_meshes_.size();
@@ -1469,7 +1471,8 @@ bool GpuScene::admit_tail_blocks(std::span<const SceneInstance> tail,
       lo_z = first || z < lo_z ? z : lo_z;
       hi_z = first || z > hi_z ? z : hi_z;
       first = false;
-      if (source.mesh < mesh_count && tail_sways(source.mesh) && !flora_meshes_[source.mesh].field)
+      if (!stilled && source.mesh < mesh_count && tail_sways(source.mesh) &&
+          !flora_meshes_[source.mesh].field)
         tail_block_meshes_.push_back(source.mesh);
     }
     candidate.trees = tail_block_meshes_.size() - begin;
@@ -1724,6 +1727,9 @@ bool GpuScene::set_dynamic_instances(std::span<const SceneInstance> tail,
     block_stamps_.swap(stamps_kept_);
   }
   withheld_any_ = false;
+  // R413: the mask is an atomic another thread may set, so the admission's budget and the slots'
+  // writes read it once here and agree.
+  commit_still_rings_ = flora_still_rings_tunable();
   if (flora_tail_parts_) {
     if (!admit_tail_blocks(tail, blocks, change, error)) return false;
     if (withheld_any_) blocks = std::span<const DynamicBlock>(admitted_.data(), admitted_.size());
@@ -1849,6 +1855,8 @@ bool GpuScene::write_slots(std::span<const SceneInstance> tail,
   part.reset();
   resizing.reset();
   ENGINE_STARTUP_STAGE("tiles slots written");
+  const u32 still_rings = flora_tail_ ? commit_still_rings_ : 0u;  // R413, read once a commit
+  flora_stats_.still_rings = still_rings;
   for (const SlotWrite& write : writes) {
     if (write.inst_count == 0) continue;
     // Written with its number: nothing pending applies to it (T154).
@@ -1899,7 +1907,16 @@ bool GpuScene::write_slots(std::span<const SceneInstance> tail,
         }
         tail_keys_[slot] = key_of(source);
         first_pair += part_of(source.mesh).cluster_count;
-        if (flora_tail_ && tail_sways(source.mesh)) acquire_tail_tree(slot, source);
+        if (flora_tail_ && tail_sways(source.mesh)) {
+          // R413's lever: a tree of a ring the mask names is placed rigid at its sway's padding.
+          if (block->ring < 8 && ((still_rings >> block->ring) & 1u) != 0 &&
+              !flora_meshes_[source.mesh].field) {
+            desc.bounds_padding = sway_padding_of(source.mesh, desc.bounds_padding);
+            ++flora_stats_.ring_stilled;
+          } else {
+            acquire_tail_tree(slot, source);
+          }
+        }
         // A still form leans with the wind past its rule's (W154-2), from its record as written.
         if (flora_tail_ && source.mesh < data_->still_lean.size() &&
             data_->still_lean[source.mesh] > 0.0f)
@@ -2753,10 +2770,23 @@ bool GpuScene::upload_geometry(const ResolvedSettings& resolved, std::string* er
                                 flora_field_parts_, error)) {
           return false;
         }
+        // G308 stage 2: the load's paint blocks as one pool, its address in every field record's
+        // `weights` (a field record has no morph channel), which the pool pass and the cull's keep
+        // read (gfx::paint_pool_share). No block, no pool: the word stays 0.
+        Vector<u32> paint;
+        paint_pool_words({data_->paint_blocks.data(), data_->paint_blocks.size()},
+                         data_->instances.size(), paint);
+        gfx::destroy_buffer(device, paint_pool_);
+        if (!paint.empty() &&
+            !gfx::upload_buffer(device, paint.data(), u64{paint.size()} * sizeof(u32), k_address,
+                                paint_pool_, error)) {
+          return false;
+        }
         for (u32 m = 0; m < flora_meshes_.size(); ++m) {
           const FloraMesh& mesh = flora_meshes_[m];
           if (mesh.part_count() == 0 || !mesh.field) continue;
           gfx::DeformDesc desc{};
+          desc.weights = paint.empty() ? 0u : paint_pool_.address;
           desc.stages = gfx::k_deform_stage_flora | gfx::k_deform_flora_field;
           desc.first_vertex = data_->parts[m].first_vertex;
           desc.joint_count = mesh.part_count();
@@ -2965,6 +2995,7 @@ bool GpuScene::upload_geometry(const ResolvedSettings& resolved, std::string* er
     deform_pool_vertices_ = pool_budget_vertices(
         resolved,
         flora_tail_ ? ~u64{0} : whole_mesh_vertices * (u64{view_count_} + u64{cascade_count_}));
+    deform_pool_budget_ = pool_budget_vertices(resolved, ~u64{0});  // R405: `fit_cascades`
     // The load's records, and room past them for the tail's trees (a free list per mesh, grown
     // between frames by `relayout`).
     load_deforms_ = deform_descs_.size();
@@ -3225,7 +3256,8 @@ bool GpuScene::create_morph(const ResolvedSettings& resolved, std::string* error
   }
   for (u32 d = 0; d < deform_descs_.size(); ++d) {
     gfx::DeformDesc& desc = deform_descs_[d];
-    desc.weights = morph_weights.address;  // the frame overrides this with its own slot
+    // The frame overrides this with its own slot; a field record's is the paint pool (G308).
+    if ((desc.stages & gfx::k_deform_flora_field) == 0) desc.weights = morph_weights.address;
     if (cache_offset[d] != ~0u) {
       desc.cache = static_cache.address + u64{cache_offset[d]} * sizeof(gfx::DeformCacheVertex);
     }
@@ -3780,9 +3812,12 @@ u64 GpuScene::flora_frame(u32 slot, const FrameFlora& frame, u64 frame_index, f6
     return 0;
   }
   write_sway_caps(slot);  // the LOD caps (R206), before any pass of this frame reads them
-  u8* region = static_cast<u8*>(flora_poses_.mapped) + u64{slot} * flora_region_bytes();
+  // The pose ring's next region, never the frame slot's (T383): the motion pass's second write
+  // reads last frame's, which a slot's region would have the next frame rewrite under it.
+  const u32 ring = flora_region_ = (flora_region_ + 1) % k_joint_slots;
+  u8* region = static_cast<u8*>(flora_poses_.mapped) + u64{ring} * flora_region_bytes();
   const u64 poses_address =
-      flora_poses_.address + u64{slot} * flora_region_bytes() + gfx::k_flora_field_frame_bytes;
+      flora_poses_.address + u64{ring} * flora_region_bytes() + gfx::k_flora_field_frame_bytes;
   // The wind in the ground plane: the frame's, the ground's record at the sky's hour (the weather
   // follows the day, clocks.h), or the tunables'.
   Vec2 to{1.0f, 0.0f};
@@ -3822,15 +3857,15 @@ u64 GpuScene::flora_frame(u32 slot, const FrameFlora& frame, u64 frame_index, f6
   flora_stats_.wind_strength = strength;
   flora_stats_.wind_to = to;
   // **The field block** (renderer.md, "The field kind"): the grass's wind, gust field, flutter
-  // clock and walker for the pool pass, written in place at the head of this slot's region. Not a
+  // clock and walker for the pool pass, written in place at the head of the ring's region. Not a
   // pose: nothing on the CPU knows a blade.
   bool field_moving = false;
   if (flora_field_) {
     gfx::FloraFieldFrame block;
     flora_field_frame(to, strength, world_time_s, eye, frame, block, field_rest_.hold,
                       flora_hold_load());
-    flora_field_rest(field_rest_, frame, block);  // the far field at rest (R152)
-    trail_.frame(*device_, slot, frame, eye, world_time_s, block);  // W222
+    flora_field_rest(field_rest_, frame, block);                    // the far field at rest (R152)
+    trail_.frame(*device_, ring, frame, eye, world_time_s, block);  // W222, the block's region
     // The hand-off's clock (G136): what the pool pass counts a patch's load-in age from.
     const u32 tick = handoff_tick();
     std::memcpy(&block.push.w, &tick, sizeof(tick));
@@ -3871,7 +3906,8 @@ u64 GpuScene::flora_frame(u32 slot, const FrameFlora& frame, u64 frame_index, f6
   ++flora_stats_.posed_frames;
   flora_stats_.pushed_parts = posed.pushed_parts;
   flora_moving_ = posed.moving || field_moving;
-  measure_motion(slot, eye);  // the census's (R206): nothing unless it measures
+  measure_motion(ring, eye);  // the census's (R206): nothing unless it measures
+  count_sway_rings();         // R413's: nothing unless it counts
   return poses_address;
 }
 // ---- terrain levels (renderer.md, "The dunes in time-lapse")
@@ -7249,6 +7285,7 @@ void GpuScene::destroy() noexcept {
   gfx::destroy_buffer(device, sway_caps_);
   sway_lod_on_ = false;
   gfx::destroy_buffer(device, flora_field_parts_);
+  gfx::destroy_buffer(device, paint_pool_);
   trail_.destroy(device);
   flora_meshes_.clear();
   flora_bounds_.clear();

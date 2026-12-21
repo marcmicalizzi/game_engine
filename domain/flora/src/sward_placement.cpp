@@ -538,12 +538,16 @@ u32 card_of(const Entry& entry, u32 near_mesh) {
     ++family;
   return near_mesh + static_cast<u32>(entry.params.families[family].near.size());
 }
-u32 thinning_code(f32 share, f64 unit);  // below, with the share
+u32 thinning_code(f32 share, f64 unit);                 // below, with the share
+u32 block_thinning(const scene_gen::PaintBlock& block);  // below, with `lay_block`
 void hand_off(const Entry& entry, const Vector<Quat>& card_turns, scene_gen::Placements& out) {
   const u32 nears = out.instances.size();
   ENGINE_ASSERT(card_turns.size() == nears, "one card turn per near form");
   out.instances.reserve(2 * nears);
   u32 next_block = 0;  // G308: the blocks name near forms in the list's order
+  const u32 nears_with_blocks = out.blocks.size();
+  Vector<scene_gen::PaintBlock> card_blocks;
+  card_blocks.reserve(nears_with_blocks);
   for (u32 i = 0; i < nears; ++i) {
     // Both forms keep the patch's density share (G272): the card thins as its near form does,
     // evenly (G278): it keeps the free turn, so its square is not the one the edge was fit to, and
@@ -560,22 +564,43 @@ void hand_off(const Entry& entry, const Vector<Quat>& card_turns, scene_gen::Pla
                   (1.0f / 64.0f);
       card.handoff = static_cast<u8>(thinning_code(mean, 0.5) << scene_gen::k_handoff_thin_shift);
     }
-    // G308, stage 1: a block's card thins evenly to the block's mean, as an edge's does (its own
-    // block in its own frame is stage 2's).
-    if (next_block < out.blocks.size() && out.blocks[next_block].instance == i) {
-      const scene_gen::PaintBlock& block = out.blocks[next_block++];
-      const u32 count = block.side * block.side;
-      f32 mean = 0;
-      for (u32 t = 0; t < count; ++t)
-        mean += static_cast<f32>(block.share[t]);
-      mean /= 255.0f * static_cast<f32>(count);
-      card.handoff = static_cast<u8>(thinning_code(mean, 0.5) << scene_gen::k_handoff_thin_shift);
-    }
-    card.handoff = static_cast<u8>(card.handoff | scene_gen::k_handoff_far);
+    // G308: a block's card lays the paint too (G279 closed), by a block of its own in its own frame
+    // — it keeps the free turn, so its square is not its near form's — each texel the near form's
+    // block read where that texel's centre stands in the near form's frame, and its code the card
+    // block's mean, as the near form's is its own block's. Cards follow every near form, so their
+    // blocks follow every near form's, in the instances' order.
+    const bool blocked =
+        next_block < nears_with_blocks && out.blocks[next_block].instance == i;
     card.mesh = card_of(entry, card.mesh);
     card.rotation = card_turns[i];
+    if (blocked) {
+      const scene_gen::PaintBlock& near_block = out.blocks[next_block++];
+      const Vec3 near_x = rotate(out.instances[i].rotation, Vec3::unit_x());
+      const Vec3 near_z = rotate(out.instances[i].rotation, Vec3::unit_z());
+      scene_gen::PaintBlock laid;
+      laid.instance = static_cast<u32>(out.instances.size());
+      laid.half_m = near_block.half_m;
+      laid.side = near_block.side;
+      const f32 pitch = 2.0f * laid.half_m / static_cast<f32>(laid.side);
+      for (u32 j = 0; j < laid.side; ++j) {
+        for (u32 n = 0; n < laid.side; ++n) {
+          const Vec3 offset =
+              rotate(card.rotation, Vec3{(static_cast<f32>(n) + 0.5f) * pitch - laid.half_m, 0.0f,
+                                         (static_cast<f32>(j) + 0.5f) * pitch - laid.half_m});
+          const f32 u = offset.x * near_x.x + offset.y * near_x.y + offset.z * near_x.z;
+          const f32 v = offset.x * near_z.x + offset.y * near_z.y + offset.z * near_z.z;
+          const f32 share = scene_gen::paint_block_share(near_block, u, v);
+          laid.share[laid.side * j + n] = static_cast<u8>(share * 255.0f + 0.5f);
+        }
+      }
+      card.handoff = static_cast<u8>(block_thinning(laid) << scene_gen::k_handoff_thin_shift);
+      card_blocks.push_back(laid);
+    }
+    card.handoff = static_cast<u8>(card.handoff | scene_gen::k_handoff_far);
     out.instances.push_back(card);
   }
+  for (const scene_gen::PaintBlock& laid : card_blocks)
+    out.blocks.push_back(laid);
 }
 bool fail(std::string* error, std::string text) {
   if (error) *error = "sward: " + text;
@@ -1010,6 +1035,19 @@ bool lay_block(const SwardPlacements& p, const Vector<u32>& list, f32* texels, u
   family = top;
   return true;
 }
+// G308 stage 2: the thinning code a block's patch carries in its `handoff` — the block's mean share,
+// one at least and short of the code that draws nothing — so a reader that has no block (the
+// resolve's canopy, the far field's rest, a host with no paint pool) thins it evenly to its mean,
+// and every reader asks it part by part as a thinned patch. A reader with the block reads its share
+// in place of the code's (gfx::paint_pool_share).
+u32 block_thinning(const scene_gen::PaintBlock& block) {
+  const u32 count = block.side * block.side;
+  f32 mean = 0;
+  for (u32 t = 0; t < count; ++t)
+    mean += static_cast<f32>(block.share[t]);
+  mean /= 255.0f * static_cast<f32>(count);
+  return std::clamp(thinning_code(mean, 0.5), 1u, k_thin_max - 1u);
+}
 // G257 (grass-sward.md, "Cells that tile and a ground image that wraps"): a cell whose density lies
 // within half a step of the mask's 8 bits of a class's is that class's — the nearest code to the
 // class, on either side (128 of 255 is 0.50196, 127 is 0.49804, both half a step from 0.5) — and a
@@ -1405,7 +1443,7 @@ bool tile(void* state, scene_gen::TileCoord at, const scene_gen::Context& contex
         if (crossed && blocked) {
           laid = lay_block(p, entry.form_families[form], texels.data(), side, bank, quarter,
                            static_cast<f32>(.5 * cell), upper, block);
-          if (laid) thinning = 0;
+          if (laid) thinning = block_thinning(block);  // stage 2: the block's mean, its fallback
         } else if (crossed) {
           for (f32& v : paint)
             v *= bank;
@@ -1509,10 +1547,15 @@ bool expand(void* state, const scene_gen::Context& context, scene_gen::Placement
     for (i64 x = entry.params.min_x; x <= entry.params.max_x; ++x) {
       if (!tile(state, {static_cast<i32>(x), static_cast<i32>(z)}, context, one, error))
         return false;
-      // G308: a tile's paint blocks are not carried: the whole read hands no block until the
-      // page's stage 2 gives them a reader (docs/experiments/sward-brush-paint.md).
+      // G308 stage 2: a tile's paint blocks come with its instances, each renamed by its patch's
+      // place in the whole list, so the renderer reads them (docs/experiments/sward-brush-paint.md).
+      const u32 base = out.instances.size();
       for (const auto& p : one.instances)
         out.instances.push_back(p);
+      for (scene_gen::PaintBlock block : one.blocks) {
+        block.instance += base;
+        out.blocks.push_back(block);
+      }
     }
   return true;
 }

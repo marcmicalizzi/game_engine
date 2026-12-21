@@ -174,10 +174,18 @@ bool field_posed(DeformDesc deform) {
 
 // Whether the part rooted at `blade.xyz` with hash `h` is kept: its order, an independent stream of
 // the hash, under `handoff_keep` at its root's distance from the frame's eye (`from_eye`, the
-// instance's translation from it) and its instance's age at the hand-off's clock `tick`.
-bool field_part_kept(InstanceDesc instance, float3 from_eye, uint tick, float4 blade, uint h) {
+// instance's translation from it) and its instance's age at the hand-off's clock `tick`. G308: the
+// density share at the root is the scene's paint pool's for the instance (`paint`, the field
+// record's `weights`; `index`, the instance's place in the scene) where the pool lays it a block,
+// and the band's otherwise (scene.slang, `paint_pool_share`).
+float field_part_density(InstanceDesc instance, uint64_t paint, uint index, float4 blade) {
+  return paint_pool_share(paint, index, blade.xz, handoff_density_at(instance, blade.xz));
+}
+bool field_part_kept(InstanceDesc instance, float3 from_eye, uint tick, float4 blade, uint h,
+                     uint64_t paint, uint index) {
   const float3 root_at = instance_point(instance, from_eye, blade.xyz);
-  const float keep = handoff_keep(instance, length(root_at), handoff_age(instance, tick), blade.xz);
+  const float keep = handoff_keep_share(instance, length(root_at), handoff_age(instance, tick),
+                                        field_part_density(instance, paint, index, blade));
   const float order = float(field_hash(h ^ 0x68e31da4u) >> 8) * (1.0 / 16777216.0);
   return order < keep;
 }
@@ -197,7 +205,9 @@ bool field_part_kept(InstanceDesc instance, float3 from_eye, uint tick, float4 b
 //    distance's two values differ by at most 18e * S.
 //  - the rest of `handoff_keep` given d: the band's division, `grown`'s division, the edge's
 //    `0.5 + (along - line) * 2` (its doubling is exact) and two products, each within 2-4e of a
-//    value at most 1: within 16e for one evaluation, 32e between two.
+//    value at most 1: within 16e for one evaluation, 32e between two. A paint block's share (G308)
+//    is a bilinear of four whole texels, about a dozen roundings of a value at most 1: within 12e
+//    more for one, 24e between two, so 56e in all, still under the keep's slack below.
 // `handoff_keep` is monotone in d for each role (a near form's falls, a far form's rises, the rest
 // do not read d), so the pool's keep, at a distance within 18e * S of the cull's, is at most the
 // larger of the cull's keeps at d -/+ that, plus 32e. The slack is sixteen times both: the distance
@@ -207,7 +217,7 @@ bool field_part_kept(InstanceDesc instance, float3 from_eye, uint tick, float4 b
 static const float k_field_cut_distance_slack = 288.0 / 16777216.0;
 static const float k_field_cut_keep_slack = 512.0 / 16777216.0;
 bool field_part_kept_within(InstanceDesc instance, float3 from_eye, uint tick, float4 blade,
-                            uint h) {
+                            uint h, uint64_t paint, uint index) {
   const float3 root_at = instance_point(instance, from_eye, blade.xyz);
   const float3 p = abs(blade.xyz);
   const float s = dot(abs(instance.rows[0].xyz), p) + dot(abs(instance.rows[1].xyz), p) +
@@ -216,8 +226,9 @@ bool field_part_kept_within(InstanceDesc instance, float3 from_eye, uint tick, f
   const float d = length(root_at);
   const float slack = k_field_cut_distance_slack * s;
   const uint age = handoff_age(instance, tick);
-  const float keep = max(handoff_keep(instance, max(d - slack, 0.0), age, blade.xz),
-                         handoff_keep(instance, d + slack, age, blade.xz));
+  const float density = field_part_density(instance, paint, index, blade);
+  const float keep = max(handoff_keep_share(instance, max(d - slack, 0.0), age, density),
+                         handoff_keep_share(instance, d + slack, age, density));
   const float order = float(field_hash(h ^ 0x68e31da4u) >> 8) * (1.0 / 16777216.0);
   return order < keep + k_field_cut_keep_slack;
 }

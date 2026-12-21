@@ -11,6 +11,7 @@
 #include <domain/geometry/cluster.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/resources.h>
+#include <foundation/tunables/tunables.h>
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/scene.h>
@@ -928,6 +929,109 @@ TEST_CASE("tail budget: more blocks than any commit before grow no list past the
   CHECK(made == 0);
   CHECK(made_buffers == 0);
   scene.destroy();
+}
+
+// R413 (renderer.md, "What a ring's sway costs"): the measurement's lever. A ring the still mask
+// names places its trees rigid — no record, no pose, so no pool block — at the padding a swaying
+// tree of the mesh takes, so the cull's choice over them is the one it made while they swayed; the
+// budget counts no record for them; and the other rings sway as before.
+TEST_CASE("tail budget: a ring the still mask names places its trees rigid and takes no record") {
+  const test::TempDir tmp("renderer_tail_still_rings");
+  REQUIRE(tmp.ok());
+  Rig rig(tmp);
+  if (!rig.ok) {
+    MESSAGE("skipped: " << rig.why);
+    return;
+  }
+  std::string error;
+  const u32 n = rig.reserve / 4;
+  REQUIRE(n >= 1);
+  struct Restore {
+    ~Restore() { (void)tunables::apply_overrides("renderer.flora.still_rings=0"); }
+  } restore;
+  REQUIRE(tunables::apply_overrides("renderer.flora.still_rings=2"));  // ring 1 alone
+  CHECK(flora_still_rings_tunable() == 2u);
+  GpuScene scene;
+  REQUIRE_MESSAGE(scene.create(rig.device, rig.data, rig.resolved, &error), error);
+  REQUIRE(scene.flora_tail());
+  GpuScene::TileChange change;
+  const Tile tiles[] = {{1, 0.0, n, 0}, {2, 1000.0, n, 1}, {3, 2000.0, n, 2}};
+  REQUIRE_MESSAGE(commit(scene, tiles, change, error), error);
+  CHECK(scene.dynamic_instance_count() == 3 * n);
+  // Rings 0 and 2 sway, a record a tree; ring 1's trees take none.
+  CHECK(scene.flora_stats().tail_records == 2 * n);
+  CHECK(scene.flora_stats().ring_stilled == n);
+  CHECK(scene.flora_stats().still_rings == 2u);
+  CHECK(change.withheld_tiles == 0);
+  // A rigid tree of ring 1 is padded as a swaying one: every placed palm's sphere padding is equal.
+  f32 swaying = -1.0f;
+  f32 rigid = -1.0f;
+  u32 rigid_count = 0;
+  for (u32 slot = 0; scene.instance_record(slot) != nullptr; ++slot) {
+    const gfx::InstanceDesc& placed = *scene.instance_record(slot);
+    if (placed.mesh != 0 || scene.rt_instance_rank(slot) == 0) continue;  // the tail's palms
+    const bool still = placed.deform == gfx::k_invalid_deform;
+    rigid_count += still ? 1u : 0u;
+    f32& seen = still ? rigid : swaying;
+    if (seen < 0.0f) seen = placed.bounds_padding;
+    CHECK(placed.bounds_padding == seen);
+  }
+  CHECK(rigid_count == n);
+  CHECK(swaying > 0.0f);
+  CHECK(rigid == swaying);
+  // The mask off: the same tiles again, moved, sway every ring.
+  REQUIRE(tunables::apply_overrides("renderer.flora.still_rings=0"));
+  const Tile again[] = {{4, 3000.0, n, 0}, {5, 4000.0, n, 1}, {6, 5000.0, n, 2}};
+  REQUIRE_MESSAGE(commit(scene, again, change, error), error);
+  CHECK(scene.flora_stats().tail_records == 3 * n);
+  CHECK(scene.flora_stats().still_rings == 0u);
+  scene.destroy();
+}
+
+// R413, the admission's half: under a budget two rings' records fill, a third ring's tile is
+// withheld while every ring sways, and admitted when the mask names a ring, whose trees ask for no
+// record. The mask is read once a commit, so the admission and the slots' writes agree.
+TEST_CASE("tail budget: a ring the still mask names asks the admission for no record") {
+  const test::TempDir tmp("renderer_tail_still_admit");
+  REQUIRE(tmp.ok());
+  Rig rig(tmp);
+  if (!rig.ok) {
+    MESSAGE("skipped: " << rig.why);
+    return;
+  }
+  std::string error;
+  const u32 n = rig.reserve / 2;  // two tiles fill the first room; a third would grow it
+  REQUIRE(n >= 1);
+  REQUIRE(3 * n > rig.reserve);
+  struct Restore {
+    ~Restore() { (void)tunables::apply_overrides("renderer.flora.still_rings=0"); }
+  } restore;
+  const Tile tiles[] = {{1, 0.0, n, 0}, {2, 1000.0, n, 1}, {3, 2000.0, n, 2}};
+  const auto run = [&](const char* mask, GpuScene::TileChange& change, u32& records) {
+    REQUIRE(tunables::apply_overrides(mask));
+    GpuScene scene;
+    REQUIRE_MESSAGE(scene.create(rig.device, rig.data, rig.resolved, &error), error);
+    REQUIRE(scene.flora_tail());
+    scene.set_tail_budget_bytes(scene.flora_stats().tail_bytes);  // the first room, exactly
+    scene.set_tail_eye(WorldPos{0.0, 0.0, 0.0});
+    REQUIRE_MESSAGE(commit(scene, tiles, change, error), error);
+    records = scene.flora_stats().tail_records;
+    const bool far_placed = placed(scene, 3);
+    scene.destroy();
+    return far_placed;
+  };
+  GpuScene::TileChange swaying;
+  u32 swaying_records = 0;
+  const bool swaying_far = run("renderer.flora.still_rings=0", swaying, swaying_records);
+  CHECK(swaying.withheld_tiles == 1);  // ring 2's, the last in the admission's order
+  CHECK_FALSE(swaying_far);
+  CHECK(swaying_records == 2 * n);
+  GpuScene::TileChange still;
+  u32 still_records = 0;
+  const bool still_far = run("renderer.flora.still_rings=2", still, still_records);  // ring 1
+  CHECK(still.withheld_tiles == 0);
+  CHECK(still_far);
+  CHECK(still_records == 2 * n);  // rings 0 and 2 sway; ring 1's trees took none
 }
 
 #endif

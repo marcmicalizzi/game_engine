@@ -1853,6 +1853,10 @@ static const float k_live_film_m = 2.0e-3;
 float water_live_film(float depth) {
   return saturate((depth - k_live_wet_m) / (k_live_film_m - k_live_wet_m));
 }
+// **Which still water fades its top in from the waterline** (W373, `renderer.water.shore_fade`;
+// water.md, "The shore"): 0 `baked`, the default, a baked body over its `shore_m` and a live one not
+// at all; 1 `both`; 2 `neither` (visibility_resolve.slang, `water_pixel`). Set only off the default.
+[vk::constant_id(373)] const uint k_water_shore_fade = 0u;  // gfx::k_spec_water_shore_fade
 // **The film by the ground's relief** (R273, 2026-12-16, behind `renderer.water.live_relief_mm`,
 // off; water.md, "Thin live water on the ground"): the same weight with its knee at the depth
 // `knee` that drowns the ground's own relief, the layer's word where one is carried. Whole at the
@@ -1903,11 +1907,15 @@ float water_live_dropped(WaterLiveRecord g, float depth, float2 slope) {
 // interpolated (2026-12-11: one field across the cells, below); `depth` the surface over the
 // state's bed, bilinear, never
 // below nothing. `wet` false where none of the four holds water (nothing else is then read);
-// `inside` false off the grid's rectangle, where nothing is read.
+// `inside` false off the grid's rectangle, where nothing is read. `bed` the state's bed there,
+// bilinear, in the body's frame, and `share` the bilinear weight of the four that hold water (1
+// where all four do, 0 at a dry centre), which `water_live_wetness` reads (W374, 2026-12-20).
 struct WaterLiveSample {
   float depth;
   float2 slope;
   float surface;  // the water's surface in the body's frame (the level's offset added)
+  float bed;      // the state's bed in the body's frame (the level's offset added)
+  float share;    // the wet corners' bilinear weight
   bool wet;
   bool inside;
 };
@@ -1965,6 +1973,8 @@ WaterLiveSample water_live_sample(WaterLiveRecord g, float2 p) {
   o.wet = false;
   o.inside = false;
   o.surface = 0.0;
+  o.bed = 0.0;
+  o.share = 0.0;
   const float2 f = (p - float2(g.origin_x, g.origin_z)) / g.cell_m;
   if (!(all(f >= float2(0.0, 0.0)) && all(f <= float2(float(g.nx), float(g.ny))))) return o;
   o.inside = true;
@@ -2031,8 +2041,11 @@ WaterLiveSample water_live_sample(WaterLiveRecord g, float2 p) {
       water_live_mean_slope(float4(z00.x, z10.x, z01.x, z11.x), float4(z00.y, z10.y, z01.y, z11.y),
                             bw, facet.y));
   const float level = lerp(lerp(e00, e10, t.x), lerp(e01, e11, t.x), t.y);
+  const float under = lerp(lerp(bed.x, bed.y, t.x), lerp(bed.z, bed.w, t.x), t.y);
   o.surface = g.level_offset + level;
-  o.depth = max(level - lerp(lerp(bed.x, bed.y, t.x), lerp(bed.z, bed.w, t.x), t.y), 0.0);
+  o.depth = max(level - under, 0.0);
+  o.bed = g.level_offset + under;
+  o.share = dot(bw, float4(w00 ? 1.0 : 0.0, w10 ? 1.0 : 0.0, w01 ? 1.0 : 0.0, w11 ? 1.0 : 0.0));
   return o;
 }
 
@@ -2049,17 +2062,37 @@ WaterLiveSample water_live_sample(WaterLiveRecord g, float2 p) {
 // sample and not the pixel's, since the flow is the cells'), as the live arm's is. `relief` is the
 // ground's relief carried by its layers (R273, 2026-12-16, behind `renderer.water.live_relief_mm`;
 // 0, the default, where none is): the film's knee is the larger of it and `k_live_film_m`.
+// **The drawn ground is not the bed** (W374, 2026-12-20; water.md, "Thin live water on the
+// ground"): the ground's triangles stand off the state's bed by the drawing's error (a quarter of
+// a drawn cell's twist, 15 mm on the forest's overflow), which under a sheet a few millimetres deep
+// cut it into dry stripes a cell wide. So the pixel is lowered (or raised) toward the bed by an
+// offset of its height over the bed, d, weighed by the wet corners' share: with k
+// `k_live_drawn_m`, the offset is sign(d) max(min(|d|, 2k - |d|), 0) (written as a clamp of d to
+// that reach), so the height read is the bed's for |d| <= k, climbs twice as steeply from k to 2k,
+// and is the pixel's own past 2k: continuous, never falling as the ground rises. Where all four
+// cells hold water, ground within k of the bed reads the state's own depth, the live arm's, and so
+// relief the bed does not have (a bed coarser than the drawn ground, raised by boxes) draws under
+// the sheet there: the cost of the mend. From k to 2k the lowering fades; ground past 2k is relief
+// the water stops at, read at its own height as R273 read it. At a dry centre the share is 0 and
+// the depth is the surface over the pixel's own height, R273's waterline; between, neither steps.
+static const float k_live_drawn_m = 0.05;
 WaterWetGround water_live_wetness(WaterLiveRecord r, float3 p, WaterWetGround g,
                                   float relief = 0.0) {
   const WaterLiveSample a = water_live_sample(r, p.xz);
   if (!a.wet) return g;
-  const float depth = max(a.surface - p.y, 0.0);
+  const float rise = p.y - a.bed;
+  const float reach = max(min(abs(rise), 2.0 * k_live_drawn_m - abs(rise)), 0.0);
+  const float drawn = a.share * clamp(rise, -reach, reach);
+  const float depth = max(a.surface - (p.y - drawn), 0.0);
   if (!(depth > 0.0)) return g;
   const float film = relief > k_live_film_m ? water_live_film_to(depth, relief)
                                             : water_live_film(depth);
   g.s = max(g.s, saturate(depth / k_live_wet_m));
   g.film = max(g.film, film);
-  if (film > g.sheet && r.material != 0xffffffffu) {
+  // W373 `both`: the body's top fades in from the waterline, so the ground's pixels inside the film
+  // keep their own film's mirror, which the body's pixels beside them draw in the share they draw no
+  // top, rather than the body's whole sheet.
+  if (film > g.sheet && r.material != 0xffffffffu && k_water_shore_fade != 1u) {
     g.sheet = film;
     g.body = r.material;
     g.sheet_slope = a.slope;
@@ -3082,7 +3115,8 @@ WaterChannelSurface water_channel_surface(WaterChannelFlow f, float3 p, float3 g
 // ---- the plunge (gfx::k_material_water_plunge; water.md, "Channels", "The plunge"; S98) -------
 //
 // A body that a channel's fall lands in (the foot inside its depth map, within a metre of its
-// level) carries the falls' feet in the entry after its next one (after the spectrum's five where
+// level; for a body drawn from a live state, a disc that reaches its grid, W360) carries the
+// falls' feet in the entry after its next one (after the spectrum's five where
 // it has a spectrum): up to `k_water_plunges` 16-byte records, a radius of 0 ending the list.
 // Each draws a disc of white water at the foot, `radius` the fall's height over four, broken by
 // noise carried outwards from the foot by the two-copy flow map at a tenth of the impact speed.

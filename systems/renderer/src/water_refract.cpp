@@ -22,7 +22,7 @@ tunables::Bool water_refract_volume{
     "Build what the refracted view reaches outside the frustum, under the water, into the frame's "
     "structures as casters (water.md, What is under the water; S86)"};
 tunables::Bool water_refract_objects{
-    "renderer.water.refract_objects", false,
+    "renderer.water.refract_objects", true,
     "What stands in the water is seen whole to its waterline: the refraction ray asked from 1 cm "
     "of path, its hit the ground only by what it is and not by its height over the depth map. "
     "Read when the resolve's pipelines are made (water.md, What is under the water; W369)"};
