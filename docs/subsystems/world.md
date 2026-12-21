@@ -121,7 +121,7 @@ never refuses an otherwise drawable prefix. See [the accounting](renderer.md#the
 
 **What it costs** (`TileMeshStats`): the builds and their time on whichever thread ran them, the admissions and the sink's time on the committing thread, the resident meshes, clusters and reserved bytes, the host bytes of built meshes not yet admitted (a shelved one holds none), the shelved meshes and their second builds, and the counts of what was evicted, refused, deferred and failed.
 
-Measured in `msvc-debug` beside other agents' builds, so upper bounds: `tile_meshes_tests.cpp`'s five cases, which build or read some ninety fixture rocks of 200 to 512 triangles and run about a hundred commits, take 1.2 s together, 0.5 s the longest.
+Measured in `msvc-debug` beside other agents' builds, so upper bounds: `tile_meshes_tests.cpp`'s 22 cases, which build or read fixture rocks of 200 to 512 triangles and run some hundreds of commits, take 3.1 s together, 0.54 s the longest; R223's nine, 0.76 s of it (2026-12-20).
 
 **The collision** builds a tile's compound from every placement the generator makes, the ones of a mesh the tile handed included (R145): a proxy keyed by the mesh's identity, built from the recipe through `renderer::load_placement_mesh` — no device, the cache entry this table reads — and resident by the collision's own ring, released after the last of its tiles ([scene_collision](scene_collision.md#a-tiles-meshes)). The two residencies share nothing but the cache: a walker's ring is a tile and a half, the drawn rings are hundreds of metres, and neither waits for the other.
 
