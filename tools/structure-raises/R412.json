@@ -1,10 +1,10 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "R412",
-  "reason": "R412: the far forest's stand light setting, what it writes, what it saves and what holds it, in the far forest's own section",
+  "reason": "R412: renderer.far_forest.stand_light, the untraced far stand, where it is read and what holds it",
   "date": "2026-12-20",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/subsystems/renderer.md": 2453
+    "page:docs/subsystems/renderer.md": 2850
   }
 }

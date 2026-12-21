@@ -6392,8 +6392,8 @@ proof of concept's 2 km region draws stars; a world larger than its ring takes t
 coarser stand-in is invented: a coverage-keeping coarser form is the flora capability's to bake (R92);
 the conifers have had a star of their own since G120 ([flora](flora.md#the-conifers-chain-g120)).
 
-**How it casts** (ADR-0059 decision 4). The far forest carries no caster policy and casts as any
-rigid instance: under traced shadows its drawn clusters are in the ray tracing chain and cast, and
+**How it casts** (ADR-0059 decision 4). Under `off` the far forest carries no caster policy and
+casts as any rigid instance: under traced shadows its drawn clusters are in the ray tracing chain and cast, and
 its trees shadow each other and the far ground; the cascades take it where their frusta reach it,
 which past the ring is the two farthest (their light-space boxes reach past their far splits). That
 is `renderer.far_forest.stand_light=off`, the default. **Untraced is a setting now** (R412, written
@@ -6415,14 +6415,17 @@ them (`k_cluster_records_untraced_drawn`) because the camera's rays must meet th
 arm saves only their casters, their shadow rays' hits and nothing of `clas`'s drawn work. It is
 the measurement's arm, lit by nothing in their place; `statistics`, untraced with the stand's own
 light ([R412's grounding](../experiments/far-stand-reflectance-grounding.md), "The design"), is
-refused at the read by name until that term exists, never taken as `untraced`. Under the arm
+refused at the read by name until that term exists, never taken as `untraced`. The read is where a
+far forest is built (`stream_authored`, with the authored far forest on), so the load of such a
+scene fails on it; a scene that builds no far forest never reads the setting and ignores it. Under the arm
 `FloraStats::casters_nearest` and `untraced` count the far tiles, as they count a water body's
 surface, and the far forest's load line names the setting (`stand_light`). **What holds it**: `far_forest_tests.cpp`, the bits by setting (off none, untraced
 the two, never the rest bit), the far meshes found exactly, the pair accounting's untraced pairs
 growing by the tiles' clusters and nothing else moving, `statistics` refused by name; with a device,
 the bits kept across two hand-offs, the ids word for word under both on the rasterized and the
-traced path, and the ground under traced shadows lifted where a far tree's shadow was and never
-darkened.
+traced path, the hand-off's drawn count after each hand-off, and the ground under traced shadows
+lifted where a far tree's shadow was and never darkened, over the held tiles as well (the ring's own
+ground, told by each pixel's terrain cluster and that cluster's centre on the CPU).
 
 **The derived-data entry.** Each far tile is `<ddc>/far_forest/<key>.far` (`k_far_forest_version`), **A hit names only its tile's parts** (T194): every cluster's part index is compared with the tile's part count as it is; the count of parts used was `p + 1`, which wrapped to 0 for an index of 0xFFFFFFFF and took the entry as a hit ("far forest hostile: a cached tile naming a part past its tile's is rebuilt"). **And its clusters stay in its streams** (T198, the class T187 mended for `.clusters` files): a cluster whose vertex or triangle run leaves its stream, a triangle naming a vertex its cluster lacks, or a quantized stream that is not three coordinates a vertex (with its one pad word) makes the entry a miss, built again ("far forest hostile: a cached tile whose cluster leaves its streams is rebuilt").
 its DAG's streams and the part of every cluster, keyed by the version, the tile, the world's tile
