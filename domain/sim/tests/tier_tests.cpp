@@ -392,7 +392,7 @@ TEST_CASE("tiers: a batch of scores is the scalar function's bits on awkward inp
     }
   }
 
-  // Taken one, two, up to all eight at a time. The fourth's product with a small importance
+  // Taken none, one, two, up to all eight at a time. The fourth's product with a small importance
   // underflows to zero, so a distance over it is infinite and a zero distance over it NaN; the
   // fifth's with a large one overflows, so a finite distance over it is zero and an infinite one
   // NaN. `add` takes the last one's weight as 1.
@@ -419,8 +419,12 @@ TEST_CASE("tiers: a batch of scores is the scalar function's bits on awkward inp
     TierParams params = four_tiers();
     params.min_importance = least;
     ObserverSet observers;
-    for (const Watcher& watcher : watchers) {
-      observers.add(watcher.position, watcher.weight);
+    for (u32 watching = 0; watching <= static_cast<u32>(std::size(watchers)); ++watching) {
+      // With nobody watching the scalar function returns early and the batch has no such branch.
+      if (watching != 0) {
+        const Watcher& watcher = watchers[watching - 1u];
+        observers.add(watcher.position, watcher.weight);
+      }
       sim::detail::score_run(positions.data(), importance.data(), count, observers, params,
                              batch.data());
       u32 differ = 0;
@@ -445,6 +449,66 @@ TEST_CASE("tiers: a batch of scores is the scalar function's bits on awkward inp
   CHECK(zeros > 0);
   CHECK(denormals > 0);
   CHECK(beyond > 0);
+}
+
+TEST_CASE("tiers: a batch rounds after every product and adds the axes in the scalar order") {
+  // A sum of squares that is one f64 step out moves a float32 score only where the root lies at a
+  // float's rounding point, which no walked population reaches; so the positions are made for it.
+  //
+  // M is an odd integer between 2^24 and 2^25, where floats are the even integers: a distance of
+  // exactly M is a tie and rounds to the even mantissa, M - 1, and a distance one f64 step over M
+  // rounds to M + 1. M^2 lies in [2^49, 2^50), where the f64 step is 1/8, and the root of
+  // M^2 + 1/8 is that one step over M. So a sum that comes out 1/8 high is a score 2 m high.
+  constexpr f64 k_m = 23738773.0;
+  constexpr f32 k_below = 23738772.0f;
+  constexpr f32 k_above = 23738774.0f;
+  // Fused or not: x^2 + z^2 = M^2 - 2^22 exactly, and y = 2048 + 2^-16, so y^2 is
+  // 2^22 + 2^-4 + 2^-32 and rounds to 2^22 + 2^-4. That plus x^2 is halfway between two f64s and
+  // rounds to the even one, the lower, and the whole sum is M^2. A fused multiply-add keeps the
+  // 2^-32, which puts it past halfway: the sum is M^2 + 1/8.
+  constexpr f64 k_x = 23738772.0;
+  constexpr f64 k_y = 2048.0 + 1.0 / 65536.0;
+  constexpr f64 k_z = 6579.0;
+  // In the scalar order or not: 1/16 added to M^2 rounds away, twice; the two added to each other
+  // first are 1/8 and stay.
+  constexpr f64 k_quarter = 0.25;
+  struct Made {
+    WorldPos position;
+    f32 score;
+  };
+  const Made made[] = {
+      // Shows y's product fused into x's, then x's into y's, then z's into the sum of the others.
+      {WorldPos{k_x, k_y, k_z}, k_below},
+      {WorldPos{k_y, k_x, k_z}, k_below},
+      {WorldPos{k_z, k_x, k_y}, k_below},
+      {WorldPos{k_m, k_quarter, k_quarter}, k_below},
+      {WorldPos{k_quarter, k_m, k_quarter}, k_below},
+      {WorldPos{k_quarter, k_quarter, k_m}, k_above}};
+
+  // The input does what it is made for, by the operation the build must not use.
+  const volatile f64 y = k_y;  // read at run time, so the compiler folds none of it
+  const f64 x_squared = k_x * k_x;
+  const f64 fused = std::fma(y, y, x_squared) + k_z * k_z;
+  CHECK(static_cast<f32>(std::sqrt(fused)) == k_above);
+
+  const TierParams params = four_tiers();
+  ObserverSet observers;
+  observers.add(WorldPos::origin(), 1.0f);
+  constexpr u32 k_width = sim::detail::k_score_width;
+  for (u32 m = 0; m < static_cast<u32>(std::size(made)); ++m) {
+    CAPTURE(m);
+    const Vector<WorldPos> positions(k_width, made[m].position);
+    const Vector<f32> importance(k_width, 1.0f);
+    Vector<f32> scores(k_width, 0.0f);
+    sim::detail::score_run(positions.data(), importance.data(), k_width, observers, params,
+                           scores.data());
+    // The number, and not the scalar function alone: a build that fused would fuse both.
+    CHECK(TierAssignment::score(made[m].position, 1.0f, observers, params) == made[m].score);
+    for (u32 lane = 0; lane < k_width; ++lane) {
+      CAPTURE(lane);
+      CHECK(scores[lane] == made[m].score);
+    }
+  }
 }
 
 TEST_CASE("tiers: a batch takes any length from any start and touches nothing past its end") {
