@@ -716,6 +716,7 @@ void report_device(const gfx::Device& device, const renderer::ResolvedSettings& 
   g_report.shadows = renderer::resolved_shadow_name(resolved);
   g_report.resolve_diagnose = renderer::resolve_diagnose_of(resolved);  // R283
   g_report.trace_field_out = resolved.trace_field_out;                  // R321
+  g_report.trace_raster_drawn_only = resolved.trace_raster_drawn_only;  // R226
   g_report.width = width;
   g_report.height = height;
   note_game_graphics(device, resolved, width, height);

@@ -331,7 +331,9 @@ std::string field_error(const ScenePipelineDesc& d, const ScenePipelineFacts& fa
     case Slot::hiz: push = sizeof(gfx::HizParams); break;
     case Slot::direct:
     case Slot::hardware:
-    case Slot::hardware_masked: kind = Kind::mesh; break;
+    case Slot::hardware_masked:
+    case Slot::drawn_only:
+    case Slot::drawn_only_masked: kind = Kind::mesh; break;
     case Slot::shadow:
     case Slot::shadow_masked: kind = mesh_path ? Kind::mesh : Kind::graphics; break;
     case Slot::vertex_fallback:
@@ -472,6 +474,19 @@ TEST_CASE("renderer: the scene's pipeline descriptions are its list on every tie
     facts.dynamic = (bits & 64u) != 0;
     compare(facts, resolved, ScenePipelineOptions{}, "passes bits " + std::to_string(bits));
   }
+  // R226: the ray path with its drawn-only instances by the rasterizer, with and without an
+  // alpha-tested material, shadow rays and the chain's passes.
+  for (u32 bits = 0; bits < 8; ++bits) {
+    ResolvedSettings resolved;
+    resolved.ray_path = true;
+    resolved.trace_raster_drawn_only = true;
+    resolved.settings.raster = RasterMode::RayTrace;
+    resolved.shadows = (bits & 2u) != 0;
+    resolved.rt_chain = (bits & 4u) != 0;
+    ScenePipelineFacts facts;
+    facts.masked = (bits & 1u) != 0;
+    compare(facts, resolved, ScenePipelineOptions{}, "drawn only bits " + std::to_string(bits));
+  }
   // The resolve by class (R151) leaves the one draw out of both: the class split is not described.
   ScenePipelineOptions classes;
   classes.classes = ResolveClassMode::Draws;
@@ -481,5 +496,68 @@ TEST_CASE("renderer: the scene's pipeline descriptions are its list on every tie
   for (const ScenePipelineDesc& d : split)
     resolves += d.slot == ScenePipelineSlot::resolve ? 1u : 0u;
   CHECK(resolves == 0);
-  CHECK(cases == 6 * 256 + 256);
+  CHECK(cases == 6 * 256 + 256 + 8);
+}
+
+// R226: the switch adds its own pipelines and moves no other. With
+// `ResolvedSettings::trace_raster_drawn_only` clear the described list names nothing of
+// cluster_mesh_drawn_only.slang, so a renderer made with the switch off asks for the pipelines it
+// asked for before; set, the list is that one with the drawn-only draw added, and its masked
+// variant where the scene has an alpha-tested material. Off any device.
+TEST_CASE("renderer: the drawn-only rasterizer's pipelines are described only under its switch") {
+  const auto is_module = [](const char* module) {
+    return module != nullptr && std::strcmp(module, "cluster_mesh_drawn_only") == 0;
+  };
+  for (u32 bits = 0; bits < 4; ++bits) {
+    ScenePipelineFacts facts;
+    facts.masked = (bits & 1u) != 0;
+    ResolvedSettings off;
+    off.ray_path = true;
+    off.settings.raster = RasterMode::RayTrace;
+    off.rt_chain = true;
+    off.shadows = (bits & 2u) != 0;
+    ResolvedSettings on = off;
+    on.trace_raster_drawn_only = true;
+    const Vector<ScenePipelineDesc> base = describe_scene_pipelines(
+        facts, off, ScenePipelineOptions{}, gfx::Format::R8G8B8A8Unorm);
+    const Vector<ScenePipelineDesc> with = describe_scene_pipelines(
+        facts, on, ScenePipelineOptions{}, gfx::Format::R8G8B8A8Unorm);
+    INFO("bits " << bits);
+    u32 named_off = 0;
+    for (const ScenePipelineDesc& d : base) {
+      const bool mine = d.slot == ScenePipelineSlot::drawn_only ||
+                        d.slot == ScenePipelineSlot::drawn_only_masked || is_module(d.module) ||
+                        is_module(d.fragment_module);
+      named_off += mine ? 1u : 0u;
+    }
+    CHECK(named_off == 0);
+    // Every other description is the base's, in the base's order.
+    Vector<ScenePipeline> rest;
+    u32 plain = 0;
+    u32 masked = 0;
+    for (const ScenePipelineDesc& d : with) {
+      if (d.slot == ScenePipelineSlot::drawn_only) {
+        ++plain;
+        CHECK(d.kind == ScenePipelineKind::mesh);
+        CHECK(is_module(d.module));
+        CHECK(is_module(d.fragment_module));
+        CHECK(std::strcmp(d.entry, "mesh_drawn_only_main") == 0);
+        CHECK(std::strcmp(d.fragment_entry, "fs_visibility") == 0);
+      } else if (d.slot == ScenePipelineSlot::drawn_only_masked) {
+        ++masked;
+        CHECK(d.kind == ScenePipelineKind::mesh);
+        CHECK(std::strcmp(d.entry, "mesh_drawn_only_main_masked") == 0);
+        CHECK(std::strcmp(d.fragment_entry, "fs_visibility_masked") == 0);
+      } else {
+        rest.push_back(scene_pipeline_of(d));
+      }
+    }
+    Vector<ScenePipeline> before;
+    for (const ScenePipelineDesc& d : base)
+      before.push_back(scene_pipeline_of(d));
+    const bool same = rest == before;
+    CHECK(same);
+    CHECK(plain == 1);
+    CHECK(masked == (facts.masked ? 1u : 0u));
+  }
 }

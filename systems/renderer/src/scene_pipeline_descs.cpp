@@ -150,6 +150,18 @@ Vector<ScenePipelineDesc> describe_scene_pipelines(const ScenePipelineFacts& fac
     trace.bindless_set = true;
     out.push_back(trace);
   }
+  // R226: the drawn-only instances' entries by the mesh rasterizer over the trace's words, and its
+  // masked variant for a scene with an alpha-tested material. Only under the switch: a renderer
+  // made with it off describes the list it described before.
+  if (resolved.trace_raster_drawn_only) {
+    const char* m = "cluster_mesh_drawn_only";
+    out.push_back(
+        raster(Slot::drawn_only, Kind::mesh, m, "mesh_drawn_only_main", m, "fs_visibility"));
+    if (facts.masked) {
+      out.push_back(raster(Slot::drawn_only_masked, Kind::mesh, m, "mesh_drawn_only_main_masked",
+                           m, "fs_visibility_masked"));
+    }
+  }
   // The half-rate sun pass (R126), and R283's sun pass where the resolve's word asks for it, told
   // whether the resolve shades water by the water's model.
   if (resolved.shadows) {
