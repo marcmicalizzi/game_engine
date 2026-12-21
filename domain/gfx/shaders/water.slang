@@ -2065,17 +2065,24 @@ WaterLiveSample water_live_sample(WaterLiveRecord g, float2 p) {
 // **The drawn ground is not the bed** (W374, 2026-12-20; water.md, "Thin live water on the
 // ground"): the ground's triangles stand off the state's bed by the drawing's error (a quarter of
 // a drawn cell's twist, 15 mm on the forest's overflow), which under a sheet a few millimetres deep
-// cut it into dry stripes a cell wide. So the pixel's height is taken as the bed's wherever it lies
-// within `k_live_drawn_m` of it, weighed by the wet corners' share: where all four cells hold water
-// the depth is the state's own, the live arm's; at a dry centre it is the surface over the pixel's
-// own height, R273's waterline; between them neither steps. Ground farther than that from the bed
-// is relief the water stops at, and stays dry over its surface.
+// cut it into dry stripes a cell wide. So the pixel is lowered (or raised) toward the bed by an
+// offset of its height over the bed, d, weighed by the wet corners' share: with k
+// `k_live_drawn_m`, the offset is sign(d) max(min(|d|, 2k - |d|), 0) (written as a clamp of d to
+// that reach), so the height read is the bed's for |d| <= k, climbs twice as steeply from k to 2k,
+// and is the pixel's own past 2k: continuous, never falling as the ground rises. Where all four
+// cells hold water, ground within k of the bed reads the state's own depth, the live arm's, and so
+// relief the bed does not have (a bed coarser than the drawn ground, raised by boxes) draws under
+// the sheet there: the cost of the mend. From k to 2k the lowering fades; ground past 2k is relief
+// the water stops at, read at its own height as R273 read it. At a dry centre the share is 0 and
+// the depth is the surface over the pixel's own height, R273's waterline; between, neither steps.
 static const float k_live_drawn_m = 0.05;
 WaterWetGround water_live_wetness(WaterLiveRecord r, float3 p, WaterWetGround g,
                                   float relief = 0.0) {
   const WaterLiveSample a = water_live_sample(r, p.xz);
   if (!a.wet) return g;
-  const float drawn = a.share * clamp(p.y - a.bed, -k_live_drawn_m, k_live_drawn_m);
+  const float rise = p.y - a.bed;
+  const float reach = max(min(abs(rise), 2.0 * k_live_drawn_m - abs(rise)), 0.0);
+  const float drawn = a.share * clamp(rise, -reach, reach);
   const float depth = max(a.surface - (p.y - drawn), 0.0);
   if (!(depth > 0.0)) return g;
   const float film = relief > k_live_film_m ? water_live_film_to(depth, relief)
