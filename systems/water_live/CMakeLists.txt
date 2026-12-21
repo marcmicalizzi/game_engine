@@ -43,10 +43,21 @@ engine_module_tests(NAME water_live
   DEVICE_FILES water_live_device_tests.cpp live_water_device_tests.cpp live_front_device_tests.cpp
     water_live_edge_device_tests.cpp riser_device_tests.cpp mixed_area_device_tests.cpp
     edge_runs_device_tests.cpp mixed_area_live_tests.cpp live_water_trial_device_tests.cpp
-    edge_run_values_device_tests.cpp)
+    edge_run_values_device_tests.cpp still_pool_settled_tests.cpp)
 # The SPIR-V case reads the embedded module, and the device cases hold it to the reference.
 if(TARGET engine_water_live_tests AND TARGET engine_shaders_water_live)
   target_link_libraries(engine_water_live_tests PRIVATE engine_shaders_water_live)
+endif()
+# W373: the still pool's third arm (tests/still_pool_settled_tests.cpp), a live area made at its
+# level and stepped on the card to show it stays at rest, drawn by the renderer beside the baked
+# body over one hollow. The renderer, the water capability's bodies and the terrain's basin are linked as a host
+# links them (their registrars name the generators), and the file is compiled only where all three
+# are; it is one of the DEVICE_FILES above, which need not be compiled in every configuration.
+if(TARGET engine_water_live_tests AND TARGET engine::renderer AND TARGET engine::water
+   AND TARGET engine::terrain)
+  target_sources(engine_water_live_tests PRIVATE tests/still_pool_settled_tests.cpp)
+  target_link_libraries(engine_water_live_tests PRIVATE engine::renderer)
+  engine_test_generators(engine_water_live_tests water terrain)
 endif()
 
 # The step's GPU time at three grids and three states, both forms of the arithmetic.
