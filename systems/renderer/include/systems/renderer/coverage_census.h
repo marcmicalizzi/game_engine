@@ -120,7 +120,8 @@ class CoverageCounter {
 };
 
 // `renderer.rt.census_coverage` (false): whether the census counts coverage at all. Off, nothing
-// is read back, nothing allocated and the summary carries no key.
+// is read back, nothing allocated and the summary's `coverage` is null (the key is written in every
+// summary, as every field of its type is).
 bool census_coverage_tunable() noexcept;
 
 // The summary's `coverage` block (R417) of a run's tally: null when no frame was counted.

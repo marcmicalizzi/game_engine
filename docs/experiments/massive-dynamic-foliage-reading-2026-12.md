@@ -153,12 +153,28 @@ The census counts the path's frames one after another, so two counted frames are
 apart (a sixtieth of a second at a flight's clock, or the path's own rate when it is resampled),
 and the number is per path frame at that rate. The run's sums are the summary's `coverage` block,
 and each frame is a `coverage census` log line beside R152's `chain census`. Off, nothing is read
-back, nothing allocated and the block is absent; nothing of it is in the timed pass.
+back, nothing allocated and the block is null (the summary's writer writes every field of its type,
+so every summary carries the key); nothing of it is in the timed pass.
+
+**What the counts do not see.** "Pair seen" is over the whole frame: the id image is every view's
+rectangle together, so with several views an entry of one view counts as seen when another view's
+pixels name its pair (the flight has one view, and the block says how many). A pixel whose pair
+the id read cannot turn into an instance and a cluster is written as no id and counted here as
+uncovered, not as unlisted; the capture's own covered count (`CapturedFrame::covered`) would differ
+from `pixels_covered` by exactly those pixels, so a difference between the two, if a later hunk
+prints them side by side, names pairs the scene's table lost, and none should exist. Under `rt`
+the cache's and the static forms' instances (kinds 2, 3, 6, 7) are traced from structures not
+built from this frame's cut; a hit on one of them that names a pair outside the drawn run is
+`unlisted`, and the entries of those kinds then read "pair unseen" for pairs the picture does show
+at another level. Their instance column is untouched, which is the column the lever reads; a
+non-zero `unlisted` count is that, and says how far those kinds' pair columns are to be trusted.
 
 **How each column is read, by raster.** Under `--raster rt` the ids are the ray path's and the
 drawn run is the frustum's cut with nothing occluded dropped, so "drawn, instance unseen" is
 exactly what the frame builds into its structures for instances hidden behind others or too small
-to own a pixel. Under `hw` the two-pass occlusion has already dropped what the Hi-Z hid, so the
+to own a pixel. Under `hw` **without traced shadows** (with them the settings resolve occlusion off
+under `hw` as well, and the `hw` column reads as the `rt` one) the two-pass occlusion has already
+dropped what the Hi-Z hid, so the
 same column is what survived a conservative Hi-Z and lost the depth test, or is smaller than a
 pixel: a measure of the Hi-Z's slack, not of the occlusion, and a frame's structures there are built
 from that same drawn run. The row's interest is the traced frame; the `hw` column is for comparing
