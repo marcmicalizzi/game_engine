@@ -836,10 +836,11 @@ inline bool set_water_channel_relief(ResolveMaterial& material, f32 bed_sigma_m,
 // drawn as before W172. A channel that names neither (both 0, the schema's defaults) takes the
 // default bed when `k_water_channel_default_bed` is set: 5 cm of relief over a 10 cm grain, the
 // cobble-gravel bed the page works its riffle on (its numbers are a choice, not a measurement:
-// the page says what was and was not read for them). Unset, it draws as before.
+// the page says what was and was not read for them). Unset, it draws as before. Set since
+// 2026-12-20 (the owner, 2026-12-19: on once its cost is measured).
 inline constexpr f32 k_water_channel_bed_sigma_m = 0.05f;
 inline constexpr f32 k_water_channel_bed_grain_m = 0.1f;
-inline constexpr bool k_water_channel_default_bed = false;
+inline constexpr bool k_water_channel_default_bed = true;
 struct WaterChannelBed {
   f32 sigma_m = 0.0f;
   f32 grain_m = 0.0f;
