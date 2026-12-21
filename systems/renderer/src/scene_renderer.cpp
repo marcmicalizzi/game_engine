@@ -2050,6 +2050,7 @@ void SceneRenderer::destroy() noexcept {
   swap_runner_.reset();
   swap_.reset();
   swap_broken_ = false;
+  swap_failed_ = false;
   if (scene_ != nullptr) scene_->set_fact_gate(GpuScene::FactGate{});
   // A streamed world's changes since the last reset, once: what a run's changes cost the renderer
   // on the CPU and the GPU, which no per-frame record says whole.
@@ -2630,6 +2631,10 @@ void SceneRenderer::fold_visible(u32 slot) {
   stats_.shadow_fallback = 0;
   for (u32& pairs : stats_.shadow_pairs_per_cascade)
     pairs = 0;
+  // R405's invariant, which every reader of the count here and in `record_frame` rests on: the
+  // cull and statistics blocks, `resolved_` and the scene agree on the count of cascades, or the
+  // maps are off (`resolved_.csm` false) and nothing sizes a write or a read by it; a settings swap
+  // that cannot keep the three together turns the maps off (scene_renderer_swap.cpp).
   if (resolved_.csm) {
     const u32* shadow = stats + shadow_stat_base(view_count());
     const u32 count_word = resolved_.vertex_path ? 1u : 0u;
@@ -3195,13 +3200,8 @@ void SceneRenderer::begin_frame() {
   if (scene_ != nullptr && scene_->dynamic())
     scene_->prepare_table_room(static_cast<usize>(table_room_kib.get()) * 1024u);
   // R405: a settings change made since, in at this frame's start, before its first command.
-  if (swap_ != nullptr) {
-    std::string why;
-    if (!adopt_settings_swap(&why)) {
-      ENGINE_LOG_ERROR(log_renderer, "a settings change could not be put in",
-                       log::field("error", std::string_view(why)));
-    }
-  }
+  // No string here: a debug build's heap proxy would make every frame after a change allocate.
+  if (swap_ != nullptr) adopt_settings_swap();
   commands_ = frames_.begin_frame();
   // The slot's last frame has completed: the chain's buffers retired while it was recorded go to
   // the worker (R128), as the slot's deferred frees did in `begin_frame` above.

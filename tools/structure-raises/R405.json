@@ -1,13 +1,13 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "R405",
-  "reason": "R405 part 2: a settings change of the shadow maps swapped into the running renderer; GpuScene gains fit_cascades and the pool's check, gpu_scene.cpp keeps the pool's budget, and renderer.md, gfx.md and apps.md say how",
+  "reason": "R405 part 2: a settings change of the shadow maps swapped into the running renderer; GpuScene gains fit_cascades and the pool's check, gpu_scene.cpp keeps the pool's budget, and renderer.md, gfx.md and apps.md say how, renderer.md also what each failed swap leaves, what the swap compares and which cases hold it",
   "date": "2026-12-21",
   "by": "Marc Micalizzi",
   "deltas": {
     "renderer.gpu_scene_cpp.lines": 1,
     "renderer.gpu_scene_h.lines": 17,
-    "page:docs/subsystems/renderer.md": 5989,
+    "page:docs/subsystems/renderer.md": 7645,
     "page:docs/subsystems/apps.md": 221,
     "page:docs/subsystems/gfx.md": 490
   }

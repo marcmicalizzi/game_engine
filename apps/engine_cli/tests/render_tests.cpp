@@ -2140,9 +2140,18 @@ TEST_CASE("render: a capture's parts name the glTF nodes its pixels show") {
 // the renderer makes the maps' pipelines on a thread of its own and swaps them in; off, the host
 // rebuilds the scene and the renderer as it always has. Either way the call's picture is the bytes
 // of a scene loaded in that mode, and the call before it the bytes of the mode it was loaded in.
+// Which of the two the host took is read from the pipelines the device made for the change
+// (render.scenes' `pipeline_cache.created`): the swap makes the maps' few, the rebuild the whole
+// list again, so the swap iteration's count is above zero and below the rebuild iteration's.
 TEST_CASE("render: a change of the shadow maps draws what a scene loaded with them draws") {
   const test::TempDir tmp("engine_render_maps_swap");
   const std::string out_dir = tmp.path();
+  u64 swap_made = 0;
+  const auto created = [](Host& host) {
+    const JsonValue* cache = pipeline_cache_of(host);
+    REQUIRE(cache != nullptr);
+    return number(*cache, "created");
+  };
   for (const bool swap : {true, false}) {
     CAPTURE(swap);
     Host host;
@@ -2182,7 +2191,16 @@ TEST_CASE("render: a change of the shadow maps draws what a scene loaded with th
     const auto loaded_csm = shoot(maps, k_csm, "csm-" + tag);
     CHECK(loaded_off.second != loaded_csm.second);  // the maps shadow something
     // The scene loaded without maps, asked for them and back.
+    const u64 before = created(host);
     const auto changed_csm = shoot(plain, k_csm, "changed-csm-" + tag);
+    const u64 made = created(host) - before;
+    MESSAGE("pipelines made for the change (" << tag << "): " << made);
+    if (swap) {
+      CHECK(made > 0);  // the maps' depth-only draws, made on the renderer's runner
+      swap_made = made;
+    } else {
+      CHECK(made > swap_made);  // the whole list again: the host did not take the swap
+    }
     same_bytes("maps asked of a running host (" + tag + ")", loaded_csm.first, changed_csm.first,
                loaded_csm.second, changed_csm.second);
     const auto changed_off = shoot(plain, k_off, "changed-off-" + tag);

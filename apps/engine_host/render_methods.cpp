@@ -1979,7 +1979,11 @@ bool RenderHost::ensure_renderer(Scene& scene, const renderer::RenderSettings& s
   // A ground drawn as terrain levels carries the calls before this one in its motion and its
   // layout, so it is never reused: a call's picture is a function of the call.
   const bool ground_state = scene.ground != nullptr && scene.ground->active();
-  if (scene.view != nullptr && scene.built == settings && !ground_state) {
+  // R405: a swap an earlier call asked that the renderer could not put in leaves it drawing other
+  // settings than `scene.resolved` and `scene.built` say, so this call rebuilds, as for any change
+  // the swap does not make, and what the host reports is what is drawn again.
+  const bool swap_failed = scene.view != nullptr && scene.view->settings_swap_failed();
+  if (scene.view != nullptr && scene.built == settings && !ground_state && !swap_failed) {
     // Only the frame size changed: the screen-sized targets are the renderer's to recreate, and
     // the scene-sized buffers and the pipelines stay.
     return scene.view->resize(width, height, &error);
@@ -1990,7 +1994,7 @@ bool RenderHost::ensure_renderer(Scene& scene, const renderer::RenderSettings& s
   // pipeline stay. The call waits for the new pipelines here, between calls, so its frames are
   // the new settings' from the first, as a rebuilt renderer's would be. Anything else, or with
   // `renderer.pipelines.swap` off, is the rebuild below.
-  if (scene.view != nullptr && !ground_state && renderer::pipeline_swap_tunable()) {
+  if (scene.view != nullptr && !ground_state && !swap_failed && renderer::pipeline_swap_tunable()) {
     renderer::ResolvedSettings next;
     renderer::resolve_settings(settings, dev->features(), &scene.data, next);
     std::string why;
@@ -2007,7 +2011,7 @@ bool RenderHost::ensure_renderer(Scene& scene, const renderer::RenderSettings& s
   // R377 (gfx.md, "Pipelines after the first frame"): a rebuild for new settings is a developer's
   // re-create, counted in `reloaded` like a shader reload, and never as a pipeline made in play.
   std::optional<gfx::PipelineReloadScope> reloading;
-  if (scene.view != nullptr && !(scene.built == settings)) reloading.emplace();
+  if (scene.view != nullptr && (!(scene.built == settings) || swap_failed)) reloading.emplace();
   scene.reference.reset();
   if (scene.ground != nullptr) scene.ground->finish();
   scene.view.reset();
