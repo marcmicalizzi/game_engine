@@ -381,8 +381,9 @@ no morph channel, so its `DeformDesc::weights` word is free, and both readers al
 record: the pool pass poses from it, and the cull's keep (G285) reads the same records through
 `CullParams::field_deform`. So the scene's blocks are one buffer, the **paint pool**, and its
 address is written into every field record's `weights`. `CullParams`, `DeformParams`, `MorphParams`
-and `InstanceDesc` are unchanged. The per-frame deform table, which writes each load record's morph
-weights, skips field records, so the address is never overwritten.
+and `InstanceDesc` are unchanged. The morph setup (`GpuScene::create_morph`) and the per-frame
+deform table, which write every record's morph weights, skip field records, so the address is never
+overwritten.
 
 **The pool.** A word of count, then a word an instance (0, or the word offset of its block), then
 the blocks: the side, the half-extent's bits, and the shares four to a word

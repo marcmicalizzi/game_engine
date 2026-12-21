@@ -7502,8 +7502,8 @@ frames read as blades well past the band and show no line where the band lies.
 uneven across its square hands a block of shares (`scene_gen::PaintBlock`), and the load lays a
 read-whole scene's blocks out as one buffer of words, the **paint pool** (`paint_pool_words`; the
 count, a word an instance naming its block's offset, then the blocks), whose address rides in every
-field record's `DeformDesc::weights`, a word a field record never uses for morphs (the per-frame
-table's morph weights skip field records for that reason). The pool pass and the cull's keep read
+field record's `DeformDesc::weights`, a word a field record never uses for morphs (the morph setup
+and the per-frame table skip field records for that reason). The pool pass and the cull's keep read
 the share at a part's root from the block (`gfx::paint_pool_share`, scene.slang's
 `paint_pool_share`, `field_part_density`) in place of the band's even share, so the cull still
 drops only what the pool collapses. A patch with a block carries the block's mean as its thinning

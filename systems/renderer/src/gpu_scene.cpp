@@ -3238,7 +3238,8 @@ bool GpuScene::create_morph(const ResolvedSettings& resolved, std::string* error
   }
   for (u32 d = 0; d < deform_descs_.size(); ++d) {
     gfx::DeformDesc& desc = deform_descs_[d];
-    desc.weights = morph_weights.address;  // the frame overrides this with its own slot
+    // The frame overrides this with its own slot; a field record's is the paint pool (G308).
+    if ((desc.stages & gfx::k_deform_flora_field) == 0) desc.weights = morph_weights.address;
     if (cache_offset[d] != ~0u) {
       desc.cache = static_cache.address + u64{cache_offset[d]} * sizeof(gfx::DeformCacheVertex);
     }
