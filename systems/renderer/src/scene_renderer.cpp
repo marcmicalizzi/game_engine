@@ -4865,6 +4865,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     resolve.water_live_count = resolve.water_live != 0 ? scene.water_live_count() : 0u;
     resolve.water_live_flags = scene.water_live_relief() ? gfx::k_water_live_relief : 0u;
     eye_water_resolve(frame.eye_water, frame.camera.position.y, resolve);  // W370 (water_eye.h)
+    resolve.water_ground_mesh = scene.water_ground_mesh();  // W369: the refraction's ground
     // The tide's phase (S94; water.md, "The shore"): the world clock over the M2 period, in double,
     // since the water's clock above wraps every 1,024 s.
     {
