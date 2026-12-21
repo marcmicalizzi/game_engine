@@ -2324,7 +2324,7 @@ bool stream_authored(SceneDesc& resolved, Vector<SourceMesh>& sources,
     for (u32 m = 0; m < meshes; ++m)
       far_fits[m] = FarForestFit{fit[m].scale, fit[m].anchor};
     FarForestOptions options;
-    far_forest_tunables(options);
+    if (!far_forest_tunables(options, error)) return false;  // R412: statistics, not built
     options.tile_size = tile;
     options.ddc = resolved.ddc;
     options.cache = resolved.cache;

@@ -26,6 +26,13 @@ u32 mesh_caster_policy(const SceneData& scene, u32 mesh) noexcept {
   // shadow along the waterline.
   if (mesh < scene.mesh_info.size() && scene.mesh_info[mesh].water.has_value())
     return gfx::k_instance_untraced | (1u << gfx::k_instance_cascade_shift);
+  // **A far tile under an untraced stand light** (R412; renderer.md, "The far forest", "How it
+  // casts"): its own switch, read at the load into `FarForestData::stand_light`, so the GPU scene's
+  // per-mesh policy (`GpuScene::create`) and the pair accounting here give the tile the same bits.
+  // Off is nothing: the tile has no species and takes 0 below, as it always has.
+  if (scene.far_forest.stand_light != FarStandLight::Off &&
+      far_forest_mesh(scene.far_forest, mesh))
+    return far_stand_policy(scene.far_forest.stand_light);
   if (!caster_policy.get() || mesh >= scene.sources.size()) return 0;
   const auto* info = geometry::flora_species_info(scene.sources[mesh].species);
   if (info == nullptr) return 0;

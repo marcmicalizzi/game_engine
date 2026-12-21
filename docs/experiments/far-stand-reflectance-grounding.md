@@ -21,7 +21,8 @@ keeps every bit but the uniform-scale one (`gpu_scene.cpp`, `place_instances`: `
 forest needs exist (`gfx::k_instance_untraced`, bit 6, R110: drawn, out of every light's ray mask;
 the cascade bits 2 to 4), and the far tiles simply carry none: a far tile's mesh has no generator
 section, so `mesh_caster_policy` gives it 0 and it is traced and cascaded as any rigid instance.
-The renderer page's "Untraced was the intent, and is not possible today" is stale on that point.
+The renderer page's "Untraced was the intent, and is not possible today" was stale on that point
+(mended since; R412 part 1, 2026-12-20, makes the write a setting).
 What an untraced far forest still lacks is one write and a decision. The write: nothing sets a far
 tile's bits today (its `SourceMesh` has no species, `far_forest.cpp`'s `make_source`, so
 `mesh_caster_policy` gives 0), so the switch ORs them into the far tiles' instances beside
@@ -250,6 +251,7 @@ included, is at native 3840 × 2160 with no upscaler or reconstruction (owner, 2
 | far-off | the same, `--far-forest off` | nothing past the ring |
 | traced-hw | `--raster hw --shadows rt` | the rasterized picture with traced shadows: the reference the untraced proxy is read against |
 | untraced-proxy | `--raster hw --shadows hybrid --shadow-ray-distance 1050 --shadow-ray-band 0 --shadow-distance 1050`, read against a `--raster hw --shadows rt` run of the same poses | no receiver past 1,050 m is shadowed: a stand-in for an untraced far forest's far ground and crowns, until the far tiles can carry the policy bits (then a flag of their own replaces it). It runs only on the rasterized path, because on the ray path `--shadows hybrid` is rays alone (`resolve_settings`). It keeps a far tree's shadow on a receiver nearer than 1,050 m, which an untraced far forest would not, and it unshadows the outer ring's last tile and any far relief |
+| untraced | `--raster rt --shadows rt --tunable renderer.far_forest.stand_light=untraced`, micromaps on | the far forest untraced and in no cascade on the ray path (R412 part 1, written 2026-12-20, not yet compiled or run): the arm itself, which replaces the proxy where the setting exists; read against traced at the same pose |
 | csm | `--raster hw --shadows csm` | the raster path's far forest, in the two farthest cascades |
 | traced-bounce | traced, with `renderer.gi.mode=bounce` and its guide | the owner's lighting, for the ratio with the bounce in it |
 
@@ -290,7 +292,13 @@ memory cost to watch: `turnover.json`'s 30,000 trees and scatter took 35 GB of c
 ## The design, behind a switch that is off
 
 **The switch**: `renderer.far_forest.stand_light`, `off` by default, then `statistics`, later
-perhaps `shade`. Off builds no record, uploads nothing, compiles the resolve's far-stand branch out
+perhaps `shade`. Since R412 part 1 (2026-12-20, written, not yet compiled or run) it exists with
+`off`, `untraced` (the far tiles untraced and in no cascade, nothing else: the measurement's arm)
+and `statistics` (refused by name at the load until the term below is built); the bits are written
+where every mesh's policy is, `mesh_caster_policy`, rather than beside it in `GpuScene::create` as
+first planned here, so that the pair accounting and the GPU scene cannot disagree
+([renderer](../subsystems/renderer.md#the-far-forest), "How it casts"). The owner, 2026-12-19:
+`shade` is a later step and only for a world larger than 2 km. Off builds no record, uploads nothing, compiles the resolve's far-stand branch out
 (a specialisation, not a uniform branch), and gives the far tiles today's bits, so the default
 frame is the bytes it is. On, the far tiles take `k_instance_untraced` and no cascade (the
 mechanism above), and the resolve lights what the rays no longer reach:
