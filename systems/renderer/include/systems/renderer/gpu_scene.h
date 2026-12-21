@@ -79,6 +79,7 @@ inline constexpr u64 k_rt_keep_histograms_at = 256;
 inline constexpr u64 k_rt_keep_bytes = k_rt_keep_histograms_at + gfx::k_rt_keep_histogram_bytes;
 
 struct TextureBoundState;  // R172: src/texture_bound_state.h
+struct ChainEntry;         // R413: motion_census.h
 
 // Mirrors PairExpandParams in pair_expand.slang: the push constants of the pass that writes a
 // dynamic scene's changed pair-table entries from its instance table (docs/subsystems/renderer.md,
@@ -622,6 +623,7 @@ class GpuScene {
   u32 rt_instance_rank(u32 index) const noexcept {
     return index < slot_rank_.size() ? slot_rank_[index] : 0u;
   }
+  bool chain_entry(u32 index, ChainEntry& out) const noexcept;  // the census's (motion_census.h)
   // True when every instance slot's `first_pair` is at or above the one before it and every live
   // slot is where the layout says: what the cull pass's binary search needs. For the tests.
   bool validate_tables(std::string* why = nullptr) const;
@@ -1365,10 +1367,8 @@ class GpuScene {
     u64 water_asks = 0;
     u32 water_asks_max = 0;
     u64 water_frames = 0;
-    // **The swaying trees by ring** (R413; flora_census.cpp), with `renderer.flora.ring_census`:
-    // per rank (0 the load's, a tail tree's ring + 1, the last everything past), the trees posed
-    // and their parts, summed over the frames counted and the most in one; and the tail trees
-    // `renderer.flora.still_rings` placed rigid, with the mask they were placed under.
+    // **The swaying trees by ring** (R413; motion_census.h): per rank, the trees posed and their
+    // parts, summed over the frames and the most in one; the trees a still mask stilled, and it.
     static constexpr u32 k_ring_ranks = 6;
     u64 ring_trees[k_ring_ranks] = {};
     u64 ring_parts[k_ring_ranks] = {};

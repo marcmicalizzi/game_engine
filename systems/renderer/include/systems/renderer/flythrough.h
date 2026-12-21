@@ -24,6 +24,7 @@
 #include <domain/gfx/device.h>
 #include <systems/renderer/camera_path.h>
 #include <systems/renderer/gpu_scene.h>
+#include <systems/renderer/motion_census.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_renderer.h>
 
@@ -332,7 +333,18 @@ class VisibleCensus {
     return std::span<const u64>(deform_vertices_, 2 * k_deform_bins);
   }
 
+  // **What the frames built and posed, by mover and ring** (R413; motion_census.h), with
+  // `renderer.flora.ring_census`: the drawn runs' entries and the casters', each by its instance's
+  // mover and rank, with what the chain made of it and whether it has a pool block, over the
+  // counted frames. `with_built` is the summary's `flora` block with that census in it as `built`
+  // — an object of its own where no tree sways and `flora` is null — and `flora` untouched when no
+  // frame was counted.
+  const BuiltCensus& built() const noexcept { return built_; }
+  JsonValue with_built(JsonValue flora) const;
+
  private:
+  void count_built(const SceneData& data, const GpuScene& scene, const u32* entries,
+                   const u32* slots, u64 count, u32 caster);
   bool copy_runs(const GpuScene& scene, const Stats& stats, bool casters, u64& entries,
                  std::string* error);
   bool count_deform(const SceneData& data, const GpuScene& scene, const Stats& stats,
@@ -348,6 +360,8 @@ class VisibleCensus {
   u32 deform_logged_ = 0;  // counted frames the last deform line covered
   u32 chain_[2 * k_chain_ranks * k_chain_kinds] = {};
   u64 motion_[(2 * k_motion_bins + 1) * k_motion_bins] = {};
+  BuiltCensus built_;       // R413
+  bool building_ = false;   // the frame being counted goes into `built_`
   Vector<u32> trees_seen_;  // per instance slot, the frame it was last counted in, for the trees
   u32 counted_ = 0;  // frames counted, for the log's line
 };

@@ -41,7 +41,7 @@ engine_module(NAME renderer LAYER systems
           src/terrain_time.cpp
           src/terrain_rings.cpp src/terrain_tiles.cpp src/sky.cpp src/request.cpp
           src/overlay.cpp src/scene_leaves.cpp src/scene_water.cpp src/water_surf.cpp src/scene_wind.cpp src/wind_places.cpp src/scene_flora.cpp src/flora_motion.cpp src/flora_water.cpp src/trail_field.cpp
-          src/flora_poser.cpp src/flora_census.cpp src/sway_lod.cpp src/scene_fire.cpp src/far_forest.cpp src/far_tile.cpp src/far_offered.cpp src/water_reflect.cpp
+          src/flora_poser.cpp src/flora_census.cpp src/motion_census.cpp src/sway_lod.cpp src/scene_fire.cpp src/far_forest.cpp src/far_tile.cpp src/far_offered.cpp src/water_reflect.cpp
           src/water_refract.cpp src/surface_reflect.cpp src/reflect_far.cpp
           src/scene_ground_plan.cpp src/sway_forms.cpp src/source_images.cpp
           src/resolve_classes.cpp src/early_pipelines.cpp src/temporal_change.cpp src/texture_feedback.cpp
@@ -194,7 +194,9 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/flora_poser_tests.cpp
                     tests/wind_places_tests.cpp
                     # The streamed trees' budget: records counted once, the nearest tiles first (R137).
-                    tests/tail_budget_tests.cpp tests/mesh_room_tests.cpp tests/mesh_texture_tests.cpp
+                    tests/tail_budget_tests.cpp
+                    # What a frame poses and builds by mover and ring: the arithmetic, no device (R413).
+                    tests/motion_census_tests.cpp tests/mesh_room_tests.cpp tests/mesh_texture_tests.cpp
                     # R69: indirect light from the world-space cache.
                     tests/gi_cache_tests.cpp
                     # R171 leg 4: the change between displayed frames, by luma band, on the CPU.

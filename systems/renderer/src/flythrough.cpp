@@ -1122,6 +1122,8 @@ bool VisibleCensus::count(const SceneData& data, const GpuScene& scene, const St
   const auto* entries = static_cast<const u32*>(staging_.mapped);
   const u32 cluster_count = data.lod.lod.size();
   std::memset(chain_, 0, sizeof(chain_));
+  building_ = flora_ring_census_tunable();  // R413
+  if (building_) built_.begin_frame();
   // The chain's census (flythrough.h): an entry by its instance's kind and rank.
   const auto tally = [this, &scene](u32 instance, u32 caster) {
     const u32 kind = scene.rt_instance_kind(instance);
@@ -1151,6 +1153,16 @@ bool VisibleCensus::count(const SceneData& data, const GpuScene& scene, const St
   for (u64 e = 0; e < caster_count; ++e)
     tally(entries[e * 2 + 0], 1);
   if (!count_deform(data, scene, stats, entries, caster_count, 1, error)) return false;
+  if (building_) {
+    BuiltCensus::Device device;
+    device.built = stats.rt.built;
+    device.wanted = stats.rt.wanted;
+    device.cache_built = stats.rt.cache_built;
+    device.cache_misses = stats.rt.cache_misses;
+    device.blocks = stats.deform_entries;
+    device.vertices = stats.deform_vertices;
+    built_.end_frame(device);
+  }
   // The trees' motion (R206): the casters now, the drawn run below (the staging holds one at once).
   if (!scene.flora_motion().empty()) {
     count_motion(scene, entries, caster_count, 1);
@@ -1333,23 +1345,7 @@ bool VisibleCensus::count_deform(const SceneData& data, const GpuScene& scene, c
   const std::span<const gfx::DeformDesc> descs = scene.deform_descs();
   const u32 cluster_count = data.lod.mesh.clusters.size();
   for (u64 e = 0; e < count; ++e) {
-    const gfx::InstanceDesc* record = scene.instance_record(entries[e * 2 + 0]);
-    u32 kind = 0;  // rigid
-    if (record != nullptr && record->deform != gfx::k_invalid_deform) {
-      kind = 7;
-      if (record->deform < descs.size()) {
-        const gfx::DeformDesc& d = descs[record->deform];
-        if ((d.stages & gfx::k_deform_stage_terrain) != 0) {
-          kind = 1;
-        } else if ((d.stages & gfx::k_deform_stage_water) != 0) {
-          kind = d.cache != 0 ? 5u : 6u;
-        } else if ((d.stages & gfx::k_deform_stage_flora) != 0) {
-          kind = (d.stages & gfx::k_deform_flora_field) != 0 ? 3u : 2u;
-        } else if ((d.stages & gfx::k_deform_stage_skin) != 0) {
-          kind = 4;
-        }
-      }
-    }
+    const u32 kind = deform_kind(scene.instance_record(entries[e * 2 + 0]), descs);
     const bool placed = kind != 0 && slots != nullptr && slots[e] != gfx::k_no_pool_slot;
     ++deform_[(caster * k_deform_kinds + kind) * 2 + (placed ? 1u : 0u)];
     if (!placed) continue;
@@ -1361,7 +1357,30 @@ bool VisibleCensus::count_deform(const SceneData& data, const GpuScene& scene, c
     }
     ++deform_vertices_[caster * k_deform_bins + bin];
   }
+  if (building_) count_built(data, scene, entries, slots, count, caster);
   return true;
+}
+
+// The same entries by mover and ring, with what the chain made of each (motion_census.h; R413). A
+// cluster the CPU does not hold counts its block and no vertices.
+void VisibleCensus::count_built(const SceneData& data, const GpuScene& scene, const u32* entries,
+                                const u32* slots, u64 count, u32 caster) {
+  const u32 cluster_count = data.lod.mesh.clusters.size();
+  for (u64 e = 0; e < count; ++e) {
+    ChainEntry entry;
+    if (!scene.chain_entry(entries[e * 2 + 0], entry)) continue;
+    const u32 cluster = entries[e * 2 + 1];
+    const bool block = entry.deformed && slots != nullptr && slots[e] != gfx::k_no_pool_slot;
+    built_.add(entry, caster != 0, block,
+               cluster < cluster_count ? data.lod.mesh.clusters[cluster].vertex_count : 0u);
+  }
+}
+
+JsonValue VisibleCensus::with_built(JsonValue flora) const {
+  if (built_.frames() == 0) return flora;
+  if (!flora.is_object()) flora = JsonValue::object();
+  flora.set("built", built_.summary());
+  return flora;
 }
 
 void VisibleCensus::log_deform() const {
