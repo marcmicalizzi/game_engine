@@ -1,10 +1,11 @@
 // What the frame's ray tracing chain builds for what owns no pixel (coverage_census.h; R417).
 #include <systems/renderer/coverage_census.h>
 
-#include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
 #include <systems/renderer/flythrough.h>
 #include <systems/renderer/gpu_scene.h>
+
+#include <foundation/tunables/tunables.h>
 
 #include <algorithm>
 #include <renderer_log.h>
@@ -255,7 +256,7 @@ JsonValue coverage_summary(const CoverageTally& t, u32 views) {
   for (u32 i = 0; i < t.unlisted_named_count && i < k_coverage_unlisted_named; ++i) {
     JsonValue pair = JsonValue::object();
     pair.set("instance", JsonValue(t.unlisted_named[i] >> 32));
-    pair.set("cluster", JsonValue(t.unlisted_named[i] & 0xffff'ffffull));
+    pair.set("cluster", JsonValue(t.unlisted_named[i] & u64{0xffff'ffff}));
     names.push_back(std::move(pair));
   }
   unlisted.set("named", std::move(names));
