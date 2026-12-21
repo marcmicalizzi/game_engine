@@ -1,3 +1,5 @@
+#include "tier_scoring.h"
+
 #include <core/base/assert.h>
 #include <domain/sim/tiers.h>
 
@@ -74,6 +76,22 @@ u8 bands_of(f32 value, const TierParams& params) noexcept {
 }
 
 }  // namespace
+
+namespace detail {
+
+void score_run_scalar(const WorldPos* positions, const f32* importance, u32 count,
+                      const ObserverSet& observers, const TierParams& params,
+                      f32* scores) noexcept {
+  for (u32 i = 0; i < count; ++i)
+    scores[i] = TierAssignment::score(positions[i], importance[i], observers, params);
+}
+
+void bands_run(const f32* scores, u32 count, const TierParams& params, u8* bands) noexcept {
+  for (u32 i = 0; i < count; ++i)
+    bands[i] = bands_of(scores[i], params);
+}
+
+}  // namespace detail
 
 void TierAssignment::reserve(u32 entities) {
   scores_.reserve(entities);

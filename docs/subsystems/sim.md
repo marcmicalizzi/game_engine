@@ -277,6 +277,20 @@ Three things the numbers say:
 
 `sim.scheduler.tick` with a job system costs 10–12 µs against 0.97 µs without one, for 64 empty invocations: that is the job submission and counter wait, about 160 ns an invocation, and it is the floor a system's body has to be worth crossing. Systems with real work are the only ones that should declare more than one batch, and a phase of cheap systems is better left to the no-job path.
 
+### The tier pass in parts
+
+Roadmap S10 asks whether scoring in batches is worth its code. The answer starts with how much of the pass scoring is, so the bench times each part alone, on the calling thread, over the population and the three observers of `sim.tiers.assign`. **Written 2026-12-21 and not measured yet.** The parts are functions in `src/tier_scoring.h`, which only the module's own bench includes.
+
+| Row | What it times |
+|---|---|
+| `sim.tiers.score.scalar/1`, `/3`, `/8` | `TierAssignment::score` for each entity, against one, three and eight observers; the pass has three |
+| `sim.tiers.bands` | both hysteresis bands of each score, one walk of the boundary table an entity |
+| `sim.tiers.tail` | the pass with nobody watching and two tiers: the serial candidate walk, a constant written a score and one comparison a band, so an upper bound on the walk |
+
+`sim.tiers.assign/0` should be about the three together. The population is settled: no entity changes tier after the first pass, so no row times the two sorts, which a camera cut would.
+
+**What a faster score can save is bounded by the workers.** From the figures measured on 2026-10-06 (2.67–2.79 ms on one thread, 0.71–0.74 ms with eight workers), about 0.43 to 0.45 ms of the pass does not divide, and the scoring and the bands together are at most an eighth of the other 2.2 to 2.4 ms once eight workers share them, about 0.3 ms of the 0.7. That reads the pass as one part that divides by eight and one that does not, which is an estimate; the rows above replace it.
+
 ### The materialization driver
 
 The driver's rows live in `domain/ecs`'s bench (`ecs.materialize.*`, `bench/materialize_bench.cpp`), because a driver with nothing to write into measures a hash map: they run it over the entity store's hook into a fresh flecs world. The document is E6's shape at scale — a `Market` and its sixteen `Stall`s, repeated — so it is also a hierarchy, and every stall maps four fields into three components and has two `@writeback` fields watched. `tools/dev.ps1 bench -Preset msvc-release -Filter ecs.materialize` on the i9-10980XE, release, 2026-09-24.

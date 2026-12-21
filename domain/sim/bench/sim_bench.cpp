@@ -4,10 +4,14 @@
 //                    population is 10^5-10^6 records with a few events a game day each, so this
 //                    is the shape of the real load and not a stress test.
 //   sim.tiers.assign 10^5 entities scored against three observers at 1, 4 and 8 workers.
+//   sim.tiers.score.*, sim.tiers.bands, sim.tiers.tail
+//                    that pass in its parts, on one thread ("The tier pass in parts").
 //   sim.scheduler.*  a tick of sixteen non-conflicting systems, four batches each.
 //
 // Debug builds only smoke-run benchmarks (docs/subsystems/bench.md), so the debug sizes are
 // small enough for CTest; every number that reaches the docs page comes from msvc-release.
+
+#include "../src/tier_scoring.h"
 
 #include <core/base/macros.h>
 #include <core/containers/vector.h>
@@ -76,6 +80,34 @@ EventSink counting_sink(u64& counter) {
   };
   sink.context = &counter;
   return sink;
+}
+
+// The tier rows' population and observers: one of each, so the rows of the pass's parts and the
+// row of the pass compare.
+void tier_population(Vector<WorldPos>& positions, Vector<f32>& importance) {
+  positions.reserve(k_entities);
+  importance.reserve(k_entities);
+  u64 random = 0x243F6A8885A308D3ull;
+  for (u32 i = 0; i < k_entities; ++i) {
+    const f64 x = static_cast<f64>(next_random(random) % 4096u);
+    const f64 z = static_cast<f64>(next_random(random) % 4096u);
+    positions.push_back(WorldPos{x, 0.0, z});
+    importance.push_back(1.0f + static_cast<f32>(i % 4u));
+  }
+}
+
+void tier_observers(ObserverSet& observers, u32 count) {
+  struct Place {
+    f64 x, z;
+    f32 weight;
+  };
+  // The first three are the pass's own.
+  constexpr Place k_places[] = {{512.0, 512.0, 1.0f},   {3000.0, 900.0, 2.0f},
+                                {100.0, 3500.0, 0.5f},  {2048.0, 2048.0, 1.0f},
+                                {3900.0, 3900.0, 1.0f}, {1500.0, 200.0, 1.0f},
+                                {200.0, 1800.0, 1.0f},  {2700.0, 3300.0, 1.0f}};
+  for (u32 i = 0; i < count; ++i)
+    observers.add(WorldPos{k_places[i].x, 0.0, k_places[i].z}, k_places[i].weight);
 }
 
 }  // namespace
@@ -154,23 +186,11 @@ ENGINE_BENCH_ARGS(tiers_assign, "sim.tiers.assign", 0, 1, 4, 8) {
 
   Vector<WorldPos> positions;
   Vector<f32> importance;
-  Vector<u8> tiers;
-  positions.reserve(k_entities);
-  importance.reserve(k_entities);
-  tiers.reserve(k_entities);
-  u64 random = 0x243F6A8885A308D3ull;
-  for (u32 i = 0; i < k_entities; ++i) {
-    const f64 x = static_cast<f64>(next_random(random) % 4096u);
-    const f64 z = static_cast<f64>(next_random(random) % 4096u);
-    positions.push_back(WorldPos{x, 0.0, z});
-    importance.push_back(1.0f + static_cast<f32>(i % 4u));
-    tiers.push_back(3);
-  }
+  tier_population(positions, importance);
+  Vector<u8> tiers(k_entities, u8{3});
 
   ObserverSet observers;
-  observers.add(WorldPos{512.0, 0.0, 512.0}, 1.0f);
-  observers.add(WorldPos{3000.0, 0.0, 900.0}, 2.0f);
-  observers.add(WorldPos{100.0, 0.0, 3500.0}, 0.5f);
+  tier_observers(observers, 3);
 
   TierParams params;
   params.max_promotions = k_entities;
@@ -198,6 +218,68 @@ ENGINE_BENCH_ARGS(tiers_assign, "sim.tiers.assign", 0, 1, 4, 8) {
     changes.clear();
     const TierStats stats = assignment.assign_tiers(input, observers, params, changes);
     bench::keep(stats.promoted);
+    bench::keep(changes.size());
+  }
+  state.set_items(k_entities);
+}
+
+// The pass above in its parts, on the calling thread, over the same population. The argument is the
+// number of observers; the pass above has three.
+ENGINE_BENCH_ARGS(tiers_score_scalar, "sim.tiers.score.scalar", 1, 3, 8) {
+  Vector<WorldPos> positions;
+  Vector<f32> importance;
+  tier_population(positions, importance);
+  ObserverSet observers;
+  tier_observers(observers, static_cast<u32>(state.arg()));
+  const TierParams params{};
+  Vector<f32> scores(k_entities, 0.0f);
+  while (state.keep_running()) {
+    sim::detail::score_run_scalar(positions.data(), importance.data(), k_entities, observers,
+                                  params, scores.data());
+    bench::keep(scores[k_entities - 1u]);
+  }
+  state.set_items(k_entities);
+}
+
+ENGINE_BENCH(tiers_bands, "sim.tiers.bands") {
+  Vector<WorldPos> positions;
+  Vector<f32> importance;
+  tier_population(positions, importance);
+  ObserverSet observers;
+  tier_observers(observers, 3);
+  const TierParams params{};
+  Vector<f32> scores(k_entities, 0.0f);
+  sim::detail::score_run_scalar(positions.data(), importance.data(), k_entities, observers, params,
+                                scores.data());
+  Vector<u8> bands(k_entities, u8{0});
+  while (state.keep_running()) {
+    sim::detail::bands_run(scores.data(), k_entities, params, bands.data());
+    bench::keep(bands[k_entities - 1u]);
+  }
+  state.set_items(k_entities);
+}
+
+// The serial tail over a settled population. The pass with nobody watching writes one constant a
+// score, and with two tiers a band is one comparison every entity answers alike, so what is left is
+// the candidate walk and those two: an upper bound on the walk. No entity changes tier, here or in
+// `sim.tiers.assign` after its first pass, so no row times the sorts.
+ENGINE_BENCH(tiers_tail, "sim.tiers.tail") {
+  Vector<WorldPos> positions;
+  Vector<f32> importance;
+  tier_population(positions, importance);
+  Vector<u8> tiers(k_entities, u8{1});
+  ObserverSet nobody;
+  TierParams params;
+  params.tier_count = 2;
+  TierAssignment assignment;
+  TierInput input;
+  input.positions = std::span<const WorldPos>(positions.data(), positions.size());
+  input.importance = std::span<const f32>(importance.data(), importance.size());
+  input.tiers = std::span<u8>(tiers.data(), tiers.size());
+  Vector<TierChange> changes;
+  while (state.keep_running()) {
+    const TierStats stats = assignment.assign_tiers(input, nobody, params, changes);
+    bench::keep(stats.evaluated);
     bench::keep(changes.size());
   }
   state.set_items(k_entities);
