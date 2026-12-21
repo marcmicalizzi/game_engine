@@ -284,6 +284,7 @@ renderer hostile_scene_tests.cpp 1  # b98-msvc-debug
 renderer imported_streams_tests.cpp 1  # b98-msvc-debug
 renderer micromap_cache_tests.cpp 1  # b98-msvc-debug
 renderer named_parts_tests.cpp 1  # b98-msvc-debug
+renderer coverage_census_tests.cpp 1  # estimate, R417 2026-12-20: CPU only, made lists and ids
 renderer node_layout_tests.cpp 1  # b98-msvc-debug
 renderer request_tests.cpp 1  # b98-msvc-debug
 renderer ruins_scene_tests.cpp 1  # b98-msvc-debug

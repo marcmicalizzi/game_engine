@@ -3234,6 +3234,13 @@ int run_offscreen(Options& options, Interactive& interactive) {
             error = "census: the capture returned no id buffer";
             ok = false;
           }
+          // R417: the same frame's ids against its lists (the capture's, or read without a draw).
+          if (ok && renderer::census_coverage_tunable()) {
+            if (!options.census_pixels) ok = view_renderer.read_last_frame(id_channel, shot, &error);
+            const std::span<const u32> coverage_ids(shot.ids.data(), shot.ids.size());
+            ok = ok && census.count_coverage(scene_data, scene, view_renderer.stats(), coverage_ids,
+                                             &error);
+          }
           pairs_of[f] = view_renderer.stats().visible_pairs();
           if (ok && options.census_pixels) {
             pixels_of[f].assign(scene_data.parts.size(), 0u);
@@ -3250,6 +3257,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
           break;
         }
         summary.census = true;
+        summary.coverage = renderer::coverage_summary(census.coverage(), scene.view_count());
         for (scene::FrameRecord& record : records) {
           if (record.frame >= frames) continue;
           record.levels = levels_of[record.frame];

@@ -418,6 +418,80 @@ TEST_CASE("engine-view: --benchmark flies a camera path and writes a frame per l
   CHECK(number_of(printed, "frames") == 6);
 }
 
+// **The coverage census is nothing when off** (R417; renderer/coverage_census.h): the same small
+// flight with `--census` twice, the tunable off and on. Off, the summary carries no `coverage`
+// block (absent or null); on, the block counts every census frame, and the timed pass's visible
+// pairs are the same in both, since the census reads after the timed pass and never inside it.
+TEST_CASE("engine-view: the census's coverage block is there with its tunable alone") {
+  const test::TempDir tmp("engine_view_coverage");
+  const std::string scene = tmp.file("scene.json");
+  const std::string path = tmp.file("path.json");
+  {
+    std::ofstream out(scene);
+    out << R"({"format":"engine.scene.v1","name":"dunes","terrain":{"size":33,"extent":40,)"
+        << R"("seed":5,"ridges":[{"from":[-30,0],"to":[30,0],"height":8,"width":8}]}})";
+  }
+  {
+    std::ofstream out(path);
+    out << R"({"format":"engine.camera-path.v1","name":"rise","fps":10,"keys":[)"
+        << R"({"time":0,"position":[0,2,30],"ground":true,"target":[0,0,-20]},)"
+        << R"({"time":0.5,"position":[0,20,10],"target":[0,0,-20]}]})";
+  }
+  const auto summary_of = [](const std::string& jsonl, JsonValue& out) {
+    std::ifstream in(jsonl);
+    std::string last;
+    for (std::string line; std::getline(in, line);)
+      if (!line.empty()) last = line;
+    return !last.empty() && parse_json(last, out).ok;
+  };
+  const auto number_of = [](const JsonValue& object, const char* key) {
+    u64 v = 0;
+    const JsonValue* value = object.find(key);
+    return value != nullptr && value->get_u64(v) ? v : ~u64{0};
+  };
+  JsonValue summaries[2];
+  for (u32 on = 0; on < 2; ++on) {
+    CAPTURE(on);
+    const std::string jsonl = tmp.file(on != 0 ? "on.jsonl" : "off.jsonl");
+    const std::string tunable =
+        on != 0 ? "renderer.rt.census_coverage=true" : "renderer.rt.census_coverage=false";
+    const Run run = view({"--scene", scene, "--camera-path", path, "--benchmark", jsonl,
+                          "--warmup", "2", "--warmup-seconds", "0", "--census", "--tunable",
+                          tunable, "--width", "160", "--height", "90", "--shadows", "off",
+                          "--ddc", tmp.file("ddc")});
+    if (run.exit_code == 3) {
+      MESSAGE("engine-view unavailable here: " << run.output);
+      return;
+    }
+    REQUIRE_MESSAGE(run.exit_code == 0, run.output);
+    REQUIRE(summary_of(jsonl, summaries[on]));
+    CHECK(number_of(summaries[on], "census_mismatched_frames") == 0);
+  }
+  const JsonValue* off = summaries[0].find("coverage");
+  const bool off_absent = off == nullptr || off->is_null();
+  CHECK(off_absent);
+  const JsonValue* on = summaries[1].find("coverage");
+  REQUIRE(on != nullptr);
+  REQUIRE_FALSE(on->is_null());
+  CHECK(number_of(*on, "frames") == 6);  // half a second at 10 fps, both ends
+  CHECK(number_of(*on, "pixels") == 6u * 160u * 90u);
+  CHECK(number_of(*on, "pixels_covered") > 0);
+  // The timed pass is the same flight either way.
+  const JsonValue* pairs_off = summaries[0].find("visible_pairs");
+  const JsonValue* pairs_on = summaries[1].find("visible_pairs");
+  REQUIRE(pairs_off != nullptr);
+  REQUIRE(pairs_on != nullptr);
+  const JsonValue* median_off = pairs_off->find("median");
+  const JsonValue* median_on = pairs_on->find("median");
+  REQUIRE(median_off != nullptr);
+  REQUIRE(median_on != nullptr);
+  f64 a = -1.0;
+  f64 b = -2.0;
+  CHECK(median_off->get_f64(a));
+  CHECK(median_on->get_f64(b));
+  CHECK(a == b);
+}
+
 // `--deform identity` fills the per-frame vertex pool with the rest pose, so the picture and the
 // cut must be exactly what the rigid run produced — the flag is wired up when nothing changes
 // except the pool appearing and the pass running (experiment E25, docs/subsystems/gfx.md).
