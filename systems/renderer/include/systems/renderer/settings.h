@@ -400,6 +400,9 @@ struct Reconstruction {
 // back to the vertex path, `cull` may have been forced on, `rt_templates` may have been
 // dropped), and it is what a summary reports, because reporting the request would be a lie.
 struct ResolvedSettings {
+  // Every field, the character array by its elements (R405: `settings_change` compares two whole,
+  // so a field added here is one a swap holds equal by default).
+  bool operator==(const ResolvedSettings&) const = default;
   PairAccount pairs;
   bool caster_index_fallback = false;
   RenderSettings settings;

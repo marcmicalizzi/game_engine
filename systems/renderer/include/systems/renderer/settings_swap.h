@@ -42,8 +42,8 @@ void copy_map_settings(ResolvedSettings& to, const ResolvedSettings& from) noexc
 
 // What a change from `drawn` to `next` is, both resolved against the same device and scene:
 // `unchanged` where the maps' fields and everything else agree, `swap` where only the maps' fields
-// differ, `rebuild` where anything else does (the settings asked for, or what they resolved the
-// rays, the casters, the bounce, the occlusion, the path or the pool to).
+// differ, `rebuild` where anything else does (the settings asked for, or any other field they
+// resolved to, compared whole; only the pair account, which `drawn` alone carries, is left out).
 SettingsChange settings_change(const ResolvedSettings& drawn,
                                const ResolvedSettings& next) noexcept;
 

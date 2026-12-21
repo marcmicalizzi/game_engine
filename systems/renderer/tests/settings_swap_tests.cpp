@@ -120,6 +120,24 @@ TEST_CASE("renderer: a change of anything but the maps is a rebuild") {
   CHECK(settings_change(csm, resolved_for(vertex, device)) == SettingsChange::rebuild);
 }
 
+// The rest is compared whole (`ResolvedSettings`' own equality): a field no list names — here the
+// white balance's degree, what a tunable changed since the load would move — makes a rebuild, and
+// the pair account, which the GPU scene's resolve alone carries, does not.
+TEST_CASE("renderer: a change of the maps compares every other resolved field") {
+  const gfx::DeviceFeatures device = maps_device();
+  const ResolvedSettings off = resolved_for(with_shadows(ShadowMode::Off), device);
+  const ResolvedSettings csm = resolved_for(with_shadows(ShadowMode::Cascaded), device);
+  ResolvedSettings drawn = off;
+  drawn.pairs.instances = 7;  // the scene's account; the caller's `csm` has none
+  CHECK(settings_change(drawn, csm) == SettingsChange::swap);
+  ResolvedSettings moved = csm;
+  moved.white_degree = off.white_degree + 0.5f;
+  CHECK(settings_change(drawn, moved) == SettingsChange::rebuild);
+  ResolvedSettings provider = csm;
+  provider.reconstruction_provider[0] = 'x';
+  CHECK(settings_change(drawn, provider) == SettingsChange::rebuild);
+}
+
 TEST_CASE("renderer: a change of the maps that moves the rays is a rebuild") {
   const gfx::DeviceFeatures device = ray_device();
   const ResolvedSettings off = resolved_for(with_shadows(ShadowMode::Off), device);

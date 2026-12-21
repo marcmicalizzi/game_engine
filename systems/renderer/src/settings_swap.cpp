@@ -36,20 +36,17 @@ bool same_maps(const ResolvedSettings& a, const ResolvedSettings& b) noexcept {
          a.settings.shadow_distance == b.settings.shadow_distance;
 }
 
-// What `resolve_settings` decides from the shadows asked for besides the maps, and what it decides
-// from the path and the device that the swap does not make: equal settings resolve to equal
-// values here unless a tunable read at the resolve changed between the two, which this catches.
-bool same_rest(const ResolvedSettings& a, const ResolvedSettings& b) noexcept {
-  return a.direct == b.direct && a.vertex_path == b.vertex_path && a.ray_path == b.ray_path &&
-         a.shadows == b.shadows && a.hybrid == b.hybrid && a.rt_chain == b.rt_chain &&
-         a.gi_mode == b.gi_mode && a.occlusion == b.occlusion && a.casters == b.casters &&
-         a.caster_instances == b.caster_instances && a.caster_horizon == b.caster_horizon &&
-         a.caster_horizon_m == b.caster_horizon_m && a.static_forms == b.static_forms &&
-         a.shadow_opaque_coverage == b.shadow_opaque_coverage &&
-         a.shadow_coverage_table == b.shadow_coverage_table &&
-         a.shadow_micromaps == b.shadow_micromaps && a.vertex_indexed == b.vertex_indexed &&
-         a.deform_pass == b.deform_pass && a.reconstruction_inputs == b.reconstruction_inputs &&
-         a.accumulation == b.accumulation && a.caster_index_fallback == b.caster_index_fallback;
+// Everything `resolve_settings` decides besides the maps, compared whole: `next` with the drawn
+// maps put in equals `drawn` field by field (its own `operator==`), so what the resolve derives
+// from the shadows asked for, from the path and the device, and every tunable it reads — the ones
+// a field added later reads too — must be what is drawn, or the change is a rebuild. One field is
+// the drawn side's alone: the pair account, which the GPU scene resolves with and a caller's
+// resolve of the same settings has none of (`GpuScene::create`).
+bool same_rest(const ResolvedSettings& drawn, const ResolvedSettings& next) noexcept {
+  ResolvedSettings rest = next;
+  copy_map_settings(rest, drawn);
+  rest.pairs = drawn.pairs;
+  return rest == drawn;
 }
 
 }  // namespace
