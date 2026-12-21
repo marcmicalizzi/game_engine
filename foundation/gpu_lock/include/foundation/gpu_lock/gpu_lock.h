@@ -131,6 +131,34 @@ std::string line_directory(const std::string& lock_path);
 // never writes: a dead ticket is left for a waiter to remove.
 Vector<Waiter> read_line(const std::string& lock_path, i64 now_unix_s);
 
+// ---- a holder that ends -----------------------------------------------------------------------
+//
+// A device hold (device_hold.h) keeps a **mark** open while it holds the lock: an empty file in
+// `<lock path>.alive`, named in the lock's body (`alive`, `alive_kind`, `alive_id`), that the
+// system lets go of when the process ends however it ends. A waiter at the head of the line that
+// finds the mark at its name with nobody holding it knows the holder's process is gone, and breaks
+// the lock by the verified move without sitting out the lease (docs/subsystems/gpu_lock.md, "A
+// holder that ends gives the card back"; roadmap T387). No process id is looked up and no clock is
+// read for it. A lock that names no mark — every tool's but the device hold's, and every binary's
+// built before this — is judged `Unknown` and waited out by its lease, as before.
+enum class HolderLife : u8 {
+  Unknown,  // no mark this process may judge, or one it cannot see: the lease decides
+  Alive,    // somebody has the mark open: the holder, or a child using the card on its hold
+  Ended,    // the mark is at its name, nobody holds it, and it is the file the holder named
+};
+
+// `<lock path>.alive`.
+std::string alive_directory(const std::string& lock_path);
+
+// What the lock at `lock_path` says about its holder's life, as `self` may judge it. Never waits
+// and never writes. A missing or unreadable lock is `Unknown`.
+HolderLife holder_life(const std::string& lock_path, const Identity& self);
+
+// A mark nobody holds is left alone until it is this old, then removed by the next process that
+// makes one: a holder that died and was broken by a tool that does not know marks, or was never
+// broken at all.
+inline constexpr i64 k_alive_orphan_s = 600;
+
 // A lock this process holds for a while: taken by acquire(), kept alive by refresh_if_due(),
 // dropped by release() or the destructor. While it is held, SIGINT and SIGTERM delete the file
 // before the process dies, so Ctrl+C does not leave the GPU spoken for until the lease runs out;

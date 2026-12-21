@@ -107,6 +107,9 @@ struct Isolated {
   test::ScopedEnv holder{gpu_lock::k_env_holder, ""};
   test::ScopedEnv hold_log{gpu_lock::k_env_log, ""};
   test::ScopedEnv until{gpu_lock::k_env_wait_until, ""};
+  // A run with marks switched off around this one would turn every probe into one that keeps
+  // none; the cases that want that say --no-alive themselves.
+  test::ScopedEnv alive{gpu_lock::k_env_alive, ""};
 };
 
 gpu_lock::HoldConfig config_at(const std::string& path) {
@@ -694,6 +697,312 @@ i64 elapsed_ms(i64 since_ns) { return (time::monotonic_ns() - since_ns) / 1'000'
 
 }  // namespace
 
+// ---- a holder that ends (gpu_lock.h, "a holder that ends"; roadmap T387) ------------------------
+//
+// Probes at a lock in the case's own scratch directory, and no device anywhere. A holder is ended
+// the way this file's crash cases always ended one — Process::kill(), TerminateProcess / SIGKILL —
+// so nothing of the probe's own runs: what lets its mark go is the system. Nothing here was run
+// when it was written (a day draft); the bounds are reasoned, not measured.
+
+namespace {
+
+usize marks_in(const std::string& lock) {
+  usize n = 0;
+  std::error_code ec;
+  for (std::filesystem::directory_iterator
+           it(std::filesystem::path(gpu_lock::alive_directory(lock)), ec),
+       end;
+       !ec && it != end; it.increment(ec)) {
+    ++n;
+  }
+  return n;
+}
+
+// A text field of the lock's body, "" when it has none. Read again while the file is mid-rename.
+std::string lock_field(const std::string& path, const char* key) {
+  for (int attempt = 0; attempt < 50; ++attempt) {
+    JsonValue root;
+    if (parse_json(read_file(path), root).ok && root.is_object()) {
+      const JsonValue* v = root.find(key);
+      std::string_view s;
+      return v != nullptr && v->get_string(s) ? std::string(s) : std::string();
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  return {};
+}
+
+// Somebody who is not the holder and not held for: every waiter's view.
+gpu_lock::Identity stranger() {
+  gpu_lock::Identity self = gpu_lock::current_identity();
+  self.holder_pid = 0;
+  return self;
+}
+
+gpu_lock::HolderLife life_at(const std::string& path) {
+  return gpu_lock::holder_life(path, stranger());
+}
+
+}  // namespace
+
+TEST_CASE("a holder that ends: a killed holder's lock is broken at once, not after its lease") {
+  if (!have_probe()) return;
+  const Isolated isolated;
+  test::TempDir dir("gpu_alive_killed");
+  const std::string path = dir.file("gpu.lock");
+  const std::string report = dir.file("report.txt");
+
+  // A lease of a minute: nothing below can pass by waiting it out.
+  platform::Process holder, waiter;
+  start_probe(holder, {"--on", "--lock", path, "--lease", "60", "--refresh", "1", "--report",
+                       report, "hold", "120000"});
+  REQUIRE(eventually([&] { return reports(report).size() == 1; }, 20000));
+  CHECK(reports(report)[0].second == "taken");
+  const u64 holder_pid = reports(report)[0].first;
+  CHECK_FALSE(lock_field(path, "alive").empty());
+  CHECK(marks_in(path) == 1);
+  // `Unknown` is also the answer for the instant the keeper renames over the lock, so look again.
+  CHECK(eventually([&] { return life_at(path) == gpu_lock::HolderLife::Alive; }, 2000));
+
+  start_probe(waiter, {"--on", "--lock", path, "--look", "50", "--report", report, "hold", "0"});
+  REQUIRE(eventually([&] { return line_size(path) == 1; }, 20000));
+  // A live holder, looked at twenty times a second by the waiter and by this case for a second
+  // and a half: never called ended, never broken.
+  for (int look = 0; look < 30; ++look) {
+    CHECK(life_at(path) != gpu_lock::HolderLife::Ended);
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  }
+  CHECK(reports(report).size() == 1);
+  CHECK(lock_at(path).pid == holder_pid);
+
+  holder.kill();  // TerminateProcess / SIGKILL: no release, no handler, the mark's name stays
+  (void)holder.wait();
+  const i64 killed = time::monotonic_ns();
+  CHECK(waiter.wait() == 0);
+  const i64 waited_ms = elapsed_ms(killed);
+  MESSAGE("the waiter behind a killed holder was done " << waited_ms << " ms after the kill, of a "
+                                                         << "lease with about 59 s left");
+  // One look (50 ms) and the break; the rest is the machine. A third of the lease is the bound
+  // because the claim is "not the lease", and a loaded gate has stretched a look to seconds.
+  CHECK(waited_ms < 20000);
+  const auto seen = reports(report);
+  REQUIRE(seen.size() == 2);
+  CHECK(seen[1].second == "taken");
+  CHECK_FALSE(exists(path));
+  // The dead holder's mark went with its lock (the waiter that broke it removed it), and the
+  // waiter's own with its release.
+  CHECK(marks_in(path) == 0);
+  CHECK(line_size(path) == 0);
+}
+
+TEST_CASE("a holder that ends: a holder that keeps no mark is waited out by its lease, as before") {
+  if (!have_probe()) return;
+  const Isolated isolated;
+  test::TempDir dir("gpu_alive_old_holder");
+  const std::string path = dir.file("gpu.lock");
+  const std::string report = dir.file("report.txt");
+
+  // The holder is a binary built before marks, as far as the lock can tell; the waiter is not.
+  platform::Process holder, waiter;
+  start_probe(holder, {"--on", "--no-alive", "--lock", path, "--lease", "4", "--refresh", "1",
+                       "--report", report, "hold", "120000"});
+  REQUIRE(eventually([&] { return reports(report).size() == 1; }, 20000));
+  CHECK(lock_field(path, "alive").empty());  // the body is the protocol's six fields and no more
+  CHECK(marks_in(path) == 0);
+  CHECK(life_at(path) == gpu_lock::HolderLife::Unknown);
+  start_probe(waiter, {"--on", "--lock", path, "--look", "50", "--report", report, "hold", "0"});
+  REQUIRE(eventually([&] { return line_size(path) == 1; }, 20000));
+
+  holder.kill();
+  (void)holder.wait();
+  const i64 killed = time::monotonic_ns();
+  CHECK(waiter.wait() == 0);
+  const i64 waited_ms = elapsed_ms(killed);
+  MESSAGE("the waiter behind a killed holder with no mark was done after " << waited_ms << " ms");
+  // Its lease, 4 s refreshed every second: at least 3 s were left at the kill, less only by how
+  // late the keeper's last refresh ran. A second is the floor that says "it waited".
+  CHECK(waited_ms >= 1000);
+  CHECK(waited_ms < 5000 + 50 + 4000);
+  const auto seen = reports(report);
+  REQUIRE(seen.size() == 2);
+  CHECK(seen[1].second == "taken");
+  CHECK_FALSE(exists(path));
+}
+
+TEST_CASE("a holder that ends: a waiter that judges nobody waits out a marked holder's lease") {
+  if (!have_probe()) return;
+  const Isolated isolated;
+  test::TempDir dir("gpu_alive_old_waiter");
+  const std::string path = dir.file("gpu.lock");
+  const std::string report = dir.file("report.txt");
+
+  // The other pairing: the holder keeps a mark, the waiter was built before there were any.
+  platform::Process holder, waiter;
+  start_probe(holder, {"--on", "--lock", path, "--lease", "4", "--refresh", "1", "--report",
+                       report, "hold", "120000"});
+  REQUIRE(eventually([&] { return reports(report).size() == 1; }, 20000));
+  CHECK_FALSE(lock_field(path, "alive").empty());
+  // What a reader that knows nothing of marks reads is what it always read.
+  const gpu_lock::State held = lock_at(path);
+  CHECK(held.readable);
+  CHECK(held.pid == reports(report)[0].first);
+  CHECK(held.owner == "claude-engine");
+  CHECK_FALSE(held.expired);
+  start_probe(waiter, {"--on", "--no-alive", "--lock", path, "--look", "50", "--report", report,
+                       "hold", "0"});
+  REQUIRE(eventually([&] { return line_size(path) == 1; }, 20000));
+
+  holder.kill();
+  (void)holder.wait();
+  const i64 killed = time::monotonic_ns();
+  CHECK(waiter.wait() == 0);
+  const i64 waited_ms = elapsed_ms(killed);
+  MESSAGE("a waiter without the judgement was done after " << waited_ms << " ms");
+  CHECK(waited_ms >= 1000);
+  CHECK(waited_ms < 5000 + 50 + 4000);
+  REQUIRE(reports(report).size() == 2);
+  CHECK(reports(report)[1].second == "taken");
+  CHECK_FALSE(exists(path));
+  // It broke the lock by the rule it knows and left the dead holder's mark where it was; and a
+  // later holder that does know marks leaves a young one alone (k_alive_orphan_s).
+  CHECK(marks_in(path) == 1);
+  const Run next = probe({"--on", "--lock", path, "--report", report, "hold", "0"});
+  CHECK_MESSAGE(next.exit_code == 0, next.output);
+  CHECK(marks_in(path) == 1);
+}
+
+TEST_CASE("a holder that ends: a child still on the card keeps its dead parent's mark held") {
+  if (!have_probe()) return;
+  const Isolated isolated;
+  test::TempDir dir("gpu_alive_child");
+  const std::string path = dir.file("gpu.lock");
+  const std::string report = dir.file("report.txt");
+  // As "a parent that dies first hands the lock to its child", with a lease so long that the
+  // child (3 s) is done with most of the dead parent's lease still to run: nothing below waits
+  // for it, so its length costs the case nothing.
+  const std::vector<std::string> args = {
+      probe_exe(), "--on", "--lock",      path,   "--lease", "60",  "--refresh", "1",
+      "--report",  report, "parent-dies", "--",   "--lock",  path,  "--lease",   "60",
+      "--refresh", "1",    "--report",    report, "hold",    "3000"};
+  const std::vector<std::string_view> argv(args.begin(), args.end());
+  platform::Process parent;
+  REQUIRE(parent.spawn(std::span<const std::string_view>(argv.data(), argv.size())));
+  parent.close_stdin();
+  CHECK(parent.wait() == 0);
+  const auto seen = reports(report);
+  REQUIRE(seen.size() == 2);
+  CHECK(seen[0].second == "taken");
+  CHECK(seen[1].second == "parents");
+
+  // The parent is gone and its lock stands. The child uses the card on that hold and joined its
+  // mark, so the system still says "held": no waiter may call this hold ended.
+  const gpu_lock::State left = lock_at(path);
+  REQUIRE(left.pid == seen[0].first);
+  REQUIRE_FALSE(left.expired);
+  CHECK(life_at(path) == gpu_lock::HolderLife::Alive);
+  // The child ends inside the lease. From then nobody holds the mark, and the next process to ask
+  // breaks the dead parent's lock without waiting for what is left of it.
+  REQUIRE(eventually([&] { return life_at(path) == gpu_lock::HolderLife::Ended; }, 20000));
+  CHECK_FALSE(lock_at(path).expired);
+  const Run next = probe({"--on", "--lock", path, "--report", report, "hold", "0"});
+  CHECK_MESSAGE(next.exit_code == 0, next.output);
+  CHECK(next.output.find("a holder whose process has ended") != std::string::npos);
+  CHECK(reports(report).back().second == "taken");
+  CHECK_FALSE(exists(path));
+  CHECK(marks_in(path) == 0);
+}
+
+TEST_CASE("a holder that ends: only a mark at its name, free, and the file named is an end") {
+  const Isolated isolated;
+  test::TempDir dir("gpu_alive_judge");
+  const std::string path = dir.file("gpu.lock");
+  gpu_lock::HoldConfig config = config_at(path);
+  config.alive = true;
+  const gpu_lock::Identity self = stranger();
+  if (self.host.empty()) {
+    MESSAGE("this machine has no host name: no mark is judged here");
+    return;
+  }
+  const gpu_lock::HolderLife unknown = gpu_lock::HolderLife::Unknown;
+
+  std::string name, kind, id;
+  {
+    gpu_lock::DeviceHold hold;
+    REQUIRE(hold.acquire(config) == gpu_lock::HoldMode::Taken);
+    name = lock_field(path, "alive");
+    kind = lock_field(path, "alive_kind");
+    id = lock_field(path, "alive_id");
+    REQUIRE_FALSE(name.empty());
+    CHECK_FALSE(kind.empty());
+    CHECK_FALSE(id.empty());
+    CHECK(marks_in(path) == 1);
+    // Held, by this very process: the answer is the system's, whoever asks.
+    CHECK(gpu_lock::holder_life(path, self) == gpu_lock::HolderLife::Alive);
+    // A waiter on another host cannot ask this host's system, and concludes nothing.
+    gpu_lock::Identity elsewhere = self;
+    elsewhere.host = "another-host";
+    CHECK(gpu_lock::holder_life(path, elsewhere) == unknown);
+    hold.release();
+  }
+  CHECK_FALSE(exists(path));
+  CHECK(marks_in(path) == 0);  // a release removes its mark, name first
+
+  const std::string host = self.host;
+  auto crafted = [&](std::string_view owner, std::string_view alive, std::string_view alive_kind,
+                     std::string_view alive_id, std::string_view at_host) {
+    JsonValue o = JsonValue::object();
+    o.set("owner", owner);
+    o.set("purpose", std::string_view("a crafted holder"));
+    o.set("pid", k_other_pid);
+    o.set("started", gpu_lock::format_iso8601_utc(now_s() - 10));
+    o.set("expires", gpu_lock::format_iso8601_utc(now_s() + 600));
+    o.set("host", at_host);
+    o.set("alive", alive);
+    o.set("alive_kind", alive_kind);
+    o.set("alive_id", alive_id);
+    return write_json(o, JsonWriteOptions{.pretty = false});
+  };
+  // The lock names a mark that is not there (what a release looks like to a late reader).
+  write_file(path, crafted("claude-engine", name, kind, id, host));
+  CHECK(gpu_lock::holder_life(path, self) == unknown);
+  // A file at the name that nobody holds and that is not the file the lock names.
+  write_file(gpu_lock::alive_directory(path) + "/" + name, "");
+  write_file(path, crafted("claude-engine", name, kind, id + "x", host));
+  CHECK(gpu_lock::holder_life(path, self) == unknown);
+  // Another platform's kind of mark; another host's lock; a person's; a name that is no mark's.
+  write_file(path, crafted("claude-engine", name, "some-other-kind", id, host));
+  CHECK(gpu_lock::holder_life(path, self) == unknown);
+  write_file(path, crafted("claude-engine", name, kind, id, "another-host"));
+  CHECK(gpu_lock::holder_life(path, self) == unknown);
+  write_file(path, crafted("marc", name, kind, id, host));
+  CHECK(gpu_lock::holder_life(path, self) == unknown);
+  write_file(path, crafted("claude-engine", "../" + name, kind, id, host));
+  CHECK(gpu_lock::holder_life(path, self) == unknown);
+  // And a lock as every other tool writes it, with no mark at all.
+  write_file(path, lock_json("astra-blender", 4321, now_s() + 600, host));
+  CHECK(gpu_lock::holder_life(path, self) == unknown);
+}
+
+TEST_CASE("device hold: a process about to end without its exit handlers lets the lock go") {
+  const Isolated isolated;
+  test::TempDir dir("gpu_hold_release_for_exit");
+  const std::string path = dir.file("gpu.lock");
+  gpu_lock::HoldConfig config = config_at(path);
+  config.alive = true;
+  gpu_lock::DeviceHold hold;
+  REQUIRE(hold.acquire(config) == gpu_lock::HoldMode::Taken);
+  CHECK(exists(path));
+  gpu_lock::release_for_exit();
+  CHECK_FALSE(exists(path));
+  CHECK(marks_in(path) == 0);
+  CHECK(gpu_lock::hold_status().devices == 0);
+  CHECK_FALSE(gpu_lock::hold_status().keeper_running);
+  hold.release();  // the device going afterwards finds nothing left to do
+  CHECK(gpu_lock::hold_status().devices == 0);
+  gpu_lock::release_for_exit();  // and with no hold it does nothing
+  CHECK_FALSE(exists(path));
+}
+
 TEST_CASE("the line: waiters are served in arrival order, and one that asks again goes last") {
   if (!have_probe()) return;
   const Isolated isolated;
@@ -781,9 +1090,11 @@ TEST_CASE(
   const std::string path = dir.file("gpu.lock");
   const std::string report = dir.file("report.txt");
 
+  // The holder keeps no mark (T387), so that this stays the case of the lease: a holder with one
+  // is broken at the head's next look, and "a holder that ends" has that case.
   platform::Process holder, first, second;
-  start_probe(holder, {"--on", "--lock", path, "--lease", "3", "--refresh", "1", "--report", report,
-                       "hold", "60000"});
+  start_probe(holder, {"--on", "--no-alive", "--lock", path, "--lease", "3", "--refresh", "1",
+                       "--report", report, "hold", "60000"});
   REQUIRE(eventually([&] { return reports(report).size() == 1; }, 20000));
   start_probe(first, {"--on", "--lock", path, "--look", "50", "--report", report, "hold", "200"});
   REQUIRE(eventually([&] { return line_size(path) == 1; }, 20000));

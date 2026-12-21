@@ -13,6 +13,8 @@
 //
 //   --look     how often a waiter looks at the line and the lock, in milliseconds
 //   --ticket   the lease of this process's ticket in the line, in seconds
+//   --no-alive this process keeps no mark and judges no holder ended (HoldConfig::alive off): a
+//              binary built before roadmap T387, as far as the lock can tell
 //
 //   hold <ms>                   hold for <ms>, then release and exit 0
 //   holds <n> <ms>              n holds of <ms> each, one straight after the other, a report line
@@ -117,6 +119,7 @@ int main(int argc, char** argv) {
   i64 poll = 0;
   i64 look = 0;
   i64 ticket = 0;
+  bool no_alive = false;
   int i = 1;
   for (; i < argc; ++i) {
     const std::string_view a = argv[i];
@@ -137,6 +140,8 @@ int main(int argc, char** argv) {
       ticket = std::atoll(next());
     } else if (a == "--report") {
       report_path = next();
+    } else if (a == "--no-alive") {
+      no_alive = true;
     } else {
       break;
     }
@@ -164,6 +169,7 @@ int main(int argc, char** argv) {
   if (poll > 0) config.poll_s = poll;
   if (look > 0) config.look_ms = look;
   if (ticket > 0) config.ticket_lease_s = ticket;
+  if (no_alive) config.alive = false;
   config.purpose = "gpu lock probe: " + std::string(command);
 
   auto run_child = [&](platform::Process& p) {
