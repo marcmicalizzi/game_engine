@@ -5247,17 +5247,10 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
         }
         // An open sea's waves from the spectrum (water.md, "The spectrum"): the table in the five
         // entries after the material's next one, which is then always there (empty at the low
-        // tier with no map).
-        const bool spectrum =
-            water && data_->mesh_info[m].water->waves.size() == gfx::k_water_waves;
+        // tier with no map). With the ripples, the capillary bit (W338: `water_material_spectrum`).
         gfx::ResolveMaterial wave_entries[gfx::k_water_wave_entries];
-        if (spectrum) {
-          gfx::WaterWave waves[gfx::k_water_waves];
-          for (u32 w = 0; w < gfx::k_water_waves; ++w)
-            waves[w] = data_->mesh_info[m].water->waves[w];
-          gfx::set_water_spectrum(material, wave_entries, waves,
-                                  data_->mesh_info[m].water->ripples);
-        }
+        const bool spectrum =
+            water && water_material_spectrum(*data_->mesh_info[m].water, material, wave_entries);
         // The volume tier (`RenderSettings::water_quality` high; water.md, "Translucent by
         // volume"): the body's optics in the entry right after its material, which no cluster
         // names (the water mesh has the one material). Its ground — the terrain's material and

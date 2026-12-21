@@ -337,6 +337,15 @@ WaterSwashNumbers water_swash_numbers(const SceneWater& water);
 void water_surface_of(const SceneWater& water, const WaterSwashNumbers& n, gfx::WaterSurface& out,
                       Vector<f32>& field);
 
+// **A body's wave table into its resolve material** (S93; W338 stage 1; water.md, "Ripples under a
+// light wind"): when the body has a table (`gfx::k_water_waves` waves), the table into `entries`
+// and the material's flags `gfx::k_material_water_spectrum`, with `gfx::k_material_water_capillary`
+// where the table was drawn with the ripples (`SceneWater::ripples`) — the resolve's half of the
+// switch, written here so a case reads it with no device (the GPU scene's one caller). False, with
+// nothing written, for a body that draws its four sines.
+bool water_material_spectrum(const SceneWater& water, gfx::ResolveMaterial& material,
+                             gfx::ResolveMaterial (&entries)[gfx::k_water_wave_entries]);
+
 // **Where a body's train breaks, for a host's ears** (S113; world_sound.md, "Running water and the
 // surf"): one record a `cell_m` square of the depth map where **the field loses wave energy** — the
 // flux its `kept` share gives up along the train's ray from each texel's upwind neighbours, which

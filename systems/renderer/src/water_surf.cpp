@@ -3,6 +3,7 @@
 // surf").
 
 #include <domain/gfx/water_flux.h>
+#include <domain/gfx/water_spectrum.h>
 #include <domain/gfx/water_swash.h>
 #include <domain/gfx/wind.h>
 #include <systems/renderer/scene.h>
@@ -12,6 +13,19 @@
 #include <cmath>
 
 namespace engine::renderer {
+
+// **A body's wave table into its resolve material** (scene.h; W338 stage 1): the resolve reads the
+// capillary bit `set_water_spectrum` sets from the body's switch, as the surface reads
+// `k_water_surface_capillary` from `water_surface_of` below.
+bool water_material_spectrum(const SceneWater& water, gfx::ResolveMaterial& material,
+                             gfx::ResolveMaterial (&entries)[gfx::k_water_wave_entries]) {
+  if (water.waves.size() != gfx::k_water_waves) return false;
+  gfx::WaterWave waves[gfx::k_water_waves];
+  for (u32 w = 0; w < gfx::k_water_waves; ++w)
+    waves[w] = water.waves[w];
+  gfx::set_water_spectrum(material, entries, waves, water.ripples);
+  return true;
+}
 
 // **A body's height function** (S100; water_swash.h, `WaterSurface`; water.md, "The mesh"): the
 // body's waves (an open body's spectrum, else the material's four sines), the wind's peak wave and

@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W338",
+  "reason": "W338: the water page says which case holds the resolve's half of the ripples' switch (the material's bit, no device) and why the shader's reading of it needs a camera of its own (2026-12-20)",
+  "date": "2026-12-20",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.gpu_scene_cpp.lines": -7,
+    "page:docs/subsystems/water.md": 488
+  }
+}
