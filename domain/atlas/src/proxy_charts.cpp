@@ -14,7 +14,8 @@
 //
 // Everything below is a function of the input alone: sorts break ties on indices, the grid is
 // walked in a fixed order, and xatlas runs single-threaded (cmake/EngineAtlas.cmake). The conformal
-// solves run as jobs, a connected piece each, and a piece reads and writes its own vertices alone.
+// solves run as jobs, a connected piece each, where no two pieces hold one vertex, and one after
+// the other in the pieces' order where two do.
 
 #include "proxy_charts.h"
 
@@ -550,8 +551,9 @@ struct Piece {
 // One piece parameterized again by `conformal_map` from the UVs it has, and scaled so its UV area
 // is its surface area — the packer scales every chart by one texel density, so the pieces have to
 // agree on what a unit is. Reads and writes `out.uv` and `local` at the piece's own UV vertices
-// alone, and a UV vertex is in one piece, so pieces are solved at once on several threads; every
-// scratch array is the call's own.
+// alone, and leaves `local` as it found it, all ~0u; every scratch array is the call's own. Two
+// pieces with no vertex in common can so be solved at once. Two that share one cannot: the later
+// starts from where the earlier put it, and has the last word on it.
 void refine_piece(const PointMesh& mesh, const Vector<PieceTriangle>& piece_triangles,
                   Vector<u32>& local, ProxyUvMesh& out, Piece& piece) {
   const i64 start = time::monotonic_ns();
@@ -610,7 +612,31 @@ void refine_piece(const PointMesh& mesh, const Vector<PieceTriangle>& piece_tria
   for (u32 m = 0; m < members.size(); ++m)
     out.uv[members[m]] =
         Vec2{static_cast<f32>(chosen[m].x * scale), static_cast<f32>(chosen[m].y * scale)};
+  for (const u32 v : members)
+    local[v] = ~0u;  // a later piece may hold the vertex too (`count_shared_vertices`)
   piece.ms = ms_since(start);
+}
+
+// How many times a piece holds a UV vertex that a piece before it holds. The pieces are not quite
+// the connected components: the union in `refine_conformal` finds a triangle's first root once, so
+// where that is the largest of three roots its second union overwrites its first and the link to
+// the second corner is dropped. A neighbour across one of that corner's edges usually puts it back;
+// where none does, the two sides stay two pieces with the vertex in both. What is asked here is
+// that and no more: a corner outside its triangle's piece that no other piece holds shares nothing.
+u32 count_shared_vertices(const Vector<Piece>& pieces, const Vector<PieceTriangle>& piece_triangles,
+                          const Vector<u32>& corners, u32 vertices) {
+  Vector<u32> holder(vertices, ~0u);
+  u32 shared = 0;
+  for (u32 i = 0; i < pieces.size(); ++i) {
+    for (u32 k = pieces[i].first; k < pieces[i].end; ++k) {
+      for (u32 c = 0; c < 3; ++c) {
+        u32& held_by = holder[corners[piece_triangles[k].index * 3 + c]];
+        if (held_by != ~0u && held_by != i) ++shared;
+        held_by = i;
+      }
+    }
+  }
+  return shared;
 }
 
 }  // namespace
@@ -647,10 +673,13 @@ ConformalReport refine_conformal(const PointMesh& mesh, jobs::JobSystem* pool, P
     piece.end = i;
     pieces.push_back(piece);
   }
-  // Each UV vertex's place in its piece's own arrays. One array for all of them: a vertex is in
-  // one piece, so no piece reads another's entries and none has to be put back.
+  // Each UV vertex's place in the arrays of the piece being solved, put back to ~0u by each. One
+  // array serves pieces solved at once, because those share no vertex: where any two do, the
+  // pieces are solved one after the other in their order, whatever the pool, so that the bytes are
+  // one answer and not the scheduler's.
   Vector<u32> local(vertices, ~0u);
-  if (pool != nullptr && pieces.size() > 1) {
+  const u32 shared = count_shared_vertices(pieces, piece_triangles, out.corners, vertices);
+  if (pool != nullptr && pieces.size() > 1 && shared == 0) {
     // The largest first, since a solve costs more than its share of the triangles and the stage
     // ends with its longest: begun last, it would run alone. Which thread takes a piece, and when,
     // moves no byte.
@@ -674,6 +703,7 @@ ConformalReport refine_conformal(const PointMesh& mesh, jobs::JobSystem* pool, P
   // Summed in the pieces' own order, whichever finished first.
   ConformalReport report;
   report.pieces = pieces.size();
+  report.shared_vertices = shared;
   for (const Piece& piece : pieces) {
     report.largest_piece = std::max(report.largest_piece, piece.end - piece.first);
     report.pieces_projected += piece.projected ? 1u : 0u;

@@ -25,6 +25,9 @@ struct PointMesh {
 struct ConformalReport {
   u32 pieces = 0;            // connected pieces of the charts, one solve each
   u32 largest_piece = 0;     // triangles of the largest
+  // Times a piece held a UV vertex that an earlier one holds. Not 0 means the pieces were solved
+  // one after the other in their order, whatever the pool.
+  u32 shared_vertices = 0;
   u32 pieces_projected = 0;  // kept the proxy's projection: their conformal map was no better
   u32 pieces_flattened = 0;  // neither map was usable: projected on the plane of their mean normal
   f64 work_ms = 0.0;         // every piece's own time, summed
@@ -56,8 +59,8 @@ struct ProxyUvMesh {
 // least-squares conformal maps started from the UVs it has, and scaled so its UV area is its
 // surface area. Moves `out.uv` and nothing else. `proxy_uv_mesh`'s last step, declared here so
 // the tests and the bench can hand it pieces of their own. The pieces are solved as jobs on `pool`,
-// one each, or one after the other on the calling thread where `pool` is null; the UVs and the
-// report's counts are the same bytes either way.
+// one each, or one after the other on the calling thread where `pool` is null or two pieces hold
+// one UV vertex; the UVs and the report's counts are the same bytes either way.
 ConformalReport refine_conformal(const PointMesh& mesh, jobs::JobSystem* pool, ProxyUvMesh& out);
 
 // Simplifies `mesh` to about `target_triangles`, lets xatlas chart and parameterize that proxy,

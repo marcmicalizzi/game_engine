@@ -112,4 +112,94 @@ inline MixedPieces mixed_pieces() {
   return out;
 }
 
+// Two pieces with UV vertex 0 in both, in the order they are solved in: a triangle whose first
+// corner is the largest of three roots is linked to its third corner and not to its second
+// (`count_shared_vertices` in proxy_charts.cpp). The start stands off the origin, and vertex 0 is
+// a pin of the first piece, so solving that piece moves it before the second piece reads it.
+struct SharedVertex {
+  PointMesh mesh;
+  ProxyUvMesh start;
+  Vector<u32> corners[2];  // each piece's own triangles, in the order `start` has them
+};
+
+// The smallest: six corners, {2, 0, 1} and {0, 3, 4}. Vertices 1 and 2 are one set and 0, 3 and 4
+// the other, so the second triangle is the first piece.
+inline SharedVertex shared_pair() {
+  SharedVertex out;
+  const Vec3 position[5] = {Vec3{0.0f, 0.0f, 0.0f}, Vec3{-2.0f, -0.5f, 0.3f},
+                            Vec3{-0.5f, -2.0f, 0.2f}, Vec3{1.5f, 0.2f, 0.1f},
+                            Vec3{0.4f, 1.8f, -0.2f}};
+  for (u32 v = 0; v < 5; ++v) {
+    const Vec3 p = position[v];
+    out.mesh.positions.push_back(p.x);
+    out.mesh.positions.push_back(p.y);
+    out.mesh.positions.push_back(p.z);
+    out.start.uv_point.push_back(v);
+    out.start.uv.push_back(Vec2{5.0f + p.x + 0.4f * p.y, 3.0f + 0.8f * p.y});
+  }
+  out.corners[0] = {0u, 3u, 4u};
+  out.corners[1] = {2u, 0u, 1u};
+  for (const u32 v : {2u, 0u, 1u, 0u, 3u, 4u}) {
+    out.mesh.indices.push_back(v);
+    out.start.corners.push_back(v);
+  }
+  out.start.face_chart = {0u, 0u};
+  out.start.charts = 1;
+  return out;
+}
+
+// The same between two patches that touch at a corner: 8 x 8 quads, then 24 x 24. The second is
+// the larger, so a pool given the two begins with it, before the first has moved the vertex.
+inline SharedVertex shared_patches() {
+  constexpr u32 k_small = 8;
+  constexpr u32 k_large = 24;
+  SharedVertex out;
+  const auto bump = [](f32 u, f32 v) { return 0.3f * std::sin(0.7f * u) * std::sin(0.9f * v); };
+  add_piece(
+      out.mesh, out.start, k_small, k_small,
+      [&bump](u32 x, u32 y) {
+        const f32 u = static_cast<f32>(x);
+        const f32 v = static_cast<f32>(y);
+        return Vec3{u, v, bump(u, v)};
+      },
+      [](u32 x, u32 y) {
+        return Vec2{5.0f + static_cast<f32>(x) + 0.4f * static_cast<f32>(y),
+                    3.0f + 0.8f * static_cast<f32>(y)};
+      });
+  // The second hangs under the first by its upper left corner.
+  const u32 base = out.start.uv.size();
+  const u32 first = out.start.corners.size();
+  add_piece(
+      out.mesh, out.start, k_large, k_large,
+      [&bump](u32 x, u32 y) {
+        const f32 u = static_cast<f32>(x);
+        const f32 v = static_cast<f32>(y) - static_cast<f32>(k_large);
+        return Vec3{u, v, bump(u, v)};
+      },
+      [](u32 x, u32 y) {
+        const f32 v = static_cast<f32>(y) - static_cast<f32>(k_large);
+        return Vec2{5.0f + static_cast<f32>(x) + 0.4f * v, 3.0f + 0.8f * v};
+      });
+  // That corner is in one triangle, {below, right, corner}. It is turned to put the corner second,
+  // given vertex 0 for it, and moved to the front of the patch, where its three roots are still its
+  // own three vertices; the triangle that was there takes its place.
+  const u32 row = k_large + 1;
+  const u32 below = base + (k_large - 1) * row;
+  const u32 right = below + row + 1;
+  const u32 hinge = first + ((k_large - 1) * k_large * 2 + 1) * 3;
+  const u32 turned[3] = {right, 0u, below};
+  for (u32 c = 0; c < 3; ++c) {
+    out.start.corners[hinge + c] = out.start.corners[first + c];
+    out.start.corners[first + c] = turned[c];
+  }
+  for (u32 c = 0; c < out.start.corners.size(); ++c) {
+    out.mesh.indices[c] = out.start.corners[c];
+    out.corners[c < first ? 0 : 1].push_back(out.start.corners[c]);
+  }
+  for (u32& chart : out.start.face_chart)
+    chart = 0;
+  out.start.charts = 1;
+  return out;
+}
+
 }  // namespace engine::atlas::fixture

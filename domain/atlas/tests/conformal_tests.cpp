@@ -81,6 +81,7 @@ TEST_CASE("atlas: the pieces' solves are the same bytes on any number of threads
   ProxyUvMesh serial = pieces.start;
   const ConformalReport one = refine_conformal(pieces.mesh, nullptr, serial);
   REQUIRE_FALSE(same_bytes(serial.uv, pieces.start.uv));
+  REQUIRE(one.shared_vertices == 0);  // or no pool would be used below
   for (const u32 workers : {1u, 2u, 8u}) {
     CAPTURE(workers);
     jobs::JobSystemConfig config;
@@ -99,4 +100,54 @@ TEST_CASE("atlas: the pieces' solves are the same bytes on any number of threads
       CHECK(many.pieces_flattened == one.pieces_flattened);
     }
   }
+}
+
+// Two pieces that hold one UV vertex: the later is solved from where the earlier put the vertex and
+// has the last word on it, so there is one right order and no solving them at once. The expected
+// UVs come from two calls, each given one piece's triangles, so they rest neither on what one call
+// carries from a piece to the next nor on a pool. Whole outputs are compared, and in the larger
+// fixture the piece that comes second is the one a pool would begin with: solved at once, it would
+// read the vertex before it moved, whichever thread won.
+TEST_CASE("atlas: pieces that share a vertex are solved in their order on any number of threads") {
+  const fixture::SharedVertex fixtures[2] = {fixture::shared_pair(), fixture::shared_patches()};
+  for (const fixture::SharedVertex& shared : fixtures) {
+    CAPTURE(shared.start.corners.size());
+    const auto one_by_one = [&shared](u32 first, u32 second) {
+      ProxyUvMesh solved = shared.start;
+      for (const u32 piece : {first, second}) {
+        solved.corners = shared.corners[piece];
+        const ConformalReport alone = refine_conformal(shared.mesh, nullptr, solved);
+        CHECK(alone.pieces == 1);
+        CHECK(alone.shared_vertices == 0);
+      }
+      return solved.uv;
+    };
+    const Vector<Vec2> expected = one_by_one(0, 1);
+    REQUIRE_FALSE(same_bytes(one_by_one(1, 0), expected));  // or the order would not matter
+
+    ProxyUvMesh serial = shared.start;
+    const ConformalReport report = refine_conformal(shared.mesh, nullptr, serial);
+    CHECK(report.pieces == 2);
+    CHECK(report.shared_vertices == 1);
+    CHECK(same_bytes(serial.uv, expected));
+    for (const u32 workers : {1u, 2u, 8u}) {
+      CAPTURE(workers);
+      jobs::JobSystemConfig config;
+      config.performance_workers = workers;
+      config.efficiency_workers = 1;
+      config.pin_threads = false;
+      jobs::JobSystem pool(config);
+      ProxyUvMesh pooled = shared.start;
+      const ConformalReport many = refine_conformal(shared.mesh, &pool, pooled);
+      CHECK(many.pieces == 2);
+      CHECK(many.shared_vertices == 1);
+      CHECK(same_bytes(pooled.uv, expected));
+    }
+  }
+
+  // The same dropped link with nobody at the other end of it: the corner is in its own triangle's
+  // piece and no other, so nothing is shared and the pieces may be solved at once.
+  fixture::SharedVertex apart = fixture::shared_pair();
+  apart.start.corners = {2u, 0u, 1u};
+  CHECK(refine_conformal(apart.mesh, nullptr, apart.start).shared_vertices == 0);
 }

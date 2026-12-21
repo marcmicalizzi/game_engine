@@ -317,6 +317,7 @@ void chart_group(void* data) {
     g.report.folded_triangles = proxy.folded;
     g.report.pieces = proxy.conformal.pieces;
     g.report.largest_piece = proxy.conformal.largest_piece;
+    g.report.shared_vertices = proxy.conformal.shared_vertices;
     g.report.proxy_ms = proxy.proxy_ms;
     g.report.transfer_ms = proxy.transfer_ms;
     g.report.conformal_ms = proxy.conformal_ms;

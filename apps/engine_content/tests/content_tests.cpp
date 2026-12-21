@@ -809,6 +809,7 @@ TEST_CASE("engine-content: --atlas repack re-charts the textured material and re
   const JsonValue& detail_row = (*detail)[0];
   CHECK(number(detail_row, "pieces") == 0);
   CHECK(number(detail_row, "largest_piece") == 0);
+  CHECK(number(detail_row, "shared_vertices") == 0);
   for (const char* key : {"proxy_ms", "transfer_ms", "conformal_ms", "conformal_work_ms",
                           "conformal_longest_ms"}) {
     CAPTURE(std::string(key));

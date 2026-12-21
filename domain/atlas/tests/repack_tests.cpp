@@ -262,8 +262,13 @@ TEST_CASE("atlas: several materials solved at once are the same bytes as one aft
   REQUIRE_MESSAGE(repack_atlas(serial, "", RepackOptions{}, nullptr, report, &error), error);
   REQUIRE(report.materials_repacked == 3);
   REQUIRE(report.materials.size() == 3);
-  for (const RepackedMaterial& m : report.materials)
+  u32 as_jobs = 0;
+  for (const RepackedMaterial& m : report.materials) {
+    MESSAGE(m.pieces << " pieces, " << m.shared_vertices << " shared vertices");
     CHECK(m.pieces > 1);  // or there is nothing to share out
+    as_jobs += m.shared_vertices == 0 ? 1u : 0u;
+  }
+  CHECK(as_jobs > 1);  // or no two materials wait for jobs at once, which is what this case is for
   for (const u32 workers : {1u, 2u, 8u}) {
     CAPTURE(workers);
     jobs::JobSystemConfig config;
@@ -285,6 +290,7 @@ TEST_CASE("atlas: several materials solved at once are the same bytes as one aft
       CHECK(many.charts == one.charts);
       CHECK(many.pieces == one.pieces);
       CHECK(many.largest_piece == one.largest_piece);
+      CHECK(many.shared_vertices == one.shared_vertices);
       CHECK(many.folded_triangles == one.folded_triangles);
       // What holds of the times on any pool: a piece's solve lies inside the stage.
       CHECK(many.conformal_longest_ms <= many.conformal_ms);
