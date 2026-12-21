@@ -115,9 +115,11 @@ exceed the nominal angle; here the still rule reads one session-wide wind).
 
 **Last frame's coverage, for pose and level only (R417).** A plant hidden or off screen the frame
 before could take a coarser form and no pose; its presence stays, since shadows and the bounce
-still need what the eye does not see. R413's probe put the pose of both sway rings at about 0.3 ms
-of a 15.9 ms frame, so what is left of the row is the form, and its count is
-[below](#what-owns-no-pixel-r417).
+still need what the eye does not see.
+[R413's measurement](#the-measurement-r413-2026-12-19) put the sway of both rings at about 0.3 ms
+of a 15.9 ms frame on the card and 1.2 ms of the CPU's pose. What is counted
+[below](#what-owns-no-pixel-r417) is the form's half; the CPU's pose is not in that count and stays
+with the row.
 
 ## What owns no pixel (R417)
 
