@@ -1,0 +1,14 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R419",
+  "reason": "R419, R420 and T383's ring on one owner: the frame's place adds its section to renderer.md and its sentences to water.md and animation.md, and gpu_scene.h and gpu_scene.cpp take the place in the accessors a later frame's read goes through (the two set_water_live_source forms, the comments that say why)",
+  "date": "2026-12-21",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.gpu_scene_cpp.lines": 9,
+    "renderer.gpu_scene_h.lines": 4,
+    "page:docs/subsystems/renderer.md": 8384,
+    "page:docs/subsystems/water.md": 213,
+    "page:docs/subsystems/animation.md": 111
+  }
+}
