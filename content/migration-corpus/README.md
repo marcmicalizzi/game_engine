@@ -49,7 +49,7 @@ It was meant to be `v2-residents` when the capability was built (in an environme
 
 Its numbers were measured on MSVC; the Linux container's are in the hand-back of the change that added it.
 
-**`Resident` version 3 (roadmap S53) adds four properties no saved resident sets** — an override of its routine ([npc](../../docs/subsystems/npc.md#an-override)) — so it is one more step for this save, rewrites nothing, and is expected to move neither of its hashes; its document saves with the type at 3 in its layers' type tables and is the same otherwise, which the document case below holds. No save written at version 3 is in the corpus yet.
+**`Resident` version 3 (roadmap S53) adds four properties no saved resident sets** — an override of its routine ([npc](../../docs/subsystems/npc.md#an-override)) — so its residents read as having none and are where their routines have them, as before the version. It is one more step for this save, rewrites nothing, and is expected to move neither of its hashes; its document saves with the type at 3 in its layers' type tables and is the same otherwise, which the document case below holds. No save written at version 3 is in the corpus yet.
 
 ## The documents
 

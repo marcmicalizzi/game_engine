@@ -7,6 +7,7 @@
 #include <doctest/doctest.h>
 
 #include <cstring>
+#include <limits>
 
 using namespace engine;
 using namespace engine::npc;
@@ -252,6 +253,40 @@ TEST_CASE("npc routine: an override that is over, or none, is the routine to the
   CHECK(p.start_us == over.from_us);
   CHECK(p.end_us == over.until_us);
   CHECK(p.from == routine_at_offset(v, k_day_us - 1, offset).place);
+}
+
+TEST_CASE("npc routine: an override's times are bounded before anything computes with them") {
+  constexpr i64 k_least = std::numeric_limits<i64>::min();
+  constexpr i64 k_most = std::numeric_limits<i64>::max();
+  const auto bounded = [](i64 from, i64 until) {
+    return bounded_override(errand(from, until, ResidentState::Eating, PlaceRole::Leisure));
+  };
+  const auto made = [](i64 from, i64 until) {
+    return errand(from, until, ResidentState::Eating, PlaceRole::Leisure);
+  };
+  // Inside, both ends included, it is what it was.
+  CHECK(bounded(0, 1) == made(0, 1));
+  CHECK(bounded(k_until_cleared - 1, k_until_cleared) ==
+        made(k_until_cleared - 1, k_until_cleared));
+  // One past an end is the end, and so is the type's own limit.
+  CHECK(bounded(-1, 5) == made(0, 5));
+  CHECK(bounded(k_least, 5) == made(0, 5));
+  CHECK(bounded(7, k_until_cleared + 1) == made(7, k_until_cleared));
+  CHECK(bounded(7, k_most) == made(7, k_until_cleared));
+  CHECK(bounded(k_least, k_most) == made(0, k_until_cleared));
+  // Wholly outside is none.
+  CHECK_FALSE(bounded(k_until_cleared, k_until_cleared + 1).any());
+  CHECK_FALSE(bounded(k_until_cleared + 1, k_most).any());
+  CHECK_FALSE(bounded(k_least, -1).any());
+  CHECK_FALSE(bounded(k_least, 0).any());
+  // The closed form at both ends of the widest there is.
+  const Variation v = draw_variation(Routine::DayWorker, 5, id_of(4));
+  for (const i64 t : {i64{0}, k_until_cleared - 1}) {
+    const RoutinePoint p = routine_at_override(v, t, 0, bounded(k_least, k_most));
+    CHECK(p.row == k_override_row);
+    CHECK(p.start_us == 0);
+    CHECK(p.end_us == k_until_cleared);
+  }
 }
 
 TEST_CASE("npc routine: the variation and the closed form are the same bytes on every compiler") {

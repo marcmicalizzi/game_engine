@@ -147,6 +147,12 @@ inline constexpr i64 k_until_cleared = (i64{1} << 53) - 1;
 // `RoutinePoint::row` while an override holds: no table has this row.
 inline constexpr u8 k_override_row = 0xFFu;
 
+// `o` with both its times inside [0, `k_until_cleared`], where the closed form's arithmetic on them
+// has room. What an override read from a document, or given by a caller, goes through before
+// anything uses it: a record can hold any i64. A start before game time 0 is 0 and an end past the
+// limit is the limit, which are the same override to any world; one wholly outside is none.
+RoutineOverride bounded_override(const RoutineOverride& o) noexcept;
+
 // The closed form with an override consulted first (ADR-0045, "Consequences"), still O(k_max_rows)
 // whatever `t` is, and what the capability calls wherever it places a resident, held or not:
 //

@@ -144,7 +144,7 @@ ENGINE_BENCH_ARGS(npc_transition, "npc.transition", 10000) {
   state.set_items(delivered);
 }
 
-// The same with an override to come on every resident (npc.md, "An override"), a thousand years on:
+// The same with an override to come on every resident (npc.md, "An override"), a hundred years on:
 // every closed form looks its resident up and finds one, and no transition is the override's. The
 // row above is what a world with no override pays.
 ENGINE_BENCH_ARGS(npc_transition_overridden, "npc.transition.overridden", 10000) {
@@ -152,7 +152,7 @@ ENGINE_BENCH_ARGS(npc_transition_overridden, "npc.transition.overridden", 10000)
   World world(residents);
   world.driver.materialize(world.document);
   RoutineOverride later;
-  later.from_us = 365'000 * k_day_us;
+  later.from_us = 36'500 * k_day_us;  // inside `k_until_cleared`, which is 285 years
   later.until_us = later.from_us + k_day_us;
   for (u32 i = 0; i < residents; ++i)
     (void)world.npc.set_override(resident_id(1, i), later);

@@ -284,12 +284,13 @@ class NpcSystem {
   OverrideResult clear_override(const Id128& resident);
   // The override in force or to come of a resident, or one that is none (`any()` false).
   RoutineOverride override_of(const Id128& resident) const noexcept;
-  // Residents this capability keeps an override for.
-  u32 overrides() const noexcept { return overrides_.size(); }
+  // Residents with an override in force or to come. Counted over the ones kept, for a report.
+  u32 overrides() const noexcept;
   // The driver's write-back source: a host that sets overrides registers it once, beside
-  // `tile_source()`. It reports those of residents that are not held, and hears at every flush that
-  // the held ones' are written; without it the first are never saved, and an override set here
-  // outlives any later edit of the document's.
+  // `tile_source()`. It reports those of residents that are not held, and hears at every flush
+  // whether the document took them and the held ones': one it refused is kept and said again at the
+  // next. Without it the first are never saved, and an override set here outlives any later edit of
+  // the document's.
   sim::WriteBackSource writeback_source() noexcept;
 
   void set_world_seed(u64 seed) noexcept { config_.world_seed = seed; }
@@ -352,6 +353,9 @@ class NpcSystem {
   struct OverrideEntry {
     RoutineOverride value;
     bool unwritten = false;
+    // The document refused a write-back that held it, so the entity store, which compares with what
+    // it last reported, will not say it again: this capability does, held or not.
+    bool refused = false;
   };
   // Now, as an override counts it: the tick's time, or the wheel's where it runs ahead of it.
   i64 now_us() const noexcept;
@@ -367,6 +371,7 @@ class NpcSystem {
   // The document's override of a resident that is not held, unless ours has yet to reach it.
   void note_override(const Id128& id, const RoutineOverride& value);
   static void collect_overrides(void* context, Vector<sim::WriteBackChange>& out);
+  static void settle_overrides(void* context, bool committed);
 
   // ---- the schedule index ----
   static bool where_fn(void* context, const doc::Document& document, const Id128& id,

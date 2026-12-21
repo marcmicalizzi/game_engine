@@ -193,14 +193,23 @@ struct TileSource {
 // simulated — has no component to change, and says it here instead, at the same flush, into the
 // same transaction, through the same `@writeback` rows of the record's mapping.
 //
-// `collect` appends the changes made since the last call and forgets them, as the target's does. It
-// names rows of the record's own mapping that carry `@writeback` and only records the target does
-// not hold: a held record's changes are its components'. Order does not matter (the driver sorts),
-// and a record that has left the document since is dropped rather than refusing the batch.
+// `collect` appends the changes the document has yet to hear of. It names rows of the record's own
+// mapping that carry `@writeback`, of records the target does not hold: a held record's changes are
+// its components'. Order does not matter (the driver sorts), and a record that has left the
+// document since is dropped rather than refusing the batch.
+//
+// `settled` ends the flush `collect` answered: `committed` true when the document has taken what
+// was said (or there was nothing to commit), false when the sink refused the transaction. **A
+// source forgets a change there and not in `collect`**, since nothing else in the world holds it:
+// after a refusal it says the same again at the next flush. It may then name a held record too, for
+// the target compares with what it last reported, refused or not; a row both report is written
+// once, as the source has it. A source with no `settled` forgets in `collect`, and loses what is
+// refused.
 struct WriteBackSource {
   void* context = nullptr;
   const char* name = nullptr;
   void (*collect)(void* context, Vector<WriteBackChange>& out) = nullptr;
+  void (*settled)(void* context, bool committed) = nullptr;
 };
 
 struct MaterializeConfig {

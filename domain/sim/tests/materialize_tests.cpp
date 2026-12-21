@@ -979,7 +979,7 @@ TEST_CASE("sim: a write-back source's changes join the target's transaction, in 
   FakeWriteBackSource source;
   rig.driver.set_writeback_sink(WriteBackSink{&sink, &DocumentSink::commit});
   rig.driver.add_writeback_source(
-      WriteBackSource{&source, "fake", &FakeWriteBackSource::collect});
+      WriteBackSource{&source, "fake", &FakeWriteBackSource::collect, nullptr});
   rig.driver.materialize(d, MaterializeScope::of_tile(doc::TileCoord{0, 0}));
   REQUIRE(rig.driver.holds(id_of(10)));
   REQUIRE_FALSE(rig.driver.holds(id_of(2)));
@@ -1021,4 +1021,81 @@ TEST_CASE("sim: a write-back source's changes join the target's transaction, in 
   source.pending.push_back(change_of(2, vec3(17, 0, 6)));
   CHECK(rig.driver.flush_writeback(SimTick{3}, GameTime{3}) == 1);
   CHECK(*d.property(id_of(2), "position") == vec3(17, 0, 6));
+}
+
+namespace {
+
+// A source that forgets a change once the document has it, and not before.
+struct KeepingSource {
+  std::vector<WriteBackChange> pending;
+  u32 committed = 0;
+  u32 refused = 0;
+  static void collect(void* context, Vector<WriteBackChange>& out) {
+    for (const WriteBackChange& change : static_cast<KeepingSource*>(context)->pending)
+      out.push_back(change);
+  }
+  static void settled(void* context, bool ok) {
+    auto* self = static_cast<KeepingSource*>(context);
+    if (ok) self->pending.clear();
+    ++(ok ? self->committed : self->refused);
+  }
+};
+
+// A document that refuses for as long as it is told to.
+struct RefusingSink {
+  DocumentSink inner;
+  bool refuse = false;
+  static bool commit(void* context, const WriteBackBatch& batch) {
+    auto* self = static_cast<RefusingSink*>(context);
+    return !self->refuse && DocumentSink::commit(&self->inner, batch);
+  }
+};
+
+}  // namespace
+
+TEST_CASE("sim: a write-back source hears whether the document took what it said") {
+  doc::Document d = yard_on_a_grid();
+  create(d, 10, k_crate, 0, props({{"position", vec3(5, 0, 5)}}));
+  Rig rig;
+  RefusingSink sink;
+  sink.inner.document = &d;
+  KeepingSource source;
+  rig.driver.set_writeback_sink(WriteBackSink{&sink, &RefusingSink::commit});
+  rig.driver.add_writeback_source(
+      WriteBackSource{&source, "keeping", &KeepingSource::collect, &KeepingSource::settled});
+  rig.driver.materialize(d, MaterializeScope::of_tile(doc::TileCoord{0, 0}));
+  REQUIRE(rig.driver.holds(id_of(10)));
+  REQUIRE_FALSE(rig.driver.holds(id_of(2)));
+  // A flush with nothing to commit ends well.
+  CHECK(rig.driver.flush_writeback(SimTick{1}, GameTime{1}) == 0);
+  CHECK(source.committed == 1);
+
+  const schema::MaterializeInfo* crate = schema::MaterializeRegistry::global().find(k_crate);
+  REQUIRE(crate != nullptr);
+  auto change_of = [&](u64 n, JsonValue value) {
+    WriteBackChange change;
+    change.record = id_of(n);
+    change.mapping = crate;
+    change.row = 0;  // Body.position <- position
+    change.value = std::move(value);
+    return change;
+  };
+  source.pending.push_back(change_of(2, vec3(16, 0, 6)));
+  sink.refuse = true;
+  CHECK(rig.driver.flush_writeback(SimTick{2}, GameTime{2}) == 0);
+  CHECK(rig.driver.stats().writeback_refused == 1);
+  CHECK(source.refused == 1);
+  CHECK(source.committed == 1);
+  REQUIRE(source.pending.size() == 1);
+
+  // Said again and taken, with a row the target reports as well: written once, the source's value.
+  sink.refuse = false;
+  rig.world.pending.push_back(change_of(10, vec3(6, 0, 6)));
+  source.pending.push_back(change_of(10, vec3(7, 0, 7)));
+  CHECK(rig.driver.flush_writeback(SimTick{3}, GameTime{3}) == 2);
+  CHECK(source.committed == 2);
+  CHECK(source.pending.empty());
+  CHECK(d.journal().back().forward.size() == 2);
+  CHECK(*d.property(id_of(2), "position") == vec3(16, 0, 6));
+  CHECK(*d.property(id_of(10), "position") == vec3(7, 0, 7));
 }

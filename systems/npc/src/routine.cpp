@@ -298,6 +298,17 @@ RoutinePoint routine_at_offset(const Variation& variation, i64 t_us, i64 offset_
   return p;
 }
 
+RoutineOverride bounded_override(const RoutineOverride& o) noexcept {
+  const auto bounded = [](i64 t_us) {
+    if (t_us < 0) return i64{0};
+    return t_us > k_until_cleared ? k_until_cleared : t_us;
+  };
+  RoutineOverride out = o;
+  out.from_us = bounded(o.from_us);
+  out.until_us = bounded(o.until_us);
+  return out;
+}
+
 RoutinePoint routine_at_override(const Variation& variation, i64 t_us, i64 offset_us,
                                  const RoutineOverride& interrupt) noexcept {
   // The common case first: no override, or one that has ended, is the routine and nothing else.

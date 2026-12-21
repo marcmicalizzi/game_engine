@@ -116,8 +116,29 @@ u32 Materializer::flush_writeback(SimTick tick, GameTime time) {
                        if (!(a.record == b.record)) return a.record < b.record;
                        return a.row < b.row;
                      });
+    // A row the target and a source both report, which a source does after a refusal, once: the
+    // sort is stable, so the source's is the later of the two.
+    kept = 0;
+    for (u32 i = 0; i < changes_.size(); ++i) {
+      if (kept != 0 && changes_[kept - 1].record == changes_[i].record &&
+          changes_[kept - 1].row == changes_[i].row) {
+        --kept;
+      }
+      if (kept != i) changes_[kept] = std::move(changes_[i]);
+      ++kept;
+    }
+    while (changes_.size() > kept)
+      changes_.pop_back();
   }
-  if (changes_.empty()) return 0;
+  const auto settle_sources = [this](bool committed) {
+    for (const WriteBackSource& source : writeback_sources_) {
+      if (source.settled != nullptr) source.settled(source.context, committed);
+    }
+  };
+  if (changes_.empty()) {
+    settle_sources(true);
+    return 0;
+  }
 
   WriteBackBatch batch;
   batch.tick = tick;
@@ -157,6 +178,7 @@ u32 Materializer::flush_writeback(SimTick tick, GameTime time) {
   const bool ok = sink_.commit != nullptr && sink_.commit(sink_.context, batch);
   const u32 fields = batch.changes.size();
   changes_ = std::move(batch.changes);
+  settle_sources(ok);
   if (!ok) {
     ++stats_.writeback_refused;
     ENGINE_LOG_WARN(log_sim, "write-back refused", log::field("tick", tick.value),
