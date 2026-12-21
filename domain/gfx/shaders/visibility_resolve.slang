@@ -1609,6 +1609,12 @@ float3 water_pixel(ResolveParams* params, SceneGeometry geo, InstanceDesc instan
     edge = resolve_water_live() ? water_live_film(depth)
                                 : clamp(depth / k_channel_shore_depth, 0.0, 1.0);
     if (!(depth > 0.0)) bared_wet = 1.0;
+    // A fall's plunge into the live water (W360; water.md, "The plunge"): the reader gives a grid
+    // body every fall whose disc reaches its rectangle, so the state decides where it lands. The
+    // disc is the still body's, faded with the film over its last 3 cm (`edge`), so a pixel the
+    // state holds no water at draws none and the white ends where the water does.
+    white = edge * water_plunge_foam(geo.materials, index, material.flags, local.xz,
+                                     params->water_time_s, footprint, w.seed);
   } else {
   // The body's record of a wind or a tide (S94; water.md, "The shore"), found by its material, and
   // with it the body's surface (S100): a body whose mesh the pool lifted is shaded with the height

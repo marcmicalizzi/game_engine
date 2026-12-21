@@ -319,6 +319,7 @@ water shore_scene_tests.cpp 9  # b98-msvc-debug
 water dry_bank_scene_tests.cpp 6  # b98-msvc-debug
 water query_tests.cpp 6  # b98-msvc-debug
 water channel_relief_tests.cpp 5  # W172: b99-s4 msvc-debug with the device 4.3 s (2026-12-18); a riffle over flat ground, three loads
+water live_plunge_tests.cpp 4  # W360, b95 msvc-debug on the card: the picture case 3.9 s, the read cases 0.4 s
 water wind_street_tests.cpp 3  # b98-msvc-debug
 water live_body_shore_tests.cpp 2  # b98-msvc-debug
 water outline_tests.cpp 2  # b98-msvc-debug
