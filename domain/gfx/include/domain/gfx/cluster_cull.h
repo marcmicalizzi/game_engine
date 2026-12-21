@@ -48,6 +48,7 @@
 #include <core/math/math.h>
 #include <core/math/world.h>
 
+#include <bit>
 #include <cmath>
 #include <cstddef>
 
@@ -692,9 +693,9 @@ struct DeformDesc {
   // tree's. It took the record's pad word; 0 on everything else.
   u32 first_part = 0;
   u64 joints = 0;  // anim::JointMatrix[joint_count]: three float4 rows each, or 0
-  // f32[2 * channel_count]: the **static** weights first, then the **pose** weights. One array
-  // rather than two addresses because the two are the same shape, are written by the same host
-  // code, and a second pointer would cost eight bytes on every deformed instance to save nothing.
+  // f32[2 * channel_count]: the **static** weights first, then the **pose** weights (one array:
+  // a second address would cost eight bytes a deformed instance for nothing). A field record has
+  // no morph and carries its sward's paint pool's address here instead (G308; 0 with no pool).
   u64 weights = 0;
   // float3 per vertex of this instance's mesh — the static stage's result, kept between frames.
   // Zero means the instance has no cache slot (its mesh is bigger than the budget had room for,
@@ -1167,6 +1168,56 @@ inline f32 handoff_keep(u32 role, u32 band, f32 d, u32 age, f32 root_x = 0.0f,
     return (share > 1.0f - grown ? share : 1.0f - grown) * density;
   }
   return density;
+}
+
+// ---- the paint block (G308 stage 2; docs/experiments/sward-brush-paint.md, "Stage 2 as built") ---
+//
+// **A sward patch whose paint is uneven across its square keeps a part by where its root stands in
+// a block of shares**, laid at the tile build (`scene_gen::PaintBlock`) and read here in place of
+// the band's even share. The scene's blocks are one buffer of u32 words, the **paint pool**: word
+// 0 the instances its table covers, `n`; words 1 to `n` one per instance, 0 for none or the word
+// offset of its block; and the blocks, each `k_paint_block_header_words` words — the texels a side
+// and the bits of the square's half-extent in the patch's frame, metres — and then its shares, one
+// byte a texel (of 255; rows of x in order of z), four to a word, the first in the low byte. The
+// pool's address rides in a field record's `DeformDesc::weights` (a field record carries no morph
+// channel, so the word is free there; cluster_cull.h, `k_deform_flora_field`), which the pool pass
+// and the cull's keep both read; 0 is no pool. The instance's band keeps the block's mean as its
+// thinning code (one at least, so it is thinned to every reader that asks the band), which is what
+// a reader with no block reads: the resolve's canopy, the far field's rest, a tail with no pool.
+inline constexpr u32 k_paint_block_header_words = 2;
+// The share the pool lays for instance `index` at (`x`, `z`) of its patch's own frame, metres —
+// bilinear between the texels' centres and clamped to them, `scene_gen::paint_block_share`'s
+// arithmetic to the bit — or `otherwise` (the band's share) where the pool names no block for it.
+// scene.slang's `paint_pool_share`, operation for operation.
+inline f32 paint_pool_share(const u32* pool, u32 index, f32 x, f32 z, f32 otherwise) noexcept {
+  if (pool == nullptr || index >= pool[0]) return otherwise;
+  const u32 at_block = pool[1u + index];
+  if (at_block == 0) return otherwise;
+  const u32 side = pool[at_block];
+  const f32 half = std::bit_cast<f32>(pool[at_block + 1u]);
+  const u32* texels = pool + at_block + k_paint_block_header_words;
+  const auto texel = [texels](u32 t) {
+    return static_cast<f32>((texels[t >> 2] >> ((t & 3u) * 8u)) & 0xffu);
+  };
+  const f32 per = static_cast<f32>(side) / (2.0f * half);
+  const f32 last = static_cast<f32>(side - 1u);
+  f32 tx = (x + half) * per - 0.5f;
+  f32 tz = (z + half) * per - 0.5f;
+  tx = tx < 0.0f ? 0.0f : (tx > last ? last : tx);
+  tz = tz < 0.0f ? 0.0f : (tz > last ? last : tz);
+  u32 ix = static_cast<u32>(tx), iz = static_cast<u32>(tz);
+  if (ix > side - 2u) ix = side - 2u;
+  if (iz > side - 2u) iz = side - 2u;
+  const f32 fx = tx - static_cast<f32>(ix), fz = tz - static_cast<f32>(iz);
+  const u32 at = iz * side + ix;
+  const f32 s00 = texel(at), s10 = texel(at + 1u);
+  const f32 s01 = texel(at + side), s11 = texel(at + side + 1u);
+  return ((s00 * (1.0f - fx) + s10 * fx) * (1.0f - fz) + (s01 * (1.0f - fx) + s11 * fx) * fz) *
+         (1.0f / 255.0f);
+}
+// The words a block takes in the pool: its header and its texels, four to a word.
+inline constexpr u32 paint_block_words(u32 side) noexcept {
+  return k_paint_block_header_words + (side * side + 3u) / 4u;
 }
 
 // Places `instance` at `translation` with `linear`'s upper-left 3x3 (rotation and scale; its

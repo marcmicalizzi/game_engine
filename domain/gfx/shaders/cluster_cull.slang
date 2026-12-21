@@ -718,8 +718,8 @@ void cull_pair(uint pair, bool vertex_draw) {
 // the renderer sets `field_cut` on camera blocks only, and the test here says so again. Called
 // behind the LOD selection (`cull_instance_pair`), so one test of the block's word and the
 // instance's role and band for every other pair the cut selected.
-bool field_pair_dropped(CullParams* params, InstanceDesc instance, ClusterDesc cluster,
-                        float3 from_eye) {
+bool field_pair_dropped(CullParams* params, InstanceDesc instance, uint instance_index,
+                        ClusterDesc cluster, float3 from_eye) {
   if (params->field_cut == 0 || params->cascade != 0) return false;
   if (instance.deform == k_invalid_deform || !field_keep_applies(instance)) return false;
   if (params->field_deform == 0 || params->field_motion == 0) return false;
@@ -736,8 +736,10 @@ bool field_pair_dropped(CullParams* params, InstanceDesc instance, ClusterDesc c
     last = part;
     if (part >= deform.joint_count) return false;
     const float4 blade = ((float4*)deform.joints)[part];  // root xyz, length
+    // G308: a paint block's share at the root, from the same pool the pool pass reads (the field
+    // record's `weights`), so the keep here is the pool's.
     if (field_part_kept_within(instance, from_eye, params->handoff_tick, blade,
-                               field_blade_hash(blade, seed))) {
+                               field_blade_hash(blade, seed), deform.weights, instance_index)) {
       return false;
     }
   }
@@ -1077,7 +1079,7 @@ void cull_instance_pair(CullParams* params, uint pair, uint instance_index, bool
   // decides what the cut can select and moving the test before them would move the selection. The
   // dropped pair's page is marked read as a drawn pair's is below: the cut still selects it, and a
   // page nothing marked would go first and turn the selection back to its parent.
-  if (field_pair_dropped(params, instance, cluster, from_eye)) {
+  if (field_pair_dropped(params, instance, instance_index, cluster, from_eye)) {
     if (params->streaming != 0) {
       uint* used = (uint*)stream->used;
       used[page] = 1u;

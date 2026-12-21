@@ -17,6 +17,9 @@
 
 namespace engine::world {
 
+struct PlacementTilesStats;
+struct TileMeshStats;
+
 class WorldLog {
  public:
   // Before an update: what every consumer's totals are now.
@@ -33,5 +36,13 @@ class WorldLog {
   Vector<ConsumerStats> before_;
   Vector<f64> ring_us_;
 };
+
+// **The mesh room's counts in the run's summary** (R223; world.md, "A withheld mesh is let go
+// and built again"): the reservations taken, the meshes built again and refused, the peak of the
+// host bytes built meshes held waiting, the most tiles withheld at once, and what R223's bounds
+// declined, waited and capped — where a flight's summary is read (`TileWorldSummary` version 6),
+// copied from the stats as they stand, so the summary's numbers are the stats'.
+void add_mesh_room_counts(TileWorldSummary& summary, const PlacementTilesStats& placements,
+                          const TileMeshStats& meshes);
 
 }  // namespace engine::world

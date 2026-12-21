@@ -1569,6 +1569,12 @@ bool expand_placements(const scene::Scene& file, const std::string& path, const 
       radius_of[meshes[k]] = placed.meshes[k].reach;
     }
     out.instances.reserve(out.instances.size() + placed.instances.size());
+    // G308 stage 2: the sward's paint blocks, renamed by their patches' places in the scene.
+    for (scene_gen::PaintBlock block : placed.blocks) {
+      if (block.instance >= placed.instances.size()) continue;
+      block.instance += out.instances.size();
+      out.paint_blocks.push_back(block);
+    }
     for (const scene_gen::Placement& p : placed.instances) {
       if (p.mesh >= meshes.size()) {
         error = entry.where + ": the placement generator \"" + entry.generator +
@@ -2340,6 +2346,17 @@ bool stream_authored(SceneDesc& resolved, Vector<SourceMesh>& sources,
     out.far_forest.mesh_lean = std::move(lean_k);  // W158: the far tiles lean by their trees'
   }
   resolved.instances = std::move(kept_instances);
+  // G308: a paint block follows its patch to the kept place, and goes with one the set took.
+  {
+    u32 kept = 0;
+    for (scene_gen::PaintBlock block : resolved.paint_blocks) {
+      if (block.instance >= out.loaded_of_read.size()) continue;
+      block.instance = out.loaded_of_read[block.instance];
+      if (block.instance == k_not_loaded) continue;
+      resolved.paint_blocks[kept++] = block;
+    }
+    resolved.paint_blocks.resize(kept);
+  }
   StreamedPlacements entry;
   entry.generator = "authored";
   profiling::TraceStage params_stage("authored params");
@@ -4111,8 +4128,18 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
   // An omitted instance is left out of the table (C64): nothing of it, not its place, reaches the
   // scene. `kept_of` maps a prefix index to its loaded one when something was left out.
   Vector<u32> kept_of;
+  u32 next_block = 0;  // G308: the paint blocks, in their instances' order
   for (u32 j = 0; j < instances.size(); ++j) {
     const SceneInstance& source = instances[j];
+    while (next_block < resolved.paint_blocks.size() &&
+           resolved.paint_blocks[next_block].instance < j)
+      ++next_block;
+    if (next_block < resolved.paint_blocks.size() &&
+        resolved.paint_blocks[next_block].instance == j &&
+        source.content_classes != k_instance_omitted) {
+      out.paint_blocks.push_back(resolved.paint_blocks[next_block]);
+      out.paint_blocks.back().instance = out.instances.size();
+    }
     if (source.content_classes == k_instance_omitted) {
       if (kept_of.empty()) {
         kept_of.reserve(instances.size());

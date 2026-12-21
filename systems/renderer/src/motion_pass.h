@@ -183,6 +183,7 @@ class MotionPass {
   f32 prev_deform_time_ = 0.0f;
   u64 prev_flora_ = 0;
   bool prev_inputs_ = false;
+  bool prev_poses_ = false;  // and the part poses' region (T383)
   u32 view_count_ = 0;
   u32 view_width_[k_max_views] = {};
   u32 view_height_[k_max_views] = {};
