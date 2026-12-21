@@ -1,11 +1,11 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "W172",
-  "reason": "W172: a channel that names no bed takes a default one, on by default since 2026-12-20, and a grain alone says a smooth bed; the water page says so, what was read for the default pair and the cost's table, and gpu_scene.cpp names the bed by gfx::water_channel_bed (two lines)",
+  "reason": "W172: a channel that names no bed takes a default one and a grain alone says a smooth bed; the water page says so and what was read for the default pair, and gpu_scene.cpp names the bed by gfx::water_channel_bed (two lines) (2026-12-20)",
   "date": "2026-12-21",
   "by": "Marc Micalizzi",
   "deltas": {
     "renderer.gpu_scene_cpp.lines": 2,
-    "page:docs/subsystems/water.md": 1728
+    "page:docs/subsystems/water.md": 1393
   }
 }
