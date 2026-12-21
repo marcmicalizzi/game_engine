@@ -229,6 +229,46 @@ TEST_CASE("atlas: the repack is the same bytes on any number of threads") {
   }
 }
 
+// The split of the charting time (G22). Every part is an interval of its own inside the whole it is
+// a part of, so the sums hold however loaded the machine is; what the parts are is not asserted.
+TEST_CASE("atlas: the report's times are parts of the whole they are reported in") {
+  u32 islands = 0;
+  u32 seams = 0;
+  assets::MeshData mesh = shredded_mesh(islands, seams);
+  RepackReport report;
+  std::string error;
+  REQUIRE_MESSAGE(repack_atlas(mesh, "", RepackOptions{}, nullptr, report, &error), error);
+  REQUIRE(report.materials.size() == 1);
+  const RepackedMaterial& m = report.materials[0];
+  MESSAGE("chart " << m.chart_ms << " ms: proxy " << m.proxy_ms << ", transfer " << m.transfer_ms
+                   << ", conformal " << m.conformal_ms << " (" << m.pieces
+                   << " pieces, the longest " << m.conformal_longest_ms << "); pack " << m.pack_ms
+                   << "; the step " << report.total_ms);
+  CHECK(m.pieces > 0);
+  CHECK(m.largest_piece > 0);
+  CHECK(m.largest_piece <= m.triangles);
+  CHECK(m.proxy_ms > 0.0);
+  CHECK(m.transfer_ms > 0.0);
+  CHECK(m.conformal_work_ms > 0.0);
+  CHECK(m.conformal_longest_ms <= m.conformal_work_ms);
+  CHECK(m.conformal_work_ms <= m.conformal_ms);  // one thread: the solves follow one another
+  CHECK(m.proxy_ms + m.transfer_ms + m.conformal_ms <= m.chart_ms);
+  CHECK(m.chart_ms + m.pack_ms <= report.chart_ms);
+  CHECK(report.decode_ms + report.chart_ms + report.rebake_ms + report.encode_ms <=
+        report.total_ms);
+
+  // Charted directly there is no proxy, and so no transfer and no piece.
+  RepackOptions options;
+  options.proxy_triangles = 0;
+  assets::MeshData direct = shredded_mesh(islands, seams);
+  REQUIRE_MESSAGE(repack_atlas(direct, "", options, nullptr, report, &error), error);
+  REQUIRE(report.materials.size() == 1);
+  CHECK(report.materials[0].pieces == 0);
+  CHECK(report.materials[0].proxy_ms == 0.0);
+  CHECK(report.materials[0].conformal_ms == 0.0);
+  CHECK(report.materials[0].chart_ms > 0.0);
+}
+
 TEST_CASE("atlas: charted directly, without a proxy, the texture is carried across as well") {
   u32 islands = 0;
   u32 seams_before = 0;

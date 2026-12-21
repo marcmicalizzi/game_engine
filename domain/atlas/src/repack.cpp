@@ -314,6 +314,13 @@ void chart_group(void* data) {
     g.report.proxy_triangles = proxy.proxy_triangles;
     g.report.proxy_charts = proxy.target_charts;
     g.report.folded_triangles = proxy.folded;
+    g.report.pieces = proxy.conformal.pieces;
+    g.report.largest_piece = proxy.conformal.largest_piece;
+    g.report.proxy_ms = proxy.proxy_ms;
+    g.report.transfer_ms = proxy.transfer_ms;
+    g.report.conformal_ms = proxy.conformal_ms;
+    g.report.conformal_work_ms = proxy.conformal.work_ms;
+    g.report.conformal_longest_ms = proxy.conformal.longest_ms;
   } else {
     xatlas::MeshDecl decl;
     decl.vertexPositionData = points.positions.data();

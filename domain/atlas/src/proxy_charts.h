@@ -19,6 +19,17 @@ struct PointMesh {
   u32 triangle_count() const noexcept { return indices.size() / 3; }
 };
 
+// What the conformal solves over the connected pieces did, and what they took. The counts are a
+// function of the mesh; the two times are measurements and decide nothing.
+struct ConformalReport {
+  u32 pieces = 0;            // connected pieces of the charts, one solve each
+  u32 largest_piece = 0;     // triangles of the largest
+  u32 pieces_projected = 0;  // kept the proxy's projection: their conformal map was no better
+  u32 pieces_flattened = 0;  // neither map was usable: projected on the plane of their mean normal
+  f64 work_ms = 0.0;         // every piece's own time, summed
+  f64 longest_ms = 0.0;      // the longest piece's: the least the stage can take, however split
+};
+
 // What the proxy charting hands the packer: a UV mesh with one vertex per (point, chart), in the
 // charts' own parameter space (unpacked), and a chart per triangle.
 struct ProxyUvMesh {
@@ -32,7 +43,19 @@ struct ProxyUvMesh {
   u32 charts = 0;           // charts the full mesh ended with
   u32 reassigned = 0;       // triangles the boundary cleanup moved to a neighbouring chart
   u32 folded = 0;           // triangles whose UVs are wound against their chart
+  // Where the time went, wall clock, one after the other: simplifying the mesh and xatlas on the
+  // proxy; the proxy's charts carried onto the full mesh; the pieces' conformal solves.
+  f64 proxy_ms = 0.0;
+  f64 transfer_ms = 0.0;
+  f64 conformal_ms = 0.0;
+  ConformalReport conformal;
 };
+
+// Every connected piece of every chart of `out`, parameterized again on its own triangles by
+// least-squares conformal maps started from the UVs it has, and scaled so its UV area is its
+// surface area. Moves `out.uv` and nothing else. `proxy_uv_mesh`'s last step, declared here so
+// the tests and the bench can hand it pieces of their own.
+ConformalReport refine_conformal(const PointMesh& mesh, ProxyUvMesh& out);
 
 // Simplifies `mesh` to about `target_triangles`, lets xatlas chart and parameterize that proxy,
 // gives every triangle of `mesh` the chart of the proxy triangle nearest it (facing the same

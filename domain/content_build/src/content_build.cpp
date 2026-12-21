@@ -1528,6 +1528,13 @@ JsonValue atlas_json(const BuildResult& result, const MeshOptions& options) {
     row.set("folded_triangles", JsonValue(m.folded_triangles));
     row.set("chart_ms", JsonValue(m.chart_ms));
     row.set("pack_ms", JsonValue(m.pack_ms));
+    row.set("proxy_ms", JsonValue(m.proxy_ms));
+    row.set("transfer_ms", JsonValue(m.transfer_ms));
+    row.set("conformal_ms", JsonValue(m.conformal_ms));
+    row.set("conformal_work_ms", JsonValue(m.conformal_work_ms));
+    row.set("conformal_longest_ms", JsonValue(m.conformal_longest_ms));
+    row.set("pieces", JsonValue(m.pieces));
+    row.set("largest_piece", JsonValue(m.largest_piece));
     row.set("unatlased_triangles", JsonValue(m.unatlased_triangles));
     row.set("crumb_charts", JsonValue(m.crumb_charts));
     row.set("crumb_triangles", JsonValue(m.crumb_triangles));

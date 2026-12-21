@@ -17,6 +17,8 @@
 
 #include "proxy_charts.h"
 
+#include <core/time/time.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -528,10 +530,90 @@ Layout measure_layout(const Vector<D3>& position, const Vector<u32>& corners,
   return out;
 }
 
-// Every connected piece of every chart of `out`, parameterized again by `conformal_map` from the
-// UVs it has, and scaled so its UV area is its surface area — the packer scales every chart by
-// one texel density, so the pieces have to agree on what a unit is.
-void refine_conformal(const PointMesh& mesh, ProxyUvMesh& out) {
+f64 ms_since(i64 start_ns) { return static_cast<f64>(time::monotonic_ns() - start_ns) / 1.0e6; }
+
+struct PieceTriangle {
+  u32 piece = 0;  // the lowest UV vertex of its piece
+  u32 index = 0;
+};
+
+// One connected piece: its range of the triangles sorted by piece, and what became of it.
+struct Piece {
+  u32 first = 0;
+  u32 end = 0;
+  bool projected = false;
+  bool flattened = false;
+  f64 ms = 0.0;
+};
+
+// One piece parameterized again by `conformal_map` from the UVs it has, and scaled so its UV area
+// is its surface area — the packer scales every chart by one texel density, so the pieces have to
+// agree on what a unit is. Reads and writes `out.uv` and `local` at the piece's own UV vertices
+// alone, and a UV vertex is in one piece.
+void refine_piece(const PointMesh& mesh, const Vector<PieceTriangle>& piece_triangles,
+                  Vector<u32>& local, ProxyUvMesh& out, Piece& piece) {
+  const i64 start = time::monotonic_ns();
+  Vector<u32> members;
+  Vector<D3> position;
+  Vector<D3> uv;
+  Vector<u32> corners;
+  corners.reserve((piece.end - piece.first) * 3u);
+  for (u32 k = piece.first; k < piece.end; ++k) {
+    const u32 t = piece_triangles[k].index;
+    for (u32 c = 0; c < 3; ++c) {
+      const u32 v = out.corners[t * 3 + c];
+      if (local[v] == ~0u) {
+        local[v] = members.size();
+        members.push_back(v);
+        position.push_back(point_at(mesh, out.uv_point[v]));
+        uv.push_back(D3{static_cast<f64>(out.uv[v].x), static_cast<f64>(out.uv[v].y), 0.0});
+      }
+      corners.push_back(local[v]);
+    }
+  }
+  // The conformal map is kept when it is sane — finite, with area, not absurdly stretched — and
+  // folds no more triangles than the projection did; otherwise the projection stays. Either way
+  // the piece is scaled to its surface area.
+  const Layout projected = measure_layout(position, corners, uv);
+  Vector<D3> conformal = uv;
+  const bool solved = conformal_map(position, corners, conformal);
+  const Layout mapped = solved ? measure_layout(position, corners, conformal) : Layout{};
+  const bool take =
+      solved && mapped.sane && (mapped.folded <= projected.folded || !projected.sane);
+  piece.projected = !take && projected.sane;
+  piece.flattened = !take && !projected.sane;
+  if (piece.flattened) {
+    // Neither is usable (a vertex extrapolated far off a sliver of the proxy): the piece is
+    // projected onto the plane of its mean normal instead, which is bounded by construction.
+    D3 normal_sum{};
+    for (u32 t = 0; t + 2 < corners.size(); t += 3)
+      normal_sum = normal_sum + cross(position[corners[t + 1]] - position[corners[t]],
+                                      position[corners[t + 2]] - position[corners[t]]);
+    f64 len = std::sqrt(dot(normal_sum, normal_sum));
+    const D3 axis = len > 0.0 ? normal_sum * (1.0 / len) : D3{0.0, 0.0, 1.0};
+    const D3 helper = std::fabs(axis.x) < 0.9 ? D3{1.0, 0.0, 0.0} : D3{0.0, 1.0, 0.0};
+    D3 tangent = cross(helper, axis);
+    len = std::sqrt(dot(tangent, tangent));
+    tangent = tangent * (1.0 / len);
+    const D3 bitangent = cross(axis, tangent);
+    for (u32 m = 0; m < members.size(); ++m)
+      uv[m] = D3{dot(position[m], tangent), dot(position[m], bitangent), 0.0};
+  }
+  const Layout fallback = piece.flattened ? measure_layout(position, corners, uv) : projected;
+  const Vector<D3>& chosen = take ? conformal : uv;
+  const Layout& layout = take ? mapped : fallback;
+  // An insane projection (a piece xatlas's proxy squashed) keeps the proxy's own units rather
+  // than being blown up by the area rule.
+  const f64 scale = layout.sane ? std::sqrt(layout.surface / layout.flat) : 1.0;
+  for (u32 m = 0; m < members.size(); ++m)
+    out.uv[members[m]] =
+        Vec2{static_cast<f32>(chosen[m].x * scale), static_cast<f32>(chosen[m].y * scale)};
+  piece.ms = ms_since(start);
+}
+
+}  // namespace
+
+ConformalReport refine_conformal(const PointMesh& mesh, ProxyUvMesh& out) {
   const u32 vertices = out.uv.size();
   const u32 triangles = out.corners.size() / 3;
   Vector<u32> parent(vertices);
@@ -544,91 +626,46 @@ void refine_conformal(const PointMesh& mesh, ProxyUvMesh& out) {
       if (a != b) parent[std::max(a, b)] = std::min(a, b);
     }
   }
-  // Triangles and vertices grouped by piece, each in ascending order.
-  struct Item {
-    u32 piece = 0;
-    u32 index = 0;
-  };
-  Vector<Item> piece_triangles(triangles);
+  // Triangles grouped by piece, each group and the triangles in it in ascending order.
+  Vector<PieceTriangle> piece_triangles(triangles);
   for (u32 t = 0; t < triangles; ++t)
-    piece_triangles[t] = Item{find_root(parent, out.corners[t * 3]), t};
-  std::sort(piece_triangles.begin(), piece_triangles.end(), [](const Item& x, const Item& y) {
-    if (x.piece != y.piece) return x.piece < y.piece;
-    return x.index < y.index;
-  });
-  Vector<u32> local(vertices, ~0u);
-  Vector<u32> members;
-  Vector<D3> position;
-  Vector<D3> uv;
-  Vector<u32> corners;
+    piece_triangles[t] = PieceTriangle{find_root(parent, out.corners[t * 3]), t};
+  std::sort(piece_triangles.begin(), piece_triangles.end(),
+            [](const PieceTriangle& x, const PieceTriangle& y) {
+              if (x.piece != y.piece) return x.piece < y.piece;
+              return x.index < y.index;
+            });
+  Vector<Piece> pieces;
   for (u32 i = 0; i < piece_triangles.size();) {
-    u32 j = i;
-    while (j < piece_triangles.size() && piece_triangles[j].piece == piece_triangles[i].piece)
-      ++j;
-    members.clear();
-    position.clear();
-    uv.clear();
-    corners.clear();
-    for (u32 k = i; k < j; ++k) {
-      const u32 t = piece_triangles[k].index;
-      for (u32 c = 0; c < 3; ++c) {
-        const u32 v = out.corners[t * 3 + c];
-        if (local[v] == ~0u) {
-          local[v] = members.size();
-          members.push_back(v);
-          position.push_back(point_at(mesh, out.uv_point[v]));
-          uv.push_back(D3{static_cast<f64>(out.uv[v].x), static_cast<f64>(out.uv[v].y), 0.0});
-        }
-        corners.push_back(local[v]);
-      }
-    }
-    // The conformal map is kept when it is sane — finite, with area, not absurdly stretched — and
-    // folds no more triangles than the projection did; otherwise the projection stays. Either way
-    // the piece is scaled to its surface area.
-    const Layout projected = measure_layout(position, corners, uv);
-    Vector<D3> conformal = uv;
-    const bool solved = conformal_map(position, corners, conformal);
-    const Layout mapped = solved ? measure_layout(position, corners, conformal) : Layout{};
-    const bool take =
-        solved && mapped.sane && (mapped.folded <= projected.folded || !projected.sane);
-    if (!take && !projected.sane) {
-      // Neither is usable (a vertex extrapolated far off a sliver of the proxy): the piece is
-      // projected onto the plane of its mean normal instead, which is bounded by construction.
-      D3 normal_sum{};
-      for (u32 t = 0; t + 2 < corners.size(); t += 3)
-        normal_sum = normal_sum + cross(position[corners[t + 1]] - position[corners[t]],
-                                        position[corners[t + 2]] - position[corners[t]]);
-      f64 len = std::sqrt(dot(normal_sum, normal_sum));
-      const D3 axis = len > 0.0 ? normal_sum * (1.0 / len) : D3{0.0, 0.0, 1.0};
-      const D3 helper = std::fabs(axis.x) < 0.9 ? D3{1.0, 0.0, 0.0} : D3{0.0, 1.0, 0.0};
-      D3 tangent = cross(helper, axis);
-      len = std::sqrt(dot(tangent, tangent));
-      tangent = tangent * (1.0 / len);
-      const D3 bitangent = cross(axis, tangent);
-      for (u32 m = 0; m < members.size(); ++m)
-        uv[m] = D3{dot(position[m], tangent), dot(position[m], bitangent), 0.0};
-    }
-    const Layout fallback =
-        !take && !projected.sane ? measure_layout(position, corners, uv) : projected;
-    const Vector<D3>& chosen = take ? conformal : uv;
-    const Layout& layout = take ? mapped : fallback;
-    // An insane projection (a piece xatlas's proxy squashed) keeps the proxy's own units rather
-    // than being blown up by the area rule.
-    const f64 scale = layout.sane ? std::sqrt(layout.surface / layout.flat) : 1.0;
-    for (u32 m = 0; m < members.size(); ++m)
-      out.uv[members[m]] =
-          Vec2{static_cast<f32>(chosen[m].x * scale), static_cast<f32>(chosen[m].y * scale)};
-    for (const u32 v : members)
-      local[v] = ~0u;
-    i = j;
+    Piece piece;
+    piece.first = i;
+    while (i < piece_triangles.size() &&
+           piece_triangles[i].piece == piece_triangles[piece.first].piece)
+      ++i;
+    piece.end = i;
+    pieces.push_back(piece);
   }
+  // Each UV vertex's place in its piece's own arrays. One array for all of them: a vertex is in
+  // one piece, so no piece reads another's entries and none has to be put back.
+  Vector<u32> local(vertices, ~0u);
+  for (Piece& piece : pieces)
+    refine_piece(mesh, piece_triangles, local, out, piece);
+  ConformalReport report;
+  report.pieces = pieces.size();
+  for (const Piece& piece : pieces) {
+    report.largest_piece = std::max(report.largest_piece, piece.end - piece.first);
+    report.pieces_projected += piece.projected ? 1u : 0u;
+    report.pieces_flattened += piece.flattened ? 1u : 0u;
+    report.work_ms += piece.ms;
+    report.longest_ms = std::max(report.longest_ms, piece.ms);
+  }
+  return report;
 }
-
-}  // namespace
 
 bool proxy_uv_mesh(const PointMesh& mesh, u32 target_triangles, f32 max_chart_cost,
                    ProxyUvMesh& out, std::string& error) {
   out = ProxyUvMesh{};
+  const i64 proxy_start = time::monotonic_ns();
   const u32 triangles = mesh.triangle_count();
   const u32 points = mesh.point_count();
 
@@ -712,6 +749,8 @@ bool proxy_uv_mesh(const PointMesh& mesh, u32 target_triangles, f32 max_chart_co
     if (face.chart >= 0) ++chart_faces[static_cast<u32>(face.chart)];
   }
   xatlas::Destroy(atlas);
+  out.proxy_ms = ms_since(proxy_start);
+  const i64 transfer_start = time::monotonic_ns();
 
   // The target charts: the proxy's real ones, not its one-face folds.
   u32 largest = 0;
@@ -963,7 +1002,10 @@ bool proxy_uv_mesh(const PointMesh& mesh, u32 target_triangles, f32 max_chart_co
   // connected piece of each chart is parameterized again, on its own triangles, by least-squares
   // conformal maps started from the projection; the proxy has then only decided where the charts
   // are.
-  refine_conformal(mesh, out);
+  out.transfer_ms = ms_since(transfer_start);
+  const i64 conformal_start = time::monotonic_ns();
+  out.conformal = refine_conformal(mesh, out);
+  out.conformal_ms = ms_since(conformal_start);
 
   // The folds that are left, counted against each chart's own winding (the sign of its UV area).
   Vector<f64> winding(out.charts, 0.0);

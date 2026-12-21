@@ -140,8 +140,19 @@ struct RepackedMaterial {
   u32 proxy_triangles = 0;      // what the proxy simplified to; 0 when charted directly
   u32 proxy_charts = 0;         // the proxy's charts a triangle could land on
   u32 folded_triangles = 0;     // triangles whose new UVs wind against their chart's
+  u32 pieces = 0;               // connected pieces parameterized again; 0 when charted directly
+  u32 largest_piece = 0;        // triangles of the largest
   f64 chart_ms = 0.0;           // charting and parameterization (the proxy's included)
   f64 pack_ms = 0.0;            // every packing, together
+  // What `chart_ms` went on when the charts were cut on a proxy, wall clock, one after the other;
+  // the rest of it is xatlas taking the charts in for the packing. All zero when charted directly.
+  f64 proxy_ms = 0.0;      // simplifying the mesh, and xatlas on the proxy
+  f64 transfer_ms = 0.0;   // the proxy's charts carried onto every triangle and point
+  f64 conformal_ms = 0.0;  // the pieces' least-squares conformal solves
+  // The solves themselves: every piece's time summed, and the longest one's, which is the least
+  // `conformal_ms` can come to however the pieces are shared out.
+  f64 conformal_work_ms = 0.0;
+  f64 conformal_longest_ms = 0.0;
 };
 
 struct RebakedImage {

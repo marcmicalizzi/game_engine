@@ -801,6 +801,23 @@ TEST_CASE("engine-content: --atlas repack re-charts the textured material and re
   CHECK(number(*atlas, "materials_untextured") == 1);
   CHECK(number(*atlas, "triangles") == 6);
   CHECK(number(*atlas, "images_after") == 1);
+  // The material's row carries where its charting went (G22). The cube's six textured triangles are
+  // charted directly, so there is no piece and no solve; domain/atlas's tests have the proxy's.
+  const JsonValue* detail = atlas->find("detail");
+  REQUIRE(detail != nullptr);
+  REQUIRE(detail->size() == 1);
+  const JsonValue& detail_row = (*detail)[0];
+  CHECK(number(detail_row, "pieces") == 0);
+  CHECK(number(detail_row, "largest_piece") == 0);
+  for (const char* key : {"proxy_ms", "transfer_ms", "conformal_ms", "conformal_work_ms",
+                          "conformal_longest_ms"}) {
+    CAPTURE(std::string(key));
+    f64 ms = -1.0;
+    const JsonValue* value = detail_row.find(key);
+    REQUIRE(value != nullptr);
+    CHECK(value->get_f64(ms));
+    CHECK(ms == 0.0);
+  }
   const JsonValue* images = atlas->find("images");
   REQUIRE(images != nullptr);
   REQUIRE(images->size() == 1);

@@ -1,0 +1,71 @@
+// The conformal solves over the charts' connected pieces (src/proxy_charts.h, docs/subsystems/
+// atlas.md rule 4), on pieces made by hand (conformal_fixture.h): which map each piece keeps.
+
+#include "conformal_fixture.h"
+
+#include <doctest/doctest.h>
+
+#include <cmath>
+#include <cstring>
+
+using namespace engine;
+using namespace engine::atlas;
+
+namespace {
+
+template <class T>
+bool same_bytes(const Vector<T>& a, const Vector<T>& b) {
+  return a.size() == b.size() &&
+         (a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof(T)) == 0);
+}
+
+}  // namespace
+
+TEST_CASE("atlas: a piece keeps the projection or its own plane where the solve gives up") {
+  const fixture::MixedPieces pieces = fixture::mixed_pieces();
+  ProxyUvMesh solved = pieces.start;
+  const ConformalReport report = refine_conformal(pieces.mesh, solved);
+  MESSAGE(report.pieces << " pieces, the largest " << report.largest_piece << " triangles; "
+                        << report.pieces_projected << " kept their projection, "
+                        << report.pieces_flattened << " were flattened; " << report.work_ms
+                        << " ms of solves, the longest " << report.longest_ms);
+  CHECK(report.pieces == fixture::MixedPieces::k_pieces);
+  CHECK(report.largest_piece ==
+        2u * fixture::MixedPieces::k_largest_quads * fixture::MixedPieces::k_largest_quads);
+  CHECK(report.pieces_projected == 1);
+  CHECK(report.pieces_flattened == 1);
+  CHECK_FALSE(same_bytes(solved.uv, pieces.start.uv));
+  // Only the UVs move.
+  CHECK(same_bytes(solved.corners, pieces.start.corners));
+  CHECK(same_bytes(solved.uv_point, pieces.start.uv_point));
+  CHECK(same_bytes(solved.face_chart, pieces.start.face_chart));
+
+  // The tube: its start, only scaled (to the surface area, so by one factor in both directions).
+  const u32 across = fixture::MixedPieces::k_tube_columns;
+  const f32 scale = solved.uv[pieces.tube + across].x / pieces.start.uv[pieces.tube + across].x;
+  CHECK(scale > 0.5f);
+  CHECK(scale < 2.0f);
+  const u32 tube_vertices = (across + 1) * (fixture::MixedPieces::k_tube_rows + 1);
+  for (u32 k = 0; k < tube_vertices; ++k) {
+    const Vec2 from = pieces.start.uv[pieces.tube + k];
+    const Vec2 to = solved.uv[pieces.tube + k];
+    CHECK(std::fabs(to.x - from.x * scale) < 1.0e-4f);
+    CHECK(std::fabs(to.y - from.y * scale) < 1.0e-4f);
+  }
+
+  // The collapsed patch: a plane, so its UV area is its surface area. Doubled, both: 9 quads of
+  // sqrt(1 + 0.25) each.
+  f64 area = 0.0;
+  const u32 collapsed_corners =
+      fixture::MixedPieces::k_collapsed_quads * fixture::MixedPieces::k_collapsed_quads * 6u;
+  for (u32 k = 0; k < collapsed_corners; k += 3) {
+    const Vec2 a = solved.uv[solved.corners[pieces.collapsed_index + k]];
+    const Vec2 b = solved.uv[solved.corners[pieces.collapsed_index + k + 1]];
+    const Vec2 c = solved.uv[solved.corners[pieces.collapsed_index + k + 2]];
+    const f64 ax = static_cast<f64>(a.x);
+    const f64 ay = static_cast<f64>(a.y);
+    area += std::fabs((static_cast<f64>(b.x) - ax) * (static_cast<f64>(c.y) - ay) -
+                      (static_cast<f64>(c.x) - ax) * (static_cast<f64>(b.y) - ay));
+  }
+  CHECK(area == doctest::Approx(18.0 * std::sqrt(1.25)).epsilon(1.0e-5));
+}
