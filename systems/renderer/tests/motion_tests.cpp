@@ -28,6 +28,7 @@
 #include <systems/renderer/capture.h>
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/flora_poser.h>
+#include <systems/renderer/frame_places.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_renderer.h>
@@ -41,6 +42,7 @@
 #include <cstring>
 #include <fstream>
 #include <string>
+#include <type_traits>
 
 using namespace engine;
 using namespace engine::renderer;
@@ -793,6 +795,141 @@ void bar_matrices(const SkinnedBar& bar, f32 degrees, Vector<anim::JointMatrix>&
 }
 
 }  // namespace
+
+// ---- the frame's place (frame_places.h; renderer.md, "The frame's place"; R419, T383) ----------
+//
+// No device and no clock: the rule the race follows from, over every order of accepted and failed
+// recordings. A table a later frame reads takes its region from the place, so what is held here is
+// held for every such table at once; the device cases below hold that each table is in fact
+// addressed by it.
+
+// A frame slot is not a place: nothing makes one from an integer but `place_at`, by name.
+static_assert(!std::is_constructible_v<FramePlace, u32>);
+static_assert(!std::is_convertible_v<u32, FramePlace>);
+static_assert(!std::is_assignable_v<FramePlace&, u32>);
+static_assert(std::is_trivially_copyable_v<FramePlace> && sizeof(FramePlace) == sizeof(u32));
+
+namespace {
+
+// What a frame on the card was told to read: its own region, and last frame's where it reads one.
+struct OnCard {
+  u32 own = 0;
+  u32 last = 0;
+  bool reads_last = false;
+};
+
+// One run of `steps` recordings at `in_flight` frames in flight, recording r failing (recorded
+// and never submitted) where bit r of `fails` is set. Returns how many recordings wrote, on the
+// host, a region that a frame which could still be on the card was told to read, as its own or as
+// last frame's. `begin_frame` waits only for the frame that last had the slot, so the in_flight - 1
+// accepted recordings before this one may all be there; with failures between them that is more
+// frames than the card can hold, which only makes the rule stricter. `by_slot` takes the regions
+// the way they were taken before the place: the frame slot's, which moves on at every recording,
+// last frame's read whenever its slot was another.
+u32 rewritten_under_reader(u32 in_flight, u32 steps, u32 fails, bool by_slot) {
+  FramePlaces places;
+  places.reset(in_flight);
+  OnCard card[FramePlaces::k_places] = {};  // the accepted recordings, newest first
+  u32 flown = 0;
+  u32 faults = 0;
+  bool slot_any = false;
+  u32 slot_last = 0;
+  for (u32 r = 0; r < steps; ++r) {
+    const u32 slot = r % in_flight;
+    OnCard now;
+    if (by_slot) {
+      now.own = slot;
+      now.reads_last = slot_any && slot_last != slot;
+      now.last = slot_last;
+    } else {
+      FramePlace last;
+      now.own = places.write().index();
+      now.reads_last = places.previous(last);
+      now.last = last.index();
+    }
+    const u32 behind = flown < in_flight - 1 ? flown : in_flight - 1;
+    for (u32 b = 0; b < behind; ++b) {
+      if (now.own == card[b].own) ++faults;
+      if (card[b].reads_last && now.own == card[b].last) ++faults;
+    }
+    if (((fails >> r) & 1u) != 0) continue;  // never on the card: nothing was told to read it
+    for (u32 b = FramePlaces::k_places - 1; b > 0; --b)
+      card[b] = card[b - 1];
+    card[0] = now;
+    ++flown;
+    if (by_slot) {
+      slot_any = true;
+      slot_last = slot;
+    } else {
+      places.commit();
+    }
+  }
+  return faults;
+}
+
+}  // namespace
+
+TEST_CASE("frame places: no recording writes a region a frame on the card was told to read") {
+  constexpr u32 k_steps = 12;
+  for (u32 in_flight = 1; in_flight <= FramePlaces::k_places; ++in_flight) {
+    u32 faults = 0;
+    for (u32 fails = 0; fails < (1u << k_steps); ++fails)
+      faults += rewritten_under_reader(in_flight, k_steps, fails, false);
+    CAPTURE(in_flight);
+    CHECK(faults == 0u);
+  }
+  // The count has teeth: by frame slot the rule breaks at two frames in flight (T383, R419) and
+  // at three (the deform table's guard had no count), and cannot at one.
+  CHECK(rewritten_under_reader(1, k_steps, 0u, true) == 0u);
+  CHECK(rewritten_under_reader(2, k_steps, 0u, true) > 0u);
+  CHECK(rewritten_under_reader(3, k_steps, 0u, true) > 0u);
+}
+
+TEST_CASE("frame places: a failed recording is written again where it was and last frame's stays") {
+  FramePlaces places;
+  places.reset(2);
+  FramePlace last;
+  CHECK_FALSE(places.previous(last));  // no frame yet
+  const FramePlace a = places.write();
+  CHECK(a == place_at(0));
+  CHECK(places.write() == a);  // the same answer until the commit
+  places.commit();
+  REQUIRE(places.previous(last));
+  CHECK(last == a);
+  const FramePlace b = places.write();
+  CHECK_FALSE(b == a);
+  CHECK(FramePlaces::before(b) == a);
+  // B's recording fails, or the queue refuses it: no commit. The frame drawn after it writes B's
+  // place again, and last frame's is still A's, which nothing has written since A.
+  CHECK(places.write() == b);
+  REQUIRE(places.previous(last));
+  CHECK(last == a);
+  places.commit();
+  const FramePlace c = places.write();
+  CHECK_FALSE(c == a);
+  CHECK_FALSE(c == b);
+  CHECK(places.commits() == 2u);
+  REQUIRE(places.previous(last));
+  CHECK(last == b);
+
+  // As many frames in flight as places: last frame's place is never handed over.
+  places.reset(FramePlaces::k_places);
+  for (u32 k = 0; k < 2 * FramePlaces::k_places; ++k) {
+    CHECK_FALSE(places.previous(last));
+    places.commit();
+  }
+  // One frame in flight: no frame is on the card while another is recorded, so it always is.
+  places.reset(1);
+  CHECK_FALSE(places.previous(last));
+  places.commit();
+  CHECK(places.previous(last));
+  // A renderer made again starts again: nothing committed, the first place.
+  places.reset(2);
+  CHECK(places.commits() == 0u);
+  CHECK(places.frames_in_flight() == 2u);
+  CHECK_FALSE(places.previous(last));
+  CHECK(places.write() == place_at(0));
+}
 
 // A skinned actor walking: each frame its tip joint bends further and the instance takes a step,
 // under a still camera, so a pixel's motion is its bones' and its step's together. Three frames
