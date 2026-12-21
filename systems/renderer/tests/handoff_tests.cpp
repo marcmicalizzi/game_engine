@@ -271,6 +271,56 @@ TEST_CASE("renderer: an edge cell's share is a feathered line across its square 
   }
 }
 
+#if ENGINE_RENDERER_TESTS_FLORA
+// **G308 stage 2: the paint pool reads back each block as the sward laid it** (cluster_cull.h,
+// "the paint block"; sward-brush-paint.md, "Stage 2 as built"). Two blocks, an 8 x 8 and a 16 x 16
+// of hashed shares, laid for instances 1 and 3 of five: `gfx::paint_pool_share`, the pool pass's
+// mirror, gives `scene_gen::paint_block_share`'s value to the bit at every point of a grid over
+// and past each square, and `otherwise` for an instance the pool names no block for, one past its
+// table, a second block for one instance, and no pool at all.
+TEST_CASE("renderer: the paint pool gives each block's share to the bit, and none elsewhere") {
+  scene_gen::PaintBlock eight, sixteen, again;
+  eight.instance = 1;
+  eight.half_m = 0.5f;
+  eight.side = 8;
+  sixteen.instance = 3;
+  sixteen.half_m = 1.0f;
+  sixteen.side = 16;
+  u32 h = 0x9e3779b9u;
+  for (u32 t = 0; t < 256; ++t) {
+    h = h * 1664525u + 1013904223u;
+    eight.share[t] = static_cast<u8>(h >> 24);
+    sixteen.share[t] = static_cast<u8>(h >> 16);
+  }
+  again = eight;
+  again.share[0] = static_cast<u8>(eight.share[0] ^ 0xffu);
+  const scene_gen::PaintBlock blocks[3] = {eight, again, sixteen};
+  Vector<u32> pool;
+  paint_pool_words(std::span<const scene_gen::PaintBlock>(blocks, 3), 5, pool);
+  REQUIRE(pool.size() == 1u + 5u + gfx::paint_block_words(8) + gfx::paint_block_words(16));
+  CHECK(pool[0] == 5u);
+  u32 mismatched = 0;
+  for (const scene_gen::PaintBlock* block : {&eight, &sixteen}) {
+    for (i32 j = -12; j <= 12; ++j) {
+      for (i32 i = -12; i <= 12; ++i) {
+        const f32 x = static_cast<f32>(i) * block->half_m / 10.0f + 0.0137f;
+        const f32 z = static_cast<f32>(j) * block->half_m / 10.0f - 0.0091f;
+        const f32 want = scene_gen::paint_block_share(*block, x, z);
+        const f32 got = gfx::paint_pool_share(pool.data(), block->instance, x, z, -1.0f);
+        mismatched += std::bit_cast<u32>(want) != std::bit_cast<u32>(got) ? 1u : 0u;
+      }
+    }
+  }
+  CHECK(mismatched == 0u);
+  for (u32 index : {0u, 2u, 4u, 5u, 99u})
+    CHECK(gfx::paint_pool_share(pool.data(), index, 0.1f, 0.2f, 0.25f) == 0.25f);
+  CHECK(gfx::paint_pool_share(nullptr, 1, 0.1f, 0.2f, 0.25f) == 0.25f);
+  Vector<u32> none;
+  paint_pool_words({}, 5, none);
+  CHECK(none.empty());
+}
+#endif
+
 // **The band's width has no hidden limit** (G272): the width's bits hold 20.46 m (G278: ten bits
 // of 2 cm steps; eleven of centimetres before), so `renderer.flora.sward_fade_m` refuses a width
 // the word cannot hold (it took 100 m, and a band past the word's width was drawn narrower with no
@@ -427,9 +477,11 @@ struct FieldShot {
 // fill's), turned `yaw` about +y (G278's edge).
 // G301: `lift` the ground's rise past the cap on the read-whole patch, `culled` false with the
 // occlusion and the cone tests off.
+// G308: `block`, the read-whole patch's paint block (its `instance` set here).
 bool draw_field(const gfx::Device& device, const test::TempDir& tmp, bool streamed, u8 role,
                 u32 band, FieldShot& out, std::string& error, f32 yaw = 0.0f,
-                scene_gen::GroundSlope lift = {}, bool culled = true) {
+                scene_gen::GroundSlope lift = {}, bool culled = true,
+                const scene_gen::PaintBlock* block = nullptr) {
   SceneDesc desc;
   desc.meshes.push_back(tmp.file("sward.flora.json"));
   desc.ddc = tmp.file("ddc");
@@ -438,6 +490,10 @@ bool draw_field(const gfx::Device& device, const test::TempDir& tmp, bool stream
   if (!streamed) {
     desc.instances.push_back(patch(role, yaw));
     desc.instances.back().lift = lift;
+    if (block != nullptr) {
+      desc.paint_blocks.push_back(*block);
+      desc.paint_blocks.back().instance = 1;
+    }
   }
   SceneData data;
   if (!load_scene(desc, data, error)) return false;
@@ -676,6 +732,82 @@ TEST_CASE("renderer: an edge cell keeps the parts on its painted side, whole and
   CHECK(turned_left > laid_left);
   CHECK(turned_right < laid_right);
   CHECK(same_ids_of(streamed.frame, laid.frame));
+}
+
+// **G308 stage 2: a paint block keeps the parts by where the paint lies** (sward-brush-paint.md,
+// "Stage 2 as built"). The cooked patch with no role, read whole with a block of 8 x 8 shares that
+// is full past a line along its +x and none short of it, its code the block's mean (as the sward
+// writes it): the eye looks down -z, so unturned the block keeps the picture's right half and drops
+// its left, and turned half a turn the other way. The line moved a quarter of the patch to +x keeps
+// less of the right half (the line's place, not only its side). With no pool (the same patch
+// streamed, whose tail has none) the band's code alone is read: it draws what the even code draws.
+TEST_CASE("renderer: a paint block keeps the parts by the paint's place in the patch (G308)") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  const test::TempDir tmp("renderer_handoff_block");
+  REQUIRE(tmp.ok());
+  REQUIRE(write_text(tmp.file("sward.flora.json"), k_sward));
+  std::string error;
+  // Full where a texel's centre is past `line` metres along the patch's x, none short of it.
+  const auto block_past = [](f32 line) {
+    scene_gen::PaintBlock block;
+    block.half_m = 0.5f;
+    block.side = 8;
+    for (u32 j = 0; j < 8; ++j)
+      for (u32 i = 0; i < 8; ++i)
+        block.share[8 * j + i] =
+            static_cast<u8>((static_cast<f32>(i) + 0.5f) * 0.125f - 0.5f > line ? 255 : 0);
+    return block;
+  };
+  const scene_gen::PaintBlock middle = block_past(0.0f);
+  const scene_gen::PaintBlock quarter = block_past(0.25f);
+  const u8 half_code = static_cast<u8>(16u << scene_gen::k_handoff_thin_shift);  // 15/31 kept
+  FieldShot even;
+  if (!draw_field(gpu.device, tmp, false, half_code, 0, even, error)) {
+    MESSAGE("field not drawn here: " << error);
+    return;
+  }
+  FieldShot laid, turned, moved, streamed;
+  REQUIRE_MESSAGE(draw_field(gpu.device, tmp, false, half_code, 0, laid, error, 0.0f, {}, true,
+                             &middle),
+                  error);
+  REQUIRE_MESSAGE(draw_field(gpu.device, tmp, false, half_code, 0, turned, error, 3.14159265f, {},
+                             true, &middle),
+                  error);
+  REQUIRE_MESSAGE(draw_field(gpu.device, tmp, false, half_code, 0, moved, error, 0.0f, {}, true,
+                             &quarter),
+                  error);
+  REQUIRE_MESSAGE(draw_field(gpu.device, tmp, true, half_code, 0, streamed, error), error);
+  const auto halves = [](const FieldShot& shot, u32& left, u32& right) {
+    left = right = 0;
+    for (u32 y = 0; y < k_field_height; ++y) {
+      for (u32 x = 0; x < k_field_width; ++x) {
+        if (shot.frame.ids[(u64{y} * k_field_width + x) * k_id_words] != 1u) continue;
+        (x < k_field_width / 2 ? left : right) += 1;
+      }
+    }
+  };
+  u32 even_left = 0, even_right = 0, laid_left = 0, laid_right = 0, turned_left = 0,
+      turned_right = 0, moved_left = 0, moved_right = 0;
+  halves(even, even_left, even_right);
+  halves(laid, laid_left, laid_right);
+  halves(turned, turned_left, turned_right);
+  halves(moved, moved_left, moved_right);
+  MESSAGE("the patch's pixels, left and right: evenly at code 16 "
+          << even_left << ", " << even_right << "; the block " << laid_left << ", " << laid_right
+          << "; turned " << turned_left << ", " << turned_right << "; its line moved "
+          << moved_left << ", " << moved_right);
+  REQUIRE(even.patch_pixels > 200);
+  CHECK(laid_right > even_right);
+  CHECK(laid_left < even_left);
+  CHECK(turned_left > laid_left);
+  CHECK(turned_right < laid_right);
+  CHECK(moved_right < laid_right);
+  CHECK(moved_left <= laid_left);
+  CHECK(same_ids_of(streamed.frame, even.frame));
 }
 
 namespace {

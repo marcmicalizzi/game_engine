@@ -7497,6 +7497,22 @@ tail as a whole is 15,373,825 pairs against 15,382,329; no tile was withheld at 
 placements of the outermost ring against 884). The defaults (25 m, 8 m) were kept: the walk's
 frames read as blades well past the band and show no line where the band lies.
 
+**A paint block keeps a part by where the paint lies** (G308 stage 2, 2026-12-20;
+[brush paint](../experiments/sward-brush-paint.md#stage-2-as-built)). A sward patch whose paint is
+uneven across its square hands a block of shares (`scene_gen::PaintBlock`), and the load lays a
+read-whole scene's blocks out as one buffer of words, the **paint pool** (`paint_pool_words`; the
+count, a word an instance naming its block's offset, then the blocks), whose address rides in every
+field record's `DeformDesc::weights`, a word a field record never uses for morphs (the per-frame
+table's morph weights skip field records for that reason). The pool pass and the cull's keep read
+the share at a part's root from the block (`gfx::paint_pool_share`, scene.slang's
+`paint_pool_share`, `field_part_density`) in place of the band's even share, so the cull still
+drops only what the pool collapses. A patch with a block carries the block's mean as its thinning
+code, one at least, which is what every reader without the block draws: the resolve's canopy
+attenuation (its params are not this row's), the far field's rest test (a thinned patch never
+rests), and a streamed tail, which has no pool yet. With no block the pool is never made and the
+word stays 0, so a scene without one runs the instructions it ran, one test of a zero word a part
+more.
+
 ### The far field at rest
 
 Roadmap R152 (2026-11-13). **Past `renderer.flora.field_rest_m` (120 m) a field does not sway, takes

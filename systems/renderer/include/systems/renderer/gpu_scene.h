@@ -2500,6 +2500,7 @@ class GpuScene {
   gfx::FloraFieldFrame field_last_;  // the last frame's field block, for the census
   TrailState trail_;                 // the walker's trail (W222; trail_field.h)
   gfx::BufferResource flora_field_parts_;
+  gfx::BufferResource paint_pool_;  // G308: the load's paint blocks (`paint_pool_words`), or none
   bool flora_field_ = false;
   bool flora_tail_parts_ = false;  // the tail may name a mesh posed by parts: it reserves room
   Vector<u32> mesh_policy_;
