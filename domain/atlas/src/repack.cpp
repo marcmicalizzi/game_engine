@@ -130,6 +130,7 @@ struct Group {
   u32 resolution = 0;
   const RepackOptions* options = nullptr;
   const assets::MeshData* mesh = nullptr;
+  jobs::JobSystem* pool = nullptr;  // for the conformal solves inside the charting; may be null
   // xatlas's answer
   Vector<u32> vertex_source;  // per new vertex: the mesh vertex it copies
   Vector<Vec2> uv;            // per new vertex: its UV in 0..1, rounded to half floats
@@ -291,7 +292,7 @@ void chart_group(void* data) {
   if (use_proxy) {
     std::string message;
     const f32 chart_cost = static_cast<f32>(g.options->max_chart_cost_milli) / 1000.0f;
-    if (!proxy_uv_mesh(points, g.options->proxy_triangles, chart_cost, proxy, message)) {
+    if (!proxy_uv_mesh(points, g.options->proxy_triangles, chart_cost, g.pool, proxy, message)) {
       g.error = "material " + std::to_string(g.material) + ": " + message;
       xatlas::Destroy(atlas);
       return;
@@ -773,6 +774,7 @@ bool repack_atlas(assets::MeshData& mesh, std::string_view source_dir, const Rep
                               options.max_resolution);
     g.options = &options;
     g.mesh = &mesh;
+    g.pool = pool;
     g.report.material = static_cast<i32>(m);
     g.bakes = std::move(bakes);
     for (const assets::Primitive& p : mesh.primitives) {

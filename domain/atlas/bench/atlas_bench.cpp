@@ -3,16 +3,21 @@
 // proxy, the transfer and these solves; here the solves stand alone, on patches made by hand, so a
 // change to them is measured without a prop and without the other two.
 //
-//   atlas.conformal.even        32 pieces of 1,152 triangles each.
-//   atlas.conformal.one_large   one piece of 18,432 triangles and 16 of 1,152: the same number of
-//                               triangles, half of them in one solve, which is nearer a boulder's
-//                               shape (E10's sandstone has 22 proxy charts).
+//   atlas.conformal.even/<workers>        32 pieces of 1,152 triangles each.
+//   atlas.conformal.one_large/<workers>   one piece of 18,432 triangles and 16 of 1,152: the same
+//                                         number of triangles, half of them in one solve, which is
+//                                         nearer a boulder's shape (E10's sandstone has 22 proxy
+//                                         charts). What the jobs cannot split shows here.
 //
-// Items are triangles. An iteration starts from the same UVs: they are put back outside the timing.
-// A smoke run's patches are 4 and 16 quads a side.
+// 0 workers is no pool: the solves one after the other on the calling thread. A pool's caller works
+// too, so 1 is two threads. Items are triangles. An iteration starts from the same UVs: they are
+// put back outside the timing. A smoke run's patches are 4 and 16 quads a side.
 #include "../tests/conformal_fixture.h"
 
+#include <core/jobs/job_system.h>
 #include <foundation/bench/bench.h>
+
+#include <memory>
 
 using namespace engine;
 using namespace engine::atlas;
@@ -36,12 +41,19 @@ Pieces make_pieces(u32 large, u32 count) {
 }
 
 void solve(bench::State& state, const Pieces& pieces) {
+  std::unique_ptr<jobs::JobSystem> pool;
+  if (state.arg() > 0) {
+    jobs::JobSystemConfig config;
+    config.performance_workers = static_cast<u32>(state.arg());
+    config.efficiency_workers = 1;
+    pool = std::make_unique<jobs::JobSystem>(config);
+  }
   ProxyUvMesh charts = pieces.start;
   while (state.keep_running()) {
     state.pause_timing();
     charts.uv = pieces.start.uv;
     state.resume_timing();
-    const ConformalReport report = refine_conformal(pieces.mesh, charts);
+    const ConformalReport report = refine_conformal(pieces.mesh, pool.get(), charts);
     bench::keep(report.pieces);
   }
   state.set_items(pieces.mesh.triangle_count());
@@ -49,8 +61,10 @@ void solve(bench::State& state, const Pieces& pieces) {
 
 }  // namespace
 
-ENGINE_BENCH(conformal_even, "atlas.conformal.even") { solve(state, make_pieces(0, 32)); }
+ENGINE_BENCH_ARGS(conformal_even, "atlas.conformal.even", 0, 1, 8) {
+  solve(state, make_pieces(0, 32));
+}
 
-ENGINE_BENCH(conformal_one_large, "atlas.conformal.one_large") {
+ENGINE_BENCH_ARGS(conformal_one_large, "atlas.conformal.one_large", 0, 1, 8) {
   solve(state, make_pieces(1, 16));
 }

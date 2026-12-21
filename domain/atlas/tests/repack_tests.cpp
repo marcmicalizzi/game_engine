@@ -229,6 +229,69 @@ TEST_CASE("atlas: the repack is the same bytes on any number of threads") {
   }
 }
 
+// Jobs inside jobs (G22): each material's charting is a job, and the conformal solves inside it are
+// jobs of the same pool, so a material waits for its pieces on a worker, and that wait may run
+// another material's charting. Three materials, one after the other with no pool, against three at
+// once on pools smaller and larger than there are materials.
+TEST_CASE("atlas: several materials solved at once are the same bytes as one after the other") {
+  u32 islands = 0;
+  u32 seams = 0;
+  const assets::MeshData torus = shredded_mesh(islands, seams);
+  assets::MeshData source;
+  source.images = torus.images;
+  const f32 squash[3] = {1.0f, 0.8f, 1.25f};  // three shapes, so no two materials' solves agree
+  for (u32 m = 0; m < 3; ++m) {
+    const u32 base = source.positions.size();
+    const u32 first = source.indices.size();
+    for (u32 v = 0; v < torus.positions.size(); ++v) {
+      const Vec3 p = torus.positions[v];
+      source.positions.push_back(Vec3{p.x, p.y, p.z * squash[m]});
+      source.normals.push_back(torus.normals[v]);
+      source.uvs.push_back(torus.uvs[v]);
+    }
+    for (const u32 i : torus.indices)
+      source.indices.push_back(base + i);
+    source.primitives.push_back(
+        assets::Primitive{first, torus.indices.size(), static_cast<i32>(m), -1});
+    source.materials.push_back(torus.materials[0]);
+  }
+
+  assets::MeshData serial = source;
+  RepackReport report;
+  std::string error;
+  REQUIRE_MESSAGE(repack_atlas(serial, "", RepackOptions{}, nullptr, report, &error), error);
+  REQUIRE(report.materials_repacked == 3);
+  REQUIRE(report.materials.size() == 3);
+  for (const RepackedMaterial& m : report.materials)
+    CHECK(m.pieces > 1);  // or there is nothing to share out
+  for (const u32 workers : {1u, 2u, 8u}) {
+    CAPTURE(workers);
+    jobs::JobSystemConfig config;
+    config.performance_workers = workers;
+    config.efficiency_workers = 1;
+    config.pin_threads = false;
+    jobs::JobSystem pool(config);
+    assets::MeshData parallel = source;
+    RepackReport parallel_report;
+    REQUIRE_MESSAGE(repack_atlas(parallel, "", RepackOptions{}, &pool, parallel_report, &error),
+                    error);
+    CHECK(same_mesh(serial, parallel));
+    REQUIRE(parallel_report.materials.size() == 3);
+    for (u32 m = 0; m < 3; ++m) {
+      const RepackedMaterial& one = report.materials[m];
+      const RepackedMaterial& many = parallel_report.materials[m];
+      CAPTURE(m);
+      CHECK(many.material == one.material);
+      CHECK(many.charts == one.charts);
+      CHECK(many.pieces == one.pieces);
+      CHECK(many.largest_piece == one.largest_piece);
+      CHECK(many.folded_triangles == one.folded_triangles);
+      // What holds of the times on any pool: a piece's solve lies inside the stage.
+      CHECK(many.conformal_longest_ms <= many.conformal_ms);
+    }
+  }
+}
+
 // The split of the charting time (G22). Every part is an interval of its own inside the whole it is
 // a part of, so the sums hold however loaded the machine is; what the parts are is not asserted.
 TEST_CASE("atlas: the report's times are parts of the whole they are reported in") {

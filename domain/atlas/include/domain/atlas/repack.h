@@ -42,8 +42,10 @@
 //
 // Determinism. The output is a function of the mesh, the images and the options: xatlas is built
 // single-threaded (cmake/EngineAtlas.cmake), the materials' charting and packing run as jobs whose
-// results are merged in material order, and the rebake's rows are independent pure functions of
-// the source image and the triangles. A `pool` of any size, or none, gives the same bytes.
+// results are merged in material order, the conformal solves inside a material's charting are a job
+// a connected piece, each moving its own vertices alone, and the rebake's rows are independent pure
+// functions of the source image and the triangles. A `pool` of any size, or none, gives the same
+// bytes.
 
 #include <core/base/types.h>
 #include <core/containers/vector.h>
@@ -149,8 +151,9 @@ struct RepackedMaterial {
   f64 proxy_ms = 0.0;      // simplifying the mesh, and xatlas on the proxy
   f64 transfer_ms = 0.0;   // the proxy's charts carried onto every triangle and point
   f64 conformal_ms = 0.0;  // the pieces' least-squares conformal solves
-  // The solves themselves: every piece's time summed, and the longest one's, which is the least
-  // `conformal_ms` can come to however the pieces are shared out.
+  // The solves themselves: every piece's time summed, over all the threads that took one, and the
+  // longest one's, which is the least `conformal_ms` can come to on any pool. A pool shared with
+  // other work can lengthen `conformal_ms`: the wait at its end may run another material's job.
   f64 conformal_work_ms = 0.0;
   f64 conformal_longest_ms = 0.0;
 };

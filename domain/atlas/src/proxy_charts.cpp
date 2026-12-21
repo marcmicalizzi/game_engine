@@ -13,7 +13,8 @@
 // its UVs by projection onto them.
 //
 // Everything below is a function of the input alone: sorts break ties on indices, the grid is
-// walked in a fixed order, and xatlas runs single-threaded (cmake/EngineAtlas.cmake).
+// walked in a fixed order, and xatlas runs single-threaded (cmake/EngineAtlas.cmake). The conformal
+// solves run as jobs, a connected piece each, and a piece reads and writes its own vertices alone.
 
 #include "proxy_charts.h"
 
@@ -549,7 +550,8 @@ struct Piece {
 // One piece parameterized again by `conformal_map` from the UVs it has, and scaled so its UV area
 // is its surface area — the packer scales every chart by one texel density, so the pieces have to
 // agree on what a unit is. Reads and writes `out.uv` and `local` at the piece's own UV vertices
-// alone, and a UV vertex is in one piece.
+// alone, and a UV vertex is in one piece, so pieces are solved at once on several threads; every
+// scratch array is the call's own.
 void refine_piece(const PointMesh& mesh, const Vector<PieceTriangle>& piece_triangles,
                   Vector<u32>& local, ProxyUvMesh& out, Piece& piece) {
   const i64 start = time::monotonic_ns();
@@ -613,7 +615,7 @@ void refine_piece(const PointMesh& mesh, const Vector<PieceTriangle>& piece_tria
 
 }  // namespace
 
-ConformalReport refine_conformal(const PointMesh& mesh, ProxyUvMesh& out) {
+ConformalReport refine_conformal(const PointMesh& mesh, jobs::JobSystem* pool, ProxyUvMesh& out) {
   const u32 vertices = out.uv.size();
   const u32 triangles = out.corners.size() / 3;
   Vector<u32> parent(vertices);
@@ -648,8 +650,28 @@ ConformalReport refine_conformal(const PointMesh& mesh, ProxyUvMesh& out) {
   // Each UV vertex's place in its piece's own arrays. One array for all of them: a vertex is in
   // one piece, so no piece reads another's entries and none has to be put back.
   Vector<u32> local(vertices, ~0u);
-  for (Piece& piece : pieces)
-    refine_piece(mesh, piece_triangles, local, out, piece);
+  if (pool != nullptr && pieces.size() > 1) {
+    // The largest first, since a solve costs more than its share of the triangles and the stage
+    // ends with its longest: begun last, it would run alone. Which thread takes a piece, and when,
+    // moves no byte.
+    Vector<u32> order(pieces.size());
+    for (u32 i = 0; i < pieces.size(); ++i)
+      order[i] = i;
+    std::sort(order.begin(), order.end(), [&pieces](u32 x, u32 y) {
+      const u32 size_x = pieces[x].end - pieces[x].first;
+      const u32 size_y = pieces[y].end - pieces[y].first;
+      if (size_x != size_y) return size_x > size_y;
+      return x < y;
+    });
+    pool->parallel_for(jobs::Pool::Performance, pieces.size(), 1, [&](u32 begin, u32 end) {
+      for (u32 k = begin; k < end; ++k)
+        refine_piece(mesh, piece_triangles, local, out, pieces[order[k]]);
+    });
+  } else {
+    for (Piece& piece : pieces)
+      refine_piece(mesh, piece_triangles, local, out, piece);
+  }
+  // Summed in the pieces' own order, whichever finished first.
   ConformalReport report;
   report.pieces = pieces.size();
   for (const Piece& piece : pieces) {
@@ -663,7 +685,7 @@ ConformalReport refine_conformal(const PointMesh& mesh, ProxyUvMesh& out) {
 }
 
 bool proxy_uv_mesh(const PointMesh& mesh, u32 target_triangles, f32 max_chart_cost,
-                   ProxyUvMesh& out, std::string& error) {
+                   jobs::JobSystem* pool, ProxyUvMesh& out, std::string& error) {
   out = ProxyUvMesh{};
   const i64 proxy_start = time::monotonic_ns();
   const u32 triangles = mesh.triangle_count();
@@ -1004,7 +1026,7 @@ bool proxy_uv_mesh(const PointMesh& mesh, u32 target_triangles, f32 max_chart_co
   // are.
   out.transfer_ms = ms_since(transfer_start);
   const i64 conformal_start = time::monotonic_ns();
-  out.conformal = refine_conformal(mesh, out);
+  out.conformal = refine_conformal(mesh, pool, out);
   out.conformal_ms = ms_since(conformal_start);
 
   // The folds that are left, counted against each chart's own winding (the sign of its UV area).

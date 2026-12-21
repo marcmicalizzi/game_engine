@@ -1,7 +1,10 @@
 // The conformal solves over the charts' connected pieces (src/proxy_charts.h, docs/subsystems/
-// atlas.md rule 4), on pieces made by hand (conformal_fixture.h): which map each piece keeps.
+// atlas.md rule 4), on pieces made by hand (conformal_fixture.h): which map each piece keeps, and
+// that the pool they are solved on moves no byte.
 
 #include "conformal_fixture.h"
+
+#include <core/jobs/job_system.h>
 
 #include <doctest/doctest.h>
 
@@ -24,7 +27,7 @@ bool same_bytes(const Vector<T>& a, const Vector<T>& b) {
 TEST_CASE("atlas: a piece keeps the projection or its own plane where the solve gives up") {
   const fixture::MixedPieces pieces = fixture::mixed_pieces();
   ProxyUvMesh solved = pieces.start;
-  const ConformalReport report = refine_conformal(pieces.mesh, solved);
+  const ConformalReport report = refine_conformal(pieces.mesh, nullptr, solved);
   MESSAGE(report.pieces << " pieces, the largest " << report.largest_piece << " triangles; "
                         << report.pieces_projected << " kept their projection, "
                         << report.pieces_flattened << " were flattened; " << report.work_ms
@@ -68,4 +71,32 @@ TEST_CASE("atlas: a piece keeps the projection or its own plane where the solve 
                       (static_cast<f64>(c.x) - ax) * (static_cast<f64>(b.y) - ay));
   }
   CHECK(area == doctest::Approx(18.0 * std::sqrt(1.25)).epsilon(1.0e-5));
+}
+
+// A piece is a job, taken largest first by whichever thread is free; without a pool the pieces are
+// solved one after the other in their own order, which is what the step did before there were jobs.
+// Each pool is asked three times, since which thread takes which piece differs from run to run.
+TEST_CASE("atlas: the pieces' solves are the same bytes on any number of threads") {
+  const fixture::MixedPieces pieces = fixture::mixed_pieces();
+  ProxyUvMesh serial = pieces.start;
+  const ConformalReport one = refine_conformal(pieces.mesh, nullptr, serial);
+  REQUIRE_FALSE(same_bytes(serial.uv, pieces.start.uv));
+  for (const u32 workers : {1u, 2u, 8u}) {
+    CAPTURE(workers);
+    jobs::JobSystemConfig config;
+    config.performance_workers = workers;
+    config.efficiency_workers = 1;
+    config.pin_threads = false;
+    jobs::JobSystem pool(config);
+    for (u32 run = 0; run < 3; ++run) {
+      CAPTURE(run);
+      ProxyUvMesh parallel = pieces.start;
+      const ConformalReport many = refine_conformal(pieces.mesh, &pool, parallel);
+      CHECK(same_bytes(parallel.uv, serial.uv));
+      CHECK(many.pieces == one.pieces);
+      CHECK(many.largest_piece == one.largest_piece);
+      CHECK(many.pieces_projected == one.pieces_projected);
+      CHECK(many.pieces_flattened == one.pieces_flattened);
+    }
+  }
 }
