@@ -256,7 +256,9 @@ struct ResolveParams {
   uint eye_water_flags;
   float eye_water_depth_m;
   uint eye_water_pad0;
-  uint eye_water_pad1;
+  // The scene's terrain mesh plus one, 0 for none (gfx::ResolveParams::water_ground_mesh; W369):
+  // the traced refraction's ground test (water_refract.slang).
+  uint water_ground_mesh;
 #endif
 };
 // gfx::k_max_light_cap_rays: the most `light_cap_rays` names, the ranking's registers (R213).

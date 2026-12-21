@@ -640,6 +640,16 @@ class GpuScene {
     return water_shore_count_ != 0 ? water_shores_.address : 0u;
   }
   u32 water_shore_count() const noexcept { return water_shore_count_; }
+  // **The scene's own ground, for the traced refraction** (W369; water.md, "What is under the
+  // water"): its terrain mesh plus one, 0 without a terrain (`gfx::water_ground_word`) — what
+  // `ResolveParams::water_ground_mesh` carries. The shore records' and the live grids' own
+  // `terrain_mesh` are taken from the same two fields, so the three never disagree; this one is
+  // there in a scene with neither record.
+  u32 water_ground_mesh() const noexcept {
+    const bool ground = data_ != nullptr && data_->terrain.enabled &&
+                        data_->terrain_mesh < data_->parts.size();
+    return gfx::water_ground_word(ground ? data_->terrain_mesh : 0xffffffffu);
+  }
   // The water reflects the scene (R129; water_reflect.h): the plane a frame's mirrored caster
   // volume is fit to — the open body's level when the scene has one, else the level of the body
   // nearest `eye` (the distance from the eye to the body's depth map's square, or to its instance's
