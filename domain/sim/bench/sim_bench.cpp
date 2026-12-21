@@ -214,6 +214,10 @@ ENGINE_BENCH_ARGS(tiers_assign, "sim.tiers.assign", 0, 1, 4, 8) {
 
   Vector<TierChange> changes;
   changes.reserve(k_entities);
+  // The first pass, untimed: it moves most of the population off the tier it starts at and sorts
+  // the candidates of that, and the body runs once a repeat, so inside the loop every repeat would
+  // spread one such pass over its iterations. What is timed is the settled pass.
+  assignment.assign_tiers(input, observers, params, changes);
   while (state.keep_running()) {
     changes.clear();
     const TierStats stats = assignment.assign_tiers(input, observers, params, changes);
@@ -278,7 +282,7 @@ ENGINE_BENCH(tiers_bands, "sim.tiers.bands") {
 // The serial tail over a settled population. The pass with nobody watching writes one constant a
 // score, and with two tiers a band is one comparison every entity answers alike, so what is left is
 // the candidate walk and those two: an upper bound on the walk. No entity changes tier, here or in
-// `sim.tiers.assign` after its first pass, so no row times the sorts.
+// `sim.tiers.assign` after the pass it runs untimed, so no row times the sorts.
 ENGINE_BENCH(tiers_tail, "sim.tiers.tail") {
   Vector<WorldPos> positions;
   Vector<f32> importance;
