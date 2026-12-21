@@ -49,6 +49,7 @@
 #include <domain/gfx/cluster_acceleration.h>
 #include <domain/gfx/cluster_cull.h>
 #include <domain/gfx/flora_motion.h>
+#include <domain/scene_gen/scene_gen.h>
 
 #include <span>
 #include <string_view>
@@ -121,6 +122,11 @@ bool flora_motion_tunable() noexcept;
 // form still does.
 bool flora_tail_tunable() noexcept;
 f32 flora_sway_m_tunable() noexcept;
+// `renderer.flora.still_rings` (R413; renderer.md, "What a ring's sway costs"): a mask over the
+// tail's rings, bit r for ring r, whose trees are placed rigid — no record, no pose, no pool block —
+// at the padding their sway would give them, so the cull chooses over them what it chose; 0, the
+// default, sways every ring the rules sway. A measurement's lever, read when a tile is written.
+u32 flora_still_rings_tunable() noexcept;
 // `renderer.flora.padding_records` (W154-2): the swaying instances' records a step of the padding
 // ladder rewrites in one frame, at least 1.
 u32 flora_padding_records_tunable() noexcept;
@@ -508,5 +514,14 @@ f32 flora_lean_on_curve(
 f32 flora_padding_at_load(const FloraMesh& mesh, std::span<const Vec3> vertices,
                           std::span<const geometry::ClusterFileMotionVertex> motion,
                           f32 load) noexcept;
+
+// **The scene's paint pool** (G308 stage 2; gfx/cluster_cull.h, "the paint block"): the words the
+// GPU scene uploads for `blocks` (`SceneData::paint_blocks`, in their instances' order) over a
+// scene of `instance_count` instances — the count, a word an instance (0, or its block's word
+// offset), then the blocks, header and texels four to a word — which `gfx::paint_pool_share` and
+// scene.slang's read. A block naming an instance past the count, or a second block for one, is
+// left out. Empty `out` when no block is laid: the scene has no pool.
+void paint_pool_words(std::span<const scene_gen::PaintBlock> blocks, u32 instance_count,
+                      Vector<u32>& out);
 
 }  // namespace engine::renderer

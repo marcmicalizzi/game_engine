@@ -529,6 +529,8 @@ struct LiveSample {
   double slope_x = 0.0;
   double slope_z = 0.0;
   double surface = 0.0;  // the water's surface, in the body's frame (the level's offset added)
+  double bed = 0.0;      // the state's bed, bilinear, in the body's frame (W374)
+  double share = 0.0;    // the bilinear weight of the four cells that hold water (W374)
   bool wet = false;
   bool inside = false;
 };
@@ -650,14 +652,31 @@ inline LiveSample live_sample(const gfx::WaterLiveGrid& g, const float* h, const
   o.slope_z = mean(along_z, facet_z);
   o.surface = static_cast<double>(g.level_offset) + bilinear(level);
   o.depth = std::max(bilinear(level) - bilinear(bed), 0.0);
+  o.bed = static_cast<double>(g.level_offset) + bilinear(bed);
+  for (u32 i = 0; i < 4; ++i)
+    o.share += w[i] ? weight[i] : 0.0;
   return o;
 }
 
-// `water_live_wetness`'s depth at a ground point of height `y` in the body's frame: the water's
-// surface over the point, so a bank above the water beside it reads none and the waterline is
-// where the level meets the ground.
+// `k_live_drawn_m`: how far the drawn ground may stand from the state's bed and be taken for it
+// (W374, 2026-12-20).
+inline constexpr double k_live_drawn_m = 0.05;
+// `water_live_wetness`'s depth at a ground point of height `y` in the body's frame, operation for
+// operation (W374): the water's surface over the point's height lowered toward the bed by the
+// share times sign(d) max(min(|d|, 2k - |d|), 0), d its height over the bed and k
+// `k_live_drawn_m`, written as a clamp of d to that reach. Where all four cells hold water, ground
+// within k of the bed reads the state's own depth (relief the bed does not have draws under the
+// sheet there, the cost of the mend); from k to 2k the lowering fades; ground past 2k is read at
+// its own height, relief the water stops at. At a dry centre the share is 0: the surface over the
+// point's own height, so a bank above the water beside it reads none and the waterline is where
+// the level meets the ground.
 inline double live_depth(const LiveSample& a, double y) {
-  return a.wet ? std::max(a.surface - y, 0.0) : 0.0;
+  if (!a.wet) return 0.0;
+  const double rise = y - a.bed;
+  const double reach =
+      std::max(std::min(std::abs(rise), 2.0 * k_live_drawn_m - std::abs(rise)), 0.0);
+  const double drawn = a.share * std::clamp(rise, -reach, reach);
+  return std::max(a.surface - (y - drawn), 0.0);
 }
 // Whether the ground draws the body's sheet: only when the grid names a water material.
 inline bool live_sheets(const gfx::WaterLiveGrid& g) { return g.material != 0xffffffffu; }

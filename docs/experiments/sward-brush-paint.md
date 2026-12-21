@@ -339,10 +339,10 @@ over the texel centres, clamped to the block. Its `gfx` mirror is stage 2's.
 
 Only a tile call hands blocks. The whole read outside a streamed world (the generator's `expand`)
 appends each tile's instances and carries no block until stage 2 gives the blocks a reader (said
-2026-12-20).
+2026-12-20; stage 2 carries them, below).
 
-No renderer reads a block yet. With the switch on, an uneven cell would draw its class over the
-whole patch, so the switch stays off until stage 2.
+At stage 1 no renderer read a block. With the switch on, an uneven cell would have drawn its class
+over the whole patch, so the switch stayed off; stage 2's reasons for keeping it off are below.
 
 The page's answered defaults belong to the later stages, which build the strokes and the cards.
 Those defaults are a painted edge that fades over 25 cm with the ragged outline on, and the ragged
@@ -370,6 +370,73 @@ Still owed:
 - a 2 m cell's case;
 - the drawn density's 1 m harmonic;
 - the blocks' bytes held equal across the three compilers.
+
+### Stage 2 as built
+
+2026-12-20: the renderer reads a block, for a scene read whole. Still behind `paint_blocks`, off.
+
+**Where the block rides.** The page left two places open: a seventh address in `MorphParams`, or a
+block of its own. Neither was needed. A field mesh's deform record (`k_deform_flora_field`) carries
+no morph channel, so its `DeformDesc::weights` word is free, and both readers already hold the
+record: the pool pass poses from it, and the cull's keep (G285) reads the same records through
+`CullParams::field_deform`. So the scene's blocks are one buffer, the **paint pool**, and its
+address is written into every field record's `weights`. `CullParams`, `DeformParams`, `MorphParams`
+and `InstanceDesc` are unchanged. The morph setup (`GpuScene::create_morph`) and the per-frame
+deform table, which write every record's morph weights, skip field records, so the address is never
+overwritten.
+
+**The pool.** A word of count, then a word an instance (0, or the word offset of its block), then
+the blocks: the side, the half-extent's bits, and the shares four to a word
+(`renderer::paint_pool_words`). The pool is indexed by the instance's place in the scene, which the
+pool pass has from its visible entry and the cull from its pair. `gfx::paint_pool_share` is its CPU
+mirror and equals `scene_gen::paint_block_share` to the bit (`handoff_tests.cpp`).
+
+**The keep.** `field_part_density` (field_rest.slang) reads the block's share at a part's root
+where the pool lays the instance one, and the band's share otherwise. Both `field_part_kept` (the
+pool) and `field_part_kept_within` (the cull) take it, so the cull still drops only parts the pool
+collapses. The bilinear adds about 24 ulps between the two pipelines, which the keep's slack covers
+(the bound is in field_rest.slang).
+
+**The band's code is the block's mean.** A patch with a block now carries the block's mean share
+as its thinning code (one at least, short of the code that draws nothing). Stage 1 drew it
+unthinned. The code is what a reader without the block draws:
+- the resolve's canopy attenuation (`ResolveParams` was not this row's to change);
+- the far field's rest test, which never rests a thinned patch, so a block's patch is always posed;
+- a streamed tile, whose blocks have no pool yet.
+
+So a block that has not reached the renderer degrades to its cell's even mean, and never to the
+densest class drawn whole.
+
+**The card's own block (G279 closed on the CPU).** In the inner ring, a block's card has a block of
+its own, in its own frame (the free turn). Each texel is the near form's block read where that
+texel's centre stands in the near form's frame, and the card's code is its own block's mean. The
+cards' blocks follow every near form's, in the instances' order.
+
+**The whole read carries blocks.** `expand` appends each tile's blocks, renamed by the patch's
+place in the whole list (the second reader's finding on stage 1). The load renames them again by
+the loaded instance, after the authored streaming's set and the content classes' omissions.
+
+**Why the switch stays off.** The forest and the walked meadow are streamed. A streamed tile's
+blocks reach no pool yet, so their uneven cells thin evenly to the mean, not along G278's coded
+line. Switched on, a streamed meadow's edges would be coarser than today's.
+
+**What is not built.**
+- The tail's pool: a block per tail slot, written with the slot (`GpuScene`'s tail writes).
+- The 25 cm fade and the ragged outline: the strokes' (stage 3). A block from the lattice lays the
+  lattice's ramp.
+- Ring 1's posed cards, 30 to 80 m: stage 5.
+- The resolve's canopy read of the block.
+
+**What holds it.**
+- `handoff_tests.cpp`, no driver: the pool's share equals `scene_gen::paint_block_share` to the
+  bit, for 8 x 8 and 16 x 16 blocks, and gives the band's share for an instance with no block, past
+  the table, and with no pool.
+- `handoff_tests.cpp`, with a driver: a block that is full past a line keeps the right half of the
+  picture and drops the left. Turned half a turn, it keeps the other half. Its line moved by a
+  quarter of the patch keeps less of the right. The same patch streamed (no pool) draws the even
+  code's ids. Owed to the card.
+- `sward_tests.cpp`, no driver: a block's patch carries its block's mean as its code, and each card
+  texel lays the near block's share where the texel's centre stands, to within half a step of 255.
 
 ## For the owner
 

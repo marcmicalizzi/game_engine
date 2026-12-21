@@ -115,7 +115,7 @@ PlaceBytes GpuScene::place_bytes() const noexcept {
   out.companions =
       sum({&indices8, &skin, &lod_coverage, &shadow_coverage, &flora_motion_, &morph_channels,
            &morph_directory, &morph_slices, &morph_indices, &morph_deltas, &morph_normals,
-           &static_cache, &flora_field_parts_, &clas_templates.data});
+           &static_cache, &flora_field_parts_, &paint_pool_, &clas_templates.data});
   out.micromaps = micromap_bytes();
   out.materials = sum({&materials, &cluster_materials, &terrain_masks, &terrain_formation});
   out.textures = texture_bytes_;

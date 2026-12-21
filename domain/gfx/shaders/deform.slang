@@ -763,8 +763,8 @@ void field_lift_apply(FieldLift lift, float3 root, float share, inout float3 pos
   if (len > 0.0) normal_word = encode_oct_normal(n / len);
 }
 
-void field_vertex(MeshDesc mesh, InstanceDesc instance, DeformDesc deform, uint vertex,
-                  out float3 position, out uint normal_word) {
+void field_vertex(MeshDesc mesh, InstanceDesc instance, uint instance_index, DeformDesc deform,
+                  uint vertex, out float3 position, out uint normal_word) {
   position = load_quantized_position(mesh, vertex);
   if (g_params.attributes != 0) {
     VertexAttributes* attributes = (VertexAttributes*)g_params.attributes;
@@ -793,9 +793,11 @@ void field_vertex(MeshDesc mesh, InstanceDesc instance, DeformDesc deform, uint 
   // keep is field_rest.slang's `field_part_kept`, which the cull pass calls too: this block's eye
   // and clock (`field.eye`, `push.w`) are the ones the renderer writes into the cull's blocks
   // (`CullParams::eye`, `handoff_tick`), from the same frame origin and `GpuScene::handoff_tick`.
+  // G308: where the scene's paint pool (the field record's `weights`) lays the instance a block,
+  // the share at the root is the block's (field_rest.slang, `field_part_density`).
   if (field_keep_applies(instance) &&
       !field_part_kept(instance, instance_from_eye(instance, field.eye), asuint(field.push.w),
-                       blade, h)) {
+                       blade, h, deform.weights, instance_index)) {
     position = blade.xyz;
     return;
   }
@@ -1161,7 +1163,8 @@ void deform_main(uint3 group : SV_GroupID, uint3 group_thread : SV_GroupThreadID
       float3 moved;
       uint normal_word;
       if (field) {
-        field_vertex(mesh, instance, deform, cluster.vertex_offset + i, moved, normal_word);
+        field_vertex(mesh, instance, pair.x, deform, cluster.vertex_offset + i, moved,
+                     normal_word);
       } else {
         flora_vertex(mesh, deform, cluster.vertex_offset + i, moved, normal_word);
       }

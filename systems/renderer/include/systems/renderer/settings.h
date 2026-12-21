@@ -400,6 +400,9 @@ struct Reconstruction {
 // back to the vertex path, `cull` may have been forced on, `rt_templates` may have been
 // dropped), and it is what a summary reports, because reporting the request would be a lie.
 struct ResolvedSettings {
+  // Every field, the character array by its elements (R405: `settings_change` compares two whole,
+  // so a field added here is one a swap holds equal by default).
+  bool operator==(const ResolvedSettings&) const = default;
   PairAccount pairs;
   bool caster_index_fallback = false;
   RenderSettings settings;
@@ -896,6 +899,9 @@ bool lod_occluded_foliage_only_tunable() noexcept;
 bool cull_pair_table_tunable() noexcept;
 // `renderer.pipelines.queue` (R402; scene_renderer.h, "The pipeline queue"): on since batch 100.
 bool pipeline_queue_tunable() noexcept;
+// `renderer.pipelines.swap` (R405; scene_renderer.h, "A settings change swapped at a frame's
+// boundary"): on by default (the owner, 2026-12-19); off, a host rebuilds for a settings change.
+bool pipeline_swap_tunable() noexcept;
 // `renderer.cull.instances` (true): every cull run tests each instance's sphere first and culls
 // only the survivors' pairs, with no lookup (R16, R173; renderer.md, "The cull culls instances
 // first"); off runs the pass over every pair, as before.

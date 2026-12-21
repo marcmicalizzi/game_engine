@@ -35,6 +35,7 @@
 #include <domain/gfx/gpu_timer.h>
 #include <domain/gfx/pipeline.h>
 #include <domain/gfx/pipeline_runner.h>
+#include <domain/gfx/pipeline_swap.h>
 #include <domain/gfx/ray_visibility.h>
 #include <domain/gfx/render_graph.h>
 #include <domain/gfx/resolve_classes.h>
@@ -1342,6 +1343,29 @@ class SceneRenderer {
   ScenePipelineFacts pipeline_facts() const;
   Vector<ScenePipeline> pipeline_list() const;
 
+  // **A settings change swapped at a frame's boundary** (R405, its second part; ADR-0087 decision
+  // 9; renderer.md, the section of that name; scene_renderer_swap.cpp). `next` is settings resolved
+  // against this renderer's device and scene. Where `settings_change` (settings_swap.h) calls the
+  // change a swap — the shadow maps' mode or size and nothing else — the descriptions the drawn
+  // table lacks are made on a runner of their own, at the lowest priority, into a pending table,
+  // while the frames go on drawing the old one; the first frame's start that finds them all made
+  // waits for the device, makes the cascades' room again in the GPU scene and the renderer (the
+  // scene's runs, the atlas, the cull and statistics blocks), puts the new pipelines in by slot and
+  // the new maps' settings in, and the old pipelines go once that frame's slot comes round again.
+  // A second change supersedes the first; asking for the drawn settings drops a pending change.
+  // True when asked, or when nothing differs; false, with `error` and nothing asked, where the
+  // change is not one the swap makes (the caller rebuilds, as before R405). Between frames only.
+  bool request_settings(const ResolvedSettings& next, std::string* error = nullptr);
+  // Blocks until the asked change's pipelines are made or failed, so the next frame's start swaps
+  // it in: a host's call that wants its next frame drawn with the change, never the frame's thread.
+  void finish_settings_swap();
+  gfx::PipelineSwapState settings_swap_state() const noexcept;
+  u64 settings_swaps() const noexcept;  // changes swapped in since the load
+  // The last asked change was not put in whole (its pipelines failed, or its room or atlas could
+  // not be made), so the settings drawn are not the asked ones: the caller rebuilds, as for a
+  // change the swap does not make. A plain read of a flag the frame's start sets.
+  bool settings_swap_failed() const noexcept { return swap_failed_; }
+
  private:
   struct Pipelines {
     gfx::PipelineHandle direct;
@@ -1654,6 +1678,34 @@ class SceneRenderer {
   u32 swaps_ = 0;
   u64 holds_ = 0;
   Vector<HeldMesh> held_;  // per slot of the mesh room
+
+  // ---- a settings change swapped at a frame's boundary (R405; scene_renderer_swap.cpp) --------
+  // One description the pending table makes, with its modules got on the frame's thread (the
+  // library is not the runner's to touch) and its key: the description's hash and its region.
+  struct SwapEntry {
+    ScenePipelineDesc desc;
+    const gfx::Shader* stage = nullptr;
+    const gfx::Shader* fragment = nullptr;
+    gfx::PipelineKey key = 0;
+  };
+  static PipelineSlotRef slot_in(Pipelines& table, ScenePipelineSlot slot, u8 index) noexcept;
+  static bool make_swap_entry(void* context, const gfx::PipelineJob& job);
+  bool create_swap_entry(const SwapEntry& entry, std::string* error);
+  void adopt_settings_swap();  // at a frame's start, before its first command
+  bool make_cascade_blocks(u32 cascades, std::string* error);  // the cull and statistics blocks
+  void drop_settings_swap() noexcept;  // a pending change forgotten, its job in flight ended
+  std::unique_ptr<gfx::PipelineRunner> swap_runner_;  // made at the first change, with `swap_`
+  std::unique_ptr<gfx::PipelineSwap> swap_;           // one a runner's life: its ids are its own
+  Vector<SwapEntry> swap_entries_;         // the pending change's descriptions the drawn table lacks
+  Vector<ScenePipelineDesc> swap_dropped_;  // the drawn ones its list does not name
+  Pipelines pending_table_;                 // written by the runner until its region is made
+  Pipelines retiring_table_;                // what the last swap took out
+  ResolvedSettings pending_settings_;
+  std::string swap_error_;  // the maker's
+  bool swap_failed_said_ = false;
+  bool swap_broken_ = false;  // a change's room could not be made: every later change rebuilds
+  bool swap_failed_ = false;  // the last asked change is not what draws (`settings_swap_failed`)
+  u64 swap_clock_skip_ = 0;   // frames `finish_settings_swap`'s waits completed, on the swap's clock
 
   const gfx::Device* device_ = nullptr;
   GpuScene* scene_ = nullptr;
