@@ -1629,6 +1629,9 @@ float3 water_pixel(ResolveParams* params, SceneGeometry geo, InstanceDesc instan
       const float d = dm > 0.0 ? water_shore_distance(map, local.xz, dm) * (depth / dm) : 0.0;
       edge = min(edge * w.shore, d);
     }
+    // W375 `mirror`: the film's weight where the frame reads no film too, so one rule draws every
+    // still body's top (the still arm's below); where it does read one, the edge above to the bit.
+    if (k_water_shore_fade == 3u) edge = water_live_film(depth);
     if (!(depth > 0.0)) bared_wet = 1.0;
   } else {
   // The body's record of a wind or a tide (S94; water.md, "The shore"), found by its material, and
@@ -1769,6 +1772,14 @@ float3 water_pixel(ResolveParams* params, SceneGeometry geo, InstanceDesc instan
   if (k_water_shore_fade == 2u && (material.flags & k_material_water_open) == 0 &&
       swash.surface == 0)
     edge = w.shore * clamp(depth / k_channel_shore_depth, 0.0, 1.0);
+  // W375 `mirror`: the level mirror whole from the film's 2 mm, a live body's own rule, so nothing
+  // of the top fades by distance. The body needs no weight of its own: what is seen through the
+  // water already thins in from nothing by the path's extinction (`water_volume`). The same bodies.
+  if (k_water_shore_fade == 3u && (material.flags & k_material_water_open) == 0 &&
+      swash.surface == 0) {
+    w.shore = 1.0;
+    edge = water_live_film(depth);
+  }
   // A fall's plunge into this body (k_material_water_plunge; water.md, "The plunge"; S98).
   white = water_plunge_foam(geo.materials, index, material.flags, local.xz,
                             params->water_time_s, footprint, w.seed);

@@ -20,10 +20,10 @@ Each a standing camera path, 600 s long, resampled by `--frames`:
 
 ## Flying it
 
-As W373's captures fly it (the owner's settings, [pool-under-trees](../pool-under-trees/README.md)'s), at each value of the setting, the default included by name:
+As W373's captures fly it (the owner's settings, [pool-under-trees](../pool-under-trees/README.md)'s), at each value of the setting (`baked`, `both`, `neither` and W375's `mirror`), the default included by name:
 
 ```powershell
 <bin>\engine-view.exe --scene content\test-scenes\still-pool-pair\live.json --camera-path content\test-scenes\still-pool-pair\camera-across.json --ddc <ddc> --materials content\materials --offscreen --audio off --width 3840 --height 2160 --raster rt --shadows rt --tunable renderer.shadow.micromaps=true --tunable renderer.gi.mode=bounce --tunable renderer.gi.guide=true --tunable renderer.gi.memory=true --tunable renderer.reconstruction.accumulation=on --tunable renderer.water.shore_fade=baked --frames 240 --capture live-across-baked.png --capture-every 240
 ```
 
-The in-run picture is `live-across-baked-239.png`, frame 239, drawn at that frame; `--capture` alone also writes `live-across-baked.png` after the run, which the captures do not take.
+The in-run picture is `live-across-baked-239.png`, frame 239, drawn at that frame; `--capture` alone also writes `live-across-baked.png` after the run, which the captures do not take. `live.json` at `mirror` is the default's picture by construction ([the margin's page](../../../docs/experiments/still-water-margin-grounding.md#the-third-value-mirror)), so `mirror` is judged on `baked.json`.

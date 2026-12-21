@@ -492,6 +492,22 @@ inline constexpr double k_live_film_m = 2.0e-3;
 inline double live_film(double depth) {
   return brdf_ref::clamp01((depth - k_live_wet_m) / (k_live_film_m - k_live_wet_m));
 }
+// The share of a still body's pixel whose top the tier draws, by `renderer.water.shore_fade`'s
+// value `fade` (gfx::k_water_shore_fade_*; visibility_resolve.slang's still arm of `water_pixel`
+// and `water_pixel_volume`'s `top`): the fade over the shore from `from_edge` metres in at `baked` and
+// `both`, the last 3 cm of depth at `neither` (W373), the film's 2 mm at `mirror` (W375). The rest,
+// 1 less it, is the film's mirror on the bed (W164), so the two never pass one. An open body keeps
+// its own fade at every value. Not for a lifted body, whose top is whole wherever it has water.
+inline constexpr double k_channel_shore_depth = 0.03;
+inline double still_top(u32 fade, const Params& w, u32 flags, double from_edge, double depth) {
+  if (!(depth > 0.0)) return 0.0;
+  if ((flags & gfx::k_material_water_open) == 0) {
+    if (fade == gfx::k_water_shore_fade_mirror) return live_film(depth);
+    if (fade == gfx::k_water_shore_fade_neither)
+      return w.shore > 0.0 ? brdf_ref::clamp01(depth / k_channel_shore_depth) : 1.0;
+  }
+  return w.shore > 0.0 ? brdf_ref::clamp01(edge(w, flags, from_edge, depth) / w.shore) : 1.0;
+}
 inline double live_saturation(double depth) {
   return depth > 0.0 ? brdf_ref::clamp01(depth / k_live_wet_m) : 0.0;
 }

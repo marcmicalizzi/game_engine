@@ -50,7 +50,9 @@ constexpr f32 k_map_texel = 10.0f / 63.0f;
 
 }  // namespace
 
-TEST_CASE("material resolve: the water branch matches its CPU reference") {
+// The harness, with the resolve's pipeline made at the value `shore_fade` of
+// `renderer.water.shore_fade` (gfx::k_water_shore_fade_*; the default's word carries nothing).
+static void check_water_branch(u32 shore_fade) {
   gfx::Device device;
   std::string error;
   if (!gfx_test::open_device(device)) return;
@@ -278,6 +280,8 @@ TEST_CASE("material resolve: the water branch matches its CPU reference") {
                                 geometry::ClusterBuildOptions{}.max_triangles, &error),
                   error);
   gfx::GraphicsPipelineDesc resolve_desc;
+  if (shore_fade != gfx::k_water_shore_fade_baked)
+    resolve_desc.specialization.set(gfx::k_spec_water_shore_fade, shore_fade);
   resolve_desc.vertex = resolve_module;
   resolve_desc.vertex_entry = "vs_fullscreen";
   resolve_desc.fragment = resolve_module;
@@ -400,6 +404,11 @@ TEST_CASE("material resolve: the water branch matches its CPU reference") {
   int worst_all = 0;
   int differs_with_time = 0;
   int differs_with_volume = 0;
+  // How far the low tier's closed shore block, 0.3 m in of a shore of 1 m, stands from the
+  // reference drawn with the default's fade over the shore (W375): within the tolerance at the
+  // default, and past it at `mirror`, whose top is whole there.
+  constexpr u32 k_shore_block = 4;
+  int faded_worst = 0;
   for (u32 b = 0; b < k_blocks; ++b) {
     const gfx::ResolveMaterial& material = material_table[block_of[b].material];
     const wref::Params w_block = wref::params_of(material);
@@ -459,11 +468,27 @@ TEST_CASE("material resolve: the water branch matches its CPU reference") {
               wref::roughness_with(w.roughness, (1.0 - gfx::k_water_micro_share) * dropped);
         // The shore's fade: the distance from the edge, or for an open body the depth's share of
         // the calm depth (water_edge).
-        const double from_edge =
+        // Off the default the shore times the share the value gives the top (`wref::still_top`).
+        const double faded_edge =
             channel ? w.shore : wref::edge(w, material.flags, static_cast<double>(uv.x), depth);
+        const double from_edge =
+            channel || shore_fade == gfx::k_water_shore_fade_baked
+                ? faded_edge
+                : w.shore * wref::still_top(shore_fade, w, material.flags,
+                                            static_cast<double>(uv.x), depth);
         const ref::Dvec3 v = ref::normalize(ref::dvec3(eye) - p);
         ref::Dvec3 linear;
         ref::Dvec3 linear_dry;
+        // The low tier's shore block by the default's fade, which `mirror`'s picture must miss.
+        if (b == k_shore_block) {
+          const ref::Dvec3 faded = wref::radiance(w, n, v, faded_edge, depth, sun_ref,
+                                                  ref::splat(1.0), ambient, sky_ref);
+          const u8 fade_codes[3] = {ref::display(faded.x), ref::display(faded.y),
+                                    ref::display(faded.z)};
+          const u8* drawn = pixel(b, x, y);
+          for (u32 c = 0; c < 3; ++c)
+            faded_worst = std::max(faded_worst, std::abs(int{drawn[c]} - int{fade_codes[c]}));
+        }
         if (volume) {
           // No shadow is asked for, so the sun reaches the surface and the bottom whole; the
           // ground is the plain material's colour, or the shallow colour with none.
@@ -536,7 +561,11 @@ TEST_CASE("material resolve: the water branch matches its CPU reference") {
     if (volume) CHECK(dry_worst > 2);
     worst_all = std::max(worst_all, worst);
   }
-  MESSAGE("water branch against its reference: worst " << worst_all << " of 255");
+  MESSAGE("water branch against its reference, shore fade "
+          << shore_fade << ": worst " << worst_all
+          << " of 255; the shore block against the default's fade: " << faded_worst);
+  if (shore_fade == gfx::k_water_shore_fade_baked) CHECK(faded_worst <= 2);
+  if (shore_fade == gfx::k_water_shore_fade_mirror) CHECK(faded_worst > 2);
   // The clock moves the waves: the same pixels 37.25 s on are not the same picture.
   CHECK(differs_with_time > 100);
   CHECK(differs_with_volume > 100);
@@ -574,6 +603,17 @@ TEST_CASE("material resolve: the water branch matches its CPU reference") {
   }
   frames.destroy();
   device.destroy();
+}
+
+TEST_CASE("material resolve: the water branch matches its CPU reference") {
+  check_water_branch(gfx::k_water_shore_fade_baked);
+}
+
+// The same blocks at `renderer.water.shore_fade` `mirror` (W375; water.md, "The shore"), held to
+// the same 2 of 255: the two closed shore blocks' top is whole at 0.4 m of depth where the default
+// draws 0.3 of it, the open sea's keep their own fade by depth, and no other block's was in a fade.
+TEST_CASE("material resolve: the water branch keeps its mirror at the shore (W375)") {
+  check_water_branch(gfx::k_water_shore_fade_mirror);
 }
 
 // **A reach is shaded by its vertices' normals** (W161; water.md, "What a vertex carries"): a bent
@@ -1213,8 +1253,9 @@ TEST_CASE("material resolve: the sun under a centimetre of water is foreshortene
 // to the bed over its last 3 cm with no edge, and every pixel is held to the reference's volume.
 // The harness, at a sun of `k_sun`: overhead at the surface's mirror (the glitter's peak, the first
 // case) or, with `low_sun`, 20 degrees up and away from it, where the bared bed's sunlit form
-// shows.
-static void check_live_body(double k_sun, bool low_sun) {
+// shows. At `shore_fade` `mirror` (W375) the first comparison's film is the last 2 mm and not 3 cm.
+static void check_live_body(double k_sun, bool low_sun,
+                            u32 shore_fade = gfx::k_water_shore_fade_baked) {
   gfx::Device device;
   std::string error;
   if (!gfx_test::open_device(device)) return;
@@ -1313,6 +1354,8 @@ static void check_live_body(double k_sun, bool low_sun) {
                                 geometry::ClusterBuildOptions{}.max_triangles, &error),
                   error);
   gfx::GraphicsPipelineDesc resolve_desc;
+  if (shore_fade != gfx::k_water_shore_fade_baked)
+    resolve_desc.specialization.set(gfx::k_spec_water_shore_fade, shore_fade);
   resolve_desc.vertex = resolve_module;
   resolve_desc.vertex_entry = "vs_fullscreen";
   resolve_desc.fragment = resolve_module;
@@ -1422,6 +1465,8 @@ static void check_live_body(double k_sun, bool low_sun) {
   const ref::Dvec3 plane =
       ref::normalize(ref::cross(ref::dvec3(positions[3]) - p0, ref::dvec3(positions[1]) - p0));
   int worst = 0;
+  int ramp_worst = 0;
+  u32 ramped = 0;
   u32 compared = 0;
   u32 dry = 0;
   u32 film = 0;
@@ -1436,7 +1481,9 @@ static void check_live_body(double k_sun, bool low_sun) {
       // Clear of the quad's outline by 0.3 m, so no pixel is part water and part nothing.
       if (std::abs(p.x) > 4.7 || std::abs(p.z) > 4.7) continue;
       const double depth = std::max(static_cast<double>(k_still) + p.y, 0.0);
-      const double edge = std::clamp(depth / k_film, 0.0, 1.0);
+      const double edge = shore_fade == gfx::k_water_shore_fade_mirror
+                              ? wref::live_film(depth)
+                              : std::clamp(depth / k_film, 0.0, 1.0);
       const ref::Dvec3 v = ref::normalize(eye_d - p);
       const wref::Path path = wref::path(n_ref, v, depth, 0.0, 0.0);
       const double cos_view = std::max(v.y, ref::k_min_n_dot_v);
@@ -1449,9 +1496,16 @@ static void check_live_body(double k_sun, bool low_sun) {
                                                       ref::splat(k_sun), ref::splat(0.0), under);
       const u8 expect[3] = {ref::display(linear.x), ref::display(linear.y), ref::display(linear.z)};
       const u8* got = static_cast<const u8*>(host_color.mapped) + (u64{y} * k_size + x) * 4;
+      // `mirror`'s ramp is 1.9 mm of depth, which here is a height off the mesh's 16-bit grid (0.15
+      // mm a step): the grid's error alone would pass the tolerance at the glitter's peak, so the
+      // ramp is printed here and held below, where the depth is the live grid's own.
+      const bool ramp = shore_fade == gfx::k_water_shore_fade_mirror && depth > 0.0 &&
+                        depth < 1.1 * wref::k_live_film_m;
+      int& into = ramp ? ramp_worst : worst;
       for (u32 c = 0; c < 3; ++c)
-        worst = std::max(worst, std::abs(int{got[c]} - int{expect[c]}));
+        into = std::max(into, std::abs(int{got[c]} - int{expect[c]}));
       ++compared;
+      ramped += ramp ? 1u : 0u;
       if (depth <= 0.0) {
         ++dry;
       } else if (depth < k_film) {
@@ -1464,10 +1518,12 @@ static void check_live_body(double k_sun, bool low_sun) {
   MESSAGE("the live body at a sun of "
           << k_sun << ": worst " << worst << " of 255 against the reference over " << compared
           << " pixels (" << dry << " bed, " << film << " film, " << deep << " deeper; "
-          << std::string(raster.name()) << " path)");
+          << std::string(raster.name()) << " path); shore fade " << shore_fade << ", " << ramped
+          << " of them on the 2 mm ramp and off by " << ramp_worst);
   CHECK(compared > 10000);
   CHECK(dry > 1000);
   CHECK(film > 1000);
+  CHECK(film > ramped + 1000);
   CHECK(deep > 1000);
   CHECK(worst <= 2);
 
@@ -1650,6 +1706,13 @@ static void check_live_body(double k_sun, bool low_sun) {
 
 TEST_CASE("material resolve: a live body is shaded by its lifted surface's depth and normal") {
   check_live_body(0.05, false);
+}
+
+// The same at `renderer.water.shore_fade` `mirror` (W375; water.md, "The shore"), within the same 2
+// of 255: a frame that reads no film draws the top by the film's 2 mm too, where the default's 3 cm
+// would halve the sun's peak a centimetre and a half deep; a frame that reads it draws as it did.
+TEST_CASE("material resolve: a live body keeps its mirror to the film's depth (W375)") {
+  check_live_body(0.05, false, gfx::k_water_shore_fade_mirror);
 }
 
 // **The bared bed in the sun** (W164; water.md, "One count of the top"): the same body under a sun

@@ -41,18 +41,19 @@ tunables::Float water_live_relief{
     "terrain layer's entry at the load, which thin live water's film takes as the depth it is "
     "whole at in place of 2 mm, so a film thinner than the grains stand draws wet ground and not "
     "yet the sheet; 0 packs none (water.md, Thin live water on the ground; R273)"};
-// W373: the three answers in the order of `gfx::k_water_shore_fade_*`, so a choice's index is the
-// specialization constant's value.
-enum class WaterShoreFade : u32 { Baked, Both, Neither };
-constexpr const char* k_water_shore_fade_choices[] = {"baked", "both", "neither"};
+// W373 and W375: the four answers in the order of `gfx::k_water_shore_fade_*`, so a choice's index
+// is the specialization constant's value.
+enum class WaterShoreFade : u32 { Baked, Both, Neither, Mirror };
+constexpr const char* k_water_shore_fade_choices[] = {"baked", "both", "neither", "mirror"};
 tunables::Enum<WaterShoreFade> water_shore_fade{
     "renderer.water.shore_fade", WaterShoreFade::Baked, k_water_shore_fade_choices,
-    "Which still water fades its top in from the waterline, two looks the owner judges on "
+    "Which still water fades its top in from the waterline, looks the owner judges on "
     "pictures, set before the renderer is made (a value off the default is its own resolve "
     "pipelines): baked, the default, fades a baked body's reflection in over its shore_m and a "
     "live body's not at all; both fades a live body's too, from the state's waterline; neither "
-    "fades no still body's, its top whole past the last 3 cm of depth (water.md, The shore; "
-    "W373)"};
+    "fades no still body's, its top whole past the last 3 cm of depth; mirror keeps the level "
+    "reflection of both whole from 2 mm of depth, what is under it thinning in by the water's own "
+    "absorption and scattering (water.md, The shore; W373, W375)"};
 
 }  // namespace
 
@@ -101,6 +102,7 @@ u32 water_reflect_lite_word() noexcept {
 u32 water_shore_fade_tunable() noexcept {
   static_assert(static_cast<u32>(WaterShoreFade::Both) == gfx::k_water_shore_fade_both);
   static_assert(static_cast<u32>(WaterShoreFade::Neither) == gfx::k_water_shore_fade_neither);
+  static_assert(static_cast<u32>(WaterShoreFade::Mirror) == gfx::k_water_shore_fade_mirror);
   return static_cast<u32>(water_shore_fade.get());
 }
 

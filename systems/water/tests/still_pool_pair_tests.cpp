@@ -466,9 +466,9 @@ void print_codes(const char* what, const Shot& baked, const Shot& live, const ch
   }
   const f64 mean = count > 0 ? sum / static_cast<f64>(count) : 0.0;
   const f64 share = count > 0 ? static_cast<f64>(past) / static_cast<f64>(count) : 0.0;
-  MESSAGE(std::string(label) << " " << what << ": " << count << " interior pixels, mean "
-                             << mean << " codes, largest " << worst << ", share past 8 codes "
-                             << share);
+  MESSAGE(std::string(label) << " " << std::string(what) << ": " << count
+                             << " interior pixels, mean " << mean << " codes, largest " << worst
+                             << ", share past 8 codes " << share);
 }
 
 // One term's light at a pixel, green channel (the eye's), from the draws that part it.
@@ -919,6 +919,147 @@ void compare_fade(f64 level, const char* label) {
                 label);
 }
 
+// ---- W375: `mirror`, the level mirror whole to the film's 2 mm ---------------------------------
+// The third look (water.md, "The shore"; docs/experiments/still-water-margin-grounding.md): the
+// top's weight is the film's (`water_ref::live_film`) for a baked body and a live one alike, so the
+// reflection of still water does not thin with its depth or with the distance to its edge, and what
+// is under it thins in by the water's own extinction, which no value of the setting touches.
+
+// How far one arm's reflection alone (the pair's SurfaceOnly) stands from another's, the green
+// light's ratio less one, over the interior pixels whose depth on the bowl is inside (from, to) and
+// whose fade over the 2 m `shore_m` stands under `most_faded`.
+struct Margin {
+  u32 count = 0;
+  f64 mean = 0.0, worst = 0.0;
+};
+Margin margin_ratio(const Shot& arm, const Shot& against, f64 level, f64 from, f64 to,
+                    f64 most_faded) {
+  Margin m;
+  for (u32 p = 0; p < k_width * k_height; ++p) {
+    if (!interior(arm, against, p)) continue;
+    f64 q[3];
+    if (!point_of(against, p, level, q)) continue;
+    const f64 depth = level - bowl(q[0], q[2]);
+    if (!(depth > from) || !(depth < to)) continue;
+    const f64 faded = depth / std::max(bowl_slope(q[0], q[2]), 1e-6) / 2.0;
+    const f64 light = green(against, p);
+    if (!(faded < most_faded) || !(light > 1e-6)) continue;
+    const f64 off = std::fabs(green(arm, p) / light - 1.0);
+    ++m.count;
+    m.mean += off;
+    m.worst = std::max(m.worst, off);
+  }
+  if (m.count > 0) m.mean /= static_cast<f64>(m.count);
+  return m;
+}
+
+void compare_mirror(f64 level, const char* label) {
+  const ObjectsHeld objects_held;
+  REQUIRE_MESSAGE(water_shore_fade_tunable() == gfx::k_water_shore_fade_baked,
+                  "renderer.water.shore_fade is not at its default when the case starts");
+  const test::TempDir tmp("water_still_pool_mirror");
+  gfx::Device device;
+  std::string why;
+  if (!device.create(renderer_test::device_options(), &why)) {
+    MESSAGE("renderer unavailable here: " << why);
+    return;
+  }
+  if (!device.features().buffer_int64_atomics) {
+    MESSAGE("no 64-bit buffer atomics here");
+    device.destroy();
+    return;
+  }
+  FadeShots untouched, mirror, neither;
+  {
+    SceneData l_whole;
+    load(tmp, Arm::Live, Variant::Whole, level, l_whole);
+    const State state = still_state(l_whole, level);
+    const u32 wholes = k_draw_baked | k_draw_live;
+    const u32 surfaces = k_draw_baked_surface | k_draw_live_surface;
+    shoot_fade(device, tmp, nullptr, level, state, wholes | surfaces, untouched);
+    shoot_fade(device, tmp, "mirror", level, state, wholes | surfaces, mirror);
+    shoot_fade(device, tmp, "neither", level, state, k_draw_baked | k_draw_baked_surface, neither);
+  }
+  device.destroy();
+  if (!untouched.baked.drawn || !untouched.live.drawn) return;
+  REQUIRE(untouched.baked_surface.drawn);
+  REQUIRE(untouched.live_surface.drawn);
+  REQUIRE(mirror.baked.drawn);
+  REQUIRE(mirror.live.drawn);
+  REQUIRE(mirror.baked_surface.drawn);
+  REQUIRE(mirror.live_surface.drawn);
+  REQUIRE(neither.baked.drawn);
+  REQUIRE(neither.baked_surface.drawn);
+
+  // **Asserted: what the construction makes true.** This fixture's live body reads its film, whose
+  // weight is the value's rule already, so the live arm keeps its default bytes; the baked one
+  // moves; ground over the level stays the same bytes in both arms.
+  const u32 live_moved = changed_pixels(untouched.live, mirror.live);
+  const u32 live_surface_moved = changed_pixels(untouched.live_surface, mirror.live_surface);
+  const u32 baked_moved = changed_pixels(untouched.baked, mirror.baked);
+  u32 off = 0;
+  const u32 off_changed = off_water_changed(mirror.baked, mirror.live, level, off);
+  // Past `neither`'s 3 cm (and the premise's bound on depth) the two values are one rule.
+  u32 deep = 0, deep_differ = 0, deep_worst = 0;
+  for (u32 p = 0; p < k_width * k_height; ++p) {
+    f64 q[3];
+    if (!interior(mirror.baked, neither.baked, p) || !point_of(mirror.baked, p, level, q)) continue;
+    if (!(level - bowl(q[0], q[2]) > water_ref::k_channel_shore_depth + k_depth_bound_m)) continue;
+    const u32 step = code_step(mirror.baked.codes, neither.baked.codes, p);
+    ++deep;
+    deep_differ += step != 0 ? 1u : 0u;
+    deep_worst = std::max(deep_worst, step);
+  }
+  MESSAGE(std::string(label) << ", mirror: pixels moved from the untouched setting, live "
+                             << live_moved << " (its reflection alone " << live_surface_moved
+                             << "), baked "
+                             << baked_moved << "; ground over the level changed between the arms "
+                             << off_changed << " of " << off << "; against neither past 3 cm "
+                             << deep_differ << " of " << deep << " pixels, by " << deep_worst
+                             << " codes at worst");
+  CHECK(live_moved == 0u);
+  CHECK(live_surface_moved == 0u);
+  CHECK(baked_moved > 0u);
+  CHECK(off > 2000u);
+  CHECK(off_changed == 0u);
+  CHECK(deep > 2000u);
+  CHECK(deep_worst <= 1u);
+
+  // **Asserted: the mirror is whole in the margin.** The live arm's reflection at the default is a
+  // whole level mirror past 2 mm of depth, so it is the measure: the baked arm's at `mirror` is it
+  // within a hundredth on average, wherever the default's fade stands under a half, and the
+  // default's is not. In `neither`'s last centimetres (under 2 cm, so its top is under 0.84 with
+  // the premise's 5 mm; over 7 mm, so at least the film's 2 mm here) `mirror` is the nearer one.
+  const f64 past = 0.01;
+  const Margin whole =
+      margin_ratio(mirror.baked_surface, untouched.live_surface, level, past, 1.0, 0.5);
+  const Margin faded =
+      margin_ratio(untouched.baked_surface, untouched.live_surface, level, past, 1.0, 0.5);
+  const f64 lip = water_ref::k_live_film_m + k_depth_bound_m;
+  const Margin lip_whole =
+      margin_ratio(mirror.baked_surface, untouched.live_surface, level, lip, 0.02, 0.5);
+  const Margin lip_neither =
+      margin_ratio(neither.baked_surface, untouched.live_surface, level, lip, 0.02, 0.5);
+  MESSAGE(std::string(label) << ", the reflection's light in the margin against a whole level "
+                             << "mirror's: at mirror off by " << whole.mean << " on average, "
+                             << whole.worst << " at worst over " << whole.count
+                             << " pixels; at the default " << faded.mean << ", " << faded.worst
+                             << "; under 2 cm of depth, mirror " << lip_whole.mean << ", neither "
+                             << lip_neither.mean << " over " << lip_whole.count << " pixels");
+  CHECK(whole.count > 1000u);
+  CHECK(whole.mean < 0.01);
+  CHECK(faded.mean > 0.1);
+  CHECK(lip_whole.count > 50u);
+  CHECK(lip_whole.mean < lip_neither.mean);
+
+  // **Printed, not pinned**: the arms against each other, the pair's three numbers.
+  print_codes("the whole picture, at mirror", mirror.baked, untouched.live, label);
+  print_codes("the reflection alone, at mirror", mirror.baked_surface, untouched.live_surface,
+              label);
+  print_codes("the whole picture baked, mirror against the default", mirror.baked, untouched.baked,
+              label);
+}
+
 }  // namespace
 
 // No device. Holds the choice (`resolve_pipeline_choice`) and the two helpers the choice and the
@@ -946,9 +1087,10 @@ TEST_CASE("water still pair: the shore fade keys the water pipelines only off it
       CHECK(folded.count == 0u);
     }
   }
-  const char* values[2] = {"both", "neither"};
-  const u32 words[2] = {gfx::k_water_shore_fade_both, gfx::k_water_shore_fade_neither};
-  for (u32 v = 0; v < 2; ++v) {
+  const char* values[3] = {"both", "neither", "mirror"};
+  const u32 words[3] = {gfx::k_water_shore_fade_both, gfx::k_water_shore_fade_neither,
+                        gfx::k_water_shore_fade_mirror};
+  for (u32 v = 0; v < 3; ++v) {
     const FadeHeld held(values[v]);
     CHECK(water_shore_fade_tunable() == words[v]);
     for (u32 traced = 0; traced < 2; ++traced) {
@@ -974,6 +1116,52 @@ TEST_CASE("water still pair: the shore fade's three values against each arm's de
 
 TEST_CASE("water still pair: the shore fade's three values against each arm's default at 0.7 m") {
   compare_fade(-k_basin_depth + 0.7, "0.7 m");
+}
+
+// No device. The weights themselves, by the reference the shader is held to
+// (water_shading_tests.cpp): down a bank of 1:8 the level mirror's share of the pixel at `mirror`
+// is nothing at the waterline, never falls with depth, and is whole from 2 mm on, where the
+// default's is 0.12 at 3 cm of depth and `neither`'s is still rising to there. With the film's
+// mirror on the bed taking the rest, no value draws more than one mirror.
+TEST_CASE("water still pair: the mirror's weight is whole from the film's depth on a bank (W375)") {
+  water_ref::Params w;
+  w.shore = 2.0;
+  constexpr f64 k_bank = 8.0;  // metres of run a metre of depth
+  const auto top = [&](u32 fade, f64 depth) {
+    return water_ref::still_top(fade, w, 0u, depth * k_bank, depth);
+  };
+  const u32 values[4] = {gfx::k_water_shore_fade_baked, gfx::k_water_shore_fade_both,
+                         gfx::k_water_shore_fade_neither, gfx::k_water_shore_fade_mirror};
+  for (const u32 value : values) {
+    CHECK(top(value, 0.0) == 0.0);
+    f64 before = 0.0;
+    for (u32 i = 1; i <= 5000; ++i) {
+      const f64 at = top(value, static_cast<f64>(i) * 1.0e-4);  // to half a metre of depth
+      CHECK(at >= before);
+      CHECK(at <= 1.0);
+      before = at;
+    }
+    CHECK(before == doctest::Approx(1.0));
+  }
+  CHECK(top(gfx::k_water_shore_fade_mirror, 1.0e-4) == 0.0);
+  CHECK(top(gfx::k_water_shore_fade_mirror, 2.0e-3) == doctest::Approx(1.0));
+  CHECK(top(gfx::k_water_shore_fade_neither, 2.0e-3) == doctest::Approx(2.0 / 30.0));
+  CHECK(top(gfx::k_water_shore_fade_baked, 2.0e-3) == doctest::Approx(0.008));
+  CHECK(top(gfx::k_water_shore_fade_baked, 0.03) == doctest::Approx(0.12));
+  // An open body's fade is its own depth's at every value.
+  for (const f64 depth : {0.05, 0.4, 3.0})
+    CHECK(water_ref::still_top(gfx::k_water_shore_fade_mirror, w, gfx::k_material_water_open, 0.0,
+                               depth) ==
+          water_ref::still_top(gfx::k_water_shore_fade_baked, w, gfx::k_material_water_open, 0.0,
+                               depth));
+}
+
+TEST_CASE("water still pair: the mirror is whole in a baked margin at 0.25 m (W375)") {
+  compare_mirror(-k_basin_depth + 0.25, "0.25 m");
+}
+
+TEST_CASE("water still pair: the mirror is whole in a baked margin at 0.7 m (W375)") {
+  compare_mirror(-k_basin_depth + 0.7, "0.7 m");
 }
 
 #endif  // ENGINE_WATER_TESTS_DUNES
