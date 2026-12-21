@@ -646,8 +646,8 @@ class GpuScene {
   // `terrain_mesh` are taken from the same two fields, so the three never disagree; this one is
   // there in a scene with neither record.
   u32 water_ground_mesh() const noexcept {
-    const bool ground = data_ != nullptr && data_->terrain.enabled &&
-                        data_->terrain_mesh < data_->parts.size();
+    const bool ground =
+        data_ != nullptr && data_->terrain.enabled && data_->terrain_mesh < data_->parts.size();
     return gfx::water_ground_word(ground ? data_->terrain_mesh : 0xffffffffu);
   }
   // The water reflects the scene (R129; water_reflect.h): the plane a frame's mirrored caster

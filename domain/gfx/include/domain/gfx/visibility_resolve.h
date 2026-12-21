@@ -133,8 +133,7 @@ inline constexpr f32 k_water_refract_extinctions = 5.5413f;
 // (a terrain level's tile, a tile placed at its corner, a ground material, the scene's terrain
 // mesh as `ResolveParams::water_ground_mesh` names it; a water surface is passed, its class asked
 // before the ground mask), never by how high it stands over the depth map's ground. Unset, it is
-// 0 and the two rules
-// above stand, so a pipeline made without it is the one made before W369.
+// 0 and the two rules above stand, so a pipeline made without it is the one made before W369.
 inline constexpr u32 k_spec_water_refract_objects = 369u;
 // The refraction ray's shortest path with the switch on, metres: a centimetre of water over the
 // ground hides nothing, a few centimetres can hide a stone's or a post's foot.

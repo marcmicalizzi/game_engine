@@ -346,6 +346,7 @@ struct Shot {
   Stats stats;
   u32 shores = 0;  // W369: the scene's shore records (`GpuScene::water_shore_count`)
   u32 live = 0;    // and its live grids
+  u32 ground = 0;  // and the block's ground word (`GpuScene::water_ground_mesh`)
 };
 
 struct Restore {
@@ -493,6 +494,7 @@ void shoot_scene(const gfx::Device& device, const ShotDesc& d, const SceneData& 
     out[s].stats = renderer.stats();
     out[s].shores = scene.water_shore_count();
     out[s].live = scene.water_live_count();
+    out[s].ground = scene.water_ground_mesh();
   }
 }
 
@@ -624,6 +626,7 @@ TEST_CASE("water refract: a pool with no shore record still has its ground told"
   REQUIRE(off[0].shores == 0u);
   REQUIRE(off[0].live == 0u);
   REQUIRE(objects[0].shores == 0u);
+  REQUIRE(off[0].ground != 0u);  // the block names the terrain: a red below is its reader
   REQUIRE(off[0].stats.water_refract);
   REQUIRE(objects[0].stats.water_refract);
   u32 water = 0;
@@ -631,7 +634,8 @@ TEST_CASE("water refract: a pool with no shore record still has its ground told"
     water += is_water(off[0].frame, p, off[0].water_instance) ? 1u : 0u;
   const Changes c = changes(off[0].frame, objects[0].frame, off[0].water_instance);
   MESSAGE("the unrecorded pool: " << water << " water pixels, " << c.changed
-                                  << " changed by the switch (" << c.off_water << " off the water)");
+                                  << " changed by the switch (" << c.off_water
+                                  << " off the water)");
   REQUIRE(water > 20000u);
   CHECK(off[0].frame.ids == objects[0].frame.ids);
   CHECK(off[0].frame.color == objects[0].frame.color);
