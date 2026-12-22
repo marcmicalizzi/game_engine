@@ -174,7 +174,10 @@ The parts named above are the three of 2026-12-09.
 
 **When the long form runs.** A change to the water reflection's shortcut (`renderer.water.reflect_lite`,
 `gfx::k_resolve_diagnose_water_reflect_lite`, `shade_hit`'s `lite` in `domain/gfx/shaders/hit_shade.slang`, which `water_reflect.slang` computes from the word) or to
-what the layered ground's reflected hit reads runs it once on a device before it is handed over:
+what the layered ground's reflected hit reads runs it once on a device before it is handed over. So does
+a change to the reflection's own pass (R380, `renderer.water.reflect_pass`), whose cases in
+`systems/water/tests/water_reflect_pass_tests.cpp` have a long form under the same variable, for the
+pipelines no standing case draws; its part is the one whose command names that file:
 
 ```powershell
 $env:ENGINE_WATER_RESOLVE_LONG_CASES = '1'

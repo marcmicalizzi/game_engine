@@ -273,7 +273,7 @@ One plane a frame (above). Everything a ray needs a device to trace; a device wi
 
 ### The reflection in a pass of its own
 
-`renderer.water.reflect_pass` (off, read when a renderer is made; R380) asks and shades the reflection in a compute pass before the resolve, and the resolve reads the radiance. It is an instrument for a question about cost and the picture is meant to be the same bytes ([the resolve in passes](../experiments/resolve-in-passes.md#the-waters-reflection-in-a-pass)). It takes both tiers', the open sea's and the bed film's rays; the wet ground's stay in the resolve. It is refused, and the log says why, where the shadows are not traced, the scene has no water or a view is resampled.
+`renderer.water.reflect_pass` (off, read when a renderer is made; R380) asks and shades the reflection in a compute pass before the resolve, and the resolve reads the radiance. It is an instrument for a question about cost and the picture is meant to be the same bytes ([the resolve in passes](../experiments/resolve-in-passes.md#the-waters-reflection-in-a-pass)). It takes both tiers', the open sea's and the bed film's rays; the wet ground's stay in the resolve. It is refused, and the log says why, where the shadows are not traced, the scene has no water or a view is resampled. `water_reflect_pass_tests.cpp` holds on to off by the byte.
 
 **The water's code is written once.** `water_reflect_pass.slang` includes `visibility_resolve.slang`, whose `water_pixel_volume` and `water_pixel_low` say their rays in that module where they trace them in the resolve. A change to which ray a water pixel asks, or when, is made in both arms of the `RESOLVE_WATER_REFLECT_PASS` and `k_water_reflect_pass` branches there.
 
