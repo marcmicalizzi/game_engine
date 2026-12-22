@@ -1078,8 +1078,9 @@ bool WindPlaces::sample_slice(Vec2 to, f64 world_time_s, std::span<const FloraIn
     }
     const u32 begin = pass_at_;
     const u32 end = n - begin > config_.trees_a_frame ? begin + config_.trees_a_frame : n;
-    // A tree the sampler leaves out keeps the place it has, as in the whole form (`trees` is as long
-    // as the list here, or empty before the first places: `slices_frame` takes any other length).
+    // A tree the sampler leaves out keeps the place it has, as in the whole form (`trees` is as
+    // long as the list here, or empty before the first places: `slices_frame` takes any other
+    // length).
     if (trees.empty())
       std::fill(trees_next_.data() + begin, trees_next_.data() + end, FloraPlace{});
     else
