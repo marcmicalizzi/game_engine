@@ -1442,15 +1442,16 @@ and keeps the stem's 0.31. Taken instead, the near-infrared would move the defau
 1.131 and 0.900 at the cook's two ends, and the ratio of dead to live would be 6.2, a dead leaf of
 0.43: brighter than the stem it is read from, so the pair of one table is kept.
 
-**What it moves at the hand-off.** The cards carry a neutral hue and no age, so the near blades'
-mean tone leaves theirs behind by the straw: computed from the two albedos and the straw share, the
-near mean's L\* rises by about 0.6 at a share of 0.03, 1.95 at 0.1 and 4.65 at 0.25, over a live
-37.8. A kind with much straw needs its cards at the kind's mean tone (G305's ground, or a cook's).
+**What it moves at the hand-off.** The cards carry a neutral hue, and until G312 no age, so the near
+blades' mean tone left theirs behind by the straw: computed from the two albedos and the straw
+share, the near mean's L\* rises by about 0.6 at a share of 0.03, 1.95 at 0.1 and 4.65 at 0.25, over
+a live 37.8. The cards now carry their blades' mean age ([the cards'
+straw](grass-sward.md#the-cards-straw-g312)).
 
 **Where it is read.** Once, in the resolve, from the pixel's triangle's three vertices, so the
 hardware, software and vertex rasterizers, the ray path and the drawn-only draw over it (R226) read
-the same words. An aged blade still transmits what a live one does (0.8 of its reflectance, G237)
-where CLM 5's stem has 0.12 against 0.31, 0.39.
+the same words. A dead blade transmits 0.852 of its material's share of what it reflects (0.8, G237),
+the ratio of CLM 5's stem, 0.12 of 0.31, to its leaf, 0.05 of 0.11 (G312).
 
 **Where it is not read, accepted for this stage**: four other shaders light a blade and none asks
 for its record, so each draws the kind's flat tone and no occlusion.

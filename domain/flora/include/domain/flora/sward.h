@@ -20,6 +20,8 @@ namespace engine::flora {
 //    edges.
 // 11 (G302): the engine's near-leaf floor 8 mm, 5 mm for a short sward, so a recipe that names none
 //    draws other leaves.
+// The next (G312; the number is owed, and sward_tests.cpp's `k_g312_version_owed` fails until it is
+//    given): a group's cards carry their leaves' mean age in section 41, 0 before.
 inline constexpr u32 k_sward_version = 11;
 struct SwardProfile {
   std::string_view name;

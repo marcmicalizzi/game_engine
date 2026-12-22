@@ -374,7 +374,8 @@ bool same_sections(const std::vector<SectionHash>& a, const std::vector<SectionH
 // (0.75 mm at its mean, grown to 21.5 cm here) is widened at every floor, 3.33, 6.67 and 10.67
 // times; mown to 5 cm it is short. The old bytes' recipe names G248's `card_tile_coverage` false
 // as well since G266 made true the default (batch 100): on, the card atlas's colour record moves
-// and section 32 with it, and off is the atlas the old binary built.
+// and section 32 with it, and off is the atlas the old binary built. Every other section of the old
+// binary's holds after G312, which moved the cards' ages in section 41 and nothing else.
 TEST_CASE("engine-content flora: a sward naming no floor cooks the rule's bytes, 2.5 mm the old") {
   const test::TempDir tmp("engine_content_sward_floor");
   REQUIRE(tmp.ok());
@@ -419,7 +420,9 @@ TEST_CASE("engine-content flora: a sward naming no floor cooks the rule's bytes,
       {30, 11286133854226296554ull}, {31, 2178056141641829995ull},  {32, 7683550817619809432ull},
       {33, 6064714319750809941ull},  {35, 12514178737850221148ull}, {36, 7849390249924513135ull},
       {37, 7642266271108834999ull},  {38, 13691414481874360732ull}, {39, 7346608846408145783ull},
-      {41, 5944041974522460727ull},
+      // Section 41 alone moved with G312 (a group's cards carry their leaves' mean age), from
+      // 5944041974522460727; 0 fails until the value the new bytes give is written here.
+      {41, 0ull},  // G312_PIN_OWED
   };
   CHECK_MESSAGE(same_sections(least, before_g302), "2.5 mm named:\n" << section_table(least));
 }

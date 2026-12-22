@@ -601,7 +601,8 @@ TEST_CASE("sward steps: each hand-off's step, the patch drawn either side of its
 // it, and so do the turned strip's patches with each other (G266's blocks). What is printed is the
 // measure: the step in L* and ΔE*ab, the two strips' difference, the patches' spread, and a line
 // `CARD STEP` of what the law moved in each, signed. Whether the step itself closes is that line's
-// to say and no check's: it is an expectation, and the straw the cards lack stands in it.
+// to say and no check's: it is an expectation. No straw is in it, since the vertex's own shade is
+// off here and draws none; the case after this one has the straw's (G312).
 namespace {
 
 struct ScopedTunable {
@@ -789,6 +790,156 @@ TEST_CASE("sward steps: the card's law closes the step and takes the patch's tur
       CHECK(std::abs(turn_l[1]) < std::abs(turn_l[0]));
       CHECK(spread[1] < spread[0]);
     }
+    ++measured;
+  }
+  MESSAGE(measured << " configurations measured at " << width << " x " << height);
+  CHECK(measured > 0);
+}
+
+// The cards' straw (G312; docs/experiments/grass-sward.md, "The cards' straw (G312)"): H2 under the
+// card's law and the vertex's own shade, of the same patch with none of its blades dead and with a
+// quarter of them, whose geometry is the same to the byte (`straw_share` marks a blade and moves
+// none), and of the second with its cards' ages taken out again, which is the card as it was cooked
+// before. The step the straw adds to the one the patch has without it is the row's measure. The low
+// suns are ahead and the blades transmit there, so a dead leaf's own share is in it. What is held:
+// the near form is the same bytes whatever the cards carry; aged cards are lighter, as a dead leaf
+// is than a live one in every channel; and the straw's step is nearer none than the old cards' and
+// within `k_straw_step_most`, the row's "about 1", set before the case was ever run.
+namespace {
+constexpr f64 k_straw_step_most = 1.0;  // L*
+}  // namespace
+
+TEST_CASE("sward steps: a patch's straw does not open the step to its cards") {
+  const test::TempDir tmp("renderer_sward_card_straw");
+  REQUIRE(tmp.ok());
+  const std::string ground = slashes(tmp.file("ground.gltf"));
+  REQUIRE(write_ground(ground));
+  const std::string live = slashes(tmp.file("live.flora.json"));
+  const std::string straw = slashes(tmp.file("straw.flora.json"));
+  REQUIRE(write_text(live, R"({"species":"sward","sward":{"species":"perennial_ryegrass",)"
+                           R"("seed":8801,"straw_share":0}})"));
+  REQUIRE(write_text(straw, R"({"species":"sward","sward":{"species":"perennial_ryegrass",)"
+                            R"("seed":8801,"straw_share":0.25}})"));
+  const u32 height = frame_height();
+  const u32 width = height * 16 / 9;
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  const Config configs[] = {
+      {"traced walker flat noon", true, 1.7f, 0.0f, 90.0f, 60.0f},
+      {"traced walker flat low-against", true, 1.7f, 0.0f, 270.0f, 10.0f},
+      {"maps walker flat noon", false, 1.7f, 0.0f, 90.0f, 60.0f},
+      {"maps walker flat low-against", false, 1.7f, 0.0f, 270.0f, 10.0f},
+  };
+  const ScopedTunable law("renderer.sward.card_law", "true");
+  const ScopedTunable shade("renderer.sward.vertex_shade", "true");
+  constexpr u32 k_live = 0, k_aged = 1, k_cleared = 2;
+  u32 measured = 0;
+  for (const Config& cfg : configs) {
+    CAPTURE(cfg.name);
+    const ScopedTunable through("renderer.sward.transmission",
+                                cfg.sun_el_deg < 30.0f ? "true" : "false");
+    CapturedFrame near_form[3], cards[3];
+    Strip strip;
+    bool drawn = true;
+    for (u32 arm = 0; arm < 3 && drawn; ++arm) {
+      SceneDesc desc;
+      desc.meshes.push_back(ground);
+      desc.meshes.push_back(arm == k_live ? live : straw);
+      desc.ddc = tmp.file("ddc");
+      desc.cache = true;
+      desc.instances.push_back(SceneInstance{});  // the ground, mesh 0
+      add_strip(desc.instances, strip, 25.0, 0.0, 4, 4, Quat{});
+      SceneData data;
+      std::string error;
+      REQUIRE_MESSAGE(load_scene(desc, data, error), error);
+      REQUIRE(data.sources.size() == 2);
+      REQUIRE(!data.sources[1].sward_vertices.empty());
+      // A blade is live or dead, 0 or 255; an age between the two is a card's mean.
+      u32 means = 0;
+      for (geometry::ClusterFileSwardVertex& record : data.sources[1].sward_vertices) {
+        if (record.age == 0 || record.age == 255) continue;
+        ++means;
+        if (arm == k_cleared) record.age = 0;
+      }
+      if (arm == k_live) {
+        CHECK(means == 0u);
+      } else {
+        REQUIRE(means > 0u);
+      }
+      RenderSettings settings;
+      settings.raster = cfg.traced ? RasterMode::RayTrace : RasterMode::Hardware;
+      settings.shadows = cfg.traced ? ShadowMode::RayTraced : ShadowMode::Cascaded;
+      settings.lights = false;
+      settings.lod_fade = 0.0f;
+      settings.sun_azimuth_deg = cfg.sun_az_deg;
+      settings.sun_elevation_deg = cfg.sun_el_deg;
+      ResolvedSettings resolved;
+      resolve_settings(settings, gpu.device.features(), &data, resolved);
+      if (check_availability(resolved, gpu.device.features()) != RenderAvailability::Ok) {
+        MESSAGE(std::string(cfg.name) << ": not on this device");
+        drawn = false;
+        continue;
+      }
+      if (!resolved.flora_motion) {
+        MESSAGE(std::string(cfg.name) << ": the field is not posed here");
+        drawn = false;
+        continue;
+      }
+      GpuScene scene;
+      REQUIRE_MESSAGE(scene.create(gpu.device, data, resolved, &error), error);
+      SceneRenderer renderer;
+      SceneRenderer::Desc rd;
+      rd.width = width;
+      rd.height = height;
+      REQUIRE_MESSAGE(renderer.create(gpu.device, scene, resolved, rd, &error), error);
+      FrameDesc frame;
+      frame.camera.position = absolute(WorldPos::origin(), Vec3{0.0f, cfg.eye_m, 0.0f});
+      frame.camera.target = absolute(WorldPos::origin(), Vec3{0.0f, 0.0f, -30.0f});
+      CaptureChannels channels;
+      channels.color = true;
+      channels.ids = true;
+      auto shot = [&](f32 lod_px, CapturedFrame& out) {
+        frame.lod_px = lod_px;
+        REQUIRE_MESSAGE(renderer.capture(frame, channels, out, &error), error);
+        REQUIRE_MESSAGE(renderer.capture(frame, channels, out, &error), error);
+      };
+      shot(0.5f, near_form[arm]);
+      shot(1000.0f, cards[arm]);
+      renderer.destroy();
+      scene.destroy();
+    }
+    if (!drawn) continue;
+    REQUIRE(near_form[k_aged].color.size() == near_form[k_cleared].color.size());
+    u32 moved = 0;
+    for (u32 b = 0; b < near_form[k_aged].color.size(); ++b)
+      moved += near_form[k_aged].color[b] != near_form[k_cleared].color[b] ? 1u : 0u;
+    CHECK(moved == 0u);  // one pipeline, one near form: the cards' records are not its
+    f64 step[3], card_l[3];
+    for (u32 arm = 0; arm < 3; ++arm) {
+      const sward_steps::Step s = sward_steps::measure_step(near_form[arm], cards[arm], width,
+                                                            height, strip.first, strip.end, 10.0);
+      REQUIRE(s.pixels_a > 0);
+      REQUIRE(s.pixels_b > 0);
+      step[arm] = s.l_covered_b - s.l_covered_a;
+      card_l[arm] = s.l_covered_b;
+      MESSAGE("CARD STRAW | " << std::string(cfg.name) << " | "
+                              << std::string(arm == k_live   ? "no straw"
+                                             : arm == k_aged ? "a quarter dead"
+                                                             : "a quarter dead, cards as before")
+                              << " | H2 L* " << s.l_covered_a << " -> " << s.l_covered_b << ", dE "
+                              << s.de_covered);
+    }
+    const f64 aged = step[k_aged] - step[k_live], cleared = step[k_cleared] - step[k_live];
+    MESSAGE("CARD STRAW STEP | " << std::string(cfg.name) << " | cards - near form L* "
+                                 << step[k_live] << " with no straw, " << step[k_aged]
+                                 << " with a quarter dead: the straw's " << aged << ", as before "
+                                 << cleared);
+    CHECK(card_l[k_aged] > card_l[k_cleared]);
+    CHECK(std::abs(aged) < std::abs(cleared));
+    CHECK(std::abs(aged) <= k_straw_step_most);
     ++measured;
   }
   MESSAGE(measured << " configurations measured at " << width << " x " << height);

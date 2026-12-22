@@ -1892,10 +1892,10 @@ on, and is left out of the backlit tier's estimate: rays a plane facing away did
 the arithmetic are its cost: **resolve on the walked meadow at 3840 x 2160, native, off / on:
 `____` / `____` ms** (owed).
 
-**What it does not close.** The cards carry no straw: their records have a neutral hue and no age,
-so where a kind has dead blades the near form's mean stands above the cards' by about 0.6, 2.0 and
-4.7 L* at a dead share of 0.03, 0.1 and 0.25. The mend is in the cook (a card's record carrying its
-kind's mean age), which moves cooked bytes, and is G312's.
+**What it does not close.** The straw: a card cooked before G312 has no age in its records, so where
+a kind has dead blades the near form's mean stands above the cards' by about 0.6, 2.0 and 4.7 L* at
+a dead share of 0.03, 0.1 and 0.25 under `renderer.sward.vertex_shade`, which is what draws a
+blade's age. The mend is the cook's ([below](#the-cards-straw-g312)).
 
 **The measure**, owed: `sward_steps_tests.cpp`'s case of this name, a line a sun and tier. Its two
 strips of square and of diagonal patches stand 13.75 degrees off the walk, so their uprights' ratio
@@ -1918,3 +1918,54 @@ and the energy to the leaves'; the side, the high eye and the rest of that table
 (`CARD WEAK`) and held to nothing. `sway_forms_load_tests.cpp` holds the records' load under this
 switch alone; `shading_tests.cpp` holds a drawn card to 2 of 255 of the summed blades, and a pixel
 that is no card's to today's bytes.
+
+## The cards' straw (G312)
+
+2026-12-22, roadmap G312. Written 2026-12-22; not compiled or run. A blade that has died is drawn as
+straw by its age in section 41 (G245, `renderer.sward.vertex_shade`, off by default), and the cook
+gave every card an age of 0. So the far field of a kind with straw lost it where the cards take
+over, and its near field stood above the cards by the L\* of the section above.
+
+**The cook.** Each bake group's three cards carry the mean age of the drawn blades they stand for,
+**weighted by leaf area** (`solve_sward`): a blade is live or dead, so the byte is the dead share of
+the group's leaf area. The mean is the right one and not only a plausible one, because the shade
+takes the albedo to a dead leaf's linearly in the age: the card's albedo is then its blades' mean, to
+the byte's rounding. A group has its own share, so the patches of dead grass a near field shows are
+still there at a quarter of a metre and not smoothed over the sward. The area is the drawn mesh's
+own, summed in double with nothing past a square root, so every toolchain cooks the same byte.
+
+**What it is not.** Not a change of the atlas, which stays a live blade's colour: the age lies over
+it once. Not the hue: the cards' stays neutral, where the blades' mean is 1.009 of the green (G245),
+0.14 L\* by hand. Not the coarse rung: its ribbon takes its first leaf's age, live or dead, which is
+a fair sample over a patch. And not the ground, whose standing dead is its form's own share
+(`sward_default_floor`) and does not follow a recipe's `straw_share`.
+
+**What a dead leaf transmits.** A dead blade sends less of what it reflects through itself, 0.12
+of 0.31 against a live one's 0.05 of 0.11 in the visible (CLM 5.0's table 2.3.1, its grass stem read
+as a dead leaf, as Majasalmi and Bright 2019 read it): 0.39 and 0.45. The sward's own blade
+states 0.8 (G237), so what is taken is the ratio of the two, 0.852, and not either value. Under
+the same switch a dead blade now transmits 0.852 of its material's share, and a card the mean of what
+its blades do, light for light: of what the card reflects, its dead blades hold more than their share
+of the area, having the lighter albedo, so its factor is 1 − 0.148 a d / A by channel, a the dead
+share, d a dead leaf's albedo and A the card's. At a quarter dead that is 0.911 in the red, where the
+area alone would say 0.963 (which is what a card takes with `renderer.sward.card_law` off, being
+shaded as one leaf there). It is seen only with `renderer.sward.transmission` on, which is off.
+
+**What moves.** The cards' ages in section 41 of every sward whose straw share is not 0 (0.1 by
+default), and nothing else in a container; no size changes. The cook's version steps with it, so
+every sward is cooked again. With the shade off no picture moves: the records are not kept.
+
+**The measure**, owed: `sward_steps_tests.cpp`, "a patch's straw does not open the step to its
+cards": the step H2 of one patch with no straw and with a quarter dead, both switches on, and of the
+second with its cards' ages taken out.
+
+| Configuration | H2 L\*, no straw | H2 L\*, a quarter dead | the straw's part | the same, cards as before |
+|---|---|---|---|---|
+| traced, 60° | `____` | `____` | `____` | `____` |
+| traced, 10° ahead, transmitting | `____` | `____` | `____` | `____` |
+| maps, 60° | `____` | `____` | `____` | `____` |
+| maps, 10° ahead, transmitting | `____` | `____` | `____` | `____` |
+
+By hand the last column is about −4.7 and the one before it under 0.2. With no device,
+`sward_tests.cpp` finds each group's share a second time from the mesh, and `sward_shade_tests.cpp`
+holds the card's transmitted light to its blades'.

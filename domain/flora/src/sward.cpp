@@ -249,6 +249,18 @@ void card(const BakeView& view, u32 tile, u32 columns, u32 rows, u32 px, Emitter
   emit.triangle(first, first + 1, first + 2);
   emit.triangle(first + 1, first + 3, first + 2);
 }
+
+// G312: the area of one leaf's own triangles, by which its age counts in its group's cards.
+f64 leaf_area_m2(const assets::MeshData& mesh, const BakeRange& leaf) {
+  f64 area = 0;
+  for (u32 t = leaf.first_index; t < leaf.first_index + leaf.index_count; t += 3) {
+    const D3 a = from_f32(mesh.positions[mesh.indices[t]]);
+    const D3 b = from_f32(mesh.positions[mesh.indices[t + 1]]);
+    const D3 c = from_f32(mesh.positions[mesh.indices[t + 2]]);
+    area += .5 * length_of(cross(b - a, c - a));
+  }
+  return area;
+}
 }  // namespace
 
 std::span<const SwardProfile> sward_profiles() noexcept { return k_profiles; }
@@ -1216,12 +1228,21 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
   cards.alpha_cutoff = p.card_cutoff;
   cards.columns = group_side * 3;
   cards.rows = group_side;
+  // G312 (grass-sward.md, "The cards' straw (G312)"): the age each group's cards carry, in the
+  // order their parts are begun: the mean of the leaves' they stand for by leaf area, which with
+  // leaves live or dead is the dead share of that area. The shade goes to a dead leaf's colour in
+  // proportion to the age, so a card of that age has the mean colour of its leaves.
+  Vector<u8> card_age;
   for (u32 group = 0; group < groups; ++group) {
     Vector<BakeRange> selected;
+    f64 group_area = 0, aged_area = 0;
     D3 lo{1e30, 1e30, 1e30}, hi{-1e30, -1e30, -1e30};
     for (u32 i = 0; i < drawn; ++i) {
       if (blades[i].group != group) continue;
       selected.push_back(ranges[i]);
+      const f64 leaf_area = leaf_area_m2(out, ranges[i]);
+      group_area += leaf_area;
+      aged_area += leaf_area * static_cast<f64>(blades[i].age);
       for (u32 j = ranges[i].first_index; j < ranges[i].first_index + ranges[i].index_count; ++j) {
         const Vec3 v = out.positions[out.indices[j]];
         lo = {std::min(lo.x, static_cast<f64>(v.x)), std::min(lo.y, static_cast<f64>(v.y)),
@@ -1231,6 +1252,7 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
       }
     }
     if (selected.empty()) continue;
+    card_age.push_back(group_area > 0 ? static_cast<u8>(aged_area / group_area + .5) : u8{0});
     const u32 cards_before = out.indices.size();
     const D3 centre = (lo + hi) * .5;
     begin_structural_part(emit, {centre.x, 0, centre.z}, k_up, hi.y, geometry::k_motion_no_parent,
@@ -1380,10 +1402,12 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
     out.indices.resize(caster_first);
   }
   if (attributes != nullptr) {
+    ENGINE_ASSERT(parts.parts.size() == blades.size() + card_age.size(),
+                  "a part is a leaf's or a group's cards'");
     for (u32 v = 0; v < parts.vertex_part.size(); ++v) {
       const u32 part = parts.vertex_part[v];
       const u8 hue = part < blades.size() ? blades[part].hue : 128;
-      const u8 age = part < blades.size() ? blades[part].age : 0;
+      const u8 age = part < blades.size() ? blades[part].age : card_age[part - blades.size()];
       attributes->push_back({static_cast<u8>(89 + 166 * parts.vertex_weight[v]), 128, hue, age});
     }
   }

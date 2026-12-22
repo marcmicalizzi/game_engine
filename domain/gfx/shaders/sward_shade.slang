@@ -20,6 +20,9 @@ static const float k_sward_leaf_nir = 0.35;
 static const float3 k_sward_dead_leaf = float3(0.249186603, 0.210251196, 0.132380383);
 // gfx::k_sward_shade_whole_share: the share of the fade's end the occlusion is whole up to.
 static const float k_sward_shade_whole_share = 0.5;
+// gfx::k_sward_dead_transmit: what a senesced leaf transmits for what it reflects, over what a live
+// one does (G312).
+static const float k_sward_dead_transmit = 0.851612903;
 
 // What a pixel takes of its triangle's records: the leaf's chlorophyll over its material's and how
 // far it has senesced (`sward_shade_albedo` takes both), and the share of the sky's and the
@@ -50,6 +53,18 @@ float3 sward_shade_albedo(float3 albedo, float chlorophyll, float age) {
   const float green = albedo.y / max(ratio + (1.0 - ratio) * chlorophyll, 1e-4);
   const float3 live = float3(albedo.x, green, albedo.z);
   return live + (k_sward_dead_leaf - live) * age;
+}
+
+// What a leaf of `age` transmits for what it reflects, over a live leaf's (G312): the material's
+// transmitted share is multiplied by it. Exactly 1 for a live leaf.
+float sward_shade_transmit(float age) { return 1.0 - (1.0 - k_sward_dead_transmit) * age; }
+
+// The same for a surface that stands for many leaves, `age` of their area dead, whose `albedo`
+// (after `sward_shade_albedo`) is their mean: the dead leaves reflect more than the live ones, so
+// of what the surface reflects they hold more than their share of the area, by channel.
+float3 sward_shade_transmit_mean(float3 albedo, float age) {
+  const float3 dead = min(k_sward_dead_leaf * age / max(albedo, float3(1e-6)), float3(1.0));
+  return float3(1.0) - (1.0 - k_sward_dead_transmit) * dead;
 }
 
 // The fade's end in metres from the resolve's constant (gfx::pack_sward_shade_fade: centimetres),

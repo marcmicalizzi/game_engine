@@ -32,6 +32,14 @@ constexpr double k_seam_step = 1.15;
 // when the leaves are cut: 0.969 and 0.961 cut, 0.9997 and 0.994 wrapped (2026-12-05), so its band
 // is held at this share, set after the result between the two.
 constexpr double k_seam_luma_band = 0.02;
+// G312_PIN_OWED: the four pins below that hash section 41 moved with the cards' ages, and the
+// cook's version took a number for it. Each is 0 and its check fails until the value a build gives
+// is written here. The values before stand beside each check.
+constexpr engine::u64 k_g312_records_least_owed = 0;  // G312_PIN_OWED
+constexpr engine::u64 k_g312_records_owed = 0;        // G312_PIN_OWED
+constexpr engine::u64 k_g312_family_least_owed = 0;   // G312_PIN_OWED
+constexpr engine::u64 k_g312_family_owed = 0;         // G312_PIN_OWED
+constexpr engine::u32 k_g312_version_owed = 0;        // G312_PIN_OWED: the version G312 is given
 }  // namespace
 
 using namespace engine;
@@ -239,10 +247,11 @@ TEST_CASE("sward: section 41 survives container roundtrip in cluster vertex orde
     return hash_bytes(d.sward_vertices.data(), d.sward_vertices.size() * 4);
   };
   CHECK(pin_at(8) == pin);
-  CHECK(pin_at(flora::k_sward_leaf_floor_min_mm) == 17776286994892990127ull);
-  // G302 moved this value from 17776286994892990127 (the 2.5 mm one above): the default patch's
-  // 32 leaves drawn as 16 at twice the width. Taken on MSVC.
-  CHECK(pin == 14609510320605866024ull);
+  // G312: 17776286994892990127 until the cards carried their leaves' mean age.
+  CHECK(pin_at(flora::k_sward_leaf_floor_min_mm) == k_g312_records_least_owed);
+  // G302 moved this value from the 2.5 mm one above: the default patch's 32 leaves drawn as 16 at
+  // twice the width. G312: 14609510320605866024 until the cards carried their leaves' mean age.
+  CHECK(pin == k_g312_records_owed);
   // Before G302 (the pin above at 2.5 mm):
   // G90 v5: tillered arched blades, coarse curve rung and remapped card vertices.
   // v4: 17839441404926445449; new arc stations change the flex/AO bytes and cluster ordering.
@@ -361,11 +370,86 @@ TEST_CASE("sward: eight-variant geometry and attribute family is deterministic")
   // G302: at G265's 2.5 mm, named, the family is the bytes the engine's floor drew before G302.
   const u64 least = family_pin(flora::k_sward_leaf_floor_min_mm);
   // V5 adds fitted card cutoff to positions, all three index streams and source attributes.
-  // v4 before the tiller/fan model and LOD fit: 3702055350956951526.
-  CHECK(least == 2792296357357641801ull);
+  // v4 before the tiller/fan model and LOD fit: 3702055350956951526. G312: 2792296357357641801
+  // until the cards carried their leaves' mean age.
+  CHECK(least == k_g312_family_least_owed);
   // At the engine's 8 mm since G302 (the default ryegrass one leaf in two at twice the width),
-  // moved from the value above by G302 alone. Taken on MSVC.
-  CHECK(family_pin(0) == 21275750413617169ull);
+  // moved from the value above by G302 alone. G312: 21275750413617169 until the cards carried
+  // their leaves' mean age.
+  CHECK(family_pin(0) == k_g312_family_owed);
+}
+// G312 (grass-sward.md, "The cards' straw (G312)"): a group's cards carry the mean age of the
+// leaves they stand for, by leaf area, found here a second time from the mesh, its levels and the
+// leaves' own records. A sward with no straw keeps the records it had.
+TEST_CASE("sward: a group's cards carry their leaves' mean age by leaf area") {
+  // A container cooked before the cards' ages is another version's, so its key is another.
+  CHECK(k_g312_version_owed != 0u);
+  CHECK(flora::k_sward_version >= k_g312_version_owed);
+  for (const f32 straw : {0.0f, 0.25f, 1.0f}) {
+    CAPTURE(straw);
+    flora::Sward p;
+    p.seed = 8801;
+    p.straw_share = straw;
+    p.fit_lods = false;  // the ages do not wait for the cards' coverage
+    assets::MeshData mesh;
+    flora::Motion motion;
+    flora::TreeReport report;
+    flora::TreeLevels levels;
+    Vector<geometry::ClusterFileSwardVertex> attrs;
+    std::string error;
+    REQUIRE_MESSAGE(flora::solve_sward(p, mesh, &report, &error, &motion, &levels, &attrs), error);
+    REQUIRE(attrs.size() == mesh.positions.size());
+    REQUIRE(motion.vertex_part.size() == mesh.positions.size());
+    REQUIRE(levels.levels.size() == 2);
+    const u32 triangles = (levels.leaf_index_end - levels.leaf_first_index) / 3;
+    REQUIRE(levels.leaf_element.size() == triangles);
+    const u32 drawn = report.sprays;  // the leaves' parts first, then a part a group's cards
+    REQUIRE(motion.parts.size() > drawn + 1);
+    const u32 groups = motion.parts.size() - drawn;
+    Vector<f64> area, aged;
+    area.resize(groups, 0.0);
+    aged.resize(groups, 0.0);
+    f64 all_area = 0.0, all_aged = 0.0;
+    for (u32 t = 0; t < triangles; ++t) {
+      const u32 group = levels.leaf_element[t];
+      REQUIRE(group < groups);
+      const u32* corner = &mesh.indices[levels.leaf_first_index + t * 3];
+      const Vec3 a = mesh.positions[corner[0]];
+      const Vec3 u = mesh.positions[corner[1]] - a, v = mesh.positions[corner[2]] - a;
+      const f64 one = 0.5 * static_cast<f64>(length(cross(u, v)));
+      const f64 age = attrs[corner[0]].age;
+      CHECK((attrs[corner[0]].age == 0 || attrs[corner[0]].age == 255));
+      area[group] += one;
+      aged[group] += one * age;
+      all_area += one;
+      all_aged += one * age;
+    }
+    const f64 share = all_aged / all_area / 255.0;
+    u32 card_vertices = 0, low = 255, high = 0;
+    f64 worst = 0.0;
+    for (u32 v = 0; v < attrs.size(); ++v) {
+      if (motion.vertex_part[v] < drawn) continue;
+      const u32 group = motion.vertex_part[v] - drawn;
+      REQUIRE(group < groups);
+      REQUIRE(area[group] > 0.0);
+      worst = std::max(worst, std::abs(aged[group] / area[group] - static_cast<f64>(attrs[v].age)));
+      low = std::min(low, u32{attrs[v].age});
+      high = std::max(high, u32{attrs[v].age});
+      CHECK(attrs[v].hue == 128);
+      ++card_vertices;
+    }
+    MESSAGE("straw " << straw << ": the drawn leaves' dead share by area " << share << ", "
+                     << groups << " groups' cards at ages " << low << " to " << high
+                     << ", worst apart " << worst);
+    CHECK(card_vertices == groups * 12);
+    CHECK(worst <= 0.51);  // the byte's rounding, and the f32 areas here
+    if (straw == 0.0f) CHECK(high == 0);
+    if (straw == 1.0f) CHECK(low == 255);
+    if (straw == 0.25f) {
+      CHECK(std::abs(share - 0.25) < 0.1);  // 128 drawn leaves: 2.6 standard deviations
+      CHECK(low < high);                    // a group's own, not the patch's
+    }
+  }
 }
 TEST_CASE("sward: palette density, stable IDs across tile order and empty outer rings") {
   MaskGround ground;

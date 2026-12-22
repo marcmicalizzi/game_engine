@@ -37,6 +37,20 @@ inline double albedo(int k, const double (&base)[3], double chlorophyll, double 
   const double live = k == 1 ? green_reflectance(base[1], chlorophyll) : base[k];
   return (1.0 - age) * live + age * senesced(k);
 }
+// The same table's visible transmittances, senesced and live, and what a senesced leaf transmits
+// for what it reflects over what a live one does (G312).
+inline constexpr double k_transmit_senesced = 0.12;
+inline constexpr double k_transmit_live = 0.05;
+inline double dead_transmit() {
+  return (k_transmit_senesced / k_visible_senesced) / (k_transmit_live / k_visible_live);
+}
+// The light in channel `k` that leaves of live albedo `base`, `dead` of their area senesced, send
+// through themselves on the mean: each its reflectance times its own share, `share` for a live one.
+inline double transmitted(int k, const double (&base)[3], double chlorophyll, double dead,
+                          double share) {
+  const double live = k == 1 ? green_reflectance(base[1], chlorophyll) : base[k];
+  return share * ((1.0 - dead) * live + dead * dead_transmit() * senesced(k));
+}
 // The share of the sky's and the bounce's light left at `open` of the sky, `distance` from the eye,
 // the occlusion whole to `from` and gone at `to`.
 inline double sky(double open, double distance, double from, double to) {

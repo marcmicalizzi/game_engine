@@ -1114,14 +1114,20 @@ bool foliage_lights(ResolveMaterial material, BrdfSurface s, float3 light_dir) {
   return brdf_foliage_lights(s, light_dir, material_foliage_transmit(material),
                              material_foliage_spread(material));
 }
+// The material's transmitted share for a leaf of `age` (G312; sward_shade.slang): a dead one sends
+// less of what it reflects through itself. The material's own without the shade's constant.
+float leaf_transmit(ResolveMaterial material, float age) {
+  const float transmit = material_foliage_transmit(material);
+  if (k_sward_shade_fade == 0u) return transmit;
+  return transmit * sward_shade_transmit(age);
+}
 // `brdf_foliage_direct` from the sheet's `direct` (`brdf_direct` at the same radiance, which every
 // pixel has evaluated already) and foliage's diffuse beside it: one GGX lobe, not two.
-float3 foliage_direct(ResolveMaterial material, BrdfSurface s, float3 light_dir, float3 radiance,
-                      float3 direct) {
+float3 foliage_direct(ResolveMaterial material, float age, BrdfSurface s, float3 light_dir,
+                      float3 radiance, float3 direct) {
   const float spread = material_foliage_spread(material);
   return (1.0 - spread) * direct +
-         brdf_foliage_diffuse_cos(s, light_dir, material_foliage_transmit(material), spread) *
-             radiance;
+         brdf_foliage_diffuse_cos(s, light_dir, leaf_transmit(material, age), spread) * radiance;
 }
 
 void foliage_raw_ambient_pair(ResolveParams* params, SkyParams* sky, bool has_sky, float3 x,
@@ -2486,13 +2492,15 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
 #endif
   float3 albedo = sampled.albedo;
   // G245: the vertex's own shade, its leaf's chlorophyll and age in the albedo every light shares
-  // (and so in what a blade transmits) and its share of the sky below, on the indirect light alone.
-  // Folded out without the constant.
+  // (and so in what a blade transmits, of which a dead leaf sends less: G312, `vertex_age`) and its
+  // share of the sky below, on the indirect light alone. Folded out without the constant.
   float vertex_sky = 1.0;
+  float vertex_age = 0.0;
   if (k_sward_shade_fade != 0u) {
     const SwardShade shade = sward_vertex_shade(params, instance, tri, at.b, length(from_eye));
     albedo = sward_shade_albedo(albedo, shade.chlorophyll, shade.age);
     vertex_sky = shade.sky;
+    vertex_age = shade.age;
   }
   if (params->mode == 7) return float4(display_encode(albedo), 1.0);
 #ifdef MATERIAL_TERRAIN
@@ -2625,9 +2633,11 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   // The card law's transmission (G305): the material's, nothing where it declares no optics. A card
   // under the law asks every light, whichever side of its plane it is on: some of its blades face
   // it.
-  const float3 card_share =
+  float3 card_share =
       card_law && foliage ? brdf_foliage_share(albedo, material_foliage_transmit(material))
                           : float3(0.0);
+  // G312: its dead leaves' part of what it reflects goes through them at a dead leaf's share.
+  if (k_sward_shade_fade != 0u) card_share *= sward_shade_transmit_mean(albedo, vertex_age);
 
   // Shadows are `shadow_visibility`'s: a ray leaves the surface offset along the geometric normal
   // by `ray_offset` (so that the quantized position the resolve reconstructs cannot start it
@@ -2722,7 +2732,7 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
         foliage_lights(material, surface, params->sun.xyz)) {
       float3 sun = float3(params->sun.w);
       if (has_sky) sun = sky_light_at(sky, s.position, params->sun.xyz, sky->sun_illuminance.rgb);
-      backlit_sun = foliage_direct(material, surface, params->sun.xyz, sun,
+      backlit_sun = foliage_direct(material, vertex_age, surface, params->sun.xyz, sun,
                                    brdf_direct(surface, params->sun.xyz, sun));
     } else if (card_law || (foliage ? foliage_lights(material, surface, params->sun.xyz)
                                     : dot(surface.normal, params->sun.xyz) > 0.0)) {
@@ -2769,7 +2779,10 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
         } else {
           color = brdf_direct(wet_lit(surface, film_light, film_cos_view, params->sun.xyz),
                               params->sun.xyz, sun * v);
-          if (foliage) color = foliage_direct(material, surface, params->sun.xyz, sun * v, color);
+          if (foliage) {
+            color =
+                foliage_direct(material, vertex_age, surface, params->sun.xyz, sun * v, color);
+          }
         }
       }
     }
@@ -2855,7 +2868,7 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
       // `brdf_foliage_ambient` is linear in its four directions, so it is taken in two halves,
       // the sheet's and the sphere's, each from one evaluation, and no more than one pair of
       // directions is held at a time (R164-2).
-      const float3 transmit = brdf_foliage_share(albedo, material_foliage_transmit(material));
+      const float3 transmit = brdf_foliage_share(albedo, leaf_transmit(material, vertex_age));
       const float spread = material_foliage_spread(material);
       float3 along, against;
       foliage_raw_ambient_pair(params, sky, has_sky, surface.normal, along, against);
@@ -3042,7 +3055,7 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
       } else {
         lit = brdf_direct(wet_lit(surface, film_light, film_cos_view, light_dir), light_dir,
                           radiance);
-        if (foliage) lit = foliage_direct(material, surface, light_dir, radiance, lit);
+        if (foliage) lit = foliage_direct(material, vertex_age, surface, light_dir, radiance, lit);
       }
       float v = 1.0;
       if ((card_law || (foliage ? foliage_lights(material, surface, light_dir)
@@ -3089,7 +3102,10 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
       } else {
         float3 shaded = brdf_direct(wet_lit(surface, film_light, film_cos_view, light_dir),
                                     light_dir, radiance * v);
-        if (foliage) shaded = foliage_direct(material, surface, light_dir, radiance * v, shaded);
+        if (foliage) {
+          shaded =
+              foliage_direct(material, vertex_age, surface, light_dir, radiance * v, shaded);
+        }
         color += shaded;
       }
     }

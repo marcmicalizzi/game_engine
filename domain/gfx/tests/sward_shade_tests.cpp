@@ -1,8 +1,9 @@
 // The sward vertex's own shade (G245; docs/experiments/grass-kinds.md, "The vertex's own shade"),
 // with no device: the f32 form the shader runs (gfx::sward_shade_at and sward_shade_albedo,
 // shaders/sward_shade.slang operation for operation) against the double-precision mirror at the
-// bytes' ends and middle and on more than one leaf's material, the neutral record, the fade and
-// whose band ends it, and the cooked occlusion against a canopy's own.
+// bytes' ends and middle and on more than one leaf's material, the neutral record, what a dead leaf
+// and a card of dead leaves transmit (G312), the fade and whose band ends it, and the cooked
+// occlusion against a canopy's own.
 #include "sward_shade_reference.h"
 
 #include <domain/gfx/cluster_cull.h>
@@ -87,6 +88,43 @@ TEST_CASE("gfx: a dead leaf is one colour whatever the live one's material is") 
   // A black material and a leaf with no chlorophyll divide by nothing.
   const Vec3 black = gfx::sward_shade_albedo(Vec3{}, 0.0f, 0.0f);
   CHECK(black.y == 0.0f);
+}
+
+TEST_CASE("gfx: a dead leaf transmits less of what it reflects, and a card its leaves' mean") {
+  // G312. One leaf, live or dead: its material's share times the factor. A card of a dead share:
+  // its mean albedo times its share is the light its leaves, each with its own, send through. The
+  // near form and the cards so transmit the same light, which one factor for both would not give:
+  // at a quarter dead the default blade's red is 0.963 of a live one's by area and 0.911 by light.
+  CHECK(std::abs(ref::dead_transmit() - 0.8516129) <= 1e-7);
+  CHECK(gfx::sward_shade_transmit(0.0f) == 1.0f);
+  CHECK(std::abs(static_cast<double>(gfx::sward_shade_transmit(1.0f)) - ref::dead_transmit()) <=
+        1e-6);
+  const double share = 0.8;
+  for (const auto& leaf : k_leaves) {
+    for (const u32 hue : {102u, 128u, 153u}) {
+      const f32 chlorophyll = static_cast<f32>(hue) / 128.0f;
+      const Vec3 live = gfx::sward_shade_albedo(to_f32(leaf), chlorophyll, 0.0f);
+      const Vec3 same = gfx::sward_shade_transmit_mean(live, 0.0f);
+      CHECK(same.x == 1.0f);
+      CHECK(same.y == 1.0f);
+      CHECK(same.z == 1.0f);
+      for (const u32 age : {26u, 64u, 128u, 255u}) {
+        INFO("hue " << hue << ", age " << age);
+        const f32 dead = static_cast<f32>(age) / 255.0f;
+        const Vec3 a = gfx::sward_shade_albedo(to_f32(leaf), chlorophyll, dead);
+        const Vec3 t = gfx::sward_shade_transmit_mean(a, dead);
+        const double got[3] = {static_cast<double>(a.x) * static_cast<double>(t.x) * share,
+                               static_cast<double>(a.y) * static_cast<double>(t.y) * share,
+                               static_cast<double>(a.z) * static_cast<double>(t.z) * share};
+        for (int k = 0; k < 3; ++k) {
+          const double want = ref::transmitted(k, leaf, hue / 128.0, age / 255.0, share);
+          CHECK(std::abs(got[k] - want) <= 1e-5 * want);
+        }
+        // A whole dead surface is one dead leaf, whichever of the two asks.
+        if (age == 255u) CHECK(std::abs(t.y - gfx::sward_shade_transmit(1.0f)) <= 1e-6f);
+      }
+    }
+  }
 }
 
 TEST_CASE("gfx: a sward's shade is interpolated between its corners") {

@@ -260,7 +260,9 @@ The forest POC's recorded-route grass-on/off investigation remains the POC sessi
 Every blade has a parentless motion part; coarse blades reuse it and clumps add parentless
 parts. Section 36 is linear arc fraction, not squared flex; the posing formula applies the bend.
 Section 37 has no load-bearing or collider flags. Section 41 is ao/thickness/hue/age, four
-unorm8 bytes per **cluster** vertex after page reordering. Phase needs no stored attribute.
+unorm8 bytes per **cluster** vertex after page reordering. Phase needs no stored attribute. A blade's
+age is 0 or 255; a bake group's cards carry their blades' mean by leaf area (G312, [the cards'
+straw](../experiments/grass-sward.md#the-cards-straw-g312)).
 The resolve reads its ao, hue and age behind `renderer.sward.vertex_shade`, off by default (G245,
 [grass kinds](../experiments/grass-kinds.md), section 10), but for a scene streamed in pages;
 thickness is read by nothing. `renderer.sward.card_law`, off, tells a card by them (G305, [the

@@ -36,6 +36,13 @@ inline constexpr f32 k_sward_leaf_nir = 0.35f;
 // standing dead canopy (0.16, 0.135, 0.085; grass-sward.md, "The canopy's colour").
 inline constexpr Vec3 k_sward_dead_leaf{0.249186603f, 0.210251196f, 0.132380383f};
 
+// **What a dead leaf transmits** (G312) is less of what it reflects than a live one's: 0.12 of 0.31
+// against 0.05 of 0.11 in the visible (the same table, the same reading of its stem), 0.39 and
+// 0.45. A blade's material states its own share, 0.8 (`geometry::k_grass_blade_transmission`), so
+// what is taken from the table is the ratio of the two, (0.12 / 0.31) / (0.05 / 0.11), and a dead
+// leaf's share is that many times its material's.
+inline constexpr f32 k_sward_dead_transmit = 0.851612903f;
+
 // The share of the fade's end the occlusion is whole up to (chosen; the page says why).
 inline constexpr f32 k_sward_shade_whole_share = 0.5f;
 
@@ -69,6 +76,17 @@ inline Vec3 sward_shade_albedo(Vec3 albedo, f32 chlorophyll, f32 age) noexcept {
   return Vec3{live.x + (k_sward_dead_leaf.x - live.x) * age,
               live.y + (k_sward_dead_leaf.y - live.y) * age,
               live.z + (k_sward_dead_leaf.z - live.z) * age};
+}
+inline f32 sward_shade_transmit(f32 age) noexcept {
+  return 1.0f - (1.0f - k_sward_dead_transmit) * age;
+}
+inline Vec3 sward_shade_transmit_mean(Vec3 albedo, f32 age) noexcept {
+  const auto of = [age](f32 dead, f32 mean) {
+    const f32 held = dead * age / (mean > 1e-6f ? mean : 1e-6f);
+    return 1.0f - (1.0f - k_sward_dead_transmit) * (held < 1.0f ? held : 1.0f);
+  };
+  return Vec3{of(k_sward_dead_leaf.x, albedo.x), of(k_sward_dead_leaf.y, albedo.y),
+              of(k_sward_dead_leaf.z, albedo.z)};
 }
 inline f32 sward_shade_fade_end(u32 fade) noexcept { return static_cast<f32>(fade) * 0.01f; }
 // visibility_resolve.slang's choice in `sward_vertex_shade`: where the occlusion's fade ends for an

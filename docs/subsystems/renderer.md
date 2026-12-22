@@ -8063,9 +8063,9 @@ defaults sets none, so every existing scene's instances are the bytes they were.
   a container's section 41 (`SourceMesh::sward_vertices`, a form's remapped with its vertices), the
   scene upload it (`GpuScene::sward_shade`, 4 bytes a scene-wide vertex up to the last mesh that has
   records) and the resolve move a pixel's green by its vertices' chlorophyll, its albedo towards a
-  dead leaf's by their age, and take their occlusion from its sky's and bounce's light, never the
-  sun's. The occlusion is gone where the instance's own hand-off band starts, or the session's for
-  an instance with no role. Every mesh is asked, by its records and not its species. **A streamed scene
+  dead leaf's by their age and with it what the leaf transmits (G312), and take their occlusion from
+  its sky's and bounce's light, never the sun's. The occlusion is gone where the instance's own
+  hand-off band starts, or the session's for an instance with no role. Every mesh is asked, by its records and not its species. **A streamed scene
   uploads none and draws none** (the row's second stage): a page's vertices are its pool slot's. A
   reflection's hit, the bounce's gather, the traced refraction and the reference path tracer do not
   read it, so a path-traced reference differs on shaded blades while the switch is on.
