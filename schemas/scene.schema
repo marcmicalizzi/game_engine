@@ -1242,9 +1242,12 @@ struct TerrainHole @version(1) {
 /// plan (x and z of world positions; y is not read; any simple polygon, either winding) from
 /// `floor_m` to `roof_m`, both included, to the millimetre. It draws nothing and cuts nothing: the
 /// surface over it is the terrain's as before, a room is the scene's own meshes, and an opening
-/// through the surface is a `TerrainHole`. Several spaces may overlap: a station's levels, a stair.
-/// A polygon that is not simple, a floor that is not under its roof, and a `water` name the scene
-/// does not have or whose outline does not reach the polygon are refused, naming the space.
+/// through the surface is a `TerrainHole`. Spaces may overlap (a station's levels, a stair), and
+/// where a walker passes from one to the next they **must**, by a tenth of a metre or so: a point
+/// on an edge is outside, so two that only share an edge leave the terrain's ground along it.
+/// A polygon that is not simple or is under two millimetres across, a floor that is not under its
+/// roof, and a `water` name the scene does not have or whose outline does not reach the polygon are
+/// refused, naming the space.
 struct TerrainSpace @version(1) {
   name: string
   polygon: worldpos[]

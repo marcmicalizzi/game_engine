@@ -122,6 +122,9 @@ bool TerrainSpaces::build(std::span<const scene::TerrainSpace> spaces,
     constexpr i64 k_most_side_mm = static_cast<i64>(k_most_side_m) * 1000;
     if (p.x1 - p.x0 > k_most_side_mm || p.z1 - p.z0 > k_most_side_mm)
       return fail(space, k, "its polygon is more than 2000 km across");
+    // Strictly inside, in whole millimetres: a footprint one wide holds no point at all.
+    if (p.x1 - p.x0 < 2 || p.z1 - p.z0 < 2)
+      return fail(space, k, "its polygon is under two millimetres across, so nothing is inside it");
     Vector<std::string> named;
     for (const std::string& body : space.water) {
       bool known = false;

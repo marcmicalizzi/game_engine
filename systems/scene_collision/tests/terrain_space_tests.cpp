@@ -1,7 +1,7 @@
 // A space under the terrain in the collision ground (scene_collision.h, `ground_under` and
 // `follow`; terrain.md, "Spaces under the ground"; roadmap W323): a point inside one has no
-// heightfield under it, a walker there goes nowhere when the ground over it moves, and the form that
-// asks about a column answers the heightfield as it did.
+// heightfield under it, a walker there goes nowhere when the ground over it moves, and the form
+// that asks about a column answers the heightfield as it did.
 #include <domain/physics/character.h>
 #include <domain/physics/physics.h>
 #include <domain/scene_gen/scene_gen.h>
@@ -123,7 +123,8 @@ Risen stand_under_rising_ground(bool declared) {
   out.carries = collision.stats().carries;
 
   // **The column form** reads no height and no space: the heightfield's 1 m over the room, asked as
-  // the walker's `collision_ground` asks it, with y = 0 for want of a height, which the space spans.
+  // the walker's `collision_ground` asks it, with y = 0 for want of a height, which the space
+  // spans.
   f32 y = -100.0f;
   REQUIRE(collision.ground_height(WorldPos{k_cx, 0.0, k_cz}, y));
   CHECK(y == 1.0f);

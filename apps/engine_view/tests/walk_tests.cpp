@@ -1331,7 +1331,9 @@ renderer::SceneData room_scene(bool declared) {
   gfx::InstanceDesc desc;
   REQUIRE_MESSAGE(renderer::make_instance(scene, ceiling, scene.pair_count, desc, &error), error);
   scene.instances.push_back(desc);
-  scene.instance_colliders.push_back(scene.instance_colliders[0]);
+  // Copied first: a push of the vector's own element would read it after the vector has moved.
+  const u16 collider = scene.instance_colliders[0];
+  scene.instance_colliders.push_back(collider);
   scene.pair_count += scene.parts[0].cluster_count;
   if (declared) declare_space(scene, -10.0, 10.0, k_room_floor - 0.1, k_room_ceiling, "platform");
   return scene;
@@ -1375,9 +1377,9 @@ RoomWalk walk_room(const renderer::SceneData& scene) {
 
 }  // namespace
 
-// **A room under the street** (W323; terrain.md, "Spaces under the ground"): the terrain overhead is
-// still, so nothing moves a walker off its floor, and the declaration moves nothing either: the walk
-// is the one the same scene without it gives, to the bit.
+// **A room under the street** (W323; terrain.md, "Spaces under the ground"): the terrain overhead
+// is still, so nothing moves a walker off its floor, and the declaration moves nothing either: the
+// walk is the one the same scene without it gives, to the bit.
 TEST_CASE(
     "walk: a walker stands in a declared room under a still terrain and walks it to the same end "
     "twice") {
@@ -1462,9 +1464,10 @@ TEST_CASE("walk: a drop in a declared space with nothing under it is refused, na
 }
 
 // A space open to the sky, a dry dock whose heights hold the surface and 0 m (W323). A question by
-// place is asked at y = 0 (`collision_ground`) and is still answered there. The ground-follow has no
-// floor to meet, so the dock is an edge it stops at rather than a ground it walks over.
-TEST_CASE("walk: over a space open to the sky a place has its ground, and the ground-follow stops") {
+// place is asked at y = 0 (`collision_ground`) and is still answered there. The ground-follow has
+// no floor to meet, so the dock is an edge it stops at rather than a ground it walks over.
+TEST_CASE(
+    "walk: over a space open to the sky a place has its ground, and the ground-follow stops") {
   renderer::SceneData scene = waves_scene();
   declare_space(scene, 1.5, 10.0, -6.0, 5.0, "dock");
   view::Walker walker;

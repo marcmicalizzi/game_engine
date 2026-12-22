@@ -114,6 +114,25 @@ TEST_CASE(
   }
 }
 
+// An edge is outside, so rooms declared wall to wall leave the wall's own line under the street: a
+// walker crossing it has the heightfield for a ground wherever a tick lands there. A decimetre of
+// overlap closes it, which is what the schema and terrain.md ask of the author.
+TEST_CASE("scene_gen: declared spaces that only share an edge leave it out, overlapping ones not") {
+  const auto left_out = [](i64 second_x) {
+    const scene::TerrainSpace two[2] = {box({0, 0}, 10000, -8.0, -2.0, "hall"),
+                                        box({second_x, 0}, 10000, -8.0, -2.0, "tunnel")};
+    TerrainSpaces spaces;
+    std::string error;
+    REQUIRE_MESSAGE(spaces.build(two, {}, &error), error);
+    u32 out = 0;
+    for (i64 x = 9000; x <= 11000; ++x)
+      out += spaces.contains(WorldPos{metres(x), -7.0, 5.0}) ? 0u : 1u;
+    return out;
+  };
+  CHECK(left_out(10000) == 1u);  // the shared edge's own millimetre
+  CHECK(left_out(9900) == 0u);
+}
+
 TEST_CASE("scene_gen: a set with no space is asked nothing, and one with some asks a bin once") {
   const TerrainSpaces none;
   u32 bins = 0;
@@ -249,6 +268,19 @@ TEST_CASE("scene_gen: a malformed space is refused, naming it, and leaves none")
     scene::TerrainSpace& wide = add("2000 km across");
     wide.polygon[1].x = 3.0e6;
     wide.polygon[2].x = 3.0e6;
+  }
+  {
+    // Ten metres by one millimetre: a simple polygon with an area, and no point strictly inside.
+    scene::TerrainSpace& thin = add("under two millimetres across");
+    thin.polygon[2].z = metres(1);
+    thin.polygon[3].z = metres(1);
+  }
+  {
+    // Three points on a line: no area.
+    scene::TerrainSpace& line = add("folds back on itself");
+    line.polygon.resize(3);
+    line.polygon[1] = WorldPos{5.0, 0.0, 0.0};
+    line.polygon[2] = WorldPos{10.0, 0.0, 0.0};
   }
   add("which the scene does not have").water.push_back("sump");
   add("which the scene does not have").water.push_back("");

@@ -15,7 +15,8 @@
 // are each rounded once to the nearest one, and every test after that is exact — products compared
 // with products, never a division or libm — so a point is inside on every toolchain or on none.
 // Inside is **strictly** inside the footprint (a point on an edge or a corner is outside, whichever
-// way the polygon winds) with the height from the floor to the roof, both included.
+// way the polygon winds) with the height from the floor to the roof, both included. So two spaces
+// that only share an edge leave the edge in neither: the ones a walker passes between overlap.
 //
 // **The index.** Each footprint's bounds are binned on the world's 64 m cells (`k_world_cell_m`):
 // one hash map from a cell to a run of space indices in one array. A question costs a test against
@@ -48,7 +49,8 @@ class TerrainSpaces {
 
   // Compiles `spaces`, the names in each one's `water` looked up in `water` (the scene's bodies).
   // False, with a sentence naming the space and an empty set, for a footprint that is not a simple
-  // polygon of three points or more or is wider than `k_most_side_m`, a coordinate or a height that
+  // polygon of three points or more, is wider than `k_most_side_m` or is under two millimetres
+  // across in x or in z (no whole millimetre is strictly inside it), a coordinate or a height that
   // is not a number in the world, a floor at or over the roof, a body the scene does not have, and
   // a body whose circle or polygon does not reach the footprint. An open body, a filled one and a
   // live one are not held to that last: their shore is found from the ground, after this is read.
@@ -64,7 +66,9 @@ class TerrainSpaces {
   // is counted up by one for a question that reached the bins: an empty set, and a point outside
   // every space's bounds, leave it.
   u32 find(WorldPos at, u32* bins = nullptr) const noexcept;
-  bool contains(WorldPos at, u32* bins = nullptr) const noexcept { return find(at, bins) != k_none; }
+  bool contains(WorldPos at, u32* bins = nullptr) const noexcept {
+    return find(at, bins) != k_none;
+  }
 
   // Whether some space holding `at` names the water body `body`. Spaces may overlap, and a body one
   // of them names is water in what they share.

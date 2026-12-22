@@ -1516,17 +1516,18 @@ WorldPos Walker::drop_at(WorldPos camera, bool stay) {
   w.refused = false;
   if (!w.walkable) return camera;
   ++w.stats.drops;
-  // **Nothing to stand on** (W303, W323): the walk is refused at the place, naming it. A drop leaves
-  // the camera flying where it was, a teleport (`stay`) leaves the walker standing where it stood,
-  // its ring put back round its feet.
-  const auto refuse = [&](bool in_space) -> WorldPos {
+  // **Nothing to stand on** (W303, W323): the walk is refused at the place, naming it. A drop
+  // leaves the camera flying where it was, a teleport (`stay`) leaves the walker standing where it
+  // stood, its ring put back round its feet. `in_space` is the point a declared space holds, the
+  // camera's or the landing's, whose space the log names; null where no space is why.
+  const auto refuse = [&](const WorldPos* in_space) -> WorldPos {
     --w.stats.drops;
     ++w.refusals;
     w.refused = true;
     w.refused_at = camera;
-    if (in_space) {
+    if (in_space != nullptr) {
       const scene_gen::TerrainSpaces& spaces = w.scene->terrain.spaces;
-      const u32 space = spaces.find(camera);
+      const u32 space = spaces.find(*in_space);
       ENGINE_LOG_WARN(log_walk, "nothing to stand on here: a space under the terrain with no floor",
                       log::field("space", space == scene_gen::TerrainSpaces::k_none
                                               ? std::string()
@@ -1597,13 +1598,13 @@ WorldPos Walker::drop_at(WorldPos camera, bool stay) {
     } else if (w.in_space(camera)) {
       // **A camera in a declared space with no floor under it** (W323): what is over it is the
       // street, which the look from 20 km up and the ground's own height would both put it on.
-      return refuse(true);
+      return refuse(&camera);
     } else if (w.world.cast_ray(camera + DVec3{0.0, 20000.0, 0.0}, Vec3{0.0f, -40000.0f, 0.0f}, hit,
                                 statics)) {
       feet.y = hit.position.y;
     } else if (w.ground == nullptr) {
       // **Nothing under it** (W303): no terrain and no collision above or below the place.
-      return refuse(false);
+      return refuse(nullptr);
     } else {
       feet.y = static_cast<f64>(w.ground_at(camera.x, camera.z));
     }
@@ -1640,7 +1641,8 @@ WorldPos Walker::drop_at(WorldPos camera, bool stay) {
   // physics cannot know a room's floor, so it is not put down from inside one, nor on a place whose
   // surface is one's (a dock open to the sky).
   const WorldPos landing{camera.x, static_cast<f64>(w.ground_at(camera.x, camera.z)), camera.z};
-  if (w.in_space(camera) || w.in_space(landing)) return refuse(true);
+  if (w.in_space(camera)) return refuse(&camera);
+  if (w.in_space(landing)) return refuse(&landing);
   w.feet = landing;
   w.vy = 0.0f;
   w.airborne = false;
