@@ -114,8 +114,16 @@ and holds (the wait is the logged one, which leaves out the wait the part gave u
 The second looks were 23 to 26 minutes of each of those four gates. A part with half the files has about
 half the holds to wait for, each part has the whole budget, and a second look that is still needed
 runs half as long. The parts carry the `desktop` label, so one suite runs them one at a time however
-many there are: more parts neither lengthen a wave nor shorten it. What is assumed is that the waits
-are spread over a part's files; the next gate's logs say.
+many there are: more parts neither lengthen a wave nor shorten it.
+
+**The kept logs dealt over eight.** The waits are not spread evenly over a part's files:
+`authored_view_tests.cpp`, alone in `engine_view.1` now, waited 1,173, 1,013 and 732 s in
+`msvc-release` on three of those gates. So the check is the logs themselves: each case with its own
+wait from the holds logs, a given-up part's missing cases from its second look, dealt over the eight.
+In 17 runs (the five gates' `msvc-release`, `msvc-no-ecs` and `msvc-minimal` device runs and the two
+`msvc-debug` suites with a give-up) the longest part is 1,736 s, its waits, its work and its time on
+the card together, so none would have given up. It keeps each case's wait as it was, and a new order
+of tests moves the waits; the next gate's logs say.
 
 **By the table** (61 files, 2,182 s, an even eighth 273 s), the longest part of four was 546 s and
 the parts of eight are 314, six of 267 and 266. `authored_view_tests.cpp` is the one
@@ -130,10 +138,13 @@ seventeenth is `frame_loop_tests.cpp`, whose cases are all marked skip and run i
 `engine_view.frame_loop`. They go round the parts and add no work to one.
 
 **What eight parts do not promise.** A file's seconds follow what the driver's cache kept (T329):
-`live_water_claim_tests.cpp` was 314, 526 and 199 s in the three tables from 2026-12-18 to
-2026-12-21. Dealt by one of those tables and read by another's seconds, the longest part of eight is
-370 to 632 s, where the longest of four is 640 to 1,093. So a cold night can still put one part past
-600 s of work; its waits are what the smaller part shortens.
+`live_water_claim_tests.cpp` was 314, 526 and 199 s in the tables of the gates of 2026-12-17,
+2026-12-18 and 2026-12-21. Dealt by one of those tables and read by another's seconds, the longest
+part of eight is 370 to 632 s, where the longest of four is 640 to 1,093. The table is
+`msvc-debug`'s, and in `msvc-no-ecs` the same file was 397, 158, 611, 695 and 509 s of work on the
+five gates above. Three of the 17 runs have a part of eight past 600 s of work, 757 s at the most.
+Nothing refuses such a part (an end-to-end test is not held to the budget) and its `TIMEOUT` is
+2,400 s, work plus queue; its waits are what the smaller part shortens.
 
 **Every part has a case in every configuration**, which the gate asks (a doctest run of no case is
 an integrity fault but for the three it names, [the gate](gate.md)). The deal puts the eight longest
