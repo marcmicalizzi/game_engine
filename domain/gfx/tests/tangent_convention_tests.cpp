@@ -1,5 +1,5 @@
 // Which way a normal map's green points, and which frame reads it (roadmap G2; gfx.md, "The
-// author's tangent frame"; docs/experiments/tangent-space-convention.md). Two cases, each drawn
+// author's tangent frame"; docs/experiments/tangent-space-convention.md). Three cases, each drawn
 // through the device's own raster path (raster_path.h) and resolved, every pixel held to the
 // double-precision reference (brdf_reference.h):
 //
@@ -15,6 +15,8 @@
 //     about the surface (a bend: the rest tangent lies along the new normal) and about its normal
 //     (a twist: the rest tangent stays where it was while the surface turns) it draws what the
 //     reference computes from the deformed corners.
+//   - **A deformed instance draws its author's tangents** (R203), where they turn across the
+//     corners and the derived frame is another picture.
 //
 // Skips only without 64-bit buffer atomics.
 #include "brdf_reference.h"
@@ -715,4 +717,181 @@ TEST_CASE("material resolve: a deformed instance's tangent frame follows its def
                                           << twist_apart);
   CHECK(rest_apart <= 1);
   CHECK(twist_apart <= 1);
+}
+
+// **R203**: a deformed instance draws its author's frame. The case above cannot tell that frame
+// from the derived one, since its tangents are the derived frame's own; here the author's turn
+// +-40 degrees from corner to corner, as the right quad's do in authored_tangent_tests.cpp's fourth
+// block, so the frame a pixel needs is the corners' tangents interpolated at its barycentrics and
+// no frame of the triangle's positions and UVs is near it. The quad is drawn rigid (the control),
+// deformed at rest, bent, twisted and stretched along x by half, the pool and the normal pool
+// handed in; every pixel well inside one of its two triangles is held to the reference's authored
+// frame (`ref::authored_frame`) over the corner tangents moved as the corners were. A stretch turns
+// a tangent that is not along it, which a rotation alone would not show.
+TEST_CASE("material resolve: a deformed instance draws its author's tangents, moved with it") {
+  Rig rig;
+  if (!rig.open()) return;
+  std::string error;
+
+  const Vec3 positions[4] = {Vec3{0.0f, 0.0f, -5.0f}, Vec3{5.0f, 0.0f, -5.0f},
+                             Vec3{5.0f, 0.0f, 5.0f}, Vec3{0.0f, 0.0f, 5.0f}};
+  const u32 indices[6] = {0, 2, 1, 0, 3, 2};
+  const Vec3 flat{0.0f, 1.0f, 0.0f};
+  const Vec3 normals[4] = {flat, flat, flat, flat};
+  const Vec2 uvs[4] = {Vec2{0.0f, 0.0f}, Vec2{1.0f, 0.0f}, Vec2{1.0f, 1.0f}, Vec2{0.0f, 1.0f}};
+  const f32 c40 = std::cos(radians(40.0f));
+  const f32 s40 = std::sin(radians(40.0f));
+  const Vec4 authored[4] = {Vec4{c40, 0.0f, -s40, 1.0f}, Vec4{c40, 0.0f, s40, 1.0f},
+                            Vec4{c40, 0.0f, -s40, 1.0f}, Vec4{c40, 0.0f, s40, 1.0f}};
+  geometry::AttributeSource source;
+  source.normals = normals;
+  source.uvs = uvs;
+  source.tangents = std::span<const Vec4>(authored, 4);
+  geometry::ClusterMesh mesh;
+  REQUIRE(geometry::build_clusters(positions, indices, geometry::ClusterBuildOptions{}, mesh,
+                                   &error, source));
+  REQUIRE(mesh.clusters.size() == 1);
+  REQUIRE(mesh.clusters[0].vertex_offset == 0);
+  REQUIRE(mesh.extra.size() == mesh.vertices.size());
+
+  const u8 lean[4] = {191, 191, 218, 255};  // half along T and half along B
+  Vector<u8> map;
+  for (u32 i = 0; i < 16; ++i)
+    map.push_back(lean[i % 4]);
+  const Vec3 albedo{0.8f, 0.6f, 0.3f};
+  constexpr f32 k_roughness = 0.6f;
+  gfx::ResolveMaterial material;
+  material.albedo = Vec4{albedo, k_roughness};
+  material.emissive = Vec4{};
+  material.sampler = rig.sampler_slot;
+  material.normal_scale = 1.0f;
+  material.normal_texture = rig.image(2, map);
+  const u32 material_index = 0;
+  const MeshBuffers m = upload_mesh(rig, mesh);
+  const u64 material_table = rig.upload(&material, sizeof(material));
+  const u64 cluster_materials = rig.upload(&material_index, sizeof(material_index));
+  const u32 slot_base = 0;
+  const u64 slots = rig.upload(&slot_base, sizeof(slot_base));
+
+  // A pose is a stretch along x and then a turn; the camera and the sun turn with it and do not
+  // stretch, so every pose looks straight down on the surface.
+  struct Pose {
+    const char* name;
+    bool deformed;
+    f32 stretch;
+    Mat4 turn;
+  };
+  const Pose poses[5] = {
+      {"rigid", false, 1.0f, Mat4::identity()},
+      {"deformed at rest", true, 1.0f, Mat4::identity()},
+      {"bent 90 degrees about z", true, 1.0f,
+       mat4_from_quat(quat_from_axis_angle(Vec3{0.0f, 0.0f, 1.0f}, radians(-90.0f)))},
+      {"twisted 90 degrees about y", true, 1.0f,
+       mat4_from_quat(quat_from_axis_angle(Vec3{0.0f, 1.0f, 0.0f}, radians(90.0f)))},
+      {"stretched by half along x", true, 1.5f, Mat4::identity()}};
+  const Vec4 sky{0.2f, 0.3f, 0.4f, 1.0f};
+  const Vec3 sun_rest = normalize(Vec3{0.4f, 1.0f, 0.7f});
+  const Vec3 eye_rest{2.5f, 10.0f, 0.0f};
+  const Vec3 target_rest{2.5f, 0.0f, 0.0f};
+  const Vec3 up_rest{0.0f, 0.0f, -1.0f};
+  for (const Pose& pose : poses) {
+    auto turn_direction = [&](Vec3 v) { return transform_direction(pose.turn, v); };
+    auto move = [&](Vec3 v) { return turn_direction(Vec3{v.x * pose.stretch, v.y, v.z}); };
+    u64 pool = 0;
+    u64 normal_pool = 0;
+    if (pose.deformed) {
+      Vector<f32> moved;
+      Vector<u32> moved_normals;
+      for (const Vec3& v : mesh.vertices) {
+        const Vec3 p = move(v);
+        moved.push_back(p.x);
+        moved.push_back(p.y);
+        moved.push_back(p.z);
+        moved_normals.push_back(geometry::encode_normal_oct(turn_direction(flat)));
+      }
+      pool = rig.upload(moved.data(), moved.size() * sizeof(f32));
+      normal_pool = rig.upload(moved_normals.data(), moved_normals.size() * sizeof(u32));
+    }
+    u64 mesh_desc = 0;
+    u64 instance_desc = 0;
+    place(rig, mesh, m, pool, pose.deformed ? slots : 0, mesh_desc, instance_desc);
+    const Vec3 eye = turn_direction(eye_rest);
+    const Vec3 target = turn_direction(target_rest);
+    const Vec3 up = turn_direction(up_rest);
+    const Vec3 sun = turn_direction(sun_rest);
+    const Mat4 view_proj = perspective_reversed_z(k_fov_y, 1.0f, 0.1f) * look_at(eye, target, up);
+    gfx::ClusterDrawParams draw{};
+    draw.view_proj = view_proj;
+    draw.clusters = m.clusters;
+    draw.mesh = mesh_desc;
+    draw.instances = instance_desc;
+    draw.triangles = m.triangles;
+    gfx::ResolveParams block{};
+    block.sky = sky;
+    block.sun = Vec4{sun, 1.0f};
+    block.camera = Vec4{eye, 0.0f};
+    block.view_proj = view_proj;
+    block.clusters = m.clusters;
+    block.mesh = mesh_desc;
+    block.instances = instance_desc;
+    block.triangles = m.triangles;
+    block.materials = material_table;
+    block.cluster_materials = cluster_materials;
+    block.attributes = m.attributes;
+    block.normal_pool = normal_pool;
+    block.extra = m.extra;
+    block.extra_vertices = m.vertices;
+    block.mode = static_cast<u32>(gfx::ResolveMode::Shaded);
+    Vector<u8> picture;
+    rig.run(draw, &block, 1, picture);
+
+    const ref::Dvec3 n = ref::dvec3(turn_direction(flat));
+    int worst = 0;
+    int derived_apart = 0;  // the furthest the derived frame's own shade is from the author's
+    u32 held = 0;
+    for (u32 triangle = 0; triangle < 2; ++triangle) {
+      const u32* c = indices + triangle * 3;
+      ref::Dvec3 corner[3];
+      Vec4 corner_t[3];
+      Vec2 corner_uv[3];
+      for (u32 i = 0; i < 3; ++i) {
+        const Vec4 t = authored[c[i]];
+        corner[i] = ref::dvec3(move(positions[c[i]]));
+        corner_t[i] = Vec4{move(Vec3{t.x, t.y, t.z}), t.w};
+        corner_uv[i] = uvs[c[i]];
+      }
+      ref::Dvec3 derived_t;
+      ref::Dvec3 derived_b;
+      REQUIRE(ref::tangent_frame(corner, corner_uv, n, derived_t, derived_b));
+      const ref::Dvec3 derived = ref::map_normal(n, derived_t, derived_b, lean, 1.0);
+      for (u32 y = 0; y < k_size; ++y) {
+        for (u32 x = 0; x < k_size; ++x) {
+          const ref::Dvec3 dir = ref::pixel_direction(
+              ref::dvec3(eye), ref::dvec3(target), ref::dvec3(up), static_cast<double>(k_fov_y),
+              1.0, k_size, k_size, x + 0.5, y + 0.5);
+          const ref::TriangleHit hit = ref::pixel_on_triangle(ref::dvec3(eye), dir, corner);
+          if (std::min({hit.ray.x, hit.ray.y, hit.ray.z}) < 0.03) continue;
+          ref::Dvec3 t;
+          ref::Dvec3 b;
+          REQUIRE(ref::authored_frame(corner_t, hit.ray, n, t, b));
+          const ref::Dvec3 want =
+              shade_at(ref::map_normal(n, t, b, lean, 1.0), hit.position, ref::dvec3(eye), albedo,
+                       k_roughness, sun, sky, block.ground);
+          const ref::Dvec3 other = shade_at(derived, hit.position, ref::dvec3(eye), albedo,
+                                            k_roughness, sun, sky, block.ground);
+          const u8 other_code[3] = {ref::display(other.x), ref::display(other.y),
+                                    ref::display(other.z)};
+          ++held;
+          worst = std::max(worst, channel_apart(picture.data() + (y * k_size + x) * 4, want));
+          derived_apart = std::max(derived_apart, channel_apart(other_code, want));
+        }
+      }
+    }
+    const std::string name = std::string(rig.raster.name()) + " path, " + pose.name;
+    MESSAGE(name << ": worst " << worst << " of 255 from the author's frame over " << held
+                 << " pixels; the derived frame is up to " << derived_apart << " from it");
+    CHECK(held > 4000);
+    CHECK(derived_apart > 8);  // the two frames are two pictures, so the next line can fail
+    CHECK_MESSAGE(worst <= 2, name << " is " << worst << " from the reference");
+  }
 }

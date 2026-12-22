@@ -501,6 +501,11 @@ TEST_CASE("tail budget: a skinned scene's every copy of the deform table holds t
   }
   MESSAGE(n << " trees' records in " << k_joint_slots << " copies: " << missed << " missed");
   CHECK(missed == 0);  // before T213: n * k_joint_slots
+  // R203: no tree has moved yet, which lets a scene of trees alone read no normal pool; a skin's
+  // turned normals are in it, so this scene reads it calm or not.
+  REQUIRE(scene.flora());
+  REQUIRE_FALSE(scene.morphed());
+  CHECK(scene.frame_normal_pool_address() != 0);
   scene.destroy();
 }
 

@@ -2938,6 +2938,90 @@ TEST_CASE("renderer: a turned joint's clusters are not culled by their rest-pose
   }
 }
 
+// **R203**: a skin turns the shading normals, in a scene with nothing else that carries a normal
+// pool. The ball turned a quarter about y by its head joint is the ball rigid under that rotation —
+// the joint is on the y axis, so the matrices are the rotation itself — and so, triangle for
+// triangle, the two shade alike. Shaded from the rest normals, the skinned ball's light stays
+// where the rest pose had it, a quarter turn from the rigid one's. The point lights are off
+// because they stand by the scene's bounds, which the skinned instance pads.
+TEST_CASE("renderer: a skinned instance shades from its turned normals with no morph or tree") {
+  SkinnedBall ball;
+  build_skinned_ball(ball);
+  constexpr u32 k_width = 200;
+  constexpr u32 k_height = 200;
+  constexpr f32 k_turn = 90.0f;
+  Vector<anim::JointMatrix> turned;
+  ball_matrices(ball, k_turn, turned);
+  const std::span<const anim::JointMatrix> joints(turned.data(), turned.size());
+  const InstanceJoints runs[2] = {{0, 2}, {0, 0}};
+
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  CaptureChannels channels;
+  channels.ids = true;
+  CapturedFrame shots[2];  // 0 skinned, 1 the same ball rigid under the rotation
+  Camera camera;
+  for (u32 k = 0; k < 2; ++k) {
+    Rig rig;
+    // The padding: 2 r sin(45 deg) = 0.71 is how far a quarter turn moves the equator.
+    REQUIRE_MESSAGE(make_ball_scene(ball, 0.8f, rig.data, rig.error), rig.error);
+    if (k == 1) {
+      gfx::InstanceDesc& instance = rig.data.instances[0];
+      gfx::set_instance_transform(instance, mat4_from_quat(quat_from_axis_angle(
+                                                Vec3{0.0f, 1.0f, 0.0f}, radians(k_turn))));
+      instance.bounds_padding = 0.0f;
+      rig.data.instance_joints[0] = 0;
+      rig.data.skinned_instances = 0;
+      rig.data.max_joints = 0;
+      update_scene_bounds(rig.data);
+    }
+    RenderSettings settings;
+    settings.shadows = ShadowMode::Off;
+    settings.lights = false;
+    REQUIRE_MESSAGE(rig.finish(gpu.device, settings, k_width, k_height), rig.error);
+    REQUIRE(rig.scene.skinned() == (k == 0));
+    REQUIRE_FALSE(rig.scene.morphed());
+    REQUIRE_FALSE(rig.scene.flora());
+    FrameDesc frame = k == 0 ? skinned_frame(rig.data, joints,
+                                             std::span<const InstanceJoints>(runs, 2), 22.0f)
+                             : FrameDesc{};
+    if (k == 0) camera = frame.camera;
+    frame.camera = camera;
+    frame.lod_px = 0.0f;  // the leaves, so both draw the same triangles
+    std::string error;
+    REQUIRE_MESSAGE(rig.renderer.capture(frame, channels, shots[k], &error), error);
+  }
+  // Where both name the same triangle of the turned ball; a pixel on an edge may go either way,
+  // since one is placed by the pool and the other by its instance.
+  u32 covered = 0;
+  u32 same = 0;
+  u32 off = 0;
+  int worst = 0;
+  for (u32 p = 0; p < k_width * k_height; ++p) {
+    const u32* a = &shots[0].ids[p * k_id_words];
+    const u32* b = &shots[1].ids[p * k_id_words];
+    if (a[0] != 0) continue;
+    ++covered;
+    if (std::memcmp(a, b, k_id_words * sizeof(u32)) != 0) continue;
+    ++same;
+    int apart = 0;
+    for (u32 c = 0; c < 3; ++c)
+      apart = std::max(apart, std::abs(int{shots[0].color[p * 4 + c]} -
+                                       int{shots[1].color[p * 4 + c]}));
+    worst = std::max(worst, apart);
+    off += apart > 2 ? 1u : 0u;
+  }
+  MESSAGE("skinned against rigid under one rotation: " << covered << " pixels of the ball, " << same
+                                                       << " of the same triangle, worst " << worst
+                                                       << " of 255, " << off << " past 2");
+  CHECK(covered > 1000);
+  CHECK(same * 10 > covered * 9);
+  CHECK(worst <= 2);
+}
+
 // A protocol host admits every file a capture writes before it is written, from
 // `capture_file_names`; a channel added to `write_capture` and not to the list would be written
 // unadmitted. CPU only: a frame of every channel, one pixel, written and listed.
