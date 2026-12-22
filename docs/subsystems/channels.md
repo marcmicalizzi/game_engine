@@ -123,10 +123,11 @@ load the whole plan (24 to 32 s on v35).
   end a stream at the sea's level in a basin the sea does not reach: its cuts would stop at a
   shoreline with nothing in it. `ensure_plan` looks for such a mouth, on the ground before any edit
   alone (the mask of a ground its cuts lowered may differ from the plan's own), and says to run the
-  subcommand again with `--tunable water.open_reach=true`. **What it cannot see**: a stream that lay
-  wholly under the false sea, which the plan left out and keeps no record of; and the other way
-  round, a plan made with the switch on that a load with it off reads. With the switch off, or no
-  such basin, nothing is asked. The file and its key are what they were.
+  subcommand again with `--tunable water.open_reach=true`. **What it cannot see**, and lets through:
+  a stream wholly under the false sea, which the plan keeps no record of, and one that ended where
+  such a stream began; a mouth beside a closed body up to a metre under the sea's level; any mouth
+  of a plan with a lake of its own at that level; and a plan made with the switch on that a load
+  with it off reads. With the switch off, or no such basin, nothing is asked.
 - **The subcommand** clears the entry's `plan` and the terrain's `cuts`, opens the ground before
   its cuts and asks `ensure_plan`, so a second run over the same ground and layer plans nothing;
   its summary carries `plans` (the keys), `planned` (how many this run made) and `plan_s`.

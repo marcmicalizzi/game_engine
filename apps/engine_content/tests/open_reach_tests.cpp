@@ -124,7 +124,7 @@ tileset::Heightfield valley() {
     for (u32 x = 0; x < field.width; ++x) {
       const f64 xx = 2.0 * x, zz = 2.0 * z;
       const f64 bed = zz >= 100 ? .02 * (zz - 100) : (zz >= 50 ? -.04 * (100 - zz) : 2 - .08 * zz);
-      f64 h = bed +.08 * std::abs(xx - 128) + .3 * std::sin(xx / 11.0) * std::cos(zz / 23.0);
+      f64 h = bed + .08 * std::abs(xx - 128) + .3 * std::sin(xx / 11.0) * std::cos(zz / 23.0);
       if (xx >= 4 && xx <= 20 && zz >= 10 && zz <= 40) h = -3;
       field.data.push_back(static_cast<f32>(h));
     }
@@ -231,9 +231,10 @@ TEST_CASE("engine-content channels --tunable: a basin the sea is not joined to i
   CHECK(on_text == file_text(tmp.file("again.json")));
   CHECK(plans_in(ddc) == cooked);
 
-  // **A load finds the plan the cook made**: the scene read as far as its ground, whose entry
-  // names no plan and so plans its own cuts, with the switch the same way. No third plan, and the
-  // basin's middle under the sea without the switch and out of it with it.
+  // **A load's ground finds the plan the cook made**: the scene read as far as its ground, whose
+  // entry names no plan and so plans its own cuts, with the switch the same way. No third plan, and
+  // the basin's middle under the sea without the switch and out of it with it. The command stops
+  // before the placements, so what a whole load asks after its cuts is not held here.
   CHECK(basin_wet(run_reach({"ground", "sample", scene, "--point", "128,60", "--ddc", ddc})));
   CHECK(plans_in(ddc) == cooked);
   CHECK_FALSE(basin_wet(run_reach({"ground", "sample", scene, "--point", "128,60", "--ddc", ddc,

@@ -30,7 +30,8 @@ bool reads_scene_water(std::string_view command) noexcept;
 //
 // **`water.open_reach` is the only name taken.** What a command writes is found again by a key that
 // says nothing of any other tunable, so a value that moved a plan's bytes would be read by a load
-// that was never given it; this switch moves the key with the plan (channels.md, "One plan").
+// that was never given it; this switch moves a plan's key wherever it can move the plan
+// (channels.md, "One plan").
 //
 // False, with a sentence on stderr, for a command that reads no scene's water, a missing value,
 // another name or a value the switch refuses: the caller exits 2.
