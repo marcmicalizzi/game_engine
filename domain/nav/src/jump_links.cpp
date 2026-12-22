@@ -207,49 +207,91 @@ struct Finder {
     return cylinder_clear(to.x, to.z, to.y + climb, from.y + height);
   }
 
-  // True when the straight line from `from` to `to` leaves the ground somewhere: a column along
-  // it with no floor within a climb of the line. Without one there is nothing to jump — the two
-  // ends are the same walk, parted only by the band the agent's radius eroded beside a step or a
-  // kerb — and a link there would be a jump onto every stair's side.
-  bool leaves_ground(Vec3 from, Vec3 to, f32 dx, f32 dz, f32 distance) const noexcept {
+  // Where the ground ends under the line from `from` to `to`: `takeoff` is how far out from the
+  // start the floor runs unbroken within a climb of the start's height, `landing` how far out the
+  // floor within a climb of the landing's height begins and then runs unbroken to the end. The
+  // two are the **lips** as the kept voxels show them. A link's ends are not the lips: the tile
+  // builder erodes the walkable area by the agent's radius, so each end stands a setback behind
+  // its lip (`mesh_setback`), and what a mover has to clear is the air between the lips, not the
+  // length between the ends.
+  //
+  // `takeoff >= landing` means the line never leaves the ground: the two ends are one walk,
+  // parted only by the band the erosion took beside a step or a kerb, and there is nothing to
+  // jump. Otherwise `gap` is the air, with a cell added for the rasterizer, which marks every
+  // cell a face touches, so the two lips together read about a cell wider than they are; the
+  // figure is good to about a cell either way.
+  struct Lips {
+    f32 takeoff = 0.0f;
+    f32 landing = 0.0f;
+    f32 gap = 0.0f;
+    bool apart = false;
+  };
+
+  Lips find_lips(Vec3 from, Vec3 to, f32 dx, f32 dz, f32 distance) const noexcept {
     const f32 step = cs * 0.5f;
     const u32 n = static_cast<u32>(std::ceil(distance / step));
     const f32 slack = climb + k_span_eps;
-    for (u32 k = 1; k < n; ++k) {
-      const f32 f = static_cast<f32>(k) / static_cast<f32>(n);
-      const f32 d = distance * f;
-      const f32 y = from.y + (to.y - from.y) * f;
+    auto along = [&](u32 k) { return k == n ? distance : static_cast<f32>(k) * step; };
+    auto floor_near = [&](u32 k, f32 y) {
+      const f32 d = along(k);
       f32 floor_y[1];
-      if (floors_at(from.x + dx * d, from.z + dz * d, y - slack, y + slack, floor_y, 1) == 0)
-        return true;
-    }
-    return false;
+      return floors_at(from.x + dx * d, from.z + dz * d, y - slack, y + slack, floor_y, 1) != 0;
+    };
+    u32 last_under = 0;  // the start stands on a floor by construction
+    while (last_under < n && floor_near(last_under + 1, from.y))
+      ++last_under;
+    u32 first_over = n;  // and so does the landing
+    while (first_over > 0 && floor_near(first_over - 1, to.y))
+      --first_over;
+    Lips lips;
+    lips.takeoff = along(last_under);
+    lips.landing = along(first_over);
+    lips.apart = last_under < first_over;
+    if (lips.apart) lips.gap = lips.landing - lips.takeoff + (cs - step);
+    return lips;
   }
 
-  // A jump: the parabola from `from` to `to` at the mover's takeoff speed, flown no faster than
-  // its run. False when the landing is too high, too far, or anything solid is in the way.
+  // A jump: a run from the start to its lip, the parabola from lip to lip at the mover's takeoff
+  // speed, and a run from the far lip to the end. False when the far lip is higher than the jump
+  // goes, the air between the lips is wider than the mover's limit or than its run can carry
+  // the arc, or anything solid is in the way. `back` flies the same gap the other way.
   //
-  // The body is swept from the feet to the head. Within a radius of either end the feet are
-  // taken a climb higher, because there the legs are still on, or already on, ground whose own
+  // The body is swept from the feet to the head. On the two runs, and within a radius of either
+  // lip, the feet are taken a climb higher, because there the legs are on ground whose own
   // roughness the mesh has accepted; in the air between there is no stepping over anything, and
   // a bar the feet would clip refuses the link.
-  bool jump_clear(Vec3 from, Vec3 to, f32 dx, f32 dz, f32 distance) noexcept {
+  bool jump_clear(Vec3 from, Vec3 to, f32 dx, f32 dz, f32 distance, const Lips& lips,
+                  bool back) noexcept {
     const f32 v0 = params.jump_speed;
     const f32 g = params.gravity;
-    const f32 rise = to.y - from.y;
-    const f32 under_root = v0 * v0 - 2.0f * g * rise;
+    const f32 y_off = back ? to.y : from.y;  // the height the arc leaves from
+    const f32 y_on = back ? from.y : to.y;   // and the height it comes down on
+    const f32 under_root = v0 * v0 - 2.0f * g * (y_on - y_off);
     if (!(under_root >= 0.0f)) return false;  // higher than the jump goes
     const f32 air_time = (v0 + std::sqrt(under_root)) / g;
     if (!(air_time > 0.0f)) return false;
-    if (distance / air_time > params.run_speed + 1.0e-4f) return false;
+    if (params.max_jump_distance > 0.0f && lips.gap > params.max_jump_distance + k_span_eps)
+      return false;
+    if (lips.gap / air_time > params.run_speed + 1.0e-4f) return false;
+
     const f32 step = cs * 0.5f;
+    const f32 span = lips.landing - lips.takeoff;
     const u32 n = static_cast<u32>(std::ceil(distance / step));
     for (u32 k = 0; k <= n; ++k) {
-      const f32 f = k == n ? 1.0f : static_cast<f32>(k) / static_cast<f32>(n);
-      const f32 t = air_time * f;
-      const f32 d = distance * f;
-      const f32 y = k == n ? to.y : from.y + v0 * t - 0.5f * g * t * t;
-      const f32 feet = (d <= radius || distance - d <= radius) ? climb : 0.0f;
+      const f32 d = k == n ? distance : static_cast<f32>(k) * step;
+      f32 y = 0.0f;
+      f32 feet = climb;
+      if (d <= lips.takeoff) {
+        y = from.y;
+      } else if (d >= lips.landing) {
+        y = to.y;
+      } else {
+        // In the air: how far along the arc, from the lip it left.
+        const f32 f = (back ? lips.landing - d : d - lips.takeoff) / span;
+        const f32 t = air_time * f;
+        y = y_off + v0 * t - 0.5f * g * t * t;
+        if (d - lips.takeoff > radius && lips.landing - d > radius) feet = 0.0f;
+      }
       if (!cylinder_clear(from.x + dx * d, from.z + dz * d, y + feet, y + height)) return false;
     }
     return true;
@@ -306,13 +348,26 @@ bool validate(const JumpLinkParams& params) noexcept {
   if (!(params.jump_speed > 0.0f) || !(params.gravity > 0.0f) || !(params.run_speed > 0.0f))
     return false;
   if (!(params.max_drop_height >= 0.0f) || !(params.drop_reach >= 0.0f)) return false;
+  if (!(params.max_jump_distance >= 0.0f)) return false;
   if (!(params.sample_step > 0.0f) || !(params.link_spacing >= 0.0f)) return false;
   // The search is bounded by the reach; a reach past a tile would read tiles two away.
   return params.max_drop_height < 1.0e3f && params.run_speed < 1.0e3f;
 }
 
+// How far behind a real lip a mesh edge stands, from the tile's own numbers: `build_tile` erodes
+// the walkable area by the agent's radius rounded up to whole cells (its `walkableRadius`), and
+// its ledge filter takes the lip's own cell as well. The one place the setback is computed; a
+// link's ends are inside the mesh, so every physical limit is reached this much later on each
+// side. Contour simplification moves an edge by a further cell or so either way, which is why
+// the lips themselves are read from the voxels (`find_lips`) and this only bounds the search and
+// places a drop's landing.
+f32 mesh_setback(f32 agent_radius, f32 cell_size) noexcept {
+  return (std::ceil(agent_radius / cell_size) + 1.0f) * cell_size;
+}
+
 f32 jump_reach(const JumpLinkParams& params) noexcept {
-  return params.run_speed * (2.0f * params.jump_speed / params.gravity);
+  const f32 by_arc = params.run_speed * (2.0f * params.jump_speed / params.gravity);
+  return params.max_jump_distance > 0.0f ? min_f(by_arc, params.max_jump_distance) : by_arc;
 }
 
 OffMeshLink to_off_mesh_link(const JumpLink& link, f32 radius) noexcept {
@@ -421,13 +476,18 @@ Status find_jump_links(const JumpLinkParams& params, TileCoord start,
   const f32 climb = finder.climb;
   const f32 slack = climb + finder.ch;
 
-  // How far out a landing can be: the farther of a drop's reach and a jump's at its longest,
-  // which is the one that ends `max_drop_height` lower.
-  const f32 drop_limit = 2.0f * finder.radius + params.drop_reach;
+  // How far out a landing can be. Both limits are physical — a drop's reach out from its lip,
+  // a jump's air from lip to lip — and the ends stand a setback behind the lips, so the search
+  // goes that much farther on each side. The longest jump is the one that ends
+  // `max_drop_height` lower.
+  const f32 setback = mesh_setback(finder.radius, cs);
   const f32 v0 = params.jump_speed;
   const f32 longest_air =
       (v0 + std::sqrt(v0 * v0 + 2.0f * params.gravity * params.max_drop_height)) / params.gravity;
-  const f32 search = max_f(drop_limit, params.run_speed * longest_air);
+  f32 widest_gap = params.run_speed * longest_air;
+  if (params.max_jump_distance > 0.0f) widest_gap = min_f(widest_gap, params.max_jump_distance);
+  const f32 drop_limit = setback + params.drop_reach;
+  const f32 search = 2.0f * setback + max_f(params.drop_reach, widest_gap);
   const u32 last_step = static_cast<u32>(std::floor(search / cs));
 
   Vector<Sample> samples;
@@ -506,18 +566,21 @@ Status find_jump_links(const JumpLinkParams& params, TileCoord start,
 
             JumpLink link;
             bool ok = false;
-            if (fall > climb && distance <= drop_limit + k_span_eps &&
+            const Finder::Lips lips = finder.find_lips(from, to, nx, nz, distance);
+            // A drop lands where the mesh first lets an agent stand at the foot of the face,
+            // which is a setback out from it; its reach is measured from the lip it steps off.
+            if (fall > climb && distance - lips.takeoff <= drop_limit + k_span_eps &&
                 finder.drop_clear(from, to, nx, nz, distance)) {
               link.kind = JumpLinkKind::Drop;
               link.bidirectional = false;
               ok = true;
-            } else if (finder.leaves_ground(from, to, nx, nz, distance) &&
-                       finder.jump_clear(from, to, nx, nz, distance)) {
+            } else if (lips.apart && finder.jump_clear(from, to, nx, nz, distance, lips, false)) {
               link.kind = JumpLinkKind::Jump;
               // Both ways when the way back is a jump the mover can make: no more than a climb
-              // higher, and its own arc — a different parabola when the ends differ in height —
+              // higher, and its own arc — a different parabola when the lips differ in height —
               // as clear.
-              link.bidirectional = fall <= climb && finder.jump_clear(to, from, -nx, -nz, distance);
+              link.bidirectional =
+                  fall <= climb && finder.jump_clear(from, to, nx, nz, distance, lips, true);
               ok = true;
             }
             if (!ok) {

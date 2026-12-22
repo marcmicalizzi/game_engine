@@ -17,10 +17,12 @@
 // edges — no neighbour, not a tile border — sample along each at `sample_step`, look outward a
 // cell at a time for ground an agent can stand on, and keep the first landing whose whole path is
 // clear at the agent's radius and height. A landing lower than the agent's climb and close is a
-// **drop**: level off the ledge, then straight down, one way. Anything else is a **jump**: the
-// parabola the mover's own jump speed and gravity give, both ways when the way back is as
-// possible. One wrong link is worse than ten missing, so every doubt is a refusal: a column
-// nobody handed over is solid.
+// **drop**: level off the ledge, then straight down, one way. Anything else is a **jump**: a run
+// to the lip, the parabola the mover's own jump speed and gravity give from lip to lip, and a run
+// on to the end, both ways when the way back is as possible. **A jump's limit is physical**: the
+// air between the two lips, read from the kept voxels, and not the length between the link's
+// ends, which stand a setback inside the mesh on each side (`mesh_setback`). One wrong link is
+// worse than ten missing, so every doubt is a refusal: a column nobody handed over is solid.
 //
 // Determinism stance (ADR-0027): **hashed**. The list is a function of the inputs alone, in a
 // fixed order — polygon, then edge, then distance along it — whatever order the tiles were built
@@ -56,20 +58,24 @@ const char* jump_link_kind_name(JumpLinkKind kind) noexcept;
 //
 // The three movement defaults are the engine's walker (`physics::CharacterConfig`: `jump_speed`
 // 4.0, `gravity` 9.81, `sprint_speed` 5.0), so a link this offers is one that character can take:
-// 4.0 m/s up is 0.82 m high and 0.82 s in the air over level ground, 4.08 m at a sprint. Every
-// distance is measured **between the link's ends**, which stand on the mesh and so about an agent
-// radius in from each lip: the open air crossed is shorter by roughly two radii.
+// 4.0 m/s up is 0.82 m high and 0.82 s in the air over level ground, which at a sprint is 4.08 m
+// of air and at its 1.5 m/s walk 1.22 m. That sprinting figure is the walker's, not a person's;
+// a game that wants people's jumps sets `max_jump_distance` (docs/subsystems/nav.md, "Who a link
+// is for").
 struct JumpLinkParams {
   f32 jump_speed = 4.0f;  // metres a second, straight up at takeoff
   f32 gravity = 9.81f;    // metres a second squared
   f32 run_speed = 5.0f;   // the most horizontal speed a jump is flown at
+  // The widest air a jump may cross, lip to lip, in metres: the figure a published jump distance
+  // is. 0 leaves the arc itself as the only limit (`run_speed` times the time in the air).
+  f32 max_jump_distance = 0.0f;
 
   // The farthest fall a link is offered for, by a drop or at the end of a jump. A choice, not a
   // cited figure (docs/subsystems/nav.md, "Grounding"): about a standing agent's own height.
   f32 max_drop_height = 2.0f;
-  // How far past two agent radii a drop's landing may stand from its start. A drop's ends are
-  // each a radius from the face they straddle, so this is the room left for the ground's own
-  // shape at the foot; 1 m is what a 1.5 m/s walk covers while falling `max_drop_height`.
+  // How far out from the lip it steps off a drop's landing may be, past the setback the mesh
+  // keeps from the foot of the face (`mesh_setback`): the room left for the ground's own shape at
+  // the foot. 1 m is what a 1.5 m/s walk covers while falling `max_drop_height`.
   f32 drop_reach = 1.0f;
 
   // Samples along an open edge, metres apart. Neighbouring samples that found the same kind of
@@ -82,8 +88,15 @@ struct JumpLinkParams {
 
 bool validate(const JumpLinkParams& params) noexcept;
 
-// The longest link a jump can be over level ground: `run_speed` times the time in the air.
+// The widest air a jump crosses over level ground, lip to lip: `run_speed` times the time in the
+// air, or `max_jump_distance` when that is set and less.
 f32 jump_reach(const JumpLinkParams& params) noexcept;
+
+// How far behind a real lip a mesh edge stands, from a tile's own numbers: the agent's radius
+// rounded up to whole cells, which `build_tile` erodes, and the lip's own cell, which its ledge
+// filter takes. A link is longer than the air it crosses by about this on each side. The one
+// place the figure is computed.
+f32 mesh_setback(f32 agent_radius, f32 cell_size) noexcept;
 
 // One candidate. `start` and `end` stand on walkable polygons, at the height of the voxel floor
 // under them, rounded to the centimetre. A link belongs to `start_tile` and is void when either

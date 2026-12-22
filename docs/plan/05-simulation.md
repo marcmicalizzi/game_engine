@@ -138,7 +138,8 @@ formation movement are pending. See [nav](../subsystems/nav.md).
 drops off ledges and jumps across gaps from a built tile and offers them as off-mesh links
 ([nav](../subsystems/nav.md#jump-links)): a tile build can keep its solid voxel columns, a pure
 function walks the mesh's open edges and keeps the landings whose path is clear at the agent's
-radius and height, in a fixed order that GCC and Clang agree on, and a set adds a list to the mesh
+radius and height, a jump held to the air between the two lips as the kept voxels show them
+and not to the link's length, in a fixed order that GCC and Clang agree on, and a set adds a list to the mesh
 and the region graph and takes a tile's links out of both when the tile goes. Off by default. The
 defaults are the engine walker's own jump and sprint; **the published human figures the row asks
 for were not read** (the page says which numbers are choices). Not built: heights through the

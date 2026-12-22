@@ -314,40 +314,90 @@ regenerated and is never part of the tile's bytes.
    start stands one cell inside the edge, on the polygon and not its rim, at the height of the
    voxel floor under it.
 3. **Looking outward.** From the start along the edge's outward normal, a cell at a time, as far
-   as the longer of a drop's reach and a jump's. At each step: is there a floor in that column — a
+   as the longer of a drop's reach and a jump's, and two setbacks farther, since both ends stand
+   inside the mesh. At each step: is there a floor in that column — a
    span top with the agent's height free above it — between `max_drop_height` below the start and
    one climb above, and is it under a walkable polygon of the tile that owns the point? The first
    landing that passes the path test below is the sample's link; the search goes on past a landing
    that fails.
 4. **The path, swept at the agent's radius and height** against every column the disc reaches
    into, every half cell along it:
-   - a **drop**, when the landing is more than a climb lower and no farther than two radii plus
-     `drop_reach`: level from the start to above the landing, then straight down onto it. One way.
-   - a **jump** otherwise: the parabola the mover's `jump_speed` and `gravity` give between the two
-     ends, refused when it would have to be flown faster than `run_speed` or the landing is higher
-     than the jump goes. In the air the body is swept from the feet up, so a bar the feet would
-     clip refuses the link; within a radius of either end the feet are taken a climb higher,
-     because there the legs are on ground whose roughness the mesh already accepted. A jump is
-     **both ways** when the landing is no more than a climb lower and the arc back — a different
-     parabola when the ends differ in height — is as clear; a jump down to a lower landing is one
-     way.
-   - a jump is offered only where the straight line between the ends **leaves the ground**: some
-     column along it has no floor within a climb of the line. Without that rule the band the
-     agent's radius erodes beside every stair's side and every kerb reads as a gap to jump.
+   - a **drop**, when the landing is more than a climb lower and no farther out from the lip
+     than the setback plus `drop_reach`: level from the start to above the landing, then straight
+     down onto it. One way.
+   - a **jump** otherwise: a run from the start to its lip, the parabola the mover's `jump_speed`
+     and `gravity` give **from lip to lip**, and a run from the far lip to the end. It is refused
+     when the air between the lips is wider than `max_jump_distance` (when one is set), when the
+     arc would have to be flown faster than `run_speed`, or when the far lip is higher than the
+     jump goes. In the air the body is swept from the feet up, so a bar the feet would clip
+     refuses the link; on the two runs and within a radius of either lip the feet are taken a
+     climb higher, because there the legs are on ground whose roughness the mesh already
+     accepted. A jump is **both ways** when the landing is no more than a climb lower and the arc
+     back — a different parabola when the lips differ in height — is as clear; a jump down to a
+     lower landing is one way.
+   - a jump is offered only where the line between the ends **leaves the ground**: the two lips
+     are apart. Without that rule the band the agent's radius erodes beside every stair's side and
+     every kerb reads as a gap to jump.
 5. **One link a stretch.** Neighbouring samples on an edge that found the same kind of link, to
    the same tile, at landing heights within a climb, are one stretch, and its middle sample is the
    link. Then a link whose start and end are both nearer than `link_spacing` (4 m) to a link
    already kept, or to a both-way link's ends swapped, is dropped, so a ledge of many short edges
    gives a few links and a gap seen from both of its sides inside one tile gives one.
 
+**A jump's limit is the air between the lips, not the length of the link.** The tile builder
+removes ledge spans and then erodes the walkable area by the agent's radius rounded up to whole
+cells (`tile_build.cpp`: `walkableRadius = ceil(agent_radius / cell_size)`, then
+`rcFilterLedgeSpans` and `rcErodeWalkableArea`), so a mesh edge stands behind the real lip by that
+erosion and the lip's own cell: `mesh_setback(radius, cell_size)`, 0.75 m at a 0.5 m radius and
+1.0 m at the builder's default 0.6 m on 0.25 m cells, with a cell more or less from contour
+simplification. A link's ends are on the mesh, so a link is longer than the air it crosses by two
+setbacks: one metre of air is a 2.5 m link at the smaller radius and a 3.0 m link at the default.
+A published jump distance is physical, lip to lip, and comparing it with a link's length would
+refuse nearly every jump a person can make. So the generator **finds the lips from the heights the
+tile kept** (`find_lips` in `jump_links.cpp`): how far out from the start the floor runs unbroken
+within a climb of the start's height, and how far out the floor at the landing's height begins.
+The air between them, with one cell added for a rasterizer that marks every cell a face touches,
+is what `max_jump_distance` and the arc's own reach are compared with; it is good to about a cell
+either way. `mesh_setback` is the one place the setback is computed, from the tile's own radius
+and cell size, and it only bounds the search and places a drop's landing.
+
+**What the first commit of this stage measured**, for anyone reading its numbers: the length
+between the link's two ends, edge to edge and a cell inside each, against the arc's reach. With
+the walker's 4.08 m that passed air up to about 2.5 m and refused wider; a mover limited to 1.2 m
+would have been refused a one-metre gap. The case that holds the correction
+(`tests/jump_link_tests.cpp`): two ledges a metre apart give the same links to a mover whose limit
+is 1.2 m as to one with none, and no link to one whose limit is 0.8 m, at both radii.
+
 **The defaults are the engine's walker.** `jump_speed` 4.0 m/s, `gravity` 9.81 m/s² and
 `run_speed` 5.0 m/s are `physics::CharacterConfig`'s `jump_speed`, `gravity` and `sprint_speed`,
 so a link offered is one that character can take: 0.82 m high, 0.82 s in the air over level
-ground, and so 4.08 m at a sprint (`jump_reach`). Every distance is **between the link's ends**,
-which stand on the mesh and so about an agent radius in from each lip: a 1 m gap is a 2.5 m link
-at a 0.5 m radius, and the widest air the defaults cross is about 2.5 m. The arc is flown from end
-to end, so the mover never has to leave the mesh before it takes off, which is the conservative
-reading of the same physics.
+ground, and so 4.08 m of air at a sprint and 1.22 m at its 1.5 m/s walk (`jump_reach`).
+`max_jump_distance` is 0 by default, which leaves the arc as the only limit.
+
+**Who a link is for.** A link says: a mover of the tile's radius, height and climb, that leaves
+the ground at `jump_speed` under `gravity`, can run at `run_speed`, and will fall
+`max_drop_height`, can take this. It assumes the taker runs from the link's start to the lip,
+which is ground the mesh eroded away but the voxels show as floor and the sweep found clear, and
+the same from the far lip to the end. Three things follow that a game has to know:
+- **The default mover is the engine's walker at a sprint, not a person.** 4.08 m of air is what
+  the walker's numbers give, and the walker is not this row's to change. A reader of the row
+  relays that an ordinary adult's safe standing jump is about 1.2 m and a fit adult's about 1.8 m,
+  their own judgement on two national fitness datasets (mean less two standard deviations):
+  **the reader's figures, relayed, not read here.** A game whose people should jump like people
+  sets `max_jump_distance`, or `run_speed` to the speed its movers jump at; at the walker's own
+  walk the arc gives 1.22 m.
+- **The mesh's step is not the walker's.** `NavBuildParams::agent_max_climb` is 0.4 m by default
+  and `physics::CharacterConfig::step_height` is 0.35 m, so a ledge between the two is one walk to
+  the mesh, gets no link, and stops that character. Build the mesh with the climb of whoever
+  walks it.
+- **A link carries no cost of its own.** It is added with `Area::Jump`, and what a path pays for
+  it is the caller's `PathFilter::area_cost` for that area, a multiplier on the link's length
+  (1.5 by default, and older than this row). The same reader relays energy figures by which a jump
+  costs about a fixed 25 m of level walking plus its length, and a climb at least 13 m of walking
+  for each metre climbed, derived from one paper: **relayed, not read here, and not applied.**
+  They are an energy cost, not a time, and a fixed term cannot be said with a multiplier on a
+  length, so there is no constant here to carry them; when a link gets a cost of its own it is a
+  named tunable described as energy.
 
 **Grounding: what was read, and what was not.** The row asks for published figures for human
 standing and running jump reach and for a safe drop height beside the defaults. **None was read.**
@@ -363,11 +413,12 @@ study in adults, with no adult mean in any summary; and trauma cohorts that band
 | Default | Value | Where it comes from |
 |---|---|---|
 | `jump_speed`, `gravity`, `run_speed` | 4.0, 9.81, 5.0 | `physics::CharacterConfig`, read; the reach is arithmetic on them |
+| `max_jump_distance` | 0 (none) | the arc is the limit until a game states a physical one |
 | `max_drop_height` | 2.0 m | **a choice, unverified**: about a standing agent's own height, no source read |
 | `drop_reach` | 1.0 m | a choice: what a 1.5 m/s walk (`walk_speed`) covers while falling 2 m, 0.96 m |
 | `sample_step`, `link_spacing` | 0.5 m, 4 m | sampling choices, not facts about people |
 
-Whether 4.08 m end to end is a fair running jump for an ordinary adult, and whether 2.0 m is a
+Whether 4.08 m of air is a fair running jump for an ordinary adult, and whether 2.0 m is a
 drop a game's people should take without harm, are the two questions the reading has to answer;
 until it does they are the character's physics and a choice, and a game sets its own.
 
@@ -417,14 +468,16 @@ highest-numbered polygons'; nothing already held is displaced.
 - **Heights are the voxel floor**, up to one `cell_height` above the surface, not the detail
   mesh's. Inside the climb Detour snaps an end by; not what an animation should land on.
 - **Sloped ends are refused more often than flat ones**: on the flight's middle the feet get no
-  margin, and near an end only a climb.
+  margin, and near a lip only a climb.
+- **The air is read to about a cell.** The lips come from voxels a quarter of a metre wide, so a
+  gap within a cell of a mover's limit can fall either side of it.
 - **Hollow meshes.** The voxels are the rasterized triangles, so the inside of a closed box is
   empty. A path cannot reach it without crossing a face, which is solid in every column it
   touches, so nothing passes through; but a floating volume with no faces is no obstacle.
 - **Straight out only.** A ray leaves an edge along its normal; a landing diagonally across is
   found only if some edge faces it.
 - **Cost.** Each sample tests every landing along its ray until one passes, and beside an
-  obstacle on flat ground most fail: the bench's 64 m tile takes 4,707 samples and 21,172 path
+  obstacle on flat ground most fail: the bench's 64 m tile takes 4,707 samples and 27,673 path
   tests to keep 38 links. A ray could stop at the first full-height wall.
 - **Many adds, many bakes.** Each `add_off_mesh_link` re-bakes the start tile, so a tile's k
   links cost k bakes; a batch call would make it one.
@@ -470,7 +523,7 @@ area marking (convex volumes, cylinders) after a tile is built; and per-agent qu
 crowd, which today shares one. None of them needs the public surface to change shape; each is an
 addition.
 
-**Testing.** `tools/dev.ps1 test -Preset msvc-debug -Filter nav`. Fifty-three cases across six
+**Testing.** `tools/dev.ps1 test -Preset msvc-debug -Filter nav`. Fifty-four cases across six
 files: a tile builds from a floor and spans exactly its grid square; a wall splits a tile into two
 regions, with border portals when the geometry reaches past the tile and none when it stops at it;
 the same input builds byte-identical bytes twice and survives a round trip through `from_bytes`
@@ -501,8 +554,10 @@ without one.
 The jump-link cases (`tests/jump_link_tests.cpp`, no driver): keeping a tile's heights changes no
 byte of it, and a tile with no geometry still answers "nothing solid"; two platforms a metre apart
 get four both-way links, every end on the mesh, and a path crosses where it was `Partial` before
-and still is for a walk-only filter; four metres apart they get none, and a faster mover gets
-some; a terrace 1.6 m over a floor gets one-way drops off its faces, the path down takes one and
+and still is for a walk-only filter; five metres apart they get none, a faster mover gets
+some, and four metres apart they get links longer than the jump's whole reach; a metre apart they
+give a mover limited to 1.2 m every link an unlimited one gets and a mover limited to 0.8 m none,
+at a 0.5 m and a 0.6 m agent radius, and the same by walking speed; a terrace 1.6 m over a floor gets one-way drops off its faces, the path down takes one and
 the path up still walks round by the ramp; a ledge 2.6 m up gets nothing until the drop height is
 raised; a wall in the gap and a ceiling a metre over it refuse every link, and a bar across half
 the gap leaves links only clear of it; a stair and a ramp wall to wall get none, and a stair up a
@@ -570,8 +625,8 @@ below are the same on any machine, and the timing is a quiet run's to add
 | solid spans kept | 22,665 | 90,007 |
 | open edges | 228 | 944 |
 | samples along them | 1,212 | 4,707 |
-| landings whose path was tested | 4,502 | 21,172 |
-| of those refused | 4,367 | 20,679 |
+| landings whose path was tested | 5,859 | 27,673 |
+| of those refused | 5,724 | 27,180 |
 | stretches, and of those merged away | 16, 5 | 54, 16 |
 | links kept (drops, jumps) | 11 (9, 2) | 38 (30, 8) |
 
