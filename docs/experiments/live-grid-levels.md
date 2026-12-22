@@ -233,8 +233,8 @@ the switch is off**. The shore's rule above does not mend it: dry covers would n
 own, and none is written. It is the second thing the pictures are for.
 
 **A correction to the estimate above** (2026-12-22): the scene's bowl is 4 m × (1 − (r / 50)²)²
-deep (`terrain_features.cpp`), so its shore stands at 35 m and not 43, and its bank rises 1 m in
-15 m and not in 7. By the same reasoning the annulus that stays fine at 480 m is about 25 to 54 m,
+deep (`terrain_features.cpp`), so its shore stands at 35 m and not 43, and its bank rises the 1 m to
+the rim over 15 m and not 7, steepest at the shore (1 in 8.8). By the same reasoning the annulus that stays fine at 480 m is about 25 to 54 m,
 7,200 of 16,400 m², 44 % and not 48. The rule that reads the measurement keeps its 0.52.
 
 **The switch**: a tunable `renderer.water.live_levels`, **off**, read once where a scene is read
@@ -252,13 +252,12 @@ it is set), so one derived-data root holds both builds.
 run on the CPU against the rule's table bit for bit and each word written once; two bodies on one
 mesh at their finest level; the reader's word and the two builds from one root; on a device, the
 pass alone over two bodies between a rigid mesh's rows, three recordings, the errors the rule's,
-every other row to the byte, a third recording that allocates nothing, and no coarse cluster over a dam break's front wherever it stands; two
-bodies in one scene, far (fewer pool vertices, the still body's surface within the threshold) and
-near (a front keeps its cells and keeps them where it goes next). `live_water_lod_tests.cpp`: the
-measuring scene from 480 m, on against off, fewer pool bytes and the lake's middle the lake's, and
-the body at its finest level with the switch off. How many fewer, and what the shore did, those
-cases print and do not hold.
-`scene_pipeline_list_tests.cpp`: the three pipelines only for a scene with a fitted body.
+every other row to the byte, a third recording that allocates nothing, and no coarse cluster over a
+dam break's front wherever it stands; two bodies in one scene, far (fewer pool vertices, the still
+body's surface within the threshold) and near (a front keeps its cells and keeps them where it goes
+next). `live_water_lod_tests.cpp`: the measuring scene from 480 m, on against off, fewer pool bytes
+and the lake's middle the lake's, and the body at its finest level with the switch off. How many
+fewer, and what the shore did, those cases print and do not hold. `scene_pipeline_list_tests.cpp`: the three pipelines only for a scene with a fitted body.
 `motion_tests.cpp`: the two barriers.
 
 **What it costs and saves** (off and on in turn, three rounds, `msvc-release`, 3840 × 2160,
