@@ -495,19 +495,42 @@ if ($IsWindows) {
   $live = Set-FrameThreadPin -Process $child -Cpu 0
   Test-FrameThreadPin -Pin $live -Process $child
   Close-FrameThreadPin $live
+  # The loop's second look (T405), on the same child: the module's own choice is stood in for, so the
+  # first look chooses an id that names no thread (0), which the open answers as gone, and every
+  # later look chooses from the child's real threads. The module is read again after it.
+  & (Get-Module FrameBudget) {
+    $script:RealSelect = ${function:Select-FrameThread}
+    $script:ChoiceLooks = 0
+    function script:Select-FrameThread([object[]]$Threads = @()) {
+      $script:ChoiceLooks++
+      if ($script:ChoiceLooks -eq 1) { return [pscustomobject]@{ Id = 0; Started = [datetime]::MinValue } }
+      return & $script:RealSelect $Threads
+    }
+  }
+  try {
+    $again = Set-FrameThreadPin -Process $child -Cpu 0
+    Close-FrameThreadPin $again
+    $choiceLooks = & (Get-Module FrameBudget) { $script:ChoiceLooks }
+  } finally { Import-Module (Join-Path $PSScriptRoot 'lib/FrameBudget.psm1') -Force }
   $pinChildLived = -not $child.HasExited
   $child.StandardInput.Close()
   $pinChildGone = $child.WaitForExit(60000)
   # A child that did not end holds this test's output open past the test's own end: it is the
   # case's own process, and the case ends it.
-  if (-not $pinChildGone) { $child.Kill() }
+  if (-not $pinChildGone) { $child.Kill(); [void]$child.WaitForExit(10000) }
   $livePinned = $live.Applied -and $live.Held -and $live.Looks -eq 1 -and $live.Thread -gt 0
   Test-That 'a live process''s first thread is pinned, and a look finds the mask it was given' { $livePinned }
   if (-not $livePinned) {
     Write-Host ("       the pin's record: applied {0}, held {1}, looks {2}, thread {3}, why '{4}'; the child alive when let go: {5}" -f $live.Applied, $live.Held, $live.Looks, $live.Thread, $live.Why, $pinChildLived)
   }
+  $againPinned = $again.Applied -and $again.Held -and $again.Thread -gt 0 -and $choiceLooks -ge 2
+  Test-That 'an open that says the chosen thread is gone is not the answer: the tool looks again and pins one that is there' { $againPinned }
+  if (-not $againPinned) {
+    Write-Host ("       the second pin's record: applied {0}, held {1}, thread {2} (the first pin's {3}), why '{4}'; looks at the threads: {5}" -f $again.Applied, $again.Held, $again.Thread, $live.Thread, $again.Why, $choiceLooks)
+  }
   Test-That 'and the process ends by itself once the case closes its input' { $pinChildGone }
   $late = Set-FrameThreadPin -Process $child -Cpu 0
+  Close-FrameThreadPin $late
   Test-That 'a process that has gone has no thread to pin, and the pin says so' { -not $late.Applied -and $late.Thread -eq 0 -and $late.Why -eq 'the process had no thread to pin' }
 }
 
