@@ -746,6 +746,19 @@ inline constexpr u32 k_gi_step_hold = 4u;
 inline constexpr u32 k_gi_step_bounce_mask = 8u;
 inline constexpr u32 k_gi_memory_hold_frames = 48;
 
+// **The sample pass with its terms out** (R431; `renderer.gi.diagnose`;
+// docs/experiments/frame-waits-on-the-card.md §19). A measurement and a wrong picture by design:
+// the specialization constant of gi_update.slang's sample entry alone, 0 in the module and set by
+// no pipeline whose word is 0. Each bit takes one term out of the program and leaves what the
+// second half of its line names. The bits but the last act on a ray's hit, so in the `bounce` mode.
+inline constexpr u32 k_spec_gi_sample_diagnose = 431u;
+inline constexpr u32 k_gi_diagnose_shading = 1u;   // all after the ray commits; the ray, the writes
+inline constexpr u32 k_gi_diagnose_material = 2u;  // the hit's ground and textures; a grey, lit
+inline constexpr u32 k_gi_diagnose_sun = 4u;       // the sun's ray at the hit; its light, unshadowed
+inline constexpr u32 k_gi_diagnose_read = 8u;      // the hit's read of the cache; the fallback light
+inline constexpr u32 k_gi_diagnose_shell = 16u;    // the samples round the eye; the picture's pixels
+inline constexpr u32 k_gi_diagnose_all = 31u;
+
 // `ResolveParams::gi_flags`.
 inline constexpr u32 k_gi_read = 1u;    // the resolve reads the cache for its ambient
 inline constexpr u32 k_gi_bounce = 2u;  // a ray that hits takes the hit's light (stage 1b)

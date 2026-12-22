@@ -500,6 +500,10 @@ struct ResolvedSettings {
   f32 gi_shell_m = 0.0f;        // `renderer.gi.shell_m`: the casters round the eye (stage 4)
   u32 gi_shell_rays = 0;        // `renderer.gi.shell_rays`: the samples round the eye (stage 4)
   u32 gi_shell_refresh = 1;     // `renderer.gi.shell_refresh`: a whole cell's bounce, frames apart
+  // `renderer.gi.diagnose` (R431): the terms out of the sample pass (`gfx::k_gi_diagnose_*`), a
+  // measurement and a wrong picture by design. 0 with the cache off. A swap that moves it makes
+  // the renderer again, as every field here does.
+  u32 gi_diagnose = 0;
   // **Sampling over time's inputs** (`renderer.reconstruction.inputs`, read at load; R154;
   // renderer.md, "Sampling over time: the inputs"): every frame is drawn at a sub-pixel offset,
   // the motion pass writes where each pixel's surface was last frame, and last frame's views,

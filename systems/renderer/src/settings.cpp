@@ -1,6 +1,7 @@
 #include <core/log/log.h>
 #include <domain/gfx/cluster_cull.h>
 #include <domain/gfx/display.h>
+#include <domain/gfx/gi_cache.h>
 #include <domain/gfx/opacity_micromap.h>
 #include <domain/gfx/requirements.h>
 #include <foundation/tunables/tunables.h>
@@ -791,6 +792,15 @@ tunables::Int gi_shell_refresh{
     "Frames between the bounces of a direction round the eye whose surface's cells are already "
     "whole: between them it stops at the eye's ray and stamps its cells (1: a bounce every frame; "
     "0: never) (renderer.md, Indirect light, Stage 8; read at load)"};
+// A measurement (R431; frame-waits-on-the-card.md §19): the sample pass timed with its terms out,
+// which says what part of its program the card waits in. The word is the sample pipeline's
+// specialization constant and no other's; 0 gives the pipeline no value at all.
+tunables::Int gi_diagnose{
+    "renderer.gi.diagnose", 0, 0, static_cast<i64>(gfx::k_gi_diagnose_all),
+    "Measurement only, a wrong picture by design: terms out of the cache's sample pass, added: 1 "
+    "everything after the ray, 2 the hit's material, 4 the sun's ray at the hit, 8 the hit's read "
+    "of the cache, 16 the samples round the eye; 1 to 8 act under renderer.gi.mode=bounce; 0, the "
+    "default, none (frame-waits-on-the-card.md section 19; read at load)"};
 tunables::Bool reconstruction_inputs{
     "renderer.reconstruction.inputs", false,
     "Draw every frame at a sub-pixel offset (Halton 2,3 over eight frames), write the motion "
@@ -1363,6 +1373,7 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
   out.gi_shell_m = static_cast<f32>(gi_shell_m.get());
   out.gi_shell_rays = static_cast<u32>(gi_shell_rays.get());
   out.gi_shell_refresh = static_cast<u32>(gi_shell_refresh.get());
+  out.gi_diagnose = out.gi_mode != GiMode::Off ? static_cast<u32>(gi_diagnose.get()) : 0u;
   // The accumulation reads the inputs, so it turns them on; neither on the direct path.
   // (`s`, the settings being resolved: `out.settings` is still the caller's until the end.)
   out.accumulation =
