@@ -21,7 +21,7 @@
 - **Only the records are in it.** The host puts no ground, scene collision or debris there: a prop with no static prop under it falls for good. It never sleeps, so it is read back every tick and written to the document at every flush for as long as the session runs, and nothing stops it.
 - **What a call reports** is the result's `bodies` ([protocol](protocol.md#sessionrun_headless-the-materialized-world)): the physics steps, one a tick; what was made, removed and woken since the call began, its materialization included; how many are awake; and the refused, all counted and the first 32 by record id listed with their reasons. A call of 0 seconds asks without ticking.
 - **The limits are the physics module's defaults**, 10,240 bodies among them, and a prop past that is reported as `full`. The step runs on the thread that ticks the world.
-- **Between two calls a body keeps its speed**, so a run made in two calls is the run made in one. Between a save and a load it does not ("What a body loses"), and a prop that lay at rest starts awake after a load and settles again.
+- **Between two calls a body keeps its speed**, so a run made in two calls is the run made in one. Between a save and a load it does not ("What a body loses"), and a prop that lay at rest starts awake after a load and settles again, unless its record says it rests ("A record that says its body rests").
 - **In a streamed world** a tile let go is no event (below): what sleeps on something in it, from the next tile, stays asleep in its place, and finds it there when the tile returns.
 
 A host built without the capability compiles `world_bodies_off.cpp` instead: `bodies` is null and a `PhysicsProp` is an `unknown type` in the materialization report.
@@ -51,7 +51,8 @@ The driver hands an edited record to the hooks after the entity store has rewrit
 |---|---|
 | nothing the two components hold (its name) | nothing: it keeps its place and its speed |
 | its position or orientation | it is moved there at once, at rest |
-| its shape, size, mass, friction, restitution or motion | it is removed and made again at the entity's transform, at rest |
+| its shape, size, mass, friction, restitution or motion | it is removed and made again at the entity's transform, with no speed and awake |
+| `resting` | nothing, to a body that was made already: it is about the first one |
 
 The entity store rewrites every mapped field, so an edit of any kind also puts the record's position into the transform. With write-back at every tick the two are the same. **With a slower write-back an edit of a moving prop puts it back where its record last said it was**, at rest: the record is the authority and the edit is newer than what the world had not yet said.
 
@@ -62,15 +63,26 @@ The entity store rewrites every mapped field, so an edit of any kind also puts t
 **A body at LOD0 and LOD1, none past it** ([05 §5.11](../plan/05-simulation.md#511-integration-notes)). The system follows an entity at every tier and makes or removes its body as the tier hooks say:
 
 - demoted past tier 1: the body is removed, and the entity keeps the transform the last read back gave it;
-- promoted for the first time, with no body before: the body is made at the entity's transform and starts awake, as one materialized at tier 0 does;
+- promoted for the first time, with no body before: the body is made at the entity's transform and starts awake, as one materialized at tier 0 does, or asleep if its record says it rests (below);
 - promoted back: a body is made at the entity's transform, asleep if it was asleep when it left;
 - between tiers 0 and 1: nothing.
 
 A kinematic body is made asleep on every one of these paths, at first sight too, and its first move wakes it: awake, it would wake what lies on it.
 
-**A body's first promotion makes it, and it starts awake; every later change of its tier is not an event in the world: it wakes nothing and writes nothing back.** The first can wake a sleeper the new body touches and write its record as it settles, and where a tile materializes far and comes near it is every prop's first approach: write-back has no tolerance, so a pose a hair from the authored one replaces it in the document. A body never simulated has nothing that says it rests; a record that may say so is roadmap S148. After the first, what rests on a demoted body stays asleep where it is, and finds its support under it when that returns. A body that left asleep comes back asleep, its support there or not, so a tile of props crossing the edge of tier 1 writes none of them to the document. A deletion or an edit is an event wherever the things are: a support deleted or edited while it is away wakes the load lying where it was, and one deleted while the load is away brings the load back awake. A body also comes back awake when it was moving as it left, and when its record or its entity's transform was changed while it was away.
+**A body's first promotion makes it, and it starts awake unless its record says it rests; every later change of its tier is not an event in the world: it wakes nothing and writes nothing back.** The first can wake a sleeper the new body touches and write its record as it settles, and where a tile materializes far and comes near it is every prop's first approach: write-back has no tolerance, so a pose a hair from the authored one replaces it in the document. A body never simulated has nothing that says it rests but its record, which may (below). After the first, what rests on a demoted body stays asleep where it is, and finds its support under it when that returns. A body that left asleep comes back asleep, its support there or not, so a tile of props crossing the edge of tier 1 writes none of them to the document. A deletion or an edit is an event wherever the things are: a support deleted or edited while it is away wakes the load lying where it was, and one deleted while the load is away brings the load back awake. A body also comes back awake when it was moving as it left, and when its record or its entity's transform was changed while it was away.
 
 It never picks a tier. The tier an entity is materialized at counts once, when it is first seen: the driver passes its own configured tier on every edit, and an entity that has been promoted since keeps the tier it was given.
+
+### A record that says its body rests
+
+**`PhysicsProp.resting`, false by default (roadmap S148, written 2026-12-22, not yet compiled or run).** Without it a new body starts awake, because a crate authored in the air must fall. With it a dynamic body starts asleep at the record's place the first time it is made, whether it materializes near or far, so it is not read back and nothing is written: a village's crates stay to the bit where they were authored. A static or kinematic body does not read it.
+
+- **It is about the first body only.** A body that was made is awake again after an edit of what it is made of or of where it lies, and comes back from a far tier as it left. Saying it of a falling prop does not stop it. One whose entity something moved before it had a body starts awake.
+- **It is asleep, not fixed.** A push, a contact with an awake body or its support's going wakes it, and it is then any other prop. A support deleted or edited wakes it wherever the two are, and whether either ever had a body: one with no body yet comes awake.
+- **Nothing checks it.** A prop said to rest in the air hangs there until something wakes it, and a pile is still only if every prop in it says so: one that does not starts awake and wakes those it touches.
+- **It is the author's word and the world does not take it back.** A prop that was knocked off keeps it, so after a load, or when its tile returns, it lies asleep where it was last written. That is right for one that had come to rest and wrong for one caught in the air, which hangs there.
+
+**Whether write-back should have a tolerance is not settled here.** It has none: `write_transform` skips only a transform equal to the last, the entity store's collection compares bits, and the flush commits every row. So a prop that says nothing still has its pose replaced by the one it settles to, up to the backend's 2 cm of allowed penetration away.
 
 ### What it does not do: hold a load whose support is away
 
@@ -80,7 +92,7 @@ It never picks a tier. The tier an entity is materialized at counts once, when i
 
 - a load that is awake, or woken by something else, while its support's tile is not loaded falls, as it does when the support is away (above);
 - **a support deleted or moved while its tile is not loaded reaches no hook**, since nothing holds it: its load sleeps where it was, over nothing, until something wakes it;
-- a tile that comes back brings new bodies, so a dynamic one in it starts awake, wakes the sleepers it touches and is written where it settles. A static one does none of that.
+- a tile that comes back brings new bodies, so a dynamic one in it starts awake, wakes the sleepers it touches and is written where it settles, unless its record says it rests. A static one does none of that.
 
 ### What a body loses
 
@@ -107,7 +119,8 @@ A body that cannot be made is not made: the entity still exists with its compone
 - `Body`'s defaults are `physics::BodyDesc`'s, and `PhysicsProp`'s are `Body`'s.
 - A static record is never written back.
 - A resting body is neither read back nor written back.
-- After a body's first promotion, which makes it awake, a change of tier wakes no sleeping body and writes no transform.
+- A dynamic body whose record says it rests is first made asleep and is not written until something wakes it; one whose record says nothing is made awake.
+- After a body's first promotion a change of tier wakes no sleeping body and writes no transform.
 - A tile let go wakes no sleeping body and writes no transform; a record deleted or moved wakes what rested on it.
 - The same records end on the same bytes at one worker and at four, and in whatever order they were inserted into the document.
 - A body never outlives its entity or its `Body` component, whatever removed them, nor the system.
@@ -117,11 +130,11 @@ A body that cannot be made is not made: the entity still exists with its compone
 
 **Depends on.** `base`, `containers`, `math`, `log`, `ids`, `sim`, `ecs`, `physics`, `schema`, `schemas`, `bodies_schemas`.
 
-**Testing.** `tools/dev.ps1 test -Filter bodies`; no case opens a device. Each invariant above has a case, and so have a box dropped on another and its record's position, a kinematic entity pushing a box, a demotion and a promotion, an edit of the shape, of the name and of the place, the refusals, a contact naming its two entities, a crate falling when its table is deleted, near or while either is away, a crate that stays asleep when its table's tile is let go and returns beside one that falls when that table is deleted, deleted with its tile or moved to another, the step under a narrowed tier mask, a heap that falls the same after 300 empty steps, and the refused listed with their reasons. Through the protocol: `apps/engine_cli/tests/world_bodies_tests.cpp` (`-Filter engine_cli`), a crate dropped, rested and read back from its record, the steps against the ticks, a refused prop named and mended, a run in one call against the same run in two, a session with no body and then its first, and a box in a fresh session against one in a session 300 ticks old. Benchmarks: `tools/dev.ps1 bench -Preset msvc-release -Filter 'bodies.*'`.
+**Testing.** `tools/dev.ps1 test -Filter bodies`; no case opens a device. Each invariant above has a case, and so have a box dropped on another and its record's position, a kinematic entity pushing a box, a demotion and a promotion, an edit of the shape, of the name and of the place, the refusals, a contact naming its two entities, a crate falling when its table is deleted, near or while either is away, a crate that stays asleep when its table's tile is let go and returns beside one that falls when that table is deleted, deleted with its tile or moved to another, a prop that says it rests beside one that does not, its support deleted with either made or not, and the edits that do and do not wake it, the step under a narrowed tier mask, a heap that falls the same after 300 empty steps, and the refused listed with their reasons. Through the protocol: `apps/engine_cli/tests/world_bodies_tests.cpp` (`-Filter engine_cli`), a crate dropped, rested and read back from its record, the steps against the ticks, a refused prop named and mended, a run in one call against the same run in two, a session with no body and then its first, and a box in a fresh session against one in a session 300 ticks old. Benchmarks: `tools/dev.ps1 bench -Preset msvc-release -Filter 'bodies.*'`.
 
 **Performance notes.** `bodies.tick_resting`, `bodies.tick_one_awake` and `bodies.tick_falling` tick the whole scheduler over 100, 1,000 and 10,000 boxes: all asleep, all but one asleep, all awake; not measured yet. Waking is the product of the bodies that went and the sleepers left, so removing a thousand from among a thousand is a million distance checks, once.
 
-**Not yet.** engine-host alone installs it, and with no ground but the records'. A support and its load changing tier together (S146), a support deleted while its tile is not loaded that still wakes its load, a record that says its body rests (S148). The velocity a body had; a wake that asks the backend's broad phase instead of measuring; a list of active bodies from the physics module, for a world where a few of many are awake.
+**Not yet.** engine-host alone installs it, and with no ground but the records'. A support and its load changing tier together (S146), a support deleted while its tile is not loaded that still wakes its load, a tolerance in write-back. The velocity a body had; a wake that asks the backend's broad phase instead of measuring; a list of active bodies from the physics module, for a world where a few of many are awake.
 
 ## Capability contract (ADR-0027)
 

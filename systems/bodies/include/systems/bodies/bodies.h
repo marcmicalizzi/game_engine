@@ -30,10 +30,11 @@
 //
 // **LOD policy: tiers 0 and 1** (plan 05 §5.11). Demotion past tier 1 removes the body; promotion
 // makes it again where the entity is, asleep if it was asleep when it left. **A body's first
-// promotion makes it and it starts awake; every later change of tier is not an event in the
-// world**: it wakes nothing and writes nothing back. The tier is the caller's to assign: this
-// capability follows the hooks and never picks one. A record let go with its tile is no event
-// either (`sim::LeaveReason::Unloaded`); one deleted is, and wakes what rested on it.
+// promotion makes it and it starts awake, or asleep when its record says it rests
+// (`Body::resting`); every later change of tier is not an event in the world**: it wakes nothing
+// and writes nothing back. The tier is the caller's to assign: this capability follows the hooks
+// and never picks one. A record let go with its tile is no event either
+// (`sim::LeaveReason::Unloaded`); one deleted is, and wakes what rested on it.
 //
 // **Determinism: hashed.** Bodies are made in the order the hooks are called, which for a document
 // is parents first and then by record id (`domain/sim`), never in a hash map's order; the backend
@@ -161,8 +162,8 @@ class BodySystem {
     u8 tier = 0;
     Absence absence = Absence::None;
     // Dynamic: active after the last step, or set moving since. Read back until it has been read
-    // once asleep, so the transform kept is where it stopped. While it is away: whether it comes
-    // back awake.
+    // once asleep, so the transform kept is where it stopped. With no body: the next one starts
+    // awake, though it left asleep or its record says it rests.
     bool awake = false;
     bool moving = false;  // kinematic: the last tick sent it somewhere, so it still has a velocity
   };

@@ -193,6 +193,10 @@ TEST_CASE("bodies: a component's defaults are the physics module's") {
   CHECK(prop.mass == body.mass);
   CHECK(static_cast<u32>(prop.motion) == static_cast<u32>(body.motion));
   CHECK(static_cast<u32>(prop.shape) == static_cast<u32>(body.shape));
+  // Neither says it rests: a body starts awake, as the module's does.
+  CHECK_FALSE(prop.resting);
+  CHECK_FALSE(body.resting);
+  CHECK(desc.start_active);
 }
 
 TEST_CASE("bodies: a box dropped on a static one comes to rest on it, and its record says where") {
@@ -1036,4 +1040,162 @@ TEST_CASE("bodies: a crate falls when the table in the next tile is deleted or m
     const bool on_ground = near_to(rig.position(3).y, 0.5, k_rest_m);
     CHECK(on_ground);
   }
+}
+
+namespace {
+
+// A metre cube whose record says it lies at rest there.
+JsonValue resting_crate(WorldPos at) {
+  JsonValue p = crate(at);
+  p.set("resting", JsonValue(true));
+  return p;
+}
+
+}  // namespace
+
+// Both hang 10 cm over the ground, so that the one that is awake moves by more than a solver
+// leaves.
+TEST_CASE("bodies: a prop that says it rests starts asleep, and nothing of it is written") {
+  // Materialized with a body, or far and then promoted for the first time.
+  for (const u8 tier : {u8{0}, u8{2}}) {
+    CAPTURE(static_cast<u32>(tier));
+    doc::Document d = empty_document();
+    create(d, 1, ground());
+    create(d, 2, resting_crate({0.0, 0.6, 0.0}));
+    create(d, 3, crate({5.0, 0.6, 0.0}));
+    RigOptions options;
+    options.tier = tier;
+    Rig rig(options);
+    rig.write_back_to(d);
+    rig.driver.materialize(d);
+    if (tier != 0) {
+      CHECK(rig.phys.body_count() == 0);
+      rig.step(10);
+      for (const u64 n : {u64{1}, u64{2}, u64{3}})
+        rig.change_tier(n, tier, 0);
+    }
+    REQUIRE(rig.phys.body_count() == 3);
+    CHECK_FALSE(rig.phys.body_active(rig.body(2)));
+    CHECK(rig.phys.body_active(rig.body(3)));
+
+    rig.step(k_settle_ticks);
+    CHECK_FALSE(rig.phys.body_active(rig.body(2)));
+    CHECK(rig.position(2) == WorldPos{0.0, 0.6, 0.0});
+    const bool authored = *d.property(rid(2), "position") == numbers({0.0, 0.6, 0.0});
+    CHECK(authored);
+    CHECK_FALSE(rig.sink.wrote(rid(2)));
+    const bool settled = near_to(rig.position(3).y, 0.5, k_rest_m);
+    CHECK(settled);
+    CHECK(rig.sink.wrote(rid(3)));  // the other fell, so a write would have been heard
+
+    // It is asleep and not fixed: woken by hand, it falls the rest of the way and is written.
+    CHECK(rig.phys.activate_body(rig.body(2)));
+    rig.step(k_settle_ticks);
+    const bool fell = near_to(rig.position(2).y, 0.5, k_rest_m);
+    CHECK(fell);
+    CHECK(rig.sink.wrote(rid(2)));
+  }
+}
+
+TEST_CASE("bodies: a prop that says it rests falls when its support is deleted, near or not") {
+  for (const bool load_made : {true, false}) {
+    for (const bool table_made : {true, false}) {
+      CAPTURE(load_made);
+      CAPTURE(table_made);
+      doc::Document d = empty_document();
+      create(d, 1, ground());
+      create(d, 2, box({0.0, 0.5, 0.0}, {1.0, 0.5, 1.0}, "Static"));
+      create(d, 3, resting_crate({0.0, 1.5, 0.0}));
+      RigOptions options;
+      options.tier = 2;
+      Rig rig(options);
+      rig.write_back_to(d);
+      rig.driver.materialize(d);
+      rig.change_tier(1, 2, 0);
+      if (table_made) rig.change_tier(2, 2, 0);
+      if (load_made) rig.change_tier(3, 2, 0);
+      rig.step(60);
+      CHECK(rig.body(2).is_null() != table_made);
+      CHECK(rig.body(3).is_null() != load_made);
+      if (load_made) CHECK_FALSE(rig.phys.body_active(rig.body(3)));
+      CHECK(rig.position(3) == WorldPos{0.0, 1.5, 0.0});
+      CHECK(rig.sink.commits == 0);
+
+      REQUIRE(d.apply(doc::cmd_delete(rid(2)), nullptr, nullptr));
+      rig.driver.materialize(d);
+      REQUIRE_FALSE(rig.entity(2).is_valid());
+      rig.step(1);
+      CHECK(rig.system.stats().woken == (load_made ? 1u : 0u));  // a load not made comes awake
+      if (!load_made) rig.change_tier(3, 2, 0);
+      REQUIRE_FALSE(rig.body(3).is_null());
+      rig.step(k_settle_ticks);
+      const bool on_ground = near_to(rig.position(3).y, 0.5, k_rest_m);
+      CHECK(on_ground);
+    }
+  }
+}
+
+TEST_CASE("bodies: what a record says of rest is for its first body, where the record put it") {
+  doc::Document d = empty_document();
+  create(d, 1, crate({0.0, 50.0, 0.0}));
+  create(d, 2, resting_crate({5.0, 50.0, 0.0}));
+  create(d, 3, resting_crate({10.0, 50.0, 0.0}));
+  Rig rig;
+  rig.write_back_to(d);
+  rig.driver.materialize(d);
+  rig.step(30);
+
+  // Said of one that is falling, it does not stop it, nor when it comes back from a far tier.
+  const physics::BodyId falling = rig.body(1);
+  Vec3 before;
+  REQUIRE(rig.phys.body_linear_velocity(falling, before));
+  CHECK(before.y < -4.0f);
+  set(d, 1, "resting", JsonValue(true));
+  rig.driver.materialize(d);
+  CHECK(rig.body(1) == falling);
+  Vec3 after;
+  REQUIRE(rig.phys.body_linear_velocity(rig.body(1), after));
+  CHECK(after == before);
+  rig.change_tier(1, 0, 2);
+  rig.change_tier(1, 2, 0);
+  REQUIRE_FALSE(rig.body(1).is_null());
+  CHECK(rig.phys.body_active(rig.body(1)));
+
+  // An edit of a resting one's name, or of the word itself, leaves it asleep. An edit of what its
+  // body is made of makes another, awake, near or far as it was when edited.
+  const physics::BodyId asleep = rig.body(2);
+  set(d, 2, "name", JsonValue("the resting crate"));
+  rig.driver.materialize(d);
+  set(d, 2, "resting", JsonValue(false));
+  rig.driver.materialize(d);
+  set(d, 2, "resting", JsonValue(true));
+  rig.driver.materialize(d);
+  CHECK(rig.body(2) == asleep);
+  CHECK_FALSE(rig.phys.body_active(rig.body(2)));
+  CHECK(rig.position(2) == WorldPos{5.0, 50.0, 0.0});
+  rig.change_tier(3, 0, 2);
+  for (const u64 n : {u64{2}, u64{3}})
+    set(d, n, "friction", JsonValue(0.7));
+  rig.driver.materialize(d);
+  rig.change_tier(3, 2, 0);
+  for (const u64 n : {u64{2}, u64{3}}) {
+    CAPTURE(n);
+    REQUIRE_FALSE(rig.body(n).is_null());
+    CHECK(rig.phys.body_active(rig.body(n)));
+  }
+  rig.step(6);
+  CHECK(rig.position(2).y < 49.97);
+  CHECK(rig.position(3).y < 49.97);
+
+  // One that something moved before it ever had a body is not where its record had it rest.
+  doc::Document moved = empty_document();
+  create(moved, 1, resting_crate({0.0, 50.0, 0.0}));
+  RigOptions options;
+  options.tier = 2;
+  Rig other(options);
+  other.driver.materialize(moved);
+  other.entity(1).get_mut<world::Transform>().position.y = 60.0;
+  other.change_tier(1, 2, 0);
+  REQUIRE_FALSE(other.body(1).is_null());
+  CHECK(other.phys.body_active(other.body(1)));
 }

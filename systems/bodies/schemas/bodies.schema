@@ -26,7 +26,7 @@ enum BodyMotion : u8 {
 /// What makes an entity a rigid body. With it and a `Transform` an entity has a body while it is at
 /// LOD0 or LOD1; without it, it costs nothing (plan 11 §11.10). The defaults are the physics
 /// module's own (`physics::BodyDesc`).
-struct Body @version(1) @kind(component) {
+struct Body @version(S148_VERSION_OWED) @additive(S148_VERSION_OWED) @kind(component) {
   /// A box's half size along each of its axes. A box without one has no size and gets no body.
   half_extent: vec3 @unit(m)
   /// A sphere's or a capsule's radius.
@@ -41,12 +41,15 @@ struct Body @version(1) @kind(component) {
   restitution: f32 = 0
   shape: BodyShape = Box
   motion: BodyMotion = Dynamic
+  /// A dynamic body starts asleep where it is, the first time it is made: it rests there already.
+  /// Without it the body starts awake and finds its own rest.
+  resting: bool = false @since(S148_VERSION_OWED)
 }
 
 /// A thing with a size that physics moves: a crate, a ball, a barrel, a slab other things rest on.
 /// Where it comes to rest is written back to the record. Its speed is not kept: a prop that is
 /// saved while falling, or left behind by every observer, is found again at rest where it was.
-struct PhysicsProp @version(1) @kind(record) {
+struct PhysicsProp @version(S148_VERSION_OWED) @additive(S148_VERSION_OWED) @kind(record) {
   name: string
   position: worldpos @unit(m)
   orientation: quat
@@ -58,6 +61,10 @@ struct PhysicsProp @version(1) @kind(record) {
   restitution: f32 = 0
   shape: BodyShape = Box
   motion: BodyMotion = Dynamic
+  /// It lies at rest where the record puts it, so it starts asleep there and nothing is written
+  /// back until something wakes it. The author's word: the world does not change it when the prop
+  /// moves.
+  resting: bool = false @since(S148_VERSION_OWED)
 }
 
 /// A prop is a transform and a body. Where it has got to is what the world writes back; what it is
@@ -73,5 +80,6 @@ materialize PhysicsProp {
   Body.restitution = restitution
   Body.shape = shape
   Body.motion = motion
+  Body.resting = resting
   parent = ChildOf
 }

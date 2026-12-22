@@ -5,7 +5,7 @@
 
 using namespace engine;
 
-// A half extent, five floats, a shape and a motion, padded to a float.
+// A half extent, five floats, a shape, a motion and a flag, padded to a float.
 ENGINE_EXPECT_SIZE(36, 4, bodies::Body);
 // The slot: the transform (40), the record's id (16), the body's handle (8), what it was made from
 // (36), its tier and three flags (4).

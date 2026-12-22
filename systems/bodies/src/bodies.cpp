@@ -279,6 +279,9 @@ void BodySystem::follow(const Id128& id, u8 tier) {
   if (const u32* held = by_id_.find_value(id)) {
     index = *held;
     Slot& slot = slots_[index];
+    // What its record says of its rest is for a body not made yet: an edit of that alone leaves the
+    // one there is.
+    slot.params.resting = body->resting;
     if (slot.params == *body) {
       // An edit of something else (its name): the body keeps its place and its speed.
       if (slot.seen == *transform) return;
@@ -287,7 +290,11 @@ void BodySystem::follow(const Id128& id, u8 tier) {
         return;
       }
     }
+    // One that had a body is made again awake, whatever its record says of its rest: that was said
+    // of what it was before the edit.
+    const bool had_body = !slot.body.is_null() || slot.absence == Absence::Away;
     drop_body(slot);
+    if (had_body) slot.awake = true;
   } else {
     if (!free_.empty()) {
       index = free_.back();
@@ -314,9 +321,10 @@ void BodySystem::set_tier(const Id128& id, u8 tier) {
   const u32 index = *held;
   Slot& slot = slots_[index];
   slot.tier = tier;
-  // A body's first promotion makes it, awake. Every later tier change is not an event in the world:
-  // it wakes nothing and writes nothing back. What rested on the body stays asleep where it is, and
-  // the entity's transform is already the one the last read back left.
+  // A body's first promotion makes it, awake unless its record says it rests. Every later tier
+  // change is not an event in the world: it wakes nothing and writes nothing back. What rested on
+  // the body stays asleep where it is, and the entity's transform is already the one the last read
+  // back left.
   if (!has_body_at(tier)) {
     if (slot.body.is_null()) {
       if (is_refused(slot.absence)) remove_body(slot);  // no longer one that should have it
@@ -337,7 +345,7 @@ void BodySystem::set_tier(const Id128& id, u8 tier) {
   if (transform == nullptr) return;
   if (is_refused(slot.absence)) remove_body(slot);  // judged again, and counted once
   // Something moved the entity while it had no body, so where it rested says nothing of here.
-  if (slot.absence == Absence::Away && *transform != slot.seen) slot.awake = true;
+  if (*transform != slot.seen) slot.awake = true;
   slot.seen = *transform;
   make_body(index);
 }
@@ -392,11 +400,12 @@ void BodySystem::make_body(u32 index) {
   desc.friction = slot.params.friction;
   desc.restitution = slot.params.restitution;
   desc.user_data = index;
-  // One that is back from a far tier is as it left. Any other dynamic body is new to the world and
-  // finds its own rest. A kinematic one is woken by its first move, and awake before it would wake
-  // what lies on it.
-  const bool awake = slot.params.motion == BodyMotion::Dynamic &&
-                     (slot.absence != Absence::Away || slot.awake);
+  // One that is back from a far tier is as it left, and one whose record says it rests is asleep,
+  // unless something since says otherwise (`Slot::awake`). Any other dynamic body is new to the
+  // world and finds its own rest. A kinematic one is woken by its first move, and awake before it
+  // would wake what lies on it.
+  const bool rests = slot.absence == Absence::Away || slot.params.resting;
+  const bool awake = slot.params.motion == BodyMotion::Dynamic && (slot.awake || !rests);
   desc.start_active = awake;
   const physics::Status status = physics_->create_body(desc, slot.body);
   if (status != physics::Status::Ok) {
@@ -421,9 +430,9 @@ void BodySystem::drop_body(Slot& slot) {
 void BodySystem::remove_body(Slot& slot) {
   if (is_refused(slot.absence)) --stats_.refused;
   slot.absence = Absence::None;
-  slot.awake = false;
   slot.moving = false;
-  if (slot.body.is_null()) return;
+  if (slot.body.is_null()) return;  // and `awake` stays: it is about the next one
+  slot.awake = false;
   physics_->destroy_body(slot.body);
   slot.body = physics::BodyId{};
   release_shape(slot.params);
@@ -435,6 +444,7 @@ void BodySystem::remove_body(Slot& slot) {
 void BodySystem::place(Slot& slot, const world::Transform& transform) {
   if (!pose_ok(transform)) {
     drop_body(slot);
+    slot.awake = true;  // mended, it is made again and not for the first time
     slot.seen = transform;
     refuse(slot, Refusal::Pose);
     return;
@@ -452,7 +462,6 @@ void BodySystem::place(Slot& slot, const world::Transform& transform) {
 
 void BodySystem::refuse(Slot& slot, Refusal refusal) {
   slot.absence = refusal == Refusal::Full ? Absence::Full : Absence::Refused;
-  slot.awake = false;
   ++stats_.refused;
   const u32 bit = 1u << static_cast<u32>(refusal);
   if ((logged_refusals_ & bit) != 0) return;
@@ -553,10 +562,11 @@ void BodySystem::release_shape(const Body& body) {
 // The backend does not wake a sleeping body when the one under it is removed or put elsewhere: a
 // crate would hang in the air where its table was. So the place is remembered, and the next push
 // wakes this system's own sleepers round it. It is for what happens to a thing, its record deleted
-// or edited, and never for a change of tier or a tile let go; a body that is away is deleted or
-// moved all the same, and its load is still lying where it was.
+// or edited, and never for a change of tier or a tile let go; a body that is away, or was never
+// near enough to be made, is deleted or moved all the same, and its load is still lying where it
+// was. A refused one held nothing up.
 void BodySystem::disturb(const Slot& slot) {
-  if (slot.body.is_null() && slot.absence != Absence::Away) return;
+  if (is_refused(slot.absence)) return;
   Disturbance disturbance;
   disturbance.position = slot.seen.position;
   disturbance.reach = reach_of(slot.params);
@@ -566,15 +576,17 @@ void BodySystem::disturb(const Slot& slot) {
 void BodySystem::wake_disturbed() {
   if (disturbed_.empty()) return;
   for (Slot& slot : slots_) {
-    const bool away = slot.absence == Absence::Away;
-    if (slot.body.is_null() && !away) continue;
+    // With no body it matters to one that would come asleep: back from a far tier, or by its
+    // record's word.
+    const bool bodiless = slot.body.is_null();
+    if (bodiless && slot.absence != Absence::Away && !slot.params.resting) continue;
     if (slot.awake || slot.params.motion != BodyMotion::Dynamic) continue;
     const f64 own = static_cast<f64>(reach_of(slot.params)) + k_wake_margin_m;
     for (const Disturbance& disturbance : disturbed_) {
       const f64 reach = own + static_cast<f64>(disturbance.reach);
       if (length_squared(slot.seen.position - disturbance.position) > reach * reach) continue;
       slot.awake = true;
-      if (away) break;  // there is nothing to wake yet: it comes back awake
+      if (bodiless) break;  // there is nothing to wake yet: it comes awake
       physics_->activate_body(slot.body);
       any_awake_ = true;
       ++stats_.woken;
