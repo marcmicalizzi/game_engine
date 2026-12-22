@@ -6,11 +6,11 @@
 # its bench, and the flecs fetch with it. The dependency pin lives in cmake/EngineEcs.cmake.
 engine_module(NAME ecs LAYER domain
   OPTIONAL CAPABILITY ecs
-  DEPS base containers ids json jobs log memory platform schema sim time doc
+  DEPS base containers ids json jobs log math memory platform schema schemas sim time doc
   EXTERNAL_DEPS flecs::flecs_static
   SOURCES src/sim_world.cpp src/os_api.cpp src/components.cpp src/systems.cpp
           src/identity.cpp src/world_commands.cpp src/materialize.cpp src/scheduled_tick.cpp
-          src/tick_hash.cpp)
+          src/tick_hash.cpp src/record_tiers.cpp)
 
 # engine_module() has already recorded the capability as disabled and created nothing; the rest
 # of this file configures targets, so it stops here rather than guarding each one.
@@ -35,7 +35,7 @@ engine_module_tests(NAME ecs
   SOURCES tests/ecs_tests.cpp tests/component_tests.cpp tests/system_tests.cpp
           tests/identity_tests.cpp tests/world_command_tests.cpp tests/materialize_tests.cpp
           tests/scheduled_tick_tests.cpp tests/size_table.cpp tests/tick_hash_tests.cpp
-          tests/door_cadence_tests.cpp
+          tests/door_cadence_tests.cpp tests/record_tiers_tests.cpp
   DEPS ecs_test_types doc input io)
 
 # The E6 half that measures flecs: 10^5 entities with relationships and a hierarchy, four
@@ -45,10 +45,11 @@ engine_module_tests(NAME ecs
 # document records into a fresh world, the no-change pass after it, and a 1% change
 # (docs/subsystems/sim.md, "Performance notes"). writeback_bench.cpp is the write-back flush at
 # 10^3 to 10^5 watched entities, tracked and scanning every entity (ecs.md, "Write-back by change
-# detection").
+# detection"). record_tiers_bench.cpp is a tier pass over 10^5 members that changes nothing (ecs.md,
+# "The tier pass over materialized records").
 engine_module_bench(NAME ecs
   SOURCES bench/ecs_bench.cpp bench/materialize_bench.cpp bench/tick_hash_bench.cpp
-          bench/writeback_bench.cpp
+          bench/writeback_bench.cpp bench/record_tiers_bench.cpp
   DEPS ecs_test_types doc)
 # The bench reports the process working set, which is psapi's on Windows and /proc/self/statm's
 # on Linux.
