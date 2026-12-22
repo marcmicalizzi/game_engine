@@ -9,9 +9,7 @@
     "renderer.gpu_scene_cpp.lines": 22,
     "renderer.gpu_scene_h.lines": 5,
     "page:docs/subsystems/renderer.md": 6170,
-    "page:docs/subsystems/apps.md": 367,
-    "page:docs/subsystems/protocol.md": -6,
-    "page:docs/ci/what-to-run.md": -42,
+    "page:docs/subsystems/apps.md": 391,
     "page:docs/experiments/frame-waits-on-the-card.md": 4365,
     "page:docs/subsystems/bench.md": 2028
   }
