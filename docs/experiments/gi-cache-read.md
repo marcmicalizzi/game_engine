@@ -626,8 +626,9 @@ the hash it was before.
 
 ## R224: a pixel's read counted
 
-Roadmap [R224](../roadmap.md), 2026-12-21. **Written without a compiler: not yet built, run or
-flown**, so this section holds the instrument and the questions, and no number of its own.
+Roadmap [R224](../roadmap.md), 2026-12-21. **Built, its cases without a device green; not yet drawn
+on a card or flown**, so this section holds the instrument and the questions, and no number of its
+own.
 
 R299's count went with R299's code (R312), and it gave sums a frame: level reads, probes, the share
 that agreed. What is still open is per pixel, on the walk, where the read is the resolve's largest
@@ -665,8 +666,10 @@ a cap is a fault in the count, and the reducer prints how many there are.
 
 **What it costs switched off: nothing.** Every line of it is inside `#ifdef TERRAIN_PARTS_OUT`,
 which only the measurement module defines, so the text of every module the engine draws is what it
-was. The measurement module is embedded in no engine binary; the renderer's test binary now carries
-it beside the graphics module's. No parameter, record or buffer changed.
+was, and the SPIR-V of every one without water is the same bytes in `msvc-debug` with the count and
+before it (the water's moved the same day by R330's constant). The measurement module itself went
+from 1,326,744 to 1,334,680 bytes. It is embedded in no engine binary; the renderer's test binary now
+carries it beside the graphics module's. No parameter, record or buffer changed.
 
 **What holds it.** `renderer: the bounce's read is counted in the measurement module alone`
 (`ground_parts_tests.cpp`, no device) reads the shader sources: every line that names the count is
@@ -675,7 +678,9 @@ C++ side's. `gi cache: what a pixel's read does is counted into its codes` (`gi_
 device that traces) draws the rock on its slab with the module swapped in, once with every cell
 whole at one sample and once with about one sample in the whole cache, and holds the codes to what
 the walk must do: one level of eight probes on the floor, a second face on the rock exactly where
-its normal is near a face's edge, four levels everywhere in the cold cache.
+its normal is near a face's edge, four levels everywhere in the cold cache. **On a device without
+ray queries or cluster acceleration structures that case says so and returns, which CTest shows as a
+pass**: on such a card a green suite says nothing of the count.
 
 **How the walk is to be counted.** On the forest at the owner's settings, 3840 x 2160, traced
 primaries and shadows, with `renderer.reconstruction.accumulation=off` and `--no-medium` (both would
