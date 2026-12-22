@@ -265,7 +265,7 @@ struct DiffChange @version(1) {
   /// The record's `name` property in `to_layer`, or in `from_layer` when `to_layer` sets none, as a
   /// JSON string; empty when neither sets a string.
   name: string
-  /// "$type", "$parent", "$deleted" (own fields) or a key: a JSON string unless [A-Za-z0-9_.]+.
+  /// "$type", "$parent", "$deleted" (own fields) or a key: JSON string unless [A-Za-z0-9_.]{1,96}.
   property: string
   /// The value in `from_layer`, as compact JSON. A long one is a JSON string of its first bytes,
   /// then, past the quote, `... (cut: N bytes in all)`. The bare `not set in this layer` when the
@@ -283,8 +283,8 @@ struct DiffSummary @version(1) {
   /// no tile last).
   groups: DiffGroup[]
   groups_left_out: u32 = 0
-  /// In the groups' order, then by record id, then by property name. The groups "added" and
-  /// "removed" list none.
+  /// By group, then record id, then property name; none for "added" and "removed". What an override
+  /// leaves out of the record that defines the object is counted in `changes_left_out` alone.
   changes: DiffChange[]
   changes_left_out: u32 = 0
   /// The above in words, made from it: a line a group, then a line a change.
