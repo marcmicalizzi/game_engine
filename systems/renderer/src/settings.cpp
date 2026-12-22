@@ -4,6 +4,7 @@
 #include <domain/gfx/gi_cache.h>
 #include <domain/gfx/opacity_micromap.h>
 #include <domain/gfx/requirements.h>
+#include <domain/gfx/visibility_resolve.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/rt_capacity.h>
@@ -1059,6 +1060,10 @@ bool water_banks_tunable(u64 frame_index) noexcept {
   const WaterBanksChoice choice = water_banks.get();
   if (choice == WaterBanksChoice::Cycle) return (frame_index / 8u) % 2u == 0u;
   return choice == WaterBanksChoice::On;
+}
+u32 wet_ground_flags(u64 frame_index) noexcept {
+  return (water_wet_film_tunable() ? 0u : gfx::k_shadow_wet_film_off) |
+         (water_banks_tunable(frame_index) ? 0u : gfx::k_shadow_wet_banks_off);
 }
 
 SunRegionRule sun_region_rule(u64 frame_index) noexcept {

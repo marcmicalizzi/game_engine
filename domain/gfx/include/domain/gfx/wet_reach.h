@@ -2,7 +2,7 @@
 
 // **The wet ground's reach table** (roadmap R330; docs/subsystems/water.md, "The wet ground's reach
 // table"; `renderer.water.wet_reach`, off). Every ground pixel of a scene with water walks the
-// bodies' shore records and the banks' tree (visibility_resolve.slang, `water_ground_wetness_of`)
+// bodies' shore records and the banks' tree (water_ground.slang, `water_ground_wetness_of`)
 // before it knows it is dry, and on the forest's walk next to none of it is wet. This is the table
 // a pixel reads first: a grid of cells over every record's box, each holding the **heights**
 // between which some record can wet the ground there. A pixel outside its cell's heights is one the

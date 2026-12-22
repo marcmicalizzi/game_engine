@@ -86,6 +86,8 @@ engine_module_tests(NAME water PARTS 5
           tests/water_reflect_pass_tests.cpp
           # W133: whitecaps and wind streaks, their cover counted over the double mirror; no device.
           tests/whitecap_tests.cpp
+          # R344: the reference path tracer's wet ground against the resolve's.
+          tests/wet_reference_scene_tests.cpp
   DEPS renderer gfx tunables)
 if(TARGET engine_water_tests)
   target_compile_definitions(engine_water_tests PRIVATE ENGINE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")

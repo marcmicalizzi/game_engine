@@ -4,16 +4,20 @@
 #include <domain/gfx/pipeline_batch.h>
 #include <domain/gfx/requirements.h>
 #include <domain/gfx/visibility_resolve.h>
+#include <domain/gfx/water_swash.h>
 #include <foundation/io/vfs.h>
 #include <systems/renderer/lighting.h>
 #include <systems/renderer/reference.h>
 #include <systems/renderer/scene_pipeline_list.h>
+#include <systems/renderer/settings.h>
 #include <systems/renderer/vertex_colors.h>
+#include <systems/renderer/water_reflect.h>
 
 #include <cstring>
 #include <renderer_log.h>
 #include <shaders/path_trace.spv.h>
 #include <shaders/path_trace_terrain.spv.h>
+#include <shaders/path_trace_water.spv.h>
 
 namespace engine::renderer {
 
@@ -113,6 +117,8 @@ bool ReferenceRenderer::create(const gfx::Device& device, GpuScene& scene, Scene
                         shaders::k_path_trace_spirv_size);
   shaders_.add_embedded("path_trace_terrain", shaders::k_path_trace_terrain_spirv,
                         shaders::k_path_trace_terrain_spirv_size);
+  shaders_.add_embedded("path_trace_water", shaders::k_path_trace_water_spirv,
+                        shaders::k_path_trace_water_spirv_size);
   std::string manifest = desc.shader_manifest;
   if (manifest.empty()) {
     const std::string candidate = platform::executable_directory() + "/../shaders/manifest.json";
@@ -140,21 +146,31 @@ bool ReferenceRenderer::create(const gfx::Device& device, GpuScene& scene, Scene
   return true;
 }
 
+bool ReferenceRenderer::ground_wets() const noexcept {
+  return scene_->water_shore_count() != 0u || scene_->water_live_count() != 0u;
+}
+
 bool ReferenceRenderer::create_pipelines(std::string* error) {
-  const gfx::Shader* shader =
-      shaders_.get(scene_->has_terrain_materials() ? "path_trace_terrain" : "path_trace", error);
+  // R344: a scene whose water can wet its ground traces with the module that reads the wetness, over
+  // a layered ground or a plain one; every other scene with the module it always had.
+  const bool wet = ground_wets();
+  const char* dry = scene_->has_terrain_materials() ? "path_trace_terrain" : "path_trace";
+  shader_name_ = wet ? "path_trace_water" : dry;
+  const gfx::Shader* shader = shaders_.get(shader_name_, error);
   if (shader == nullptr) return false;
   const gfx::DescriptorSetLayoutHandle set_layout = scene_->bindless().layout();
   const std::span<const gfx::DescriptorSetLayoutHandle> layouts(&set_layout, 1);
   gfx::PipelineBatch batch(*device_);  // the two side by side (pipeline_batch.h)
   // R389: the lamps' webs, where the renderer read one; R244: the meshes' vertex colours, where the
-  // scene holds them; R261: the instances' tints, where one is declared. With none of them the
-  // tracer is made with no constant, the one it was.
+  // scene holds them; R261: the instances' tints, where one is declared; and the shore fade the
+  // resolve's water pipelines are keyed by (W373), which decides whether a live film is a sheet.
+  // With none of them the tracer is made with no constant, the one it was.
   gfx::Specialization spec;
   if ((renderer_->resolve_diagnose() & gfx::k_resolve_diagnose_webs) != 0u)
     spec.set(gfx::k_spec_scene_webs, 1u);
   vertex_color_specialize(spec, scene_->data().vertex_colors.any());
   scene_tint_specialize(spec, scene_->data().tinted);
+  water_shore_fade_specialize(spec, wet);
   const bool traced =
       spec.count != 0u
           ? gfx::create_compute_pipeline(*device_, shader->module, "path_trace_main", layouts,
@@ -210,6 +226,7 @@ void ReferenceRenderer::destroy() noexcept {
   device_ = nullptr;
   scene_ = nullptr;
   renderer_ = nullptr;
+  shader_name_ = "";
   width_ = height_ = 0;
 }
 
@@ -306,6 +323,23 @@ bool ReferenceRenderer::render(const Camera& camera, const ReferenceSettings& se
   // clock. `lighting` above is the frame's leading lights alone, so each is lit once.
   params.lamp_count = renderer_->stats().fire_lights + renderer_->stats().lamp_lights;
   params.lamps = params.lamp_count != 0 ? renderer_->frame_lamps_address() : 0;
+  // The ground's wetness (R344), by the words the frame's resolve was given (record_frame): the
+  // records, the grids of the place that frame wrote — the one before the next recording's — and the
+  // clocks at the same world time.
+  if (ground_wets()) {
+    const FramePlace drawn = FramePlaces::before(renderer_->frame_places().write());
+    params.water_shores = scene_->water_shores_address();
+    params.water_shore_count = scene_->water_shore_count();
+    if (scene_->water_live_count() != 0u) {
+      params.water_live = scene_->water_live_grid_address(drawn, 0);
+      params.water_live_count = params.water_live != 0 ? scene_->water_live_count() : 0u;
+    }
+    params.water_live_flags = scene_->water_live_relief() ? gfx::k_water_live_relief : 0u;
+    params.water_white_tier = water_white_tier_tunable();
+    params.water_time_s = gfx::water_clock(settings.world_time_s);
+    params.water_tide_phase = gfx::water_tide_phase(settings.world_time_s);
+    params.shadow_flags = wet_ground_flags(settings.frame_index);
+  }
   params.scene = scene_->tlas_slot();
   params.max_bounces = settings.max_bounces;
   params.seed = settings.seed;

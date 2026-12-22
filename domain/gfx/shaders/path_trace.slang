@@ -33,6 +33,12 @@
 // which is a property of the real-time path's sky model rather than of this file: mirroring it
 // is what lets the two pictures be compared at all. `k_pt_uniform_sky` replaces both with a
 // constant, which is the white furnace the integrator is checked with.
+//
+// **The ground's wetness** (R344) is read in one module of the three, `path_trace_water.slang`
+// (PATH_TRACE_WATER), which a scene with a shore record or a live body takes: the resolve's own
+// reading and its own terms, path_trace_wet.slang. Every line of it here is under that name, or a
+// macro that without it is the plain call, so the two dry modules' text is what it was, token for
+// token.
 
 // The reference reads a stochastic mesh material as the resolve's stochastic variant does (R131):
 // its cost is no budget's, so it always carries the path.
@@ -51,7 +57,7 @@
 
 [[vk::binding(3, 0)]] RaytracingAccelerationStructure g_scenes[];
 
-// Mirrors gfx::PathTraceParams (384 bytes).
+// Mirrors gfx::PathTraceParams (432 bytes, its last 48 declared by the wet module alone).
 struct PathTraceParams {
   column_major float4x4 clip_to_ray;  // clip to the world direction of a primary ray (view_ray.slang)
   float4 camera;  // xyz the eye in the frame's space (PathTraceParams::eye)
@@ -100,7 +106,30 @@ struct PathTraceParams {
   uint64_t lamps;
   uint lamp_count;
   uint lamps_pad;
+#ifdef PATH_TRACE_WATER
+  // The ground's wetness (R344), by the resolve's names (`ResolveParams`), which
+  // `water_ground_wetness_of` reads in either block.
+  uint64_t water_shores;  // WaterShore[water_shore_count]
+  uint64_t water_live;    // WaterLiveRecord[water_live_count], the frame's place's
+  uint water_shore_count;
+  uint water_live_count;
+  uint water_live_flags;
+  uint water_white_tier;
+  float water_time_s;
+  float water_tide_phase;
+  uint shadow_flags;  // k_shadow_wet_film_off and k_shadow_wet_banks_off alone
+  uint water_pad;
+#endif
 };
+
+#ifdef PATH_TRACE_WATER
+#include "path_trace_wet.slang"
+#define PT_LIT(surface, light_dir) pt_lit(surface, light_dir)
+#define PT_EVAL(surface, light_dir) path_wet_eval(wet, surface, light_dir)
+#else
+#define PT_LIT(surface, light_dir) surface
+#define PT_EVAL(surface, light_dir) brdf_eval(surface, light_dir)
+#endif
 
 struct PathTracePush {
   uint64_t params;
@@ -243,7 +272,7 @@ bool lamp_term(ResolveLight lamp, BrdfSurface surface, float3 position, bool fol
     return false;
   }
   term = foliage ? brdf_foliage_direct(surface, light_dir, radiance, transmit, spread)
-                 : brdf_direct(surface, light_dir, radiance);
+                 : brdf_direct(PT_LIT(surface, light_dir), light_dir, radiance);
   return sampling_luminance(term) > 0.0;
 }
 
@@ -337,7 +366,7 @@ float3 next_event(PathTraceParams* params, BrdfSurface surface, float3 position,
     float3 sun = float3(params->sun.w);
     if (has_sky) sun = sky_light_at(sky, position, params->sun.xyz, sky->sun_illuminance.rgb);
     direct += foliage ? brdf_foliage_direct(surface, params->sun.xyz, sun, transmit, spread)
-                      : brdf_direct(surface, params->sun.xyz, sun);
+                      : brdf_direct(PT_LIT(surface, params->sun.xyz), params->sun.xyz, sun);
   }
   ResolveLight* lights = (ResolveLight*)params->lights;
   for (uint i = 0; i < params->light_count; ++i) {
@@ -357,7 +386,7 @@ float3 next_event(PathTraceParams* params, BrdfSurface surface, float3 position,
       radiance = sky_light_at(sky, position, light_dir, radiance);
     }
     direct += foliage ? brdf_foliage_direct(surface, light_dir, radiance, transmit, spread)
-                      : brdf_direct(surface, light_dir, radiance);
+                      : brdf_direct(PT_LIT(surface, light_dir), light_dir, radiance);
   }
   if (params->lamp_count != 0) {  // a frame with no fire and no lamp reads nothing of this
     direct += lamps_direct(params, surface, position, front, bias, foliage, transmit, spread, rng);
@@ -446,6 +475,10 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
     const bool projected = material_projected(material);
     const Projection projection =
         projected ? project_surface(instance, material, tri, b, s.normal) : projection_none();
+#ifdef PATH_TRACE_WATER
+    // Before the material, which takes it (R344), as the resolve's pixel reads its own.
+    PathWet wet = path_wet_read(params, material, instance, s.position);
+#endif
 #ifdef MATERIAL_TERRAIN
     MaterialSample sampled = projected ? sample_material_projected(material, projection, false)
                                        : sample_material(material, uv);
@@ -454,7 +487,11 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
       sampled = sample_terrain_material(geo, material, surface_uv, float2(0), float2(0),
                                         s.position, s.normal, float3(0), float3(0),
                                         length(s.position - params->camera.xyz), false,
+#ifdef PATH_TRACE_WATER
+                                        shading_normal, true, wet.s, wet.film, s.geometric);
+#else
                                         shading_normal, true, 0.0, 0.0, s.geometric);
+#endif
     }
 #else
     const MaterialSample sampled = projected ? sample_material_projected(material, projection, false)
@@ -490,13 +527,23 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
       const float3 from_corner = b.y * (tri.p[1] - tri.p[0]) + b.z * (tri.p[2] - tri.p[0]);
       const GroundShading ground = ground_detail_shade(
           params->ground_detail, tri.p[0], from_corner, shading_normal, float3(0.0, 0.0, 0.0),
+#ifdef PATH_TRACE_WATER
+          float3(0.0, 0.0, 0.0), sampled.detail_mask, albedo, roughness, false, wet.planed);
+#else
           float3(0.0, 0.0, 0.0), sampled.detail_mask, albedo, roughness, false);
+#endif
       shading_normal = ground.normal;
       albedo = ground.albedo;
       roughness = ground.roughness;
     }
 
+#ifdef PATH_TRACE_WATER
+    path_wet_ground(wet, (material.flags & k_material_terrain_layers) != 0, shading_normal,
+                    -direction, albedo, roughness);
+    radiance += throughput * wet.ground * sampled.emissive;  // under the sheet and the foam
+#else
     radiance += throughput * sampled.emissive;
+#endif
 
     BrdfSurface surface;
     surface.albedo = albedo;
@@ -516,7 +563,12 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
     const bool foliage = material_is_foliage(material);
     const float transmit = foliage ? material_foliage_transmit(material) : 0.0;
     const float spread = foliage ? material_foliage_spread(material) : 0.0;
+#ifdef PATH_TRACE_WATER
+    radiance += throughput * path_wet_direct(params, wet, surface, s.position, front, bias);
+    radiance += throughput * wet.ground *
+#else
     radiance += throughput *
+#endif
                 next_event(params, surface, s.position, front, bias, foliage, transmit, spread, rng);
 
     if (bounce >= params->max_bounces) break;
@@ -524,6 +576,23 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
     // ---- the next direction -------------------------------------------------------------
     const float n_dot_v = dot(surface.normal, surface.view);
     if (n_dot_v <= 0.0) break;
+#ifdef PATH_TRACE_WATER
+    // The water's own parts of the vertex (R344): one of them, or the ground's lobes below. No
+    // roulette after one of the water's: the path is as unbiased without, and ends at the bounces.
+    if (wet.mirror > 0.0 || wet.sheet > 0.0 || wet.foam > 0.0) {
+      float3 wet_next;
+      float3 wet_weight;
+      const bool waters = path_wet_next(wet, surface, rng, wet_next, wet_weight);
+      throughput *= wet_weight;
+      if (waters) {
+        // A mirrored or a level surface's direction into the ground carries nothing.
+        if (all(throughput <= 0.0) || dot(wet_next, front) <= 0.0) break;
+        origin = s.position + front * bias;
+        direction = wet_next;
+        continue;
+      }
+    }
+#endif
     float3 tangent;
     float3 bitangent;
     onb_from_normal(surface.normal, tangent, bitangent);
@@ -564,7 +633,7 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
     const float3 next = to_world(l_local, tangent, bitangent, surface.normal);
     const float3 weight =
         foliage ? brdf_foliage_eval_cos(surface, next, transmit, spread) / pdf
-                : brdf_eval(surface, next) * (l_local.z / pdf);
+                : PT_EVAL(surface, next) * (l_local.z / pdf);
     throughput *= weight;
     if (all(throughput <= 0.0)) break;
 
