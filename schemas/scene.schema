@@ -132,7 +132,8 @@ struct Mesh @version(5) @additive(3, 4, 5) {
   /// instance and scatter of it the file places, at its finest level, is what `ground: true` stands
   /// on, what `ground: false` is checked against, what a tree is seated on and what is under a
   /// water body, beside the scene's terrain or in place of one. Read once, at the load. A mesh that
-  /// bends (a skin, morph targets, moving parts) or that a generator makes is refused.
+  /// bends (a skin, morph targets, moving parts), that a generator makes, that declares a content
+  /// class or whose instance raises one is refused.
   ground: bool = false @since(T410_VERSION_OWED)
 }
 

@@ -5,11 +5,15 @@
 // absolute instance is checked against the highest surface at or under a metre over it, so one
 // under a deck is not buried; a mesh modelled in a terrain's hole is the ground there; a tree is
 // seated on the mesh below the deck over it; a mesh is ground as it is drawn, with its fit, its
-// scale and, from a container, its finest level; and what cannot be ground is refused by name.
+// scale and, from a container, its finest level; and what cannot be ground is refused by name, a
+// mesh with a content class before its file is opened.
 #include <core/math/world.h>
 #include <domain/geometry/cluster_file.h>
+#include <domain/mesh_ground/mesh_ground.h>
+#include <domain/scene_gen/exclusion.h>
 #include <domain/scene_gen/scene_gen.h>
 #include <domain/scene_gen/seat.h>
+#include <foundation/content_class/content_class.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/terrain.h>
 
@@ -50,11 +54,26 @@ constexpr scene_gen::GroundProviderDesc k_plane{.name = "mesh-ground-test-plane"
                                                 .make = &plane_make};
 const scene_gen::Registrar k_plane_registrar{k_plane};
 
+// The same tilted, a metre and a half up a metre along x and a tenth along z: a height that is not
+// a whole number of anything, and a bank steep enough to lower a tree whose rim reads down it.
+f32 bank_height(const void* state, f32 x, f32 z) noexcept {
+  return static_cast<const Plane*>(state)->level + 1.5f * x + 0.1f * z;
+}
+constexpr scene_gen::GroundOps k_bank_ops{.destroy = &plane_destroy, .height = &bank_height};
+bool bank_make(const scene::Terrain& entry, const scene_gen::Context&,
+               scene_gen::GroundProvider& out, std::string*) {
+  out = scene_gen::GroundProvider(&k_bank_ops, new Plane{entry.dune_height});
+  return true;
+}
+constexpr scene_gen::GroundProviderDesc k_bank{.name = "mesh-ground-test-bank", .make = &bank_make};
+const scene_gen::Registrar k_bank_registrar{k_bank};
+
 // The terrain at 3 m, its holes given (empty: none).
-std::string terrain(const std::string& holes = std::string()) {
+std::string terrain(const std::string& holes = std::string(),
+                    const std::string& provider = "mesh-ground-test-plane") {
   return R"(,"terrain":{"size":17,"extent":20,"dune_height":3,)" +
-         (holes.empty() ? std::string() : "\"holes\":[" + holes + "],") +
-         R"("provider":"mesh-ground-test-plane"})";
+         (holes.empty() ? std::string() : "\"holes\":[" + holes + "],") + R"("provider":")" +
+         provider + "\"}";
 }
 
 // Triangles written as a glTF, every normal up.
@@ -167,7 +186,7 @@ TEST_CASE("mesh ground: what stands on the ground stands on the higher of a mesh
   write_flat(tmp, "street", 10.0f);
   REQUIRE(scene_gen::GeneratorRegistry::global().find_ground("mesh-ground-test-plane") != nullptr);
   // The street a metre over the terrain at x 0 and two metres under it at x 100.
-  const std::string rest =
+  const std::string placed =
       R"(,"instances":[{"mesh":0,"translation":[0,4,0]},{"mesh":0,"translation":[100,1,0]},)"
       R"({"mesh":1,"translation":[1,0.5,1],"ground":true},)"
       R"({"mesh":1,"translation":[100,0,0],"ground":true},)"
@@ -176,8 +195,8 @@ TEST_CASE("mesh ground: what stands on the ground stands on the higher of a mesh
       R"({"mesh":1,"name":"off","center":[50,0,0],"radius_max":3,"count":40,"seed":7}],)"
       R"("fires":[{"name":"f","position":[2,0.5,2],"ground":true}],)"
       R"("lamps":[{"name":"l","position":[3,5,3],"color":[1,1,1],"ground":true},)"
-      R"({"name":"m","position":[50,5,0],"color":[1,1,1],"ground":true}])" +
-      terrain();
+      R"({"name":"m","position":[50,5,0],"color":[1,1,1],"ground":true}])";
+  const std::string rest = placed + terrain();
   const std::string marker = std::string(",") + k_marker;
   SceneDesc desc;
   std::string error;
@@ -217,6 +236,30 @@ TEST_CASE("mesh ground: what stands on the ground stands on the higher of a mesh
   CHECK(plain.instances[5].origin.y == 3.25);
   CHECK(plain.fires[0].position.y == 3.5);
   CHECK(plain.lamps[0].position.y == 8.0);
+
+  // On a bank, where the terrain holds a thing up in the marked scene its height is the unmarked
+  // scene's to the bit: the instances and the scatter 50 m and more from the first street, the
+  // second street far under the bank there, and the second lamp.
+  const std::string bank = placed + terrain(std::string(), "mesh-ground-test-bank");
+  SceneDesc sloped;
+  REQUIRE_MESSAGE(read(tmp, R"({"name":"street","path":"street.gltf","ground":true})" + marker,
+                       bank, sloped, error),
+                  error);
+  SceneDesc sloped_plain;
+  REQUIRE_MESSAGE(
+      read(tmp, R"({"name":"street","path":"street.gltf"})" + marker, bank, sloped_plain, error),
+      error);
+  REQUIRE(sloped.marked_ground.triangles() == 4u);
+  REQUIRE(sloped.instances.size() == sloped_plain.instances.size());
+  REQUIRE(sloped.instances[3].origin.y > 100.0);
+  REQUIRE(sloped.instances[45].origin.y != sloped.instances[46].origin.y);
+  CHECK(sloped.instances[3].origin.y == sloped_plain.instances[3].origin.y);
+  CHECK(sloped.instances[4].origin.y == sloped_plain.instances[4].origin.y);
+  for (u32 k = 0; k < 40; ++k) {
+    CAPTURE(k);
+    CHECK(sloped.instances[45 + k].origin.y == sloped_plain.instances[45 + k].origin.y);
+  }
+  CHECK(sloped.lamps[1].position.y == sloped_plain.lamps[1].position.y);
 }
 
 TEST_CASE("mesh ground: an absolute instance is checked against the surface under it") {
@@ -253,12 +296,15 @@ TEST_CASE("mesh ground: an absolute instance is checked against the surface unde
   CHECK(plain.instances_floating == 0u);
   CHECK(plain.instances_buried == 0u);
   // Under a terrain at 3 m: the street's own instance is found on the street, 3 m under the
-  // terrain, where the terrain alone calls it buried.
-  const std::string sunk =
-      R"(,"instances":[{"mesh":0},{"mesh":2,"translation":[0,0.5,0]}])" + terrain();
+  // terrain, where the terrain alone calls it buried. The last stands on the terrain, and is
+  // measured against it and not against the street three and a half metres down.
+  const std::string sunk = R"(,"instances":[{"mesh":0},{"mesh":2,"translation":[0,0.5,0]},)"
+                           R"({"mesh":2,"translation":[1,3.5,0]}])" +
+                           terrain();
   SceneDesc both;
   REQUIRE_MESSAGE(read(tmp, meshes(true), sunk, both, error), error);
   CHECK(both.instances_buried == 0u);
+  CHECK(both.instances_floating == 0u);
   SceneDesc alone;
   REQUIRE_MESSAGE(read(tmp, meshes(false), sunk, alone, error), error);
   CHECK(alone.instances_buried == 2u);
@@ -285,6 +331,54 @@ TEST_CASE("mesh ground: a mesh in a hole of the terrain is the ground there") {
   SceneDesc covered;
   REQUIRE_MESSAGE(read(tmp, meshes, rest + terrain(), covered, error), error);
   CHECK(covered.instances[1].origin.y == 3.0);
+
+  // Seating leaves the hole out where nothing is modelled in it. On the bank, whose lower side is
+  // the hole's: a tree 0.3 m outside, its rim of 0.4 m past the edge, where the bank would be 0.6 m
+  // down and lower it, and on what is left of its rim is under half a metre down and does not; one
+  // in the hole beside the cellar, which nothing seats; and one in the cellar.
+  SceneDesc bank;
+  REQUIRE_MESSAGE(read(tmp, meshes,
+                       R"(,"instances":[{"mesh":0,"translation":[0,1,0]}])" +
+                           terrain(R"({"name":"cellar","radius_m":4})", "mesh-ground-test-bank"),
+                       bank, error),
+                  error);
+  const TerrainSampler sampler(bank.terrain);
+  REQUIRE(sampler.ok());
+  REQUIRE(near_m(static_cast<f64>(sampler.height(4.3f, 0.0f))) == doctest::Approx(9.45));
+  Vector<SourceMesh> sources(2);
+  sources[1].seat = geometry::ClusterFileSeat{0.4f, 0.02f, -0.55f};
+  Vector<SceneInstance> trees;
+  for (const WorldPos at :
+       {WorldPos{4.3, 9.45, 0.0}, WorldPos{3.0, 7.5, 0.0}, WorldPos{0.0, 1.0, 0.0}}) {
+    SceneInstance tree{1, Transform3::identity()};
+    tree.origin = at;
+    tree.grounded = true;
+    trees.push_back(tree);
+  }
+  const Vector<SceneInstance> before = trees;
+  const auto seat = [&](Vector<SceneInstance>& of, const mesh_ground::MeshGround* marked) {
+    SceneLoadReport report;
+    seat_scene_instances(bank.terrain, {of.data(), of.size()}, {sources.data(), sources.size()},
+                         {bank.mesh_info.data(), bank.mesh_info.size()}, report, nullptr, marked);
+    return report;
+  };
+  Vector<SceneInstance> on_terrain = before;
+  const SceneLoadReport unmarked = seat(on_terrain, nullptr);
+  REQUIRE(unmarked.seated == 1u);  // the one outside the hole
+  REQUIRE(unmarked.lowered == 0u);
+  const SceneLoadReport marked = seat(trees, &bank.marked_ground);
+  CHECK(marked.seated == 2u);  // and the one in the cellar
+  CHECK(marked.lowered == 0u);
+  for (u32 i = 0; i < 3; ++i) {
+    CAPTURE(i);
+    CHECK(trees[i].origin == before[i].origin);
+  }
+  // With no hole the bank goes on under the rim, and the tree outside is lowered: the fixture
+  // would tell.
+  bank.terrain.exclusion = scene_gen::Exclusion{};
+  Vector<SceneInstance> no_hole;
+  no_hole.push_back(before[0]);
+  CHECK(seat(no_hole, &bank.marked_ground).lowered == 1u);
 }
 
 TEST_CASE("mesh ground: a mesh is ground as it is drawn with its fit and its instance's scale") {
@@ -419,6 +513,75 @@ TEST_CASE("mesh ground: what cannot be ground is refused by the mesh's name") {
     CHECK(error.find(r.says) != std::string::npos);
     CHECK(error.find(r.names) != std::string::npos);
   }
+}
+
+TEST_CASE("mesh ground: a marked mesh with a content class is refused before its file is opened") {
+  const test::TempDir tmp("renderer_mesh_ground_classes");
+  REQUIRE(tmp.ok());
+  const char* const why = "only a mesh with no content class can be ground";
+  const auto refused = [&](const std::string& mesh, const std::string& rest, const char* name) {
+    CAPTURE(mesh);
+    SceneDesc desc;
+    std::string error;
+    CHECK_FALSE(read(tmp, mesh, rest, desc, error));
+    CAPTURE(error);
+    CHECK(error.find(why) != std::string::npos);
+    CHECK(error.find(name) != std::string::npos);
+    CHECK(error.find("marked as ground") != std::string::npos);
+    CHECK(desc.marked_ground.empty());
+  };
+  const std::string once = R"(,"instances":[{"mesh":0}])";
+  const std::string raised =
+      R"(,"instances":[{"mesh":0},{"mesh":0,"translation":[20,0,0],)"
+      R"("content_classes":{"levels":{"violence":"mild"}}}])";
+
+  // A sidecar's class, a sidecar that cannot be read, and a raise. None of the three glTF files
+  // exists: opened, each would be refused as a file that cannot be read.
+  REQUIRE(write_text(tmp.file("masked.provenance.json"),
+                     R"({"content_classes":{"violence":"mild"}})"));
+  refused(R"({"name":"masked","path":"masked.gltf","ground":true})", once, "\"masked\"");
+  REQUIRE(write_text(tmp.file("garbled.provenance.json"), R"({"content_classes":[1,2]})"));
+  refused(R"({"name":"garbled","path":"garbled.gltf","ground":true})", once, "\"garbled\"");
+  refused(R"({"name":"raised","path":"raised.gltf","ground":true})", raised, "\"raised\"");
+
+  // A container's own section 54, with no sidecar beside it.
+  std::string error;
+  {
+    SceneDesc grid;
+    grid.meshes.push_back("");
+    grid.heightfield_grid = 9;
+    grid.cache = false;
+    SceneData made;
+    REQUIRE_MESSAGE(load_scene(grid, made, error), error);
+    geometry::ClusterFileData file;
+    file.mesh = std::move(made.lod);
+    content_class::Categories categories;
+    content_class::ContentClasses classes;
+    const auto violence = categories.find("violence");
+    REQUIRE(violence >= 0);
+    classes.levels[static_cast<u32>(violence)] = 1;
+    content_class::encode_classes(categories, classes, nullptr, file.content_classes);
+    REQUIRE_FALSE(file.content_classes.empty());
+    REQUIRE_MESSAGE(geometry::write_cluster_file(tmp.file("held.clusters"), file, &error), error);
+  }
+  refused(R"({"name":"held","path":"held.clusters","ground":true})", once, "\"held\"");
+
+  // A mesh with no class is ground as before, with a sidecar that declares none beside it and a
+  // raised instance of another mesh in the scene; and a classified mesh that is not marked is read
+  // past, its file as absent as it was.
+  write_flat(tmp, "street", 10.0f);
+  REQUIRE(write_text(tmp.file("street.provenance.json"), R"({"stage":"mesh"})"));
+  SceneDesc desc;
+  REQUIRE_MESSAGE(
+      read(tmp,
+           R"({"name":"street","path":"street.gltf","ground":true},)"
+           R"({"name":"masked","path":"masked.gltf"})",
+           R"(,"instances":[{"mesh":0,"translation":[0,2,0]},{"mesh":1,"translation":[1,0,1],)"
+           R"("ground":true,"content_classes":{"levels":{"violence":"mild"}}}])",
+           desc, error),
+      error);
+  CHECK(desc.marked_ground.triangles() == 2u);
+  CHECK(near_m(desc.instances[1].origin.y) == doctest::Approx(2.0));
 }
 
 TEST_CASE("mesh ground: a tree is seated on the marked mesh and not on the deck over it") {

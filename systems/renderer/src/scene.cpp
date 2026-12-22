@@ -1929,9 +1929,15 @@ scene_gen::MeshSeat seat_of(const SceneInstance& instance, std::span<const Sourc
   return scene_gen::mesh_seat(sources[instance.mesh].seat);
 }
 
+// How far over its own height a seated tree looks for its ground on the marked meshes, on top of
+// its rim's radius (T410). Chosen here and from no source: a kerb, a stair's few treads or a
+// planter's edge beside the tree is under a metre up, and the underside of anything built to be
+// walked beneath is over one, so the first is its ground and the second is not.
+constexpr f64 k_seat_step_m = 1.0;
+
 // One instance's ground over the marked meshes. A rim that hangs past the edge of a mesh with no
-// terrain beyond it reads the centre's height there: no ground is not ground far below, and a tree
-// at a street's end is not lowered for it.
+// terrain beyond it, or over a hole of the terrain with no mesh in it, reads the centre's height
+// there: no ground is not ground far below, and a tree at a street's end is not lowered for it.
 struct SeatUnder {
   const SceneGroundHeights* ground = nullptr;
   f64 below_y = 0.0;
@@ -1943,7 +1949,7 @@ SeatUnder seat_under(const SceneGroundHeights& ground, const scene_gen::MeshSeat
   const Vec3 scale = instance.transform.scale;
   const f64 rim = static_cast<f64>(seat.radius_m) *
                   static_cast<f64>(std::max(std::fabs(scale.x), std::fabs(scale.z)));
-  SeatUnder under{&ground, instance.origin.y + k_off_ground_m + rim, instance.origin.y};
+  SeatUnder under{&ground, instance.origin.y + k_seat_step_m + rim, instance.origin.y};
   (void)ground.under(scene_gen::nearest_mm(instance.origin.x),
                      scene_gen::nearest_mm(instance.origin.z), under.below_y, under.centre_y);
   return under;
@@ -1951,6 +1957,7 @@ SeatUnder seat_under(const SceneGroundHeights& ground, const scene_gen::MeshSeat
 
 f64 seat_under_mm(const void* context, i64 x_mm, i64 z_mm) noexcept {
   const SeatUnder& under = *static_cast<const SeatUnder*>(context);
+  if (under.ground->open_hole(x_mm, z_mm, under.below_y)) return under.centre_y;
   f64 y = under.centre_y;
   (void)under.ground->under(x_mm, z_mm, under.below_y, y);
   return y;
@@ -1965,6 +1972,10 @@ void seat_block(void* data) {
     scene_gen::Ground over_meshes;
     if (b.marked != nullptr) {
       under = seat_under(*b.marked, seat, instance);
+      // A centre in a hole with nothing modelled in it seats nothing, as with no marked mesh.
+      if (b.marked->open_hole(scene_gen::nearest_mm(instance.origin.x),
+                              scene_gen::nearest_mm(instance.origin.z), under.below_y))
+        continue;
       over_meshes.surface_fn = &seat_under_mm;
       over_meshes.context = &under;
     }
@@ -2011,8 +2022,8 @@ void seat_scene_instances(const TerrainDesc& terrain, std::span<SceneInstance> i
     b.info = info;
     b.ground = drawn;
     b.marked = on_meshes ? &heights : nullptr;
-    // Over the marked meshes the terrain's holes are the heights' to know: a tree on what is
-    // modelled in one stands on ground.
+    // Over the marked meshes the terrain's holes are the heights' to know (`open_hole`): a tree on
+    // what is modelled in one stands on ground, and where nothing is, a hole is left out as before.
     b.holes = on_meshes ? nullptr : holes;
     blocks.push_back(b);
   }

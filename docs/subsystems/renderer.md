@@ -1229,18 +1229,22 @@ Written 2026-12-22 (roadmap T410); not compiled or run.
 
 **What is read, and when.** `read_scene_file` places the file's instances, then reads each marked mesh's triangles from its own file (`src/scene_mesh_ground.cpp`: a glTF's, or a `.clusters` container's level 0, which has every triangle of its source), places them as they are drawn (the mesh's `fit`, the instance's transform) and builds one [`MeshGround`](mesh_ground.md) of them all, `SceneDesc::marked_ground`. The load reads the mesh again for the picture: a marked mesh's file is read twice, and what that costs has not been measured. **The ground is the load's.** A marked mesh that something moves, replaces or streams out afterwards leaves its ground where it was; a ground that changes while the scene runs is roadmap T411's.
 
-**The rule between a mesh and the terrain** (`SceneGroundHeights`) is one rule for all: the highest surface of either **at or under the reader's height plus its step**; for a reader with no height of its own, the higher of the two. In a [hole](terrain.md#holes) the terrain is no ground where a marked mesh is there, so a cellar modelled in a hole is stood in. Where the terrain wins, the height is the terrain's to the bit.
+**The rule between a mesh and the terrain** (`SceneGroundHeights`) is one rule for all: the highest surface of either **at or under the reader's height plus its step**; for a reader with no height of its own, the higher of the two. In a [hole](terrain.md#holes) the terrain is no ground where a marked mesh is there, so a cellar modelled in a hole is stood in; where none is, the hole answers as it did, and seating leaves it out. Where a terrain that does not move wins, a grounded thing's height is the terrain's to the bit.
 
 | Reader | Its height and step | What changes with a marked mesh |
 |---|---|---|
 | `ground: true` instances, grounded scatters, fires and lamps | none: the higher of the two | they stand on the street, or on the deck over it |
 | [Instances off the ground](#instances-off-the-ground) | its `y` and `k_off_ground_m` (1 m) | one under a deck is measured against what is under the deck; the check also runs with no terrain. Where every surface is over it, it is buried under the terrain, or with none under the highest mesh |
-| [Seating](#a-tree-seated-by-its-footprint) | its origin, 1 m and its rim's radius | a tree at a kerb is lowered as at a bank; a rim past the mesh's edge with nothing beyond reads the height at the centre |
+| [Seating](#a-tree-seated-by-its-footprint) | its origin, `k_seat_step_m` (1 m) and its rim's radius | a tree at a kerb is lowered as at a bank; a rim past the mesh's edge with nothing beyond, or over a hole with no mesh in it, reads the height at the centre, so it lowers nothing; a centre in such a hole seats nothing |
 | A water body's bottom and banks ([water](water.md#the-depth-map)) | its level and the highest bank it reads | the basin is the bottom, not the terrain under it nor the bridge over it |
+
+The last two steps were chosen for T410 and come from no source: seating's metre is over a kerb or a few treads and under anything built to be walked beneath, and the water's is the bank its depth map already keeps.
 
 **An instance of a marked mesh** is placed against the terrain alone, is not checked and is not seated: it cannot stand on itself, nor on another marked mesh.
 
-**What is refused**, by the mesh's name and a sentence: a mesh that bends (a skin, morph targets, moving parts), one a generator makes, one whose file cannot be read or has no triangles, and a ground past the module's reach (131,072 m from its middle), for which the piece furthest from the rest is named. A grounded instance or scatter with neither a terrain nor a marked mesh under it is refused by its index.
+**What is refused**, by the mesh's name and a sentence: a mesh that bends (a skin, morph targets, moving parts), one a generator makes, one whose file cannot be read or has no triangles, and a ground past the module's reach (131,072 m from its middle), for which the piece furthest from the rest is named. A grounded instance or scatter with neither a terrain nor a marked mesh under it is refused by its index; a scatter is grounded unless it says `ground: false`, one of a marked mesh too.
+
+**A classified mesh cannot be ground today.** The ground is read with the scene file, before the load decides an instance's [content class](#content-classes-at-load) under its view policy, and a classified mesh's geometry is not read before that decision. So a marked mesh whose sidecar or container declares a class (or one that cannot be read), or an instance of which raises one, is refused by the mesh's name before any marked mesh's triangles are read, whatever the policy. A class that only an image it samples declares is not looked for: that mesh is ground, and the load decides its picture as any other's.
 
 **What it does not do.**
 
@@ -1249,7 +1253,7 @@ Written 2026-12-22 (roadmap T410); not compiled or run.
 - Walls are not told from floors: a leaning wall's footprint is ground ([mesh_ground](mesh_ground.md#what-has-no-footprint)).
 - Placement generators, a streamed world's tiles, water channels, a live domain's bed, a walker and `engine-content ground sample` ask the terrain alone, as before.
 
-**A scene that marks nothing** builds no ground, reads no mesh early and draws what it drew. Tests, none of which opens a device: `tests/scene_mesh_ground_tests.cpp` (each reader but water, the rule both ways, the hole, the fit, a container's level 0, the refusals), and `systems/water`'s `tests/mesh_ground_scene_tests.cpp`.
+**A scene that marks nothing** builds no ground, reads no mesh early and draws what it drew. Tests, none of which opens a device: `tests/scene_mesh_ground_tests.cpp` (each reader but water, the rule both ways, the hole, the fit, a container's level 0, the refusals, a content class's among them), and `systems/water`'s `tests/mesh_ground_scene_tests.cpp`.
 
 ## A tree seated by its footprint
 

@@ -10,7 +10,9 @@
 #include <domain/assets/gltf.h>
 #include <domain/geometry/cluster_file.h>
 #include <domain/scene_gen/exclusion.h>
+#include <foundation/content_class/content_class.h>
 #include <foundation/io/vfs.h>
+#include <systems/renderer/admission.h>
 
 #include <algorithm>
 #include <cmath>
@@ -142,6 +144,49 @@ std::string mesh_named(const SceneDesc& scene, u32 mesh) {
          "\", marked as ground";
 }
 
+// Whether a marked mesh's own class is anything but `none`, by the readers the load decides with,
+// and before its triangles are read: first the sidecar beside it, which is a file of its own; then,
+// for a container, its section 54, whose read opens the file for its header, its section table and
+// that section and reads no geometry. A class that cannot be read is one. A generator's mesh is
+// refused unopened by `read_source`, so its recipe is not read here.
+bool declares_class(const std::string& path) {
+  if (path.empty() || is_generated_mesh(path)) return false;
+  content_class::Categories categories;
+  const auto declared = [](const ReadClass& read) {
+    return read.unreadable || !content_class::is_none(read.classes);
+  };
+  if (declared(read_sidecar_class(path, categories))) return true;
+  return io::extension(path) == ".clusters" && declared(read_container_class(path, categories));
+}
+
+// **A classified mesh is not ground** (renderer.md, "A mesh that is ground"): the ground is read
+// with the scene file, before the load decides an instance's class under its view policy, and no
+// classified mesh's geometry is read before that. False, naming the first of `instances` that is
+// one, with none of their triangles read.
+bool unclassified(std::span<const SceneInstance> instances, const SceneDesc& scene,
+                  const std::string& path, std::string& error) {
+  constexpr const char* k_why =
+      ", and ground is read before the load's view policy has decided what a class may show: only "
+      "a mesh with no content class can be ground";
+  // The raises first: the scene's own text says them, and no file is looked at for one.
+  for (const SceneInstance& instance : instances) {
+    if (instance.content_classes == 0) continue;
+    error = path + ": " + mesh_named(scene, instance.mesh) +
+            ": an instance of it raises its content class" + k_why;
+    return false;
+  }
+  Vector<u8> asked(scene.mesh_info.size(), u8{0});
+  for (const SceneInstance& instance : instances) {
+    if (asked[instance.mesh] != 0) continue;
+    asked[instance.mesh] = 1;
+    if (!declares_class(scene.meshes[instance.mesh])) continue;
+    error = path + ": " + mesh_named(scene, instance.mesh) +
+            ": it declares a content class or one that cannot be read" + k_why;
+    return false;
+  }
+  return true;
+}
+
 }  // namespace
 
 FitParts fit_to_box(const MeshFit& fit, Vec3 lo, Vec3 hi) noexcept {
@@ -196,6 +241,12 @@ bool SceneGroundHeights::under(i64 x_mm, i64 z_mm, f64 below_y, f64& out) const 
   return true;
 }
 
+bool SceneGroundHeights::open_hole(i64 x_mm, i64 z_mm, f64 below_y) const noexcept {
+  if (!terrain.present() || terrain_here(x_mm, z_mm)) return false;
+  f64 mesh = 0.0;
+  return meshes == nullptr || !meshes->height_below(x_mm, z_mm, below_y, mesh);
+}
+
 scene_gen::Ground SceneGroundHeights::view() const noexcept {
   scene_gen::Ground out;
   out.surface_fn = [](const void* context, i64 x_mm, i64 z_mm) noexcept -> f64 {
@@ -236,6 +287,9 @@ bool build_marked_ground(const std::string& path, bool unplaced, SceneDesc& scen
       if (scene.mesh_info[instance.mesh].ground) instances.push_back(instance);
     }
   }
+  if (!unclassified(std::span<const SceneInstance>(instances.data(), instances.size()), scene, path,
+                    error))
+    return false;
   constexpr u32 k_unread = ~0u;
   Vector<u32> source_of(scene.mesh_info.size(), k_unread);
   Vector<GroundSource> sources;

@@ -46,6 +46,11 @@ struct SceneGroundHeights {
   // highest. False, and nothing written, where there is no ground at all.
   bool under(i64 x_mm, i64 z_mm, f64 below_y, f64& out) const noexcept;
 
+  // Whether the place is in one of the terrain's holes with no marked mesh at or under `below_y`:
+  // the two above answer the terrain's height there, as the checks and the placing always did, and
+  // seating, which leaves a hole out, asks this first.
+  bool open_hole(i64 x_mm, i64 z_mm, f64 below_y) const noexcept;
+
   // Both as a `scene_gen::Ground`, for readers that take one: 0 where there is no ground at all, as
   // a scene with no terrain answers. It points here, so this outlives it. It has no floor of its
   // own and no masks: seating and a water body read the surface.
@@ -61,15 +66,17 @@ bool marks_ground(const SceneDesc& scene) noexcept;
 // Builds `scene.marked_ground` from the instances the file has placed of its marked meshes
 // (`scene.instances` from `authored_first`, `authored_count` of them), or from one of each at the
 // origin when `unplaced`, the file placing nothing at all. False with a sentence that names the
-// mesh: one that bends, one a generator makes, one that cannot be read, or a ground too large for
+// mesh: one with a content class of its own or an instance's raise, before any mesh's triangles are
+// read; one that bends, one a generator makes, one that cannot be read, or a ground too large for
 // one `MeshGround`.
 bool build_marked_ground(const std::string& path, bool unplaced, SceneDesc& scene,
                          std::string& error);
 
 // Stands what the file asks to stand on the ground on the higher of the two, where the terrain
 // alone had placed it: its instances and scatters with `ground: true`, and its grounded fires and
-// lamps. What the terrain still holds up keeps its height to the bit, and a marked mesh is not
-// moved: it is the ground. False, naming the instance or scatter, where nothing is under one.
+// lamps. What a terrain that does not move still holds up keeps its height to the bit (the
+// provider's `surface_mm` is then the `height_mm` the first placing asked), and a marked mesh is
+// not moved: it is the ground. False, naming the instance or scatter, where nothing is under one.
 bool stand_on_marked_ground(const scene::Scene& file, const std::string& path,
                             const SceneGroundHeights& ground, SceneDesc& scene,
                             std::string& error);

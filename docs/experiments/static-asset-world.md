@@ -152,9 +152,9 @@ Proposed as open rows; the coordinator numbers them.
 4. **A mesh ground the reader can query.** A scene `Mesh` (or instance) marked as ground, sampled by a
    ray down through its clusters, so `instances off the ground` checks a hand-placed world, a seat
    can be applied, and a water body over it finds its bottom. **The query is written** (T149,
-   2026-12-22, [mesh_ground](../subsystems/mesh_ground.md)), over triangles rather than clusters,
-   **and the readers** (T410, 2026-12-22, `Mesh.ground`,
-   [renderer](../subsystems/renderer.md#a-mesh-that-is-ground)); neither is compiled or run.
+   2026-12-22, [mesh_ground](../subsystems/mesh_ground.md)), over triangles rather than clusters; it
+   is not compiled or run. **The readers are written** (T410, 2026-12-22, `Mesh.ground`,
+   [renderer](../subsystems/renderer.md#a-mesh-that-is-ground)); they are not compiled or run.
 5. **Stochastic sampling an imported material can ask for.** A per-material flag a glTF can carry
    (`extras`) or the scene's `Mesh` names, so a large imported surface stops tiling. **Done** (T150,
    2026-11-26): `extras.sampling` and `Mesh.sampling`, the scene's word winning
