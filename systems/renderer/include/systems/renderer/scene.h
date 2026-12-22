@@ -898,8 +898,10 @@ struct SceneDesc {
   std::string live_water_refused;
   // ---- content classes (C64; renderer.md, "Content classes at load") ---------------------------
   // **The policy the scene is made under** (ADR-0073 decision 5): every instance is decided on it
-  // when it is admitted (`admit_instance`), before its mesh's geometry is read. `agent-default`
-  // unless the caller names another; a host names the one its starter chose (C65).
+  // when it is admitted (`admit_instance`), before its mesh's geometry is read; a mesh marked as
+  // ground (T410) is read with the scene file, and refused there if anything it draws with declares
+  // a class. `agent-default` unless the caller names another; a host names the one its starter
+  // chose (C65).
   content_class::NamedPolicy view_policy = agent_default_view_policy();
   // The raises the file's instances give (`Instance.content_classes`), as the file gave them, by
   // name: `SceneInstance::content_classes` numbers them from 1. Read at the load, after the scene's

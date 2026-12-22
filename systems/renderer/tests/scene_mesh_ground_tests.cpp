@@ -118,8 +118,9 @@ std::string vec(Vec3 v) {
 }
 
 // `name`.gltf and `name`.bin. `morph`: one target, whose deltas are the normals, a metre up.
+// `image`: a file it names as an image, empty for none.
 void write_gltf(const test::TempDir& tmp, const std::string& name, const Shape& shape,
-                bool morph = false) {
+                bool morph = false, const std::string& image = std::string()) {
   std::string bin;
   Vec3 lo{1e30f, 1e30f, 1e30f};
   Vec3 hi{-1e30f, -1e30f, -1e30f};
@@ -152,7 +153,7 @@ void write_gltf(const test::TempDir& tmp, const std::string& name, const Shape& 
       R"(},{"buffer":0,"byteOffset":)" + std::to_string(shape.positions.size() * 24) +
       R"(,"byteLength":)" + std::to_string(shape.indices.size() * 4) +
       R"(}],"buffers":[{"uri":")" + name + R"(.bin","byteLength":)" + std::to_string(bin.size()) +
-      "}]}";
+      "}]" + (image.empty() ? std::string() : R"(,"images":[{"uri":")" + image + "\"}]") + "}";
   REQUIRE(write_text(tmp.file(name + ".bin"), bin));
   REQUIRE(write_text(tmp.file(name + ".gltf"), json));
 }
@@ -582,6 +583,55 @@ TEST_CASE("mesh ground: a marked mesh with a content class is refused before its
       error);
   CHECK(desc.marked_ground.triangles() == 2u);
   CHECK(near_m(desc.instances[1].origin.y) == doctest::Approx(2.0));
+}
+
+TEST_CASE("mesh ground: a marked mesh whose only class is an image's is refused by name") {
+  const test::TempDir tmp("renderer_mesh_ground_image_class");
+  REQUIRE(tmp.ok());
+  std::string error;
+  Shape flat;
+  quad(flat, -10.0f, -10.0f, 10.0f, 10.0f, 0.0f);
+  write_gltf(tmp, "street", flat, false, "paint.png");
+  {
+    SceneDesc grid;
+    grid.meshes.push_back("");
+    grid.heightfield_grid = 9;
+    grid.cache = false;
+    SceneData made;
+    REQUIRE_MESSAGE(load_scene(grid, made, error), error);
+    geometry::ClusterFileData file;
+    file.mesh = std::move(made.lod);
+    file.image_paths.push_back("paint.png");
+    REQUIRE_MESSAGE(geometry::write_cluster_file(tmp.file("yard.clusters"), file, &error), error);
+  }
+  const std::string once = R"(,"instances":[{"mesh":0}])";
+  const std::string street = R"({"name":"street","path":"street.gltf","ground":true})";
+  const std::string yard = R"({"name":"yard","path":"yard.clusters","ground":true})";
+  // Each is ground while nothing beside the image declares a class. No read here opens the image,
+  // so none is written.
+  for (const std::string& mesh : {street, yard}) {
+    CAPTURE(mesh);
+    SceneDesc desc;
+    REQUIRE_MESSAGE(read(tmp, mesh, once, desc, error), error);
+    CHECK_FALSE(desc.marked_ground.empty());
+  }
+  // A class, and then a sidecar that cannot be read.
+  for (const char* sidecar :
+       {R"({"content_classes":{"violence":"mild"}})", R"({"content_classes":[1,2]})"}) {
+    CAPTURE(sidecar);
+    REQUIRE(write_text(tmp.file("paint.provenance.json"), sidecar));
+    for (const std::string& mesh : {street, yard}) {
+      CAPTURE(mesh);
+      SceneDesc desc;
+      CHECK_FALSE(read(tmp, mesh, once, desc, error));
+      CAPTURE(error);
+      const std::string name = mesh == street ? "\"street\"" : "\"yard\"";
+      CHECK(error.find(name + ", marked as ground") != std::string::npos);
+      CHECK(error.find("its image \"paint.png\" declares a content class") != std::string::npos);
+      CHECK(error.find("only a mesh with no content class can be ground") != std::string::npos);
+      CHECK(desc.marked_ground.empty());
+    }
+  }
 }
 
 TEST_CASE("mesh ground: a tree is seated on the marked mesh and not on the deck over it") {

@@ -39,9 +39,59 @@ void grow(GroundSource& s, Vec3 p) noexcept {
   s.hi = Vec3{std::max(s.hi.x, p.x), std::max(s.hi.y, p.y), std::max(s.hi.z, p.z)};
 }
 
+// Why a class refuses a mesh as ground, after what declares it.
+constexpr const char* k_class_why =
+    ", and ground is read before the load's view policy has decided what a class may show: only a "
+    "mesh with no content class can be ground";
+
+bool classified(const ReadClass& read) noexcept {
+  return read.unreadable || !content_class::is_none(read.classes);
+}
+
+// Whether one image of a mesh read whole declares a class: the sidecar beside the file, found where
+// the load's admission finds it and read by its reader (`admission_after_meshes`). An embedded
+// image's class is its container's. The mesh is what names its images, so it has been read by now,
+// as at the load, and a true answer refuses it before its triangles are kept.
+bool image_classified(const std::string& image_dir, const std::string& uri, bool embedded,
+                      std::string& why) {
+  if (embedded || uri.empty()) return false;
+  const content_class::Categories categories;
+  const std::string path =
+      io::normalize_path(image_dir.empty() ? uri : io::join_path(image_dir, uri));
+  if (!classified(read_sidecar_class(path, categories))) return false;
+  why = "its image \"" + uri + "\" declares a content class or one that cannot be read";
+  why += k_class_why;
+  return true;
+}
+
+// A container read whole is decided by the bytes that were read, not by the probe made before it
+// (`declares_class`): its section 54, and then its images.
+bool container_classified(const std::string& path, const geometry::ClusterFileData& data,
+                          std::string& why) {
+  content_class::Categories categories;
+  ReadClass own;
+  std::string unread;
+  own.unreadable = !content_class::decode_classes(
+      categories, std::span<const u8>(data.content_classes.data(), data.content_classes.size()),
+      own.classes, unread);
+  if (classified(own)) {
+    why = "it declares a content class or one that cannot be read";
+    why += k_class_why;
+    return true;
+  }
+  // Relative to the mesh the container was built from, or beside itself when it names none.
+  const std::string dir(io::parent_path(data.source_path.empty() ? path : data.source_path));
+  for (u32 i = 0; i < data.image_paths.size(); ++i) {
+    const bool embedded = i < data.images.size() && !data.images[i].bytes.empty();
+    if (image_classified(dir, data.image_paths[i], embedded, why)) return true;
+  }
+  return false;
+}
+
 bool read_clusters(const std::string& path, GroundSource& out, std::string& why) {
   geometry::ClusterFileData data;
   if (!geometry::read_cluster_file(path, data, &why)) return false;
+  if (container_classified(path, data, why)) return false;
   const geometry::ClusterMesh& mesh = data.mesh.mesh;
   if (!mesh.skin.empty() || !mesh.morph_channels.empty() || !data.motion_parts.empty()) {
     why = "it bends (a skin, morph targets or moving parts), and ground does not move";
@@ -68,6 +118,10 @@ bool read_clusters(const std::string& path, GroundSource& out, std::string& why)
 bool read_gltf(const std::string& path, GroundSource& out, std::string& why) {
   assets::MeshData data;
   if (!assets::load_gltf(path, data, &why)) return false;
+  const std::string dir(io::parent_path(path));
+  for (const assets::ImageRef& image : data.images) {
+    if (image_classified(dir, image.uri, !image.bytes.empty(), why)) return false;
+  }
   if (!data.skins.empty() || !data.morph.empty()) {
     why = "it bends (a skin or morph targets), and ground does not move";
     return false;
@@ -152,27 +206,22 @@ std::string mesh_named(const SceneDesc& scene, u32 mesh) {
 bool declares_class(const std::string& path) {
   if (path.empty() || is_generated_mesh(path)) return false;
   content_class::Categories categories;
-  const auto declared = [](const ReadClass& read) {
-    return read.unreadable || !content_class::is_none(read.classes);
-  };
-  if (declared(read_sidecar_class(path, categories))) return true;
-  return io::extension(path) == ".clusters" && declared(read_container_class(path, categories));
+  if (classified(read_sidecar_class(path, categories))) return true;
+  return io::extension(path) == ".clusters" && classified(read_container_class(path, categories));
 }
 
 // **A classified mesh is not ground** (renderer.md, "A mesh that is ground"): the ground is read
-// with the scene file, before the load decides an instance's class under its view policy, and no
-// classified mesh's geometry is read before that. False, naming the first of `instances` that is
-// one, with none of their triangles read.
+// with the scene file, before the load decides an instance's class under its view policy. This asks
+// what can be asked with no geometry read, a raise and the mesh's own class: false, naming the
+// first of `instances` that has one, with none of their triangles read. What only an image declares
+// is found once the mesh is read, which is what names its images (`image_classified`).
 bool unclassified(std::span<const SceneInstance> instances, const SceneDesc& scene,
                   const std::string& path, std::string& error) {
-  constexpr const char* k_why =
-      ", and ground is read before the load's view policy has decided what a class may show: only "
-      "a mesh with no content class can be ground";
   // The raises first: the scene's own text says them, and no file is looked at for one.
   for (const SceneInstance& instance : instances) {
     if (instance.content_classes == 0) continue;
     error = path + ": " + mesh_named(scene, instance.mesh) +
-            ": an instance of it raises its content class" + k_why;
+            ": an instance of it raises its content class" + k_class_why;
     return false;
   }
   Vector<u8> asked(scene.mesh_info.size(), u8{0});
@@ -181,7 +230,7 @@ bool unclassified(std::span<const SceneInstance> instances, const SceneDesc& sce
     asked[instance.mesh] = 1;
     if (!declares_class(scene.meshes[instance.mesh])) continue;
     error = path + ": " + mesh_named(scene, instance.mesh) +
-            ": it declares a content class or one that cannot be read" + k_why;
+            ": it declares a content class or one that cannot be read" + k_class_why;
     return false;
   }
   return true;

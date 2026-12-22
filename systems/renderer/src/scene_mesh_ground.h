@@ -67,8 +67,8 @@ bool marks_ground(const SceneDesc& scene) noexcept;
 // (`scene.instances` from `authored_first`, `authored_count` of them), or from one of each at the
 // origin when `unplaced`, the file placing nothing at all. False with a sentence that names the
 // mesh: one with a content class of its own or an instance's raise, before any mesh's triangles are
-// read; one that bends, one a generator makes, one that cannot be read, or a ground too large for
-// one `MeshGround`.
+// read; one an image of which declares a class, before its own triangles are kept; one that bends,
+// one a generator makes, one that cannot be read, or a ground too large for one `MeshGround`.
 bool build_marked_ground(const std::string& path, bool unplaced, SceneDesc& scene,
                          std::string& error);
 
