@@ -148,9 +148,14 @@ if("${_chains}" STREQUAL "" AND "${_without}" STREQUAL "")
     message(STATUS "build.chain_order: no test of ${BUILD_DIR} is labelled gpu, so it has no chain to order")
     return()
   endif()
-  # A run with no driver (tools/dev.ps1 test -NoDriver) opens no device, so nothing there needs the
-  # chains, and a script the CTest files include may leave their locks off in it.
-  if(NOT "$ENV{VK_DRIVER_FILES}" STREQUAL "" AND NOT EXISTS "$ENV{VK_DRIVER_FILES}")
+  # The one run that may do without its chains is the -NoDriver form that asks for it (roadmap T394):
+  # the same three conditions, in the same words, as the script engine_write_gpu_chain_script
+  # writes for CTest to include, which leaves the locks off under them and under nothing less. A run
+  # that only hides the driver, as the pass under -SkipInvariantGpu does, keeps its chains, so there
+  # a tree without them has lost them.
+  if("$ENV{ENGINE_TEST_NO_DRIVER}" STREQUAL "1"
+     AND "$ENV{VK_DRIVER_FILES}" MATCHES "no-vulkan-driver[.]json$"
+     AND NOT EXISTS "$ENV{VK_DRIVER_FILES}")
     message(STATUS "build.chain_order: this run has no driver and its tests no chain, so there is no order to hold")
     return()
   endif()

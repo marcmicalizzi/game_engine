@@ -328,8 +328,11 @@ build directory, and a second one there, even one that only lists, opens the run
 again. It fails naming the test when one labelled `gpu`
 has no chain or no `COST`, when a test outside the chains has a `COST` or a `TIMEOUT` as high as the
 chains' lowest cost, or when a chain's costs do not fall by its tests' seconds, longest first and as
-the table's whole-test rows say. Inside a run with no driver a tree with no chain passes, since
-nothing there opens a device. `tools.test_costs` holds the order and each refusal over fixtures.
+the table's whole-test rows say. A tree with no chain at all passes only in the no-driver run that asks
+to do without them (T394), by all three of its marks: `ENGINE_TEST_NO_DRIVER` is 1, `VK_DRIVER_FILES`
+names a `no-vulkan-driver.json`, and that file does not exist. A run that only hides the driver, as the
+gate's driverless pass does, keeps its chains and fails here without them. `tools.test_costs` holds the
+order and each refusal over fixtures.
 
 **When a test fails in the new order and passed in the old one**, or fails in a suite and passes
 alone, two tests depend on each other: one leaves something the other reads, or they share a path, a

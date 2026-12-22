@@ -32,7 +32,8 @@
 
   The chains' order (roadmap T398): engine_order_gpu_chain in script mode, the COST each of a
   chain's tests gets, and cmake/CheckChainOrder.cmake (the test build.chain_order) over CTest
-  files written here: the tree it passes, each fault it refuses, and a run with no driver.
+  files written here: the tree it passes, each fault it refuses, and the no-driver run that may do
+  without its chains, by its three marks together and by no two of them.
 
   Every case writes into its own directory under the system temp directory, named by a GUID, so
   two copies of this script never share one.
@@ -542,8 +543,9 @@ Test Passed.
       "add_test([=[$name]=] `"x`" `"--duration=true`" [=[--source-file=*/a.cpp,*\a.cpp]=])`nset_tests_properties([=[$name]=] PROPERTIES  $p)"
     }
     # $included: the text of a script the subdirectory's file includes after its test.
+    # $noDriver: ENGINE_TEST_NO_DRIVER's value.
     $checkOrder = {
-      param([string[]]$tests, [string]$driverFiles, [string]$included)
+      param([string[]]$tests, [string]$driverFiles, [string]$included, [string]$noDriver)
       $tree = Join-Path $scratch "tree-$([guid]::NewGuid().ToString('N'))"
       New-Item -ItemType Directory -Force -Path (Join-Path $tree 'sub') | Out-Null
       $at = $tree -replace '\\', '/'
@@ -552,9 +554,11 @@ Test Passed.
       $sub = @($tests[$last])
       if ($included) { Write-Text (Join-Path $tree 'given.cmake') $included; $sub += "include(`"$at/given.cmake`")" }
       Write-Text (Join-Path $tree 'sub/CTestTestfile.cmake') ($sub -join "`n")
-      # The variable is set or removed for the child alone, whatever form this run itself has.
-      $set = if ($driverFiles) { "VK_DRIVER_FILES=$driverFiles" } else { '--unset=VK_DRIVER_FILES' }
-      $out = @(& $Cmake -E env $set $Cmake "-DBUILD_DIR=$at" "-DTABLE=$($orderTable -replace '\\', '/')" '-DFLOOR=100000' -P "$repo/cmake/CheckChainOrder.cmake" 2>&1 | ForEach-Object { "$_" })
+      # Both variables are set or removed for the child alone, whatever form this run itself has.
+      $set = @(
+        $(if ($driverFiles) { "VK_DRIVER_FILES=$driverFiles" } else { '--unset=VK_DRIVER_FILES' }),
+        $(if ($noDriver) { "ENGINE_TEST_NO_DRIVER=$noDriver" } else { '--unset=ENGINE_TEST_NO_DRIVER' }))
+      $out = @(& $Cmake -E env @set $Cmake "-DBUILD_DIR=$at" "-DTABLE=$($orderTable -replace '\\', '/')" '-DFLOOR=100000' -P "$repo/cmake/CheckChainOrder.cmake" 2>&1 | ForEach-Object { "$_" })
       [pscustomobject]@{ Code = $LASTEXITCODE; Out = (($out -join ' ') -replace '\s+', ' '); Tree = $tree }
     }
     $sawOrder = { param($c) "exit $($c.Code); $($c.Out)" }
@@ -586,8 +590,24 @@ Test Passed.
     $noChain = $outside + (& $listed 'late' 0 2400 @('gpu'))
     $c = & $checkOrder $noChain
     Test-That 'and a tree whose gpu-labelled tests hold no chain at all (T398)' { $c.Code -ne 0 -and $c.Out.Contains('labelled gpu and in no chain: late') } { & $sawOrder $c }
-    $c = & $checkOrder $noChain (Join-Path $scratch 'no-vulkan-driver.json')
-    Test-That 'but not in a run with no driver, which needs no chain (T398)' { $c.Code -eq 0 -and $c.Out.Contains('this run has no driver and its tests no chain') } { & $sawOrder $c }
+    # The no-driver form's three marks (T394): together they excuse it, and each one missing does not.
+    $formFile = Join-Path $scratch 'no-vulkan-driver.json'
+    $c = & $checkOrder $noChain $formFile '' '1'
+    Test-That 'but not in the no-driver run that asks to do without its chains (T394, T398)' { $c.Code -eq 0 -and $c.Out.Contains('this run has no driver and its tests no chain') } { & $sawOrder $c }
+    $presentFile = Join-Path $scratch 'present/no-vulkan-driver.json'
+    New-Item -ItemType Directory -Force -Path (Split-Path $presentFile) | Out-Null
+    Write-Text $presentFile '{}'
+    $short = [ordered]@{
+      'ENGINE_TEST_NO_DRIVER is not set, as in the gate''s driverless pass' = @($formFile, '')
+      'ENGINE_TEST_NO_DRIVER is 0'                                          = @($formFile, '0')
+      'VK_DRIVER_FILES is not set'                                          = @('', '1')
+      'VK_DRIVER_FILES names another missing file'                          = @((Join-Path $scratch 'no-such-driver.json'), '1')
+      'the file VK_DRIVER_FILES names exists'                               = @($presentFile, '1')
+    }
+    foreach ($why in $short.Keys) {
+      $c = & $checkOrder $noChain $short[$why][0] '' $short[$why][1]
+      Test-That "and refuses it still where $why (T394, T398)" { $c.Code -ne 0 -and $c.Out.Contains('labelled gpu and in no chain: late') } { & $sawOrder $c }
+    }
     $c = & $checkOrder $outside
     Test-That 'and a tree with no gpu-labelled test has nothing to hold (T398)' { $c.Code -eq 0 -and $c.Out.Contains('is labelled gpu, so it has no chain to order') } { & $sawOrder $c }
   }
