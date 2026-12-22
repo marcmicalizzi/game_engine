@@ -387,7 +387,7 @@ TEST_CASE("bodies: the order the records were inserted in changes nothing") {
   CHECK(same);
 }
 
-TEST_CASE("bodies: a demoted body goes, and comes back where it was, at rest") {
+TEST_CASE("bodies: a body demoted as it falls comes back where it was, and falls from rest") {
   doc::Document d = empty_document();
   create(d, 1, ground());
   create(d, 2, crate({0.0, 5.0, 0.0}));
@@ -731,31 +731,107 @@ TEST_CASE("bodies: what rested on a thing falls when the thing is deleted") {
   CHECK(on_ground);
 }
 
-// What happens today, not what must: a support that is demoted alone lets go of its load
-// (docs/subsystems/bodies.md, "Tiers").
-TEST_CASE("bodies: what rests on a thing falls when the thing alone is demoted") {
+namespace {
+
+// The ground at 1, a table at 2 with its top at 1 m, a crate at 3 let go over it.
+doc::Document table_and_crate() {
   doc::Document d = empty_document();
   create(d, 1, ground());
   create(d, 2, box({0.0, 0.5, 0.0}, {1.0, 0.5, 1.0}, "Static"));
   create(d, 3, crate({0.0, 1.6, 0.0}));
+  return d;
+}
+
+}  // namespace
+
+TEST_CASE("bodies: a demoted support leaves its load asleep in its place, and returns under it") {
+  doc::Document d = table_and_crate();
   Rig rig;
   rig.write_back_to(d);
   rig.driver.materialize(d);
   rig.step(k_settle_ticks);
-  const bool on_table = near_to(rig.position(3).y, 1.5, k_rest_m);
+  const world::Transform placed = rig.transform(3);
+  const bool on_table = near_to(placed.position.y, 1.5, k_rest_m);
   CHECK(on_table);
   CHECK_FALSE(rig.phys.body_active(rig.body(3)));
+  const u32 commits = rig.sink.commits;
 
   rig.change_tier(2, 0, 2);
   CHECK(rig.body(2).is_null());
-  rig.step(1);
-  CHECK(rig.system.stats().woken == 1);
+  rig.step(120);
+  CHECK_FALSE(rig.phys.body_active(rig.body(3)));
+  const bool stayed = rig.transform(3) == placed;
+  CHECK(stayed);
+
+  rig.change_tier(2, 2, 0);
+  REQUIRE_FALSE(rig.body(2).is_null());
+  rig.step(120);
+  CHECK_FALSE(rig.phys.body_active(rig.body(3)));
+  const bool still = rig.transform(3) == placed;
+  CHECK(still);
+  // Neither change was an event: nothing was woken and nothing was written.
+  CHECK(rig.system.stats().woken == 0);
+  CHECK(rig.sink.commits == commits);
+
+  // It rests on the table and does not hang over it: woken by hand, it stays.
+  CHECK(rig.phys.activate_body(rig.body(3)));
   rig.step(k_settle_ticks);
-  const bool on_ground = near_to(rig.position(3).y, 0.5, k_rest_m);
-  CHECK(on_ground);
-  // And the document follows it down, though nobody edited anything.
-  const f64 written = (*d.property(rid(3), "position"))[1].as_float();
-  CHECK(written == rig.position(3).y);
+  const bool rests = near_to(rig.position(3).y, 1.5, k_rest_m);
+  CHECK(rests);
+}
+
+TEST_CASE("bodies: a body that left asleep comes back asleep, its support there or not") {
+  doc::Document d = table_and_crate();
+  Rig rig;
+  rig.write_back_to(d);
+  rig.driver.materialize(d);
+  rig.step(k_settle_ticks);
+  const world::Transform placed = rig.transform(3);
+  CHECK_FALSE(rig.phys.body_active(rig.body(3)));
+  const u32 commits = rig.sink.commits;
+
+  rig.change_tier(3, 0, 2);
+  rig.change_tier(2, 0, 2);
+  CHECK(rig.phys.body_count() == 1);
+  rig.step(10);
+  rig.change_tier(3, 2, 0);  // the crate alone: its table is still away
+  REQUIRE_FALSE(rig.body(3).is_null());
+  CHECK_FALSE(rig.phys.body_active(rig.body(3)));
+  rig.step(120);
+  CHECK_FALSE(rig.phys.body_active(rig.body(3)));
+  rig.change_tier(2, 2, 0);
+  rig.step(120);
+  CHECK_FALSE(rig.phys.body_active(rig.body(3)));
+
+  const bool stayed = rig.transform(3) == placed;
+  CHECK(stayed);
+  CHECK(rig.system.stats().read == 0);
+  CHECK(rig.system.stats().woken == 0);
+  CHECK(rig.sink.commits == commits);
+}
+
+// A deletion is an event wherever the two were when it happened.
+TEST_CASE("bodies: what rested on a thing falls when it is deleted while either is away") {
+  for (const bool load_away : {false, true}) {
+    CAPTURE(load_away);
+    doc::Document d = table_and_crate();
+    Rig rig;
+    rig.write_back_to(d);
+    rig.driver.materialize(d);
+    rig.step(k_settle_ticks);
+    CHECK_FALSE(rig.phys.body_active(rig.body(3)));
+
+    const u64 away = load_away ? 3u : 2u;
+    rig.change_tier(away, 0, 2);
+    rig.step(1);
+    REQUIRE(d.apply(doc::cmd_delete(rid(2)), nullptr, nullptr));
+    rig.driver.materialize(d);
+    rig.step(1);
+    if (load_away) rig.change_tier(3, 2, 0);
+    rig.step(k_settle_ticks);
+    const bool on_ground = near_to(rig.position(3).y, 0.5, k_rest_m);
+    CHECK(on_ground);
+  }
 }
 
 TEST_CASE("bodies: the physics world is stepped whichever tiers are active") {

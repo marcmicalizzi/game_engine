@@ -27,9 +27,10 @@
 //                         `Body` keeps no slot, and pays the backend's step of an empty world
 //   [x] docs, tests, size table, bench
 //
-// **LOD policy: tiers 0 and 1** (plan 05 §5.11). Demotion past tier 1 stores the transform and
-// removes the body; promotion makes it again where the entity is, at rest. The tier is the
-// caller's to assign: this capability follows the hooks and never picks one.
+// **LOD policy: tiers 0 and 1** (plan 05 §5.11). Demotion past tier 1 removes the body; promotion
+// makes it again where the entity is, asleep if it was asleep when it left. **A tier change is not
+// an event in the world**: it wakes nothing and writes nothing back. The tier is the caller's to
+// assign: this capability follows the hooks and never picks one.
 //
 // **Determinism: hashed.** Bodies are made in the order the hooks are called, which for a document
 // is parents first and then by record id (`domain/sim`), never in a hash map's order; the backend
@@ -127,6 +128,12 @@ class BodySystem {
   static constexpr usize bytes_per_entity() noexcept { return sizeof(Slot); }
 
  private:
+  // Why a followed entity has no body, beyond having none yet.
+  enum class Absence : u8 {
+    None,
+    Refused,  // it should have one, and could not
+    Away,     // it had one, which a demotion took: `seen` is where it was
+  };
   // One followed entity. The index of its slot is its body's user data, which is what lets a
   // contact name the entity without a search.
   struct Slot {
@@ -135,11 +142,12 @@ class BodySystem {
     physics::BodyId body;  // null when it has none: its tier, or a refusal
     Body params;           // what the body was made from
     u8 tier = 0;
+    Absence absence = Absence::None;
     // Dynamic: active after the last step, or set moving since. Read back until it has been read
-    // once asleep, so the transform kept is where it stopped.
+    // once asleep, so the transform kept is where it stopped. While it is away: whether it comes
+    // back awake.
     bool awake = false;
     bool moving = false;  // kinematic: the last tick sent it somewhere, so it still has a velocity
-    bool refused = false;
   };
   // A shape is its kind and three sizes, by their bits.
   using ShapeKey = std::pair<u64, u64>;
@@ -169,10 +177,10 @@ class BodySystem {
   void release(const Id128& id);
 
   void make_body(u32 index);
-  void drop_body(Slot& slot);
+  void remove_body(Slot& slot);  // and wakes nothing
+  void drop_body(Slot& slot);    // removes it as an event: what rested on it is woken
   void place(Slot& slot, const world::Transform& transform);
   void refuse(Slot& slot, Refusal refusal);
-  void store_transform(Slot& slot);
   bool write_transform(Slot& slot, const physics::BodyTransform& pose);
 
   physics::Status acquire_shape(const Body& body, physics::ShapeId& out);
