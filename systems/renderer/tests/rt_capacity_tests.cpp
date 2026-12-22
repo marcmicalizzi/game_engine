@@ -1983,8 +1983,8 @@ static void run_drawn_first(const gfx::Device& device) {
   CHECK(rt.cache_overflow > rt.cache_unbuilt);  // drawn misses past the slots took the room
   CHECK(rt.cache_unbuilt > 0);  // the casters' misses had neither a slot nor room left
   CHECK(ids == 0);              // ... and the picture kept every drawn cluster
-  // The two counts of one frame, each its own (R444): the first frame's record, folded at the third.
-  // Fails with the two words swapped, and with either left out of the record.
+  // The two counts of one frame, each its own (R444): the first frame's record, folded at the
+  // third. Fails with the two words swapped, and with either left out of the record.
   REQUIRE(starved.renderer.stats().folded > 0);
   const scene::FrameRecord record = frame_record(starved.renderer.stats().last, 0, 0, 0.0);
   CHECK(record.rt_cache_overflow > record.rt_cache_unbuilt);
