@@ -1,8 +1,9 @@
 // The surface over a channel's clasts (docs/subsystems/water.md, "The surface over the clasts";
 // roadmap W172): the response a current over a bed of clasts gives its surface, against the limits
 // of linear potential flow it must keep; its two bounds; the description's two fields read and
-// refused; and the material's packing, which leaves a channel that names no clasts its bytes; on a
-// GPU, a riffle 12 cm deep over flat ground with and without its bed's clasts.
+// refused; the material's packing, which leaves a material given no relief its bytes; and the bed a
+// channel takes when its scene names none (`gfx::water_channel_bed`); on a GPU, a riffle 12 cm deep
+// over flat ground with a smooth bed, with no bed named, and with its bed's clasts.
 #include "channel_fixture.h"
 
 #include <core/math/math.h>
@@ -270,7 +271,7 @@ TEST_CASE("water channel: the wave that stands over the clasts, its length and i
   }
 }
 
-TEST_CASE("water channel: the bed's clasts are both named or neither, and never negative") {
+TEST_CASE("water channel: a bed names both, neither or a grain alone, never a relief alone") {
   water::Channel out;
   std::string why;
   scene::WaterChannel named = channel_fixture::step();
@@ -293,6 +294,52 @@ TEST_CASE("water channel: the bed's clasts are both named or neither, and never 
   negative.bed_sigma_m = -0.01f;
   negative.bed_grain_m = 0.1f;
   refused(negative, "must not be negative");
+  // A grain with no relief is a smooth bed (W172's default bed: how a scene says none), read.
+  scene::WaterChannel smooth = channel_fixture::step();
+  smooth.bed_grain_m = 0.1f;
+  CHECK_MESSAGE(water::read_channel(smooth, out, &why), why);
+}
+
+// **The default bed and the smooth one** (visibility_resolve.h, `gfx::water_channel_bed`; the GPU
+// scene's one caller): a channel that names its clasts draws them as named whatever the default; a
+// smooth bed (a grain, no relief) leaves the material's bytes as a channel's with no relief, with
+// the default bed on or off; a channel that names neither takes the default bed when it is on, the
+// relief bit and the two numbers, and with it off keeps its bytes. Held with no device: the
+// material's bytes are all the bed gives the resolve.
+TEST_CASE("water channel: a channel naming no bed takes the default one, a smooth bed none") {
+  gfx::WaterShading shading;
+  gfx::ResolveMaterial plain{};
+  gfx::set_water_material(plain, shading);
+  plain.flags |= gfx::k_material_water_channel;
+  const auto material_of = [&](f32 sigma, f32 grain, bool default_bed) {
+    gfx::ResolveMaterial m = plain;
+    const gfx::WaterChannelBed bed = gfx::water_channel_bed(sigma, grain, default_bed);
+    (void)gfx::set_water_channel_relief(m, bed.sigma_m, bed.grain_m);
+    return m;
+  };
+  for (u32 pass = 0; pass < 2; ++pass) {
+    const bool default_bed = pass == 1;
+    INFO(std::string(default_bed ? "default bed on" : "default bed off"));
+    const gfx::ResolveMaterial smooth = material_of(0.0f, 0.1f, default_bed);
+    CHECK(std::memcmp(&smooth, &plain, sizeof(plain)) == 0);
+    const gfx::ResolveMaterial named = material_of(0.03f, 0.08f, default_bed);
+    CHECK((named.flags & gfx::k_material_water_relief) != 0);
+    CHECK(named.uv_offset.x == 0.03f);
+    CHECK(named.uv_offset.y == 0.08f);
+    const gfx::ResolveMaterial none = material_of(0.0f, 0.0f, default_bed);
+    const bool relief = (none.flags & gfx::k_material_water_relief) != 0;
+    CHECK(relief == default_bed);
+    if (default_bed) {
+      CHECK(none.uv_offset.x == gfx::k_water_channel_bed_sigma_m);
+      CHECK(none.uv_offset.y == gfx::k_water_channel_bed_grain_m);
+    } else {
+      CHECK(std::memcmp(&none, &plain, sizeof(plain)) == 0);
+    }
+  }
+  // The build's own default, whichever it is, is one of the two passes above.
+  const gfx::WaterChannelBed built = gfx::water_channel_bed(0.0f, 0.0f);
+  const bool takes_default = built.sigma_m > 0.0f;
+  CHECK(takes_default == gfx::k_water_channel_default_bed);
 }
 
 TEST_CASE("water channel: a bed's clasts mark only a channel's water, and none keeps its bytes") {
@@ -573,7 +620,9 @@ TEST_CASE("water channel: a bed's clasts break the riffle's surface and nothing 
   const std::string plain = tmp.file("plain.json");
   const std::string zero = tmp.file("zero.json");
   const std::string boulders = tmp.file("boulders.json");
-  REQUIRE(write_brook(plain, "", ground));
+  // W172's default bed: `plain` says a smooth bed (a grain, no relief), which draws the mirror
+  // whatever the default; `zero` names none, the default bed's.
+  REQUIRE(write_brook(plain, R"(, "bed_sigma_m": 0, "bed_grain_m": 0.08)", ground));
   REQUIRE(write_brook(zero, R"(, "bed_sigma_m": 0, "bed_grain_m": 0)", ground));
   // A gravel bed, 4 cm rms decorrelating over 8 cm (write_brook has what it stands).
   REQUIRE(write_brook(boulders, R"(, "bed_sigma_m": 0.04, "bed_grain_m": 0.08)", ground));
@@ -670,9 +719,12 @@ TEST_CASE("water channel: a bed's clasts break the riffle's surface and nothing 
   REQUIRE(shots[0].channel != ~0u);
   REQUIRE(a.color.size() == shots[1].frame.color.size());
   REQUIRE(a.color.size() == shots[2].frame.color.size());
-  // **Off is today**: a block that names its clasts as zero is the block that names none, byte
-  // for byte (the reader, the packing and the branch all take 0 as none).
-  CHECK(std::equal(a.color.begin(), a.color.end(), shots[1].frame.color.begin()));
+  // **A smooth bed is today's**, and a block that names no bed is it while the default bed is off
+  // (`gfx::k_water_channel_default_bed`), byte for byte; with the default on, the block that names
+  // none draws the default bed, so its picture is not the smooth one.
+  const bool same_as_smooth =
+      std::equal(a.color.begin(), a.color.end(), shots[1].frame.color.begin());
+  CHECK(same_as_smooth == !gfx::k_water_channel_default_bed);
   // **On**: the channel's pixels move and no other pixel does (a channel's sheet casts no shadow
   // and stops no ray, S108; nothing else reads its material's two slots). And the surface is
   // broken: the summed difference in luma between horizontal neighbours grows, since a mirror of
@@ -682,7 +734,8 @@ TEST_CASE("water channel: a bed's clasts break the riffle's surface and nothing 
   // the map's depth falls to 0 across a texel and passes through every riffle's depth, so the
   // relief draws a line there over any water; counted inside, that line passes for neither a
   // broken riffle nor a rougher one, and a quarter of the whole sheet must move within it.
-  const CapturedFrame& b = shots[2].frame;
+  // The same three checks hold the boulders and, with the default bed on, the block that names no
+  // bed (W172: the default bed must break the riffle and move nothing but the channel, too).
   const u32 width = a.width;
   const u32 pixels = a.width * a.height;
   const auto own = [&](u32 p) { return a.ids[p * k_id_words] == shots[0].channel; };
@@ -692,51 +745,56 @@ TEST_CASE("water channel: a bed's clasts break the riffle's surface and nothing 
     return own(p) && x > 0 && x + 1 < width && y > 0 && y + 1 < a.height && own(p - 1) &&
            own(p + 1) && own(p - width) && own(p + width);
   };
-  u32 channel = 0;
-  u32 inner_count = 0;
-  u32 moved = 0;
-  u32 moved_edge = 0;
-  u32 moved_elsewhere = 0;
-  u64 rough_off = 0;
-  u64 rough_on = 0;
-  for (u32 p = 0; p < pixels; ++p) {
-    const bool mine = own(p);
-    const bool inner = interior(p);
-    channel += mine ? 1u : 0u;
-    inner_count += inner ? 1u : 0u;
-    bool same = true;
-    for (u32 c = 0; c < 4; ++c)
-      same = same && a.color[p * 4 + c] == b.color[p * 4 + c];
-    if (!same) {
-      if (inner) {
-        ++moved;
-      } else if (mine) {
-        ++moved_edge;
-      } else {
-        ++moved_elsewhere;
+  const auto against_smooth = [&](const CapturedFrame& b, const char* name) {
+    INFO(std::string(name));
+    u32 channel = 0;
+    u32 inner_count = 0;
+    u32 moved = 0;
+    u32 moved_edge = 0;
+    u32 moved_elsewhere = 0;
+    u64 rough_off = 0;
+    u64 rough_on = 0;
+    for (u32 p = 0; p < pixels; ++p) {
+      const bool mine = own(p);
+      const bool inner = interior(p);
+      channel += mine ? 1u : 0u;
+      inner_count += inner ? 1u : 0u;
+      bool same = true;
+      for (u32 c = 0; c < 4; ++c)
+        same = same && a.color[p * 4 + c] == b.color[p * 4 + c];
+      if (!same) {
+        if (inner) {
+          ++moved;
+        } else if (mine) {
+          ++moved_edge;
+        } else {
+          ++moved_elsewhere;
+        }
+      }
+      // An inner pixel is never on the image's right column, so p + 1 is in the image.
+      if (inner && interior(p + 1)) {
+        const u32 la = luma(a, p), la1 = luma(a, p + 1);
+        const u32 lb = luma(b, p), lb1 = luma(b, p + 1);
+        rough_off += la > la1 ? la - la1 : la1 - la;
+        rough_on += lb > lb1 ? lb - lb1 : lb1 - lb;
       }
     }
-    // An inner pixel is never on the image's right column, so p + 1 is in the image.
-    if (inner && interior(p + 1)) {
-      const u32 la = luma(a, p), la1 = luma(a, p + 1);
-      const u32 lb = luma(b, p), lb1 = luma(b, p + 1);
-      rough_off += la > la1 ? la - la1 : la1 - la;
-      rough_on += lb > lb1 ? lb - lb1 : lb1 - lb;
+    MESSAGE(name << ": channel pixels " << channel << " (inside " << inner_count
+                 << "), moved inside " << moved << ", on the outline " << moved_edge
+                 << ", elsewhere " << moved_elsewhere << "; inside, neighbour luma off "
+                 << rough_off << " on " << rough_on);
+    CHECK(channel > 500u);
+    CHECK(moved > channel / 4);
+    CHECK(moved_elsewhere == 0u);
+    CHECK(rough_on > rough_off);
+    if (moved_elsewhere != 0u || moved <= channel / 4 || rough_on <= rough_off) {
+      tmp.keep();
+      CaptureFiles files;
+      std::string why;
+      (void)write_capture(tmp.path(), "plain", a, files, why);
+      (void)write_capture(tmp.path(), name, b, files, why);
     }
-  }
-  MESSAGE("channel pixels " << channel << " (inside " << inner_count << "), moved inside "
-                            << moved << ", on the outline " << moved_edge << ", elsewhere "
-                            << moved_elsewhere << "; inside, neighbour luma off " << rough_off
-                            << " on " << rough_on);
-  CHECK(channel > 500u);
-  CHECK(moved > channel / 4);
-  CHECK(moved_elsewhere == 0u);
-  CHECK(rough_on > rough_off);
-  if (moved_elsewhere != 0u || moved <= channel / 4 || rough_on <= rough_off) {
-    tmp.keep();
-    CaptureFiles files;
-    std::string why;
-    (void)write_capture(tmp.path(), "plain", a, files, why);
-    (void)write_capture(tmp.path(), "boulders", b, files, why);
-  }
+  };
+  against_smooth(shots[2].frame, "boulders");
+  if constexpr (gfx::k_water_channel_default_bed) against_smooth(shots[1].frame, "no_bed");
 }

@@ -60,12 +60,13 @@ bool read_channel(const scene::WaterChannel& block, Channel& out, std::string* e
     return fail("its transmission must be within [0, 1]");
   if (!(block.turbidity >= 0.0f) || !finite(block.turbidity))
     return fail("its turbidity must not be negative");
-  // The bed's clasts (W172; water.md, "The surface over the clasts"): both or neither.
+  // The bed's clasts (W172; water.md, "The surface over the clasts"): both, neither (the default
+  // bed), or a grain with no relief (a smooth bed); never a relief with no grain.
   if (!(block.bed_sigma_m >= 0.0f) || !finite(block.bed_sigma_m) || !(block.bed_grain_m >= 0.0f) ||
       !finite(block.bed_grain_m))
     return fail("its bed_sigma_m and bed_grain_m must not be negative");
-  if ((block.bed_sigma_m > 0.0f) != (block.bed_grain_m > 0.0f))
-    return fail("it names one of bed_sigma_m and bed_grain_m; a bed's clasts need both");
+  if (block.bed_sigma_m > 0.0f && !(block.bed_grain_m > 0.0f))
+    return fail("it names bed_sigma_m with no bed_grain_m; a bed's clasts need both");
   f64 lo_x = 1e300, hi_x = -1e300, lo_z = 1e300, hi_z = -1e300;
   for (u32 i = 0; i < n; ++i) {
     const WorldPos& p = block.points[i];
