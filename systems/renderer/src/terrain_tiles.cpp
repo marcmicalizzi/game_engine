@@ -1725,6 +1725,7 @@ bool TerrainTileSet::rebuild(const TerrainRingLayout& target, f64 time_s, jobs::
   u32 withheld = 0;
   // A tile its level's window does not cover is withheld: nothing could draw it right.
   Vector<u8> tile_level(building_.size(), u8{0});
+  u32 covered[k_max_terrain_levels] = {};  // each level's tiles, before its budget
   for (u32& w : window_withheld_)
     w = 0;
   for (u32 k = 0; k < building_.size(); ++k) {
@@ -1740,7 +1741,36 @@ bool TerrainTileSet::rebuild(const TerrainRingLayout& target, f64 time_s, jobs::
       continue;
     }
     tile_level[k] = static_cast<u8>(level);
+    ++covered[level];
     level_of.insert(packed(tile.x, tile.z), static_cast<u8>(level));
+  }
+  // A level draws at most half its slots' worth of tiles, so a rebuild's new tiles always find
+  // free slots beside the ones drawn: past it — a world whose budget deferred the deactivations
+  // behind a fast camera — the tiles farthest from the level's window centre are withheld.
+  // **Before any tile's spec is asked** (R442; renderer.md, "Slots and room"): a spec names what
+  // draws the ground beside its tile, and beside a withheld one that is the far level. Asked before
+  // this, as it was until 2026-12-22, a kept tile kept its own spacing along the far level's.
+  budget_withheld_ = 0;
+  for (u32 level = far_ + 1; level < levels_; ++level) {
+    const u32 most = capacity_[level].slots / 2;
+    if (most == 0 || covered[level] <= most) continue;
+    Vector<std::pair<i64, u32>> by_distance;  // and the tile's place in `building_`
+    by_distance.reserve(covered[level]);
+    for (u32 k = 0; k < building_.size(); ++k) {
+      if (tile_level[k] != level) continue;
+      const TerrainTile& tile = building_[k];
+      const i64 dx = (static_cast<i64>(tile.x) * tile_mm_ + tile_mm_ / 2) - target.cx[level];
+      const i64 dz = (static_cast<i64>(tile.z) * tile_mm_ + tile_mm_ / 2) - target.cz[level];
+      by_distance.push_back({dx * dx + dz * dz, k});
+    }
+    std::sort(by_distance.begin(), by_distance.end());
+    for (u32 d = most; d < by_distance.size(); ++d) {
+      const u32 k = by_distance[d].second;
+      ++withheld;
+      ++budget_withheld_;
+      tile_level[k] = 0;
+      level_of.erase(packed(building_[k].x, building_[k].z));  // the far level draws it
+    }
   }
   // Each level's tiles in tile order, with their specs and keys.
   struct Want {
@@ -1755,40 +1785,6 @@ bool TerrainTileSet::rebuild(const TerrainRingLayout& target, f64 time_s, jobs::
     w.spec = spec_of(tile.x, tile.z, tile_level[k], level_of, target);
     w.key = terrain_tile_key(w.spec);
     want[w.spec.level].push_back(w);
-  }
-  // A level draws at most half its slots' worth of tiles, so a rebuild's new tiles always find
-  // free slots beside the ones drawn: past it — a world whose budget deferred the deactivations
-  // behind a fast camera — the tiles farthest from the level's window centre are withheld.
-  budget_withheld_ = 0;
-  for (u32 level = 1; level < levels_; ++level) {
-    const u32 most = capacity_[level].slots / 2;
-    Vector<Want>& list = want[level];
-    if (most == 0 || list.size() <= most) continue;
-    Vector<std::pair<i64, u32>> by_distance;
-    by_distance.reserve(list.size());
-    for (u32 w = 0; w < list.size(); ++w) {
-      const i64 dx =
-          (static_cast<i64>(list[w].spec.x) * tile_mm_ + tile_mm_ / 2) - target.cx[level];
-      const i64 dz =
-          (static_cast<i64>(list[w].spec.z) * tile_mm_ + tile_mm_ / 2) - target.cz[level];
-      by_distance.push_back({dx * dx + dz * dz, w});
-    }
-    std::sort(by_distance.begin(), by_distance.end());
-    Vector<u8> keep(list.size(), u8{0});
-    for (u32 k = 0; k < most; ++k)
-      keep[by_distance[k].second] = 1;
-    Vector<Want> kept_list;
-    kept_list.reserve(most);
-    for (u32 w = 0; w < list.size(); ++w) {
-      if (keep[w] != 0) {
-        kept_list.push_back(list[w]);
-      } else {
-        ++withheld;
-        ++budget_withheld_;
-        level_of.erase(packed(list[w].spec.x, list[w].spec.z));  // the far level draws it
-      }
-    }
-    list = std::move(kept_list);
   }
   // The far levels round what the rings draw (renderer.md, "Ground to the horizon").
   for (u32 level = 1; level <= far_; ++level) {
