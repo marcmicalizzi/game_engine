@@ -44,9 +44,11 @@ fault of its own included. It quotes only what the log holds and three variables
 name, so it shows no secret a log would not. What it does not name: a failure of the checkout, the
 toolchain's installation or the configure, whose step's name on the run's page is all there is.
 
-## A run on main finishes
+## A cancelled run is not a red one
 
-A push to a pull request replaces its run. A push to `main` does not (T385): of the 40 runs of
-`main` before 2026-12-21, 23 were cancelled by the next push, and the sanitizer job takes two to
-three hours, so `main` often had no verdict at all. What that gives up is freshness: the newest push
-waits for the run in progress, and where several arrive meanwhile only the newest of them runs.
+A push replaces the run in progress on the same branch, on `main` as on a pull request: of the 40
+runs of `main` before 2026-12-21, 23 were cancelled by the next push, and the sanitizer job takes
+two to three hours. A cancelled job runs no "What failed" step and names nothing; read the newest run
+in which the job reached its end. Each push still gets its own documentation gate, which answers in
+seconds and compares that push alone, so a queue that made `main`'s runs wait for each other would
+have to leave that job out of it.

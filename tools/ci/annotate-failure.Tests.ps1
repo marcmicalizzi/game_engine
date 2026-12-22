@@ -25,9 +25,17 @@ function Test-That([string]$what, [scriptblock]$condition) {
 }
 
 $log = [System.IO.Path]::GetTempFileName()
+$code = -1
+# What the script says; its exit code is left in $code. Set to 99 first, so a script that ends
+# without one is not read as the 0 of whatever ran before it.
+function Invoke-Script([hashtable]$arguments) {
+  $global:LASTEXITCODE = 99
+  @(& $script -Job 'job-x' @arguments)
+  $script:code = $global:LASTEXITCODE
+}
 function Invoke-On([string]$kind, [string]$text, [int]$max = 8) {
   [System.IO.File]::WriteAllText($log, $text)
-  @(& $script -Kind $kind -Log $log -Job 'job-x' -Max $max)
+  Invoke-Script @{ Kind = $kind; Log = $log; Max = $max }
 }
 
 try {
@@ -61,6 +69,8 @@ ninja: build stopped: cannot make progress due to errors.
   Test-That 'a step with no error line gives its own words' { $out[2] -like '*it went away*' -and $out[2] -notlike '*slangc*' }
   Test-That 'a path with a backslash is a name, and an error with a bare number an error' { $out[3] -like '*title=job-x%3A shaders\e.spv::*' -and $out[3] -like '*error 30015*' -and $out[3] -notlike '*ninja*' }
   Test-That 'every annotation is one line' { @($out | Where-Object { $_ -match "[\r\n]" }).Count -eq 0 }
+  # The step before the configure runs this script in a green job: any other code would turn it red.
+  Test-That 'a failed build read, it exits 0' { $code -eq 0 }
   $out = @(Invoke-On 'build' $build 1)
   Test-That '-Max bounds the details and not the summary' { $out.Count -eq 2 -and $out[0] -like '*d.spv*' }
 
@@ -129,6 +139,7 @@ Errors while running CTest
   Test-That 'a failed check comes with its case and its values' { $out[3] -like '*TEST CASE:  the case that failed*CHECK( a >= b )*values: CHECK( 117.71*' }
   Test-That 'a case that only printed a message is not quoted' { $out[3] -notlike '*said something*' }
   Test-That 'a passing test is not named' { @($out | Where-Object { $_ -match '\bbase\b' }).Count -eq 0 }
+  Test-That 'a failed suite read, it exits 0' { $code -eq 0 }
 
   # --- what is left --------------------------------------------------------------------------------
   $escape = [char]27
@@ -136,10 +147,14 @@ Errors while running CTest
   Test-That 'a log that names nothing still says its last lines, without their colours' { $out.Count -eq 1 -and $out[0] -like '::error*The runner lost its way*' }
   $out = @(Invoke-On 'test' '')
   Test-That 'an empty log is an annotation, not a crash' { $out.Count -eq 1 -and $out[0] -like '::error*names no step or test*' }
-  $out = @(& $script -Kind test -Log (Join-Path ([System.IO.Path]::GetDirectoryName($log)) 'no-such-log') -Job 'job-x')
-  Test-That 'a missing log is a warning, not a crash' { $out.Count -eq 1 -and $out[0] -like '::warning*' }
-  $out = @(& $script -Kind facts -Job 'job-x')
-  Test-That 'the facts are a notice' { $out.Count -eq 1 -and $out[0] -like '::notice title=job-x runner::*processors*' }
+  Test-That 'an empty log, it exits 0' { $code -eq 0 }
+  $out = @(Invoke-Script @{ Kind = 'test'; Log = "$log.none" })
+  Test-That 'a missing log is a warning, not a crash, and exits 0' { $out.Count -eq 1 -and $out[0] -like '::warning*no log to read*' -and $code -eq 0 }
+  # A fault of its own: a directory is there to be found and cannot be read as a file.
+  $out = @(Invoke-Script @{ Kind = 'build'; Log = $PSScriptRoot })
+  Test-That 'a fault of its own is one warning, and exits 0' { $out.Count -eq 1 -and $out[0] -like '::warning title=job-x build::*could not read this*' -and $code -eq 0 }
+  $out = @(Invoke-Script @{ Kind = 'facts' })
+  Test-That 'the facts are a notice, and exit 0' { $out.Count -eq 1 -and $out[0] -like '::notice title=job-x runner::*processors*' -and $code -eq 0 }
 } finally {
   Remove-Item -LiteralPath $log -ErrorAction SilentlyContinue
 }

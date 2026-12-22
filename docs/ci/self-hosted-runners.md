@@ -651,7 +651,8 @@ ceiling until its first run is, and that run's time goes here with the number it
 Each number has its reasoning beside it in `gpu.yml`; when a figure here moves by more than a third,
 move the timeout with it.
 
-`ci.yml` is untouched by all of this and remains the gate on every push and pull request.
+`ci.yml` is untouched by all of this: it builds and tests a fresh checkout on every push and pull
+request, and decides no merge ([the hosted jobs](hosted-ci.md)).
 
 ## More than one suite on one machine
 

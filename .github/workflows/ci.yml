@@ -7,12 +7,9 @@ on:
     branches: [main]
   pull_request:
 
-# A new push to a pull request replaces its run. On main a run finishes: of the 40 runs before
-# 2026-12-21, 23 were cancelled by the next push, and the sanitizer job takes two to three hours,
-# so main often had no verdict. GitHub keeps one waiting run a group, the newest.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 jobs:
   # The documentation diff gate (AGENTS.md, "Documentation moves with the code"): a change to an
