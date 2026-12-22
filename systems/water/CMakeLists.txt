@@ -77,6 +77,8 @@ engine_module_tests(NAME water PARTS 5
           tests/reflect_ambient_scene_tests.cpp
           # R330: the wet ground's reach table, on the CPU and drawn.
           tests/wet_reach_tests.cpp tests/wet_reach_scene_tests.cpp
+          # W370: an eye under a body's surface: the window, the path's light, the switch; no device.
+          tests/water_eye_tests.cpp
   DEPS renderer gfx tunables)
 if(TARGET engine_water_tests)
   target_compile_definitions(engine_water_tests PRIVATE ENGINE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")

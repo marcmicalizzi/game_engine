@@ -8,6 +8,7 @@
 #include <domain/gfx/resolve_classes.h>
 #include <domain/gfx/visibility_resolve.h>
 #include <systems/renderer/scene_pipeline_list.h>
+#include <systems/renderer/water_eye.h>
 #include <systems/renderer/water_reach.h>
 #include <systems/renderer/water_reflect.h>
 #include <systems/renderer/water_refract.h>
@@ -46,6 +47,8 @@ ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, b
   // R330: on every water module's pipeline too, where the scene holds the table that
   // `renderer.water.wet_reach` (off) builds, so no pipeline reads a table that is not there.
   water_wet_reach_specialize(out.specialization, facts.water && facts.wet_reach);
+  // W370 (`renderer.water.underwater`, off): every water module declares it; off, no word moves.
+  water_underwater_specialize(out.specialization, facts.water);
   return out;
 }
 

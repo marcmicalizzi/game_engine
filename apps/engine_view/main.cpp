@@ -1597,17 +1597,25 @@ struct Wading {
   // **The water at the eye** (W370; renderer/water_eye.h): the same query at the frame's eye, once
   // a frame, a body's answer only (a channel's medium is a row of its own), with the last frame's
   // answer kept inside the band either side of the level.
+  Vector<u32> placed;  // each body's scene instance, whose water the eye sees through
   renderer::EyeWater eye_last{};
   renderer::EyeWater eye(WorldPos at) noexcept {
     water::WaterPoint p;
     query.sample(at, p);
     const bool body = p.wet && p.source == 1u && p.index < bodies.size();  // 1: k_water_body
     const bool sea = body && bodies[p.index].open;
-    eye_last = renderer::eye_water_next(eye_last, body, p.level, sea, at.y);
+    const u32 instance = body ? placed[p.index] : renderer::k_eye_water_no_instance;
+    eye_last = renderer::eye_water_next(eye_last, body, p.level, sea, at.y,
+                                        renderer::k_eye_water_band_m, instance);
     return eye_last;
+  }
+  // The same for a timed flight (`renderer::FlightOptions::eye_water`).
+  static renderer::EyeWater flight_eye(void* self, WorldPos at) {
+    return static_cast<Wading*>(self)->eye(at);
   }
   void attach(const renderer::SceneData& scene, view::Walker& walker) {
     bodies.clear();
+    placed.clear();
 #if ENGINE_VIEW_GAME
     // Dry is an answer: a scene with no water answers every point dry, in a build that has water.
     if (g_game != nullptr) g_game->set_water(&Wading::sample, this);
@@ -1624,6 +1632,8 @@ struct Wading {
       if (!water::read_body(info.water->body, body, nullptr)) continue;
       bodies.push_back(std::move(body));
       maps.push_back(&info.water->depth);
+      const u32 mesh = static_cast<u32>(&info - scene.mesh_info.data());
+      placed.push_back(renderer::eye_water_instance_of(scene.instances, mesh));  // W370
     }
     if (bodies.empty() && query.empty()) return;
     if (scene.terrain.enabled) {
@@ -2713,6 +2723,11 @@ int run_offscreen(Options& options, Interactive& interactive) {
     auto animate_frame = [&]([[maybe_unused]] renderer::FrameDesc& frame,
                              [[maybe_unused]] u64 frame_ticks, bool water_ticks = true) {  // W191
       view::live_water_frame(interactive.on || !water_ticks ? 0 : frame_ticks, clock.world_rate);
+#if ENGINE_VIEW_WATER
+      // W370: a path's frames and the last capture ask too, where the medium is drawn.
+      if (renderer::water_underwater_tunable())
+        frame.eye_water = wading.eye(frame.camera.position);
+#endif
 #if ENGINE_VIEW_ANIMATION
       if (!animated || timed_flight) return;
       if (!interactive.on) {
@@ -2803,6 +2818,10 @@ int run_offscreen(Options& options, Interactive& interactive) {
     };
 #endif
 
+#if ENGINE_VIEW_WATER
+    if (!interactive.on && renderer::water_underwater_tunable())
+      wading.attach(scene_data, walker);  // W370: for the eye alone; nothing walks here
+#endif
     if (interactive.on) {
       // ---- a recorded session, flown again ----------------------------------------------------
       // With the recording's walk numbers, on the scene as loaded (walk.h): a recorded walk
@@ -3163,6 +3182,12 @@ int run_offscreen(Options& options, Interactive& interactive) {
         return ok;
       };
       flight_options.before_frame_context = &world_hook;
+#if ENGINE_VIEW_WATER
+      if (renderer::water_underwater_tunable()) {  // W370
+        flight_options.eye_water = &Wading::flight_eye;
+        flight_options.eye_water_context = &wading;
+      }
+#endif
       flight_options.measure_world = true;  // the record's `world` (W82)
       renderer::Flight flight;
       if (!renderer::fly_camera_path(view_renderer, path, flight_options, flight, &error)) {

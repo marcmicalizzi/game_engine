@@ -355,6 +355,7 @@ struct Restore {
     (void)tunables::apply_overrides("renderer.water.refract_volume=true");
     (void)tunables::apply_overrides("renderer.water.refract_objects=true");  // the default
     (void)tunables::apply_overrides("renderer.resolve.diagnose=0");
+    (void)tunables::apply_overrides("renderer.water.underwater=false");  // W370, the default
   }
 };
 
@@ -376,8 +377,10 @@ struct ShotDesc {
   RasterMode raster = RasterMode::Hardware;
   // W369: a live body's depths, cell (i, j) at j * 64 + i over a bed at the datum; null for none.
   const std::vector<f32>* live_depths = nullptr;
-  EyeWater eye_water{};  // W370: the host's answer at the eye (`FrameDesc::eye_water`)
-  u32 diagnose = 0;      // W370: `renderer.resolve.diagnose`, a measurement's word
+  EyeWater eye_water{};     // W370: the host's answer at the eye (`FrameDesc::eye_water`)
+  u32 diagnose = 0;         // W370: `renderer.resolve.diagnose`, a measurement's word
+  bool underwater = false;  // W370: `renderer.water.underwater`
+  bool name_body = false;   // W370: and the body's instance in `eye_water`, the scene's one body
   u32 width = 480;
   u32 height = 320;
 };
@@ -396,6 +399,8 @@ void shoot(const gfx::Device& device, const test::TempDir& tmp, const ShotDesc& 
                                               : "renderer.water.refract_objects=false"));
   const std::string diagnose = "renderer.resolve.diagnose=" + std::to_string(d.diagnose);
   REQUIRE(tunables::apply_overrides(diagnose));
+  REQUIRE(tunables::apply_overrides(d.underwater ? "renderer.water.underwater=true"
+                                                 : "renderer.water.underwater=false"));
   {
     std::ofstream file(tmp.file("log.gltf"), std::ios::binary);
     file << box_gltf(d.log_hx, d.log_h, d.log_hz, d.log_color);
@@ -485,6 +490,7 @@ void shoot_scene(const gfx::Device& device, const ShotDesc& d, const SceneData& 
     if (mesh < data.mesh_info.size() && data.mesh_info[mesh].water.has_value()) water_instance = i;
     if (mesh == 0u && log_instance == ~0u) log_instance = i;
   }
+  if (d.name_body) frame.eye_water.instance = water_instance;
   CapturedFrame warm;
   REQUIRE_MESSAGE(renderer.capture(frame, channels, warm, &error), error);
   for (u32 s = 0; s < shots; ++s) {
@@ -879,6 +885,222 @@ TEST_CASE("water eye: an eye in a closed body's water sees no open sea's plane")
   CHECK(today[0].frame.ids == no_sea[0].frame.ids);  // the plane is shading: no surface moves
   CHECK(sea.changed > 1000u);  // the floor below -3 m, drawn as the sea before the mend
   CHECK(in_water[0].frame.color == no_sea[0].frame.color);
+}
+
+// W370, the medium's switch. Off, naming the eye's body moves nothing: under the pool the frame is
+// the frame whose host says the eye is dry. On, an eye over the pool, which the host answers dry,
+// draws the frame the switch off draws, and an eye under it another picture.
+TEST_CASE("water eye: the medium's switch moves the eye under the water and nothing else") {
+  if (!gpu_here()) return;
+  const test::TempDir tmp("water_eye_switch");
+  Restore restore;
+  gfx::Device device;
+  std::string error;
+  REQUIRE_MESSAGE(device.create(gfx::DeviceOptions{}, &error), error);
+  const std::string scene =
+      pool_scene(R"({"mesh": 0, "translation": [0, 0, 0], "ground": true})", false);
+  ShotDesc d;
+  d.scene = scene.c_str();
+  d.eye = WorldPos{0.0, -2.7, -5.0};
+  d.target = WorldPos{0.0, -5.0, 0.0};
+  Shot dry[1], named[1], through[1], over_off[1], over_on[1];
+  shoot(device, tmp, d, 1, dry);
+  d.eye_water.in_water = true;
+  d.eye_water.level = -2.0;
+  d.name_body = true;
+  shoot(device, tmp, d, 1, named);
+  d.underwater = true;
+  shoot(device, tmp, d, 1, through);
+  d.eye_water = EyeWater{};
+  d.name_body = false;
+  d.eye = WorldPos{0.0, 1.0, -8.0};
+  shoot(device, tmp, d, 1, over_on);
+  d.underwater = false;
+  shoot(device, tmp, d, 1, over_off);
+  device.destroy();
+  CHECK(named[0].frame.color == dry[0].frame.color);
+  CHECK(over_on[0].frame.color == over_off[0].frame.color);
+  const Changes moved = changes(named[0].frame, through[0].frame, ~0u);
+  MESSAGE("under the pool the medium moves " << moved.changed << " pixels of "
+                                             << through[0].frame.width * through[0].frame.height);
+  CHECK(through[0].frame.ids == named[0].frame.ids);  // shading: no surface moves
+  CHECK(moved.changed > through[0].frame.width * through[0].frame.height / 2u);
+}
+
+// W370, **Snell's window**. Under a level pool that absorbs and scatters nothing back, with no sky
+// in the scene (its stand-in is one colour), a ray up to the surface is that colour times 1 - R,
+// dimmed over its path: nothing past the critical angle, 48.75 degrees, where the water's own light
+// is all there is and this water has none. Every pixel's light over the brightest one's, against
+// the double-precision reference at the pixel's own ray: within 1 % up to half a degree inside the
+// edge, and black from a quarter of a degree outside it (a pixel here is 0.19 degrees). On the
+// three primary paths. No pixel is brighter than the sky it shows: the ratio is the reference's and
+// the window's share is at most 1 - F0.
+TEST_CASE("water eye: the sky is seen inside the critical angle and nothing past it") {
+  if (!gpu_here()) return;
+  const test::TempDir tmp("water_eye_window");
+  Restore restore;
+  gfx::Device device;
+  std::string error;
+  REQUIRE_MESSAGE(device.create(gfx::DeviceOptions{}, &error), error);
+  const std::string scene =
+      pool_scene("", true, R"(, "absorption": [0.3, 0.1, 0.05], "scattering": [0, 0, 0])");
+  const f64 depth = 0.7;
+  ShotDesc d;
+  d.scene = scene.c_str();
+  d.linear = true;
+  d.eye = WorldPos{0.0, -2.0 - depth, 0.0};
+  d.target = WorldPos{10.0, -2.0 - depth + 10.0, 0.0};  // 45 degrees up: 15 to 75 up the middle
+  d.eye_water.in_water = true;
+  d.eye_water.level = -2.0;
+  d.name_body = true;
+  d.underwater = true;
+  d.set_raster = true;
+  const RasterMode paths[3] = {RasterMode::Hardware, RasterMode::Vertex, RasterMode::RayTrace};
+  Shot shots[3];
+  for (u32 k = 0; k < 3; ++k) {
+    d.raster = paths[k];
+    shoot(device, tmp, d, 1, &shots[k]);
+  }
+  device.destroy();
+  const f64 sigma[3] = {0.3, 0.1, 0.05};
+  const f64 critical = std::asin(1.0 / water_ref::k_ior);
+  const f64 degree = brdf_ref::k_pi / 180.0;
+  const water_ref::Dvec3 forward = brdf_ref::normalize({1.0, 1.0, 0.0});
+  const water_ref::Dvec3 right = brdf_ref::normalize(brdf_ref::cross(forward, {0.0, 1.0, 0.0}));
+  const water_ref::Dvec3 up = brdf_ref::cross(right, forward);
+  const f64 half = std::tan(30.0 * degree);
+  for (u32 k = 0; k < 3; ++k) {
+    CAPTURE(k);
+    const CapturedFrame& f = shots[k].frame;
+    REQUIRE(!f.light.empty());
+    // Each pixel's angle off the vertical and the reference's share of the sky in each channel.
+    struct Seen {
+      f64 angle = 0.0;
+      f64 share[3] = {0.0, 0.0, 0.0};
+    };
+    std::vector<Seen> seen(u64{f.width} * f.height);
+    u32 best = 0;
+    for (u32 y = 0; y < f.height; ++y) {
+      for (u32 x = 0; x < f.width; ++x) {
+        const f64 nx = (static_cast<f64>(x) + 0.5) / static_cast<f64>(f.width) * 2.0 - 1.0;
+        const f64 ny = 1.0 - (static_cast<f64>(y) + 0.5) / static_cast<f64>(f.height) * 2.0;
+        const f64 aspect = static_cast<f64>(f.width) / static_cast<f64>(f.height);
+        const water_ref::Dvec3 ray =
+            brdf_ref::normalize(forward + right * (nx * half * aspect) + up * (ny * half));
+        Seen& s = seen[u64{y} * f.width + x];
+        s.angle = std::acos(ray.y);
+        const f64 window = water_ref::eye_window(ray.y);
+        for (u32 c = 0; c < 3; ++c)
+          s.share[c] = window * std::exp(-sigma[c] * depth / ray.y);
+        if (s.share[1] > seen[best].share[1]) best = y * f.width + x;
+      }
+    }
+    f64 sky[3] = {0.0, 0.0, 0.0};  // what the brightest pixel says the sky is
+    for (u32 c = 0; c < 3; ++c) {
+      sky[c] = static_cast<f64>(f.light[u64{best} * 3 + c]) / seen[best].share[c];
+      REQUIRE(sky[c] > 0.0);
+    }
+    u32 inside = 0, outside = 0, wrong = 0, lit = 0;
+    f64 worst = 0.0;
+    for (u32 p = 0; p < f.width * f.height; ++p) {
+      const Seen& s = seen[p];
+      if (s.angle < critical - 0.5 * degree) {
+        ++inside;
+        bool off = false;
+        for (u32 c = 0; c < 3; ++c) {
+          const f64 got = static_cast<f64>(f.light[u64{p} * 3 + c]) / sky[c];
+          const f64 miss = std::fabs(got / s.share[c] - 1.0);
+          worst = miss > worst ? miss : worst;
+          off = off || miss > 0.01;
+        }
+        wrong += off ? 1u : 0u;
+      } else if (s.angle > critical + 0.25 * degree) {
+        ++outside;
+        bool any = false;
+        for (u32 c = 0; c < 3; ++c)
+          any = any || static_cast<f64>(f.light[u64{p} * 3 + c]) > 1e-4 * sky[c];
+        lit += any ? 1u : 0u;
+      }
+    }
+    MESSAGE("path " << k << ": " << inside << " pixels inside the window, at most " << worst
+                    << " off the reference, " << wrong << " past 1 %; " << outside
+                    << " outside it, " << lit << " lit");
+    CHECK(inside > 20000u);
+    CHECK(outside > 20000u);
+    CHECK(wrong == 0u);
+    CHECK(lit == 0u);
+  }
+}
+
+// W370, **a thing in the water with the eye**: the log's top 3 m under the level, the eye 1 m under
+// it straight above, so 2 m of water between them. As the case of the sun under the water below,
+// with and without a plate over the water where the refracted beam to the log enters it: the
+// difference is the sun's share, and its channels' ratios are Beer-Lambert's over the beam's path
+// down, d / cos l, and the eye's to it, 2 m, and nothing of the air between.
+TEST_CASE("water eye: what stands in the water is dimmed over the light's path and the eye's") {
+  if (!gpu_here()) return;
+  const test::TempDir tmp("water_eye_path");
+  Restore restore;
+  gfx::Device device;
+  std::string error;
+  REQUIRE_MESSAGE(device.create(gfx::DeviceOptions{}, &error), error);
+  const f64 level = -2.0;
+  const f64 top = level - 3.0;
+  const Vec3 sun = sun_direction(k_default_sun_azimuth_deg, k_default_sun_elevation_deg);
+  const water_ref::Dvec3 sun_dir{static_cast<f64>(sun.x), static_cast<f64>(sun.y),
+                                 static_cast<f64>(sun.z)};
+  f64 cos_l = 1.0;
+  const water_ref::Dvec3 l = water_ref::sun_under(sun_dir, cos_l);
+  const f64 run = 3.0 / cos_l;
+  const f64 px = l.x * run + sun_dir.x * (8.0 / sun_dir.y);
+  const f64 pz = l.z * run + sun_dir.z * (8.0 / sun_dir.y);
+  char log_only[256];
+  std::snprintf(log_only, sizeof(log_only), R"({"mesh": 0, "translation": [0, %.3f, 0]})",
+                top - 0.3);
+  char with_plate[512];
+  std::snprintf(
+      with_plate, sizeof(with_plate),
+      R"({"mesh": 0, "translation": [0, %.3f, 0]}, {"mesh": 1, "translation": [%.3f, %.3f, %.3f]})",
+      top - 0.3, px, level + 8.0, pz);
+  const char* optics = R"(, "absorption": [0.3, 0.1, 0.05], "scattering": [0, 0, 0])";
+  const std::string bright = pool_scene(log_only, true, optics);
+  const std::string shaded = pool_scene(with_plate, true, optics);
+  ShotDesc d;
+  d.linear = true;
+  d.log_color = "0.6, 0.6, 0.6";
+  d.eye = WorldPos{0.0, level - 1.0, 0.0};
+  d.target = WorldPos{0.0, level - 10.0, 0.001};
+  d.eye_water.in_water = true;
+  d.eye_water.level = level;
+  d.name_body = true;
+  d.underwater = true;
+  Shot lit[1], dark[1];
+  d.scene = bright.c_str();
+  shoot(device, tmp, d, 1, lit);
+  d.scene = shaded.c_str();
+  shoot(device, tmp, d, 1, dark);
+  device.destroy();
+  REQUIRE(!lit[0].frame.light.empty());
+  const u32 w = lit[0].frame.width, h = lit[0].frame.height;
+  f64 diff[3] = {0.0, 0.0, 0.0};
+  for (u32 y = h / 2 - 2; y <= h / 2 + 2; ++y) {
+    for (u32 x = w / 2 - 2; x <= w / 2 + 2; ++x) {
+      const u32 p = y * w + x;
+      REQUIRE(lit[0].frame.ids[p * k_id_words] == lit[0].log_instance);
+      for (u32 c = 0; c < 3; ++c)
+        diff[c] += static_cast<f64>(lit[0].frame.light[p * 3 + c]) -
+                   static_cast<f64>(dark[0].frame.light[p * 3 + c]);
+    }
+  }
+  REQUIRE(diff[1] > 0.0);
+  const f64 path = 3.0 / cos_l + 2.0;
+  const f64 want_rg = std::exp(-(0.3 - 0.1) * path), want_bg = std::exp(-(0.05 - 0.1) * path);
+  const f64 got_rg = diff[0] / diff[1], got_bg = diff[2] / diff[1];
+  MESSAGE("the sun's share at the log's top from 2 m over it: red/green "
+          << got_rg << " (reference " << want_rg << "), blue/green " << got_bg << " (reference "
+          << want_bg << ")");
+  CHECK(got_rg == doctest::Approx(want_rg).epsilon(0.01));
+  CHECK(got_bg == doctest::Approx(want_bg).epsilon(0.01));
 }
 
 TEST_CASE("water refract: the submerged volume puts what is under the frame in the water") {

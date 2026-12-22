@@ -583,6 +583,8 @@ bool fly_camera_path(SceneRenderer& renderer, const CameraPath& path, const Flig
     const i64 ready = time::monotonic_ns();
     FrameDesc frame;
     frame.camera = camera_path_frame(path, f, frames);
+    if (options.eye_water != nullptr)
+      frame.eye_water = options.eye_water(options.eye_water_context, frame.camera.position);
     frame.frame_index = f;
     frame.world_time_s = options.world_rate * static_cast<f64>(f) / 60.0;
     frame.sky_time_s = options.sky_start_s + options.sun_rate * static_cast<f64>(f) / 60.0;
