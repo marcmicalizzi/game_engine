@@ -28,6 +28,7 @@
 #include <systems/renderer/capture.h>
 #include <systems/renderer/flythrough.h>
 #include <systems/renderer/gpu_scene.h>
+#include <systems/renderer/rt_cache_growth.h>
 #include <systems/renderer/rt_capacity.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_renderer.h>
@@ -908,6 +909,142 @@ TEST_CASE("rt capacity: the cache's ceiling is a sixty-fourth of the device, 256
   CHECK(tuned.source == RtBudgetSource::Tunable);
 }
 
+// ---- the cluster cache grown from use (R268; rt_cache_growth.h; renderer.md, "The cache grown
+// from use"): counters in, a decision out ----
+
+namespace {
+
+// 8,832 bytes a slot (the RTX 5090 with micromaps) and the 60,074 slots 506 MiB hold of them.
+constexpr u64 k_growth_slot_bytes = 8832;
+constexpr u32 k_growth_slots = 60074;
+
+RtCacheGrowth growth_of(u32 cap_mib, u32 frames = 8) {
+  RtCacheGrowthConfig config;
+  config.held_mib = 506;
+  config.cap_mib = cap_mib;
+  config.step_mib = 128;
+  config.sustain_frames = frames;
+  config.headroom_pct = 25;
+  RtCacheGrowth growth;
+  growth.reset(config, k_growth_slots, k_growth_slot_bytes);
+  return growth;
+}
+
+}  // namespace
+
+// Fails if a growth is asked for before `sustain_frames` of overflow: a camera cut's frame, a cut
+// every so often, and a run cut short each ask for nothing, and the run is forgotten with its size.
+TEST_CASE("rt cache growth: a frame's overflow grows nothing, a run of them does") {
+  RtCacheGrowth cut = growth_of(2048);
+  REQUIRE(cut.on());
+  CHECK(cut.observe(100000) == 0);  // the cut
+  for (u32 f = 0; f < 100; ++f)
+    CHECK(cut.observe(0) == 0);
+  CHECK(cut.run() == 0);
+  // A cut every third frame, for ever: up one, down two.
+  for (u32 f = 0; f < 300; ++f)
+    CHECK(cut.observe(f % 3 == 0 ? 100000u : 0u) == 0);
+  // Seven of eight, then as many without: nothing.
+  for (u32 f = 0; f < 7; ++f)
+    CHECK(cut.observe(5000) == 0);
+  for (u32 f = 0; f < 7; ++f)
+    CHECK(cut.observe(0) == 0);
+  CHECK(cut.run() == 0);
+  // Eight in a row: on the eighth, and it stands while the frames go on overflowing.
+  for (u32 f = 0; f < 7; ++f)
+    CHECK(cut.observe(5000) == 0);
+  CHECK(cut.observe(5000) != 0);
+  CHECK(cut.observe(5000) != 0);
+  CHECK(cut.observe(0) == 0);  // and not on a frame that had room
+  // Frames that overflow two in three are answered as well: the count leaks, it does not restart.
+  RtCacheGrowth street = growth_of(2048);
+  u32 asked = 0;
+  for (u32 f = 0; f < 60 && asked == 0; ++f)
+    asked = street.observe(f % 3 == 2 ? 0u : 5000u);
+  CHECK(asked != 0);
+}
+
+// Fails if the size is taken from a frame alone in its run, or from the misses without the slots.
+TEST_CASE("rt cache growth: the size is the run's second largest frame, in steps with headroom") {
+  // 60,074 slots and 5,000 past them, a quarter more: 81,342 slots of 8,832 bytes, 686 MiB (685.1
+  // up), 180 past the 506 held: two steps of 128.
+  RtCacheGrowth steady = growth_of(4096);
+  RtCacheGrowth spiked = growth_of(4096);
+  u32 steady_mib = 0;
+  u32 spiked_mib = 0;
+  for (u32 f = 0; f < 8; ++f) {
+    steady_mib = steady.observe(5000);
+    spiked_mib = spiked.observe(f == 3 ? 900000u : 5000u);
+  }
+  CHECK(steady_mib == 506 + 2 * 128);
+  CHECK(spiked_mib == steady_mib);
+  // Two frames that ask it are a demand.
+  RtCacheGrowth twice = growth_of(4096);
+  u32 twice_mib = 0;
+  for (u32 f = 0; f < 8; ++f)
+    twice_mib = twice.observe(f == 3 || f == 5 ? 100000u : 5000u);
+  // 160,074 slots and a quarter: 200,092 of them, 1,686 MiB, 1,180 past: ten steps.
+  CHECK(twice_mib == 506 + 10 * 128);
+  // At least one step, however little is missing and with no headroom asked.
+  RtCacheGrowthConfig bare = steady.config();
+  bare.headroom_pct = 0;
+  CHECK(rt_cache_grow_target_mib(bare, k_growth_slots, k_growth_slot_bytes, 1) == 506 + 128);
+}
+
+// Fails if anything passes the cap, or if the default cap — today's figure — ever asks.
+TEST_CASE("rt cache growth: never past the cap, and nothing at the default") {
+  for (const u32 cap : {0u, 1u, 505u, 506u}) {
+    RtCacheGrowth off = growth_of(cap);
+    CHECK_FALSE(off.on());
+    for (u32 f = 0; f < 100; ++f)
+      CHECK(off.observe(~u32{0}) == 0);
+    CHECK(off.run() == 0);
+  }
+  CHECK_FALSE(RtCacheGrowth{}.on());
+  // The most a frame could count, against a cap that is no whole number of steps: the cap itself.
+  RtCacheGrowth capped = growth_of(1000);
+  u32 mib = 0;
+  for (u32 f = 0; f < 8; ++f)
+    mib = capped.observe(~u32{0});
+  CHECK(mib == 1000);
+  capped.grown(1000, 118724, k_growth_slot_bytes);
+  CHECK_FALSE(capped.on());
+  for (u32 f = 0; f < 100; ++f)
+    CHECK(capped.observe(50000) == 0);
+  // The tunables' own defaults: the cap is the load's, on every device.
+  CHECK(rt_cache_grow_mib_tunable() == 0);
+  constexpr u64 k_mib = u64{1} << 20;
+  CHECK(rt_cache_grow_cap_mib(0, 32404 * k_mib) == 0);
+  // A sixteenth of the device holds a cap somebody chose on a larger one.
+  CHECK(rt_cache_grow_cap_mib(1359, 32404 * k_mib) == 1359);
+  CHECK(rt_cache_grow_cap_mib(4096, 32404 * k_mib) == 2025);
+  CHECK(rt_cache_grow_cap_mib(1359, 12 * 1024 * k_mib) == 768);
+  CHECK(rt_cache_grow_cap_mib(1359, 8 * 1024 * k_mib) == 512);
+  CHECK(rt_cache_grow_cap_mib(1359, 0) == 0);  // a device that does not say
+}
+
+// Fails if a growth, or one refused, leaves its run standing: the next ask takes a run of its own,
+// measured against the cache as it is; and no count of quiet frames ever asks for less.
+TEST_CASE("rt cache growth: after a growth or a refusal a whole run asks again, and none shrinks") {
+  RtCacheGrowth growth = growth_of(4096);
+  u32 mib = 0;
+  for (u32 f = 0; f < 8; ++f)
+    mib = growth.observe(5000);
+  REQUIRE(mib == 762);
+  growth.forget();  // refused: the device had no room
+  for (u32 f = 0; f < 7; ++f)
+    CHECK(growth.observe(5000) == 0);
+  CHECK(growth.observe(5000) == 762);
+  growth.grown(762, 90468, k_growth_slot_bytes);
+  CHECK(growth.config().held_mib == 762);
+  for (u32 f = 0; f < 7; ++f)
+    CHECK(growth.observe(1000) == 0);
+  CHECK(growth.observe(1000) > 762);
+  for (u32 f = 0; f < 100000; ++f)
+    REQUIRE(growth.observe(0) == 0);
+  CHECK(growth.config().held_mib == 762);
+}
+
 // The same rule on a real scene: with nothing named, the chain's limit is the device's budget in
 // clusters, and the scene and its renderer say where it came from.
 TEST_CASE("rt capacity: a scene with no budget named takes the device's, and says so") {
@@ -1723,6 +1860,140 @@ TEST_CASE("rt cache: two slot classes trace the one-size cache's picture") {
     CHECK(idle.cache_built == 0);
     CHECK(idle.cache_overflow == 0);
   }
+  device.destroy();
+}
+
+// The body of the case below, in a function of its own so that its scenes and renderers are gone
+// before the device. `small_triangles` 0 is one slot size, a bound two classes.
+static void run_cache_grown(const gfx::Device& device, u32 small_triangles) {
+  std::string error;
+  RenderSettings settings;
+  settings.raster = RasterMode::RayTrace;
+  settings.shadows = ShadowMode::RayTraced;
+  settings.lights = false;
+  settings.lod_px = 0.25f;  // several hundred distinct clusters up close, as the overflow case has
+  const f32 distance = 0.8f;
+  constexpr u32 k_cap_mib = 16;
+  const std::string bound = std::to_string(small_triangles);
+  ScopedTunable classes("renderer.rt.cache_small_triangles", bound.c_str());
+  ScopedTunable step("renderer.rt.cache_grow_step_mib", "1");
+  ScopedTunable frames("renderer.rt.cache_grow_frames", "4");
+  Rig fixed;  // the one-size comparison: the cap's MiB from the load, and no growth
+  Rig held;   // the small cache at the default cap
+  Rig grows;  // and the same small cache let grow
+  {
+    ScopedTunable mib("renderer.rt.cache_mib", "16");
+    REQUIRE_MESSAGE(fixed.build(device, settings, error), error);
+  }
+  {
+    ScopedTunable mib("renderer.rt.cache_mib", "1");
+    REQUIRE_MESSAGE(held.build(device, settings, error), error);
+    ScopedTunable cap("renderer.rt.cache_grow_mib", "16");
+    REQUIRE_MESSAGE(grows.build(device, settings, error), error);
+  }
+  REQUIRE(fixed.scene.rt_cache());
+  REQUIRE(grows.scene.rt_cache());
+  REQUIRE(grows.scene.rt_cache_ceiling_mib() == 1);
+  const auto slots_of = [](const Rig& rig) {
+    return rig.scene.rt_cache_slots() + rig.scene.rt_cache_small_slots();
+  };
+  REQUIRE((small_triangles != 0) == (grows.scene.rt_cache_small_slots() != 0));
+  const u32 slots_before = slots_of(grows);
+  const u64 bytes_before = grows.scene.rt_bytes();
+  const u64 cache_before = grows.scene.rt_cache_bytes();
+
+  // Frame after frame at one pose, each held to the fixed cache's: before the growth, the frame
+  // that takes it with an empty cache, and the ones after, until three running overflow nothing.
+  Pictures differ;
+  u64 overflow_before = 0;
+  u64 first_overflow = 0;
+  u32 settled = 0;
+  u32 drawn = 0;
+  for (; drawn < 600 && settled < 3; ++drawn) {
+    CapturedFrame a;
+    CapturedFrame b;
+    REQUIRE_MESSAGE(fixed.renderer.capture(frame_at(fixed.data, distance, drawn),
+                                           {.color = true, .ids = true}, a, &error),
+                    error);
+    REQUIRE_MESSAGE(grows.renderer.capture(frame_at(grows.data, distance, drawn),
+                                           {.color = true, .ids = true}, b, &error),
+                    error);
+    const Pictures d = compare(a, b);
+    differ.colour += d.colour;
+    differ.ids += d.ids;
+    const RtStats& rt = grows.renderer.stats().rt;
+    const u64 overflow = rt.cache_overflow - overflow_before;
+    overflow_before = rt.cache_overflow;
+    if (drawn == 0) first_overflow = overflow;
+    settled = rt.cache_grows > 0 && overflow == 0 ? settled + 1 : 0;
+  }
+  const RtStats& rt = grows.renderer.stats().rt;
+  MESSAGE("small_triangles " << small_triangles << ": " << slots_before << " slots under 1 MiB, "
+                             << first_overflow << " misses past them on the first frame; "
+                             << rt.cache_grows << " growths to " << rt.cache_ceiling_mib << " MiB, "
+                             << slots_of(grows) << " slots, after " << drawn << " frames; "
+                             << differ.colour << " colour bytes and " << differ.ids
+                             << " id words differ from the fixed cache's");
+  CHECK(fixed.renderer.stats().rt.cache_overflow == 0);  // the cap is room for this pose
+  CHECK(fixed.renderer.stats().rt.cache_grows == 0);
+  CHECK(first_overflow > 0);  // the case: the small cache overflows
+  CHECK(rt.cache_grows > 0);
+  CHECK(rt.cache_grows_refused == 0);
+  CHECK(settled == 3);  // it reached a cache that overflows nothing
+  CHECK(rt.cache_ceiling_mib > 1);
+  CHECK(rt.cache_ceiling_mib <= k_cap_mib);
+  CHECK(slots_of(grows) > slots_before);
+  CHECK(rt.built == 0);        // nothing is left for the frame's own set
+  CHECK(rt.cache_built == 0);  // nor for the cache, at a pose that stands
+  CHECK(differ.colour == 0);
+  CHECK(differ.ids == 0);
+  // The scene's own count of its bytes moved with the cache.
+  CHECK(grows.scene.rt_cache_bytes() > cache_before);
+  CHECK(grows.scene.rt_bytes() > grows.scene.rt_cache_bytes());
+  MESSAGE("the cache " << cache_before << " -> " << grows.scene.rt_cache_bytes()
+                       << " bytes, the chain with it " << bytes_before << " -> "
+                       << grows.scene.rt_bytes());
+
+  // **The default cap**: the same overflow for ten times the frames a growth would take, and the
+  // cache is the one the load made.
+  for (u32 f = 0; f < 40; ++f)
+    REQUIRE_MESSAGE(held.renderer.render_offscreen(frame_at(held.data, distance, f), &error),
+                    error);
+  const RtStats& still = held.renderer.stats().rt;
+  CHECK(still.cache_overflow > 0);
+  CHECK(still.cache_grows == 0);
+  CHECK(still.cache_grows_refused == 0);
+  CHECK(still.cache_ceiling_mib == 1);
+  CHECK(slots_of(held) == slots_before);
+  CHECK(held.scene.rt_cache_bytes() == cache_before);
+}
+
+// **The cache grown from use** (R268; renderer.md, "The cache grown from use"): a cache of 1 MiB
+// that a pose overflows on every frame, let grow to 16, grows until the pose overflows nothing and
+// builds nothing, and on every frame of it — before, the one that swaps in an empty cache, and
+// after — the ray path's colour and ids are word for word those of a cache made at 16 MiB. The same
+// small cache at the default cap overflows on and stays the size the load made. With one slot size
+// and with two classes.
+TEST_CASE("rt cache: a cache that overflows grows, and traces the fixed cache's picture") {
+  ScopedTunable on("renderer.rt.cache", "true");
+  gfx::Device device;
+  std::string error;
+  if (!device.create(renderer_test::device_options(), &error) || !traces(device)) {
+    MESSAGE("tracing unavailable: " << error);
+    return;
+  }
+  // The classes' bound: halfway between the scene's smallest and largest cluster, as above.
+  SceneData data;
+  REQUIRE_MESSAGE(load_scene(terrain_grid(), data, error), error);
+  u32 fewest = ~0u;
+  u32 most = 0;
+  for (const geometry::ClusterDesc& cluster : data.lod.mesh.clusters) {
+    fewest = std::min<u32>(fewest, cluster.triangle_count);
+    most = std::max<u32>(most, cluster.triangle_count);
+  }
+  REQUIRE(fewest < most);
+  run_cache_grown(device, 0);
+  run_cache_grown(device, (fewest + most) / 2);
   device.destroy();
 }
 

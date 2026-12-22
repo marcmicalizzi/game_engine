@@ -566,8 +566,23 @@ struct RtFreer {
     const GpuScene::RtStepInputs inputs = s.step.inputs;
     s.made = GpuScene::make_rt_step(*s.device, inputs, s.step, nullptr);
   }
+  // **And a larger cluster cache** (R268; renderer.md, "The cache grown from use"), on the same one
+  // thread, so it waits behind a chain's step that was asked for first and never beside a free.
+  struct CacheStep {
+    const gfx::Device* device = nullptr;
+    RtCacheStep step;
+    bool pending = false;  // asked for and not yet taken or dropped
+    bool made = false;
+    jobs::Counter done;
+  };
+  static void make_cache(void* data) {
+    CacheStep& s = *static_cast<CacheStep*>(data);
+    const RtCacheStepInputs inputs = s.step.inputs;
+    s.made = make_rt_cache_step(*s.device, inputs, s.step, nullptr);
+  }
   RtFreer(const gfx::Device& device, u32 slots)
       : jobs(config()), batches(std::make_unique<Batch[]>(slots)), slot_count(slots) {
+    cache.device = &device;
     step.device = &device;
     for (u32 s = 0; s < slots; ++s) {
       batches[s].device = &device;
@@ -579,6 +594,8 @@ struct RtFreer {
   ~RtFreer() {
     step.done.wait_blocking();
     if (step.pending && step.made) GpuScene::drop_rt_step(*step.device, step.step);
+    cache.done.wait_blocking();
+    if (cache.pending && cache.made) drop_rt_cache_step(*cache.device, cache.step);
     for (u32 s = 0; s < slot_count; ++s) {
       batches[s].done.wait_blocking();
       for (gfx::BufferResource& buffer : batches[s].pending)
@@ -589,6 +606,7 @@ struct RtFreer {
   std::unique_ptr<Batch[]> batches;
   u32 slot_count = 0;
   Step step;
+  CacheStep cache;
 };
 
 void SceneRenderer::Pipelines::destroy(const gfx::Device& device) noexcept {
@@ -996,6 +1014,7 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
     const f64 now = static_cast<f64>(time::monotonic_ns()) / 1.0e9;
     rt_capacity_.reset(config, scene.rt_capacity(), now);
     rt_capacity_.first_is_guess(scene.rt_capacity() < scene.rt_union_clusters());
+    reset_rt_cache_growth();  // R268: whether the cache may grow from use, and how far
     // The cache's references: the same arithmetic against their own ceiling.
     RtCapacityConfig references = config;
     references.limit = scene.rt_reference_limit();
@@ -2215,6 +2234,8 @@ void SceneRenderer::destroy() noexcept {
   collected_ = 0;
   flags_dirty_ = true;
   recording_ = false;
+  rt_cache_growth_ = RtCacheGrowth{};
+  rt_cache_grow_to_ = 0;
   rt_capacity_ = RtCapacity{};
   rt_reference_policy_ = RtCapacity{};
   rt_overflow_warned_ = 0;
@@ -2235,6 +2256,8 @@ void SceneRenderer::reset_stats() noexcept {
   // Submissions are numbered from zero again, so a slot's last folded number means nothing now.
   for (u64& folded : rt_drop_folded_)
     folded = ~u64{0};
+  // R268: every slot is recorded again, against the cache as it is, before one is folded.
+  rt_cache_grown_at_ = 0;
   rt_observed_ = false;
   run_policy_set_ = false;
   // A step asked of the policy before goes with it (F45).
@@ -2741,6 +2764,10 @@ void SceneRenderer::fold_visible(u32 slot) {
         chain.cache_unbuilt_frames += rt[11] > 0 ? 1u : 0u;
         chain.cache_evictions += rt[9];
       }
+      // R268: a frame's overflow to the growth, once a frame, and none a frame recorded against
+      // the cache before the last growth: the smaller one's shortage is answered already.
+      if (rt_cache_growth_.on() && fresh && submission >= rt_cache_grown_at_)
+        rt_cache_grow_to_ = rt_cache_growth_.observe(rt[8]);
       // Said once: a cost, not a change of the picture since R114 — those misses were built in the
       // frame's own set, which is the per-frame build the cache exists to save — unless the frame's
       // set had no room for them either (word 11), which is the chain's budget question.
@@ -2753,7 +2780,9 @@ void SceneRenderer::fold_visible(u32 slot) {
                         log::field("unbuilt", rt[11]),
                         log::field("slots", scene_->rt_cache_slots()),
                         log::field("ceiling_mib", scene_->rt_cache_ceiling_mib()),
-                        log::field("remedy", "raise the renderer.rt.cache_mib tunable"));
+                        log::field("remedy",
+                                   "raise the renderer.rt.cache_mib tunable, or let the cache "
+                                   "grow with renderer.rt.cache_grow_mib"));
       }
     }
     if (rt[2] + rt[3] > 0) {
@@ -3307,6 +3336,8 @@ void SceneRenderer::begin_frame() {
       // here, never in `wait_ms`, which is the slot's.
       if (stepped)
         frame_cpu_.resize_ms = static_cast<f64>(time::monotonic_ns() - resize_started) / 1.0e6;
+      // R268: the cluster cache grown from use, behind the chain's own step and never beside it.
+      if (rt_cache_growth_.on() && !stepped) step_rt_cache();
     }
     step_runs(begin_started);  // the visible list's runs by the frame's fill (W51-5)
   }
@@ -3566,6 +3597,125 @@ void SceneRenderer::cancel_rt_step() {
   if (s.made) GpuScene::drop_rt_step(*device_, s.step);
 }
 
+// ---- the cluster cache grown from use (R268; renderer.md, "The cache grown from use") ----
+
+// What a scene's cache may grow to, read once: off — `RtCacheGrowth::on` false, a test where a
+// frame is folded and one where the next begins — at the default `renderer.rt.cache_grow_mib`,
+// without a cache, with a slot count named (a cache of a known size, for a measurement or a test),
+// and where the chain's own steps are not made on the worker and swapped, since a growth has no
+// other way: it never waits for the device.
+void SceneRenderer::reset_rt_cache_growth() {
+  rt_cache_growth_ = RtCacheGrowth{};
+  rt_cache_grow_to_ = 0;
+  rt_cache_grown_at_ = 0;
+  const u32 asked_mib = rt_cache_grow_mib_tunable();
+  if (asked_mib == 0 || !scene_->rt_cache() || rt_cache_slots_tunable() != 0 ||
+      !rt_step_on_worker_tunable() || !rt_swap_resize_tunable()) {
+    return;
+  }
+  gfx::MemoryBudget memory;
+  (void)device_->memory_budget(memory);
+  RtCacheGrowthConfig config;
+  config.held_mib = scene_->rt_cache_ceiling_mib();
+  config.cap_mib = rt_cache_grow_cap_mib(asked_mib, memory.device_local_bytes);
+  config.step_mib = rt_cache_grow_step_mib_tunable();
+  config.sustain_frames = rt_cache_grow_frames_tunable();
+  config.headroom_pct = rt_headroom_pct_tunable();
+  rt_cache_growth_.reset(config, 0, 0);
+  note_rt_cache_grown();
+  ENGINE_LOG_INFO(log_renderer, "the cluster structure cache may grow from use",
+                  log::field("held_mib", config.held_mib), log::field("cap_mib", config.cap_mib),
+                  log::field("asked_mib", asked_mib), log::field("step_mib", config.step_mib),
+                  log::field("frames", config.sustain_frames));
+}
+
+// The policy told what the scene's cache is now. A slot's bytes are the mean over both classes
+// where there are two, which is the size a growth shares out by the load's need.
+void SceneRenderer::note_rt_cache_grown() noexcept {
+  const u64 small = scene_->rt_cache_small_slots();
+  const u64 slots = scene_->rt_cache_slots() + small;
+  const u64 bytes = u64{scene_->rt_cache_slots()} * scene_->rt_cache_slot_bytes() +
+                    small * scene_->rt_cache_small_slot_bytes();
+  rt_cache_growth_.grown(scene_->rt_cache_ceiling_mib(), static_cast<u32>(slots),
+                         slots != 0 ? bytes / slots : 0);
+}
+
+// **One turn of it**, by a `begin_frame` that took no step of the chain: a growth the frames asked
+// for is asked of the worker, or one the worker has made is taken. Neither while a step of the
+// chain is pending, which would find the build scratch it was sized against replaced. Nothing here
+// waits, and nothing is freed before what replaces it stands: a device without the room for both
+// caches refuses the growth, and the scene goes on as it was, evicting and building the rest.
+void SceneRenderer::step_rt_cache() {
+  if (rt_step_pending()) return;
+  GpuScene& scene = *scene_;
+  RtStats& chain = stats_.rt;
+  if (rt_freer_ == nullptr || !rt_freer_->cache.pending) {
+    if (rt_cache_grow_to_ == 0) return;
+    const u32 target_mib = rt_cache_grow_to_;
+    // Asked: another ask, whatever comes of this one, takes a run of its own.
+    rt_cache_grow_to_ = 0;
+    rt_cache_growth_.forget();
+    RtCacheStepInputs inputs;
+    if (!scene.rt_cache_step_inputs(target_mib, inputs)) return;
+    gfx::MemoryBudget budget;
+    if (device_->memory_budget(budget) && budget.valid &&
+        budget.used_bytes + inputs.bytes() > budget.budget_bytes) {
+      if (++chain.cache_grows_refused == 1) {
+        ENGINE_LOG_WARN(log_renderer,
+                        "the cluster structure cache has no room on the device to grow beside "
+                        "itself",
+                        log::field("held_mib", scene.rt_cache_ceiling_mib()),
+                        log::field("to_mib", target_mib), log::field("bytes", inputs.bytes()),
+                        log::field("used", budget.used_bytes),
+                        log::field("budget", budget.budget_bytes));
+      }
+      return;
+    }
+    if (rt_freer_ == nullptr) rt_freer_ = new RtFreer(*device_, frames_.frames_in_flight());
+    RtFreer::CacheStep& s = rt_freer_->cache;
+    s.step.inputs = inputs;
+    s.pending = true;
+    s.made = false;
+    s.done.add(1);
+    rt_freer_->jobs.schedule(jobs::Pool::Performance,
+                             jobs::Job{&RtFreer::make_cache, &s, &s.done});
+    return;
+  }
+  RtFreer::CacheStep& s = rt_freer_->cache;
+  if (!s.done.done()) return;
+  s.pending = false;
+  if (!s.made) {
+    ++chain.cache_grows_refused;
+    ENGINE_LOG_WARN(log_renderer, "a larger cluster structure cache could not be made",
+                    log::field("held_mib", scene.rt_cache_ceiling_mib()),
+                    log::field("slots", scene.rt_cache_slots()));
+    return;
+  }
+  const i64 started = time::monotonic_ns();
+  const u32 held_mib = scene.rt_cache_ceiling_mib();
+  const u32 slots = scene.rt_cache_slots() + scene.rt_cache_small_slots();
+  const f64 made_ms = static_cast<f64>(s.step.made_ns) / 1.0e6;
+  GpuScene::RtRetired retired;
+  if (!scene.take_rt_cache_step(s.step, commands_, retired)) {
+    drop_rt_cache_step(*device_, s.step);
+    return;
+  }
+  for (u32 i = 0; i < retired.count; ++i)
+    retire_rt_buffer(retired.buffers[i]);
+  rt_cache_grown_at_ = submitted_;  // the number the frame being recorded is submitted under
+  rt_cache_grow_to_ = 0;
+  note_rt_cache_grown();
+  ++chain.cache_grows;
+  note_rt_bytes();
+  frame_cpu_.resize_ms += static_cast<f64>(time::monotonic_ns() - started) / 1.0e6;
+  ENGINE_LOG_INFO(log_renderer, "cluster structure cache grown", log::field("from_mib", held_mib),
+                  log::field("to_mib", scene.rt_cache_ceiling_mib()),
+                  log::field("cap_mib", rt_cache_growth_.config().cap_mib),
+                  log::field("from_slots", slots),
+                  log::field("slots", scene.rt_cache_slots() + scene.rt_cache_small_slots()),
+                  log::field("bytes", scene.rt_cache_bytes()), log::field("made_ms", made_ms));
+}
+
 void SceneRenderer::note_rt_bytes() noexcept {
   if (scene_ == nullptr || !resolved_.rt_chain) return;
   RtStats& chain = stats_.rt;
@@ -3589,6 +3739,7 @@ void SceneRenderer::note_rt_bytes() noexcept {
   chain.cache_slots = scene_->rt_cache_slots();
   chain.cache_slot_bytes = scene_->rt_cache_slot_bytes();
   chain.cache_bytes = scene_->rt_cache_bytes();
+  chain.cache_ceiling_mib = scene_->rt_cache_ceiling_mib();
   chain.reference_capacity = scene_->rt_reference_capacity();
   chain.reference_limit = scene_->rt_reference_limit();
   chain.bytes_per_reference = scene_->rt_bytes_per_reference();

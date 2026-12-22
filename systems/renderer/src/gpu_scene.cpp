@@ -6164,9 +6164,9 @@ bool GpuScene::build_static_forms(std::string* error) {
 // `gfx::k_cluster_cache_max_clusters` clusters, gets three keys a cluster; the slots are the
 // driver's most for one cluster each, as many as the cached clusters twice over (the drawn and the
 // caster forms) up to the ceiling — `renderer.rt.cache_mib`, or with it 0 a sixty-fourth of the
-// device (R114, `resolve_rt_cache_mib`) — made here once and never grown: a cache that fills
-// evicts, which is a cost the frame pays in builds and never a reallocation inside a flight, and
-// what a frame cannot place in it the frame builds in its own set (`cache_assign_main`). Slot 0 is
+// device (R114, `resolve_rt_cache_mib`) — made here at the load's size: a cache that fills evicts,
+// what a frame cannot place in it the frame builds in its own set (`cache_assign_main`), and only
+// frames that keep overflowing make it larger, under a cap (R268, `take_rt_cache_step`). Slot 0 is
 // built now, with no active triangle, for a reference neither had room for.
 bool GpuScene::create_rt_cache(std::string* error) {
   rt_cache_base_.clear();

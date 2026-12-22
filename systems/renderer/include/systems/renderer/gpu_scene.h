@@ -923,19 +923,15 @@ class GpuScene {
   // with more than `gfx::k_cluster_cache_max_clusters` clusters — has a key per cluster and form
   // (drawn opaque, drawn alpha-tested, caster); a rigid instance of it builds no record of its own:
   // the first frame any instance draws a cluster builds its structure into a slot of
-  // `rt_cache_slots()`, and every bottom-level structure that frame and after references it, until
-  // the least recently drawn are evicted to make room. The slots are sized at create, from the
-  // scene's cached clusters (twice, for the drawn and the caster forms) up to the ceiling —
-  // `renderer.rt.cache_mib`, 0 by default, which is a sixty-fourth of the device, 256 to 1,024 MiB
-  // (R114; `rt_cache_ceiling_mib()`) — and never grow: a cache that fills evicts, and what a frame
-  // cannot place in it (more new clusters than every slot it did not draw) the frame builds in its
-  // own set, so the picture never depends on the cache's size. Off with
-  // `renderer.rt.cache` false (on by default; off from 2026-10-27 until R106 made an idle cache
-  // free), under templates (instantiated every frame by design), under geometry streaming (a
-  // page's clusters move), on a device whose geometry indices stop short of 24 bits, and — for a
-  // scene read whole — when no instance of it could be served. The frame's **references** to it are
-  // sized by the frames like the capacity, by a policy of their own (`rt_reference_capacity()`, the
-  // `renderer.rt.reference_mib` ceiling).
+  // `rt_cache_slots()`, which that frame and those after it reference until the least recently
+  // drawn are evicted to make room. The slots are sized at create from the scene's cached clusters
+  // (twice: the drawn and the caster forms) up to the ceiling, `rt_cache_ceiling_mib()`, and made
+  // more only by `take_rt_cache_step` (R268); what a frame cannot place in them it builds in its
+  // own set, so the picture never depends on the cache's size. Off with `renderer.rt.cache` false,
+  // under templates (instantiated every frame), under geometry streaming (a page's clusters move),
+  // on a device whose geometry indices stop short of 24 bits, and for a scene read whole none of
+  // whose instances it could serve. The frame's **references** are sized by the frames, by a policy
+  // of their own (`rt_reference_capacity()`, the `renderer.rt.reference_mib` ceiling).
   bool rt_cache() const noexcept { return rt_cache_slots_ != 0; }
   // **How many of the scene's instances the cache would serve** (`rt_instance_cached`), counted
   // when the instances change and never per frame (`policy_counts`). A frame of a scene with none —
@@ -1040,6 +1036,10 @@ class GpuScene {
   // the chain's own prices: the clusters of the chunks it makes and the references when they
   // change. What a swap asks room for.
   u64 rt_step_bytes(u32 capacity, u32 references) const noexcept;
+  // **The cluster cache grown from use** (R268; `RtCacheStep`): what a cache under `ceiling_mib`
+  // makes, false where that is no slot more; and one taken, its first contents recorded in `cb`.
+  bool rt_cache_step_inputs(u32 ceiling_mib, RtCacheStepInputs& out) const noexcept;
+  bool take_rt_cache_step(RtCacheStep& step, gfx::CommandList cb, RtRetired& retired);
   // **Static structures for rigid forms** (docs/subsystems/renderer.md, "Static structures for
   // rigid forms"; `ResolvedSettings::static_forms`). A rigid distance form drawn at its frontier is
   // a fixed cut, so its cluster structures and one bottom-level structure are built here once, at
@@ -2000,7 +2000,7 @@ class GpuScene {
   gfx::ClusterBlasSet blas_set;  // every instance's cluster bottom-level structure, one build
   gfx::BufferResource rt_scratch;
   // The resident cluster structure cache (`rt_cache()`; gfx::ClusterCacheTables documents each):
-  // scene-sized but for `references` and `reference_keys`, which `resize_ray_tracing` sizes.
+  // scene-sized but for `references` and `reference_keys` (`resize_ray_tracing`) and a growth's.
   struct RtCacheBuffers {
     gfx::BufferResource tables;  // the gfx::ClusterCacheTables block, host visible
     gfx::BufferResource bases, keys, owners, stamps, free_list, misses, miss_records,
@@ -2843,9 +2843,9 @@ class GpuScene {
   u64 rt_cache_small_stride_ = 0;  // and each one's bytes
   u64 rt_cache_small_offset_ = 0;  // where its slot 0 is, in bytes past the first block's
   u32 rt_cache_small_most_ = 0;    // the most triangles a cluster of it holds
-  // R268 (gpu_scene_rt_cache.cpp): the served clusters counted by `rt_cache_class_bin` and said at
-  // load with the driver's bytes a slot at each bound, and, with `renderer.rt.cache_small_
-  // triangles`, the small class planned under the ceiling: `first_slots` becomes the first block's.
+  u64 rt_cache_small_clusters_ = 0, rt_cache_large_clusters_ = 0;  // the load's, by class
+  // R268 (gpu_scene_rt_cache.cpp): the served clusters by `rt_cache_class_bin`, said at load, and
+  // the small class planned under the ceiling: `first_slots` becomes the first block's.
   bool plan_rt_cache_classes(const gfx::ClusterSetLimits& limits, u64 large_bytes,
                              u64 ceiling_bytes, u64 slot_ceiling, u64& first_slots,
                              std::string* error);

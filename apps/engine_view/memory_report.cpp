@@ -457,6 +457,10 @@ static JsonValue place_block(const char* when, const renderer::GpuScene& scene) 
   chain.set("per_instance_mib", mib(p.structure.per_instance));
   chain.set("cache_mib", mib(p.structure.cache));
   chain.set("cache_slots_mib", mib(p.structure.cache_slots));
+  // R268: the ceiling those slots stand under now, which a growth moves, and how many they are: a
+  // cache that grew while the scene was drawn differs between `first_frame` and `exit`.
+  chain.set("cache_ceiling_mib", scene.rt_cache_ceiling_mib());
+  chain.set("cache_slot_count", scene.rt_cache_slots() + scene.rt_cache_small_slots());
   chain.set("static_forms_mib", mib(p.structure.static_forms));
   out.set("structures", std::move(chain));
   out.set("tiles_mib", mib(p.tiles));
