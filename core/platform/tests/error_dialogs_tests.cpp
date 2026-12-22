@@ -56,8 +56,8 @@ struct AtRegistration {
 AtRegistration look() noexcept {
   AtRegistration seen;
   struct sigaction now{};
-  seen.abort_handled =
-      ::sigaction(SIGABRT, nullptr, &now) == 0 && (now.sa_flags & SA_SIGINFO) != 0;
+  const bool answered = ::sigaction(SIGABRT, nullptr, &now) == 0;
+  seen.abort_handled = answered && (now.sa_flags & SA_SIGINFO) != 0;
   return seen;
 }
 
