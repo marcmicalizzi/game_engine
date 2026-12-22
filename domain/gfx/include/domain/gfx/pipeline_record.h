@@ -43,9 +43,12 @@ inline constexpr u32 k_pipeline_record_version = 1;
 // creations of a second or more.
 inline constexpr u64 k_recorded_spirv_bytes = 256 * 1024;
 
-// A process writes at most this many lines and then says so once in its log. In that suite no test
-// executable named more than two dozen different modules and entry points over the size above, so
-// what reaches this is a fault: a constant with a different value every time, say.
+// A process writes at most this many lines. The first request past them puts a mark in the file,
+// which a reader counts (`PipelineRecordRead::full`), and the log says how many were turned away.
+// In that suite no test executable named more than twenty-six different modules and entry points
+// over the size above, so what reaches this is a fault: a constant with a different value every
+// time, say. Provisional: that suite's log had no key, so how many variants of those a process asks
+// for was not counted; the first record of a whole suite says it.
 inline constexpr u32 k_pipeline_record_max_lines = 4096;
 
 // The size above, for one device: a case's seam, which records a small shader. Nothing outside a
@@ -109,20 +112,22 @@ bool parse_recorded_pipeline(std::string_view line, RecordedPipeline& out,
 // What a read found.
 struct PipelineRecordRead {
   u32 files = 0;
-  u32 lines = 0;    // with something in them
+  u32 lines = 0;    // with something in them, the marks below apart
   u32 refused = 0;  // of those; a process killed in mid-write leaves one at its file's end
   std::string first_refusal;
 };
 
 // A set of requests, merged from any number of files. One request is there once: two lines that
 // differ in nothing but their shaders' bytes (the hashes, and so the key) are one request of two
+  u32 full = 0;     // marks of a process that had more requests than `k_pipeline_record_max_lines`
 // builds, and the one added later stands. So a kept record takes a newer run's over it, and a
 // request whose shader has changed since is still there to be made.
 class PipelineRecord {
  public:
   // False when it took the place of one that was there.
   bool add(const RecordedPipeline& request);
-  // Every line of `text`, refused ones counted and passed over.
+  // Every line of `text`, refused ones counted and passed over. A full process's mark is counted and
+  // not kept: whoever writes the set out again says it was cut from `report`.
   void read_text(std::string_view text, PipelineRecordRead& report);
   // One file, or every `*.jsonl` of a directory in the order of their names. False when `path` or a
   // file in it could not be read; what was read stays.

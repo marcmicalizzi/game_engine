@@ -91,6 +91,14 @@ u64 request_identity(const RecordedPipeline& r) {
   return id;
 }
 
+// The line of a file whose process had more requests than it may write: no request, and no refusal.
+JsonValue full_mark() {
+  JsonValue mark = JsonValue::object();
+  mark.set("v", k_pipeline_record_version);
+  mark.set("full", true);
+  return mark;
+}
+
 // ---- reading a line's fields -----------------------------------------------------------------
 
 bool read_u32(const JsonValue& from, std::string_view name, u32& out) noexcept {
@@ -287,12 +295,17 @@ bool PipelineRecord::add(const RecordedPipeline& request) {
 }
 
 void PipelineRecord::read_text(std::string_view text, PipelineRecordRead& report) {
+  const std::string mark = write_json(full_mark(), JsonWriteOptions{.pretty = false});
   while (!text.empty()) {
     const usize end = text.find('\n');
     std::string_view line = text.substr(0, end);
     text = end == std::string_view::npos ? std::string_view{} : text.substr(end + 1);
     if (!line.empty() && line.back() == '\r') line.remove_suffix(1);  // a copy made by hand
     if (line.empty()) continue;
+    if (line == mark) {
+      ++report.full;
+      continue;
+    }
     ++report.lines;
     RecordedPipeline request;
     std::string why;
@@ -489,18 +502,37 @@ JsonValue recorded_pipeline_json(const RecordedPipeline& r) {
 
 bool PipelineRecordFile::wants(u64 key) {
   const std::lock_guard<std::mutex> lock(mutex_);
-  return !full_ && !written_.contains(key);
+  if (written_.contains(key)) return false;
+  if (written_.size() < max_lines_) return true;
+  turn_away();
+  return false;
 }
 
 void PipelineRecordFile::append(u64 key, const JsonValue& line) {
   const std::lock_guard<std::mutex> lock(mutex_);
-  // Asked again: two threads may have asked for one pipeline before either was made.
-  if (full_ || !written_.insert(key).second) return;
+  // Asked again: two threads may have asked for one pipeline before either was made, and a batch
+  // may have asked for more than there was room left for.
+  if (written_.contains(key)) return;
+  if (written_.size() >= max_lines_) {
+    turn_away();
+    return;
+  }
+  written_.insert(key);
   gpu_lock::append_log_event(path_, line);
-  if (written_.size() < k_pipeline_record_max_lines) return;
-  full_ = true;
-  ENGINE_LOG_WARN(log_record, "pipeline record full: this process records no more requests",
-                  log::field("lines", written_.size()));
+}
+
+u64 PipelineRecordFile::turned_away() {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  return turned_away_;
+}
+
+void PipelineRecordFile::turn_away() {
+  ++turned_away_;
+  if (turned_away_ == 1) gpu_lock::append_log_event(path_, full_mark());
+  // At 1, 2, 4, 8 and so on: the count is said, and a fault that asks for ever does not fill a log.
+  if ((turned_away_ & (turned_away_ - 1)) != 0) return;
+  ENGINE_LOG_WARN(log_record, "pipeline record full: requests go unrecorded",
+                  log::field("lines", written_.size()), log::field("turned_away", turned_away_));
 }
 
 PipelineRecordFile* pipeline_record_file(std::string_view directory) {

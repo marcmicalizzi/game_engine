@@ -410,6 +410,45 @@ TEST_CASE("pipeline record: a key has one line, and what the record cannot say h
   CHECK(lines() == 3);
 }
 
+// Fails when a process that has more requests than its file may hold leaves them out unsaid: the
+// record of it has to say that it was cut, since what reads a record sees no log.
+TEST_CASE("pipeline record: a full file says it was cut, and counts what it turned away") {
+  const test::TempDir tmp("gfx_pipeline_record");
+  REQUIRE(tmp.ok());
+  PipelineRecordFile file(tmp.file("engine-1.jsonl"), 2);
+  Recording run(&file);
+  run.make(graphics_request());
+  run.make(mesh_request(true));
+  run.make(graphics_request());  // has its line: nothing is turned away
+  CHECK(file.turned_away() == 0);
+  CHECK(lines_of(file.path()).size() == 2);
+  CHECK(run.make(mesh_request(false)).record_line.is_null());
+  CHECK(run.make(compute_request(run, true)).record_line.is_null());
+  CHECK(file.turned_away() == 2);
+  CHECK(lines_of(file.path()).size() == 3);  // one mark, however many went
+
+  gfx::PipelineRecord record;
+  gfx::PipelineRecordRead report;
+  REQUIRE(record.read(file.path(), report));
+  CHECK(report.full == 1);
+  CHECK(report.lines == 2);
+  CHECK_MESSAGE(report.refused == 0, report.first_refusal);
+  CHECK(record.requests().size() == 2);
+
+  // Two asked for while there was room for one, as a batch's are.
+  PipelineRecordFile narrow(tmp.file("engine-2.jsonl"), 1);
+  Recording batch(&narrow);
+  PipelineRequest both[2] = {mesh_request(true), mesh_request(false)};
+  for (PipelineRequest& request : both) {
+    gfx::detail::describe_request(batch.recorder, request);
+    CHECK_FALSE(request.record_line.is_null());
+  }
+  for (const PipelineRequest& request : both)
+    gfx::detail::record_creation(batch.recorder, request, true);
+  CHECK(narrow.turned_away() == 1);
+  CHECK(lines_of(narrow.path()).size() == 2);  // the first one's line, and the mark
+}
+
 // Fails when a value that asks for nothing makes a file or a directory, or when one directory gets
 // two files from one process.
 TEST_CASE("pipeline record: the switch's value names one file a process, or none") {

@@ -129,7 +129,8 @@ u64 pipeline_request_key(const PipelineRequest& request, const u64 (&spirv)[3],
 // so no line waits for another's and none is torn by one.
 class PipelineRecordFile {
  public:
-  explicit PipelineRecordFile(std::string path) : path_(std::move(path)) {}
+  explicit PipelineRecordFile(std::string path, u32 max_lines = k_pipeline_record_max_lines)
+      : path_(std::move(path)), max_lines_(max_lines) {}
   ENGINE_NON_COPYABLE(PipelineRecordFile);
 
   const std::string& path() const noexcept { return path_; }
@@ -137,12 +138,17 @@ class PipelineRecordFile {
   bool wants(u64 key);
   // Writes the line, unless the key has one. The file is made by the first.
   void append(u64 key, const JsonValue& line);
+  // Requests that got no line because the file had `max_lines`, a repeated one each time.
+  u64 turned_away();
 
  private:
+  void turn_away();  // `mutex_` held: counted, the first marked in the file, and said in the log
+
   const std::string path_;
+  const u32 max_lines_;
   std::mutex mutex_;
   HashSet<u64> written_;
-  bool full_ = false;  // `k_pipeline_record_max_lines` reached, and said
+  u64 turned_away_ = 0;
 };
 
 // pipeline_record.cpp. This process's file in `directory`, ENGINE_PIPELINE_RECORD's value; null,
