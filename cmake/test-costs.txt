@@ -341,7 +341,7 @@ water reflect_scene_tests.cpp 453  # b101b-msvc-debug
 water refract_scene_tests.cpp 388  # b101b-msvc-debug
 water resolve_class_water_tests.cpp 324  # b101b-msvc-debug
 water wet_reach_scene_tests.cpp 200  # R330 estimate, to measure: 1 load a case, 4 GPU scenes, 6 renderers, 18 frames, and two first compiles of a traced water pipeline at about 90 s each in debug
-water still_pool_pair_tests.cpp 128  # b101b-msvc-debug
+water still_pool_pair_tests.cpp 183  # b101b-msvc-debug 128, and W375's estimate of 55 more (two mirror cases and the ramp), to measure
 water swash_scene_tests.cpp 124  # b101b-msvc-debug
 water early_variant_tests.cpp 118  # b101b-msvc-debug
 water channel_light_scene_tests.cpp 116  # b101b-msvc-debug

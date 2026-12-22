@@ -42,3 +42,4 @@ This page is a snapshot; the live list is the roadmap's rows whose item begins `
 | [0078](0078-a-chain-past-its-budget-starts-at-its-floor.md) | A traced chain past its budget starts at its floor | W51 (stage 3) | T364 | |
 | [0079](0079-world-sound-is-synthesised-from-world-state.md) | World sound is synthesised from world state, and nothing of it flows back | S110, S111 (stage 1) | T365 | |
 | [0086](0086-the-film-push-on-a-falling-bed-capped-at-a-cell.md) | The film's push on a falling bed, the engine's own mend, capped at a cell | W260, W292, W299 | T366 | The cap's own decision (W299) |
+| [0089](0089-a-dead-holder-is-known-by-a-mark-the-system-releases.md) | A device hold keeps a mark the system releases, and a dead holder's lock is broken at once | T387 (off unless asked for) | T388 | Its trial on one suite's hold log comes first |
