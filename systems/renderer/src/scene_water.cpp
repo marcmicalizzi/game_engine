@@ -48,6 +48,15 @@ tunables::Bool water_gusts{
     "roughness, so a light wind's glass is crossed by dark patches; read when a scene is read. "
     "Off, or with the ripples off: the picture without it"};
 
+// **The paws follow the wind** (W382; water_gust.h, `WaterGustLead`; water.md, "Cat's paws"): read
+// once when a scene is read, into every body's `SceneWater::gusts_follow`, and only beside the
+// paws.
+tunables::Bool water_gusts_follow{
+    "renderer.water.gusts_follow", false,
+    "Cat's paws that go where the wind now goes (W382), with renderer.water.gusts on: a live, hand "
+    "or varying wind that turns or freshens turns and speeds the patches' drift, with no jump; "
+    "read when a scene is read. Off: they keep the speed and the heading of the scene's load"};
+
 // The water generator's parameters (systems/water's `generator_params`, which this module cannot
 // call): the block's bodies under "bodies", and the claimed body's index under "claimed" (W227).
 JsonValue water_params(const Vector<scene::WaterBody>& bodies, u32 claimed) {
@@ -316,6 +325,10 @@ bool read_scene_water(const scene::Scene& file, const std::string& path, const s
   if (water_gusts.get() && !ripples)
     ENGINE_LOG_WARN(log_renderer, "renderer.water.gusts draws nothing without the ripples",
                     log::field("needs", "renderer.water.ripples"));
+  const bool gusts_follow = water_gusts_follow.get();  // W382
+  if (gusts_follow && !gusts)
+    ENGINE_LOG_WARN(log_renderer, "renderer.water.gusts_follow draws nothing without the gusts",
+                    log::field("needs", "renderer.water.gusts"));
   for (u32 k = 0, p = 0; k < file.water.size(); ++k) {
     if (k == claim) continue;  // R266: mesh p is body k, the claimed body handed to no generator
     const u32 mesh = out.meshes.size();
@@ -351,6 +364,7 @@ bool read_scene_water(const scene::Scene& file, const std::string& path, const s
     water.gusts = gusts && !file.water[k].shape.grid.has_value();
     if (water.gusts)
       water.gust_intensity = static_cast<f32>(gfx::wind_turbulence(out.wind.roughness_m));
+    water.gusts_follow = water.gusts && gusts_follow;
     water.depth = read_depth_map(placed.meshes[p].path);
     water.fetch_m = file.water[k].fetch_km * 1000.0f;
     if (!file.water[k].open && (wind > 0.0f || scene_wind))

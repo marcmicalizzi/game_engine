@@ -27,6 +27,14 @@ bool water_material_spectrum(const SceneWater& water, gfx::ResolveMaterial& mate
   // W338 stage 2: the gust bit and its word, on a table drawn with the ripples alone.
   if (water.gusts) {
     const f64 wind = static_cast<f64>(water.wind_m_s);
+    if (water.gusts_follow) {  // W382: no cells, and the lead `water_gusts_begin` starts from
+      const gfx::WaterGustLead lead = gfx::water_gust_lead_at_load(wind, water.shading.direction);
+      const u32 words[2] = {gfx::water_gust_lead_word(lead, 0, 0.0),
+                            gfx::water_gust_lead_word(lead, 1, 0.0)};
+      (void)gfx::set_water_gusts_led(
+          material, gfx::water_gust_word(wind, static_cast<f64>(water.gust_intensity), 0u), words);
+      return true;
+    }
     (void)gfx::set_water_gusts(material,
                                gfx::water_gust_word(wind, static_cast<f64>(water.gust_intensity),
                                                     gfx::water_gust_cells(wind)));

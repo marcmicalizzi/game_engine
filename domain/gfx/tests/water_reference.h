@@ -203,9 +203,10 @@ inline void wave_add(const gfx::WaterWave& wave, double x, double z, double t, d
 }
 
 // ---- cat's paws (W338 stage 2; water_waves.slang's `water_gust_lattice`, `water_gust_field`,
-// `water_gust_ripples` and `water_gust_at`; water_gust.h) -----------------------------------------
-// `cells` is a double of whole value.
-inline double gust_lattice(double u, double v, double cells, u32 salt, double& power) {
+// `water_gust_ripples`, `water_gust_at` and, W382, `water_gust_led`; water_gust.h) ---------------
+// `cells` is a double of whole value. `led` is the shader's `kLed`: the rows across repeat too.
+inline double gust_lattice(double u, double v, double cells, u32 salt, double& power,
+                           bool led = false) {
   const double cu = std::floor(u);
   const double cv = std::floor(v);
   const double fu = u - cu;
@@ -214,8 +215,9 @@ inline double gust_lattice(double u, double v, double cells, u32 salt, double& p
   const double u1 = u0 + 1.0 >= cells ? 0.0 : u0 + 1.0;
   const u32 iu0 = static_cast<u32>(u0);
   const u32 iu1 = static_cast<u32>(u1);
-  const u32 iv0 = static_cast<u32>(static_cast<i32>(cv));
-  const u32 iv1 = iv0 + 1u;
+  const u32 rows = led ? gfx::k_water_gust_lattice - 1u : ~0u;
+  const u32 iv0 = static_cast<u32>(static_cast<i32>(cv)) & rows;
+  const u32 iv1 = (static_cast<u32>(static_cast<i32>(cv)) + 1u) & rows;
   const auto value = [&](u32 a, u32 b) {
     return static_cast<double>(gfx::water_envelope_hash(a, b, salt) & 0xffffu) * (1.0 / 32767.5) -
            1.0;
@@ -228,11 +230,11 @@ inline double gust_lattice(double u, double v, double cells, u32 salt, double& p
   return ab * (1.0 - sv) + cd * sv;
 }
 
-inline double gust_field(double u, double v, double cells, u32 salt) {
+inline double gust_field(double u, double v, double cells, u32 salt, bool led = false) {
   double power = 0.0;
   double power2 = 0.0;
-  const double g = gust_lattice(u, v, cells, salt, power);
-  const double g2 = gust_lattice(u + 0.5, v + 0.5, cells, salt + 0x6A09E667u, power2);
+  const double g = gust_lattice(u, v, cells, salt, power, led);
+  const double g2 = gust_lattice(u + 0.5, v + 0.5, cells, salt + 0x6A09E667u, power2, led);
   return (g + g2) * std::sqrt(3.0 / (power + power2));
 }
 
@@ -255,29 +257,55 @@ inline void gust_ripples(double wind, double intensity, double g, double rest, d
   }
 }
 
+inline Gust gust_made(u32 word, double g_now, double g_was, double footprint) {
+  const gfx::WaterGustNumbers n = gfx::water_gust_numbers(word);
+  const double keep =
+      footprint > 0.0 ? brdf_ref::clamp01(gfx::k_water_gust_across_m / footprint - 1.0) : 1.0;
+  const double rest = std::sqrt(1.0 - keep * keep);
+  const double kept = std::exp(-2.0);
+  Gust g;
+  g.on = true;
+  g.field = g_now;
+  double now_share2 = 0.0, now_slope2 = 0.0, was_share2 = 0.0, was_slope2 = 0.0;
+  gust_ripples(n.wind_m_s, n.intensity, keep * g_now, rest, now_share2, now_slope2);
+  gust_ripples(n.wind_m_s, n.intensity, keep * g_was, rest, was_share2, was_slope2);
+  g.share = std::sqrt(std::max(now_share2, kept * was_share2));
+  g.slope2 = std::max(now_slope2, kept * was_slope2);
+  return g;
+}
+
 inline Gust gust_at(u32 word, double wind_x, double wind_z, u32 seed, double x, double z, double t,
                     double footprint) {
-  const gfx::WaterGustNumbers n = gfx::water_gust_numbers(word);
-  const double cells = static_cast<double>(n.cells);
+  const double cells = static_cast<double>(gfx::water_gust_numbers(word).cells);
   const double u =
       (wind_x * x + wind_z * z) / gfx::k_water_gust_along_m - cells * (t / k_period_s);
   const double v = (-wind_z * x + wind_x * z) / gfx::k_water_gust_across_m;
   const u32 salt = seed * 0x9E3779B9u + 0x57338B02u;
-  const double keep =
-      footprint > 0.0 ? brdf_ref::clamp01(gfx::k_water_gust_across_m / footprint - 1.0) : 1.0;
-  const double rest = std::sqrt(1.0 - keep * keep);
   const double earlier = cells * (gfx::k_water_gust_memory_s / k_period_s);
-  const double kept = std::exp(-2.0);
-  Gust g;
-  g.on = true;
-  g.field = gust_field(u, v, cells, salt);
-  double now_share2 = 0.0, now_slope2 = 0.0, was_share2 = 0.0, was_slope2 = 0.0;
-  gust_ripples(n.wind_m_s, n.intensity, keep * g.field, rest, now_share2, now_slope2);
-  gust_ripples(n.wind_m_s, n.intensity, keep * gust_field(u + earlier, v, cells, salt), rest,
-               was_share2, was_slope2);
-  g.share = std::sqrt(std::max(now_share2, kept * was_share2));
-  g.slope2 = std::max(now_slope2, kept * was_slope2);
-  return g;
+  return gust_made(word, gust_field(u, v, cells, salt), gust_field(u + earlier, v, cells, salt),
+                   footprint);
+}
+
+// W382: a word with no cells, its field along `axis` and its drift from the lead's two words.
+inline Gust gust_led(u32 word, const u32 (&lead)[2], double axis_x, double axis_z, u32 seed,
+                     double x, double z, double t, double footprint) {
+  double rate[2] = {0.0, 0.0};
+  double drift[2] = {0.0, 0.0};
+  for (u32 i = 0; i < 2; ++i) {
+    rate[i] = static_cast<double>(static_cast<i32>(lead[i] >> gfx::k_water_gust_lead_shift) -
+                                  gfx::k_water_gust_lead_zero);
+    drift[i] = static_cast<double>(lead[i] & gfx::k_water_gust_lead_mask) /
+                   gfx::k_water_gust_lead_steps +
+               rate[i] * (t / k_period_s);
+  }
+  const double u = (axis_x * x + axis_z * z) / gfx::k_water_gust_along_m - drift[0];
+  const double v = (-axis_z * x + axis_x * z) / gfx::k_water_gust_across_m - drift[1];
+  const double cells = static_cast<double>(gfx::k_water_gust_lattice);
+  const u32 salt = seed * 0x9E3779B9u + 0x57338B02u;
+  const double second = gfx::k_water_gust_memory_s / k_period_s;
+  return gust_made(
+      word, gust_field(u, v, cells, salt, true),
+      gust_field(u + rate[0] * second, v + rate[1] * second, cells, salt, true), footprint);
 }
 
 // `water_gust_of`: the paws of a water material at a pixel, or none where it has not the bit.
@@ -286,6 +314,11 @@ inline Gust gust_of(const gfx::ResolveMaterial& m, double x, double z, double t,
   if ((m.flags & gfx::k_material_water_gusts) == 0) return Gust{};
   u32 word = 0;
   std::memcpy(&word, &m.uv_offset.z, sizeof(word));
+  if ((word >> gfx::k_water_gust_cells_shift) == 0) {
+    const u32 lead[2] = {m.samplers_mr_normal, m.samplers_occlusion_emissive};
+    return gust_led(word, lead, static_cast<double>(m.normal_scale),
+                    static_cast<double>(m.occlusion_strength), m.sampler, x, z, t, footprint);
+  }
   return gust_at(word, static_cast<double>(m.normal_scale),
                  static_cast<double>(m.occlusion_strength), m.sampler, x, z, t, footprint);
 }

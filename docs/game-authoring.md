@@ -420,7 +420,9 @@ of a game module is needed:
   `renderer.water.ripples` (the gusts are off by default; read with the scene), those of a light wind
   cross the water as dark patches 8 m long that run with it. The model takes a gust as a share of
   the mean wind, so they show from about 0.5 m/s, and a body has them only if it drew waves at
-  load.
+  load. They run at the speed and the heading the scene loaded with; with
+  `renderer.water.gusts_follow` set as well (roadmap W382; off by default, read with the scene) a
+  wind that is changed while the scene runs changes both, and no patch jumps.
 - **Not there yet** (roadmap W338, stage 3): no calm strip across part of a body; nothing from a
   fountain's jets falling into its basin.
 

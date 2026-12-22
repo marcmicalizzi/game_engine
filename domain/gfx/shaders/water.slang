@@ -56,6 +56,7 @@ struct WaterParams {
   float2 direction;
   uint seed;
   uint gust_word;  // W338 stage 2: with `k_material_water_gusts`, and `chop` is then 0; 0 without
+  uint2 gust_lead;  // W382: with that bit, read where the word has no cells; 0 without
 };
 
 // The flags word's classes (gfx::k_material_common_flags and its neighbours, visibility_resolve.h;
@@ -101,10 +102,14 @@ WaterParams water_of(ResolveMaterial m) {
   // One slot, two meanings, by the bit: the gust word's bits, never read as a number, or the chop.
   w.chop = 0.0;
   w.gust_word = 0u;
-  if ((m.flags & k_material_water_gusts) != 0)
+  w.gust_lead = uint2(0u, 0u);
+  if ((m.flags & k_material_water_gusts) != 0) {
     w.gust_word = asuint(m.uv_offset.z);
-  else
+    // The samplers of maps no water material has, or a led body's drift (gfx::set_water_gusts_led).
+    w.gust_lead = uint2(m.samplers_mr_normal, m.samplers_occlusion_emissive);
+  } else {
     w.chop = m.uv_offset.z;
+  }
   w.shore = m.uv_offset.w;
   w.direction = float2(m.normal_scale, m.occlusion_strength);
   w.seed = m.sampler;
@@ -276,9 +281,11 @@ float3 water_surface_normal(WaterSurface* s, float2 p, float edge, float time, f
 }
 
 // **A pixel's paws** (W338 stage 2; `water_gust_at`, water_waves.slang) from the word `water_of`
-// took out of the material behind its bit.
+// took out of the material behind its bit; a word with no cells is a led body's (W382).
 WaterGust water_gust_of(WaterParams w, uint flags, float2 p, float time, float footprint) {
   if ((flags & k_material_water_gusts) == 0) return (WaterGust)0;
+  if ((w.gust_word >> 19) == 0)
+    return water_gust_led(w.gust_word, w.gust_lead, w.direction, w.seed, p, time, footprint);
   return water_gust_at(w.gust_word, w.direction, w.seed, p, time, footprint);
 }
 

@@ -221,6 +221,9 @@ static const float k_water_gust_slope_calm = 0.003;    // gfx::k_water_gust_slop
 static const float k_water_gust_slope_wind = 0.00512;  // gfx::k_water_gust_slope_wind
 static const float k_water_ripple_onset_m_s = 0.6;     // gfx::k_water_ripple_onset_m_s
 static const float k_water_ripple_whole_m_s = 1.5;     // gfx::k_water_ripple_whole_m_s
+static const uint k_water_gust_lattice = 256u;         // gfx::k_water_gust_lattice (W382)
+static const uint k_water_gust_lead_mask = 0x3ffffu;   // gfx::k_water_gust_lead_mask
+static const int k_water_gust_lead_zero = 8192;        // gfx::k_water_gust_lead_zero
 
 // What the gusts make of a pixel: `share` the amplitude share of the bands shorter than 5 cm, and
 // `slope2` the mean square slope of the ripples there, drawn or not. `on` 0: the body has no paws
@@ -233,7 +236,9 @@ struct WaterGust {
 
 // One lattice of the gust field at (u, v) cells, u down the wind and periodic in `cells`: value
 // noise of uniform corners on the envelope's hash, and `power` its variance there over a corner's.
-float water_gust_lattice(float u, float v, float cells, uint salt, out float power) {
+// With `kLed` (W382) it repeats across the wind too, every `k_water_gust_lattice` rows.
+float water_gust_lattice<let kLed : int>(float u, float v, float cells, uint salt,
+                                         out float power) {
   const float cu = floor(u);
   const float cv = floor(v);
   const float fu = u - cu;
@@ -242,8 +247,12 @@ float water_gust_lattice(float u, float v, float cells, uint salt, out float pow
   const float u1 = u0 + 1.0 >= cells ? 0.0 : u0 + 1.0;
   const uint iu0 = uint(u0);
   const uint iu1 = uint(u1);
-  const uint iv0 = uint(int(cv));
-  const uint iv1 = iv0 + 1u;
+  uint iv0 = uint(int(cv));
+  uint iv1 = iv0 + 1u;
+  if (kLed != 0) {
+    iv0 &= k_water_gust_lattice - 1u;
+    iv1 &= k_water_gust_lattice - 1u;
+  }
   const float a = water_envelope_value(water_envelope_hash(iu0, iv0, salt)).x;
   const float b = water_envelope_value(water_envelope_hash(iu1, iv0, salt)).x;
   const float c = water_envelope_value(water_envelope_hash(iu0, iv1, salt)).x;
@@ -260,11 +269,11 @@ float water_gust_lattice(float u, float v, float cells, uint salt, out float pow
 // and none between; and one lattice so divided is a single uniform draw at a corner, never past
 // sqrt(3), which in the lightest air left a corner no paw ever touched. With the second the most it
 // can be is 3.10 to 3.46, by the place.
-float water_gust_field(float u, float v, float cells, uint salt) {
+float water_gust_field<let kLed : int>(float u, float v, float cells, uint salt) {
   float power = 0.0;
   float power2 = 0.0;
-  const float g = water_gust_lattice(u, v, cells, salt, power);
-  const float g2 = water_gust_lattice(u + 0.5, v + 0.5, cells, salt + 0x6A09E667u, power2);
+  const float g = water_gust_lattice<kLed>(u, v, cells, salt, power);
+  const float g2 = water_gust_lattice<kLed>(u + 0.5, v + 0.5, cells, salt + 0x6A09E667u, power2);
   return (g + g2) * sqrt(3.0 / (power + power2));
 }
 
@@ -281,32 +290,55 @@ float2 water_gust_ripples(float wind, float intensity, float g, float rest) {
                 0.5 * dot(e, k_water_gust_slope_calm + k_water_gust_slope_wind * u));
 }
 
-// The gusts at body-local p at the clock t from a body's gust word. The field is frozen and carried
-// along `wind_to` a whole number of cells a clock period, so the clock wraps with no jump; what was
-// over the place `k_water_gust_memory_s` ago is the field that much further on. Each of the two
-// answers is the larger of the wind's now and what is left of the earlier one's. The field fades to
-// its mean (the two points above) where a footprint takes half a cell's width and is gone at one.
-WaterGust water_gust_at(uint word, float2 wind_to, uint seed, float2 p, float t, float footprint) {
+// The gusts under the field `g_now` at the place and `g_was` over it `k_water_gust_memory_s` ago,
+// from the wind and the intensity of a body's gust word. Each of the two answers is the larger of
+// the wind's now and what is left of the earlier one's. The field fades to its mean (the two points
+// above) where a footprint takes half a cell's width and is gone at one.
+WaterGust water_gust_made(uint word, float g_now, float g_was, float footprint) {
   const float wind = float(word & 0x1fffu) * (1.0 / 128.0);
   const float intensity = 0.1 + 0.4 * (float((word >> 13) & 0x3fu) * (1.0 / 63.0));
-  const float cells = float(word >> 19);
-  const float u = dot(wind_to, p) / k_water_gust_along_m - cells * (t / k_water_period_s);
-  const float v = dot(float2(-wind_to.y, wind_to.x), p) / k_water_gust_across_m;
-  const uint salt = seed * 0x9E3779B9u + 0x57338B02u;
   const float keep =
       footprint > 0.0 ? clamp(k_water_gust_across_m / footprint - 1.0, 0.0, 1.0) : 1.0;
   const float rest = sqrt(1.0 - keep * keep);
-  const float earlier = cells * (k_water_gust_memory_s / k_water_period_s);
-  const float2 now =
-      water_gust_ripples(wind, intensity, keep * water_gust_field(u, v, cells, salt), rest);
-  const float2 was = water_gust_ripples(
-      wind, intensity, keep * water_gust_field(u + earlier, v, cells, salt), rest);
+  const float2 now = water_gust_ripples(wind, intensity, keep * g_now, rest);
+  const float2 was = water_gust_ripples(wind, intensity, keep * g_was, rest);
   const float2 kept = max(now, k_water_gust_kept * was);
   WaterGust g;
   g.on = 1u;
   g.share = sqrt(kept.x);
   g.slope2 = kept.y;
   return g;
+}
+
+// The gusts at body-local p at the clock t from a body's gust word. The field is frozen and carried
+// along `wind_to` a whole number of cells a clock period, so the clock wraps with no jump; what was
+// over the place `k_water_gust_memory_s` ago is the field that much further on.
+WaterGust water_gust_at(uint word, float2 wind_to, uint seed, float2 p, float t, float footprint) {
+  const float cells = float(word >> 19);
+  const float u = dot(wind_to, p) / k_water_gust_along_m - cells * (t / k_water_period_s);
+  const float v = dot(float2(-wind_to.y, wind_to.x), p) / k_water_gust_across_m;
+  const uint salt = seed * 0x9E3779B9u + 0x57338B02u;
+  const float earlier = cells * (k_water_gust_memory_s / k_water_period_s);
+  return water_gust_made(word, water_gust_field<0>(u, v, cells, salt),
+                         water_gust_field<0>(u + earlier, v, cells, salt), footprint);
+}
+
+// **The gusts of a body led by the wind now** (W382; gfx::WaterGustLead, water_gust.h), whose word
+// has no cells: the same field along the load's wind `axis`, its drift along and across it from the
+// two words of `lead`, the base at the start of the clock's period in 1/1024 of a cell and the rate
+// in cells a period. A second ago is a second of that drift, both ways.
+WaterGust water_gust_led(uint word, uint2 lead, float2 axis, uint seed, float2 p, float t,
+                         float footprint) {
+  const float2 rate = float2(int2(lead >> 18u) - k_water_gust_lead_zero);
+  const float2 drift =
+      float2(lead & k_water_gust_lead_mask) * (1.0 / 1024.0) + rate * (t / k_water_period_s);
+  const float u = dot(axis, p) / k_water_gust_along_m - drift.x;
+  const float v = dot(float2(-axis.y, axis.x), p) / k_water_gust_across_m - drift.y;
+  const float cells = float(k_water_gust_lattice);
+  const uint salt = seed * 0x9E3779B9u + 0x57338B02u;
+  const float2 earlier = rate * (k_water_gust_memory_s / k_water_period_s);
+  return water_gust_made(word, water_gust_field<1>(u, v, cells, salt),
+                         water_gust_field<1>(u + earlier.x, v + earlier.y, cells, salt), footprint);
 }
 
 // One wave of a table under the gusts (`water_wave_add` with the ripples): a band shorter than 5 cm

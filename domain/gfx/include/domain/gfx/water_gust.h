@@ -13,7 +13,8 @@
 // more.
 //
 // This header holds what the CPU gives the shader: the constants, and the packed word a body's
-// material carries. The field itself is water_waves.slang's `water_gust_at`, mirrored in double by
+// material carries, with the drift of a body whose paws follow the wind now (W382). The field
+// itself is water_waves.slang's `water_gust_at` and `water_gust_led`, mirrored in double by
 // domain/gfx/tests/water_reference.h; change one and the other in the same commit.
 
 #include <core/base/types.h>
@@ -57,8 +58,8 @@ inline constexpr f64 k_water_gust_intensity_high = 0.5;
 // **The gust word**: what one body's paws need, in 32 bits. The wind now in steps of 1/128 m/s
 // (bits 0 to 12), the intensity over its range in 63 steps (13 to 18) and the cells the pattern
 // travels in one period of the water's clock (19 to 31), a whole number so the clock wraps with no
-// jump. A body whose wind moves keeps the cells of its load, so the pattern never jumps either;
-// that its speed and direction should follow a live wind is roadmap W382.
+// jump. A body whose wind moves keeps the cells of its load, so the pattern never jumps either. A
+// word with no cells is a led body's, whose drift is in two words of its own (W382, below).
 inline constexpr f64 k_water_gust_wind_steps = 128.0;
 inline constexpr u32 k_water_gust_wind_mask = 0x1fffu;
 inline constexpr u32 k_water_gust_intensity_shift = 13;
@@ -114,6 +115,102 @@ inline bool set_water_gusts(ResolveMaterial& water, u32 word) noexcept {
   if ((word >> k_water_gust_cells_shift) == 0) return false;
   water.flags |= k_material_water_gusts;
   water.uv_offset.z = std::bit_cast<f32>(word);
+  return true;
+}
+
+// **The paws led by the wind now** (W382; `renderer.water.gusts_follow`; water.md, "Cat's paws").
+// The field's axes stay the load's wind and its drift alone turns: it is led along both axes at the
+// wind's own speed and heading, so a paw goes where the wind now goes and keeps the shape it had.
+// The drift along an axis at the world's time w, in cells, is `base + rate * w / k_water_period_s`,
+// the rate a whole number of cells a clock period as the word's cells are. When the wind moves, the
+// base takes up what the new rate would have added since the clock's zero, so the drift now is the
+// one it had: nothing jumps, and under a wind that holds still the drift is a function of the clock
+// alone, forward or back, with nothing to write. The two lattices repeat every
+// `k_water_gust_lattice` cells both ways (2,048 m by 1,024 m), so a base is kept within one repeat.
+inline constexpr u32 k_water_gust_lattice = 256;
+// **The lead's words**, one an axis (along, then across): the drift at the start of the clock's
+// period now, in 1/1024 of a cell (bits 0 to 17: one repeat), and the rate with 8,192 added (18 to
+// 31). The drift is written to within half a step, 4 mm along and 2 mm across, and no error of one
+// word is in the next. The rate's speed is the wind's within 0.0039 m/s along, half that across.
+inline constexpr f64 k_water_gust_lead_steps = 1024.0;
+inline constexpr u32 k_water_gust_lead_mask = 0x3ffffu;
+inline constexpr u32 k_water_gust_lead_shift = 18;
+inline constexpr i32 k_water_gust_lead_zero = 8192;
+inline constexpr i32 k_water_gust_lead_most = 8191;
+static_assert((k_water_gust_lattice & (k_water_gust_lattice - 1)) == 0);
+static_assert(k_water_gust_lattice * 1024u == k_water_gust_lead_mask + 1u);
+
+struct WaterGustLead {
+  i32 rate[2] = {0, 0};
+  f64 base[2] = {0.0, 0.0};
+};
+
+// `cells` within one repeat of the lattices, [0, `k_water_gust_lattice`).
+inline f64 water_gust_repeat(f64 cells) noexcept {
+  const f64 lattice = static_cast<f64>(k_water_gust_lattice);
+  return cells - lattice * std::floor(cells / lattice);
+}
+
+// The wind `wind_m_s` towards `to` is the pattern's from the world's time `world_time_s` on, over a
+// field laid along `axis` (both unit). A wind past what a rate holds, 64 m/s along and 32 across,
+// keeps its heading and is held to that speed; the onset is whole long before.
+inline void water_gust_lead_to(WaterGustLead& lead, f64 wind_m_s, Vec2 axis, Vec2 to,
+                               f64 world_time_s) noexcept {
+  const f64 ax = static_cast<f64>(axis.x);
+  const f64 az = static_cast<f64>(axis.y);
+  const f64 tx = static_cast<f64>(to.x);
+  const f64 tz = static_cast<f64>(to.y);
+  f64 cells[2] = {(ax * tx + az * tz) * wind_m_s * k_water_period_s / k_water_gust_along_m,
+                  (ax * tz - az * tx) * wind_m_s * k_water_period_s / k_water_gust_across_m};
+  const f64 most = static_cast<f64>(k_water_gust_lead_most);
+  const f64 larger = std::max(std::fabs(cells[0]), std::fabs(cells[1]));
+  if (larger > most) {
+    cells[0] *= most / larger;
+    cells[1] *= most / larger;
+  }
+  for (u32 i = 0; i < 2; ++i) {
+    const i32 rate = static_cast<i32>(std::floor(cells[i] + 0.5));
+    if (rate == lead.rate[i]) continue;
+    lead.base[i] = water_gust_repeat(lead.base[i] + static_cast<f64>(lead.rate[i] - rate) *
+                                                        (world_time_s / k_water_period_s));
+    lead.rate[i] = rate;
+  }
+}
+
+// The lead a body has at load: its own wind, straight down the field's axis from the clock's zero.
+inline WaterGustLead water_gust_lead_at_load(f64 wind_m_s, Vec2 axis) noexcept {
+  WaterGustLead lead;
+  water_gust_lead_to(lead, wind_m_s, axis, axis, 0.0);
+  return lead;
+}
+
+// The word of axis `i` (0 along, 1 across) at the world's time: the clock's whole periods are in
+// the base it writes, so the drift the shader makes of it goes through the clock's wrap unbroken.
+inline u32 water_gust_lead_word(const WaterGustLead& lead, u32 i, f64 world_time_s) noexcept {
+  const f64 periods = std::floor(world_time_s / k_water_period_s);
+  const f64 at = water_gust_repeat(lead.base[i] + static_cast<f64>(lead.rate[i]) * periods);
+  const u32 steps = static_cast<u32>(std::floor(at * k_water_gust_lead_steps + 0.5));
+  return (steps & k_water_gust_lead_mask) |
+         (static_cast<u32>(lead.rate[i] + k_water_gust_lead_zero) << k_water_gust_lead_shift);
+}
+
+// Gives a water material the paws of a led body: `word` has no cells, which is what tells the
+// shader to read the lead, and the lead is in the bits of `samplers_mr_normal` and
+// `samplers_occlusion_emissive`, which name the samplers of maps a water material never has.
+// Refused as `set_water_gusts` refuses, and for a word with cells or a material with such a map.
+inline constexpr u32 k_water_gust_lead_offset =
+    static_cast<u32>(offsetof(ResolveMaterial, samplers_mr_normal));
+static_assert(offsetof(ResolveMaterial, samplers_occlusion_emissive) ==
+              k_water_gust_lead_offset + sizeof(u32));
+inline bool set_water_gusts_led(ResolveMaterial& water, u32 word, const u32 (&lead)[2]) noexcept {
+  if ((word >> k_water_gust_cells_shift) != 0) return false;
+  if (water.metallic_roughness_texture != k_no_texture || water.normal_texture != k_no_texture ||
+      water.occlusion_texture != k_no_texture || water.emissive_texture != k_no_texture)
+    return false;
+  if (!set_water_gusts(water, word | (1u << k_water_gust_cells_shift))) return false;
+  water.uv_offset.z = std::bit_cast<f32>(word);
+  water.samplers_mr_normal = lead[0];
+  water.samplers_occlusion_emissive = lead[1];
   return true;
 }
 

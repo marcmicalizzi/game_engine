@@ -17,6 +17,7 @@
 #include <core/containers/vector.h>
 #include <core/math/math.h>
 #include <domain/gfx/water_flux.h>
+#include <domain/gfx/water_gust.h>
 #include <domain/gfx/water_spectrum.h>
 #include <domain/gfx/water_swash.h>
 #include <domain/gfx/wind.h>
@@ -106,6 +107,11 @@ struct WaterWindBody {
   u32 gust_cells = 1;
   f64 gust_intensity = 0.0;
   u32 gust_word = 0;
+  // W382 (`SceneWater::gusts_follow`): the paws' drift is led by the wind now. `gust_cells` is then
+  // 0, and the drift is here with the two words of it last written (`water_gusts_begin`).
+  bool gusts_follow = false;
+  gfx::WaterGustLead gust_lead{};
+  u32 gust_lead_words[2]{};
   gfx::WaterWave load_waves[gfx::k_water_waves]{};
   gfx::WaterSurface load_surface{};
   // What was last written: 0 the load's table, 1 a hand wind, 2 the scene's wind at `key_time`.
@@ -189,9 +195,19 @@ inline constexpr f64 k_water_wind_quantum_s = 10.0;
 // wind is set from its first frame (the hand tunable at launch) starts from that wind's fully
 // grown sea, the picture the hand wind always drew. `z0` is the scene's roughness, which sets how
 // much a forced gust adds (`gfx::wind_gust_factor`).
+//
+// **A body whose paws follow the wind** (`gusts_follow`; W382) is led after its redraw by the wind
+// it draws now, whichever kind that is, from this frame's `world_time_s` on: where the lead's words
+// moved, one copy of eight bytes, after every body's others. Under a wind that holds still they
+// move only when the water's clock wraps.
 void water_wind_frame(std::span<WaterWindBody> bodies, f64 sky_time_s,
                       Vector<WaterWindUpload>& uploads, const gfx::WindLive& live = {},
                       f64 world_time_s = 0.0, f64 z0 = 0.03);
+
+// Makes `b`, whose wind, direction, intensity and paws are set, a body whose paws follow the wind,
+// as its load's material has them (`water_material_spectrum`): the gust word without cells and the
+// lead of the load's wind. Nothing for a body with no paws.
+void water_gusts_begin(WaterWindBody& b) noexcept;
 
 // The trees' wind from the scene's (`GpuScene::flora_frame`): where it blows to and its gust at
 // the origin over `k_flora_wind_mean_m_s`. False when the scene has none. A live wind (W151) wins

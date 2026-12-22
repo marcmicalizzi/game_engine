@@ -342,6 +342,8 @@ struct ResolveMaterial {
   //   terrain layer  weight, porosity, rotation, mean height             `set_terrain_layer`
   //   water          amplitude, wavelength, chop, shore_m                `set_water_material`
   //   water, gusts   z's bits the gust word in the chop's place          `set_water_gusts`
+  //                  and, where that word has no cells, the two sampler
+  //                  words above the lead's bits (W382)                  `set_water_gusts_led`
   //   water, relief  x and y a channel's bed sigma and grain             `set_water_channel_relief`
   // and an entry that is no material's: a water body's depth map (`set_water_depth_map`: the map's
   // UV at the centre, the UV a metre, the depth's scale), a terrain record (its own fields). A
@@ -955,6 +957,8 @@ inline constexpr u32 k_material_water_open = 128u;
 //                 (`set_water_gusts`), shore_m
 //   normal_scale, occlusion_strength           the direction's x and z (read only with their maps)
 //   sampler                                    the seed (read only with a base colour texture)
+//   samplers_mr_normal, _occlusion_emissive    the lead of a gust word with no cells (W382;
+//                                              `set_water_gusts_led`; read only with their maps)
 //
 // and `k_material_water` in `flags`. The textures stay `k_no_texture`, the UV scale 1 and the UV
 // transform flag clear, so the UVs reach the branch as the mesh gave them: x the distance from the

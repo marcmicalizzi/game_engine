@@ -4,9 +4,10 @@
 // it is carried down the wind at the body's speed and wraps with the water's clock. The wind at a
 // pixel is the body's times 1 + I g; under the onset nothing is drawn there. The scene's reader
 // and the wind's redraw carry the switch (`renderer.water.gusts`, beside `renderer.water.ripples`)
-// into the table, the material's bit and its gust word. On a GPU, the resolve's reading of the
-// ripples' bit and of the word, held to the double mirror by a compute probe. Every case that needs
-// the switches sets them itself, so none depends on either's default.
+// into the table, the material's bit and its gust word. With `renderer.water.gusts_follow` (W382) a
+// wind that turns leads the pattern and moves no paw by more than its own travel. On a GPU, the
+// resolve's reading of the ripples' bit and of the word, held to the double mirror by a compute
+// probe. Every case that needs the switches sets them itself, so none depends on a default.
 #include <core/math/math.h>
 #include <domain/gfx/commands.h>
 #include <domain/gfx/device.h>
@@ -633,6 +634,390 @@ TEST_CASE("water gusts: a fresh wind draws the ripples' normal and widens its lo
   }
 }
 
+// ---- the paws led by the wind now (W382; water_gust.h, `WaterGustLead`) -------------------------
+
+namespace {
+
+gfx::WindLive live_wind(f64 mean_m_s, f64 to_deg) {
+  gfx::WindLive live;
+  live.set = true;
+  live.mean_m_s = mean_m_s;
+  live.to_deg = to_deg;
+  return live;
+}
+
+// A water material whose table was drawn with the ripples, which may have the paws.
+gfx::ResolveMaterial rippled_material(Vec2 axis, u32 seed) {
+  gfx::WaterShading shading;
+  shading.direction = axis;
+  shading.seed = seed;
+  gfx::ResolveMaterial m;
+  gfx::set_water_material(m, shading);
+  m.flags |= gfx::k_material_water_spectrum | gfx::k_material_water_capillary;
+  return m;
+}
+
+// A body whose paws follow the wind, as the GPU scene keeps it, over the material table its redraws
+// land in: the water material first and its table `k_water_waves_after_material` after it.
+struct LedBody {
+  std::vector<WaterWindBody> body;
+  std::vector<gfx::ResolveMaterial> table;
+  Vector<WaterWindUpload> uploads;
+  u32 leads = 0;  // the copies of the lead the last frame made
+
+  LedBody(f64 wind_m_s, Vec2 axis)
+      : body(1), table(gfx::k_water_waves_after_material + gfx::k_water_wave_entries) {
+    WaterWindBody& b = body[0];
+    b.fetch_m = 50.0;
+    b.seed = 5;
+    b.direction = axis;
+    b.load_wind_m_s = wind_m_s;
+    b.ripples = true;
+    b.gusts = true;
+    b.gust_intensity = 0.3;
+    gfx::WindDesc own;
+    own.kind = gfx::WindKind::fixed;
+    own.speed_m_s = wind_m_s;
+    b.grid = gfx::water_wind_range(own, b.fetch_m, true).grid;
+    gfx::water_spectrum(wind_m_s, b.fetch_m, axis, b.seed, b.load_waves, true, true);
+    b.entry_offset = u64{gfx::k_water_waves_after_material} * sizeof(gfx::ResolveMaterial);
+    water_gusts_begin(b);
+    table[0] = rippled_material(axis, b.seed);
+    gfx::set_water_spectrum(table[0], &table[gfx::k_water_waves_after_material], b.load_waves,
+                            true);
+    REQUIRE(gfx::set_water_gusts_led(table[0], b.gust_word, b.gust_lead_words));
+  }
+
+  // One frame at the world's time, its copies applied where they say.
+  void frame(const gfx::WindLive& live, f64 world_s) {
+    water_wind_frame(body, 0.0, uploads, live, world_s);
+    leads = 0;
+    for (const WaterWindUpload& up : uploads) {
+      REQUIRE_FALSE(up.surface);
+      REQUIRE(up.offset + up.bytes <= table.size() * sizeof(gfx::ResolveMaterial));
+      if (up.bytes == 8u) {
+        CHECK(up.offset == gfx::k_water_gust_lead_offset);
+        ++leads;
+      }
+      std::memcpy(reinterpret_cast<unsigned char*>(table.data()) + up.offset, up.data, up.bytes);
+    }
+  }
+
+  // The field a pixel at (x, z) reads out of the material, at the clock the shader is given.
+  f64 field(f64 x, f64 z, f64 world_s) const {
+    return water_ref::gust_of(table[0], x, z, static_cast<f64>(gfx::water_clock(world_s)), 0.0)
+        .field;
+  }
+};
+
+}  // namespace
+
+// **The lead** in numbers: 1 m/s is 128 cells of 8 m a clock period down the field's axis and 256
+// of 4 m across it, and backwards with the sign turned. A wind past what a rate holds keeps its
+// heading. A wind that turns half a period in leaves the drift where it was: 64 cells along, and
+// none across, a base of 128 that the new rate's 128 by then makes one whole repeat. The word is
+// the drift at the clock's last zero, in 1/1024 of a cell, under the rate plus 8,192.
+TEST_CASE("water gusts: a lead holds the wind's cells both ways and its drift") {
+  const Vec2 axis{1.0f, 0.0f};
+  const auto rates = [&](f64 wind_m_s, Vec2 to) {
+    gfx::WaterGustLead lead;
+    gfx::water_gust_lead_to(lead, wind_m_s, axis, to, 0.0);
+    CHECK(lead.base[0] == 0.0);
+    CHECK(lead.base[1] == 0.0);
+    return lead;
+  };
+  CHECK(rates(1.0, Vec2{1.0f, 0.0f}).rate[0] == 128);
+  CHECK(rates(1.0, Vec2{1.0f, 0.0f}).rate[1] == 0);
+  CHECK(rates(1.0, Vec2{0.0f, 1.0f}).rate[0] == 0);
+  CHECK(rates(1.0, Vec2{0.0f, 1.0f}).rate[1] == 256);
+  CHECK(rates(1.0, Vec2{-1.0f, 0.0f}).rate[0] == -128);
+  CHECK(rates(1.0, Vec2{0.0f, -1.0f}).rate[1] == -256);
+  const gfx::WaterGustLead held = rates(100.0, Vec2{0.6f, 0.8f});
+  CHECK(held.rate[1] == 8191);
+  CHECK(std::fabs(static_cast<f64>(held.rate[0]) - 0.375 * 8191.0) <= 1.0);  // 0.6/8 over 0.8/4
+
+  gfx::WaterGustLead lead = gfx::water_gust_lead_at_load(1.0, axis);
+  CHECK(gfx::water_gust_lead_word(lead, 0, 0.0) == ((128u + 8192u) << 18));
+  CHECK(gfx::water_gust_lead_word(lead, 1, 0.0) == (8192u << 18));
+  CHECK(gfx::water_gust_lead_word(lead, 0, 1023.0) == ((128u + 8192u) << 18));
+  CHECK(gfx::water_gust_lead_word(lead, 0, 1024.0) == (((128u + 8192u) << 18) | (128u * 1024u)));
+  CHECK(gfx::water_gust_lead_word(lead, 0, 2048.0) == ((128u + 8192u) << 18));  // round once
+  gfx::water_gust_lead_to(lead, 1.0, axis, Vec2{0.0f, 1.0f}, 512.0);
+  CHECK(lead.rate[0] == 0);
+  CHECK(lead.rate[1] == 256);
+  CHECK(lead.base[0] == 64.0);
+  CHECK(lead.base[1] == 128.0);
+  // Just under a whole repeat rounds to its start and not into the rate's bits.
+  lead.base[0] = 256.0 - 1e-6;
+  CHECK(gfx::water_gust_lead_word(lead, 0, 0.0) == (8192u << 18));
+}
+
+// **The led field repeats** every 256 cells both ways, so a drift kept within one repeat is the
+// drift: the same value a repeat on and a repeat back, and no step at the seam. Unled, the rows
+// across do not repeat.
+TEST_CASE("water gusts: the led field repeats every 256 cells both ways") {
+  constexpr u32 salt = 77u;
+  for (const f64 u : {-3.75, 0.25, 254.5}) {
+    for (const f64 v : {-1.5, 0.125, 255.75}) {
+      const f64 g = water_ref::gust_field(u, v, 256.0, salt, true);
+      CHECK(water_ref::gust_field(u + 256.0, v, 256.0, salt, true) == g);
+      CHECK(water_ref::gust_field(u, v + 256.0, 256.0, salt, true) == g);
+      CHECK(water_ref::gust_field(u, v - 512.0, 256.0, salt, true) == g);
+      CHECK(water_ref::gust_field(u, v + 256.0, 256.0, salt) !=
+            water_ref::gust_field(u, v, 256.0, salt));
+    }
+  }
+  constexpr f64 edge = 1e-7;
+  CHECK(std::fabs(water_ref::gust_field(2.3, 256.0 - edge, 256.0, salt, true) -
+                  water_ref::gust_field(2.3, edge, 256.0, salt, true)) <= 22.0 * 2.0 * edge);
+  CHECK(std::fabs(water_ref::gust_field(256.0 - edge, 2.3, 256.0, salt, true) -
+                  water_ref::gust_field(edge, 2.3, 256.0, salt, true)) <= 22.0 * 2.0 * edge);
+}
+
+// **Who may be led** (`set_water_gusts_led`): what may have the paws, with a word of no cells and
+// none of the maps whose samplers the lead's words name. A refusal changes no byte; an accepted one
+// the bit, the word and the two words, where the wind's redraw writes them.
+TEST_CASE("water gusts: only a material without maps takes the lead") {
+  const u32 word = gfx::water_gust_word(1.0, 0.3, 0u);
+  const u32 lead[2] = {((57u + 8192u) << 18) | 1234u, ((8192u - 31u) << 18) | 99u};
+  const Vec2 axis{1.0f, 0.0f};
+  const auto refused = [&](gfx::ResolveMaterial m, u32 with) {
+    const gfx::ResolveMaterial before = m;
+    CHECK_FALSE(gfx::set_water_gusts_led(m, with, lead));
+    CHECK(std::memcmp(&m, &before, sizeof(m)) == 0);
+  };
+  refused(rippled_material(axis, 3u), word_of(1.0, 0.3));  // a word with cells
+  gfx::ResolveMaterial plain = rippled_material(axis, 3u);
+  plain.flags &= ~gfx::k_material_water_capillary;
+  refused(plain, word);
+  gfx::ResolveMaterial channel = rippled_material(axis, 3u);
+  channel.flags |= gfx::k_material_water_channel;
+  refused(channel, word);
+  for (u32 map = 0; map < 4; ++map) {
+    gfx::ResolveMaterial m = rippled_material(axis, 3u);
+    if (map == 0) m.metallic_roughness_texture = 1u;
+    if (map == 1) m.normal_texture = 1u;
+    if (map == 2) m.occlusion_texture = 1u;
+    if (map == 3) m.emissive_texture = 1u;
+    refused(m, word);
+  }
+  gfx::ResolveMaterial m = rippled_material(axis, 3u);
+  gfx::ResolveMaterial want = m;
+  CHECK(gfx::set_water_gusts_led(m, word, lead));
+  want.flags |= gfx::k_material_water_gusts;
+  std::memcpy(reinterpret_cast<unsigned char*>(&want) + gfx::k_water_gust_word_offset, &word,
+              sizeof(word));
+  std::memcpy(reinterpret_cast<unsigned char*>(&want) + gfx::k_water_gust_lead_offset, lead,
+              sizeof(lead));
+  CHECK(std::memcmp(&m, &want, sizeof(m)) == 0);
+  const water_ref::Gust read = water_ref::gust_of(m, 3.0, 2.0, 7.0, 0.0);
+  const water_ref::Gust made = water_ref::gust_led(word, lead, 1.0, 0.0, 3u, 3.0, 2.0, 7.0, 0.0);
+  CHECK(read.on);
+  CHECK(read.field == made.field);
+  CHECK(read.share == made.share);
+}
+
+// **A wind that turns moves no paw by more than its own travel.** Four seconds at 60 frames a
+// second over the clock's wrap at 1,024 s, under a live wind that goes from 1 to 2 m/s and turns
+// 120 degrees: a point carried with the wind of each frame reads the same field in every frame, the
+// last one and the first alike, through the material the frames' copies land in. The bound is what
+// the words round. A drift is written to within 1/2048 of a cell, so two frames are 1/1024 apart; a
+// rate is within half a cell a period, so T seconds add T / 2048; and the clock is a float, within
+// 3.1e-5 s, which at the half cell a second that 2 m/s is across adds 1.6e-5 of a cell a frame.
+// Times 22, the field's steepest slope a cell both ways (the probe's case below). That is 0.065
+// after the four seconds, against a field of variance 1: most points that stood still are past it.
+TEST_CASE("water gusts: a wind that turns moves no paw by more than its own travel") {
+  constexpr u32 frames = 240;
+  constexpr u32 side = 8;
+  constexpr f64 step = 1.0 / 60.0;
+  const auto world_at = [](u32 f) { return 1022.0 + step * static_cast<f64>(f); };
+  const auto speed_at = [](u32 f) {
+    return 1.0 + static_cast<f64>(f) / static_cast<f64>(frames);
+  };
+  const auto to_at = [](u32 f) { return 30.0 + 0.5 * static_cast<f64>(f); };
+  const auto bound = [](f64 seconds) {
+    return 22.0 * (1.0 / 1024.0 + seconds / 2048.0 + 3.2e-5);
+  };
+  LedBody water(1.0, Vec2{0.8f, 0.6f});
+  std::vector<f64> first(side * side);
+  std::vector<f64> before(side * side);
+  f64 path_x = 0.0;
+  f64 path_z = 0.0;
+  u32 jumped = 0;
+  u32 strayed = 0;
+  u32 left_behind = 0;
+  u32 led = 0;
+  f64 worst = 0.0;
+  for (u32 f = 0; f <= frames; ++f) {
+    water.frame(live_wind(speed_at(f), to_at(f)), world_at(f));
+    led += water.leads;
+    for (u32 i = 0; i < side * side; ++i) {
+      const f64 x = 0.3 + 1.7 * static_cast<f64>(i % side);
+      const f64 z = -2.1 + 1.3 * static_cast<f64>(i / side);
+      const f64 here = water.field(x + path_x, z + path_z, world_at(f));
+      if (f == 0) {
+        first[i] = here;
+        before[i] = here;
+      }
+      if (!(std::fabs(here - before[i]) <= bound(step))) ++jumped;
+      if (!(std::fabs(here - first[i]) <= bound(step * static_cast<f64>(f)))) ++strayed;
+      worst = std::max(worst, std::fabs(here - first[i]));
+      before[i] = here;
+      if (f == frames && std::fabs(water.field(x, z, world_at(f)) - first[i]) >
+                             bound(step * static_cast<f64>(frames)))
+        ++left_behind;
+    }
+    const Vec2 to = gfx::wind_unit(to_at(f));
+    path_x += static_cast<f64>(to.x) * speed_at(f) * step;
+    path_z += static_cast<f64>(to.y) * speed_at(f) * step;
+  }
+  MESSAGE("carried with the wind the field moved by at most "
+          << worst << "; standing still it left " << left_behind << " of " << side * side);
+  CHECK(jumped == 0u);
+  CHECK(strayed == 0u);
+  CHECK(left_behind > side * side / 2);
+  CHECK(led > frames / 2);  // the wind moved, and the lead with it
+}
+
+// **A wind that holds still writes nothing**, and the drift is then the clock's: one copy when a
+// body meets the live wind, one where the clock wraps, and a clock taken back finds the words it
+// had. The load's own wind has none at all before a wrap. The same frames give the same bytes.
+TEST_CASE("water gusts: a steady wind leads the paws by the clock alone") {
+  const Vec2 axis{0.8f, 0.6f};
+  const gfx::WindLive steady = live_wind(1.5, 100.0);
+  LedBody water(1.0, axis);
+  water.frame(steady, 10.0);
+  CHECK(water.leads == 1u);
+  const u32 met[2] = {water.table[0].samplers_mr_normal,
+                      water.table[0].samplers_occlusion_emissive};
+  for (const f64 world_s : {11.0, 12.5, 500.25, 1023.9}) {
+    water.frame(steady, world_s);
+    CHECK(water.leads == 0u);
+  }
+  water.frame(steady, 1024.1);
+  CHECK(water.leads == 1u);
+  water.frame(steady, 1500.0);
+  CHECK(water.leads == 0u);
+  water.frame(steady, 500.0);
+  CHECK(water.leads == 1u);
+  CHECK(water.table[0].samplers_mr_normal == met[0]);
+  CHECK(water.table[0].samplers_occlusion_emissive == met[1]);
+
+  LedBody still(1.0, axis);
+  still.frame(gfx::WindLive{}, 5.0);
+  CHECK(still.leads == 0u);
+  still.frame(gfx::WindLive{}, 900.0);
+  CHECK(still.leads == 0u);
+
+  LedBody once(1.0, axis);
+  LedBody again(1.0, axis);
+  for (LedBody* body : {&once, &again})
+    for (u32 f = 0; f < 50; ++f) {
+      const f64 at = static_cast<f64>(f);
+      body->frame(live_wind(1.0 + 0.01 * at, 7.0 * at), 1000.0 + at);
+    }
+  CHECK(std::memcmp(once.table.data(), again.table.data(),
+                    once.table.size() * sizeof(gfx::ResolveMaterial)) == 0);
+}
+
+// **The memory goes the way the wind goes**: what a led body keeps at a place is e^-1 of the share
+// it had there a second ago, where that is more than the share now, under a wind across the field's
+// axis and against it as down it.
+TEST_CASE("water gusts: a led body remembers what was over the place a second ago") {
+  const Vec2 axis{1.0f, 0.0f};
+  const u32 word = gfx::water_gust_word(1.0, 0.5, 0u);
+  u32 remembered = 0;
+  for (const Vec2 to : {Vec2{1.0f, 0.0f}, Vec2{0.0f, 1.0f}, Vec2{-0.6f, 0.8f}}) {
+    gfx::WaterGustLead lead;
+    gfx::water_gust_lead_to(lead, 4.0, axis, to, 0.0);
+    const u32 words[2] = {gfx::water_gust_lead_word(lead, 0, 0.0),
+                          gfx::water_gust_lead_word(lead, 1, 0.0)};
+    for (u32 i = 0; i < 200; ++i) {
+      const f64 x = 1.9 * static_cast<f64>(i);
+      const auto at = [&](f64 t) {
+        return water_ref::gust_led(word, words, 1.0, 0.0, 5u, x, 0.7, t, 0.0);
+      };
+      const water_ref::Gust now = at(9.0);
+      f64 share2[2] = {0.0, 0.0};
+      f64 slope2 = 0.0;
+      water_ref::gust_ripples(1.0, 0.5, now.field, 0.0, share2[0], slope2);
+      water_ref::gust_ripples(1.0, 0.5, at(8.0).field, 0.0, share2[1], slope2);
+      const f64 left = std::exp(-1.0) * std::sqrt(share2[1]);
+      CHECK(now.share == doctest::Approx(std::max(std::sqrt(share2[0]), left)).epsilon(1e-6));
+      if (left > 1.01 * std::sqrt(share2[0])) ++remembered;
+    }
+  }
+  CHECK(remembered > 0u);
+}
+
+// **The reader and the follow switch** (`renderer.water.gusts_follow`): beside the gusts it takes
+// the word's cells out and puts the load's lead in, and moves nothing else; off, or without the
+// gusts, the material is byte for byte the one without it. The GPU scene's record of the body
+// starts from the same three words.
+TEST_CASE("water gusts: the follow switch reaches the material and only beside the gusts") {
+  test::TempDir tmp("water-gusts-follow");
+  const std::string path = tmp.file("pool.json");
+  REQUIRE(write_pool_scene(path, 1.0));
+  ScopedTunable ripples("renderer.water.ripples", "true");
+  ScopedTunable gusts("renderer.water.gusts", "false");
+  ScopedTunable follow("renderer.water.gusts_follow", "false");
+  struct Read {
+    SceneWater water;
+    gfx::ResolveMaterial material;
+    gfx::ResolveMaterial entries[gfx::k_water_wave_entries];
+  };
+  const auto read = [&](const char* gusts_on, const char* follow_on, Read& out) {
+    gusts.set(gusts_on);
+    follow.set(follow_on);
+    SceneDesc desc;
+    std::string error;
+    REQUIRE_MESSAGE(read_scene_file(path, desc, error), error);
+    u32 body = ~0u;
+    for (u32 i = 0; i < desc.mesh_info.size(); ++i)
+      if (desc.mesh_info[i].water.has_value()) body = i;
+    REQUIRE(body != ~0u);
+    out.water = *desc.mesh_info[body].water;
+    gfx::set_water_material(out.material, out.water.shading);
+    REQUIRE(water_material_spectrum(out.water, out.material, out.entries));
+  };
+  Read rippled;
+  Read alone;  // the follow switch without the gusts
+  Read held;
+  Read led;
+  read("false", "false", rippled);
+  read("false", "true", alone);
+  read("true", "false", held);
+  read("true", "true", led);
+  CHECK_FALSE(alone.water.gusts_follow);
+  CHECK(std::memcmp(&rippled.material, &alone.material, sizeof(alone.material)) == 0);
+  CHECK_FALSE(held.water.gusts_follow);
+  u32 word = 0;
+  std::memcpy(&word, &held.material.uv_offset.z, sizeof(word));
+  CHECK(word == word_of(1.0, static_cast<f64>(held.water.gust_intensity)));
+
+  CHECK(led.water.gusts_follow);
+  gfx::ResolveMaterial want = held.material;
+  word &= (1u << gfx::k_water_gust_cells_shift) - 1u;
+  std::memcpy(&want.uv_offset.z, &word, sizeof(word));
+  want.samplers_mr_normal = (128u + 8192u) << 18;
+  want.samplers_occlusion_emissive = 8192u << 18;
+  CHECK(std::memcmp(&led.material, &want, sizeof(want)) == 0);
+  CHECK(std::memcmp(led.entries, held.entries, sizeof(led.entries)) == 0);
+
+  WaterWindBody b;
+  b.load_wind_m_s = static_cast<f64>(led.water.wind_m_s);
+  b.direction = led.water.shading.direction;
+  b.gust_intensity = static_cast<f64>(led.water.gust_intensity);
+  water_gusts_begin(b);
+  CHECK_FALSE(b.gusts_follow);  // no paws, nothing to lead
+  b.gusts = true;
+  water_gusts_begin(b);
+  CHECK(b.gusts_follow);
+  CHECK(b.gust_word == word);
+  CHECK(b.gust_lead_words[0] == led.material.samplers_mr_normal);
+  CHECK(b.gust_lead_words[1] == led.material.samplers_occlusion_emissive);
+}
+
 // **The scene's reader** carries the switch to the body, its table, its material's bit and word,
 // and only beside the ripples: with them off the body, the material and the table are the bytes
 // they are with both off.
@@ -847,7 +1232,9 @@ TEST_CASE("water gusts: a live wind rewrites the word and never the pattern's ce
 // carrier's). The bits must show: somewhere two materials' normals differ, in the reference, by
 // more than twice the bound, so no one reading could pass for the other: the second from the first,
 // the third from the second, the fifth and the sixth each from the third, whose wind and intensity
-// they have and whose cells they do not. The fourth's lobe shows what its bands cannot hold.
+// they have and whose cells they do not. The fourth's lobe shows what its bands cannot hold. The
+// seventh and the eighth are led bodies' (W382): a wind across the axis with a drift both ways, and
+// one straight back whose drift crosses both seams, their place the drift's cells in P's stead.
 TEST_CASE("water gusts: the resolve reads the ripples' bit and the gust word as the mirror does") {
 #if __has_include(<shaders/gust_probe.spv.h>)
   gfx::Device device;
@@ -859,7 +1246,7 @@ TEST_CASE("water gusts: the resolve reads the ripples' bit and the gust word as 
   gfx::WaterShading shading;
   shading.direction = Vec2{0.8f, 0.6f};
   shading.seed = 3;
-  constexpr u32 materials = 6;
+  constexpr u32 materials = 8;
   constexpr u32 stride = gfx::k_water_waves_after_material + gfx::k_water_wave_entries;
   gfx::WaterWave waves[materials][gfx::k_water_waves];
   std::vector<gfx::ResolveMaterial> table(materials * stride);
@@ -869,7 +1256,12 @@ TEST_CASE("water gusts: the resolve reads the ripples' bit and the gust word as 
                                 word_of(1.0, 0.3),
                                 word_of(1.0, 0.3),
                                 gfx::water_gust_word(1.0, 0.3, 13),
-                                gfx::water_gust_word(1.0, 0.3, 4083)};
+                                gfx::water_gust_word(1.0, 0.3, 4083),
+                                gfx::water_gust_word(1.0, 0.3, 0),
+                                gfx::water_gust_word(1.0, 0.3, 0)};
+  constexpr u32 first_led = 6;
+  const gfx::WaterGustLead leads[materials - first_led] = {{{-57, 243}, {17.3, 200.6}},
+                                                           {{-128, 0}, {255.9, 0.05}}};
   CHECK((words[4] & 0x7f800000u) == 0u);
   CHECK((words[5] & 0x7fc00000u) == 0x7f800000u);
   for (u32 m = 0; m < materials; ++m) {
@@ -881,7 +1273,14 @@ TEST_CASE("water gusts: the resolve reads the ripples' bit and the gust word as 
     gfx::set_water_spectrum(table[m * stride],
                             &table[m * stride + gfx::k_water_waves_after_material], waves[m],
                             m > 0);
-    if (m > 1) REQUIRE(gfx::set_water_gusts(table[m * stride], words[m]));
+    if (m >= first_led) {
+      const gfx::WaterGustLead& lead = leads[m - first_led];
+      const u32 lead_words[2] = {gfx::water_gust_lead_word(lead, 0, 0.0),
+                                 gfx::water_gust_lead_word(lead, 1, 0.0)};
+      REQUIRE(gfx::set_water_gusts_led(table[m * stride], words[m], lead_words));
+    } else if (m > 1) {
+      REQUIRE(gfx::set_water_gusts(table[m * stride], words[m]));
+    }
     surfaces[m] = gfx::WaterSurface{};
     std::memcpy(surfaces[m].waves, waves[m], sizeof(waves[m]));
     surfaces[m].flags =
@@ -955,8 +1354,14 @@ TEST_CASE("water gusts: the resolve reads the ripples' bit and the gust word as 
     w.n[2] = n.z;
     w.bound = 1e-6;
     const f64 r = std::sqrt(x * x + z * z);
-    const f64 cells = static_cast<f64>(words[m] >> gfx::k_water_gust_cells_shift);
-    const f64 place = r / gfx::k_water_gust_across_m + cells * t / gfx::k_water_period_s;
+    f64 cells = static_cast<f64>(words[m] >> gfx::k_water_gust_cells_shift);
+    f64 start = 0.0;  // a led body's drift at the clock's zero, the larger of its two
+    if (m >= first_led) {
+      const gfx::WaterGustLead& lead = leads[m - first_led];
+      cells = static_cast<f64>(std::max(std::abs(lead.rate[0]), std::abs(lead.rate[1])));
+      start = std::max(lead.base[0], lead.base[1]);
+    }
+    const f64 place = r / gfx::k_water_gust_across_m + start + cells * t / gfx::k_water_period_s;
     const f64 g_bound = 22.0 * 8.0 * (place + 1.0) / 16777216.0;
     w.share_bound = std::max(w.share_bound, 0.5 * g_bound);
     w.slope2_bound = std::max(w.slope2_bound, 0.0122 * g_bound);
@@ -980,8 +1385,8 @@ TEST_CASE("water gusts: the resolve reads the ripples' bit and the gust word as 
   f64 capillary_shows = 0.0;  // the largest difference over the bound, material 1 from 0
   f64 paws_show = 0.0;        // and material 2 from 1
   f64 lobe_shows = 0.0;       // material 3's slope variance past its bands'
-  // And materials 4 and 5 from 2, over the larger of the two bounds.
-  f64 cells_show[2] = {0.0, 0.0};
+  // And materials 4 to 7 from 2, over the larger of the two bounds.
+  f64 cells_show[4] = {0.0, 0.0, 0.0, 0.0};
   const auto apart = [](const Want& a, const Want& b) {
     f64 most = 0.0;
     for (u32 c = 0; c < 3; ++c)
@@ -994,7 +1399,7 @@ TEST_CASE("water gusts: the resolve reads the ripples' bit and the gust word as 
     const Want gusty = want_at(2, i);
     capillary_shows = std::max(capillary_shows, apart(plain, capillary));
     paws_show = std::max(paws_show, apart(capillary, gusty));
-    for (u32 c = 0; c < 2; ++c)
+    for (u32 c = 0; c < 4; ++c)
       cells_show[c] = std::max(cells_show[c], apart(gusty, want_at(4 + c, i)));
     // The fourth's lobe over what its bands alone could give it: all of them, dropped whole.
     const Want thin = want_at(3, i);
@@ -1057,11 +1462,15 @@ TEST_CASE("water gusts: the resolve reads the ripples' bit and the gust word as 
   MESSAGE("over the bound: the ripples' bit " << capillary_shows << ", the paws " << paws_show
                                               << ", the denormal's cells " << cells_show[0]
                                               << ", the NaN's " << cells_show[1]
-                                              << "; the thin table's lobe " << lobe_shows);
+                                              << ", the leads " << cells_show[2] << " and "
+                                              << cells_show[3] << "; the thin table's lobe "
+                                              << lobe_shows);
   CHECK(capillary_shows > 2.0);
   CHECK(paws_show > 2.0);
   CHECK(cells_show[0] > 2.0);
   CHECK(cells_show[1] > 2.0);
+  CHECK(cells_show[2] > 2.0);
+  CHECK(cells_show[3] > 2.0);
   CHECK(lobe_shows > 2e-5);  // twice the lobe's own bound above
   gfx::destroy_compute_pipeline(device, pipeline);
   gfx::destroy_shader_module(device, module);

@@ -360,7 +360,41 @@ void water_wind_write(WaterWindBody& b, const gfx::WaterWave (&waves)[gfx::k_wat
   }
 }
 
+// **The paws go where the wind now goes** (W382; `gfx::WaterGustLead`): the drift is led by the
+// wind `b` draws now, whatever drew it, and the lead's two words go up where they moved, side by
+// side in the material the body's table belongs to.
+void water_gusts_follow(WaterWindBody& b, f64 world_time_s, Vector<WaterWindUpload>& uploads) {
+  constexpr u64 before = u64{gfx::k_water_waves_after_material} * sizeof(gfx::ResolveMaterial);
+  if (b.entry_offset == ~u64{0} || b.entry_offset < before) return;
+  gfx::WindSample wind{b.load_wind_m_s, b.direction};  // key 0: the load's own
+  if (b.key_kind != 0) {
+    const gfx::SeaState& sea = b.key_kind == 3 ? b.live_sea : b.drawn_sea;
+    wind = gfx::WindSample{sea.wind_m_s, sea.wind_to};
+  }
+  gfx::water_gust_lead_to(b.gust_lead, wind.speed_m_s, b.direction, wind.to, world_time_s);
+  const u32 words[2] = {gfx::water_gust_lead_word(b.gust_lead, 0, world_time_s),
+                        gfx::water_gust_lead_word(b.gust_lead, 1, world_time_s)};
+  if (words[0] == b.gust_lead_words[0] && words[1] == b.gust_lead_words[1]) return;
+  WaterWindUpload up;
+  up.surface = false;
+  up.offset = b.entry_offset - before + gfx::k_water_gust_lead_offset;
+  up.bytes = static_cast<u32>(sizeof(words));
+  std::memcpy(up.data, words, sizeof(words));
+  std::memcpy(b.gust_lead_words, words, sizeof(words));
+  uploads.push_back(up);
+}
+
 }  // namespace
+
+void water_gusts_begin(WaterWindBody& b) noexcept {
+  if (!b.gusts) return;
+  b.gusts_follow = true;
+  b.gust_cells = 0;
+  b.gust_word = body_gust_word(b, b.load_wind_m_s);
+  b.gust_lead = gfx::water_gust_lead_at_load(b.load_wind_m_s, b.direction);
+  for (u32 i = 0; i < 2; ++i)
+    b.gust_lead_words[i] = gfx::water_gust_lead_word(b.gust_lead, i, 0.0);
+}
 
 void water_wind_frame(std::span<WaterWindBody> bodies, f64 sky_time_s,
                       Vector<WaterWindUpload>& uploads, const gfx::WindLive& live, f64 world_time_s,
@@ -549,6 +583,8 @@ void water_wind_frame(std::span<WaterWindBody> bodies, f64 sky_time_s,
     }
     water_wind_write(b, waves, surface, uploads);
   }
+  for (WaterWindBody& b : bodies)
+    if (b.gusts_follow) water_gusts_follow(b, world_time_s, uploads);
 }
 
 const gfx::WindDesc& scene_wind_in_use(const gfx::WindDesc& wind, gfx::WindDesc& held) noexcept {
@@ -709,6 +745,7 @@ std::span<const WaterWindUpload> GpuScene::water_wind_frame(f64 sky_time_s,
       b.gust_intensity = static_cast<f64>(water.gust_intensity);
       b.gust_cells = gfx::water_gust_cells(b.load_wind_m_s);
       b.gust_word = body_gust_word(b, b.load_wind_m_s);
+      if (water.gusts_follow) water_gusts_begin(b);  // W382
       if (b.sky_swell) {
         b.train_to = water.swell_train_to;
       } else if (b.swell) {

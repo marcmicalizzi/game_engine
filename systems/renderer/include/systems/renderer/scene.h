@@ -273,6 +273,10 @@ struct SceneWater {
   // `ripples`; `gust_intensity` is the scene's turbulence intensity (`gfx::wind_turbulence`).
   bool gusts = false;
   f32 gust_intensity = 0.0f;
+  // W382: the paws drift with the wind now, its speed and its heading, and not the load's for good
+  // (`gfx::WaterGustLead`). The `renderer.water.gusts_follow` tunable's value when the scene was
+  // read, and never without `gusts`.
+  bool gusts_follow = false;
   // **The scene's wind** (gfx.md, "The water reads the wind"; W136): the body follows the scene's
   // wind
   // (`Sky.wind`; the body's `wind_follow`): its wind and direction are the scene's. A varying one's
