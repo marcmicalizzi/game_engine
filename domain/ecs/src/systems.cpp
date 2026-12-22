@@ -106,6 +106,19 @@ const char* first_undeclared(const ComponentRegistry& registry, const sim::Compo
 }  // namespace
 #endif
 
+bool admit_system(flecs::world& world, const sim::SystemDesc& desc) {
+  const char* const resource = sim::refused_resource(desc);
+  if (resource == nullptr) return true;
+  sim::RefusedSystem refused;
+  if (desc.name != nullptr) refused.system = desc.name;
+  refused.resource = resource;
+  systems(world).refuse(refused);
+  ENGINE_LOG_ERROR(log_ecs, "system refused: a resource it claims has no room in the registry",
+                   log::field("system", refused.system), log::field("resource", refused.resource),
+                   log::field("max", sim::k_max_resources));
+  return false;
+}
+
 u16 finish_system(flecs::world& world, const sim::SystemDesc& desc, flecs::entity_t system) {
 #if ENGINE_DEBUG
   const QueryAccess access = query_access(world, system);

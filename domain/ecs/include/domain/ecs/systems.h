@@ -30,6 +30,11 @@
 // what the check does add is that every declared resource id is one the registry handed out, which
 // catches a mask built from a stale constant instead of from `sim::resource_mask()`.
 //
+// **A claim the registry had no room for refuses the system, in every build.** The mask carries the
+// name (`sim::ResourceMask::refused`); `make` is then never called, nothing is built, the system
+// handed back is not valid, and `SystemRegistry::refused()` keeps both names for whoever runs the
+// world (roadmap T412).
+//
 // **What v1 does not check.** Relationship terms — `(Likes, *)`, `(ChildOf, parent)` — have no
 // place in `sim::ComponentMask`, which addresses plain components by index, so a pair term is
 // skipped. That is the same gap ADR-0028 leaves open around spatial relationships, and closing
@@ -77,14 +82,26 @@ class SystemRegistry {
   // Systems declared for one phase, in registration order.
   u16 count_in(TickPhase phase) const noexcept;
 
+  // The systems `register_system` turned away, in the order they were offered: none of them is in
+  // `all()`. A host looks here after its installs and runs nothing when it is not empty.
+  void refuse(const sim::RefusedSystem& system) { refused_.push_back(system); }
+  std::span<const sim::RefusedSystem> refused() const noexcept {
+    return {refused_.data(), refused_.size()};
+  }
+
  private:
   Vector<RegisteredSystem> systems_;
+  Vector<sim::RefusedSystem> refused_;
 };
 
 SystemRegistry& systems(flecs::world& world);
 const SystemRegistry* systems_if_present(const flecs::world& world) noexcept;
 
 namespace detail {
+
+// Whether a system may be built: false, logged as an error and kept in `SystemRegistry::refused()`,
+// when a resource it claims found no room in the registry.
+bool admit_system(flecs::world& world, const sim::SystemDesc& desc);
 
 // The non-template half of a registration: the record, and the debug check of the declared sets
 // against the built query's terms. Separate so the check exists once in the binary.
@@ -103,10 +120,12 @@ u16 finish_system(flecs::world& world, const sim::SystemDesc& desc, flecs::entit
 //               .each([](Position& p, const Velocity& v) { p.x += v.x; p.y += v.y; });
 //     });
 //
-// Returns the flecs system, so the caller can keep driving it as flecs' own object.
+// Returns the flecs system, so the caller can keep driving it as flecs' own object; one that is not
+// valid when the system was refused, with `make` never called.
 template <class Make>
 flecs::system register_system(SimWorld& sim, const sim::SystemDesc& desc, Make&& make) {
   flecs::world& world = sim.world();
+  if (!detail::admit_system(world, desc)) return flecs::system();
   const flecs::system system = make(world, sim.phase(desc.phase));
   detail::finish_system(world, desc, system);
   return system;
@@ -116,6 +135,7 @@ flecs::system register_system(SimWorld& sim, const sim::SystemDesc& desc, Make&&
 template <class Make>
 flecs::system register_system(flecs::world& world, flecs::entity phase, const sim::SystemDesc& desc,
                               Make&& make) {
+  if (!detail::admit_system(world, desc)) return flecs::system();
   const flecs::system system = make(world, phase);
   detail::finish_system(world, desc, system);
   return system;

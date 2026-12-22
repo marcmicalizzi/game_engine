@@ -1202,7 +1202,11 @@ bool live_water_load(const renderer::SceneData& data, const std::string& scene_p
       sim::SimSchedulerConfig config;
       config.hz = water_live::k_tick_hz;
       state->scheduler = std::make_unique<sim::SimScheduler>(config);
-      state->water.install(*state->scheduler);
+      if (state->water.install(*state->scheduler) == sim::k_no_system) {
+        if (error != nullptr)
+          *error = "live water: its tick was refused for want of a resource bit; the log names it";
+        return false;
+      }
       if (!renderer.add_frame_step(&record_step, &commit_step, state.get(), k_zone, error)) {
         if (error != nullptr) *error = "live water: " + *error;
         return false;

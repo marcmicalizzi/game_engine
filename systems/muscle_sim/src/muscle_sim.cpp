@@ -85,7 +85,7 @@ MuscleSimSystem::MuscleSimSystem(const PoseSource& poses, const MuscleSimConfig&
   model_.resize(config_.max_joints, Mat4::identity());
 }
 
-void MuscleSimSystem::install(ecs::SimWorld& sim) {
+bool MuscleSimSystem::install(ecs::SimWorld& sim) {
   flecs::world& world = sim.world();
   world_ = &world;
   // Seam 1: the components systems/muscle's schema declares, through the header schemac generated.
@@ -101,16 +101,20 @@ void MuscleSimSystem::install(ecs::SimWorld& sim) {
   desc_.determinism = sim::Determinism::Hashed;
   desc_.context = this;
   MuscleSimSystem* self = this;
-  ecs::register_system(sim, desc_, [self](flecs::world& w, flecs::entity phase) {
-    // Not multi-threaded: one pass over the whole store in slot order is the tick, which is what
-    // makes its bytes independent of the worker count and of the entity store's table order.
-    return w
-        .system<const muscle::LineActuatorSpec, const muscle::LineExcitation, muscle::LineOutput>(
-            "muscle_sim.tick")
-        .kind(phase)
-        .run([self](flecs::iter& it) { self->run(it); });
-  });
+  const flecs::system installed =
+      ecs::register_system(sim, desc_, [self](flecs::world& w, flecs::entity phase) {
+        // Not multi-threaded: one pass over the whole store in slot order is the tick, which is
+        // what makes its bytes independent of the worker count and of the entity store's table
+        // order.
+        return w
+            .system<const muscle::LineActuatorSpec, const muscle::LineExcitation,
+                    muscle::LineOutput>("muscle_sim.tick")
+            .kind(phase)
+            .run([self](flecs::iter& it) { self->run(it); });
+      });
+  if (!installed.is_valid()) return false;
   ENGINE_LOG_INFO(log_muscle_sim, "capability installed", log::field("capacity", config_.capacity));
+  return true;
 }
 
 sim::MaterializationHooks MuscleSimSystem::hooks() noexcept {

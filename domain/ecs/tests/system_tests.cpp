@@ -170,6 +170,59 @@ TEST_CASE("ecs: a declared resource survives registration and is not a query ter
   CHECK(row->desc.writes_resources.test(id));
 }
 
+// Roadmap T412. A registry of the case's own, so the process's keeps its room.
+TEST_CASE("ecs: a system claiming a resource with no room is not built") {
+  std::string names[sim::k_max_resources];  // before the registry, which keeps their pointers
+  sim::ResourceRegistry registry;
+  for (u32 i = 0; i < sim::k_max_resources; ++i) {
+    names[i] = "ecs.tests.room." + std::to_string(i);
+    REQUIRE(registry.id(names[i].c_str()) == i);
+  }
+  const char* const past[] = {"ecs.tests.past"};
+
+  SimWorld sim;
+  flecs::world& world = sim.world();
+  demo::register_ecs_demo_components(world);
+  world.entity().set<demo::Standing>(demo::Standing{});
+
+  sim::SystemDesc desc;
+  desc.name = "demo_refused";
+  desc.phase = TickPhase::Systems;
+  desc.writes = mask_of<demo::Standing>(world);
+  desc.writes_resources = registry.mask(past);
+  REQUIRE(desc.writes_resources.refused != nullptr);
+
+  u32 made = 0;
+  u32 visited = 0;
+  const auto make = [&made, &visited](flecs::world& w, flecs::entity phase) {
+    ++made;
+    return w.system<demo::Standing>("demo_refused").kind(phase).each([&visited](demo::Standing&) {
+      ++visited;
+    });
+  };
+  const usize before = systems(world).all().size();
+  CHECK_FALSE(register_system(sim, desc, make).is_valid());
+  CHECK_FALSE(register_system(world, sim.phase(TickPhase::Systems), desc, make).is_valid());
+  CHECK(made == 0);
+  CHECK(systems(world).all().size() == before);
+  REQUIRE(systems(world).refused().size() == 2);
+  CHECK(std::string(systems(world).refused()[0].system) == "demo_refused");
+  CHECK(std::string(systems(world).refused()[0].resource) == "ecs.tests.past");
+  sim.step();
+  CHECK(visited == 0);
+
+  // The same system with its claim whole is built and runs.
+  const char* const held[] = {"ecs.tests.room.0"};
+  desc.writes_resources = registry.mask(held);
+  // The registration check asks the process's registry about each bit, so the bit is one of its.
+  REQUIRE(sim::resource_mask("ecs.tests.demo_pool").refused == nullptr);
+  REQUIRE(sim::ResourceRegistry::global().name_of(0) != nullptr);
+  REQUIRE(register_system(sim, desc, make).is_valid());
+  CHECK(made == 1);
+  sim.step();
+  CHECK(visited == 1);
+}
+
 TEST_CASE("ecs: over-declaring is allowed and under-declaring is not") {
   SimWorld sim;
   flecs::world& world = sim.world();

@@ -158,6 +158,9 @@ class RuntimeWorld {
   u32 materialized() const noexcept { return driver_.live(); }
   const sim::MaterializeStats& driver_stats() const noexcept { return driver_.stats(); }
   const Vector<std::string>& systems() const noexcept { return systems_; }
+  // The systems its installs were refused, each with the resource that had no room; empty for a
+  // world that may run. One that is not empty is made and never run (`may_run`).
+  const std::string& refused() const noexcept { return refused_; }
   // A live entity's component, by the schema's name, as JSON; false without one.
   bool component_json(const Id128& id, std::string_view component, JsonValue& out);
 
@@ -261,8 +264,10 @@ class RuntimeWorld {
 
   static bool commit_writeback(void* context, const sim::WriteBackBatch& batch);
   void log_writeback(const sim::WriteBackBatch& batch, u32 patch);
+  void note_refused(std::span<const sim::RefusedSystem> rows);
 
   std::string session_;
+  std::string refused_;
   protocol::Session* session_ptr_ = nullptr;
   io::Vfs* vfs_ = nullptr;
   Vector<std::string> systems_;
@@ -415,9 +420,12 @@ RuntimeWorld::RuntimeWorld(std::string session_id, SimTick start_tick, GameTime 
   // And what an event did to a resident nothing holds reaches the document at the same flush.
   driver_.add_writeback_source(npc_.writeback_source());
 #endif
+  // Every install above answers here, whichever capability it is.
+  note_refused(ecs::systems(sim_.world()).refused());
 #endif
   driver_.set_writeback_sink(sim::WriteBackSink{this, &RuntimeWorld::commit_writeback});
   driver_.install_writeback();
+  note_refused(scheduler_.refused_systems());
 #if defined(ENGINE_HOST_ECS)
   tick_ = std::make_unique<ecs::ScheduledTick>(sim_, scheduler_);
   for (const ecs::RegisteredSystem& system : ecs::systems(sim_.world()).all())
@@ -452,6 +460,13 @@ void RuntimeWorld::step() {
 
 u32 RuntimeWorld::flush_writeback() {
   return driver_.flush_writeback(scheduler_.tick(), scheduler_.game_time());
+}
+
+void RuntimeWorld::note_refused(std::span<const sim::RefusedSystem> rows) {
+  for (const sim::RefusedSystem& row : rows) {
+    if (!refused_.empty()) refused_ += ", ";
+    refused_ += std::string(row.system) + " (" + row.resource + ")";
+  }
 }
 
 const char* RuntimeWorld::kind() const noexcept {
@@ -1875,6 +1890,17 @@ void fill_materialize(const sim::MaterializeReport& report, u8 tier,
   }
 }
 
+// Whether a world may run: false, naming the systems, when an install was refused one for want of a
+// resource bit. The world without them would answer every call and be wrong.
+bool may_run(const RuntimeWorld& world, protocol::RpcError& error) {
+  if (world.refused().empty()) return true;
+  error = protocol::make_error(
+      protocol::codes::k_unavailable,
+      "this world cannot run: the resource registry holds " + std::to_string(sim::k_max_resources) +
+          " names and had no room for what these systems claim: " + world.refused());
+  return false;
+}
+
 bool session_materialize(protocol::Context& ctx, const protocol::MaterializeParams& params,
                          protocol::MaterializeResult& out, protocol::RpcError& error) {
   protocol::Session* session = ctx.sessions->require(params.session, error);
@@ -1894,6 +1920,7 @@ bool session_materialize(protocol::Context& ctx, const protocol::MaterializePara
     return false;
   }
   RuntimeWorld* world = state->ops.world(params.session, *ctx.sessions, true);
+  if (!may_run(*world, error)) return false;
   world->bind(session, &ctx.sessions->vfs());
   fill_materialize(world->materialize(session->document(), scope), RuntimeWorld::tier(), out);
   ENGINE_LOG_INFO(log_ops, "materialize", log::field("session", params.session),
@@ -2202,6 +2229,7 @@ bool session_run_headless(protocol::Context& ctx, const protocol::RunHeadlessPar
   }
 
   RuntimeWorld* world = state->ops.world(params.session, *ctx.sessions, true);
+  if (!may_run(*world, error)) return false;
   world->bind(session, &ctx.sessions->vfs());
   world->set_writeback_every(params.write_back_every);
   // A streamed world (docs/subsystems/world.md) materializes the document a tile at a time round
@@ -2606,6 +2634,8 @@ bool session_load_game(protocol::Context& ctx, const protocol::LoadGameParams& p
   // A world at the save's clock: the tick and game time go on from where the save was taken.
   RuntimeWorld* world =
       state->ops.world_at(session_id, *ctx.sessions, manifest.tick, manifest.game_time_us);
+  protocol::RpcError cannot_run;
+  if (!may_run(*world, cannot_run)) return refuse(std::move(cannot_run));
   world->bind(session, &vfs);
   world->set_writeback_every(manifest.write_back_every);
   if (manifest.ring.has_value()) {

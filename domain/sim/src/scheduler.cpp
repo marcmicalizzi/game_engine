@@ -89,6 +89,11 @@ bool ComponentMask::intersects(const ComponentMask& other) const noexcept {
 }
 
 void ResourceMask::set(u32 resource) noexcept {
+  if (resource == k_invalid_resource) {
+    // The registry's refusal, handed on by its id alone. `ResourceRegistry::mask` knows the name.
+    if (refused == nullptr) refused = "(a name the resource registry refused)";
+    return;
+  }
   ENGINE_ASSERT(resource < k_max_resources, "ResourceMask: resource id out of range");
   if (resource >= k_max_resources) return;
   words[resource / 64u] |= (u64{1} << (resource % 64u));
@@ -137,13 +142,26 @@ u32 ResourceRegistry::id(const char* name) {
     // Counted and logged rather than aliased onto somebody else's bit: an aliased resource would
     // make the schedule quietly wrong, which is the one failure the declaration exists to prevent.
     ++overflowed_;
-    ENGINE_LOG_WARN(log_sim, "resource registry is full; this resource has no bit",
-                    log::field("resource", name != nullptr ? name : "(unnamed)"),
-                    log::field("max", k_max_resources));
+    ENGINE_LOG_ERROR(log_sim, "resource registry is full; this resource has no bit",
+                     log::field("resource", name != nullptr ? name : "(unnamed)"),
+                     log::field("max", k_max_resources));
     return k_invalid_resource;
   }
   names_.push_back(name);
   return names_.size() - 1u;
+}
+
+ResourceMask ResourceRegistry::mask(std::span<const char* const> names) {
+  ResourceMask claim;
+  for (const char* const name : names) {
+    const u32 resource = id(name);
+    if (resource != k_invalid_resource) {
+      claim.set(resource);
+    } else if (claim.refused == nullptr) {
+      claim.refused = name != nullptr ? name : "(unnamed)";
+    }
+  }
+  return claim;
 }
 
 ResourceRegistry& ResourceRegistry::global() noexcept {
@@ -228,6 +246,16 @@ SimScheduler::SimScheduler(const SimSchedulerConfig& config)
 }
 
 u16 SimScheduler::add_system(const SystemDesc& desc) {
+  if (const char* const resource = refused_resource(desc); resource != nullptr) {
+    RefusedSystem refused;
+    if (desc.name != nullptr) refused.system = desc.name;
+    refused.resource = resource;
+    refused_.push_back(refused);
+    ENGINE_LOG_ERROR(log_sim, "system refused: a resource it claims has no room in the registry",
+                     log::field("system", refused.system), log::field("resource", refused.resource),
+                     log::field("max", k_max_resources));
+    return k_no_system;
+  }
   ENGINE_VERIFY(systems_.size() < 0xFFFEu, "SimScheduler: too many systems");
   systems_.push_back(desc);
   schedule_dirty_ = true;
@@ -241,8 +269,7 @@ u32 SimScheduler::add_static_systems() {
   u32 added = 0;
   for (const SystemTable* table : tables) {
     for (const SystemDesc& desc : table->systems) {
-      add_system(desc);
-      ++added;
+      if (add_system(desc) != k_no_system) ++added;
     }
   }
   return added;
@@ -349,8 +376,9 @@ u64 SimScheduler::schedule_hash() const {
       hash = fnv1a(hash, &desc.batches, sizeof(desc.batches));
       hash = fnv1a(hash, &desc.reads, sizeof(desc.reads));
       hash = fnv1a(hash, &desc.writes, sizeof(desc.writes));
-      hash = fnv1a(hash, &desc.reads_resources, sizeof(desc.reads_resources));
-      hash = fnv1a(hash, &desc.writes_resources, sizeof(desc.writes_resources));
+      // The bits alone: a claim's other field is a pointer, and null for every system in the table.
+      hash = fnv1a(hash, desc.reads_resources.words, sizeof(desc.reads_resources.words));
+      hash = fnv1a(hash, desc.writes_resources.words, sizeof(desc.writes_resources.words));
       // The tiers decide whether the system runs under a given mask, so two registrations that
       // differ only in them do not produce the same tick.
       hash = fnv1a(hash, &desc.tiers, sizeof(desc.tiers));

@@ -40,13 +40,16 @@ ENGINE_EXPECT_SIZE(48, 8, TierInput);
 // The scheduler's registration tables.
 ENGINE_EXPECT_SIZE(1, 1, TickPhase);
 ENGINE_EXPECT_SIZE(32, 8, ComponentMask);
-ENGINE_EXPECT_SIZE(8, 8, ResourceMask);
+// 16 and not 8: the name a claim could not get a bit for, carried to where its system is refused
+// (roadmap T412). A process holds two per system.
+ENGINE_EXPECT_SIZE(16, 8, ResourceMask);
 ENGINE_EXPECT_SIZE(8, 4, Batch);
 ENGINE_EXPECT_SIZE(40, 8, SystemContext);
-// 136 and not 120: the two `ResourceMask`s that let a system declare data outside the ECS. A
-// descriptor is one row per system in a table read when the schedule is built and never in a tick,
-// so sixteen bytes there buy an ordering the schedule could not otherwise express.
-ENGINE_EXPECT_SIZE(136, 8, SystemDesc);
+// 152 and not 120: the two `ResourceMask`s that let a system declare data outside the ECS, each
+// with the name it was refused. A descriptor is one row per system, its masks read when the
+// schedule is built and never in a tick, so the bytes buy an ordering the schedule could not
+// otherwise express and a claim that cannot go missing.
+ENGINE_EXPECT_SIZE(152, 8, SystemDesc);
 ENGINE_EXPECT_SIZE(4, 2, ScheduleEntry);
 ENGINE_EXPECT_SIZE(8, 8, EntityHandle);
 // 48 and not 40: the record's entity is the `Id128` that survived the store (ADR-0028 seam 3), not

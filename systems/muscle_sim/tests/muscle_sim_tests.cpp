@@ -99,7 +99,7 @@ struct World {
 
   explicit World(u32 workers) {
     world::register_world_components(sim.world());
-    muscles.install(sim);
+    REQUIRE(muscles.install(sim));
     scheduler.add_hooks(records.hooks());
     scheduler.add_hooks(muscles.hooks());
     doc::Document d;
@@ -263,4 +263,20 @@ TEST_CASE("muscle_sim: a saved actuator restored into another world ticks the sa
     tb.step();
     REQUIRE(hash_world(a) == hash_world(b));
   }
+}
+
+// Roadmap T412: the pose source's claim found no room in the resource registry, so the tick is not
+// installed and the install says so.
+TEST_CASE("muscle_sim: a pose source whose resource has no room fails the install") {
+  test::TwoBoneSource poses;
+  PoseSource source = poses.source();
+  source.reads_resources.set(sim::k_invalid_resource);  // what a full registry answers
+  REQUIRE(source.reads_resources.refused != nullptr);
+  ecs::SimWorld sim;
+  world::register_world_components(sim.world());
+  MuscleSimSystem muscles{source, MuscleSimConfig{16, 8}};
+  CHECK_FALSE(muscles.install(sim));
+  CHECK(ecs::systems(sim.world()).count_in(sim::TickPhase::Physics) == 0);
+  REQUIRE(ecs::systems(sim.world()).refused().size() == 1);
+  CHECK(std::string(ecs::systems(sim.world()).refused()[0].system) == "muscle_sim.tick");
 }

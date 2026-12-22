@@ -3,6 +3,7 @@
 
 #include <core/containers/vector.h>
 #include <core/jobs/job_system.h>
+#include <core/log/log.h>
 #include <domain/sim/scheduler.h>
 
 #include <doctest/doctest.h>
@@ -734,6 +735,127 @@ TEST_CASE("scheduler: the resource registry interns by name and states its cap")
   CHECK_FALSE(mask.intersects(other));
   other.set(0);
   CHECK(mask.intersects(other));
+}
+
+// Roadmap T412. A registry of the case's own, so the process's keeps its room.
+TEST_CASE("scheduler: a system claiming a resource with no room is refused by name") {
+  std::string names[k_max_resources];  // before the registry, which keeps their pointers
+  ResourceRegistry registry;
+  for (u32 i = 0; i < k_max_resources; ++i) {
+    names[i] = "sim.tests.room." + std::to_string(i);
+    REQUIRE(registry.id(names[i].c_str()) == i);
+  }
+
+  // Past the room: the claim names the first resource refused and keeps the bits that had room.
+  const char* const mixed[] = {"sim.tests.room.3", "sim.tests.past", "sim.tests.past.too"};
+  const ResourceMask past = registry.mask(mixed);
+  REQUIRE(past.refused != nullptr);
+  CHECK(std::string(past.refused) == "sim.tests.past");
+  CHECK(past.test(3));
+  CHECK(registry.overflowed() == 2);
+  CHECK(registry.size() == k_max_resources);
+  CHECK(registry.find("sim.tests.past") == k_invalid_resource);
+  // The refusal handed on by its id alone is a refusal too, and claims no bit.
+  ResourceMask by_id;
+  by_id.set(registry.id("sim.tests.past"));
+  CHECK(by_id.refused != nullptr);
+  CHECK_FALSE(by_id.any());
+  // A name that already has its bit still answers in a full registry.
+  const char* const held[] = {"sim.tests.room.3"};
+  const ResourceMask whole = registry.mask(held);
+  CHECK(whole.refused == nullptr);
+  CHECK(whole.test(3));
+
+  Trace trace;
+  SystemStub stubs[3] = {{&trace}, {&trace}, {&trace}};
+  SystemDesc kept = describe("kept", TickPhase::Systems, {}, {}, stubs[0]);
+  kept.writes_resources = whole;
+  SystemDesc writer = describe("writer", TickPhase::Systems, {}, {}, stubs[1]);
+  writer.writes_resources = past;
+  SystemDesc reader = describe("reader", TickPhase::Systems, {}, {}, stubs[2]);
+  reader.reads_resources = past;
+
+  SimScheduler scheduler;
+  // Nothing that can leave the case stands between adding the sink and removing it.
+  log::RingSink ring(16);
+  log::add_sink(&ring);
+  const u16 kept_index = scheduler.add_system(kept);
+  const u16 writer_index = scheduler.add_system(writer);
+  const u16 reader_index = scheduler.add_system(reader);
+  log::remove_sink(&ring);
+
+  REQUIRE(kept_index == 0);
+  CHECK(writer_index == k_no_system);
+  CHECK(reader_index == k_no_system);
+  CHECK(scheduler.system_count() == 1);
+  REQUIRE(scheduler.refused_systems().size() == 2);
+  CHECK(std::string(scheduler.refused_systems()[0].system) == "writer");
+  CHECK(std::string(scheduler.refused_systems()[0].resource) == "sim.tests.past");
+  CHECK(std::string(scheduler.refused_systems()[1].system) == "reader");
+
+  // Each refusal is one error naming the system and the resource.
+  std::string said;
+  ring.for_each(0, [&said](const log::RingSink::Entry& entry) {
+    if (entry.level != log::Level::Error) return;
+    for (const log::Field& field : entry.fields) {
+      if (field.kind == log::Field::Kind::String) said += std::string(field.string()) + ";";
+    }
+  });
+  CHECK(said == "writer;sim.tests.past;reader;sim.tests.past;");
+
+  scheduler.step();
+  CHECK(stubs[0].batches_seen == 1);
+  CHECK(stubs[1].batches_seen == 0);
+  CHECK(stubs[2].batches_seen == 0);
+}
+
+// The other half of T412: with room nothing moved, the schedule's identity included. The hash is
+// worked out here from the bytes it is defined over, so no number is pinned.
+TEST_CASE("scheduler: a claim with room is its bits and hashes as eight bytes") {
+  ResourceRegistry registry;
+  const char* const names[] = {"sim.tests.a", "sim.tests.b", "sim.tests.a"};
+  const ResourceMask claim = registry.mask(names);
+  CHECK(registry.size() == 2);
+  CHECK(registry.overflowed() == 0);
+  ResourceMask by_hand;
+  by_hand.set(0);
+  by_hand.set(1);
+  CHECK(claim == by_hand);
+  CHECK(claim.words[0] == 3u);
+
+  Trace trace;
+  SystemStub stub{&trace};
+  SystemDesc desc = describe("claims", TickPhase::Input, {}, {}, stub);
+  desc.reads_resources = claim;
+  SimScheduler scheduler;
+  REQUIRE(scheduler.add_system(desc) == 0);
+  CHECK(scheduler.refused_systems().empty());
+
+  u64 hash = 1469598103934665603ull;
+  const auto bytes = [&hash](const void* data, usize size) {
+    const auto* at = static_cast<const u8*>(data);
+    for (usize i = 0; i < size; ++i) {
+      hash ^= static_cast<u64>(at[i]);
+      hash *= 1099511628211ull;
+    }
+  };
+  const u64 read_bits = 3;
+  const u64 written_bits = 0;
+  const u16 wave = 0;
+  for (u32 phase = 0; phase < k_phase_count; ++phase) {
+    const char* name = phase_name(static_cast<TickPhase>(phase));
+    bytes(name, std::strlen(name));
+    if (static_cast<TickPhase>(phase) != TickPhase::Input) continue;
+    bytes("claims", 6);
+    bytes(&wave, sizeof(wave));
+    bytes(&desc.batches, sizeof(desc.batches));
+    bytes(&desc.reads, sizeof(desc.reads));
+    bytes(&desc.writes, sizeof(desc.writes));
+    bytes(&read_bits, sizeof(read_bits));
+    bytes(&written_bits, sizeof(written_bits));
+    bytes(&desc.tiers, sizeof(desc.tiers));
+  }
+  CHECK(scheduler.schedule_hash() == hash);
 }
 
 TEST_CASE("scheduler: the component mask is 256 wide and says so") {

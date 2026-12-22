@@ -702,7 +702,10 @@ bool attach_instances(AnimatedScene& scene, const renderer::SceneDesc& desc,
                       std::string& error) {
   scene.lod = options.lod;
   scene.lod_scale = options.lod_scale;
-  scene.system.install(scene.sim);
+  if (!scene.system.install(scene.sim)) {
+    error = "animation: a system was refused for want of a resource bit; the log names both";
+    return false;
+  }
   const u32 count = data.instances.size();
   scene.entities.resize(count, Id128{});
   scene.runs.resize(count, renderer::InstanceJoints{});

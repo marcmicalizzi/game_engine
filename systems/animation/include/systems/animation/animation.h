@@ -163,8 +163,9 @@ class AnimationSystem {
   // Registers this capability's components with the world (ADR-0028 seam 1, through the header
   // schemac generated) and its three systems with the engine's descriptor (seam 2). Call once per
   // world, outside a tick — `ecs::register_system` creates flecs systems and a world flecs has
-  // made readonly for the pipeline cannot have one created in it.
-  void install(ecs::SimWorld& sim);
+  // made readonly for the pipeline cannot have one created in it. False when a system was refused
+  // for want of a resource bit (`ecs::SystemRegistry::refused`): do not run this world.
+  bool install(ecs::SimWorld& sim);
 
   // The materialization contract of [03 §3.4] as a row for `sim::SimScheduler::add_hooks`: this
   // is how tier changes computed by `sim::TierAssignment` reach the capability.

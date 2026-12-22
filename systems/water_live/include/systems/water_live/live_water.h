@@ -345,7 +345,8 @@ class LiveWater {
 
   // ---- the ticks ------------------------------------------------------------------------------
 
-  /// Installs `water_live.ticks` (`Derived`, `PostPhysics`) in `scheduler`; its index.
+  /// Installs `water_live.ticks` (`Derived`, `PostPhysics`) in `scheduler`; its index, or
+  /// `sim::k_no_system` when the scheduler refused it, and the water then owes no tick.
   u16 install(sim::SimScheduler& scheduler);
   /// The world rate the host published for the ticks it steps next (ADR-0056).
   void set_world_rate(f64 rate) noexcept { world_rate_ = rate; }

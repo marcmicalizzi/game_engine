@@ -135,8 +135,9 @@ class MuscleSimSystem {
   ENGINE_NON_COPYABLE(MuscleSimSystem);
 
   /// Registers the line actuator's components with the world (ADR-0028 seam 1) and the tick with
-  /// the engine's descriptor (seam 2). Once per world, outside a tick.
-  void install(ecs::SimWorld& sim);
+  /// the engine's descriptor (seam 2). Once per world, outside a tick. False when the tick was
+  /// refused for want of a resource bit (`ecs::SystemRegistry::refused`): no actuator would tick.
+  bool install(ecs::SimWorld& sim);
 
   /// The materialization hooks row for `sim::SimScheduler::add_hooks`, registered **after** the
   /// entity store's (`ecs::RecordMaterializer`), which makes the entity and writes the authored

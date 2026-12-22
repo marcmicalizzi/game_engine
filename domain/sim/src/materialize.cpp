@@ -73,7 +73,7 @@ Materializer::~Materializer() = default;
 
 // ---- write-back as a system in the scheduler's table ------------------------------------------
 
-void Materializer::install_writeback() {
+bool Materializer::install_writeback() {
   SystemDesc desc;
   desc.name = "sim.write_back";
   desc.phase = TickPhase::Persist;
@@ -83,7 +83,7 @@ void Materializer::install_writeback() {
   desc.determinism = Determinism::Hashed;
   desc.context = this;
   desc.tick = &Materializer::writeback_tick;
-  scheduler_->add_system(desc);
+  return scheduler_->add_system(desc) != k_no_system;
 }
 
 void Materializer::writeback_tick(SystemContext& context, Batch) {

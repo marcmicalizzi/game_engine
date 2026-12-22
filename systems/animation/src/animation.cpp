@@ -154,7 +154,7 @@ AnimationSystem::AnimationSystem(Library& clips, const AnimationConfig& config) 
   if (config.reserve_joints != 0) poses_.reserve(config.reserve_joints);
 }
 
-void AnimationSystem::install(ecs::SimWorld& sim) {
+bool AnimationSystem::install(ecs::SimWorld& sim) {
   flecs::world& world = sim.world();
   world_ = &world;
 
@@ -286,9 +286,17 @@ void AnimationSystem::install(ecs::SimWorld& sim) {
         .run([this](flecs::iter& it) { build_skinning_matrices(it); });
   });
 
+  // A resource with no room leaves out the systems that claim it and not the others, so what is
+  // registered then advances players nothing samples. The entity store keeps the names of those
+  // left out; what the caller needs is that this world is not one to run.
+  for (const sim::SystemDesc& desc : descs_) {
+    if (sim::refused_resource(desc) != nullptr) return false;
+  }
+
   ENGINE_LOG_INFO(log_animation, "capability installed",
                   log::field("skeletons", library_->skeleton_count()),
                   log::field("clips", library_->clip_count()));
+  return true;
 }
 
 // ---- the tick ----------------------------------------------------------------------------------

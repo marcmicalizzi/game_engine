@@ -138,8 +138,9 @@ class AudioSystem {
   ENGINE_NON_COPYABLE(AudioSystem);
 
   // Registers the components (ADR-0028 seam 1), the private state and its `With` rule, and the
-  // emitter system (seam 2). Once per world, outside a tick.
-  void install(ecs::SimWorld& sim);
+  // emitter system (seam 2). Once per world, outside a tick. False when the system was refused for
+  // want of a resource bit (`ecs::SystemRegistry::refused`): no emitter would sound.
+  bool install(ecs::SimWorld& sim);
 
   const AudioSystemStats& stats() const noexcept { return stats_; }
   const sim::SystemDesc& desc() const noexcept { return desc_; }

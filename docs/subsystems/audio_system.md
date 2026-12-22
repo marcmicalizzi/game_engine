@@ -49,7 +49,7 @@ An emitter past its `max_distance` from the listener holds **no voice**: tier 3,
 
 ## The tick
 
-`audio.emitters` runs in `EventsOut` — after gameplay and physics have moved everything this tick, as the tick's output to the world outside it — single-threaded, because the mixer's controlling half is single-producer. Its `sim::SystemDesc` reads `AudioEmitter` and `AudioListener`, writes `EmitterVoice`, and writes the resource `audio.mixer`, so a second system that drives the same mixer (a music director, a footstep system) is ordered against this one by the schedule rather than by luck. One listener is expected; with several, the lowest entity id is used and the rest are counted.
+`audio.emitters` runs in `EventsOut` — after gameplay and physics have moved everything this tick, as the tick's output to the world outside it — single-threaded, because the mixer's controlling half is single-producer. Its `sim::SystemDesc` reads `AudioEmitter` and `AudioListener`, writes `EmitterVoice`, and writes the resource `audio.mixer`, so a second system that drives the same mixer (a music director, a footstep system) is ordered against this one by the schedule rather than by luck. `install` is false, and nothing sounds, when that resource found no room in the registry ([sim](sim.md), "Named resources"). One listener is expected; with several, the lowest entity id is used and the rest are counted.
 
 ## Invariants
 

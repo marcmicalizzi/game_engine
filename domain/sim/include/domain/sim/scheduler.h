@@ -93,15 +93,24 @@ struct ComponentMask {
 // **64, one word, for the same reason components get 256**: the conflict test runs once per pair of
 // systems in a phase when the schedule is built, and one `and` is the whole of it. Resources are
 // per *capability* and not per type, so 64 is a different order of magnitude from the component
-// count, and the cap is stated, asserted and cheap to raise
-// ([ADR-0017](../../../docs/adr/0017-no-hidden-limits.md)).
+// count, and the cap is stated, cheap to raise and never passed in silence: the system that claims
+// a name past it is refused (`ResourceMask::refused`,
+// [ADR-0017](../../../docs/adr/0017-no-hidden-limits.md)).
 inline constexpr u32 k_resource_mask_words = 1;
 inline constexpr u32 k_max_resources = k_resource_mask_words * 64;
 inline constexpr u32 k_invalid_resource = 0xFFFF'FFFFu;
 
 struct ResourceMask {
   u64 words[k_resource_mask_words] = {};
+  // The first name of this claim the registry had no room for; null when every name has its bit. A
+  // mask with a bit missing is no smaller claim but a wrong one: the schedule would put two systems
+  // that share the resource in one wave. So the claim carries its own refusal to the place the
+  // system is added, `SimScheduler::add_system` or `ecs::register_system`, and both leave the
+  // system out, in every build (roadmap T412). An answer and not an abort, because a mask may be
+  // built during static initialization and its system is added long after.
+  const char* refused = nullptr;
 
+  // `k_invalid_resource`, the registry's answer to a name with no room, marks the claim refused.
   void set(u32 resource) noexcept;
   bool test(u32 resource) const noexcept;
   bool any() const noexcept;
@@ -123,15 +132,19 @@ struct ResourceMask {
 // convention `SystemDesc::name` already has.
 class ResourceRegistry {
  public:
-  // The id for this name, registering it if it is new. `k_invalid_resource` past the cap.
+  // The id for this name, registering it if it is new. `k_invalid_resource` past the cap, with the
+  // name logged as an error.
   u32 id(const char* name);
+  // The mask naming these resources, registering any that are new. Past the cap it carries the
+  // first name that found no room (`ResourceMask::refused`) and the bits of those that did.
+  ResourceMask mask(std::span<const char* const> names);
   // The id for this name, or `k_invalid_resource`; registers nothing.
   u32 find(const char* name) const noexcept;
   // The name an id was registered under, or nullptr: what a diagnostic prints, and what an assert
   // uses to tell a real id from a stale one.
   const char* name_of(u32 resource) const noexcept;
   u32 size() const noexcept { return names_.size(); }
-  // Names refused because the cap was reached. Non-zero means the schedule is under-declared.
+  // Times a name was refused because the cap was reached.
   u32 overflowed() const noexcept { return overflowed_; }
 
   static ResourceRegistry& global() noexcept;
@@ -145,16 +158,13 @@ class ResourceRegistry {
 u32 resource_id(const char* name);
 
 // The mask naming these resources, registering any that are new. One call per system at install
-// time: `desc.writes_resources = sim::resource_mask("animation.pose_pool");`
+// time: `desc.writes_resources = sim::resource_mask("animation.pose_pool");`. The caller has
+// nothing to check: a name with no room travels in the mask, and the system that holds it is not
+// added.
 template <class First, class... Rest>
 ResourceMask resource_mask(First first, Rest... rest) {
   const char* const names[] = {first, rest...};
-  ResourceMask mask;
-  for (const char* name : names) {
-    const u32 id = resource_id(name);
-    if (id != k_invalid_resource) mask.set(id);
-  }
-  return mask;
+  return ResourceRegistry::global().mask(names);
 }
 
 // ADR-0010's two stances, declared per system and recorded on the docs page.
@@ -201,6 +211,20 @@ struct SystemDesc {
   void (*begin_tick)(SystemContext&) = nullptr;
   void (*tick)(SystemContext&, Batch) = nullptr;
   void (*end_tick)(SystemContext&) = nullptr;
+};
+
+// The resource a descriptor claims that found no room in the registry, or null when its claims are
+// whole. What both doors into a tick ask before they take a system.
+inline const char* refused_resource(const SystemDesc& desc) noexcept {
+  return desc.reads_resources.refused != nullptr ? desc.reads_resources.refused
+                                                 : desc.writes_resources.refused;
+}
+
+// A system left out of a tick, and the resource name that had no room: the strings the installer
+// gave, which outlive both by the registry's rule, and never null.
+struct RefusedSystem {
+  const char* system = "(unnamed)";
+  const char* resource = "(unnamed)";
 };
 
 // ---- the static registration table (ADR-0027, "The registration table") -----------------------
@@ -421,11 +445,19 @@ class SimScheduler {
 
   // Returns the system's index, which is also the `system` id a periodic or a summarizer uses:
   // one number identifies a system to the tick, to the wheel and to the fast-forward path.
+  // `k_no_system`, and nothing added, when a resource it claims found no room in the registry: run
+  // with that claim missing it could share a wave with what it must not. Logged as an error naming
+  // both, and kept in `refused_systems()`.
   u16 add_system(const SystemDesc& desc);
   // Adds every system of the static registration table (`static_system_tables()`), in its order,
-  // and returns how many. Once per scheduler: a second call adds nothing and returns 0, since the
-  // same table twice would run every system twice.
+  // and returns how many it added. Once per scheduler: a second call adds nothing and returns 0,
+  // since the same table twice would run every system twice.
   u32 add_static_systems();
+  // The systems `add_system` refused, in the order they were offered. A host that means to run what
+  // it installed looks here once, after its installs, and runs nothing when it is not empty.
+  std::span<const RefusedSystem> refused_systems() const noexcept {
+    return {refused_.data(), refused_.size()};
+  }
   u16 system_count() const noexcept { return static_cast<u16>(systems_.size()); }
   const SystemDesc& system(u16 index) const noexcept { return systems_[index]; }
 
@@ -524,6 +556,7 @@ class SimScheduler {
   void run_wave(TickPhase phase, u16 wave, u32 first, u32 count);
 
   Vector<SystemDesc> systems_;
+  Vector<RefusedSystem> refused_;
   Vector<MaterializationHooks> hooks_;
 
   // Mutable because the schedule is a cache of a pure function of `systems_`, and asking for it

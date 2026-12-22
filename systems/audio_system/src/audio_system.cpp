@@ -123,7 +123,7 @@ AudioSystem::~AudioSystem() {
   }
 }
 
-void AudioSystem::install(ecs::SimWorld& sim) {
+bool AudioSystem::install(ecs::SimWorld& sim) {
   flecs::world& world = sim.world();
   world_ = &world;
   frames_per_tick_ = static_cast<f64>(k_sample_rate) / static_cast<f64>(sim.clock().hz());
@@ -151,16 +151,19 @@ void AudioSystem::install(ecs::SimWorld& sim) {
   desc_.tiers = 0x0Fu;  // every tier: the LOD policy is inside, per emitter (lod_tier)
   desc_.determinism = sim::Determinism::Derived;
   desc_.context = this;
-  ecs::register_system(sim, desc_, [this](flecs::world& w, flecs::entity phase) {
-    // Not multi-threaded: the mixer's controlling half is single-producer.
-    return w.system<const AudioEmitter, EmitterVoice>("audio.emitters")
-        .kind(phase)
-        .run([this](flecs::iter& it) { tick(it); });
-  });
+  const flecs::system emitters =
+      ecs::register_system(sim, desc_, [this](flecs::world& w, flecs::entity phase) {
+        // Not multi-threaded: the mixer's controlling half is single-producer.
+        return w.system<const AudioEmitter, EmitterVoice>("audio.emitters")
+            .kind(phase)
+            .run([this](flecs::iter& it) { tick(it); });
+      });
+  if (!emitters.is_valid()) return false;
 
   ENGINE_LOG_INFO(log_audio_system, "capability installed",
                   log::field("voices", mixer_->voice_count()),
                   log::field("layout", layout_name(mixer_->layout())));
+  return true;
 }
 
 AudioSystem::WorldListener AudioSystem::current_listener(u32& count) {

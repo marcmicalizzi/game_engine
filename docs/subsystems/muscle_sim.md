@@ -16,7 +16,7 @@
 
 ## The tick
 
-`muscle_sim.tick`, one `sim::SystemDesc` registered with `ecs::register_system` in `TickPhase::Physics`, reads `LineActuatorSpec` and `LineExcitation`, writes `LineOutput`, declares the pose source's resources (`animation.pose_pool`), and is **not** multi-threaded: one pass in slot order is the tick.
+`muscle_sim.tick`, one `sim::SystemDesc` registered with `ecs::register_system` in `TickPhase::Physics`, reads `LineActuatorSpec` and `LineExcitation`, writes `LineOutput`, declares the pose source's resources (`animation.pose_pool`), and is **not** multi-threaded: one pass in slot order is the tick. `install` is false, and nothing ticks, when that resource found no room in the registry ([sim](sim.md), "Named resources"; `muscle_sim_tests.cpp`).
 
 1. **Gather**: every actuator's excitation, character (its `ChildOf` parent) and output row into its slot, resolving a route not yet resolved by bone name through the pose source.
 2. **Route**: per slot in order, the routed length at the tick's end from the character's model-space joint transforms, composed once for consecutive actuators of one character (a character's muscles materialize together, so they hold consecutive slots).

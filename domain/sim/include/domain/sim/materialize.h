@@ -303,8 +303,10 @@ class Materializer {
 
   // Registers the write-back as a system in the scheduler's table, at `TickPhase::Persist` — the
   // declared phase (03 §3.5's persistence flush) — so it runs after every other phase of the tick
-  // has written what it writes. Call once, before the first `step()`.
-  void install_writeback();
+  // has written what it writes. Call once, before the first `step()`. False when the scheduler
+  // refused it (`SimScheduler::refused_systems`): nothing the world changes would reach the
+  // document.
+  bool install_writeback();
 
   // Materializes `scope` of `document` into the world: creates what is new, updates what changed,
   // dematerializes what went. The first call, and any call the change feed cannot answer, is a full
