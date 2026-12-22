@@ -261,6 +261,7 @@ function Invoke-Build {
       $buildArgs += @('--target') + $targets
     }
   }
+  $started = [DateTime]::UtcNow
   $built = Invoke-CMakeBuild $buildArgs
   if ($built.Code -eq 0) { return }
   # A corrupt object at the link (LNK1236; docs/ci/local-linux.md, "A corrupt object at the link"):
@@ -276,13 +277,20 @@ function Invoke-Build {
       throw "build failed ($($built.Code))"
     }
   }
-  # Read before anything is built again: the next link writes these images and their .ilk anew.
-  $links = Get-LinkResult $built.Lines
-  $images = @(Get-RefusedImage $links)
+  # Read before anything is built again: the next link writes these images and their .ilk anew. It is
+  # a report, so a fault in it is said and the repair goes on.
+  $links = $null
+  $images = @()
+  $linkCommand = { param($target) & $ninja -C $BuildDir -t commands -s $target 2>$null }
+  try {
+    $links = Get-LinkResult $built.Lines
+    $images = @(Get-RefusedImage $links $linkCommand $started)
+  }
+  catch { Write-Host "build: the refused links were not read: $($_.Exception.Message)" -ForegroundColor Yellow }
   # The refused files are moved aside, not deleted: they are the evidence (T377). Every LNK1236
-  # object read so far was well formed; an LNK1107 library came out short twice while free commit
-  # fell from 53 to 29 GB (2026-11-14) and linked at parallel level 4 with 38 GB free, so the line
-  # says the free commit and the rebuild runs at a quarter of the cores, at most 4.
+  # object read so far was well formed; a library was refused twice with LNK1107 (cannot read at ...)
+  # while free commit fell from 53 to 29 GB (2026-11-14) and linked at parallel level 4 with 38 GB
+  # free, so the line says the free commit and the rebuild runs at a quarter of the cores, at most 4.
   $kept = Join-Path $BuildDir ("lnk1236/{0:yyyyMMdd-HHmmss}" -f (Get-Date))
   $free = ''
   if ($IsWin) {
@@ -307,15 +315,23 @@ function Invoke-Build {
   finally { $env:CCACHE_RECACHE = $recache }
   $found = Write-RepairFinding -Repairs $repairs -KeptDir $kept -Links $links -Images $images -Query $query -FreeCommit $free
   if ($rebuilt.Code -ne 0) { throw "build failed ($($rebuilt.Code))" }
+  $started = [DateTime]::UtcNow
   $again = Invoke-CMakeBuild $buildArgs
   if ($again.Code -eq 0) { return }
   # Refused again (T377). An object another link has just taken is not bad bytes, so the refused
-  # links run once more, alone and one at a time, and then the build. Anything else fails here.
-  $lone = Get-LoneLinkRetry -Lines $again.Lines -Earlier $built.Lines -Rebuilt @($repairs | ForEach-Object { $_.Target }) -Query $query
-  $secondLinks = Get-LinkResult $again.Lines
-  $second = [ordered]@{
-    refused = @(Get-RefusedImage $secondLinks); running = @($secondLinks.Beside); elsewhere = @($lone.Elsewhere)
-    decision = $lone.Reason; linked_alone = $null
+  # links run once more, alone and one at a time, and then the build. Anything else fails here, a
+  # fault in reading the output too.
+  try {
+    $lone = Get-LoneLinkRetry -Lines $again.Lines -Earlier $built.Lines -Rebuilt @($repairs | ForEach-Object { $_.Target }) -Query $query
+    $secondLinks = Get-LinkResult $again.Lines
+    $second = [ordered]@{
+      refused = @(Get-RefusedImage $secondLinks $linkCommand $started); running = @($secondLinks.Beside); elsewhere = @($lone.Elsewhere)
+      decision = $lone.Reason; linked_alone = $null
+    }
+  }
+  catch {
+    Write-Host "build: the second refusal was not read: $($_.Exception.Message)" -ForegroundColor Yellow
+    throw "build failed ($($again.Code))"
   }
   if ($lone.Targets.Count -eq 0) {
     Save-RepairFinding $kept $found $second
@@ -332,32 +348,39 @@ function Invoke-Build {
   if ($last.Code -ne 0) { throw "build failed ($($last.Code))" }
 }
 
-# The outputs whose links were refused, and whether each still has its image and its .ilk: a refused
-# link that leaves neither is followed by a full link, whatever the object holds (T377).
-function Get-RefusedImage($result) {
+# The outputs whose links were refused, and for each whether its image and its .ilk are still there (a
+# link that finds either gone is a full one, whatever the object holds), whether its command asks for
+# a whole link, and whether it had linked in this tree before the build that began at -Since, which
+# its PDB's creation time says: a refused whole link or first link is not the incremental state's
+# doing (T377; docs/ci/local-linux.md, "A corrupt object at the link").
+function Get-RefusedImage($result, [scriptblock]$CommandOf, [DateTime]$Since) {
   foreach ($refusal in $result.Refused) {
     $image = Join-Path $BuildDir $refusal.Output
+    $symbols = [System.IO.FileInfo]::new([System.IO.Path]::ChangeExtension($image, '.pdb'))
     [ordered]@{
       output = $refusal.Output; named = $refusal.Named
       image_left = Test-Path -LiteralPath $image
       ilk_left = Test-Path -LiteralPath ([System.IO.Path]::ChangeExtension($image, '.ilk'))
+      whole_link = Test-WholeLink @(& $CommandOf $refusal.Output)
+      linked_before = $symbols.Exists -and $symbols.CreationTimeUtc -lt $Since
     }
   }
 }
 
 # What a repair found: a line for each kept object, one for the links, and found.json beside the
 # kept files (docs/ci/local-linux.md, "A corrupt object at the link"). Returns what it wrote, or
-# $null; it never fails a build.
+# $null; it never fails a build. -Links is $null when the build's output could not be read.
 function Write-RepairFinding([object[]]$Repairs, [string]$KeptDir, $Links, [object[]]$Images, [scriptblock]$Query, [string]$FreeCommit) {
   try {
     $objects = foreach ($repair in $Repairs) {
       foreach ($path in $repair.Objects) {
         $streams = New-Object System.Collections.Generic.List[System.IO.Stream]
-        # The kept object, its kept library and the object compiled again: each opened if it is there.
+        # The kept object, its kept library and the object compiled again: each opened if it is there,
+        # and shared whole, so that reading one keeps no compiler, archiver or linker from it.
         $open = {
           param($file)
           if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return $null }
-          $stream = [System.IO.File]::OpenRead($file)
+          $stream = [System.IO.FileStream]::new($file, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]'ReadWrite, Delete')
           $streams.Add($stream)
           return $stream
         }
@@ -373,13 +396,14 @@ function Write-RepairFinding([object[]]$Repairs, [string]$KeptDir, $Links, [obje
         finally { foreach ($opened in $streams) { $opened.Dispose() } }
       }
     }
-    $running = foreach ($repair in $Repairs) {
+    $running = foreach ($repair in $(if ($null -ne $Links) { $Repairs })) {
       $users = @(ConvertFrom-NinjaQueryOutput @(& $Query $repair.Target) | ForEach-Object { ConvertTo-NinjaPath $_ })
       [ordered]@{ file = $repair.Target; links = @($Links.Beside | Where-Object { $_ -in $users }) }
     }
     foreach ($image in $Images) {
-      Write-Host ("build: refused in {0}: its image was {1} and its .ilk {2}" -f $image.output,
-                  $(if ($image.image_left) { 'left' } else { 'gone' }), $(if ($image.ilk_left) { 'left' } else { 'gone' })) -ForegroundColor Yellow
+      Write-Host ("build: refused in {0}: its image was {1} and its .ilk {2}{3}{4}" -f $image.output,
+                  $(if ($image.image_left) { 'left' } else { 'gone' }), $(if ($image.ilk_left) { 'left' } else { 'gone' }),
+                  $(if ($image.whole_link) { '; a whole link' }), $(if (-not $image.linked_before) { '; its first link in this tree' })) -ForegroundColor Yellow
     }
     foreach ($entry in $running) {
       Write-Host "build: links of $($entry.file) running when the first was refused: $(if ($entry.links.Count) { $entry.links -join ', ' } else { 'none' })" -ForegroundColor Yellow

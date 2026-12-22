@@ -611,7 +611,8 @@ says the sizes and the free commit. An LNK1236 on an object the graph does not s
 
 **The repair says what it found** (T377): for each kept object its size, section count and whether
 every table lies inside the file, whether its library held the same bytes, and where the object
-compiled again first differs; for each refused link whether its image and `.ilk` were left; and
+compiled again first differs; for each refused link whether its image and `.ilk` were left, whether
+it was a whole link (`/INCREMENTAL:NO`), and whether the image had linked before in this tree; and
 which links of that library were running at the first refusal (Ninja starts nothing after a
 failure, so they are the ones that finish after it). It is printed and kept as `found.json` beside
 the files. **A second refusal is linked once more alone**, `--parallel 1`, when another link has
@@ -620,35 +621,33 @@ time; otherwise, or on a third refusal, it fails. The parsing, the byte reading 
 pure (`tools/lib/CompilerCache.psm1`), tested in `tools.linux_build`. Keeping the output means
 `cmake --build` writes to a pipe, so Ninja prints each step on its own line.
 
-**The likely cause is the incremental link's own state, not the object** (T377). Read on 2026-12-22,
-from what eight repairs between 2026-11-21 and 2026-12-21 kept in four build trees:
+**The likely cause is the incremental link's own state, not the object** (T377, not proved). Nine
+objects kept by eight repairs between 2026-11-21 and 2026-12-21 are all whole, each the same bytes
+as its library's member, and all in libraries linked `/WHOLEARCHIVE`
+([what was refused, and the causes ranked](../experiments/link-refusals.md)). A refused link seems
+to leave no image, which would make the next link of it a full one. So the change is not at fault,
+and the repair may itself bring the next refusal: a library archived again is linked again,
+incrementally, into every image that uses it.
 
-- **Every kept object is whole.** Nine objects (seven sources, six libraries), 0.5 to 3.8 MB, 344
-  to 7,362 sections, none `/bigobj`: every section, relocation, symbol and string table lies inside
-  the file, and the library's member is the object byte for byte. The one compiled again from an
-  unchanged tree (2026-12-21) differs in two bytes of its time stamp. No short write, then, and no bad cache entry.
-- **No writer was near.** On 2026-12-21 the library was twelve minutes old at the first refusal, and
-  at the second, 20 s after it was archived again, eight links were reading it and seven took it.
-- **Not debug alone, nor one or two objects.** One of the eight was `msvc-release`, and so was the
-  gate's of 2026-11-14. Both presets link their tests `/debug /INCREMENTAL`; a release app is
-  `/INCREMENTAL:NO`, and none is known to have been refused.
-- **What the nine share** is a library linked `/WHOLEARCHIVE` (a fifth of the tree's library objects
-  are in one) and an object put in its place less than an hour before.
-- **A refused link leaves no image, so the next link of it is a full one, and no image is known to
-  be refused twice running.** Of 1,287 executables in eight debug and release trees, all built since
-  November, thirteen have a creation time later than their tree's first link: ten within two minutes
-  of a repair, one at the link after the second refusal of 2026-12-21, and two apps on the night they
-  became `/INCREMENTAL:NO`.
-- **Clearing the `.ilk` files alone ended it once**, when compiling the objects again had not, in a
-  tree with no compiler cache ([the sward's build notes](../experiments/grass-sward.md)).
+**Reading `found.json`**, whose `refused` lists the images of the first refusal and `second` those of
+the one after the repair:
 
-Microsoft documents no cause for LNK1236; for an older linker it records `/WHOLEARCHIVE` with
-incremental linking failing, as another error ([LNK1000](https://learn.microsoft.com/en-us/previous-versions/troubleshoot/visualstudio/cpp/language-compilers/lnk1000-error-wholearchive-switch)).
-A read that fails under load is not excluded: tests linked `/INCREMENTAL:NO` for some weeks, or a
-refusal repeated from a saved image and `.ilk`, would tell the two apart. So the repair may cause
-the next refusal: a library archived again is linked again, incrementally, into every image that
-uses it. LNK1107, seen on one library, is a separate fault and unexplained. Earlier looks (T140)
-found one Ninja edge an object and nothing wrong in the cache's statistics.
+- `image_left` or `ilk_left` false: the next link of that image is a full one, so its passing
+  (`linked_alone`) says nothing about the cause.
+- `image_left` and `linked_alone` both true: evidence against the incremental state.
+- `whole_link` true, or `linked_before` false: there was no incremental state to blame, and the
+  likely cause above is wrong for that refusal. `whole_link` is `null` when the command did not say.
+- `problem` not empty, or `same_as_object` false: the object or its library was damaged after all,
+  which no kept one has been.
+
+Any of the last three is news: keep the folder and write it on that page, with the images' names.
+
+**LNK1123 is not recognised or repaired** (2026-11-02). Two MSVC links stopped that day on a single
+object, with LNK1236 or LNK1123: `engine_ruins_impl.lib(synthetic_blocks.cpp.obj)` in the gate's
+`msvc-debug`, and an object of `systems/muscle`'s tests in an `msvc-no-ecs` tree. It was laid on the
+compiler cache at the time, with no bytes read. What was done by hand still holds for a refusal the
+script does not repair: delete that one `.obj` under `build/<preset>/` and build again, which linked
+in a minute; never a clean build.
 
 #### `build -Affected`
 

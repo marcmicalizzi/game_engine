@@ -920,6 +920,20 @@ Test-That 'and one that did differ says where, and that its library held a short
   -not $f.member.same_as_object -and -not $f.only_time_stamp -and $f.first_difference -eq 100 -and $f.bytes_different -eq 8 -and
     (Format-KeptObject 'two.cpp.obj' $f) -match 'its library held others: 102 B, 2 sections, section 1''s data ends past the file; .*8 bytes different, the first at 100$'
 }
+Test-That 'a library cut short inside the refused member is not the same bytes, and says that it was cut' {
+  $cutLibrary = [byte[]]$library[0..477]   # the member's 130 bytes begin at 378, so 100 of them are left
+  $f = Compare-KeptObject (New-ByteStream $whole) (New-ByteStream $cutLibrary) 'two.cpp.obj' $null
+  $d = Compare-StreamBytes (New-ByteStream $whole) 0 (New-ByteStream $cutLibrary) 378 130 4
+  -not $f.member.same_as_object -and $f.member.bytes -eq 130 -and $f.member.problem -eq 'its member runs past the library''s end' -and
+    $null -eq $f.member.compiled -and $f.object.problem -eq '' -and $d.First -eq 100 -and $d.FirstPastStamp -eq 100 -and $d.Different -eq 1 -and
+    (Format-KeptObject 'two.cpp.obj' $f) -match 'its library held others: 130 B, 0 sections, its member runs past the library''s end; not compiled again$'
+}
+Test-That 'a link command is whole when its last incremental switch says so, and unknown when it has none' {
+  $line = 'cmd.exe /C "cd . && cmake.exe -E vs_link_exe -- link.exe /nologo a.obj /out:a.exe /debug /INCREMENTAL /subsystem:console'
+  (Test-WholeLink @($line)) -eq $false -and (Test-WholeLink @('cl.exe /c a.cpp', "$line /INCREMENTAL:NO a.lib""", '')) -eq $true -and
+    (Test-WholeLink @("$line /INCREMENTAL:NO /INCREMENTAL")) -eq $false -and
+    $null -eq (Test-WholeLink @('link.exe /nologo /out:x\INCREMENTAL.exe')) -and $null -eq (Test-WholeLink @())
+}
 Test-That 'an object linked directly and not compiled again says only what it is' {
   $f = Compare-KeptObject (New-ByteStream $whole) $null 'two.cpp.obj' $null
   $null -eq $f.member -and $null -eq $f.again -and
@@ -930,6 +944,11 @@ Test-That 'tools/dev.ps1 build reads the refused images before it moves anything
   $dev.IndexOf('Get-RefusedImage $links') -gt 0 -and $dev.IndexOf('Get-RefusedImage $links') -lt $dev.IndexOf('Move-Item -LiteralPath $from') -and
     $dev -match "'--parallel', '1', '--target'\) \+ \`$lone\.Targets" -and $dev -match "'found\.json'" -and
     $dev -match 'Get-LoneLinkRetry -Lines \$again\.Lines -Earlier \$built\.Lines'
+}
+Test-That 'and no reading of a refusal can stop the repair or keep a file from the linker' {
+  $dev = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'dev.ps1')
+  $dev -match 'try \{\s+\$links = Get-LinkResult \$built\.Lines' -and $dev -match 'try \{\s+\$lone = Get-LoneLinkRetry' -and
+    $dev -match '\[System\.IO\.FileShare\]''ReadWrite, Delete''' -and $dev -notmatch 'File\]::OpenRead'
 }
 
 # --- the GPU server's trees: remote-build.ps1 -Prune -Stale (tools/lib/RemoteTrees.psm1) ---------------

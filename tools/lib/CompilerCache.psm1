@@ -473,6 +473,16 @@ function Get-LoneLinkRetry {
   return [pscustomobject]@{ Targets = $outputs; Elsewhere = @($elsewhere.Keys); Reason = 'the same object has just linked elsewhere' }
 }
 
+# Whether a link command is a whole link, from what `ninja -t commands -s <image>` prints: $true when
+# the last incremental switch on its last line is `/INCREMENTAL:NO` (the linker takes the last), $false
+# when it is another, $null when the line has none. The linker's own default is not guessed.
+function Test-WholeLink([string[]]$Lines) {
+  $command = "$(@($Lines | Where-Object { "$_".Trim() }) | Select-Object -Last 1)"
+  $switches = [regex]::Matches($command, '(?i)(?<=^|[\s"])[/-]INCREMENTAL(:\w+)?(?=$|[\s"])')
+  if ($switches.Count -eq 0) { return $null }
+  return $switches[$switches.Count - 1].Groups[1].Value -ieq ':NO'
+}
+
 # Up to -Count bytes of a stream from an offset: fewer only where the stream ends.
 function Read-StreamBytes([System.IO.Stream]$Stream, [long]$Offset, [int]$Count) {
   $bytes = [byte[]]::new($Count)
@@ -499,7 +509,9 @@ function Read-StreamBytes([System.IO.Stream]$Stream, [long]$Offset, [int]$Count)
 function Read-CoffFacts([System.IO.Stream]$Stream, [long]$Offset = 0, [long]$Size = -1) {
   if ($Size -lt 0) { $Size = $Stream.Length - $Offset }
   $facts = [pscustomobject]@{ Size = $Size; Sections = 0L; BigObject = $false; Stamp = [uint32]0; StampAt = 4; Problem = '' }
-  $head = Read-StreamBytes $Stream $Offset ([int][Math]::Min(56, [Math]::Max(0, $Size)))
+  # A library cut short inside this member: its stated size is there and its bytes are not.
+  if ($Offset + $Size -gt $Stream.Length) { $facts.Problem = 'its member runs past the library''s end'; return $facts }
+  $head =Read-StreamBytes $Stream $Offset ([int][Math]::Min(56, [Math]::Max(0, $Size)))
   $big = $head.Length -ge 4 -and [BitConverter]::ToUInt16($head, 0) -eq 0 -and [BitConverter]::ToUInt16($head, 2) -eq 0xffff
   if ($head.Length -lt $(if ($big) { 56 } else { 20 })) { $facts.Problem = 'shorter than a COFF header'; return $facts }
   if ($big) {
@@ -571,7 +583,8 @@ function Find-LibraryMember([System.IO.Stream]$Stream, [string]$Leaf) {
 }
 
 # Where -Count bytes of two streams differ: First and FirstPastStamp (the first outside the four
-# bytes at -StampAt), -1 for nowhere, and Different, a count that stops at 4,096 (Stopped).
+# bytes at -StampAt), -1 for nowhere, and Different, a count that stops at 4,096 (Stopped). A stream
+# that ends before the other differs where it ends, counted once: nothing after it is compared.
 function Compare-StreamBytes([System.IO.Stream]$One, [long]$OneAt, [System.IO.Stream]$Two, [long]$TwoAt, [long]$Count, [long]$StampAt = -1) {
   $result = [pscustomobject]@{ First = -1L; FirstPastStamp = -1L; Different = 0; Stopped = $false }
   for ($at = 0L; $at -lt $Count -and -not $result.Stopped; $at += 65536) {
@@ -588,12 +601,21 @@ function Compare-StreamBytes([System.IO.Stream]$One, [long]$OneAt, [System.IO.St
       $result.Different++
       if ($result.Different -ge 4096) { $result.Stopped = $true; break }
     }
+    if ($x.Length -ne $y.Length -and -not $result.Stopped) {
+      if ($result.First -lt 0) { $result.First = $at + $shared }
+      if ($result.FirstPastStamp -lt 0) { $result.FirstPastStamp = $at + $shared }
+      $result.Different++
+      break
+    }
   }
   return $result
 }
 
+# compiled is $null where the header was not read, or holds no time.
 function ConvertTo-ObjectEntry($Facts) {
-  $compiled = [DateTimeOffset]::FromUnixTimeSeconds([long]$Facts.Stamp).UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture)
+  $compiled = if ($Facts.Stamp -ne 0) {
+    [DateTimeOffset]::FromUnixTimeSeconds([long]$Facts.Stamp).UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture)
+  }
   return [ordered]@{ bytes = $Facts.Size; sections = $Facts.Sections; compiled = $compiled; problem = $Facts.Problem }
 }
 
@@ -648,4 +670,4 @@ Export-ModuleMember -Function Get-CheckoutKind, ConvertFrom-CcacheVersion, Find-
   Test-CcacheReconfigure, Read-CachedLauncher, Find-CorruptObjectError, ConvertFrom-NinjaQueryInput, Resolve-LinkedLibrary,
   Get-CorruptObjectRepair, Get-ShaderCachePlan, Get-ShaderCacheConfigureArgs, Test-ShaderCacheReconfigure,
   Read-CachedShaderCacheDir, ConvertTo-NinjaPath, ConvertFrom-NinjaQueryOutput, Get-LinkResult, Get-LoneLinkRetry,
-  Read-CoffFacts, Find-LibraryMember, Compare-StreamBytes, Compare-KeptObject, Format-KeptObject
+  Test-WholeLink, Read-CoffFacts, Find-LibraryMember, Compare-StreamBytes, Compare-KeptObject, Format-KeptObject
