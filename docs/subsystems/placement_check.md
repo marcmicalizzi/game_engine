@@ -46,7 +46,7 @@ None. `check` allocates while it runs and hands back a `CheckReport`; nothing is
 - **Nor on where the world is**: all of it is in f64, and 420 km from the origin the distances are the same to a millimetre. The ground is asked in whole millimetres, as a scene's ground is.
 - **Pairs are found by a sort along one axis**: two boxes apart on it are never compared, and the exact test is run only where their upright bounds meet as well. The axis decides what the search costs and never what it finds: a pair that meets on all three axes meets on whichever is sorted along.
 - **The axis is the one the middle half of the boxes is spread along the furthest**: their middles' values on each axis, ⌊(N−1)/4⌋ left out at either end, and the distance between what is left; x of equal ones, then z, then up. So one box far above the rest, as a record scaled a million times too large is, does not turn the sort upright, where boxes on level ground all overlap: it costs a pair with each other box at the most. Nor do more of them, up to ⌊(N−1)/4⌋. Of four boxes or fewer none is left out. Where the middle half is one place on every axis the sort is along x.
-- **That bounds a scatter and not every input**; the most is every pair of bounds, N(N−1)/2. Three things come to it or near it. Boxes that all overlap along the axis chosen: long beams laid side by side, a pile. More than a quarter of the boxes in one column taller than the middle half of the rest is wide, which turns the sort upright. And a crowd: where half the boxes or more stand close together and the rest are strung out far along one axis, the crowd alone chooses, and may choose the other. Cases hold the first two as limits. `pairs_swept` is where a caller sees it, `pairs_tested` how many reached the exact test.
+- **That bounds a scatter and not every input**; the most is every pair of bounds, N(N−1)/2. Three shapes come to it or near it, and they are limits of the search as it is, which roadmap G319 (a grid or a tree in the sort's place) closes. Boxes that all overlap along the axis chosen: long beams laid side by side, a pile. More than a quarter of the boxes in one column taller than the middle half of the rest is wide, which turns the sort upright. And a crowd: where half the boxes or more stand close together and the rest are strung out far along one axis, the crowd alone chooses, and may choose the other. Cases hold the first two as limits. The report's `pairs_swept` is the cost a caller paid, `pairs_tested` how many reached the exact test.
 - **A rule keeps its first `max_per_rule` findings and counts the rest** (`found`, `omitted`): what is left out is what sorts last, never what came last.
 - A pair is one finding, `id` the smaller of the two.
 - No trigonometry: a rotation is a quaternion, and it need not be of unit length.
@@ -81,6 +81,7 @@ Not measured. The bench is four rows, over flat ground. `placement_check.square_
 
 ## Not yet
 
+- A search for neighbours bounded by the boxes and the pairs that truly overlap (roadmap G319), before the next.
 - The protocol method, and the reader that makes a `PlacedBox` of a scene's placements.
 - The rest of §7.4's placement line: landmarks hidden from view, and the style guide.
 - Meshes instead of boxes, for the arch and the crown.
