@@ -26,6 +26,7 @@
 #include <systems/renderer/scene_pipeline_descs.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/surface_reflect.h>
+#include <systems/renderer/water_caps.h>
 #include <systems/renderer/water_reflect.h>
 #include <systems/renderer/water_refract.h>
 
@@ -2128,9 +2129,10 @@ ResolveKey SceneRenderer::early_resolve_key(const gfx::Shader& resolve) const {
                     .reflect = scene_->has_reflective_materials(),
                     .transmit = scene_->has_transmitting_materials(),
                     .projection = scene_->has_projected_materials(),
-                    .diagnose = resolve_diagnose_,                   // R283
-                    .wet_reach = scene_->water_reach().width != 0u,  // R330
-                    .water_reflect_pass = water_reflect_pass_};      // R380
+                    .diagnose = resolve_diagnose_,                       // R283
+                    .wet_reach = scene_->water_reach().width != 0u,      // R330
+                    .water_reflect_pass = water_reflect_pass_,           // R380
+                    .whitecaps = water_whitecaps_held(scene_->data())};  // W133
 }
 
 // R377: the early resolve taken after the load's batch (`create_pipelines`' `take_early`), or made
@@ -2648,6 +2650,7 @@ ScenePipelineFacts SceneRenderer::pipeline_facts() const {
   facts.sky_glow = sky_.active() && sky_.has_glow();
   facts.wet_reach = scene_->water_reach().width != 0u;
   facts.water_reflect_pass = water_reflect_pass_;
+  facts.whitecaps = water_whitecaps_held(scene_->data());
   return facts;
 }
 

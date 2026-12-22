@@ -9,6 +9,7 @@
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/view_set.h>
+#include <systems/renderer/water_caps.h>
 #include <systems/renderer/water_eye.h>
 #include <systems/renderer/water_reach.h>
 #include <systems/renderer/water_reflect.h>
@@ -254,6 +255,9 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
           // R330: the same, where the scene holds the table.
           water_wet_reach_specialize_class(folded.specialization, scene_->water_reach().width != 0u,
                                            c);
+          // W133: the same, where an open body carries whitecaps.
+          water_whitecaps_specialize_class(folded.specialization,
+                                           water_whitecaps_held(scene_->data()), c);
           // W370: on every class of a scene with water, the sky's and the ground's included.
           water_underwater_specialize(folded.specialization, water);
           sward_shade_specialize(folded.specialization);     // G245: on every class

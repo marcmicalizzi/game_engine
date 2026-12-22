@@ -400,23 +400,60 @@ depth, to the raft's 0.6 H; three octaves a factor of two apart, the finer at 0.
 the sheet's foams cross-faded over 1.5 m of slope either side of the line — all the engine's
 choices, from the reels' shapes, none from a measured foam cover or cell size. Built in
 [water.md](../subsystems/water.md#the-foams-pattern).
-### Whitecaps, streaks and spindrift: what the stacked leg fills in
 
-They read the wind, which is the wind row's (`b67-W136`): nothing of them is built here. On the
-stack:
+### Whitecaps and streaks, as built
 
-1. **The one read of the sea** is `water_white_sea` (water.slang): it gains `wind_m_s` (and the
-   wind's direction) from the body's record the wind row writes (`GpuScene::water_wind_frame`), and
-   its height and period come from `sea_state(...)` through `water_swash_numbers`, which on the
-   stack becomes a read of `sea_state` for the body. No other function of the white reads a wind
-   or a height.
-2. **`water_whitecap_cover(wind_m_s)`**: Monahan and O'Muircheartaigh's 3.84 × 10⁻⁶ U^3.41,
-   capped at the data's end (written beside `water_white_sea`, unused until the stack).
-3. **`water_whitecaps(surface, p, t, sea, footprint)`** (to write): stage A on the crests the
-   spectrum makes steepest, the threshold on the surface's Jacobian set so the area above it is the
-   cover; stage B the lace of `water_foam_lace` carried with the water and decaying by
-   `water_foam_decay`; called beside `water_bore_foam` for an open body's pixels offshore of the
-   break.
-4. **`water_wind_streaks`** (to write): stage B drawn out along the wind's direction over 10 m/s,
-   dense bands by 20 m/s (Beaufort 7 and 8).
-5. **Spindrift** is spray, particles: a row of its own, measured on its own.
+Roadmap W133, drafted 2026-12-22 and not yet compiled, run or looked at; what the engine does is
+[water's](../subsystems/water.md#whitecaps-and-wind-streaks), and this is why its numbers are what
+they are. Behind `renderer.water.whitecaps`, off.
+
+**The cover** is Monahan and O'Muircheartaigh's law as Andreas and Monahan give it (the table
+above): W = 3.84 × 10⁻⁶ U₁₀^3.41, held at 25 m/s where its data end. It is 0.29 % at 7 m/s, 1.8 %
+at 12, 3.9 % at 15 and 10.5 % at 20. A power law never reaches zero, so the engine adds an onset: none
+at 3 m/s, the law whole from 5. The onset is the engine's reading of the Beaufort scale's words and
+not a measurement.
+
+**Why a law of the wind and not the state** ([ADR-0080](../adr/0080-water-carries-a-state.md),
+its ninth decision, has a live body's foam made by the energy its flow loses). The open sea has no
+state: no grid of the engine's holds a sea. In a sea that has stopped growing, what breaking takes
+out is what the wind puts in ([foam as a consequence](water-state-grounding.md#5-foam-as-a-consequence)), so cover by
+wind is that same balance in the mean, and the two never draw one pixel.
+
+**Where the white stands.** The table is a sum of Gerstner waves, `x + Σ q sin θ`; its Jacobian is
+1 − Σ s·c to first order, s a wave's steepness and c its carrier, the sum `WaterSum::lift` already
+made. The share of the sea above a value of that sum comes from its moments. Each carrier has
+variance ½ under its envelope and fourth cumulant −0.146 (the lattice noise's moments worked through
+its smoothstep), so for steepnesses s the sum has σ² = ½Σs² and excess kurtosis −0.584 Σs⁴ / (Σs²)²,
+and Cornish and Fisher's first correction gives the threshold for an area a:
+σ (z + (z³ − 3z) κ/24), z the normal's upper a-quantile. The count that holds it is
+`whitecap_tests.cpp`'s. The sum is taken at a grain of a sixteenth of the peak's length, which drops the
+waves under an eighth of it: a breaking crest is metres across.
+
+**Two stages.** A tenth of the cover is the crest folding now (stage A) and the rest the foam left
+behind (stage B); the law gives their sum and no split. Left foam lives 8 s, in under its crest over
+the first second and out over the last quarter, its lace thinning by e in 7 s, which makes its white
+fall by e in about 3.4 s. That is the 3.5 s this page recalls, inside Callaghan's events of 0.2 to
+10.4 s. The mean white of a patch over its life is 0.24, so the patches cover about four times the
+stage's share, and the mean the picture shows is the law's.
+
+**The earlier times.** No history is kept, so left foam is the fold as it stood `age` seconds ago,
+at the place the drift brought it from. Two lattices of 24 m cells, the second's over the first's
+corners, each cell with a phase of its own in the 8 s: a single lag would move every patch at the
+waves' own speed, and a single phase would have the sea blink. What this gives up: a cell shows what
+broke at its own moment, so a crest seen breaking between moments leaves nothing behind it.
+
+**The streaks** come in from 10 m/s and are dense at 20 (Beaufort 7 and 8, above), 20 m apart, a
+patch three times as long at the end of its life. They move the left foam about and leave its mean.
+
+**Not chosen**: `gfx::sea_breaking_probability` (`wind.h`, W136), the share of dominant waves that
+break by the sea's own steepness. It follows a growing sea where the law follows the wind alone, but
+it counts waves and not area, and the way from one to the other is a paper not read.
+
+**Sources to read before a default turns on.** The wind of the first whitecaps; the split between
+the stages; stage B's decay as a number (Callaghan, Deane and Stokes 2012 in full); a second cover
+fit beside this one and the scatter between studies; cover over a short fetch, before a lake may show
+any; the surface's drift, here 3 % of the wind; the streaks' spacing (Leibovich 1983, *Annu. Rev.
+Fluid Mech.* 15); and Koepke's 22 % for a whitecap's reflectance over its life, against which this
+white, fresh foam's 55 % over the law's cover, may be bright from afar by up to two and a half times.
+
+**Spindrift** is spray, particles: a row of its own, measured on its own, and not built.

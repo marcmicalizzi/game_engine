@@ -25,6 +25,7 @@
 #include <domain/gfx/water_live_grid.h>
 #include <domain/gfx/water_spectrum.h>
 #include <domain/gfx/water_swash.h>
+#include <domain/gfx/water_whitecaps.h>
 #include <domain/gfx/wet_reach.h>
 #include <domain/gfx/wind.h>
 
@@ -369,6 +370,9 @@ ENGINE_EXPECT_SIZE(112, 8, gfx::WaterShore);
 // The wet ground's reach table's header (R330), after the last shore record, mirrored by
 // wet_reach.slang's `WetReach`: a multiple of 16, so the cells after it stay aligned with it.
 ENGINE_EXPECT_SIZE(48, 4, gfx::WetReach);
+// An open body's whitecaps (W133), after its wave table's sixteen waves, mirrored by
+// water_whitecaps.slang's `WaterWhitecaps`: a multiple of 16, inside the table's fifth entry.
+ENGINE_EXPECT_SIZE(64, 4, gfx::WaterWhitecaps);
 // A body's height function (water_swash.h; S100), GPU-mirrored by water_waves.slang's
 // `WaterSurface`: the header, then the spectrum's sixteen waves. 624 since S100 stage B: what the
 // mesh resolves (three spacings, one in the old pad) and the swell's flag. 632 since S102: the

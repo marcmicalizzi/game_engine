@@ -16,6 +16,7 @@
 #include <domain/gfx/water_live_grid.h>
 #include <domain/gfx/water_spectrum.h>
 #include <domain/gfx/water_swash.h>
+#include <domain/gfx/water_whitecaps.h>
 
 #include <algorithm>
 #include <cmath>
@@ -1259,6 +1260,129 @@ inline Dvec3 eye_ceiling_low(Dvec3 deep, double depth_fade, Dvec3 sun_dir, Dvec3
   const Dvec3 top =
       brdf_ref::lerp(lit * (1.0 - std::exp(-fog * k_open_deep)), sky, eye_window(up));
   return brdf_ref::lerp(lit, top, std::exp(-fog * (depth / up)));
+}
+
+// ---- whitecaps and wind streaks (W133; water_whitecaps.slang, step for step in double) ----------
+// One thing is not mirrored: the lace a patch is drawn in. `whitecap_left` takes the lace's own mean
+// at the patch's density (`gfx::whitecap_lace_mean`, which is what `water_lace` returns past its
+// resolution), so what is counted here is the cover, and the pattern inside a patch is the shore's.
+
+// water_whitecaps.slang's `water_whitecap_over`.
+inline double whitecap_over(const gfx::WaterWhitecaps& c, double fold, double area) {
+  const double z = gfx::whitecap_quantile(area);
+  const double sigma = static_cast<double>(c.sigma);
+  const double at = gfx::whitecap_threshold(sigma, static_cast<double>(c.excess), area);
+  const double edge = gfx::k_whitecap_edge * sigma / std::max(std::abs(z), 1.0);
+  return brdf_ref::clamp01((fold - at) / (2.0 * edge) + 0.5);
+}
+
+inline double whitecap_fold(const gfx::WaterWave* waves, double x, double z, double t, double grain,
+                            bool capillary = false) {
+  Sum sum;
+  for (u32 i = 0; i < gfx::k_water_waves; ++i)
+    wave_add(waves[i], x, z, t, grain, 1.0, 0.0, sum, capillary);
+  return sum.lift;
+}
+
+inline double wind_streaks(const gfx::WaterWhitecaps& c, double x, double z, double footprint) {
+  const double streak = static_cast<double>(c.streak);
+  if (!(streak > 0.0)) return 1.0;
+  const double wx = static_cast<double>(c.wind.x), wz = static_cast<double>(c.wind.y);
+  const double spacing = static_cast<double>(c.spacing_m);
+  const double across = (-wz * x + wx * z) / spacing;
+  const double along = (wx * x + wz * z) / spacing;
+  const double wander = 1.2 * value_noise(across * 0.35 + 4.7, along * 0.12 + 8.3);
+  const double keep =
+      footprint > 0.0 ? brdf_ref::clamp01(spacing / (2.0 * footprint) - 1.0) : 1.0;
+  return 1.0 + streak * keep * std::sin(k_two_pi * (across + wander));
+}
+
+inline double whitecap_age(double t, double phase) {
+  return gfx::k_whitecap_life_s * frac(t / gfx::k_whitecap_life_s - phase);
+}
+
+// One echo at (x, z): the cell the place is in, how old its patches are, what they take of the sea
+// there and how white the place is.
+struct WhitecapEcho {
+  double cell_x = 0.0;
+  double cell_z = 0.0;
+  double age = 0.0;
+  double area = 0.0;
+  double white = 0.0;
+};
+inline WhitecapEcho whitecap_echo(const gfx::WaterWhitecaps& c, const gfx::WaterWave* waves,
+                                  double x, double z, double t, double footprint, u32 echo,
+                                  bool capillary = false) {
+  const double cell = gfx::k_whitecap_cell_m;
+  const double wide = 1.7 * cell;
+  const double shift = 0.5 * static_cast<double>(echo);
+  const double u = x / cell + shift +
+                   gfx::k_whitecap_cell_wander * (value_noise(x / wide + 2.3, z / wide + 6.1) - 0.5);
+  const double v = z / cell + shift +
+                   gfx::k_whitecap_cell_wander * (value_noise(x / wide + 9.4, z / wide + 1.7) - 0.5);
+  WhitecapEcho r;
+  r.cell_x = std::floor(u);
+  r.cell_z = std::floor(v);
+  const double fu = u - r.cell_x, fv = v - r.cell_z;
+  const double eu = gfx::whitecap_smoothstep(0.0, gfx::k_whitecap_cell_edge, std::min(fu, 1.0 - fu));
+  const double ev = gfx::whitecap_smoothstep(0.0, gfx::k_whitecap_cell_edge, std::min(fv, 1.0 - fv));
+  r.area =
+      std::min(static_cast<double>(c.left) * wind_streaks(c, x, z, footprint) * eu * ev, 0.98);
+  const u32 h =
+      gfx::water_envelope_hash(static_cast<u32>(static_cast<i32>(r.cell_x)),
+                               static_cast<u32>(static_cast<i32>(r.cell_z)), 0x57c1u + echo);
+  r.age = whitecap_age(t, static_cast<double>(h >> 8) * (1.0 / 16777216.0));
+  const double presence = gfx::whitecap_presence(r.age);
+  if (!(r.area > 1e-6) || !(presence > 0.0)) return r;
+  const double wx = static_cast<double>(c.wind.x), wz = static_cast<double>(c.wind.y);
+  const double mx = (r.cell_x + 0.5 - shift) * cell, mz = (r.cell_z + 0.5 - shift) * cell;
+  const double drift = static_cast<double>(c.drift_m_s) * r.age;
+  double qx = x - mx - wx * drift, qz = z - mz - wz * drift;
+  const double drawn = 1.0 + (gfx::k_whitecap_draw_out - 1.0) * static_cast<double>(c.streak) *
+                                 (r.age / gfx::k_whitecap_life_s);
+  const double pull = (wx * qx + wz * qz) * (1.0 - 1.0 / drawn);
+  qx += mx - wx * pull;
+  qz += mz - wz * pull;
+  const double fold =
+      whitecap_fold(waves, qx, qz, t - r.age, static_cast<double>(c.grain_m), capillary);
+  r.white = presence * whitecap_over(c, fold, r.area) *
+            gfx::whitecap_lace_mean(gfx::whitecap_density(r.age));
+  return r;
+}
+inline double whitecap_left(const gfx::WaterWhitecaps& c, const gfx::WaterWave* waves, double x,
+                            double z, double t, double footprint, bool capillary = false) {
+  double white = 0.0;
+  for (u32 j = 0; j < gfx::k_whitecap_echoes; ++j)
+    white += whitecap_echo(c, waves, x, z, t, footprint, j, capillary).white;
+  return std::min(white, 1.0);
+}
+
+// water_whitecaps.slang's `water_whitecaps`, the record in hand and its flags tested.
+inline double whitecaps(const gfx::WaterWhitecaps& c, const gfx::WaterWave* waves, double x,
+                        double z, double t, double footprint, double depth,
+                        bool capillary = false) {
+  if (!(c.cover > 0.0f)) return 0.0;
+  const double k0 = std::max(static_cast<double>(c.k0), 1e-6);
+  const double offshore = gfx::whitecap_smoothstep(gfx::k_water_train_shallow_kd / k0,
+                                                   gfx::k_water_train_deep_kd / k0, depth);
+  if (!(offshore > 0.0)) return 0.0;
+  const double cover = static_cast<double>(c.cover), active = static_cast<double>(c.active);
+  const double keep =
+      footprint > 0.0
+          ? brdf_ref::clamp01(static_cast<double>(c.cap_m) / (2.0 * footprint) - 1.0)
+          : 1.0;
+  double white = 0.0;
+  if (keep < 1.0)
+    white = (1.0 - keep) *
+            brdf_ref::clamp01(active + (cover - active) * wind_streaks(c, x, z, footprint));
+  if (keep > 0.0) {
+    const double fold =
+        whitecap_fold(waves, x, z, t, static_cast<double>(c.grain_m), capillary);
+    const double now = whitecap_over(c, fold, active);
+    const double left = whitecap_left(c, waves, x, z, t, footprint, capillary);
+    white += keep * (1.0 - (1.0 - now) * (1.0 - left));
+  }
+  return offshore * white;
 }
 
 }  // namespace engine::water_ref

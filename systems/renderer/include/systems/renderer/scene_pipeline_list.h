@@ -58,6 +58,7 @@ struct ScenePipelineFacts {
   // the renderer's, read once from `renderer.water.reflect_pass` and refused where it cannot be
   // (`SceneRenderer::water_reflect_pass_built`), so the pass and the resolve that reads it agree.
   bool water_reflect_pass = false;
+  bool whitecaps = false;  // an open body carries whitecaps (`water_whitecaps_held`, W133)
   bool operator==(const ScenePipelineFacts&) const noexcept = default;
 };
 
