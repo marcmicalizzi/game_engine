@@ -269,6 +269,14 @@ thickness is read by nothing. `renderer.sward.card_law`, off, tells a card by th
 law](../experiments/grass-sward.md#the-cards-law-g305)). UVs cover each blade, and cards address
 their own atlas rectangle.
 
+**How a kind's leaves lean (G316)**, written 2026-12-22, not yet compiled or run: `leaf_chi`, 0.25
+(they stand) to 2.83 (they lie), or 0 (left out of the key) for none declared, is Campbell's χ of
+the recipe's leaves; any other value is refused. It moves no leaf. It is what the cards' law and the
+canopy's own shadow take the kind for under `renderer.sward.leaf_lean`, off. The cook writes the
+nearest of fifteen steps into the alpha word of the blades' material and the cards'. The field takes
+`Sward`'s next free version, and no recipe here declares a value ([how a kind's leaves
+lean](../experiments/grass-sward.md#how-a-kinds-leaves-lean-g316)).
+
 **A seed mix (G238)**: `mix` names up to three kinds beside `species` (`k_sward_mix_most`), each
 with its share of the patch's crowns, the lead taking what they leave; five lawn profiles join the
 table (`kentucky_bluegrass`, `creeping_bentgrass`, `chewings_fescue`, `hard_fescue`,
@@ -2558,7 +2566,8 @@ sphere's (`k_needle_spread`: needles stand all round a spruce's twig above and p
 below, so most of a card, not all, is a cloud of normals). The container carries them in the
 alpha word (`geometry::alpha_word_with_foliage`), the far levels and the chain's masked leaves
 keep them, and a pack role that declares its own nonzero `transmission` or `normal_spread`
-replaces them. `k_flora_version` 13 re-keys every tree.
+replaces them. `k_flora_version` 13 re-keys every tree. A sward's lean (G316, `leaf_chi`) is in the
+same word (`geometry::alpha_word_with_lean`); a far level that takes the material keeps it.
 
 **Every species' key carries the optics themselves** (R164-3, review B2). The ground plants
 (`k_ground_plants_version`), the meadow, the alpine plants, shrub growth and regeneration key on

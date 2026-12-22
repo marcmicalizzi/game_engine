@@ -2015,5 +2015,8 @@ it. An undeclared recipe keeps its text, key and bytes.
 
 With no device, `canopy_tests.cpp` finds every row again from the formula, `sward_card_tests.cpp`
 holds the card's closed form to its leaves at every step and prints the law against the near form's
-spread (`CARD LEAN`), and `scene_pipeline_list_tests.cpp` holds the constant. No drawn pixel has been
-compared at a declared lean.
+spread (`CARD LEAN`), and `scene_pipeline_list_tests.cpp` holds the constant. On a device,
+`shading_tests.cpp` ("a sward card takes the mean of its blades") holds a card declared at χ 1 to its
+blades within 2 of 255 under a sun straight overhead, where the two leans are about 13 codes apart in
+the green (by hand), and the same card without the constant to the undeclared one, byte for byte.
+The canopy's shadow has no drawn pixel at a declared lean.

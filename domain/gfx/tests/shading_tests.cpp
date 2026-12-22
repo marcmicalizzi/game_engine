@@ -41,6 +41,7 @@
 #include <domain/gfx/acceleration.h>
 #include <domain/gfx/backend/vulkan/vulkan.h>
 #include <domain/gfx/bindless.h>
+#include <domain/gfx/canopy.h>
 #include <domain/gfx/cluster_cull.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/frame.h>
@@ -627,7 +628,8 @@ TEST_CASE("material resolve: shading matches a CPU reference over roughness and 
 // by blade (sward_card_reference.h), within 2 of 255. The same pipeline over neutral records and
 // the pipeline made without the constant draw the same bytes: a pixel that is no card's is
 // today's. A blade of an age of 0 draws the same bytes with the shade's constant and without it
-// (G312). The mesh has no UVs, so the normal map is named and never sampled.
+// (G312). A card whose material declares how its leaves lean (G316) is held to its blades the same
+// way, at its own lean. The mesh has no UVs, so the normal map is named and never sampled.
 TEST_CASE("material resolve: a sward card takes the mean of its blades") {
   namespace card_ref = engine::gfx::sward_card_reference;
   namespace shade_ref = engine::gfx::sward_shade_reference;
@@ -647,22 +649,30 @@ TEST_CASE("material resolve: a sward card takes the mean of its blades") {
   // Two materials by two suns, drawn three ways: the law over a card's records, the law over
   // neutral ones, and no law over a card's records. Then G312's three: a card with straw under each
   // sun, and a dead blade lit from behind. Then a live blade lit from behind twice, with the
-  // shade's constant and without it.
+  // shade's constant and without it. Then G316's three, the sun straight overhead: a card whose
+  // material declares a lean under the law and the lean's constant, the same card under the law
+  // alone, and the transmitting card, which declares none, under the law alone.
   constexpr u32 k_looks = 4;
   constexpr u32 k_straw = 3 * k_looks;
   constexpr u32 k_straw_draws = 3;
   constexpr u32 k_live = k_straw + k_straw_draws;
   constexpr u32 k_live_draws = 2;
-  constexpr u32 k_draws = k_live + k_live_draws;
+  constexpr u32 k_lean = k_live + k_live_draws;
+  constexpr u32 k_lean_draws = 3;
+  constexpr u32 k_draws = k_lean + k_lean_draws;
+  constexpr u32 k_lean_step = 9u;  // chi 1, leaves that lean every way alike
   constexpr gfx::BufferUsage k_storage = gfx::BufferUsage::Storage;
-  gfx::ResolveMaterial material_table[2];
+  gfx::ResolveMaterial material_table[3];
   for (gfx::ResolveMaterial& m : material_table) {
     m.albedo = Vec4{0.055f, 0.12f, 0.035f, 0.7f};
     m.emissive = Vec4{};
     m.normal_texture = 1u;  // any but none: what tells a card, never sampled here
   }
   gfx::set_foliage_optics(material_table[1], 0.8f, 0.0f);
-  const u32 material_index[2] = {0u, 1u};
+  material_table[2] = material_table[1];
+  gfx::set_leaf_lean(material_table[2], k_lean_step);  // the second one but for these four bits
+  REQUIRE(material_table[2].flags != material_table[1].flags);
+  const u32 material_index[3] = {0u, 1u, 2u};
   gfx::InstanceDesc card_instance{};
   gfx::set_instance_placement(card_instance, Mat4::identity(), WorldPos::origin());
   card_instance.flags |= gfx::k_instance_untraced | gfx::k_instance_shadow_rest;
@@ -755,6 +765,13 @@ TEST_CASE("material resolve: a sward card takes the mean of its blades") {
   resolve_desc.specialization.set(gfx::k_spec_sward_card_law, 0u);
   REQUIRE_MESSAGE(gfx::create_graphics_pipeline(device, resolve_desc, straw_blade_pipeline, &error),
                   error);
+  // G316: the law and the lean's constant, the shade back at the module's default.
+  gfx::PipelineHandle lean_pipeline = {};
+  resolve_desc.specialization.set(gfx::k_spec_sward_shade, 0u);
+  resolve_desc.specialization.set(gfx::k_spec_sward_card_law, 1u);
+  resolve_desc.specialization.set(gfx::k_spec_sward_leaf_lean, 1u);
+  REQUIRE_MESSAGE(gfx::create_graphics_pipeline(device, resolve_desc, lean_pipeline, &error),
+                  error);
 
   gfx::ClusterDrawParams draw{};
   draw.view_proj = view_proj;
@@ -769,6 +786,9 @@ TEST_CASE("material resolve: a sward card takes the mean of its blades") {
   const f32 sun_intensity = 4.0f;  // a green this dark sits low on the display's curve at 1
   const Vec3 suns[2] = {normalize(Vec3{0.3f, 0.4f, -1.0f}), normalize(Vec3{0.5f, 1.2f, 1.0f})};
   const Vec3 k_sun_below = normalize(Vec3{0.3f, -1.2f, -0.4f});  // behind the quad's plane (G312)
+  // Straight up (G316), where all a card takes of the sun is its leaves' projection that way: 0.292
+  // of it undeclared and 0.500 at chi 1.
+  const Vec3 k_sun_overhead{0.0f, 1.0f, 0.0f};
   gfx::ResolveParams base{};
   base.sky = sky;
   base.camera = Vec4{eye, 0.0f};
@@ -806,6 +826,12 @@ TEST_CASE("material resolve: a sward card takes the mean of its blades") {
     block.sun = Vec4{k_sun_below, sun_intensity};
     block.sward_shade = shade.address + 4u * sizeof(u32);  // neutral: an age of 0
   }
+  for (u32 i = 0; i < k_lean_draws; ++i) {
+    gfx::ResolveParams& block = blocks[k_lean + i];
+    block.cluster_materials = cluster_materials.address + (i < 2u ? 2u : 1u) * sizeof(u32);
+    block.sun = Vec4{k_sun_overhead, sun_intensity};
+    block.sward_shade = shade.address;  // a card's records
+  }
 
   gfx::RenderGraph graph(device);
   const gfx::RgBuffer rg_vis = graph.import_buffer("vis", vis);
@@ -842,7 +868,9 @@ TEST_CASE("material resolve: a sward card takes the mean of its blades") {
                                                      : i < k_straw      ? plain_pipeline
                                                      : i < k_straw + 2u ? straw_card_pipeline
                                                      : i <= k_live      ? straw_blade_pipeline
-                                                                        : plain_pipeline);
+                                                     : i < k_lean       ? plain_pipeline
+                                                     : i == k_lean      ? lean_pipeline
+                                                                        : law_pipeline);
           bindless.bind(cb, gfx::BindPoint::Graphics);
           cb.push_constants(bindless.pipeline_layout(), gfx::ShaderStage::All, 0, sizeof(u64),
                             &block_address[i]);
@@ -874,7 +902,6 @@ TEST_CASE("material resolve: a sward card takes the mean of its blades") {
 
   const std::size_t image_bytes = std::size_t{k_size} * k_size * 4;
   const auto* color = static_cast<const u8*>(host_color.mapped);
-  const double normal_up = static_cast<double>(gfx::k_sward_card_up);
   const ref::Dvec3 axis{0.0, 1.0, 0.0};
   ref::Light near_light;
   near_light.position = ref::dvec3(light_table[0].position_radius);
@@ -895,8 +922,10 @@ TEST_CASE("material resolve: a sward card takes the mean of its blades") {
     s.transmit = static_cast<double>(gfx::foliage_transmit(m));
     return s;
   };
-  // What a card of the surface `s` sends the eye, its blades summed one by one.
-  const auto card_tone = [&](const ref::Surface& s, ref::Dvec3 sun) {
+  // What a card of the surface `s` sends the eye, its blades summed one by one. `normal_up`: their
+  // normals' part along the axis, the undeclared kind's unless one is named (G316).
+  const auto card_tone = [&](const ref::Surface& s, ref::Dvec3 sun,
+                             double normal_up = static_cast<double>(gfx::k_sward_card_up)) {
     const ref::Dvec3 lit_ground = ref::ground_radiance(
         ref::dvec3(base.ground), sun, static_cast<double>(sun_intensity), ref::dvec3(sky));
     ref::Dvec3 linear =
@@ -1036,7 +1065,40 @@ TEST_CASE("material resolve: a sward card takes the mean of its blades") {
     CHECK(std::abs(int{got[1]} - through) <= 2);
   }
 
+  // G316: a kind's own lean. Under both constants the card is its blades at the declared lean,
+  // within the same 2 of 255; under the law alone the material's four bits are not read, so the
+  // card is the undeclared one byte for byte. The first says something only where the two leans are
+  // further apart than twice the tolerance: under this sun about 13 codes in the green, by hand.
+  const u8* leaned = color + image_bytes * k_lean;
+  const u8* unread = color + image_bytes * (k_lean + 1u);
+  const u8* undeclared = color + image_bytes * (k_lean + 2u);
+  CHECK(std::memcmp(unread, undeclared, image_bytes) == 0);
+  const double declared_up = static_cast<double>(gfx::k_canopy_lean[k_lean_step].up);
+  const ref::Dvec3 overhead = ref::dvec3(k_sun_overhead);
+  int lean_worst = 0;
+  for (const u32(&at)[2] : samples) {
+    const ref::Surface s = surface_at(at, material_table[2]);
+    const ref::Dvec3 own = card_tone(s, overhead, declared_up);
+    const ref::Dvec3 one = card_tone(s, overhead);  // the lean every kind had
+    CHECK(std::abs(int{ref::display(own.y)} - int{ref::display(one.y)}) > 4);
+    const u8 expect[3] = {ref::display(own.x), ref::display(own.y), ref::display(own.z)};
+    const u8* got = leaned + (std::size_t{at[1]} * k_size + at[0]) * 4;
+    int here = 0;
+    for (u32 c = 0; c < 3; ++c)
+      here = std::max(here, std::abs(int{got[c]} - int{expect[c]}));
+    lean_worst = std::max(lean_worst, here);
+    CHECK_MESSAGE(here <= 2, "a declared lean at " << at[0] << "," << at[1] << ": gpu "
+                                                   << int{got[0]} << "," << int{got[1]} << ","
+                                                   << int{got[2]} << " reference "
+                                                   << int{expect[0]} << "," << int{expect[1]} << ","
+                                                   << int{expect[2]} << ", undeclared "
+                                                   << int{ref::display(one.y)} << " in the green");
+  }
+  MESSAGE("a sward card at a declared lean, chi " << gfx::k_canopy_lean[k_lean_step].chi
+                                                  << ": worst " << lean_worst << " of 255");
+
   graph.reset();
+  gfx::destroy_pipeline(device, lean_pipeline);
   gfx::destroy_pipeline(device, straw_card_pipeline);
   gfx::destroy_pipeline(device, straw_blade_pipeline);
   gfx::destroy_pipeline(device, law_pipeline);

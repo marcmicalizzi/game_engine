@@ -1125,7 +1125,10 @@ the shadow views alike, multiplied into the sun's visibility beside the contact 
   blade's tip reads less leaf area above it than its height would.
 - **k** is Campbell's ellipsoidal coefficient with χ = 0.5 (erect grass: wheat at flag-leaf
   ligulation, section 1), Ω = 1 (random placement: a sward is not sown in rows), at the sun's
-  elevation over the patch's own plane (its mesh's +y through the instance). Section 1's constants
+  elevation over the patch's own plane (its mesh's +y through the instance). Under G316's switch
+  (`renderer.sward.leaf_lean`, off; written 2026-12-22, not yet compiled or run) χ is the kind's
+  own where its recipe declares one ([a kind's
+  lean](grass-sward.md#how-a-kinds-leaves-lean-g316)). Section 1's constants
   and table were read on 2026-11-29. **Campbell's constants (1.774, 1.182, −0.733) are quoted from
   the paper that cites them**, Albasha 2020 (eq. 12): the original, Campbell 1986, "Extinction
   coefficients for radiation in plant canopies calculated using an ellipsoidal inclination angle
