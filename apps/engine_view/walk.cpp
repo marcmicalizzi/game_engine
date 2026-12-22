@@ -902,6 +902,31 @@ struct Walker::Impl {
     ENGINE_LOG_WARN(log_walk, "nothing to walk on", log::field("why", failed));
     return false;
   }
+  // **The walker held** (W200; walk.h, `step_ready`, `hold_still`, `ring_ahead`), each with the
+  // drawn ground's time first, as before the ring's update: under a time-lapse nothing is built
+  // ahead, so nothing is waited for.
+  bool feet_ready() {
+    if (!physical || !placed) return true;
+    consumer.set_ground_time(ground_time());
+    return consumer.ring_ready(feet);
+  }
+  // As for a walker standing still, so no build is held back as outrun (`submit_builds`) and the
+  // tiles the ring wants now go first. The question is for what it brings on, the missing tiles'
+  // builds (`ring_ready`), which a replay, that never asks `step_ready`, wants as much.
+  void build_held() {
+    if (!physical) return;
+    const i64 start = time::monotonic_ns();
+    consumer.set_ground_time(ground_time());
+    (void)consumer.ring_ready(feet);
+    consumer.prefetch(feet, still_ahead(feet));
+    timing.ring_ns += time::monotonic_ns() - start;
+  }
+  bool landing_built(WorldPos at) {
+    if (!walkable || !make_deferred() || !physical) return true;
+    consumer.set_ground_time(ground_time());
+    consumer.prefetch(at, still_ahead(at));
+    return consumer.ring_ready(at);
+  }
   // The physical walker's half of `floor_under` (W307): the drop's own ray, from over the feet.
   // False where it meets nothing; `out` the terrain's rule where it meets the heightfield.
   bool physical_floor(WorldPos at, WadeFloor& out) const {
@@ -919,6 +944,10 @@ struct Walker::Impl {
 #else
   // No physics: the ground-follow stands on the terrain wherever it is (`floor_under`).
   bool physical_floor(WorldPos, WadeFloor&) const { return false; }
+  // And has no ring to wait for (W200).
+  bool feet_ready() { return true; }
+  void build_held() {}
+  bool landing_built(WorldPos) { return true; }
 #endif
 
   // The provider's height where the walker follows the ground: its own time on still ground, the
@@ -1675,18 +1704,7 @@ WorldPos Walker::drop_at(WorldPos camera, bool stay) {
 
 // ---- the walker held, not the frame (W200; scene_collision.md, "The walker held, not the frame")
 
-bool Walker::step_ready() {
-#if ENGINE_VIEW_WALK_PHYSICS
-  Impl& w = *impl_;
-  if (!w.physical || !w.placed) return true;
-  // The drawn ground's time first, as before the ring's update: under a time-lapse nothing is
-  // built ahead, so nothing is waited for.
-  w.consumer.set_ground_time(w.ground_time());
-  return w.consumer.ring_ready(w.feet);
-#else
-  return true;
-#endif
-}
+bool Walker::step_ready() { return impl_->feet_ready(); }
 
 WorldPos Walker::hold_still(WalkHold why) {
   Impl& w = *impl_;
@@ -1694,34 +1712,11 @@ WorldPos Walker::hold_still(WalkHold why) {
   if (why == WalkHold::first) ++w.timing.hold_runs;
   if (why == WalkHold::landing) ++w.timing.held_landing_ticks;
   ++w.ahead_ticks;
-#if ENGINE_VIEW_WALK_PHYSICS
-  if (w.physical && why != WalkHold::landing) {
-    // As for a walker standing still, so no build is held back as outrun (`submit_builds`) and the
-    // tiles the ring wants now go first. A run ends at the next step, which reads the feet's place
-    // a tick ago as every step does. The question is for what it brings on, the missing tiles'
-    // builds (`ring_ready`), which a replay, that never asks `step_ready`, wants as much.
-    const i64 start = time::monotonic_ns();
-    w.consumer.set_ground_time(w.ground_time());
-    (void)w.consumer.ring_ready(w.feet);
-    w.consumer.prefetch(w.feet, w.still_ahead(w.feet));
-    w.timing.ring_ns += time::monotonic_ns() - start;
-  }
-#endif
+  if (why != WalkHold::landing) w.build_held();
   return eye();
 }
 
-bool Walker::ring_ahead(WorldPos at) {
-#if ENGINE_VIEW_WALK_PHYSICS
-  Impl& w = *impl_;
-  if (!w.walkable || !w.make_deferred() || !w.physical) return true;
-  w.consumer.set_ground_time(w.ground_time());
-  w.consumer.prefetch(at, w.still_ahead(at));
-  return w.consumer.ring_ready(at);
-#else
-  (void)at;
-  return true;
-#endif
-}
+bool Walker::ring_ahead(WorldPos at) { return impl_->landing_built(at); }
 
 void Walker::note_hold_expired() noexcept { ++impl_->timing.holds_expired; }
 
