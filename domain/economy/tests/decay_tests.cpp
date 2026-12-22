@@ -52,7 +52,7 @@ TEST_CASE("decay: falls all the way to zero and never rises from hour to hour") 
     CHECK(left >= 0);
     last = left;
   }
-  CHECK(last == 0);  // 10^6 is under 2^20: gone after twenty half-lives, 480 hours
+  CHECK(last == 0);  // 10^6 is under 2^20: gone by twenty half-lives, 480 hours
   CHECK(decay(1'000, 239 * k_hour, 24 * k_hour) == 1);
   CHECK(decay(1'000, 240 * k_hour, 24 * k_hour) == 0);
   // The microsecond before a half-life is not under the half-life itself.

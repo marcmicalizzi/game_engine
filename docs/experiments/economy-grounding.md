@@ -1,6 +1,6 @@
 # S54: what a price, a stock and a standing do when nothing pushes them
 
-Grounding for the `economy` capability ([its page](../subsystems/economy.md); [05 §5.7](../plan/05-simulation.md)). It asks four things of the literature: whether a price that is out of line comes back and along what curve, how fast, how a price answers a short stock, and whether any of it needs simulated traders. Read 2026-12-22 on the public web, most of it at second hand or as an abstract; each entry says how far. Written 2026-12-22; not compiled or run.
+Grounding for the `economy` capability ([its page](../subsystems/economy.md); [05 §5.7](../plan/05-simulation.md)). It asks four things of the literature: whether a price that is out of line comes back and along what curve, how fast, how a price answers a short stock, and whether any of it needs simulated traders. Read 2026-12-22 on the public web, most of it at second hand or as an abstract; each entry says how far. Every page was read through a fetch tool, which answers from a page's text and does not show it whole. Written 2026-12-22; not compiled or run.
 
 No number below is taken from code. The papers are under their publishers' copyright; what is taken from them is a finding or a printed figure, with its citation.
 
@@ -35,7 +35,13 @@ So real world-market prices settle over years. A game that wants a town's bread 
 
 **Deaton and Laroque, "On the Behaviour of Commodity Prices", Review of Economic Studies 59(1), 1992, 1-23** ([record](https://econpapers.repec.org/RePEc:oup:restud:v:59:y:1992:i:1:p:1-23.), doi 10.2307/2297923). Abstract only; two copies of the paper refused the reader. Thirteen commodities. A market as a whole cannot hold a stock below zero, and that makes prices nonlinear: long quiet spells, and rare violent spikes. The authors say the model does not explain all of the prices' autocorrelation.
 
-**Board of Governors of the Federal Reserve System, International Finance Discussion Paper 1054, 2012**, [section 2.2.2](https://www.federalreserve.gov/pubs/ifdp/2012/1054/ifdp1054.htm), read as a page for its equations 13 to 16: with stock in hand the price is tied to the discounted expected price less the cost of storage; with none, the price can stand above that. Prices spike where stocks are low.
+**Arseneau and Leduc, "Commodity Price Movements in a General Equilibrium Model of Storage", International Finance Discussion Papers 1054, Board of Governors of the Federal Reserve System, August 2012** ([the paper as a page](https://www.federalreserve.gov/pubs/ifdp/2012/1054/ifdp1054.htm)). Three parts were read: sections 2.2.2, 3.2.1 and 4.
+
+- Section 2.2.2, equations 13 and 14: with stock in hand the price is tied to the discounted expected price less the cost of storage; with none, the price can stand above that.
+- Section 3.2.1: the model's simulated prices spike now and then, after a bad supply shock that empties the stocks.
+- Section 4, its opening: the storage model has prices answer a bad supply shock most when stocks are low.
+
+These are what a model does, not a measurement.
 
 What is taken is the shape: a price that answers the stock's cover of the need, little when there is plenty and steeply when there is not, and a stock that is never below zero. **What is not built is storage itself**: nobody in the engine buys cheap to sell dear, so the model's quiet spells, which come from stocks being carried over, are not produced. A game that wants them moves stock by its own rules.
 

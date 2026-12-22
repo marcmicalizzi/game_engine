@@ -149,7 +149,7 @@ struct GoodTotals {
   i64 produced = 0;
   i64 consumed = 0;
   i64 stock = 0;  // the sum over its accounts
-  u64 lost = 0;   // what pushes asked for and did not get
+  u64 lost = 0;   // what pushes asked for and did not get; stops at the largest u64
 };
 
 struct EconomyCounters {
@@ -197,7 +197,11 @@ class Economy {
 
   // Subscribes to `Push` and to every type the rules name, and raises `Changed`. Once; the types
   // are registered with the bus before, the rules are copied, and the bus outlives the economy. A
-  // `Changed` a rule hears arrives the tick after (the bus's guard against self-loops). A rule that names no type, no target or an amount past `k_max_amount` refuses the table.
+  // rule that names no type, no target or an amount past `k_max_amount` refuses the table.
+  //
+  // When a rule hears `Changed`: one said while answering an event is heard the tick after (the
+  // bus's guard against self-loops). One the step says answers no event, so it is heard at that
+  // tick's own delivery, and the rule pushes then; what that push says is the tick after's.
   bool attach(events::EventBus& bus, std::span<const Rule> rules = {}, const char** why = nullptr);
 
   // Adds the economy's clock to the scheduler's table and its step to the wheel. The host's event
@@ -239,7 +243,7 @@ class Economy {
 
   i64 value(VariableRef variable) const noexcept;
   i64 target(VariableRef variable) const noexcept;
-  // What clamping has cost the variable in all.
+  // What clamping has cost the variable in all; it stops at the largest u64.
   u64 lost(VariableRef variable) const noexcept;
   i64 stock(AccountRef account) const noexcept;
   bool totals(Id128 good, GoodTotals& out) const noexcept;

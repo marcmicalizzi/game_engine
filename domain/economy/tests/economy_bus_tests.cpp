@@ -54,6 +54,17 @@ struct Rise {
   }
 };
 
+// The same when it fell.
+struct Fall {
+  events::EventType<Changed> type;
+  Id128 subject;
+  static bool accepts(void* context, const events::Event& event) {
+    const auto* self = static_cast<const Fall*>(context);
+    const Changed& changed = event.as(self->type);
+    return changed.subject == self->subject && changed.band < changed.previous_band;
+  }
+};
+
 // What a game would hang on `Changed`.
 struct Listener {
   events::EventType<Changed> type;
@@ -156,7 +167,7 @@ TEST_CASE("bus: a game's event pushes what its rules say") {
   CHECK(economy.conserved());
 }
 
-TEST_CASE("bus: an economy's answer to its own `Changed` waits a tick") {
+TEST_CASE("bus: an economy's answer to a `Changed` it said from a handler waits a tick") {
   events::EventBus bus;
   Economy economy;
   const VariableRef a = variable(economy, 1, 1'000);
@@ -245,7 +256,8 @@ TEST_CASE("bus: two economies that push each other are cut at the depth cap, and
 
 TEST_CASE("scheduler: the step runs on the hour and says each band once on the way down") {
   sim::SimSchedulerConfig config;
-  // An hour a tick, to the microsecond: a 50 Hz step is a whole number of nanoseconds, and 60 is not.
+  // An hour a tick, to the microsecond: a 50 Hz step is a whole number of nanoseconds, a 60 Hz one
+  // is not.
   config.hz = 50;
   config.game_seconds_per_real_second = 180'000.0;
   sim::SimScheduler scheduler(config);
@@ -271,6 +283,71 @@ TEST_CASE("scheduler: the step runs on the hour and says each band once on the w
   CHECK(listener.heard[1].band == 1);  // under 1,000, an hour on
   CHECK(listener.heard[2].band == 0);  // under 500, after a day
   CHECK(listener.heard[2].previous_band == 1);
+}
+
+TEST_CASE("scheduler: the step's own word is answered in its tick, and the answer's word waits") {
+  sim::SimSchedulerConfig config;
+  config.hz = 50;  // an hour a tick, as above
+  config.game_seconds_per_real_second = 180'000.0;
+  sim::SimScheduler scheduler(config);
+  events::EventBus bus;
+  Economy economy;
+  const VariableRef a = variable(economy, 1, 500);
+  const VariableRef b = variable(economy, 2, 500);
+  const VariableRef c = variable(economy, 3, 0);
+  const events::EventType<Changed> changed = bus.register_type<Changed>();
+  Fall a_fell{changed, id(1)};
+  Rise b_rose{changed, id(2)};
+  Rule rules[2];
+  rules[0].type = changed.index;  // a's fall pushes b
+  rules[0].target = id(2);
+  rules[0].amount = 900;
+  rules[0].accepts = &Fall::accepts;
+  rules[0].context = &a_fell;
+  rules[1].type = changed.index;  // b's rise pushes c
+  rules[1].target = id(3);
+  rules[1].amount = 100;
+  rules[1].accepts = &Rise::accepts;
+  rules[1].context = &b_rose;
+  REQUIRE(economy.attach(bus, rules));
+  economy.install(scheduler);
+  bus.install(scheduler);
+  auto deliver = [&economy](const sim::TimerEvent& event) { economy.on_timer(event); };
+  scheduler.set_event_sink(sim::make_sink(deliver));
+  raise_push(bus, bus.add_source("game"), 1, 1'000);
+
+  // The push is heard after the first tick's step. What it says (band 2) is a handler's: carried.
+  scheduler.step();
+  CHECK(economy.value(a) == 1'000);
+  CHECK(bus.current_report().delivered == 1u);
+  CHECK(bus.current_report().trips.self_loops == 1u);
+
+  // The second step finds a at 971, band 1, and says so with no event behind it. That word is heard
+  // in this tick beside the carried one, and pushes b. b's own word is a handler's again: carried.
+  scheduler.step();
+  CHECK(economy.value(a) == 971);
+  CHECK(economy.value(b) == 900);
+  CHECK(economy.value(c) == 0);
+  CHECK(bus.current_report().delivered == 2u);
+  CHECK(bus.current_report().trips.self_loops == 1u);
+
+  // b's word arrives. b is at 874 and a at 943, each in the band last said: the step says nothing.
+  scheduler.step();
+  CHECK(economy.value(c) == 100);
+  CHECK(bus.current_report().delivered == 1u);
+  CHECK(bus.current_report().trips.self_loops == 0u);
+
+  // In any tick, at most one word from the step and one carried for each of the two with a band.
+  u32 most = 0;
+  for (u32 tick = 3; tick < 330u; ++tick) {
+    scheduler.step();
+    const u32 delivered = bus.current_report().delivered;
+    if (delivered > most) most = delivered;
+  }
+  CHECK(most <= 4u);
+  CHECK(bus.total_trips().depth_dropped == 0u);
+  CHECK(bus.carried() == 0u);
+  CHECK(economy.active() == 0u);
 }
 
 namespace {
@@ -334,6 +411,9 @@ Run run_workers(jobs::JobSystem* jobs) {
   scheduler.set_event_sink(sim::make_sink(deliver));
   for (u32 tick = 0; tick < 200u; ++tick)
     scheduler.step();
+  // No two events share a whole key, so no order here was an arrival's. Batches raising under one
+  // key would tie on every run, whatever order they landed in.
+  CHECK(bus.total_trips().key_ties == 0u);
   CHECK(economy.conserved());
   Run run;
   run.state = economy.state_hash();

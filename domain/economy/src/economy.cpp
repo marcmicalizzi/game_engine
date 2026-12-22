@@ -24,6 +24,14 @@ constexpr u64 magnitude(i64 amount) noexcept {
   return amount < 0 ? u64{0} - static_cast<u64>(amount) : static_cast<u64>(amount);
 }
 
+// A count of what was lost stops at the largest u64 instead of starting again from nothing: 18,447
+// of the largest pushes get there. `lost` is not below zero.
+constexpr void add_lost(u64& total, i64 lost) noexcept {
+  const u64 room = ~u64{0} - total;
+  const u64 more = static_cast<u64>(lost);
+  total += more < room ? more : room;
+}
+
 }  // namespace
 
 EconomyConfig config_from_tunables() {
@@ -435,7 +443,7 @@ PushResult Economy::push_variable(u32 index, i64 amount, events::Emitter* emit) 
   result.known = true;
   result.applied = after - before;
   result.lost = static_cast<i64>(magnitude(amount - result.applied));
-  variable.lost += static_cast<u64>(result.lost);
+  add_lost(variable.lost, result.lost);
   if (result.applied == 0) return result;
   variable.anchor = after;
   // Pushed back to its target is at rest, spelled as the step spells it.
@@ -459,7 +467,7 @@ PushResult Economy::push_account(u32 index, i64 amount) {
     good.consumed -= result.applied;
   }
   result.lost = static_cast<i64>(magnitude(amount - result.applied));
-  good.lost += static_cast<u64>(result.lost);
+  add_lost(good.lost, result.lost);
   good.stock += result.applied;
   move_stock(index, result.applied);
   return result;

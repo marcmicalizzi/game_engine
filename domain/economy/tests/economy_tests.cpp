@@ -175,7 +175,7 @@ TEST_CASE("variable: it settles on its baseline and leaves the list the step wal
   CHECK(economy.active() == 0u);
   CHECK(economy.step(GameTime::from_hours(241)) == 0u);
   CHECK(economy.counters().visited == 240u);
-  // Pushed out and back at once, it is at rest without a step.
+  // Pushed out and back at once, it is at rest already: the next step lets it go.
   economy.push(id(1), 500);
   economy.push(id(1), -500);
   economy.step(GameTime::from_hours(242));
@@ -447,6 +447,27 @@ TEST_CASE("the ledger: a good that is made and used for ever stops at its limit"
     REQUIRE(economy.consume(a, k_max_amount) == Flow::Done);
   }
   CHECK(economy.produce(a, 1) == Flow::OverLimit);  // 4,000 times 10^15 is `k_max_flow`
+  CHECK(economy.conserved());
+
+  // What pushes lose is counted up to the largest u64 and stops there: 18,446 pushes of 10^15 that
+  // move nothing still fit under 2^64, and one more would have wrapped to 255,926,290,448,384.
+  VariableRef full;
+  REQUIRE(economy.define_variable(variable(2, 0, 0, 0, 24), full));
+  for (u32 i = 0; i < 18'446u; ++i) {
+    economy.push(id(1), -k_max_amount);  // the account is empty
+    economy.push(id(2), k_max_amount);
+  }
+  GoodTotals totals;
+  REQUIRE(economy.totals(id(9), totals));
+  CHECK(totals.lost == 18'446'000'000'000'000'000u);
+  CHECK(economy.lost(full) == 18'446'000'000'000'000'000u);
+  for (u32 i = 0; i < 2u; ++i) {
+    economy.push(id(1), -k_max_amount);
+    economy.push(id(2), k_max_amount);
+  }
+  REQUIRE(economy.totals(id(9), totals));
+  CHECK(totals.lost == ~u64{0});
+  CHECK(economy.lost(full) == ~u64{0});
   CHECK(economy.conserved());
 }
 
