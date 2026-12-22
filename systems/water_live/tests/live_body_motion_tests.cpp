@@ -25,6 +25,7 @@
 #include <domain/gfx/device.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
+#include <systems/renderer/frame_places.h>
 #include <systems/renderer/frame_step.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/scene.h>
@@ -61,6 +62,8 @@ constexpr u32 k_warm_frames = 3;
 // A cell is compared when its surface's two places are this far apart in the picture, pixels.
 constexpr f64 k_measurable_px = 0.3;
 constexpr u32 k_fewest_cells = 32;
+// The step's one timer zone: the name it registers is the name it records under (frame_step.h).
+constexpr const char* k_zone = "water_live";
 
 // Flat ground at y = 0 and a 16 m by 12 m grid body whose datum is that ground
 // (systems/water's live_body_scene_tests.cpp has the same body over the same ground).
@@ -118,7 +121,7 @@ struct LiveStep {
 
 bool live_step(const FrameStepContext& context, void* user, std::string* error) {
   LiveStep& step = *static_cast<LiveStep*>(user);
-  if (!step.water->record(*context.graph, context.timer, "water_live", context.slot, error))
+  if (!step.water->record(*context.graph, context.timer, k_zone, context.slot, error))
     return false;
   const water_live::StateView view = step.water->reader(*context.graph);
   if (!step.scene->set_water_live_source(0, view.state_address, view.bed_address, context.place,
@@ -196,6 +199,7 @@ TEST_CASE("water_live motion: a live body's motion is the change of its depths (
   water_live::LiveWater water;  // made before the renderer, so it outlives the frames that read it
   REQUIRE_MESSAGE(water.create(device, mound_domain(), water_live::LiveOptions{}, &error), error);
   u64 tick = 0;
+  u64 captured_recordings = 0;
   {
     GpuScene scene;
     REQUIRE_MESSAGE(scene.create(device, data, resolved, &error), error);
@@ -209,8 +213,7 @@ TEST_CASE("water_live motion: a live body's motion is the change of its depths (
     rd.height = k_height;
     rd.frames_in_flight = 2;
     REQUIRE_MESSAGE(renderer.create(device, scene, resolved, rd, &error), error);
-    REQUIRE_MESSAGE(renderer.add_frame_step(live_step, live_commit, &step, "test water", &error),
-                    error);
+    REQUIRE_MESSAGE(renderer.add_frame_step(live_step, live_commit, &step, k_zone, &error), error);
     for (u32 k = 0; k <= k_warm_frames; ++k) {
       CAPTURE(k);
       for (u32 t = 0; t < k_ticks_a_frame; ++t)
@@ -225,7 +228,13 @@ TEST_CASE("water_live motion: a live body's motion is the change of its depths (
         REQUIRE_MESSAGE(water.step().read_state(before, hu, hv, &error), error);
         CaptureChannels channels;
         channels.motion = true;
+        const u64 commits = renderer.frame_places().commits();
         REQUIRE_MESSAGE(renderer.capture(frame, channels, shot, &error), error);
+        // A frame drawn again records no tick the second time, and its last frame is its own
+        // first recording, over the same state: a true zero, which is not what is asked here.
+        captured_recordings = renderer.frame_places().commits() - commits;
+        REQUIRE_MESSAGE(captured_recordings == 1u,
+                        "the fixture's premise: the captured frame was drawn more than once");
         view_proj = renderer.views()[0].view_proj_center;
       }
       // The premise of both reads: every tick owed so far is on the card.
@@ -235,7 +244,8 @@ TEST_CASE("water_live motion: a live body's motion is the change of its depths (
   }
   water.finish();
   REQUIRE(shot.motion.size() == u64{k_width} * k_height * 2u);
-  MESSAGE("ticks " << tick << ", sub-steps read back " << water.stats().substeps << ", overruns "
+  MESSAGE("ticks " << tick << ", the captured frame's recordings " << captured_recordings
+                   << ", sub-steps read back " << water.stats().substeps << ", overruns "
                    << water.stats().overruns << ", recordings " << water.stats().recordings);
 
   // The premise, asserted first: the body moved between the two frames, by the solver's own states.
@@ -269,7 +279,7 @@ TEST_CASE("water_live motion: a live body's motion is the change of its depths (
       const f64 expected = std::hypot(ex, ey);
       if (expected < k_measurable_px) continue;
       if (px < 0.0 || py < 0.0 || px >= k_width || py >= k_height) continue;
-      const u64 p = static_cast<u64>(py) * k_width + static_cast<u64>(px);
+      const u32 p = static_cast<u32>(py) * k_width + static_cast<u32>(px);
       const f64 mx = static_cast<f64>(shot.motion[p * 2]);
       const f64 my = static_cast<f64>(shot.motion[p * 2 + 1]);
       const f64 measured = std::hypot(mx, my);
