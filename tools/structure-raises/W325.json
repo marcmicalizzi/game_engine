@@ -1,0 +1,18 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W325",
+  "reason": "An open body kept out of ground its water cannot reach: the buffer upload, its accessor and its release in the GPU scene, the walker and the load summary in engine-view, and the pages for the mask, its constant and its summary block",
+  "date": "2026-12-22",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.gpu_scene_cpp.lines": 6,
+    "renderer.gpu_scene_h.lines": 3,
+    "engine_view.main_cpp.lines": 4,
+    "engine_view.if_engine_view": 1,
+    "page:docs/subsystems/renderer.md": 416,
+    "page:docs/subsystems/apps.md": 256,
+    "page:docs/subsystems/gfx.md": 210,
+    "page:docs/subsystems/water.md": 5445,
+    "page:docs/subsystems/scene_gen.md": 4978
+  }
+}
