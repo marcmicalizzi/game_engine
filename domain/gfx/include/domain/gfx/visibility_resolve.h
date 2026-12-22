@@ -335,7 +335,8 @@ struct ResolveMaterial {
   // The UV transform, read with k_material_uv_transform: u' = x u + y v + offset.x and
   // v' = z u + w v + offset.y. `uv_offset.z` and `.w` are an alpha-tested material's cutoff and its
   // base colour factor's alpha (`set_alpha_mask`); `.z` is a stochastic material's means
-  // (`set_stochastic`, which refuses an alpha-tested one); unused otherwise.
+  // (`set_stochastic`, which refuses an alpha-tested one), and a water material's chop or, with
+  // `k_material_water_gusts`, its gust word (`set_water_gusts`); unused otherwise.
   Vec4 uv_transform{1.0f, 0.0f, 0.0f, 1.0f};
   Vec4 uv_offset{};
   // **A dielectric's own reflectance** (R234; `set_dielectric_specular` below; brdf.slang, "a
@@ -1093,7 +1094,8 @@ inline void set_water_shore(ResolveMaterial& water, ResolveMaterial& entry, f32 
 //            root), 13 (normal_variance), 17 (stochastic), 24-31 (foliage optics, two codes)
 //   terrain  10-12, 14-16, 18 (a layer's projection, height, stochastic tiles, response, formation)
 //   water    6-8 (depth map, open, spectrum), 10 (a channel's clasts, W172), 11 (the ripples,
-//            W338), 18 (live, R265), 20-23 (shore, channel, plunge, volume)
+//            W338), 12 (the gusts over them, W338), 18 (live, R265), 20-23 (shore, channel,
+//            plunge, volume)
 //   surface  19 (may reflect, R71), 20 (seen through, R235; 21 kept for its map's stage), 22-23
 //            (projected, in the world's space; R236), on a material with no class marker: not
 //            water, no terrain root, no foliage byte
@@ -1117,14 +1119,20 @@ inline constexpr u32 k_material_water_spectrum_bit = 256u;  // water_spectrum.h'
 // wind"): the branch moves each band's envelope at the capillary-gravity relation's group speed
 // over its crests', from the band's own k, where without it the speed is gravity's half.
 inline constexpr u32 k_material_water_capillary = 1u << 11;
+// **Cat's paws** (W338 stage 2; water_gust.h): the wind at a pixel is the body's times a gust field
+// carried down the wind, and it sets the short ripples' share and the slope variance no band shows.
+// Set only beside the spectrum's bit and the ripples'; the body's gust word is then `uv_offset.z`'s
+// bits (`set_water_gusts`). Bit 12 of the water class: the terrain class's stochastic bit, which
+// every reader asks of a terrain layer alone.
+inline constexpr u32 k_material_water_gusts = 1u << 12;
 inline constexpr u32 k_material_water_flags =
     k_material_water_depth_map | k_material_water_open | k_material_water_spectrum_bit |
     k_material_water_shore | k_material_water_channel | k_material_water_plunge |
     k_material_water_volume | k_material_water_live | k_material_water_relief |
-    k_material_water_capillary;
+    k_material_water_capillary | k_material_water_gusts;
 static_assert(std::popcount(k_material_common_flags) == 17, "two common flags share a bit");
 static_assert(std::popcount(k_material_terrain_flags) == 7, "two terrain flags share a bit");
-static_assert(std::popcount(k_material_water_flags) == 10, "two water flags share a bit");
+static_assert(std::popcount(k_material_water_flags) == 11, "two water flags share a bit");
 static_assert(k_material_water_live == (1u << 18), "live water's bit is 18 of the water class");
 static_assert((k_material_terrain_flags & k_material_common_flags) == 0,
               "a terrain flag is a common flag's bit: readers that ask no class would misread it");

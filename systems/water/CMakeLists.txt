@@ -57,6 +57,9 @@ engine_module_tests(NAME water PARTS 5
           tests/wind_street_tests.cpp
           # W338: ripples under a light wind, the onset and the capillary-gravity bands; no device.
           tests/ripple_tests.cpp
+          # W338 stage 2: cat's paws, the gust field and its word; and on a GPU the resolve's
+          # reading of the ripples' bit and the word, by a compute probe.
+          tests/gust_tests.cpp
           # W234: many channels' stretches by place answer as the scan of every stretch; no device.
           tests/channel_index_tests.cpp
           # W246: a body's outline bounded by place answers as without it; no device.
@@ -89,8 +92,10 @@ if(TARGET engine_water_tests)
                                                         ${CMAKE_SOURCE_DIR}/systems/renderer/tests)
 endif()
 # W172: water.slang's waves over the clasts, read back from a compute probe and held to their
-# double mirror in channel.h (channel_relief_tests.cpp; tests/shaders/clast_probe.slang).
-engine_shaders(NAME water_tests SOURCES tests/shaders/clast_probe.slang)
+# double mirror in channel.h (channel_relief_tests.cpp; tests/shaders/clast_probe.slang). W338 stage
+# 2: its reading of the ripples' bit and the gust word (gust_tests.cpp; gust_probe.slang).
+engine_shaders(NAME water_tests SOURCES tests/shaders/clast_probe.slang
+                                        tests/shaders/gust_probe.slang)
 if(TARGET engine_water_tests AND TARGET engine_shaders_water_tests)
   target_link_libraries(engine_water_tests PRIVATE engine_shaders_water_tests)
 endif()

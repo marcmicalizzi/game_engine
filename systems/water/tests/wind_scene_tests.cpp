@@ -981,4 +981,58 @@ TEST_CASE("water wind: the swash's sheet is wet sand with a lace on it, and no s
   }
   device.destroy();
 }
+
+// **Cat's paws, drawn** (W338 stage 2; water.md, "Ripples under a light wind"): the basin under
+// its own 1 m/s over 50 m. With the ripples off, asking for the gusts draws the bytes of not
+// asking; with the ripples on it moves the water's pixels. A basin with no wind has no table, and
+// both switches together draw the bytes of neither. The switches are read with the scene, so each
+// picture is a load of its own, and both are given back as they were.
+TEST_CASE("water wind: the gusts draw paws beside the ripples and nothing without them") {
+  struct Switches {
+    tunables::Tunable* ripples = tunables::find("renderer.water.ripples");
+    tunables::Tunable* gusts = tunables::find("renderer.water.gusts");
+    std::string ripples_were;
+    std::string gusts_were;
+    ~Switches() {
+      if (ripples != nullptr && !ripples_were.empty()) (void)ripples->set_from_text(ripples_were);
+      if (gusts != nullptr && !gusts_were.empty()) (void)gusts->set_from_text(gusts_were);
+    }
+  } switches;
+  REQUIRE(switches.ripples != nullptr);
+  REQUIRE(switches.gusts != nullptr);
+  switches.ripples->append_value(switches.ripples_were);
+  switches.gusts->append_value(switches.gusts_were);
+  const test::TempDir tmp("water_wind_gusts");
+  gfx::Device device;
+  if (!open_device(device)) return;
+  {
+    const std::string windy = wind_scene(
+        R"("wind_follow": false, "wind_m_s": 1, "direction_deg": 30, "fetch_km": 0.05)", "");
+    const std::string calm = wind_scene(R"("wind_follow": false, "wind_m_s": 0)", "");
+    LoadAs as;
+    as.still = true;  // a light wind's body, or a calm one's, may have no lift
+    u32 water = ~0u;
+    const auto picture = [&](const char* name, const std::string& text, const char* ripples_on,
+                             const char* gusts_on) {
+      REQUIRE(switches.ripples->set_from_text(ripples_on));
+      REQUIRE(switches.gusts->set_from_text(gusts_on));
+      Shot shot;
+      load(device, tmp, name, text, shot, as);
+      water = shot.water_instance;
+      return draw(shot, k_noon);
+    };
+    const CapturedFrame off = picture("off", windy, "false", "false");
+    const CapturedFrame gusts_alone = picture("gusts_alone", windy, "false", "true");
+    const CapturedFrame ripples_alone = picture("ripples_alone", windy, "true", "false");
+    const CapturedFrame both = picture("both", windy, "true", "true");
+    CHECK(same(off, gusts_alone));
+    const u32 moved = water_pixels_changed(ripples_alone, both, water);
+    MESSAGE("the gusts move " << moved << " of the water's pixels at 1 m/s");
+    CHECK(moved > 0u);
+    const CapturedFrame still = picture("still", calm, "false", "false");
+    const CapturedFrame still_both = picture("still_both", calm, "true", "true");
+    CHECK(same(still, still_both));
+  }
+  device.destroy();
+}
 #endif

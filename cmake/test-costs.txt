@@ -170,7 +170,7 @@ water still_pool_pair_tests.cpp 183  # b101b-msvc-debug 128, and W375's estimate
 water swash_scene_tests.cpp 124  # b101b-msvc-debug
 water early_variant_tests.cpp 118  # b101b-msvc-debug
 water channel_light_scene_tests.cpp 116  # b101b-msvc-debug
-water wind_scene_tests.cpp 66  # b101b-msvc-debug
+water wind_scene_tests.cpp 86  # b101b-msvc-debug 66, and W338's estimate of 20 more (a case of six small renderers), to measure
 water water_scene_tests.cpp 48  # b101b-msvc-debug
 water live_body_scene_tests.cpp 37  # b101b-msvc-debug
 water shore_scene_tests.cpp 35  # b101b-msvc-debug
@@ -185,6 +185,7 @@ water live_body_shore_tests.cpp 3  # b101b-msvc-debug
 water wind_street_tests.cpp 3  # b101b-msvc-debug
 water wet_reach_tests.cpp 3  # R330 estimate, to measure: six CPU cases
 water channel_index_tests.cpp 2  # b101b-msvc-debug
+water gust_tests.cpp 2  # estimate, W338 (no device but one compute probe), to measure
 water lifted_tail_tests.cpp 2  # b101b-msvc-debug
 water outline_tests.cpp 2  # b101b-msvc-debug
 water swash_tests.cpp 2  # b101b-msvc-debug

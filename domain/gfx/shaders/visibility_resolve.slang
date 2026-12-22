@@ -1660,7 +1660,10 @@ float3 water_pixel(ResolveParams* params, SceneGeometry geo, InstanceDesc instan
     float bank = 0.0;
     float outline = 1.0;
     n = water_surface_normal((WaterSurface*)swash.surface, local.xz, s.uv.x, params->water_time_s,
-                             params->water_tide_phase, footprint, dropped, wave_y, bank, outline);
+                             params->water_tide_phase, footprint,
+                             water_gust_of(w, material.flags, local.xz, params->water_time_s,
+                                           footprint),
+                             dropped, wave_y, bank, outline);
     surface_y = lerp(wave_y, local.y, bank);
     bank_share = bank;
     // **An open body's mesh meets its plane as its surface does** (W190; water.slang,
