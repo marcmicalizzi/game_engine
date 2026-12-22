@@ -319,6 +319,32 @@ TEST_CASE("sky scene: a scene's sky is read and checked, and a scene without one
   CHECK(error.find("sky.turbidity must be within [1, 10]") != std::string::npos);
 }
 
+TEST_CASE("sky scene: a scene's white is read, and a degree out of its range refused") {
+  // R400 (renderer.md, "White balance"). What it draws is white_balance_tests.cpp's.
+  const test::TempDir tmp("renderer_sky_white");
+  std::string error;
+  SceneDesc desc;
+  const std::string none = tmp.file("none.json");
+  REQUIRE(write_text(none, scene_with(R"(,"sky":{})")));
+  REQUIRE_MESSAGE(read_scene_file(none, desc, error), error);
+  REQUIRE(desc.sky.has_value());
+  CHECK(desc.sky->white == scene::SkyWhite::None);
+  CHECK(desc.sky->white_degree == 1.0f);
+  const std::string named = tmp.file("named.json");
+  REQUIRE(write_text(named, scene_with(R"(,"sky":{"white":"D55","white_degree":0.5})")));
+  REQUIRE_MESSAGE(read_scene_file(named, desc, error), error);
+  REQUIRE(desc.sky.has_value());
+  CHECK(desc.sky->white == scene::SkyWhite::D55);
+  CHECK(desc.sky->white_degree == 0.5f);
+  for (const char* degree : {"1.5", "-0.25"}) {
+    const std::string bad = tmp.file("bad.json");
+    REQUIRE(write_text(bad, scene_with(std::string(R"(,"sky":{"white":"A","white_degree":)") +
+                                       degree + "}")));
+    CHECK_FALSE(read_scene_file(bad, desc, error));
+    CHECK(error.find("sky.white_degree must be within [0, 1]") != std::string::npos);
+  }
+}
+
 TEST_CASE("sky scene: a sky by place and civil time is read, and a mixed one refused") {
   // W185 (sky.md, "The sky by place and civil time").
   const test::TempDir tmp("renderer_sky_civil");

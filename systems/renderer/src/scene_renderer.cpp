@@ -1735,12 +1735,14 @@ bool SceneRenderer::create_motion(std::string* error) {
       return false;
     }
   }
-  // **White balance** (white_balance_pass.h; renderer.md, "White balance"; R391): a frame pass of
-  // the renderer's own under `renderer.display.white`, and nothing at all when it is off.
+  // **White balance** (white_balance_pass.h; renderer.md, "White balance"; R391, R400): a frame
+  // pass of the renderer's own where the run or the scene names a white, and nothing at all where
+  // neither does.
   if (resolved_.white != gfx::DisplayWhite::Off) {
     white_balance_ = new WhiteBalancePass;
     if (!white_balance_->create(*device_, *scene_, shaders_, desc_.frames_in_flight,
-                                resolved_.white, resolved_.white_degree, sky_.active(), error) ||
+                                resolved_.white, resolved_.white_degree,
+                                white_balance_reads_sky(resolved_, sky_.active()), error) ||
         !add_frame_pass(FramePassStage::Exposure, &WhiteBalancePass::record_thunk, white_balance_,
                         "white balance", error)) {
       return false;
@@ -1827,6 +1829,13 @@ bool SceneRenderer::white_balance_state(WhiteBalanceBlock& out) {
   if (white_balance_ == nullptr) return false;
   frames_.wait_idle();
   out = white_balance_->latest();
+  return true;
+}
+
+bool SceneRenderer::move_white(gfx::DisplayWhite white, f32 degree) noexcept {
+  if (white_balance_ == nullptr || !resolved_.white_by_scene) return false;
+  if (!(degree >= 0.0f && degree <= 1.0f)) return false;  // a NaN too
+  white_balance_->move(white, degree);
   return true;
 }
 
@@ -2660,7 +2669,7 @@ Vector<ScenePipeline> SceneRenderer::pipeline_list() const {
   options.class_fold = resolve_class_fold_tunable();
   options.frame_passes = linear_wanted();
   options.exposure = exposure_options_from_tunables().adapt || facts.sky_adapted;
-  options.white_sky = resolved_.white == gfx::DisplayWhite::Sky && facts.sky;
+  options.white_sky = white_balance_reads_sky(resolved_, facts.sky);
   options.texture_feedback = !TextureFeedback::path_wanted().empty();
   u32 first = 0;
   u32 count = 0;

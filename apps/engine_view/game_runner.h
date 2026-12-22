@@ -43,6 +43,10 @@
 #include <string>
 #include <string_view>
 
+namespace engine::gfx {
+enum class DisplayWhite : u8;  // domain/gfx/display.h
+}  // namespace engine::gfx
+
 namespace engine::renderer {
 struct SceneData;
 }  // namespace engine::renderer
@@ -290,8 +294,14 @@ class GameRunner {
   void set_graphics(const hotload::GraphicsState& state, bool ray_tracing_available,
                     bool hdr_available) noexcept;
   // The requests recorded, for the summary; none is applied to a running session (the next safe
-  // point is a restart of the session, and engine-view does not restart one yet).
+  // point is a restart of the session, and engine-view does not restart one yet). A request naming
+  // only a white is applied and not counted here.
   u32 graphics_requests() const noexcept;
+  // **The scene's white as the game has it** (ABI 14, R400; apps.md, "The scene's white, moved by a
+  // game"): what the next frame is to be balanced to, for `SceneRenderer::move_white`, which the
+  // host says every frame. The scene's own until a request moves it, and again after a new run.
+  // False, and nothing written, where no request may move it (`GraphicsState::white_movable`).
+  bool moved_white(gfx::DisplayWhite& white, f32& degree) const noexcept;
   // The display encoding the frames are drawn for ("sdr", "hdr10", "scrgb", "linear"), known once
   // there is a renderer: an HDR one makes an HDR request answerable.
   void set_graphics_display(std::string_view name, bool hdr) noexcept;

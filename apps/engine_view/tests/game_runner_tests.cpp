@@ -12,6 +12,7 @@
 
 #include <core/json/json.h>
 #include <core/platform/process.h>
+#include <domain/gfx/display.h>
 #include <foundation/input/input.h>
 #include <foundation/io/vfs.h>
 
@@ -21,6 +22,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -974,5 +976,101 @@ TEST_CASE("game runner: render diagnostics do not advance simulation") {
   CHECK(g->find("height")->as_uint() == 2160);
   CHECK(runner.ticks() == 0);
 }
+
+#if defined(WALK_POC_WHITE_PATH)
+TEST_CASE("game runner: a module moves the scene's white, and only where the scene named one") {
+  // R400 (apps.md, "The scene's white, moved by a game"): walk_poc_white asks on fixed ticks
+  // (game/walk_poc/white_probe.cpp), and what the host hands the renderer each frame is read here
+  // after each tick, in the renderer's place.
+  if (in_bundle()) return;
+  const test::TempDir tmp("game_runner_white");
+  const input::ActionMap map = view::default_fly_map();
+  const std::string module = place(tmp, WALK_POC_WHITE_PATH, "walk_poc_white");
+  std::string error;
+  const auto text = [](const JsonValue& result, const char* block, const char* field) {
+    const JsonValue* b = result.find(block);
+    const JsonValue* v = b != nullptr ? b->find(field) : nullptr;
+    return v != nullptr && v->is_string() ? std::string(v->as_string()) : std::string("missing");
+  };
+  const auto number = [](const JsonValue& result, const char* block, const char* field) {
+    const JsonValue* b = result.find(block);
+    return number_of(b != nullptr ? b->find(field) : nullptr);
+  };
+  {
+    view::GameRunner runner;
+    REQUIRE_MESSAGE(runner.start(config_for(module, tmp), map, 240, &error), error);
+    gfx::DisplayWhite white = gfx::DisplayWhite::Off;
+    f32 degree = -1.0f;
+    CHECK_FALSE(runner.moved_white(white, degree));  // no device yet
+    hotload::GraphicsState graphics;                 // a scene that names D65 at 0.75
+    std::snprintf(graphics.white, sizeof graphics.white, "d65");
+    graphics.white_degree = 0.75f;
+    graphics.white_movable = 1;
+    runner.set_graphics(graphics, false, false);
+    u64 tick = 0;
+    walk(runner, tick, 2);  // read, and three requests refused
+    REQUIRE(runner.moved_white(white, degree));
+    CHECK(white == gfx::DisplayWhite::D65);
+    CHECK(degree == 0.75f);
+    walk(runner, tick, 1);
+    REQUIRE(runner.moved_white(white, degree));
+    CHECK(white == gfx::DisplayWhite::A);
+    CHECK(degree == 0.5f);
+    CHECK(runner.graphics_requests() == 0);  // applied, not pending
+    walk(runner, tick, 2);
+    REQUIRE(runner.moved_white(white, degree));
+    CHECK(white == gfx::DisplayWhite::D50);
+    CHECK(degree == 1.0f);
+    CHECK(runner.graphics_requests() == 1);  // the maps beside it are pending
+    walk(runner, tick, 2);
+    REQUIRE(runner.moved_white(white, degree));  // off is a white the game may ask for
+    CHECK(white == gfx::DisplayWhite::Off);
+    REQUIRE(runner.ended());
+    const JsonValue& r = runner.result();
+    CHECK(text(r, "start", "white") == "d65");
+    CHECK(number(r, "start", "degree") == 0.75);
+    CHECK(number(r, "start", "movable") == 1.0);
+    CHECK(number_of(r.find("unknown")) == 4.0);       // Unsupported
+    CHECK(number_of(r.find("past_one")) == 6.0);      // InvalidArgument
+    CHECK(number_of(r.find("not_a_number")) == 6.0);  // InvalidArgument
+    CHECK(number_of(r.find("half")) == 0.0);
+    CHECK(text(r, "after_half", "white") == "a");
+    CHECK(number(r, "after_half", "degree") == 0.5);
+    CHECK(number_of(r.find("with_shadows")) == 0.0);
+    CHECK(number_of(r.find("off")) == 0.0);
+    CHECK(text(r, "after_off", "white") == "off");
+    const JsonValue summary = runner.summary_json();
+    const JsonValue* g = summary.find("graphics");
+    REQUIRE(g != nullptr);
+    CHECK(g->find("white")->as_string() == "off");
+    CHECK(g->find("white_movable")->as_bool());
+    CHECK(number_of(g->find("white_requests")) == 3.0);
+    CHECK(number_of(g->find("refused_requests")) == 1.0);  // the unknown name
+  }
+  // A scene that names no white, or a run that names its own: nothing to hand the renderer, every
+  // white refused as unsupported, and the maps asked for beside one not recorded either.
+  {
+    view::GameRunner runner;
+    REQUIRE_MESSAGE(runner.start(config_for(module, tmp), map, 240, &error), error);
+    hotload::GraphicsState graphics;
+    std::snprintf(graphics.white, sizeof graphics.white, "off");
+    runner.set_graphics(graphics, false, false);
+    u64 tick = 0;
+    walk(runner, tick, 7);
+    REQUIRE(runner.ended());
+    gfx::DisplayWhite white = gfx::DisplayWhite::Off;
+    f32 degree = -1.0f;
+    CHECK_FALSE(runner.moved_white(white, degree));
+    CHECK(degree == -1.0f);
+    CHECK(runner.graphics_requests() == 0);
+    const JsonValue& r = runner.result();
+    CHECK(number(r, "start", "movable") == 0.0);
+    CHECK(number_of(r.find("half")) == 4.0);
+    CHECK(number_of(r.find("with_shadows")) == 4.0);
+    CHECK(number_of(r.find("off")) == 4.0);
+    CHECK(text(r, "after_off", "white") == "off");
+  }
+}
+#endif  // WALK_POC_WHITE_PATH
 
 #endif

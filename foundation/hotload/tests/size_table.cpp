@@ -57,8 +57,14 @@ ENGINE_EXPECT_SIZE(96, 8, hotload::HudElement);
 ENGINE_EXPECT_SIZE(72, 8, hotload::HudImage);
 static_assert(offsetof(hotload::HudElement, font) == hotload::k_hud_element_v4_size,
               "ABI 6's fields follow ABI 4's element, which is k_hud_element_v4_size long");
-ENGINE_EXPECT_SIZE(528, 4, hotload::GraphicsState);
-ENGINE_EXPECT_SIZE(112, 4, hotload::GraphicsRequest);
+// ABI 14 (R400) appended the white to both: a 24-byte name and its degree, and to the state whether
+// a request may move it (528 + 32, 112 + 28). The prefixes are what modules of ABI 4 to 13 pass.
+ENGINE_EXPECT_SIZE(560, 4, hotload::GraphicsState);
+ENGINE_EXPECT_SIZE(140, 4, hotload::GraphicsRequest);
+static_assert(offsetof(hotload::GraphicsState, white) == hotload::k_graphics_state_v4_size,
+              "ABI 14's fields follow ABI 4's state, which is k_graphics_state_v4_size long");
+static_assert(offsetof(hotload::GraphicsRequest, white) == hotload::k_graphics_request_v4_size,
+              "ABI 14's fields follow ABI 4's request, which is k_graphics_request_v4_size long");
 // ABI 5: an actor as the host keeps it, led by its size: two words, the f64 position, eight
 // four-byte fields, the pose hash and a 64-byte clip name (136, `k_actor_state_v5_size`, what a
 // module built against ABI 5 to 7 passes as its size). ABI 8 appended the orientation: `up`, the

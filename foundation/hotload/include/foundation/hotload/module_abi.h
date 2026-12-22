@@ -143,7 +143,14 @@ namespace engine::hotload {
 // `wind_state` (the session's live wind now, in a `WindState` led by its size), `wind_set` (its
 // mean and direction from this tick) and `wind_gust` (a forced gust held or let go). A module of
 // the doors' 13 reads the first 448 bytes and asks for none of them.
-inline constexpr u32 k_abi_version = 13;
+//
+// **14** (2026-12-22): **the scene's white** (roadmap R400; apps.md, "The scene's white, moved by a
+// game"). `GraphicsState` and `GraphicsRequest` each grew at their end, by the white the picture is
+// balanced to and its degree, and the state by whether a request may move it. `HostApi` did not
+// change. The host writes a state only as far as the module's `size` reaches and reads a request
+// only that far, the fields past it at their defaults, which ask for nothing; so a module built
+// against 3 to 13 loads on a host of 14 and runs unchanged.
+inline constexpr u32 k_abi_version = 14;
 // The oldest module ABI a host of this header loads (4, above, says why 3 and not 4).
 inline constexpr u32 k_abi_oldest = 3;
 
@@ -320,12 +327,20 @@ struct GraphicsState {
   char display[24] = {};  // "sdr", "hdr10", "scrgb", "linear"
   char tier[24] = {};     // the device's verdict: "raster", "rt", "rt-cluster"
   char reasons[4][96] = {};
+  // ---- ABI 14 (R400) ----
+  char white[24] = {};      // the white balance: "off", "sky", "d50", "d55", "d65", "a"
+  f32 white_degree = 1.0f;  // how far it goes, [0, 1]
+  u32 white_movable = 0;    // 1: a request moves it: the scene named a white, the run did not
 };
+// The bytes of a `GraphicsState` before ABI 14's fields: what a module built against 4 to 13 passes
+// as its `size`, and the least the host takes.
+inline constexpr u32 k_graphics_state_v4_size = 528;
 
 // A change a module asks for. The host **records** it and applies it at its next safe point — a
 // restart of the session, today; nothing is rebuilt under a running frame — and answers
 // `Unsupported` for what it cannot change at all. An empty name, or a zero size, leaves that
-// setting as it is.
+// setting as it is. **The white is the one that needs no restart**: the next frame drawn is
+// balanced to it, so a request naming only a white is applied and not recorded as pending.
 struct GraphicsRequest {
   u32 size = sizeof(GraphicsRequest);
   u32 width = 0;
@@ -335,7 +350,15 @@ struct GraphicsRequest {
   char shadows[24] = {};
   char present[24] = {};
   char display[24] = {};
+  // ---- ABI 14 (R400) ----
+  // One of `GraphicsState::white`'s names, "off" included, with its degree; the degree is read only
+  // with a name. A module that wants the change to take time asks again each tick with another
+  // degree: the host fades nothing by itself.
+  char white[24] = {};
+  f32 white_degree = 1.0f;
 };
+// The bytes of a `GraphicsRequest` before ABI 14's fields, as above.
+inline constexpr u32 k_graphics_request_v4_size = 112;
 
 // ---- actors, as the host keeps them (ABI 5; apps.md, "Actors: the characters a game moves") ----
 
@@ -761,8 +784,9 @@ struct HostApi {
   // **The graphics the session resolved** (`GraphicsState`), read-only, into the caller's struct;
   // and a request the host records for its next safe point (`GraphicsRequest`).
   // `request_graphics` answers `Ok` for a request recorded, `Unsupported` for one asking what the
-  // host cannot change (a raster path the device lacks, HDR on an SDR display, a name it does not
-  // know), and `InvalidArgument` for a malformed struct.
+  // host cannot change (a raster path the device lacks, HDR on an SDR display, a white where
+  // `white_movable` is 0, a name it does not know), and `InvalidArgument` for a malformed struct.
+  // A request is taken whole or not at all.
   Result (*graphics_state)(void* host, GraphicsState* out);
   Result (*request_graphics)(void* host, const GraphicsRequest* request);
 

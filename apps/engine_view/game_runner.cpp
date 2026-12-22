@@ -6,6 +6,7 @@
 #include <core/json/json.h>
 #include <core/schema/json_reflect.h>
 #include <core/time/time.h>
+#include <domain/gfx/display.h>
 #include <foundation/hotload/module_host.h>
 #include <foundation/image/decode.h>
 #include <foundation/io/vfs.h>
@@ -327,6 +328,17 @@ struct GameRunner::Impl {
   u32 requests = 0;
   u32 refused_requests = 0;
   std::string last_refused_request;
+  // The scene's white (ABI 14, R400): what the session resolved, which a new run returns to, and
+  // where the game has moved it. `graphics.white` always says the second.
+  gfx::DisplayWhite scene_white = gfx::DisplayWhite::Off;
+  f32 scene_white_degree = 1.0f;
+  gfx::DisplayWhite white = gfx::DisplayWhite::Off;
+  u32 white_requests = 0;
+  void move_white(gfx::DisplayWhite to, f32 degree) noexcept {
+    white = to;
+    copy_text(graphics.white, sizeof(graphics.white), gfx::display_white_name(to));
+    graphics.white_degree = degree;
+  }
   u32 reloads = 0;
   u32 refused_reloads = 0;
   std::string last_refusal;
@@ -839,7 +851,7 @@ struct GameRunner::Impl {
     return hotload::Result::Ok;
   }
 
-  // ---- ABI 4: the graphics state, read-only, and requests recorded ----
+  // ---- ABI 4: the graphics state, read-only, and requests recorded; ABI 14's white, applied ----
   static hotload::Result graphics_state(void* user, hotload::GraphicsState& out) {
     Impl& self = *static_cast<Impl*>(user);
     if (!self.have_graphics) return hotload::Result::Unsupported;  // no device yet (on_load)
@@ -858,11 +870,16 @@ struct GameRunner::Impl {
       }
       return false;
     };
-    std::string_view raster, shadows, present, display;
+    std::string_view raster, shadows, present, display, white_name;
     if (!name(r.raster, raster) || !name(r.shadows, shadows) || !name(r.present, present) ||
-        !name(r.display, display) || r.width > 16384 || r.height > 16384) {
+        !name(r.display, display) || !name(r.white, white_name) || r.width > 16384 ||
+        r.height > 16384) {
       return hotload::Result::InvalidArgument;
     }
+    // The degree is read only with a white; written so that a NaN is refused.
+    if (!white_name.empty() && !(r.white_degree >= 0.0f && r.white_degree <= 1.0f))
+      return hotload::Result::InvalidArgument;
+    gfx::DisplayWhite asked_white = gfx::DisplayWhite::Off;
     const auto one_of = [](std::string_view v, std::initializer_list<std::string_view> words) {
       if (v.empty()) return true;
       for (const std::string_view w : words)
@@ -883,11 +900,28 @@ struct GameRunner::Impl {
       why = "ray tracing, which this device cannot do";
     } else if (!self.hdr_available && (display == "hdr10" || display == "scrgb")) {
       why = "HDR output, which this session's display cannot show";
+    } else if (!white_name.empty() && !gfx::parse_display_white(white_name, asked_white)) {
+      why = "a white engine-view does not have";
+    } else if (!white_name.empty() && !self.have_graphics) {
+      why = "a white before the session has a device";
+    } else if (!white_name.empty() && self.graphics.white_movable == 0) {
+      why = "a white, where the scene names none (Sky.white) or the run named its own";
     }
     if (why != nullptr) {
       ++self.refused_requests;
       self.last_refused_request = why;
       return hotload::Result::Unsupported;
+    }
+    // The white needs no restart: the next frame drawn is balanced to it (engine-view hands it to
+    // the renderer with the frame's overlay). A request naming only a white leaves what is pending
+    // as it was, so a fade said every tick does not bury a request for the next session.
+    if (!white_name.empty()) {
+      self.move_white(asked_white, r.white_degree);
+      ++self.white_requests;
+      if (raster.empty() && shadows.empty() && present.empty() && display.empty() && r.width == 0 &&
+          r.height == 0) {
+        return hotload::Result::Ok;
+      }
     }
     self.last_request = r;
     ++self.requests;
@@ -1306,6 +1340,7 @@ bool GameRunner::new_run() {
   g.result = JsonValue();
   g.ended = false;
   g.hud.clear_all();  // the next tick says the new run's, its elements too
+  g.move_white(g.scene_white, g.scene_white_degree);  // the state that moved it is gone (R400)
   ++g.runs;
   return true;
 }
@@ -1551,6 +1586,19 @@ void GameRunner::set_graphics(const hotload::GraphicsState& state, bool ray_trac
   g.have_graphics = true;
   g.rt_available = ray_tracing_available;
   g.hdr_available = hdr_available;
+  // A state naming no white is one that is off.
+  g.scene_white = gfx::DisplayWhite::Off;
+  (void)gfx::parse_display_white(state.white, g.scene_white);
+  g.scene_white_degree = state.white_degree;
+  g.move_white(g.scene_white, g.scene_white_degree);
+}
+
+bool GameRunner::moved_white(gfx::DisplayWhite& white, f32& degree) const noexcept {
+  const Impl& g = *impl_;
+  if (!g.have_graphics || g.graphics.white_movable == 0) return false;
+  white = g.white;
+  degree = g.graphics.white_degree;
+  return true;
 }
 
 u32 GameRunner::graphics_requests() const noexcept { return impl_->requests; }
@@ -2041,7 +2089,8 @@ JsonValue GameRunner::summary_json() const {
   walker.set("sprint_scale", JsonValue(g.sprint_scale));
   walker.set("session", g.session != nullptr);
   out.set("walker", std::move(walker));
-  // The graphics a module reads (ABI 4) and what it asked for: recorded, applied by nothing yet.
+  // The graphics a module reads (ABI 4) and what it asked for: recorded, and applied by nothing yet
+  // but the white (ABI 14), which is where the game last moved it.
   JsonValue graphics = JsonValue::object();
   graphics.set("known", g.have_graphics);
   graphics.set("render_frame_ms", g.state.render_frame_ms);
@@ -2058,12 +2107,16 @@ JsonValue GameRunner::summary_json() const {
     graphics.set("height", s.height);
     graphics.set("ray_tracing", s.ray_tracing != 0);
     graphics.set("hdr", s.hdr != 0);
+    graphics.set("white", std::string_view(s.white));
+    graphics.set("white_degree", JsonValue(s.white_degree));
+    graphics.set("white_movable", s.white_movable != 0);
     JsonValue reasons = JsonValue::array();
     for (u32 i = 0; i < s.reason_count && i < 4; ++i)
       reasons.push_back(JsonValue(std::string_view(s.reasons[i])));
     graphics.set("reasons", std::move(reasons));
   }
   graphics.set("requests", g.requests);
+  graphics.set("white_requests", g.white_requests);
   graphics.set("refused_requests", g.refused_requests);
   graphics.set("last_refused", g.last_refused_request);
   if (g.requests > 0) {

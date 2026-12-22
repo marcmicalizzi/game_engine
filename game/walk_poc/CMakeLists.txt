@@ -76,6 +76,11 @@ if(TARGET engine_game_walk_poc AND TARGET engine_engine_view_tests)
   # stateless, it reads, sets, gusts and lets go of the session's wind on fixed ticks and ends the
   # run with every answer, held against the frames' records (apps/engine_view/tests/wind_view_tests.cpp).
   engine_game_module(NAME walk_poc_wind OUTPUT_DIRECTORY "${_tests}" SOURCES wind_probe.cpp)
+  # And walk_poc_white for ABI 14's white (roadmap R400; apps.md "The scene's white, moved by a
+  # game"): stateless, it reads the white and asks to move it on fixed ticks and ends the run with
+  # every answer, held with no device (apps/engine_view/tests/game_runner_tests.cpp).
+  engine_game_module(NAME walk_poc_white OUTPUT_DIRECTORY "${_tests}" SOURCES white_probe.cpp)
+  add_dependencies(engine_engine_view_tests engine_game_walk_poc_white)
   add_dependencies(engine_engine_view_tests engine_game_walk_poc_world)
   add_dependencies(engine_engine_view_tests engine_game_walk_poc_wind)
   add_dependencies(engine_engine_view_tests engine_game_walk_poc_level engine_game_walk_poc_shape)
@@ -98,6 +103,7 @@ if(TARGET engine_game_walk_poc AND TARGET engine_engine_view_tests)
     WALK_POC_SHAPE_PATH="$<TARGET_FILE:engine_game_walk_poc_shape>"
     WALK_POC_WORLD_PATH="$<TARGET_FILE:engine_game_walk_poc_world>"
     WALK_POC_WIND_PATH="$<TARGET_FILE:engine_game_walk_poc_wind>"
+    WALK_POC_WHITE_PATH="$<TARGET_FILE:engine_game_walk_poc_white>"
     WALK_POC_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
   # The hot-reload case compiles a second build of the fixture, a field added, into its own
   # scratch directory with the exported command, as foundation/hotload's tests do.
