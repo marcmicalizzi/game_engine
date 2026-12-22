@@ -819,6 +819,16 @@ bool session_from_json(const JsonValue& value, SessionHeader& out, std::string* 
   return true;
 }
 
+bool run_journal_to(SessionHeader& header, u64 through) {
+  header.ticks = std::max(header.ticks, through);
+  if (!header.has_holds) return false;
+  header.has_holds = false;
+  header.holds.clear();
+  header.has_landings = false;
+  header.landings.clear();
+  return true;
+}
+
 // ---- the trajectory ----------------------------------------------------------------------------
 
 u64 hash_fly_state(u64 seed, const FlyState& state) noexcept {

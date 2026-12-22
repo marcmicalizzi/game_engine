@@ -1371,8 +1371,8 @@ int prepare_interactive(Options& options, Interactive& it) {
       return fail("replay", options.replay_input + ": " + error);
     }
     // A journal a session left when it died (T216) runs to the tick it last reached.
-    if (it.log.has_through() && it.log.through().value > it.header.ticks)
-      it.header.ticks = it.log.through().value;
+    if (it.log.has_through() && view::run_journal_to(it.header, it.log.through().value))
+      std::fputs(view::k_journal_holds_note, stderr);
     if (!view::trajectory_comparable(it.header)) {
       std::fprintf(stderr,
                    "engine-view: %s was recorded with fly camera integration version %u (float32 "

@@ -354,6 +354,32 @@ TEST_CASE("walk: a held walk's log is written under a version of its own") {
   CHECK(refused_under(unheld_json, view::k_walk_version_held));
 }
 
+// **A journal's header has no holds to replay, and its replay does not pretend to** (W200;
+// fly_camera.h, `run_journal_to`): the header is written as the session begins, so a session that
+// died left an empty list, which a replay would read as a walk never held. Red when the empty list
+// is kept, and when a journal of a session that could not hold loses its landings or anything else.
+TEST_CASE("walk: a journal of a held walk is replayed by the replay's own holds") {
+  view::SessionHeader unheld = walk_header();
+  unheld.walk.landing_s = 0.5f;
+  unheld.has_landings = true;
+  unheld.ticks = 7;
+  view::SessionHeader run = unheld;
+  CHECK_FALSE(view::run_journal_to(run, 900));
+  CHECK(run.ticks == 900);
+  CHECK(run.has_landings);
+  view::SessionHeader held = unheld;
+  held.walk.hold_s = 0.5f;
+  held.has_holds = true;
+  CHECK(view::run_journal_to(held, 900));
+  CHECK(held.ticks == 900);
+  CHECK_FALSE(held.has_holds);
+  CHECK_FALSE(held.has_landings);
+  CHECK(held.walk.hold_s == 0.5f);
+  // Nothing goes back: a journal's last tick below the header's leaves the header's.
+  CHECK_FALSE(view::run_journal_to(run, 12));
+  CHECK(run.ticks == 900);
+}
+
 // **The crouch layer's pose** (crouch_pose.h; apps.md "The crouch layer"): on a body of its own in
 // centimetres — hips at 95, knees at 50 a little ahead, ankles at 8, the trunk's pivot at 105, the
 // eye at 165 and 8 ahead — a full crouch's 0.55 m: the turns put each ankle back where it stood

@@ -438,6 +438,17 @@ JsonValue session_to_json(const SessionHeader& header);
 // **another integration version**, which is refused rather than misread. Version 1 is read and
 // flown as version 2 (`k_fly_version`, above).
 bool session_from_json(const JsonValue& value, SessionHeader& out, std::string* error);
+// The header of a journal a session left when it died (T216; apps.md, "When the process faults"),
+// run to `through`, the tick it last reached. **Its header was written as the session began, so it
+// has none of the ticks its walker was held on** (W200): an empty list would hold the replay
+// nowhere, so the lists are taken away and the replay decides its holds and its landings as a live
+// session does. True when it does so, and the walk may then not be the recording's: a caller says
+// so (`k_journal_holds_note`). A header with no holds has its `ticks` alone changed.
+bool run_journal_to(SessionHeader& header, u64 through);
+inline constexpr const char* k_journal_holds_note =
+    "engine-view: this journal's session could hold its walker (hold_s), and a session that ends "
+    "early leaves no record of the ticks it held: the replay holds by its own builds, so its walk "
+    "may not be the recording's\n";
 // Whether a session's recorded trajectory can be compared with what this build flies from it:
 // false for a version 1 session, whose recording rounded every tick to float32.
 inline bool trajectory_comparable(const SessionHeader& header) noexcept {
