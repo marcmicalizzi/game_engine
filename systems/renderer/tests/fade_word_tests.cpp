@@ -494,6 +494,7 @@ TEST_CASE("fade word: a kept form no view lists is reflected as it is listed") {
                       << "frame, unlisted over a table that keeps everything "
                       << apart(everything, listed) << " px, nothing " << apart(nothing, listed));
     CHECK(everything.kept_instances == 1);
+    CHECK(listed.casters > 0);
     CHECK(everything.casters == 0);
     CHECK(everything.reflect_rays > 0);
     CHECK(seen > 100);
@@ -586,6 +587,7 @@ TEST_CASE("fade word: a view's shadow ray keeps a caster that only another view 
                       << " of them the centre view's");
     // The subject: in the right view alone, a caster of no other, its shadow in the centre view.
     CHECK(everything.kept_instances == 0);
+    CHECK(listed.casters > 0);
     CHECK(everything.casters == 0);
     CHECK(shows(everything, k_sheet, 0, 2 * k_size) == 0);
     CHECK(shows(everything, k_sheet, 2 * k_size) > 100);
