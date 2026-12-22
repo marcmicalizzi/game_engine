@@ -252,6 +252,22 @@ TEST_CASE("placement_check: what holds a box up is under it, stands, and may be 
                                   standing(2, WorldPos{0.0, 6.0, 0.0})};
     CHECK(check_on(boxes, CheckGround{}).findings.empty());
   }
+  SUBCASE("to within the tolerance and no farther") {
+    // The holder's top is at 1 m and `float_m` is 0.05. At 1.049 the box is 0.049 over it and
+    // rests; at 1.051 it is 0.051 over it, does not, and floats by its height over the ground.
+    Vector<PlacedBox> boxes{standing(1, WorldPos{0.0, 0.0, 0.0}),
+                            standing(2, WorldPos{0.0, 1.049, 0.0})};
+    CHECK(check_on(boxes, CheckGround{}).findings.empty());
+    boxes[1].position.y = 1.051;
+    const CheckReport report = check_on(boxes, CheckGround{});
+    REQUIRE(report.findings.size() == 1u);
+    CHECK(report.findings[0].rule == Rule::Floating);
+    CHECK(report.findings[0].id == id_of(2));
+    CHECK(report.findings[0].distance_m == doctest::Approx(1.051).epsilon(1e-9));
+    // Sunk 0.049 into it, it rests too, and 0.049 is inside `overlap_m`.
+    boxes[1].position.y = 0.951;
+    CHECK(check_on(boxes, CheckGround{}).findings.empty());
+  }
 }
 
 TEST_CASE("placement_check: two boxes in one another are one finding that names both") {
@@ -322,6 +338,10 @@ TEST_CASE("placement_check: two boxes edge to edge are parted by the cross of th
   const CheckReport report = check_on(Vector<PlacedBox>{a, b}, CheckGround{});
   REQUIRE(report.findings.size() == 1u);
   CHECK(report.findings[0].rule == Rule::Interpenetrating);
+  // The sweep meets the second box first: its bounds begin at x = -1.42 and the first's at -0.85.
+  // The finding still names the smaller id first.
+  CHECK(report.findings[0].id == id_of(1));
+  CHECK(report.findings[0].other == id_of(2));
   CHECK(report.findings[0].distance_m == doctest::Approx(std::sqrt(2.0) - 1.3).epsilon(1e-5));
 }
 
@@ -531,7 +551,7 @@ TEST_CASE("placement_check: 420 km from the origin the distances are the same to
   }
 }
 
-TEST_CASE("placement_check: neighbours are found by a sort, never by comparing every pair") {
+TEST_CASE("placement_check: a sort along one axis brings neighbours together, and its limit") {
   constexpr u32 k_side = 100;
   constexpr u64 k_count = 10000;
   SUBCASE("a square grid") {
@@ -563,6 +583,21 @@ TEST_CASE("placement_check: neighbours are found by a sort, never by comparing e
       CHECK(report.findings.empty());
       CHECK(report.pairs_swept == 0u);
     }
+  }
+  SUBCASE("beams side by side, where the sweep spares nothing") {
+    // 200 beams of 100 m along x, each 0.25 m on from the last in x and 0.2 m in z. They are spread
+    // the furthest along x (49.75 m against 39.8 m), where every one overlaps every other: all
+    // 200 * 199 / 2 pairs are brought together. Their bounds are 0.1 m apart in z, so none is
+    // tested.
+    Vector<PlacedBox> boxes;
+    for (u32 n = 0; n < 200; ++n) {
+      const WorldPos at{0.25 * static_cast<f64>(n), 0.0, 0.2 * static_cast<f64>(n)};
+      boxes.push_back(standing(n + 1u, at, Vec3(100.0f, 1.0f, 0.1f)));
+    }
+    const CheckReport report = check_on(boxes, CheckGround{});
+    CHECK(report.findings.empty());
+    CHECK(report.pairs_swept == 19900u);
+    CHECK(report.pairs_tested == 0u);
   }
 }
 

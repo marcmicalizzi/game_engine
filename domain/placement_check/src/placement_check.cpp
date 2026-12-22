@@ -16,6 +16,10 @@ constexpr f64 k_infinity = std::numeric_limits<f64>::infinity();
 constexpr f64 k_sample_step_m = 1.0;
 constexpr u32 k_max_samples = 81;
 constexpr u32 k_max_side = 40;
+// Walkable ground is asked for from this many points a side of the foot, both ends counted, so they
+// are half a side apart whatever its length: a path that meets a side at one spot can be a quarter
+// of the side from the nearest of them, which is past `access_m` once a side is over four of it.
+constexpr u32 k_access_side = 3;
 // Two boxes share a place in plan when they overlap there by more than a millimetre: a crate beside
 // another is not held up by it.
 constexpr f64 k_plan_touch_m = 0.001;
@@ -337,7 +341,8 @@ struct Swept {
 // Calls `visit(i, j)` for every pair of solids whose upright bounds meet, or come within `float_m`
 // of it up and down (a box a finger over another still rests on it). The solids are sorted along
 // the world axis their middles are spread along the furthest, and each is compared with those that
-// begin before it ends: a pair apart on that axis is never looked at.
+// begin before it ends: a pair apart on that axis is never looked at. That is all it spares: boxes
+// that all overlap along that axis are all compared, bounds to bounds (`pairs_swept`).
 template <class Visit>
 void sweep(const Vector<Solid>& solids, f64 float_m, CheckReport& report, Visit&& visit) {
   if (solids.empty()) return;
@@ -398,9 +403,11 @@ void check_access(const CheckNav& nav, const CheckGround& ground, const Solid& s
   const Foot foot = foot_of(solid);
   f64 nearest_m = k_infinity;
   WorldPos nearest_at{};
-  for (i32 v = -1; v <= 1; ++v) {
-    for (i32 u = -1; u <= 1; ++u) {
-      WorldPos from = foot.at(static_cast<f64>(u), static_cast<f64>(v));
+  for (u32 j = 0; j < k_access_side; ++j) {
+    const f64 v = static_cast<f64>(2u * j) / static_cast<f64>(k_access_side - 1u) - 1.0;
+    for (u32 i = 0; i < k_access_side; ++i) {
+      const f64 u = static_cast<f64>(2u * i) / static_cast<f64>(k_access_side - 1u) - 1.0;
+      WorldPos from = foot.at(u, v);
       // From the ground where the foot is sunk in it.
       const f64 height = ground_height(ground, from);
       if (std::isfinite(height)) from.y = std::max(from.y, height);

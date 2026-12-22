@@ -34,13 +34,13 @@ None. `check` allocates while it runs and hands back a `CheckReport`; nothing is
 
 **A box rests on another** when its lowest point is within `float_m` of the other's highest, the other begins lower, and their outlines overlap seen from above by more than a millimetre. Whether the other *stands* — on the ground, on something that stands, or because it may float — is settled from the lowest box up in one pass, which is enough for a stack of any height because a holder always begins below what it holds. So a stack is quiet, and when its lowest box is taken away every box over it is found.
 
-**Access is asked from nine points of the underside**, not from the middle: the ground under a hut is not walkable, and the middle of a hut six metres across is farther from the path than its door is. Where the underside is sunk, the question is asked from the ground. A `CheckNav::start` that is not on the mesh makes everything unreachable, which is the caller's mistake to see.
+**Access is asked from nine points of the underside**, not from the middle: the ground under a hut is not walkable, and the middle of a hut six metres across is farther from the path than its door is. The points are three a side (`k_access_side`), so half a side apart, and **on a side over 8 m** (four times `access_m`) a path that meets the wall between two of them can be missed: a wall 100 m long is asked 50 m apart, up to 46 m of it between two points is out of reach of both, and a box reached only there is reported as unreachable. Where the underside is sunk, the question is asked from the ground. A `CheckNav::start` that is not on the mesh makes everything unreachable, which is the caller's mistake to see.
 
 ## Invariants
 
 - **The report does not depend on the order the boxes came in**, byte for byte: findings are sorted by rule, id and other id, a pair is worked out with the smaller id first, and a finding's spare bytes are named and zero.
 - **Nor on where the world is**: all of it is in f64, and 420 km from the origin the distances are the same to a millimetre. The ground is asked in whole millimetres, as a scene's ground is.
-- **Pairs are found by a sort along one axis, never by comparing all of them.** The axis is the one the boxes are spread along the furthest; `pairs_swept` and `pairs_tested` say what it cost.
+- **Pairs are found by a sort along one axis**, the one the boxes are spread along the furthest: two boxes apart on it are never compared, and the exact test is run only where their upright bounds meet as well. That bounds a scatter and not every input. Boxes that all overlap along that axis — long beams laid side by side, a pile — are all compared with one another, N(N−1)/2 pairs of bounds, and a case holds that as a limit. `pairs_swept` is where a caller sees it, `pairs_tested` how many reached the exact test.
 - **A rule keeps its first `max_per_rule` findings and counts the rest** (`found`, `omitted`): what is left out is what sorts last, never what came last.
 - A pair is one finding, `id` the smaller of the two.
 - No trigonometry: a rotation is a quaternion, and it need not be of unit length.
@@ -71,7 +71,7 @@ tools/dev.ps1 test -Filter placement_check
 
 ## Performance notes
 
-Not measured. By count: a box costs 5 to 81 ground queries, which is where the time will be over a ground that is not a table, and the sweep's pairs depend on the layout. A square scatter of N boxes with one box a row's width deep costs about √N/2 pairs a box — 495,000 for 10,000 boxes on a grid, where every pair would be 50 million — so half a million props would sweep some 10⁸ pairs: a caller with that many checks a region at a time.
+Not measured. By count: a box costs 5 to 81 ground queries, which is where the time will be over a ground that is not a table, and the sweep's pairs depend on the layout. A square scatter of N boxes with one box a row's width deep costs about √N/2 pairs a box — 495,000 for 10,000 boxes on a grid — so half a million props would sweep some 10⁸ pairs. Where every box overlaps the others along the sweep's axis it is every pair: 49,995,000 for 10,000 boxes, and some 10¹¹ for half a million. A caller with that many checks a region at a time.
 
 ## Not yet
 
