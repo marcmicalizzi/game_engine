@@ -1,0 +1,12 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W375",
+  "reason": "W375 adds a fourth value of the shore fade: its two arms in the water branch, its bullet on the water page, its word in the constants table and its page in the experiments index",
+  "date": "2026-12-21",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 18,
+    "page:docs/subsystems/water.md": 1364,
+    "page:docs/experiments/README.md": 465
+  }
+}

@@ -1855,7 +1855,8 @@ float water_live_film(float depth) {
 }
 // **Which still water fades its top in from the waterline** (W373, `renderer.water.shore_fade`;
 // water.md, "The shore"): 0 `baked`, the default, a baked body over its `shore_m` and a live one not
-// at all; 1 `both`; 2 `neither` (visibility_resolve.slang, `water_pixel`). Set only off the default.
+// at all; 1 `both`; 2 `neither`; 3 `mirror` (W375), both whole from the film's 2 mm by
+// `water_live_film` (visibility_resolve.slang, `water_pixel`). Set only off the default.
 [vk::constant_id(373)] const uint k_water_shore_fade = 0u;  // gfx::k_spec_water_shore_fade
 // **The film by the ground's relief** (R273, 2026-12-16, behind `renderer.water.live_relief_mm`,
 // off; water.md, "Thin live water on the ground"): the same weight with its knee at the depth

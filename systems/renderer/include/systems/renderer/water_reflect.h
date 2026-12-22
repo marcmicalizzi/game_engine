@@ -77,10 +77,10 @@ f32 water_live_relief_tunable_m() noexcept;
 
 // `renderer.water.shore_fade` (`baked`; roadmap W373; water.md, "The shore"): which still water
 // fades its top in from the waterline, as the value of `gfx::k_spec_water_shore_fade` —
-// `gfx::k_water_shore_fade_baked` (0, the default), `..._both` or `..._neither`. Read when the
-// resolve's pipeline is chosen (`resolve_pipeline_choice`, at the renderer's making and at every
-// later choice, as W369's switch), so it is set before the renderer is made; set on a pipeline's
-// word only off the default, so the default's words are the ones before W373.
+// `gfx::k_water_shore_fade_baked` (0, the default), `..._both`, `..._neither` or `..._mirror`
+// (W375). Read when the resolve's pipeline is chosen (`resolve_pipeline_choice`, at the renderer's
+// making and at every later choice, as W369's switch), so it is set before the renderer is made;
+// set on a pipeline's word only off the default, so the default's words are the ones before W373.
 u32 water_shore_fade_tunable() noexcept;
 
 // Sets `gfx::k_spec_water_shore_fade` on `spec` to that value where `water` and the value is not

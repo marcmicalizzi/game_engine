@@ -143,13 +143,15 @@ inline constexpr f32 k_water_refract_objects_min_m = 0.01f;
 // `k_water_shore_fade` is, declared by every water module of the resolve: `baked` (0, its default)
 // fades a baked body's top over its `shore_m` and a live body's not at all, as before W373; `both`
 // (1) fades a live body's too, from the state's waterline; `neither` (2) fades no still body's, its
-// top whole past the last `k_channel_shore_depth` of depth as a live body's is. Unset, it is 0, so
+// top whole past the last `k_channel_shore_depth` of depth as a live body's is; `mirror` (3, W375)
+// keeps the level mirror of both kinds whole from the film's 2 mm of depth. Unset, it is 0, so
 // a pipeline made without it is the one made before W373; set only off the default, on the water
 // classes of a scene with water.
 inline constexpr u32 k_spec_water_shore_fade = 373u;
 inline constexpr u32 k_water_shore_fade_baked = 0u;
 inline constexpr u32 k_water_shore_fade_both = 1u;
 inline constexpr u32 k_water_shore_fade_neither = 2u;
+inline constexpr u32 k_water_shore_fade_mirror = 3u;
 
 // The maps' share of a hybrid pixel's visibility at `distance` from the eye: 0 nearer than
 // `ray_distance` (the ray's answer alone), 1 past `ray_distance + band` (the maps' alone), linear
