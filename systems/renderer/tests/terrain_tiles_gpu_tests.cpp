@@ -1091,7 +1091,9 @@ TEST_CASE("world tiles: the far levels meet the rings and each other with no cra
 
 TEST_CASE("world tiles: whole far tiles meet the rings with no crack and no seam") {
   // The case above's first half with `TerrainTilesDesc::far_whole_tiles` (roadmap F6 and W18;
-  // renderer.md, "Ground to the horizon"): the rings' edge is a far tile's now, and nearer.
+  // renderer.md, "Ground to the horizon"): the rings' edge is a far tile's now, and nearer. Drawn
+  // by the device's own tier, the mesh pipeline or without mesh shaders the vertex one, and it says
+  // which; any device with 64-bit buffer atomics runs it.
   Gpu gpu;
   if (!gpu.ok) {
     MESSAGE("renderer unavailable here: " << gpu.why);
@@ -1118,6 +1120,7 @@ TEST_CASE("world tiles: whole far tiles meet the rings with no crack and no seam
   REQUIRE_MESSAGE(rig.build(gpu.device, desc, settings, k_width, k_height, still_lapse(), &pool, &t,
                             absolute(WorldPos::origin(), centre)),
                   rig.error);
+  MESSAGE("drawn by the raster path " << raster_name(rig.resolved.settings.raster));
   const f32 ground = rig.ground->height(centre.x, centre.z);
   Camera high = camera_between(Vec3{centre.x - 20.0f, 90.0f, centre.z + 30.0f},
                                Vec3{centre.x + 100.0f, 0.0f, centre.z - 90.0f});

@@ -302,7 +302,7 @@ class TerrainTileSet final : public TerrainLevelSet {
   bool chunk_spec(u32 level, u32 index, TerrainTileMeshSpec& out) const;
 
   // Where each drawn tile's chunk is: its level, and its place in `chunks(level)`. False for a tile
-  // the set does not draw (not held, or withheld: its level's window does not cover it).
+  // the set does not draw (not held; withheld: its level's window does not cover it; or held back).
   bool find(i32 x, i32 z, u32& level, u32& index) const noexcept;
   // Tiles the last rebuild left out because their level's window does not cover them.
   u32 withheld() const noexcept { return withheld_; }
@@ -401,11 +401,16 @@ class TerrainTileSet final : public TerrainLevelSet {
   bool rebuild_changes(const TerrainRingLayout& target, f64 time_s, jobs::JobSystem* jobs,
                        u32& moved, std::string* error);
   void index_chunks();
-  // **Whole far tiles** (`whole_tiles_`): the block a world tile is in, by its packed coordinates;
-  // a tile's drawable level noted in `drawable_`, its level's count and its block's; the blocks
-  // those notes turned, whose tiles join `touched_`, and then every touched tile's drawn level from
-  // its own and its block's; and the whole rebuild's form, every block counted afresh from the
-  // tiles its windows and its budget left, those of a block not whole taken out of `level_of`.
+  // **Whole far tiles** (`whole_tiles_`). The rule, in one place for both rebuilds: whether a block
+  // with so many drawable tiles is the rings' (`whole_block`), and the level a tile is drawn at by
+  // that and its own drawable level, 0 for one its block holds back (`drawn_level`).
+  bool whole_block(u32 drawable) const noexcept;
+  u8 drawn_level(u64 tile) const noexcept;
+  // What each rebuild asks it over: the block a world tile is in, by its packed coordinates; a
+  // tile's drawable level noted in `drawable_`, its level's count and its block's; the blocks those
+  // notes turned, whose tiles join `touched_`, and then every touched tile's drawn level; and the
+  // whole rebuild's form, every block counted afresh from the tiles its windows and its budget
+  // left, and those held back taken out of `level_of`.
   u64 block_of(u64 tile) const noexcept;
   void note_drawable(u64 tile, u8 level);
   void turn_blocks();

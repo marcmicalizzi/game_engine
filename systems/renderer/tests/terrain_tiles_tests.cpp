@@ -1865,6 +1865,11 @@ TEST_CASE("world tiles: with whole far tiles no far tile is built again for the 
 TEST_CASE("world tiles: with cut far tiles every key of a flight is the one it was") {
   // The rule off, the default: the sum over a flight of every drawn chunk's key with its level and
   // its step, so a tile more, less or keyed otherwise moves it and the lists' order does not.
+  // F6_PIN_OWED: the sum from this case run on the tree **before** the rule. This tree's own sum is
+  // not printed while the pin is owed, since a pin filled from it would hold nothing.
+  constexpr u64 k_cut_keys_pin_owed = 0;
+  REQUIRE_MESSAGE(k_cut_keys_pin_owed != 0,
+                  "the keys' sum is owed from the tree before the rule, never from this one");
   const TerrainTilesDesc t = small_far_tiles();
   TerrainTileSet set;
   std::string error;
@@ -1886,9 +1891,6 @@ TEST_CASE("world tiles: with cut far tiles every key of a flight is the one it w
   MESSAGE(rebuilds << " rebuilds, the keys' sum " << keys);
   CHECK(rebuilds > 30);
   CHECK(part_cut(set) > 0);
-  // F6_PIN_OWED: from this case and its helpers run on the tree **before** the rule, never on this
-  // one. Zero fails until then.
-  constexpr u64 k_cut_keys_pin_owed = 0;
   CHECK(keys == k_cut_keys_pin_owed);
 }
 
@@ -1918,9 +1920,10 @@ TEST_CASE("world tiles: an outermost ring thinner than a far tile keeps the cut 
 }
 
 TEST_CASE("world tiles: tiles held back for their block ask a standing camera for nothing") {
-  // A tile its window does not cover asks for the window to move, every frame until it has. A tile
-  // its block holds back is covered, and must not be counted with those: no move would draw it, and
-  // a camera standing still would rebuild for ever.
+  // A tile its window does not cover asks for the window to move to the camera's tile. A tile its
+  // block holds back is covered, and must not be counted with those: no move would draw it, and
+  // every ring's window would move at each tile the camera crosses. So the second stand is on
+  // another tile than the windows' centre.
   const TerrainTilesDesc t = whole_far_tiles();
   TerrainTileSet set;
   std::string error;

@@ -1094,6 +1094,17 @@ u64 TerrainTileSet::block_of(u64 tile) const noexcept {
                 static_cast<i32>(floor_div(t.z, block_side_)));
 }
 
+bool TerrainTileSet::whole_block(u32 drawable) const noexcept {
+  return drawable == static_cast<u32>(block_side_ * block_side_);
+}
+
+u8 TerrainTileSet::drawn_level(u64 tile) const noexcept {
+  const u8* level = drawable_.find_value(tile);
+  if (level == nullptr) return 0;
+  const FarBlock* b = blocks_.find_value(block_of(tile));
+  return b != nullptr && b->drawn ? *level : u8{0};
+}
+
 void TerrainTileSet::note_drawable(u64 tile, u8 level) {
   const u8* held = drawable_.find_value(tile);
   const u8 before = held != nullptr ? *held : u8{0};
@@ -1119,10 +1130,9 @@ void TerrainTileSet::note_drawable(u64 tile, u8 level) {
 void TerrainTileSet::turn_blocks() {
   std::sort(block_keys_.begin(), block_keys_.end());
   block_keys_.erase(std::unique(block_keys_.begin(), block_keys_.end()), block_keys_.end());
-  const u32 whole = static_cast<u32>(block_side_ * block_side_);
   for (const u64 key : block_keys_) {
     FarBlock& b = blocks_[key];
-    const bool drawn = b.drawable == whole;
+    const bool drawn = whole_block(b.drawable);
     if (drawn != b.drawn) {
       b.drawn = drawn;
       // Its other tiles changed hands too, though nothing else about them did.
@@ -1138,11 +1148,7 @@ void TerrainTileSet::turn_blocks() {
   block_keys_.clear();
   for (u32 k = 0; k < touched_.size(); ++k) {
     const u64 key = touched_.key_at(k);
-    u8 level = 0;
-    if (const u8* may = drawable_.find_value(key); may != nullptr) {
-      const FarBlock* b = blocks_.find_value(block_of(key));
-      if (b != nullptr && b->drawn) level = *may;
-    }
+    const u8 level = drawn_level(key);
     const u8* drawn = level_of_.find_value(key);
     if (level == (drawn != nullptr ? *drawn : u8{0})) continue;
     if (level != 0) {
@@ -1161,12 +1167,10 @@ void TerrainTileSet::hold_part_blocks(HashMap<u64, u8>& level_of) {
     drawable_.insert(level_of.key_at(k), level_of.value_at(k));
     ++blocks_[block_of(level_of.key_at(k))].drawable;
   }
-  const u32 whole = static_cast<u32>(block_side_ * block_side_);
   for (u32 k = 0; k < blocks_.size(); ++k)
-    blocks_.value_at(k).drawn = blocks_.value_at(k).drawable == whole;
+    blocks_.value_at(k).drawn = whole_block(blocks_.value_at(k).drawable);
   for (u32 k = 0; k < drawable_.size(); ++k) {
-    const FarBlock* b = blocks_.find_value(block_of(drawable_.key_at(k)));
-    if (b == nullptr || !b->drawn) level_of.erase(drawable_.key_at(k));
+    if (drawn_level(drawable_.key_at(k)) == 0) level_of.erase(drawable_.key_at(k));
   }
 }
 
@@ -1221,7 +1225,7 @@ bool TerrainTileSet::build(const TerrainDesc& terrain, const TerrainTilesDesc& t
                     log::field("block_tiles", static_cast<u32>(block_side_)));
   } else if (tiles.far_whole_tiles != 0 && block_side_ > 1) {
     ENGINE_LOG_WARN(log_renderer,
-                    "far tiles keep their holes: the outermost ring is thinner than a far tile",
+                    "far tiles keep their holes: the outermost ring is too thin to draw them whole",
                     log::field("block_tiles", static_cast<u32>(block_side_)),
                     log::field("outer_radius_tiles", tiles.radius[tiles.ring_count - 1]));
   }

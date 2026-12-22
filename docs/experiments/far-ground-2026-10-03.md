@@ -242,12 +242,17 @@ nothing or everything.
 
 | the endless desert at 100 m/s, tiles built a rebuild | today | whole far tiles | no far levels |
 |---|---:|---:|---:|
-| all, average | 83 | about 36 (derived) | 32 |
-| of them far tiles | 12 | about 0.2 (derived) | 0 |
+| all, average | 83 | 36 to 41 (derived) | 32 |
+| of them far tiles | 12 | 0.1 to 0.2 (derived) | 0 |
 
-**The average falls and the largest does not.** Tiles now arrive a block at a time: about one rebuild
-in ten builds a block's 64 tiles and the ones beside it. By area the desert's outer ring draws about
-2,000 fewer of its 13,000 tiles, which the far level draws with fewer and larger ones.
+The lower figures are by the area a step uncovers. The higher are a count of the rule alone, tile by
+tile over 38 steps of the path with the rings' hysteresis, no engine in it; the same count of today's
+rule gives 79 a rebuild and 10 far tiles, where 83 and 12 were measured.
+
+**The average falls and the largest rises.** Tiles now arrive a block at a time: a rebuild in which a
+block turns builds its 64 tiles and the ones beside it, and blocks can turn together. The largest of
+the 38 counted is 186 tiles, against 121 under today's rule. By area the desert's outer ring draws
+about 2,000 fewer of its 13,000 tiles, which the far level draws with fewer and larger ones.
 
 **What it costs the picture.** The coarser ground begins nearer by up to a block's diagonal, 362 m
 both on the desert (2,048 m to about 1,690) and in a world of 64 m tiles with an outer ring of 20
