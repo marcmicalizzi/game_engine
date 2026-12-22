@@ -213,7 +213,7 @@ within a pixel's height of the finest one, but the waterline is where that surfa
 and a height wrong by one pixel moves the line by the pixel over the bank's slope: up to nine pixels
 seen from the side where the measuring scene's bank crosses the water (1 in 8.8 at the shore), and
 more without bound on a gentler beach. **The default cannot go on before the shore has a rule of its
-own**, in a row of its own. The one proposed: a transition whose cover holds both wet and dry cells
+own**, which is roadmap W384. The one proposed: a transition whose cover holds both wet and dry cells
 takes the larger of its span and its cover's width, so the shore's clusters stay until their width
 is under a pixel; one bit a texel of the pyramid and one `max` a transition, in `live_levels.h` and
 the shader together. The cost flight does not hold the shore either: its pictures are still ones, so
@@ -230,7 +230,7 @@ bounded and the patch is not. On the measuring scene the ground is concave along
 bowl: a 16 m chord at 37.5 m from its middle stands 0.09 m over the sand, 0.04 m with the park taken
 off. At the finest level a triangle spans one cell, whose chord clears the ground only where the
 ground bends by more than the park inside a cell, so **what keeps this from a scene today is that
-the switch is off**. The shore's rule above does not mend it: dry covers would need one of their
+the switch is off**. The shore's rule (W384) does not mend it: dry covers would need one of their
 own, and none is written. It is the second thing the pictures are for.
 
 **A correction to the estimate above** (2026-12-22): the scene's bowl is 4 m × (1 − (r / 50)²)²
@@ -275,6 +275,6 @@ The pass's own time is in the record's `deform_cache` bucket (zone "live fit"), 
 fills on this scene: a bucket of its own would change the frame record's format for one pass.
 
 **The default**: on once its cost is measured (the owner, 2026-12-19). It merges off; the flip is a
-later change that carries its figures: the table filled, the shore's rule written and the shore
+later change that carries its figures: the table filled, the shore's rule (W384) written and the shore
 measured under it, dry ground looked at, and a decision on what holds the default command, since
 `live_water_lod_tests.cpp`'s finest-level case names the switch off.
