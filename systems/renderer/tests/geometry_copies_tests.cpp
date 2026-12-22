@@ -2,8 +2,9 @@
 // buffers, with no device. A frame's list as the scene stages it — a rebuild's tiles, a tile's mesh
 // with its materials, a texture swap's records, out of the staging ring and out of buffers of their
 // own — is shuffled, and its runs, carried out on bytes here, leave every destination as the copies
-// one by one leave it: each pair of buffers in one run, each copy in it once. The handles are made
-// from bits, which only a test with no device may do: nothing here reaches a backend.
+// one by one leave it: each pair of buffers in one run, each copy in it once. A list with two
+// copies into the same bytes is not put into runs at all. The handles are made from bits, which
+// only a test with no device may do: nothing here reaches a backend.
 
 #include "../src/geometry_copies.h"
 
@@ -118,7 +119,7 @@ Stager a_frame(std::mt19937& rng) {
     s.streams(tile < 81 ? k_ring : k_own, between(1, 9), between(9, 300), between(1, 500), 12);
   for (u32 mesh = 0; mesh < 2; ++mesh) {
     const u64 clusters = between(4, 20);
-    s.streams(k_ring, clusters,between(100, 900), between(100, 1'500), clusters);
+    s.streams(k_ring, clusters, between(100, 900), between(100, 1'500), clusters);
     s.add(k_ring, k_cluster_materials, clusters * sizeof(u32));
     s.add(k_ring, k_materials, between(1, 4) * sizeof(gfx::ResolveMaterial));
   }
@@ -174,30 +175,58 @@ TEST_CASE("geometry copies: a shuffled frame's runs land the bytes its copies la
   }
 }
 
-// The staging ring wraps, so a later staging may stand before an earlier one in it: a pair's order
-// is the list's and not the offsets'.
-TEST_CASE("geometry copies: a pair's regions keep the order they were staged in") {
-  Vector<GeometryCopy> copies;
-  copies.push_back({handle_of(k_ring), handle_of(k_lods), gfx::BufferCopy{900, 0, 16}});
-  copies.push_back({handle_of(k_ring), handle_of(k_clusters), gfx::BufferCopy{600, 64, 32}});
-  copies.push_back({handle_of(k_own), handle_of(k_clusters), gfx::BufferCopy{0, 512, 32}});
-  copies.push_back({handle_of(k_ring), handle_of(k_clusters), gfx::BufferCopy{0, 64, 32}});
-  Vector<u32> order;
-  Vector<gfx::BufferCopy> regions;
-  u32 commands = 0;
-  bool met = false;
-  each_geometry_run(copies, order, regions,
-                    [&](gfx::BufferHandle src, gfx::BufferHandle dst,
-                        std::span<const gfx::BufferCopy> run) {
-                      ++commands;
-                      if (src != handle_of(k_ring) || dst != handle_of(k_clusters)) return;
-                      met = true;
-                      REQUIRE(run.size() == 2);
-                      CHECK(run[0].src_offset == 600);
-                      CHECK(run[1].src_offset == 0);
-                    });
-  CHECK(met);
-  CHECK(commands == 3);
+// A mesh admitted and retired, and another admitted into its room, before a frame is recorded: the
+// stale copy and the later one share bytes (geometry_copies.h). The list is recorded as it was
+// staged, a command a copy, so the later one is still the last.
+TEST_CASE("geometry copies: two copies into the same bytes leave the list as it was staged") {
+  struct Overlap {
+    u32 stale;  // the source of the copy staged first
+    u32 later;
+    u64 stale_at;  // where each lands, 32 bytes long
+    u64 later_at;
+  };
+  // Either source first, since a sort by buffers gets one of the two right; then one source, the
+  // later copy sharing only its last bytes with the stale one.
+  const Overlap overlaps[] = {
+      {k_own, k_ring, 64, 64}, {k_ring, k_own, 64, 64}, {k_ring, k_ring, 64, 40}};
+  std::mt19937 rng(442);
+  for (const Overlap& o : overlaps) {
+    Vector<GeometryCopy> copies;
+    copies.push_back({handle_of(k_ring), handle_of(k_lods), gfx::BufferCopy{0, 0, 16}});
+    copies.push_back(
+        {handle_of(o.stale), handle_of(k_clusters), gfx::BufferCopy{32, o.stale_at, 32}});
+    copies.push_back({handle_of(k_ring), handle_of(k_lods), gfx::BufferCopy{16, 16, 16}});
+    copies.push_back(
+        {handle_of(o.later), handle_of(k_clusters), gfx::BufferCopy{128, o.later_at, 32}});
+    Memory one_by_one;
+    for (u32 b = 0; b < k_buffers; ++b) {
+      one_by_one.bytes[b].assign(256, u8{0});
+      if (b > k_own) continue;
+      for (u8& byte : one_by_one.bytes[b])
+        byte = static_cast<u8>(rng() & 0xffu);
+    }
+    Memory by_runs = one_by_one;
+    for (const GeometryCopy& c : copies)
+      one_by_one.copy(c.src, c.dst, c.region);
+    Vector<u32> order;
+    Vector<gfx::BufferCopy> regions;
+    u32 commands = 0;
+    each_geometry_run(copies, order, regions,
+                      [&](gfx::BufferHandle src, gfx::BufferHandle dst,
+                          std::span<const gfx::BufferCopy> run) {
+                        REQUIRE(commands < copies.size());
+                        const GeometryCopy& staged = copies[commands++];
+                        CHECK(src.bits() == staged.src.bits());
+                        CHECK(dst.bits() == staged.dst.bits());
+                        REQUIRE(run.size() == 1);
+                        CHECK(run[0].src_offset == staged.region.src_offset);
+                        CHECK(run[0].dst_offset == staged.region.dst_offset);
+                        by_runs.copy(src, dst, run[0]);
+                      });
+    CHECK(commands == copies.size());
+    CHECK(by_runs.bytes[k_clusters] == one_by_one.bytes[k_clusters]);
+    CHECK(by_runs.bytes[k_lods] == one_by_one.bytes[k_lods]);
+  }
 }
 
 TEST_CASE("geometry copies: with room for the staged list, a frame's runs allocate nothing") {
