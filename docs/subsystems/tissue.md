@@ -792,7 +792,7 @@ response of +0.75 ml. The decomposition is unchanged and stays exact either way.
 
 ### The realized thickness, and a contact's sign
 
-Two of the rows this page owed (roadmap C43) are measured now, both on what a definition already
+Two of the rows this page owed (roadmap C43) are measured now, both on what a definition
 carries.
 
 **`fat.thickness_ripple`: the thickness the cells realize, against the law that declares it.** A
@@ -814,13 +814,13 @@ bound of `p2_face.h`; nanometres on a canonical reference's straight-sided cells
 reports the realized least, greatest, mean and peak to peak (`ripple_mm`) beside the declared
 range. **It is evaluated only where the reference surface is flat**: a node whose chords' normals
 are not parallel to 1e-9 (one minus their cosine) has a curved surface under it, whose normal and
-whose far face are not the chords', so the row is then **skipped, never passed** — measured in
-part is not measured — unless a node it could measure already failed. Every far chord is tried
-for every node, each with a 1e-9 margin on its barycentrics, because the ray from a node of a
-structured body leaves exactly through a node of the far surface and a ray test that is not
-watertight there would report a hole; a node whose ray meets nothing fails the row. The fixtures'
-requirements do not list the row (their bytes are what they were); a file that wants its reader
-to have it names it in `requirements.rows` like any other.
+whose far face are not the chords', so the row is **skipped, never passed**, unless a node it
+could measure already failed; a surface with no node off its rim is skipped too. The fixture mode
+counts a skip, so its declaration must name it. Every far chord is tried for every
+node, each with a 1e-9 margin on its barycentrics, because the ray from a node of a structured
+body leaves exactly through a node of the far surface, where a ray test that is not watertight
+reports a hole; a node whose ray meets nothing fails the row. The fixtures' requirements do not
+list the row; a file whose reader needs it names it in `requirements.rows`.
 
 **A unilateral contact's reaction has a sign.** The equilibrium gap removes the normal component of
 the gradient at a node a unilateral attachment holds within 0.1 mm of its target, as it does for a

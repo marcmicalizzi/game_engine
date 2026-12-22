@@ -1349,12 +1349,16 @@ void Rows::thickness_ripple(const ThicknessField& field, const RegionModel* regi
   r.value.set("representation", JsonValue(k_chordal));
   // Measured in part is not measured: where the surface turns, its normal and its far face are
   // not the chords', so a field that is not flat throughout is skipped (and says so) unless a
-  // node that could be measured already failed.
-  if ((turning > 0 || realized.empty()) && r.verdict != Verdict::fail)
-    skip("the reference surface turns at " + str(turning) + " of its " +
-         str(turning + static_cast<u32>(realized.size()) + unmet) +
-         " nodes off its rim: a curved surface's normal and its far face are not the chords', "
-         "and the curved evaluation is not built");
+  // node that could be measured already failed. A surface that is all rim has nothing to measure.
+  if (r.verdict != Verdict::fail) {
+    if (turning > 0)
+      skip("the reference surface turns at " + str(turning) + " of its " +
+           str(turning + static_cast<u32>(realized.size())) +
+           " nodes off its rim: a curved surface's normal and its far face are not the chords', "
+           "and the curved evaluation is not built");
+    else if (realized.empty())
+      skip("the reference surface has no node off its rim: nothing is measured");
+  }
   if (realized.empty()) return;
   r.value.set("realized_min_mm", number(least * k_mm));
   r.value.set("realized_max_mm", number(greatest * k_mm));
