@@ -377,14 +377,25 @@ process of a run write its requests there ([gfx](../subsystems/gfx.md#pipelines-
   second writer of one file, so a shared file loses lines or makes a process wait. `PipelineRecord`
   reads the directory whole.
 - **A changed shader keeps its line.** A line names a module, not its bytes, so a record of the last
-  gate is made again with this build's modules: the same requests, new keys. What it cannot know is a
-  request nobody made before (a new constant, a new module, a new case); that one compiles in its test
-  as it does now, and is in the next record.
+  gate is made again with this build's modules: the same requests, new keys. The hash it holds checks
+  the line against its own key and is never held against the build's module. What a record cannot know
+  is a request nobody made before (a new module, a new case); that one compiles in its test as it does
+  now, and is in the next record.
+- **A new constant keeps the old lines only while its off state sets nothing**, which is how the
+  resolve's constants are written (`resolve_specialization`: a constant is set where it differs from
+  the module's default). One that is set always, or a switch whose default turns, makes every line of
+  its module a request nobody makes any more: the suites then compile as they do now, and what a
+  warm-up made of the old lines is wasted.
 - **By size, 256 KiB of SPIR-V and up.** In `msvc-debug`'s suite on the merge gate of 2026-12-22 those
   were 23,325 of 72,213 creations and 3,180 of the 3,185 s spent in creations of a second or more; a
-  threshold of 512 KiB would have lost 41 s.
-- **What it leaves out**: the modules gfx's own tests make under no name, 190 s of the 3,185. Naming
-  each beside its `create_shader_module` would record them.
+  threshold of 512 KiB would have lost 41 s. The size stands in for slowness on that suite's evidence
+  alone. What checks it is the record of slow creations of the same run: a `key` there and in no line
+  here is a slow compile this record missed.
+- **What it leaves out**: the modules gfx's own tests make under no name, 190 s of the 3,185, and the
+  live water's step, which is over the size, also unnamed, and never took a second. Naming each beside
+  its `create_shader_module` would record them.
+- **A process stops at 4,096 lines** and marks its file, so a record that was cut says so to whoever
+  reads it (`PipelineRecordRead::full`); no suite has been recorded to say how near one comes.
 - **Read it back** with `PipelineRecord::read`. A file's last line may be cut short where a process was
   ended; it is counted as refused and the rest is read.
 
