@@ -99,10 +99,10 @@ struct SubjectPlan {
     // raise over it is refused. A file past a byte bound is not this (a raise refuses it by the
     // bound), though it too was not read and keeps a detail from comparing.
     bool unread = false;
-    // A string a record holds that the guess took for a file and the subject does not list: a
-    // folder at its admitted place was never a file, and digests as the string's constant line,
-    // the one a host that does not admit it writes (protocol.md, "Which strings are files").
-    bool guessed = false;
+    // A path a record's field holds that the subject does not list: a folder at its admitted
+    // place holds no file to hash, and digests as one constant line (protocol.md, "Which strings
+    // are files"). A listed entry that is a folder is `not readable`.
+    bool by_record = false;
   };
   Vector<File> files;
   // Files past the files bound, named by the records or a glTF and never collected: one count,
@@ -124,23 +124,14 @@ struct SubjectPlan {
   u64 names_collected = 0;  // the names a pass took from its glTFs' JSON, each once
 };
 
-// What an item's raise read as files (protocol.md, "Which strings are files"): the stored
-// spellings of the files its digest admitted, listed and named by its records (never a file a
-// glTF names, which follows from the glTF), as `ReviewInfo.raised_files` records them.
-struct RaisedFiles {
-  bool raising = false;   // the raise itself: nothing is recorded yet, and it records these
-  bool recorded = false;  // the item carries the list: it was raised with a digest
-  Vector<std::string> spellings;
-};
-
 // The document half, under the dispatch lock: the records' and blobs' lines and the files to read,
 // each admitted through the roots now. A relative asset path resolves against the session's
 // document directory, as every path a record names does (protocol.md, "Where a relative path
-// starts"). A string a record holds that this host cannot admit is outside when the raise read it
-// as a file (`raised`), or when the item records nothing; otherwise, and at the raise itself, it
-// is one constant line (protocol.md, "Which strings are files").
+// starts"). The files a record names are the strings its type's `@path` fields hold
+// (record_paths.h), and one this host cannot admit is outside its roots, as a listed entry is
+// (protocol.md, "Which strings are files").
 void compose_subject(const Context& ctx, const Session& session, const ReviewSubject& subject,
-                     const RaisedFiles& raised, const DigestBounds& bounds, SubjectPlan& plan);
+                     const DigestBounds& bounds, SubjectPlan& plan);
 // The stored spellings a raise records (`ReviewInfo.raised_files`): every file of the plan the
 // roots admitted that the subject lists or its records name, in the plan's order.
 void raised_spellings(const SubjectPlan& plan, Vector<std::string>& out);

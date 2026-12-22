@@ -331,6 +331,7 @@ std::string emit_cpp_source(const Model& model, const SchemaFile& file) {
         std::string flags = "0";
         if (f.transient) flags += " | engine::schema::FieldFlag::transient";
         if (f.deprecated) flags += " | engine::schema::FieldFlag::deprecated";
+        if (f.path) flags += " | engine::schema::FieldFlag::path";
         out << "    {\"" << f.name << "\", " << refs[i] << ", static_cast<engine::u32>(offsetof("
             << s.name << ", " << f.name << ")), " << f.since << ", static_cast<engine::u16>("
             << flags << "), \"" << escape_cpp_string(f.doc) << "\"},\n";

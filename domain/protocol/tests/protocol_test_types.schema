@@ -16,3 +16,18 @@ struct Prop @version(1) @kind(record) {
 struct Note @version(1) @kind(record) {
   text: string
 }
+
+/// Something placed that names files in more than one field (`@path`, schemas/README.md): what
+/// the write's check and a review item's subject digest read as files, beside fields that hold
+/// strings and are not paths whatever the strings look like.
+struct Exhibit @version(1) @kind(record) {
+  name: string
+  mesh: string @path
+  decal: string @path
+  decals: string[] @path
+  renders: string[] @path
+  /// Not a path.
+  caption: string
+  /// Not paths.
+  notes: string[]
+}

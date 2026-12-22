@@ -2803,11 +2803,10 @@ struct ReviewInfo @version(3) @additive(2, 3) {
   /// host's roots, whether there or not: the subject's listed ones and the ones its records name,
   /// never one a glTF names (which follows from the glTF) — each `<root>://<relative>` or relative
   /// to the document as the subject or the record spells it, never absolute, at most the files
-  /// bound of them (protocol.md, "Which strings are files"). A host whose roots do not admit one of
-  /// them cannot compute the raiser's digest: it is `outside` there, whatever names the host's
-  /// roots have, since a root's name is portable and its place is not. On an item with no
-  /// `raised_digest` (raised before digests) nothing is recorded, and every string a host cannot
-  /// admit is `outside`.
+  /// bound of them (protocol.md, "Which strings are files"). A record of what the raise read, and
+  /// no longer what decides (roadmap T206): which of a record's strings are files is what its
+  /// type's `@path` fields say, on every host, so a file a host's roots do not admit is `outside`
+  /// there whether or not it is listed here. Empty on an item raised before digests.
   raised_files: string[] @since(3)
 }
 

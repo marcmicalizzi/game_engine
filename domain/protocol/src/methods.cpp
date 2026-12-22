@@ -718,6 +718,9 @@ bool schema_describe(Context&, const SchemaDescribeParams& params, SchemaDescrib
       const bool transient = (f.flags & schema::FieldFlag::transient) != 0;
       fo.set("transient", JsonValue(transient));
       fo.set("deprecated", JsonValue((f.flags & schema::FieldFlag::deprecated) != 0));
+      // `@path`: the field's strings name files (schemas/README.md). Only where set, so every
+      // other field's description is what it was.
+      if ((f.flags & schema::FieldFlag::path) != 0) fo.set("path", JsonValue(true));
       fo.set("doc", JsonValue(f.doc != nullptr ? f.doc : ""));
       // What an absent field becomes. A transient field is never read, so it has none to state.
       JsonValue default_value;

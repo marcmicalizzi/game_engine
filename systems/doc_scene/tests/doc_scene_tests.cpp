@@ -3,6 +3,8 @@
 // and what each kind of change asks of the viewport.
 
 #include <core/json/json.h>
+#include <core/schema/json_reflect.h>
+#include <core/schema/type_info.h>
 #include <domain/doc/document.h>
 #include <foundation/io/roots.h>
 #include <foundation/io/vfs.h>
@@ -11,6 +13,8 @@
 #include <doctest/doctest.h>
 #include <test_temp_dir.h>
 
+#include <schemas/heightfield.h>
+#include <schemas/scene.h>
 #include <string>
 
 using namespace engine;
@@ -196,4 +200,29 @@ TEST_CASE(
   // The operator's own reading (no roots) reads them all as written, and fails on the ground's
   // missing header as it always has.
   CHECK_FALSE(doc_scene::read_document_scene(d, doc, {}, scene, error));
+}
+
+// The reader opens files from fields it names itself (`read_placement`, `map_heightfield`); the
+// write's check and a review item's subject digest read whichever fields the schema marks `@path`
+// (protocol.md, "Paths a document's records hold"; roadmap T206). This holds the two together: the
+// seven fields the reader opens are marked, and no other field of the three types is, so a field
+// the reader comes to open and nobody marked fails here rather than being read unadmitted.
+TEST_CASE("doc_scene: every path the reader opens is a field its schema marks") {
+  const auto marked = [](const schema::TypeInfo& type) {
+    std::string names;
+    for (const schema::FieldInfo& f : type.fields) {
+      if ((f.flags & schema::FieldFlag::path) != 0) names += std::string(f.name) + " ";
+    }
+    return names;
+  };
+  CHECK(marked(schema::type_of<scene::MeshPlacement>()) == "mesh ");
+  CHECK(marked(schema::type_of<terrain::Heightfield>()) == "source ");
+  CHECK(marked(schema::type_of<scene::TerrainMaterialLayer>()) ==
+        "base_color normal roughness mask height ");
+  CHECK(marked(schema::type_of<scene::TerrainMaterials>()).empty());  // its layers' fields say
+  CHECK(schema::has_path_fields(schema::type_of<terrain::Heightfield>()));
+  CHECK(schema::Registry::global().find(doc_scene::k_mesh_placement) ==
+        &schema::type_of<scene::MeshPlacement>());
+  CHECK(schema::Registry::global().find(doc_scene::k_heightfield) ==
+        &schema::type_of<terrain::Heightfield>());
 }

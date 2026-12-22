@@ -80,6 +80,34 @@ bool rename_former_fields(const TypeInfo& type, JsonValue::Object& members, Read
                           u32& renamed);
 bool rename_former_fields(const TypeRef& type, JsonValue& value, ReadContext& ctx, u32& renamed);
 
+// --- paths (`@path`; schemas/README.md, "`@path`") -------------------------------------------
+//
+// The strings an object of a schema type holds in the fields its schema marks `@path`: what a
+// reader of the files a value names walks, over the JSON as it is held (a document's records are
+// JSON until validated), so nothing is constructed and a value that would not validate still
+// answers the paths it does hold. `where` is the field's place in the object as a diagnostic's
+// path spells it — `mesh`, `materials.layers[2].normal`, `images[key]` for a map's value — and
+// `path` the string as it is spelled. Visited in the type's declaration order, a struct's fields
+// through optionals, arrays, fixed arrays and maps; an empty string is no path and is not
+// visited; a value that is not the shape its field declares holds none; a `json` field's value is
+// never searched, since no schema says what its strings are; a member the type does not declare
+// is not a field, so it is no path whatever it looks like. A member under a field's former name
+// (`@alias`) is taken as the field. The visitor is a function pointer and a context: this is
+// called for every record a commit names.
+struct PathVisitor {
+  void (*visit)(void* context, std::string_view where, std::string_view path) = nullptr;
+  void* context = nullptr;
+};
+// Every path `object`, an object of `type`, holds.
+void visit_path_fields(const TypeInfo& type, const JsonValue& object, PathVisitor visitor);
+// The paths one member holds: `value` is the value of `type`'s field `field` (looked up by its
+// current or a former name; nothing for a name the type does not declare). For a holder whose
+// members are not one JSON object (a document's composed record).
+void visit_path_field(const TypeInfo& type, std::string_view field, const JsonValue& value,
+                      PathVisitor visitor);
+// Whether any field of `type`, or of a struct reached through its fields, is marked `@path`.
+bool has_path_fields(const TypeInfo& type) noexcept;
+
 // --- migrations ---------------------------------------------------------------------------
 
 // Rewrites a JSON object of `type_qualified_name` from `from_version` to `from_version + 1`.

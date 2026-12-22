@@ -2,6 +2,7 @@
 #include <core/log/log.h>
 #include <domain/doc/checkpoint.h>
 #include <domain/protocol/paths.h>
+#include <domain/protocol/record_paths.h>
 #include <domain/protocol/rpc.h>
 #include <domain/protocol/session.h>
 #include <foundation/io/roots.h>
@@ -1258,6 +1259,108 @@ TEST_CASE("roots: session.open does not make a writable root's own directory a d
       h.ok("session.open", obj({{"path", JsonValue("work://world")}, {"create", JsonValue(true)}}));
   h.ok("session.close", obj({{"session", at(made, "session")}}));
   h.dispatcher.context().roots = &h.roots;
+}
+
+// Which of a record's strings are paths is what its schema says (`@path`, schemas/README.md;
+// roadmap T206), read by one function for the write's check and a review item's subject digest:
+// the fields the table named before the marking are the fields it answers now, in the same order
+// and by the same names, and a type the table never knew is held as soon as a field of it says so.
+TEST_CASE("roots: the paths a record holds are its type's @path fields") {
+  CHECK(holds_stored_paths("engine.scene.MeshPlacement"));
+  CHECK(holds_stored_paths("engine.terrain.Heightfield"));  // `source`, and through its layers
+  CHECK(holds_stored_paths("engine.protocol.test.Exhibit"));
+  CHECK_FALSE(holds_stored_paths("engine.world.Node"));
+  CHECK_FALSE(holds_stored_paths("engine.protocol.test.Prop"));
+  CHECK_FALSE(holds_stored_paths("engine.no.such.Type"));
+
+  const auto paths_of = [](std::string_view type, std::string_view properties) {
+    JsonValue held;
+    REQUIRE(parse_json(properties, held).ok);
+    doc::ResolvedObject object;
+    object.type = type;
+    for (u32 i = 0; i < held.as_object().size(); ++i)
+      object.properties.insert_or_assign(std::string_view(held.as_object().key_at(i)),
+                                         &held.as_object().value_at(i));
+    Vector<StoredPath> out;
+    stored_paths(object, out);
+    std::string text;
+    for (const StoredPath& p : out)
+      text += p.field + "=" + p.path + ";";
+    return text;
+  };
+  CHECK(paths_of("engine.scene.MeshPlacement",
+                 R"({"name": "crate.png", "mesh": "props/crate", "undeclared": "x.glb"})") ==
+        "mesh=props/crate;");
+  CHECK(paths_of("engine.terrain.Heightfield", R"({
+          "materials": {"layers": [
+            {"name": "sand", "height": "s/h.png", "mask": "", "roughness": "s/r.png",
+             "normal": "s/n.png", "base_color": "s/c.png"},
+            {"name": "rock.png", "normal": "r/n.png"}]},
+          "name": "ground.json",
+          "source": "terrain/height.json"})") ==
+        "source=terrain/height.json;materials.layers[0].base_color=s/c.png;"
+        "materials.layers[0].normal=s/n.png;materials.layers[0].roughness=s/r.png;"
+        "materials.layers[0].height=s/h.png;materials.layers[1].normal=r/n.png;");
+  CHECK(paths_of("engine.protocol.test.Exhibit",
+                 R"({"caption": "a.png", "notes": ["b.png"], "decals": ["c", "d.png"]})") ==
+        "decals[0]=c;decals[1]=d.png;");
+  CHECK(paths_of("engine.world.Node", R"({"name": "yard.glb"})").empty());
+  // A client reads the same marking from the catalogue: `path` on the field, and only there.
+  {
+    Host host;
+    const JsonValue described =
+        host.ok("schema.describe", obj({{"type", JsonValue("engine.scene.MeshPlacement")}}));
+    const JsonValue& fields = at(at(described, "description"), "fields");
+    u32 marked = 0;
+    for (usize i = 0; i < fields.size(); ++i) {
+      const JsonValue* path = fields[i].find("path");
+      if (path == nullptr) continue;
+      ++marked;
+      CHECK(at(fields[i], "name") == JsonValue("mesh"));
+      CHECK(path->as_bool());
+    }
+    CHECK(marked == 1);
+  }
+  CHECK(paths_of("engine.no.such.Type", R"({"mesh": "props/crate.glb"})").empty());
+
+  // At the write: a type the table of two never named is refused by its field, and a string in a
+  // field that is no path lands whatever it looks like.
+  TempDir tmp("protocol_record_path_fields");
+  Host h;
+  h.sessions.set_roots(&h.roots);
+  const JsonValue session =
+      at(h.ok("session.open",
+              obj({{"path", JsonValue(tmp.file("world"))}, {"create", JsonValue(true)}})),
+         "session");
+  const Id128 id = Id128::from_parts(0x73, 1);
+  const auto strings = [](std::initializer_list<const char*> list) {
+    JsonValue out = JsonValue::array();
+    for (const char* text : list)
+      out.push_back(JsonValue(text));
+    return out;
+  };
+  const auto apply = [&](JsonValue commands) {
+    return h.call("doc.apply", obj({{"session", session},
+                                    {"commands", std::move(commands)},
+                                    {"attribution", attribution()}}));
+  };
+  {
+    JsonValue commands = JsonValue::array();
+    commands.push_back(create_command(id, "engine.protocol.test.Exhibit"));
+    commands.push_back(set_command(id, "caption", JsonValue("/absolute/looking.png")));
+    commands.push_back(set_command(id, "decals", strings({"props/a", "props/b.png"})));
+    CHECK(apply(std::move(commands)).find("result") != nullptr);
+  }
+  {
+    JsonValue commands = JsonValue::array();
+    commands.push_back(set_command(id, "decals", strings({"props/a", "../../../outside.png"})));
+    const JsonValue resp = apply(std::move(commands));
+    const JsonValue* error = resp.find("error");
+    REQUIRE(error != nullptr);
+    CHECK(error->find("code")->as_int() == codes::k_not_found);
+    CHECK(at(at(*error, "data"), "reason") == JsonValue("path"));
+    CHECK(at(at(*error, "data"), "field") == JsonValue("decals[1]"));
+  }
 }
 
 // Paths a document's records hold (record_paths.h; protocol.md, "Paths a document's records hold"):

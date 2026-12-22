@@ -30,15 +30,27 @@ struct StoredPath {
   std::string path;   // as the record spells it
 };
 
-// Whether records of `type` hold a path a host opens: `engine.scene.MeshPlacement` (`mesh`) and
-// `engine.terrain.Heightfield` (`source`, and each ground material layer's `base_color`, `normal`,
-// `roughness`, `mask` and `height`) — the two record types `systems/doc_scene` opens files from
-// (doc_scene.h). No other `@kind(record)` type names a file today; a reader that opens a path from
-// another adds it here and to its own admission in the same commit.
+// **Which of a record's strings are paths is what its schema says** (`@path`, schemas/README.md;
+// roadmap T206): a field marked `@path`, at any depth of the record's type, and nothing else — no
+// table of types here and no guess from how a string looks. `engine.scene.MeshPlacement.mesh`,
+// `engine.terrain.Heightfield.source` and each ground material layer's `base_color`, `normal`,
+// `roughness`, `mask` and `height` are the ones marked today, the fields `systems/doc_scene` opens
+// (doc_scene.h); a reader that opens a path from another field marks it in its schema in the same
+// commit, and this file, the write's check and the subject digest of a review item follow. A
+// record whose type this build has no schema for, a property its type does not declare and a
+// `json` field's value hold no path.
+//
+// Whether records of `type` (a current or a former name) can hold a path.
 bool holds_stored_paths(std::string_view type) noexcept;
-// Every path `object` holds, in field order; nothing for a deleted record or another type. An
-// empty string is no path (the reader leaves a placement with an empty `mesh` out and counts it).
+// Every path `object` holds, in its type's field order (`schema::visit_path_fields`); nothing for
+// a deleted record. An empty string is no path (the reader leaves a placement with an empty
+// `mesh` out and counts it).
 void stored_paths(const doc::ResolvedObject& object, Vector<StoredPath>& out);
+// The same for a record as one layer holds it — its own properties, which a stronger layer may
+// hide from the composed record — read as `composed_type` when the layer's record names no type
+// of its own (an override).
+void stored_paths(const doc::ObjectRecord& own, std::string_view composed_type,
+                  Vector<StoredPath>& out);
 
 // The rule at the write: every path the records `ids` hold in `document` — as it is composed now,
 // and as layer `layer`, the one the commands wrote, holds them, since a stronger layer's value

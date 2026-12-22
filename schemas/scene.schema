@@ -604,7 +604,7 @@ struct MeshPlacement @version(1) @kind(record) {
   /// A glTF, GLB or .clusters file, relative to the document's directory or `<root>://<relative>`,
   /// never absolute: refused when written and left out when read (docs/subsystems/protocol.md,
   /// "Paths a document's records hold").
-  mesh: string
+  mesh: string @path
   translation: worldpos @unit(m)
   rotation: quat
   /// Degrees about +y, applied after `rotation`.
@@ -1043,11 +1043,11 @@ struct TerrainSnow @version(1) {
 /// linear, read from R. Paths are relative to the scene. Layers composite in array order.
 struct TerrainMaterialLayer @version(6) {
   name: string
-  base_color: string
-  normal: string
-  roughness: string
+  base_color: string @path
+  normal: string @path
+  roughness: string @path
   /// Optional coverage in the terrain's map frame, clamped outside it. Empty means full coverage.
-  mask: string
+  mask: string @path
   /// Linear colour factor; absent is white.
   tint: vec3?
   roughness_factor: f32 = 0.9
@@ -1060,7 +1060,7 @@ struct TerrainMaterialLayer @version(6) {
   /// Optional height detail, linear, read from R (0 low, 1 high): with `Terrain.masks`, layers blend
   /// by height where their weights overlap (renderer.md, "Ground materials by place"). Empty: the
   /// layer stands at mid height.
-  height: string @since(2)
+  height: string @since(2) @path
   /// How much water the substrate's pores take, [0, 1] (Lagarde 2013): wet ground darkens by up to
   /// 0.8 of this and loses up to 0.4 of it in roughness. Sand and soil near 1, rock near 0.
   porosity: f32 = 0.5 @since(2)
