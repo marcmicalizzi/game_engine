@@ -258,7 +258,7 @@ With the tier baked, or in a build without the capability, the rule is not asked
 
 **A tile's body, and the switch for looking** (W335, W254's first stage, 2026-12-10): `TileBodies` (`tile_bodies.h`) matches the scene's grid bodies to a `TiledArea`'s tile squares (64 cells of the area's size, the corner on the world's grid, at the datum) and says at each tick which body draws, one for each awake tile and none other, with each body's bed and depths in its own cells. engine-view's `water_live.mixed.look` (off by default; ADR-0083 decision 6(b)) uses it to step a mixed area's first reach on the host and draw it by those bodies, with the channels running into the area left undrawn while it is on, so no water is drawn twice. Held by `tests/tile_bodies_tests.cpp`; the rule and what it lacks on [water-tile-bodies](../experiments/water-tile-bodies.md).
 
-**What engine-view keeps by the frame's place** (R420, 2026-12-21; written, not compiled or run).
+**What engine-view keeps by the frame's place** (R420, 2026-12-21; built, not yet run on a card).
 Under the switch, engine-view's frame step (`record_look` in `apps/engine_view/live_water_view.cpp`)
 writes each awake tile's depths on the host, from `TileBodies::depths`, into a host-visible plane
 of 64 × 64 floats and points the body's grid copy at it (`GpuScene::set_water_live_source`). It
@@ -281,8 +281,8 @@ frame in flight rewrites the plane last frame's is read from` (`systems/water`'s
 frames the plane a recording writes is the one the renderer named and neither of the two the
 frames before wrote. engine-view's own step is read and not run by a case.
 
-**A live domain's own motion is measured, not yet held** (R422, 2026-12-21; written, not compiled
-or run). A live body's vertices stand at the bed plus the depth, so its motion between two frames
+**A live domain's own motion is measured, not yet held** (R422, 2026-12-21; built, not yet run
+on a card). A live body's vertices stand at the bed plus the depth, so its motion between two frames
 is the change of its depths. The state has two copies and every sub-step writes the other, and
 last frame's grid copy names the copy that was current after last frame's step, so by reading
 the pool's second write finds this frame's state, or a sub-step of it, where it wants last
