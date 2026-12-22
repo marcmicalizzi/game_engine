@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R413",
+  "reason": "What the built-structures census counts, the rule it mirrors and when its table may be read, on the section that owns the switch; one sentence on the page of the flag that prints it",
+  "date": "2026-12-21",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 2777,
+    "page:docs/subsystems/apps.md": 349
+  }
+}

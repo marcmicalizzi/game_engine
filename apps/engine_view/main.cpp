@@ -3582,7 +3582,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
     summary.sun =
         renderer::sun_summary(resolved.settings, day_state(sun, world), view_renderer.stats());
     summary.medium = medium_summary(medium, view_renderer.stats());  // brief-volumetrics
-    summary.flora = flora_summary(view_renderer.scene());
+    summary.flora = census.with_built(flora_summary(view_renderer.scene()));  // R413's `built`
     summary.live_water = view::live_water_summary();  // W191: null without a domain
     if (interactive.on) summary.interactive = interactive_summary(interactive, session, options);
 #if ENGINE_VIEW_ANIMATION

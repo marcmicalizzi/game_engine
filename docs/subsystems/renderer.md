@@ -7253,7 +7253,7 @@ both versions of the test now require zero ([measurement](../experiments/streame
 Roadmap R413 (2026-12-19), a measurement's two levers, both off. **`renderer.flora.ring_census`**
 counts, every posed frame, the trees the poser holds by their slot's rank in the drop order (0 the
 load's, a tail tree's ring + 1, the last rank everything past) and their parts, into fixed arrays
-(`GpuScene::FloraStats::ring_*`, `count_sway_rings` in `flora_census.cpp`); the summary's
+(`GpuScene::FloraStats::ring_*`, `count_sway_rings`, folded by `motion_census.h`); the summary's
 `flora.rings` gives each rank's mean and most, and the instances a split into one rigid piece a part,
 or two, would add (a tree of `n` parts becomes `n` or `2n` instances). **`renderer.flora.still_rings`**
 is a mask over the tail's rings, bit r for ring r: a tree of a named ring is placed rigid — no
@@ -7267,8 +7267,41 @@ tile commit, and `flora.rings` is null. The commit reads the mask once and hands
 (`commit_still_rings_`), so the admission's budget and the slots' writes agree though another thread
 sets it. `tail_budget_tests.cpp` holds the mask: a named ring's palms take no record and are padded
 exactly as the swaying ones, and under a budget two rings fill, a third ring's tile is admitted only
-while the mask names a ring. No case holds the census's counts yet. The numbers are on
+while the mask names a ring. The numbers are on
 [the reading's page](../experiments/massive-dynamic-foliage-reading-2026-12.md).
+
+**What the frame builds, by what moves it** (2026-12-21). The trees the poser holds are not the
+clusters a frame builds, and a walk's cost is the second, so under the same switch engine-view's
+`--census` pass, which flies the path again untimed and reads each frame's visible list back, also
+sorts every entry by its instance's **mover** (`Mover`: rigid, terrain, tree, a field's blades inside
+the rest distance, a field at rest, skin, morph channels alone, live water, water, other) and its
+rank in the drop order, and says what became of it: a pool block and its vertices, a structure the
+frame built, a resident one it named. The summary's `flora.built` has a row for each mover and rank
+that held an entry, every count as a mean a frame and the most one frame held, and `drawn_only`,
+**the structures built for the picture alone**: an untraced instance's drawn entries, which no
+light's ray may meet (R110), so what a frame would stop building if those instances were drawn some
+other way (R226).
+
+It is no second reading of the chain: the entries, the kinds and the ranks are the chain census's
+(`VisibleCensus::count`, R152) and the movers the pool census's (`deform_kind`, R295, one function
+for both). What it adds is **the rule that turns an entry into a structure**, `chain_fate`, which is
+`records_main` of `clas_records.slang` test for test; and because a mirror can drift, each frame is
+held to the device's own count. An entry counted as built, with the cache's misses that found no slot
+(the frame builds those itself, one a key), has to come to the structures the frame *wanted*, and
+`frames_agreeing` beside `frames` says how many did. Wanted and not built, because a frame past its
+capacity drops whole instances the CPU cannot name: with drops the rows say what was asked for, and
+`device.built_mean` what was had. **A table whose frames do not all agree is not to be read.** A
+frame made complete on request (`FrameDesc::rt_complete`) and R321's measurement module that leaves
+the field's entries out are outside the mirror, and show as frames that disagree.
+
+Off, it costs what the census of the trees does, one tunable read a posed frame: the rows are
+counted in a pass no timed frame runs, no shader or pipeline knows of them, and the summary is the
+one it was. It needs `--benchmark` with a camera path, as every `--census` does, so a replayed
+session has the trees' census alone. `motion_census_tests.cpp` holds the folding, the split's
+arithmetic, the rule's table and the agreement without a device; `tail_budget_tests.cpp` the trees'
+counts over the load's palm and two rings, one of which leaves; `field_rest_tests.cpp` the
+structures of a palm, a patch inside the rest distance, one past it and a rigid mesh, against the
+device's counts under a rasterized and a traced picture.
 
 ### The field kind
 

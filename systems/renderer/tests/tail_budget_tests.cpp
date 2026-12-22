@@ -7,6 +7,7 @@
 // past the whole budget is still refused, with a sentence, and the scene takes the next commit.
 #include "test_device.h"
 
+#include <core/json/json_value.h>
 #include <core/memory/memory.h>
 #include <domain/geometry/cluster.h>
 #include <domain/gfx/device.h>
@@ -20,6 +21,7 @@
 #include <doctest/doctest.h>
 #include <test_temp_dir.h>
 
+#include <algorithm>
 #include <bit>
 #include <cstring>
 #include <fstream>
@@ -60,6 +62,7 @@ struct Rig {
   SceneData data;
   ResolvedSettings resolved;
   std::string why;
+  u32 parts = 0;    // the palm's
   u32 cls = 0;      // the palm's run of the pose table is 2^cls parts
   u32 reserve = 0;  // palms the first room holds
   bool ok = false;
@@ -105,7 +108,7 @@ struct Rig {
         std::span<const geometry::ClusterFileStructuralPart>(
             data.sources[0].structural_parts.data(), data.sources[0].structural_parts.size()),
         data.sources[0].species, tree));
-    const u32 parts = tree.part_count();
+    parts = tree.part_count();
     cls = parts <= 1 ? 0u : static_cast<u32>(std::bit_width(parts - 1u));
     reserve = std::min(k_tail_deform_reserve, k_tail_part_reserve >> cls);
     ok = reserve >= 2;
@@ -1032,6 +1035,82 @@ TEST_CASE("tail budget: a ring the still mask names asks the admission for no re
   CHECK(still.withheld_tiles == 0);
   CHECK(still_far);
   CHECK(still_records == 2 * n);  // rings 0 and 2 sway; ring 1's trees took none
+}
+
+// R413, the census: the trees the poser holds counted by ring every posed frame, with their parts,
+// the load's own tree at rank 0 and a ring's at ring + 1; off, nothing is counted. Two frames, the
+// second after a ring has left, so a sum, a mean and a most are three different numbers; and what
+// splitting a part into one rigid piece or two would add is the parts' arithmetic. The folding
+// itself is held without a device in motion_census_tests.cpp.
+TEST_CASE("tail budget: the ring census counts the load's tree and each ring's, parts and all") {
+  const test::TempDir tmp("renderer_tail_ring_census");
+  REQUIRE(tmp.ok());
+  Rig rig(tmp);
+  if (!rig.ok) {
+    MESSAGE("skipped: " << rig.why);
+    return;
+  }
+  std::string error;
+  struct Restore {
+    ~Restore() { (void)tunables::apply_overrides("renderer.flora.ring_census=false"); }
+  } restore;
+  GpuScene scene;
+  REQUIRE_MESSAGE(scene.create(rig.device, rig.data, rig.resolved, &error), error);
+  REQUIRE(scene.flora_tail());
+  const u32 loaded = scene.flora_stats().instances;
+  REQUIRE(loaded >= 1);  // the load's palm sways, so rank 0 is counted too
+  REQUIRE(loaded == rig.data.instances.size());
+  const u32 parts = rig.parts;
+  REQUIRE(parts > 1);
+  const u32 n = std::max(rig.reserve / 4, 1u);
+  GpuScene::TileChange change;
+  const Tile both[] = {{1, 0.0, n, 0}, {2, 1000.0, 2 * n, 1}};
+  REQUIRE_MESSAGE(commit(scene, both, change, error), error);
+  REQUIRE(change.withheld_tiles == 0);
+  REQUIRE(scene.flora_stats().instances == loaded + 3 * n);
+  FrameFlora calm;
+  calm.wind_set = true;
+  // Off: a posed frame counts nothing, and the summary has nothing to say.
+  (void)scene.flora_frame(0, calm, 1, 0.0, 0.0);
+  CHECK(scene.flora_stats().ring_frames == 0);
+  CHECK(scene.sway_rings_summary().is_null());
+  REQUIRE(tunables::apply_overrides("renderer.flora.ring_census=true"));
+  (void)scene.flora_frame(1, calm, 2, 0.0, 0.0);
+  // Ring 1's tile leaves, and a second frame is counted.
+  const Tile near_alone[] = {{1, 0.0, n, 0}};
+  REQUIRE_MESSAGE(commit(scene, near_alone, change, error), error);
+  REQUIRE(scene.flora_stats().instances == loaded + n);
+  (void)scene.flora_frame(0, calm, 3, 0.0, 0.0);
+  const GpuScene::FloraStats& f = scene.flora_stats();
+  CHECK(f.ring_frames == 2);
+  const u64 trees[GpuScene::FloraStats::k_ring_ranks] = {2 * loaded, 2 * n, 2 * n, 0, 0, 0};
+  const u32 most[GpuScene::FloraStats::k_ring_ranks] = {loaded, n, 2 * n, 0, 0, 0};
+  for (u32 r = 0; r < GpuScene::FloraStats::k_ring_ranks; ++r) {
+    CAPTURE(r);
+    CHECK(f.ring_trees[r] == trees[r]);
+    CHECK(f.ring_parts[r] == trees[r] * parts);
+    CHECK(f.ring_trees_max[r] == most[r]);
+    CHECK(f.ring_parts_max[r] == most[r] * parts);
+  }
+  const JsonValue summary = scene.sway_rings_summary();
+  const JsonValue* ranks = summary.find("ranks");
+  REQUIRE(ranks != nullptr);
+  REQUIRE(ranks->size() == GpuScene::FloraStats::k_ring_ranks);
+  for (u32 r = 0; r < GpuScene::FloraStats::k_ring_ranks; ++r) {
+    CAPTURE(r);
+    const JsonValue& rank = (*ranks)[usize{r}];
+    f64 one = -1.0;
+    f64 two = -1.0;
+    REQUIRE(rank.find("added_one_mean") != nullptr);
+    REQUIRE(rank.find("added_two_mean") != nullptr);
+    REQUIRE(rank.find("added_one_mean")->get_f64(one));
+    REQUIRE(rank.find("added_two_mean")->get_f64(two));
+    // Whole and half trees of a few hundred parts: exact in a double.
+    const f64 mean = static_cast<f64>(trees[r]) / 2.0;
+    CHECK(one == mean * static_cast<f64>(parts - 1));
+    CHECK(two == mean * static_cast<f64>(2 * parts - 1));
+  }
+  scene.destroy();
 }
 
 #endif

@@ -174,6 +174,31 @@ swaying trees, so the cull keeps its choice over it while the ladder holds that 
 for a measurement from a load. Since 2026-12-20 the mask is read once a tile commit, so the
 admission's budget and the slots' writes agree when another thread sets it.
 
+### The walk, still to be flown (2026-12-21)
+
+A standing view cannot size the walk. With every plant held rigid the forest's walk was 2.9 to
+3.0 ms a frame shorter, the cluster structures 1.81 of it, at 92,064 structures a frame against
+4,701 ([the frame's waits](frame-waits-on-the-card.md), 2026-12-05, upper bounds), and an older
+census put nine tenths of what the worst place builds on the sward (roadmap R152, 2026-11-12, before
+the far field stood at rest). Three rows want those milliseconds and each removes another part: rigid
+pieces for the trees (R414), the sward drawn without structures (R226), and a cheaper build for
+whatever is left. So the walk is counted before any of them is judged:
+
+- **The table**: `--census` with `renderer.flora.ring_census` over the walk, native 3840×2160,
+  `--raster rt --shadows rt`, the bounce on, no accumulation. The summary's `flora.built` has the
+  structures built and the pool blocks by mover and ring, and `drawn_only`, R226's whole return from
+  the chain ([how it is counted](../subsystems/renderer.md#what-a-rings-sway-costs)).
+- **The price**: the same walk with the still mask naming no ring, ring 0, ring 1 and both, the
+  census off, the passes' own timers giving each ring's share in milliseconds. A ring's share of the
+  cluster build's saving should be its share of the structures. If the two differ by more than the
+  flights' own spread, the census is not reading what is built and nothing is concluded.
+- **One flight in a strong wind**, since the standing view had 0.7 and no gale.
+- **The replayed session** has the trees' census and the still mask only: the read-back pass flies a
+  camera path, and a replay has none.
+
+It scales down by memory first: a structure and a pool vertex cost their bytes on any card, so the
+counts carry to a smaller one where the milliseconds do not.
+
 ## What does not carry over
 
 - **Their numbers.** One sample a pixel at 1,440 lines through a learned denoiser is not this
