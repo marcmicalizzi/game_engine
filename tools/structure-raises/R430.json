@@ -1,0 +1,15 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R430",
+  "reason": "R430: the switch, its constant and its bench are described where the settings, the constants and the loads are; the forms and the measurements are on the experiment page",
+  "date": "2026-12-22",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 1062,
+    "page:docs/subsystems/apps.md": -24,
+    "page:docs/subsystems/gfx.md": 485,
+    "page:docs/subsystems/protocol.md": -6,
+    "page:docs/ci/what-to-run.md": -42,
+    "page:docs/subsystems/bench.md": 963
+  }
+}
