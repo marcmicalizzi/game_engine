@@ -89,7 +89,9 @@ TEST_CASE("engine-view: a live grid body draws at its finest level at the defaul
   };
   const Run coarse = run_at("default", nullptr);
   if constexpr (!k_live_and_still) {  // either capability off: the scene is refused
-    if (coarse.exit_code != 3) {
+    if (coarse.exit_code == 3) {
+      MESSAGE("engine-view unavailable here, the refusal not checked: " << coarse.output);
+    } else {
       CHECK(coarse.exit_code == 1);
       CHECK(coarse.output.find("which this build does not have") != std::string::npos);
     }
@@ -177,7 +179,9 @@ TEST_CASE("engine-view: a far live lake draws from fewer pool vertices with its 
   };
   const Run off = run_with("off", "false");
   if constexpr (!k_live_and_still) {  // either capability off: the scene is refused
-    if (off.exit_code != 3) {
+    if (off.exit_code == 3) {
+      MESSAGE("engine-view unavailable here, the refusal not checked: " << off.output);
+    } else {
       CHECK(off.exit_code == 1);
       CHECK(off.output.find("which this build does not have") != std::string::npos);
     }
