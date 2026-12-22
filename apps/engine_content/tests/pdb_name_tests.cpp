@@ -116,7 +116,7 @@ TEST_CASE("engine-content: an optimized link names its PDB by file name (T315)")
 #if defined(_MSC_VER) && !defined(__clang__) && defined(NDEBUG)
   CHECK_MESSAGE(cut == std::string::npos, "the image names a path, not a file: " << name);
 #else
-  MESSAGE("a debug link keeps the PDB's full path, so the bare name is not checked here: " << name);
+  MESSAGE("not an optimized MSVC link, so the bare name is not checked here: " << name);
 #endif
 }
 

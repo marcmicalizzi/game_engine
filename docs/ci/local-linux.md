@@ -562,7 +562,10 @@ that each follow from Windows:
 
 **The caveat.** An object served from the cache carries, in its debug information, the build
 directory of the worktree that compiled it first, and its `__FILE__` strings are relative to the
-build directory instead of absolute. So a debugger opened on a build made from cached objects may
+build directory instead of absolute for the compiled source, while a header's stays absolute and
+names that first worktree too (read in release images on 2026-12-22, roadmap T315;
+[the gate's digest](gate.md#the-budgets-first-and-carried-by-their-bytes) hashes them).
+So a debugger opened on a build made from cached objects may
 show **another worktree's source paths**, and an assert or a log line names a file as
 `..\..\core\...`. Therefore the launcher is **on by default only in an agent's worktree** (a root
 under `.claude\worktrees\`) **and in the gate worktree** (branch `gate`), where nobody debugs, and

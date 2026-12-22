@@ -385,7 +385,8 @@ them, and its follow-up flew them at 09:58 beside another project's build, twice
   (locked or unlocked, a `LogonUI` process as `foundation/bench` reads it), which selects the
   budget rows a run is judged by ([bench](../subsystems/bench.md)). Keys are paths under the gate
   worktree, so its own path is in no key, and since T315 a release app's PDB record does not name
-  it either ("What the bytes are in practice", below). Before it flies, a gate
+  it either (an included header's `__FILE__` still can: "What the bytes are in practice", below).
+  Before it flies, a gate
   or a `-Completes` looks through every `*-gate.verdict*.json` in its `-Logs` (and the verdict
   `-Completes` names) for the newest whose budgets were **decided** over the same digest, and
   carries that state: nothing is flown, `budgets.carried_from` and `sources.budgets` name the
@@ -453,16 +454,27 @@ them, and its follow-up flew them at 09:58 beside another project's build, twice
   The digest was not taught to skip the path instead, because a skipped run is a byte no digest
   watches, and the path also went out in every packaged `engine-view`. `engine_content`'s
   `pdb_name_tests.cpp` reads the name back from the linked app, in `msvc-release` at the merge, and
-  a stand-in case in `tools.gate` holds two trees to one digest.
+  a case in `tools.gate` holds the digest's half over stand-in images: one digest where the two name
+  their PDB alike, two where each names its own path. No case links two real trees.
 
-  *What this does not cover.* Assertions, log lines and Tracy's zones keep `__FILE__`, which is the
-  source's path as the compiler was given it: relative to the build directory where the compiler
-  cache is on, the same in every worktree, and absolute where it is off
-  ([the caveat](local-linux.md#the-windows-half)). So one digest is expected between an agent's
-  worktree and the gate's, which both have the cache on by default, and not with a checkout built
-  without it. **The digest of every release app moves once, at the merge that brings this in**: the
-  record is shorter, so its bytes and what follows it in its section are different, no earlier
-  verdict's digest matches, and that gate flies its budgets.
+  *What this does not cover.* **An image still names checkouts through `__FILE__`**, which kept
+  assertions and log lines hold, the engine's and the fetched libraries'. With the compiler cache on,
+  a compiled source's name is relative to the build directory, the same in every worktree; a file
+  reached by `#include` keeps its absolute path, and a cached object keeps the path of the checkout
+  that compiled it first ([the caveat](local-linux.md#the-windows-half)). Read on 2026-12-22 in the
+  bytes of a worktree's `msvc-release` `engine-view.exe` built with the cache on: 130 relative names
+  and no header among them, and the containers' headers, `domain/gfx/pipeline.h` and files of SDL3,
+  flecs and Tracy under the absolute paths of at least seven checkouts. So two worktrees of one
+  commit give one digest only when both linked the same cached objects; an object with such a name
+  compiled afresh in one of them parts them, and so does a checkout built without the cache. With
+  the cache off every such name is absolute.
+
+  The option reaches the apps' optimized MSVC links and nothing else. Debug links, test and bench
+  executables, host tools and game modules keep the full path. The digest also covers every library
+  beside `engine-view` in `bin/`: there is none today, and one built there would carry its PDB's
+  path until it is given the option too. **The digest of every release app moves once, at the merge
+  that brings this in**: the record is shorter, so its bytes and what follows it in its section are
+  different, no earlier verdict's digest matches, and that gate flies its budgets.
 
   What a binary tells of its commit is unchanged: `engine-view --version`, the report's `build`,
   the crash record and every other app's `--version` read the stamp as before, and the verdict's

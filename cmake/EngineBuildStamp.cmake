@@ -53,10 +53,13 @@ engine_apply_warnings(engine_build_stamp)
 #
 # **And it names its PDB by file name** (roadmap T315): `/PDBALTPATH:%_PDB%`. The linker otherwise
 # writes the PDB's absolute path into the image, so two checkouts of one commit linked two different
-# images. The option changes only what the image says, not where the PDB is written, and `%_PDB%` is
-# the linker's own variable, the PDB's file name with no path. The build's `cmd /C` leaves it as it
-# is, since no environment variable of that name exists. The PDB is written beside the executable
-# and copied beside it, which is where the debuggers look for a bare name (docs/subsystems/platform.md,
-# "Resolving a line"). apps/engine_content/tests/pdb_name_tests.cpp reads it back from a linked app.
+# images (an included header's `__FILE__` can still part them: docs/ci/gate.md, "What the bytes are
+# in practice"). The option changes only what the image says, not where the PDB is written, and
+# `%_PDB%` is the linker's own variable, the PDB's file name with no path. It has to reach link.exe
+# as typed: Ninja puts link flags on the `cmd.exe /C` command line and not in the response file, and
+# cmd would put in the value of an environment variable named `_PDB`; with none it leaves the text
+# alone. apps/engine_content/tests/pdb_name_tests.cpp reads the name back from a linked app and fails
+# on anything else. The PDB is written beside the executable, which is where the debuggers look for a
+# bare name (docs/subsystems/platform.md, "Resolving a line").
 target_link_options(engine_build_stamp INTERFACE
   "$<$<AND:$<CXX_COMPILER_ID:MSVC>,$<NOT:$<CONFIG:Debug>>>:/INCREMENTAL:NO;/PDBALTPATH:%_PDB%>")
