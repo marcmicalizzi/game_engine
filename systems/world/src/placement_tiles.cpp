@@ -1469,10 +1469,10 @@ void PlacementTiles::admit_meshes() {
       const u32 slot = block.tickets[t];
       // Behind a mesh a run is being made for (R222) nothing is asked, so nothing farther takes
       // the run, and nothing is withheld: the order stands, a commit later.
-      const bool in = meshes_.resident(slot);
-      TileMeshes::Admit result = full && !in     ? TileMeshes::Admit::no_room
-                                 : moving && !in ? TileMeshes::Admit::deferred
-                                                 : meshes_.admit(slot);
+      const bool behind = (full || moving) && !meshes_.resident(slot);
+      TileMeshes::Admit result = !behind ? meshes_.admit(slot)
+                                 : full  ? TileMeshes::Admit::no_room
+                                         : TileMeshes::Admit::deferred;
       bool made = false;
       while (result == TileMeshes::Admit::no_room && !full) {
         // What nobody names, then a farther mesh's reservation (R218: nothing drawn changes; only

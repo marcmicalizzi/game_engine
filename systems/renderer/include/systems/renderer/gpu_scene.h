@@ -82,7 +82,6 @@ inline constexpr u64 k_rt_keep_histograms_at = 256;
 inline constexpr u64 k_rt_keep_bytes = k_rt_keep_histograms_at + gfx::k_rt_keep_histogram_bytes;
 
 struct TextureBoundState;  // R172: src/texture_bound_state.h
-struct MeshMover;          // R222: src/mesh_mover.h
 struct ChainEntry;         // R413: motion_census.h
 
 // Mirrors PairExpandParams in pair_expand.slang: the push constants of the pass that writes a
@@ -1675,14 +1674,9 @@ class GpuScene {
   // Room now for a mesh (a slot is the caller's) beside others' reservations of the free total.
   bool mesh_fits(u32 clusters, u32 materials, u64 reserved_clusters = 0,
                  u64 reserved_materials = 0) const noexcept;
-  // **A run made for a mesh `mesh_fits` refused** (R222; renderer.md, "The arena compacts"): why it
-  // was refused is counted (`mesh_moves`), and with `renderer.meshes.compact_clusters` on resident
-  // meshes are slid together, staged for the next frame. Between frames, before a further yield.
-  MeshRun make_mesh_run(u32 clusters, u32 materials, u64 reserved_clusters = 0,
-                        u64 reserved_materials = 0);
+  // The refusals and the moves (R222; renderer.md, "The arena compacts"), and the mover: null, off.
   const MeshMoveStats& mesh_moves() const noexcept { return mesh_moves_; }
-  const MeshMover* mesh_mover() const noexcept { return mesh_mover_.get(); }  // null: off
-  bool mesh_moves_handed() const noexcept;  // this frame copies moved meshes
+  const MeshMover* mesh_mover() const noexcept { return mesh_mover_.get(); }
   // How many material table entries a mesh takes: its materials and the default after them.
   static u32 mesh_materials(const PlacementMeshData& mesh) noexcept {
     return mesh.source.data.materials.size() + 1u;
@@ -2339,20 +2333,9 @@ class GpuScene {
   Vector<MeshSlot> mesh_slots_;
   Vector<Range> free_mesh_clusters_;
   Vector<Range> free_mesh_materials_;
-  // The arena compacts (R222; gpu_scene_mesh_moves.cpp): the mover, null with the switch off.
-  struct MeshMoverDelete {  // complete only in src/mesh_mover.h
-    void operator()(MeshMover* mover) const noexcept;
-  };
+  friend struct MeshMover;  // R222: it slides the room's meshes (src/mesh_mover.h)
   std::unique_ptr<MeshMover, MeshMoverDelete> mesh_mover_;
   MeshMoveStats mesh_moves_;
-  u32 plan_mesh_mover(u64 arena);
-  bool create_mesh_mover(std::string* error);
-  void destroy_mesh_mover() noexcept;
-  gfx::BufferUsage mesh_move_source() const noexcept;  // what a stream that moves is copied from
-  void note_slot_meshes(u32 begin, u32 count);
-  void note_mesh_written(const Range& run, const geometry::ClusterDesc* staged) noexcept;
-  void hand_over_mesh_moves() noexcept;
-  MeshRun move_meshes(u32 wanted);
   u32 mesh_part_base_ = 0;      // slot 0's place in `slot_parts_`
   u32 mesh_cluster_base_ = 0;   // the arena's first cluster
   u64 mesh_vertex_base_ = 0;    // the arenas' first vertex and triangle: cluster c of the arena

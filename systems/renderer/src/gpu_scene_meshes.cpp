@@ -25,6 +25,8 @@
 // movable by its cluster run alone (R222; gpu_scene_mesh_moves.cpp): every stream slides by the
 // same number of clusters.
 
+#include "mesh_mover.h"
+
 #include <core/base/assert.h>
 #include <core/hash/hash.h>
 #include <core/log/log.h>
@@ -88,7 +90,7 @@ bool GpuScene::lay_out_mesh_slots(std::string* error) {
       u64{mesh_cluster_triangles_} * (sizeof(u32) + (ray_tracing_ ? 3 : 0));
   // The compaction's scratch comes out of the same budget (R222; 0 with the switch off): the
   // streams of the clusters one plan moves, but the descriptors, which are staged.
-  const u64 scratch = u64{plan_mesh_mover(budget / cluster_bytes)} *
+  const u64 scratch = u64{MeshMover::make(*this, budget / cluster_bytes)} *
                       (cluster_bytes - sizeof(geometry::ClusterDesc));
   u64 arena = (budget - scratch) / cluster_bytes;
   // A cluster's vertex and triangle offsets are 32-bit and scene-wide, and a cluster index too.
@@ -472,7 +474,8 @@ bool GpuScene::admit_mesh(u32 mesh, const PlacementMeshData& data, std::string* 
     clusters_out[c].vertex_offset += static_cast<u32>(v0);
     clusters_out[c].triangle_offset += static_cast<u32>(t0);
   }
-  if (mesh_mover_ != nullptr) note_mesh_written(slot.clusters, clusters_out);  // R222
+  if (mesh_mover_ != nullptr)  // R222
+    MeshMover::note_admitted(*this, slot.clusters.offset, slot.clusters.count, clusters_out);
   std::memcpy(base + at_lods, data.lod.lod.data(), u64{nc} * sizeof(geometry::ClusterLodDesc));
   std::memcpy(base + at_quant, source.quantized.data(), nv * 6);
   std::memcpy(base + at_attributes, source.attributes.data(),

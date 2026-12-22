@@ -1,3 +1,4 @@
+#include "mesh_mover.h"           // R222: what slides the mesh room's meshes together
 #include "texture_bound_state.h"  // R172: the bound's state, which `texture_bound_` owns
 
 #include <core/base/assert.h>
@@ -922,11 +923,7 @@ bool GpuScene::create(const gfx::Device& device, const SceneData& data,
   // W167: a scene whose textures are held by level stages its promotions through the ring too,
   // so a promotion makes no buffer in a steady frame.
   if ((!ring_slots_.empty() || mesh_room_.slots != 0 || texture_bound_ != nullptr) &&
-      !create_staging_ring(error)) {
-    destroy();
-    return false;
-  }
-  if (mesh_mover_ != nullptr && !create_mesh_mover(error)) {  // R222
+      !(create_staging_ring(error) && MeshMover::create(*this, error))) {  // R222: with the ring
     destroy();
     return false;
   }
@@ -1943,7 +1940,7 @@ bool GpuScene::write_slots(std::span<const SceneInstance> tail,
       push_run(grown_from_.pending,
                InstanceRange{write.inst_begin, write.inst_begin + write.inst_count});
     note_fresh(write.inst_begin, write.inst_begin + write.inst_count);  // R194
-    if (mesh_mover_ != nullptr) note_slot_meshes(write.inst_begin, write.inst_count);  // R222
+    if (mesh_mover_ != nullptr) MeshMover::note_slots(*this, write.inst_begin, write.inst_count);
     written += write.inst_count;
   }
   return true;
@@ -2638,7 +2635,7 @@ bool GpuScene::upload_geometry(const ResolvedSettings& resolved, std::string* er
                    error) ||
       !upload_room(device, lod_data, scene_clusters * sizeof(geometry::ClusterLodDesc),
                    u64{cluster_count_} * sizeof(geometry::ClusterLodDesc),
-                   k_storage | mesh_move_source(), lods, error)) {
+                   k_storage | MeshMover::source(*this), lods, error)) {
     return false;
   }
   // Everything below this line is a *payload* stream: under streaming it is a page pool of
@@ -2646,7 +2643,7 @@ bool GpuScene::upload_geometry(const ResolvedSettings& resolved, std::string* er
   // ring vertex v's three u16 are at byte 6 v like the scene's, and the last one is read as two
   // words, so the arena's end keeps four bytes of room.
   const bool ring_room = vertex_capacity_ > scene_vertex_count_;  // rings' arenas, or the mesh room
-  const gfx::BufferUsage moved = k_storage | mesh_move_source();  // R222
+  const gfx::BufferUsage moved = k_storage | MeshMover::source(*this);  // R222
   if (!streamed_ &&
       (!upload_room(device, lod.mesh.quantized.data(), u64{lod.mesh.quantized.size()} * sizeof(u16),
                     ring_room ? vertex_capacity_ * 6 + 4 : 0, moved, quantized, error) ||
@@ -4150,7 +4147,7 @@ void GpuScene::terrain_prepare(u32 slot, TerrainUpdate& out) {
     out.geometry_bytes = pending_geometry_bytes_;
     pending_geometry_bytes_ = 0;
     if (staging_ring_.mapped != nullptr) ring_slot_end_[region] = ring_head_;
-    if (mesh_mover_ != nullptr) hand_over_mesh_moves();  // R222: its descriptors are in the ring
+    if (mesh_mover_ != nullptr) MeshMover::hand_over(*this);  // R222: staged in the ring
   };
   terrain_still_ = false;
   if (terrain_.empty() || terrain_table_.mapped == nullptr) {
@@ -5750,7 +5747,7 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
                             u64{material_count_} * sizeof(gfx::ResolveMaterial), k_storage,
                             materials, error) &&
          gfx::upload_buffer(device, cluster_material.data(), u64{cluster_count_} * sizeof(u32),
-                            k_storage | mesh_move_source(), cluster_materials, error) &&
+                            k_storage | MeshMover::source(*this), cluster_materials, error) &&
          (dynamic_ || gfx::upload_buffer(device, instance_table_.data(),
                                          u64{instance_count_} * sizeof(gfx::InstanceDesc),
                                          k_storage, instances, error));
@@ -5946,7 +5943,7 @@ bool GpuScene::create_ray_tracing(const ResolvedSettings& resolved, std::string*
       (streamed_ ||
        upload_room(device, packed.data(), packed.size(),
                    triangle_capacity_ > scene_triangle_count_ ? triangle_capacity_ * 3 + 4 : 0,
-                   gfx::k_build_input_usage | mesh_move_source(), indices8, error)) &&
+                   gfx::k_build_input_usage | MeshMover::source(*this), indices8, error)) &&
       gfx::create_buffer(device, sizeof(u32) * gfx::k_cluster_record_count_words,
                          k_record_usage | gfx::BufferUsage::TransferSrc, false, record_count,
                          error) &&
@@ -7369,7 +7366,7 @@ void GpuScene::destroy() noexcept {
   gfx::destroy_buffer(device, instances);
   gfx::destroy_buffer(device, quantized);
   gfx::destroy_buffer(device, clusters);
-  destroy_mesh_mover();  // R222
+  MeshMover::destroy(*this);  // R222
   destroy_texture_room();
   destroy_texture_bound();  // R172: the managed textures' images, which are not in `textures_`
   for (gfx::ImageViewHandle view : texture_views_)
