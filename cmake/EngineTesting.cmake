@@ -76,7 +76,7 @@ target_compile_definitions(engine_test_main PRIVATE
 # CTest's `TimeOut` default (DART_TESTING_TIMEOUT, which include(CTest) writes into
 # DartConfiguration.tcl) already holds, and which those tests ran under in a plain `ctest` run
 # until T324 (shown 2026-12-09: docs/ci/test-timeouts.md, "The demonstration"). Set on the test,
-# the bound is in CTest's own listing, which `build.test_timeouts` reads, and it holds wherever the
+# the bound is in the files CTest reads, where `build.test_timeouts` checks it, and holds wherever the
 # property is read, whatever the invocation's configuration file says. Not longer: the longest
 # such test at the merge gate of 2026-12-08 was `flora`, 847 s in `msvc-no-ecs` beside three suites
 # and the containers (819 s in `msvc-debug`, 509 s in `linux-clang-debug`), 1.8 times under it, and
@@ -338,17 +338,17 @@ function(_engine_finalize_tests)
 endfunction()
 cmake_language(DEFER CALL _engine_finalize_tests)
 
-# The finalize's promise, read back from CTest's own listing of the generated tree (roadmap T324):
-# a test registered after the finalize ran (a deferred call of the top directory's), or one whose
-# TIMEOUT was set to 0, would have none, and this fails naming it.
+# The finalize's promise, read back from the CTestTestfile.cmake files the configure wrote (roadmap
+# T324) and never through a second ctest (T403; cmake/ReadCTestFiles.cmake says why): a test
+# registered after the finalize ran (a deferred call of the top directory's), or one whose TIMEOUT
+# was set to 0, would have none, and this fails naming it.
 add_test(NAME build.test_timeouts
-  COMMAND "${CMAKE_COMMAND}" "-DCTEST=${CMAKE_CTEST_COMMAND}" "-DBUILD_DIR=${CMAKE_BINARY_DIR}"
+  COMMAND "${CMAKE_COMMAND}" "-DBUILD_DIR=${CMAKE_BINARY_DIR}"
           -P "${CMAKE_SOURCE_DIR}/cmake/CheckTestTimeouts.cmake")
 set_tests_properties(build.test_timeouts PROPERTIES LABELS "build")
 
-# And the chains' order, read back from the CTestTestfile.cmake files the configure wrote and never
-# through a second ctest (roadmap T398; the script says why): every test in a chain costs more than any
-# test outside them can, and a chain's costs fall by its tests' seconds, longest first.
+# And the chains' order, read back from the same files (roadmap T398): every test in a chain costs
+# more than any test outside them can, and a chain's costs fall by its tests' seconds, longest first.
 add_test(NAME build.chain_order
   COMMAND "${CMAKE_COMMAND}" "-DBUILD_DIR=${CMAKE_BINARY_DIR}"
           "-DTABLE=${_engine_cost_file}" "-DFLOOR=${_engine_chain_cost_floor}"

@@ -36,7 +36,7 @@ tool's, a bench's smoke run — is held to it without its author asking; a test 
 keeps it, and no device test's bound moves.
 
 So the change makes the bound **explicit and uniform**, and **no longer**:
-set on the test, it is in CTest's listing, which `build.test_timeouts` reads, and it holds whether
+set on the test, it is in the files CTest reads, where `build.test_timeouts` checks it, and it holds whether
 or not an invocation reads `DartConfiguration.tcl`. Why 1,500 s:
 
 - **Room for an honest slow run.** A timeout that ends a slow run on a loaded night is a red gate of
@@ -62,19 +62,27 @@ or not an invocation reads `DartConfiguration.tcl`. Why 1,500 s:
 
 ## The check
 
-`build.test_timeouts` (`cmake/CheckTestTimeouts.cmake`, run as `cmake -P` with this build's
-`ctest`, label `build`) reads CTest's own listing of the generated tree, `ctest --test-dir
-<build> --show-only=json-v1`, and fails naming every test whose `TIMEOUT` is missing or not above 0;
+`build.test_timeouts` (`cmake/CheckTestTimeouts.cmake`, run as `cmake -P`, label `build`) reads the
+`CTestTestfile.cmake` files of the generated tree, the ones CTest reads, and fails naming every test
+whose `TIMEOUT` is missing or not above 0;
 on a pass it prints the count and the shortest and longest timeouts. The finalize cannot hold
 itself: a test registered after it ran (a deferred call of the top directory's, as
 `tools.gate_scenarios` is, which sets its own) or a `TIMEOUT 0` set after it would still have none,
-and only the listing shows that. A failure is a fatal error reading `build.test_timeouts: <n> of
-<total> tests in <build> have no TIMEOUT (or 0) in CTest's listing: <names>`. On the `msvc-debug`
+and those files, written when the whole configure is done, show it. A failure is a fatal error reading
+`build.test_timeouts: <n> of <total> tests in <build> have no TIMEOUT (or 0) in the CTest files:
+<names>`. On the `msvc-debug`
 tree of 2026-12-09 the configure printed `Test timeouts: 168 tests with none of their own given
-1500 s (T324)` and the check passed in 1 to 32 s over three runs (it lists the tree once through
-`ctest`), printing `206
+1500 s (T324)` and the check passed, printing `206
 of 206 tests have a TIMEOUT; the shortest 30.0 s (platform.error_mode), the longest 3000.0 s
 (tools.gate_scenarios)`.
+
+**It starts no `ctest`** (T403, 2026-12-22, written and not yet run). Until then it read `ctest
+--show-only=json-v1`, which took it 1 to 32 s. It runs inside a CTest run of the same build directory,
+and CTest opens that directory's `LastTest.log` for a listing too, while the run is still writing it.
+No damaged log was seen. Now `cmake/ReadCTestFiles.cmake`, which `build.chain_order` shares, evaluates
+the files as CTest does: subdirectories, included scripts, a property for every test of its name.
+The seconds print as the files hold them, `30 s` and not `30.0 s`. `tools.test_costs` holds each
+refusal over fixtures.
 
 **The demonstration** that settled the default (2026-12-09, a scratch project, never the tree):
 `DART_TESTING_TIMEOUT` set to 5 before `include(CTest)`, and three tests, one with `TIMEOUT 5`, one

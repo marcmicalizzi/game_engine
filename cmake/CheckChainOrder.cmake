@@ -4,11 +4,9 @@
 #   cmake -DBUILD_DIR=<build dir> -DTABLE=<test-costs.txt> -DFLOOR=<cost>
 #         -P cmake/CheckChainOrder.cmake
 #
-# Reads the CTestTestfile.cmake files the configure wrote, the ones CTest itself reads, and starts no
-# `ctest`: this test runs inside a CTest run of the same build directory, and a second ctest there,
-# even one that only lists, opens the run's own LastTest.log again. tools/test-costs.Tests.ps1 shows
-# each refusal over files written there. What the finalize in cmake/EngineTesting.cmake promises, and
-# this holds:
+# Reads the CTestTestfile.cmake files the configure wrote and starts no `ctest`
+# (ReadCTestFiles.cmake says why). tools/test-costs.Tests.ps1 shows each refusal over files written
+# there. What the finalize in cmake/EngineTesting.cmake promises, and this holds:
 #   - every test labelled `gpu` holds a chain's lock, `gpu_device.<k>`, and has a COST;
 #   - each such COST is above every other test's COST, and above every other test's TIMEOUT: CTest
 #     places a test with no COST by the average seconds it has measured for it in the build tree,
@@ -23,78 +21,12 @@ cmake_minimum_required(VERSION 3.28)
 if("${BUILD_DIR}" STREQUAL "" OR "${TABLE}" STREQUAL "" OR "${FLOOR}" STREQUAL "")
   message(FATAL_ERROR "CheckChainOrder.cmake: BUILD_DIR, TABLE and FLOOR are required")
 endif()
-if(NOT EXISTS "${BUILD_DIR}/CTestTestfile.cmake")
-  message(FATAL_ERROR "build.chain_order: ${BUILD_DIR}/CTestTestfile.cmake does not exist; configure first")
-endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/EngineTestDeal.cmake")
 engine_read_test_costs("${TABLE}")
 
-# The commands CTest gives a CTestTestfile.cmake, here as functions that remember what they are told,
-# so the files are evaluated as CTest evaluates them: their quoting, their subdirectories, and any
-# script they include, under this process's environment. None of the five does anything else in
-# script mode.
-function(add_test name)
-  set_property(GLOBAL APPEND PROPERTY _CHAIN_ORDER_TESTS "${name}")
-  set_property(GLOBAL PROPERTY "_CHAIN_ORDER:${name}" 1)
-endfunction()
-
-# As CTest's: of the tests named, those already added; locks and labels add to what the test has, and
-# the last value given to any other property holds. By position (ARGV<n>), because a value may be a
-# list or empty.
-function(set_tests_properties)
-  set(_names "")
-  set(_in_properties 0)
-  set(_property "")
-  math(EXPR _last "${ARGC} - 1")
-  foreach(_i RANGE ${_last})
-    set(_word "${ARGV${_i}}")
-    if(NOT _in_properties)
-      if("${_word}" STREQUAL "PROPERTIES")
-        set(_in_properties 1)
-      else()
-        list(APPEND _names "${_word}")
-      endif()
-    elseif("${_property}" STREQUAL "")
-      set(_property "${_word}")
-    else()
-      foreach(_name IN LISTS _names)
-        get_property(_added GLOBAL PROPERTY "_CHAIN_ORDER:${_name}")
-        if(_added AND _property MATCHES "^(RESOURCE_LOCK|LABELS)$")
-          set_property(GLOBAL APPEND PROPERTY "_CHAIN_ORDER:${_name}:${_property}" ${_word})
-        elseif(_added)
-          set_property(GLOBAL PROPERTY "_CHAIN_ORDER:${_name}:${_property}" "${_word}")
-        endif()
-      endforeach()
-      set(_property "")
-    endif()
-  endforeach()
-endfunction()
-
-# As CTest's: relative to the file that says it; a directory with no test file is passed over.
-function(subdirs)
-  foreach(_sub IN LISTS ARGN)
-    if(NOT IS_ABSOLUTE "${_sub}")
-      set(_sub "${CMAKE_CURRENT_LIST_DIR}/${_sub}")
-    endif()
-    if(EXISTS "${_sub}/CTestTestfile.cmake")
-      include("${_sub}/CTestTestfile.cmake")
-    endif()
-  endforeach()
-endfunction()
-function(add_subdirectory dir)
-  subdirs("${dir}")
-endfunction()
-function(set_directory_properties)
-endfunction()
-
-include("${BUILD_DIR}/CTestTestfile.cmake")
-
-get_property(_tests GLOBAL PROPERTY _CHAIN_ORDER_TESTS)
-if("${_tests}" STREQUAL "")
-  message(FATAL_ERROR "build.chain_order: the CTest files of ${BUILD_DIR} add no test")
-endif()
-list(REMOVE_DUPLICATES _tests)
+include("${CMAKE_CURRENT_LIST_DIR}/ReadCTestFiles.cmake")
+engine_read_ctest_files(build.chain_order "${BUILD_DIR}" _tests)
 
 set(_chains "")     # the chains' numbers; _chain_<k> is that chain's `<cost>|<test>`
 set(_without "")    # tests in a chain with no COST
@@ -103,10 +35,10 @@ set(_others "")     # `<number>|<test>|<property>` of the tests outside the chai
 set(_other_count 0)
 set(_lowest "")
 foreach(_name IN LISTS _tests)
-  get_property(_cost GLOBAL PROPERTY "_CHAIN_ORDER:${_name}:COST")
-  get_property(_timeout GLOBAL PROPERTY "_CHAIN_ORDER:${_name}:TIMEOUT")
-  get_property(_labels GLOBAL PROPERTY "_CHAIN_ORDER:${_name}:LABELS")
-  get_property(_locks GLOBAL PROPERTY "_CHAIN_ORDER:${_name}:RESOURCE_LOCK")
+  engine_ctest_property("${_name}" COST _cost)
+  engine_ctest_property("${_name}" TIMEOUT _timeout)
+  engine_ctest_property("${_name}" LABELS _labels)
+  engine_ctest_property("${_name}" RESOURCE_LOCK _locks)
   # Whole numbers from here on, which is what the finalize writes.
   string(REGEX REPLACE "\\..*$" "" _cost "${_cost}")
   string(REGEX REPLACE "\\..*$" "" _timeout "${_timeout}")

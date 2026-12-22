@@ -33,7 +33,8 @@
   The chains' order (roadmap T398): engine_order_gpu_chain in script mode, the COST each of a
   chain's tests gets, and cmake/CheckChainOrder.cmake (the test build.chain_order) over CTest
   files written here: the tree it passes, each fault it refuses, and the no-driver run that may do
-  without its chains, by its three marks together and by no two of them.
+  without its chains, by its three marks together and by no two of them. Over the same files,
+  cmake/CheckTestTimeouts.cmake (build.test_timeouts, T403): the tree it passes and each refusal.
 
   Every case writes into its own directory under the system temp directory, named by a GUID, so
   two copies of this script never share one.
@@ -610,6 +611,26 @@ Test Passed.
     }
     $c = & $checkOrder $outside
     Test-That 'and a tree with no gpu-labelled test has nothing to hold (T398)' { $c.Code -eq 0 -and $c.Out.Contains('is labelled gpu, so it has no chain to order') } { & $sawOrder $c }
+
+    # ---- build.test_timeouts' refusals (cmake/CheckTestTimeouts.cmake, roadmap T324, T403), over the
+    # trees the order's cases write: the last test given is the subdirectory's.
+    $checkTimeouts = {
+      param([string[]]$tests)
+      $tree = (& $checkOrder $tests).Tree
+      $out = @(& $Cmake "-DBUILD_DIR=$($tree -replace '\\', '/')" -P "$repo/cmake/CheckTestTimeouts.cmake" 2>&1 | ForEach-Object { "$_" })
+      [pscustomobject]@{ Code = $LASTEXITCODE; Out = (($out -join ' ') -replace '\s+', ' '); Tree = $tree }
+    }
+    $bare = { param([string]$name) (& $listed $name 0 1500 @('unit')) -replace ' TIMEOUT "\d+"', '' }
+    $c = & $checkTimeouts ($outside + (& $listed 'quick' 0 30 @('unit')))
+    Test-That 'build.test_timeouts passes a tree whose every test has a TIMEOUT, counting them, and starts no ctest there (T403)' {
+      $c.Code -eq 0 -and $c.Out.Contains('3 of 3 tests have a TIMEOUT; the shortest 30 s (quick), the longest 3000 s (tools.long)') -and -not (Test-Path -LiteralPath (Join-Path $c.Tree 'Testing'))
+    } { & $sawOrder $c }
+    $c = & $checkTimeouts ($outside + (& $bare 'late'))
+    Test-That 'and refuses a test in a subdirectory with no TIMEOUT, naming it (T403)' { $c.Code -ne 0 -and $c.Out.Contains('1 of 3 tests') -and $c.Out.Contains('in the CTest files: late.') } { & $sawOrder $c }
+    $c = & $checkTimeouts (@(& $listed 'zero' 0 0 @('unit')) + $outside)
+    Test-That 'and one whose TIMEOUT is 0 (T403)' { $c.Code -ne 0 -and $c.Out.Contains('in the CTest files: zero.') } { & $sawOrder $c }
+    $c = & $checkTimeouts ($outside + (& $listed 'twin' 0 1500 @('unit')) + (& $bare 'twin'))
+    Test-That 'and the second of two tests of one name, which CTest runs as its own (T403)' { $c.Code -ne 0 -and $c.Out.Contains('1 of 4 tests') -and $c.Out.Contains('in the CTest files: twin (2).') } { & $sawOrder $c }
   }
 
   # ---- -Whole: a whole test's seconds (roadmap T89)

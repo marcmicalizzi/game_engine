@@ -1056,7 +1056,7 @@ wrongly left out queues in the lock.
 
 ### Every test has a timeout
 
-Every CTest test has a `TIMEOUT`: a test with none of its own gets 1,500 s, CTest's own default made explicit and set once in `cmake/EngineTesting.cmake`, and `build.test_timeouts` fails naming any test the listing shows without one (T324). Why that number, how a timed-out test reads, and the cases a cold card makes long (T325): [test timeouts](test-timeouts.md).
+Every CTest test has a `TIMEOUT`: a test with none of its own gets 1,500 s, CTest's own default made explicit and set once in `cmake/EngineTesting.cmake`, and `build.test_timeouts` fails naming any test without one (T324). Why that number, how a timed-out test reads, and the cases a cold card makes long (T325): [test timeouts](test-timeouts.md).
 
 **A case is made to fail once through CTest, never by hand.** When a mend is taken out to see its case fail, the run goes through `ctest` or `tools/dev.ps1 test -Filter`, never the test executable started bare, because a mend undone can turn a case that skips into one that waits, and only the test's `TIMEOUT` ends that (batch 93, 2026-12-12: T372's old directory-link helper, put back, handed `cmd` a `\c`, which opened an interactive shell waiting on its console; the run, started outside CTest, held a build place and the test's executable until a person ended it). **A capture made for someone to look at is flown with a release binary on a small scene**: a debug `engine-view` took 44 minutes to load `desert-erg` with an empty cache, and held the card for all of it.
 
