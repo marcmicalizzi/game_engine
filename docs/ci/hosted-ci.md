@@ -297,3 +297,21 @@ Windows**: each mend was made and checked on Linux, and the next hosted run acce
   short name and by `engine-host` gives two containers that differ in `source_path` and in the
   hash over it, with one build key. Whether `engine-content` should record the system's name too
   is a decision about the format's promise, not a mend.
+- **`engine_editor` on `msvc-asan`, "the page with no viewport keeps its popups off the cell, and
+  reconnects": the editor exited 1 with AddressSanitizer heap-use-after-free at the vendored
+  `webview.h:3930`. The fault is the library's, shown by the report and its source; contained in
+  `foundation/webview`.** The report's three stacks say it whole: the memory is the library's
+  engine, allocated in `webview_create`; freed while its constructor unwound from the runtime's
+  refusal (`ensure_ok`, `webview.h:4000`; the editor printed "the WebView2 runtime refused to make
+  a web view"); and written at line 3930, the widget window's `WM_DESTROY`, under the editor's own
+  `Window::destroy`. The constructor makes that child window, with the engine's address in it,
+  before it asks the runtime, and nothing destroys it when the constructor throws
+  ([webview](../subsystems/webview.md), "A view the runtime refuses"). The editor's order is
+  right: it destroys the view, then its window. `msvc-debug` and `msvc-release` pass the same case
+  with the same write, unreported. `Webview::create` now takes the windows a refused call left
+  out of the parent before returning. **Windows-only code that no compiler here has seen**: the
+  capability is off on Linux, so this commit is the one of the batch most worth a hosted run of
+  its own, and it is separate so that it can be dropped. **Proposals, not applied**: the same
+  mend in the library's constructor (destroy both windows before the throw leaves it), sent
+  upstream or carried as a patch; and a look at why a runner with the runtime registered refuses
+  the view, which the log does not say.
