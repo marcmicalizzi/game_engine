@@ -4426,13 +4426,28 @@ void GpuScene::ring_release(u32 region) noexcept {
   ring_slot_end_[region] = ring_tail_;
 }
 
+u64 GpuScene::chunk_staging_bytes(const TerrainChunk& chunk) const noexcept {
+  const geometry::ClusterMesh& mesh = chunk.lod.mesh;
+  const u64 nc = mesh.clusters.size();
+  const u64 nv = mesh.vertices.size();
+  const u64 nt = mesh.triangles.size();
+  const auto aligned = [](u64 v) { return (v + 15) & ~u64{15}; };
+  return aligned(nc * sizeof(geometry::ClusterDesc)) +
+         aligned(nc * sizeof(geometry::ClusterLodDesc)) + aligned(nv * 6) +
+         aligned(nv * sizeof(geometry::VertexAttributes)) + aligned(nt * sizeof(u32)) +
+         (ray_tracing_ ? aligned(nv * sizeof(Vec3)) + aligned(nt * 3) : 0);
+}
+
+bool GpuScene::terrain_chunk_fits(const TerrainChunk& chunk) const noexcept {
+  return ring_fits(chunk_staging_bytes(chunk));
+}
+
 bool GpuScene::stage_chunk(RingSlots& ring, u32 s, TerrainChunk& chunk, std::string* error) {
   const geometry::ClusterMesh& mesh = chunk.lod.mesh;
   const u32 nc = mesh.clusters.size();
   const u64 nv = mesh.vertices.size();
   const u64 nt = mesh.triangles.size();
   const auto fail = [&](std::string sentence) {
-    chunk_run_ = ChunkRun{};  // the tiles after this one are not staged into its run either
     if (error != nullptr) *error = std::move(sentence);
     return false;
   };
@@ -4454,16 +4469,20 @@ bool GpuScene::stage_chunk(RingSlots& ring, u32 s, TerrainChunk& chunk, std::str
   }
   const u64 v0 = slot.vertices.offset;
   const u64 t0 = slot.triangles.offset;
-  // One staging run for the chunk, its streams one after another at 16-byte offsets, or its places
-  // in the run its frame's chunks share (R440, chunk_batch.h), which are the ring's own offsets.
-  const ChunkStreams own = chunk_streams(nc, nv, nt, ray_tracing_);
-  const u64 total = own.total;  // counted alike either way: the upload budget reads it
-  const bool shared = chunk_run_.left > 0;
-  const ChunkStreams at = shared ? chunk_run_.take(nc, nv, nt) : own;
+  // One staging buffer for the chunk, its streams one after another at 16-byte offsets.
+  const auto aligned = [](u64 v) { return (v + 15) & ~u64{15}; };
+  const u64 at_clusters = 0;
+  const u64 at_lods = aligned(at_clusters + u64{nc} * sizeof(geometry::ClusterDesc));
+  const u64 at_quant = aligned(at_lods + u64{nc} * sizeof(geometry::ClusterLodDesc));
+  const u64 at_attributes = aligned(at_quant + nv * 6);
+  const u64 at_triangles = aligned(at_attributes + nv * sizeof(geometry::VertexAttributes));
+  const u64 at_vertices = aligned(at_triangles + nt * sizeof(u32));
+  const u64 at_indices = aligned(at_vertices + (ray_tracing_ ? nv * sizeof(Vec3) : 0));
+  const u64 total = aligned(at_indices + (ray_tracing_ ? nt * 3 : 0));
   // Into the staging ring when it has room; a buffer of its own when it does not (the first fill,
   // or an offscreen frame staging a whole rebuild), which the frame retires once it is done.
   u64 ring_at = 0;
-  const bool in_ring = shared || ring_take(total, ring_at);
+  const bool in_ring = ring_take(total, ring_at);
   gfx::BufferResource staging;
   if (in_ring) {
     staging = staging_ring_;
@@ -4482,31 +4501,31 @@ bool GpuScene::stage_chunk(RingSlots& ring, u32 s, TerrainChunk& chunk, std::str
   u8* base = static_cast<u8*>(staging.mapped) + ring_at;
   // The clusters, with their vertex and triangle offsets moved from the chunk's arrays to the
   // arenas' (the streaming path patches a page's clusters the same way).
-  auto* clusters_out = reinterpret_cast<geometry::ClusterDesc*>(base + at.clusters);
+  auto* clusters_out = reinterpret_cast<geometry::ClusterDesc*>(base + at_clusters);
   for (u32 c = 0; c < nc; ++c) {
     clusters_out[c] = mesh.clusters[c];
     clusters_out[c].vertex_offset += static_cast<u32>(v0);
     clusters_out[c].triangle_offset += static_cast<u32>(t0);
   }
-  std::memcpy(base + at.lods, chunk.lod.lod.data(), u64{nc} * sizeof(geometry::ClusterLodDesc));
-  std::memcpy(base + at.quantized, mesh.quantized.data(), nv * 6);
+  std::memcpy(base + at_lods, chunk.lod.lod.data(), u64{nc} * sizeof(geometry::ClusterLodDesc));
+  std::memcpy(base + at_quant, mesh.quantized.data(), nv * 6);
   // A skirt vertex's rest normal is turned straight down: the terrain stage reads it to hang the
   // vertex under the field by the ring's skirt depth (deform.slang), and the pool's normals are
   // the ones the resolve shades with.
-  auto* attributes_out = reinterpret_cast<geometry::VertexAttributes*>(base + at.attributes);
+  auto* attributes_out = reinterpret_cast<geometry::VertexAttributes*>(base + at_attributes);
   const u32 down = geometry::encode_normal_oct(Vec3{0.0f, -1.0f, 0.0f});
   for (u32 v = 0; v < mesh.vertices.size(); ++v) {
     attributes_out[v] = mesh.attributes[v];
     if (v < mesh.vertex_source.size() && mesh.vertex_source[v] >= chunk.grid_vertices)
       attributes_out[v].normal_oct = down;
   }
-  std::memcpy(base + at.triangles, mesh.triangles.data(), nt * sizeof(u32));
+  std::memcpy(base + at_triangles, mesh.triangles.data(), nt * sizeof(u32));
   if (ray_tracing_) {
-    std::memcpy(base + at.vertices, mesh.vertices.data(), nv * sizeof(Vec3));
+    std::memcpy(base + at_vertices, mesh.vertices.data(), nv * sizeof(Vec3));
     // `gfx::pack_cluster_indices`' bytes, written straight into the staging buffer: that function
     // fills a list, which was an allocation on the frame's thread for every chunk staged with the
     // ray tracing chain on.
-    u8* indices = base + at.indices;
+    u8* indices = base + at_indices;
     for (u64 t = 0; t < nt; ++t) {
       const u32 triangle = mesh.triangles[static_cast<u32>(t)];
       indices[t * 3 + 0] = static_cast<u8>(triangle & 0xffu);
@@ -4520,17 +4539,17 @@ bool GpuScene::stage_chunk(RingSlots& ring, u32 s, TerrainChunk& chunk, std::str
     pending_geometry_.push_back(TerrainUpdate::GeometryCopy{
         staging.buffer, dst.buffer, gfx::BufferCopy{ring_at + src, dst_offset, size}});
   };
-  copy(clusters, at.clusters, cluster_at * sizeof(geometry::ClusterDesc),
+  copy(clusters, at_clusters, cluster_at * sizeof(geometry::ClusterDesc),
        u64{nc} * sizeof(geometry::ClusterDesc));
-  copy(lods, at.lods, cluster_at * sizeof(geometry::ClusterLodDesc),
+  copy(lods, at_lods, cluster_at * sizeof(geometry::ClusterLodDesc),
        u64{nc} * sizeof(geometry::ClusterLodDesc));
-  copy(quantized, at.quantized, v0 * 6, nv * 6);
-  copy(attributes, at.attributes, v0 * sizeof(geometry::VertexAttributes),
+  copy(quantized, at_quant, v0 * 6, nv * 6);
+  copy(attributes, at_attributes, v0 * sizeof(geometry::VertexAttributes),
        nv * sizeof(geometry::VertexAttributes));
-  copy(triangles, at.triangles, t0 * sizeof(u32), nt * sizeof(u32));
+  copy(triangles, at_triangles, t0 * sizeof(u32), nt * sizeof(u32));
   if (ray_tracing_) {
-    copy(vertices, at.vertices, v0 * sizeof(Vec3), nv * sizeof(Vec3));
-    copy(indices8, at.indices, t0 * 3, nt * 3);
+    copy(vertices, at_vertices, v0 * sizeof(Vec3), nv * sizeof(Vec3));
+    copy(indices8, at_indices, t0 * 3, nt * 3);
   }
   if (!in_ring) pending_staging_.push_back(staging);
   pending_geometry_bytes_ += total;
@@ -4589,7 +4608,6 @@ bool GpuScene::terrain_chunk_upload(u32 level, TerrainChunk& chunk, std::string*
   for (RingSlots& ring : ring_slots_) {
     if (ring.level != level) continue;
     if (ring.free_slots.empty()) {
-      chunk_run_ = ChunkRun{};
       if (error != nullptr) *error = "a terrain ring has no free slot for a chunk";
       return false;
     }
@@ -4601,7 +4619,6 @@ bool GpuScene::terrain_chunk_upload(u32 level, TerrainChunk& chunk, std::string*
     }
     return true;
   }
-  chunk_run_ = ChunkRun{};
   if (error != nullptr) *error = "no terrain ring at that level";
   return false;
 }

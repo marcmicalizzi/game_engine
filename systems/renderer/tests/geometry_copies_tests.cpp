@@ -11,7 +11,6 @@
 #include <domain/geometry/cluster.h>
 #include <domain/geometry/cluster_lod.h>
 #include <domain/gfx/visibility_resolve.h>
-#include <systems/renderer/chunk_batch.h>
 
 #include <doctest/doctest.h>
 
@@ -146,30 +145,23 @@ TEST_CASE("geometry copies: a shuffled frame's runs land the bytes its copies la
     Vector<u32> order;
     Vector<gfx::BufferCopy> regions;
     u32 commands = 0;
-    u32 handed = 0;  // regions, never more than the copies: the swap's records join one another
-    u64 copied = 0;
+    u32 copied = 0;
     std::vector<std::pair<u64, u64>> met;
     each_geometry_run(staged.copies, order, regions,
                       [&](gfx::BufferHandle src, gfx::BufferHandle dst,
                           std::span<const gfx::BufferCopy> run) {
                         ++commands;
-                        handed += static_cast<u32>(run.size());
+                        copied += static_cast<u32>(run.size());
                         const std::pair<u64, u64> pair{src.bits(), dst.bits()};
                         CHECK(std::find(met.begin(), met.end(), pair) == met.end());
                         met.push_back(pair);
-                        for (const gfx::BufferCopy& r : run) {
+                        for (const gfx::BufferCopy& r : run)
                           by_runs.copy(src, dst, r);
-                          copied += r.size;
-                        }
                       });
     // Nine destinations out of the ring and seven out of a buffer of a tile's own.
     CHECK(pairs.size() == 16);
     CHECK(commands == pairs.size());
-    CHECK(handed <= staged.copies.size());
-    u64 named = 0;
-    for (const GeometryCopy& c : staged.copies)
-      named += c.region.size;
-    CHECK(copied == named);
+    CHECK(copied == staged.copies.size());
     for (u32 b = 0; b < k_buffers; ++b) {
       REQUIRE(by_runs.bytes[b].size() == one_by_one.bytes[b].size());
       CHECK_MESSAGE(by_runs.bytes[b] == one_by_one.bytes[b], "buffer " << b);
@@ -214,100 +206,25 @@ TEST_CASE("geometry copies: with room for the staged list, a frame's runs alloca
   Vector<u32> order;
   Vector<gfx::BufferCopy> regions;
   reserve_geometry_copies(staged.copies.capacity(), order, regions);
-  u32 commands = 0;
+  u32 copied = 0;
   const u64 before = mem::allocations_on_thread();
   for (u32 frame = 0; frame < 3; ++frame) {
     reserve_geometry_copies(staged.copies.capacity(), order, regions);
     each_geometry_run(staged.copies, order, regions,
-                      [&commands](gfx::BufferHandle, gfx::BufferHandle,
-                                  std::span<const gfx::BufferCopy>) { ++commands; });
+                      [&copied](gfx::BufferHandle, gfx::BufferHandle,
+                                std::span<const gfx::BufferCopy> run) {
+                        copied += static_cast<u32>(run.size());
+                      });
   }
   const u64 made = mem::allocations_on_thread() - before;
   CHECK(made == 0);
-  CHECK(commands == 3 * 16);
+  CHECK(copied == 3 * staged.copies.size());
 
   // And an empty list is no command.
   const Vector<GeometryCopy> none;
-  commands = 0;
+  u32 commands = 0;
   each_geometry_run(none, order, regions,
                     [&commands](gfx::BufferHandle, gfx::BufferHandle,
                                 std::span<const gfx::BufferCopy>) { ++commands; });
   CHECK(commands == 0);
-}
-
-// chunk_batch.h: a frame's tiles in one run of the ring, stream by stream. No two of their parts
-// share a byte or leave the run, and where the arenas gave the tiles neighbouring ranges a stream
-// is one region; clusters and LOD records, a slot apart, stay a region a tile.
-TEST_CASE("geometry copies: tiles staged stream by stream join where their ranges are neighbours") {
-  constexpr u32 k_tiles = 81;
-  constexpr u64 k_slot_clusters = 12;
-  struct Tile {
-    u64 clusters = 0;
-    u64 vertices = 0;
-    u64 triangles = 0;
-  };
-  std::mt19937 rng(442);
-  Tile tiles[k_tiles];
-  Tile sum;
-  u64 one_by_one = 0;
-  for (Tile& t : tiles) {
-    // Fewer clusters than a slot holds, so that no two tiles' clusters are neighbours.
-    t = Tile{1 + rng() % (k_slot_clusters - 1), 9 + rng() % 300, 1 + rng() % 500};
-    sum.clusters += t.clusters;
-    sum.vertices += t.vertices;
-    sum.triangles += t.triangles;
-    one_by_one += chunk_streams(t.clusters, t.vertices, t.triangles, true).total;
-  }
-  const ChunkStreams streams = chunk_streams(sum.clusters, sum.vertices, sum.triangles, true);
-  CHECK(streams.total <= one_by_one);  // what fits a tile at a time fits together
-  ChunkRun run{streams, k_tiles};
-
-  std::vector<u8> taken(static_cast<usize>(streams.total), u8{0});
-  Vector<GeometryCopy> copies;
-  const auto add = [&](u32 dst, u64 at, u64 dst_offset, u64 size) {
-    REQUIRE(at + size <= streams.total);
-    u32 shared = 0;
-    for (u64 b = at; b < at + size; ++b)
-      shared += taken[static_cast<usize>(b)]++;
-    CHECK_MESSAGE(shared == 0, "destination " << dst << " at " << at);
-    copies.push_back(
-        GeometryCopy{handle_of(k_ring), handle_of(dst), gfx::BufferCopy{at, dst_offset, size}});
-  };
-  Tile placed;  // the arenas' next free vertex and triangle
-  for (u32 i = 0; i < k_tiles; ++i) {
-    const Tile& t = tiles[i];
-    const ChunkStreams at = run.take(t.clusters, t.vertices, t.triangles);
-    CHECK(run.left == k_tiles - 1 - i);
-    const u64 slot = i * k_slot_clusters;
-    add(k_clusters, at.clusters, slot * sizeof(geometry::ClusterDesc),
-        t.clusters * sizeof(geometry::ClusterDesc));
-    add(k_lods, at.lods, slot * sizeof(geometry::ClusterLodDesc),
-        t.clusters * sizeof(geometry::ClusterLodDesc));
-    add(k_quantized, at.quantized, placed.vertices * 6, t.vertices * 6);
-    add(k_attributes, at.attributes, placed.vertices * sizeof(geometry::VertexAttributes),
-        t.vertices * sizeof(geometry::VertexAttributes));
-    add(k_triangles, at.triangles, placed.triangles * sizeof(u32), t.triangles * sizeof(u32));
-    add(k_vertices, at.vertices, placed.vertices * sizeof(Vec3), t.vertices * sizeof(Vec3));
-    add(k_indices8, at.indices, placed.triangles * 3, t.triangles * 3);
-    placed.vertices += t.vertices;
-    placed.triangles += t.triangles;
-  }
-
-  Vector<u32> order;
-  Vector<gfx::BufferCopy> regions;
-  u32 commands = 0;
-  each_geometry_run(
-      copies, order, regions,
-      [&](gfx::BufferHandle, gfx::BufferHandle dst, std::span<const gfx::BufferCopy> joined) {
-        ++commands;
-        const u32 stream = buffer_of(dst);
-        const bool by_slots = stream == k_clusters || stream == k_lods;
-        CHECK_MESSAGE(joined.size() == (by_slots ? k_tiles : 1u), "destination " << stream);
-      });
-  CHECK(commands == 7);
-
-  // Without the chain's two streams a run ends where they would have begun.
-  const ChunkStreams untraced = chunk_streams(sum.clusters, sum.vertices, sum.triangles, false);
-  CHECK(untraced.vertices == streams.vertices);
-  CHECK(untraced.total == streams.vertices);
 }
