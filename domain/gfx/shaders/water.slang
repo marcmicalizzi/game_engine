@@ -1919,10 +1919,13 @@ float water_live_slope_rms(float froude) {
 [vk::constant_id(365)] const bool k_water_live_flume = false;  // gfx::k_spec_water_live_flume
 // **Derived from the source, never measured as a slope**: 0.048 is the mean over twelve runs of the
 // surface's height (its standard deviation) times its stationary wave's wavenumber, 0.045, times
-// what the shorter waves add (1.03 to 1.09, by the companion paper's fitted spectrum). By run it is
-// 0.031 to 0.088, with no trend in the Froude number. Dolcetti, Horoshenkov, Krynkin and Tait 2016,
-// Phys. Fluids 28, 105105, CC BY 4.0, Table II: surface Froude numbers 0.41 to 0.68, depths 40 to
-// 101 mm, one bed. Their speed is the **surface's**; the state gives the depth's mean.
+// what the shorter waves add (1.03 to 1.09, by the companion paper's model spectrum): the root mean
+// square of the gradient's length, both axes, as `water_roughness` takes it. By run it is 0.031 to
+// 0.088, with no trend in the Froude number. Dolcetti, Horoshenkov, Krynkin and Tait 2016, Phys.
+// Fluids 28, 105105, CC BY 4.0, Table II: surface Froude numbers 0.41 to 0.68, depths 40 to 101 mm,
+// one bed. Their speed is the **surface's**; the state gives the depth's mean.
+// **It is the whole of the slope's variance**, all of it the lobe's while nothing draws the
+// ripples: what R274 draws, it subtracts here.
 static const float k_live_flume_slope = 0.048;
 // The surface over the mean: the baked channel's 7/6 (`k_channel_surface_factor`, the 1/6 power law
 // that goes with Manning's). The flume's own profiles, exponents 1/3.5 to 1/2.8, say 1.29 to 1.36.

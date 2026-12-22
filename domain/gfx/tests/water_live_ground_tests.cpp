@@ -1088,7 +1088,9 @@ TEST_CASE("water reference: the flume case's streams part from the mirror and th
 // water.md, "The lobe by a flume's runs"), with no device. `mean_at` gives the depth's mean speed
 // at a surface Froude number, so the case states the source's quantity and the law makes its own:
 // - 0 at rest and on a dry sample;
-// - 0.048 at surface Froude numbers 0.41, 0.55 and 0.68, 10 cm deep, inside the source's range;
+// - 0.048 at surface Froude numbers 0.41, 0.55 and 0.68, 10 cm deep, inside the source's range, and
+//   at the depth and the surface speed of each of its twelve runs with waves (Table II), so neither
+//   ramp nor the film's mix reaches one; the fourth, 0.30 m/s, stands on a ramp's end;
 // - 0.007 at its slowest run's surface speed, 0.19 m/s over 42.2 mm, and on a deep slow river that
 //   value's square law held from 0.23 m/s;
 // - the engine's own past the range: 0.048 still at the mean's Froude number 1, 0.25 at 2 and held;
@@ -1107,6 +1109,18 @@ TEST_CASE("water: live water's lobe by a flume's runs, by hand") {
   CHECK(wref::live_flume_rms(1.0, 0.0) == 0.0);
   for (const double froude : {0.41, 0.55, 0.68})
     CHECK(wref::live_flume_rms(mean_at(froude, 0.1), 0.1) == doctest::Approx(0.048).epsilon(1e-9));
+  struct Run {
+    double depth_mm;
+    double surface_speed;
+  };
+  constexpr Run k_runs[] = {{72.9, 0.35}, {101.0, 0.41}, {42.2, 0.30}, {101.3, 0.49},
+                            {43.0, 0.34}, {73.1, 0.46},  {40.5, 0.36}, {43.4, 0.40},
+                            {99.0, 0.60}, {72.4, 0.54},  {43.1, 0.43}, {73.2, 0.58}};
+  for (const Run& run : k_runs) {
+    CAPTURE(run.depth_mm);
+    CHECK(wref::live_flume_rms(run.surface_speed * 6.0 / 7.0, 0.001 * run.depth_mm) ==
+          doctest::Approx(0.048).epsilon(1e-9));
+  }
   CHECK(wref::live_flume_rms(0.19 * 6.0 / 7.0, 0.0422) == doctest::Approx(0.007).epsilon(1e-9));
   CHECK(wref::live_flume_rms(0.5, 3.0) ==
         doctest::Approx(0.007 * (0.23 * 0.23) / (0.19 * 0.19)).epsilon(1e-9));
