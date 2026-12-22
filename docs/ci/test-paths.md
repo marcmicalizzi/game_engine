@@ -32,14 +32,26 @@ manual, "The preprocessor mode"). On the Linux GPU server it does exactly that: 
 not expand the macro misses the direct mode and hits the preprocessed one, 122 of 1,521 compiles
 ([remote Linux](remote-linux.md#the-compiler-cache), 2026-10-20). On Windows the same sources missed
 both. Something in the preprocessor mode's key therefore differs between two checkouts under
-`cl.exe`, and it is not known what. The libraries' hits, by whichever mode, show that a compile line
-without the path is served there.
+`cl.exe`, and it is not known what.
 
-The proof is two checkouts at one commit, one test source that names no path, and ccache's own record
-of what it hashed (`CCACHE_DEBUG=1`, which writes a `.ccache-input-text` file for each compile). The
-cause holds if the second checkout's "DIRECT MODE" section differs from the first's in path-carrying
-`-D` values and nothing else. If "COMMON" differs, or "DIRECT MODE" differs in anything else, the
-cause is another one, and taking the paths off the line would not mend it.
+**What indicates the definition**, from the same night's Ninja logs. They hold times and no hits, so
+"served" here means a compile step of 2 s or less:
+
+- 27 app sources are compiled twice in a checkout: into the app, with no path on the line, and into
+  the app's tests, with paths. Of 44 such pairs whose app copy was served, in nine checkouts, 43 had a
+  tests' copy that was not. None of the 27 includes the test framework.
+- Of the test objects that at least five of seven checkouts built, 304 of the 318 with a path on the
+  line were slow in every one, and none of the 128 without. Both kinds include the test framework, so
+  its use of `__FILE__` is not what sets them apart.
+- A checkout that rebuilt at its own path was served both copies, so nothing in these compiles is
+  uncacheable: what defeats them differs by checkout.
+
+**The proof is to take the definition off and look.** Two checkouts at one commit compile one test
+source that names no path, as it is and then with the path-carrying `-D` removed by hand. The cause
+holds if the second checkout misses the first way and has a direct hit the second. ccache's own record
+of what it hashed (`CCACHE_DEBUG=1`, a `.ccache-input-text` file for each compile) then says, by its
+"PREPROCESSOR MODE" section, why that mode did not serve it either. If the second checkout misses both
+ways the cause is another one, the same record names it, and moving the paths would not mend it.
 
 ## Which sources get a path
 
