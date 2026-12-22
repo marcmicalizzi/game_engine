@@ -3,8 +3,8 @@
 // **The open plane kept to where its water can get to** (roadmap W325; docs/subsystems/water.md,
 // "Where its water can get to"; `water.open_reach`, off): the GPU's copy of the mask a scene's read
 // floods (scene_gen/open_reach.h, which has the rule and the numbers), asked once by a pixel the
-// open body's plane would cover, and by the ground its wet band would. Read by open_reach.slang, by the pipelines of a scene that holds
-// one and by no other.
+// open body's plane would cover, and by the ground its shore would wet. Read by open_reach.slang, by
+// the pipelines of a scene that holds one and by no other.
 //
 // One buffer: this header, then a table entry a block of 64 by 64 nodes (`k_open_reach_clear`, or
 // the block's index), then 128 words a block. Its address lies in two words of the open body's
