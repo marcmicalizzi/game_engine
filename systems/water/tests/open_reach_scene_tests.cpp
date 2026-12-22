@@ -2,8 +2,9 @@
 // docs/subsystems/water.md, "Where its water can get to"). A plain of the renderer's own ground with
 // two bowls eight metres deep: one holds the sea's outline, the other is inland, below the level and
 // joined to nothing. As it was, the sea's plane stands in the inland bowl; with `water.open_reach`
-// on, that bowl is the ground the same scene shows with no water in it, and no other pixel moves. A
-// third bowl that joins the two leaves the scene with no mask and the picture its own bytes.
+// on, that bowl is the ground the same scene shows with no water in it, and no other pixel moves; nor
+// is its ground wetted where the sea's wet band is asked. A third bowl that joins the two leaves the
+// scene with no mask and the picture its own bytes.
 #include <core/math/math.h>
 #include <core/math/world.h>
 #include <domain/gfx/device.h>
@@ -45,6 +46,24 @@ std::string bowls(bool joined, bool water) {
     "wave_amplitude_m": 0.03, "wave_length_m": 1.5,
     "shape": {"polygon": [[-36, 0, -6], [-24, 0, -6], [-24, 0, 6], [-36, 0, 6]]}}])";
   return text + "}\n";
+}
+
+// The same inland bowl with the sea's moved to within reach of it: the sea's water stands from
+// x = -14.5 to 6.5 and a ridge at the plain's height, 1.5 m over the level, from x = 10 to 11. The
+// wet ground's record is the outline's square, x = -10 to 2, and 25 m more for each metre of the
+// larger of `wet_m` and the tide: with 1.4 for both it ends past x = 37, over all of the inland
+// bowl, and the plain is above everything it wets. Under a tide the ground below the water's level
+// and within the tide's height of it is soaked, a whole film on it; with neither there is no record.
+std::string near_bowls(const std::string& metres) {
+  return R"({"format": "engine.scene.v1", "name": "open-reach-wet-test",
+  "terrain": {"size": 257, "extent": 64, "seed": 2, "dune_height": 0,
+    "basins": [{"center": [-4, 0], "radius": 14, "depth": 8},
+               {"center": [25, 0], "radius": 14, "depth": 8}]},
+  "water": [{"name": "sea", "level_m": -1.5, "open": true, "wind_follow": false,
+    "wave_amplitude_m": 0.03, "wave_length_m": 1.5, "wet_m": )" +
+         metres + R"(, "tide_m": )" + metres + R"(,
+    "shape": {"polygon": [[-10, 0, -6], [2, 0, -6], [2, 0, 6], [-10, 0, 6]]}}]}
+)";
 }
 
 // `water.open_reach` for one load.
@@ -242,6 +261,54 @@ TEST_CASE("water: the open plane is not drawn in a basin the sea cannot get to")
     CHECK(other_moved == 0u);
   }
   CHECK(drawn > 0u);
+  device.destroy();
+}
+
+TEST_CASE("water: the ground of a basin the sea cannot get to is not wetted by it") {
+  if (!gpu_here()) return;
+  const test::TempDir tmp("water_open_reach_wet");
+  gfx::Device device;
+  std::string error;
+  REQUIRE_MESSAGE(device.create(gfx::DeviceOptions{}, &error), error);
+  // One scene twice, both with the mask: with a tide and a wet band whose record covers the inland
+  // bowl, and with neither. Under the level the two are the same picture, where without the mask's
+  // read the tide's film lies on 1.4 m of the bowl's side; on the bank above the mask's rim the band
+  // darkens the ground still, which says that the record is there and reaches the bowl.
+  SceneData wetted, plain;
+  load(tmp, "wetted", near_bowls("1.4"), true, wetted);
+  load(tmp, "plain", near_bowls("0"), true, plain);
+  for (const WaterQuality quality : {WaterQuality::High, WaterQuality::Low}) {
+    CAPTURE(static_cast<int>(quality));
+    Shot band, none;
+    shoot(device, wetted, RasterMode::Hardware, quality, band);
+    shoot(device, plain, RasterMode::Hardware, quality, none);
+    if (!band.drawn || !none.drawn) {
+      MESSAGE("the mesh path is not available on this device");
+      break;
+    }
+    REQUIRE(band.masked);
+    REQUIRE(none.masked);
+    const u32 pixels = band.frame.width * band.frame.height;
+    REQUIRE(none.frame.width * none.frame.height == pixels);
+    u32 under = 0, under_worst = 0;
+    u32 bank_darkened = 0;
+    for (u32 p = 0; p < pixels; ++p) {
+      const f64 height = height_of(band.frame, p);
+      const u32 step = channel_step(band.frame, none.frame, p);
+      if (height < k_level - 0.02) {
+        ++under;
+        under_worst = std::max(under_worst, step);
+      } else if (height > k_level + 0.02 && height < k_level + 1.4) {
+        bank_darkened += step > 1u ? 1u : 0u;
+      }
+    }
+    MESSAGE(under << " pixels of the basin under the level, " << under_worst
+                  << " codes at worst from the scene with no tide and no band; " << bank_darkened
+                  << " pixels of the bank over it moved");
+    CHECK(under > 5000u);
+    CHECK(under_worst <= 1u);
+    CHECK(bank_darkened > 100u);  // the control: without a record here the case says nothing
+  }
   device.destroy();
 }
 

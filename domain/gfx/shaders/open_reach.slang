@@ -1,8 +1,9 @@
 // **The open plane kept to where its water can get to, read** (roadmap W325;
 // docs/subsystems/water.md, "Where its water can get to"; gfx/open_reach.h, the buffer and its CPU
-// mirror). One bit for the point of the plane a pixel meets: set, and the ground there is below the
-// level and no water reaches it. No entry point: visibility_resolve.slang includes it beside
-// `open_water_pixel`, in the water modules alone.
+// mirror). One bit for the point of the plane a pixel meets, or of the ground a pixel holds: set,
+// and the ground there is below the level and no water reaches it. No entry point:
+// visibility_resolve.slang includes it, in the water modules alone, for `open_water_pixel` and for
+// the wet ground (`water_ground_wetness_of`).
 
 #ifndef OPEN_REACH_SLANG
 #define OPEN_REACH_SLANG 1

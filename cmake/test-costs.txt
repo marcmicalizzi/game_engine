@@ -346,7 +346,7 @@ water still_pool_pair_tests.cpp 183  # b101b-msvc-debug 128, and W375's estimate
 water swash_scene_tests.cpp 124  # b101b-msvc-debug
 water early_variant_tests.cpp 118  # b101b-msvc-debug
 water channel_light_scene_tests.cpp 116  # b101b-msvc-debug
-water open_reach_scene_tests.cpp 110  # W325 estimate, to measure: 13 shots of 480 x 320 at dry_bank_scene_tests.cpp's 1.5 s, and one first compile of the traced water pipeline with constant 325 at about 90 s in debug
+water open_reach_scene_tests.cpp 116  # W325 estimate, to measure: 17 shots of 480 x 320 at dry_bank_scene_tests.cpp's 1.5 s, and one first compile of the traced water pipeline with constant 325 at about 90 s in debug
 water wind_scene_tests.cpp 66  # b101b-msvc-debug
 water water_scene_tests.cpp 48  # b101b-msvc-debug
 water live_body_scene_tests.cpp 37  # b101b-msvc-debug

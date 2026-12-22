@@ -274,19 +274,23 @@ Not filtered, by design: `authored` replays explicit positions an author or a to
 - **By rows.** Each row is read into runs of nodes below the level, runs of neighbouring rows that share a column are joined, and a group is a set of runs. So the memory while it runs goes with the runs and not the nodes: about 13 bytes a run, beside one band of 64 rows a thread. The bands are read on the job pool and joined in the rows' order, so the mask is the same bytes at any number of threads.
 - **The mask holds dry nodes only**: a table of 64 × 64-node blocks over the box that holds them, and 512 bytes for each block with one. Nothing dry: no table, and `dry` is one test.
 - **The rim.** A point takes its nearest node's answer. A node on land beside a dry one and beside no reached one is marked too, or a basin with upright walls would keep half a node of water along them.
-- **The switch is `water.open_reach`** (off), and `hold_open_water` is its one reader: whoever builds an `Exclusion` and hands it with a ground calls it with that ground, and the exclusion's `excluded_mm` and `water_level_mm` then hold the open body to the mask. The scene's read does, on the ground everything of the scene stands on; the plans' own exclusion does, on the ground before its edits; and so do the content build's commands that plan over a scene's water. `Exclusion::build` empties the mask.
+- **The switch is `water.open_reach`** (off), and `hold_open_water` is its one reader: whoever builds an `Exclusion` and hands it with a ground calls it with that ground, and the exclusion's `excluded_mm` and `water_level_mm` then hold the open body to the mask. The scene's read does, on the ground everything of the scene stands on; the plans' own exclusion does, on the ground before its edits; and so do the content build's commands that plan over a scene's water. **Those have no way to turn the switch on yet**: `engine-content` takes no tunables, so its plans are made over the sea without a mask. A plan a load makes for itself is keyed by the ground and by which points the water covers, so the switch moves its key; a channels plan a scene *names* is checked by its layer and its seed alone, and one cooked without the mask is taken as it is. `Exclusion::build` empties the mask.
 
 **How narrow a passage may be missed: two nodes, 2 m.** A straight channel is joined along its length at any heading once it is √2 nodes wide (four neighbours on a diagonal need that much), and two nodes leave room for a bend; a narrower one may fall between the nodes, and the hollow behind it then dries. The spacing is one number, and a scene settles a place itself with `basins` ([water](water.md#where-its-water-can-get-to)).
 
 **What it costs** (arithmetic; nothing here has been measured). The heights are the cost: one a node.
 
-| Square | Spacing | Heights read | The mask at most, bits and table |
-|---|---|---|---|
-| 4 km | 1 m | 4,001² = 16.0 million | 2.0 MB and 16 KB |
-| 32 km | 9.3 m, grown | 3,433² = 11.8 million | 1.5 MB and 12 KB |
-| 32 km, were it asked at 1 m | 1 m | 32,001² = 1.02 billion | 128 MB and 1 MB |
+| Square | Spacing | Heights read | The mask at most, bits and table | Never missed, two nodes |
+|---|---|---|---|---|
+| 1 km | 1 m | 1,001² = 1.0 million | 131 KB and 1 KB | 2 m |
+| 4 km | 1 m | 4,001² = 16.0 million | 2.0 MB and 16 KB | 2 m |
+| 5 km | 1.25 m, grown | 4,001² = 16.0 million | 2.0 MB and 16 KB | 2.5 m |
+| 8 km | 2.44 m, grown | 3,275² = 10.7 million | 1.4 MB and 11 KB | 4.9 m |
+| 16 km | 4.77 m, grown | 3,353² = 11.2 million | 1.4 MB and 11 KB | 9.5 m |
+| 32 km | 9.32 m, grown | 3,433² = 11.8 million | 1.5 MB and 12 KB | 18.6 m |
+| 32 km, were it asked at 1 m | 1 m | 32,001² = 1.02 billion | 128 MB and 1 MB | 2 m |
 
-At most `k_open_reach_max_side` (4,001) nodes stand along a side, and a larger square is asked at a wider spacing, a quarter wider at a time, which the load says: 32 km at 9.3 m misses passages under about 19 m. "At most" is every block holding a dry node; a scene with a few basins holds a few kilobytes. The cost goes with the square's area and the spacing's inverse square, falls with the threads that read the heights, and is nothing for a scene with no open body.
+At most `k_open_reach_max_side` (4,001) nodes stand along a side, and a larger square is asked at a wider spacing, a quarter wider at a time, which the load says. The cap bounds the reading and not the mask. A finer lattice along the shore alone would hold 1 m at any size: a block of ground wholly above or wholly below the level needs no nodes inside it; but a `Ground` answers points and not a block's least and greatest height, which is what that needs first. "At most" is every block holding a dry node; a scene with a few basins holds a few kilobytes. The cost goes with the square's area and the spacing's inverse square, falls with the threads that read the heights, and is nothing for a scene with no open body.
 
 ## The site
 
