@@ -27,7 +27,8 @@
 // **Refused, never repaired**: `ShellRefusal` names what was wrong and where. One cell is checked
 // at a time, so an inner face that folds through itself *locally* — a thickness past the radius of
 // curvature — is refused; two far parts of a patch whose inner faces meet across a gap are not
-// looked for.
+// looked for (roadmap C73). Vertices are joined by number, never by position, so a patch is welded
+// before it comes here; and a patch that overlaps itself is not looked for either.
 //
 // Content-build code: single-threaded, no C-library call but the square root, the output a function
 // of the input and its order alone, the same bytes on every toolchain.

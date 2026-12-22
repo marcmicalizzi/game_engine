@@ -29,7 +29,9 @@ constexpr f64 k_unit_tolerance = 1.0e-4;
 // An f32 rounds a coordinate by at most 2^-24 of itself, and an inner node carries three roundings:
 // its own and its outer twin's, 2^-24 C each, and its normal's, 2^-24 of the offset normal *
 // thickness, which joins two nodes of the prism and so is at most 2 C along an axis. That is
-// 4 2^-24 C along each axis and 4 sqrt(3) 2^-24 C = 6.9 2^-24 C in all: under 2^-21 C.
+// 4 2^-24 C along each axis and 4 sqrt(3) 2^-24 C = 6.9 2^-24 C in all: under 2^-21 C. The normal's
+// share is an f32's rounding of the normal as it was given: one that came from 16 bits is the
+// caller's datum, and what those 16 bits lost is not counted here.
 constexpr f64 k_position_error = 1.0 / 2097152.0;
 
 std::string str(u64 v) { return std::to_string(v); }
@@ -40,11 +42,20 @@ std::string num(f64 v) {
   return buffer;
 }
 
-bool finite(Vec3 v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
+bool finite(const Vec3& v) {
+  return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+}
 
-f64 largest_coordinate(D3 v) { return std::max({std::fabs(v.x), std::fabs(v.y), std::fabs(v.z)}); }
+// These two take their points by reference because each is called more than once in one expression:
+// an aggregate passed by value there is the shape one release compiler gets wrong
+// (docs/experiments/msvc-ob2-avx2-miscompile.md), and a wrong floor would look like a floor.
+f64 largest_coordinate(const D3& v) {
+  return std::max({std::fabs(v.x), std::fabs(v.y), std::fabs(v.z)});
+}
 
-f64 area(D3 a, D3 b, D3 c) { return 0.5 * query::length(query::cross(b - a, c - a)); }
+f64 area(const D3& a, const D3& b, const D3& c) {
+  return 0.5 * query::length(query::cross(b - a, c - a));
+}
 
 // The largest volume a cell could show by the rounding of its nodes alone, `reach` its prism's
 // largest coordinate (a cell need not hold the outer twin whose rounding its inner node carries):
@@ -128,16 +139,24 @@ bool check_options(const ShellRegionOptions& o, const Refuse& refuse) {
 bool check_patch(const ShellPatch& p, const Refuse& refuse) {
   using K = ShellRefusalKind;
   // A block's bytes are counted in 32 bits: 24 a vertex for the nodes, 48 a triangle for the cells.
+  // No case reaches the refusal that holds a patch to it at a sane size: the smallest
+  // patch past it is over a gigabyte.
   constexpr usize k_most_vertices = 0xffffffffu / 24;
   constexpr usize k_most_indices = 0xffffffffu / 48 * 3;
   if (p.positions.empty() || p.triangles.empty() || p.triangles.size() % 3 != 0 ||
-      p.normals.size() != p.positions.size() || p.positions.size() > k_most_vertices ||
-      p.triangles.size() > k_most_indices)
+      p.normals.size() != p.positions.size())
     return refuse(K::PatchArrays, "the patch has " + str(p.positions.size()) + " positions, " +
                                       str(p.normals.size()) + " normals and " +
                                       str(p.triangles.size()) +
                                       " triangle indices: it needs a normal a position and three "
                                       "indices a triangle");
+  if (p.positions.size() > k_most_vertices || p.triangles.size() > k_most_indices)
+    return refuse(K::PatchArrays, "the patch has " + str(p.positions.size()) + " positions and " +
+                                      str(p.triangles.size()) +
+                                      " triangle indices: a block's bytes are counted in 32 bits, "
+                                      "which hold a region of at most " +
+                                      str(k_most_vertices) + " positions and " +
+                                      str(k_most_indices) + " indices");
   const u32 n = static_cast<u32>(p.positions.size());
   const u32 corners = static_cast<u32>(p.triangles.size());
   for (u32 i = 0; i < n; ++i) {

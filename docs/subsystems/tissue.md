@@ -555,10 +555,11 @@ contact plane twice as often, do.
 `domain/tissue/shell_region.h` (roadmap C58) makes a region where nobody authored one:
 `build_shell_region` takes a patch of surface — positions, triangles, a unit normal a vertex, all
 the caller's — extrudes it inward by a thickness into one layer of prisms, splits each prism into
-three tetrahedra, and ties the inner face to one bone. What it returns is a `TissueFile` holding one
-`Runtime` region of four-node cells, which is the type `build_soft_body` and the validators read;
-nothing downstream knows how it was made. It is the smallest region that puts the solver under skin
-without any anatomy's volumes.
+three tetrahedra, and ties the inner face to one bone. The thickness is along the vertex normal: the
+layer square to a face is thinner by the cosine of the angle between the two. What it returns is a
+`TissueFile` holding one `Runtime` region of four-node cells, which is the type `build_soft_body` and
+the validators read; nothing downstream knows how it was made. It is the smallest region that puts
+the solver under skin without any anatomy's volumes.
 
 | The patch | The region |
 |---|---|
@@ -597,26 +598,32 @@ something real, and the module has no source for one; a zero is refused rather t
 **Refused, by name, and never repaired** (`ShellRefusal`: the kind, the element, the value and a
 sentence; nothing is built): a region with no name; a thickness that is not positive; a material
 that is not, or one the solver's law cannot represent (K ≤ 5μ/3); an anchor that is neither a named
-bone nor the world; arrays that do not match; a triangle that names a vertex the patch does not
-have; a value that is not finite, or a thickness that puts an inner node past what an f32 holds; a
-normal more than 10⁻⁴ from unit length, because its length scales the thickness; a triangle without
-area; an edge with three triangles; two triangles that run an edge the same way; a vertex where the
-patch touches itself; a vertex in no triangle; a patch in pieces, closed, or with a hole (a second
-boundary loop, so a sleeve right round a limb is refused too, until roadmap C73); a normal that
-points behind one of its triangles; and **an inverted cell**. The last is what a thickness past the
-radius of curvature makes: the inner face folds through itself, and the refusal names the first such
-cell, its triangle and its volume. "Nothing" is refused with "negative": a cell no larger than the
-rounding of its own f32 positions could make it (a third of its faces' area times 2⁻²¹ of its
-prism's largest coordinate) has a sign the data cannot vouch for. The 2⁻²¹ is over three roundings
-of an inner node, its own, its outer twin's and its normal's: 4√3 · 2⁻²⁴ at most. The sentence says
-which it was, because a layer too thin for its coordinates is refused here too and has folded
-nothing: 10⁻⁸ m under an 80 mm triangle is a positive volume, and one the positions cannot tell from
-none. The check is a cell at a time, so two far parts of a patch whose inner faces meet across a gap
-— the two sides of a crease — are not looked for.
+bone nor the world; arrays that do not match, or arrays too big for a block; a triangle that names a
+vertex the patch does not have; a value that is not finite, or a thickness that puts an inner node
+past what an f32 holds; a normal more than 10⁻⁴ from unit length, because its length scales the
+thickness; a triangle without area; an edge with three triangles; two triangles that run an edge the
+same way; a vertex where the patch touches itself; a vertex in no triangle; a patch in pieces,
+closed, or with a hole (a second boundary loop, so a sleeve right round a limb is refused too, until
+roadmap C73); a normal that points behind one of its triangles; and **an inverted cell**. The last
+is what a thickness past the radius of curvature makes: the inner face folds through itself, and the
+refusal names the first such cell, its triangle and its volume. A crease has no radius: at a
+right-angled ridge between faces w wide each face's inner edge is t/√2 shorter than the face, so the
+layer folds past t = √2 w, and a side whose diagonal starts on the ridge turns a cell over from t =
+w on; a valley's inner edge is longer, and does not fold. "Nothing" is refused with "negative": a
+cell no larger than the rounding of its own f32 positions could make it (a third of its faces' area
+times 2⁻²¹ of its prism's largest coordinate) has a sign the data cannot vouch for. The 2⁻²¹ is over
+three roundings of an inner node, its own, its outer twin's and its normal's: 4√3 · 2⁻²⁴ at most.
+The sentence says which it was, because a layer too thin for its coordinates is refused here too and
+has folded nothing: 10⁻⁸ m under an 80 mm triangle is a positive volume, and one the positions
+cannot tell from none. The check is a cell at a time, so two far parts of a patch whose inner faces
+meet across a gap — the two sides of a crease — are not looked for (roadmap C73). Vertices are
+joined by number, never by position, so a patch is welded before it comes here; and a patch that
+overlaps itself is not looked for either.
 
 **Over the budget is not a refusal.** A shell has two nodes a vertex, so ADR-0029's 256 are a patch of
 128 vertices and a hero's 800 one of 400; `region.cage_size` says so of a bigger one, as it does of
-any cage, and a patch for the runtime is chosen or decimated to fit before it comes here.
+any cage — a warning past 256 nodes that no hero flag covers, an error past 800 whatever the flag —
+and a patch for the runtime is chosen or decimated to fit before it comes here.
 
 **It settles.** Built at 10 mm thick and tied to the world, under gravity at ADR-0029's 8 iterations and
 2 sub-steps, on K = 100 kPa, μ = 350 Pa and 950 kg/m³ (a test's numbers, standing for nothing):
@@ -640,7 +647,7 @@ shell's shear stiffness depends on the patch's triangles and on how its vertices
 `build_soft_body` refuses it by name, since the soft body cannot follow a bone yet. C56's stage A1 is
 that anchor, its A2 ticks the body on a posed actor, and its A4 binds render vertices to the `outer`
 nodes, which are the patch's own vertices in the patch's own order so that the binding there is the
-identity. Not here: more than one layer, a graded thickness, the binding, any drawing.
+identity. Not here: more than one layer, a graded thickness (C73), the binding, any drawing.
 
 ## The layered model
 
@@ -1360,8 +1367,9 @@ shared by exactly two cells over sixteen renumberings of each patch, with a corn
 control that cracks on all of them; the eight choices of three diagonals by exhaustion, six split and
 two impossible, and the rule making exactly the six; the volume against area × thickness and the two
 analytic shells, inside bounds that follow from the faceting and the f32 rounding; a thickness at and
-past the radius of curvature refused at its first cell, and a layer too thin for its positions refused
-as that and not as a fold; every other refusal by name, a sleeve's second loop among them; each
+past the radius of curvature refused at its first cell; a right-angled crease built as a ridge and as
+a valley, and past √2 of its faces' width refused as a ridge alone; a layer too thin for its positions
+refused as that and not as a fold; every other refusal by name, a sleeve's second loop among them; each
 region's container against its SHA-256, pinned on Clang 18 and GCC 13 and not yet run on MSVC; the
 validators clean on a bone and on the world and warning past one solve group; the settle above, its
 held face still and the same bytes twice; and a bone refused by the soft body); the size table pins

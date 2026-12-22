@@ -33,13 +33,18 @@ struct P3 {
   f64 y = 0.0;
   f64 z = 0.0;
 };
-P3 p3(Vec3 v) { return P3{static_cast<f64>(v.x), static_cast<f64>(v.y), static_cast<f64>(v.z)}; }
-P3 sub(P3 a, P3 b) { return P3{a.x - b.x, a.y - b.y, a.z - b.z}; }
-P3 cross(P3 a, P3 b) {
+// By reference throughout: several of these are called more than once in one expression, and an
+// aggregate passed by value there is a shape one release compiler gets wrong
+// (docs/experiments/msvc-ob2-avx2-miscompile.md).
+P3 p3(const Vec3& v) {
+  return P3{static_cast<f64>(v.x), static_cast<f64>(v.y), static_cast<f64>(v.z)};
+}
+P3 sub(const P3& a, const P3& b) { return P3{a.x - b.x, a.y - b.y, a.z - b.z}; }
+P3 cross(const P3& a, const P3& b) {
   return P3{a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
 }
-f64 dot(P3 a, P3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
-f64 length(P3 a) { return std::sqrt(dot(a, a)); }
+f64 dot(const P3& a, const P3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+f64 length(const P3& a) { return std::sqrt(dot(a, a)); }
 Vec3 vec(f64 x, f64 y, f64 z) {
   return Vec3{static_cast<f32>(x), static_cast<f32>(y), static_cast<f32>(z)};
 }
@@ -579,6 +584,48 @@ TEST_CASE("shell region: a thickness past the radius of curvature is refused at 
   }
 }
 
+// Two squares of side w meeting at a right angle, the fold's normals the mean of the two faces':
+// the one patch here that is neither flat nor smooth. Fails when the inner twins go the wrong way
+// (the ridge and the valley then change places), when a sharp edge is refused for being one, or
+// when a fold with no radius of curvature to speak of is built.
+//
+// In a face's own plane the inner node under the fold lies t / sqrt(2) in from the fold on a ridge
+// and t / sqrt(2) beyond it in a valley, and the one under the outer edge lies straight below it.
+// So along the face the inner edge measures w - t / sqrt(2) on a ridge, nothing at t = sqrt(2) w
+// and backwards past it, and w + t / sqrt(2) in a valley, which no thickness turns round. (A side
+// split from the fold's outer node turns a cell over sooner, at t = w; one split from the outer
+// edge's, as the first triangle's is here, at sqrt(2) w.) The first triangle's third cell is then
+// the first to go, with a volume of w t (w - t / sqrt(2)) / 6: at t = 1.5 w, -0.0152 w^3.
+TEST_CASE("shell region: a right-angled crease builds, and folds as a ridge but not as a valley") {
+  constexpr f64 w = 0.02;
+  const auto crease = [](f64 up) {  // -1 a ridge, +1 a valley, seen from outside, which is +z
+    const f64 r = 1.0 / std::sqrt(2.0);
+    Patch p;
+    for (u32 j = 0; j < 2; ++j)
+      for (const f64 side : {-1.0, 0.0, 1.0}) {
+        p.positions.push_back(vec(side * w * r, w * j, std::fabs(side) * up * w * r));
+        p.normals.push_back(side == 0.0 ? vec(0.0, 0.0, 1.0) : vec(-side * up * r, 0.0, r));
+      }
+    grid_triangles(p, 2, 1);
+    return p;
+  };
+  const Patch ridge = crease(-1.0);
+  const Patch valley = crease(1.0);
+  (void)build(ridge, options_for(0.5 * w));
+  (void)build(valley, options_for(0.5 * w));
+  (void)build(valley, options_for(1.5 * w));
+  TissueFile file;
+  ShellRefusal refusal;
+  CHECK_FALSE(build_shell_region(ridge.view(), options_for(1.5 * w), file, &refusal));
+  REQUIRE(refusal.kind == ShellRefusalKind::InvertedCell);
+  CHECK(refusal.value < 0.0);
+  CHECK(refusal.element == 2);
+  CHECK(refusal.value == doctest::Approx(w * 1.5 * w * (w - 1.5 * w / std::sqrt(2.0)) / 6.0));
+  CHECK(refusal.sentence.find("folds the inner face") != std::string::npos);
+  CHECK(file.blocks.empty());
+  MESSAGE("ridge at 1.5 w: " << refusal.sentence);
+}
+
 // Fails when a layer too thin for its positions is built, or is refused as a fold: a flat patch has
 // no curvature to fold on, and its cells' volumes come out positive.
 TEST_CASE("shell region: a layer too thin for its positions is refused as that, not as a fold") {
@@ -602,6 +649,8 @@ TEST_CASE("shell region: what is refused, each by name") {
     ShellRefusal refusal;
     CHECK_FALSE(build_shell_region(patch.view(), options, file, &refusal));
     CHECK(!refusal.sentence.empty());
+    CHECK(std::string(shell_refusal_name(refusal.kind)) != "unknown");
+    CHECK(std::string(shell_refusal_name(refusal.kind)) != "none");
     CHECK(file.blocks.empty());
     return refusal;
   };
@@ -661,6 +710,7 @@ TEST_CASE("shell region: what is refused, each by name") {
       }
     const ShellRefusal r = refused(out, good);
     CHECK(r.kind == ShellRefusalKind::Hole);
+    CHECK(std::string(shell_refusal_name(r.kind)) == "hole");
     CHECK(r.value == 2.0);
     CHECK(r.sentence.find("hole") != std::string::npos);
   }
@@ -843,15 +893,15 @@ TEST_CASE("shell region: the validator accepts it, and says when it is over the 
 // `settle_soft_body` at ADR-0029's 8 iterations and 2 sub-steps. Fails when the inner face is not
 // held, the body falls, folds or never rests, or the cage is past one solve group.
 TEST_CASE("shell region: the solver takes it, and it settles on its held inner face") {
-  struct Load {
+  struct SettleLoad {
     std::string name;
     Patch patch;
     Vec3 gravity;
   };
   // The flat patch hangs its free face sideways, in shear; the cylinder presses its crown down.
-  const Load loads[] = {{"flat", flat_patch(), Vec3{0.0f, -9.81f, 0.0f}},
-                        {"cylinder", cylinder_patch(), Vec3{0.0f, 0.0f, -9.81f}}};
-  for (const Load& l : loads) {
+  const SettleLoad loads[] = {{"flat", flat_patch(), Vec3{0.0f, -9.81f, 0.0f}},
+                              {"cylinder", cylinder_patch(), Vec3{0.0f, 0.0f, -9.81f}}};
+  for (const SettleLoad& l : loads) {
     CAPTURE(l.name);
     TissueFile file = build(l.patch, options_for(0.010));
     add_load(file, l.gravity);
