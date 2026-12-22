@@ -76,10 +76,9 @@ struct TextureData;
 namespace engine::renderer {
 
 // The keep block's layout (`GpuScene::rt_keep_tables`; R174): the `gfx::ClusterKeepTables` at 0,
-// the cut words, then the four histograms.
+// the cut words, then the histograms (`rt_keep_bytes`, rt_step.h).
 inline constexpr u64 k_rt_keep_cut_at = 128;
 inline constexpr u64 k_rt_keep_histograms_at = 256;
-inline constexpr u64 k_rt_keep_bytes = k_rt_keep_histograms_at + gfx::k_rt_keep_histogram_bytes;
 
 struct TextureBoundState;  // R172: src/texture_bound_state.h
 struct ChainEntry;         // R413: motion_census.h
@@ -1067,9 +1066,11 @@ class GpuScene {
   // What the forms' cluster structures would have reserved at the driver's most for each (R143):
   // they are packed to the size they are, so `static_bytes()` is less.
   u64 static_reserved_bytes() const noexcept { return static_reserved_bytes_; }
-  // The instance slots the chain's per-instance tables hold: what the bottom-level build was over
-  // every frame until R143, and what the top-level structure still is.
+  // The instance slots the chain's per-instance tables and its top-level structure hold.
   u32 rt_instance_slots() const noexcept { return rt_instance_slots_; }
+  // The bottom-level set's count at a capacity; the count asked for, 0 the worst case (R439).
+  u32 rt_structures_for(u32 capacity, u32 references) const noexcept;
+  void ask_rt_structures(u32 count) noexcept { rt_structures_asked_ = count; }
   u32 static_instances() const noexcept { return static_instances_live_; }
   u64 static_pairs() const noexcept { return static_pairs_live_; }
   // u64 per mesh: its static bottom-level structure's address, or 0 (TlasReferenceParams); 0 for
@@ -1975,18 +1976,16 @@ class GpuScene {
   // ---- ray tracing ------------------------------------------------------------------------------
   // Sized by the scene:
   gfx::BufferResource indices8;  // 8-bit packed cluster indices for the CLAS builds
-  // u32[k_cluster_record_count_words]: built, wanted, instances that lost their drawn clusters,
-  // instances that lost their casters (gfx::ClusterRecordParams). A transfer source, because the
-  // frame's statistics copy it out for the capacity policy.
+  // u32[k_cluster_record_count_words] (gfx::ClusterRecordParams): built, wanted, the drops and the
+  // rest. A transfer source: the frame's statistics copy it out for the capacity policies.
   gfx::BufferResource record_count;
   gfx::BufferResource hit_entries;  // compact record index -> original visible entry
   gfx::BufferResource slots;        // u32 per pair per view: the records pass's bucketing scratch
   // Three u32 per instance: its drawn clusters, its casters, then its dense record base; then the
   // ranges' scratch and the keep keys, two u32 per instance (gfx::cluster_instance_count_words).
   gfx::BufferResource instance_counts;
-  // **The keep block** (R174; renderer.md, "Past the capacity, by size on screen"): a
-  // `gfx::ClusterKeepTables` at 0, the cut words at `k_rt_keep_cut_at`, the four histograms at
-  // `k_rt_keep_histograms_at`: 1 MiB, made once with the chain, whatever the scene's size.
+  // **The keep block** (R174; renderer.md, "Past the capacity, by size on screen"), laid out as by
+  // `k_rt_keep_cut_at` above: `rt_keep_bytes()`, made once with the chain, never the scene's size.
   gfx::BufferResource rt_keep_tables;
   gfx::BufferResource blas_records;  // one 16-byte bottom-level record per instance
   // **The bottom-level build is over what the frame drew** (R143; renderer.md, "The bottom-level
@@ -2810,6 +2809,7 @@ class GpuScene {
   u64 rt_bytes_per_cluster_ = 0;
   u64 rt_bytes_per_cluster_plain_ = 0;
   u32 rt_capacity_ = 0;
+  u32 rt_structures_asked_ = 0;  // `ask_rt_structures`
   RtResizeCost rt_resize_cost_;
   u32 rt_chunk_count_ = 0;     // the chunks the frame's set stands in (R152)
   u32 rt_chunk_clusters_ = 0;  // a whole chunk's clusters; the last chunk holds what is left

@@ -240,6 +240,7 @@ static const uint k_count_evicted = 9;
 static const uint k_count_occupied = 10;
 static const uint k_count_miss_unbuilt = 11;
 static const uint k_count_blas = 12;  // gfx::k_cluster_record_count_blas
+static const uint k_count_blas_wanted = 13;  // gfx::k_cluster_record_count_blas_wanted (R439)
 
 CacheTables* cache_tables() { return (CacheTables*)g_params.cache; }
 
@@ -330,12 +331,18 @@ static const uint k_instantiate = 0x10000;  // gfx::k_cluster_records_instantiat
 static const uint k_untraced_drawn = 0x40000;  // gfx::k_cluster_records_untraced_drawn
 static const uint k_drawn_first = 0x80000;     // gfx::k_cluster_records_drawn_first
 static const uint k_caster_instances = 0x100000;  // gfx::k_cluster_records_caster_instances
+static const uint k_structures_capped = 0x200000;  // gfx::k_cluster_records_structures_capped
 
 uint view_count() { return g_params.mode & 0xffff; }
 // **The casters in structures of their own** (R140; renderer.md, "The casters in instances of
 // their own"): an instance's drawn run and its casters' run are two bottom-level records, i and
 // `instance_count + i`, and a caster's record is built as a drawn one's.
 bool caster_instances() { return (g_params.mode & k_caster_instances) != 0; }
+// **The bottom-level set is made for fewer structures than a frame could want** (R439; renderer.md,
+// "The bottom-level set by what frames built"), so its count is a third capacity of the keep rule.
+bool structures_capped() { return (g_params.mode & k_structures_capped) != 0; }
+// The cut words' last (gfx::k_rt_keep_cut_structures): the structures the frame wants, capped.
+static const uint k_cut_structures = 15;
 // **Past the capacity, every drawn structure before any caster** (R143; renderer.md, "What a frame
 // past its capacity keeps"): the kind is the keep key's top bit, so every instance's drawn clusters
 // are spent before any caster, where the structures are the picture.
@@ -545,6 +552,13 @@ bool take(inout uint left_built, inout uint left_cached, bool cached, uint n) {
   return true;
 }
 
+// The bottom-level structures an instance of `d` drawn and `c` caster references takes, its drawn
+// item's and its casters' (gfx::rt_keep_item_structures; R439): the records `write_blas` writes that
+// are not empty, which are what `blas_compact_main` hands the build.
+uint2 item_structures(uint d, uint c) {
+  return uint2(d != 0 ? 1u : 0u, c != 0 && (d == 0 || caster_instances()) ? 1u : 0u);
+}
+
 // The first dispatch: each block's sums, and — group 0 — the per-frame words the passes after it
 // count into, cleared (they and this pass are ordered by the graph).
 void ranges_count<let kCache : int>(uint group, uint t) {
@@ -595,17 +609,24 @@ void ranges_count<let kCache : int>(uint group, uint t) {
     // The bottom-level structures the frame builds, which `blas_compact_main` counts
     // (tlas_references.slang; R143): none yet.
     if (t == 6) record_count[k_count_blas] = 0;
+    if (t == 7) record_count[k_count_blas_wanted] = 0;  // `ranges_main` writes it, capped (R439)
     // The drop words: no frame is past its capacity until `ranges_main` says so, and the passes
     // after it dispatch nothing (`x` 0, `y` and `z` 1).
     if (t < 8) drop_words()[t] = t == 1 || t == 2 || t == 4 || t == 5 ? 1u : 0u;
   }
   const uint begin = group * k_ranges_block + t * k_ranges_each;
+  const bool capped = structures_capped();
   uint own = 0;
   uint own_cached = 0;
+  uint structures = 0;
   for (uint k = 0; k < k_ranges_each; ++k) {
     const uint i = begin + k;
     if (i >= n) break;
     const uint count = drawn[i] + casters[i];
+    if (capped) {  // before the counts are marked cached, below
+      const uint2 takes = item_structures(drawn[i], casters[i]);
+      structures += takes.x + takes.y;
+    }
     if (kCache != 0 && cached_at(i)) {
       own_cached += count;
       drawn[i] |= k_count_cached;
@@ -614,11 +635,17 @@ void ranges_count<let kCache : int>(uint group, uint t) {
       own += count;
     }
   }
-  const uint4 sums = group_sum(t, uint4(own, own_cached, 0u, 0u));
+  const uint4 sums = group_sum(t, uint4(own, own_cached, structures, 0u));
   if (t == 0 && group < ranges_blocks()) {
     uint* blocks = block_sums();
     blocks[2 * group] = sums.x;
     blocks[2 * group + 1] = sums.y;
+    // The structures the frame wants (R439): the blocks added into one word of the cut's, which the
+    // frame's clear zeroed and `ranges_main` tests against the set's count.
+    if (capped && sums.z != 0) {
+      Atomic<uint>* wanted = (Atomic<uint>*)keep_tables()->cut;
+      wanted[k_cut_structures].add(sums.z);
+    }
   }
 }
 
@@ -657,7 +684,16 @@ void ranges<let kCache : int>(uint group, uint t) {
   const uint wanted = all.x;
   const uint cached_wanted = all.y;
   const uint64_t cached_references = kCache != 0 ? cache_tables()->references : 0;
-  if (wanted <= g_params.capacity && (kCache == 0 || cached_wanted <= reference_capacity())) {
+  // The bottom-level structures against the set's count (R439), where the set is made for fewer than
+  // a record each; every thread of every group reads the same two words.
+  bool structures_fit = true;
+  if (structures_capped()) {
+    const uint structures = ((uint*)keep_tables()->cut)[k_cut_structures];
+    structures_fit = structures <= keep_tables()->structure_capacity;
+    if (group == 0 && t == 0) record_count[k_count_blas_wanted] = structures;
+  }
+  if (structures_fit && wanted <= g_params.capacity &&
+      (kCache == 0 || cached_wanted <= reference_capacity())) {
     // Everything fits: nothing is dropped, and each thread writes its instances from its prefix.
     const uint begin = group * k_ranges_block + t * k_ranges_each;
     uint own = 0;
@@ -724,8 +760,11 @@ void ranges<let kCache : int>(uint group, uint t) {
 // the structures keyed at or below it pass the capacity is the cut `K`, every item keyed below it
 // is kept, everything else is dropped, and equal keys go together. An instance dropped loses its
 // counts, its casters with its drawn clusters. Nothing reads a place in a list, so the kept set is
-// a function of the placements, the eye and the two capacities, never of the order the layout or
-// the atomics put the instances in. Five passes past the ranges:
+// a function of the placements, the eye and the capacities, never of the order the layout or the
+// atomics put the instances in. **A third capacity** where the bottom-level set is made for fewer
+// structures than records (`structures_capped`, R439): the structures each item takes
+// (`item_structures`), over both kinds, spent along the same keys; an item is kept where its own
+// capacity and the structures' both keep it. Five passes past the ranges:
 //
 //   1. `ranges_main` (above), every group: each instance's key into the keep keys, and each item's
 //      structures added at its key's top 16 bits to its capacity's level-1 histogram.
@@ -759,10 +798,11 @@ struct KeepTables {
   FrameEye eye;          // view 0's: a set's views share one
   uint64_t mesh_bounds;  // float4 per mesh (CullParams::mesh_bounds), or 0
   uint64_t keys;         // uint[2] per instance: q, h
-  uint64_t histograms;   // uint[k_keep_bins * 4]: level 1 built, level 1 cached, level 2 of each
-  uint64_t cut;          // uint[16]: five words a capacity (below)
+  uint64_t histograms;   // uint[k_keep_bins * 4]: level 1 built, level 1 cached, level 2 of each;
+                         // capped (R439), then level 1 and level 2 of the structures
+  uint64_t cut;          // uint[16]: five words a capacity (below), then the structures wanted
   uint slot_count;
-  uint pad;
+  uint structure_capacity;  // the bottom-level set's count, read with `structures_capped` (R439)
 };
 static const uint k_keep_bins = 65536;  // gfx::k_rt_keep_bins
 // A capacity's cut words, five from `5 * kind`: whether anything passes it, the crossing level-1
@@ -773,9 +813,22 @@ static const uint k_cut_before = 2;
 static const uint k_cut_key = 3;
 static const uint k_cut_room = 4;
 
+// The capacities: the frame's own structures, the cache's references, and — capped — the
+// bottom-level structures.
+static const uint k_keep_structures = 2;
+uint keep_kinds() { return structures_capped() ? 3u : 2u; }
+
 KeepTables* keep_tables() { return (KeepTables*)g_params.keep; }
 uint* keep_cut_words(uint kind) { return (uint*)keep_tables()->cut + 5 * kind; }
-uint keep_capacity(uint kind) { return kind == 0 ? g_params.capacity : reference_capacity(); }
+uint keep_capacity(uint kind) {
+  if (kind == k_keep_structures) return keep_tables()->structure_capacity;
+  return kind == 0 ? g_params.capacity : reference_capacity();
+}
+// Capacity `kind`'s first bin at level 1 or 2: the structures' two levels stand after the four.
+uint keep_level(uint kind, uint level) {
+  if (kind == k_keep_structures) return (3 + level) * k_keep_bins;
+  return ((level == 1 ? 0u : 2u) + kind) * k_keep_bins;
+}
 
 // One row of the 3x4 applied to the sphere's centre, then the instance's translation from the eye,
 // one rounding a line: `gfx::rt_keep_key` mirrors exactly this. Not `instance_point`, whose dots
@@ -890,6 +943,12 @@ void keep_items<let kCache : int>(uint group, uint t, uint wanted, uint cached_w
     keys[2 * i + 1] = key.y;
     if (dm != 0) histograms[kind * k_keep_bins + (keep_item_key(key, false) >> 16)].add(dm);
     if (cm != 0) histograms[kind * k_keep_bins + (keep_item_key(key, true) >> 16)].add(cm);
+    if (structures_capped()) {
+      const uint2 takes = item_structures(dm, cm);
+      const uint level = keep_level(k_keep_structures, 1u);
+      if (takes.x != 0) histograms[level + (keep_item_key(key, false) >> 16)].add(takes.x);
+      if (takes.y != 0) histograms[level + (keep_item_key(key, true) >> 16)].add(takes.y);
+    }
   }
 }
 
@@ -900,12 +959,12 @@ void keep_cut(uint t, uint level) {
   KeepTables* keep = keep_tables();
   uint* histograms = (uint*)keep->histograms;
   const uint per = k_keep_bins / k_ranges_threads;
-  for (uint kind = 0; kind < 2; ++kind) {
+  for (uint kind = 0; kind < keep_kinds(); ++kind) {
     uint* cut = keep_cut_words(kind);
     // The same for every thread of the group, so the barriers below are met by all of them.
     if (level == 2 && cut[k_cut_crosses] == 0) continue;
     const uint capacity = level == 1 ? keep_capacity(kind) : keep_capacity(kind) - cut[k_cut_before];
-    uint* bins = histograms + ((level == 1 ? 0u : 2u) + kind) * k_keep_bins;
+    uint* bins = histograms + keep_level(kind, level);
     uint own = 0;
     for (uint j = 0; j < per; ++j) own += bins[t * per + j];
     const uint before = group_exclusive(t, uint2(own, 0u)).x;
@@ -944,8 +1003,12 @@ void keep_ties(uint group, uint t) {
   uint* cut0 = keep_cut_words(0);
   uint* cut1 = keep_cut_words(1);
   const bool crosses[2] = {cut0[k_cut_crosses] != 0, cut1[k_cut_crosses] != 0};
-  if (!crosses[0] && !crosses[1]) return;
+  // The structures' cut (R439): its words are zero in a frame that does not cap them.
+  uint* cut2 = keep_cut_words(k_keep_structures);
+  const bool structures_cross = structures_capped() && cut2[k_cut_crosses] != 0;
+  if (!crosses[0] && !crosses[1] && !structures_cross) return;
   const uint bin[2] = {cut0[k_cut_bin], cut1[k_cut_bin]};
+  const uint structure_bin = cut2[k_cut_bin];
   KeepTables* keep = keep_tables();
   uint* keys = (uint*)keep->keys;
   Atomic<uint>* histograms = (Atomic<uint>*)keep->histograms;
@@ -961,13 +1024,23 @@ void keep_ties(uint group, uint t) {
     const uint cm = casters[i] & k_count_mask;
     if ((dm | cm) == 0) continue;
     const uint kind = (d & k_count_cached) != 0 ? 1u : 0u;
-    if (!crosses[kind]) continue;
+    if (!crosses[kind] && !structures_cross) continue;
     const uint2 key = uint2(keys[2 * i], keys[2 * i + 1]);
-    const uint fine = (2 + kind) * k_keep_bins;
     const uint dk = keep_item_key(key, false);
     const uint ck = keep_item_key(key, true);
-    if (dm != 0 && (dk >> 16) == bin[kind]) histograms[fine + (dk & 0xffffu)].add(dm);
-    if (cm != 0 && (ck >> 16) == bin[kind]) histograms[fine + (ck & 0xffffu)].add(cm);
+    if (crosses[kind]) {
+      const uint fine = keep_level(kind, 2u);
+      if (dm != 0 && (dk >> 16) == bin[kind]) histograms[fine + (dk & 0xffffu)].add(dm);
+      if (cm != 0 && (ck >> 16) == bin[kind]) histograms[fine + (ck & 0xffffu)].add(cm);
+    }
+    if (structures_cross) {
+      const uint2 takes = item_structures(dm, cm);
+      const uint fine = keep_level(k_keep_structures, 2u);
+      if (takes.x != 0 && (dk >> 16) == structure_bin)
+        histograms[fine + (dk & 0xffffu)].add(takes.x);
+      if (takes.y != 0 && (ck >> 16) == structure_bin)
+        histograms[fine + (ck & 0xffffu)].add(takes.y);
+    }
   }
 }
 
@@ -997,8 +1070,15 @@ void ranges_kept_count<let kCache : int>(uint group, uint t) {
     const bool cached = kCache != 0 && ((d | c) & k_count_cached) != 0;
     const uint kind = cached ? 1u : 0u;
     const uint2 key = uint2(keys[2 * i], keys[2 * i + 1]);
-    const bool keep_drawn = dm == 0 || keep_kept(kind, keep_item_key(key, false));
-    const bool keep_casters = cm == 0 || keep_kept(kind, keep_item_key(key, true));
+    bool keep_drawn = dm == 0 || keep_kept(kind, keep_item_key(key, false));
+    bool keep_casters = cm == 0 || keep_kept(kind, keep_item_key(key, true));
+    if (structures_capped()) {  // and by the structures' cut, where the item takes one (R439)
+      const uint2 takes = item_structures(dm, cm);
+      if (takes.x != 0 && !keep_kept(k_keep_structures, keep_item_key(key, false)))
+        keep_drawn = false;
+      if (takes.y != 0 && !keep_kept(k_keep_structures, keep_item_key(key, true)))
+        keep_casters = false;
+    }
     if (!keep_drawn) {
       drawn[i] = 0;
       casters[i] = 0;

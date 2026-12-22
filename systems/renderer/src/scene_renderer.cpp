@@ -1077,6 +1077,10 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
     rt_reference_policy_.reset(references, scene.rt_reference_capacity(), now);
     rt_reference_policy_.first_is_guess(scene.rt_reference_capacity() < scene.rt_union_clusters());
     rt_guess_estimate_ = scene.rt_frame_estimate() + scene.rt_reference_estimate();
+    if (!start_rt_structures(config, now, error)) {  // R439: the bottom-level set's count
+      destroy();
+      return false;
+    }
     note_rt_bytes();
   }
   // **The room the timer has for a frame's zones** (T448; renderer.md, "The timer says when it is
@@ -1129,6 +1133,7 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   rt_drop_folded_.assign(desc.frames_in_flight, ~u64{0});
   slot_rt_capacity_.assign(desc.frames_in_flight, 0);
   slot_rt_references_.assign(desc.frames_in_flight, 0);
+  slot_rt_structures_.assign(desc.frames_in_flight, 0);
   slot_water_.assign(desc.frames_in_flight, SlotWater{});
   slot_gi_frame_.assign(desc.frames_in_flight, 0u);  // R327
   scene.transfer().arm(frame_transfer_tunable());  // R227: read once, here; off keeps no slots
@@ -2328,6 +2333,8 @@ void SceneRenderer::destroy() noexcept {
   recording_ = false;
   rt_capacity_ = RtCapacity{};
   rt_reference_policy_ = RtCapacity{};
+  rt_structures_ = RtCapacity{};
+  rt_blas_by_use_ = false;
   rt_overflow_warned_ = 0;
   stats_.rt = RtStats{};
 }
@@ -2835,6 +2842,10 @@ void SceneRenderer::fold_visible(u32 slot) {
     // The bottom-level structures the frame built: the instances that referenced anything (R143).
     chain.blas_built = rt[gfx::k_cluster_record_count_blas];
     chain.peak_blas_built = std::max(chain.peak_blas_built, chain.blas_built);
+    // And those it wanted, where the set is sized by them (R439): counted before anything is cut.
+    chain.blas_wanted =
+        rt_blas_by_use_ ? rt[gfx::k_cluster_record_count_blas_wanted] : chain.blas_built;
+    chain.peak_blas_wanted = std::max(chain.peak_blas_wanted, chain.blas_wanted);
     // The cache's words (gfx::k_cluster_record_count_words; renderer.md, "The resident cluster
     // structure cache"): the frame's references, its misses, what it built into the cache, what it
     // had no room for, and what it evicted.
@@ -2903,14 +2914,18 @@ void SceneRenderer::fold_visible(u32 slot) {
       const u32 built_references =
           slot < slot_rt_references_.size() ? slot_rt_references_[slot] : 0u;
       const bool cached = scene_->rt_cache();
+      const u32 built_structures =
+          slot < slot_rt_structures_.size() ? slot_rt_structures_[slot] : 0u;
+      // A bottom-level set sized by its frames is a bound of its own (R439), in structures.
       const u32 bound =
           rt_drop_bound(chain.wanted, built_capacity, scene_->rt_capacity_limit(),
-                        cached ? rt[5] : 0u, built_references, scene_->rt_reference_limit());
+                        cached ? rt[5] : 0u, built_references, scene_->rt_reference_limit()) |
+          (rt_blas_by_use_ && chain.blas_wanted > built_structures ? k_rt_bound_structures : 0u);
       if (fresh) {
         if (chain.first_drop_bound == 0) chain.first_drop_bound = bound;
         chain.last_drop_bound = bound;
       }
-      const u32 bound_bit = 1u << (bound & 15u);
+      const u32 bound_bit = 1u << (bound & 31u);
       if ((rt_overflow_warned_ & bound_bit) == 0) {
         rt_overflow_warned_ |= bound_bit;
         ENGINE_LOG_WARN(log_renderer, "the ray tracing chain dropped instances' structures",
@@ -2924,6 +2939,8 @@ void SceneRenderer::fold_visible(u32 slot) {
                         log::field("references", cached ? rt[4] : 0u),
                         log::field("reference_capacity", built_references),
                         log::field("reference_limit", scene_->rt_reference_limit()),
+                        log::field("blas_wanted", chain.blas_wanted),
+                        log::field("blas_capacity", built_structures),
                         log::field("instances", rt[2]), log::field("caster_instances", rt[3]),
                         log::field("drawn_first", resolved_.ray_path),
                         log::field("budget_mib", scene_->rt_budget_mib()),
@@ -3405,6 +3422,8 @@ void SceneRenderer::begin_frame() {
           scene_->rt_cache() ? rt_reference_policy_.observe(stats_.rt.references_wanted, now) : 0u;
       const bool references_moved =
           scene_->rt_cache() && next_references != scene_->rt_reference_capacity();
+      // The bottom-level set's count by a third, off unless asked (R439): false then, at a test.
+      const bool structures_moved = step_rt_structures(now);
       const i64 resize_started = time::monotonic_ns();
       // **A step is made on the worker and taken when it is ready** (R152; renderer.md, "A step is
       // made on the worker"): the policy's answer starts the making, the frames go on recording
@@ -3414,9 +3433,10 @@ void SceneRenderer::begin_frame() {
       // allocation alone, never a free or the device.
       const bool short_now =
           stats_.rt.wanted > scene_->rt_capacity() ||
-          (scene_->rt_cache() && stats_.rt.references_wanted > scene_->rt_reference_capacity());
+          (scene_->rt_cache() && stats_.rt.references_wanted > scene_->rt_reference_capacity()) ||
+          rt_structures_short();
       bool stepped = take_rt_step(short_now);
-      const bool step = next != scene_->rt_capacity() || references_moved;
+      const bool step = next != scene_->rt_capacity() || references_moved || structures_moved;
       // Not in the frame that took one: the policy answered for the capacity before it.
       if (step && !stepped && !rt_step_pending()) {
         if (rt_step_on_worker_tunable() && rt_swap_resize_tunable() &&
@@ -3496,7 +3516,7 @@ bool SceneRenderer::apply_rt_capacity(u32 capacity, std::string* error, bool bey
   if (references == 0) references = references_before;
   // A step still being made on the worker was asked for another capacity: this one supersedes it.
   cancel_rt_step();
-  if (capacity == before && references == references_before) return true;
+  if (capacity == before && references == references_before && !rt_structures_moved()) return true;
   const i64 started = time::monotonic_ns();
   // **A free still running on the worker finishes first** (R128): on the replay, a growth made
   // while the worker freed the set two steps back took 272 ms in the driver's allocation where the
@@ -3586,6 +3606,9 @@ void SceneRenderer::note_rt_step(u32 before, u32 references_before) {
   ENGINE_LOG_INFO(log_renderer, "ray tracing chain resized", log::field("from", before),
                   log::field("to", scene.rt_capacity()), log::field("wanted", chain.wanted),
                   log::field("chunks", scene.rt_chunk_count()),
+                  log::field("blas_capacity", chain.blas_capacity),
+                  log::field("blas_wanted", chain.blas_wanted),
+                  log::field("blas_bytes", chain.blas_bytes),
                   log::field("bytes", scene.rt_bytes()));
 }
 
@@ -3600,7 +3623,7 @@ bool SceneRenderer::start_rt_step(u32 capacity, u32 references) {
   GpuScene::RtStepInputs inputs;
   if (!scene_->rt_step_inputs(capacity, references, false, true, inputs, nullptr)) return false;
   if (inputs.capacity == scene_->rt_capacity() &&
-      inputs.references == scene_->rt_reference_capacity()) {
+      inputs.references == scene_->rt_reference_capacity() && !rt_structures_moved()) {
     return false;
   }
   // **A step made past the device's budget is counted and said** (R133; renderer.md, "What a step
@@ -3728,6 +3751,8 @@ void SceneRenderer::note_rt_bytes() noexcept {
   chain.static_bytes = scene_->static_bytes();
   chain.static_reserved_bytes = scene_->static_reserved_bytes();
   chain.instance_slots = scene_->rt_instance_slots();
+  chain.blas_capacity = scene_->blas_set.max_structures;
+  chain.blas_bytes = scene_->blas_set.data.size + scene_->blas_set.addresses.size;
   chain.static_instances = scene_->static_instances();
   chain.static_pairs = scene_->static_pairs();
 }
@@ -3808,6 +3833,9 @@ u64 SceneRenderer::submit_recorded(const FrameDesc& frame, std::string* error) {
     if (slot < slot_transfer_.size()) slot_transfer_[slot] = scene_->transfer().take();  // R227
     if (slot < slot_rt_references_.size()) {
       slot_rt_references_[slot] = resolved_.rt_chain ? scene_->rt_reference_capacity() : 0u;
+    }
+    if (slot < slot_rt_structures_.size()) {
+      slot_rt_structures_[slot] = resolved_.rt_chain ? scene_->blas_set.max_structures : 0u;
     }
   }
   ++recorded_;
@@ -3926,12 +3954,19 @@ bool SceneRenderer::render_offscreen(const FrameDesc& frame, std::string* error)
     // The cache's references the same way, against their own ceiling.
     const u32 reference_ceiling =
         frame.rt_complete ? scene_->rt_union_clusters() : scene_->rt_reference_limit();
-    const bool short_built = stats_.rt.wanted > stats_.rt.built && scene_->rt_capacity() < ceiling;
-    const bool short_references = scene_->rt_cache() &&
-                                  stats_.rt.references_wanted > stats_.rt.references &&
-                                  scene_->rt_reference_capacity() < reference_ceiling;
-    const bool short_chain =
-        attempt == 0 && resolved_.rt_chain && (short_built || short_references);
+    // The bottom-level set's count (R439). A frame cut by it alone built less than it wanted of a
+    // capacity that held it all, which is no reason to grow that capacity: with the switch on, a
+    // capacity is short only where the demand is past it.
+    const bool short_structures = rt_structures_short();
+    const bool short_built = stats_.rt.wanted > stats_.rt.built &&
+                             scene_->rt_capacity() < ceiling &&
+                             (!rt_blas_by_use_ || stats_.rt.wanted > scene_->rt_capacity());
+    const bool short_references =
+        scene_->rt_cache() && stats_.rt.references_wanted > stats_.rt.references &&
+        scene_->rt_reference_capacity() < reference_ceiling &&
+        (!rt_blas_by_use_ || stats_.rt.references_wanted > scene_->rt_reference_capacity());
+    const bool short_chain = attempt == 0 && resolved_.rt_chain &&
+                             (short_built || short_references || short_structures);
     // **The runs the same way** (W51-5b): a run that filled turned pairs away from the picture, so
     // the runs grow to hold what the frame drew and what it turned away — the policy's growth, or
     // exactly that with no policy — and the frame is drawn again; a second filling (an occlusion
@@ -3966,6 +4001,7 @@ bool SceneRenderer::render_offscreen(const FrameDesc& frame, std::string* error)
         references = std::max(references, std::min(stats_.rt.references_wanted, reference_ceiling));
       }
     }
+    if (short_structures) grow_rt_structures(now);
     ok = apply_rt_capacity(capacity, error, frame.rt_complete, references);
     rt_hold_ = true;
   }
@@ -5654,8 +5690,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     record_params.pair_count = pair_stride;
     record_params.run_length = run_length;  // its runs; the slots stay by the stride (W51-5)
     // A template is built once, opaque, and an instantiation cannot clear the flag, so a scene with
-    // an
-    // alpha-tested material builds records (renderer.md, "Alpha-tested geometry"), as one with
+    // an alpha-tested material builds records (renderer.md, "Alpha-tested geometry"), as one with
     // shadow casters does.
     //
     // **The caster policy's untraced instances** (renderer.md, "The caster policy"; R110): kept
@@ -5694,6 +5729,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     keep_block.cut = scene.rt_keep_tables.address + k_rt_keep_cut_at;
     keep_block.histograms = scene.rt_keep_tables.address + k_rt_keep_histograms_at;
     keep_block.slot_count = instance_count;
+    cap_rt_structures(record_params, keep_block);  // R439: the set's count, a third capacity
     // A rigid instance references the cache's structures and builds none of its own (renderer.md,
     // "The resident cluster structure cache"); the stamp is this frame's for the eviction.
     if (rt_cache) {
@@ -7250,7 +7286,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
               // words, and the kept passes read the cut.
               if (p == 2 && keep_bounds)
                 b.read(cull_instances_->rg_bounds, gfx::Access::ComputeRead);
-              if (p >= 2 && p <= 7) {
+              if (p >= (rt_blas_by_use_ ? 1u : 2u) && p <= 7) {  // R439: the first scan counts there
                 b.read(rt.keep, gfx::Access::ComputeRead);
                 b.write(rt.keep, gfx::Access::ComputeReadWrite);
               }

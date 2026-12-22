@@ -112,36 +112,54 @@ RtKeepKey rt_keep_key(const InstanceDesc& instance, const FrameEye& eye,
 }
 
 RtKeepResult rt_keep(std::span<const RtKeepItem> items, u32 capacity, u32 reference_capacity,
-                     bool drawn_first, std::span<u32> kept_drawn, std::span<u32> kept_casters) {
+                     bool drawn_first, std::span<u32> kept_drawn, std::span<u32> kept_casters,
+                     const RtKeepStructures& structures) {
   RtKeepResult result;
-  Vector<Entry> entries[2];
+  const bool capped = structures.capacity != k_rt_keep_uncapped;
+  Vector<Entry> entries[3];  // the third the bottom-level structures' (R439), filled when capped
   u64 wanted[2] = {0, 0};
+  u64 structures_wanted = 0;
   for (const RtKeepItem& item : items) {
     const u32 kind = item.cached ? 1u : 0u;
     wanted[kind] += u64{item.drawn} + item.casters;
-    if (item.drawn != 0)
-      entries[kind].push_back({rt_keep_item_key(item.key, false, drawn_first), item.drawn});
-    if (item.casters != 0)
-      entries[kind].push_back({rt_keep_item_key(item.key, true, drawn_first), item.casters});
+    const u32 drawn_key = rt_keep_item_key(item.key, false, drawn_first);
+    const u32 caster_key = rt_keep_item_key(item.key, true, drawn_first);
+    if (item.drawn != 0) entries[kind].push_back({drawn_key, item.drawn});
+    if (item.casters != 0) entries[kind].push_back({caster_key, item.casters});
+    const RtKeepItemStructures takes =
+        rt_keep_item_structures(item.drawn, item.casters, structures.caster_instances);
+    structures_wanted += u64{takes.drawn} + takes.casters;
+    if (capped && takes.drawn != 0) entries[2].push_back({drawn_key, takes.drawn});
+    if (capped && takes.casters != 0) entries[2].push_back({caster_key, takes.casters});
   }
-  const u32 capacities[2] = {capacity, reference_capacity};
-  for (u32 kind = 0; kind < 2; ++kind) {
+  const u32 capacities[3] = {capacity, reference_capacity, structures.capacity};
+  RtKeepCut* const cuts[3] = {&result.cuts[0], &result.cuts[1], &result.structure_cut};
+  for (u32 kind = 0; kind < (capped ? 3u : 2u); ++kind) {
     // The order of equal keys does not matter: a group is summed whole.
     std::sort(entries[kind].begin(), entries[kind].end(),
               [](const Entry& a, const Entry& b) { return a.key < b.key; });
-    result.cuts[kind] = cut_of(entries[kind], capacities[kind]);
+    *cuts[kind] = cut_of(entries[kind], capacities[kind]);
   }
   u64 kept[2] = {0, 0};
+  u64 structures_kept = 0;
   for (usize i = 0; i < items.size(); ++i) {  // spans index by usize
     const RtKeepItem& item = items[i];
     const u32 kind = item.cached ? 1u : 0u;
     const RtKeepCut& cut = result.cuts[kind];
-    const bool drawn =
-        item.drawn == 0 || kept_at(cut, rt_keep_item_key(item.key, false, drawn_first));
-    const bool casters =
-        item.casters == 0 || kept_at(cut, rt_keep_item_key(item.key, true, drawn_first));
+    const u32 drawn_key = rt_keep_item_key(item.key, false, drawn_first);
+    const u32 caster_key = rt_keep_item_key(item.key, true, drawn_first);
+    const RtKeepItemStructures takes =
+        rt_keep_item_structures(item.drawn, item.casters, structures.caster_instances);
+    // Uncapped, the structures' cut crosses nothing and holds nothing back.
+    const bool drawn = (item.drawn == 0 || kept_at(cut, drawn_key)) &&
+                       (takes.drawn == 0 || kept_at(result.structure_cut, drawn_key));
+    const bool casters = (item.casters == 0 || kept_at(cut, caster_key)) &&
+                         (takes.casters == 0 || kept_at(result.structure_cut, caster_key));
     kept_drawn[i] = drawn ? item.drawn : 0u;
     kept_casters[i] = drawn && casters ? item.casters : 0u;
+    const RtKeepItemStructures built =
+        rt_keep_item_structures(kept_drawn[i], kept_casters[i], structures.caster_instances);
+    structures_kept += u64{built.drawn} + built.casters;
     if (!drawn) {
       ++result.words.dropped_drawn;  // its casters with it, counted once
     } else if (!casters) {
@@ -153,6 +171,8 @@ RtKeepResult rt_keep(std::span<const RtKeepItem> items, u32 capacity, u32 refere
   result.words.wanted = static_cast<u32>(wanted[0]);
   result.words.references_kept = static_cast<u32>(kept[1]);
   result.words.references_wanted = static_cast<u32>(wanted[1]);
+  result.structures_wanted = static_cast<u32>(structures_wanted);
+  result.structures_kept = static_cast<u32>(structures_kept);
   return result;
 }
 

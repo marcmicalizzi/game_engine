@@ -444,8 +444,9 @@ affected build sees without a driver. A file's cases run alone with doctest's fi
   reflection rays' readers are the visible list's cases above, and for the rays
   `surface_reflect_tests.cpp`'s cases, which count them. The chain's words: `engine_gfx_tests`,
   every case of `clas_records_tests.cpp` ("clas records: a set sized under the frame keeps whole
-  instances, casters last", "clas records: past the capacity the cut keeps what rt_keep keeps"
-  read them by index). The vertex path's header: "vertex path: the indexed draw draws the cut's
+  instances, casters last", "clas records: past the capacity the cut keeps what rt_keep keeps",
+  "clas records: a set made for fewer bottom-level structures is never passed" read them by
+  index), and `engine_renderer_tests`' `rt_structures_tests.cpp`. The vertex path's header: "vertex path: the indexed draw draws the cut's
   own triangles, the same picture".
 - **`geometry::ClusterDesc` and `ClusterLodDesc`** (also on disk). `engine_geometry_tests`:
   "determinism: the content build writes the committed bytes (raster clusters)" and "(ray-tracing

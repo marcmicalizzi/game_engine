@@ -232,6 +232,122 @@ TEST_CASE("rt keep: the kept set is a prefix of the keys, ties kept or dropped w
   }
 }
 
+// R439 (renderer.md, "The bottom-level set by what frames built").
+TEST_CASE("rt keep: the bottom-level structures are a capacity of their own, never passed") {
+  const auto capped = [](const std::vector<RtKeepItem>& items, u32 capacity, u32 references,
+                         bool drawn_first, const RtKeepStructures& structures) {
+    Kept k;
+    k.drawn.assign(items.size(), 0xdeadu);
+    k.casters.assign(items.size(), 0xdeadu);
+    k.result = rt_keep(items, capacity, references, drawn_first, k.drawn, k.casters, structures);
+    return k;
+  };
+
+  SUBCASE("what an instance takes: one drawn, its casters one more in records of their own") {
+    for (const bool halves : {false, true}) {
+      CHECK(rt_keep_item_structures(5, 0, halves).drawn == 1);
+      CHECK(rt_keep_item_structures(5, 0, halves).casters == 0);
+      CHECK(rt_keep_item_structures(0, 0, halves).drawn == 0);
+      CHECK(rt_keep_item_structures(0, 0, halves).casters == 0);
+      // Casters alone are a structure either way.
+      CHECK(rt_keep_item_structures(0, 3, halves).drawn == 0);
+      CHECK(rt_keep_item_structures(0, 3, halves).casters == 1);
+      CHECK(rt_keep_item_structures(5, 3, halves).casters == (halves ? 1u : 0u));
+    }
+  }
+
+  SUBCASE("random: within the count, a prefix of the keys, and the rule before where it holds") {
+    const std::vector<RtKeepItem> items = random_items(2000, 439u);
+    const u32 built = static_cast<u32>(wanted_of(items, false));
+    const u32 cached = static_cast<u32>(wanted_of(items, true));
+    u32 cut = 0;
+    for (const bool drawn_first : {false, true}) {
+      for (const bool halves : {false, true}) {
+        // Every other capacity wide open, and then one of them crossing too.
+        for (const u32 capacity : {built, built / 2}) {
+          const Kept before = keep(items, capacity, cached, drawn_first);
+          const Kept open =
+              capped(items, capacity, cached, drawn_first, {.caster_instances = halves});
+          CHECK(open.drawn == before.drawn);
+          CHECK(open.casters == before.casters);
+          CHECK(open.result.words == before.result.words);
+          CHECK_FALSE(open.result.structure_cut.crosses);
+          const u32 wanted = open.result.structures_wanted;
+          REQUIRE(wanted > 0);
+          for (u32 step = 0; step <= 20; ++step) {
+            const u32 count = static_cast<u32>(u64{wanted} * step / 20);
+            const Kept k = capped(items, capacity, cached, drawn_first,
+                                  {.capacity = count, .caster_instances = halves});
+            CHECK(k.result.structures_wanted == wanted);
+            CHECK(k.result.structures_kept <= count);
+            CHECK(k.result.structure_cut.crosses == (count < wanted));
+            if (count < wanted) ++cut;
+            // A count that holds the demand changes nothing at all.
+            if (count >= wanted) {
+              CHECK(k.drawn == before.drawn);
+              CHECK(k.casters == before.casters);
+            }
+            // Kept is the intersection: an item goes if either prefix ends before it.
+            for (usize i = 0; i < items.size(); ++i) {
+              const u32 dk = rt_keep_item_key(items[i].key, false, drawn_first);
+              const bool held =
+                  !k.result.structure_cut.crosses || dk < k.result.structure_cut.key;
+              CHECK(k.drawn[i] == (held ? before.drawn[i] : 0u));
+              if (k.casters[i] != 0) CHECK(before.casters[i] == k.casters[i]);
+            }
+          }
+        }
+      }
+    }
+    CHECK(cut > 100);  // or the case proves nothing
+  }
+
+  SUBCASE("two orders of the same placements keep the same set") {
+    const std::vector<RtKeepItem> items = random_items(1000, 40u);
+    const RtKeepStructures structures{.capacity = 400, .caster_instances = true};
+    const Kept base = capped(items, 90000, 40000, true, structures);
+    CHECK(base.result.structure_cut.crosses);
+    for (u32 order = 0; order < 8; ++order) {
+      std::vector<u32> perm(items.size());
+      std::iota(perm.begin(), perm.end(), 0u);
+      std::mt19937 rng(2000u + order);
+      std::shuffle(perm.begin(), perm.end(), rng);
+      std::vector<RtKeepItem> shuffled(items.size());
+      for (usize i = 0; i < perm.size(); ++i)
+        shuffled[i] = items[perm[i]];
+      const Kept other = capped(shuffled, 90000, 40000, true, structures);
+      CHECK(other.result.words == base.result.words);
+      CHECK(other.result.structure_cut == base.result.structure_cut);
+      for (usize i = 0; i < perm.size(); ++i) {
+        CHECK(other.drawn[i] == base.drawn[perm[i]]);
+        CHECK(other.casters[i] == base.casters[perm[i]]);
+      }
+    }
+  }
+
+  SUBCASE("drawn first: every drawn structure before any caster's, cached or not") {
+    const std::vector<RtKeepItem> items = {{10, 4, false, {0, 0}},
+                                           {10, 4, true, {9000, 1}},
+                                           {10, 4, false, {30000, 2}}};
+    const Kept k = capped(items, 1000, 1000, true, {.capacity = 3, .caster_instances = true});
+    CHECK(k.result.structures_wanted == 6);
+    CHECK(k.drawn == std::vector<u32>{10, 10, 10});
+    CHECK(k.casters == std::vector<u32>{0, 0, 0});
+    CHECK(k.result.words.dropped_drawn == 0);
+    CHECK(k.result.words.dropped_casters == 3);
+    CHECK(k.result.structures_kept == 3);
+    // One fewer drops the smallest on screen whole; its casters are not counted again.
+    const Kept less = capped(items, 1000, 1000, true, {.capacity = 2, .caster_instances = true});
+    CHECK(less.drawn == std::vector<u32>{10, 10, 0});
+    CHECK(less.result.words.dropped_drawn == 1);
+    CHECK(less.result.words.dropped_casters == 2);
+    // Casters in their instance's own record take none, so three hold it all.
+    const Kept merged = capped(items, 1000, 1000, true, {.capacity = 3});
+    CHECK(merged.result.structures_wanted == 3);
+    CHECK(merged.casters == std::vector<u32>{4, 4, 4});
+  }
+}
+
 TEST_CASE(
     "rt keep: the size key is monotone in distance and radius, and a scene moved by whole "
     "cells keys alike") {
