@@ -298,9 +298,9 @@ u32 first_rt_references(u32 limit, u32 union_clusters, u32 floor) noexcept;
 // the casters' own records. A frame builds the instances it draws, which is less.
 // `renderer.rt.blas_by_use` (false) sizes the set by the frames instead, with an `RtCapacity` of
 // its own counted in structures, never above that worst case and never under
-// `renderer.rt.blas_floor` (16,384) where the worst case is more: a scene whose worst case is within
-// the floor is held whole, so it can never want more than it holds. `asked` 0 is the worst case,
-// the rule before. Arithmetic only, so it is tested on the CPU. Both tunables are read when a
+// `renderer.rt.blas_floor` (16,384) where the worst case is more: a scene whose worst case is
+// within the floor is held whole, so it can never want more than it holds. `asked` 0 is the worst
+// case, the rule before. Arithmetic only, so it is tested on the CPU. Both tunables are read when a
 // renderer is created; the scene reads the switch when it lays the chain out, for its keep tables.
 bool rt_blas_by_use_tunable() noexcept;
 u32 rt_blas_floor_tunable() noexcept;

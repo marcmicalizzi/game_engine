@@ -13,10 +13,11 @@
 // **It starts at the worst case, which is a guess**: no frame has built anything yet, and the first
 // frames must not drop for a number nobody measured. The guess is given back after
 // `renderer.rt.first_seconds` of frames, as the chain's own first capacity is (R81). After that a
-// frame may want more than the set holds, which the worst case ruled out: a camera's cut is the hard
-// case. The records pass keeps such a frame to the count by the keep rule and counts what it
-// dropped; its count is read at the start of the frame `frames_in_flight` later, which waits for the
-// larger set before it records.
+// frame may want more than the set holds, which the worst case ruled out: a camera's cut is the
+// hard case. The records pass keeps such a frame to the count by the keep rule and counts what it
+// dropped; its count is read at the start of the frame `frames_in_flight` later, which waits for
+// the larger set before it records. Where a step asked for earlier is still being made, that frame
+// takes it instead and the next one asks: a frame more, as for the chain's other capacities.
 
 #include <domain/gfx/cluster_acceleration.h>
 #include <domain/gfx/rt_keep.h>
@@ -33,8 +34,8 @@ namespace engine::renderer {
 bool SceneRenderer::start_rt_structures(const RtCapacityConfig& chain, f64 now,
                                         std::string* error) {
   GpuScene& scene = *scene_;
-  // The cut's third capacity needs its histograms, which the scene made if the switch was on when it
-  // laid the chain out: a switch turned on since waits for the next scene.
+  // The cut's third capacity needs its histograms, which the scene made if the switch was on when
+  // it laid the chain out: a switch turned on since waits for the next scene.
   rt_blas_by_use_ =
       rt_blas_by_use_tunable() &&
       scene.rt_keep_tables.size >= k_rt_keep_histograms_at + gfx::k_rt_keep_histogram_bytes_capped;
@@ -63,7 +64,7 @@ u32 SceneRenderer::rt_structure_records() const noexcept {
   return static_cast<u32>(std::clamp<u64>(records, 1, 0xffffffffu));
 }
 
-// Whether the set should be made again at the chain's present capacities. Never with the switch off.
+// Whether the set should be made again at the chain's present capacities. Never when off.
 bool SceneRenderer::rt_structures_moved() const noexcept {
   return rt_blas_by_use_ &&
          scene_->rt_structures_for(scene_->rt_capacity(), scene_->rt_reference_capacity()) !=
@@ -76,17 +77,17 @@ bool SceneRenderer::rt_structures_short() const noexcept {
   return rt_blas_by_use_ && stats_.rt.blas_wanted > scene_->blas_set.max_structures;
 }
 
-// One frame's look, in `begin_frame` after its slot's words were folded: what the set should hold is
-// asked of the scene, and whether that is not what it holds is the answer, which starts a step.
+// One frame's look, in `begin_frame` after its slot's words were folded: what the set should hold
+// is asked of the scene, and whether that is not what it holds is the answer, which starts a step.
 bool SceneRenderer::step_rt_structures(f64 now) {
   if (!rt_blas_by_use_) return false;
   GpuScene& scene = *scene_;
   const u32 records = rt_structure_records();
   const u32 held = scene.blas_set.max_structures;
-  // The set is made again whenever the chain is, at the lesser of what was asked and the worst case,
-  // and a relayout moves the records: the policy follows what the scene holds. While the count is
-  // still the guess, another worst case is another guess, judged from here and remembered as no
-  // peak.
+  // The set is made again whenever the chain is, at the lesser of what was asked and the worst
+  // case, and a relayout moves the records: the policy follows what the scene holds. While the
+  // count is still the guess, another worst case is another guess, judged from here and remembered
+  // as no peak.
   if (rt_structures_.provisional() &&
       (records != rt_structures_.limit() || held != rt_structures_.capacity())) {
     RtCapacityConfig config = rt_structures_.config();

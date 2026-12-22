@@ -552,8 +552,8 @@ bool take(inout uint left_built, inout uint left_cached, bool cached, uint n) {
 }
 
 // The bottom-level structures an instance of `d` drawn and `c` caster references takes, its drawn
-// item's and its casters' (gfx::rt_keep_item_structures; R439): the records `write_blas` writes that
-// are not empty, which are what `blas_compact_main` hands the build.
+// item's and its casters' (gfx::rt_keep_item_structures; R439): the records `write_blas` writes
+// that are not empty, which are what `blas_compact_main` hands the build.
 uint2 item_structures(uint d, uint c) {
   return uint2(d != 0 ? 1u : 0u, c != 0 && (d == 0 || caster_instances()) ? 1u : 0u);
 }
@@ -683,8 +683,8 @@ void ranges<let kCache : int>(uint group, uint t) {
   const uint wanted = all.x;
   const uint cached_wanted = all.y;
   const uint64_t cached_references = kCache != 0 ? cache_tables()->references : 0;
-  // The bottom-level structures against the set's count (R439), where the set is made for fewer than
-  // a record each; every thread of every group reads the same two words.
+  // The bottom-level structures against the set's count (R439), where the set is made for fewer
+  // than a record each; every thread of every group reads the same two words.
   bool structures_fit = true;
   if (structures_capped()) {
     const uint structures = ((uint*)keep_tables()->cut)[k_cut_structures];

@@ -129,14 +129,14 @@ struct RtKeepWords {
   constexpr bool operator==(const RtKeepWords&) const = default;
 };
 
-// **The bottom-level structures, a capacity of their own** (R439; renderer.md, "The bottom-level set
-// by what frames built"). The set the frame builds its per-instance structures into is made for a
-// count, and one made for less than a frame could want has to be held to it: the count is spent as
-// the two capacities above are, a prefix of the same item keys, over both kinds at once, since a
+// **The bottom-level structures, a capacity of their own** (R439; renderer.md, "The bottom-level
+// set by what frames built"). The set the frame builds its per-instance structures into is made for
+// a count, and one made for less than a frame could want has to be held to it: the count is spent
+// as the two capacities above are, a prefix of the same item keys, over both kinds at once, since a
 // cached instance's structure stands in the same set. An instance's drawn clusters take one
-// structure; its casters another where they have records of their own (`caster_instances`, R140), and
-// otherwise only where nothing of the instance is drawn. What is kept is the intersection of the
-// prefixes, so the structures built never pass the capacity.
+// structure; its casters another where they have records of their own (`caster_instances`, R140),
+// and otherwise only where nothing of the instance is drawn. What is kept is the intersection of
+// the prefixes, so the structures built never pass the capacity.
 inline constexpr u32 k_rt_keep_uncapped = 0xffffffffu;
 struct RtKeepStructures {
   u32 capacity = k_rt_keep_uncapped;  // uncapped: the two capacities alone, the rule before

@@ -2027,7 +2027,7 @@ class SceneRenderer {
   // The cluster cache's references (renderer.md, "The resident cluster structure cache"), by the
   // same arithmetic as the capacity.
   RtCapacity rt_reference_policy_;
-  // **The bottom-level set by what frames built** (R439; scene_renderer_rt_structures.cpp): the same
+  // **The bottom-level set by what frames built** (R439; scene_renderer_rt_structures.cpp): that
   // arithmetic counted in structures, untouched unless `renderer.rt.blas_by_use` was on when the
   // renderer was created, and what a frame could build when its guess was last judged from.
   bool start_rt_structures(const RtCapacityConfig& chain, f64 now, std::string* error);
