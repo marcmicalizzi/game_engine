@@ -13,8 +13,11 @@
 // **What a line holds** is every input of `PipelineCreation::key` (pipeline_batch.h) in words a
 // second build understands: a module by its name in the shader library, never by a handle, and a
 // bindless table by its capacities. What the driver compiles is the shaders' own bytes, which a
-// line names by their hash and does not carry. No path, no environment value, no process and no
-// time is in it, so that a request's line is the same bytes from any program.
+// line does not carry: whoever makes the request again brings its own build's, found by the
+// module's name. The hash in the line is a note of what the recording build had, and **nothing asks
+// that the next build's agree**, since a night whose shaders changed is what a record is kept for.
+// No path, no environment value, no process and no time is in a line, so that a request's line is
+// the same bytes from any program.
 
 #include <core/base/types.h>
 #include <core/containers/hash_map.h>
@@ -104,8 +107,10 @@ std::string recorded_pipeline_line(const RecordedPipeline& request);
 
 // Reads one line. False, with why in `error` and `out` left alone, for text that is no such line, a
 // line of another version, one that lacks a field, and **one whose fields do not give the key it
-// says**: the key is taken again here from what was read, so a field written wrong, read wrong or
-// edited by hand is a refused line and never another pipeline compiled in its place.
+// says**: the key is taken again here from what was read, with the hashes the line itself holds, so
+// a field written wrong, read wrong or edited by hand is a refused line and never another pipeline
+// compiled in its place, while a line older than its shader reads as well as it ever did. The one
+// field the key cannot answer for is a module's name, which the driver never sees.
 bool parse_recorded_pipeline(std::string_view line, RecordedPipeline& out,
                              std::string* error = nullptr);
 
@@ -114,12 +119,12 @@ struct PipelineRecordRead {
   u32 files = 0;
   u32 lines = 0;    // with something in them, the marks below apart
   u32 refused = 0;  // of those; a process killed in mid-write leaves one at its file's end
+  u32 full = 0;     // marks of a process that had more requests than `k_pipeline_record_max_lines`
   std::string first_refusal;
 };
 
 // A set of requests, merged from any number of files. One request is there once: two lines that
 // differ in nothing but their shaders' bytes (the hashes, and so the key) are one request of two
-  u32 full = 0;     // marks of a process that had more requests than `k_pipeline_record_max_lines`
 // builds, and the one added later stands. So a kept record takes a newer run's over it, and a
 // request whose shader has changed since is still there to be made.
 class PipelineRecord {
