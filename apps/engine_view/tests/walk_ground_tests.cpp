@@ -8,6 +8,7 @@
 
 #include <core/hash/hash.h>
 #include <core/json/json_value.h>
+#include <core/memory/memory.h>
 #include <domain/scene_gen/tile_source.h>
 #include <domain/tileset/tileset.h>
 #include <foundation/input/input.h>
@@ -962,6 +963,10 @@ struct HeldWalk {
   u64 held_seen = 0;   // held ticks the observer saw
   u64 held_moved = 0;  // of them, the feet not where the tick before left them
   u64 held_blind = 0;  // of them, the pitch not turned by the tick's mouse
+  // Frames held on all their ticks after one held on all of its own, so that the run's first look
+  // for tiles is behind them, and what this thread allocated in those frames' ticks.
+  u32 still_frames = 0;
+  u64 still_allocations = 0;
   std::string collision;
 };
 
@@ -1049,9 +1054,19 @@ HeldWalk held_walk(const Ridge& ridge, const view::SessionHeader& header, Rest r
   walker.pause_collision_ahead(rest != Rest::free);
   u32 cursor = 0;
   u32 frame = 0;
+  bool frame_held = false;
   for (u64 t = 4; t <= header.ticks; t += 4) {
+    const u64 held = walker.timing().held_ticks;
+    const u64 allocated = mem::allocations_on_thread();
     cursor = session.run(std::span<const input::RawEvent>(events.data(), events.size()), cursor,
                          SimTick{t});
+    const u64 made = mem::allocations_on_thread() - allocated;
+    const bool all_held = walker.timing().held_ticks - held == 4;
+    if (frame_held && all_held) {
+      ++out.still_frames;
+      out.still_allocations += made;
+    }
+    frame_held = all_held;
     ++frame;
     if (rest == Rest::each_frame || (rest == Rest::eighth_frame && frame % 8 == 0)) {
       walker.pause_collision_ahead(false);
@@ -1184,8 +1199,10 @@ TEST_CASE("walk: with no hold the walk is the one it always was") {
 // **A tile nobody ever builds ends the hold at its bound** (W200): the workers never let go. Each
 // run is `hold_s` long, 15 ticks here, and no longer; the step after it builds the tile on the
 // tick, as every step did before, so the walker goes on, and the expiries are counted. The replay,
-// its workers given every frame, holds as long each time. Red when a hold can outlast its bound or
-// the walker stays where a tile never came.
+// its workers given every frame, holds as long each time. A frame that goes on being held allocates
+// nothing: the run is the header's reserved list, and the tiles were begun on its first tick. Red
+// when a hold can outlast its bound, when the walker stays where a tile never came, or when a held
+// tick allocates every time.
 TEST_CASE("walk: a hold ends at its bound where a tile is never built") {
   const Ridge ridge;
   const HeldWalk stuck = held_walk(ridge, run_header(0.0625f), Rest::never);
@@ -1200,6 +1217,8 @@ TEST_CASE("walk: a hold ends at its bound where a tile is never built") {
     CHECK(stuck.timing.holds_expired > 0);
     CHECK(took.all > 0);
     CHECK(took.on_tick == took.all);
+    CHECK(stuck.still_frames > 0);
+    CHECK(stuck.still_allocations == 0);
   } else {
     CHECK(stuck.timing.held_ticks == 0);
   }
