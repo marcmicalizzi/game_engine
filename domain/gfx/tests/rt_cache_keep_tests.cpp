@@ -132,7 +132,10 @@ TEST_CASE("rt cache keep: the kept set is the longest prefix of the ranks that h
         CHECK(k.result.kept[1] == kept[1]);
         CHECK(k.result.unbuilt == wanted[0] + wanted[1] - kept[0] - kept[1]);
         CHECK(k.result.placed == past(kept, room));
-        CHECK(k.result.overflow == k.result.unbuilt + k.result.placed);
+        u32 unslotted = 0;  // every structure wanted, less the kept ones a slot takes
+        for (u32 c = 0; c < 2; ++c)
+          unslotted += wanted[c] - std::min(kept[c], room.slots[c]);
+        CHECK(k.result.overflow == unslotted);
       }
     }
   }

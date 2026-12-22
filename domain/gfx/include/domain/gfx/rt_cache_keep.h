@@ -84,7 +84,9 @@ RtCacheKeepResult rt_cache_keep(std::span<const RtCacheReference> references,
 // ---- the device's side --------------------------------------------------------------------------
 
 // The keyed passes' dispatches in `ClusterCacheKeyBlock::args`, in the order they run: after the
-// slot scans of every class, before the evictions. All empty in a frame that is not short.
+// slot scans of every class, before the evictions. All empty in a frame that is not short. A
+// barrier stands between every two, the first two as well: in the module that marks the runs,
+// `Prepare` clears the words `Ranges` writes.
 enum class ClusterCacheKeyPass : u32 {
   Prepare,  // `cache_key_prepare_main`: the ranks cleared, the misses' places, the pending marked
   Ranges,   // `cache_key_ranges_main`: each cached instance's rank, where its references start

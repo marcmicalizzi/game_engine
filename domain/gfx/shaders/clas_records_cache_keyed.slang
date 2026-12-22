@@ -1,8 +1,8 @@
-// **The resident cluster structure cache's overflow, kept by a key of the scene** (R190; docs/
-// subsystems/gfx.md, "The keep rule past the cache"; `gfx::rt_cache_keep` is the same rule on the
-// CPU, word for word). clas_records.slang whole, and after it the passes a frame runs between the
-// slot scans and the evictions when it references more structures than the cache's slots and its
-// own set's room hold, with the assign pass that serves what they kept. A module of its own, so
+// **The resident cluster structure cache's overflow, kept by a key of the scene** (R190;
+// docs/subsystems/gfx.md, "The keep rule past the cache"; `gfx::rt_cache_keep` is the same rule on
+// the CPU, word for word). clas_records.slang whole, and after it the passes a frame runs between
+// the slot scans and the evictions when it references more structures than the cache's slots and
+// its own set's room hold, with the assign pass that serves what they kept. A module of its own, so
 // that clas_records.slang and the modules made from it stay as they are; no frame records these
 // passes yet.
 //
@@ -37,6 +37,9 @@
 //   - CACHE_KEY_RUNS (clas_records_cache_keyed_runs.slang): each run of references marked at its
 //     first with its rank, and the marks carried along a block of 1,024 references inside the
 //     group's memory. No read waits for another.
+//
+// **A barrier stands between every two of these passes.** With CACHE_KEY_RUNS that includes the
+// prepare and the ranges: the first clears the words of `slots` the second writes its marks into.
 
 #include "clas_records.slang"
 
@@ -55,8 +58,8 @@ static const uint k_scratch_short = 4;
 // A pending reference while these passes run: its key with this bit, and the next for the small
 // class. A device address has neither. `cache_references_main` takes the low 32 bits, the key, so
 // nothing clears them.
-static const uint64_t k_key_pending = 1ull << 63;
-static const uint64_t k_key_small = 1ull << 62;
+static const uint64_t k_key_pending = 0x8000000000000000ULL;
+static const uint64_t k_key_small = 0x4000000000000000ULL;
 static const uint k_key_each = 4;  // references a thread of the rank pass
 static const uint k_key_block = k_ranges_threads * k_key_each;  // gfx::k_cluster_cache_key_block
 
@@ -185,13 +188,13 @@ void cache_key_prepare_main(uint3 thread_id : SV_DispatchThreadID) {
     if (i < t->slot_count) slot_ranks(t)[i] = k_key_none;
     if (i < key_listed(t)) {
       const uint place = miss_place(t, i);
-      const uint key = *(uint*)miss_key_word(t, place);
-      *(uint*)miss_rank_word(t, place) = k_key_none;
+      const uint key = ((uint*)miss_key_word(t, place))[0];
+      ((uint*)miss_rank_word(t, place))[0] = k_key_none;
       ((uint*)t->keys)[key] = place;  // until the apply or the assign pass gives it its value
     }
     if (i < ((uint*)t->args)[k_args_pending]) {
       const uint dense = ((uint*)t->reference_keys)[i];
-      references[dense] = references[dense] | k_key_pending | (c != 0 ? k_key_small : 0ull);
+      references[dense] = references[dense] | k_key_pending | (c != 0 ? k_key_small : 0ULL);
     }
   }
   if (i < 2u * k_keep_bins) ((uint*)keep_tables()->histograms)[i] = 0;
@@ -365,7 +368,9 @@ void cache_key_rank_main(uint3 group : SV_GroupID, uint3 group_thread : SV_Group
     const uint dense = g * k_key_block + group_thread.x * k_key_each + k;
     if (dense >= references) break;
     const uint64_t word = structure_rank_word(list[dense]);
-    if (word != 0) ((Atomic<uint>*)word)[0].min(ranks[k]);
+    if (word == 0) continue;
+    Atomic<uint>* structure_rank = (Atomic<uint>*)word;
+    structure_rank[0].min(ranks[k]);
   }
 }
 
@@ -443,11 +448,11 @@ void cache_key_apply_main(uint3 thread_id : SV_DispatchThreadID) {
     if (i < key_listed(t)) {
       const uint place = miss_place(t, i);
       uint* rank = (uint*)miss_rank_word(t, place);
-      if (*rank < cut) {
-        *rank = scratch[k_scratch_short].add(1) - 1u;  // its number, for the assign pass
+      if (rank[0] < cut) {
+        rank[0] = scratch[k_scratch_short].add(1) - 1u;  // its number, for the assign pass
       } else {
-        *rank = k_key_none;
-        ((uint*)t->keys)[*(uint*)miss_key_word(t, place)] = k_cache_overflow;
+        rank[0] = k_key_none;
+        ((uint*)t->keys)[((uint*)miss_key_word(t, place))[0]] = k_cache_overflow;
       }
     }
   }
@@ -456,7 +461,7 @@ void cache_key_apply_main(uint3 thread_id : SV_DispatchThreadID) {
   const uint64_t reference = references[i];
   if ((reference & k_key_pending) != 0) return;  // `cache_references_main` reads its key
   const uint64_t word = structure_rank_word(reference);
-  if (word == 0 || *(uint*)word < cut) return;
+  if (word == 0 || ((uint*)word)[0] < cut) return;
   for (uint c = 0; c < classes; ++c) {
     CacheTables* t = key_class(c);
     if (reference > t->slot_base &&

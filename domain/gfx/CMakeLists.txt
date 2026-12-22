@@ -31,8 +31,6 @@ engine_shaders(NAME gfx SOURCES shaders/cluster_mesh.slang shaders/cluster_cull.
                              shaders/deform_trail.slang shaders/deform_alloc_trail.slang shaders/clas_records_trail.slang
                              # R321 (measurement only): the records with the field kinds' drawn entries left out.
                              shaders/clas_records_field_out.slang shaders/clas_records_trail_field_out.slang
-                             # R190: the cache's overflow kept by a key of the scene, its two instance lookups; no frame records them yet.
-                             shaders/clas_records_cache_keyed.slang shaders/clas_records_cache_keyed_runs.slang
                              # R226: a traced frame's drawn-only entries by the mesh rasterizer, drawn only under renderer.trace.raster_drawn_only.
                              shaders/cluster_mesh_drawn_only.slang
                              # T165: folded arguments for the dispatches whose counts the GPU writes.
@@ -140,14 +138,14 @@ engine_module_tests(NAME gfx PARTS 2 CONFIG_INVARIANT
           # The keep rule of a frame past the ray tracing chain's capacity (rt_keep.h, R174); no
           # device.
           tests/rt_keep_tests.cpp
-          # What a frame short of its structure cache and its own set keeps (rt_cache_keep.h, R190);
-          # no device.
-          tests/rt_cache_keep_tests.cpp
           # A lost device's names and its test seam's reading (device_lost.h, T212); no device.
           tests/device_lost_tests.cpp
           # Which lights reach a point (light_grid.h, R87): the grid never leaves out a light that
           # reaches; no device.
           tests/light_grid_tests.cpp
+          # What a frame short of its structure cache and its own set keeps (rt_cache_keep.h, R190);
+          # no device.
+          tests/rt_cache_keep_tests.cpp
           # The pipeline queue's rules through a fake compiler (pipeline_queue.h, R402); no
           # device.
           tests/pipeline_queue_tests.cpp
@@ -164,6 +162,9 @@ engine_shaders(NAME gfx_tests
           shaders/formation_probe.slang
           # R303: the pool pass at its old group width, held to the shipped module's bytes.
           shaders/deform_group128.slang
+          # R190: the structure cache's overflow kept by a key of the scene, with its two instance
+          # lookups. No frame records them; the one a frame takes moves to the module's own list.
+          shaders/clas_records_cache_keyed.slang shaders/clas_records_cache_keyed_runs.slang
   # R384: the layered ground's parts as measurement folds, a resolve module no engine binary
   # embeds or draws; a flight swaps its SPIR-V in by a --shaders manifest. Compiled as the resolve's
   # own twenty are (LARGE_FUNCTION_SOURCES), so it is the drawn variant's program at word 0.
