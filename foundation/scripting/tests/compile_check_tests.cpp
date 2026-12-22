@@ -1,9 +1,11 @@
 // What engine-host's `script.check` and `script.types` stand on (roadmap G49; docs/subsystems/
 // scripting.md, "Checking a script before it runs"): the compile-only check answers what loading
 // the same source would and runs none of it, a source nested to the limit compiles and one past it
-// is refused with the limit named, and the definition file of every schema type the engine
-// declares — not only the test schema's — loads into the analyser.
+// is refused with the limit named, a long flat chain with what to write instead, and the definition
+// file of every schema type the engine declares — not only the test schema's — loads into the
+// analyser.
 #include "luau_check.h"
+#include "nested_source.h"
 
 #include <core/schema/type_info.h>
 #include <foundation/scripting/compile_check.h>
@@ -18,12 +20,15 @@
 using namespace engine;
 using scripting::check_compiles;
 using scripting::CompileCheck;
+using scripting::k_max_script_nesting;
 using scripting::ScriptContext;
 using scripting::ScriptId;
 using scripting::Status;
 using scripting::test::check_luau;
 using scripting::test::CheckResult;
 using scripting::test::describe;
+using scripting::test::k_nested_shapes;
+using scripting::test::NestedShape;
 
 namespace {
 
@@ -37,20 +42,14 @@ std::string too_many_locals() {
   return out;
 }
 
-// A source `levels` deep as Luau's parser counts (compile_check.h), on its second line: the
-// statement is one, its expression another, and each parenthesis one more.
-std::string parentheses(i32 levels) {
-  const usize count = static_cast<usize>(levels - 2);
-  return "local a = 1\nlocal v = " + std::string(count, '(') + "a" + std::string(count, ')') +
-         "\nreturn v\n";
-}
-
-// The same depth with nothing inside anything: each operator of a chain is a level too.
-std::string sum(i32 levels) {
-  std::string out = "local a = 1\nlocal v = a";
-  for (i32 i = 2; i < levels; ++i)
-    out += " + a";
-  return out + "\nreturn v\n";
+// What a source past the limit is told, Luau's half included: compile.cpp knows this refusal by its
+// words, and a Luau that changes them has to be noticed here.
+std::string nesting_refusal() {
+  return "Exceeded allowed recursion depth; simplify your expression to make the code compile "
+         "(a script may nest " +
+         std::to_string(k_max_script_nesting) +
+         " levels, and each link of a chain of operators, calls or elseifs is one: write a long "
+         "chain as a table and a loop, or table.concat)";
 }
 
 struct Source {
@@ -100,34 +99,62 @@ TEST_CASE("scripting compile check: it answers what loading the same source answ
 }
 
 TEST_CASE("scripting compile check: a script nests to the limit, and past it is told the limit") {
-  using scripting::k_max_script_nesting;
-  // The whole text, Luau's half included: compile.cpp knows this refusal by its words, and a Luau
-  // that changes them has to be noticed here.
-  const std::string refusal =
-      "Exceeded allowed recursion depth; simplify your expression to make the code compile "
-      "(a script may nest " +
-      std::to_string(k_max_script_nesting) + " levels)";
-  for (std::string (*const source)(i32) : {&parentheses, &sum}) {
-    const std::string deepest = source(k_max_script_nesting);
-    const std::string past = source(k_max_script_nesting + 1);
-    INFO(past);
+  for (const NestedShape& shape : k_nested_shapes) {
+    INFO(std::string(shape.label));
+    const std::string deepest = shape.source(k_max_script_nesting);
+    const std::string past = shape.source(k_max_script_nesting + 1);
+    ScriptContext context;
+    ScriptId id;
 
     const CompileCheck fits = check_compiles(deepest);
     INFO(fits.message);
-    CHECK(fits.ok);
+    CHECK(fits.message != nesting_refusal());
+    if (shape.compiles) {
+      CHECK(fits.ok);
+      CHECK(context.load("deepest.luau", deepest, id) == Status::Ok);
+    }
+
     const CompileCheck refused = check_compiles(past);
     CHECK_FALSE(refused.ok);
     CHECK(refused.line == 2u);
-    CHECK(refused.message == refusal);
+    CHECK(refused.message == nesting_refusal());
 
     // Loading a script keeps the same limit and says the same.
-    ScriptContext context;
-    ScriptId id;
-    CHECK(context.load("deepest.luau", deepest, id) == Status::Ok);
     CHECK(context.load("past.luau", past, id) == Status::CompileError);
     CHECK(context.last_error().line == 2u);
-    CHECK(context.last_error().message == refusal);
+    CHECK(context.last_error().message == nesting_refusal());
   }
+}
+
+TEST_CASE("scripting compile check: a long flat chain is refused with what to write instead") {
+  // Nothing here is inside anything, and a script that joins many values meets the limit all the
+  // same: the answer has to say so, since "recursion depth" alone would send its author looking for
+  // parentheses.
+  constexpr i32 k_long = 4 * k_max_script_nesting;
+  const std::string chains[] = {
+      scripting::test::sum(k_long),
+      scripting::test::concatenation(k_long),
+      scripting::test::call_chain(k_long),
+      scripting::test::ladder(k_long),
+  };
+  for (const std::string& chain : chains) {
+    const CompileCheck refused = check_compiles(chain);
+    CHECK_FALSE(refused.ok);
+    CHECK(refused.line == 2u);
+    CHECK(refused.message == nesting_refusal());
+    CHECK(refused.message.find("a table and a loop, or table.concat") != std::string::npos);
+  }
+
+  // And what it says to write is a program, at any length.
+  const std::string instead = "local parts = {" + scripting::test::repeat("1, ", k_long) +
+                              "}\nlocal total = 0\nfor _, part in parts do total += part end\n"
+                              "return table.concat(parts)\n";
+  const CompileCheck advised = check_compiles(instead);
+  INFO(advised.message);
+  CHECK(advised.ok);
+  ScriptContext context;
+  ScriptId id;
+  CHECK(context.load("instead.luau", instead, id) == Status::Ok);
 }
 
 TEST_CASE("scripting compile check: nothing of the source runs") {

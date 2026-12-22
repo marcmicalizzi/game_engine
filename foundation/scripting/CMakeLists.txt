@@ -14,7 +14,7 @@ include(EngineScripting)
 engine_fetch_luau()
 
 engine_module(NAME scripting LAYER foundation OPTIONAL
-  DEPS base containers memory hash ids json log time schema tunables io
+  DEPS base containers memory platform hash ids json log time schema tunables io
   SOURCES src/script_context.cpp src/bindings.cpp src/values.cpp src/type_definitions.cpp
           src/scripting.cpp src/program.cpp src/compile.cpp)
 
@@ -34,7 +34,7 @@ engine_schema_library(NAME scripting_test_types
 engine_module_tests(NAME scripting
   SOURCES tests/scripting_tests.cpp tests/binding_tests.cpp tests/reload_tests.cpp
           tests/typed_api_tests.cpp tests/luau_check.cpp tests/size_table.cpp
-          tests/program_tests.cpp tests/compile_check_tests.cpp
+          tests/program_tests.cpp tests/compile_check_tests.cpp tests/nesting_stack_tests.cpp
   DEPS scripting_test_types schemas)
 # The type checker is test-only: the typed API test drives Luau's analysis library with the
 # emitted definition file, which is what `luau-analyze` would do if it could load one. Nothing the

@@ -13,26 +13,40 @@
 // reports one error, the first, because that is all Luau's compiler hands back.
 
 #include <core/base/types.h>
+#include <core/platform/crash.h>  // ENGINE_FAULT_UNDER_SANITIZER
 
 #include <string>
 #include <string_view>
 
 namespace engine::scripting {
 
-// How deep a script may nest, in the levels Luau's parser counts: a statement is one, the
-// expression in it another, and each parenthesis, table, call or block inside it more; a chain of
-// operators, calls or `elseif`s counts a level a link. Past it a source does not compile, and the
-// error names this number.
+// How deep a script may nest, in the levels Luau's parser counts: the block a statement stands in
+// is one, the expression in it another, and each parenthesis, table, call or block inside that one
+// more; a chain of operators, calls or `elseif`s counts a level a link. Past it a source does not
+// compile, and the error names this number.
 //
 // Luau's own limit is 1000. Its parser and its compiler recurse over the nesting, and a source is
 // any client's text, so the depth has to fit the smallest stack one is compiled on: the megabyte
-// MSVC's linker gives a thread. By estimate, not run, a level costs about 3 KB in an MSVC debug
-// build, so 256 of them want 0.8 MB. The tight builds are that one and AddressSanitizer's, where a
-// level costs more: Luau's own tests, linked with two megabytes, lower the depth to 300 and 200.
+// MSVC's linker gives a thread.
+//
+// The rule: the deepest script uses at most half of that stack in `msvc-debug`, the build with the
+// largest frames that is not an instrument, and the limit is 256 or the largest round number below
+// it that does. The other half is for the frames above the compile. tests/nesting_stack_tests.cpp
+// measures it and fails where it does not hold; the answer to that is a smaller number here, not a
+// larger stack, which a linker option gives one executable's threads on one platform. Not measured
+// yet: 256 is what the rule starts from.
+//
+// A sanitizer's build is an instrument: its frames are larger for what it adds to them, so its
+// limit is smaller, by the same rule on its own frames, and says nothing of what ships. Not
+// measured yet either.
 //
 // It holds for the whole process, because Luau keeps its limit in one variable: `ScriptContext::
 // load`, `run_program` (engine-host's console) and `check_compiles` refuse the same source.
+#if ENGINE_FAULT_UNDER_SANITIZER
+inline constexpr i32 k_max_script_nesting = 64;
+#else
 inline constexpr i32 k_max_script_nesting = 256;
+#endif
 
 struct CompileCheck {
   bool ok = false;

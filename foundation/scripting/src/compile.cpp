@@ -65,9 +65,13 @@ CompiledSource compile_source(std::string_view source) {
     if (i + 1 < text.size() && text[i] == ':' && text[i + 1] == ' ') text = text.substr(i + 2);
   }
   out.message.assign(text);
-  // Luau's words do not say what the depth allowed is.
-  if (text.starts_with(k_nesting_refusal))
-    out.message += " (a script may nest " + std::to_string(k_max_script_nesting) + " levels)";
+  // Luau's words say neither what the depth allowed is nor that a flat chain has one, which is how
+  // a script that nests nothing meets it.
+  if (text.starts_with(k_nesting_refusal)) {
+    out.message += " (a script may nest " + std::to_string(k_max_script_nesting) +
+                   " levels, and each link of a chain of operators, calls or elseifs is one: write "
+                   "a long chain as a table and a loop, or table.concat)";
+  }
   out.bytecode.reset();  // after the copy: `text` looks into it
   return out;
 }

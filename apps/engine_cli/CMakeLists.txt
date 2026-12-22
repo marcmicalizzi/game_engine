@@ -79,8 +79,10 @@ if(TARGET engine_engine_cli_tests)
   endif()
   # console_tests.cpp runs Luau scripts through `engine-host --console` and `engine-cli --console`
   # (apps.md, "The console") when the host has the scripting capability; without it the case checks
-  # that --console says so and exits 2. The scripts are content/console/'s.
+  # that --console says so and exits 2. The scripts are content/console/'s. script_methods_tests.cpp
+  # nests a script to the module's own limit, which is not one number in every build.
   if(TARGET engine::scripting)
+    target_link_libraries(engine_engine_cli_tests PRIVATE engine::scripting)
     target_compile_definitions(engine_engine_cli_tests PRIVATE ENGINE_CLI_TESTS_SCRIPTING=1)
   endif()
   # engine-content, which the tissue case below makes its fixture with and the parity case

@@ -22,6 +22,8 @@
 #include <vector>
 
 #if defined(ENGINE_CLI_TESTS_SCRIPTING)
+#include <foundation/scripting/compile_check.h>
+
 #include <fstream>
 #endif
 
@@ -291,25 +293,30 @@ TEST_CASE("host: script.check refuses a source past its limit and outlives a dee
   CHECK(code_of(host.call("engine.ping", "{}")) == 0);
 }
 
-TEST_CASE("host: script.check takes 256 levels of nesting and answers the 257th with the limit") {
+TEST_CASE("host: script.check takes a script nested to the limit and names it to a deeper one") {
   Host host;
-  // scripting::k_max_script_nesting, spelled out: it is what a client meets. The statement is a
-  // level and its expression another, so 254 parentheses are 256; they stand on line 2.
+  // The block the statement stands in is a level and its expression another, so the parentheses are
+  // two fewer than the levels; they stand on line 2.
+  constexpr usize k_deepest = static_cast<usize>(scripting::k_max_script_nesting) - 2;
   const std::string first_line = "local a = 1\n";
   const JsonValue deepest =
-      host.call("script.check", check_params(first_line + nested("(", "a", ")", 254)));
+      host.call("script.check", check_params(first_line + nested("(", "a", ")", k_deepest)));
   REQUIRE(code_of(deepest) == 0);
   CHECK(flag_of(at(deepest, "result"), "ok"));
 
   const JsonValue past =
-      host.call("script.check", check_params(first_line + nested("(", "a", ")", 255)));
+      host.call("script.check", check_params(first_line + nested("(", "a", ")", k_deepest + 1)));
   REQUIRE(code_of(past) == 0);
   const JsonValue& refused = at(past, "result");
   CHECK_FALSE(flag_of(refused, "ok"));
   REQUIRE(at(refused, "diagnostics").size() == 1u);
   const JsonValue& diagnostic = at(refused, "diagnostics")[0];
   CHECK(number_of(diagnostic, "line") == 2u);
-  CHECK(text_of(diagnostic, "message").find("a script may nest 256 levels") != std::string::npos);
+  const std::string message = text_of(diagnostic, "message");
+  INFO(message);
+  CHECK(message.find("a script may nest " + std::to_string(scripting::k_max_script_nesting) +
+                     " levels") != std::string::npos);
+  CHECK(message.find("table.concat") != std::string::npos);
   CHECK(code_of(host.call("engine.ping", "{}")) == 0);
 }
 
