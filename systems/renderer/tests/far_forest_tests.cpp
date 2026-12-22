@@ -823,7 +823,7 @@ TEST_CASE(
   // The same scene drawn: the ids, word for word.
   REQUIRE(off.view.frame.ids.size() == lit.view.frame.ids.size());
   u32 id_differences = 0;
-  for (u64 w = 0; w < off.view.frame.ids.size(); ++w)
+  for (u32 w = 0; w < off.view.frame.ids.size(); ++w)
     id_differences += off.view.frame.ids[w] != lit.view.frame.ids[w] ? 1u : 0u;
   CHECK(id_differences == 0);
   CHECK(off.view.far_pixels > 200);
@@ -917,7 +917,7 @@ TEST_CASE("far forest: under stand_light=untraced the ray path's camera rays sti
   CHECK(lit.view.far_in_held == 0);
   REQUIRE(off.view.frame.ids.size() == lit.view.frame.ids.size());
   u32 id_differences = 0;
-  for (u64 w = 0; w < off.view.frame.ids.size(); ++w)
+  for (u32 w = 0; w < off.view.frame.ids.size(); ++w)
     id_differences += off.view.frame.ids[w] != lit.view.frame.ids[w] ? 1u : 0u;
   CHECK(id_differences == 0);
 }
