@@ -44,15 +44,15 @@
   a measurement, a minute or more of one core, so CTest never runs it: a clock on a shared machine is
   no case. The file is 33,000 synthetic records of sixty zones, or those of -ReadFrom, a real
   flight's .jsonl with zones, repeated to that length; the off side is the same lines with
-  `"zones_ns":null`. Two figures, each the median of three rounds taken in turns: the tool's own read
+  `"zones_ns":null`. Two figures, each the median of -Rounds rounds taken in turns: the tool's own read
   of the records (Read-FrameRecords, the one judged, exit 1 over a tenth) and, for what any other
   reader pays, ConvertFrom-Json over the whole lines.
 
       pwsh tools/gpu-pass-metrics.Tests.ps1 [-KeepTemp]
-      pwsh tools/gpu-pass-metrics.Tests.ps1 -ReadTime [-ReadFrom <frames.jsonl>]
+      pwsh tools/gpu-pass-metrics.Tests.ps1 -ReadTime [-ReadFrom <frames.jsonl>] [-Rounds <n>]
 #>
 [CmdletBinding()]
-param([switch]$KeepTemp, [switch]$ReadTime, [string]$ReadFrom = '')
+param([switch]$KeepTemp, [switch]$ReadTime, [string]$ReadFrom = '', [ValidateRange(1, 99)][int]$Rounds = 5)
 
 $ErrorActionPreference = 'Stop'
 $tool = Join-Path $PSScriptRoot 'gpu-pass-metrics.ps1'
@@ -116,7 +116,13 @@ if ($ReadTime) {
     $wOn = [System.IO.StreamWriter]::new($onFile); $wOff = [System.IO.StreamWriter]::new($offFile)
     try { for ($n = 0; $n -lt $count; $n++) { $l = $source[$n % $source.Count]; $wOn.WriteLine($l); $wOff.WriteLine([EngineNsys.FrameLine]::WithoutZones($l)) } }
     finally { $wOn.Dispose(); $wOff.Dispose() }
-    $timeOf = { param([scriptblock]$what) [GC]::Collect(); $w = [Diagnostics.Stopwatch]::StartNew(); $null = & $what; $w.Elapsed.TotalSeconds }
+    # Wall seconds, and this process's processor seconds beside them: on a shared machine the wall holds
+    # the waits for a core that the others' work costs, and the processor's time does not.
+    $self = [Diagnostics.Process]::GetCurrentProcess()
+    $timeOf = { param([scriptblock]$what)
+      [GC]::Collect(); $self.Refresh(); $cpu = $self.TotalProcessorTime.TotalSeconds; $w = [Diagnostics.Stopwatch]::StartNew()
+      $null = & $what
+      $wall = $w.Elapsed.TotalSeconds; $self.Refresh(); [pscustomobject]@{ wall = $wall; cpu = $self.TotalProcessorTime.TotalSeconds - $cpu } }
     $whole = { param($path) foreach ($l in [System.IO.File]::ReadLines($path)) { $null = $l | ConvertFrom-Json -Depth 8 } }
     # The machine's state beside the figures: the processors' load over two seconds in which this
     # process sleeps, so what it reads is the others'.
@@ -127,7 +133,8 @@ if ($ReadTime) {
     }
     $before = "$((Get-Date).ToString('yyyy-MM-dd HH:mm')), $(& $machine)"
     $took = @{ toolOff = @(); toolOn = @(); wholeOff = @(); wholeOn = @() }
-    for ($round = 0; $round -lt 3; $round++) {
+    $null = Read-FrameRecords $offFile; & $whole $offFile   # the first pass compiles what it runs: not timed
+    for ($round = 0; $round -lt $Rounds; $round++) {
       $order = if ($round % 2) { @('On', 'Off') } else { @('Off', 'On') }
       foreach ($side in $order) {
         $path = if ($side -eq 'On') { $onFile } else { $offFile }
@@ -135,13 +142,17 @@ if ($ReadTime) {
         $took["whole$side"] += & $timeOf { & $whole $path }
       }
     }
-    $mid = { param($values) @($values | Sort-Object)[1] }
-    $a = & $mid $took.toolOff; $b = & $mid $took.toolOn; $c = & $mid $took.wholeOff; $d = & $mid $took.wholeOn
+    $mid = { param($of, $what) @($took[$of].$what | Sort-Object)[[int][math]::Floor($Rounds / 2)] }
+    $a = & $mid 'toolOff' 'wall'; $b = & $mid 'toolOn' 'wall'; $c = & $mid 'wholeOff' 'wall'; $d = & $mid 'wholeOn' 'wall'
     Write-Host ('{0} records, {1:N1} MB with zones and {2:N1} MB without' -f $count, ((Get-Item $onFile).Length / 1e6), ((Get-Item $offFile).Length / 1e6))
     Write-Host ('the tool''s read of the records: {0:F2} s off, {1:F2} s on, {2:+0.0;-0.0} % (no more than 10)' -f $a, $b, (100 * ($b / $a - 1)))
     Write-Host ('ConvertFrom-Json of whole lines: {0:F2} s off, {1:F2} s on, {2:+0.0;-0.0} % (what a reader that does not cut the zones pays)' -f $c, $d, (100 * ($d / $c - 1)))
     Write-Host "the machine, this process idle: before, $before; after, $((Get-Date).ToString('HH:mm')), $(& $machine)"
-    foreach ($key in 'toolOff', 'toolOn', 'wholeOff', 'wholeOn') { Write-Host ('  rounds, {0}: {1}' -f $key, (@($took[$key] | ForEach-Object { $_.ToString('F2') }) -join ', ')) }
+    foreach ($kind in 'tool', 'whole') {
+      $offCpu = & $mid "${kind}Off" 'cpu'; $onCpu = & $mid "${kind}On" 'cpu'
+      Write-Host ('  {0}, processor seconds: {1:F2} off, {2:F2} on, {3:+0.0;-0.0} %' -f $kind, $offCpu, $onCpu, (100 * ($onCpu / $offCpu - 1)))
+      foreach ($side in 'Off', 'On') { Write-Host ('  {0}{1}, wall (processor) by round: {2}' -f $kind, $side, (@($took["$kind$side"] | ForEach-Object { '{0:F2} ({1:F2})' -f $_.wall, $_.cpu }) -join ', ')) }
+    }
     $over = $b -gt 1.1 * $a
   } finally { Remove-Item -Recurse -Force -LiteralPath $root -ErrorAction SilentlyContinue }
   if ($over) { Write-Host 'over the figure' -ForegroundColor Red; exit 1 }
