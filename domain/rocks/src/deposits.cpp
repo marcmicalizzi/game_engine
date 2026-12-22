@@ -103,17 +103,22 @@ i64 floor_mod(i64 a, i64 b) {
   const i64 r = a % b;
   return r < 0 ? r + b : r;
 }
-// The plan's f64 values on the patch mesh's diagonal, at world millimetres inside the window.
-f64 plan_sample(const DepositPlan& p, const Vector<f64>& values, i64 x_mm, i64 z_mm) {
+// The plan's f64 values on the patch mesh's diagonal, at world millimetres inside the window. The
+// place is counted in samples from the region's corner, `from`, and not from the window's (G192):
+// the fraction between two samples is then rounded alike in every window that holds them.
+f64 plan_sample(const DepositPlan& p, const DepositWindow& from, const Vector<f64>& values,
+                i64 x_mm, i64 z_mm) {
   const f64 s = static_cast<f64>(p.spacing_mm);
-  const f64 fx =
-      std::clamp(static_cast<f64>(x_mm - p.x_mm) / s, 0.0, static_cast<f64>(p.width - 1));
-  const f64 fz =
-      std::clamp(static_cast<f64>(z_mm - p.z_mm) / s, 0.0, static_cast<f64>(p.depth - 1));
-  const u32 ix = std::min(static_cast<u32>(fx), p.width - 2);
-  const u32 iz = std::min(static_cast<u32>(fz), p.depth - 2);
+  const u32 ox = static_cast<u32>((p.x_mm - from.x0) / p.spacing_mm);
+  const u32 oz = static_cast<u32>((p.z_mm - from.z0) / p.spacing_mm);
+  const f64 fx = std::clamp(static_cast<f64>(x_mm - from.x0) / s, static_cast<f64>(ox),
+                            static_cast<f64>(ox + p.width - 1));
+  const f64 fz = std::clamp(static_cast<f64>(z_mm - from.z0) / s, static_cast<f64>(oz),
+                            static_cast<f64>(oz + p.depth - 1));
+  const u32 ix = std::min(static_cast<u32>(fx), ox + p.width - 2);
+  const u32 iz = std::min(static_cast<u32>(fz), oz + p.depth - 2);
   const f64 u = fx - ix, v = fz - iz;
-  const u32 a = iz * p.width + ix;
+  const u32 a = (iz - oz) * p.width + (ix - ox);
   if (u + v <= 1.0) return values[a] * (1.0 - u - v) + values[a + 1] * u + values[a + p.width] * v;
   return values[a + 1] * (1.0 - v) + values[a + p.width] * (1.0 - u) +
          values[a + p.width + 1] * (u + v - 1.0);
@@ -1036,6 +1041,10 @@ bool plan_window(const DepositLayer& p, const gfx::FormationParams& formation,
     const f64 decay = wide(p.block_decay_m);
     const i64 end_x = world_x(n - 1), end_z = world_z(n - 1);
     const i64 half_step = std::max<i64>(1, spacing / 2);
+    const DepositWindow& from_corner = region != nullptr ? *region : over;
+    auto top_at = [&](i64 x_mm, i64 z_mm) {
+      return plan_sample(plan, from_corner, top, x_mm, z_mm);
+    };
     for (u32 i = 0; i < n; ++i) {
       const i64 cx = world_x(i), cz = world_z(i);
       if (seed_of[i] == ~0u || floor_mod(cx, lattice) != 0 || floor_mod(cz, lattice) != 0) continue;
@@ -1051,14 +1060,10 @@ bool plan_window(const DepositLayer& p, const gfx::FormationParams& formation,
         const f64 yaw = rng.range(0, 2 * k_pi), age = rng.unit();
         const u64 block_seed = rng.next();
         if (x < plan.x_mm || z < plan.z_mm || x > end_x || z > end_z) continue;
-        const f64 y = plan_sample(plan, top, x, z);
+        const f64 y = top_at(x, z);
         const f64 e = static_cast<f64>(half_step) / 1000.0;
-        const f64 sx =
-            (plan_sample(plan, top, x + half_step, z) - plan_sample(plan, top, x - half_step, z)) /
-            (2.0 * e);
-        const f64 sz =
-            (plan_sample(plan, top, x, z + half_step) - plan_sample(plan, top, x, z - half_step)) /
-            (2.0 * e);
+        const f64 sx = (top_at(x + half_step, z) - top_at(x - half_step, z)) / (2.0 * e);
+        const f64 sz = (top_at(x, z + half_step) - top_at(x, z - half_step)) / (2.0 * e);
         // A block that could not stop there is not there: no block on a top past the repose. A
         // talus at the repose angle holds blocks; the slack is the sampled facets'.
         if (sx * sx + sz * sz > k_rest_slack * repose * repose) continue;
@@ -1158,8 +1163,11 @@ bool deposit_cells(const DepositLayer& p, DepositCells& out, std::string& error)
   if (cells.cell_mm < 2 * cells.spacing_mm || cells.cell_mm % cells.spacing_mm != 0 ||
       cells.apron_mm % cells.spacing_mm != 0)
     return fail(error, "cell_m/apron_m (whole spacings, a cell at least two)");
-  // A pile reaches `runout_m` from its apex, so one nearer than the apron is wholly planned.
-  if (p.apron_m < p.runout_m) return fail(error, "apron_m (at least runout_m)");
+  // A pile reaches `runout_m` either side of its apex, so one that reaches the cell covers ground
+  // up to twice that from it, and is judged (its cut, its drape) on the bare samples a spacing
+  // past. With less, its far side is outside the window and its sorting and its place may differ.
+  if (cells.apron_mm < 2 * scene_gen::nearest_mm(wide(p.runout_m)) + cells.spacing_mm)
+    return fail(error, "apron_m (at least twice runout_m, and a spacing_m)");
   // A flow that comes in over the window's edge crosses an apron of samples before the cell, each
   // of them adding its own area, so with this the channel test answers as the whole region's does.
   if (wide(p.channel_area_m2) > wide(p.apron_m) * wide(p.spacing_m))

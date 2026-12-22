@@ -19,7 +19,10 @@ using namespace engine::rocks;
 namespace {
 // A stack 12 m high with 63-degree sides standing on the corner of four 32 m cells (64, 32), on a
 // floor that drains along z = 20 m toward -x: piles, blocks and a channel's sediment all cross the
-// cells' edges, and everything that feeds one of them is inside 48 m of it.
+// cells' edges. Its faces and feet are at x 54 to 75 m and its piles and blocks within some 25 m of
+// them, so only the cells at x 32 to 64 and 64 to 96 hold any, and with 48 m of apron those two see
+// x 0 to 111 and 16 to 143 over the region's whole depth: all that any pile or block depends on.
+// The other cells hold the floor and its channel.
 f64 stack(const void*, i64 x_mm, i64 z_mm) noexcept {
   const f64 x = static_cast<f64>(x_mm) / 1000.0, z = static_cast<f64>(z_mm) / 1000.0;
   const f64 d = std::max(std::abs(x - 64.0), std::abs(z - 32.0));
@@ -48,6 +51,7 @@ DepositLayer stack_layer() {
   p.blocks_per_100m2 = 40;
   p.far_rings = 3;
   p.near_rings = 1;
+  p.runout_m = 20;  // past where any of its piles meets the floor, and under half the apron
   p.cell_m = 32;
   p.apron_m = 48;
   return p;
@@ -55,7 +59,7 @@ DepositLayer stack_layer() {
 DepositLayer mountain_layer() {
   DepositLayer p = stack_layer();
   p.supply_m = .1f;
-  p.runout_m = 24;
+  p.runout_m = 15;  // the pile at its foot is some 5 m high and reaches about 8
   p.sediment_depth_m = 0;
   p.blocks_per_100m2 = 0;
   p.apron_m = 64;
@@ -167,6 +171,21 @@ TEST_CASE("deposits tiled: the cells together are the region's plan, every sampl
   const Tiled tiled = tiled_of(p, g);
   CHECK(tiled.cells.columns == 5);
   CHECK(tiled.cells.rows == 2);
+  // What the equality rests on, checked before it: a cell that has a pile sees every pile of the
+  // region whole. One that did not could differ rightly (rocks.md, "A layer that tiles itself").
+  for (u32 row = 0; row < tiled.cells.rows; ++row)
+    for (u32 column = 0; column < tiled.cells.columns; ++column) {
+      if (tiled.plans[row * tiled.cells.columns + column].piles.empty()) continue;
+      const DepositWindow seen = tiled.cells.window(column, row);
+      const DepositWindow& all = tiled.cells.region;
+      for (const auto& pile : whole.piles) {
+        const i64 reach = static_cast<i64>(pile.reach_m * 1000.0) + 1;
+        REQUIRE(std::max(all.x0, pile.x_mm - reach) >= seen.x0);
+        REQUIRE(std::min(all.x1, pile.x_mm + reach) <= seen.x1);
+        REQUIRE(std::max(all.z0, pile.z_mm - reach) >= seen.z0);
+        REQUIRE(std::min(all.z1, pile.z_mm + reach) <= seen.z1);
+      }
+    }
   const Differs d = against(tiled, whole);
   CHECK(d.samples == whole.ground.size());
   CHECK(d.differ == 0);
@@ -196,7 +215,8 @@ TEST_CASE("deposits tiled: the cells together are the region's plan, every sampl
   CHECK(with_blocks >= 4);
   CHECK(piles == whole.piles.size());
   CHECK(blocks == whole.blocks.size());
-  // Each cell's blocks are the whole plan's, in its order.
+  // Each cell's blocks are the whole plan's, in its order and to the bit: their heights are read at
+  // a place counted from the region's corner, whichever window reads them.
   for (u32 row = 0; row < tiled.cells.rows; ++row)
     for (u32 column = 0; column < tiled.cells.columns; ++column) {
       const DepositPlan& plan = tiled.plans[row * tiled.cells.columns + column];
@@ -205,10 +225,12 @@ TEST_CASE("deposits tiled: the cells together are the region's plan, every sampl
         if (tiled.cells.column_of(b.x_mm) != column || tiled.cells.row_of(b.z_mm) != row) continue;
         REQUIRE(k < plan.blocks.size());
         const DepositPlanBlock& own = plan.blocks[k++];
-        differ += own.x_mm != b.x_mm || own.z_mm != b.z_mm || own.seed != b.seed ||
-                          std::abs(own.y_m - b.y_m) > 1e-9
-                      ? 1u
-                      : 0u;
+        const bool same = own.x_mm == b.x_mm && own.z_mm == b.z_mm && own.seed == b.seed &&
+                          own.y_m == b.y_m && own.slope[0] == b.slope[0] &&
+                          own.slope[1] == b.slope[1] && own.half[0] == b.half[0] &&
+                          own.half[1] == b.half[1] && own.half[2] == b.half[2] &&
+                          own.yaw == b.yaw && own.buried == b.buried && own.type == b.type;
+        differ += same ? 0u : 1u;
       }
       CHECK(k == plan.blocks.size());
       CHECK(differ == 0);
@@ -233,10 +255,10 @@ TEST_CASE("deposits tiled: an apron shorter than the face is seen, one as long i
   const Differs same = against(held, whole);
   CHECK(same.differ == 0);
   CHECK(held.open_feet == 0);
-  p.apron_m = 24;
+  p.apron_m = 32;  // the cell the talus lies in sees 31 m of the face's 60
   const Tiled cut = tiled_of(p, g);
   const Differs short_apron = against(cut, whole);
-  MESSAGE("an apron of 24 m under a face of 60: ", short_apron.differ, " of ", short_apron.samples,
+  MESSAGE("an apron of 32 m under a face of 60: ", short_apron.differ, " of ", short_apron.samples,
           " samples differ, by up to ", short_apron.thickness_m, " m, and ", cut.open_feet,
           " feet are reported fed over a window's edge");
   CHECK(short_apron.differ > 0);
@@ -252,7 +274,7 @@ TEST_CASE("deposits tiled: two patches either side of a cell's edge share its sa
   test::TempDir scratch;
   const std::string dir = scratch.path();
   DepositLayer p = mountain_layer();
-  p.apron_m = 24;
+  p.apron_m = 32;
   const Opened tiled(dir, ground_of(&mountainside), p);
   // Every patch by the world millimetre of its corner.
   struct Patch {
@@ -479,8 +501,10 @@ TEST_CASE("deposits tiled: a layer that cannot be tiled is refused when it opens
   p.cell_m = 40;  // whole spacings, not whole tiles
   CHECK(refusal(p).find("tile_size") != std::string::npos);
   p = stack_layer();
-  p.apron_m = 32;  // under the default run-out, 40 m
+  p.apron_m = 40;  // twice the run-out, and not the spacing past it
   CHECK(refusal(p).find("runout_m") != std::string::npos);
+  p.apron_m = 41;
+  CHECK(refusal(p) == "opened");
   p = stack_layer();
   p.channel_area_m2 = 100;  // a flow could reach a cell from past its window and be missed
   CHECK(refusal(p).find("channel_area_m2") != std::string::npos);

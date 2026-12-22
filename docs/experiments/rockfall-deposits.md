@@ -396,10 +396,10 @@ page already grounds.
 
 | What a sample's deposit depends on | How far it reaches | What the cell does |
 |---|---|---|
-| The pile's own run-out | `runout_m`, 40 m by default | refuses an apron under it |
+| The pile's own run-out | `runout_m`, 40 m by default, either side of its apex: a pile that reaches the cell may cover ground at twice that from it, its sorting is by its farthest sample and its place is judged on its whole rim | refuses an apron under twice the run-out and a spacing |
 | The face that feeds the pile | the face's width in plan: a wall at 63 degrees and 20 m high, 10 m; a mountainside at 55 degrees and 300 m high, 210 m | `apron_m`, 128 m by default; a longer face is counted and warned of |
 | The channel threshold | a catchment, without limit | compares against the threshold only, and an apron of samples passes it: 128 m² of flow at a metre against `channel_area_m2` 24 |
-| Piles side by side, sharing volume | the along-wall kernel's, a pile's reach at a time, fading | nothing: a difference inside the cell, none at its edge |
+| Piles side by side, sharing volume | the along-wall kernel's, a pile's reach at a time, 16 times a round and for up to 32 rounds; a pile moved or refused there changes its neighbours' | nothing: no finite apron holds an unbroken wall, so a difference inside the cell, none at its edge |
 | Shed blocks | to 1,000 m, their chance falling as `exp(-d / block_decay_m)` | nothing: a block from a face past the window is missing |
 
 **What was traded.** A fixed apron was taken over following each fall line to its crest, which would

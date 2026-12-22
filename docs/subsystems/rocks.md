@@ -1761,23 +1761,21 @@ kept for its own samples. `open` checks the fields and plans nothing.
 |---|---|---|
 | A sample | is one cell's, the shared borders of patches too | two patches either side of a cell's edge read one value there, however wrong the apron: no seam opens |
 | A pile, a shed block | is the cell's its foot, or its centre, stands in | counted once |
-| Run-out | `apron_m` at least `runout_m`, or refused | a pile that reaches the cell is planned whole |
+| Run-out | `apron_m` at least twice `runout_m` and a spacing, or refused | a pile reaches `runout_m` either side of its apex, so every sample one that reaches the cell can cover is in the window, and the bare one past it |
 | Drainage | `channel_area_m2` at most `apron_m` times `spacing_m`, or refused | a flow from past the window has crossed an apron of samples, so it is a channel in both plans or in neither |
 | A face | has to fit in the apron, crest to foot | not refused, since only the ground says it: a pile near the cell whose fall lines came in over the window's edge is counted (`DepositCellReport::open_feet`) and the log warns with the place |
 | The rest | `cell_m` whole tiles and spacings, at most 65,536 cells, a window within `max_samples` | the open's refusals, by name |
 
-**Where every face that feeds a cell fits its window, the cell is the region's plan bit for bit**
-(`deposits tiled: the cells together are the region's plan, every sample once`), and a tile hands
-the same recipes under the same names in any order and on any threads. Two things reach further and
-only fade: piles side by side along an endless wall share their volume through a kernel that spans
-several run-outs, and a shed block's chance falls with its distance. There a cell differs a little
-from the whole, never from its neighbour at their edge.
+**Always**: a cell is a function of its own window, so a tile hands the same recipes under the same
+names in any order and on any threads, and two cells never part at their edge. **It is the region's
+plan bit for bit only where all its deposits depend on lies in its window** (`deposits tiled: the
+cells together are the region's plan, every sample once`). No apron promises that of every ground:
+piles along an unbroken wall share supply from each to the next, a pile moved or refused changes its
+neighbours', and a shed block may come 1,000 m. There a cell's piles may differ from the whole's.
 
-**Choosing the two.** The apron is the tallest face's width in plan, crest to foot, and at least the
-run-out. A window is `(cell_m + 2 apron_m)` across, so the ground planned is `(1 + 2 apron_m /
-cell_m)²` of the region: four times with 256 m cells and 128 m aprons, whose window at a metre is
-512 samples square, the default `max_samples` to the sample. A finer `spacing_m` wants smaller cells
-or a higher `max_samples`.
+**Choosing the two.** The apron is the tallest face's width in plan, crest to foot, plus the
+run-out. The ground planned is `(1 + 2 apron_m / cell_m)²` of the region, four times with 256 m
+cells and 128 m aprons; at a metre that window is the default `max_samples` to the sample.
 
 **What it holds and when it works.** A cell is 28 bytes a sample; an entry keeps
 `rocks.deposits.resident_samples` of them (4,194,304, about 117 MB) and lets go the ones asked for

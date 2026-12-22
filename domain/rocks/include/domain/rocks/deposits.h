@@ -160,10 +160,13 @@ struct DepositCellReport {
 // host refuses the layer when it opens and not when a tile asks. False with the sentence.
 bool deposit_cells(const DepositLayer& layer, DepositCells& out, std::string& error);
 // One cell's plan: its window planned as `plan_deposits` plans a region, cut to the cell's own
-// samples. `piles` and `refused` are those whose foot is the cell's, `blocks` those whose centre
-// is, each in the whole plan's order; a pile's `source` is ~0u when its apex is another cell's;
-// `moved`, `rounds` and `worst_cut_m` are the window's, and `drainage_m2` is what the window's own
-// samples drain: right about the layer's channel threshold, not a catchment's area.
+// samples. A function of the window, so of nothing planned before it; the region's own plan bit for
+// bit where all that the cell's deposits depend on (their faces, the piles that share supply or
+// ground with theirs, their blocks' sources) lies in the window. `piles` and `refused` are those
+// whose foot is the cell's, `blocks` those whose centre is, each in the whole plan's order; a
+// pile's `source` is ~0u when its apex is another cell's; `moved`, `rounds` and `worst_cut_m` are
+// the window's, and `drainage_m2` is what the window's own samples drain: right about the layer's
+// channel threshold, not a catchment's area.
 bool plan_deposits_cell(const DepositLayer& layer, const scene_gen::Ground& ground,
                         const DepositCells& cells, u32 column, u32 row, DepositPlan& out,
                         DepositCellReport& report, std::string& error,

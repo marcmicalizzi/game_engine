@@ -743,8 +743,9 @@ struct DepositLayer @version(6) @additive(3, 4, 5, 6) {
   /// the world's lattice, metres: a whole number of the host's tiles, 0..4096. 0: the region is one
   /// plan. With cells `max_samples` bounds one cell's window and not the region.
   cell_m: f32 = 0.0 @unit(m) @since(6)
-  /// How far past its cell a window is planned, metres, 1..1024, whole spacings: at least
-  /// `runout_m`, at least `channel_area_m2` over `spacing_m`, and at least the horizontal run of
-  /// the tallest face, or a foot is fed a part of its face (the log then says how many).
+  /// How far past its cell a window is planned, metres, 1..1024, whole spacings: at least twice
+  /// `runout_m` and a spacing, and at least `channel_area_m2` over `spacing_m`, or refused; and it
+  /// should be `runout_m` more than the horizontal run of the tallest face, or a foot may be fed a
+  /// part of its face (the log then says how many).
   apron_m: f32 = 128.0 @unit(m) @since(6)
 }
