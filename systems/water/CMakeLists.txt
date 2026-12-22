@@ -47,6 +47,8 @@ engine_module_tests(NAME water PARTS 5
           # W172: the surface over a channel's clasts, its limits and its packing, and on a GPU
           # a riffle 12 cm deep over flat ground with and without them.
           tests/channel_relief_tests.cpp
+          # W387: that surface's wave held to a flume's table, behind its switch; a probe on a GPU.
+          tests/channel_flume_tests.cpp
           # W188: a harbour's outline of any shape, as a polygon and as a fill bounded by one.
           tests/outline_tests.cpp
           # W192: a live body drawn by every rasterizer and the ray path, which agree.
@@ -87,7 +89,8 @@ if(TARGET engine_water_tests)
                                                         ${CMAKE_SOURCE_DIR}/systems/renderer/tests)
 endif()
 # W172: water.slang's waves over the clasts, read back from a compute probe and held to their
-# double mirror in channel.h (channel_relief_tests.cpp; tests/shaders/clast_probe.slang).
+# double mirror in channel.h (channel_relief_tests.cpp and W387's channel_flume_tests.cpp;
+# tests/shaders/clast_probe.slang).
 engine_shaders(NAME water_tests SOURCES tests/shaders/clast_probe.slang)
 if(TARGET engine_water_tests AND TARGET engine_shaders_water_tests)
   target_link_libraries(engine_water_tests PRIVATE engine_shaders_water_tests)

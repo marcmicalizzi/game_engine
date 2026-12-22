@@ -8,6 +8,7 @@
 #include <domain/gfx/visibility_resolve.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/view_set.h>
+#include <systems/renderer/water_channel_flume.h>
 #include <systems/renderer/water_reach.h>
 #include <systems/renderer/water_reflect.h>
 #include <systems/renderer/water_refract.h>
@@ -251,6 +252,8 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
           // R330: the same, where the scene holds the table.
           water_wet_reach_specialize_class(folded.specialization, scene_->water_reach().width != 0u,
                                            c);
+          // W387: the choice's switch for the baked channels' wave, on the water classes alone.
+          water_channel_flume_specialize_class(folded.specialization, c);
         }
         if (!gfx::create_graphics_pipeline(device, folded, pipelines_.resolve_class_folded[f][c],
                                            error)) {

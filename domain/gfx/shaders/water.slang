@@ -2796,6 +2796,65 @@ float water_channel_clast_height(float k, float sigma, float grain, float depth,
          water_channel_clast_fade(speed);
 }
 
+// **The wave that stands, held to a flume's table** (W387, `renderer.water.channel_flume`, off;
+// docs/experiments/stream-stationary-wave.md has the thirteen runs, the sources and what is the
+// engine's own; water::channel_wave_speed, channel_flume_share, channel_flume_height_m and
+// channel_flume_lobe mirror the four functions in double). Read by `water_channel_clast_relief` and
+// by the lobe's fold after it, and by nothing while it is false.
+[vk::constant_id(387)] const bool k_water_channel_flume = false;  // gfx::k_spec_water_channel_flume
+// The measured waves stand at 0.95 of the speed the surface runs at.
+static const float k_channel_flume_current = 0.95;
+// The surface's Froude number the table ends at, over the surface's factor: a mean's.
+static const float k_channel_flume_froude_end = 0.68 / k_channel_surface_factor;
+// The surface's Froude numbers between which the waves appear: none at 0.30, whole at 0.41.
+static const float k_channel_flume_froude_from = 0.30;
+static const float k_channel_flume_froude_full = 0.41;
+// The surface's whole rms slope, and the share of its variance that stands along the flow.
+static const float k_channel_flume_slope = 0.048;
+static const float k_channel_flume_standing = 0.47;
+
+// The uniform current whose stationary wave is the one drawn, from the vertical's mean `mean`: 0.95
+// of the surface's speed up to the end of the table, easing to the mean itself by the Froude number
+// the standing waves' window opens at. So a wave short against the depth takes its length from the
+// water it runs in, a long one from the whole column's, and the pole stays at a mean Froude number
+// of 1 (W172). It rises with the mean everywhere.
+float water_channel_wave_speed(float mean, float depth) {
+  const float froude = mean / sqrt(k_water_g * max(depth, k_channel_depth_min));
+  const float t = saturate((froude - k_channel_flume_froude_end) /
+                           (k_channel_wave_froude_lo - k_channel_flume_froude_end));
+  return mean * lerp(k_channel_flume_current * k_channel_surface_factor, 1.0, t);
+}
+
+// How much of the flume's slope stands at this vertical, [0, 1]: nothing where no wave stands (the
+// fade over the cut, at the wave's own current), rising between the two Froude numbers.
+float water_channel_flume_share(float mean, float depth) {
+  const float froude = k_channel_surface_factor * mean /
+                       sqrt(k_water_g * max(depth, k_channel_depth_min));
+  return saturate((froude - k_channel_flume_froude_from) /
+                  (k_channel_flume_froude_full - k_channel_flume_froude_from)) *
+         water_channel_clast_fade(water_channel_wave_speed(mean, depth));
+}
+
+// The height drawn at `k`, metres: the bed's own wave, and never less than the flume's standing
+// part, whose cause is not known. The larger and not the sum, since the flume's surface was
+// measured over a bed of its own.
+float water_channel_flume_height(float k, float sigma, float grain, float depth, float mean) {
+  const float bed =
+      water_channel_clast_height(k, sigma, grain, depth, water_channel_wave_speed(mean, depth));
+  const float peak = k_channel_flume_slope * sqrt(2.0 * k_channel_flume_standing) *
+                     water_channel_flume_share(mean, depth);
+  return max(bed, min(peak / k, k_channel_relief_depth_share * max(depth, 0.0)));
+}
+
+// The slope variance the lobe takes beside that wave: what the flume's surface has and the wave
+// drawn, (a k)^2 / 2, does not. The moving part, which is not drawn moving; none where the bed's
+// own wave is the steeper.
+float water_channel_flume_lobe(float k, float height, float depth, float mean) {
+  const float rms = k_channel_flume_slope * water_channel_flume_share(mean, depth);
+  const float peak = height * k;
+  return max(rms * rms - 0.5 * peak * peak, 0.0);
+}
+
 // One lattice of the crests' envelope: the gradient noise at cells 2^level metres, its seed and
 // offset functions of the level, so the coarse lattice of one octave is the fine lattice of the
 // next and the envelope is continuous where three wavelengths cross a power of two.
@@ -2826,13 +2885,22 @@ float water_channel_clast_lattice(float2 p, float level, uint seed) {
 float2 water_channel_clast_relief(float2 p, float3 gradient, float tau, float bed_sigma,
                                   float bed_grain, float depth, float speed, float section_speed,
                                   float weight, float footprint, uint seed, inout float lost) {
-  const float k0 = water_channel_stationary_k(speed, depth);
+  float current = speed;  // W387: the flume's current in place of the mean, behind its switch
+  if (k_water_channel_flume) current = water_channel_wave_speed(speed, depth);
+  const float k0 = water_channel_stationary_k(current, depth);
   const float gl = length(gradient.xz);
   if (!(k0 > 0.0) || !(gl > 1e-6) || !(section_speed > 1e-3) || !(weight > 0.0))
     return float2(0.0, 0.0);
   const float agree = 1.0 - smoothstep(0.25, 0.5, abs(gl * section_speed - 1.0));
-  const float a = water_channel_clast_height(k0, bed_sigma, bed_grain, depth, speed) * agree;
+  float height = 0.0;
+  if (k_water_channel_flume)
+    height = water_channel_flume_height(k0, bed_sigma, bed_grain, depth, speed);
+  else
+    height = water_channel_clast_height(k0, bed_sigma, bed_grain, depth, speed);
+  const float a = height * agree;
   if (!(a > 0.0)) return float2(0.0, 0.0);
+  if (k_water_channel_flume)
+    lost += water_channel_flume_lobe(k0, height, depth, speed) * (agree * agree * weight * weight);
   const float2 along = gradient.xz / gl;
   // The envelope: z of rms sqrt((1 - w)^2 + w^2) in the noise's own rms, e = 0.5 + 0.3 z.
   const float j = log2(3.0 * k_water_two_pi / k0);
@@ -3015,14 +3083,26 @@ WaterChannelSurface water_channel_surface(WaterChannelFlow f, float3 p, float3 g
   // depth and its vertical's mean speed (the theory's current is uniform; the mean is what a long
   // wave feels and puts the pole at the vertical's Froude number of 1), so a riffle is broken and
   // a pool and still water are not; giving way to the standing waves where their window is open.
+  const float detail_lost = lost;
   if (bed_sigma > 0.0 && bed_grain > 0.0)
     slope += water_channel_clast_relief(p.xz, f.gradient, tau, bed_sigma, bed_grain, dl, mean,
                                         section_speed,
                                         1.0 - water_channel_standing_window(section_froude),
                                         footprint, seed, lost);
+  // W387, behind its switch: the relief's part of `lost` is the lobe's as a variance
+  // (`water_roughness`, alpha'^2 = alpha^2 + sigma^2), so the wave drawn, the wave faded and the
+  // moving part share the flume's one. The detail's part keeps the rule below, which adds an rms
+  // slope to a roughness whose square is the lobe's.
+  float relief_lost = 0.0;
+  if (k_water_channel_flume) {
+    relief_lost = max(lost - detail_lost, 0.0);
+    lost = detail_lost;
+  }
   c.normal = normalize(geometric - float3(slope.x, 0.0, slope.y));
   // The faded detail as roughness (its slope's rms), and the rapids' roughness.
   c.roughness = min(roughness + sqrt(lost) + 0.25 * calm * clamp(c.froude / 2.0, 0.0, 1.0), 1.0);
+  if (k_water_channel_flume && relief_lost > 0.0)
+    c.roughness = water_roughness(c.roughness, relief_lost);
   // **The top tier** (W139): white where the air goes in, a layer lit as bubbly water, in place of
   // both rules below (which are the low tier's).
   if (tier != 0u) {

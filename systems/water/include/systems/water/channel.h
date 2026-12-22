@@ -239,6 +239,27 @@ f64 channel_clast_fade(f64 speed) noexcept;
 // The height drawn: the amplitude times the fade.
 f64 channel_clast_height_m(f64 wavenumber, f64 sigma_m, f64 grain_m, f64 depth_m,
                            f64 speed) noexcept;
+// **The same wave held to a flume's table** (W387; water.slang's `water_channel_wave_speed`,
+// `water_channel_flume_share`, `water_channel_flume_height` and `water_channel_flume_lobe`, which
+// these mirror; drawn only with `renderer.water.channel_flume` on;
+// docs/experiments/stream-stationary-wave.md has the runs, the sources and which of these numbers
+// are the engine's own). `mean` is the vertical's mean speed, as the draw has it.
+inline constexpr f64 k_channel_flume_current = 0.95;       // of the surface's speed
+inline constexpr f64 k_channel_flume_froude_from = 0.30;   // the surface's: no wave of the flume's
+inline constexpr f64 k_channel_flume_froude_full = 0.41;   // the surface's: the whole slope
+inline constexpr f64 k_channel_flume_froude_last = 0.68;   // the surface's: the table's end
+inline constexpr f64 k_channel_flume_slope = 0.048;        // the whole surface's rms slope
+inline constexpr f64 k_channel_flume_standing = 0.47;      // the variance's share that stands
+// The uniform current whose stationary wave is drawn: 0.95 of the surface's speed to the table's
+// end, easing to the mean by the Froude number the standing waves' window opens at.
+f64 channel_wave_speed(f64 mean, f64 depth_m) noexcept;
+// How much of the flume's slope stands there, [0, 1].
+f64 channel_flume_share(f64 mean, f64 depth_m) noexcept;
+// The height drawn, metres: the larger of the bed's own wave and the flume's standing part.
+f64 channel_flume_height_m(f64 wavenumber, f64 sigma_m, f64 grain_m, f64 depth_m,
+                           f64 mean) noexcept;
+// The slope variance the lobe takes beside a wave of that height, so that the two are the flume's.
+f64 channel_flume_lobe(f64 wavenumber, f64 height_m, f64 depth_m, f64 mean) noexcept;
 // **A station's numbers describe the water that carries its discharge, not all the water at its
 // level** (W144; need 149's blotches on a slow pool; steep-streams.md, "The white's inputs per
 // vertex"). A station's speed, Froude number and fall are its conveying section's: a top width of

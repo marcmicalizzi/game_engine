@@ -45,6 +45,8 @@ engine_module(NAME renderer LAYER systems
           src/water_refract.cpp src/surface_reflect.cpp src/reflect_far.cpp
           # R330: the wet ground's reach table, built as a scene's shore records are uploaded.
           src/water_reach.cpp
+          # W387: the baked channels' wave held to a flume's table, a switch on the water modules.
+          src/water_channel_flume.cpp
           src/scene_ground_plan.cpp src/sway_forms.cpp src/source_images.cpp
           src/resolve_classes.cpp src/early_pipelines.cpp src/temporal_change.cpp src/texture_feedback.cpp
           src/exposure_pass.cpp

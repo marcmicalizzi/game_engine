@@ -876,6 +876,12 @@ inline WaterChannelBed water_channel_bed(f32 bed_sigma_m, f32 bed_grain_m,
   }
   return bed;
 }
+// **The wave over the clasts held to a flume's table** (W387; water.md, "The surface over the
+// clasts"; `renderer.water.channel_flume`, off). The specialization constant water.slang's
+// `k_water_channel_flume` is, declared by every water module of the resolve and read only where a
+// channel has clasts: 1 where the switch is on. Unset, it is false, and a pipeline made without it
+// is the one made before W387.
+inline constexpr u32 k_spec_water_channel_flume = 387u;
 
 // `k_material_water_plunge`: the water body has **falls landing in it** (docs/subsystems/water.md,
 // "The plunge"; roadmap S98): the entry after its next one — after the spectrum's
