@@ -285,6 +285,11 @@ engine_shaders(NAME renderer_tests SOURCES tests/shaders/terrain_full_reads.slan
 if(TARGET engine_renderer_tests AND TARGET engine_shaders_renderer_tests)
   target_link_libraries(engine_renderer_tests PRIVATE engine_shaders_renderer_tests)
 endif()
+# R224: the resolve's measurement module (domain/gfx's gfx_tests set), which gi_cache_tests.cpp puts
+# in the drawn module's place to hold the count of the bounce's read. A test binary only.
+if(TARGET engine_renderer_tests AND TARGET engine_shaders_gfx_tests)
+  target_link_libraries(engine_renderer_tests PRIVATE engine_shaders_gfx_tests)
+endif()
 # What posing the trees costs on the frame's thread and on the poser's pool (flora_poser.h).
 engine_module_bench(NAME renderer SOURCES bench/flora_bench.cpp bench/scene_read_bench.cpp
                                           bench/authored_params_bench.cpp bench/lamps_bench.cpp)

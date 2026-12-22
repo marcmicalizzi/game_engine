@@ -333,6 +333,52 @@ struct GiLevelRead {
   f32 lum2 = 0.0f;
   f32 cell_noise = 0.0f;
 };
+
+// **R224's count: what one pixel's read did** (docs/experiments/gi-cache-read.md, "R224: a pixel's
+// read counted"). Written by one measurement module alone, under
+// `k_resolve_diagnose_read_count` (visibility_resolve.h), as a 24-bit word in the pixel's colour:
+// red its low byte, green the next, blue the high one. `probes` are the buckets looked up and
+// `hits` those that held the cell's key; `first` and `second` are the levels read one after another
+// on the normal's own face and on the next one near a face's edge; `empty` the levels, of either
+// face, where no probe hit. A level that hit is two dependent reads and an empty one is one. A word
+// of 0 is a pixel that read nothing. A sum past its field is written as the field's largest value,
+// so a value at its cap is a floor; the walk's own limits stay under every cap (below).
+inline constexpr u32 k_gi_count_hits_shift = 7;
+inline constexpr u32 k_gi_count_first_shift = 14;
+inline constexpr u32 k_gi_count_second_shift = 17;
+inline constexpr u32 k_gi_count_empty_shift = 20;
+inline constexpr u32 k_gi_count_probes_cap = 127;  // the hits' too
+inline constexpr u32 k_gi_count_levels_cap = 7;    // a face's
+inline constexpr u32 k_gi_count_empty_cap = 15;
+static_assert(2 * k_gi_ladder * 8 < k_gi_count_probes_cap && k_gi_ladder < k_gi_count_levels_cap &&
+                  2 * k_gi_ladder < k_gi_count_empty_cap,
+              "two faces of a whole ladder, eight corners a level, stay under every cap");
+struct GiReadCount {
+  u32 probes = 0;
+  u32 hits = 0;
+  u32 first = 0;
+  u32 second = 0;
+  u32 empty = 0;
+  constexpr u32 faces() const noexcept { return (first != 0 ? 1u : 0u) + (second != 0 ? 1u : 0u); }
+  constexpr u32 levels() const noexcept { return first + second; }
+  // The dependent reads one after another as the program runs, the second face after the first.
+  constexpr u32 trips() const noexcept { return 2 * levels() - empty; }
+  constexpr bool capped() const noexcept {
+    return probes == k_gi_count_probes_cap || hits == k_gi_count_probes_cap ||
+           first == k_gi_count_levels_cap || second == k_gi_count_levels_cap ||
+           empty == k_gi_count_empty_cap;
+  }
+};
+constexpr GiReadCount gi_read_count_of(u8 r, u8 g, u8 b) noexcept {
+  const u32 word = u32{r} | (u32{g} << 8) | (u32{b} << 16);
+  GiReadCount out;
+  out.probes = word & k_gi_count_probes_cap;
+  out.hits = (word >> k_gi_count_hits_shift) & k_gi_count_probes_cap;
+  out.first = (word >> k_gi_count_first_shift) & k_gi_count_levels_cap;
+  out.second = (word >> k_gi_count_second_shift) & k_gi_count_levels_cap;
+  out.empty = (word >> k_gi_count_empty_shift) & k_gi_count_empty_cap;
+  return out;
+}
 //
 // **Stage 6: what a difference between two levels shows** (renderer.md, "Indirect light", "Stage
 // 6"). The count's rule alone treats a level under `confident` samples as if nothing were known of
