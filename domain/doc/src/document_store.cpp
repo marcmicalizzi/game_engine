@@ -252,7 +252,7 @@ LayerIndex index_to_hold(const Layer& layer, const UnloadedTiles& unloaded) {
 // are sorted, so the answer is a binary search of the tile the record stands in now, which is
 // where it was filed unless the commit moved or made it; only then is every list searched, and a
 // save with enough of those to cost more than a pass over the index makes the map once, for
-// itself (`WasFiled`).
+// itself (`plan_partitioned_changes`).
 
 bool lists(const Vector<ObjectId>& ids, ObjectId id) {
   return std::binary_search(ids.begin(), ids.end(), id);

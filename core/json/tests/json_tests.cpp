@@ -90,6 +90,29 @@ TEST_CASE("JsonValue: arrays and objects") {
   CHECK(moved.find("alpha")->as_int() == 3);
 }
 
+TEST_CASE("JsonValue: capacity is what the value's own block has room for") {
+  CHECK(JsonValue().capacity() == 0);
+  CHECK(JsonValue(true).capacity() == 0);
+  CHECK(JsonValue(1.5).capacity() == 0);
+
+  JsonValue::Array a;
+  a.reserve(5);
+  a.push_back(JsonValue(i64{1}));
+  const JsonValue arr(std::move(a));
+  CHECK(arr.size() == 1);
+  CHECK(arr.capacity() == 5);
+
+  JsonValue::Object o;
+  o.reserve(3);
+  o.insert_or_assign("k", JsonValue(i64{1}));
+  const JsonValue obj(std::move(o));
+  CHECK(obj.size() == 1);
+  CHECK(obj.capacity() == 3);
+
+  const JsonValue text("a string of some length");
+  CHECK(text.capacity() >= text.as_string().size());
+}
+
 TEST_CASE("parse_json: valid documents") {
   JsonValue v =
       parse_ok(R"({"a": [1, 2.5, -3, true, false, null, "s\n\"q\""], "b": {"c": {}}, "d": []})");

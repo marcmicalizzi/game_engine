@@ -178,11 +178,10 @@ struct UnloadedTiles {
 // bytes each part of it has asked an allocator for, by exact container arithmetic — a capacity
 // times an element's size, summed — never an estimate. `bytes` counts whole capacities; `slack` is
 // the part of it past the sizes in use; `allocations` the blocks. An owner is either the engine
-// heap's
-// (`mem::allocate`: every engine container and JSON value, so the sum of those lines is what
-// `mem::total_stats` counts for the document, and the footprint test holds the two equal) or the
-// C++ heap's (`std::string`'s buffers past its inline ones, and the store's one `new`), which the
-// engine's counter does not see. Neither includes what the allocator itself adds to a block.
+// heap's (`mem::allocate`: every engine container and JSON value, so the sum of those lines is
+// what `mem::total_stats` counts for the document, and the footprint test holds the two equal) or
+// the C++ heap's (`std::string`'s buffers past its inline ones, and the store's one `new`), which
+// the engine's counter does not see. Neither includes what the allocator itself adds to a block.
 struct DocumentFootprint {
   enum Owner : u32 {
     Stack,           // the layer stack's own arrays: layers, changes, unloaded, kept names
@@ -197,7 +196,7 @@ struct DocumentFootprint {
     Changes,         // per layer, the ids changed since the last save
     Unloaded,        // per layer, the ids of the tiles that were not opened
     Journal,         // the patches: commands, their values and records
-    Stored,          // what the store knows of the disk: each layer's index and each id's place
+    Stored,          // what the store knows of the disk: its files and each layer's kept index
     // The C++ heap's.
     TypeStrings,     // records' type names past the inline buffer
     KeyStrings,      // property names past the inline buffer

@@ -1059,9 +1059,10 @@ ENGINE_BENCH_ARGS(store_load_residents, "doc.store.load.residents", k_resident_r
 // What the same document holds once it is open (roadmap D10; doc.md, "What a record costs in
 // memory"): `Document::footprint` by owner, a line an owner on stderr with its bytes a record, and
 // the two things it is checked against — the engine heap's own count of what the load left live
-// (`mem::total_stats`, equal to the engine owners' sum or the row stops), and on glibc the bytes
-// the process's heap has in use, which adds what the allocator spends on each block. The timing is
-// the footprint's own pass; items are the records and bytes the footprint's total.
+// (`mem::total_stats`: the engine owners' sum or less than 4 KiB over it, or the row stops), and on
+// glibc the bytes the process's heap has in use, which adds what the allocator spends on each
+// block. The timing is the footprint's own pass; items are the records and bytes the footprint's
+// total.
 ENGINE_BENCH_ARGS(memory_residents, "doc.memory.residents", k_resident_records) {
   const u32 records = resident_records(state.arg());
   engine::test::TempDir tmp("engine_doc_memory_bench");
@@ -1099,7 +1100,7 @@ ENGINE_BENCH_ARGS(memory_residents, "doc.memory.residents", k_resident_records) 
       stderr,
       "footprint: %llu records; engine heap %llu B (%.1f B/record, %llu blocks), counted "
       "by the allocator %llu B; C++ heap %llu B (%.1f B/record, %llu blocks); total %.1f "
-      "B/record; process heap in use %llu B (%.1f B/record)\n",
+      "B/record; process heap in use (glibc only, 0 elsewhere) %llu B (%.1f B/record)\n",
       static_cast<unsigned long long>(f.records), static_cast<unsigned long long>(engine.bytes),
       static_cast<f64>(engine.bytes) / n, static_cast<unsigned long long>(engine.allocations),
       static_cast<unsigned long long>(engine_held), static_cast<unsigned long long>(other.bytes),

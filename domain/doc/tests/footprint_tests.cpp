@@ -301,7 +301,12 @@ TEST_CASE("doc footprint: a save without the place map writes what a whole save 
   DocumentManifest manifest;
   REQUIRE_MESSAGE(DocumentStore::load(at.vfs, at.dir, doc, manifest, &error), error);
 
+  // The const accessor throughout: the mutable one marks the layer changed as a whole, and every
+  // save after the first would take the whole path this case is here to compare against.
+  const Document& held = doc;
+  const u32 world = static_cast<u32>(held.find_layer(k_world));
   const auto same_as_whole_save = [&] {
+    REQUIRE_FALSE(held.changes(world).whole);  // or the save below is not the incremental one
     REQUIRE_MESSAGE(DocumentStore::save(at.vfs, at.dir, doc, manifest, &error), error);
     Vector<Diagnostic> diagnostics;
     CHECK(doc.validate_index(&diagnostics));
@@ -311,7 +316,7 @@ TEST_CASE("doc footprint: a save without the place map writes what a whole save 
     REQUIRE_MESSAGE(
         DocumentStore::create(fresh.vfs, fresh.dir, "World", copy, copy_manifest, &error), error);
     Layer layer(k_world, LayerRole::Base);
-    for (const ObjectRecord& r : doc.layer(doc.find_layer(k_world)).records().values())
+    for (const ObjectRecord& r : held.layer(world).records().values())
       layer.set(r);
     const u32 index = copy.add_layer(std::move(layer));
     copy.set_layer_partition(index, tiles());
@@ -332,10 +337,9 @@ TEST_CASE("doc footprint: a save without the place map writes what a whole save 
     Document read;
     DocumentManifest read_manifest;
     REQUIRE_MESSAGE(DocumentStore::load(at.vfs, at.dir, read, read_manifest, &error), error);
-    CHECK(read.layer(read.find_layer(k_world)) == doc.layer(doc.find_layer(k_world)));
+    CHECK(read.layer(static_cast<u32>(read.find_layer(k_world))) == held.layer(world));
   };
-  const Document& read = doc;
-  REQUIRE(read.layer(read.edit_layer()).name() == k_world);
+  REQUIRE(held.layer(held.edit_layer()).name() == k_world);
 
   SUBCASE("edited where they stand") {
     Transaction tx = doc.begin(who());
