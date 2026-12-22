@@ -163,7 +163,9 @@ is written down for a day a capture shows the ground's arithmetic on the critica
 
 ## The probes a pixel makes
 
-**An estimate, from the read's own rules and the forest's settings; not a count.** A count needs
+**An estimate, from the read's own rules and the forest's settings; not a count** (R299 later
+counted sums a frame, and [R224's section](#r224-a-pixels-read-counted) has the instrument that
+counts it pixel by pixel). A count needs
 the forest's cache as the frame holds it, and nothing reads the cache's cells back: the header's
 sixteen words are all taken (`gfx::k_gi_stat_*`), the frame record carries none of them, and a
 counting pass of the resolve's own would be the sixteen large modules built again for a
@@ -621,3 +623,97 @@ steps apart with the spreads off and 21 385 with them on, the rock 15 699 and 13
 count read 34 003 and 37 145 reads apart on the box and 32 915 on the rock: `apart == 0` and
 `counted[7] == 0` both failed. Put back, the case passed and the two `_quad` modules' SPIR-V was
 the hash it was before.
+
+## R224: a pixel's read counted
+
+Roadmap [R224](../roadmap.md), 2026-12-21. **Built, its cases without a device green; not yet drawn
+on a card or flown**, so this section holds the instrument and the questions, and no number of its
+own.
+
+R299's count went with R299's code (R312), and it gave sums a frame: level reads, probes, the share
+that agreed. What is still open is per pixel, on the walk, where the read is the resolve's largest
+term (3.19 to 3.32 ms, R316, R319): how many probes find their key, how long the chain of reads one
+after another is and for which surfaces, and what a block of four pixels reading once would save.
+The held form of R224 is taken up again only if this count leaves it something.
+
+**The instrument.** It is R384's module and word ([the ladder](resolve-build-up-ladder.md#the-layered-ground-by-its-parts)),
+with the last code of its field, 7: `renderer.resolve.diagnose` = **1074659328**
+(`gfx::k_resolve_diagnose_read_count`). A flight puts the SPIR-V of
+`visibility_resolve_rt_terrain_stochastic_parts` in the drawn variant's place with a `--shaders`
+manifest, and with that word the walk in `gi_cache.slang` adds up what it does and `fs_resolve`
+returns the sums where the pixel's own read ends, before any reflection's hit reads the cache
+through the same function. It is a wrong picture by design. A pixel with no surface is black. **The
+field is full with this code**: the next measurement of the resolve needs a module or a word of its
+own.
+
+**The codes** are one 24-bit word, red its low byte and blue its high one
+(`gfx::gi_read_count_of`, `gfx::GiReadCount`):
+
+| bits | what | most the walk can do | cap |
+|---|---|---:|---:|
+| 0 to 6 | probes: buckets looked up | 64 | 127 |
+| 7 to 13 | hits: probes that found their key | 64 | 127 |
+| 14 to 16 | levels read one after another on the normal's own face | 4 | 7 |
+| 17 to 19 | the same on the second face, where the normal is near a face's edge | 4 | 7 |
+| 20 to 23 | levels, of either face, where no probe hit | 8 | 15 |
+
+The faces a pixel reads are one, or two where the second count is not zero. A level with a hit is
+two dependent reads and an empty one is one, so **a pixel's reads one after another are twice its
+levels less the empty ones** (`GiReadCount::trips`), with the second face's after the first's, as
+the program runs them; the two faces do not depend on each other, so the longer face alone is the
+floor a rewrite could reach. `static_assert`s hold the walk's limits under every cap, so a pixel at
+a cap is a fault in the count, and the reducer prints how many there are.
+
+**What it costs switched off: nothing.** Every line of it is inside `#ifdef TERRAIN_PARTS_OUT`,
+which only the measurement module defines, so the text of every module the engine draws is what it
+was, and the SPIR-V of every one without water is the same bytes in `msvc-debug` with the count and
+before it (the water's moved the same day by R330's constant). The measurement module itself went
+from 1,326,744 to 1,334,680 bytes. It is embedded in no engine binary; the renderer's test binary now
+carries it beside the graphics module's. No parameter, record or buffer changed.
+
+**What holds it.** `renderer: the bounce's read is counted in the measurement module alone`
+(`ground_parts_tests.cpp`, no device) reads the shader sources: every line that names the count is
+inside the define, each sum is added to in one place, and the word, the shifts and the caps are the
+C++ side's. `gi cache: what a pixel's read does is counted into its codes` (`gi_cache_tests.cpp`, a
+device that traces) draws the rock on its slab with the module swapped in, once with every cell
+whole at one sample and once with about one sample in the whole cache, and holds the codes to what
+the walk must do: one level of eight probes on the floor, a second face on the rock exactly where
+its normal is near a face's edge, four levels everywhere in the cold cache. **On a device without
+ray queries or cluster acceleration structures that case says so and returns, which CTest shows as a
+pass**: on such a card a green suite says nothing of the count.
+
+**How the walk is to be counted.** On the forest at the owner's settings, 3840 x 2160, traced
+primaries and shadows, with `renderer.reconstruction.accumulation=off` and `--no-medium` (both would
+write over the codes) and the classes off.
+
+- **During the walk, not at a held pose.** A capture held at a pose fills the cache first, and a
+  filled cache is the standing case: R299 counted 1.34 level reads a pixel standing and 3.2 to 3.6
+  walking. So the walk's path carries markers where the eye passes the three held poses (x 225, 360
+  and 495 m) and `--marker-captures` draws those frames of the run with the count, with
+  `--capture-channels ids` beside them. The cache is the walk's own there: its samples trace the
+  scene and never read the picture. The three held poses are the second column.
+- **The forest's drawn variant has water**, and the measurement module refuses it, so the swap
+  draws the water's pixels by the plain path. They are left out of the table by the ids. The land
+  reads the cache as it does in the variant.
+- **The swap is checked first**: the logged resolve's SPIR-V must be the measurement module's.
+  Without the swap bits 17 to 19 are the water's three measurement bits, a different wrong picture.
+- **The ids** of a counted frame must be a plain frame's.
+
+**What the flight fills in**, by kind of surface (ground, trunks and rock, crowns, blades): pixels;
+levels, probes and hits a pixel; the share with two faces; the share of levels that are empty; reads
+one after another, mean and the 95th percentile; and, over each 2 x 2 block whose four pixels are
+one pair, the block's probes against its largest pixel's, which is what one read a block leaves.
+
+**What the table decides.** The levers of [What removes probes, costed](#what-removes-probes-costed)
+do not remove the same thing, and the count says which one is large:
+
+| if the walk shows | the lever | what it removes |
+|---|---|---|
+| most pixels at three or four levels | the young walk's length: a cap, or a start at the level the last frame found whole | whole steps of the chain, two reads each |
+| many empty levels | the same, or a word that says a level holds nothing here | one read a level, and eight probes |
+| one level of eight hits, near a face's edge or not | a level's eight corners in one bucket | probes in flight together, not the chain |
+| most blocks one pair, their pixels alike | one read a block, R224's held form | three quarters of those blocks' probes, no step of the chain for the pixel that reads |
+
+**Scaling down.** The count adds no memory. Each lever above but the block's leaves the cache's
+size alone, and a smaller cache evicts more, which makes more empty levels and longer walks: a card
+with less memory stands nearer the walking column than the standing one.

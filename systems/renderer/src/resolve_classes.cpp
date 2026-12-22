@@ -8,6 +8,7 @@
 #include <domain/gfx/visibility_resolve.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/view_set.h>
+#include <systems/renderer/water_reach.h>
 #include <systems/renderer/water_reflect.h>
 #include <systems/renderer/water_refract.h>
 
@@ -247,6 +248,9 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
             folded.specialization.set(gfx::k_spec_water_refract_objects, 1u);
           // W373: the choice's other water switch, on the water classes alone, off the default.
           water_shore_fade_specialize_class(folded.specialization, c);
+          // R330: the same, where the scene holds the table.
+          water_wet_reach_specialize_class(folded.specialization, scene_->water_reach().width != 0u,
+                                           c);
         }
         if (!gfx::create_graphics_pipeline(device, folded, pipelines_.resolve_class_folded[f][c],
                                            error)) {

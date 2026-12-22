@@ -309,7 +309,8 @@ static const uint k_terrain_levers = TERRAIN_FOOTPRINT_LEVERS;
 // 1 the blend, every mask slot but the first (and W68's layers past the first); 2 the detail, every
 // map read of a layer (each layer its means); 3 the projection, the side planes (the top plane
 // alone, at the whole share); 4 the tiles, a stochastic layer's lattice tiles but the first; 5 the
-// projection and the tiles; 6 all four. The values are the C++ word's (visibility_resolve.h).
+// projection and the tiles; 6 all four. The values are the C++ word's (visibility_resolve.h). The
+// field's last code, 7, takes nothing out here: it counts the bounce's read (R224; gi_cache.slang).
 #ifdef TERRAIN_PARTS_OUT
 #ifdef RESOLVE_WATER
 #error "R384: the ground's parts ride the water's measurement bits; a water module cannot read them"

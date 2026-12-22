@@ -31,7 +31,9 @@
 #include <domain/gfx/device.h>
 #include <domain/gfx/gi_cache.h>
 #include <domain/gfx/resources.h>
+#include <domain/gfx/visibility_resolve.h>
 #include <foundation/image/metrics.h>
+#include <foundation/io/vfs.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
 #include <systems/renderer/eye_shell.h>
@@ -51,7 +53,9 @@
 #include <filesystem>
 #include <fstream>
 #include <optional>
+#include <shaders/visibility_resolve_rt_terrain_stochastic_parts.spv.h>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using namespace engine;
@@ -304,6 +308,7 @@ struct Rig {
   std::string error;
   u32 width = k_width;  // the stand of trees (stage 6) is drawn larger
   u32 height = k_height;
+  std::string shader_manifest;  // R224: a measurement module in the drawn one's place
 
   bool build(const gfx::Device& device, const SceneDesc& desc, bool with_reference,
              gfx::ResolveMode view_mode = gfx::ResolveMode::Shaded) {
@@ -323,6 +328,7 @@ struct Rig {
     SceneRenderer::Desc rd;
     rd.width = width;
     rd.height = height;
+    rd.shader_manifest = shader_manifest;
     if (!renderer.create(device, scene, resolved, rd, &error)) return false;
     return !with_reference || reference.create(device, scene, renderer, {}, &error);
   }
@@ -2572,4 +2578,166 @@ TEST_CASE("gi cache: a dark wall changes less between frames with the guide and 
   // property of the guide and a line printing their ratio read as a result that was not one. The
   // guide's part under the memory is measured where it shows, on the village's dark room at
   // 3840x2160 (renderer.md, "R171: where a dark room's light comes from").
+}
+
+namespace {
+
+// What the pixels of a counted picture say (R224's case, below).
+struct ReadTally {
+  u64 covered = 0, floor = 0, first_one = 0, first_four = 0, floor_eight = 0, floor_empty = 0;
+  u64 floor_second = 0, near_edge = 0, near_edge_two = 0, off_edge = 0, off_edge_two = 0;
+  u64 broken = 0, capped = 0, black_covered = 0, lit_uncovered = 0;
+};
+
+// `surface` is the plain picture's ids and normals: the counting frame's own normals channel would
+// be drawn by the counting module.
+ReadTally tally_reads(const CapturedFrame& counted, const CapturedFrame& surface) {
+  ReadTally out;
+  for (u32 i = 0; i < counted.width * counted.height; ++i) {
+    const gfx::GiReadCount c = gfx::gi_read_count_of(
+        counted.color[i * 4 + 0], counted.color[i * 4 + 1], counted.color[i * 4 + 2]);
+    const u32 instance = surface.ids[i * k_id_words];
+    if (instance == k_no_id) {
+      if (c.levels() != 0 || c.probes != 0) ++out.lit_uncovered;
+      continue;
+    }
+    ++out.covered;
+    if (c.levels() == 0) ++out.black_covered;
+    if (c.capped()) ++out.capped;
+    if (c.probes > 8 * c.levels() || c.hits > c.probes || c.empty > c.levels() ||
+        (c.hits == 0) != (c.empty == c.levels())) {
+      ++out.broken;
+    }
+    if (c.first == 1) ++out.first_one;
+    if (c.first == gfx::k_gi_ladder) ++out.first_four;
+    if (instance == 0) {
+      ++out.floor;
+      if (c.probes == 8 * c.levels()) ++out.floor_eight;
+      if (c.second != 0) ++out.floor_second;
+      out.floor_empty += c.empty;
+      continue;
+    }
+    // The rock's normal, its components by size: a second face from 0.6 of the largest up
+    // (`gi_face_blend`). A band of 0.03 either side is left out, more than eight bits blur.
+    f32 a[3];
+    for (u32 k = 0; k < 3; ++k)
+      a[k] = std::fabs(static_cast<f32>(surface.normals[i * 3 + k]) / 255.0f * 2.0f - 1.0f);
+    std::sort(a, a + 3);
+    const f32 share = a[1] / a[2];
+    if (share > 0.63f) {
+      ++out.near_edge;
+      if (c.second != 0) ++out.near_edge_two;
+    } else if (share < 0.57f) {
+      ++out.off_edge;
+      if (c.second != 0) ++out.off_edge_two;
+    }
+  }
+  return out;
+}
+
+}  // namespace
+
+// R224 (docs/experiments/gi-cache-read.md, "R224: a pixel's read counted"): the count of what a
+// pixel's read of the cache does, taken with the measurement module in the place of the module the
+// renderer names, and held to what the walk must do on the rock and its slab. **Warm**, every cell
+// whole at one sample: the floor, whose normal is one axis, is one face and one level of eight
+// buckets, and the rock reads a second face exactly where its normal is near a face's edge.
+// **Cold**, about one sample in the whole cache: every pixel walks the ladder's four levels, most
+// of them empty. Both: no more than eight buckets a level, no hit without a probe, a read with no
+// hit has every level empty, no field at its cap, and a pixel with no surface is black.
+//
+// A floor pixel's level is eight buckets but where its millimetre lies on a cell's centre plane,
+// where a corner's weight is zero and is not looked up: a pixel in fifty or so at these cells.
+TEST_CASE("gi cache: what a pixel's read does is counted into its codes") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("gi cache unavailable here: " << gpu.why);
+    return;
+  }
+  const test::TempDir tmp("engine_gi_read_count");
+  const Fixture fixture = rock_fixture(tmp.native());
+  // The measurement module under the name of the one this scene draws with (shadows traced, no
+  // water, no layered ground, no stochastic material). No source, so nothing recompiles it.
+  const std::string spirv = tmp.file("parts.spv");
+  const std::string_view module_bytes(
+      reinterpret_cast<const char*>(
+          shaders::k_visibility_resolve_rt_terrain_stochastic_parts_spirv),
+      shaders::k_visibility_resolve_rt_terrain_stochastic_parts_spirv_size);
+  REQUIRE(io::write_file(spirv, module_bytes) == io::Status::Ok);
+  const std::string manifest = tmp.file("parts.json");
+  REQUIRE(io::write_file(manifest,
+                         "{\"slangc\": \"none\", \"shaders\": [{\"name\": "
+                         "\"visibility_resolve_rt\", \"source\": \"\", \"spirv\": \"" +
+                             slashes(spirv) + "\"}]}") == io::Status::Ok);
+
+  const ScopedTunable scale("renderer.gi.cell_scale", "0.03");
+  const ScopedTunable spread("renderer.gi.spread", "false");
+  const ScopedTunable classes("renderer.resolve.classes", "off");
+  CapturedFrame surface;
+  {
+    const ScopedTunable mode("renderer.gi.mode", "off");
+    Rig rig;
+    REQUIRE_MESSAGE(rig.build(gpu.device, fixture.desc, false), rig.error);
+    FrameDesc frame;
+    frame.camera = fixture.camera;
+    CaptureChannels channels;
+    channels.ids = true;
+    channels.normals = true;
+    REQUIRE_MESSAGE(rig.renderer.capture(frame, channels, surface, &rig.error), rig.error);
+  }
+
+  const ScopedTunable mode("renderer.gi.mode", "bounce");
+  const std::string word = std::to_string(gfx::k_resolve_diagnose_read_count);
+  const ScopedTunable diagnose("renderer.resolve.diagnose", word.c_str());
+  ReadTally warm;
+  ReadTally cold;
+  {
+    const ScopedTunable confident("renderer.gi.confident", "1");
+    Rig rig;
+    rig.shader_manifest = manifest;
+    REQUIRE_MESSAGE(rig.build(gpu.device, fixture.desc, false), rig.error);
+    REQUIRE((rig.renderer.resolve_diagnose() & gfx::k_resolve_diagnose_read_count) ==
+            gfx::k_resolve_diagnose_read_count);  // the word reached the pipeline
+    CapturedFrame shot;
+    REQUIRE_MESSAGE(capture_after(rig, fixture.camera, 8, shot), rig.error);
+    warm = tally_reads(shot, surface);
+  }
+  {
+    const ScopedTunable rays("renderer.gi.rays_per_frame", "1");
+    const ScopedTunable preroll("renderer.gi.preroll", "0");
+    const ScopedTunable shell("renderer.gi.shell_rays", "0");
+    Rig rig;
+    rig.shader_manifest = manifest;
+    REQUIRE_MESSAGE(rig.build(gpu.device, fixture.desc, false), rig.error);
+    REQUIRE((rig.renderer.resolve_diagnose() & gfx::k_resolve_diagnose_read_count) ==
+            gfx::k_resolve_diagnose_read_count);  // the word reached the pipeline
+    CapturedFrame shot;
+    REQUIRE_MESSAGE(capture_after(rig, fixture.camera, 1, shot), rig.error);
+    cold = tally_reads(shot, surface);
+  }
+  for (const ReadTally* t : {&warm, &cold}) {
+    const std::string name = t == &warm ? "warm" : "cold";
+    MESSAGE(name << ": " << t->covered << " covered, first face one level " << t->first_one
+                 << ", four levels " << t->first_four << "; floor " << t->floor
+                 << ", eight buckets a level " << t->floor_eight << ", empty levels "
+                 << t->floor_empty << "; rock near a face's edge " << t->near_edge
+                 << ", with two faces " << t->near_edge_two << ", off it " << t->off_edge
+                 << ", with two faces " << t->off_edge_two);
+    INFO(name);
+    REQUIRE(t->floor > 1000u);
+    REQUIRE(t->near_edge > 100u);
+    REQUIRE(t->off_edge > 100u);
+    CHECK(t->broken == 0u);
+    CHECK(t->capped == 0u);
+    CHECK(t->black_covered == 0u);
+    CHECK(t->lit_uncovered == 0u);
+    CHECK(t->floor_second == 0u);
+    CHECK(t->floor_eight * 10 > t->floor * 8);
+    CHECK(t->near_edge_two == t->near_edge);
+    CHECK(t->off_edge_two == 0u);
+  }
+  CHECK(warm.first_one * 100 >= warm.covered * 95);
+  CHECK(warm.floor_empty * 100 <= warm.floor * 5);
+  CHECK(cold.first_four == cold.covered);
+  CHECK(cold.floor_empty > cold.floor * 2);
 }

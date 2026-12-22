@@ -6,9 +6,11 @@
 // (bits 17 to 19) fold the layered ground's blend, detail, projection or lattice tiles
 // out at the driver (terrain_material.slang). A flight swaps it in for the variant by a `--shaders`
 // manifest naming the variant with this module's SPIR-V, and reads each fold's fragment binary and
-// cold seconds as R382 read the ladder's rungs. Every module the engine draws is compiled without
-// the define, so it is the text it was. The diagnose constant is declared here, before the
-// includes that read it, and visibility_resolve.slang skips its own declaration.
+// cold seconds as R382 read the ladder's rungs. The code 7 folds nothing: it counts what each
+// pixel's read of the bounce's cache did, in place of its colour (R224; gi_cache.slang,
+// docs/experiments/gi-cache-read.md, "R224: a pixel's read counted"). Every module the engine draws
+// is compiled without the define, so it is the text it was. The diagnose constant is declared here,
+// before the includes that read it, and visibility_resolve.slang skips its own declaration.
 #define MATERIAL_STOCHASTIC 1
 #define MATERIAL_TERRAIN 1
 #define RESOLVE_RAY_SHADOWS 1

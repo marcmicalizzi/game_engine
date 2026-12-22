@@ -1099,6 +1099,7 @@ void foliage_raw_ambient_pair(ResolveParams* params, SkyParams* sky, bool has_sk
 #include "water_reflect.slang"
 #include "water_refract.slang"  // S86: what is under the water
 #endif
+#include "wet_reach.slang"  // R330: where the wet ground's walk can find anything
 // **What the scene lets through reaches under the water** (W161; water.md, "Translucent by
 // volume"): every ambient term the water takes — the bed's light and the volume's scattered light
 // coming down through the surface, the foam's, the white's — is the hemisphere `harmonics` scaled
@@ -2011,6 +2012,9 @@ WaterWetGround water_ground_wetness_of(ResolveParams* params, ResolveMaterial ma
                       instance.mesh == shores[0].terrain_mesh;
   if (!ground) return g;
   if (wet_counting()) g_wet_ground = true;  // R330
+  // Where no record can wet the pixel, what the walk would add: nothing (wet_reach.slang; the
+  // constant folds it away unless `renderer.water.wet_reach` is on).
+  if (k_water_wet_reach && !water_wet_reach_holds(params, position)) return g;
   uint b = 0;
   for (; b < params->water_shore_count; ++b) {
     const WaterShore shore = shores[b];
@@ -2208,6 +2212,9 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
       // R287: a surface class's helper lane
       if (folded != 0u && !sky_folded) return float4(0, 0, 0, 0);
       if (wet_counting()) return float4(0, 0, 0, 1);  // R330
+#ifdef TERRAIN_PARTS_OUT
+      if (gi_counting()) return float4(0, 0, 0, 1);  // R224: no surface, no read
+#endif
 #ifdef RESOLVE_WATER
       if (g_count) return float4(0, 0, 0, 1);
       return empty_pixel(params, source, noise_pixel);
@@ -2220,6 +2227,9 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   const uint64_t value = visibility[pixel.y * params->width + pixel.x];
   if (value == 0 && folded != 0u) return float4(0, 0, 0, 0);  // R287: as above
   if (value == 0 && wet_counting()) return float4(0, 0, 0, 1);  // R330
+#ifdef TERRAIN_PARTS_OUT
+  if (value == 0 && gi_counting()) return float4(0, 0, 0, 1);  // R224
+#endif
 #ifdef RESOLVE_WATER
   if (value == 0 && g_count) return float4(0, 0, 0, 1);
   if (value == 0) return empty_pixel(params, source, noise_pixel);
@@ -2705,6 +2715,11 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
       ambient = scene_ambient(params->gi_cells, params->gi_flags, params->gi_count,
                               params->gi_cell_scale, params->eye, s.position,
                               length(s.position - params->camera.xyz), s.normal, ambient, crown);
+#ifdef TERRAIN_PARTS_OUT
+      // R224: what the pixel's own read did, in place of its colour (gi_cache.slang). Here, before
+      // a reflection's hit reads the cache through the same function.
+      if (gi_counting()) return gi_count_codes();
+#endif
     }
     const float n_dot_v = max(dot(surface.normal, surface.view), 0.0);
     float3 indirect;

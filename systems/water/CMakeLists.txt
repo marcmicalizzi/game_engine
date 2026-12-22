@@ -71,6 +71,8 @@ engine_module_tests(NAME water PARTS 3
           tests/still_pool_pair_tests.cpp
           # R329: the reflection shortcut's ambient half over a shaded bank, with the bounce's cache on.
           tests/reflect_ambient_scene_tests.cpp
+          # R330: the wet ground's reach table, on the CPU and drawn.
+          tests/wet_reach_tests.cpp tests/wet_reach_scene_tests.cpp
   DEPS renderer gfx tunables)
 if(TARGET engine_water_tests)
   target_compile_definitions(engine_water_tests PRIVATE ENGINE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")

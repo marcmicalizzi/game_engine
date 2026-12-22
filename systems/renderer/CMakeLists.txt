@@ -43,6 +43,8 @@ engine_module(NAME renderer LAYER systems
           src/overlay.cpp src/scene_leaves.cpp src/scene_water.cpp src/water_surf.cpp src/scene_wind.cpp src/wind_places.cpp src/scene_flora.cpp src/flora_motion.cpp src/flora_water.cpp src/trail_field.cpp
           src/flora_poser.cpp src/flora_census.cpp src/motion_census.cpp src/sway_lod.cpp src/scene_fire.cpp src/far_forest.cpp src/far_tile.cpp src/far_offered.cpp src/water_reflect.cpp
           src/water_refract.cpp src/surface_reflect.cpp src/reflect_far.cpp
+          # R330: the wet ground's reach table, built as a scene's shore records are uploaded.
+          src/water_reach.cpp
           src/scene_ground_plan.cpp src/sway_forms.cpp src/source_images.cpp
           src/resolve_classes.cpp src/early_pipelines.cpp src/temporal_change.cpp src/texture_feedback.cpp
           src/exposure_pass.cpp
@@ -288,6 +290,11 @@ engine_shaders(NAME renderer_tests SOURCES tests/shaders/terrain_full_reads.slan
                                            tests/shaders/terrain_footprint_reads.slang)
 if(TARGET engine_renderer_tests AND TARGET engine_shaders_renderer_tests)
   target_link_libraries(engine_renderer_tests PRIVATE engine_shaders_renderer_tests)
+endif()
+# R224: the resolve's measurement module (domain/gfx's gfx_tests set), which gi_cache_tests.cpp puts
+# in the drawn module's place to hold the count of the bounce's read. A test binary only.
+if(TARGET engine_renderer_tests AND TARGET engine_shaders_gfx_tests)
+  target_link_libraries(engine_renderer_tests PRIVATE engine_shaders_gfx_tests)
 endif()
 # What posing the trees costs on the frame's thread and on the poser's pool (flora_poser.h).
 engine_module_bench(NAME renderer SOURCES bench/flora_bench.cpp bench/scene_read_bench.cpp

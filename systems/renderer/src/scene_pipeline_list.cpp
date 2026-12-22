@@ -8,6 +8,7 @@
 #include <domain/gfx/resolve_classes.h>
 #include <domain/gfx/visibility_resolve.h>
 #include <systems/renderer/scene_pipeline_list.h>
+#include <systems/renderer/water_reach.h>
 #include <systems/renderer/water_reflect.h>
 #include <systems/renderer/water_refract.h>
 
@@ -42,6 +43,9 @@ ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, b
   // W373 (`renderer.water.shore_fade`, `baked`): every water module declares it, traced or not;
   // set only off the default, so at the default every pipeline's word is the one it was.
   water_shore_fade_specialize(out.specialization, facts.water);
+  // R330: on every water module's pipeline too, where the scene holds the table that
+  // `renderer.water.wet_reach` (off) builds, so no pipeline reads a table that is not there.
+  water_wet_reach_specialize(out.specialization, facts.water && facts.wet_reach);
   return out;
 }
 

@@ -416,10 +416,11 @@ tunables::Int resolve_diagnose{
     "268435456, R329; the wet ground's walk counted into the pixel's codes 536870912, R330, the "
     "one bit kept where the resolve does not trace; the layered ground's parts 1073741824 with a "
     "code times 131072 (1 its blend, 2 its detail, 3 its projection, 4 its lattice tiles, 5 the "
-    "projection and the tiles, 6 all four), R384, read only by the measurement module a --shaders "
-    "manifest swaps in; 8, 16, 256 to 4095 and 4194304 to 134217727 are not this tunable's: bits "
-    "22 and 26 R325's and R329's halves of the reflection's shortcut, 23 R273's live water, 24 "
-    "and 25 the lamps' hits and webs)"};
+    "projection and the tiles, 6 all four, R384; 7 the bounce's read counted into the pixel's "
+    "codes, R224), read only by the measurement module a --shaders manifest swaps in; 8, 16, "
+    "256 to 4095 and 4194304 to 134217727 are not this tunable's: bits 22 and 26 R325's and "
+    "R329's halves of the reflection's shortcut, 23 R273's live water, 24 and 25 the lamps' hits "
+    "and webs)"};
 // R316 (docs/experiments/resolve-in-passes.md, "Each term timed out"): the measurement form of the
 // resolve's pipeline, and the word it takes out at run time frame by frame.
 tunables::Int resolve_sweep{

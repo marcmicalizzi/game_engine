@@ -146,7 +146,8 @@ inline constexpr f32 k_water_refract_objects_min_m = 0.01f;
 // top whole past the last `k_channel_shore_depth` of depth as a live body's is; `mirror` (3, W375)
 // keeps the level mirror of both kinds whole from the film's 2 mm of depth. Unset, it is 0, so
 // a pipeline made without it is the one made before W373; set only off the default, on the water
-// classes of a scene with water.
+// classes of a scene with water. (The wet ground's reach, R330, is the water modules' other
+// constant: `k_spec_water_wet_reach`, 330, in wet_reach.h beside the table it reads.)
 inline constexpr u32 k_spec_water_shore_fade = 373u;
 inline constexpr u32 k_water_shore_fade_baked = 0u;
 inline constexpr u32 k_water_shore_fade_both = 1u;
@@ -1976,10 +1977,22 @@ inline constexpr u32 k_resolve_ground_part_projection = 3u;
 inline constexpr u32 k_resolve_ground_part_tiles = 4u;
 inline constexpr u32 k_resolve_ground_part_projection_tiles = 5u;
 inline constexpr u32 k_resolve_ground_part_all = 6u;
-// The word a flight sets for one part's code (1 to 6).
+// **R224's count** (docs/experiments/gi-cache-read.md, "R224: a pixel's read counted"): the field's
+// last code takes no part out. The same module writes what the pixel's read of the bounce's cache
+// did, its faces, levels, probes and hits, as the pixel's codes in place of its colour
+// (gi_cache.slang; `gi_read_count_of`, gi_cache.h, reads them back). The field is full with it: the
+// next measurement of the resolve needs a module or a word of its own.
+inline constexpr u32 k_resolve_ground_part_read_count = 7u;
+// The word a flight sets for one part's code (1 to 6), or for the count (7).
 constexpr u32 resolve_diagnose_ground_word(u32 part) noexcept {
   return k_resolve_diagnose_ground_parts | (part << k_resolve_diagnose_ground_part_shift);
 }
+inline constexpr u32 k_resolve_diagnose_read_count =
+    resolve_diagnose_ground_word(k_resolve_ground_part_read_count);
+static_assert(k_resolve_diagnose_read_count == 1074659328u &&
+                  k_resolve_diagnose_read_count ==
+                      (k_resolve_diagnose_ground_parts | k_resolve_diagnose_ground_part_field),
+              "R224's code is the whole field, so a test of every bit of its word is the code's");
 static_assert(k_resolve_diagnose_ground_part_field ==
                   (k_resolve_diagnose_water_pixels | k_resolve_diagnose_wet |
                    k_resolve_diagnose_open_sea),

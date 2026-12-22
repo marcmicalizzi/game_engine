@@ -40,6 +40,7 @@
 #include <domain/gfx/shader_library.h>
 #include <domain/gfx/visibility_resolve.h>
 #include <domain/gfx/water_live_grid.h>
+#include <domain/gfx/wet_reach.h>
 #include <systems/renderer/crown_priors.h>
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/flora_poser.h>
@@ -644,6 +645,7 @@ class GpuScene {
     return water_shore_count_ != 0 ? water_shores_.address : 0u;
   }
   u32 water_shore_count() const noexcept { return water_shore_count_; }
+  const gfx::WetReach& water_reach() const noexcept { return water_reach_; }  // R330; width 0: none
   // **The scene's own ground, for the traced refraction** (W369; water.md, "What is under the
   // water"): its terrain mesh plus one, 0 without a terrain (`gfx::water_ground_word`) — what
   // `ResolveParams::water_ground_mesh` carries. The shore records' and the live grids' own
@@ -2692,6 +2694,7 @@ class GpuScene {
   u32 water_open_material_ = 0;
   gfx::BufferResource water_shores_;
   u32 water_shore_count_ = 0;
+  gfx::WetReach water_reach_{};  // R330: the header after the records
   // The lifted water bodies (S100): their `gfx::WaterSurface`s, each one's arrival field, which
   // instance has which (~0u: none), and their deform records.
   gfx::BufferResource water_surfaces_;

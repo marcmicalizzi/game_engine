@@ -25,6 +25,7 @@
 #include <domain/gfx/water_live_grid.h>
 #include <domain/gfx/water_spectrum.h>
 #include <domain/gfx/water_swash.h>
+#include <domain/gfx/wet_reach.h>
 #include <domain/gfx/wind.h>
 
 #include <cstddef>
@@ -363,6 +364,9 @@ ENGINE_EXPECT_SIZE(800, 4, gfx::GiGuide);
 // the branch shades a lifted body by and the swash takes its phase from, and a pad to keep the
 // stride a multiple of 16; its alignment 8 from the address.
 ENGINE_EXPECT_SIZE(112, 8, gfx::WaterShore);
+// The wet ground's reach table's header (R330), after the last shore record, mirrored by
+// wet_reach.slang's `WetReach`: a multiple of 16, so the cells after it stay aligned with it.
+ENGINE_EXPECT_SIZE(48, 4, gfx::WetReach);
 // A body's height function (water_swash.h; S100), GPU-mirrored by water_waves.slang's
 // `WaterSurface`: the header, then the spectrum's sixteen waves. 624 since S100 stage B: what the
 // mesh resolves (three spacings, one in the old pad) and the swell's flag. 632 since S102: the
