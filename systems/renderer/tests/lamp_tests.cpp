@@ -187,9 +187,9 @@ TEST_CASE("lamp: the light array takes every lamp, in order, behind what it has"
 }
 
 TEST_CASE("lamp: no light grid where every light reaches the eye, and one where a lamp does not") {
-  // The frame's decision without a device (R217): `write_light_grid` builds no grid when
-  // `gfx::light_grid_reaches_all` says every light of the frame's array reaches the eye, which is
-  // the frame's origin, and otherwise builds one and keeps it where it culls at the eye. A scene
+  // The frame's decision without a device (R217, R214): `write_light_grid` asks
+  // `gfx::build_light_grid_at`, which builds no grid when every light of the frame's array reaches
+  // the eye, which is the frame's origin, and otherwise builds one where it culls there. A scene
   // with no sky lights the stand-in's two lights, whose reach of four scene radii covers every eye
   // within the scene; a lamp out of the eye's reach makes the grid worth its build.
   SceneData scene;
@@ -203,8 +203,11 @@ TEST_CASE("lamp: no light grid where every light reaches the eye, and one where 
     FrameLighting lighting;
     frame_lighting(scene, 0, LightingOptions{}, lighting, eye);
     REQUIRE(lighting.light_count == k_stand_in_lights);
-    CHECK(gfx::light_grid_reaches_all(
-        std::span<const gfx::ResolveLight>(lighting.lights, lighting.light_count), Vec3{}));
+    const std::span<const gfx::ResolveLight> stand_in(lighting.lights, lighting.light_count);
+    CHECK(gfx::light_grid_reaches_all(stand_in, Vec3{}));
+    gfx::LightGrid none;
+    CHECK_FALSE(gfx::build_light_grid_at(stand_in, Vec3{},
+                                         std::span<u32>(cells.data(), cells.size()), none));
     FrameFire lamp;
     // Far enough that no cell of a grid sized by the stand-in's 1.6 km reaches holds both.
     lamp.base = WorldPos{eye.x + 400.0, eye.y, eye.z};
@@ -215,7 +218,8 @@ TEST_CASE("lamp: no light grid where every light reaches the eye, and one where 
     const std::span<const gfx::ResolveLight> lit(lighting.lights, lighting.light_count);
     CHECK_FALSE(gfx::light_grid_reaches_all(lit, Vec3{}));
     gfx::LightGrid grid;
-    REQUIRE(gfx::build_light_grid(lit, std::span<u32>(cells.data(), cells.size()), grid));
+    REQUIRE(gfx::build_light_grid_at(lit, Vec3{}, std::span<u32>(cells.data(), cells.size()),
+                                     grid));
     CHECK(gfx::light_grid_culls_at(grid, std::span<const u32>(cells.data(), cells.size()), Vec3{}));
   }
 }
@@ -624,6 +628,7 @@ void lamp_on_the_floor(ShadowMode shadows, const char* name) {
   REQUIRE_MESSAGE(dark.renderer.capture(frame, channels, b, &dark.error), dark.error);
   REQUIRE_MESSAGE(unlit.renderer.capture(frame, channels, c, &unlit.error), unlit.error);
   CHECK(lit.renderer.stats().lamp_lights == 1);
+  CHECK(lit.renderer.stats().light_grid_cells == 0);  // one light with a reach: no grid (R214)
   CHECK(dark.renderer.stats().lamp_lights == 0);
   CHECK(unlit.renderer.stats().lamp_lights == 0);
   CHECK(lit.renderer.stats().fire_lights == 0);

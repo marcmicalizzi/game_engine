@@ -225,6 +225,11 @@ and the campfire). So the tip builds a grid of one light there, of a reach about
 flicker's peak, and the +0.04 ms pays for that grid's cells and the walk over them as well as for
 the walk's code in the module (every pixel's leading-light loop asked through `light_walk_next`).
 The flight did not record `Stats::light_grid_cells`; a frame record of the forest would.
+*(2026-12-22, R214, written and not yet built or flown: a frame of one light with a reach builds no
+grid, so of the three parts of that +0.04 ms the cells and the lookup go and the walk's code
+stays. The pair that would say how much: the staging standing at the settings above, the commit
+against the one before it, 300 frames, A B B A, the resolve's median and the frame's
+`cpu.passes`.)*
 
 **The modules' size** (`fs_resolve`'s instructions, counted by walking each module's SPIR-V from
 `OpFunction` to `OpFunctionEnd`, as [resolve-cold-compile](resolve-cold-compile.md) counts them):
