@@ -133,7 +133,8 @@ Vector<Waiter> read_line(const std::string& lock_path, i64 now_unix_s);
 
 // ---- a holder that ends -----------------------------------------------------------------------
 //
-// A device hold (device_hold.h) keeps a **mark** open while it holds the lock: an empty file in
+// Where it is asked for (ENGINE_GPU_LOCK_ALIVE=1, HoldConfig::alive; off otherwise), a device hold
+// (device_hold.h) keeps a **mark** open while it holds the lock: an empty file in
 // `<lock path>.alive`, named in the lock's body (`alive`, `alive_kind`, `alive_id`), that the
 // system lets go of when the process ends however it ends. A waiter at the head of the line that
 // finds the mark at its name with nobody holding it knows the holder's process is gone, and breaks
@@ -143,7 +144,7 @@ Vector<Waiter> read_line(const std::string& lock_path, i64 now_unix_s);
 // built before this — is judged `Unknown` and waited out by its lease, as before.
 enum class HolderLife : u8 {
   Unknown,  // no mark this process may judge, or one it cannot see: the lease decides
-  Alive,    // somebody has the mark open: the holder, or a child using the card on its hold
+  Alive,    // somebody has the mark open: the holder, or a process it started
   Ended,    // the mark is at its name, nobody holds it, and it is the file the holder named
 };
 

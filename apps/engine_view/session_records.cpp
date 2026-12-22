@@ -206,7 +206,8 @@ void on_device_lost(void* context, const gfx::DeviceLost& lost) {
   // left behind for a lease, with a line of tests behind it (roadmap T387; gpu_lock.md, "Which
   // ends let the lock go"). The device is lost and the next statement ends the process: nothing
   // here uses the card again. The watchdog's exit above does not do this — it fires when a write
-  // hangs, and must not wait on anything — and a waiter learns of that end from the system.
+  // hangs, and must not wait on anything — and a waiter learns of that end from the system. Does
+  // nothing unless ENGINE_GPU_LOCK_ALIVE=1.
   gpu_lock::release_for_exit();
   std::_Exit(platform::k_exit_device_lost);
 }

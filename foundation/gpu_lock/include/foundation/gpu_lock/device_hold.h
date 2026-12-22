@@ -59,9 +59,9 @@ inline constexpr const char* k_env_wait_until = "ENGINE_GPU_LOCK_WAIT_UNTIL";
 inline constexpr const char* k_env_holder = "ENGINE_GPU_LOCK_HOLDER";
 // A file to append one JSON line to per hold and per give-up: how the suite's holds are measured.
 inline constexpr const char* k_env_log = "ENGINE_GPU_LOCK_LOG";
-// "0" turns the mark off for a process tree (gpu_lock.h, "a holder that ends"; roadmap T387): its
-// holds name none and its waits judge nobody ended, which is the lock as it was. Anything else,
-// and unset, leaves it on wherever the device hold itself is on.
+// "1" turns the mark on for a process tree (gpu_lock.h, "a holder that ends"; roadmap T387), where
+// the device hold itself is on: its holds name a mark and its waits judge a holder that ended.
+// Anything else, and unset, is the lock as it was: the same files, the same waits.
 inline constexpr const char* k_env_alive = "ENGINE_GPU_LOCK_ALIVE";
 
 // The lease a device hold writes, and how often its keeper refreshes it: a crash blocks the GPU
@@ -93,9 +93,8 @@ struct HoldConfig {
   bool deadline_moves_with_holds = false;
   // A holder that ends gives the card back (T387): this process's hold keeps a mark open and
   // names it in its lock, a child joins its parent's, and a wait at the head of the line breaks
-  // the lock of a holder whose mark says its process is gone without waiting out the lease. On in
-  // hold_config_from_environment unless ENGINE_GPU_LOCK_ALIVE=0; off by default, so a caller that
-  // builds its own configuration writes the files it always wrote.
+  // the lock of a holder whose mark says its process is gone without waiting out the lease. Off
+  // unless asked for: hold_config_from_environment turns it on for ENGINE_GPU_LOCK_ALIVE=1.
   bool alive = false;
   std::string log_path;         // empty: no hold log
   std::FILE* out = stderr;      // the waiting, taking-over and giving-up lines; null: silent
@@ -159,7 +158,8 @@ HoldStatus hold_status();
 // the card again: it stops the keeper and deletes the lock if this process wrote it, exactly as
 // the release at exit does, and devices still open are counted out. It waits at most two seconds
 // for the hold's own mutex and gives up silently, so it cannot hold an exit; it must not be called
-// from a signal handler or an exception filter. Does nothing when the process holds nothing.
+// from a signal handler or an exception filter. Does nothing when the process holds nothing, and
+// nothing for a hold whose `alive` is off: that lock is left for its lease, as it always was.
 void release_for_exit() noexcept;
 
 // **A test's label against its devices** (roadmap T170; docs/ci/what-to-run.md, "Tests that open

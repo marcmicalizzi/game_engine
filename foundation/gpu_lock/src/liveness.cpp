@@ -24,9 +24,8 @@
 #if ENGINE_PLATFORM_WINDOWS
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
-#include <windows.h>
-
 #include <cstdint>
+#include <windows.h>
 #else
 #include <cerrno>
 #include <fcntl.h>
@@ -109,9 +108,14 @@ std::string identity_of(HANDLE handle) {
 // and shares it for reading and deleting only, and "Creating and Opening Files" gives the answer
 // for that pair: no second call that asks to write is valid, whoever makes it and in whatever
 // order. The waiter's own handle shares everything, so it is in nobody's way for the instant it
-// lives — except a child joining its parent's mark at that instant, which tries again.
+// lives — except a child joining its parent's mark at that instant. It can be let in to be in the
+// way only when nobody holds the file, so that parent is gone and this waiter is about to say so:
+// the child's next try comes too late. A child started through platform::Process holds the mark
+// from its birth and is not in this case; gpu_lock.md says which children are.
+//
+// FILE_READ_ATTRIBUTES is what identity_of asks with.
 Look look_at(const std::string& path, std::string& id) {
-  const HANDLE handle = ::CreateFileA(path.c_str(), GENERIC_WRITE,
+  const HANDLE handle = ::CreateFileA(path.c_str(), GENERIC_WRITE | FILE_READ_ATTRIBUTES,
                                       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                       nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
   if (handle == INVALID_HANDLE_VALUE) {
@@ -127,16 +131,30 @@ Look look_at(const std::string& path, std::string& id) {
 
 // Opens a mark as a holder does: for reading, shared for reading (a joining child) and deleting
 // (the maker's own removal of the name while it holds the file), never for writing.
+//
+// Two flags on the handle. Inherited: a child this process starts with its handles
+// (platform::Process does) keeps the mark held for as long as it lives, whether or not it knows
+// what a mark is. Protected from close: a stray CloseHandle of this number elsewhere in the
+// process — a double close of a handle whose number came back — fails instead of making a live
+// holder look ended.
 i64 open_held(const std::string& path, bool create, std::string& id) {
   const HANDLE handle =
       ::CreateFileA(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr,
                     create ? CREATE_NEW : OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
   if (handle == INVALID_HANDLE_VALUE) return -1;
+  constexpr DWORD k_flags = HANDLE_FLAG_INHERIT | HANDLE_FLAG_PROTECT_FROM_CLOSE;
+  (void)::SetHandleInformation(handle, k_flags, k_flags);
   id = identity_of(handle);
   return as_raw(handle);
 }
 
-void close_raw(i64 raw) { (void)::CloseHandle(as_handle(raw)); }
+// A close by somebody who does not know what the handle is. True when it closed.
+bool close_stray(i64 raw) { return ::CloseHandle(as_handle(raw)) != 0; }
+
+void close_raw(i64 raw) {
+  (void)::SetHandleInformation(as_handle(raw), HANDLE_FLAG_PROTECT_FROM_CLOSE, 0);
+  (void)::CloseHandle(as_handle(raw));
+}
 
 // Removes a name. True when the name is gone or going: deleted, or marked for deletion at the
 // last close ("the file deletion does not occur until the last handle to the file is closed", and
@@ -169,7 +187,7 @@ std::string boot_id() {
 // system, which is exactly when a flock one of them holds is visible to the other. Empty where
 // there is no boot id to read (not Linux): no mark is made there.
 std::string identity_of(int fd) {
-  struct stat st {};
+  struct stat st{};
   if (::fstat(fd, &st) != 0) return {};
   std::string id = boot_id();
   if (id.empty()) return {};
@@ -194,8 +212,8 @@ Look look_at(const std::string& path, std::string& id) {
   if (fd < 0) return errno == ENOENT ? Look::Missing : Look::Unsure;
   Look result = Look::Unsure;
   if (::flock(fd, LOCK_EX | LOCK_NB) == 0) {
-    struct stat held {};
-    struct stat named {};
+    struct stat held{};
+    struct stat named{};
     if (::fstat(fd, &held) != 0) {
       result = Look::Unsure;
     } else if (::stat(path.c_str(), &named) != 0) {
@@ -214,9 +232,12 @@ Look look_at(const std::string& path, std::string& id) {
   return result;
 }
 
-// Opens a mark as a holder does: a shared flock, on a descriptor no child keeps across exec.
+// Opens a mark as a holder does: a shared flock, on a descriptor every child keeps across exec
+// (no O_CLOEXEC, on purpose). The child's copy is the same open file description and so the same
+// lock: it goes when the last copy is closed, so a child keeps the mark held for as long as it
+// lives, whether or not it knows what a mark is.
 i64 open_held(const std::string& path, bool create, std::string& id) {
-  const int flags = O_RDONLY | O_CLOEXEC | (create ? (O_CREAT | O_EXCL) : 0);
+  const int flags = O_RDONLY | (create ? (O_CREAT | O_EXCL) : 0);
   const int fd = ::open(path.c_str(), flags, 0644);
   if (fd < 0) return -1;
   if (::flock(fd, LOCK_SH | LOCK_NB) != 0) {
@@ -228,11 +249,13 @@ i64 open_held(const std::string& path, bool create, std::string& id) {
   return static_cast<i64>(fd);
 }
 
+// A close by somebody who does not know what the descriptor is. True when it closed: nothing here
+// can refuse it.
+bool close_stray(i64 raw) { return ::close(static_cast<int>(raw)) == 0; }
+
 void close_raw(i64 raw) { (void)::close(static_cast<int>(raw)); }
 
-bool remove_name(const std::string& path) {
-  return ::unlink(path.c_str()) == 0 || errno == ENOENT;
-}
+bool remove_name(const std::string& path) { return ::unlink(path.c_str()) == 0 || errno == ENOENT; }
 
 #endif
 
@@ -257,12 +280,17 @@ void sweep(const std::string& directory) {
   }
 }
 
+// Whether the lock names a mark this platform knows how to open.
+bool names_a_mark(const detail::ParsedLock& lock) {
+  return lock.readable && mark_name_ok(lock.alive) && lock.alive_kind == k_kind &&
+         !lock.alive_id.empty();
+}
+
 bool may_judge(const detail::ParsedLock& lock, const Identity& self) {
   // A person's lock is never a tool's to break, and a mark on another host, or of another
   // platform's kind, is not one this process can ask the system about.
-  return lock.readable && lock.owner != "marc" && mark_name_ok(lock.alive) &&
-         lock.alive_kind == k_kind && !lock.alive_id.empty() && !lock.host.empty() &&
-         !self.host.empty() && lock.host == self.host;
+  return names_a_mark(lock) && lock.owner != "marc" && !lock.host.empty() && !self.host.empty() &&
+         lock.host == self.host;
 }
 
 }  // namespace
@@ -315,9 +343,11 @@ bool MarkHandle::make(const std::string& lock_path, u64 pid) {
   return true;
 }
 
-bool MarkHandle::join(const std::string& lock_path, const ParsedLock& lock, const Identity& self) {
+bool MarkHandle::join(const std::string& lock_path, const ParsedLock& lock) {
   release();
-  if (!may_judge(lock, self)) return false;
+  // Fewer conditions than a judgement has: holding a mark is the safe direction, so a child that
+  // could not judge its parent's lock (no host name in its environment) still holds it.
+  if (!names_a_mark(lock)) return false;
   std::string path = mark_path(lock_path, lock.alive);
   std::string id;
   const i64 raw = open_held(path, /*create=*/false, id);
@@ -347,6 +377,28 @@ void MarkHandle::release() noexcept {
   mark_.id.clear();
   path_.clear();
   if (close_it) close_raw(raw);
+}
+
+bool MarkHandle::still_held() const {
+  if (raw_ == k_no_handle) return false;
+  std::string id;
+  return look_at(path_, id) == Look::Held;
+}
+
+void MarkHandle::abandon() noexcept {
+  if (raw_ == k_no_handle) return;
+  if (made_) (void)remove_name(path_);
+  raw_ = k_no_handle;
+  made_ = false;
+  mark_ = AliveMark{};
+  path_.clear();
+}
+
+bool MarkHandle::stray_close_for_test(bool past_the_protection) noexcept {
+  if (raw_ == k_no_handle) return false;
+  if (!past_the_protection) return close_stray(raw_);
+  close_raw(raw_);
+  return true;
 }
 
 HolderLife judge_holder(const std::string& lock_path, const ParsedLock& lock,

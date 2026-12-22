@@ -93,6 +93,15 @@ std::string lock_body(std::string_view owner, std::string_view purpose, u64 pid,
 // that nobody holds, and that is the file its maker said it was, belongs to a process that is
 // gone; a release, which removes the name first, is never mistaken for a death.
 //
+// The rule is about every close in the process, not only this class's: a bug elsewhere that closes
+// a handle twice can hit the mark's number. On Windows the handle refuses such a close; on both
+// systems the holder asks at each refresh of its lease whether the mark is still held and, if it is
+// not, drops it and writes the lock without the three fields, so that a waiter falls back to the
+// lease. What is left is the time from such a close to the next refresh.
+//
+// A mark's handle is inherited by the processes its holder starts, so a mark stays held while any
+// child that took its parent's handles lives.
+//
 // One object is a mark this process made (and names in its lock) or a mark of its parent's that it
 // joined (opened the same shared way, so the mark stays held while a child that uses the card on
 // the dead parent's hold still lives).
@@ -110,12 +119,22 @@ class MarkHandle {
   // does not keep sharing modes or locks). Also removes marks left by processes that are gone
   // (older than k_alive_orphan_s, and free).
   bool make(const std::string& lock_path, u64 pid);
-  // Opens the mark `lock` names and holds it beside its maker. False when the lock names none
-  // that this process may judge (see judge_holder), or it is gone, or it is not the file named.
-  bool join(const std::string& lock_path, const ParsedLock& lock, const Identity& self);
+  // Opens the mark `lock` names and holds it beside its maker. False when the lock names none of
+  // this platform's kind, or it is gone, or it is not the file named.
+  bool join(const std::string& lock_path, const ParsedLock& lock);
   // A mark this process made: its name is removed, then the handle is closed — or kept for the
   // life of the process when the name could not be removed. A joined mark: closed. Idempotent.
   void release() noexcept;
+
+  // The waiter's question asked of this object's own mark: false when the system would no longer
+  // answer "held", so the handle was closed behind this object's back (or the name was removed).
+  bool still_held() const;
+  // For a mark that is no longer held: its name is removed, so that nobody can judge it from here
+  // on, and the handle is forgotten and never closed, since its number may be somebody else's now.
+  void abandon() noexcept;
+  // The module's tests only: closes the handle as a bug elsewhere would, and says whether that
+  // closed it (on Windows the protection refuses it) — or, past the protection, for good.
+  bool stray_close_for_test(bool past_the_protection) noexcept;
 
   bool made() const noexcept { return raw_ != k_no_handle && made_; }
   bool joined() const noexcept { return raw_ != k_no_handle && !made_; }
@@ -140,6 +159,9 @@ HolderLife judge_holder(const std::string& lock_path, const ParsedLock& lock, co
 // After a verified break of the lock whose bytes parsed into `lock`: removes the mark it named,
 // if it is well-formed, at its name and free. Best effort; a mark left behind is swept later.
 void remove_mark_of(const std::string& lock_path, const ParsedLock& lock) noexcept;
+
+// The module's tests only: MarkHandle::stray_close_for_test on this process's own hold.
+bool stray_close_of_the_holds_mark_for_test(bool past_the_protection) noexcept;
 
 // While a hold is armed, SIGINT and SIGTERM delete its file before the process dies, as long as
 // its lease has not run out (after that the file may be somebody else's). One file at a time: a
@@ -200,7 +222,7 @@ class Ticket {
 // Whether nobody is waiting: no live ticket in the lock's line (the dead ones it finds are
 // removed). An ask that finds the line empty tries the lock without a ticket — nobody is there to
 // be passed — and takes one only if that fails, so an uncontended take writes no file but the
-// lock's own.
+// lock's own (and its mark, where the hold keeps one).
 bool line_is_empty(const std::string& lock_path, i64 ticket_lease_s);
 
 // "first of 3 in the line", or "behind 2 of the 4 in the line, first 'owner' (pid 1): purpose,
