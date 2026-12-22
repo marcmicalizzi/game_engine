@@ -677,8 +677,8 @@ static const float k_water_foam_full_amplitude = 0.02;
 // Lekner and Dorf's darkening is wet_ground.slang's (S99), which the ground's material applies.
 // The materials the wet band darkens: a terrain's (k_material_ground_detail,
 // k_material_terrain_layers and terrain_material.slang's k_material_terrain_map). 1024 is also a
-// water material's k_material_water_relief (W172): this mask means a terrain's bits only after the class is asked,
-// and every caller asks k_material_water first.
+// water material's k_material_water_relief (W172): this mask means a terrain's bits only after the
+// class is asked, and every caller asks k_material_water first.
 static const uint k_water_wet_materials = 8u | 512u | 1024u;
 
 // Mirrors gfx::WaterShore (96 bytes since S99's channel stretches, 112 since S100's surface).
