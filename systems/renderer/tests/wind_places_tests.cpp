@@ -1342,6 +1342,32 @@ const bool k_counted_registered =
 
 }  // namespace
 
+// **No builder of this executable was refused** (roadmap T406). gfx's registry has a fixed room and
+// answers a registration past it with false. The stand-ins above register before the capability's
+// own builder does (they are this file's objects, it is a library's), so with one stand-in too many
+// it was "field" that was left out, and every case here that asks for "field" and returns when it
+// is not there passed without checking: the 1, 2 and 8 runners' bytes, a stop in the middle of a
+// solve, the first frame's wait, the load's sizing. Each answer is required here, and "field" itself
+// wherever its capability is linked, so a full registry is a failed case and not a quiet one.
+TEST_CASE("wind places: no wind field builder of this executable was refused") {
+  CHECK(k_parked_registered);
+  CHECK(k_small_registered);
+  CHECK(k_gated_registered);
+  CHECK(k_queued_registered);
+  CHECK(k_ordered_registered);
+  CHECK(k_sized_registered);
+  CHECK(k_solver_registered);
+#if ENGINE_WIND_PLACES_TESTS_SKY
+  CHECK(k_counted_registered);
+#endif
+#if ENGINE_WIND_PLACES_TESTS_FIELD
+  const gfx::WindFieldBuilder* field = gfx::find_wind_field_builder("field");
+  REQUIRE(field != nullptr);
+  CHECK(field->build != nullptr);
+  CHECK(field->sector_cells != nullptr);
+#endif
+}
+
 // **The runners are as many as the memory budget holds** (W297; wind_field.md, "What the runners
 // may hold"): a runner holds one sector's grid at a time, 52 bytes a cell, so the runners started
 // are as many of those asked as the budget holds at the plan's largest grid, at least one, and a

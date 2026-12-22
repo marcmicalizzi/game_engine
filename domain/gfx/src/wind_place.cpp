@@ -138,8 +138,16 @@ Decoded bilinear(const Corners& c, u32 l, u32 s, f64& blend) noexcept {
   return out;
 }
 
+// The registry's room: a capability's builder and the stand-ins a test executable registers beside
+// it. A registration past it is refused like any other, by a false nobody is made to read, and
+// which one is refused is the link's order: with eight places and a ninth name in the renderer's
+// tests the capability's own "field" was the one left out, and every case that asks for it by name
+// returned having checked nothing (roadmap T406). So the room is twice what any executable asks
+// for, and the renderer's wind cases require each of their registrations.
+constexpr u32 k_max_wind_field_builders = 16;
+
 struct Registry {
-  WindFieldBuilder builders[8];
+  WindFieldBuilder builders[k_max_wind_field_builders];
   u32 count = 0;
 };
 Registry& registry() noexcept {
@@ -263,7 +271,8 @@ WindAreaResponse wind_area_response(const WindFieldView& view, Vec2 to, f64 x0, 
 
 bool add_wind_field_builder(const WindFieldBuilder& builder) noexcept {
   Registry& r = registry();
-  if (builder.name == nullptr || builder.build == nullptr || r.count >= 8) return false;
+  if (builder.name == nullptr || builder.build == nullptr) return false;
+  if (r.count >= k_max_wind_field_builders) return false;
   if (find_wind_field_builder(builder.name) != nullptr) return false;
   r.builders[r.count++] = builder;
   return true;

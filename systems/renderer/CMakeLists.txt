@@ -317,8 +317,13 @@ endif()
 # The generators reach the scene reader through the registry, so the tests that read a scene naming
 # one link its capability as a host does: its registrar is what makes the name one the reader knows.
 engine_test_generators(engine_renderer_tests authored ruins sky terrain)
-# The wind at a place's cases build a field through the capability's builder (W215).
+# The wind at a place's cases build a field through the capability's builder (W215). Where it is
+# linked the cases require it in the registry: one that was refused for want of room left them
+# passing with nothing checked (T406).
 engine_test_generators(engine_renderer_tests wind_field)
+if(TARGET engine_renderer_tests AND TARGET engine::wind_field)
+  target_compile_definitions(engine_renderer_tests PRIVATE ENGINE_WIND_PLACES_TESTS_FIELD=1)
+endif()
 # The flora capability the same way (docs/subsystems/flora.md, "In a scene"): linked for its mesh
 # generator's registrar, and the oasis scene's capture where the dunes it stands on are built too.
 if(TARGET engine_renderer_tests AND TARGET engine::flora)
