@@ -1,5 +1,5 @@
 // The opacity micromaps' bake at load, and its parts read back from the derived-data root (roadmap
-// R120, R207, R208, R212; docs/subsystems/renderer.md, "Opacity micromaps" and
+// R120, R207, R208, R211, R212; docs/subsystems/renderer.md, "Opacity micromaps" and
 // "The bake is read back"; systems/renderer/micromap_cache.h says what a part is keyed by and why
 // it names the device).
 
@@ -57,44 +57,6 @@ struct ScenePart {
   const u32* wanted = nullptr;
 };
 
-// What the store holds for this generation: each pack's header, and each part key's pack and
-// place, the first pack that names a key winning.
-struct StoreIndex {
-  Vector<MicromapPackIndex> packs;
-  Vector<MicromapPackData> loaded;  // per pack, its sections once read
-  Vector<u8> state;                 // per pack: 0 unread, 1 read, 2 refused, 3 spent (freed)
-  HashMap<u64, u64> parts;          // key -> pack << 32 | part
-};
-constexpr u8 k_pack_unread = 0;
-constexpr u8 k_pack_read = 1;
-constexpr u8 k_pack_refused = 2;
-constexpr u8 k_pack_spent = 3;
-
-void index_store(const std::string& dir, u64 generation, StoreIndex& out, MicromapCacheReport& r,
-                 Vector<std::string>& damaged) {
-  Vector<io::DirEntry> entries;
-  if (io::list_directory(dir, entries) != io::Status::Ok) return;
-  for (const io::DirEntry& e : entries) {
-    if (e.is_directory || e.name.size() < 4 || e.name.substr(e.name.size() - 4) != ".omm") continue;
-    MicromapPackIndex index;
-    if (!read_micromap_pack_index(io::join_path(dir, e.name), generation, index)) {
-      // A pack in this generation's folder whose bytes are not one of its packs is of no use to
-      // any load: removed at this load's store. One that did not open or read is left (R208-L7).
-      ++r.packs_refused;
-      if (r.refused.empty()) r.refused = e.name + ": " + index.refused;
-      if (index.damaged) damaged.push_back(index.path);
-      continue;
-    }
-    const u32 p = static_cast<u32>(out.packs.size());
-    for (u32 i = 0; i < index.parts.size(); ++i)
-      out.parts.try_emplace(index.parts[i].key, (u64{p} << 32) | i);
-    out.packs.push_back(std::move(index));
-  }
-  out.loaded.resize(static_cast<u32>(out.packs.size()));
-  out.state.assign(static_cast<u32>(out.packs.size()), u8{0});
-  r.packs = static_cast<u32>(out.packs.size());
-}
-
 // The sink of the bake of the missing parts: it stores them as one pack, then builds the scene's
 // micromap from the stored parts it read and the sections the bake hands it, before the bake frees
 // them.
@@ -132,7 +94,7 @@ struct Assemble {
       return false;
     }
     assembly.stats.level_cap = cap;
-    if (budget != 0 && assembly.total_bytes > budget && cap > 0) {
+    if (micromap_over_budget(assembly.total_bytes, budget, cap)) {
       over_budget = true;
       return true;
     }
@@ -169,25 +131,14 @@ struct Assemble {
     Vector<MicromapRun> runs;
     for (u32 b = 0; b < self.baked.size(); ++b)
       runs.push_back(MicromapRun{0, self.baked_first[b], self.baked[b].triangle_count, nullptr});
-    MicromapAssembly packed;
-    if (!assemble_micromaps(std::span<const MicromapPackView>(&raw, 1),
-                            std::span<const MicromapRun>(runs.data(), runs.size()), packed)) {
+    MicromapPackData packed;
+    if (!compact_micromaps(std::span<const MicromapPackView>(&raw, 1),
+                           std::span<const MicromapRun>(runs.data(), runs.size()), packed)) {
       self.error = "the bake's sections are shorter than its parts";
       return;
     }
-    Vector<u32> data(static_cast<u32>(packed.stats.data_bytes / sizeof(u32)), 0u);
-    for (u32 e = 0; e < packed.triangles.size(); ++e) {
-      const gfx::MicromapTriangle& from = raw.triangles[packed.entry_index[e]];
-      std::memcpy(data.data() + packed.triangles[e].data_offset / sizeof(u32),
-                  raw.data.data() + from.data_offset / sizeof(u32),
-                  static_cast<usize>(gfx::micromap_entry_bytes(from.level)));
-    }
-    MicromapPackView bake;
+    MicromapPackView bake = packed.view();
     bake.parts = std::span<const MicromapPackPart>(self.baked.data(), self.baked.size());
-    bake.indices = std::span<const i32>(packed.indices.data(), packed.indices.size());
-    bake.triangles =
-        std::span<const gfx::MicromapTriangle>(packed.triangles.data(), packed.triangles.size());
-    bake.data = std::span<const u32>(data.data(), data.size());
     if (!self.root.empty()) {
       self.path = micromap_pack_path(self.root, self.generation, bake.parts);
       self.stored = write_micromap_pack(self.path, self.generation, bake, &self.store_error);
@@ -244,10 +195,47 @@ struct ShareBake {
   }
 };
 
+// **The generation's folder kept short** (R211), once this load's micromap is built and what it
+// read is freed: the packs other packs hold every part of are removed, and a load that stored a
+// pack past `k_micromap_packs_max` merges the smallest. At the end of a load, before the scene's
+// first frame, and on no other path. A merge that fails is a line in the log and nothing else.
+void tidy_store(const MicromapKeyState& state, const MicromapStore& store,
+                const Vector<std::string>& stored_paths, MicromapCacheReport& r) {
+  const std::span<const std::string> keep(stored_paths.data(), stored_paths.size());
+  u32 live = static_cast<u32>(stored_paths.size());
+  for (u32 p = 0; p < store.packs.size(); ++p)
+    if (store.redundant[p] == 0 && store.refused[p] == 0) ++live;
+  r.redundant_packs = remove_redundant_micromap_packs(store, keep, time::wall_unix_ms());
+  if (stored_paths.empty() || live <= k_micromap_packs_max) return;
+  const i64 start = time::monotonic_ns();
+  // Listed again: this load's pack is in the folder now, and so may another process's be. What
+  // the listing refuses was this load's to report already, or is the next one's.
+  MicromapStore now;
+  MicromapCacheReport listed;
+  Vector<std::string> ignored;
+  open_micromap_store(state.root, store.generation, now, listed, ignored);
+  Vector<u32> take;
+  plan_micromap_merge(now, take);
+  if (take.empty()) return;
+  MicromapMergeReport merged;
+  if (merge_micromap_packs(state.root, now, std::span<const u32>(take.data(), take.size()),
+                           merged)) {
+    r.merged_packs = merged.packs;
+    r.merged_bytes = merged.bytes;
+  } else {
+    ENGINE_LOG_WARN(log_renderer, "opacity micromap packs not merged",
+                    log::field("packs", take.size()),
+                    log::field("reason", std::string_view{merged.error}));
+  }
+  r.merge_ms = static_cast<f64>(time::monotonic_ns() - start) / 1e6;
+}
+
 // **The scene's micromaps from the store** (R208): its parts found in the generation's packs are
-// read, the rest baked in one dispatch and stored as a new pack, and one micromap is built from
-// both. The budget is the bake's rule over the whole: while the assembled micromap is over it the
-// cap is lowered a level and the parts are found or baked again at that cap.
+// read, and of those packs nothing else (R211); the rest are baked in one dispatch and stored as a
+// new pack, and one micromap is built from both. The budget is the bake's rule over the whole:
+// while the assembled micromap is over it the cap is lowered a level and the parts are found or
+// baked again at that cap. A cap the packs' headers or tables already show to be over is passed
+// with no states read and nothing baked (`read_micromap_store`).
 bool micromaps_from_store(const gfx::Device& device, gfx::ShaderLibrary& shaders,
                           const gfx::BindlessSet& bindless, const gfx::MicromapBakeInput& in,
                           const gfx::Shader& shader, MicromapKeyState& state,
@@ -285,9 +273,9 @@ bool micromaps_from_store(const gfx::Device& device, gfx::ShaderLibrary& shaders
     triangle += in.triangle_counts[i];
   }
   r.parts = static_cast<u32>(parts.size());
-  StoreIndex store;
+  MicromapStore store;
   Vector<std::string> damaged;
-  index_store(dir, generation, store, r, damaged);
+  open_micromap_store(state.root, generation, store, r, damaged);
   r.key_ms = static_cast<f64>(time::monotonic_ns() - start) / 1e6;
   // The generation is marked used before anything is stored in it (R208-L2): a folder with a pack
   // and no `used` file sorts last, and another generation's prune would take it.
@@ -310,56 +298,31 @@ bool micromaps_from_store(const gfx::Device& device, gfx::ShaderLibrary& shaders
       p.source = ~0u;
       p.wanted = nullptr;
     }
-    // Every pack that holds a part of the scene, read whole and checked; a pack that fails is
-    // forgotten (its parts baked below) and removed at this load's store.
+    // Of every pack that holds a part of the scene, the scene's parts, checked; a pack that fails
+    // is forgotten (its parts baked below) and removed at this load's store. What it read is this
+    // round's and freed with it, so a load's peak is its larger round (R208-M1).
+    Vector<MicromapWant> wants;
+    wants.reserve(parts.size());
+    for (const ScenePart& p : parts)
+      wants.push_back(MicromapWant{p.key, p.triangles});
+    MicromapStoreRead held;
+    read_micromap_store(store, std::span<const MicromapWant>(wants.data(), wants.size()),
+                        cap > 0 ? in.budget_bytes : 0, held, r, damaged);
+    if (held.over_budget) {
+      --cap;
+      continue;
+    }
     Vector<MicromapPackView> sources;
-    Vector<u32> source_of(static_cast<u32>(store.packs.size()), ~0u);
+    for (const MicromapPackData& pack : held.packs)
+      sources.push_back(pack.view());
     u32 read = 0;
-    for (ScenePart& p : parts) {
-      const u64* at = store.parts.find_value(p.key);
-      if (at == nullptr) continue;
-      const u32 pack = static_cast<u32>(*at >> 32);
-      const u32 index = static_cast<u32>(*at & 0xffffffffu);
-      if (store.state[pack] == k_pack_unread) {
-        std::string refused;
-        bool spoiled = false;
-        if (read_micromap_pack(store.packs[pack], store.loaded[pack], &refused, &spoiled)) {
-          store.state[pack] = k_pack_read;
-          r.read_bytes += store.packs[pack].file_bytes;
-          ++r.packs_read;
-        } else {
-          store.state[pack] = k_pack_refused;
-          ++r.packs_refused;
-          if (r.refused.empty()) r.refused = store.packs[pack].path + ": " + refused;
-          // Removed only when its bytes were read and refused for what they say (R208-L7).
-          if (spoiled) damaged.push_back(store.packs[pack].path);
-          ENGINE_LOG_WARN(log_renderer, "stored opacity micromaps refused",
-                          log::field("path", std::string_view{store.packs[pack].path}),
-                          log::field("reason", std::string_view{refused}));
-        }
-      }
-      if (store.state[pack] != k_pack_read) continue;
-      // A stored part stands for this one only if it has its triangles (R208-M2): a 64-bit key
-      // that collides over other content is a miss, baked, and never a read past the part.
-      const MicromapPackData& held = store.loaded[pack];
-      if (index >= held.parts.size() || held.parts[index].triangle_count != p.triangles ||
-          u64{held.first_triangle[index]} + p.triangles > held.indices.size()) {
-        if (r.refused.empty()) {
-          r.refused =
-              store.packs[pack].path +
-              ": a stored part's triangle count is not the scene part's (" +
-              std::to_string(index < held.parts.size() ? held.parts[index].triangle_count : 0u) +
-              " stored, " + std::to_string(p.triangles) + " here)";
-        }
-        continue;
-      }
-      if (source_of[pack] == ~0u) {
-        source_of[pack] = static_cast<u32>(sources.size());
-        sources.push_back(store.loaded[pack].view());
-      }
-      p.source = source_of[pack];
-      p.first = store.loaded[pack].first_triangle[index];
-      p.wanted = store.loaded[pack].parts[index].wanted;
+    for (u32 i = 0; i < parts.size(); ++i) {
+      if (held.source[i] == k_micromap_not_stored) continue;
+      const MicromapPackData& pack = held.packs[held.source[i]];
+      ScenePart& p = parts[i];
+      p.source = held.source[i];
+      p.first = pack.first_triangle[held.part[i]];
+      p.wanted = pack.parts[held.part[i]].wanted;
       ++read;
     }
     // The missing parts, each key once, baked in one dispatch over their items.
@@ -431,15 +394,6 @@ bool micromaps_from_store(const gfx::Device& device, gfx::ShaderLibrary& shaders
       }
     }
     if (job.over_budget) {
-      // The packs this round read hold parts at this cap alone (a pack is one round's bake, and
-      // the cap is in every part's key), so no key at a lower cap names them: their sections are
-      // freed before the next cap is tried, and a load's peak is the larger round, not the two
-      // rounds' sum (R208-M1).
-      for (u32 pk = 0; pk < store.packs.size(); ++pk) {
-        if (store.state[pk] != k_pack_read) continue;
-        store.loaded[pk] = MicromapPackData{};
-        store.state[pk] = k_pack_spent;
-      }
       --cap;
       r.baked = 0;
       continue;
@@ -473,6 +427,7 @@ bool micromaps_from_store(const gfx::Device& device, gfx::ShaderLibrary& shaders
     r.pruned_packs = pruned.packs;
     r.pruned_generations = pruned.generations;
   }
+  tidy_store(state, store, stored_paths, r);
   if (r.path.empty()) r.path = dir;
   return true;
 }
@@ -641,6 +596,11 @@ bool GpuScene::bake_micromaps(gfx::ShaderLibrary& shaders, std::string* error) {
       log::field("generation", report.generation), log::field("parts", report.parts),
       log::field("parts_read", report.read), log::field("parts_baked", report.baked),
       log::field("packs_read", report.packs_read), log::field("read_bytes", report.read_bytes),
+      log::field("whole_bytes", report.whole_bytes), log::field("held_bytes", report.held_bytes),
+      log::field("caps_from_headers", report.caps_from_headers),
+      log::field("caps_from_tables", report.caps_from_tables),
+      log::field("redundant_packs", report.redundant_packs),
+      log::field("merged_packs", report.merged_packs), log::field("merge_ms", report.merge_ms),
       log::field("written", report.stored), log::field("written_bytes", report.stored_bytes),
       log::field("pruned_packs", report.pruned_packs), log::field("swept", report.swept),
       log::field("bake_entries", report.bake_entries),

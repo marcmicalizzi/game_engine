@@ -1598,8 +1598,8 @@ TEST_CASE("alpha mask: a second start reads the parts the first stored and bakes
 // **A scene over its budget is read back at the lowered cap** (R208-M1; renderer.md, "The bake is
 // read back"). The budget is held to the assembled micromap, so a load whose micromap at the top
 // cap is over it lowers the cap and tries again: the first load bakes and stores at both caps, and
-// every later load reads the top cap's pack to find it over (its sections freed before the next
-// cap is tried), then the lowered cap's, and bakes nothing. The budget is the setting's grain, a
+// every later load finds the top cap over from its pack's header, no section read (R211), then
+// reads the lowered cap's, and bakes nothing. The budget is the setting's grain, a
 // MiB, under a grid whose micromap is over it at the top cap (2.9 MB, a premise measured by a load
 // of its own) and under it a level down, so exactly one level drops. The keyed loads are held to
 // an unkeyed bake on their own load path (a derived-data root, the store's floor above the scene):
@@ -1660,14 +1660,21 @@ TEST_CASE(
   CHECK(first.stats.level_cap == 5);
   CHECK(first.cache.baked == 1);
   CHECK(first.cache.stored);
-  // The second reports the lowered cap and bakes nothing: the top cap's pack read and found over,
-  // then the lowered cap's.
+  CHECK(first.cache.caps_from_headers == 0);  // nothing was stored to tell it
+  // The second reports the lowered cap and bakes nothing: the top cap found over from its pack's
+  // header (one pack holds the scene's one part, so the header's figure is the micromap's), then
+  // the lowered cap's pack read; so it read, and held, less than the top cap's micromap.
   CHECK(second.cache.levels_dropped == 1);
   CHECK(second.stats.level_cap == 5);
   CHECK(second.stats.levels_dropped == 1);
   CHECK(second.cache.baked == 0);
   CHECK(second.cache.read == 1);
-  CHECK(second.cache.packs_read == 2);
+  CHECK(second.cache.packs_read == 1);
+  CHECK(second.cache.caps_from_headers == 1);
+  CHECK(second.cache.caps_from_tables == 0);
+  CHECK(second.cache.whole_bytes > top);  // both caps' packs, which a whole read would have read
+  CHECK(second.cache.read_bytes < top);
+  CHECK(second.cache.held_bytes < top);
   CHECK_FALSE(second.cache.stored);
   CHECK(second.cache.refused.empty());
   // The unkeyed bake holds the same budget to its own entries and lands on the same cap.
