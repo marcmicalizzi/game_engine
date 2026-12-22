@@ -77,10 +77,7 @@ TEST_CASE("sward kinds: the profiles before G240 read what they read") {
 }
 
 TEST_CASE("sward kinds: a name is one profile, and each fact is a range in order (G240)") {
-  const auto profiles = flora::sward_profiles();
-  CHECK(profiles.size() == 25u);  // fifteen before G240 and its ten
-  u32 with_culm = 0;
-  for (const flora::SwardProfile& p : profiles) {
+  for (const flora::SwardProfile& p : flora::sward_profiles()) {
     INFO(std::string(p.name));
     // The look-up takes the first row of a name, so a second would never be drawn.
     CHECK(flora::sward_profile(p.name) == &p);
@@ -99,9 +96,19 @@ TEST_CASE("sward kinds: a name is one profile, and each fact is a range in order
     if (p.head_max_m > 0) {
       CHECK(p.culm_max_m > p.head_max_m);
     }
-    with_culm += p.culm_max_m > 0 ? 1u : 0u;
   }
-  CHECK(with_culm == 11u);  // G240's ten and timothy
+  // G240's ten and timothy name what a seed head needs (G241): a culm and a head. By name and not
+  // by count, so a species added later fails nothing here.
+  for (const char* name :
+       {"false_oatgrass", "timothy", "big_bluestem", "little_bluestem", "indiangrass",
+        "switchgrass", "marram", "bluebunch_wheatgrass", "idaho_fescue", "reed_canarygrass",
+        "pennsylvania_sedge"}) {
+    INFO(std::string(name));
+    const flora::SwardProfile* p = flora::sward_profile(name);
+    REQUIRE(p != nullptr);
+    CHECK(p->culm_min_m > 0);
+    CHECK(p->head_min_m > 0);
+  }
 }
 
 TEST_CASE("sward kinds: each recipe draws the leaves the page works by hand (G240)") {

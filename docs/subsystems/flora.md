@@ -285,8 +285,8 @@ recipes in [`content/test-scenes/lawn/`](../../content/test-scenes/lawn/README.m
 **The open grasslands' kinds (G240, written 2026-12-22, not built)**: ten profiles more
 (`false_oatgrass`, `big_bluestem`, `little_bluestem`, `indiangrass`, `switchgrass`, `marram`,
 `bluebunch_wheatgrass`, `idaho_fescue`, `reed_canarygrass`, `pennsylvania_sedge`), and on a profile
-its spread, leaf form, culm, head, months and autumn colour, which the solve does not read (zero,
-`unread` or empty: no source was read). A profile is found by name, so a row added moves no other's
+its culm, head and flowering months for G241, which the solve does not read (zero: no source was
+read). A profile is found by name, so a row added moves no other's
 bytes ([the numbers](../experiments/grass-kinds-profiles.md); stands by
 `tools/sward-showcase.ps1 -Kinds`).
 

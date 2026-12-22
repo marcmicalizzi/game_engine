@@ -11,7 +11,10 @@ Cook them all, each as an 8 m stand near and as cards, and capture every stand f
 pwsh tools/sward-showcase.ps1 -Kinds -Preset msvc-release -Out $env:ENGINE_LOCAL_ROOT/sward/<date>/kinds -Capture
 ```
 
-The same run writes `row.scene.json`, a 20 m stand of every species side by side in the order of
+Every leaf is drawn 8 mm wide at its mean, the engine's default. Idaho fescue, marram and Pennsylvania
+sedge are far finer, so cook the other side too, at 5 mm, with `-LeafFloorMm 5` and another `-Out`.
+
+The first run writes `row.scene.json`, a 20 m stand of every species side by side in the order of
 their names, 4 m apart, and `row.camera.json`, a second at each from a standing eye with a marker
 named after it. It is not captured by the script:
 

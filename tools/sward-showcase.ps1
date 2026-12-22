@@ -12,9 +12,15 @@ param(
   # G240: the recipes of content/test-scenes/grass-kinds in place of the meadow's styles, each its
   # own stand, and row.scene.json with a 20 m stand of every one side by side.
   [switch]$Kinds,
+  # G240: the leaf floor every recipe of the run is cooked at, 2.5 to 16 mm, so that one stand can be
+  # looked at under two floors; 0 leaves each recipe as it is written.
+  [double]$LeafFloorMm = 0,
   [switch]$Capture
 )
 $ErrorActionPreference = 'Stop'
+if ($LeafFloorMm -ne 0 -and ($LeafFloorMm -lt 2.5 -or $LeafFloorMm -gt 16)) {
+  throw '-LeafFloorMm is 0, or 2.5 to 16.'
+}
 $swardRoot = Split-Path $PSScriptRoot
 $swardOut = [IO.Path]::GetFullPath($Out)
 # Reject every checkout, including a sibling worktree, rather than just this script's root.
@@ -42,7 +48,13 @@ foreach ($style in $names) {
   $folder = Join-Path $swardOut $style
   New-Item -ItemType Directory -Path $folder -Force | Out-Null
   $recipe = Join-Path $recipes "$style.flora.json"
-  Copy-Item -LiteralPath $recipe -Destination (Join-Path $folder 'patch.flora.json')
+  if ($LeafFloorMm -ne 0) {
+    $patch = Get-Content -LiteralPath $recipe -Raw | ConvertFrom-Json -AsHashtable
+    $patch.sward.leaf_floor_mm = $LeafFloorMm
+    $patch | ConvertTo-Json -Depth 15 | Set-Content (Join-Path $folder 'patch.flora.json')
+  } else {
+    Copy-Item -LiteralPath $recipe -Destination (Join-Path $folder 'patch.flora.json')
+  }
   & $content flora "$folder/patch.flora.json" "$folder/patch.clusters" --no-materials `
     --sward-assets $folder *> "$folder/build.json"
   if ($LASTEXITCODE -ne 0) { throw "Grass cook failed: $style" }
@@ -111,6 +123,6 @@ if ($Kinds) {
     markers=$markers} | ConvertTo-Json -Depth 10 | Set-Content "$swardOut/row.camera.json"
 }
 @{generator='tools/sward-showcase.ps1';preset=$Preset;capture=[bool]$Capture;
-  wind=0;shadows='off';note='Isolated 8x8 m stands; visual candidates, not frame-budget measurements';
+  leaf_floor_mm=$LeafFloorMm;wind=0;shadows='off';note='Isolated 8x8 m stands; visual candidates, not frame-budget measurements';
   rows=$rows} | ConvertTo-Json -Depth 10 | Set-Content "$swardOut/showcase.json"
 Write-Output $swardOut

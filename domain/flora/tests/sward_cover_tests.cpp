@@ -516,7 +516,8 @@ TEST_CASE("sward floor: no profile's drawn near leaf is finer than the short sod
     }
   }
   // red fescue, wavy hair-grass and mat-grass; G238's chewings and hard fescue (0.5 mm at their
-  // mean); G240's marram (rolled, 1.65 mm), Idaho fescue (0.475 mm) and Pennsylvania sedge (1.75 mm)
+  // mean); G240's marram (rolled, 1.65 mm), Idaho fescue (0.475 mm) and Pennsylvania sedge
+  // (1.75 mm). A new species finer than 2.5 mm moves the count: say here which.
   CHECK(widened == 8);
 }
 
@@ -868,7 +869,7 @@ TEST_CASE(
   cut.cut_height_m = .035f;  // trodden
   cut.cut_variation = .4f;
   turf.push_back({cut, flora::k_sward_short_leaf_floor_m});
-  CHECK(turf.size() == 24);
+  CHECK(turf.size() == widened + 3);  // the profiles' and the three cut turfs
   // The suite measures three, a pair of bakes about ten seconds in debug: the two batch 96's
   // specimens missed by (ryegrass and timothy at 8 mm) and the mown turf at 5 mm.
   // ENGINE_SWARD_LONG_CASES=1 measures all twenty-four (the page's table's eleven, G238's five and

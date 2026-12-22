@@ -19,8 +19,7 @@ constexpr SwardProfile k_profiles[] = {
     {"tall_fescue", .05f, .70f, .003f, .013f, 3080, 3093, "open panicle"},
     {"perennial_ryegrass", .03f, .20f, .002f, .006f, 5815, 7414, "spike"},
     // Its culm, head and months: Esser 1993, FEIS (G240, grass-kinds-profiles.md).
-    {"timothy", .04f, .20f, .003f, .009f, 0, 0, "spiciform panicle", SwardSpread::tufts,
-     SwardLeafForm::unread, .51f, 1.02f, .15f, .15f, 6, 9},
+    {"timothy", .04f, .20f, .003f, .009f, 0, 0, "spiciform panicle", .51f, 1.02f, .15f, .15f, 6, 9},
     {"cocksfoot", .10f, .45f, .002f, .014f, 0, 0, "fascicled panicle"},
     {"wood_melick", .05f, .20f, .003f, .007f, 0, 0, "open panicle"},
     {"wavy_hairgrass", .05f, .20f, .0003f, .0008f, 0, 0, "open panicle"},
@@ -46,28 +45,26 @@ constexpr SwardProfile k_profiles[] = {
     // is a row of grass-kinds-profiles.md. A profile is found by its name and its place in this
     // table is written nowhere, so a row added moves no other's patch. Tussock cottongrass has no
     // row: no source read gives its leaf's length.
-    {"false_oatgrass", .10f, .40f, .004f, .010f, 0, 0, "open panicle", SwardSpread::tufts,
-     SwardLeafForm::flat, .50f, 1.80f, .07f, .36f, 5, 9},
-    {"big_bluestem", .05f, .50f, .002f, .010f, 0, 0, "digitate racemes", SwardSpread::sod,
-     SwardLeafForm::flat, .90f, 3.60f, .05f, .11f, 7, 9, "steel gray to wine red"},
-    {"little_bluestem", .09f, .45f, .0015f, .009f, 0, 0, "single racemes", SwardSpread::tufts,
-     SwardLeafForm::flat, .50f, 2.00f, .035f, .05f, 8, 9, "purplish- or reddish-brown"},
-    {"indiangrass", .05f, .60f, .003f, .012f, 0, 0, "narrow panicle", SwardSpread::tufts,
-     SwardLeafForm::flat, .50f, 2.40f, .20f, .75f, 7, 9},
-    {"switchgrass", .10f, .60f, .002f, .015f, 0, 0, "open panicle", SwardSpread::sod,
-     SwardLeafForm::flat, 1.50f, 2.10f, .15f, .46f, 7, 8},
+    {"false_oatgrass", .10f, .40f, .004f, .010f, 0, 0, "open panicle", .50f, 1.80f, .07f, .36f, 5,
+     9},
+    {"big_bluestem", .05f, .50f, .002f, .010f, 0, 0, "digitate racemes", .90f, 3.60f, .05f, .11f, 7,
+     9},
+    {"little_bluestem", .09f, .45f, .0015f, .009f, 0, 0, "single racemes", .50f, 2.00f, .035f, .05f,
+     8, 9},
+    {"indiangrass", .05f, .60f, .003f, .012f, 0, 0, "narrow panicle", .50f, 2.40f, .20f, .75f, 7,
+     9},
+    {"switchgrass", .10f, .60f, .002f, .015f, 0, 0, "open panicle", 1.50f, 2.10f, .15f, .46f, 7, 8},
     // Marram's blade is drawn as it stands, rolled: its outer diameter and not its width laid flat.
-    {"marram", .20f, .60f, .0014f, .0019f, 446, 493, "dense panicle", SwardSpread::tufts,
-     SwardLeafForm::rolled, .50f, 1.20f, .07f, .22f},
-    {"bluebunch_wheatgrass", .125f, .17f, .002f, .004f, 0, 0, "spike", SwardSpread::tufts,
-     SwardLeafForm::flat, .30f, 1.00f, .07f, .18f, 5, 6},
-    {"idaho_fescue", .08f, .25f, .00035f, .0006f, 0, 0, "narrow panicle", SwardSpread::tufts,
-     SwardLeafForm::folded, .30f, 1.00f, .05f, .20f, 6, 0},
-    {"reed_canarygrass", .10f, .30f, .005f, .020f, 520, 1180, "dense panicle", SwardSpread::sod,
-     SwardLeafForm::flat, .60f, 2.00f, .05f, .30f, 6, 0},
+    {"marram", .20f, .60f, .0014f, .0019f, 446, 493, "dense panicle", .50f, 1.20f, .07f, .22f},
+    {"bluebunch_wheatgrass", .125f, .17f, .002f, .004f, 0, 0, "spike", .30f, 1.00f, .07f, .18f, 5,
+     6},
+    {"idaho_fescue", .08f, .25f, .00035f, .0006f, 0, 0, "narrow panicle", .30f, 1.00f, .07f, .12f,
+     6, 0},
+    {"reed_canarygrass", .10f, .30f, .005f, .020f, 520, 1180, "dense panicle", .60f, 2.00f, .05f,
+     .30f, 6, 0},
     // A sedge, not a grass; its leaves are drawn as one.
-    {"pennsylvania_sedge", .10f, .45f, .0005f, .003f, 0, 0, "staminate spike", SwardSpread::sod,
-     SwardLeafForm::folded, .10f, .45f, .008f, .024f, 4, 5},
+    {"pennsylvania_sedge", .10f, .45f, .0005f, .003f, 0, 0, "staminate spike", .10f, .45f, .008f,
+     .024f, 4, 5},
 };
 // G261, `species_habit` (grass-kinds.md, "A shoot that stands as its species does (G261)"): the
 // share of a leaf's length its erect sheath holds, the angle from upright at which the blade

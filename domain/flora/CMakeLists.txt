@@ -30,8 +30,9 @@ engine_module(NAME flora LAYER domain OPTIONAL WHOLE_ARCHIVE GENERATOR mesh:flor
 # past the 600 s of work a part has (ENGINE_TEST_WORK_TIMEOUT_S).
 engine_module_tests(NAME flora PARTS 3
   SOURCES tests/flora_tests.cpp tests/species_tests.cpp tests/allometry_tests.cpp
-          tests/impostor_tests.cpp tests/understory_tests.cpp tests/sward_tests.cpp tests/sward_exclusion_tests.cpp tests/sward_forms_tests.cpp tests/sward_cover_tests.cpp tests/sward_crowns_tests.cpp tests/sward_kinds_tests.cpp
+          tests/impostor_tests.cpp tests/understory_tests.cpp tests/sward_tests.cpp tests/sward_exclusion_tests.cpp tests/sward_forms_tests.cpp tests/sward_cover_tests.cpp tests/sward_crowns_tests.cpp
           tests/determinism_tests.cpp tests/size_table.cpp tests/growth_rules_tests.cpp tests/maturity_tests.cpp tests/roots_tests.cpp tests/shrub_growth_tests.cpp tests/shrub_far_form_tests.cpp tests/alpine_tests.cpp
+          tests/sward_kinds_tests.cpp
           tests/regeneration_tests.cpp tests/axis_taper_tests.cpp tests/skirt_tests.cpp
           tests/sward_mix_tests.cpp)
 # The growth-form tests read the meadow's recipes from content/test-scenes/meadow (G137). The target

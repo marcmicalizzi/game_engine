@@ -14,18 +14,20 @@ length in centimetres ([below](#what-was-not-read)), so it has no profile rather
 ## What a row holds
 
 The solve reads four numbers of a profile: a leaf's length and width, each a range it draws from.
-Everything G240 adds is a fact it does **not** read, for the seed heads (G241) and the year (G242):
+G240 adds six it does **not** read yet, each because a named row will:
 
-| Field | What it is | Not read |
-|---|---|---|
-| `spread` | how the shoots stand: a sod, or tufts | `unread` |
-| `leaf_form` | the blade in life: flat, folded or rolled | `unread` |
-| `culm_min_m`, `culm_max_m` | a flowering culm's height | 0 |
-| `head_min_m`, `head_max_m` | the seed head's length | 0 |
-| `flower_first_month`, `flower_last_month` | 1 to 12, the northern hemisphere's; a first month alone where the source gave no end | 0 |
-| `autumn_colour` | the source's words for the leaves past summer | empty |
+| Field | What it is | Who reads it | No source read |
+|---|---|---|---|
+| `culm_min_m`, `culm_max_m` | a flowering culm's height | G241, to stand a head on | 0 |
+| `head_min_m`, `head_max_m` | the seed head's length | G241 | 0 |
+| `flower_first_month`, `flower_last_month` | 1 to 12, the northern hemisphere's; a first month alone where the source gave no end | G241, to stand the heads by `day_of_year`; G242, the year | 0 |
 
-They are C++ and not schema: a profile is the table's own, a recipe names one by its species, and
+**What stays on this page and is no field**: how the shoots stand, the leaf's form and its colour past
+summer, in the tables below. The recipe already says how a stand spreads, no row yet draws a folded or a
+rolled blade, and a colour in words cannot be drawn: G242 needs a reflectance. A field nothing reads
+drifts, so the row that needs one adds it.
+
+The six are C++ and not schema: a profile is the table's own, a recipe names one by its species, and
 nothing on disk holds a profile. So `engine.flora.Sward` keeps its version and `k_sward_version` does
 not move.
 
@@ -36,29 +38,26 @@ as safe. What holds it: `sward_tests.cpp`'s family pins, its container pins and 
 mat-grass and bent among them), `determinism_tests.cpp`'s, the lawn recipes' triangle counts in
 `sward_mix_tests.cpp`, and `sward_kinds_tests.cpp`, which compares the fifteen rows' numbers one by one.
 
-A colour is kept as words because words are what was read. A reflectance for a grey, red or tan leaf is
-G242's to ground; none is guessed here.
-
 ## The numbers
 
 "FEIS" is the US Forest Service's Fire Effects Information System and "Kew" is GrassBase, both as
 G235 read them and as [its page](grass-kinds.md#the-other-kinds) cites them; the rest were read on
 2026-12-22 and are [listed](#the-sources). A flora's range is the species', over its whole country, and
-not a stand's.
+not a stand's. A figure in brackets is the flora's outlier and is not chosen.
 
 | Profile | Leaf length: read | Chosen | Leaf width: read | Chosen |
 |---|---|---|---|---|
 | `false_oatgrass` | 10–40 cm (NZPCN; Kew); 15–30, to 50 (Flora of New Zealand V); 5–32 (Go Botany) | 10–40 cm | 4–10 mm (NZPCN; Kew); 2–12; 1–10; 4–8 (Gleason and Cronquist) | 4–10 mm |
 | `timothy` | the row it had ([grass sward](grass-sward.md#sources-and-chosen-bounds)) | 4–20 cm | the row it had | 3–9 mm |
-| `big_bluestem` | 5–50 cm (Flora of North America, FNA) | 5–50 cm | (2)5–10 mm (FNA); 2–10 (Go Botany) | 2–10 mm |
+| `big_bluestem` | 5–50 cm (Flora of North America, FNA; Go Botany) | 5–50 cm | (2)5–10 mm (FNA); 2–10 (Go Botany) | 2–10 mm |
 | `little_bluestem` | 9–45 cm (Go Botany); 20–36 (FEIS); to 25 (Minnesota Wildflowers) | 9–45 cm | 1.5–9 mm (Go Botany); about 6 (Minnesota Wildflowers) | 1.5–9 mm |
 | `indiangrass` | 5–60 cm (South Dakota State); 10–70 (FNA) | 5–60 cm | **3–12 mm** (South Dakota State), to 12 (Minnesota Wildflowers); **1–4** (FNA; Go Botany) | 3–12 mm |
 | `switchgrass` | 10–60 cm (Go Botany); 20–50 (FEIS); 18–51 (Minnesota Wildflowers) | 10–60 cm | 2–15 mm (Go Botany); to 15 (FEIS); 6–13 (Minnesota Wildflowers) | 2–15 mm |
-| `marram` | 20–60 cm (Kew); green leaves 44.4 ± 8.1 cm in summer and 51.5 ± 8.9 in winter (Kosmalla and others 2025) | 20–60 cm | 2–6 mm laid flat (Kew); **rolled, 1.69 ± 0.22 mm across in summer and 1.57 ± 0.20 in winter** (Kosmalla and others) | 1.4–1.9 mm |
+| `marram` | 20–60 cm (Kew); 35–60 (Flora of New Zealand V); green leaves 44.4 ± 8.1 cm in summer and 51.5 ± 8.9 in winter (Kosmalla and others 2025) | 20–60 cm | 2–6 mm laid flat (Kew); **rolled, 1.69 ± 0.22 mm across in summer and 1.57 ± 0.20 in winter** (Kosmalla and others); about 1.5 mm in diameter (Flora of New Zealand V) | 1.4–1.9 mm |
 | `bluebunch_wheatgrass` | means of 17.0, 12.5 and 12.6 cm in three gardens (St. Clair and others 2013) | 12.5–17 cm | 2–4 mm (Gleason and Cronquist); garden means 3.9–5.8 mm (St. Clair and others); 1.6 (Utah State) | 2–4 mm |
-| `idaho_fescue` | (5)8–25(35) cm (Aiken and others) | 8–25 cm | 0.35–0.6 mm folded (Aiken and others) | 0.35–0.6 mm |
+| `idaho_fescue` | (5)8–25(35) cm (Aiken and others) | 8–25 cm | 0.35–0.6 mm folded, as it usually is; 1–3 mm where it lies flat (Aiken and others) | 0.35–0.6 mm |
 | `reed_canarygrass` | 10–30 cm (Go Botany); to 30 (Utah State) | 10–30 cm | 5–20 mm (Go Botany); 5–25 (FEIS); 13–25 (Utah State) | 5–20 mm |
-| `pennsylvania_sedge` | 10–45 cm (FEIS) | 10–45 cm | 0.5–3 mm (Go Botany's key; its page's 0.5–3.6); 1–3 (Minnesota Wildflowers) | 0.5–3 mm |
+| `pennsylvania_sedge` | 10–45 cm (FEIS); to 61 at maturity (Minnesota Wildflowers) | 10–45 cm | 0.5–3 mm (Go Botany's key; its page's 0.5–3.6); 1–3 (Minnesota Wildflowers) | 0.5–3 mm |
 
 Five choices need a word.
 
@@ -69,10 +68,11 @@ Five choices need a word.
   wide one is taken with the length of the source that gives both, because the row is for a prairie. At
   1–4 mm it would be drawn 3.2 times its width instead of 1.07.
 - **Marram is drawn rolled.** Its blade is 2–6 mm laid flat and stands as a stiff tube, so what an eye
-  sees is the tube's diameter, which was measured in the field. The bounds are the summer mean and a
-  deviation over it and the winter mean and one under it, rounded.
+  sees is the tube's diameter, measured by caliper on cut leaves at a third of their length. The bounds
+  are the summer mean and a deviation over it and the winter mean and one under it, rounded.
 - **Bluebunch wheatgrass's length is a range of three gardens' means**, not of leaves, so it is narrower
-  than the species'. Its width is the flora's; the garden plants ran wider, one garden at 5.8 mm.
+  than the species', and the leaf measured was a representative upper one, not a basal one. No flora read
+  gives a length. Its width is the flora's; the garden plants ran wider, one garden at 5.8 mm.
 - **Pennsylvania sedge is a sedge.** Its leaf is V-shaped in section and drawn as a grass's ribbon.
 
 | Profile | Stands as | Leaf | Culm | Head | In flower | Shoots a m² | Past summer |
@@ -98,7 +98,7 @@ The owner's leaf floor stands (G302, [the rule](sward-leaf-floor.md#the-owners-d
 leaf is 8 mm at its mean, 5 mm in a sward under 10 cm. **This is where the research and the budget were
 traded**: a species finer than its floor is drawn at the floor, one leaf in (floor / mean) at that many
 times its width, so the leaf area and the cover from above hold and the fineness is lost. Every
-recipe here stands over 10 cm, so all are drawn to 8 mm; at 5 mm the same rule draws more leaves.
+recipe here stands over 10 cm and names no floor, so all are drawn to 8 mm.
 
 | Profile | Mean width | Drawn wider at 8 mm | At 5 mm |
 |---|---|---|---|
@@ -114,7 +114,22 @@ recipe here stands over 10 cm, so all are drawn to 8 mm; at 5 mm the same rule d
 | `idaho_fescue` | 0.475 mm | 16.8 | 10.5 |
 
 Idaho fescue, marram and the sedge lose the most: three plants a person knows by their fineness are
-drawn with a leaf as wide as big bluestem's. A recipe may name a `leaf_floor_mm` from 2.5.
+drawn with a leaf as wide as big bluestem's.
+
+**Why these three stand at 8 mm and not at 5.** The owner kept 5 mm for "cases where we want very fine
+grass", and these are fine. But of the uncut grasses the owner compared at both floors on 2026-12-16,
+red fescue (0.75 mm, drawn 10.7 times its width) and wavy hair-grass (0.55 mm, 14.5 times) were taken
+at 8 mm ([the rule](sward-leaf-floor.md#the-rule-8-mm-5-mm-where-the-sward-is-short)), and Idaho fescue is
+as fine as the second. So the recipes follow what was chosen for their like. That was turf of 16,384
+leaves a square metre; these stands are thinner and tufted, where a single leaf shows more, so the choice
+is **open** until the three are seen at both floors. `tools/sward-showcase.ps1 -Kinds -LeafFloorMm 5`
+cooks the other side, and a recipe takes it by naming `leaf_floor_mm: 5`. Worked by hand, a square metre:
+
+| Profile | Leaves at 8 mm | At 5 mm | Triangles at most at 8 mm | At 5 mm |
+|---|---|---|---|---|
+| `idaho_fescue` | 487 | 779 | 1,070 | 1,654 |
+| `marram` | 211 | 338 | 1,784 | 2,800 |
+| `pennsylvania_sedge` | 224 | 359 | 1,888 | 2,968 |
 
 ## The recipes
 
@@ -141,12 +156,32 @@ one, and the cards six for each of the patch's sixteen bake groups that holds a 
 `sward kinds: each recipe draws the leaves the page works by hand` holds the counts, and one pin over
 the eleven patches (`G240_PIN_OWED`) their bytes.
 
-**What these stands do not show.** Every leaf of a sward rises from the ground. False oat-grass, the
-bluestems, Indiangrass, switchgrass and reed canary grass carry leaves up their culms, so in life big
-bluestem's foliage stands 0.75–0.9 m high by midsummer and switchgrass's 0.9–1.5 m, where these stands
-reach the length of a leaf, 40–60 cm. The culm is G241's; until then these are basal foliage at its true
-size, and a stand judged too short is short for that reason. Crowns stand on the jittered lattice; the
-corner pattern (G299) is a cook's choice and not named here.
+## The heights: drawn, and in life
+
+**These stands are shorter than the plants, and that is a trade, not a reading.** Every leaf of a sward
+rises from the ground, so a stand is no taller than its longest leaf, and lower where the leaves lean.
+False oat-grass, the bluestems, Indiangrass, switchgrass and reed canary grass carry leaves up their
+culms. A culm is triangles and a part of its own, and is G241's; until then these are basal foliage at
+its true size.
+
+| Profile | Leaves drawn, base to tip | Foliage in life | Flowering culm in life |
+|---|---|---|---|
+| `false_oatgrass` | 22–40 cm | not read | 50–180 cm |
+| `timothy` | 12–20 cm | not read | 51–102 cm |
+| `big_bluestem` | 28–50 cm | 75–90 cm by midsummer (FEIS) | 90–360 cm |
+| `little_bluestem` | 23–45 cm | 51 cm on wet ground, 8–13 on dry (FEIS) | 50–200 cm |
+| `indiangrass` | 27–60 cm | not read | 50–240 cm |
+| `switchgrass` | 30–60 cm | 90–150 cm (FEIS) | 150–210 cm |
+| `marram` | 36–56 cm | not read | 50–120 cm |
+| `bluebunch_wheatgrass` | 13–17 cm | not read | 30–100 cm |
+| `idaho_fescue` | 15–25 cm | the tuft 15–25 cm (FEIS) | 30–100 cm |
+| `reed_canarygrass` | 18–30 cm | not read | 60–200 cm |
+| `pennsylvania_sedge` | 17–38 cm | not read | 10–45 cm |
+
+Big bluestem's longest leaf is about six tenths of its foliage's height in life and a seventh of its
+tallest culm; switchgrass's is about half and two sevenths. A scene that wants a tall prairie waits for G241; one that wants a young
+or grazed one has it. Crowns stand on the jittered lattice; the corner pattern (G299) is a cook's
+choice and not named here.
 
 ## What a stand costs
 
@@ -165,8 +200,13 @@ frame builds are the frame's and not counted here.
 
 `tools/sward-showcase.ps1 -Kinds -Capture` cooks each recipe as an 8 m stand and captures it near and as
 cards from three eyes; it also writes `row.scene.json`, a 20 m stand of each side by side, with
-`row.camera.json`, a marker before each. The questions for each: does it read as its species beside its
-neighbours, and does the floor leave the fine three (Idaho fescue, marram, the sedge) recognisable.
+`row.camera.json`, a marker before each. The same run with `-LeafFloorMm 5` into a second folder is the
+other side for the fine three (Idaho fescue, marram, the sedge). The questions: does each read as its
+species beside its neighbours, and which floor do the three keep.
+
+`ENGINE_SWARD_LONG_CASES=1` now also holds eight of these species to G302's bounds (the leaf area within
+3 %, the cover from above within 0.03) on turf of 16,384 leaves a square metre. That is **not measured**:
+`G240_PIN_OWED`.
 
 ## What was not read
 
@@ -191,11 +231,11 @@ No number here comes from code or from a data file.
 | Source | Read | Licence stated |
 |---|---|---|
 | Go Botany, Native Plant Trust, gobotany.nativeplanttrust.org: *Arrhenatherum elatius*, *Andropogon gerardii*, *Schizachyrium scoparium*, *Sorghastrum nutans*, *Panicum virgatum*, *Phalaris arundinacea*, *Carex pensylvanica*, *Eriophorum vaginatum* | the species pages | all rights reserved |
-| Flora of New Zealand V, *Arrhenatherum elatius*, floraseries.landcareresearch.co.nz | the treatment | copyright, terms of use not read |
+| Flora of New Zealand V, *Arrhenatherum elatius* and *Ammophila arenaria*, floraseries.landcareresearch.co.nz | the treatments | copyright, terms of use not read |
 | New Zealand Plant Conservation Network, *Arrhenatherum elatius* subsp. *elatius*, nzpcn.org.nz | the species page | copyright, terms of use not read |
 | Gleason and Cronquist 1991, *Manual of Vascular Plants of Northeastern United States and Adjacent Canada*, through the New York Botanical Garden's World Flora pages: *Arrhenatherum elatius*, *Pseudoroegneria spicata* | the treatments | none stated on the page |
 | Aiken, Dallwitz, McJannet and Consaul, 1996 onwards, *Festuca of North America*, delta-intkey.com: *F. idahoensis* | the description | none stated; asks to be cited, and advises against comparing species from its descriptions, which is not done here |
-| St. Clair and others 2013, *Evolutionary Applications* 6:933–948 | the text and tables | CC BY 2.5 |
+| St. Clair and others 2013, *Evolutionary Applications* 6:933–948 | the text and tables | the Creative Commons Attribution 2.5 deed, "which does not permit commercial exploitation" in the article's own words, though that deed does. Only the means cited here were taken: bluebunch wheatgrass's leaf length rests on them alone |
 | Kosmalla and others 2025, *Earth Surface Dynamics* 13:791–825 | the text, in part | CC BY 4.0 |
 | South Dakota State University, *Sorghastrum nutans*, openprairie.sdstate.edu/nativeplant/112 | the page | none stated on the page |
 | Minnesota Wildflowers, minnesotawildflowers.info: little and big bluestem, Indian grass, switchgrass, Pennsylvania sedge, tussock cottongrass | the species pages | copyright |
