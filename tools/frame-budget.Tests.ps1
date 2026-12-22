@@ -429,14 +429,31 @@ Test-That 'a pin that held is judged as any flight, and the report records the C
   $r.Verdict -eq 'pass' -and $r.MachineState -match 'pinned to CPU 4, held \(40 looks\)' -and $r.Pin.Cpu -eq 4 -and $r.Pin.Held
 }
 if ($IsWindows) {
-  # The plumbing on a real process with no device: a pwsh that sleeps, its first thread pinned and
-  # looked at (the mask found as set), then let go.
-  $child = Start-Process pwsh -ArgumentList '-NoProfile', '-Command', 'Start-Sleep -Seconds 4' -PassThru -WindowStyle Hidden
+  # The plumbing on a real process with no device: a pwsh that waits on its standard input, its
+  # first thread pinned and looked at (the mask found as set), then let go by closing that input.
+  # The child lives until this case lets it go, never for a count of seconds (T404, 2026-12-22):
+  # it used to sleep four, the pin's first call compiles its three imports before it looks for a
+  # thread, and a look after the process has gone is not counted, so on a machine running three
+  # suites the case could fail with nothing wrong in the tool. A child whose parent dies reads the
+  # end of its input and ends too. A failing case prints the pin's record, since the one failure
+  # seen printed none and its cause was left a likelihood.
+  $pinChildStart = [System.Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path)
+  foreach ($word in '-NoProfile', '-Command', '$null = [Console]::In.ReadLine()') { $pinChildStart.ArgumentList.Add($word) }
+  $pinChildStart.UseShellExecute = $false
+  $pinChildStart.RedirectStandardInput = $true
+  $pinChildStart.CreateNoWindow = $true
+  $child = [System.Diagnostics.Process]::Start($pinChildStart)
   $live = Set-FrameThreadPin -Process $child -Cpu 0
   Test-FrameThreadPin -Pin $live -Process $child
   Close-FrameThreadPin $live
-  $child.WaitForExit()
-  Test-That 'a live process''s first thread is pinned, and a look finds the mask it was given' { $live.Applied -and $live.Held -and $live.Looks -eq 1 -and $live.Thread -gt 0 }
+  $child.StandardInput.Close()
+  $pinChildGone = $child.WaitForExit(60000)
+  $livePinned = $live.Applied -and $live.Held -and $live.Looks -eq 1 -and $live.Thread -gt 0
+  Test-That 'a live process''s first thread is pinned, and a look finds the mask it was given' { $livePinned }
+  if (-not $livePinned) {
+    Write-Host ("       the pin's record: applied {0}, held {1}, looks {2}, thread {3}, why '{4}'" -f $live.Applied, $live.Held, $live.Looks, $live.Thread, $live.Why)
+  }
+  Test-That 'and the process ends by itself once the case closes its input' { $pinChildGone }
 }
 
 Write-Host 'a busy flight judged by a pair (T253)'
