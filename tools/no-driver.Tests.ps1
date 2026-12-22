@@ -224,6 +224,7 @@ try {
       [pscustomobject]@{ Code = $LASTEXITCODE; Lines = $said }
     }
     $r = Invoke-ElevatedDev @('-Preset', 'stub-none', '-NoDriver')
+    # The build directory is not made either: a refused run is no run, so nothing records one.
     Test-That 'dev.ps1 test -NoDriver in an elevated shell: that line alone and exit 2, before the build' {
       $r.Code -eq 2 -and ($r.Lines -join '|') -eq $line -and -not (Test-Path -LiteralPath (Join-Path $devRoot 'build/stub-none'))
     }

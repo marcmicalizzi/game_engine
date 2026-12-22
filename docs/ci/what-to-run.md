@@ -1197,9 +1197,9 @@ those tests' CPU cases.
 
 **Refused in an elevated Windows shell** (T402): one line and exit 2, before the build, and the
 `-SkipInvariantGpu` pass below the same. The tests inherit the elevation, and there the Vulkan loader
-does not read its driver variables (the loader's documentation, still to be cited here): the GPU cases
-would run where this form says they skip, with the lock's switch at `0`, beside whoever holds the
-card. Use an ordinary shell. `tools.no_driver` gives the answer itself and needs no elevation.
+may not read the three variables (this project's note of 2026-12-22, from memory: not measured, no
+source cited yet). The GPU cases could then run where this form says they skip, with the lock's switch
+at `0`, beside whoever holds the card. Use an ordinary shell. `tools.no_driver` needs no elevation.
 
 **Why the loader's three set by hand still wait.** With the driver hidden, `gfx::Device::create`
 fails at the loader, before the hold it takes just before `vkCreateDevice` (ADR-0049), and asks for

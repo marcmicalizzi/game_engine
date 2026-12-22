@@ -734,13 +734,6 @@ function Invoke-CTest([string[]]$ctestArgs, [string]$pass) {
 
 function Invoke-Test {
   if ($Affected -and $Filter) { throw '-Affected chooses the tests; it cannot be combined with -Filter.' }
-  # Both no-driver forms are refused in an elevated shell (Get-NoDriverRefusal, roadmap T402), asked
-  # here so that the answer comes before the build. Enter-NoDriver asks again, and no run gets past it.
-  # Exit 2, nothing ran: no other end of this script has that code (1 a failure, 75 the GPU lock).
-  if ($NoDriver -or ($SkipInvariantGpu -and (Test-OffConfiguration))) {
-    $refused = Get-NoDriverRefusal
-    if ($refused) { [Console]::Error.WriteLine($refused); exit 2 }
-  }
   Invoke-Build
   Ensure-Tool ctest
   [void](Set-QuietErrorMode)
@@ -861,6 +854,15 @@ function Show-Modules {
   $json = Join-Path $BuildDir 'modules.json'
   if (-not (Test-Path $json)) { Invoke-Configure }
   Get-Content $json
+}
+
+# Both no-driver forms are refused in an elevated shell (Get-NoDriverRefusal, roadmap T402). Asked
+# here and not in Invoke-Test, so that the answer comes before the developer environment, the build
+# and anything a test run writes down about itself. Enter-NoDriver asks again, and no run gets past
+# it. Exit 2, nothing ran: no other end of this script has that code (1 a failure, 75 the GPU lock).
+if ($Command -eq 'test' -and ($NoDriver -or ($SkipInvariantGpu -and (Test-OffConfiguration)))) {
+  $refused = Get-NoDriverRefusal
+  if ($refused) { [Console]::Error.WriteLine($refused); exit 2 }
 }
 
 if ($IsWin) { Import-VsDevEnvironment }
