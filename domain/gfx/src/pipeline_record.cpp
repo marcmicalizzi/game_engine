@@ -366,7 +366,7 @@ bool create_recorded_pipeline(const Device& device, const RecordedPipeline& requ
     case PipelineKind::Compute: {
       const DescriptorSetLayoutHandle set =
           request.has_table ? table->layout() : DescriptorSetLayoutHandle{};
-      return create_compute_pipeline(device, module_of(0),request.stages[0].entry.c_str(),
+      return create_compute_pipeline(device, module_of(0), request.stages[0].entry.c_str(),
                                      {&set, request.has_table ? usize{1} : usize{0}},
                                      request.push_constant_bytes, request.specialization,
                                      out.compute, error);
