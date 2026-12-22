@@ -722,13 +722,13 @@ TEST_CASE(
   rig.world.update(at(1000.0f, 1000.0f), 5);
   CHECK(rig.store_tiles.stats().erased == 1);
   CHECK(rig.store_tiles.stats().failures == 0);
-  // Record 3 went as gone, though it was its tile that took it; record 1, and all three of the first
-  // going, as not simulated any more.
+  // Record 3 went as gone, though it was its tile that took it; record 1, and all three of the
+  // first going, as not simulated any more.
   CHECK(rig.fake.removed == 1);
   CHECK(rig.fake.unloaded == 4);
-  // Record 2 is still held. A flush had carried it, so the settle at the tile's going looked for the
-  // tile the document has it in now, found none, and filed it with the records of no tile, which a
-  // tile's going does not take. The next live pass finds it deleted, and it leaves as gone.
+  // Record 2 is still held. A flush had carried it, so the settle at the tile's going looked for
+  // the tile the document has it in now, found none, and filed it with the records of no tile,
+  // which a tile's going does not take. The next live pass finds it deleted, and it leaves as gone.
   CHECK(rig.driver.live() == 1);
   CHECK(rig.driver.holds(id_of(2)));
   CHECK(rig.driver.materialize(d, sim::MaterializeScope::live()).dematerialized == 1);
