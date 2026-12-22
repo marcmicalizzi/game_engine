@@ -1891,6 +1891,13 @@ TEST_CASE("rt cache: a frame wanting more than the cache holds builds the rest i
       REQUIRE_MESSAGE(held.renderer.render_offscreen(frame_at(held.data, distance, index), &error),
                       error);
     held.renderer.reset_stats();
+    // And again after two settled frames, one a slot, numbered 0 and 1: the slots have then last
+    // summed the very numbers the next two frames carry, however often a cold frame was drawn. A
+    // reset that keeps a slot's last number leaves both of those frames out of the run's sum.
+    for (; index < 4; ++index)
+      REQUIRE_MESSAGE(held.renderer.render_offscreen(frame_at(held.data, distance, index), &error),
+                      error);
+    held.renderer.reset_stats();
     u64 summed = 0;
     u64 run_after[k_held] = {};
     for (u32 f = 0; f < k_held; ++f, ++index) {
