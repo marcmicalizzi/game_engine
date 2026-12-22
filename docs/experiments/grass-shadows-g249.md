@@ -1183,8 +1183,11 @@ whole canopy's `exp(−k · canopy)`, so on tall fescue at 53° the blades' own 
 - **The two numbers are the mesh's** ([geometry](../subsystems/geometry.md#leaf-area)): the
   container's section 59 states the drawn and the canopy's leaf area; the sward's cook writes it
   where its recipe asks (`leaf_area_record`, off, [flora](../subsystems/flora.md)), and any other
-  stand of leaves may state its own. The renderer makes a `gfx::CanopyArea` a mesh of them at the
-  load (`canopy_area_meshes`: both over Campbell's denominator, the undrawn held at 0), uploads it
+  stand of leaves may state its own, and takes the law by it where it passes the law's two older
+  tests: the field kind's caster policy, by its species, and a motion contract. The renderer makes a
+  `gfx::CanopyArea` a mesh of them at the load (`canopy_area_meshes`: both over Campbell's
+  denominator; a mesh drawing more than its canopy is a canopy of what it draws, as the ground's
+  bake takes it, with nothing undrawn), uploads it
   only where a mesh states one and `renderer.sward.canopy_lai` is above 0, and the resolve reads it
   by the instance's mesh (`ResolveParams::canopy_areas`, `canopy_leaf_area` in
   `visibility_resolve.slang`). **For such a mesh the tunable is only the switch**: its canopy is its
@@ -1208,7 +1211,14 @@ comes first, and whichever of the two is later changes the one shared test. (2) 
 frame's cut cast* (G252's), so near the frame's edge a base loses its casters and keeps the
 subtraction: a little bright, by up to the drawn share. (3) *A coarser cut casts* (G269, G274): the
 rung carries the near blades' leaf area only as far as its fit does, and the word is the near
-blades'. (4) *A ray meets blades beyond its own patch* only where those are inside the radius too.
+blades'. The card's own container (`distance.clusters`) carries the same record, a copy of the near
+form's, so a card standing inside the radius has the blades' area taken off and not its own. (4) *A
+ray meets blades beyond its own patch* only where those are inside the radius too. (5) *A thin
+recipe states a full canopy*: a recipe of `density` 0.25 draws a quarter of the leaves and states
+its form's whole canopy, as the ground's bake takes it, so its base darkens as a full stand's, where
+a patch thinned by its band stands for a thinner one (L_above, above). The scene's one number does
+the same. Whether the cook should scale the canopy by the density is a question for the bake and the
+law together, and the flight looks at a thin patch for it.
 
 **The decision its flight takes.** G250's own pair is still owed. If the law is not worth its cost
 or its look on the meadow, G304's half in the resolve is not built, and section 59 stands alone as a

@@ -1290,9 +1290,10 @@ TEST_CASE("renderer: renderer.sward.canopy_lai is refused beside the near caster
   // renderer.sward.contact_m), the law would take their leaf area a second time. G237's tall
   // fescue draws 3.53 of its canopy's 4.0, so at 53 degrees (k = 0.528) the drawn blades' own
   // shadows leave a base exp(-0.528 * 3.53) = 0.155 of the sun, the whole canopy's law alone
-  // 0.121, and the two together 0.019. No mesh's drawn share reaches the resolve, so the switch
-  // gives way: with either caster on, the root's sun term is the casters' alone, the bytes of the
-  // same run with the leaf area 0. The ids are held equal first. Red where the law runs regardless.
+  // 0.121, and the two together 0.019. This cube's mesh states no leaf area of its own (one that
+  // does takes the law beside the casters: G304's case below), so the switch gives way: with either
+  // caster on, the root's sun term is the casters' alone, the bytes of the same run with the leaf
+  // area 0. The ids are held equal first. Red where the law runs regardless.
   Gpu gpu;
   if (!gpu.ok) {
     MESSAGE("renderer unavailable here: " << gpu.why);
@@ -1412,7 +1413,10 @@ TEST_CASE("renderer: a mesh that states its leaf area takes the canopy's law bes
   }
   SUBCASE("the maps: the undrawn in the nearest cascade, one law or the other in every pixel") {
     // The field kind casts into the nearest cascade alone, so with one cascade every pixel's lookup
-    // is in it; with four each pixel is in it or past it, and takes one of the two laws whole.
+    // is in it; with four each pixel is in it or past it, and takes one of the two laws whole. Some
+    // are past it: the first of four slices ends about 2.5 m from the eye, so its square reaches
+    // about 3.1 m from its centre at a corner, and the cube's lit top runs to 3.7 m from it across
+    // the light. Were every surface taken to be in the first cascade, that count alone would be 0.
     Options options{};
     options.shadows = ShadowMode::Cascaded;
     options.cascades = 1;
@@ -1421,5 +1425,7 @@ TEST_CASE("renderer: a mesh that states its leaf area takes the canopy's law bes
     options.cascades = 4;
     const LawCount four = pair(options, "four cascades");
     CHECK(four.undrawn + four.whole == four.lit);
+    const bool some_past = four.lit == 0 || four.whole > 0;  // lit is 0 where maps are unavailable
+    CHECK(some_past);
   }
 }

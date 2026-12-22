@@ -130,8 +130,10 @@ TEST_CASE("gfx: a mesh's own canopy less its drawn blades is the whole law besid
       CHECK(std::abs(blades * law(1.0f) - whole) <= 3e-5 * whole + 1e-7);
     }
   }
-  // Drawn past its canopy: nothing undrawn, and the base keeps the sun its own blades leave it.
+  // Drawn past its canopy: the canopy is what is drawn, so the law where nothing casts is what the
+  // blades' own shadows leave where they do; and nothing undrawn, so there it takes nothing more.
   const gfx::CanopyArea over = gfx::canopy_area(4.5, 4.0);
+  CHECK(over.whole == gfx::canopy_area(0.0, 4.5).whole);
   CHECK(over.undrawn == 0.0f);
   CHECK(gfx::canopy_leaf_area(over, scene, 1.0f) == 0.0f);
   // A mesh that states no canopy takes the scene's number, whatever casts.

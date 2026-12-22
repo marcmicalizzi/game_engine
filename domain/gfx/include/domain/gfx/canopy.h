@@ -39,8 +39,9 @@ inline f32 canopy_gap(f32 lai_over_d, f32 chi, f32 sin_beta, f32 above) noexcept
 // **A mesh's own canopy** (G304; the page's "What the mend took"), GPU-mirrored: one a mesh of the
 // scene, `ResolveParams::canopy_areas`, read by visibility_resolve.slang's `canopy_leaf_area` as a
 // float2. Both are Omega L / D(chi), what `canopy_gap` takes: `whole` the canopy the mesh stands
-// for, `undrawn` that less the leaves it draws. A `whole` of 0 is a mesh that states none, whose
-// pixels take the scene's one number. Divided here once, so a pixel unpacks nothing.
+// for (what it draws, where that is more), `undrawn` that less the leaves it draws. A `whole` of 0
+// is a mesh that states none, whose pixels take the scene's one number. Divided here once, so a
+// pixel unpacks nothing.
 struct CanopyArea {
   f32 whole = 0.0f;
   f32 undrawn = 0.0f;
@@ -49,10 +50,12 @@ inline CanopyArea canopy_area(f64 drawn_lai, f64 canopy_lai) noexcept {
   if (!(canopy_lai > 0.0)) return CanopyArea{};
   const f64 scale =
       static_cast<f64>(k_canopy_clumping) / canopy_denominator(static_cast<f64>(k_canopy_chi));
-  // A mesh drawing more than its canopy leaves nothing undrawn, never a negative area: the gap law
-  // would light the base past the sun.
-  const f64 undrawn = canopy_lai > drawn_lai ? canopy_lai - drawn_lai : 0.0;
-  return CanopyArea{static_cast<f32>(canopy_lai * scale), static_cast<f32>(undrawn * scale)};
+  // A mesh drawing more than its canopy is a canopy of what it draws, as the ground's bake takes it
+  // (`bake_sward_ground_over`), so the law past the casters' radius is what the blades' own shadows
+  // leave inside it; and nothing is undrawn, never a negative area, which would light the base past
+  // the sun.
+  const f64 whole = canopy_lai > drawn_lai ? canopy_lai : drawn_lai;
+  return CanopyArea{static_cast<f32>(whole * scale), static_cast<f32>((whole - drawn_lai) * scale)};
 }
 // visibility_resolve.slang's `canopy_leaf_area`, operation for operation: the leaf area over the
 // denominator a pixel takes the law with. `scene`: `ResolveParams::canopy_lai_over_d`;
