@@ -118,3 +118,42 @@ verified it.
   nothing ran there. Verified by the new check in `tools.machine_lock`, "a create beside three
   readers always gets the file it made": three runs before the mend failed it (17, 11 and 16 of
   about 5,000 creates left a file), three after passed (0 of about 5,500 each).
+- **2026-12-22, `tools.machine_lock` red once on `linux-gcc-release` (the run at `4e6965f0f`; green
+  on the two runs before): "a holder that releases and asks again goes behind the one that was
+  waiting (120 s)", the test failed after 227 s (roadmap T385). Not mended: what ended the case's
+  first process is not known. The case says it now.** The case starts five `pwsh` processes: `again`,
+  which holds the lock, lets go and asks again; `late`, which arrives while it holds; and the
+  command of each of the three holds. It waited up to 60 s for `again`'s first hold to write its
+  line, started `late` whether or not it had, waited up to 60 s for a line of exactly one ticket,
+  whoever's, and then up to 120 s for each process to end. What the job's log holds: no line of the
+  case but the failure; the three-waiter case before it at 11 s and the build-lock cases after it
+  at 11 s and 4 s, against 5 s, 5 s and 2 s on an idle machine, so the runner was about twice as
+  slow as one and not stalled; `ctest` ran eight tests at once on its four processors. What was
+  run here (Linux, four processors, PowerShell 7.4), the case alone as it stood:
+
+  | Beside it | Runs | Failed | The case's seconds |
+  |---|---|---|---|
+  | nothing | 3 | 0 | 4 to 5 |
+  | 16 busy loops | 12 | 0 | 24 to 39 |
+  | the tree's own `pwsh` tests through `ctest -j8`, over and over | 17 | 0 | 20 to 42 |
+  | six copies of itself and six busy loops | 72 | 0 | not kept |
+  | `again` made to end at once | 1 | 1 | 120.2, the order file holding `late` alone |
+  | `again` made 70 s late | 1 | 1 | 120.8, all three lines, out of order |
+  | an empty lock file in the way (the entry above) | 1 | 0 | 66.5 |
+
+  So load did not fail it in 104 runs, with every process start five to ten times slower than
+  alone and no wait within a factor of four of its bound; the line's rule held in every one; and
+  the one way found to 120 s and a failure is both 60 s waits running out with nothing left to
+  wait for after them, which is `again` gone without ever holding the lock and `late` served
+  alone. A slow `again` ends later than that by its last command's start, and a stuck lock passes.
+  The fault is therefore neither the line nor the length of a wait; it is that the case went on
+  without its premise and could not say so, and whatever `again` printed went with the scratch
+  directory. The mend is to the test only, and no bound moved: `late` starts once `again` holds
+  (its command's line in the order and its pid in the lock), `again` is let go once the ticket in
+  the line is `late`'s own, a process that ends ends the wait for it, and a failure adds three
+  lines that begin `FAIL`, which is what the annotations keep: which premise held and when, what
+  was served, and each process's exit code and last words. Verified by making each process end at
+  once in a copy of the test: the failure comes in 0 s and 3 s instead of 120 s and names the
+  process, its exit code and its words; the test passed three of three through `ctest` beside
+  eight busy loops (164 to 187 s) and three of three alone (64 checks). **Left open:** why `again`
+  ended on the hosted run. The next red run of this case names it.

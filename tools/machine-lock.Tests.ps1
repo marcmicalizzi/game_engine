@@ -294,10 +294,25 @@ try {
   # A waiter in a process of its own, as a second agent is: `gpu-lock.ps1 run` at the case's lock.
   # No window, and its output in the case's scratch rather than in this test's.
   $script:children = 0
+  $script:childLogs = @{}
   function Start-Child([string[]]$arguments) {
     $script:children++
     $log = Join-Path $scratch "child$($script:children).log"
-    return Start-Process pwsh -PassThru -NoNewWindow -RedirectStandardOutput $log -RedirectStandardError "$log.err" -ArgumentList $arguments
+    $child = Start-Process pwsh -PassThru -NoNewWindow -RedirectStandardOutput $log -RedirectStandardError "$log.err" -ArgumentList $arguments
+    $script:childLogs[$child.Id] = $log
+    return $child
+  }
+  # How a child ended and what it printed, for a case that failed: the scratch directory goes with
+  # the run, and a hosted job's reader has only the lines that begin FAIL (docs/ci/hosted-ci.md).
+  function Get-ChildSaid($child, [string]$name) {
+    if ($null -eq $child) { return "$name was not started" }
+    $log = $script:childLogs[$child.Id]
+    $said = @(foreach ($file in $log, "$log.err") {
+        if (Test-Path -LiteralPath $file) { Get-Content -LiteralPath $file | Where-Object { "$_".Trim() } }
+      })
+    $end = if ($child.HasExited) { "exit $($child.ExitCode)" } else { 'still running' }
+    $words = if ($said.Count -gt 0) { ($said | Select-Object -Last 4 | ForEach-Object { "$_".Trim() }) -join ' / ' } else { 'nothing' }
+    return "$name (pid $($child.Id), $end) said: $words"
   }
   function Start-Waiter([string]$lock, [string]$purpose, [string]$exec, [double]$minutes = 10) {
     return Start-Child @('-NoProfile', '-File', "`"$cli`"", 'run', '-Purpose', "`"$purpose`"", '-Minutes', "$minutes", '-LockFile', "`"$lock`"", '-Exec', "`"$exec`"")
@@ -436,14 +451,40 @@ try {
 & '$cli' run -Purpose again -LockFile '$p' -Exec "Add-Content -LiteralPath '$order' -Value 'again 2'"
 "@)
   $again = Start-Child @('-NoProfile', '-File', "`"$p.again.ps1`"")
+  # The rule's premise is seen, not assumed (roadmap T385, 2026-12-22): `late` starts once `again`
+  # holds, which is its command's line in the order and its pid in the lock, and `again` is let go
+  # once the ticket in the line is `late`'s own. A child that ends ends the wait for it, and a
+  # premise that did not come about is the failure, said with what the children printed: until
+  # then the case went on regardless, and on a hosted run it failed after its two 60 s waits with
+  # nothing to say which process had not done what.
+  $holds = $false
   $until = [DateTime]::UtcNow.AddSeconds(60)
-  while (-not (Test-Path -LiteralPath $order) -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 50 }
-  $late = Start-Waiter $p 'late' "Add-Content -LiteralPath '$order' -Value 'late'; Start-Sleep -Milliseconds 300"
-  $lined = Wait-Line $p 1
+  while (-not $holds -and -not $again.HasExited -and [DateTime]::UtcNow -lt $until) {
+    $holds = (Test-Path -LiteralPath $order) -and (Read-MachineLock -Path $p).Pid -eq $again.Id
+    if (-not $holds) { Start-Sleep -Milliseconds 50 }
+  }
+  $heldAfter = $sw.Elapsed.TotalSeconds
+  $late = $null
+  $lined = $false
+  if ($holds) {
+    $late = Start-Waiter $p 'late' "Add-Content -LiteralPath '$order' -Value 'late'; Start-Sleep -Milliseconds 300"
+    $until = [DateTime]::UtcNow.AddSeconds(60)
+    while (-not $lined -and -not $late.HasExited -and [DateTime]::UtcNow -lt $until) {
+      $lined = @(Get-MachineLockLine -Path $p | Where-Object { $_.Pid -eq $late.Id }).Count -eq 1
+      if (-not $lined) { Start-Sleep -Milliseconds 50 }
+    }
+  }
+  $linedAfter = $sw.Elapsed.TotalSeconds
   [IO.File]::WriteAllText("$p.go", 'go')
-  $late.WaitForExit(120000) | Out-Null; $again.WaitForExit(120000) | Out-Null
-  Test-That "a holder that releases and asks again goes behind the one that was waiting ($([int]$sw.Elapsed.TotalSeconds) s)" {
-    $lined -and (Get-Content -LiteralPath $order) -join '|' -eq 'again 1|late|again 2'
+  if ($null -ne $late) { $late.WaitForExit(120000) | Out-Null }
+  $again.WaitForExit(120000) | Out-Null
+  $served = if (Test-Path -LiteralPath $order) { (Get-Content -LiteralPath $order) -join '|' } else { '' }
+  $inTurn = $holds -and $lined -and $served -eq 'again 1|late|again 2'
+  Test-That "a holder that releases and asks again goes behind the one that was waiting ($([int]$sw.Elapsed.TotalSeconds) s)" { $inTurn }
+  if (-not $inTurn) {
+    Write-Host ("  FAIL   because: again held the lock: {0}, {1:N1} s in; late stood in the line: {2}, {3:N1} s in; served '{4}'" -f $holds, $heldAfter, $lined, $linedAfter, $served)
+    Write-Host "  FAIL   $(Get-ChildSaid $again 'again')"
+    Write-Host "  FAIL   $(Get-ChildSaid $late 'late')"
   }
 
   # A waiter killed in the line (Stop-Process on this test's own child: no finally runs, its
