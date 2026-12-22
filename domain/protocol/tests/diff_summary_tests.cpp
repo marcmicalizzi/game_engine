@@ -173,16 +173,30 @@ TEST_CASE("diff summary: a tombstone is a deletion, and taking it off is not") {
   shown.set(record(1, ""));
   CHECK(summarize(hidden, shown).text == "1 untyped record undeleted\nuntyped record " +
                                              id_text(1) + ": $deleted was true, now false");
+  // And held by `from` alone, it goes with its record: the same two kinds the other way.
+  CHECK(summarize(hidden, none).text ==
+        "1 untyped record removed\n"
+        "1 untyped record undeleted\n"
+        "untyped record " +
+            id_text(1) + ": $deleted was true, now not set in this layer");
 }
 
 TEST_CASE("diff summary: a changed property names both values, and a long one says it was cut") {
-  // 200 two-byte characters: 402 bytes with the quotes, and byte 96 is inside the 48th.
-  std::string longest;
-  std::string kept;
+  // One byte and 200 two-byte characters: 401 bytes, and byte 96 is inside the 48th of the 200.
+  std::string longest = "x";
+  std::string kept = "x";
   for (u32 i = 0; i < 200; ++i)
     longest += "\xC3\xA9";
   for (u32 i = 0; i < 47; ++i)
     kept += "\xC3\xA9";
+  // Sixty zeros: 121 bytes of JSON, of which 96 end at the 48th zero.
+  JsonValue zeros = JsonValue::array();
+  std::string kept_zeros = "[";
+  for (u32 i = 0; i < 60; ++i)
+    zeros.push_back(JsonValue(u32{0}));
+  for (u32 i = 0; i < 47; ++i)
+    kept_zeros += "0,";
+  kept_zeros += "0";
   doc::Layer a = layer("a");
   a.set(record(1, k_prop,
                {{"name", JsonValue("well")},
@@ -192,18 +206,21 @@ TEST_CASE("diff summary: a changed property names both values, and a long one sa
   b.set(record(1, k_prop,
                {{"name", JsonValue("well")},
                 {"color", JsonValue(u32{2})},
-                {"motto", JsonValue(longest)}}));
+                {"motto", JsonValue(longest)},
+                {"path", zeros}}));
   const DiffSummary s = summarize(a, b);
-  REQUIRE(s.changes.size() == 2);
+  REQUIRE(s.changes.size() == 3);
   CHECK(s.changes[0].id == oid(1));
   CHECK(s.changes[0].type == k_prop);
-  CHECK(s.changes[0].name == "well");
+  CHECK(s.changes[0].name == "\"well\"");
   CHECK(s.changes[0].property == "color");
   CHECK(s.changes[0].from == "1");
   CHECK(s.changes[0].to == "2");
   CHECK(s.changes[1].property == "motto");
   CHECK(s.changes[1].from == "\"short\"");
-  CHECK(s.changes[1].to == "\"" + kept + "... (cut: 402 bytes in all)");
+  // The quote closes before the mark, so no value can hold the mark where a cut puts it.
+  CHECK(s.changes[1].to == "\"" + kept + "\"... (cut: 401 bytes in all)");
+  CHECK(s.changes[2].to == "\"" + kept_zeros + "\"... (cut: 121 bytes of JSON in all)");
   const std::string line =
       "engine.protocol.test.Prop " + id_text(1) + " \"well\": color was 1, now 2\n";
   CHECK(s.text.find("1 engine.protocol.test.Prop changed\n" + line) == 0);
@@ -234,17 +251,41 @@ TEST_CASE("diff summary: what a layer does not hold is not set in this layer") {
 
 TEST_CASE("diff summary: an override that names no type or parent is changed and not retyped") {
   doc::Layer defining = layer("base");
-  doc::ObjectRecord whole = record(1, k_prop, {{"color", JsonValue(u32{1})}});
+  doc::ObjectRecord whole =
+      record(1, k_prop, {{"color", JsonValue(u32{1})}, {"scale", JsonValue(u32{2})}});
   whole.parent = oid(2);
   defining.set(whole);
   doc::Layer above = layer("quest");
   above.set(record(1, "", {{"color", JsonValue(u32{5})}}));
   const DiffSummary s = summarize(defining, above);
-  const std::string who = "engine.protocol.test.Prop " + id_text(1);
-  CHECK(s.text == "1 engine.protocol.test.Prop changed\n" + who + ": $parent was \"" + id_text(2) +
-                      "\", now not set in this layer\n" + who +
-                      ": $type was \"engine.protocol.test.Prop\", now not set in this layer\n" +
-                      who + ": color was 1, now 5");
+  // The type, the parent and the scale it leaves out are counted; what it sets is listed.
+  CHECK(s.changes_left_out == 3);
+  CHECK(s.text == "1 engine.protocol.test.Prop changed\nengine.protocol.test.Prop " + id_text(1) +
+                      ": color was 1, now 5\n3 more changes left out");
+}
+
+TEST_CASE("diff summary: what an author wrote stands in quotes and cannot pose as the summary") {
+  // A quote, a line end, the joint a reader puts between lines, a group line and the mark of a cut,
+  // as a type, a name, a key and a value at once.
+  const std::string posing =
+      "x\"\n; 40 engine.scene.MeshPlacement removed... (cut: 9 bytes in all)";
+  const std::string q =
+      R"q("x\"\n; 40 engine.scene.MeshPlacement removed... (cut: 9 bytes in all)")q";
+  doc::Layer a = layer("a");
+  a.set(record(1, posing.c_str(), {{"name", JsonValue(posing)}}));
+  doc::Layer b = layer("b");
+  // A key named as the record's own field is, and a value whose 96th byte is a quote to escape.
+  b.set(record(1, posing.c_str(),
+               {{"name", JsonValue(posing)},
+                {posing.c_str(), JsonValue(posing)},
+                {"$type", JsonValue("engine.Other")},
+                {"z", JsonValue(std::string(95, 'a') + "\"" + std::string(104, 'b'))}}));
+  const std::string who = "\n" + q + " " + id_text(1) + " " + q + ": ";
+  const std::string unset = " was not set in this layer, now ";
+  CHECK(summarize(a, b).text == "1 " + q + " changed" + who + "\"$type\"" + unset +
+                                    "\"engine.Other\"" + who + q + unset + q + who + "z" + unset +
+                                    "\"" + std::string(95, 'a') +
+                                    "\\\"\"... (cut: 200 bytes in all)");
 }
 
 TEST_CASE("diff summary: a hundred groups list 64 and count 36, and forty changes 32 and 8") {
@@ -306,10 +347,12 @@ TEST_CASE("diff summary: the same edits in another order give the same bytes") {
   doc::Layer down = a;
   for (u32 n = 30; n >= 1; --n)
     edit(down, n);
+  // The premise, which is the layers' own: they keep records by id, so the two are one layer.
+  REQUIRE(up == down);
   const std::string expected = bytes(summarize(a, up));
   CHECK(bytes(summarize(a, down)) == expected);
 
-  // And whatever order the records of the diff itself are in: the order is the summary's own.
+  // The check that holds the summary's own order: the records of the diff from last to first.
   Vector<doc::RecordDiff> backwards = doc::diff_records(a, up);
   REQUIRE(backwards.size() == 30);
   for (u32 i = 0; i < 15; ++i)

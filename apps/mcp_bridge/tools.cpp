@@ -925,7 +925,22 @@ bool schema_diff(Bridge& b, JsonValue& s, std::string& e) {
 // How many lines of the host's summary the tool's first line carries; the rest are in the data.
 constexpr u32 k_diff_lines = 8;
 
-// The first lines of a text, joined into one, and how many more there are.
+// A layer's name as the first line writes it, by the rule the host's summary writes a type by
+// (domain/protocol/src/diff_summary.h): bare when it is all letters, digits, `_` and `.`, else a
+// JSON string, so that a name cannot pose as the tool's words.
+std::string layer_word(const std::string& name) {
+  for (const char c : name) {
+    const bool letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+    const bool digit = c >= '0' && c <= '9';
+    if (!letter && !digit && c != '_' && c != '.')
+      return write_json(JsonValue(name), JsonWriteOptions{.pretty = false});
+  }
+  return name;
+}
+
+// The first lines of a text, joined into one, and how many more there are. The host escapes a line
+// end an author wrote and keeps their words in quotes, so every line, and every "; " outside
+// quotes, is the summary's own.
 std::string first_lines(std::string_view text, u32 most) {
   std::string joined;
   u32 lines = 0;
@@ -953,8 +968,10 @@ void run_diff(Bridge& b, const JsonValue& args, ToolOutcome& out) {
   JsonValue summary = said != nullptr && said->is_object() ? *said : JsonValue::object();
   // The first line is the host's words and the same on every page; what the page holds is said on
   // a line of its own.
-  out.summary = "From " + text_of(args, "from_layer") + " to " + text_of(args, "to_layer") +
-                ", layer against layer: " + first_lines(text_of(summary, "text"), k_diff_lines) +
+  const std::string words = text_of(summary, "text");
+  out.summary = "From " + layer_word(text_of(args, "from_layer")) + " to " +
+                layer_word(text_of(args, "to_layer")) + ", layer against layer: " +
+                (words.empty() ? "the host gave no summary" : first_lines(words, k_diff_lines)) +
                 ".";
   // The words are made from the groups and the changes, which are here whole.
   summary.as_object().erase(std::string_view("text"));
@@ -3068,8 +3085,9 @@ constexpr ToolDef k_tools[] = {
     {"diff", "Diff two layers",
      "The commands that would turn one layer into another: what the second says that the first "
      "does not, layer against layer and not as composed. The answer opens with what they change in "
-     "words, records counted by kind of change, type and tile, with the first changed values in "
-     "data.summary; the commands follow a page at a time.",
+     "words, records counted by kind of change, type and tile (one record under each kind that "
+     "applies to it), with the first changed values in data.summary; what an author wrote stands "
+     "in quotes there unless it is a plain word. The commands follow a page at a time.",
      "doc.diff", true, false, true, &schema_diff, &run_diff},
     {"merge_layers", "Merge layers",
      "Three-way structural merge, per object and per property: the changes ours and theirs each "

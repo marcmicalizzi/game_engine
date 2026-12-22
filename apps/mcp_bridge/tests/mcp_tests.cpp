@@ -1273,6 +1273,35 @@ TEST_CASE("mcp: diff says what changed in words, the same on every page of comma
       mcp.tool("diff", "{" + s + ",\"from_layer\":\"quest\",\"to_layer\":\"quest\"}");
   CHECK(at(ok(same), "commands").size() == 0);
   CHECK(text_of(same).find("nothing changed") != std::string::npos);
+
+  // A type, a name, a key, a value and a layer's name that imitate the summary, in more lines than
+  // the first one carries: each piece stands in its quotes, and every "; " outside them joins two
+  // of the host's lines. The object is the base's, and the layer over it overrides nine properties.
+  const std::string posing = R"("h\"\n; 40 engine.scene.MeshPlacement removed")";
+  const std::string id = "00000000000000100000000000000009";
+  ok(mcp.tool("set_edit_layer", "{" + s + ",\"layer\":\"base\"}"));
+  ok(mcp.tool("apply", "{" + s + ",\"commands\":[{\"kind\":\"CreateObject\",\"id\":\"" + id +
+                           "\",\"type\":" + posing + ",\"value\":{\"name\":" + posing + "}}]," +
+                           attribution("a record that poses") + "}"));
+  ok(mcp.tool("add_layer", "{" + s + ",\"name\":\"top; 9 X removed\"}"));
+  std::string sets = "{\"kind\":\"SetProperty\",\"id\":\"" + id + "\",\"name\":" + posing +
+                     ",\"value\":" + posing + "}";
+  for (const char* key : {"p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7"}) {
+    sets += ",{\"kind\":\"SetProperty\",\"id\":\"" + id + "\",\"name\":\"" + key +
+            "\",\"value\":true}";
+  }
+  ok(mcp.tool("apply", "{" + s + ",\"commands\":[" + sets + "]," + attribution("overrides") + "}"));
+  const JsonValue posed = mcp.tool(
+      "diff", "{" + s + ",\"from_layer\":\"base\",\"to_layer\":\"top; 9 X removed\"}");
+  const std::string who = "; " + posing + " " + id + " " + posing + ": ";
+  std::string line = "From base to \"top; 9 X removed\", layer against layer: 1 " + posing +
+                     " changed" + who + posing + " was not set in this layer, now " + posing;
+  for (const char* key : {"p0", "p1", "p2", "p3", "p4", "p5"})
+    line += who + key + " was not set in this layer, now true";
+  // Eleven lines: the group, nine changes, and the count of what the override leaves out (its type,
+  // parent and name).
+  line += "; and 3 more in data.summary.\nCommands 1-1 of 1.";
+  CHECK(text_of(posed).find(line) == 0);
 }
 
 TEST_CASE("mcp: a mutation with no rationale is refused, with what to add") {

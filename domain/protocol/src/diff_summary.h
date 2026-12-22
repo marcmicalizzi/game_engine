@@ -18,8 +18,16 @@
 
 namespace engine::protocol {
 
-// The bounds: groups and changes listed, and the bytes kept of each type, name, property and value
-// (a cut one then says how long it was). What a list leaves out is counted beside it.
+// What an author wrote cannot pose as the summary's own words. A type or a property's key is
+// written bare only when it is all ASCII letters, digits, `_` and `.`; anything else, and every
+// name and value, goes through the JSON writer, so a string stands inside quotes with a quote or a
+// line end in it escaped. The mark of a cut stands after the closing quote, where no author's text
+// can be. `$type`, `$parent` and `$deleted` are bare for a record's own fields alone: a key so
+// named is quoted. The strings of a `DiffSummary` are written so already, and `text` copies them.
+
+// The bounds: groups and changes listed, and the bytes kept of each type, name, property and value,
+// before the JSON writer's escapes (a cut one then says how long it was). What a list leaves out is
+// counted beside it.
 inline constexpr u32 k_diff_max_groups = 64;
 inline constexpr u32 k_diff_max_changes = 32;
 inline constexpr usize k_diff_text_bytes = 96;
@@ -32,7 +40,8 @@ DiffSummary summarize_diff(const Vector<doc::RecordDiff>& diffs, const doc::Laye
                            const doc::Layer& to);
 
 // The words of a summary's groups and changes, a line each and no line end after the last. It reads
-// nothing else, `text` included, so the words cannot say what the data does not.
+// nothing else, `text` included, so the words cannot say what the data does not; and it copies the
+// strings as `summarize_diff` wrote them, so it is for a summary that function made.
 std::string diff_summary_text(const DiffSummary& summary);
 
 }  // namespace engine::protocol

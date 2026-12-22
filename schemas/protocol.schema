@@ -244,8 +244,8 @@ struct DiffGroup @version(1) {
   /// another parent), "changed" (properties, or a type or parent that a record leaves out, as an
   /// override does). A record counts once under each that applies to it.
   kind: string
-  /// The type `from_layer`'s record names, or `to_layer`'s when that one names none. Empty when
-  /// both are overrides: which type the document composes for them is not read.
+  /// `from_layer`'s record's type, or `to_layer`'s when that names none; written as a key is
+  /// (`DiffChange.property`). Empty when both are overrides: the composed type is not read.
   type: string
   /// The records are in tile (`tile_x`, `tile_y`) of the partition of the layer that holds them:
   /// `to_layer`, or `from_layer` for "removed". False when that layer has no partition or the
@@ -262,14 +262,14 @@ struct DiffChange @version(1) {
   id: id128
   /// As `DiffGroup.type`.
   type: string
-  /// The record's `name` property in `to_layer`, or in `from_layer` when `to_layer` sets none;
-  /// empty when neither sets a string.
+  /// The record's `name` property in `to_layer`, or in `from_layer` when `to_layer` sets none, as a
+  /// JSON string; empty when neither sets a string.
   name: string
-  /// A property's name, or "$type", "$parent" or "$deleted" for the record's own fields.
+  /// "$type", "$parent", "$deleted" (own fields) or a key: a JSON string unless [A-Za-z0-9_.]+.
   property: string
-  /// The value in `from_layer`, as compact JSON. A long one is cut and ends by saying so. The bare
-  /// words `not set in this layer`, which are no JSON, when the layer's record does not hold it:
-  /// the object may still have a value there, from another layer or its type's default.
+  /// The value in `from_layer`, as compact JSON. A long one is a JSON string of its first bytes,
+  /// then, past the quote, `... (cut: N bytes in all)`. The bare `not set in this layer` when the
+  /// layer's record does not hold it: another layer or the type's default may still give one.
   from: string
   /// The same for `to_layer`.
   to: string
