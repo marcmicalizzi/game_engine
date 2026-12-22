@@ -185,12 +185,13 @@ struct Foot {
   f64 direction_y = 0.0;
 };
 
-/// Adds each foot's volume to `source_m_per_s` (the pool's Inputs::source_m_per_s, nx * ny values)
-/// as a rate over a tick of `tick_s`, shared evenly over its cells: volume / (cells * cell_area *
-/// tick_s) each. The feet are taken in ascending id whatever their order in `feet`, so a pool fed
-/// by several falls steps the same bytes however its links are listed. False, adding nothing, when
-/// two feet share an id, a foot names a cell past the array, a foot carrying water names no cell,
-/// a volume is negative or not finite, or water lands in a tick that is not positive and finite.
+/// Adds each foot's volume to `source_m_per_s` (the pool's Inputs::landing_m_per_s, nx * ny values,
+/// or its source_m_per_s where the pool has none of its own) as a rate over a tick of `tick_s`,
+/// shared evenly over its cells: volume / (cells * cell_area * tick_s) each. The feet are taken in
+/// ascending id whatever their order in `feet`, so a pool fed by several falls steps the same bytes
+/// however its links are listed. False, adding nothing, when two feet share an id, a foot names a
+/// cell past the array, a foot carrying water names no cell, a volume is negative or not finite, or
+/// water lands in a tick that is not positive and finite.
 bool add_foot_sources(std::span<const Foot> feet, f64 tick_s, f64 cell_area_m2,
                       std::span<f64> source_m_per_s) noexcept;
 

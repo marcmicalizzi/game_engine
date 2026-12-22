@@ -1,6 +1,7 @@
 // A fall between two tiled areas (roadmap W255; docs/subsystems/water_live.md, "A fall's two
 // ends"): the reference's join and the sleeping end's three policies.
 
+#include <core/base/assert.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/water_live/live_fall.h>
 
@@ -39,8 +40,7 @@ bool LiveFall::create(const LiveFallDesc& desc, std::string* error) {
   const u32 pool_cells = pool.grid.nx * pool.grid.ny;
   for (const u32 cell : desc.cells)
     if (cell >= pool_cells) return fail(error, "a live fall's foot lies outside its lower area");
-  const f64 length =
-      desc.direction_x * desc.direction_x + desc.direction_z * desc.direction_z;
+  const f64 length = desc.direction_x * desc.direction_x + desc.direction_z * desc.direction_z;
   if (!(std::fabs(length - 1.0) <= 1e-6))
     return fail(error, "a live fall's direction is not a unit vector");
   if (!(desc.solved_m3s > 0.0) || !std::isfinite(desc.solved_m3s) || !(desc.width_m > 0.0) ||
@@ -92,8 +92,7 @@ bool LiveFall::create(const LiveFallDesc& desc, std::string* error) {
       for (u32 x = r.x0; x < r.x0 + r.nx; ++x)
         if (pool.depth_m[y * pool.grid.nx + x] >= k_settle_floor_m) foot_wet_m2_ += area;
   }
-  deep_foot_ =
-      foot_depth_m_ >= water_state::plunge_pool_depth_m(desc.drop_m, critical_depth);
+  deep_foot_ = foot_depth_m_ >= water_state::plunge_pool_depth_m(desc.drop_m, critical_depth);
   desc.upper->expect_lip(desc.side);
   desc.lower->accept_feet();
   account_ = {};
@@ -165,7 +164,11 @@ void LiveFall::before_step(const TileTick& t, SleepingEnd policy) {
   at.direction_x = desc_.direction_x;
   at.direction_y = desc_.direction_z;
   const f64 asleep = foot ? desc_.lower->asleep_share(at.cells) : 1.0;
-  if (asleep < 1.0) desc_.lower->land(at, t.length_s);
+  if (asleep < 1.0) {
+    // create() checked the cells and the direction, and a link lands no negative water or momentum.
+    const bool taken = desc_.lower->land(at, t.length_s);
+    ENGINE_VERIFY(taken, "water_live: a fall's landing was refused by its lower area");
+  }
   account_.landed_awake_m3 += landing.volume_m3 * (1.0 - asleep);
   account_.landed_asleep_m3 += landing.volume_m3 * asleep;
   const f64 over = (landing.volume_m3 - desc_.solved_m3s * t.length_s) * asleep;

@@ -651,21 +651,28 @@ identity), never the list's order, so a pool fed by several links steps the same
 are listed: a cell's sum of three or more rates depends on the order of its additions, and a case
 builds one that does. Each link is a ring of its own, so the links' order matters nowhere else.
 
-**The foot's momentum** (drafted 2026-12-21). A push of volume V over a tick t from a lip w wide
+**The foot's momentum** (2026-12-21). A push of volume V over a tick t from a lip w wide
 leaves at the brink's speed v_b = (g q)^(1/3) / 0.715, q = V / (t w) (`brink_speed_m_per_s`: the
 critical section's speed over Rouse's brink depth, [the grounding's](../experiments/live-falls-grounding.md#the-foot)),
 so the entry carries V v_b beside V, splits it by the same share, and `land` gives the two together;
-in the air nothing pushes along the flow. `add_foot_momentum` turns it into
-`Inputs::momentum_source_x_m2_per_s2` and `_y_`, added to the momenta right after the mass source and
-before friction, so the water that lands is slowed with the pool's. A steady fall hands in q v_b a
-metre of lip, over the density, whatever the world rate. It moves no water and no ledger: the
-`Ledger` has no momentum account, since the walls and the bed exchange it freely. **It is the same
-over a deep pool and a floor.** Rand's toe carries more than q v_b, but the difference is not the
-jet's: on a flat floor the horizontal balance between the drop's wall and the toe is
-q v_b + g y_p²/2 = q²/y_1 + g y_1²/2 (*derived*), y_p the water standing behind the jet, and the step
-already has that water and the wall that pushes on it. Handing in the toe's would count the wall's
-push twice. What a shallow foot does lack is the turning itself (a cell of a height field has no
-jet), so a pool shallower than `plunge_pool_depth_m` (Rand's sequent depth) is told, not modelled.
+in the air nothing pushes along the flow. The water goes in as `Inputs::landing_m_per_s`, a term of
+its own after the pool's source, so a sink under a fall takes the pool's water and not what is
+landing (the card's order too), and `add_foot_momentum` turns the rest into
+`Inputs::momentum_source_x_m2_per_s2` and `_y_`, added right after it and before friction, so the
+water that lands is slowed with the pool's. A steady fall hands in q v_b a metre of lip, over the
+density, whatever the world rate. It moves no water and no ledger: the `Ledger` has no momentum
+account, since the walls and the bed exchange it freely.
+
+**Exact over a deep pool, half the toe over a floor.** Every foot is given q v_b, whatever its depth.
+On a flat floor the horizontal balance between the drop's wall and the run-out is
+q v_b + g h_w²/2 = q²/h + g h²/2 (*derived*), h_w the water standing behind the foot. In a pool at
+least `plunge_pool_depth_m` deep (Rand's sequent depth) the tailwater sets h_w in the fall and in the
+step alike, and nothing is missing. On a floor, or in a shallower pool, the real floor turns the jet
+and raises h_w to Rand's y_p; nothing in a height field turns a jet, so the step's h_w is only what
+its own balance holds, the run-out leaves near critical, and about half the toe's force is lost. At
+0.6 m³/s from a lip 2 m wide onto a floor 1 m below, 1.43 m/s where Rand's toe has 4.08. The step
+does not ask which it has (`LiveFall::deep_foot` tells a caller); the toe's branch is roadmap W377,
+and the numbers and the balance are [the grounding's](../experiments/live-falls-grounding.md#the-foot).
 A link made with no lip width (a face's film) carries no momentum: not built.
 
 **A lip that is one run of a side.** A side given as runs (`Config::edge_runs`) keeps each run's
@@ -684,9 +691,14 @@ filled + backflow + r_u + r_p, to the rounding of the sums: the lip's sums are t
 counted as backflow, and what lands is the pool's source (its own ledger's `source_m3`, within the
 step's rounding of a rate times its sub-steps).
 
-**The foot's cases** (`tests/fall_foot_tests.cpp`, drafted 2026-12-21) hold the momentum, a run's own
-sum and the windows alone: a steady fall's q v_b a metre, one step over still water to the bit, a
-closed pool's gain with no friction, and what does not fit refused.
+**The foot's cases** (`tests/fall_foot_tests.cpp`, 2026-12-21) hold the momentum, a run's own sum and
+the windows alone: a steady fall's q v_b a metre, one step over still water to the bit, a sink under
+a fall that takes the pool's water and not the landing's, a closed pool's gain with no friction, and
+what does not fit refused. **The two landings** are held side by side in one: the example above
+settled in a strip with the drop's wall behind the foot, over 0.6 m of tailwater and over a bare
+floor, the balance held within 1 % of the jet's force in both, the water behind the foot within 2 %
+of the balance's 0.518 m in the pool, and on the floor under 0.6 of the toe's force and half its
+speed. The case prints both, and a toe's branch (W377) turns the floor's half round.
 
 **The cases** (`tests/fall_link_tests.cpp`, eleven, first run 2026-12-17; each bound's derivation is beside
 it): the table's first water, ticks and shares; a rate changed in flight and a rate of 0, every tick
@@ -763,8 +775,8 @@ device and need nothing.
 - The ground's store draining and drying between wettings, and a water table for gaining reaches.
 - A law for the carried quantities' exchange with the bed (W178's): the hook is in, the law is not.
 - **A fall as a link, what is left** (W255): a face's film's momentum at its toe; a jet turned by a
-  foot shallower than it dives; a drop that shrinks as its pool rises; lips opened at run time where
-  water first crosses a brink (ADR-0084).
+  foot shallower than it dives, whose run-out is too slow until then (W377); a drop that shrinks as
+  its pool rises; lips opened at run time where water first crosses a brink (ADR-0084).
 
 ## Testing
 

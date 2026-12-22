@@ -18,7 +18,9 @@
 #include <cmath>
 #include <cstring>
 #include <memory>
+#include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace engine;
@@ -132,7 +134,8 @@ DeviceFallDesc fall_of(DeviceStep& upper, DeviceStep& lower, const std::vector<u
 struct Pair {
   gfx::Device& device;
   End up = reach();
-  End down = pool();
+  End down;
+  std::vector<f64> own;  // the lower grid's own source, m/s, as the card has it; empty: none
   std::vector<u32> cells = foot_cells();
   DeviceStep upper, lower;
   DeviceFall fall;
@@ -144,10 +147,17 @@ struct Pair {
   f64 resting = 0.0;
   f64 asleep = 0.0;
 
-  Pair(gfx::Device& on, Ops ops) : device(on) {
+  Pair(gfx::Device& on, Ops ops, End below = pool(), std::span<const f64> source = {})
+      : device(on), down(std::move(below)) {
     load(upper, device, up, ops, false);
     load(lower, device, down, ops, true);
     std::string error;
+    if (!source.empty()) {
+      for (const f64 rate : source)
+        own.push_back(static_cast<f64>(static_cast<f32>(rate)));
+      REQUIRE_MESSAGE(lower.set_source(own, 1, false, &error), error);
+      REQUIRE(lower.accepts_feet());
+    }
     const DeviceFallDesc d = fall_of(upper, lower, cells);
     REQUIRE_MESSAGE(fall.create(device, d, &error), error);
     link = std::make_unique<FallLink>(d.delay_s, d.entries, water_state::FallLip{k_width, 9.81});
@@ -217,7 +227,8 @@ struct Pair {
     }
     if (foot) {
       Inputs in = inputs(down);
-      in.source_m_per_s = mass;
+      in.source_m_per_s = own;
+      in.landing_m_per_s = mass;
       in.momentum_source_x_m2_per_s2 = push_x;
       in.momentum_source_y_m2_per_s2 = push_y;
       lower_ref->advance(in, t);
@@ -285,10 +296,11 @@ struct Pair {
     // The momentum is a volume at a brink speed, under 3 m/s here.
     CHECK(std::fabs(r.store_momentum_m4_per_s - link->store_momentum_m4_per_s()) <= 3.0 * bound);
     // The card's own account, in single precision's half: nothing made, nothing lost.
-    CHECK(std::fabs(r.in_m3 + r.filled_m3 - r.out_m3 - r.dropped_m3 - r.store_m3 -
-                    r.roundoff_m3) <= 0.5 * bound);
+    CHECK(std::fabs(r.in_m3 + r.filled_m3 - r.out_m3 - r.dropped_m3 - r.store_m3 - r.roundoff_m3) <=
+          0.5 * bound);
     CHECK(std::fabs(a.open_edge_m3[1] - upper_ref->ledger().edge_out_m3[1]) <= bound);
-    CHECK(std::fabs(b.source_m3 - (r.out_m3 - r.landed_asleep_m3)) <= bound);
+    CHECK(std::fabs(b.source_m3 - lower_ref->ledger().source_m3) <= bound);
+    if (own.empty()) CHECK(std::fabs(b.source_m3 - (r.out_m3 - r.landed_asleep_m3)) <= bound);
     CHECK(std::fabs(b.open_edge_m3[1] - lower_ref->ledger().edge_out_m3[1]) <= bound);
     grid(upper, *upper_ref, "reach", steps);
     grid(lower, *lower_ref, "pool", steps);
@@ -362,6 +374,39 @@ TEST_CASE("water_live: fall ring: each of the four ends on the card is the refer
   FallReading r;
   REQUIRE(pair.fall.read(r, &error));
   CHECK(r.store_m3 == 0.0);
+}
+
+TEST_CASE("water_live: fall ring: a pool's own source and the landing are two terms") {
+  // The landing is a term of its own after the pool's source, on the card and in the reference. A
+  // rain over the pool with a sink under the foot, two seconds, held as the other cases are. Then
+  // the one place where the order is worth water: a film 1 mm deep with a sink of 1 m/s under a
+  // landing of 1.33 m/s. The sink finds the film alone, so the first tick's source is the landing
+  // less the film, 0.0159 m^3; one sum of the two would be 0.0042, 0.012 m^3 away, thousands of
+  // times the bound (two steps of the water involved). The ledgers are held there and the depths
+  // only by the first part: a jet over a drained film is not a flow whose rounding the step's cases
+  // have measured.
+  gfx::Device device;
+  if (!open_device(device)) return;
+  std::vector<f64> rain(usize{k_pool} * k_across, 1e-3);
+  for (const u32 c : foot_cells())
+    rain[c] = -0.02;
+  Pair wet(device, Ops::native, pool(), rain);
+  wet.run(120, true, true);
+  wet.compare(120);
+
+  std::vector<f64> drain(usize{k_pool} * k_across, 0.0);
+  for (const u32 c : foot_cells())
+    drain[c] = -1.0;
+  Pair film(device, Ops::native, end_of(k_pool, 1e-3, 0.0), drain);
+  film.run(1, true, true);
+  std::string error;
+  water_live::Ledger b;
+  REQUIRE_MESSAGE(film.lower.read_ledger(b, &error), error);
+  const f64 reference = film.lower_ref->ledger().source_m3;
+  const f64 bound = 2.0 * 2.0 * k_ulp_f32 * film.involved();
+  MESSAGE("the film's source " << b.source_m3 << " (" << reference << "), bound " << bound);
+  CHECK(std::fabs(reference - 0.0159) < 1e-4);
+  CHECK(std::fabs(b.source_m3 - reference) <= bound);
 }
 
 TEST_CASE("water_live: fall ring: a pool that accepts feet and has none steps the same values") {
@@ -471,8 +516,9 @@ TEST_CASE("water_live: fall ring: a tick's GPU time with one link and with none,
     gfx::RenderGraph graph(device);
     const bool linked = k % 2 == 1;
     REQUIRE(pair.recorder.record(
-        graph, places, linked ? std::span<DeviceFall* const>(falls) : std::span<DeviceFall* const>{},
-        tick, k_slots, water_state::SleepingEnd::seam_count, &timer));
+        graph, places,
+        linked ? std::span<DeviceFall* const>(falls) : std::span<DeviceFall* const>{}, tick,
+        k_slots, water_state::SleepingEnd::seam_count, &timer));
     REQUIRE_MESSAGE(graph.compile(&error), error);
     REQUIRE_MESSAGE(gfx::submit_immediate(
                         device,

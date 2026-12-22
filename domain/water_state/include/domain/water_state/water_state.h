@@ -190,9 +190,13 @@ struct Inputs {
   /// given the same value.
   std::array<std::span<const f64>, k_edge_count> edge_run_discharge_m3_per_s{};
   std::array<std::span<const f64>, k_edge_count> edge_run_level_m{};
+  /// A fall's landing water (W255; docs/subsystems/water_state.md, "The foot's momentum"): water
+  /// added per area a second, m/s, not negative, beside `source_m_per_s` and after it, a term of
+  /// its own as on the card (water_step.slang), so a sink under a fall takes from the pool and not
+  /// from what is landing. The ledger's source counts both. Empty: none.
+  std::span<const f64> landing_m_per_s;
   /// Horizontal momentum added per area a second, over the water's density, m^2/s^2, along x and
-  /// along y (W255: a fall's landing water brings its own; docs/subsystems/water_state.md, "The
-  /// foot's momentum"). Added with the step's mass source, before the ground's take and the
+  /// along y: what the landing water brings. Added after it, before the ground's take and the
   /// friction; a cell left dry keeps none. Empty: none, and the step's arithmetic is what it was.
   std::span<const f64> momentum_source_x_m2_per_s2;
   std::span<const f64> momentum_source_y_m2_per_s2;

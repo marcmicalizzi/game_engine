@@ -260,7 +260,7 @@ With the tier baked, or in a build without the capability, the rule is not asked
 
 ## A fall's two ends
 
-(Roadmap W255, drafted 2026-12-21; `live_fall.h`, the reference's form over two `TiledArea`s.) A fall
+(Roadmap W255, 2026-12-21; `live_fall.h`, the reference's form over two `TiledArea`s.) A fall
 joins one of an upper area's own edges, its lip, to cells of a lower area, its foot, through
 [water_state's link](water_state.md#a-fall-as-a-link). `tick_falls` takes a tick of every area and
 fall: every area's decisions (`begin_tick`), every fall's landing in ascending id, every area's step
@@ -302,7 +302,7 @@ save and a load, a world rate of 0, the three policies, and a lip cut by a tile 
 
 ## The ring on the card
 
-(W255, drafted 2026-12-21; `device_fall.h`, `shaders/water_fall.slang`.) The same link between two
+(W255, 2026-12-21; `device_fall.h`, `shaders/water_fall.slang`.) The same link between two
 `DeviceStep`s in single precision, with no read-back: the lip's sum stays on the card, so the ring's
 water and momentum do too, and the host keeps the windows (`water_state::FallWindows`), which depend
 on the ticks' lengths alone. `FallRecorder::record` adds, a tick: each fall's release, in ascending
@@ -314,7 +314,9 @@ each sum has one order. Both ends asleep and the ring drained, nothing is record
 and its momentum along x and y) stand behind the source's own, made only by
 `DeviceStep::accept_feet`, which sets `k_flag_feet`, bit 256 of `StepParams::flags`; without it the
 source is one plane and the step is the arithmetic it was. `StepParams` keeps its 128 bytes and
-`WaterLedger` its 72.
+`WaterLedger` its 72. A grid that does accept feet reads its three planes at every step of its own,
+landing or not: three loads and five operations a cell. Falls whose ends all sleep cost a frame
+nothing on the card once their rings have drained: no buffer is imported and no pass is recorded.
 
 **One lip an edge.** The card keeps one sum an edge, so of an edge's runs one alone may be other than
 a wall; an edge with two is refused, where the reference reads each run's own sum. Water that landed
@@ -322,8 +324,9 @@ a tick late (a tick longer than the delay) is not counted apart on the card.
 
 **Held by** `tests/device_fall_tests.cpp`: the ring's sums, both grids' ledgers and their depths
 against the reference within S × 2⁻²³ of the water involved, as the step's other cases are, over both
-ends awake and over the four states in turn; the GPU time of a tick with and without one link is
-reported. By how much the two agree is written here at the first run.
+ends awake and over the four states in turn, and over a pool with a source and a sink of its own
+(the landing water is a term apart after them, in the reference's order); the GPU time of a tick
+with and without one link is reported. By how much the two agree is written here at the first run.
 
 ## Capability contract (ADR-0027)
 

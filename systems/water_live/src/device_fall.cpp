@@ -129,16 +129,16 @@ bool DeviceFall::create(const gfx::Device& device, const DeviceFallDesc& desc, s
     made = gfx::create_compute_pipeline(device, module_, k_entries[e], {}, sizeof(FallParams),
                                         gfx::Specialization{}, pipelines_[e], error);
   const u64 ring_bytes = sizeof(FallRecord) + u64{windows_.capacity()} * 2 * sizeof(f32);
-  made = made &&
-         gfx::create_buffer(device, ring_bytes,
-                            gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress |
-                                gfx::BufferUsage::TransferSrc | gfx::BufferUsage::TransferDst,
-                            false, ring_, error) &&
-         gfx::create_buffer(device, u64{foot_cells_} * sizeof(u32),
-                            gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress, true,
-                            cells_, error) &&
-         gfx::create_buffer(device, ring_bytes, gfx::BufferUsage::TransferDst, true, staging_,
-                            error);
+  made =
+      made &&
+      gfx::create_buffer(device, ring_bytes,
+                         gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress |
+                             gfx::BufferUsage::TransferSrc | gfx::BufferUsage::TransferDst,
+                         false, ring_, error) &&
+      gfx::create_buffer(device, u64{foot_cells_} * sizeof(u32),
+                         gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress, true,
+                         cells_, error) &&
+      gfx::create_buffer(device, ring_bytes, gfx::BufferUsage::TransferDst, true, staging_, error);
   if (made) {
     std::memcpy(cells_.mapped, desc.cells.data(), desc.cells.size_bytes());
     made = run_graph(

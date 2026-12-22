@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -57,13 +58,13 @@ constexpr u32 k_side = 80;
 struct Pool {
   explicit Pool(f64 depth_m) : solver(config()) {
     bed.assign(k_side * k_side, 0.0);
-    source.assign(k_side * k_side, 0.0);
+    landing.assign(k_side * k_side, 0.0);
     push_x.assign(k_side * k_side, 0.0);
     push_y.assign(k_side * k_side, 0.0);
     for (f64& h : solver.depth())
       h = depth_m;
     in.bed_m = bed;
-    in.source_m_per_s = source;
+    in.landing_m_per_s = landing;
     in.momentum_source_x_m2_per_s2 = push_x;
     in.momentum_source_y_m2_per_s2 = push_y;
   }
@@ -76,11 +77,11 @@ struct Pool {
     return c;
   }
   bool feet(std::span<const Foot> f, f64 tick_s) {
-    std::fill(source.begin(), source.end(), 0.0);
+    std::fill(landing.begin(), landing.end(), 0.0);
     std::fill(push_x.begin(), push_x.end(), 0.0);
     std::fill(push_y.begin(), push_y.end(), 0.0);
     const f64 area = k_cell * k_cell;
-    return water_state::add_foot_sources(f, tick_s, area, source) &&
+    return water_state::add_foot_sources(f, tick_s, area, landing) &&
            water_state::add_foot_momentum(f, tick_s, area, push_x, push_y);
   }
   f64 total(std::span<const f64> plane) const {
@@ -90,7 +91,7 @@ struct Pool {
     return sum * k_cell * k_cell;
   }
   Solver solver;
-  std::vector<f64> bed, source, push_x, push_y;
+  std::vector<f64> bed, landing, push_x, push_y;
   Inputs in;
 };
 
@@ -161,8 +162,7 @@ TEST_CASE("water_state: fall foot: the momentum lands with its water, and moves 
         const f64 lip = q_lip * t;
         with.push(lip, t);
         without.push(lip, t);
-        if (lip > 0.0)
-          pushed += lip * water_state::brink_speed_m_per_s(lip / (t * f.width_m), k_g);
+        if (lip > 0.0) pushed += lip * water_state::brink_speed_m_per_s(lip / (t * f.width_m), k_g);
         ++n;
       }
     }
@@ -211,7 +211,7 @@ TEST_CASE("water_state: fall foot: one step over a still pool gives the source a
     under[c] = true;
   u32 differ = 0;
   for (u32 i = 0; i < k_side * k_side; ++i) {
-    const f64 want_h = under[i] ? 1.0 + pool.source[i] * dt : 1.0;
+    const f64 want_h = under[i] ? 1.0 + pool.landing[i] * dt : 1.0;
     const f64 want_x = under[i] ? pool.push_x[i] * dt : 0.0;
     const f64 want_y = under[i] ? pool.push_y[i] * dt : 0.0;
     differ += pool.solver.depth()[i] != want_h ? 1u : 0u;
@@ -220,7 +220,8 @@ TEST_CASE("water_state: fall foot: one step over a still pool gives the source a
   }
   CHECK(differ == 0u);
   CHECK(pool.push_x[cells[0]] > 0.0);
-  // A foot with no discharge gives a still pool nothing: no source, no momentum, the lake as it was.
+  // A foot with no discharge gives a still pool nothing: no source, no momentum, the lake as it
+  // was.
   Pool still(1.0);
   const Foot none{1, cells, 0.0, 0.0, 1.0, 0.0};
   REQUIRE(still.feet(std::span<const Foot>(&none, 1), k_tick));
@@ -239,6 +240,149 @@ TEST_CASE("water_state: fall foot: one step over a still pool gives the source a
   for (const f64 m : dry.solver.momentum_x())
     held = std::max(held, std::fabs(m));
   CHECK(held == 0.0);
+}
+
+TEST_CASE("water_state: fall foot: a sink under a fall takes the pool's water, not what lands") {
+  // The landing water is a term of its own after the pool's source, as on the card: a sink that
+  // would drain a thin film ten times over takes the film and no more, and then the landing stays.
+  // Taken as one sum the sink would eat the landing too. The film is level and still, so a step
+  // moves nothing between cells.
+  const f64 film = 1e-4;
+  const f64 dt = 1e-3;
+  Pool pool(film);
+  const std::vector<u32> cells = middle_column(14);
+  const Foot foot{1, cells, 0.002, 0.0018, 0.6, 0.8};
+  REQUIRE(pool.feet(std::span<const Foot>(&foot, 1), k_tick));
+  std::vector<f64> sink(k_side * k_side, 0.0);
+  for (const u32 c : cells)
+    sink[c] = -10.0 * film / dt;
+  pool.in.source_m_per_s = sink;
+  REQUIRE(pool.solver.step(pool.in, dt) == dt);
+  u32 differ = 0;
+  f64 landed = 0.0;
+  for (const u32 c : cells) {
+    differ += pool.solver.depth()[c] != pool.landing[c] * dt ? 1u : 0u;
+    differ += pool.solver.momentum_x()[c] != pool.push_x[c] * dt ? 1u : 0u;
+    landed += (pool.landing[c] * dt - film) * k_cell * k_cell;
+  }
+  CHECK(differ == 0u);
+  CHECK(pool.landing[cells[0]] * dt > 0.0);
+  // The ledger's source counts both: 28 terms of at most the film and the landing, each rounded.
+  CHECK(std::fabs(pool.solver.ledger().source_m3 - landed) <=
+        1e3 * k_eps * static_cast<f64>(cells.size()) * film);
+}
+
+namespace {
+
+// A fall's landing and its run-out settled, in one dimension: a strip one cell wide with the drop's
+// wall at x = 0, a flat bed with no friction, `q` m^2/s landing at `out_m` from the wall through a
+// link of the drop's own delay, and past it a free edge (`tail_m` 0) or a tailwater held at that
+// level.
+struct Landed {
+  f64 wall_m = 0.0;   // the depth of the water behind the foot, against the drop's wall
+  f64 depth_m = 0.0;  // the run-out, halfway from the foot to the far edge
+  f64 speed = 0.0;
+  f64 moved = 0.0;  // the most any cell's depth changed over the last second
+};
+
+Landed settle_landing(f64 q, f64 drop_m, f64 out_m, f64 tail_m, f64 cell, f64 seconds) {
+  const u32 nx = static_cast<u32>(10.0 / cell);
+  Config c;
+  c.nx = nx;
+  c.ny = 1;
+  c.cell_m = cell;
+  c.gravity = k_g;
+  c.edges.east = tail_m > 0.0 ? Edge::stage : Edge::critical;
+  Solver solver(c);
+  const std::vector<f64> bed(nx, 0.0);
+  std::vector<f64> landing(nx, 0.0), push_x(nx, 0.0), push_y(nx, 0.0), before(nx, 0.0);
+  const f64 start = tail_m > 0.0 ? tail_m : 0.05;
+  for (f64& h : solver.depth())
+    h = start;
+  Inputs in;
+  in.bed_m = bed;
+  in.landing_m_per_s = landing;
+  in.momentum_source_x_m2_per_s2 = push_x;
+  in.momentum_source_y_m2_per_s2 = push_y;
+  in.edge_level_m[1] = tail_m;
+  const f64 delay = water_state::free_fall_delay_s(drop_m, k_g);
+  FallLink link(delay, water_state::fall_ring_ticks(delay, 1.0), FallLip{cell, k_g});
+  REQUIRE(link.fill(q * cell));
+  const u32 foot_x = static_cast<u32>(out_m / cell);
+  const std::array<u32, 1> cells{foot_x};
+  const u32 ticks = static_cast<u32>(seconds * 60.0);
+  for (u32 k = 0; k < ticks; ++k) {
+    if (k + 60 == ticks) std::copy(solver.depth().begin(), solver.depth().end(), before.begin());
+    const Landing a = link.land(k_tick);
+    std::fill(landing.begin(), landing.end(), 0.0);
+    std::fill(push_x.begin(), push_x.end(), 0.0);
+    const Foot foot{1, cells, a.volume_m3, a.momentum_m4_per_s, 1.0, 0.0};
+    const std::span<const Foot> one(&foot, 1);
+    REQUIRE(water_state::add_foot_sources(one, k_tick, cell * cell, landing));
+    REQUIRE(water_state::add_foot_momentum(one, k_tick, cell * cell, push_x, push_y));
+    solver.advance(in, k_tick);
+    link.push(q * cell * k_tick, k_tick);
+  }
+  Landed out;
+  out.wall_m = solver.depth()[0];
+  const u32 at = (foot_x + nx) / 2;
+  out.depth_m = solver.depth()[at];
+  out.speed = solver.momentum_x()[at] / solver.depth()[at];
+  for (u32 x = 0; x < nx; ++x)
+    out.moved = std::max(out.moved, std::fabs(solver.depth()[x] - before[x]));
+  return out;
+}
+
+}  // namespace
+
+TEST_CASE("water_state: fall foot: a deep pool takes the whole jet, a floor half the toe's force") {
+  // The worked example of live-falls-grounding.md, "The foot": 0.6 m^3/s from a lip 2 m wide onto a
+  // floor 1 m below. A foot is given the jet's q v_b whatever its depth (what turns the jet on a
+  // floor is not modelled; roadmap W377), and this case holds what that is worth in each.
+  const f64 q = 0.3;
+  const f64 drop = 1.0;
+  const f64 dc = std::cbrt(q * q / k_g);
+  const f64 vb = water_state::brink_speed_m_per_s(q, k_g);
+  const f64 out = vb * water_state::free_fall_delay_s(drop, k_g);  // 0.90 m
+  const auto force = [&](f64 h) { return q * q / h + 0.5 * k_g * h * h; };
+  // Rand's toe by his fits, the drop number (d_c / H)^3 to their powers.
+  const f64 number = dc * dc * dc / (drop * drop * drop);
+  const f64 toe_depth = 0.54 * drop * std::pow(number, 0.425);
+  const f64 toe_speed = q / toe_depth;
+  const f64 toe_force = force(toe_depth);
+  CHECK(std::fabs(toe_speed - 4.08) < 0.005);
+  CHECK(std::fabs(toe_force - 1.250) < 0.001);
+  for (const f64 cell : {0.25, 0.125}) {
+    CAPTURE(cell);
+    const Landed pool = settle_landing(q, drop, out, 0.6, cell, 120.0);
+    const Landed floor = settle_landing(q, drop, out, 0.0, cell, 120.0);
+    MESSAGE("cell " << cell << ": pool " << pool.wall_m << " m behind the foot, " << pool.depth_m
+                    << " m at " << pool.speed << " m/s past it (moved " << pool.moved << "); floor "
+                    << floor.wall_m << " m behind, " << floor.depth_m << " m at " << floor.speed
+                    << " m/s (moved " << floor.moved << "), force " << force(floor.depth_m)
+                    << " of the toe's " << toe_force);
+    for (const Landed& at : {pool, floor}) {
+      // Settled, and the flow is the fall's.
+      CHECK(at.moved < 1e-3);
+      CHECK(std::fabs(at.speed * at.depth_m - q) < 0.01 * q);
+      // What the step's own balance hands on in either: the jet and the wall's push, no more. The
+      // faces' fluxes telescope, so what is left over is the water still moving.
+      const f64 behind = 0.5 * k_g * at.wall_m * at.wall_m;
+      CHECK(std::fabs(force(at.depth_m) - behind - q * vb) < 0.01 * q * vb);
+    }
+    // The pool: the tailwater decides, so the water behind the foot is the real fall's, 0.518 m by
+    // the balance with 0.6 m past it (0.62 m with no jet), and the run-out is the tailwater's.
+    CHECK(std::fabs(pool.depth_m - 0.6) < 0.02 * 0.6);
+    CHECK(std::fabs(pool.wall_m - 0.518) < 0.02 * 0.518);
+    // The floor: the run-out holds no more than the least force that carries q, the critical
+    // section's 1.5 g d_c^2, 0.516 of the toe's, where the real one holds the toe's whole. The
+    // force is flat at its least, so 0.6 allows a depth from 0.7 to 1.4 d_c, and a toe would be
+    // 0.35 d_c.
+    CHECK(1.5 * k_g * dc * dc / toe_force > 0.51);
+    CHECK(force(floor.depth_m) < 0.6 * toe_force);
+    CHECK(floor.speed < 0.5 * toe_speed);
+    CHECK(floor.depth_m > 0.7 * dc);
+  }
 }
 
 TEST_CASE("water_state: fall foot: the pool takes the jet's momentum, no more and no less") {
@@ -275,14 +419,14 @@ TEST_CASE("water_state: fall foot: the pool takes the jet's momentum, no more an
     REQUIRE(steps < 33u);
     const f64 count = static_cast<f64>(k_side) * k_side;
     const f64 face = 4.0 * k_g * f.pool_m * f.pool_m;
-    const f64 bound = 8.0 * k_eps * face * k_tick / k_cell * static_cast<f64>(steps) * count *
-                          k_cell * k_cell +
-                      count * k_eps * landed;
+    const f64 bound =
+        8.0 * k_eps * face * k_tick / k_cell * static_cast<f64>(steps) * count * k_cell * k_cell +
+        count * k_eps * landed;
     const f64 got_x = pool.total(pool.solver.momentum_x());
     const f64 got_y = pool.total(pool.solver.momentum_y());
     MESSAGE(std::string(f.name) << ": " << steps << " steps, landed " << landed
-                                << " m^4/s, the pool holds " << got_x << ", " << got_y
-                                << ", bound " << bound);
+                                << " m^4/s, the pool holds " << got_x << ", " << got_y << ", bound "
+                                << bound);
     CHECK(std::fabs(got_x - 0.6 * landed) <= bound);
     CHECK(std::fabs(got_y - 0.8 * landed) <= bound);
     // rho q v_b a metre over the width for the time, which is the grounding's own.
@@ -292,7 +436,8 @@ TEST_CASE("water_state: fall foot: the pool takes the jet's momentum, no more an
   }
 }
 
-TEST_CASE("water_state: fall foot: feet add in their ids' order, and what does not fit is refused") {
+TEST_CASE(
+    "water_state: fall foot: feet add in their ids' order, and what does not fit is refused") {
   const std::vector<u32> a_cells{3, 4, 5};
   const std::vector<u32> b_cells{4, 5, 6};
   const std::vector<u32> c_cells{5};

@@ -48,8 +48,9 @@ struct LiveFallDesc {
 
 /// The fall's account since `create`, m^3. The link's own ledger closes the water in the air; here
 /// is which end each side of it was, so that
-///   link.in + backflow == live_in + solved_in,  link.out == landed_awake + landed_asleep
-/// each to the rounding of its sums. None kept per element, so no size-table entry.
+///   link.in - backflow == live_in + solved_in,  link.out == landed_awake + landed_asleep
+/// each to the rounding of its sums (a lip sum the link refused as backflow, a size there, is in
+/// live_in with its sign). None kept per element, so no size-table entry.
 struct LiveFallAccount {
   f64 live_in_m3 = 0.0;    // the awake lip tiles' own sums, as the ring was given them
   f64 solved_in_m3 = 0.0;  // the solved discharge pushed for sleeping lip tiles
@@ -82,8 +83,9 @@ class LiveFall {
   /// for the fall's delay.
   bool running() const noexcept { return running_; }
   /// Whether the pool at tick 0 is deeper than the jet dives by Rand's sequent depth
-  /// (water_state::plunge_pool_depth_m). Told and not acted on: water_state.md, "The foot's
-  /// momentum", says why a shallow foot is given the same momentum.
+  /// (water_state::plunge_pool_depth_m). Told and not acted on: a shallower foot is given the same
+  /// momentum and runs out too slow, by about half the toe's force on a floor (water_state.md, "The
+  /// foot's momentum"; the toe's branch is roadmap W377).
   bool deep_foot() const noexcept { return deep_foot_; }
   bool lip_awake() const noexcept;
   bool foot_awake() const noexcept;

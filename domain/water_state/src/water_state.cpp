@@ -315,7 +315,9 @@ bool Solver::inputs_fit(const Inputs& in) const noexcept {
   if (cells_ == 0) return false;
   if (in.bed_m.size() != cells_) return false;
   if (!fits(in.manning) || !fits(in.source_m_per_s)) return false;
-  if (!fits(in.momentum_source_x_m2_per_s2) || !fits(in.momentum_source_y_m2_per_s2)) return false;
+  if (!fits(in.landing_m_per_s) || !fits(in.momentum_source_x_m2_per_s2) ||
+      !fits(in.momentum_source_y_m2_per_s2))
+    return false;
   const bool k = !in.ground_conductivity_m_per_s.empty();
   const bool s = !in.ground_suction_m.empty();
   const bool c = !in.ground_capacity_m.empty();
@@ -708,6 +710,7 @@ void Solver::update_rows(const Inputs& in, f64 dt, u32 begin, u32 end) noexcept 
   const f64* bed = in.bed_m.data();
   const f64* manning = in.manning.empty() ? nullptr : in.manning.data();
   const f64* source = in.source_m_per_s.empty() ? nullptr : in.source_m_per_s.data();
+  const f64* landing = in.landing_m_per_s.empty() ? nullptr : in.landing_m_per_s.data();
   const f64* push_x =
       in.momentum_source_x_m2_per_s2.empty() ? nullptr : in.momentum_source_x_m2_per_s2.data();
   const f64* push_y =
@@ -808,8 +811,14 @@ void Solver::update_rows(const Inputs& in, f64 dt, u32 begin, u32 end) noexcept 
           sums.source -= taken * area;
         }
       }
-      // A fall's landing water brings its horizontal momentum (W255), with its mass above and before
-      // the friction; a cell left dry loses it with the rest of its momenta below.
+      // A fall's landing water (W255) after the pool's own source, in the card's order, then the
+      // horizontal momentum it brings, before the friction; a cell left dry loses that with the
+      // rest of its momenta below.
+      if (landing != nullptr) {
+        const f64 fallen = landing[i] * dt;
+        h += fallen;
+        sums.source += fallen * area;
+      }
       if (push_x != nullptr) hu += push_x[i] * dt;
       if (push_y != nullptr) hv += push_y[i] * dt;
       if (ground_k != nullptr && h > 0.0) {

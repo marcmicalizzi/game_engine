@@ -201,9 +201,9 @@ void TiledArea::need(u32 tile, u64 tick) {
   pending_.push_back(Decision{apply_at, tile, true});
 }
 
-// The tick's feet into the awake tiles' grids: a grid's source is the area's own and the feet's, on
-// the tile's own cells only (a halo's is its own tile's). Run again on the first tick that lands
-// nothing, to take the last one's rates out.
+// The tick's feet into the awake tiles' grids, a plane beside the area's own source
+// (Inputs::landing_m_per_s) and on the tile's own cells only (a halo's is its own tile's). Run
+// again on the first tick that lands nothing, to take the last one's rates out.
 void TiledArea::load_feet() {
   if (!landing_ && !landed_before_) return;
   for (u32 i = 0; i < tile_count(); ++i) {
@@ -216,8 +216,7 @@ void TiledArea::load_feet() {
       for (u32 x = 0; x < r.nx; ++x) {
         const u32 k = (r.y0 + y - t.gy0) * gnx + (r.x0 + x - t.gx0);
         const u32 c = (r.y0 + y) * nx_ + r.x0 + x;
-        const f64 own = desc_.source_m_per_s.empty() ? 0.0 : desc_.source_m_per_s[c];
-        t.source[k] = own + land_m_[c];
+        t.land[k] = land_m_[c];
         t.push_x[k] = land_x_[c];
         t.push_y[k] = land_y_[c];
       }
@@ -508,7 +507,7 @@ void TiledArea::make_grid(u32 tile) {
   if (desc_.manning > 0.0) t.manning.resize(n);
   if (!desc_.source_m_per_s.empty()) t.source.resize(n);
   if (feet_) {  // falls land here (W255): load_feet lays a tick's landing over these
-    t.source.assign(n, 0.0);
+    t.land.assign(n, 0.0);
     t.push_x.assign(n, 0.0);
     t.push_y.assign(n, 0.0);
   }
@@ -521,8 +520,7 @@ void TiledArea::make_grid(u32 tile) {
       t.bed[k] = desc_.bed_m[i];
       if (!t.manning.empty()) t.manning[k] = desc_.manning;
       // A source acts on the tile's own cells only: a halo's is its own tile's.
-      if (!desc_.source_m_per_s.empty())
-        t.source[k] = tile_of(ax, ay) == tile ? desc_.source_m_per_s[i] : 0.0;
+      if (!t.source.empty()) t.source[k] = tile_of(ax, ay) == tile ? desc_.source_m_per_s[i] : 0.0;
     }
   }
   t.dirty = false;
@@ -590,6 +588,7 @@ f64 TiledArea::substep(f64 max_dt) {
       if (!t.manning.empty()) in.manning = {t.manning.data(), t.manning.size()};
       if (!t.source.empty()) in.source_m_per_s = {t.source.data(), t.source.size()};
       if (feet_) {
+        in.landing_m_per_s = {t.land.data(), t.land.size()};
         in.momentum_source_x_m2_per_s2 = {t.push_x.data(), t.push_x.size()};
         in.momentum_source_y_m2_per_s2 = {t.push_y.data(), t.push_y.size()};
       }

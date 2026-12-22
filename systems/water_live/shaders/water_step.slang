@@ -1080,8 +1080,9 @@ void update_main(uint3 id : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint3 l
       }
     }
     if ((flags & k_flag_feet) != 0u) {
-      // What falls land here: their water with the sources, then its momentum, before the ground
-      // takes any, as the reference's update_rows does (water_state.md, "The foot's momentum").
+      // What falls land here: their water after the pool's own source and apart from it, then its
+      // momentum, before the ground takes any: the reference's order (update_rows,
+      // Inputs::landing_m_per_s; water_state.md, "The foot's momentum").
       float* feet = (float*)g_step.source;
       precise float fallen = feet[cells + i] * dt;
       precise float h2 = h + fallen;

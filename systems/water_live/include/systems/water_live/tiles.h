@@ -186,8 +186,8 @@ class TiledArea {
 
   /// The area's own edge on `side` is a fall's lip, read tile by tile through lip_out_m3. Called
   /// before the first tick. A tile's grid then has a wall at that side's halo end cells, so its sum
-  /// is its own cells' alone (W305's mend, water-tiles.md "Seams", for this side only); an area with
-  /// no lip builds the grids it built.
+  /// is its own cells' alone (W305's mend, water-tiles.md "Seams", for this side only); an area
+  /// with no lip builds the grids it built.
   void expect_lip(u32 side);
   /// Falls land in this area: makes the planes their water and momentum are laid in. Called before
   /// the first tick; an area no fall lands in keeps none and steps the arithmetic it stepped.
@@ -208,8 +208,8 @@ class TiledArea {
   bool on_edge(u32 tile, u32 side) const noexcept { return neighbour(tile, side) < 0; }
   /// The tile of the area's cell `cell` (y * nx + x).
   u32 tile_of_cell(u32 cell) const noexcept { return tile_of(cell % nx_, cell / nx_); }
-  /// A need read at tick `tick` by something other than the reduction (a fall over a sleeping foot):
-  /// the tile wakes at tick + `k_check_ticks`, as the reduction's own needs do.
+  /// A need read at tick `tick` by something other than the reduction (a fall over a sleeping
+  /// foot): the tile wakes at tick + `k_check_ticks`, as the reduction's own needs do.
   void need(u32 tile, u64 tick);
   /// The tile does not retire at the next begin_tick, settled or not, whichever of several falls
   /// asks: a hold lasts a tick, so a fall asks again each one (the policy that wakes a fall's two
@@ -248,10 +248,11 @@ class TiledArea {
     TileEdges edges;
     Vector<f64> bed, manning, source;  // the grid's inputs, halo included
     u32 gx0 = 0, gy0 = 0;              // the grid's corner in the area's cells (halo included)
-    // A fall's ends (W255): held awake by its link's policy; the feet's momentum, the grid's cells
-    // (empty in an area no fall lands in); and what crossed each of the area's own edges this tick.
+    // A fall's ends (W255): held awake by its link's policy; the feet's water and momentum, the
+    // grid's cells (empty in an area no fall lands in); and what crossed each of the area's own
+    // edges this tick.
     bool linked = false;
-    Vector<f64> push_x, push_y;
+    Vector<f64> land, push_x, push_y;
     f64 side_out_m3[4] = {};
   };
   struct Decision {

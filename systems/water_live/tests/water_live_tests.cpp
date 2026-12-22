@@ -110,8 +110,9 @@ static void check_no_contraction(const unsigned char* spirv, usize bytes, const 
     if (op == 12 && count >= 5 && word(i + 3) == glsl_set && word(i + 4) == 50) ++fma;
     i += count;
   }
-  MESSAGE(std::string_view{module} << ": " << float_arith << " float add/sub/mul/div, " << no_contraction
-                             << " NoContraction decorations, " << fma << " Fma");
+  MESSAGE(std::string_view{module} << ": " << float_arith << " float add/sub/mul/div, "
+                                   << no_contraction << " NoContraction decorations, " << fma
+                                   << " Fma");
   // `-fp-mode precise` decorates every float add, subtract, multiply and divide (and a few more
   // results), so there are at least as many decorations as those operations.
   CHECK(float_arith > 0u);

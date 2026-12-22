@@ -283,8 +283,7 @@ TEST_CASE("water_live: fall ends: a retired lip drains its live water within one
   for (u32 k = 0; k < 30; ++k) {
     const f64 before = rig.fall.link().ledger().out_m3;
     rig.run(1, false, true);
-    worst = std::max(worst,
-                     std::fabs(rig.fall.link().ledger().out_m3 - before - k_q * k_tick_s));
+    worst = std::max(worst, std::fabs(rig.fall.link().ledger().out_m3 - before - k_q * k_tick_s));
   }
   CHECK(worst <= 1e-12);
   check_accounts(rig);
