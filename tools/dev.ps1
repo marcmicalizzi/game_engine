@@ -31,7 +31,10 @@
                 they start the apps (tools/lib/Affected.psm1, Get-AffectedTargets). A link that
                 fails with LNK1236 or LNK1107 (a corrupt object or library) is repaired once: the
                 files are moved to build/<preset>/lnk1236/, that target is rebuilt with
-                CCACHE_RECACHE=1 at a lower parallel level, and the build runs again (docs/ci/local-linux.md, "A corrupt object at the link").
+                CCACHE_RECACHE=1 at a lower parallel level, and the build runs again. What the
+                kept files are goes in a line and in found.json beside them, and a second refusal of
+                an object that has just linked elsewhere is linked once more alone before the build
+                fails (docs/ci/local-linux.md, "A corrupt object at the link").
     test       Run CTest for the preset. -Filter is a regex on test names. Tests take the
                 machine-wide GPU lock themselves, per GPU device, so do not wrap this in
                 tools/gpu-lock.ps1 run: that still works, and holds the GPU for the whole
@@ -273,10 +276,13 @@ function Invoke-Build {
       throw "build failed ($($built.Code))"
     }
   }
-  # The bad files are moved aside, not deleted: the cause is not known, and they are the evidence.
-  # The lead is a short write under pressure (2026-11-14: a library LNK1107 twice while free commit
-  # fell from 53 to 29 GB, then linked at parallel level 4 with 38 GB free), so the line says the
-  # free commit and the rebuild runs at a quarter of the cores, at most 4.
+  # Read before anything is built again: the next link writes these images and their .ilk anew.
+  $links = Get-LinkResult $built.Lines
+  $images = @(Get-RefusedImage $links)
+  # The refused files are moved aside, not deleted: they are the evidence (T377). Every LNK1236
+  # object read so far was well formed; an LNK1107 library came out short twice while free commit
+  # fell from 53 to 29 GB (2026-11-14) and linked at parallel level 4 with 38 GB free, so the line
+  # says the free commit and the rebuild runs at a quarter of the cores, at most 4.
   $kept = Join-Path $BuildDir ("lnk1236/{0:yyyyMMdd-HHmmss}" -f (Get-Date))
   $free = ''
   if ($IsWin) {
@@ -299,9 +305,106 @@ function Invoke-Build {
   $env:CCACHE_RECACHE = '1'
   try { $rebuilt = Invoke-CMakeBuild (@('--build', '--preset', $Preset, '--parallel', "$jobs", '--target') + @($repairs | ForEach-Object { $_.Target })) }
   finally { $env:CCACHE_RECACHE = $recache }
+  $found = Write-RepairFinding -Repairs $repairs -KeptDir $kept -Links $links -Images $images -Query $query -FreeCommit $free
   if ($rebuilt.Code -ne 0) { throw "build failed ($($rebuilt.Code))" }
-  $built = Invoke-CMakeBuild $buildArgs
-  if ($built.Code -ne 0) { throw "build failed ($($built.Code))" }
+  $again = Invoke-CMakeBuild $buildArgs
+  if ($again.Code -eq 0) { return }
+  # Refused again (T377). An object another link has just taken is not bad bytes, so the refused
+  # links run once more, alone and one at a time, and then the build. Anything else fails here.
+  $lone = Get-LoneLinkRetry -Lines $again.Lines -Earlier $built.Lines -Rebuilt @($repairs | ForEach-Object { $_.Target }) -Query $query
+  $secondLinks = Get-LinkResult $again.Lines
+  $second = [ordered]@{
+    refused = @(Get-RefusedImage $secondLinks); running = @($secondLinks.Beside); elsewhere = @($lone.Elsewhere)
+    decision = $lone.Reason; linked_alone = $null
+  }
+  if ($lone.Targets.Count -eq 0) {
+    Save-RepairFinding $kept $found $second
+    if ($second.refused.Count -gt 0) { Write-Host "build: a second refusal is not tried again: $($lone.Reason)" -ForegroundColor Yellow }
+    throw "build failed ($($again.Code))"
+  }
+  Write-Host ("build: refused again in {0}, though {1} took the same object: linking {2} once more alone (--parallel 1)" -f
+              ((@($second.refused | ForEach-Object { $_.named }) | Select-Object -Unique) -join ', '), ($lone.Elsewhere -join ', '), ($lone.Targets -join ', ')) -ForegroundColor Yellow
+  $alone = Invoke-CMakeBuild (@('--build', '--preset', $Preset, '--parallel', '1', '--target') + $lone.Targets)
+  $second.linked_alone = $alone.Code -eq 0
+  Save-RepairFinding $kept $found $second
+  if ($alone.Code -ne 0) { throw "build failed ($($alone.Code))" }
+  $last = Invoke-CMakeBuild $buildArgs
+  if ($last.Code -ne 0) { throw "build failed ($($last.Code))" }
+}
+
+# The outputs whose links were refused, and whether each still has its image and its .ilk: a refused
+# link that leaves neither is followed by a full link, whatever the object holds (T377).
+function Get-RefusedImage($result) {
+  foreach ($refusal in $result.Refused) {
+    $image = Join-Path $BuildDir $refusal.Output
+    [ordered]@{
+      output = $refusal.Output; named = $refusal.Named
+      image_left = Test-Path -LiteralPath $image
+      ilk_left = Test-Path -LiteralPath ([System.IO.Path]::ChangeExtension($image, '.ilk'))
+    }
+  }
+}
+
+# What a repair found: a line for each kept object, one for the links, and found.json beside the
+# kept files (docs/ci/local-linux.md, "A corrupt object at the link"). Returns what it wrote, or
+# $null; it never fails a build.
+function Write-RepairFinding([object[]]$Repairs, [string]$KeptDir, $Links, [object[]]$Images, [scriptblock]$Query, [string]$FreeCommit) {
+  try {
+    $objects = foreach ($repair in $Repairs) {
+      foreach ($path in $repair.Objects) {
+        $streams = New-Object System.Collections.Generic.List[System.IO.Stream]
+        # The kept object, its kept library and the object compiled again: each opened if it is there.
+        $open = {
+          param($file)
+          if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return $null }
+          $stream = [System.IO.File]::OpenRead($file)
+          $streams.Add($stream)
+          return $stream
+        }
+        try {
+          $object = & $open (Join-Path $KeptDir $path)
+          if ($null -eq $object) { continue }
+          $archive = if ($repair.Library) { & $open (Join-Path $KeptDir $repair.Library) } else { $null }
+          $finding = Compare-KeptObject $object $archive (Split-Path -Leaf $path) (& $open (Join-Path $BuildDir $path))
+          Write-Host (Format-KeptObject $path $finding) -ForegroundColor Yellow
+          $finding.Insert(0, 'path', $path)
+          $finding
+        }
+        finally { foreach ($opened in $streams) { $opened.Dispose() } }
+      }
+    }
+    $running = foreach ($repair in $Repairs) {
+      $users = @(ConvertFrom-NinjaQueryOutput @(& $Query $repair.Target) | ForEach-Object { ConvertTo-NinjaPath $_ })
+      [ordered]@{ file = $repair.Target; links = @($Links.Beside | Where-Object { $_ -in $users }) }
+    }
+    foreach ($image in $Images) {
+      Write-Host ("build: refused in {0}: its image was {1} and its .ilk {2}" -f $image.output,
+                  $(if ($image.image_left) { 'left' } else { 'gone' }), $(if ($image.ilk_left) { 'left' } else { 'gone' })) -ForegroundColor Yellow
+    }
+    foreach ($entry in $running) {
+      Write-Host "build: links of $($entry.file) running when the first was refused: $(if ($entry.links.Count) { $entry.links -join ', ' } else { 'none' })" -ForegroundColor Yellow
+    }
+    $found = [ordered]@{
+      preset = $Preset; free_commit = $FreeCommit.TrimStart(',', ' '); refused = @($Images); running = @($running)
+      objects = @($objects); second = $null
+    }
+    Save-RepairFinding $KeptDir $found $null
+    return $found
+  }
+  catch {
+    Write-Host "build: what the repair found was not written: $($_.Exception.Message)" -ForegroundColor Yellow
+    return $null
+  }
+}
+
+function Save-RepairFinding([string]$KeptDir, $Found, $Second) {
+  if ($null -eq $Found) { return }
+  try {
+    $Found.second = $Second
+    New-Item -ItemType Directory -Force -Path $KeptDir | Out-Null
+    ConvertTo-Json $Found -Depth 8 | Set-Content -LiteralPath (Join-Path $KeptDir 'found.json')
+  }
+  catch { Write-Host "build: found.json was not written: $($_.Exception.Message)" -ForegroundColor Yellow }
 }
 
 # One `cmake --build`, its output shown as it comes and kept for the LNK1236 check above.

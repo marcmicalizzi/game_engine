@@ -380,7 +380,272 @@ function Get-CorruptObjectRepair {
   return $repairs.ToArray()
 }
 
+# --- what a repair found, and a second refusal (roadmap T377) --------------------------------------
+#
+# Nine kept objects read on 2026-12-22 were all well formed, so a repair now says what it found
+# instead of leaving it to be read later, and a link that refuses again an object another link has
+# just taken is tried once more alone. Pure over a build's lines and over streams, so the tests
+# need no compiler and no build tree.
+
+# One spelling for a build-tree path: ninja's status lines have `\`, its FAILED lines and queries `/`.
+function ConvertTo-NinjaPath([string]$Path) { return $Path.Trim('"').Replace('\', '/') }
+
+# What `ninja -t query <target>` lists under `outputs:`, which is every target that uses this one.
+function ConvertFrom-NinjaQueryOutput([string[]]$Lines) {
+  $users = New-Object System.Collections.Generic.List[string]
+  $in = $false
+  foreach ($line in @($Lines)) {
+    $text = "$line".TrimEnd()
+    if ($text -match '^  outputs:') { $in = $true; continue }
+    if ($text -match '^(  )?\S') { $in = $false; continue }
+    if ($in -and $text -match '^    (\S.*)$') { $users.Add($Matches[1]) }
+  }
+  return $users.ToArray()
+}
+
+<#
+.SYNOPSIS
+  A build's links, read from its output, every path spelt with `/`: Linked (those that succeeded),
+  Failed (every output of a FAILED line, a compile's too), Refused (Output, Named, Library, Object:
+  one per link and refused object) and Beside (the links that finished after the first failure).
+  Ninja prints a step when it ends and starts none after a failure, so Beside is what was running
+  when the first link failed, a later refusal included.
+#>
+function Get-LinkResult([string[]]$Lines) {
+  $linked = [ordered]@{}
+  $failed = [ordered]@{}
+  $beside = [ordered]@{}
+  $refused = New-Object System.Collections.Generic.List[object]
+  $output = $null
+  foreach ($line in @($Lines)) {
+    $text = "$line"
+    if ($text -match '^\[\d+/\d+\] Linking (?:C|CXX) (?:executable|shared library|shared module) (\S+)') {
+      $path = ConvertTo-NinjaPath $Matches[1]
+      $linked[$path] = $true
+      if ($null -ne $output) { $beside[$path] = $true }
+      continue
+    }
+    if ($text -match '^FAILED:\s+(?:\[code=-?\d+\]\s+)?(\S+)') {
+      $output = ConvertTo-NinjaPath $Matches[1]
+      $failed[$output] = $true
+      if ($linked.Contains($output)) { $linked.Remove($output) }
+      continue
+    }
+    if ($null -eq $output) { continue }
+    foreach ($e in @(Find-CorruptObjectError @($text))) {
+      $refused.Add([pscustomobject]@{ Output = $output; Named = $e.Named; Library = $e.Library; Object = $e.Object })
+    }
+  }
+  return [pscustomobject]@{ Linked = @($linked.Keys); Failed = @($failed.Keys); Refused = $refused.ToArray(); Beside = @($beside.Keys) }
+}
+
+<#
+.SYNOPSIS
+  Whether a build that was refused again after its repair is tried once more: Targets (the refused
+  outputs, to be linked alone, or none), Elsewhere (the links that took the same object) and Reason.
+.DESCRIPTION
+  Only when every failure is such a refusal and every refused object has just linked elsewhere: into
+  another output of -Lines, the refused build, or of -Earlier, the build before the repair, unless
+  the repair archived or compiled that file since (-Rebuilt, its targets). A bad object is refused
+  by whoever links it, and fails the build as before.
+#>
+function Get-LoneLinkRetry {
+  param([string[]]$Lines, [string[]]$Earlier, [string[]]$Rebuilt, [scriptblock]$Query)
+  $no = { param($why) [pscustomobject]@{ Targets = @(); Elsewhere = @(); Reason = $why } }
+  $now = Get-LinkResult $Lines
+  $outputs = @($now.Refused | ForEach-Object { $_.Output } | Select-Object -Unique)
+  if ($outputs.Count -eq 0) { return & $no 'no link was refused for a corrupt object' }
+  $other = @($now.Failed | Where-Object { $_ -notin $outputs })
+  if ($other.Count -gt 0) { return & $no "$($other[0]) failed for another reason" }
+  $before = @((Get-LinkResult $Earlier).Linked)
+  $renewed = @($Rebuilt | Where-Object { $_ } | ForEach-Object { ConvertTo-NinjaPath $_ })
+  $elsewhere = [ordered]@{}
+  foreach ($refusal in $now.Refused) {
+    $file = if ($refusal.Library) { Resolve-LinkedLibrary $Lines $refusal.Library $Query } else { $refusal.Object }
+    if (-not $file) { return & $no "the build graph does not show $($refusal.Named)" }
+    $users = @(ConvertFrom-NinjaQueryOutput @(& $Query $file) | ForEach-Object { ConvertTo-NinjaPath $_ })
+    $since = @($now.Linked)
+    if ((ConvertTo-NinjaPath $file) -notin $renewed) { $since += $before }
+    $took = @($since | Where-Object { $_ -in $users -and $_ -notin $outputs })
+    if ($took.Count -eq 0) { return & $no "no other link has taken $($refusal.Named) since it was built" }
+    foreach ($path in $took) { $elsewhere[$path] = $true }
+  }
+  return [pscustomobject]@{ Targets = $outputs; Elsewhere = @($elsewhere.Keys); Reason = 'the same object has just linked elsewhere' }
+}
+
+# Up to -Count bytes of a stream from an offset: fewer only where the stream ends.
+function Read-StreamBytes([System.IO.Stream]$Stream, [long]$Offset, [int]$Count) {
+  $bytes = [byte[]]::new($Count)
+  $have = 0
+  [void]$Stream.Seek($Offset, [System.IO.SeekOrigin]::Begin)
+  while ($have -lt $Count) {
+    $got = $Stream.Read($bytes, $have, $Count - $have)
+    if ($got -le 0) { break }
+    $have += $got
+  }
+  if ($have -eq $Count) { return , $bytes }
+  $short = [byte[]]::new($have)
+  [Array]::Copy($bytes, $short, $have)
+  return , $short
+}
+
+<#
+.SYNOPSIS
+  A COFF object's header and section table as the linker finds them: Size, Sections, BigObject (the
+  /bigobj header), Stamp (the time stamp's word) and StampAt (its offset), and Problem, the first
+  table or section that does not fit the file, or ''. The object may lie inside an archive (-Offset,
+  -Size). It is what tells a short or half-written object from a whole one, not a full validation.
+#>
+function Read-CoffFacts([System.IO.Stream]$Stream, [long]$Offset = 0, [long]$Size = -1) {
+  if ($Size -lt 0) { $Size = $Stream.Length - $Offset }
+  $facts = [pscustomobject]@{ Size = $Size; Sections = 0L; BigObject = $false; Stamp = [uint32]0; StampAt = 4; Problem = '' }
+  $head = Read-StreamBytes $Stream $Offset ([int][Math]::Min(56, [Math]::Max(0, $Size)))
+  $big = $head.Length -ge 4 -and [BitConverter]::ToUInt16($head, 0) -eq 0 -and [BitConverter]::ToUInt16($head, 2) -eq 0xffff
+  if ($head.Length -lt $(if ($big) { 56 } else { 20 })) { $facts.Problem = 'shorter than a COFF header'; return $facts }
+  if ($big) {
+    $facts.BigObject = $true
+    $facts.StampAt = 8
+    $facts.Sections = [long][BitConverter]::ToUInt32($head, 44)
+    $symbols = [long][BitConverter]::ToUInt32($head, 48)
+    $symbolBytes = 20L * [BitConverter]::ToUInt32($head, 52)
+    $table = 56L
+  } else {
+    $facts.Sections = [long][BitConverter]::ToUInt16($head, 2)
+    $symbols = [long][BitConverter]::ToUInt32($head, 8)
+    $symbolBytes = 18L * [BitConverter]::ToUInt32($head, 12)
+    $table = 20L + [BitConverter]::ToUInt16($head, 16)
+  }
+  $facts.Stamp = [BitConverter]::ToUInt32($head, $facts.StampAt)
+  if ($facts.Sections -eq 0) { $facts.Problem = 'its header names no section'; return $facts }
+  if ($table + 40 * $facts.Sections -gt $Size) { $facts.Problem = 'its section table ends past the file'; return $facts }
+  $rows = Read-StreamBytes $Stream ($Offset + $table) ([int](40 * $facts.Sections))
+  for ($i = 0; $i -lt $facts.Sections; $i++) {
+    $row = 40 * $i
+    $raw = [long][BitConverter]::ToUInt32($rows, $row + 20)
+    $relocations = [long][BitConverter]::ToUInt16($rows, $row + 32)
+    # Uninitialized data (0x80) has a size and no bytes.
+    if ($raw -ne 0 -and -not ([BitConverter]::ToUInt32($rows, $row + 36) -band 0x80) -and
+        $raw + [BitConverter]::ToUInt32($rows, $row + 16) -gt $Size) {
+      $facts.Problem = "section $($i + 1)'s data ends past the file"
+      return $facts
+    }
+    if ($relocations -gt 0 -and [BitConverter]::ToUInt32($rows, $row + 24) + 10 * $relocations -gt $Size) {
+      $facts.Problem = "section $($i + 1)'s relocations end past the file"
+      return $facts
+    }
+  }
+  # The string table follows the symbols and begins with its own length, itself included.
+  $strings = $symbols + $symbolBytes
+  if ($symbols -ne 0) {
+    if ($strings + 4 -gt $Size) { $facts.Problem = 'its symbol table ends past the file'; return $facts }
+    $length = [BitConverter]::ToUInt32((Read-StreamBytes $Stream ($Offset + $strings) 4), 0)
+    if ($strings + $length -gt $Size) { $facts.Problem = 'its string table ends past the file' }
+  }
+  return $facts
+}
+
+# The members of an archive whose file name is -Leaf: Offset (of the member's own bytes) and Size.
+# None when the stream is no archive; the walk stops at a member header that is not one.
+function Find-LibraryMember([System.IO.Stream]$Stream, [string]$Leaf) {
+  $found = New-Object System.Collections.Generic.List[object]
+  $ascii = [System.Text.Encoding]::ASCII
+  if (-not [string]::Equals($ascii.GetString((Read-StreamBytes $Stream 0 8)), "!<arch>`n", [System.StringComparison]::Ordinal)) { return @() }
+  $names = ''
+  $at = 8L
+  while ($at + 60 -le $Stream.Length) {
+    $head = Read-StreamBytes $Stream $at 60
+    if ($head[58] -ne 0x60 -or $head[59] -ne 0x0a) { break }
+    $name = $ascii.GetString($head, 0, 16).TrimEnd()
+    $size = 0L
+    if (-not [long]::TryParse($ascii.GetString($head, 48, 10).Trim(), [ref]$size)) { break }
+    $at += 60
+    if ($name -eq '//') {
+      $names = $ascii.GetString((Read-StreamBytes $Stream $at ([int]$size)))
+    } elseif ($name -match '^/(\d+)$' -and [int]$Matches[1] -lt $names.Length) {
+      $name = ($names.Substring([int]$Matches[1]) -split '[\0\n]', 2)[0]
+    }
+    if ((Get-PathLeaf $name.TrimEnd('/')) -ieq $Leaf) { $found.Add([pscustomobject]@{ Offset = $at; Size = $size }) }
+    $at += $size + ($size % 2)
+  }
+  return $found.ToArray()
+}
+
+# Where -Count bytes of two streams differ: First and FirstPastStamp (the first outside the four
+# bytes at -StampAt), -1 for nowhere, and Different, a count that stops at 4,096 (Stopped).
+function Compare-StreamBytes([System.IO.Stream]$One, [long]$OneAt, [System.IO.Stream]$Two, [long]$TwoAt, [long]$Count, [long]$StampAt = -1) {
+  $result = [pscustomobject]@{ First = -1L; FirstPastStamp = -1L; Different = 0; Stopped = $false }
+  for ($at = 0L; $at -lt $Count -and -not $result.Stopped; $at += 65536) {
+    $size = [int][Math]::Min(65536, $Count - $at)
+    $x = Read-StreamBytes $One ($OneAt + $at) $size
+    $y = Read-StreamBytes $Two ($TwoAt + $at) $size
+    if ([System.Linq.Enumerable]::SequenceEqual([byte[]]$x, [byte[]]$y)) { continue }
+    $shared = [Math]::Min($x.Length, $y.Length)
+    for ($i = 0; $i -lt $shared; $i++) {
+      if ($x[$i] -eq $y[$i]) { continue }
+      $where = $at + $i
+      if ($result.First -lt 0) { $result.First = $where }
+      if ($result.FirstPastStamp -lt 0 -and ($StampAt -lt 0 -or $where -lt $StampAt -or $where -ge $StampAt + 4)) { $result.FirstPastStamp = $where }
+      $result.Different++
+      if ($result.Different -ge 4096) { $result.Stopped = $true; break }
+    }
+  }
+  return $result
+}
+
+function ConvertTo-ObjectEntry($Facts) {
+  $compiled = [DateTimeOffset]::FromUnixTimeSeconds([long]$Facts.Stamp).UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture)
+  return [ordered]@{ bytes = $Facts.Size; sections = $Facts.Sections; compiled = $compiled; problem = $Facts.Problem }
+}
+
+<#
+.SYNOPSIS
+  What one refused object looks like: object (bytes, sections, compiled, problem), member (the same
+  object inside the kept library, with same_as_object), again (the object compiled again) and how the
+  two compiles differ. -Archive and -Again are $null where there is none, and so are their entries.
+#>
+function Compare-KeptObject([System.IO.Stream]$Object, [System.IO.Stream]$Archive, [string]$Leaf, [System.IO.Stream]$Again) {
+  $was = Read-CoffFacts $Object
+  $finding = [ordered]@{
+    object = ConvertTo-ObjectEntry $was; member = $null; again = $null
+    first_difference = -1L; bytes_different = 0; count_stopped = $false; only_time_stamp = $false
+  }
+  if ($Archive) {
+    foreach ($place in @(Find-LibraryMember $Archive $Leaf)) {
+      $same = $place.Size -eq $was.Size -and (Compare-StreamBytes $Object 0 $Archive $place.Offset $was.Size).First -lt 0
+      $finding.member = ConvertTo-ObjectEntry (Read-CoffFacts $Archive $place.Offset $place.Size)
+      $finding.member.same_as_object = $same
+      if ($same) { break }
+    }
+  }
+  if ($Again) {
+    $now = Read-CoffFacts $Again
+    $finding.again = ConvertTo-ObjectEntry $now
+    $difference = Compare-StreamBytes $Object 0 $Again 0 ([Math]::Min($was.Size, $now.Size)) $was.StampAt
+    $finding.first_difference = $difference.First
+    $finding.bytes_different = $difference.Different
+    $finding.count_stopped = $difference.Stopped
+    $finding.only_time_stamp = $was.Size -eq $now.Size -and $difference.FirstPastStamp -lt 0
+  }
+  return $finding
+}
+
+# That finding as the one line `tools/dev.ps1 build` prints.
+function Format-KeptObject([string]$Name, $Finding) {
+  $say = { param($entry) "$($entry.bytes) B, $($entry.sections) sections, $(if ($entry.problem) { $entry.problem } else { 'well formed' })" }
+  $text = "build: $Name as refused: $(& $say $Finding.object)"
+  if ($null -ne $Finding.member) {
+    $text += if ($Finding.member.same_as_object) { '; its library held the same bytes' } else { "; its library held others: $(& $say $Finding.member)" }
+  }
+  if ($null -eq $Finding.again) { return "$text; not compiled again" }
+  $text += "; compiled again: $(& $say $Finding.again), "
+  if ($Finding.only_time_stamp) { return $text + 'the same but for its time stamp' }
+  if ($Finding.first_difference -lt 0) { return $text + 'the same as far as the shorter goes' }
+  $many = if ($Finding.count_stopped) { "at least $($Finding.bytes_different)" } else { "$($Finding.bytes_different)" }
+  return $text + "$many bytes different, the first at $($Finding.first_difference)"
+}
+
 Export-ModuleMember -Function Get-CheckoutKind, ConvertFrom-CcacheVersion, Find-Ccache, Get-CcachePlan, Get-CcacheConfigureArgs,
   Test-CcacheReconfigure, Read-CachedLauncher, Find-CorruptObjectError, ConvertFrom-NinjaQueryInput, Resolve-LinkedLibrary,
   Get-CorruptObjectRepair, Get-ShaderCachePlan, Get-ShaderCacheConfigureArgs, Test-ShaderCacheReconfigure,
-  Read-CachedShaderCacheDir
+  Read-CachedShaderCacheDir, ConvertTo-NinjaPath, ConvertFrom-NinjaQueryOutput, Get-LinkResult, Get-LoneLinkRetry,
+  Read-CoffFacts, Find-LibraryMember, Compare-StreamBytes, Compare-KeptObject, Format-KeptObject
