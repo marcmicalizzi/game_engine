@@ -169,11 +169,6 @@ bool stray_close_of_the_holds_mark_for_test(bool past_the_protection) noexcept;
 void arm_signal_release(const std::string& path, i64 expires_unix_s);
 void update_signal_expiry(i64 expires_unix_s);
 void disarm_signal_release();
-// What that handler does to the file, on its own (roadmap T397): one delete of the path the hold
-// copied into a fixed buffer when it took the lock, while its lease has not run out, and at most
-// once a hold. No allocation of this module's, no mutex, no wait, no second try. Nothing when no
-// hold of this process wrote the lock.
-void delete_armed_lock() noexcept;
 
 // Wall-clock Unix seconds.
 i64 now_unix_s();

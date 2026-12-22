@@ -23,14 +23,10 @@
 //                               hold <ms> more, release, exit with the child's code
 //   parent-dies -- <argv...>    hold, start the child, wait until it has reported, and exit 0
 //                               without releasing: a crash, as far as the lock can tell
-//   ends-hard <lost|fault> <file>  hold until <file> exists, then end as engine-view does, with no
-//                               exit handler run: `lost` lets the lock go and leaves by _Exit(76);
-//                               `fault` calls abort() with a crash hook that lets it go (77)
 //   cycles <n>                  take and release a free lock n times and print the mean cost
 //   spawn -- <argv...>          hold nothing; run the child and exit with its code (a child that
 //                               gave up ends this process with 75 first, in platform::Process)
 #include <core/platform/cpu_baseline.h>
-#include <core/platform/crash.h>
 #include <core/platform/process.h>
 #include <foundation/gpu_lock/device_hold.h>
 
@@ -102,15 +98,12 @@ bool reported_by_other(const std::string& path) {
   return false;
 }
 
-// What engine-view's crash hook does last (apps/engine_view/session_records.cpp, on_crash).
-void release_hook(void*, const platform::CrashInfo&) { gpu_lock::release_after_fault(); }
-
 int usage() {
   std::fprintf(stderr,
                "usage: engine_gpu_lock_probe [--on] [--lock <path>] [--lease <s>] "
                "[--refresh <s>] [--poll <s>] [--look <ms>] [--ticket <s>] [--report <file>] "
                "hold <ms> | holds <n> <ms> | parent <ms> -- <argv> | parent-dies -- <argv> | "
-               "ends-hard <lost|fault> <file> | cycles <n> | "
+               "cycles <n> | "
                "spawn -- <argv>\n");
   return 2;
 }
@@ -254,25 +247,6 @@ int main(int argc, char** argv) {
       std::this_thread::sleep_for(std::chrono::milliseconds(50));
     std::fflush(nullptr);
     std::_Exit(0);  // no release, no keeper join: the lock is left as a crash leaves it
-  }
-  if (command == "ends-hard") {
-    if (i + 1 >= argc) return usage();
-    const std::string_view how = argv[i];
-    const std::string go = argv[i + 1];
-    // Two minutes at most, so a case that failed before it wrote the file leaves no probe behind.
-    for (int tries = 0; tries < 2400 && !std::ifstream(go).good(); ++tries)
-      std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    std::fflush(nullptr);
-    if (how == "lost") {
-      gpu_lock::release_for_exit();
-      std::_Exit(platform::k_exit_device_lost);
-    }
-    if (how != "fault") return usage();
-    if (platform::set_crash_hook(release_hook, nullptr, 10'000)) std::abort();
-    // A sanitizer build installs no hook and reports an abort itself: the same release, then the
-    // code the platform would have ended with.
-    gpu_lock::release_after_fault();
-    std::_Exit(platform::k_exit_crashed);
   }
   return usage();
 }

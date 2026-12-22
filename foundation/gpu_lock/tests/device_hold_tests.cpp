@@ -18,7 +18,6 @@
 
 #include <core/json/json.h>
 #include <core/json/json_value.h>
-#include <core/platform/crash.h>
 #include <core/platform/process.h>
 #include <core/time/time.h>
 #include <foundation/gpu_lock/device_hold.h>
@@ -830,6 +829,10 @@ TEST_CASE("a holder that ends: with marks not asked for, the lock is what it was
     CHECK(body.find(field) == nullptr);
   CHECK_FALSE(exists(gpu_lock::alive_directory(path)));  // no file, and no directory for one
   CHECK(life_at(path) == gpu_lock::HolderLife::Unknown);
+  // The ends that run no exit handler leave the lock for its lease, as they did.
+  gpu_lock::release_for_exit();
+  CHECK(lock_at(path).pid == config.self.pid);
+  CHECK(gpu_lock::hold_status().devices == 1);
   hold.release();
   CHECK_FALSE(exists(path));
 }
@@ -1155,121 +1158,22 @@ TEST_CASE("a holder that ends: only a mark at its name, free, and the file named
 
 TEST_CASE("device hold: a process about to end without its exit handlers lets the lock go") {
   const Isolated isolated;
-  // With marks asked for and without: a holder that lets go of its own lock judges nobody (T397).
-  for (const bool alive : {false, true}) {
-    CAPTURE(alive);
-    test::TempDir dir("gpu_hold_release_for_exit");
-    const std::string path = dir.file("gpu.lock");
-    gpu_lock::HoldConfig config = config_at(path);
-    config.alive = alive;
-    gpu_lock::DeviceHold hold;
-    REQUIRE(hold.acquire(config) == gpu_lock::HoldMode::Taken);
-    CHECK(exists(path));
-    CHECK(marks_in(path) == (alive ? 1u : 0u));
-    gpu_lock::release_for_exit();
-    CHECK_FALSE(exists(path));
-    CHECK(marks_in(path) == 0);
-    CHECK(gpu_lock::hold_status().devices == 0);
-    CHECK_FALSE(gpu_lock::hold_status().keeper_running);
-    hold.release();  // the device going afterwards finds nothing left to do
-    CHECK(gpu_lock::hold_status().devices == 0);
-    gpu_lock::release_for_exit();  // and with no hold it does nothing
-    CHECK_FALSE(exists(path));
-  }
-}
-
-TEST_CASE("device hold: a fault's hook deletes the lock this process wrote, once, and only that") {
-  const Isolated isolated;
-  test::TempDir dir("gpu_hold_release_after_fault");
+  test::TempDir dir("gpu_hold_release_for_exit");
   const std::string path = dir.file("gpu.lock");
   gpu_lock::HoldConfig config = config_at(path);
-  gpu_lock::release_after_fault();  // nothing held: nothing to do
-  {
-    gpu_lock::DeviceHold hold;
-    REQUIRE(hold.acquire(config) == gpu_lock::HoldMode::Taken);
-    gpu_lock::release_after_fault();
-    CHECK_FALSE(exists(path));
-    // One file deleted and nothing else: no mutex was asked for, no thread was stopped.
-    CHECK(gpu_lock::hold_status().devices == 1);
-    CHECK(gpu_lock::hold_status().keeper_running);
-    // What stands at the path from here on is the next holder's, whatever this process still does.
-    const std::string next =
-        lock_json("astra-blender", k_other_pid, now_s() + 600, config.self.host);
-    write_file(path, next);
-    gpu_lock::release_after_fault();
-    CHECK(read_file(path) == next);
-    hold.release();
-    CHECK(read_file(path) == next);
-    std::filesystem::remove(std::filesystem::path(path));
-  }
-  // A lock held on this process's behalf is its parent's to let go.
-  config.self.holder_pid = 4242;
-  const std::string parents = lock_json(config.self.owner, 4242, now_s() + 600, config.self.host);
-  write_file(path, parents);
-  {
-    gpu_lock::DeviceHold hold;
-    REQUIRE(hold.acquire(config) == gpu_lock::HoldMode::Parents);
-    gpu_lock::release_after_fault();
-    CHECK(read_file(path) == parents);
-  }
-  CHECK(read_file(path) == parents);
-  std::filesystem::remove(std::filesystem::path(path));
-  // A lock that names a mark is left to it: the system lets the mark go when the process ends.
-  config.self.holder_pid = 0;
   config.alive = true;
-  gpu_lock::DeviceHold marked;
-  REQUIRE(marked.acquire(config) == gpu_lock::HoldMode::Taken);
-  REQUIRE(marks_in(path) == 1);
-  gpu_lock::release_after_fault();
-  CHECK(lock_at(path).pid == config.self.pid);
-  CHECK(marks_in(path) == 1);
-  marked.release();
+  gpu_lock::DeviceHold hold;
+  REQUIRE(hold.acquire(config) == gpu_lock::HoldMode::Taken);
+  CHECK(exists(path));
+  gpu_lock::release_for_exit();
   CHECK_FALSE(exists(path));
-}
-
-TEST_CASE("device hold: a holder that ends hard has let go, and the next is served at once") {
-  if (!have_probe()) return;
-  // The two ends engine-view makes, by a probe that opens no device: `_Exit` after the exit's
-  // release, and an abort() whose hook makes the fault's (roadmap T397). Marks are not asked for,
-  // so nothing but the holder's own release can serve the waiter inside the lease of a minute.
-  struct End {
-    const char* how;
-    i32 code;
-  };
-  for (const End& end : {End{"lost", platform::k_exit_device_lost},
-                         End{"fault", platform::k_exit_crashed}}) {
-    CAPTURE(end.how);
-    const Isolated isolated;
-    test::TempDir dir("gpu_hold_ends_hard");
-    const std::string path = dir.file("gpu.lock");
-    const std::string report = dir.file("report.txt");
-    const std::string go = dir.file("end-now");
-
-    platform::Process holder, waiter;
-    start_probe(holder, {"--on", "--lock", path, "--lease", "60", "--report", report, "ends-hard",
-                         end.how, go});
-    REQUIRE(eventually([&] { return reports(report).size() == 1; }, 20000));
-    CHECK(reports(report)[0].second == "taken");
-    CHECK(lock_field(path, "alive").empty());
-    start_probe(waiter, {"--on", "--lock", path, "--look", "50", "--report", report, "hold", "0"});
-    REQUIRE(eventually([&] { return line_size(path) == 1; }, 20000));
-    CHECK(reports(report).size() == 1);  // behind a live holder, and not served
-
-    write_file(go, "now");
-    CHECK(holder.wait() == end.code);
-    const i64 ended = time::monotonic_ns();
-    CHECK(waiter.wait() == 0);
-    const i64 waited_ms = elapsed_ms(ended);
-    MESSAGE("the waiter behind a holder that ended by '" << end.how << "' was done " << waited_ms
-                                                         << " ms after it, of a lease of 60 s");
-    // A third of the lease, as the killed holder's case has it: the claim is "not the lease".
-    CHECK(waited_ms < 20000);
-    const auto seen = reports(report);
-    REQUIRE(seen.size() == 2);
-    CHECK(seen[1].second == "taken");
-    CHECK_FALSE(exists(path));
-    CHECK(line_size(path) == 0);
-  }
+  CHECK(marks_in(path) == 0);
+  CHECK(gpu_lock::hold_status().devices == 0);
+  CHECK_FALSE(gpu_lock::hold_status().keeper_running);
+  hold.release();  // the device going afterwards finds nothing left to do
+  CHECK(gpu_lock::hold_status().devices == 0);
+  gpu_lock::release_for_exit();  // and with no hold it does nothing
+  CHECK_FALSE(exists(path));
 }
 
 TEST_CASE("the line: waiters are served in arrival order, and one that asks again goes last") {
