@@ -1984,8 +1984,9 @@ Written 2026-12-22; not compiled or run.
 Two laws took every sward for one canopy, Campbell's ellipsoid at χ 0.5: the canopy's own shadow
 (G250) and the card's law (G305). χ is the ellipsoid's level axis over its upright one, so a low χ
 stands and a high one lies. A sward's recipe now says its own: **`leaf_chi`**, 0 for none declared,
-else 0.25 to 2.83. The cook keeps the nearest of fifteen steps a quarter of a doubling apart, as four
-bits of the alpha word of the blades' material and the cards'. Any asset's material can carry them.
+else 0.25 to 2.828. The cook keeps the nearest of fifteen steps a quarter of a doubling apart, as
+four bits of the alpha word of the blades' material and the cards'. Any asset's material can carry
+them.
 
 | χ | leaves' mean inclination | projection straight up, χ/D(χ) | the card's one inclination |
 |---|---|---|---|
@@ -1993,7 +1994,7 @@ bits of the alpha word of the blades' material and the cards'. Any asset's mater
 | 0.5, the stand-in | 70.0° | 0.292 | 73.0° |
 | 1 | 56.1° | 0.500 | 60.0° |
 | 2 | 38.8° | 0.725 | 43.5° |
-| 2.83 | 30.2° | 0.815 | 35.4° |
+| 2.828 | 30.2° | 0.815 | 35.4° |
 
 D(χ) = χ + 1.774 (χ + 1.182)^−0.733, and the mean is Campbell's fit, 9.65 (3 + χ)^−1.65 radians, both
 as cited for the canopy law ([grass-shadows-g249.md](grass-shadows-g249.md)). A step is a row of
@@ -2013,10 +2014,19 @@ materials, no pipeline has the constant (316), and both laws take the stand-in's
 had. On, the constant is set only beside the card law or the canopy's shadow, since nothing else reads
 it. An undeclared recipe keeps its text, key and bytes.
 
-With no device, `canopy_tests.cpp` finds every row again from the formula, `sward_card_tests.cpp`
-holds the card's closed form to its leaves at every step and prints the law against the near form's
-spread (`CARD LEAN`), and `scene_pipeline_list_tests.cpp` holds the constant. On a device,
-`shading_tests.cpp` ("a sward card takes the mean of its blades") holds a card declared at χ 1 to its
-blades within 2 of 255 under a sun straight overhead, where the two leans are about 13 codes apart in
-the green (by hand), and the same card without the constant to the undeclared one, byte for byte.
-The canopy's shadow has no drawn pixel at a declared lean.
+With no device, `canopy_tests.cpp` finds every row of the header's table again from the formula,
+`sward_card_tests.cpp` holds the card's closed form to its leaves at every step, and
+`scene_pipeline_list_tests.cpp` holds the constant. The law against the near form's own spread is
+printed at every step (`CARD LEAN`) and held at none but the stand-in's.
+
+On a device, `shading_tests.cpp` ("a sward card takes the mean of its blades") holds a card declared
+at χ 1 to its blades within 2 of 255 under a sun straight overhead, where the two leans are about 13
+codes apart in the green (by hand), and the same card without the constant to the undeclared one,
+byte for byte. `untraced_tests.cpp` ("a kind's lean reaches the canopy's shadow through its
+material") holds the load and the canopy's shadow: a material declared at χ 2 draws the mirror's
+shadow within 2 codes, about 33 from the stand-in's (by hand); it draws the undeclared bytes with
+the switch off, and with the constant set over a material the load wrote nothing into.
+
+The shader's table is the header's typed again, since a shader includes no header. The cases draw its
+rows 0, 9 and 13; the others are held by eye. **Owed before the switch goes on anywhere**: a card
+that declares nothing drawn under the card's law with the constant set, against its bytes without.

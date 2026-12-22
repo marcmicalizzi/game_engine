@@ -119,6 +119,12 @@ struct Options {
   // The leaf's base colour, and the cube the near form of a hand-off whose band is [3, 20) m.
   Vec4 leaf_color{0.2f, 0.4f, 0.1f, 1.0f};
   bool near_role = false;
+  // G316: the cube given a plain material that declares this lean (geometry::leaf_lean_code's step;
+  // 0: none, and no material), and renderer.sward.leaf_lean as the load reads it and as the
+  // renderer's pipelines do, so a case can tell the two apart.
+  u32 lean_step = 0;
+  bool lean_at_load = false;
+  bool lean_in_pipelines = false;
 };
 
 // An age byte linear in the vertex's place in the cube's own frame (0.5 either way of its axis, 0.5
@@ -169,6 +175,7 @@ Picture draw(const gfx::Device& device, const Options& options) {
   const ScopedTunable shade("renderer.sward.vertex_shade", options.vertex_shade ? "true" : "false");
   const ScopedTunable over("renderer.trace.raster_drawn_only",
                            options.drawn_only ? "true" : "false");
+  const ScopedTunable lean("renderer.sward.leaf_lean", options.lean_at_load ? "true" : "false");
   if (options.shade_record != 0u) {
     const u32 first = data.parts[k_cube].first_vertex;
     const u32 end = k_cube + 1 < data.parts.size()
@@ -222,6 +229,16 @@ Picture draw(const gfx::Device& device, const Options& options) {
     std::fill(data.sources[k_cube].part_material.begin(), data.sources[k_cube].part_material.end(),
               0);
   }
+  if (options.lean_step != 0u) {
+    REQUIRE(!options.leaf);  // one material a cube
+    assets::Material leaning;
+    leaning.name = "leaning";
+    leaning.metallic = 0.0f;
+    leaning.leaf_lean = static_cast<u8>(options.lean_step);
+    data.sources[k_cube].data.materials.push_back(leaning);
+    std::fill(data.sources[k_cube].part_material.begin(), data.sources[k_cube].part_material.end(),
+              0);
+  }
   RenderSettings settings;
   settings.raster = options.raster;
   settings.shadows = options.shadows;
@@ -245,6 +262,8 @@ Picture draw(const gfx::Device& device, const Options& options) {
   GpuScene scene;
   REQUIRE_MESSAGE(scene.create(device, data, resolved, &error), error);
   out.untraced = scene.flora_stats().untraced;
+  // The materials are made; what is left to read the switch is the pipelines (`lean` puts it back).
+  REQUIRE(lean.tunable->set_from_text(options.lean_in_pipelines ? "true" : "false"));
   SceneRenderer renderer;
   SceneRenderer::Desc desc;
   desc.width = k_width;
@@ -1056,6 +1075,71 @@ TEST_CASE("renderer: renderer.sward.canopy_lai darkens a field pixel by its dept
                    << root_off);
   CHECK(mid_off == 0);
   CHECK(root_off == 0);
+}
+
+TEST_CASE("renderer: a kind's lean reaches the canopy's shadow through its material") {
+  // G316 (docs/experiments/grass-sward.md, "How a kind's leaves lean (G316)"): the case above with
+  // the cube's material declaring chi 2, a flat canopy, step 13. It holds the load's one line
+  // (`GpuScene::fill_material` writes the declared step into the scene's material under
+  // renderer.sward.leaf_lean) by what the shadow view then draws: T = 0.461 at mid-depth and 0.213
+  // at the root, codes 117.5 and 54.2, where the undeclared canopy has 150.4 and 88.7. So a step
+  // not written, or read from other bits, is off by 33 codes or more. Off, the bytes are the
+  // undeclared run's: with the switch off throughout, and with it on for the pipelines alone, where
+  // the constant is set and the material holds nothing, which is a load that wrote no lean.
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  const u32 step = geometry::leaf_lean_code(2.0f);
+  REQUIRE(step == 13u);
+  Options off{};
+  off.shadows = ShadowMode::Off;
+  off.canopy_fraction = 0.0f;  // the root
+  const Picture none = draw(gpu.device, off);
+  REQUIRE(none.available);  // the same settings but for the leaf area below, so every run is
+  Options undeclared = off;
+  undeclared.canopy_lai = 2.0f;
+  Options switched_off = undeclared;
+  switched_off.lean_step = step;
+  Options unwritten = switched_off;
+  unwritten.lean_in_pipelines = true;
+  Options root = unwritten;
+  root.lean_at_load = true;
+  Options mid = root;
+  mid.canopy_fraction = 0.5f;
+  const Picture p_undeclared = draw(gpu.device, undeclared);
+  const Picture p_switched_off = draw(gpu.device, switched_off);
+  const Picture p_unwritten = draw(gpu.device, unwritten);
+  const Picture p_root = draw(gpu.device, root);
+  const Picture p_mid = draw(gpu.device, mid);
+  for (const Picture* p : {&p_undeclared, &p_switched_off, &p_unwritten, &p_root, &p_mid})
+    CHECK(id_differences_of(*p, none) == 0);
+  CHECK(color_differences(p_switched_off, p_undeclared) == 0);
+  CHECK(color_differences(p_unwritten, p_undeclared) == 0);
+  // The mirror at chi 2, the sun's elevation, the depths and the bound of 2 codes the case above
+  // gives its reasons for.
+  const double beta = std::asin(0.8 / std::sqrt(0.4 * 0.4 + 0.8 * 0.8 + 0.45 * 0.45));
+  const double mid_w = std::floor(0.5 * 65535.0 + 0.5) / 65535.0;
+  const double t_mid = gfx::canopy_reference::gap(2.0, 1.0, 2.0, beta, 1.0 - mid_w);
+  const double t_root = gfx::canopy_reference::gap(2.0, 1.0, 2.0, beta, 1.0 - 1.0 / 65535.0);
+  u32 asked = 0;
+  double mid_worst = 0.0, root_worst = 0.0;
+  for (u32 px = 0; px < k_width * k_height; ++px) {
+    if (instance_at(none, px) != k_cube || none.frame.color[u64{px} * 4] != 255) continue;
+    const u32 r = px * 4;
+    asked += 1;
+    mid_worst = std::fmax(
+        mid_worst, std::abs(static_cast<double>(p_mid.frame.color[r]) - 255.0 * t_mid));
+    root_worst = std::fmax(
+        root_worst, std::abs(static_cast<double>(p_root.frame.color[r]) - 255.0 * t_root));
+  }
+  MESSAGE("sun-facing cube pixels " << asked << ": chi 2, T mid " << t_mid << ", root " << t_root
+                                    << "; the worst pixel off by " << mid_worst << " and "
+                                    << root_worst << " codes");
+  CHECK(asked > 200);
+  CHECK(mid_worst <= 2.0);
+  CHECK(root_worst <= 2.0);
 }
 
 namespace {
