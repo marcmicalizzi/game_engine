@@ -431,6 +431,7 @@ std::string canonical_flora_json(const FloraFile& file) {
            (name == "species_habit" && !file.sward.species_habit) ||
            (name == "species_width" && !file.sward.species_width) ||
            (name == "leaf_floor_mm" && file.sward.leaf_floor_mm == 0) ||  // G298
+           (name == "leaf_chi" && file.sward.leaf_chi == 0) ||            // G316
            (name == "mix" && file.sward.mix.empty()) ||                   // G238
            // G299: the crown pattern's five, each at its default (sward-crowns-grounding.md)
            (name == "crown_pattern" && file.sward.crown_pattern == CrownPattern::lattice) ||
@@ -1064,6 +1065,11 @@ bool build_flora_container(const FloraFile& file, const geometry::ClusterLodOpti
   }
   if (file.species == "sward") {
     out.materials[0].alpha = geometry::encode_alpha_word(assets::k_alpha_mask, true, .5f);
+    // G316: how the kind's leaves lean, on the blades and the cards that stand for them alike. A
+    // recipe that declares none writes the zero these bits held.
+    const u32 lean = geometry::leaf_lean_code(file.sward.leaf_chi);
+    for (geometry::ClusterFileMaterial& material : out.materials)
+      material.alpha = geometry::alpha_word_with_lean(material.alpha, lean);
   }
   if (!flora_source_hash_with(file, assets::MeshGeneratorInputs{pack, hosts}, out.source_hash,
                               error))

@@ -761,6 +761,9 @@ bool sward_in_range(const Sward& p, std::string& error) {
     field = "leaf_floor_mm (0, or 2.5..16)";  // G298: under the owner's finest leaf is refused
   else if (p.leaf_floor_mm > 0 && p.species_width)
     field = "leaf_floor_mm and species_width (one or the other)";
+  else if (!(p.leaf_chi == 0 || (p.leaf_chi >= geometry::k_leaf_lean_chi[1] &&
+                                 p.leaf_chi <= geometry::k_leaf_lean_chi[geometry::k_leaf_leans])))
+    field = "leaf_chi (0, or 0.25..2.828)";  // G316
   else if (p.caster_leaves == 1 || p.caster_leaves > 8 || (p.caster_leaves != 0 && p.sliver))
     field = "caster_leaves (0, or 2..8 without sliver)";  // G274
   else if (!(p.density >= .0625f && p.density <= 1))

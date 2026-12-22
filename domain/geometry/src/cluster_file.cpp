@@ -34,6 +34,22 @@ f32 alpha_word_transmit(u32 word) noexcept { return static_cast<f32>((word >> 4u
 
 f32 alpha_word_spread(u32 word) noexcept { return static_cast<f32>((word >> 8u) & 15u) / 15.0f; }
 
+u32 leaf_lean_code(f32 chi) noexcept {
+  if (!(chi > 0.0f)) return 0u;
+  // Between two steps the middle by ratio, squared: no root and no logarithm, so the same step
+  // from every toolchain.
+  u32 code = 1u;
+  while (code < k_leaf_leans && chi * chi >= k_leaf_lean_chi[code] * k_leaf_lean_chi[code + 1u])
+    ++code;
+  return code;
+}
+
+u32 alpha_word_with_lean(u32 word, u32 code) noexcept {
+  return (word & ~0xF000u) | ((code & 15u) << 12u);
+}
+
+u32 alpha_word_lean(u32 word) noexcept { return (word >> 12u) & 15u; }
+
 f32 alpha_word_cutoff(u32 word) noexcept { return static_cast<f32>(word >> 16) / 65535.0f; }
 
 namespace {

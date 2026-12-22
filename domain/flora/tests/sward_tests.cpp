@@ -2256,6 +2256,82 @@ TEST_CASE("sward: a caster rung over partly dropped leaves reads the drawn leave
   CHECK(ratio < 1.25);
 }
 
+// G316 (grass-sward.md, "How a kind's leaves lean (G316)"): `leaf_chi` moves four bits of each
+// material's alpha word, on the blades and on their cards, and no leaf, texture or vertex record; a
+// recipe that names none keeps its key and its bytes. Then what the drawn leaves themselves do, a
+// line a kind and printed only: what an author states a kind's chi by.
+TEST_CASE("sward: a kind's declared lean is on its blades and its cards, and moves nothing else") {
+  flora::FloraFile file;
+  file.species = "sward";
+  file.sward.blades_m2 = 32;
+  file.sward.card_px = 32;
+  CHECK(file.sward.leaf_chi == 0.0f);  // nothing declared
+  CHECK(flora::canonical_flora_json(file).find("leaf_chi") == std::string::npos);
+  geometry::ClusterFileData none, flat;
+  std::string error;
+  REQUIRE_MESSAGE(flora::build_flora_container(file, {}, 0, none, nullptr, error), error);
+  file.sward.leaf_chi = 1.4f;
+  CHECK(flora::canonical_flora_json(file).find("\"leaf_chi\"") != std::string::npos);
+  REQUIRE_MESSAGE(flora::build_flora_container(file, {}, 0, flat, nullptr, error), error);
+  CHECK(flat.source_hash != none.source_hash);
+  const u32 code = geometry::leaf_lean_code(1.4f);
+  CHECK(code == 11u);
+  REQUIRE(none.materials.size() == 2);  // the blades', and the cards'
+  REQUIRE(flat.materials.size() == none.materials.size());
+  for (u32 m = 0; m < none.materials.size(); ++m) {
+    CAPTURE(m);
+    CHECK(geometry::alpha_word_lean(none.materials[m].alpha) == 0u);
+    CHECK(flat.materials[m].alpha ==
+          geometry::alpha_word_with_lean(none.materials[m].alpha, code));
+    // And through the material a load makes of the record, and back.
+    assets::Material loaded;
+    assets::set_alpha_word(loaded, flat.materials[m].alpha);
+    CHECK(loaded.leaf_lean == code);
+    CHECK(geometry::alpha_word_lean(assets::alpha_word(loaded)) == code);
+  }
+  REQUIRE(flat.textures.size() == none.textures.size());
+  for (u32 i = 0; i < none.textures.size(); ++i)
+    CHECK(flat.textures[i].key == none.textures[i].key);
+  REQUIRE(!none.sward_vertices.empty());
+  REQUIRE(flat.sward_vertices.size() == none.sward_vertices.size());
+  CHECK(std::memcmp(flat.sward_vertices.data(), none.sward_vertices.data(),
+                    none.sward_vertices.size() * sizeof(geometry::ClusterFileSwardVertex)) == 0);
+  for (const f32 bad : {0.1f, 3.0f, -1.0f, std::numeric_limits<f32>::quiet_NaN()}) {
+    flora::Sward p;
+    p.leaf_chi = bad;
+    error.clear();
+    CHECK_FALSE(flora::sward_in_range(p, error));
+    CHECK(error.find("leaf_chi") != std::string::npos);
+  }
+  for (const char* species : {"perennial_ryegrass", "red_fescue", "kentucky_bluegrass",
+                              "tall_fescue", "mat_grass", "creeping_bentgrass"}) {
+    CAPTURE(species);
+    flora::Sward p;
+    p.species = species;
+    p.fit_lods = false;
+    assets::MeshData mesh;
+    flora::Motion motion;
+    flora::TreeReport report;
+    flora::TreeLevels levels;
+    REQUIRE_MESSAGE(flora::solve_sward(p, mesh, &report, &error, &motion, &levels), error);
+    REQUIRE(levels.leaf_index_end > levels.leaf_first_index);
+    f64 area = 0.0, level = 0.0;
+    for (u32 i = levels.leaf_first_index; i < levels.leaf_index_end; i += 3) {
+      const Vec3 a = mesh.positions[mesh.indices[i]];
+      const Vec3 twice = cross(mesh.positions[mesh.indices[i + 1]] - a,
+                               mesh.positions[mesh.indices[i + 2]] - a);
+      area += static_cast<f64>(length(twice));
+      level += std::abs(static_cast<f64>(twice.y));
+    }
+    REQUIRE(area > 0.0);
+    CHECK(level <= area * (1.0 + 1e-6));
+    // The canopy law's own measure of a lean is this share: 0.155 at chi 0.25, 0.292 at 0.5, 0.500
+    // at 1, 0.725 at 2.
+    MESSAGE("KIND LEAN | " << species << " | the drawn leaves' area straight up over their own "
+                           << level / area);
+  }
+}
+
 // G248 (grass-sward.md, "The card's coverage tile by tile (G248)"): `card_tile_coverage` moves the
 // card atlas's colour record alone — its options gain the card tile as the coverage tile, and its
 // key follows — and off, the container's records and the recipe's key are what they were. G266

@@ -20,12 +20,14 @@
 // gfx::k_sward_card_up, k_sward_card_across: the leaves' normals' part along the up axis and across
 // it. The first is the canopy law's own projection straight up, k(90 degrees) at `k_canopy_chi`
 // (canopy.slang), so the two laws stand for one canopy: leaves inclined 73 degrees, the one
-// inclination with the whole spread's projection straight up and not its mean, which is 70.
-static const float k_sward_card_up = 0.292093904;
-static const float k_sward_card_across = 0.956389644;
+// inclination with the whole spread's projection straight up and not its mean, which is 70. A kind
+// that declares how its leaves lean has its own pair (G316): `k_canopy_lean`'s row, whose row 0 is
+// this one, handed to `sward_card_of` by the resolve.
 
 // What the eye sees of the leaves, once a pixel.
 struct SwardCard {
+  float leaf_up;      // the leaves' normals' part along `up`, and across it
+  float leaf_across;
   float3 up;          // unit, the patch's own
   float3 toward;      // unit, across `up`, the eye's side
   float view_up;      // the view's part along `up`, and across it
@@ -38,8 +40,10 @@ struct SwardCard {
   float n_dot_v;      // the mean of n.v over what the eye sees
 };
 
-SwardCard sward_card_of(float3 up, float3 view) {
+SwardCard sward_card_of(float3 up, float3 view, float leaf_up, float leaf_across) {
   SwardCard card;
+  card.leaf_up = leaf_up;
+  card.leaf_across = leaf_across;
   card.up = up;
   card.view_up = dot(up, view);
   const float3 level = view - up * card.view_up;
@@ -49,8 +53,8 @@ SwardCard sward_card_of(float3 up, float3 view) {
                     ? level / card.view_across
                     : normalize(cross(up, abs(up.x) < 0.9 ? float3(1.0, 0.0, 0.0)
                                                           : float3(0.0, 0.0, 1.0)));
-  const float along = k_sward_card_up * abs(card.view_up);
-  const float across = k_sward_card_across * card.view_across;
+  const float along = leaf_up * abs(card.view_up);
+  const float across = leaf_across * card.view_across;
   float root = 0.0;
   card.turn = k_brdf_pi;
   card.reach = along;
@@ -60,9 +64,8 @@ SwardCard sward_card_of(float3 up, float3 view) {
     root = sqrt(across * across - along * along);
   }
   card.area = 4.0 * (along * card.turn + root) - 2.0 * k_brdf_pi * along;
-  const float3 mean = (k_brdf_pi * k_sward_card_across * k_sward_card_across / card.area) * level +
-                      (2.0 * k_brdf_pi * k_sward_card_up * k_sward_card_up * card.view_up /
-                       card.area) * up;
+  const float3 mean = (k_brdf_pi * leaf_across * leaf_across / card.area) * level +
+                      (2.0 * k_brdf_pi * leaf_up * leaf_up * card.view_up / card.area) * up;
   card.facing = sqrt(dot(mean, mean));
   card.normal = mean / card.facing;
   card.n_dot_v = dot(mean, view);
@@ -83,8 +86,8 @@ void sward_card_cosines(SwardCard card, float3 light_dir, out float reflected, o
   // On the axis' two sides the light is taken from the other: the leaves' faces change places.
   const bool far_side = card.view_up * light_up < 0.0;
   if (far_side) c = -c;
-  const float along = k_sward_card_up * abs(light_up);
-  const float across = k_sward_card_across * light_across;
+  const float along = card.leaf_up * abs(light_up);
+  const float across = card.leaf_across * light_across;
   float turn = k_brdf_pi;
   float reach = along;
   if (along < across) {
@@ -97,8 +100,8 @@ void sward_card_cosines(SwardCard card, float3 light_dir, out float reflected, o
   const float first = min(azimuth, low);
   const float middle = max(low, min(azimuth, high));
   const float last = max(azimuth, high);
-  const float level_product = k_sward_card_across * k_sward_card_across * both;
-  const float t1 = 2.0 * k_sward_card_up * abs(card.view_up) * along + level_product * c;
+  const float level_product = card.leaf_across * card.leaf_across * both;
+  const float t1 = 2.0 * card.leaf_up * abs(card.view_up) * along + level_product * c;
   const float t2 = sin(middle) *
                    (2.0 * card.reach * reach + level_product * cos(first) * cos(last));
   const float near_face = max(((k_brdf_pi - middle) * t1 + t2) / card.area, 0.0);
@@ -118,8 +121,8 @@ float sward_card_lobe(SwardCard card, float3 view, float3 light_dir, float3 h, f
   float sum = 0.0;
   float weight = 0.0;
   [unroll] for (uint i = 0; i < 6; ++i) {
-    float3 n = card.up * k_sward_card_up +
-               (card.toward * turns[i].x + aside * turns[i].y) * k_sward_card_across;
+    float3 n = card.up * card.leaf_up +
+               (card.toward * turns[i].x + aside * turns[i].y) * card.leaf_across;
     float n_dot_v = dot(n, view);
     if (n_dot_v < 0.0) {
       n = -n;

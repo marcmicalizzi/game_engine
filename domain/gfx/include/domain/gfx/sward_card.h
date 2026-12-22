@@ -25,6 +25,8 @@ inline constexpr f32 k_sward_card_across = 0.956389644f;
 inline constexpr f32 k_sward_card_pi = 3.14159265f;
 
 struct SwardCard {
+  f32 leaf_up = k_sward_card_up;
+  f32 leaf_across = k_sward_card_across;
   Vec3 up;
   Vec3 toward;
   f32 view_up = 0.0f;
@@ -37,9 +39,13 @@ struct SwardCard {
   f32 n_dot_v = 0.0f;
 };
 
-// shaders/sward_card.slang, function by function.
-inline SwardCard sward_card_of(Vec3 up, Vec3 view) noexcept {
+// shaders/sward_card.slang, function by function. `leaf_up`, `leaf_across`: the kind's own pair
+// where its material declares how its leaves lean (G316; canopy.h, `k_canopy_lean`).
+inline SwardCard sward_card_of(Vec3 up, Vec3 view, f32 leaf_up = k_sward_card_up,
+                               f32 leaf_across = k_sward_card_across) noexcept {
   SwardCard card;
+  card.leaf_up = leaf_up;
+  card.leaf_across = leaf_across;
   card.up = up;
   card.view_up = dot(up, view);
   const Vec3 level = view - up * card.view_up;
@@ -48,8 +54,8 @@ inline SwardCard sward_card_of(Vec3 up, Vec3 view) noexcept {
                     ? level / card.view_across
                     : normalize(cross(up, std::fabs(up.x) < 0.9f ? Vec3{1.0f, 0.0f, 0.0f}
                                                                  : Vec3{0.0f, 0.0f, 1.0f}));
-  const f32 along = k_sward_card_up * std::fabs(card.view_up);
-  const f32 across = k_sward_card_across * card.view_across;
+  const f32 along = leaf_up * std::fabs(card.view_up);
+  const f32 across = leaf_across * card.view_across;
   f32 root = 0.0f;
   card.turn = k_sward_card_pi;
   card.reach = along;
@@ -59,9 +65,8 @@ inline SwardCard sward_card_of(Vec3 up, Vec3 view) noexcept {
     root = std::sqrt(across * across - along * along);
   }
   card.area = 4.0f * (along * card.turn + root) - 2.0f * k_sward_card_pi * along;
-  const Vec3 mean =
-      level * (k_sward_card_pi * k_sward_card_across * k_sward_card_across / card.area) +
-      up * (2.0f * k_sward_card_pi * k_sward_card_up * k_sward_card_up * card.view_up / card.area);
+  const Vec3 mean = level * (k_sward_card_pi * leaf_across * leaf_across / card.area) +
+                    up * (2.0f * k_sward_card_pi * leaf_up * leaf_up * card.view_up / card.area);
   card.facing = std::sqrt(dot(mean, mean));
   card.normal = mean / card.facing;
   card.n_dot_v = dot(mean, view);
@@ -82,8 +87,8 @@ inline SwardCardCosines sward_card_cosines(const SwardCard& card, Vec3 light_dir
               : 1.0f;
   const bool far_side = card.view_up * light_up < 0.0f;
   if (far_side) c = -c;
-  const f32 along = k_sward_card_up * std::fabs(light_up);
-  const f32 across = k_sward_card_across * light_across;
+  const f32 along = card.leaf_up * std::fabs(light_up);
+  const f32 across = card.leaf_across * light_across;
   f32 turn = k_sward_card_pi;
   f32 reach = along;
   if (along < across) {
@@ -96,8 +101,8 @@ inline SwardCardCosines sward_card_cosines(const SwardCard& card, Vec3 light_dir
   const f32 first = std::min(azimuth, low);
   const f32 middle = std::max(low, std::min(azimuth, high));
   const f32 last = std::max(azimuth, high);
-  const f32 level_product = k_sward_card_across * k_sward_card_across * both;
-  const f32 t1 = 2.0f * k_sward_card_up * std::fabs(card.view_up) * along + level_product * c;
+  const f32 level_product = card.leaf_across * card.leaf_across * both;
+  const f32 t1 = 2.0f * card.leaf_up * std::fabs(card.view_up) * along + level_product * c;
   const f32 t2 = std::sin(middle) * (2.0f * card.reach * reach +
                                      level_product * std::cos(first) * std::cos(last));
   const f32 near_face = std::max(((k_sward_card_pi - middle) * t1 + t2) / card.area, 0.0f);

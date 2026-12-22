@@ -32,6 +32,7 @@
 #include <domain/texture/texture_file.h>
 #include <foundation/image/decode.h>
 #include <foundation/tunables/tunables.h>
+#include <systems/renderer/flora_motion.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/surface_reflect.h>
 
@@ -550,6 +551,9 @@ bool GpuScene::fill_material(const assets::Material& source, bool built, const T
   // declares them is lit from behind its sheet too. Nothing else sets the flags word's top byte.
   if (source.double_sided && (source.transmission > 0.0f || source.normal_spread > 0.0f))
     gfx::set_foliage_optics(material, source.transmission, source.normal_spread);
+  // How a kind's leaves lean (G316), only with its switch on at the load.
+  if (source.leaf_lean != 0 && sward_leaf_lean_tunable())
+    gfx::set_leaf_lean(material, source.leaf_lean);
   // A pane seen through (R235; renderer.md, "Glass seen through"): after the mask and the foliage
   // byte, whose class and word it tests. An alpha-tested pane keeps its mask and is drawn opaque.
   // Only with `renderer.glass.through` on at the load: off, the record is the bytes it was.

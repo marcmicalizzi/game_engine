@@ -381,6 +381,13 @@ static const uint k_diagnose_canopy = 2147483648u;
 // gfx::k_spec_sward_card_law (G305): 0 shades a sward's card as the plane it is and the driver
 // folds the law, its test of a pixel and its reads out (sward_card.slang).
 [vk::constant_id(305)] const uint k_sward_card_law = 0u;
+// gfx::k_spec_sward_leaf_lean (G316): 0 takes every sward for the one canopy the two laws stood for
+// before and reads no material's lean; else a kind's own (canopy.slang, `k_canopy_lean`).
+[vk::constant_id(316)] const uint k_sward_leaf_lean = 0u;
+float4 canopy_lean(uint material_flags) {
+  if (k_sward_leaf_lean == 0u) return k_canopy_lean_undeclared;
+  return k_canopy_lean[leaf_lean_step(material_flags)];
+}
 static uint g_sweep = 0u;
 bool diagnosed(uint bit) {
   if ((k_resolve_diagnose & bit) != 0u) return true;
@@ -1029,7 +1036,10 @@ float sward_contact(ResolveParams* params, InstanceDesc instance, uint material_
 // return exactly 1, so the sun they multiply keeps its bytes. It reads the frame's posed triangle
 // only for the point's place in the patch; the share above is the rest record's, which travels
 // with the blade as it bends.
-float sward_canopy(ResolveParams* params, InstanceDesc instance, TriangleFetch tri, float3 b) {
+// `material_flags`: the pixel's material, which says how the kind's leaves lean (G316); the frame's
+// one leaf area is over the undeclared canopy's denominator, and the row takes it to the kind's.
+float sward_canopy(ResolveParams* params, InstanceDesc instance, uint material_flags,
+                   TriangleFetch tri, float3 b) {
   // gfx::k_resolve_diagnose_canopy: a pipeline made with the leaf area at 0 folds all of this out.
   if ((k_resolve_diagnose & k_diagnose_canopy) == 0u) return 1.0;
   if (!(params->canopy_lai_over_d > 0.0) || params->sward_motion == 0) return 1.0;
@@ -1049,8 +1059,9 @@ float sward_canopy(ResolveParams* params, InstanceDesc instance, TriangleFetch t
   const float share = handoff_density_at(instance, in_mesh.xz);
   const float3 up =
       normalize(float3(instance.rows[0].y, instance.rows[1].y, instance.rows[2].y));
-  return canopy_gap(params->canopy_lai_over_d * share, k_canopy_chi,
-                    dot(up, params->sun.xyz), saturate(1.0 - height));
+  const float4 lean = canopy_lean(material_flags);
+  return canopy_gap(params->canopy_lai_over_d * share * lean.y, lean.x, dot(up, params->sun.xyz),
+                    saturate(1.0 - height));
 }
 
 // **The sward vertex's own shade** (G245; sward_shade.slang; docs/experiments/grass-kinds.md, "The
@@ -2533,9 +2544,10 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   const bool card_law = k_sward_card_law != 0u && sward_card_pixel(params, instance, tri, material);
   SwardCard card = (SwardCard)0;
   if (card_law) {
+    const float4 lean = canopy_lean(material.flags);  // G316: the kind's leaves', or the one pair
     card = sward_card_of(
         normalize(float3(instance.rows[0].y, instance.rows[1].y, instance.rows[2].y)),
-        normalize(-from_eye));
+        normalize(-from_eye), lean.z, lean.w);
     shading_normal = card.normal;
   }
   // The ground's detail (ground_detail.slang): ripples in the shading normal, grain in the albedo
@@ -2675,8 +2687,8 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
                         foliage || card_law ? ray_side(s.geometric, params->sun.xyz) : s.geometric,
                         ray_bias, params->sun.xyz, 1e30, shadow_from_pass, shadow_pass_blocked) *
                     sward_contact(params, instance, material.flags, s.position, s.geometric,
-                                  pixel) *                  // G249
-                    sward_canopy(params, instance, tri, at.b);  // G250
+                                  pixel) *                                  // G249
+                    sward_canopy(params, instance, material.flags, tri, at.b);  // G250
     return float4(v, v, v, 1.0);
   }
 
@@ -2759,7 +2771,7 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
                                                     sun_pass_said) *
                                 sward_contact(params, instance, material.flags, s.position,
                                               s.geometric, pixel) *
-                                sward_canopy(params, instance, tri, at.b);  // G250
+                                sward_canopy(params, instance, material.flags, tri, at.b);  // G250
       g_count_sun = false;
 #ifdef RESOLVE_RAY_SHADOWS
       g_sun_block = k_half_none;  // the lights' queries trace their own rays

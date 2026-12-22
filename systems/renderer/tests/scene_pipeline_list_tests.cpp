@@ -9,6 +9,7 @@
 
 #include <core/math/math.h>
 #include <core/math/world.h>
+#include <domain/gfx/canopy.h>
 #include <domain/gfx/cluster_acceleration.h>
 #include <domain/gfx/cluster_cull.h>
 #include <domain/gfx/device.h>
@@ -207,6 +208,38 @@ TEST_CASE("renderer: renderer.sward.card_law is off, and moves no pipeline while
         CHECK(std::string(on.module) == std::string(off.module));
       }
     }
+  }
+}
+
+// G316 (docs/experiments/grass-sward.md, "How a kind's leaves lean (G316)"): the lean's constant is
+// on no pipeline while its switch is off, nor while it is on beside neither law that reads it.
+TEST_CASE("renderer: renderer.sward.leaf_lean is off, and moves no pipeline without a law") {
+  const auto value = [](const gfx::Specialization& spec) {
+    for (u32 i = 0; i < spec.count; ++i)
+      if (spec.ids[i] == gfx::k_spec_sward_leaf_lean) return spec.values[i];
+    return ~0u;
+  };
+  CHECK_FALSE(sward_leaf_lean_tunable());  // the default
+  const ScenePipelineFacts facts;
+  const struct {
+    const char* on;
+    const char* off;
+    bool read;
+  } laws[3] = {{nullptr, nullptr, false},
+               {"renderer.sward.card_law=true", "renderer.sward.card_law=false", true},
+               {"renderer.sward.canopy_lai=2.5", "renderer.sward.canopy_lai=0", true}};
+  for (const auto& law : laws) {
+    CAPTURE(law.read);
+    if (law.on != nullptr) REQUIRE(tunables::apply_overrides(law.on));
+    const ResolvePipelineChoice off = resolve_pipeline_choice(facts, true, 0);
+    REQUIRE(tunables::apply_overrides("renderer.sward.leaf_lean=true"));
+    const ResolvePipelineChoice on = resolve_pipeline_choice(facts, true, 0);
+    REQUIRE(tunables::apply_overrides("renderer.sward.leaf_lean=false"));
+    if (law.off != nullptr) REQUIRE(tunables::apply_overrides(law.off));
+    CHECK(value(off.specialization) == ~0u);
+    CHECK(value(on.specialization) == (law.read ? 1u : ~0u));
+    CHECK(on.specialization.count == off.specialization.count + (law.read ? 1u : 0u));
+    CHECK(std::string(on.module) == std::string(off.module));
   }
 }
 

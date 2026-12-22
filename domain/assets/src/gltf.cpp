@@ -2162,10 +2162,11 @@ geometry::ClusterFileMaterialSampling cluster_file_material_sampling(
 }
 
 u32 alpha_word(const Material& material) noexcept {
-  return geometry::alpha_word_with_foliage(
+  const u32 word = geometry::alpha_word_with_foliage(
       geometry::encode_alpha_word(material.alpha_mode, material.double_sided,
                                   material.alpha_cutoff),
       material.transmission, material.normal_spread);  // R164: zero for every material but foliage
+  return geometry::alpha_word_with_lean(word, material.leaf_lean);  // G316: zero but for a sward
 }
 
 void set_alpha_word(Material& material, u32 word) noexcept {
@@ -2174,6 +2175,7 @@ void set_alpha_word(Material& material, u32 word) noexcept {
   material.alpha_cutoff = geometry::alpha_word_cutoff(word);
   material.transmission = geometry::alpha_word_transmit(word);  // R164, foliage optics
   material.normal_spread = geometry::alpha_word_spread(word);
+  material.leaf_lean = static_cast<u8>(geometry::alpha_word_lean(word));  // G316
 }
 
 void round_trip_alpha_word(Material& material) noexcept {

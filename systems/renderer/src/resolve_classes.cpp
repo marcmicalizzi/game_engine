@@ -254,6 +254,8 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
                                            c);
           sward_shade_specialize(folded.specialization);     // G245: on every class
           sward_card_law_specialize(folded.specialization);  // G305: the same
+          // G316: the same.
+          sward_leaf_lean_specialize(folded.specialization);
         }
         if (!gfx::create_graphics_pipeline(device, folded, pipelines_.resolve_class_folded[f][c],
                                            error)) {

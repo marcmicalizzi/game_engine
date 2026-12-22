@@ -118,6 +118,64 @@ TEST_CASE("gfx: the sward card's means in f32 are its leaves' summed in double")
   CHECK(compared == 9u * 7u * 6u);
 }
 
+// G316 (docs/experiments/grass-sward.md, "How a kind's leaves lean (G316)"): the same two forms at
+// every lean a kind may declare, from leaves that stand to leaves that lie, where no leaf turns its
+// other face to a high eye and the closed form takes its other branch. Then the law against the
+// near form's own spread at that lean, a line a lean and printed only: the 6 % the case below holds
+// at the undeclared canopy was found for it, and no other lean's has been read.
+TEST_CASE("gfx: the sward card's means are its leaves' at every lean a kind may declare") {
+  u32 compared = 0, no_turn = 0;
+  for (u32 code = 0; code < 16; ++code) {
+    CAPTURE(code);
+    const gfx::CanopyLean& lean = gfx::k_canopy_lean[code];
+    const double up = static_cast<double>(lean.up);
+    // The bound of the case above, whose error goes over the area: at least 2 pi `up` of it.
+    const double bound =
+        4e-5 * std::max(1.0, static_cast<double>(gfx::k_sward_card_up) / up);
+    for (const double eye : {90.0, 60.0, 22.0, 3.9, -20.0}) {
+      for (const double elevation : {90.0, 60.0, 10.0, -5.0}) {
+        for (const double azimuth : {0.0, 33.0, 90.0, 180.0}) {
+          CAPTURE(eye);
+          CAPTURE(elevation);
+          CAPTURE(azimuth);
+          const ref::Dvec3 view = direction(eye, 20.0);
+          const ref::Dvec3 light = direction(elevation, 20.0 + azimuth);
+          const gfx::SwardCard card =
+              gfx::sward_card_of(Vec3{0.0f, 1.0f, 0.0f}, to_f32(view), lean.up, lean.across);
+          const gfx::SwardCardCosines got = gfx::sward_card_cosines(card, to_f32(light));
+          const leaves::Means want = leaves::means(k_up, view, light, up);
+          CHECK(std::fabs(static_cast<double>(got.reflected) - want.reflected) < bound);
+          CHECK(std::fabs(static_cast<double>(got.through) - want.through) < bound);
+          CHECK(std::fabs(static_cast<double>(card.area) - want.area) < 4e-5);
+          const ref::Dvec3 mean = ref::dvec3(card.normal) * static_cast<double>(card.facing);
+          CHECK(largest(mean - want.normal) < bound);
+          no_turn += card.turn == gfx::k_sward_card_pi ? 1u : 0u;
+          ++compared;
+        }
+      }
+    }
+  }
+  CHECK(compared == 16u * 5u * 4u * 4u);
+  CHECK(no_turn > 16u * 4u * 4u);  // more than the eye straight above alone: the other branch ran
+  for (const u32 code : {1u, 5u, 9u, 13u, 15u}) {
+    const gfx::CanopyLean& lean = gfx::k_canopy_lean[code];
+    for (const auto& sun : k_suns) {
+      double ratio[2] = {};
+      const ref::Dvec3 light = direction(sun[0], sun[1]);
+      for (int leaf = 0; leaf < 2; ++leaf) {
+        const ref::Surface s = blade(direction(3.9, 0.0), leaf == 0 ? 0.0 : k_leaf_transmit);
+        ratio[leaf] =
+            ref::luminance(leaves::card_direct(s, k_up, light, static_cast<double>(lean.up))) /
+            ref::luminance(
+                leaves::near_form_direct(s, k_up, light, static_cast<double>(lean.chi)));
+      }
+      MESSAGE("CARD LEAN | chi " << lean.chi << " | sun " << sun[0] << " up, " << sun[1]
+                                 << " round | law over blades " << ratio[0] << " opaque, "
+                                 << ratio[1] << " transmitting");
+    }
+  }
+}
+
 TEST_CASE("gfx: a sward card's tone does not move as its patch turns about its up axis") {
   // The law reads the patch by its up axis alone, which a turn about it leaves where it was but for
   // the rounding of the instance's matrix. The axis is taken as visibility_resolve.slang takes it,

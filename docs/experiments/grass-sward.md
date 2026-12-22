@@ -1861,7 +1861,8 @@ had χ 1.14 to 2.07 and 38 to 53 degrees (Liu and others 2021, their own text). 
 stand at about 67 degrees on average (Majasalmi and Bright 2019), and grassland with its forbs at 47
 in a mapped mean (Li and Fang 2025). So the law's leaves are a tall, erect grass's. **No source
 read shows a mown turf's inclination**: that a lawn is as steep is an assumption here, and the one
-young cereal measured says it may be flatter. An inclination a kind is G316's.
+young cereal measured says it may be flatter. An inclination a kind is
+[G316's](#how-a-kinds-leaves-lean-g316).
 
 **What tells a card.** Nothing new is stored. A pixel is a card's where its instance is of the field
 kind (`k_instance_untraced` and `k_instance_shadow_rest`), its triangle has a corner whose section 41
@@ -1975,3 +1976,44 @@ holds the card's transmitted light to its blades'. `shading_tests.cpp` holds two
 not tell the card's factor by channel from the area's alone (1 of 255 at a quarter dead); the case
 with no device does. A live blade lit from behind is held to the same bytes with the shade and
 without it.
+
+## How a kind's leaves lean (G316)
+
+Written 2026-12-22; not compiled or run.
+
+Two laws took every sward for one canopy, Campbell's ellipsoid at χ 0.5: the canopy's own shadow
+(G250) and the card's law (G305). χ is the ellipsoid's level axis over its upright one, so a low χ
+stands and a high one lies. A sward's recipe now says its own: **`leaf_chi`**, 0 for none declared,
+else 0.25 to 2.83. The cook keeps the nearest of fifteen steps a quarter of a doubling apart, as four
+bits of the alpha word of the blades' material and the cards'. Any asset's material can carry them.
+
+| χ | leaves' mean inclination | projection straight up, χ/D(χ) | the card's one inclination |
+|---|---|---|---|
+| 0.25 | 79.1° | 0.155 | 81.1° |
+| 0.5, the stand-in | 70.0° | 0.292 | 73.0° |
+| 1 | 56.1° | 0.500 | 60.0° |
+| 2 | 38.8° | 0.725 | 43.5° |
+| 2.83 | 30.2° | 0.815 | 35.4° |
+
+D(χ) = χ + 1.774 (χ + 1.182)^−0.733, and the mean is Campbell's fit, 9.65 (3 + χ)^−1.65 radians, both
+as cited for the canopy law ([grass-shadows-g249.md](grass-shadows-g249.md)). A step is a row of
+`k_canopy_lean` (`canopy.h`, `canopy.slang`): χ, D(0.5)/D(χ), which takes the frame's one leaf area
+over D to the kind's, and the card law's two components. One row serves both laws, so a kind's cards
+and its shadow stand for one canopy. The table spares a pixel the power.
+
+**Which value a kind should declare is open.** The measured canopies this page cites are cereals, χ
+0.5 for wheat and 1.14 to 2.07 for a young one. No source for a mown turf's leaves has been read
+(SOURCE-OWED), so no recipe in the tree declares one. The property moves no leaf: a value that
+disagrees with the drawn blades parts the cards from them. `sward_tests.cpp` therefore prints each
+kind's drawn area straight up over its own (`KIND LEAN`), to be read against the table's third
+column. A patch has one lean, whatever its `mix`.
+
+`renderer.sward.leaf_lean` is **off by default**. Off, a load writes no lean into the scene's
+materials, no pipeline has the constant (316), and both laws take the stand-in's row, the numbers they
+had. On, the constant is set only beside the card law or the canopy's shadow, since nothing else reads
+it. An undeclared recipe keeps its text, key and bytes.
+
+With no device, `canopy_tests.cpp` finds every row again from the formula, `sward_card_tests.cpp`
+holds the card's closed form to its leaves at every step and prints the law against the near form's
+spread (`CARD LEAN`), and `scene_pipeline_list_tests.cpp` holds the constant. No drawn pixel has been
+compared at a declared lean.

@@ -50,6 +50,8 @@ ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, b
   // G245 (`renderer.sward.vertex_shade`, off): every module declares it; off, nothing is set.
   sward_shade_specialize(out.specialization);
   sward_card_law_specialize(out.specialization);  // G305 (`renderer.sward.card_law`, off): the same
+  // G316 (`renderer.sward.leaf_lean`, off): beside one of the two laws that read it.
+  sward_leaf_lean_specialize(out.specialization);
   return out;
 }
 

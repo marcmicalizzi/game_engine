@@ -216,6 +216,14 @@ bool sward_card_law_tunable() noexcept;
 // Sets `gfx::k_spec_sward_card_law` on a resolve pipeline's `spec` where the switch is on; off,
 // `spec` is untouched. By the switch and not by the scene, as `sward_shade_specialize`.
 void sward_card_law_specialize(gfx::Specialization& spec) noexcept;
+// `renderer.sward.leaf_lean` (G316; docs/experiments/grass-sward.md, "How a kind's leaves lean
+// (G316)"), **off by default**: on, the load writes the lean a container's material declares into
+// the scene's (`gfx::set_leaf_lean`), and the card law and the canopy's shadow read it; off, the
+// table is the bytes it was.
+bool sward_leaf_lean_tunable() noexcept;
+// Sets `gfx::k_spec_sward_leaf_lean` where the switch is on and one of the two laws that read it
+// is; else `spec` is untouched.
+void sward_leaf_lean_specialize(gfx::Specialization& spec) noexcept;
 // `renderer.flora.rest_pose_cascades_m` (renderer.md, "The caster policy"; R95): metres from the
 // eye past which a swaying instance casts its rest pose into the cascades; 0, the default, is off.
 f32 flora_rest_pose_cascades_m_tunable() noexcept;

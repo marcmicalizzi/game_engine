@@ -1090,6 +1090,8 @@ inline void set_water_shore(ResolveMaterial& water, ResolveMaterial& entry, f32 
 //            (projected, in the world's space; R236), on a material with no class marker: not
 //            water, no terrain root, no foliage byte
 //            (`material_surface_class`)
+//   leaf     14-16 and 18 (how a kind's leaves lean, one code of four bits; G316), on a material
+//            that is not water and no terrain root, beside the foliage byte or without it
 //   free     none outside a class
 //
 // A new bit takes a free one and joins exactly one of the three masks below; the static_asserts
@@ -1142,6 +1144,23 @@ static_assert((k_material_transmits & k_material_terrain_flags) == 0,
               "R235's bit is a terrain layer's bit");
 static_assert((k_material_surface_flags & k_material_common_flags) == 0,
               "a surface flag is a common flag's bit: readers that ask no class would misread it");
+// **How the leaves a material stands for lean** (G316; docs/experiments/grass-sward.md, "How a
+// kind's leaves lean (G316)"): the row of canopy.h's `k_canopy_lean`. Read by the resolve for a
+// pixel of a field-kind instance, whose material is neither water nor a terrain's, and only in a
+// pipeline made with `k_spec_sward_leaf_lean`. Zero declares nothing. material.slang's
+// `leaf_lean_step` reads the same bits.
+inline constexpr u32 k_material_leaf_flags = (7u << 14) | (1u << 18);
+static_assert(std::popcount(k_material_leaf_flags) == 4, "a leaf's lean is a code of four bits");
+static_assert((k_material_leaf_flags & (k_material_common_flags | k_material_surface_flags)) == 0,
+              "a leaf flag is a common or a surface flag's bit, which the same material may carry");
+inline void set_leaf_lean(ResolveMaterial& material, u32 code) noexcept {
+  if ((material.flags & (k_material_water | k_material_terrain_layers)) != 0u) return;
+  material.flags =
+      (material.flags & ~k_material_leaf_flags) | ((code & 7u) << 14u) | ((code & 8u) << 15u);
+}
+inline u32 leaf_lean(const ResolveMaterial& material) noexcept {
+  return ((material.flags >> 14u) & 7u) | ((material.flags >> 15u) & 8u);
+}
 
 // **The wet band** (docs/subsystems/water.md, "The shore"): one water body's record in the array
 // the resolve's water modules read through `ResolveParams::water_shores`. A pixel of terrain whose

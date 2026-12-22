@@ -49,6 +49,11 @@ static const uint k_material_normal_variance = 8192u;
 // share of the surface whose normals are a sphere's. Zero is a sheet that transmits nothing: every
 // material without it is shaded as it always was.
 static const uint k_material_foliage_shift = 24u;
+// **How the leaves a material stands for lean** (gfx::set_leaf_lean, G316): `k_canopy_lean`'s row
+// (canopy.slang), its low three bits in 14..16 and its high one in 18: bits a terrain layer's entry
+// and live water use for their own, so asked only of a material that is neither, which a pixel of a
+// field-kind instance is. Zero declares nothing.
+uint leaf_lean_step(uint flags) { return ((flags >> 14u) & 7u) | ((flags >> 15u) & 8u); }
 // Stochastic (hex-tiled) sampling of the material's own UV plane (gfx::k_material_stochastic, R131;
 // "Stochastic mesh materials" below) is compiled only into a module that defines
 // MATERIAL_STOCHASTIC (the `*_stochastic` resolve variants and the path tracer), which the renderer

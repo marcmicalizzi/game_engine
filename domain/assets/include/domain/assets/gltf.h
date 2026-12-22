@@ -144,6 +144,9 @@ struct Material {
   // Written as `geometry::k_material_sampling_stochastic` in the container's sampling record
   // (`cluster_file_material_sampling`); a container read back sets it from that flag.
   bool stochastic = false;  // in the padding after double_sided: the record keeps its size
+  // How the leaves the material stands for lean (G316), `geometry::leaf_lean_code`'s step, 0 for
+  // none declared: no glTF field, from a container's alpha word. In the last byte of that padding.
+  u8 leaf_lean = 0;
   // **Foliage optics** (R164; renderer.md, "Foliage lit from both sides"), read on a double-sided
   // material only: the diffuse transmittance as a share of the reflectance, from
   // `KHR_materials_diffuse_transmission` (its factor t moves t of the diffuse into transmission:

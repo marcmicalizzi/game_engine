@@ -350,6 +350,20 @@ f32 alpha_word_cutoff(u32 word) noexcept;
 u32 alpha_word_with_foliage(u32 word, f32 transmit, f32 spread) noexcept;
 f32 alpha_word_transmit(u32 word) noexcept;
 f32 alpha_word_spread(u32 word) noexcept;
+// **How the leaves a material stands for lean** (G316; docs/experiments/grass-sward.md, "How a
+// kind's leaves lean (G316)") in the word's bits 12..15: one of fifteen steps of Campbell's ratio
+// chi of the leaves' ellipsoid, a quarter of a doubling apart from 0.25 (upright, a mean of 79
+// degrees) to 2.83 (level, 30); 0.5 is the fifth. Zero, which every older file holds, declares
+// nothing: the canopy the engine's laws stood for before. What `gfx::set_leaf_lean` packs.
+inline constexpr u32 k_leaf_leans = 15u;
+inline constexpr f32 k_leaf_lean_chi[k_leaf_leans + 1u] = {
+    0.0f,         0.25f,       0.297301779f, 0.353553391f, 0.420448208f, 0.5f,
+    0.594603558f, 0.707106781f, 0.840896415f, 1.0f,         1.189207115f, 1.414213562f,
+    1.681792831f, 2.0f,         2.378414230f, 2.828427125f};
+// The step nearest `chi` by ratio, so 1..15 for any chi above 0 and 0 for none (and a NaN).
+u32 leaf_lean_code(f32 chi) noexcept;
+u32 alpha_word_with_lean(u32 word, u32 code) noexcept;
+u32 alpha_word_lean(u32 word) noexcept;
 
 // The image slots that live in the record's padding are **one-based** — 0 is "no image", and
 // slot n names image n - 1 — because a file written before they existed has zeros there and

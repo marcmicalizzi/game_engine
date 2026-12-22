@@ -804,7 +804,7 @@ enum CrownPattern : u8 {
 
 /// Grass ground cover (G90, docs/experiments/grass-sward.md). Dimensions come from the named
 /// species profile; budget controls sampled blades, never silently enlarges their near width.
-struct Sward @version(9) @additive(5, 6, 7, 8, 9) {
+struct Sward @version(10) @additive(5, 6, 7, 8, 9, 10) {
   /// tall_fescue, perennial_ryegrass, timothy, cocksfoot, wood_melick, wavy_hairgrass, bent, red_fescue,
   /// tufted_hairgrass, mat_grass (G137); kentucky_bluegrass, creeping_bentgrass, chewings_fescue,
   /// hard_fescue, annual_bluegrass (G238, a lawn's).
@@ -942,6 +942,14 @@ struct Sward @version(9) @additive(5, 6, 7, 8, 9) {
   /// it; `false` builds the atlas G248 found, and is left out of the key, so such a recipe keeps
   /// the key and the derived data it had.
   card_tile_coverage: bool = true @since(9)
+  /// G316: how the kind's leaves lean, as Campbell's ratio chi of the leaves' ellipsoid, its level
+  /// axis over its upright one: 0.25 stands (a mean of 79 degrees), 1 leans every way alike, 2.83
+  /// lies (30). 0 declares nothing and is the engine's own 0.5, an erect wheat canopy's (70). It
+  /// moves no leaf: it is what the cards' shading and the canopy's own shadow take the sward for,
+  /// under `renderer.sward.leaf_lean`, so an author states what the recipe's leaves do. Kept to the
+  /// nearest of fifteen steps a quarter of a doubling apart; one for the patch, whatever its `mix`.
+  /// Left out of the key at 0 (docs/experiments/grass-sward.md, "How a kind's leaves lean (G316)").
+  leaf_chi: f32 = 0.0 @since(10)
 }
 
 

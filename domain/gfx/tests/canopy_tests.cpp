@@ -4,7 +4,10 @@
 // (gfx::canopy_gap, shaders/canopy.slang operation for operation) against the mirror.
 #include "canopy_reference.h"
 
+#include <domain/geometry/cluster_file.h>
 #include <domain/gfx/canopy.h>
+#include <domain/gfx/sward_card.h>
+#include <domain/gfx/visibility_resolve.h>
 
 #include <doctest/doctest.h>
 
@@ -46,6 +49,83 @@ TEST_CASE("gfx: the canopy's sunlit share under a leaf area of one is the page's
   for (int i = 0; i < 5; ++i) {
     INFO("elevation " << elevations[i]);
     CHECK(std::abs(ref::gap(1.0, 1.0, 0.5, elevations[i] * k_deg, 1.0) - share[i]) <= 0.005);
+  }
+}
+
+// G316 (docs/experiments/grass-sward.md, "How a kind's leaves lean (G316)"): the table the two laws
+// read a kind's lean from, every row found again from the law in double. A row is ten digits typed,
+// in f32, so within 1e-7 of itself relative; the flattest row's `across` has the largest slope in
+// `up`, under 1.5.
+TEST_CASE("gfx: every lean a kind may declare is one canopy for both laws") {
+  const double stand_in = gfx::canopy_denominator(static_cast<double>(gfx::k_canopy_chi));
+  for (u32 code = 0; code <= geometry::k_leaf_leans; ++code) {
+    CAPTURE(code);
+    const gfx::CanopyLean& lean = gfx::k_canopy_lean[code];
+    const double chi = code == 0u ? static_cast<double>(gfx::k_canopy_chi)
+                                  : 0.25 * std::pow(2.0, (static_cast<double>(code) - 1.0) / 4.0);
+    const double d = gfx::canopy_denominator(chi);
+    const double up = ref::extinction(90.0 * k_deg, chi);  // the projection straight up
+    CHECK(std::abs(static_cast<double>(lean.chi) - chi) <= 1e-7 * chi);
+    CHECK(std::abs(static_cast<double>(lean.d_share) - stand_in / d) <= 2e-7);
+    CHECK(std::abs(static_cast<double>(lean.up) - up) <= 1e-7);
+    CHECK(std::abs(static_cast<double>(lean.across) - std::sqrt(1.0 - up * up)) <= 2e-7);
+    // The container's step is the same row: the engine's chi, to the bit.
+    if (code != 0u) CHECK(geometry::k_leaf_lean_chi[code] == lean.chi);
+    // The leaf area the renderer hands over is over the undeclared canopy's denominator, and the
+    // row takes it to the kind's: the gap is the mirror's at the kind's chi. `canopy_gap is the
+    // mirror in f32` has the bound; one more rounded product is inside its margin of six.
+    const f32 lai_over_d = static_cast<f32>(2.5 / stand_in);
+    for (const double deg : {10.0, 30.0, 60.0, 90.0}) {
+      CAPTURE(deg);
+      const double want = ref::gap(2.5, 1.0, chi, deg * k_deg, 0.75);
+      const f32 got = gfx::canopy_gap(lai_over_d * lean.d_share, lean.chi,
+                                      static_cast<f32>(std::sin(deg * k_deg)), 0.75f);
+      CHECK(std::abs(static_cast<double>(got) - want) <= 3e-5 * want + 1e-7);
+    }
+  }
+  // Nothing declared, and the engine's own chi declared, are the constants both laws had.
+  for (const u32 code : {0u, 5u}) {
+    CAPTURE(code);
+    CHECK(gfx::k_canopy_lean[code].chi == gfx::k_canopy_chi);
+    CHECK(gfx::k_canopy_lean[code].d_share == 1.0f);
+    CHECK(gfx::k_canopy_lean[code].up == gfx::k_sward_card_up);
+    CHECK(gfx::k_canopy_lean[code].across == gfx::k_sward_card_across);
+  }
+}
+
+TEST_CASE("gfx: a kind's lean keeps its step through the container's word and the material's") {
+  CHECK(geometry::leaf_lean_code(0.0f) == 0u);
+  CHECK(geometry::leaf_lean_code(-1.0f) == 0u);
+  CHECK(geometry::leaf_lean_code(0.01f) == 1u);
+  CHECK(geometry::leaf_lean_code(100.0f) == geometry::k_leaf_leans);
+  CHECK(geometry::leaf_lean_code(gfx::k_canopy_chi) == 5u);
+  CHECK(geometry::leaf_lean_code(0.52f) == 5u);  // the nearest by ratio: the middle is at 0.545
+  CHECK(geometry::leaf_lean_code(0.56f) == 6u);
+  // What shares each word: a masked, two-sided leaf that transmits; a mapped foliage material.
+  const u32 word =
+      geometry::alpha_word_with_foliage(geometry::encode_alpha_word(1, true, 0.5f), 0.8f, 0.2f);
+  gfx::ResolveMaterial before{};
+  before.flags = gfx::k_material_mipped | gfx::k_material_normal_rg | gfx::k_material_alpha_mask;
+  gfx::set_foliage_optics(before, 0.8f, 0.2f);
+  for (u32 code = 0; code <= geometry::k_leaf_leans; ++code) {
+    CAPTURE(code);
+    if (code != 0u) CHECK(geometry::leaf_lean_code(geometry::k_leaf_lean_chi[code]) == code);
+    const u32 with = geometry::alpha_word_with_lean(word, code);
+    CHECK(geometry::alpha_word_lean(with) == code);
+    CHECK(geometry::alpha_word_with_lean(with, 0u) == word);  // nothing else of it moved
+    // Foliage optics written after it keep it, as the materials' packs write them.
+    CHECK(geometry::alpha_word_lean(geometry::alpha_word_with_foliage(with, 0.1f, 0.0f)) == code);
+    gfx::ResolveMaterial after = before;
+    gfx::set_leaf_lean(after, code);
+    CHECK(gfx::leaf_lean(after) == code);
+    CHECK((after.flags & ~gfx::k_material_leaf_flags) == before.flags);
+  }
+  // The bits are a terrain layer's and live water's too: neither class is ever written.
+  for (const u32 marker : {gfx::k_material_water, gfx::k_material_terrain_layers}) {
+    gfx::ResolveMaterial other{};
+    other.flags = marker;
+    gfx::set_leaf_lean(other, 9u);
+    CHECK(other.flags == marker);
   }
 }
 

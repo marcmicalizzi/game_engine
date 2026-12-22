@@ -1,5 +1,6 @@
 // The flora stage's CPU half (flora_motion.h; renderer.md, "The flora stage").
 #include <domain/geometry/flora_species.h>
+#include <domain/gfx/canopy.h>
 #include <domain/gfx/cluster_cull.h>
 #include <domain/gfx/gi_cache.h>
 #include <foundation/tunables/tunables.h>
@@ -144,6 +145,14 @@ tunables::Bool sward_card_law{
     "as its patch turns and meets the blades' at the hand-off (G305); read at the load and when "
     "the renderer is made; a scene streamed in pages keeps its cards as they are. false, the "
     "default, shades a card as the plane it is"};
+// **How a kind's leaves lean** (G316; docs/experiments/grass-sward.md, "How a kind's leaves lean
+// (G316)"): off until the owner has walked it.
+tunables::Bool sward_leaf_lean{
+    "renderer.sward.leaf_lean", false,
+    "A sward kind that declares how its leaves lean (its recipe's leaf_chi) is taken for that "
+    "canopy by the cards' shading (renderer.sward.card_law) and by the canopy's own shadow "
+    "(renderer.sward.canopy_lai), and moves nothing without one of them (G316); read at the load "
+    "and when the renderer is made. false, the default, takes every kind for one erect canopy"};
 
 // **The trees' shadows stop swaying past a distance** (renderer.md, "The caster policy"; R95):
 // a cascade's texel past a few tens of metres is larger than a twig's travel, so a tree there can
@@ -337,6 +346,12 @@ void sward_shade_specialize(gfx::Specialization& spec) noexcept {
 bool sward_card_law_tunable() noexcept { return sward_card_law.get(); }
 void sward_card_law_specialize(gfx::Specialization& spec) noexcept {
   if (sward_card_law_tunable()) spec.set(gfx::k_spec_sward_card_law, 1u);
+}
+bool sward_leaf_lean_tunable() noexcept { return sward_leaf_lean.get(); }
+void sward_leaf_lean_specialize(gfx::Specialization& spec) noexcept {
+  if (!sward_leaf_lean_tunable()) return;
+  if (sward_card_law_tunable() || sward_canopy_lai() > 0.0f)
+    spec.set(gfx::k_spec_sward_leaf_lean, 1u);
 }
 f32 flora_rest_pose_cascades_m_tunable() noexcept {
   return static_cast<f32>(flora_rest_pose_cascades_m.get());
