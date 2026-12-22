@@ -68,6 +68,6 @@ if(TARGET engine_water_live_tests AND TARGET engine::renderer AND TARGET engine:
   engine_test_generators(engine_water_live_tests water terrain)
 endif()
 
-# The step's GPU time at three grids and three states, both forms of the arithmetic.
+# The step's GPU time at up to four grids and four states, both forms of the arithmetic.
 engine_module_bench(NAME water_live
   SOURCES bench/water_live_bench.cpp)

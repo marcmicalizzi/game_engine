@@ -240,7 +240,7 @@ water_live::StepOptions stored() {
 
 }  // namespace
 
-ENGINE_BENCH_ARGS(water_live_lake, "water_live.step.lake", 512, 1024, 2048) {
+ENGINE_BENCH_ARGS(water_live_lake, "water_live.step.lake", 256, 512, 1024, 2048) {
   run_case(state, Kind::lake, native(), "step");
 }
 ENGINE_BENCH_ARGS(water_live_stream, "water_live.step.stream", 512, 1024, 2048) {

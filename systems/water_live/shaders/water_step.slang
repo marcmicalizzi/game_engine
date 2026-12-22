@@ -476,8 +476,9 @@ Face face(float g, float hl0, float zl, float ln, float lt, float hr0, float zr,
   precise float nr = f.n - pressure(g, hr);
   // The push formed once a face, its two cells chosen by which bed is higher, and taken from that
   // side through a select of +0, as the reference does (W308): x - (+0) is x to the bit, a zero of
-  // either sign with it. A branch a side would run both sides' pushes in a warp whose faces fall
-  // both ways. `select` and not `?:`, which on a scalar condition is a branch in Slang.
+  // either sign with it. So every face forms a push, a flat one too, which no side takes; what that
+  // costs against a branch a side is for the measurement (docs/experiments/film-push-forms.md).
+  // `select` and not `?:`, which on a scalar condition is a branch in Slang.
   const bool falls_right = zl > zr;
   const bool falls_left = zr > zl;
   const float high = select(falls_right, hl0, hr0);

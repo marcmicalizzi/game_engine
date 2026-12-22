@@ -77,7 +77,7 @@ struct StepParams {
   u32 ny = 0;
   u32 groups_x = 0;
   f32 push_cap_m = 1.0f;  // the film's push reads a fall up to this (push_cap_m, below; W309)
-  u32 flags = 0;  // k_flag_* below
+  u32 flags = 0;          // k_flag_* below
   f32 cell_m = 1.0f;
   f32 gravity = 9.81f;
   f32 cfl = 0.45f;
