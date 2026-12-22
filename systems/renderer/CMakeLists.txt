@@ -66,6 +66,8 @@ engine_module(NAME renderer LAYER systems
           src/scene_pipeline_descs.cpp
           # R378: the scene's facts, a derived node written at the content build (scene_facts.h).
           src/scene_facts.cpp
+          # R434: the cluster cache's keys for a tile's meshes, and the pass that empties them.
+          src/rt_cache_tiles.cpp src/scene_renderer_cache_forget.cpp
           # R252: the frame steps' registration, call and commit (frame_step.h, ADR-0081).
           src/frame_step.cpp
           # R227: the bytes a frame writes for the card and copies back, by path (frame_transfer.h).
@@ -228,6 +230,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/tail_budget_tests.cpp
                     # What a frame poses and builds by mover and ring: the arithmetic, no device (R413).
                     tests/motion_census_tests.cpp tests/mesh_room_tests.cpp tests/mesh_texture_tests.cpp
+                    # R434: the cluster cache's keys for a tile's meshes, on the CPU.
+                    tests/rt_cache_tiles_tests.cpp
                     # R69: indirect light from the world-space cache.
                     tests/gi_cache_tests.cpp
                     # R431: the sample pass's terms out reach its pipeline alone; no device.

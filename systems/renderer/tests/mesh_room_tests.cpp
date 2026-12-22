@@ -12,9 +12,13 @@
 #include "test_device.h"
 
 #include <core/log/log.h>
+#include <domain/geometry/cluster.h>
+#include <domain/gfx/cluster_acceleration.h>
 #include <domain/gfx/device.h>
+#include <domain/gfx/render_graph.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
+#include <systems/renderer/frame_pass.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_renderer.h>
@@ -23,6 +27,7 @@
 #include <doctest/doctest.h>
 #include <test_temp_dir.h>
 
+#include <algorithm>
 #include <span>
 #include <string>
 #include <tile_mesh_fixture.h>
@@ -678,4 +683,297 @@ TEST_CASE("mesh room: an admitted mesh is traced like the prefix") {
   }
   MESSAGE("shadowed slab pixels: " << darker);
   CHECK(darker > 20);
+}
+
+// ---- R434: a tile's mesh in the cluster cache (renderer.md, "A tile's mesh in the cache") ----
+//
+// Three cases on the tier that builds cluster structures; the arithmetic is
+// rt_cache_tiles_tests.cpp's.
+
+namespace {
+
+// A tunable for a scope: these are read when a scene is made.
+struct Tuned {
+  tunables::Tunable* tunable = nullptr;
+  std::string previous;
+  Tuned(const char* name, const std::string& value) : tunable(tunables::find(name)) {
+    REQUIRE_MESSAGE(tunable != nullptr, name);
+    tunable->append_value(previous);
+    REQUIRE(tunable->set_from_text(value));
+  }
+  ~Tuned() {
+    if (tunable != nullptr) (void)tunable->set_from_text(previous);
+  }
+};
+
+// Every structure the frame traces is the chain's, so a stale one is seen: by the camera's rays on
+// the ray path, by the shadows alone on the rasterizer's.
+RenderSettings traced_by(RasterMode raster) {
+  RenderSettings settings;
+  settings.raster = raster;
+  settings.shadows = ShadowMode::RayTraced;
+  settings.shadow_casters = true;
+  settings.occlusion = false;
+  return settings;
+}
+
+// How many passes named "cache forget" the recordings since the last reset held, and whether each
+// stood before that recording's terrain upload where it had one.
+struct ForgetSeen {
+  u32 recordings = 0;
+  u32 forgets = 0;
+  u32 uploads = 0;
+  u32 late = 0;
+};
+
+bool see_forgets(const FramePassContext& context, void* user, std::string*) {
+  ForgetSeen& seen = *static_cast<ForgetSeen*>(user);
+  ++seen.recordings;
+  bool uploaded = false;
+  for (u32 p = 0; p < context.graph->pass_count(); ++p) {
+    const std::string name = context.graph->pass_name(p);
+    if (name == "terrain upload") {
+      uploaded = true;
+      ++seen.uploads;
+    } else if (name == "cache forget") {
+      ++seen.forgets;
+      seen.late += uploaded ? 1u : 0u;
+    }
+  }
+  return true;
+}
+
+}  // namespace
+
+// The switch: off, the cache is the load's — its table of bases a word a mesh of the load, its keys
+// four a cluster of them — and no frame records the pass, a tile's coming and going included; on,
+// both hold the room too, and the pass is recorded once after each and on no other frame, before
+// the upload that brings the next mesh's clusters.
+TEST_CASE("mesh room: the cluster cache holds a tile's keys only under its switch") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  if (!gpu.traces()) {
+    MESSAGE(gpu.device.adapter().name << " has no cluster acceleration structures; skipped");
+    return;
+  }
+  test::TempDir tmp{"engine_renderer_mesh_room_cache_switch"};
+  const Tuned cache("renderer.rt.cache", "true");
+  const u32 one[1] = {0};
+  u32 load_slots = 0;
+  for (const bool on : {false, true}) {
+    CAPTURE(on);
+    const Tuned tiles("renderer.rt.cache_tile_mib", on ? "16" : "0");
+    Rig rig;
+    REQUIRE_MESSAGE(
+        rig.build(gpu.device, describe(tmp, false), traced_by(RasterMode::Hardware), true),
+        rig.error);
+    REQUIRE(rig.scene.rt_cache());
+    const GpuScene::MeshRoom room = rig.scene.mesh_room();
+    const GpuScene::RtCacheBuffers& buffers = rig.scene.rt_cache_buffers;
+    CHECK(rig.scene.rt_cache_tiles().on() == on);
+    const u64 meshes = on ? u64{room.first_mesh} + room.slots : u64{rig.data.parts.size()};
+    const u64 clusters = u64{rig.scene.rt_cache_clusters()} + (on ? room.clusters : 0u);
+    CHECK(buffers.bases.size == meshes * sizeof(u32));
+    CHECK(buffers.keys.size == clusters * gfx::k_cluster_cache_forms * sizeof(u32));
+    if (!on) {
+      load_slots = rig.scene.rt_cache_slots();
+      CHECK(load_slots <= 2 * rig.scene.rt_cache_clusters() + 1);
+    } else {
+      CHECK(rig.scene.rt_cache_slots() > load_slots);
+    }
+
+    ForgetSeen seen;
+    REQUIRE_MESSAGE(rig.renderer.add_frame_pass(FramePassStage::AfterResolve, &see_forgets, &seen,
+                                                "see forgets", &rig.error),
+                    rig.error);
+    CapturedFrame frame;
+    const auto forgets_in_a_frame = [&]() {
+      seen = ForgetSeen{};
+      REQUIRE_MESSAGE(rig.shoot(frame), rig.error);
+      REQUIRE(seen.recordings != 0);
+      CHECK(seen.late == 0);
+      return seen.forgets;
+    };
+    const u32 changed = on ? 1u : 0u;
+    const u32 served = rig.scene.rt_cache_instances();
+    CHECK(forgets_in_a_frame() == 0);  // the load alone
+    REQUIRE_MESSAGE(rig.admit(0, 0), rig.error);
+    REQUIRE_MESSAGE(rig.hand_over(one), rig.error);
+    CHECK(rig.scene.rt_cache_instances() == served + (on ? 2u : 0u));
+    CHECK(forgets_in_a_frame() == changed);
+    CHECK(seen.uploads != 0);  // the rock's clusters came in that frame, after the pass
+    CHECK(forgets_in_a_frame() == 0);
+    REQUIRE_MESSAGE(rig.hand_over({}), rig.error);
+    CHECK(rig.scene.rt_cache_instances() == served);
+    CHECK(forgets_in_a_frame() == 0);  // its instances went, the mesh stayed
+    REQUIRE_MESSAGE(rig.renderer.retire_mesh(room.first_mesh, &rig.error), rig.error);
+    CHECK(rig.scene.rt_cache_instances() == served);
+    CHECK(forgets_in_a_frame() == changed);
+    CHECK(forgets_in_a_frame() == 0);
+    rig.renderer.remove_frame_pass(&see_forgets, &seen);
+  }
+}
+
+// Served from the cache, an admitted mesh is the picture it was built every frame, on the ray path
+// and under traced shadows, and a frame at a standing camera builds nothing for it.
+TEST_CASE("mesh room: an admitted mesh in the cluster cache is the picture it was, built once") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  if (!gpu.traces()) {
+    MESSAGE(gpu.device.adapter().name << " has no cluster acceleration structures; skipped");
+    return;
+  }
+  test::TempDir tmp{"engine_renderer_mesh_room_cache"};
+  const Tuned cache("renderer.rt.cache", "true");
+  const u32 in_order[k_tiles] = {0, 1, 2, 3};
+  for (const RasterMode raster : {RasterMode::RayTrace, RasterMode::Hardware}) {
+    CAPTURE(static_cast<u32>(raster));
+    Rig built;
+    {
+      const Tuned off("renderer.rt.cache_tile_mib", "0");
+      REQUIRE_MESSAGE(built.build(gpu.device, describe(tmp, false), traced_by(raster), true),
+                      built.error);
+    }
+    Rig kept;
+    {
+      const Tuned on("renderer.rt.cache_tile_mib", "16");
+      REQUIRE_MESSAGE(kept.build(gpu.device, describe(tmp, false), traced_by(raster), true),
+                      kept.error);
+    }
+    REQUIRE(kept.scene.rt_cache_tiles().on());
+    for (Rig* rig : {&built, &kept}) {
+      for (u32 tile = 0; tile < k_tiles; ++tile)
+        REQUIRE_MESSAGE(rig->admit(tile, tile), rig->error);
+      REQUIRE_MESSAGE(rig->hand_over(in_order), rig->error);
+    }
+    CapturedFrame a;
+    CapturedFrame b;
+    for (u32 frame = 0; frame < 3; ++frame) {
+      CAPTURE(frame);
+      REQUIRE_MESSAGE(built.shoot(a), built.error);
+      REQUIRE_MESSAGE(kept.shoot(b), kept.error);
+      const Difference d = compare(a, built, b, kept);
+      const RtStats& rt = kept.renderer.stats().rt;
+      MESSAGE("frame " << frame << ": " << d.depth << " depths, " << d.color << " colours, "
+                       << d.ids << " ids over " << d.rock_pixels << " rock pixels; built "
+                       << built.renderer.stats().rt.built << " a frame against " << rt.built
+                       << ", " << rt.cache_misses << " misses, " << rt.cache_occupied
+                       << " slots occupied");
+      CHECK(d.rock_pixels > 4000);
+      CHECK(d.depth == 0);
+      CHECK(d.color == 0);
+      CHECK(d.ids == 0);
+      CHECK(built.renderer.stats().rt.built > 0);  // the rocks, every frame
+      CHECK(rt.built == 0);
+      CHECK(rt.cache_overflow == 0);
+      if (frame == 0) {
+        CHECK(rt.cache_misses > 0);
+      } else {
+        CHECK(rt.cache_misses == 0);
+        CHECK(rt.cache_built == 0);
+      }
+    }
+  }
+}
+
+// **A run used again** (R434's hazard): rock A is drawn from the cache, and between two frames it
+// goes and rock B comes into its slot and its run of the arena, so B's keys are A's. The next frame
+// must draw B. Without the forget dispatch every key still names A's structure, and the picture is
+// A's triangles under B's instances. Then once more with two slot classes, where the slot a key
+// names is of the class its old cluster was in. The mesh's going gives its slots back: the count of
+// the occupied is the one before it came.
+TEST_CASE("mesh room: a mesh in a retired mesh's run is drawn, not the one before it") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  if (!gpu.traces()) {
+    MESSAGE(gpu.device.adapter().name << " has no cluster acceleration structures; skipped");
+    return;
+  }
+  test::TempDir tmp{"engine_renderer_mesh_room_cache_reuse"};
+  const Tuned cache("renderer.rt.cache", "true");
+  const u32 a_only[1] = {0};
+  const u32 b_only[1] = {1};
+  const auto fresh = [&](Rig& rig, RasterMode raster, const char* mib, CapturedFrame& out) {
+    const Tuned tiles("renderer.rt.cache_tile_mib", mib);
+    REQUIRE_MESSAGE(rig.build(gpu.device, describe(tmp, false), traced_by(raster), true),
+                    rig.error);
+    REQUIRE_MESSAGE(rig.admit(1, 0), rig.error);
+    REQUIRE_MESSAGE(rig.hand_over(b_only), rig.error);
+    REQUIRE_MESSAGE(rig.shoot(out), rig.error);
+  };
+  for (const RasterMode raster : {RasterMode::RayTrace, RasterMode::Hardware}) {
+    CAPTURE(static_cast<u32>(raster));
+    Rig wanted;  // B alone, built every frame
+    CapturedFrame b_picture;
+    fresh(wanted, raster, "0", b_picture);
+    // Two classes: 48 triangles, or halfway between the load's smallest and largest cluster where
+    // 48 leaves one class empty.
+    u32 fewest = ~0u;
+    u32 most = 0;
+    for (const geometry::ClusterDesc& cluster : wanted.data.lod.mesh.clusters) {
+      fewest = std::min<u32>(fewest, cluster.triangle_count);
+      most = std::max<u32>(most, cluster.triangle_count);
+    }
+    REQUIRE(fewest < most);
+    const u32 bound = fewest <= 48 && most > 48 ? 48u : (fewest + most) / 2;
+    MESSAGE("the load's clusters hold " << fewest << " to " << most
+                                        << " triangles; the small class to " << bound);
+    for (const u32 small_most : {0u, bound}) {
+      CAPTURE(small_most);
+      const Tuned classes("renderer.rt.cache_small_triangles", std::to_string(small_most));
+      const Tuned on("renderer.rt.cache_tile_mib", "16");
+      Rig rig;
+      REQUIRE_MESSAGE(rig.build(gpu.device, describe(tmp, false), traced_by(raster), true),
+                      rig.error);
+      REQUIRE(rig.scene.rt_cache_tiles().on());
+      REQUIRE((rig.scene.rt_cache_small_slots() != 0) == (small_most != 0));
+      const u32 slot = rig.scene.mesh_room().first_mesh;
+      CapturedFrame frame;
+      // The slab alone, twice: the second misses nothing and says what it occupies.
+      REQUIRE_MESSAGE(rig.shoot(frame), rig.error);
+      REQUIRE_MESSAGE(rig.shoot(frame), rig.error);
+      REQUIRE(rig.renderer.stats().rt.cache_misses == 0);
+      const u32 slab_alone = rig.renderer.stats().rt.cache_occupied;
+      // A drawn from the cache, until it is all resident.
+      REQUIRE_MESSAGE(rig.admit(0, 0), rig.error);
+      REQUIRE_MESSAGE(rig.hand_over(a_only), rig.error);
+      const u32 a_first = rig.scene.mesh_first_cluster(slot);
+      REQUIRE_MESSAGE(rig.shoot(frame), rig.error);
+      REQUIRE_MESSAGE(rig.shoot(frame), rig.error);
+      REQUIRE(rig.renderer.stats().rt.cache_misses == 0);
+      REQUIRE(rig.renderer.stats().rt.cache_occupied > slab_alone);
+      // A goes and B comes, with no frame between, and B is drawn at once.
+      REQUIRE_MESSAGE(rig.hand_over({}), rig.error);
+      REQUIRE_MESSAGE(rig.renderer.retire_mesh(slot, &rig.error), rig.error);
+      REQUIRE_MESSAGE(rig.admit(1, 0), rig.error);
+      REQUIRE_MESSAGE(rig.hand_over(b_only), rig.error);
+      REQUIRE(rig.scene.mesh_first_cluster(slot) == a_first);  // or the case says nothing
+      REQUIRE_MESSAGE(rig.shoot(frame), rig.error);
+      const Difference d = compare(b_picture, wanted, frame, rig);
+      MESSAGE("B in A's run: " << d.depth << " depths, " << d.color << " colours, " << d.ids
+                               << " ids over " << d.rock_pixels << " rock pixels, "
+                               << rig.renderer.stats().rt.cache_misses << " misses");
+      CHECK(d.rock_pixels > 500);
+      CHECK(d.depth == 0);
+      CHECK(d.color == 0);
+      CHECK(d.ids == 0);
+      CHECK(rig.renderer.stats().rt.cache_misses > 0);  // B was built, not found
+      // B goes and nothing comes: its slots are free again, by the count of a frame that missed
+      // nothing.
+      REQUIRE_MESSAGE(rig.hand_over({}), rig.error);
+      REQUIRE_MESSAGE(rig.renderer.retire_mesh(slot, &rig.error), rig.error);
+      REQUIRE_MESSAGE(rig.shoot(frame), rig.error);
+      CHECK(rig.renderer.stats().rt.cache_misses == 0);
+      CHECK(rig.renderer.stats().rt.cache_occupied == slab_alone);
+    }
+  }
 }

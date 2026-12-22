@@ -136,6 +136,10 @@ Vector<ScenePipeline> scene_pipeline_list(const ScenePipelineFacts& facts,
       add(out, records, "cache_assign_main");
       add(out, records, "cache_references_main");
     }
+    if (facts.rt_cache_tiles) {  // R434
+      add(out, "clas_cache_forget", "cache_forget_main");
+      add(out, "clas_cache_forget", "cache_bases_main");
+    }
   }
   if (facts.dynamic) {
     add(out, "pair_expand", "pair_expand_main");

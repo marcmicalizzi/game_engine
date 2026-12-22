@@ -3650,8 +3650,9 @@ void GpuScene::policy_count(const gfx::InstanceDesc& placed, bool add) noexcept 
   }
   if (rt_cache_slots_ != 0 && rt_instance_cached(placed)) {
     step(rt_cache_instances_, 1u);
-    step(rt_cache_pairs_, u64{data_->parts[placed.mesh].cluster_count});
+    step(rt_cache_pairs_, u64{part_of(placed.mesh).cluster_count});
   }
+  if (rt_cache_tiles_.on() && rt_instance_servable(placed)) rt_cache_tiles_.name(placed.mesh, add);
 }
 
 bool GpuScene::policy_counts_match() const noexcept {
@@ -3676,7 +3677,7 @@ bool GpuScene::policy_counts_match() const noexcept {
     }
     if (rt_cache_slots_ != 0 && rt_instance_cached(placed)) {
       ++cached;
-      cached_pairs += data_->parts[placed.mesh].cluster_count;
+      cached_pairs += part_of(placed.mesh).cluster_count;
     }
   }
   return field == flora_stats_.field_instances && nearest == flora_stats_.casters_nearest &&
@@ -6225,7 +6226,10 @@ bool GpuScene::create_rt_cache(std::string* error) {
     cached += count;
     ++rt_cache_meshes_;
   }
-  if (cached == 0 || cached * gfx::k_cluster_cache_forms > 0xfff00000u) {
+  // The clusters a tile's meshes may bring (R434): keys after the load's, and a cache of their own
+  // making where no mesh of the load is served. 0 without `renderer.rt.cache_tile_mib`.
+  const u64 tiles = plan_rt_cache_tiles(cached);
+  if (cached + tiles == 0 || (cached + tiles) * gfx::k_cluster_cache_forms > 0xfff00000u) {
     rt_cache_base_.clear();
     rt_cache_meshes_ = 0;
     return true;
@@ -6252,7 +6256,9 @@ bool GpuScene::create_rt_cache(std::string* error) {
   // Under bit 31 of a key (`k_cache_frame`, clas_records.slang), which marks a structure the frame
   // built in its own set.
   const u64 slot_ceiling = rt_cache_slots_tunable() != 0 ? rt_cache_slots_tunable() : 0x7fffffffu;
-  u64 slot_total = std::min<u64>({2 * cached + 1, ceiling, slot_ceiling});
+  const u64 asked = rt_cache_slots_asked(rt_cache_tile_mib_tunable(), cached,
+                                         rt_cache_tiles_.clusters(), one.structure_bytes);
+  u64 slot_total = std::min<u64>({asked, ceiling, slot_ceiling});
   // R268 (gpu_scene_rt_cache.cpp): the served clusters by size, said at load, and the small slot
   // class where `renderer.rt.cache_small_triangles` asks for one; `slot_total` is then the first's.
   if (!plan_rt_cache_classes(limits, one.structure_bytes, ceiling_bytes, slot_ceiling, slot_total,
@@ -6260,6 +6266,7 @@ bool GpuScene::create_rt_cache(std::string* error) {
     return false;
   }
   if (slot_total < 2) {
+    rt_cache_tiles_.clear();
     rt_cache_base_.clear();
     rt_cache_meshes_ = 0;
     return true;
@@ -6286,7 +6293,7 @@ bool GpuScene::create_rt_cache(std::string* error) {
   const u64 slot_bytes =
       classes == 2 ? rt_cache_small_offset_ + u64{rt_cache_small_slots_} * rt_cache_small_stride_
                    : u64{slot_count} * rt_cache_stride_;
-  const u64 keys = cached * gfx::k_cluster_cache_forms;
+  const u64 keys = (cached + tiles) * gfx::k_cluster_cache_forms;
   RtCacheBuffers& c = rt_cache_buffers;
   constexpr gfx::BufferUsage k_record_usage = k_address | gfx::BufferUsage::AccelerationBuildInput;
   constexpr gfx::BufferUsage k_structures = gfx::BufferUsage::AccelerationStorage |
@@ -6516,6 +6523,7 @@ void GpuScene::destroy_rt_cache() noexcept {
                                  &c.args, &c.slots, &c.references, &c.reference_keys})
     gfx::destroy_buffer(*device_, *b);
   rt_cache_base_.clear();
+  rt_cache_tiles_.clear();  // R434
   rt_cache_slots_ = rt_cache_meshes_ = rt_cache_clusters_ = rt_cache_instances_ = 0;
   rt_cache_pairs_ = 0;
   rt_cache_bytes_ = rt_cache_stride_ = rt_cache_scratch_bytes_ = 0;
@@ -6529,29 +6537,6 @@ void GpuScene::destroy_rt_cache() noexcept {
   rt_cache_ceiling_mib_ = 0;
   rt_reference_capacity_ = rt_reference_limit_ = 0;
   rt_bytes_per_reference_ = 0;
-}
-
-bool GpuScene::rt_instance_cached(const gfx::InstanceDesc& instance) const noexcept {
-  if (rt_cache_slots_ == 0 || instance.deform != gfx::k_invalid_deform) return false;
-  if ((instance.flags & gfx::k_instance_static_rt) != 0) return false;
-  // An untraced instance is served where its drawn entries are in the chain at all (R152).
-  if ((instance.flags & gfx::k_instance_untraced) != 0 && !rt_untraced_drawn_) return false;
-  return instance.mesh < rt_cache_base_.size() && rt_cache_base_[instance.mesh] != ~0u;
-}
-
-// **Whether a frame needs the cache at all** (`rt_cache_instances()`; R106): the instances it would
-// serve, over the instance table, whenever the table's deform words or flags change — at the
-// cache's creation and with `policy_counts`, which every change of the instances runs — and never
-// per frame. A dynamic scene's holes name the null mesh, past `rt_cache_base_`, and count as none.
-void GpuScene::count_rt_cache_instances() noexcept {
-  rt_cache_instances_ = 0;
-  rt_cache_pairs_ = 0;
-  if (rt_cache_slots_ == 0) return;
-  for (const gfx::InstanceDesc& instance : instance_table_) {
-    if (!rt_instance_cached(instance)) continue;
-    ++rt_cache_instances_;
-    rt_cache_pairs_ += data_->parts[instance.mesh].cluster_count;
-  }
 }
 
 // The cached instances' pairs in every view, from the count the instance table keeps as it changes

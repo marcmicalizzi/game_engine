@@ -541,6 +541,7 @@ bool GpuScene::admit_mesh(u32 mesh, const PlacementMeshData& data, std::string* 
   desc.first_cluster = static_cast<u32>(c0);
   desc.cluster_count = nc;
   pending_mesh_writes_.push_back(mesh);
+  admit_rt_cache_tile(mesh);  // R434: its clusters' keys, where the cache serves a tile's meshes
   if (mesh_material_base_.size() <= mesh) mesh_material_base_.resize(mesh + 1, 0u);
   mesh_material_base_[mesh] = static_cast<u32>(slot.materials.offset);
   slot.payload = total;
@@ -566,6 +567,7 @@ void GpuScene::retire_mesh(u32 mesh) noexcept {
   mesh_use_.payload_bytes -= slot.payload;
   --mesh_use_.meshes;
   ++mesh_use_.retired;
+  retire_rt_cache_tile(mesh);  // R434: while its part still says which clusters were its
   part = geometry::ClusterMeshPart{};
   part.first_cluster = mesh_cluster_base_;
   part.first_vertex = static_cast<u32>(mesh_vertex_base_);

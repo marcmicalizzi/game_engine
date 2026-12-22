@@ -6,6 +6,7 @@
 #include "resolve_classes.h"
 
 #include <domain/gfx/cluster_acceleration.h>
+#include <domain/gfx/cluster_cache_forget.h>
 #include <domain/gfx/cluster_cull.h>
 #include <domain/gfx/dispatch.h>
 #include <domain/gfx/gi_cache.h>
@@ -139,6 +140,14 @@ Vector<ScenePipelineDesc> describe_scene_pipelines(const ScenePipelineFacts& fac
                                 "cache_references_main"};
       for (u8 k = 0; k < 4; ++k)
         out.push_back(compute(Slot::cache, records, entries[k], params, k));
+    }
+    // R434: what a mesh that comes or goes with a tile does to the cache, only where one may.
+    if (facts.rt_cache_tiles) {
+      const u32 forget = sizeof(gfx::ClusterCacheForgetParams);
+      out.push_back(
+          compute(Slot::cache_forget, "clas_cache_forget", "cache_forget_main", forget, 0));
+      out.push_back(
+          compute(Slot::cache_forget, "clas_cache_forget", "cache_bases_main", forget, 1));
     }
   }
   // A streamed world's pair-table expansion.

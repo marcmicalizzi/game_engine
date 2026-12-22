@@ -1,3 +1,4 @@
+#include <domain/gfx/cluster_acceleration.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/rt_capacity.h>
 
@@ -129,6 +130,12 @@ tunables::Int rt_cache_small_triangles{
     "at most this many triangles (32, 48, 64 or 96) takes a slot the driver sizes "
     "for that most; 0 is one size, every slot the set's most (the rule before "
     "R268)"};
+tunables::Int rt_cache_tile_mib{
+    "renderer.rt.cache_tile_mib", 0, 0, 1 << 20,
+    "MiB of the cluster cache's slots a scene asks for the meshes that arrive "
+    "with its tiles, inside the cache's own ceiling (renderer.rt.cache_mib) and "
+    "never beside it; 0 is off: such a mesh's cluster structures are built every "
+    "frame it is drawn (R434; read when a scene is made)"};
 tunables::Int rt_reference_mib{"renderer.rt.reference_mib", k_default_rt_reference_mib, 1, 1 << 20,
                                "Most device memory the frame's references to the cluster cache "
                                "may take, in MiB; past it a frame drops whole instances"};
@@ -293,6 +300,25 @@ RtCacheClassPlan rt_cache_class_plan(u64 small_clusters, u64 large_clusters, u64
   plan.small_slots = static_cast<u32>(std::min<u64>(small, 0x7fffffffu));
   plan.large_slots = static_cast<u32>(std::min<u64>(large, 0x7fffffffu));
   return plan;
+}
+
+u32 rt_cache_tile_mib_tunable() noexcept { return static_cast<u32>(rt_cache_tile_mib.get()); }
+
+u32 rt_cache_tile_clusters(u32 tile_mib, u64 load_clusters, u32 room_clusters) noexcept {
+  if (tile_mib == 0) return 0;
+  // The bound `GpuScene::create_rt_cache` holds the load's own keys to.
+  const u64 keyed = load_clusters + room_clusters;
+  return keyed * gfx::k_cluster_cache_forms > 0xfff00000u ? 0u : room_clusters;
+}
+
+u64 rt_cache_tile_slots(u32 tile_mib, u32 tile_clusters, u64 slot_bytes) noexcept {
+  if (tile_mib == 0 || tile_clusters == 0 || slot_bytes == 0) return 0;
+  return std::min<u64>(u64{tile_mib} * 1024 * 1024 / slot_bytes, 2 * u64{tile_clusters});
+}
+
+u64 rt_cache_slots_asked(u32 tile_mib, u64 load_clusters, u32 tile_clusters,
+                         u64 slot_bytes) noexcept {
+  return 2 * load_clusters + 1 + rt_cache_tile_slots(tile_mib, tile_clusters, slot_bytes);
 }
 
 u32 rt_drop_bound(u32 wanted, u32 capacity, u32 limit, u32 references_wanted,

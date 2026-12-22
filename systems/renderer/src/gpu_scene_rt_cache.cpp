@@ -26,7 +26,7 @@ bool GpuScene::plan_rt_cache_classes(const gfx::ClusterSetLimits& limits, u64 la
   u64 small = 0;
   u64 large = 0;
   const Vector<geometry::ClusterDesc>& lod_clusters = data.lod.mesh.clusters;
-  for (u32 m = 0; m < rt_cache_base_.size(); ++m) {
+  for (u32 m = 0; m < data.parts.size(); ++m) {  // the load's: a tile's have none yet (R434)
     if (rt_cache_base_[m] == ~0u) continue;
     const geometry::ClusterMeshPart& part = data.parts[m];
     for (u32 c = 0; c < part.cluster_count; ++c) {
@@ -70,8 +70,14 @@ bool GpuScene::plan_rt_cache_classes(const gfx::ClusterSetLimits& limits, u64 la
     if (error != nullptr) *error = "the driver gave no size for the cache's small slot class";
     return false;
   }
-  const RtCacheClassPlan plan = rt_cache_class_plan(small, large, one.structure_bytes, large_bytes,
-                                                    ceiling_bytes, slot_ceiling);
+  // R434: a tile's clusters are not known by size until they come, so the slots asked for them are
+  // divided as the load's clusters are (both forms of a cluster to a cluster here); 0 when off.
+  const u64 tile_clusters =
+      rt_cache_tile_slots(rt_cache_tile_mib_tunable(), rt_cache_tiles_.clusters(), large_bytes) / 2;
+  const u64 tile_small = tile_clusters * small / (small + large);
+  const RtCacheClassPlan plan =
+      rt_cache_class_plan(small + tile_small, large + (tile_clusters - tile_small),
+                          one.structure_bytes, large_bytes, ceiling_bytes, slot_ceiling);
   if (plan.small_slots < 2 || plan.large_slots < 2) return true;  // one class after all
   small_limits.max_clusters = plan.small_slots;
   gfx::ClusterExplicitSizes sizes;
@@ -99,6 +105,85 @@ u64 GpuScene::rt_cache_small_tables_address(u32 slot) const noexcept {
   if (rt_cache_small_slots_ == 0 || c.tables.address == 0) return 0;
   const u32 copy = slot % k_rt_cache_table_copies;
   return c.tables.address + u64{k_rt_cache_table_copies + copy} * sizeof(gfx::ClusterCacheTables);
+}
+
+bool GpuScene::rt_instance_servable(const gfx::InstanceDesc& instance) const noexcept {
+  if (rt_cache_slots_ == 0 || instance.deform != gfx::k_invalid_deform) return false;
+  if ((instance.flags & gfx::k_instance_static_rt) != 0) return false;
+  // An untraced instance is served where its drawn entries are in the chain at all (R152).
+  return (instance.flags & gfx::k_instance_untraced) == 0 || rt_untraced_drawn_;
+}
+
+bool GpuScene::rt_instance_cached(const gfx::InstanceDesc& instance) const noexcept {
+  return rt_instance_servable(instance) && instance.mesh < rt_cache_base_.size() &&
+         rt_cache_base_[instance.mesh] != ~0u;
+}
+
+// **Whether a frame needs the cache at all** (`rt_cache_instances()`; R106): the instances it would
+// serve, over the instance table, whenever the table's deform words or flags change — at the
+// cache's creation and with `policy_counts`, which every change of the instances runs — and never
+// per frame. A dynamic scene's holes name the null mesh, past `rt_cache_base_`, and count as none.
+void GpuScene::count_rt_cache_instances() noexcept {
+  rt_cache_instances_ = 0;
+  rt_cache_pairs_ = 0;
+  rt_cache_tiles_.forget_names();
+  if (rt_cache_slots_ == 0) return;
+  const bool tiles = rt_cache_tiles_.on();
+  for (const gfx::InstanceDesc& instance : instance_table_) {
+    if (!rt_instance_servable(instance)) continue;
+    if (tiles) rt_cache_tiles_.name(instance.mesh, true);
+    if (!rt_instance_cached(instance)) continue;
+    ++rt_cache_instances_;
+    rt_cache_pairs_ += part_of(instance.mesh).cluster_count;
+  }
+}
+
+// ---- a tile's meshes (R434; rt_cache_tiles.h; renderer.md, "A tile's mesh in the cache") ----
+
+// The mesh room's arena keyed after the load's clusters, and the table of bases grown to the
+// room's meshes, each unserved until a mesh comes. With the switch off nothing here is made, and
+// the cache's buffers are the sizes the load's meshes alone give them.
+u64 GpuScene::plan_rt_cache_tiles(u64 load_clusters) {
+  rt_cache_tiles_.clear();
+  const u32 clusters_keyed =
+      rt_cache_tile_clusters(rt_cache_tile_mib_tunable(), load_clusters, mesh_room_.clusters);
+  if (clusters_keyed == 0 || mesh_room_.slots == 0) return 0;
+  RtCacheTiles::Room room;
+  room.first_mesh = mesh_room_.first_mesh;
+  room.slots = mesh_room_.slots;
+  room.first_cluster = mesh_cluster_base_;
+  room.clusters = clusters_keyed;
+  rt_cache_tiles_.lay_out(room, static_cast<u32>(load_clusters));
+  rt_cache_base_.resize(room.first_mesh + room.slots, ~0u);
+  ENGINE_LOG_INFO(log_renderer, "cluster structure cache for tiles",
+                  log::field("asked_mib", rt_cache_tile_mib_tunable()),
+                  log::field("mesh_slots", room.slots), log::field("clusters", clusters_keyed),
+                  log::field("load_clusters", load_clusters));
+  return clusters_keyed;
+}
+
+// An instance may name the slot before its mesh is in and after it has gone, so the counts step by
+// the instances that name it when the mesh does, and by the instance when it does
+// (`policy_count`): either order gives what a recount finds.
+void GpuScene::admit_rt_cache_tile(u32 mesh) noexcept {
+  if (!rt_cache_tiles_.on()) return;
+  const geometry::ClusterMeshPart& part = part_of(mesh);
+  const u32 base = rt_cache_tiles_.admit(mesh, part.first_cluster, part.cluster_count);
+  rt_cache_base_[mesh] = base;
+  if (base == ~0u) return;  // no cluster, or more than a cached mesh may have
+  const u32 named = rt_cache_tiles_.named(mesh);
+  rt_cache_instances_ += named;
+  rt_cache_pairs_ += u64{named} * part.cluster_count;
+}
+
+void GpuScene::retire_rt_cache_tile(u32 mesh) noexcept {
+  if (!rt_cache_tiles_.on() || rt_cache_base_[mesh] == ~0u) return;
+  const geometry::ClusterMeshPart& part = part_of(mesh);
+  const u32 named = rt_cache_tiles_.named(mesh);
+  rt_cache_instances_ -= named;
+  rt_cache_pairs_ -= u64{named} * part.cluster_count;
+  rt_cache_base_[mesh] = ~0u;
+  rt_cache_tiles_.retire(mesh, part.first_cluster, part.cluster_count);
 }
 
 }  // namespace engine::renderer

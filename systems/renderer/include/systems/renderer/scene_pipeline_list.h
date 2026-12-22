@@ -50,6 +50,8 @@ struct ScenePipelineFacts {
   bool dynamic = false;      // instances that come and go (`GpuScene::dynamic`)
   bool trail = false;        // the walker's trail (`GpuScene::trail().on()`, W222)
   bool rt_cache = false;     // the resident cluster structure cache (`GpuScene::rt_cache`)
+  // ... and keys in it for a tile's meshes (`GpuScene::rt_cache_tiles().on()`, R434).
+  bool rt_cache_tiles = false;
   bool sky = false;          // a sky the scene names (`SkyPass::active`)
   bool sky_adapted = false;  // that sky asks for the eye's adaptation (`SkyExposure::Adapted`)
   bool sky_glow = false;     // that sky declares a lit region's glow (`SkyPass::has_glow`, W350)

@@ -263,6 +263,23 @@ struct RtCacheClassPlan {
 RtCacheClassPlan rt_cache_class_plan(u64 small_clusters, u64 large_clusters, u64 small_bytes,
                                      u64 large_bytes, u64 ceiling_bytes, u64 slot_ceiling) noexcept;
 
+// **The cache for a tile's meshes** (renderer.md, "A tile's mesh in the cache"; roadmap R434;
+// rt_cache_tiles.h). `renderer.rt.cache_tile_mib` (0, off): MiB of slots a scene asks for the
+// meshes that arrive with its tiles, inside the cache's ceiling and never beside it. The three
+// below are its arithmetic, and at 0 each gives the cache its size before R434:
+// - the clusters of the mesh room's arena that get keys after the load's `load_clusters`: all of
+//   them, or none where the switch is off, there is no room, or the keys of both would pass the
+//   most a cache may have (0xfff00000, under the marks a key's word can hold);
+// - the slots asked for them: what the MiB buys at `slot_bytes`, never more than both forms of
+//   every cluster of the arena;
+// - every slot asked: the load's (both forms and the inactive slot 0) and the tiles', which the
+//   caller holds to the ceiling.
+u32 rt_cache_tile_mib_tunable() noexcept;
+u32 rt_cache_tile_clusters(u32 tile_mib, u64 load_clusters, u32 room_clusters) noexcept;
+u64 rt_cache_tile_slots(u32 tile_mib, u32 tile_clusters, u64 slot_bytes) noexcept;
+u64 rt_cache_slots_asked(u32 tile_mib, u64 load_clusters, u32 tile_clusters,
+                         u64 slot_bytes) noexcept;
+
 // **The first capacity, from what the scene knows** (renderer.md, "The ray tracing chain's
 // memory"). Before any frame has said what it builds, the chain is sized for `estimate` — every
 // pair a frame could build, which is the scene's pairs less the static forms' (they are built once,

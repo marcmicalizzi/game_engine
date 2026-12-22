@@ -54,6 +54,7 @@ enum class ScenePipelineSlot : u8 {
   record_kept,
   record_emit,
   cache,
+  cache_forget,  // R434: index 0 empties a retired mesh's keys, 1 writes the bases
   pair_expand,
   pair_shift,
   pair_expand_runs,

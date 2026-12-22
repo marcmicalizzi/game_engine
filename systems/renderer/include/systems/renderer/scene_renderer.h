@@ -1461,6 +1461,7 @@ class SceneRenderer {
     gfx::ComputePipeline record_kept[2];
     gfx::ComputePipeline record_emit[2];
     gfx::ComputePipeline cache[4];         // the cluster cache's scan, evict, assign, references
+    gfx::ComputePipeline cache_forget[2];  // clas_cache_forget.slang (R434): the keys, the bases
     gfx::ComputePipeline tlas_references;  // tlas_references.slang: the BLAS addresses in
     // tlas_references.slang, `blas_compact_main` (R143): the bottom-level records of the instances
     // that reference anything, which the build reads.
@@ -1672,6 +1673,14 @@ class SceneRenderer {
   void add_drawn_only_pass(gfx::RenderGraph& graph, const DrawnOnlyInputs& in);
   // The module's embedded SPIR-V into the library; nothing is loaded until a pipeline names it.
   void add_drawn_only_shader();
+  // **The keys of a mesh that went with its tile, emptied** (R434; renderer.md, "A tile's mesh in
+  // the cache"; src/scene_renderer_cache_forget.cpp). One pass, "cache forget", on a frame that
+  // follows an admission or a retirement (`RtCacheTiles::hand`), recorded where the cache's
+  // buffers are imported, so before the terrain upload and every reader of a key; no pass on any
+  // other frame. Returns the graph's handle of the bases it wrote, for the passes that read them,
+  // or an invalid one.
+  gfx::RgBuffer cache_forget(gfx::RgBuffer keys, gfx::RgBuffer owners, gfx::RgBuffer scratch);
+  void add_cache_forget_shader();
   bool drawn_only_refused_logged_ = false;  // a frame was refused the switch, said once
   // **The water's reflection in a pass of its own** (R380; src/scene_renderer_water_reflect.cpp).
   // `latch_water_reflect_pass` reads `renderer.water.reflect_pass` once, at the creation and after

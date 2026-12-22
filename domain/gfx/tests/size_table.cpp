@@ -4,6 +4,7 @@
 // every shader that reads it.
 #include <core/base/size_table.h>
 #include <domain/gfx/cluster_acceleration.h>
+#include <domain/gfx/cluster_cache_forget.h>
 #include <domain/gfx/cluster_cull.h>
 #include <domain/gfx/commands.h>
 #include <domain/gfx/crown_prior.h>
@@ -179,6 +180,9 @@ ENGINE_EXPECT_SIZE(128, 8, gfx::TlasReferenceParams);
 // clas_chunks.slang's push block: the frame's built count, the chunks' counts, and how the
 // capacity is cut into chunks (renderer.md, "The frame's set stands in chunks", R152).
 ENGINE_EXPECT_SIZE(32, 8, gfx::ClusterChunkParams);
+// clas_cache_forget.slang's push block, both entries': the cache's four tables, a run of keys, and
+// eight words of the bases (renderer.md, "A tile's mesh in the cache", R434).
+ENGINE_EXPECT_SIZE(128, 8, gfx::ClusterCacheForgetParams);
 
 // 416, not 400: geometry streaming appended the address of its own block plus the two counts that
 // bound every index the shader writes — the page table's length and the request buffer's capacity

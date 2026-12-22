@@ -709,6 +709,8 @@ void SceneRenderer::Pipelines::destroy(const gfx::Device& device) noexcept {
   }
   for (gfx::ComputePipeline& pass : cache)
     gfx::destroy_compute_pipeline(device, pass);
+  for (gfx::ComputePipeline& pass : cache_forget)
+    gfx::destroy_compute_pipeline(device, pass);
   gfx::destroy_compute_pipeline(device, tlas_references);
   gfx::destroy_compute_pipeline(device, blas_compact);
   gfx::destroy_compute_pipeline(device, clas_chunks);
@@ -1231,6 +1233,7 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
                         shaders::k_opacity_micromap_bake_spirv_size);
   add_drawn_only_shader();  // R226's module, loaded only under its switch
   add_water_reflect_shaders();  // R380's four, one of them loaded only under its switch
+  add_cache_forget_shader();
   const std::string manifest = resolve_manifest_path(desc.shader_manifest);
   if (!manifest.empty()) {
     ENGINE_STARTUP_STAGE_DETAIL("shader manifest", manifest);
@@ -2011,6 +2014,7 @@ SceneRenderer::PipelineSlotRef SceneRenderer::slot_in(Pipelines& p, ScenePipelin
     case ScenePipelineSlot::record_kept: out.compute = &p.record_kept[v]; break;
     case ScenePipelineSlot::record_emit: out.compute = &p.record_emit[v]; break;
     case ScenePipelineSlot::cache: out.compute = &p.cache[index]; break;
+    case ScenePipelineSlot::cache_forget: out.compute = &p.cache_forget[v]; break;
     case ScenePipelineSlot::pair_expand: out.compute = &p.pair_expand; break;
     case ScenePipelineSlot::pair_shift: out.compute = &p.pair_shift; break;
     case ScenePipelineSlot::pair_expand_runs: out.compute = &p.pair_expand_runs; break;
@@ -2652,6 +2656,7 @@ ScenePipelineFacts SceneRenderer::pipeline_facts() const {
   facts.dynamic = scene_->dynamic();
   facts.trail = scene_->trail().on();
   facts.rt_cache = scene_->rt_cache();
+  facts.rt_cache_tiles = scene_->rt_cache_tiles().on();  // R434
   facts.sky = sky_.active();
   facts.sky_adapted = sky_.active() && sky_.entry().exposure == scene::SkyExposure::Adapted;
   facts.sky_glow = sky_.active() && sky_.has_glow();
@@ -3762,6 +3767,8 @@ u64 SceneRenderer::submit_recorded(const FrameDesc& frame, std::string* error) {
   if (value != 0) scene_->trail().committed();  // else its rows are taken again (R423)
   if (value != 0) commit_frame_steps(slot, frame.frame_index, value);  // accepted (frame_step.h)
   if (value == 0) sky_.forget_frame_tables();  // R284: refused, so its sky tables never ran
+  // R434: the frame did what a tile's meshes asked of the cache's keys; until one has, it is asked.
+  if (value != 0 && rt_cache_recording_) scene_->rt_cache_tiles().commit();
   if (slot < slot_frame_.size()) {
     slot_frame_[slot] = frame.frame_index;
     slot_submission_[slot] = submitted_;
@@ -6042,6 +6049,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     rt.cache_references = import_chain("cache references", c.references);
     rt.cache_reference_keys = import_chain("cache reference keys", c.reference_keys);
     rt.cache_args = import_chain("cache args", c.args);
+    add_scene_read(cache_forget(rt.cache_keys, rt.cache_owners, rt.cache_scratch), k_read_always);
   }
   if (rt_chain) {
     rt.records = import_chain("clas records", scene.records);

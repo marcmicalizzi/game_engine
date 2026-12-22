@@ -51,6 +51,7 @@
 #include <systems/renderer/pair_account.h>
 #include <systems/renderer/place_bytes.h>
 #include <systems/renderer/reflect_far.h>
+#include <systems/renderer/rt_cache_tiles.h>
 #include <systems/renderer/rt_capacity.h>
 #include <systems/renderer/rt_step.h>
 #include <systems/renderer/scene.h>
@@ -979,6 +980,10 @@ class GpuScene {
   u32 next_rt_cache_frame() noexcept { return ++rt_cache_frame_; }
   // Whether `instance`'s structures come from the cache: the records pass's `instance_cached`.
   bool rt_instance_cached(const gfx::InstanceDesc& instance) const noexcept;
+  // R434 (rt_cache_tiles.h): the keys for the meshes that arrive with a tile, off without
+  // `renderer.rt.cache_tile_mib`; a frame's "cache forget" pass does what its `hand` lists.
+  RtCacheTiles& rt_cache_tiles() noexcept { return rt_cache_tiles_; }
+  const RtCacheTiles& rt_cache_tiles() const noexcept { return rt_cache_tiles_; }
   u32 rt_reference_capacity() const noexcept { return rt_reference_capacity_; }
   u32 rt_reference_limit() const noexcept { return rt_reference_limit_; }
   u64 rt_bytes_per_reference() const noexcept { return rt_bytes_per_reference_; }
@@ -1654,9 +1659,9 @@ class GpuScene {
   //
   // **What does not arrive** (said on the page): coverage errors, a motion contract (it is rigid),
   // an alpha-tested mesh's entry in the shadow proxy's table and its micromaps, cluster templates,
-  // static structures and the resident cluster cache (the chain builds it per frame, as it builds
-  // any mesh that has neither). A paged scene (`streamed()`) has no room: its payload is a page
-  // pool, and a mesh that arrives would have to arrive as pages.
+  // static structures and, without `renderer.rt.cache_tile_mib` (R434), the resident cluster cache
+  // (the chain builds it per frame, as it builds any mesh that has neither). A paged scene
+  // (`streamed()`) has no room: its payload is a page pool, and a mesh would arrive as pages.
   struct MeshRoom {
     u32 first_mesh = 0;     // the scene mesh of slot 0; slot s is mesh `first_mesh + s`
     u32 slots = 0;          // meshes at once
@@ -2860,6 +2865,14 @@ class GpuScene {
   bool plan_rt_cache_classes(const gfx::ClusterSetLimits& limits, u64 large_bytes,
                              u64 ceiling_bytes, u64 slot_ceiling, u64& first_slots,
                              std::string* error);
+  // R434 (gpu_scene_rt_cache.cpp): the clusters of the mesh room that get keys after the load's, 0
+  // with the switch off; the room's meshes as they come and go; the tests of `rt_instance_cached`
+  // but the mesh's.
+  RtCacheTiles rt_cache_tiles_;
+  u64 plan_rt_cache_tiles(u64 load_clusters);
+  void admit_rt_cache_tile(u32 mesh) noexcept;
+  void retire_rt_cache_tile(u32 mesh) noexcept;
+  bool rt_instance_servable(const gfx::InstanceDesc& instance) const noexcept;
   u32 rt_cache_ceiling_mib_ = 0;  // rt_cache_ceiling_mib()
   RtBudgetSource rt_cache_ceiling_source_ = RtBudgetSource::Device;
   u32 rt_cache_frame_ = 0;

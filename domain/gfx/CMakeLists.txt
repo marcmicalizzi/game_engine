@@ -39,6 +39,8 @@ engine_shaders(NAME gfx SOURCES shaders/cluster_mesh.slang shaders/cluster_cull.
                              shaders/sky_luts.slang shaders/tlas_references.slang
                              # R152: each chunk of the frame's cluster set's count.
                              shaders/clas_chunks.slang
+                             # R434: the cluster cache's keys a retired mesh leaves, emptied.
+                             shaders/clas_cache_forget.slang
                              shaders/overlay.slang shaders/alpha_coverage.slang
                              shaders/opacity_micromap_bake.slang
                LARGE_FUNCTION_SOURCES
