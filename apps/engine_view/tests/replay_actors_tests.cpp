@@ -34,9 +34,13 @@
 #include <bit>
 #include <cmath>
 #include <filesystem>
+#include <initializer_list>
 #include <memory>
 #include <span>
 #include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
 #include <vector>
 
 using namespace engine;
@@ -511,7 +515,7 @@ TEST_CASE(
 
   // The bar in each mark's id buffer, against its circle. A frame draws an actor where the ticks of
   // the frame before left it (apps.md, "Actors"), so the place is that of the last tick before the
-  // mark's frame. Eight pixels: the bar is a metre wide, 12 to 27 pixels across at these places,
+  // mark's frame. Eight pixels: the bar is a metre wide, 11 to 27 pixels across at these places,
   // and the bend and the slant's nearer end pull the foot's rows a little to one side.
   const f64 end_column = column_at(k_ticks, header.fov_y);
   for (const u64 tick : k_marks) {
@@ -562,13 +566,18 @@ TEST_CASE(
   const Run plain = replayed({"--capture", tmp.file("run.png"), "--capture-every", "50"});
   REQUIRE_MESSAGE(plain.exit_code == 0, plain.output);
   const std::string plain_last = bytes_of(tmp.file("run.png"));
-  const bool is_frame =
-      bytes_of(mark_file("frames", 198, ".png")) == bytes_of(tmp.file("run-00049.png"));
+  const std::string run_frame = bytes_of(tmp.file("run-00049.png"));
+  const bool is_frame = bytes_of(mark_file("frames", 198, ".png")) == run_frame;
+  // Whether the check above can tell the two answers apart here: the default's own draw is another
+  // frame of the history, so its bytes should not be the run's.
+  const bool own_is_frame = bytes_of(mark_file("first", 198, ".png")) == run_frame;
   const bool undisturbed = bytes_of(tmp.file("frames.png")) == plain_last;
   if (!is_frame || !undisturbed) tmp.keep();
   CHECK_MESSAGE(is_frame, "the mark is not the run's frame of its tick; kept in " << tmp.path());
   CHECK_MESSAGE(undisturbed, "the marks changed the run's last picture; kept in " << tmp.path());
   MESSAGE("with the default, the draw of its own at 198 "
-          << (first_last == plain_last ? "left" : "changed") << " the run's last picture");
+          << (first_last == plain_last ? "left" : "changed") << " the run's last picture and "
+          << (own_is_frame ? "is the run's frame byte for byte: the tunable's check tells nothing"
+                           : "is not the run's frame"));
 }
 #endif

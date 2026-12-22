@@ -13,8 +13,9 @@
 //     histories take it in, and the replay from there on is not the run without the mark.
 //   - **the frame that ran its tick** (`view.replay.marks_as_frames`), read back as the first kind
 //     is: up to three ticks late (12.5 ms), with the motion the run's frame had, and nothing drawn
-//     that the run did not draw. This is what a defect that lives in the history needs — a trail
-//     behind an animal whose clip changed is only there in the frame the run drew.
+//     that the run did not draw (but for the normals channel, which is a frame of its own). This is
+//     what a defect that lives in the history needs — a trail behind an animal whose clip changed
+//     is only there in the frame the run drew.
 
 #include "fly_camera.h"
 
