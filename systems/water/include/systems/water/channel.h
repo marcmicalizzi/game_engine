@@ -249,7 +249,7 @@ inline constexpr f64 k_channel_flume_froude_from = 0.30;   // the surface's: no 
 inline constexpr f64 k_channel_flume_froude_full = 0.41;   // the surface's: the whole slope
 inline constexpr f64 k_channel_flume_froude_last = 0.68;   // the surface's: the table's end
 inline constexpr f64 k_channel_flume_slope = 0.048;        // the whole surface's rms slope
-inline constexpr f64 k_channel_flume_standing = 0.47;      // the variance's share that stands
+inline constexpr f64 k_channel_flume_standing = 0.47;      // the share drawn standing: a choice
 // The uniform current whose stationary wave is drawn: 0.95 of the surface's speed to the table's
 // end, easing to the mean by the Froude number the standing waves' window opens at.
 f64 channel_wave_speed(f64 mean, f64 depth_m) noexcept;

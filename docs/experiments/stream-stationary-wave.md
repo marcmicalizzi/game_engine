@@ -40,11 +40,11 @@ Dolcetti, Horoshenkov, Krynkin and Tait 2016, thirteen flows in a flume 12.6 m b
 
 **What is drawn.** The height is the larger of W172's and a floor of the flume's standing part (`water_channel_flume_height`). The larger and not the sum: the flume's surface was measured over a bed of its own, which the 0.048 already holds.
 
-- **The standing part is 0.47 of the slope's variance**: about 0.75 of it is at k₀, and by the companion paper's spread of directions 0.63 of that lies within 30° of the flow. A wave at an angle to the flow does not stand, so only these are drawn standing. **Where to cut the angle is the engine's choice.** The floor's rms slope is 0.033, a peak of 0.047.
+- **The standing part is 0.47 of the slope's variance**: the companion paper's 81 to 87 % are of the height's variance, which with the 3 to 9 % above is 0.68 to 0.81 of the slope's at k₀, 0.75 taken; and by its spread of directions 0.63 of that lies within 30° of straight up the flow. A wave at an angle to the flow does not stand, so only these are drawn standing. **Where to cut the angle is the engine's choice.** The floor's rms slope is 0.033, a peak of 0.047.
 - **Where it stands**: the fade W172 has over the least phase speed, at the wave's own current, times a rise from F_s 0.30 to 0.41. Run 1 then has none and run 4 0.98 of it, as measured. No flow was measured between those two Froude numbers at a speed over the cut, so **the rise between them is the engine's own**.
 - **Past the table** — over 10 cm of water, past F_s 0.68, over any other bed — the 0.048 is held, **the engine's own**.
 
-**One variance.** What is left of 0.048² after the drawn wave goes to the lobe (`water_channel_flume_lobe`), and none where the bed's own wave is the steeper. It is folded as a slope variance, alpha² plus σ² (`water_roughness`), and so is the drawn wave's as distance takes it: near and far carry the same. W172's fold adds the faded wave's rms slope to the *roughness*, whose square is alpha, so a riffle's 0.085 far away became an alpha of about 0.02 and not 0.085; with the switch off that is as it was.
+**One variance.** What is left of 0.048² after the drawn wave goes to the lobe (`water_channel_flume_lobe`), and none where the bed's own wave is the steeper. It is folded as a slope variance, alpha² plus σ² (`water_roughness`), and so is the drawn wave's as distance takes it: near and far carry the same. W172's fold adds the faded wave's rms slope to the *roughness*, whose square is alpha: a riffle 0.10 m deep, of roughness 0.12 (a stream's default 0.08 and the rapids' 0.04), goes far away to 0.205, an alpha of 0.042, where its 0.085 as a variance makes the alpha 0.086 and the roughness 0.29. With the switch off that is as it was.
 
 **Traded for the budget.** The moving half of the surface is in the lobe and not drawn moving: the real one shimmers, and the drawn pattern stands. That keeps the term at W172's two noise lookups a pixel.
 
@@ -57,11 +57,11 @@ A bed of 5 cm rms over 10 cm, W172's worked table's:
 | riffle, 0.10 m at 0.8 m/s | 0.47, 0.47 m | 0.120, 0.120 | none |
 | slower riffle, 0.12 m at 0.67 m/s | 0.29, 0.35 m | 0.120, 0.120 | none |
 | run, 0.25 m at 0.6 m/s | 0.23, 0.28 m | 0.010, 0.047 | 0.035 |
-| deep run, 0.50 m at 1.0 m/s | 0.64, 0.79 m | 0.011, 0.047 | 0.035 |
-| slow deep reach, 0.25 m at 0.47 m/s | 0.14, 0.17 m | 0.0004, 0.021 | 0.016 |
+| deep run, 0.50 m at 1.0 m/s | 0.64, 0.79 m | 0.018, 0.047 | 0.035 |
+| slow deep reach, 0.25 m at 0.47 m/s | 0.14, 0.17 m | 0.0006, 0.021 | 0.016 |
 | pool, 0.6 m at 0.15 m/s | none | none | none |
 
-So the runs lose their mirror; a riffle near by keeps its height, with a longer wave under a Froude number of 0.8, and is rougher far away; a pool does not change. A mirror of roughness 0.05 takes the run's 0.035 as a roughness of about 0.19.
+So the runs lose their mirror; a riffle near by keeps its height, with a longer wave under a Froude number of 0.8, and is rougher far away; a pool does not change. The run's roughness at a stream's default 0.08, 0.13 with the rapids' part, becomes 0.20 near and 0.225 far (today 0.13 and 0.135).
 
 ## Where each number comes from
 

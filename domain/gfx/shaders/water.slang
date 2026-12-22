@@ -2809,7 +2809,8 @@ static const float k_channel_flume_froude_end = 0.68 / k_channel_surface_factor;
 // The surface's Froude numbers between which the waves appear: none at 0.30, whole at 0.41.
 static const float k_channel_flume_froude_from = 0.30;
 static const float k_channel_flume_froude_full = 0.41;
-// The surface's whole rms slope, and the share of its variance that stands along the flow.
+// The surface's whole rms slope, and the share of its variance drawn standing: what lies within 30
+// degrees of straight up the flow, an angle that is the engine's choice (the page).
 static const float k_channel_flume_slope = 0.048;
 static const float k_channel_flume_standing = 0.47;
 
@@ -2881,7 +2882,8 @@ float water_channel_clast_lattice(float2 p, float level, uint seed) {
 // the wave's, (a k)^2 / 2: the layers are weighted for an incoherent sum and the envelope divided
 // by its own rms. A layer finer than twice the footprint fades by `keep` and 1 - keep^2 of its
 // mean square is added to `lost`, which the roughness takes, so far water carries the near
-// relief's slope variance. `weight` scales it all.
+// relief's slope variance. With W387's switch on, `lost` also takes the flume's variance the drawn
+// wave does not have (`water_channel_flume_lobe`), at every distance. `weight` scales it all.
 float2 water_channel_clast_relief(float2 p, float3 gradient, float tau, float bed_sigma,
                                   float bed_grain, float depth, float speed, float section_speed,
                                   float weight, float footprint, uint seed, inout float lost) {
