@@ -426,6 +426,109 @@ TEST_CASE("tile meshes: the room's refusal withholds the farthest tiles, whichev
   CHECK(told.violations == 0);
 }
 
+namespace {
+
+// A room of three rocks (`most`) that is only fragmented: what the scene answers when it is asked
+// for a run (R222), and with `made` its room holds every rock from then on.
+struct Fragmented : Recorder {
+  renderer::MeshRun answer = renderer::MeshRun::none;
+  u32 asks = 0;
+  static renderer::MeshRun make_run(void* context, u32 mesh_clusters, u32, u64, u64) {
+    auto* self = static_cast<Fragmented*>(static_cast<Recorder*>(context));
+    ++self->asks;
+    if (mesh_clusters == 0) ++self->violations;
+    if (self->answer == renderer::MeshRun::made) self->most = ~0u;
+    return self->answer;
+  }
+  TileMeshSink sink_that_moves() {
+    TileMeshSink with = sink();
+    with.make_run = &Fragmented::make_run;
+    return with;
+  }
+};
+
+}  // namespace
+
+// R222 (world.md, "A run is made before a tile yields"): a mesh the room refuses asks for a run
+// before anything a farther tile draws is given up; one that is made lets it in at that commit; one
+// under way is waited for, with nothing withheld, built again or yielded, for so many commits and no
+// more; and a whole commit, which settles the scene, waits for none.
+TEST_CASE("tile meshes: a run is made before a farther tile yields, and waited for a while") {
+  test::TempDir tmp{"engine_world_tile_meshes_run"};
+  const renderer::SceneData scene = scene_of(tmp, R"({"reach":6,"n":10})");
+  PlacementTilesConfig config;
+  config.ring_count = 1;
+  std::string error;
+  {
+    Fragmented told;
+    told.most = 3;
+    told.answer = renderer::MeshRun::made;
+    PlacementTiles placements;
+    REQUIRE_MESSAGE(placements.create(scene, config, &error), error);
+    placements.set_meshes(room(32, 1u << 20, 0), told.sink_that_moves());
+    placements.set_run_sink(&Recorder::runs, &told);
+    World world(ring(1.5f));  // nine tiles round the observer
+    add_scene_consumers(world, nullptr, &placements);
+    step(world, placements, at(0, 0), 0);
+    CHECK(told.held.size() == 9);
+    CHECK(told.asks == 1);  // of the fourth rock; the rest had room
+    CHECK(placements.meshes().stats().runs_made == 1);
+    CHECK(placements.meshes().stats().run_waits == 0);
+    CHECK(placements.meshes().stats().rebuilds == 0);
+    CHECK(placements.stats().mesh_starved == 0);
+    CHECK(placements.stats().mesh_yielded == 0);
+    CHECK(told.violations == 0);
+  }
+  {
+    Fragmented told;
+    told.most = 3;
+    told.answer = renderer::MeshRun::moving;
+    PlacementTiles placements;
+    REQUIRE_MESSAGE(placements.create(scene, config, &error), error);
+    placements.set_meshes(room(32, 1u << 20, 0), told.sink_that_moves());
+    placements.set_run_sink(&Recorder::runs, &told);
+    World world(ring(1.5f));
+    add_scene_consumers(world, nullptr, &placements);
+    const TileMeshStats& s = placements.meshes().stats();
+    u32 waited = 0;  // commits a rock waited and nothing was withheld or given up
+    u64 tick = 0;
+    for (; tick < 400 && placements.stats().mesh_starved == 0; ++tick) {
+      const u64 before = s.run_waits;
+      step(world, placements, at(0, 0), tick, 64);
+      if (placements.stats().mesh_starved != 0) break;
+      CHECK(placements.stats().mesh_yielded == 0);
+      CHECK(s.shelved == 0);
+      CHECK(told.retirements == 0);
+      waited += s.run_waits != before ? 1u : 0u;
+    }
+    MESSAGE(waited << " commits waited for a run, " << s.run_waits << " counted, "
+                   << told.asks << " asked");
+    CHECK(waited >= TileMeshes::k_run_waits);
+    // The wait ran out: the room's refusal withholds, as it does with no run to make.
+    CHECK(placements.stats().mesh_starved > 0);
+    CHECK(told.held.size() == 3);
+    CHECK(s.runs_made == 0);
+    CHECK(told.violations == 0);
+  }
+  {
+    // A whole commit waits for nothing: the farthest are withheld in it.
+    Fragmented told;
+    told.most = 3;
+    told.answer = renderer::MeshRun::moving;
+    PlacementTiles placements;
+    REQUIRE_MESSAGE(placements.create(scene, config, &error), error);
+    placements.set_meshes(room(32, 1u << 20, 0), told.sink_that_moves());
+    placements.set_run_sink(&Recorder::runs, &told);
+    World world(ring(1.5f));
+    add_scene_consumers(world, nullptr, &placements);
+    step(world, placements, at(0, 0), 0);
+    CHECK(told.held.size() == 3);
+    CHECK(placements.stats().mesh_starved >= 5);
+    CHECK(placements.meshes().stats().run_waits == 0);
+    CHECK(told.violations == 0);
+  }
+}
+
 // W51-5 (world.md, "A withheld mesh is let go and built again"): standing where the room is full,
 // the withheld tiles' meshes hold no host bytes and nothing is built again while the room stays
 // full; when it frees, each is built again — on the job system under budgeted updates, so the

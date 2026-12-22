@@ -30,6 +30,7 @@
 #include <core/containers/vector.h>
 #include <core/jobs/job_system.h>
 #include <domain/scene_gen/scene_gen.h>
+#include <systems/renderer/mesh_moves.h>
 #include <systems/renderer/scene.h>
 
 #include <atomic>
@@ -70,6 +71,13 @@ struct TileMeshSink {
   // its tile goes on drawing what it drew. Null: nothing is ever held (a host with no renderer, and
   // the renderer with `renderer.pipelines.queue` off answers false).
   bool (*held)(void* context, u32 mesh, const renderer::PlacementMeshData& data) = nullptr;
+  // **A run made for a mesh `fits` refused** (R222; renderer.md, "The arena compacts";
+  // `SceneRenderer::make_mesh_run`), asked with what `fits` was asked with, after what nobody names
+  // and the farther reservations and before a farther tile's meshes are given up: `made` when the
+  // mesh fits now, `moving` when it is worth asking again once a frame has been drawn, `none` when
+  // moving resident meshes cannot help. Null: never.
+  renderer::MeshRun (*make_run)(void* context, u32 clusters, u32 materials, u64 reserved_clusters,
+                                u64 reserved_materials) = nullptr;
 };
 
 struct TileMeshConfig {
@@ -170,6 +178,10 @@ struct TileMeshStats {
   u64 takes_declined = 0;
   u64 rebuilds_waited = 0;
   u64 rebuilds_capped = 0;
+  // R222: runs the sink made for a mesh it had refused, and commits a mesh waited for one under way
+  // (in the room's warning; 0 with `renderer.meshes.compact_clusters` off).
+  u64 runs_made = 0;
+  u64 run_waits = 0;
   u64 failures = 0;  // meshes that could not be built
   // Their textures (R147), over the run: the ones a commit uploaded and their staged bytes, the
   // ones a mesh found in the scene already, and the meshes that draw their constants because a
@@ -258,6 +270,13 @@ class TileMeshes {
   // than a build).
   bool release_farther_reservation(u32 asking);
   bool taking_declined() const noexcept { return taking_declined_; }
+  // **A run made for the mesh the room refused** (R222; world.md, "A run is made before a tile
+  // yields"): the sink's answer to `TileMeshSink::make_run` for `slot`, `none` without one. A
+  // `moving` is waited for `k_run_waits` commits of one mesh and then is `none` until the mesh is
+  // in or a run is made for it, so a host that draws no frame, and a room churning faster than it
+  // packs, come back to the yield; a whole commit, which settles the scene, never waits.
+  static constexpr u32 k_run_waits = 32;
+  renderer::MeshRun make_run(u32 slot);
   // After the tail has been handed on (nothing names a mesh this retires): every mesh unnamed for
   // `linger` commits goes, and every entry nobody names that never became resident.
   void end_commit();

@@ -1455,6 +1455,7 @@ void PlacementTiles::admit_meshes() {
     return a.key < b.key;
   });
   bool full = false;
+  bool moving = false;  // R222: a nearer mesh waits for a run the room is making
   u32 starved = 0;
   u32 newly = 0;
   emptied_.clear();
@@ -1466,16 +1467,30 @@ void PlacementTiles::admit_meshes() {
     bool refused = false;
     for (u32 t = 0; t < block.tickets.size();) {
       const u32 slot = block.tickets[t];
-      TileMeshes::Admit result =
-          full && !meshes_.resident(slot) ? TileMeshes::Admit::no_room : meshes_.admit(slot);
+      // Behind a mesh a run is being made for (R222) nothing is asked, so nothing farther takes
+      // the run, and nothing is withheld: the order stands, a commit later.
+      const bool in = meshes_.resident(slot);
+      TileMeshes::Admit result = full && !in     ? TileMeshes::Admit::no_room
+                                 : moving && !in ? TileMeshes::Admit::deferred
+                                                 : meshes_.admit(slot);
+      bool made = false;
       while (result == TileMeshes::Admit::no_room && !full) {
         // What nobody names, then a farther mesh's reservation (R218: nothing drawn changes; only
-        // when the mesh would fit with none), then a farther tile's resident meshes: the head of
+        // when the mesh would fit with none), then a run made of the room's own free clusters
+        // (R222: nothing drawn changes either), then a farther tile's resident meshes: the head of
         // the order waits only for what nearer tiles hold. A taking the count a commit declined
         // (R223) is not made up by a yield, which would throw more work away than the taking.
-        if (!meshes_.evict_lingering() && !meshes_.release_farther_reservation(slot) &&
-            (meshes_.taking_declined() || !yield_farthest(rank))) {
-          break;
+        if (!meshes_.evict_lingering() && !meshes_.release_farther_reservation(slot)) {
+          if (meshes_.taking_declined()) break;
+          // Not asked again of a mesh the room still refuses with its run made.
+          const renderer::MeshRun run = made ? renderer::MeshRun::none : meshes_.make_run(slot);
+          if (run == renderer::MeshRun::moving) {
+            result = TileMeshes::Admit::deferred;
+            moving = true;
+            break;
+          }
+          made = run == renderer::MeshRun::made;
+          if (!made && !yield_farthest(rank)) break;
         }
         result = meshes_.admit(slot);
       }
@@ -1553,6 +1568,7 @@ void PlacementTiles::admit_meshes() {
         log::field("reserved_clusters", held.reserved_clusters),
         log::field("reservations_taken", held.reservations_taken),
         log::field("rebuilds_refused", held.rebuilds_refused),
+        log::field("runs_made", held.runs_made), log::field("run_waits", held.run_waits),
         log::field("waiting_host_mib", static_cast<f64>(held.host_bytes) / (1024.0 * 1024.0)));
   }
 }

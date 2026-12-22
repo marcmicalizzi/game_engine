@@ -7,8 +7,10 @@
 // one by one is the same scene read whole, pixel for pixel — depth and colour to the byte, and the
 // ids once each is turned into (instance of the read, cluster of its mesh, triangle) — and is the
 // same again when the rocks arrived in another order, through other slots, after a rock that came
-// and went; the room's refusal is a sentence that names its bound and changes nothing; and an
-// admitted rock is traced like the prefix (the ray path's ids against the rasterizer's).
+// and went; the room's refusal is a sentence that names its bound and changes nothing; an admitted
+// rock is traced like the prefix (the ray path's ids against the rasterizer's); and a room that
+// moves its meshes to make a run for one (R222) draws, rasterized and traced, the words a room that
+// moved none draws.
 #include "test_device.h"
 
 #include <core/log/log.h>
@@ -23,6 +25,7 @@
 #include <doctest/doctest.h>
 #include <test_temp_dir.h>
 
+#include <algorithm>
 #include <span>
 #include <string>
 #include <tile_mesh_fixture.h>
@@ -595,6 +598,222 @@ TEST_CASE("mesh room: the room's refusal names its bound and changes nothing") {
     CHECK_FALSE(rig.scene.admit_mesh(rig.data.parts.size(), built, &refused));
     CHECK(refused.find("no room") != std::string::npos);
   }
+}
+
+// ---- the arena compacts (R222; renderer.md, "The arena compacts") ----
+
+namespace {
+
+// A smaller rock, placed nowhere: what the fragmented room below is made of.
+scene_gen::PlacementMesh filler() {
+  scene_gen::PlacementMesh mesh;
+  mesh.path = test::tile_rock_path(200, 200);
+  mesh.name = "filler";
+  mesh.recipe = test::tile_rock_recipe(200, 200, 16);
+  return mesh;
+}
+
+struct CompactRestore {
+  ~CompactRestore() {
+    (void)tunables::apply_overrides("renderer.meshes.budget_mib=256");
+    (void)tunables::apply_overrides("renderer.meshes.compact_clusters=0");
+  }
+};
+
+// **A room whose free clusters would hold tile 3's rock and whose longest run would not.** A
+// filler before, between and after the rocks of tiles 0, 1 and 2, then rocks and fillers until the
+// arena takes neither; the three tiles drawn, so every table set of the frames in flight holds the
+// places their rocks have now; and the four fillers retired. `guest` is tile 3's rock.
+void fragment(Rig& rig, PlacementMeshData& guest) {
+  const GpuScene::MeshRoom room = rig.scene.mesh_room();
+  PlacementMeshData small;
+  REQUIRE_MESSAGE(load_placement_mesh(filler(), rig.data.mesh_options, small, rig.error),
+                  rig.error);
+  REQUIRE_MESSAGE(load_placement_mesh(rock(3), rig.data.mesh_options, guest, rig.error),
+                  rig.error);
+  const u32 small_clusters = small.lod.mesh.clusters.size();
+  const u32 guest_clusters = guest.lod.mesh.clusters.size();
+  MESSAGE("a rock of " << guest_clusters << " clusters, a filler of " << small_clusters
+                       << ", an arena of " << room.clusters);
+  REQUIRE(small_clusters < guest_clusters);
+  REQUIRE(4 * small_clusters >= guest_clusters);
+  // Slots 0 to 2 are the tiles', 3 the guest's, 4 to 7 the fillers that go, 8 and up what stays.
+  for (u32 t = 0; t < 3; ++t) {
+    REQUIRE_MESSAGE(rig.renderer.admit_mesh(room.first_mesh + 4 + t, small, &rig.error), rig.error);
+    REQUIRE_MESSAGE(rig.admit(t, t), rig.error);
+  }
+  REQUIRE_MESSAGE(rig.renderer.admit_mesh(room.first_mesh + 7, small, &rig.error), rig.error);
+  u32 slot = 8;
+  for (const PlacementMeshData* data : {&guest, &small}) {
+    while (rig.scene.mesh_fits(data->lod.mesh.clusters.size(), GpuScene::mesh_materials(*data))) {
+      REQUIRE(slot < room.slots);
+      REQUIRE_MESSAGE(rig.renderer.admit_mesh(room.first_mesh + slot, *data, &rig.error),
+                      rig.error);
+      ++slot;
+    }
+  }
+  const u32 three[3] = {0, 1, 2};
+  REQUIRE_MESSAGE(rig.hand_over(three), rig.error);
+  CapturedFrame frame;
+  for (u32 f = 0; f < 3; ++f)
+    REQUIRE_MESSAGE(rig.shoot(frame), rig.error);
+  for (u32 s = 4; s < 8; ++s)
+    REQUIRE_MESSAGE(rig.renderer.retire_mesh(room.first_mesh + s, &rig.error), rig.error);
+  const GpuScene::MeshUse use = rig.scene.mesh_use();
+  REQUIRE(use.largest_free < guest_clusters);
+  REQUIRE(use.clusters + guest_clusters <= room.clusters);
+  REQUIRE_FALSE(rig.scene.mesh_fits(guest_clusters, GpuScene::mesh_materials(guest)));
+}
+
+// The room makes the guest its run, a frame between two answers of `moving`; the guest goes in,
+// before that run's last copies are recorded; and every frame after is the picture of a room that
+// was never fragmented and never moved: depth, colour and ids to the word, ids by the cluster of
+// their mesh (`Names`), which is the pair a visibility id names. `bound` 0: one rock's clusters, so
+// a plan of two takes two frames.
+void moved_room_draws_the_same(const gfx::Device& device, const test::TempDir& tmp,
+                               const RenderSettings& settings, u32 bound) {
+  const u32 all[k_tiles] = {0, 1, 2, 3};
+  Rig still;  // the switch off, the default room, every rock where it was admitted
+  REQUIRE_MESSAGE(still.build(device, describe(tmp, false), settings, true), still.error);
+  REQUIRE(still.scene.mesh_mover() == nullptr);
+  for (u32 t = 0; t < k_tiles; ++t)
+    REQUIRE_MESSAGE(still.admit(t, t), still.error);
+  REQUIRE_MESSAGE(still.hand_over(all), still.error);
+  CapturedFrame want;
+  REQUIRE_MESSAGE(still.shoot(want), still.error);
+
+  if (bound == 0) {
+    for (u32 t = 0; t < k_tiles; ++t) {
+      bound =
+          std::max(bound, still.scene.mesh_cluster_count(still.scene.mesh_room().first_mesh + t));
+    }
+  }
+  REQUIRE(tunables::apply_overrides("renderer.meshes.budget_mib=2"));
+  REQUIRE(tunables::apply_overrides("renderer.meshes.compact_clusters=" + std::to_string(bound)));
+  Rig moved;
+  REQUIRE_MESSAGE(moved.build(device, describe(tmp, false), settings, true), moved.error);
+  REQUIRE(moved.scene.mesh_mover() != nullptr);
+  const GpuScene::MeshRoom room = moved.scene.mesh_room();
+  // The scratch is inside the budget.
+  CHECK(room.bytes <= (u64{2} << 20) + u64{room.slots} * 64 +
+                          u64{room.materials} * sizeof(gfx::ResolveMaterial));
+  PlacementMeshData guest;
+  fragment(moved, guest);
+  u32 before[3];
+  for (u32 t = 0; t < 3; ++t)
+    before[t] = moved.scene.mesh_first_cluster(room.first_mesh + t);
+  const u32 clusters = guest.lod.mesh.clusters.size();
+  const u32 materials = GpuScene::mesh_materials(guest);
+  CapturedFrame got;
+  MeshRun run = MeshRun::none;
+  u32 rounds = 0;
+  for (; rounds < 8; ++rounds) {
+    run = moved.renderer.make_mesh_run(clusters, materials, 0, 0);
+    if (run != MeshRun::moving) break;
+    // A frame of three tiles, some of whose rocks have moved and some not.
+    REQUIRE_MESSAGE(moved.shoot(got), moved.error);
+    std::string why;
+    CHECK_MESSAGE(moved.scene.validate_tables(&why), why);
+  }
+  REQUIRE(run == MeshRun::made);
+  const MeshMoveStats& stats = moved.scene.mesh_moves();
+  MESSAGE(stats.meshes << " meshes of " << stats.clusters << " clusters moved in " << stats.plans
+                       << " plans, " << rounds << " frames between them");
+  CHECK(stats.plans >= 1);
+  CHECK(stats.clusters <= u64{bound} * stats.plans);
+  CHECK(moved.scene.mesh_fits(clusters, materials));
+  // A drawn rock moved, by less than its own length: the copy no one pass can make.
+  u32 slid = 0;
+  for (u32 t = 0; t < 3; ++t) {
+    const u32 now = moved.scene.mesh_first_cluster(room.first_mesh + t);
+    CHECK(now <= before[t]);
+    if (now < before[t] && now + moved.scene.mesh_cluster_count(room.first_mesh + t) > before[t])
+      ++slid;
+  }
+  REQUIRE(slid > 0);
+
+  REQUIRE_MESSAGE(moved.admit(3, 3), moved.error);
+  REQUIRE_MESSAGE(moved.hand_over(all), moved.error);
+  // Four frames: every table set is flipped to, and the last draw with nothing staged.
+  for (u32 f = 0; f < 4; ++f) {
+    REQUIRE_MESSAGE(moved.shoot(got), moved.error);
+    const Difference d = compare(want, still, got, moved);
+    MESSAGE("frame " << f << " after the move: " << d.depth << " depths, " << d.color
+                     << " colours, " << d.ids << " ids over " << d.rock_pixels << " rock pixels");
+    CHECK(d.rock_pixels > 4000);
+    CHECK(d.depth == 0);
+    CHECK(d.color == 0);
+    CHECK(d.ids == 0);
+  }
+  std::string why;
+  CHECK_MESSAGE(moved.scene.validate_tables(&why), why);
+}
+
+}  // namespace
+
+TEST_CASE("mesh room: a moved mesh draws the words it drew, and the room holds what it refused") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  const CompactRestore restore;
+  test::TempDir tmp{"engine_renderer_mesh_room_compact"};
+  moved_room_draws_the_same(gpu.device, tmp, plain(), 0);
+}
+
+TEST_CASE("mesh room: a moved mesh is traced as it was, and casts as it did") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  if (!gpu.traces()) {
+    MESSAGE(gpu.device.adapter().name << " has no cluster acceleration structures; skipped");
+    return;
+  }
+  const CompactRestore restore;
+  test::TempDir tmp{"engine_renderer_mesh_room_compact_rt"};
+  RenderSettings traced;
+  traced.raster = RasterMode::RayTrace;
+  traced.shadows = ShadowMode::RayTraced;
+  traced.shadow_casters = true;
+  traced.occlusion = false;
+  moved_room_draws_the_same(gpu.device, tmp, traced, 4096);  // every rock of a plan at once
+}
+
+// The default: no mover, the arena the budget always held, and a question that only counts.
+TEST_CASE("mesh room: with the compaction off nothing moves and the arena is the whole budget") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  const CompactRestore restore;
+  test::TempDir tmp{"engine_renderer_mesh_room_compact_off"};
+  REQUIRE(tunables::apply_overrides("renderer.meshes.budget_mib=2"));
+  REQUIRE(tunables::apply_overrides("renderer.meshes.compact_clusters=0"));
+  Rig rig;
+  REQUIRE_MESSAGE(rig.build(gpu.device, describe(tmp, false), plain(), true), rig.error);
+  const GpuScene::MeshRoom room = rig.scene.mesh_room();
+  CHECK(rig.scene.mesh_mover() == nullptr);
+  CHECK(room.clusters == (u64{2} << 20) / room.cluster_bytes);
+  PlacementMeshData guest;
+  fragment(rig, guest);
+  const u32 clusters = guest.lod.mesh.clusters.size();
+  const u32 materials = GpuScene::mesh_materials(guest);
+  const u32 first = rig.scene.mesh_first_cluster(room.first_mesh);
+  CHECK(rig.renderer.make_mesh_run(clusters, materials, 0, 0) == MeshRun::none);
+  CHECK_FALSE(rig.scene.mesh_moves_handed());
+  CHECK(rig.scene.mesh_first_cluster(room.first_mesh) == first);
+  CHECK_FALSE(rig.scene.mesh_fits(clusters, materials));
+  // Why it was refused is counted, and each reason apart.
+  CHECK(rig.scene.mesh_moves().refused_run == 1);
+  CHECK(rig.scene.mesh_moves().refused_clusters == 0);
+  CHECK(rig.renderer.make_mesh_run(clusters, materials, room.clusters, 0) == MeshRun::none);
+  CHECK(rig.scene.mesh_moves().refused_clusters == 1);
+  CHECK(rig.scene.mesh_moves().refused_run == 1);
+  CHECK(rig.scene.mesh_moves().plans == 0);
 }
 
 TEST_CASE("mesh room: an admitted mesh is traced like the prefix") {

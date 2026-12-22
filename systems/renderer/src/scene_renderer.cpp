@@ -37,6 +37,7 @@
 #include <cull_instances.h>
 #include <exposure_pass.h>
 #include <memory>
+#include <mesh_mover.h>
 #include <motion_pass.h>
 #include <reconstruction_pass.h>
 #include <renderer_log.h>
@@ -2302,6 +2303,12 @@ bool SceneRenderer::retire_mesh(u32 mesh, std::string* error) {
   return true;
 }
 
+MeshRun SceneRenderer::make_mesh_run(u32 clusters, u32 materials, u64 reserved_clusters,
+                                     u64 reserved_materials) {
+  if (scene_ == nullptr || recording_) return MeshRun::none;
+  return scene_->make_mesh_run(clusters, materials, reserved_clusters, reserved_materials);
+}
+
 // A tile's mesh's texture, in and out (texture.md, "Textures that arrive after the load"): the
 // scene makes the image and stages its levels, and the next frame's "terrain upload" pass copies
 // them, before the mesh that names it is drawn.
@@ -3936,6 +3943,16 @@ void set_field_cut(gfx::CullParams& cull, bool on, u64 deform, u64 motion, u64 f
   cull.field_cut = cut ? 1u : 0u;
   cull.field_deform = cut ? deform : 0u;
   cull.field_motion = cut ? motion : 0u;
+}
+
+// **The meshes the room moved** (R222; mesh_mover.h), in front of "terrain upload": with the
+// frame's handles of the buffers that pass writes, `Geometry` being `record_frame`'s own struct.
+template <class Geometry>
+void add_mesh_moves(gfx::RenderGraph& graph, const GpuScene& scene, const Geometry& tg) {
+  if (!scene.mesh_moves_handed()) return;
+  const gfx::RgBuffer streams[] = {tg.clusters,  tg.lods,     tg.quantized, tg.attributes,
+                                   tg.triangles, tg.vertices, tg.indices8,  tg.cluster_materials};
+  add_mesh_move_passes(graph, scene, std::span<const gfx::RgBuffer>(streams));
 }
 
 }  // namespace
@@ -5749,7 +5766,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   // instance") — and every pass that reads one declares it (`read_scene`), so
   // the graph orders it after the copies. Every other frame declares nothing, as a scene read whole
   // never has.
-  const bool terrain_geometry = !terrain_frame_.geometry.empty();
+  const bool terrain_geometry = !terrain_frame_.geometry.empty() || scene.mesh_moves_handed();
   const bool mesh_records = !records_.meshes.empty();
   struct TerrainGeometry {
     gfx::RgBuffer clusters, lods, quantized, attributes, triangles, meshes, vertices, indices8;
@@ -6144,8 +6161,8 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   // to the frame context once this frame is recorded, and are freed when it is done.
   // The textures admitted since the last frame go in the same pass (`GpuScene::acquire_texture`):
   // images the graph never sees, their barriers recorded with their copies.
-  const bool terrain_images = !terrain_frame_.images.empty();
-  if (terrain_copies > 0 || terrain_geometry || terrain_images) {
+  add_mesh_moves(graph, scene, tg);  // R222: first, since an admission may land where one was
+  if (terrain_copies > 0 || terrain_geometry || !terrain_frame_.images.empty()) {
     graph.add_pass(
         "terrain upload", gfx::PassKind::Transfer,
         [&, terrain_copies, terrain_geometry](gfx::PassBuilder& b) {

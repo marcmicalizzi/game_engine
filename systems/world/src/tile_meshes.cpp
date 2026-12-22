@@ -124,6 +124,7 @@ struct TileMeshes::Entry {
   u64 wait_until = 0;
   u64 wait_epoch = 0;
   u64 promised = 0;
+  u32 run_waits = 0;  // R222: commits it waited for a run under way, since it was in or had one
   // Its textures (R147): how many of `data.textures` are in the scene, and the references the
   // table holds on them until the mesh is admitted and holds its own.
   u32 textures_in = 0;
@@ -521,6 +522,28 @@ bool TileMeshes::release_farther_reservation(u32 asking) {
   }
   return true;
 }
+
+// R222: asked once a refusal the lingering meshes and the reservations did not answer, with the
+// counts `room_for` asked the room with. The scene counts why it refused (`GpuScene::mesh_moves`).
+renderer::MeshRun TileMeshes::make_run(u32 slot) {
+  if (sink_.make_run == nullptr || slot >= entries_.size() || entries_[slot] == nullptr)
+    return renderer::MeshRun::none;
+  Entry& entry = *entries_[slot];
+  const renderer::MeshRun run =
+      sink_.make_run(sink_.context, entry.clusters, entry.materials,
+                     reserved_clusters_ - entry.reserved_clusters,
+                     reserved_materials_ - entry.reserved_materials);
+  if (run == renderer::MeshRun::made) {
+    entry.run_waits = 0;
+    ++stats_.runs_made;
+  } else if (run == renderer::MeshRun::moving) {
+    if (whole_ || entry.run_waits >= k_run_waits) return renderer::MeshRun::none;
+    ++entry.run_waits;
+    ++stats_.run_waits;
+  }
+  return run;
+}
+
 void TileMeshes::release_textures(Entry& entry) {
   if (sink_.release_texture != nullptr) {
     for (const u64 key : entry.held)
@@ -740,6 +763,7 @@ TileMeshes::Admit TileMeshes::admit(u32 slot) {
     entry.data = renderer::PlacementMeshData{};
   }
   entry.state.store(State::resident, std::memory_order_release);
+  entry.run_waits = 0;
   used_clusters_ += entry.clusters;
   ++commit_admissions_;
   commit_bytes_ += entry.payload;

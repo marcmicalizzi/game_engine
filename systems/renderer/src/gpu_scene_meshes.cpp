@@ -21,7 +21,9 @@
 // the offsets its cluster run gives and there is one free list to fragment, not three that
 // fragment differently. What that costs is the slack of clusters that are not full, which the
 // budget counts (`MeshRoom::cluster_bytes` is the worst case): a refusal is then a statement about
-// clusters alone, which is what the world's residency decides by.
+// clusters alone, which is what the world's residency decides by. It is also what makes a mesh
+// movable by its cluster run alone (R222; gpu_scene_mesh_moves.cpp): every stream slides by the
+// same number of clusters.
 
 #include <core/base/assert.h>
 #include <core/hash/hash.h>
@@ -84,7 +86,11 @@ bool GpuScene::lay_out_mesh_slots(std::string* error) {
       u64{mesh_cluster_vertices_} *
           (6 + sizeof(geometry::VertexAttributes) + (ray_tracing_ ? sizeof(Vec3) : 0)) +
       u64{mesh_cluster_triangles_} * (sizeof(u32) + (ray_tracing_ ? 3 : 0));
-  u64 arena = budget / cluster_bytes;
+  // The compaction's scratch comes out of the same budget (R222; 0 with the switch off): the
+  // streams of the clusters one plan moves, but the descriptors, which are staged.
+  const u64 scratch = u64{plan_mesh_mover(budget / cluster_bytes)} *
+                      (cluster_bytes - sizeof(geometry::ClusterDesc));
+  u64 arena = (budget - scratch) / cluster_bytes;
   // A cluster's vertex and triangle offsets are 32-bit and scene-wide, and a cluster index too.
   const u64 offset_room = 0xffff'ffffull - 4;
   const u64 by_vertices = vertex_capacity_ < offset_room
@@ -110,7 +116,7 @@ bool GpuScene::lay_out_mesh_slots(std::string* error) {
   // Its materials and the default after them: two a slot on average, a few dozen at least.
   mesh_room_.materials = std::max<u32>(64u, slot_count * 2u);
   mesh_room_.cluster_bytes = cluster_bytes;
-  mesh_room_.bytes = arena * cluster_bytes + u64{slot_count} * sizeof(gfx::MeshDesc) +
+  mesh_room_.bytes = arena * cluster_bytes + scratch + u64{slot_count} * sizeof(gfx::MeshDesc) +
                      u64{mesh_room_.materials} * sizeof(gfx::ResolveMaterial);
   mesh_part_base_ = slot_parts_.size();
   mesh_cluster_base_ = cluster_count_;
@@ -466,6 +472,7 @@ bool GpuScene::admit_mesh(u32 mesh, const PlacementMeshData& data, std::string* 
     clusters_out[c].vertex_offset += static_cast<u32>(v0);
     clusters_out[c].triangle_offset += static_cast<u32>(t0);
   }
+  if (mesh_mover_ != nullptr) note_mesh_written(slot.clusters, clusters_out);  // R222
   std::memcpy(base + at_lods, data.lod.lod.data(), u64{nc} * sizeof(geometry::ClusterLodDesc));
   std::memcpy(base + at_quant, source.quantized.data(), nv * 6);
   std::memcpy(base + at_attributes, source.attributes.data(),

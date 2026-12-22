@@ -1096,6 +1096,10 @@ class SceneRenderer {
   // names it any more. Refused inside a frame.
   bool admit_mesh(u32 mesh, const PlacementMeshData& data, std::string* error = nullptr);
   bool retire_mesh(u32 mesh, std::string* error = nullptr);
+  // **A run of free clusters for a mesh the room refused** (R222; renderer.md, "The arena
+  // compacts"; `GpuScene::make_mesh_run`): `none` inside a frame, and always with
+  // `renderer.meshes.compact_clusters` off, where the question only counts the refusal.
+  MeshRun make_mesh_run(u32 clusters, u32 materials, u64 reserved_clusters, u64 reserved_materials);
   // **The pipeline queue** (R402; renderer.md, "A tile's mesh waits for its pipelines";
   // ADR-0087 decisions 4 to 6 and 10). With `renderer.pipelines.queue` on (the default since
   // batch 100), read at the load, a
