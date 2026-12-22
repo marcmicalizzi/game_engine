@@ -92,9 +92,9 @@ if(SELF_TEST)
 
   set(_fields "")
   _unit(engine_a_tests /tree/a/reads.cpp "-DX=1 -DENGINE_SOURCE_DIR=/tree")
-  _unit(engine_a_tests /tree/a/plain.cpp "-DX=1 -I/tree/a/include")
+  _unit(engine_a_tests /tree/a/plain.cpp "-DX=1 -DENGINE_SOURCE_DIR=ENGINE_SOURCE_DIR_not_given_configure_again -I/tree/a/include")
   _engine_check_test_paths(_fields _readers "/tree;/tree/build")
-  _expect("the reader has it, the other source an include directory only" 0 1 1)
+  _expect("the reader has it, the other source the word for it and an include directory" 0 1 1)
 
   set(_fields "")
   _unit(engine_a_tests /tree/a/plain.cpp "-DENGINE_SOURCE_DIR=/tree")
@@ -144,5 +144,5 @@ if(violations)
   list(LENGTH violations _n)
   string(JOIN "\n  " _shown ${violations})
   message(FATAL_ERROR "build.test_paths: ${_n} definition(s) hold the checkout's path where nothing reads them, "
-    "so the object is compiled again in every checkout (cmake/EngineTestPaths.cmake, docs/ci/test-paths.md):\n  ${_shown}")
+    "so that source's compile line differs in every checkout (cmake/EngineTestPaths.cmake, docs/ci/test-paths.md):\n  ${_shown}")
 endif()

@@ -240,7 +240,8 @@ function Invoke-Build {
   $plan = Get-CcacheSetup   # first: it imports the module the next line calls
   $relaunch = $configured -and (Test-CcacheReconfigure -Plan $plan -CachedLauncher (Read-CachedLauncher $BuildDir))
   $relaunch = $relaunch -or ($configured -and (Test-ShaderCacheReconfigure -Plan (Get-ShaderCacheSetup) -CachedDir (Read-CachedShaderCacheDir $BuildDir)))
-  if ($Fresh -or -not $configured -or $relaunch) {
+  $configuredNow = $Fresh -or -not $configured -or $relaunch
+  if ($configuredNow) {
     Invoke-Configure
     $tree = Get-BuildTreeState -BuildDir $BuildDir
     if (-not $tree.Configured) {
@@ -264,9 +265,10 @@ function Invoke-Build {
   $built = Invoke-CMakeBuild $buildArgs
   if ($built.Code -eq 0) { return }
   # A path macro is given to the sources that read it, found at configure (cmake/EngineTestPaths.cmake,
-  # T395): an error that names one may be a source that reads it since. Configured and built once more.
+  # T395): an error that names one may be a source that reads it since. Configured and built once more,
+  # unless this build has just configured: its list of readers is then as new as the sources.
   $unread = @(Find-MissingTestPath -Lines $built.Lines -BuildDir $BuildDir)
-  if ($unread.Count -gt 0) {
+  if ($unread.Count -gt 0 -and -not $configuredNow) {
     Write-Host "build: an error names $($unread -join ', '), which a source is given at configure; configuring again and building once more" -ForegroundColor Yellow
     Invoke-Configure
     $built = Invoke-CMakeBuild $buildArgs

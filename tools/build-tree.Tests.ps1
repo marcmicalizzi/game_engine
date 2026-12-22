@@ -84,8 +84,11 @@ try {
     (@(Find-MissingTestPath -Lines @("a.cpp:12:3: error: 'ENGINE_APP_PATH' was not declared in this scope") -BuildDir $tree) -join ',') -eq 'ENGINE_APP_PATH' -and
     (@(Find-MissingTestPath -Lines @("a.cpp:12:3: error: use of undeclared identifier 'ENGINE_APP_PATH'") -BuildDir $tree) -join ',') -eq 'ENGINE_APP_PATH'
   }
+  Test-That 'the word a source that does not read one has for it is found as that macro' {
+    (@(Find-MissingTestPath -Lines @("a.cpp(12): error C2065: 'ENGINE_APP_PATH_not_given_configure_again': undeclared identifier") -BuildDir $tree) -join ',') -eq 'ENGINE_APP_PATH'
+  }
   Test-That 'a compile command that holds one, another identifier and a longer name are not' {
-    @(Find-MissingTestPath -Lines @('cl -DENGINE_APP_PATH=x -Werror -c a.cpp', "a.cpp(3): error C2065: 'y': undeclared identifier",
+    @(Find-MissingTestPath -Lines @('cl -DENGINE_APP_PATH=ENGINE_APP_PATH_not_given_configure_again -Werror -c a.cpp', "a.cpp(3): error C2065: 'y': undeclared identifier",
         "a.cpp(3): error C2065: 'ENGINE_APP_PATHS': undeclared identifier", '') -BuildDir $tree).Count -eq 0
   }
   Test-That 'a tree with no list, and a build with no output, name none' {
@@ -105,11 +108,12 @@ try {
   # The stand-in: one line per call; a configure (`--preset <name>`) writes a real build.ninja (and a
   # cache where there was none) when
   # STUB_CONFIGURE is 'mend' and leaves the tree alone when it is 'leave'; a build does nothing, or,
-  # with STUB_BUILD_ERROR, prints that line and fails until a configure has run.
+  # with STUB_BUILD_ERROR, prints that line and fails until a configure has run (with
+  # STUB_BUILD_ALWAYS_FAILS as well, after one too).
   [IO.File]::WriteAllText((Join-Path $stub 'cmake.ps1'), @'
 Add-Content -LiteralPath $env:STUB_CMAKE_LOG -Value ($args -join ' ')
-if ($args[0] -eq '--build' -and $env:STUB_BUILD_ERROR -and
-    -not (Select-String -LiteralPath $env:STUB_CMAKE_LOG -Pattern '^--preset' -Quiet)) {
+if ($args[0] -eq '--build' -and $env:STUB_BUILD_ERROR -and ($env:STUB_BUILD_ALWAYS_FAILS -or
+    -not (Select-String -LiteralPath $env:STUB_CMAKE_LOG -Pattern '^--preset' -Quiet))) {
   Write-Output $env:STUB_BUILD_ERROR
   exit 1
 }
@@ -189,6 +193,13 @@ exit 0
   $r = Invoke-Dev 'build' $true $real 'mend' "a.cpp(3): error C2065: 'y': undeclared identifier"
   Test-That 'dev.ps1 build: any other compile error fails at once, not configured again' {
     $r.Code -ne 0 -and $r.Kinds -eq 'build' -and $r.Out -match 'build failed'
+  }
+  # A tree this build configured itself: the list of readers is new, so the error is the source's own.
+  # The stand-in writes no test_paths.txt, so the one Invoke-Dev put there is the configure's.
+  $env:STUB_BUILD_ALWAYS_FAILS = '1'
+  try { $r = Invoke-Dev 'build' $true $emptyish 'mend' $cl } finally { $env:STUB_BUILD_ALWAYS_FAILS = $null }
+  Test-That 'dev.ps1 build: a path macro named in a tree this build has just configured is not configured for again' {
+    $r.Code -ne 0 -and $r.Kinds -eq 'configure,build' -and $r.Out -match 'build failed'
   }
 }
 finally {

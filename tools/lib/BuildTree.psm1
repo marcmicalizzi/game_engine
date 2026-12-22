@@ -65,8 +65,9 @@ function Get-BuildTreeState {
 .DESCRIPTION
   A test source is compiled with a path only when the configure found that it reads it (roadmap T395;
   cmake/EngineTestPaths.cmake, docs/ci/test-paths.md), so a source that starts to read one in a tree
-  configured before fails to compile on the macro's name until the tree is configured again. The
-  names are the `name|<macro>` lines of the tree's test_paths.txt; a tree without the file has none.
+  configured before fails to compile until the tree is configured again: on the word the macro is
+  defined as there, <macro>_not_given_configure_again, or on the macro's own name where it has none.
+  The names are the `name|<macro>` lines of the tree's test_paths.txt; a tree without the file has none.
   An error that only quotes such a name costs one configure and one more build, and fails again.
 #>
 function Find-MissingTestPath {
@@ -76,7 +77,7 @@ function Find-MissingTestPath {
   $names = @(Get-Content -LiteralPath $list | Where-Object { $_ -clike 'name|*' } | ForEach-Object { $_.Substring(5) })
   $errors = @($Lines | Where-Object { "$_" -cmatch '\berror\b' })
   foreach ($name in $names) {
-    if (@($errors | Where-Object { $_ -cmatch "\b$([regex]::Escape($name))\b" }).Count -gt 0) { $name }
+    if (@($errors | Where-Object { $_ -cmatch "\b$([regex]::Escape($name))(_not_given_configure_again)?\b" }).Count -gt 0) { $name }
   }
 }
 

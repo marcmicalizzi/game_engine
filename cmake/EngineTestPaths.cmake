@@ -26,6 +26,14 @@
 # compiler's message by the names in build/<preset>/test_paths.txt, and configures and builds once
 # more (tools/lib/BuildTree.psm1, Find-MissingTestPath). Making every test source a configure
 # dependency instead would configure the tree at each edit of a test.
+#
+# **A test source that does not read one has it defined as a word, X=X_not_given_configure_again**,
+# never undefined. Tests ask `#if defined(WALK_POC_PATH)` before their cases, so with the macro
+# undefined a source that gained such a block since the last configure would compile without its cases
+# and pass, and the merge gate configures only a tree that has no build.ninja. With the word, defined()
+# answers what it did when the target held the path, and any use is an undeclared identifier. The word
+# holds no path, so it is the same in every checkout. An app's own source compiled into its tests as
+# well (apps/engine_view/flags.cpp) is not given one: a source property would reach the app too.
 
 # Whether a compile definition's value is an absolute path, or a target's file, which is one.
 function(_engine_test_path_is_path definition out)
@@ -177,19 +185,26 @@ function(_engine_test_paths_to_readers)
       math(EXPR _source_count "${_source_count} + 1")
       _engine_test_paths_of("${_source}" "${_names}" "${_look}" _source_names)
       set(_reads FALSE)
-      foreach(_name IN LISTS _source_names)
-        if(NOT "${_name}" IN_LIST _target_names)
-          continue()   # another target's macro, in a comment or a header, or one off here
+      file(RELATIVE_PATH _in_tree "${CMAKE_SOURCE_DIR}" "${_source}")
+      # Over the target's own names: one the source names and the target does not define is another
+      # target's macro, in a comment or a header, or one off here.
+      foreach(_name IN LISTS _target_names)
+        if("${_name}" IN_LIST _source_names)
+          set(_reads TRUE)
+          list(APPEND _read "${_name}")
+          string(APPEND _report "reader|${_t}|${_source}|${_name}\n")
+          set(_give "${_def_${_name}}")
+        elseif("${_in_tree}" MATCHES "(^|/)(tests|bench)/")
+          set(_give "${_name}=${_name}_not_given_configure_again")
+        else()
+          continue()   # an app's source, compiled into its tests too
         endif()
-        set(_reads TRUE)
-        list(APPEND _read "${_name}")
-        string(APPEND _report "reader|${_t}|${_source}|${_name}\n")
         # A source property is the directory's, so two targets of one directory that compile one
         # source share it: the same value is given once, and two values cannot be told apart.
         get_property(_have SOURCE "${_source}" TARGET_DIRECTORY ${_t} PROPERTY COMPILE_DEFINITIONS)
         set(_given FALSE)
         foreach(_old IN LISTS _have)
-          if("${_old}" STREQUAL "${_def_${_name}}")
+          if("${_old}" STREQUAL "${_give}")
             set(_given TRUE)
           elseif("${_old}" MATCHES "^${_name}=")
             message(FATAL_ERROR "engine test paths: ${_source} is compiled by two targets of one "
@@ -198,7 +213,7 @@ function(_engine_test_paths_to_readers)
         endforeach()
         if(NOT _given)
           set_property(SOURCE "${_source}" TARGET_DIRECTORY ${_t} APPEND PROPERTY
-            COMPILE_DEFINITIONS "${_def_${_name}}")
+            COMPILE_DEFINITIONS "${_give}")
         endif()
       endforeach()
       if(_reads)

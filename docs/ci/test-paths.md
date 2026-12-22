@@ -77,8 +77,13 @@ source reads. No test source changed for it, and a new definition needs nothing 
   configured again. `tools/dev.ps1 build` recognises the error by the names in
   `build/<preset>/test_paths.txt`, configures and builds once more (`Find-MissingTestPath` in
   `tools/lib/BuildTree.psm1`); a build run straight through `ninja` needs a `tools/dev.ps1 configure`.
-  A source whose only use is a new `#if defined(X)` compiles without it instead of failing, so
-  configure after adding one. The containers and the GPU server configure at every run.
+  The containers and the GPU server configure at every run.
+- **A test source that does not read one has it as a word**, `X=X_not_given_configure_again`, and not
+  undefined. Many cases stand behind `#if defined(WALK_POC_PATH)`: with the macro undefined, a source
+  that gained such a block after the last configure would compile without its cases and pass, in the
+  merge gate's tree too, which is configured only when it has no `build.ninja`. With the word,
+  `defined(X)` answers as it did when the whole target had the path, and any use fails to compile and
+  is configured for as above. The word is the same in every checkout, so the cache is not disturbed.
 - **The values are the same**, so `ENGINE_BUNDLE_ROOT` takes them over in a
   [test bundle](self-hosted-runners.md) as before, and
   [what an object's debug information names](local-linux.md#the-windows-half) is as it was: the

@@ -19,7 +19,8 @@
 //
 // **A source is compiled with the paths it names and no others** (cmake/EngineTestPaths.cmake,
 // roadmap T395; docs/ci/test-paths.md), so that the rest of a target's sources are the same compile
-// in every checkout. Name the macro in the `.cpp`, or in a test header it includes.
+// in every checkout. Name the macro in the `.cpp`, or in a test header it includes. An error about
+// `<macro>_not_given_configure_again` means the source began to since the last configure.
 //
 //     // <bundle>/bin/engine-host.exe, or the built path outside a bundle
 //     const std::string host = test::app_path(ENGINE_HOST_PATH);
