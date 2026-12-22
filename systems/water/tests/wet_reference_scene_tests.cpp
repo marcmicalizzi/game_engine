@@ -325,7 +325,7 @@ void compare_direct(WaterQuality quality) {
       const Third third = third_of(px, py);
       if (third == Third::None) continue;
       const u32 r = static_cast<u32>(third);
-      const usize p = usize{py} * k_width + px;
+      const u32 p = py * k_width + px;
       if (on.ids[p * k_id_words] == water) {
         ++hidden;
         continue;
@@ -426,7 +426,7 @@ TEST_CASE("wet reference: a scene with no record keeps its module and its bytes"
   for (u32 py = 0; py < k_height; ++py) {
     for (u32 px = 0; px < k_width; ++px) {
       if (third_of(px, py) == Third::None) continue;
-      const usize p = (usize{py} * k_width + px) * 4;
+      const u32 p = (py * k_width + px) * 4;
       for (u32 ch = 0; ch < 3; ++ch)
         worst = std::max(worst, std::fabs(static_cast<f64>(plain_direct.hdr[p + ch]) -
                                           static_cast<f64>(empty_direct.hdr[p + ch])));
@@ -481,7 +481,7 @@ TEST_CASE("wet reference: a uniform environment comes back from wet ground no br
         const Third third = third_of(px, py);
         if (third == Third::None) continue;
         const u32 r = static_cast<u32>(third);
-        const usize p = (usize{py} * k_width + px) * 4;
+        const u32 p = (py * k_width + px) * 4;
         for (u32 ch = 0; ch < 3; ++ch)
           mean[r][ch] += static_cast<f64>(furnace.hdr[p + ch]);
         ++count[r];
