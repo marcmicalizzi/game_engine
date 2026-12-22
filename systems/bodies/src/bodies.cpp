@@ -272,7 +272,6 @@ void BodySystem::follow(const Id128& id, u8 tier) {
     slot = Slot{};
     slot.id = id;
     slot.tier = tier;
-    slot.live = true;
     by_id_.insert(id, index);
   }
   Slot& slot = slots_[index];
