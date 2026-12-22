@@ -32,14 +32,14 @@ constexpr double k_seam_step = 1.15;
 // when the leaves are cut: 0.969 and 0.961 cut, 0.9997 and 0.994 wrapped (2026-12-05), so its band
 // is held at this share, set after the result between the two.
 constexpr double k_seam_luma_band = 0.02;
-// G312_PIN_OWED: the four pins below that hash section 41 moved with the cards' ages, and the
-// cook's version is owed a number for it. Each is 0 and its check fails until the value a build
-// gives, or the number, is written here. The values before stand beside each check.
+// G312_PIN_OWED: the four pins below that hash section 41 moved with the cards' ages. Each is 0 and
+// its check fails until the value a build gives is written here. The values before stand beside each
+// check. The cook's version for it is 13.
 constexpr engine::u64 k_g312_records_least_owed = 0;  // G312_PIN_OWED
 constexpr engine::u64 k_g312_records_owed = 0;        // G312_PIN_OWED
 constexpr engine::u64 k_g312_family_least_owed = 0;   // G312_PIN_OWED
 constexpr engine::u64 k_g312_family_owed = 0;         // G312_PIN_OWED
-constexpr engine::u32 k_g312_version_owed = 0;        // G312_PIN_OWED: the version G312 is given
+constexpr engine::u32 k_g312_version_owed = 13;       // the version G312 was given
 }  // namespace
 
 using namespace engine;
