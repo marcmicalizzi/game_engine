@@ -925,14 +925,28 @@ struct Queued {
   std::condition_variable cv;
   u32 permits = 0;
   u32 parked = 0;
+  bool varied = false;  // W231's cases: the tiles' cells a pattern (`vary_cells`), not open air
 };
 Queued& queued() {
   static Queued q;
   return q;
 }
+// **Every cell and sector reads differently** (the slices' cases): a pattern of the cell's index
+// and the tile's corner, so a turn, another tile or another tree reads another place, and many read
+// over 1.
+void vary_cells(const gfx::WindFieldBuildDesc& d, gfx::WindFieldTile& out) {
+  const u32 seed = static_cast<u32>(d.corner_x_mm / 1000 * 3 + d.corner_z_mm / 1000 * 5);
+  for (u32 c = 0; c < out.cells.size(); ++c) {
+    const u32 at = c + seed;
+    out.cells[c].along = static_cast<i8>(8 + static_cast<i32>(at * 7u % 57u));
+    out.cells[c].across = static_cast<i8>(static_cast<i32>(at * 5u % 33u) - 16);
+    out.cells[c].turbulence = static_cast<u8>(32u + at * 11u % 127u);
+  }
+}
 bool queued_build(const gfx::WindFieldBuildDesc& d, gfx::WindFieldTile& out,
                   gfx::WindFieldBuildReport* report, std::string*) {
   Queued& q = queued();
+  bool varied = false;
   {
     std::unique_lock<std::mutex> lock(q.mutex);
     ++q.parked;
@@ -940,6 +954,7 @@ bool queued_build(const gfx::WindFieldBuildDesc& d, gfx::WindFieldTile& out,
     q.cv.wait(lock, [&] { return q.permits > 0; });
     --q.permits;
     --q.parked;
+    varied = q.varied;
   }
   out = gfx::WindFieldTile{};
   out.corner_x_mm = d.corner_x_mm, out.corner_z_mm = d.corner_z_mm;
@@ -947,6 +962,7 @@ bool queued_build(const gfx::WindFieldBuildDesc& d, gfx::WindFieldTile& out,
   out.layers_m.push_back(2.0f);
   out.cells.resize(d.nx * d.nz * gfx::k_wind_place_sectors, gfx::WindCell{});
   out.blend_m.resize(d.nx * d.nz, u8{0});
+  if (varied) vary_cells(d, out);
   if (report != nullptr) *report = gfx::WindFieldBuildReport{};
   return true;
 }
@@ -968,10 +984,11 @@ void queue_settle(const WindPlaces& places, u32 started, u32 parked) {
   std::unique_lock<std::mutex> lock(q.mutex);
   q.cv.wait(lock, [&] { return q.parked == parked; });
 }
-void queue_reset() {
+void queue_reset(bool varied = false) {
   Queued& q = queued();
   const std::lock_guard<std::mutex> lock(q.mutex);
   q.permits = 0;
+  q.varied = varied;
 }
 
 // **Finished out of the plan's order** (the same-bytes case): the small real build, then held
@@ -1587,26 +1604,11 @@ TEST_CASE(
 
 namespace {
 
-// **A tile whose every cell and sector reads differently** (the slices' cases): the queued build,
-// so the case says in which frame a tile arrives, its cells a pattern of their index and the tile's
-// corner. A turn, another tile or another tree then reads another place, and many read over 1.
-bool varied_build(const gfx::WindFieldBuildDesc& d, gfx::WindFieldTile& out,
-                  gfx::WindFieldBuildReport* report, std::string* error) {
-  if (!queued_build(d, out, report, error)) return false;
-  const u32 seed = static_cast<u32>(d.corner_x_mm / 1000 * 3 + d.corner_z_mm / 1000 * 5);
-  for (u32 c = 0; c < out.cells.size(); ++c) {
-    const u32 at = c + seed;
-    out.cells[c].along = static_cast<i8>(8 + static_cast<i32>(at * 7u % 57u));
-    out.cells[c].across = static_cast<i8>(static_cast<i32>(at * 5u % 33u) - 16);
-    out.cells[c].turbulence = static_cast<u8>(32u + at * 11u % 127u);
-  }
-  return true;
-}
-const bool k_varied_registered =
-    gfx::add_wind_field_builder(gfx::WindFieldBuilder{"varied", &varied_build, nullptr});
-
 // 257 trees over the four tiles' kilometre, their crowns at the slice's 2 m, one naming an instance
-// that is not there (the sampler leaves it out); and the field they stand in, one tile a permit.
+// that is not there (the sampler leaves it out); and the field they stand in, the queued builder's
+// with its cells varied: one tile a permit, so the case says in which frame a tile arrives. No
+// builder of their own is registered: gfx's registry has room for eight, and this executable
+// already names nine.
 constexpr u32 k_slice_trees = 257;
 SceneData slice_scene() {
   const Vec2 one[1] = {{24.0f, 24.0f}};
@@ -1621,7 +1623,7 @@ struct SliceField {
   WindPlaces places;  // last: its destructor waits for the runner
 
   SliceField() {
-    queue_reset();
+    queue_reset(true);
     for (u32 i = 0; i < k_slice_trees; ++i) {
       gfx::InstanceDesc d;
       d.rows[0].w = static_cast<f32>(i * 37u % 1024u) + 0.5f;
@@ -1753,9 +1755,9 @@ struct BeforeSlices {
 // before, during and after an ease, turns between them and on two frames running, and a tree gone
 // from the list, each frame's places, weight, padding scale and count against the code as it was.
 TEST_CASE("wind places: with no slices asked every tree is sampled in the frame that turns") {
-  REQUIRE(k_varied_registered);
+  REQUIRE(k_queued_registered);
   SliceField f;
-  REQUIRE(f.start(four_tiles("varied"), 0));
+  REQUIRE(f.start(four_tiles("queued"), 0));
   BeforeSlices before;
   Vec2 to = unit_deg(10.0);
   u32 frames = 0;
@@ -1786,12 +1788,12 @@ TEST_CASE("wind places: with no slices asked every tree is sampled in the frame 
 // the frame it came in.
 TEST_CASE("wind places: in slices a turn ends at the whole form's places in a stated number of "
           "frames") {
-  REQUIRE(k_varied_registered);
+  REQUIRE(k_queued_registered);
   for (const u32 a_frame : {40u, 128u, 256u, 257u, 5000u}) {
     INFO(a_frame, " trees a frame");
     const u32 pass = (k_slice_trees + a_frame - 1u) / a_frame;
     SliceField f;
-    REQUIRE(f.start(four_tiles("varied"), a_frame));
+    REQUIRE(f.start(four_tiles("queued"), a_frame));
     Vec2 to = unit_deg(10.0);
     f64 now = 0.0;
     f.arrive();
@@ -1864,9 +1866,9 @@ TEST_CASE("wind places: in slices a turn ends at the whole form's places in a st
 // left, through turns, tiles arriving during a pass and during an ease, and one whole ease more.
 // The margin is a blend's rounding.
 TEST_CASE("wind places: in slices the padding has read a place's scale before any tree reads it") {
-  REQUIRE(k_varied_registered);
+  REQUIRE(k_queued_registered);
   SliceField f;
-  REQUIRE(f.start(four_tiles("varied"), 40));
+  REQUIRE(f.start(four_tiles("queued"), 40));
   Vec2 to = unit_deg(10.0);
   f32 seen = 1.0f, worst = 0.0f;
   for (u32 n = 0; n < 260; ++n) {
@@ -1895,9 +1897,9 @@ TEST_CASE("wind places: in slices the padding has read a place's scale before an
 // between two places (0.01 s of 2 s, and no two places of these tiles are 4 apart); a pass whose
 // ease began at the arrival would step it by most of that distance.
 TEST_CASE("wind places: in slices a tile that arrives while trees hold old places steps none") {
-  REQUIRE(k_varied_registered);
+  REQUIRE(k_queued_registered);
   SliceField f;
-  REQUIRE(f.start(four_tiles("varied"), 40));
+  REQUIRE(f.start(four_tiles("queued"), 40));
   const Vec2 to = unit_deg(33.0);
   Vector<FloraPlace> last;
   last.resize(k_slice_trees, FloraPlace{1.0f, 0.0f, 1.0f});
@@ -1927,11 +1929,11 @@ TEST_CASE("wind places: in slices a tile that arrives while trees hold old place
 // **The same turns and arrivals at the same frames give the same frames**, and with the room taken
 // at the field's start no frame allocates for the trees.
 TEST_CASE("wind places: slices are the scene's order, twice the same, and allocate nothing") {
-  REQUIRE(k_varied_registered);
+  REQUIRE(k_queued_registered);
   Vector<FloraPlace> first;
   for (const bool again : {false, true}) {
     SliceField f;
-    REQUIRE(f.start(four_tiles("varied"), 40));
+    REQUIRE(f.start(four_tiles("queued"), 40));
     Vec2 to = unit_deg(10.0);
     u64 allocations = 0;
     u32 differ = 0, at = 0;
@@ -1960,9 +1962,9 @@ TEST_CASE("wind places: slices are the scene's order, twice the same, and alloca
 // A tree gone from the list in the middle of a pass: the places are parallel to another list, so
 // every tree is sampled in that frame, as with no slices, and the pass is dropped.
 TEST_CASE("wind places: in slices a list whose length changes is sampled whole at once") {
-  REQUIRE(k_varied_registered);
+  REQUIRE(k_queued_registered);
   SliceField f;
-  REQUIRE(f.start(four_tiles("varied"), 40));
+  REQUIRE(f.start(four_tiles("queued"), 40));
   Vec2 to = unit_deg(10.0);
   f.arrive();
   f64 now = 0.0;
@@ -1996,10 +1998,10 @@ TEST_CASE("wind places: in slices a list whose length changes is sampled whole a
 // A field the first frame waits for has every tree's place in that frame, in slices too, so a
 // picture of the scene never depends on how many frames came before it; its next turn is a pass.
 TEST_CASE("wind places: in slices the first frame's wait still places every tree") {
-  REQUIRE(k_varied_registered);
+  REQUIRE(k_queued_registered);
   SliceField f;
   WindFieldOptIn opt_in;
-  opt_in.builder = "varied";
+  opt_in.builder = "queued";
   opt_in.margin_m = 8.0;
   REQUIRE(f.start(opt_in, 40));
   REQUIRE(f.places.tiles() == 1u);
@@ -2022,9 +2024,9 @@ TEST_CASE("wind places: in slices the first frame's wait still places every tree
 // is always a fresh sampling's: the same direction again takes no response, a direction one float
 // apart, another rectangle and a tile's arrival each take the area again.
 TEST_CASE("wind places: a water body's area is kept until its wind, its place or the view moves") {
-  REQUIRE(k_varied_registered);
+  REQUIRE(k_queued_registered);
   SliceField f;
-  REQUIRE(f.start(four_tiles("varied"), 0));
+  REQUIRE(f.start(four_tiles("queued"), 0));
   f.arrive();
   REQUIRE(f.places.frame(0.0, 0.0));
   const auto fresh = [&](Vec2 to, f64 x0) {
