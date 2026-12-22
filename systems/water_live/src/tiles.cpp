@@ -185,6 +185,25 @@ f64 TiledArea::baked_out_m3s(u32 tile, u32 side) const noexcept {
   return out;
 }
 
+// The tiles' weights are what the baked answer runs in across each one's cells, a tile it runs out
+// of or carries nothing over weighing nothing, so the weights add up to `whole` and the tiles'
+// parts to the declared discharge, whatever the baked momenta add up to. Where the baked answer
+// runs nothing in across any tile (still or dry along the edge) it says nothing of the split, and
+// each tile weighs its cells, as the solver shares an edge with no wet cell.
+TiledArea::FluxPart TiledArea::flux_part(u32 tile, u32 side) const noexcept {
+  FluxPart part;
+  for (u32 i = 0; i < tile_count(); ++i) {
+    const f64 inward = -baked_out_m3s(i, side);  // 0 for a tile with no cell on the edge
+    if (!(inward > 0.0)) continue;
+    part.whole += inward;
+    if (i == tile) part.own = inward;
+  }
+  if (part.whole > 0.0) return part;
+  part.own = static_cast<f64>(side_length(rect(tile), side));
+  part.whole = static_cast<f64>(side == k_edge_west || side == k_edge_east ? ny_ : nx_);
+  return part;
+}
+
 void TiledArea::need(u32 tile, u64 tick) {
   if (tiles_[tile].awake) return;
   const u64 apply_at = tick + k_check_ticks;
@@ -436,9 +455,13 @@ TileEdges TiledArea::tile_edges(u32 tile) const {
       out.area_edge[side] = true;
       kind = side_kind(desc_.edges, side);
       if (kind == water_state::Edge::flux) {
-        // The tile's share of the area's discharge is the baked answer's across its own cells.
-        if (inflow > 0.0)
-          out.discharge_m3s[side] = inflow;
+        // The tile's part of the discharge the area declares, by what the baked answer runs in
+        // across its own cells against the whole edge (W380): never the baked momenta themselves,
+        // whose sum need not be the declared discharge. A tile that is the whole edge has part 1,
+        // the declared value to the bit.
+        const FluxPart part = flux_part(tile, side);
+        if (part.own > 0.0)
+          out.discharge_m3s[side] = desc_.edge_discharge_m3s[side] * (part.own / part.whole);
         else
           kind = water_state::Edge::outflow;
       } else if (kind == water_state::Edge::stage) {
