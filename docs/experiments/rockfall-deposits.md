@@ -362,23 +362,28 @@ and the model under-holds there, 37% of the supply at 35 degrees; rocks.md says 
 
 G193 ([rocks: A supply read from the site](../subsystems/rocks.md#a-supply-read-from-the-site)), for
 the forest proof of concept's gap 46: one `supply_m` over 0 to 1,590 m of relief. **Written as text
-with no source fetched**: the rows marked SOURCE-OWED are from memory, name the paper to read, and
-are held to it before a scene takes the defaults. The others rest on what this page and
-[the site's](site-and-ecotope.md) already cite.
+with no source fetched**: the rows marked SOURCE-OWED are from memory or an inference, name what to
+read where a paper is known, and are held to it **before any scene names a climate**, with the
+defaults or with numbers of its own. The temperature by height alone rests on a citation the
+project already had.
 
 | Quantity / rule | Source | Value used / trade |
 |---|---|---|
-| Retreat inside the band against outside it | This page: Mohadjer et al. (2020), 3.0-4.2 m over 11 ka on alpine calcareous walls; Hinchliffe and Ballantyne (1999), about 1.2 m over the Holocene on temperate basalt | `outside` 0.34 = 1.2 / 3.5. The two walls differ in rock as well as climate, so part of the ratio is the rock's; no source here separates them. |
+| Retreat inside the band against outside it | SOURCE-OWED: a retreat in and out of the band on one kind of rock. Until then an inference from two walls this page cites: Mohadjer et al. (2020), 3.0-4.2 m over 11 ka on alpine calcareous walls; Hinchliffe and Ballantyne (1999), about 1.2 m over the Holocene on temperate basalt | `outside` 0.34 = 1.2 / 3.5. The two walls differ in rock as well as climate, so part of the ratio is the rock's; no source here separates them. One value serves the warm side and the cold, a choice. |
 | Temperature by height | [The site's page](site-and-ecotope.md): 0.006 K m⁻¹ (Rita et al. 2023) | `lapse_c_per_km` 6. |
 | Rock breaks by ice growing in its cracks while it stands a few degrees below freezing, not by crossing freezing | SOURCE-OWED: Walder and Hallet (1985), GSA Bulletin 96: 336-346; Hallet, Walder and Stubbs (1991), Permafrost and Periglacial Processes 2: 283-300; the window from memory, about -3 to -8 °C | The band is a band of temperature with two ends, colder walls shedding less as warmer ones do. |
 | The mean annual temperatures at which a year spends most time in that window | SOURCE-OWED: Hales and Roering (2007), JGR Earth Surface 112: F02033, which computes cracking intensity against the mean annual temperature | `frost_min_c` -5, `frost_max_c` 1, `soft_c` 4: a yearly swing carries a wall whose mean is a little above freezing into the window in winter, and one whose mean is below the window through it in spring and autumn. Drawn as a plateau with soft ends, the response shape the site's other rules use, not as the paper's curve. |
 | Scree is laid in a band of elevation | SOURCE-OWED: Hales and Roering (2005), Geology 33: 701-704, scree in the Southern Alps by elevation | The check to make: a relief of 1.5 km with a climate named should lay most of its talus in a band, not at its foot or its summit alone. |
-| A sunny wall is warmer than a shaded one | SOURCE-OWED: Gruber, Hoelzle and Haeberli (2004), Permafrost and Periglacial Processes 15: 299-307; Magnin et al. (2015), The Cryosphere 9: 109-121; from memory about 7 °C between south and north faces in the Alps | `aspect_c` 3.5, half of it, times the site's `sunward`: linear in the sun's incidence, as the treeline's aspect shift is. |
+| A sunny wall is warmer than a shaded one | SOURCE-OWED: Gruber, Hoelzle and Haeberli (2004), Permafrost and Periglacial Processes 15: 299-307; Magnin et al. (2015), The Cryosphere 9: 109-121; from memory about 7 °C between south and north faces in the Alps | `aspect_c` 3.5, half of it, times the site's `sunward`: linear in the sun's incidence, the treeline's form borrowed for rock, which the same papers have to bear out. |
 
 **Where it was traded.** No triangle is added: a patch's budget is its own whatever its supply, so a
 climate moves only where talus lies and how deep. The temperature is a yearly mean, one number a
-sample; the papers integrate a daily or yearly wave into the rock's depth, which would cost a loop a
-sample for a difference no picture of a talus shows.
+sample; the papers, as remembered, integrate a daily or yearly wave into the rock's depth, which
+would cost a loop a sample. Whether a picture shows the difference is not known.
+
+**What it does not do.** The band is a climate's mean and not a year's swing, so a maritime and a
+continental wall at one mean shed alike. Snow cover, water in the joints, permafrost thaw and the
+rock's own strength are not read (a formation's beds name their rock, not its rate).
 
 ## G192: a layer that tiles itself (2026-12-22)
 

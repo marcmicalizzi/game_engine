@@ -1320,9 +1320,10 @@ the age of the deglaciation is not read, and `supply_m` stays the knob for it.
 G193 (2026-12-22, written as text and not built; `DepositLayer` version 5, `DepositClimate`;
 [grounding](../experiments/rockfall-deposits.md#g193-a-supply-read-from-the-site-2026-12-22)). One
 `supply_m` over a kilometre and a half of relief lays the same talus under a crag in the meadow and
-under a summit wall. Frost breaks rock off a mountain's walls in a band of temperature (its numbers
-still owe their sources, on that page), so a layer may name a `climate`: **each face sample's share
-of `supply_m` is a function of the temperature of the wall where the sample stands**.
+under a summit wall. Frost breaks rock off a mountain's walls in a band of temperature, so a layer
+may name a `climate`: **each face sample's share of `supply_m` is a function of the temperature of
+the wall where the sample stands**. **No scene names one yet**: the band, the aspect's part and
+`outside` are from memory, grounded in nothing until the sources that page lists are read.
 
 | Step | Rule |
 |---|---|
@@ -1341,11 +1342,8 @@ with no pile sheds none, and what stands round a smaller pile is the same rubble
 same expression as before, and no patch's bytes or key move (`deposits: a layer with no climate lays
 what it laid, whatever the site`). The process's plan key covers the site's latitude and the heights
 its derivatives read when there is one, so two hosts at two latitudes never share a plan. A climate
-costs five ground reads a face sample in the plan and four a sample in the key, once a load.
-
-**What it does not do.** The band is a climate's mean and not a year's swing, so a maritime and a
-continental wall at one mean shed alike. Snow cover, water in the joints, permafrost thaw and the
-rock's own strength are not read (a formation's beds name their rock, not its rate).
+costs five ground reads a face sample in the plan and four a sample in the key, once a load. What it
+does not read (the year's swing, snow, water, thaw, the rock's strength) is on the grounding page.
 
 ### Cones that climb their gullies
 

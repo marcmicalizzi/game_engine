@@ -635,7 +635,7 @@ struct DepositLithology @version(1) {
 /// What sets a face's retreat where it stands (G193; rocks.md, "A supply read from the site"): the
 /// wall's mean annual temperature, from its height and which way it faces, against the band frost
 /// breaks rock in. A face inside the band retreats the layer's whole `supply_m`, one far outside it
-/// `outside` of it, warmer and colder alike.
+/// `outside` of it, warmer and colder alike. No scene names one until the sources it owes are read.
 struct DepositClimate @version(1) {
   /// The mean annual air temperature at the height `datum_m`, -40..40.
   temperature_c: f32 = 0.0 @unit(degC)
@@ -656,8 +656,9 @@ struct DepositClimate @version(1) {
   frost_max_c: f32 = 1.0 @unit(degC)
   /// How far past either end of the band the retreat takes to fall to `outside`, 0..40.
   soft_c: f32 = 4.0
-  /// The share of the supply a face far outside the band still sheds, 0..1: a temperate wall's
-  /// Holocene retreat over an alpine wall's, 1.2 m over 3.5 m.
+  // SOURCE-OWED (G193): 0.34, a temperate wall's Holocene retreat over an alpine wall's, 1.2 m over
+  // 3.5 m; the two differ in rock as well as in climate (the same page).
+  /// The share of the supply a face far outside the band still sheds, 0..1.
   outside: f32 = 0.34
 }
 
