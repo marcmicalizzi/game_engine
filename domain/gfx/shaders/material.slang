@@ -288,6 +288,43 @@ uint extra_word(SceneGeometry geo, uint vertex, uint word, uint none) {
   return vertex_extra_word(geo.extra, vertex, word);
 }
 
+// **The author's tangents of a merged scene, a tile's mesh and a streamed page** (R204; gfx.md,
+// "The author's tangent frame"): the mirrors of gfx::TangentRun and gfx::TangentRunHead
+// (domain/gfx/tangent_runs.h), a run of tangent words a mesh, and the head in the 16 bytes before
+// `SceneGeometry::extra`. The constant is `gfx::k_spec_scene_tangent_runs`, set only for a scene
+// that wrote the head; unset, no line of it is compiled in.
+struct TangentRun {
+  uint64_t tangents;
+  uint first_vertex;
+  uint vertex_count;
+};
+struct TangentRunHead {
+  uint64_t runs;
+  uint run_count;
+  uint pad;
+};
+[vk::constant_id(204)] const bool k_scene_tangent_runs = false;
+
+// The tangent words of a triangle's three corners (`decode_tangent`; zero is "none stated"): the
+// mesh's own run where the scene keeps one, and the imported stream otherwise. `geo.extra` is not
+// zero.
+uint3 authored_tangent_words(SceneGeometry geo, uint mesh, uint local[3]) {
+  if (k_scene_tangent_runs) {
+    TangentRunHead* head = (TangentRunHead*)(geo.extra - uint64_t(16));
+    if (mesh < head->run_count) {
+      const TangentRun run = ((TangentRun*)head->runs)[mesh];
+      if (run.vertex_count != 0u) {
+        uint* words = (uint*)run.tangents;
+        const uint3 at = uint3(local[0], local[1], local[2]) - run.first_vertex;
+        if (any(at >= uint3(run.vertex_count))) return uint3(0u);
+        return uint3(words[at.x], words[at.y], words[at.z]);
+      }
+    }
+  }
+  return uint3(extra_word(geo, local[0], 0, 0u), extra_word(geo, local[1], 0, 0u),
+               extra_word(geo, local[2], 0, 0u));
+}
+
 // The three vertices of triangle `triangle` of cluster `cluster` under `instance`, in the frame's
 // space, whose origin is the eye (`geo.eye`; scene.slang, `instance_point`): positions come off
 // the mesh's 16-bit grid, or out of the frame's deformed-vertex pool for a deformed instance
@@ -631,9 +668,10 @@ bool tangent_frame(SceneGeometry geo, InstanceDesc instance, TriangleFetch tri, 
   bitangent = float3(0.0, 0.0, 1.0);
   if (geo.attributes == 0) return false;
   if (geo.extra != 0 && instance.deform == k_invalid_deform) {
-    const float4 t0 = decode_tangent(extra_word(geo, tri.local[0], 0, 0u));
-    const float4 t1 = decode_tangent(extra_word(geo, tri.local[1], 0, 0u));
-    const float4 t2 = decode_tangent(extra_word(geo, tri.local[2], 0, 0u));
+    const uint3 words = authored_tangent_words(geo, instance.mesh, tri.local);
+    const float4 t0 = decode_tangent(words.x);
+    const float4 t1 = decode_tangent(words.y);
+    const float4 t2 = decode_tangent(words.z);
     if (t0.w != 0.0 && t1.w != 0.0 && t2.w != 0.0) {
       float3 t = instance_direction(instance, b.x * t0.xyz + b.y * t1.xyz + b.z * t2.xyz);
       t -= normal * dot(normal, t);

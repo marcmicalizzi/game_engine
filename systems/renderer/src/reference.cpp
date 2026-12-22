@@ -3,6 +3,7 @@
 #include <domain/gfx/path_trace.h>
 #include <domain/gfx/pipeline_batch.h>
 #include <domain/gfx/requirements.h>
+#include <domain/gfx/tangent_runs.h>
 #include <domain/gfx/visibility_resolve.h>
 #include <foundation/io/vfs.h>
 #include <systems/renderer/lighting.h>
@@ -145,15 +146,19 @@ bool ReferenceRenderer::create_pipelines(std::string* error) {
   const gfx::DescriptorSetLayoutHandle set_layout = scene_->bindless().layout();
   const std::span<const gfx::DescriptorSetLayoutHandle> layouts(&set_layout, 1);
   gfx::PipelineBatch batch(*device_);  // the two side by side (pipeline_batch.h)
-  // R389: the lamps' webs, where the renderer read one; unset, the tracer is the one it was.
+  // R389: the lamps' webs, where the renderer read one, and R204: the meshes' own tangents, where
+  // the scene was loaded to draw them; with neither, the tracer is the one it was.
   gfx::Specialization spec;
-  spec.set(gfx::k_spec_scene_webs, 1u);
   const bool webs = (renderer_->resolve_diagnose() & gfx::k_resolve_diagnose_webs) != 0u;
+  const bool tangents = scene_->tangent_layout().on;
+  if (webs) spec.set(gfx::k_spec_scene_webs, 1u);
+  if (tangents) spec.set(gfx::k_spec_scene_tangent_runs, 1u);
   const bool traced =
-      webs ? gfx::create_compute_pipeline(*device_, shader->module, "path_trace_main", layouts,
-                                          sizeof(u64), spec, trace_, error)
-           : gfx::create_compute_pipeline(*device_, shader->module, "path_trace_main", layouts,
-                                          sizeof(u64), trace_, error);
+      webs || tangents
+          ? gfx::create_compute_pipeline(*device_, shader->module, "path_trace_main", layouts,
+                                         sizeof(u64), spec, trace_, error)
+          : gfx::create_compute_pipeline(*device_, shader->module, "path_trace_main", layouts,
+                                         sizeof(u64), trace_, error);
   return traced &&
          gfx::create_compute_pipeline(*device_, shader->module, "tonemap_main", layouts,
                                       sizeof(u64), tonemap_, error) &&
@@ -281,7 +286,7 @@ bool ReferenceRenderer::render(const Camera& camera, const ReferenceSettings& se
   params.triangles = scene_->triangles.address;
   params.instances = scene_->instances.address;
   params.attributes = scene_->attributes.address;
-  params.extra = scene_->extra.address;
+  params.extra = scene_->imported_streams();
   params.extra_vertices = scene_->extra_vertices;
   params.materials = scene_->materials.address;
   params.cluster_materials = scene_->cluster_materials.address;

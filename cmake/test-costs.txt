@@ -349,6 +349,7 @@ renderer ground_motion_tests.cpp 1  # b102b-msvc-debug
 renderer ground_parts_tests.cpp 1  # b102b-msvc-debug
 renderer hostile_scene_tests.cpp 1  # b102b-msvc-debug
 renderer imported_streams_tests.cpp 1  # b102b-msvc-debug
+renderer scene_tangents_tests.cpp 60  # R204 estimate, to measure: about 75 small scenes loaded, uploaded and shot at 128 x 128, and the resolve's first compile with its constant on three raster paths and the reference's
 renderer micromap_cache_tests.cpp 1  # b102b-msvc-debug
 renderer motion_census_tests.cpp 1  # b102b-msvc-debug
 renderer named_parts_tests.cpp 1  # b102b-msvc-debug

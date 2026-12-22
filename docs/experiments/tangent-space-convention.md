@@ -162,5 +162,10 @@ one, the deform pass writes no normals and the frame is made orthogonal to the r
 bent joint it leans or fails and the map goes off there. R203 is where that is mended. The case
 `material resolve: a deformed instance's tangent frame follows its deformed surface` (1 code of 255
 bent and twisted 90 degrees) hands the resolve a normal pool of its own, so it covers the scenes
-that have one and not the skinned-only scene. The imported stream in the mesh room and the paged path (R204): a tile's
-mesh and a streamed scene draw the derived frame, which agrees with the author's to the facet.
+that have one and not the skinned-only scene.
+
+The imported stream past a scene of one mesh (R204, written 2026-12-22, not yet built, behind
+`renderer.material.scene_tangents`, off): a mesh of a scene of several, a tile's mesh and a streamed
+scene draw the derived frame, which agrees with the author's to the facet wherever the file's `w`
+follows its UVs and turns the relief over along v where it does not, as on the 23 % above. The merge
+of a whole read drops the stream as the other two do, which this page and the row had not seen.

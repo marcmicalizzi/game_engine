@@ -244,6 +244,10 @@ void GeometryStreamer::copy_page(u32 page, u32 slot, u8* dst) {
       u64{desc.vertex_count} * sizeof(geometry::VertexAttributes));
   put(mesh.triangles.data() + desc.first_triangle, stage.triangles,
       u64{desc.triangle_count} * sizeof(u32));
+  if (stage.tangents != 0) {  // R204
+    copy_tangent_words(data.tangents, desc.first_vertex, desc.vertex_count,
+                       reinterpret_cast<u32*>(dst + stage.tangents));
+  }
   if (!stage.ray_tracing) return;
   put(mesh.vertices.data() + desc.first_vertex, stage.vertices,
       u64{desc.vertex_count} * sizeof(Vec3));
@@ -394,6 +398,10 @@ GeometryStreamer::Stage GeometryStreamer::stage_page(u32 page, u8* ring, u64 rin
   // landed rather than read a second time.
   patch_clusters(page, pool_slot, dst);
   pack_indices(page, dst);
+  if (const u64 tangents = scene_->page_stage_layout(page).tangents; tangents != 0) {  // R204
+    source_->tangents(handle, scene_->data().pages.pages[page].vertex_count,
+                      reinterpret_cast<u32*>(dst + tangents));
+  }
   source_->release(handle);
   load_of_page_[page] = PageSource::k_no_load;
   uploads_.push_back(Upload{page, pool_slot, ring_base + at});
@@ -658,6 +666,11 @@ void GeometryStreamer::record_uploads(gfx::CommandList commands) {
          u64{desc.vertex_count} * sizeof(geometry::VertexAttributes));
     copy(scene_->triangles.buffer, stage.triangles, triangle_base * sizeof(u32),
          u64{desc.triangle_count} * sizeof(u32));
+    if (stage.tangents != 0) {  // R204: into the attributes' tail, a word a pool vertex
+      copy(scene_->attributes.buffer, stage.tangents,
+           scene_->tangent_layout().words_at + vertex_base * sizeof(u32),
+           u64{desc.vertex_count} * sizeof(u32));
+    }
     if (!rt) continue;
     copy(scene_->vertices.buffer, stage.vertices, vertex_base * sizeof(Vec3),
          u64{desc.vertex_count} * sizeof(Vec3));

@@ -82,7 +82,8 @@ bool GpuScene::lay_out_mesh_slots(std::string* error) {
   const u64 cluster_bytes =
       sizeof(geometry::ClusterDesc) + sizeof(geometry::ClusterLodDesc) + sizeof(u32) +
       u64{mesh_cluster_vertices_} *
-          (6 + sizeof(geometry::VertexAttributes) + (ray_tracing_ ? sizeof(Vec3) : 0)) +
+          (6 + sizeof(geometry::VertexAttributes) + (ray_tracing_ ? sizeof(Vec3) : 0) +
+           (data_->mesh_options.tangents ? sizeof(u32) : 0)) +  // R204 (gpu_scene_tangents.cpp)
       u64{mesh_cluster_triangles_} * (sizeof(u32) + (ray_tracing_ ? 3 : 0));
   u64 arena = budget / cluster_bytes;
   // A cluster's vertex and triangle offsets are 32-bit and scene-wide, and a cluster index too.
@@ -450,7 +451,8 @@ bool GpuScene::admit_mesh(u32 mesh, const PlacementMeshData& data, std::string* 
   const u64 at_indices = aligned16(at_vertices + (ray_tracing_ ? nv * sizeof(Vec3) : 0));
   const u64 at_cluster_materials = aligned16(at_indices + (ray_tracing_ ? nt * 3 : 0));
   const u64 at_materials = aligned16(at_cluster_materials + u64{nc} * sizeof(u32));
-  const u64 total = aligned16(at_materials + u64{nm} * sizeof(gfx::ResolveMaterial));
+  const u64 at_tangents = aligned16(at_materials + u64{nm} * sizeof(gfx::ResolveMaterial));
+  const u64 total = aligned16(at_tangents + admitted_tangent_bytes(data));  // R204: 0 more off
   gfx::BufferResource staging;
   u64 ring_at = 0;
   if (!stage_bytes(total, staging, ring_at, error)) {
@@ -524,6 +526,7 @@ bool GpuScene::admit_mesh(u32 mesh, const PlacementMeshData& data, std::string* 
   copy(cluster_materials, at_cluster_materials, c0 * sizeof(u32), u64{nc} * sizeof(u32));
   copy(materials, at_materials, slot.materials.offset * sizeof(gfx::ResolveMaterial),
        u64{nm} * sizeof(gfx::ResolveMaterial));
+  stage_admitted_tangents(mesh, v0, data, staging, ring_at + at_tangents);
   pending_geometry_bytes_ += total;
   // W167: records naming a texture the residency holds are kept with it, so a swap rewrites them.
   texture_bound_admitted(static_cast<u32>(slot.materials.offset),

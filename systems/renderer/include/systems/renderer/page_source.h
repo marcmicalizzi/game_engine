@@ -45,8 +45,9 @@ inline constexpr u32 k_page_loads = 8;
 // The reads one page takes: quantized positions, attributes, packed triangles, and, when the
 // frame builds acceleration structures, the float positions. The cluster descriptors are patched
 // on the host out of the scene's own always-resident array and the 8-bit indices are packed from
-// the triangles that were just read, so neither of those is a read.
-inline constexpr u32 k_page_reads = 4;
+// the triangles that were just read, so neither of those is a read. The fifth is the imported
+// records of a page whose mesh carries the author's tangents, where the scene draws them (R204).
+inline constexpr u32 k_page_reads = 5;
 
 // What `GeometryStreamer` asks of a source of page payloads that arrive **later**: start a page's
 // load into one of a fixed number of load slots, poll it, take its bytes, give the slot back.
@@ -69,6 +70,14 @@ class PageSource {
   // The page, laid out as `GpuScene::PageStage` says; the descriptor block at offset 0 and the
   // 8-bit indices are the streamer's to fill.
   virtual const u8* bytes(u32 handle) const noexcept = 0;
+  // The page's tangent words (R204), `count` of them, a vertex each, asked for once the load is
+  // complete and only where the page's layout has room for them (`GpuScene::PageStage::tangents`).
+  // A source with none to give says "no tangent", and the page derives its frames.
+  virtual void tangents(u32 handle, u32 count, u32* out) const noexcept {
+    (void)handle;
+    for (u32 v = 0; v < count; ++v)
+      out[v] = 0;
+  }
   // Gives the load slot back, waiting first if the load is still outstanding.
   virtual void release(u32 handle) = 0;
   virtual u32 in_flight() const noexcept = 0;
@@ -108,6 +117,9 @@ class FilePageSource final : public PageSource {
   // The staged page, laid out as `GpuScene::PageStage` says, ready to be copied into the ring.
   // The cluster-descriptor block at offset 0 and the 8-bit indices are the streamer's to fill.
   const u8* bytes(u32 handle) const noexcept override;
+  // Out of the container's 12-byte records (section 49), which are read whole beside the page and
+  // of which the word is a third: the container keeps its layout and the device takes four bytes.
+  void tangents(u32 handle, u32 count, u32* out) const noexcept override;
   u32 page_of(u32 handle) const noexcept;
   // Gives the load back. Waits first if it is still outstanding, because the buffer it is reading
   // into is about to be handed to another page — which happens only when a scene is torn down or
@@ -133,6 +145,7 @@ class FilePageSource final : public PageSource {
     u32 cluster_base = 0;
     u32 vertex_base = 0;
     u32 triangle_base = 0;
+    bool tangents = false;  // the scene draws this mesh's own (R204), and the container has them
   };
   struct Load {
     jobs::Counter counter;
@@ -151,6 +164,7 @@ class FilePageSource final : public PageSource {
   Vector<io::AsyncRangeRead> requests_;  // k_page_loads * k_page_reads, sized once
   Vector<u8> buffers_;                   // k_page_loads * the largest page, sized once
   u64 buffer_stride_ = 0;
+  Vector<geometry::VertexExtra> records_;  // R204: k_page_loads * the pool slot's vertices, or none
   u32 in_flight_ = 0;
   u64 bytes_read_ = 0;
   u64 reads_ = 0;

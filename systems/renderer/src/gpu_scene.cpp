@@ -3098,21 +3098,15 @@ bool GpuScene::upload_geometry(const ResolvedSettings& resolved, std::string* er
                                       k_storage, skin, error)) {
     return false;
   }
-  if (streamed_) return true;
-  // An imported asset's tangents, second UV set and colours (G2; gfx.md, "The author's tangent
-  // frame"): scene-wide like the skin stream and only when some mesh carries one, so a scene of
-  // meshes without them uploads nothing. A terrain ring's slot vertices lie past it and read none.
-  extra_vertices = static_cast<u32>(lod.mesh.extra.size());
-  if (extra_vertices != 0 &&
-      !gfx::upload_buffer(device, lod.mesh.extra.data(),
-                          u64{extra_vertices} * sizeof(geometry::VertexExtra), k_storage, extra,
-                          error)) {
+  // With the tangents a merge drops in their tail (R204), then the imported streams of G2.
+  if (!streamed_ &&
+      !upload_room(device, lod.mesh.attributes.data(),
+                   u64{lod.mesh.attributes.size()} * sizeof(geometry::VertexAttributes),
+                   lay_out_tangents(vertex_capacity_ * sizeof(geometry::VertexAttributes)),
+                   k_storage, attributes, error)) {
     return false;
   }
-  return upload_room(device, lod.mesh.attributes.data(),
-                     u64{lod.mesh.attributes.size()} * sizeof(geometry::VertexAttributes),
-                     vertex_capacity_ * sizeof(geometry::VertexAttributes), k_storage, attributes,
-                     error);
+  return upload_imported_streams(error);
 }
 
 // What one page costs the pool, stream by stream, which is what an upload copies and what the
@@ -3136,6 +3130,10 @@ GpuScene::PageStage GpuScene::page_stage_layout(u32 page) const noexcept {
   out.triangles =
       align16(out.attributes + u64{desc.vertex_count} * sizeof(geometry::VertexAttributes));
   out.total = align16(out.triangles + u64{desc.triangle_count} * sizeof(u32));
+  if (data_->mesh_options.tangents && !data_->tangents.runs.empty()) {  // R204
+    out.tangents = out.total;
+    out.total = align16(out.tangents + u64{desc.vertex_count} * sizeof(u32));
+  }
   if (!ray_tracing_) return out;
   // The float positions a CLAS build reads, and their 8-bit indices.
   out.vertices = out.total;
@@ -4713,8 +4711,9 @@ bool GpuScene::create_streaming(const ResolvedSettings& resolved, std::string* e
   bool ok =
       gfx::create_buffer(device, slot_vertices * 3 * sizeof(u16), k_pool, false, quantized,
                          error) &&
-      gfx::create_buffer(device, slot_vertices * sizeof(geometry::VertexAttributes), k_pool, false,
-                         attributes, error) &&
+      gfx::create_buffer(device,
+                         lay_out_tangents(slot_vertices * sizeof(geometry::VertexAttributes)),
+                         k_pool, false, attributes, error) &&
       gfx::create_buffer(device, slot_triangles * sizeof(u32), k_pool, false, triangles, error) &&
       gfx::upload_buffer(device, table.pages.data(),
                          u64{page_count_} * sizeof(geometry::ClusterPageDesc), k_storage,

@@ -5,6 +5,7 @@
 #include <domain/gfx/capture.h>
 #include <domain/gfx/pipeline.h>
 #include <domain/gfx/pipeline_batch.h>
+#include <domain/gfx/tangent_runs.h>
 #include <domain/gfx/visibility_resolve.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/view_set.h>
@@ -251,6 +252,9 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
           // R330: the same, where the scene holds the table.
           water_wet_reach_specialize_class(folded.specialization, scene_->water_reach().width != 0u,
                                            c);
+          // R204: the choice's own switch too.
+          if (scene_->tangent_layout().on)
+            folded.specialization.set(gfx::k_spec_scene_tangent_runs, 1u);
         }
         if (!gfx::create_graphics_pipeline(device, folded, pipelines_.resolve_class_folded[f][c],
                                            error)) {

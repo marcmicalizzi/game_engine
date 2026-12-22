@@ -21,6 +21,7 @@
 #include <domain/gfx/rhi.h>
 #include <domain/gfx/rt_keep.h>
 #include <domain/gfx/sky.h>
+#include <domain/gfx/tangent_runs.h>
 #include <domain/gfx/visibility_resolve.h>
 #include <domain/gfx/water_live_grid.h>
 #include <domain/gfx/water_spectrum.h>
@@ -367,6 +368,11 @@ ENGINE_EXPECT_SIZE(112, 8, gfx::WaterShore);
 // The wet ground's reach table's header (R330), after the last shore record, mirrored by
 // wet_reach.slang's `WetReach`: a multiple of 16, so the cells after it stay aligned with it.
 ENGINE_EXPECT_SIZE(48, 4, gfx::WetReach);
+// A mesh's run of the author's tangents and the head in front of the imported streams (R204),
+// mirrored by material.slang's `TangentRun` and `TangentRunHead`: 16 bytes each, so the runs may
+// follow one another and the head may stand 16 bytes before an address it does not move.
+ENGINE_EXPECT_SIZE(16, 8, gfx::TangentRun);
+ENGINE_EXPECT_SIZE(16, 8, gfx::TangentRunHead);
 // A body's height function (water_swash.h; S100), GPU-mirrored by water_waves.slang's
 // `WaterSurface`: the header, then the spectrum's sixteen waves. 624 since S100 stage B: what the
 // mesh resolves (three spacings, one in the old pad) and the swell's flag. 632 since S102: the

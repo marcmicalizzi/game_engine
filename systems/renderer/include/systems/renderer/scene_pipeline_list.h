@@ -54,6 +54,9 @@ struct ScenePipelineFacts {
   bool sky_adapted = false;  // that sky asks for the eye's adaptation (`SkyExposure::Adapted`)
   bool sky_glow = false;     // that sky declares a lit region's glow (`SkyPass::has_glow`, W350)
   bool wet_reach = false;    // the wet ground's reach table is held (`GpuScene::water_reach`, R330)
+  // Loaded with `renderer.material.scene_tangents` on (`GpuScene::tangent_layout().on`, R204):
+  // whatever the meshes carry, so that the early compile, which runs before them, guesses it right.
+  bool scene_tangents = false;
   bool operator==(const ScenePipelineFacts&) const noexcept = default;
 };
 

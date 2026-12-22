@@ -36,6 +36,7 @@
 #include <systems/renderer/far_forest.h>
 #include <systems/renderer/fire.h>
 #include <systems/renderer/ring_forms.h>
+#include <systems/renderer/tangent_runs.h>
 #include <systems/renderer/terrain.h>
 
 #include <memory>
@@ -1230,6 +1231,9 @@ struct PlacementMeshOptions {
   // **The policy the scene was loaded under** (C64), carried so that a mesh admitted after the load
   // is decided as the load's own were (`admit_instance`; the live re-decision, C67, is its caller).
   content_class::NamedPolicy view_policy = agent_default_view_policy();
+  // **The author's tangents of a scene of several meshes and of its tiles'** (R204;
+  // tangent_runs.h), as `renderer.material.scene_tangents` stood when the scene was loaded.
+  bool tangents = false;
 };
 
 // **A mesh's leaves** (S112; world_sound.md, "The wind in the trees and at the ears (S112)"):
@@ -1260,6 +1264,9 @@ struct SceneData {
   // after another, with `parts[m].first_page`/`page_count` naming each mesh's run
   // (`geometry::merge_paged_cluster_meshes`). Empty means the scene is uploaded whole.
   geometry::ClusterPages pages;
+  // The meshes' own tangents, which the merges drop (R204); empty with the switch off, for one mesh
+  // read whole, and where no mesh carries one.
+  SceneTangents tangents;
   Vector<SourceMesh> sources;  // parallel to `parts`
   // One per instance, in order of `first_pair`, with `world`, `mesh`, `first_pair`,
   // `scale_max`, and the uniform-scale flag filled in. `material_base` and `deform` are the GPU
@@ -1533,6 +1540,9 @@ struct PlacementMeshData {
   geometry::ClusterMeshPart part;  // of `lod`: every cluster, from zero
   SourceMesh source;
   f32 reach = 0.0f;  // `ground_radius` of the mesh as built
+  // With `PlacementMeshOptions::tangents`: `geometry::encode_tangent` a vertex of `lod`, or empty
+  // when the mesh carries none (R204). A far tile's joined forms carry none.
+  Vector<u32> tangents;
   // With `PlacementMeshOptions::textures`: one per image a material samples, **all or none** as
   // the load's own rule is (texture.md, "In the renderer") — empty, with `textures_why`, when any
   // of them has no built texture (no cache, an image that cannot be read or built), and the mesh

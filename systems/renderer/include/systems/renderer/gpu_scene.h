@@ -1860,6 +1860,7 @@ class GpuScene {
     u64 triangles = 0;   // one packed u32 a triangle
     u64 vertices = 0;    // float positions, only when the frame builds acceleration structures
     u64 indices8 = 0;    // and their 8-bit form, packed on the host from `triangles`
+    u64 tangents = 0;    // R204: `geometry::encode_tangent` a vertex; 0 when the scene has none
     u64 total = 0;
     bool ray_tracing = false;
   };
@@ -1884,6 +1885,9 @@ class GpuScene {
   gfx::BufferResource skin;               // geometry::SkinBinding[]: 8 bytes per scene vertex
   gfx::BufferResource extra;              // geometry::VertexExtra[] (G2): 12 B a scene vertex
   u32 extra_vertices = 0;                 // how many vertices `extra` covers; 0 without it
+  // `extra` as a frame hands it, past the head of the tangent runs (R204, tangent_runs.h).
+  u64 imported_streams() const noexcept;
+  const TangentLayout& tangent_layout() const noexcept { return tangents_; }
   gfx::BufferResource meshes;             // gfx::MeshDesc[], uploaded last
   gfx::BufferResource instances;          // gfx::InstanceDesc[]
   gfx::BufferResource materials;          // gfx::ResolveMaterial[]
@@ -2324,6 +2328,15 @@ class GpuScene {
     return mesh < data_->parts.size() ||
            (mesh >= mesh_room_.first_mesh && mesh - mesh_room_.first_mesh < mesh_room_.slots);
   }
+  // R204 (gpu_scene_tangents.cpp): the attributes buffer's size with the tangents in its tail, the
+  // upload that fills them, and a tile's mesh's share of its admission.
+  u64 lay_out_tangents(u64 attribute_bytes) noexcept;
+  bool upload_imported_streams(std::string* error);
+  u32 admitted_tangents(const PlacementMeshData& data) const noexcept;
+  u64 admitted_tangent_bytes(const PlacementMeshData& data) const noexcept;
+  void stage_admitted_tangents(u32 mesh, u64 first_vertex, const PlacementMeshData& data,
+                               const gfx::BufferResource& staging, u64 at);
+  TangentLayout tangents_;
   MeshRoom mesh_room_;
   MeshUse mesh_use_;
   Vector<MeshSlot> mesh_slots_;

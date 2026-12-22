@@ -2046,8 +2046,9 @@ ResolveKey SceneRenderer::early_resolve_key(const gfx::Shader& resolve) const {
                     scene_->has_reflective_materials(),
                     scene_->has_transmitting_materials(),
                     scene_->has_projected_materials(),
-                    resolve_diagnose_,                   // R283
-                    scene_->water_reach().width != 0u};  // R330
+                    resolve_diagnose_,                  // R283
+                    scene_->water_reach().width != 0u,  // R330
+                    scene_->tangent_layout().on};       // R204
 }
 
 // R377: the early resolve taken after the load's batch (`create_pipelines`' `take_early`), or made
@@ -2563,6 +2564,7 @@ ScenePipelineFacts SceneRenderer::pipeline_facts() const {
   facts.sky_adapted = sky_.active() && sky_.entry().exposure == scene::SkyExposure::Adapted;
   facts.sky_glow = sky_.active() && sky_.has_glow();
   facts.wet_reach = scene_->water_reach().width != 0u;
+  facts.scene_tangents = scene_->tangent_layout().on;
   return facts;
 }
 
@@ -4991,7 +4993,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     resolve.materials = scene.materials.address;
     resolve.cluster_materials = scene.cluster_materials.address;
     resolve.attributes = scene.attributes.address;
-    resolve.extra = scene.extra.address;
+    resolve.extra = scene.imported_streams();
     resolve.extra_vertices = scene.extra_vertices;
     resolve.width = vf.width;
     resolve.height = vf.height;

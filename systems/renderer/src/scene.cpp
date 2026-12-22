@@ -4062,6 +4062,15 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
       }
     }
   }
+  // R204: the author's tangents both merges drop, off by default. One mesh read whole keeps its own
+  // imported stream, which holds them already.
+  const bool scene_tangents = scene_tangents_tunable();
+  if (scene_tangents && (paged || dags.size() > 1)) {
+    collect_scene_tangents(std::span<const geometry::ClusterLodMesh>(dags.data(), dags.size()),
+                           std::span<const geometry::ClusterMeshPart>(out.parts.data(),
+                                                                      out.parts.size()),
+                           out.tangents);
+  }
   merge_stage.end();
   // **The per-mesh DAGs go as soon as the merge has copied them** (T73): nothing below reads them,
   // and held to the end of the load they were a second copy of every cluster, vertex and triangle
@@ -4213,6 +4222,7 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
   out.mesh_options =
       PlacementMeshOptions{resolved.lod, resolved.ddc, resolved.cache, resolved.materials};
   out.mesh_options.view_policy = out.instantiated_under;  // a tile's mesh is decided the same (C67)
+  out.mesh_options.tangents = scene_tangents;             // and carries its own tangents (R204)
   out.world = resolved.world;
   // Moved, not copied (W150): the authored entry's parameters are a tree of every instance it
   // streams (about 465,000 in the forest staging), and the copy and then the original's free at
@@ -4602,7 +4612,7 @@ u64 PlacementMeshData::payload_bytes() const noexcept {
   return u64{m.clusters.size()} *
              (sizeof(geometry::ClusterDesc) + sizeof(geometry::ClusterLodDesc) + sizeof(u32)) +
          u64{m.vertices.size()} * (6 + sizeof(geometry::VertexAttributes) + sizeof(Vec3)) +
-         u64{m.triangles.size()} * (sizeof(u32) + 3);
+         u64{m.triangles.size()} * (sizeof(u32) + 3) + u64{tangents.size()} * sizeof(u32);
 }
 
 u64 placement_mesh_identity(const scene_gen::PlacementMesh& mesh) noexcept {
@@ -4649,6 +4659,7 @@ bool load_placement_mesh(const scene_gen::PlacementMesh& mesh, const PlacementMe
             (dags[0].mesh.skin.empty() ? "morphed" : "skinned");
     return false;
   }
+  if (options.tangents) take_tangent_words(dags[0].mesh, out.tangents);  // R204: the merge drops it
   // A whole read's merge puts each mesh's leaves first and reorders what is kept per cluster with
   // it (`load_scene`); the same here, so a cluster of this mesh is the cluster a whole read numbers
   // the same — which is what makes a streamed scene's ids the whole read's.
@@ -4689,6 +4700,7 @@ bool placement_mesh_from_container(geometry::ClusterFileData& data, const std::s
   Vector<geometry::ClusterLodMesh> dags(1);
   geometry::ClusterPages pages;
   adopt_container(data, where, desc, out.source, dags[0], pages);
+  if (options.tangents) take_tangent_words(dags[0].mesh, out.tangents);  // R204
   Vector<geometry::ClusterMeshPart> parts;
   Vector<u32> source_of_cluster;
   if (!geometry::merge_cluster_meshes(

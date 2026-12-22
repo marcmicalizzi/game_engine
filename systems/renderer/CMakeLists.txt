@@ -45,6 +45,8 @@ engine_module(NAME renderer LAYER systems
           src/water_refract.cpp src/surface_reflect.cpp src/reflect_far.cpp
           # R330: the wet ground's reach table, built as a scene's shore records are uploaded.
           src/water_reach.cpp
+          # R204: the author's tangents of merged, streamed and tiled meshes (tangent_runs.h).
+          src/tangent_runs.cpp src/gpu_scene_tangents.cpp
           src/scene_ground_plan.cpp src/sway_forms.cpp src/source_images.cpp
           src/resolve_classes.cpp src/early_pipelines.cpp src/temporal_change.cpp src/texture_feedback.cpp
           src/exposure_pass.cpp
@@ -86,6 +88,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     # R272: light that moves over a still surface under the accumulation.
                     tests/light_trail_tests.cpp
                     tests/shadow_map_tests.cpp tests/texture_tests.cpp tests/imported_streams_tests.cpp tests/imported_stochastic_tests.cpp tests/named_parts_tests.cpp
+                    # R204: the author's tangents in a merged scene, on a tile's mesh and on pages.
+                    tests/scene_tangents_tests.cpp
                     # R417: what the chain builds for what owns no pixel, counted with no device.
                     tests/coverage_census_tests.cpp
                     # R236: a material mapped by its surface's own facing.

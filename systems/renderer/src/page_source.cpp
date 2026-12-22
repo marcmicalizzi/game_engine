@@ -58,6 +58,13 @@ bool FilePageSource::create(const SceneData& data, const GpuScene& scene, jobs::
       return refuse("mesh " + std::to_string(m) +
                     ": the container is missing a stream a page is made of");
     }
+    // R204: the records the load took this mesh's tangents from. A container that has none after
+    // all is no failure: its pages say "no tangent".
+    const Vector<SceneTangents::Run>& runs = data.tangents.runs;
+    file.tangents =
+        m < runs.size() && runs[m].vertex_count != 0 &&
+        file.reader.range(geometry::ClusterSection::VertexExtra, sizeof(geometry::VertexExtra), 0,
+                          runs[m].vertex_count, offset, bytes);
   }
 
   data_ = &data;
@@ -69,6 +76,10 @@ bool FilePageSource::create(const SceneData& data, const GpuScene& scene, jobs::
     buffer_stride_ = std::max(buffer_stride_, scene.page_payload_bytes(p));
   buffers_.assign(static_cast<u32>(buffer_stride_ * k_page_loads), u8{0});
   requests_.resize(k_page_loads * k_page_reads);
+  bool any_tangents = false;
+  for (const MeshFile& file : meshes_)
+    any_tangents = any_tangents || file.tangents;
+  if (any_tangents) records_.resize(k_page_loads * scene.slot_vertices());
   ENGINE_LOG_INFO(log_renderer, "geometry pages stream from their containers",
                   log::field("meshes", meshes_.size()), log::field("pages", scene.page_count()),
                   log::field("loads", k_page_loads),
@@ -86,6 +97,7 @@ void FilePageSource::destroy() noexcept {
   meshes_.clear();
   requests_.clear();
   buffers_.clear();
+  records_.clear();
   buffer_stride_ = 0;
   in_flight_ = 0;
   bytes_read_ = 0;
@@ -131,19 +143,27 @@ bool FilePageSource::begin(u32 page, u32& handle) {
     u32 element_size;
     u64 first;
     u64 count;
-    u64 at;
+    u8* to;
   };
-  const Range ranges[k_page_reads] = {
+  Range ranges[k_page_reads] = {
       {geometry::ClusterSection::Quantized, sizeof(u16), u64{first_vertex} * 3,
-       u64{desc.vertex_count} * 3, stage.quantized},
+       u64{desc.vertex_count} * 3, dst + stage.quantized},
       {geometry::ClusterSection::Attributes, sizeof(geometry::VertexAttributes), first_vertex,
-       desc.vertex_count, stage.attributes},
+       desc.vertex_count, dst + stage.attributes},
       {geometry::ClusterSection::Triangles, sizeof(u32), first_triangle, desc.triangle_count,
-       stage.triangles},
-      {geometry::ClusterSection::Vertices, sizeof(Vec3), first_vertex, desc.vertex_count,
-       stage.vertices},
+       dst + stage.triangles},
   };
-  const u32 count = stage.ray_tracing ? k_page_reads : k_page_reads - 1;
+  u32 count = 3;
+  if (stage.ray_tracing) {
+    ranges[count++] = Range{geometry::ClusterSection::Vertices, sizeof(Vec3), first_vertex,
+                            desc.vertex_count, dst + stage.vertices};
+  }
+  if (file->tangents) {  // R204: beside the page's buffer; `tangents` takes the words out
+    ranges[count++] =
+        Range{geometry::ClusterSection::VertexExtra, sizeof(geometry::VertexExtra), first_vertex,
+              desc.vertex_count,
+              reinterpret_cast<u8*>(records_.data() + u64{slot} * scene_->slot_vertices())};
+  }
   u32 issued = 0;
   for (u32 r = 0; r < count; ++r) {
     u64 offset = 0;
@@ -159,7 +179,7 @@ bool FilePageSource::begin(u32 page, u32& handle) {
     request.file = &file->reader.file();
     request.offset = offset;
     request.bytes = bytes;
-    request.dst = dst + ranges[r].at;
+    request.dst = ranges[r].to;
     request.read = 0;
     request.status = io::Status::Ok;
     bytes_read_ += bytes;
@@ -195,6 +215,15 @@ const u8* FilePageSource::bytes(u32 handle) const noexcept {
   return buffers_.data() + buffer_stride_ * handle;
 }
 
+void FilePageSource::tangents(u32 handle, u32 count, u32* out) const noexcept {
+  const MeshFile* file = valid() ? mesh_of_page(page_of(handle)) : nullptr;
+  const geometry::VertexExtra* records = nullptr;
+  if (file != nullptr && file->tangents && count <= scene_->slot_vertices())
+    records = records_.data() + u64{handle} * scene_->slot_vertices();
+  for (u32 v = 0; v < count; ++v)
+    out[v] = records != nullptr ? records[v].tangent : 0u;
+}
+
 u32 FilePageSource::page_of(u32 handle) const noexcept {
   return handle < k_page_loads ? loads_[handle].page : ~u32{0};
 }
@@ -214,7 +243,8 @@ u64 paged_stream_bytes(const SceneData& data) noexcept {
          u64{mesh.attributes.size()} * sizeof(geometry::VertexAttributes) +
          u64{mesh.triangles.size()} * sizeof(u32) + u64{mesh.vertices.size()} * sizeof(Vec3) +
          u64{mesh.vertex_source.size()} * sizeof(u32) +
-         u64{mesh.skin.size()} * sizeof(geometry::SkinBinding);
+         u64{mesh.skin.size()} * sizeof(geometry::SkinBinding) +
+         u64{data.tangents.words.size()} * sizeof(u32);  // R204
 }
 
 bool attach_page_source(SceneData& data, const GpuScene& scene, jobs::JobSystem& jobs,
@@ -236,6 +266,7 @@ bool attach_page_source(SceneData& data, const GpuScene& scene, jobs::JobSystem&
   mesh.vertex_source.shrink_to_fit();
   mesh.skin.clear();
   mesh.skin.shrink_to_fit();
+  (void)release_tangent_words(data.tangents);  // R204: a page's come from the container too
   // `mesh.vertex_ids` is kept, deliberately: the GPU never had it, so streaming serves nothing it
   // could stand in for, and `mesh_vertex_ids` answers the same way however the scene was loaded.
   out.set_released_bytes(freed);
@@ -275,6 +306,7 @@ u64 release_uploaded_streams(SceneData& data, HostReaders readers) {
     mesh.triangles.clear();
     mesh.triangles.shrink_to_fit();
   }
+  floats += release_tangent_words(data.tangents);  // R204: uploaded with the attributes, 0 off
   const u64 freed = quantized + attributes + ids + floats;
   ENGINE_LOG_INFO(log_renderer, "uploaded host streams released", log::field("bytes", freed),
                   log::field("quantized", quantized), log::field("attributes", attributes),
