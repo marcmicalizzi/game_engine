@@ -853,6 +853,7 @@ struct WaterSwashPlace {
   // are the same samples read two ways (a spline, a bilinear tap), centimetres apart on a slope,
   // and the mesh's margin inside the pixel's front is centimetres — read against the texture, the
   // mesh's last pixels were bared (the bottom alone, matte) beside ground under the whole sheet.
+  // It is asked no higher than the pixel's own surface (`water_sheet_ground`, W174).
   float ground;
   // Up the beach, the way the sheet runs up and drains back (W157): the body's field's depth
   // falling, a unit vector; zero with no surface, where the swash's lace is not streaked.
@@ -915,6 +916,17 @@ float water_swash_front(WaterSwashPlace w, float t, out bool uprush) {
   return water_swash_front_at(w.run_up, w.jitter, w.slope, w.period, t / w.period + w.phase,
                               uprush);
 }
+
+// **The ground a lifted body's pixel asks its front about** (W174; water.md, "One sheet"), heights
+// over the still level: the field's (`WaterSwashPlace::ground`), and never higher than the drawn
+// surface at the pixel. The field is a spline over texels that are 11 m on a sea kilometres wide,
+// and over a concave beach a spline stands above the sand, 26 mm there; while the front climbed
+// through that misreading the pixel was bared beside sand the ground's own pixels drew under the
+// sheet. The surface bounds the sand from above, because a surface that is seen is not under the
+// drawn ground, from whichever side of the water it is seen; so if the front is over the surface it
+// is over the sand, and sand that stands over the front is not wetted by the bound. Mirrored by
+// water_reference.h's `sheet_ground`.
+float water_sheet_ground(float field_ground, float surface) { return min(field_ground, surface); }
 
 // Seconds since the front last stood at or above h: 0 under the sheet, `k_swash_never` where no
 // wave of the group reaches (gfx::swash_age, step for step). With sheets that overlap (S102) a

@@ -1007,6 +1007,40 @@ inline double smoothstep(double a, double b, double v) {
   return x * x * (3.0 - 2.0 * x);
 }
 
+// water.slang's `water_swash_place` for a body with a surface: a **pixel's** place, whose front
+// (`gfx::swash_front`) has the lobes a vertex cannot carry (`water_lobe_point`,
+// `water_reach_variation`) and none of the mesh's 0.8, which is `front`'s above. Its level is
+// `place_level`, and its ground the field's, -f.depth.
+inline gfx::SwashPlace swash_place(const gfx::WaterSurface& s, const Field& f, double x, double z) {
+  gfx::SwashPlace p;
+  p.run_up_m = place_run_up(s, f);
+  p.period_s = static_cast<double>(s.period_s);
+  p.slope = place_slope(s, f);
+  const double ca = f.arrival / p.period_s;
+  p.phase = -(ca - 7.0 * std::floor(ca / 7.0));
+  const double body_slope = static_cast<double>(s.slope);
+  const double width = static_cast<double>(s.run_up_m) / std::max(body_slope, 1e-3);
+  const double lobe = std::clamp(0.6 * width, 0.5, 6.0);
+  const double g = std::hypot(f.depth_grad[0], f.depth_grad[1]);
+  const double sure = smoothstep(0.05 * body_slope, 0.1 * body_slope, g);
+  const double run = std::clamp(-f.depth / std::max(g, 1e-6), -(width + lobe), width + lobe) * sure;
+  const double qx = g > 1e-6 ? x + f.depth_grad[0] / g * run : x;
+  const double qz = g > 1e-6 ? z + f.depth_grad[1] / g * run : z;
+  const double along = std::max(static_cast<double>(s.along_m), 1e-3);
+  const double fine = 3.7 / lobe;
+  const double variation = 0.85 + 0.3 * value_noise(x / along + 17.3, z / along + 5.1);
+  const double lobes = 0.2 * (value_noise(qx / lobe + 3.1, qz / lobe + 9.7) - 0.5) +
+                       0.1 * (value_noise(qx * fine + 11.9, qz * fine + 2.3) - 0.5);
+  p.jitter = variation * (1.0 + sure * lobes) * shelter(f);
+  return p;
+}
+
+// water.slang's `water_sheet_ground` (W174): the ground a lifted body's pixel asks its front about,
+// the field's and never higher than the drawn surface; metres over the still level.
+inline double sheet_ground(double field_ground, double surface) {
+  return std::min(field_ground, surface);
+}
+
 // `water_outline_fade` (S102): an open body's displacement fades in from its outline only where
 // the outline stands in deep water; 1 for every other body. Since W190 it is also the weight the
 // resolve joins a lifted open body's shading to its plane's by (`open_join`).

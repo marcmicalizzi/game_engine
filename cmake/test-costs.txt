@@ -187,7 +187,7 @@ water wet_reach_tests.cpp 3  # R330 estimate, to measure: six CPU cases
 water channel_index_tests.cpp 2  # b101b-msvc-debug
 water lifted_tail_tests.cpp 2  # b101b-msvc-debug
 water outline_tests.cpp 2  # b101b-msvc-debug
-water swash_tests.cpp 2  # b101b-msvc-debug
+water swash_tests.cpp 14  # b101b-msvc-debug 2, and W174's estimate of 12 more (one field of 470 x 470 texels solved, 96 lifts of a shore's vertices, a compute probe), to measure
 water channel_relief_tests.cpp 1  # b101b-msvc-debug
 water channel_tests.cpp 1  # b101b-msvc-debug
 water fill_tests.cpp 1  # b101b-msvc-debug

@@ -2,18 +2,31 @@
 // S94), on the CPU: the signed depth map's round trip and the version-1 read; the block's new
 // fields read and refused; the wave a wind raises over a fetch; Stockdon et al.'s run-up against
 // worked examples; the front's profile periodic on the water's clock and bounded by its reach; and
-// the closed form of the front's last crossing against a brute-force scan of the profile.
+// the closed form of the front's last crossing against a brute-force scan of the profile. And
+// (W174) the height a water pixel asks its front about, over a sea wide enough that its field reads
+// the beach centimetres high: on the CPU, and the shader's functions read back from a probe.
 #include <core/hash/hash.h>
 #include <core/math/math.h>
 #include <core/math/world.h>
+#include <domain/gfx/device.h>
+#include <domain/gfx/pipeline.h>
+#include <domain/gfx/resources.h>
+#include <domain/gfx/visibility_resolve.h>
 #include <domain/gfx/water_swash.h>
 #include <domain/scene_gen/scene_gen.h>
+#include <systems/renderer/scene.h>
 #include <systems/water/water.h>
 
 #include <doctest/doctest.h>
+#include <water_reference.h>  // domain/gfx/tests
+#if __has_include(<shaders/swash_probe.spv.h>)
+#include <shaders/swash_probe.spv.h>
+#endif
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
+#include <cstring>
 #include <span>
 #include <string>
 
@@ -390,4 +403,405 @@ TEST_CASE("swash: on a gentle beach the next bore arrives over the backwash") {
   CHECK(under > 40u);
   CHECK(aged > 40u);
   CHECK(never > 20u);
+}
+
+// ---- W174: the height a water pixel asks its front about (docs/subsystems/water.md, "One sheet";
+// docs/experiments/shore-mechanics.md, "The dry lens") --------------------------------------------
+
+namespace {
+
+// **A sea 5 km wide over a concave beach**, the outline 20 m up the sand as a coast's is drawn: the
+// mesh's vertex budget spaces it 44 m, so the depth map's texels are 11 m, while its rings at the
+// outline are a few metres apart. The sand falls seaward at 1:20 from the still waterline and
+// flattens with a curvature of 0.0016 per metre for 25 m, then goes on at 1:100. A quadratic
+// B-spline over samples h apart reads ground of curvature c by h^2 c / 8 too high: 25 mm here.
+constexpr f64 k_sea_half_m = 2560.0;
+constexpr f64 k_sea_shore_x = -2540.0;
+constexpr f64 k_sea_face = 0.05;
+constexpr f64 k_sea_curvature = 0.0016;
+constexpr f64 k_sea_concave_m = 25.0;
+constexpr f64 k_sea_swell_m = 1.0;
+constexpr f64 k_sea_swell_s = 10.0;
+
+// The sand's height over the still level, a function of the distance out from the still waterline.
+f64 sea_sand(f64 x) noexcept {
+  const f64 out = x - k_sea_shore_x;
+  const f64 bent = std::min(out, k_sea_concave_m);
+  const f64 past = k_sea_curvature * k_sea_concave_m - k_sea_face;  // the slope from there on
+  const f64 y = (0.5 * k_sea_curvature * bent - k_sea_face) * bent + past * (out - bent);
+  return std::clamp(y, -20.0, 20.0);
+}
+
+f64 sea_ground(const void*, i64 x_mm, i64) noexcept {
+  return sea_sand(static_cast<f64>(x_mm) / 1000.0);
+}
+
+// A point of the lifted mesh that is seen: its surface is at or over the sand under it.
+struct SheetPoint {
+  f64 x = 0.0;
+  f64 z = 0.0;
+  f64 surface = 0.0;  // the drawn surface's height over the still level
+  f64 t = 0.0;
+  bool edge = false;  // where the mesh cuts the sand; else a little way inside the water from there
+};
+
+struct WideSea {
+  gfx::WaterSurface surface;
+  Vector<f32> field;
+  Vector<SheetPoint> points;
+};
+
+// The engine's own mesh, depth map and field, the mesh's vertices lifted by the reference's
+// `vertex_lift` at 96 times over a group of waves, and each of its edges near the shore that cuts
+// the sand cut to where it does.
+WideSea build_wide_sea() {
+  WideSea sea;
+  scene::WaterBody block;
+  block.name = "sea";
+  block.open = true;
+  block.wind_follow = false;
+  block.swell_height_m = static_cast<f32>(k_sea_swell_m);
+  block.swell_period_s = static_cast<f32>(k_sea_swell_s);
+  block.swell_direction_deg = 180.0f;
+  block.shape.polygon = {
+      WorldPos{-k_sea_half_m, 0, -k_sea_half_m}, WorldPos{k_sea_half_m, 0, -k_sea_half_m},
+      WorldPos{k_sea_half_m, 0, k_sea_half_m}, WorldPos{-k_sea_half_m, 0, k_sea_half_m}};
+  scene_gen::Ground ground;
+  ground.surface_fn = &sea_ground;
+  water::Body body;
+  std::string error;
+  REQUIRE_MESSAGE(water::read_body(block, body, &error), error);
+  REQUIRE(std::abs(body.center.x) < 1e-6);  // so body-local x is the world's
+  water::Mesh mesh;
+  REQUIRE_MESSAGE(water::build_mesh(body, ground, mesh, &error), error);
+  water::DepthMap map;
+  water::build_depth_map(body, mesh, ground, map);
+
+  renderer::SceneWater water;
+  water.body = block;
+  water.shading.wave_amplitude_m = 0.0f;
+  water.swell_train_m = block.swell_height_m;
+  water.swell_train_period_s = block.swell_period_s;
+  water.swell_train_to = Vec2{-1.0f, 0.0f};
+  water.depth.size = map.size;
+  water.depth.origin = map.origin;
+  water.depth.texel_m = map.texel_m;
+  water.depth.depth_max = map.depth_max;
+  water.depth.bank_max = map.bank_max;
+  water.depth.mesh_far_m = map.mesh_far_m;
+  water.depth.mesh_near_m = map.mesh_near_m;
+  water.depth.mesh_grade = map.mesh_grade;
+  water.depth.texels = map.texels;
+  renderer::water_surface_of(water, renderer::water_swash_numbers(water), sea.surface, sea.field);
+  MESSAGE("a sea of " << map.size << " texels of " << map.texel_m << " m, " << mesh.positions.size()
+                      << " vertices; run-up " << sea.surface.run_up_m << " m, period "
+                      << sea.surface.period_s << " s");
+  REQUIRE(sea.surface.run_up_m > 0.1f);
+
+  // The shore's vertices on 640 m of beach, and the edges between them, each once: two triangles
+  // that share an edge run it opposite ways.
+  const auto near_shore = [&](u32 v) {
+    return static_cast<f64>(mesh.positions[v].x) < k_sea_shore_x + 35.0 &&
+           std::abs(static_cast<f64>(mesh.positions[v].z)) < 320.0;
+  };
+  Vector<u32> shore;
+  for (u32 v = 0; v < mesh.positions.size(); ++v)
+    if (near_shore(v)) shore.push_back(v);
+  Vector<u32> edges;
+  for (u32 i = 0; i + 2 < mesh.indices.size(); i += 3) {
+    for (u32 k = 0; k < 3; ++k) {
+      const u32 a = mesh.indices[i + k];
+      const u32 b = mesh.indices[i + (k + 1) % 3];
+      if (a >= b || !near_shore(a) || !near_shore(b)) continue;
+      edges.push_back(a);
+      edges.push_back(b);
+    }
+  }
+  Vector<f64> lifted(mesh.positions.size());
+  const f64 group_s =
+      static_cast<f64>(gfx::k_swash_group) * static_cast<f64>(sea.surface.period_s);
+  constexpr u32 k_instants = 96;
+  for (u32 n = 0; n < k_instants; ++n) {
+    const f64 t = group_s * static_cast<f64>(n) / static_cast<f64>(k_instants);
+    for (const u32 v : shore) {
+      const Vec3 p = mesh.positions[v];
+      lifted[v] = static_cast<f64>(p.y) +
+                  water_ref::vertex_lift(sea.surface, sea.field.data(), static_cast<f64>(p.x),
+                                         static_cast<f64>(p.z), static_cast<f64>(mesh.uvs[v].x), t,
+                                         0.0);
+    }
+    for (u32 e = 0; e < edges.size(); e += 2) {
+      const Vec3 a = mesh.positions[edges[e]];
+      const Vec3 b = mesh.positions[edges[e + 1]];
+      const f64 dx = static_cast<f64>(b.x) - static_cast<f64>(a.x);
+      const f64 dz = static_cast<f64>(b.z) - static_cast<f64>(a.z);
+      const f64 rise = lifted[edges[e + 1]] - lifted[edges[e]];
+      const auto point = [&](f64 u) {
+        SheetPoint p;
+        p.x = static_cast<f64>(a.x) + dx * u;
+        p.z = static_cast<f64>(a.z) + dz * u;
+        p.surface = lifted[edges[e]] + rise * u;
+        p.t = t;
+        return p;
+      };
+      const auto seen = [&](const SheetPoint& p) { return p.surface >= sea_sand(p.x); };
+      const bool wet_a = seen(point(0.0));
+      if (wet_a == seen(point(1.0))) continue;
+      const f64 water_end = wet_a ? 0.0 : 1.0;
+      f64 in = water_end;
+      f64 out = 1.0 - water_end;
+      for (u32 i = 0; i < 60; ++i) {
+        const f64 mid = 0.5 * (in + out);
+        (seen(point(mid)) ? in : out) = mid;
+      }
+      SheetPoint cut = point(in);
+      cut.edge = true;
+      sea.points.push_back(cut);
+      const f64 left = std::abs(water_end - in) * std::sqrt(dx * dx + dz * dz);
+      for (const f64 step : {0.1, 0.3, 0.9}) {
+        if (step >= left) break;
+        const SheetPoint inside = point(in + (water_end - in) * step / left);
+        if (seen(inside)) sea.points.push_back(inside);
+      }
+    }
+  }
+  return sea;
+}
+
+// One solve of the field for the cases that read it.
+const WideSea& wide_sea() {
+  static const WideSea sea = build_wide_sea();
+  return sea;
+}
+
+// The two sides' question at a point, heights over the still level as `water_pixel` and
+// `water_swash_saturation` take them: the ground's pixel asks of the drawn sand, the sea's of
+// `sheet_ground`, and until W174 the sea's asked of the field alone.
+struct SheetAnswer {
+  f64 sand = 0.0;
+  f64 field = 0.0;
+  f64 asked = 0.0;  // by the sea's pixel
+  f64 front = 0.0;  // over the still level, the shore's own level in it
+  f64 run_up = 0.0;
+};
+
+SheetAnswer ask_sheet(const WideSea& sea, const SheetPoint& p) {
+  const water_ref::Field f = water_ref::field_at(sea.surface, sea.field.data(), p.x, p.z);
+  const gfx::SwashPlace place = water_ref::swash_place(sea.surface, f, p.x, p.z);
+  SheetAnswer a;
+  a.sand = sea_sand(p.x);
+  a.field = -f.depth;
+  a.asked = water_ref::sheet_ground(a.field, p.surface);
+  a.front = water_ref::place_level(sea.surface, f) + gfx::swash_front(place, p.t);
+  a.run_up = place.run_up_m;
+  return a;
+}
+
+}  // namespace
+
+// **Fails if the sea's pixel asks of any height but the sand's where the mesh cuts it**: with
+// `sheet_ground` returning the field's ground, as `water_pixel` asked until W174, `apart` is
+// `lens`, the points at which the front stands between the sand and the field's reading of it.
+// `lens` and the misreading are asserted too, so a finer depth map or a fixture whose front never
+// stands there fails the case rather than leave it with nothing to find.
+TEST_CASE("swash: where the mesh cuts the sand the sea and the ground answer alike") {
+  const WideSea& sea = wide_sea();
+  u32 cuts = 0, apart = 0, lens = 0, ties = 0;
+  f64 least_misread = 1e9;
+  f64 most_misread = -1e9;
+  for (const SheetPoint& p : sea.points) {
+    if (!p.edge) continue;
+    ++cuts;
+    const SheetAnswer a = ask_sheet(sea, p);
+    least_misread = std::min(least_misread, a.field - a.sand);
+    most_misread = std::max(most_misread, a.field - a.sand);
+    // The cut is found to rounding, and a front that stands within a micrometre of it is no answer.
+    if (std::abs(a.sand - a.front) < 1e-6) {
+      ++ties;
+      continue;
+    }
+    const bool ground_wet = a.sand < a.front;
+    if (ground_wet != (a.asked <= a.front)) ++apart;
+    if (ground_wet && a.field > a.front) ++lens;
+  }
+  MESSAGE(cuts << " cuts: the field over the sand by " << 1000.0 * least_misread << " to "
+               << 1000.0 * most_misread << " mm; " << lens
+               << " where the field alone bares sand under the front; " << ties << " ties");
+  REQUIRE(cuts > 200u);
+  CHECK(ties * 100u < cuts);
+  CHECK(least_misread >= 0.01);
+  CHECK(lens > 0u);
+  CHECK(apart == 0u);
+}
+
+// **Fails if the rule wets sand that stands over the front**: a height asked about lower than the
+// drawn surface, by a margin or by the front raised to meet the field, is under a front the sand is
+// over. Also holds what the page says the bound does to a pixel both rules cover: its sheet
+// is no thinner, and thicker by no more than half of what the field stands over the surface.
+TEST_CASE("swash: the surface's bound wets no sand that stands over the front") {
+  const WideSea& sea = wide_sea();
+  u32 dry = 0, wetted = 0, wetted_before = 0, covered = 0, wrong_depth = 0;
+  f64 most_thicker = 0.0;
+  for (const SheetPoint& p : sea.points) {
+    const SheetAnswer a = ask_sheet(sea, p);
+    if (a.sand > a.front + 1e-6) {
+      ++dry;
+      if (a.asked <= a.front) ++wetted;
+      if (a.field <= a.front) ++wetted_before;
+      continue;
+    }
+    if (a.field > a.front) continue;
+    ++covered;
+    const f64 most = 0.25 * a.run_up + 0.02;
+    const f64 thicker =
+        std::min(0.5 * (a.front - a.asked), most) - std::min(0.5 * (a.front - a.field), most);
+    most_thicker = std::max(most_thicker, thicker);
+    if (thicker < 0.0 || thicker > 0.5 * std::max(a.field - p.surface, 0.0) + 1e-12) ++wrong_depth;
+  }
+  MESSAGE(dry << " points of sand over the front, " << covered
+              << " covered by both rules, their sheet thicker by at most " << 1000.0 * most_thicker
+              << " mm");
+  CHECK(dry > 0u);
+  CHECK(covered > 0u);
+  CHECK(wetted_before == 0u);  // the field is over this sand, so both rules bare it
+  CHECK(wetted == 0u);
+  CHECK(wrong_depth == 0u);
+}
+
+// **Fails if the rule is anything but the lower of the two**: a margin, a blend or a rounding on
+// the way moves a pixel whose surface is at or over the field's ground, which W174 leaves as it
+// was.
+TEST_CASE("swash: a surface at or over the field's ground leaves the height asked to the bit") {
+  u64 state = 0x9e3779b97f4a7c15ull;
+  const auto next = [&]() {
+    state = state * 6364136223846793005ull + 1442695040888963407ull;
+    return static_cast<f64>(state >> 11) / 9007199254740992.0;
+  };
+  u32 over = 0, under = 0, moved = 0;
+  for (u32 n = 0; n < 20000; ++n) {
+    const f64 field = -2.0 + 4.0 * next();
+    const f64 surface = n % 16 == 0 ? field : field + 0.2 * (next() - 0.5);
+    const f64 asked = water_ref::sheet_ground(field, surface);
+    const f64 want = surface >= field ? field : surface;
+    ++(surface >= field ? over : under);
+    if (std::bit_cast<u64>(asked) != std::bit_cast<u64>(want)) ++moved;
+  }
+  CHECK(over > 5000u);
+  CHECK(under > 5000u);
+  CHECK(moved == 0u);
+}
+
+// **Fails if water.slang's place, front or `water_sheet_ground` is not the reference's**, which the
+// two cases over the sea above rest on: the same points through the shader's functions over the
+// same field, on this GPU. It does not see which height `water_pixel` hands them.
+TEST_CASE("swash: the shader asks the front about the reference's height") {
+#if __has_include(<shaders/swash_probe.spv.h>)
+  gfx::Device device;
+  std::string error;
+  if (!device.create(gfx::DeviceOptions{}, &error)) {
+    MESSAGE("no GPU here, so the shader's functions were not read: " << error);
+    return;
+  }
+  const WideSea& sea = wide_sea();
+  constexpr u32 k_most = 4096;
+  const u32 stride = (sea.points.size() + k_most) / k_most;  // over the whole group, 1 or more
+  Vector<Vec4> points;
+  for (u32 i = 0; i < sea.points.size(); i += stride) {
+    const SheetPoint& p = sea.points[i];
+    points.push_back(Vec4{static_cast<f32>(p.x), static_cast<f32>(p.z), static_cast<f32>(p.surface),
+                          static_cast<f32>(p.t)});
+  }
+  const u32 count = points.size();
+  REQUIRE(count > 200u);
+  struct ProbeParams {
+    u64 shore = 0;
+    u64 points = 0;
+    u64 out = 0;
+    u32 count = 0;
+    u32 pad = 0;
+  };
+  static_assert(sizeof(ProbeParams) == 32);
+  constexpr gfx::BufferUsage k_usage =
+      gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress;
+  const u64 field_bytes = u64{sea.field.size()} * sizeof(f32);
+  const u64 point_bytes = u64{count} * sizeof(Vec4);
+  gfx::BufferResource b_field, b_surface, b_shore, b_points, b_out;
+  REQUIRE_MESSAGE(gfx::create_buffer(device, field_bytes, k_usage, true, b_field, &error), error);
+  REQUIRE_MESSAGE(
+      gfx::create_buffer(device, sizeof(gfx::WaterSurface), k_usage, true, b_surface, &error),
+      error);
+  REQUIRE_MESSAGE(
+      gfx::create_buffer(device, sizeof(gfx::WaterShore), k_usage, true, b_shore, &error), error);
+  REQUIRE_MESSAGE(gfx::create_buffer(device, point_bytes, k_usage, true, b_points, &error), error);
+  REQUIRE_MESSAGE(gfx::create_buffer(device, point_bytes, k_usage, true, b_out, &error), error);
+  gfx::WaterSurface surface = sea.surface;
+  surface.field = b_field.address;
+  // The record as the GPU scene writes it for a lifted body, in what the place reads of it.
+  gfx::WaterShore shore;
+  shore.run_up_m = surface.run_up_m;
+  shore.period_s = surface.period_s;
+  shore.slope = surface.slope;
+  shore.surface = b_surface.address;
+  std::memcpy(b_field.mapped, sea.field.data(), field_bytes);
+  std::memcpy(b_surface.mapped, &surface, sizeof(surface));
+  std::memcpy(b_shore.mapped, &shore, sizeof(shore));
+  std::memcpy(b_points.mapped, points.data(), point_bytes);
+  gfx::ShaderModuleHandle module = gfx::create_shader_module(
+      device, shaders::k_swash_probe_spirv, shaders::k_swash_probe_spirv_size, &error);
+  REQUIRE_MESSAGE(module.valid(), error);
+  gfx::ComputePipeline pipeline;
+  REQUIRE_MESSAGE(gfx::create_compute_pipeline(device, module, "swash_probe_main", {},
+                                               sizeof(ProbeParams), pipeline, &error),
+                  error);
+  ProbeParams params;
+  params.shore = b_shore.address;
+  params.points = b_points.address;
+  params.out = b_out.address;
+  params.count = count;
+  REQUIRE_MESSAGE(gfx::submit_immediate(
+                      device,
+                      [&](gfx::CommandList cb) {
+                        cb.bind_pipeline(gfx::BindPoint::Compute, pipeline.pipeline);
+                        cb.push_constants(pipeline.layout, gfx::ShaderStage::Compute, 0,
+                                          sizeof(params), &params);
+                        cb.dispatch((count + 63) / 64, 1, 1);
+                      },
+                      &error),
+                  error);
+  // Float against double from the same float inputs: the field's texel coordinate is good to 3e-5
+  // of a texel here, 2e-5 m of ground on this beach, and the arrival's seconds to 1e-4, 1e-4 m of
+  // front at its fastest. A tenth of a millimetre and a millimetre leave each five times or more.
+  const auto* out = static_cast<const Vec4*>(b_out.mapped);
+  f64 worst_height = 0.0, worst_front = 0.0;
+  u32 bounded = 0, apart = 0;
+  for (u32 i = 0; i < count; ++i) {
+    SheetPoint p;
+    p.x = static_cast<f64>(points[i].x);
+    p.z = static_cast<f64>(points[i].y);
+    p.surface = static_cast<f64>(points[i].z);
+    p.t = static_cast<f64>(points[i].w);
+    const SheetAnswer a = ask_sheet(sea, p);
+    const f64 asked = static_cast<f64>(out[i].x);
+    const f64 front = static_cast<f64>(out[i].y) + static_cast<f64>(out[i].z);
+    worst_height = std::max({worst_height, std::abs(asked - a.asked),
+                             std::abs(static_cast<f64>(out[i].w) - a.field)});
+    worst_front = std::max(worst_front, std::abs(front - a.front));
+    if (a.asked < a.field) ++bounded;
+    if (std::abs(a.asked - a.front) > 2e-3 && (asked <= front) != (a.asked <= a.front)) ++apart;
+  }
+  MESSAGE(count << " points, " << bounded << " asked about their surface: the heights apart by "
+                << 1000.0 * worst_height << " mm at most, the fronts by " << 1000.0 * worst_front
+                << " mm");
+  CHECK(bounded > 0u);
+  CHECK(worst_height <= 1e-4);
+  CHECK(worst_front <= 1e-3);
+  CHECK(apart == 0u);
+  gfx::destroy_compute_pipeline(device, pipeline);
+  gfx::destroy_shader_module(device, module);
+  for (gfx::BufferResource* b : {&b_field, &b_surface, &b_shore, &b_points, &b_out})
+    gfx::destroy_buffer(device, *b);
+  device.destroy();
+#else
+  MESSAGE("no swash probe in this build, so the shader's functions were not read");
+#endif
 }

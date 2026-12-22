@@ -87,8 +87,11 @@ if(TARGET engine_water_tests)
                                                         ${CMAKE_SOURCE_DIR}/systems/renderer/tests)
 endif()
 # W172: water.slang's waves over the clasts, read back from a compute probe and held to their
-# double mirror in channel.h (channel_relief_tests.cpp; tests/shaders/clast_probe.slang).
-engine_shaders(NAME water_tests SOURCES tests/shaders/clast_probe.slang)
+# double mirror in channel.h (channel_relief_tests.cpp; tests/shaders/clast_probe.slang). W174: the
+# swash's place, front and sheet ground, held to water_reference.h (swash_tests.cpp;
+# swash_probe.slang).
+engine_shaders(NAME water_tests SOURCES tests/shaders/clast_probe.slang
+                                        tests/shaders/swash_probe.slang)
 if(TARGET engine_water_tests AND TARGET engine_shaders_water_tests)
   target_link_libraries(engine_water_tests PRIVATE engine_shaders_water_tests)
 endif()
