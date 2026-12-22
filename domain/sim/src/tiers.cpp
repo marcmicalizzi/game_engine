@@ -1,8 +1,21 @@
+#include "tier_scoring.h"
+
 #include <core/base/assert.h>
+#include <core/base/macros.h>
 #include <domain/sim/tiers.h>
 
 #include <algorithm>
 #include <limits>
+
+// SSE2 is guaranteed by x86-64 itself, so both CPU baselines take the batch kernel below and
+// nothing is dispatched; the scalar run alone is for a target that is not x86, which nothing here
+// has been compiled for (domain/anim/src/skeleton.cpp has the same guard).
+#if defined(_M_X64) || defined(_M_AMD64) || defined(__x86_64__) || defined(__SSE2__)
+#define ENGINE_SIM_SSE2 1
+#include <emmintrin.h>
+#else
+#define ENGINE_SIM_SSE2 0
+#endif
 
 namespace engine::sim {
 
@@ -73,7 +86,96 @@ u8 bands_of(f32 value, const TierParams& params) noexcept {
   return static_cast<u8>(tight | (wide << 4));
 }
 
+#if ENGINE_SIM_SSE2
+
+// p[0] and p[1], turned from two records into a register an axis. Three 16-byte loads that start
+// at a member each and together cover the two positions' 48 bytes exactly.
+ENGINE_FORCE_INLINE void load_pair(const WorldPos* p, __m128d& x, __m128d& y, __m128d& z) noexcept {
+  static_assert(sizeof(WorldPos) == 3 * sizeof(f64));
+  const __m128d x0y0 = _mm_loadu_pd(&p[0].x);
+  const __m128d z0x1 = _mm_loadu_pd(&p[0].z);
+  const __m128d y1z1 = _mm_loadu_pd(&p[1].y);
+  x = _mm_shuffle_pd(x0y0, z0x1, _MM_SHUFFLE2(1, 0));
+  y = _mm_shuffle_pd(x0y0, y1z1, _MM_SHUFFLE2(0, 1));
+  z = _mm_shuffle_pd(z0x1, y1z1, _MM_SHUFFLE2(1, 0));
+}
+
+// The distances of two entities from one observer, in the low two lanes: `score`'s
+// `static_cast<f32>(length(position - observer))`, with `dot`'s additions in `dot`'s order.
+ENGINE_FORCE_INLINE __m128 pair_metres(__m128d x, __m128d y, __m128d z, __m128d ox, __m128d oy,
+                                       __m128d oz) noexcept {
+  const __m128d dx = _mm_sub_pd(x, ox);
+  const __m128d dy = _mm_sub_pd(y, oy);
+  const __m128d dz = _mm_sub_pd(z, oz);
+  const __m128d squared =
+      _mm_add_pd(_mm_add_pd(_mm_mul_pd(dx, dx), _mm_mul_pd(dy, dy)), _mm_mul_pd(dz, dz));
+  return _mm_cvtpd_ps(_mm_sqrt_pd(squared));
+}
+
+#endif  // ENGINE_SIM_SSE2
+
 }  // namespace
+
+namespace detail {
+
+void score_run_scalar(const WorldPos* positions, const f32* importance, u32 count,
+                      const ObserverSet& observers, const TierParams& params,
+                      f32* scores) noexcept {
+  for (u32 i = 0; i < count; ++i)
+    scores[i] = TierAssignment::score(positions[i], importance[i], observers, params);
+}
+
+// `TierAssignment::score` for four entities at a time, every operation of it in its order and at
+// its precision, so each lane is the scalar function's bits and not an approximation of them:
+// subtract, multiply, add, square root, narrow and divide are the same correctly rounded
+// operations in a packed instruction as in a scalar one, and nothing fuses across them (ADR-0035,
+// which covers GCC's intrinsics too, since they are plain vector arithmetic to it). The two
+// comparisons are the ones the scalar function writes, by the operands' order: `minps(a, b)` is
+// `a < b ? a : b` and `maxps(a, b)` is `a > b ? a : b`, both giving `b` when either is NaN
+// (docs/subsystems/sim.md, "The batch kernel on trial").
+void score_run(const WorldPos* positions, const f32* importance, u32 count,
+               const ObserverSet& observers, const TierParams& params, f32* scores) noexcept {
+  u32 first = 0;
+#if ENGINE_SIM_SSE2
+  static_assert(k_score_width == 4);
+  const std::span<const WorldPos> from = observers.positions();
+  const std::span<const f32> weights = observers.weights();
+  const u32 observer_count = observers.size();
+  const __m128 least = _mm_set1_ps(params.min_importance);
+  const __m128 one = _mm_set1_ps(1.0f);
+  const __m128 nobody = _mm_set1_ps(std::numeric_limits<f32>::max());
+  const u32 whole = count - count % k_score_width;
+  for (; first < whole; first += k_score_width) {
+    __m128d x01, y01, z01, x23, y23, z23;
+    load_pair(positions + first, x01, y01, z01);
+    load_pair(positions + first + 2u, x23, y23, z23);
+    __m128 scale = _mm_max_ps(_mm_loadu_ps(importance + first), least);
+    // `if (!(scale > 0.0f)) scale = 1.0f`, a lane at a time.
+    const __m128 positive = _mm_cmpgt_ps(scale, _mm_setzero_ps());
+    scale = _mm_or_ps(_mm_and_ps(positive, scale), _mm_andnot_ps(positive, one));
+    __m128 best = nobody;
+    for (u32 o = 0; o < observer_count; ++o) {
+      const __m128d ox = _mm_set1_pd(from[o].x);
+      const __m128d oy = _mm_set1_pd(from[o].y);
+      const __m128d oz = _mm_set1_pd(from[o].z);
+      const __m128 metres = _mm_movelh_ps(pair_metres(x01, y01, z01, ox, oy, oz),
+                                          pair_metres(x23, y23, z23, ox, oy, oz));
+      const __m128 value = _mm_div_ps(metres, _mm_mul_ps(_mm_set1_ps(weights[o]), scale));
+      best = _mm_min_ps(value, best);
+    }
+    _mm_storeu_ps(scores + first, best);
+  }
+#endif
+  score_run_scalar(positions + first, importance + first, count - first, observers, params,
+                   scores + first);
+}
+
+void bands_run(const f32* scores, u32 count, const TierParams& params, u8* bands) noexcept {
+  for (u32 i = 0; i < count; ++i)
+    bands[i] = bands_of(scores[i], params);
+}
+
+}  // namespace detail
 
 void TierAssignment::reserve(u32 entities) {
   scores_.reserve(entities);
@@ -102,21 +204,27 @@ TierStats TierAssignment::assign_tiers(const TierInput& entities, const Observer
   const f32* importance = entities.importance.data();
 
   // Scoring is a pure function of the inputs, entity by entity, so splitting it over workers
-  // cannot change a single bit of the result; only how long it takes.
-  if (jobs_ != nullptr && count >= grain_ * 2u) {
-    jobs_->parallel_for(
-        jobs::Pool::Performance, count, grain_,
-        [scores, bands, positions, importance, &observers, &params](u32 begin, u32 end) {
-          for (u32 i = begin; i < end; ++i) {
-            scores[i] = score(positions[i], importance[i], observers, params);
-            bands[i] = bands_of(scores[i], params);
-          }
-        });
-  } else {
-    for (u32 i = 0; i < count; ++i) {
-      scores[i] = score(positions[i], importance[i], observers, params);
-      bands[i] = bands_of(scores[i], params);
+  // cannot change a single bit of the result; only how long it takes. Nor can the batches a range
+  // is scored in, whose lanes are the scalar function's bits wherever the range begins and ends.
+  const auto score_range = [scores, bands, positions, importance, &observers, &params](u32 begin,
+                                                                                       u32 end) {
+    // In blocks, so the bands read their scores back from the nearest cache.
+    constexpr u32 k_block = 1024;
+    while (begin < end) {
+      const u32 block = end - begin < k_block ? end - begin : k_block;
+      detail::score_run(positions + begin, importance + begin, block, observers, params,
+                        scores + begin);
+      detail::bands_run(scores + begin, block, params, bands + begin);
+      begin += block;
     }
+  };
+  if (jobs_ != nullptr && count >= grain_ * 2u) {
+    // A temporary, because `parallel_for` keeps a pointer to the callable's own type and takes no
+    // named one.
+    jobs_->parallel_for(jobs::Pool::Performance, count, grain_,
+                        [&score_range](u32 begin, u32 end) { score_range(begin, end); });
+  } else {
+    score_range(0, count);
   }
 
   promotions_.clear();
