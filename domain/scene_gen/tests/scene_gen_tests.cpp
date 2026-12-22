@@ -459,3 +459,28 @@ TEST_CASE("scene_gen: many heights asked by place are each point's own, asked ne
   heights_by_place(ground, 0.0, {}, {}, {});
   CHECK(asked.x.empty());
 }
+
+TEST_CASE("scene_gen: a ground of several surfaces is asked from under the one overhead") {
+  // T410 (scene_gen.md, "A ground of several surfaces"): a street at 1 m with a deck at 6 m over
+  // x >= 0. The ground's own surface is the highest; a reader at a height asks for what is at or
+  // under it, and a ground with one surface is handed back as it is.
+  const HeightFn highest = [](const void*, i64 x_mm, i64) noexcept -> f64 {
+    return x_mm >= 0 ? 6.0 : 1.0;
+  };
+  Ground ground;
+  ground.surface_fn = highest;
+  const GroundUnder one{ground, 3.0};
+  const bool itself = one.view().surface_fn == highest;
+  CHECK(itself);
+  CHECK(one.view().surface_mm(1000, 0) == 6.0);
+  ground.below_fn = [](const void*, i64 x_mm, i64, f64 below_y) noexcept -> f64 {
+    return x_mm >= 0 && below_y >= 6.0 ? 6.0 : 1.0;
+  };
+  const GroundUnder under{ground, 3.0};
+  const Ground bed = under.view();
+  REQUIRE(bed.present());
+  CHECK(bed.surface_mm(1000, 0) == 1.0);
+  CHECK(bed.surface(WorldPos{-1.0, 0.0, 0.0}) == 1.0);
+  const GroundUnder over{ground, 6.0};
+  CHECK(over.view().surface_mm(1000, 0) == 6.0);  // at the height counts
+}

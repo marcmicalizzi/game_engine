@@ -3,6 +3,7 @@
 #include "scene_far.h"
 #include "scene_flora.h"
 #include "scene_ground_plan.h"
+#include "scene_mesh_ground.h"
 #include "source_images.h"
 #include "texture_bound_state.h"
 
@@ -1636,11 +1637,8 @@ bool expand_placements(const scene::Scene& file, const std::string& path, const 
 // islands: removed whole, the rest grown"), and fitted by that box the static world's lantern
 // stood a tenth shorter than its 2.4 m the moment its parts were islands (T147: the first leg's
 // pictures showed it and read it as a scene's difference). `first_cluster` and `cluster_count`
-// name the mesh's run of `dag`.
-struct FitParts {
-  f32 scale = 1.0f;
-  Vec3 anchor{};
-};
+// name the mesh's run of `dag`. The arithmetic on the box is `fit_to_box` (scene_mesh_ground.h),
+// which a mesh that is ground is placed by as well.
 FitParts fit_parts(const MeshFit& fit, const geometry::ClusterLodMesh& dag, u32 first_cluster,
                    u32 cluster_count) {
   Vec3 lo{1e30f, 1e30f, 1e30f};
@@ -1654,14 +1652,7 @@ FitParts fit_parts(const MeshFit& fit, const geometry::ClusterLodMesh& dag, u32 
       hi = Vec3{std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
     }
   }
-  const Vec3 size = hi - lo;
-  const f32 longest = std::max(size.x, std::max(size.y, size.z));
-  FitParts out;
-  out.scale = fit.height > 0.0f ? (size.y > 0.0f ? fit.height / size.y : 1.0f)
-                                : (longest > 0.0f ? fit.extent / longest : 1.0f);
-  out.anchor =
-      Vec3{0.5f * (lo.x + hi.x), fit.ground ? lo.y : 0.5f * (lo.y + hi.y), 0.5f * (lo.z + hi.z)};
-  return out;
+  return fit_to_box(fit, lo, hi);
 }
 
 // ---- textures sized by the asset (G14; texture.md, "Sized by the asset") -----------------------
@@ -1913,12 +1904,17 @@ void prune_form_parts(SourceMesh& form) {
 // made only when there is an instance to seat on it. Instances are independent of each other, so
 // the order does not matter and nothing depends on the thread count: on a pool, blocks of a fixed
 // size, each its own instances and its own counts, the counts summed in block order.
+//
+// **Over the scene's marked meshes** (T410; renderer.md, "A mesh that is ground") each instance has
+// a ground of its own, the highest surface at or under its height plus what its rim may climb: a
+// tree under a deck is seated on what is beneath the deck.
 
 struct SeatBlock {
   std::span<SceneInstance> instances;
   std::span<const SourceMesh> sources;
   std::span<const SceneMeshInfo> info;
   scene_gen::Ground ground;
+  const SceneGroundHeights* marked = nullptr;  // null: `ground` alone, the terrain
   const scene_gen::Exclusion* holes = nullptr;
   u32 seated = 0;
   u32 lowered = 0;
@@ -1929,7 +1925,35 @@ scene_gen::MeshSeat seat_of(const SceneInstance& instance, std::span<const Sourc
                             std::span<const SceneMeshInfo> info) {
   if (!instance.grounded || instance.mesh >= sources.size()) return scene_gen::MeshSeat{};
   if (instance.mesh < info.size() && info[instance.mesh].fit.active()) return scene_gen::MeshSeat{};
+  if (instance.mesh < info.size() && info[instance.mesh].ground) return scene_gen::MeshSeat{};
   return scene_gen::mesh_seat(sources[instance.mesh].seat);
+}
+
+// One instance's ground over the marked meshes. A rim that hangs past the edge of a mesh with no
+// terrain beyond it reads the centre's height there: no ground is not ground far below, and a tree
+// at a street's end is not lowered for it.
+struct SeatUnder {
+  const SceneGroundHeights* ground = nullptr;
+  f64 below_y = 0.0;
+  f64 centre_y = 0.0;
+};
+
+SeatUnder seat_under(const SceneGroundHeights& ground, const scene_gen::MeshSeat& seat,
+                     const SceneInstance& instance) noexcept {
+  const Vec3 scale = instance.transform.scale;
+  const f64 rim = static_cast<f64>(seat.radius_m) *
+                  static_cast<f64>(std::max(std::fabs(scale.x), std::fabs(scale.z)));
+  SeatUnder under{&ground, instance.origin.y + k_off_ground_m + rim, instance.origin.y};
+  (void)ground.under(scene_gen::nearest_mm(instance.origin.x),
+                     scene_gen::nearest_mm(instance.origin.z), under.below_y, under.centre_y);
+  return under;
+}
+
+f64 seat_under_mm(const void* context, i64 x_mm, i64 z_mm) noexcept {
+  const SeatUnder& under = *static_cast<const SeatUnder*>(context);
+  f64 y = under.centre_y;
+  (void)under.ground->under(x_mm, z_mm, under.below_y, y);
+  return y;
 }
 
 void seat_block(void* data) {
@@ -1937,8 +1961,16 @@ void seat_block(void* data) {
   for (SceneInstance& instance : b.instances) {
     const scene_gen::MeshSeat seat = seat_of(instance, b.sources, b.info);
     if (!seat.valid()) continue;
-    const scene_gen::SeatResult r = scene_gen::seat_on_ground(
-        b.ground, b.holes, seat, instance.transform.scale, instance.origin);
+    SeatUnder under;
+    scene_gen::Ground over_meshes;
+    if (b.marked != nullptr) {
+      under = seat_under(*b.marked, seat, instance);
+      over_meshes.surface_fn = &seat_under_mm;
+      over_meshes.context = &under;
+    }
+    const scene_gen::SeatResult r =
+        scene_gen::seat_on_ground(b.marked != nullptr ? over_meshes : b.ground, b.holes, seat,
+                                  instance.transform.scale, instance.origin);
     if (!r.seated) continue;
     instance.slope = r.slope;
     ++b.seated;
@@ -1953,8 +1985,10 @@ void seat_block(void* data) {
 
 void seat_scene_instances(const TerrainDesc& terrain, std::span<SceneInstance> instances,
                           std::span<const SourceMesh> sources, std::span<const SceneMeshInfo> info,
-                          SceneLoadReport& report, jobs::JobSystem* pool) {
-  if (!terrain.enabled) return;
+                          SceneLoadReport& report, jobs::JobSystem* pool,
+                          const mesh_ground::MeshGround* marked) {
+  const bool on_meshes = marked != nullptr && !marked->empty();
+  if (!terrain.enabled && !on_meshes) return;
   bool any = false;
   for (const SceneInstance& instance : instances)
     any = any || seat_of(instance, sources, info).valid();
@@ -1962,7 +1996,11 @@ void seat_scene_instances(const TerrainDesc& terrain, std::span<SceneInstance> i
   ENGINE_STARTUP_STAGE("seats");
   const i64 start = time::monotonic_ns();
   const TerrainSampler ground(terrain);
-  if (!ground.ok()) return;  // the read made this ground already, and said why it could not
+  // The read made this ground already, and said why it could not.
+  if (terrain.enabled && !ground.ok()) return;
+  const scene_gen::Exclusion* holes = terrain.exclusion.empty() ? nullptr : &terrain.exclusion;
+  const scene_gen::Ground drawn = terrain.enabled ? ground.provider().view() : scene_gen::Ground{};
+  const SceneGroundHeights heights{marked, drawn, holes};
   constexpr usize k_block = 1024;
   Vector<SeatBlock> blocks;
   blocks.reserve(static_cast<u32>((instances.size() + k_block - 1) / k_block));
@@ -1971,8 +2009,11 @@ void seat_scene_instances(const TerrainDesc& terrain, std::span<SceneInstance> i
     b.instances = instances.subspan(first, std::min(k_block, instances.size() - first));
     b.sources = sources;
     b.info = info;
-    b.ground = ground.provider().view();
-    b.holes = terrain.exclusion.empty() ? nullptr : &terrain.exclusion;
+    b.ground = drawn;
+    b.marked = on_meshes ? &heights : nullptr;
+    // Over the marked meshes the terrain's holes are the heights' to know: a tree on what is
+    // modelled in one stands on ground.
+    b.holes = on_meshes ? nullptr : holes;
     blocks.push_back(b);
   }
   if (pool != nullptr && blocks.size() > 1) {
@@ -2983,6 +3024,7 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
                                projected, entry.space == scene::MeshProjectionSpace::World,
                                static_cast<u32>(tile_mm + 0.5))});
     }
+    info.ground = mesh.ground;  // T410: what the instances below may stand on
     std::string resolved =
         io::is_absolute_path(mesh.path) || dir.empty() ? mesh.path : io::join_path(dir, mesh.path);
     if (!mesh.overlay.empty()) {
@@ -3382,6 +3424,25 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
   // Grown once from the file's count: the array's growth was the read's peak (D40).
   out.instances.reserve(out.instances.size() + file.instances.size());
   Vector<Lifted> lifted;  // `ground: false` instances over a metre above the ground
+  // T74: an instance placed at an absolute `y` over a ground that has moved since (the forest
+  // proof of concept floated trees 26 m when its landform changed). Counted, not refused.
+  const auto count_off_ground = [&](u32 i, f64 under_y) {
+    const WorldPos at = file.instances[i].translation;
+    const f64 off = at.y - under_y;
+    if (off > k_off_ground_m) {
+      // Floating only if no building stands under it: decided once the placements say what
+      // they occupy (`expand_placements`; need 153 (f)).
+      lifted.push_back(
+          Lifted{i, scene_gen::nearest_mm(at.x), scene_gen::nearest_mm(at.z), off, false});
+    } else if (-off > k_off_ground_m) {
+      if (out.instances_buried++ == 0) out.buried_first = i;
+      if (-off > out.buried_max_m) out.buried_max_m = -off;
+    }
+  };
+  // T410 (renderer.md, "A mesh that is ground"): the instances are placed against the terrain
+  // alone here, the marked meshes' for good; the rest are stood and checked again below, once
+  // those have made the ground they are.
+  const bool ground_marked = marks_ground(out);
   u16 none_collider = 0;  // the one `colliders` entry every `None` instance names (W206)
   for (u32 i = 0; i < file.instances.size(); ++i) {
     const scene::Instance& entry = file.instances[i];
@@ -3389,7 +3450,8 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
       error = path + ": instance " + std::to_string(i) + " names no known mesh";
       return false;
     }
-    if (entry.ground && !out.terrain.enabled) {
+    if (entry.ground && !out.terrain.enabled &&
+        (!ground_marked || out.mesh_info[entry.mesh].ground)) {
       error = path + ": instance " + std::to_string(i) + " stands on a terrain the scene has not";
       return false;
     }
@@ -3402,19 +3464,8 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
     if (entry.ground) {
       instance.origin.y += instance_ground_at(i);
       instance.grounded = true;  // seated by the load when its mesh has a seat (G201 stage 2)
-    } else if (out.terrain.enabled) {
-      // T74: an instance placed at an absolute `y` over a ground that has moved since (the forest
-      // proof of concept floated trees 26 m when its landform changed). Counted, not refused.
-      const f64 off = entry.translation.y - instance_ground_at(i);
-      if (off > k_off_ground_m) {
-        // Floating only if no building stands under it: decided once the placements say what
-        // they occupy (`expand_placements`; need 153 (f)).
-        lifted.push_back(Lifted{i, scene_gen::nearest_mm(entry.translation.x),
-                                scene_gen::nearest_mm(entry.translation.z), off, false});
-      } else if (-off > k_off_ground_m) {
-        if (out.instances_buried++ == 0) out.buried_first = i;
-        if (-off > out.buried_max_m) out.buried_max_m = -off;
-      }
+    } else if (out.terrain.enabled && !ground_marked) {
+      count_off_ground(i, instance_ground_at(i));
     }
     instance.transform.rotation =
         normalize(quat_from_axis_angle(Vec3{0.0f, 1.0f, 0.0f}, radians(entry.yaw_deg)) *
@@ -3502,7 +3553,8 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
       error = path + ": scatter " + std::to_string(s) + " names no known mesh";
       return false;
     }
-    if (scatter.ground && !out.terrain.enabled) {
+    if (scatter.ground && !out.terrain.enabled &&
+        (!ground_marked || out.mesh_info[scatter.mesh].ground)) {
       error = path + ": scatter " + std::to_string(s) + " stands on a terrain the scene has not";
       return false;
     }
@@ -3542,6 +3594,29 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
   // The streamed world's parameters were filled before the ground was planned (above).
   // The file's own instances and its scatters' are the run a streamed world may stream.
   out.authored_count = out.instances.size() - out.authored_first;
+  // Every instance of the file's meshes the file itself does not place stands at the origin.
+  const bool unplaced = file.instances.empty() && file.scatters.empty() && file.ruins.empty() &&
+                        file.placements.empty();
+  // **The marked meshes, now that they stand** (T410; scene_mesh_ground.h): their triangles built
+  // into one ground, what stands on the ground put on the higher of it and the terrain, and an
+  // absolute instance checked against the highest surface at or under a metre over it.
+  if (ground_marked) {
+    profiling::TraceStage marked_stage("marked ground");
+    if (!build_marked_ground(path, unplaced, out, error)) return false;
+    const SceneGroundHeights heights{
+        &out.marked_ground, out.terrain.enabled ? ground.provider().view() : scene_gen::Ground{},
+        out.terrain.exclusion.empty() ? nullptr : &out.terrain.exclusion};
+    if (!stand_on_marked_ground(file, path, heights, out, error)) return false;
+    for (u32 i = 0; i < file.instances.size(); ++i) {
+      const scene::Instance& entry = file.instances[i];
+      if (entry.ground || out.mesh_info[entry.mesh].ground) continue;
+      const WorldPos at = entry.translation;
+      f64 under_y = 0.0;
+      if (heights.under(scene_gen::nearest_mm(at.x), scene_gen::nearest_mm(at.z),
+                        at.y + k_off_ground_m, under_y))
+        count_off_ground(i, under_y);
+    }
+  }
   // The placement entries — the ruins, and any generator by name — through the scene-generator
   // registry, after the ground they stand on: expanded here, or in a streamed world left for the
   // world to expand tile by tile.
@@ -3611,8 +3686,7 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
   if (!read_scene_water_channels(file, path, dir, ground, options.live_water_look, out, error))
     return false;  // S96; W335
   water_stage.end();
-  if (file.instances.empty() && file.scatters.empty() && file.ruins.empty() &&
-      file.placements.empty()) {
+  if (unplaced) {
     for (u32 i = 0; i < file_meshes; ++i)
       out.instances.push_back(SceneInstance{i, Transform3::identity()});
   }
@@ -3930,7 +4004,7 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
   seat_scene_instances(desc.terrain, {resolved.instances.data(), resolved.instances.size()},
                        {out.sources.data(), out.sources.size()},
                        {resolved.mesh_info.data(), resolved.mesh_info.size()}, out.load,
-                       pool.has_value() ? &*pool : nullptr);
+                       pool.has_value() ? &*pool : nullptr, &desc.marked_ground);
   // A streamed world's own instances, before the merge: their forms are meshes of their own
   // (renderer.md, "Authored instances per tile").
   {

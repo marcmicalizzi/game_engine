@@ -96,6 +96,7 @@ struct MeshMaterialProjection @version(1) {
 /// Version 3: `sound` (roadmap S112).
 /// Version 4: `sampling` (roadmap T150).
 /// Version 5: `projection` (roadmap R236).
+/// Version T410_VERSION_OWED: `ground` (roadmap T410).
 struct Mesh @version(5) @additive(3, 4, 5) {
   /// What the README, the overlay and a run's summary call it.
   name: string
@@ -127,6 +128,12 @@ struct Mesh @version(5) @additive(3, 4, 5) {
   /// How its materials are projected by their surfaces' facing, in order, a later entry over an
   /// earlier one for the same material (R236). Empty: as the file says.
   projection: MeshMaterialProjection[] @since(5)
+  /// Its triangles are ground (T410; docs/subsystems/renderer.md, "A mesh that is ground"): every
+  /// instance and scatter of it the file places, at its finest level, is what `ground: true` stands
+  /// on, what `ground: false` is checked against, what a tree is seated on and what is under a
+  /// water body, beside the scene's terrain or in place of one. Read once, at the load. A mesh that
+  /// bends (a skin, morph targets, moving parts) or that a generator makes is refused.
+  ground: bool = false @since(T410_VERSION_OWED)
 }
 
 /// A skinned instance's clip, carried for the host and never read by the renderer.

@@ -570,6 +570,16 @@ f32 rim_reach_bound(const Body& body) {
   return k_rim_reach_most_m;
 }
 
+f64 ground_step_m(const Body& body) {
+  const f64 bank = std::max(static_cast<f64>(k_depth_map_bank_min),
+                            2.0 * static_cast<f64>(body.tide_m) + 1.0);
+  // The bodies meshed with no rim read no higher than the map's bank.
+  if (body.fill || body.grid || (!body.circle() && !body.star)) return bank;
+  Vector<Vec2> edge;
+  edge_samples(body, spacing_for(body), edge);
+  return std::max(bank, rim_height(body, edge));
+}
+
 void body_footprint(const Body& body, const scene_gen::Ground& ground, f64 x0, f64 z0, f64 x1,
                     f64 z1, BodyFootprint& out) {
   out = BodyFootprint{};

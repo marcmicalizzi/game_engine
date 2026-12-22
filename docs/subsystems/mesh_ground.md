@@ -2,14 +2,14 @@
 
 **Purpose.** "How high is the ground at x, z", answered from triangles (roadmap T149, [the static-asset world](../experiments/static-asset-world.md#the-rows-this-implies)). Every rule that stands something on the ground, checks that it does, or looks for a water body's bottom asks a `scene_gen::HeightFn` ([scene_gen](scene_gen.md)): whole millimetres from the world's origin in, metres out. A terrain answers it from a formula. A ground somebody modelled is triangles and had no answer; `MeshGround` is built once from them and gives one, from any thread, without allocating.
 
-**No reader uses it yet.** This is the query alone (T149, 2026-12-22). A scene cannot mark a `Mesh` as its ground, and the renderer's scene reader still says nothing about a placement off a hand-made one; both are what is left of the row.
+**Who asks it.** The renderer's scene reader, for the meshes a scene marks as its ground (T410, 2026-12-22, [A mesh that is ground](renderer.md#a-mesh-that-is-ground)): what stands on the ground, the check of what stands off it, seating, and a water body's bottom. The rule between these triangles and a terrain is the reader's, not this module's.
 
 **Why this shape.**
 
 - **Triangles in, not clusters or a scene.** The module takes spans of positions and indices, a place and a linear part, so it needs no mesh format and no schema: whoever holds clusters hands over the triangles of the level it wants to stand on.
 - **Vertical lines and a grid, not rays and a tree.** Every question is a vertical line, so the ground's plan is all that has to be searched, and a grid finds a cell with two divisions where a tree is walked.
 - **Whole numbers decide which triangle a point is in.** In floating point, two triangles can each find a point on their shared edge just outside, and a placement on that edge has no ground: rare, and different on every compiler. Here the side of an edge is an integer's sign.
-- **Not a capability.** The scene reader that will ask it is not one, and a module that is not a capability may not depend on one ([ADR-0027](../adr/0027-additive-capabilities.md)). It registers nothing, and a program that builds no ground pays nothing.
+- **Not a capability.** The scene reader that asks it is not one, and a module that is not a capability may not depend on one ([ADR-0027](../adr/0027-additive-capabilities.md)). It registers nothing, and a program that builds no ground pays nothing.
 
 **Owned data.** The triangles with a footprint (`GroundTriangle`, 36 bytes), the cells' offsets and what each cell lists. The meshes handed to `build` are read and not kept.
 

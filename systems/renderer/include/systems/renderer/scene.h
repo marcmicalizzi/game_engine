@@ -28,6 +28,7 @@
 #include <domain/gfx/water_spectrum.h>
 #include <domain/gfx/water_swash.h>
 #include <domain/gfx/wind.h>
+#include <domain/mesh_ground/mesh_ground.h>
 #include <domain/scene_gen/scene_gen.h>
 #include <domain/scene_gen/seat.h>
 #include <domain/texture/texture_file.h>
@@ -178,9 +179,12 @@ struct SceneLoadReport;
 // world's placements do a tile at a time; counted into `report`. A ground is made only when there
 // is an instance to seat. `sources` and `info` are by mesh (`info` may be empty). On `pool`,
 // blocks of instances in parallel, each block its own: the same instances on any thread count.
+// `marked` is the scene's marked meshes (`SceneDesc::marked_ground`, T410), a ground beside the
+// terrain or in place of one; an instance of a marked mesh is ground and is not seated.
 void seat_scene_instances(const TerrainDesc& terrain, std::span<SceneInstance> instances,
                           std::span<const SourceMesh> sources, std::span<const SceneMeshInfo> info,
-                          SceneLoadReport& report, jobs::JobSystem* pool = nullptr);
+                          SceneLoadReport& report, jobs::JobSystem* pool = nullptr,
+                          const mesh_ground::MeshGround* marked = nullptr);
 
 // Where one instance's bone matrices are in the frame's one contiguous span. Parallel to the
 // scene's instances, and the whole of the renderer's side of the animation contract: the caller
@@ -420,6 +424,10 @@ struct SceneMeshInfo {
     u32 bits = 0;
   };
   Vector<MaterialProjection> projection;
+  // **Its instances are ground** (schema `Mesh.ground`; T410): what `SceneDesc::marked_ground` was
+  // built from, and what the load does not seat. A distance form copies it with its source's info
+  // and nothing reads it there.
+  bool ground = false;
   // A water body's (`SceneWater`): set for a mesh the scene's `water` block made, and only then.
   std::optional<SceneWater> water{};
   // **Built at one level** (W226): its generator's `scene_gen::PlacementMesh::finest_only`, which
@@ -807,6 +815,11 @@ struct SceneDesc {
   // The procedural terrain. When `enabled`, an empty mesh path builds it rather than the classic
   // heightfield, and it is cached in the derived-data root under a key over its fields.
   TerrainDesc terrain;
+  // **The ground the file's marked meshes make** (`Mesh.ground`, T410; renderer.md, "A mesh that is
+  // ground"): built when the file is read, from the finest triangles of every instance of them, and
+  // asked with the terrain by what stands on the ground. Empty for a scene that marks none. It is
+  // the load's: a mesh moved afterwards leaves it where it was. Copied with the description.
+  mesh_ground::MeshGround marked_ground;
   std::string name;   // the scene file's own name
   u64 file_hash = 0;  // of the scene file's bytes; 0 for a scene no file described
   // The camera path the scene file names (`Scene.camera_path`), resolved against the file's own
@@ -823,10 +836,11 @@ struct SceneDesc {
   // ground"): those with `ground: false` whose base `y` is more than `k_off_ground_m` above
   // (`floating`) or below (`buried`) the terrain's surface at their x and z, counted at the read
   // with the largest offset of each (metres, 0 when none) and the first one's index. A count, not a
-  // refusal: the author may mean it. Zero for a scene with no terrain. **One over a building is
-  // not floating** (need 153 (f)): an instance more than the threshold up whose x and z a
-  // placement entry's disc or polygon covers — a house's footprint, which it stands on a floor of
-  // or hangs from a joist of — is counted in `instances_in_structures` instead.
+  // refusal: the author may mean it. Zero for a scene with no terrain and no mesh marked as ground,
+  // which is asked for the ground at or under a metre over the instance (T410).
+  // **One over a building is not floating** (need 153 (f)): an instance more than the threshold up
+  // whose x and z a placement entry's disc or polygon covers — a house's footprint, which it stands
+  // on a floor of or hangs from a joist of — is counted in `instances_in_structures` instead.
   u32 instances_floating = 0;
   u32 instances_in_structures = 0;
   u32 instances_buried = 0;

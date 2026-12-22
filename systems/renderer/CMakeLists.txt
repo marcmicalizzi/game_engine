@@ -27,8 +27,11 @@
 # everything else as it always did, and the scene reader refuses a scene naming it with the
 # registry's sentence, which the minimal presets prove. ADR-0037's conditional link to `ruins`, and
 # the second one to `terrain` it grew, ended here.
+#
+# `mesh_ground` is the ground a scene's marked meshes make (T410; schema `Mesh.ground`): a domain
+# module and not a capability, public here because `SceneDesc` carries one from the read to the load.
 set(_renderer_deps base containers hash math time jobs log platform io image geometry materials anim assets
-                   gfx json texture tunables content_build content_class schema schemas scene_gen profiling)
+                   gfx json texture tunables content_build content_class schema schemas scene_gen mesh_ground profiling)
 engine_module(NAME renderer LAYER systems
   DEPS ${_renderer_deps}
   SOURCES src/settings.cpp src/view_set.cpp src/motion_pass.cpp src/accumulation_pass.cpp src/reconstruction.cpp src/reconstruction_pass.cpp src/scene.cpp src/gpu_scene.cpp src/gpu_scene_meshes.cpp src/gpu_scene_place.cpp src/gpu_scene_textures.cpp src/gpu_scene_texture_bound.cpp src/gpu_scene_rt_step.cpp src/gpu_scene_rt_cache.cpp src/gpu_scene_relayout.cpp src/gpu_scene_runs.cpp src/scene_renderer_runs.cpp src/scene_renderer_ties.cpp src/scene_renderer_drawn_only.cpp src/scene_renderer_queue.cpp
@@ -46,6 +49,8 @@ engine_module(NAME renderer LAYER systems
           # R330: the wet ground's reach table, built as a scene's shore records are uploaded.
           src/water_reach.cpp
           src/scene_ground_plan.cpp src/sway_forms.cpp src/source_images.cpp
+          # T410: a scene's marked meshes as its ground (scene_mesh_ground.h).
+          src/scene_mesh_ground.cpp
           src/resolve_classes.cpp src/early_pipelines.cpp src/temporal_change.cpp src/texture_feedback.cpp
           src/exposure_pass.cpp
           # R391: the white balance, a frame pass under renderer.display.white.
@@ -72,6 +77,8 @@ endif()
 target_include_directories(engine_renderer PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
 set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/streaming_tests.cpp
+                    # T410: a mesh the scene marks as its ground: what stands on it; no device.
+                    tests/scene_mesh_ground_tests.cpp
                     # T187: counts a scene or a camera path states, refused past their bounds.
                     tests/hostile_scene_tests.cpp
                     tests/atlas_lod_tests.cpp tests/vertex_id_tests.cpp

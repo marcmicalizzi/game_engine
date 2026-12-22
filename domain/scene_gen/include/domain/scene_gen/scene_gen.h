@@ -80,6 +80,9 @@ i64 nearest_mm(f64 metres) noexcept;
 // that decide in centimetres (the ruins, the city) reach exactly. The height is f64 so a ground
 // with more than a float's worth of height can hand it over; every ground here answers a float.
 using HeightFn = f64 (*)(const void* context, i64 x_mm, i64 z_mm) noexcept;
+// The same for a reader that has a height of its own: the highest surface at or under `below_y`
+// metres, which under a bridge's deck is the ground there (`Ground::below_fn`).
+using HeightUnderFn = f64 (*)(const void* context, i64 x_mm, i64 z_mm, f64 below_y) noexcept;
 
 // The view of the scene's ground a placement generator is handed (`Context::ground`): the surface
 // at the scene's time, and the **floor** — what a building stands on, the ground that does not move
@@ -92,6 +95,10 @@ struct Ground {
   // Borrow the same cooked mask level the tile source exposes. False propagates a cook error;
   // true with an invalid view means no masks, never an implicit uniform grass field.
   bool (*masks_fn)(const void*, GroundMasks&, std::string*) = nullptr;
+  // **More than one surface at a place** (T410; scene_gen.md, "A ground of several surfaces"): set
+  // by a ground that has them, a street over a cellar or a deck over a river, where `surface_fn` is
+  // the highest. Null: one surface a place, every ground but a scene's marked meshes.
+  HeightUnderFn below_fn = nullptr;
   bool masks(GroundMasks& out, std::string* error = nullptr) const {
     out = {};
     return masks_fn == nullptr || masks_fn(context, out, error);
@@ -106,6 +113,30 @@ struct Ground {
   // Under a world position: its x and z to the nearest millimetre; its y is not read.
   f64 surface(WorldPos at) const noexcept { return surface_mm(nearest_mm(at.x), nearest_mm(at.z)); }
   f64 floor(WorldPos at) const noexcept { return floor_mm(nearest_mm(at.x), nearest_mm(at.z)); }
+};
+
+// **A ground as a reader at a height sees it** (T410): `view()` answers the highest surface at or
+// under `below_y`, the reader's own height plus the step it allows, everywhere a `Ground` is taken.
+// Of a ground with one surface it is that ground itself, so a reader that always goes through this
+// asks what it asked before. The view points here: this outlives it.
+//
+//     const GroundUnder under{context.ground, level_m + step_m};
+//     const Ground bed = under.view();
+struct GroundUnder {
+  Ground ground;
+  f64 below_y = 0.0;  // metres
+  // `context` is a `GroundUnder` whose ground has a `below_fn`.
+  static f64 at(const void* context, i64 x_mm, i64 z_mm) noexcept {
+    const GroundUnder& under = *static_cast<const GroundUnder*>(context);
+    return under.ground.below_fn(under.ground.context, x_mm, z_mm, under.below_y);
+  }
+  Ground view() const noexcept {
+    if (ground.below_fn == nullptr) return ground;
+    Ground out;
+    out.surface_fn = &at;
+    out.context = this;
+    return out;
+  }
 };
 
 // ---- what a generator sees ----------------------------------------------------------------------

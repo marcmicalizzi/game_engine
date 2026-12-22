@@ -130,13 +130,18 @@ bool expand(void* state, const scene_gen::Context& context, scene_gen::Placement
     // fills"); a flood that spills or a seed above the level refuses the scene with a sentence.
     Body body = entry.bodies[k];
     std::string why;
-    if (!fill_body(body, ground, &why)) {
+    // T410: over a ground of several surfaces, what is under this body is the highest one at or
+    // under the highest bank it reads (`ground_step_m`); any other ground is asked as it was.
+    const f64 step_m = ground.below_fn != nullptr ? ground_step_m(body) : 0.0;
+    const scene_gen::GroundUnder under{ground, body.level_m + step_m};
+    const scene_gen::Ground bed = under.view();
+    if (!fill_body(body, bed, &why)) {
       if (error != nullptr) *error = entry.where + " " + std::to_string(k) + ": " + why;
       return false;
     }
     const scene::WaterBody& block = entry.blocks[k];
     Mesh mesh;
-    if (!build_mesh(body, ground, mesh, &why)) {
+    if (!build_mesh(body, bed, mesh, &why)) {
       if (error != nullptr) *error = entry.where + " " + std::to_string(k) + ": " + why;
       return false;
     }
@@ -145,7 +150,7 @@ bool expand(void* state, const scene_gen::Context& context, scene_gen::Placement
     // The depth map beside it (water.md, "The depth map"): the same ground at a quarter of the
     // mesh's spacing, under one name with the mesh, so the reader finds it from the mesh's path.
     DepthMap map;
-    build_depth_map(body, mesh, ground, map);
+    build_depth_map(body, mesh, bed, map);
     const Vector<u8> map_file = depth_map_bytes(map);
     const std::span<const u8> bytes(glb.data(), glb.size());
     const std::span<const u8> map_bytes(map_file.data(), map_file.size());

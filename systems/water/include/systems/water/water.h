@@ -385,6 +385,13 @@ inline constexpr f32 k_rim_reach_most_m = 61.0f;
 inline constexpr f32 k_rim_bound_far_m = 100000.0f;
 f32 rim_reach_bound(const Body& body);
 
+// **How far over its level a body reads the ground** (T410; water.md, "The depth map"), metres: the
+// height the depth map keeps a bank to (`k_depth_map_bank_min`, or twice the tide and a metre), or
+// the height its rim's rings are laid up to where that is more. Over a ground of several surfaces
+// (`scene_gen::Ground::below_fn`) a body asks for the highest at or under its level plus this, so
+// no bank it draws is left out and a deck above them is not its bottom.
+f64 ground_step_m(const Body& body);
+
 // **A body's question beside a live domain, prepared once** (W273; water_live.md, "Beside baked
 // water"): the outline's index over the places the rule asks, built with the most the rim can
 // reach (`rim_reach_bound`), and the rim's own reach (`rim_reach(body, ground)`, which reads the

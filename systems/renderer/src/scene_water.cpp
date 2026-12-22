@@ -7,6 +7,8 @@
 // direction they travel, the ground's wind where the block follows it — resolved here, where the
 // ground provider is, and packed by the GPU scene into the mesh's material
 // (`gfx::set_water_material`).
+#include "scene_mesh_ground.h"
+
 #include <core/log/log.h>
 #include <core/math/math.h>
 #include <core/schema/json_reflect.h>
@@ -283,6 +285,12 @@ bool read_scene_water(const scene::Scene& file, const std::string& path, const s
   const std::string root = scene_gen::host_derived_root(out.ddc, dir, true);
   context.ddc = root;
   if (out.terrain.enabled) context.ground = ground.provider().view();
+  // T410 (renderer.md, "A mesh that is ground"): the scene's marked meshes under the bodies too,
+  // each body asking from its own level (`Ground::below_fn`), so a deck over it is not its bottom.
+  const SceneGroundHeights marked{
+      &out.marked_ground, context.ground,
+      out.terrain.exclusion.empty() ? nullptr : &out.terrain.exclusion};
+  if (!out.marked_ground.empty()) context.ground = marked.view();
   void* state = nullptr;
   if (!generator->open(water_params(file.water, claim), context, &state, &error)) return false;
   struct Close {
