@@ -1210,8 +1210,16 @@ prints them; G263_FILL). No figure is expected here before that reading. The 0.9
 one patch's, of 2026-12-05, when the recipe drew twice the leaves at half the width, and each is a
 band four texels deep. Nor is either edge one row's alone: the image wraps, so the last row's
 overhanging leaves are drawn in at the first edge and the first row's at the last, and a thin last
-row thinned both. That the end rows carry the field's share of crowns is not read from the image: the
-four sides' case holds it exactly.
+row thinned both. The two column edges stand beside them as the yardstick: the columns carried the
+field's share before the mend as well. How many crowns the end rows hold is not read from the image:
+the four sides' case holds each of them to half a crown a patch, the rule's own bound.
+
+| Class | Mean and spread | First row | Last row | First column | Last column |
+|---|---|---|---|---|---|
+| 1 | before | owed | owed | owed | owed |
+| | after | owed | owed | owed | owed |
+| 0.5 | before | owed | owed | owed | owed |
+| | after | owed | owed | owed | owed |
 
 **The triangles a patch** (`sward crowns: what a dense sod draws at every rung, its class and its half
 (G263)` prints them, all rungs, with the near leaves and the coarse blades apart; G263_FILL):
