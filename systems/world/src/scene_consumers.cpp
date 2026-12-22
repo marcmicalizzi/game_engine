@@ -39,6 +39,11 @@ bool mesh_held(void* context, u32 mesh, const renderer::PlacementMeshData& data)
 bool mesh_textures_ready(void* context, std::span<const renderer::SceneInstance> instances) {
   return static_cast<renderer::SceneRenderer*>(context)->textures_ready(instances);
 }
+renderer::MeshRun mesh_make_run(void* context, u32 clusters, u32 materials, u64 reserved_clusters,
+                                u64 reserved_materials) {
+  return static_cast<renderer::SceneRenderer*>(context)->make_mesh_run(
+      clusters, materials, reserved_clusters, reserved_materials);
+}
 
 }  // namespace
 
@@ -63,7 +68,8 @@ void connect_scene_meshes(PlacementTiles& placements, renderer::SceneRenderer& r
   placements.set_meshes(
       config,
       TileMeshSink{&renderer, &mesh_fits, &mesh_admit, &mesh_retire, &mesh_texture,
-                   &mesh_release_texture, &mesh_texture_resident, &mesh_held, &mesh_textures_ready},
+                   &mesh_release_texture, &mesh_texture_resident, &mesh_held, &mesh_textures_ready,
+                   &mesh_make_run},
       jobs);
 }
 
