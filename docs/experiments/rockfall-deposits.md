@@ -379,3 +379,32 @@ are held to it before a scene takes the defaults. The others rest on what this p
 climate moves only where talus lies and how deep. The temperature is a yearly mean, one number a
 sample; the papers integrate a daily or yearly wave into the rock's depth, which would cost a loop a
 sample for a difference no picture of a talus shows.
+
+## G192: a layer that tiles itself (2026-12-22)
+
+G192 ([rocks: A layer that tiles itself](../subsystems/rocks.md#a-layer-that-tiles-itself)), for the
+forest proof of concept's gap 45: nineteen layers over 38 km², cut where `max_samples` said and not
+where the ground did, left 0.63 km² of faces with their feet in another layer. Nothing about a
+deposit changes; the question is how far a piece of the plan has to look to be the whole's. **Written
+as text: nothing here is measured**, and no new source was needed, since every reach is a rule this
+page already grounds.
+
+| What a sample's deposit depends on | How far it reaches | What the cell does |
+|---|---|---|
+| The pile's own run-out | `runout_m`, 40 m by default | refuses an apron under it |
+| The face that feeds the pile | the face's width in plan: a wall at 63 degrees and 20 m high, 10 m; a mountainside at 55 degrees and 300 m high, 210 m | `apron_m`, 128 m by default; a longer face is counted and warned of |
+| The channel threshold | a catchment, without limit | compares against the threshold only, and an apron of samples passes it: 128 m² of flow at a metre against `channel_area_m2` 24 |
+| Piles side by side, sharing volume | the along-wall kernel's, a pile's reach at a time, fading | nothing: a difference inside the cell, none at its edge |
+| Shed blocks | to 1,000 m, their chance falling as `exp(-d / block_decay_m)` | nothing: a block from a face past the window is missing |
+
+**What was traded.** A fixed apron was taken over following each fall line to its crest, which would
+hold every face and make a cell's cost depend on the relief beside it. Cells cost
+`(1 + 2 apron_m / cell_m)²` of the region's ground reads and plan, spent over the walk and not at the
+load, for a memory that is a limit and not the region's area: a 38 km² layer at a metre planned
+whole would be 38 million samples, about 1.06 GB at 28 bytes each, where the entry keeps 117 MB. No
+triangle is added or moved.
+
+**Owed**: the walk's cost, as a pair of flights of one path over one region small enough to be
+planned whole, `cell_m` 0 against 256, frame times and the longest tile's wait beside each other; and
+the share of the forest's faces an apron of 128 m holds, which is the count of the log's
+warnings over a walk.

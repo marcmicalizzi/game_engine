@@ -16,8 +16,8 @@ using namespace engine;
 using namespace engine::rocks;
 namespace {
 // One wall, 20 m high at 63 degrees over a gentle floor, standing `base_m` up the world and falling
-// the way `falls` says: the same wall whichever way it faces and however high it stands, so what two
-// of them hold differs by their site alone.
+// the way `falls` says: the same wall whichever way it faces and however high it stands, so what
+// two of them hold differs by their site alone.
 enum class Falls { West, East, South, North };
 struct Wall {
   f64 base_m = 0;
@@ -65,7 +65,8 @@ DepositClimate climate() {
   c.outside = .25f;
   return c;
 }
-DepositPlan plan_of(const DepositLayer& p, const Wall& wall, const scene_gen::Site* site = nullptr) {
+DepositPlan plan_of(const DepositLayer& p, const Wall& wall,
+                    const scene_gen::Site* site = nullptr) {
   DepositPlan plan;
   std::string error;
   REQUIRE_MESSAGE(plan_deposits(p, ground_of(wall), plan, error, nullptr, site), error);
@@ -223,7 +224,7 @@ TEST_CASE("deposits: a climate out of its range is refused by name") {
   }
 }
 
-TEST_CASE("deposits: the generator plans by the host's site, and a layer at another latitude again") {
+TEST_CASE("deposits: the generator plans by the host's site, and again at another latitude") {
   // The plan is kept once a process by what it is a function of (T120): with a climate that is the
   // site's latitude too, or the second host's walls would shed by the first's sun.
   test::TempDir scratch;
@@ -274,7 +275,7 @@ TEST_CASE("deposits: the generator plans by the host's site, and a layer at anot
   CHECK(made == 0);
 }
 
-TEST_CASE("deposits: a layer written before the climate reads as one without, and one with it back") {
+TEST_CASE("deposits: a layer written before the climate reads as one without it") {
   DepositLayer p = layer();
   JsonValue json = schema::to_json(p);
   REQUIRE(json.is_object());

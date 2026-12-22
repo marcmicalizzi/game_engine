@@ -667,9 +667,11 @@ struct DepositClimate @version(1) {
 /// lies at a face's foot is what the face shed, a cone under a gully and a sheet under a planar
 /// face; and adds the blocks shed below the faces and the formation's lithology. Version 3 (G191)
 /// adds `far_rings`: a tile's patches arrive with the tile, and rings past it draw none. Version 4
-/// (G198) adds `near_rings`: rings past it and before `far_rings` draw the tile's far tile. Version 5
-/// (G193) adds `climate`: a face's supply read from its site; absent, `supply_m` everywhere.
-struct DepositLayer @version(5) @additive(3, 4, 5) {
+/// (G198) adds `near_rings`: rings past it and before `far_rings` draw the tile's far tile.
+/// Version 5 (G193) adds `climate`: a face's supply read from its site; absent, `supply_m`
+/// everywhere. Version 6 (G192) adds `cell_m` and `apron_m`: the layer planned by cells of the
+/// world, each with an apron, as its tiles ask; `cell_m` 0 plans the region at once.
+struct DepositLayer @version(6) @additive(3, 4, 5, 6) {
   seed: u64 = 1
   /// World metres, finite within +/-1e8; max exceeds min, aligned to spacing_m.
   region_min: f64[2]
@@ -736,4 +738,12 @@ struct DepositLayer @version(5) @additive(3, 4, 5) {
   /// G193: a face's share of `supply_m` read from its elevation and aspect; `supply_m` is then the
   /// retreat of a face inside the climate's band. Absent: every face sheds `supply_m`.
   climate: DepositClimate? @since(5)
+  /// G192 (rocks.md, "A layer that tiles itself"): the side of a cell the layer is planned by, on
+  /// the world's lattice, metres: a whole number of the host's tiles, 0..4096. 0: the region is one
+  /// plan. With cells `max_samples` bounds one cell's window and not the region.
+  cell_m: f32 = 0.0 @unit(m) @since(6)
+  /// How far past its cell a window is planned, metres, 1..1024, whole spacings: at least
+  /// `runout_m`, at least `channel_area_m2` over `spacing_m`, and at least the horizontal run of
+  /// the tallest face, or a foot is fed a part of its face (the log then says how many).
+  apron_m: f32 = 128.0 @unit(m) @since(6)
 }

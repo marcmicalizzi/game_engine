@@ -22,7 +22,7 @@ engine_schema_library(NAME rocks_schemas SCHEMAS schemas/rocks.schema DEPS schem
 engine_module(NAME rocks LAYER domain OPTIONAL WHOLE_ARCHIVE
   GENERATOR mesh:rock mesh:deposit mesh:ledge placement:cliffs placement:deposits placement:ledges
   DEPS base containers math hash json schema log io image assets geometry materials texture scene_gen
-       gfx rocks_schemas
+       gfx tunables rocks_schemas
   SOURCES src/solver.cpp src/cliff.cpp src/rocks.cpp src/cliffs_generator.cpp src/geology.cpp
           src/surface_bake.cpp src/deposits.cpp src/deposits_generator.cpp
           src/exposure.cpp src/ledges.cpp src/ledges_generator.cpp
@@ -36,7 +36,8 @@ engine_module_tests(NAME rocks NO_DEVICE
           tests/formation_tests.cpp tests/deposits_exclusion_tests.cpp
           tests/deposits_cone_tests.cpp tests/exposure_tests.cpp tests/ledges_tests.cpp
           tests/deposits_rest_tests.cpp tests/deposits_limit_tests.cpp
-          tests/deposits_far_tests.cpp tests/deposits_site_tests.cpp)
+          tests/deposits_far_tests.cpp tests/deposits_site_tests.cpp
+          tests/deposits_tiling_tests.cpp)
 
 # The committed recipes in content/rocks/ are pinned by hash; the test finds them through
 # test_paths.h, by this path or in a test bundle.

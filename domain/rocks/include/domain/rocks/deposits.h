@@ -118,9 +118,57 @@ struct DepositPlan {
 // the ground has no edits.
 // `site` (G193): what a layer with a `climate` reads each face sample's aspect through, the host's
 // (`scene_gen::Context::site`). Null: `Site::fallback()`. A layer with no climate never asks it.
+// The whole region at once, whatever the layer's `cell_m` says (G192, below).
 bool plan_deposits(const DepositLayer& layer, const scene_gen::Ground& ground, DepositPlan& out,
                    std::string& error, const scene_gen::Ground* uncut = nullptr,
                    const scene_gen::Site* site = nullptr);
+
+// ---- G192: a layer that tiles itself (rocks.md, "A layer that tiles itself") ----
+// A rectangle of samples, world millimetres, both ends samples of it.
+struct DepositWindow {
+  i64 x0 = 0;
+  i64 z0 = 0;
+  i64 x1 = 0;
+  i64 z1 = 0;
+};
+// A layer's cells: `cell_mm` squares of the world's lattice over its region. A sample, a pile's
+// foot and a block's centre belong to the cell they stand in, half open; what stands on the
+// region's far edges belongs to the last cell, so every sample has one owner.
+struct DepositCells {
+  DepositWindow region;
+  i64 spacing_mm = 0;
+  i64 cell_mm = 0;
+  i64 apron_mm = 0;
+  i64 cell_x0 = 0;  // the first cell on the world's lattice
+  i64 cell_z0 = 0;
+  u32 columns = 0;
+  u32 rows = 0;
+  // The column and the row a world millimetre inside the region belongs to.
+  u32 column_of(i64 x_mm) const noexcept;
+  u32 row_of(i64 z_mm) const noexcept;
+  DepositWindow core(u32 column, u32 row) const noexcept;    // the cell's own samples
+  DepositWindow window(u32 column, u32 row) const noexcept;  // with its apron, inside the region
+};
+// What a cell's plan could not see (the plan itself is a function of the window alone).
+struct DepositCellReport {
+  // Piles within `runout_m` of the cell whose fall lines came in over the window's edge: a face
+  // longer than the apron, so the pile may be smaller than the whole region's plan stands it.
+  u32 open_feet = 0;
+  u64 window_samples = 0;
+};
+// The cells of a layer with `cell_m`, every one of the layer's fields checked but the ground, so a
+// host refuses the layer when it opens and not when a tile asks. False with the sentence.
+bool deposit_cells(const DepositLayer& layer, DepositCells& out, std::string& error);
+// One cell's plan: its window planned as `plan_deposits` plans a region, cut to the cell's own
+// samples. `piles` and `refused` are those whose foot is the cell's, `blocks` those whose centre
+// is, each in the whole plan's order; a pile's `source` is ~0u when its apex is another cell's;
+// `moved`, `rounds` and `worst_cut_m` are the window's, and `drainage_m2` is what the window's own
+// samples drain: right about the layer's channel threshold, not a catchment's area.
+bool plan_deposits_cell(const DepositLayer& layer, const scene_gen::Ground& ground,
+                        const DepositCells& cells, u32 column, u32 row, DepositPlan& out,
+                        DepositCellReport& report, std::string& error,
+                        const scene_gen::Ground* uncut = nullptr,
+                        const scene_gen::Site* site = nullptr);
 // The share of a layer's `supply_m` a face sheds where it stands (G193; rocks.md, "A supply read
 // from the site"), `climate.outside` to 1: from the sample's elevation and sunward tilt alone, so
 // it is a function of the world's point and never of the window it is planned in.
@@ -166,7 +214,8 @@ u64 deposit_solve_count();
 u64 deposit_builds_reduced();
 // T120 (rocks.md, "A tile solves"): how many plans the deposits generator has made in this
 // process. An entry opened twice on the same ground (the scene reader's, then the world's
-// placements consumer's) plans once: the second open holds the first's plan by its inputs' key.
+// placements consumer's) plans once: the second open holds the first's plan by its inputs' key. A
+// tiled layer's cell counts as one (G192).
 u64 deposit_plans_made();
 u64 deposit_source_hash(const DepositPatch& patch);
 // `clusters_max` (G191): over it the patch is built again at half its budget, fragments and block
