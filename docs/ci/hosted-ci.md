@@ -179,3 +179,20 @@ what showed the cause and what verified the mend.
   and `linux-gcc-release`. MSVC's AddressSanitizer keeps the Windows half, `HeapSummary`, unread here.
   The ThreadSanitizer half is held by a probe compiled with `-fsanitize=thread` alone (the same
   zeros from `mallinfo2`, the same 317 MB from the interface); the suite was not run in that preset.
+- **`renderer.3`, AddressSanitizer stack-use-after-scope, annotated under "world tiles: a rebuild
+  of what changed draws what a whole build draws"**. That case passes (23 s under the sanitizer);
+  the fault is five cases on in the same file, in the test and not in the renderer: "world tiles:
+  derive far spacing from measured error at every level's start" called
+  `set.build(grid_desc(), ...)`, and `TerrainTileSet::build` keeps the descriptor's address, as its
+  header says. The temporary ended with that statement and the next, `check_tiling`, read it
+  through the set: the report's read is `holes_of` (`terrain_tiles.cpp`) under `far_tile`,
+  `chunk_spec` and the test's `tiling`, and the dead variable the temporary of the line that
+  called `build`. Undefined in every build, and silent without the sanitizer because the dead slot
+  still held the descriptor's bytes; no shipped caller hands `build` a temporary. The test names
+  the descriptor before the set now. Verified: the file's 18 cases under `linux-clang-asan`, the
+  report before and none after, and in `linux-clang-debug`; then the whole of
+  `engine_renderer_tests` under the sanitizer with no device, 926 cases passed and no report.
+  **The annotation named the wrong case**: the reading step heads a sanitizer's headline with the
+  last `TEST CASE:` line the log holds before it, and doctest prints that line only for a case
+  that said something, so a report from a silent case is filed under an earlier one. The report's
+  own frames name the file and line; read those.

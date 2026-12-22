@@ -1038,9 +1038,9 @@ TEST_CASE("world tiles: derive far spacing from measured error at every level's 
   CHECK(terrain_far_level(t, 1).spacing == 2000);
   CHECK(terrain_far_reach_m(t) >= terrain_far_reach_m(original));
   // Exercise the existing tiling proof with equal-spacing filtered far ground too.
+  const TerrainDesc grid = grid_desc();  // the set keeps its address: it outlives the set
   TerrainTileSet set;
-  REQUIRE_MESSAGE(set.build(grid_desc(), t, k_waves, ground_at(1.0f, 2.0f), nullptr, &error),
-                  error);
+  REQUIRE_MESSAGE(set.build(grid, t, k_waves, ground_at(1.0f, 2.0f), nullptr, &error), error);
   check_tiling(set, "derived ratio one");
   t = original;
   REQUIRE(derive_terrain_far(t, {}, 0.0, 0.0));
