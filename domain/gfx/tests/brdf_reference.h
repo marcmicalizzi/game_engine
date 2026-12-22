@@ -411,8 +411,9 @@ inline bool tangent_frame(const Dvec3* p, const Vec2* uv, Dvec3 normal, Dvec3& t
 // `cross(normal, tangent) * sign(w)` exactly as glTF 2.0 defines it (3.7.2.1, "TANGENT"), times
 // `handedness`, the sign of the instance's determinant: the tangents and the normal are the placed
 // ones, the normal the outward one, and under a mirroring placement their cross product is the
-// placed bitangent turned over (R202; docs/subsystems/gfx.md, "A mirroring instance"). False when
-// the interpolated tangent lies along the normal, where the resolve derives the frame instead.
+// placed bitangent turned over (R202; docs/subsystems/gfx.md, "A mirroring instance"). A deformed
+// surface's is the instance's sign times its deformation's (R203). False when the interpolated
+// tangent lies along the normal, where the resolve derives the frame instead.
 inline bool authored_frame(const Vec4* corner_tangents, Dvec3 b, Dvec3 normal, Dvec3& tangent,
                            Dvec3& bitangent, double handedness = 1.0) {
   Dvec3 t{};

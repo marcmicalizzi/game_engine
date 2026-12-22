@@ -727,7 +727,9 @@ TEST_CASE("material resolve: a deformed instance's tangent frame follows its def
 // deformed at rest, bent, twisted and stretched along x by half, the pool and the normal pool
 // handed in; every pixel well inside one of its two triangles is held to the reference's authored
 // frame (`ref::authored_frame`) over the corner tangents moved as the corners were. A stretch turns
-// a tangent that is not along it, which a rotation alone would not show.
+// a tangent that is not along it, which a rotation alone would not show. The last two poses mirror
+// the quad in x, flat and bent: there the outward normal crossed with the moved tangent is the
+// moved bitangent turned over, so a frame with the file's sign alone reads the green upside down.
 TEST_CASE("material resolve: a deformed instance draws its author's tangents, moved with it") {
   Rig rig;
   if (!rig.open()) return;
@@ -773,22 +775,26 @@ TEST_CASE("material resolve: a deformed instance draws its author's tangents, mo
   const u32 slot_base = 0;
   const u64 slots = rig.upload(&slot_base, sizeof(slot_base));
 
-  // A pose is a stretch along x and then a turn; the camera and the sun turn with it and do not
-  // stretch, so every pose looks straight down on the surface.
+  // A pose is a stretch along x, a negative one a mirror, and then a turn; the camera and the sun
+  // mirror and turn with it and do not stretch, so every pose looks straight down on the surface
+  // and a mirrored one is the picture of the pose it mirrors, left for right.
   struct Pose {
     const char* name;
     bool deformed;
     f32 stretch;
     Mat4 turn;
   };
-  const Pose poses[5] = {
+  const Pose poses[] = {
       {"rigid", false, 1.0f, Mat4::identity()},
       {"deformed at rest", true, 1.0f, Mat4::identity()},
       {"bent 90 degrees about z", true, 1.0f,
        mat4_from_quat(quat_from_axis_angle(Vec3{0.0f, 0.0f, 1.0f}, radians(-90.0f)))},
       {"twisted 90 degrees about y", true, 1.0f,
        mat4_from_quat(quat_from_axis_angle(Vec3{0.0f, 1.0f, 0.0f}, radians(90.0f)))},
-      {"stretched by half along x", true, 1.5f, Mat4::identity()}};
+      {"stretched by half along x", true, 1.5f, Mat4::identity()},
+      {"mirrored in x", true, -1.0f, Mat4::identity()},
+      {"mirrored in x and bent 90 degrees about z", true, -1.0f,
+       mat4_from_quat(quat_from_axis_angle(Vec3{0.0f, 0.0f, 1.0f}, radians(-90.0f)))}};
   const Vec4 sky{0.2f, 0.3f, 0.4f, 1.0f};
   const Vec3 sun_rest = normalize(Vec3{0.4f, 1.0f, 0.7f});
   const Vec3 eye_rest{2.5f, 10.0f, 0.0f};
@@ -797,6 +803,8 @@ TEST_CASE("material resolve: a deformed instance draws its author's tangents, mo
   for (const Pose& pose : poses) {
     auto turn_direction = [&](Vec3 v) { return transform_direction(pose.turn, v); };
     auto move = [&](Vec3 v) { return turn_direction(Vec3{v.x * pose.stretch, v.y, v.z}); };
+    const f32 side = pose.stretch < 0.0f ? -1.0f : 1.0f;  // the sign of the pose's determinant
+    auto look = [&](Vec3 v) { return turn_direction(Vec3{v.x * side, v.y, v.z}); };
     u64 pool = 0;
     u64 normal_pool = 0;
     if (pose.deformed) {
@@ -815,10 +823,10 @@ TEST_CASE("material resolve: a deformed instance draws its author's tangents, mo
     u64 mesh_desc = 0;
     u64 instance_desc = 0;
     place(rig, mesh, m, pool, pose.deformed ? slots : 0, mesh_desc, instance_desc);
-    const Vec3 eye = turn_direction(eye_rest);
-    const Vec3 target = turn_direction(target_rest);
-    const Vec3 up = turn_direction(up_rest);
-    const Vec3 sun = turn_direction(sun_rest);
+    const Vec3 eye = look(eye_rest);
+    const Vec3 target = look(target_rest);
+    const Vec3 up = look(up_rest);
+    const Vec3 sun = look(sun_rest);
     const Mat4 view_proj = perspective_reversed_z(k_fov_y, 1.0f, 0.1f) * look_at(eye, target, up);
     gfx::ClusterDrawParams draw{};
     draw.view_proj = view_proj;
@@ -873,7 +881,7 @@ TEST_CASE("material resolve: a deformed instance draws its author's tangents, mo
           if (std::min({hit.ray.x, hit.ray.y, hit.ray.z}) < 0.03) continue;
           ref::Dvec3 t;
           ref::Dvec3 b;
-          REQUIRE(ref::authored_frame(corner_t, hit.ray, n, t, b));
+          REQUIRE(ref::authored_frame(corner_t, hit.ray, n, t, b, static_cast<double>(side)));
           const ref::Dvec3 want =
               shade_at(ref::map_normal(n, t, b, lean, 1.0), hit.position, ref::dvec3(eye), albedo,
                        k_roughness, sun, sky, block.ground);

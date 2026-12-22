@@ -600,8 +600,19 @@ float screen_geometric_alpha2_at(SceneGeometry geo, InstanceDesc instance, Trian
 // the facet's normal. The two poses are the triangle's corners off the mesh's grid and out of the
 // pool, so every stage of the chain is in it — skin, morph and procedural — with nothing carried
 // per vertex. False, `v` as it was, where either pose of the triangle has no area.
-bool carry_rest_direction(SceneGeometry geo, InstanceDesc instance, TriangleFetch tri,
-                          inout float3 v) {
+//
+// `handedness` is the sign of the deformation's determinant, -1 where the pose mirrors the surface
+// (a joint scaled through zero). The corners alone cannot say it, since a mirrored triangle is also
+// a turned one; the shading normal can. The pool's normal is the matrix's own image of the rest one
+// (deform.slang, `skin_normal`), and (Mr1 x Mr2) . Mn = det(M) (r1 x r2) . n for any matrix M, so
+// the winding's normal changes sides of the shading normal exactly where M mirrors, whichever side
+// the asset wound it on. `normal` is the pixel's, in the frame's space at `b`: `transform_normal`
+// gives it as a positive multiple of the inverse transpose's, so its product with the placed
+// winding normal has the mesh space's sign under any instance, and the instance's own handedness
+// stays the caller's. With no normal pool the normal is the rest one and says nothing: +1.
+bool carry_rest_direction(SceneGeometry geo, InstanceDesc instance, TriangleFetch tri, float3 b,
+                          float3 normal, inout float3 v, out float handedness) {
+  handedness = 1.0;
   MeshDesc* meshes = (MeshDesc*)geo.mesh;
   const MeshDesc mesh = meshes[instance.mesh];
   const float3 rest0 = load_position(mesh, k_no_pool_slot, tri.local[0], 0);
@@ -615,10 +626,18 @@ bool carry_rest_direction(SceneGeometry geo, InstanceDesc instance, TriangleFetc
   const float rest_area2 = dot(rest_normal, rest_normal);
   const float moved_area2 = dot(moved_normal, moved_normal);
   if (!(rest_area2 > 0.0) || !(moved_area2 > 0.0)) return false;
+  VertexAttributes* attributes = (VertexAttributes*)geo.attributes;
+  const float3 rest_shading = b.x * decode_normal_oct(attributes[tri.local[0]].normal_oct) +
+                              b.y * decode_normal_oct(attributes[tri.local[1]].normal_oct) +
+                              b.z * decode_normal_oct(attributes[tri.local[2]].normal_oct);
+  const float sides =
+      dot(rest_shading, rest_normal) * dot(normal, instance_direction(instance, moved_normal));
+  handedness = geo.normal_pool != 0 && sides < 0.0 ? -1.0 : 1.0;
   const float along1 = dot(cross(v, r2), rest_normal) / rest_area2;
   const float along2 = dot(cross(r1, v), rest_normal) / rest_area2;
   const float out_of = dot(v, rest_normal) / (sqrt(rest_area2) * sqrt(moved_area2));
-  v = q1 * along1 + q2 * along2 + moved_normal * out_of;
+  // Under a mirror the winding's normal is on the other side: the lean out of the facet follows.
+  v = q1 * along1 + q2 * along2 + moved_normal * (out_of * handedness);
   return true;
 }
 
@@ -649,8 +668,9 @@ bool carry_rest_direction(SceneGeometry geo, InstanceDesc instance, TriangleFetc
 // tangent the asset's moved by the linear part, so under a mirroring instance
 // `cross(normal, tangent)` is the mirror image of the asset's bitangent turned over: the product
 // takes the instance's handedness too (`instance_handedness`; R202, docs/subsystems/gfx.md, "A
-// mirroring instance"). The derived frame below needs none, since its
-// bitangent comes from the positions and only its length is taken against the normal. A corner
+// mirroring instance"), and for the same reason the deformation's (`carry_rest_direction`), so the
+// bitangent lies where the deformed surface's own does. The derived frame below needs none, since
+// its bitangent comes from the positions and only its length is taken against the normal. A corner
 // without a tangent sends the triangle to the derived frame below, and so does a deformed triangle
 // with no area. Until R203 every **deformed** instance went there too, since its stream holds rest
 // tangents, which no bone has turned — a 90 degree bend leaves the rest tangent along the new
@@ -667,14 +687,19 @@ bool tangent_frame(SceneGeometry geo, InstanceDesc instance, TriangleFetch tri, 
     if (t0.w != 0.0 && t1.w != 0.0 && t2.w != 0.0) {
       float3 rest = b.x * t0.xyz + b.y * t1.xyz + b.z * t2.xyz;
       bool carried = true;
-      if (tri.pool_base != k_no_pool_slot) carried = carry_rest_direction(geo, instance, tri, rest);
+      float handedness = instance_handedness(instance);
+      if (tri.pool_base != k_no_pool_slot) {
+        float turned;
+        carried = carry_rest_direction(geo, instance, tri, b, normal, rest, turned);
+        handedness *= turned;
+      }
       float3 t = instance_direction(instance, rest);
       t -= normal * dot(normal, t);
       const float t_length = length(t);
       if (carried && t_length >= 1e-12) {
         tangent = t / t_length;
         const float w = b.x * t0.w + b.y * t1.w + b.z * t2.w;
-        bitangent = cross(normal, tangent) * ((w < 0.0 ? -1.0 : 1.0) * instance_handedness(instance));
+        bitangent = cross(normal, tangent) * ((w < 0.0 ? -1.0 : 1.0) * handedness);
         return true;
       }
     }

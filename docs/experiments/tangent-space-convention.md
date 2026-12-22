@@ -158,8 +158,15 @@ The imported stream in the mesh room and the paged path (R204): a tile's mesh an
 draw the derived frame, which agrees with the author's to the facet.
 
 What a deformed instance's carried tangent (R203, 2026-12-22; [gfx](../subsystems/gfx.md), "The
-author's tangent frame") leaves out. A **mirroring** pose: a joint whose skinning matrix turns the
-surface over (a scale animated through zero) keeps the file's bitangent sign, so the map's green
-reads upside down there, where the derived frame, whose bitangent comes from the positions, followed
-it. An instance that mirrors is right (R202). And a glTF morph target's own tangent deltas are not
-read: the base tangent is carried through the morphed triangle.
+author's tangent frame") leaves out: a glTF morph target's own tangent deltas are not read, and the
+base tangent is carried through the morphed triangle.
+
+A **mirroring** pose is not left out: under a joint whose skinning matrix turns the surface over (a
+scale animated through zero) the bitangent takes the sign of the triangle's deformation, as it takes
+a mirroring instance's (R202), so the map's green stays up the image there. The sign is read from
+the side of the shading normal the triangle's winding lies on, at rest and as drawn: for a skin's
+matrix M, (Mr1 × Mr2) · Mn = det(M) (r1 × r2) · n, and the pool holds the direction of Mn. A
+triangle the pose flattens to no area draws the derived frame, as every deformed triangle did before
+R203; one a hair from flat has a sign decided by rounding, as the derived bitangent's side is there
+too. `material resolve: a deformed instance draws its author's tangents, moved with it` draws its
+quad mirrored in x, flat and bent.
