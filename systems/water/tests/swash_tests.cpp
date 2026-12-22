@@ -699,13 +699,14 @@ TEST_CASE("swash: a surface at or over the field's ground leaves the height aske
 // same field, on this GPU. It does not see which height `water_pixel` hands them.
 TEST_CASE("swash: the shader asks the front about the reference's height") {
 #if __has_include(<shaders/swash_probe.spv.h>)
+  // Before the device: an open device holds the machine's GPU lock, and the solve is the CPU's.
+  const WideSea& sea = wide_sea();
   gfx::Device device;
   std::string error;
   if (!device.create(gfx::DeviceOptions{}, &error)) {
     MESSAGE("no GPU here, so the shader's functions were not read: " << error);
     return;
   }
-  const WideSea& sea = wide_sea();
   constexpr u32 k_most = 4096;
   const u32 stride = (sea.points.size() + k_most) / k_most;  // over the whole group, 1 or more
   Vector<Vec4> points;
