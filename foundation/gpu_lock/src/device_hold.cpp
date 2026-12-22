@@ -81,11 +81,13 @@ std::string file_name(const std::string& path) {
 }
 
 std::string default_purpose() {
+  const std::string test = detail::environment(k_env_test_name);
+  const std::string of_test = test.empty() ? std::string() : ", test " + test;
   const std::string exe = detail::executable_path();
-  if (exe.empty()) return "gpu device";
+  if (exe.empty()) return "gpu device" + of_test;
   const usize slash = exe.find_last_of('/');
-  if (slash == std::string::npos) return "gpu device: " + exe;
-  return "gpu device: " + exe.substr(slash + 1) + " in " + exe.substr(0, slash);
+  if (slash == std::string::npos) return "gpu device: " + exe + of_test;
+  return "gpu device: " + exe.substr(slash + 1) + " in " + exe.substr(0, slash) + of_test;
 }
 
 std::string holder_text(const State& seen) {

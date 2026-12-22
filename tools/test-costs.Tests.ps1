@@ -291,6 +291,16 @@ Test Passed.
   Test-That '-Holds: a wait in two runs'' windows goes by the child''s name or is left in, and another build''s children and the test''s own hold are not read (T273)' {
     $r.Out.Contains("children's waits from 1 holds log(s): 2 taken off (240 s), 1 that no window or name settles left in")
   }
+  # The same holds as a test's tree writes them since T397, each purpose ending with the test's name.
+  $holdsNamed = Join-Path $scratch 'e2e-holds-named.jsonl'
+  $named = [IO.File]::ReadAllText($holdsPath).Replace('","started":', ', test engine_view.1","started":')
+  Write-Text $holdsNamed $named
+  $r = Invoke-Tool @('-Log', $e2eLog, '-Tests', 'engine_view', '-CaseFiles', $e2eMap, '-Holds', $holdsNamed, '-Out', $e2eTable)
+  Test-That '-Holds: a purpose that ends with its test''s name gives the same directory, and so the same table (T397)' {
+    $named.Contains('/bin, test engine_view.1"') -and $r.Code -eq 0 -and
+      ((@([IO.File]::ReadAllLines($e2eTable)) -join '|') -eq ($with -join '|')) -and
+      $r.Out.Contains("children's waits from 1 holds log(s): 2 taken off (240 s), 1 that no window or name settles left in")
+  }
   # An engine-host child of 100 s inside engine_view.1's window alone, waiting beside the 200 s
   # one: the run's waits are their union, 200 s, not 300.
   $holdsInside = Join-Path $scratch 'e2e-holds-inside.jsonl'
