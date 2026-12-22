@@ -178,6 +178,18 @@ bool lists(const JsonValue& names, std::string_view name) {
   return false;
 }
 
+const char* const k_systems[] = {"bodies.push", "bodies.step", "bodies.read_back"};
+
+// A record that is somewhere and has no body.
+std::string post() {
+  return R"({"kind":"CreateObject","id":"000000000000b0d10000000000000004",)"
+         R"("type":"engine.world.Node","value":{"name":"post","position":[8,0,0]}})";
+}
+
+std::string delete_object(const char* id) {
+  return std::string("{\"kind\":\"DeleteObject\",\"id\":\"") + id + "\"}";
+}
+
 }  // namespace
 
 TEST_CASE("world bodies: a record's box falls through the protocol and its record says where") {
@@ -190,7 +202,7 @@ TEST_CASE("world bodies: a record's box falls through the protocol and its recor
   const JsonValue start = world.run("0.1");
   CHECK(number(start, "ticks") == 6);
   CHECK(number(start, "materialized") == 3);
-  for (const char* const name : {"bodies.push", "bodies.step", "bodies.read_back"})
+  for (const char* const name : k_systems)
     CHECK(lists(at(start, "systems"), name));
   const JsonValue& falling = at(start, "bodies");
   REQUIRE_FALSE(falling.is_null());
@@ -273,6 +285,72 @@ TEST_CASE("world bodies: a run made in one call and in two ends on one state") {
 #else
   MESSAGE("no world capability in this build, so no state hash: the two records were compared");
 #endif
+}
+
+TEST_CASE("world bodies: a session has no physics world until a record has a body") {
+  const test::TempDir tmp("world_bodies_first");
+  REQUIRE(tmp.ok());
+  World world(tmp.file("yard"));
+
+  // An entity and no body: nothing steps, and none of the capability's systems is in the tick.
+  world.apply(post());
+  const JsonValue none = world.run("0.5");
+  CHECK(number(none, "ticks") == 30);
+  CHECK(number(none, "materialized") == 1);
+  CHECK(at(none, "bodies").is_null());
+  for (const char* const name : k_systems)
+    CHECK_FALSE(lists(at(none, "systems"), name));
+
+  // The first body makes the world before the call's first tick, so its steps are the call's ticks
+  // and not the session's.
+  world.apply(yard());
+  const JsonValue first = world.run("0.5");
+  CHECK(number(first, "tick") == 60);
+  const JsonValue& falling = at(first, "bodies");
+  REQUIRE_FALSE(falling.is_null());
+  CHECK(number(falling, "steps") == 30);
+  CHECK(number(falling, "made") == 2);
+  CHECK(number(falling, "bodies") == 2);
+  CHECK(height(world, k_crate) < 2.5);
+  for (const char* const name : k_systems)
+    CHECK(lists(at(first, "systems"), name));
+  CHECK(at(first, "systems").size() == at(none, "systems").size() + 3);
+
+  // It stays when the last body goes, and so do its steps.
+  world.apply(delete_object(k_crate) + "," + delete_object(k_ground));
+  const JsonValue last = world.run("0.5");
+  CHECK(number(last, "materialized") == 1);
+  const JsonValue& empty = at(last, "bodies");
+  REQUIRE_FALSE(empty.is_null());
+  CHECK(number(empty, "steps") == 30);
+  CHECK(number(empty, "removed") == 2);
+  CHECK(number(empty, "entities") == 0);
+  CHECK(number(empty, "bodies") == 0);
+  CHECK(at(last, "systems").size() == at(first, "systems").size());
+}
+
+TEST_CASE("world bodies: a box falls the same whichever tick the first body arrives on") {
+  const test::TempDir tmp("world_bodies_late");
+  REQUIRE(tmp.ok());
+  World fresh(tmp.file("fresh"));
+  World late(tmp.file("late"));
+  const JsonValue before = late.run("5");
+  CHECK(number(before, "tick") == 300);
+  CHECK(at(before, "bodies").is_null());
+  fresh.apply(yard());
+  late.apply(yard());
+
+  // To the bit in the air, and again at rest.
+  for (const char* const seconds : {"0.5", "4.5"}) {
+    const JsonValue a = fresh.run(seconds);
+    const JsonValue b = late.run(seconds);
+    CHECK(number(b, "tick") == number(a, "tick") + 300);
+    CHECK(number(at(b, "bodies"), "steps") == number(a, "ticks"));
+    CHECK(number(at(b, "bodies"), "active") == number(at(a, "bodies"), "active"));
+    CHECK(position(late, k_crate) == position(fresh, k_crate));
+  }
+  // And it did fall.
+  CHECK(height(late, k_crate) < 1.0);
 }
 
 #else
