@@ -1706,6 +1706,7 @@ TEST_CASE("rt cache: two slot classes trace the one-size cache's picture") {
     Rig roomy;
     {
       ScopedTunable two("renderer.rt.cache_small_triangles", bound.c_str());
+      ScopedTunable zones("renderer.frame.zones", "true");  // read when the renderer is made
       REQUIRE_MESSAGE(roomy.build(device, settings, error), error);
     }
     REQUIRE(roomy.scene.rt_cache_small_slots() >= 2);
@@ -1722,6 +1723,38 @@ TEST_CASE("rt cache: two slot classes trace the one-size cache's picture") {
     CHECK(idle.cache_misses == 0);
     CHECK(idle.cache_built == 0);
     CHECK(idle.cache_overflow == 0);
+    // **Both classes' builds are the frame's `clas_cache`** (R444). The small class's build is a
+    // timer zone of its own, "clas cache small", and until R444 no bucket read it: `clas_cache` and
+    // `rt` were short by it and it stood in `unbucketed`. The first frame, which built both, is
+    // folded when its slot comes round, at the third. Against the zones the timer itself lists:
+    // fails without the mend at the first CHECK of the sum, by the small zone's milliseconds, and
+    // at the chain's sum when only one of the two readers counts both. That the bucket is above
+    // zero alone would hold nothing: the large class's zone is begun on every cached frame.
+    REQUIRE_MESSAGE(roomy.renderer.render_offscreen(frame_at(roomy.data, near_at, 2), &error),
+                    error);
+    const FrameStats& cold = roomy.renderer.stats().last;
+    REQUIRE(roomy.renderer.stats().folded == 1);
+    REQUIRE(cold.submission == 0);
+    if (!cold.timed || cold.gpu.zones.empty()) {
+      MESSAGE("the frames were not timed: the two builds' zones have nothing to sum");
+    } else {
+      f64 large_ms = 0.0;
+      f64 small_ms = 0.0;
+      for (const gfx::GpuTimer::Zone& zone : cold.gpu.zones) {
+        if (std::strcmp(zone.name, "clas cache") == 0) large_ms += zone.ms;
+        if (std::strcmp(zone.name, "clas cache small") == 0) small_ms += zone.ms;
+      }
+      MESSAGE("the first frame's misses built in " << large_ms << " ms of the large class and "
+                                                   << small_ms << " ms of the small, clas_cache "
+                                                   << cold.gpu_clas_cache << " ms");
+      CHECK(small_ms > 0.0);  // the case: the zone ran, or the sum below holds nothing
+      CHECK(cold.gpu_clas_cache == doctest::Approx(large_ms + small_ms).epsilon(1e-9));
+      CHECK(cold.gpu_rt == doctest::Approx(cold.gpu_rt_records + cold.gpu_rt_ranges +
+                                           cold.gpu_rt_drop + cold.gpu_rt_emit + cold.gpu_clas +
+                                           cold.gpu_blas + cold.gpu_tlas + cold.gpu_rt_cache +
+                                           large_ms + small_ms)
+                               .epsilon(1e-9));
+    }
   }
   device.destroy();
 }

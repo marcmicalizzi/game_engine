@@ -126,9 +126,16 @@ constexpr u32 k_alloc_words = sizeof(gfx::DeformAlloc) / sizeof(u32);
 // The ray tracing chain's record count block, behind that: built, wanted, and the instances that
 // lost their drawn clusters and their casters to the capacity (gfx::ClusterRecordParams).
 constexpr u32 k_rt_words = gfx::k_cluster_record_count_words;
-// The resident cluster structure cache's passes and its build (renderer.md, "The resident cluster
-// structure cache"), all inside the chain's milliseconds.
-f64 cache_ms(const gfx::GpuTimer& timer) { return timer.ms("cache") + timer.ms("clas cache"); }
+// The resident cluster structure cache's build of the frame's misses: with two slot classes the
+// small class's is a build and a zone of its own (renderer.md, "The cache's slots by size"), and
+// both are counted here alone (R444). A zone no pass began reads 0, so one class adds nothing.
+f64 clas_cache_ms(const gfx::GpuTimer& timer) {
+  return timer.ms("clas cache") + timer.ms("clas cache small");
+}
+
+// The cache's passes and its build (renderer.md, "The resident cluster structure cache"), all
+// inside the chain's milliseconds.
+f64 cache_ms(const gfx::GpuTimer& timer) { return timer.ms("cache") + clas_cache_ms(timer); }
 // The pass audit's guard check 3 (R186; gfx.md, "Render graph v0"): a full barrier before every
 // pass. A test draws a frame with it and without it and holds the two to the same bytes.
 tunables::Bool graph_serialize{
@@ -2961,7 +2968,7 @@ void SceneRenderer::collect_slot(u32 slot) {
     last.gpu_rt_cache = timer_.ms("cache");
     last.gpu_tlas = timer_.ms("tlas");
     last.gpu_clas = timer_.ms("clas");
-    last.gpu_clas_cache = timer_.ms("clas cache");
+    last.gpu_clas_cache = clas_cache_ms(timer_);  // R444: both slot classes' builds
     last.gpu_blas = timer_.ms("blas");
     // R260: the reflections' far field's top level, built per frame with the switch on.
     last.gpu_rt = last.gpu_rt_records + last.gpu_rt_ranges + last.gpu_rt_drop + last.gpu_rt_emit +

@@ -264,7 +264,7 @@ struct GiStats {
 //   motion         the motion pass and the pool's second write (R154)
 //   frame_steps    every registered frame step's zone (frame_step.h; R252)
 //   clas, blas, clas_cache  shares of `rt`: the cluster structures, the bottom-level build, the
-//                  cluster cache's build of the frame's misses
+//                  cluster cache's build of the frame's misses, both slot classes' (R268)
 //   rt_records, rt_ranges, rt_drop, rt_emit, rt_cache, tlas  the rest of `rt`, zone by zone (R130):
 //                  the bucketing, the ranges' scan, the walk a frame past its capacity makes and
 //                  the kept instances' scan after it (zero on a frame that did not record them),
