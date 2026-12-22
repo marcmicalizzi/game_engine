@@ -173,6 +173,14 @@ bool BlobStore::collect(const io::Vfs& vfs, std::string_view dir, const Document
                         std::span<const JsonValue> roots, const BlobCollectOptions& options,
                         BlobCollectReport& report, std::string* error) {
   report = BlobCollectReport{};
+  // A document loaded in part holds only some of its records (doc.md, "A layer loaded in part"):
+  // a blob named only from a tile that was not opened would read as referenced by nothing, and be
+  // removed. Refused, and nothing removed.
+  if (doc.partly_loaded())
+    return fail(error, std::string(dir) +
+                           ": the document is loaded in part, and a blob a tile that was not "
+                           "loaded names cannot be told from one nothing names: collect with "
+                           "every tile open");
   HashSet<std::string> referenced;
   references(doc, referenced);
   for (const JsonValue& root : roots)

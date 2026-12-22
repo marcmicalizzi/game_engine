@@ -61,6 +61,32 @@ struct SaveReport {
   Vector<std::string> removed;
 };
 
+// **Which tiles of a partitioned layer a load opens** (doc.md, "A layer loaded in part"). The
+// default — no layer named — loads every layer whole, as `load` always has. A layer named here is
+// opened with the tiles listed and its untiled records, which always load; every other tile stays
+// on disk, its records known by id from the layer's index (`Document::presence`: not loaded), and
+// `DocumentStore::load_tiles` brings more in. A tile listed that the index does not have holds no
+// record and opens nothing. Naming a layer the document does not have, one with no partition, or
+// one layer twice fails the load by name.
+struct LayerTiles {
+  std::string layer;
+  Vector<TileCoord> tiles;
+};
+
+struct LoadOptions {
+  Vector<LayerTiles> layers;
+};
+
+// What a load, or a `load_tiles`, read: the work a caller that opens part of a document saves.
+struct LoadReport {
+  u32 files_read = 0;  // manifest, layer, index, tile and untiled files, and the journal
+  u64 bytes_read = 0;
+  u32 tiles_read = 0;
+  u32 tiles_not_loaded = 0;    // tiles the index lists that were left on disk
+  u32 records_read = 0;        // records now held that this call read
+  u32 records_not_loaded = 0;  // records known by id and left on disk
+};
+
 // For the crash-safety tests: where a save dies. It carries out `stop_after` of its file operations
 // — the log first, then each write and each removal, and the log's removal last — and stops at the
 // next one as a killed process would, leaving the disk as it is and returning false; with `tear`,
@@ -101,6 +127,29 @@ class DocumentStore {
   // on disk is changed: a reader never writes.
   static bool load(const io::Vfs& vfs, std::string_view dir, Document& out,
                    DocumentManifest& manifest, std::string* error);
+  // The same, opening only the tiles `options` names of the layers it names (`LoadOptions`). What
+  // is checked when: the index whole — its tiles' order and names, each tile's ids in order, an id
+  // it files twice, a tile whose file is not in the directory, a file it does not list — at this
+  // call, for opened and unopened tiles alike; a tile's own contents — its records against the
+  // index's list, each record standing in its tile, a record the index does not list — only when
+  // that tile is read, here or by `load_tiles`. A layer whose partition names a field by a former
+  // name is refused in part: opened whole and saved once, it names the current one.
+  static bool load(const io::Vfs& vfs, std::string_view dir, Document& out,
+                   DocumentManifest& manifest, const LoadOptions& options, std::string* error,
+                   LoadReport* report = nullptr);
+  // Brings more tiles of a layer loaded in part into the open document: the tiles of `tiles` that
+  // were not opened yet (one already open, or one the index does not list, is nothing to do). All
+  // or nothing: every file is read and checked as `load` checks a tile before a record arrives.
+  // **It marks nothing changed and adds nothing to the journal**: the next save writes nothing for
+  // it, and a document every tile of which has been opened, in any order, is the document a whole
+  // load gives. The composed index and the change feed do hear of each record, as a mirror of the
+  // document must. (A tile whose file is not the bytes a save would write has its records noted for
+  // the next save, as a whole load notes its layer.) `doc` must be the document `load` filled from
+  // `dir`, with nothing having dropped what the store knows of it (a failed save,
+  // `mark_all_dirty`).
+  static bool load_tiles(const io::Vfs& vfs, std::string_view dir, Document& doc,
+                         std::string_view layer, std::span<const TileCoord> tiles,
+                         std::string* error, LoadReport* report = nullptr);
   // Writes what changed since the last save or load: the files of the layers `Document::changes`
   // names — for a partitioned layer, the tiles its changed records were and are in, and the index
   // when one changed tiles — and the manifest, each only when its canonical bytes differ from the
@@ -110,13 +159,23 @@ class DocumentStore {
   // marked all dirty) is written whole, and whatever the old form or the manifest left is looked
   // for on disk. A save that did not finish is finished first. All or nothing, through the save
   // log. A successful save clears the document's changes.
+  //
+  // **A layer loaded in part is saved without its unopened tiles being read, written, removed or
+  // dropped from the index** (doc.md, "A layer loaded in part"): the index a save writes carries
+  // each unopened tile's entry exactly as it was read, and a save that could not keep that promise
+  // is refused before it writes anything, naming the layer — one to a directory the store does not
+  // know as the one the document was loaded from (another directory, after `mark_all_dirty`, after
+  // a save that failed), one after the layer's partition changed, one holding a record that stands
+  // in an unopened tile or bears the id of a record that is not loaded. Load the document again, or
+  // open the tiles.
   static bool save(const io::Vfs& vfs, std::string_view dir, Document& doc,
                    DocumentManifest& manifest, std::string* error, SaveReport* report = nullptr,
                    const SaveOptions& options = {});
 
   // Converts a layer between the two forms and rewrites it: a partition with a positive
   // tile_size makes it tiles, anything else makes it a single file. The records are untouched,
-  // so the journal, undo, and redo are too. The old form's files are removed.
+  // so the journal, undo, and redo are too. The old form's files are removed. Refused, with the
+  // document untouched, for a layer loaded in part: every tile is opened first.
   static bool repartition(const io::Vfs& vfs, std::string_view dir, Document& doc,
                           DocumentManifest& manifest, u32 layer_index,
                           const LayerPartition& partition, std::string* error,

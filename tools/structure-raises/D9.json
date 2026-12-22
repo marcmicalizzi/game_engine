@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "D9",
+  "reason": "docs/subsystems/doc.md takes the section on a layer loaded in part: the three answers, the refusals, the save's two checks, what a hostile store is found by and when, and the measured rows",
+  "date": "2026-12-22",
+  "by": "the row's author",
+  "deltas": {
+    "page:docs/subsystems/doc.md": 3062
+  }
+}

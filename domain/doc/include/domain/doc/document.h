@@ -73,6 +73,11 @@ class Layer {
   // Returns the record for `id`, creating an empty override record if absent.
   ObjectRecord& ensure(ObjectId id);
   void set(ObjectRecord record);
+  // Adds many records in one pass over the layer: `records` in strictly increasing id order, one
+  // whose id the layer already holds replacing that record. What a tile's records arrive by
+  // (DocumentStore::load_tiles): set one at a time, each would land in the middle of the sorted map
+  // and move everything after it.
+  void insert_sorted(Vector<ObjectRecord>&& records);
   bool remove(ObjectId id) noexcept { return records_.erase(id) != 0; }
   const FlatMap<ObjectId, ObjectRecord>& records() const noexcept { return records_; }
   u32 size() const noexcept { return records_.size(); }
@@ -133,6 +138,25 @@ struct LayerChanges {
   bool any() const noexcept { return whole || !ids.empty(); }
 };
 
+// **The three answers a document gives for an id** (doc.md, "A layer loaded in part"): a document
+// opened with only some tiles of a partitioned layer knows every record of the others by id, from
+// the layer's index, without holding it. So an id is `Held` (some layer holds a record for it and
+// no layer lists it in a tile that was not opened), `NotLoaded` (a layer's index files it in a tile
+// that was not opened: the record exists on disk, and nothing here may be read as "it does not"),
+// or `Absent` (no layer holds or lists it). Never two answers: a caller that would treat "not here"
+// as "does not exist" asks this first.
+enum class Presence : u8 { Absent, NotLoaded, Held };
+
+// What one layer does not hold because its tiles were not opened: each such tile with the ids the
+// layer's index files in it, in id order, and where each of those ids is. Empty for a layer loaded
+// whole, which is every layer unless `DocumentStore::load` was given `LoadOptions` naming tiles.
+struct UnloadedTiles {
+  FlatMap<TileCoord, Vector<ObjectId>> tiles;
+  HashMap<ObjectId, TileCoord> ids;
+
+  bool any() const noexcept { return !tiles.empty(); }
+};
+
 class Document {
  public:
   Document();
@@ -149,7 +173,8 @@ class Document {
   u32 add_layer(std::string name, LayerRole role);
   u32 add_layer(Layer&& layer);
   // Takes a layer off the stack with everything it holds. The edit layer follows it down when
-  // it was above, and a document never loses its last layer, so removing it fails. Layer
+  // it was above, and a document never loses its last layer, so removing it fails; so does
+  // removing a layer loaded in part (`unloaded`), whose unopened tiles nothing here holds. Layer
   // indices below the removed one are unchanged; every index above it drops by one, which is
   // why this rebuilds the composed index instead of patching it.
   bool remove_layer(u32 index);
@@ -169,7 +194,8 @@ class Document {
   // composition is untouched and the change feed hears nothing; the tile index files the objects
   // the layer defines under the new grid (or under none); the layer is marked changed throughout,
   // and the next save (DocumentStore::repartition is one) writes the new form and removes the old
-  // one's files.
+  // one's files. A layer loaded in part keeps its grid: the save after a change of it is refused,
+  // since the tiles that were not opened cannot be filed again without being read.
   void set_layer_partition(u32 index, LayerPartition partition);
 
   void set_edit_layer(u32 index) noexcept;
@@ -215,6 +241,27 @@ class Document {
   bool object_tile(ObjectId id, TileCoord& out) const noexcept;
   // Tiles that hold at least one live object.
   u32 occupied_tiles() const noexcept;
+
+  // --- a layer loaded in part (doc.md, "A layer loaded in part") ------------------------------
+  //
+  // `DocumentStore::load` with `LoadOptions` opens the tiles it is given and leaves the rest on
+  // disk, known by id; `DocumentStore::load_tiles` brings more in. Every query above answers from
+  // the records held: an id in an unopened tile does not exist to `exists`, `resolve` or
+  // `objects`, and `presence` is what tells it from one that is absent. Every write that names
+  // such an id, or that would file a record in an unopened tile, is refused by name (`apply`).
+
+  // Held, not loaded, or absent: see `Presence`.
+  Presence presence(ObjectId id) const noexcept;
+  // True when some layer's index files `id` in a tile that was not opened; the weakest such layer
+  // and the tile, when asked for.
+  bool not_loaded(ObjectId id, u32* layer = nullptr, TileCoord* tile = nullptr) const noexcept;
+  // What layer `index` does not hold. Empty for a layer loaded whole.
+  const UnloadedTiles& unloaded(u32 index) const noexcept { return unloaded_[index]; }
+  // True when any layer has a tile that was not opened.
+  bool partly_loaded() const noexcept { return partial_layers_ != 0; }
+  // The sentence every refusal of a write to `id` carries, naming the record, the tile and the
+  // layer: one message whether a command, an undo, a redo or a merge's replay named it.
+  static std::string not_loaded_message(ObjectId id, std::string_view layer, TileCoord tile);
 
   // The two composed fields of a record that are not properties, without composing the properties
   // `resolve` builds a map of. The defining record's type (empty when no layer defines the id) and
@@ -295,6 +342,12 @@ class Document {
   // command that restores the previous state. On a precondition failure nothing changes and a
   // diagnostic is appended (if given). `strict = false` skips existence and cycle checks, for
   // applying diffs to layers whose base is not loaded.
+  //
+  // **In a document loaded in part**, strict or not: a command naming an id that is not loaded
+  // (`presence`) is refused with `not_loaded_message`, never applied as if the record were
+  // missing; and a command that would leave the edit layer's record in a tile that was not opened
+  // is refused too, naming the tile, with the record as it was. A strict command whose parent is
+  // not loaded is refused by the same sentence.
   bool apply(const Command& command, Command* inverse, Vector<Diagnostic>* diagnostics,
              bool strict = true);
 
@@ -307,8 +360,10 @@ class Document {
     if (count < journal_.size()) journal_.resize(count);
   }
   // Applies a patch's inverse commands in reverse order (or its forward commands in order).
-  bool undo(const Patch& patch);
-  bool redo(const Patch& patch);
+  // A patch naming a record that is not loaded, or moving one into a tile that was not opened, is
+  // refused whole — nothing of it applied — with `not_loaded_message` in `diagnostics`.
+  bool undo(const Patch& patch, Vector<Diagnostic>* diagnostics = nullptr);
+  bool redo(const Patch& patch, Vector<Diagnostic>* diagnostics = nullptr);
 
   // --- validation -------------------------------------------------------------------------
 
@@ -373,6 +428,22 @@ class Document {
   };
 
   void commit(Patch&& patch) { journal_.push_back(std::move(patch)); }
+  // `apply`, saying in `refused` whether a failure was a refusal for what is not loaded.
+  bool apply_command(const Command& command, Command* inverse, Vector<Diagnostic>* diagnostics,
+                     bool strict, bool* refused);
+  // undo and redo: `commands` on the layer named, in order or reversed, all or nothing against a
+  // refusal for what is not loaded.
+  bool replay(std::string_view layer, std::span<const Command> commands, bool reversed,
+              Vector<Diagnostic>* diagnostics);
+  // The store's (DocumentStore::load, load_tiles). `set_unloaded`: layer `index` was opened without
+  // these tiles. `adopt_tiles`: the tiles' records arrive, in id order; the composed index and the
+  // change feed hear of each, the save's change tracking and the journal of none.
+  void set_unloaded(u32 index, UnloadedTiles&& unloaded);
+  void adopt_tiles(u32 index, std::span<const TileCoord> tiles, Vector<ObjectRecord>&& records);
+  // One override record's properties renamed by its composed type's former field names, or listed
+  // in `kept` when no layer defines it: rename_override_records' step for one record.
+  bool rename_override(u32 layer, ObjectRecord& record, std::string_view type, u32& renamed,
+                       Vector<KeptName>& kept, std::string& why) const;
   bool would_cycle(ObjectId id, ObjectId new_parent) const;
   void prune(Layer& layer, ObjectId id) noexcept;
 
@@ -445,6 +516,10 @@ class Document {
 
   // One per layer, in the stack's order: what changed since the last save.
   Vector<LayerChanges> changes_;
+  // One per layer, in the stack's order: the tiles that were not opened. `partial_layers_` counts
+  // the layers with any, so a document loaded whole pays one comparison a command.
+  Vector<UnloadedTiles> unloaded_;
+  u32 partial_layers_ = 0;
   // What the load kept under former names (`kept_names`).
   Vector<KeptName> kept_names_;
   // What the store knows of the disk; null until a save or a load fills it.

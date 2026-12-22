@@ -110,7 +110,8 @@ class BlobStore {
 
   // Removes every blob that nothing in `doc` (above) or in `roots` references and that is older
   // than `options.min_age_ms`, and reports what the store held, what is referenced and missing,
-  // and what went.
+  // and what went. Refused for a document loaded in part (`Document::partly_loaded`): a blob only
+  // an unopened tile names would be taken for one nothing names.
   static bool collect(const io::Vfs& vfs, std::string_view dir, const Document& doc,
                       std::span<const JsonValue> roots, const BlobCollectOptions& options,
                       BlobCollectReport& report, std::string* error);
