@@ -230,12 +230,13 @@ class Exclusion {
 };
 
 // **Holds an exclusion to where the scene's open water can get to** (W325): floods `ground` for the
-// first open body of `water` over the terrain's own square, `extent_m` either side of the origin,
+// one open body of `water` over the terrain's own square, `extent_m` either side of the origin,
 // and sets the mask on `exclusion`. Whoever builds an exclusion and hands it with a ground calls
 // this with that ground: the scene's read, and each command of engine-content that plans over a
 // scene's water, so a plan is made over the same water by either. Nothing with `water.open_reach`
-// off, with no open body, or with no ground: the exclusion then answers as it was built. True when
-// a flood ran, with what it did in `report`.
+// off, with no open body, or with no ground; and an empty mask, with the reason in
+// `OpenReachReport::left`, where the body's reach cannot be found: the exclusion then answers as it
+// was built. True when a flood ran, with what it did in `report`.
 bool hold_open_water(std::span<const scene::WaterBody> water, f64 extent_m, const Ground& ground,
                      jobs::JobSystem* jobs, Exclusion& exclusion,
                      OpenReachReport* report = nullptr);

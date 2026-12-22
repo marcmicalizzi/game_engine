@@ -315,8 +315,13 @@ struct ResolveMaterial {
   u32 sampler = 0;                      // bindless sampler slot of the base colour
   f32 uv_scale = 1.0f;
   u32 flags = 0;  // k_material_mipped | _normal_rg | _uv_transform | _ground_detail
-  u32 metallic_roughness_texture = k_no_texture;  // glTF packing: G roughness, B metallic
-  u32 normal_texture = k_no_texture;              // tangent space, UNORM, remapped to -1..1
+  // Two meanings, told apart by the entry's own flags. A material's, and a terrain layer's:
+  // bindless slots, `k_no_texture` for none — glTF's metallic-roughness (G roughness, B metallic)
+  // and the normal map (tangent space, UNORM, remapped to -1..1). An open water body's optics entry
+  // with `k_material_water_reach`: the low and the high word of its mask buffer's address
+  // (gfx/open_reach.h, W325). An entry with no texture and no address holds `k_no_texture` in both.
+  u32 metallic_roughness_texture = k_no_texture;
+  u32 normal_texture = k_no_texture;
   f32 normal_scale = 1.0f;                        // scales the map's xy before it is normalized
   u32 occlusion_texture = k_no_texture;           // R: occlusion of the indirect term
   u32 emissive_texture = k_no_texture;            // multiplies the emissive factor
@@ -982,7 +987,8 @@ inline constexpr Vec3 k_water_silt_absorb{0.03f, 0.06f, 0.14f};
 //   sampler       ground
 //
 // and `k_material_water_volume` on the water material. No cluster names the optics' entry, so no
-// reader takes it for a surface; its flags are 0 and its textures none.
+// reader takes it for a surface; its flags are 0 and its textures none, until an open body's mask
+// is named in it (`k_material_water_reach`), which this call takes out again with the rest.
 inline void set_water_optics(ResolveMaterial& water, ResolveMaterial& optics,
                              const WaterOptics& o) noexcept {
   water.flags |= k_material_water_volume;
@@ -1085,7 +1091,8 @@ inline void set_water_shore(ResolveMaterial& water, ResolveMaterial& entry, f32 
 //            root), 13 (normal_variance), 17 (stochastic), 24-31 (foliage optics, two codes)
 //   terrain  10-12, 14-16, 18 (a layer's projection, height, stochastic tiles, response, formation)
 //   water    6-8 (depth map, open, spectrum), 10 (a channel's clasts, W172), 11 (the ripples,
-//            W338), 18 (live, R265), 20-23 (shore, channel, plunge, volume)
+//            W338), 14 (an open body's mask, on its optics entry; W325), 18 (live, R265), 20-23
+//            (shore, channel, plunge, volume)
 //   surface  19 (may reflect, R71), 20 (seen through, R235; 21 kept for its map's stage), 22-23
 //            (projected, in the world's space; R236), on a material with no class marker: not
 //            water, no terrain root, no foliage byte
@@ -1109,14 +1116,22 @@ inline constexpr u32 k_material_water_spectrum_bit = 256u;  // water_spectrum.h'
 // wind"): the branch moves each band's envelope at the capillary-gravity relation's group speed
 // over its crests', from the band's own k, where without it the speed is gravity's half.
 inline constexpr u32 k_material_water_capillary = 1u << 11;
+// **Where the open body's water can get to is held here** (W325; gfx/open_reach.h, docs/subsystems/
+// water.md, "Where its water can get to"): the entry's `metallic_roughness_texture` and
+// `normal_texture` are the address of the body's mask. The one water bit that stands on the
+// **optics entry**, the one after the material, and not on the material itself, because it says
+// what that entry's words are; it is reached only through `ResolveParams::water_open_material` + 1,
+// and no cluster names the entry. `set_open_reach` alone sets it, and the shader reads the address
+// only where this bit and the constant `k_spec_water_open_reach` are both set.
+inline constexpr u32 k_material_water_reach = 1u << 14;
 inline constexpr u32 k_material_water_flags =
     k_material_water_depth_map | k_material_water_open | k_material_water_spectrum_bit |
     k_material_water_shore | k_material_water_channel | k_material_water_plunge |
     k_material_water_volume | k_material_water_live | k_material_water_relief |
-    k_material_water_capillary;
+    k_material_water_capillary | k_material_water_reach;
 static_assert(std::popcount(k_material_common_flags) == 17, "two common flags share a bit");
 static_assert(std::popcount(k_material_terrain_flags) == 7, "two terrain flags share a bit");
-static_assert(std::popcount(k_material_water_flags) == 10, "two water flags share a bit");
+static_assert(std::popcount(k_material_water_flags) == 11, "two water flags share a bit");
 static_assert(k_material_water_live == (1u << 18), "live water's bit is 18 of the water class");
 static_assert((k_material_terrain_flags & k_material_common_flags) == 0,
               "a terrain flag is a common flag's bit: readers that ask no class would misread it");

@@ -290,12 +290,6 @@ bool read_body(const scene::WaterBody& block, Body& out, std::string* error) {
   if (!finite(block.swell_direction_deg)) return fail("its swell_direction_deg is not a number");
   if (block.swell_height_m > 0.0f && !(block.swell_period_s > 0.0f))
     return fail("its swell has a height and no period (swell_period_s)");
-  // The basins an open body's scene settles itself (W325): polygons, by the check every one takes.
-  for (u32 i = 0; i < block.basins.size(); ++i) {
-    std::string why;
-    if (!scene_gen::water_polygon_check(block.basins[i].outline, "basin's outline", &why))
-      return fail("basin " + std::to_string(i) + ": " + why);
-  }
   out.wet_m = block.wet_m;
   out.foam_m = block.foam_m;
   out.wind_m_s = block.wind_m_s;

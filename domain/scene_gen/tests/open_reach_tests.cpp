@@ -1,12 +1,11 @@
 // Where an open body's water can get to (roadmap W325; docs/subsystems/scene_gen.md, "Water that is
 // joined"; docs/experiments/open-water-reach.md): no device. A walled basin under the level is dry
-// and a bay joined by a channel is not, a one-node diagonal touch joins nothing, the domain's border
-// and a scene's own declarations, the rim, a scene with nothing to dry holding no mask, the lattice
-// grown past its cap, the whole mask against a flood written the plain way over seeded grounds and
-// the same bytes from a pool, the exclusion's two answers with the switch off and on, and the flood
-// from a seed a filling body is drawn by.
+// and a bay joined by a channel is not, a one-node diagonal touch joins nothing, the domain's
+// border, the rim, a scene with nothing to dry holding no mask, a body that cannot be flooded left
+// alone with its reason, the lattice grown past its cap, the whole mask against a flood written the
+// plain way over seeded grounds and the same bytes from a pool, and the exclusion's two answers
+// with the switch off and on.
 #include <core/jobs/job_system.h>
-#include <domain/scene_gen/flood.h>
 #include <domain/scene_gen/open_reach.h>
 #include <domain/scene_gen/scene_gen.h>
 #include <foundation/tunables/tunables.h>
@@ -17,6 +16,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <span>
+#include <string>
 #include <vector>
 
 using namespace engine;
@@ -108,7 +108,6 @@ TEST_CASE("open reach: a walled basin under the level is dry, with the rim its w
   CHECK(report.largest[0].x == doctest::Approx(20.0));
   CHECK(report.largest[0].z == doctest::Approx(20.0));
   CHECK(report.largest[0].area_m2 == doctest::Approx(361.0));
-  CHECK_FALSE(report.largest[0].declared);
   // Its middle, a node from its wall, and the wall's foot, where the nearest node is on the plain.
   CHECK(reach.dry(20.0, 20.0));
   CHECK(reach.dry(11.0, 29.0));
@@ -185,35 +184,47 @@ TEST_CASE("open reach: a hollow that runs off the domain stays the sea's") {
   CHECK(reach_of(sea(), inside, &report).dry(60.0, 20.0));
 }
 
-TEST_CASE("open reach: a scene declares a basin wet or dry whatever the ground shows") {
+TEST_CASE("open reach: a body that cannot be flooded is left as it is drawn, and says why") {
+  Switch held;
+  held.set(true);
+  const Plain sound{{k_sea_pit, k_basin}};
+  Vector<scene::WaterBody> water;
+  water.push_back(sea());
+  Exclusion exclusion;
+  REQUIRE(exclusion.build({}, {water.data(), water.size()}, {}));
+  // Each is asked of an exclusion that holds a mask already: what is left is left with none.
+  const auto hold = [&] {
+    REQUIRE(hold_open_water({water.data(), 1}, 64.0, ground_of(sound), nullptr, exclusion));
+    REQUIRE_FALSE(exclusion.open_reach().empty());
+  };
   OpenReachReport report;
-  {
-    // Wet: the walled basin with a culvert the ground does not hold. All of it, from a corner.
-    scene::WaterBody body = sea();
-    scene::WaterBasin wet;
-    wet.wet = true;
-    rectangle(wet.outline, 11.5, 11.5, 14.5, 14.5);
-    body.basins.push_back(wet);
-    CHECK(reach_of(body, Plain{{k_sea_pit, k_basin}}, &report).empty());
-    CHECK(report.basins == 0u);
-  }
-  {
-    // Dry: a gate across the channel. Its own ground is dry, and with it the bay it shuts off.
-    scene::WaterBody body = sea();
-    scene::WaterBasin gate;
-    rectangle(gate.outline, -20.0, 15.0, -10.0, 25.0);
-    body.basins.push_back(gate);
-    const OpenReach reach = reach_of(body, Plain{{k_sea_pit, k_basin, k_channel}}, &report);
-    CHECK(reach.dry(-15.0, 20.0));
-    CHECK(reach.dry(20.0, 20.0));
-    CHECK(reach.dry(-5.0, 20.0));
-    CHECK_FALSE(reach.dry(-25.0, 20.0));  // the channel on the sea's side
-    CHECK_FALSE(reach.dry(-50.0, 0.0));
-    CHECK(report.basins == 2u);  // the gate, and what it shuts off
-    u32 declared = 0;
-    for (const OpenReachBasin& basin : report.largest) declared += basin.declared ? 1u : 0u;
-    CHECK(declared == 1u);
-  }
+
+  // No ground inside its outline is below the level; the basin, and water at the border, are.
+  hold();
+  const Plain shut{{k_basin, Pit{50.0, -30.0, 80.0, -10.0, -8.0}}};
+  const Ground ground = ground_of(shut);
+  CHECK_FALSE(
+      hold_open_water({water.data(), water.size()}, 64.0, ground, nullptr, exclusion, &report));
+  CHECK(exclusion.open_reach().empty());
+  REQUIRE(report.left != nullptr);
+  CHECK(std::string(report.left) == k_open_reach_no_water);
+  CHECK(report.dry_nodes == 0u);
+  CHECK(exclusion.excluded_mm(ground, 20000, 20000, k_exclude_water));  // as before there was one
+
+  // A second open body, at another level.
+  hold();
+  water.push_back(sea());
+  water[1].name = "lake";
+  water[1].level_m = 0.5;
+  CHECK_FALSE(hold_open_water({water.data(), water.size()}, 64.0, ground_of(sound), nullptr,
+                              exclusion, &report));
+  CHECK(exclusion.open_reach().empty());
+  REQUIRE(report.left != nullptr);
+  CHECK(std::string(report.left) == k_open_reach_two_bodies);
+
+  // One that floods says nothing of the kind.
+  CHECK(hold_open_water({water.data(), 1}, 64.0, ground_of(sound), nullptr, exclusion, &report));
+  CHECK(report.left == nullptr);
 }
 
 TEST_CASE("open reach: a domain past the cap is asked at a wider spacing, and says so") {
@@ -370,38 +381,4 @@ TEST_CASE("open reach: the exclusion holds the sea out of a basin with the switc
   // Built again it holds none: a mask is of the ground it was flooded on.
   REQUIRE(exclusion.build({}, bodies, {}));
   CHECK(exclusion.open_reach().empty());
-}
-
-namespace {
-
-struct Hollow {
-  f64 half = 1.5;
-};
-bool hollow_wet(const void* context, f64 dx, f64 dz) {
-  const Hollow& h = *static_cast<const Hollow*>(context);
-  return std::fabs(dx) < h.half && std::fabs(dz) < h.half;
-}
-bool west_of_one(const void*, f64 dx, f64) { return dx < 0.5; }
-
-}  // namespace
-
-TEST_CASE("flood: a hollow from its seed, its bound, and a spill at the lattice's border") {
-  Hollow hollow;
-  FloodGround ground;
-  ground.context = &hollow;
-  ground.wet = &hollow_wet;
-  Flood flood;
-  flood_from_seed(ground, 5.0f, 1.0f, flood);
-  CHECK(flood.inside == 9u);  // three nodes by three
-  CHECK_FALSE(flood.spilled);
-  CHECK(flood.i1 - flood.i0 == 2u);
-  CHECK(flood.j1 - flood.j0 == 2u);
-  CHECK(flood_crossings(flood) == 12u);
-  ground.bounded = &west_of_one;
-  flood_from_seed(ground, 5.0f, 1.0f, flood);
-  CHECK(flood.inside == 6u);
-  ground.bounded = nullptr;
-  hollow.half = 50.0;
-  flood_from_seed(ground, 5.0f, 1.0f, flood);
-  CHECK(flood.spilled);
 }

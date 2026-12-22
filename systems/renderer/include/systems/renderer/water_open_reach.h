@@ -24,7 +24,8 @@ namespace engine::renderer {
 
 // Floods `ground`, the ground everything of the scene stands on, for the file's open body, sets the
 // mask on `out.terrain.exclusion` and says what it did in `out.open_reach` and in the log. Nothing
-// with the switch off, with no open body or with no terrain.
+// with the switch off, with no open body or with no terrain; a body whose reach cannot be found is
+// named in a warning and left as it is drawn without the switch.
 void hold_scene_open_water(const scene::Scene& file, const scene_gen::Ground& ground,
                            SceneDesc& out);
 
@@ -34,11 +35,12 @@ void hold_scene_open_water(const scene::Scene& file, const scene_gen::Ground& gr
 JsonValue open_reach_summary(const OpenReachLoad& load);
 
 // Uploads the scene's mask for the water mesh `mesh` where that is the open body's, and names its
-// buffer in the body's optics entry (`gfx::set_open_reach`). True with nothing done for any other
-// mesh and for a scene with no mask. False, with the device's reason, for a failed upload.
+// buffer in the body's optics entry (`gfx::set_open_reach`), `material` being the body's own. True
+// with nothing done for any other mesh and for a scene with no mask. False, with the reason, for a
+// failed upload and for an entry that is not an open body's optics.
 bool upload_water_open_reach(const gfx::Device& device, const SceneData& data, u32 mesh,
-                             gfx::ResolveMaterial& optics, gfx::BufferResource& buffer,
-                             std::string* error);
+                             const gfx::ResolveMaterial& material, gfx::ResolveMaterial& optics,
+                             gfx::BufferResource& buffer, std::string* error);
 
 // Sets `gfx::k_spec_water_open_reach` on `spec` where the scene holds a mask, and leaves `spec` as
 // it was otherwise. The second is the class fold's: on the classes whose pixels may run the water

@@ -543,15 +543,26 @@ f64 Exclusion::riparian_factor_mm(i64 x_mm, i64 z_mm) const noexcept {
 bool hold_open_water(std::span<const scene::WaterBody> water, f64 extent_m, const Ground& ground,
                      jobs::JobSystem* jobs, Exclusion& exclusion, OpenReachReport* report) {
   if (!open_reach_enabled()) return false;
+  const scene::WaterBody* open = nullptr;
   for (const scene::WaterBody& body : water) {
     if (!body.open) continue;
-    OpenReach reach;
-    const bool flooded = build_open_reach(body, ground, open_reach_domain(extent_m),
-                                          OpenReachOptions{}, jobs, reach, report);
-    exclusion.set_open_reach(std::move(reach));
-    return flooded;
+    if (open != nullptr) {
+      // The water's reader refuses such a scene; one read without it is left as it was drawn.
+      exclusion.set_open_reach(OpenReach{});
+      if (report != nullptr) {
+        *report = OpenReachReport{};
+        report->left = k_open_reach_two_bodies;
+      }
+      return false;
+    }
+    open = &body;
   }
-  return false;
+  if (open == nullptr) return false;
+  OpenReach reach;
+  const bool flooded = build_open_reach(*open, ground, open_reach_domain(extent_m),
+                                        OpenReachOptions{}, jobs, reach, report);
+  exclusion.set_open_reach(std::move(reach));
+  return flooded;
 }
 
 }  // namespace engine::scene_gen

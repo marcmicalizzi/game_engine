@@ -73,7 +73,11 @@ static const uint k_material_water_flags_mirror =
     k_material_water_depth_map | k_material_water_open | k_material_water_spectrum |
     k_material_water_shore | k_material_water_channel | k_material_water_plunge |
     k_material_water_volume | k_material_water_live | k_material_water_relief |
-    k_material_water_capillary;
+    k_material_water_capillary | k_material_water_reach;
+// gfx::k_material_water_reach (1 << 14; W325): an open body's optics entry, the one after its
+// material, holds its mask's address in two words that are texture slots elsewhere
+// (open_reach.slang).
+static const uint k_material_water_reach = 16384u;
 // gfx::k_material_water_live (1 << 18; R265): a body the pool lifted to a live state's surface.
 static const uint k_material_water_live = 262144u;
 // gfx::k_material_water_capillary (1 << 11; W338 stage 1): the table was drawn with the ripples.

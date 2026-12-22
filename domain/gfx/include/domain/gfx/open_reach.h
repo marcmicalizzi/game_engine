@@ -8,8 +8,10 @@
 //
 // One buffer: this header, then a table entry a block of 64 by 64 nodes (`k_open_reach_clear`, or
 // the block's index), then 128 words a block. Its address lies in two words of the open body's
-// optics entry — the material table's entry after its material — that no water module reads: a mask
-// names no struct of its own in the resolve's block and takes no bit of the material's flags.
+// optics entry — the material table's entry after its material — that no water module reads for a
+// texture, behind the entry's own `k_material_water_reach`: a mask names no struct of its own in
+// the resolve's block. The GPU scene owns the buffer and the table that holds its address, and
+// frees the two together (water.md has who and when).
 
 #include <core/base/types.h>
 #include <core/containers/vector.h>
@@ -54,17 +56,36 @@ inline void open_reach_bytes(const OpenReachMask& mask, std::span<const u32> tab
     std::memcpy(out.data() + sizeof(mask) + table.size_bytes(), bits.data(), bits.size_bytes());
 }
 
-// The address in the open body's optics entry: its low word where another entry has its
-// metallic-roughness texture and its high word where one has its normal map. A water module samples
-// no texture of the entry, and an entry with no mask holds `k_no_texture` in both, which no buffer's
-// address is.
-inline void set_open_reach(ResolveMaterial& optics, u64 address) noexcept {
-  optics.metallic_roughness_texture = static_cast<u32>(address);
-  optics.normal_texture = static_cast<u32>(address >> 32u);
+// Whether an open body's optics entry holds its mask's address. The bit says it and never the
+// words: asked of the optics entry alone, since on a terrain's layer the same bit is the snow's.
+inline bool holds_open_reach(const ResolveMaterial& optics) noexcept {
+  return (optics.flags & k_material_water_reach) != 0;
 }
 
-inline bool holds_open_reach(const ResolveMaterial& optics) noexcept {
-  return (optics.metallic_roughness_texture & optics.normal_texture) != k_no_texture;
+// The address into the open body's optics entry, with `k_material_water_reach`: its low word where
+// a material has its metallic-roughness texture and its high word where one has its normal map.
+// False, and nothing written, unless `water` is an open body's material and `optics` an entry as
+// `set_water_optics` or the low tier makes one: no flag but this one, and no texture in the two
+// words. So an entry holds a texture or an address there and never both.
+[[nodiscard]] inline bool set_open_reach(const ResolveMaterial& water, ResolveMaterial& optics,
+                                         u64 address) noexcept {
+  constexpr u32 open = k_material_water | k_material_water_open;
+  if ((water.flags & (open | k_material_water_channel)) != open || address == 0) return false;
+  if ((optics.flags & ~k_material_water_reach) != 0) return false;
+  if (!holds_open_reach(optics) && (optics.metallic_roughness_texture != k_no_texture ||
+                                    optics.normal_texture != k_no_texture))
+    return false;
+  optics.metallic_roughness_texture = static_cast<u32>(address);
+  optics.normal_texture = static_cast<u32>(address >> 32u);
+  optics.flags = k_material_water_reach;
+  return true;
+}
+
+// The address an optics entry holds, as open_reach.slang takes it: 0 without the bit, whatever the
+// two words are.
+inline u64 open_reach_address(const ResolveMaterial& optics) noexcept {
+  if (!holds_open_reach(optics)) return 0;
+  return (u64{optics.normal_texture} << 32u) | u64{optics.metallic_roughness_texture};
 }
 
 // open_reach.slang's `open_reach_dry`, step for step, over the buffer's bytes: `local` is the point

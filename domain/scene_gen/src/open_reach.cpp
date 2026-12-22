@@ -110,31 +110,32 @@ class OpenReachBuilder {
         domain_(domain),
         spacing_mm_(spacing_mm),
         cols_(cols),
-        rows_(rows) {
-    // One the water's reader would refuse is no basin here: it says why when it reads the body.
-    for (const scene::WaterBasin& basin : body.basins)
-      if (water_polygon_check(basin.outline, "basin's outline", nullptr)) basins_.push_back(&basin);
-  }
+        rows_(rows) {}
 
-  void flood(jobs::JobSystem* pool, OpenReach& out, OpenReachReport& report) {
+  // False, with nothing written, where no node inside the outline is below the level: the body's
+  // own water is then nowhere on this lattice, and a flood from the border alone would dry
+  // whatever the border does not reach on no evidence of where the sea is.
+  bool flood(jobs::JobSystem* pool, OpenReach& out, OpenReachReport& report) {
     read_rows(pool);
+    report.runs = runs_.size();
+    if (!outline_met_) return false;
     join_rows();
     find_dry();
     write(out, report);
     name_basins(report);
-    report.runs = runs_.size();
+    return true;
   }
 
  private:
   // A run's flags.
-  static constexpr u8 k_seed = 1;      // holds a node of the outline, the border or a wet basin
-  static constexpr u8 k_declared = 2;  // a declared dry basin's nodes, whatever their ground
-  static constexpr u8 k_dry = 4;
+  static constexpr u8 k_seed = 1;  // holds a node inside the outline or on the border
+  static constexpr u8 k_dry = 2;
 
   struct Band {
     Vector<Run> runs;
     Vector<u8> flags;
     u32 counts[k_band_rows] = {};
+    bool outline_met = false;  // a node inside the outline is below the level
   };
 
   i64 x_mm(u32 col) const noexcept { return domain_.x0_mm + i64{col} * spacing_mm_; }
@@ -162,8 +163,7 @@ class OpenReachBuilder {
   void read_band(u32 band, Band& out) const {
     const u32 row0 = band * k_band_rows;
     const u32 rows = std::min(k_band_rows, rows_ - row0);
-    // 0 at or above the level, 1 below it, 2 in a basin declared dry.
-    Vector<u8> node(cols_ * rows, u8{0});
+    Vector<u8> node(cols_ * rows, u8{0});  // 1 where the ground is below the level
     for (u32 col0 = 0; col0 < cols_; col0 += k_band_cols) {
       const u32 col1 = std::min(cols_, col0 + k_band_cols);
       for (u32 r = 0; r < rows; ++r)
@@ -173,51 +173,34 @@ class OpenReachBuilder {
     }
     Vector<f64> crossings;
     Vector<Stretch> stretches;
-    Vector<Run> seeds;
+    Vector<Run> inside;  // the row's nodes inside the body's outline
     for (u32 r = 0; r < rows; ++r) {
       const u32 row = row0 + r;
       const f64 z = static_cast<f64>(z_mm(row)) * 0.001;
-      u8* const line = node.data() + usize{r} * cols_;
+      const u8* const line = node.data() + usize{r} * cols_;
       Run held;
       stretches.clear();
-      for (const scene::WaterBasin* basin : basins_)
-        if (!basin->wet)
-          polygon_stretches({basin->outline.data(), basin->outline.size()}, z, crossings,
-                            stretches);
-      for (const Stretch& s : stretches)
-        if (nodes_in(s, held)) std::fill(line + held.a, line + held.b + 1, u8{2});
-      stretches.clear();
-      seeds.clear();
+      inside.clear();
       outline_stretches(body_.shape, z, crossings, stretches);
-      for (const scene::WaterBasin* basin : basins_)
-        if (basin->wet)
-          polygon_stretches({basin->outline.data(), basin->outline.size()}, z, crossings,
-                            stretches);
       for (const Stretch& s : stretches)
-        if (nodes_in(s, held)) seeds.push_back(held);
+        if (nodes_in(s, held)) inside.push_back(held);
 
       const bool border = row == 0 || row + 1 == rows_;
       u32 found = 0;
       for (u32 c = 0; c < cols_;) {
-        const u8 kind = line[c];
-        if (kind == 0) {
+        if (line[c] == 0) {
           ++c;
           continue;
         }
         Run run{c, c};
-        while (run.b + 1 < cols_ && line[run.b + 1] == kind) ++run.b;
+        while (run.b + 1 < cols_ && line[run.b + 1] != 0) ++run.b;
         c = run.b + 1;
-        u8 flags = 0;
-        if (kind == 2) {
-          flags = k_declared;
-        } else if (border || run.a == 0 || run.b + 1 == cols_) {
-          flags = k_seed;
-        } else {
-          for (const Run& s : seeds)
-            if (s.a <= run.b && run.a <= s.b) flags = k_seed;
-        }
+        bool in_outline = false;
+        for (const Run& s : inside) in_outline = in_outline || (s.a <= run.b && run.a <= s.b);
+        out.outline_met = out.outline_met || in_outline;
+        const bool seed = in_outline || border || run.a == 0 || run.b + 1 == cols_;
         out.runs.push_back(run);
-        out.flags.push_back(flags);
+        out.flags.push_back(seed ? k_seed : u8{0});
         ++found;
       }
       out.counts[r] = found;
@@ -244,6 +227,7 @@ class OpenReachBuilder {
     for (const Band& band : bands) {
       runs_.append(band.runs.begin(), band.runs.end());
       flags_.append(band.flags.begin(), band.flags.end());
+      outline_met_ = outline_met_ || band.outline_met;
     }
   }
 
@@ -255,8 +239,7 @@ class OpenReachBuilder {
     return run;
   }
 
-  // Runs of neighbouring rows that share a column are joined, to the smaller index; a declared run
-  // is joined to nothing.
+  // Runs of neighbouring rows that share a column are joined, to the smaller index.
   void join_rows() {
     const u32 count = static_cast<u32>(runs_.size());
     parent_.resize(count);
@@ -267,8 +250,7 @@ class OpenReachBuilder {
       const u32 p_end = q;
       const u32 q_end = row_first_[row + 1];
       while (p < p_end && q < q_end) {
-        const bool meet = runs_[p].a <= runs_[q].b && runs_[q].a <= runs_[p].b;
-        if (meet && ((flags_[p] | flags_[q]) & k_declared) == 0) {
+        if (runs_[p].a <= runs_[q].b && runs_[q].a <= runs_[p].b) {
           const u32 rp = root(p);
           const u32 rq = root(q);
           if (rp != rq) parent_[std::max(rp, rq)] = std::min(rp, rq);
@@ -289,8 +271,7 @@ class OpenReachBuilder {
         flags_[r] = static_cast<u8>(flags_[r] | k_seed);
       }
     for (u32 i = 0; i < count; ++i)
-      if ((flags_[i] & k_declared) != 0 || (flags_[root(i)] & k_seed) == 0)
-        flags_[i] = static_cast<u8>(flags_[i] | k_dry);
+      if ((flags_[root(i)] & k_seed) == 0) flags_[i] = static_cast<u8>(flags_[i] | k_dry);
   }
 
   // The first run of `row` that ends at or after `col`; the row's end where there is none.
@@ -389,8 +370,7 @@ class OpenReachBuilder {
     }
   }
 
-  // Every group by its nodes, and the largest by name of place. Neighbouring runs of a declared
-  // basin are joined to nothing above, so a declared basin is counted from its own polygon.
+  // Every group by its nodes, and the largest by name of place.
   void name_basins(OpenReachReport& report) {
     struct Sum {
       u64 nodes = 0;
@@ -401,7 +381,7 @@ class OpenReachBuilder {
     Vector<Sum> sums;
     for (u32 row = 0; row < rows_; ++row)
       for (u32 i = row_first_[row]; i < row_first_[row + 1]; ++i) {
-        if ((flags_[i] & k_dry) == 0 || (flags_[i] & k_declared) != 0) continue;
+        if ((flags_[i] & k_dry) == 0) continue;
         u32& at = slot[root(i)];
         if (at == 0xffffffffu) {
           at = static_cast<u32>(sums.size());
@@ -416,29 +396,11 @@ class OpenReachBuilder {
     const f64 step = static_cast<f64>(spacing_mm_) * 0.001;
     for (const Sum& s : sums) {
       const f64 n = static_cast<f64>(s.nodes);
-      report.largest.push_back(
-          OpenReachBasin{static_cast<f64>(domain_.x0_mm) * 0.001 + s.x / n * step,
-                         static_cast<f64>(domain_.z0_mm) * 0.001 + s.z / n * step, n * step * step,
-                         false});
-    }
-    for (const scene::WaterBasin* held : basins_) {
-      const scene::WaterBasin& basin = *held;
-      if (basin.wet) continue;
-      OpenReachBasin named;
-      named.declared = true;
-      const u32 n = basin.outline.size();
-      f64 twice = 0.0;
-      for (u32 i = 0; i < n; ++i) {
-        const WorldPos& p = basin.outline[i];
-        const WorldPos& q = basin.outline[(i + 1) % n];
-        named.x += p.x / static_cast<f64>(n);
-        named.z += p.z / static_cast<f64>(n);
-        const f64 px = p.x - basin.outline[0].x, pz = p.z - basin.outline[0].z;
-        const f64 qx = q.x - basin.outline[0].x, qz = q.z - basin.outline[0].z;
-        twice += px * qz - qx * pz;
-      }
-      named.area_m2 = std::fabs(twice) * 0.5;
-      report.largest.push_back(named);
+      OpenReachBasin basin;
+      basin.x = static_cast<f64>(domain_.x0_mm) * 0.001 + s.x / n * step;
+      basin.z = static_cast<f64>(domain_.z0_mm) * 0.001 + s.z / n * step;
+      basin.area_m2 = n * step * step;
+      report.largest.push_back(basin);
     }
     report.basins = static_cast<u32>(report.largest.size());
     std::stable_sort(
@@ -454,11 +416,11 @@ class OpenReachBuilder {
   i64 spacing_mm_ = 0;
   u32 cols_ = 0;
   u32 rows_ = 0;
-  Vector<const scene::WaterBasin*> basins_;  // the declared ones that are polygons
-  Vector<Run> runs_;                         // every row's, in order
-  Vector<u8> flags_;                         // a run
-  Vector<u32> row_first_;                    // each row's first run, and the end
-  Vector<u32> parent_;                       // the groups
+  bool outline_met_ = false;  // any band's
+  Vector<Run> runs_;          // every row's, in order
+  Vector<u8> flags_;          // a run
+  Vector<u32> row_first_;     // each row's first run, and the end
+  Vector<u32> parent_;        // the groups
 };
 
 namespace {
@@ -502,7 +464,10 @@ bool build_open_reach(const scene::WaterBody& body, const Ground& ground,
   r.nodes_z = static_cast<u32>((domain.z1_mm - domain.z0_mm) / spacing + 1);
   r.heights = u64{r.nodes_x} * r.nodes_z;
   OpenReachBuilder builder(body, ground, domain, spacing, r.nodes_x, r.nodes_z);
-  builder.flood(jobs, out, r);
+  if (!builder.flood(jobs, out, r)) {
+    r.left = k_open_reach_no_water;
+    return false;
+  }
   return true;
 }
 

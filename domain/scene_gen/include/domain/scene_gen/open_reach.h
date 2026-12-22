@@ -8,9 +8,12 @@
 //
 // **The rule.** Nodes stand every `spacing_mm` over a square domain. A node whose ground is below
 // the level is joined to its four neighbours that are; a joined group is reached when one of its
-// nodes stands inside the body's own outline, on the domain's border (what lies past it is not
-// known, so it stays the sea) or inside a basin the scene declares wet. Every other node below the
-// level is dry, and so is every node of a basin the scene declares dry, whatever its ground.
+// nodes stands inside the body's own outline or on the domain's border (what lies past it is not
+// known, so it stays the sea). Every other node below the level is dry.
+//
+// **Where it cannot be told, nothing is dried**: an outline that holds no node below the level says
+// nothing of where the sea is, and two open bodies would share the one mask at two levels. Either
+// is left as it is drawn with no mask, and `OpenReachReport::left` says why.
 //
 // **The rim.** A point is answered by its nearest node, so a basin with upright walls would show
 // half a node of water along them, where the nearest node stands on the wall's top. A node on land
@@ -103,13 +106,18 @@ struct OpenReachOptions {
   u32 max_side = k_open_reach_max_side;
 };
 
-// One joined group of dry ground, or one basin declared dry.
+// One joined group of dry ground.
 struct OpenReachBasin {
   f64 x = 0.0, z = 0.0;  // the mean of its nodes, metres
   f64 area_m2 = 0.0;     // its nodes, each a square of the spacing
-  bool declared = false;
 };
 inline constexpr u32 k_open_reach_basins_named = 16;
+
+// Why an open body was left without a mask (`OpenReachReport::left`), for the load's log.
+inline constexpr const char* k_open_reach_no_water =
+    "no ground inside its outline is below its level, so there is nowhere to flood from";
+inline constexpr const char* k_open_reach_two_bodies =
+    "the scene has more than one open body, and one mask cannot hold two levels";
 
 // What a flood did, for the load's summary and its log.
 struct OpenReachReport {
@@ -122,12 +130,16 @@ struct OpenReachReport {
   u64 rim_nodes = 0;  // nodes on land marked with them
   u32 basins = 0;
   Vector<OpenReachBasin> largest;  // by area, at most `k_open_reach_basins_named`
+  // One of the two sentences above, where the body is one a mask is for and its reach could not be
+  // found; null otherwise.
+  const char* left = nullptr;
 };
 
 // Floods `ground` for `body` and writes the mask. False, with an empty mask, for a body this is not
 // asked of: a closed one, an open one drawn as a fill, which keeps its own flooded region, or one
-// whose outline the water's reader refuses (it says why). True with an empty mask: nothing the
-// level is over is out of the water's reach.
+// whose outline the water's reader refuses (it says why); and for one with no ground below its
+// level inside its outline (`left`). True with an empty mask: nothing the level is over is out of
+// the water's reach.
 // `jobs`: the performance pool the heights are read on, or null for this thread.
 bool build_open_reach(const scene::WaterBody& body, const Ground& ground,
                       const OpenReachDomain& domain, const OpenReachOptions& options,

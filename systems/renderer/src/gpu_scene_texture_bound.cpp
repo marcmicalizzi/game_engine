@@ -521,6 +521,7 @@ void GpuScene::texture_bound_materials(const Vector<gfx::ResolveMaterial>& table
   for (u32 t = 0; t < s.textures.size(); ++t)
     if (s.textures[t].placed) pair_texture[s.textures[t].pair] = t;
   for (u32 e = 0; e < table.size(); ++e) {
+    // No material, no texture: an open body's optics may hold an address in two of these words.
     if (e < is_material.size() && is_material[e] == 0) continue;
     const gfx::ResolveMaterial& record = table[e];
     const u32 named_slots[geometry::k_material_slots] = {

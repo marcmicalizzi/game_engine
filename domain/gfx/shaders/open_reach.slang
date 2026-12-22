@@ -26,10 +26,12 @@ struct OpenReachMask {
 static const uint64_t k_open_reach_header_bytes = 32;  // sizeof(gfx::OpenReachMask)
 
 // Whether the plane's point `local`, (x, z) from the open body's instance, is one its water cannot
-// get to. `low` and `high` are the buffer's address as the optics entry holds it (gfx::
-// set_open_reach). gfx::open_reach_dry, step for step.
-bool open_reach_dry(uint low, uint high, float2 local) {
-  if ((low & high) == 0xffffffffu) return false;  // an entry that holds none
+// get to. `flags`, `low` and `high` are the optics entry's: the two words are the buffer's address
+// only where the flags say so (gfx::set_open_reach), and are texture slots on every other entry of
+// the table. Called where `k_water_open_reach` is true and nowhere else. gfx::open_reach_dry, step
+// for step.
+bool open_reach_dry(uint flags, uint low, uint high, float2 local) {
+  if ((flags & k_material_water_reach) == 0) return false;
   const uint64_t at = (uint64_t(high) << 32) | uint64_t(low);
   const OpenReachMask mask = ((OpenReachMask*)at)[0];
   const float2 n = floor((local - mask.corner) * mask.inv_spacing + 0.5);

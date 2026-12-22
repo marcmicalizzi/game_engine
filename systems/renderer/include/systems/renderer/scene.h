@@ -247,7 +247,8 @@ struct SceneWaterDepth {
 };
 // **What finding an open body's reach cost and found** (W325; water.md, "Where its water can get
 // to"): the flood the read ran, its wall milliseconds and the mask's bytes in memory. `flooded`
-// false: none ran (the switch off, no open body, no terrain), and nothing else is set.
+// false: none ran (the switch off, no open body, no terrain) or the body's reach could not be found
+// (`report.left` says why), and it is drawn as without the switch.
 struct OpenReachLoad {
   bool flooded = false;
   f64 ms = 0.0;

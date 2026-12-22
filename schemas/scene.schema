@@ -1854,24 +1854,13 @@ struct WaterShape @version(3) {
   grid: WaterGrid? @since(3)
 }
 
-/// One place an open body's scene declares wet or dry itself (`WaterBody.basins`; roadmap W325).
-struct WaterBasin @version(1) {
-  /// A simple polygon of world positions (x and z; y is not read), either winding, refused as a
-  /// body's polygon is.
-  outline: worldpos[]
-  /// True: the water reaches the ground below the level inside the outline, and whatever is joined
-  /// to it — a harbour whose mouth is narrower than the lattice sees. False: it does not, whatever
-  /// the ground — a lock or a dock kept dry behind a gate the ground does not show.
-  wet: bool = false
-}
-
 /// One water surface (docs/subsystems/water.md; roadmap S63): a flat surface at `level_m` over the
 /// shape, drawn as an opaque mesh whose material the resolve shades as water — the sky reflected
 /// by Fresnel, the sun's glitter on a few waves, and the bottom's colour fading with the depth the
 /// mesh carries under each vertex (the level less the ground there, zero where the ground stands
 /// above the water). The walker wades in it and stops at the chest. Append-only: a field added
 /// later has a default that draws what the block drew before it.
-struct WaterBody @version(7) @additive(7) {
+struct WaterBody @version(6) {
   name: string
   /// The surface's height, a world y, metres.
   level_m: f64 = 0 @unit(m)
@@ -1977,11 +1966,6 @@ struct WaterBody @version(7) @additive(7) {
   swell_period_s: f32 = 0 @since(6) @unit(s)
   /// Degrees about +y from +x towards +z: the way the swell travels over deep water.
   swell_direction_deg: f32 = 0 @since(6) @unit(deg)
-  /// **Basins the scene settles itself** (docs/subsystems/water.md, "Where its water can get to";
-  /// roadmap W325): an open body stands only where its water can get to, by a flood over a lattice a
-  /// metre wide, and an entry here says what the flood would get wrong. Read past the body's own
-  /// outline, and only with the tunable `water.open_reach` on; a closed body reads none.
-  basins: WaterBasin[] @since(7)
 }
 
 /// **A channel of flowing water, solved** (docs/subsystems/channels.md, "The water's description";

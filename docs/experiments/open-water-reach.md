@@ -141,8 +141,10 @@ The code, its cases and the pages are written; nothing of it has been compiled, 
 - **The plane asks everywhere, inside the depth map's square too.** The outline's nodes below the level are where the flood starts, so none of them is marked, and the square's size, which W362 may change, does not matter to the mask.
 - **The wet ground reads the mask** (row 8 of the table). The row is right past the depth map's square and its margin; inside them the record would lay the swash's film and foam on a dry basin's sides, so `water_ground_wetness_of` passes the open body's record over where the mask is set, by the plane's own read.
 - **A rim.** A basin with upright walls, which is the case this row is for, would keep half a node of water along them; the land nodes beside a dry one and beside no reached one are marked with it.
-- **The address is in two words of the open body's optics entry** that hold texture slots on other materials and that no water module reads. No row is added, no flag bit is taken, and no flag is tested: the read is behind the specialization constant 325, set for a scene that holds a mask.
-- **The declaration is a polygon on the body** (`WaterBody.basins`, wet or dry), which this page recommended against while W304's spaces were expected to carry it. The spaces do not reach this flood yet, and a narrow harbour mouth needs a way to be said now. W326 can let a space do the same and leave the field to the cases with no space.
+- **The address is in two words of the open body's optics entry** that are texture slots on a material, so no row is added. Bit 14 of the water class, on that entry, says which they are, and the shader reads the address behind it and behind the specialization constant 325, set for a scene that holds a mask.
+- **The two floods are not shared.** A filling body's flood, and the content build's mirror of it, stay as they were: this one's seeds, its border and its product all differ, and a switch that is off should leave the filling body's path untouched. Merging them is a later row's, with a case that holds the filling body's mesh byte for byte.
+- **No declaration, and no change of the scene format.** Until W304's spaces reach the flood (W323, then W326) a scene cannot say that a gate shuts a dock or that a mouth under 2 m wide is open.
+- **A body it cannot flood rightly is left as it was drawn**, with a line in the log: one with no ground below its level inside its outline, and a scene with two open bodies.
 
 ## Not settled here
 

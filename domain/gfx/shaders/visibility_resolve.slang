@@ -1898,9 +1898,9 @@ bool open_water_pixel(ResolveParams* params, float2 source, uint2 noise_pixel, b
   const uint index = params->water_open_material;
   // W325: ground below the level that the sea cannot get to is not the sea's, and the pixel keeps
   // what it holds. The whole plane is asked, inside the body's outline as past it: the ground there
-  // is where the flood starts, so none of it is marked but what the scene itself declares dry
-  // (`WaterBody.basins`), and there the body's mesh is drawn, whose pixels are never asked.
-  if (k_water_open_reach && open_reach_dry(materials[index + 1].metallic_roughness_texture,
+  // is where the flood starts, so none of it is marked.
+  if (k_water_open_reach && open_reach_dry(materials[index + 1].flags,
+                                           materials[index + 1].metallic_roughness_texture,
                                            materials[index + 1].normal_texture, local.xz))
     return false;
   const ResolveMaterial material = materials[index];
@@ -2033,7 +2033,8 @@ WaterWetGround water_ground_wetness_of(ResolveParams* params, ResolveMaterial ma
     if (k_water_open_reach && shore.instance == params->water_open_instance) {
       const ResolveMaterial optics =
           ((ResolveMaterial*)params->materials)[params->water_open_material + 1];
-      if (open_reach_dry(optics.metallic_roughness_texture, optics.normal_texture, local.xz))
+      if (open_reach_dry(optics.flags, optics.metallic_roughness_texture, optics.normal_texture,
+                         local.xz))
         continue;
     }
     if (wet_counting()) ++g_wet_boxes;  // R330

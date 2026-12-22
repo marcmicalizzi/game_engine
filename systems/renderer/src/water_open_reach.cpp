@@ -17,17 +17,11 @@ static_assert(gfx::k_open_reach_clear == scene_gen::k_open_reach_no_block);
 
 void hold_scene_open_water(const scene::Scene& file, const scene_gen::Ground& ground,
                            SceneDesc& out) {
-  if (!scene_gen::open_reach_enabled()) {
-    for (const scene::WaterBody& body : file.water)
-      if (body.open && !body.basins.empty())
-        ENGINE_LOG_WARN(log_renderer, "an open body's basins are not read: water.open_reach is off",
-                        log::field("body", body.name), log::field("basins", body.basins.size()));
-    return;
-  }
-  bool open = false;
+  if (!scene_gen::open_reach_enabled()) return;
+  const scene::WaterBody* open = nullptr;
   for (const scene::WaterBody& body : file.water)
-    open = open || body.open;
-  if (!open) return;
+    if (body.open && open == nullptr) open = &body;
+  if (open == nullptr) return;
   ENGINE_STARTUP_STAGE("open water's reach");
   const auto began = std::chrono::steady_clock::now();
   LazyPool pool;  // made here for the heights alone: the read's other pools come and go beside it
@@ -39,8 +33,13 @@ void hold_scene_open_water(const scene::Scene& file, const scene_gen::Ground& gr
   load.ms =
       std::chrono::duration<f64, std::milli>(std::chrono::steady_clock::now() - began).count();
   load.mask_bytes = out.terrain.exclusion.open_reach().bytes();
-  if (!load.flooded) return;
   const scene_gen::OpenReachReport& r = load.report;
+  if (!load.flooded) {
+    if (r.left != nullptr)
+      ENGINE_LOG_WARN(log_renderer, "open water's reach not found: drawn as without it",
+                      log::field("body", open->name), log::field("why", r.left));
+    return;
+  }
   ENGINE_LOG_INFO(log_renderer, "open water's reach", log::field("ms", load.ms),
                   log::field("spacing_mm", r.spacing_mm), log::field("nodes_x", r.nodes_x),
                   log::field("nodes_z", r.nodes_z), log::field("dry_nodes", r.dry_nodes),
@@ -54,7 +53,7 @@ void hold_scene_open_water(const scene::Scene& file, const scene_gen::Ground& gr
   for (const scene_gen::OpenReachBasin& basin : r.largest)
     ENGINE_LOG_INFO(log_renderer, "ground the open water cannot get to",
                     log::field("x_m", basin.x), log::field("z_m", basin.z),
-                    log::field("area_m2", basin.area_m2), log::field("declared", basin.declared));
+                    log::field("area_m2", basin.area_m2));
 }
 
 JsonValue open_reach_summary(const OpenReachLoad& load) {
@@ -76,7 +75,6 @@ JsonValue open_reach_summary(const OpenReachLoad& load) {
     one.set("x_m", JsonValue(basin.x));
     one.set("z_m", JsonValue(basin.z));
     one.set("area_m2", JsonValue(basin.area_m2));
-    one.set("declared", JsonValue(basin.declared));
     largest.push_back(std::move(one));
   }
   out.set("largest", std::move(largest));
@@ -84,8 +82,8 @@ JsonValue open_reach_summary(const OpenReachLoad& load) {
 }
 
 bool upload_water_open_reach(const gfx::Device& device, const SceneData& data, u32 mesh,
-                             gfx::ResolveMaterial& optics, gfx::BufferResource& buffer,
-                             std::string* error) {
+                             const gfx::ResolveMaterial& material, gfx::ResolveMaterial& optics,
+                             gfx::BufferResource& buffer, std::string* error) {
   const scene_gen::OpenReach& reach = data.terrain.exclusion.open_reach();
   if (reach.empty() || !data.mesh_info[mesh].water.has_value()) return true;
   const SceneWater& water = *data.mesh_info[mesh].water;
@@ -113,8 +111,10 @@ bool upload_water_open_reach(const gfx::Device& device, const SceneData& data, u
                             error))
       return false;
   }
-  gfx::set_open_reach(optics, buffer.address);
-  return true;
+  if (gfx::set_open_reach(material, optics, buffer.address)) return true;
+  if (error != nullptr)
+    *error = "water: the open body's mask was offered an entry that is not its optics";
+  return false;
 }
 
 void water_open_reach_specialize(gfx::Specialization& spec, bool mask) noexcept {

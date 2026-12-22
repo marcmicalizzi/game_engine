@@ -5410,7 +5410,8 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
                                  material, plunge_entry, data_->mesh_info[m].water->plunges.data(),
                                  static_cast<u32>(data_->mesh_info[m].water->plunges.size())) > 0;
         // W325: where the open body's water can get to, its buffer's address in the optics entry.
-        if (water && !upload_water_open_reach(*device_, *data_, m, optics, water_open_reach_, error))
+        if (water && !upload_water_open_reach(*device_, *data_, m, material, optics,
+                                              water_open_reach_, error))
           return false;
         ++source_material_index;
         material_table.push_back(material);

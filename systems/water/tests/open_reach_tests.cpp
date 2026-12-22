@@ -1,8 +1,9 @@
 // An open body kept to where its water can get to, on the CPU (roadmap W325;
 // docs/subsystems/water.md, "Where its water can get to"): no device. Every point rule of the
-// capability dry in a walled basin and as it was in a bay joined to the sea, the block's declared
-// basins refused by the outlines' own sentence, the GPU's bytes answering what the mask answers in
-// the instance's frame, and the constant set by a scene that holds a mask and by nothing else.
+// capability dry in a walled basin and as it was in a bay joined to the sea, the GPU's bytes
+// answering what the mask answers in the instance's frame, the two words that hold its address held
+// apart from the texture slots they are on every other entry, and the constant set by a scene that
+// holds a mask and by nothing else.
 #include <core/base/types.h>
 #include <core/containers/vector.h>
 #include <core/math/math.h>
@@ -140,22 +141,6 @@ TEST_CASE("water: a bay joined to the sea by a 4 m channel floods as it did") {
                         WorldPos{20.0, 0.0, 20.0}) == 8.0f);
 }
 
-TEST_CASE("water: a declared basin that is no polygon is refused by name") {
-  scene::WaterBody block = sea_block();
-  scene::WaterBasin good;
-  for (const Vec2 p : {Vec2{12.0f, 12.0f}, Vec2{28.0f, 12.0f}, Vec2{20.0f, 28.0f}})
-    good.outline.push_back(WorldPos{static_cast<f64>(p.x), 0.0, static_cast<f64>(p.y)});
-  block.basins.push_back(good);
-  water::Body body;
-  std::string error;
-  REQUIRE_MESSAGE(water::read_body(block, body, &error), error);
-  scene::WaterBasin line = good;
-  line.outline.resize(2);
-  block.basins.push_back(line);
-  CHECK_FALSE(water::read_body(block, body, &error));
-  CHECK(error.find("basin 1") != std::string::npos);
-}
-
 // open_reach.slang's arithmetic, by its mirror in gfx/open_reach.h: f32, from the body's instance.
 TEST_CASE("water: the mask's GPU bytes answer what the mask answers") {
   const Coast coast;
@@ -188,16 +173,68 @@ TEST_CASE("water: the mask's GPU bytes answer what the mask answers") {
       }
   CHECK(differ == 0u);
   CHECK(dry == 2u * 21u * 21u);  // the basin's nodes and its rim, twice
+}
 
-  // The two words of the optics entry: an address in, and none in an entry as it is made.
+// The two words of `gfx::ResolveMaterial` that are texture slots on a material and the mask's
+// address on an open body's optics entry, and the bit that says which.
+TEST_CASE("water: an entry's two words are texture slots or the mask's address, never both") {
+  constexpr u64 k_address = 0x0000000212345680ull;
+  CHECK(gfx::k_material_water_reach == (1u << 14));
+  CHECK((gfx::k_material_water_flags & gfx::k_material_water_reach) != 0u);
+  CHECK((gfx::k_material_common_flags & gfx::k_material_water_reach) == 0u);
+
+  gfx::ResolveMaterial open{};
+  open.flags = gfx::k_material_water | gfx::k_material_water_open;
   gfx::ResolveMaterial optics{};
-  optics.metallic_roughness_texture = gfx::k_no_texture;
-  optics.normal_texture = gfx::k_no_texture;
+  gfx::set_water_optics(open, optics, gfx::WaterOptics{});
   CHECK_FALSE(gfx::holds_open_reach(optics));
-  gfx::set_open_reach(optics, 0x0000000212345680ull);
-  CHECK(gfx::holds_open_reach(optics));
-  CHECK(optics.metallic_roughness_texture == 0x12345680u);
-  CHECK(optics.normal_texture == 0x2u);
+  CHECK(gfx::open_reach_address(optics) == 0u);
+
+  // Without the bit the words are no address, whatever stands in them.
+  gfx::ResolveMaterial textured{};
+  textured.metallic_roughness_texture = 7u;
+  textured.normal_texture = 9u;
+  CHECK_FALSE(gfx::holds_open_reach(textured));
+  CHECK(gfx::open_reach_address(textured) == 0u);
+
+  // An entry that names a texture in either word is refused, as is one that is a material by its
+  // flags, a water that is not open, a channel, a plain material, and no address; none is changed.
+  gfx::ResolveMaterial normal_alone{};
+  normal_alone.normal_texture = 9u;
+  gfx::ResolveMaterial mipped{};
+  mipped.flags = gfx::k_material_mipped;
+  for (gfx::ResolveMaterial* entry : {&textured, &normal_alone, &mipped}) {
+    const gfx::ResolveMaterial before = *entry;
+    CHECK_FALSE(gfx::set_open_reach(open, *entry, k_address));
+    CHECK(entry->flags == before.flags);
+    CHECK(entry->metallic_roughness_texture == before.metallic_roughness_texture);
+    CHECK(entry->normal_texture == before.normal_texture);
+  }
+  for (const u32 flags : {gfx::k_material_water, gfx::k_material_water_open, 0u,
+                          gfx::k_material_water | gfx::k_material_water_open |
+                              gfx::k_material_water_channel}) {
+    CAPTURE(flags);
+    gfx::ResolveMaterial other{};
+    other.flags = flags;
+    CHECK_FALSE(gfx::set_open_reach(other, optics, k_address));
+  }
+  CHECK_FALSE(gfx::set_open_reach(open, optics, 0u));
+  CHECK_FALSE(gfx::holds_open_reach(optics));
+  CHECK(optics.metallic_roughness_texture == gfx::k_no_texture);
+  CHECK(optics.normal_texture == gfx::k_no_texture);
+
+  // Set, the entry is the mask's: the address whole, no other flag, and none of the bit on the
+  // material. Set again it takes the new address; made again it is an entry with neither.
+  REQUIRE(gfx::set_open_reach(open, optics, k_address));
+  CHECK(optics.flags == gfx::k_material_water_reach);
+  CHECK((open.flags & gfx::k_material_water_reach) == 0u);
+  CHECK(gfx::open_reach_address(optics) == k_address);
+  REQUIRE(gfx::set_open_reach(open, optics, k_address + 256u));
+  CHECK(gfx::open_reach_address(optics) == k_address + 256u);
+  gfx::set_water_optics(open, optics, gfx::WaterOptics{});
+  CHECK_FALSE(gfx::holds_open_reach(optics));
+  CHECK(optics.metallic_roughness_texture == gfx::k_no_texture);
+  CHECK(optics.normal_texture == gfx::k_no_texture);
 }
 
 TEST_CASE("water: the reach's constant follows the scene's mask, and its switch is off") {

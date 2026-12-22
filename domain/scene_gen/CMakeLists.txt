@@ -24,14 +24,13 @@
 # which is why `io` (the walk, the directories) and `platform` (the executable's repository) are here.
 # `src/scene_text.cpp` (F55) is a scene file's one grammar, which every reader of a scene file calls:
 # here because every such reader links this module already, below the renderer and the world sound.
-# `src/flood.cpp` (S97, W325) is the flood of a hollow from a seed: a filling body's mesh and the cook's check of it.
 # `src/open_reach.cpp` (W325) is where an open body's water can get to; `tunables` for its switch,
 # which the scene's read and the content build both ask.
 engine_module(NAME scene_gen LAYER domain
   DEPS base containers math hash json schema schemas jobs log geometry io platform tunables
   SOURCES src/registry.cpp src/terrain_features.cpp src/terrain_holes.cpp src/exclusion.cpp
           src/site.cpp src/derived_root.cpp src/seat.cpp src/far_tile.cpp src/georeference.cpp
-          src/water_outline.cpp src/scene_text.cpp src/flood.cpp src/open_reach.cpp)
+          src/water_outline.cpp src/scene_text.cpp src/open_reach.cpp)
 
 engine_module_tests(NAME scene_gen
   SOURCES tests/scene_gen_tests.cpp tests/size_table.cpp tests/terrain_holes_tests.cpp tests/exclusion_tests.cpp
