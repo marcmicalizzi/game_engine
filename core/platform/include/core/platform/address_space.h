@@ -113,7 +113,8 @@ u64 resident_estimate(const void* p, u64 bytes, u32 max_samples) noexcept;
 
 // The C runtime's heaps as their own allocator counts them: what the heaps have committed from the
 // OS and how much of it is handed out (`HeapSummary` over every heap of the process on Windows;
-// glibc's `mallinfo2` on Linux, where `committed` is the arena plus the mmapped blocks). Every
+// glibc's `mallinfo2` on Linux, where `committed` is the arena plus the mmapped blocks; a
+// sanitizer's allocator through its own interface where one replaces glibc's). Every
 // `malloc`, the engine's `mem::allocate` (whose backend is the C runtime's aligned heap), the C++
 // runtime and any library that uses them land here; the GPU driver's mapped memory does not.
 struct HeapTotals {

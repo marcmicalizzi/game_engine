@@ -157,3 +157,25 @@ verified it.
   process, its exit code and its words; the test passed three of three through `ctest` beside
   eight busy loops (164 to 187 s) and three of three alone (64 checks). **Left open:** why `again`
   ended on the hosted run. The next red run of this case names it.
+## What the sanitizer job found, 2026-12-22
+
+Roadmap T385's second half, the two tests `linux-clang-asan` had failed since about 2026-11-05. Each
+was reproduced with the preset on a Linux machine with no GPU (Clang 18.1.3), and each line says
+what showed the cause and what verified the mend.
+
+- **`platform`, "address space: the C runtime's heaps report what they committed and handed out"**
+  (`CHECK( heaps.committed > 0 )` read 0). The platform code's, not the test's: under
+  AddressSanitizer every `malloc` is the sanitizer's allocator, and `heap_totals` went on asking
+  glibc's `mallinfo2`, which the runtime does not intercept (it intercepts `mallinfo` alone) and
+  which therefore describes glibc's own heap, one nobody allocates from: arena, mmapped and in-use
+  bytes all 0 beside 317 MB the sanitizer's allocator had mapped, by a probe that held a 300 MiB
+  block. The subject exists under a sanitizer and has a supported interface, so the mend is to ask
+  it: `__sanitizer_get_heap_size` and `__sanitizer_get_current_allocated_bytes`
+  (`<sanitizer/allocator_interface.h>`) in an AddressSanitizer or ThreadSanitizer build
+  ([platform](../subsystems/platform.md#where-the-commit-is)). A second case holds the figures to
+  the heap in use, on Linux: 8 MiB taken from `malloc` shows in what is handed out and leaves it
+  when freed. Verified: `engine_platform_tests` under `linux-clang-asan` 32 of 33 cases before
+  (that one check), 34 of 34 after with no sanitizer report; the same 34 in `linux-clang-debug`
+  and `linux-gcc-release`. MSVC's AddressSanitizer keeps the Windows half, `HeapSummary`, unread here.
+  The ThreadSanitizer half is held by a probe compiled with `-fsanitize=thread` alone (the same
+  zeros from `mallinfo2`, the same 317 MB from the interface); the suite was not run in that preset.
