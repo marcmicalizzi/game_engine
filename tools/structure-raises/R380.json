@@ -6,7 +6,7 @@
   "by": "Marc Micalizzi",
   "deltas": {
     "renderer.record_frame.lines": 36,
-    "page:docs/subsystems/renderer.md": 1339,
+    "page:docs/subsystems/renderer.md": 1319,
     "page:docs/subsystems/gfx.md": 491,
     "page:docs/subsystems/water.md": 1295,
     "page:docs/experiments/resolve-in-passes.md": 6010
