@@ -20,6 +20,11 @@
   are read by cmake/ReadCTestFiles.cmake (roadmap T403), which a case here holds to CTest's listing
   over the written tree. Nothing here runs a test, builds, or touches a GPU or the lock.
 
+  And an elevated shell is refused (roadmap T402). No case needs one or asks for one: whether the
+  process is elevated is given to the function, and to a copy of dev.ps1 in a scratch root by a
+  stand-in for the question, so every case says the same in an ordinary shell and on a runner whose
+  shell is elevated.
+
       pwsh tools/no-driver.Tests.ps1 [-Tree build/msvc-debug] [-CMakeExe <cmake>] [-CTestExe <ctest>]
 #>
 [CmdletBinding()]
@@ -176,6 +181,67 @@ try {
   Test-That 'an elevated process, whose loader ignores its variables, gets the other four and keeps its chains' {
     $raised.ENGINE_TEST_NO_DRIVER -eq '<absent>' -and $raised.ENGINE_GPU_LOCK_ON_DEVICE -eq '0' -and
     $raised.VK_DRIVER_FILES -eq $hide.VK_DRIVER_FILES
+  }
+
+  # An elevated process (roadmap T402): refused by the one function every no-driver run passes.
+  $line = Get-NoDriverRefusal -Elevated $true
+  Test-That 'an elevated process is refused in one line that says why and names an ordinary shell' {
+    $line -match 'refused' -and $line -match 'elevated' -and $line -match 'Use an ordinary shell\.$' -and $line -notmatch '[\r\n]'
+  }
+  Test-That 'an ordinary one is not refused' { '' -eq (Get-NoDriverRefusal -Elevated $false) }
+  Test-That 'asked of the system, the answer is one of the two, whatever this shell is' { (Get-NoDriverRefusal) -in @('', $line) }
+  $threw = ''
+  try { Exit-NoDriver (Enter-NoDriver -BuildDir $buildDir -Elevated $true) } catch { $threw = $_.Exception.Message }
+  Test-That 'Enter-NoDriver throws that line there, and has set none of the variables' {
+    $threw -eq $line -and (Get-ChildView | ConvertTo-Json -Compress) -eq ($before | ConvertTo-Json -Compress)
+  }
+  Test-That 'without the switch an elevated process is as any other' {
+    $null -eq (Enter-NoDriver -BuildDir $buildDir -When $false -Elevated $true)
+  }
+
+  # dev.ps1 itself, copied with its library into a scratch root whose copy of the module answers that
+  # the process is elevated. PATH is pwsh's own directory, so on Windows a run that is not refused
+  # stops at the first tool it wants; nothing is there to configure or build either way.
+  $devRoot = Join-Path ([IO.Path]::GetTempPath()) "engine-no-driver-elevated-$([guid]::NewGuid().ToString('N'))"
+  $devEnv = @{ PATH = (Split-Path -Parent $pwsh); VSCMD_VER = 'stub'; ENGINE_CCACHE = '0'; ENGINE_SHADER_CACHE = '0' }
+  $devSaved = @{}
+  try {
+    [void](New-Item -ItemType Directory -Force -Path (Join-Path $devRoot 'tools'), (Join-Path $devRoot 'build/stub-off'), (Join-Path $devRoot 'build/stub-on'))
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'dev.ps1') -Destination (Join-Path $devRoot 'tools/dev.ps1')
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'lib') -Destination (Join-Path $devRoot 'tools/lib') -Recurse
+    [IO.File]::WriteAllText((Join-Path $devRoot 'build/stub-off/modules.json'), '{"minimal": true, "disabled_capabilities": [], "modules": []}')
+    [IO.File]::WriteAllText((Join-Path $devRoot 'build/stub-on/modules.json'), '{"minimal": false, "disabled_capabilities": [], "modules": []}')
+    # The stand-in is the last definition before the export, so it is the one the module calls.
+    $copy = Join-Path $devRoot 'tools/lib/NoDriver.psm1'
+    $text = [IO.File]::ReadAllText($copy)
+    $export = 'Export-ModuleMember -Function'
+    Test-That 'the module has one export line to put the stand-in before' { $text.Split($export).Count -eq 2 }
+    [IO.File]::WriteAllText($copy, $text.Replace($export, "function Test-ElevatedProcess { return `$true }`n$export"))
+    foreach ($k in $devEnv.Keys) { $devSaved[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $devEnv[$k]) }
+
+    function Invoke-ElevatedDev([string[]]$devArgs) {
+      $said = @(& $pwsh -NoProfile -NonInteractive -File (Join-Path $devRoot 'tools/dev.ps1') test @devArgs 2>&1 | ForEach-Object { "$_" })
+      [pscustomobject]@{ Code = $LASTEXITCODE; Lines = $said }
+    }
+    $r = Invoke-ElevatedDev @('-Preset', 'stub-none', '-NoDriver')
+    Test-That 'dev.ps1 test -NoDriver in an elevated shell: that line alone and exit 2, before the build' {
+      $r.Code -eq 2 -and ($r.Lines -join '|') -eq $line -and -not (Test-Path -LiteralPath (Join-Path $devRoot 'build/stub-none'))
+    }
+    $r = Invoke-ElevatedDev @('-Preset', 'stub-off', '-SkipInvariantGpu')
+    Test-That 'and -SkipInvariantGpu in an off-configuration, whose first pass has no driver, the same' {
+      $r.Code -eq 2 -and ($r.Lines -join '|') -eq $line
+    }
+    $r = Invoke-ElevatedDev @('-Preset', 'stub-on', '-SkipInvariantGpu')
+    Test-That 'but not in an all-on one, where the switch changes nothing: it goes on, to the tools this root lacks' {
+      $r.Code -eq 1 -and ($r.Lines -join '|') -notmatch 'refused, nothing was run'
+    }
+  }
+  finally {
+    foreach ($k in $devSaved.Keys) {
+      if ($null -eq $devSaved[$k]) { Remove-Item -LiteralPath "Env:$k" -ErrorAction SilentlyContinue }
+      else { [Environment]::SetEnvironmentVariable($k, $devSaved[$k]) }
+    }
+    Remove-Item -LiteralPath $devRoot -Recurse -Force -ErrorAction SilentlyContinue
   }
 
   # dev.ps1 itself: one function for both no-driver runs, the author's put back in a finally.
