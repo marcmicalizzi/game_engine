@@ -6695,7 +6695,7 @@ bool GpuScene::lay_out_ray_tracing(std::string* error, RelayoutRetired* retired)
             // size is the scene's never, so a swapped relayout keeps it (one set is shared by the
             // frames in flight); making it again leaked the old one until engine-view's exit.
             (rt_keep_tables.buffer.valid() ||
-             gfx::create_buffer(device, k_rt_keep_bytes, k_address | gfx::BufferUsage::TransferDst,
+             gfx::create_buffer(device, rt_keep_bytes(), k_address | gfx::BufferUsage::TransferDst,
                                 false, rt_keep_tables, error)) &&
             // A dynamic scene's set is built over every slot of the capacity, so the records past
             // the frame's instances are cleared to empty structures every frame.
@@ -7411,7 +7411,7 @@ void GpuScene::destroy() noexcept {
   visible_run_bytes_ = deform_pool_bytes_ = deform_whole_mesh_bytes_ = 0;
   template_bytes_ = rt_bytes_ = rt_scene_bytes_ = rt_bytes_per_cluster_ = 0;
   rt_bytes_per_cluster_plain_ = 0;
-  rt_budget_mib_ = 0;
+  rt_budget_mib_ = rt_structures_asked_ = 0;
   rt_budget_source_ = RtBudgetSource::Device;
   rt_capacity_ = rt_capacity_limit_ = rt_union_clusters_ = rt_max_per_instance_ = 0;
   rt_limits_ = gfx::ClusterSetLimits{};

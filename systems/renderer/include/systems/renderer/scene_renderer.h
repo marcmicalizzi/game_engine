@@ -559,6 +559,15 @@ struct RtStats {
   u32 blas_built = 0;
   u32 peak_blas_built = 0;
   u32 instance_slots = 0;
+  // **The set those structures are built into** (R439; renderer.md, "The bottom-level set by what
+  // frames built"): the count it is made for and its bytes, the addresses its build writes among
+  // them; and, with `renderer.rt.blas_by_use`, the structures the last frame wanted, whatever it
+  // built, and the most a frame did. Without it a frame builds every one it wants of what it keeps,
+  // and the two are what was built.
+  u32 blas_capacity = 0;
+  u64 blas_bytes = 0;
+  u32 blas_wanted = 0;
+  u32 peak_blas_wanted = 0;
   // What the rigid forms' cluster structures would have reserved at the driver's most for each;
   // packed to the size they are, they hold `static_bytes` (R143).
   u64 static_reserved_bytes = 0;
@@ -1912,6 +1921,7 @@ class SceneRenderer {
   Vector<u32> slot_instances_;
   Vector<u32> slot_rt_capacity_;    // the chain's capacity each slot's frame was recorded against
   Vector<u32> slot_rt_references_;  // and the cache's reference capacity (R143: the drop's bound)
+  Vector<u32> slot_rt_structures_;  // and the bottom-level set's count (R439)
   // The water's reflection and refraction each slot's frame was recorded with (R129, S86), folded
   // into `FrameStats` with the frame's own counts rather than the last recorded frame's.
   struct SlotWater {
@@ -2017,6 +2027,21 @@ class SceneRenderer {
   // The cluster cache's references (renderer.md, "The resident cluster structure cache"), by the
   // same arithmetic as the capacity.
   RtCapacity rt_reference_policy_;
+  // **The bottom-level set by what frames built** (R439; scene_renderer_rt_structures.cpp): the same
+  // arithmetic counted in structures, untouched unless `renderer.rt.blas_by_use` was on when the
+  // renderer was created, and what a frame could build when its guess was last judged from.
+  bool start_rt_structures(const RtCapacityConfig& chain, f64 now, std::string* error);
+  u32 rt_structure_records() const noexcept;
+  bool rt_structures_moved() const noexcept;
+  bool rt_structures_short() const noexcept;
+  bool step_rt_structures(f64 now);
+  void grow_rt_structures(f64 now);
+  void cap_rt_structures(gfx::ClusterRecordParams& params,
+                         gfx::ClusterKeepTables& keep) const noexcept;
+  RtCapacity rt_structures_;
+  u64 rt_structures_could_ = 0;
+  u32 rt_blas_floor_ = 0;
+  bool rt_blas_by_use_ = false;
   // **The visible list's runs** (W51-5; renderer.md, "The visible list's runs are sized by the
   // frame"): the same arithmetic over the fullest run each folded frame filled, with its own
   // headroom and step, and the step that applies it (scene_renderer_runs.cpp). Set at a scene's

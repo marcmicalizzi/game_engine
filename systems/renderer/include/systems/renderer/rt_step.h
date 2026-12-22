@@ -38,6 +38,11 @@ struct RtResizeCost {
   i64 free_ns = 0, records_ns = 0, clas_ns = 0, references_ns = 0, blas_ns = 0, scratch_ns = 0;
 };
 
+// The bytes of `GpuScene::rt_keep_tables`: the keep block, the cut words and the histograms, six of
+// them where `renderer.rt.blas_by_use` is on when the chain is laid out and four otherwise (R439;
+// gpu_scene_rt_step.cpp).
+u64 rt_keep_bytes() noexcept;
+
 // **A step in two halves** (R152; renderer.md, "A step is made on the worker"): what a step
 // makes is made from a copy of what it needs of the scene (`rt_step_inputs`), by any thread
 // (`make_rt_step`: allocations and driver size queries, nothing of the scene read or written),

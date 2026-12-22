@@ -133,9 +133,30 @@ tunables::Int rt_reference_mib{"renderer.rt.reference_mib", k_default_rt_referen
                                "Most device memory the frame's references to the cluster cache "
                                "may take, in MiB; past it a frame drops whole instances"};
 
+// R439 (rt_capacity.h, "The bottom-level set by what frames built"). Off: no flight has measured it.
+tunables::Bool rt_blas_by_use{
+    "renderer.rt.blas_by_use", false,
+    "Size the per-instance bottom-level structures' set by what recent frames built instead of by "
+    "the most a frame could (R439); a frame that wants more than it holds keeps whole instances, "
+    "largest on screen first, until the growth lands"};
+// 16,384: a guess at a count whose bytes no longer matter, for the flight to correct. A scene of
+// fewer records than this is held whole and can never drop for want of a structure.
+tunables::Int rt_blas_floor{"renderer.rt.blas_floor", 16384, 1, 1 << 24,
+                            "With renderer.rt.blas_by_use, the least structures the bottom-level "
+                            "set is made for, where a frame could want that many"};
+
 u64 round_up(u64 value, u64 step) noexcept { return (value + step - 1) / step * step; }
 
 }  // namespace
+
+bool rt_blas_by_use_tunable() noexcept { return rt_blas_by_use.get(); }
+u32 rt_blas_floor_tunable() noexcept { return static_cast<u32>(rt_blas_floor.get()); }
+
+u32 rt_structure_count(u64 records, u32 capacity, u32 references, u32 asked) noexcept {
+  const u64 worst = std::min<u64>(records, u64{capacity} + references);
+  const u64 count = asked != 0 ? std::min<u64>(worst, asked) : worst;
+  return static_cast<u32>(std::max<u64>(1, count));
+}
 
 u32 rt_budget_mib_tunable() noexcept { return static_cast<u32>(rt_budget_mib.get()); }
 u32 rt_headroom_pct_tunable() noexcept { return static_cast<u32>(rt_headroom_pct.get()); }
@@ -307,18 +328,23 @@ u32 rt_drop_bound(u32 wanted, u32 capacity, u32 limit, u32 references_wanted,
 }
 
 const char* rt_bound_name(u32 bound) noexcept {
-  // The frame's own bound, then the references': a frame meets at most one of each.
-  static constexpr const char* k_names[3][3] = {
-      {"none", "reference-ceiling", "references"},
-      {"budget", "budget+reference-ceiling", "budget+references"},
-      {"capacity", "capacity+reference-ceiling", "capacity+references"}};
+  // The frame's own bound, then the references': a frame meets at most one of each. The same nine
+  // again for a frame that also met the bottom-level set's count (R439).
+  static constexpr const char* k_names[2][3][3] = {
+      {{"none", "reference-ceiling", "references"},
+       {"budget", "budget+reference-ceiling", "budget+references"},
+       {"capacity", "capacity+reference-ceiling", "capacity+references"}},
+      {{"structures", "reference-ceiling+structures", "references+structures"},
+       {"budget+structures", "budget+reference-ceiling+structures", "budget+references+structures"},
+       {"capacity+structures", "capacity+reference-ceiling+structures",
+        "capacity+references+structures"}}};
   const u32 own = (bound & k_rt_bound_budget) != 0     ? 1u
                   : (bound & k_rt_bound_capacity) != 0 ? 2u
                                                        : 0u;
   const u32 refs = (bound & k_rt_bound_reference_ceiling) != 0 ? 1u
                    : (bound & k_rt_bound_references) != 0      ? 2u
                                                                : 0u;
-  return k_names[own][refs];
+  return k_names[(bound & k_rt_bound_structures) != 0 ? 1 : 0][own][refs];
 }
 
 const char* rt_bound_remedy(u32 bound) noexcept {

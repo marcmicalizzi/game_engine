@@ -26,6 +26,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cstring>
 #include <shaders/clas_records.spv.h>
 #include <shaders/clas_records_field_out.spv.h>
@@ -91,6 +92,9 @@ struct RangesPasses {
   gfx::BufferResource block, tables;  // the ClusterKeepTables; the cut words, then the histograms
   gfx::FrameEye eye;
   u64 mesh_bounds = 0;
+  // The bottom-level structures' count, read with the mode's `k_cluster_records_structures_capped`
+  // (R439), for which the tables hold the two histograms more.
+  u32 structure_capacity = 0;
 
   bool create(const gfx::Device& device, gfx::ShaderModuleHandle module, bool cached,
               std::string* error) {
@@ -112,8 +116,8 @@ struct RangesPasses {
                                          gfx::BufferUsage::TransferDst;
     return gfx::create_buffer(device, sizeof(gfx::ClusterKeepTables), k_usage, false, block,
                               error) &&
-           gfx::create_buffer(device, 64 + gfx::k_rt_keep_histogram_bytes, k_usage, false, tables,
-                              error);
+           gfx::create_buffer(device, 64 + gfx::k_rt_keep_histogram_bytes_capped, k_usage, false,
+                              tables, error);
   }
   void destroy(const gfx::Device& device) {
     for (gfx::ComputePipeline* p : {&count, &ranges, &cut, &ties, &fine, &kept_count, &kept})
@@ -132,6 +136,7 @@ struct RangesPasses {
     keep.cut = tables.address;
     keep.histograms = tables.address + 64;
     keep.slot_count = given.instance_count;
+    keep.structure_capacity = structure_capacity;
     cb.update_buffer(block.buffer, 0, sizeof(keep), &keep);
     cb.fill_buffer(tables.buffer, 0, tables.size, 0u);
     gfx::ClusterRecordParams params = given;
@@ -745,6 +750,10 @@ struct RangesCase {
   u64 references = 0;  // the cache's reference array, or 0 for no cache
   // `gfx::k_cluster_records_drawn_first` (R143): every drawn structure before any caster.
   bool drawn_first = false;
+  // The bottom-level set's count (R439), or uncapped for the mode without its bit; and the casters
+  // in records of their own (R140), the second `n` of twice as many.
+  u32 structure_capacity = gfx::k_rt_keep_uncapped;
+  bool caster_instances = false;
 
   u64 wanted(bool of_cached) const {
     u64 w = 0;
@@ -756,15 +765,16 @@ struct RangesCase {
     return gfx::rt_keep_key(placements[i], eye, spheres[placements[i].mesh]);
   }
 
-  void reference(Vector<u32>& counts, Vector<u64>& blas, u32 words[6]) const {
+  gfx::RtKeepResult reference(Vector<u32>& counts, Vector<u64>& blas, u32 words[6]) const {
     std::vector<gfx::RtKeepItem> items(n);
     for (u32 i = 0; i < n; ++i)
       items[i] = {drawn[i], casters[i], cached[i] != 0, key(i)};
     std::vector<u32> d(n), c(n);
     const gfx::RtKeepResult kept =
-        gfx::rt_keep(items, capacity, reference_capacity, drawn_first, d, c);
+        gfx::rt_keep(items, capacity, reference_capacity, drawn_first, d, c,
+                     {.capacity = structure_capacity, .caster_instances = caster_instances});
     counts.assign(u64{3} * n, 0u);  // a u64 count: (u32, u32) would read as two iterators
-    blas.assign(2 * n, u64{0});
+    blas.assign((caster_instances ? 4u : 2u) * n, u64{0});
     u32 total[2] = {0, 0};
     for (u32 i = 0; i < n; ++i) {
       // An instance that lost its drawn structures lost its counts and the mark with them.
@@ -775,6 +785,11 @@ struct RangesCase {
       counts[2 * n + i] = total[kind];
       blas[2 * i] = u64{d[i] + c[i]} | (u64{8} << 32);
       blas[2 * i + 1] = (kind != 0 ? references : k_fake_addresses) + u64{total[kind]} * 8;
+      if (caster_instances) {
+        blas[2 * i] = u64{d[i]} | (u64{8} << 32);
+        blas[2 * (n + i)] = u64{c[i]} | (u64{8} << 32);
+        blas[2 * (n + i) + 1] = blas[2 * i + 1] + u64{d[i]} * 8;
+      }
       total[kind] += d[i] + c[i];
     }
     words[0] = kept.words.built;
@@ -783,6 +798,7 @@ struct RangesCase {
     words[3] = kept.words.dropped_casters;
     words[4] = kept.words.references_kept;
     words[5] = kept.words.references_wanted;
+    return kept;
   }
 };
 
@@ -803,14 +819,15 @@ u32 run_ranges(const gfx::Device& device, gfx::ShaderModuleHandle module, const 
   gfx::BufferResource counts, blas, words, instances, bounds, bases, scratch, args, tables;
   REQUIRE(gfx::create_buffer(device, sizeof(u32) * gfx::cluster_instance_count_words(c.n),
                              k_address | gfx::BufferUsage::Indirect, true, counts, &error));
-  REQUIRE(gfx::create_buffer(device, gfx::k_cluster_blas_record_bytes * c.n, k_address, true, blas,
-                             &error));
+  const bool capped = c.structure_capacity != gfx::k_rt_keep_uncapped;
+  const u64 blas_bytes = gfx::k_cluster_blas_record_bytes * c.n * (c.caster_instances ? 2u : 1u);
+  REQUIRE(gfx::create_buffer(device, blas_bytes, k_address, true, blas, &error));
   REQUIRE(gfx::create_buffer(device, sizeof(u32) * gfx::k_cluster_record_count_words, k_address,
                              true, words, &error));
   std::memset(counts.mapped, 0, sizeof(u32) * gfx::cluster_instance_count_words(c.n));
   std::memcpy(counts.mapped, c.drawn.data(), sizeof(u32) * c.n);
   std::memcpy(static_cast<u32*>(counts.mapped) + c.n, c.casters.data(), sizeof(u32) * c.n);
-  std::memset(blas.mapped, 0xcd, gfx::k_cluster_blas_record_bytes * c.n);
+  std::memset(blas.mapped, 0xcd, blas_bytes);
   std::memset(words.mapped, 0xcd, sizeof(u32) * gfx::k_cluster_record_count_words);
   REQUIRE(gfx::upload_buffer(device, c.placements.data(),
                              c.placements.size() * sizeof(gfx::InstanceDesc), k_address, instances,
@@ -823,8 +840,11 @@ u32 run_ranges(const gfx::Device& device, gfx::ShaderModuleHandle module, const 
   params.blas_records = blas.address;
   params.clas_addresses = k_fake_addresses;
   params.instance_count = c.n;
-  params.mode = gfx::cluster_records_mode(1, false, false, c.drawn_first);
+  params.mode = gfx::cluster_records_mode(1, false, false, c.drawn_first, c.caster_instances) |
+                (capped ? gfx::k_cluster_records_structures_capped : 0u);
+  params.caster_offset = c.caster_instances ? c.n : 0u;
   params.capacity = c.capacity;
+  passes.structure_capacity = capped ? c.structure_capacity : 0u;
   passes.eye = c.eye;
   passes.mesh_bounds = bounds.address;
   if (cached) {
@@ -852,14 +872,17 @@ u32 run_ranges(const gfx::Device& device, gfx::ShaderModuleHandle module, const 
   Vector<u32> expected;
   Vector<u64> expected_blas;
   u32 expected_words[6] = {};
-  c.reference(expected, expected_blas, expected_words);
+  const gfx::RtKeepResult rule = c.reference(expected, expected_blas, expected_words);
   u32 differing = 0;
   const auto* got = static_cast<const u32*>(counts.mapped);
   for (u32 w = 0; w < expected.size(); ++w)
     differing += got[w] != expected[w];
-  differing +=
-      std::memcmp(blas.mapped, expected_blas.data(), gfx::k_cluster_blas_record_bytes * c.n) != 0;
+  differing += std::memcmp(blas.mapped, expected_blas.data(), blas_bytes) != 0;
   differing += std::memcmp(words.mapped, expected_words, sizeof(expected_words)) != 0;
+  // The structures the frame wants, before anything is cut (R439); zero in a frame that caps none.
+  const u32 structures =
+      static_cast<const u32*>(words.mapped)[gfx::k_cluster_record_count_blas_wanted];
+  differing += structures != (capped ? rule.structures_wanted : 0u) ? 1u : 0u;
   // The drop words' state (clas_records.slang, `k_drop_state`): past the capacity.
   const u32 state = got[gfx::cluster_ranges_drop_args(c.n) / sizeof(u32) + 6];
   over = (state & 1u) != 0;
@@ -993,6 +1016,67 @@ TEST_CASE("clas records: past the capacity the cut keeps what rt_keep keeps") {
   }
   CHECK(differing == 0);
   MESSAGE(cases << " cases at or past the capacity: the cut writes rt_keep's words in every one");
+  gfx::destroy_shader_module(device, module);
+  device.destroy();
+}
+
+TEST_CASE("clas records: a set made for fewer bottom-level structures is never passed") {
+  // **The bottom-level structures as a third capacity** (R439; renderer.md, "The bottom-level set
+  // by what frames built"): the shader's cut over them is `gfx::rt_keep`'s, word for word, with
+  // the casters merged and in records of their own, alone and with the frame's own capacity
+  // crossing in the same frame; the records left not empty — what the bottom-level build is
+  // handed — never pass the count; and a count that holds the demand drops nothing.
+  gfx::Device device;
+  if (!gfx_test::open_device(device)) return;
+  std::string error;
+  gfx::ShaderModuleHandle module = gfx::create_shader_module(
+      device, shaders::k_clas_records_spirv, shaders::k_clas_records_spirv_size, &error);
+  REQUIRE(module.valid());
+  for (const u32 n : {1337u, 5003u}) {
+    for (const bool with_cache : {false, true}) {
+      for (const bool drawn_first : {false, true}) {
+        for (const bool caster_instances : {false, true}) {
+          RangesCase c = random_case(n, 439u + n + (with_cache ? 1u : 0u), with_cache);
+          c.drawn_first = drawn_first;
+          c.caster_instances = caster_instances;
+          const u32 built = static_cast<u32>(c.wanted(false));
+          const u32 refs = static_cast<u32>(c.wanted(true));
+          c.capacity = built;
+          c.reference_capacity = refs;
+          Vector<u32> counts;
+          Vector<u64> blas;
+          u32 words[6] = {};
+          const u32 wanted = c.reference(counts, blas, words).structures_wanted;
+          REQUIRE(wanted > 100);
+          // The structures' count, and the frame's own capacity beside it.
+          const u32 capacities[7][2] = {{wanted + 9, built}, {wanted, built},
+                                        {wanted - 1, built}, {wanted / 2, built},
+                                        {wanted / 2, built / 2}, {wanted / 3, built - 1},
+                                        {1, built}};
+          for (const auto& capacity : capacities) {
+            c.structure_capacity = capacity[0];
+            c.capacity = capacity[1];
+            std::string label;
+            bool over = false;
+            CHECK_MESSAGE(run_ranges(device, module, c, label, over) == 0,
+                          n << " instances" << (with_cache ? ", the cache" : "")
+                            << (drawn_first ? ", drawn first" : "")
+                            << (caster_instances ? ", casters' own" : "") << ", structures "
+                            << capacity[0] << " of " << wanted << ", capacity " << capacity[1]
+                            << ": " << label);
+            CHECK(over == (capacity[0] < wanted || capacity[1] < built));
+            // The rule the shader was just held to, counted from the records themselves.
+            const gfx::RtKeepResult rule = c.reference(counts, blas, words);
+            u32 structures = 0;
+            for (usize r = 0; r < blas.size(); r += 2)
+              structures += static_cast<u32>(blas[r] & 0xffffffffu) != 0 ? 1u : 0u;
+            CHECK(structures == rule.structures_kept);
+            CHECK(structures <= capacity[0]);
+          }
+        }
+      }
+    }
+  }
   gfx::destroy_shader_module(device, module);
   device.destroy();
 }
@@ -1170,6 +1254,51 @@ TEST_CASE("cluster set: what a set reserves follows its per-cluster most") {
           if (previous != 0) CHECK(sizes.data_bytes <= previous);  // a smaller most, never more
           previous = sizes.data_bytes;
         }
+      }
+    }
+  }
+  device.destroy();
+}
+
+TEST_CASE("cluster set: what a bottom-level set reserves follows the structures it is made for") {
+  // **What a structure of the bottom-level set reserves** (R439; renderer.md, "The bottom-level set
+  // by what frames built"), asked of the driver at falling counts with everything else held: the
+  // count is what `renderer.rt.blas_by_use` lowers, and the bytes a structure are what that buys.
+  // No number is pinned — it is the driver's — and the one thing held is that fewer never reserve
+  // more. A driver whose bytes do not fall with the count gives the switch nothing to win.
+  gfx::Device device;
+  if (!gfx_test::open_device(device)) return;
+  gfx::ClusterAsProperties props;
+  if (!gfx::cluster_as_properties(device, props)) {
+    MESSAGE("no cluster acceleration structures");
+    device.destroy();
+    return;
+  }
+  constexpr u32 k_references = 262144;
+  for (const bool micromaps : {false, true}) {
+    for (const u32 per_structure : {256u, 8192u}) {
+      gfx::ClusterBuildSizes more;
+      u32 more_count = 0;
+      for (const u32 structures : {262144u, 131072u, 65536u, 16384u, 4096u}) {
+        gfx::ClusterBuildSizes sizes;
+        if (!gfx::cluster_blas_set_build_sizes(device, structures, k_references, per_structure,
+                                               sizes, micromaps)) {
+          MESSAGE("the driver gave no size at " << structures << " structures");
+          continue;
+        }
+        MESSAGE(std::string(micromaps ? "with micromaps, " : "plain, ")
+                << structures << " structures of at most " << per_structure << " over "
+                << k_references << " references: " << sizes.data_bytes << " bytes of storage, "
+                << sizes.scratch_bytes << " of scratch");
+        if (more_count != 0) {
+          CHECK(sizes.data_bytes <= more.data_bytes);
+          MESSAGE("  a structure given back frees "
+                  << (more.data_bytes - std::min(more.data_bytes, sizes.data_bytes)) /
+                         (more_count - structures)
+                  << " bytes");
+        }
+        more = sizes;
+        more_count = structures;
       }
     }
   }

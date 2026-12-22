@@ -58,6 +58,8 @@ engine_module(NAME renderer LAYER systems
           src/scene_facts.cpp
           # R252: the frame steps' registration, call and commit (frame_step.h, ADR-0081).
           src/frame_step.cpp
+          # R439: the bottom-level set's count by what frames built (rt_capacity.h).
+          src/scene_renderer_rt_structures.cpp
           # R207: the micromaps' bake keyed, stored and read back (micromap_cache.h).
           src/gpu_scene_micromaps.cpp src/micromap_cache.cpp)
 # The renderer's own shader: the output encode after the frame passes (frame_pass.h,
@@ -108,6 +110,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/tile_layout_tests.cpp tests/node_layout_tests.cpp tests/alpha_mask_tests.cpp
                     # R207: the micromaps' stored bake's key and bytes on the CPU; no device.
                     tests/micromap_cache_tests.cpp
+                    # R439: the bottom-level set by what frames built; the jump's case needs a device.
+                    tests/rt_structures_tests.cpp
                     tests/sun_arc_tests.cpp
                     # The sun's masks by region and by distance (R139).
                     tests/sun_region_tests.cpp

@@ -36,10 +36,18 @@ inline constexpr u32 k_rt_keep_seed = 0x9e3779b9u;  // the hash's seed, as `fade
 inline constexpr u32 k_rt_keep_bins = 65536;
 inline constexpr u32 k_rt_keep_histograms = 4;
 inline constexpr u64 k_rt_keep_histogram_bytes = u64{k_rt_keep_bins} * k_rt_keep_histograms * 4;
+// With the bottom-level set's structures capped (R439, `RtKeepStructures`) a third capacity's two
+// levels stand after the four: 512 KiB more, made only by a scene that caps them.
+inline constexpr u32 k_rt_keep_histograms_capped = 6;
+inline constexpr u64 k_rt_keep_histogram_bytes_capped =
+    u64{k_rt_keep_bins} * k_rt_keep_histograms_capped * 4;
 inline constexpr u32 k_rt_keep_key_bytes = 8;  // a slot's two words: q, then h and the kept bits
-// The cut's words (each capacity's crossing, the room before it, its key and the room left; the
-// new passes' dispatches), laid out with the passes in clas_records.slang.
+// The cut's words (each capacity's crossing, the room before it, its key and the room left), laid
+// out with the passes in clas_records.slang: five a capacity, the structures' (R439) from word 10,
+// and in the last the bottom-level structures the frame wants, which `ranges_count_main` counts.
 inline constexpr u32 k_rt_keep_cut_words = 16;
+inline constexpr u32 k_rt_keep_cut_structures = 15;
+static_assert(k_rt_keep_cut_structures < k_rt_keep_cut_words);
 
 // **The keep block** (`ClusterRecordParams::keep`; renderer.md, "Past the capacity, by size on
 // screen"): what the cut's passes read and write. One set is shared by the frames in flight; the
@@ -52,11 +60,13 @@ struct ClusterKeepTables {
   u64 mesh_bounds = 0;  // float4 per mesh, mesh space: CullParams::mesh_bounds, the GPU's sphere; 0
   u64 keys = 0;         // u32[2] per instance slot: q, h (in `instance_counts`)
   // u32[k_rt_keep_bins * k_rt_keep_histograms]: level 1 built, level 1 cached, level 2 built,
-  // level 2 cached
+  // level 2 cached; capped, level 1 and level 2 of the structures after them
   u64 histograms = 0;
   u64 cut = 0;         // u32[k_rt_keep_cut_words]: five words a capacity
   u32 slot_count = 0;  // the keys' length, in instance slots
-  u32 pad = 0;
+  // The bottom-level structures the frame's set was made for (R439): read only with
+  // `k_cluster_records_structures_capped` in the mode.
+  u32 structure_capacity = 0;
 };
 static_assert(sizeof(ClusterKeepTables) == 88);
 
@@ -119,16 +129,44 @@ struct RtKeepWords {
   constexpr bool operator==(const RtKeepWords&) const = default;
 };
 
+// **The bottom-level structures, a capacity of their own** (R439; renderer.md, "The bottom-level set
+// by what frames built"). The set the frame builds its per-instance structures into is made for a
+// count, and one made for less than a frame could want has to be held to it: the count is spent as
+// the two capacities above are, a prefix of the same item keys, over both kinds at once, since a
+// cached instance's structure stands in the same set. An instance's drawn clusters take one
+// structure; its casters another where they have records of their own (`caster_instances`, R140), and
+// otherwise only where nothing of the instance is drawn. What is kept is the intersection of the
+// prefixes, so the structures built never pass the capacity.
+inline constexpr u32 k_rt_keep_uncapped = 0xffffffffu;
+struct RtKeepStructures {
+  u32 capacity = k_rt_keep_uncapped;  // uncapped: the two capacities alone, the rule before
+  bool caster_instances = false;      // `k_cluster_records_caster_instances`
+};
+
+// The structures an instance's drawn item and its caster item take, keyed as those items are.
+struct RtKeepItemStructures {
+  u32 drawn = 0;
+  u32 casters = 0;
+};
+constexpr RtKeepItemStructures rt_keep_item_structures(u32 drawn, u32 casters,
+                                                       bool caster_instances) noexcept {
+  return {drawn != 0 ? 1u : 0u, casters != 0 && (caster_instances || drawn == 0) ? 1u : 0u};
+}
+
 struct RtKeepResult {
   RtKeepWords words;
-  RtKeepCut cuts[2];  // the frame's own structures, the cache's references
+  RtKeepCut cuts[2];         // the frame's own structures, the cache's references
+  RtKeepCut structure_cut;   // the bottom-level structures' (R439); crosses nothing uncapped
+  u32 structures_wanted = 0;  // over every item, whatever was kept
+  u32 structures_kept = 0;    // what the bottom-level build makes
 };
 
 // The rule: what each instance keeps of its drawn and caster structures (all or none of each;
-// `kept_drawn` and `kept_casters` as long as `items`), the count words and the two cuts. A frame
-// within both capacities keeps everything. The result is a function of the multiset of items and
-// the two capacities: the order of `items` changes only the order of the outputs.
+// `kept_drawn` and `kept_casters` as long as `items`), the count words and the cuts. A frame within
+// every capacity keeps everything. The result is a function of the multiset of items and the
+// capacities: the order of `items` changes only the order of the outputs.
 RtKeepResult rt_keep(std::span<const RtKeepItem> items, u32 capacity, u32 reference_capacity,
-                     bool drawn_first, std::span<u32> kept_drawn, std::span<u32> kept_casters);
+                     bool drawn_first, std::span<u32> kept_drawn, std::span<u32> kept_casters,
+                     const RtKeepStructures& structures = {});
 
 }  // namespace engine::gfx

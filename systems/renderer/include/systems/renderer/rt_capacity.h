@@ -291,6 +291,21 @@ u32 first_rt_capacity(u32 limit, u32 union_clusters, u64 estimate, u32 floor) no
 // union under the floor is held whole, as before, so every scene the tests draw is unchanged.
 u32 first_rt_references(u32 limit, u32 union_clusters, u32 floor) noexcept;
 
+// **The bottom-level set by what frames built** (R439; renderer.md, the section of that name). The
+// per-instance bottom-level structures are built into one set made for a count, and the driver
+// reserves its most for each. The count a set can never overflow is one a record, or one a
+// reference where those are fewer: `min(slots * halves, capacity + references)`, `halves` 2 with
+// the casters' own records. A frame builds the instances it draws, which is less.
+// `renderer.rt.blas_by_use` (false) sizes the set by the frames instead, with an `RtCapacity` of
+// its own counted in structures, never above that worst case and never under
+// `renderer.rt.blas_floor` (16,384) where the worst case is more: a scene whose worst case is within
+// the floor is held whole, so it can never want more than it holds. `asked` 0 is the worst case,
+// the rule before. Arithmetic only, so it is tested on the CPU. Both tunables are read when a
+// renderer is created; the scene reads the switch when it lays the chain out, for its keep tables.
+bool rt_blas_by_use_tunable() noexcept;
+u32 rt_blas_floor_tunable() noexcept;
+u32 rt_structure_count(u64 records, u32 capacity, u32 references, u32 asked) noexcept;
+
 // **Which bound bound** (renderer.md, "The warning names its bound"; R143). A frame that built less
 // than it wanted met one of four, and until R143 the warning named none of them and printed the
 // capacity the scene held when the frame was *read back*, two frames after it was recorded — the
@@ -308,9 +323,13 @@ inline constexpr u32 k_rt_bound_budget = 1;
 inline constexpr u32 k_rt_bound_capacity = 2;
 inline constexpr u32 k_rt_bound_reference_ceiling = 4;
 inline constexpr u32 k_rt_bound_references = 8;
+// A fifth, counted in **bottom-level structures** and met only by a set sized by its frames (R439):
+// the instances wanted more of them than the set was made for, a growth that had not landed.
+inline constexpr u32 k_rt_bound_structures = 16;
 u32 rt_drop_bound(u32 wanted, u32 capacity, u32 limit, u32 references_wanted,
                   u32 reference_capacity, u32 reference_limit) noexcept;
-// "budget", "capacity", "reference-ceiling", "references", joined by '+' when two met; "none".
+// "budget", "capacity", "reference-ceiling", "references", "structures", joined by '+' in that
+// order when several met; "none".
 const char* rt_bound_name(u32 bound) noexcept;
 // What to do about it, for the warning: the setting or tunable to raise, or that nothing needs to
 // be (a growth in flight).

@@ -93,8 +93,9 @@ bool GpuScene::rt_step_inputs(u32 capacity, u32 references, bool beyond_budget, 
   // anything (R143, `blas_compact_main`), never over every slot.
   // With the casters' own structures (R140) an instance may have two, still each of one reference
   // at least.
-  out.blas_structures = static_cast<u32>(std::max<u64>(
-      1, std::min<u64>(u64{rt_instance_slots_} * rt_record_halves(), u64{capacity} + references)));
+  // Fewer where the renderer has asked for the count its frames build (R439): the records pass
+  // then holds the frame to it (`k_cluster_records_structures_capped`).
+  out.blas_structures = rt_structures_for(capacity, references);
   out.blas_per_instance = std::min(rt_max_per_instance_, std::max(capacity, references));
   // The cache's misses build in the same chain, one pass before the frame's own (the graph orders
   // the two), so they share the scratch with the top-level build.
@@ -264,6 +265,18 @@ void GpuScene::take_rt_step(RtStep& step, RtRetired* retired) {
   step = RtStep{};
 }
 
+u32 GpuScene::rt_structures_for(u32 capacity, u32 references) const noexcept {
+  return rt_structure_count(u64{rt_instance_slots_} * rt_record_halves(), capacity, references,
+                            rt_structures_asked_);
+}
+
+// The keep block, the cut words and the histograms: two more of those where the bottom-level set is
+// sized by the frames, whose count is then a third capacity of the cut (R439).
+u64 rt_keep_bytes() noexcept {
+  return k_rt_keep_histograms_at + (rt_blas_by_use_tunable() ? gfx::k_rt_keep_histogram_bytes_capped
+                                                             : gfx::k_rt_keep_histogram_bytes);
+}
+
 u64 GpuScene::rt_step_bytes(u32 capacity, u32 references) const noexcept {
   const u32 chunk =
       renderer::rt_chunk_clusters(capacity, rt_chunk_clusters_tunable(), k_rt_chunks_max);
@@ -273,9 +286,17 @@ u64 GpuScene::rt_step_bytes(u32 capacity, u32 references) const noexcept {
   u64 made = 0;
   for (u32 k = kept; k < renderer::rt_chunk_count(capacity, chunk); ++k)
     made += rt_chunk_size(capacity, chunk, k);
-  return made * rt_bytes_per_cluster_ + (references != 0 && references != rt_reference_capacity_
-                                             ? u64{references} * rt_bytes_per_reference_
-                                             : 0u);
+  // Every step makes the bottom-level set again; sized by the frames (R439) a step may be that and
+  // nothing else, so it is asked for too, at what a structure of the set the scene holds takes.
+  u64 set = 0;
+  if (rt_structures_asked_ != 0 && blas_set.max_structures != 0) {
+    set = (blas_set.data.size + blas_set.addresses.size) / blas_set.max_structures *
+          rt_structures_for(capacity, references != 0 ? references : rt_reference_capacity_);
+  }
+  return set + made * rt_bytes_per_cluster_ +
+         (references != 0 && references != rt_reference_capacity_
+              ? u64{references} * rt_bytes_per_reference_
+              : 0u);
 }
 
 bool GpuScene::resize_ray_tracing(u32 capacity, std::string* error, bool beyond_budget,

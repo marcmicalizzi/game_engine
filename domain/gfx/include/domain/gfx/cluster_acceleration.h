@@ -408,7 +408,8 @@ struct ClusterRecordParams {
   // k_cluster_instantiate_record_bytes records from templates instead of build records. Bit 17 is
   // free (it asked for the drop order's scan until R174). Bit 18
   // (`k_cluster_records_untraced_drawn`): a traced-primary frame, whose records build an untraced
-  // instance's drawn entries. Bit 19 (`k_cluster_records_drawn_first`): below.
+  // instance's drawn entries. Bits 19 (`k_cluster_records_drawn_first`), 20 and 21
+  // (`k_cluster_records_structures_capped`): below.
   u32 mode = 1;
   u32 capacity = 0;  // the structures the set holds: ranges_main keeps no more (see above)
   // **Alpha-tested materials** (renderer.md, "Alpha-tested geometry"): the scene's material table
@@ -692,6 +693,13 @@ inline constexpr u32 k_cluster_records_drawn_first = 1u << 19;
 // enter a caster's top-level record (`k_ray_mask_camera`). Without it a caster shares its
 // instance's structure, non-opaque and without a micromap, as before.
 inline constexpr u32 k_cluster_records_caster_instances = 1u << 20;
+// ClusterRecordParams::mode: **the bottom-level structures are a capacity too** (R439; renderer.md,
+// "The bottom-level set by what frames built"). The set is made for
+// `ClusterKeepTables::structure_capacity` structures, which may be fewer than the frame wants: the
+// ranges count what it wants (`k_cluster_record_count_blas_wanted`) and past it cut by a third
+// prefix of the same keys (`RtKeepStructures`), into histograms of
+// `k_rt_keep_histogram_bytes_capped`. Without it the set must hold a structure for every record.
+inline constexpr u32 k_cluster_records_structures_capped = 1u << 21;
 // The ranges' scan (clas_records.slang, `ranges_count_main` and `ranges_main`, and past the
 // capacity `keep_cut_main`, `keep_ties_main`, `keep_fine_main`, `ranges_kept_count_main` and
 // `ranges_kept_main`): a block of 1,024 instances to a group of 256 threads, four contiguous
@@ -726,9 +734,12 @@ constexpr u64 cluster_instance_count_words(u32 instance_count) noexcept {
 // evicted, 10 slots occupied after the frame, 11 of word 8's the frame's set had no room for
 // either, which drew nothing that frame; and 12 (`k_cluster_record_count_blas`, R143) the
 // bottom-level structures the frame builds — the instances that reference anything — which the
-// ranges' first dispatch clears and `blas_compact_main` (tlas_references.slang) counts.
+// ranges' first dispatch clears and `blas_compact_main` (tlas_references.slang) counts; and 13
+// (`k_cluster_record_count_blas_wanted`, R439) those it wants, whatever it kept, 0 in a frame whose
+// structures are not capped.
 inline constexpr u32 k_cluster_record_count_blas = 12;
-inline constexpr u32 k_cluster_record_count_words = 13;
+inline constexpr u32 k_cluster_record_count_blas_wanted = 13;
+inline constexpr u32 k_cluster_record_count_words = 14;
 constexpr u32 cluster_records_mode(u32 views, bool instantiate, bool untraced_drawn = false,
                                    bool drawn_first = false,
                                    bool caster_instances = false) noexcept {
