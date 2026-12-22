@@ -116,7 +116,13 @@ damages of one tick that should not depend on their order within it.
 ## The defaults
 
 A category is destructible by default when a published strength has been read for it; today that
-is the two timber categories, from EN 338:2016 (softwood C16, hardwood D30).
+is the two timber categories, from EN 338:2016 (softwood C16, hardwood D30). A category records
+three figures, each under its property's name: compression **perpendicular** to the grain (2.2
+and 5.3 N/mm^2), which is what `bearing_capacity_n` multiplies by a bearing's area; bending
+strength (16 and 30 N/mm^2), unused yet; and **mean** density (370 and 640 kg/m^3). The two
+strengths are characteristic values, the 5th percentile and not an average. **None of them is a
+post's strength along its grain**: that is compression parallel to the grain, 17 and 24 N/mm^2,
+which no default records because nothing in this stage computes a member's own capacity.
 [The grounding page](../experiments/support-strengths.md) has the sources, what was and was not
 read, and why the figures are characteristic strengths and not design values. **Brick, rubble
 stone, thatch and tile have no figure yet and are off by default**: ADR-0020 turns destruction on

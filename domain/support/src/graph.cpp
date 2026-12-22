@@ -8,14 +8,16 @@ namespace engine::support {
 namespace {
 
 // The default strengths (docs/experiments/support-strengths.md has the sources and what was and
-// was not read). Timber: EN 338:2016, the characteristic (5-percentile) compression strength
-// perpendicular to the grain f_c,90,k, the characteristic bending strength f_m,k and the mean
-// density, class C16 of Table 1 for softwood and D30 of Table 3 for hardwood. The other four
+// was not read). Timber: EN 338:2016, in this order: the characteristic (5th-percentile, not
+// average) compression strength PERPENDICULAR to the grain f_c,90,k, the characteristic bending
+// strength f_m,k and the MEAN density rho_mean, class C16 of Table 1 for softwood and D30 of
+// Table 3 for hardwood. Compression PARALLEL to the grain, a post's own strength, is 17 and
+// 24 N/mm^2 for the two and is in no row here: nothing in this stage needs it. The other four
 // have no number here because no source for one has been read: they define no strength, so they
 // are off by default (ADR-0020) until a row is cited.
 constexpr Strength k_strengths[k_category_count] = {
-    {2200, 16000, 370},  // timber_softwood: C16, 2.2 N/mm^2, 16 N/mm^2, 370 kg/m^3
-    {5300, 30000, 640},  // timber_hardwood: D30, 5.3 N/mm^2, 30 N/mm^2, 640 kg/m^3
+    {2200, 16000, 370},  // timber_softwood, C16: f_c,90,k 2.2, f_m,k 16 N/mm^2, rho_mean 370
+    {5300, 30000, 640},  // timber_hardwood, D30: f_c,90,k 5.3, f_m,k 30 N/mm^2, rho_mean 640
     {0, 0, 0},           // brick
     {0, 0, 0},           // rubble_stone
     {0, 0, 0},           // thatch
