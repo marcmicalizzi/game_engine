@@ -31,13 +31,8 @@ struct Run {
 
 Run run_view(const std::vector<std::string>& args) {
   static const std::string exe = test::app_path(ENGINE_APP_PATH);
-  std::vector<std::string_view> argv;
-  argv.push_back(exe);
-  for (const std::string& a : args)
-    argv.push_back(a);
   Run run;
-  run.exit_code = view_test::run_program(
-      std::span<const std::string_view>(argv.data(), argv.size()), run.output);
+  run.exit_code = view_test::run_program(exe, args, run.output);
   return run;
 }
 
@@ -551,11 +546,10 @@ TEST_CASE("engine-view: a still lake on a streamed tiles ground stays at rest, a
   const std::string field = tmp.file("basin.json");
   std::string synth_output;
   {
-    const std::vector<std::string_view> argv = {
-        content,        "terrain-synth", field,    "--kind", "basin",       "--size",       "33",
-        "--spacing-mm", "1000",          "--seed", "0",      "--origin-mm", "-16000,-16000"};
-    (void)view_test::run_program(std::span<const std::string_view>(argv.data(), argv.size()),
-                                 synth_output);
+    const std::vector<std::string> args = {
+        "terrain-synth", field,  "--kind", "basin", "--size",      "33",
+        "--spacing-mm",  "1000", "--seed", "0",     "--origin-mm", "-16000,-16000"};
+    (void)view_test::run_program(content, args, synth_output);
   }
   // origin.y is 16 m below zero, so a level_m is the world's level plus 16.
   struct Domain {

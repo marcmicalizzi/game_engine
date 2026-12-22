@@ -68,14 +68,9 @@ struct Run {
 };
 
 Run view(const std::vector<std::string>& args) {
-  std::vector<std::string_view> argv;
   const std::string exe = test::app_path(ENGINE_APP_PATH);
-  argv.push_back(exe);
-  for (const std::string& a : args)
-    argv.push_back(a);
   Run run;
-  run.exit_code = view_test::run_program(
-      std::span<const std::string_view>(argv.data(), argv.size()), run.output);
+  run.exit_code = view_test::run_program(exe, args, run.output);
   return run;
 }
 

@@ -25,13 +25,27 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace engine::view_test {
 
-// Runs `argv` with stdin at its end and stdout and stderr merged into `output`, and returns its
-// exit code; fails the test (and returns -1) when it cannot be started. A child that gave up
-// waiting for the GPU lock ends this process with 75 either way, so CTest reports a skip.
-inline i32 run_program(std::span<const std::string_view> argv, std::string& output) {
+// Runs `exe` with `args` after it, with stdin at its end and stdout and stderr merged into
+// `output`, and returns its exit code; fails the test (and returns -1) when it cannot be started.
+// A child that gave up waiting for the GPU lock ends this process with 75 either way, so CTest
+// reports a skip.
+//
+// The arguments are strings the list owns, not views (roadmap T382): a list of views can hold one
+// of a string that is gone before the call, and does not compile here. A string made in the braces
+// of the call lives until the call returns.
+inline i32 run_program(const std::string& exe, const std::vector<std::string>& args,
+                       std::string& output) {
+  // Views for the two launchers below, of strings `exe` and `args` hold until this returns.
+  std::vector<std::string_view> views;
+  views.reserve(args.size() + 1);
+  views.push_back(exe);
+  for (const std::string& a : args)
+    views.push_back(a);
+  const std::span<const std::string_view> argv(views.data(), views.size());
   std::string error;
 #if defined(_WIN32)
   const test::PrivateDesktop& desktop = test::private_desktop();
