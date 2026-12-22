@@ -882,6 +882,8 @@ TEST_CASE("material resolve: a deformed instance draws its author's tangents, mo
           ref::Dvec3 t;
           ref::Dvec3 b;
           REQUIRE(ref::authored_frame(corner_t, hit.ray, n, t, b, static_cast<double>(side)));
+          // `side` is the case's word; the positions and the UVs say which way is up as well.
+          REQUIRE(ref::dot(b, derived_b) > 0.0);
           const ref::Dvec3 want =
               shade_at(ref::map_normal(n, t, b, lean, 1.0), hit.position, ref::dvec3(eye), albedo,
                        k_roughness, sun, sky, block.ground);

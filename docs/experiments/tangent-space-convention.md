@@ -168,5 +168,9 @@ the side of the shading normal the triangle's winding lies on, at rest and as dr
 matrix M, (Mr1 × Mr2) · Mn = det(M) (r1 × r2) · n, and the pool holds the direction of Mn. A
 triangle the pose flattens to no area draws the derived frame, as every deformed triangle did before
 R203; one a hair from flat has a sign decided by rounding, as the derived bitangent's side is there
-too. `material resolve: a deformed instance draws its author's tangents, moved with it` draws its
-quad mirrored in x, flat and bent.
+too. A back face reads no mirror that is not there: the normal the sign is read from is the pool's,
+never turned towards the eye, and the resolve and the path tracer turn the mapped normal afterwards.
+`material resolve: a deformed instance draws its author's tangents, moved with it` draws its quad
+mirrored in x, flat and bent, and
+`renderer: a surface a joint mirrors keeps its relief, resolved and path traced` one mirrored by a
+joint through the skin pass, by its instance and by both.

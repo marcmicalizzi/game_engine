@@ -7,10 +7,14 @@
 #include "test_device.h"
 
 #include <core/math/math.h>
+#include <domain/anim/skeleton.h>
+#include <domain/geometry/cluster.h>
+#include <domain/gfx/cluster_cull.h>
 #include <domain/gfx/device.h>
 #include <foundation/image/png.h>
 #include <systems/renderer/capture.h>
 #include <systems/renderer/gpu_scene.h>
+#include <systems/renderer/reference.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/settings.h>
@@ -222,24 +226,53 @@ bool write_normal_patch(const std::filesystem::path& dir, bool tangents, u8 gree
   return write_file((dir / "patch.gltf").string(), json.data(), json.size());
 }
 
+// What turns a rig's one mesh over in x (`StreamRig::build`): its instance's placement, the joint
+// its every vertex is bound to, or both.
+constexpr u32 k_mirror_placed = 1;
+constexpr u32 k_mirror_joint = 2;
+
 // One quad's scene, drawn shaded by one raster path with no shadows (a shadow is not what the
 // paths or the frames have to agree about).
 struct StreamRig {
   SceneData data;
   GpuScene scene;
   SceneRenderer renderer;
+  Vector<anim::JointMatrix> joints;  // the frame's pose; empty unless `k_mirror_joint`
+  Vector<InstanceJoints> runs;
   bool made = false;
+
+  // Scale (-1, 1, 1), by the instance, by a joint of one or by each (`mirrors`). The skin is bound
+  // by hand, as make_ball_scene's is (renderer_tests.cpp), so the pool and its normals are what the
+  // skin pass writes.
+  void mirror(u32 mirrors) {
+    REQUIRE(data.instances.size() == 1);
+    Mat4 turned = Mat4::identity();
+    turned.c[0].x = -1.0f;
+    if ((mirrors & k_mirror_placed) != 0) gfx::set_instance_transform(data.instances[0], turned);
+    if ((mirrors & k_mirror_joint) == 0) return;
+    const u32 bound[4] = {0, 0, 0, 0};
+    const f32 weights[4] = {1.0f, 0.0f, 0.0f, 0.0f};
+    data.lod.mesh.skin.resize(data.lod.mesh.vertices.size(),
+                              geometry::make_skin_binding(bound, weights));
+    data.lod.mesh.skin_joint_count = 1;
+    data.instance_joints.resize(1, 1u);
+    data.skinned_instances = 1;
+    data.max_joints = 1;
+    joints.push_back(anim::joint_matrix(turned));
+    runs.push_back(InstanceJoints{0, 1});
+  }
 
   // False with `skip` set when the device has no such path. `stream`: the scene laid out in pages
   // and streamed, which uploads no imported stream (gpu_scene.cpp, `upload_geometry`).
   bool build(const gfx::Device& device, const std::string& mesh, RasterMode mode,
-             std::string& skip, bool stream = false) {
+             std::string& skip, bool stream = false, u32 mirrors = 0) {
     std::string error;
     SceneDesc desc;
     desc.meshes.push_back(mesh);
     desc.cache = false;
     desc.stream = stream;
     REQUIRE_MESSAGE(load_scene(desc, data, error), "scene: " << error);
+    if (mirrors != 0) mirror(mirrors);
     RenderSettings settings;
     settings.raster = mode;
     settings.shadows = ShadowMode::Off;
@@ -268,10 +301,37 @@ struct StreamRig {
     return true;
   }
 
+  static Camera eye() {
+    Camera camera;
+    camera.position = absolute(WorldPos::origin(), Vec3{0.0f, 0.0f, 3.0f});
+    camera.target = absolute(WorldPos::origin(), Vec3{0.0f, 0.0f, 0.0f});
+    return camera;
+  }
+
+  // The same view path traced: one sample at the pixels' centres and no bounce, so nothing in it is
+  // random. The caller has asked `reference_available`.
+  ReferenceFrame traced(const gfx::Device& device) {
+    std::string error;
+    ReferenceRenderer tracer;
+    REQUIRE_MESSAGE(tracer.create(device, scene, renderer, ReferenceRenderer::Desc{}, &error),
+                    error);
+    ReferenceSettings asked;
+    asked.spp = 1;
+    asked.batch = 1;
+    asked.max_bounces = 0;
+    asked.pixel_center = true;
+    asked.joints = std::span<const anim::JointMatrix>(joints.data(), joints.size());
+    asked.instance_joints = std::span<const InstanceJoints>(runs.data(), runs.size());
+    ReferenceFrame out;
+    REQUIRE_MESSAGE(tracer.render(eye(), asked, out, &error), error);
+    return out;
+  }
+
   CapturedFrame shot() {
     FrameDesc frame;
-    frame.camera.position = absolute(WorldPos::origin(), Vec3{0.0f, 0.0f, 3.0f});
-    frame.camera.target = absolute(WorldPos::origin(), Vec3{0.0f, 0.0f, 0.0f});
+    frame.camera = eye();
+    frame.joints = std::span<const anim::JointMatrix>(joints.data(), joints.size());
+    frame.instance_joints = std::span<const InstanceJoints>(runs.data(), runs.size());
     if (scene.streamed()) {
       // Frames until nothing is queued, staged or on its way, four in a row (streaming_tests.cpp,
       // `converge`), so the capture draws every page the cut asked for.
@@ -326,6 +386,28 @@ Comparison compare(const CapturedFrame& a, const CapturedFrame& b) {
     int d = 0;
     for (u32 ch = 0; ch < 3; ++ch)
       d = std::max(d, std::abs(int{a.color[p * 4 + ch]} - int{b.color[p * 4 + ch]}));
+    c.worst = std::max(c.worst, d);
+    if (d > 8) ++c.apart;
+  }
+  return c;
+}
+
+// The pixels both frames cover, whichever triangle covers them, and how many of those are more than
+// 8 codes apart in the two pictures `a` and `b` of them: a surface and its mirror image are cut
+// along the other diagonal.
+Comparison compare_covered(const CapturedFrame& a_ids, const CapturedFrame& b_ids,
+                           const Vector<u8>& a, const Vector<u8>& b) {
+  const u32 pixels = a_ids.width * a_ids.height;
+  REQUIRE(b_ids.width * b_ids.height == pixels);
+  REQUIRE(a.size() == u64{pixels} * 4);
+  REQUIRE(b.size() == a.size());
+  Comparison c;
+  for (u32 p = 0; p < pixels; ++p) {
+    if (a_ids.ids[p * k_id_words] == k_no_id || b_ids.ids[p * k_id_words] == k_no_id) continue;
+    ++c.both;
+    int d = 0;
+    for (u32 ch = 0; ch < 3; ++ch)
+      d = std::max(d, std::abs(int{a[p * 4 + ch]} - int{b[p * 4 + ch]}));
     c.worst = std::max(c.worst, d);
     if (d > 8) ++c.apart;
   }
@@ -509,6 +591,92 @@ TEST_CASE("renderer: an asset draws one relief whether its tangents reach the sc
     CHECK(worst <= 2);
     CHECK(apart_same == 0);
     CHECK(apart_flipped > both / 2);
+  }
+  CHECK(ran > 0);
+  device.destroy();
+}
+
+// **A surface a joint mirrors keeps its relief** (R203), through the skin pass and in both
+// integrators. The quad is its own mirror image in x, and its map leans the normal up the image and
+// not along the tangent, so turned over in x — by its instance, by a joint, or by both — it is the
+// quad at rest: the outward normal still +z and the map's green still +y. The outward normal
+// crossed with the mirrored tangent is -y, so a frame that misses the joint's sign draws the quad
+// whose map leans the other way, which is drawn too, to say how far apart that is.
+TEST_CASE("renderer: a surface a joint mirrors keeps its relief, resolved and path traced") {
+  const test::TempDir tmp("engine_renderer_mirroring_joint");
+  const std::filesystem::path root = tmp.native();
+  const std::string up = (root / "up" / "quad.gltf").string();
+  const std::string down = (root / "down" / "quad.gltf").string();
+  REQUIRE(write_normal_quad(root / "up", true, 218));
+  REQUIRE(write_normal_quad(root / "down", true, 37));
+
+  gfx::Device device;
+  std::string error;
+  if (!device.create(renderer_test::device_options(), &error)) {
+    MESSAGE("device unavailable: " << error);
+    return;
+  }
+  struct Way {
+    const char* name;
+    const std::string* mesh;
+    u32 mirrors;
+  };
+  constexpr u32 k_ways = 5;
+  const Way ways[k_ways] = {{"at rest", &up, 0},
+                            {"at rest, the map turned over", &down, 0},
+                            {"mirrored by its instance", &up, k_mirror_placed},
+                            {"mirrored by a joint", &up, k_mirror_joint},
+                            {"mirrored by both", &up, k_mirror_placed | k_mirror_joint}};
+  u32 ran = 0;
+  for (const RasterMode mode : {RasterMode::Vertex, RasterMode::RayTrace}) {
+    const std::string path = mode == RasterMode::Vertex ? "vertex" : "ray";
+    CapturedFrame drawn[k_ways];
+    ReferenceFrame traced[k_ways];
+    bool drew = true;
+    bool traces = mode == RasterMode::RayTrace;  // the reference traces the ray path's structures
+    for (u32 k = 0; k < k_ways && drew; ++k) {
+      StreamRig rig;
+      std::string skip;
+      if (!rig.build(device, *ways[k].mesh, mode, skip, false, ways[k].mirrors)) {
+        MESSAGE("the " << path << " path is not here: " << skip);
+        drew = false;
+        break;
+      }
+      REQUIRE(rig.scene.extra.address != 0);
+      REQUIRE(rig.scene.skinned() == ((ways[k].mirrors & k_mirror_joint) != 0));
+      drawn[k] = rig.shot();
+      std::string why;
+      if (traces && !reference_available(rig.renderer.settings(), device, &why)) {
+        MESSAGE("no reference here: " << why);
+        traces = false;
+      }
+      if (traces) traced[k] = rig.traced(device);
+    }
+    if (!drew) continue;
+    ++ran;
+    for (u32 k = 1; k < k_ways; ++k) {
+      const Comparison c = compare_covered(drawn[0], drawn[k], drawn[0].color, drawn[k].color);
+      const std::string name = ways[k].name;
+      MESSAGE(path << " path, " << name << " against the quad at rest: " << c.both
+                   << " pixels, worst " << c.worst << " of 255, " << c.apart
+                   << " more than 8 apart");
+      CHECK(c.both > 2000);
+      if (k == 1) {
+        CHECK(c.apart > c.both / 2);  // so the ways below can fail
+      } else {
+        CHECK_MESSAGE(c.apart == 0, path << " path, " << name);
+      }
+      if (!traces) continue;
+      const Comparison t = compare_covered(drawn[0], drawn[k], traced[0].color, traced[k].color);
+      MESSAGE("the reference, " << name << ": worst " << t.worst << " of 255, " << t.apart
+                                << " more than 8 apart");
+      if (k == 1) {
+        CHECK(t.apart > t.both / 2);
+      } else {
+        // The ids are the resolve's, so a ray at the quad's edge may miss where they say it is.
+        CHECK_MESSAGE(t.apart * 50 < t.both, "the reference, " << name);
+      }
+    }
   }
   CHECK(ran > 0);
   device.destroy();
