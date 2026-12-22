@@ -530,14 +530,14 @@ EntityHandle SimScheduler::materialize(const EntityRecord& record, u8 tier) {
   return handle;
 }
 
-void SimScheduler::dematerialize(std::span<const EntityHandle> entities) {
+void SimScheduler::dematerialize(std::span<const EntityHandle> entities, LeaveReason reason) {
   for (usize e = 0; e < entities.size(); ++e) {
     if (entities[e].is_null()) continue;
     // Reverse registration order: the hook that created the entity registered first and so lets go
     // of it last, after every hook that attached something to it has detached.
     for (u32 h = hooks_.size(); h > 0; --h) {
       const MaterializationHooks& hook = hooks_[h - 1u];
-      if (hook.dematerialize != nullptr) hook.dematerialize(hook.context, entities[e]);
+      if (hook.dematerialize != nullptr) hook.dematerialize(hook.context, entities[e], reason);
     }
   }
 }

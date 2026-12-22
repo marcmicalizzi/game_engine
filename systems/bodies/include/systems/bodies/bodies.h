@@ -34,6 +34,8 @@
 // world**: it wakes nothing and writes nothing back, unless a joint held it: the joint goes with
 // the body and is not made again, so the body at its other end is woken and this one comes back
 // awake. The tier is the caller's to assign: this capability follows the hooks and never picks one.
+// A record let go with its tile is no event either (`sim::LeaveReason::Unloaded`), but for the same
+// joint; one deleted is, and wakes what rested on it.
 //
 // **Determinism: hashed.** Bodies are made in the order the hooks are called, which for a document
 // is parents first and then by record id (`domain/sim`), never in a hash map's order; the backend
@@ -181,7 +183,7 @@ class BodySystem {
   static sim::EntityHandle materialize_hook(void* context, const sim::EntityRecord& record,
                                             u8 tier);
   static void tier_hook(void* context, sim::EntityHandle entity, u8 from, u8 to);
-  static void dematerialize_hook(void* context, sim::EntityHandle entity);
+  static void dematerialize_hook(void* context, sim::EntityHandle entity, sim::LeaveReason reason);
   static void push_tick(sim::SystemContext& context, sim::Batch batch);
   static void step_tick(sim::SystemContext& context, sim::Batch batch);
   static void read_back_tick(sim::SystemContext& context, sim::Batch batch);
@@ -191,7 +193,8 @@ class BodySystem {
 
   void follow(const Id128& id, u8 tier);
   void set_tier(const Id128& id, u8 tier);
-  void release(const Id128& id);
+  // Follows it no longer. `Removed` wakes what rested on it; `Unloaded` wakes nothing.
+  void release(const Id128& id, sim::LeaveReason reason);
 
   void make_body(u32 index);
   void remove_body(Slot& slot);  // and wakes nothing

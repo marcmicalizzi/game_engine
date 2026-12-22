@@ -316,6 +316,18 @@ struct EntityRecord {
   const RecordSource* source = nullptr;
 };
 
+// Why an entity goes, said by whoever lets go of it. An entity goes for two reasons that ask
+// different things of what was next to it: a table somebody deleted no longer holds up the crate on
+// it, and a table whose tile nobody simulates any more is still under it
+// (docs/subsystems/sim.md, "Why an entity goes").
+enum class LeaveReason : u8 {
+  // What it stood for is gone from where it was: deleted, no longer something this world makes an
+  // entity of, or put somewhere else by an edit.
+  Removed,
+  // What it stood for is still there, as it last was; only nobody simulates it here from now on.
+  Unloaded,
+};
+
 // The materialization contract of [03
 // §3.4](../../../docs/plan/03-data-model.md#34-the-runtime-world), as data rather than as a base
 // class, for the same reason `SystemDesc` is: the scheduler holds a table it walks in registration
@@ -336,6 +348,10 @@ struct EntityRecord {
 // output indexes into it. So they get an `EntityHandle`, and it is valid for the call and no
 // longer. Handing them an `Id128` instead would put a hash lookup per entity per tier change in
 // front of information the caller already had, for a name nothing on this path needs.
+//
+// `dematerialize` is told why as well. A hook that only gives back what it held for the entity does
+// the same for both reasons and leaves the parameter unnamed; one whose state reaches past the
+// entity — a body others rest on — reads it.
 struct MaterializationHooks {
   const char* name = nullptr;
   void* context = nullptr;
@@ -343,7 +359,7 @@ struct MaterializationHooks {
   EntityHandle (*materialize)(void* context, const EntityRecord& record, u8 tier) = nullptr;
   void (*promote)(void* context, EntityHandle entity, u8 from, u8 to) = nullptr;
   void (*demote)(void* context, EntityHandle entity, u8 from, u8 to) = nullptr;
-  void (*dematerialize)(void* context, EntityHandle entity) = nullptr;
+  void (*dematerialize)(void* context, EntityHandle entity, LeaveReason reason) = nullptr;
 };
 
 struct TileState {
@@ -499,7 +515,9 @@ class SimScheduler {
   // attached state to an entity lets go of it before the hook that created the entity destroys it.
   // Walked forwards, the entity store's hook would delete the entity first and every later hook
   // would be handed a handle that names nothing — and leak whatever it held for it.
-  void dematerialize(std::span<const EntityHandle> entities);
+  // `reason` is one for all of `entities` and reaches every hook as it is given. It has no default:
+  // the scheduler cannot tell the two apart, and a caller that did not say would be guessed for.
+  void dematerialize(std::span<const EntityHandle> entities, LeaveReason reason);
 
   // --- tile reconciliation -------------------------------------------------------------------
 

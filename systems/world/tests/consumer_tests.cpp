@@ -48,6 +48,8 @@ struct FakeWorld {
   u64 next = 1;
   u32 promotions = 0;
   u32 resolved_from_store = 0;
+  u32 removed = 0;   // let go as gone
+  u32 unloaded = 0;  // let go as not simulated any more
 
   static sim::EntityHandle materialize(void* c, const sim::EntityRecord& record, u8) {
     auto* self = static_cast<FakeWorld*>(c);
@@ -66,8 +68,9 @@ struct FakeWorld {
   static void promote(void* c, sim::EntityHandle, u8, u8) {
     ++static_cast<FakeWorld*>(c)->promotions;
   }
-  static void dematerialize(void* c, sim::EntityHandle handle) {
+  static void dematerialize(void* c, sim::EntityHandle handle, sim::LeaveReason reason) {
     auto* self = static_cast<FakeWorld*>(c);
+    ++(reason == sim::LeaveReason::Removed ? self->removed : self->unloaded);
     const auto it = self->by_handle.find(handle.value);
     if (it == self->by_handle.end()) return;
     self->entities.erase(it->second);
@@ -215,6 +218,9 @@ TEST_CASE(
   world.update(at(1000.0f, 1000.0f), scheduler.tick().value);
   CHECK(fake.entities.empty());
   CHECK(driver.live() == 0);
+  // Both are still where they were, and the hooks were told so.
+  CHECK(fake.unloaded == 2);
+  CHECK(fake.removed == 0);
   Vector<TileRow> rows;
   bool has_snapshot = false;
   store::SnapshotInfo info;
@@ -342,6 +348,8 @@ TEST_CASE("world consumers: a record the world moved follows its tile, or goes w
   CHECK(driver.holds(id_of(1)));
   CHECK_FALSE(driver.holds(id_of(2)));
   CHECK(fake.entities.count(id_of(2)) == 0);
+  CHECK(fake.unloaded == 1);  // it is where the world put it, and nobody simulates it there
+  CHECK(fake.removed == 0);
   Vector<Id128> held;
   driver.held(sim::MaterializeScope::of_tile({-1, 0}), held);
   REQUIRE(held.size() == 1);
@@ -714,6 +722,10 @@ TEST_CASE(
   rig.world.update(at(1000.0f, 1000.0f), 5);
   CHECK(rig.store_tiles.stats().erased == 1);
   CHECK(rig.store_tiles.stats().failures == 0);
+  // The two deleted went as gone, though it was their tile that took them; the third, and all three
+  // of the first going, as not simulated any more.
+  CHECK(rig.fake.removed == 2);
+  CHECK(rig.fake.unloaded == 4);
   rows = rig.stored(0, 0);
   REQUIRE(rows.size() == 1);
   CHECK(rows[0] == id_of(1));
