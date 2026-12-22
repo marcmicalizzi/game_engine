@@ -435,8 +435,15 @@ Outcome solve(const System& system, const Limits& limits) {
   // tolerance is read once a cycle and costs no pass of its own. **A residual that is not finite
   // ends the solve as diverged**: the cycle is no proven contraction among buildings (the grounding
   // page), and one grown past what a coarser level's f32 holds comes back as an infinity or a NaN.
+  // **So does a solve that meets its ceiling with a residual over the first one it read**: a growth
+  // too slow for that overflow is still no answer. Over and not equal: a ceiling met at the first
+  // read has that read for both, and a field with nothing to take away has 0 for both. No margin:
+  // one would hand on a field known to be worse than it was after two sweeps.
   const f64 k_endless = std::numeric_limits<f64>::infinity();
-  f64 before = 0.0;
+  f64 first = 0.0, before = 0.0;
+  const auto at_ceiling = [&first](f64 last) {
+    return last > first ? End::diverged : End::ceiling;
+  };
   while (out.sweeps < limits.max_sweeps) {
     if (stopped()) return out;
     out.cell_sweeps += smooth(fine, g, pivot, carry);
@@ -446,13 +453,19 @@ Outcome solve(const System& system, const Limits& limits) {
       out.end = End::diverged;
       return out;
     }
-    if (out.cycles > 0) out.last_factor = worst / before;  // `before` was over the tolerance
+    if (out.cycles > 0)
+      out.last_factor = before > 0.0 ? worst / before : 0.0;
+    else
+      first = worst;
     before = worst;
     if (0.5 * worst * system.cell_m < limits.tolerance) {
       out.end = End::converged;
       return out;
     }
-    if (out.sweeps >= limits.max_sweeps) return out;
+    if (out.sweeps >= limits.max_sweeps) {
+      out.end = at_ceiling(worst);
+      return out;
+    }
     for (u32 n = 0; n + 1u < count; ++n) {
       if (stopped()) return out;
       smooth_level(n);
@@ -471,9 +484,9 @@ Outcome solve(const System& system, const Limits& limits) {
     out.sweeps += k_sweeps;
     ++out.cycles;
   }
-  // The ceiling came after a cycle whose residual nothing has read: one more pass, only here.
-  if (out.sweeps > 0 && restrict_residual(fine, g, levels[0]) == k_endless)
-    out.end = End::diverged;
+  // The ceiling came after a cycle whose residual nothing has read: one more pass, only here (an
+  // infinity is over any first one).
+  if (out.sweeps > 0) out.end = at_ceiling(restrict_residual(fine, g, levels[0]));
   return out;
 }
 

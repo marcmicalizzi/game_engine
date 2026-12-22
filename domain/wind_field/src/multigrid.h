@@ -54,7 +54,9 @@ struct Limits {
   const void* stop_context = nullptr;
 };
 
-/// `diverged`: a residual was not a finite number, so `lambda` is no answer and none is to be read.
+/// `diverged`: a residual was not a finite number, or the largest one at the ceiling was over the
+/// first one read (after two sweeps), so `lambda` is no answer and none is to be read. `ceiling`:
+/// out of sweeps, the residual no larger than that first one.
 enum class End : u8 { converged, ceiling, stopped, diverged };
 
 struct Outcome {

@@ -324,13 +324,61 @@ TEST_CASE("wind_field: a multigrid build takes grids of any shape, the open fiel
   const Block block;
   BlockDesc d = block.desc(48, 30, 48);
   d.multigrid = true;
-  d.max_iterations = 4;
-  BlockField capped;
-  REQUIRE(build_block_field(d, capped));
-  CHECK(capped.iterations == 4u);
-  CHECK(capped.cycles == 1u);
-  CHECK(capped.divergence_after > d.tolerance);
-  CHECK(capped.divergence_after < capped.divergence_before);
+  // Out of sweeps and still shrinking is a field, by either way out of the solve: after a whole
+  // cycle (4), and after the next one's first smoothing (6).
+  for (const u32 ceiling : {4u, 6u}) {
+    INFO("a ceiling of ", ceiling);
+    d.max_iterations = ceiling;
+    BlockField capped;
+    REQUIRE(build_block_field(d, capped));
+    CHECK(capped.iterations == ceiling);
+    CHECK(capped.cycles == 1u);
+    CHECK(capped.divergence_after > d.tolerance);
+    CHECK(capped.divergence_after < capped.divergence_before);
+  }
+}
+
+// **At the ceiling, a residual over the first one read is a divergence, and one under it is not**
+// (wind_field.md, "The solve by multigrid"). Two cells side by side whose factor is known by hand:
+// each reads the other through a coupling of 1 and its mask opens its top alone, a weight of `top`,
+// so with p = 1 / top a sweep multiplies the error by p^2 and a cycle by p^7 (p + (p^2 - 1) / 2).
+// (A mask no build makes, the rule `multigrid::System` states broken on purpose: it is what gives a
+// growth of a chosen size.) At 0.999 that is 1.009 a cycle, 2.5 times in a hundred cycles and
+// nowhere near an infinity; at 2 the error shrinks. Each by both ways out: 4 n sweeps end on the
+// last look, 4 n + 2 on the loop's own read. `build_block_field` refuses the one answer and keeps
+// the other: the case below, and the ceiling's above.
+TEST_CASE("wind_field: a multigrid that grows slowly to its ceiling has diverged") {
+  const auto end_of = [](f64 top, f64 divergence, u32 max_sweeps) {
+    const multigrid::Layout at = multigrid::layout_of(2, 1, 1);
+    Vector<u8> faces;
+    Vector<f64> div0, lambda;
+    faces.resize(at.entries, u8{0});
+    div0.resize(at.entries, 0.0);
+    lambda.resize(at.entries, 0.0);
+    for (u32 i = 0; i < at.nx; ++i) {
+      faces[at.origin + i] = u8{8};  // the top (bit 3)
+      div0[at.origin + i] = divergence;
+    }
+    multigrid::System system;
+    system.at = at;
+    system.cx = 1.0;
+    system.cy = top;
+    system.cell_m = 1.0;
+    system.faces = faces.data();
+    system.div0 = div0.data();
+    system.lambda = lambda.data();
+    multigrid::Limits limits;
+    limits.tolerance = 0.0;  // never met, so every solve here goes to its ceiling
+    limits.max_sweeps = max_sweeps;
+    return multigrid::solve(system, limits).end;
+  };
+  CHECK(end_of(0.999, 0.1, 400) == multigrid::End::diverged);
+  CHECK(end_of(0.999, 0.1, 402) == multigrid::End::diverged);
+  CHECK(end_of(2.0, 0.1, 4) == multigrid::End::ceiling);
+  CHECK(end_of(2.0, 0.1, 6) == multigrid::End::ceiling);
+  // The first read is the last one too, and a field with nothing to take away: neither has grown.
+  CHECK(end_of(0.999, 0.1, 2) == multigrid::End::ceiling);
+  CHECK(end_of(2.0, 0.0, 400) == multigrid::End::ceiling);
 }
 
 // **A solve that diverges says so** (wind_field.md, "The solve by multigrid"), and is never handed

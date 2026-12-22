@@ -235,7 +235,8 @@ f64 free_profile(const BlockField& field, f64 y_m) noexcept;
 /// (fitted) nor inside (0, 2), or a sector past the sixteen. The desc is validated, never asserted:
 /// W215 feeds it a scene's data.
 /// Also false for a stop asked ("the build was stopped") and for a multigrid whose residual was not
-/// a finite number ("the multigrid solve diverged"): `field` then holds no answer.
+/// a finite number, or was larger at the ceiling on its sweeps than when it was first read ("the
+/// multigrid solve diverged"): `field` then holds no answer.
 bool build_block_field(const BlockDesc& desc, BlockField& field, std::string* error = nullptr);
 
 /// The bytes a build of this grid holds at its peak, counted from its arrays: the field's own and
