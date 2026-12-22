@@ -42,8 +42,10 @@
 //
 // Determinism. The output is a function of the mesh, the images and the options: xatlas is built
 // single-threaded (cmake/EngineAtlas.cmake), the materials' charting and packing run as jobs whose
-// results are merged in material order, and the rebake's rows are independent pure functions of
-// the source image and the triangles. A `pool` of any size, or none, gives the same bytes.
+// results are merged in material order, the conformal solves inside a material's charting are a job
+// a connected piece where no two pieces hold one vertex and run in the pieces' order where two do,
+// and the rebake's rows are independent pure functions of the source image and the triangles. A
+// `pool` of any size, or none, gives the same bytes.
 
 #include <core/base/types.h>
 #include <core/containers/vector.h>
@@ -140,8 +142,23 @@ struct RepackedMaterial {
   u32 proxy_triangles = 0;      // what the proxy simplified to; 0 when charted directly
   u32 proxy_charts = 0;         // the proxy's charts a triangle could land on
   u32 folded_triangles = 0;     // triangles whose new UVs wind against their chart's
+  u32 pieces = 0;               // connected pieces parameterized again; 0 when charted directly
+  u32 largest_piece = 0;        // triangles of the largest
+  // Times a piece held a vertex an earlier piece holds. Not 0: this material's pieces were solved
+  // one after the other, whatever the pool (atlas.md, "Where the time goes").
+  u32 shared_vertices = 0;
   f64 chart_ms = 0.0;           // charting and parameterization (the proxy's included)
   f64 pack_ms = 0.0;            // every packing, together
+  // What `chart_ms` went on when the charts were cut on a proxy, wall clock, one after the other;
+  // the rest of it is xatlas taking the charts in for the packing. All zero when charted directly.
+  f64 proxy_ms = 0.0;      // simplifying the mesh, and xatlas on the proxy
+  f64 transfer_ms = 0.0;   // the proxy's charts carried onto every triangle and point
+  f64 conformal_ms = 0.0;  // the pieces' least-squares conformal solves
+  // The solves themselves: every piece's time summed, over all the threads that took one, and the
+  // longest one's, which is the least `conformal_ms` can come to on any pool. A pool shared with
+  // other work can lengthen `conformal_ms`: the wait at its end may run another material's job.
+  f64 conformal_work_ms = 0.0;
+  f64 conformal_longest_ms = 0.0;
 };
 
 struct RebakedImage {
