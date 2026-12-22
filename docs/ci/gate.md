@@ -273,7 +273,9 @@ listener check, budgets' busy runs, weaker card | after wave two | the same
   error itself is printed last, after the wait. A gate that stops elsewhere, one without the switch, and
   one whose own process is ended from outside say nothing, and what they had started runs out by itself;
   with the switch that can be a suite while the builds are still going. The ids are in the console's
-  `SUITE <preset> started (<id>)` lines.
+  `SUITE <preset> started (<id>)` lines. **With the switch or without, a gate stopped by Ctrl+C can
+  exit 0**, which is what PowerShell documents for a script run with `-File`: a gate is green by its
+  verdict file, and a stopped one has written none.
 
 ## A follow-up that completes a verdict
 
@@ -1007,11 +1009,13 @@ after-gate run, and the whole part took 653 s on 2026-11-30 with eight rows buil
 its mend added three (a busy end flight that waits for a held Linux leg, a red from a failed run
 and the gate of the same bytes that flies it again). With neither, the file runs both. The wave case proves
 side by side with a barrier, not a clock: each wave-one stand-in ends only once all three have
-started. `-EarlySuites` has six gate runs of its own (T400), its order proved the same way: a stand-in
+started. `-EarlySuites` has seven gate runs of its own (T400), its order proved the same way: a stand-in
 build ends only once the suite of the preset built before it has started, and in the case of a later
 build's failure `msvc-debug`'s suite ends only once `msvc-minimal`'s third attempt has failed. One gives
 a suite's settle time as half a second and waits it twice, to hold that the memory check comes after
-it. Every other scenario runs without the switch, unchanged by it, and holds the old order. **The barrier waits on that condition and on no deadline** (T245): until batch 83 it gave
+it. Another completes a verdict the switch wrote (`-Completes`). Every other scenario runs without
+the switch, as it stood before it, and two cases over the green batch's run hold the old order: every
+build before any suite, the console's markers in sequence and the verdict's fields by name. **The barrier waits on that condition and on no deadline** (T245): until batch 83 it gave
 up after 60 s and logged `barrier-timeout`, which failed the wave case once in 55 runs beside a
 Linux container build and never alone, so the case had a clock in it after all. Now a gate that
 ran wave one a suite at a time would leave its first suite at the barrier for good, the gate

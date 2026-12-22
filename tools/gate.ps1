@@ -230,8 +230,8 @@ if ($fold) {
 }
 $red = New-Object System.Collections.Generic.List[string]
 $keptLogs = New-Object System.Collections.Generic.List[object]   # @{ Preset; Path } in the order written
-# Whether this run takes the new order (T400): everything the switch changes, below, asks this and
-# nothing else. A reach is counted in all three builds before any suite starts (T271), so a follow-up
+# Whether this run takes the new order (T400): everything the switch changes, below, asks this; only
+# the console line that says what the switch does here asks the switch itself. A reach is counted in all three builds before any suite starts (T271), so a follow-up
 # keeps the old order; one that completes a verdict runs no suite.
 $early = $EarlySuites -and -not $Reach -and -not $fold
 if ($early) {

@@ -1238,6 +1238,20 @@ foreach ($e in 'flora', 'tools.lint', 'renderer.1@gpu;config_invariant', 'engine
       @($g.Verdict.suites.PSObject.Properties | Where-Object { (& $names $_.Value) -ne 'ok,filter,tests,exits,logs,reruns,rerun_logs,failed,gave_up,incomplete' }).Count -eq 0 -and
       @($g.Verdict.steps.builds.PSObject.Properties | Where-Object { (& $names $_.Value) -ne 'ok,configure,attempts,passed_on_retry' }).Count -eq 0
   } { $g.Calls; $g.Verdict.steps.builds, $g.Verdict.suites | ConvertTo-Json -Depth 4 }
+  # The old order itself, over the same run: the console's markers in sequence and the verdict's fields
+  # by name and place. Both lists are read from the script as it stood before the switch.
+  $mark = '(?m)^(server leg started|linux leg started|waiting for the linux leg|(?:DOCS|LINT|BUDGETS|LISTENERS) exit|OCCUPANCY done|BUILD \S+ OK|SUITE \S+ OK|RERUN \S+ \S+ alone|WAVE \d (?:start|end)|WEAKER CARD (?:start|end)|---- integrity|GATE \S+ exit \d)'
+  $said = @([regex]::Matches($g.Out, $mark) | ForEach-Object { $_.Groups[1].Value })
+  Test-That 'without -EarlySuites the console''s markers and the verdict''s fields are the old order''s, in their old sequence (T400)' {
+    ($said -join ',') -eq (@('server leg started', 'DOCS exit', 'LINT exit', 'BUILD msvc-release OK', 'BUDGETS exit', 'OCCUPANCY done', 'linux leg started',
+        'BUILD msvc-debug OK', 'BUILD msvc-minimal OK', 'BUILD msvc-no-ecs OK',
+        'WAVE 1 start', 'RERUN msvc-debug engine_view.3 alone', 'SUITE msvc-debug OK', 'SUITE msvc-minimal OK', 'RERUN msvc-no-ecs engine_editor alone', 'SUITE msvc-no-ecs OK', 'WAVE 1 end',
+        'WAVE 2 start', 'SUITE msvc-release OK', 'WAVE 2 end', 'LISTENERS exit', 'WEAKER CARD start', 'SUITE msvc-debug OK', 'WEAKER CARD end',
+        'waiting for the linux leg', '---- integrity', 'GATE batchA exit 0') -join ',') -and
+      (@($g.Verdict.PSObject.Properties | ForEach-Object { $_.Name }) -join ',') -eq ('batch,tip,reach,skip,started,green,steps,suites,no_verdict,litter,tree_changed,retried_builds,' +
+        'memory_wait_timeouts,states,sources,inconclusive,budgets,occupancy,line,weaker_card,linux,integrity,server,red,ended') -and
+      (@($g.Verdict.steps.PSObject.Properties | ForEach-Object { $_.Name }) -join ',') -eq 'docs,lint,budgets,builds,listeners'
+  } { $said -join ','; @($g.Verdict.PSObject.Properties | ForEach-Object { $_.Name }) -join ',' }
   # The order of starts with the switch. That a suite starts beside the later builds is held by the
   # builds, each of which waits for the suite before it (a gate that built everything first would hang,
   # as at the barrier); that none starts before its own build is read from the calls, which the gate
@@ -1285,6 +1299,17 @@ foreach ($e in 'flora', 'tools.lint', 'renderer.1@gpu;config_invariant', 'engine
         [IO.File]::ReadAllText($gateScript) -match '\[double\]\$SuiteSettleSeconds = 120,'
     } { $ae.Verdict.memory_checks | ConvertTo-Json -Depth 3 }
   }
+  # A follow-up that completes a verdict this order wrote (the one above skipped every earned step),
+  # itself given the switch: it runs no suite, so nothing of the switch's is done or written, and the
+  # earlier verdict's own fields are folded with their records.
+  $ce = Invoke-Gate 'batchCE' @{ budgets = 0 } @('-EarlySuites', '-Skip', 'linux,listeners,weaker-card', '-Completes', (Join-Path $ae.Logs 'batchAE-gate.verdict.json'))
+  Test-That 'a verdict -EarlySuites wrote is completed as any other, and with -Completes the switch changes nothing and says so (T220, T400)' {
+    $ce.Code -eq 0 -and $ce.Verdict.green -and $ce.Out -match '-EarlySuites changes nothing here: -Completes runs no suite' -and
+      ($ce.Calls -match 'dev (docs|lint|test)|dev build -Preset (?!msvc-release)').Count -eq 0 -and ($ce.Calls -match 'frame-budget').Count -eq 1 -and
+      $ce.Verdict.states.suites -eq 'green' -and $ce.Verdict.states.budgets -eq 'green' -and
+      $ce.Verdict.suites.'msvc-debug'.started -eq $ae.Verdict.suites.'msvc-debug'.started -and
+      -not $ce.Verdict.PSObject.Properties['memory_checks'] -and -not $ce.Verdict.steps.follow_up_build.PSObject.Properties['ended']
+  } { $ce.Out; $ce.Calls }
   # The split line with the switch: each preset's halves are listed from its own build tree as it is
   # done, so a first half too starts beside the build after it, and the device half waits for wave two.
   $splitEarly = $split.Clone(); $splitEarly['build-waits'] = $nextWaits
