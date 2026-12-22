@@ -907,7 +907,8 @@ TEST_CASE("shell region: the solver takes it, and it settles on its held inner f
 
 // A bone is data until the soft body can follow one (roadmap C56, stage A1). Fails when the region
 // tied to a bone differs from the one tied to the world in anything but the attachment's target, or
-// when the solver takes a bone it cannot move with and holds the face in the air instead.
+// when the solver takes a bone it cannot move with and holds the face in the air instead. The day
+// the anchor lands this case is changed on purpose, with it, and not taken out.
 TEST_CASE("shell region: a bone is recorded, and the soft body refuses it by name for now") {
   const Patch patch = cylinder_patch();
   TissueFile bone = build(patch, options_for(0.010, TargetKind::Bone));

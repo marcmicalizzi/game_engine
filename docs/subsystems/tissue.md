@@ -583,9 +583,13 @@ chosen, and there is no tetrahedron to begin with. Under the rule the lowest-num
 two diagonals and the highest-numbered none, whatever the numbers are, so neither cyclic choice can
 occur. With the corners in rising order l < m < h, outer A and inner B, the cells are
 (A_l, A_m, A_h, B_h), (A_l, A_m, B_m, B_h) and (A_l, B_l, B_m, B_h). The argument is the proof and
-the test repeats it by exhaustion over all eight choices; no publication is cited because none was
-read for it. (`src/body.cpp`'s `prism` makes the same three cells in the order its corners arrive,
-which is right for a cutter that measures a volume and never shares a side.)
+the test repeats it by exhaustion over all eight choices; no publication was read for it. With the
+inner nodes numbered after the outer ones, it is believed to be the lowest-numbered-vertex rule of
+Dompierre, Labbé, Vallet and Camarero, "How to Subdivide Pyramids, Prisms, and Hexahedra into
+Tetrahedra" (8th International Meshing Roundtable, 1999, pages 195–204), **not read for this work**:
+the bibliographic record was checked on 2026-12-22 and that the rules match is from memory, so the
+proof here stands alone. (`src/body.cpp`'s `prism` makes the same three cells in the order its
+corners arrive, which is right for a cutter that measures a volume and never shares a side.)
 
 **A thickness has no default**, and neither do the moduli. Each would be a number standing for
 something real, and the module has no source for one; a zero is refused rather than filled in.
@@ -598,17 +602,17 @@ have; a value that is not finite, or a thickness that puts an inner node past wh
 normal more than 10⁻⁴ from unit length, because its length scales the thickness; a triangle without
 area; an edge with three triangles; two triangles that run an edge the same way; a vertex where the
 patch touches itself; a vertex in no triangle; a patch in pieces, closed, or with a hole (a second
-boundary loop, so a sleeve right round a limb is refused too); a normal that points behind one of
-its triangles; and **an inverted cell**. The last is what a thickness past the radius of curvature
-makes: the inner face folds through itself, and the refusal names the first such cell, its triangle
-and its volume. "Nothing" is refused with "negative": a cell no larger than the rounding of its own
-f32 positions could make it (a third of its faces' area times 2⁻²¹ of its prism's largest
-coordinate) has a sign the data cannot vouch for. The 2⁻²¹ is over three roundings of an inner node,
-its own, its outer twin's and its normal's: 4√3 · 2⁻²⁴ at most. The sentence says which it was,
-because a layer too thin for its coordinates is refused here too and has folded nothing: 10⁻⁸ m
-under an 80 mm triangle is a positive volume, and one the positions cannot tell from none. The check
-is a cell at a time, so two far parts of a patch whose inner faces meet across a gap — the two sides
-of a crease — are not looked for.
+boundary loop, so a sleeve right round a limb is refused too, until roadmap C73); a normal that
+points behind one of its triangles; and **an inverted cell**. The last is what a thickness past the
+radius of curvature makes: the inner face folds through itself, and the refusal names the first such
+cell, its triangle and its volume. "Nothing" is refused with "negative": a cell no larger than the
+rounding of its own f32 positions could make it (a third of its faces' area times 2⁻²¹ of its
+prism's largest coordinate) has a sign the data cannot vouch for. The 2⁻²¹ is over three roundings
+of an inner node, its own, its outer twin's and its normal's: 4√3 · 2⁻²⁴ at most. The sentence says
+which it was, because a layer too thin for its coordinates is refused here too and has folded
+nothing: 10⁻⁸ m under an 80 mm triangle is a positive volume, and one the positions cannot tell from
+none. The check is a cell at a time, so two far parts of a patch whose inner faces meet across a gap
+— the two sides of a crease — are not looked for.
 
 **Over the budget is not a refusal.** A shell has two nodes a vertex, so ADR-0029's 256 are a patch of
 128 vertices and a hero's 800 one of 400; `region.cage_size` says so of a bigger one, as it does of
