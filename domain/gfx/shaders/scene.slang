@@ -76,7 +76,7 @@ struct InstanceDesc {
   // one, and a float plus zero is exact, so the rigid arithmetic is unchanged.
   float bounds_padding;
   uint terrain;  // 1 + this instance's terrain level in the frame's TerrainLevelDesc table, or 0
-  uint band;     // the hand-off band (below): from cm in the low half, to cm in the high; 0 none
+  uint band;     // the hand-off band (below), or with no role the instance's tint (R261); 0 none
 };
 // InstanceDesc::flags bit 1 (gfx::k_instance_uv_from_corner; bit 0, k_instance_uniform_scale, is
 // below with the cull's constants): a terrain tile whose UVs are measured from its corner, which
@@ -508,6 +508,13 @@ static const uint k_band_width_mask = 0x3ffu;
 static const uint k_band_edge = 1u << 10;
 static const uint k_band_thin_shift = 11u;
 static const uint k_band_thin_mask = 31u << 11;
+// The bits an instance with **no hand-off role** holds its tint in (gfx::k_band_tint_mask, R261):
+// red's code in 16-23, green's in 24-31, blue's in 0-7; 0 for none, and for one with a role, whose
+// bits are its distances. material.slang's `tinted_material_of` turns the code into the factor.
+static const uint k_band_tint_mask = 0xffff00ffu;
+uint instance_tint_code(InstanceDesc instance) {
+  return (instance.flags & k_instance_handoff_mask) != 0u ? 0u : instance.band & k_band_tint_mask;
+}
 float handoff_from(InstanceDesc instance) {
   return float((instance.band >> 16) - 2u * (instance.band & k_band_width_mask)) * 0.01;
 }

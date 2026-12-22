@@ -1025,7 +1025,8 @@ TEST_CASE("content classes at load: a container is decided by the bytes the load
 }
 
 // The raise is two bytes in what was `SceneInstance`'s padding: the struct without it, laid out the
-// same way, is as large, so an instance that raises nothing pays nothing.
+// same way, is as large, so an instance that raises nothing pays nothing. Measured up to the tint
+// (R261), which came when the padding was spent and is the struct's own eight bytes behind it.
 TEST_CASE("content classes at load: the raise costs an instance no bytes") {
   // Offsets taken from an object, not `offsetof`, which a type holding a `std::string` may not ask.
   const SceneInstance instance{};
@@ -1040,7 +1041,8 @@ TEST_CASE("content classes at load: the raise costs an instance no bytes") {
       round_up(slope_without + sizeof(scene_gen::GroundSlope), alignof(SceneInstance));
   CHECK(at(&instance.content_classes) > at(&instance.grounded));
   CHECK(at(&instance.content_classes) < at(&instance.slope));
-  CHECK(sizeof(SceneInstance) == size_without);
+  CHECK(at(&instance.tint) == size_without);
+  CHECK(sizeof(SceneInstance) == size_without + 8u);
 }
 
 TEST_CASE("content classes at load: the proxy box is a closed box at the bounds it is given") {

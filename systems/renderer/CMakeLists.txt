@@ -94,6 +94,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/coverage_census_tests.cpp
                     # R236: a material mapped by its surface's own facing.
                     tests/projected_material_tests.cpp
+                    # R261: an instance's tint, in every reader of a surface's colour.
+                    tests/instance_tint_tests.cpp
                     tests/dynamic_instances_tests.cpp tests/fire_tests.cpp tests/lamp_tests.cpp
                     # R389: a lamp's photometric web, read, carried and drawn.
                     tests/lamp_web_tests.cpp

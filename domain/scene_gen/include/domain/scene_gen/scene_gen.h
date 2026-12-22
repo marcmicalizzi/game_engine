@@ -298,6 +298,11 @@ struct Placement {
   // meets the ground without the blades leaning further. Zero for every other placement, which is
   // then drawn as it always was. It took the struct from 64 bytes to 72: it had no padding left.
   GroundSlope lift{};
+  // **Its tint** (R261; renderer.md, "An instance's tint"): the factor on its material's base
+  // colour as the renderer's record carries it (`gfx::pack_instance_tint`), 0 for none. The
+  // `authored` generator's, from its instance's `Instance.tint`; every other generator leaves it 0.
+  // In the four bytes of padding `lift` left at the struct's end, so it is 72 bytes still.
+  u32 tint = 0;
   // The rotation and scale as a transform with no translation: what a reader turns the mesh's fit
   // by, in float32 at the size of the mesh, before it adds `position` in f64.
   Transform3 turn() const noexcept { return Transform3{Vec3{}, rotation, scale}; }

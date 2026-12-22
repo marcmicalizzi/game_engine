@@ -1595,6 +1595,8 @@ bool expand_placements(const scene::Scene& file, const std::string& path, const 
       instance.origin = p.position;
       instance.handoff = p.handoff;  // the near and far forms' hand-off (G136)
       instance.lift = p.lift;        // its base on ground past its tilt cap (G301)
+      instance.tint = p.tint;        // R261
+      out.tinted = out.tinted || p.tint != 0;
       // A generator's placement stands on `context.ground`: the load seats it (G201 stage 2).
       instance.grounded = true;
       out.instances.push_back(instance);
@@ -2285,6 +2287,7 @@ bool stream_authored(SceneDesc& resolved, Vector<SourceMesh>& sources,
   Vector<std::pair<u64, u64>> tile_pairs;  // (tile key, pairs), sorted afterwards
   tile_pairs.reserve(taken);
   set.instances.reserve(taken);
+  if (resolved.tinted) set.tints.reserve(taken);  // R261: beside the instances, or not at all
   // The whole read's index to the loaded one (`SceneData::loaded_of_read`), the tail's none.
   out.loaded_of_read.assign(resolved.instances.size(), k_not_loaded);
   for (u32 i = 0; i < resolved.instances.size(); ++i) {
@@ -2308,6 +2311,8 @@ bool stream_authored(SceneDesc& resolved, Vector<SourceMesh>& sources,
     a.scale = instance.transform.scale;
     a.id = i - first + 1;
     set.instances.push_back(a);
+    if (!check_instance_tint(resolved.tinted, instance, &error)) return false;
+    if (resolved.tinted) set.tints.push_back(instance.tint);
     const u64 pairs = dags[instance.mesh].mesh.clusters.size();
     stats.whole_pairs += pairs;
     const i64 tx = static_cast<i64>(std::floor(a.translation.x / static_cast<f64>(tile)));
@@ -3504,6 +3509,20 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
         }
       }
     }
+    // A tint (Instance version 6; R261): a factor on the material's base colour, linear, refused
+    // outside [0, 1] (a NaN included) rather than clamped, so a file draws what it says.
+    if (entry.tint.has_value()) {
+      const Vec3 t = *entry.tint;
+      const auto factor = [](f32 v) { return v >= 0.0f && v <= 1.0f; };
+      if (!factor(t.x) || !factor(t.y) || !factor(t.z)) {
+        error = path + ": instance " + std::to_string(i) + ": tint (" + std::to_string(t.x) + ", " +
+                std::to_string(t.y) + ", " + std::to_string(t.z) +
+                ") is not three factors in [0, 1]";
+        return false;
+      }
+      instance.tint = gfx::pack_instance_tint(t);
+      out.tinted = out.tinted || instance.tint != 0;
+    }
     out.instances.push_back(instance);
   }
   // Scatters, expanded here from their seeds, so the renderer sees plain instances and two
@@ -4181,6 +4200,8 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
     // which clips this instance will play.
     instance.bounds_padding = source.bounds_padding;
     apply_handoff(instance, source.handoff, handoff_band);
+    if (!check_instance_tint(resolved.tinted, source, &error)) return false;
+    if (source.tint != 0) gfx::set_instance_tint(instance, source.tint);  // R261
     pair_count += out.parts[source.mesh].cluster_count;
     // An instance may only be skinned by a mesh that carries a binding stream, and never by more
     // joints than that stream's palette: a binding names a palette slot with one byte, so a
@@ -4226,6 +4247,7 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
   // Every body the scene's instances declare, the streamed ones' among them; none and the table is
   // empty, so a scene before `Instance` version 5 keeps nothing (W206).
   out.colliders = resolved.colliders;
+  out.tinted = resolved.tinted;  // R261: the file's word, which the early compile read too
   out.mesh_fit = std::move(fit_of_mesh);
   // What a tile's mesh is built with after the load: the load's own options (R142).
   out.mesh_options =
@@ -4323,6 +4345,7 @@ bool make_instance(const SceneData& scene, const SceneInstance& source, u32 firs
     }
     return false;
   }
+  if (!check_instance_tint(scene.tinted, source, error)) return false;
   const Mat4 fit =
       source.mesh < scene.mesh_fit.size() ? scene.mesh_fit[source.mesh] : Mat4::identity();
   place_instance(source, fit, first_pair, out);
@@ -4342,7 +4365,22 @@ void place_instance(const SceneInstance& source, const Mat4& fit, u32 first_pair
   out.mesh = source.mesh;
   out.first_pair = first_pair;
   out.bounds_padding = source.bounds_padding;
-  if (source.handoff != 0) apply_handoff(out, source.handoff, sward_handoff_band_tunable());
+  if (source.handoff != 0) {
+    apply_handoff(out, source.handoff, sward_handoff_band_tunable());
+  } else if (source.tint != 0) {
+    gfx::set_instance_tint(out, source.tint);  // R261
+  }
+}
+
+bool check_instance_tint(bool tinted, const SceneInstance& source, std::string* error) {
+  if (source.tint == 0) return true;
+  if (tinted && source.handoff == 0) return true;
+  if (error != nullptr) {
+    *error = tinted ? "an instance with a hand-off takes no tint: the two share the record's bits"
+                    : "an instance has a tint in a scene made with none (SceneDesc::tinted), whose "
+                      "pipelines read no tint";
+  }
+  return false;
 }
 
 void apply_handoff(gfx::InstanceDesc& out, u8 handoff, u32 band) noexcept {

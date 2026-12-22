@@ -72,6 +72,7 @@ struct ResolveVariant {
   // R283: the diagnostic word (`resolve_diagnose_of`, which reads `direct` too).
   u32 diagnose = 0;
   gfx::Format color_format = gfx::Format::R8G8B8A8Unorm;
+  bool tint = false;  // an instance declares a tint (R261, `SceneDesc::tinted`): the file's to say
   bool operator==(const ResolveVariant&) const noexcept = default;
 };
 
@@ -279,6 +280,7 @@ struct ResolveKey {
   u32 diagnose = 0;         // R283's word (`gfx::k_spec_resolve_diagnose`)
   bool wet_reach = false;   // R330's: the scene holds the table its pipeline reads
   bool water_reflect_pass = false;  // R380's: it reads the reflection a pass before it left
+  bool tint = false;                // R261's (`gfx::k_spec_scene_tint`)
   bool operator==(const ResolveKey&) const noexcept = default;
 };
 

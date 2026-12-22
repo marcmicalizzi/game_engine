@@ -2393,7 +2393,7 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
                                params->terrain_uv_per_mm);
   if (params->mode == 5) return float4(frac(surface_uv), 0.0, 1.0);
 
-  ResolveMaterial material = material_of(geo, instance, entry.y);
+  ResolveMaterial material = tinted_material_of(geo, instance, entry.y);  // R261
   // R287: a class's own pipeline takes the flags its exit proved (`classify_pixel_facts`'s order:
   // water first, then the layered ground, the alpha-tested, the deformed and the rest; the wet class
   // is any of the four that is not water), so every branch that asks them is decided at the compile.

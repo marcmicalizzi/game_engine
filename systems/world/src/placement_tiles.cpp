@@ -679,6 +679,7 @@ bool PlacementTiles::generate(TileCoord tile, u8 ring, u32 entries, bool for_que
       instance.origin = p.position;
       instance.handoff = p.handoff;  // the near and far forms' hand-off (G136)
       instance.lift = p.lift;        // its base on ground past its tilt cap (G301)
+      instance.tint = p.tint;        // R261: an authored instance's, in every ring's form
       instance.grounded = true;
       // Seated by its footprint (G201 stage 2): a resident mesh with a seat, on the scene's ground,
       // by the function the load seats a whole read's with, so the two place it alike. By the

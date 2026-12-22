@@ -436,7 +436,7 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
     const float3 b = float3(1.0 - bary.x - bary.y, bary.x, bary.y);
     Surface s = surface_at(geo, instance, tri, b, origin);
 
-    const ResolveMaterial material = material_of(geo, instance, entry.y);
+    const ResolveMaterial material = tinted_material_of(geo, instance, entry.y);  // R261
     // A world tile's UVs are from its corner: the resolve's offset puts them back in the grid's frame.
     const float2 surface_uv =
         s.uv + terrain_uv_offset(instance, params->terrain_uv_x0_mm, params->terrain_uv_z0_mm,

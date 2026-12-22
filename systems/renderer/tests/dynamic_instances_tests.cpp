@@ -208,9 +208,11 @@ struct Rig {
   GpuScene scene;
   SceneRenderer renderer;
   std::string error;
+  bool tinted = false;  // the scene says an instance of it has a tint (R261)
 
   bool build(const gfx::Device& device, std::span<const SceneInstance> instances, bool dynamic,
              const RenderSettings& settings, u32 frames_in_flight = 2) {
+    data.tinted = tinted;
     if (!make_scene(instances, dynamic, data, error)) return false;
     resolve_settings(settings, device.features(), &data, resolved);
     if (!scene.create(device, data, resolved, &error)) return false;
@@ -618,6 +620,61 @@ TEST_CASE("dynamic instances: a tail added and removed between frames draws the 
   settings.raster = RasterMode::Vertex;
   settings.shadows = ShadowMode::Off;
   run_sequence(gpu.device, settings, "vertex, occlusion");
+}
+
+// A block handed over again with nothing changed but one instance's tint (R261) is written again,
+// by the instance's key, and draws what a scene loaded with the tint draws; handed back without it,
+// the first picture. A tail with a tint in a scene that declared none is refused by name.
+TEST_CASE("dynamic instances: a tail whose tint alone changed is drawn with it") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE(gpu.why);
+    return;
+  }
+  RenderSettings settings;
+  settings.shadows = ShadowMode::Off;
+  const Vector<SceneInstance> head = prefix();
+  const Vector<SceneInstance> plain = tile_a();
+  Vector<SceneInstance> coloured = tile_a();
+  coloured[5].tint = gfx::pack_instance_tint(Vec3{0.9f, 0.1f, 0.1f});  // the box nearest the eye
+  const auto hand = [](Rig& rig, const Vector<SceneInstance>& tail, std::string& error) {
+    return rig.renderer.set_dynamic_instances(
+        std::span<const SceneInstance>(tail.data(), tail.size()), &error);
+  };
+  std::string error;
+  Rig rig;
+  rig.tinted = true;
+  REQUIRE_MESSAGE(rig.build(gpu.device, std::span<const SceneInstance>(head.data(), head.size()),
+                            true, settings),
+                  rig.error);
+  CapturedFrame shot[3];
+  const Vector<SceneInstance>* tails[3] = {&plain, &coloured, &plain};
+  for (u32 s = 0; s < 3; ++s) {
+    REQUIRE_MESSAGE(hand(rig, *tails[s], error), error);
+    REQUIRE_MESSAGE(rig.renderer.capture(frame_at(k_eye), channels(), shot[s], &error), error);
+  }
+  const Vector<SceneInstance> whole = join({&head, &coloured});
+  Rig loaded;
+  loaded.tinted = true;
+  REQUIRE_MESSAGE(
+      loaded.build(gpu.device, std::span<const SceneInstance>(whole.data(), whole.size()), false,
+                   settings),
+      loaded.error);
+  CapturedFrame expected;
+  REQUIRE_MESSAGE(loaded.renderer.capture(frame_at(k_eye), channels(), expected, &error), error);
+  CHECK(compare(shot[1], expected).color == 0);
+  CHECK(compare(shot[1], shot[0]).color > 0);
+  CHECK(compare(shot[1], shot[0]).ids == 0);
+  CHECK(compare(shot[2], shot[0]).color == 0);
+
+  Rig undeclared;
+  REQUIRE_MESSAGE(
+      undeclared.build(gpu.device, std::span<const SceneInstance>(head.data(), head.size()), true,
+                       settings),
+      undeclared.error);
+  error.clear();
+  CHECK_FALSE(hand(undeclared, coloured, error));
+  CHECK_MESSAGE(error.find("SceneDesc::tinted") != std::string::npos, error);
 }
 
 TEST_CASE(

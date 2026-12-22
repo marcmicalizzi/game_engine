@@ -201,7 +201,7 @@ float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir, float base) {
   const float2 bary = query.CommittedTriangleBarycentrics();
   const Surface hit =
       surface_at(geo, instance, tri, float3(1.0 - bary.x - bary.y, bary.x, bary.y), origin);
-  const ResolveMaterial material = material_of(geo, instance, entry.y);
+  const ResolveMaterial material = tinted_material_of(geo, instance, entry.y);  // R261
   // R431: a grey surface in place of the ground's blend, the projection and the textures. The
   // material's record is still read above: its flags choose foliage, the crown and the specular
   // below, which are the lighting's. The grey is the declaration's own value, so no path can read

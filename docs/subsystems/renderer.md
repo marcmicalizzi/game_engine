@@ -1816,6 +1816,59 @@ cell, the mesh form one cell, and the world form with stochastic sampling too, b
 differ; two walls abutting across cells -1 and 0 in the world form against one wall over both, by the pixels that differ (0 of 113 664; the mesh form, which restarts at each origin, 36 851); an asymmetric ramp (red along the image's u, green up it) on a box's four walls and roof, rising to the picture's right and up it on each (about 29 rises to a fall, the falls the tiles' edges), which a transposed or mirrored plane fails; a mesh-form projection on a deforming mesh refused and the world's kept; and the scene file's and the file's words read with no device. In `far_tile_tests.cpp` the far tile's drop of the mesh form; in `world_eye_tests.cpp` the phase's mirror over 8 400 (cell, tile) pairs and the footprint's 3.32 levels at a scale of ten, on the card. **Not yet held by a case**: a normal map's tilt direction on each plane (no view shows the shading normal after the map; the ramp holds the frame's axes the map is read in), and the footprint's level as a reflection reads it against the resolve's pixel of the same scaled surface. The reference path tracer reads the projection alike: a fifth scene of `reference: at one bounce it converges to the resolve's picture`, the emissive plane projected, agrees with the resolve as the plain one does (FLIP mean 0.0014 both) and is held to differ from it. The numbers are on
 [the roadmap's row](../roadmap.md).
 
+### An instance's tint
+
+**An instance may colour its materials** (R261, 2026-12-22; the Toronto proof of concept's gap
+G-T67; written as text, not yet built). A scene placed a mesh with a transform alone, so a building
+whose stone is darker than its class's needed a material of its own, and a colour per building a
+material per building. `Instance.tint` (`engine.scene.Instance` version 6) is a **linear RGB factor,
+each channel in [0, 1], on the base colour factor** of every material the instance draws.
+
+- **What it multiplies.** The factor an imported material carries is the metallic-roughness model's
+  base colour factor ([assets](assets.md)), which the base colour's texture multiplies in linear
+  light, so a product has no order and the tint is one more factor of it. It is applied to the
+  material's row **as it is read**, before anything is made from the base colour: a metal's
+  reflectance, a pane's transmitted colour, a projected material's three planes and the stochastic
+  sampler's means (scaled by the tint's root, as they are kept) all follow. Roughness, metallic, the
+  normal and what the material gives off do not. **A tinted instance is the instance of a material
+  whose factor is the product**, and that sentence is what the cases hold. A water's row and a
+  layered ground's (`albedo` is not a base colour there) take none. It darkens and never brightens:
+  a material meant to be tinted is authored at the lightest it is wanted.
+- **Where it lives: the record's own spare bits.** `gfx::InstanceDesc` stays 96 bytes. Its last
+  word, `band`, holds [the hand-off's distances](#the-hand-off-by-distance) in bits 0-9 and 16-31,
+  which mean something only under a hand-off role; with no role they hold the tint
+  (`gfx::k_band_tint_mask`), red in 16-23, green in 24-31, blue in 0-7. Each byte is the
+  **complement** of the factor's square root, so zero bits are exactly 1 and an instance that
+  declares none is the record it was; the root spends eight bits where a dark colour's steps show.
+  Every reader already loads the record by the index it would find a tint with, so a tint costs no
+  memory on the card and no read. A table beside the instances would be four bytes each and a
+  dependent read a shaded pixel and a hit; a material row a colour would be 128 bytes for each
+  colour of each material, and would part neighbours that share a row today.
+- **One function reads it**, `tinted_material_of` (material.slang), in place of `material_of`
+  wherever a surface's colour is shaded: the resolve, a traced hit (reflections, what is behind a
+  pane), the bounce, the ray through water, a pane's tint, and the reference path tracer. What asks a
+  row for its flags alone keeps `material_of`.
+- **A scene with none pays nothing on the card.** The function is `material_of` unless
+  `gfx::k_spec_scene_tint` ([the constants](#a-shading-rate-by-region)) is given, and it is given
+  only where the scene says an instance has a tint: `SceneDesc::tinted`, set by the file's reader
+  and by a caller that tints an instance itself, and never by a walk over the instances. A tint in a
+  scene without the flag is refused by name, at the load and in a tail, since its pipelines would
+  draw it untinted. On the CPU every `SceneInstance` is eight bytes longer, tinted or not.
+- **Streamed worlds.** The `authored` set carries the codes beside its instances
+  ([authored](authored.md)), every ring's form draws its instance's, and a tail block whose tint
+  alone changed is written again (`GpuScene::InstanceKey`).
+- **Not tinted**: an instance with a hand-off role (refused; the sward's patches); the far forest's
+  merged tiles, which are one instance of many trees; the leaves a door makes of its house; scatters,
+  props and placement records, whose schemas have no field yet. A tint does not change while a scene
+  runs unless its tail block is handed over again.
+
+Held by `instance_tint_tests.cpp`: the code and the bits it shares; the constant given only with a
+tint; the file's field and its refusals; the loaded records alike but for the tinted one's word; and,
+on a device, the instance against the material of the product as the eye sees it, in a pane, in the
+bounce on the floor and through the reference, and a scene with no tint the same bytes with the
+constant given. A tail's in `dynamic_instances_tests.cpp`, a streamed set's in
+`authored_scene_tests.cpp` and `authored_tests.cpp`.
+
 ### Ground materials by place
 
 **A palette, per-tile selection and authored regions** (roadmap W72, 2026-10-24; the grounding:
@@ -5317,6 +5370,11 @@ One constant is the bounce's sample pipeline's and no resolve pipeline's: `gfx::
 | 373 | `gfx::k_spec_water_shore_fade` | `water.slang` | which still water fades its top in from the waterline, `renderer.water.shore_fade` (`baked` 0, the default, unset; `both` 1; `neither` 2; `mirror` 3, W375), on every water module's pipeline and the class fold's water classes, only off the default (W373, 2026-12-20, written, not yet compiled or run; [water](water.md#the-shore)): ten at most with W369's, inside the thirty-two |
 | 380 | `gfx::k_spec_water_reflect_pass` | `water_reflect.slang` | the water's reflection read from a pass before the resolve, `renderer.water.reflect_pass` (off), on the traced water modules' pipelines (R380, 2026-12-22, built, not yet run on a card; [water](water.md#the-reflection-in-a-pass-of-its-own)): thirteen at most |
 | 389 | `gfx::k_spec_scene_webs` | `material.slang` | a lamp's photometric web, from the word's bit 25 (R389) |
+
+**And 261, `gfx::k_spec_scene_tint`** (R261; `material.slang`, `k_scene_tint`): an instance of the
+scene has [a tint](#an-instances-tint). Set by `scene_tint_specialize` on the resolve's pipelines, the
+folded classes' among them, the bounce's sampling pass and the reference path tracer, which
+otherwise takes no constant but the webs'.
 
 **The regions.** `renderer.resolve.half_rate_sides` is the share of the frame's width at each side that is half rate; its default is negative, which is a rule rather than a number (`gfx::half_rate_sides`): **a third at each side of a frame wider than 2.5:1** — a surround, whose side thirds are its outer monitors — **and nothing otherwise**, so 4K, 16:9 and 21:9 draw exactly what they drew unless asked; any value from 0 to ½ is taken as it is. `renderer.resolve.half_rate_centre` (false) puts the centre at half rate too. A view's full-rate columns (`gfx::half_rate_window`) are the frame's band cut to the view's rectangle and scaled into its visibility region, rounded outwards to whole blocks: a surround of three views has its side views wholly at half rate and the centre's not at all, and a Panini view's wider source has the band scaled linearly (its nonlinear map moves the edges a few columns, nothing more). The block reaches the shader as a new row of `gfx::ResolveParams` (496 bytes, from 480): `half_sun`, the view's answers, and `half_x0`/`half_x1`, its full-rate columns. **Off — 0 and false, the default below 2.5:1 — no pass is recorded, `half_sun` is 0, the resolve reads nothing and the frame is the bytes it was**; the case that asserts it draws the frame off after a frame at half rate in the same renderer.
 

@@ -63,6 +63,12 @@ scene's table of declared bodies (0: none declared, its mesh's proxy), in the fo
 after `forms`, so the record is 64 bytes still; every placement of the instance carries it, in every
 ring, as `scene_gen::Placement::collider`. Nothing here reads it: the walker's collision does.
 
+**An instance's tint** (2026-12-22, roadmap R261; [renderer](renderer.md#an-instances-tint)):
+`AuthoredSet::tints` (version 2) is a list beside the instances, one code each, and empty where no
+instance of the scene has one, so an untinted set holds and writes what it did and the instance
+stays 64 bytes. A placement carries its instance's in every ring (`scene_gen::Placement::tint`); a
+list of another length than the instances' is refused.
+
 ## Public API
 
 - `authored::k_generator` — `"authored"`, the registered name.

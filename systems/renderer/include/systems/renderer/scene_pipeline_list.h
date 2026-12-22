@@ -58,6 +58,7 @@ struct ScenePipelineFacts {
   // the renderer's, read once from `renderer.water.reflect_pass` and refused where it cannot be
   // (`SceneRenderer::water_reflect_pass_built`), so the pass and the resolve that reads it agree.
   bool water_reflect_pass = false;
+  bool tint = false;  // an instance declares a tint (`SceneData::tinted`, R261)
   bool operator==(const ScenePipelineFacts&) const noexcept = default;
 };
 
@@ -74,6 +75,10 @@ ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, b
 bool water_reflect_pass_made(const ScenePipelineFacts& facts, bool shadows) noexcept;
 ResolvePipelineChoice water_reflect_pass_choice(const ScenePipelineFacts& facts,
                                                 u32 diagnose) noexcept;
+// R261: `gfx::k_spec_scene_tint` where an instance of the scene declares a tint, and `spec` as it
+// was otherwise: the one rule the choice above, the resolve's class folds, the bounce's sampling
+// pass and the reference path tracer take, so no reader of a tinted scene is made without it.
+void scene_tint_specialize(gfx::Specialization& spec, bool tinted) noexcept;
 
 // The settings read at the load that choose pipelines beyond the resolved settings.
 struct ScenePipelineOptions {

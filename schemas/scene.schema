@@ -566,7 +566,10 @@ struct PropCollision @version(2) @additive(2) {
 /// Version 5 (W206): `collision` says how the instance stops a walker, as a prop's does: absent,
 /// by its mesh's proxy (what every instance did before); a box the scene declares; or no body
 /// (docs/subsystems/scene_collision.md, "How an instance collides").
-struct Instance @version(5) {
+///
+/// Version 6 (R261): `tint` colours the instance's materials without a material of its own
+/// (docs/subsystems/renderer.md, "An instance's tint"). Absent, the instance is drawn as it was.
+struct Instance @version(6) @additive(6) {
   /// Index into the scene's `meshes`.
   mesh: u32 = 0
   name: string
@@ -592,6 +595,12 @@ struct Instance @version(5) {
   /// that frame by its own turn, and more than one) and never its mesh; `None`, no body. A
   /// building's outline as a box, its windows' reveals never met.
   collision: PropCollision? @since(5)
+  /// A factor on the base colour factor of every material this instance draws, linear RGB, each
+  /// channel in [0, 1]: absent or 1, 1, 1 is none. It multiplies the base colour alone, texture
+  /// included; a metal's reflection and a pane's colour follow, since both are made from it, and
+  /// what the material gives off does not. Kept to eight bits a channel. A water's and a layered
+  /// ground's materials take none.
+  tint: vec3? @since(6)
 }
 
 /// One placed mesh as a **document record**: the `Instance` a layer holds, which this file's header
@@ -1409,14 +1418,19 @@ struct AuthoredInstance {
 /// A streamed world's authored set: the scene file's own `instances` as the `authored` placement
 /// generator's parameters (docs/subsystems/authored.md). The scene reader writes it when the world
 /// streams the instances a tile at a time (renderer.md, "Authored instances per tile"); nothing in a
-/// scene file spells it. Every instance is filed under the tile its origin is on.
-struct AuthoredSet @version(1) {
+/// scene file spells it. Every instance is filed under the tile its origin is on. Version 2 (R261):
+/// `tints`.
+struct AuthoredSet @version(2) @additive(2) {
   /// The world's tile edge, metres, which the set's tiles are on.
   tile_size: f32 = 32
   /// Per form set: the resident mesh each ring draws, innermost first (an index into the entry's
   /// resident meshes); a ring past the last draws the last.
   forms: AuthoredForms[]
   instances: AuthoredInstance[]
+  /// Each instance's tint (`Instance.tint`) as the renderer's record carries it, 0 for none, in the
+  /// order of `instances`; empty where no instance of the scene has one, so a scene with none
+  /// carries nothing.
+  tints: u32[] @since(2)
 }
 /// One key of a wind's track (`Wind.track`): the wind at an hour of the track's period.
 struct WindKey @version(1) {

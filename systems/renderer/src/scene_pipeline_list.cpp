@@ -30,6 +30,10 @@ void add(Vector<ScenePipeline>& out, const char* shader, const char* entry) {
 
 }  // namespace
 
+void scene_tint_specialize(gfx::Specialization& spec, bool tinted) noexcept {
+  if (tinted) spec.set(gfx::k_spec_scene_tint, 1u);
+}
+
 ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, bool shadows,
                                               u32 diagnose) noexcept {
   ResolvePipelineChoice out;
@@ -56,6 +60,7 @@ ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, b
   // R380: on the traced water modules' pipelines, where the renderer draws the reflection in a pass
   // of its own (`renderer.water.reflect_pass`, off), so no pipeline reads planes no pass wrote.
   water_reflect_pass_specialize(out.specialization, water_reflect_pass_made(facts, shadows));
+  scene_tint_specialize(out.specialization, facts.tint);  // R261
   return out;
 }
 

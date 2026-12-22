@@ -139,6 +139,11 @@ struct SceneInstance {
   // (version 5), the first of its body's `parts` boxes (W220). Two bytes in what was the struct's
   // tail padding.
   u16 collider = 0;
+  // **Its tint** (R261; renderer.md, "An instance's tint"): a linear factor on its material's base
+  // colour factor, as the code the record carries (`gfx::pack_instance_tint`), 0 for none. A scene
+  // whose instances have one says so (`SceneDesc::tinted`); an instance that carries a `handoff`
+  // takes none (`check_instance_tint`).
+  u32 tint = 0;
 };
 
 inline constexpr u32 k_motion_key_load = ~0u;
@@ -903,6 +908,11 @@ struct SceneDesc {
   // numbers them from 1, one an instance that declares a box (every `None` shares one). Empty for
   // a scene whose instances all collide by their meshes, which is every scene before version 5.
   Vector<PropCollider> colliders;
+  // An instance of `instances` has a tint (R261; `SceneInstance::tint`): the reader sets it, and so
+  // does a caller that gives an instance one, since it is what the resolve's, the bounce's and the
+  // reference's pipelines are made from. A flag and not a scan, so a scene with none walks nothing
+  // to find that out; an instance with a tint in a scene without the flag is refused by name.
+  bool tinted = false;
 };
 
 // What `read_scene_file` may be told besides the path.
@@ -1282,6 +1292,8 @@ struct SceneData {
   // instance each lays, in that order, which the GPU scene lays out as its paint pool
   // (`gfx::paint_pool_share`). Empty: no block, and no pool.
   Vector<scene_gen::PaintBlock> paint_blocks;
+  // `SceneDesc::tinted` (R261): an instance of the scene, loaded or streamed, declares a tint.
+  bool tinted = false;
   // Bone matrices per instance, parallel to `instances`, or empty when nothing is skinned. It is
   // the *capacity* an instance was declared with, not what a frame hands over; the GPU scene reads
   // it to decide which instances get a skinning `gfx::DeformDesc`.
@@ -1513,6 +1525,9 @@ void place_instance(const SceneInstance& source, const Mat4& fit, u32 first_pair
 // byte's density share (G272, `scene_gen::handoff_thinning`) goes into the band's thinning bits,
 // with a role or without.
 void apply_handoff(gfx::InstanceDesc& out, u8 handoff, u32 band) noexcept;
+// Whether `source` may have the tint it names (R261): true with none; false, with `error`, in a
+// scene not `tinted`, whose pipelines read no tint, or beside a hand-off, whose bits it would take.
+bool check_instance_tint(bool tinted, const SceneInstance& source, std::string* error);
 
 // Where the prefix sum ends after `instances`, starting at `first_pair`: `first_pair` plus each
 // instance's mesh's clusters. False, with `error`, for a mesh the scene has not or a sum past
