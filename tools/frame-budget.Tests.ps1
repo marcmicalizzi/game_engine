@@ -428,6 +428,53 @@ $r = Test-FrameBudgetRun -Budget $b -Run $run -Summary $calm -Pin $held
 Test-That 'a pin that held is judged as any flight, and the report records the CPU and that it held' {
   $r.Verdict -eq 'pass' -and $r.MachineState -match 'pinned to CPU 4, held \(40 looks\)' -and $r.Pin.Cpu -eq 4 -and $r.Pin.Held
 }
+# Which thread is pinned, and what a look says (T405), over made-up threads and masks: a thread that
+# has ended is left out and the earliest start of the living is the one, an open that says the thread
+# is gone is looked at again and a refusal is not, and a call that failed is not read as a mask.
+$t0 = [datetime]'2026-12-22T01:00:00'
+Test-That 'the thread to pin is the one that started first, wherever it stands in the list' {
+  (Select-FrameThread @([pscustomobject]@{ Id = 12; Started = $t0.AddSeconds(2) }, [pscustomobject]@{ Id = 40; Started = $t0 }, [pscustomobject]@{ Id = 8; Started = $t0.AddSeconds(1) })).Id -eq 40
+}
+Test-That 'a thread that has ended is left out, and the first of the living is the one' {
+  (Select-FrameThread @([pscustomobject]@{ Id = 4; Started = $null }, [pscustomobject]@{ Id = 12; Started = $t0.AddSeconds(2) }, [pscustomobject]@{ Id = 8; Started = $t0 })).Id -eq 8
+}
+Test-That 'and with no thread, or none alive, there is none to pin yet' {
+  $null -eq (Select-FrameThread @()) -and $null -eq (Select-FrameThread @([pscustomobject]@{ Id = 4; Started = $null }))
+}
+function New-FakeThread([scriptblock]$start) { [pscustomobject]@{ Id = 4 } | Add-Member -MemberType ScriptMethod -Name get_StartTime -Value $start -PassThru }
+Test-That 'a start time is read, and one that says its thread has exited is a thread that ended' {
+  $alive = Get-ThreadStart (New-FakeThread { [datetime]'2026-12-22T01:00:00' })
+  $ended = Get-ThreadStart (New-FakeThread { throw [InvalidOperationException]::new('the thread has exited') })
+  $alive.Id -eq 4 -and $alive.Started -eq $t0 -and $ended.Id -eq 4 -and $null -eq $ended.Started
+}
+Test-That 'but one that is refused is an error, never a thread that ended' {
+  try { Get-ThreadStart (New-FakeThread { throw [System.ComponentModel.Win32Exception]::new(5) }) | Out-Null; $false }
+  catch { $_.Exception.GetBaseException() -is [System.ComponentModel.Win32Exception] }
+}
+Test-That 'an open that says the thread is gone (87) is looked at again, and access refused (5) or any other error is not' {
+  (Test-ThreadGone 87) -and -not (Test-ThreadGone 5) -and -not (Test-ThreadGone 6) -and -not (Test-ThreadGone 0)
+}
+# A pin to CPU 4 (mask 0x10) that holds, and what one look makes of it.
+function Get-Looked([uint64]$old, [int]$code, [bool]$exited) {
+  $p = [pscustomobject]@{ Asked = $true; Cpu = 4; Thread = 12; Applied = $true; Held = $true; Looks = 0; Why = '' }
+  Add-FramePinLook -Pin $p -Old ([UIntPtr]$old) -Code $code -Exited $exited
+  $p
+}
+Test-That 'a look that finds the mask as set is counted and holds, and one that finds another is counted and does not' {
+  $as = Get-Looked 0x10 0 $false
+  $other = Get-Looked 0xffff 0 $false
+  $as.Held -and $as.Looks -eq 1 -and $as.Why -eq '' -and -not $other.Held -and $other.Looks -eq 1 -and $other.Why -eq 'a look found the frame thread''s mask at 0xffff'
+}
+$noLook = Get-Looked 0 87 $false
+Test-That 'a call that failed on a living process is no mask and no look: said with its error, and not held' {
+  -not $noLook.Held -and $noLook.Looks -eq 0 -and $noLook.Why -eq 'a look could not be taken: SetThreadAffinityMask failed (87)' -and
+    (Test-FrameBudgetRun -Budget $b -Run $run -Summary $calm -Pin $noLook).Verdict -eq 'busy'
+}
+Test-That 'and a look after the process has gone changes nothing, whatever the call returned' {
+  $a = Get-Looked 0 5 $true
+  $c = Get-Looked 0xffff 0 $true
+  $a.Held -and $a.Looks -eq 0 -and $a.Why -eq '' -and $c.Held -and $c.Looks -eq 0 -and $c.Why -eq ''
+}
 if ($IsWindows) {
   # The plumbing on a real process with no device: a pwsh that waits on its standard input, its
   # first thread pinned and looked at (the mask found as set), then let go by closing that input.
@@ -437,8 +484,8 @@ if ($IsWindows) {
   # suites the case could fail by the child's short life alone. A child whose parent dies reads the
   # end of its input and ends too. A failing case prints the pin's record and whether the child was
   # alive when it was let go, since the one failure seen printed nothing and its cause was not
-  # shown: a thread of the child that ends while the tool chooses one fails the pin as well, and
-  # that one is the tool's (T405).
+  # shown: a thread of the child that ended while the tool chose one failed the pin as well, until
+  # the tool looked again (T405).
   $pinChildStart = [System.Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path)
   foreach ($word in '-NoProfile', '-Command', '$null = [Console]::In.ReadLine()') { $pinChildStart.ArgumentList.Add($word) }
   $pinChildStart.UseShellExecute = $false
@@ -460,6 +507,8 @@ if ($IsWindows) {
     Write-Host ("       the pin's record: applied {0}, held {1}, looks {2}, thread {3}, why '{4}'; the child alive when let go: {5}" -f $live.Applied, $live.Held, $live.Looks, $live.Thread, $live.Why, $pinChildLived)
   }
   Test-That 'and the process ends by itself once the case closes its input' { $pinChildGone }
+  $late = Set-FrameThreadPin -Process $child -Cpu 0
+  Test-That 'a process that has gone has no thread to pin, and the pin says so' { -not $late.Applied -and $late.Thread -eq 0 -and $late.Why -eq 'the process had no thread to pin' }
 }
 
 Write-Host 'a busy flight judged by a pair (T253)'

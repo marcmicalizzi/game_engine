@@ -307,6 +307,29 @@ function Initialize-ThreadPinApi {
 '@
 }
 
+# A listed thread's id and start time, the time $null for a thread that has ended since the list was
+# taken: each read of a start time opens the thread again, and .NET answers one that is gone with an
+# InvalidOperationException. Any other failure (access refused) is thrown on. The getter is called as
+# a method because PowerShell reads a property whose getter throws as $null, whatever it threw.
+function Get-ThreadStart($Thread) {
+  $started = $null
+  try { $started = $Thread.get_StartTime() }
+  catch { if ($_.Exception.GetBaseException() -isnot [InvalidOperationException]) { throw } }
+  return [pscustomobject]@{ Id = $Thread.Id; Started = $started }
+}
+
+# The thread to pin among these (Id, Started): the earliest start of those that have not ended, or
+# $null. On a second look too: engine-view's frames run on the process's main thread, which lives
+# until the process ends, so a thread that ended was never the frame thread of a flight that is
+# judged, and the earliest of the living is.
+function Select-FrameThread([AllowEmptyCollection()] [object[]]$Threads = @()) {
+  return $Threads | Where-Object { $null -ne $_.Started } | Sort-Object Started | Select-Object -First 1
+}
+
+# Whether OpenThread's error says the thread is gone: ERROR_INVALID_PARAMETER (87), its answer to an
+# id that names no thread. Access refused (5), or anything else, is an answer and not a reason to look again.
+function Test-ThreadGone([int]$Code) { return $Code -eq 87 }
+
 # Pins a just-started process's first thread to `Cpu`, before its first frame. Returns the pin's
 # record: Asked, Cpu, Thread, Applied, Held (every look since found the mask as set), Looks, Why.
 function Set-FrameThreadPin {
@@ -315,18 +338,25 @@ function Set-FrameThreadPin {
   $pin = [pscustomobject]@{ Asked = $true; Cpu = $Cpu; Thread = 0; Applied = $false; Held = $false; Looks = 0; Why = ''; Handle = [IntPtr]::Zero }
   try {
     Initialize-ThreadPinApi
-    $first = $null
-    # The thread list can be empty for the first moments of a process: look again for up to 2 s.
-    for ($i = 0; $i -lt 100 -and $null -eq $first -and -not $Process.HasExited; $i++) {
+    $h = [IntPtr]::Zero
+    $why = 'the process had no thread to pin'
+    # The thread list can be empty for the first moments of a process, and a listed thread can end
+    # before it is opened (T405): look again for up to 2 s.
+    for ($i = 0; $i -lt 100 -and $h -eq [IntPtr]::Zero -and -not $Process.HasExited; $i++) {
       $Process.Refresh()
-      $first = $Process.Threads | Sort-Object StartTime | Select-Object -First 1
-      if ($null -eq $first) { Start-Sleep -Milliseconds 20 }
+      $first = Select-FrameThread @(foreach ($t in $Process.Threads) { Get-ThreadStart $t })
+      if ($null -ne $first) {
+        $pin.Thread = $first.Id
+        # THREAD_SET_INFORMATION | THREAD_QUERY_INFORMATION
+        $h = [EngineFrameBudget.ThreadPin]::OpenThread(0x0060, $false, [uint32]$first.Id)
+        if ($h -ne [IntPtr]::Zero) { break }
+        $code = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+        $why = "OpenThread failed ($code)"
+        if (-not (Test-ThreadGone $code)) { break }
+      }
+      Start-Sleep -Milliseconds 20
     }
-    if ($null -eq $first) { $pin.Why = 'the process had no thread to pin'; return $pin }
-    $pin.Thread = $first.Id
-    # THREAD_SET_INFORMATION | THREAD_QUERY_INFORMATION
-    $h = [EngineFrameBudget.ThreadPin]::OpenThread(0x0060, $false, [uint32]$first.Id)
-    if ($h -eq [IntPtr]::Zero) { $pin.Why = "OpenThread failed ($([Runtime.InteropServices.Marshal]::GetLastWin32Error()))"; return $pin }
+    if ($h -eq [IntPtr]::Zero) { $pin.Why = $why; return $pin }
     $pin.Handle = $h
     $old = [EngineFrameBudget.ThreadPin]::SetThreadAffinityMask($h, [UIntPtr]([uint64]1 -shl $Cpu))
     if ($old -eq [UIntPtr]::Zero) { $pin.Why = "SetThreadAffinityMask failed ($([Runtime.InteropServices.Marshal]::GetLastWin32Error()))"; return $pin }
@@ -336,18 +366,29 @@ function Set-FrameThreadPin {
   return $pin
 }
 
+# What a look says of the pin, from what SetThreadAffinityMask returned (`Old`, the mask the thread
+# had, or zero when the call failed, with its error in `Code`). A look after the process has gone is
+# not counted. A failed call read no mask, so it is no look that held and none that found another;
+# with the process still there the pin is not known to hold, and a CPU taken out of the process's
+# own mask fails the call just so, so it does not count as held.
+function Add-FramePinLook($Pin, [UIntPtr]$Old, [int]$Code, [bool]$Exited) {
+  if ($Exited) { return }
+  if ($Old -eq [UIntPtr]::Zero) { $Pin.Held = $false; $Pin.Why = "a look could not be taken: SetThreadAffinityMask failed ($Code)"; return }
+  $Pin.Looks++
+  if ($Old -ne [UIntPtr]([uint64]1 -shl $Pin.Cpu)) { $Pin.Held = $false; $Pin.Why = "a look found the frame thread's mask at 0x{0:x}" -f [uint64]$Old }
+}
+
 # A look during the flight: setting the same mask again returns the mask the thread had, so a look
-# that finds another mask says the pin did not hold (and sets it again). A look after the process
-# has gone is not counted.
+# that finds another mask says the pin did not hold (and sets it again).
 function Test-FrameThreadPin {
   [CmdletBinding()]
   param([Parameter(Mandatory)] $Pin, [Parameter(Mandatory)] [System.Diagnostics.Process]$Process)
   if (-not $Pin.Applied -or $Pin.Handle -eq [IntPtr]::Zero) { return }
   $mask = [UIntPtr]([uint64]1 -shl $Pin.Cpu)
   $old = [EngineFrameBudget.ThreadPin]::SetThreadAffinityMask($Pin.Handle, $mask)
-  if ($Process.HasExited) { return }
-  $Pin.Looks++
-  if ($old -ne $mask) { $Pin.Held = $false; $Pin.Why = "a look found the frame thread's mask at 0x{0:x}" -f [uint64]$old }
+  # The error is read before HasExited, which makes system calls of its own.
+  $code = if ($old -eq [UIntPtr]::Zero) { [Runtime.InteropServices.Marshal]::GetLastWin32Error() } else { 0 }
+  Add-FramePinLook -Pin $Pin -Old $old -Code $code -Exited ([bool]$Process.HasExited)
 }
 
 function Close-FrameThreadPin($Pin) {
@@ -961,5 +1002,6 @@ Export-ModuleMember -Function Read-FrameBudget, Assert-FrameBudget, Get-FrameBud
   Get-ReconstructionRefusal, Get-SessionState, Get-SessionBudget, Format-RunSessions,
   Read-FrameCpu, Get-CpuModes, Format-CpuModes, Get-FrameCpuChoice, Resolve-FrameCpu, Get-CpuCounts,
   Set-FrameThreadPin, Test-FrameThreadPin, Close-FrameThreadPin, Format-FramePin,
+  Get-ThreadStart, Select-FrameThread, Test-ThreadGone, Add-FramePinLook,
   ConvertFrom-GpuEngineSamples, Read-GpuOthersShare, Get-GpuShareSummary, Format-GpuShare,
   Get-PairOrder, Get-PairFlights, Get-PairJsonl, Find-KeptEngineView, Read-KeptBinary, New-KeptRecord, Get-PairFloor, Get-PairLineState, Test-FrameBudgetPair, Get-MeasuredValue, Get-BudgetLines
