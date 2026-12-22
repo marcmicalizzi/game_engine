@@ -97,13 +97,15 @@ ENGINE_BENCH_ARGS(bodies_tick_one_awake, "bodies.tick_one_awake", 100, 1000, 100
   const u32 settle_ticks = bench::smoke_mode() ? 1 : 180;
   for (u32 i = 0; i < settle_ticks; ++i)
     tick.step();
-  // The figure is of one awake or it is of nothing.
+  // The figure is of one awake or it is of nothing: one before the loop, and one still after it.
   ENGINE_VERIFY(bench::smoke_mode() || phys.active_body_count() == 1,
-                "bodies bench: not one box awake");
+                "bodies bench: not one box awake before the loop");
   while (state.keep_running()) {
     tick.step();
     bench::keep(system.stats().read);
   }
+  ENGINE_VERIFY(bench::smoke_mode() || phys.active_body_count() == 1,
+                "bodies bench: not one box awake after the loop");
   state.set_items(count);
 }
 

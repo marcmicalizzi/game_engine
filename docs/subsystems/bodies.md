@@ -39,25 +39,29 @@ The driver hands an edited record to the hooks after the entity store has rewrit
 
 The entity store rewrites every mapped field, so an edit of any kind also puts the record's position into the transform. With write-back at every tick the two are the same. **With a slower write-back an edit of a moving prop puts it back where its record last said it was**, at rest: the record is the authority and the edit is newer than what the world had not yet said.
 
-**What rested on a thing falls when the thing goes.** The backend leaves a sleeping body asleep when what is under it is removed or put elsewhere, so a crate would hang where its table was. Each body that is removed or moved by its record leaves a note of its place, and the next tick wakes this module's own sleeping dynamic bodies whose bounding spheres reach it with 5 cm to spare; a sleeper another owner made in the same world (debris) is that owner's to wake. Spheres are loose round a long thin box, so some bodies are woken that need not be; they fall asleep again.
+**What rested on a thing falls when the thing goes.** The backend leaves a sleeping body asleep when what is under it is removed or put elsewhere, so a crate would hang where its table was. Each body that is removed or moved by its record (never by a change of tier, below) leaves a note of its place, and the next tick wakes this module's own sleeping dynamic bodies whose bounding spheres reach it with 5 cm to spare; a sleeper another owner made in the same world (debris) is that owner's to wake. Spheres are loose round a long thin box, so some bodies are woken that need not be; they fall asleep again.
 
 ## Tiers
 
 **A body at LOD0 and LOD1, none past it** ([05 §5.11](../plan/05-simulation.md#511-integration-notes)). The system follows an entity at every tier and makes or removes its body as the tier hooks say:
 
-- demoted past tier 1: the transform is stored on the entity, and the body is removed;
-- promoted back: a body is made at the entity's transform, at rest;
+- demoted past tier 1: the body is removed, and the entity keeps the transform the last read back gave it;
+- promoted back: a body is made at the entity's transform, asleep if it was asleep when it left;
 - between tiers 0 and 1: nothing.
+
+**A tier change is not an event in the world: it wakes nothing and writes nothing back.** What rests on a demoted body stays asleep where it is, and finds its support under it when that returns. A body that left asleep comes back asleep, its support there or not, so a tile of props crossing the edge of tier 1 writes none of them to the document. A deletion or an edit is an event wherever the things are: a support deleted or edited while it is away wakes the load lying where it was, and one deleted while the load is away brings the load back awake. Two bodies are awake after a promotion, neither because of it: one that had never had a body before, which is new to the world and finds its own rest as it would at tier 0, and one whose entity's transform was changed while it was away.
 
 It never picks a tier. The tier an entity is materialized at counts once, when it is first seen: the driver passes its own configured tier on every edit, and an entity that has been promoted since keeps the tier it was given.
 
-**A support demoted alone drops its load.** Its body goes as a deleted one's does, so a crate at tier 1 on a table that went to tier 2 wakes and falls, to the ground or, with no body under it, for good, and write-back follows it into the document. This is what happens today and not a decision that it should: whoever assigns tiers moves a support and what rests on it together until it is settled.
+### What it does not do: hold a load whose support is away
 
-**Coming back wakes a body, and can write it.** A promoted dynamic body starts awake whatever it was doing when it left, so it is read back every tick for at least the half second the backend takes to put it to sleep, and each change of its transform, a hair's included, is written to the document. A tile of props crossing the edge of tier 1 can write every one of them.
+**A load that is awake while its support is away falls through the place where it was.** The sequence: a crate sleeps on a table; the table is demoted to tier 2 and its body goes, the crate staying at tier 1, asleep at its place; something else wakes the crate, a thrown stone, a push, an edit of its record or of the table's; there is nothing under it, so it falls to the ground or, with no body there, for good, and write-back follows it into the document. A crate that had not yet fallen asleep when the table went falls at once. When the table returns the crate is where it fell, which can be inside the table: it lies there until something wakes it and is then pushed out. This stands until the tier assigner moves a support and what rests on it together (roadmap S146).
+
+**A tile let go is a deletion, to this module.** The driver dematerializes a deleted record and one whose tile a host let go through the same hook, which does not say which, so a load in the next tile that rested on something in the tile wakes and falls.
 
 ### What a body loses
 
-**Its velocity**, when it is demoted and when the world is saved. A crate that is falling when every observer leaves hangs where it was until one comes back, and falls from there, at rest. Neither the component nor the record has a field for it, so a run saved while something moves and loaded again is not the run left unbroken ([05 §5.10](../plan/05-simulation.md#510-determinism-and-replay)). A stack put to sleep, demoted and promoted comes back awake and settles again, within the backend's 2 cm of allowed penetration.
+**Its velocity**, when it is demoted and when the world is saved. A crate that is falling when every observer leaves hangs where it was until one comes back, and falls from there, at rest. Neither the component nor the record has a field for it, so a run saved while something moves and loaded again is not the run left unbroken ([05 §5.10](../plan/05-simulation.md#510-determinism-and-replay)). A stack demoted and promoted while it sleeps comes back as it lay.
 
 ## Refusals
 
@@ -80,6 +84,7 @@ A body that cannot be made is not made: the entity still exists with its compone
 - `Body`'s defaults are `physics::BodyDesc`'s, and `PhysicsProp`'s are `Body`'s.
 - A static record is never written back.
 - A resting body is neither read back nor written back.
+- A change of tier wakes no sleeping body and writes no transform.
 - The same records end on the same bytes at one worker and at four, and in whatever order they were inserted into the document.
 - A body never outlives its entity or its `Body` component, whatever removed them, nor the system.
 - After the last record is deleted the physics world holds none of this module's bodies or shapes.
@@ -88,7 +93,7 @@ A body that cannot be made is not made: the entity still exists with its compone
 
 **Depends on.** `base`, `containers`, `math`, `log`, `ids`, `sim`, `ecs`, `physics`, `schema`, `schemas`, `bodies_schemas`.
 
-**Testing.** `tools/dev.ps1 test -Filter bodies`; no case opens a device. Each invariant above has a case, and so have a box dropped on another and its record's position, a kinematic entity pushing a box, a demotion and a promotion, an edit of the shape, of the name and of the place, the refusals, a contact naming its two entities, a crate falling when its table is deleted or is demoted alone, and the step under a narrowed tier mask. Benchmarks: `tools/dev.ps1 bench -Preset msvc-release -Filter 'bodies.*'`.
+**Testing.** `tools/dev.ps1 test -Filter bodies`; no case opens a device. Each invariant above has a case, and so have a box dropped on another and its record's position, a kinematic entity pushing a box, a demotion and a promotion, an edit of the shape, of the name and of the place, the refusals, a contact naming its two entities, a crate falling when its table is deleted, near or while either is away, and the step under a narrowed tier mask. Benchmarks: `tools/dev.ps1 bench -Preset msvc-release -Filter 'bodies.*'`.
 
 **Performance notes.** `bodies.tick_resting`, `bodies.tick_one_awake` and `bodies.tick_falling` tick the whole scheduler over 100, 1,000 and 10,000 boxes: all asleep, all but one asleep, all awake; not measured yet. Waking is the product of the bodies that went and the sleepers left, so removing a thousand from among a thousand is a million distance checks, once.
 
