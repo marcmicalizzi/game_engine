@@ -75,6 +75,11 @@ class RegionGraph {
   // destruction-created passage reaches the coarse tier (plan 05 §5.8). `id` is the caller's —
   // `OffMeshLinkId::handle.to_u64()` if it came from a NavMesh — so the same link can be removed
   // again.
+  //
+  // Two regions stay joined while anything joins them: a shared border, or any of the links added
+  // between them. `remove_link` takes away one link and never the border or another link. A pair
+  // has one crossing however many things join it, the border's before any link's and then the
+  // lowest id's, so the edge does not depend on the order links and tiles were handed over.
   bool add_link(u64 id, Vec3 from, Vec3 to);
   bool remove_link(u64 id);
   u32 link_count() const noexcept { return static_cast<u32>(links_.size()); }
@@ -129,13 +134,15 @@ class RegionGraph {
   void link_border(TileCoord a, u8 side);
   void connect(u32 a, u32 b, Vec3 point);
   void disconnect(u32 a, u32 b);
+  // Derives the edge between two live regions again from what joins them now, or leaves none.
+  void refresh_pair(u32 a, u32 b);
   void relink_links_touching(TileCoord coord);
 
   Vector<RegionNode> nodes_;
   Vector<SmallVector<Edge, 4>> edges_;
   Vector<u32> free_nodes_;
   HashMap<u64, TileEntry> tiles_;
-  Vector<Link> links_;
+  Vector<Link> links_;  // by ascending id
   // The grid, taken from the first tile handed over rather than configured separately, so a
   // graph and a mesh fed the same tiles cannot be told different grids.
   Vec3 grid_origin_{};

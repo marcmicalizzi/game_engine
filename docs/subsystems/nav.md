@@ -34,6 +34,12 @@ backend object; nothing outside `src/` sees one.
 - A tile requested twice before it builds is built once, with the second request's geometry.
 - A region-graph edge exists only where a tile-border portal or an off-mesh link does, so the
   coarse tier never claims a route the detailed mesh does not have.
+- **A connection between two regions stands while any cause of it stands**: their shared border, or
+  any link between them. Removing a link takes away that link alone. A pair has one crossing, the
+  border's first and then the lowest link id's, so the graph is a function of the tiles and links it
+  holds and not of the order they came in. The causes are read again from the tiles and the links
+  when a link comes or goes, and not counted on the edge: a count would keep a pair joined and go on
+  measuring through the door that was closed (roadmap S151).
 
 **Public API.** `domain/nav/types.h`: `Status`/`status_name`, `TileCoord`/`tile_key`/
 `tile_from_key`/`tile_containing`, `Area`/`area_name`/`default_flags_for`, the `k_flag_*`
@@ -214,7 +220,8 @@ truth) nor detour via a centroid (it is not much longer). Measured against `NavM
 the test's 128 m two-tile-square scene with a divider, the ratio is **1.00 to 1.09**; the test
 asserts a wider band (0.9 to 1.3) because the ratio is a property of the scene's region shapes and
 a long thin region would push it out without anything being wrong. A traveller promoted to LOD1
-gets a real corridor and the estimate is discarded.
+gets a real corridor and the estimate is discarded. One thing still rests on arrival order: two
+routes that tie to the bit are settled by node index, and indices are handed out as tiles land.
 
 Its resident cost is `TileRegionInfo` (44 B) and `TilePortal` (24 B) per region and per portal,
 plus a `RegionNode` (52 B) and its edges. At four regions and ten portals a tile, a 10,000-tile
@@ -303,7 +310,7 @@ area marking (convex volumes, cylinders) after a tile is built; and per-agent qu
 crowd, which today shares one. None of them needs the public surface to change shape; each is an
 addition.
 
-**Testing.** `tools/dev.ps1 test -Preset msvc-debug -Filter nav`. Thirty-nine cases across five
+**Testing.** `tools/dev.ps1 test -Preset msvc-debug -Filter nav`. Forty-four cases across five
 files: a tile builds from a floor and spans exactly its grid square; a wall splits a tile into two
 regions, with border portals when the geometry reaches past the tile and none when it stops at it;
 the same input builds byte-identical bytes twice and survives a round trip through `from_bytes`
@@ -323,7 +330,9 @@ when the far tile is removed; the region graph has one node per tile of open flo
 borders, its estimate tracks the detailed path within a bounded factor, it never claims a route
 the detailed mesh lacks, an off-mesh link joins two regions in it too, rebuilding a tile keeps it
 in step and removing one leaves nothing dangling, and it can be fed from the bytes the mesh
-already holds; the queue coalesces a doubly-requested tile into one build with the second input,
+already holds; closing one of two doors leaves the other open and the estimate goes through it,
+removing a link leaves a shared border joined, and the same tiles and links give the same answers
+in any order; the queue coalesces a doubly-requested tile into one build with the second input,
 runs builds off the calling thread and applies on it, works with no job system at all, applies
 nine tiles in tile order, serves the nearest observer first, evicts at the pending cap, drains
 under the starvation guard, removes a tile whose floor was destroyed, and refuses a bad request

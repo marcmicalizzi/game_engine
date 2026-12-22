@@ -106,7 +106,9 @@ void RegionGraph::unlink_node(u32 index) {
 void RegionGraph::connect(u32 a, u32 b, Vec3 point) {
   if (a == b) return;
   for (const Edge& edge : edges_[a]) {
-    if (edge.node == b) return;  // one edge per pair; the first portal found is the crossing
+    // One edge per pair, and the first cause offered is its crossing. Every caller offers causes
+    // in the one order refresh_pair() names, so which one is first is not a matter of history.
+    if (edge.node == b) return;
   }
   edges_[a].push_back(Edge{b, point});
   edges_[b].push_back(Edge{a, point});
@@ -124,6 +126,30 @@ void RegionGraph::disconnect(u32 a, u32 b) {
       edges_[b].erase(edges_[b].begin() + i);
       break;
     }
+  }
+}
+
+// The causes of an edge are not stored on it: the border portals are in the two tiles and the
+// links are in `links_`, so what still joins a pair is read from there. A count on the edge would
+// keep the pair joined and leave it crossing at the door that was just closed, since `point` is
+// what `estimate_distance` measures through.
+//
+// The order is the border first, then the links by id. It makes the edge a function of the tiles
+// and links the graph holds, and never of the order they came in.
+void RegionGraph::refresh_pair(u32 a, u32 b) {
+  if (a == b) return;
+  disconnect(a, b);
+  const TileCoord coord_a = nodes_[a].coord;
+  const TileCoord coord_b = nodes_[b].coord;
+  for (u8 side = 0; side < 4; ++side) {
+    // Every other pair along this border already has its edge, so this adds the one or none.
+    if (neighbour_of(coord_a, side) == coord_b) link_border(coord_a, side);
+  }
+  for (const Link& link : links_) {
+    const bool joins = (link.a == a && link.b == b) || (link.a == b && link.b == a);
+    if (!joins) continue;
+    connect(a, b, link.point);
+    return;
   }
 }
 
@@ -201,6 +227,13 @@ void RegionGraph::link_tile_to_neighbours(TileCoord coord) {
 }
 
 void RegionGraph::link_border(TileCoord a, u8 side) {
+  // A border is always read from the tile with the lower coordinate. Two regions can meet in more
+  // than one stretch and the first found is the crossing, so reading it from whichever tile
+  // landed last would let the order of arrival choose.
+  if (side == 0 || side == 3) {
+    link_border(neighbour_of(a, side), opposite_side(side));
+    return;
+  }
   const TileEntry* entry_a = tiles_.find_value(tile_key(a));
   if (entry_a == nullptr) return;
   const TileCoord b = neighbour_of(a, side);
@@ -236,9 +269,13 @@ bool RegionGraph::add_link(u64 id, Vec3 from, Vec3 to) {
   link.point = (from + to) * 0.5f;
   link.a = find_region(from);
   link.b = find_region(to);
-  links_.push_back(link);
+  // Kept in id order, which is the order refresh_pair() and relink_links_touching() offer them in.
+  u32 at = links_.size();
+  while (at > 0 && links_[at - 1].id > id)
+    --at;
+  links_.insert(at, link);
   if (link.a != k_invalid_region && link.b != k_invalid_region) {
-    connect(link.a, link.b, link.point);
+    refresh_pair(link.a, link.b);
     ++revision_;
     return true;
   }
@@ -251,9 +288,11 @@ bool RegionGraph::add_link(u64 id, Vec3 from, Vec3 to) {
 bool RegionGraph::remove_link(u64 id) {
   for (u32 i = 0; i < links_.size(); ++i) {
     if (links_[i].id != id) continue;
-    if (links_[i].a != k_invalid_region && links_[i].b != k_invalid_region)
-      disconnect(links_[i].a, links_[i].b);
+    const u32 a = links_[i].a;
+    const u32 b = links_[i].b;
     links_.erase(links_.begin() + i);
+    // The link is gone; the pair is not, if a border or another link still joins it.
+    if (a != k_invalid_region && b != k_invalid_region) refresh_pair(a, b);
     ++revision_;
     return true;
   }
@@ -266,7 +305,8 @@ void RegionGraph::relink_links_touching(TileCoord coord) {
     const TileCoord from_tile = nav::tile_containing(link.from, grid_origin_, grid_tile_size_);
     const TileCoord to_tile = nav::tile_containing(link.to, grid_origin_, grid_tile_size_);
     if (from_tile != coord && to_tile != coord) continue;
-    if (link.a != k_invalid_region && link.b != k_invalid_region) disconnect(link.a, link.b);
+    // Nothing to disconnect first: one end was in a region of this tile, and that region's node
+    // took its edges with it when it was released.
     link.a = find_region(link.from);
     link.b = find_region(link.to);
     if (link.a != k_invalid_region && link.b != k_invalid_region)
