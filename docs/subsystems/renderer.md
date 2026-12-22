@@ -5214,6 +5214,7 @@ The banding test holds every undithered pixel-channel to the float's nearest cod
 | 235 | `gfx::k_spec_scene_transmit` | `surface_reflect.slang` | a material seen through (R235) |
 | 236 | `gfx::k_spec_scene_projection` | `material.slang` | 0 where no material is projected (R236) |
 | 283 | `gfx::k_spec_resolve_diagnose` | `visibility_resolve.slang` | the diagnostic word and the sun pass (R283); its bits 22 and 26 are the water reflection's shortcut by halves, `renderer.water.reflect_lite` (R325, R329), and bit 23 the ground's reading of thin live water, `gfx::k_resolve_diagnose_water_live`, set for a scene with a live body and folded away in every other (R273; [water](water.md#thin-live-water-on-the-ground)) |
+| 330 | `gfx::k_spec_water_wet_reach` | `wet_reach.slang` | the wet ground's reach table, `renderer.water.wet_reach` (off), on the pipelines 373 is set on (R330; [water](water.md#the-wet-grounds-reach-table)): eleven at most |
 | 373 | `gfx::k_spec_water_shore_fade` | `water.slang` | which still water fades its top in from the waterline, `renderer.water.shore_fade` (`baked` 0, the default, unset; `both` 1; `neither` 2), on every water module's pipeline and the class fold's water classes, only off the default (W373, 2026-12-20, written, not yet compiled or run; [water](water.md#the-shore)): ten at most with W369's, inside the twelve |
 | 389 | `gfx::k_spec_scene_webs` | `material.slang` | a lamp's photometric web, from the word's bit 25 (R389) |
 

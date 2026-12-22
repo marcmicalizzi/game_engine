@@ -28,6 +28,7 @@
 #include <systems/renderer/page_source.h>
 #include <systems/renderer/rt_capacity.h>
 #include <systems/renderer/terrain_materials.h>
+#include <systems/renderer/water_reach.h>
 #include <systems/renderer/water_reflect.h>  // R273: the relief's stand-in
 #include <systems/renderer/water_refract.h>
 
@@ -6903,6 +6904,7 @@ bool GpuScene::upload_water_shores(std::string* error) {
   if (water_shores_.size != 0) gfx::destroy_buffer(*device_, water_shores_);
   water_shores_ = gfx::BufferResource{};
   water_shore_count_ = 0;
+  water_reach_ = gfx::WetReach{};
   // R273: each live grid names its body's water material, which the table holds only by now, in
   // every slot's copy (the sheet a ground pixel draws is that material's water).
   for (u32 k = 0; k < water_live_load_.size(); ++k) {
@@ -7001,8 +7003,9 @@ bool GpuScene::upload_water_shores(std::string* error) {
                     log::field("records", shores.size()));
   }
   if (shores.empty()) return true;
-  if (!gfx::upload_buffer(*device_, shores.data(), u64{shores.size()} * sizeof(gfx::WaterShore),
-                          k_storage, water_shores_, error))
+  Vector<u8> bytes;  // the records, then the wet ground's reach table (R330)
+  water_reach_upload(shores, data_->instances, water_reach_, bytes);
+  if (!gfx::upload_buffer(*device_, bytes.data(), bytes.size(), k_storage, water_shores_, error))
     return false;
   water_shore_count_ = shores.size();
   return true;
@@ -7456,6 +7459,7 @@ bool GpuScene::place_instances(std::span<const u32> indices,
       if (error != nullptr) *error = "instance " + std::to_string(index) + " is off the world grid";
       return false;
     }
+    if (water_reach_pins(water_reach_, *data_, placements[i].mesh, error)) return false;  // R330
   }
   for (usize i = 0; i < indices.size(); ++i) {
     gfx::InstanceDesc& entry = instance_table_[indices[i]];

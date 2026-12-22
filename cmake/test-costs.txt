@@ -309,6 +309,8 @@ water refract_scene_tests.cpp 235  # estimate, W369: 12 captures more at about 1
 water wind_scene_tests.cpp 68  # b98-msvc-debug
 water still_pool_pair_tests.cpp 130  # W373 estimate, to measure: 20 loads, 16 GPU scenes, 32 renderers, 64 frames; dry_bank 1 s a renderer, plus two first pipeline compiles in debug; the shore fade's two cases add 28 loads, 26 GPU scenes, 52 renderers and the first compiles of two values' water pipelines, about 70 s
 water swash_scene_tests.cpp 46  # b98-msvc-debug
+water wet_reach_scene_tests.cpp 40  # R330 estimate, to measure: 1 load a case, 4 GPU scenes, 6 renderers, 18 frames
+water wet_reach_tests.cpp 3  # R330 estimate, to measure: six CPU cases
 water water_scene_tests.cpp 36  # b98-msvc-debug
 water channel_scene_tests.cpp 34  # b98-msvc-debug
 water live_body_scene_tests.cpp 12  # b98-msvc-debug
