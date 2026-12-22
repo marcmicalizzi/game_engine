@@ -16,7 +16,7 @@
       "file": "systems/renderer/src/scene_renderer.cpp",
       "function": "SceneRenderer::record_frame",
       "why": "every pass and every feature flag of a frame",
-      "ceiling": 4248
+      "ceiling": 4262
     },
     {
       "id": "renderer.record_frame.add_pass",
@@ -32,21 +32,21 @@
       "measure": "file-lines",
       "file": "systems/renderer/src/gpu_scene.cpp",
       "why": "every feature's GPU state",
-      "ceiling": 7517
+      "ceiling": 7529
     },
     {
       "id": "renderer.gpu_scene_h.lines",
       "measure": "file-lines",
       "file": "systems/renderer/include/systems/renderer/gpu_scene.h",
       "why": "every feature's GPU state",
-      "ceiling": 2881
+      "ceiling": 2889
     },
     {
       "id": "engine_view.main_cpp.lines",
       "measure": "file-lines",
       "file": "apps/engine_view/main.cpp",
       "why": "every play feature and every flag",
-      "ceiling": 6618
+      "ceiling": 6627
     },
     {
       "id": "engine_view.run_view.lines",
@@ -62,7 +62,7 @@
       "file": "apps/engine_view/main.cpp",
       "function": "run_offscreen",
       "why": "the offscreen loop",
-      "ceiling": 1306
+      "ceiling": 1314
     },
     {
       "id": "gfx.resolve_modules",
@@ -107,19 +107,19 @@
       "id": "page:docs/subsystems/renderer.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/renderer.md",
-      "ceiling": 1778086
+      "ceiling": 1814285
     },
     {
       "id": "page:docs/subsystems/apps.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/apps.md",
-      "ceiling": 842578
+      "ceiling": 843664
     },
     {
       "id": "page:docs/subsystems/gfx.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/gfx.md",
-      "ceiling": 447555
+      "ceiling": 449442
     },
     {
       "id": "page:docs/subsystems/geometry.md",
@@ -137,7 +137,7 @@
       "id": "page:docs/plan/05-simulation.md",
       "measure": "page-bytes",
       "file": "docs/plan/05-simulation.md",
-      "ceiling": 219071
+      "ceiling": 219214
     },
     {
       "id": "page:docs/subsystems/tissue.md",
@@ -149,13 +149,13 @@
       "id": "page:docs/subsystems/water.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/water.md",
-      "ceiling": 423282
+      "ceiling": 432202
     },
     {
       "id": "page:docs/subsystems/protocol.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/protocol.md",
-      "ceiling": 328780
+      "ceiling": 328774
     },
     {
       "id": "page:docs/experiments/e10-generated-props.md",
@@ -227,13 +227,13 @@
       "id": "page:docs/ci/what-to-run.md",
       "measure": "page-bytes",
       "file": "docs/ci/what-to-run.md",
-      "ceiling": 148941
+      "ceiling": 149033
     },
     {
       "id": "page:docs/subsystems/animation.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/animation.md",
-      "ceiling": 137098
+      "ceiling": 137209
     },
     {
       "id": "page:docs/subsystems/tileset.md",
@@ -257,13 +257,13 @@
       "id": "page:docs/experiments/README.md",
       "measure": "page-bytes",
       "file": "docs/experiments/README.md",
-      "ceiling": 134502
+      "ceiling": 135399
     },
     {
       "id": "page:docs/subsystems/water_live.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/water_live.md",
-      "ceiling": 159947
+      "ceiling": 168432
     },
     {
       "id": "page:docs/experiments/grass-kinds.md",
@@ -275,19 +275,19 @@
       "id": "page:docs/subsystems/water_state.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/water_state.md",
-      "ceiling": 134018
+      "ceiling": 137644
     },
     {
       "id": "page:docs/experiments/frame-waits-on-the-card.md",
       "measure": "page-bytes",
       "file": "docs/experiments/frame-waits-on-the-card.md",
-      "ceiling": 215858
+      "ceiling": 225923
     },
     {
       "id": "page:docs/experiments/resolve-in-passes.md",
       "measure": "page-bytes",
       "file": "docs/experiments/resolve-in-passes.md",
-      "ceiling": 186899
+      "ceiling": 194070
     },
     {
       "id": "page:docs/experiments/grass-sward.md",
@@ -299,7 +299,7 @@
       "id": "page:docs/subsystems/bench.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/bench.md",
-      "ceiling": 112599
+      "ceiling": 113047
     },
     {
       "id": "page:docs/experiments/live-water-surface-grounding.md",
@@ -9836,6 +9836,284 @@
           "id": "page:docs/experiments/live-water-surface-grounding.md",
           "old": 100311,
           "new": 113071
+        }
+      ]
+    },
+    {
+      "date": "2026-12-22",
+      "by": "Marc Micalizzi",
+      "reason": "",
+      "commit": "a2d4e7388",
+      "folded": [
+        {
+          "name": "R226",
+          "reason": "R226 first stage: record_frame takes the frame decision, the records line and the call of the drawn-only pass (the pass itself is in a file of its own and adds no add_pass to record_frame); engine-view main.cpp one line naming the switch in the report; renderer.md, gfx.md, apps.md and frame-waits-on-the-card.md take the row's sections: the mixed frame's definition, where it differs from the traced one and by how much, the masked instance's mask level, and the refusals",
+          "date": "2026-12-21",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "renderer.record_frame.lines": 14,
+            "engine_view.main_cpp.lines": 1,
+            "page:docs/subsystems/renderer.md": 11359,
+            "page:docs/subsystems/apps.md": 196,
+            "page:docs/subsystems/gfx.md": 1657,
+            "page:docs/experiments/frame-waits-on-the-card.md": 4222
+          }
+        },
+        {
+          "name": "R289",
+          "reason": "the frame record's zone starts as gaps (FrameGpu version 5) on the pages that describe the record, and in section 17 of the frame-waits page the rule a reader sums by, the bytes, and both reads timed",
+          "date": "2026-12-21",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 73,
+            "page:docs/subsystems/apps.md": 71,
+            "page:docs/ci/what-to-run.md": 134,
+            "page:docs/experiments/frame-waits-on-the-card.md": 5843,
+            "page:docs/subsystems/bench.md": 456
+          }
+        },
+        {
+          "name": "R329",
+          "reason": "R329: the ambient half over a shaded bank, its section on resolve-in-passes.md (which way the half errs, the case, what is owed) and water.md naming where it errs and the case",
+          "date": "2026-12-21",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/water.md": 253,
+            "page:docs/experiments/resolve-in-passes.md": 3850
+          }
+        },
+        {
+          "name": "R330",
+          "reason": "The finer predicate R330 asks for: the table is held by the GPU scene that uploads the shore records (a member, an accessor, seven lines of calls, everything else in files of its own), and its section is written on the pages that hold the walk, the constants and the flights",
+          "date": "2026-12-21",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "renderer.gpu_scene_cpp.lines": 7,
+            "renderer.gpu_scene_h.lines": 3,
+            "page:docs/subsystems/renderer.md": 466,
+            "page:docs/subsystems/gfx.md": 230,
+            "page:docs/subsystems/water.md": 4671,
+            "page:docs/experiments/resolve-in-passes.md": 3321
+          }
+        },
+        {
+          "name": "R412",
+          "reason": "R412: renderer.far_forest.stand_light, the untraced far stand, where it is read, what stops meeting a far tile under it and what holds it",
+          "date": "2026-12-21",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 3958
+          }
+        },
+        {
+          "name": "R413",
+          "reason": "What the built-structures census counts, the rule it mirrors and when its table may be read, on the section that owns the switch; one sentence on the page of the flag that prints it",
+          "date": "2026-12-21",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 2777,
+            "page:docs/subsystems/apps.md": 349
+          }
+        },
+        {
+          "name": "R417",
+          "reason": "R417: the census loop reads each frame's ids for the coverage count behind renderer.rt.census_coverage, and the summary takes its coverage block; the pages describe the census, the null block and the lever weighed",
+          "date": "2026-12-20",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "engine_view.main_cpp.lines": 8,
+            "engine_view.run_offscreen.lines": 8,
+            "page:docs/subsystems/renderer.md": 737,
+            "page:docs/subsystems/apps.md": 494
+          }
+        },
+        {
+          "name": "R419",
+          "reason": "R419, R420 and T383's ring on one owner: the frame's place adds its section to renderer.md and its sentences to water.md and animation.md, and gpu_scene.h and gpu_scene.cpp take the place in the accessors a later frame's read goes through (the two set_water_live_source forms, the comments that say why)",
+          "date": "2026-12-21",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "renderer.gpu_scene_cpp.lines": 10,
+            "renderer.gpu_scene_h.lines": 5,
+            "page:docs/subsystems/renderer.md": 10245,
+            "page:docs/subsystems/water.md": 213,
+            "page:docs/subsystems/animation.md": 111,
+            "page:docs/subsystems/water_live.md": 2082
+          }
+        },
+        {
+          "name": "R421",
+          "reason": "R421: the paragraph on the buffers a frame hands the next as last frame's and the list of the four imports left as they are; and R421's paragraph says its cost is unmeasured, what the barrier makes wait, what is to be measured and the figure that narrows it; the motion pass's two entries; the visibility buffer beside the flags and the Hi-Z",
+          "date": "2026-12-21",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 6566
+          }
+        },
+        {
+          "name": "R422",
+          "reason": "R422: water_live.md says what the capture of a live body's own motion measures and that no suite runs it yet",
+          "date": "2026-12-21",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/water_live.md": 1224
+          }
+        },
+        {
+          "name": "S53",
+          "reason": "S53: plan 05 section 5.7 says in one sentence that what an event does to a resident's day is an override its routine consults first, and points at npc.md",
+          "date": "2026-12-21",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/plan/05-simulation.md": 143
+          }
+        },
+        {
+          "name": "W172",
+          "reason": "W172: a channel that names no bed takes a default one where gfx::k_water_channel_default_bed is set and a grain alone says a smooth bed, both the owner's answers of 2026-12-21; the water page says so, what was read for the default pair and the cost's table, and gpu_scene.cpp names the bed by gfx::water_channel_bed (two lines)",
+          "date": "2026-12-21",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "renderer.gpu_scene_cpp.lines": 2,
+            "page:docs/subsystems/water.md": 1751
+          }
+        },
+        {
+          "name": "W255",
+          "reason": "W255, a fall as a link: water_state.md gains the foot's momentum with where it is exact and what a shallow floor loses, a run's own sum and the windows alone; water_live.md gains a fall's two ends (the four states, the policy, its cases) and the ring on the card (what is kept where, what a grid with no fall pays, one lip an edge)",
+          "date": "2026-12-21",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/water_live.md": 5179,
+            "page:docs/subsystems/water_state.md": 3626
+          }
+        },
+        {
+          "name": "W298",
+          "reason": "One row of the experiments index for W298's grounding page (wind-field-multigrid.md)",
+          "date": "2026-12-21",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/experiments/README.md": 432
+          }
+        },
+        {
+          "name": "W338",
+          "reason": "W338: the resolve's half of the ripples switch held with no device (water_material_spectrum, in GpuScene::upload_materials); the water page names the case, what it does not hold and its one call site (2026-12-20)",
+          "date": "2026-12-20",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "renderer.gpu_scene_cpp.lines": -7,
+            "page:docs/subsystems/water.md": 668
+          }
+        },
+        {
+          "name": "W375",
+          "reason": "W375 adds a fourth value of the shore fade: its two arms in the water branch, its bullet on the water page, its word in the constants table and its page in the experiments index",
+          "date": "2026-12-21",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 18,
+            "page:docs/subsystems/water.md": 1364,
+            "page:docs/experiments/README.md": 465
+          }
+        }
+      ],
+      "changes": [
+        {
+          "id": "renderer.record_frame.lines",
+          "old": 4248,
+          "new": 4262
+        },
+        {
+          "id": "renderer.gpu_scene_cpp.lines",
+          "old": 7517,
+          "new": 7529
+        },
+        {
+          "id": "renderer.gpu_scene_h.lines",
+          "old": 2881,
+          "new": 2889
+        },
+        {
+          "id": "engine_view.main_cpp.lines",
+          "old": 6618,
+          "new": 6627
+        },
+        {
+          "id": "engine_view.run_offscreen.lines",
+          "old": 1306,
+          "new": 1314
+        },
+        {
+          "id": "page:docs/subsystems/renderer.md",
+          "old": 1778086,
+          "new": 1814285
+        },
+        {
+          "id": "page:docs/subsystems/apps.md",
+          "old": 842578,
+          "new": 843664
+        },
+        {
+          "id": "page:docs/subsystems/gfx.md",
+          "old": 447555,
+          "new": 449442
+        },
+        {
+          "id": "page:docs/plan/05-simulation.md",
+          "old": 219071,
+          "new": 219214
+        },
+        {
+          "id": "page:docs/subsystems/water.md",
+          "old": 423282,
+          "new": 432202
+        },
+        {
+          "id": "page:docs/subsystems/protocol.md",
+          "old": 328780,
+          "new": 328774
+        },
+        {
+          "id": "page:docs/ci/what-to-run.md",
+          "old": 148941,
+          "new": 149033
+        },
+        {
+          "id": "page:docs/subsystems/animation.md",
+          "old": 137098,
+          "new": 137209
+        },
+        {
+          "id": "page:docs/experiments/README.md",
+          "old": 134502,
+          "new": 135399
+        },
+        {
+          "id": "page:docs/subsystems/water_live.md",
+          "old": 159947,
+          "new": 168432
+        },
+        {
+          "id": "page:docs/subsystems/water_state.md",
+          "old": 134018,
+          "new": 137644
+        },
+        {
+          "id": "page:docs/experiments/frame-waits-on-the-card.md",
+          "old": 215858,
+          "new": 225923
+        },
+        {
+          "id": "page:docs/experiments/resolve-in-passes.md",
+          "old": 186899,
+          "new": 194070
+        },
+        {
+          "id": "page:docs/subsystems/bench.md",
+          "old": 112599,
+          "new": 113047
         }
       ]
     }
