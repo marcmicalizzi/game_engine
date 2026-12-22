@@ -154,6 +154,8 @@ for ($i = 0; $i -lt $args.Count; $i++) {
   if ($args[$i] -eq '-Filter') { $filter = $args[$i + 1] }
 }
 Log "$me $($args -join ' ') | device=$env:ENGINE_GFX_TEST_DEVICE"
+# A step that is no suite and yet holds the run's pipeline cache, an empty value included, says so (T292).
+if (-not ($me -eq 'dev' -and $args[0] -eq 'test') -and $null -ne [Environment]::GetEnvironmentVariable('ENGINE_TEST_PIPELINE_CACHE')) { Log "cache-leaked to=$me" }
 switch ($me) {
   'dev' {
     $cmd = $args[0]
@@ -1435,7 +1437,7 @@ foreach ($e in 'flora', 'tools.lint', 'renderer.1@gpu;config_invariant', 'engine
       'msvc-no-ecs'  = @(@{ records = @('c:passed'); cache = @{ "engine_water_tests/$partFile" = 40; "engine_water_tests/$partFile.77.3.tmp" = 7 } })
       'msvc-release' = @(@{ records = @('engine_view.1:passed'); cache = @{ "engine_view_tests/$bin" = 60 } })
     }
-  } @('-PipelineCache', '-Skip', 'linux,listeners,budgets')
+  } @('-PipelineCache', '-Skip', 'linux,budgets')
   $pcDir = Join-Path $pc.Logs 'batchPC-pipeline-cache'
   Test-That 'with -PipelineCache every suite of both waves, a part run again alone, the weaker card''s set and its own second look name one directory, beside the logs (T292)' {
     $lines = & $given $pc.Calls
@@ -1461,6 +1463,12 @@ foreach ($e in 'flora', 'tools.lint', 'renderer.1@gpu;config_invariant', 'engine
       $pd.Verdict.pipeline_cache.directory -eq $pcDir -and $pd.Verdict.pipeline_cache.bytes_at_start -eq 207 -and $pd.Verdict.pipeline_cache.bytes -eq 207 -and
       @(Get-ChildItem -LiteralPath $pd.Logs -Filter '*pipeline-cache*').Count -eq 0
   } { & $given $pd.Calls; $pd.Out }
+  # The steps that come after a suite has been started are where a variable left in the gate's own process
+  # would show: the listener check behind both waves, and under -EarlySuites the builds beside a suite.
+  Test-That 'no step but a suite holds the run''s cache, not even empty: neither the listener check after the waves nor a build made beside a suite (T292)' {
+    ($pc.Calls -match 'check-no-listeners -Preset msvc-release').Count -eq 1 -and ($pd.Calls -match 'dev build -Preset msvc-no-ecs').Count -eq 1 -and
+      @(@($pc.Calls) + @($pd.Calls) | Where-Object { $_ -match ' cache-leaked ' }).Count -eq 0
+  } { @($pc.Calls) + @($pd.Calls) | Where-Object { $_ -match ' cache-leaked |check-no-listeners|dev build' } }
   Test-That 'a -PipelineCacheFrom inside the gate worktree is refused, and nothing is made (T292)' {
     $o = Invoke-GateRaw 'batchPX' (Join-Path $base 'logs-batchPX') @('-PipelineCache', '-PipelineCacheFrom', (Join-Path $repo 'tools'))
     $o.Code -eq 2 -and $o.Out -match 'inside the gate worktree' -and -not (Test-Path -LiteralPath (Join-Path $base 'logs-batchPX'))

@@ -1124,16 +1124,19 @@ function Get-PipelineCacheRecord {
     the part files left beside them. A part is `<file>.part-` and exactly 27 lower-case hexadecimal
     digits, as `is_pipeline_cache_part` (domain/gfx/src/pipeline_cache.cpp) has it; a temporary copy is
     in the bytes and in neither count. Never throws: the gate's verdict does not depend on it, so a
-    directory that cannot be read whole gives what was read and `why`.
+    directory that cannot be read whole gives what was read and `why`: an entry that goes while it is
+    listed (a part another process merged) costs its own count and no other's.
   #>
   param([Parameter(Mandatory)][string]$Directory)
   $record = [pscustomobject]@{ bytes = [long]0; files = 0; part_files = 0; why = '' }
+  $faults = @()
   try {
-    foreach ($f in @(Get-ChildItem -LiteralPath $Directory -Recurse -File -Force -ErrorAction Stop)) {
-      $record.bytes += $f.Length
+    foreach ($f in @(Get-ChildItem -LiteralPath $Directory -Recurse -File -Force -ErrorAction SilentlyContinue -ErrorVariable faults)) {
+      try { $record.bytes += $f.Length } catch { $record.why = $_.Exception.Message; continue }
       if ($f.Name -cmatch '\.bin\z') { $record.files++ }
       elseif ($f.Name -cmatch '\.bin\.part-[0-9a-f]{27}\z') { $record.part_files++ }
     }
+    if (@($faults).Count) { $record.why = "$(@($faults)[0])" }
   } catch { $record.why = $_.Exception.Message }
   $record
 }

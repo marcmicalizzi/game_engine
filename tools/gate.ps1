@@ -359,7 +359,12 @@ function Start-DevTest([string]$preset, [string]$filter, [string]$tag, [hashtabl
   try {
     $before = Get-KeptNames $preset
     $p = Start-GateProcess -Script $dev -Arguments $a -Log $console -WorkingDirectory $Root -NoWait
-  } finally { foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) } }
+  } finally {
+    foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
+    # Where this process had none, the line above leaves the run's cache present and empty for every later
+    # step: PowerShell hands a .NET string parameter "" for $null (tools/lib/NoDriver.psm1). So it is removed.
+    if ($PipelineCache -and $null -eq $saved['ENGINE_TEST_PIPELINE_CACHE']) { Remove-Item -LiteralPath Env:ENGINE_TEST_PIPELINE_CACHE -ErrorAction SilentlyContinue }
+  }
   if ($early) { $devRuns.Add([pscustomobject]@{ Name = "$preset ($tag)"; Process = $p; Clock = [Diagnostics.Stopwatch]::StartNew() }) }
   [pscustomobject]@{ Preset = $preset; Tag = $tag; Process = $p; Before = $before; Console = $console; Holds = $holds; Started = (Get-Date) }
 }

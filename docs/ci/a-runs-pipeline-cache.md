@@ -384,21 +384,28 @@ logs, and there the driver's folder did not hold it. **Measured** is read or sum
 - **While the driver's file lasts, it works as well as ours would**: the water's tests held the card
   2,455 s in `msvc-debug` and 316 s in `msvc-no-ecs` later the same night (measured).
 - One `engine-view` case held the card 409 s in `msvc-debug`, 301 s in `msvc-release` about two and a half
-  hours later and 9 s in `msvc-no-ecs` (measured); that the driver dropped the file between the first two
-  is the likely reading, since nobody watched its folder.
+  hours later and 9 s in `msvc-no-ecs` (the holds are measured; which case each belongs to is inferred, by
+  fitting the cases' durations to the holds). That the driver dropped the file between the first two is the
+  likely reading and not a measured one: nobody watched its folder.
 
-So the switch is expected to take the second wave's slow creations from about 1,100 s to near zero, and
-most of the follow-up's 1,214 s when it continues in the first gate's directory. Neither has been seen.
+So the switch is expected to take the second wave's slow creations from about 1,100 s, most of them
+inferred, to near zero, and most of the follow-up's 1,214 s when it continues in the first gate's
+directory. Neither has been seen.
 
 ### What the first gate flown with them has to say
 
 No night has run what a gate's wave one is, three presets' suites at once with `msvc-debug` and
 `msvc-no-ecs` sharing every executable's file, which is where processes race for the file and part files
-stand. Three things are read from that gate's own logs and verdict:
+stand. Four things are read from that gate's own logs and verdict:
 
 - the slow creations of the second wave (`gfx.pipelines` lines of a second or more, and the holds of the
   `engine-view` cases above), and whether a second suite still compiled a heavy resolve module;
 - the directory's bytes and the part files left, in the verdict;
+- **the weaker card's set, for a failure the same tests did not have as the card itself**. It reads the file
+  the full card's devices wrote, and nothing of ours keys that file by the profile: only the driver's own
+  key does. That key missed a device's difference once, the opacity micromaps' extension (R120b,
+  `micromap_key` in `domain/gfx/src/device.cpp`, which now makes that one difference part of the key), in
+  the driver's own disk cache, which the two profiles of one executable share today as well;
 - **the bytes written, `engine_view`'s above all**. "Written once a process" bounds a part that opens
   hundreds of devices in one process, which is what T272 measured. An end-to-end case starts an
   `engine-view` process of its own, and each that made a pipeline the file lacked writes the whole file as

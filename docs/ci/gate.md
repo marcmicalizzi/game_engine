@@ -1049,8 +1049,8 @@ it. Another completes a verdict the switch wrote (`-Completes`). Every other sce
 the switch, as it stood before it, and two cases over the green batch's run hold the old order: every
 build before any suite, the console's markers in sequence and the verdict's fields by name.
 `-PipelineCache` has two gate runs and a refusal (T292): every stand-in suite logs what
-`ENGINE_TEST_PIPELINE_CACHE` held as it started, absent from all of the green batch's run. The test
-clears its own copy first, since a real gate under the switch hands it to this test too. **The barrier waits on that condition and on no deadline** (T245): until batch 83 it gave
+`ENGINE_TEST_PIPELINE_CACHE` held, absent from the green batch's run, and any other step that has it says
+so. The test clears its own copy first: a real gate under the switch hands it to this test too. **The barrier waits on that condition and on no deadline** (T245): until batch 83 it gave
 up after 60 s and logged `barrier-timeout`, which failed the wave case once in 55 runs beside a
 Linux container build and never alone, so the case had a clock in it after all. Now a gate that
 ran wave one a suite at a time would leave its first suite at the barrier for good, the gate
