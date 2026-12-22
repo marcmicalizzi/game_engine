@@ -6,7 +6,7 @@
 // a stream a tile (`GpuScene::TerrainUpdate::geometry`). The "terrain upload" pass used to record a
 // command for each; it records one for each (source, destination) pair now, the pair's regions
 // handed over together, as the "record upload" pass beside it always has. The regions are the
-// copies' own, so the same bytes land.
+// copies' own or neighbours joined, so the same bytes land.
 //
 // **Why the order may change.** The copies of one pass have no barrier between them, so they never
 // had an order the device was held to, and two copies into the same bytes were never sure which
@@ -44,8 +44,13 @@ void reserve_geometry_copies(u32 copies, Vector<u32>& order, Vector<gfx::BufferC
 // pair's order without a stable sort, which allocates.
 void order_geometry_copies(const Vector<GeometryCopy>& copies, Vector<u32>& order);
 
+// True unless the pair of flights' old side is on: a command a copy, a tile staged by itself.
+bool geometry_copy_runs() noexcept;
+
 // Calls `emit(source, destination, regions)` once for each pair of buffers `copies` names, with
-// every region of that pair. `regions` is one run's at a time.
+// every region of that pair, a copy that goes on where the one before it ended joined to it (tiles
+// staged stream by stream into neighbouring ranges, chunk_batch.h). `regions` is one run's at a
+// time.
 template <class Emit>
 void each_geometry_run(const Vector<GeometryCopy>& copies, Vector<u32>& order,
                        Vector<gfx::BufferCopy>& regions, const Emit& emit) {
@@ -56,6 +61,14 @@ void each_geometry_run(const Vector<GeometryCopy>& copies, Vector<u32>& order,
     for (; at < order.size(); ++at) {
       const GeometryCopy& copy = copies[order[at]];
       if (copy.src != first.src || copy.dst != first.dst) break;
+      if (!regions.empty()) {
+        gfx::BufferCopy& last = regions[regions.size() - 1];
+        if (last.src_offset + last.size == copy.region.src_offset &&
+            last.dst_offset + last.size == copy.region.dst_offset) {
+          last.size += copy.region.size;
+          continue;
+        }
+      }
       regions.push_back(copy.region);
     }
     emit(first.src, first.dst, std::span<const gfx::BufferCopy>(regions.data(), regions.size()));

@@ -1352,6 +1352,20 @@ bool TerrainMotion::upload_chunks(bool all) {
   const i64 started = time::monotonic_ns();
   const u64 before = scene_->terrain_chunk_upload_bytes();
   u32 done = 0;
+  // The chunks from the next on that this frame stages — as many as the budget below lets through
+  // and the ring has room for — begun as one run of the ring, stream by stream (R440,
+  // chunk_batch.h). 0 when that is one chunk or none, which is staged by itself.
+  const auto begin_run = [&]() -> u32 {
+    const u64 spent = scene_->terrain_chunk_upload_bytes() - before;
+    ChunkBatch batch;
+    for (u32 n = upload_next_; n < uploads_.size(); ++n) {
+      if (!all && done + batch.chunks > 0 && spent + batch.bytes >= upload_budget_bytes_) break;
+      if (!scene_->terrain_batch_add(rings_->chunks(uploads_[n].level)[uploads_[n].chunk], batch))
+        break;
+    }
+    return batch.chunks > 1 && scene_->terrain_batch_begin(batch) ? batch.chunks : 0u;
+  };
+  u32 in_run = 0;  // chunks of the run begun that are still to come
   while (upload_next_ < uploads_.size()) {
     if (!all && done > 0 && scene_->terrain_chunk_upload_bytes() - before >= upload_budget_bytes_)
       break;
@@ -1359,8 +1373,11 @@ bool TerrainMotion::upload_chunks(bool all) {
     TerrainChunk& chunk = rings_->chunks(u.level)[u.chunk];
     // A window's frame stages what the staging ring has room for and leaves the rest to the next,
     // whose slot's release makes room (GpuScene::terrain_chunk_fits); one that waits for its
-    // rebuild stages it all, and what does not fit goes through a buffer of its own.
-    if (!all && done > 0 && !scene_->terrain_chunk_fits(chunk)) break;
+    // rebuild stages it all, and what does not fit goes through a buffer of its own. A run's
+    // chunks have their room already.
+    if (in_run == 0 && !all && done > 0 && !scene_->terrain_chunk_fits(chunk)) break;
+    if (in_run == 0) in_run = begin_run();
+    if (in_run > 0) --in_run;
     std::string error;
     if (!scene_->terrain_chunk_upload(u.level, chunk, &error)) {
       abandon_recentre(error);

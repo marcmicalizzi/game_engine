@@ -13,9 +13,12 @@ namespace {
 tunables::Bool copy_runs{
     "renderer.flight_only.geometry_copy_runs", true,
     "MEASUREMENT ONLY, to be removed once R440 is flown: record a frame's geometry copies as one "
-    "command a pair of buffers; false is a command a copy, as before. The same bytes land"};
+    "command a pair of buffers, a frame's tiles staged stream by stream; false is a command a copy "
+    "and a tile staged by itself, as before. The same bytes land"};
 
 }  // namespace
+
+bool geometry_copy_runs() noexcept { return copy_runs.get(); }
 
 void reserve_geometry_copies(u32 copies, Vector<u32>& order, Vector<gfx::BufferCopy>& regions) {
   order.reserve(copies);
@@ -38,7 +41,7 @@ void order_geometry_copies(const Vector<GeometryCopy>& copies, Vector<u32>& orde
 
 void record_geometry_copies(gfx::CommandList cb, const Vector<GeometryCopy>& copies,
                             Vector<u32>& order, Vector<gfx::BufferCopy>& regions) {
-  if (!copy_runs.get()) {
+  if (!geometry_copy_runs()) {
     for (const GeometryCopy& copy : copies)
       cb.copy_buffer(copy.src, copy.dst, copy.region);
     return;

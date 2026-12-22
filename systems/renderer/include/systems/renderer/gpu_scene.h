@@ -41,6 +41,7 @@
 #include <domain/gfx/visibility_resolve.h>
 #include <domain/gfx/water_live_grid.h>
 #include <domain/gfx/wet_reach.h>
+#include <systems/renderer/chunk_batch.h>
 #include <systems/renderer/crown_priors.h>
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/flora_poser.h>
@@ -1539,6 +1540,10 @@ class GpuScene {
   // `terrain_staging_overflows`; a window's frame stages no more than fits (`terrain_chunk_fits`)
   // and leaves the rest for the next.
   bool terrain_chunk_fits(const TerrainChunk& chunk) const noexcept;
+  // The chunks uploaded next as one run of the ring (R440, chunk_batch.h): one more counted in,
+  // false when the ring has no room for it too; and the run taken, for exactly those, in order.
+  bool terrain_batch_add(const TerrainChunk& chunk, ChunkBatch& batch) const noexcept;
+  bool terrain_batch_begin(const ChunkBatch& batch) noexcept;
   u64 terrain_staging_bytes() const noexcept { return staging_ring_.size; }
   u64 pending_copy_room() const noexcept;  // entries the pending lists hold before they grow (W169)
   u64 terrain_staging_peak() const noexcept { return ring_peak_; }
@@ -2363,6 +2368,7 @@ class GpuScene {
   Vector<TerrainUpdate::GeometryCopy> pending_geometry_;
   Vector<gfx::BufferResource> pending_staging_;
   u64 pending_geometry_bytes_ = 0;
+  ChunkRun chunk_run_;                     // the run `stage_chunk` is filling (R440)
   gfx::BufferResource staging_ring_;       // the terrain's staging ring (`terrain_chunk_fits`)
   u64 ring_head_ = 0;                      // bytes ever taken from it, a running count
   u64 ring_tail_ = 0;                      // bytes ever released
