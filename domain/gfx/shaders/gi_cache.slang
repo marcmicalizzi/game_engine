@@ -380,10 +380,11 @@ float4 gi_count_codes() {
 // **R430: a level's corners read together** (gfx::k_spec_gi_corners, `renderer.gi.corners`;
 // docs/experiments/gi-cache-read.md, "R430: a level's corners read together"). The loop of
 // `gi_read_level` asks for a corner's keys, leaves the turn where the key is absent, reads the
-// cell, and only then asks for the next corner's keys: as written, sixteen waits a level. The
+// cell, and only then asks for the next corner's keys: as written, up to sixteen waits a level. The
 // corners do not depend on each other, so the forms below ask for 4 or for all 8 corners' key
 // blocks first, then for their cells, with no branch between, and hand the held words to **the
-// same loop**: only the loads move. 0 is the loop's own reads, and the driver folds the rest away.
+// same loop**: only the loads move. 0 is the loop's own reads, and the rest is under tests of this
+// constant, which the driver should fold away (the page says how that is checked).
 // The measurement module that counts the read (R224) always counts form 0, so its probes and hits
 // mean the same at every setting.
 #ifdef TERRAIN_PARTS_OUT

@@ -152,7 +152,7 @@ struct Variant {
 };
 // Forms 4 to 6 are the arithmetic's sweep alone (occupancy_loads.slang); R286's other loads have 0
 // to 3; the instruction kind has eight, its four steps at 48 and at 12 warps; R290's other kinds
-// two.
+// two; the corners kind six, its three forms at one level and at three.
 constexpr u32 k_forms = 8;
 constexpr Variant k_variants[k_kinds][k_forms] = {
     {{"arith_few", m_loads, 76, false, 0},
@@ -220,11 +220,12 @@ Sizes run_sizes() {
   // 2^21 threads are eight full waves of 48 warps on the 170 SMs of an RTX 5090; a gigabyte of
   // words is ten times its L2, 16 MiB a sixth of it. The steps put each load at several
   // milliseconds there. The large structure is 64 distinct tiles of 64,800 triangles (u16 indices
-  // cap a tile's vertices at 65,536), 4.1 M triangles in one bottom level. The corners' table is 288
-  // MiB, three times the L2, and its twelve rounds are 25 M level reads at one level, about what a
-  // walked frame's resolve makes at 3840 x 2160 (3.2 to 3.6 a pixel, gi-cache-read.md).
+  // cap a tile's vertices at 65,536), 4.1 M triangles in one bottom level. The corners' table is
+  // 1.1 GiB; what counts is the part a read can touch, about 270 MiB of it at one level, nearly
+  // three times the L2. Its twelve rounds are 25 M level reads at one level, about what a walked
+  // frame's resolve makes at 3840 x 2160 (3.2 to 3.6 a pixel, gi-cache-read.md).
   return Sizes{1u << 21, 28, 22, {24576, 64, 96, 1, 1024, 64, 32, 12},
-               64,       7,  180, 8, 4, 23, 180.0f};
+               64,       7,  180, 8, 4, 25, 360.0f};
 }
 
 constexpr f32 k_tile_size = 16.0f;
@@ -388,8 +389,12 @@ class Fixture {
             if (i == 0) timer_.begin(pass, "load");
             bindless_.bind(pass, gfx::BindPoint::Compute);
             pass.bind_pipeline(gfx::BindPoint::Compute, load.pipeline.pipeline);
-            pass.push_constants(load.pipeline.layout, gfx::ShaderStage::Compute, 0, sizeof(push),
-                                &push);
+            // The corners' reads find their places from the salt alone, so each dispatch has its
+            // own: with one a submit, all after the first would read what it left in the L2.
+            LoadPush own = push;
+            if (corners) own.salt += i << 24;
+            pass.push_constants(load.pipeline.layout, gfx::ShaderStage::Compute, 0, sizeof(own),
+                                &own);
             pass.dispatch((sizes_.threads + 127) / 128, 1, 1);
             if (i == last) timer_.end(pass);
           });
@@ -484,10 +489,11 @@ class Fixture {
 
   // R430's table, made at the first corners load so that no other load's run holds its bytes:
   // cleared, then filled on the card by the cache's own insert (occupancy_corners.slang), a thread
-  // a 100 mm square of the ground.
+  // a 200 mm square of the ground, so the measured run's 1,800 squares a side are 25,313 groups,
+  // under the 65,535 every device takes in one dimension.
   bool fill_corners() {
     const u32 count = 1u << sizes_.corners_log2;
-    const u32 side = static_cast<u32>(sizes_.corners_extent_m * 10.0f + 0.5f);
+    const u32 side = static_cast<u32>(sizes_.corners_extent_m * 5.0f + 0.5f);
     if (!corners_.buffer.valid() &&
         !gfx::create_buffer(device_, gfx::gi_buffer_bytes(count),
                             gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress |

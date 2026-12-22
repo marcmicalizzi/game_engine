@@ -7,8 +7,9 @@
 // The table is filled on the card by the cache's own insert: a heightfield's cells at 200 mm for
 // one face, every one read whole, so a read of it is **one level**; and for another face that level
 // and the two above it, of which only the last is read whole, so a read of it is **three levels**.
-// Every position is in whole millimetres and every cell's words are a function of its key, so the
-// table and the reads are the same whichever thread came first, and the forms must return the same
+// Every position is in whole millimetres and every cell's words are a function of its key. Which
+// slot of a bucket a key takes, and which key a full bucket turns away, is the fill's race; the
+// table is filled once a process and every form reads that one, so the forms must return the same
 // words: the smoke run holds that.
 
 #include "occupancy_common.slang"
@@ -51,16 +52,16 @@ void corners_put(uint64_t cache, uint count, int64_t3 mm, uint level, uint face,
   words[7] = (f32tof16(mean.z) & 0xffffu) | (samples << 16);
 }
 
-// Fills a table the host has cleared: a thread a 100 mm square of the ground, `steps` squares a
-// side, each putting the cells of four points of it.
+// Fills a table the host has cleared: a thread a 200 mm square of the ground, `steps` squares a
+// side, each putting the cells of sixteen points of it, 50 mm apart.
 [shader("compute")]
 [numthreads(128, 1, 1)]
 void corners_fill(uint3 id : SV_DispatchThreadID) {
   if (id.x >= g_push.threads) return;
   const uint count = g_push.mask + 1u;
-  for (uint i = 0u; i < 4u; ++i) {
-    const uint x = (id.x % g_push.steps) * 100u + (i & 1u) * 50u;
-    const uint z = (id.x / g_push.steps) * 100u + (i >> 1) * 50u;
+  for (uint i = 0u; i < 16u; ++i) {
+    const uint x = (id.x % g_push.steps) * 200u + (i & 3u) * 50u;
+    const uint z = (id.x / g_push.steps) * 200u + (i >> 2) * 50u;
     const int64_t3 mm = int64_t3(int64_t(x), int64_t(corners_height(x, z)), int64_t(z));
     corners_put(g_push.data, count, mm, k_corners_level, k_corners_one_face, k_corners_whole);
     corners_put(g_push.data, count, mm, k_corners_level, k_corners_three_face, k_corners_few);

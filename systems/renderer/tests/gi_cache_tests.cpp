@@ -2745,10 +2745,10 @@ TEST_CASE("gi cache: what a pixel's read does is counted into its codes") {
 // R430 (docs/experiments/gi-cache-read.md, "R430: a level's corners read together"): the read that
 // asks for four or for all eight of a level's corners before it sums the first is the read that
 // asks for them in turn, to the byte. The rock on its slab (one face and two) and the stand of
-// crowns (the crowns' own cells) are drawn at `renderer.gi.corners` 0, 0 again, 4 and 8, with the
-// measured spread's read off and on, each from an empty cache: the first frame, whose walks climb
-// the ladder over levels that are mostly without a cell, and a frame the cache has filled for. The
-// constant is the sample pass's as well, so the hits' reads fed the later picture. The second
+// crowns (the crowns' own cells) are drawn at `renderer.gi.corners` 0, 0 again, 4 and 8, the rock
+// with the measured spread's read off and on, each from an empty cache: the first frame, whose
+// walks climb the ladder over levels mostly without a cell, and a frame the cache has filled for.
+// The constant is the sample pass's as well, so the hits' reads fed the later picture. The second
 // form 0 is the case's own ground: were the bounce not the same bytes twice, no form could be
 // judged, and that line says so before a form is blamed. The young rays' budget is far above the
 // pixels here, so which pixel takes one is no race. Proved by leaving one corner out: set `keep[3]`
@@ -2767,8 +2767,12 @@ TEST_CASE("gi cache: a level's corners read together draw the bytes of the read 
   for (const bool stand : {false, true}) {
     const test::TempDir tmp(stand ? "engine_gi_corners_stand" : "engine_gi_corners_rock");
     const Fixture fixture = stand ? stand_fixture(tmp.native()) : rock_fixture(tmp.native());
-    for (const char* measured : {"false", "true"}) {
-      const ScopedTunable spread("renderer.gi.spread", measured);
+    for (const bool spread : {false, true}) {
+      // The crowns read without the measured spread at every setting (`gi_read`), so on the stand
+      // it would reach the slab's and the trunks' reads alone, which are the rock's kind.
+      if (stand && spread) continue;
+      const char* measured = spread ? "true" : "false";
+      const ScopedTunable spread_read("renderer.gi.spread", measured);
       CapturedFrame shots[k_form_count][2];
       for (u32 m = 0; m < k_form_count; ++m) {
         const ScopedTunable corners("renderer.gi.corners", k_forms[m]);

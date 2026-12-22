@@ -762,33 +762,64 @@ twice the waits.
 the order of the levels. The next level is still asked for only once this one is known.
 
 **The bench goes first.** `gfx.occupancy.corners` ([bench](../subsystems/bench.md#the-occupancy-reference-loads-engine_gfx_bench))
-calls `gi_read_face` itself, from the same source file the resolve includes, over a table of 2^23
-cells (288 MiB, three times the RTX 5090's L2) that the card fills with a heightfield's cells
-through the cache's own insert. A thread is a pixel of a view, ten pixels a cell, the group a block
-of 16 by 8 neighbours; it makes twelve reads, each of a view laid elsewhere on the ground and each
-waiting for the one before, so that the only reads that can overlap are a level's own. It runs at
-the resolve's twelve warps an SM, at one level a read and at three, in the order 0 4 8 8 4 0.
+calls `gi_read_face` itself, from the same source file the resolve includes, over a table of 2^25
+cells that the card fills with a heightfield's cells through the cache's own insert. A thread is a
+pixel of a view, ten pixels a cell, the group a block of 16 by 8 neighbours; it makes twelve reads,
+each of a view laid elsewhere on the ground and each waiting for the one before, so that the only
+reads that can overlap are a level's own. It runs at the resolve's twelve warps an SM, at one level a
+read and at three, in the order 0 4 8 8 4 0.
+
+The table's size is chosen by what a read can touch, not by its 1.1 GiB: by arithmetic its keys are
+128 MiB and one level's cells about 140 MiB, together nearly three times the RTX 5090's L2 of 96 MiB,
+so a view laid anywhere finds about a third of its ground there from the views before it. The four
+dispatches of a submit read places of their own for the same reason; with one salt between them,
+three of the four would have read only what the first had brought in.
 
 *What it can and cannot say.* It is a favourable case for the forms: twelve warps leave the card
 little else to do while one waits, and the shader round the read is small, so holding the blocks
 should spill nothing (the bench prints the registers and the local memory, which say). Neighbouring
-pixels share their cells as they do in a frame, so most of its reads should be answered by the L2
-and the first of each patch by memory. **So a bench that shows nothing stops the row, and one that
-shows a gain does not finish it.** The rule: if neither 4 nor 8 is faster than 0 by more than the
-bench's own spread (the 10th to the 90th percentile of form 0, and the difference between its two
-runs), the driver already overlaps the reads or does not wait for them, the switch and the forms go,
-and this section keeps the figures.
+pixels share their cells as they do in a frame, so the first read of a patch should mostly go to
+memory and the rest be answered by the caches. How often a frame's own read goes to memory is not
+known. **So a bench that shows nothing stops the row, and one that shows a gain does not finish it.**
+
+*The rule, set before the run.* The bench is run in two processes, quiet both times: a line pools a
+form's two turns in the order above, so only a second process shows how far a figure repeats. The
+*noise* at a number of levels is the larger of form 0's 10th to 90th percentile and the distance
+between its two processes' medians. The row stops, and the switch and the forms go, if either holds:
+
+1. at one level and at three, neither 4 nor 8 has a median under form 0's by more than the noise, in
+   both processes. The driver already overlaps the reads, or the card does not wait for them; the
+   bench cannot tell the two apart, and either closes the question;
+2. the better width's gain at three levels, the walk's shape, is under **9 %** of form 0. The flight
+   below asks for 0.3 ms of a read that is at most 3.32 ms, which is 9 %, and the bench is the
+   favourable case, so a smaller gain here cannot become that one.
+
+Either way this section keeps the figures.
 
 | the bench | 0, ms | 4, ms | 8, ms | registers 0 / 4 / 8 |
 |---|---:|---:|---:|---:|
 | one level | owed | owed | owed | owed |
 | three levels | owed | owed | owed | owed |
 
-**Off must be free.** The SPIR-V of every traced resolve module and of both sample modules grows by
-the forms' text whatever the switch says; the driver should fold them away where the constant is not
-set. That is a claim until it is read: the forest's resolve and sample pipelines at 0 must hold the
-registers and the local memory they held before the change, and a binary of the same size. If they do
-not, off is not free and the row stops there.
+**Off must be free.** The SPIR-V of **every** resolve module grows by the forms' text whatever the
+switch says, the untraced ones too, since the cache's read stands in all of them behind a test made
+at run time (`scene_ambient`), and so does that of both sample modules. The driver should fold the
+forms away where the constant is not set. That is a claim until it is read: the forest's resolve and
+sample pipelines at 0 must hold the registers and the local memory they held before the change, and a
+binary of the same size. If they do not, off is not free and the row stops there.
+
+*The text is paid for as well*, at every build and at a load with no pipeline cache, by those who
+never set the switch. R299's forms were text in this same read, and slangc's time on the forest's
+module went from 211.9 to 394.8 s ([above](#r299-a-levels-probes-shared-across-a-quad)). So the
+forest's module's slangc seconds and peak memory, and its pipeline's first compile in the driver, are
+read at 0 against the base's before anything is flown:
+
+| the forest's module, off | before | after |
+|---|---:|---:|
+| slangc, s | owed | owed |
+| slangc's peak, MiB (the build refuses over 4,096) | owed | owed |
+| the driver's first compile, s | owed | owed |
+| registers, local memory, binary | owed | owed |
 
 **What holds it.** Without a device: `renderer: the bounce's corners reach the pipelines that read
 its cache, unset at 0` (`scene_pipeline_list_tests.cpp`) holds the constant to the two kinds of
@@ -798,8 +829,10 @@ and for the measurement module of [R224's count](#r224-a-pixels-read-counted) ta
 so its probes and hits mean one thing. On a card: the bench's smoke run requires every form's words
 to be form 0's, and `gi cache: a level's corners read together draw the bytes of the read in turn`
 (`gi_cache_tests.cpp`) draws the rock on its slab and the stand of crowns at 0, 0 again, 4 and 8,
-over a cold cache and a filled one, the measured spread off and on, and holds ids and colours to the
-byte. **On a device without ray queries or cluster acceleration structures that last case says so
+over a cold cache and a filled one, the rock with the measured spread off and on (a crown never reads
+it), and holds ids and colours to the byte. The class fold's own pipelines carry the constant by the
+same rule and **no case holds that**: the forms draw the same bytes, so a picture cannot show it
+missing. **On a device without ray queries or cluster acceleration structures that last case says so
 and returns, which CTest shows as a pass**: green there says nothing about the forms. One risk only
 the card can judge: the forms are separate programs, and a driver that fuses a multiply and an add in
 one and not in the other would part them in a last bit.
