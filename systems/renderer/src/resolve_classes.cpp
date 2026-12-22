@@ -257,6 +257,9 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
           water_live_flume_specialize_class(folded.specialization, resolve_diagnose_, c);
           // R274: its flow drawn, on the same classes, with its switch on.
           water_live_detail_specialize_class(folded.specialization, resolve_diagnose_, c);
+          // R270: the choice's pane share, on every class.
+          if (scene_->gives_transmitted_share())
+            folded.specialization.set(gfx::k_spec_transmit_share, 1u);
           // W373: the choice's other water switch, on the water classes alone, off the default.
           water_shore_fade_specialize_class(folded.specialization, c);
           // R330: the same, where the scene holds the table.

@@ -244,7 +244,8 @@ Vector<MeshFileToRead> mesh_files_to_read(const SceneDesc& desc);
 // **The worker's reads, as a function of their own** (so a case off any device counts them): the
 // records listed once, a handed recipe's record, then `files` in order until every fact is known,
 // from `declared` (what the scene file said). A water body's file (`MeshFileToRead::water`) says
-// nothing of reflection, its own or through a record. `through` is `surface_transmit_enabled()`,
+// nothing of reflection, its own or through a record. `through` is whether the key takes the
+// transmission at all, `surface_transmit_enabled()` or `transmit_share_enabled()` (R235, R270);
 // `blades` `sward_transmission_tunable()` (G237).
 struct DeclarationReads {
   MeshDeclarations declared;
@@ -276,6 +277,7 @@ struct ResolveKey {
   gfx::BindlessConfig layout;
   bool reflect = false;     // R71's specialization
   bool transmit = false;    // R235's
+  bool pane_share = false;  // R270's (`gfx::k_spec_transmit_share`)
   bool projection = false;  // R236's
   u32 diagnose = 0;         // R283's word (`gfx::k_spec_resolve_diagnose`)
   bool wet_reach = false;   // R330's: the scene holds the table its pipeline reads

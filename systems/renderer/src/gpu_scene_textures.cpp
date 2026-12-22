@@ -552,9 +552,11 @@ bool GpuScene::fill_material(const assets::Material& source, bool built, const T
     gfx::set_foliage_optics(material, source.transmission, source.normal_spread);
   // A pane seen through (R235; renderer.md, "Glass seen through"): after the mask and the foliage
   // byte, whose class and word it tests. An alpha-tested pane keeps its mask and is drawn opaque.
-  // Only with `renderer.glass.through` on at the load: off, the record is the bytes it was.
+  // Only with `renderer.glass.through` or `renderer.glass.share` (R270) on at the load: with both
+  // off, the record is the bytes it was.
   if ((source.extensions & assets::k_ext_transmission) != 0 && source.transmission_factor > 0.0f &&
-      surface_transmit_enabled() && !gfx::set_transmission(material, source.transmission_factor))
+      (surface_transmit_enabled() || transmit_share_enabled()) &&
+      !gfx::set_transmission(material, source.transmission_factor))
     ENGINE_LOG_WARN(log_renderer, "a transmission not drawn: the material is alpha-tested",
                     log::field("material", source.name));
   // A smooth surface may reflect (R71; renderer.md, "Which pixels trace"): its factor times the

@@ -28,6 +28,14 @@ tunables::Int through{
     "drawn "
     "opaque, as before, and nothing of it compiled); 1 on from the next load (renderer.md, Glass "
     "seen through; R235)"};
+// Off by default (R270): on, a scene with a transmitting material changes. Read at the load.
+tunables::Int share{
+    "renderer.glass.share", 0, 0, 1,
+    "A material that states a transmission (KHR_materials_transmission) keeps only the rest of its "
+    "diffuse where nothing is traced through it, so a pane is dark and not painted with its tint: "
+    "0 off, the default (its whole base colour is drawn as an opaque diffuse, as before, and "
+    "nothing of this is compiled); 1 on from the next load (renderer.md, A pane not seen through; "
+    "R270)"};
 
 }  // namespace
 
@@ -53,5 +61,7 @@ bool surface_transmit_enabled() noexcept { return through.get() != 0; }
 u32 surface_transmit_flags() noexcept {
   return through.get() != 0 ? gfx::k_shadow_surface_transmit : 0u;
 }
+
+bool transmit_share_enabled() noexcept { return share.get() != 0; }
 
 }  // namespace engine::renderer

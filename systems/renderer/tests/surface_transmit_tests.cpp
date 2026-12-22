@@ -19,6 +19,12 @@
 // - The mends of R235's review: a pane of metallic factor 1 over a map whose B is 0 (the
 //   exporter's glass) shows the room; two box panes in a row show the wall behind them, not the
 //   sky; a pane of the whole factor over a black room is its own shading and nothing more.
+// - **A pane not seen through** (R270; renderer.md, "A pane not seen through"): with
+//   `renderer.glass.share` off, the default, a scene with panes marks none and its early key says
+//   so; on at the load, the room is byte for byte the room whose panes were painted 1 less their
+//   transmission of their colour by hand, on both tiers and by the reference path tracer; a
+//   metallic pane and a scene with no transmitting material draw what they drew; and with both
+//   switches on at the load the through ray's turned off leaves the share given up.
 
 #include "test_device.h"
 
@@ -31,6 +37,7 @@
 #include <systems/renderer/capture.h>
 #include <systems/renderer/early_pipelines.h>
 #include <systems/renderer/gpu_scene.h>
+#include <systems/renderer/reference.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/settings.h>
@@ -333,6 +340,32 @@ u32 channel_difference(const u8* a, const u8* b) {
 Swap black_material(const char* file, const char* from) {
   return Swap{file, from,
               "\"baseColorFactor\": [0, 0, 0, 1], \"metallicFactor\": 1, \"roughnessFactor\": 1"};
+}
+
+// R270's cases set both glass switches, and leave both at their default, off.
+struct RestoreGlass {
+  ~RestoreGlass() {
+    (void)tunables::apply_overrides("renderer.glass.through=0");
+    (void)tunables::apply_overrides("renderer.glass.share=0");
+  }
+};
+bool set_glass(bool through, bool share) {
+  return tunables::apply_overrides(through ? "renderer.glass.through=1"
+                                           : "renderer.glass.through=0") &&
+         tunables::apply_overrides(share ? "renderer.glass.share=1" : "renderer.glass.share=0");
+}
+
+// The two panes' colours as the fixture writes them, and as a hand would paint them for an engine
+// that draws no transmission: 1 less the factor (1 and 0.5) of each channel. The half is exact in
+// binary, so the painted record and the kept share meet at the same floats.
+constexpr const char* k_clear_color = "\"baseColorFactor\": [0.92, 0.96, 0.95, 1]";
+constexpr const char* k_tinted_color = "\"baseColorFactor\": [0.55, 0.72, 0.9, 1]";
+std::string write_painted_room(const std::string& dir, std::string& error) {
+  return write_room_variant(
+      dir,
+      {Swap{"clear.gltf", k_clear_color, "\"baseColorFactor\": [0, 0, 0, 1]"},
+       Swap{"tinted.gltf", k_tinted_color, "\"baseColorFactor\": [0.275, 0.36, 0.45, 1]"}},
+      error);
 }
 
 }  // namespace
@@ -725,4 +758,254 @@ TEST_CASE("glass seen through: a scene with no pane seen through pays nothing fo
     REQUIRE_MESSAGE(street.shoot(on), street.error);
     CHECK(on.color == off.color);
   }
+}
+
+TEST_CASE("a pane not seen through: off by default, and on it is the pane a hand would paint") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  const RestoreGlass restore;
+  const test::TempDir tmp("renderer_glass_share");
+  REQUIRE(tmp.ok());
+  std::string error;
+  const std::string painted_scene = write_painted_room(tmp.file("painted"), error);
+  REQUIRE_MESSAGE(!painted_scene.empty(), error);
+  for (const Tier& tier : tiers()) {
+    CAPTURE(tier.name);
+    // The default: no pane marked for either switch, and the early compile's key without the
+    // share, so no pipeline carries the constant.
+    tunables::Tunable* share = tunables::find("renderer.glass.share");
+    REQUIRE(share != nullptr);
+    std::string value;
+    share->append_value(value);
+    CHECK(value == "0");
+    EarlyPipelines early_off;
+    Room off_room;
+    if (!off_room.build(gpu.device, tmp.file("ddc"), tier.settings, room_file("scene.json"),
+                        &early_off)) {
+      REQUIRE_MESSAGE(off_room.error == "unavailable", off_room.error);
+      MESSAGE(tier.name << ": not on this device");
+      continue;
+    }
+    CHECK_FALSE(off_room.scene.gives_transmitted_share());
+    CHECK_FALSE(off_room.scene.has_transmitting_materials());
+    CapturedFrame off;
+    REQUIRE_MESSAGE(off_room.shoot(off), off_room.error);
+    REQUIRE_MESSAGE(off_room.shoot(off), off_room.error);
+    CHECK_FALSE(early_off.stats().key.pane_share);
+    CHECK(early_off.stats().reason.find("pane_share") == std::string::npos);
+    // The load reads it: turned on now, this scene draws what it drew.
+    REQUIRE(set_glass(false, true));
+    CapturedFrame later;
+    REQUIRE_MESSAGE(off_room.shoot(later), off_room.error);
+    CHECK(later.color == off.color);
+
+    // On at the load.
+    EarlyPipelines early_on;
+    Room on_room;
+    REQUIRE_MESSAGE(on_room.build(gpu.device, tmp.file("ddc"), tier.settings,
+                                  room_file("scene.json"), &early_on),
+                    on_room.error);
+    CHECK(on_room.scene.gives_transmitted_share());
+    CHECK_FALSE(on_room.scene.has_transmitting_materials());  // nothing is traced through
+    CapturedFrame on;
+    REQUIRE_MESSAGE(on_room.shoot(on), on_room.error);
+    REQUIRE_MESSAGE(on_room.shoot(on), on_room.error);
+    const EarlyPipelines::Stats stats = early_on.stats();
+    CHECK((stats.taken || stats.mismatched > 0u));
+    CHECK(stats.reason.find("pane_share") == std::string::npos);
+    CHECK(stats.key.pane_share);
+    CHECK_FALSE(stats.key.transmit);
+
+    // The room painted by hand, with the switch off.
+    REQUIRE(set_glass(false, false));
+    Room painted_room;
+    REQUIRE_MESSAGE(
+        painted_room.build(gpu.device, tmp.file("ddc"), tier.settings, painted_scene),
+        painted_room.error);
+    CHECK_FALSE(painted_room.scene.gives_transmitted_share());
+    CapturedFrame painted;
+    REQUIRE_MESSAGE(painted_room.shoot(painted), painted_room.error);
+    REQUIRE_MESSAGE(painted_room.shoot(painted), painted_room.error);
+    CHECK(on.color == painted.color);
+
+    // And it is a change: each pane's pixels are darker and none is lighter by more than a code's
+    // rounding. The bounce may carry a pane's darkening past its own pixels, so what changed
+    // elsewhere is said and not held.
+    const Counts c = count(on_room, on, off);
+    u32 clear_darker = 0;
+    u32 tinted_darker = 0;
+    u32 lighter = 0;
+    for (u32 p = 0; p < on.width * on.height; ++p) {
+      const i32 mesh = on_room.mesh_at(on, p);
+      if (mesh != k_clear && mesh != k_tinted) continue;
+      const u8* a = &on.color[u64{p} * 4];
+      const u8* b = &off.color[u64{p} * 4];
+      if (a[1] < b[1]) ++(mesh == k_clear ? clear_darker : tinted_darker);
+      if (a[1] > b[1] + 1) ++lighter;
+    }
+    MESSAGE(tier.name << ": clear pane " << c.clear << " pixels, darker in " << clear_darker
+                      << "; tinted " << c.tinted << ", darker in " << tinted_darker
+                      << "; lighter in " << lighter << "; changed elsewhere " << c.changed_other);
+    REQUIRE(c.clear > 1000u);
+    REQUIRE(c.tinted > 1000u);
+    CHECK(clear_darker * 10 > c.clear * 9);
+    CHECK(tinted_darker * 10 > c.tinted * 9);
+    CHECK(lighter == 0u);
+    CHECK(c.ids_moved == 0u);
+  }
+}
+
+TEST_CASE("a pane not seen through: a metal and a scene without a pane draw what they drew") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  const RestoreGlass restore;
+  const test::TempDir tmp("renderer_glass_share_none");
+  REQUIRE(tmp.ok());
+  // Both panes a metal that states the same transmission: a metal passes nothing and has no
+  // diffuse to give up, so its reflection keeps its colour (the black mirror R235's review mended).
+  const std::string dielectric = ", \"metallicFactor\": 0,";
+  const std::string metal = ", \"metallicFactor\": 1,";
+  std::string error;
+  const std::string metal_scene = write_room_variant(
+      tmp.file("metal"),
+      {Swap{"clear.gltf", k_clear_color + dielectric, k_clear_color + metal},
+       Swap{"tinted.gltf", k_tinted_color + dielectric, k_tinted_color + metal}},
+      error);
+  REQUIRE_MESSAGE(!metal_scene.empty(), error);
+  for (const Tier& tier : tiers()) {
+    CAPTURE(tier.name);
+    for (const bool street : {false, true}) {
+      CAPTURE(street);
+      const std::string scene = street ? street_file("scene.json") : metal_scene;
+      REQUIRE(set_glass(false, false));
+      Room off_room;
+      if (!off_room.build(gpu.device, tmp.file("ddc"), tier.settings, scene)) {
+        REQUIRE_MESSAGE(off_room.error == "unavailable", off_room.error);
+        MESSAGE(tier.name << ": not on this device");
+        continue;
+      }
+      CapturedFrame off;
+      REQUIRE_MESSAGE(off_room.shoot(off), off_room.error);
+      REQUIRE_MESSAGE(off_room.shoot(off), off_room.error);
+      REQUIRE(set_glass(false, true));
+      Room on_room;
+      REQUIRE_MESSAGE(on_room.build(gpu.device, tmp.file("ddc"), tier.settings, scene),
+                      on_room.error);
+      // The metal's record states a transmission, so its scene carries the constant and draws the
+      // same; the street states none, so its pipelines are the ones it had.
+      CHECK(on_room.scene.gives_transmitted_share() == !street);
+      CapturedFrame on;
+      REQUIRE_MESSAGE(on_room.shoot(on), on_room.error);
+      REQUIRE_MESSAGE(on_room.shoot(on), on_room.error);
+      CHECK(on.color == off.color);
+    }
+  }
+}
+
+TEST_CASE("a pane not seen through: the through ray turned off leaves the share given up") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  const RestoreGlass restore;
+  const test::TempDir tmp("renderer_glass_share_both");
+  REQUIRE(tmp.ok());
+  for (const Tier& tier : tiers()) {
+    CAPTURE(tier.name);
+    REQUIRE(set_glass(false, true));
+    Room share_room;
+    if (!share_room.build(gpu.device, tmp.file("ddc"), tier.settings, room_file("scene.json"))) {
+      REQUIRE_MESSAGE(share_room.error == "unavailable", share_room.error);
+      MESSAGE(tier.name << ": not on this device");
+      continue;
+    }
+    CapturedFrame share;
+    REQUIRE_MESSAGE(share_room.shoot(share), share_room.error);
+    REQUIRE_MESSAGE(share_room.shoot(share), share_room.error);
+    REQUIRE(set_glass(true, true));
+    Room both_room;
+    REQUIRE_MESSAGE(
+        both_room.build(gpu.device, tmp.file("ddc"), tier.settings, room_file("scene.json")),
+        both_room.error);
+    CHECK(both_room.scene.gives_transmitted_share());
+    CHECK(both_room.scene.has_transmitting_materials());
+    CapturedFrame both;
+    REQUIRE_MESSAGE(both_room.shoot(both), both_room.error);
+    REQUIRE_MESSAGE(both_room.shoot(both), both_room.error);
+    if (both_room.traced) {
+      // Traced through, the room's green is in the clear pane as it is without this switch.
+      const u32 green_px = count_green(both_room, both, k_clear);
+      const Counts c = count(both_room, both, share);
+      MESSAGE(tier.name << ": both on, clear pane " << c.clear << " pixels, green in " << green_px);
+      REQUIRE(c.clear > 1000u);
+      CHECK(green_px * 5 > c.clear * 2);
+    } else {
+      MESSAGE(tier.name << ": this device does not trace: the pane gives up its share alone");
+    }
+    REQUIRE(set_glass(false, true));
+    CapturedFrame after;
+    REQUIRE_MESSAGE(both_room.shoot(after), both_room.error);
+    REQUIRE_MESSAGE(both_room.shoot(after), both_room.error);
+    CHECK(after.color == share.color);
+  }
+}
+
+TEST_CASE("a pane not seen through: the reference path tracer gives up the same share") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  if (!gpu.device.features().cluster_acceleration_structure || !gpu.device.features().ray_query) {
+    MESSAGE("skipped: " << gpu.device.adapter().name << " cannot run the reference path tracer");
+    return;
+  }
+  const RestoreGlass restore;
+  const test::TempDir tmp("renderer_glass_share_reference");
+  REQUIRE(tmp.ok());
+  std::string error;
+  const std::string painted_scene = write_painted_room(tmp.file("painted"), error);
+  REQUIRE_MESSAGE(!painted_scene.empty(), error);
+  RenderSettings rt;
+  rt.raster = RasterMode::RayTrace;
+  rt.shadows = ShadowMode::RayTraced;
+  // The fixture off and on, and the hand-painted room off, one seed.
+  ReferenceFrame shots[3];
+  for (u32 k = 0; k < 3; ++k) {
+    CAPTURE(k);
+    REQUIRE(set_glass(false, k == 1));
+    const std::string scene = k == 2 ? painted_scene : room_file("scene.json");
+    Room room;
+    if (!room.build(gpu.device, tmp.file("ddc"), rt, scene)) {
+      REQUIRE_MESSAGE(room.error == "unavailable", room.error);
+      MESSAGE("skipped: traced primaries and shadows are not on this device");
+      return;
+    }
+    std::string why;
+    if (!reference_available(room.resolved, gpu.device, &why)) {
+      MESSAGE("skipped: " << why);
+      return;
+    }
+    ReferenceRenderer reference;
+    REQUIRE_MESSAGE(reference.create(gpu.device, room.scene, room.renderer, {}, &error), error);
+    ReferenceSettings settings;
+    settings.spp = 8;
+    settings.batch = 8;
+    settings.max_bounces = 2;
+    settings.pixel_center = true;
+    settings.seed = 11;
+    settings.sky_time_s = k_morning_s;
+    REQUIRE_MESSAGE(reference.render(room.camera, settings, shots[k], &error), error);
+  }
+  const bool as_painted = shots[1].hdr == shots[2].hdr;
+  const bool as_before = shots[1].hdr == shots[0].hdr;
+  CHECK(as_painted);
+  CHECK_FALSE(as_before);
 }

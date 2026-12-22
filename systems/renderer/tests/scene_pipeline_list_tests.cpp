@@ -341,6 +341,53 @@ TEST_CASE("renderer: a live body's flow detail keys its water pipelines alone") 
   }
 }
 
+// R270 (renderer.md, "A pane not seen through"): the default path pays nothing for the switch,
+// because no description names its constant; with the fact set, exactly the pipelines that shade a
+// material's diffuse do, the resolve and the bounce's sample, and every other description is the
+// one it was. Off any device.
+TEST_CASE("renderer: a pane's share is a constant of the pipelines that shade it, only when set") {
+  const auto held = [](const gfx::Specialization& s) {
+    for (u32 i = 0; i < s.count; ++i)
+      if (s.ids[i] == gfx::k_spec_transmit_share) return s.values[i];
+    return 0u;
+  };
+  const auto same_words = [](const gfx::Specialization& a, const gfx::Specialization& b) {
+    return a.count == b.count && std::memcmp(a.ids, b.ids, sizeof(u32) * a.count) == 0 &&
+           std::memcmp(a.values, b.values, sizeof(u32) * a.count) == 0;
+  };
+  for (u32 bits = 0; bits < 8; ++bits) {
+    CAPTURE(bits);
+    ScenePipelineFacts off;
+    off.transmit = (bits & 1u) != 0;  // R235's switch is apart from this one
+    off.water = (bits & 2u) != 0;
+    ScenePipelineFacts on = off;
+    on.pane_share = true;
+    ResolvedSettings resolved;
+    resolved.shadows = (bits & 4u) != 0;
+    resolved.gi_mode = GiMode::Bounce;
+    ScenePipelineOptions options;
+    options.diagnose = gfx::k_resolve_diagnose_sun_pass;  // so the sun pass is described too
+    const Vector<ScenePipelineDesc> base =
+        describe_scene_pipelines(off, resolved, options, gfx::Format::R8G8B8A8Unorm);
+    const Vector<ScenePipelineDesc> with =
+        describe_scene_pipelines(on, resolved, options, gfx::Format::R8G8B8A8Unorm);
+    REQUIRE(base.size() == with.size());
+    u32 given = 0;
+    for (u32 i = 0; i < base.size(); ++i) {
+      INFO(scene_pipeline_of(base[i]).shader << " " << scene_pipeline_of(base[i]).entry);
+      CHECK(scene_pipeline_of(base[i]) == scene_pipeline_of(with[i]));
+      CHECK(held(base[i].specialization) == 0u);
+      const bool shades = with[i].slot == ScenePipelineSlot::resolve ||
+                          with[i].slot == ScenePipelineSlot::gi_sample;
+      CHECK(held(with[i].specialization) == (shades ? 1u : 0u));
+      const bool same = same_words(base[i].specialization, with[i].specialization);
+      CHECK(same == !shades);
+      given += shades ? 1u : 0u;
+    }
+    CHECK(given == 2u);
+  }
+}
+
 TEST_CASE("renderer: a load creates its pipeline list, and none after the first frame") {
   gfx::Device device;
   std::string error;

@@ -2798,10 +2798,13 @@ through"):
   the pane's pixel; under traced primaries (`--raster rt`) the pane is the primary's hit, the same
   visibility buffer and the same resolve, so the path goes on the same way. **Where the device has
   no ray queries the pane draws what it drew** (the plain resolve has none of these lines): an
-  opaque panel. The reference path tracer does not draw transmission yet: a pane is opaque there.
+  opaque panel, less its transmitted share under R270's switch ("A pane not seen through", below).
+  The reference path tracer does not draw transmission yet: a pane is opaque there, under the same
+  switch.
 - **Which materials.** By the record: `gfx::k_material_transmits`, bit 20 of the flags word, a bit
   of the surface class (the class table in `visibility_resolve.h`; the water class's bit 20 is its
-  shore's), set by `gfx::set_transmission` in `fill_material` when the switch is on at the load, the
+  shore's), set by `gfx::set_transmission` in `fill_material` when the switch (or R270's,
+  `renderer.glass.share`) is on at the load, the
   factor in `uv_offset.w`. **An alpha-tested pane is refused** and drawn as it was (the cutoff's word
   is the same one; the specification allows coverage with transmission, which is a later stage),
   with a warning naming the material. A tile's mesh arriving later with a pane, in a scene whose load
@@ -2872,6 +2875,59 @@ and finds no pane marked, the early compile's key without `transmit` and the sam
 switch is turned on, and the off load's bytes at once when it is turned off after a load with it
 on; and holds glass-street, which reflects and is not seen through, to the same bytes with the
 switch on and off.
+
+**A pane not seen through** (R270, 2026-12-22, written as text, not yet compiled or run; the Toronto
+proof of concept's gap G-T70). An exporter writes clear glass as a base colour of 0.6 to 0.9 with a
+transmission near 1: the colour is the tint of what passes through, not of anything the surface
+scatters. With nothing traced through the pane the engine draws that colour as an opaque diffuse, so
+clear glass is a light grey panel, and the city kept a second copy of every glazed mesh, painted
+dark by hand. **`renderer.glass.share`** (0 off, the default; 1 on from the next load) makes the one
+file serve both: a material that states a transmission t keeps `1 - t` of its diffuse lobe wherever
+it is shaded, which is what it keeps where it is seen through, and the share it gave up goes
+nowhere. The pane then looks as a window onto a dark room does by day: its reflection over near
+black, and a tinted pane of 0.5 its reflection over half its colour.
+
+- **The energy.** The pane's reflectance is untouched (`BrdfSurface::diffuse_keep` scales the
+  diffuse lobe alone, never the albedo a metallic part reflects), so it returns at most what the
+  opaque material did and at least its reflection, and what is missing is the share the through ray
+  would have weighted, `t (1 - metallic) baseColor (1 - share)` up to the Fresnel each lobe takes:
+  light that went through and met nothing. The lighting model does not change. `brdf.slang` and its
+  double-precision reference had the term since R235, so the two agree as they did, within the
+  shading cases' 2 of 255; `transmission_tests.cpp` holds the bounds and the share in the
+  reference.
+- **By the material alone.** The rule reads the record's transmission bit and factor and nothing
+  about what made the file. A metal that states a transmission passes nothing and draws what it
+  drew. An alpha-tested pane is refused, as it is for the through ray, and keeps its whole diffuse.
+- **Every reader gives up the same share**, from one function (`material_diffuse_keep`,
+  `material.slang`): the resolve with and without ray queries, a reflection's, a through ray's and
+  the water's hits, the bounce's hits, and the reference path tracer, which draws a pane opaque and
+  now draws it less its share too, choosing its lobes by what the diffuse keeps. A pane is therefore
+  as dark in a mirror as it is to the eye.
+- **Beside the through ray.** The switches are apart. With both on at the load a traced pane is seen
+  through as it is with `renderer.glass.through` alone, and turning that one off leaves the pane
+  dark instead of painted. A pane met by a ray (a reflection's hit, the fourth trace's opaque one)
+  gives up its share only with this switch on.
+- **Off, nothing is paid.** No record is marked, and `gfx::k_spec_transmit_share` (270) is set on no
+  pipeline, so the function folds to the constant 1 each reader wrote before. On, and only in a
+  scene whose load found a transmitting material (`GpuScene::gives_transmitted_share`, logged as
+  "materials that give up their transmitted share"), it is set on the resolve's family, the bounce's
+  `gi_sample_main` and the reference's `path_trace_main`; the early compile predicts it from the
+  mesh files as it predicts R235's (`ResolveKey::pane_share`). The half-rate sun and the sun pass
+  shade no diffuse and are not given it.
+- **Why not in the record.** Scaling the base colour at the load needs no constant, and is wrong for
+  an exporter's pane, whose metallic factor is 1 over a map of 0: the load does not know the map's
+  value, and a scaled colour on a real metal is the black mirror R235's review mended. A scene-level
+  material override, the row's other form, leaves every scene to say what its materials already say.
+- **Not done**: a tile's mesh arriving later with a pane, in a scene whose load had none, draws its
+  whole colour, as it does for the through ray; `transmissionTexture` is not read, so a pane gives
+  up its factor's share everywhere.
+
+`surface_transmit_tests.cpp` ("a pane not seen through") holds the room with the switch on to the
+bytes of the room whose panes were painted by hand at `1 - t` of their colour, on both tiers and by
+the reference path tracer; the default to no pane marked; a metallic pane and glass-street to the
+bytes they had; and both switches on, with the through ray then turned off, to the bytes of this one
+alone.
+
 ## Alpha-tested geometry
 
 Roadmap R65 (plan 04 §4.3). A material whose glTF `alphaMode` is `MASK` draws nothing where its base
@@ -5359,6 +5415,8 @@ The banding test holds every undithered pixel-channel to the float's nearest cod
 
 **The resolve family's specialization constants** (`gfx::k_max_specialization` is 32, held by `ENGINE_VERIFY` in `gfx/pipeline.h`, which aborts in release too): a resolve pipeline sets at most twenty ([gfx](gfx.md#specialization-constants) counts them), the eight the limit met at R389 (2026-12-14: a scene with all six of the scene facts and a lamp's web sets them all) and W369's `gfx::k_spec_water_refract_objects` on the traced water module's pipelines under `renderer.water.refract_objects` (2026-12-18, on by default since 2026-12-20, so a scene with water sets it wherever the resolve traces; [water](water.md#what-is-under-the-water)), set in `resolve_pipeline_choice` and beside R287's folded class pipelines, the seven water switches below that are off by default (133, 274, 330, 365, 370, 373, 380), the sward's two (245, 305), and the scene's vertex colours (244) and tints (261). The limit was widened for 369 (the array, `device.cpp`'s storage for it, and `GraphicsPipelineDesc`); two cases without a device count the fullest word, nine with the off switches at their defaults (`refract_scene_tests.cpp`) and twelve with 373, 330 and 370 on, then the other eight one at a time (`wet_reach_tests.cpp`).
 
+R270's `gfx::k_spec_transmit_share` (270) is one more on the resolve's family, the bounce's sample and the reference's pipeline, in a scene with a transmitting material loaded with `renderer.glass.share` on, and on none by default ("Glass seen through", "A pane not seen through").
+
 | id | constant | read in | set where |
 |---:|---|---|---|
 | 71 | `gfx::k_spec_scene_reflect` | `surface_reflect.slang` | a smooth material (R71) |
@@ -5370,6 +5428,7 @@ The banding test holds every undithered pixel-channel to the float's nearest cod
 | 244 | `gfx::k_spec_scene_vertex_color` | `material.slang` | the scene holds vertex colours, `renderer.material.vertex_color` (off), on every resolve pipeline and class, the bounce's sample and the reference (R244; "A mesh's vertex colour", above) |
 | 245 | `gfx::k_spec_sward_shade` | `visibility_resolve.slang` | the sward vertex's own shade, `renderer.sward.vertex_shade` (off), on every resolve pipeline and class, its value where the occlusion's fade ends for an instance with no hand-off band of its own, in centimetres (G245, 2026-12-22, built, not yet drawn on a card; [grass kinds](../experiments/grass-kinds.md), section 10) |
 | 261 | `gfx::k_spec_scene_tint` | `material.slang` | an instance has [a tint](#an-instances-tint), on the pipelines 244 goes on (R261) |
+| 270 | `gfx::k_spec_transmit_share` | `material.slang` | a pane gives up its transmitted share, `renderer.glass.share` (off), in a scene with a transmitting material (R270) |
 | 274 | `gfx::k_spec_water_live_detail` | `water.slang` | a live body's flow drawn as ripples, `renderer.water.live_detail` (off, when no pipeline is given it), on the pipelines 365 goes on (R274, 2026-12-22; [water](water.md#the-flows-own-surface)) |
 | 283 | `gfx::k_spec_resolve_diagnose` | `visibility_resolve.slang` | the diagnostic word and the sun pass (R283); its bits 22 and 26 are the water reflection's shortcut by halves, `renderer.water.reflect_lite` (R325, R329), and bit 23 the ground's reading of thin live water, `gfx::k_resolve_diagnose_water_live`, set for a scene with a live body and folded away in every other (R273; [water](water.md#thin-live-water-on-the-ground)) |
 | 305 | `gfx::k_spec_sward_card_law` | `visibility_resolve.slang` | a sward's card shaded as its blades, `renderer.sward.card_law` (off), 1 on every resolve pipeline and class while it is on (G305, 2026-12-22, its step measured on a card 2026-12-23) |

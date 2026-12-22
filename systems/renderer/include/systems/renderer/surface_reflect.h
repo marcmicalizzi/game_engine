@@ -49,4 +49,12 @@ f32 surface_reflect_shell_m() noexcept;
 bool surface_transmit_enabled() noexcept;
 u32 surface_transmit_flags() noexcept;
 
+// `renderer.glass.share` (R270; renderer.md, "A pane not seen through"), **0 by default**, read at
+// the load: on, a material that states a transmission keeps 1 - t of its diffuse lobe wherever it
+// is shaded, so where no ray goes through it the pane is dark and not painted with its tint. Its
+// record is marked as `renderer.glass.through` marks it, and the pipelines that shade it are made
+// with `gfx::k_spec_transmit_share`; off, neither, and a scene compiles and draws what it did. A
+// change waits for the next load, both ways. The two switches are apart: either, both or neither.
+bool transmit_share_enabled() noexcept;
+
 }  // namespace engine::renderer
