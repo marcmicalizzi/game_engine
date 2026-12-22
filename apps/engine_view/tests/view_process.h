@@ -35,8 +35,9 @@ namespace engine::view_test {
 // reports a skip.
 //
 // The arguments are strings the list owns, not views (roadmap T382): a list of views can hold one
-// of a string that is gone before the call, and does not compile here. A string made in the braces
-// of the call lives until the call returns.
+// of a string that is gone before the call, and does not compile here. A string made in the list's
+// braces is the list's own. What no type refuses is a string copied from a view, or a `c_str()`,
+// whose characters are already gone.
 inline i32 run_program(const std::string& exe, const std::vector<std::string>& args,
                        std::string& output) {
   // Views for the two launchers below, of strings `exe` and `args` hold until this returns.

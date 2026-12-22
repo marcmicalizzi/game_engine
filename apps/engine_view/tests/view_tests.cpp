@@ -55,9 +55,9 @@ static_assert(!std::is_invocable_v<RunProgram, std::string_view, const std::vect
 
 // T382: an argument made in the list's own braces reaches the child whole. In a list of views that
 // string was freed at the end of the list's statement, and the child was handed what the heap had
-// put there: the debug heap's fill in msvc-debug, a read AddressSanitizer names in the asan
-// presets, and the old bytes, so a pass, in release. It is longer than a string's own buffer, so it
-// is on the heap; a usage error, so no device is asked for.
+// put there: the debug heap's fill in msvc-debug, and the old bytes, so a pass, in release (both
+// seen 2026-12-19). It is longer than a string's own buffer, so it is on the heap; a usage error,
+// so no device is asked for.
 TEST_CASE("engine-view: an argument made in the list reaches the program whole") {
   const auto made = [] { return std::string("--").append(60, 'q'); };
   const std::vector<std::string> args = {made()};
