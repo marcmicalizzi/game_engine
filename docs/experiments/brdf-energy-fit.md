@@ -62,32 +62,33 @@ Neither moves a conclusion of that page.
 own least value is π α⁴, which is under 10⁻⁹ **below roughness 0.065**, so there the floor is not a
 guard against zero: it cuts the peak off the lobe. At the roughness floor, 0.045, D stops at 4,100
 where GGX reaches 77,600, and face on the drawn lobe returns, by hand, (1 − 0.770) + 0.177 = **0.41**
-of the light and not 1.00. The earlier integration divided D out before it was evaluated and did not
-see it.
+of the light and not 1.00. For any roughness under 0.065 that sum is s (2 − s) with
+s = (roughness/0.065)⁴: 0.58 at 0.05, 0.76 at 0.055, 0.92 at 0.06. The earlier integration divided D
+out before it was evaluated and did not see it.
 
 The fit is made to the **whole** lobe, the larger of the two, so it stays one-sided for the drawn
 one. A case holds the hand figure. Whether the floor should be lower is a question about the lighting
-model, which this stage does not touch.
+model, which this stage does not touch: it is roadmap R437.
 
 ## The form
 
 With y = α = r², r the roughness and a = √x:
 
 - 1 − E1 = x y² P / (x³ + y² Q)
-- B = E1 (1 − x)⁵ V / (V + y² U), V = y + v x
-- 1 − Eavg = y² (c0 + c1 r + c2 y) / (1 + d0 r + d1 y)
+- B = E1 W⁵, W = ((1 − x) V + y² N) / (V + y² D), V = y + v x
+- 1 − Eavg = y² (c0 + c1 r + c2 y) / (1 + g0 r + g1 y)
 
 | | First form | Added by the second |
 |---|---|---|
 | P | 1, x, y, a y, y², a y² | x y, x y² |
 | Q | y, y², a r, a r y, x y | x, x a r |
-| U | 1, x, y, x y | a, x² |
-| Numbers a pixel | 16, with v | 22 |
+| N and D, each | 1, x, y, x y | r |
+| Numbers a pixel | 20, with v | 26 |
 
 **Why this shape.** What the integral does at its edges is built in, so no coefficient has to find it:
 
-- **At roughness zero nothing is lost**: E1 is exactly 1 and B exactly the mirror's (1 − x)⁵,
-  whatever the coefficients.
+- **At roughness zero nothing is lost**: E1 is exactly 1 and B the mirror's (1 − x)⁵, whatever the
+  coefficients, as long as v is not zero.
 - **Well above the lobe's width** the loss goes as y²/x², the slope of Smith's masking for a small α.
 - **At grazing** the loss goes to zero with x. At roughness 1 it is x ln(1 + 1/x), whose logarithm
   the √x terms follow.
@@ -110,8 +111,15 @@ table's 1 − E1:
 
 Those three numbers are evidence for the shape and **not coefficients**: past roughness 0.25 the loss
 is larger than the curve's, by about 5.9 times at roughness 1 face on, which is what the rest of P and
-Q are for. For B, the same table gives a U between 14 and 20 at n·v 0.01 and 0.1 from roughness 0.1 up,
-which is why so few terms are given to it.
+Q are for.
+
+**Why B is a fifth power of a ratio.** B weighs the lobe by (1 − v·h)⁵, and a rough lobe's half
+vectors are tilted away from the normal. So B does not fall as (1 − x)⁵ and is not zero face on. The
+first text of this page wrote B as E1 (1 − x)⁵ times a ratio. Integrated by hand on a coarse grid, B is
+2.1, 5.3 and 38 times E1 (1 − x)⁵ at roughness 0.5 and n·v 0.7, 0.8 and 0.9. That ratio could follow
+only by growing a pole there. The fifth root of B/E1, a mean of 1 − v·h, is nearly a straight line in
+n·v instead: at roughness 1 it is 0.54, 0.50, 0.43, 0.37, 0.30, 0.22 and 0.16 at n·v 0.01, 0.1, 0.3,
+0.5, 0.7, 0.9 and 1. W is that root, equal to 1 − x at roughness zero.
 
 **Why not a ratio of two full quadratics in x and y**, the cheapest published shape and the first
 proposed for this row. It has nothing that makes it 1 at roughness zero, and it cannot fall as y²/x²
@@ -120,13 +128,26 @@ published one shows both: against the earlier table it is 0.079 under at roughne
 where the lobe loses nothing, and 0.102 over at roughness 0.1, n·v 0.01, in the dip. It also takes
 34 numbers.
 
-**The cost, estimated from the formulas; no compiler was asked**: about 36 operations for E1 and B
-together, two of them divides and one a square root, no read. The earlier page's 35-term form is about
-75. The average adds nothing: no shading reads it.
+**The cost, estimated from the formulas; no compiler was asked.** Multiplies and adds, a fused pair
+counted as one, for E1 and B together:
 
-**That sixteen numbers meet the bound below is a guess.** If they do not, the second form is tried. If
-that misses too, the fallback is the 32 × 32 table of the earlier page, which costs a dependent read,
-and the row stops for a decision first.
+| | Operations | Numbers | Reads |
+|---|---:|---:|---:|
+| The fit drawn today (`brdf_env_fit`) | about 12, an exponential in them | 11 | 0 |
+| The first form | about 40, two divides and a square root in them | 20 | 0 |
+| The second form | about 46, the same | 26 | 0 |
+| A ratio of two full quadratics | about 45 | 34 | 0 |
+| The earlier page's 35-term form | about 75 | 35 | 0 |
+| The 32 × 32 table | about 8 | 0 | 1, dependent |
+
+So the second form is the dearer of the two and is taken only for its accuracy. The average adds
+nothing: no shading reads it.
+
+**Whether either form meets the bound below is not known.** A trial by hand, the integral on a coarse
+grid and the fit at 108 points of it, left the first form about 3.4 codes over on E1 and 3.6 on B, and
+the second about 0.9 and 1.7. That says to expect the second. It is not a result: the case's own
+reading is. If the second misses too, the fallback is the 32 × 32 table, which costs a dependent
+read, and the row holds for a decision first.
 
 ### The average
 
@@ -142,18 +163,24 @@ be made again.
 
 1. The integral on a 40 × 40 grid, even in roughness and in √x, edges included.
 2. Each ratio multiplied out, which makes it linear in its coefficients, and solved by least squares
-   32 times, dividing each time by the last denominator.
-3. From the ninth round, points where the last fit is under the integral weigh more and more. That
-   makes the fit one-sided where it has to be. Lifting it everywhere by its largest error, as the
-   earlier page did, costs a white dielectric a few per cent at every angle.
-4. Of all rounds, the best that is one-sided is kept, and printed for both forms ready to paste.
+   40 times, dividing each time by the last denominator. For B it is W that is fitted, its error
+   weighed by what it is worth in B.
+3. From the sixth round, points where the last fit is under the integral weigh more and more, and so,
+   more slowly, do those near the bound over it. That makes the fit one-sided where it has to be and
+   evens its largest errors out. Lifting it everywhere by its largest error, as the earlier page did,
+   costs a white dielectric a few per cent at every angle. A point under by less than a quarter of the
+   integral's own error is left alone: pressing one the form cannot lift drives a denominator to zero.
+4. Of all rounds, the best that is one-sided and has no pole on a 257 × 257 grid is kept, and printed
+   for both forms ready to paste, each with whether it meets the bound.
 
 It is judged on another grid, 33 × 33, which has only the corners in common with the first.
 
 ## How near the fit has to be
 
-**A proposal, for the reader and the coordinator.** The bound is **two display codes of 255**, the
-tolerance the shading tests hold the GPU to, taken where each use of the fit shows most.
+**Ruled 2026-12-22.** The bound is **two display codes of 255 of returned energy, everywhere on the
+grid**, the tolerance the shading tests hold the GPU to, taken where each use of the fit shows most.
+It is never widened to pass: if neither form meets it, the best each reached is written here and the
+row holds for a ruling.
 
 - **Lamps.** The specular lobe is multiplied by 1 + F0 (1/E1′ − 1), E1′ the fit. A white metal then
   returns E1/E1′ of the light, so an error e of the fit costs **e/E1** of the lobe: at roughness 1
@@ -165,10 +192,7 @@ tolerance the shading tests hold the GPU to, taken where each use of the fit sho
 
 A fixed 0.01 or 0.02 of albedo, proposed first, would be 4 to 7 codes on a rough white metal.
 
-Under the integral the fit may be by the integral's own error and no more. For comparison, the two
-published compensations differ by a fifth on a rough mid-grey metal (0.327 against 0.266), so if both
-forms land between two codes and four, taking four before taking a dependent read is a reasonable
-ruling. It is a ruling, and not the builder's to make.
+Under the integral the fit may be by the integral's own error and no more.
 
 ## Nothing returns more than it receives
 
@@ -210,7 +234,8 @@ before the page of the model itself is final: read at first hand, or said there 
 
 ## What is owed
 
-- The coefficients, and with them every figure of the fit's error (`R386_FIT_OWED`).
+- The coefficients, and with them every figure of the fit's error (`R386_FIT_OWED`). Until they are
+  pasted, the five cases that read them fail and name the marker.
 - The test's seconds. By arithmetic the file evaluates the lobe about 14 million times; at 100 to
   200 ns each in a debug build that is 1.5 to 3 seconds.
 - Everything about the drawn model: its cost, its registers, its pictures.
