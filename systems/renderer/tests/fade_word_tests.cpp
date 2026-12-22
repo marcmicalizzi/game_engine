@@ -19,6 +19,15 @@
 //
 // Every case turns the micromaps off: a baked mask answers most of an alpha-tested triangle inside
 // the traversal, and only a candidate the traversal hands to the loop reads the word.
+//
+// **The fault was found by reading, so these cases are its proof, and they are run first without
+// the mend.** If "a kept form no view lists shades the ground" is green there with its other checks
+// passing, there was no fault: the row is void and the mend is not joined.
+//
+// **The floors on pixel counts are worked by hand and no run has seen them.** They are owed to the
+// first run on a device, which prints every count beside them. A count under its floor means the
+// subject is not in the picture as this file says it is: find out why. A floor is never lowered to
+// make a case pass.
 #include "test_device.h"
 
 #include <core/math/math.h>
@@ -220,6 +229,15 @@ constexpr Vec3 k_sheet_at{2.0f, 4.0f, 2.25f};
 constexpr Vec3 k_surround_eye{0.0f, 3.0f, 3.0f};
 constexpr Vec3 k_surround_sheet_at{3.4641016f, 2.0f, 0.0f};
 constexpr f32 k_surround_yaw_deg = 60.0f;
+// The surround's sheet inside a fade band. It is one cluster with no coarser version, so its
+// parent's error is terminal and its parent's sphere its own: a coverage error for the parent alone
+// decides the split. The sheet stands 4.690 units from the eye and its sphere's radius is 1.414;
+// 0.1333 units over the 3.276 between, times the centre view's projection scale of 122.9 px (55
+// degrees over 128 px), is 5.00 px: the foliage threshold set below, and so a split of a half. The
+// band is the widest there is, 0.5 to 1.5 of the threshold, since these numbers are worked by hand.
+constexpr f32 k_band_coverage = 0.1333f;
+constexpr f32 k_band_foliage_px = 5.0f;
+constexpr f32 k_band_fade = 0.5f;
 
 struct Ask {
   RasterMode raster = RasterMode::Hardware;
@@ -227,6 +245,7 @@ struct Ask {
   bool kept = false;      // it is a rigid form's instance: its structure is built once, at the load
   bool listed = false;    // the lights' volumes list it, though no view's frustum holds it
   bool surround = false;  // three views
+  bool band = false;      // the sheet stands inside a fade band (the surround's distances)
   bool mirror = false;    // the ground reflects
   u32 word = k_word_everything;  // what the fade table holds before the first frame
   u32 frames = 2;                // the last is captured; its counts are the frame before's
@@ -259,8 +278,10 @@ Run draw(const gfx::Device& device, const Fixture& fx, const Ask& ask) {
   REQUIRE(data.parts.size() == 2);
   // A scene has a fade table where a mesh carries coverage errors. The sheet's say "none" for every
   // cluster, which is outside every band: the only word the cull writes for it keeps every pixel.
-  data.sources[k_sheet].lod_coverage.assign(data.parts[k_sheet].cluster_count,
-                                            geometry::k_lod_no_coverage);
+  // With `band` its parent has one, and the word keeps about half.
+  data.sources[k_sheet].lod_coverage.assign(
+      data.parts[k_sheet].cluster_count,
+      ask.band ? geometry::pack_lod_coverage(0.0f, k_band_coverage) : geometry::k_lod_no_coverage);
   if (ask.kept) {
     // As a streamed world hands a distance form over: a mesh of its own, rigid, placed by the tail.
     data.dynamic = true;
@@ -278,6 +299,8 @@ Run draw(const gfx::Device& device, const Fixture& fx, const Ask& ask) {
   settings.shadows = ShadowMode::RayTraced;
   settings.lights = false;  // the sun alone
   settings.off_frustum_casters = ask.listed;
+  settings.foliage_px = k_band_foliage_px;
+  settings.lod_fade = k_band_fade;
   if (ask.surround) {
     settings.views = ViewLayout::Surround3;
     settings.side_yaw = radians(k_surround_yaw_deg);
@@ -505,7 +528,9 @@ TEST_CASE("fade word: a kept form no view lists is reflected as it is listed") {
 
 // The bounce's loop (gi_update.slang). The cache is lit by the sun's shadow as well as by its own
 // rays, so the pixels its rays alone move are those that differ with it and not without it; they
-// are printed, and the whole picture is held.
+// are printed, and the whole picture is held. **So a red without the mend does not prove this
+// reader**: the sun's shadow may be all of it. What proves it is this case red with the mend in and
+// `fade_keeps` put back in gi_update.slang alone; if it stays green so, the reader is unproven.
 TEST_CASE("fade word: the bounce does not read what the table held for an unlisted kept form") {
   Gpu gpu;
   if (!gpu.ok) {
@@ -594,6 +619,56 @@ TEST_CASE("fade word: a view's shadow ray keeps a caster that only another view 
     CHECK(shadow > 300);
     CHECK(apart(everything, listed) == 0);
     CHECK(apart(nothing, everything) == 0);
+  }
+}
+
+// **What makes one table right for three views: they write one word.** The surround's scene with
+// the sheet inside a fade band, where the word is a split and not "everything". Listed, the views
+// that hold the sheet all write it, in no order; unlisted, the right view alone does, and the
+// centre's shadow rays read that one. The bytes are the same only if the word is, so a scale, a
+// threshold or a hidden share of a view's own in the cull's splits shows here as another dither.
+TEST_CASE("fade word: inside a band the views of a traced frame write one word") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  const Fixture fx;
+  const ScopedTunable micromaps("renderer.shadow.micromaps", "false");
+  for (const Tier& tier : k_tiers) {
+    CAPTURE(tier.name);
+    Ask ask;
+    ask.raster = tier.raster;
+    ask.surround = true;
+    const Run whole = draw(gpu.device, fx, ask);  // the sheet outside every band
+    if (!whole.skip.empty()) {
+      MESSAGE(tier.name << " skipped: " << whole.skip);
+      continue;
+    }
+    ask.band = true;
+    Ask bare_ask = ask;
+    bare_ask.sheet = false;
+    const Run bare = draw(gpu.device, fx, bare_ask);
+    Ask listed_ask = ask;
+    listed_ask.listed = true;
+    const Run listed = draw(gpu.device, fx, listed_ask);
+    const Run everything = draw(gpu.device, fx, ask);
+    ask.word = k_word_nothing;
+    const Run nothing = draw(gpu.device, fx, ask);
+    const u32 kept = apart(listed, bare, k_size, 2 * k_size);
+    const u32 dropped = apart(listed, whole, k_size, 2 * k_size);
+    MESSAGE(tier.name << ": of the sheet's shadow in the centre view the band keeps " << kept
+                      << " px and drops " << dropped << "; against the listed frame, unlisted over "
+                      << "a table that keeps everything " << apart(everything, listed)
+                      << " px, nothing " << apart(nothing, listed));
+    // The subject: a caster of the centre view's in one run alone, and a word that keeps some of
+    // its pixels and not others.
+    CHECK(listed.casters > 0);
+    CHECK(everything.casters == 0);
+    CHECK(kept > 100);
+    CHECK(dropped > 100);
+    CHECK(apart(everything, listed) == 0);
+    CHECK(apart(nothing, listed) == 0);
   }
 }
 

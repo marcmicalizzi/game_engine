@@ -2975,18 +2975,11 @@ masked replacement is whole before it goes. The reference tracer's frames take n
 (`FrameDesc::lod_fade`), since its rays have no table. **Nor does a frame drawn with culling off**
 (`RenderSettings::cull` false, the capacity draw of one mesh): the table is the cull pass's output and
 such a frame has no cut to fade between, so `resolve_settings` sets its `lod_fade` to zero, its masked
-readers are given no table and keep every pixel the mask keeps. Until an imported alpha-tested mesh
-carried coverage errors (T147) no scene with them could be drawn that way; the first that could, the
-masked quad of `alpha_mask_tests.cpp`, read an unwritten table and drew nothing, which is how the
-rule came to be written down.
+readers are given no table and keep every pixel the mask keeps (T147).
 
-**A ray reads a word only where its frame wrote one** (R438, 2026-12-22). The table is never cleared,
-and a ray meets clusters its own view did not list, so every ray loop asks `ray_fade_keeps`
-(`alpha_mask.slang`): a [kept form](#static-structures-for-rigid-forms) is kept whole and its word not
-read, since its one cut never fades; the views of a traced frame share one table
-(`fade_table_address`), since they share one cut and so write one word a pair; and a reflection's far
-field is given no table. An unlisted cluster draws as it does listed. Before, its hit read a zero or
-an old frame's word: found by reading, held by `fade_word_tests.cpp`.
+**A ray reads a word only where its frame wrote one** (R438, `fade_word_tests.cpp`), for the table is
+never cleared: `ray_fade_keeps` reads none for a kept form, the views of a traced frame share one
+table (`fade_table_address`), and a far field has none.
 
 **What holds** (`impostor_view_tests.cpp`, the 8 m oak at 480 × 480, the camera 15 m off while the
 threshold sweeps from 0.8 to 1.25 times the settings' over 20 frames, so only the switch moves): the
