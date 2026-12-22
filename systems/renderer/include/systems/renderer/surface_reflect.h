@@ -42,8 +42,10 @@ f32 surface_reflect_shell_m() noexcept;
 // `renderer.reflect.cut_m` (R253; gfx/reflect_cut.h; renderer.md, "A distance past which no mirror
 // ray is traced"), **0 by default**: the distance from the eye, in whole metres, from which a
 // smooth surface traces no mirror ray and takes the sky alone; 0, every smooth pixel traces. Read
-// when the resolve's pipelines are made, so it is set before the renderer is: turned later, it
-// waits for the next renderer. The eye's shell and its casters are what they were.
+// each time a resolve pipeline is chosen (`resolve_pipeline_choice`), as W373's switch is, so it is
+// set before the renderer is made: changed later, the pipelines there are keep their distance and
+// one made after (a shader's reload, a frame pass's first, a tile's queued set) takes the new one.
+// The eye's shell and its casters are what they were.
 u32 surface_reflect_cut_m() noexcept;
 // Sets `gfx::k_spec_reflect_cut` on `spec` where the switch is over 0 and `reflects` (the resolve
 // traces and the scene has a smooth material), and leaves `spec` as it was otherwise, so with the

@@ -7,7 +7,8 @@
 // surface stands at the cut or farther from the eye traces nothing and takes the **sky alone**
 // along its mirror direction, which is what a ray that met nothing already gives it; from
 // `1 - k_reflect_cut_fade` of the cut to the cut the ray's picture is mixed towards that sky, so
-// at the cut the ray's share is zero and there is no step where the rays stop.
+// at the cut the ray's share is zero and there is no step where the rays stop. A pixel in that band
+// traces its whole ray: only the pixels from the cut on are spared one.
 //
 // Mirrored by surface_reflect.slang's `surface_reflect_near`, operation for operation.
 

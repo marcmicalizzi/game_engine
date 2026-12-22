@@ -2669,36 +2669,18 @@ resolve declares the visible list written whenever the frame traces surfaces, as
 does.
 
 **A distance past which no mirror ray is traced** (R253, `renderer.reflect.cut_m`, **0 = off, the
-default**; written 2026-12-22, not yet compiled or run). A tower a few pixels wide pays a pixel what
-the facade across the street pays: the ray, its hit and the hit's sun ray. With a cut of n metres a
-smooth pixel whose surface stands n metres or more from the eye traces nothing and takes **the sky
-alone** along its mirror direction, which is what a ray that met nothing already gives it, the ground's
-light below the horizon included; not R260's far field, which is a second ray and removes none.
-
-- **No line where the rays stop.** Over the cut's last quarter (`gfx::k_reflect_cut_fade`) the ray's
-  picture is mixed linearly towards that sky, so its share is zero at the cut
-  (`gfx::reflect_cut_weight`, reflect_cut.h, mirrored by the shader's `surface_reflect_near`). A
-  pixel past the cut still counts as one that took its mirror direction, so the occlusion map leaves
-  its share alone as it does its neighbour's.
-- **What it looks like.** A far pane between buildings shows sky where its neighbour stands, brighter
-  than it should be in a street and right over the roofs. As the eye walks, a facade's reflection
-  comes in over the quarter rather than at a line.
-- **Off costs nothing.** The cut is a specialization constant (`gfx::k_spec_reflect_cut`, 253) that no
-  pipeline sets at 0, and every line of it is behind the constant.
-- **What it keeps.** The eye's shell and its casters (the chain's cost), the water's own reflection,
-  R235's ray through a pane and the bounce. The reference path tracer knows nothing of the cut: it
-  traces its lobe at every distance and stays the truth the cut moves away from.
-- **When it is read**: as the resolve's pipelines are made, so it is set before the renderer is, and
-  a flight measures one distance a launch. Metres, not pixels: a longer lens or a larger picture
-  shows more of what lies past the same cut.
-
-What holds it, with no device: the weight's law (`reflect_cut_tests.cpp`, `domain/gfx`) and that no
-pipeline's words move while it is off (`reflect_switch_tests.cpp`, which also holds the least of a
-decoded and of a built image; the first file holds the may-reflect bit's guard by class). On a card,
-in `surface_reflect_tests.cpp`: a cut past everything is the uncut picture to the byte; one at 16 m
-leaves the pixels before the fade as they were, those past it the sky's, those in it the mix of the
-two, and counts only the rays it traced; and a pane that declares its reflectance (R234) shows what
-its ray met by that share.
+default**; written 2026-12-22, not yet compiled or run). A smooth pixel whose surface stands the cut's
+metres or more from the eye traces no ray and takes **the sky alone** along its mirror direction, as
+a ray that met nothing does (not R260's far field, which is a second ray): a far pane between
+buildings shows sky where its neighbour stands. Over the cut's last quarter
+(`gfx::reflect_cut_weight`) the ray's picture is mixed into that sky by the distance alone, so there
+is no line where the rays stop; a pixel in that band still traces its whole ray. **Off, no pipeline
+is given the constant** (`gfx::k_spec_reflect_cut`) and every line of the cut is behind it. Read as
+each resolve pipeline is made: set it before the renderer is. The water's reflection, R235's ray
+through a pane, the bounce and the eye's shell do not change. **The reference path tracer ignores
+it** and traces at every distance, so compare the two with the cut off. Held with no device by
+`reflect_cut_tests.cpp` and `reflect_switch_tests.cpp`, and on a card by `surface_reflect_tests.cpp`
+(the picture before, in and past the band, and the rays counted).
 
 **What holds it** (`surface_reflect_tests.cpp`, on the tree's fixture
 `content/test-scenes/glass-street`: two walls of glass at 0.06 across a 14 m street, a red box
@@ -5391,7 +5373,7 @@ The banding test holds every undithered pixel-channel to the float's nearest cod
 
 **The resolve family's specialization constants** (`gfx::k_max_specialization` is 32, held by `ENGINE_VERIFY` in `gfx/pipeline.h`, which aborts in release too): a resolve pipeline sets at most twenty ([gfx](gfx.md#specialization-constants) counts them), the eight the limit met at R389 (2026-12-14: a scene with all six of the scene facts and a lamp's web sets them all) and W369's `gfx::k_spec_water_refract_objects` on the traced water module's pipelines under `renderer.water.refract_objects` (2026-12-18, on by default since 2026-12-20, so a scene with water sets it wherever the resolve traces; [water](water.md#what-is-under-the-water)), set in `resolve_pipeline_choice` and beside R287's folded class pipelines, the seven water switches below that are off by default (133, 274, 330, 365, 370, 373, 380), the sward's two (245, 305), and the scene's vertex colours (244) and tints (261). The limit was widened for 369 (the array, `device.cpp`'s storage for it, and `GraphicsPipelineDesc`); two cases without a device count the fullest word, nine with the off switches at their defaults (`refract_scene_tests.cpp`) and twelve with 373, 330 and 370 on, then the other eight one at a time (`wet_reach_tests.cpp`).
 
-R253's `gfx::k_spec_reflect_cut` (253) is one more, set only where `renderer.reflect.cut_m` is over 0 (it is 0 by default), the resolve traces and the scene has a smooth material: by `surface_reflect_cut_specialize`, in `resolve_pipeline_choice` and beside R287's folded class pipelines. Its value is the distance in metres and not a yes or no, so each distance is a compile of its own.
+R253's `gfx::k_spec_reflect_cut` (253) is one more, set only where `renderer.reflect.cut_m` is over 0, the resolve traces and the scene has a smooth material. Its value is the distance, so each distance is a compile of its own.
 
 | id | constant | read in | set where |
 |---:|---|---|---|
@@ -5403,7 +5385,7 @@ R253's `gfx::k_spec_reflect_cut` (253) is one more, set only where `renderer.ref
 | 236 | `gfx::k_spec_scene_projection` | `material.slang` | 0 where no material is projected (R236) |
 | 244 | `gfx::k_spec_scene_vertex_color` | `material.slang` | the scene holds vertex colours, `renderer.material.vertex_color` (off), on every resolve pipeline and class, the bounce's sample and the reference (R244; "A mesh's vertex colour", above) |
 | 245 | `gfx::k_spec_sward_shade` | `visibility_resolve.slang` | the sward vertex's own shade, `renderer.sward.vertex_shade` (off), on every resolve pipeline and class, its value where the occlusion's fade ends for an instance with no hand-off band of its own, in centimetres (G245, 2026-12-22, built, not yet drawn on a card; [grass kinds](../experiments/grass-kinds.md), section 10) |
-| 253 | `gfx::k_spec_reflect_cut` | `surface_reflect.slang` | the distance past which a smooth surface traces no mirror ray, in metres, `renderer.reflect.cut_m` (0, unset; R253) |
+| 253 | `gfx::k_spec_reflect_cut` | `surface_reflect.slang` | the mirror rays' cut in metres, `renderer.reflect.cut_m`, over 0 (R253) |
 | 261 | `gfx::k_spec_scene_tint` | `material.slang` | an instance has [a tint](#an-instances-tint), on the pipelines 244 goes on (R261) |
 | 274 | `gfx::k_spec_water_live_detail` | `water.slang` | a live body's flow drawn as ripples, `renderer.water.live_detail` (off, when no pipeline is given it), on the pipelines 365 goes on (R274, 2026-12-22; [water](water.md#the-flows-own-surface)) |
 | 283 | `gfx::k_spec_resolve_diagnose` | `visibility_resolve.slang` | the diagnostic word and the sun pass (R283); its bits 22 and 26 are the water reflection's shortcut by halves, `renderer.water.reflect_lite` (R325, R329), and bit 23 the ground's reading of thin live water, `gfx::k_resolve_diagnose_water_live`, set for a scene with a live body and folded away in every other (R273; [water](water.md#thin-live-water-on-the-ground)) |
