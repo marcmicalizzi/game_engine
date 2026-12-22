@@ -912,12 +912,12 @@ void GameSoundHost::refresh_tiles(const WorldPos& listener, u32& allowance) {
   }
   changed_.clear();
   // Each tile named is searched for (the owner's tiles, the groups), where the whole list is one
-  // pass, so a fill, which carries hundreds of tiles a refresh, is listed whole: the same table,
-  // the cheaper way to it. The cursor has moved and the whole list is as late as it, so the next
-  // refresh follows on from either.
+  // pass, so a fill, which carries hundreds of tiles a refresh, is listed whole as it was: the same
+  // table. The cursor has moved and the whole list is as late as it, so the next refresh follows on
+  // from either.
   const bool followed = tile_changes_ != nullptr && tile_changes_(tile_user_, tile_cursor_, keys_);
   const u32 named = keys_.size() + carried_.size();
-  if (followed && (named <= k_named_least || named <= tile_groups_.size() / 4u)) {
+  if (followed && (named <= k_named_least || named <= tile_groups_.size() / k_named_share)) {
     match_changed(listener);
   } else {
     match_all(listener);

@@ -9,8 +9,10 @@
 //
 // **The bound.** The list holds the last `room()` entries, a power of two and at least the tiles
 // the owner said it may hold. A reader further behind than that is told so (`read` is false) and
-// walks every tile once, after which it follows the list again: past as many entries as there are
-// tiles a walk is the cheaper read anyway. A tile is never missed.
+// walks every tile once, after which it follows the list again. A tile is never missed.
+//
+// **It holds the versions too**, so that an entry cannot be forgotten: the owner has no counter of
+// its own, and the only way to a tile's next version is to name the tile (`next_version`).
 //
 // **No lock.** One thread at a time appends and reads: the owner's. Nothing here is atomic.
 
@@ -42,6 +44,14 @@ class TileChanges {
     keys_[slot(head_)] = key;
     ++head_;
   }
+  // The version the tile `key` takes for a change of what it draws, never one given before; and the
+  // tile listed as changed.
+  u64 next_version(u64 key) noexcept {
+    add(key);
+    return ++version_;
+  }
+  // A version from the same count for a thing no reader of this list keeps (a hand-off cell's run).
+  u64 next_version_unlisted() noexcept { return ++version_; }
   // The keys added since `cursor`, oldest first and with repeats, into `out`, and the cursor moved
   // to now. False: the reader must walk every tile, because it never read (a cursor of zero), fell
   // more than `room()` entries behind, or everything changed; `out` is empty then, and the walk
@@ -58,7 +68,6 @@ class TileChanges {
     return true;
   }
   u32 room() const noexcept { return keys_.size(); }
-  u64 added() const noexcept { return head_; }  // moves with every entry: for a case's counts
 
  private:
   u32 slot(u64 at) const noexcept { return static_cast<u32>(at & u64{keys_.size() - 1u}); }
@@ -66,6 +75,7 @@ class TileChanges {
   Vector<u64> keys_;  // a ring; its size a power of two
   u64 head_ = 1;      // the next entry's number; none is 0, so a new cursor is behind `floor_`
   u64 floor_ = 1;     // the oldest number a cursor may stand at
+  u64 version_ = 0;   // the last version given; `restart` keeps it, so none is given twice
 };
 
 }  // namespace engine::world

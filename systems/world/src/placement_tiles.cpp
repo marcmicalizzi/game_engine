@@ -438,8 +438,7 @@ void PlacementTiles::finalize(TileBlock& block) {
   block.held_handoff.clear();
   split_near(block);
   block.pairs = count_pairs(block);
-  block.version = ++next_version_;
-  changes_.add(block.key);
+  block.version = changes_.next_version(block.key);
   // A build is a new block, not the one a form change was counted against (G202).
   block.reformed_from = 0;
   block.changed.clear();
@@ -1189,8 +1188,7 @@ void PlacementTiles::reform(TileBlock& block, u8 ring) {
     for (u32 i = 0; i < now; ++i)
       block.changed.push_back(i);
   }
-  block.version = ++next_version_;
-  changes_.add(block.key);
+  block.version = changes_.next_version(block.key);
 }
 
 void PlacementTiles::deactivate(void* context, const TileEvent& event) {
@@ -1252,6 +1250,14 @@ void PlacementTiles::build_due() {
   }
 }
 
+// A held tile left out of the tail, or drawn again: its own run came or went with no new version,
+// so it is listed here (S138). A fresh tile's run is empty either way, and is not.
+void PlacementTiles::set_withheld(TileBlock& block, bool out) noexcept {
+  if (block.withheld == out) return;
+  block.withheld = out;
+  if (!block.fresh) changes_.add(block.key);
+}
+
 // **No trading at the cap** (T131; world.md, "No trading at the pair cap"). The order is the one
 // above with a drawn tile ranked `admit_bias` tiles nearer than it stands, so a held tile takes a
 // drawn one's place only when it is that much nearer, and a small move reorders nothing. A tile
@@ -1271,7 +1277,7 @@ void PlacementTiles::admit() {
     TileBlock& block = tiles_.value_at(i);
     // A tile held and never built is not drawn and takes nothing of the budget (W82).
     if (block.fresh) {
-      block.withheld = true;
+      set_withheld(block, true);
       block.admitted = false;
       continue;
     }
@@ -1321,8 +1327,7 @@ void PlacementTiles::admit() {
       pairs += reserved;
       live_pairs += u64{block.pairs} + set.in_pairs;
       if (!block.admitted && block.released) ++stats_.returned;  // out and back in: a trade
-      if (block.withheld) changes_.add(rank.key);
-      block.withheld = false;
+      set_withheld(block, false);
       block.admitted = true;
       continue;
     }
@@ -1330,8 +1335,7 @@ void PlacementTiles::admit() {
     ++withheld;
     newly += block.withheld ? 0u : 1u;
     nearest = rank.ring < nearest ? rank.ring : nearest;
-    if (!block.withheld) changes_.add(rank.key);
-    block.withheld = true;
+    set_withheld(block, true);
     if (block.admitted) {
       block.admitted = false;
       block.released = true;
@@ -1420,8 +1424,7 @@ bool PlacementTiles::yield_farthest(const Rank& wanting) {
   block.starved = false;
   block.admitted = false;
   block.pairs = 0;
-  block.version = ++next_version_;
-  changes_.add(block.key);
+  block.version = changes_.next_version(block.key);
   mark_due(block);
   block.fresh = true;  // it draws nothing until it is built again and its meshes are in
   ++stats_.mesh_yielded;

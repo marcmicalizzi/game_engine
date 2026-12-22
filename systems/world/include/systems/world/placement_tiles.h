@@ -700,6 +700,7 @@ class PlacementTiles {
   Vector<u32> split_counts_;
   bool take(const TileEvent& event);
   void recycle(u64 key, TileBlock&& block);
+  void set_withheld(TileBlock& block, bool out) noexcept;  // a held tile's `withheld`, and listed
   void build_due();
   void commit_tail();  // a commit past `build_due`: the admission, the runs, the sink
   void admit();
@@ -732,10 +733,9 @@ class PlacementTiles {
   mutable bool tail_stale_ = false;
   void write_tail() const;
   Vector<TileRange> runs_;  // the last commit's, for a run sink
-  u64 next_version_ = 0;
-  // S138: a tile's key wherever its `own()` run or its `version` changes — `finalize`, `reform`,
-  // `yield_farthest`, `recycle`, and `admit` where a tile is withheld or no longer is. A new place
-  // that changes either adds the key too; `tile_admission_tests.cpp` walks both and compares.
+  // S138: the tiles whose `own()` run or `version` changed, and the versions themselves. Three ways
+  // in, each of which lists the tile: a new version (`changes_.next_version(block.key)`, the only
+  // place one comes from), `set_withheld`, and `recycle`, called before every erase of a tile.
   TileChanges changes_;
   RunSink run_sink_ = nullptr;
   void* run_sink_context_ = nullptr;

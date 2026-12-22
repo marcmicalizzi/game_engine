@@ -233,6 +233,11 @@ class GameSoundHost {
     u64 whole_lists = 0;
   };
   const Counters& counters() const noexcept { return counters_; }
+  // A refresh looks one by one at up to `k_named_least` tiles named and carried, or up to one in
+  // `k_named_share` of the groups held; past both it lists the tiles whole (`refresh_tiles`).
+  // Reasoned from a tile's searches, not measured.
+  static constexpr u32 k_named_least = 32;
+  static constexpr u32 k_named_share = 4;
 
  private:
   struct TileGroup {
@@ -293,9 +298,6 @@ class GameSoundHost {
     u32 group = 0;  // in `tile_groups_`
   };
   Vector<Changed> changed_;
-  // Up to this many tiles named, or a quarter of the groups held, are looked at one by one; past
-  // that they are listed whole (`refresh_tiles`). Counted from a tile's searches, not measured.
-  static constexpr u32 k_named_least = 32;
   Vector<u64> carried_;  // changed tiles the allowance left for the next refresh
   Vector<u64> keys_;     // the owner's changes' scratch, and the carried ones with them
   Vector<u32> gone_;     // `match_changed`'s: the groups of the tiles let go, ascending

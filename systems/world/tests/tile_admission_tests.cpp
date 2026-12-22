@@ -594,6 +594,18 @@ TEST_CASE(
   list.reserve(10);
   CHECK(list.room() == 256u);
 
+  // A version is had by naming the tile, or by saying it is no tile's; and never given twice.
+  (void)list.read(often, keys);
+  const u64 version = list.next_version(7);
+  REQUIRE(list.read(often, keys));
+  REQUIRE(keys.size() == 1u);
+  CHECK(keys[0] == 7u);
+  CHECK(list.next_version_unlisted() == version + 1u);
+  REQUIRE(list.read(often, keys));
+  CHECK(keys.empty());
+  list.restart();
+  CHECK(list.next_version(7) == version + 2u);
+
   // Once a reader has read, neither side allocates, laps and all.
   (void)list.read(often, keys);
   const u64 allocations = mem::allocations_on_thread();
@@ -702,7 +714,6 @@ TEST_CASE("tile changes: a table fed by the tiles that changed is the one a whol
     Follower fifth;
     Follower fortieth;
     u64 tick = 0;
-    u32 withheld_steps = 0;
     const auto look = [&](u32 step) {
       every.follow(placements);
       REQUIRE(every.whole(placements));
@@ -718,6 +729,8 @@ TEST_CASE("tile changes: a table fed by the tiles that changed is the one a whol
     placements.begin_update(0);
     world.update(at(0.5, 0.5), tick++, true);
     (void)placements.end_update();
+    // Every tile is built, and the budget is three fifths of what they reserve: some are withheld.
+    REQUIRE(placements.stats().withheld > 0u);
     look(0);
     f64 x = 0.5;
     for (u32 step = 0; step < 120; ++step) {
@@ -728,7 +741,6 @@ TEST_CASE("tile changes: a table fed by the tiles that changed is the one a whol
       world.update(at(x, 0.5 + sway), tick++);
       (void)placements.end_update();
       look(step);
-      withheld_steps += placements.stats().withheld != 0 ? 1u : 0u;
       if (step % 16 == 15) {
         // A query waits for the job and takes what it built, between two commits.
         (void)placements.query_tile(TileCoord{static_cast<i32>(step), 20}, 1);
@@ -744,8 +756,10 @@ TEST_CASE("tile changes: a table fed by the tiles that changed is the one a whol
         CHECK(every.table.size() == 0u);
       }
     }
-    CHECK(withheld_steps > 0u);
-    CHECK(every.walks == 1u);  // the first alone: a reader that keeps up never walks again
+    // The first alone. The room is at least the ring's `reserved_tiles`, a square of 16 a side or
+    // more, and no update of this walk names 256: a disc of 6.5 tiles holds about 133, each let go
+    // once by the clear or withheld or drawn again once by a commit, with two builds beside them.
+    CHECK(every.walks == 1u);
     // It stands: the builds drain, and then nothing changes and nothing is looked at.
     for (u32 tries = 0; tries < 20000 && placements.stats().pending != 0; ++tries) {
       placements.begin_update(2);
@@ -754,7 +768,7 @@ TEST_CASE("tile changes: a table fed by the tiles that changed is the one a whol
       if (on_jobs) std::this_thread::sleep_for(std::chrono::microseconds(200));
     }
     REQUIRE(placements.stats().pending == 0u);
-    // Past every hold-off, so the budget has nothing left to give back.
+    // With nothing due an update that crosses no tile makes no commit, so nothing is named.
     for (u32 still = 0; still < 64; ++still) {
       placements.begin_update(2);
       world.update(at(x, 0.5), tick++);
@@ -828,7 +842,7 @@ TEST_CASE("tile changes: a yielded tile and a waiting one are named, and one arr
   add_scene_consumers(world, nullptr, &placements);
   Follower reader;
   u64 tick = 0;
-  u32 waited = 0;
+  u32 waited = 0;  // the room holds three meshes and each of the ring's tiles needs two
   for (const f64 x : {0.0, 1.0, 2.0, 1.0, 0.0, -1.0, 0.0}) {
     CAPTURE(x);
     for (u32 repeat = 0; repeat < 3; ++repeat) {

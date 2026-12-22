@@ -833,6 +833,9 @@ TEST_CASE("engine-view: a sound refresh fed by the changed tiles is the one that
     tiles.placed.erase(tiles.placed.begin() + at);
   };
   WorldPos centre{0.0, 1.7, 0.0};
+  usize told = 0;   // of the changes, the ones the following host has been told of
+  u64 carried = 0;  // the tiles its last refresh left
+  u32 lists = 0;    // the refreshes that had to list the tiles whole
   for (u32 step = 0; step < 400; ++step) {
     CAPTURE(step);
     // Up to three changes a refresh; forty at once, past the ones looked at one by one; and eighty,
@@ -841,8 +844,26 @@ TEST_CASE("engine-view: a sound refresh fed by the changed tiles is the one that
     for (u64 k = 0; k < changes; ++k)
       change();
     centre.x = 5.0 * step;
+    // What the following host must do is a count of the walk's own: whole at first, past the room,
+    // and past both of its limits; otherwise no tile but the ones named and the ones carried.
+    const u64 behind = tiles.named.size() - told;
+    told = tiles.named.size();
+    const view::GameSoundHost::Counters before = named.counters();
+    const bool lists_whole =
+        step == 0 || behind > tiles.room ||
+        (behind + carried > view::GameSoundHost::k_named_least &&
+         behind + carried > before.tile_groups / view::GameSoundHost::k_named_share);
     const Sent a = refresh(whole, centre);
     const Sent b = refresh(named, centre);
+    const u64 looked = named.counters().tiles_visited - before.tiles_visited;
+    REQUIRE(named.counters().whole_lists - before.whole_lists == (lists_whole ? 1u : 0u));
+    if (lists_whole) {
+      REQUIRE(looked == tiles.keys.size());
+    } else {
+      REQUIRE(looked <= behind + carried);
+    }
+    carried = named.counters().tiles_carried - before.tiles_carried;
+    lists += lists_whole ? 1u : 0u;
     REQUIRE(!a.crowns.empty());
     REQUIRE(same_crowns(a, b));
     REQUIRE(whole.counters().tile_groups == tiles.keys.size());
@@ -852,14 +873,18 @@ TEST_CASE("engine-view: a sound refresh fed by the changed tiles is the one that
   }
   CHECK(whole.counters().instances_walked == named.counters().instances_walked);
   CHECK(whole.counters().tiles_carried == named.counters().tiles_carried);
-  CHECK(named.counters().tiles_carried > 0u);
+  CHECK(named.counters().tiles_carried > 0u);  // the first refresh's: 96 tiles, eight made
   CHECK(whole.counters().whole_lists == 400u);
-  CHECK(named.counters().whole_lists > 1u);  // the bursts, and never a refresh that missed a tile
-  CHECK(named.counters().whole_lists < 100u);
-  CHECK(named.counters().tiles_visited * 2u < whole.counters().tiles_visited);
+  CHECK(lists >= 5u);  // the first, and the four bursts of eighty, past a room of 64
+  CHECK(lists < 400u);
+  MESSAGE("400 refreshes: " << lists << " listed the tiles whole, "
+                            << named.counters().tiles_visited << " tiles looked at against "
+                            << whole.counters().tiles_visited);
 
-  // It stands: what was carried is made, and the slow reader ends with the same table.
-  for (u32 i = 0; i < 40; ++i)
+  // It stands: what was carried is made, eight tiles a refresh, and the slow reader, which may have
+  // every tile still to make, ends with the same table.
+  const usize rounds = tiles.keys.size() / 8u + 1u;
+  for (usize i = 0; i < rounds; ++i)
     for (view::GameSoundHost* host : {&whole, &named, &seldom})
       (void)refresh(*host, centre);
   REQUIRE(same_crowns(refresh(whole, centre), refresh(named, centre)));
