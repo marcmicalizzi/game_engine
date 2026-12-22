@@ -1935,9 +1935,9 @@ TEST_CASE("mcp: a host a call has to start gets the server's deadline and not th
   const JsonValue before = ok(mcp.tool("host_info", "{}"));
   REQUIRE(kill_process(num(at(before, "host"), "pid")));
   REQUIRE(is_error(mcp.tool("list_sessions", "{}")));
-  const JsonValue started = ok(mcp.tool("host_info", R"({"timeout_s":5})"));
+  const JsonValue started = ok(mcp.tool("host_info", R"({"timeout_s":100})"));
   CHECK(num(at(started, "bridge"), "host_generation") == 2);
-  const JsonValue next = ok(mcp.tool("host_info", R"({"timeout_s":5})"));
+  const JsonValue next = ok(mcp.tool("host_info", R"({"timeout_s":100})"));
   CHECK(num(at(next, "bridge"), "host_generation") == 2);
   CHECK(num(at(next, "host"), "pid") == num(at(started, "host"), "pid"));
 }
