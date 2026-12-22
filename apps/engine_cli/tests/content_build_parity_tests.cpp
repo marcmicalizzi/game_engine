@@ -116,6 +116,19 @@ void write_pack(const std::filesystem::path& dir, const char* bark_classes = nul
   REQUIRE(write_text(dir / "pack.json", pack));
 }
 
+// The test's repository, under its scratch directory **by the name the system gives that**
+// (links followed; on Windows a short 8.3 component written out). A container records its source's
+// path as the builder was handed it (geometry's `source_path`), engine-content hands the builder
+// the path it was given and engine-host the one its roots admitted, which is the system's name
+// for it; so the two hosts' bytes are the same only for a manifest named that way. On a machine
+// whose temporary directory is spelled otherwise (a hosted Windows runner's `RUNNER~1`, roadmap
+// T385; a link on Linux) the two containers differed in that one section and nothing else.
+std::filesystem::path repository_under(const test::TempDir& tmp) {
+  std::error_code error;
+  const std::filesystem::path named = std::filesystem::canonical(tmp.native(), error);
+  return (error ? tmp.native() : named) / "repo";
+}
+
 std::string exe_name(const char* name) {
 #if defined(_WIN32)
   return std::string(name) + ".exe";
@@ -132,7 +145,7 @@ TEST_CASE("content build: build-all and content.build give one manifest's palm t
   // The one test that wants the default lookup, which the test main switches off (T103): the
   // pack it finds is the test's own repository's, never the machine's.
   const test::ScopedEnv default_materials(test::k_default_materials_env, "1");
-  const std::filesystem::path repo = tmp.native() / "repo";
+  const std::filesystem::path repo = repository_under(tmp);
   std::filesystem::create_directories(repo / "bin");
   REQUIRE(write_text(repo / "AGENTS.md", "a repository of the test's own\n"));
   write_pack(repo / "content" / "materials");
@@ -198,7 +211,7 @@ TEST_CASE("content build: a classified pack set classes the palm the same throug
   const test::TempDir tmp("cli_content_classes");
   REQUIRE(tmp.ok());
   const test::ScopedEnv default_materials(test::k_default_materials_env, "1");
-  const std::filesystem::path repo = tmp.native() / "repo";
+  const std::filesystem::path repo = repository_under(tmp);
   std::filesystem::create_directories(repo / "bin");
   REQUIRE(write_text(repo / "AGENTS.md", "a repository of the test's own\n"));
   write_pack(repo / "content" / "materials", R"({"violence":"mild"})");

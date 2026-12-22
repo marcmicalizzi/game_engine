@@ -270,3 +270,30 @@ Windows**: each mend was made and checked on Linux, and the next hosted run acce
   else was changed. The 28 loops of the shape the tree holds (`git grep` for a range-for whose
   range ends `).member)`) were not each read for an array member.
   Unverified on Windows.
+- **`engine_cli.gpu` (`ops_tests.cpp`, two checks of "content.build builds the grid…") and
+  `engine_cli` (`content_build_parity_tests.cpp`, `CHECK( same )` in both cases, "the two hosts'
+  containers differ: 121868 and 121868 bytes"), all three presets: one cause, a temporary
+  directory whose spelling is not the system's own name for it.** The runner's
+  profile folder is spelled `RUNNER~1` there, the short form of `runneradmin`. The host admits a
+  path through its roots and answers by the system's name for the file
+  ([io](../subsystems/io.md), "Roots"), so it answered `…/runneradmin/…/grid.clusters` to a test
+  that compared it with the `…/RUNNER~1/…` it had sent; the log's own values show the two. And a container records its source's path as the
+  builder was handed it (`source_path`): `engine-content` hands the builder the path it was
+  given, `engine-host` the one its roots admitted, so the two hosts' containers differed in that
+  section, at the same size wherever the three letters between the spellings fit in the
+  section's padding to 16 bytes. **Shown on Linux** by a temporary directory that is a link
+  (`TMPDIR`): the same four checks failed, at the same lines, and by hand the two containers
+  differed in the eight bytes of the header's hash and the four letters of the directory's name
+  inside `source_path`, and in nothing else. **The fault is the tests' assumption**, not the
+  hosts': both do what their pages say. The parity cases now make their repository under the
+  scratch directory by the system's name for it, so both hosts are handed one spelling and the
+  bytes are compared as before; the content.build case compares the answered path and the one
+  asked for by the system's name for each, and its two checks that an answer never holds the
+  host's directory look for that name as well as the spelling sent (they passed on the runner
+  whatever the host answered). Verified here: the three cases through the link, red before and
+  green after, and all 72 cases of `engine_cli`'s tests through the link after. Unverified on
+  Windows, where `std::filesystem::canonical` is the call that has to write a short name out.
+  **For the owner, not changed**: one manifest built by `engine-content` through a link or a
+  short name and by `engine-host` gives two containers that differ in `source_path` and in the
+  hash over it, with one build key. Whether `engine-content` should record the system's name too
+  is a decision about the format's promise, not a mend.
