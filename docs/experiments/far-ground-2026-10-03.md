@@ -217,12 +217,59 @@ One 1920×1080 windowed flight of the path at 100 m/s, as [the window's page](wo
 ## What is open
 
 - The windowed lag with the session unlocked (above): the finest ring's and the far levels' — one layout, swapped whole, so the same lag — at 100 m/s.
-- The outer ring's tiles rebuilt for their edges and corners beside the far level (above, "A far square's move"): the rings build twice the tiles with far levels. An outer tile whose edges were on the far lattice whatever its neighbours would be built once, but the ring inside it would then have to meet the far lattice too: a change of the seam rule, not attempted.
+- The outer ring's tiles rebuilt for their edges and corners beside the far level (above, "A far square's move"): the rings build twice the tiles with far levels. An outer tile whose edges were on the far lattice whatever its neighbours would be built once, but the ring inside it would then have to meet the far lattice too: a change of the seam rule, not attempted. (2026-12-22: answered without one, behind a switch that is off, [below](#a-far-tile-whole-or-not-at-all).)
 - The finest far level laid out whole on its square's move (a millisecond of the scan).
 - Far tiles rebuilt for their holes: 12 a rebuild at the median, not the 50 first read (above, "The cost"); a far tile whose mesh did not depend on its hole would be built once per square's move. **What it needs (roadmap W18, read 2026-11-18, nothing built)**: the hole is in the mesh and in its key — `TerrainTileSet::far_tile` sets the finest far level's `hole_mask` from the world tiles the rings hold, `terrain_tile_key` hashes it, and `build_terrain_tile_mesh` leaves those cells out and locks their border through every DAG level — so a far tile is built again whenever the rings' band crosses it. A mesh that did not depend on the hole would have to lock every world tile's border inside the far tile at every DAG level (any of them can become a hole's edge), with no cluster crossing one, and draw the hole as clusters left out: either a mask of the far tile's world tiles that the cull reads per pair (`cluster_cull.slang` and the instance or pair data it reads, with every rasterizer and the ray path still drawing the same cut, a GPU case on both tiers), or each far tile cut into its world tiles as instances of their own (up to 64 times the far instances, and no DAG level coarser than a world tile). Both cost the cull and the far slots more clusters, every frame, for 12 of a rebuild's 81 tiles at the median off the frame's thread; which is worth it is a decision taken on that measure, and the first is GPU work. What it holds today and would hold: two device slots for every tile a far square can hold, reserved at load and needed for the first frame's horizon (138–164 MiB, above); the mask adds bytes per far instance, the cut adds clusters per slot.
 - The traced shadows' specks on distant ridges: an offset that grows with the pixel's footprint, in the resolve. (Not so, 2026-10-10: they are rays under fold-overs in the terrain's coarse clusters, [the shards page](shadow-shards-2026-10-09.md#2026-10-10-the-census-again-f17-and-the-surround-at-the-cameras-field-of-view-f18); the folds are refused where the simplifier made them since 2026-10-11, [the shards page](shadow-shards-2026-10-09.md#2026-10-11-where-the-folds-are-made-f17).)
 - The far ground's haze past 32 km: closed (F3, 2026-11-07): the lookup now continues past the table's end from its last two slices, so the ground at 60-115 km takes more haze than the 32 km slice and no step stands where the table ends ([renderer](../subsystems/renderer.md#the-sky)). Captured with the endless desert (`content/test-scenes/desert-endless`, 1920x1080, `--terrain-tiles --shadows csm --time-of-day 10`, a view east from x = -2,000 held at 350 m and at 2,000 m, debug build, 6 frames): from 350 m the two pictures read the same at every row sampled (eight rows, every 16th column; the ground ends inside 32 km of the haze); from 2,000 m the sky's row above the horizon is 163 of 255 and the ground's first rows were 180 (a step of 17, the pale band) and are now 164 (0.7), the ground reading into the sky as haze does.
 - Far dunes past the cascades at a low sun: the horizon-angle term.
+
+## A far tile whole or not at all
+
+2026-12-22, roadmap F6 and W18. **Written as text: nothing here was built, run or flown, and every
+figure is derived from the code and the counts above.** The rule and its switch,
+`renderer.terrain.far_whole_tiles` (off), are in
+[renderer](../subsystems/renderer.md#ground-to-the-horizon).
+
+Both items have one cause. The rings draw whatever tiles they hold, so their edge is a ragged circle
+that moves with every frame of a flight. Each tile crossing it cuts another hole in the far tile over
+it (W18), and turns the level beside the outer ring's tiles, whose edges and corners collapse onto the
+far lattice (F6: `spec_of` answers the far level for a neighbour no ring draws, where with no far
+levels it answers none; that is the reason the section above called likely and not traced). W18's two
+recorded answers both add clusters to every frame's cull. A third adds none: the rings draw the world
+tiles under a far tile only when they can draw all of them, and the far tile's hole is always
+nothing or everything.
+
+| the endless desert at 100 m/s, tiles built a rebuild | today | whole far tiles | no far levels |
+|---|---:|---:|---:|
+| all, average | 83 | about 36 (derived) | 32 |
+| of them far tiles | 12 | about 0.2 (derived) | 0 |
+
+**The average falls and the largest does not.** Tiles now arrive a block at a time: about one rebuild
+in ten builds a block's 64 tiles and the ones beside it. By area the desert's outer ring draws about
+2,000 fewer of its 13,000 tiles, which the far level draws with fewer and larger ones.
+
+**What it costs the picture.** The coarser ground begins nearer by up to a block's diagonal, 362 m
+both on the desert (2,048 m to about 1,690) and in a world of 64 m tiles with an outer ring of 20
+(1,280 m to about 920). At 2160 rows and 55 degrees, the forest mountain's 95th percentile error at
+16 m (1.27 m, below) is then 2.9 pixels at the nearest place where it is about 2.1 today; the dunes'
+0.23 m is 0.3 of a pixel at 1.7 km. A tree or a stone in the band between stands on the ground's own
+height, so it stands off the drawn ground by the same amounts.
+
+**What decides the switch**, one binary with the tunable off and on, none of it flown:
+
+- *The flight*: the desert's path at 3840 × 2160 with traced primaries, shadows and the bounce, in the
+  order off, on, on, off, and the same again with `--terrain-async`, which is how a window behaves.
+  Read the chunks built a frame, average and 99th percentile, the far tiles among them,
+  `terrain_upload`, `cull`, `clas`, the visible pairs, `rebuild_ms` and `layout_lag_m`.
+- **It is not worth turning on** if the average stays above about 50 tiles a rebuild, or if
+  `terrain_upload` and `cull` together fall by less than 0.1 ms. If the 99th percentile is clearly
+  worse, let one block turn a rebuild, the nearest first, and fly again.
+- *The pictures*: the same frame with the switch off and on, compared by `render.compare`: on the
+  desert from a low dune top and from 90 m up, towards a block whose far corner is just inside the
+  outer ring, so that the border is at its nearest (about 1.7 km); and a rough mountain in a 64 m
+  world with the border about 900 m away. They answer whether coarser ground may begin that much
+  nearer, which is the owner's to say.
 
 ## 2026-10-26 F20 qualification: captures, capacity and shared-machine costs
 
