@@ -3109,11 +3109,9 @@ bool GpuScene::upload_geometry(const ResolvedSettings& resolved, std::string* er
   // An imported asset's tangents, second UV set and colours (G2; gfx.md, "The author's tangent
   // frame"): scene-wide like the skin stream and only when some mesh carries one, so a scene of
   // meshes without them uploads nothing. A terrain ring's slot vertices lie past it and read none.
-  extra_vertices = static_cast<u32>(lod.mesh.extra.size());
-  if (extra_vertices != 0 &&
-      !gfx::upload_buffer(device, lod.mesh.extra.data(),
-                          u64{extra_vertices} * sizeof(geometry::VertexExtra), k_storage, extra,
-                          error)) {
+  // Behind it, the colours a material is multiplied by, where the load collected any (R244).
+  if (!upload_vertex_streams(device, lod.mesh, data_->vertex_colors, k_storage, extra,
+                             extra_vertices, error)) {
     return false;
   }
   return upload_room(device, lod.mesh.attributes.data(),

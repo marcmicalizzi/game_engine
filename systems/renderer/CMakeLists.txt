@@ -47,6 +47,8 @@ engine_module(NAME renderer LAYER systems
           src/water_reach.cpp
           # W370: what an eye under a body's surface sees, its switch and its constant.
           src/water_eye.cpp
+          # R244: the meshes' vertex colours, collected at the load and uploaded behind the streams.
+          src/vertex_colors.cpp
           src/scene_ground_plan.cpp src/sway_forms.cpp src/source_images.cpp
           src/resolve_classes.cpp src/early_pipelines.cpp src/temporal_change.cpp src/texture_feedback.cpp
           src/exposure_pass.cpp
@@ -90,6 +92,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     # R272: light that moves over a still surface under the accumulation.
                     tests/light_trail_tests.cpp
                     tests/shadow_map_tests.cpp tests/texture_tests.cpp tests/imported_streams_tests.cpp tests/imported_stochastic_tests.cpp tests/named_parts_tests.cpp
+                    # R244: a mesh's vertex colour, collected, uploaded and drawn.
+                    tests/vertex_color_tests.cpp
                     # R417: what the chain builds for what owns no pixel, counted with no device.
                     tests/coverage_census_tests.cpp
                     # R236: a material mapped by its surface's own facing.

@@ -1220,6 +1220,7 @@ bool EarlyPipelines::take(const ResolveKey& key, gfx::PipelineHandle& out) {
       if (key.diagnose != stats_.key.diagnose) add("diagnose");  // R283
       if (key.wet_reach != stats_.key.wet_reach) add("wet_reach");
       if (key.water_reflect_pass != stats_.key.water_reflect_pass) add("water_reflect_pass");
+      if (key.vertex_color != stats_.key.vertex_color) add("vertex_color");  // R244
       if (!(key.layout == stats_.key.layout)) add("layout");
       stats_.reason =
           "asked for " + key.module + ", started " + stats_.key.module + "; differs in " + differs;

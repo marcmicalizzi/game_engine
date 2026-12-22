@@ -161,6 +161,9 @@ struct ResolveLight {
 // gfx::k_spec_scene_webs): set true by the renderer where the scene's lamps name a profile, so a
 // pipeline made for any other scene folds `light_web` out and is the one it was before R389.
 [vk::constant_id(389)] const bool k_scene_webs = false;
+// A mesh's vertex colour multiplies its material's base colour (R244, `vertex_color_tint`;
+// gfx::k_spec_scene_vertex_color): true only where the scene holds the colours' table.
+[vk::constant_id(244)] const bool k_scene_vertex_color = false;
 static const uint k_web_columns = 128u;  // gfx::k_web_columns: C from 0, wrapping
 static const uint k_web_rows = 129u;     // gfx::k_web_rows: gamma from 0 to 180 inclusive
 // gfx::web_axis_basis, the same arithmetic.
@@ -286,6 +289,34 @@ float4 decode_tangent(uint packed) {
 uint extra_word(SceneGeometry geo, uint vertex, uint word, uint none) {
   if (geo.extra == 0 || vertex >= geo.extra_vertices) return none;
   return vertex_extra_word(geo.extra, vertex, word);
+}
+
+// The vertex colour at `b` of triangle `tri`, linear, which multiplies the material's base colour
+// after its texture (R244; docs/subsystems/gfx.md, "A mesh's vertex colour"): white for an instance
+// whose mesh carries none, and for a mesh or a vertex the load did not know (a tile's, a ring's).
+// The table is domain/gfx/vertex_color.h's, behind the imported stream: the mesh count, a
+// `VertexColorRun` a mesh, the colours. By the scene-wide vertex, so a deformed instance takes its
+// rest vertices' colours. **Called only under `k_scene_vertex_color`**: with no table there is no
+// count to read.
+static const uint k_vertex_color_run_words = 4u;
+float3 vertex_color_tint(SceneGeometry geo, InstanceDesc instance, TriangleFetch tri, float3 b) {
+  uint* words = (uint*)geo.extra;
+  const uint table = geo.extra_vertices * k_vertex_extra_words;
+  if (instance.mesh >= words[table]) return float3(1.0);
+  const uint run = table + 1u + instance.mesh * k_vertex_color_run_words;
+  const uint first = words[run];
+  const uint count = words[run + 1u];
+  const uint at = words[run + 2u];
+  const uint stride = words[run + 3u];
+  float3 sum = float3(0.0);
+  for (uint i = 0; i < 3; ++i) {
+    // A vertex under the run's first wraps past its count, so one test holds both ends.
+    const uint v = tri.local[i] - first;
+    if (v >= count) return float3(1.0);
+    const uint c = words[at + v * stride];
+    sum += b[i] * float3(float(c & 0xffu), float((c >> 8) & 0xffu), float((c >> 16) & 0xffu));
+  }
+  return sum / 255.0;
 }
 
 // The three vertices of triangle `triangle` of cluster `cluster` under `instance`, in the frame's

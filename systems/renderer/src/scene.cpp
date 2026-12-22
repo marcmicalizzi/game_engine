@@ -4080,6 +4080,16 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
       }
     }
   }
+  // R244 (`renderer.material.vertex_color`, off): the colours of the meshes that carry one, taken
+  // before the meshes go. A streamed scene collects none: its vertices are its pages'.
+  if (!paged && vertex_color_tunable()) {
+    const std::span<const geometry::ClusterLodMesh> meshes =
+        out.parts.size() == 1 ? std::span<const geometry::ClusterLodMesh>(&out.lod, 1)
+                              : std::span<const geometry::ClusterLodMesh>(dags.data(), dags.size());
+    collect_vertex_colors(
+        meshes, std::span<const geometry::ClusterMeshPart>(out.parts.data(), out.parts.size()),
+        out.lod.mesh, out.vertex_colors);
+  }
   merge_stage.end();
   // **The per-mesh DAGs go as soon as the merge has copied them** (T73): nothing below reads them,
   // and held to the end of the load they were a second copy of every cluster, vertex and triangle

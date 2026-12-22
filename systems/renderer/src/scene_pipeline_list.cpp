@@ -9,6 +9,7 @@
 #include <domain/gfx/visibility_resolve.h>
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/scene_pipeline_list.h>
+#include <systems/renderer/vertex_colors.h>
 #include <systems/renderer/water_eye.h>
 #include <systems/renderer/water_reach.h>
 #include <systems/renderer/water_reflect.h>
@@ -56,6 +57,8 @@ ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, b
   // R380: on the traced water modules' pipelines, where the renderer draws the reflection in a pass
   // of its own (`renderer.water.reflect_pass`, off), so no pipeline reads planes no pass wrote.
   water_reflect_pass_specialize(out.specialization, water_reflect_pass_made(facts, shadows));
+  // R244: on every module, where the scene holds colours (`renderer.material.vertex_color`, off).
+  vertex_color_specialize(out.specialization, facts.vertex_color);
   return out;
 }
 

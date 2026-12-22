@@ -261,9 +261,14 @@ u64 release_uploaded_streams(SceneData& data, HostReaders readers) {
   // `GpuScene::create` has measured the sway bounds, the crowns and the sky-facing meshes from
   // them.
   u64 floats = 0;
+  // R244: the collected vertex colours, which only the upload reads; the runs stay, by which a
+  // renderer made later knows the scene holds a table.
+  floats += u64{data.vertex_colors.colors.capacity()} * sizeof(u32);
+  data.vertex_colors.colors.clear();
+  data.vertex_colors.colors.shrink_to_fit();
   if (readers != HostReaders::collision) {
-    floats = u64{mesh.vertices.capacity()} * sizeof(Vec3) +
-             u64{mesh.vertex_source.capacity()} * sizeof(u32);
+    floats += u64{mesh.vertices.capacity()} * sizeof(Vec3) +
+              u64{mesh.vertex_source.capacity()} * sizeof(u32);
     mesh.vertices.clear();
     mesh.vertices.shrink_to_fit();
     mesh.vertex_source.clear();
