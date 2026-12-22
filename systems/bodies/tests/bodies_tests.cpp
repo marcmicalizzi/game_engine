@@ -37,7 +37,7 @@ namespace {
 const char* const k_prop = "engine.bodies.PhysicsProp";
 
 // How far a resting box may be from where its size says it rests, metres: the backend's allowed
-// penetration is 2 cm, and the physics module's own resting cases use the same 3.
+// penetration is 2 cm, and one more for what the solver leaves.
 constexpr f64 k_rest_m = 0.03;
 
 // Long enough for anything these cases drop to land and fall asleep: ten seconds.
@@ -640,9 +640,9 @@ TEST_CASE("bodies: what a body may be made from is checked by kind") {
   good.half_extent = Vec3{0.5f, 0.5f, 0.5f};
   CHECK(bodies::check_body(good) == bodies::Refusal::None);
   const f32 infinite = std::numeric_limits<f32>::infinity();
-  const f32 nan = std::numeric_limits<f32>::quiet_NaN();
+  const f32 not_a_number = std::numeric_limits<f32>::quiet_NaN();
 
-  for (const f32 bad : {0.0f, -1.0f, infinite, nan, 1.0e-9f, 1.0e9f}) {
+  for (const f32 bad : {0.0f, -1.0f, infinite, not_a_number, 1.0e-9f, 1.0e9f}) {
     bodies::Body body = good;
     body.half_extent.y = bad;
     CHECK(bodies::check_body(body) == bodies::Refusal::Size);
@@ -655,12 +655,12 @@ TEST_CASE("bodies: what a body may be made from is checked by kind") {
     body.half_height = bad;
     CHECK(bodies::check_body(body) == bodies::Refusal::Size);
   }
-  for (const f32 bad : {-1.0f, infinite, nan, 1.0e-9f}) {
+  for (const f32 bad : {-1.0f, infinite, not_a_number, 1.0e-9f}) {
     bodies::Body body = good;
     body.mass = bad;
     CHECK(bodies::check_body(body) == bodies::Refusal::Mass);
   }
-  for (const f32 bad : {-0.1f, infinite, nan}) {
+  for (const f32 bad : {-0.1f, infinite, not_a_number}) {
     bodies::Body body = good;
     body.friction = bad;
     CHECK(bodies::check_body(body) == bodies::Refusal::Surface);
@@ -729,4 +729,52 @@ TEST_CASE("bodies: what rested on a thing falls when the thing is deleted") {
   rig.step(k_settle_ticks);
   const bool on_ground = near_to(rig.position(3).y, 0.5, k_rest_m);
   CHECK(on_ground);
+}
+
+// What happens today, not what must: a support that is demoted alone lets go of its load
+// (docs/subsystems/bodies.md, "Tiers").
+TEST_CASE("bodies: what rests on a thing falls when the thing alone is demoted") {
+  doc::Document d = empty_document();
+  create(d, 1, ground());
+  create(d, 2, box({0.0, 0.5, 0.0}, {1.0, 0.5, 1.0}, "Static"));
+  create(d, 3, crate({0.0, 1.6, 0.0}));
+  Rig rig;
+  rig.write_back_to(d);
+  rig.driver.materialize(d);
+  rig.step(k_settle_ticks);
+  const bool on_table = near_to(rig.position(3).y, 1.5, k_rest_m);
+  CHECK(on_table);
+  CHECK_FALSE(rig.phys.body_active(rig.body(3)));
+
+  rig.change_tier(2, 0, 2);
+  CHECK(rig.body(2).is_null());
+  rig.step(1);
+  CHECK(rig.system.stats().woken == 1);
+  rig.step(k_settle_ticks);
+  const bool on_ground = near_to(rig.position(3).y, 0.5, k_rest_m);
+  CHECK(on_ground);
+  // And the document follows it down, though nobody edited anything.
+  const f64 written = (*d.property(rid(3), "position"))[1].as_float();
+  CHECK(written == rig.position(3).y);
+}
+
+TEST_CASE("bodies: the physics world is stepped whichever tiers are active") {
+  doc::Document d = empty_document();
+  create(d, 1, crate({0.0, 50.0, 0.0}));
+  Rig rig;
+  rig.driver.materialize(d);
+  // Tier 2 alone, which has no bodies: the world may hold others' and is stepped all the same.
+  rig.scheduler.set_active_tiers(0x04u);
+  rig.step(10);
+  CHECK(rig.phys.stats().steps == 10);
+  // What was stepped was read back, so the entity is where its body is.
+  physics::BodyTransform pose;
+  REQUIRE(rig.phys.body_transform(rig.body(1), pose));
+  CHECK(pose.position.y < 50.0);
+  CHECK(pose.position == rig.position(1));
+
+  // No tier at all is the scheduler's word for running nothing, and this runs nothing then.
+  rig.scheduler.set_active_tiers(0);
+  rig.step(10);
+  CHECK(rig.phys.stats().steps == 10);
 }
