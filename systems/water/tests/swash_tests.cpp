@@ -460,6 +460,9 @@ WideSea build_wide_sea() {
   block.name = "sea";
   block.open = true;
   block.wind_follow = false;
+  // The mesh's spacing starts at a third of this, a metre at the most, and grows by quarters to
+  // the budget: 1.25^17 m, 44.4, and a texel a quarter of it. The default's 2 m would end at 46.3.
+  block.shore_m = 3.0f;
   block.swell_height_m = static_cast<f32>(k_sea_swell_m);
   block.swell_period_s = static_cast<f32>(k_sea_swell_s);
   block.swell_direction_deg = 180.0f;
