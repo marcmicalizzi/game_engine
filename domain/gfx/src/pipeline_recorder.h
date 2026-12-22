@@ -5,19 +5,35 @@
 // functions ask it whether to make a pipeline now or record it for the batch, and report every
 // creation's time to it; pipeline_batch.cpp compiles a batch and reads the record back.
 
+#include <core/base/macros.h>
 #include <core/base/types.h>
+#include <core/containers/hash_set.h>
 #include <core/containers/vector.h>
+#include <core/json/json_value.h>
 #include <domain/gfx/backend/vulkan/vulkan.h>
+#include <domain/gfx/bindless.h>
 #include <domain/gfx/pipeline.h>
 #include <domain/gfx/pipeline_batch.h>
+#include <domain/gfx/pipeline_record.h>
 
 #include <atomic>
 #include <mutex>
 #include <span>
 #include <string>
+#include <string_view>
 #include <thread>
+#include <utility>
 
 namespace engine::gfx::detail {
+
+// What a request's layout is, for the record of requests (T417; pipeline_record.h): a bindless
+// table's of these granted capacities, no set at all (a compute pipeline that takes addresses), or
+// one the record has no words for, which is a test's own set layout.
+struct LayoutFacts {
+  enum class Kind : u8 { Other, NoSets, Table };
+  Kind kind = Kind::Other;
+  BindlessConfig granted;
+};
 
 // One pipeline to make: the description copied, the entry points owned (a caller's `const char*`
 // need not outlive a batch), and where the result goes.
@@ -57,6 +73,11 @@ struct PipelineRequest {
   // call refuses a `cache_only` request unmade, as the driver would.
   bool queued = false;
   bool cache_only = false;
+  // T417, the record of requests: the layout's facts, found where `layout_hash` is, and the line
+  // to write once the pipeline is made, null (which holds no memory) when there is none to write:
+  // the run records nothing, or not this request, or has its line already (`describe_request`).
+  LayoutFacts layout_facts;
+  JsonValue record_line;
 };
 
 struct ModuleName {
@@ -73,8 +94,16 @@ struct ModuleName {
 struct BindlessLayout {
   u64 set_layout = 0;       // the handles' bits
   u64 pipeline_layout = 0;  // the same, of the table's own pipeline layout
-  u64 hash = 0;
+  u64 hash = 0;             // `table_layout_hash(granted)`
+  BindlessConfig granted;
 };
+
+// All that tells one table's layouts from another's, for its pipelines' keys: the bindings, their
+// types, stages and flags are `BindlessSet::create`'s own, the same every time. **A field of the
+// layouts that comes to vary joins it here**, and joins the record's line (pipeline_record.h).
+u64 table_layout_hash(const BindlessConfig& granted) noexcept;
+// A compute pipeline's sets: how many, and what each is made of (a table's hash, or 0).
+u64 sets_layout_hash(std::span<const u64> made_of) noexcept;
 
 // What every pipeline of a device is made with whatever its request says, a bit each, in the key:
 // the micromap constant every stage carries (device.cpp, `micromap_key`) and the statistics flag
@@ -89,10 +118,40 @@ inline constexpr u32 k_key_statistics = 1u << 1;
 // function, so that a case holds it with no device, and the same in every process: no handle,
 // address or report's name is in it. The state device.cpp fixes for every pipeline (triangle lists,
 // one sample, counter-clockwise fronts, a dynamic viewport and scissor) is not, being one value;
-// **a description that gains a field, or a fixed state that becomes one, joins it here**. It
-// combines hashes taken before: no SPIR-V is read.
+// **a description that gains a field, or a fixed state that becomes one, joins it here**, and the
+// record of requests with it (`RecordedPipeline`, and its version). It combines hashes taken
+// before: no SPIR-V is read.
 u64 pipeline_request_key(const PipelineRequest& request, const u64 (&spirv)[3],
                          u32 device_bits) noexcept;
+
+// The file one process writes its record of requests to (T417; pipeline_record.h): one a directory
+// named, shared by the process's devices, which a test makes many of. No second process writes it,
+// so no line waits for another's and none is torn by one.
+class PipelineRecordFile {
+ public:
+  explicit PipelineRecordFile(std::string path) : path_(std::move(path)) {}
+  ENGINE_NON_COPYABLE(PipelineRecordFile);
+
+  const std::string& path() const noexcept { return path_; }
+  // Whether a request of this key has no line yet and may still have one.
+  bool wants(u64 key);
+  // Writes the line, unless the key has one. The file is made by the first.
+  void append(u64 key, const JsonValue& line);
+
+ private:
+  const std::string path_;
+  std::mutex mutex_;
+  HashSet<u64> written_;
+  bool full_ = false;  // `k_pipeline_record_max_lines` reached, and said
+};
+
+// pipeline_record.cpp. This process's file in `directory`, ENGINE_PIPELINE_RECORD's value; null,
+// and nothing recorded, when it is empty or `0`, and with a warning when it is no absolute path or
+// cannot be made. The file lives as long as the process.
+PipelineRecordFile* pipeline_record_file(std::string_view directory);
+// Whether a name may stand in a record: a shader's or an entry point's own characters, no path's.
+bool plain_name(std::string_view name) noexcept;
+JsonValue recorded_pipeline_json(const RecordedPipeline& request);
 
 struct PipelineRecorder {
   // Guards everything below: a pipeline may be created on any thread, a batch is one thread's.
@@ -117,6 +176,10 @@ struct PipelineRecorder {
   std::string slow_record;
   // How long a creation takes to be recorded there, in seconds (`set_slow_pipeline_seconds`).
   std::atomic<f64> slow_seconds{k_slow_pipeline_seconds};
+  // T417, the record of requests: null when the run keeps none. Written once, as `slow_record` is.
+  // The size a request's modules have together to be recorded (`set_recorded_spirv_bytes`).
+  PipelineRecordFile* record = nullptr;
+  std::atomic<u64> record_spirv_bytes{k_recorded_spirv_bytes};
 };
 
 // pipeline_batch.cpp
@@ -127,18 +190,23 @@ void forget_module(PipelineRecorder& recorder, ShaderModuleHandle module);
 void register_layout(PipelineRecorder& recorder, const BindlessLayout& layout);
 void forget_layout(PipelineRecorder& recorder, DescriptorSetLayoutHandle set_layout);
 // A compute request's `layout_hash`: how many sets, and what each is made of; a set layout that is
-// no table's (a test's own) counts and says nothing more. 0 when no key is wanted.
+// no table's (a test's own) counts and says nothing more. 0 when no key is wanted. `facts`, when
+// given, is what the record of requests can say of the same sets.
 u64 set_layouts_hash(PipelineRecorder& recorder,
-                     std::span<const DescriptorSetLayoutHandle> set_layouts);
+                     std::span<const DescriptorSetLayoutHandle> set_layouts,
+                     LayoutFacts* facts = nullptr);
 // Fills the request's `shader`, `entry` and `spirv_bytes` from its modules and entry points, and
 // its `after_first_frame`, `reloaded`, `queued` and `cache_only` from the device's mark and the
-// calling thread's scopes. Its `key` too, when the creation's log line or the record of slow
-// creations would carry it; 0 otherwise.
+// calling thread's scopes. Its `key` too, when the creation's log line, the record of slow
+// creations or the record of requests would carry it; 0 otherwise. Its `record_line` when the run
+// records requests and this one is to be recorded: here, on the asking thread, because a module may
+// be let go before a batch's end.
 void describe_request(PipelineRecorder& recorder, PipelineRequest& request);
 // Whether the calling thread holds `recorder`'s open batch, and if so records the request.
 bool record_if_batched(PipelineRecorder& recorder, PipelineRequest& request);
 // One pipeline made, its time added to the record and the log, and to the record of slow creations
-// when the run keeps one and it took that long (T417).
+// when the run keeps one and it took that long, and to the record of requests when it has a line
+// and the driver made it (T417).
 void record_creation(PipelineRecorder& recorder, const PipelineRequest& made, bool batched);
 // R402: adds a queued request's outcome to the calling thread's open `PipelineJobScope`, if any.
 void tally_job_creation(const PipelineRequest& made);

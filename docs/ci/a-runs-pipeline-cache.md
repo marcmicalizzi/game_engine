@@ -363,6 +363,31 @@ apart here; the driver's version is in the device's log lines.
 Nothing about the cache changed with it: which compiles a gate pays is what it was. No gate has been
 read this way yet.
 
+## The record of a run's requests
+
+Roadmap T417 (2026-12-22, written and not yet built or run; no gate sets the switch). A run's cache
+answers a pipeline somebody has compiled. The night a resolve's shader changes nobody has, and the
+tests compile it one at a time, each inside its hold of the lock. To compile the night's pipelines
+side by side before the suites, a tool has to know what the suites will ask for without running them,
+and the suites of the last gate are who knows: `ENGINE_PIPELINE_RECORD=<absolute directory>` has every
+process of a run write its requests there ([gfx](../subsystems/gfx.md#pipelines-created-in-parallel),
+"The record of requests").
+
+- **A directory, a file a process.** A suite runs several processes at once and Windows refuses the
+  second writer of one file, so a shared file loses lines or makes a process wait. `PipelineRecord`
+  reads the directory whole.
+- **A changed shader keeps its line.** A line names a module, not its bytes, so a record of the last
+  gate is made again with this build's modules: the same requests, new keys. What it cannot know is a
+  request nobody made before (a new constant, a new module, a new case); that one compiles in its test
+  as it does now, and is in the next record.
+- **By size, 256 KiB of SPIR-V and up.** In `msvc-debug`'s suite on the merge gate of 2026-12-22 those
+  were 23,325 of 72,213 creations and 3,180 of the 3,185 s spent in creations of a second or more; a
+  threshold of 512 KiB would have lost 41 s.
+- **What it leaves out**: the modules gfx's own tests make under no name, 190 s of the 3,185. Naming
+  each beside its `create_shader_module` would record them.
+- **Read it back** with `PipelineRecord::read`. A file's last line may be cut short where a process was
+  ended; it is counted as refused and the rest is read.
+
 ## The gate's lines
 
 **The mechanism landed in batch 83 and the gate's lines in T272's hand-back**: the two runs above

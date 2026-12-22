@@ -148,6 +148,22 @@ std::string shader_salt_switch() {
 #endif
 }
 
+// ENGINE_PIPELINE_RECORD's value (T417; pipeline_record.h): the directory this run records its
+// pipeline requests in; empty when unset, and nothing is recorded.
+std::string pipeline_record_switch() {
+#if ENGINE_COMPILER_MSVC
+  char* value = nullptr;
+  size_t size = 0;
+  if (_dupenv_s(&value, &size, k_pipeline_record_env) != 0 || value == nullptr) return {};
+  std::string out(value);
+  std::free(value);
+  return out;
+#else
+  const char* value = std::getenv(k_pipeline_record_env);
+  return value != nullptr ? std::string(value) : std::string();
+#endif
+}
+
 PipelineCacheIdentity pipeline_cache_identity(VkPhysicalDevice physical) {
   VkPhysicalDeviceProperties props{};
   vkGetPhysicalDeviceProperties(physical, &props);
@@ -1381,6 +1397,10 @@ bool Device::create(const DeviceOptions& options, std::string* error) {
   if (impl->features.opacity_micromap) impl->pipelines->key_bits |= detail::k_key_micromaps;
   if (h.pipeline_statistics) impl->pipelines->key_bits |= detail::k_key_statistics;
   impl->pipelines->slow_record = gpu_lock::log_beside(gpu_lock::hold_log_path(), "pipelines");
+  // T417 (pipeline_record.h): the run's record of requests, one more read of the environment and a
+  // null pointer without it. A salted device records nothing: its shaders are no build's.
+  if (impl->pipelines->shader_salt.empty())
+    impl->pipelines->record = detail::pipeline_record_file(pipeline_record_switch());
   h.pipelines = impl->pipelines.get();
 
   impl_ = impl;
@@ -1843,8 +1863,10 @@ bool create_compute_pipeline(const Device& device, ShaderModuleHandle module, co
   request.layout = out.layout;
   request.entries[0] = entry;
   request.specialization = specialization;
-  if (h.pipelines != nullptr)
-    request.layout_hash = detail::set_layouts_hash(*h.pipelines, set_layouts);
+  if (h.pipelines != nullptr) {
+    request.layout_hash =
+        detail::set_layouts_hash(*h.pipelines, set_layouts, &request.layout_facts);
+  }
   request.push_constant_bytes = push_constant_bytes;
   request.compute_out = &out;
   return create_or_record(device, request, error);

@@ -75,7 +75,7 @@ engine_module(NAME gfx LAYER domain
           src/pipeline_batch.cpp src/pipeline_queue.cpp src/pipeline_runner.cpp src/pipeline_swap.cpp
           src/gpu_timer.cpp src/acceleration.cpp src/cluster_acceleration.cpp src/opacity_micromap.cpp
           src/display_probe.cpp src/rt_keep.cpp src/image_chunks.cpp src/light_grid.cpp
-          src/wind_place.cpp)
+          src/wind_place.cpp src/pipeline_record.cpp)
 target_link_libraries(engine_gfx PUBLIC engine_shaders_gfx)
 # The display probe (display_probe.h, E39) asks DXGI for the outputs' luminances on Windows.
 if(WIN32)
@@ -168,8 +168,10 @@ if(TARGET engine_gfx_tests)
                                           tests/device_memory_tests.cpp tests/image_chunks_tests.cpp
                                           tests/pipeline_cache_tests.cpp
                                           # T417: a creation's key with no device, and on one the
-                                          # log's line and the record of slow creations.
+                                          # log's line and the record of slow creations; the record
+                                          # of requests, two cases of it on a device.
                                           tests/pipeline_key_tests.cpp tests/pipeline_log_tests.cpp
+                                          tests/pipeline_record_tests.cpp
                                           tests/render_graph_tests.cpp tests/bindless_tests.cpp
                                           tests/raster_tests.cpp tests/mesh_shader_tests.cpp
                                           tests/capture_tests.cpp tests/swapchain_tests.cpp

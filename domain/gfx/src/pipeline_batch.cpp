@@ -2,6 +2,7 @@
 // created in parallel"). The Vulkan calls themselves are device.cpp's (`make_pipeline`).
 #include "pipeline_recorder.h"
 
+#include <core/base/assert.h>
 #include <core/hash/hash.h>
 #include <core/jobs/job_system.h>
 #include <core/log/log.h>
@@ -89,29 +90,42 @@ u64 key_raster_state(u64 key, const Desc& desc) noexcept {
   return hash_combine(key, static_cast<u64>(desc.depth_compare));
 }
 
-// The SPIR-V's hash of a module the device made; 0 for none, and for one it does not know.
-u64 spirv_hash_of(const detail::PipelineRecorder& recorder, ShaderModuleHandle module) noexcept {
-  if (!module) return 0;
+// What the device knows of a module it made; null for none, and for one it does not know.
+const detail::ModuleName* module_named(const detail::PipelineRecorder& recorder,
+                                       ShaderModuleHandle module) noexcept {
+  if (!module) return nullptr;
   for (const detail::ModuleName& m : recorder.modules) {
-    if (m.module == module.bits()) return m.spirv_hash;
+    if (m.module == module.bits()) return &m;
   }
-  return 0;
+  return nullptr;
 }
 
-// What a bindless table's pipeline layout is made of; 0 for a layout that is no table's.
-u64 pipeline_layout_hash_of(const detail::PipelineRecorder& recorder,
-                            PipelineLayoutHandle layout) noexcept {
+// Its SPIR-V's hash; 0 for one the device does not know.
+u64 spirv_hash_of(const detail::PipelineRecorder& recorder, ShaderModuleHandle module) noexcept {
+  const detail::ModuleName* known = module_named(recorder, module);
+  return known != nullptr ? known->spirv_hash : 0;
+}
+
+// What a bindless table's pipeline layout is made of, into a graphics or a mesh request; a layout
+// that is no table's hashes to 0 and has no facts.
+void find_table(const detail::PipelineRecorder& recorder, PipelineLayoutHandle layout,
+                detail::PipelineRequest& request) noexcept {
+  request.layout_hash = 0;
+  request.layout_facts = {};
   for (const detail::BindlessLayout& l : recorder.layouts) {
-    if (l.pipeline_layout == layout.bits()) return l.hash;
+    if (l.pipeline_layout != layout.bits()) continue;
+    request.layout_hash = l.hash;
+    request.layout_facts = {detail::LayoutFacts::Kind::Table, l.granted};
+    return;
   }
-  return 0;
 }
 
-// Whether anything would say a creation's key: its log line at the level in force, or the record of
-// slow creations. Asked as the pipeline is asked for, so a line let through only after a batch was
-// recorded and before its end says 0.
+// Whether anything would say a creation's key: its log line at the level in force, the record of
+// slow creations, or the record of requests. Asked as the pipeline is asked for, so a line let
+// through only after a batch was recorded and before its end says 0.
 bool key_wanted(const detail::PipelineRecorder& recorder) noexcept {
-  return log_pipelines.enabled(log::Level::Info) || !recorder.slow_record.empty();
+  return log_pipelines.enabled(log::Level::Info) || !recorder.slow_record.empty() ||
+         recorder.record != nullptr;
 }
 
 // `PipelineReloadScope`s open on this thread (R377): a reload is the act of its own thread.
@@ -209,7 +223,59 @@ void append_slow_creation(const PipelineRecorder& recorder, const PipelineReques
   gpu_lock::append_log_event(recorder.slow_record, line);
 }
 
+// The line a request has in the run's record (T417; pipeline_record.h), or null for one that gets
+// none. Not recorded: a request under the size; one a reload made, whose shader is an edited file's
+// and no build's; one whose layout or a module's name the record has no words for, which outside
+// the tests is none (the shader library names every module it makes); one that has its line.
+JsonValue record_line_of(const PipelineRecorder& recorder, const PipelineRequest& request,
+                         const ShaderModuleHandle (&modules)[3]) {
+  if (request.spirv_bytes < recorder.record_spirv_bytes.load(std::memory_order_relaxed)) return {};
+  if (request.reloaded || request.layout_facts.kind == LayoutFacts::Kind::Other) return {};
+  if (!recorder.record->wants(request.key)) return {};
+  RecordedPipeline r;
+  r.kind = request.kind;
+  for (u32 i = 0; i < 3; ++i) {
+    if (!modules[i]) continue;
+    const ModuleName* known = module_named(recorder, modules[i]);
+    if (known == nullptr || !plain_name(known->name) || !plain_name(request.entries[i])) return {};
+    r.stages[i] = {known->name, request.entries[i], known->spirv_hash};
+  }
+  r.has_table = request.layout_facts.kind == LayoutFacts::Kind::Table;
+  if (r.has_table) r.table = request.layout_facts.granted;
+  r.micromaps = (recorder.key_bits & k_key_micromaps) != 0;
+  r.statistics = (recorder.key_bits & k_key_statistics) != 0;
+  const auto raster_state = [&r](const auto& desc) {
+    r.color_format = desc.color_format;
+    r.depth_format = desc.depth_format;
+    r.cull = desc.cull;
+    r.depth_test = desc.depth_test;
+    r.depth_write = desc.depth_write;
+    r.depth_compare = desc.depth_compare;
+  };
+  switch (request.kind) {
+    case PipelineKind::Compute:
+      r.specialization = request.specialization;
+      r.push_constant_bytes = request.push_constant_bytes;
+      break;
+    case PipelineKind::Graphics:
+      r.specialization = request.graphics.specialization;
+      r.blend = request.graphics.blend;
+      raster_state(request.graphics);
+      break;
+    case PipelineKind::Mesh: raster_state(request.mesh); break;
+  }
+  r.key = request.key;
+  return recorded_pipeline_json(r);
+}
+
 }  // namespace
+
+u64 sets_layout_hash(std::span<const u64> made_of) noexcept {
+  u64 hash = hash_combine(k_hash_seed, made_of.size());
+  for (const u64 one : made_of)
+    hash = hash_combine(hash, one);
+  return hash;
+}
 
 void register_module(PipelineRecorder& recorder, ShaderModuleHandle module, u64 spirv_bytes,
                      u64 spirv_hash) {
@@ -254,18 +320,23 @@ void forget_layout(PipelineRecorder& recorder, DescriptorSetLayoutHandle set_lay
 }
 
 u64 set_layouts_hash(PipelineRecorder& recorder,
-                     std::span<const DescriptorSetLayoutHandle> set_layouts) {
+                     std::span<const DescriptorSetLayoutHandle> set_layouts, LayoutFacts* facts) {
   if (!key_wanted(recorder)) return 0;
+  constexpr usize k_most = 8;  // `create_compute_pipeline`'s own bound
+  ENGINE_VERIFY(set_layouts.size() <= k_most, "set_layouts_hash: at most 8 set layouts");
+  u64 made_of[k_most] = {};
+  LayoutFacts found;
+  if (set_layouts.empty()) found.kind = LayoutFacts::Kind::NoSets;
   const std::lock_guard<std::mutex> lock(recorder.mutex);
-  u64 hash = hash_combine(k_hash_seed, set_layouts.size());
-  for (const DescriptorSetLayoutHandle set_layout : set_layouts) {
-    u64 made_of = 0;
+  for (usize i = 0; i < set_layouts.size(); ++i) {
     for (const BindlessLayout& l : recorder.layouts) {
-      if (l.set_layout == set_layout.bits()) made_of = l.hash;
+      if (l.set_layout != set_layouts[i].bits()) continue;
+      made_of[i] = l.hash;
+      if (set_layouts.size() == 1) found = {LayoutFacts::Kind::Table, l.granted};
     }
-    hash = hash_combine(hash, made_of);
   }
-  return hash;
+  if (facts != nullptr) *facts = found;
+  return sets_layout_hash({made_of, set_layouts.size()});
 }
 
 void describe_request(PipelineRecorder& recorder, PipelineRequest& request) {
@@ -302,22 +373,25 @@ void describe_request(PipelineRecorder& recorder, PipelineRequest& request) {
   }
   request.key = 0;
   if (!key_wanted(recorder)) return;
-  u64 spirv[3] = {};  // T417: each stage's, in the order of `entries`
+  ShaderModuleHandle modules[3];  // T417: each stage's, in the order of `entries`
   switch (request.kind) {
-    case PipelineKind::Compute: spirv[0] = spirv_hash_of(recorder, request.module); break;
+    case PipelineKind::Compute: modules[0] = request.module; break;
     case PipelineKind::Graphics:
-      spirv[0] = spirv_hash_of(recorder, request.graphics.vertex);
-      spirv[1] = spirv_hash_of(recorder, request.graphics.fragment);
-      request.layout_hash = pipeline_layout_hash_of(recorder, request.graphics.layout);
+      modules[0] = request.graphics.vertex;
+      modules[1] = request.graphics.fragment;
+      find_table(recorder, request.graphics.layout, request);
       break;
     case PipelineKind::Mesh:
-      spirv[0] = spirv_hash_of(recorder, request.mesh.task);
-      spirv[1] = spirv_hash_of(recorder, request.mesh.mesh);
-      spirv[2] = spirv_hash_of(recorder, request.mesh.fragment);
-      request.layout_hash = pipeline_layout_hash_of(recorder, request.mesh.layout);
+      modules[0] = request.mesh.task;
+      modules[1] = request.mesh.mesh;
+      modules[2] = request.mesh.fragment;
+      find_table(recorder, request.mesh.layout, request);
       break;
   }
+  const u64 spirv[3] = {spirv_hash_of(recorder, modules[0]), spirv_hash_of(recorder, modules[1]),
+                        spirv_hash_of(recorder, modules[2])};
   request.key = pipeline_request_key(request, spirv, recorder.key_bits);
+  if (recorder.record != nullptr) request.record_line = record_line_of(recorder, request, modules);
 }
 
 bool record_if_batched(PipelineRecorder& recorder, PipelineRequest& request) {
@@ -368,6 +442,9 @@ void record_creation(PipelineRecorder& recorder, const PipelineRequest& made, bo
       c.seconds >= recorder.slow_seconds.load(std::memory_order_relaxed)) {
     append_slow_creation(recorder, made, c, key.view());
   }
+  // T417: a request the driver answered, whether it compiled or found it in a cache: a record that
+  // left the found ones out would be empty after one good warm-up.
+  if (c.ok && !made.record_line.is_null()) recorder.record->append(made.key, made.record_line);
   const std::lock_guard<std::mutex> lock(recorder.mutex);
   recorder.creations.push_back(std::move(c));
 }

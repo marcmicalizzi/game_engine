@@ -247,6 +247,7 @@ gfx occlusion_tests.cpp 1  # b102b-msvc-debug
 gfx opacity_micromap_tests.cpp 1  # b102b-msvc-debug
 gfx pipeline_log_tests.cpp 1  # estimate, T417 (2026-12-22), to measure
 gfx pipeline_queue_tests.cpp 1  # b102b-msvc-debug
+gfx pipeline_record_tests.cpp 1  # estimate, T417 (2026-12-22), to measure
 gfx pipeline_swap_tests.cpp 1  # b102b-msvc-debug
 gfx raster_tests.cpp 1  # b102b-msvc-debug
 gfx requirements_tests.cpp 1  # b102b-msvc-debug
