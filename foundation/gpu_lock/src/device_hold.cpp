@@ -79,8 +79,21 @@ std::string file_name(const std::string& path) {
   return slash == std::string::npos ? path : path.substr(slash + 1);
 }
 
+// The CTest test's name as a purpose carries it; empty outside one. It comes from the environment,
+// so it may hold anything: bounded, and every byte but a printing ASCII character made `_`, since a
+// purpose is one line in every tool's output, and tools/test-costs.ps1 reads the name as one word.
+std::string test_name() {
+  constexpr usize k_max_test_name = 80;
+  std::string name = detail::environment(k_env_test_name);
+  if (name.size() > k_max_test_name) name.resize(k_max_test_name);
+  for (char& c : name) {
+    if (c <= ' ' || c > '~') c = '_';
+  }
+  return name;
+}
+
 std::string default_purpose() {
-  const std::string test = detail::environment(k_env_test_name);
+  const std::string test = test_name();
   const std::string of_test = test.empty() ? std::string() : ", test " + test;
   const std::string exe = detail::executable_path();
   if (exe.empty()) return "gpu device" + of_test;

@@ -229,8 +229,15 @@ TEST_CASE("device hold: the lock says which test its holder belongs to") {
   const std::string outside = purpose_written();
   CHECK(outside.rfind("gpu device: ", 0) == 0);
   CHECK(outside.find(", test ") == std::string::npos);
-  const test::ScopedEnv named(gpu_lock::k_env_test_name, "engine_view.4");
-  CHECK(purpose_written() == outside + ", test engine_view.4");
+  {
+    const test::ScopedEnv named(gpu_lock::k_env_test_name, "engine_view.4");
+    CHECK(purpose_written() == outside + ", test engine_view.4");
+  }
+  // Whatever the environment holds, the purpose stays one line and the name one word of 80 bytes:
+  // a space, a line's end, a tab and the two bytes of a letter past ASCII are each a `_`.
+  const test::ScopedEnv odd(gpu_lock::k_env_test_name,
+                            "a b\n\"c\"\t\xC3\xA9" + std::string(100, 'x'));
+  CHECK(purpose_written() == outside + ", test a_b_\"c\"___" + std::string(70, 'x'));
 }
 
 TEST_CASE("device hold: the keeper keeps a short lease alive while the device lives") {

@@ -65,8 +65,9 @@ inline constexpr const char* k_env_log = "ENGINE_GPU_LOCK_LOG";
 inline constexpr const char* k_env_alive = "ENGINE_GPU_LOCK_ALIVE";
 // The CTest test this process belongs to (roadmap T397), which the configure gives every test
 // (cmake/EngineTesting.cmake's finalize) and every process it starts inherits. The default purpose
-// ends with it, so every line that names a holder says which test it was, the breaking of a lock
-// a dead one left included. Unset outside CTest, and then the purpose says nothing of a test.
+// ends with it (at most 80 bytes, anything but printing ASCII made `_`), so a line that names a
+// device hold says which test it was, the breaking of a lock a dead one left included. Unset
+// outside CTest, and then the purpose says nothing of a test.
 inline constexpr const char* k_env_test_name = "ENGINE_TEST_NAME";
 
 // The lease a device hold writes, and how often its keeper refreshes it: a crash blocks the GPU
