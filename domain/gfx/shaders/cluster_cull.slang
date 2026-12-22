@@ -1184,7 +1184,8 @@ void cull_instance_pair(CullParams* params, uint pair, uint instance_index, bool
   // (docs/subsystems/gfx.md, "The tie rule"). A pair is drawn at most once per view per frame —
   // pass 2 skips what pass 1 drew, the software and hardware runs split the survivors, a caster is
   // not drawn — so one word per pair per view is enough, and a word left over from an earlier
-  // frame is never read: only a pair this frame drew can be under a pixel.
+  // frame is never read: a pair under a pixel is one this frame drew, or (R435) one of a kept
+  // structure the lists leave out, which is rigid, and only a deformed instance's word is read.
   if (params->pair_entries != 0) {
     uint* pair_entries = (uint*)params->pair_entries;
     pair_entries[pair] = entry;

@@ -106,7 +106,7 @@ enum class MotionPlace : u8 { BeforeLight, AfterLight, AfterResolve };
 // lists"). `Off`: its clusters are culled and listed like any other's, and a ray reads their fade
 // words. `Read`: listed the same, but no ray reads a fade word of it, which is the picture `On`
 // draws. `On`: the camera views' runs list none of it. The step between is what tells a difference
-// the lists make from one the fade word makes.
+// the lists make from one the fade word makes, and it goes when R438 mends that word.
 enum class KeptUnlisted : u8 { Off, Read, On };
 
 // How many views the frame has and how they are laid out over the target (04 §4.6,

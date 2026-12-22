@@ -458,7 +458,7 @@ Outside the resolve's family, `gfx::k_spec_gi_sample_diagnose` (431, `gi_cache.h
 
 **One more under R380's switch.** `gfx::k_spec_water_reflect_pass` (380, `water_reflect.slang`'s `k_water_reflect_pass`) joins those on the traced water modules' pipelines of a renderer that draws the reflection in a pass of its own (`renderer.water.reflect_pass`, off; [water](water.md#the-reflection-in-a-pass-of-its-own)). There the fullest pipeline holds thirteen, the twelve counted above and this one, and fifteen with the sward's two; `wet_reach_tests.cpp` builds that word and holds it to `gfx::k_max_specialization`.
 
-`gfx::k_spec_kept_unlisted` (435, R435) is `alpha_mask.slang`'s and `cluster_cull.slang`'s `k_kept_unlisted`, false unless `renderer.cull.kept_unlisted` is on, and the first the cull's pipelines take ([renderer](renderer.md#a-kept-structures-instance-leaves-the-traced-lists)). With it `CullParams::cull_flags` has a second bit, `k_cull_kept_unlisted` (2): a camera view's run in a traced frame appends no items for an instance flagged `k_instance_static_rt`.
+`gfx::k_spec_kept_unlisted` (435), the first the cull's pipelines take, and value 2 of `CullParams::cull_flags`, `k_cull_kept_unlisted`: [R435](renderer.md#a-kept-structures-instance-leaves-the-traced-lists).
 
 ## The frame's origin
 
