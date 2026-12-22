@@ -81,11 +81,12 @@ i64 nearest_mm(f64 metres) noexcept;
 // with more than a float's worth of height can hand it over; every ground here answers a float.
 using HeightFn = f64 (*)(const void* context, i64 x_mm, i64 z_mm) noexcept;
 
+class TerrainSpaces;  // terrain_spaces.h
+
 // The view of the scene's ground a placement generator is handed (`Context::ground`): the surface
 // at the scene's time, and the **floor** — what a building stands on, the ground that does not move
 // while the surface does (the dunes migrate over the interdune floor and bury what stands there;
 // with the waves the two are the same). No surface is flat ground at 0: a scene with no terrain.
-class TerrainSpaces;
 struct Ground {
   HeightFn surface_fn = nullptr;
   HeightFn floor_fn = nullptr;  // null: the surface
@@ -109,8 +110,9 @@ struct Ground {
   f64 floor(WorldPos at) const noexcept { return floor_mm(nearest_mm(at.x), nearest_mm(at.z)); }
   // The spaces the scene declares under this ground (terrain_spaces.h; terrain.md, "Spaces under
   // the ground"; W323), for a reader that holds a **point**; null: none, or a ground whose readers
-  // ask by place. Nothing above reads it. Only a host sets it, and only on a view whose every reader
-  // passes the height it means: the generators' `Context::ground` has none.
+  // ask by place. Nothing above reads it. Only a host sets it, on the walker's view alone: the
+  // generators' `Context::ground` has none. A reader of such a view that has no height to pass
+  // reads the surface and asks nothing that reads this (`water::depth_at` does).
   const TerrainSpaces* spaces = nullptr;
 };
 

@@ -397,10 +397,10 @@ TEST_CASE("wind places: a body's boxes are the field's, each turned by its own t
 }
 
 // W323 (terrain.md, "Spaces under the ground"): a house on the street and a platform under it. The
-// platform's box is an obstacle standing on the field's ground until the scene declares the station,
-// and the field's ground is then the street's; a stair's housing that rises out of the station
-// stays, as does a box under the street that no space holds. From the file as read and from the
-// loaded scene alike.
+// platform's box is an obstacle standing on the field's ground until the scene declares the
+// station, and the field's ground is then the street's; a stair's housing that rises out of the
+// station stays, as does a box under the street that no space holds. From the file as read and from
+// the loaded scene alike.
 TEST_CASE("renderer: a wind box inside a declared space is not a building to the wind") {
   const auto box_of = [](Vec3 half) {
     PropCollider box;

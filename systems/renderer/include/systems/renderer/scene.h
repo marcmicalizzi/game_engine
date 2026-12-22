@@ -826,9 +826,9 @@ struct SceneDesc {
   // refusal: the author may mean it. Zero for a scene with no terrain. **One over a building is
   // not floating** (need 153 (f)): an instance more than the threshold up whose x and z a
   // placement entry's disc or polygon covers — a house's footprint, which it stands on a floor of
-  // or hangs from a joist of — is counted in `instances_in_structures` instead. **One in a space the
-  // scene declares under its terrain is not buried** (W323; terrain.md, "Spaces under the ground"):
-  // it is counted in `instances_under_space` instead.
+  // or hangs from a joist of — is counted in `instances_in_structures` instead. **One in a space
+  // the scene declares under its terrain is not buried** (W323; terrain.md, "Spaces under the
+  // ground"): it is counted in `instances_under_space` instead.
   u32 instances_floating = 0;
   u32 instances_in_structures = 0;
   u32 instances_buried = 0;
