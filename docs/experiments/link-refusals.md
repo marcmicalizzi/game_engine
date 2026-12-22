@@ -6,7 +6,9 @@
 - **Answer, 2026-12-22.** None of the forty objects kept is corrupt. The refusals follow what is being
   linked; load alone does not explain them. The likely cause is the state of the incremental link (the
   `.ilk` and the old image) after an object of a library, nearly always a `/WHOLEARCHIVE` one, is replaced.
-  That is not proved: nothing was reproduced, built or linked for this page.
+  That is not proved: nothing was reproduced, built or linked for this page. It is not a bad state of a
+  few images: [the logs of one night](#the-refused-images-by-the-build-logs-of-2026-12-21) name six
+  whose links refused one object.
 - **What follows for a contributor** is in
   [a corrupt object at the link](../ci/local-linux.md#a-corrupt-object-at-the-link): what the repair
   does, and how to read the `found.json` it writes.
@@ -17,14 +19,15 @@
 repairs between 2026-11-16 and 2026-12-21 had kept forty objects; the tenth tree held none, and one
 more folder (tree D, 2026-11-21 00:22:37) holds no file. Every object and its library were read whole.
 In four of the trees (E, G, I and the tenth) the `build.ninja`, `.ninja_log` and file times were read
-too, with the build log of 2026-12-21 in tree G. Linker 14.51.36231.
+too. Of the night of 2026-12-21 the build logs were read as well: trees C, G and H, and a tree not among
+the ten. Linker 14.51.36231.
 
 What this does not cover:
 
 - **The count is a floor.** The merge gate's tree is not in it, nor any tree since removed.
 - **A second refusal in the same run leaves no folder**; one in a build started again does.
-- **The refused images** are known by name for 2026-11-14 (one) and for tree G on 2026-12-21 (three)
-  alone. The folders do not name them.
+- **The refused images** are known by name for 2026-11-14 (one) and for the night of 2026-12-21 (eight)
+  alone. The folders do not name them; a build's log does.
 
 Times are local. "Compiled" is the time stamp in the object's header and "put in place" the file's
 write time; a date is given where it is not the repair's. The trees are lettered by first appearance.
@@ -120,8 +123,8 @@ Twelve sources in ten libraries; five of the repairs are in `msvc-release`.
 
 - **The same source is refused in independent trees on one night.** `tissue` on 2026-11-21 in three
   trees within thirty minutes (C, D, E), in two of them as the same bytes. `heightfield` on 2026-12-21
-  in two (G, C) 15 minutes apart, each its own compile. `collision_draw` on the night of 2026-11-20 in
-  four (D, F, B, G).
+  in two (G, C) 15 minutes apart, each its own compile, and by the logs in a tree not among the ten
+  about two hours later. `collision_draw` on the night of 2026-11-20 in four (D, F, B, G).
 - **An object the repair had compiled was refused again, twice for certain and likely a third time.**
   `protocol` in tree F on 12-01, two minutes after it was compiled again; `tissue` in tree C, compiled
   by the repair of 11-20 15:31 and refused nine hours later; and `tissue` in tree D, if the
@@ -135,7 +138,8 @@ Twelve sources in ten libraries; five of the repairs are in `msvc-release`.
   three trees within 22 minutes.
 - **The other presets say little.** Of six trees looked at, all hold an `msvc-minimal` build folder,
   five an `msvc-no-ecs` and one an `msvc-asan`, and none of those holds a repair. They are built far
-  less often, and T377's row records a repair in `msvc-no-ecs` on 2026-12-21, in a tree not read here.
+  less often, and they are not spared: the logs show a repair in `msvc-no-ecs` and one in
+  `msvc-minimal` on 2026-12-22, at 00:30:41 and 01:12:15, in a tree not among the ten.
 
 ## The refused links of 2026-12-21, in tree G
 
@@ -149,10 +153,54 @@ Twelve sources in ten libraries; five of the repairs are in `msvc-release`.
   schemas linked, three of the family; in the second 62 had linked before the refusal and 7 finished
   beside it, six of the family. If refusals fell evenly on the images that linked, the second and
   third would land in the first's family about once in sixty. The family was picked after the fact,
-  so that is a pointer and no more; it points at something fixed in those images' state.
+  so that is a pointer and no more, and the rest of the night does not bear it out: tree C's refusal
+  was of one of the same three, but a tree not among the ten refused the object in three images outside
+  the family.
 - **Each linked at its next attempt**, the last from a library nobody had rebuilt.
 - **None printed the linker's "performing full link" message**, which it gives when it cannot use the
   `.ilk`.
+
+## The refused images, by the build logs of 2026-12-21
+
+A row is one build's pass; the time is the kept folder's where there is one. "Other" is a tree not
+among the ten, the same one each time.
+
+| When | Tree | Preset | Object | Images refused | Their next attempt |
+|---|---|---|---|---|---|
+| 12-21 21:16:17 | H | `msvc-debug` | `synthetic_blocks` | `engine_ruins_bench` | linked after the repair |
+| 12-21 21:23:26 | G | `msvc-debug` | `heightfield` | `engine_audio_tests`, `engine_audio_bench` | both linked after the repair |
+| the same build, after the repair | G | `msvc-debug` | `heightfield` | `engine_audio_system_tests` | linked at the next build, the library not rebuilt |
+| 12-21 21:38:10 | C | `msvc-debug` | `heightfield` | `engine_audio_system_tests` | linked after the repair |
+| 12-21, between 23:51 and 23:56 | other | `msvc-debug` | `heightfield` | `engine_npc_bench` | linked in a later build; no log between shows the object compiled |
+| 12-22 00:30:41 | other | `msvc-no-ecs` | `heightfield` | `engine_content_class_bench`, `engine_events_bench` | both linked after the repair |
+| the same build, after the repair | other | `msvc-no-ecs` | `collision_draw` | `engine_scene_collision_bench` | linked in a later build, the object compiled again |
+| 12-22 01:12:15 | other | `msvc-minimal` | `heightfield` | `engine_content_class_bench` | linked after the repair |
+
+- **`heightfield` was refused eight times**, in five builds of three trees and three presets, in the
+  links of six different images. The whole night is ten refusals of three objects in the links of eight.
+- **Every refused image linked at the next attempt a log shows.** Eight of the ten did so after the
+  object had been compiled again, two without: `engine_audio_system_tests` in tree G and
+  `engine_npc_bench`.
+- **Tree C linked at the first try the two images tree G had refused**, and then refused tree G's third.
+- **The object or its library was made earlier in the same build** in five of the six builds. The log
+  of the sixth, the other tree's debug build, begins too late to say.
+
+**What it ends: a state of a few images.** The refused images change from tree to tree, and one that a
+tree refuses another links.
+
+**What it does not do is separate the first two causes below.** Every image has an `.ilk` of its own,
+so a bad incremental state may strike different images in different trees, and so may a linker fault
+that needs no state.
+
+**A reading, not a finding:** what fits everything seen is narrower than either. The incremental link,
+taking in a member that changed or whose library was archived again, fails now and then for the links
+running at that moment, and a link made afterwards passes. The fault would then be in the incremental
+path and not in a state gone wrong beforehand, and linking whole would avoid it as it would the first
+cause.
+
+**What the logs cannot show** is whether any refused link was a whole link or its image's first. That
+is the fact that would end the first cause. No build log of 2026-11-21 or 2026-12-01 is kept, so the
+images of those two nights stay unknown.
 
 ## The images' creation times
 
@@ -203,8 +251,10 @@ folder in the ten trees is of one.
   `linked_before` false unless its `.ilk` was left. `linked_before` `null` means that nothing could be
   told, and is not news. `image_left` true with `linked_alone` true is evidence against the first
   cause too, and so is an image refused with `image_left` false and then refused again.
-- **The names of the refused images in independent trees**, for one object on one night. The same
-  names mean a state those images share.
+- **The names of the refused images in independent trees do not**, though they were expected to. For
+  2026-12-21 they are [found](#the-refused-images-by-the-build-logs-of-2026-12-21): different images,
+  which ends a state of a few images and leaves both causes. For 2026-11-21 and 2026-12-01 they are
+  owed, and no build log of either night is kept.
 - **Tests linked `/INCREMENTAL:NO` in a busy tree for some weeks.** The first cause predicts no
   refusal, the second as many as before.
 - **The `.exe`, `.ilk` and `.pdb` saved before a build that replaces such an object.** Put back after a
