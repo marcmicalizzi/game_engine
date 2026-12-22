@@ -1,7 +1,7 @@
 #pragma once
 
-// World::Impl: every piece of backend state the world owns. Shared by world.cpp, shapes.cpp
-// and soft_body.cpp, and by nothing else.
+// World::Impl: every piece of backend state the world owns. Shared by the module's own sources
+// under src/, and by nothing else.
 
 #include "backend.h"
 #include "job_adapter.h"
@@ -12,6 +12,7 @@
 
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/Collision/ContactListener.h>
+#include <Jolt/Physics/Constraints/TwoBodyConstraint.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 
 #include <atomic>
@@ -84,6 +85,22 @@ struct World::Impl {
     u64 user_data = 0;
     Layer layer = Layer::Moving;
     bool debris = false;
+    bool sensor = false;
+    // The body's constraints: the first of a list threaded through the constraints themselves, in
+    // the order of their handles, so destroying a body meets its own and reads no other.
+    ConstraintId constraints;
+  };
+  struct ConstraintEntry {
+    JPH::Ref<JPH::TwoBodyConstraint> joint;
+    // A constraint to the world is one to a body of its own that stands at the anchor: static,
+    // shapeless, without an id and in no broadphase, so nothing can meet it. The backend's own
+    // fixed body stands at the origin, where the anchor would be a float from there (3.1 cm steps
+    // at 420 km); this one keeps it in double. Null when both ends are bodies.
+    JPH::Body* world_anchor = nullptr;
+    BodyId a;
+    BodyId b;
+    ConstraintId next_of_a;
+    ConstraintId next_of_b;
   };
   struct SoftEntry {
     JPH::BodyID id;
@@ -109,6 +126,11 @@ struct World::Impl {
   std::atomic<u32> built_shapes{0};
   SlotMap<BodyEntry> bodies;
   SlotMap<SoftEntry> soft_bodies;
+  SlotMap<ConstraintEntry> constraints;
+  // The one shape every `world_anchor` shares, made with the first of them.
+  JPH::RefConst<JPH::Shape> anchor_shape;
+  // Bodies that are sensors: a world with none never looks an event's bodies up.
+  u32 sensor_count = 0;
 
   // JPH::BodyID index -> our handle, for the contact listener and the query results. Sized to
   // max_bodies once, so a lookup is one load.
@@ -150,6 +172,35 @@ struct World::Impl {
   // Takes ownership of a freshly built shape and returns its handle. The reference is what
   // keeps the shape alive: the ShapeResult it came out of is a temporary.
   Status adopt_shape(JPH::RefConst<JPH::Shape> shape, ShapeId& out);
+
+  // --- constraints (constraints.cpp)
+  // A description's two points in the frames the backend holds them in, each from its body's
+  // centre of mass.
+  struct HeldPoints {
+    JPH::Vec3 a = JPH::Vec3::sZero();
+    JPH::Vec3 b = JPH::Vec3::sZero();
+  };
+  // Says whether the ends can be held together at all, and where.
+  Status check_ends(const ConstraintEnds& ends, HeldPoints& out) const;
+  // Makes the joint `settings` describes between checked ends and enters it. The backend's body 1
+  // is the engine's `b` and its body 2 the engine's `a`, because it measures 2 from 1.
+  Status add_constraint(const JPH::TwoBodyConstraintSettings& settings, const ConstraintEnds& ends,
+                        ConstraintId& out);
+  bool remove_constraint(ConstraintId id);
+  // Every constraint of a body about to go, in the order of their handles.
+  void remove_constraints_of(BodyId body);
+  // Every constraint, before the bodies they hold (`World::shutdown`).
+  void remove_all_constraints() noexcept;
+  JPH::TwoBodyConstraint* joint_of(ConstraintId id) const noexcept {
+    const ConstraintEntry* entry = constraints.get(id.handle);
+    return entry != nullptr ? entry->joint.GetPtr() : nullptr;
+  }
+  // The link after `id` in `body`'s list.
+  ConstraintId& next_link(ConstraintId id, BodyId body) noexcept;
+  void link_constraint(BodyId body, ConstraintId id) noexcept;
+  void unlink_constraint(BodyId body, ConstraintId id) noexcept;
+  void wake(BodyId body);
+  void wake_ends(ConstraintId id);
 };
 
 }  // namespace engine::physics

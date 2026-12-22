@@ -10,11 +10,13 @@ using namespace engine;
 ENGINE_EXPECT_SIZE(8, 4, physics::BodyId);
 ENGINE_EXPECT_SIZE(8, 4, physics::ShapeId);
 ENGINE_EXPECT_SIZE(8, 4, physics::SoftBodyId);
+ENGINE_EXPECT_SIZE(8, 4, physics::ConstraintId);
 
 // One per reported contact per step. 80, not 64, since the contact's point became a `WorldPos`
-// (ADR-0053): twelve more bytes for the position and four of alignment after the phase. The user
-// data still rides inline, because a lookup per event costs more than the second line a buffer of
-// them streams through; the event is drained once a step by the caller, not walked in a hot loop.
+// (ADR-0053): twelve more bytes for the position and four of alignment after the phase. The sensor
+// flag took one of the seven bytes left over beside the phase, and moved nothing. The user data
+// still rides inline, because a lookup per event costs more than the second line a buffer of them
+// streams through; the event is drained once a step by the caller, not walked in a hot loop.
 ENGINE_EXPECT_SIZE(80, 8, physics::ContactEvent);
 
 // Query results are returned by value into a caller's stack slot. A hit's point is a `WorldPos`
