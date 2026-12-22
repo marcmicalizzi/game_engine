@@ -42,13 +42,15 @@ struct Body @version(S148_VERSION_OWED) @additive(S148_VERSION_OWED) @kind(compo
   shape: BodyShape = Box
   motion: BodyMotion = Dynamic
   /// A dynamic body starts asleep where it is, the first time it is made: it rests there already.
-  /// Without it the body starts awake and finds its own rest.
+  /// Without it the body starts awake and finds its own rest. From then on it says what the body
+  /// does: the body system clears it when the body wakes and sets it when it falls asleep.
   resting: bool = false @since(S148_VERSION_OWED)
 }
 
 /// A thing with a size that physics moves: a crate, a ball, a barrel, a slab other things rest on.
-/// Where it comes to rest is written back to the record. Its speed is not kept: a prop that is
-/// saved while falling, or left behind by every observer, is found again at rest where it was.
+/// Where it comes to rest is written back to the record, and that it rests. Its speed is not kept:
+/// a prop that is saved while falling, or left behind by every observer, falls again from where it
+/// was, with no speed.
 struct PhysicsProp @version(S148_VERSION_OWED) @additive(S148_VERSION_OWED) @kind(record) {
   name: string
   position: worldpos @unit(m)
@@ -62,13 +64,14 @@ struct PhysicsProp @version(S148_VERSION_OWED) @additive(S148_VERSION_OWED) @kin
   shape: BodyShape = Box
   motion: BodyMotion = Dynamic
   /// It lies at rest where the record puts it, so it starts asleep there and nothing is written
-  /// back until something wakes it. The author's word: the world does not change it when the prop
-  /// moves.
+  /// back until something wakes it. An author may say it of a prop no world has simulated yet; the
+  /// world then keeps it true, off while the prop moves and on once it has settled. Whoever moves a
+  /// settled prop in the document while no world runs it clears this too, or it hangs there.
   resting: bool = false @since(S148_VERSION_OWED)
 }
 
-/// A prop is a transform and a body. Where it has got to is what the world writes back; what it is
-/// made of is the author's, so it is not.
+/// A prop is a transform and a body. Where it has got to and whether it rests there is what the
+/// world writes back; what it is made of is the author's, so it is not.
 materialize PhysicsProp {
   Transform.position = position @writeback
   Transform.orientation = orientation @writeback
@@ -80,6 +83,6 @@ materialize PhysicsProp {
   Body.restitution = restitution
   Body.shape = shape
   Body.motion = motion
-  Body.resting = resting
+  Body.resting = resting @writeback
   parent = ChildOf
 }

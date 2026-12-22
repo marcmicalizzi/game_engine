@@ -171,6 +171,14 @@ f64 height(World& world, const char* id) {
   return y;
 }
 
+// Whether a prop's record says it rests; one without the property does not.
+bool says_it_rests(World& world, const char* id) {
+  const JsonValue got =
+      result_of(world.host.call("doc.get", world.session + ",\"id\":\"" + id + "\"}"));
+  const JsonValue* rests = at(got, "properties").find("resting");
+  return rests != nullptr && *rests == JsonValue(true);
+}
+
 bool lists(const JsonValue& names, std::string_view name) {
   for (usize i = 0; i < names.size(); ++i) {
     if (names[i].as_string() == name) return true;
@@ -351,6 +359,48 @@ TEST_CASE("world bodies: a box falls the same whichever tick the first body arri
   }
   // And it did fall.
   CHECK(height(late, k_crate) < 1.0);
+}
+
+// A host of its own opens the document the first one left, so all it has is what was saved.
+TEST_CASE("world bodies: a settled crate lies still after a load, and one caught falling falls") {
+  const test::TempDir tmp("world_bodies_load");
+  REQUIRE(tmp.ok());
+  const std::string settled = tmp.file("settled");
+  JsonValue rested;
+  {
+    World world(settled);
+    world.apply(yard());
+    CHECK(number(at(world.run("10"), "bodies"), "active") == 0);
+    rested = position(world, k_crate);
+    CHECK(says_it_rests(world, k_crate));
+  }
+  {
+    World world(settled);
+    const JsonValue still = world.run("1");
+    CHECK(number(at(still, "bodies"), "made") == 2);
+    CHECK(number(at(still, "bodies"), "active") == 0);
+    CHECK(number(still, "written_fields") == 0);
+    CHECK(position(world, k_crate) == rested);
+  }
+
+  const std::string caught = tmp.file("caught");
+  JsonValue left;
+  {
+    World world(caught);
+    world.apply(yard());
+    CHECK(number(at(world.run("0.5"), "bodies"), "active") == 1);
+    left = position(world, k_crate);
+    CHECK_FALSE(says_it_rests(world, k_crate));
+  }
+  {
+    World world(caught);
+    CHECK(position(world, k_crate) == left);
+    CHECK(height(world, k_crate) > 1.0);
+    const JsonValue fallen = world.run("5");
+    CHECK(number(at(fallen, "bodies"), "active") == 0);
+    CHECK(std::abs(height(world, k_crate) - 0.5) < k_rest_m);
+    CHECK(says_it_rests(world, k_crate));
+  }
 }
 
 #else

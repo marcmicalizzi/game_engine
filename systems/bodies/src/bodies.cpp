@@ -157,6 +157,7 @@ void BodySystem::install(ecs::SimWorld& sim, sim::SimScheduler& scheduler,
   push.name = "bodies.push";
   push.phase = sim::TickPhase::Physics;
   push.reads = ecs::mask_of<Body, world::Transform>(world);
+  push.writes = ecs::mask_of<Body>(world);  // its `resting` alone, as the read-back does
   push.writes_resources = sim::resource_mask(k_world_resource);
   push.tiers = k_every_tier;
   push.determinism = sim::Determinism::Hashed;
@@ -178,7 +179,7 @@ void BodySystem::install(ecs::SimWorld& sim, sim::SimScheduler& scheduler,
   back.name = "bodies.read_back";
   back.phase = sim::TickPhase::PostPhysics;
   back.reads = ecs::mask_of<Body>(world);
-  back.writes = ecs::mask_of<world::Transform>(world);
+  back.writes = ecs::mask_of<Body, world::Transform>(world);
   back.reads_resources = sim::resource_mask(k_world_resource);
   back.tiers = k_every_tier;
   back.determinism = sim::Determinism::Hashed;
@@ -280,13 +281,15 @@ void BodySystem::follow(const Id128& id, u8 tier) {
     index = *held;
     Slot& slot = slots_[index];
     // What its record says of its rest is for a body not made yet: an edit of that alone leaves the
-    // one there is.
+    // one there is, and the mark is put right again.
     slot.params.resting = body->resting;
     if (slot.params == *body) {
-      // An edit of something else (its name): the body keeps its place and its speed.
-      if (slot.seen == *transform) return;
-      if (!slot.body.is_null()) {
-        place(slot, *transform);
+      // An edit of something else (its name): the body keeps its place and its speed. The store has
+      // put the record's mark back all the same, and the record may be behind the world.
+      const bool moved = slot.seen != *transform;
+      if (!moved || !slot.body.is_null()) {
+        if (moved) place(slot, *transform);
+        mark_rest(slot);
         return;
       }
     }
@@ -313,6 +316,7 @@ void BodySystem::follow(const Id128& id, u8 tier) {
   slot.params = *body;
   slot.seen = *transform;
   make_body(index);
+  mark_rest(slot);
 }
 
 void BodySystem::set_tier(const Id128& id, u8 tier) {
@@ -323,8 +327,8 @@ void BodySystem::set_tier(const Id128& id, u8 tier) {
   slot.tier = tier;
   // A body's first promotion makes it, awake unless its record says it rests. Every later tier
   // change is not an event in the world: it wakes nothing and writes nothing back. What rested on
-  // the body stays asleep where it is, and the entity's transform is already the one the last read
-  // back left.
+  // the body stays asleep where it is, and the entity's transform and its mark are already what the
+  // last read back left, unless the host woke the body or something moved the entity since.
   if (!has_body_at(tier)) {
     if (slot.body.is_null()) {
       if (is_refused(slot.absence)) remove_body(slot);  // no longer one that should have it
@@ -335,6 +339,7 @@ void BodySystem::set_tier(const Id128& id, u8 tier) {
     remove_body(slot);
     slot.absence = Absence::Away;
     slot.awake = awake;
+    mark_rest(slot);
     return;
   }
   if (!slot.body.is_null()) return;
@@ -348,6 +353,7 @@ void BodySystem::set_tier(const Id128& id, u8 tier) {
   if (*transform != slot.seen) slot.awake = true;
   slot.seen = *transform;
   make_body(index);
+  mark_rest(slot);
 }
 
 // A thing whose tile was let go is still where it was, so its going is no more an event in the
@@ -486,6 +492,24 @@ bool BodySystem::write_transform(Slot& slot, const physics::BodyTransform& pose)
   return true;
 }
 
+// `Body::resting` says whether the body rests, or, with no body, whether the next one starts at
+// rest; write-back carries it to the record beside the place, so a world loaded from the record
+// starts the body as this one left it. Called wherever `awake` was decided, and it writes only when
+// the two differ: a body that lies still is not marked twice. One never made that nothing has
+// happened to is as its record has it, which is how an author's word is kept.
+void BodySystem::mark_rest(Slot& slot) {
+  if (slot.params.motion != BodyMotion::Dynamic) return;
+  if (slot.body.is_null() && !slot.awake && slot.absence != Absence::Away) return;
+  const bool resting = !slot.awake;
+  if (slot.params.resting == resting) return;
+  const flecs::entity e = ecs::entity_for(sim_->world(), slot.id);
+  Body* body = e.is_valid() ? e.try_get_mut<Body>() : nullptr;
+  if (body == nullptr) return;
+  body->resting = resting;
+  e.modified<Body>();
+  slot.params.resting = resting;
+}
+
 // ---- shapes ------------------------------------------------------------------------------------
 
 // Only the sizes the shape reads are in its key, so two spheres are one shape whatever their
@@ -589,7 +613,10 @@ void BodySystem::wake_disturbed() {
       const f64 reach = own + static_cast<f64>(disturbance.reach);
       if (length_squared(slot.seen.position - disturbance.position) > reach * reach) continue;
       slot.awake = true;
-      if (bodiless) break;  // there is nothing to wake yet: it comes awake
+      if (bodiless) {  // there is nothing to wake yet: it comes awake, also after a load
+        mark_rest(slot);
+        break;
+      }
       physics_->activate_body(slot.body);
       any_awake_ = true;
       ++stats_.woken;
@@ -667,6 +694,7 @@ void BodySystem::read_back() {
     if (!active && !slot.awake) continue;
     slot.awake = active;
     if (active) any_awake_ = true;
+    mark_rest(slot);
     physics::BodyTransform pose;
     if (!physics_->body_transform(slot.body, pose)) continue;
     ++stats_.read;
