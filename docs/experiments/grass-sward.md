@@ -1728,10 +1728,10 @@ writes what a canopy sends the eye at the first scattering as that average, over
 too, times the chance that a point is both lit and seen (Zeng and others 2018). So the law here is,
 in those terms, **the single scattering of a deep canopy with every leaf the eye sees taken as
 lit**: blade shading blade is the shadow term's, and light scattered twice is left out. For leaves
-of one inclination the literature has closed forms of the two diffuse means, credited to Verhoef
-1984; that paper was **not opened**, and nothing read prints them. A leaf in such models is a
-bi-Lambertian sheet, with a specular term where the angles ask for one (Privette and others 1994,
-the introduction). A lawn is an erectophile canopy, its leaves steep (Sandmeier and others 1998,
+of one inclination Verhoef 1984 is believed to hold closed forms of the two diffuse means, by an
+excerpt of its abstract; it was **not opened**, and nothing read prints them. A leaf in such models
+is a bi-Lambertian sheet, with a specular term where the angles ask for one (Privette and others
+1994, the introduction). A lawn is an erectophile canopy, its leaves steep (Sandmeier and others 1998,
 the abstract, [grass kinds](grass-kinds.md)).
 
 | Source | What it is here for | How far read |
@@ -1839,9 +1839,11 @@ ratio, 1.31 to 1.41, is 1 by construction at every sun and eye.
 
 - **One inclination.** Straight down the mean lit cosine of the leaves seen goes as the spread's
   mean of cos² over its mean of cos: the flatter blades are both seen more and lit more, and one
-  inclination matched on the mean of cos cannot carry the other. That is the darkness above, a known
-  limit of a single inclination (Liu and others 2021 find it largest at a high sun on an erect
-  canopy) and no failure of single scattering; the published models sum several classes.
+  inclination matched on the mean of cos cannot carry the other. That is the darkness above, a limit
+  of the single inclination and no failure of single scattering: published models average over the
+  inclinations (Zeng and others 2018), and for the light a canopy intercepts, not for what it sends
+  an eye, Liu and others 2021 find a single inclination's error largest at a high sun on an erect
+  canopy. Two classes are G317's.
 - **Shaded leaves and the floor.** The law takes every leaf the eye sees as lit. With the view's gaps
   and the sun's independent, the lit share of a deep canopy of these leaves is 0.96 and 0.87 for the
   sward's two eyes under a 60 degree sun, 0.72 and 0.44 under a 10 degree one, and 0.42 straight
@@ -1849,7 +1851,7 @@ ratio, 1.31 to 1.41, is 1 by construction at every sun and eye.
   give, which asks one ray or one map lookup of a plane; **what that makes of a card is not
   measured**, and with the sun nearly behind the eye the truth lies nearer all lit (the hot spot: the
   low-sun rows stand 6.1 and 2.5 degrees from it, and the measured half-width is mostly 1 to 2,
-  Bréon and others 2002).
+  Bréon and others 2002, the abstract; G318).
 - **More than one scattering** is not in it. In the visible it is small beside the first (Xie and
   others 2025), and the ambient stands in for it.
 
@@ -1859,7 +1861,7 @@ had χ 1.14 to 2.07 and 38 to 53 degrees (Liu and others 2021, their own text). 
 stand at about 67 degrees on average (Majasalmi and Bright 2019), and grassland with its forbs at 47
 in a mapped mean (Li and Fang 2025). So the law's leaves are a tall, erect grass's. **No source
 read shows a mown turf's inclination**: that a lawn is as steep is an assumption here, and the one
-young cereal measured says it may be flatter.
+young cereal measured says it may be flatter. An inclination a kind is G316's.
 
 **What tells a card.** Nothing new is stored. A pixel is a card's where its instance is of the field
 kind (`k_instance_untraced` and `k_instance_shadow_rest`), its triangle has a corner whose section 41
