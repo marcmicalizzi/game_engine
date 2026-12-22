@@ -425,7 +425,8 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
     CHECK(spec.count == (water ? 1u : 0u));
   }
   // The fullest word the resolve can be made with, every scene fact and every switch of the water's
-  // off its default, just fits: all twelve (W370's `underwater` the twelfth).
+  // off its default, holds twelve constants (W370's `underwater` the twelfth) and must stay inside
+  // `gfx::k_max_specialization`.
   REQUIRE(tunables::apply_overrides("renderer.water.shore_fade=neither"));
   REQUIRE(tunables::apply_overrides("renderer.water.underwater=true"));
   ScenePipelineFacts full;

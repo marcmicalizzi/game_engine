@@ -84,8 +84,11 @@ inline EyeWater eye_water_next(const EyeWater& last, bool wet, f64 level, bool o
 }
 
 // The answer as the resolve reads it (`gfx::ResolveParams::eye_water_*`): its flags with the body's
-// instance plus one above them (0 where none is named, or one the 30 bits cannot hold), and the
-// body's level less the eye's height `eye_y` (world metres). Dry writes nothing: the block's zeros.
+// instance plus one in bits 2 to 31, and the body's level less the eye's height `eye_y` (world
+// metres). Dry writes nothing: the block's zeros. An instance past 1,073,741,822 does not fit the
+// thirty bits: it is left unnamed, as one the host did not name is, and the frame is drawn as with
+// `renderer.water.underwater` off, never through another instance's water. No loaded scene comes
+// near it: `GpuScene` refuses one past 2^24 (instance, cluster) pairs.
 inline void eye_water_resolve(const EyeWater& eye, f64 eye_y, gfx::ResolveParams& out) noexcept {
   if (!eye.in_water) return;
   out.eye_water_flags = gfx::k_eye_water_in | (eye.open ? gfx::k_eye_water_open : 0u);

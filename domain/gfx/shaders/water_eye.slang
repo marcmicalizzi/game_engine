@@ -156,23 +156,27 @@ float3 water_eye_path(WaterEyeMedium m, float3 radiance, float d0, float mu, flo
 }
 
 // **The surface seen from below.** `ray` (unit) meets it `t` metres from the eye, its normal `n`
-// the air's side. Snell from water to air, sin θt = n sin θi: past the critical angle, asin(1 / n)
-// = 48.75 degrees, no ray leaves and the reflectance is 1. Under it the reflectance is the air
-// side's at θt, since the Fresnel reflectance is unchanged when the two angles are swapped
-// (Mobley, "The Level Sea Surface", eq. 5): Schlick's at cos θt, the engine's Fresnel for this
-// surface from above. What is reflected is the water's own light along the mirrored ray, from the
-// surface down; the bed and what stands in the water are not in the mirror, nor the shore in the
-// window (the sky alone, the owner's answer of 2026-12-19). `sky_environment` holds no sun disc.
+// turned to the air's side here: a live body drawn without its live read (the low tier, a grid that
+// is not claimed) hands over its triangle's normal turned to the eye, which from below is down, and
+// no water surface the resolve draws leans past the vertical. Snell from water to air,
+// sin θt = n sin θi: past the critical angle, asin(1 / n) = 48.75 degrees, no ray leaves and the
+// reflectance is 1. Under it the reflectance is the air side's at θt, since the Fresnel
+// reflectance is unchanged when the two angles are swapped (Mobley, "The Level Sea Surface",
+// eq. 5): Schlick's at cos θt, the engine's Fresnel for this surface from above. What is reflected
+// is the water's own light along the mirrored ray, from the surface down; the bed and what stands
+// in the water are not in the mirror, nor the shore in the window (the sky alone, the owner's
+// answer of 2026-12-19). `sky_environment` holds no sun disc.
 float3 water_eye_ceiling(ResolveParams* params, float3 ray, float3 n, float t) {
   const float3 top = params->camera.xyz + ray * t;
   const WaterEyeMedium m = water_eye_medium(params, top);
-  const float cos_i = clamp(dot(ray, n), k_min_n_dot_v, 1.0);
-  const float3 mirrored = ray - (2.0 * cos_i) * n;
+  const float3 up = n.y < 0.0 ? -n : n;
+  const float cos_i = clamp(dot(ray, up), k_min_n_dot_v, 1.0);
+  const float3 mirrored = ray - (2.0 * cos_i) * up;
   float3 radiance = water_eye_scatter(m, 0.0, abs(mirrored.y), k_water_open_deep);
   const float sin2_t = k_water_ior * k_water_ior * (1.0 - cos_i * cos_i);
   if (sin2_t < 1.0) {
     const float cos_t = sqrt(1.0 - sin2_t);
-    float3 leaves = k_water_ior * ray + (cos_t - k_water_ior * cos_i) * n;
+    float3 leaves = k_water_ior * ray + (cos_t - k_water_ior * cos_i) * up;
     leaves.y = abs(leaves.y);  // a steep wave's rim, as `water_reflected` keeps its own
     float3 above = params->sky.rgb;
     if (params->sky_params != 0) {
@@ -246,9 +250,10 @@ bool water_eye_is_ground(ResolveParams* params, uint material_flags, InstanceDes
 
 // **A surface under the level** (`surface`, its decoded material; `emissive`, its own light) lit by
 // what the water lets down to it and seen over the eye's path in it. The ground is the volume
-// tier's bed: `surface.albedo` its dry colour, wetted whole and without its film's top
-// (wet_ground.slang), or `wet_bed` where the pixel's wetness was already applied (`wetted`). Any
-// other surface is the refracted hit's model. One sun query, asked where the refracted beam leaves
+// tier's bed, `wet_bed`: its colour wetted whole and without its film's top (wet_ground.slang),
+// which fs_resolve made by handing the ground's material a whole wetness wherever this function
+// will draw it, whatever the shore's records said there. Any other surface is the refracted hit's
+// model. One sun query, asked where the refracted beam leaves
 // the surface, in place of the pixel's own; over the last `k_water_calm_depth` of depth its origin
 // runs back to the pixel, since at the waterline that point is inside the bank.
 //
@@ -256,8 +261,8 @@ bool water_eye_is_ground(ResolveParams* params, uint material_flags, InstanceDes
 // far side, a smooth surface's traced reflection, and the material's occlusion, as in the refracted
 // hit's model.
 float3 water_eye_surface(ResolveParams* params, InstanceDesc instance, uint material_flags,
-                         BrdfSurface surface, float3 emissive, float3 wet_bed, bool wetted,
-                         Surface s, float3 from_eye, float ray_bias) {
+                         BrdfSurface surface, float3 emissive, float3 wet_bed, Surface s,
+                         float3 from_eye, float ray_bias) {
   const float d0 = params->eye_water_depth_m;
   const float depth = max(d0 - from_eye.y, 0.0);
   const float3 top = float3(s.position.x, params->camera.y + d0, s.position.z);
@@ -276,10 +281,7 @@ float3 water_eye_surface(ResolveParams* params, InstanceDesc instance, uint mate
   const float3 sky = m.sky_in * exp(-m.down * (depth * k_water_diffuse_path));
   float3 light;
   if (water_eye_is_ground(params, material_flags, instance)) {
-    const float3 bed =
-        wetted ? wet_bed
-               : wet_ground_untop(wet_ground_albedo(surface.albedo, 1.0, 0.5, 1.0), 1.0);
-    light = emissive + bed * (beam * (max(n_dot_l, 0.0) / k_brdf_pi) + sky);
+    light = emissive + wet_bed * (beam * (max(n_dot_l, 0.0) / k_brdf_pi) + sky);
   } else {
     light = emissive;
     if (n_dot_l > 0.0) light += brdf_direct(surface, m.l, beam);

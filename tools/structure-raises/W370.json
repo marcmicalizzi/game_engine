@@ -1,20 +1,20 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "W370",
-  "reason": "W370 draws what an eye under a body's surface sees: the medium's section on the water page, its constant in the two tables, its three arms in the resolve's entry, and the hosts' question at a flight's eye",
+  "reason": "W370 draws what an eye under a body's surface sees: the medium's section on the water page with the flags' word and what holds it, its constant in the two tables, its three arms in the resolve's entry, the hosts' question at a flight's eye, and the water suite's fifth part",
   "date": "2026-12-22",
   "by": "Marc Micalizzi",
   "deltas": {
-    "engine_view.main_cpp.lines": 25,
+    "engine_view.main_cpp.lines": 27,
     "engine_view.run_offscreen.lines": 15,
     "engine_view.main_cpp.if_engine_view": 3,
     "engine_view.if_engine_view": 3,
-    "page:docs/subsystems/renderer.md": 543,
+    "page:docs/subsystems/renderer.md": 513,
     "page:docs/subsystems/apps.md": -24,
-    "page:docs/subsystems/gfx.md": 257,
-    "page:docs/subsystems/water.md": 3928,
+    "page:docs/subsystems/gfx.md": 234,
+    "page:docs/subsystems/water.md": 6128,
     "page:docs/subsystems/protocol.md": -6,
-    "page:docs/ci/what-to-run.md": -42,
+    "page:docs/ci/what-to-run.md": -15,
     "page:docs/experiments/README.md": 70
   }
 }

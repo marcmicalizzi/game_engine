@@ -162,9 +162,9 @@ engine_view test_device_tests.cpp 1  # b101b-msvc-debug
 engine_view time_controls_tests.cpp 1  # b101b-msvc-debug
 engine_view wind_controls_tests.cpp 1  # b101b-msvc-debug
 engine_view world_queries_view_tests.cpp 1  # b101b-msvc-debug
+water refract_scene_tests.cpp 520  # b101b-msvc-debug 388, and W370's estimate of 132 more (twelve renderers under the water at about 3.5 s, one first compile of the traced water pipeline at about 90 s), to measure
+water resolve_class_water_tests.cpp 500  # b101b-msvc-debug 324, and W370's estimate of 176 more (a case of three renderers, a pipeline a class twice over), to measure
 water reflect_scene_tests.cpp 453  # b101b-msvc-debug
-water refract_scene_tests.cpp 388  # b101b-msvc-debug
-water resolve_class_water_tests.cpp 324  # b101b-msvc-debug
 water wet_reach_scene_tests.cpp 200  # R330 estimate, to measure: 1 load a case, 4 GPU scenes, 6 renderers, 18 frames, and two first compiles of a traced water pipeline at about 90 s each in debug
 water still_pool_pair_tests.cpp 183  # b101b-msvc-debug 128, and W375's estimate of 55 more (two mirror cases and the ramp), to measure
 water swash_scene_tests.cpp 124  # b101b-msvc-debug
@@ -198,6 +198,7 @@ water mesh_pin_tests.cpp 1  # b101b-msvc-debug
 water outline_index_tests.cpp 1  # b101b-msvc-debug
 water ripple_tests.cpp 1  # b101b-msvc-debug
 water tileset_ground_tests.cpp 1  # b101b-msvc-debug
+water water_eye_tests.cpp 1  # estimate, W370 (no device), to measure
 gfx water_shading_tests.cpp 150  # b102b-msvc-debug
 gfx ground_detail_tests.cpp 58  # b102b-msvc-debug
 gfx sky_balance_tests.cpp 49  # b102b-msvc-debug

@@ -1633,7 +1633,9 @@ struct Wading {
       bodies.push_back(std::move(body));
       maps.push_back(&info.water->depth);
       const u32 mesh = static_cast<u32>(&info - scene.mesh_info.data());
-      placed.push_back(renderer::eye_water_instance_of(scene.instances, mesh));  // W370
+      placed.push_back(renderer::water_underwater_tunable()  // W370: off, no instance is looked for
+                           ? renderer::eye_water_instance_of(scene.instances, mesh)
+                           : renderer::k_eye_water_no_instance);
     }
     if (bodies.empty() && query.empty()) return;
     if (scene.terrain.enabled) {

@@ -142,20 +142,52 @@ TEST_CASE("water eye: the medium from below is the volume tier's from above") {
           water_ref::volume(o, p, up, {0.0, 0.0, 0.0}, sun_dir, sun, 1.0, 1.0, sky);
       const water_ref::Dvec3 below =
           water_ref::eye_scatter(o, sun_dir, sun, sky, 0.0, mu, length);
-      CHECK(below.x == doctest::Approx(above.x).epsilon(1e-5));
-      CHECK(below.y == doctest::Approx(above.y).epsilon(1e-5));
-      CHECK(below.z == doctest::Approx(above.z).epsilon(1e-5));
+      CHECK(below.x == doctest::Approx(above.x).epsilon(1e-5).scale(0.0));  // relative
+      CHECK(below.y == doctest::Approx(above.y).epsilon(1e-5).scale(0.0));
+      CHECK(below.z == doctest::Approx(above.z).epsilon(1e-5).scale(0.0));
     }
   }
   const water_ref::Dvec3 far_off = water_ref::eye_scatter(o, sun_dir, sun, sky, 2.0, 0.0, 500.0);
   const water_ref::Dvec3 farther = water_ref::eye_scatter(o, sun_dir, sun, sky, 2.0, 0.0, 1000.0);
-  CHECK(farther.z == doctest::Approx(far_off.z).epsilon(1e-9));
+  CHECK(farther.z == doctest::Approx(far_off.z).epsilon(1e-9).scale(0.0));
   CHECK(far_off.z > far_off.x);  // clear water's own light is blue
+}
+
+// The surface from below as the device case compares it (`eye_ceiling`, both tiers): an eye at the
+// surface, looking straight up, sees the sky by 1 - F0 and the glow by F0; past the critical angle
+// the sky's colour is nowhere in it; and far under the surface neither is what the surface shows,
+// only the path's own light, looking up from there.
+TEST_CASE("water eye: the surface from below is the window's sky and the water's own light") {
+  water_ref::Optics o;
+  o.extinction = {0.33, 0.135, 0.095};
+  o.scattering = {0.03, 0.035, 0.045};
+  const water_ref::Dvec3 sun_dir = brdf_ref::normalize({0.4, 0.7, 0.2});
+  const water_ref::Dvec3 sun{1.0, 1.0, 1.0};
+  const water_ref::Dvec3 ambient{0.2, 0.25, 0.3};
+  const water_ref::Dvec3 deep{0.02, 0.1, 0.12};
+  const water_ref::Dvec3 sky{0.55, 0.7, 0.9};
+  const water_ref::Dvec3 black{0.0, 0.0, 0.0};
+  const auto high = [&](water_ref::Dvec3 above, f64 up, f64 depth) {
+    return water_ref::eye_ceiling(o, sun_dir, sun, ambient, above, up, depth);
+  };
+  const auto low = [&](water_ref::Dvec3 above, f64 up, f64 depth) {
+    return water_ref::eye_ceiling_low(deep, 4.0, sun_dir, sun, ambient, above, up, depth);
+  };
+  const f64 glow =
+      water_ref::eye_scatter(o, sun_dir, sun, ambient, 0.0, 1.0, water_ref::k_open_deep).y;
+  const f64 at_surface = (1.0 - water_ref::k_f0) * sky.y + water_ref::k_f0 * glow;
+  CHECK(high(sky, 1.0, 0.0).y == doctest::Approx(at_surface).epsilon(1e-9).scale(0.0));
+  CHECK(high(sky, 0.5, 0.7).y == high(black, 0.5, 0.7).y);  // 60 degrees off the vertical
+  CHECK(low(sky, 0.5, 0.7).y == low(black, 0.5, 0.7).y);
+  CHECK(high(sky, 0.9, 0.7).y > high(black, 0.9, 0.7).y);
+  CHECK(low(sky, 0.9, 0.7).y > low(black, 0.9, 0.7).y);
+  const f64 under = water_ref::eye_scatter(o, sun_dir, sun, ambient, 400.0, -1.0, 400.0).y;
+  CHECK(high(sky, 1.0, 400.0).y == doctest::Approx(under).epsilon(1e-9).scale(0.0));
 }
 
 // Off, no pipeline's word moves; on, every water module's carries the constant, traced or not, and
 // no scene without water does. The class fold makes its pipelines by the same helper on every class
-// (resolve_classes.cpp: read there, not run here).
+// (resolve_classes.cpp), which resolve_class_water_tests.cpp's case under the level holds.
 TEST_CASE("water eye: the switch is off, and moves no pipeline while it is off") {
   CHECK(!water_underwater_tunable());  // the default
   SwitchHeld held(false);
@@ -214,4 +246,15 @@ TEST_CASE("water eye: the resolve is told which body the eye is in") {
   gfx::ResolveParams flags_only;
   eye_water_resolve(unnamed, level - 1.0, flags_only);
   CHECK(flags_only.eye_water_flags == (gfx::k_eye_water_in | gfx::k_eye_water_open));
+  // The last instance the thirty bits name, and the next, which is left unnamed: the medium is not
+  // drawn, and no other instance's water is in its place.
+  EyeWater last = in;
+  last.instance = 0x3ffffffeu;  // 1,073,741,822
+  gfx::ResolveParams full;
+  eye_water_resolve(last, level - 1.0, full);
+  CHECK(full.eye_water_flags == 0xffffffffu);  // both flags, and every bit over them
+  last.instance = 0x3fffffffu;
+  gfx::ResolveParams past;
+  eye_water_resolve(last, level - 1.0, past);
+  CHECK(past.eye_water_flags == (gfx::k_eye_water_in | gfx::k_eye_water_open));
 }

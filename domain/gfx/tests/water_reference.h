@@ -1127,4 +1127,28 @@ inline double eye_window(double cos_i, double* cos_t = nullptr) {
   return sin2_t < 1.0 ? 1.0 - schlick(std::sqrt(1.0 - sin2_t)) : 0.0;
 }
 
+// water_eye.slang's `water_eye_ceiling` on a level surface, `depth` over the eye, along a ray that
+// rises `up` a metre (its cosine to the vertical): `sky`, one colour, by the window's share, the
+// water's own light along the mirrored ray by the rest, R, which past the critical angle is 1; and
+// the eye's path to the surface over both.
+inline Dvec3 eye_ceiling(const Optics& o, Dvec3 sun_dir, Dvec3 sun, Dvec3 ambient, Dvec3 sky,
+                         double up, double depth) {
+  const double length = depth / up;
+  const Dvec3 glow = eye_scatter(o, sun_dir, sun, ambient, 0.0, up, k_open_deep);
+  const Dvec3 top = brdf_ref::lerp(glow, sky, eye_window(up));
+  return top * exp3(o.extinction * -length) +
+         eye_scatter(o, sun_dir, sun, ambient, depth, -up, length);
+}
+
+// The same in the low tier (`water_eye_medium`), which has no scattering: a fog of 3 over
+// `depth_fade` a metre, alike in every channel, to `deep` in the light at the surface.
+inline Dvec3 eye_ceiling_low(Dvec3 deep, double depth_fade, Dvec3 sun_dir, Dvec3 sun, Dvec3 ambient,
+                             Dvec3 sky, double up, double depth) {
+  const double fog = 3.0 / std::max(depth_fade, 1e-3);
+  const Dvec3 lit = deep * (sun * (std::max(sun_dir.y, 0.0) / brdf_ref::k_pi) + ambient);
+  const Dvec3 top =
+      brdf_ref::lerp(lit * (1.0 - std::exp(-fog * k_open_deep)), sky, eye_window(up));
+  return brdf_ref::lerp(lit, top, std::exp(-fog * (depth / up)));
+}
+
 }  // namespace engine::water_ref

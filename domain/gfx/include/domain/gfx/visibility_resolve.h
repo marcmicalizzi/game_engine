@@ -1736,9 +1736,12 @@ struct ResolveParams {
   // renderer/water_eye.h): `k_eye_water_*` from the host's answer at the eye, and the body's level
   // less the eye's height, metres (above the eye positive). 0 is the eye dry, and the resolve draws
   // what it drew. Read only by the resolve's water modules, which alone declare the row, after
-  // R273's. The third word is pad. A new 16-byte row: the block grew from 688 to 704 bytes. The
-  // flags' word also names the body, above its two bits: the scene instance plus one
-  // (`k_eye_water_instance_shift`), 0 where the host names none, whose optics water_eye.slang reads.
+  // R273's. The third word is pad. A new 16-byte row: the block grew from 688 to 704 bytes.
+  // The flags' word is full: bit 0 `k_eye_water_in`, bit 1 `k_eye_water_open`, and bits 2 to 31
+  // (`k_eye_water_instance_shift`) the body's scene instance plus one, 0 where none is named, whose
+  // optics water_eye.slang reads. Thirty bits name instances 0 to 1,073,741,822; past that the host
+  // leaves them 0 (`eye_water_resolve`) and the frame is the one with the medium's switch off. A
+  // loaded scene stays far under it: it holds at most 2^24 (instance, cluster) pairs.
   u32 eye_water_flags = 0;
   f32 eye_water_depth_m = 0.0f;
   u32 eye_water_pad0 = 0;
@@ -1763,9 +1766,9 @@ inline constexpr u32 k_water_live_relief = 1u;
 // With the first and not the second, the open sea's plane is never drawn (W370).
 inline constexpr u32 k_eye_water_in = 1u;
 inline constexpr u32 k_eye_water_open = 2u;
-// The rest of the word: the body's scene instance plus one, 0 for a body the host did not name (the
-// eye's medium is then not drawn; the open sea's rule above still holds). 30 bits, over a thousand
-// million instances.
+// Bits 2 to 31, the rest of the word: the body's scene instance plus one, 0 for a body the host did
+// not name or whose instance is past 1,073,741,822, the last the thirty bits hold (the eye's medium
+// is then not drawn; the open sea's rule above still holds). No bit of the word is left.
 inline constexpr u32 k_eye_water_instance_shift = 2u;
 // The most `ResolveParams::light_cap_rays` can name: the resolve's ranking is this many registers.
 inline constexpr u32 k_max_light_cap_rays = 8;

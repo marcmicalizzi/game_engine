@@ -2408,6 +2408,14 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
     wet_sheet_dropped = wet.sheet_dropped;
     wet_planed = wet.planed;
   }
+  // W370: a ground under the eye's water is the volume tier's bed, wet whole (`water_eye_surface`),
+  // where the shore's records say so and where they do not reach: a bed past every fringe, or a
+  // body with no record. Given here so that a layered ground takes it at its own porosity.
+  if (eye_wet && (material.flags & k_material_water) == 0 &&
+      water_eye_is_ground(params, material.flags, instance)) {
+    wet_s = 1.0;
+    wet_film = 1.0;
+  }
 #endif
   // R330: the walk's count in place of the pixel's colour (gfx::k_wet_count_*), black for a pixel
   // the walk did not ask as ground: water, and every pixel of a module without water.
@@ -2635,7 +2643,7 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   } else if (eye_wet) {
     // W370: under the level, in the light the water lets down and over the eye's path in it.
     color = water_eye_surface(params, instance, material.flags, surface, sampled.emissive, wet_bed,
-                              wet_s > 0.0, s, from_eye, ray_bias);
+                              s, from_eye, ray_bias);
   } else
 #endif
   {
@@ -3097,12 +3105,13 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
     const float distance = length(to_surface);
     float3 inscatter = float3(0.0);
     float transmittance = 1.0;
-    // W370: no air between an eye in water and what it sees, only the water already counted.
-    bool in_air = distance > 0.0;
 #ifdef RESOLVE_WATER
-    if (eye_wet) in_air = false;
+    // W370: no air between an eye in water and what it sees, only the water already counted.
+    if (!eye_wet && distance > 0.0)
+      sky_aerial(sky, to_surface / distance, distance, inscatter, transmittance);
+#else
+    if (distance > 0.0) sky_aerial(sky, to_surface / distance, distance, inscatter, transmittance);
 #endif
-    if (in_air) sky_aerial(sky, to_surface / distance, distance, inscatter, transmittance);
     color = color * transmittance + inscatter;
     color = color * sky_exposure((SkyFrame*)sky->frame);
   }
