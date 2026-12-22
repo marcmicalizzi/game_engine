@@ -2005,13 +2005,13 @@ JsonValue Walker::summary_json() const {
   // The ticks the walker was held (W200), only in a session that may hold: every other summary is
   // the one it always was.
   if (w.params.hold_s > 0.0f) {
-    JsonValue hold = JsonValue::object();
-    hold.set("bound_s", JsonValue(w.params.hold_s));
-    hold.set("runs", t.hold_runs);
-    hold.set("ticks", t.held_ticks);
-    hold.set("landing_ticks", t.held_landing_ticks);
-    hold.set("expired", t.holds_expired);
-    out.set("hold", std::move(hold));
+    JsonValue held = JsonValue::object();
+    held.set("bound_s", JsonValue(w.params.hold_s));
+    held.set("runs", t.hold_runs);
+    held.set("ticks", t.held_ticks);
+    held.set("landing_ticks", t.held_landing_ticks);
+    held.set("expired", t.holds_expired);
+    out.set("hold", std::move(held));
   }
   return out;
 }
