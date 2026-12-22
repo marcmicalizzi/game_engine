@@ -60,10 +60,12 @@ struct FarTileMix {
 // read once at the load by `far_forest_tunables` and carried in `FarForestData::stand_light`).
 // `Off` is the far forest as ADR-0059 decision 4 has it: a rigid caster, traced and cascaded, its
 // tiles' flags the bytes they were. `Untraced`: every far tile's instance is `k_instance_untraced`
-// and in no cascade, and nothing else changes; no light's ray meets it and no cascade draws it, a
-// traced picture's camera rays still do. It is the measurement's arm. `Statistics` is `Untraced`
-// with the stand's own light in the resolve (docs/experiments/far-stand-reflectance-grounding.md,
-// "The design"), refused by name at the read until that term exists.
+// and in no cascade: no light's ray, no reflection's, refraction's or bounce's ray meets it, the
+// reflections' far field leaves it out and no cascade draws it, while a traced picture's camera
+// rays still do; its mesh, its cache key and where it is drawn are `Off`'s. It is the measurement's
+// arm. `Statistics` is `Untraced` with the stand's own light in the resolve
+// (docs/experiments/far-stand-reflectance-grounding.md, "The design"), refused by name at the read
+// until that term exists.
 enum class FarStandLight : u8 { Off = 0, Untraced = 1, Statistics = 2 };
 
 // What the load reports about the far forest (engine-view's summary, the tests).
