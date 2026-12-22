@@ -254,12 +254,16 @@ TEST_CASE("scatter keep: a far tile is the near tile's placements the ring still
       }
       CHECK(at == far.instances.size());
     }
-    // Every boulder seen: the kind whole, the same tile in both rings.
+    // Every boulder seen: the kind whole, all of the near tile's, the same tile in both rings.
+    u32 boulders = 0;
+    for (const scene_gen::Placement& p : near.instances)
+      boulders += p.mesh == 0 ? 1u : 0u;
     scene_gen::Placements two;
     scene_gen::Placements three;
     REQUIRE(tile(x, 2, 0.4f, k_never, two));
     REQUIRE(tile(x, 3, 0.45f, k_never, three));
-    REQUIRE(two.instances.size() == three.instances.size());
+    REQUIRE(two.instances.size() == boulders);
+    REQUIRE(three.instances.size() == boulders);
     for (u32 i = 0; i < two.instances.size(); ++i)
       CHECK(same(two.instances[i], three.instances[i]));
     // None large enough: the tile a ring past every `far` has always been.
@@ -340,7 +344,9 @@ TEST_CASE("scatter keep: a streamed boulder field keeps its large ones in a far 
   near.assign(drawn.begin(), drawn.end());
   REQUIRE(!near.empty());
 
-  // Outward: the large ones, where they stood, each a form of the same rock.
+  // Outward: the large ones, where they stood, each a form of the same rock; one scaled past what
+  // a ring's cut serves (`renderer.forms.cut_scale`, 1.5) is the rock itself.
+  u32 whole = 0;
   REQUIRE(consumer.change_ring(consumer.context, event(world::TileEventKind::ChangeRing, 0, 2)));
   consumer.commit(consumer.context);
   const std::span<const renderer::SceneInstance> far = tiles.tile_instances(world::TileCoord{0, 0});
@@ -351,12 +357,18 @@ TEST_CASE("scatter keep: a streamed boulder field keeps its large ones in a far 
     CHECK(far[at].origin == s.origin);
     CHECK(far[at].transform == s.transform);
     CHECK(scene.form_source[far[at].mesh] == rock);
+    if (s.transform.scale.x > 1.5f) {
+      CHECK(far[at].mesh == rock);
+      ++whole;
+    }
     ++at;
   }
   CHECK(at == far.size());
   CHECK(at > 0u);
   CHECK(at < near.size());
-  MESSAGE(near.size() << " boulders on the near tile, " << at << " of them in ring 2");
+  CHECK(whole > 0u);
+  MESSAGE(near.size() << " boulders on the near tile, " << at << " of them in ring 2, " << whole
+                      << " as the whole mesh");
 
   // And back: the near tile again, instance for instance.
   REQUIRE(consumer.change_ring(consumer.context, event(world::TileEventKind::ChangeRing, 2, 0)));
