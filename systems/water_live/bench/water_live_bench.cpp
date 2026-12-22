@@ -24,7 +24,7 @@ using namespace engine;
 
 namespace {
 
-enum class Kind { lake, stream, beach };
+enum class Kind { lake, stream, beach, lumpy };
 constexpr u32 k_batch = 16;
 constexpr u32 k_reset_batches = 64;
 constexpr f64 k_cell_m = 0.5;
@@ -69,6 +69,13 @@ Case make_case(Kind kind, u32 n) {
           c.h[i] = std::max(level - c.bed[i], 0.0);
           break;
         }
+        case Kind::lumpy: {  // water_state.step's bed and dam: neighbouring faces fall either way
+          const bool island = (x / 16 + y / 16) % 4 == 0;
+          c.bed[i] = island ? 1.5 : 0.01 * static_cast<f64>((x * 7 + y * 3) % 11);
+          c.h[i] = std::max((x < n / 2 ? 1.0 : 0.5) - c.bed[i], 0.0);
+          c.manning[i] = 0.03;
+          break;
+        }
       }
     }
   }
@@ -87,7 +94,13 @@ f64 percentile(std::vector<f64> v, f64 p) {
 }
 
 const char* kind_name(Kind kind) {
-  return kind == Kind::lake ? "lake" : kind == Kind::stream ? "stream" : "beach";
+  switch (kind) {
+    case Kind::lake: return "lake";
+    case Kind::stream: return "stream";
+    case Kind::beach: return "beach";
+    case Kind::lumpy: return "lumpy";
+  }
+  return "";
 }
 
 void run_case(bench::State& state, Kind kind, water_live::StepOptions options, const char* form,
@@ -263,4 +276,12 @@ ENGINE_BENCH_ARGS(water_live_faces_stream, "water_live.faces.stream", 512, 1024,
 }
 ENGINE_BENCH_ARGS(water_live_faces_beach, "water_live.faces.beach", 512, 1024, 2048) {
   run_case(state, Kind::beach, stored(), "faces");
+}
+// Stepping ground (W308), where a warp's faces fall both ways: the push's cost beside the flat
+// bed's of the lake, 256 a live place's grid.
+ENGINE_BENCH_ARGS(water_live_lumpy, "water_live.step.lumpy", 256, 512, 1024, 2048) {
+  run_case(state, Kind::lumpy, native(), "step");
+}
+ENGINE_BENCH_ARGS(water_live_faces_lumpy, "water_live.faces.lumpy", 512, 1024, 2048) {
+  run_case(state, Kind::lumpy, stored(), "faces");
 }

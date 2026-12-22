@@ -684,11 +684,17 @@ void Solver::face(const f64* bed, u32 l, u32 r, f64 ln, f64 lt, f64 rn, f64 rt, 
   // The film's push on the higher cell, down the fall (W260): the left cell's momentum term is
   // subtracted in its update, the right cell's added, so the push enters each with its sign. Its
   // fall is capped at Config::push_cap_cells cells' width (W309), one cell by default.
+  // Formed once a face, its two cells chosen by which bed is higher, and taken from that side
+  // through a select of +0 (W308): x - (+0) is x to the bit, a zero of either sign with it, where
+  // x - (-0) would turn a -0 into +0. On a flat face neither side is higher and the push is unread.
   const f64 cap = config_.cell_m * config_.push_cap_cells;
-  if (zl > zr)
-    nl -= film_push(g, h_[l], h_[r], zl - zr, cap);
-  else if (zr > zl)
-    nr -= film_push(g, h_[r], h_[l], zr - zl, cap);
+  const bool falls_right = zl > zr;
+  const bool falls_left = zr > zl;
+  const u32 high = falls_right ? l : r;
+  const u32 low = falls_right ? r : l;
+  const f64 push = film_push(g, h_[high], h_[low], bed[high] - bed[low], cap);
+  nl -= falls_right ? push : 0.0;
+  nr -= falls_left ? push : 0.0;
   out.nl[index] = nl;
   out.nr[index] = nr;
   out.t[index] = f.t;

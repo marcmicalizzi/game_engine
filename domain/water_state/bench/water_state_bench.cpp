@@ -35,9 +35,9 @@ ENGINE_BENCH_ARGS(water_state_step, "water_state.step", 64, 256, 512) {
   state.set_items(solver.cell_count());
 }
 
-// The same dam's break on a flat bed, no island and no lump (W292): no face steps, so the film's
-// push meets only the face loop's two comparisons of the beds. It is the bed on which forms of
-// the push are compared beside water_state.step's lumpy one.
+// The same dam's break on a flat bed, no island and no lump (W292): no face steps, so no side
+// takes a push and what forming one costs is all cost (W308's form does; the branching form before
+// it paid two comparisons). The bed on which the push's forms are compared beside the lumpy one.
 ENGINE_BENCH_ARGS(water_state_step_flat, "water_state.step_flat", 64, 256, 512) {
   const u32 n = static_cast<u32>(state.arg());
   water_state::Config config;

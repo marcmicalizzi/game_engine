@@ -4,7 +4,8 @@
 // pinned: taken with the push's branching form at 14c62071b, and given to the bit by the two forms
 // W292 measured and did not keep (both sides' push with the fall clamped at zero, whose side that
 // does not fall returns +0; and that with one branch a face skipping where both sides are +0 by
-// construction). Another form of the push gives this hash, or says which bytes it moves and why.
+// construction). The form in the tree since W308 (2026-12-22), one push a face taken through a
+// select of +0, is held to it. Another form gives this hash, or says which bytes it moves and why.
 // A -0 returned by the push anywhere could not move it: no face's momentum flux is ever -0, so
 // x - (-0) is x there (docs/experiments/film-push-forms.md). The case holds the push's bits, not
 // the sign of a zero.

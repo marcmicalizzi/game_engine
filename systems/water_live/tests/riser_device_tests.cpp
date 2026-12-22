@@ -144,3 +144,81 @@ TEST_CASE("water_live: a film over risers taller than a cell runs as the referen
     }
   }
 }
+
+TEST_CASE("water_live: a film falling west and south runs as one falling east and north") {
+  // W308: the push is formed once a face and one of two selects takes it from the higher side. The
+  // case above falls east and north alone, so only the left (or south) side ever takes a push.
+  // This one steps the same film and the same film turned by half a turn, whose pushes the right
+  // (or north) side takes, and holds the two to the same bits, the turned momenta negated.
+  // They are the same by the arithmetic and not by a bound. Turned, a face's two sides trade places
+  // and its normal velocities change sign, so its fastest and slowest speeds trade places negated;
+  // each sum and difference in `face_flux`, `film_push` and the update is then the same one, or the
+  // same one negated, and rounding to nearest gives a number and its negative the same digits. The
+  // step's length is a maximum over the same cells. A device's division is not correctly rounded,
+  // and nothing says it treats a number and its negative alike, so the case runs the fixed form,
+  // which divides by addition and multiplication alone. The values are compared as numbers: a
+  // zero's sign may differ.
+  gfx::Device device;
+  if (!water_live_test::open_device(device)) return;
+  std::string error;
+
+  water_state::Config config;
+  config.nx = 32;
+  config.ny = 8;
+  config.cell_m = 0.25;
+  config.gravity = k_riser_g;
+  const u32 cells = config.nx * config.ny;
+  std::vector<f64> bed(cells), h(cells), zero(cells, 0.0);
+  std::vector<f64> turned_bed(cells), turned_h(cells);
+  for (u32 y = 0; y < config.ny; ++y) {
+    for (u32 x = 0; x < config.nx; ++x) {
+      const u32 i = y * config.nx + x;
+      // The risers of the case above, and a fall of 0.05 m under the cap across column 8.
+      bed[i] = (x < 16 ? 10.0 : 0.0) + (y < 4 ? 5.0 : 0.0) + (x < 8 ? 0.05 : 0.0);
+      h[i] = x < 16 ? 0.01 : 0.0;
+      turned_bed[cells - 1 - i] = bed[i];
+      turned_h[cells - 1 - i] = h[i];
+    }
+  }
+
+  for (const bool stored : {false, true}) {
+    CAPTURE(stored);
+    water_live::StepOptions options;
+    options.ops = water_live::Ops::fixed;
+    options.stored_faces = stored;
+    std::vector<f64> got(cells), hu(cells), hv(cells);
+    std::vector<f64> turned(cells), turned_hu(cells), turned_hv(cells);
+    u64 steps = 0;
+    u64 turned_steps = 0;
+    {
+      water_live::DeviceStep step;
+      REQUIRE_MESSAGE(step.create(device, config, options, &error), error);
+      REQUIRE_MESSAGE(step.set_bed(bed, k_riser_datum, &error), error);
+      REQUIRE_MESSAGE(step.write_state(h, zero, zero, &error), error);
+      steps = step.advance(1.0, &error);
+      REQUIRE_MESSAGE(steps > 0, error);
+      REQUIRE_MESSAGE(step.read_state(got, hu, hv, &error), error);
+    }
+    {
+      water_live::DeviceStep step;
+      REQUIRE_MESSAGE(step.create(device, config, options, &error), error);
+      REQUIRE_MESSAGE(step.set_bed(turned_bed, k_riser_datum, &error), error);
+      REQUIRE_MESSAGE(step.write_state(turned_h, zero, zero, &error), error);
+      turned_steps = step.advance(1.0, &error);
+      REQUIRE_MESSAGE(turned_steps > 0, error);
+      REQUIRE_MESSAGE(step.read_state(turned, turned_hu, turned_hv, &error), error);
+    }
+    CHECK(steps == turned_steps);
+    u32 differ = 0;
+    u32 moving = 0;
+    for (u32 i = 0; i < cells; ++i) {
+      const u32 j = cells - 1 - i;
+      if (got[i] != turned[j] || hu[i] != -turned_hu[j] || hv[i] != -turned_hv[j]) ++differ;
+      if (hu[i] != 0.0 || hv[i] != 0.0) ++moving;
+    }
+    MESSAGE("turned risers: " << differ << " of " << cells << " cells differ, " << moving
+                              << " moving, over " << steps << " steps");
+    CHECK(moving > 0);
+    CHECK(differ == 0);
+  }
+}

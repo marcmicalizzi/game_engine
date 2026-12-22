@@ -473,13 +473,18 @@ Face face(float g, float hl0, float zl, float ln, float lt, float hr0, float zr,
   Face out;
   precise float nl = f.n - pressure(g, hl);
   precise float nr = f.n - pressure(g, hr);
-  if (zl > zr) {
-    precise float dz = zl - zr;
-    nl = nl - film_push(g, hl0, hr0, dz, g_step.cell_m);
-  } else if (zr > zl) {
-    precise float dz = zr - zl;
-    nr = nr - film_push(g, hr0, hl0, dz, g_step.cell_m);
-  }
+  // The push formed once a face, its two cells chosen by which bed is higher, and taken from that
+  // side through a select of +0, as the reference does (W308): x - (+0) is x to the bit, a zero of
+  // either sign with it. A branch a side would run both sides' pushes in a warp whose faces fall
+  // both ways. `select` and not `?:`, which on a scalar condition is a branch in Slang.
+  const bool falls_right = zl > zr;
+  const bool falls_left = zr > zl;
+  const float high = select(falls_right, hl0, hr0);
+  const float low = select(falls_right, hr0, hl0);
+  precise float dz = select(falls_right, zl, zr) - select(falls_right, zr, zl);
+  precise float push = film_push(g, high, low, dz, g_step.cell_m);
+  nl = nl - select(falls_right, push, 0.0);
+  nr = nr - select(falls_left, push, 0.0);
   out.h = f.h;
   out.nl = nl;
   out.nr = nr;
