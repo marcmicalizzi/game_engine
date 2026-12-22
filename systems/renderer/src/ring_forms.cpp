@@ -2,6 +2,7 @@
 #include <systems/renderer/ring_forms.h>
 
 #include <cmath>
+#include <limits>
 
 namespace engine::renderer {
 
@@ -94,6 +95,7 @@ MeshRingForms choose_ring_forms(u32 mesh, u32 pairs, f32 diameter_m, std::span<c
     out.ring[r] = RingForm{mesh, k_every_scale, 0.0f, RingFormKind::mesh, {}};
   if (!rules.enabled || rings < 2 || !(diameter_m > 0.0f) || !(rules.proj_scale > 0.0f)) return out;
   out.active = true;
+  out.px_m = diameter_m * rules.proj_scale;
   for (u32 r = 1; r < rings; ++r) {
     const f32 d = floor_m[r];
     if (!(d > 0.0f)) {
@@ -126,6 +128,19 @@ MeshRingForms choose_ring_forms(u32 mesh, u32 pairs, f32 diameter_m, std::span<c
     out.ring[r] = best;
   }
   return out;
+}
+
+f32 least_kept_scale(const RingFormTable& table, u32 mesh, u32 ring, f32 px) noexcept {
+  constexpr f32 k_never = std::numeric_limits<f32>::infinity();
+  if (ring == 0 || table.rings == 0 || mesh >= table.meshes.size()) return k_never;
+  const MeshRingForms& forms = table.meshes[mesh];
+  if (!forms.active || !(forms.px_m > 0.0f) || !(px > 0.0f)) return k_never;
+  const u32 r = ring < table.rings ? ring : table.rings - 1;
+  // A floor at or under zero bounds nothing: a camera may stand on the placement.
+  const f32 nearest_m = table.floor_m[r] > 0.0f ? table.floor_m[r] : 0.0f;
+  const f32 least = px * nearest_m / forms.px_m;
+  const f32 drawn = forms.ring[r].none_below_scale;
+  return least > drawn ? least : drawn;
 }
 
 }  // namespace engine::renderer

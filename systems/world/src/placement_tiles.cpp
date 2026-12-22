@@ -54,6 +54,14 @@ tunables::Int placements_handoff_lead{
     "world.placements.handoff_lead_updates", 2, 0, 1024,
     "Updates of the eyes' motion a cell of near placements is handed on ahead of the band"};
 
+// **A large placement is kept by its size** (W84; scatter.md, "A large placement is kept by its
+// size"). Off until the owner has seen it: on, it puts instances in rings that held none.
+tunables::Float placements_keep_px{
+    "world.placements.keep_px", 0.0, 0.0, 256.0,
+    "A placement past its kind's distance is still placed in a ring while it is this many pixels "
+    "across at the ring's floor (W84; 0: the kind's distance alone; read when a scene's tiles are "
+    "made)"};
+
 // A tile that holds no placement at all, drawn or drawn as nothing in its ring (G202): what a build
 // lets go. One whose ring draws every placement as nothing is kept, so a move inward rewrites it.
 template <class Block>
@@ -74,6 +82,7 @@ void admission_tunables(PlacementTilesConfig& config) noexcept {
   config.handoff_margin_m = static_cast<f32>(placements_handoff_margin.get());
   config.handoff_hold_m = static_cast<f32>(placements_handoff_hold.get());
   config.handoff_lead_updates = static_cast<u32>(placements_handoff_lead.get());
+  config.keep_px = static_cast<f32>(placements_keep_px.get());
 }
 
 // **The job** (T131; world.md, "Builds off the frame's thread"): up to a budget of due tiles, each
@@ -131,6 +140,10 @@ struct PlacementTiles::Entry {
   void* state = nullptr;
   const renderer::StreamedPlacements* source = nullptr;
   scene_gen::Placements placed;  // one entry's tile output, kept across arrivals and rebuilds
+  // The least scale kept of each resident mesh past the generator's own distance (W84), ring by
+  // ring: `kept_scale[ring * meshes + mesh]`. Written by `create` and only read after it, so the
+  // job reads it too. Empty with `keep_px` 0.
+  Vector<f32> kept_scale;
   ~Entry() {
     if (generator != nullptr) generator->close(state);
   }
@@ -166,6 +179,10 @@ scene_gen::Context PlacementTiles::context_in(
   context.earlier = earlier;
   context.world = &world_rings_;
   context.ring = ring;
+  if (!entry.kept_scale.empty() && ring < world_rings_.rings.size()) {
+    const u32 meshes = entry.source->meshes.size();
+    context.kept_scale = std::span<const f32>(entry.kept_scale.data() + ring * meshes, meshes);
+  }
   return context;
 }
 
@@ -264,6 +281,17 @@ bool PlacementTiles::create(const renderer::SceneData& scene, const PlacementTil
       largest = std::max(largest, bound.count);
     }
     entry->placed.instances.reserve(largest);
+    // W84: what each ring keeps of each resident mesh by its size, from the forms the load made.
+    // An entry whose meshes are its rings' forms already has no table of them and is told nothing.
+    if (config.keep_px > 0.0f && !source.own_forms && !source.meshes.empty()) {
+      entry->kept_scale.reserve(world_rings_.rings.size() * source.meshes.size());
+      for (u32 r = 0; r < world_rings_.rings.size(); ++r) {
+        for (const u32 mesh : source.meshes) {
+          entry->kept_scale.push_back(
+              renderer::least_kept_scale(scene.ring_forms, mesh, r, config.keep_px));
+        }
+      }
+    }
     ENGINE_LOG_INFO(log_world_placements, "placements streamed", log::field("entry", source.where),
                     log::field("generator", source.generator),
                     log::field("meshes", source.meshes.size()));
