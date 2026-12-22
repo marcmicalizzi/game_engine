@@ -1,6 +1,6 @@
 // The carried quantities on the card (roadmap W193; docs/subsystems/water_live.md, "Carried
 // quantities"): the foam and the dissipation that feeds it held to domain/water_state's reference
-// on its own cases, and a grid that carries nothing held to what it was.
+// on its own cases, and a grid that carries nothing held to the same water as one that carries.
 //
 // A plane of amounts is held to the bound the depth and the momenta are
 // (water_live_device_tests.cpp, at the head): S x 2^-23 of what there is after S steps. The
@@ -397,7 +397,7 @@ TEST_CASE("water_live: a still pool makes no foam on the card and a patch fades 
 }
 
 TEST_CASE(
-    "water_live: a grid that carries nothing is the grid it was, and one that carries steps the "
+    "water_live: a grid that carries nothing keeps four planes, and one that carries steps the "
     "same water") {
   // Nothing carried: four planes, a ledger's buffer with nothing behind it. Here the same dam with
   // its foam gives the bytes of the one without in the four planes the two have in common, so
