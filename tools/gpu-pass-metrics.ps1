@@ -1081,8 +1081,8 @@ namespace EngineNsys {
       return l.ToArray();
     }
   }
-  // **A frame record's `zones_ns` block, read apart from the record** (R289; docs/experiments/
-  // frame-waits-on-the-card.md, "17. The zones on every record"). A zone is three numbers, and
+  // **A frame record's `zones_ns` block, read apart from the record** (R289;
+  // docs/experiments/frame-waits-on-the-card.md, "17. The zones on every record"). A zone is three numbers, and
   // PowerShell's JSON makes an object of each, so a file with zones cost a reader that wants a
   // record's times a tenth or more of its read for numbers it dropped. The block is cut from the
   // line before the line is parsed (`WithoutZones`), and read here, by itself, for the few records
@@ -1360,13 +1360,17 @@ function Invoke-ByStarts {
     if ($f -eq 0) { $uncal++ } elseif ($sessionClockNs -gt 0 -and ($f -lt $lo -or $f -gt $hi)) { continue }
     $j = [EngineNsys.FrameLine]::WithoutZones($l) | ConvertFrom-Json -Depth 8
     if ($null -eq $j.PSObject.Properties['frame'] -or -not $j.gpu_frame) { continue }
-    $zones = @(); $unnamed = -1
-    if ($packed) { $block = [EngineNsys.FrameLine]::Zones($l, $zoneTable); $dropped += $block.Dropped; $unnamed = $block.Unnamed; $zones = $block.Zones }
+    $zones = @(); $unnamed = -1; $unread = ''
+    if ($packed) {
+      try { $block = [EngineNsys.FrameLine]::Zones($l, $zoneTable); $dropped += $block.Dropped; $unnamed = $block.Unnamed; $zones = $block.Zones }
+      catch { $unread = $_.Exception.GetBaseException().Message }
+    }
     elseif ($null -ne $j.gpu_frame.PSObject.Properties['zones'] -and $j.gpu_frame.zones) { $zones = @($j.gpu_frame.zones) }
-    if ($unnamed -ge 0) {
+    if ($unnamed -ge 0 -or $unread) {
       $script:occ.segments = $segments
       $which = if ($null -ne $j.PSObject.Properties['repeat']) { "frame $($j.frame) of repeat $($j.repeat)" } else { "frame $($j.frame)" }
-      Set-OccWhy "The read by starts refuses: the record of $which names zone index $unnamed, which the file's table does not hold (it holds $($zoneTable.Count) names, of $segments tables so far): the line that named it is missing or the file was cut. No name is guessed; nothing dealt."
+      if ($unread) { Set-OccWhy "The read by starts refuses the record of ${which}: $unread. A later version of the record needs a later reader; nothing dealt." }
+      else { Set-OccWhy "The read by starts refuses: the record of $which names zone index $unnamed, which the file's table does not hold (it holds $($zoneTable.Count) names, of $segments tables so far): the line that named it is missing or the file was cut. No name is guessed; nothing dealt." }
       $script:occ.state = 'refused'; Stop-Phase 'records'; Complete-Reduction
       exit 3
     }

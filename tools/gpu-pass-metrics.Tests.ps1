@@ -118,6 +118,14 @@ if ($ReadTime) {
     finally { $wOn.Dispose(); $wOff.Dispose() }
     $timeOf = { param([scriptblock]$what) [GC]::Collect(); $w = [Diagnostics.Stopwatch]::StartNew(); $null = & $what; $w.Elapsed.TotalSeconds }
     $whole = { param($path) foreach ($l in [System.IO.File]::ReadLines($path)) { $null = $l | ConvertFrom-Json -Depth 8 } }
+    # The machine's state beside the figures: the processors' load over two seconds in which this
+    # process sleeps, so what it reads is the others'.
+    $machine = {
+      if (-not $IsWindows) { return "load average $((Get-Content /proc/loadavg -ErrorAction SilentlyContinue) -split ' ' | Select-Object -First 1)" }
+      $load = @((Get-Counter '\Processor(_Total)\% Processor Time' -SampleInterval 2 -MaxSamples 1).CounterSamples)[0].CookedValue
+      '{0:F0} % of {1} logical processors busy, {2:F1} GB of memory free' -f $load, [Environment]::ProcessorCount, ((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB)
+    }
+    $before = "$((Get-Date).ToString('yyyy-MM-dd HH:mm')), $(& $machine)"
     $took = @{ toolOff = @(); toolOn = @(); wholeOff = @(); wholeOn = @() }
     for ($round = 0; $round -lt 3; $round++) {
       $order = if ($round % 2) { @('On', 'Off') } else { @('Off', 'On') }
@@ -132,6 +140,8 @@ if ($ReadTime) {
     Write-Host ('{0} records, {1:N1} MB with zones and {2:N1} MB without' -f $count, ((Get-Item $onFile).Length / 1e6), ((Get-Item $offFile).Length / 1e6))
     Write-Host ('the tool''s read of the records: {0:F2} s off, {1:F2} s on, {2:+0.0;-0.0} % (no more than 10)' -f $a, $b, (100 * ($b / $a - 1)))
     Write-Host ('ConvertFrom-Json of whole lines: {0:F2} s off, {1:F2} s on, {2:+0.0;-0.0} % (what a reader that does not cut the zones pays)' -f $c, $d, (100 * ($d / $c - 1)))
+    Write-Host "the machine, this process idle: before, $before; after, $((Get-Date).ToString('HH:mm')), $(& $machine)"
+    foreach ($key in 'toolOff', 'toolOn', 'wholeOff', 'wholeOn') { Write-Host ('  rounds, {0}: {1}' -f $key, (@($took[$key] | ForEach-Object { $_.ToString('F2') }) -join ', ')) }
     $over = $b -gt 1.1 * $a
   } finally { Remove-Item -Recurse -Force -LiteralPath $root -ErrorAction SilentlyContinue }
   if ($over) { Write-Host 'over the figure' -ForegroundColor Red; exit 1 }
@@ -555,6 +565,15 @@ try {
     $threw = 0; foreach ($l in $bad) { try { $null = [EngineNsys.FrameLine]::Zones($l, $table) } catch { $threw++ } }
     $threw -eq 3
   }
+  # The same fault met by the whole read: a refusal like the unnamed index's, not an exception's exit.
+  $odd = & $toFive 'starts-odd-form' { param($l) $l.Replace('"start_ns"', '"begin_ns"') }
+  $oddJson = Join-Path $odd 'occupancy.json'
+  $r = Invoke-Read $odd @('-SampleAt', 'mid', '-ZonesJson', $oddJson)
+  $oddOcc = if (Test-Path $oddJson) { Get-Content -Raw $oddJson | ConvertFrom-Json } else { $null }
+  Test-That 'records whose zones are in a form this reader does not know refuse the read (exit 3), naming the frame, in its text and in -ZonesJson' {
+    $r.code -eq 3 -and $r.text -match 'The read by starts refuses the record of frame \d+.*: a frame record''s zones_ns is in neither form' -and @(& $zoneRows $r).Count -eq 0 -and
+      $null -ne $oddOcc -and $oddOcc.state -eq 'refused' -and $oddOcc.why -match 'in neither form' -and @($oddOcc.zones).Count -eq 0
+  } { $r.lines | Select-Object -Last 12 }
   # Every reader of a record's times cuts the zones first: no parse of a frame record's whole line is
   # left in the tool, so the read costs what it does with the zones off (R289; -ReadTime times it).
   Test-That 'the tool parses no frame record with its zones in it' {
@@ -711,9 +730,7 @@ try {
   # value), one earlier in time later in the file, one with no typeId (its own metric), one with a null
   # value (counted, not kept), a label, a workload with a null textId and one with none, a row with no
   # table, an empty line, and rows of a table nobody reads (counted, columns listed, not kept).
-  $tast = [System.Management.Automation.Language.Parser]::ParseFile($tool, [ref]$null, [ref]$null)
-  $src = $tast.FindAll({ param($a) $a -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $a.Value -match 'namespace EngineNsys' }, $true) | Select-Object -First 1
-  if (-not ('EngineNsys.ExportReader' -as [type])) { Add-Type -TypeDefinition $src.Value }
+  $tast = Import-ToolReaders
   $edge = Join-Path $root 'reader-edges.jsonl'
   [System.IO.File]::WriteAllLines($edge, [string[]]@(
     '{"localTime":"2026-11-30T14:40:00","systemClockNs":7,"table":"TARGET_INFO_SESSION_START_TIME"}',
