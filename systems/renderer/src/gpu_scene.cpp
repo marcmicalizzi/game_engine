@@ -3071,6 +3071,7 @@ bool GpuScene::upload_geometry(const ResolvedSettings& resolved, std::string* er
         log::field("skinned_instances", skinned_instances_), log::field("max_joints", max_joints_),
         log::field("pool_vertices", deform_pool_vertices_),
         log::field("pool_bytes", deform_pool_bytes_),
+        log::field("normal_pool_bytes", deform_normals.size),  // 0 where nothing turns a normal
         log::field("whole_mesh_bytes", deform_whole_mesh_bytes_),
         log::field("slot_bytes", deform_slot_bytes()),
         log::field("joint_bytes", skinned_ ? joint_bytes() * k_joint_slots : u64{0}));

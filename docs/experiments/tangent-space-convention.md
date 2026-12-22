@@ -155,7 +155,11 @@ that moved are in the roadmap's R202 row and its commits.
 ## Not done
 
 The imported stream in the mesh room and the paged path (R204): a tile's mesh and a streamed scene
-draw the derived frame, which agrees with the author's to the facet. The reference path tracer on a
-deformed instance: it carries the author's tangent as the resolve does (R203, 2026-12-22;
-[gfx](../subsystems/gfx.md), "The author's tangent frame") and makes it orthogonal to the **rest**
-normal, since its block names no normal pool, so on a bent joint its frame leans or falls back.
+draw the derived frame, which agrees with the author's to the facet.
+
+What a deformed instance's carried tangent (R203, 2026-12-22; [gfx](../subsystems/gfx.md), "The
+author's tangent frame") leaves out. A **mirroring** pose: a joint whose skinning matrix turns the
+surface over (a scale animated through zero) keeps the file's bitangent sign, so the map's green
+reads upside down there, where the derived frame, whose bitangent comes from the positions, followed
+it. An instance that mirrors is right (R202). And a glTF morph target's own tangent deltas are not
+read: the base tangent is carried through the morphed triangle.
