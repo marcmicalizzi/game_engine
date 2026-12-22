@@ -1968,4 +1968,7 @@ second with its cards' ages taken out.
 
 By hand the last column is about −4.7 and the one before it under 0.2. With no device,
 `sward_tests.cpp` finds each group's share a second time from the mesh, and `sward_shade_tests.cpp`
-holds the card's transmitted light to its blades'.
+holds the card's transmitted light to its blades'. `shading_tests.cpp` holds two drawn pixels to 2 of
+255 of the same sums: a card a quarter dead, and a dead blade lit from behind. That tolerance would
+not tell the card's factor by channel from the area's alone (1 of 255 at a quarter dead); the case
+with no device does.

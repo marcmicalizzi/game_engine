@@ -35,6 +35,7 @@
 #include "raster_path.h"
 #include "scene_fixture.h"
 #include "sward_card_reference.h"
+#include "sward_shade_reference.h"
 
 #include <domain/geometry/cluster.h>
 #include <domain/gfx/acceleration.h>
@@ -628,6 +629,7 @@ TEST_CASE("material resolve: shading matches a CPU reference over roughness and 
 // today's. The mesh has no UVs, so the normal map is named and never sampled.
 TEST_CASE("material resolve: a sward card takes the mean of its blades") {
   namespace card_ref = engine::gfx::sward_card_reference;
+  namespace shade_ref = engine::gfx::sward_shade_reference;
   gfx::Device device;
   std::string error;
   if (!gfx_test::open_device(device)) return;
@@ -642,9 +644,12 @@ TEST_CASE("material resolve: a sward card takes the mean of its blades") {
   REQUIRE(mesh.clusters.size() == 1);
 
   // Two materials by two suns, drawn three ways: the law over a card's records, the law over
-  // neutral ones, and no law over a card's records.
+  // neutral ones, and no law over a card's records. Then G312's three: a card with straw under each
+  // sun, and a dead blade lit from behind.
   constexpr u32 k_looks = 4;
-  constexpr u32 k_draws = 3 * k_looks;
+  constexpr u32 k_straw = 3 * k_looks;
+  constexpr u32 k_straw_draws = 3;
+  constexpr u32 k_draws = k_straw + k_straw_draws;
   constexpr gfx::BufferUsage k_storage = gfx::BufferUsage::Storage;
   gfx::ResolveMaterial material_table[2];
   for (gfx::ResolveMaterial& m : material_table) {
@@ -657,10 +662,16 @@ TEST_CASE("material resolve: a sward card takes the mean of its blades") {
   gfx::InstanceDesc card_instance{};
   gfx::set_instance_placement(card_instance, Mat4::identity(), WorldPos::origin());
   card_instance.flags |= gfx::k_instance_untraced | gfx::k_instance_shadow_rest;
-  // A record a vertex, twice: a card's (a floor's occlusion, a neutral hue), then neutral ones.
-  u32 records[8];
-  for (u32 i = 0; i < 8; ++i)
-    records[i] = i < 4 ? 0x00808059u : gfx::k_sward_shade_neutral;
+  // A record a vertex, four times: a card's (a floor's occlusion, a neutral hue), neutral ones, and
+  // (G312) under the whole sky a card's at an age of 64, a quarter of its blades dead, and a dead
+  // blade's.
+  u32 records[16];
+  for (u32 i = 0; i < 16; ++i) {
+    records[i] = i < 4    ? 0x00808059u
+                 : i < 8  ? gfx::k_sward_shade_neutral
+                 : i < 12 ? 0x408080ffu
+                          : 0xff8080ffu;
+  }
   REQUIRE(records[0] != gfx::k_sward_shade_neutral);
   gfx::ResolveLight light_table[1];
   light_table[0].position_radius = Vec4{3.0f, 4.0f, -2.0f, 12.0f};
@@ -731,6 +742,15 @@ TEST_CASE("material resolve: a sward card takes the mean of its blades") {
                   error);
   resolve_desc.specialization.set(gfx::k_spec_sward_card_law, 1u);
   REQUIRE_MESSAGE(gfx::create_graphics_pipeline(device, resolve_desc, law_pipeline, &error), error);
+  // G312: the law and the vertex's shade together, and the shade alone.
+  gfx::PipelineHandle straw_card_pipeline = {};
+  gfx::PipelineHandle straw_blade_pipeline = {};
+  resolve_desc.specialization.set(gfx::k_spec_sward_shade, gfx::pack_sward_shade_fade(21.0f));
+  REQUIRE_MESSAGE(gfx::create_graphics_pipeline(device, resolve_desc, straw_card_pipeline, &error),
+                  error);
+  resolve_desc.specialization.set(gfx::k_spec_sward_card_law, 0u);
+  REQUIRE_MESSAGE(gfx::create_graphics_pipeline(device, resolve_desc, straw_blade_pipeline, &error),
+                  error);
 
   gfx::ClusterDrawParams draw{};
   draw.view_proj = view_proj;
@@ -744,6 +764,7 @@ TEST_CASE("material resolve: a sward card takes the mean of its blades") {
   const Vec4 sky{0.2f, 0.3f, 0.4f, 1.0f};
   const f32 sun_intensity = 4.0f;  // a green this dark sits low on the display's curve at 1
   const Vec3 suns[2] = {normalize(Vec3{0.3f, 0.4f, -1.0f}), normalize(Vec3{0.5f, 1.2f, 1.0f})};
+  const Vec3 k_sun_below = normalize(Vec3{0.3f, -1.2f, -0.4f});  // behind the quad's plane (G312)
   gfx::ResolveParams base{};
   base.sky = sky;
   base.camera = Vec4{eye, 0.0f};
@@ -768,6 +789,12 @@ TEST_CASE("material resolve: a sward card takes the mean of its blades") {
     blocks[i].sun = Vec4{suns[look >> 1u], sun_intensity};
     blocks[i].sward_shade = shade.address + (i / k_looks == 1u ? 4u * sizeof(u32) : 0u);
     block_address[i] = params.address + i * sizeof(gfx::ResolveParams);
+  }
+  for (u32 i = 0; i < k_straw_draws; ++i) {
+    gfx::ResolveParams& block = blocks[k_straw + i];
+    block.cluster_materials = cluster_materials.address + sizeof(u32);  // the transmitting one
+    block.sun = Vec4{i < 2u ? suns[i] : k_sun_below, sun_intensity};
+    block.sward_shade = shade.address + (i < 2u ? 8u : 12u) * sizeof(u32);
   }
 
   gfx::RenderGraph graph(device);
@@ -801,8 +828,10 @@ TEST_CASE("material resolve: a sward card takes the mean of its blades") {
           b.read(rg_vis, gfx::Access::FragmentRead);
         },
         [&, i](gfx::CommandList cb, gfx::RenderGraph&) {
-          cb.bind_pipeline(gfx::BindPoint::Graphics,
-                           i < 2 * k_looks ? law_pipeline : plain_pipeline);
+          cb.bind_pipeline(gfx::BindPoint::Graphics, i < 2 * k_looks    ? law_pipeline
+                                                     : i < k_straw      ? plain_pipeline
+                                                     : i < k_straw + 2u ? straw_card_pipeline
+                                                                        : straw_blade_pipeline);
           bindless.bind(cb, gfx::BindPoint::Graphics);
           cb.push_constants(bindless.pipeline_layout(), gfx::ShaderStage::All, 0, sizeof(u64),
                             &block_address[i]);
@@ -843,6 +872,38 @@ TEST_CASE("material resolve: a sward card takes the mean of its blades") {
   near_light.intensity = static_cast<double>(light_table[0].color_intensity.w);
   const ref::Dvec3 sky_light = ref::sky_radiance(ref::dvec3(sky));
   const u32 samples[3][2] = {{64, 64}, {88, 74}, {34, 84}};
+  const auto surface_at = [&](const u32(&at)[2], const gfx::ResolveMaterial& m) {
+    ref::Surface s;
+    s.position =
+        ref::pixel_on_plane(ref::dvec3(eye), ref::dvec3(target), ref::dvec3(up),
+                            static_cast<double>(fov_y), 1.0, k_size, k_size, at[0], at[1], 0.0);
+    s.view = ref::normalize(ref::dvec3(eye) - s.position);
+    s.normal = axis;  // the card's plane, which the law does not read
+    s.albedo = ref::dvec3(m.albedo);
+    s.roughness = static_cast<double>(m.albedo.w);
+    s.transmit = static_cast<double>(gfx::foliage_transmit(m));
+    return s;
+  };
+  // What a card of the surface `s` sends the eye, its blades summed one by one.
+  const auto card_tone = [&](const ref::Surface& s, ref::Dvec3 sun) {
+    const ref::Dvec3 lit_ground = ref::ground_radiance(
+        ref::dvec3(base.ground), sun, static_cast<double>(sun_intensity), ref::dvec3(sky));
+    ref::Dvec3 linear =
+        card_ref::card_direct(s, axis, sun, normal_up) * static_cast<double>(sun_intensity);
+    const ref::Dvec3 to_light = near_light.position - s.position;
+    const double reach = ref::distance_attenuation(ref::dot(to_light, to_light), near_light.radius);
+    REQUIRE(reach > 0.0);
+    linear = linear + card_ref::card_direct(s, axis, ref::normalize(to_light), normal_up) *
+                          near_light.color * (near_light.intensity * reach);
+    const card_ref::Means mean = card_ref::means(axis, s.view, sun, normal_up);
+    const ref::Dvec3 front = ref::hemisphere_ambient(sky_light, lit_ground, mean.normal.y);
+    const ref::Dvec3 back = ref::hemisphere_ambient(sky_light, lit_ground, -mean.normal.y);
+    const double n_dot_v = ref::dot(mean.normal, s.view);
+    return linear +
+           (front + back * ref::foliage_share(s.albedo, s.transmit)) *
+               ref::env_albedo(s, n_dot_v) +
+           front * ref::env_specular_of(s, n_dot_v);
+  };
   int worst = 0;
   for (u32 look = 0; look < k_looks; ++look) {
     CAPTURE(look);
@@ -862,35 +923,8 @@ TEST_CASE("material resolve: a sward card takes the mean of its blades") {
                                      << most);
     CHECK(std::memcmp(law, plain, image_bytes) != 0);
     const ref::Dvec3 sun = ref::dvec3(suns[look >> 1u]);
-    const ref::Dvec3 lit_ground = ref::ground_radiance(
-        ref::dvec3(base.ground), sun, static_cast<double>(sun_intensity), ref::dvec3(sky));
     for (const u32(&at)[2] : samples) {
-      const gfx::ResolveMaterial& m = material_table[look & 1u];
-      ref::Surface s;
-      s.position =
-          ref::pixel_on_plane(ref::dvec3(eye), ref::dvec3(target), ref::dvec3(up),
-                              static_cast<double>(fov_y), 1.0, k_size, k_size, at[0], at[1], 0.0);
-      s.view = ref::normalize(ref::dvec3(eye) - s.position);
-      s.normal = axis;  // the card's plane, which the law does not read
-      s.albedo = ref::dvec3(m.albedo);
-      s.roughness = static_cast<double>(m.albedo.w);
-      s.transmit = static_cast<double>(gfx::foliage_transmit(m));
-      ref::Dvec3 linear = card_ref::card_direct(s, axis, sun, normal_up) *
-                          static_cast<double>(sun_intensity);
-      const ref::Dvec3 to_light = near_light.position - s.position;
-      const double reach =
-          ref::distance_attenuation(ref::dot(to_light, to_light), near_light.radius);
-      REQUIRE(reach > 0.0);
-      linear = linear + card_ref::card_direct(s, axis, ref::normalize(to_light), normal_up) *
-                            near_light.color * (near_light.intensity * reach);
-      const card_ref::Means mean = card_ref::means(axis, s.view, sun, normal_up);
-      const ref::Dvec3 front = ref::hemisphere_ambient(sky_light, lit_ground, mean.normal.y);
-      const ref::Dvec3 back = ref::hemisphere_ambient(sky_light, lit_ground, -mean.normal.y);
-      const double n_dot_v = ref::dot(mean.normal, s.view);
-      linear = linear +
-               (front + back * ref::foliage_share(s.albedo, s.transmit)) *
-                   ref::env_albedo(s, n_dot_v) +
-               front * ref::env_specular_of(s, n_dot_v);
+      const ref::Dvec3 linear = card_tone(surface_at(at, material_table[look & 1u]), sun);
       const u8 expect[3] = {ref::display(linear.x), ref::display(linear.y),
                             ref::display(linear.z)};
       const u8* got = law + (std::size_t{at[1]} * k_size + at[0]) * 4;
@@ -908,7 +942,63 @@ TEST_CASE("material resolve: a sward card takes the mean of its blades") {
   MESSAGE("a sward card against its blades summed one by one, "
           << std::string(raster.name()) << " path: worst " << worst << " of 255 (tolerance 2)");
 
+  // G312: the transmitting material with straw. A card whose blades are a quarter dead under each
+  // sun, both constants on: its albedo is its blades' mean and its transmitted light theirs, each
+  // channel with the share the dead ones leave it. Then one dead blade, the shade alone, lit from
+  // behind: a dead leaf's albedo at a dead leaf's share. Both within the same 2 of 255.
+  int straw_worst = 0;
+  for (u32 i = 0; i < k_straw_draws; ++i) {
+    CAPTURE(i);
+    const bool card = i < 2u;
+    const double dead = card ? 64.0 / 255.0 : 1.0;
+    const gfx::ResolveMaterial& m = material_table[1];
+    const double live[3] = {static_cast<double>(m.albedo.x), static_cast<double>(m.albedo.y),
+                            static_cast<double>(m.albedo.z)};
+    const double whole = static_cast<double>(gfx::foliage_transmit(m));
+    const ref::Dvec3 sun = ref::dvec3(card ? suns[i] : k_sun_below);
+    const u8* drawn = color + image_bytes * (k_straw + i);
+    for (const u32(&at)[2] : samples) {
+      ref::Surface s = surface_at(at, m);
+      double mean[3];
+      for (int k = 0; k < 3; ++k)
+        mean[k] = shade_ref::albedo(k, live, 1.0, dead);
+      s.albedo = ref::Dvec3{mean[0], mean[1], mean[2]};
+      double linear[3];
+      for (int k = 0; k < 3; ++k) {
+        s.transmit = shade_ref::transmitted(k, live, 1.0, dead, whole) / mean[k];
+        const ref::Dvec3 tone =
+            card ? card_tone(s, sun)
+                 : ref::shade(s, sun, static_cast<double>(sun_intensity), ref::dvec3(sky),
+                              ref::dvec3(base.ground), &near_light, 1, ref::Dvec3{});
+        linear[k] = k == 0 ? tone.x : k == 1 ? tone.y : tone.z;
+      }
+      const u8* got = drawn + (std::size_t{at[1]} * k_size + at[0]) * 4;
+      int here = 0;
+      for (int k = 0; k < 3; ++k)
+        here = std::max(here, std::abs(int{got[k]} - int{ref::display(linear[k])}));
+      straw_worst = std::max(straw_worst, here);
+      CHECK_MESSAGE(here <= 2, "straw at " << at[0] << "," << at[1] << ": gpu " << int{got[0]}
+                                           << "," << int{got[1]} << "," << int{got[2]}
+                                           << " reference " << int{ref::display(linear[0])} << ","
+                                           << int{ref::display(linear[1])} << ","
+                                           << int{ref::display(linear[2])});
+      if (!card) {
+        // The live blade's whole share would be seen past the tolerance above, in the blue, where
+        // the light through the blade is the most of the pixel's own colour.
+        s.transmit = whole;
+        const ref::Dvec3 as_live =
+            ref::shade(s, sun, static_cast<double>(sun_intensity), ref::dvec3(sky),
+                       ref::dvec3(base.ground), &near_light, 1, ref::Dvec3{});
+        CHECK(int{ref::display(as_live.z)} > int{ref::display(linear[2])} + 2);
+      }
+    }
+  }
+  MESSAGE("a sward's straw, a card of it and a dead blade lit from behind: worst " << straw_worst
+                                                                                   << " of 255");
+
   graph.reset();
+  gfx::destroy_pipeline(device, straw_card_pipeline);
+  gfx::destroy_pipeline(device, straw_blade_pipeline);
   gfx::destroy_pipeline(device, law_pipeline);
   gfx::destroy_pipeline(device, plain_pipeline);
   raster.destroy(device);
