@@ -1,14 +1,14 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "R289",
-  "reason": "the frame record's zone starts as gaps (FrameGpu version 5) on the pages that describe the record, and in section 17 of the frame-waits page the rule a reader sums by, the bytes, and where the read's 12.9 % was",
+  "reason": "the frame record's zone starts as gaps (FrameGpu version 5) on the pages that describe the record, and in section 17 of the frame-waits page the rule a reader sums by, the bytes, and both reads timed",
   "date": "2026-12-21",
   "by": "Marc Micalizzi",
   "deltas": {
     "page:docs/subsystems/renderer.md": 73,
     "page:docs/subsystems/apps.md": 71,
     "page:docs/ci/what-to-run.md": 134,
-    "page:docs/experiments/frame-waits-on-the-card.md": 4759,
+    "page:docs/experiments/frame-waits-on-the-card.md": 5843,
     "page:docs/subsystems/bench.md": 456
   }
 }
