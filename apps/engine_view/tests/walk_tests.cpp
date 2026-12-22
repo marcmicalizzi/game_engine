@@ -319,8 +319,8 @@ TEST_CASE("walk: a session header's walk block reads back, and another walk vers
 }
 
 // **A log that may hold its walker is refused by a reader that does not know how** (W200; walk.h,
-// `k_walk_version_held`): such a reader takes `k_walk_version` alone and would step on the ticks the
-// recording held. Red when a held block is written under the version every reader takes, or an
+// `k_walk_version_held`): such a reader takes `k_walk_version` alone and would step on the ticks
+// the recording held. Red when a held block is written under the version every reader takes, or an
 // unheld one under any other, and when a block is read whose version and `hold_s` disagree.
 TEST_CASE("walk: a held walk's log is written under a version of its own") {
   // W200_VERSION_OWED: walk.h's `k_walk_version_held` is 0 until its number is dealt.
