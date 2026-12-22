@@ -961,6 +961,7 @@ struct Tiling {
   // Points two meshes share that they would draw from two levels, and the edges that carry fans.
   u32 names_differ = 0;
   u32 fanned_edges = 0;
+  u32 far_fans = 0;  // of those, a far tile's or a ring tile's towards one: none, ever
   u32 most_pieces = 0;
   i64 lo_x = 0, hi_x = 0, lo_z = 0, hi_z = 0;
 };
@@ -985,6 +986,7 @@ Tiling tiling(const TerrainTileSet& set) {
       for (u32 e = 0; e < 4; ++e) {
         const TerrainTileFan fan = terrain_tile_fan(spec, e);
         out.fanned_edges += fan.level != 0 ? 1u : 0u;
+        out.far_fans += fan.level != 0 && (set.is_far(l) || set.is_far(fan.level)) ? 1u : 0u;
         out.most_pieces = std::max(out.most_pieces, fan.pieces);
       }
       TerrainTileMesh mesh;
@@ -1040,6 +1042,8 @@ void check_tiling(const TerrainTileSet& set, const char* where) {
   CHECK(t.flipped == 0);
   CHECK(t.unmatched == 0);
   CHECK(t.border_bad == 0);
+  // A far level's border is the ring tile's to drop, whichever side carries between two rings.
+  CHECK(t.far_fans == 0);
   // The coarsest far level's square, covered once: every tile the rings draw and every far tile.
   const i64 side = t.hi_x - t.lo_x;
   CHECK(t.area2 == 2 * side * side);
@@ -2461,6 +2465,73 @@ TEST_CASE("world tiles: a level's padding holds the coarser tiles' fans it draws
   }
   CHECK(fans > 0);
   CHECK(silent == 0);
+}
+
+TEST_CASE("world tiles: a rebuild says it moved the level a new tile's fans are drawn from") {
+  // A coarser tile comes back beside a finer one that stayed. Nothing of the finer level is built
+  // or let go, so the new tile's fans alone say that its padding has to be measured again: by a
+  // rebuild of what changed, and by the whole one.
+  const TerrainDesc grid = grid_desc();  // the set keeps its address
+  TerrainTilesDesc t = small_tiles();
+  t.seam_coarse_side = 1;
+  bool whole = false;
+  SUBCASE("a rebuild of what changed") {}
+  SUBCASE("a whole one, past a level's budget") { whole = true; }
+  const WorldPos camera = ground_at(4.0f, 4.0f);
+  std::string error;
+  TerrainTileSet set;
+  REQUIRE_MESSAGE(set.build(grid, t, k_waves, camera, nullptr, &error), error);
+  const u32 fine = set.level_of_ring(0);
+  Vector<TerrainTile> all;
+  terrain_tiles_round(t, camera, all);
+  Vector<TerrainTile> without;
+  for (const TerrainTile& tile : all) {
+    if (tile.x != 2 || tile.z != 0) without.push_back(tile);
+  }
+  REQUIRE(without.size() + 1 == all.size());
+  if (whole) {
+    // A world that lets nothing go: the outermost ring past half its slots.
+    const u32 round = all.size();
+    for (i32 z = -9; z <= 9; ++z) {
+      for (i32 x = -9; x <= 9; ++x) {
+        bool there = false;
+        for (u32 k = 0; k < round; ++k)
+          there = there || (all[k].x == x && all[k].z == z);
+        if (!there) all.push_back(TerrainTile{x, z, 2});
+      }
+    }
+  }
+  const auto hand = [&](const Vector<TerrainTile>& tiles) {
+    REQUIRE(set.set_tiles(std::span<const TerrainTile>(tiles.data(), tiles.size())));
+    const TerrainRingLayout target = set.next_layout(camera, set.layout());
+    set.prepare(target);
+    u32 mask = 0;
+    REQUIRE_MESSAGE(set.update(camera, 0.0, target, {}, nullptr, mask, &error), error);
+    return mask;
+  };
+  (void)hand(without);
+  u32 level = 0;
+  u32 index = 0;
+  REQUIRE_FALSE(set.find(2, 0, level, index));
+  HashMap<u64, u64> keys;
+  for (const TerrainChunk& c : set.chunks(fine))
+    keys.insert(place_of(c), c.key);
+
+  const u32 moved = hand(all);
+  REQUIRE(set.changed_only() == !whole);
+  // The premise: the finer level has the tiles it had, and the new one has fans drawn from it.
+  REQUIRE(set.chunks(fine).size() == keys.size());
+  for (const TerrainChunk& c : set.chunks(fine)) {
+    const u64* key = keys.find_value(place_of(c));
+    REQUIRE(key != nullptr);
+    REQUIRE(*key == c.key);
+  }
+  REQUIRE(set.find(2, 0, level, index));
+  bool fans = false;
+  for (const TerrainFanRest& f : set.chunks(level)[index].fans)
+    fans = fans || f.level == fine;
+  REQUIRE(fans);
+  CHECK(((moved >> fine) & 1u) == 1u);
 }
 
 TEST_CASE("world tiles: a slot holds a tile with a fan on every side") {
