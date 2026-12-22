@@ -349,10 +349,14 @@ void BodySystem::release(const Id128& id, sim::LeaveReason reason) {
   const u32* held = by_id_.find_value(id);
   if (held == nullptr) return;
   const u32 index = *held;
-  if (reason == sim::LeaveReason::Unloaded) {
-    remove_body(slots_[index]);
-  } else {
-    drop_body(slots_[index]);
+  // No `default`: a reason added later has to say here whether it wakes anything.
+  switch (reason) {
+    case sim::LeaveReason::Unloaded:
+      remove_body(slots_[index]);
+      break;
+    case sim::LeaveReason::Removed:
+      drop_body(slots_[index]);
+      break;
   }
   slots_[index] = Slot{};
   free_.push_back(index);
