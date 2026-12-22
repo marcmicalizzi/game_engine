@@ -613,11 +613,13 @@ Test Passed.
     Test-That 'and a tree with no gpu-labelled test has nothing to hold (T398)' { $c.Code -eq 0 -and $c.Out.Contains('is labelled gpu, so it has no chain to order') } { & $sawOrder $c }
 
     # ---- build.test_timeouts' refusals (cmake/CheckTestTimeouts.cmake, roadmap T324, T403), over the
-    # trees the order's cases write: the last test given is the subdirectory's.
+    # trees the order's cases write: the last test given is the subdirectory's. $registered: how many
+    # tests the configure says it registered, ENGINE_TEST_REGISTERED's value.
     $checkTimeouts = {
-      param([string[]]$tests)
+      param([string[]]$tests, [string]$registered)
       $tree = (& $checkOrder $tests).Tree
-      $out = @(& $Cmake "-DBUILD_DIR=$($tree -replace '\\', '/')" -P "$repo/cmake/CheckTestTimeouts.cmake" 2>&1 | ForEach-Object { "$_" })
+      $set = if ($registered) { "ENGINE_TEST_REGISTERED=$registered" } else { '--unset=ENGINE_TEST_REGISTERED' }
+      $out = @(& $Cmake -E env $set $Cmake "-DBUILD_DIR=$($tree -replace '\\', '/')" -P "$repo/cmake/CheckTestTimeouts.cmake" 2>&1 | ForEach-Object { "$_" })
       [pscustomobject]@{ Code = $LASTEXITCODE; Out = (($out -join ' ') -replace '\s+', ' '); Tree = $tree }
     }
     $bare = { param([string]$name) (& $listed $name 0 1500 @('unit')) -replace ' TIMEOUT "\d+"', '' }
@@ -631,6 +633,13 @@ Test Passed.
     Test-That 'and one whose TIMEOUT is 0 (T403)' { $c.Code -ne 0 -and $c.Out.Contains('in the CTest files: zero.') } { & $sawOrder $c }
     $c = & $checkTimeouts ($outside + (& $listed 'twin' 0 1500 @('unit')) + (& $bare 'twin'))
     Test-That 'and the second of two tests of one name, which CTest runs as its own (T403)' { $c.Code -ne 0 -and $c.Out.Contains('1 of 4 tests') -and $c.Out.Contains('in the CTest files: twin (2).') } { & $sawOrder $c }
+    # The count the finalize gives both checks, in the reader they share.
+    $three = $outside + (& $listed 'quick' 0 30 @('unit'))
+    $c = & $checkTimeouts $three '4'
+    Test-That 'and a tree whose files show fewer tests than the configure registered (T403)' { $c.Code -ne 0 -and $c.Out.Contains('add 3 tests and the configure registered 4') } { & $sawOrder $c }
+    $same = & $checkTimeouts $three '3'
+    $more = & $checkTimeouts $three '2'
+    Test-That 'but not one that shows as many, or one a deferred call added (T403)' { $same.Code -eq 0 -and $more.Code -eq 0 -and $more.Out.Contains('3 of 3 tests have a TIMEOUT') } { "$(& $sawOrder $same) / $(& $sawOrder $more)" }
   }
 
   # ---- -Whole: a whole test's seconds (roadmap T89)

@@ -1,7 +1,7 @@
 # What CTest will run in a configured tree, read in script mode (`cmake -P`) from the
 # CTestTestfile.cmake files the generator wrote, the ones CTest itself reads. For the checks that run
 # as tests of that tree (build.test_timeouts, build.chain_order): `ctest --show-only` there would
-# open the LastTest.log the run around them is still writing (roadmap T403;
+# open its own log in place of the one the run around them is still writing (roadmap T403;
 # docs/ci/test-timeouts.md, "The check"). It opens no device and starts nothing.
 
 # The commands CTest gives a CTestTestfile.cmake, here as functions that remember what they are told,
@@ -66,12 +66,18 @@ endfunction()
 function(add_subdirectory dir)
   subdirs("${dir}")
 endfunction()
+# CTest adds a directory's LABELS to its tests here. Not read: no directory of the tree has any, and
+# the finalize in EngineTesting.cmake goes by a test's own.
 function(set_directory_properties)
 endfunction()
 
 #   engine_read_ctest_files(<check> <build dir> <out>)
 # Sets <out> to the tree's tests, in the files' order; a tree with none stops the script in <check>'s
-# name. engine_ctest_property(<test> <property> <out>) is then a test's property, empty without one.
+# name, and so does one with fewer than ENGINE_TEST_REGISTERED, the count the finalize puts in the
+# checks' environment from CMake's own list of tests: a test this reader does not see is one no check
+# holds. More is right, since a deferred call may add tests after the finalize. Without the variable (a
+# script run by hand) nothing is compared.
+# engine_ctest_property(<test> <property> <out>) is then a test's property, empty without one.
 function(engine_read_ctest_files check build_dir out)
   if(NOT EXISTS "${build_dir}/CTestTestfile.cmake")
     message(FATAL_ERROR "${check}: ${build_dir}/CTestTestfile.cmake does not exist; configure first")
@@ -80,6 +86,12 @@ function(engine_read_ctest_files check build_dir out)
   get_property(_tests GLOBAL PROPERTY _CTEST_FILES_TESTS)
   if("${_tests}" STREQUAL "")
     message(FATAL_ERROR "${check}: the CTest files of ${build_dir} add no test")
+  endif()
+  list(LENGTH _tests _seen)
+  set(_registered "$ENV{ENGINE_TEST_REGISTERED}")
+  if(NOT "${_registered}" STREQUAL "" AND _seen LESS _registered)
+    message(FATAL_ERROR "${check}: the CTest files of ${build_dir} add ${_seen} tests and the configure "
+      "registered ${_registered}, so some are not seen here (cmake/ReadCTestFiles.cmake)")
   endif()
   set(${out} "${_tests}" PARENT_SCOPE)
 endfunction()

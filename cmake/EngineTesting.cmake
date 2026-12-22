@@ -228,9 +228,11 @@ function(_engine_finalize_tests)
   _engine_test_directories("${CMAKE_SOURCE_DIR}" _dirs)
   set(_gpu_tests "")
   set(_given 0)
+  set(_registered 0)
   foreach(_dir IN LISTS _dirs)
     get_property(_tests DIRECTORY "${_dir}" PROPERTY TESTS)
     foreach(_test IN LISTS _tests)
+      math(EXPR _registered "${_registered} + 1")
       get_property(_timeout TEST "${_test}" DIRECTORY "${_dir}" PROPERTY TIMEOUT)
       if("${_timeout}" STREQUAL "" OR "${_timeout}" STREQUAL "0")
         set_property(TEST "${_test}" DIRECTORY "${_dir}" PROPERTY TIMEOUT ${_engine_test_timeout_s})
@@ -254,6 +256,10 @@ function(_engine_finalize_tests)
     endforeach()
   endforeach()
   message(STATUS "Test timeouts: ${_given} tests with none of their own given ${_engine_test_timeout_s} s (T324)")
+  # How many tests the two checks below must find in the CTest files, at the least: counted from
+  # CMake's own properties, so a reader that loses some is refused (T403, ReadCTestFiles.cmake).
+  set_property(TEST build.test_timeouts build.chain_order DIRECTORY "${CMAKE_SOURCE_DIR}"
+    APPEND PROPERTY ENVIRONMENT "ENGINE_TEST_REGISTERED=${_registered}")
 
   # One item a test, or a group of the tests that share a resource lock other than a chain's; its
   # seconds the sum of what was measured, and none when nothing of it was.

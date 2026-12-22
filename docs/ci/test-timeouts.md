@@ -78,11 +78,18 @@ of 206 tests have a TIMEOUT; the shortest 30.0 s (platform.error_mode), the long
 
 **It starts no `ctest`** (T403, 2026-12-22, written and not yet run). Until then it read `ctest
 --show-only=json-v1`, which took it 1 to 32 s. It runs inside a CTest run of the same build directory,
-and CTest opens that directory's `LastTest.log` for a listing too, while the run is still writing it.
-No damaged log was seen. Now `cmake/ReadCTestFiles.cmake`, which `build.chain_order` shares, evaluates
+and CTest opens a log for a listing too: it writes `LastTest.log.tmp`, removing one that is there, and
+renames it to `LastTest.log` when it closes. The run around it is still writing a file of that name. No
+damaged log was seen on Windows; by CMake's source (3.28), a run on Linux would lose its log to the
+listing's. Now `cmake/ReadCTestFiles.cmake`, which `build.chain_order` shares, evaluates
 the files as CTest does: subdirectories, included scripts, a property for every test of its name.
-The seconds print as the files hold them, `30 s` and not `30.0 s`. `tools.test_costs` holds each
-refusal over fixtures.
+The seconds print as the files hold them, `30 s` and not `30.0 s`.
+
+**It cannot pass by seeing less.** The finalize counts the tests of every directory from CMake's own
+list and gives both checks the number (`ENGINE_TEST_REGISTERED`, in their environment). Files that show
+fewer fail: `add <n> tests and the configure registered <m>`. More is right, since
+`tools.gate_scenarios` is registered after the count. Run by hand, without the variable, a check compares
+nothing. `tools.test_costs` holds each refusal over fixtures.
 
 **The demonstration** that settled the default (2026-12-09, a scratch project, never the tree):
 `DART_TESTING_TIMEOUT` set to 5 before `include(CTest)`, and three tests, one with `TIMEOUT 5`, one
