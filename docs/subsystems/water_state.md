@@ -698,7 +698,9 @@ what does not fit refused. **The two landings** are held side by side in one: th
 settled in a strip with the drop's wall behind the foot, over 0.6 m of tailwater and over a bare
 floor, the balance held within 1 % of the jet's force in both, the water behind the foot within 2 %
 of the balance's 0.518 m in the pool, and on the floor under 0.6 of the toe's force and half its
-speed. The case prints both, and a toe's branch (W377) turns the floor's half round.
+speed. Measured at 0.125 m cells: 0.517 m behind the foot in the pool; on the floor 0.094 m behind
+it and a run-out 0.206 m deep at 1.46 m/s, 0.516 of the toe's force. The case prints both, and a
+toe's branch (W377) turns the floor's half round.
 
 **The cases** (`tests/fall_link_tests.cpp`, eleven, first run 2026-12-17; each bound's derivation is beside
 it): the table's first water, ticks and shares; a rate changed in flight and a rate of 0, every tick

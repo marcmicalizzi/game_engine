@@ -40,14 +40,14 @@ constexpr u32 k_pool = 24;   // 6 m
 // the 86th tick after it.
 constexpr u32 k_delay_ticks = 86;
 
-DomainDesc area(u32 nx, u32 ny, i32 cx, i32 cz, f64 depth) {
+DomainDesc area(u32 nx, u32 ny, i32 cx, f64 depth) {
   DomainDesc d;
   d.name = "fall";
   d.live = true;
   d.grid.nx = nx;
   d.grid.ny = ny;
   d.grid.cell_m = 0.25f;
-  d.grid.origin = WorldPos{cx * 0.25, 0.0, cz * 0.25};
+  d.grid.origin = WorldPos{cx * 0.25, 0.0, 0.0};
   d.manning = 0.03;
   d.bed_m.assign(nx * ny, 0.0);
   d.depth_m.assign(nx * ny, depth);
@@ -63,14 +63,14 @@ struct Ends {
   DomainDesc lower;
 };
 
-Ends raw_ends(i32 cz) {
+Ends raw_ends() {
   Ends e;
-  e.upper = area(k_reach, k_across, 0, cz, 0.35);
+  e.upper = area(k_reach, k_across, 0, 0.35);
   e.upper.hu_m2s.assign(k_reach * k_across, k_q / k_width);
   e.upper.edges.west = Edge::flux;
   e.upper.edges.east = Edge::critical;
   e.upper.edge_discharge_m3s[0] = k_q;
-  e.lower = area(k_pool, k_across, static_cast<i32>(k_reach), cz, 1.5);
+  e.lower = area(k_pool, k_across, static_cast<i32>(k_reach), 1.5);
   e.lower.edges.east = Edge::stage;
   e.lower.edge_level_m[1] = 1.5;
   return e;
@@ -141,11 +141,10 @@ struct Rig {
 // The two areas after 40 s of the fall between them, which is over eight of the reach's relaxation
 // times (its 8 m^3 behind a critical outlet, S / 1.5 Q = 5 s): the steady state the cases use as
 // the baked answer, so a live end stands where the baked one did. Made once.
-const Ends& settled(i32 cz) {
-  static std::array<std::unique_ptr<Ends>, 2> made;
-  std::unique_ptr<Ends>& slot = made[cz == 0 ? 0 : 1];
+const Ends& settled() {
+  static std::unique_ptr<Ends> slot;
   if (slot == nullptr) {
-    auto ends = std::make_unique<Ends>(raw_ends(cz));
+    auto ends = std::make_unique<Ends>(raw_ends());
     Rig rig(*ends);
     rig.run(2400, true, true);
     const auto take = [](const TiledArea& from, DomainDesc& to) {
@@ -186,7 +185,7 @@ void check_accounts(const Rig& rig) {
 }  // namespace
 
 TEST_CASE("water_live: fall ends: both asleep is the baked answer, and the link rests") {
-  Rig rig(raw_ends(0));
+  Rig rig(raw_ends());
   rig.run(200, false, false);
   CHECK_FALSE(rig.fall.running());
   CHECK(rig.fall.link().in_flight() == 0u);
@@ -197,7 +196,7 @@ TEST_CASE("water_live: fall ends: both asleep is the baked answer, and the link 
 }
 
 TEST_CASE("water_live: fall ends: a foot awake under a sleeping lip is fed the solved discharge") {
-  Rig rig(raw_ends(0));
+  Rig rig(raw_ends());
   rig.run(300, false, true);
   CHECK(rig.fall.running());
   CHECK_FALSE(rig.fall.lip_awake());
@@ -218,7 +217,7 @@ TEST_CASE("water_live: fall ends: a live lip over a sleeping foot counts, and wa
   // water is stood over the reach: its lip passes at least the critical discharge of that depth,
   // over 0.9 m^2/s, 0.6 more than the baked, whose wave over the pool is 0.15 m; the foot wakes by
   // need, at a check's tick plus the period, no sooner than the fall's delay after the surge.
-  Rig rig(settled(0));
+  Rig rig(settled());
   rig.run(300, true, false);
   CHECK(rig.fall.lip_awake());
   CHECK_FALSE(rig.fall.foot_awake());
@@ -249,7 +248,7 @@ TEST_CASE("water_live: fall ends: a live lip over a sleeping foot counts, and wa
 }
 
 TEST_CASE("water_live: fall ends: both awake carries the lip's own water a delay later") {
-  Rig rig(settled(0));
+  Rig rig(settled());
   rig.run(1, true, true);
   rig.raise_reach(0.4);
   // What lands over ticks [n + delay] is what the lip let out up to n, whichever tick it is read
@@ -271,7 +270,7 @@ TEST_CASE("water_live: fall ends: both awake carries the lip's own water a delay
 }
 
 TEST_CASE("water_live: fall ends: a retired lip drains its live water within one delay") {
-  Rig rig(settled(0));
+  Rig rig(settled());
   rig.run(1, true, true);
   rig.raise_reach(0.4);
   rig.run(60, true, true);
@@ -303,7 +302,7 @@ TEST_CASE("water_live: fall ends: a retired lip drains its live water within one
 }
 
 TEST_CASE("water_live: fall ends: a save drops the water in the air and counts it") {
-  Rig rig(settled(0));
+  Rig rig(settled());
   rig.run(100, true, true);
   const f64 held = rig.fall.link().store_m3();
   CHECK(held > 0.0);
@@ -320,7 +319,7 @@ TEST_CASE("water_live: fall ends: a save drops the water in the air and counts i
 }
 
 TEST_CASE("water_live: fall ends: a world rate of 0 lands nothing and moves nothing") {
-  Rig rig(settled(0));
+  Rig rig(settled());
   rig.run(40, true, true);
   const water_state::FallLinkLedger before = rig.fall.link().ledger();
   const f64 held = rig.fall.link().store_m3();
@@ -340,7 +339,7 @@ TEST_CASE("water_live: fall ends: the ring, its ledger and a save do not know th
   std::array<water_state::FallLinkLedger, 4> ledger{};
   std::array<f64, 4> saved{};
   for (u32 p = 0; p < 4; ++p) {
-    Rig rig(settled(0));
+    Rig rig(settled());
     rig.run(1, true, true);
     rig.raise_reach(0.2);
     for (u32 k = 0; k < 6; ++k)
@@ -358,7 +357,7 @@ TEST_CASE("water_live: fall ends: the ring, its ledger and a save do not know th
     CHECK(saved[p] == saved[0]);
   }
   // Swapped while water is in the air over a sleeping foot, nothing in the air changes.
-  Rig rig(settled(0));
+  Rig rig(settled());
   rig.run(50, true, false);
   const f64 held = rig.fall.link().store_m3();
   rig.run(1, true, false, SleepingEnd::both_awake, 0.0);
@@ -368,7 +367,7 @@ TEST_CASE("water_live: fall ends: the ring, its ledger and a save do not know th
 
 TEST_CASE("water_live: fall ends: the other two policies") {
   SUBCASE("wake_both: each end wakes the other, and the foot stays while the lip does") {
-    Rig rig(settled(0));
+    Rig rig(settled());
     rig.run(1, true, false, SleepingEnd::wake_both);
     CHECK(rig.fall.foot_awake());  // the same tick, before either stepped
     CHECK(rig.fall.account().landed_asleep_m3 == 0.0);
@@ -377,13 +376,13 @@ TEST_CASE("water_live: fall ends: the other two policies") {
     rig.run(2, false, false, SleepingEnd::wake_both);
     CHECK_FALSE(rig.fall.lip_awake());  // retired by its own rule, not held by the foot
     check_accounts(rig);
-    Rig below(settled(0));
+    Rig below(settled());
     below.run(1, false, true, SleepingEnd::wake_both);
     CHECK(below.fall.lip_awake());
     CHECK(below.upper.woken_by(0) == TileWake::need);
   }
   SUBCASE("both_awake: over a sleeping foot the fall is the baked one") {
-    Rig rig(settled(0));
+    Rig rig(settled());
     rig.run(1, true, false, SleepingEnd::both_awake);
     rig.raise_reach(0.4);
     rig.run(300, true, false, SleepingEnd::both_awake);
@@ -408,14 +407,21 @@ TEST_CASE("water_live: fall ends: a lip over two tiles counts each cell once") {
   // reach is uniform across the flow, so the two tiles' lips are the one tile's halves. The bound:
   // the two rigs' sub-steps may differ in length where a tile's ghosts are faster, and the lip's
   // sum then by the step's own error, which the settled flow makes small: a thousandth.
-  Rig whole(settled(0));
-  Rig cut(settled(58));
+  // Both start from the one tile's settled flow and run one second. The reach's other end is a flux
+  // edge, whose discharge a tile's grid still spreads over its halo's end cell too (water-tiles.md,
+  // "What one kind a side gets wrong"), so the cut reach is fed 6 parts in 7 and would settle to
+  // that; the news of it, at u + c = 2.8 m/s over 8 m, is 5 m from the lip when the case ends.
+  Ends moved = settled();
+  moved.upper.grid.origin.z = 58 * 0.25;
+  moved.lower.grid.origin.z = 58 * 0.25;
+  Rig whole(settled());
+  Rig cut(moved);
   REQUIRE(whole.upper.tile_count() == 1u);
   REQUIRE(cut.upper.tile_count() == 2u);
   f64 one = 0.0;
   f64 low = 0.0;
   f64 high = 0.0;
-  for (u32 k = 0; k < 120; ++k) {
+  for (u32 k = 0; k < 60; ++k) {
     whole.run(1, true, true);
     cut.run(1, true, true);
     one += whole.upper.lip_out_m3(0, water_live::k_edge_east);
@@ -431,7 +437,7 @@ TEST_CASE("water_live: fall ends: a lip over two tiles counts each cell once") {
 TEST_CASE("water_live: fall ends: what is no fall is refused with a sentence") {
   TiledArea upper;
   TiledArea lower;
-  const Ends ends = raw_ends(0);
+  const Ends ends = raw_ends();
   std::string error;
   REQUIRE(upper.create(ends.upper, {}, &error));
   REQUIRE(lower.create(ends.lower, {}, &error));
