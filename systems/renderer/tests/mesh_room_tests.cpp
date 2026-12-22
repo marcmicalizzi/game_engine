@@ -619,7 +619,9 @@ TEST_CASE("mesh room: a terrain slot given back before a frame leaves none of it
 }
 
 // The scene's own list, read as the frame would take it: a larger mesh admitted and retired, and
-// another in its place, hand over what the other alone hands over.
+// another in its place, hand over what the other alone hands over. The list and not a picture: a
+// device that carries copies out as they were recorded draws the right one with the stale copies
+// still in it. A tile's slot is held the same way in terrain_tiles_gpu_tests.cpp.
 TEST_CASE("mesh room: what a frame is handed after a mesh came and went is the next mesh's alone") {
   Gpu gpu;
   if (!gpu.ok) {
@@ -659,107 +661,6 @@ TEST_CASE("mesh room: what a frame is handed after a mesh came and went is the n
     CHECK(stream == stream_of(alone.scene, b.geometry[i].dst));
     CHECK(a.geometry[i].region.dst_offset == b.geometry[i].region.dst_offset);
     CHECK(a.geometry[i].region.size == b.geometry[i].region.size);
-  }
-}
-
-// The picture, with the two meshes' copies out of different buffers both ways round: the retired
-// mesh's from the staging ring and the next one's from a buffer of its own, and the reverse. **A
-// device that carries copies out as they were recorded draws this right without the drop**; the
-// case above is what fails without it on every device, and this one is what a device that does
-// otherwise would show. Rasterized on every tier the renderer runs on, traced where there are
-// cluster acceleration structures, which read two streams the rasterizers do not.
-TEST_CASE("mesh room: a mesh drawn where another came and went between frames is itself") {
-  Gpu gpu;
-  if (!gpu.ok) {
-    MESSAGE("renderer unavailable here: " << gpu.why);
-    return;
-  }
-  struct Restore {
-    ~Restore() { (void)tunables::apply_overrides("renderer.terrain.staging_mib=32"); }
-  } restore;
-  test::TempDir tmp{"engine_renderer_mesh_room_reused"};
-  RenderSettings traced;
-  traced.raster = RasterMode::RayTrace;
-  traced.shadows = ShadowMode::RayTraced;
-  traced.shadow_casters = true;
-  traced.occlusion = false;
-  const u32 one[1] = {0};
-  for (u32 leg = 0; leg < 4; ++leg) {
-    const bool trace = leg >= 2;
-    const bool first_in_ring = leg % 2 == 0;
-    if (trace && !gpu.traces()) {
-      MESSAGE(gpu.device.adapter().name
-              << " has no cluster acceleration structures: the traced half not run");
-      break;
-    }
-    CAPTURE(trace);
-    CAPTURE(first_in_ring);
-    const RenderSettings settings = trace ? traced : plain();
-    REQUIRE(tunables::apply_overrides("renderer.terrain.staging_mib=32"));
-    Rig alone;
-    REQUIRE_MESSAGE(alone.build(gpu.device, describe(tmp, false), settings, true), alone.error);
-    PlacementMeshData first;
-    PlacementMeshData second;
-    const u32 first_grid = first_in_ring ? 3 * k_grid : 4 * k_grid;
-    const u32 second_grid = first_in_ring ? 4 * k_grid : k_grid;
-    REQUIRE_MESSAGE(load_rock(alone, 1, first_grid, first), alone.error);
-    REQUIRE_MESSAGE(load_rock(alone, 0, second_grid, second), alone.error);
-    const u32 slot = alone.scene.mesh_room().first_mesh;
-    REQUIRE_MESSAGE(alone.renderer.admit_mesh(slot, second, &alone.error), alone.error);
-    const u64 second_bytes = alone.scene.mesh_use().staged_bytes;
-    REQUIRE_MESSAGE(alone.renderer.admit_mesh(slot + 1, first, &alone.error), alone.error);
-    const u64 first_bytes = alone.scene.mesh_use().staged_bytes - second_bytes;
-    alone.slot_of_tile[0] = 0;
-    REQUIRE_MESSAGE(alone.hand_over(one), alone.error);
-    CapturedFrame want;
-    REQUIRE_MESSAGE(alone.shoot(want), alone.error);
-
-    // A ring of one MiB, filled by meshes nothing draws until it has room for the first mesh and
-    // not the second after it (the second is the larger), or for the second and not the first (the
-    // fillers are the second itself, so what they leave holds one more).
-    REQUIRE(first_bytes > 0);
-    REQUIRE((first_in_ring ? second_bytes > first_bytes : second_bytes < first_bytes));
-    REQUIRE(tunables::apply_overrides("renderer.terrain.staging_mib=1"));
-    Rig walked;
-    REQUIRE_MESSAGE(walked.build(gpu.device, describe(tmp, false), settings, true), walked.error);
-    const u64 ring = walked.scene.terrain_staging_bytes();
-    REQUIRE(ring == 1024 * 1024);
-    REQUIRE(ring >= first_bytes);
-    const PlacementMeshData& filler = first_in_ring ? first : second;
-    const u64 room_for = first_in_ring ? 2 * first_bytes : first_bytes;
-    u32 fillers = 0;
-    while (ring - walked.scene.mesh_use().staged_bytes >= room_for) {
-      ++fillers;
-      REQUIRE_MESSAGE(walked.renderer.admit_mesh(slot + fillers, filler, &walked.error),
-                      walked.error);
-      REQUIRE(walked.scene.terrain_staging_overflows() == 0);
-    }
-    REQUIRE_MESSAGE(walked.renderer.admit_mesh(slot, first, &walked.error), walked.error);
-    REQUIRE(walked.scene.terrain_staging_overflows() == (first_in_ring ? 0u : 1u));
-    REQUIRE_MESSAGE(walked.renderer.retire_mesh(slot, &walked.error), walked.error);
-    REQUIRE_MESSAGE(walked.renderer.admit_mesh(slot, second, &walked.error), walked.error);
-    REQUIRE(walked.scene.terrain_staging_overflows() == 1u);  // one of the two, whichever way round
-    walked.slot_of_tile[0] = 0;
-    REQUIRE_MESSAGE(walked.hand_over(one), walked.error);
-    CapturedFrame got;
-    REQUIRE_MESSAGE(walked.shoot(got), walked.error);
-    const Difference d = compare(want, alone, got, walked);
-    MESSAGE("came and went (" << first_bytes << " bytes, then " << second_bytes << ", " << fillers
-                              << " fillers): " << d.depth << " depths, " << d.color << " colours, "
-                              << d.ids << " ids over " << d.rock_pixels << " rock pixels");
-    CHECK(d.rock_pixels > 500);
-    CHECK(d.depth == 0);
-    CHECK(d.color == 0);
-    CHECK(d.ids == 0);
-    // The retired mesh in the same place is another picture, so a stale stream would be seen.
-    alone.slot_of_tile[0] = 1;
-    REQUIRE_MESSAGE(alone.hand_over(one), alone.error);
-    CapturedFrame other;
-    REQUIRE_MESSAGE(alone.shoot(other), alone.error);
-    u32 apart = 0;
-    for (u32 p = 0; p < k_width * k_height; ++p)
-      apart += want.depth[p] != other.depth[p] ? 1u : 0u;
-    CHECK(apart > 500);
   }
 }
 
