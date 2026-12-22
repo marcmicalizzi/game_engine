@@ -790,11 +790,6 @@ bool rename_former_fields(const TypeRef& type, JsonValue& value, ReadContext& ct
 
 namespace {
 
-// How deep a type's structs are followed: a schema's types may name themselves through an array
-// (a tree of nodes), and the JSON walked is bounded by its own reader's depth, so this only stops
-// `has_path_fields`, which walks types and no value.
-constexpr u32 k_path_type_depth = 32;
-
 void visit_struct_paths(const TypeInfo& type, const JsonValue& object, std::string& where,
                         PathVisitor visitor);
 
@@ -862,25 +857,38 @@ void visit_field_paths(const FieldInfo& field, const JsonValue& value, std::stri
   where.resize(base);
 }
 
-// Whether a value of `type` can hold a path at all, so a member that cannot is never looked up.
-bool may_hold_paths(const TypeRef& type, bool marked, u32 depth) noexcept;
+// The structs being asked about, innermost first. A schema's types may name themselves through an
+// array (a tree of nodes): one met again inside itself adds no field its first asking does not
+// read, so the question stops there. A bound on the depth would end too, but only after 2^depth
+// steps for a type with two fields of its own type.
+struct AskedType {
+  const TypeInfo* type;
+  const AskedType* outer;
+};
 
-bool struct_may_hold_paths(const TypeInfo& type, u32 depth) noexcept {
-  if (type.kind != Kind::Struct || depth > k_path_type_depth) return false;
+// Whether a value of `type` can hold a path at all, so a member that cannot is never looked up.
+bool may_hold_paths(const TypeRef& type, bool marked, const AskedType* outer) noexcept;
+
+bool struct_may_hold_paths(const TypeInfo& type, const AskedType* outer) noexcept {
+  if (type.kind != Kind::Struct) return false;
+  for (const AskedType* asked = outer; asked != nullptr; asked = asked->outer) {
+    if (asked->type == &type) return false;
+  }
+  const AskedType here{&type, outer};
   for (const FieldInfo& f : type.fields) {
-    if (may_hold_paths(f.type, (f.flags & FieldFlag::path) != 0, depth)) return true;
+    if (may_hold_paths(f.type, (f.flags & FieldFlag::path) != 0, &here)) return true;
   }
   return false;
 }
 
-bool may_hold_paths(const TypeRef& type, bool marked, u32 depth) noexcept {
+bool may_hold_paths(const TypeRef& type, bool marked, const AskedType* outer) noexcept {
   switch (type.kind) {
     case Kind::String: return marked;
-    case Kind::Struct: return struct_may_hold_paths(*type.type, depth + 1);
+    case Kind::Struct: return struct_may_hold_paths(*type.type, outer);
     case Kind::Optional:
     case Kind::Array:
     case Kind::FixedArray:
-    case Kind::Map: return may_hold_paths(*type.element, marked, depth);
+    case Kind::Map: return may_hold_paths(*type.element, marked, outer);
     default: return false;
   }
 }
@@ -891,7 +899,7 @@ void visit_struct_paths(const TypeInfo& type, const JsonValue& object, std::stri
   for (const FieldInfo& f : type.fields) {
     const bool marked = (f.flags & FieldFlag::path) != 0;
     // Most fields are numbers: only one that is marked, or leads to a struct, is looked up.
-    if (!marked && !may_hold_paths(f.type, false, 0)) continue;
+    if (!marked && !may_hold_paths(f.type, false, nullptr)) continue;
     const JsonValue* value = object.find(f.name);
     if (value == nullptr) {
       for (const FieldAlias& a : type.field_aliases) {
@@ -920,7 +928,7 @@ void visit_path_field(const TypeInfo& type, std::string_view field, const JsonVa
   visit_field_paths(*f, value, where, visitor);
 }
 
-bool has_path_fields(const TypeInfo& type) noexcept { return struct_may_hold_paths(type, 0); }
+bool has_path_fields(const TypeInfo& type) noexcept { return struct_may_hold_paths(type, nullptr); }
 
 // --- migrations -------------------------------------------------------------------------------
 

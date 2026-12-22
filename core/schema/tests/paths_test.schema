@@ -20,6 +20,13 @@ struct Part @version(1) {
   parts: Part[]
 }
 
+/// A type that names itself twice and holds no path: asked whether it can, the answer comes at once.
+struct Fork @version(1) {
+  name: string
+  left: Fork[]
+  right: Fork[]
+}
+
 /// Every shape `@path` sits on, beside fields that look like files and are not.
 struct Prop @version(1) @kind(record) {
   /// Not a path, whatever it holds.

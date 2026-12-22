@@ -1506,9 +1506,9 @@ TEST_CASE("ledger: a host that cannot see a subject's file says so, and never ca
 
 // Root names are portable and their places are not (protocol.md, "Which strings are files"): two
 // hosts may both have roots named `tests` and `content` and still not admit the same files. The
-// item records the stored spellings of the files its raise read as files, so a host that cannot
-// admit one of them says it cannot compare and refuses a person's close, whatever names its roots
-// have; and one that lacks a root by name says so too. The document is `w/world`; the file its
+// record's type says which of its strings are files, so a host that cannot admit one of them says
+// it cannot compare and refuses a person's close, whatever names its roots have; and one that lacks
+// a root by name says so too. The document is `w/world`; the file its
 // record names, `../../c/rock.png`, is under A's `content` and under neither of B's roots.
 TEST_CASE(
     "ledger: two hosts with the same root names in different places compare only what both read") {

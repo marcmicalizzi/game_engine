@@ -50,6 +50,9 @@ TEST_CASE("schema: @path reaches the field's descriptor as a flag") {
   CHECK(has_path_fields(type_of<Nested>()));  // only through the struct it holds
   CHECK(has_path_fields(type_of<Part>()));    // a type that names itself ends
   CHECK_FALSE(has_path_fields(type_of<Pathless>()));
+  // Two fields of its own type and no path: a walk stopped by its depth alone would double at every
+  // level and not come back.
+  CHECK_FALSE(has_path_fields(type_of<Fork>()));
   CHECK_FALSE(has_path_fields(type_of<engine::schema_test::Everything>()));
   // An enum has no fields.
   CHECK_FALSE(has_path_fields(type_of<engine::schema_test::Color>()));
