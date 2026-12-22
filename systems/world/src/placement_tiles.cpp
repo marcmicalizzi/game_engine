@@ -679,7 +679,6 @@ bool PlacementTiles::generate(TileCoord tile, u8 ring, u32 entries, bool for_que
       instance.origin = p.position;
       instance.handoff = p.handoff;  // the near and far forms' hand-off (G136)
       instance.lift = p.lift;        // its base on ground past its tilt cap (G301)
-      instance.tint = p.tint;        // R261: an authored instance's, in every ring's form
       instance.grounded = true;
       // Seated by its footprint (G201 stage 2): a resident mesh with a seat, on the scene's ground,
       // by the function the load seats a whole read's with, so the two place it alike. By the
@@ -692,6 +691,9 @@ bool PlacementTiles::generate(TileCoord tile, u8 ring, u32 entries, bool for_que
       // (renderer.md, "Streamed trees sway").
       if (entry.source->motion_key_base != renderer::k_motion_key_load && p.id != 0)
         instance.motion_key = entry.source->motion_key_base + (p.id - 1);
+      // Its instance's tint, by the same id (R261): only a tinted scene's `authored` entry has any.
+      if (p.id != 0 && p.id <= entry.source->tints.size())
+        instance.tint = entry.source->tints[p.id - 1];
       // What it was picked from, kept beside it (G202): a drawn one's source mesh, or the whole of
       // one its ring draws as nothing, so a ring change of forms alone rewrites it in place.
       if (form != renderer::k_no_ring_form) {

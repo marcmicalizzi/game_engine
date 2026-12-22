@@ -1418,19 +1418,14 @@ struct AuthoredInstance {
 /// A streamed world's authored set: the scene file's own `instances` as the `authored` placement
 /// generator's parameters (docs/subsystems/authored.md). The scene reader writes it when the world
 /// streams the instances a tile at a time (renderer.md, "Authored instances per tile"); nothing in a
-/// scene file spells it. Every instance is filed under the tile its origin is on. Version 2 (R261):
-/// `tints`.
-struct AuthoredSet @version(2) @additive(2) {
+/// scene file spells it. Every instance is filed under the tile its origin is on.
+struct AuthoredSet @version(1) {
   /// The world's tile edge, metres, which the set's tiles are on.
   tile_size: f32 = 32
   /// Per form set: the resident mesh each ring draws, innermost first (an index into the entry's
   /// resident meshes); a ring past the last draws the last.
   forms: AuthoredForms[]
   instances: AuthoredInstance[]
-  /// Each instance's tint (`Instance.tint`) as the renderer's record carries it, 0 for none, in the
-  /// order of `instances`; empty where no instance of the scene has one, so a scene with none
-  /// carries nothing.
-  tints: u32[] @since(2)
 }
 /// One key of a wind's track (`Wind.track`): the wind at an hour of the track's period.
 struct WindKey @version(1) {

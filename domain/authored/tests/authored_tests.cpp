@@ -187,39 +187,6 @@ TEST_CASE("authored: a set the world cannot hold is refused with a sentence") {
     CHECK_FALSE(open_set(set, o, error));
     CHECK_MESSAGE(error.find("no tile reaches") != std::string::npos, error);
   }
-  {
-    scene::AuthoredSet set = fixture();
-    set.tints = {0u, 0x00ff0000u};  // R261: two for five instances
-    Opened o;
-    CHECK_FALSE(open_set(set, o, error));
-    CHECK_MESSAGE(error.find("2 tints for 5 instances") != std::string::npos, error);
-  }
-}
-
-// **An instance's tint goes to its tile** (R261; renderer.md, "An instance's tint"): the set's
-// `tints`, beside its instances, is the placement's in every ring's form, through the set's JSON as
-// the reader hands it. A set with none, which is every scene that declares none, writes no entry
-// and tints nothing.
-TEST_CASE("authored: a placement carries its instance's tint in every ring") {
-  scene::AuthoredSet set = fixture();
-  set.tints = {0x11220033u, 0u, 0u, 0xffff00ffu, 0u};  // ids 4, 2, 1, 3, 5
-  Opened o;
-  std::string error;
-  REQUIRE_MESSAGE(open_set(set, o, error), error);
-  Opened none;
-  REQUIRE_MESSAGE(open_set(fixture(), none, error), error);
-  for (const u8 ring : {u8{0}, u8{1}, u8{2}, u8{5}}) {
-    CAPTURE(static_cast<u32>(ring));
-    const Vector<scene_gen::Placement> home = tile_of(o, scene_gen::TileCoord{0, 0}, ring);
-    REQUIRE(home.size() == 2);
-    CHECK(home[0].id == 1);
-    CHECK(home[0].tint == 0u);
-    CHECK(home[1].id == 4);
-    CHECK(home[1].tint == 0x11220033u);
-    CHECK(tile_of(o, scene_gen::TileCoord{-1, -2}, ring)[0].tint == 0xffff00ffu);
-    for (const scene_gen::Placement& p : tile_of(none, scene_gen::TileCoord{0, 0}, ring))
-      CHECK(p.tint == 0u);
-  }
 }
 
 // **An instance's declared body goes to its tile** (W206; scene_collision.md, "How an instance

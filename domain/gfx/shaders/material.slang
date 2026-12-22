@@ -1039,7 +1039,7 @@ ResolveMaterial tinted_material_of(SceneGeometry geo, InstanceDesc instance, uin
   material.albedo.rgb *= root * root;
 #ifdef MATERIAL_STOCHASTIC
   // The means are the square roots of the mean colour, factor included
-  // (gfx::pack_stochastic_means), so they scale by the tint's root; the top byte is the roughness's.
+  // (gfx::pack_stochastic_means), so they scale by the tint's root; the top byte is a roughness.
   if (material_stochastic(material)) {
     const uint w = asuint(material.uv_offset.z);
     const uint3 mean = uint3(

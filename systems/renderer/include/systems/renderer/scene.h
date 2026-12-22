@@ -506,6 +506,10 @@ struct StreamedPlacements {
   // place in the file's own list plus one), the loaded index of id 1: a placement of id `n` is
   // given `motion_key = motion_key_base + n - 1`, the key the whole read gives it. `~0u`: none.
   u32 motion_key_base = ~0u;
+  // **Its instances' tints** (R261; renderer.md, "An instance's tint"), by the same ids: a
+  // placement of id `n` is given `SceneInstance::tint = tints[n - 1]`. The `authored` entry's in a
+  // scene that is `tinted`, one code an instance of the file's list; empty in every other.
+  Vector<u32> tints;
   // **Its placements are seated already** (G201 stage 2; renderer.md, "A tree seated by its
   // footprint"): the `authored` entry's, which the load seated, the instances standing on the
   // ground among them, before it handed them on. Every other entry's placements stand on the ground

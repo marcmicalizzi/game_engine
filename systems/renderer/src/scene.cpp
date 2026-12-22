@@ -1595,8 +1595,6 @@ bool expand_placements(const scene::Scene& file, const std::string& path, const 
       instance.origin = p.position;
       instance.handoff = p.handoff;  // the near and far forms' hand-off (G136)
       instance.lift = p.lift;        // its base on ground past its tilt cap (G301)
-      instance.tint = p.tint;        // R261
-      out.tinted = out.tinted || p.tint != 0;
       // A generator's placement stands on `context.ground`: the load seats it (G201 stage 2).
       instance.grounded = true;
       out.instances.push_back(instance);
@@ -2287,7 +2285,7 @@ bool stream_authored(SceneDesc& resolved, Vector<SourceMesh>& sources,
   Vector<std::pair<u64, u64>> tile_pairs;  // (tile key, pairs), sorted afterwards
   tile_pairs.reserve(taken);
   set.instances.reserve(taken);
-  if (resolved.tinted) set.tints.reserve(taken);  // R261: beside the instances, or not at all
+  Vector<u32> tints(resolved.tinted ? count : 0u, 0u);  // R261: by id, or none at all
   // The whole read's index to the loaded one (`SceneData::loaded_of_read`), the tail's none.
   out.loaded_of_read.assign(resolved.instances.size(), k_not_loaded);
   for (u32 i = 0; i < resolved.instances.size(); ++i) {
@@ -2312,7 +2310,7 @@ bool stream_authored(SceneDesc& resolved, Vector<SourceMesh>& sources,
     a.id = i - first + 1;
     set.instances.push_back(a);
     if (!check_instance_tint(resolved.tinted, instance, &error)) return false;
-    if (resolved.tinted) set.tints.push_back(instance.tint);
+    if (resolved.tinted) tints[i - first] = instance.tint;
     const u64 pairs = dags[instance.mesh].mesh.clusters.size();
     stats.whole_pairs += pairs;
     const i64 tx = static_cast<i64>(std::floor(a.translation.x / static_cast<f64>(tile)));
@@ -2346,7 +2344,8 @@ bool stream_authored(SceneDesc& resolved, Vector<SourceMesh>& sources,
     for (u32 i = 0; i < count; ++i) {
       if (take[i] == 0) continue;
       const SceneInstance& instance = resolved.instances[first + i];
-      far.push_back(FarForestInstance{instance.mesh, instance.transform, instance.origin});
+      far.push_back(
+          FarForestInstance{instance.mesh, instance.transform, instance.origin, instance.tint});
     }
     Vector<FarForestFit> far_fits(meshes);
     for (u32 m = 0; m < meshes; ++m)
@@ -2387,6 +2386,7 @@ bool stream_authored(SceneDesc& resolved, Vector<SourceMesh>& sources,
   entry.where = (resolved.name.empty() ? std::string("scene") : resolved.name) + ": instances";
   entry.meshes = std::move(resident);
   entry.motion_key_base = first;  // id n is instance first + n - 1 of the whole read
+  entry.tints = std::move(tints);
   entry.seated = true;     // the load seated every grounded one before handing it on (G201 stage 2)
   entry.own_forms = true;  // its meshes are its rings' forms already (G197: no table of them)
   entry.tile_instances = std::move(tile_instances);

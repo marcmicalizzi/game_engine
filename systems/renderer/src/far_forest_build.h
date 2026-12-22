@@ -30,6 +30,7 @@ struct FarForestInstance {
   u32 mesh = 0;
   Transform3 transform;
   WorldPos origin{};
+  u32 tint = 0;  // `SceneInstance::tint` (R261): its material's factor in the tile is the product
 };
 
 // A mesh's fit as the load computes it (`fit_parts`): the uniform scale and the point that goes to

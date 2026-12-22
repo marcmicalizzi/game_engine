@@ -72,11 +72,6 @@ bool open(const JsonValue& params, const scene_gen::Context& context, void** sta
     if (set.forms[f].rings.empty()) return fail("form set " + std::to_string(f) + " has no ring");
     entry->rings = std::max(entry->rings, static_cast<u32>(set.forms[f].rings.size()));
   }
-  // R261: one an instance, or none at all; a shorter list would tint the wrong ones.
-  if (!set.tints.empty() && set.tints.size() != set.instances.size()) {
-    return fail("the authored set has " + std::to_string(set.tints.size()) + " tints for " +
-                std::to_string(set.instances.size()) + " instances");
-  }
   struct Filed {
     u64 key;
     u32 id;
@@ -126,7 +121,6 @@ scene_gen::Placement placement_of(const Entry& entry, u32 index, u8 ring) noexce
   p.mesh = rings[ring < rings.size() ? ring : rings.size() - 1];
   p.id = instance.id;
   p.collider = static_cast<u16>(instance.collision);  // the reader numbers it in two bytes (W206)
-  if (!entry.set.tints.empty()) p.tint = entry.set.tints[index];  // R261
   return p;
 }
 

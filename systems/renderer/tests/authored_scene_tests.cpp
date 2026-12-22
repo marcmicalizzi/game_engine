@@ -327,13 +327,14 @@ TEST_CASE("authored scene: a streamed world's own instances become the generator
   u32 boxed = 0;  // placements carrying the first oak's declared box to their tile (W206)
   CHECK(streamed.data.colliders.size() == 1);
   // The first oak's tint (R261): the scene's flag either way, the loaded record's word read whole,
-  // and one entry an instance in the set.
+  // and streamed, the entry's list by the ids its placements carry in every ring, which is what the
+  // world's consumer reads (scene_order_tests.cpp in systems/world).
   u32 tinted = 0;
   CHECK(whole.data.tinted);
   CHECK(streamed.data.tinted);
   CHECK(gfx::instance_tint_code(whole.data.instances[whole.desc.authored_first]) ==
         gfx::pack_instance_tint(Vec3{1.0f, 0.5f, 0.25f}));
-  CHECK(set.tints.size() == set.instances.size());
+  REQUIRE(entry.tints.size() == whole.desc.authored_count);
   for (i32 z = -6; z <= 6; ++z) {
     for (i32 x = -6; x <= 6; ++x) {
       scene_gen::Placements tile;
@@ -341,6 +342,7 @@ TEST_CASE("authored scene: a streamed world's own instances become the generator
       REQUIRE(g->tile(state, scene_gen::TileCoord{x, z}, context, tile, &error));
       for (const scene_gen::Placement& p : tile.instances) {
         REQUIRE(p.id >= 1);
+        REQUIRE(p.id <= entry.tints.size());
         const SceneInstance& w = whole.desc.instances[whole.desc.authored_first + p.id - 1];
         CHECK(entry.meshes[p.mesh] == w.mesh);
         CHECK(p.position.x == w.origin.x);
@@ -350,8 +352,8 @@ TEST_CASE("authored scene: a streamed world's own instances become the generator
         CHECK(p.scale.x == w.transform.scale.x);
         CHECK(p.collider == w.collider);
         boxed += p.collider != 0 ? 1u : 0u;
-        CHECK(p.tint == w.tint);
-        tinted += p.tint != 0 ? 1u : 0u;
+        CHECK(entry.tints[p.id - 1] == w.tint);
+        tinted += w.tint != 0 ? 1u : 0u;
         ++matched;
       }
       // Farther rings draw the forms, and the ring past the last the last one's.
@@ -362,7 +364,7 @@ TEST_CASE("authored scene: a streamed world's own instances become the generator
       for (u32 i = 0; i < outer.instances.size(); ++i) {
         const u32 drawn = entry.meshes[outer.instances[i].mesh];
         CHECK(streamed.data.form_source[drawn] == entry.meshes[tile.instances[i].mesh]);
-        CHECK(outer.instances[i].tint == tile.instances[i].tint);
+        CHECK(outer.instances[i].id == tile.instances[i].id);
       }
     }
   }

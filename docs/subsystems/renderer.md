@@ -1826,10 +1826,12 @@ each channel in [0, 1], on the base colour factor** of every material the instan
 
 - **What it multiplies.** The factor an imported material carries is the metallic-roughness model's
   base colour factor ([assets](assets.md)), which the base colour's texture multiplies in linear
-  light, so a product has no order and the tint is one more factor of it. It is applied to the
-  material's row **as it is read**, before anything is made from the base colour: a metal's
-  reflectance, a pane's transmitted colour, a projected material's three planes and the stochastic
-  sampler's means (scaled by the tint's root, as they are kept) all follow. Roughness, metallic, the
+  light, so the tint is one more factor of a product. **The base colour is the material's factor
+  times the instance's tint (R261, on the row as it is read), times the texture, times the mesh's
+  vertex colour (R244, on the sampled colour)**, the last once R244 draws it. The row is tinted
+  before anything is made from the base colour: a metal's reflectance, a pane's transmitted colour,
+  a projected material's three planes and the stochastic sampler's means (scaled by the tint's root,
+  as they are kept) all follow. Roughness, metallic, the
   normal and what the material gives off do not. **A tinted instance is the instance of a material
   whose factor is the product**, and that sentence is what the cases hold. A water's row and a
   layered ground's (`albedo` is not a base colour there) take none. It darkens and never brightens:
@@ -1841,7 +1843,8 @@ each channel in [0, 1], on the base colour factor** of every material the instan
   **complement** of the factor's square root, so zero bits are exactly 1 and an instance that
   declares none is the record it was; the root spends eight bits where a dark colour's steps show.
   Every reader already loads the record by the index it would find a tint with, so a tint costs no
-  memory on the card and no read. A table beside the instances would be four bytes each and a
+  memory on the card and no dependent read: one more word of that record, a test, a square and a
+  product, whose time is not measured yet. A table beside the instances would be four bytes each and a
   dependent read a shaded pixel and a hit; a material row a colour would be 128 bytes for each
   colour of each material, and would part neighbours that share a row today.
 - **One function reads it**, `tinted_material_of` (material.slang), in place of `material_of`
@@ -1854,20 +1857,27 @@ each channel in [0, 1], on the base colour factor** of every material the instan
   and by a caller that tints an instance itself, and never by a walk over the instances. A tint in a
   scene without the flag is refused by name, at the load and in a tail, since its pipelines would
   draw it untinted. On the CPU every `SceneInstance` is eight bytes longer, tinted or not.
-- **Streamed worlds.** The `authored` set carries the codes beside its instances
-  ([authored](authored.md)), every ring's form draws its instance's, and a tail block whose tint
-  alone changed is written again (`GpuScene::InstanceKey`).
-- **Not tinted**: an instance with a hand-off role (refused; the sward's patches); the far forest's
-  merged tiles, which are one instance of many trees; the leaves a door makes of its house; scatters,
-  props and placement records, whose schemas have no field yet. A tint does not change while a scene
-  runs unless its tail block is handed over again.
+- **Streamed worlds.** A placement names its instance by its id, so the codes are a list on the
+  scene's streamed entry (`StreamedPlacements::tints`, empty in a scene with none) that the world's
+  consumer reads by it in every ring; no generator and no placement carries one. A tail block whose
+  tint alone changed is written again (`GpuScene::InstanceKey`). Past the ring, [a far tile](#the-far-forest)
+  merges its instances by (mesh, material, tint), and a tinted part's material is the product, so a
+  tint does not end where a tile merges; a tile is cut into more parts, and so more clusters,
+  for each colour on it (not counted yet). An untinted tile's key and bytes are what they were.
+- **What each kind draws.** Tinted: a file's instance, read whole, in any ring and in a far tile
+  (but for a part that names no material, which keeps the default grey there), and the leaves the
+  doors of a house read whole hang, which are copies of it. **Not tinted**: scatters, props, placement records and a
+  generator's own placements, whose types have no field, so they draw their materials' colours. An
+  instance with a hand-off role (the sward's patches) refuses one by name. A tint does not change
+  while a scene runs unless its tail block is handed over again.
 
 Held by `instance_tint_tests.cpp`: the code and the bits it shares; the constant given only with a
 tint; the file's field and its refusals; the loaded records alike but for the tinted one's word; and,
 on a device, the instance against the material of the product as the eye sees it, in a pane, in the
 bounce on the floor and through the reference, and a scene with no tint the same bytes with the
-constant given. A tail's in `dynamic_instances_tests.cpp`, a streamed set's in
-`authored_scene_tests.cpp` and `authored_tests.cpp`.
+constant given. A tail's in `dynamic_instances_tests.cpp`, a streamed scene's list in
+`authored_scene_tests.cpp`, its reading by the world in `scene_order_tests.cpp`, and a far tile's
+part and key in `far_forest_tests.cpp`.
 
 ### Ground materials by place
 
@@ -6525,7 +6535,7 @@ mesh (`far_forest.cpp`, `build_far_forest`): each instance's **coarsest form** â
 mesh's DAG whose parent error is terminal, which for a tree with an impostor chain is its whole-tree
 star of at most 16 planes ([flora](flora.md#the-impostor-chain)) and for any other mesh the top of
 its decimated chain â€” with the instance's fit and transform applied, the tile's corner its origin,
-one part per (mesh, material) and the clusters two-sided (no cone). Each far tile is a mesh after
+one part per (mesh, material), and per [tint](#an-instances-tint), and the clusters two-sided (no cone). Each far tile is a mesh after
 every other mesh and **an instance after the prefix**, at its corner: the far forest is its own run
 of the prefix, laid out once, and the prefix never moves (`SceneData::far_forest`,
 `FarForestData`, one `FarForestTile` a tile, sorted by key). What it takes is ruled by two tunables:
