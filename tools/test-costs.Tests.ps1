@@ -30,6 +30,10 @@
   `Test time` less its printed lock waits as a `<test> * <seconds>` row, the other rows kept, a test
   no log ran named, the tests a build labels `gpu` that are not parts, and its usage refusal.
 
+  The chains' order (roadmap T398): engine_order_gpu_chain in script mode, the COST each of a
+  chain's tests gets, and cmake/CheckChainOrder.cmake (the test build.chain_order) over listings
+  written here: the tree it passes, each fault it refuses, and a run with no driver.
+
   Every case writes into its own directory under the system temp directory, named by a GUID, so
   two copies of this script never share one.
 #>
@@ -500,6 +504,81 @@ Test Passed.
     Test-That 'one chain holds every item, as the single gpu_device lock did' {
       $c.Code -eq 0 -and ($c.Chains -join ' / ') -eq 'chain|0|2840|@e2e_apps,renderer.1,renderer.3,rocks,water,new_test'
     }
+
+    # ---- the order a chain's tests start in, as their COSTs (engine_order_gpu_chain, roadmap T398)
+    $order = {
+      param([string[]]$tests)
+      $probe = Join-Path $scratch "order-$([guid]::NewGuid().ToString('N')).cmake"
+      Write-Text $probe (@(
+          "include(`"$(($repo -replace '\\', '/'))/cmake/EngineTestDeal.cmake`")",
+          "engine_order_gpu_chain(`"$($tests -join ';')`" 100000 o)",
+          'string(JOIN "," o ${o})',
+          'message(STATUS "order|${o}")'
+        ) -join "`n")
+      $out = @(& $Cmake -P $probe 2>&1 | ForEach-Object { "$_" })
+      [pscustomobject]@{ Code = $LASTEXITCODE; Order = (@($out | Where-Object { $_ -like '-- order|*' } | ForEach-Object { $_.Substring(9) }) -join ' '); Out = ($out -join ' ') }
+    }
+    $o = & $order @('rocks=330', 'new_b', 'water=120', 'renderer.1=400', 'renderer.3=390', 'new_a')
+    Test-That "a chain's tests cost the floor and the chain's seconds still to run, longest first, an unmeasured one last and one second (T398)" {
+      $o.Code -eq 0 -and $o.Order -eq 'renderer.1=101242,renderer.3=100842,rocks=100452,water=100122,new_a=100002,new_b=100001'
+    } { "exit $($o.Code); $($o.Out)" }
+    $o = & $order @('b=50', 'a=50')
+    Test-That 'two tests of one cost go by name, and no two costs are equal (T398)' { $o.Code -eq 0 -and $o.Order -eq 'a=100100,b=100050' } { "exit $($o.Code); $($o.Out)" }
+    $o = & $order @()
+    Test-That 'a chain with no test has no order (T398)' { $o.Code -eq 0 -and $o.Order -eq '' -and $o.Out.Contains('order|') } { "exit $($o.Code); $($o.Out)" }
+
+    # ---- build.chain_order's refusals (cmake/CheckChainOrder.cmake, roadmap T398), over listings in
+    # the shape of `ctest --show-only=json-v1` written here. The registered test reads the real tree's.
+    $orderTable = Join-Path $scratch 'order-costs.txt'
+    Write-Text $orderTable "rocks * 330`nwater * 120`nlate * 50`n"
+    $listed = {
+      param([string]$name, [int]$cost, [int]$timeout, [string[]]$labels, [string[]]$locks)
+      $p = @()
+      if ($cost) { $p += @{ name = 'COST'; value = [double]$cost } }
+      $p += @{ name = 'LABELS'; value = @($labels) }
+      if ($locks) { $p += @{ name = 'RESOURCE_LOCK'; value = @($locks) } }
+      $p += @{ name = 'TIMEOUT'; value = [double]$timeout }
+      @{ name = $name; command = @('x'); properties = @($p) }
+    }
+    $checkOrder = {
+      param([object[]]$tests, [string]$driverFiles)
+      $listing = Join-Path $scratch "listing-$([guid]::NewGuid().ToString('N')).json"
+      Write-Text $listing (@{ tests = @($tests) } | ConvertTo-Json -Depth 8)
+      # The variable is set or removed for the child alone, whatever form this run itself has.
+      $set = if ($driverFiles) { "VK_DRIVER_FILES=$driverFiles" } else { '--unset=VK_DRIVER_FILES' }
+      $out = @(& $Cmake -E env $set $Cmake "-DLISTING=$($listing -replace '\\', '/')" "-DTABLE=$($orderTable -replace '\\', '/')" '-DFLOOR=100000' -P "$repo/cmake/CheckChainOrder.cmake" 2>&1 | ForEach-Object { "$_" })
+      [pscustomobject]@{ Code = $LASTEXITCODE; Out = (($out -join ' ') -replace '\s+', ' ') }
+    }
+    $sawOrder = { param($c) "exit $($c.Code); $($c.Out)" }
+    $outside = @((& $listed 'gpu_lock' 0 1500 @('unit', 'gpu_lock')), (& $listed 'tools.long' 0 3000 @('tools')))
+    $one = @(
+      (& $listed 'water' 100120 2400 @('unit', 'gpu', 'water') @('gpu_device.1')),
+      (& $listed 'renderer.1' 100850 2400 @('unit', 'gpu') @('gpu_device.1')),
+      (& $listed 'rocks' 100450 2400 @('e2e', 'gpu', 'desktop') @('e2e_apps', 'gpu_device.1')))
+    $two = @((& $listed 'late' 100050 2400 @('gpu') @('gpu_device.2')))
+    $c = & $checkOrder ($outside + $one + $two)
+    Test-That 'build.chain_order passes a tree whose chains cost more than any test outside them can, in the order of their remaining seconds (T398)' {
+      $c.Code -eq 0 -and $c.Out.Contains('gpu_device.1 3 tests from renderer.1 at 100850, gpu_device.2 1 tests from late at 100050') -and $c.Out.Contains('of the 2 tests outside them is 3000')
+    } { & $sawOrder $c }
+    $c = & $checkOrder ($outside + $one + (& $listed 'late' 0 2400 @('gpu') @('gpu_device.2')))
+    Test-That 'and refuses a test in a chain with no COST, naming it (T398)' { $c.Code -ne 0 -and $c.Out.Contains('in a chain with no COST: late') } { & $sawOrder $c }
+    $c = & $checkOrder ($outside + $one + $two + (& $listed 'dear' 200000 1500 @('unit')))
+    Test-That 'and a test outside the chains with a COST as high as theirs (T398)' { $c.Code -ne 0 -and $c.Out.Contains("dear is in no chain and its COST 200000 is not under the chains' lowest COST 100050") } { & $sawOrder $c }
+    $c = & $checkOrder ($outside + $one + $two + (& $listed 'endless' 0 100050 @('unit')))
+    Test-That 'and one whose TIMEOUT would let its measured seconds reach theirs (T398)' { $c.Code -ne 0 -and $c.Out.Contains("endless is in no chain and its TIMEOUT 100050 is not under the chains' lowest COST 100050") } { & $sawOrder $c }
+    $c = & $checkOrder ($outside + (& $listed 'water' 100450 2400 @('gpu') @('gpu_device.1')) + (& $listed 'rocks' 100330 2400 @('gpu') @('gpu_device.1')))
+    Test-That 'and a chain that starts a shorter test before a longer one (T398)' { $c.Code -ne 0 -and $c.Out.Contains('gpu_device.1: rocks (330 s) is placed after water (120 s)') } { & $sawOrder $c }
+    $c = & $checkOrder ($outside + (& $listed 'rocks' 100331 2400 @('gpu') @('gpu_device.1')))
+    Test-That "and a test placed by other seconds than its row in the cost table (T398)" { $c.Code -ne 0 -and $c.Out.Contains('rocks is placed by 331 s and its row in the cost table says 330') } { & $sawOrder $c }
+    $c = & $checkOrder ($outside + (& $listed 'x.1' 100090 2400 @('gpu') @('gpu_device.1')) + (& $listed 'x.2' 100090 2400 @('gpu') @('gpu_device.1')))
+    Test-That 'and two tests of one chain at one cost (T398)' { $c.Code -ne 0 -and $c.Out.Contains('COST 100090 is not above 100090, what follows it') } { & $sawOrder $c }
+    $noChain = $outside + (& $listed 'late' 0 2400 @('gpu'))
+    $c = & $checkOrder $noChain
+    Test-That 'and a tree whose gpu-labelled tests hold no chain at all (T398)' { $c.Code -ne 0 -and $c.Out.Contains('labelled gpu and in no chain: late') } { & $sawOrder $c }
+    $c = & $checkOrder $noChain (Join-Path $scratch 'no-vulkan-driver.json')
+    Test-That 'but not in a run with no driver, which needs no chain (T398)' { $c.Code -eq 0 -and $c.Out.Contains('this run has no driver and its listing no chain') } { & $sawOrder $c }
+    $c = & $checkOrder $outside
+    Test-That 'and a tree with no gpu-labelled test has nothing to hold (T398)' { $c.Code -eq 0 -and $c.Out.Contains('is labelled gpu, so it has no chain to order') } { & $sawOrder $c }
   }
 
   # ---- -Whole: a whole test's seconds (roadmap T89)

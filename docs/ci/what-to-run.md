@@ -1012,7 +1012,8 @@ so a test registered anywhere — by a module, an app, a tool, or a file added s
   T89; [two GPU chains](#two-gpu-chains), below). Every test labelled `gpu`
   (`engine_test_waits_for_gpu`: the test or a process it starts can open a device and so wait for
   the machine-wide lock) gets one chain's `RESOURCE_LOCK`, `gpu_device.1` or `gpu_device.2`, dealt
-  by cost. Without a chain every such test would start at once and wait in the GPU lock, inside the
+  by cost, and starts before the tests outside the chains (T398).
+  Without a chain every such test would start at once and wait in the GPU lock, inside the
   half-hour budget of its own deadline, and a wait that ran out is a skip, which at the gate is a
   failure. With two, a test waits in the lock for at most the other chain's current hold, as two
   suites side by side already did. `tools.game_sdk`, which starts `engine-view`, carries the label
@@ -1378,6 +1379,14 @@ each to the chain with the least so far, the unmeasured after them round the cha
 
 The configure prints the deal, `GPU chains: 2 over 34 gpu-labelled tests (gpu_device.1 17 tests
 2247 s, gpu_device.2 17 tests 2245 s by cmake/test-costs.txt; 0 unmeasured)` on d6534963.
+
+**A run with jobs starts the chains first** (T398, 2026-12-22): the finalize gives a chain's tests a
+CTest `COST` above every other test's, by the seconds the chain has still to run, and
+`build.chain_order` holds it. In the gate of 2026-12-21 the second chain began 1,992 s into
+`msvc-debug`'s 7,221 s and ran alone for the last 2,542; a replay of four gates puts the change at
+10 to 18 minutes a gate at three jobs. The rule, the replay, and what to do when the new order shows
+that two tests depend on each other (mend them, never pin the old order):
+[parts and the line](parts-and-the-line.md#a-suite-starts-its-chains-first-t398).
 
 **The desktop's lock is the desktop's alone.** Until T89 every end-to-end test held `e2e_apps`,
 "windows, GPU devices and input devices, one of each". The GPU device is the machine-wide lock's

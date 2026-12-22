@@ -195,3 +195,32 @@ function(engine_deal_gpu_chains chains items out)
     set(${out}_load_${_k} "${_deal_load_${_k}}" PARENT_SCOPE)
   endforeach()
 endfunction()
+
+#   engine_order_gpu_chain(<tests> <floor> <out>)
+# The order one GPU chain's tests start in, as the CTest COST each gets (roadmap T398;
+# docs/ci/parts-and-the-line.md, "A suite starts its chains first"): <tests> is the chain's CTest
+# tests as `<test>=<seconds>`, or a bare `<test>` for one nobody measured, and <out> is
+# `<test>=<cost>` in the order they start. That order is the deal's own over a single chain: longest
+# first, equal ones by name, the unmeasured last by name. A test's cost is <floor> and the chain's
+# seconds still to run when it starts, its own included, so costs fall along the chain; an
+# unmeasured test counts one second, so no two of a chain are equal.
+function(engine_order_gpu_chain tests floor out)
+  if("${tests}" STREQUAL "")
+    set(${out} "" PARENT_SCOPE)
+    return()
+  endif()
+  engine_deal_gpu_chains(1 "${tests}" _one)
+  list(REVERSE _one_0)
+  set(_cost "${floor}")
+  set(_ordered "")
+  foreach(_test IN LISTS _one_0)
+    # Where engine_deal_gpu_chains has just put the item's seconds.
+    get_property(_seconds GLOBAL PROPERTY "ENGINE_TEST_COST:.gpu_chains:${_test}")
+    if("${_seconds}" STREQUAL "" OR _seconds LESS 1)
+      set(_seconds 1)
+    endif()
+    math(EXPR _cost "${_cost} + ${_seconds}")
+    list(PREPEND _ordered "${_test}=${_cost}")
+  endforeach()
+  set(${out} "${_ordered}" PARENT_SCOPE)
+endfunction()

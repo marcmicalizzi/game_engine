@@ -192,6 +192,13 @@ function(_engine_test_seconds test out)
   endif()
 endfunction()
 
+# What the COST of a test in a GPU chain starts from (roadmap T398; docs/ci/parts-and-the-line.md,
+# "A suite starts its chains first"). CTest starts the costlier test first, and places a test with
+# no COST by the average seconds it has measured for it in this build tree, which a test's TIMEOUT
+# bounds. So the floor is one figure above every TIMEOUT in the tree (the largest a preset gives is
+# the GPU server's 9,000 s), and `build.chain_order` below holds that it is.
+set(_engine_chain_cost_floor 100000)
+
 #   _engine_finalize_tests()
 # Deferred to the end of the top-level CMakeLists.txt, when every test of every directory exists.
 # What a parallel CTest run needs, set by label and property so that a test registered anywhere —
@@ -201,7 +208,8 @@ endfunction()
 #     no more than ENGINE_TEST_GPU_CHAINS such tests of one invocation run at once (above). The
 #     chains are dealt by the cost table's seconds (engine_deal_gpu_chains, EngineTestDeal.cmake),
 #     and tests that share another resource lock — the desktop's — are dealt as one, since they
-#     run one at a time whichever chain holds them;
+#     run one at a time whichever chain holds them. It gives the test a COST too, above every
+#     other test's, so a run with jobs starts the chains first (T398, _engine_chain_cost_floor);
 #   - `desktop` adds RESOURCE_LOCK `e2e_apps` (windows and input devices, one of each; engine_app):
 #     an app that can open a window. A headless app's end-to-end test has `e2e` and not this;
 #   - `wall_clock` (above) adds RUN_SERIAL;
@@ -298,13 +306,29 @@ function(_engine_finalize_tests)
   foreach(_k RANGE 0 ${_last})
     math(EXPR _n "${_k} + 1")
     set(_count 0)
+    set(_chain_tests "")
     foreach(_item IN LISTS _chain_${_k})
       get_property(_members GLOBAL PROPERTY "_ENGINE_GPU_ITEM:${_item}")
       foreach(_test IN LISTS _members)
         get_property(_dir GLOBAL PROPERTY "_ENGINE_GPU_TEST_DIR:${_test}")
         set_property(TEST "${_test}" DIRECTORY "${_dir}" APPEND PROPERTY RESOURCE_LOCK "gpu_device.${_n}")
         math(EXPR _count "${_count} + 1")
+        _engine_test_seconds("${_test}" _s)
+        if("${_s}" STREQUAL "")
+          list(APPEND _chain_tests "${_test}")
+        else()
+          list(APPEND _chain_tests "${_test}=${_s}")
+        endif()
       endforeach()
+    endforeach()
+    # The chain's tests start before every test outside the chains, longest first (T398).
+    engine_order_gpu_chain("${_chain_tests}" ${_engine_chain_cost_floor} _ordered)   # EngineTestDeal.cmake
+    foreach(_entry IN LISTS _ordered)
+      string(REPLACE "=" ";" _entry "${_entry}")
+      list(GET _entry 0 _name)
+      list(GET _entry 1 _cost)
+      get_property(_dir GLOBAL PROPERTY "_ENGINE_GPU_TEST_DIR:${_name}")
+      set_property(TEST "${_name}" DIRECTORY "${_dir}" PROPERTY COST ${_cost})
     endforeach()
     list(APPEND _summary "gpu_device.${_n} ${_count} tests ${_chain_load_${_k}} s")
   endforeach()
@@ -321,6 +345,14 @@ add_test(NAME build.test_timeouts
   COMMAND "${CMAKE_COMMAND}" "-DCTEST=${CMAKE_CTEST_COMMAND}" "-DBUILD_DIR=${CMAKE_BINARY_DIR}"
           -P "${CMAKE_SOURCE_DIR}/cmake/CheckTestTimeouts.cmake")
 set_tests_properties(build.test_timeouts PROPERTIES LABELS "build")
+
+# And the chains' order, read back from the same listing (roadmap T398): every test in a chain costs
+# more than any test outside them can, and a chain's costs fall by its tests' seconds, longest first.
+add_test(NAME build.chain_order
+  COMMAND "${CMAKE_COMMAND}" "-DCTEST=${CMAKE_CTEST_COMMAND}" "-DBUILD_DIR=${CMAKE_BINARY_DIR}"
+          "-DTABLE=${_engine_cost_file}" "-DFLOOR=${_engine_chain_cost_floor}"
+          -P "${CMAKE_SOURCE_DIR}/cmake/CheckChainOrder.cmake")
+set_tests_properties(build.chain_order PROPERTIES LABELS "build")
 
 # Banned-pattern lint as a test so CI cannot forget it.
 find_program(ENGINE_PWSH NAMES pwsh powershell)
