@@ -1,0 +1,8 @@
+// A game's own event for the economy's rule tests (domain/economy/tests).
+namespace engine.economy_test
+
+/// A mill burned: the kind of thing a game maps onto pushes by a table of rules.
+struct MillBurned @version(1) @kind(event) {
+  /// How badly: the rule tests accept only a severe one.
+  severity: u64 = 0
+}

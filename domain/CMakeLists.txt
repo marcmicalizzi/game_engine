@@ -22,6 +22,8 @@ add_subdirectory(ecs)
 # After sim and doc: the world event bus (events.md), a capability that installs into the
 # scheduler's table and reads the document's change feed.
 add_subdirectory(events)
+# After events: stocks, prices and standings that answer the bus and settle back (economy.md).
+add_subdirectory(economy)
 add_subdirectory(physics)
 add_subdirectory(nav)
 # After geometry (the limit surface and the binding) and physics (the cage-size verdict): the
