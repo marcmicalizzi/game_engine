@@ -55,10 +55,11 @@ inline constexpr const char* k_determinism = "hashed";
 // The tiers an entity has a body at, one bit a tier.
 inline constexpr u8 k_body_tiers = 0b0011u;
 
-// What a size and a mass may be. Outside these the backend's float32 mass and inertia run out of
-// range, and one such body turns every body it touches into NaNs, so a record that asks for one is
-// refused. A half extent, a radius or a half height from 0.1 mm to 1,000 km; a mass of 0 (from the
-// volume) or from a milligram to 10^15 kg.
+// What a size and a mass may be: a half extent, a radius or a half height from 0.1 mm to 1,000 km;
+// a mass of 0 (from the volume) or from a milligram to 10^15 kg. **These are a choice, not a limit
+// of the backend**: wider than any prop, and well inside where its float32 inertia overflows. For a
+// cube of half extent h at 1,000 kg/m^3 that is 16/3 * 1,000 * h^5, which passes 3.4e38 near
+// h = 9,000 km, nine times the largest size here. The mass range is for an authored mass alone.
 inline constexpr f32 k_min_extent_m = 1.0e-4f;
 inline constexpr f32 k_max_extent_m = 1.0e6f;
 inline constexpr f32 k_min_mass_kg = 1.0e-6f;
@@ -106,7 +107,8 @@ class BodySystem {
   // Registers `world::Transform` and `Body` with the world and the three systems with the
   // scheduler. Once per object, outside a tick, before the first record is materialized. All three
   // arguments must outlive this object. `physics` is initialized, and from here on **this system
-  // steps it**, once a tick by the entity world's own step: its host must not.
+  // steps it**, once a tick by the entity world's own step and whichever tiers are active: its host
+  // must not.
   void install(ecs::SimWorld& sim, sim::SimScheduler& scheduler, physics::World& physics);
 
   // For `SimScheduler::add_hooks`, **after** the hooks of the store that makes the entities

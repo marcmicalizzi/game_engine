@@ -8,7 +8,7 @@
 
 **Owned data.** One slot for each followed entity (`Slot`, 104 bytes: the transform the entity and its body last agreed on, the record's id, the body's handle, what it was made from, its tier and flags), the map from record id to slot, and the table of shapes shared by exact parameters, each let go when its last user goes. It owns the bodies and shapes it made and removes them when it is destroyed. Entities are kept by `Id128`, never by a flecs id across ticks. A body's `user_data` is its slot's index, which is how `entity_of(BodyId)` names the entity in a contact or a ray's hit; it checks that the slot holds that very body, so a body another owner made in the same world is nobody's entity whatever number it carries.
 
-**Installing it.** `install(SimWorld&, SimScheduler&, physics::World&)` once, outside a tick; then `scheduler.add_hooks(system.hooks())` **after** the entity store's hooks, since this one finds the entity the first one made and returns no handle. The three things it is given outlive it. **From then on this system steps the physics world**, once a tick and by the entity world's own step (`SimWorld::step_seconds`), so its host must not.
+**Installing it.** `install(SimWorld&, SimScheduler&, physics::World&)` once, outside a tick; then `scheduler.add_hooks(system.hooks())` **after** the entity store's hooks, since this one finds the entity the first one made and returns no handle. The three things it is given outlive it. **From then on this system steps the physics world**, once a tick and by the entity world's own step (`SimWorld::step_seconds`), so its host must not: if both do, the world runs two steps a tick, at twice its speed, and the second step drops the first one's contact events.
 
 ## The tick
 
@@ -20,10 +20,12 @@
 
 The first two write one scheduler resource (`bodies.world`), which keeps them in that order; a system that adds bodies or impulses to the same world in those phases names the same resource.
 
+**All three run at every tier**, though a body is made at two: the physics world holds the scene's ground, debris and characters too, and they are stepped whichever tiers a host's `set_active_tiers` names. What was stepped is read back, or a body that moved and fell asleep unread would leave its entity behind. A mask of no tier at all runs no system of the scheduler's, these included, and `occupied_tiers` of an empty population is that mask: a host with a physics world and no entities yet does not hand it over.
+
 - **A dynamic body owns its entity's transform.** What another system writes there is overwritten while the body is awake, and not noticed while it sleeps. To move a dynamic prop, edit its record or push it.
 - **A kinematic body follows its entity's transform**, whoever moves it (a [`kinematics`](kinematics.md) velocity, a script). It is given the velocity that takes it there within the step, which is what lets it push. When the transform stops changing the body is put exactly on it with no velocity: a second move to the same place would leave the first one's rounding as a speed, and the body would creep.
 - **A static body does not follow its transform.** It moves only when its record is edited.
-- **A resting body costs nothing**: a sleeping body is read once after it stops and then not again until something wakes it, so its transform is not written, its component is not marked and no write-back row is made. With every body asleep the read-back is one comparison. While any body in the world is awake it asks each of its dynamic bodies whether it is active, since the physics module has no list of the active ones; the transform is read only for those that are.
+- **A resting body is not read back**: a sleeping body is read once after it stops and then not again until something wakes it, so its transform is not written, its component is not marked and no write-back row is made. With every body asleep the read-back is one comparison. **What is still paid every tick** is the push's walk of the slots, one a followed entity of any motion, and for each kinematic body, moved or not, a lookup of its entity and a read of its transform. While any body in the world is awake it asks each of its dynamic bodies whether it is active, since the physics module has no list of the active ones; the transform is read only for those that are.
 
 ## An edited record
 
@@ -37,7 +39,7 @@ The driver hands an edited record to the hooks after the entity store has rewrit
 
 The entity store rewrites every mapped field, so an edit of any kind also puts the record's position into the transform. With write-back at every tick the two are the same. **With a slower write-back an edit of a moving prop puts it back where its record last said it was**, at rest: the record is the authority and the edit is newer than what the world had not yet said.
 
-**What rested on a thing falls when the thing goes.** The backend leaves a sleeping body asleep when what is under it is removed or put elsewhere, so a crate would hang where its table was. Each body that is removed or moved by its record leaves a note of its place, and the next tick wakes the sleeping dynamic bodies whose bounding spheres reach it with 5 cm to spare. Spheres are loose round a long thin box, so some bodies are woken that need not be; they fall asleep again.
+**What rested on a thing falls when the thing goes.** The backend leaves a sleeping body asleep when what is under it is removed or put elsewhere, so a crate would hang where its table was. Each body that is removed or moved by its record leaves a note of its place, and the next tick wakes this module's own sleeping dynamic bodies whose bounding spheres reach it with 5 cm to spare; a sleeper another owner made in the same world (debris) is that owner's to wake. Spheres are loose round a long thin box, so some bodies are woken that need not be; they fall asleep again.
 
 ## Tiers
 
@@ -48,6 +50,10 @@ The entity store rewrites every mapped field, so an edit of any kind also puts t
 - between tiers 0 and 1: nothing.
 
 It never picks a tier. The tier an entity is materialized at counts once, when it is first seen: the driver passes its own configured tier on every edit, and an entity that has been promoted since keeps the tier it was given.
+
+**A support demoted alone drops its load.** Its body goes as a deleted one's does, so a crate at tier 1 on a table that went to tier 2 wakes and falls, to the ground or, with no body under it, for good, and write-back follows it into the document. This is what happens today and not a decision that it should: whoever assigns tiers moves a support and what rests on it together until it is settled.
+
+**Coming back wakes a body, and can write it.** A promoted dynamic body starts awake whatever it was doing when it left, so it is read back every tick for at least the half second the backend takes to put it to sleep, and each change of its transform, a hair's included, is written to the document. A tile of props crossing the edge of tier 1 can write every one of them.
 
 ### What a body loses
 
@@ -66,7 +72,7 @@ A body that cannot be made is not made: the entity still exists with its compone
 | `Full` | the physics world is at its `max_bodies` |
 | `Backend` | the physics world refused for a reason it logged |
 
-The ranges are there because one body whose inertia overflows a float32 gives NaNs to everything it touches. A record without a `half_extent` is a box of no size and is refused: the schema language has no default for a `vec3`. A refused entity is tried again when its record is edited or its tier changes, not when room is made. **A mass of 0 is taken from the shape's volume** at the backend's density of 1,000 kg a cubic metre, water's.
+**The ranges are a choice, with a margin, and not the backend's limits**: wider than any prop, and inside where its float32 inertia overflows. A cube of half extent h at 1,000 kg a cubic metre has an inertia of 16/3 · 1,000 · h⁵, which passes 3.4·10³⁸ near h = 9,000 km, nine times the largest size allowed. The mass range is held against an authored mass alone, not one taken from the volume. A record without a `half_extent` is a box of no size and is refused: the schema language has no default for a `vec3`. A refused entity is tried again when an edit changes its body or its place, or its tier changes, not when room is made. **A mass of 0 is taken from the shape's volume** at the backend's density of 1,000 kg a cubic metre, water's.
 
 **Determinism: hashed.** The backend is bit-identical at any worker count when it is given the same bodies in the same order ([physics](physics.md#determinism)), so the order is the whole of what this module has to keep: bodies are made in the order the hooks are called, which the driver makes parents first and then by record id, and every loop walks the slots by index. Neither hash map is ever walked. Slots are reused last freed first, so the order after deletions is a function of the run's own history.
 
@@ -82,11 +88,11 @@ The ranges are there because one body whose inertia overflows a float32 gives Na
 
 **Depends on.** `base`, `containers`, `math`, `log`, `ids`, `sim`, `ecs`, `physics`, `schema`, `schemas`, `bodies_schemas`.
 
-**Testing.** `tools/dev.ps1 test -Filter bodies`; no case opens a device. Each invariant above has a case, and so have a box dropped on another and its record's position, a kinematic entity pushing a box, a demotion and a promotion, an edit of the shape, of the name and of the place, the refusals, a contact naming its two entities, and a crate falling when its table is deleted. Benchmarks: `tools/dev.ps1 bench -Preset msvc-release -Filter 'bodies.*'`.
+**Testing.** `tools/dev.ps1 test -Filter bodies`; no case opens a device. Each invariant above has a case, and so have a box dropped on another and its record's position, a kinematic entity pushing a box, a demotion and a promotion, an edit of the shape, of the name and of the place, the refusals, a contact naming its two entities, a crate falling when its table is deleted or is demoted alone, and the step under a narrowed tier mask. Benchmarks: `tools/dev.ps1 bench -Preset msvc-release -Filter 'bodies.*'`.
 
-**Performance notes.** `bodies.tick_resting` and `bodies.tick_falling` tick the whole scheduler over 100, 1,000 and 10,000 boxes, all asleep and all awake; not measured yet. Waking is the product of the bodies that went and the sleepers left, so removing a thousand from among a thousand is a million distance checks, once.
+**Performance notes.** `bodies.tick_resting`, `bodies.tick_one_awake` and `bodies.tick_falling` tick the whole scheduler over 100, 1,000 and 10,000 boxes: all asleep, all but one asleep, all awake; not measured yet. Waking is the product of the bodies that went and the sleepers left, so removing a thousand from among a thousand is a million distance checks, once.
 
-**Not yet.** No host installs it: engine-host's `session.materialize` answers `unknown type` for a `PhysicsProp` until it does. The velocity a body had; a wake that asks the backend's broad phase instead of measuring; a list of active bodies from the physics module, for a world where a few of many are awake.
+**Not yet.** No host installs it (roadmap S144): engine-host's `session.materialize` answers `unknown type` for a `PhysicsProp` until it does. The velocity a body had; a wake that asks the backend's broad phase instead of measuring; a list of active bodies from the physics module, for a world where a few of many are awake.
 
 ## Capability contract (ADR-0027)
 

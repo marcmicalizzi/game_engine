@@ -28,6 +28,12 @@ constexpr u32 k_no_slot = 0xFFFF'FFFFu;
 // The step and the reads and writes of the world's bodies, as the scheduler's table sees them.
 constexpr const char* k_world_resource = "bodies.world";
 
+// All three systems run at every tier, though a body is made at two of them. The physics world is
+// the host's, and holds its ground, debris and characters too: they are stepped whichever tiers the
+// entities are at. And whatever steps is read back, or a body that moved and fell asleep unread
+// would leave its entity where it was.
+constexpr u8 k_every_tier = 0xFFu;
+
 // How far past touching a sleeper is still woken, metres: over the backend's 2 cm of allowed
 // penetration and its 2 cm of speculative contact, so whatever leaned on a thing is woken with it.
 constexpr f64 k_wake_margin_m = 0.05;
@@ -151,7 +157,7 @@ void BodySystem::install(ecs::SimWorld& sim, sim::SimScheduler& scheduler,
   push.phase = sim::TickPhase::Physics;
   push.reads = ecs::mask_of<Body, world::Transform>(world);
   push.writes_resources = sim::resource_mask(k_world_resource);
-  push.tiers = k_body_tiers;
+  push.tiers = k_every_tier;
   push.determinism = sim::Determinism::Hashed;
   push.context = this;
   push.tick = &BodySystem::push_tick;
@@ -161,7 +167,7 @@ void BodySystem::install(ecs::SimWorld& sim, sim::SimScheduler& scheduler,
   step.name = "bodies.step";
   step.phase = sim::TickPhase::Physics;
   step.writes_resources = sim::resource_mask(k_world_resource);
-  step.tiers = k_body_tiers;
+  step.tiers = k_every_tier;
   step.determinism = sim::Determinism::Hashed;
   step.context = this;
   step.tick = &BodySystem::step_tick;
@@ -173,7 +179,7 @@ void BodySystem::install(ecs::SimWorld& sim, sim::SimScheduler& scheduler,
   back.reads = ecs::mask_of<Body>(world);
   back.writes = ecs::mask_of<world::Transform>(world);
   back.reads_resources = sim::resource_mask(k_world_resource);
-  back.tiers = k_body_tiers;
+  back.tiers = k_every_tier;
   back.determinism = sim::Determinism::Hashed;
   back.context = this;
   back.tick = &BodySystem::read_back_tick;
@@ -499,7 +505,7 @@ void BodySystem::release_shape(const Body& body) {
 
 // The backend does not wake a sleeping body when the one under it is removed or put elsewhere: a
 // crate would hang in the air where its table was. So the place is remembered, and the next push
-// wakes the sleepers round it.
+// wakes this system's own sleepers round it.
 void BodySystem::disturb(const Slot& slot) {
   Disturbance disturbance;
   disturbance.position = slot.seen.position;
