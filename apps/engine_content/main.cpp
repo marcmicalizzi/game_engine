@@ -672,7 +672,7 @@ int build_command(int argc, char** argv) {
   // A source a capability's derived step takes (an audio clip) is that step's to build; the mesh
   // flags do not apply to it.
   const content_build::DerivedStep* step = nullptr;
-  for (const content_build::DerivedStep* candidate : content::derived_steps()) {
+  for (const content_build::DerivedStep* candidate : content_build::derived_steps()) {
     if (candidate->accepts(options.input)) {
       step = candidate;
       break;
@@ -703,7 +703,7 @@ int build_all(const BuildAllCommandOptions& options) {
   std::string message;
   // The derived steps this configuration has read their own arrays of the same manifest; a
   // manifest of nothing but clips has no "meshes".
-  const std::span<const DerivedStep* const> steps = content::derived_steps();
+  const std::span<const DerivedStep* const> steps = content_build::derived_steps();
   Vector<const char*> step_arrays;
   for (const DerivedStep* step : steps)
     step_arrays.push_back(step->manifest_array);
@@ -712,10 +712,13 @@ int build_all(const BuildAllCommandOptions& options) {
   if (!read_manifest(options.manifest, options.defaults, entries, message,
                      std::span<const char* const>(step_arrays.data(), step_arrays.size()),
                      &categories)) {
+    // Clips alone, in a build without audio, are "no meshes" to the reader: say what is lacking.
+    for (const Diagnostic& unbuilt : unbuilt_step_arrays(options.manifest))
+      message += "; " + unbuilt.message;
     return failed(message);
   }
   // An array for a step this build does not have (clips, without audio) is said, not passed over.
-  log_warnings(options.manifest, content::unbuilt_step_arrays(options.manifest));
+  log_warnings(options.manifest, unbuilt_step_arrays(options.manifest));
   for (ManifestEntry& entry : entries)
     content_build::attach_repository_pack(entry.source, platform::executable_directory(),
                                           entry.options);

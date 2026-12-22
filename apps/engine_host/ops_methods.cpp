@@ -3,7 +3,6 @@
 // engine.run_tests.
 #include "ops_methods.h"
 
-#include "../engine_content/derived_steps.h"
 #include "host_state.h"
 
 #include <core/json/json.h>
@@ -1239,7 +1238,7 @@ bool content_build_method(protocol::Context& ctx, const protocol::ContentBuildPa
   const std::string base = protocol::client_base(ctx, {});
   Vector<content_build::ManifestEntry> entries;
   // The derived steps this build has (a manifest's clips, with audio), and each one's entries.
-  const std::span<const content_build::DerivedStep* const> steps = content::derived_steps();
+  const std::span<const content_build::DerivedStep* const> steps = content_build::derived_steps();
   Vector<Vector<content_build::DerivedEntry>> derived_entries(static_cast<u32>(steps.size()));
   if (!params.manifest.empty()) {
     io::Admitted manifest;
@@ -1261,7 +1260,13 @@ bool content_build_method(protocol::Context& ctx, const protocol::ContentBuildPa
     if (!content_build::read_manifest(
             manifest.native, options, entries, message,
             std::span<const char* const>(step_arrays.data(), step_arrays.size()))) {
-      error = invalid(std::move(message));
+      // Clips alone, on a host without audio, are "no meshes" to the reader: say what is lacking.
+      for (const content_build::Diagnostic& w :
+           content_build::unbuilt_step_arrays(manifest.native)) {
+        message += "; " + w.message;
+      }
+      error =
+          invalid(protocol::shown_message(std::move(message), manifest.native, params.manifest));
       return false;
     }
     const std::string manifest_dir(io::parent_path(manifest.native));
@@ -1283,7 +1288,7 @@ bool content_build_method(protocol::Context& ctx, const protocol::ContentBuildPa
     }
     // An array for a step this build does not have is said in the answer, as `build-all` says it
     // on stderr: the meshes are built and the client is told what was not.
-    for (content_build::Diagnostic& w : content::unbuilt_step_arrays(manifest.native)) {
+    for (content_build::Diagnostic& w : content_build::unbuilt_step_arrays(manifest.native)) {
       ENGINE_LOG_WARN(log_ops, "a manifest's entries are not built", log::field("rule", w.rule),
                       log::field("detail", w.message));
       protocol::Diagnostic d;

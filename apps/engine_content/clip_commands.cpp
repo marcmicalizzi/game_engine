@@ -1,7 +1,7 @@
 // engine-content's `info` of a `.clip` (docs/subsystems/audio.md, "Built clips";
-// docs/subsystems/apps.md, "engine-content"). The step that writes one is in derived_steps.cpp,
-// which engine-host compiles too: `build` runs it on an audio source and `build-all` on a
-// manifest's "clips".
+// docs/subsystems/apps.md, "engine-content"). The step that writes one is the audio module's
+// (domain/audio/src/clip_step.cpp), registered with the content build: `build` runs it on an audio
+// source and `build-all` on a manifest's "clips".
 //
 // Without the audio capability (`msvc-minimal`, `ENGINE_WITH_AUDIO=OFF`) there is no step: `build`
 // of an audio file is refused as a mesh it cannot import, a manifest's "clips" are not built and

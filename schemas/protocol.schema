@@ -1771,7 +1771,7 @@ struct ContentBuildResult @version(2) @additive(2) {
   /// The derived-data root the call used; empty when it had none.
   ddc: string
   /// The texture step's totals over every mesh: a texture two meshes share is built once, for the
-  /// first. A failed texture write is counted here and does not fail the call.
+  /// first. A failed texture write is counted here and makes `ok` false; the call still answers.
   textures: json
   /// A manifest's derived outputs (its `clips`), in the manifest's order, whatever order the jobs
   /// finished in.

@@ -33,11 +33,8 @@
 // Each prints one JSON line per result on stdout and returns the process exit code: 0 ok, 1 a file
 // could not be read, written or validated, 2 usage.
 //
-// And the derived steps capabilities hand to the content build (derived_steps.h): the audio
-// capability's `.clip`, which `build` and `build-all` reach through them and `info` through
-// `clip_info`, present when this build has the audio capability.
-
-#include "derived_steps.h"
+// And `info` of the audio capability's `.clip`, present when this build has the capability. `build`
+// and `build-all` reach the step that writes one through `content_build::derived_steps()`.
 
 #include <domain/content_build/content_build.h>
 

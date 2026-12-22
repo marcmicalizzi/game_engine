@@ -207,6 +207,10 @@ std::string tone(u32 frames, u32 period) {
 
 }  // namespace
 
+// The build's own word for "audio is here" (`TARGET engine::audio`), never the programs'. The step
+// registers itself, so the one new way to lose it is a program that links the capability without
+// the registration; a case that asked the program what it has, and skipped what it lacks, would
+// pass then. These cases fail instead.
 #if defined(ENGINE_CLI_TESTS_AUDIO)
 
 namespace {
@@ -379,6 +383,7 @@ TEST_CASE("content build clips: a manifest of clips alone keeps its order at one
   const std::string manifest = tmp.file("clips.json");
   REQUIRE(write_text(manifest, "{\"clips\":[" + entries + "]}"));
   std::vector<u64> keys;
+  std::vector<u64> hashes;
   for (const u32 jobs : {1u, 8u}) {
     CAPTURE(jobs);
     const std::string ddc = tmp.file("ddc" + std::to_string(jobs));
@@ -401,11 +406,17 @@ TEST_CASE("content build clips: a manifest of clips alone keeps its order at one
       const std::string path = text(derived[i], "path");
       CHECK(path.find("/clips/") != std::string::npos);
       CHECK(std::filesystem::exists(path));
+      // The key says which entry stands here, the file's own hash that its bytes are the same.
       const u64 key = number(derived[i], "build_key");
-      if (keys.size() < k_clips)
+      REQUIRE(at(derived[i], "report").find("hash") != nullptr);
+      const u64 hash = number(at(derived[i], "report"), "hash");
+      if (keys.size() < k_clips) {
         keys.push_back(key);
-      else
+        hashes.push_back(hash);
+      } else {
         CHECK(key == keys[i]);
+        CHECK(hash == hashes[i]);
+      }
     }
   }
 }
@@ -520,6 +531,22 @@ TEST_CASE("content build clips: without audio both hosts build the meshes and sa
   const Run tool = build_all(manifest, true);
   CHECK_MESSAGE(tool.exit_code == 0, tool.out);
   CHECK_MESSAGE(tool.out.find("derived.step_not_built") != std::string::npos, tool.out);
+  const Run lines = build_all(manifest);
+  CHECK_MESSAGE(lines.exit_code == 0, lines.out);
+  CHECK_MESSAGE(lines.out.find("derived.step_not_built") == std::string::npos, lines.out);
+
+  // Clips alone leave nothing to build: both refuse, and say which array has no step here.
+  const std::string alone = tmp.file("clips.json");
+  REQUIRE(write_text(alone, R"({"clips":[{"source":"tone.wav","output":"tone.clip"}]})"));
+  const JsonValue refused = content_build({test::scratch_root_spec()},
+                                          "{\"manifest\":" + json_string(alone) + "}");
+  REQUIRE_MESSAGE(refused.find("error") != nullptr, write_json(refused));
+  const std::string said = text(at(refused, "error"), "message");
+  CHECK_MESSAGE(said.find("\"clips\" are not built") != std::string::npos, said);
+  const Run tool_refused = build_all(alone, true);
+  CHECK(tool_refused.exit_code == 1);
+  CHECK_MESSAGE(tool_refused.out.find("\"clips\" are not built") != std::string::npos,
+                tool_refused.out);
 }
 
 #endif

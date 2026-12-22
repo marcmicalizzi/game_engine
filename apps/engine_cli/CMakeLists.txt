@@ -95,7 +95,9 @@ if(TARGET engine_engine_cli_tests)
     target_compile_definitions(engine_engine_cli_tests PRIVATE ENGINE_CLI_TESTS_FLORA=1)
   endif()
   # content_build_clips_tests.cpp builds a manifest's "clips" through both hosts where they have the
-  # audio capability, and without it checks that both say the clips were not built (T84).
+  # audio capability, and without it checks that both say the clips were not built (T84). The word
+  # is the build's, not the programs': asked what step it has, a program that lost the step's
+  # registration would answer none, and the cases would pass by skipping.
   if(TARGET engine::audio)
     target_compile_definitions(engine_engine_cli_tests PRIVATE ENGINE_CLI_TESTS_AUDIO=1)
   endif()

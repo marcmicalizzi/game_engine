@@ -248,7 +248,7 @@ miniaudio 0.11.25 ([third_party/LICENSES.md](../../third_party/LICENSES.md)) is 
 - `domain/audio/protocol.h`: `register_methods`.
 - Generated, `<schemas/audio.h>`: `ChannelLayout`, `DistanceModel`, `Directivity`, `ChannelMapping`, `EndpointFormFactor`, `AudioEmitter`, `AudioListener`, `AudioDevice`, `AudioDevicesResult` — the enumerations are the C++ API's own types, so the schema and the mixer cannot disagree about what a layout or a distance model is. The two components' positions are `worldpos`, f64 (version 2, 2026-10-06, [ADR-0053](../adr/0053-world-positions-are-f64-and-the-gpu-sees-none.md)); the mixer never sees one: `SourceSpatial::position` and `Listener::position` stay float32, in whatever frame the caller hands them in, and [audio_system](audio_system.md#the-mixers-frame) hands them in a frame at the listener's 64 m cell, so they are metres, not world coordinates, and this module stays the size it was.
 
-**Depends on.** `base`, `containers`, `math`, `hash`, `ids`, `jobs`, `log`, `io` (a stream reads its file by range), `tunables`, `protocol`, `audio_schemas`; miniaudio, privately.
+**Depends on.** `base`, `containers`, `math`, `hash`, `ids`, `jobs`, `log`, `io` (a stream reads its file by range), `tunables`, `protocol`, `content_build` (the registry `src/clip_step.cpp` adds the `.clip` step to), `audio_schemas`; miniaudio, privately.
 
 **Tunables.** `audio.voices` (64), `audio.command_queue` (1024), `audio.clip_budget_mb` (256), `audio.period_frames` (480), `audio.layout` (`auto`, or a profile name), `audio.ramp_ms` (10, in 1–100), `audio.limiter` (off), `audio.limiter.threshold_db` (−1, in −24–0), `audio.limiter.release_ms` (100, in 10–2000), `audio.stream_threshold_kb` (1875), `audio.streams` (16, in 0–256), `audio.stream_ring_ms` (500, in 50–10000), `audio.stream_fill_ms` (250, in 10–5000, and never more than the ring holds). Each is read by the constructor of the object it sizes; the audio thread reads none.
 
@@ -260,7 +260,7 @@ miniaudio 0.11.25 ([third_party/LICENSES.md](../../third_party/LICENSES.md)) is 
 | Component and record types | `domain/audio/schemas/audio.schema`, `engine_schema_library(... CAPABILITY audio)` | done |
 | Tick scheduler entry | none here: [audio_system](audio_system.md)'s `audio.emitters` | done there |
 | Render-graph passes | none | audio draws nothing |
-| Content-build derived step | the `.clip` ("Built clips"): a `content_build::DerivedStep` engine-content and engine-host hand the build | done |
+| Content-build derived step | the `.clip` ("Built clips"): a `content_build::DerivedStep` that `src/clip_step.cpp` registers, so every host linking the module builds clips | done |
 | Protocol methods | `audio.devices`, `audio::register_methods()` | done; engine-host registers it |
 | Tunables | the thirteen above | done |
 | LOD policy | the pool is the budget; per-emitter LOD is `audio_system`'s | done |
