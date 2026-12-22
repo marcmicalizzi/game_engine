@@ -12,12 +12,12 @@
 // id is `pair << 8 | triangle` with the pair a cluster *of its mesh*, so no id, no tie and nothing
 // kept by pair knows a mesh moved. What is keyed by scene cluster and kept across frames is the
 // load's alone (the shadow proxy's coverage, the micromaps, the resident cluster cache, the static
-// structures); a table that ever keys the room's clusters has to be told here.
+// structures); a table that ever keys the room's clusters has to be told here (`slide`).
 //
 // **Where the work is.** The plan, the patched descriptors and the marking are the committing
 // thread's, between frames, into lists given their room at the load; the copies are the device's,
 // two passes of the next frame. Off (`renderer.meshes.compact_clusters` 0, the default) no mover is
-// made, the arena is what it was, and `make_mesh_run` counts why the room refused and says none.
+// made, the arena is what it was, and `make_run` counts why the room refused and says none.
 
 #include "mesh_mover.h"
 
@@ -61,79 +61,81 @@ void MeshMover::Batch::reserve() {
   clusters.reserve(k_moves);
 }
 
-void GpuScene::MeshMoverDelete::operator()(MeshMover* mover) const noexcept {
+void MeshMoverDelete::operator()(MeshMover* mover) const noexcept {
   delete mover;  // engine-lint: allow-raw-new the unique_ptr's deleter
 }
 
-bool GpuScene::mesh_moves_handed() const noexcept {
-  return mesh_mover_ != nullptr && !mesh_mover_->handed.empty();
+bool MeshMover::handed_over(const GpuScene& scene) noexcept {
+  return scene.mesh_mover_ != nullptr && !scene.mesh_mover_->handed.empty();
 }
 
-gfx::BufferUsage GpuScene::mesh_move_source() const noexcept {
-  return mesh_mover_ != nullptr ? gfx::BufferUsage::TransferSrc : gfx::BufferUsage::None;
+gfx::BufferUsage MeshMover::source(const GpuScene& scene) noexcept {
+  return scene.mesh_mover_ != nullptr ? gfx::BufferUsage::TransferSrc : gfx::BufferUsage::None;
 }
 
-// The mover, when the switch asks for one, for an arena of about `arena` clusters: how many
-// clusters a plan may move, for which the room's layout takes the scratch out of its budget.
-u32 GpuScene::plan_mesh_mover(u64 arena) {
-  mesh_mover_.reset();
-  mesh_moves_ = MeshMoveStats{};
+u32 MeshMover::make(GpuScene& scene, u64 arena) {
+  scene.mesh_mover_.reset();
+  scene.mesh_moves_ = MeshMoveStats{};
   const u64 asked = static_cast<u64>(meshes_compact_clusters.get());
-  const u32 bound = static_cast<u32>(std::min<u64>(asked, arena / 8));
-  if (bound == 0) return 0;
+  const u32 most = static_cast<u32>(std::min<u64>(asked, arena / 8));
+  if (most == 0) return 0;
   auto made = std::make_unique<MeshMover>();
-  made->bound = bound;
-  mesh_mover_.reset(made.release());
-  return bound;
+  made->bound = most;
+  scene.mesh_mover_.reset(made.release());
+  return most;
 }
 
-// The rest of it, once the scene's buffers exist: the scratch and the lists' room.
-bool GpuScene::create_mesh_mover(std::string* error) {
-  MeshMover& m = *mesh_mover_;
-  const u64 first = mesh_cluster_base_;
-  const auto add = [&](const gfx::BufferResource& buffer, u64 base, u64 stride) {
+bool MeshMover::create(GpuScene& scene, std::string* error) {
+  if (scene.mesh_mover_ == nullptr) return true;
+  MeshMover& m = *scene.mesh_mover_;
+  const u64 first = scene.mesh_cluster_base_;
+  const u64 vertex = scene.mesh_vertex_base_;
+  const u64 triangle = scene.mesh_triangle_base_;
+  const u64 cluster_vertices = scene.mesh_cluster_vertices_;
+  const u64 cluster_triangles = scene.mesh_cluster_triangles_;
+  const auto add = [&m](const gfx::BufferResource& buffer, u64 base, u64 stride) {
     if (!buffer.buffer.valid()) return;
     const u64 at = m.stream_count == 0 ? 0
                                        : m.streams[m.stream_count - 1].scratch +
                                              u64{m.bound} * m.streams[m.stream_count - 1].stride;
-    m.streams[m.stream_count++] = MeshMover::Stream{buffer.buffer, base, stride, at};
+    m.streams[m.stream_count++] = Stream{buffer.buffer, base, stride, at};
   };
   m.stream_count = 0;
-  m.clusters = clusters.buffer;
-  add(lods, first * sizeof(geometry::ClusterLodDesc), sizeof(geometry::ClusterLodDesc));
-  add(quantized, mesh_vertex_base_ * 6, u64{mesh_cluster_vertices_} * 6);
-  add(attributes, mesh_vertex_base_ * sizeof(geometry::VertexAttributes),
-      u64{mesh_cluster_vertices_} * sizeof(geometry::VertexAttributes));
-  add(triangles, mesh_triangle_base_ * sizeof(u32), u64{mesh_cluster_triangles_} * sizeof(u32));
-  add(cluster_materials, first * sizeof(u32), sizeof(u32));
-  if (ray_tracing_) {
-    add(vertices, mesh_vertex_base_ * sizeof(Vec3), u64{mesh_cluster_vertices_} * sizeof(Vec3));
-    add(indices8, mesh_triangle_base_ * 3, u64{mesh_cluster_triangles_} * 3);
+  m.clusters = scene.clusters.buffer;
+  add(scene.lods, first * sizeof(geometry::ClusterLodDesc), sizeof(geometry::ClusterLodDesc));
+  add(scene.quantized, vertex * 6, cluster_vertices * 6);
+  add(scene.attributes, vertex * sizeof(geometry::VertexAttributes),
+      cluster_vertices * sizeof(geometry::VertexAttributes));
+  add(scene.triangles, triangle * sizeof(u32), cluster_triangles * sizeof(u32));
+  add(scene.cluster_materials, first * sizeof(u32), sizeof(u32));
+  if (scene.ray_tracing_) {
+    add(scene.vertices, vertex * sizeof(Vec3), cluster_vertices * sizeof(Vec3));
+    add(scene.indices8, triangle * 3, cluster_triangles * 3);
   }
-  const MeshMover::Stream& last = m.streams[m.stream_count - 1];
+  const Stream& last = m.streams[m.stream_count - 1];
   const u64 bytes = last.scratch + u64{m.bound} * last.stride;
-  if (!gfx::create_buffer(*device_, bytes,
+  if (!gfx::create_buffer(*scene.device_, bytes,
                           gfx::BufferUsage::TransferSrc | gfx::BufferUsage::TransferDst, false,
                           m.scratch, error)) {
     return false;
   }
-  m.descs.resize(mesh_room_.clusters);
-  m.moved.assign(mesh_room_.slots, u8{0});
-  m.written.reserve(MeshMover::k_written);
-  m.residents.reserve(mesh_room_.slots);
-  m.moves.reserve(MeshMover::k_moves);
+  m.descs.resize(scene.mesh_room_.clusters);
+  m.moved.assign(scene.mesh_room_.slots, u8{0});
+  m.written.reserve(k_written);
+  m.residents.reserve(scene.mesh_room_.slots);
+  m.moves.reserve(k_moves);
   m.pending.reserve();
   m.handed.reserve();
   // A record a moved mesh, beside the two a slot the room reserved for (`lay_out_mesh_slots`).
-  pending_mesh_writes_.reserve(pending_mesh_writes_.capacity() + MeshMover::k_moves);
+  scene.pending_mesh_writes_.reserve(scene.pending_mesh_writes_.capacity() + k_moves);
   ENGINE_LOG_INFO(log_renderer, "mesh room compacts", log::field("clusters_a_move", m.bound),
                   log::field("scratch_bytes", bytes),
                   log::field("host_bytes", u64{m.descs.size()} * sizeof(geometry::ClusterDesc)));
   return true;
 }
 
-void GpuScene::destroy_mesh_mover() noexcept {
-  const MeshMoveStats& s = mesh_moves_;
+void MeshMover::destroy(GpuScene& scene) noexcept {
+  const MeshMoveStats& s = scene.mesh_moves_;
   if (s.refused_clusters + s.refused_run + s.refused_materials + s.refused_material_run != 0) {
     ENGINE_LOG_INFO(log_renderer, "mesh room's refusals over the run",
                     log::field("clusters", s.refused_clusters),
@@ -141,93 +143,97 @@ void GpuScene::destroy_mesh_mover() noexcept {
                     log::field("materials", s.refused_materials),
                     log::field("run_of_materials", s.refused_material_run),
                     log::field("plans", s.plans), log::field("meshes_moved", s.meshes),
-                    log::field("clusters_moved", s.clusters), log::field("waited", s.waited));
+                    log::field("clusters_moved", s.clusters),
+                    log::field("instances_rewritten", s.instances), log::field("waited", s.waited));
   }
-  mesh_moves_ = MeshMoveStats{};  // once: a second `destroy` says nothing
-  if (mesh_mover_ == nullptr) return;
-  gfx::destroy_buffer(*device_, mesh_mover_->scratch);
-  mesh_mover_.reset();
+  scene.mesh_moves_ = MeshMoveStats{};  // once: a second `destroy` says nothing
+  if (scene.mesh_mover_ == nullptr) return;
+  gfx::destroy_buffer(*scene.device_, scene.mesh_mover_->scratch);
+  scene.mesh_mover_.reset();
 }
 
-// Slots just written into the instance table (`write_slots`): the meshes they name now.
-void GpuScene::note_slot_meshes(u32 begin, u32 count) {
-  Vector<u32>& names = mesh_mover_->slot_mesh;
-  if (names.capacity() < instance_table_.size()) names.reserve(instance_table_.capacity());
-  if (names.size() < instance_table_.size()) names.resize(instance_table_.size(), ~0u);
+void MeshMover::note_slots(GpuScene& scene, u32 begin, u32 count) {
+  Vector<u32>& names = scene.mesh_mover_->slot_mesh;
+  const Vector<gfx::InstanceDesc>& table = scene.instance_table_;
+  if (names.capacity() < table.size()) names.reserve(table.capacity());
+  if (names.size() < table.size()) names.resize(table.size(), ~0u);
   for (u32 slot = begin; slot < begin + count; ++slot)
-    names[slot] = instance_table_[slot].mesh;
+    names[slot] = table[slot].mesh;
 }
 
-// A mesh just admitted: its descriptors kept, and its run named as written by a copy the next frame
-// records, which no plan before that frame may read from or write over.
-void GpuScene::note_mesh_written(const Range& run, const geometry::ClusterDesc* staged) noexcept {
-  MeshMover& m = *mesh_mover_;
-  std::memcpy(m.descs.data() + (run.offset - mesh_cluster_base_), staged,
-              static_cast<usize>(run.count * sizeof(geometry::ClusterDesc)));
+void MeshMover::note_admitted(GpuScene& scene, u64 first, u64 count,
+                              const geometry::ClusterDesc* staged) noexcept {
+  MeshMover& m = *scene.mesh_mover_;
+  std::memcpy(m.descs.data() + (first - scene.mesh_cluster_base_), staged,
+              static_cast<usize>(count * sizeof(geometry::ClusterDesc)));
   if (m.written.size() == m.written.capacity()) {
     m.written_lost = true;
     return;
   }
-  m.written.push_back(ClusterRun{run.offset, run.count});
+  m.written.push_back(ClusterRun{first, count});
 }
 
-// With the copies staged since the last frame (`terrain_prepare`): the plan is this frame's, and
-// the runs written are recorded by it.
-void GpuScene::hand_over_mesh_moves() noexcept {
-  MeshMover& m = *mesh_mover_;
+void MeshMover::hand_over(GpuScene& scene) noexcept {
+  MeshMover& m = *scene.mesh_mover_;
   std::swap(m.handed, m.pending);
   m.pending.clear();
   m.written.clear();
   m.written_lost = false;
 }
 
-MeshRun GpuScene::make_mesh_run(u32 cluster_count, u32 material_count, u64 reserved_clusters,
-                                u64 reserved_materials) {
-  if (mesh_room_.slots == 0 || cluster_count == 0 || cluster_count > mesh_room_.max_clusters)
+MeshRun MeshMover::make_run(GpuScene& scene, u32 cluster_count, u32 material_count,
+                            u64 reserved_clusters, u64 reserved_materials) {
+  const GpuScene::MeshRoom& room = scene.mesh_room_;
+  const GpuScene::MeshUse& use = scene.mesh_use_;
+  MeshMoveStats& stats = scene.mesh_moves_;
+  if (room.slots == 0 || cluster_count == 0 || cluster_count > room.max_clusters)
     return MeshRun::none;
-  // Why the room refused it, in `mesh_fits`' order.
-  if (u64{cluster_count} + reserved_clusters + mesh_use_.clusters > mesh_room_.clusters) {
-    ++mesh_moves_.refused_clusters;
+  // Why the room refused it, in `GpuScene::mesh_fits`' order.
+  if (u64{cluster_count} + reserved_clusters + use.clusters > room.clusters) {
+    ++stats.refused_clusters;
     return MeshRun::none;
   }
-  if (u64{material_count} + reserved_materials + mesh_use_.materials > mesh_room_.materials) {
-    ++mesh_moves_.refused_materials;
+  if (u64{material_count} + reserved_materials + use.materials > room.materials) {
+    ++stats.refused_materials;
     return MeshRun::none;
   }
-  const auto holds = [](const Vector<Range>& free, u64 count) {
-    for (const Range& run : free)
-      if (run.count >= count) return true;
+  const auto holds = [](const auto& free_runs, u64 count) {
+    for (const auto& free_run : free_runs)
+      if (free_run.count >= count) return true;
     return false;
   };
-  const bool run = holds(free_mesh_clusters_, cluster_count);
-  if (!holds(free_mesh_materials_, material_count)) {
+  const bool run = holds(scene.free_mesh_clusters_, cluster_count);
+  if (!holds(scene.free_mesh_materials_, material_count)) {
     // Counted for the clusters' run first, as the room asks: a mesh short of both is that.
-    ++(run ? mesh_moves_.refused_material_run : mesh_moves_.refused_run);
+    ++(run ? stats.refused_material_run : stats.refused_run);
     return MeshRun::none;
   }
   if (run) return MeshRun::none;  // refused for something else: a slot of the table, a texture
-  ++mesh_moves_.refused_run;
-  if (mesh_mover_ == nullptr) return MeshRun::none;
-  return move_meshes(cluster_count);
+  ++stats.refused_run;
+  if (scene.mesh_mover_ == nullptr) return MeshRun::none;
+  return slide(scene, cluster_count);
 }
 
-MeshRun GpuScene::move_meshes(u32 wanted) {
-  MeshMover& m = *mesh_mover_;
+MeshRun MeshMover::slide(GpuScene& scene, u32 wanted) {
+  MeshMover& m = *scene.mesh_mover_;
+  const GpuScene::MeshRoom& room = scene.mesh_room_;
+  MeshMoveStats& stats = scene.mesh_moves_;
+  const u64 arena_first = scene.mesh_cluster_base_;
   // One plan between two frames: a second would read what the first has not copied yet.
   if (!m.pending.empty() || m.written_lost) {
-    ++mesh_moves_.waited;
+    ++stats.waited;
     return MeshRun::moving;
   }
   ENGINE_STARTUP_STAGE("mesh room compacts");
   m.residents.clear();
-  for (u32 s = 0; s < mesh_slots_.size(); ++s) {
-    const MeshSlot& slot = mesh_slots_[s];
+  for (u32 s = 0; s < scene.mesh_slots_.size(); ++s) {
+    const GpuScene::MeshSlot& slot = scene.mesh_slots_[s];
     if (slot.loaded) m.residents.push_back(MeshPlace{s, slot.clusters.offset, slot.clusters.count});
   }
   std::sort(m.residents.begin(), m.residents.end(),
             [](const MeshPlace& a, const MeshPlace& b) { return a.first < b.first; });
   const MeshRun answer =
-      plan_mesh_moves(ClusterRun{mesh_cluster_base_, mesh_room_.clusters},
+      plan_mesh_moves(ClusterRun{arena_first, room.clusters},
                       std::span<const MeshPlace>(m.residents.data(), m.residents.size()),
                       std::span<const ClusterRun>(m.written.data(), m.written.size()), wanted,
                       m.bound, m.moves);
@@ -237,46 +243,47 @@ MeshRun GpuScene::move_meshes(u32 wanted) {
   if (total == 0) {
     // No window: it may be the runs waiting for the next frame's copies that broke one.
     if (answer != MeshRun::none || m.written.empty()) return answer;
-    ++mesh_moves_.waited;
+    ++stats.waited;
     return MeshRun::moving;
   }
   u64 at = 0;
-  if (!ring_take(total * sizeof(geometry::ClusterDesc), at)) {
-    ++mesh_moves_.waited;  // the frames in flight still hold the staging ring
+  if (!scene.ring_take(total * sizeof(geometry::ClusterDesc), at)) {
+    ++stats.waited;  // the frames in flight still hold the staging ring
     return MeshRun::moving;
   }
-  m.pending.staging = staging_ring_.buffer;
-  u8* staged = static_cast<u8*>(staging_ring_.mapped) + at;
+  m.pending.staging = scene.staging_ring_.buffer;
+  u8* staged = static_cast<u8*>(scene.staging_ring_.mapped) + at;
   u64 packed = 0;  // clusters before this mesh's in the scratch and in the staging
   for (const MeshMove& move : m.moves) {
-    const u64 from = move.from - mesh_cluster_base_;
-    const u64 to = move.to - mesh_cluster_base_;
-    const u32 mesh = mesh_room_.first_mesh + move.slot;
-    mesh_slots_[move.slot].clusters.offset = move.to;
-    geometry::ClusterMeshPart& part = slot_parts_[mesh_part_base_ + move.slot];
+    const u64 from = move.from - arena_first;
+    const u64 to = move.to - arena_first;
+    const u32 mesh = room.first_mesh + move.slot;
+    scene.mesh_slots_[move.slot].clusters.offset = move.to;
+    geometry::ClusterMeshPart& part = scene.slot_parts_[scene.mesh_part_base_ + move.slot];
     part.first_cluster = static_cast<u32>(move.to);
-    part.first_vertex = static_cast<u32>(mesh_vertex_base_ + to * mesh_cluster_vertices_);
-    mesh_descs_[mesh].first_cluster = static_cast<u32>(move.to);
-    pending_mesh_writes_.push_back(mesh);
+    part.first_vertex =
+        static_cast<u32>(scene.mesh_vertex_base_ + to * scene.mesh_cluster_vertices_);
+    scene.mesh_descs_[mesh].first_cluster = static_cast<u32>(move.to);
+    scene.pending_mesh_writes_.push_back(mesh);
     m.moved[move.slot] = 1;
     // Its descriptors, their offsets moved with it. Downwards and in the arena's order, so a
     // record is read before anything is written over it.
-    const u32 back_vertices = static_cast<u32>((from - to) * mesh_cluster_vertices_);
-    const u32 back_triangles = static_cast<u32>((from - to) * mesh_cluster_triangles_);
-    geometry::ClusterDesc* descs = m.descs.data();
+    const u32 back_vertices = static_cast<u32>((from - to) * scene.mesh_cluster_vertices_);
+    const u32 back_triangles = static_cast<u32>((from - to) * scene.mesh_cluster_triangles_);
+    geometry::ClusterDesc* records = m.descs.data();
     for (u64 c = 0; c < move.count; ++c) {
-      geometry::ClusterDesc desc = descs[from + c];
+      geometry::ClusterDesc desc = records[from + c];
       desc.vertex_offset -= back_vertices;
       desc.triangle_offset -= back_triangles;
-      descs[to + c] = desc;
+      records[to + c] = desc;
     }
-    std::memcpy(staged + packed * sizeof(geometry::ClusterDesc), descs + to,
+    std::memcpy(staged + packed * sizeof(geometry::ClusterDesc), records + to,
                 static_cast<usize>(move.count * sizeof(geometry::ClusterDesc)));
     m.pending.clusters.push_back(gfx::BufferCopy{at + packed * sizeof(geometry::ClusterDesc),
                                                  move.to * sizeof(geometry::ClusterDesc),
                                                  move.count * sizeof(geometry::ClusterDesc)});
     for (u32 s = 0; s < m.stream_count; ++s) {
-      const MeshMover::Stream& stream = m.streams[s];
+      const Stream& stream = m.streams[s];
       const u64 through = stream.scratch + packed * stream.stride;
       const u64 bytes = move.count * stream.stride;
       m.pending.gather[s].push_back(
@@ -288,28 +295,32 @@ MeshRun GpuScene::move_meshes(u32 wanted) {
   }
   // The free runs are what lies between the residents where they stand now: at most one more than
   // the meshes, which the list has room for.
-  free_mesh_clusters_.clear();
-  u64 end = mesh_cluster_base_;
+  scene.free_mesh_clusters_.clear();
+  u64 end = arena_first;
   for (const MeshPlace& place : m.residents) {
-    const Range& run = mesh_slots_[place.slot].clusters;
-    if (run.offset > end) free_mesh_clusters_.push_back(Range{end, run.offset - end});
+    const GpuScene::Range& run = scene.mesh_slots_[place.slot].clusters;
+    if (run.offset > end)
+      scene.free_mesh_clusters_.push_back(GpuScene::Range{end, run.offset - end});
     end = run.offset + run.count;
   }
-  const u64 arena_end = u64{mesh_cluster_base_} + mesh_room_.clusters;
-  if (arena_end > end) free_mesh_clusters_.push_back(Range{end, arena_end - end});
+  const u64 arena_end = arena_first + room.clusters;
+  if (arena_end > end) scene.free_mesh_clusters_.push_back(GpuScene::Range{end, arena_end - end});
   // The pairs of every instance of a moved mesh hold its clusters' scene indices: written again in
-  // each table set, when a frame flips to it.
-  const u32 slots = std::min<u32>(m.slot_mesh.size(), instance_table_.size());
-  for (u32 slot = static_instances_; slot < slots; ++slot) {
-    const u32 of_room = m.slot_mesh[slot] - mesh_room_.first_mesh;  // wraps past every slot below
-    if (of_room < mesh_room_.slots && m.moved[of_room] != 0) mark_instance_written(slot);
+  // each table set, when a frame flips to it. **Not bounded by the tunable**, which counts
+  // clusters: a mesh many instances name costs them all, so they are counted.
+  const u32 named = std::min<u32>(m.slot_mesh.size(), scene.instance_table_.size());
+  for (u32 slot = scene.static_instances_; slot < named; ++slot) {
+    const u32 of_room = m.slot_mesh[slot] - room.first_mesh;  // wraps past every slot below
+    if (of_room >= room.slots || m.moved[of_room] == 0) continue;
+    scene.mark_instance_written(slot);
+    ++stats.instances;
   }
   for (const MeshMove& move : m.moves)
     m.moved[move.slot] = 0;
-  ++mesh_moves_.plans;
-  mesh_moves_.meshes += m.moves.size();
-  mesh_moves_.clusters += total;
-  mesh_use_.staged_bytes += total * sizeof(geometry::ClusterDesc);
+  ++stats.plans;
+  stats.meshes += m.moves.size();
+  stats.clusters += total;
+  scene.mesh_use_.staged_bytes += total * sizeof(geometry::ClusterDesc);
   return answer;
 }
 
@@ -318,10 +329,11 @@ MeshRun GpuScene::move_meshes(u32 wanted) {
 // every stream is copied out whole, and then back. The gather declares the streams it reads as
 // written: the last frame's upload is behind a barrier that named that frame's readers, and a
 // declared write is ordered after everything before it and sees it, where a read of a buffer last
-// read is given no barrier at all.
-void add_mesh_move_passes(gfx::RenderGraph& graph, const GpuScene& scene,
+// read is given no barrier at all. Their zones carry the terrain upload's name, which the timer
+// sums, so what a move costs the device is in the time an admission's copies already report.
+void add_mesh_move_passes(gfx::RenderGraph& graph, const GpuScene& scene, gfx::GpuTimer& timer,
                           std::span<const gfx::RgBuffer> streams) {
-  if (!scene.mesh_moves_handed()) return;
+  if (!MeshMover::handed_over(scene)) return;
   const MeshMover* const mover = scene.mesh_mover();
   const gfx::RgBuffer scratch =
       graph.import_buffer("mesh move scratch", mover->scratch, gfx::PipelineStage::AllCommands,
@@ -333,12 +345,14 @@ void add_mesh_move_passes(gfx::RenderGraph& graph, const GpuScene& scene,
           if (handle.valid()) b.write(handle, gfx::Access::TransferWrite);
         b.write(scratch, gfx::Access::TransferWrite);
       },
-      [mover](gfx::CommandList cb, gfx::RenderGraph&) {
+      [mover, &timer](gfx::CommandList cb, gfx::RenderGraph&) {
+        timer.begin(cb, "terrain upload");
         for (u32 s = 0; s < mover->stream_count; ++s) {
           const Vector<gfx::BufferCopy>& copies = mover->handed.gather[s];
           cb.copy_buffer(mover->streams[s].buffer, mover->scratch.buffer,
                          std::span<const gfx::BufferCopy>(copies.data(), copies.size()));
         }
+        timer.end(cb);
       });
   graph.add_pass(
       "mesh scatter", gfx::PassKind::Transfer,
@@ -347,7 +361,8 @@ void add_mesh_move_passes(gfx::RenderGraph& graph, const GpuScene& scene,
         for (const gfx::RgBuffer handle : streams)
           if (handle.valid()) b.write(handle, gfx::Access::TransferWrite);
       },
-      [mover](gfx::CommandList cb, gfx::RenderGraph&) {
+      [mover, &timer](gfx::CommandList cb, gfx::RenderGraph&) {
+        timer.begin(cb, "terrain upload");
         const MeshMover::Batch& batch = mover->handed;
         for (u32 s = 0; s < mover->stream_count; ++s) {
           cb.copy_buffer(mover->scratch.buffer, mover->streams[s].buffer,
@@ -357,6 +372,7 @@ void add_mesh_move_passes(gfx::RenderGraph& graph, const GpuScene& scene,
         cb.copy_buffer(batch.staging, mover->clusters,
                        std::span<const gfx::BufferCopy>(batch.clusters.data(),
                                                         batch.clusters.size()));
+        timer.end(cb);
       });
 }
 

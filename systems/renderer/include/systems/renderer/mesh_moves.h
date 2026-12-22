@@ -5,8 +5,8 @@
 // The room's cluster arena is first fit (`GpuScene::MeshRoom`), so meshes that come and go leave it
 // with free clusters and no run a mesh of the free total's size fits in. This is the arithmetic of
 // the answer, with no device in it: which resident runs to slide together, the fewest clusters for
-// the run asked, and at most so many of them between two frames. `GpuScene::make_mesh_run` applies
-// a plan and stages it; the next frame's "mesh gather" and "mesh scatter" passes copy it.
+// the run asked, and at most so many of them between two frames. `MeshMover::make_run` applies a
+// plan and stages it; the next frame's "mesh gather" and "mesh scatter" passes copy it.
 //
 // **Why a window and not the whole arena.** Packing everything to the front makes the longest run
 // the free total allows and moves every mesh past the first hole. What a refused mesh wants is a
@@ -66,8 +66,9 @@ MeshRun plan_mesh_moves(const ClusterRun& arena, std::span<const MeshPlace> resi
 
 // What the room's refusals were for, and what moved, over the scene's life. The refusals are the
 // ones whose only answers left were a move or a farther tile's meshes (`TileMeshSink::make_run`),
-// counted with the compaction off as with it on, once a question: a mesh refused for want of a
-// slot or a texture is in none of them.
+// counted with the compaction off as with it on. **Questions, not meshes**: a mesh is asked for
+// again after each farther tile that yields to it, and a withheld one at a later commit. A mesh
+// refused for want of a slot or a texture is in none of them.
 struct MeshMoveStats {
   u64 refused_clusters = 0;      // the free total of clusters would not hold it: no move helps
   u64 refused_run = 0;           // the total would, no run of clusters does: what a move answers
@@ -76,7 +77,14 @@ struct MeshMoveStats {
   u64 plans = 0;                 // plans applied: at most one between two frames
   u64 meshes = 0;                // meshes moved
   u64 clusters = 0;              // their clusters
+  u64 instances = 0;             // instances written again for them, which nothing bounds
   u64 waited = 0;                // questions answered `moving` with nothing planned
+};
+
+// What applies a plan (src/mesh_mover.h), which `GpuScene` owns: null with the switch off.
+struct MeshMover;
+struct MeshMoverDelete {  // defined where the mover is whole: gpu_scene_mesh_moves.cpp
+  void operator()(MeshMover* mover) const noexcept;
 };
 
 }  // namespace engine::renderer
