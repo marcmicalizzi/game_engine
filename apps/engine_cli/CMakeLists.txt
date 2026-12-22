@@ -10,6 +10,7 @@ engine_app(NAME engine_cli OUTPUT engine-cli
   E2E_TESTS tests/cli_tests.cpp tests/render_tests.cpp tests/ops_tests.cpp tests/policy_tests.cpp
             tests/save_tests.cpp tests/npc_replay_tests.cpp tests/console_tests.cpp
             tests/content_build_parity_tests.cpp tests/profile_tests.cpp
+            tests/world_bodies_tests.cpp
   # The engine-host these tests start opens a GPU device for render.* (render_tests.cpp, and
   # console_tests.cpp's captured frame) and for engine.budgets' device memory (ops_tests.cpp), and
   # so can wait for the machine-wide GPU lock (ADR-0049): those three files are `engine_cli.gpu`, in
@@ -68,6 +69,12 @@ if(TARGET engine_engine_cli_tests)
   # capability (docs/subsystems/world.md); without it the `stream` field is 1006 Unavailable.
   if(TARGET engine::world)
     target_compile_definitions(engine_engine_cli_tests PRIVATE ENGINE_CLI_TESTS_WORLD=1)
+  endif()
+  # session.run_headless drops and rests `PhysicsProp` records when the host has the bodies
+  # capability (world_bodies_tests.cpp); without it the records are of a type the build never heard
+  # of, and the file's one case checks that the report says so.
+  if(TARGET engine::bodies)
+    target_compile_definitions(engine_engine_cli_tests PRIVATE ENGINE_CLI_TESTS_BODIES=1)
   endif()
   # A world of 10^5 scheduled residents, streamed, saved, loaded and replayed (npc.md, "Held to the
   # clause"): the test writes its document with the generator itself, so it links the capability

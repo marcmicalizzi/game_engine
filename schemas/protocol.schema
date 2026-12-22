@@ -2033,7 +2033,37 @@ struct RunHeadlessParams @version(3) {
   stream: HeadlessWorld? @since(3)
 }
 
-struct RunHeadlessResult @version(3) {
+/// An entity of a headless world that should have a rigid body and has none.
+struct HeadlessRefusedBody @version(1) {
+  id: id128
+  /// "size", "mass", "surface", "pose", "full" or "backend" (`bodies::Refusal`).
+  reason: string
+}
+
+/// The rigid bodies of a headless world (a build with the bodies capability).
+struct HeadlessBodies @version(1) {
+  /// Steps the physics world took during the call: one a tick, with bodies in it or without.
+  steps: u64 = 0
+  /// Of the call's ticks, those the physics world answered with an error; the host's log has the
+  /// first.
+  failed_steps: u64 = 0
+  /// After the call: the entities the capability follows, their bodies, and the bodies of the
+  /// physics world that are awake. 0 awake is a world at rest.
+  entities: u32 = 0
+  bodies: u32 = 0
+  active: u32 = 0
+  /// During the call, its materialization included: bodies made, bodies removed, and sleeping ones
+  /// woken because something near them was deleted or moved by its record.
+  made: u64 = 0
+  removed: u64 = 0
+  woken: u64 = 0
+  /// After the call: the entities that should have a body and have none, and the first of them by
+  /// record id; the count is complete.
+  refused: u32 = 0
+  refusals: HeadlessRefusedBody[]
+}
+
+struct RunHeadlessResult @version(4) @additive(4) {
   /// Ticks this call ran, and the game time they advanced.
   ticks: u64 = 0
   game_seconds: f64 = 0
@@ -2052,7 +2082,7 @@ struct RunHeadlessResult @version(3) {
   /// (`sim::SimScheduler` alone, in a build without the ECS capability, which materializes nothing).
   world: string
   /// The systems the world ticks, by name: the flecs systems in registration order, then the
-  /// scheduler's own table (`sim.write_back`).
+  /// scheduler's own table (the residents' and the bodies' systems, `sim.write_back`).
   systems: string[]
   /// Entities with a persistent identity (an `Id128`) in the world; always 0 in the scheduler's.
   entities: u32 = 0
@@ -2068,6 +2098,8 @@ struct RunHeadlessResult @version(3) {
   written_fields: u32 = 0 @since(2)
   /// The streamed world's call, when `stream` was given or the world was already streamed.
   streamed: HeadlessWorldResult? @since(3)
+  /// The world's rigid bodies; null in a build without the bodies capability.
+  bodies: HeadlessBodies? @since(4)
 }
 
 // ---- session.save_game, session.load_game, session.state_hash ------------------------------------

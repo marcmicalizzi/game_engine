@@ -5,6 +5,7 @@
 #include <domain/ecs/identity.h>
 #include <systems/bodies/bodies.h>
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <schemas/bodies_ecs.h>
@@ -207,6 +208,26 @@ BodyStats BodySystem::stats() const noexcept {
   return out;
 }
 
+// A slot has no room for its reason, and needs none: what refused it is judged from the same two
+// values it was judged from then. Only a full world is a fact of that moment, so that one is kept.
+void BodySystem::refusals(Vector<RefusedEntity>& out) const {
+  out.clear();
+  if (stats_.refused == 0) return;
+  for (const Slot& slot : slots_) {
+    if (!is_refused(slot.absence)) continue;
+    RefusedEntity row;
+    row.entity = slot.id;
+    row.reason = check_body(slot.params);
+    if (row.reason == Refusal::None && !pose_ok(slot.seen)) row.reason = Refusal::Pose;
+    if (row.reason == Refusal::None)
+      row.reason = slot.absence == Absence::Full ? Refusal::Full : Refusal::Backend;
+    out.push_back(row);
+  }
+  std::sort(out.begin(), out.end(), [](const RefusedEntity& a, const RefusedEntity& b) {
+    return a.entity < b.entity;
+  });
+}
+
 Id128 BodySystem::entity_of(physics::BodyId body) const {
   u64 user_data = 0;
   if (physics_ == nullptr || !physics_->body_user_data(body, user_data)) return Id128{};
@@ -297,7 +318,7 @@ void BodySystem::set_tier(const Id128& id, u8 tier) {
   // the entity's transform is already the one the last read back left.
   if (!has_body_at(tier)) {
     if (slot.body.is_null()) {
-      if (slot.absence == Absence::Refused) remove_body(slot);  // no longer one that should have it
+      if (is_refused(slot.absence)) remove_body(slot);  // no longer one that should have it
       return;
     }
     const bool dynamic = slot.params.motion == BodyMotion::Dynamic;
@@ -313,7 +334,7 @@ void BodySystem::set_tier(const Id128& id, u8 tier) {
   const flecs::entity e = ecs::entity_for(sim_->world(), id);
   const world::Transform* transform = e.is_valid() ? e.try_get<world::Transform>() : nullptr;
   if (transform == nullptr) return;
-  if (slot.absence == Absence::Refused) remove_body(slot);  // judged again, and counted once
+  if (is_refused(slot.absence)) remove_body(slot);  // judged again, and counted once
   // Something moved the entity while it had no body, so where it rested says nothing of here.
   if (slot.absence == Absence::Away && *transform != slot.seen) slot.awake = true;
   slot.seen = *transform;
@@ -386,7 +407,7 @@ void BodySystem::drop_body(Slot& slot) {
 }
 
 void BodySystem::remove_body(Slot& slot) {
-  if (slot.absence == Absence::Refused) --stats_.refused;
+  if (is_refused(slot.absence)) --stats_.refused;
   slot.absence = Absence::None;
   slot.awake = false;
   slot.moving = false;
@@ -418,7 +439,7 @@ void BodySystem::place(Slot& slot, const world::Transform& transform) {
 }
 
 void BodySystem::refuse(Slot& slot, Refusal refusal) {
-  slot.absence = Absence::Refused;
+  slot.absence = refusal == Refusal::Full ? Absence::Full : Absence::Refused;
   slot.awake = false;
   ++stats_.refused;
   const u32 bit = 1u << static_cast<u32>(refusal);

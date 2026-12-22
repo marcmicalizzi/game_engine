@@ -10,6 +10,19 @@
 
 **Installing it.** `install(SimWorld&, SimScheduler&, physics::World&)` once, outside a tick; then `scheduler.add_hooks(system.hooks())` **after** the entity store's hooks, since this one finds the entity the first one made and returns no handle. The three things it is given outlive it. **From then on this system steps the physics world**, once a tick and by the entity world's own step (`SimWorld::step_seconds`), so its host must not: if both do, the world runs two steps a tick, at twice its speed, and the second step drops the first one's contact events.
 
+## In engine-host
+
+**Written 2026-12-22 (roadmap S144), not yet compiled or run.** Each session's runtime world has one `physics::World` and one `BodySystem` (`apps/engine_host/world_bodies.h`), made with the world and installed after the entity store's hooks, so a `PhysicsProp` in a session's document falls and rests under `session.run_headless` and its place is written back with the call's other write-backs. The host never steps the physics world, and never narrows the scheduler's tiers.
+
+- **Only the records are in it.** The host puts no ground, scene collision or debris there: a prop with no static prop under it falls for good.
+- **What a call reports** is the result's `bodies` ([protocol](protocol.md#sessionrun_headless-the-materialized-world)): the physics steps, which are the call's ticks; what was made, removed and woken since the call began, its materialization included; how many are awake; and the refused, all counted and the first 32 by record id listed with their reasons. A call of 0 seconds asks without ticking.
+- **The limits are the physics module's defaults**, 10,240 bodies among them, and a prop past that is reported as `full`. The step runs on the thread that ticks the world.
+- **A session with no prop pays for it too**: the physics world with its scratch, made with the runtime world, and the backend's step of an empty world every tick. Neither is measured yet.
+- **Between two calls a body keeps its speed**, so a run made in two calls is the run made in one. Between a save and a load it does not ("What a body loses"), and a prop that lay at rest starts awake after a load and settles again.
+- **In a streamed world** a tile let go is a deletion to this module (below), so what rested on something in it falls.
+
+A host built without the capability compiles `world_bodies_off.cpp` instead: `bodies` is null and a `PhysicsProp` is an `unknown type` in the materialization report.
+
 ## The tick
 
 | System | Phase | What it does |
@@ -68,7 +81,7 @@ It never picks a tier. The tier an entity is materialized at counts once, when i
 
 ## Refusals
 
-A body that cannot be made is not made: the entity still exists with its components, `stats().refused` counts it for as long as it should have a body and has none, and each reason is logged once.
+A body that cannot be made is not made: the entity still exists with its components, `stats().refused` counts it for as long as it should have a body and has none, and each reason is logged once. `refusals()` lists them by record id, each with its reason, for a host's report.
 
 | `Refusal` | When |
 |---|---|
@@ -92,15 +105,15 @@ A body that cannot be made is not made: the entity still exists with its compone
 - A body never outlives its entity or its `Body` component, whatever removed them, nor the system.
 - After the last record is deleted the physics world holds none of this module's bodies or shapes.
 
-**Public API.** `include/systems/bodies/bodies.h`: `BodySystem` (`install`, `hooks`, `stats`, `entity_of`, `body_of`), `BodyStats`, `Refusal`, `check_body`, `k_determinism`, `k_body_tiers` and the size and mass ranges. Types from `schemas/bodies.schema`: `Body` (component), `PhysicsProp` (record) and its mapping, `BodyShape`, `BodyMotion`.
+**Public API.** `include/systems/bodies/bodies.h`: `BodySystem` (`install`, `hooks`, `stats`, `refusals`, `entity_of`, `body_of`), `BodyStats`, `Refusal`, `RefusedEntity`, `check_body`, `k_determinism`, `k_body_tiers` and the size and mass ranges. Types from `schemas/bodies.schema`: `Body` (component), `PhysicsProp` (record) and its mapping, `BodyShape`, `BodyMotion`.
 
 **Depends on.** `base`, `containers`, `math`, `log`, `ids`, `sim`, `ecs`, `physics`, `schema`, `schemas`, `bodies_schemas`.
 
-**Testing.** `tools/dev.ps1 test -Filter bodies`; no case opens a device. Each invariant above has a case, and so have a box dropped on another and its record's position, a kinematic entity pushing a box, a demotion and a promotion, an edit of the shape, of the name and of the place, the refusals, a contact naming its two entities, a crate falling when its table is deleted, near or while either is away, and the step under a narrowed tier mask. Benchmarks: `tools/dev.ps1 bench -Preset msvc-release -Filter 'bodies.*'`.
+**Testing.** `tools/dev.ps1 test -Filter bodies`; no case opens a device. Each invariant above has a case, and so have a box dropped on another and its record's position, a kinematic entity pushing a box, a demotion and a promotion, an edit of the shape, of the name and of the place, the refusals, a contact naming its two entities, a crate falling when its table is deleted, near or while either is away, the step under a narrowed tier mask, and the refused listed with their reasons. Through the protocol: `apps/engine_cli/tests/world_bodies_tests.cpp` (`-Filter engine_cli`), a crate dropped, rested and read back from its record, the steps against the ticks, a refused prop named and mended, and a run in one call against the same run in two. Benchmarks: `tools/dev.ps1 bench -Preset msvc-release -Filter 'bodies.*'`.
 
 **Performance notes.** `bodies.tick_resting`, `bodies.tick_one_awake` and `bodies.tick_falling` tick the whole scheduler over 100, 1,000 and 10,000 boxes: all asleep, all but one asleep, all awake; not measured yet. Waking is the product of the bodies that went and the sleepers left, so removing a thousand from among a thousand is a million distance checks, once.
 
-**Not yet.** No host installs it (roadmap S144): engine-host's `session.materialize` answers `unknown type` for a `PhysicsProp` until it does. A support and its load changing tier together (S146), a tile let go that wakes nothing (S147), a record that says its body rests (S148). The velocity a body had; a wake that asks the backend's broad phase instead of measuring; a list of active bodies from the physics module, for a world where a few of many are awake.
+**Not yet.** engine-host alone installs it, and with no ground but the records'. A support and its load changing tier together (S146), a tile let go that wakes nothing (S147), a record that says its body rests (S148). The velocity a body had; a wake that asks the backend's broad phase instead of measuring; a list of active bodies from the physics module, for a world where a few of many are awake.
 
 ## Capability contract (ADR-0027)
 
@@ -113,7 +126,7 @@ This is a capability: it was added without editing `core/`, `foundation/`, the r
 | Tick scheduler entry | `bodies.push`, `bodies.step`, `bodies.read_back`, in the scheduler's table | written |
 | Render-graph passes | none: whoever draws reads the transforms | not needed |
 | Content-build derived step | none | not needed |
-| Protocol methods | none: its records reach the world through materialization | not needed |
+| Protocol methods | none of its own: its records reach the world through materialization, and `session.run_headless` reports `bodies` | written |
 | Tunables | none: what a body is like is its component's | not needed |
 | LOD policy | tiers 0 and 1 (above) | decided |
 | Determinism | `bodies::k_determinism` = `hashed` | cases written |

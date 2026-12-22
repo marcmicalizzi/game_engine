@@ -4,6 +4,7 @@
 #include "ops_methods.h"
 
 #include "host_state.h"
+#include "world_bodies.h"
 
 #include <core/json/json.h>
 #include <core/json/json_value.h>
@@ -158,6 +159,8 @@ class RuntimeWorld {
   u32 materialized() const noexcept { return driver_.live(); }
   const sim::MaterializeStats& driver_stats() const noexcept { return driver_.stats(); }
   const Vector<std::string>& systems() const noexcept { return systems_; }
+  // The world's rigid bodies, for a call's report; nothing in a build without the capability.
+  WorldBodies& rigid_bodies() noexcept { return rigid_bodies_; }
   // A live entity's component, by the schema's name, as JSON; false without one.
   bool component_json(const Id128& id, std::string_view component, JsonValue& out);
 
@@ -297,6 +300,9 @@ class RuntimeWorld {
   audio::AudioSystem audio_;
 #endif
 #endif
+  // The physics world and the system that steps it (world_bodies.h; docs/subsystems/bodies.md, "In
+  // engine-host"). After the entity world and the scheduler, so it lets go of both before they go.
+  WorldBodies rigid_bodies_;
   sim::Materializer driver_;
 #if defined(ENGINE_HOST_ECS)
   // Last, so it is the first to go: it detaches from the scheduler and the world it drives.
@@ -406,6 +412,9 @@ RuntimeWorld::RuntimeWorld(std::string session_id, SimTick start_tick, GameTime 
   // After the entity store's: it attaches to the entity that hook made, and lets go of it first.
   scheduler_.add_hooks(npc_.hooks());
 #endif
+  // Its systems and its hook, which finds the entity the store's hook made. From here the tick
+  // steps the physics world, and this class never does.
+  rigid_bodies_.install(sim_, scheduler_);
   driver_.set_target(records_.target());
 #if defined(ENGINE_HOST_NPC)
   // The schedule index (npc.md): a tile's pass brings in the residents whose routines have them in
@@ -2242,6 +2251,8 @@ bool session_run_headless(protocol::Context& ctx, const protocol::RunHeadlessPar
   streamed = streamed || world->streaming();
 #endif
   if (streamed) scope = sim::MaterializeScope::live();
+  // Before the pass, so the bodies it makes are this call's.
+  world->rigid_bodies().begin_report();
   const sim::MaterializeReport pass = world->materialize(session->document(), scope);
   protocol::MaterializeResult report;
   fill_materialize(pass, RuntimeWorld::tier(), report);
@@ -2298,6 +2309,7 @@ bool session_run_headless(protocol::Context& ctx, const protocol::RunHeadlessPar
   out.materialize = std::move(report);
   out.write_backs = static_cast<u32>(world->driver_stats().writeback_flushes - flushes_before);
   out.written_fields = static_cast<u32>(world->driver_stats().writeback_fields - fields_before);
+  world->rigid_bodies().fill_report(out.bodies);
 #if defined(ENGINE_HOST_WORLD)
   if (streamed) {
     protocol::HeadlessWorldResult tiles;
@@ -2932,7 +2944,7 @@ void add_ops_methods(protocol::Dispatcher& d) {
       "document, attributed to system. With `stream`, the document is materialized a tile at a "
       "time round declared observers that may walk, and each tile reconciled from the document's "
       "store (the world capability). Returns ticks, game time, the materialization, the "
-      "write-backs and the streamed tiles."));
+      "write-backs, the rigid bodies with those refused one, and the streamed tiles."));
   // A write (protocol.md, "What a read may do"): it changes the session's running world, which
   // every other client of the session runs and reads.
   d.add(protocol::method<protocol::MaterializeParams, protocol::MaterializeResult,

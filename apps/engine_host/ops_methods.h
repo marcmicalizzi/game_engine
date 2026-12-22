@@ -49,7 +49,7 @@ namespace engine::host {
 // what it holds depends on the capabilities this build has: always the engine's `sim::SimScheduler`
 // (the tick, the hooks, the write-back) and the materialization driver; with the ECS capability, a
 // flecs world whose systems the scheduler runs, the entity store's hook, and the kinematics,
-// animation and audio emitter capabilities where they are built.
+// animation, audio emitter and rigid body capabilities where they are built.
 class RuntimeWorld;
 
 class OpsHost {

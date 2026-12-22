@@ -82,6 +82,12 @@ const char* refusal_name(Refusal refusal) noexcept;
 // Whether a body can be made from `body` at all: `None`, `Size`, `Mass` or `Surface`.
 Refusal check_body(const Body& body) noexcept;
 
+// An entity that should have a body and has none, and why.
+struct RefusedEntity {
+  Id128 entity;
+  Refusal reason = Refusal::None;
+};
+
 struct BodyStats {
   // What there is now.
   u32 entities = 0;  // entities the system follows, at any tier
@@ -118,6 +124,9 @@ class BodySystem {
   sim::MaterializationHooks hooks() noexcept;
 
   BodyStats stats() const noexcept;
+  // The entities `stats().refused` counts, by record id. For a report, not for a tick: when there
+  // is one it walks every slot.
+  void refusals(Vector<RefusedEntity>& out) const;
 
   // The entity a body belongs to, which is how a contact or a ray's hit names one; null for a body
   // this system did not make, and for one that is gone.
@@ -134,7 +143,11 @@ class BodySystem {
     None,
     Refused,  // it should have one, and could not
     Away,     // it had one, which a demotion took: `seen` is where it was
+    Full,     // refused as well, because the physics world was at its `max_bodies`
   };
+  static constexpr bool is_refused(Absence absence) noexcept {
+    return absence == Absence::Refused || absence == Absence::Full;
+  }
   // One followed entity. The index of its slot is its body's user data, which is what lets a
   // contact name the entity without a search.
   struct Slot {

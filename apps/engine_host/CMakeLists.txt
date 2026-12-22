@@ -31,6 +31,14 @@ foreach(_cap audio ecs animation audio_system kinematics npc scripting store tis
     list(APPEND _host_defs ENGINE_HOST_${_cap_upper}=1)
   endif()
 endforeach()
+# The runtime world's rigid bodies are one class with two implementations, picked here rather than
+# by a switch in ops_methods.cpp (world_bodies.h; docs/subsystems/bodies.md, "In engine-host").
+if(TARGET engine::bodies)
+  list(APPEND _host_deps bodies physics)
+  set(_world_bodies world_bodies.cpp)
+else()
+  set(_world_bodies world_bodies_off.cpp)
+endif()
 # The scene generators this configuration has (ADR-0046; docs/subsystems/scene_gen.md, "Which
 # generators a host carries"): the build's one list, every module tagged GENERATOR, linked for their
 # registrars alone, which is what makes `render.load` read a scene whose terrain names the dunes or
@@ -42,6 +50,7 @@ engine_host_generators(engine_host _host_deps)
 engine_app(NAME engine_host OUTPUT engine-host
   SOURCES main.cpp render_methods.cpp ops_methods.cpp store_query.cpp profile_methods.cpp
           console.cpp listen.cpp
+          ${_world_bodies}
   DEPS ${_host_deps}
   E2E_TESTS tests/transport_tests.cpp)
 if(_host_defs)
