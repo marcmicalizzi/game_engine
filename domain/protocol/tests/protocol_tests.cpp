@@ -335,6 +335,14 @@ TEST_CASE("protocol: the Phase 0 exit criterion over the dispatcher") {
                                               {"from_layer", JsonValue("base")},
                                               {"to_layer", JsonValue("quest")}}));
     CHECK(at(diff, "commands").size() >= 1);
+    // And in words (diff_summary_tests.cpp has the function): the layer above overrides the one
+    // property and names no type, which is no change of type.
+    const JsonValue& summary = at(diff, "summary");
+    const std::string words(at(summary, "text").as_string());
+    CHECK(words.find("1 engine.content.AssetProvenance changed\n") != std::string::npos);
+    CHECK(words.find("retyped") == std::string::npos);
+    CHECK(words.find("generator was \"dune-gen\", now \"quest-override\"") != std::string::npos);
+    CHECK(at(summary, "groups_left_out") == JsonValue(u32{0}));
     CHECK(host.error_code("doc.diff", obj({{"session", JsonValue(session)},
                                            {"from_layer", JsonValue("base")},
                                            {"to_layer", JsonValue("nope")}})) ==

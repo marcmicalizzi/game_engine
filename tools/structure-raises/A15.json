@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "A15",
+  "reason": "A15: the protocol page gains the section on what a diff says in words (its kinds, order, bounds and what it does not claim)",
+  "date": "2026-12-22",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/protocol.md": 2499
+  }
+}
