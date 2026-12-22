@@ -4,7 +4,8 @@
 //
 // The caller says where the water stands and how it moves; this module asks nobody. The volume
 // under the surface and its centre are the backend's, exact for a sphere, a box and a convex hull
-// cut by a plane, and for a compound of them.
+// cut by a plane, and for a compound of them that do not overlap: where two do, the water they
+// share is counted twice.
 //
 // **A log is a convex hull, never a capsule.** The backend measures a capsule by its bounding box,
 // which holds over a quarter more than a long one displaces, and whose corners would roll the log
@@ -15,6 +16,18 @@
 // a 6 m log, so the call takes any number of pieces: each a hull that is a length of the body, with
 // the surface and the velocity where that length lies. One piece with no shape is the whole body
 // under one plane.
+//
+// **Two turns meet no water.** The drag is taken at the centre of what is under, so with one piece
+// a turn about the surface's normal meets no resistance, and a body wholly under meets none about
+// any axis. Pieces along a long body resist both, but for a roll about its length when it is under;
+// what is left only `BodyDesc::angular_damping` stops.
+//
+// **When a floating body sleeps.** The backend lets a body sleep once it has stayed within 15 mm
+// for half a second, which a small bob does while it still moves. So a body with any of it under
+// stays awake while it moves faster than `BuoyancySettings::rest_speed`. The test is of its motion
+// and not of its balance: the lift of a crate standing on the bed never equals its weight, and it
+// would never sleep. A sleeper wakes for no water, risen or quickened: `activate_body` it **on the
+// change**, never every tick, for that restarts an awake body's half second and none would sleep.
 //
 // **Added mass is left out**: the water a bobbing body drags along with it. A half-sunk sphere bobs
 // 17 % quicker here than a measured one for want of it (buoyancy_tests.cpp). It would be one more
@@ -46,13 +59,25 @@ struct BuoyancySettings {
   f32 drag = 1.0f;
 
   // How fast a bob dies, as a share of critical damping: 0.084 is a measured floating sphere's
-  // (Kramer et al. 2021, Energies 14(2):269), a tenth of the first swing after about five bobs. It
-  // acts only on a body the surface cuts, which is what makes the waves that carry a bob away.
+  // (Kramer et al. 2021, Energies 14(2):269). Alone it leaves a tenth of the first swing after
+  // about five bobs, and with a `drag` of 1 after about four. It acts only on a body the surface
+  // cuts, which is what makes the waves that carry a bob away.
   f32 bob_damping = 0.084f;
 
-  // The same for rocking, about the axes that lie in the surface. No measured figure was found, so
-  // it is the bob's. 0 lets a round log roll freely.
+  // How fast the spin about the axes that lie in the surface dies. It is taken at the rate the body
+  // bobs at and not the rate it rocks at, so it is no share of rocking's own critical damping.
+  // SOURCE-OWED: no measured figure was found, and this is the bob's. A round log must roll freely,
+  // so its caller passes 0.
   f32 rock_damping = 0.084f;
+
+  // The speed under which a floating body may fall asleep, metres a second: its own, and its spin's
+  // half its box's diagonal out. A choice: a sixth of the 30 mm/s that the backend's own rule comes
+  // to, which leaves a metre raft that bobs at 10 rad/s within half a millimetre of its waterline.
+  // A current slower than this carries nothing for long: what drifts in it sleeps and stops. A body
+  // at rest joins a faster one only if it gains this much in the half second: by arithmetic, a
+  // metre raft of 100 kg from about 0.14 m/s. A body with no `linear_damping` may drift above it
+  // for a long while, for drag alone never quite stops one. 0 keeps a body awake while it moves.
+  f32 rest_speed = 0.005f;
 };
 
 }  // namespace engine::physics

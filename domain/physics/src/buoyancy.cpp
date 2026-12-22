@@ -104,7 +104,7 @@ Status World::apply_buoyancy(BodyId body, std::span<const WaterPiece> water,
   if (impl_ == nullptr || water.empty()) return Status::InvalidArgument;
   if (!(dt_seconds > 0.0f) || !std::isfinite(dt_seconds)) return Status::InvalidArgument;
   if (!usable(settings.density) || !usable(settings.drag) || !usable(settings.bob_damping) ||
-      !usable(settings.rock_damping))
+      !usable(settings.rock_damping) || !usable(settings.rest_speed))
     return Status::InvalidArgument;
   const Impl::BodyEntry* entry = impl_->body_entry(body);
   if (entry == nullptr) return Status::NotFound;
@@ -130,8 +130,8 @@ Status World::apply_buoyancy(BodyId body, std::span<const WaterPiece> water,
   }
   if (!(whole > 0.0f)) return Status::InvalidArgument;
 
-  // A sleeping body is measured and left asleep: still water changes nothing, and only the caller
-  // knows that the water has changed (`activate_body`).
+  // A sleeping body is measured and left asleep. It came to rest on the water it last met, and only
+  // the caller knows that the water has changed since (`activate_body`).
   const bool awake = held.IsActive();
   const JPH::MotionProperties& motion = *held.GetMotionProperties();
   const f32 inverse_mass = motion.GetInverseMass();
@@ -140,6 +140,9 @@ Status World::apply_buoyancy(BodyId body, std::span<const WaterPiece> water,
   const JPH::RVec3 center_of_mass = held.GetCenterOfMassPosition();
   const JPH::Vec3 own_center = held.GetShape()->GetCenterOfMass();
   const JPH::Vec3 size = held.GetShape()->GetLocalBounds().GetSize();
+  // As the last step left it, before this call pushes: the fastest any of the body moves, about.
+  const f32 moving = held.GetLinearVelocity().Length() +
+                     held.GetAngularVelocity().Length() * 0.5f * size.Length();
 
   // The resistances first, from the velocity the last step left, and the lift after them all: the
   // step has yet to take gravity's share off, and a drag that saw the lift would resist a body at
@@ -211,6 +214,8 @@ Status World::apply_buoyancy(BodyId body, std::span<const WaterPiece> water,
     held.SetAngularVelocityClamped(spin - rocking * (share / (1.0f + share)));
   }
   if (awake && under > 0.0f) {
+    // The backend's sleep test is of place alone and would stop a small bob or a slow roll halfway.
+    if (moving > settings.rest_speed) held.ResetSleepTimer();
     held.SetLinearVelocityClamped(held.GetLinearVelocity() + lift * inverse_mass);
     held.SetAngularVelocityClamped(
         held.GetAngularVelocity() +
