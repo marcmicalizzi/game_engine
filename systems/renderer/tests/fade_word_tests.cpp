@@ -30,6 +30,7 @@
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
 #include <systems/renderer/gpu_scene.h>
+#include <systems/renderer/rt_capacity.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/settings.h>
@@ -378,6 +379,24 @@ const Tier k_tiers[] = {{"--raster hw --shadows rt", RasterMode::Hardware},
                         {"--raster rt --shadows rt", RasterMode::RayTrace}};
 
 }  // namespace
+
+// No device: which block of the table a view, or the cascades, take.
+TEST_CASE("fade word: the views of a traced frame share a table and the cascades keep their own") {
+  constexpr u64 base = 0x10000;
+  constexpr u32 stride = 100;  // pairs, 8 bytes each
+  for (u32 views = 1; views <= 3; ++views) {
+    for (u32 v = 0; v < views; ++v) {
+      CHECK(fade_table_address(base, stride, views, true, v) == base);
+      CHECK(fade_table_address(base, stride, views, false, v) == base + u64{v} * stride * 8u);
+    }
+    // The cascades' block is behind every view's with the chain and without it.
+    CHECK(fade_table_address(base, stride, views, true, views) == base + u64{views} * stride * 8u);
+    CHECK(fade_table_address(base, stride, views, false, views) == base + u64{views} * stride * 8u);
+  }
+  // A scene with no table has no address at any block: null is what a reader tests.
+  CHECK(fade_table_address(0, stride, 3, true, 2) == 0);
+  CHECK(fade_table_address(0, stride, 3, false, 2) == 0);
+}
 
 // The resolve's shadow query, both of its reads: the mask's own answer, and the opaque proxy's,
 // which at 0.45 takes the half-covered checker as solid.

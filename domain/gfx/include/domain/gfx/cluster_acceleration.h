@@ -437,7 +437,8 @@ struct ClusterRecordParams {
   // draws, which is what the least-recently-drawn eviction reads.
   u64 cache = 0;
   u32 frame = 0;
-  // The cross-fade table's stride between views, in pairs (`omm_fade` below), 0 without one.
+  // The cross-fade table's stride between views, in pairs (`omm_fade` below); 0 without a table, or
+  // where the views share one, as every traced frame's do.
   u32 fade_stride = 0;
   // **Opacity micromaps** (opacity_micromap.h, `MicromapTables`; R120): the scene's micromap, its
   // index buffer and each cluster's first index, or 0 for none — every record is then the bytes it

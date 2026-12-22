@@ -636,7 +636,7 @@ bool candidate_keeps_counted(MaskTables tables, uint64_t clusters, uint64_t tria
   if (tables.materials == 0) return true;
   const uint material = pair_material(tables, instance, cluster_index);
   if (!material_is_masked(tables, material)) return true;
-  if (!fade_keeps(tables, pair, pixel)) return false;
+  if (!ray_fade_keeps(tables, instance, pair, pixel)) return false;
   if (g_count_sun) ++g_sun_masks;
   ClusterDesc* all = (ClusterDesc*)clusters;
   const float2 uv = hit_uv(tables, triangles, all[cluster_index], primitive, barycentrics);
@@ -744,7 +744,7 @@ bool shadow_ray_blocked(ResolveParams* params, uint bit, float3 origin, float3 d
         uint* coverage = (uint*)params->shadow_coverage;
         const uint byte = (coverage[entry.y >> 2] >> ((entry.y & 3u) * 8u)) & 0xffu;
         if (byte >= params->shadow_opaque_coverage) {
-          if (fade_keeps(masks, pair, g_fade_pixel)) masked.CommitNonOpaqueTriangleHit();
+          if (ray_fade_keeps(masks, instance, pair, g_fade_pixel)) masked.CommitNonOpaqueTriangleHit();
           continue;
         }
       }
