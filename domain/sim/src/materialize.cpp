@@ -102,6 +102,11 @@ void Materializer::writeback_tick(SystemContext& context, Batch) {
 u32 Materializer::flush_writeback(SimTick tick, GameTime time) {
   if (target_.collect_writeback == nullptr || document_ == nullptr) return 0;
   changes_.clear();
+  // The document may have been edited since the world last read it: a source that has to know reads
+  // it here, in the state the transaction below is applied to.
+  for (const WriteBackSource& source : writeback_sources_) {
+    if (source.look != nullptr) source.look(source.context, *document_);
+  }
   target_.collect_writeback(target_.context, changes_);
   const u32 from_target = changes_.size();
   for (const WriteBackSource& source : writeback_sources_) {
@@ -125,14 +130,24 @@ u32 Materializer::flush_writeback(SimTick tick, GameTime time) {
                        if (!(a.record == b.record)) return a.record < b.record;
                        return a.row < b.row;
                      });
-    // A row the target and a source both report, which a source does after a refusal, once: the
-    // sort is stable, so the source's is the later of the two.
+    // A row the target and a source both report, once: the sort is stable, so the source's is the
+    // later of the two. A source does so after a refusal, and for a record edited since the world
+    // read it.
     kept = 0;
     for (u32 i = 0; i < changes_.size(); ++i) {
       if (kept != 0 && changes_[kept - 1].record == changes_[i].record &&
           changes_[kept - 1].row == changes_[i].row) {
         --kept;
       }
+      if (kept != i) changes_[kept] = std::move(changes_[i]);
+      ++kept;
+    }
+    while (changes_.size() > kept)
+      changes_.pop_back();
+    // Then the rows a source leaves to the document, which by now stand for the target's as well.
+    kept = 0;
+    for (u32 i = 0; i < changes_.size(); ++i) {
+      if (changes_[i].leave) continue;
       if (kept != i) changes_[kept] = std::move(changes_[i]);
       ++kept;
     }

@@ -1102,6 +1102,94 @@ TEST_CASE("sim: a write-back source hears whether the document took what it said
   CHECK(*d.property(id_of(10), "position") == vec3(7, 0, 7));
 }
 
+namespace {
+
+// A source that reads the document as a flush begins, and leaves it a record's position when that
+// is no longer the one the source last knew (WriteBackSource::look).
+struct LookingSource {
+  const FakeWorld* world = nullptr;
+  Id128 record;
+  JsonValue known;
+  WriteBackChange change;  // what it has to say of `record`, on row 0
+  u32 looks = 0;
+  usize waiting = 0;  // what the target had yet to be asked for at the last look
+  u32 committed = 0;
+  static void look(void* context, const doc::Document& document) {
+    auto* self = static_cast<LookingSource*>(context);
+    ++self->looks;
+    self->waiting = self->world->pending.size();
+    const JsonValue* now = document.property(self->record, "position");
+    self->change.leave = now != nullptr && !(*now == self->known);
+  }
+  static void collect(void* context, Vector<WriteBackChange>& out) {
+    out.push_back(static_cast<LookingSource*>(context)->change);
+  }
+  static void settled(void* context, bool ok) {
+    static_cast<LookingSource*>(context)->committed += ok ? 1u : 0u;
+  }
+};
+
+}  // namespace
+
+TEST_CASE("sim: a source leaves a row to the document, and the target's change with it") {
+  // Write-back (sim.md, roadmap S141): record A (10) is held and the target has a change to it; the
+  // source speaks for the same row, and reads the document before either is asked.
+  doc::Document d = yard_on_a_grid();
+  create(d, 10, k_crate, 0, props({{"position", vec3(5, 0, 5)}}));
+  Rig rig;
+  DocumentSink sink;
+  sink.document = &d;
+  const schema::MaterializeInfo* crate = schema::MaterializeRegistry::global().find(k_crate);
+  REQUIRE(crate != nullptr);
+  auto change_of = [&](u64 n, JsonValue value) {
+    WriteBackChange change;
+    change.record = id_of(n);
+    change.mapping = crate;
+    change.row = 0;  // Body.position <- position
+    change.value = std::move(value);
+    return change;
+  };
+  LookingSource source;
+  source.world = &rig.world;
+  source.record = id_of(10);
+  source.known = vec3(5, 0, 5);
+  source.change = change_of(10, vec3(7, 0, 7));
+  rig.driver.set_writeback_sink(WriteBackSink{&sink, &DocumentSink::commit});
+  rig.driver.add_writeback_source(WriteBackSource{&source, "looking", &LookingSource::collect,
+                                                  &LookingSource::settled, &LookingSource::look});
+  rig.driver.materialize(d, MaterializeScope::of_tile(doc::TileCoord{0, 0}));
+  REQUIRE(rig.driver.holds(id_of(10)));
+
+  // Edited since the world read it: the document keeps its own, and the rest of the flush is
+  // written as one transaction.
+  REQUIRE(d.apply(doc::cmd_set(id_of(10), "position", vec3(8, 0, 8)), nullptr, nullptr));
+  rig.world.pending.push_back(change_of(1, vec3(4, 0, 4)));
+  rig.world.pending.push_back(change_of(10, vec3(6, 0, 6)));
+  CHECK(rig.driver.flush_writeback(SimTick{1}, GameTime{1}) == 1);
+  CHECK(source.looks == 1);
+  CHECK(source.waiting == 2);
+  CHECK(sink.commits == 1);
+  REQUIRE(d.journal().back().forward.size() == 1);
+  CHECK(d.journal().back().forward[0].id == id_of(1));
+  CHECK(*d.property(id_of(10), "position") == vec3(8, 0, 8));
+
+  // With nothing else to say there is no transaction, and the source hears a flush that ended well.
+  rig.world.pending.push_back(change_of(10, vec3(6, 0, 6)));
+  CHECK(rig.driver.flush_writeback(SimTick{2}, GameTime{2}) == 0);
+  CHECK(sink.commits == 1);
+  CHECK(source.committed == 2);
+  CHECK(*d.property(id_of(10), "position") == vec3(8, 0, 8));
+
+  // The edit is the world's to read at its next pass, which it still does.
+  rig.driver.materialize(d, MaterializeScope::of_tile(doc::TileCoord{0, 0}));
+  CHECK(rig.world.entities.at(id_of(10)).body.position == Vec3{8.0f, 0.0f, 8.0f});
+
+  // One the source finds as it knew it is written over, as before there was a look.
+  source.known = vec3(8, 0, 8);
+  CHECK(rig.driver.flush_writeback(SimTick{3}, GameTime{3}) == 1);
+  CHECK(*d.property(id_of(10), "position") == vec3(7, 0, 7));
+}
+
 TEST_CASE("sim: a document that goes on refusing is asked less often, and logged once") {
   doc::Document d = yard_on_a_grid();
   Rig rig;
