@@ -27,9 +27,14 @@
 // what each form costs and what it gives.
 
 [vk::constant_id(0)] const bool k_fixed_ops = false;
+// How many quantities ride the water (W193; docs/subsystems/water_live.md, "Carried quantities"):
+// the planes behind the state's four, one a quantity, then the last step's dissipation. Zero by
+// default, and then every line under `k_carried != 0u` folds away with the pipeline's creation: no
+// plane, no block and no load is there for a grid that carries nothing.
+[vk::constant_id(1)] const uint k_carried = 0u;
 
 struct WaterStepParams {
-  uint64_t state_in;   // three planes of nx * ny floats: h, hu, hv
+  uint64_t state_in;   // planes of nx * ny floats: h, hu, hv, the source's remainder, then k_carried's
   uint64_t state_out;  // the same, written by update_main
   uint64_t bed;        // nx * ny floats, metres from the grid's own datum
   uint64_t manning;    // nx * ny floats, or unused (flags)
@@ -120,6 +125,27 @@ struct WaterLedger {
   uint pad;
 };
 
+// What the carried quantities do, behind the ledger in its buffer (k_carried_at), there only when a
+// grid carries any. Mirrored by water_live::CarriedParams and CarriedQuantity, the reference's
+// Config and CarriedConfig in single precision.
+struct CarriedQuantity {
+  float per_joule;
+  float min_speed;    // m/s
+  float decay_s;      // 0: none
+  uint fronts_only;
+};
+struct CarriedParams {
+  float water_density;
+  float front_rise;
+  uint pad0;
+  uint pad1;
+  CarriedQuantity quantity[4];
+};
+static const uint k_carried_at = 80u;     // bytes past the ledger's start
+static const uint k_first_carried = 4u;   // the state plane of quantity 0
+
+CarriedParams* carried_params() { return (CarriedParams*)(g_step.ledger + k_carried_at); }
+
 static const uint k_group_side = 16u;
 static const uint k_group_cells = 256u;
 
@@ -206,6 +232,34 @@ float cbrt_op(float h) {
   return c;
 }
 
+// e^x for x <= 0, the decay's factor. With k_fixed_ops: x = n ln 2 + r with |r| under 0.35 (ln 2 in
+// two parts, so n times the first is exact), e^r by its series to r^7 (the next term is 6e-9, under
+// half the last bit), and 2^n by its bits. Under e^-87 the answer would be denormal: zero.
+float exp_op(float x) {
+  if (k_fixed_ops) {
+    if (!(x > -87.0)) return 0.0;
+    precise float scaled = x * 1.44269504;
+    precise float shifted = scaled + 0.5;
+    const float n = floor(shifted);
+    precise float n1 = n * 0.693359375;
+    precise float n2 = n * -2.12194440e-4;
+    precise float r1 = x - n1;
+    precise float r = r1 - n2;
+    precise float p = 1.98412701e-4;
+    p = 1.38888892e-3 + r * p;
+    p = 8.33333377e-3 + r * p;
+    p = 4.16666679e-2 + r * p;
+    p = 0.166666672 + r * p;
+    p = 0.5 + r * p;
+    p = 1.0 + r * p;
+    p = 1.0 + r * p;
+    precise float e = p * asfloat(uint(int(n) + 127) << 23u);
+    return e;
+  }
+  precise float e = exp(x);
+  return e;
+}
+
 float pressure(float g, float h) {
   precise float a = 0.5 * g;
   precise float b = a * h;
@@ -219,13 +273,42 @@ struct Flux {
   float h;
   float n;
   float t;
+  float g;  // energy over the density, a metre of face, the bed at zero; k_carried only, else 0
 };
+
+// Energy over the density, an area, of a state on a bed at zero, and its flux across a face: the
+// reference's `energy` and `energy_flux` with z = 0. The bed's part, g h z and its flux g z times
+// the mass flux, is linear in the face's formula, so `update_main` adds it against the cell's own
+// bed: the reference's number in exact arithmetic, and in single precision without the rounding of
+// a bed's height above its datum.
+float energy(float g, float h, float un, float ut) {
+  precise float nn = un * un;
+  precise float tt = ut * ut;
+  precise float s = nn + tt;
+  precise float half_h = 0.5 * h;
+  precise float k = half_h * s;
+  precise float e = k + pressure(g, h);
+  return e;
+}
+
+float energy_flux(float g, float h, float un, float ut) {
+  precise float nn = un * un;
+  precise float tt = ut * ut;
+  precise float s = nn + tt;
+  precise float half_h = 0.5 * h;
+  precise float k = half_h * s;
+  precise float p = 2.0 * pressure(g, h);
+  precise float e = k + p;
+  precise float f = un * e;
+  return f;
+}
 
 // The flux of the system without a bed between two states (Bollermann et al. 2014, (2.8) with
 // (2.13)-(2.14)), the reference's `face_flux` line for line. Two identical states give that
 // state's exact flux, which keeps a lake at rest at rest to the bit.
 Flux face_flux(float g, float hl, float ul, float vl, float hr, float ur, float vr) {
   Flux f;
+  f.g = 0.0;
   if (hl == hr && ul == ur && vl == vr) {
     precise float q = hl * ul;
     precise float qu = q * ul;
@@ -234,6 +317,7 @@ Flux face_flux(float g, float hl, float ul, float vl, float hr, float ur, float 
     f.h = q;
     f.n = n;
     f.t = t;
+    if (k_carried != 0u) f.g = energy_flux(g, hl, ul, vl);
     return f;
   }
   precise float gl = g * hl;
@@ -281,7 +365,31 @@ Flux face_flux(float g, float hl, float ul, float vl, float hr, float ur, float 
   f.h = div_op(h6, span);
   f.n = div_op(n10, span);
   f.t = div_op(t10, span);
+  if (k_carried != 0u) {
+    precise float g1 = ap * energy_flux(g, hl, ul, vl);
+    precise float g2 = am * energy_flux(g, hr, ur, vr);
+    precise float g3 = energy(g, hr, ur, vr) - energy(g, hl, ul, vl);
+    precise float g4 = apam * g3;
+    precise float g5 = g1 - g2;
+    precise float g6 = g5 + g4;
+    f.g = div_op(g6, span);
+  }
   return f;
+}
+
+// The speed at which water enters a front through a face, 0 where the face is none: the reference's
+// `front_speed` line for line (docs/subsystems/water_state.md, "A front, and the foam it makes").
+float front_speed(float g, float dry, float rise, float hl, float ul, float hr, float ur) {
+  const float ha = hl < hr ? hl : hr;
+  const float hb = hl < hr ? hr : hl;
+  precise float dh = hb - ha;
+  precise float du = ul - ur;
+  precise float least = rise * ha;
+  if (!(ha >= dry) || !(dh > 0.0) || !(dh >= least) || !(du > 0.0)) return 0.0;
+  precise float m = hb * du;
+  const float w = div_op(m, dh);
+  precise float gh = g * ha;
+  return w >= sqrt_op(gh) ? w : 0.0;
 }
 
 // One face between a left (or south) cell and a right (or north) cell, the reference's
@@ -292,6 +400,10 @@ struct Face {
   float nl;  // normal momentum's flux less the left side's pressure
   float nr;  // less the right side's
   float t;
+  // k_carried only, else 0 (a stored face holds the four above; a grid that carries refuses them):
+  float g;  // the energy's flux, the bed at zero
+  float z;  // the face's bed
+  float w;  // the speed into a front
 };
 
 // The film's push on the higher cell's water down a falling bed (W260), the reference's
@@ -340,6 +452,13 @@ Face face(float g, float hl0, float zl, float ln, float lt, float hr0, float zr,
   out.nl = nl;
   out.nr = nr;
   out.t = f.t;
+  out.g = f.g;
+  out.z = 0.0;
+  out.w = 0.0;
+  if (k_carried != 0u) {
+    out.z = zf;
+    out.w = front_speed(g, g_step.dry_depth_m, carried_params()[0].front_rise, hl, ln, hr, rn);
+  }
   return out;
 }
 
@@ -447,8 +566,13 @@ Face edge_face(float g, uint e, uint k, Cell c, float cn, float ct) {
     return face(g, c.h, c.z, cn, ct, c.h, c.z, gn, ct);
   }
   const float4 gh = ((float4*)g_step.ghosts)[ghost_slot(e, k)];
-  if (first) return face(g, gh.x, c.z, gh.y, gh.z, c.h, c.z, cn, ct);
-  return face(g, c.h, c.z, cn, ct, gh.x, c.z, gh.y, gh.z);
+  Face f;
+  if (first)
+    f = face(g, gh.x, c.z, gh.y, gh.z, c.h, c.z, cn, ct);
+  else
+    f = face(g, c.h, c.z, cn, ct, gh.x, c.z, gh.y, gh.z);
+  f.w = 0.0;  // a ghost stands for no water, so it makes no front
+  return f;
 }
 
 // A cell's conveyance h^(5/3) / n, the reference's form and order; zero when dry.
@@ -861,6 +985,9 @@ Face load_face(uint64_t address, uint f) {
   out.nl = v.y;
   out.nr = v.z;
   out.t = v.w;
+  out.g = 0.0;
+  out.z = 0.0;
+  out.w = 0.0;
   return out;
 }
 
@@ -916,6 +1043,115 @@ void faces_y_main(uint3 id : SV_DispatchThreadID) {
   store_face(g_step.faces_y, id.y * nx + id.x, f);
 }
 
+// ---- the carried quantities (W193) ------------------------------------------------------------
+
+// Quantity k's flux through a face between cells l and r (the same cell at an edge): the face's
+// mass flux times the concentration of the cell the water leaves, the reference's.
+float carried_flux(float mass, uint l, uint r, uint k) {
+  const uint cells = g_step.nx * g_step.ny;
+  float* state = (float*)g_step.state_in;
+  const uint up = mass > 0.0 ? l : r;
+  const float h_up = state[up];
+  const float conc =
+      h_up >= g_step.dry_depth_m ? div_op(state[(k_first_carried + k) * cells + up], h_up) : 0.0;
+  precise float f = mass * conc;
+  return f;
+}
+
+// A face's energy flux against the cell's own bed z.
+float energy_through(float g, Face f, float z) {
+  precise float dz = f.z - z;
+  precise float gz = g * dz;
+  precise float lift = gz * f.h;
+  precise float e = f.g + lift;
+  return e;
+}
+
+// What the scheme lost in a cell over the transport, W/m^2, signed: minus the density times what
+// its energy gained and its faces let out. h, hu and hv are the cell's after the transport and
+// before anything is clamped or added.
+float scheme_loss(float g, float dt, Cell c, float h, float hu, float hv, Face fw, Face fe, Face fs,
+                  Face fn) {
+  const bool wet = h >= g_step.dry_depth_m;
+  const float u1 = wet ? div_op(hu, h) : 0.0;
+  const float v1 = wet ? div_op(hv, h) : 0.0;
+  precise float gained = energy(g, h > 0.0 ? h : 0.0, u1, v1) - energy(g, c.h, c.u, c.v);
+  precise float ex = energy_through(g, fe, c.z) - energy_through(g, fw, c.z);
+  precise float ey = energy_through(g, fn, c.z) - energy_through(g, fs, c.z);
+  precise float through = ex + ey;
+  precise float rate = div_op(gained, dt) + div_op(through, g_step.cell_m);
+  precise float scaled = carried_params()[0].water_density * rate;
+  precise float loss = -scaled;
+  return loss;
+}
+
+// The cell's carried planes and its dissipation, after everything else of the step: the
+// reference's loop over them in update_rows, in its order (transport, what the dissipation makes,
+// decay). `loss` is scheme_loss's; h, hu and hv the step's result.
+void write_carried(uint x, uint y, float dt, float lam, float loss, float h, float hu, float hv,
+                   Face fw, Face fe, Face fs, Face fn) {
+  const uint nx = g_step.nx;
+  const uint cells = nx * g_step.ny;
+  const uint i = y * nx + x;
+  float* state = (float*)g_step.state_in;
+  float* out = (float*)g_step.state_out;
+  CarriedParams* params = carried_params();
+  float speed = 0.0;
+  float friction = 0.0;
+  if (h >= g_step.dry_depth_m) {
+    precise float u = div_op(hu, h);
+    precise float v = div_op(hv, h);
+    precise float uu = u * u;
+    precise float vv = v * v;
+    precise float s2 = uu + vv;
+    speed = sqrt_op(s2);
+    if ((g_step.flags & k_flag_manning) != 0u) {
+      // The bed friction's work, rho g n^2 |u|^3 / h^(1/3).
+      const float nn = ((float*)g_step.manning)[i];
+      precise float c1 = params[0].water_density * g_step.gravity;
+      precise float c2 = c1 * nn;
+      precise float c3 = c2 * nn;
+      precise float c4 = c3 * speed;
+      precise float coeff = div_op(c4, cbrt_op(h));
+      precise float f1 = coeff * speed;
+      precise float f2 = f1 * speed;
+      friction = f2;
+    }
+  }
+  const float lost = loss > 0.0 ? loss : 0.0;
+  precise float dissipation = lost + friction;
+  const float front = max(max(fw.w, fe.w), max(fs.w, fn.w));
+  const uint w = x > 0u ? i - 1u : i;
+  const uint e = x + 1u < nx ? i + 1u : i;
+  const uint s = y > 0u ? i - nx : i;
+  const uint n = y + 1u < g_step.ny ? i + nx : i;
+  for (uint k = 0u; k < k_carried; ++k) {
+    const CarriedQuantity cc = params[0].quantity[k];
+    const uint plane = (k_first_carried + k) * cells;
+    precise float d1 = carried_flux(fe.h, i, e, k) - carried_flux(fw.h, w, i, k);
+    precise float d2 = carried_flux(fn.h, i, n, k) - carried_flux(fs.h, s, i, k);
+    precise float d = d1 + d2;
+    precise float ld = lam * d;
+    precise float moved = state[plane + i] - ld;
+    float q = moved;
+    const bool fronts = cc.fronts_only != 0u;
+    const float at = fronts ? front : speed;
+    if (cc.per_joule > 0.0 && at >= cc.min_speed && (!fronts || front > 0.0)) {
+      precise float m1 = cc.per_joule * (fronts ? lost : dissipation);
+      precise float made = m1 * dt;
+      precise float q2 = q + made;
+      q = q2;
+    }
+    if (cc.decay_s > 0.0) {
+      precise float age = div_op(dt, cc.decay_s);
+      precise float kept = q * exp_op(-age);
+      q = kept;
+    }
+    out[plane + i] = q;
+  }
+  out[(k_first_carried + k_carried) * cells + i] = dissipation;
+}
+
 // ---- the step ---------------------------------------------------------------------------------
 
 [shader("compute")]
@@ -948,6 +1184,11 @@ void update_main(uint3 id : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint3 l
       out[cells + i] = hu0;
       out[2u * cells + i] = hv0;
       out[3u * cells + i] = state[3u * cells + i];
+      if (k_carried != 0u) {
+        // The quantities and the last step's dissipation with it.
+        for (uint k = 0u; k <= k_carried; ++k)
+          out[(k_first_carried + k) * cells + i] = state[(k_first_carried + k) * cells + i];
+      }
       speeds = cell_speeds(h0, hu0, hv0);
     } else {
     const Cell c = load_cell(i);
@@ -1026,6 +1267,9 @@ void update_main(uint3 id : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint3 l
     precise float dv = dv1 + dv2;
     precise float lv = lam * dv;
     precise float hv = state[2u * cells + i] - lv;
+    // The energy the transport lost, taken where the reference takes it: before the clamp.
+    float loss = 0.0;
+    if (k_carried != 0u) loss = scheme_loss(g, dt, c, h, hu, hv, fw, fe, fs, fn);
     // What rounding leaves below zero is clamped and counted (water_state.md, "The step's length").
     if (h < 0.0) {
       precise float lost = h * area;
@@ -1128,6 +1372,7 @@ void update_main(uint3 id : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint3 l
     out[cells + i] = hu;
     out[2u * cells + i] = hv;
     if ((flags & k_flag_compensate) != 0u) out[3u * cells + i] = residual;
+    if (k_carried != 0u) write_carried(x, y, dt, lam, loss, h, hu, hv, fw, fe, fs, fn);
     speeds = cell_speeds(h, hu, hv);
     }
   }

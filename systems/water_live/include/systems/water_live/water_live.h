@@ -66,13 +66,13 @@ enum class Ops : u8 { native = 0, fixed = 1 };
 /// The shader's push constants (`WaterStepParams` in shaders/water_step.slang): the buffers by
 /// device address and the grid's constants. Pinned in tests/size_table.cpp.
 struct StepParams {
-  u64 state_in = 0;   // three planes of nx * ny floats: h, hu, hv
+  u64 state_in = 0;   // DeviceStep::state_planes() planes of nx * ny floats (k_state_planes, below)
   u64 state_out = 0;  // the same, written by the update
   u64 bed = 0;        // nx * ny floats, metres from the grid's datum
   u64 manning = 0;    // nx * ny floats
   u64 source = 0;     // nx * ny floats, m/s; with k_flag_feet, the feet's three planes behind it
   u64 partials = 0;   // one WaterPartial per workgroup
-  u64 ledger = 0;     // one WaterLedger
+  u64 ledger = 0;     // one WaterLedger; a grid that carries has a CarriedParams behind it (W193)
   u32 nx = 0;
   u32 ny = 0;
   u32 groups_x = 0;
@@ -104,8 +104,11 @@ inline constexpr u32 k_flag_stored_faces = 128u;
 inline constexpr u32 k_flag_feet = 256u;  // falls land here: DeviceStep::accept_feet (W255)
 
 /// The state's planes on the card, each nx * ny floats: h, hu, hv, and the source's remainder
-/// (kept only with set_source's `compensate`). The ground's store, the carried quantities and the
-/// bed's mobile layer will be planes after these (docs/subsystems/water_live.md, "The state").
+/// (kept only with set_source's `compensate`): every grid's. A grid that carries quantities
+/// (water_state::Config::carried, W193) has a plane each behind these, amounts per area, and then
+/// one more, the last step's dissipation in W/m^2; one that carries none has neither
+/// (DeviceStep::state_planes). The ground's store and the bed's mobile layer will come after
+/// (docs/subsystems/water_live.md, "The state").
 inline constexpr u32 k_state_planes = 4;
 
 /// How a step is formed (docs/subsystems/water_live.md, "Two forms of the faces").
@@ -155,6 +158,26 @@ struct WaterLedger {
   u32 pad = 0;
 };
 
+/// What one carried quantity does on the card (`CarriedQuantity`): water_state::CarriedConfig,
+/// rounded to float.
+struct CarriedQuantity {
+  f32 per_joule = 0.0f;
+  f32 min_speed_m_per_s = 0.0f;
+  f32 decay_s = 0.0f;
+  u32 fronts_only = 0;
+};
+
+/// The carried quantities' block (`CarriedParams`), k_carried_params_at bytes into the ledger's
+/// buffer, which is that long only for a grid that carries any (W193). Behind the ledger because
+/// the push constants are at their limit and the update reads that buffer already.
+struct CarriedParams {
+  f32 water_density = 0.0f;  // kg/m^3
+  f32 front_rise = 0.0f;     // water_state::Config::front_rise
+  u32 pad[2] = {};
+  CarriedQuantity quantity[water_state::k_max_carried] = {};
+};
+inline constexpr u64 k_carried_params_at = 80;
+
 /// The workgroup's side: 16 x 16 cells.
 inline constexpr u32 k_group_side = 16;
 
@@ -196,7 +219,11 @@ class DeviceStep {
   ENGINE_NON_COPYABLE(DeviceStep);
 
   /// The grid is `config`'s (nx, ny, cell_m, gravity, cfl, dry_depth_m, edges and edge_runs;
-  /// carried and rows_per_job are not read: depth and the momenta only, for now). The edges' lists
+  /// rows_per_job is not read). Its carried quantities ride the water as the reference carries them
+  /// (W193): moved, made by the dissipation or at fronts, faded; a carried source or an exchange
+  /// with the bed is the reference's alone, and so is their account. `carried` zero, the default,
+  /// makes no plane and no block and sets no constant of the pipelines. Refused with
+  /// StepOptions::stored_faces, whose faces have no room for them. The edges' lists
   /// are the reference's (water_state::edge_kinds, W280), copied here: refused as the reference
   /// refuses one that does not fit its side. The state starts dry over a bed of zero, the ledger
   /// empty.
@@ -209,15 +236,28 @@ class DeviceStep {
   const StepOptions& options() const noexcept { return options_; }
   u32 cell_count() const noexcept { return cells_; }
   u32 group_count() const noexcept { return groups_x_ * groups_y_; }
+  /// The planes of one copy of the state: k_state_planes, and for a grid that carries quantities
+  /// one each and the dissipation's.
+  u32 state_planes() const noexcept {
+    return config_.carried == 0 ? k_state_planes : k_state_planes + config_.carried + 1;
+  }
 
-  /// Writes the state (each span nx * ny values, rounded to float) and empties the ledger.
+  /// Writes the state (each span nx * ny values, rounded to float) and empties the ledger, the
+  /// carried quantities and the dissipation.
   bool write_state(std::span<const f64> depth, std::span<const f64> momentum_x,
                    std::span<const f64> momentum_y, std::string* error = nullptr);
   /// Reads the state back, widened to double.
   bool read_state(std::span<f64> depth, std::span<f64> momentum_x, std::span<f64> momentum_y,
                   std::string* error = nullptr);
-  /// The same as the card holds it: k_state_planes * nx * ny floats, plane by plane.
+  /// The same as the card holds it: state_planes() * nx * ny floats, plane by plane.
   bool read_state_bits(std::span<f32> planes, std::string* error = nullptr);
+  /// Carried quantity k's amount per area (its unit times m), written after write_state and read
+  /// back widened (W193); refused for a quantity the grid does not carry.
+  bool write_carried(u32 k, std::span<const f64> amount, std::string* error = nullptr);
+  bool read_carried(u32 k, std::span<f64> amount, std::string* error = nullptr);
+  /// The last step's dissipation, W/m^2, as water_state::Solver::dissipation gives it: what the
+  /// scheme lost where positive, and the bed friction's work. Only a grid that carries keeps it.
+  bool read_dissipation(std::span<f64> watts_per_m2, std::string* error = nullptr);
   /// The ledger, after folding in the last step's sums.
   bool read_ledger(Ledger& out, std::string* error = nullptr);
 
@@ -298,7 +338,7 @@ class DeviceStep {
   /// source is on a coarser clock (set_source's `every` > 1), which holds with run_steps only.
   u64 advance(f64 duration_s, std::string* error = nullptr);
 
-  /// FNV-1a over the state's float bytes (every plane); 0 on an error.
+  /// FNV-1a over the state's float bytes (every plane, the carried ones too); 0 on an error.
   u64 state_hash(std::string* error = nullptr);
 
   /// Diagnosis (docs/subsystems/water_live.md, "Two cards"): the workgroups' records and the
@@ -322,6 +362,7 @@ class DeviceStep {
   bool upload(const gfx::BufferResource& target, const void* data, u64 bytes, std::string* error,
               u64 offset = 0);
   bool set_remaining(f32 remaining_s, std::string* error);
+  bool read_plane(u32 plane, std::span<f64> values, std::string* error);
   StepParams params(u32 from) const noexcept;
 
   const gfx::Device* device_ = nullptr;

@@ -42,6 +42,14 @@ TEST_CASE("water_live: the mirrored structs keep the shader's offsets") {
   CHECK(offsetof(water_live::WaterLedger, remaining_s) == 56u);
   CHECK(offsetof(water_live::WaterLedger, dt) == 60u);
   CHECK(offsetof(water_live::WaterLedger, steps) == 64u);
+  // The carried quantities' block (W193), behind the ledger with room to spare between.
+  CHECK(sizeof(water_live::WaterLedger) <= water_live::k_carried_params_at);
+  CHECK(water_live::k_carried_params_at == 80u);
+  CHECK(offsetof(water_live::CarriedParams, front_rise) == 4u);
+  CHECK(offsetof(water_live::CarriedParams, quantity) == 16u);
+  CHECK(offsetof(water_live::CarriedQuantity, min_speed_m_per_s) == 4u);
+  CHECK(offsetof(water_live::CarriedQuantity, decay_s) == 8u);
+  CHECK(offsetof(water_live::CarriedQuantity, fronts_only) == 12u);
   // shaders/water_fall.slang's (W255).
   CHECK(offsetof(water_live::FallParams, side) == 32u);
   CHECK(offsetof(water_live::FallParams, first) == 48u);
@@ -63,6 +71,11 @@ TEST_CASE("water_live: a step that was never created refuses every call") {
   CHECK_FALSE(step.run_steps(1, 1.0f, &error));
   CHECK(step.advance(1.0, &error) == 0u);
   CHECK(step.state_hash(&error) == 0u);
+  CHECK(step.state_planes() == water_live::k_state_planes);
+  f64 out[1] = {0.0};
+  CHECK_FALSE(step.write_carried(0, one, &error));
+  CHECK_FALSE(step.read_carried(0, out, &error));
+  CHECK_FALSE(step.read_dissipation(out, &error));
 }
 
 TEST_CASE("water_live: the hash is FNV-1a over the floats' bytes") {

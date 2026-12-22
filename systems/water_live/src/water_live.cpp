@@ -121,6 +121,14 @@ bool DeviceStep::create(const gfx::Device& device, const water_state::Config& co
   if (config.push_cap_cells != 1.0 || config.friction_full_implicit)
     return fail(error,
                 "water_live: the card runs the reference's default push cap and friction only");
+  // The carried quantities (W193), refused as a whole rather than run differently from the
+  // reference. A stored face's four floats are full, so that form has no room for what they read.
+  if (config.carried > water_state::k_max_carried)
+    return fail(error, "water_live: too many carried quantities");
+  if (config.carried != 0 && options.stored_faces)
+    return fail(error, "water_live: stored faces carry no quantities");
+  if (config.carried != 0 && !(config.front_rise > 0.0))
+    return fail(error, "water_live: a front's rise is not positive");
   config_ = config;
   options_ = options;
   source_every_ = 1;
@@ -200,6 +208,8 @@ bool DeviceStep::create(const gfx::Device& device, const water_state::Config& co
   }
   gfx::Specialization spec;
   spec.set(0, options.ops == Ops::fixed ? 1u : 0u);
+  // Left unset for a grid that carries nothing, whose pipelines are the ones it had (W193).
+  if (config.carried != 0) spec.set(1, config.carried);
   const u32 push = sizeof(StepParams);
   if (!gfx::create_compute_pipeline(device, module_, "prime_main", {}, push, spec, prime_, error) ||
       !gfx::create_compute_pipeline(device, module_, "dt_main", {}, push, spec, dt_, error) ||
@@ -219,7 +229,10 @@ bool DeviceStep::create(const gfx::Device& device, const water_state::Config& co
   const gfx::BufferUsage input_usage = gfx::BufferUsage::Storage |
                                        gfx::BufferUsage::ShaderDeviceAddress |
                                        gfx::BufferUsage::TransferDst;
-  const u64 planes = u64{k_state_planes} * plane;
+  const u64 planes = u64{state_planes()} * plane;
+  // What the carried quantities do stands behind the ledger (the shader's carried_params).
+  const u64 ledger_bytes =
+      config.carried != 0 ? k_carried_params_at + sizeof(CarriedParams) : sizeof(WaterLedger);
   // A face is four floats; without stored faces the buffers are a token 16 bytes.
   const u64 x_faces = options.stored_faces ? u64{config.nx + 1} * config.ny * 16 : 16;
   const u64 y_faces = options.stored_faces ? u64{config.nx} * (config.ny + 1) * 16 : 16;
@@ -243,7 +256,7 @@ bool DeviceStep::create(const gfx::Device& device, const water_state::Config& co
       !gfx::create_buffer(device, plane, input_usage, false, manning_, error) ||
       !gfx::create_buffer(device, plane, input_usage, false, source_, error) ||
       !gfx::create_buffer(device, group_bytes, k_state_usage, false, partials_, error) ||
-      !gfx::create_buffer(device, sizeof(WaterLedger), k_state_usage, false, ledger_, error) ||
+      !gfx::create_buffer(device, ledger_bytes, k_state_usage, false, ledger_, error) ||
       !gfx::create_buffer(device, std::max({planes, u64{256}, ghost_bytes}),
                           gfx::BufferUsage::TransferSrc | gfx::BufferUsage::TransferDst, true,
                           staging_, error)) {
@@ -292,6 +305,23 @@ bool DeviceStep::create(const gfx::Device& device, const water_state::Config& co
             });
       },
       error);
+  if (made && config.carried != 0) {
+    CarriedParams carried;
+    carried.water_density = static_cast<f32>(config.water_density);
+    carried.front_rise = static_cast<f32>(config.front_rise);
+    for (u32 k = 0; k < config.carried; ++k) {
+      const water_state::CarriedConfig& from = config.carried_config[k];
+      CarriedQuantity& to = carried.quantity[k];
+      to.per_joule = static_cast<f32>(from.per_joule);
+      to.min_speed_m_per_s = static_cast<f32>(from.min_speed_m_per_s);
+      to.decay_s = static_cast<f32>(from.decay_s);
+      to.fronts_only = from.fronts_only ? 1u : 0u;
+    }
+    if (!upload(ledger_, &carried, sizeof carried, error, k_carried_params_at)) {
+      destroy();
+      return false;
+    }
+  }
   if (!made || !by_cell_) return made;
   // A split side's kinds, written once behind the ghosts (zero, as the clear left them); the edges'
   // values at the buffer's head are set_edges' to write.
@@ -512,10 +542,13 @@ bool DeviceStep::write_state(std::span<const f64> depth, std::span<const f64> mo
     planes[2 * cells_ + i] = static_cast<f32>(momentum_y[i]);
     planes[3 * cells_ + i] = 0.0f;
   }
+  // The carried quantities and the dissipation behind them, where the grid has any: none yet.
+  for (u32 i = k_state_planes * cells_; i < state_planes() * cells_; ++i)
+    planes[i] = 0.0f;
   source_phase_ = 0;
   WaterLedger empty;
   empty.remaining_s = infinity();
-  const u64 bytes = u64{k_state_planes} * cells_ * sizeof(f32);
+  const u64 bytes = u64{state_planes()} * cells_ * sizeof(f32);
   return run_graph(
       *device_,
       [&](gfx::RenderGraph& graph) {
@@ -545,11 +578,45 @@ bool DeviceStep::write_state(std::span<const f64> depth, std::span<const f64> mo
       error);
 }
 
+bool DeviceStep::write_carried(u32 k, std::span<const f64> amount, std::string* error) {
+  if (!valid()) return fail(error, "water_live: no device");
+  if (k >= config_.carried) return fail(error, "water_live: no such carried quantity");
+  if (amount.size() != cells_)
+    return fail(error, "water_live: a carried quantity that does not fit the grid");
+  Vector<f32> values;
+  values.resize(cells_, 0.0f);
+  for (u32 i = 0; i < cells_; ++i)
+    values[i] = static_cast<f32>(amount[i]);
+  const u64 plane = u64{cells_} * sizeof(f32);
+  return upload(state_[current_], values.data(), plane, error, (k_state_planes + k) * plane);
+}
+
+bool DeviceStep::read_carried(u32 k, std::span<f64> amount, std::string* error) {
+  if (k >= config_.carried) return fail(error, "water_live: no such carried quantity");
+  return read_plane(k_state_planes + k, amount, error);
+}
+
+bool DeviceStep::read_dissipation(std::span<f64> watts_per_m2, std::string* error) {
+  if (config_.carried == 0)
+    return fail(error, "water_live: a grid that carries nothing keeps no dissipation");
+  return read_plane(k_state_planes + config_.carried, watts_per_m2, error);
+}
+
+bool DeviceStep::read_plane(u32 plane, std::span<f64> values, std::string* error) {
+  if (values.size() != cells_) return fail(error, "water_live: a plane that does not fit the grid");
+  Vector<f32> planes;
+  planes.resize(state_planes() * cells_, 0.0f);
+  if (!read_state_bits({planes.data(), planes.size()}, error)) return false;
+  for (u32 i = 0; i < cells_; ++i)
+    values[i] = static_cast<f64>(planes[plane * cells_ + i]);
+  return true;
+}
+
 bool DeviceStep::read_state_bits(std::span<f32> planes, std::string* error) {
   if (!valid()) return fail(error, "water_live: no device");
-  if (planes.size() != usize{k_state_planes} * cells_)
+  if (planes.size() != usize{state_planes()} * cells_)
     return fail(error, "water_live: planes of the wrong size");
-  const u64 bytes = u64{k_state_planes} * cells_ * sizeof(f32);
+  const u64 bytes = u64{state_planes()} * cells_ * sizeof(f32);
   const bool ok = run_graph(
       *device_,
       [&](gfx::RenderGraph& graph) {
@@ -568,7 +635,7 @@ bool DeviceStep::read_state(std::span<f64> depth, std::span<f64> momentum_x,
   if (depth.size() != cells_ || momentum_x.size() != cells_ || momentum_y.size() != cells_)
     return fail(error, "water_live: a state that does not fit the grid");
   Vector<f32> planes;
-  planes.resize(usize{k_state_planes} * cells_, 0.0f);
+  planes.resize(state_planes() * cells_, 0.0f);
   if (!read_state_bits({planes.data(), planes.size()}, error)) return false;
   for (u32 i = 0; i < cells_; ++i) {
     depth[i] = static_cast<f64>(planes[i]);
@@ -1035,7 +1102,7 @@ u64 DeviceStep::advance(f64 duration_s, std::string* error) {
 
 u64 DeviceStep::state_hash(std::string* error) {
   Vector<f32> planes;
-  planes.resize(usize{k_state_planes} * cells_, 0.0f);
+  planes.resize(state_planes() * cells_, 0.0f);
   if (!read_state_bits({planes.data(), planes.size()}, error)) return 0;
   return hash_floats({planes.data(), planes.size()});
 }

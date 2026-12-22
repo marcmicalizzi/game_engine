@@ -107,9 +107,34 @@ struct CarriedConfig {
   /// Amount made per joule of mechanical energy the step dissipates in a cell (the scheme's loss at
   /// a bore or a jump and the bed friction's work), per area; 0: none. The foam's source.
   f64 per_joule = 0.0;
-  /// The dissipation feeds the quantity only where the water is at least this fast, m/s.
+  /// The dissipation feeds the quantity only where the water is at least this fast, m/s: the cell's
+  /// own speed, or with `fronts_only` the speed at which water enters the front.
   f64 min_speed_m_per_s = 0.0;
+  /// false: the cell's whole given-out dissipation feeds the quantity, the bed friction's work with
+  /// it. true (W193, the foam's): only what the scheme loses in a cell beside a front, a face whose
+  /// water runs into deeper water faster than its own waves (docs/subsystems/water_state.md, "A
+  /// front, and the foam it makes"). A solver with no such quantity keeps no array for it.
+  bool fronts_only = false;
 };
+
+/// The rise across one face, over the depth on its shallow side, from which the face may be a
+/// front's (Config::front_rise): 2^(1/4) - 1, a jump at the undular limit (h2 / h1 = 2) spread
+/// evenly over four faces, about what a first-order front takes.
+inline constexpr f64 k_front_rise = 0.19;
+
+// ---- the foam (W193; docs/experiments/water-state-grounding.md, "The foam's numbers") ----------
+
+/// The water the foam stands on: fresh water's bubbles rise out and burst, salt water's foam stays.
+enum class FoamWater : u8 { fresh = 0, salt = 1 };
+
+/// The speed at which water must enter a front to take air in, m/s.
+inline constexpr f64 k_foam_entrain_speed_m_per_s = 1.0;
+/// The share of a front's loss that goes into holding air down against its buoyancy.
+inline constexpr f64 k_foam_air_share = 0.4;
+/// A bubble's rise, m/s: a fresh plume clears in its depth over this.
+inline constexpr f64 k_foam_bubble_rise_m_per_s = 0.25;
+/// The e-folding time of salt water's foam, s.
+inline constexpr f64 k_foam_salt_decay_s = 2.6;
 
 /// Everything fixed for a solver's life. Cells are square, `cell_m` on a side; cell (x, y) is at
 /// index y * nx + x, x along +x (east), y along +y (north).
@@ -134,6 +159,8 @@ struct Config {
   f64 water_density = 1000.0;  // kg/m^3, for the bed stress and the dissipation
   u32 carried = 0;             // carried quantities in use, at most k_max_carried
   std::array<CarriedConfig, k_max_carried> carried_config{};
+  /// Read only for a quantity with CarriedConfig::fronts_only; positive.
+  f64 front_rise = k_front_rise;
   Edges edges{};
   /// Per edge (west, east, south, north), its kinds cell by cell as a run-length list (W280). An
   /// empty list is the side as one run of `edges`' kind; a list whose runs are all one kind is that
@@ -153,6 +180,21 @@ struct Config {
 /// does not fit its side or `out` is not that long. The one reading of the lists the reference and
 /// the card share.
 bool edge_kinds(const Config& config, std::span<Edge> out) noexcept;
+
+/// The foam as a carried quantity (W193): the air a front takes in, as a depth of air over the cell
+/// (m), so its concentration is metres of air a metre of water. Made at fronts alone, where the
+/// water enters at k_foam_entrain_speed_m_per_s or faster: a joule holds k_foam_air_share /
+/// (rho g d) cubic metres of air `plume_depth_m` (d, positive) down, with `config`'s density and
+/// gravity. Fading in d / k_foam_bubble_rise_m_per_s in fresh water, in k_foam_salt_decay_s in
+/// salt.
+CarriedConfig foam_config(const Config& config, FoamWater water, f64 plume_depth_m) noexcept;
+
+/// The speed at which water enters a front through the face between two reconstructed states, each
+/// a depth and a velocity along the face's axis, m/s; 0 where the face is no front's. With a the
+/// shallow side and b the deep one, w = h_b (u_l - u_r) / (h_b - h_a), the front's own speed taken
+/// out by the mass that crosses it, and a front has w >= sqrt(g h_a), h_a at least `dry_depth_m`
+/// and h_b - h_a at least `rise` h_a. The card's `front_speed` line for line (water_step.slang).
+f64 front_speed(f64 gravity, f64 dry_depth_m, f64 rise, f64 hl, f64 ul, f64 hr, f64 ur) noexcept;
 
 /// The inputs of one step, read and never kept: a step may find any of them changed.
 /// Every non-empty span has nx * ny values in the state's index order.
@@ -327,6 +369,7 @@ class Solver {
     f64* t;
     f64* g;
     f64* c;
+    f64* w;  // the speed into a front (front_speed), or null when no quantity asks for fronts
     u32 count;
   };
 
@@ -370,6 +413,8 @@ class Solver {
   Vector<RowSums> rows_;
   Vector<f64> fx_h_, fx_nl_, fx_nr_, fx_t_, fx_g_, fx_c_;
   Vector<f64> fy_h_, fy_nl_, fy_nr_, fy_t_, fy_g_, fy_c_;
+  // Each face's speed into a front (W193), empty unless a carried quantity is fed at fronts only.
+  Vector<f64> fx_w_, fy_w_;
   // The baked edges' ghosts, one an edge cell: west's ny, east's ny, south's nx, north's nx, in
   // that order. Depth, the velocity along the face's axis (x for an x face) and the one across it.
   Vector<f64> ghost_h_, ghost_n_, ghost_t_;

@@ -281,6 +281,14 @@ struct LiveOptions {
   /// Sub-steps a frame records at most (ADR-0081's `water_live.frame.max_slots`, 16): the ticks a
   /// frame carries are `max_slots / slots_per_tick`; the rest wait on the host's list as lag.
   u32 max_slots = 16;
+  /// The domain carries its foam (W193; docs/subsystems/water_live.md, "Carried quantities"): one
+  /// carried quantity, water_state::foam_config's, and the step's dissipation. Off, as by default,
+  /// the step is the one with neither; nothing draws the foam yet.
+  bool foam = false;
+  water_state::FoamWater foam_water = water_state::FoamWater::fresh;
+  /// The depth the foam's bubbles are taken to, m (positive): the air a joule makes is inverse in
+  /// it and fresh water's foam clears in it over a bubble's rise.
+  f64 foam_plume_m = 0.25;
 };
 
 struct LiveStats {
@@ -315,8 +323,9 @@ struct Account {
 
 /// What one recording's reader declares and reads (the interface W192's drawing builds on): the
 /// current copy of the state and the bed, as handles of `graph` and as device addresses. The state
-/// is k_state_planes planes of nx * ny floats (depth m; hu, hv m^2/s along world x and z; the
-/// source's remainder), the bed nx * ny floats above the datum.
+/// is DeviceStep::state_planes() planes of nx * ny floats (depth m; hu, hv m^2/s along world x and
+/// z; the source's remainder; what a domain that carries its foam adds), the bed nx * ny floats
+/// above the datum.
 struct StateView {
   gfx::RgBuffer state;
   gfx::RgBuffer bed;

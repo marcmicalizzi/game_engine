@@ -75,7 +75,7 @@ could differ in its last bit.
 
 **Footprint** (*stated, not minimised*): the state is 32 + 8k bytes a cell, the outputs 32, the
 velocities 16 and the faces 2 × (40 + 8k), about **160 + 24k bytes a cell**, 208 with two carried
-quantities. A `float` step keeps what it keeps; this one is not its model for memory.
+quantities; a quantity fed at fronts only adds 16 (a speed a face, W193). A `float` step keeps what it keeps; this one is not its model for memory.
 
 ## The step
 
@@ -355,6 +355,49 @@ from the state's speed and bed stress before each step and hands it in, so the s
 transport path and knows nothing of grains. Each quantity's `CarriedLedger` counts what it was given,
 made, exchanged, lost to decay and carried out. Nothing in the step tells one quantity from another.
 
+**A front, and the foam it makes** (W193, 2026-12-22). The whole dissipation is the wrong food for
+foam: friction's work would whiten every fast run, and what the scheme smears on a smooth slope or
+loses at a calm lip is no breaking ([ADR-0080](../adr/0080-water-carries-a-state.md), decisions 6
+and 9). A quantity with `CarriedConfig::fronts_only` is fed by **the scheme's own loss alone**, its
+positive part, **in the cells beside a front**, times `per_joule` × Δt.
+
+*Which face is a front's* (`front_speed`, *derived*). Between a face's two reconstructed states let a
+be the shallow side and b the deep one. Mass crossing a front that moves at c gives
+h_a (u_a − c) = h_b (u_b − c), so the shallow water enters it at w = h_b (u_l − u_r) / (h_b − h_a)
+whichever side it is on, and the front's own motion drops out: a jump standing in a stream and a bore
+running up a still beach are one test. The face is a front's where w ≥ √(g h_a), the shallow side
+shooting into the deep one, h_a is at least the dry depth, and the rise h_b − h_a is at least
+`Config::front_rise` × h_a. Still water, a wall's mirrored ghost (equal depths), water drawing apart
+and a sheet on a plane (equal speeds) give no w at all; the depths are the reconstructed ones, so a
+step in the bed under a level surface is no rise. A ghost beyond a baked edge makes no front. The
+deep side is not asked to be tranquil: a first-order front is spread over eight faces or so, the
+leading ones shoot on both sides, and their loss is the front's too.
+
+*The least rise* is 0.19 (`k_front_rise`), 2^¼ − 1: a jump at the undular limit, h₂ / h₁ = 2 at a Froude
+number of 1.7 (the grounding page's table: weaker ones are standing waves with no white), spread
+evenly over four faces. A front keeps its width in cells, so the test does not depend on the cell.
+**It is not the same limit for every front**: in a port of this step's arithmetic (below) a bore
+running over still water lights from h₂ / h₁ about 2.2, a jump that stands still, which the scheme
+holds in two or three faces, from about 1.5. One number between the two is the engine's choice; a
+test on the whole front would need a search across cells.
+
+*The gate* compares `min_speed_m_per_s` with w and not with the cell's own speed: the speeds at which
+air starts to be drawn in are measured against the water being struck, and the deep side of a jump,
+which is where the loss falls, moves slowly. *The surface-rise criterion ADR-0080 names beside it
+(Kennedy's ∂η/∂t) is not used*: a jump that stands still raises its surface nowhere, so that gate
+would keep every steady stream dark. Its purpose, a steep unbroken wave making no foam, is the rise's,
+and a case holds it.
+
+*The foam* is `foam_config(config, water, plume_depth)`: amounts are metres of air (a volume an area),
+made at 0.4 / (ρ g d) a joule for a plume d deep, where the water enters at 1 m/s or faster, and
+fading in d / 0.25 m/s in fresh water (one second for 0.25 m) or in 2.6 s in salt. Every number's
+source is on the grounding page ([the foam's
+numbers](../experiments/water-state-grounding.md#the-foams-numbers)).
+
+*What it costs when no quantity asks*: nothing. The per-face speeds are two arrays made only for a
+solver with such a quantity, and every other configuration takes the arithmetic it took, which the
+slope's pinned bytes (two carried quantities, the first fed by the whole dissipation) hold.
+
 ## The cases
 
 `domain/water_state/tests/water_state_tests.cpp` and `hollow_tests.cpp`, each with its bound and
@@ -372,6 +415,14 @@ why. Measured on MSVC 14.51, `msvc-debug` unless named, 2026-11-25:
 | `two carried quantities are counted and the step does not know which is which` | the rough slope with a foam made by the dissipation (decay 4 s) and a sediment settling and lifted, 30 s; again with the two swapped | each account closes to 1e-12; swapped, every byte of each quantity and of the water is the same | foam 0, sediment 1.9e-14 |
 | `a carried concentration makes no new extremum` | a concentration in [0.2, 0.8] over a dam's break on a bumpy bed, 20 s | inside [0.2, 0.8] to 1e-12 in every cell over 1 µm deep | 0.20023 to 0.79940 |
 | `a bore's dissipation is the jump's head loss times the flux through it` | Stoker's case at 800 cells, 4 s to 6 s | the step's loss rate within 25 % of Bélanger's; the given-out dissipation within 50 %, four fifths of it within 0.5 m of the bore | +9 %; +27 %; 93 % |
+| `a dam's break makes foam at its bore, as much as the bore's loss pays for` (W193, `foam_tests.cpp`, with the seven rows after it; **written 2026-12-22 and not yet run**: their last column is a port's) | 1 m onto 0.2 m, 400 cells of 0.1 m, 2 s | what the account gained within 1e-9 of the sum, step by step, of the loss in the cells beside a front found again in the front's own frame; none behind the dam, 1e-6 ahead of the bore; four fifths of the loss within a metre of the bore feeds it | 9e-13 ahead; 0.91 of the loss |
+| `the foam's account closes and its bytes are one on every toolchain` | the same run, and along y | held + out + decayed = made to 1e-12; the state's hash pinned; along y the same foam to 1e-12 | 1.1e-15 |
+| `a standing jump makes foam at the rate of Belanger's head loss` | 0.2 m at 4.43 m/s into 0.8 m, held by the level downstream | the rate within 2 % of ρ g q (h₂ − h₁)³ / (4 h₁ h₂) times the air a joule holds; none upstream | 0.4 % under |
+| `a bore too slow to take air in makes no foam` | SWASHES' 5 mm onto 1 mm, 6 s | zero; not zero with the gate taken away | 0.17 m/s into the front |
+| `water that loses energy with no front makes no foam` | a run on a 5 % plane, a calm sill, a wave of 0.3 m on a metre, the gate taken away | zero | zero |
+| `a still pool makes no foam at any tick` | two pools and a wall over a stepped bed, 600 steps | zero | — |
+| `a patch of foam with no source fades by e in its stated time` | still water, fresh and salt | 1e-12 | — |
+| `a front's speed is the water's into it, whoever watches and from any side` | the closed form's jump, standing and drifting, both ways round; six faces that are none | 1e-12; zero | — |
 | `a bowl's water sloshes as Thacker's planar surface` | SWASHES §4.2.2, one period at 0.08 and 0.04 m cells | L1 order ≥ 0.5, the check with teeth; the finest L1 ≤ 0.20 and its mean velocity's error ≤ 0.24 of the speed are regression pins (measured and 15 %), not bounds of correctness | L1 0.324, 0.173 (order 0.90); velocity off 0.41, 0.21 |
 | `a hollow fills to its lip and spills at critical depth over it` | W176's geometry (below), 0.125 m cells, Q 0.1 and 0.02 m³/s, both starts, 900 s; optimised builds only | critical flow on the lip, settled, outflow, count, both starts, the crest energies' ratio (below); the lake's level is not held | below |
 | `a hollow at twice the cell is recorded beside it` | the same at 0.25 m, Q 0.1 | the same less the lip | below |
@@ -764,7 +815,17 @@ that is to be the same bytes on every card would therefore have to:
 The maximum that sets the step's length and the comparisons and branches on h are exact on every
 device and need nothing.
 
+**The port the foam's cases were sized by** (W193, 2026-12-22). The foam was written before it could be
+compiled, so its bounds were tried on a one-row port of the step to another language's doubles, which
+gives the pinned bytes of Stoker's case at 800 cells and so is this step on a flat bed without
+friction. The foam's pinned hash is the port's as well: if the first run disagrees with it, the port's
+foam or this one's is wrong, and that is to be found before the number is replaced.
+
 ## Not yet built
+
+- **What the foam still lacks** (W193): anything that draws it, the closed forms it replaces switched
+  off, and a comparison of the air it makes with the air a jump is measured to take in (the grounding
+  page says what was not reached).
 
 - **An edge that makes waves**: the surf row will need an edge that generates an incoming wave train
   and lets reflected waves leave through it (a generating-absorbing boundary); the baked edges (W251)
@@ -893,7 +954,7 @@ The game's question about the water at a point keeps its guarantee (the same bit
 | W176 | the check that a settled state stands where the steady solve says | W184 |
 | W191 | the state in a running scene: one domain, tiled from the start, one cell size; sources and events on the world clock; advanced by ticks; pools on first use; absent free | W184, W175 |
 | W192 | drawing reads the state: the surface, the shore per pixel, the traced structures; a pond that fills and a dam that spills, judged standing alone | W191, W199 |
-| W193 | the foam as a consequence: fed by the energy lost at a bore or a jump, carried, fading; a stream's white and a wave's the same | W192 |
+| W193 | the foam as a consequence: fed by the energy lost at a bore or a jump, carried, fading; a stream's white and a wave's the same (its source, gate and decay here and on the card written 2026-12-22: "A front, and the foam it makes"; drawn by nothing yet) | W192 |
 | W194 | the tiers: baked, live and mixed as the game's setting; waking by observers and retiring; the ledger at the seam; what a save carries (designed 2026-12-01, below; built by W251 to W254) | W192, W176 |
 | W195 | tiles by distance and nested two to one, the range and the memory by card, the state's lines in the frame budgets | W194 |
 | W196 | the surf: a corridor driven at an edge that generates the train and lets the reflected one leave (an edge the reference gains first), breaking as bores, the swash as a front | W193, W195 |

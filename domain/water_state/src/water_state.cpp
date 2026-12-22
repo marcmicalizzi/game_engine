@@ -28,7 +28,9 @@
 //     implicitly so it can stop a flow and never reverse it (derived on the page);
 //   - the ground's take by Green and Ampt's rate, integrated implicitly (derived on the page);
 //   - the dissipation as the residual of each cell's energy balance, with the same flux formula
-//     carrying the energy across the faces (derived on the page).
+//     carrying the energy across the faces (derived on the page);
+//   - a front, for the foam, as a face whose shallow side shoots into the deep one, the front's own
+//     speed taken out by the mass that crosses it (W193, derived on the page).
 
 namespace engine::water_state {
 
@@ -216,8 +218,36 @@ bool edge_kinds(const Config& config, std::span<Edge> out) noexcept {
   return fit;
 }
 
+CarriedConfig foam_config(const Config& config, FoamWater water, f64 plume_depth_m) noexcept {
+  ENGINE_ASSERT(plume_depth_m > 0.0, "water_state: the foam's plume has no depth");
+  CarriedConfig foam;
+  foam.decay_s =
+      water == FoamWater::fresh ? plume_depth_m / k_foam_bubble_rise_m_per_s : k_foam_salt_decay_s;
+  foam.per_joule = k_foam_air_share / (config.water_density * config.gravity * plume_depth_m);
+  foam.min_speed_m_per_s = k_foam_entrain_speed_m_per_s;
+  foam.fronts_only = true;
+  return foam;
+}
+
+// Mass across a front that moves at c: h_a (u_a - c) = h_b (u_b - c), so the water of the shallow
+// side meets it at u_a - c = h_b (u_a - u_b) / (h_b - h_a). With the shallow side on the left that
+// is positive into the front, on the right negative, and u_l - u_r has the sign that makes both the
+// same number. A front of first order is spread over several faces, and each of those whose
+// shallow side still shoots is one (docs/subsystems/water_state.md, "A front, and the foam it
+// makes").
+f64 front_speed(f64 gravity, f64 dry_depth_m, f64 rise, f64 hl, f64 ul, f64 hr, f64 ur) noexcept {
+  const f64 ha = hl < hr ? hl : hr;
+  const f64 hb = hl < hr ? hr : hl;
+  const f64 dh = hb - ha;
+  const f64 du = ul - ur;
+  if (!(ha >= dry_depth_m) || !(dh > 0.0) || !(dh >= rise * ha) || !(du > 0.0)) return 0.0;
+  const f64 w = hb * du / dh;
+  return w >= std::sqrt(gravity * ha) ? w : 0.0;
+}
+
 Solver::Solver(const Config& config) : config_(config) {
   ENGINE_ASSERT(config_.carried <= k_max_carried, "water_state: too many carried quantities");
+  ENGINE_ASSERT(config_.front_rise > 0.0, "water_state: a front's rise is not positive");
   ENGINE_ASSERT(config_.push_cap_cells >= 0.0, "water_state: the push's cap is negative or NaN");
   if (config_.carried > k_max_carried) config_.carried = k_max_carried;
   if (config_.rows_per_job == 0) config_.rows_per_job = 1;
@@ -253,6 +283,13 @@ Solver::Solver(const Config& config) : config_(config) {
   fy_t_.resize(y_faces, 0.0);
   fy_g_.resize(y_faces, 0.0);
   fy_c_.resize(carried * y_faces, 0.0);
+  bool fronts = false;
+  for (u32 k = 0; k < carried; ++k)
+    fronts = fronts || config_.carried_config[k].fronts_only;
+  if (fronts) {
+    fx_w_.resize(x_faces, 0.0);
+    fy_w_.resize(y_faces, 0.0);
+  }
   const u32 edge_cells = 2 * (nx + ny);
   ghost_h_.resize(edge_cells, 0.0);
   ghost_n_.resize(edge_cells, 0.0);
@@ -551,6 +588,7 @@ void Solver::ghost_face(const f64* bed, u32 cell, u32 ghost, bool ghost_first, f
   out.nr[index] = f.n - pressure(g, hr);
   out.t[index] = f.t;
   out.g[index] = f.g;
+  if (out.w != nullptr) out.w[index] = 0.0;  // a ghost stands for no water, so it makes no front
   const u32 carried = config_.carried;
   if (carried != 0) {
     // Water that comes in carries the edge cell's concentration, as the open edge's copied ghost
@@ -639,6 +677,8 @@ void Solver::face(const f64* bed, u32 l, u32 r, f64 ln, f64 lt, f64 rn, f64 rt, 
   out.nr[index] = nr;
   out.t[index] = f.t;
   out.g[index] = f.g;
+  if (out.w != nullptr)
+    out.w[index] = front_speed(g, config_.dry_depth_m, config_.front_rise, hl, ln, hr, rn);
   const u32 carried = config_.carried;
   if (carried != 0) {
     const u32 up = f.h > 0.0 ? l : r;
@@ -653,8 +693,8 @@ void Solver::face(const f64* bed, u32 l, u32 r, f64 ln, f64 lt, f64 rn, f64 rt, 
 
 void Solver::x_face_rows(const Inputs& in, u32 begin, u32 end) noexcept {
   const u32 nx = config_.nx;
-  const Faces out{fx_h_.data(), fx_nl_.data(), fx_nr_.data(),        fx_t_.data(),
-                  fx_g_.data(), fx_c_.data(),  (nx + 1) * config_.ny};
+  const Faces out{fx_h_.data(), fx_nl_.data(), fx_nr_.data(), fx_t_.data(),
+                  fx_g_.data(), fx_c_.data(),  fx_w_.data(),  (nx + 1) * config_.ny};
   const f64* bed = in.bed_m.data();
   for (u32 y = begin; y < end; ++y) {
     const u32 row = y * nx;
@@ -674,7 +714,7 @@ void Solver::y_face_rows(const Inputs& in, u32 begin, u32 end) noexcept {
   const u32 nx = config_.nx;
   const u32 ny = config_.ny;
   const Faces out{fy_h_.data(), fy_nl_.data(), fy_nr_.data(), fy_t_.data(),
-                  fy_g_.data(), fy_c_.data(),  nx * (ny + 1)};
+                  fy_g_.data(), fy_c_.data(),  fy_w_.data(),  nx * (ny + 1)};
   const f64* bed = in.bed_m.data();
   for (u32 r = begin; r < end; ++r) {
     const u32 frow = r * nx;
@@ -719,6 +759,7 @@ void Solver::update_rows(const Inputs& in, f64 dt, u32 begin, u32 end) noexcept 
       in.ground_conductivity_m_per_s.empty() ? nullptr : in.ground_conductivity_m_per_s.data();
   const f64* ground_s = in.ground_suction_m.data();
   const f64* ground_cap = in.ground_capacity_m.data();
+  const bool fronts = !fx_w_.empty();  // some quantity is fed at fronts only (W193)
   // Each quantity's decay over this step, the same factor in every cell.
   std::array<f64, k_max_carried> keep{};
   for (u32 k = 0; k < carried; ++k) {
@@ -880,13 +921,24 @@ void Solver::update_rows(const Inputs& in, f64 dt, u32 begin, u32 end) noexcept 
         hv = 0.0;
       }
       sums.friction += friction * area * dt;
-      const f64 dissipation = (scheme_loss > 0.0 ? scheme_loss : 0.0) + friction;
+      const f64 lost = scheme_loss > 0.0 ? scheme_loss : 0.0;
+      const f64 dissipation = lost + friction;
+      // The fastest water entering a front through this cell's faces; 0 beside none.
+      f64 front = 0.0;
+      if (fronts) {
+        front = fx_w_[w] > fx_w_[e] ? fx_w_[w] : fx_w_[e];
+        front = fy_w_[s] > front ? fy_w_[s] : front;
+        front = fy_w_[n] > front ? fy_w_[n] : front;
+      }
       for (u32 k = 0; k < carried; ++k) {
         const CarriedConfig& cc = config_.carried_config[k];
         CarriedLedger& account = sums.carried[k];
         f64& q = carried_[k * cells_ + i];
-        if (cc.per_joule > 0.0 && speed >= cc.min_speed_m_per_s) {
-          const f64 made = cc.per_joule * dissipation * dt;
+        // At fronts only: the scheme's own loss there, gated by the water entering the front.
+        const bool feeds = cc.fronts_only ? front > 0.0 && front >= cc.min_speed_m_per_s
+                                          : speed >= cc.min_speed_m_per_s;
+        if (cc.per_joule > 0.0 && feeds) {
+          const f64 made = cc.per_joule * (cc.fronts_only ? lost : dissipation) * dt;
           q += made;
           account.from_dissipation += made * area;
         }
