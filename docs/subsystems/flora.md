@@ -255,7 +255,9 @@ canopy's of the recipe's own form (the two the ground's bake dims its floor by,
 law ([grass shadows, section 12](../experiments/grass-shadows-g249.md#12-the-canopys-own-attenuation-g250)).
 It is off because on it changes every cooked sward's key and nothing drawn by default. A ground baked
 over another form (`engine-content flora --sward-form`) still records the recipe's form's canopy: the
-record is the blades' container's, and the bake's form is the ground's.
+record is the blades' container's, and the bake's form is the ground's. The canopy is the form's
+whatever the recipe's `density`, as the bake takes it, and `distance.clusters` carries a copy of the
+record: the near blades' drawn area, not the card's.
 The 2400/m² default budget still counts every emitted level and refuses an insufficient cap.
 Uncut default patches cost 1280 near + 768 coarse + at most 96 card triangles at 2.5 mm; at the
 engine's 8 mm the default ryegrass draws one leaf in two. Dense candidate
