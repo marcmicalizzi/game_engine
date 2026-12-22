@@ -231,3 +231,25 @@ Windows**: each mend was made and checked on Linux, and the next hosted run acce
   names no version, and says "Building for: Visual Studio 18 2026", a generator CMake has from
   4.2. That line is not the cause: a scratch configure that names no generator takes the image's
   default, a multi-configuration one, and the two checks hold under it as under Ninja.
+- **`tools.gate_scenarios`, four after-gate checks (`msvc-debug`, the one preset that registers
+  it): the runner has nobody to commit as.** The four are the ones in which `tools/after-gate.ps1`
+  commits on the scratch `main`: the fold of the raises, the cost rows, the cost commit a hook
+  refuses (the refusal's text ran over several lines, which the check's pattern does not span) and
+  the `-Push` that needs both commits made. The test's own git commands carry an identity on
+  their command line; after-gate's do not, and should not, since on the coordinator's machine it
+  commits as its user. A hosted runner sets no `user.name` or `user.email` (the checkout's only
+  setting is a `safe.directory`), and Git for Windows does not make one up. **A reading, not seen
+  in the log**, which prints none of after-gate's words; simulated here on Linux by running the
+  scenarios with an empty global configuration and `user.useConfigOnly`, where the same four
+  checks failed, and one more that on Windows expects the exit code the simulation gave. The
+  fault is the test's assumption about the machine, so the mend is the test's: the scratch `main`
+  is given an identity in its own configuration, as the test's own commands have one. Under the
+  same simulation the four pass after it. Each of the four now prints after-gate's own lines when
+  it fails, so a second red run says why. On Linux the scenarios are not registered and seven
+  occupancy checks and the hook's case fail for reasons of their own (a hook file written with no
+  execute bit is not run there); those were the same before and after.
+  **Found on the way and not changed**: when the fold's commit is refused, after-gate leaves the
+  fold staged on `main` and says so, and a second run finds no raise file, says "FOLD nothing"
+  and, with `-Push`, pushes `main` without it; the cost table's refused commit is put back, the
+  fold's is not. And its first line prints the changed files' names and the text `.Count)` where
+  it means their number (`tools/after-gate.ps1`, the line that begins `"after `).
