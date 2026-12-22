@@ -27,15 +27,21 @@
 // **The cap** says how far along the light a caster can stand from what it shadows.
 // `RenderSettings::shadow_distance` where it is set (the maps' knob, which the owner already
 // has): `h` is that far past the frustum's farthest corner along `L`. Otherwise, and never past
-// it, the far side of the scene's bounds towards the light — exactly where a cascade's depth
-// ends, since a caster beyond the scene's bounds does not exist. Never short of the frustum
-// itself, which the cap must not cut.
+// it, the far side of the bounds towards the light — exactly where a cascade's depth ends. Never
+// short of the frustum itself, which the cap must not cut.
 //
-// **The frustum is closed at the scene's far side.** The camera's projection has no far plane
+// **The frustum is closed at the bounds' far side.** The camera's projection has no far plane
 // (`perspective_reversed_z` with `far = 0`), so its frustum is a cone with no corners at its far
-// end. Nothing the scene holds is farther from the eye than `|centre| + radius`, and no point is
+// end. Nothing inside the bounds is farther from the eye than `|centre| + radius`, and no point is
 // deeper along the view's axis than it is far, so a far plane at that depth leaves out no
-// receiver; a projection with a nearer far plane of its own keeps it.
+// receiver inside them; a projection with a nearer far plane of its own keeps it.
+//
+// **Whose bounds** (roadmap R436). The scene's are the sphere of the instances it was loaded with
+// (`update_scene_bounds`), and ground laid round the eye is not among them: a world's tiles, its
+// far levels and what stands on them go wherever the eye does. With the eye farther from the load
+// than the load's radius and the sun on the side away from it, the far side of the scene's bounds
+// is behind the frustum and the sweep has no length. `bounds_about_eye` is the bounds that hold
+// both, for a scene that says how far such ground is drawn (`renderer.shadow.sweep_ground`, off).
 //
 // **A point light's volume** is the convex hull of the frustum and the light's position: kept
 // planes are those with the light inside, a silhouette edge's plane goes through the light, and
@@ -69,6 +75,11 @@ struct CasterBounds {
   Vec3 scene_center{};
   f32 scene_radius = 0.0f;
 };
+
+// `scene` widened to hold what is drawn within `reach_m` of the eye (the frame's origin): a sphere
+// about the eye that holds the scene's own, so a volume fit from it holds the one fit from `scene`.
+// `scene` itself, to the bit, for a reach of 0 (R436).
+CasterBounds bounds_about_eye(const CasterBounds& scene, f32 reach_m) noexcept;
 
 // The frustum of `view_proj` swept towards `towards_light` (normalized here). `distance` is
 // `RenderSettings::shadow_distance`, 0 for the scene's bounds. False, and an empty volume, when

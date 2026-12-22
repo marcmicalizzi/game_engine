@@ -29,6 +29,7 @@
 #include <systems/renderer/page_source.h>
 #include <systems/renderer/rt_capacity.h>
 #include <systems/renderer/terrain_materials.h>
+#include <systems/renderer/terrain_tiles.h>  // R436: swept_ground_m
 #include <systems/renderer/water_reach.h>
 #include <systems/renderer/water_reflect.h>  // R273: the relief's stand-in
 #include <systems/renderer/water_refract.h>
@@ -746,6 +747,7 @@ bool GpuScene::create(const gfx::Device& device, const SceneData& data,
     pair_stride_ = pair_count_;
     run_capacity_ = pair_stride_;
   }
+  sweep_ground_m_ = swept_ground_m(ring_slots_.empty() ? nullptr : rings, dynamic_, data.world);
   // Room for the meshes that arrive with their tiles, after the rings' slots: mesh records, an
   // arena of clusters and the vertices and triangles it owns, and no instance or pair — a tile's
   // instances are the tail's (gpu_scene_meshes.cpp; renderer.md, "Meshes that come and go").
@@ -7304,6 +7306,7 @@ void GpuScene::destroy() noexcept {
   free_mesh_materials_.clear();
   mesh_descs_.clear();
   rings_ = nullptr;
+  sweep_ground_m_ = 0.0f;
   scene_vertex_count_ = scene_triangle_count_ = vertex_capacity_ = triangle_capacity_ = 0;
   terrain_ring_bytes_ = terrain_chunk_uploads_ = terrain_chunk_upload_bytes_ = 0;
   gfx::destroy_buffer(device, deform_normals);

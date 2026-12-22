@@ -122,6 +122,10 @@ class TerrainLevelSet {
   virtual const scene_gen::TileSource* source() const noexcept { return nullptr; }
   // The far levels drawn past the outermost ring (ADR-0051): the tiles' own, none for the rings.
   virtual u32 far_levels() const noexcept { return 0; }
+  // How far from the camera the levels' ground is drawn, metres, where it goes with the camera out
+  // of the scene's own bounds (the tiles: `terrain_extent_m`; R436). 0 for the rings, whose squares
+  // stay inside the scene's grid.
+  virtual f64 extent_m() const noexcept { return 0.0; }
 
   // The layout as built last. What the frame draws may be an older one, which its holder keeps.
   virtual TerrainRingLayout layout() const noexcept = 0;

@@ -903,6 +903,10 @@ bool shadow_hybrid_fit_tunable() noexcept;
 // frustum swept towards the light, widened by the texels its filter reads (R49; renderer.md,
 // "Cascaded shadow maps"); false draws whatever the cascade's box holds, as before.
 bool shadow_cascade_volume_tunable() noexcept;
+// `renderer.shadow.sweep_ground` (false; read when a GPU scene is made): the sun's off-frustum
+// sweep and the cascades' fit reach the ground drawn round the eye, not the load's bounds alone
+// (R436; `swept_ground_m`, renderer.md "Ray-traced").
+bool shadow_sweep_ground_tunable() noexcept;
 // **The occlusion term of the LOD threshold** (R118; renderer.md, "Occlusion-aware LOD"): k, the
 // `renderer.lod.occluded_scale` default — a wholly hidden transition's thresholds are multiplied by
 // 1 + k — and the mip bias of the hidden share's footprint, `renderer.lod.occluded_bias`.

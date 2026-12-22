@@ -310,6 +310,8 @@ class GpuScene {
   // The terrain rings' reserved slots' pairs, as the pair accounting counted them before the scene
   // was made (renderer.md, "The pair accounting"): `static_pair_count()` less the load's own.
   u64 ring_slot_pairs() const noexcept { return accounted_slot_pairs_; }
+  // How far from the eye the sun's sweep reaches for ground laid round it (R436; `swept_ground_m`).
+  f32 sweep_ground_m() const noexcept { return sweep_ground_m_; }
   // Allocates only when a host asks for a summary, never while recording a frame. Reservations
   // and live shares come from the account, ring slots, tile layout and instance table as held.
   JsonValue pair_summary() const;
@@ -2383,6 +2385,7 @@ class GpuScene {
   mutable TransferCounter transfer_;  // R227: the frame's thread's alone
   Vector<gfx::MeshDesc> mesh_descs_;  // what `meshes` holds, for a slot's record to be rewritten
   TerrainLevelSet* rings_ = nullptr;  // during `create` only
+  f32 sweep_ground_m_ = 0.0f;         // R436: `sweep_ground_m`, set by `create`
   // The sand's detail: the terrain's ground, for its wind, and the time its surface stands at.
   std::unique_ptr<TerrainSampler> ground_;
   // The trees' (renderer.md, "The flora stage"): per scene mesh its motion as the stage reads it

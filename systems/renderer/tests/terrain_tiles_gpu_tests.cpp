@@ -14,7 +14,9 @@
 //     picture, pixel for pixel: the renderer does not know who made a tile;
 //   - a long flight keeps the resident tiles bounded and never drops a rebuild;
 //   - the translation suite's terrain: tiles and a ground of the test's own moved by whole cells
-//     with the camera draw the same ids, depth and normals on every rasterizer and the ray path.
+//     with the camera draw the same ids, depth and normals on every rasterizer and the ray path;
+//   - the dunes behind an eye far from the scene's own grid cast their traced shadows into the view
+//     with `renderer.shadow.sweep_ground` on, as they would were the grid there (R436).
 //
 // Compiled only where the terrain capability is; each case skips with a message where there is no
 // device.
@@ -28,6 +30,7 @@
 #include <domain/gfx/device.h>
 #include <foundation/image/png.h>
 #include <foundation/io/vfs.h>
+#include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/scene.h>
@@ -120,11 +123,17 @@ struct TileRig {
   std::string error;
 
   // With `tile_desc` null, the fixed grid as terrain levels (the reference); otherwise the tiles.
+  // `bounds_round_camera` puts the scene's sphere round the camera, as far as its own far side was:
+  // the load's bounds as they would be if the load had been here (R436).
   bool build(const gfx::Device& device, const SceneDesc& desc, RenderSettings settings, u32 width,
              u32 height, const TimeLapseConfig& lapse, jobs::JobSystem* jobs,
              const TerrainTilesDesc* tile_desc, WorldPos camera,
-             const scene_gen::TileSource* source = nullptr) {
+             const scene_gen::TileSource* source = nullptr, bool bounds_round_camera = false) {
     if (!load_scene(desc, data, error)) return false;
+    if (bounds_round_camera) {
+      data.radius += length(relative(data.center, camera));
+      data.center = camera;
+    }
     settings.terrain_tiles = tile_desc != nullptr;
     settings.time_rate_live = true;
     resolve_settings(settings, device.features(), &data, resolved);
@@ -1813,4 +1822,126 @@ TEST_CASE("world tiles: a tile the holes empty takes no slot and shows the sky")
     ++drawn;
   }
   CHECK(drawn >= 1u);
+}
+
+namespace {
+
+// `renderer.shadow.sweep_ground` back at its default however a case leaves.
+struct RestoreSweepGround {
+  ~RestoreSweepGround() {
+    if (tunables::Tunable* t = tunables::find("renderer.shadow.sweep_ground")) t->reset();
+  }
+};
+
+}  // namespace
+
+// **The dunes behind an eye far from the load** (R436; renderer.md, "Ray-traced"). The scene's grid
+// spans 64 m and the eye stands a kilometre from it towards the sun, 9 degrees up, looking back:
+// terrain_shadow_tests.cpp's picture, on tiles laid round the eye instead of a grid the scene
+// loaded. Three arms, everything else alike:
+//
+//   - **on**: the switch on;
+//   - **here**: the switch off and the scene's own sphere put round the eye, so its bounds hold the
+//     dunes: what the sweep of 2026-10 was written for;
+//   - **off**: the switch off, as the engine ships.
+//
+// **On must be here, byte for byte and caster for caster**: the switch gives a far eye what an eye
+// by the load always had. **Off is recorded and not checked**: whether the default loses these
+// shadows is a reading of the code that no run had confirmed when this was written (2026-12-22).
+// Fewer casters and less black sand off than on confirms it; the same counts refute it, and then
+// the row's reason is gone and this comment is to say so.
+TEST_CASE("terrain shadows: a world's dunes behind an eye far from the load cast into the view") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  if (!gpu.device.features().cluster_acceleration_structure || !gpu.device.features().ray_query) {
+    MESSAGE(gpu.device.adapter().name << " cannot trace shadows; skipped");
+    return;
+  }
+  test::TempDir tmp{"engine_renderer_terrain_sweep_ground"};
+  const SceneDesc desc = dune_scene(slashes(tmp.native() / "ddc"));
+  const TerrainTilesDesc t = small_tiles();
+  jobs::JobSystem pool(jobs::JobSystemConfig{.performance_workers = 2, .pin_threads = false});
+  constexpr u32 k_width = 320;
+  constexpr u32 k_height = 200;
+  // The sun towards -z, the eye a kilometre that way from the grid, two metres over the sand,
+  // looking along +z and down.
+  SceneData probe;
+  std::string error;
+  REQUIRE_MESSAGE(load_scene(desc, probe, error), error);
+  const TerrainSampler dunes(probe.terrain);
+  constexpr f32 k_eye_z = -1000.0f;
+  Camera camera =
+      camera_between(Vec3{0.0f, dunes.height(0.0f, k_eye_z) + 2.0f, k_eye_z},
+                     Vec3{0.0f, dunes.height(0.0f, k_eye_z + 16.0f) - 1.0f, k_eye_z + 16.0f});
+  camera.znear = 0.05f;
+  REQUIRE(length(relative(probe.center, camera.position)) > 2.0f * probe.radius);
+
+  RenderSettings settings;
+  settings.shadows = ShadowMode::RayTraced;
+  settings.occlusion = false;
+  settings.lights = false;
+  settings.sun_azimuth_deg = 270.0f;
+  settings.sun_elevation_deg = 9.0f;
+  settings.view_mode = static_cast<u32>(gfx::ResolveMode::Shadow);
+  struct Arm {
+    CapturedFrame shot;
+    f32 reach_m = 0.0f;
+    u32 casters = 0;
+    u32 overflow = 0;
+    u32 black = 0;
+    u32 sand = 0;
+  };
+  const auto draw = [&](bool sweep, bool here, Arm& arm) {
+    RestoreSweepGround restore;
+    REQUIRE(tunables::apply_overrides(sweep ? "renderer.shadow.sweep_ground=1"
+                                            : "renderer.shadow.sweep_ground=0"));
+    TileRig rig;
+    REQUIRE_MESSAGE(rig.build(gpu.device, desc, settings, k_width, k_height, still_lapse(), &pool,
+                              &t, camera.position, nullptr, here),
+                    rig.error);
+    rig.follow(camera);
+    FrameDesc frame;
+    frame.camera = camera;
+    CaptureChannels channels;
+    channels.color = true;
+    channels.ids = true;
+    REQUIRE_MESSAGE(rig.renderer.capture(frame, channels, arm.shot, &rig.error), rig.error);
+    arm.reach_m = rig.scene.sweep_ground_m();
+    arm.casters = rig.renderer.stats().shadow_casters;
+    arm.overflow = rig.renderer.stats().deform_overflow_entries;
+    for (u32 p = 0; p < k_width * k_height; ++p) {
+      if (arm.shot.ids[u64{p} * k_id_words] == k_no_id) continue;
+      ++arm.sand;
+      arm.black += arm.shot.color[u64{p} * 4] == 0 ? 1u : 0u;
+    }
+  };
+  Arm on, here, off;
+  draw(true, false, on);
+  draw(false, true, here);
+  draw(false, false, off);
+  const auto differ = [](const Vector<u8>& a, const Vector<u8>& b) {
+    u32 n = a.size() == b.size() ? 0u : ~0u;
+    for (u32 i = 0; n != ~0u && i < a.size(); ++i)
+      n += a[i] != b[i] ? 1u : 0u;
+    return n;
+  };
+  MESSAGE("the sun 9 degrees up behind an eye a kilometre from the load, casters / black sand of "
+          << on.sand << " pixels: on " << on.casters << " / " << on.black << " (swept "
+          << on.reach_m << " m), the load here " << here.casters << " / " << here.black
+          << ", off (recorded, not checked) " << off.casters << " / " << off.black << "; "
+          << differ(on.shot.color, off.shot.color) << " colour bytes differ between on and off");
+  CHECK(on.reach_m == static_cast<f32>(terrain_extent_m(t)));
+  CHECK(here.reach_m == 0.0f);
+  CHECK(off.reach_m == 0.0f);
+  REQUIRE(on.sand > 1000u);
+  CHECK(on.overflow == 0u);
+  CHECK(on.casters == here.casters);
+  CHECK(differ(on.shot.color, here.shot.color) == 0u);
+  // The switch adds casters and takes none.
+  CHECK(on.casters >= off.casters);
+  // R436_PIN_OWED: how many black pixels of sand the dunes behind the eye give. No run has said.
+  CHECK(on.black > 0u);
 }
