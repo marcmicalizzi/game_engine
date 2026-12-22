@@ -486,6 +486,7 @@ TEST_CASE("water_live: a reach cut by a tile line settles to the uncut flow") {
   REQUIRE(std::fabs(entered - q) <= 1e-2 * q);
   REQUIRE(std::fabs(entered - left) <= 1e-3 * q);
 
+  f64 worst = 0.0;
   for (const u32 low : {6u, 3u, 1u}) {
     CAPTURE(low);
     // The tile line stands `low` cells in: the corner at world cell 64 - low across the flow.
@@ -514,7 +515,9 @@ TEST_CASE("water_live: a reach cut by a tile line settles to the uncut flow") {
                       << " of the uncut flow's and its discharge by " << flow_off);
     CHECK(depth_off <= 1e-3);
     CHECK(flow_off <= 1e-3);
+    worst = std::fmax(worst, std::fmax(depth_off, flow_off));
   }
+  MESSAGE("the worst cell of the three cuts is off by " << worst << " of the uncut flow");
 }
 
 TEST_CASE("water_live: the account closes where a halo ends on an edge that is not a wall") {
@@ -556,6 +559,9 @@ TEST_CASE("water_live: the account closes where a halo ends on an edge that is n
     for (u32 k = 0; k < 60; ++k)
       tiles.advance(k_tick_s);
     const water_live::TileAccount& a = tiles.account();
+    // The tiles stepped: sixty ticks, each at least one sub-step. An area that never stepped would
+    // close its account at nothing crossed.
+    REQUIRE(a.substeps >= 60u);
     const f64 expect =
         a.woken_m3 - a.retired_m3 + a.source_m3 - a.edge_out_m3 - a.seam_out_m3 + a.roundoff_m3;
     const f64 error_m3 = tiles.volume_m3() - expect;
@@ -573,6 +579,9 @@ TEST_CASE("water_live: the account closes where a halo ends on an edge that is n
       CHECK(a.seam_out_by_side_m3[water_live::k_edge_east] > 1.0);
     } else {
       CHECK(a.seam_out_m3 == 0.0);
+      // The area's own edge was crossed: tile 2's share of the flux edge is 64/66 of 5.5 m^3/s, in,
+      // so negative out. `advance` never clears the side's sum (a tick does): it is the second's.
+      CHECK(tiles.lip_out_m3(2, water_live::k_edge_west) < -1.0);
     }
   }
 }
