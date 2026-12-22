@@ -361,7 +361,9 @@ function Invoke-Gate([string]$name, [hashtable]$scenario, [string[]]$extra = @()
   # Each scenario's suites keep logs of their own: the last scenario's are not this one's.
   foreach ($d in 'msvc-debug', 'msvc-minimal', 'msvc-no-ecs', 'msvc-release') { Remove-Item -LiteralPath (Join-Path $script:repo "build/$d/Testing") -Recurse -Force -ErrorAction SilentlyContinue }
   $logs = Join-Path $base "logs-$(if ($logsName) { $logsName } else { $name })"
-  $out = (& pwsh -NoProfile -File $gateScript -Root $script:repo -Batch $name -Logs $logs -MemoryWaitMinutes 0 @extra *>&1 | Out-String)
+  # No scenario waits a suite's settle time out (T400) but the one that holds it, which names its own.
+  $settle = @(if ('-SuiteSettleSeconds' -notin $extra) { '-SuiteSettleSeconds', '0' })
+  $out = (& pwsh -NoProfile -File $gateScript -Root $script:repo -Batch $name -Logs $logs -MemoryWaitMinutes 0 @settle @extra *>&1 | Out-String)
   $code = $LASTEXITCODE
   $vf = Join-Path $logs "$name-gate.verdict.json"
   [pscustomobject]@{
@@ -1014,7 +1016,8 @@ foreach ($e in 'flora', 'tools.lint', 'renderer.1@gpu;config_invariant', 'engine
     # T400: a build ends only once the suite of the preset built before it has started.
     'build-waits' = @{ 'msvc-minimal' = @('msvc-debug'); 'msvc-no-ecs' = @('msvc-minimal') }
   }
-  $g = Invoke-Gate 'batchA' $green @('-Server', 'stand-in-host')
+  # A suite's settle time of half a second (T400), waited twice while the stand-in suites are at their barrier.
+  $g = Invoke-Gate 'batchA' $green @('-Server', 'stand-in-host', '-SuiteSettleSeconds', '0.5')
   Test-That 'a green batch exits 0 and its verdict file says green at the tip' {
     $g.Code -eq 0 -and $g.Verdict.green -and $g.Verdict.tip -eq (Invoke-TGit $repo @('rev-parse', 'HEAD')) -and $g.Out -match 'GATE batchA exit 0 .* \| verdict written: '
   }
@@ -1065,6 +1068,16 @@ foreach ($e in 'flora', 'tools.lint', 'renderer.1@gpu;config_invariant', 'engine
       $order = @('msvc-release', 'msvc-debug', 'msvc-minimal', 'msvc-no-ecs')
       (@($checks | ForEach-Object { $_.before }) -join ',') -eq (@($order | ForEach-Object { "build $_ attempt 1" }) -join ',') -and
         @(0..3 | Where-Object { [datetime]::ParseExact($checks[$_].at, 'HH:mm:ss.fff', $null) -gt (Get-CallTime $g.Calls "dev build -Preset $($order[$_]) ") }).Count -eq 0
+    } { $g.Verdict.memory_checks | ConvertTo-Json -Depth 3 }
+    # The order suite started, settle, check, build. All three suites wait at their barrier until the
+    # last build is done, so one is running at both later checks; the check before each build is the
+    # case above. The script's own figure is read from its text, since no case waits it out.
+    Test-That 'a build''s memory check right after a suite''s start is taken once that suite has run its settle time, and says how long it had run (T400)' {
+      $ran = @{}; foreach ($c in $g.Verdict.memory_checks) { $ran[$c.before] = $c.suite_running_s }
+      $ran.ContainsKey('build msvc-debug attempt 1') -and $null -eq $ran['build msvc-release attempt 1'] -and $null -eq $ran['build msvc-debug attempt 1'] -and
+        $ran['build msvc-minimal attempt 1'] -ge 0.5 -and $ran['build msvc-no-ecs attempt 1'] -ge 0.5 -and
+        $g.Out -match '(?s)SUITE msvc-debug started .*BUILD msvc-minimal OK .*SUITE msvc-minimal started .*BUILD msvc-no-ecs OK ' -and
+        [IO.File]::ReadAllText($gateScript) -match '\[double\]\$SuiteSettleSeconds = 120,'
     } { $g.Verdict.memory_checks | ConvertTo-Json -Depth 3 }
   }
   Test-That 'the off-configurations run with -SkipInvariantGpu, every suite with -Jobs 3, release with the apps'' set' {

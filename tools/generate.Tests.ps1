@@ -15,10 +15,13 @@
   engine.content.AssetProvenance, that the sidecar's block validates against it, which is what
   pins the sidecar to the schema the content build will read.
 
-      pwsh tools/generate.Tests.ps1 [-KeepTemp]
+      pwsh tools/generate.Tests.ps1 [-KeepTemp] [-BuildDir <build tree>]
+
+  -BuildDir names the build tree whose generated schema is read; CTest passes its own preset's, so a
+  run never reads a tree another preset's build is writing beside it (T400). Without it, the newest.
 #>
 [CmdletBinding()]
-param([switch]$KeepTemp)
+param([switch]$KeepTemp, [string]$BuildDir = '')
 
 $ErrorActionPreference = 'Stop'
 $gen = Join-Path $PSScriptRoot 'generate.ps1'
@@ -32,6 +35,14 @@ function Test-That([string]$what, [scriptblock]$condition) {
   $ok = $false
   try { $ok = [bool](& $condition) } catch { $ok = $false }
   if ($ok) { Write-Host "  ok   $what" } else { Write-Host "  FAIL $what" -ForegroundColor Red; $failures.Add($what) }
+}
+
+# The generated provenance schema: the named build tree's or nothing, and with none named the newest
+# of the checkout's trees.
+function Find-ProvenanceSchema([string]$checkout, [string]$tree) {
+  $sub = 'schemas/generated/schemas/json/provenance.schema.json'
+  if ($tree) { return Get-Item -LiteralPath (Join-Path $tree $sub) -ErrorAction SilentlyContinue }
+  Get-ChildItem -Path (Join-Path $checkout "build/*/$sub") -ErrorAction SilentlyContinue | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
 }
 
 # One child process per call, as a user runs it: stdout is JSON lines, stderr is for people.
@@ -427,7 +438,24 @@ try {
   # made every check here pass vacuously in the Linux container (7.4.12) until the one check that
   # expects a failure noticed; generate.ps1 ("the sidecar against the generated JSON Schema") has
   # the whole story, and `verify` uses the same rule.
-  $schemaFile = Get-ChildItem -Path (Join-Path $repo 'build/*/schemas/generated/schemas/json/provenance.schema.json') -ErrorAction SilentlyContinue | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+  #
+  # Whose tree it is (T400): CTest names its own preset's, since a build of another preset may be
+  # writing the newest one beside this run.
+  $trees = Join-Path $root 'two-trees'
+  foreach ($t in 'own', 'newer') {
+    $at = Join-Path $trees "build/$t/schemas/generated/schemas/json"
+    New-Item -ItemType Directory -Force -Path $at | Out-Null
+    [IO.File]::WriteAllText((Join-Path $at 'provenance.schema.json'), '{}')
+    [IO.File]::SetLastWriteTimeUtc((Join-Path $at 'provenance.schema.json'), [datetime]::new($(if ($t -eq 'own') { 2025 } else { 2026 }), 1, 1, 0, 0, 0, [DateTimeKind]::Utc))
+  }
+  Test-That 'the schema read is the named build tree''s and never a newer one''s, the newest only when none is named, and CTest names its own (T400)' {
+    (Find-ProvenanceSchema $trees (Join-Path $trees 'build/own')).FullName -match '[\\/]own[\\/]' -and
+      (Find-ProvenanceSchema $trees '').FullName -match '[\\/]newer[\\/]' -and
+      $null -eq (Find-ProvenanceSchema $trees (Join-Path $trees 'build/none')) -and
+      [IO.File]::ReadAllText((Join-Path $repo 'cmake/EngineTesting.cmake')) -match 'tools/generate\.Tests\.ps1"\s+-BuildDir "\$\{CMAKE_BINARY_DIR\}"' }
+  $schemaFile = Find-ProvenanceSchema $repo $BuildDir
+  # `verify` takes the same file wherever it is called below: left to itself the tool picks the newest.
+  $schemaArgs = @(if ($schemaFile) { '-Schema', $schemaFile.FullName })
   if ($schemaFile) {
     $schemaText = [IO.File]::ReadAllText($schemaFile.FullName)
     $at = $schemaText.IndexOf('{')
@@ -475,10 +503,10 @@ try {
     $r = Invoke-Gen verify -Path $vdir -LocalRoot $local -Schema $brokenSchema
     Test-That 'and refuses, rather than passes, when the schema does not parse' { $r.Code -ne 0 -and $r.Err -match 'does not parse' }
   } else {
-    Write-Host '  skip the JSON Schema check: no build tree has generated provenance.schema.json'
+    Write-Host "  skip the JSON Schema check: $(if ($BuildDir) { "$BuildDir has not" } else { 'no build tree has' }) generated provenance.schema.json"
   }
 
-  $r = Invoke-Gen verify -Path $local -LocalRoot $local
+  $r = Invoke-Gen verify -Path $local -LocalRoot $local @schemaArgs
   Test-That 'verify re-hashes the outputs and finds nothing wrong' { $r.Code -eq 0 -and $r.Json[0].status -eq 'ok' -and $r.Json[0].sidecars -eq 1 }
   $r = Invoke-Gen ingest -Backend tripo-folder -Manifest $manifestFile -LocalRoot $local -Date 2026-01-05
   Test-That 'a second ingest of the same GLB is a cache hit' { ($r.Json | Where-Object name -eq 'alpha-rock').status -eq 'cached' }
@@ -486,7 +514,7 @@ try {
   $r = Invoke-Gen ingest -Backend tripo-folder -Manifest $manifestFile -LocalRoot $local -Date 2026-01-05
   Test-That 'a different GLB under the same name is refused rather than silently replacing the asset' { $r.Code -ne 0 -and $r.Err -match 'different spec' }
   [IO.File]::AppendAllText((Join-Path (Join-Path $tripo '2026-01-05') 'alpha-rock.glb'), 'x')
-  $r = Invoke-Gen verify -Path $local -LocalRoot $local
+  $r = Invoke-Gen verify -Path $local -LocalRoot $local @schemaArgs
   Test-That 'and verify fails an output that no longer matches its sidecar' { $r.Code -ne 0 -and $r.Json[0].status -eq 'failed' -and ($r.Json[0].problems -join ' ') -match 'no longer matches' }
 
   # The local folder when nothing names it (tools/lib/LocalRoot.psm1, docs/ci/machine-paths.md):

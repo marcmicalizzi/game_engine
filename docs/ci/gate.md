@@ -29,6 +29,7 @@ pwsh tools/after-gate.ps1 -Gate <gate worktree> -Main <primary checkout> -Verdic
 | `-Line whole\|split` | the suites' line at the card (T286; [parts and the line](parts-and-the-line.md#the-line-the-gate-runs)). `whole`, the default, is the line every gate before batch 84 ran: the three wave-one suites whole, side by side. `split` moves the off-configurations' device tests to wave two beside release's apps and keeps their other tests in wave one; a preset whose lists cannot be had runs whole. Any other value is refused, exit 2 |
 | `-WeakerCard <profile>` | the weaker card's `ENGINE_GFX_TEST_DEVICE` (default `titanxp`) |
 | `-MemoryWaitMinutes <n>` | the longest wait for memory before a configure or a build attempt (default 15); a timeout proceeds and is kept in the verdict (`memory_wait_timeouts`), and every check is in `memory_checks` (T400) |
+| `-SuiteSettleSeconds <s>` | how long the suite started last has run before a build's memory check reads the machine (default 120, T400, [below](#a-suite-starts-when-its-own-build-is-done)); a parameter for the tests, not for a gate |
 | `-BudgetWaitQuiet <s>` | the frame budgets' `-WaitQuiet`, the longest wait for a quiet machine before each run is flown (default 120) |
 | `-BudgetPrevious <dir>` | the binaries `tools/after-gate.ps1 -CopyTo` kept at the last merge: the busy runs' end flight is then a pair against that engine-view ([below](#a-busy-end-flight-judged-by-a-pair)); a folder with no `kept.json`, or whose engine-view is not the bytes it names, flies the end flight alone, as without it, and the console says why |
 | `-Completes <verdict>` | a follow-up that completes an earlier verdict of the same tip: it runs no check or suite, only the earned steps that verdict lacks or holds inconclusive, after the release build when one of them flies its binaries (below); no `-Reach` with it, and never the verdict this run would write |
@@ -243,13 +244,21 @@ listener check, budgets' busy runs, weaker card | after wave two | the same
 - **The memory check stands before every build attempt**, a suite running or not. It refuses nothing:
   it waits up to `-MemoryWaitMinutes`, then goes on and says so. With a suite's processes resident it
   may wait where it did not before, so the verdict keeps each check (`memory_checks`: before what,
-  when it ended, how long it waited, the two figures it saw, whether it timed out). **It cannot see
-  what a suite is about to take**: the check before `msvc-minimal`'s build comes within a second of
-  `msvc-debug`'s suite being started, so it reads the machine without it.
-- **Two tools' tests read whichever preset's tree is newest** and can now meet a build at work:
-  `tools.e10_harness` copies the newest programs under `build/*/bin`, and `tools.generate` reads the
-  newest generated `provenance.schema.json`. In `msvc-debug`'s suite of the whole gates read they began
-  35 to 62 minutes in, long after the builds; a change to the order of a suite's tests can move them.
+  when it ended, how long it waited, the two figures it saw, whether it timed out, and
+  `suite_running_s`, how long the suite started last had been running, null with none running).
+- **A check that would come within 120 s of a suite's start is taken at the end of that time**
+  (`$SuiteSettleSeconds` in the script; the console's `MEMORY-SETTLE` line). The check before
+  `msvc-minimal`'s build would otherwise come within a second of `msvc-debug`'s suite being started and
+  read the machine without it; after two minutes the suite's first tests have started and hold their
+  memory. The time comes before the check's own wait and is no part of it, and a suite that has ended
+  is not waited for. It holds back the two later builds and their suites, up to two minutes each, and
+  not `msvc-debug`'s suite, so it costs the gate nothing while that suite is the wave's longest. 120 s
+  is a choice, not a measurement: a test that takes its memory later is not seen.
+- **Each suite reads its own build tree.** Two tools' tests read whichever preset's tree was newest,
+  which beside a build can be one half written: `tools.e10_harness` copied the newest programs under
+  `build/*/bin`, and `tools.generate` read the newest generated `provenance.schema.json`. CTest now
+  names its own preset's tree to both (`-BuildDir`), and a tree without the files is a skip that says
+  so, never another tree's. Run by hand without it, each takes the newest as before.
 - **Under `-Reach` the old order stands**: all three builds, the reach counted in each, then the
   suites. An alternative that selects nothing in any of them is red before a suite starts
   ([above](#what-it-runs)), and that takes all three build trees; a follow-up's three builds took 0.7
@@ -995,7 +1004,8 @@ and the gate of the same bytes that flies it again). With neither, the file runs
 side by side with a barrier, not a clock: each wave-one stand-in ends only once all three have
 started. T400's order is proved the same way: a stand-in build ends only once the suite of the preset
 built before it has started, and in the case of a later build's failure `msvc-debug`'s suite ends only
-once `msvc-minimal`'s third attempt has failed. **The barrier waits on that condition and on no deadline** (T245): until batch 83 it gave
+once `msvc-minimal`'s third attempt has failed. One scenario gives a suite's settle time as half a
+second and waits it twice, to hold that the memory check comes after it; the others give 0. **The barrier waits on that condition and on no deadline** (T245): until batch 83 it gave
 up after 60 s and logged `barrier-timeout`, which failed the wave case once in 55 runs beside a
 Linux container build and never alone, so the case had a clock in it after all. Now a gate that
 ran wave one a suite at a time, or built everything first, would wait at a barrier for good, the gate

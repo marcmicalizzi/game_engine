@@ -28,8 +28,9 @@
        everything below, and the other three Windows builds one after another (configured if the
        preset has no build tree, three attempts each, each after a short wait for memory to spare).
        Each preset's wave-one suite starts when its own build is done, beside the builds still to
-       come (T400), as long as no check and no build before it failed; under -Reach every build
-       comes first, since the reach is counted in all three before any suite starts;
+       come (T400), as long as no check and no build before it failed, and the next build's memory
+       check waits until that suite has run two minutes; under -Reach every build comes first,
+       since the reach is counted in all three before any suite starts;
     4. the suites in two waves through the tree's own `tools/dev.ps1 test`, `-Jobs` each:
        msvc-debug, msvc-minimal and msvc-no-ecs side by side (the two off-configurations with
        -SkipInvariantGpu), then msvc-release's end-to-end set alone: four suites at once put long
@@ -98,6 +99,9 @@ param(
   [Parameter(ParameterSetName = 'gate')][int]$Jobs = 3,
   [Parameter(ParameterSetName = 'gate')][string]$WeakerCard = 'titanxp',
   [Parameter(ParameterSetName = 'gate')][int]$MemoryWaitMinutes = 15,
+  # How long the last suite started runs before a build's memory check reads the machine (T400). The one
+  # place the figure stands; a parameter only so that the tests need not wait it out.
+  [Parameter(ParameterSetName = 'gate')][double]$SuiteSettleSeconds = 120,
   [Parameter(ParameterSetName = 'gate')][string]$SamplesFrom = '',
   [Parameter(ParameterSetName = 'gate')][int]$BudgetWaitQuiet = 120,
   [Parameter(ParameterSetName = 'gate')][string]$BudgetPrevious = '',
@@ -224,7 +228,7 @@ if ($fold) {
 }
 $red = New-Object System.Collections.Generic.List[string]
 $keptLogs = New-Object System.Collections.Generic.List[object]   # @{ Preset; Path } in the order written
-$devRuns = New-Object System.Collections.Generic.List[object]    # @{ Name; Process }: every `dev.ps1 test` started (T400)
+$devRuns = New-Object System.Collections.Generic.List[object]    # @{ Name; Process; Clock }: every `dev.ps1 test` started, in order (T400)
 "gate $Batch over $(& git -C $Root log --oneline -1); the tree is clean at its HEAD; $(Stamp)"
 if ($Reach) { "follow-up: wave one runs ^($Reach)`$, each alternative counted first (T271), and beside it the checks every change can fail (T235)" }
 if ($fold) { "follow-up completing $completesPath ($($earlier.batch), the same tip, its suites $(if ($result.reach) { "under -Reach '$($result.reach)'" } else { 'whole' })): runs $($fold.Run -join ', '), the release build first when one of them flies its binaries, and no check or suite" }
@@ -233,37 +237,59 @@ if ($fold) { "follow-up completing $completesPath ($($earlier.batch), the same t
 function Test-Runs([string]$step) { if ($fold) { $step -in $fold.Run } else { $step -notin $Skip } }
 if ($Skip) { "skipped by the caller: $($Skip -join ', ')" }
 
+function Get-LastSuiteRunning {
+  # Of the suites still running, the one started last, or nothing (T400).
+  $devRuns | Where-Object { -not $_.Process.HasExited } | Select-Object -Last 1
+}
+
+function Wait-SuiteSettle([string]$what) {
+  # A memory check within -SuiteSettleSeconds of a suite's start is taken at the end of that time
+  # (T400): a build's check comes right after a suite is started, and would read the machine without
+  # the memory its first tests are about to take. It comes before the check's own wait and is no part
+  # of it. Read from the run's stopwatch, which no change of the machine's clock moves.
+  while (($run = Get-LastSuiteRunning) -and ($left = $SuiteSettleSeconds - $run.Clock.Elapsed.TotalSeconds) -gt 0) {
+    Write-Host ("MEMORY-SETTLE {0:N1} s before $what, for $($run.Name) to take its memory $(Stamp)" -f $left)
+    Start-Sleep -Milliseconds ([int][math]::Ceiling($left * 1000))
+  }
+}
+
 function Wait-Memory([double]$commit, [double]$physical, [string]$what) {
   # Commit to spare and physical memory free, in GB, at most -MemoryWaitMinutes; a timeout proceeds,
   # says so and is kept in the verdict (a build that fails for memory is retried anyway). Write-Host,
   # because a string on the pipeline of a function whose result is tested is swallowed by the test
   # (the first gate's lesson).
   if (-not $IsWindows) { return }
+  Wait-SuiteSettle $what
   $began = Get-Date
   $deadline = $began.AddMinutes($MemoryWaitMinutes)
   while ($true) {
+    $beside = Get-LastSuiteRunning
+    $besideSeconds = if ($beside) { [math]::Round($beside.Clock.Elapsed.TotalSeconds, 1) } else { $null }
     $o = Get-CimInstance Win32_OperatingSystem
     $spare = $o.FreeVirtualMemory / 1MB; $free = $o.FreePhysicalMemory / 1MB
-    if ($spare -ge $commit -and $free -ge $physical) { Add-MemoryCheck $what $began $spare $free $false; return }
+    if ($spare -ge $commit -and $free -ge $physical) { Add-MemoryCheck $what $began $spare $free $false $besideSeconds; return }
     if ((Get-Date) -ge $deadline) {
       $line = "MEMORY-WAIT TIMED OUT before $what (commit to spare {0:N1} GB, physical free {1:N1} GB); proceeding" -f $spare, $free
       Write-Host $line
       $script:result.memory_wait_timeouts += $line
-      Add-MemoryCheck $what $began $spare $free $true
+      Add-MemoryCheck $what $began $spare $free $true $besideSeconds
       return
     }
     Start-Sleep -Seconds 30
   }
 }
 
-function Add-MemoryCheck([string]$what, [datetime]$began, [double]$spare, [double]$free, [bool]$timedOut) {
+function Add-MemoryCheck([string]$what, [datetime]$began, [double]$spare, [double]$free, [bool]$timedOut, $besideSeconds) {
   # Each look before a configure or a build attempt, in the verdict (T400): since a suite may now be
   # running beside the build, how long a build waited for memory is part of what the order costs. `at`
-  # is when the wait ended, to the millisecond and no date, as text. A wait that ended in time says so.
+  # is when the wait ended, to the millisecond and no date, as text. `suite_running_s` is how long the
+  # suite started last had been running when the two figures were read, null with none running. A wait
+  # that ended in time says so.
   $now = Get-Date
   $waited = [math]::Round(($now - $began).TotalSeconds, 1)
   $script:result.memory_checks += , ([ordered]@{ before = $what; at = $now.ToString('HH:mm:ss.fff'); waited_s = $waited; timed_out = $timedOut
-                                                 commit_spare_gb = [math]::Round($spare, 1); physical_free_gb = [math]::Round($free, 1) })
+                                                 commit_spare_gb = [math]::Round($spare, 1); physical_free_gb = [math]::Round($free, 1)
+                                                 suite_running_s = $besideSeconds })
   if (-not $timedOut -and $waited -ge 30) { Write-Host "MEMORY-WAIT $waited s before $what, then enough $(Stamp)" }
 }
 
@@ -288,7 +314,7 @@ function Start-DevTest([string]$preset, [string]$filter, [string]$tag, [hashtabl
     $before = Get-KeptNames $preset
     $p = Start-GateProcess -Script $dev -Arguments $a -Log $console -WorkingDirectory $Root -NoWait
   } finally { foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) } }
-  $devRuns.Add([pscustomobject]@{ Name = "$preset ($tag)"; Process = $p })
+  $devRuns.Add([pscustomobject]@{ Name = "$preset ($tag)"; Process = $p; Clock = [Diagnostics.Stopwatch]::StartNew() })
   [pscustomobject]@{ Preset = $preset; Tag = $tag; Process = $p; Before = $before; Console = $console; Holds = $holds; Started = (Get-Date) }
 }
 

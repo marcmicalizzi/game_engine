@@ -413,10 +413,11 @@ if(ENGINE_PWSH)
 
   # The generator-service tool (docs/content-generation.md), offline: the ComfyUI workflow
   # conversion against a synthetic /object_info, and the provenance sidecar through the Tripo
-  # folder backend, which needs no service. Nothing here reaches a network or spends a credit.
+  # folder backend, which needs no service. Nothing here reaches a network or spends a credit. The
+  # sidecar is held to this tree's own generated schema, never the newest tree's (T400).
   add_test(NAME tools.generate
     COMMAND "${ENGINE_PWSH}" -NoProfile -ExecutionPolicy Bypass
-            -File "${CMAKE_SOURCE_DIR}/tools/generate.Tests.ps1"
+            -File "${CMAKE_SOURCE_DIR}/tools/generate.Tests.ps1" -BuildDir "${CMAKE_BINARY_DIR}"
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
   set_tests_properties(tools.generate PROPERTIES LABELS "tools")
 
@@ -425,7 +426,7 @@ if(ENGINE_PWSH)
   # GPU and no captures.
   add_test(NAME tools.e10_harness
     COMMAND "${ENGINE_PWSH}" -NoProfile -ExecutionPolicy Bypass
-            -File "${CMAKE_SOURCE_DIR}/tools/e10-harness.Tests.ps1"
+            -File "${CMAKE_SOURCE_DIR}/tools/e10-harness.Tests.ps1" -BuildDir "${CMAKE_BINARY_DIR}"
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
   set_tests_properties(tools.e10_harness PROPERTIES LABELS "tools")
 
