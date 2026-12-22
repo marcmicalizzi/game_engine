@@ -12,6 +12,7 @@
 #include "brdf_reference.h"
 #include "raster_path.h"
 #include "scene_fixture.h"
+#include "water_live_detail_reference.h"
 #include "water_reference.h"
 #include "wet_reference.h"
 
@@ -1609,10 +1610,15 @@ static void check_live_body(double k_sun, bool low_sun,
   // Manning's n 0.012** (R273, 2026-12-16; water.slang, `water_live_dropped`), the water runs down
   // the lean at a Froude number from under 1 in the thinnest film to 2 at 8 cm, and every pixel is
   // the reference with the flow's variance joined to the lobe, within the same 2 of 255, and the
-  // picture is not the one with no n, which is the body's own lobe.
+  // picture is not the one with no n, which is the body's own lobe. **And with the flow's detail**
+  // (R274; water.md, "The flow's own surface"): `running` m/s of depth-mean velocity in the state's
+  // momenta and `gfx::k_spec_water_live_detail` on, every pixel is the reference with the ripples
+  // in its normal and what they draw out of the lobe, by the footprint of the drawn plane.
   constexpr u32 k_cells = 40;
   constexpr f32 k_cell = 0.25f;
-  const auto live_run = [&](f32 manning, std::vector<u8>& picture) {
+  const auto live_run = [&](f32 manning, std::vector<u8>& picture, f32 running = 0.0f) {
+    const bool detailed = running > 0.0f;
+    constexpr f32 k_detail_time = 0.37f;
     gfx::WaterLiveGrid grid{};
     grid.manning_n = manning;
     grid.nx = k_cells;
@@ -1631,10 +1637,18 @@ static void check_live_body(double k_sun, bool low_sun,
         depths[z * k_cells + x] = std::max(k_still + k_lean * xc, 0.0f);
       }
     }
+    // The state's planes: the depths, and behind them the momenta where the detail reads them, down
+    // the lean and a little across it.
+    std::vector<f32> planes = depths;
+    if (detailed) {
+      for (const f32 speed : {-0.8f * running, 0.6f * running})
+        for (const f32 h : depths)
+          planes.push_back(h * speed);
+    }
     gfx::BufferResource state;
     gfx::BufferResource bed_heights;
     gfx::BufferResource grids;
-    REQUIRE(gfx::upload_buffer(device, depths.data(), depths.size() * sizeof(f32), k_storage, state,
+    REQUIRE(gfx::upload_buffer(device, planes.data(), planes.size() * sizeof(f32), k_storage, state,
                                &error));
     REQUIRE(gfx::upload_buffer(device, beds.data(), beds.size() * sizeof(f32), k_storage,
                                bed_heights, &error));
@@ -1643,11 +1657,14 @@ static void check_live_body(double k_sun, bool low_sun,
     REQUIRE(gfx::upload_buffer(device, &grid, sizeof(grid), k_storage, grids, &error));
     resolve_desc.specialization.set(gfx::k_spec_resolve_diagnose,
                                     gfx::k_resolve_diagnose_water_live);
+    gfx::GraphicsPipelineDesc live_desc = resolve_desc;
+    if (detailed) live_desc.specialization.set(gfx::k_spec_water_live_detail, 1u);
     gfx::PipelineHandle live_pipeline = {};
-    REQUIRE_MESSAGE(gfx::create_graphics_pipeline(device, resolve_desc, live_pipeline, &error),
+    REQUIRE_MESSAGE(gfx::create_graphics_pipeline(device, live_desc, live_pipeline, &error),
                     error);
     block->water_live = grids.address;
     block->water_live_count = 1;
+    block->water_time_s = detailed ? k_detail_time : 0.0f;
     gfx::RenderGraph live_graph(device);
     const gfx::RgBuffer live_vis = live_graph.import_buffer("vis", vis);
     const gfx::RgBuffer live_host = live_graph.import_buffer("host", host_color);
@@ -1691,19 +1708,39 @@ static void check_live_body(double k_sun, bool low_sun,
     u32 live_dry = 0;
     u32 thin = 0;
     u32 live_deep = 0;
+    u32 live_rippled = 0;  // pixels whose detail tilts the surface at all (R274)
+    // Where the view ray through a place of the screen meets the drawn plane.
+    const auto on_drawn = [&](double sx, double sy) {
+      const ref::Dvec3 dir = ref::pixel_direction(eye_d, ref::dvec3(target), ref::dvec3(view_up),
+                                                  static_cast<double>(fov_y), 1.0, k_size, k_size,
+                                                  sx, sy);
+      return eye_d + dir * (ref::dot(p0 - eye_d, plane) / ref::dot(dir, plane));
+    };
     for (u32 y = 0; y < k_size; ++y) {
       for (u32 x = 0; x < k_size; ++x) {
-        const ref::Dvec3 dir = ref::pixel_direction(
-            eye_d, ref::dvec3(target), ref::dvec3(view_up), static_cast<double>(fov_y), 1.0, k_size,
-            k_size, static_cast<double>(x) + 0.5, static_cast<double>(y) + 0.5);
-        const double t = ref::dot(p0 - eye_d, plane) / ref::dot(dir, plane);
-        const ref::Dvec3 p = eye_d + dir * t;
+        const double sx = static_cast<double>(x) + 0.5;
+        const double sy = static_cast<double>(y) + 0.5;
+        const ref::Dvec3 p = on_drawn(sx, sy);
         if (std::abs(p.x) > 4.7 || std::abs(p.z) > 4.7) continue;
         const wref::LiveSample a = wref::live_sample(grid, depths.data(), beds.data(), p.x, p.z);
         REQUIRE(a.inside);
         const double depth = a.depth;
+        // R274's detail, by the larger of the point's two screen gradients on the drawn plane.
+        wref::LiveDetail detail;
+        detail.dropped = wref::live_dropped(grid, a.depth, a.slope_x, a.slope_z);
+        if (detailed) {
+          const ref::Dvec3 dx = on_drawn(sx + 0.5, sy) - on_drawn(sx - 0.5, sy);
+          const ref::Dvec3 dy = on_drawn(sx, sy + 0.5) - on_drawn(sx, sy - 0.5);
+          detail = wref::live_detail(wref::live_flow(grid, planes.data(), p.x, p.z),
+                                     static_cast<double>(k_cell), p.x, p.z,
+                                     static_cast<double>(k_detail_time),
+                                     std::sqrt(std::max(ref::dot(dx, dx), ref::dot(dy, dy))),
+                                     false);
+          if (wref::length2(detail.slope()) > 0.0) ++live_rippled;
+        }
         // The normal is the state's surface's own (R273, 2026-12-10), not the mesh's `n_ref`.
-        const ref::Dvec3 n_live = ref::normalize(ref::Dvec3{-a.slope_x, 1.0, -a.slope_z});
+        const ref::Dvec3 n_live = ref::normalize(ref::Dvec3{
+            -(a.slope_x + detail.slope().x), 1.0, -(a.slope_z + detail.slope().z)});
         const ref::Dvec3 v = ref::normalize(eye_d - p);
         const wref::Path path = wref::path(n_live, v, depth, 0.0, 0.0);
         // W164: the tier's top in its share, the live film's, and the bed's own in the rest, as
@@ -1716,8 +1753,7 @@ static void check_live_body(double k_sun, bool low_sun,
         const ref::Dvec3 under = wref::volume(o, path, up_d, bed, sun_ref, ref::splat(k_sun), 1.0,
                                               1.0, ref::splat(0.0), live_edge);
         wref::Params w_flow = w;
-        w_flow.roughness = wref::roughness_with(
-            w.roughness, wref::live_dropped(grid, a.depth, a.slope_x, a.slope_z));
+        w_flow.roughness = wref::roughness_with(w.roughness, detail.dropped);
         const ref::Dvec3 linear =
             wref::radiance_volume(w_flow, n_live, v, wref::live_film(depth) * w.shore, sun_ref,
                                   ref::splat(k_sun), ref::splat(0.0), under);
@@ -1739,7 +1775,8 @@ static void check_live_body(double k_sun, bool low_sun,
     MESSAGE("the live body with its grid read, Manning's n "
             << manning << ": worst " << live_worst << " of 255 over " << live_compared
             << " pixels (" << live_dry << " bed, " << thin << " under the film's 2 mm, "
-            << live_deep << " deeper)");
+            << live_deep << " deeper, " << live_rippled << " rippled at " << running << " m/s)");
+    if (detailed) CHECK(live_rippled > 1000);
     CHECK(live_compared > 10000);
     CHECK(live_dry > 1000);
     CHECK(thin > 100);
@@ -1758,6 +1795,10 @@ static void check_live_body(double k_sun, bool low_sun,
   live_run(0.012f, flow_lobe);
   const bool lobes_differ = still_lobe != flow_lobe;
   CHECK(lobes_differ);
+  std::vector<u8> detail;
+  live_run(0.012f, detail, 0.7f);
+  const bool detail_differs = detail != flow_lobe;
+  CHECK(detail_differs);
 
   graph.reset();
   gfx::destroy_pipeline(device, resolve_pipeline);

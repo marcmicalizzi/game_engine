@@ -24,6 +24,10 @@ namespace engine::gfx {
 struct WaterLiveGrid {
   // Plane 0 of the state copy the stage reads: `nx * ny` f32 depths, metres. The live state's
   // current copy (its writer chooses it on the host each recording), or a stand-in a test fills.
+  // The live state's copy goes on behind it with `hu` and `hv`, m^2/s along the mesh's x and z, a
+  // plane of `nx * ny` f32 each. Only the resolve reads those, and only with
+  // `k_spec_water_live_detail` on (R274) and `manning_n` over 0: a grid drawn with both must have
+  // all three planes, and one that has the depths alone leaves `manning_n` 0 or the constant unset.
   u64 state = 0;
   // `nx * ny` f32: the bed's height above the grid's datum, metres.
   u64 bed = 0;

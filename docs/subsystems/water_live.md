@@ -274,7 +274,8 @@ well. What stays by frame slot is what the step's own frame alone reads, `LiveWa
 staging and read-backs. A live domain's body (`record_step`) keeps no plane, since its grid copy
 names the state the card steps, and sets the place's copy for the same reason; whether last
 frame's *state* is still there for that read is another question (R422). The memory is what it
-was: 16,384 bytes a plane, three a tile with a body, of which the third was untouched at two
+was (three times it with `renderer.water.live_detail` on, R274: zeroed momenta behind each plane's
+depths, since `TileBodies` hands out none): 16,384 bytes a plane, three a tile with a body, of which the third was untouched at two
 frames in flight while they were kept by slot. Held without engine-view by `water live body: no
 frame in flight rewrites the plane last frame's is read from` (`systems/water`'s
 `live_body_scene_tests.cpp`): a frame step of the test's own keeps a plane a place, and over eight

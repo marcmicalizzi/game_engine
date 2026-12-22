@@ -171,11 +171,41 @@ Roadmap W365 (2026-12-22, written as text: not compiled, not run, not looked at)
 
 So it is continuous in the speed and in the depth, and never falls as the flow quickens; at every run the ramps are whole and give 0.048. A tranquil reach's lobe goes from a roughness near 0.09 to near 0.22 on a body of 0.06, a visibly softer mirror; the hollow's run hardly changes (0.230 for 0.227 at Fr 1.9).
 
-**The lobe carries the slope's whole variance, since nothing draws the ripples yet.** R274, when it draws them, must subtract what it draws from the lobe's; the two never both carry it.
+**The lobe carries the slope's whole variance** until R274's switch draws some of it as ripples and takes that out ([below](#the-flows-own-surface)); the two never both carry it.
 
 **What it costs.** Off, nothing: the branch hangs on a specialization constant (`gfx::k_spec_water_live_flume`, 365) that no pipeline is given. On, the pipelines of the resolve's water modules in a scene with a live body carry it, and the class fold's water classes there (`water_live_slope.h`); no load and no byte a cell; its time and registers are not measured. The switch is read when the pipelines are made.
 
 **What holds it**, all written and none run: in `water_live_ground_tests.cpp`, the law by hand and at each of the runs, and on a device two streams against the reference and the off side's bytes; in `scene_pipeline_list_tests.cpp`, which pipelines carry the constant. **Held by no case**: the class fold's own call, whose rule alone is asked. **What a default needs**: the owner's eye on a medium-flow stream (10 cm at about 0.47 m/s), which **no scene holds yet**, and on the hollow.
+
+#### The flow's own surface
+
+**A live body's running water draws its ripples, behind a switch that is off** (R274, 2026-12-22; `renderer.water.live_detail`, read when the pipelines are made; written, not compiled or run). `water_live_detail.slang` adds a slope to the state's own, in the water's pixels and in the sheet on the ground's beside it: a pattern the water carries, and crests that stand over the bed. It is a slope alone: no vertex moves, so the depth, the waterline and the refraction's march are the state's.
+
+**One budget.** The variance is that of the lobe's law in force (R273's, or W365's with its switch on) at the state's own speed, its momenta over its depth, where the law alone takes Manning's for the level's slope: a pool with a leaning surface and no flow has none. What is drawn is taken out of the lobe, clamped at zero, so lobe and ripples are the law's variance at every speed, depth and distance. The drawn part stops at a root mean square slope of 0.12 (the baked channel's steepest; the engine's own), past which the rest stays in the lobe, where the foam belongs. **With W365 off the detail is faint in tranquil water** (0.008 at Fr 0.5, by R273's judgement, against 0.048), so the two are to be judged together. The wind's ripples (W338) are another cause: variances of independent causes add, so where both are on a live body the lobe keeps the sum of the two laws less the sum of what each draws. No live body reads the wind today.
+
+| Part | What it is | Whose |
+|---|---|---|
+| The carried pattern | the channel's gradient noise in three octaves, a cell of the state and its half and quarter, each weighed by the depth it is widest at, (x / (1 + x²))² of cell over depth | the engine's |
+| How it moves | two copies displaced by the surface's velocity (7/6 of the mean) over a 1 s cycle on the water's clock, half a cycle apart, a phase that varies over 12 m, a jump at each reset | the engine's; the method is the baked channel's |
+| Its blend | the two weights over the root of their squares' sum, so the variance is the same through the cycle, where a plain blend halves it midway | derived |
+| The standing crests | the same noise in the bed's frame, stretched across the flow, 0.53 of the variance where they stand | the share the engine's, from a remembered range (a source is owed) |
+| Their wavelength | the gravity-capillary wave that stands on a current of 0.95 of the surface's speed at the local depth, in closed form | the relation is the textbook's, the 0.95 the flume's authors' |
+| Where they stand | W365's two ramps: none under 0.23 m/s or a surface Froude number of 0.30 | the ends the source's, the ramps the engine's |
+| Past Fr 1 | two sets of fronts at asin(1/Fr) to the flow, the second whole by Fr 1.2 | the engine's: nothing was read past a surface Froude number of 0.68 |
+
+The closed form is sqrt(y² − exp(1 − y)) / h, y the depth times g over the speed squared (the capillary term folded into the speed): under 0.6 % off the relation solved for gravity alone and 1 % with tension from 0.28 m/s over 4 cm, held by a case. Wavelengths fall on a ladder of powers of two, two rungs mixed so that slope and height are both the wanted ones: a pattern scaled by the local wavelength would swim as the flow changed.
+
+**Under a pixel it fades, and nothing aliases.** A pattern of cells narrower than two pixels is not drawn; from two to four it fades in; and past that what the pixel itself blurs is taken off, all of it returned to the lobe. So it needs no sampling over time.
+
+**Still water under no wind is flat.** With no momentum the budget is zero and the function returns before its first noise; under about 4 cm/s, and in a film under 5 mm, nothing is drawn and the lobe keeps the law's. A tiled area's bodies hand the resolve no momenta yet, so their water draws as still.
+
+**Procedural, not a texture.** The noise's variance and wavenumber are known in closed form, which the budget rests on, and it adds no asset, binding, parameter word or format. A generated height texture would buy a mip chain in place of the footprint's fade and fewer instructions, and would cost a `.tex` with its version and pinned bytes, an index to reach it by, and a variance measured per mip.
+
+**Who reads it.** The resolve's water and ground pixels, by one function. A traced hit draws no sheet on ground and meets no live mesh, so nothing in it changes. A reader with no footprint (the path tracer once it reads live water, R344) draws none and keeps the whole variance in its lobe, which is the same energy blurred.
+
+**What it costs.** Off, nothing: every line hangs on `gfx::k_spec_water_live_detail` (274), which no pipeline is given. On, the water modules' pipelines and the class fold's water classes of a scene with a live body carry it; 9 noises a pixel, 11 past Fr 1, and 12 loads of the state; no byte a cell. Its time and registers are not measured. The budget is 0.15 ms at 4K; over it, the finest octave goes first.
+
+**What holds it**, all written and none run: `water_live_detail_tests.cpp`, with no device, the budget over speeds, depths and pixels, the drawn slope's measured variance, the blend, the wavelength against the relation and the flume's runs, the fronts, the carried pattern moving by u Δt while the crests stay to the bit, and still water; on a device `water_live_ground_tests.cpp` and `water_shading_tests.cpp`, the ground's and the body's pixels against the reference, the off side's bytes and still water's; `scene_pipeline_list_tests.cpp`, which pipelines carry it. **What a default needs**: the time above on the hollow, and the owner's eye on its spill, on a medium-flow stream (no scene holds one yet) and on the forest's pool.
 
 **What it is to become** (roadmap R271, 2026-11-29, grounded and designed; R273's stage is above: [live-water-surface-grounding](../experiments/live-water-surface-grounding.md#what-each-reader-of-a-live-body-reads)). A film is drawn on the ground's own pixels, which read the state's depth and hand the ground's material its saturation and film, then the body's sheet past the bed's roughness, as the swash's sheet is (R273); the surface carries a texture advected by the state's velocity and a standing pattern by its Froude number, still water exactly flat (R274); the water's colour is stated by what it carries and its deep limit is the multiple-scattering reflectance; the wind's ripples are W221's. The velocity is in the state's planes already, so none of it adds a byte a cell, and all of it lives in the water modules with no new variant.
 

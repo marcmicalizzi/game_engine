@@ -10,6 +10,7 @@
 #include "brdf_reference.h"
 #include "raster_path.h"
 #include "scene_fixture.h"
+#include "water_live_detail_reference.h"
 #include "water_reference.h"
 #include "wet_reference.h"
 
@@ -147,12 +148,31 @@ StripMaterials strip_materials(const gfx::WaterShading& still) {
 // what the pipeline gives `gfx::k_spec_water_live_flume` (W365); `k_flume_unset`, the default,
 // gives it nothing, as the renderer does with the switch off.
 constexpr u32 k_flume_unset = ~0u;
+// What R274 adds to a draw: what the pipeline gives `gfx::k_spec_water_live_detail` (or nothing),
+// the depth-mean velocity every cell's momenta are made of, laid behind the depths as the live
+// state's planes are (`WaterLiveGrid::state`), and the water's clock. The default uploads the
+// depths alone, as every case before it did.
+struct FlowDraw {
+  u32 detail = k_flume_unset;
+  bool momenta = false;
+  f32 u = 0.0f;
+  f32 w = 0.0f;
+  f32 time_s = 0.0f;
+};
+// The state's planes h, hu, hv of a flow of one velocity over `depths`.
+std::vector<f32> flow_planes(const std::vector<f32>& depths, f32 u, f32 w) {
+  std::vector<f32> planes = depths;
+  for (const f32 speed : {u, w})
+    for (const f32 h : depths)
+      planes.push_back(h * speed);
+  return planes;
+}
 void draw_ground(gfx::Device& device, const std::vector<Vec3>& positions,
                  const std::vector<Vec3>& normals, const std::vector<u32>& indices,
                  const StripMaterials& m, gfx::WaterLiveGrid grid, const std::vector<f32>& depths,
                  const std::vector<f32>& beds, ref::Dvec3 sun_ref, double sun,
                  std::vector<u8>& drawn, std::vector<u8>& taken_out, std::string& path,
-                 u32 flume = k_flume_unset) {
+                 u32 flume = k_flume_unset, const FlowDraw& flow = {}) {
   std::string error;
   std::vector<Vec2> uvs(positions.size(), Vec2{0.0f, 0.0f});
   geometry::ClusterMesh mesh;
@@ -189,7 +209,8 @@ void draw_ground(gfx::Device& device, const std::vector<Vec3>& positions,
   REQUIRE(gfx::upload_buffer(device, m.table, sizeof(m.table), k_storage, materials, &error));
   REQUIRE(gfx::upload_buffer(device, material_index.data(), material_index.size() * sizeof(u32),
                              k_storage, cluster_materials, &error));
-  REQUIRE(gfx::upload_buffer(device, depths.data(), depths.size() * sizeof(f32), k_storage, state,
+  const std::vector<f32> planes = flow.momenta ? flow_planes(depths, flow.u, flow.w) : depths;
+  REQUIRE(gfx::upload_buffer(device, planes.data(), planes.size() * sizeof(f32), k_storage, state,
                              &error));
   REQUIRE(
       gfx::upload_buffer(device, beds.data(), beds.size() * sizeof(f32), k_storage, bed, &error));
@@ -238,6 +259,8 @@ void draw_ground(gfx::Device& device, const std::vector<Vec3>& positions,
                                     gfx::k_resolve_diagnose_water_live);
     if (flume != k_flume_unset)
       resolve_desc.specialization.set(gfx::k_spec_water_live_flume, flume);
+    if (flow.detail != k_flume_unset)
+      resolve_desc.specialization.set(gfx::k_spec_water_live_detail, flow.detail);
     REQUIRE_MESSAGE(gfx::create_graphics_pipeline(device, resolve_desc, live_pipeline, &error),
                     error);
   }
@@ -273,6 +296,7 @@ void draw_ground(gfx::Device& device, const std::vector<Vec3>& positions,
     block->height = k_frame;
     block->water_live = named ? grids.address : 0;
     block->water_live_count = named ? 1u : 0u;
+    block->water_time_s = flow.time_s;
     gfx::RenderGraph graph(device);
     const gfx::RgBuffer rg_vis = graph.import_buffer("vis", vis);
     const gfx::RgBuffer rg_host = graph.import_buffer("host", host_color);
@@ -350,7 +374,7 @@ void draw_strip(gfx::Device& device, const Strip& strip, const StripMaterials& m
                 gfx::WaterLiveGrid grid, const std::vector<f32>& depths,
                 const std::vector<f32>& beds, ref::Dvec3 sun_ref, double sun,
                 std::vector<u8>& drawn, std::vector<u8>& taken_out, std::string& path,
-                u32 flume = k_flume_unset) {
+                u32 flume = k_flume_unset, const FlowDraw& flow = {}) {
   std::vector<u32> indices;
   for (u32 i = 0; i < k_columns; ++i) {
     const u32 a = 2 * i;  // (x_i, -5), (x_i, 5), (x_i+1, -5), (x_i+1, 5)
@@ -358,7 +382,7 @@ void draw_strip(gfx::Device& device, const Strip& strip, const StripMaterials& m
       indices.push_back(v);
   }
   draw_ground(device, strip.positions, strip.normals, indices, m, grid, depths, beds, sun_ref, sun,
-              drawn, taken_out, path, flume);
+              drawn, taken_out, path, flume, flow);
 }
 
 // **The renderer's own ground with a twist** (W374, 2026-12-20): the surface y = s x + tau x z
@@ -1434,6 +1458,202 @@ TEST_CASE("material resolve: live water's lobe by a flume's runs") {
   CHECK_FALSE(stream_on);
   CHECK(film_off);
   CHECK(film_on);
+  device.destroy();
+}
+
+// ---- the flow's own ripples on the ground's sheet (R274) ----------------------------------------
+namespace {
+
+// A uniform flow over the lobe case's plane: its depth, its depth-mean velocity, and its sun.
+struct DetailStream {
+  const char* name;
+  f32 depth;
+  f32 u;
+  f32 w;
+  double sun;
+};
+// Inside the flume's range at 10 cm, where this eye's pixel (0.08 m) holds the carried pattern and
+// not the crests, a tenth of a metre long; at 40 cm by the same surface Froude number, whose crests
+// it holds; and 10 cm at twice the critical speed, past the cap, with both sets of fronts.
+constexpr DetailStream k_detail_streams[] = {{"10 cm at 0.47 m/s", 0.10f, -0.42f, 0.21f, 0.3},
+                                             {"40 cm at 0.94 m/s", 0.40f, -0.84f, -0.42f, 0.3},
+                                             {"10 cm at 2.0 m/s", 0.10f, -1.79f, 0.89f, 3.0}};
+constexpr f32 k_detail_time = 0.37f;
+
+// The plane, its materials and beds, and a pixel's colour by the reference in double: the sheet
+// over the wet ground with the state's slope, the detail's joined to it and the variance it left in
+// the lobe, or (`rippled` false) the law's whole variance in the lobe and no ripple.
+struct DetailScene {
+  double rise = reach_rise();
+  Strip strip = make_strip([](double x) { return static_cast<f32>(reach_rise() * x); },
+                           [](double) { return reach_rise(); });
+  StripMaterials materials;
+  std::vector<f32> beds = std::vector<f32>(k_cells * k_cells, 0.0f);
+  gfx::WaterLiveGrid grid = strip_grid();
+  ref::Dvec3 sun{-std::cos(k_reach_elevation), std::sin(k_reach_elevation), 0.0};
+
+  DetailScene() {
+    gfx::WaterShading still;
+    still.shallow = Vec3{0.30f, 0.55f, 0.50f};
+    still.deep = Vec3{0.02f, 0.06f, 0.08f};
+    still.roughness = 0.06f;
+    still.depth_fade_m = 1.0f;
+    materials = strip_materials(still);
+    for (u32 z = 0; z < k_cells; ++z) {
+      for (u32 x = 0; x < k_cells; ++x)
+        beds[z * k_cells + x] = static_cast<f32>(rise * cell_centre(x));
+    }
+    grid.manning_n = k_flume_tranquil_n;  // any above 0: the speed is the state's
+  }
+  static bool inside(ref::Dvec3 p) { return std::abs(p.x) <= 4.2 && std::abs(p.z) <= 4.2; }
+  // The larger of the point's two screen gradients, by the pixels either side.
+  double footprint(u32 x, u32 y) const {
+    const ref::Dvec3 dx = (strip.point(x + 1, y) - strip.point(x - 1, y)) * 0.5;
+    const ref::Dvec3 dy = (strip.point(x, y + 1) - strip.point(x, y - 1)) * 0.5;
+    return std::sqrt(std::max(ref::dot(dx, dx), ref::dot(dy, dy)));
+  }
+  wref::LiveDetail detail(const std::vector<f32>& planes, ref::Dvec3 p, double pixel) const {
+    return wref::live_detail(wref::live_flow(grid, planes.data(), p.x, p.z),
+                             static_cast<double>(grid.cell_m), p.x, p.z,
+                             static_cast<double>(k_detail_time), pixel, true);
+  }
+  ref::Dvec3 colour(const DetailStream& s, const std::vector<f32>& planes, ref::Dvec3 p,
+                    double pixel, bool rippled) const {
+    const wref::LiveSample a = wref::live_sample(grid, planes.data(), beds.data(), p.x, p.z);
+    const wref::LiveDetail d = detail(planes, p, pixel);
+    const wref::Slope2 slope = rippled ? d.slope() : wref::Slope2{};
+    wref::Params w = wref::params_of(materials.table[1]);
+    w.roughness = wref::roughness_with(w.roughness, rippled ? d.dropped : d.dropped + d.drawn);
+    return wref::sheet_over_ground(
+        w, wref::optics_of(materials.table[2]), ref::normalize(ref::dvec3(k_eye) - p),
+        ref::normalize(ref::Dvec3{-(a.slope_x + slope.x), 1.0, -(a.slope_z + slope.z)}),
+        strip.normal(p.x), wetted_soil(materials), sun, ref::splat(s.sun), 1.0, ref::splat(0.0),
+        ref::splat(0.0));
+  }
+};
+int codes_apart(const u8* drawn, const ref::Dvec3& lit) {
+  return std::max({std::abs(int{drawn[0]} - int{ref::display(lit.x)}),
+                   std::abs(int{drawn[1]} - int{ref::display(lit.y)}),
+                   std::abs(int{drawn[2]} - int{ref::display(lit.z)})});
+}
+
+}  // namespace
+
+// **The device case's streams show the detail, by the references alone** (R274), so that the case
+// below cannot pass on a switch that does nothing: over most of the strip the picture with ripples
+// parts from the one without by more than the 2 of 255 a drawn one is held to; the pixel holds the
+// carried pattern in all three streams, the crests in the second and third.
+TEST_CASE("water reference: the detail case's streams part from the smooth sheet") {
+  const DetailScene scene;
+  for (const DetailStream& s : k_detail_streams) {
+    CAPTURE(s.name);
+    const std::vector<f32> planes =
+        flow_planes(std::vector<f32>(k_cells * k_cells, s.depth), s.u, s.w);
+    u32 sheeted = 0;
+    u32 parted = 0;
+    double drawn = 0.0;
+    double standing = 0.0;
+    double left = 0.0;
+    for (u32 y = 1; y + 1 < k_frame; ++y) {
+      for (u32 x = 1; x + 1 < k_frame; ++x) {
+        const ref::Dvec3 p = scene.strip.point(x, y);
+        if (!DetailScene::inside(p)) continue;
+        const double pixel = scene.footprint(x, y);
+        const wref::LiveDetail d = scene.detail(planes, p, pixel);
+        drawn += d.drawn;
+        standing += d.drawn_standing;
+        left += d.dropped;
+        const ref::Dvec3 smooth = scene.colour(s, planes, p, pixel, false);
+        const u8 codes[3] = {ref::display(smooth.x), ref::display(smooth.y),
+                             ref::display(smooth.z)};
+        if (codes_apart(codes, scene.colour(s, planes, p, pixel, true)) > 2) ++parted;
+        ++sheeted;
+      }
+    }
+    REQUIRE(sheeted > 8000);
+    MESSAGE(s.name << ": " << parted << " of " << sheeted << " pixels part; the slope variance is "
+                   << drawn / sheeted << " drawn, " << standing / sheeted
+                   << " of it standing, and " << left / sheeted << " in the lobe");
+    CHECK(parted * 2 > sheeted);
+    CHECK(drawn > standing);
+    if (&s != &k_detail_streams[0]) CHECK(standing > 0.2 * drawn);
+  }
+}
+
+// **A live body's flow drawn on the ground's sheet** (R274; `renderer.water.live_detail`): each of
+// the three streams, its momenta behind its depths, 0.37 s into the water's clock, is the reference
+// in double within 2 of 255 over the strip, the ripples in the normal and what they draw out of the
+// lobe, by the footprint the resolve finds. Then what the switch leaves alone, as bytes: the
+// constant given as 0 draws the pipeline given nothing, on running water; and **still water under
+// no wind is flat**: a level sheet with no momenta draws the same bytes with the switch on.
+TEST_CASE("material resolve: live water's flow detail") {
+  gfx::Device device;
+  if (!gfx_test::open_device(device)) return;
+  if (!gfx_test::require(device, {gfx_test::Need::VisibilityBuffer})) return;
+  const DetailScene scene;
+  const auto draw = [&](const Strip& ground, const std::vector<f32>& beds, const DetailStream& s,
+                        u32 flume, u32 detail, std::string& path) {
+    FlowDraw flow;
+    flow.detail = detail;
+    flow.momenta = true;
+    flow.u = s.u;
+    flow.w = s.w;
+    flow.time_s = k_detail_time;
+    std::vector<u8> picture;
+    std::vector<u8> taken_out;
+    draw_strip(device, ground, scene.materials, scene.grid,
+               std::vector<f32>(k_cells * k_cells, s.depth), beds, scene.sun, s.sun, picture,
+               taken_out, path, flume, flow);
+    REQUIRE(picture.size() == u64{k_frame} * k_frame * 4);
+    return picture;
+  };
+  std::string path;
+  for (const DetailStream& s : k_detail_streams) {
+    CAPTURE(s.name);
+    const std::vector<u8> picture = draw(scene.strip, scene.beds, s, 1u, 1u, path);
+    const std::vector<f32> planes =
+        flow_planes(std::vector<f32>(k_cells * k_cells, s.depth), s.u, s.w);
+    int worst = 0;
+    u32 sheeted = 0;
+    u32 rippled = 0;
+    for (u32 y = 1; y + 1 < k_frame; ++y) {
+      for (u32 x = 1; x + 1 < k_frame; ++x) {
+        const ref::Dvec3 p = scene.strip.point(x, y);
+        if (!DetailScene::inside(p)) continue;
+        const double pixel = scene.footprint(x, y);
+        const u8* got = picture.data() + (u64{y} * k_frame + x) * 4;
+        worst = std::max(worst, codes_apart(got, scene.colour(s, planes, p, pixel, true)));
+        if (codes_apart(got, scene.colour(s, planes, p, pixel, false)) > 2) ++rippled;
+        ++sheeted;
+      }
+    }
+    MESSAGE(s.name << ": worst " << worst << " of 255 against the reference over " << sheeted
+                   << " pixels, " << rippled << " more than 2 off the smooth sheet's (" << path
+                   << " path)");
+    CHECK(sheeted > 8000);
+    CHECK(worst <= 2);
+    CHECK(rippled * 2 > sheeted);
+  }
+
+  const DetailStream& running = k_detail_streams[0];
+  for (const u32 flume : {k_flume_unset, 1u}) {
+    const std::vector<u8> unset =
+        draw(scene.strip, scene.beds, running, flume, k_flume_unset, path);
+    const bool off = draw(scene.strip, scene.beds, running, flume, 0u, path) == unset;
+    const bool on = draw(scene.strip, scene.beds, running, flume, 1u, path) == unset;
+    CHECK(off);
+    CHECK_FALSE(on);
+  }
+  const Strip level = make_strip([](double) { return 0.0f; }, [](double) { return 0.0; });
+  const std::vector<f32> flat(k_cells * k_cells, 0.0f);
+  for (const f32 depth : {k_lobe_film, 0.40f}) {
+    const DetailStream still{"still", depth, 0.0f, 0.0f, k_lobe_sun};
+    for (const u32 flume : {k_flume_unset, 1u}) {
+      const bool same = draw(level, flat, still, flume, 1u, path) ==
+                        draw(level, flat, still, flume, k_flume_unset, path);
+      CHECK(same);
+    }
+  }
   device.destroy();
 }
 

@@ -10,6 +10,7 @@
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/view_set.h>
 #include <systems/renderer/water_eye.h>
+#include <systems/renderer/water_live_detail.h>
 #include <systems/renderer/water_live_slope.h>
 #include <systems/renderer/water_reach.h>
 #include <systems/renderer/water_reflect.h>
@@ -252,6 +253,8 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
             folded.specialization.set(gfx::k_spec_water_refract_objects, 1u);
           // W365: a live body's lobe, on the water classes alone, with its switch on.
           water_live_flume_specialize_class(folded.specialization, resolve_diagnose_, c);
+          // R274: its flow drawn, on the same classes, with its switch on.
+          water_live_detail_specialize_class(folded.specialization, resolve_diagnose_, c);
           // W373: the choice's other water switch, on the water classes alone, off the default.
           water_shore_fade_specialize_class(folded.specialization, c);
           // R330: the same, where the scene holds the table.
