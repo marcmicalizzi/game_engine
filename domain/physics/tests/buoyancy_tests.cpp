@@ -382,12 +382,19 @@ TEST_CASE("physics: a square timber floats corner up at half the density and fla
   // Let go five degrees from flat, which at half the water's density is a balance it falls out of,
   // and thirty degrees from it where flat is the rest. The same arithmetic in two dimensions is
   // within a hundredth of a degree of both by the twentieth second.
+  //
+  // The last three are the same timbers as `BodyDesc` leaves them, slightly damped and allowed to
+  // sleep: a slow roll is not a rest, and none may fall asleep on its way. The arithmetic has them
+  // asleep by the twelfth second, within a tenth of a degree.
   struct Timber {
     f64 ratio;
     f32 start;
     f64 rest;
+    bool may_sleep;
   };
-  constexpr Timber k_timbers[] = {{0.4856, 5.0f, 45.0}, {0.5, 5.0f, 45.0}, {0.9322, 30.0f, 0.0}};
+  constexpr Timber k_timbers[] = {{0.4856, 5.0f, 45.0, false}, {0.5, 5.0f, 45.0, false},
+                                  {0.9322, 30.0f, 0.0, false}, {0.4856, 5.0f, 45.0, true},
+                                  {0.5, 5.0f, 45.0, true},     {0.9322, 30.0f, 0.0, true}};
   for (const Timber& timber : k_timbers) {
     World world;
     start(world);
@@ -395,6 +402,12 @@ TEST_CASE("physics: a square timber floats corner up at half the density and fla
                             WorldPos{0.0, 0.15 - 0.3 * timber.ratio, 0.0},
                             static_cast<f32>(timber.ratio * 1000.0 * 0.3 * 0.3 * 2.0));
     desc.transform.rotation = quat_from_axis_angle(Vec3(0.0f, 0.0f, 1.0f), radians(timber.start));
+    if (timber.may_sleep) {
+      const BodyDesc plain{};
+      desc.linear_damping = plain.linear_damping;
+      desc.angular_damping = plain.angular_damping;
+      desc.allow_sleeping = true;
+    }
     const BodyId body = add_body(world, desc);
     CHECK(std::abs(roll_of(world, body) - static_cast<f64>(timber.start)) < 0.01);
     float_for(world, body, just(level_water()), 1200);
@@ -402,7 +415,9 @@ TEST_CASE("physics: a square timber floats corner up at half the density and fla
     // The nearest way round to the rest: 89.9 is a tenth of a degree from flat.
     const f64 off = std::abs(std::remainder(roll - timber.rest, 90.0));
     CAPTURE(timber.ratio);
+    CAPTURE(timber.may_sleep);
     CAPTURE(roll);
+    CHECK(world.body_active(body) == !timber.may_sleep);
     CHECK(off < 1.0);
     CHECK(length(spin_of(world, body)) < 0.01f);
   }
@@ -483,13 +498,21 @@ TEST_CASE("physics: the water's lift is square to its surface") {
 TEST_CASE("physics: a log cut in two on one water is the whole log") {
   World world;
   start(world);
-  const ShapeId whole = log_shape(world, -1.0f, 1.0f);
-  BodyDesc desc = floater(whole, WorldPos{0.0, -0.04, 0.0}, 65.0f);
+  BodyDesc desc = floater(log_shape(world, -1.0f, 1.0f), WorldPos{0.0, -0.04, 0.0}, 65.0f);
   desc.transform.rotation = quat_from_axis_angle(Vec3(0.0f, 0.0f, 1.0f), 0.3f);
   desc.linear_velocity = Vec3(0.5f, -0.2f, 0.3f);
   WaterPiece halves[2] = {level_water(), level_water()};
   halves[0].shape = log_shape(world, -1.0f, 0.0f);
   halves[1].shape = log_shape(world, 0.0f, 1.0f);
+
+  // The same log in the same place, drawn from one end of itself: its centre of mass is a metre
+  // from its shape's origin. Left uncorrected that metre is an arm, and the lift would tip it.
+  BodyDesc from_its_end = desc;
+  from_its_end.shape = log_shape(world, 0.0f, 2.0f);
+  from_its_end.transform.position.z = -1.0;
+  WaterPiece end_halves[2] = {level_water(), level_water()};
+  end_halves[0].shape = log_shape(world, 0.0f, 1.0f);
+  end_halves[1].shape = log_shape(world, 1.0f, 2.0f);
 
   // The lift is a sum over the pieces. The resistances are taken a piece at a time, each from the
   // velocity the one before left, so they agree to the second order of a step.
@@ -499,15 +522,21 @@ TEST_CASE("physics: a log cut in two on one water is the whole log") {
   };
   for (const Run& run : {Run{lift_alone(), 1.0e-4f}, Run{BuoyancySettings{}, 1.0e-3f}}) {
     const BodyId one = add_body(world, desc);
-    const BodyId two = add_body(world, desc);
     const f64 share = push(world, one, just(level_water()), run.settings);
     CHECK(share > 0.5);
-    CHECK(std::abs(push(world, two, halves, run.settings) - share) < 1.0e-5);
     CHECK(length(velocity_of(world, one) - desc.linear_velocity) > 0.01f);
-    CHECK(length(velocity_of(world, one) - velocity_of(world, two)) < run.within);
-    CHECK(length(spin_of(world, one) - spin_of(world, two)) < run.within);
+
+    const auto agrees = [&](const BodyDesc& other, std::span<const WaterPiece> water) {
+      const BodyId body = add_body(world, other);
+      CHECK(std::abs(push(world, body, water, run.settings) - share) < 1.0e-5);
+      CHECK(length(velocity_of(world, one) - velocity_of(world, body)) < run.within);
+      CHECK(length(spin_of(world, one) - spin_of(world, body)) < run.within);
+      REQUIRE(world.destroy_body(body));
+    };
+    agrees(desc, halves);
+    agrees(from_its_end, just(level_water()));
+    agrees(from_its_end, end_halves);
     REQUIRE(world.destroy_body(one));
-    REQUIRE(world.destroy_body(two));
   }
 }
 
@@ -566,6 +595,39 @@ TEST_CASE("physics: a raft at rest falls asleep and is measured without being wo
   CHECK(velocity_of(world, raft).x > 0.2f);
 }
 
+TEST_CASE("physics: a crate standing in shallow water falls asleep") {
+  World world;
+  start(world);
+  add_ground(world);
+  // It would draw 0.4 m and has 0.2, so the bed carries half its weight and its lift never equals
+  // it. Let go 2 cm up, to land first.
+  BodyDesc desc = floater(box_shape(world, Vec3(0.25f, 0.25f, 0.25f)), WorldPos{0.0, 0.27, 0.0},
+                          100.0f);
+  desc.allow_sleeping = true;
+  const BodyId crate = add_body(world, desc);
+  const WaterPiece water = level_water(WorldPos{0.0, 0.2, 0.0});
+  const f64 share = float_for(world, crate, just(water), 300);
+  REQUIRE(!world.body_active(crate));
+  // The backend lets a contact sink by up to 2 cm, which is 0.04 of the crate.
+  CHECK(std::abs(share - 0.4) < 0.05);
+}
+
+TEST_CASE("physics: the water lifts by the gravity its body feels") {
+  World world;
+  start(world);
+  const ShapeId ball = ball_shape(world, 0.15f);
+  BodyDesc desc = floater(ball, WorldPos{0.0, -2.0, 0.0}, 7.0f);
+  const BodyId plain = add_body(world, desc);
+  desc.transform.position.x = 5.0;
+  desc.gravity_factor = 0.25f;
+  const BodyId light = add_body(world, desc);
+  push(world, plain, just(level_water()), lift_alone());
+  push(world, light, just(level_water()), lift_alone());
+  const f32 lifted = velocity_of(world, plain).y;
+  REQUIRE(lifted > 0.1f);
+  CHECK(std::abs(velocity_of(world, light).y - 0.25f * lifted) < 1.0e-5f);
+}
+
 TEST_CASE("physics: a push that makes no sense is refused and moves nothing") {
   World world;
   start(world);
@@ -595,6 +657,9 @@ TEST_CASE("physics: a push that makes no sense is refused and moves nothing") {
   CHECK(status(body, just(good), settings, k_step) == Status::InvalidArgument);
   settings = {};
   settings.rock_damping = -0.1f;
+  CHECK(status(body, just(good), settings, k_step) == Status::InvalidArgument);
+  settings = {};
+  settings.rest_speed = -0.1f;
   CHECK(status(body, just(good), settings, k_step) == Status::InvalidArgument);
 
   // The second piece is the wrong one, and the first must not have pushed.

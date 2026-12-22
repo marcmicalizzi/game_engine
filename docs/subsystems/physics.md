@@ -863,16 +863,31 @@ Roadmap S157; written 2026-12-22, not compiled or run. **`apply_buoyancy`, once 
 (`buoyancy.h`), gives a body one step of the water's push and says what share of it is under. The
 caller names the water, a surface plane and a velocity: this module knows no water.
 
-- **The volume is the backend's**, exact for a sphere, a box, a convex hull and a compound of them.
-  **A log is a hull**: the backend measures a capsule by its box, so one is refused.
+- **The volume is the backend's**, exact for a sphere, a box, a convex hull and a compound of them
+  that do not overlap (shared water counts twice). **A log is a hull**: the backend measures a
+  capsule by its box, so one is refused.
 - **A long body takes several pieces**, hulls cut along it, each on its own plane and current.
 - **The impulses are ours**: the backend's drag never starts a body at rest, and its lift ignores
   the surface's slope.
 - **A bob dies at 0.084 of critical**, a floating sphere's
   ([Kramer et al. 2021](https://www.mdpi.com/1996-1073/14/2/269)). With no added mass it takes 0.63 s
-  and not the measured 0.76. Rocking's damping is a choice, and so is a drag of 1, between
+  and not the measured 0.76. A drag of 1 is a choice, between
   [a cube's 0.8 and a long box's 2.1](https://www.engineeringtoolbox.com/drag-coefficient-d_627.html).
-- **A sleeping body is measured, not woken**: the caller wakes it when the water changes.
+- **Rocking dies by the same figure, SOURCE-OWED**, taken at the bob's rate and so no share of
+  rocking's own critical damping. A round log must roll freely: its caller passes 0.
+- **Two turns meet no water**: with one piece a turn about the surface's normal, and wholly under a
+  turn about any axis. Only `angular_damping` stops them.
+- **A floating body sleeps once it is still, not once it is near.** The backend's own test, half a
+  second within 15 mm, passes a small bob that still moves and stops a rolling timber short of its
+  rest. So the call restarts that half second while a body with any of it under moves faster than
+  `rest_speed`, 5 mm/s (its spin counted half its box's diagonal out). Motion and not balance: lift
+  never equals the weight of a crate standing on the bed, which would stay awake for good.
+- **A sleeper wakes for no water**, risen or quickened. The caller calls `activate_body` **on the
+  change**, never every tick, which restarts an awake body's half second and keeps all awake. In a
+  current slower than `rest_speed` a drifting body sleeps and stops; one at rest joins only a current
+  that gives it that speed in half a second, about 0.14 m/s for a metre raft by arithmetic.
+- **One sub-step.** The lift comes at once and gravity in parts, so with more a body at rest floats
+  a little high and never sleeps; take shorter steps, with the call before each.
 
 ## The character
 
@@ -1094,7 +1109,7 @@ to one machine's rounding.
 
 Floating adds `tests/buoyancy_tests.cpp`: the waterline, the bob, a square timber corner up at half the
 water's density and flat at 0.93 ([Anderson et al. 2022](https://arxiv.org/abs/2204.08991)), the
-current's speed, pieces against the whole, and one pinned state.
+current's speed, pieces against the whole, what falls asleep and where, and one pinned state.
 
 The character adds eight, in `tests/character_tests.cpp`, none of which needs a device: a config
 that describes no capsule is refused (a radius over half the height, an eye over the crown, a
