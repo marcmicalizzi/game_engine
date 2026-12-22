@@ -3178,6 +3178,13 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
       error = path + ": " + error;
       return false;
     }
+    // Spaces under it (`Terrain.spaces`, W323; terrain.md, "Spaces under the ground"): compiled
+    // beside the holes, each one's water looked up in the file's, and refused with a sentence.
+    if (!out.terrain.spaces.build({t.spaces.data(), t.spaces.size()},
+                                  {file.water.data(), file.water.size()}, &error)) {
+      error = path + ": " + error;
+      return false;
+    }
     out.terrain.generator = t.generator == scene::TerrainGenerator::Dunes || t.provider == "dunes"
                                 ? TerrainGenerator::dunes
                                 : TerrainGenerator::waves;

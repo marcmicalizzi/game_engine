@@ -461,6 +461,72 @@ TEST_CASE("renderer: an entry that plans for the ground is asked before the grou
   // (apps/engine_view/tests/ground_plan_tests.cpp holds the sentence, and the edits themselves).
 }
 
+TEST_CASE("renderer: a scene's spaces are read with its terrain, and a malformed one is refused") {
+  // W323 (terrain.md, "Spaces under the ground"): the file's `spaces` compiled beside its holes,
+  // with every sentence's case in domain/scene_gen/tests/terrain_spaces_tests.cpp; here, that a
+  // file reaches them, that the refusal names the file and the space, and that a scene naming none
+  // has none.
+  const test::TempDir tmp("renderer_terrain_spaces");
+  const std::string path = tmp.file("scene.json");
+  const auto scene = [](const char* spaces) {
+    return std::string(R"({"format":"engine.scene.v1","name":"under",)"
+                       R"("meshes":[{"name":"marker","path":"marker.glb"}],)"
+                       R"("instances":[{"mesh":0,"translation":[0,3,0]}],)"
+                       R"("terrain":{"size":17,"extent":20,"dune_height":3,)"
+                       R"("provider":"scene-gen-test-plane")") +
+           spaces + "}}";
+  };
+  SceneDesc none;
+  std::string error;
+  REQUIRE(write_text(path, scene("")));
+  REQUIRE_MESSAGE(read_scene_file(path, none, error), error);
+  CHECK(none.terrain.spaces.empty());
+  SceneDesc desc;
+  REQUIRE(write_text(path, scene(R"(,"spaces":[{"name":"hall","polygon":[[-5,0,-5],[5,0,-5],)"
+                                 R"([5,0,5],[-5,0,5]],"floor_m":-8,"roof_m":-2}])")));
+  REQUIRE_MESSAGE(read_scene_file(path, desc, error), error);
+  REQUIRE(desc.terrain.spaces.count() == 1u);
+  CHECK(std::string(desc.terrain.spaces.name(0)) == "hall");
+  CHECK(desc.terrain.spaces.contains(WorldPos{0.0, -5.0, 0.0}));
+  CHECK_FALSE(desc.terrain.spaces.contains(WorldPos{0.0, 3.0, 0.0}));
+  CHECK(terrain_hash(desc.terrain) == terrain_hash(none.terrain));
+  struct Bad {
+    const char* spaces;
+    const char* says;
+  };
+  const Bad bad[] = {
+      {R"(,"spaces":[{"name":"hall","polygon":[[-5,0,-5],[5,0,-5]],"floor_m":-8,"roof_m":-2}])",
+       "fewer than three points"},
+      {R"(,"spaces":[{"name":"hall","polygon":[[-5,0,-5],[5,0,5],[5,0,-5],[-5,0,5]],)"
+       R"("floor_m":-8,"roof_m":-2}])",
+       "crosses itself"},
+      {R"(,"spaces":[{"name":"hall","polygon":[[-5,0,-5],[5,0,-5],[5,0,5]],)"
+       R"("floor_m":-2,"roof_m":-8}])",
+       "floor_m is not under its roof_m"},
+      {R"(,"spaces":[{"name":"hall","polygon":[[-5,0,-5],[5,0,-5],[5,0,5]]}])",
+       "floor_m is not under its roof_m"},  // neither height given
+      {R"(,"spaces":[{"name":"hall","polygon":[[-5,0,-5],[5,0,-5],[5,0,5]],)"
+       R"("floor_m":-8,"roof_m":-2,"water":["sump"]}])",
+       "\"sump\", which the scene does not have"},
+  };
+  for (const Bad& b : bad) {
+    INFO(std::string(b.says));
+    SceneDesc refused;
+    error.clear();
+    REQUIRE(write_text(path, scene(b.spaces)));
+    CHECK_FALSE(read_scene_file(path, refused, error));
+    MESSAGE(error);
+    CHECK(error.find(path) == 0);
+    CHECK(error.find("terrain space 0 (\"hall\")") != std::string::npos);
+    CHECK(error.find(b.says) != std::string::npos);
+  }
+  // A key the type does not have is the grammar's to refuse, as everywhere in a scene file.
+  SceneDesc typo;
+  REQUIRE(write_text(path, scene(R"(,"spaces":[{"name":"hall","ceiling_m":-2}])")));
+  CHECK_FALSE(read_scene_file(path, typo, error));
+  CHECK(error.find("ceiling_m") != std::string::npos);
+}
+
 TEST_CASE("renderer: a streamed scene opens each entry and expands none") {
   const test::TempDir tmp("renderer_scene_gen_streamed");
   const std::string path = tmp.file("scene.json");

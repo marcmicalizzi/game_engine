@@ -14,11 +14,13 @@
 #include <domain/geometry/cluster_lod.h>
 #include <domain/gfx/cluster_cull.h>
 #include <domain/scene_gen/scene_gen.h>
+#include <domain/scene_gen/scene_text.h>
 #include <foundation/io/vfs.h>
 #include <systems/renderer/settings.h>
 #include <systems/renderer/terrain_tiles.h>
 
 #include <doctest/doctest.h>
+#include <test_paths.h>
 #include <test_temp_dir.h>
 
 #include <algorithm>
@@ -1424,6 +1426,87 @@ TEST_CASE("world tiles: a tile the holes empty is held, keyed and drawn as nothi
     most = std::max(most, set.empty_tiles());
   }
   MESSAGE("in flight: at most " << most << " tiles empty, " << set.empty_tiles() << " at the end");
+}
+
+// **A space under the ground draws nothing and cuts nothing** (W323; terrain.md, "Spaces under the
+// ground"): the terrain's hash, every tile's key and every triangle are what they were, for a space
+// that crosses the surface as for one under it, so no cache entry is built again for a declaration.
+// And the committed scenes of a dune field and a streamed forest, written before the field, declare
+// none.
+TEST_CASE("renderer: a declared space keys and draws as before") {
+  scene::TerrainSpace spaces[2];
+  spaces[0].name = "station";
+  spaces[0].polygon = {WorldPos{-20.0, 0.0, -20.0}, WorldPos{20.0, 0.0, -20.0},
+                       WorldPos{20.0, 0.0, 20.0}, WorldPos{-20.0, 0.0, 20.0}};
+  spaces[0].floor_m = -30.0;
+  spaces[0].roof_m = -12.0;
+  spaces[1] = spaces[0];
+  spaces[1].name = "dock";
+  spaces[1].roof_m = 40.0;
+  const TerrainTilesDesc t = small_far_tiles();
+  const TerrainDesc grid = grid_desc();
+  TerrainDesc declared = grid;
+  std::string error;
+  REQUIRE_MESSAGE(declared.spaces.build(spaces, {}, &error), error);
+  REQUIRE(declared.spaces.count() == 2u);
+  CHECK(terrain_hash(declared) == terrain_hash(grid));
+
+  const auto same = [](const auto& a, const auto& b) {
+    return a.size() == b.size() &&
+           (a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof(a[0])) == 0);
+  };
+  Vector<Vec3> positions[2];
+  Vector<u32> indices[2];
+  Vector<Vec2> uvs[2];
+  REQUIRE_MESSAGE(build_terrain_mesh(grid, positions[0], indices[0], uvs[0], &error), error);
+  REQUIRE_MESSAGE(build_terrain_mesh(declared, positions[1], indices[1], uvs[1], &error), error);
+  REQUIRE_FALSE(indices[0].empty());
+  CHECK(same(positions[0], positions[1]));
+  CHECK(same(indices[0], indices[1]));
+  CHECK(same(uvs[0], uvs[1]));
+
+  TerrainTileSet plain, set;
+  REQUIRE_MESSAGE(plain.build(grid, t, k_waves, ground_at(1.0f, 2.0f), nullptr, &error), error);
+  REQUIRE_MESSAGE(set.build(declared, t, k_waves, ground_at(1.0f, 2.0f), nullptr, &error), error);
+  REQUIRE(set.level_count() == plain.level_count());
+  CHECK(set.empty_tiles() == 0u);
+  u32 chunks = 0, triangles = 0, keys_moved = 0, meshes_moved = 0;
+  for (u32 l = 1; l < plain.level_count(); ++l) {
+    CAPTURE(l);
+    REQUIRE(set.chunks(l).size() == plain.chunks(l).size());
+    for (u32 c = 0; c < plain.chunks(l).size(); ++c) {
+      const TerrainChunk& before = plain.chunks(l)[c];
+      const TerrainChunk& after = set.chunks(l)[c];
+      REQUIRE(after.i == before.i);
+      REQUIRE(after.j == before.j);
+      TerrainTileMeshSpec spec;
+      REQUIRE(set.chunk_spec(l, c, spec));
+      keys_moved += after.key != before.key || terrain_tile_key(spec) != before.key ? 1u : 0u;
+      const bool mesh = same(after.lod.mesh.triangles, before.lod.mesh.triangles) &&
+                        same(after.lod.mesh.vertices, before.lod.mesh.vertices) &&
+                        same(after.rest, before.rest);
+      meshes_moved += mesh ? 0u : 1u;
+      triangles += before.lod.mesh.triangles.size();
+      ++chunks;
+    }
+  }
+  MESSAGE(chunks << " tiles, " << triangles << " triangles of their DAGs");
+  CHECK(chunks > 0u);
+  CHECK(triangles > 0u);
+  CHECK(keys_moved == 0u);
+  CHECK(meshes_moved == 0u);
+
+  for (const char* name : {"desert-overlook", "streamed-forest"}) {
+    const std::string relative = std::string("content/test-scenes/") + name + "/scene.json";
+    INFO(relative);
+    scene::Scene file;
+    REQUIRE_MESSAGE(scene_gen::read_scene_file_text(
+                        test::data_path(std::string(ENGINE_SOURCE_DIR "/") + relative, relative),
+                        {}, file, error),
+                    error);
+    REQUIRE(file.terrain.has_value());
+    CHECK(file.terrain->spaces.empty());
+  }
 }
 
 TEST_CASE("world tiles: a world wholly inside a hole builds and draws nothing") {

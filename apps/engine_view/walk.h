@@ -453,7 +453,11 @@ class Walker {
   // the ground's own height where there is none — and the eye returned. **With no terrain and
   // nothing under it** (W303) the drop is refused: `refused()` says so, the camera is returned as
   // it was and no walker is put down — one an earlier drop put down is taken up, `player()` false
-  // (W310); a teleport refused leaves the walker standing where it stood.
+  // (W310); a teleport refused leaves the walker standing where it stood. **From inside a space the
+  // scene declares under its terrain** (W323; terrain.md, "Spaces under the ground") the same: the
+  // highest surface below the camera, and with none the drop is refused rather than put on the
+  // street overhead. The ground-follow, which knows no floor, is refused there always, and does not
+  // step onto a place whose surface is inside one.
   WorldPos drop(WorldPos camera);
   bool refused() const noexcept;  // the last drop or teleport found nothing to stand on
   // **Whether a jump's ground is here** (W239; tileset.md, "A jump waits for its ground"): posts
@@ -500,8 +504,9 @@ class Walker {
   // (game_runner.h), and nothing the walker computes depends on it being asked.
   bool on_ground() const noexcept;
   // **Whether the ground under the feet is ready** (apps.md, "--startup-trace"): placed, and, for
-  // the physical walker, a collision tile held under the feet (`SceneCollision::ground_height`
-  // answers there); the ground-follow stands on the provider's heights, ready once placed. Read
+  // the physical walker, a collision tile held under the feet (`SceneCollision::ground_under`
+  // answers there, or, inside a declared space, where the ground overhead is not the feet's, a tile
+  // covers them: W323); the ground-follow stands on the provider's heights, ready once placed. Read
   // only, like `on_ground`.
   bool ground_ready() const noexcept;
   // **The ground's height at (x, z)** (game_runner.h `ground_height`, module_abi.h ABI 5): the
@@ -529,8 +534,9 @@ class Walker {
   bool cast(WorldPos origin, Vec3 direction, f32 length, f32 radius, WalkCast& out) const noexcept;
   // **The collision's ground at (x, z)** (S114, the ears' shelter): the height of the heightfield
   // the casts meet as `WalkCast::what` 1 (`SceneCollision::ground_height`), false where no tile the
-  // collision holds covers the point, over a hole, and with no collision world. Read only, like
-  // `cast`; unlike `ground_height` it asks no provider and counts no query.
+  // collision holds covers the point, over a hole, and with no collision world. A place, not a
+  // point: over a declared space it is still the ground's surface (W323). Read only, like `cast`;
+  // unlike `ground_height` it asks no provider and counts no query.
   bool collision_ground(f64 x, f64 z, f64& out) const noexcept;
   // **The supports within `radius` of `at`** over the tiles the collision holds
   // (scene_collision.h, `supports_near`), at most `out.size()` of them and at most

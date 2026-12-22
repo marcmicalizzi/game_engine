@@ -4,6 +4,8 @@
 
 This page reads what the engine already does under its terrain (its caves), lists every reader of the ground from the code with what each answers in a room under the terrain today and what it would answer inside a declared space, proposes the declaration as schema text, says what the surface over a space and an entrance ask, and stages the work as rows (W323, W324). No schema, source or test was changed, and no number here was measured. The costs are arithmetic, and each says what would measure it.
 
+**Status, 2026-12-22 (W323).** The declaration, the walker and its collision are written from this page (readers 1, 2, 3 and 5; cases 1 to 4 and 8), and what they do is on [the terrain's page](../subsystems/terrain.md#spaces-under-the-ground). What is written there and not here: a point on the footprint's edge is outside, the arithmetic is whole millimetres in i64, a space of any size is taken up to 2,000 km across, and the ground-follow does not step onto a place whose surface is inside a space. The line numbers below are of the tree of 2026-12-08.
+
 ## What the caves already do under a terrain
 
 The engine has one capability that puts a walker under its terrain: the cave network ([caves](../subsystems/caves.md)). What it does there, read from its page and code:

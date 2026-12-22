@@ -1167,6 +1167,16 @@ u32 SceneCollision::refresh(WorldPos at, f32 reach) {
   return done;
 }
 
+bool SceneCollision::ground_under(WorldPos at, f32& out) const noexcept {
+  f32 height = 0.0f;
+  if (!ground_height(at, height)) return false;
+  // A held tile answered, so there is a scene; one that declares no space pays the first test.
+  const scene_gen::TerrainSpaces& spaces = scene_->terrain.spaces;
+  if (!spaces.empty() && spaces.contains(at)) return false;
+  out = height;
+  return true;
+}
+
 bool SceneCollision::ground_height(WorldPos at, f32& out) const noexcept {
   const i64 xm = floor_mm(at.x);
   const i64 zm = floor_mm(at.z);
@@ -1605,7 +1615,10 @@ u32 SceneCollision::follow(physics::CharacterBody& walker) {
   // (0.3 (1 / cos 40 - 1) = 9 cm, and the backend's padding), is a held tile's heightfield.
   f32 before = 0.0f;
   bool standing = false;
-  if (walker.state().ground == physics::Ground::OnGround && ground_height(feet, before)) {
+  // The feet's own ground (`ground_under`): in a room the scene declares under the terrain there is
+  // none, so the sand that moves overhead neither carries a walker there nor lifts it through the
+  // ceiling onto the surface.
+  if (walker.state().ground == physics::Ground::OnGround && ground_under(feet, before)) {
     physics::RayHit hit;
     // Every body the collision made (`k_scene_surfaces`): a walker on a moved box or a door is on
     // that, not on the ground.
@@ -1616,7 +1629,7 @@ u32 SceneCollision::follow(physics::CharacterBody& walker) {
   }
   const u32 done = refresh(feet, walker.config().radius);
   f32 after_f32 = 0.0f;
-  if (!ground_height(feet, after_f32)) return done;
+  if (!ground_under(feet, after_f32)) return done;
   const f64 after = static_cast<f64>(after_f32);
   WorldPos to = feet;
   if (standing && after_f32 != before) {
