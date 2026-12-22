@@ -958,7 +958,7 @@ Roadmap R94 (2026-10-25). **The chain built a structure for every visible pair e
 
 ### A kept structure's instance leaves the traced lists
 
-Roadmap R435 (2026-12-22, off by default, not measured). Under traced primaries the cull lists the frontier of every instance on a kept structure, and the records pass drops each entry. No pass that makes the picture needs one: [the readers, one by one](../experiments/kept-structures-unlisted.md). `renderer.cull.kept_unlisted`, read at load: off, those lists; on, the cull's instance passes append nothing of such an instance. The key is the instance's flag, `gfx::k_instance_static_rt`. An instance on the [cluster cache](#the-resident-cluster-structure-cache) stays listed: its bottom-level structure is built from its entries.
+Roadmap R435 (2026-12-22, off by default, not measured). Under traced primaries the cull lists what it keeps of an instance on a kept structure, and the records pass drops each entry. No pass that makes the picture needs one: [the readers, one by one](../experiments/kept-structures-unlisted.md). `renderer.cull.kept_unlisted`, read at load: off, those lists; on, the cull's instance passes append nothing of such an instance. The key is the instance's flag, `gfx::k_instance_static_rt`. An instance on the [cluster cache](#the-resident-cluster-structure-cache) stays listed: its bottom-level structure is built from its entries.
 
 **The rule for a new pass.** One that reads the visible list in a traced frame gets no kept instance with the switch on, and a ray loop over masked candidates calls `ray_fade_keeps`, never `fade_keeps`: with it on nobody writes a kept instance's word, and the flag answers for it, as it does [with the switch off](#the-cross-fade) (R438).
 

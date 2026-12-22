@@ -637,12 +637,12 @@ TEST_CASE("engine-view: a rigid form's structures built once trace the per-frame
 // measured ones (`--benchmark`), since only those fill the summary's visible pairs. Wants cluster
 // acceleration structures and ray queries.
 //
-// **The edit that turns `loops` red**: drop `|| (instance.flags & k_instance_static_rt) != 0u` from
-// `ray_fade_keeps` (alpha_mask.slang). With the switch on nothing ever writes a kept form's word,
-// so the rays then read what the table's memory held, zeros or anything but "everything", and the
+// **The edit that may turn `loops` red**: drop `|| (instance.flags & k_instance_static_rt) != 0u`
+// from `ray_fade_keeps` (alpha_mask.slang). With the switch on nothing ever writes a kept form's
+// word, so the rays then read what the table's memory held, and unless that is "everything" the
 // forms' masked cards go from the picture and its shadows. This case cannot choose that memory;
 // `fade word: a kept form left out of the traced lists draws as it does in them`
-// (fade_word_tests.cpp) fills it first and turns red by the same edit on any device.
+// (fade_word_tests.cpp) fills it first, so it is the proof, on any device it runs on.
 TEST_CASE("engine-view: a kept structure's instance out of the traced lists moves no pixel") {
   const test::TempDir tmp("engine_view_kept_unlisted");
   REQUIRE(write_text(tmp.file("oak.flora.json"), k_oak));

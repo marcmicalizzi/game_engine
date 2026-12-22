@@ -221,9 +221,10 @@ struct Gpu {
 // direction of the ground's middle points at the same sheet.
 constexpr Vec3 k_eye{-1.5f, 3.0f, -1.5f};
 constexpr Vec3 k_sheet_at{2.0f, 4.0f, 2.25f};
-// R435's: the sheet in the view, a unit over the ground's middle and whole inside the frame. It is
-// a quadrilateral of about 5,000 px there by hand, half of it cut, and over half of its shadow,
-// moved half a unit towards the eye on both axes, falls on ground it does not hide.
+// R435's: the sheet in the view, a unit over the ground's middle and whole inside the frame, its
+// nearest corner 3 px from a side. It is a quadrilateral of about 5,600 px by hand, half of it cut,
+// so about 2,800 show it. Its shadow is moved half a unit towards the eye on both axes: over half
+// falls on ground the sheet does not hide, about 1,800 px with what the holes show.
 constexpr Vec3 k_sheet_in_view{0.0f, 1.0f, 0.0f};
 // The surround: the centre view looks along -z and 45 degrees down at the same middle, the side
 // views are turned 60 degrees, and the sun stands 30 degrees up along +x. A sheet 2 units up and
@@ -496,10 +497,11 @@ TEST_CASE("fade word: a kept form no view lists shades the ground as it does lis
 // loop answer without it. The reference is the switch off over a table that keeps nothing, where
 // the cull lists the sheet and writes its word before a ray reads it.
 //
-// **The edit that turns this red**, and with it the `loops` leg of engine-view's case for the
-// switch: drop `|| (instance.flags & k_instance_static_rt) != 0u` from `ray_fade_keeps`
-// (alpha_mask.slang). The sheet and its shadow then go from the run over a table that keeps
-// nothing, and half of each from the run over half a screen door.
+// **The edit that turns this red**: drop `|| (instance.flags & k_instance_static_rt) != 0u` from
+// `ray_fade_keeps` (alpha_mask.slang). The sheet and its shadow then go from the run over a table
+// that keeps nothing, and half of each from the run over half a screen door. The `loops` leg of
+// engine-view's case for the switch turns red by it only where the memory it was given does not
+// happen to keep everything.
 TEST_CASE("fade word: a kept form left out of the traced lists draws as it does in them") {
   Gpu gpu;
   if (!gpu.ok) {
@@ -518,10 +520,8 @@ TEST_CASE("fade word: a kept form left out of the traced lists draws as it does 
     const ScopedTunable lists("renderer.cull.kept_unlisted", "false");
     off = draw(gpu.device, fx, ask);
   }
-  if (!off.skip.empty()) {
-    MESSAGE("skipped: " << off.skip);
-    return;
-  }
+  // Gpu held the device to all the ray path asks for, so a run refused here is a fault, not a skip.
+  REQUIRE_MESSAGE(off.skip.empty(), off.skip);
   Ask bare_ask = ask;
   bare_ask.sheet = false;
   const Run bare = draw(gpu.device, fx, bare_ask);
