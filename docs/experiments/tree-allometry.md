@@ -336,6 +336,31 @@ went from forced opaque to the mask loop (resolve 0.26 → 0.46 ms) — upper bo
 quiet. **The container build** with the chain nested: the default ancient tree's took 1,648 s in
 msvc-debug before each group was clustered over its own vertices (the meshlet builder's tables are
 the size of the vertex array it is handed), the 12 m oak's 12.5 s.
+
+## The size class of a crown
+
+(G230, 2026-12-22.) When may two trees of one species be drawn from one set of baked cards? The
+sources above give a natural step rather than a tuned one. With a branching ratio of four, WBE's
+lengths fall by 4^(-1/3) = 0.63 an order, so a crown with one more order of branching is
+4^(1/3) = 1.587 times as long. Elastic similarity gives the same step from the trunk: one more order
+at an area exponent of two doubles the trunk's radius, and H ∝ D^(2/3) makes that 2^(2/3) = 1.587
+times the height. Crown radius goes as D^(≈2/3) (0.6 to 0.8 measured), so the width takes the same
+step. Two crowns less than a rung of 1.587 apart therefore differ by less than one order of
+branching.
+
+The classes are those rungs, laid from a metre on three measures: the clear stem, the crown's height
+and its width. The three are separate because a street tree's pruning and an open or crowded site
+move them apart. A class's stand-in is grown at the middle of its rungs (their geometric mean), so a
+tree is at most 1.26 times larger or smaller than the size its cards were meant for, on any one
+measure.
+
+**What the sources do not say.** The step says when two crowns have the same structure, not when an
+eye takes one for the other; the lengths' exponent is the one rule of the set the data hold only
+roughly (above). So the class proposes and a measurement of each tree against the class's cards
+decides ([flora](../subsystems/flora.md#atlases-shared-by-a-size-class)). The leaf and the terminal
+twig are a species' own size whatever the tree's (Corner), so a stretched card changes the size of
+the leaves painted on it, by up to that same 1.26.
+
 ## G74: what self-organising growth would add
 
 The recursion here is **architectural**: its branching follows from sizes and ratios, not from the

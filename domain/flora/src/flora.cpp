@@ -9,6 +9,7 @@
 #include <core/schema/json_reflect.h>
 #include <domain/assets/mesh_generator.h>
 #include <domain/flora/alpine.h>
+#include <domain/flora/atlas_share.h>
 #include <domain/flora/flora.h>
 #include <domain/flora/palm.h>
 #include <domain/flora/regeneration.h>
@@ -39,6 +40,10 @@ namespace engine::flora {
 namespace {
 bool materials_in_range(const FloraFile& file, std::string& error);
 bool read_flora_value(const JsonValue& root, FloraFile& out, std::string& error);
+// Whether the file asks for its size class's atlases and is of a family that can have them (G230).
+bool shares_atlases(const FloraFile& file) {
+  return file.share_atlases && !file.regeneration && detail::is_tree_species(file.species);
+}
 }  // namespace
 
 bool read_flora_file(std::string_view text, FloraFile& out, std::string& error) {
@@ -66,6 +71,11 @@ bool read_flora_value(const JsonValue& root, FloraFile& out, std::string& error)
       text_errors += d.path.empty() ? d.message : d.path + ": " + d.message;
     }
     error = text_errors.empty() ? std::string("not an engine.flora.FloraFile") : text_errors;
+    return false;
+  }
+  if (out.share_atlases && !shares_atlases(out)) {
+    error = "share_atlases is for a named tree profile (one that reads `tree`), not \"" +
+            out.species + (out.regeneration ? "\" with regeneration" : "\"");
     return false;
   }
   if (out.regeneration)
@@ -315,6 +325,9 @@ u64 container_hash(const FloraFile& file) {
   if (!file.regeneration &&
       (s == k_species_broadleaf || s == k_species_conifer || detail::is_tree_species(s)))
     h = hash_combine(h, k_flora_structure_version);
+  // The atlases of a size class (G230): the container's images and its star's planes, never the
+  // tree's shape, so here and not in `flora_source_hash`; and only for a recipe that asks for them.
+  if (file.share_atlases) h = hash_combine(h, k_atlas_share_version);
   return h;
 }
 }  // namespace
@@ -449,6 +462,9 @@ std::string canonical_flora_json(const FloraFile& file) {
   }
   if (!file.regeneration && !detail::is_tree_species(file.species) && file.tree.age_years > 0)
     canonical.set("tree", schema::to_json(file.tree));
+  // G230: named only when it is asked for, so every other recipe's canonical bytes are the ones it
+  // had.
+  if (file.share_atlases) canonical.set("share_atlases", JsonValue(true));
   JsonWriteOptions compact;
   compact.pretty = false;
   return write_json(canonical, compact);
@@ -462,6 +478,13 @@ u64 fold_foliage_optics(u64 h) noexcept {
 }
 
 u64 flora_source_hash(const FloraFile& file) {
+  // The hash is the tree's shape, which sharing an atlas leaves alone (G230): the deadwood that
+  // kills this tree keys by it.
+  if (file.share_atlases) {
+    FloraFile shape = file;
+    shape.share_atlases = false;
+    return flora_source_hash(shape);
+  }
   const std::string canonical = canonical_flora_json(file);
   u64 h = hash_bytes(canonical.data(), canonical.size());
   h = hash_combine(h, hash_bytes(file.species.data(), file.species.size()));
@@ -562,20 +585,53 @@ bool solve_flora(const FloraFile& file, assets::MeshData& mesh, Motion& motion,
 
 namespace {
 
-// Bakes every level of the chain and appends what draws it: per level a colour and a normal atlas
-// (and, where the pack gave the leaf or the bark a roughness image, a metallic-roughness atlas)
-// embedded in the container as PNG (sections 21 and 22; the texture step builds them like any
-// embedded image) and a material — white, masked at one half, two-sided, the atlas's colour and
-// tangent-space normal — at `mesh.materials.size() + k`, the index the clusters were given.
-bool bake_chain(const assets::MeshData& mesh, const TreeLevels& chain,
-                geometry::ClusterFileData& out, Vector<f32>& coverage, std::string& error,
-                const assets::MeshGeneratorHosts* hosts) {
+// The species' own materials, as the solver made them, in the container's shape.
+void append_species_materials(const assets::MeshData& mesh, geometry::ClusterFileData& out) {
+  for (const assets::Material& m : mesh.materials) {
+    geometry::ClusterFileMaterial material;
+    material.base_color = m.base_color;
+    material.metallic = m.metallic;
+    material.roughness = m.roughness;
+    material.base_color_image = m.base_color_image;
+    material.normal_image = m.normal_image;
+    material.metallic_roughness_image = geometry::encode_optional_image(m.metallic_roughness_image);
+    material.occlusion_image = geometry::encode_optional_image(m.occlusion_image);
+    material.emissive_image = geometry::encode_optional_image(m.emissive_image);
+    material.emissive = m.emissive;
+    material.normal_scale = m.normal_scale;
+    material.alpha = geometry::alpha_word_with_foliage(  // R164: the part's foliage optics
+        geometry::encode_alpha_word(m.alpha_mode, m.double_sided, m.alpha_cutoff), m.transmission,
+        m.normal_spread);
+    out.materials.push_back(material);
+    out.material_sampling.push_back(
+        geometry::encode_material_sampling(m.sampling, m.occlusion_strength));
+  }
+}
+
+// What the bake draws with: `look`, and the decoded images it points into, so one is filled where
+// it stands and neither copied nor moved.
+struct ChainLook {
+  ChainLook() = default;
+  ChainLook(const ChainLook&) = delete;
+  ChainLook& operator=(const ChainLook&) = delete;
   BakeLook look;
+  image::Image images[2];
+  image::Image normals[2];
+  image::Image roughnesses[2];
+  bool filled = false;
+};
+
+// Fills it from the solver's materials and the images `out`'s first two name, read through `hosts`.
+bool fill_chain_look(const assets::MeshData& mesh, const geometry::ClusterFileData& out, bool sward,
+                     const assets::MeshGeneratorHosts* hosts, ChainLook& into,
+                     std::string& error) {
+  BakeLook& look = into.look;
+  image::Image(&images)[2] = into.images;
+  image::Image(&normals)[2] = into.normals;
+  image::Image(&roughnesses)[2] = into.roughnesses;
   look.bark = mesh.materials[0].base_color;
   look.leaf = mesh.materials.size() > 1 ? mesh.materials[1].base_color : look.leaf;
-  const bool sward = out.generator_kind == "sward";
   if (sward) look.leaf = mesh.materials[0].base_color;
-  image::Image images[2];
   if (hosts != nullptr && hosts->read_image != nullptr && out.materials.size() > 1) {
     for (u32 material = 0; material < 2; ++material) {
       const i32 slot = out.materials[material].base_color_image;
@@ -602,7 +658,6 @@ bool bake_chain(const assets::MeshData& mesh, const TreeLevels& chain,
   // The rest of the pack (G93): each material's normal map and metallic-roughness image, read the
   // way the base colour is, so the far cards bend the shading normal and vary the roughness as the
   // near leaves do. A material with no image keeps the faces' normals and the solver's scalar.
-  image::Image normals[2], roughnesses[2];
   look.leaf_roughness =
       mesh.materials.size() > 1 ? mesh.materials[1].roughness : look.leaf_roughness;
   look.bark_roughness = mesh.materials[0].roughness;
@@ -644,6 +699,20 @@ bool bake_chain(const assets::MeshData& mesh, const TreeLevels& chain,
   look.leaf_outline =
       out.materials.size() > 1 && geometry::alpha_word_mode(out.materials[1].alpha) != 0u;
   if (look.leaf_outline) look.leaf_cutoff = geometry::alpha_word_cutoff(out.materials[1].alpha);
+  into.filled = true;
+  return true;
+}
+
+// Bakes every level of the chain and appends what draws it: per level a colour and a normal atlas
+// (and, where the pack gave the leaf or the bark a roughness image, a metallic-roughness atlas)
+// embedded in the container as PNG (sections 21 and 22; the texture step builds them like any
+// embedded image) and a material — white, masked at one half, two-sided, the atlas's colour and
+// tangent-space normal — at `mesh.materials.size() + k`, the index the clusters were given. A level
+// `shared` holds an atlas for takes that one, unbaked (G230); empty, every level bakes its own.
+bool bake_chain(const assets::MeshData& mesh, const TreeLevels& chain, const BakeLook& look,
+                Vector<SharedLevel>& shared, geometry::ClusterFileData& out, Vector<f32>& coverage,
+                std::string& error) {
+  const bool sward = out.generator_kind == "sward";
   if (out.images.size() < out.image_paths.size()) out.images.resize(out.image_paths.size());
   for (const TreeLevel& level : chain.levels) {
     if (sward && level.jobs.empty()) {
@@ -671,8 +740,15 @@ bool bake_chain(const assets::MeshData& mesh, const TreeLevels& chain,
     // times what it changes at the pixel, kept rising so the cut's foliage term is monotonic along
     // every path. A coverage-kept level (a conifer's, G120) is fitted to draw as much as the
     // geometry does first (`bake_matched`).
-    TreeLevel fitted = level;
-    const f32 difference = bake_matched(mesh, chain, fitted, look, atlas);
+    const u32 k = static_cast<u32>(&level - chain.levels.data());
+    f32 difference = 0.0f;
+    if (k < shared.size() && shared[k].used) {
+      atlas = std::move(shared[k].atlas);
+      difference = shared[k].difference;
+    } else {
+      TreeLevel fitted = level;
+      difference = bake_matched(mesh, chain, fitted, look, atlas);
+    }
     f32 level_coverage = level.feature_m * difference;
     // A shrub's star waits for its stems (G123; `TreeLevel::coverage_floor_m`).
     if (level_coverage < level.coverage_floor_m) level_coverage = level.coverage_floor_m;
@@ -812,6 +888,20 @@ bool build_flora_container(const FloraFile& file, const geometry::ClusterLodOpti
     }
   } else if (!solve_flora(file, mesh, motion, report, tree_report, error, &chain))
     return false;
+  // G230 (flora.md, "Atlases shared by a size class"): before the DAG, since a shared star's planes
+  // move to where the class's stand. The bake's look is taken here from the same materials the
+  // container is given below.
+  ChainLook chain_look;
+  Vector<SharedLevel> shared_atlases;
+  if (shares_atlases(file) && !chain.levels.empty()) {
+    geometry::ClusterFileData sampled;
+    append_species_materials(mesh, sampled);
+    apply_flora_materials(file, pack, sampled);
+    if (!fill_chain_look(mesh, sampled, false, hosts, chain_look, error)) return false;
+    if (!share_atlases(file, chain_look.look, motion, mesh, chain, shared_atlases, tree_report,
+                       error))
+      return false;
+  }
   // The impostor chain (impostor.h, flora.md "The impostor chain"): the leaves' primitive takes the
   // levels above its finest, every other primitive hands over to the whole-tree impostor where it
   // stands, and every level's view is baked from the finest geometry.
@@ -982,28 +1072,16 @@ bool build_flora_container(const FloraFile& file, const geometry::ClusterLodOpti
   out.cluster_material.reserve(part_of_cluster.size());
   for (const u32 part : part_of_cluster)
     out.cluster_material.push_back(part_material[part]);
-  for (const assets::Material& m : mesh.materials) {
-    geometry::ClusterFileMaterial material;
-    material.base_color = m.base_color;
-    material.metallic = m.metallic;
-    material.roughness = m.roughness;
-    material.base_color_image = m.base_color_image;
-    material.normal_image = m.normal_image;
-    material.metallic_roughness_image = geometry::encode_optional_image(m.metallic_roughness_image);
-    material.occlusion_image = geometry::encode_optional_image(m.occlusion_image);
-    material.emissive_image = geometry::encode_optional_image(m.emissive_image);
-    material.emissive = m.emissive;
-    material.normal_scale = m.normal_scale;
-    material.alpha = geometry::alpha_word_with_foliage(  // R164: the part's foliage optics
-        geometry::encode_alpha_word(m.alpha_mode, m.double_sided, m.alpha_cutoff), m.transmission,
-        m.normal_spread);
-    out.materials.push_back(material);
-    out.material_sampling.push_back(
-        geometry::encode_material_sampling(m.sampling, m.occlusion_strength));
-  }
+  append_species_materials(mesh, out);
   apply_flora_materials(file, pack, out);
   Vector<f32> coverage;
-  if (has_chain && !bake_chain(mesh, chain, out, coverage, error, hosts)) return false;
+  if (has_chain) {
+    if (!chain_look.filled &&
+        !fill_chain_look(mesh, out, out.generator_kind == "sward", hosts, chain_look, error))
+      return false;
+    if (!bake_chain(mesh, chain, chain_look.look, shared_atlases, out, coverage, error))
+      return false;
+  }
   // G248 (flora.md, "Grass sward (G90)"; texture.md, "An atlas of tiles"): a sward that asks for
   // its cards' coverage held tile by tile has its card atlas's colour built with the card tile as
   // the coverage tile, which moves that one record's options and key. Off, every record is the

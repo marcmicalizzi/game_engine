@@ -1130,7 +1130,7 @@ struct MeadowPlant @version(1) {
 /// A flora file, `<name>.flora.json`: the species and its parameters. A scene's mesh table names
 /// one as it names a glTF, and `engine-content flora` builds one into a container; either way the
 /// build is keyed by the chosen species' canonical parameters, materials and solver version.
-struct FloraFile @version(11) {
+struct FloraFile @version(12) @additive(12) {
   /// The species: "date_palm", "broadleaf", "conifer", "birch", "willow", "orchard", "ancient",
   /// "shrub", "fern", "tuft", "herb", "sward" or "roots" read their own parameter block. Named tree profiles
   /// in domain/geometry/flora_species.h read `tree`; the five named shrub profiles read `shrub_growth`.
@@ -1165,6 +1165,10 @@ struct FloraFile @version(11) {
   regeneration: Regeneration? @since(10)
   /// G167: a meadow's drift of herbs posed as a field; species must be meadow.
   meadow: MeadowPlant @since(11)
+  /// G230: the tree's baked card and far images are those of its species and crown's size class,
+  /// the same bytes in every tree of the class, wherever they stand for its leaves well enough;
+  /// off, its own. Only for a named tree profile (one that reads `tree`), without `regeneration`.
+  share_atlases: bool = false @since(12)
 }
 
 /// G137: a sward's growth form (Briske and Derner 1998: caespitose bunch grasses against
