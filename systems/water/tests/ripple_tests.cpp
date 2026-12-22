@@ -745,6 +745,75 @@ TEST_CASE("water ripples: the switch reaches the body's water and its surface fl
   }
 }
 
+// **The resolve's half of the switch** (scene.h, `water_material_spectrum`, the GPU scene's one
+// writer of a body's table into its material): the pool at 1.2 m/s read with the switch carries the
+// capillary bit on its material beside the spectrum bit, read without it the spectrum bit alone, and
+// both times the entries are the body's table byte for byte, the rest of the five entries cleared.
+// A pool with no wind has no table: nothing is written and the material keeps its flags. The block's
+// bytes are the whole of what the switch gives the resolve (no pipeline or specialization reads it:
+// the bit is tested at run time in `water_normal_of`), so this needs no device; whether the shader
+// honours the bit is the water page's device case at a near camera, not this one.
+TEST_CASE("water ripples: the switch reaches the resolve's material bit and its table's bytes") {
+  test::TempDir tmp("water-ripples-material");
+  const std::string breath = tmp.file("breath.json");
+  const std::string still = tmp.file("still.json");
+  REQUIRE(write_pool_scene(breath, 1.2));
+  REQUIRE(write_pool_scene(still, 0.0));
+  ScopedTunable ripples("renderer.water.ripples", "false");
+  const auto body_of = [](const std::string& path) {
+    SceneDesc desc;
+    std::string error;
+    REQUIRE_MESSAGE(read_scene_file(path, desc, error), error);
+    u32 body = ~0u;
+    for (u32 i = 0; i < desc.mesh_info.size(); ++i)
+      if (desc.mesh_info[i].water.has_value()) body = i;
+    REQUIRE(body != ~0u);
+    return *desc.mesh_info[body].water;
+  };
+  for (u32 pass = 0; pass < 2; ++pass) {
+    const bool on = pass == 1;
+    if (on) ripples.set("true");
+    const SceneWater water = body_of(breath);
+    REQUIRE(water.waves.size() == gfx::k_water_waves);
+    gfx::ResolveMaterial material{};
+    gfx::ResolveMaterial entries[gfx::k_water_wave_entries];
+    const u32 before = material.flags;
+    const bool wrote = water_material_spectrum(water, material, entries);
+    CHECK(wrote);
+    const bool spectrum = (material.flags & gfx::k_material_water_spectrum) != 0;
+    const bool capillary = (material.flags & gfx::k_material_water_capillary) != 0;
+    const u32 added = material.flags & ~before;
+    const u32 want = gfx::k_material_water_spectrum | (on ? gfx::k_material_water_capillary : 0u);
+    INFO(std::string(on ? "switch on" : "switch off"));
+    CHECK(spectrum);
+    CHECK(capillary == on);
+    CHECK(added == want);
+    gfx::WaterWave table[gfx::k_water_waves];
+    for (u32 w = 0; w < gfx::k_water_waves; ++w)
+      table[w] = water.waves[w];
+    CHECK(std::memcmp(static_cast<const void*>(entries), table, sizeof(table)) == 0);
+    // The rest of the five entries is what `set_water_spectrum` clears them to: default entries.
+    gfx::ResolveMaterial fresh[gfx::k_water_wave_entries];
+    for (gfx::ResolveMaterial& entry : fresh)
+      entry = gfx::ResolveMaterial{};
+    const auto* got = reinterpret_cast<const unsigned char*>(entries);
+    const auto* cleared = reinterpret_cast<const unsigned char*>(fresh);
+    u32 tail_differs = 0;
+    for (usize b = sizeof(table); b < sizeof(entries); ++b)
+      if (got[b] != cleared[b]) ++tail_differs;
+    CHECK(tail_differs == 0u);
+
+    const SceneWater calm = body_of(still);
+    gfx::ResolveMaterial untouched{};
+    untouched.flags = 0x5u;
+    gfx::ResolveMaterial calm_entries[gfx::k_water_wave_entries];
+    const bool calm_wrote = water_material_spectrum(calm, untouched, calm_entries);
+    CHECK(calm.waves.empty());
+    CHECK_FALSE(calm_wrote);
+    CHECK(untouched.flags == 0x5u);
+  }
+}
+
 #if ENGINE_WATER_TESTS_DUNES  // a sky in the scene, as the glass case above
 
 // **A varying wind over the onset draws the relation's bands at the load** (scene_water.cpp, the
