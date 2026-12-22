@@ -15,6 +15,7 @@
 
 #include <core/base/types.h>
 #include <core/containers/vector.h>
+#include <domain/water_state/fall_link.h>
 #include <domain/water_state/water_state.h>
 #include <systems/water_live/live_water.h>
 
@@ -174,6 +175,47 @@ class TiledArea {
   /// the step over the tick's length, and at a tick that is a multiple of `k_check_ticks` the
   /// reduction whose decisions are applied at tick + `k_check_ticks`.
   void tick(const TileTick& t);
+  /// The same tick in its two halves, for an area a fall joins to another (W255, live_fall.h):
+  /// begin_tick is everything before the step (the decisions, the events, the observers), and
+  /// finish_tick the step and the reduction. Between them the falls read which ends are awake and
+  /// land their water. tick() is the two in a row.
+  void begin_tick(const TileTick& t);
+  void finish_tick(const TileTick& t);
+
+  // ---- a fall's two ends (W255; live_fall.h joins them) ----
+
+  /// The area's own edge on `side` is a fall's lip, read tile by tile through lip_out_m3. Called
+  /// before the first tick. A tile's grid then has a wall at that side's halo end cells, so its sum
+  /// is its own cells' alone (W305's mend, water-tiles.md "Seams", for this side only); an area
+  /// with no lip builds the grids it built.
+  void expect_lip(u32 side);
+  /// Falls land in this area: makes the planes their water and momentum are laid in. Called before
+  /// the first tick; an area no fall lands in keeps none and steps the arithmetic it stepped.
+  void accept_feet();
+  /// Lands `foot` (its cells in the area's own index) in the coming finish_tick, a rate over
+  /// `tick_s`. Feet that share a cell must be landed in one order (tick_falls takes them by id). A
+  /// cell whose tile sleeps takes nothing: `asleep_share` says how much of a foot that is. False,
+  /// landing nothing, for what add_foot_momentum refuses or an area that accepts no feet.
+  bool land(const water_state::Foot& foot, f64 tick_s);
+  /// The share of `cells` whose tiles sleep, 0 to 1.
+  f64 asleep_share(std::span<const u32> cells) const noexcept;
+  /// Net out through the area's own edge on `side` by tile `tile` in the last finish_tick, m^3; 0
+  /// for a tile that slept or has no such edge.
+  f64 lip_out_m3(u32 tile, u32 side) const noexcept { return tiles_[tile].side_out_m3[side]; }
+  /// The baked answer's discharge out through that edge of the tile, m^3/s (in counts negative).
+  f64 baked_out_m3s(u32 tile, u32 side) const noexcept;
+  /// Whether the tile has cells on the area's own edge on `side`.
+  bool on_edge(u32 tile, u32 side) const noexcept { return neighbour(tile, side) < 0; }
+  /// The tile of the area's cell `cell` (y * nx + x).
+  u32 tile_of_cell(u32 cell) const noexcept { return tile_of(cell % nx_, cell / nx_); }
+  /// A need read at tick `tick` by something other than the reduction (a fall over a sleeping
+  /// foot): the tile wakes at tick + `k_check_ticks`, as the reduction's own needs do.
+  void need(u32 tile, u64 tick);
+  /// The tile does not retire at the next begin_tick, settled or not, whichever of several falls
+  /// asks: a hold lasts a tick, so a fall asks again each one (the policy that wakes a fall's two
+  /// ends together holds the foot while its lip is awake).
+  void hold_linked(u32 tile) noexcept { tiles_[tile].linked = true; }
+  const DomainDesc& desc() const noexcept { return desc_; }
 
   /// The awake tiles stepped by `duration_s` of state time, every sub-step one length for all.
   u64 advance(f64 duration_s);
@@ -206,6 +248,12 @@ class TiledArea {
     TileEdges edges;
     Vector<f64> bed, manning, source;  // the grid's inputs, halo included
     u32 gx0 = 0, gy0 = 0;              // the grid's corner in the area's cells (halo included)
+    // A fall's ends (W255): held awake by its link's policy; the feet's water and momentum, the
+    // grid's cells (empty in an area no fall lands in); and what crossed each of the area's own
+    // edges this tick.
+    bool linked = false;
+    Vector<f64> land, push_x, push_y;
+    f64 side_out_m3[4] = {};
   };
   struct Decision {
     u64 apply_at = 0;
@@ -224,6 +272,7 @@ class TiledArea {
   void load_grid(u32 tile);
   void check(const TileTick& t);
   f64 substep(f64 max_dt);
+  void load_feet();
 
   DomainDesc desc_;
   TileRanges ranges_;
@@ -241,6 +290,14 @@ class TiledArea {
   TileAccount account_;
   u32 pages_made_ = 0;
   u64 now_ = 0;  // the tick `tick` is at, which a wake records
+  // Falls (W255): the sides that are lips; the coming tick's feet over the area's cells (their
+  // water, m/s, and momentum, m^2/s^2), made by accept_feet; whether this tick lands any, and
+  // whether the last one did, so that its rates are taken out again.
+  bool lip_[4] = {};
+  bool feet_ = false;
+  bool landing_ = false;
+  bool landed_before_ = false;
+  Vector<f64> land_m_, land_x_, land_y_;
 };
 
 }  // namespace engine::water_live

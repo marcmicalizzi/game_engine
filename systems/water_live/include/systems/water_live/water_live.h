@@ -20,7 +20,8 @@
 //   [x] render passes     a frame step the host registers (ADR-0081): LiveWater::record
 //   [-] derived data      none
 //   [-] protocol methods  none
-//   [-] tunables          none: run-time parameters arrive in water_state::Config
+//   [x] tunables          water_live.fall.sleeping_end (W255, live_fall.h); the step's run-time
+//                         parameters arrive in water_state::Config
 //   [-] LOD policy        none: one grid at one resolution; the water's LOD is W173's design
 //   [x] determinism       k_determinism below: derived (ADR-0080 decision 11)
 //   [x] zero cost unused  nothing is allocated or recorded until a DeviceStep is created
@@ -69,7 +70,7 @@ struct StepParams {
   u64 state_out = 0;  // the same, written by the update
   u64 bed = 0;        // nx * ny floats, metres from the grid's datum
   u64 manning = 0;    // nx * ny floats
-  u64 source = 0;     // nx * ny floats, m/s
+  u64 source = 0;     // nx * ny floats, m/s; with k_flag_feet, the feet's three planes behind it
   u64 partials = 0;   // one WaterPartial per workgroup
   u64 ledger = 0;     // one WaterLedger
   u32 nx = 0;
@@ -100,6 +101,7 @@ inline constexpr u32 k_flag_manning = 16u;
 inline constexpr u32 k_flag_source = 32u;
 inline constexpr u32 k_flag_compensate = 64u;
 inline constexpr u32 k_flag_stored_faces = 128u;
+inline constexpr u32 k_flag_feet = 256u;  // falls land here: DeviceStep::accept_feet (W255)
 
 /// The state's planes on the card, each nx * ny floats: h, hu, hv, and the source's remainder
 /// (kept only with set_source's `compensate`). The ground's store, the carried quantities and the
@@ -172,6 +174,13 @@ struct Ledger {
 struct StepImports {
   gfx::RgBuffer state[2];
   gfx::RgBuffer bed;
+};
+
+/// Every buffer of a step as one graph imported it, for a recording made pass by pass
+/// (DeviceStep::import_buffers, W255).
+struct StepBuffers {
+  gfx::RgBuffer state[2];
+  gfx::RgBuffer bed, manning, source, partials, ledger, staging, faces_x, faces_y, ghosts;
 };
 
 /// One rectangle of water on a device: two copies of the state (each cell gathers from one and
@@ -259,6 +268,23 @@ class DeviceStep {
   StepImports record_ticks(gfx::RenderGraph& graph, std::span<const f32> lengths, u32 slots,
                            const gfx::BufferResource& readback, u64 readback_offset,
                            gfx::GpuTimer* timer, const char* zone);
+  // ---- a grid a fall joins to another (W255; device_fall.h records these) ----
+
+  /// Falls land in this grid: its source buffer is made again with three planes behind its own, the
+  /// water landing on each cell (m/s) and its momentum over the density along x and y (m^2/s^2),
+  /// all zero, and the step reads them. Called after create and before set_source; refused after.
+  /// A grid no fall lands in keeps one plane and the step it had.
+  bool accept_feet(std::string* error = nullptr);
+  bool accepts_feet() const noexcept { return (flags_ & k_flag_feet) != 0u; }
+  /// A recording pass by pass: the step's buffers, imported once a graph; one tick of `length_s`
+  /// in `slots` steps, as record_ticks records it; and the last step's sums folded into the ledger,
+  /// which leaves the state's bytes and the ledger's sums what they would have been.
+  StepBuffers import_buffers(gfx::RenderGraph& graph) const;
+  void record_tick(gfx::RenderGraph& graph, const StepBuffers& buffers, f32 length_s, u32 slots);
+  void record_flush(gfx::RenderGraph& graph, const StepBuffers& buffers);
+  const gfx::BufferResource& source_buffer() const noexcept { return source_; }
+  const gfx::BufferResource& ledger_buffer() const noexcept { return ledger_; }
+
   /// Imports the state's buffers into `graph` for a reader, recording nothing.
   StepImports import_for_reader(gfx::RenderGraph& graph) const;
   /// The copy that holds the state, as recorded so far; a host that records a step again after a

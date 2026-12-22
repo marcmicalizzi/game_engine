@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W255",
+  "reason": "W255, a fall as a link: water_state.md gains the foot's momentum with where it is exact and what a shallow floor loses, a run's own sum and the windows alone; water_live.md gains a fall's two ends (the four states, the policy, its cases) and the ring on the card (what is kept where, what a grid with no fall pays, one lip an edge)",
+  "date": "2026-12-21",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/water_live.md": 5179,
+    "page:docs/subsystems/water_state.md": 3626
+  }
+}

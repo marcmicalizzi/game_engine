@@ -258,6 +258,76 @@ With the tier baked, or in a build without the capability, the rule is not asked
 
 **A tile's body, and the switch for looking** (W335, W254's first stage, 2026-12-10): `TileBodies` (`tile_bodies.h`) matches the scene's grid bodies to a `TiledArea`'s tile squares (64 cells of the area's size, the corner on the world's grid, at the datum) and says at each tick which body draws, one for each awake tile and none other, with each body's bed and depths in its own cells. engine-view's `water_live.mixed.look` (off by default; ADR-0083 decision 6(b)) uses it to step a mixed area's first reach on the host and draw it by those bodies, with the channels running into the area left undrawn while it is on, so no water is drawn twice. Held by `tests/tile_bodies_tests.cpp`; the rule and what it lacks on [water-tile-bodies](../experiments/water-tile-bodies.md).
 
+## A fall's two ends
+
+(Roadmap W255, 2026-12-21; `live_fall.h`, the reference's form over two `TiledArea`s.) A fall
+joins one of an upper area's own edges, its lip, to cells of a lower area, its foot, through
+[water_state's link](water_state.md#a-fall-as-a-link). `tick_falls` takes a tick of every area and
+fall: every area's decisions (`begin_tick`), every fall's landing in ascending id, every area's step
+(`finish_tick`), every lip's sum. Which tiles are awake says what the ring takes and where its water
+goes, and nothing else:
+
+| lip | foot | the ring takes | what lands |
+|---|---|---|---|
+| asleep | asleep | nothing: both are the baked answer, and the link rests | — |
+| awake | asleep | the lip's live sum | is counted, less the baked discharge |
+| asleep | awake | the solved discharge | is the foot's cells' source and momentum |
+| awake | awake | the lip's live sum | the same |
+
+The first end to wake fills the ring with the solved discharge's water in the air; when both have
+slept for one delay of state time everything live has landed, and the link puts what is left down as
+the baked answer's (`rested_m3`). A lip over several tiles is their sum, a sleeping tile giving its
+share of the solved discharge; a foot half awake lands that half and counts the rest. A lip's side
+has walls at each tile's halo cells, so no crossing is counted by two tiles; an area with no lip
+builds the grids it built. The accounts are `LiveFallAccount`'s: what the ring was given is live plus
+solved, what landed is awake plus asleep.
+
+**The sleeping end's rule is a policy** (`water_state::SleepingEnd`; the tunable
+`water_live.fall.sleeping_end`, read by a host and handed to `tick_falls` as a value). The ring, its
+ledger and a save do not know it, and a case holds that. `seam_count`, the default: water landing on
+a sleeping foot is counted against the baked discharge, and the foot's tiles wake by need, read every
+30 ticks and applied 30 later as every other need is, when the change of discharge would send a long
+wave over the pool, |Δq| / √(g h), or the count spread over the foot's wet cells would stand, higher
+than the tiles' own bound (0.05 of the baked depth, 1 mm at least). `wake_both`: an end that wakes
+wakes the other in the same tick, and the foot stays while the lip is awake. `both_awake`: the lip's
+live water is carried only while both are awake; until then the ring takes the solved discharge, and
+the lip's difference is its own count (`lip_count_m3`).
+
+**Held by** `tests/live_fall_tests.cpp`, no device: each of the four ends with its accounts closed, a
+surge that wakes a foot no sooner than the fall's delay, a retirement drained within one delay, a
+save and a load, a world rate of 0, the three policies, and a lip cut by a tile line.
+
+**Not built.** The baked reaches of a channel split at a lip are not yet joined into a
+`LiveFallDesc` (W254, when a host steps more than one place).
+
+## The ring on the card
+
+(W255, 2026-12-21; `device_fall.h`, `shaders/water_fall.slang`.) The same link between two
+`DeviceStep`s in single precision, with no read-back: the lip's sum stays on the card, so the ring's
+water and momentum do too, and the host keeps the windows (`water_state::FallWindows`), which depend
+on the ticks' lengths alone. `FallRecorder::record` adds, a tick: each fall's release, in ascending
+id; the awake grids' steps; the upper grid's last sums folded into its ledger; each push, the ledger's
+pair for the lip's edge less what it was; and the foot's cells back to zero. Each is one thread, so
+each sum has one order. Both ends asleep and the ring drained, nothing is recorded.
+
+**What it costs a grid with no fall is nothing.** The feet's three planes (the landing water's rate
+and its momentum along x and y) stand behind the source's own, made only by
+`DeviceStep::accept_feet`, which sets `k_flag_feet`, bit 256 of `StepParams::flags`; without it the
+source is one plane and the step is the arithmetic it was. `StepParams` keeps its 128 bytes and
+`WaterLedger` its 72. A grid that does accept feet reads its three planes at every step of its own,
+landing or not: three loads and five operations a cell. Falls whose ends all sleep cost a frame
+nothing on the card once their rings have drained: no buffer is imported and no pass is recorded.
+
+**One lip an edge.** The card keeps one sum an edge, so of an edge's runs one alone may be other than
+a wall; an edge with two is refused, where the reference reads each run's own sum. Water that landed
+a tick late (a tick longer than the delay) is not counted apart on the card.
+
+**Held by** `tests/device_fall_tests.cpp`: the ring's sums, both grids' ledgers and their depths
+against the reference within S × 2⁻²³ of the water involved, as the step's other cases are, over both
+ends awake and over the four states in turn, and over a pool with a source and a sink of its own
+(the landing water is a term apart after them, in the reference's order); the GPU time of a tick
+with and without one link is reported. By how much the two agree is written here at the first run.
+
 ## Capability contract (ADR-0027)
 
 This is a capability: it was added without editing `core/`, `foundation/`, the render graph,
@@ -271,7 +341,7 @@ the scheduler, or another capability, and it can be removed from the build the s
 | Render-graph passes | a frame step (`SceneRenderer::add_frame_step`, registered by the host): `LiveWater::record` adds each armed tick's passes at the top of the frame's graph; `DeviceStep::record` still serves a caller's own graph | W191, 2026-11-27: only for a scene with a live domain |
 | Content-build derived step | none | nothing is precomputed |
 | Protocol methods | none | not needed |
-| Tunables | none | run-time parameters arrive in `water_state::Config` and `StepOptions` |
+| Tunables | `water_live.fall.sleeping_end` (`seam_count`, `wake_both`, `both_awake`) | W255: "A fall's two ends"; the step's run-time parameters arrive in `water_state::Config` and `StepOptions` |
 | LOD policy | none | one grid at one resolution; the water's LOD is W173's design |
 | Determinism | `water_live::k_determinism` = `derived` | ADR-0080 decision 11: the card's state is `derived` until measurement shows the same bytes across devices, and nothing `hashed` reads it. The same bytes twice on one device (a case) is not that; across devices it could be only with `Ops::fixed`, whose open questions the experiment page lists, and it is not yet: the fixed form differs across two cards too ("Two cards", above) |
 | Zero cost when unused | nothing is allocated, compiled into a pipeline or recorded until a `DeviceStep` is created | plan 11 §11.10's first mechanism |

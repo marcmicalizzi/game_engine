@@ -33,7 +33,7 @@ struct WaterStepParams {
   uint64_t state_out;  // the same, written by update_main
   uint64_t bed;        // nx * ny floats, metres from the grid's own datum
   uint64_t manning;    // nx * ny floats, or unused (flags)
-  uint64_t source;     // nx * ny floats, m/s, or unused (flags)
+  uint64_t source;     // nx * ny floats, m/s, or unused (flags); k_flag_feet: three planes behind it
   uint64_t partials;   // one WaterPartial per workgroup of update_main / prime_main
   uint64_t ledger;     // one WaterLedger
   uint nx;
@@ -63,6 +63,10 @@ static const uint k_flag_compensate = 64u;
 // The faces' fluxes computed once each by faces_x_main and faces_y_main and read by update_main,
 // in place of each cell computing its own four (the two forms must give the same bytes).
 static const uint k_flag_stored_faces = 128u;
+// Falls land in this grid (W255; shaders/water_fall.slang): the source's buffer has three planes
+// more, the water landing on each cell, m/s, and its momentum over the density, m^2/s^2 along x and
+// y. A grid no fall lands in has neither the bit nor the planes and steps what it stepped.
+static const uint k_flag_feet = 256u;
 
 // What crosses the edges is kept one sum an edge (W228), in this order: west, east, south, north
 // (the order of the kinds' nibbles in `edges`), so no edge's share is lost in another's.
@@ -1074,6 +1078,24 @@ void update_main(uint3 id : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint3 l
         precise float r = cell_source - v;
         cell_source = r;
       }
+    }
+    if ((flags & k_flag_feet) != 0u) {
+      // What falls land here: their water after the pool's own source and apart from it, then its
+      // momentum, before the ground takes any: the reference's order (update_rows,
+      // Inputs::landing_m_per_s; water_state.md, "The foot's momentum").
+      float* feet = (float*)g_step.source;
+      precise float fallen = feet[cells + i] * dt;
+      precise float h2 = h + fallen;
+      h = h2;
+      precise float v = fallen * area;
+      precise float r = cell_source + v;
+      cell_source = r;
+      precise float px = feet[2u * cells + i] * dt;
+      precise float py = feet[3u * cells + i] * dt;
+      precise float hu2 = hu + px;
+      precise float hv2 = hv + py;
+      hu = hu2;
+      hv = hv2;
     }
     if (h >= g_step.dry_depth_m) {
       if ((flags & k_flag_manning) != 0u) {

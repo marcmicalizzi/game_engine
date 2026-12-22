@@ -15,12 +15,14 @@ engine_capability_requires(water_live water_state)
 # The step's shader (shaders/water_step.slang), six entries in one module. `-fp-mode precise` is
 # what puts SPIR-V's NoContraction on every float operation: Slang 2026.17's `precise` alone, with
 # -emit-spirv-directly, emits none (docs/experiments/water-step-on-the-card.md, "Contraction").
-engine_shaders(NAME water_live SOURCES shaders/water_step.slang FLAGS -fp-mode precise)
+# shaders/water_fall.slang is a fall's ring beside the step (W255), under the same flag.
+engine_shaders(NAME water_live SOURCES shaders/water_step.slang shaders/water_fall.slang
+  FLAGS -fp-mode precise)
 
 engine_module(NAME water_live LAYER systems OPTIONAL
-  DEPS base containers math gfx sim schemas water_state
+  DEPS base containers math gfx sim schemas tunables water_state
   SOURCES src/water_live.cpp src/live_water.cpp src/mixed_area.cpp src/tiles.cpp
-    src/tile_bodies.cpp)
+    src/tile_bodies.cpp src/live_fall.cpp src/device_fall.cpp)
 if(TARGET engine_water_live AND TARGET engine_shaders_water_live)
   target_link_libraries(engine_water_live PRIVATE engine_shaders_water_live)
 endif()
@@ -37,13 +39,14 @@ engine_module_tests(NAME water_live
     tests/tiles_steady_tests.cpp tests/live_water_trial_tests.cpp
     tests/live_water_trial_device_tests.cpp tests/edge_run_values_device_tests.cpp
     tests/wet_cells_tests.cpp tests/live_region_fill_tests.cpp tests/wet_piece_tests.cpp
+    tests/live_fall_tests.cpp tests/device_fall_tests.cpp
   # scene_gen: the drawn front's measurement (W250, tests/live_front.h) makes the hollow's ground
   # from its ridges and basins, the waves' own arithmetic.
   DEPS scene_gen
   DEVICE_FILES water_live_device_tests.cpp live_water_device_tests.cpp live_front_device_tests.cpp
     water_live_edge_device_tests.cpp riser_device_tests.cpp mixed_area_device_tests.cpp
     edge_runs_device_tests.cpp mixed_area_live_tests.cpp live_water_trial_device_tests.cpp
-    edge_run_values_device_tests.cpp still_pool_settled_tests.cpp)
+    edge_run_values_device_tests.cpp still_pool_settled_tests.cpp device_fall_tests.cpp)
 # The SPIR-V case reads the embedded module, and the device cases hold it to the reference.
 if(TARGET engine_water_live_tests AND TARGET engine_shaders_water_live)
   target_link_libraries(engine_water_live_tests PRIVATE engine_shaders_water_live)

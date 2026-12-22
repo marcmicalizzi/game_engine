@@ -290,6 +290,7 @@ Solver::Solver(const Config& config) : config_(config) {
   edge_run_.resize(edge_cells, 0u);
   run_flux_cells_.resize(listed, 0u);
   run_conveyance_.resize(listed, 0.0);
+  run_out_.resize(listed, 0.0);
   for (u32 e = 0, base = 0, first = 0; e < k_edge_count; ++e) {
     const u32 count = e < 2 ? ny : nx;
     const std::span<const EdgeRun> runs = config_.edge_runs[e];
@@ -314,6 +315,9 @@ bool Solver::inputs_fit(const Inputs& in) const noexcept {
   if (cells_ == 0) return false;
   if (in.bed_m.size() != cells_) return false;
   if (!fits(in.manning) || !fits(in.source_m_per_s)) return false;
+  if (!fits(in.landing_m_per_s) || !fits(in.momentum_source_x_m2_per_s2) ||
+      !fits(in.momentum_source_y_m2_per_s2))
+    return false;
   const bool k = !in.ground_conductivity_m_per_s.empty();
   const bool s = !in.ground_suction_m.empty();
   const bool c = !in.ground_capacity_m.empty();
@@ -706,6 +710,11 @@ void Solver::update_rows(const Inputs& in, f64 dt, u32 begin, u32 end) noexcept 
   const f64* bed = in.bed_m.data();
   const f64* manning = in.manning.empty() ? nullptr : in.manning.data();
   const f64* source = in.source_m_per_s.empty() ? nullptr : in.source_m_per_s.data();
+  const f64* landing = in.landing_m_per_s.empty() ? nullptr : in.landing_m_per_s.data();
+  const f64* push_x =
+      in.momentum_source_x_m2_per_s2.empty() ? nullptr : in.momentum_source_x_m2_per_s2.data();
+  const f64* push_y =
+      in.momentum_source_y_m2_per_s2.empty() ? nullptr : in.momentum_source_y_m2_per_s2.data();
   const f64* ground_k =
       in.ground_conductivity_m_per_s.empty() ? nullptr : in.ground_conductivity_m_per_s.data();
   const f64* ground_s = in.ground_suction_m.data();
@@ -802,6 +811,16 @@ void Solver::update_rows(const Inputs& in, f64 dt, u32 begin, u32 end) noexcept 
           sums.source -= taken * area;
         }
       }
+      // A fall's landing water (W255) after the pool's own source, in the card's order, then the
+      // horizontal momentum it brings, before the friction; a cell left dry loses that with the
+      // rest of its momenta below.
+      if (landing != nullptr) {
+        const f64 fallen = landing[i] * dt;
+        h += fallen;
+        sums.source += fallen * area;
+      }
+      if (push_x != nullptr) hu += push_x[i] * dt;
+      if (push_y != nullptr) hv += push_y[i] * dt;
       if (ground_k != nullptr && h > 0.0) {
         // Green and Ampt's rate f = K (1 + psi dtheta / F) integrated implicitly over the step:
         // F' = F + dt K (1 + s / F') has the positive root below, finite from F = 0 on; the take is
@@ -900,6 +919,50 @@ void Solver::update_rows(const Inputs& in, f64 dt, u32 begin, u32 end) noexcept 
   }
 }
 
+void Solver::reset_ledger() noexcept {
+  ledger_ = {};
+  for (f64& out : run_out_)
+    out = 0.0;
+}
+
+// What each run of a listed side let out over the step (W255), from the face fluxes the update has
+// just read and in its terms. An x side's cells enter one at a time and a y side's as the step's
+// sum, which is how the ledger takes a side's own (a row's sums, the rows in order), so a side
+// listed as one run holds the ledger's bytes.
+void Solver::add_run_sums(f64 dt) noexcept {
+  const u32 nx = config_.nx;
+  const u32 ny = config_.ny;
+  const f64 edge_volume = dt * config_.cell_m;
+  for (u32 e = 0; e < k_edge_count; ++e) {
+    const std::span<const EdgeRun> runs = config_.edge_runs[e];
+    const bool x_side = e < 2;
+    const bool low_side = e == 0 || e == 2;
+    u32 k = 0;
+    for (usize r = 0; r < runs.size(); ++r) {
+      const u32 end = k + runs[r].cells;
+      if (runs[r].kind == Edge::closed) {
+        k = end;
+        continue;
+      }
+      f64& out = run_out_[run_first_[e] + static_cast<u32>(r)];
+      f64 along = 0.0;
+      for (; k < end; ++k) {
+        const f64 flux = e == 0   ? fx_h_[k * (nx + 1)]
+                         : e == 1 ? fx_h_[k * (nx + 1) + nx]
+                         : e == 2 ? fy_h_[k]
+                                  : fy_h_[ny * nx + k];
+        const f64 crossed = flux * edge_volume;
+        const f64 outward = low_side ? -crossed : crossed;
+        if (x_side)
+          out += outward;
+        else
+          along += outward;
+      }
+      if (!x_side) out += along;
+    }
+  }
+}
+
 f64 Solver::step(const Inputs& in, f64 max_dt, jobs::JobSystem* jobs) {
   if (!inputs_fit(in) || !(max_dt > 0.0)) return 0.0;
   // The cells' fastest speeds (which also fills the velocities the faces read), then the baked
@@ -937,6 +1000,7 @@ f64 Solver::step(const Inputs& in, f64 max_dt, jobs::JobSystem* jobs) {
       to.open_edge_out += from.open_edge_out;
     }
   }
+  add_run_sums(dt);
   ledger_.time_s += dt;
   ledger_.steps += 1;
   return dt;

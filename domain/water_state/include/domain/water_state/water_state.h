@@ -190,6 +190,16 @@ struct Inputs {
   /// given the same value.
   std::array<std::span<const f64>, k_edge_count> edge_run_discharge_m3_per_s{};
   std::array<std::span<const f64>, k_edge_count> edge_run_level_m{};
+  /// A fall's landing water (W255; docs/subsystems/water_state.md, "The foot's momentum"): water
+  /// added per area a second, m/s, not negative, beside `source_m_per_s` and after it, a term of
+  /// its own as on the card (water_step.slang), so a sink under a fall takes from the pool and not
+  /// from what is landing. The ledger's source counts both. Empty: none.
+  std::span<const f64> landing_m_per_s;
+  /// Horizontal momentum added per area a second, over the water's density, m^2/s^2, along x and
+  /// along y: what the landing water brings. Added after it, before the ground's take and the
+  /// friction; a cell left dry keeps none. Empty: none, and the step's arithmetic is what it was.
+  std::span<const f64> momentum_source_x_m2_per_s2;
+  std::span<const f64> momentum_source_y_m2_per_s2;
 };
 
 /// The water's account since construction or reset_ledger(), in cubic metres, summed in a fixed
@@ -265,7 +275,15 @@ class Solver {
   std::span<const f64> dissipation() const noexcept { return {dissipation_.data(), cells_}; }
 
   const Ledger& ledger() const noexcept { return ledger_; }
-  void reset_ledger() noexcept { ledger_ = {}; }
+  void reset_ledger() noexcept;
+  /// Net out through each run of a side that has a list (Config::edge_runs), m^3 since the ledger's
+  /// start (in counts negative), one value a run in the list's order; empty for a side with none,
+  /// whose sum is the ledger's edge_out_m3. A lip that is one run of a side reads its own water
+  /// here (W255; docs/subsystems/water_state.md, "A lip that is one run of a side"). A side listed
+  /// as one run of all its cells sums to the bytes of its edge_out_m3; a wall's run stays 0.
+  std::span<const f64> edge_run_out_m3(u32 edge) const noexcept {
+    return {run_out_.data() + run_first_[edge], config_.edge_runs[edge].size()};
+  }
 
   /// The step the stability limit allows for the current state, seconds (infinite when no cell
   /// holds water). Reads the state only, so a step through a flux, stage or critical edge may be
@@ -331,6 +349,7 @@ class Solver {
   void x_face_rows(const Inputs& in, u32 begin, u32 end) noexcept;
   void y_face_rows(const Inputs& in, u32 begin, u32 end) noexcept;
   void update_rows(const Inputs& in, f64 dt, u32 begin, u32 end) noexcept;
+  void add_run_sums(f64 dt) noexcept;
 
   Config config_{};
   u32 cells_ = 0;
@@ -374,6 +393,7 @@ class Solver {
   std::array<u32, k_edge_count> run_first_{};
   Vector<u32> run_flux_cells_;
   Vector<f64> run_conveyance_;
+  Vector<f64> run_out_;  // net out through each run since the ledger's start, m^3 (W255)
 };
 
 }  // namespace engine::water_state
