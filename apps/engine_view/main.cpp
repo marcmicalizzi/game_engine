@@ -985,9 +985,7 @@ void note_game_graphics(const gfx::Device& device, const renderer::ResolvedSetti
   s.width = width;
   s.height = height;
   s.ray_tracing = resolved.rt_chain ? 1u : 0u;
-  copy(s.white, gfx::display_white_name(resolved.white));
-  s.white_degree = resolved.white_degree;
-  s.white_movable = resolved.white_by_scene ? 1u : 0u;  // R400: the run's own white is not a game's
+  view::GameRunner::say_white(resolved, s);  // R400
   const gfx::DeviceFeatures& f = device.features();
   const bool rays = f.ray_query && f.acceleration_structure;
   const auto reason = [&](const char* text) {
@@ -1121,10 +1119,7 @@ const renderer::OverlayDrawData* game_hud_overlay(renderer::SceneRenderer& rende
   g_game->set_graphics_size(renderer.width(), renderer.height());
   g_game->set_graphics_display(gfx::display_encoding_name(renderer.display()),
                                renderer.display() != gfx::DisplayEncoding::Sdr);
-  // The scene's white as the game's last tick left it (R400), for the frame about to be submitted.
-  gfx::DisplayWhite white = gfx::DisplayWhite::Off;
-  f32 degree = 1.0f;
-  if (g_game->moved_white(white, degree)) (void)renderer.move_white(white, degree);
+  g_game->hand_white(renderer);  // as the last tick left it, for the frame about to be submitted
   if (g_hud == nullptr || !g_hud->valid()) return nullptr;
   static bool said = false;
   std::string error;

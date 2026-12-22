@@ -328,7 +328,9 @@ struct GraphicsState {
   char tier[24] = {};     // the device's verdict: "raster", "rt", "rt-cluster"
   char reasons[4][96] = {};
   // ---- ABI 14 (R400) ----
-  char white[24] = {};      // the white balance: "off", "sky", "d50", "d55", "d65", "a"
+  // The white balance: the colour of the light a white card is taken to be lit by. Not HDR's paper
+  // white, which is a brightness and no field here.
+  char white[24] = {};      // "off", "sky", "d50", "d55", "d65", "a"
   f32 white_degree = 1.0f;  // how far it goes, [0, 1]
   u32 white_movable = 0;    // 1: a request moves it: the scene named a white, the run did not
 };

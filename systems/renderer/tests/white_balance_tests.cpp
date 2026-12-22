@@ -446,6 +446,10 @@ TEST_CASE("white balance: a scene naming no white draws off's bytes, and one nam
     Rig rig;
     REQUIRE_MESSAGE(rig.build(gpu.device, desc, true), rig.error);
     CHECK(rig.renderer.frame_pass_count() == passes);
+    // Where the scene named none or the run named its own, `off` included, a game's move is refused
+    // and the picture below is the one it would have been.
+    if (!rig.resolved.white_by_scene)
+      CHECK_FALSE(rig.renderer.move_white(gfx::DisplayWhite::A, 0.5f));
     REQUIRE_MESSAGE(capture(rig, frame, out), rig.error);
     REQUIRE(out.color.size() > 0);
   };

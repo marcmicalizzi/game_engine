@@ -77,9 +77,11 @@ if(TARGET engine_game_walk_poc AND TARGET engine_engine_view_tests)
   # run with every answer, held against the frames' records (apps/engine_view/tests/wind_view_tests.cpp).
   engine_game_module(NAME walk_poc_wind OUTPUT_DIRECTORY "${_tests}" SOURCES wind_probe.cpp)
   # And walk_poc_white for ABI 14's white (roadmap R400; apps.md "The scene's white, moved by a
-  # game"): stateless, it reads the white and asks to move it on fixed ticks and ends the run with
-  # every answer, held with no device (apps/engine_view/tests/game_runner_tests.cpp).
-  engine_game_module(NAME walk_poc_white OUTPUT_DIRECTORY "${_tests}" SOURCES white_probe.cpp)
+  # game"): it reads the white and asks to move it on fixed ticks and ends the run with every answer,
+  # held with no device (apps/engine_view/tests/game_runner_tests.cpp). Its state is its tick, so the
+  # case can start a new run.
+  engine_game_module(NAME walk_poc_white OUTPUT_DIRECTORY "${_tests}"
+    SOURCES white_probe.cpp SCHEMAS white_probe.schema)
   add_dependencies(engine_engine_view_tests engine_game_walk_poc_white)
   add_dependencies(engine_engine_view_tests engine_game_walk_poc_world)
   add_dependencies(engine_engine_view_tests engine_game_walk_poc_wind)

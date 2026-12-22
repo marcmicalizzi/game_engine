@@ -6,19 +6,19 @@
 // asks what the host must refuse (a white it does not have, a degree past 1, a NaN degree); at 3 it
 // asks for CIE A at half; at 4 it reads the white back; at 5 it asks for a white and the cascaded
 // maps in one request; at 6 it asks for "off"; at 7 it reads again and ends the run with every
-// answer. A fixture: it keeps no state (a reload starts it again).
+// answer. Its state is the tick it is at (white_probe.schema), so a new run asks it all again.
 
-#include <foundation/hotload/module_abi.h>
+#include <foundation/hotload/module_state.h>
 
 #include <cstdio>
 #include <limits>
+#include <schemas/white_probe.h>
 
 using namespace engine;
 using namespace engine::hotload;
+using WhiteProbe = walk_poc::WhiteProbe;
 
 namespace {
-
-u32 g_ticks = 0;
 
 // The answer, built in a fixed buffer: a module allocates nothing on a tick.
 char g_json[2048];
@@ -52,26 +52,23 @@ void ask(ModuleContext* context, const char* name, const char* white, f32 degree
   put(line);
 }
 
-i32 on_load(ModuleContext*) {
-  g_ticks = 0;
-  g_at = 0;
-  put("{");
-  return 0;
-}
-
 void game_tick(ModuleContext* context, View, f32) {
-  ++g_ticks;
-  if (g_ticks == 1) read(context, "start");
-  if (g_ticks == 2) {
+  const u32 tick = ++state<WhiteProbe>(context).ticks;
+  if (tick == 1) {
+    g_at = 0;
+    put("{");
+    read(context, "start");
+  }
+  if (tick == 2) {
     ask(context, "unknown", "tungsten", 1.0f);
     ask(context, "past_one", "a", 1.5f);
     ask(context, "not_a_number", "a", std::numeric_limits<f32>::quiet_NaN());
   }
-  if (g_ticks == 3) ask(context, "half", "a", 0.5f);
-  if (g_ticks == 4) read(context, "after_half");
-  if (g_ticks == 5) ask(context, "with_shadows", "d50", 1.0f, "csm");
-  if (g_ticks == 6) ask(context, "off", "off", 1.0f);
-  if (g_ticks == 7) {
+  if (tick == 3) ask(context, "half", "a", 0.5f);
+  if (tick == 4) read(context, "after_half");
+  if (tick == 5) ask(context, "with_shadows", "d50", 1.0f, "csm");
+  if (tick == 6) ask(context, "off", "off", 1.0f);
+  if (tick == 7) {
     read(context, "after_off");
     put("}");
     context->api->end_run(context->api->host, g_json, g_at);
@@ -90,8 +87,7 @@ ENGINE_HOTLOAD_DESCRIBE(api, out) {
   out->name = "walk_poc_white";
   out->exports = exports;
   out->export_count = static_cast<u32>(sizeof(exports) / sizeof(exports[0]));
-  out->on_load = &on_load;
-  out->state_type = nullptr;
-  out->type_info_size = 0;
+  out->on_load = nullptr;
+  describe_state<WhiteProbe>(out);
   return 0;
 }

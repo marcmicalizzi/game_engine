@@ -12,9 +12,13 @@
 
 #include <core/json/json.h>
 #include <core/platform/process.h>
+#include <domain/gfx/device.h>
 #include <domain/gfx/display.h>
 #include <foundation/input/input.h>
 #include <foundation/io/vfs.h>
+#include <foundation/tunables/tunables.h>
+#include <systems/renderer/scene.h>
+#include <systems/renderer/settings.h>
 
 #include <doctest/doctest.h>
 #include <test_paths.h>
@@ -977,7 +981,6 @@ TEST_CASE("game runner: render diagnostics do not advance simulation") {
   CHECK(runner.ticks() == 0);
 }
 
-#if defined(WALK_POC_WHITE_PATH)
 TEST_CASE("game runner: a module moves the scene's white, and only where the scene named one") {
   // R400 (apps.md, "The scene's white, moved by a game"): walk_poc_white asks on fixed ticks
   // (game/walk_poc/white_probe.cpp), and what the host hands the renderer each frame is read here
@@ -1046,6 +1049,15 @@ TEST_CASE("game runner: a module moves the scene's white, and only where the sce
     CHECK(g->find("white_movable")->as_bool());
     CHECK(number_of(g->find("white_requests")) == 3.0);
     CHECK(number_of(g->find("refused_requests")) == 1.0);  // the unknown name
+    // A new run is the scene's white again, not the last run's `off`, and the module reads it.
+    REQUIRE(runner.new_run());
+    REQUIRE(runner.moved_white(white, degree));
+    CHECK(white == gfx::DisplayWhite::D65);
+    CHECK(degree == 0.75f);
+    walk(runner, tick, 7);
+    REQUIRE(runner.ended());
+    CHECK(text(runner.result(), "start", "white") == "d65");
+    CHECK(number(runner.result(), "start", "degree") == 0.75);
   }
   // A scene that names no white, or a run that names its own: nothing to hand the renderer, every
   // white refused as unsupported, and the maps asked for beside one not recorded either.
@@ -1071,6 +1083,47 @@ TEST_CASE("game runner: a module moves the scene's white, and only where the sce
     CHECK(text(r, "after_off", "white") == "off");
   }
 }
-#endif  // WALK_POC_WHITE_PATH
+
+TEST_CASE("game runner: who named the white decides whether a game may move it") {
+  // R400 (renderer.md, "White balance", the table): what `graphics_state` says of the white for
+  // each pair of the run's word and the scene's, through the settings the session resolves. No
+  // module and no device; the refusal itself is the case above's.
+  tunables::Tunable* const run = tunables::find("renderer.display.white");
+  REQUIRE(run != nullptr);
+  std::string before;
+  run->append_value(before);
+  const auto said = [&](const char* word, scene::SkyWhite named) {
+    CHECK(run->set_from_text(word));
+    renderer::SceneData data;
+    data.sky = scene::Sky{};
+    data.sky->white = named;
+    data.sky->white_degree = 0.5f;
+    renderer::RenderSettings settings;
+    settings.raster = renderer::RasterMode::Vertex;
+    renderer::ResolvedSettings resolved;
+    renderer::resolve_settings(settings, gfx::DeviceFeatures{}, &data, resolved);
+    hotload::GraphicsState out;
+    view::GameRunner::say_white(resolved, out);
+    return out;
+  };
+  const hotload::GraphicsState neither = said("scene", scene::SkyWhite::None);
+  const hotload::GraphicsState by_scene = said("scene", scene::SkyWhite::D55);
+  const hotload::GraphicsState silenced = said("off", scene::SkyWhite::D55);
+  const hotload::GraphicsState by_run = said("a", scene::SkyWhite::D55);
+  const hotload::GraphicsState by_run_alone = said("a", scene::SkyWhite::None);
+  CHECK(run->set_from_text(before));
+  CHECK(std::string_view(neither.white) == "off");
+  CHECK(neither.white_movable == 0);
+  CHECK(std::string_view(by_scene.white) == "d55");
+  CHECK(by_scene.white_degree == 0.5f);
+  CHECK(by_scene.white_movable == 1);
+  CHECK(std::string_view(silenced.white) == "off");
+  CHECK(silenced.white_movable == 0);
+  CHECK(std::string_view(by_run.white) == "a");
+  CHECK(by_run.white_degree == 1.0f);  // the run's degree, not the scene's half
+  CHECK(by_run.white_movable == 0);
+  CHECK(std::string_view(by_run_alone.white) == "a");
+  CHECK(by_run_alone.white_movable == 0);
+}
 
 #endif

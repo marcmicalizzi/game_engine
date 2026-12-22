@@ -343,6 +343,10 @@ TEST_CASE("sky scene: a scene's white is read, and a degree out of its range ref
     CHECK_FALSE(read_scene_file(bad, desc, error));
     CHECK(error.find("sky.white_degree must be within [0, 1]") != std::string::npos);
   }
+  // A white the schema has not is refused, not read as none.
+  const std::string unknown = tmp.file("unknown.json");
+  REQUIRE(write_text(unknown, scene_with(R"(,"sky":{"white":"Tungsten"})")));
+  CHECK_FALSE(read_scene_file(unknown, desc, error));
 }
 
 TEST_CASE("sky scene: a sky by place and civil time is read, and a mixed one refused") {

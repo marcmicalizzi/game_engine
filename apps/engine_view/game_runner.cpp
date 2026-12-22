@@ -11,6 +11,8 @@
 #include <foundation/image/decode.h>
 #include <foundation/io/vfs.h>
 #include <systems/renderer/clocks.h>
+#include <systems/renderer/scene_renderer.h>
+#include <systems/renderer/settings.h>
 
 #include <algorithm>
 #include <cmath>
@@ -1599,6 +1601,19 @@ bool GameRunner::moved_white(gfx::DisplayWhite& white, f32& degree) const noexce
   white = g.white;
   degree = g.graphics.white_degree;
   return true;
+}
+
+void GameRunner::say_white(const renderer::ResolvedSettings& resolved,
+                           hotload::GraphicsState& state) noexcept {
+  copy_text(state.white, sizeof(state.white), gfx::display_white_name(resolved.white));
+  state.white_degree = resolved.white_degree;
+  state.white_movable = resolved.white_by_scene ? 1u : 0u;  // the run's own white is not a game's
+}
+
+void GameRunner::hand_white(renderer::SceneRenderer& renderer) const noexcept {
+  gfx::DisplayWhite white = gfx::DisplayWhite::Off;
+  f32 degree = 1.0f;
+  if (moved_white(white, degree)) (void)renderer.move_white(white, degree);
 }
 
 u32 GameRunner::graphics_requests() const noexcept { return impl_->requests; }
