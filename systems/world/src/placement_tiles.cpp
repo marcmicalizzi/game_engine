@@ -691,9 +691,6 @@ bool PlacementTiles::generate(TileCoord tile, u8 ring, u32 entries, bool for_que
       // (renderer.md, "Streamed trees sway").
       if (entry.source->motion_key_base != renderer::k_motion_key_load && p.id != 0)
         instance.motion_key = entry.source->motion_key_base + (p.id - 1);
-      // Its instance's tint, by the same id (R261): only a tinted scene's `authored` entry has any.
-      if (p.id != 0 && p.id <= entry.source->tints.size())
-        instance.tint = entry.source->tints[p.id - 1];
       // What it was picked from, kept beside it (G202): a drawn one's source mesh, or the whole of
       // one its ring draws as nothing, so a ring change of forms alone rewrites it in place.
       if (form != renderer::k_no_ring_form) {

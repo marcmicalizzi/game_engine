@@ -338,11 +338,11 @@ TEST_CASE("far forest: a tinted instance keeps its tint in its far tile, and no 
   desc.load_jobs = 1;
   desc.authored.far_forest = true;
   REQUIRE(desc.authored_count > 0);
-  SceneInstance& oak = desc.instances[desc.authored_first];
+  const SceneInstance& oak = desc.instances[desc.authored_first];
   REQUIRE(oak.mesh == 0);
-  oak.tint = gfx::pack_instance_tint(Vec3{1.0f, 0.5f, 0.25f});
-  desc.tinted = true;
-  const Vec3 factor = gfx::unpack_instance_tint(oak.tint);
+  const u32 code = gfx::pack_instance_tint(Vec3{1.0f, 0.5f, 0.25f});
+  desc.tints.push_back(InstanceTint{desc.authored_first, code});
+  const Vec3 factor = gfx::unpack_instance_tint(code);
   const u64 home = far_tile_key(
       static_cast<i32>(std::floor((oak.origin.x + static_cast<f64>(oak.transform.position.x)) /
                                   32.0)),

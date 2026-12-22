@@ -139,14 +139,20 @@ struct SceneInstance {
   // (version 5), the first of its body's `parts` boxes (W220). Two bytes in what was the struct's
   // tail padding.
   u16 collider = 0;
-  // **Its tint** (R261; renderer.md, "An instance's tint"): a linear factor on its material's base
-  // colour factor, as the code the record carries (`gfx::pack_instance_tint`), 0 for none. A scene
-  // whose instances have one says so (`SceneDesc::tinted`); an instance that carries a `handoff`
-  // takes none (`check_instance_tint`).
-  u32 tint = 0;
 };
 
 inline constexpr u32 k_motion_key_load = ~0u;
+
+// **One instance's tint** (R261; renderer.md, "An instance's tint"): a linear factor on its
+// material's base colour factor, as the code its record carries (`gfx::pack_instance_tint`). Kept
+// in a list beside the instances and not in `SceneInstance`, so an instance with none costs
+// nothing. A list is sorted by `instance`, an entry an instance at most.
+struct InstanceTint {
+  u32 instance = 0;
+  u32 tint = 0;
+};
+// The code `tints` has for `instance`, 0 for none: a binary search, for a load or a tail's commit.
+u32 instance_tint_of(std::span<const InstanceTint> tints, u32 instance) noexcept;
 
 // The world position `source` stands at once a fit's translation has gone through its rotation and
 // scale: `origin + transform.position + (R S)(fit's translation)`, in f64. What `load_scene` and
@@ -506,10 +512,6 @@ struct StreamedPlacements {
   // place in the file's own list plus one), the loaded index of id 1: a placement of id `n` is
   // given `motion_key = motion_key_base + n - 1`, the key the whole read gives it. `~0u`: none.
   u32 motion_key_base = ~0u;
-  // **Its instances' tints** (R261; renderer.md, "An instance's tint"), by the same ids: a
-  // placement of id `n` is given `SceneInstance::tint = tints[n - 1]`. The `authored` entry's in a
-  // scene that is `tinted`, one code an instance of the file's list; empty in every other.
-  Vector<u32> tints;
   // **Its placements are seated already** (G201 stage 2; renderer.md, "A tree seated by its
   // footprint"): the `authored` entry's, which the load seated, the instances standing on the
   // ground among them, before it handed them on. Every other entry's placements stand on the ground
@@ -748,6 +750,10 @@ struct SceneDesc {
   // entry's `scene_gen::Placements::blocks`, each naming its instance by its place in `instances`,
   // in that order. The load renames them by the loaded place (`SceneData::paint_blocks`).
   Vector<scene_gen::PaintBlock> paint_blocks;
+  // **Its instances' tints** (R261), each naming its instance by its place in `instances`, in that
+  // order; a list out of order, past the instances or naming one with a `handoff` is refused by the
+  // load. Empty when none has one; not empty, the scene's pipelines read tints.
+  Vector<InstanceTint> tints;
   // The leaves the read hung (`SceneLeaf`, the whole read's instances): one instance of each leaf's
   // mesh after every other instance and before the terrain's, beside each instance of a mesh that
   // declares one. Empty for a scene with none.
@@ -912,11 +918,6 @@ struct SceneDesc {
   // numbers them from 1, one an instance that declares a box (every `None` shares one). Empty for
   // a scene whose instances all collide by their meshes, which is every scene before version 5.
   Vector<PropCollider> colliders;
-  // An instance of `instances` has a tint (R261; `SceneInstance::tint`): the reader sets it, and so
-  // does a caller that gives an instance one, since it is what the resolve's, the bounce's and the
-  // reference's pipelines are made from. A flag and not a scan, so a scene with none walks nothing
-  // to find that out; an instance with a tint in a scene without the flag is refused by name.
-  bool tinted = false;
 };
 
 // What `read_scene_file` may be told besides the path.
@@ -1296,8 +1297,13 @@ struct SceneData {
   // instance each lays, in that order, which the GPU scene lays out as its paint pool
   // (`gfx::paint_pool_share`). Empty: no block, and no pool.
   Vector<scene_gen::PaintBlock> paint_blocks;
-  // `SceneDesc::tinted` (R261): an instance of the scene, loaded or streamed, declares a tint.
+  // The scene declared a tint (R261, `SceneDesc::tints`), for an instance loaded or streamed: what
+  // the resolve's, the bounce's and the reference's pipelines are made from.
   bool tinted = false;
+  // **The streamed instances' tints** (R261), each by its place in the whole read, which its
+  // placement carries as `SceneInstance::motion_key` in every ring and every block: what
+  // `make_instance` finds a tail instance's by. A loaded instance's is in its record already.
+  Vector<InstanceTint> tail_tints;
   // Bone matrices per instance, parallel to `instances`, or empty when nothing is skinned. It is
   // the *capacity* an instance was declared with, not what a frame hands over; the GPU scene reads
   // it to decide which instances get a skinning `gfx::DeformDesc`.
@@ -1516,22 +1522,26 @@ u32 read_instance_count(const SceneData& scene) noexcept;
 // fit, then the instance's transform, at `first_pair` in the prefix sum. For an instance added
 // after the load. False, with `error`, for a mesh the scene has not or a skinned instance (an
 // instance that comes and goes is rigid: its joints would need a deform entry the GPU scene lays
-// out once).
+// out once) or one `check_tail_tint` refuses. Its tint is `tail_tint_of`'s (R261).
 bool make_instance(const SceneData& scene, const SceneInstance& source, u32 first_pair,
                    gfx::InstanceDesc& out, std::string* error = nullptr);
 // The placement alone, through a fit the caller names: what `make_instance` does once it has
 // checked the mesh, and what the GPU scene does for a mesh that arrived after the load (a tile's
-// mesh, whose fit is the identity; renderer.md, "Meshes that come and go").
+// mesh, whose fit is the identity; renderer.md, "Meshes that come and go"). `tint` is its tint's
+// code (R261), which an instance with a `handoff` has no room for.
 void place_instance(const SceneInstance& source, const Mat4& fit, u32 first_pair,
-                    gfx::InstanceDesc& out);
+                    gfx::InstanceDesc& out, u32 tint = 0);
+// The code `scene.tail_tints` has for a tail instance, by its `motion_key`; 0 for none (R261).
+u32 tail_tint_of(const SceneData& scene, const SceneInstance& source) noexcept;
 // The record's hand-off role for `SceneInstance::handoff` and the band it carries (G136;
 // `gfx::set_instance_handoff`, stamp 0): no role, and a zero band, for an instance with none. The
 // byte's density share (G272, `scene_gen::handoff_thinning`) goes into the band's thinning bits,
 // with a role or without.
 void apply_handoff(gfx::InstanceDesc& out, u8 handoff, u32 band) noexcept;
-// Whether `source` may have the tint it names (R261): true with none; false, with `error`, in a
-// scene not `tinted`, whose pipelines read no tint, or beside a hand-off, whose bits it would take.
-bool check_instance_tint(bool tinted, const SceneInstance& source, std::string* error);
+// Whether `source` may have the tint `tail_tint_of` finds for it (R261): true with none, or
+// false, with `error`, in a scene not `tinted`, whose pipelines read no tint, and beside a
+// hand-off, whose bits it would take.
+bool check_tail_tint(const SceneData& scene, const SceneInstance& source, std::string* error);
 
 // Where the prefix sum ends after `instances`, starting at `first_pair`: `first_pair` plus each
 // instance's mesh's clusters. False, with `error`, for a mesh the scene has not or a sum past

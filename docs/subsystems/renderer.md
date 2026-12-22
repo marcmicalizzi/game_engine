@@ -1853,14 +1853,15 @@ each channel in [0, 1], on the base colour factor** of every material the instan
   row for its flags alone keeps `material_of`.
 - **A scene with none pays nothing on the card.** The function is `material_of` unless
   `gfx::k_spec_scene_tint` ([the constants](#a-shading-rate-by-region)) is given, and it is given
-  only where the scene says an instance has a tint: `SceneDesc::tinted`, set by the file's reader
-  and by a caller that tints an instance itself, and never by a walk over the instances. A tint in a
-  scene without the flag is refused by name, at the load and in a tail, since its pipelines would
-  draw it untinted. On the CPU every `SceneInstance` is eight bytes longer, tinted or not.
-- **Streamed worlds.** A placement names its instance by its id, so the codes are a list on the
-  scene's streamed entry (`StreamedPlacements::tints`, empty in a scene with none) that the world's
-  consumer reads by it in every ring; no generator and no placement carries one. A tail block whose
-  tint alone changed is written again (`GpuScene::InstanceKey`). Past the ring, [a far tile](#the-far-forest)
+  only where the scene lists a tint. **On the CPU a scene with none pays nothing either**: a tint is
+  not in `SceneInstance`, which keeps its size, but in a list beside the instances
+  (`SceneDesc::tints`, `InstanceTint`: eight bytes a tinted instance, by its place, in their order;
+  a list out of order is refused by the load).
+- **Streamed worlds.** The load walks the list beside the instances, and what it hands to the tiles
+  goes to `SceneData::tail_tints`, still by the place in the whole read. That place is the
+  `SceneInstance::motion_key` a placement is given in every ring, so `make_instance` finds a tail
+  instance's tint by it (a binary search, when a block is written and never in a frame); no
+  generator, no placement and no tile carries one. Past the ring, [a far tile](#the-far-forest)
   merges its instances by (mesh, material, tint), and a tinted part's material is the product, so a
   tint does not end where a tile merges; a tile is cut into more parts, and so more clusters,
   for each colour on it (not counted yet). An untinted tile's key and bytes are what they were.
@@ -1868,16 +1869,17 @@ each channel in [0, 1], on the base colour factor** of every material the instan
   (but for a part that names no material, which keeps the default grey there), and the leaves the
   doors of a house read whole hang, which are copies of it. **Not tinted**: scatters, props, placement records and a
   generator's own placements, whose types have no field, so they draw their materials' colours. An
-  instance with a hand-off role (the sward's patches) refuses one by name. A tint does not change
-  while a scene runs unless its tail block is handed over again.
+  instance with a hand-off role (the sward's patches) refuses one by name. A tint is the load's and
+  does not change while a scene runs.
 
 Held by `instance_tint_tests.cpp`: the code and the bits it shares; the constant given only with a
 tint; the file's field and its refusals; the loaded records alike but for the tinted one's word; and,
 on a device, the instance against the material of the product as the eye sees it, in a pane, in the
 bounce on the floor and through the reference, and a scene with no tint the same bytes with the
 constant given. A tail's in `dynamic_instances_tests.cpp`, a streamed scene's list in
-`authored_scene_tests.cpp`, its reading by the world in `scene_order_tests.cpp`, and a far tile's
-part and key in `far_forest_tests.cpp`.
+`authored_scene_tests.cpp`, the key the world gives a placement in `scene_order_tests.cpp`, a
+house's leaves in `structure_walk_tests.cpp`, and a far tile's part and key in
+`far_forest_tests.cpp`.
 
 ### Ground materials by place
 

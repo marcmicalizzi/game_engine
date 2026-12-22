@@ -902,7 +902,7 @@ ResolveVariant predict_resolve_variant(const SceneDesc& desc, const ResolvedSett
   v.shadows = resolved.shadows;
   v.diagnose = resolve_diagnose_of(resolved);  // R283 S6: zero with `direct`, as the renderer's
   v.color_format = color_format;
-  v.tint = desc.tinted;  // R261: the load's own flag, copied from the same place
+  v.tint = !desc.tints.empty();  // R261: as the load sets `SceneData::tinted`, from the same list
   for (const SceneMeshInfo& info : desc.mesh_info) {
     if (info.water.has_value()) v.water = true;
     // R273: a body drawn from a live grid keys the resolve as the renderer will, by the grid's own

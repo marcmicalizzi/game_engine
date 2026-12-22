@@ -29,8 +29,10 @@ inline constexpr u32 k_far_max_triangles = 512;
 struct FarForestInstance {
   u32 mesh = 0;
   Transform3 transform;
+  // Its tint's code (R261, `SceneDesc::tints`), 0 for none: its material's factor in the tile is
+  // the product. In the four bytes the alignment of `origin` left, so the struct is no larger.
+  u32 tint = 0;
   WorldPos origin{};
-  u32 tint = 0;  // `SceneInstance::tint` (R261): its material's factor in the tile is the product
 };
 
 // A mesh's fit as the load computes it (`fit_parts`): the uniform scale and the point that goes to

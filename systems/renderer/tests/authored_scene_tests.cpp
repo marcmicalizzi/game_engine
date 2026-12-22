@@ -327,14 +327,21 @@ TEST_CASE("authored scene: a streamed world's own instances become the generator
   u32 boxed = 0;  // placements carrying the first oak's declared box to their tile (W206)
   CHECK(streamed.data.colliders.size() == 1);
   // The first oak's tint (R261): the scene's flag either way, the loaded record's word read whole,
-  // and streamed, the entry's list by the ids its placements carry in every ring, which is what the
-  // world's consumer reads (scene_order_tests.cpp in systems/world).
+  // and streamed, one entry by its place in the whole read, which its placement's id gives in every
+  // ring (scene_order_tests.cpp in systems/world has the key the world's consumer makes of it).
   u32 tinted = 0;
   CHECK(whole.data.tinted);
   CHECK(streamed.data.tinted);
-  CHECK(gfx::instance_tint_code(whole.data.instances[whole.desc.authored_first]) ==
-        gfx::pack_instance_tint(Vec3{1.0f, 0.5f, 0.25f}));
-  REQUIRE(entry.tints.size() == whole.desc.authored_count);
+  const u32 code = gfx::pack_instance_tint(Vec3{1.0f, 0.5f, 0.25f});
+  CHECK(gfx::instance_tint_code(whole.data.instances[whole.desc.authored_first]) == code);
+  CHECK(whole.data.tail_tints.empty());
+  REQUIRE(streamed.data.tail_tints.size() == 1);
+  CHECK(streamed.data.tail_tints[0].instance == whole.desc.authored_first);
+  CHECK(streamed.data.tail_tints[0].tint == code);
+  for (const gfx::InstanceDesc& kept : streamed.data.instances)
+    CHECK(gfx::instance_tint_code(kept) == 0u);
+  const std::span<const InstanceTint> tail(streamed.data.tail_tints.data(),
+                                           streamed.data.tail_tints.size());
   for (i32 z = -6; z <= 6; ++z) {
     for (i32 x = -6; x <= 6; ++x) {
       scene_gen::Placements tile;
@@ -342,7 +349,6 @@ TEST_CASE("authored scene: a streamed world's own instances become the generator
       REQUIRE(g->tile(state, scene_gen::TileCoord{x, z}, context, tile, &error));
       for (const scene_gen::Placement& p : tile.instances) {
         REQUIRE(p.id >= 1);
-        REQUIRE(p.id <= entry.tints.size());
         const SceneInstance& w = whole.desc.instances[whole.desc.authored_first + p.id - 1];
         CHECK(entry.meshes[p.mesh] == w.mesh);
         CHECK(p.position.x == w.origin.x);
@@ -352,8 +358,9 @@ TEST_CASE("authored scene: a streamed world's own instances become the generator
         CHECK(p.scale.x == w.transform.scale.x);
         CHECK(p.collider == w.collider);
         boxed += p.collider != 0 ? 1u : 0u;
-        CHECK(entry.tints[p.id - 1] == w.tint);
-        tinted += w.tint != 0 ? 1u : 0u;
+        const u32 found = instance_tint_of(tail, entry.motion_key_base + p.id - 1);
+        CHECK(found == (p.id == 1 ? code : 0u));
+        tinted += found != 0 ? 1u : 0u;
         ++matched;
       }
       // Farther rings draw the forms, and the ring past the last the last one's.

@@ -72,7 +72,7 @@ struct ResolveVariant {
   // R283: the diagnostic word (`resolve_diagnose_of`, which reads `direct` too).
   u32 diagnose = 0;
   gfx::Format color_format = gfx::Format::R8G8B8A8Unorm;
-  bool tint = false;  // an instance declares a tint (R261, `SceneDesc::tinted`): the file's to say
+  bool tint = false;  // an instance declares a tint (R261, `SceneDesc::tints`): the file's to say
   bool operator==(const ResolveVariant&) const noexcept = default;
 };
 

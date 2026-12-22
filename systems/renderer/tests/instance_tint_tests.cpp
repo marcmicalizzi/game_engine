@@ -35,6 +35,7 @@
 #include <cstring>
 #include <fstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace engine;
@@ -171,10 +172,8 @@ struct Fixture {
       i.mesh = colour == Colour::Material ? 1u : mesh;
       i.transform.position = at;
       i.transform.scale = scale;
-      if (colour == Colour::Instance) {
-        i.tint = code;
-        desc.tinted = true;
-      }
+      if (colour == Colour::Instance)
+        desc.tints.push_back(InstanceTint{desc.instances.size(), code});
       desc.instances.push_back(i);
     };
     add(2, Vec3{0.0f, -0.25f, 0.0f}, Vec3{24.0f, 0.5f, 24.0f}, Colour::None);
@@ -367,12 +366,12 @@ TEST_CASE("instance tint: a scene with none gives no pipeline the constant") {
       CHECK(bounce_on.count == bounce_off.count + 1u);
     }
   }
-  // The early compile takes the scene description's own word, so the load finds the same key.
+  // The early compile reads the scene description's own list, so the load finds the same key.
   SceneDesc desc;
   ResolvedSettings resolved;
   const gfx::Format format = gfx::Format::R8G8B8A8Unorm;
   CHECK_FALSE(predict_resolve_variant(desc, resolved, format).tint);
-  desc.tinted = true;
+  desc.tints.push_back(InstanceTint{0, 0x000000ffu});
   CHECK(predict_resolve_variant(desc, resolved, format).tint);
 }
 
@@ -393,16 +392,16 @@ TEST_CASE("scene file: an instance's tint is read, and one outside its range ref
   SceneDesc tinted;
   REQUIRE_MESSAGE(read_second(R"(,"tint":[0.5,0.25,1])", tinted, error), error);
   REQUIRE(tinted.instances.size() == 2);
-  CHECK(tinted.tinted);
-  CHECK(tinted.instances[0].tint == 0u);
-  CHECK(tinted.instances[1].tint == gfx::pack_instance_tint(Vec3{0.5f, 0.25f, 1.0f}));
+  REQUIRE(tinted.tints.size() == 1);  // an entry for the one that has a tint, none for the other
+  CHECK(tinted.tints[0].instance == 1u);
+  CHECK(tinted.tints[0].tint == gfx::pack_instance_tint(Vec3{0.5f, 0.25f, 1.0f}));
   // A white tint is none: the scene stays the one it was.
   for (const char* none : {"", R"(,"tint":[1,1,1])"}) {
     CAPTURE(std::string(none));
     SceneDesc plain;
     REQUIRE_MESSAGE(read_second(none, plain, error), error);
-    CHECK_FALSE(plain.tinted);
-    CHECK(plain.instances[1].tint == 0u);
+    CHECK(plain.tints.empty());
+    CHECK(plain.tints.capacity() == 0u);  // and nothing is kept for it
   }
   for (const char* bad :
        {R"(,"tint":[1.5,1,1])", R"(,"tint":[1,-0.1,1])", R"(,"tint":[1,1,1e9])"}) {
@@ -436,27 +435,61 @@ TEST_CASE("instance tint: a load changes the tinted instance's word and nothing 
     CHECK(std::memcmp(&cleared, &plain.instances[i], sizeof(cleared)) == 0);
   }
 
-  // A tint in a scene that declared none would be drawn by pipelines that read none: refused at the
-  // load and after it, by name, and never drawn untinted in silence.
-  SceneDesc undeclared = fixture.scene(Colour::Instance, Colour::None);
-  undeclared.tinted = false;
-  SceneData refused;
-  CHECK_FALSE(load_scene(undeclared, refused, error));
-  CHECK_MESSAGE(error.find("SceneDesc::tinted") != std::string::npos, error);
+  CHECK(tinted.tail_tints.empty());  // read whole: each is in its record, and none is kept twice
+
+  // The list a load walks: out of order, twice, past the instances, on a grid or beside a hand-off,
+  // refused by name and never drawn untinted in silence.
+  const auto refusal = [&](const SceneDesc& desc) {
+    SceneData refused;
+    error.clear();
+    CHECK_FALSE(load_scene(desc, refused, error));
+    return error;
+  };
+  const std::string order = "SceneDesc::tints must name the scene's instances in their order";
+  const SceneDesc given = fixture.scene(Colour::Instance, Colour::Instance);
+  REQUIRE(given.tints.size() == 2);
+  SceneDesc bad = given;
+  std::swap(bad.tints[0], bad.tints[1]);
+  CHECK(refusal(bad).find(order) != std::string::npos);
+  bad = given;
+  bad.tints[1] = bad.tints[0];
+  CHECK(refusal(bad).find(order) != std::string::npos);
+  bad = given;
+  bad.tints[1].instance = bad.instances.size();
+  CHECK(refusal(bad).find(order) != std::string::npos);
+  bad = given;
+  bad.grid_instances = 2;
+  CHECK(refusal(bad).find("grid") != std::string::npos);
+  bad = given;
+  bad.instances[k_near].handoff = scene_gen::k_handoff_near;
+  CHECK(refusal(bad).find("hand-off") != std::string::npos);
+
+  // After the load, by the key a streamed instance carries: its own, and nobody else's. In a scene
+  // that declared none it would be drawn by pipelines that read none, and beside a hand-off there
+  // is no room for it: both refused.
   SceneInstance late;
   late.mesh = 0;
-  late.tint = fixture.code;
+  late.motion_key = 11;
   gfx::InstanceDesc record;
-  error.clear();
-  CHECK_FALSE(make_instance(plain, late, 0, record, &error));
-  CHECK_MESSAGE(error.find("SceneDesc::tinted") != std::string::npos, error);
+  tinted.tail_tints.push_back(InstanceTint{11, fixture.code});
   REQUIRE_MESSAGE(make_instance(tinted, late, 0, record, &error), error);
   CHECK(gfx::instance_tint_code(record) == fixture.code);
-  // Beside a hand-off there is no room for one.
+  for (const u32 key : {10u, 12u, k_motion_key_load}) {
+    CAPTURE(key);
+    late.motion_key = key;
+    REQUIRE_MESSAGE(make_instance(tinted, late, 0, record, &error), error);
+    CHECK(record.band == 0u);
+  }
+  late.motion_key = 11;
   late.handoff = scene_gen::k_handoff_near;
   error.clear();
   CHECK_FALSE(make_instance(tinted, late, 0, record, &error));
   CHECK_MESSAGE(error.find("hand-off") != std::string::npos, error);
+  late.handoff = 0;
+  plain.tail_tints = tinted.tail_tints;
+  error.clear();
+  CHECK_FALSE(make_instance(plain, late, 0, record, &error));
+  CHECK_MESSAGE(error.find("SceneData::tinted") != std::string::npos, error);
 }
 
 TEST_CASE("instance tint: the eye and a pane see the material the product would be") {
@@ -610,7 +643,8 @@ TEST_CASE("instance tint: the constant with no instance tinted draws the same by
   CapturedFrame shot[2];
   for (u32 s = 0; s < 2; ++s) {
     SceneDesc desc = fixture.scene(Colour::None, Colour::None);
-    desc.tinted = s == 1;  // the pipelines read the bits, and every instance's are zero
+    // An entry whose code is none: the pipelines read the bits, and every instance's are zero.
+    if (s == 1) desc.tints.push_back(InstanceTint{k_near, 0u});
     Rig rig;
     if (!rig.build(gpu.device, desc, RenderSettings{})) {
       REQUIRE_MESSAGE(rig.unavailable, rig.error);

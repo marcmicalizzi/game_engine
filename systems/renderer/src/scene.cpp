@@ -2285,15 +2285,20 @@ bool stream_authored(SceneDesc& resolved, Vector<SourceMesh>& sources,
   Vector<std::pair<u64, u64>> tile_pairs;  // (tile key, pairs), sorted afterwards
   tile_pairs.reserve(taken);
   set.instances.reserve(taken);
-  Vector<u32> tints(resolved.tinted ? count : 0u, 0u);  // R261: by id, or none at all
+  // R261: the scene's tints, each to the list of the side its instance goes to.
+  Vector<InstanceTint> kept_tints;
+  u32 next_tint = 0;
   // The whole read's index to the loaded one (`SceneData::loaded_of_read`), the tail's none.
   out.loaded_of_read.assign(resolved.instances.size(), k_not_loaded);
   for (u32 i = 0; i < resolved.instances.size(); ++i) {
     const SceneInstance& instance = resolved.instances[i];
+    const bool has = next_tint < resolved.tints.size() && resolved.tints[next_tint].instance == i;
+    const u32 tint = has ? resolved.tints[next_tint++].tint : 0u;
     if (i < first || i >= first + count || take[i - first] == 0) {
       // Kept, at the place the whole read would have given it (`SceneInstance::motion_key`), so a
       // swaying landmark has the whole read's phase.
       out.loaded_of_read[i] = kept_instances.size();
+      if (tint != 0) kept_tints.push_back(InstanceTint{kept_instances.size(), tint});
       kept_instances.push_back(instance);
       if (kept_instances.back().motion_key == k_motion_key_load)
         kept_instances.back().motion_key = i;
@@ -2309,8 +2314,7 @@ bool stream_authored(SceneDesc& resolved, Vector<SourceMesh>& sources,
     a.scale = instance.transform.scale;
     a.id = i - first + 1;
     set.instances.push_back(a);
-    if (!check_instance_tint(resolved.tinted, instance, &error)) return false;
-    if (resolved.tinted) tints[i - first] = instance.tint;
+    if (tint != 0) out.tail_tints.push_back(InstanceTint{i, tint});  // the key its tile gives it
     const u64 pairs = dags[instance.mesh].mesh.clusters.size();
     stats.whole_pairs += pairs;
     const i64 tx = static_cast<i64>(std::floor(a.translation.x / static_cast<f64>(tile)));
@@ -2341,11 +2345,14 @@ bool stream_authored(SceneDesc& resolved, Vector<SourceMesh>& sources,
   if (rules.far_forest) {
     Vector<FarForestInstance> far;
     far.reserve(taken);
+    u32 far_tint = 0;  // R261: the tail's tints, walked beside the instances they are of
     for (u32 i = 0; i < count; ++i) {
       if (take[i] == 0) continue;
       const SceneInstance& instance = resolved.instances[first + i];
-      far.push_back(
-          FarForestInstance{instance.mesh, instance.transform, instance.origin, instance.tint});
+      const bool has =
+          far_tint < out.tail_tints.size() && out.tail_tints[far_tint].instance == first + i;
+      const u32 tint = has ? out.tail_tints[far_tint++].tint : 0u;
+      far.push_back(FarForestInstance{instance.mesh, instance.transform, tint, instance.origin});
     }
     Vector<FarForestFit> far_fits(meshes);
     for (u32 m = 0; m < meshes; ++m)
@@ -2367,6 +2374,7 @@ bool stream_authored(SceneDesc& resolved, Vector<SourceMesh>& sources,
     out.far_forest.mesh_lean = std::move(lean_k);  // W158: the far tiles lean by their trees'
   }
   resolved.instances = std::move(kept_instances);
+  resolved.tints = std::move(kept_tints);
   // G308: a paint block follows its patch to the kept place, and goes with one the set took.
   {
     u32 kept = 0;
@@ -2386,7 +2394,6 @@ bool stream_authored(SceneDesc& resolved, Vector<SourceMesh>& sources,
   entry.where = (resolved.name.empty() ? std::string("scene") : resolved.name) + ": instances";
   entry.meshes = std::move(resident);
   entry.motion_key_base = first;  // id n is instance first + n - 1 of the whole read
-  entry.tints = std::move(tints);
   entry.seated = true;     // the load seated every grounded one before handing it on (G201 stage 2)
   entry.own_forms = true;  // its meshes are its rings' forms already (G197: no table of them)
   entry.tile_instances = std::move(tile_instances);
@@ -2679,7 +2686,40 @@ bool make_placement_forms(SceneDesc& resolved, Vector<SourceMesh>& sources,
   return true;
 }
 
+// Whether `desc.tints` names the scene's instances in their order, each once, and none with a
+// hand-off, whose bits it would take (R261): what the walks of `stream_authored` and the instance
+// table rest on.
+bool check_scene_tints(const SceneDesc& desc, std::string& error) {
+  if (desc.tints.empty()) return true;
+  if (desc.grid_instances > 1) {
+    error = "a grid's instances are the load's own and take no tint (SceneDesc::tints)";
+    return false;
+  }
+  for (u32 k = 0; k < desc.tints.size(); ++k) {
+    const u32 i = desc.tints[k].instance;
+    if (i >= desc.instances.size() || (k > 0 && i <= desc.tints[k - 1].instance)) {
+      error = "SceneDesc::tints must name the scene's instances in their order, each once: entry " +
+              std::to_string(k) + " names instance " + std::to_string(i) + " of " +
+              std::to_string(desc.instances.size());
+      return false;
+    }
+    if (desc.instances[i].handoff != 0) {
+      error = "instance " + std::to_string(i) +
+              " has a hand-off and takes no tint: the two share the record's bits";
+      return false;
+    }
+  }
+  return true;
+}
+
 }  // namespace
+
+u32 instance_tint_of(std::span<const InstanceTint> tints, u32 instance) noexcept {
+  const auto at =
+      std::lower_bound(tints.begin(), tints.end(), instance,
+                       [](const InstanceTint& t, u32 wanted) { return t.instance < wanted; });
+  return at != tints.end() && at->instance == instance ? at->tint : 0u;
+}
 
 u32 loaded_instance(const SceneData& scene, u32 read) noexcept {
   if (scene.loaded_of_read.empty()) return read < scene.instances.size() ? read : k_not_loaded;
@@ -3520,8 +3560,8 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
                 ") is not three factors in [0, 1]";
         return false;
       }
-      instance.tint = gfx::pack_instance_tint(t);
-      out.tinted = out.tinted || instance.tint != 0;
+      const u32 code = gfx::pack_instance_tint(t);
+      if (code != 0) out.tints.push_back(InstanceTint{out.instances.size(), code});
     }
     out.instances.push_back(instance);
   }
@@ -3775,6 +3815,9 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
     error = "SceneDesc::mesh_info must be empty or parallel to meshes";
     return false;
   }
+  if (!check_scene_tints(resolved, error)) return false;
+  out.tinted = !resolved.tints.empty();  // R261: as the early compile read it, before any is taken
+  out.tail_tints.clear();
   // **Content classes, before any geometry is read** (C64; renderer.md, "Content classes at
   // load"): each mesh's own class, the scene's policy and table, and which meshes are read at all.
   // One pool for the whole load, made first: the class read's file reads run on it (C72), then
@@ -4166,6 +4209,7 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
   // scene. `kept_of` maps a prefix index to its loaded one when something was left out.
   Vector<u32> kept_of;
   u32 next_block = 0;  // G308: the paint blocks, in their instances' order
+  u32 next_tint = 0;   // R261: and the tints, checked to be in it (`check_scene_tints`)
   for (u32 j = 0; j < instances.size(); ++j) {
     const SceneInstance& source = instances[j];
     while (next_block < resolved.paint_blocks.size() &&
@@ -4200,8 +4244,10 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
     // which clips this instance will play.
     instance.bounds_padding = source.bounds_padding;
     apply_handoff(instance, source.handoff, handoff_band);
-    if (!check_instance_tint(resolved.tinted, source, &error)) return false;
-    if (source.tint != 0) gfx::set_instance_tint(instance, source.tint);  // R261
+    while (next_tint < resolved.tints.size() && resolved.tints[next_tint].instance < j)
+      ++next_tint;  // an omitted instance's entry goes with it
+    if (next_tint < resolved.tints.size() && resolved.tints[next_tint].instance == j)
+      gfx::set_instance_tint(instance, resolved.tints[next_tint].tint);
     pair_count += out.parts[source.mesh].cluster_count;
     // An instance may only be skinned by a mesh that carries a binding stream, and never by more
     // joints than that stream's palette: a binding names a palette slot with one byte, so a
@@ -4247,7 +4293,6 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
   // Every body the scene's instances declare, the streamed ones' among them; none and the table is
   // empty, so a scene before `Instance` version 5 keeps nothing (W206).
   out.colliders = resolved.colliders;
-  out.tinted = resolved.tinted;  // R261: the file's word, which the early compile read too
   out.mesh_fit = std::move(fit_of_mesh);
   // What a tile's mesh is built with after the load: the load's own options (R142).
   out.mesh_options =
@@ -4345,10 +4390,10 @@ bool make_instance(const SceneData& scene, const SceneInstance& source, u32 firs
     }
     return false;
   }
-  if (!check_instance_tint(scene.tinted, source, error)) return false;
+  if (!check_tail_tint(scene, source, error)) return false;
   const Mat4 fit =
       source.mesh < scene.mesh_fit.size() ? scene.mesh_fit[source.mesh] : Mat4::identity();
-  place_instance(source, fit, first_pair, out);
+  place_instance(source, fit, first_pair, out, tail_tint_of(scene, source));
   // A still form's instance is padded as its swaying source's are (G204;
   // `SceneData::still_padding`): the cull's choice over it is its choice over the mesh.
   if (source.mesh < scene.still_padding.size() &&
@@ -4359,7 +4404,7 @@ bool make_instance(const SceneData& scene, const SceneInstance& source, u32 firs
 }
 
 void place_instance(const SceneInstance& source, const Mat4& fit, u32 first_pair,
-                    gfx::InstanceDesc& out) {
+                    gfx::InstanceDesc& out, u32 tint) {
   out = gfx::InstanceDesc{};
   place_scene_instance(out, source, fit);
   out.mesh = source.mesh;
@@ -4367,18 +4412,24 @@ void place_instance(const SceneInstance& source, const Mat4& fit, u32 first_pair
   out.bounds_padding = source.bounds_padding;
   if (source.handoff != 0) {
     apply_handoff(out, source.handoff, sward_handoff_band_tunable());
-  } else if (source.tint != 0) {
-    gfx::set_instance_tint(out, source.tint);  // R261
+  } else if (tint != 0) {
+    gfx::set_instance_tint(out, tint);  // R261
   }
 }
 
-bool check_instance_tint(bool tinted, const SceneInstance& source, std::string* error) {
-  if (source.tint == 0) return true;
-  if (tinted && source.handoff == 0) return true;
+u32 tail_tint_of(const SceneData& scene, const SceneInstance& source) noexcept {
+  if (scene.tail_tints.empty()) return 0;
+  return instance_tint_of({scene.tail_tints.data(), scene.tail_tints.size()}, source.motion_key);
+}
+
+bool check_tail_tint(const SceneData& scene, const SceneInstance& source, std::string* error) {
+  if (tail_tint_of(scene, source) == 0) return true;
+  if (scene.tinted && source.handoff == 0) return true;
   if (error != nullptr) {
-    *error = tinted ? "an instance with a hand-off takes no tint: the two share the record's bits"
-                    : "an instance has a tint in a scene made with none (SceneDesc::tinted), whose "
-                      "pipelines read no tint";
+    *error = scene.tinted
+                 ? "an instance with a hand-off takes no tint: the two share the record's bits"
+                 : "an instance has a tint in a scene made with none (SceneData::tinted), whose "
+                   "pipelines read no tint";
   }
   return false;
 }

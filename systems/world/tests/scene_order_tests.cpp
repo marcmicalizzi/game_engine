@@ -219,12 +219,11 @@ TEST_CASE("world order: a scene with no ground tiles or no placements registers 
 }
 
 // R261 (renderer.md, "An instance's tint"): an entry whose ids name the scene's instances gives a
-// placement its instance's tint in every ring; an entry with no list, or a list its id is past,
-// gives none.
-TEST_CASE("world placements: a placement takes its instance's tint by its id") {
+// placement its instance's place in the whole read in every ring, which is what its tint is found
+// by; an entry whose ids name none gives none.
+TEST_CASE("world placements: a placement carries the key its instance's tint is found by") {
   renderer::SceneData scene = scene_of("a", "b");
-  scene.streamed[0].tints = {0u, 0x11220033u};  // the row's placements are id 2
-  scene.streamed[1].tints = {0x44550066u};
+  scene.streamed[0].motion_key_base = 7;  // the row's placements are id 2: place 8 of the read
   PlacementTiles placements;
   PlacementTilesConfig config;
   config.ring_count = 2;
@@ -241,8 +240,8 @@ TEST_CASE("world placements: a placement takes its instance's tint by its id") {
     consumer.commit(consumer.context);
     const std::span<const renderer::SceneInstance> held = placements.tile_instances(here.tile);
     REQUIRE(held.size() == 2);
-    CHECK(held[0].tint == 0x11220033u);
-    CHECK(held[1].tint == 0u);
+    CHECK(held[0].motion_key == 8u);
+    CHECK(held[1].motion_key == renderer::k_motion_key_load);
   }
 }
 
