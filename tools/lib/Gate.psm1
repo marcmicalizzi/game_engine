@@ -1098,9 +1098,10 @@ function Start-GateProcess {
 function Wait-GateLeftovers {
   <#
   .SYNOPSIS
-    What a gate that ends part-way (an error of the script, Ctrl+C) had running, waited for one by one
-    and ended by nobody (T400): since a suite runs beside the builds, a gate can stop with one going,
-    and the gate ends no process. A run that is already over is passed by in silence.
+    What a gate under -EarlySuites that ends part-way (an error of the script, Ctrl+C) had running,
+    waited for one by one and ended by nobody (T400): with a suite beside the builds, a gate can stop
+    with one going, and the gate ends no process. A run that is already over is passed by in silence.
+    A gate without the switch never calls it.
     Each line goes to the host: a stopped pipeline takes no more output, and its `finally` is where
     this is called.
   .PARAMETER Runs
