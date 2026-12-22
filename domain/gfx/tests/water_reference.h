@@ -494,10 +494,11 @@ inline double live_film(double depth) {
 }
 // The share of a still body's pixel whose top the tier draws, by `renderer.water.shore_fade`'s
 // value `fade` (gfx::k_water_shore_fade_*; visibility_resolve.slang's still arm of `water_pixel`
-// and `water_pixel_volume`'s `top`): the fade over the shore from `from_edge` metres in at `baked` and
-// `both`, the last 3 cm of depth at `neither` (W373), the film's 2 mm at `mirror` (W375). The rest,
-// 1 less it, is the film's mirror on the bed (W164), so the two never pass one. An open body keeps
-// its own fade at every value. Not for a lifted body, whose top is whole wherever it has water.
+// and `water_pixel_volume`'s `top`): the fade over the shore from `from_edge` metres in at `baked`
+// and `both`, the last 3 cm of depth at `neither` (W373), the film's 2 mm at `mirror` (W375). In the
+// volume tier the rest, 1 less it, is the film's mirror on the bed (W164), so the two never pass
+// one; the low tier draws none there. An open body keeps its own fade at every value. Not for a
+// lifted body, whose top is whole wherever it has water.
 inline constexpr double k_channel_shore_depth = 0.03;
 inline double still_top(u32 fade, const Params& w, u32 flags, double from_edge, double depth) {
   if (!(depth > 0.0)) return 0.0;

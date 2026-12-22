@@ -1012,10 +1012,10 @@ void compare_mirror(f64 level, const char* label) {
   }
   MESSAGE(std::string(label) << ", mirror: pixels moved from the untouched setting, live "
                              << live_moved << " (its reflection alone " << live_surface_moved
-                             << "), baked "
-                             << baked_moved << "; ground over the level changed between the arms "
-                             << off_changed << " of " << off << "; against neither past 3 cm "
-                             << deep_differ << " of " << deep << " pixels, by " << deep_worst
+                             << "), baked " << baked_moved
+                             << "; ground over the level changed between the arms " << off_changed
+                             << " of " << off << "; against neither past 3 cm " << deep_differ
+                             << " of " << deep << " pixels, by " << deep_worst
                              << " codes at worst");
   CHECK(live_moved == 0u);
   CHECK(live_surface_moved == 0u);
