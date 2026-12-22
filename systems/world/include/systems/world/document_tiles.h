@@ -29,7 +29,8 @@ struct DocumentTilesStats {
   u64 deactivated = 0;
   u64 created = 0;
   u64 dematerialized = 0;
-  // Records a system moved into another tile: filed under it, or let go with it not live.
+  // Records a system moved into another tile: filed under it, or let go with it not live. `left`
+  // counts as well the ones a flush carried and the document has deleted since.
   u64 refiled = 0;
   u64 left = 0;
   // Records a capability's own rule brought into a live tile between two settles — a resident its
@@ -59,11 +60,13 @@ class DocumentTiles {
   // **Records follow their tile** (world.md, "Records that move"). A record a system moved into
   // another tile, once a write-back has told the document, is filed under its new tile when the
   // ring holds that tile in this consumer's rings, and dematerialized when it does not — its state
-  // is in the document, which is where the new tile's activation will find it. So what is
-  // materialized is always the records of the live tiles, a function of the document and the ring
-  // and not of the way the world came to be as it is, which is what lets a save be loaded into the
-  // same world. Between ticks: the host after every update and at the end of a call; a deactivation
-  // itself after its flush and before it lets its tile go (`flush`). Returns the records let go.
+  // is in the document, which is where the new tile's activation will find it. One the document has
+  // deleted since is dematerialized too, and one that is now in no tile is filed so and stays. So
+  // what is materialized is always the records of the live tiles and those of no tile, a function
+  // of the document and the ring and not of the way the world came to be as it is, which is what
+  // lets a save be loaded into the same world. Between ticks: the host after every update and at
+  // the end of a call; a deactivation itself after its flush and before it lets its tile go
+  // (`flush`). Returns the records let go.
   //
   // It first brings in the records the driver's tile sources report as arrived in a live tile
   // (`sim::Materializer::materialize_arrivals`; sim.md, "Records the document has not caught up

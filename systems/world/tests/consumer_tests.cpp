@@ -722,18 +722,14 @@ TEST_CASE(
   rig.world.update(at(1000.0f, 1000.0f), 5);
   CHECK(rig.store_tiles.stats().erased == 1);
   CHECK(rig.store_tiles.stats().failures == 0);
-  // Record 3 went as gone, though it was its tile that took it; record 1, and all three of the
-  // first going, as not simulated any more.
-  CHECK(rig.fake.removed == 1);
-  CHECK(rig.fake.unloaded == 4);
-  // Record 2 is still held. A flush had carried it, so the settle at the tile's going looked for
-  // the tile the document has it in now, found none, and filed it with the records of no tile,
-  // which a tile's going does not take. The next live pass finds it deleted, and it leaves as gone.
-  CHECK(rig.driver.live() == 1);
-  CHECK(rig.driver.holds(id_of(2)));
-  CHECK(rig.driver.materialize(d, sim::MaterializeScope::live()).dematerialized == 1);
+  // Both deleted records went as gone: record 3 with its tile, and record 2, which a flush had
+  // carried, by the settle at the tile's going. Record 1, and all three of the first going, went as
+  // not simulated any more. Nothing is left for a live pass to find.
   CHECK(rig.fake.removed == 2);
   CHECK(rig.fake.unloaded == 4);
+  CHECK(rig.document_tiles.stats().left == 1);
+  CHECK(rig.driver.live() == 0);
+  CHECK(rig.driver.materialize(d, sim::MaterializeScope::live()).dematerialized == 0);
   CHECK(rig.fake.entities.empty());
   rows = rig.stored(0, 0);
   REQUIRE(rows.size() == 1);
@@ -746,6 +742,63 @@ TEST_CASE(
   CHECK(rig.store_tiles.stats().records - read == 1);
   CHECK(rig.store_tiles.stats().skipped == 0);
   CHECK(rig.fake.resolved_from_store == 1);
+}
+
+// S160: a record a flush carried is looked for by the tile the document has it in now, and "none"
+// is two different answers. One deleted since leaves at once, as gone; one that has lost its place
+// belongs to no tile and stays, whatever tiles go. A record that is in another tile is neither.
+TEST_CASE("world consumers: a deleted record leaves at the settle and one with no place stays") {
+  const test::TempDir tmp("engine_world_ways");
+  doc::Document d = partitioned(32.0);
+  node(d, 1, 5.0, 5.0);    // tile (0, 0): deleted after the flush
+  node(d, 2, 10.0, 5.0);   // tile (0, 0): loses its position after the flush
+  node(d, 3, 15.0, 5.0);   // tile (0, 0): moved to (-1, 0), which is live
+  node(d, 4, 20.0, 5.0);   // tile (0, 0): moved 200 m east, where nothing is live
+  node(d, 5, 20.0, 20.0);  // tile (0, 0): flushed where it is
+  StreamedRig rig(d, tmp.file("world.db"));
+  rig.world.update(at(0.0f, 0.0f), 0);
+  REQUIRE(rig.driver.live() == 5);
+
+  rig.move(1, 6.0, 5.0);
+  rig.move(2, 11.0, 5.0);
+  rig.move(3, -10.0, 5.0);
+  rig.move(4, 210.0, 5.0);
+  rig.move(5, 21.0, 20.0);
+  REQUIRE(rig.driver.flush_writeback(SimTick{1}, GameTime{16667}) == 5);
+  REQUIRE(d.apply(doc::cmd_delete(id_of(1)), nullptr, nullptr));
+  REQUIRE(d.apply(doc::cmd_clear(id_of(2), "position"), nullptr, nullptr));
+  // The two are in no tile alike, and only one of them is a record.
+  doc::TileCoord tile;
+  REQUIRE_FALSE(d.object_tile(id_of(1), tile));
+  REQUIRE_FALSE(d.object_tile(id_of(2), tile));
+  REQUIRE_FALSE(d.exists(id_of(1)));
+  REQUIRE(d.exists(id_of(2)));
+
+  CHECK(rig.document_tiles.settle(rig.world.ring()) == 2);
+  CHECK(rig.document_tiles.stats().left == 2);
+  CHECK(rig.document_tiles.stats().refiled == 2);
+  CHECK(rig.fake.removed == 1);   // record 1
+  CHECK(rig.fake.unloaded == 1);  // record 4
+  CHECK_FALSE(rig.driver.holds(id_of(1)));
+  CHECK_FALSE(rig.driver.holds(id_of(4)));
+  CHECK(rig.fake.entities.count(id_of(1)) == 0);
+  Vector<Id128> held;
+  rig.driver.held(sim::MaterializeScope::untiled(), held);
+  REQUIRE(held.size() == 1);
+  CHECK(held[0] == id_of(2));
+  rig.driver.held(sim::MaterializeScope::of_tile({-1, 0}), held);
+  REQUIRE(held.size() == 1);
+  CHECK(held[0] == id_of(3));
+  rig.driver.held(sim::MaterializeScope::of_tile({0, 0}), held);
+  REQUIRE(held.size() == 1);
+  CHECK(held[0] == id_of(5));
+
+  // Every tile goes: the record of none is still there, and nobody was told that it is gone.
+  rig.world.update(at(1000.0f, 1000.0f), 2);
+  CHECK(rig.driver.live() == 1);
+  CHECK(rig.driver.holds(id_of(2)));
+  CHECK(rig.fake.removed == 1);
+  CHECK(rig.fake.unloaded == 3);
 }
 
 // D45: a store written before the mend may hold the projection of a record its document has since

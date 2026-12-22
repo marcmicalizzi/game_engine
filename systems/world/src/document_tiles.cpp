@@ -58,8 +58,13 @@ u32 DocumentTiles::settle(const TileRing& ring) {
   if (moves_.empty()) return 0;
   gone_.clear();
   for (const sim::TileMove& move : moves_) {
-    // Out of every tile: the record is one the document materializes whole, as the host does.
+    // Out of every tile: deleted since the flush that carried it, which no tile's going would find
+    // once it was filed under none; or a record the document materializes whole, as the host does.
     if (!move.to_tiled) {
+      if (!document_->exists(move.id)) {
+        gone_.push_back(move.id);
+        continue;
+      }
       driver_->refile(move.id, false, doc::TileCoord{});
       ++stats_.refiled;
       continue;
@@ -74,6 +79,7 @@ u32 DocumentTiles::settle(const TileRing& ring) {
   }
   if (gone_.empty()) return 0;
   // Its state is already the document's: the write-back that moved it is what reported the move.
+  // The driver tells the hooks which are gone and which only went where nothing is simulated.
   const u32 left = driver_->dematerialize(std::span<const Id128>(gone_.data(), gone_.size()));
   stats_.left += left;
   stats_.dematerialized += left;
