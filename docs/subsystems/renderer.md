@@ -805,7 +805,10 @@ p95, each pass's median and the wall time a frame. If the frame's median or the 
 by more than 0.05 ms and by more than twice the spread between rounds of one binary, the source
 narrows to the compute stage below three frames in flight: `RenderGraph::import_buffer` takes
 the stages as an argument, so that is `import_kept` handed the count and nothing in the graph.
-Narrower than a stage it cannot be: the barrier is global, and names no pass.
+**That way out is the inputs' buffers' alone.** Without the inputs there is one visibility buffer,
+the frame before's resolve read it at the fragment stage at any number of frames in flight, and
+its import (R424, below) keeps both stages. Narrower than a stage it cannot be: the barrier is
+global, and names no pass.
 `motion: the first write of a buffer the frame before read waits for that read` holds the masks
 with no device. **The reads of last frame's** ("visibility before", "motion before") need no
 history: the frame that wrote each read it itself at the compute stage ("motion" reads the
@@ -856,7 +859,10 @@ five barriers with no device. **What it costs is not measured.** In a rasterized
 chain "reset" gains a barrier whose source is all the compute and fragment work before it, so a
 frame's first fills wait for the frame before's resolve, where the two could overlap on the card;
 the cull stood behind those fills already, so the Hi-Z's and the flags' own add entries to its
-barrier and no wait beyond that one. A frame with the traced chain already waited for every stage
+barriers and no wait beyond that one. The Hi-Z's is on the first cull pass that reads the pyramid:
+under two-pass occlusion "cull instances" ("cull nodes" with `renderer.cull.nodes`), and "cull"
+itself without the instance passes or under the term's Hi-Z; the flags' is on "cull", which alone
+reads them. A frame with the traced chain already waited for every stage
 in "reset". The figure is a quiet, interleaved pair on the default path (rasterized, the cascades,
 the inputs off, native resolution, two frames in flight) between this and the three imports naming
 nothing, held to R421's bound, 0.05 ms and twice the rounds' spread, and beside it the frame
