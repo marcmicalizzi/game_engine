@@ -75,7 +75,31 @@ struct PipelineCreation {
   // R402: asked for inside a `PipelineJobScope` — a job of the pipeline queue's runner, on its own
   // thread, which ADR-0087 allows in play — and so never `after_first_frame`.
   bool queued = false;
+  // T417 (gfx.md, "Which compile it was"): one hash over what the driver was asked to compile, each
+  // stage's SPIR-V and entry point, the specialization constants and the state, so two creations
+  // with one key, in any two processes, are the same compile asked for twice. A report's identity,
+  // which decides nothing: no cache is looked up by it.
+  u64 key = 0;
 };
+
+// A creation's key as the log and the record write it: sixteen lower-case hexadecimal digits, a
+// string because a JSON reader that keeps numbers in doubles would round it.
+struct PipelineKeyText {
+  static constexpr u32 k_digits = 16;
+  char text[k_digits] = {};
+  std::string_view view() const noexcept { return {text, k_digits}; }
+};
+PipelineKeyText pipeline_key_text(u64 key) noexcept;
+
+// **The record of slow creations** (T417; gfx.md, "Which compile it was"). In a process whose
+// environment names the GPU lock's hold log (`ENGINE_GPU_LOCK_LOG`, read once as the device is
+// made), every creation that took this long or longer is also a JSON line in the file beside that
+// log, `<hold log>-pipelines.<extension>`: CTest keeps no log of a process a test starts, and this
+// is how engine-view's compiles under a test are read. With the variable unset nothing is written.
+inline constexpr f64 k_slow_pipeline_seconds = 1.0;
+// How long is slow, for one device: a case's seam, which records a quick creation without a wait.
+// Nothing outside a test calls it.
+void set_slow_pipeline_seconds(const Device& device, f64 seconds) noexcept;
 
 // One batch's end: how many it compiled, on how many threads, the wall time of the whole and the
 // sum of its pipelines' own times (their ratio is what the threads bought).

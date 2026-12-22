@@ -55,8 +55,9 @@ struct ComputePipeline {
 // does not set keeps the module's default. Every stage of the pipeline is given the same values.
 // Thirty-two since 2026-12-22: the resolve's family filled eleven of twelve, and the rows drafted
 // that week asked for fifteen more, a switch each that folds out of the program when it is off.
-// The arrays ride `GraphicsPipelineDesc` by value and nothing hashes them, so the limit is cold
-// bytes of a description and no more.
+// The arrays ride `GraphicsPipelineDesc` by value, and a creation's key (T417, pipeline_batch.h)
+// hashes the `count` pairs that are set and no others, so the limit is cold bytes of a description
+// and no more.
 inline constexpr u32 k_max_specialization = 32;
 struct Specialization {
   u32 ids[k_max_specialization] = {};

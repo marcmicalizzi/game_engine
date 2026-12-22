@@ -5,6 +5,7 @@
 #include <core/base/assert.h>
 #include <core/base/macros.h>
 #include <core/containers/vector.h>
+#include <core/hash/hash.h>
 #include <core/log/log.h>
 #include <core/memory/memory.h>
 #include <core/time/time.h>
@@ -16,6 +17,7 @@
 #include <domain/gfx/pipeline_keep.h>
 #include <domain/gfx/resources.h>
 #include <foundation/gpu_lock/device_hold.h>
+#include <foundation/gpu_lock/hold_log.h>
 #include <foundation/io/vfs.h>
 
 #include <algorithm>
@@ -1374,6 +1376,13 @@ bool Device::create(const DeviceOptions& options, std::string* error) {
     ENGINE_LOG_INFO(log_device, "shader salt",
                     log::field("salt", std::string_view(impl->pipelines->shader_salt)));
   }
+  // T417 (pipeline_batch.h, "The record of slow creations"): what every key of this device carries,
+  // and the record's file, from the one environment read this costs a run that keeps none.
+  if (impl->features.opacity_micromap) impl->pipelines->key_bits |= detail::k_key_micromaps;
+  if (h.pipeline_statistics) impl->pipelines->key_bits |= detail::k_key_statistics;
+  if (impl->features.acceleration_structure)
+    impl->pipelines->key_bits |= detail::k_key_acceleration_structures;
+  impl->pipelines->slow_record = gpu_lock::log_beside(gpu_lock::hold_log_path(), "pipelines");
   h.pipelines = impl->pipelines.get();
 
   impl_ = impl;
@@ -1653,8 +1662,12 @@ ShaderModuleHandle create_shader_module(const Device& device, const unsigned cha
     return {};
   }
   // Known by its size, and by its name once the library names it, for the pipelines' timings.
-  if (detail::PipelineRecorder* recorder = device.handles().pipelines; recorder != nullptr)
-    detail::register_module(*recorder, vk::wrap(module), info.codeSize);
+  // The bytes' hash is taken here, once a module, for its pipelines' keys (T417): the driver keeps
+  // no copy to hash later, and a salted module's are the salted ones, as every cache sees them.
+  if (detail::PipelineRecorder* recorder = device.handles().pipelines; recorder != nullptr) {
+    detail::register_module(*recorder, vk::wrap(module), info.codeSize,
+                            hash_bytes(info.pCode, info.codeSize));
+  }
   return vk::wrap(module);
 }
 
@@ -1827,6 +1840,8 @@ bool create_compute_pipeline(const Device& device, ShaderModuleHandle module, co
   request.layout = out.layout;
   request.entries[0] = entry;
   request.specialization = specialization;
+  request.set_layouts = layout_info.setLayoutCount;
+  request.push_constant_bytes = push_constant_bytes;
   request.compute_out = &out;
   return create_or_record(device, request, error);
 }

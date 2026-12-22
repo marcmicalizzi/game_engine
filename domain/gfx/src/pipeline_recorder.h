@@ -11,6 +11,7 @@
 #include <domain/gfx/pipeline.h>
 #include <domain/gfx/pipeline_batch.h>
 
+#include <atomic>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -33,6 +34,10 @@ struct PipelineRequest {
   std::string shader;                      // the modules' names, for the report
   std::string entry;                       // the entry points, for the report
   u64 spirv_bytes = 0;
+  // compute: what its layout was made of, for the key (the layout's handle says nothing of it)
+  u32 set_layouts = 0;
+  u32 push_constant_bytes = 0;
+  u64 key = 0;  // `pipeline_request_key`, set by `describe_request` (T417)
   VkResult result = VK_SUCCESS;
   VkPipeline pipeline = VK_NULL_HANDLE;
   i64 begin_ns = 0;
@@ -54,8 +59,28 @@ struct PipelineRequest {
 struct ModuleName {
   u64 module = 0;  // the handle's bits
   u64 spirv_bytes = 0;
+  u64 spirv_hash = 0;  // `hash_bytes` over what the driver was given, salted if it was (T417)
   std::string name;
 };
+
+// What every pipeline of a device is made with whatever its request says, a bit each, in the key:
+// the micromap constant every stage carries (device.cpp, `micromap_key`), the statistics flag
+// (R205), and the acceleration structures' binding in the bindless table's layout.
+inline constexpr u32 k_key_micromaps = 1u << 0;
+inline constexpr u32 k_key_statistics = 1u << 1;
+inline constexpr u32 k_key_acceleration_structures = 1u << 2;
+
+// **Which compile a request asks the driver for** (T417; gfx.md, "Which compile it was"): one hash
+// over each present stage's SPIR-V (`spirv`, in the order of `PipelineRequest::entries`) and entry
+// point, the specialization constants as they are handed over, and every field of the description
+// that enters the create info, with `device_bits` (above). A pure function, so that a case holds it
+// with no device, and the same in every process: no handle, address or report's name is in it. The
+// state device.cpp fixes for every pipeline (triangle lists, one sample, counter-clockwise fronts,
+// a dynamic viewport and scissor) is not, being one value; **a description that gains a field, or a
+// fixed state that becomes one, joins it here**. A graphics or mesh pipeline's layout is a handle
+// whose making the device does not see (the bindless table's), so only `device_bits` speaks for it.
+u64 pipeline_request_key(const PipelineRequest& request, const u64 (&spirv)[3],
+                         u32 device_bits) noexcept;
 
 struct PipelineRecorder {
   // Guards everything below: a pipeline may be created on any thread, a batch is one thread's.
@@ -72,18 +97,27 @@ struct PipelineRecorder {
   // module the device makes is salted with it. Written once before the device is handed out and
   // never again, so it is read without the lock. Empty: nothing salted.
   std::string shader_salt;
+  // T417. The `k_key_*` bits of this device, and the record of slow creations beside the GPU lock's
+  // hold log (foundation/gpu_lock/hold_log.h): empty when the environment names no hold log, and
+  // then nothing is recorded. Both written once and read without the lock, as `shader_salt` is.
+  u32 key_bits = 0;
+  std::string slow_record;
+  // How long a creation takes to be recorded there, in seconds (`set_slow_pipeline_seconds`).
+  std::atomic<f64> slow_seconds{k_slow_pipeline_seconds};
 };
 
 // pipeline_batch.cpp
-void register_module(PipelineRecorder& recorder, ShaderModuleHandle module, u64 spirv_bytes);
+void register_module(PipelineRecorder& recorder, ShaderModuleHandle module, u64 spirv_bytes,
+                     u64 spirv_hash);
 void forget_module(PipelineRecorder& recorder, ShaderModuleHandle module);
-// Fills the request's `shader`, `entry` and `spirv_bytes` from its modules and entry points, and
-// its `after_first_frame`, `reloaded`, `queued` and `cache_only` from the device's mark and the
-// calling thread's scopes.
+// Fills the request's `shader`, `entry`, `spirv_bytes` and `key` from its modules, entry points and
+// state, and its `after_first_frame`, `reloaded`, `queued` and `cache_only` from the device's mark
+// and the calling thread's scopes.
 void describe_request(PipelineRecorder& recorder, PipelineRequest& request);
 // Whether the calling thread holds `recorder`'s open batch, and if so records the request.
 bool record_if_batched(PipelineRecorder& recorder, PipelineRequest& request);
-// One pipeline made, its time added to the record and the log.
+// One pipeline made, its time added to the record and the log, and to the record of slow creations
+// when the run keeps one and it took that long (T417).
 void record_creation(PipelineRecorder& recorder, const PipelineRequest& made, bool batched);
 // R402: adds a queued request's outcome to the calling thread's open `PipelineJobScope`, if any.
 void tally_job_creation(const PipelineRequest& made);
