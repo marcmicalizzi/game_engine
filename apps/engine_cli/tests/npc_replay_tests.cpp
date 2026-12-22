@@ -394,10 +394,17 @@ TEST_CASE("npc: residents that cross the simulated edge, streamed, saved, loaded
 
 // The migration corpus's resident save (content/migration-corpus/README.md, "Adding a version"):
 // a small resident world, streamed 300 ticks and saved, into `ENGINE_SAVE_CORPUS_NPC_OUT` when that
-// is set. Without the variable it does nothing, so the suite never writes into the repository.
+// is set. Without the variable it writes nothing and says so, so the suite never writes into the
+// repository and a run meant to write the save cannot pass for one that did.
 TEST_CASE("save corpus: write the resident save when asked") {
   const std::string out = test::detail::environment("ENGINE_SAVE_CORPUS_NPC_OUT");
-  if (out.empty()) return;
+  if (out.empty()) {
+    MESSAGE(
+        "no save written: ENGINE_SAVE_CORPUS_NPC_OUT is not set. To write the residents' save, set "
+        "it to the directory the save goes in (content/migration-corpus/README.md, \"The resident "
+        "save\")");
+    return;
+  }
   const test::TempDir tmp("cli_npc_corpus_write");
   REQUIRE(tmp.ok());
   const std::string doc = tmp.file("doc");

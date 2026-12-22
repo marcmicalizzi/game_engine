@@ -34,7 +34,7 @@ Every save so far holds the same world, the one the replay test runs ([world](..
 
 ### The resident save
 
-The npc capability's record types (`engine.npc.Resident`, `engine.npc.Place`, [npc](../../docs/subsystems/npc.md)) are in the corpus through a save of their own, `v4-residents` (roadmap D23, 2026-11-17): the save format `v4` is written in, holding a world of 400 generated residents and their places on 64 m tiles, streamed round the replay test's walking and still observers and saved at tick 300, 61 files and 367 KB. It was written by `apps/engine_cli/tests/npc_replay_tests.cpp`'s helper, "save corpus: write the resident save when asked", which does nothing unless `ENGINE_SAVE_CORPUS_NPC_OUT` names the directory:
+The npc capability's record types (`engine.npc.Resident`, `engine.npc.Place`, [npc](../../docs/subsystems/npc.md)) are in the corpus through a save of their own, `v4-residents` (roadmap D23, 2026-11-17): the save format `v4` is written in, holding a world of 400 generated residents and their places on 64 m tiles, streamed round the replay test's walking and still observers and saved at tick 300, 61 files and 367 KB. It was written by `apps/engine_cli/tests/npc_replay_tests.cpp`'s helper, "save corpus: write the resident save when asked", which writes nothing, and says so, unless `ENGINE_SAVE_CORPUS_NPC_OUT` names the directory:
 
 ```powershell
 $env:ENGINE_SAVE_CORPUS_NPC_OUT = "content/migration-corpus/saves/v4-residents"
@@ -72,7 +72,7 @@ Its bytes were taken on MSVC; the Linux containers check them at the merge.
 
 When a change bumps a version a save names — a field added to the manifest's types, a store table migration, a record type's `@version` — the change also adds the save the new version writes, and the older saves stay:
 
-1. Build, and write the current version's save with the test's own helper, which writes nothing without the variable:
+1. Build, and write the current version's save with the test's own helper, which writes nothing without the variable and says so:
 
    ```powershell
    $env:ENGINE_SAVE_CORPUS_OUT = "content/migration-corpus/saves/v<N>"

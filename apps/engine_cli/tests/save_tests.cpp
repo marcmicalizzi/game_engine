@@ -626,11 +626,17 @@ const std::vector<CorpusSave>& corpus() {
 
 // The save the current version writes, into `ENGINE_SAVE_CORPUS_OUT/<name>` when that is set
 // (content/migration-corpus/README.md, "Adding a version"): the replay test's world, run to tick
-// 300 and saved. Without the variable it does nothing, so the suite never writes into the
-// repository.
+// 300 and saved. Without the variable it writes nothing and says so, so the suite never writes into
+// the repository and a run meant to write the save cannot pass for one that did.
 TEST_CASE("save corpus: write the current version's save when asked") {
   const std::string out = environment("ENGINE_SAVE_CORPUS_OUT");
-  if (out.empty()) return;
+  if (out.empty()) {
+    MESSAGE(
+        "no save written: ENGINE_SAVE_CORPUS_OUT is not set. To write the current version's save, "
+        "set it to the directory the save goes in (content/migration-corpus/README.md, \"Adding a "
+        "version\")");
+    return;
+  }
   const test::TempDir tmp("cli_save_corpus_write");
   REQUIRE(tmp.ok());
   const std::string doc = tmp.file("doc");
@@ -797,7 +803,12 @@ TEST_CASE("document corpus: every save's document opens and saves to what this v
     host.call("session.close", "{\"session\":\"" + session + "\"}");
     // A build without the capability a record type is a capability's keeps its records as data
     // and leaves the type out of the layer's table, so its bytes are not the corpus's.
-    if (can_load(save)) saved[save.name] = once;
+    if (can_load(save)) {
+      saved[save.name] = once;
+    } else {
+      MESSAGE(name << ": what it saved is not compared with the corpus's bytes: this build has no "
+                   << save.needs.front() << ". A build with that type's capability compares it");
+    }
   }
   const auto committed = [&](const char* name) {
     return document_files(root + "/" + name + "/document");
