@@ -1,11 +1,11 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "W338",
-  "reason": "W338: the resolve's half of the ripples switch held with no device (water_material_spectrum, in GpuScene::upload_materials), and the switch on by default since 2026-12-21; the water page names the case, what it does not hold, its one call site and the default (2026-12-21)",
-  "date": "2026-12-21",
+  "reason": "W338: the resolve's half of the ripples switch held with no device (water_material_spectrum, in GpuScene::upload_materials); the water page names the case, what it does not hold and its one call site (2026-12-20)",
+  "date": "2026-12-20",
   "by": "Marc Micalizzi",
   "deltas": {
     "renderer.gpu_scene_cpp.lines": -7,
-    "page:docs/subsystems/water.md": 969
+    "page:docs/subsystems/water.md": 668
   }
 }
