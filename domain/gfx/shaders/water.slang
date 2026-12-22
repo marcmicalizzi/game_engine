@@ -78,11 +78,17 @@ static const uint k_material_water_flags_mirror =
 static const uint k_material_water_live = 262144u;
 // gfx::k_material_water_capillary (1 << 11; W338 stage 1): the table was drawn with the ripples.
 static const uint k_material_water_capillary = 2048u;
+// gfx::k_material_leaf_flags (G316), from material.slang's own four.
+static const uint k_material_leaf_flags_mirror =
+    (1u << k_material_leaf_bit0) | (1u << k_material_leaf_bit1) | (1u << k_material_leaf_bit2) |
+    (1u << k_material_leaf_bit3);
 void material_flag_classes_are_apart() {
   static_assert(0u == (k_material_water_flags_mirror & k_material_common_flags_mirror),
                 "a water flag is a common flag's bit (gfx::k_material_water_flags)");
   static_assert(0u == (k_material_terrain_flags_mirror & k_material_common_flags_mirror),
                 "a terrain flag is a common flag's bit (gfx::k_material_terrain_flags)");
+  static_assert(0u == (k_material_leaf_flags_mirror & k_material_common_flags_mirror),
+                "a leaf flag is a common flag's bit (gfx::k_material_leaf_flags)");
 }
 
 WaterParams water_of(ResolveMaterial m) {

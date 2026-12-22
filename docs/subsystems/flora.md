@@ -270,7 +270,7 @@ law](../experiments/grass-sward.md#the-cards-law-g305)). UVs cover each blade, a
 their own atlas rectangle.
 
 **How a kind's leaves lean (G316)**, written 2026-12-22, not yet compiled or run: `leaf_chi`, 0.25
-(they stand) to 2.83 (they lie), or 0 (left out of the key) for none declared, is Campbell's χ of
+(they stand) to 2.828 (they lie), or 0 (left out of the key) for none declared, is Campbell's χ of
 the recipe's leaves; any other value is refused. It moves no leaf. It is what the cards' law and the
 canopy's own shadow take the kind for under `renderer.sward.leaf_lean`, off. The cook writes the
 nearest of fifteen steps into the alpha word of the blades' material and the cards'. The field takes

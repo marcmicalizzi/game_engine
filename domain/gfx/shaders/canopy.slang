@@ -18,10 +18,12 @@
 static const float k_canopy_chi = 0.5;
 
 // How a kind's leaves lean (G316; gfx::k_canopy_lean, row for row): by the step its material
-// declares (`material_leaf_lean`), chi; D(k_canopy_chi) / D(chi), which takes a leaf area over the
-// one denominator to the other's; and chi / D(chi), the leaves' projection straight up, with the
-// rest of a unit vector, the card law's pair (sward_card.slang). Row 0 declares nothing: the canopy
-// above. A table and not the formula, so a pixel takes no power and the CPU's numbers.
+// declares (`leaf_lean_step`, material.slang), chi; D(k_canopy_chi) / D(chi), which takes a leaf
+// area over the one denominator to the other's; and chi / D(chi), the leaves' projection straight
+// up, with the rest of a unit vector, the card law's pair (sward_card.slang). Row 0 declares
+// nothing: the canopy above. A table and not the formula, so a pixel takes no power and the CPU's
+// numbers. **Typed twice**: a shader includes no header, so a changed row is changed in canopy.h
+// too, and only the rows a case draws are held to it.
 static const float4 k_canopy_lean_undeclared = float4(k_canopy_chi, 1.0, 0.292093904, 0.956389644);
 static const float4 k_canopy_lean[16] = {
     k_canopy_lean_undeclared,

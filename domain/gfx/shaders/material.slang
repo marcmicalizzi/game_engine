@@ -50,10 +50,19 @@ static const uint k_material_normal_variance = 8192u;
 // material without it is shaded as it always was.
 static const uint k_material_foliage_shift = 24u;
 // **How the leaves a material stands for lean** (gfx::set_leaf_lean, G316): `k_canopy_lean`'s row
-// (canopy.slang), its low three bits in 14..16 and its high one in 18: bits a terrain layer's entry
-// and live water use for their own, so asked only of a material that is neither, which a pixel of a
-// field-kind instance is. Zero declares nothing.
-uint leaf_lean_step(uint flags) { return ((flags >> 14u) & 7u) | ((flags >> 15u) & 8u); }
+// (canopy.slang) in four bits, lowest first, gfx::k_material_leaf_bit0 to 3: bits another class may
+// use for its own, so asked only of a material that is neither water nor a terrain's, which a pixel
+// of a field-kind instance is. Zero declares nothing. Owed as the header's are: the name is defined
+// nowhere, so no module compiles until the four are written.
+static const uint k_material_leaf_bit0 = G316_FLAG_BITS_OWED;
+static const uint k_material_leaf_bit1 = G316_FLAG_BITS_OWED;
+static const uint k_material_leaf_bit2 = G316_FLAG_BITS_OWED;
+static const uint k_material_leaf_bit3 = G316_FLAG_BITS_OWED;
+uint leaf_lean_step(uint flags) {
+  return ((flags >> k_material_leaf_bit0) & 1u) | (((flags >> k_material_leaf_bit1) & 1u) << 1u) |
+         (((flags >> k_material_leaf_bit2) & 1u) << 2u) |
+         (((flags >> k_material_leaf_bit3) & 1u) << 3u);
+}
 // Stochastic (hex-tiled) sampling of the material's own UV plane (gfx::k_material_stochastic, R131;
 // "Stochastic mesh materials" below) is compiled only into a module that defines
 // MATERIAL_STOCHASTIC (the `*_stochastic` resolve variants and the path tracer), which the renderer

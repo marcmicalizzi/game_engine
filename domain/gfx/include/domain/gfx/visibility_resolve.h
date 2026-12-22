@@ -1090,14 +1090,16 @@ inline void set_water_shore(ResolveMaterial& water, ResolveMaterial& entry, f32 
 //            (projected, in the world's space; R236), on a material with no class marker: not
 //            water, no terrain root, no foliage byte
 //            (`material_surface_class`)
-//   leaf     14-16 and 18 (how a kind's leaves lean, one code of four bits; G316), on a material
-//            that is not water and no terrain root, beside the foliage byte or without it
+//   leaf     `k_material_leaf_bit0` to `bit3`, below (how a kind's leaves lean, one code of four
+//            bits; G316), on a material that is not water and no terrain root, beside the foliage
+//            byte or without it: another class's bits, and never a surface one's
 //   free     none outside a class
 //
-// A new bit takes a free one and joins exactly one of the three masks below; the static_asserts
-// refuse a class bit that is also common and two names for one bit within a class (the popcounts),
-// and water.slang carries the same masks and refuses the same overlap at shader build time. The
-// spectrum's bit is defined in water_spectrum.h, which asserts its place in the water mask.
+// A new bit takes a free one and joins exactly one of the masks below; the static_asserts refuse a
+// class bit that is also common and two names for one bit within a class (the popcounts), and
+// water.slang carries the common, terrain, water and leaf masks and refuses the same overlap with
+// the common one at shader build time. The spectrum's bit is defined in water_spectrum.h, which
+// asserts its place in the water mask.
 inline constexpr u32 k_material_common_flags =
     k_material_mipped | k_material_normal_rg | k_material_uv_transform | k_material_ground_detail |
     k_material_water | k_material_alpha_mask | k_material_terrain_layers |
@@ -1147,19 +1149,36 @@ static_assert((k_material_surface_flags & k_material_common_flags) == 0,
 // **How the leaves a material stands for lean** (G316; docs/experiments/grass-sward.md, "How a
 // kind's leaves lean (G316)"): the row of canopy.h's `k_canopy_lean`. Read by the resolve for a
 // pixel of a field-kind instance, whose material is neither water nor a terrain's, and only in a
-// pipeline made with `k_spec_sward_leaf_lean`. Zero declares nothing. material.slang's
-// `leaf_lean_step` reads the same bits.
-inline constexpr u32 k_material_leaf_flags = (7u << 14) | (1u << 18);
+// pipeline made with `k_spec_sward_leaf_lean`. Zero declares nothing. The code's bits, lowest
+// first; material.slang's `leaf_lean_step` reads the same four by the same names. Owed: the name
+// they are set to is defined nowhere, here or there, so nothing compiles until the four bits this
+// row is given are written in both places.
+inline constexpr u32 k_material_leaf_bit0 = G316_FLAG_BITS_OWED;
+inline constexpr u32 k_material_leaf_bit1 = G316_FLAG_BITS_OWED;
+inline constexpr u32 k_material_leaf_bit2 = G316_FLAG_BITS_OWED;
+inline constexpr u32 k_material_leaf_bit3 = G316_FLAG_BITS_OWED;
+inline constexpr u32 k_material_leaf_flags =
+    (1u << k_material_leaf_bit0) | (1u << k_material_leaf_bit1) | (1u << k_material_leaf_bit2) |
+    (1u << k_material_leaf_bit3);
 static_assert(std::popcount(k_material_leaf_flags) == 4, "a leaf's lean is a code of four bits");
 static_assert((k_material_leaf_flags & (k_material_common_flags | k_material_surface_flags)) == 0,
               "a leaf flag is a common or a surface flag's bit, which the same material may carry");
+// Refuses a material marked water's or a terrain root's. The one caller, the load's
+// `fill_material`, runs before either marker is written, so the refusal guards nothing there: it is
+// for a caller that writes a finished record. No recipe but a sward's declares a lean.
 inline void set_leaf_lean(ResolveMaterial& material, u32 code) noexcept {
   if ((material.flags & (k_material_water | k_material_terrain_layers)) != 0u) return;
-  material.flags =
-      (material.flags & ~k_material_leaf_flags) | ((code & 7u) << 14u) | ((code & 8u) << 15u);
+  material.flags = (material.flags & ~k_material_leaf_flags) |
+                   ((code & 1u) << k_material_leaf_bit0) |
+                   (((code >> 1u) & 1u) << k_material_leaf_bit1) |
+                   (((code >> 2u) & 1u) << k_material_leaf_bit2) |
+                   (((code >> 3u) & 1u) << k_material_leaf_bit3);
 }
 inline u32 leaf_lean(const ResolveMaterial& material) noexcept {
-  return ((material.flags >> 14u) & 7u) | ((material.flags >> 15u) & 8u);
+  return ((material.flags >> k_material_leaf_bit0) & 1u) |
+         (((material.flags >> k_material_leaf_bit1) & 1u) << 1u) |
+         (((material.flags >> k_material_leaf_bit2) & 1u) << 2u) |
+         (((material.flags >> k_material_leaf_bit3) & 1u) << 3u);
 }
 
 // **The wet band** (docs/subsystems/water.md, "The shore"): one water body's record in the array

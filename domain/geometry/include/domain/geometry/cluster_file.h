@@ -351,10 +351,11 @@ u32 alpha_word_with_foliage(u32 word, f32 transmit, f32 spread) noexcept;
 f32 alpha_word_transmit(u32 word) noexcept;
 f32 alpha_word_spread(u32 word) noexcept;
 // **How the leaves a material stands for lean** (G316; docs/experiments/grass-sward.md, "How a
-// kind's leaves lean (G316)") in the word's bits 12..15: one of fifteen steps of Campbell's ratio
-// chi of the leaves' ellipsoid, a quarter of a doubling apart from 0.25 (upright, a mean of 79
-// degrees) to 2.83 (level, 30); 0.5 is the fifth. Zero, which every older file holds, declares
-// nothing: the canopy the engine's laws stood for before. What `gfx::set_leaf_lean` packs.
+// kind's leaves lean (G316)") in four bits of the word (`k_lean_shift`, cluster_file.cpp): one of
+// fifteen steps of Campbell's ratio chi of the leaves' ellipsoid, a quarter of a doubling apart
+// from 0.25 (upright, a mean of 79 degrees) to 2.828 (level, 30); 0.5 is the fifth. Zero, which
+// every older file holds, declares nothing: the canopy the engine's laws stood for before. What
+// `gfx::set_leaf_lean` packs.
 inline constexpr u32 k_leaf_leans = 15u;
 inline constexpr f32 k_leaf_lean_chi[k_leaf_leans + 1u] = {
     0.0f,         0.25f,       0.297301779f, 0.353553391f, 0.420448208f, 0.5f,
