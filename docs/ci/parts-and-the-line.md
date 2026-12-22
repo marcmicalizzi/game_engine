@@ -2,7 +2,7 @@
 
 What a parted test's part may cost by the cost table, how the table is kept from going stale and
 made of work rather than waits, and which line the gate's suites stand in for the card (roadmap
-T250, T273, T283, T286). How the parts are dealt is
+T250, T273, T283, T286, T399). How the parts are dealt is
 [what to run](what-to-run.md#parts-dealt-by-cost); the gate is [the gate script](gate.md).
 
 ## The work budget, refused at the configure
@@ -35,9 +35,11 @@ At the base of batch 83 the table deals `renderer` 599, 599, 599 and 598 s (one 
 `water` 407, 249 and 249, `gfx` 145 and 145. By the table of 2026-12-21 (T386): `renderer` in five
 451, 451, 451, 450 and 450 s, `flora` in three 353, 353 and 352, `gfx` 152 and 152, `water` in four
 479, 478, 478 and 478, and the end-to-end suites, which are not held to it, `engine_view` 546, 546,
-545 and 545 and `engine_content` 238, 239 and 238. `engine_view` is the nearest the line, 54 s
-under. By the table of 2026-12-22 (T416): `renderer` in seven, 492 s six times and 491, `water` in
-five 453, 432, 432, 431 and 431, `gfx` 239 and 239, and the rest as they were.
+545 and 545 and `engine_content` 238, 239 and 238. `engine_view` was the nearest the line, 54 s
+under; in eight parts it is 314 s at the most by the same table
+([the viewer in eight parts](#the-viewer-in-eight-parts-t399)). By the table of 2026-12-22 (T416):
+`renderer` in seven, 492 s six times and 491, `water` in five 453, 432, 432, 431 and 431, `gfx` 239
+and 239, and the rest as they were.
 
 ## The water suite in four parts (T386)
 
@@ -86,6 +88,60 @@ unchanged at 2,179 s (four of them estimates for files not yet measured, 200, 18
 parts of 545 s, and five are 453, 432, 432, 431 and 431 s, where the 453 s is one file,
 `reflect_scene_tests.cpp`, which no count of parts divides. What this does not hold is what four
 parts did not: a deal from one gate's rows read by the next gate's cache (T329).
+
+## The viewer in eight parts (T399)
+
+`engine_view`'s end-to-end tests are `engine_view.1` to `engine_view.8` since 2026-12-22, four parts
+before that (T77). `engine_view.frame_loop` stays a test of its own. No case changed.
+
+**Why: a part's time off the card has one budget, and four parts ran out of it.** A test whose time
+off the card reaches the lock's 1,800 s exits 75, and the gate runs the whole part again, alone,
+after the wave. In five merge gates run from 2026-12-18 to 2026-12-21 that happened eight times, two
+in each gate but the first, and always to an `engine_view` part. Seconds, from the gates' kept logs
+and holds (the wait is the logged one, which leaves out the wait the part gave up in):
+
+| gate | part | preset | `Test time` | card held | waited | second look, alone |
+|---|---|---|---:|---:|---:|---:|
+| 2026-12-19 | `engine_view.4` | `msvc-no-ecs` | 1,801 | 213 | 1,469 | 865 |
+| 2026-12-19 | `engine_view.3` | `msvc-release` | 1,822 | 149 | 1,349 | 676 |
+| 2026-12-20 | `engine_view.2` | `msvc-debug` | 1,801 | 290 | 1,365 | 707 |
+| 2026-12-20 | `engine_view.3` | `msvc-release` | 1,805 | 192 | 1,126 | 694 |
+| 2026-12-21, first | `engine_view.3` | `msvc-release` | 1,890 | 191 | 1,230 | 688 |
+| 2026-12-21, first | `engine_view.4` | `msvc-no-ecs` | 1,800 | 524 | 1,120 | 862 |
+| 2026-12-21, second | `engine_view.3` | `msvc-debug` | 1,805 | 182 | 1,389 | 682 |
+| 2026-12-21, second | `engine_view.3` | `msvc-release` | 1,805 | 83 | 1,234 | 712 |
+
+The second looks were 23 to 26 minutes of each of those four gates. A part with half the files has about
+half the holds to wait for, each part has the whole budget, and a second look that is still needed
+runs half as long. The parts carry the `desktop` label, so one suite runs them one at a time however
+many there are: more parts neither lengthen a wave nor shorten it. What is assumed is that the waits
+are spread over a part's files; the next gate's logs say.
+
+**By the table** (61 files, 2,182 s, an even eighth 273 s), the longest part of four was 546 s and
+the parts of eight are 314, six of 267 and 266. `authored_view_tests.cpp` is the one
+file longer than an eighth, 314 s: the deal puts it first, alone among the measured files, and
+shares the rest evenly over the other seven. Splitting it would take 41 s off the longest part and
+nothing off a wave.
+
+**The files with no row have nothing to measure.** The deal reads the test target's whole `SOURCES`,
+and seventeen of `engine_view`'s have no row: sixteen are the app's own sources compiled into the
+tests (`fly_camera.cpp`, `walk.cpp`, `game_runner.cpp` and the like), which hold no case, and the
+seventeenth is `frame_loop_tests.cpp`, whose cases are all marked skip and run in
+`engine_view.frame_loop`. They go round the parts and add no work to one.
+
+**What eight parts do not promise.** A file's seconds follow what the driver's cache kept (T329):
+`live_water_claim_tests.cpp` was 314, 526 and 199 s in the three tables from 2026-12-18 to
+2026-12-21. Dealt by one of those tables and read by another's seconds, the longest part of eight is
+370 to 632 s, where the longest of four is 640 to 1,093. So a cold night can still put one part past
+600 s of work; its waits are what the smaller part shortens.
+
+**Every part has a case in every configuration**, which the gate asks (a doctest run of no case is
+an integrity fault but for the three it names, [the gate](gate.md)). The deal puts the eight longest
+files first, one to a part, and in `msvc-minimal` those are `live_water_claim`, `live_water_view`,
+`mesh_view`, `interactive`, `game_view`, `live_water_meets`, `view` and `walk_view`, each with cases
+no capability guards. A long file whose every case is behind a capability, listed in a configuration
+without it, would break this: list such a file where its capability is, as
+`authored_view_tests.cpp` is.
 
 ## The table, written after every green gate
 
@@ -276,6 +332,9 @@ by about what the off-configurations' device parts take with release's beside th
 ## What is owed
 
 - One gate flown with `-Line split` and read against the table (T274).
+- The eight `engine_view` parts' measured seconds, work and wait, from the first merge gate that runs
+  them, beside the four parts' above; the row closes on that gate showing no second look for a
+  give-up of one (T399).
 - End-to-end parts held to the work budget, once a few gates' `-Holds` rows show they fit (T290),
   and a child that names the test that started it, so that no wait is left unsettled (T290).
 - The renderer's parts: their rows are work, and `renderer.1` and `.3` gave up in `msvc-debug` on
