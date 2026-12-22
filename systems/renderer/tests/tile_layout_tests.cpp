@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <initializer_list>
 #include <random>
 #include <span>
 #include <string>
@@ -841,152 +842,493 @@ TEST_CASE("tile layout: a random world keeps the table sorted and every tile whe
 
 namespace {
 
-// What `shift_lists_drive` saw.
-struct ShiftDrive {
-  u64 allocations = 0;     // in the second flight's changes that did not grow the capacity
-  u32 growths = 0;         // changes past the slot capacity, where the lists are reserved again
-  u32 first_peak = 0;      // the CPU's list's most runs in the first flight
-  u32 second_peak = 0;     // and in the second
-  u32 pieces_peak = 0;     // the layout's blocks and free runs at most
-  u32 numberings[2] = {};  // changes that numbered the pairs again, by flight
+// A run of slots, as `GpuScene::InstanceRange` is one.
+struct SlotRange {
+  u32 begin = 0;
+  u32 end = 0;
 };
 
-// A model of `GpuScene`'s lists of runs (T154) — its own CPU list, two table sets and scratch,
-// built from the same `pair_shift.h` calls, not `GpuScene` itself — through two flights of a
-// streamed world of small tiles held to a pair cap, so nearly every change numbers the pairs again:
-// a change's runs with the slots it wrote taken out, composed into the CPU's list and two table
-// sets' (one taken by each frame in turn), the CPU's list cut where a change wrote and past the
-// table's end, as `write_slots` and `number_first_pairs` do. In the second flight a few slots a
-// change are also settled alone, as a set's copy settles a slot a sway or a still form's lean
-// marked (`settle_first_pairs`), which cuts the CPU's list inside its blocks. `reserved`: every
-// list given `reserve_shift_runs`' room for the tail's slot capacity whenever that capacity is set,
-// as `GpuScene::reserve_shift_lists` does.
-ShiftDrive shift_lists_drive(bool reserved) {
-  std::mt19937 rng(20261123);
-  TileLayout layout;
-  constexpr u32 k_static = 3;
-  layout.reset(k_static, 500);
-  constexpr u32 k_tiles = 160;
-  bool present[k_tiles] = {};
-  u32 kind[k_tiles] = {};
-  for (u32 k = 0; k < k_tiles; ++k) {  // the world at its cap from the start
-    present[k] = rng() % 2 == 0;
-    kind[k] = rng() % 3;
-  }
-  const u32 kinds[3][2] = {{1, 9}, {2, 14}, {3, 30}};  // instances, pairs each
-  constexpr u32 k_cap = 500 + 3000;
-  Vector<SlotWrite> writes;
-  TileLayoutChange change;
-  std::string error;
-  Vector<PairShift> shifts;
+// One form of what `GpuScene` keeps of the numberings (T154), over first pairs alone: the CPU's
+// table and its pending list, and two table sets, each a table on the device and its own list.
+struct ShiftTables {
+  Vector<u32> table;
+  Vector<PairShift> change;
   Vector<PairShift> cpu;
-  Vector<PairShift> sets[2];
   Vector<PairShift> scratch;
-  u32 capacity = 0;  // `GpuScene::instance_capacity_`
-  ShiftDrive out;
-  for (u32 flight = 0; flight < 2; ++flight) {
-    for (u32 step = 0; step < 400; ++step) {
-      // A small commit: a tile or two come or go, now and then one changes its kind.
-      for (u32 n = 0; n < 2; ++n) {
-        const u32 k = rng() % k_tiles;
-        present[k] = !present[k];
-        if (rng() % 8 == 0) kind[k] = rng() % 3;
+  Vector<u32> device[2];
+  Vector<PairShift> set[2];
+};
+
+void take_run(Vector<u32>& table, const PairShift& run, u32 from, u32 to) {
+  for (u32 s = from; s < to; ++s)
+    table[s] = shifted(run, table[s]);
+}
+
+// `GpuScene::write_slots`' records: a live slot's pairs are its request's, `each[source]` apiece.
+void write_first_pairs(std::span<const SlotWrite> writes, std::span<const u32> each,
+                       Vector<u32>& table) {
+  for (const SlotWrite& write : writes) {
+    u32 pair = write.pair_begin;
+    for (u32 k = 0; k < write.inst_count; ++k) {
+      table[write.inst_begin + k] = pair;
+      if (write.source != ~u32{0} && k < write.live) pair += each[write.source];
+    }
+  }
+}
+
+// **The form the lists had until R210**, kept here as the reference: every write and every settled
+// slot cut out of the CPU's list where it stands, one at a time, and a set's list never cut.
+void change_one_by_one(ShiftTables& t, std::span<const SlotWrite> writes,
+                       std::span<const u32> each, u32 end, bool tight) {
+  remove_shift_range(t.cpu, end, ~u32{0}, t.scratch);
+  for (const SlotWrite& write : writes)
+    remove_shift_range(t.cpu, write.inst_begin, write.inst_begin + write.inst_count, t.scratch);
+  write_first_pairs(writes, each, t.table);
+  if (!tight) return;
+  for (const SlotWrite& write : writes)
+    remove_shift_range(t.change, write.inst_begin, write.inst_begin + write.inst_count, t.scratch);
+  const std::span<const PairShift> runs(t.change.data(), t.change.size());
+  compose_shifts(t.cpu, runs, t.scratch);
+  for (Vector<PairShift>& set : t.set)
+    compose_shifts(set, runs, t.scratch);
+}
+
+void settle_one_by_one(ShiftTables& t, std::span<const SlotRange> copied) {
+  for (const SlotRange& range : copied) {
+    for (const PairShift& run : t.cpu) {
+      const u32 from = std::max(run.begin, range.begin);
+      const u32 to = std::min(run.end, range.end);
+      if (from < to) take_run(t.table, run, from, to);
+    }
+    remove_shift_range(t.cpu, range.begin, range.end, t.scratch);
+  }
+}
+
+// The expansion's runs as `prepare_tables` listed them until R210.
+Vector<PairShift> expansion_one_by_one(std::span<const PairShift> shifts,
+                                       std::span<const SlotRange> copied, u32 slots_end) {
+  Vector<PairShift> out;
+  u32 prefix = 0;
+  usize c = 0;
+  for (const PairShift& shift : shifts) {
+    if (shift.set != 0) continue;
+    u32 at = shift.begin;
+    const u32 last = std::min(shift.end, slots_end);
+    while (at < last) {
+      while (c < copied.size() && copied[c].end <= at)
+        ++c;
+      const u32 stop = c < copied.size() ? std::min(last, std::max(at, copied[c].begin)) : last;
+      if (stop > at) {
+        out.push_back(PairShift{at, stop, prefix, 0});
+        prefix += stop - at;
       }
-      Vector<Request> requests;
-      u32 first = 0;
-      u64 total = 500;
-      for (u32 k = 0; k < k_tiles; ++k) {
-        if (!present[k]) continue;
-        const u32 instances = kinds[kind[k]][0];
-        const u32 pairs = instances * kinds[kind[k]][1];
-        if (total + pairs > k_cap) continue;  // withheld at the cap
-        total += pairs;
-        const TileBlock* held = layout.find(k + 1);
-        const bool same = held != nullptr && held->instances == instances && held->pairs == pairs;
-        requests.push_back(tile(k + 1, first, instances, pairs, same));
-        first += instances;
-      }
-      REQUIRE_MESSAGE(layout.apply(std::span<const Request>(requests.data(), requests.size()), 25,
-                                   false, k_cap, writes, change, &error, &shifts),
-                      error);
-      out.pieces_peak = std::max(out.pieces_peak, layout.block_count() + layout.free_count());
-      // The capacity in pages, half as much again, as `GpuScene::fit_tables` grows it.
-      const u32 end = layout.instance_end();
-      bool grew = false;
-      if (end > capacity) {
-        capacity = (end + end / 2 + 1023) / 1024 * 1024;
-        grew = true;
-        ++out.growths;
-        if (reserved) {
-          for (Vector<PairShift>* runs : {&shifts, &cpu, &sets[0], &sets[1], &scratch})
-            reserve_shift_runs(*runs, capacity - k_static);
-        }
-      }
-      const u64 before = mem::allocations_on_thread();
-      remove_shift_range(cpu, end, ~u32{0}, scratch);
-      for (const SlotWrite& write : writes) {
-        if (write.inst_count == 0) continue;
-        remove_shift_range(cpu, write.inst_begin, write.inst_begin + write.inst_count, scratch);
-        remove_shift_range(shifts, write.inst_begin, write.inst_begin + write.inst_count, scratch);
-      }
-      if (change.tight) ++out.numberings[flight];
-      if (change.tight && !shifts.empty()) {
-        const std::span<const PairShift> runs(shifts.data(), shifts.size());
-        compose_shifts(cpu, runs, scratch);
-        compose_shifts(sets[0], runs, scratch);
-        compose_shifts(sets[1], runs, scratch);
-      }
-      if (flight == 1) {
-        for (u32 n = 0; n < 6 && end > k_static; ++n) {
-          const u32 slot = k_static + rng() % (end - k_static);
-          remove_shift_range(cpu, slot, slot + 1, scratch);
-        }
-      }
-      sets[step % 2].clear();  // the frame flipped to it and took its runs
-      const u64 made = mem::allocations_on_thread() - before;
-      if (flight == 1 && !grew) out.allocations += made;
-      const u32 bound = shift_run_bound(capacity - k_static);
-      REQUIRE(cpu.size() <= bound);
-      REQUIRE(sets[0].size() <= bound);
-      REQUIRE(sets[1].size() <= bound);
-      u32& peak = flight == 0 ? out.first_peak : out.second_peak;
-      peak = std::max(peak, u32{cpu.size()});
+      at = c < copied.size() && copied[c].begin <= stop ? std::max(stop, copied[c].end) : stop;
     }
   }
   return out;
 }
 
+// **The form they have now**: `GpuScene::write_slots` and `number_first_pairs`, call for call.
+void change_swept(ShiftTables& t, std::span<const SlotWrite> writes, std::span<const u32> each,
+                  Vector<u32>& write_order, u32 end, bool tight) {
+  order_writes(writes, write_order);
+  const std::span<const u32> order(write_order.data(), write_order.size());
+  const auto take = [&t](const PairShift& run, u32 from, u32 to) {
+    take_run(t.table, run, from, to);
+  };
+  take_written_shifts(t.cpu, writes, order, end, t.scratch, take);
+  for (Vector<PairShift>& set : t.set)
+    drop_written_shifts(set, writes, order, end, t.scratch);
+  write_first_pairs(writes, each, t.table);
+  if (!tight) return;
+  drop_written_shifts(t.change, writes, order, end, t.scratch);
+  for (Vector<PairShift>& set : t.set)
+    compose_shifts(set, std::span<const PairShift>(t.change.data(), t.change.size()), t.scratch);
+  take_written_shifts(t.change, writes, order, end, t.scratch, take);
+  compose_shifts(t.cpu, std::span<const PairShift>(t.change.data(), t.change.size()), t.scratch);
+}
+
+// A set's flip on the device: its runs over its table, then the records the CPU's table copies.
+void flip(ShiftTables& t, u32 s, std::span<const SlotRange> copied) {
+  for (const PairShift& run : t.set[s])
+    take_run(t.device[s], run, run.begin, std::min(run.end, u32{t.device[s].size()}));
+  for (const SlotRange& range : copied) {
+    for (u32 slot = range.begin; slot < range.end; ++slot)
+      t.device[s][slot] = t.table[slot];
+  }
+  t.set[s].clear();
+}
+
+// The number a reader finds: the table's, through what is pending (`table_first_pair`).
+u32 read_through(const ShiftTables& t, u32 slot) {
+  const PairShift* run = find_shift(std::span<const PairShift>(t.cpu.data(), t.cpu.size()), slot);
+  return run != nullptr ? shifted(*run, t.table[slot]) : t.table[slot];
+}
+
+// What `shift_forms_drive` saw.
+struct FormsDrive {
+  u32 differ = 0;       // slots or runs the two forms disagree on, by any of the checks
+  u32 past_bound = 0;   // lists of the swept form longer than `shift_run_bound`
+  u64 allocations = 0;  // the swept form's, in changes and settles, the capacity's growths apart
+  u32 growths = 0;
+  u32 numberings = 0;
+  u32 parts = 0;        // blocks rewritten from their middle (G202)
+  u32 lone = 0;         // slots marked alone
+  u32 old_peak = 0;     // the CPU's list's most runs, one cut at a time
+  u32 swept_peak = 0;   // and swept
+  u32 set_peak = 0;     // a set's list's most runs, swept
+};
+
+// **Both forms through one streamed world**, in step: 160 tiles of 3 to 150 slots held to a pair
+// cap, so nearly every change numbers the pairs again; tiles arrive, leave, change their kind and
+// are rewritten from some instance on; slots are marked alone, as a sway or a still form's lean
+// marks them; and a set is flipped to every step or every few, copying the slots written since.
+// `tiles` is what the caller declared (0: nothing), and `reserved` gives the swept form's lists
+// their room where the capacity is set, as `GpuScene::reserve_shift_lists` does.
+FormsDrive shift_forms_drive(u32 seed, u32 tiles, bool reserved) {
+  constexpr u32 k_static = 3;
+  constexpr u32 k_tiles = 160;
+  constexpr u32 k_cap = 500 + 12000;
+  const u32 kinds[3][2] = {{3, 30}, {40, 6}, {150, 2}};  // instances, pairs each
+  std::mt19937 rng(seed);
+  // `result_type` is 64 bits on GCC's and Clang's library: narrowed once, here.
+  const auto roll = [&rng](u32 n) { return static_cast<u32>(rng() % n); };
+  TileLayout layout;
+  layout.reset(k_static, 500);
+  bool present[k_tiles] = {};
+  u32 kind[k_tiles] = {};
+  for (u32 k = 0; k < k_tiles; ++k) {
+    present[k] = roll(2) == 0;
+    kind[k] = roll(3);
+  }
+  ShiftTables old_form;
+  ShiftTables swept;
+  for (ShiftTables* t : {&old_form, &swept}) {
+    t->table.assign(k_static, 0u);
+    for (Vector<u32>& device : t->device)
+      device.assign(k_static, 0u);
+  }
+  Vector<SlotRange> pending[2];  // the slots written since each set's flip, the same in both forms
+  Vector<u32> write_order;
+  write_order.reserve(TileLayout::writes_bound(k_tiles));
+  Vector<SlotWrite> writes;
+  TileLayoutChange change;
+  std::string error;
+  u32 capacity = 0;  // `GpuScene::instance_capacity_`
+  FormsDrive out;
+  for (u32 step = 0; step < 600; ++step) {
+    for (u32 n = 0; n < 2; ++n) {
+      const u32 k = roll(k_tiles);
+      present[k] = !present[k];
+      if (roll(8) == 0) kind[k] = roll(3);
+    }
+    Vector<Request> requests;
+    Vector<u32> each;
+    u32 first = 0;
+    u64 total = 500;
+    for (u32 k = 0; k < k_tiles; ++k) {
+      if (!present[k]) continue;
+      const u32 instances = kinds[kind[k]][0];
+      const u32 pairs = instances * kinds[kind[k]][1];
+      if (total + pairs > k_cap) continue;  // withheld at the cap
+      total += pairs;
+      const TileBlock* held = layout.find(k + 1);
+      Request request = tile(k + 1, first, instances, pairs,
+                             held != nullptr && held->instances == instances &&
+                                 held->pairs == pairs);
+      if (request.same && roll(24) == 0) {  // told what changed: rewritten from there on (G202)
+        request.same = false;
+        request.keep = 1 + roll(instances - 1);
+        request.keep_pairs = request.keep * kinds[kind[k]][1];
+      }
+      requests.push_back(request);
+      each.push_back(kinds[kind[k]][1]);
+      first += instances;
+    }
+    REQUIRE_MESSAGE(layout.apply(std::span<const Request>(requests.data(), requests.size()), 25,
+                                 false, k_cap, writes, change, &error, &swept.change),
+                    error);
+    old_form.change = swept.change;
+    out.numberings += change.tight ? 1u : 0u;
+    const u32 end = layout.instance_end();
+    if (end > capacity) {  // in pages, half as much again, as `GpuScene::fit_tables` grows it
+      capacity = (end + end / 2 + 1023) / 1024 * 1024;
+      ++out.growths;
+      if (reserved) {
+        for (Vector<PairShift>* runs :
+             {&swept.change, &swept.cpu, &swept.set[0], &swept.set[1], &swept.scratch})
+          reserve_shift_runs(*runs, capacity - k_static, tiles);
+      }
+    }
+    for (ShiftTables* t : {&old_form, &swept}) {
+      t->table.resize(end, 0u);
+      for (Vector<u32>& device : t->device)
+        device.resize(end, 0u);
+    }
+    for (const SlotWrite& write : writes) {
+      if (write.inst_count == 0) continue;
+      out.parts += write.skip != 0 ? 1u : 0u;
+      for (Vector<SlotRange>& set : pending)
+        set.push_back(SlotRange{write.inst_begin, write.inst_begin + write.inst_count});
+    }
+    const std::span<const SlotWrite> written(writes.data(), writes.size());
+    const std::span<const u32> pairs_each(each.data(), each.size());
+    change_one_by_one(old_form, written, pairs_each, end, change.tight);
+    u64 before = mem::allocations_on_thread();
+    change_swept(swept, written, pairs_each, write_order, end, change.tight);
+    out.allocations += mem::allocations_on_thread() - before;
+    // Slots marked alone, anywhere in the tail.
+    for (u32 n = roll(24); n > 0 && end > k_static; --n) {
+      const u32 slot = k_static + roll(end - k_static);
+      for (Vector<SlotRange>& set : pending)
+        set.push_back(SlotRange{slot, slot + 1});
+      ++out.lone;
+    }
+    const u32 bound = shift_run_bound(capacity - k_static, tiles);
+    const auto bounded = [&]() {
+      out.swept_peak = std::max(out.swept_peak, u32{swept.cpu.size()});
+      out.old_peak = std::max(out.old_peak, u32{old_form.cpu.size()});
+      out.past_bound += swept.change.size() > bound ? 1u : 0u;
+      out.past_bound += swept.cpu.size() > bound ? 1u : 0u;
+      for (const Vector<PairShift>& set : swept.set) {
+        out.set_peak = std::max(out.set_peak, u32{set.size()});
+        out.past_bound += set.size() > bound ? 1u : 0u;
+      }
+    };
+    bounded();
+    // A frame flips to a set; now and then two changes come between two frames, or five.
+    if (roll(5) != 0) {
+      const u32 s = step % 2;
+      Vector<SlotRange>& runs = pending[s];
+      std::sort(runs.begin(), runs.end(),
+                [](const SlotRange& a, const SlotRange& b) { return a.begin < b.begin; });
+      Vector<SlotRange> copied;
+      for (SlotRange run : runs) {
+        run.end = std::min(run.end, end);
+        if (run.begin >= run.end) continue;
+        if (!copied.empty() && run.begin <= copied.back().end) {
+          copied.back().end = std::max(copied.back().end, run.end);
+        } else {
+          copied.push_back(run);
+        }
+      }
+      runs.clear();
+      const std::span<const SlotRange> copies(copied.data(), copied.size());
+      settle_one_by_one(old_form, copies);
+      before = mem::allocations_on_thread();
+      settle_shifts(swept.cpu, copies, swept.scratch,
+                    [&swept](const PairShift& run, u32 from, u32 to) {
+                      take_run(swept.table, run, from, to);
+                    });
+      out.allocations += mem::allocations_on_thread() - before;
+      bounded();
+      // What the frame stages: every copied record's number, and the expansion's runs, the same.
+      for (const SlotRange& range : copied) {
+        for (u32 slot = range.begin; slot < range.end; ++slot)
+          out.differ += swept.table[slot] != old_form.table[slot] ? 1u : 0u;
+      }
+      const std::span<const PairShift> swept_shifts(swept.set[s].data(), swept.set[s].size());
+      const Vector<PairShift> want = expansion_one_by_one(
+          std::span<const PairShift>(old_form.set[s].data(), old_form.set[s].size()), copies, end);
+      const ShiftExpansion counted = expand_shifts(swept_shifts, copies, end, nullptr);
+      Vector<PairShift> made(counted.runs);
+      const ShiftExpansion filled = expand_shifts(swept_shifts, copies, end, made.data());
+      out.differ += counted.runs != want.size() || filled.runs != counted.runs ||
+                            filled.slots != counted.slots
+                        ? 1u
+                        : 0u;
+      u32 slots = 0;
+      for (u32 r = 0; r < want.size() && r < made.size(); ++r) {
+        out.differ += made[r].begin != want[r].begin || made[r].end != want[r].end ||
+                              made[r].value != want[r].value || made[r].set != want[r].set
+                          ? 1u
+                          : 0u;
+        slots += want[r].end - want[r].begin;
+      }
+      out.differ += slots != counted.slots ? 1u : 0u;
+      flip(old_form, s, copies);
+      flip(swept, s, copies);
+      // The set the frame reads is the CPU's table through what is pending, in both forms.
+      for (u32 slot = 0; slot < end; ++slot) {
+        out.differ += swept.device[s][slot] != old_form.device[s][slot] ? 1u : 0u;
+        out.differ += swept.device[s][slot] != read_through(swept, slot) ? 1u : 0u;
+      }
+    }
+    // Every slot reads the same number either way, and every live one the number its block says.
+    for (u32 slot = 0; slot < end; ++slot)
+      out.differ += read_through(swept, slot) != read_through(old_form, slot) ? 1u : 0u;
+    for (const TileBlock& block : layout.blocks()) {
+      const u32 apiece = block.pairs / block.instances;
+      for (u32 k = 0; k < block.instances; ++k) {
+        out.differ +=
+            read_through(swept, block.inst_begin + k) != block.pair_begin + k * apiece ? 1u : 0u;
+      }
+    }
+  }
+  return out;
+}
+
+bool same_runs(const Vector<PairShift>& runs, std::initializer_list<PairShift> want) {
+  if (runs.size() != want.size()) return false;
+  u32 i = 0;
+  for (const PairShift& w : want) {
+    const PairShift& run = runs[i++];
+    if (run.begin != w.begin || run.end != w.end || run.value != w.value || run.set != w.set)
+      return false;
+  }
+  return true;
+}
+
 }  // namespace
+
+// R210. The lists of pending numberings, bounded by the blocks: what a lone settle, a block
+// rewritten from its middle, a tile that leaves and one that arrives each do to one run over a
+// whole block, by hand.
+TEST_CASE("pair shifts: a lone settle takes its chunk, and a tile's whole block leaves exactly") {
+  static_assert(k_settle_chunk == 32);  // the numbers below
+  Vector<PairShift> scratch;
+  Vector<SlotRange> taken;
+  const auto take = [&taken](const PairShift&, u32 from, u32 to) {
+    taken.push_back(SlotRange{from, to});
+  };
+  const PairShift whole{72, 264, 5, 0};  // three blocks moved by one distance, one run
+
+  // Slot 100 settled alone: its chunk, 96 to 128, takes the number, and the edges are the chunk's.
+  Vector<PairShift> runs = {whole};
+  const SlotRange lone[1] = {{100, 101}};
+  settle_shifts(runs, std::span<const SlotRange>(lone), scratch, take);
+  CHECK(same_runs(runs, {{72, 96, 5, 0}, {128, 264, 5, 0}}));
+  REQUIRE(taken.size() == 1);
+  CHECK(taken[0].begin == 96);
+  CHECK(taken[0].end == 128);
+  // Another slot of the chunk: nothing is pending there, and the list is as it was.
+  const SlotRange again[1] = {{127, 128}};
+  settle_shifts(runs, std::span<const SlotRange>(again), scratch, take);
+  CHECK(taken.size() == 1);
+  CHECK(runs.size() == 2);
+  // The block's first slot: the chunk reaches before the block, where no run is.
+  const SlotRange front[1] = {{72, 73}};
+  settle_shifts(runs, std::span<const SlotRange>(front), scratch, take);
+  CHECK(same_runs(runs, {{128, 264, 5, 0}}));
+  REQUIRE(taken.size() == 2);
+  CHECK(taken[1].begin == 72);
+  CHECK(taken[1].end == 96);
+
+  // A tile's whole block (120 to 152) leaves: its slots are written, so nothing is taken, and the
+  // cut is the block's own, off the chunks.
+  taken.clear();
+  Vector<u32> write_order;
+  const auto written = [&](Vector<PairShift>& list, std::span<const SlotWrite> writes, u32 end) {
+    order_writes(writes, write_order);
+    take_written_shifts(list, writes, std::span<const u32>(write_order.data(), write_order.size()),
+                        end, scratch, take);
+  };
+  const SlotWrite leaves[1] = {{120, 32, 900, ~u32{0}, 0, 0}};
+  runs = {whole};
+  written(runs, leaves, 1000);
+  CHECK(same_runs(runs, {{72, 120, 5, 0}, {152, 264, 5, 0}}));
+  CHECK(taken.empty());
+  // One arrives there, smaller, and what the split left is written null; and the tail ends at 200.
+  const SlotWrite arrives[2] = {{120, 20, 900, 0, 20, 0}, {140, 12, 940, ~u32{0}, 0, 0}};
+  runs = {whole};
+  written(runs, arrives, 200);
+  CHECK(same_runs(runs, {{72, 120, 5, 0}, {152, 200, 5, 0}}));
+  CHECK(taken.empty());
+
+  // A block (120 to 264) rewritten from its 14th instance on: the kept slots of the chunk the
+  // write begins in take their number, back to the chunk's edge and no further than the block's.
+  const SlotWrite part[1] = {{134, 130, 900, 0, 130, 14}};
+  runs = {whole};
+  written(runs, part, 1000);
+  CHECK(same_runs(runs, {{72, 128, 5, 0}}));
+  REQUIRE(taken.size() == 1);
+  CHECK(taken[0].begin == 128);
+  CHECK(taken[0].end == 134);
+  const SlotWrite near_front[1] = {{124, 140, 900, 0, 140, 4}};
+  taken.clear();
+  runs = {whole};
+  written(runs, near_front, 1000);
+  CHECK(same_runs(runs, {{72, 120, 5, 0}}));
+  REQUIRE(taken.size() == 1);
+  CHECK(taken[0].begin == 120);
+  CHECK(taken[0].end == 124);
+  // A set's list keeps the block's run whole: the frame's copies win over it.
+  runs = {whole};
+  order_writes(part, write_order);
+  drop_written_shifts(runs, part,
+                      std::span<const u32>(write_order.data(), write_order.size()), 1000, scratch);
+  CHECK(same_runs(runs, {whole}));
+  // Rewritten, then moved by the same change: written null whole, and nothing of it is taken.
+  const SlotWrite moved[2] = {{134, 130, 900, 0, 130, 14}, {120, 144, 900, ~u32{0}, 0, 0}};
+  taken.clear();
+  runs = {whole};
+  written(runs, moved, 1000);
+  CHECK(same_runs(runs, {{72, 120, 5, 0}}));
+  CHECK(taken.empty());
+}
+
+// R210. The lists swept against the lists as they were, cut one slot at a time, through the same
+// streamed world: every slot reads the same number after every change, every record a set copies
+// and every run its expansion takes is the same, the set on the device is the same slot for slot,
+// and no list of the swept form passes its bound, declared or not.
+TEST_CASE("pair shifts: the swept lists carry what the lists cut slot by slot carried") {
+  for (const u32 seed : {20261223u, 20261224u, 20261225u}) {
+    for (const u32 tiles : {160u, 0u}) {
+      CAPTURE(seed);
+      CAPTURE(tiles);
+      const FormsDrive drive = shift_forms_drive(seed, tiles, true);
+      MESSAGE("600 changes, " << drive.numberings << " numberings, " << drive.parts
+                              << " blocks rewritten in part, " << drive.lone
+                              << " slots marked alone: the CPU's list at most " << drive.old_peak
+                              << " runs cut slot by slot and " << drive.swept_peak
+                              << " swept, a set's at most " << drive.set_peak);
+      CHECK(drive.differ == 0);
+      CHECK(drive.past_bound == 0);
+      // The drive does what it is for.
+      CHECK(drive.numberings > 0);
+      CHECK(drive.parts > 0);
+      CHECK(drive.lone > 0);
+      CHECK(drive.old_peak > drive.swept_peak);
+    }
+  }
+}
 
 // T215: the lists of runs that number the pairs again (T154) grew in a steady frame — engine_view's
 // frame loop met 2 allocations of 448 bytes at frame 68 of the streamed trees' second flight, one
 // in `push_shift`'s scratch and one in `compose_shifts`' copy back — because how many runs a list
 // holds follows how the tile commits bunch and which slots a set settles, which is timing, and
-// nothing reserved them. Reserved to the tail's slots where its capacity is set, the same drive
-// allocates nothing; unreserved, it allocates whenever the second flight cuts the CPU's list past
-// what the first left it room for, which the drive does every time, not by luck. The drive is a
-// model of `GpuScene`'s lists, not `GpuScene`: it proves the bound and the reservation pattern;
-// that `GpuScene::reserve_shift_lists` covers every list the scene holds is shown on the device by
-// `engine_view.frame_loop`'s streamed trees.
-TEST_CASE("pair shifts: lists reserved to the tail's slots allocate nothing in a second flight") {
-  const ShiftDrive bare = shift_lists_drive(false);
-  const ShiftDrive held = shift_lists_drive(true);
-  MESSAGE("unreserved: " << bare.allocations << " allocations in the second flight; reserved: "
-                         << held.allocations << "; the CPU's list at most " << bare.first_peak
-                         << " runs in the first flight and " << bare.second_peak
-                         << " in the second, the layout at most " << bare.pieces_peak
-                         << " blocks and free runs, " << held.growths << " capacity growths, "
-                         << bare.numberings[0] << " and " << bare.numberings[1] << " numberings");
-  // The drive does what it is for: the second flight cuts the CPU's list past the first's runs,
-  // and past one run a block or free run, which is why no bound smaller than the slots holds.
-  CHECK(bare.numberings[0] > 0);
-  CHECK(bare.first_peak > 0);
-  CHECK(bare.second_peak > bare.first_peak);
-  CHECK(bare.second_peak > bare.pieces_peak);
-  CHECK(bare.allocations > 0);
-  CHECK(held.allocations == 0);
-  // The same changes either way: the reservation changes no run.
-  CHECK(held.second_peak == bare.second_peak);
+// nothing reserved them. Reserved to their bound where the tail's capacity is set (the slots until
+// R210, the blocks and the chunks since), the drive allocates nothing in any change or settle;
+// unreserved, it allocates. The drive is a model of `GpuScene`'s lists, not `GpuScene`: it proves
+// the bound and the reservation pattern; that `GpuScene::reserve_shift_lists` covers every list the
+// scene holds is shown on the device by `engine_view.frame_loop`'s streamed trees.
+TEST_CASE("pair shifts: lists reserved to their bound allocate nothing in a streamed world") {
+  for (const u32 tiles : {160u, 0u}) {
+    CAPTURE(tiles);
+    const FormsDrive bare = shift_forms_drive(20261123u, tiles, false);
+    const FormsDrive held = shift_forms_drive(20261123u, tiles, true);
+    MESSAGE("unreserved: " << bare.allocations << " allocations; reserved: " << held.allocations
+                           << ", " << held.growths << " capacity growths");
+    CHECK(bare.allocations > 0);
+    CHECK(held.allocations == 0);
+    // The same changes either way: the reservation changes no run.
+    CHECK(held.swept_peak == bare.swept_peak);
+    CHECK(held.set_peak == bare.set_peak);
+  }
+}
+
+// The bound itself (R210): a run a block and a free run, and a chunk's edge every 32 slots; by the
+// fewest slots a block holds where no blocks were declared; and never more than a run a slot.
+TEST_CASE("pair shifts: the lists' bound follows the declared blocks, not the slots") {
+  CHECK(shift_run_bound(0, 0) == 0);
+  CHECK(shift_run_bound(3, 5) == 3);
+  CHECK(shift_run_bound(540000, 9300) == 2 * 9300 + 1 + 540000 / 32 + 2);
+  CHECK(shift_run_bound(540000, 0) == 540000 / 4 + 1 + 540000 / 32 + 2);
+  // More blocks declared than the slots could hold: the slots' own count of pieces.
+  CHECK(shift_run_bound(4096, 100000) == shift_run_bound(4096, 0));
+  Vector<PairShift> runs;
+  reserve_shift_runs(runs, 540000, 9300);
+  CHECK(runs.capacity() == shift_run_bound(540000, 9300));
 }
 
 // **No grouping of tiles into changes grows a list past its declared tiles** (F37; renderer.md,
