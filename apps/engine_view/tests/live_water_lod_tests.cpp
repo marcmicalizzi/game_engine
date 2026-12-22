@@ -14,6 +14,7 @@
 #include <test_paths.h>
 #include <test_temp_dir.h>
 
+#include <algorithm>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -73,6 +74,8 @@ TEST_CASE("engine-view: a live grid body draws at its finest level at the defaul
                                      "off",
                                      "--ddc",
                                      tmp.file("ddc"),
+                                     "--tunable",  // W241: the body as its generator hands it
+                                     "renderer.water.live_levels=false",
                                      "--capture-channels",
                                      "ids",
                                      "--capture",
@@ -124,5 +127,126 @@ TEST_CASE("engine-view: a live grid body draws at its finest level at the defaul
     CHECK(body >= 320 * 180 / 100);  // 2,100 at 1 s (the dam's water; the dry floor is parked)
     CHECK(instance_differs == 0);
     CHECK(body_differs == 0);
+  }
+}
+
+// W241 (docs/experiments/live-grid-levels.md, "The pass, and its switch"): with
+// `renderer.water.live_levels` on, the measuring scene's lake of 256 x 256 cells, seen from 480 m
+// at its fifteen degrees, takes far fewer pool vertices than at its finest level, where the same
+// flight with the switch off takes the whole body at any distance; and the lake covers the pixels
+// it covered but along its shore. Without a word about the switch the flight is the one with it
+// off, or the one with it on: whichever the default is, no third picture.
+TEST_CASE("engine-view: a far live lake draws from fewer pool vertices with its levels fitted") {
+  const std::string scene = fixture("content/test-scenes/live-water-far/scene.json");
+  const test::TempDir tmp("live_water_far_levels");
+  const std::string camera = tmp.file("camera.json");
+  // 480 m along the slant at 15 degrees over the lake's level (y = -1): 124.23 m up, 463.64 out.
+  REQUIRE(io::write_file(camera,
+                         R"({"format":"engine.camera-path.v1","name":"480 m","fps":60,"keys":[)"
+                         R"({"time":0,"position":[0,123.23,463.64],"target":[0,-1,0]},)"
+                         R"({"time":10,"position":[0,123.23,463.64],"target":[0,-1,0]}]})") ==
+          io::Status::Ok);
+  const auto run_with = [&](const std::string& stem, const char* levels) {
+    std::vector<std::string> args = {"--scene",
+                                     scene,
+                                     "--camera-path",
+                                     camera,
+                                     "--offscreen",
+                                     "--frames",
+                                     "8",
+                                     "--width",
+                                     "640",
+                                     "--height",
+                                     "360",
+                                     "--audio",
+                                     "off",
+                                     "--ddc",
+                                     tmp.file("ddc"),
+                                     "--capture-channels",
+                                     "ids",
+                                     "--capture",
+                                     tmp.file(stem + ".png")};
+    if (levels != nullptr) {
+      args.push_back("--tunable");
+      args.push_back(std::string("renderer.water.live_levels=") + levels);
+    }
+    return run_view(args);
+  };
+  const Run off = run_with("off", "false");
+  if constexpr (!k_live_and_still) {  // either capability off: the scene is refused
+    if (off.exit_code != 3) {
+      CHECK(off.exit_code == 1);
+      CHECK(off.output.find("which this build does not have") != std::string::npos);
+    }
+  } else if (off.exit_code == 3) {
+    MESSAGE("engine-view unavailable here: " << off.output);
+  } else {
+    REQUIRE_MESSAGE(off.exit_code == 0, off.output);
+    const Run on = run_with("on", "true");
+    REQUIRE_MESSAGE(on.exit_code == 0, on.output);
+    const Run unsaid = run_with("unsaid", nullptr);
+    REQUIRE_MESSAGE(unsaid.exit_code == 0, unsaid.output);
+    // The summary is the last line said; the pool's bytes are those of the last frame counted.
+    const auto pool_bytes = [](const std::string& output) {
+      constexpr std::string_view k_key = "\"deform_pool_used_bytes\":";
+      const usize at = output.rfind(k_key);
+      REQUIRE_MESSAGE(at != std::string::npos, output);
+      u64 bytes = 0;
+      for (usize i = at + k_key.size(); i < output.size(); ++i) {
+        const char c = output[i];
+        if (c < '0' || c > '9') break;
+        bytes = bytes * 10u + static_cast<u64>(c - '0');
+      }
+      return bytes;
+    };
+    const u64 bytes_off = pool_bytes(off.output);
+    const u64 bytes_on = pool_bytes(on.output);
+    CHECK(bytes_off > 0u);
+    CHECK(bytes_on > 0u);
+    CHECK(bytes_on * 4u < bytes_off);
+    std::string a;
+    std::string b;
+    std::string c;
+    REQUIRE(io::read_file(tmp.file("off.ids.bin"), a) == io::Status::Ok);
+    REQUIRE(io::read_file(tmp.file("on.ids.bin"), b) == io::Status::Ok);
+    REQUIRE(io::read_file(tmp.file("unsaid.ids.bin"), c) == io::Status::Ok);
+    constexpr usize k_pixel = 3 * sizeof(u32);  // instance, cluster, triangle (capture.cpp)
+    REQUIRE(a.size() == usize{640} * 360 * k_pixel);
+    REQUIRE(b.size() == a.size());
+    // The body is the scene's first instance, as above.
+    const auto lake_at = [](const std::string& ids, i32 x, i32 y) {
+      u32 instance = 0;
+      std::memcpy(&instance, ids.data() + (usize{640} * static_cast<usize>(y) +
+                                           static_cast<usize>(x)) * k_pixel,
+                  sizeof(u32));
+      return instance == 0;
+    };
+    // **What the threshold bounds is a height, not the shoreline**: the lake's edge is where its
+    // surface crosses the bank, so a surface wrong by a pixel's height moves the edge by that over
+    // the bank's slope, seven times it on this bowl (1 m in 7 m), and no more. A pixel that changed
+    // hands has the off picture's shore within that reach and one, or the lake is wrong.
+    constexpr i32 k_reach = 8;
+    u32 body = 0;
+    u32 moved = 0;
+    u32 inland = 0;  // moved with no shore near
+    for (i32 y = 0; y < 360; ++y) {
+      for (i32 x = 0; x < 640; ++x) {
+        const bool was = lake_at(a, x, y);
+        body += was ? 1u : 0u;
+        if (was == lake_at(b, x, y)) continue;
+        ++moved;
+        bool shore = false;
+        for (i32 ny = std::max(y - k_reach, 0); ny <= std::min(y + k_reach, 359); ++ny)
+          for (i32 nx = std::max(x - k_reach, 0); nx <= std::min(x + k_reach, 639); ++nx)
+            shore = shore || lake_at(a, nx, ny) != was;
+        inland += shore ? 0u : 1u;
+      }
+    }
+    MESSAGE("pool bytes " << bytes_off << " off, " << bytes_on << " on; body pixels " << body
+                          << ", " << moved << " moved, " << inland << " away from the shore");
+    CHECK(body > 200u);
+    CHECK(inland == 0u);
+    const bool as_either = c == a || c == b;
+    CHECK(as_either);
   }
 }

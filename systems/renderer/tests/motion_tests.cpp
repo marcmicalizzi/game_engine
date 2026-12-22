@@ -33,6 +33,7 @@
 #include <systems/renderer/flora_poser.h>
 #include <systems/renderer/frame_places.h>
 #include <systems/renderer/gpu_scene.h>
+#include <systems/renderer/live_fit.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/settings.h>
@@ -1012,6 +1013,41 @@ TEST_CASE("motion: the first write of a buffer the frame before read waits for t
   CHECK(has(graph.pass_barrier(2, 1).src_access, MemoryAccess::MemoryRead));
   CHECK(graph.pass_barrier(2, 1).dst_stage == PipelineStage::ComputeShader);
   CHECK(graph.stats().buffer_barriers == 4);
+  graph.reset();
+}
+
+// W241, no device: the LOD table where the live bodies' fit writes it. The write is the frame's
+// first use and stands behind the frame before's culls, which read it, and that frame's own fit;
+// the first cull stands behind the write. Import the table naming nothing and the fit has no
+// barrier; leave it out of the cull's reads and the cull has none.
+TEST_CASE("renderer: the live bodies' fit waits for the last frame's culls, and this one's for it") {
+  using gfx::MemoryAccess;
+  using gfx::PipelineStage;
+  gfx::Device device;  // never opened: compile() touches no device for imported resources
+  gfx::BufferResource fake{};
+  fake.size = 256;
+  auto has = [](MemoryAccess mask, MemoryAccess bits) { return (mask & bits) == bits; };
+  gfx::RenderGraph graph(device);
+  const gfx::RgBuffer lods = import_lod_table(graph, "scene lods", fake);
+  graph.add_pass(
+      "live fit write", gfx::PassKind::Compute,
+      [&](gfx::PassBuilder& b) { b.write(lods, gfx::Access::ComputeWrite); },
+      [](gfx::CommandList, gfx::RenderGraph&) {});
+  graph.add_pass(
+      "cull", gfx::PassKind::Compute,
+      [&](gfx::PassBuilder& b) { b.read(lods, gfx::Access::ComputeRead); },
+      [](gfx::CommandList, gfx::RenderGraph&) {});
+  std::string error;
+  REQUIRE_MESSAGE(graph.compile(&error), error);
+  for (u32 pass = 0; pass < 2; ++pass) {
+    CAPTURE(pass);
+    REQUIRE(graph.pass_barrier_count(pass) == 1);
+    CHECK(graph.pass_barrier(pass, 0).src_stage == PipelineStage::ComputeShader);
+    CHECK(has(graph.pass_barrier(pass, 0).src_access, MemoryAccess::ShaderStorageWrite));
+    CHECK(graph.pass_barrier(pass, 0).dst_stage == PipelineStage::ComputeShader);
+  }
+  CHECK(has(graph.pass_barrier(0, 0).src_access, MemoryAccess::ShaderStorageRead));
+  CHECK(has(graph.pass_barrier(1, 0).dst_access, MemoryAccess::ShaderStorageRead));
   graph.reset();
 }
 
