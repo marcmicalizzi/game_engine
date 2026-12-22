@@ -6,10 +6,7 @@
   "by": "Marc Micalizzi",
   "deltas": {
     "page:docs/subsystems/renderer.md": 1062,
-    "page:docs/subsystems/apps.md": -24,
     "page:docs/subsystems/gfx.md": 485,
-    "page:docs/subsystems/protocol.md": -6,
-    "page:docs/ci/what-to-run.md": -42,
     "page:docs/subsystems/bench.md": 963
   }
 }
