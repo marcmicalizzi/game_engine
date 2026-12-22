@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <iterator>
 #include <span>
 #include <utility>
 
@@ -177,7 +178,8 @@ f32 way(std::span<const Vec3> points) {
 // then the same diagonal into tile (1, 1), so the two first regions tie in the queue and the two
 // ways into tile (1, 1) tie in cost. The one way on from there leaves off the line, so which of the
 // two crossings the walk entered by is 8 m of the answer. Before S152 the queue took the region
-// that arrived first and tile (1, 1) kept the way that region gave it.
+// that arrived first and tile (1, 1) kept the way that region gave it. Either rule alone, the
+// queue's or the crossing's, keeps this case green; the three cases after it hold them one by one.
 TEST_CASE("nav: two equal ways into a region give one estimate in every arrival order") {
   HandWorld world;
   for (const TileCoord c : {TileCoord{0, 0}, TileCoord{1, 0}, TileCoord{0, 1}, TileCoord{1, 1},
@@ -297,6 +299,40 @@ TEST_CASE("nav: two doorways between the same regions give one crossing in every
   CHECK(answers.reached);
   CHECK(answers.least == answers.most);
   CHECK(answers.most == 64.0f);  // the lower floor's, the lesser place
+}
+
+// A doorway and a link between the same two regions, the link landing before, between or after the
+// tiles, its crossing once the lesser place and once the greater. The edge keeps the doorway's: a
+// tile that lands joins its borders before its links, and a link over an edge adds nothing. This
+// held before S152 too; joining the links first, or giving the pair the lesser of the two
+// crossings, breaks it for the link at 16 m.
+TEST_CASE("nav: a doorway and a link between the same regions give one estimate in every order") {
+  HandWorld world;
+  world.region({0, 0});
+  world.region({1, 0});
+  world.door({0, 0}, 0, k_plus_x, 0, 32.0f);
+  const Vector<NavTileData> tiles = world.build();
+  constexpr u32 k_link = 2;  // after the two tiles
+  for (const f32 along : {16.0f, 48.0f}) {
+    CAPTURE(along);
+    u32 order[3] = {0, 1, k_link};
+    Answers answers;
+    do {
+      RegionGraph graph;
+      for (const u32 i : order) {
+        if (i == k_link)
+          graph.add_link(1, Vec3(48.0f, 0.0f, along), Vec3(80.0f, 0.0f, along));
+        else
+          graph.set_tile(tiles[i]);
+      }
+      CHECK(graph.neighbour_count(graph.find_region(Vec3(32.0f, 0.0f, 32.0f))) == 1);
+      answers.add(graph, Vec3(32.0f, 0.0f, 32.0f), Vec3(96.0f, 0.0f, 32.0f));
+    } while (std::next_permutation(std::begin(order), std::end(order)));
+    CHECK(answers.orders == 6);
+    CHECK(answers.reached);
+    CHECK(answers.least == 64.0f);  // straight through the doorway
+    CHECK(answers.most == 64.0f);
+  }
 }
 
 // The mirrored world with the way by tile (0, 1), the one a tie goes to, made longer.
