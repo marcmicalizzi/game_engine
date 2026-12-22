@@ -344,27 +344,64 @@ them:
   the two "keeps no pipeline cache" cases of engine-view and engine-cli, which hold the value the
   main gives a run with no directory.
 
-The lines T272 hands the gate's owner (`tools/gate.ps1` is not T272's to edit): one in
-`Start-DevTest`, beside the GPU lock's log, so every suite, rerun and the weaker card's wave a gate
-starts names the same directory, and one where the gate removes its other scratch after the last
-wave:
+**They are written, behind `tools/gate.ps1 -PipelineCache`, off by default** (T292, 2026-12-22; not
+flown). `Start-DevTest` sets `ENGINE_TEST_PIPELINE_CACHE` beside the GPU lock's log, so every suite,
+second look and the weaker card's wave names one directory, `<Logs>/<Batch>-pipeline-cache`;
+`-PipelineCacheFrom <dir>` lets a follow-up go on in the first gate's; and the verdict records the
+directory's bytes, its cache files and the part files left ([the gate](gate.md#one-pipeline-cache-for-the-gate-off-by-default)).
+T272 had proposed a second line that removes the directory after the last wave. The gate has none: a
+follow-up wants what the first gate compiled, so the coordinator removes it after the merge.
 
-```powershell
-# Start-DevTest, beside $environment['ENGINE_GPU_LOCK_LOG']:
-$environment['ENGINE_TEST_PIPELINE_CACHE'] = Join-Path $Logs "$Batch-pipeline-cache"
-# after the last wave's suites and reruns have ended:
-Remove-Item -LiteralPath (Join-Path $Logs "$Batch-pipeline-cache") -Recurse -Force -ErrorAction SilentlyContinue
-```
-
-`$Logs` is outside the gate's worktree and absolute; a relative directory is refused by the main
+`-Logs` is outside the gate's worktree and absolute; a relative directory is refused by the main
 (the run then keeps no cache, as before). The Linux containers have no driver and need nothing; the
 GPU server's leg cannot be given the variable yet, since `tools/remote-build.ps1` passes the server's
 ctest nothing of the caller's environment (T302).
 
-**They wait for T292** (the independent read of T272): the part listing's hole above is mended
-(batch 85), and no night has run what a gate's wave one is, three presets' suites at once with
-`msvc-debug` and `msvc-no-ecs` sharing every executable's file, which is where processes race for
-the file and part files would stand. On T272's own numbers the lines save a gate seconds while the
-driver's folder still holds the family (the misses' time 13.9 s against 2.2 s over seven parts) and
-are insurance against the 275 to 523 s compile when it does not; without the variable every changed
-line is unreached.
+### What asks for them
+
+On T272's own numbers the lines save a gate seconds while the driver's folder still holds the family
+(the misses' time 13.9 s against 2.2 s over seven parts). The merge gate of 2026-12-22, a night whose
+rows had changed the resolve's shaders, and its follow-up a few hours later were read from their kept
+logs, and there the driver's folder did not hold it. **Measured** is read or summed from a log;
+**inferred** is a difference between two runs, because CTest does not keep the logs of the
+`engine-view` processes a test starts.
+
+| what | seconds | how known |
+|---|---:|---|
+| `msvc-debug`'s suite, the card held | 8,029 | measured (the lock's log) |
+| of it, the driver compiling | about 3,680 | 2,848 measured in the test executables' own `gfx.pipelines` lines; about 834 inferred for four `engine-view` cases against earlier gates |
+| the second wave, the card held | 4,175 | measured |
+| of it, the driver compiling | about 1,100 | 75 measured; the rest inferred, about 600 in `msvc-release` and 450 in `msvc-no-ecs` |
+| the follow-up gate, creations of a second or more in the renderer's tests | 1,214 | measured |
+
+- **The first suite's seconds are mostly not the cache's to save.** Most of them were first compiles of
+  modules the night had changed; a run's directory starts empty and answers perhaps 0 to 180 s of them
+  (an estimate). What it is for is the second wave and the follow-up.
+- **The follow-up compiled again with no shader changed**: no `.slang` file differs between the two
+  commits. Creations of 0.2 s and more in the renderer's tests went from 13 (448 s) to 1,485 (1,817 s)
+  in under three hours (measured). That those were the first gate's own pipelines, lost by the driver,
+  is what the unchanged shaders say; the log line carries no key that would prove it one by one.
+- **While the driver's file lasts, it works as well as ours would**: the water's tests held the card
+  2,455 s in `msvc-debug` and 316 s in `msvc-no-ecs` later the same night (measured).
+- One `engine-view` case held the card 409 s in `msvc-debug`, 301 s in `msvc-release` about two and a half
+  hours later and 9 s in `msvc-no-ecs` (measured); that the driver dropped the file between the first two
+  is the likely reading, since nobody watched its folder.
+
+So the switch is expected to take the second wave's slow creations from about 1,100 s to near zero, and
+most of the follow-up's 1,214 s when it continues in the first gate's directory. Neither has been seen.
+
+### What the first gate flown with them has to say
+
+No night has run what a gate's wave one is, three presets' suites at once with `msvc-debug` and
+`msvc-no-ecs` sharing every executable's file, which is where processes race for the file and part files
+stand. Three things are read from that gate's own logs and verdict:
+
+- the slow creations of the second wave (`gfx.pipelines` lines of a second or more, and the holds of the
+  `engine-view` cases above), and whether a second suite still compiled a heavy resolve module;
+- the directory's bytes and the part files left, in the verdict;
+- **the bytes written, `engine_view`'s above all**. "Written once a process" bounds a part that opens
+  hundreds of devices in one process, which is what T272 measured. An end-to-end case starts an
+  `engine-view` process of its own, and each that made a pipeline the file lacked writes the whole file as
+  it ends, so a first suite's writes there can still grow with the square of such cases, and each process
+  reads the file as it opens its device, inside its hold of the card. Nobody has measured either;
+  `tools/disk-writes.ps1` over the first wave does the first.

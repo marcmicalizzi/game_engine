@@ -83,6 +83,15 @@
   running and writes no verdict. With -Reach or -Completes the switch changes nothing. Without the
   switch the order, the console and the verdict are what they were before it existed.
 
+  -PipelineCache (T292), off by default: every suite the gate starts, its second looks and the weaker
+  card's set included, runs with ENGINE_TEST_PIPELINE_CACHE naming one directory,
+  <Logs>/<Batch>-pipeline-cache, so a pipeline one suite compiled is the next one's from a file and not
+  from the driver's own cache, which drops files between suites (docs/ci/a-runs-pipeline-cache.md). A
+  follow-up gate continues in the first gate's directory with -PipelineCacheFrom <dir>, refused when
+  there is no such directory. The verdict says what the directory held at the start and holds at the
+  end, which turns nothing red. The gate never removes it: that is the coordinator's, after the merge.
+  Without the switch no variable is set, and the console and the verdict say nothing of it.
+
   What it never does: push, merge, install, copy binaries out (tools/after-gate.ps1 does those, after
   the verdict is read), take or wait on the GPU lock itself (every test takes it, ADR-0049), kill a
   process, or write inside -Root other than through the tree's own tools and the one copy of
@@ -109,6 +118,10 @@ param(
   # Under -EarlySuites, how long the last suite started runs before a build's memory check reads the
   # machine. The one place the figure stands; a parameter only so that the tests need not wait it out.
   [Parameter(ParameterSetName = 'gate')][double]$SuiteSettleSeconds = 120,
+  # One pipeline cache for every suite this gate starts (T292). Off by default.
+  [Parameter(ParameterSetName = 'gate')][switch]$PipelineCache,
+  # Under -PipelineCache, the directory an earlier gate left, to continue in.
+  [Parameter(ParameterSetName = 'gate')][string]$PipelineCacheFrom = '',
   [Parameter(ParameterSetName = 'leg', Mandatory)][ValidateSet('linux', 'server')][string]$Leg,
   [Parameter(ParameterSetName = 'leg', Mandatory)][string]$Spec
 )
@@ -156,6 +169,14 @@ if ($Line -notin 'whole', 'split') { Write-Host "gate: -Line takes whole or spli
 # A reach CTest reads as something else selects nothing and would be green over no test (T270).
 $reachFault = Get-ReachFault $Reach
 if ($reachFault) { Write-Host $reachFault; exit 2 }
+# The directory of an earlier gate to continue in (T292): one that is not there is refused by its name,
+# since a new empty one in its place would compile everything again and say nothing.
+$cacheDir = ''
+if ($PSBoundParameters.ContainsKey('PipelineCacheFrom')) {
+  if (-not $PipelineCache) { Write-Host "gate: -PipelineCacheFrom ($PipelineCacheFrom) names the directory -PipelineCache continues in; it needs -PipelineCache beside it"; exit 2 }
+  if (-not $PipelineCacheFrom -or -not (Test-Path -LiteralPath $PipelineCacheFrom -PathType Container)) { Write-Host "gate: -PipelineCacheFrom: there is no directory '$PipelineCacheFrom' to continue in; refused"; exit 2 }
+  $cacheDir = (Resolve-Path -LiteralPath $PipelineCacheFrom).ProviderPath
+}
 if (-not (Test-Path -LiteralPath (Join-Path $Root '.git'))) { Write-Host "gate: $Root is not a git worktree"; exit 2 }
 $Root = (Resolve-Path -LiteralPath $Root).Path
 # -Logs is checked before it is made, so a refused run has made nothing inside the gate worktree (T217-L1).
@@ -163,6 +184,9 @@ $Logs = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath(
 $sep = [IO.Path]::DirectorySeparatorChar
 if (($Logs.TrimEnd($sep) + $sep).StartsWith($Root.TrimEnd($sep) + $sep, [StringComparison]::OrdinalIgnoreCase)) {
   Write-Host "gate: -Logs ($Logs) is inside the gate worktree; a gate writes nothing there of its own"; exit 2
+}
+if ($cacheDir -and ($cacheDir.TrimEnd($sep) + $sep).StartsWith($Root.TrimEnd($sep) + $sep, [StringComparison]::OrdinalIgnoreCase)) {
+  Write-Host "gate: -PipelineCacheFrom ($cacheDir) is inside the gate worktree; the suites' cache is kept outside it"; exit 2
 }
 New-Item -ItemType Directory -Force -Path $Logs | Out-Null
 $Logs = (Resolve-Path -LiteralPath $Logs).Path
@@ -249,6 +273,14 @@ if ($EarlySuites) {
   if ($early) { "early suites (-EarlySuites, T400): each wave-one suite starts when its own build is done, and a build's memory check waits until the last one started has run $SuiteSettleSeconds s" }
   else { "-EarlySuites changes nothing here: $(if ($Reach) { 'under -Reach every build comes before any suite, since the reach is counted in all three' } else { '-Completes runs no suite' })" }
 }
+if ($PipelineCache) {
+  # One directory for every suite this gate starts (T292), handed over in Start-DevTest and nowhere else.
+  # What it holds before the first suite is read now: a run of the same batch name finds its last one's.
+  if (-not $cacheDir) { $cacheDir = Join-Path $Logs "$Batch-pipeline-cache" }
+  New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
+  $cacheBefore = Get-PipelineCacheRecord -Directory $cacheDir
+  "pipeline cache (-PipelineCache, T292): every suite keeps its pipelines in $cacheDir, which holds $($cacheBefore.bytes) bytes now"
+}
 
 function Get-LastSuiteRunning {
   # Of the suites still running, the one started last, or nothing. Under -EarlySuites only (T400).
@@ -322,6 +354,7 @@ function Start-DevTest([string]$preset, [string]$filter, [string]$tag, [hashtabl
   $console = Join-Path $Logs "$Batch-$preset-$tag.log"
   $holds = Join-Path $Logs "$Batch-$preset-$tag-holds.jsonl"
   $environment['ENGINE_GPU_LOCK_LOG'] = $holds
+  if ($PipelineCache) { $environment['ENGINE_TEST_PIPELINE_CACHE'] = $cacheDir }   # read by the test main alone (T292)
   foreach ($k in $environment.Keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $environment[$k]) }
   try {
     $before = Get-KeptNames $preset
@@ -907,6 +940,13 @@ $integrity.Lines
 "integrity: $($integrity.Records) test records read, $($integrity.Faults) faults"
 $result.integrity = @{ records = $integrity.Records; faults = $integrity.Faults; lines = @($integrity.Lines) }
 if ($integrity.Faults -gt 0) { $red.Add('integrity') }
+if ($PipelineCache) {
+  # What the suites left in the run's directory (T292): information, never a red, and nothing is removed.
+  $cacheNow = Get-PipelineCacheRecord -Directory $cacheDir
+  $result.pipeline_cache = [ordered]@{ directory = $cacheDir; bytes_at_start = $cacheBefore.bytes; bytes = $cacheNow.bytes
+                                       files = $cacheNow.files; part_files = $cacheNow.part_files; not_read = $cacheNow.why }
+  "PIPELINE CACHE $($cacheNow.bytes) bytes, $($cacheNow.files) cache files, $($cacheNow.part_files) part files left (at the start $($cacheBefore.bytes) bytes) in $cacheDir$(if ($cacheNow.why) { "; not read whole: $($cacheNow.why)" })"
+}
 try {
   $litter = Get-TreeLitter -Root $Root -Before $entriesBefore   # already one list: @() here would nest it
   # A tracked file changed, a merge begun or HEAD moved while the gate ran: the verdict would name a
