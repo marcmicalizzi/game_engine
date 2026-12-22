@@ -859,7 +859,7 @@ inline bool set_water_channel_relief(ResolveMaterial& material, f32 bed_sigma_m,
 // its cost is measured).
 inline constexpr f32 k_water_channel_bed_sigma_m = 0.03f;
 inline constexpr f32 k_water_channel_bed_grain_m = 0.1f;
-inline constexpr bool k_water_channel_default_bed = true;
+inline constexpr bool k_water_channel_default_bed = false;
 struct WaterChannelBed {
   f32 sigma_m = 0.0f;
   f32 grain_m = 0.0f;
