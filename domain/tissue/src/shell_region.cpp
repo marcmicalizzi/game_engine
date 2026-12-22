@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <string>
 #include <utility>
 
@@ -24,10 +25,12 @@ using query::d3;
 // unnormalized one is not.
 constexpr f64 k_unit_tolerance = 1.0e-4;
 
-// How far a node may be from where exact arithmetic puts it, over its largest coordinate: an f32
-// rounds a coordinate by at most 2^-24 of itself, so a point by sqrt(3) times that, and an inner
-// node carries its own rounding and its outer twin's: 2 sqrt(3) 2^-24 < 2^-22.
-constexpr f64 k_position_error = 1.0 / 4194304.0;
+// How far a node may be from where exact arithmetic puts it, over its prism's largest coordinate C.
+// An f32 rounds a coordinate by at most 2^-24 of itself, and an inner node carries three roundings:
+// its own and its outer twin's, 2^-24 C each, and its normal's, 2^-24 of the offset normal *
+// thickness, which joins two nodes of the prism and so is at most 2 C along an axis. That is
+// 4 2^-24 C along each axis and 4 sqrt(3) 2^-24 C = 6.9 2^-24 C in all: under 2^-21 C.
+constexpr f64 k_position_error = 1.0 / 2097152.0;
 
 std::string str(u64 v) { return std::to_string(v); }
 
@@ -39,15 +42,16 @@ std::string num(f64 v) {
 
 bool finite(Vec3 v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
 
+f64 largest_coordinate(D3 v) { return std::max({std::fabs(v.x), std::fabs(v.y), std::fabs(v.z)}); }
+
 f64 area(D3 a, D3 b, D3 c) { return 0.5 * query::length(query::cross(b - a, c - a)); }
 
-// The largest volume a cell could show by the rounding of its nodes alone: to first order a
-// tetrahedron's volume changes by a third of a face's area for each unit its opposite corner moves.
-// A cell no larger than this has no sign the data can vouch for, and is refused as "nothing".
-f64 volume_noise(const D3 x[4]) {
-  f64 reach = 0.0;
-  for (u32 k = 0; k < 4; ++k)
-    reach = std::max({reach, std::fabs(x[k].x), std::fabs(x[k].y), std::fabs(x[k].z)});
+// The largest volume a cell could show by the rounding of its nodes alone, `reach` its prism's
+// largest coordinate (a cell need not hold the outer twin whose rounding its inner node carries):
+// to first order a tetrahedron's volume changes by a third of a face's area for each unit its
+// opposite corner moves. A cell no larger than this has no sign the data can vouch for, and is
+// refused as "nothing".
+f64 volume_noise(const D3 x[4], f64 reach) {
   const f64 faces = area(x[1], x[2], x[3]) + area(x[0], x[2], x[3]) + area(x[0], x[1], x[3]) +
                     area(x[0], x[1], x[2]);
   return faces / 3.0 * reach * k_position_error;
@@ -297,11 +301,14 @@ bool build_shell_region(const ShellPatch& patch, const ShellRegionOptions& optio
   for (u32 i = 0; i < n; ++i) {
     nodes[i] = patch.positions[i];
     const D3 inner = d3(patch.positions[i]) - d3(patch.normals[i]) * options.thickness_m;
+    // Before the cast, which is undefined for a value past an f32's range.
+    if (!(largest_coordinate(inner) <= static_cast<f64>(std::numeric_limits<f32>::max())))
+      return refuse(ShellRefusalKind::NotFinite,
+                    "vertex " + str(i) + "'s inner twin is not finite as an f32: a thickness of " +
+                        num(options.thickness_m) + " m puts it out of range",
+                    i);
     nodes[n + i] =
         Vec3{static_cast<f32>(inner.x), static_cast<f32>(inner.y), static_cast<f32>(inner.z)};
-    if (!finite(nodes[n + i]))
-      return refuse(ShellRefusalKind::NotFinite, "vertex " + str(i) + "'s inner twin is not finite",
-                    i);
   }
 
   // ---- the cells: each prism in three, by the header's rule
@@ -321,6 +328,10 @@ bool build_shell_region(const ShellPatch& patch, const ShellRegionOptions& optio
     const u32 l = v[0];
     const u32 m = v[1];
     const u32 h = v[2];
+    f64 reach = 0.0;
+    for (const u32 corner : v)
+      reach = std::max({reach, largest_coordinate(d3(nodes[corner])),
+                        largest_coordinate(d3(nodes[n + corner]))});
     // Written positive for corners l, m, h counter-clockwise seen from outside.
     u32 cell[3][4] = {{l, m, n + h, h}, {l, m, n + m, n + h}, {l, n + l, n + h, n + m}};
     for (u32 k = 0; k < 3; ++k) {
@@ -329,12 +340,19 @@ bool build_shell_region(const ShellPatch& patch, const ShellRegionOptions& optio
       const D3 x[4] = {d3(nodes[c[0]]), d3(nodes[c[1]]), d3(nodes[c[2]]), d3(nodes[c[3]])};
       const f64 volume = query::tet_volume(x[0], x[1], x[2], x[3]);
       const u32 index = 3 * t + k;
-      if (!(volume > volume_noise(x)))
+      const f64 noise = volume_noise(x, reach);
+      if (!(volume > noise)) {
+        const std::string thickness = "a thickness of " + num(options.thickness_m) + " m ";
+        // Inside the noise the sign says nothing, so the sentence does not claim a fold.
         return refuse(ShellRefusalKind::InvertedCell,
                       "cell " + str(index) + " of triangle " + str(t) + " has volume " +
-                          num(volume) + " m^3: a thickness of " + num(options.thickness_m) +
-                          " m folds the inner face there",
+                          num(volume) + " m^3: " + thickness +
+                          (volume < -noise
+                               ? "folds the inner face there"
+                               : "leaves a cell its f32 positions cannot tell from nothing, folded "
+                                 "flat or too thin"),
                       index, t, volume);
+      }
       std::copy(c, c + 4, cells.data() + 4 * index);
     }
   }

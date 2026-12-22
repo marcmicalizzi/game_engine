@@ -73,7 +73,7 @@ enum class ShellRefusalKind : u8 {
   Material,            // a modulus or density not positive, or K <= 5 mu / 3 (bulk-edge-v0)
   Anchor,              // a bone with no name, the world with one, or another kind of target
   PatchArrays,         // empty, not three indices a triangle, a normal count that differs, too big
-  NotFinite,           // element: the vertex
+  NotFinite,           // element: the vertex, or the one whose inner twin is past an f32's range
   NormalNotUnit,       // element: the vertex; value: the normal's length
   IndexOutOfRange,     // element: the triangle; other: the index
   DegenerateTriangle,  // element: the triangle
@@ -85,7 +85,9 @@ enum class ShellRefusalKind : u8 {
   Closed,              // no boundary
   Hole,                // element: a vertex on a second boundary loop; value: the loops
   NormalAgainstFace,   // element: the vertex; other: the triangle whose front it points behind
-  InvertedCell,        // element: the first such cell; other: its triangle; value: its volume, m^3
+  // Folded, or no larger than its positions' rounding (folded flat, or too thin); the sentence says
+  // which. element: the first such cell; other: its triangle; value: its volume, m^3.
+  InvertedCell,
 };
 const char* shell_refusal_name(ShellRefusalKind kind) noexcept;
 

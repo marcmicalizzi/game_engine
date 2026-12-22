@@ -288,6 +288,12 @@ void add_load(TissueFile& file, Vec3 gravity) {
 
 // Fails when a cell is written with its corners in the wrong order (the parity of the sort
 // dropped), when the inner twin goes outward, or when a node is not where the header says.
+//
+// The distance between twins is the thickness but for two roundings: the inner node's own, at most
+// sqrt(3) 2^-24 of its largest coordinate, and the normal's, the same share of the thickness. (The
+// outer node's cancels: the inner one is measured from the rounded position.) `k_flat_side` is the
+// largest coordinate of the three patches: the cylinder's is its 60 mm length, the sphere's its
+// 40 mm radius.
 TEST_CASE("shell region: every cell positive, every node where the rule puts it") {
   for (const Named& p : patches()) {
     CAPTURE(p.name);
@@ -300,7 +306,8 @@ TEST_CASE("shell region: every cell positive, every node where the rule puts it"
     CHECK(std::memcmp(nodes.data(), p.patch.positions.data(), n * sizeof(Vec3)) == 0);
     for (u32 i = 0; i < n; ++i) {
       const P3 inward = sub(p3(nodes[i]), p3(nodes[n + i]));
-      CHECK(length(inward) == doctest::Approx(p.thickness).epsilon(1e-5));
+      CHECK(std::fabs(length(inward) - p.thickness) <=
+            std::sqrt(3.0) / 16777216.0 * (k_flat_side + p.thickness));
       CHECK(dot(inward, p3(p.patch.normals[i])) > 0.0);
     }
     f64 smallest = 1.0;
@@ -450,9 +457,12 @@ TEST_CASE("shell region: the rule never makes either of the two prisms that cann
 // is scaled by a thickness below C): at most d = 3 sqrt(3) 2^-24 C. A solid whose surface moves by
 // at most d changes volume by at most d times its area S, to first order in d.
 //
-// **The cylinder.** Every side of every prism is planar here (radial, or across the axis), so the
-// solid is exactly m wedges between two chords an angle a apart: (R^2 - r^2) sin(a) / 2 each, for
-// an arc's (R^2 - r^2) a / 2. The ratio is sin(a) / a, between 1 - a^2 / 6 and 1.
+// **The cylinder.** The solid's own faces are planar: the two triangles of a quad lie in one plane,
+// outside and in, and the sides on the patch's boundary are radial or across the axis. The side
+// over a quad's slanting edge is not planar, but it is interior: its two prisms share its two
+// triangles, so what one gains there the other loses. The solid is then exactly m wedges between
+// two chords an angle a apart: (R^2 - r^2) sin(a) / 2 each, for an arc's (R^2 - r^2) a / 2. The
+// ratio is sin(a) / a, between 1 - a^2 / 6 and 1.
 //
 // **The sphere.** The normals are radial, so the inner face is the outer one scaled by r / R and
 // the solid is what lies between a cone over the flat triangles and the same cone scaled: the
@@ -555,6 +565,10 @@ TEST_CASE("shell region: a thickness past the radius of curvature is refused at 
     CHECK(refusal.element / 3 == refusal.other);
     CHECK(refusal.other == 0);  // every prism of these folds, so the first one is named
     CHECK(refusal.sentence.find("cell " + std::to_string(refusal.element)) != std::string::npos);
+    const bool fold = refusal.sentence.find("folds the inner face") != std::string::npos;
+    const bool nothing = refusal.sentence.find("cannot tell from nothing") != std::string::npos;
+    CHECK(fold == !f.nothing);
+    CHECK(nothing == f.nothing);
     if (f.nothing)
       CHECK(std::fabs(refusal.value) < 1e-12);
     else
@@ -565,8 +579,23 @@ TEST_CASE("shell region: a thickness past the radius of curvature is refused at 
   }
 }
 
-// Fails when a patch that is not one disc-like sheet, or an input with no meaning, is built or is
-// refused under another name.
+// Fails when a layer too thin for its positions is built, or is refused as a fold: a flat patch has
+// no curvature to fold on, and its cells' volumes come out positive.
+TEST_CASE("shell region: a layer too thin for its positions is refused as that, not as a fold") {
+  TissueFile file;
+  ShellRefusal refusal;
+  CHECK_FALSE(build_shell_region(flat_patch(1).view(), options_for(1e-8), file, &refusal));
+  REQUIRE(refusal.kind == ShellRefusalKind::InvertedCell);
+  CHECK(refusal.element == 0);
+  CHECK(refusal.value > 0.0);
+  CHECK(refusal.sentence.find("cannot tell from nothing") != std::string::npos);
+  CHECK(refusal.sentence.find("too thin") != std::string::npos);
+  CHECK(refusal.sentence.find("folds") == std::string::npos);
+  CHECK(file.blocks.empty());
+}
+
+// Fails when a patch that is not one connected sheet with one boundary loop, or an input with no
+// meaning, is built or is refused under another name.
 TEST_CASE("shell region: what is refused, each by name") {
   const auto refused = [](const Patch& patch, const ShellRegionOptions& options) {
     TissueFile file;
@@ -588,6 +617,11 @@ TEST_CASE("shell region: what is refused, each by name") {
     CHECK(refused(flat, o).kind == ShellRefusalKind::Thickness);
     o.thickness_m = std::nan("");
     CHECK(refused(flat, o).kind == ShellRefusalKind::Thickness);
+    o.thickness_m = 1e300;  // finite, and no f32 holds the inner node it asks for
+    const ShellRefusal far = refused(flat, o);
+    CHECK((far.kind == ShellRefusalKind::NotFinite && far.element == 0));
+    CHECK(far.sentence.find("inner twin") != std::string::npos);
+    CHECK(far.sentence.find("1e+300") != std::string::npos);
     o = good;
     o.material = Material{};
     CHECK(refused(flat, o).kind == ShellRefusalKind::Material);
@@ -629,6 +663,31 @@ TEST_CASE("shell region: what is refused, each by name") {
     CHECK(r.kind == ShellRefusalKind::Hole);
     CHECK(r.value == 2.0);
     CHECK(r.sentence.find("hole") != std::string::npos);
+  }
+  SUBCASE("a sleeve all the way round, whose second loop is its other end") {
+    constexpr u32 k_round = 8;
+    Patch sleeve;  // two rows of vertices round the y axis, the last quad closing on the first
+    for (u32 j = 0; j < 2; ++j)
+      for (u32 i = 0; i < k_round; ++i) {
+        const f64 a = 2.0 * 3.14159265358979323846 * i / k_round;
+        const f64 s = det::sin(a);
+        const f64 c = det::cos(a);
+        sleeve.positions.push_back(vec(0.05 * s, 0.06 * j, 0.05 * c));
+        sleeve.normals.push_back(vec(s, 0.0, c));
+      }
+    for (u32 i = 0; i < k_round; ++i) {
+      const u32 b = (i + 1) % k_round;
+      for (const u32 v : {i, b, k_round + b, i, k_round + b, k_round + i})
+        sleeve.triangles.push_back(v);
+    }
+    const ShellRefusal r = refused(sleeve, good);
+    CHECK(r.kind == ShellRefusalKind::Hole);
+    CHECK(r.value == 2.0);
+    CHECK(r.element == k_round);
+    CHECK(r.sentence.find("hole") != std::string::npos);
+    // The loop is all that is wrong with it: slit along one quad, it builds.
+    sleeve.triangles.resize(sleeve.triangles.size() - 6);
+    (void)build(sleeve, good);
   }
   SUBCASE("a non-manifold edge") {
     Patch p = flat;  // a fin standing on the edge between vertices 6 and 7
@@ -706,8 +765,8 @@ TEST_CASE("shell region: what is refused, each by name") {
 
 // The whole container of each patch's region. Fails when the output comes to depend on anything
 // but the input: the compiler, the C library, a hash table's order; or when what is built changes,
-// which is a new pin and a reason.
-TEST_CASE("shell region: the bytes are the pinned ones on every toolchain") {
+// which is a new pin and a reason. The pins were taken on Clang and GCC; MSVC has not been run.
+TEST_CASE("shell region: the bytes are the ones pinned on Clang 18 and GCC 13") {
   struct Pin {
     const char* name;
     const char* sha256;

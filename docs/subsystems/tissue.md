@@ -591,19 +591,24 @@ which is right for a cutter that measures a volume and never shares a side.)
 something real, and the module has no source for one; a zero is refused rather than filled in.
 
 **Refused, by name, and never repaired** (`ShellRefusal`: the kind, the element, the value and a
-sentence; nothing is built): a thickness that is not positive; a material that is not, or one the
-solver's law cannot represent (K ≤ 5μ/3); an anchor that is neither a named bone nor the world; arrays
-that do not match; a value that is not finite; a normal more than 10⁻⁴ from unit length, because its
-length scales the thickness; a triangle without area; an edge with three triangles; two triangles
-that run an edge the same way; a vertex where the patch touches itself; a vertex in no triangle; a
-patch in pieces, closed, or with a hole (a second boundary loop, so a sleeve right round a limb is
-refused too); a normal that points behind one of its triangles; and **an inverted cell**. The last is
-what a thickness past the radius of curvature makes: the inner face folds through itself, and the
-refusal names the first such cell, its triangle and its volume. "Nothing" is refused with
-"negative": a cell no larger than the rounding of its own f32 positions could make it (a third of its
-faces' area times 2⁻²² of its largest coordinate) has a sign the data cannot vouch for. The check is
-a cell at a time, so two far parts of a patch whose inner faces meet across a gap — the two sides of
-a crease — are not looked for.
+sentence; nothing is built): a region with no name; a thickness that is not positive; a material
+that is not, or one the solver's law cannot represent (K ≤ 5μ/3); an anchor that is neither a named
+bone nor the world; arrays that do not match; a triangle that names a vertex the patch does not
+have; a value that is not finite, or a thickness that puts an inner node past what an f32 holds; a
+normal more than 10⁻⁴ from unit length, because its length scales the thickness; a triangle without
+area; an edge with three triangles; two triangles that run an edge the same way; a vertex where the
+patch touches itself; a vertex in no triangle; a patch in pieces, closed, or with a hole (a second
+boundary loop, so a sleeve right round a limb is refused too); a normal that points behind one of
+its triangles; and **an inverted cell**. The last is what a thickness past the radius of curvature
+makes: the inner face folds through itself, and the refusal names the first such cell, its triangle
+and its volume. "Nothing" is refused with "negative": a cell no larger than the rounding of its own
+f32 positions could make it (a third of its faces' area times 2⁻²¹ of its prism's largest
+coordinate) has a sign the data cannot vouch for. The 2⁻²¹ is over three roundings of an inner node,
+its own, its outer twin's and its normal's: 4√3 · 2⁻²⁴ at most. The sentence says which it was,
+because a layer too thin for its coordinates is refused here too and has folded nothing: 10⁻⁸ m
+under an 80 mm triangle is a positive volume, and one the positions cannot tell from none. The check
+is a cell at a time, so two far parts of a patch whose inner faces meet across a gap — the two sides
+of a crease — are not looked for.
 
 **Over the budget is not a refusal.** A shell has two nodes a vertex, so ADR-0029's 256 are a patch of
 128 vertices and a hero's 800 one of 400; `region.cage_size` says so of a bigger one, as it does of
@@ -1351,10 +1356,12 @@ shared by exactly two cells over sixteen renumberings of each patch, with a corn
 control that cracks on all of them; the eight choices of three diagonals by exhaustion, six split and
 two impossible, and the rule making exactly the six; the volume against area × thickness and the two
 analytic shells, inside bounds that follow from the faceting and the f32 rounding; a thickness at and
-past the radius of curvature refused at its first cell; every other refusal by name; each region's
-container against its pinned SHA-256; the validators clean on a bone and on the world and warning past
-one solve group; the settle above, its held face still and the same bytes twice; and a bone refused by
-the soft body); the size table pins the two container records.
+past the radius of curvature refused at its first cell, and a layer too thin for its positions refused
+as that and not as a fold; every other refusal by name, a sleeve's second loop among them; each
+region's container against its SHA-256, pinned on Clang 18 and GCC 13 and not yet run on MSVC; the
+validators clean on a bone and on the world and warning past one solve group; the settle above, its
+held face still and the same bytes twice; and a bone refused by the soft body); the size table pins
+the two container records.
 `apps/engine_content`'s end-to-end `tissue_tests.cpp` drives `example`, `import`, `info`,
 `validate`, `report` and the fixture mode's `--write-expect` and `--expect`; `capabilities`, with
 the tie's field, enumeration and row; the three layered fixtures imported byte for byte and
@@ -1408,9 +1415,10 @@ file (every traversal breaks ties by index). A derived cage is derived data unde
 build's rule: a function of its source, its options and its method alone — the same bytes on every
 thread count (it is single-threaded) and every toolchain (no C-library call decides anything;
 `cage_tests.cpp` pins the sections) — keyed by its build key. A settle is the physics module's
-deterministic world on one thread: the same bytes every run and on every configuration. A shell region is a function of its patch and
-its options, in the patch's own order, with its containers' hashes pinned. Nothing
-here enters the sim hash, because nothing here runs in the game's tick.
+deterministic world on one thread: the same bytes every run and on every configuration. A shell
+region is a function of its patch and its options, in the patch's own order, with its containers'
+hashes pinned: Clang 18 and GCC 13 gave the same ones, and MSVC has not been run. Nothing here enters
+the sim hash, because nothing here runs in the game's tick.
 
 ## Not yet
 
