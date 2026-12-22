@@ -1215,7 +1215,7 @@ app test; what they no longer need to run is the GPU cases of a library that is 
 every configuration, which the all-on suite runs. **`tools/dev.ps1 test -SkipInvariantGpu`**, which
 the gate passes to the two Windows off-configurations: in a tree whose `modules.json` says `minimal`
 or names a disabled capability, the tests labelled `config_invariant` run first with no Vulkan driver
-to find (the five variables of [the no-driver form](#the-no-driver-form), for that pass alone), so their CPU cases run and their GPU cases skip exactly as on a hosted runner
+to find (the first four variables of [the no-driver form](#the-no-driver-form), for that pass alone, which keeps the GPU chains), so their CPU cases run and their GPU cases skip exactly as on a hosted runner
 with no GPU, and then everything else runs as usual. In an all-on tree the switch changes nothing,
 and an author's run without it is what it was. The containers have no GPU at all, so there the two
 Linux off-configurations already skip every GPU case.

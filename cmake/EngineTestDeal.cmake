@@ -197,11 +197,11 @@ function(engine_deal_gpu_chains chains items out)
 endfunction()
 
 #   engine_write_gpu_chain_script(<file> <entries>)
-# Writes the script that gives the GPU chains' locks to the tests when `ctest` starts, unless the run
-# was given no driver (roadmap T394; docs/ci/what-to-run.md, "Two GPU chains"). <entries> is a list
+# Writes the script that gives the GPU chains' locks to the tests when `ctest` starts, except in a
+# -NoDriver run (roadmap T394; docs/ci/what-to-run.md, "Two GPU chains"). <entries> is a list
 # of `<test>=<lock>[,<lock>...]`: every RESOURCE_LOCK the test holds in a run with a driver, its
 # chain's and any other (the desktop's `e2e_apps`), so the line says the same thing whether CTest
-# adds a second RESOURCE_LOCK to a test's first or replaces it. A run was given no driver when
+# adds a second RESOURCE_LOCK to a test's first or replaces it. It is a -NoDriver run when
 # ENGINE_TEST_NO_DRIVER is `1` and the Vulkan loader is pointed at the missing file that
 # tools/lib/NoDriver.psm1 names, which sets both; the variable alone, left in somebody's shell, is a
 # run that may open a device, and it holds the chains like every other.

@@ -480,7 +480,7 @@ function Invoke-Test {
   # The author's no-driver form: the five for the whole run, both passes included, and put back
   # whatever happens (the variables are this pwsh process's, so the caller's session gets them back).
   if ($NoDriver) { Write-Host "-NoDriver: no Vulkan driver to find and the GPU lock's switch at 0 for the whole run; every GPU case skips and nothing waits for the lock" -ForegroundColor Cyan }
-  $noDriverSaved = Enter-NoDriver -BuildDir $BuildDir -When ([bool]$NoDriver)
+  $noDriverSaved = Enter-NoDriver -BuildDir $BuildDir -When ([bool]$NoDriver) -DropChains $true
   try {
   if ($SkipInvariantGpu -and (Test-OffConfiguration)) {
     # The libraries labelled `config_invariant` are the same code in every configuration (the
@@ -490,7 +490,8 @@ function Invoke-Test {
     # does on a hosted runner with no GPU, and no device means no GPU lock. First, so that the
     # main run's LastTest.log is the one the build tree keeps.
     Write-Host "-SkipInvariantGpu: $Preset leaves capabilities out; the config_invariant tests run with no Vulkan driver, then the rest" -ForegroundColor Cyan
-    $saved = Enter-NoDriver -BuildDir $BuildDir
+    # The pass holds the GPU chains, unless the whole run is the -NoDriver form (NoDriver.psm1).
+    $saved = Enter-NoDriver -BuildDir $BuildDir -DropChains ([bool]$NoDriver)
     try { $runs += Invoke-CTest ($args + @('-L', '^config_invariant$')) "$kind-invariant-no-driver" }
     finally { Exit-NoDriver $saved }
     $runs += Invoke-CTest ($args + @('-LE', '^config_invariant$')) "$kind-rest"

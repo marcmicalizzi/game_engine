@@ -12,9 +12,9 @@
   the switch, and dev.ps1 uses the one function for both of its no-driver runs.
 
   And the GPU chains (roadmap T394): the script CTest includes when it starts gives each test
-  labelled `gpu` its chain's lock in a run with a driver, and gives none in a run without one, every
-  other lock the same in both. Read from CTest's own listing (`ctest --show-only=json-v1`), which is
-  what a run will do: over a tree written here, and over the configured tree -Tree names (CTest
+  labelled `gpu` its chain's lock in a run with a driver and in the -SkipInvariantGpu pass, and gives
+  none in a -NoDriver run, every other lock the same in all. Read from CTest's own listing (`ctest
+  --show-only=json-v1`), which is what a run will do: over a tree written here, and over the configured tree -Tree names (CTest
   passes its own; without it those cases are skipped, and say so). Nothing here runs a test, builds,
   or touches a GPU or the lock.
 
@@ -118,7 +118,7 @@ try {
 
   # -Elevated is given in every entry here, so the cases say the same on a machine whose tests run
   # elevated.
-  $saved = Enter-NoDriver -BuildDir $buildDir -Elevated $false
+  $saved = Enter-NoDriver -BuildDir $buildDir -DropChains $true -Elevated $false
   $inside = Get-ChildView
   Test-That 'with it, a child sees all five: the missing file twice, no added driver, the switch at 0, the chains'' at 1' {
     $inside.VK_DRIVER_FILES -eq $hide.VK_DRIVER_FILES -and $inside.VK_ICD_FILENAMES -eq $hide.VK_ICD_FILENAMES -and
@@ -126,7 +126,8 @@ try {
     $inside.ENGINE_TEST_NO_DRIVER -eq '1'
   }
 
-  # dev.ps1's -SkipInvariantGpu pass inside a -NoDriver run enters again and leaves again.
+  # dev.ps1's -SkipInvariantGpu pass inside a -NoDriver run enters again and leaves again. Here it
+  # does not ask to drop the chains, so the fifth is removed and has to come back.
   $inner = Enter-NoDriver -BuildDir $buildDir -Elevated $false
   Exit-NoDriver $inner
   Test-That 'a second entry inside the first puts back the first one''s state, not the caller''s' {
@@ -141,7 +142,7 @@ try {
     $after.ENGINE_TEST_NO_DRIVER -eq '<absent>'
   }
 
-  $saved = Enter-NoDriver -BuildDir $buildDir -Elevated $true
+  $saved = Enter-NoDriver -BuildDir $buildDir -DropChains $true -Elevated $true
   $raised = Get-ChildView
   Exit-NoDriver $saved
   Test-That 'an elevated process, whose loader ignores its variables, gets the other four and keeps its chains' {
@@ -152,11 +153,11 @@ try {
   # dev.ps1 itself: one function for both no-driver runs, the author's put back in a finally.
   $dev = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'dev.ps1')
   Test-That 'dev.ps1 test passes its switch to Enter-NoDriver and puts it back in a finally' {
-    $dev -match 'Enter-NoDriver -BuildDir \$BuildDir -When \(\[bool\]\$NoDriver\)' -and
+    $dev -match 'Enter-NoDriver -BuildDir \$BuildDir -When \(\[bool\]\$NoDriver\) -DropChains \$true\r?\n' -and
     $dev -match 'finally \{ Exit-NoDriver \$noDriverSaved \}'
   }
-  Test-That 'the -SkipInvariantGpu pass uses the same function and spells none of the five itself' {
-    $dev -match 'Enter-NoDriver -BuildDir \$BuildDir\r?\n' -and -not ($dev -match 'VK_DRIVER_FILES|ENGINE_GPU_LOCK_ON_DEVICE|ENGINE_TEST_NO_DRIVER')
+  Test-That 'the -SkipInvariantGpu pass uses the same function, drops the chains only under -NoDriver, and spells none of the five itself' {
+    $dev -match 'Enter-NoDriver -BuildDir \$BuildDir -DropChains \(\[bool\]\$NoDriver\)\r?\n' -and -not ($dev -match 'VK_DRIVER_FILES|ENGINE_GPU_LOCK_ON_DEVICE|ENGINE_TEST_NO_DRIVER')
   }
   $out = & $pwsh -NoProfile -NonInteractive -File (Join-Path $PSScriptRoot 'dev.ps1') lint -NoDriver 2>&1 | Out-String
   $code = $LASTEXITCODE
@@ -212,7 +213,7 @@ try {
       (Format-Locks $script:rows) -eq 'engine_view.1=e2e_apps+gpu_device.2 flora=+ renderer.1=+gpu_device.1'
     }
     Write-Host "       $(Format-Locks $script:rows)"
-    $saved = Enter-NoDriver -BuildDir $buildDir -Elevated $false
+    $saved = Enter-NoDriver -BuildDir $buildDir -DropChains $true -Elevated $false
     try {
       Test-That 'and none into a no-driver run, the window''s lock kept' {
         $script:rows = Get-TestLocks $scratch
@@ -227,13 +228,20 @@ try {
       try { (Format-Locks (Get-TestLocks $scratch)) -eq 'engine_view.1=e2e_apps+gpu_device.2 flora=+ renderer.1=+gpu_device.1' }
       finally { Remove-Item -LiteralPath Env:ENGINE_TEST_NO_DRIVER -ErrorAction SilentlyContinue }
     }
-    $saved = Enter-NoDriver -BuildDir $buildDir -Elevated $true
+    # The -SkipInvariantGpu pass's environment, as dev.ps1 enters it without -NoDriver, and entered
+    # from a shell that had the variable: the driver is hidden and both chains stay.
+    [Environment]::SetEnvironmentVariable('ENGINE_TEST_NO_DRIVER', '1')
+    $saved = Enter-NoDriver -BuildDir $buildDir -DropChains $false -Elevated $false
     try {
-      Test-That 'and so does the rest of the form without it' {
+      Test-That 'the -SkipInvariantGpu pass hides the driver and holds both chains, whatever its shell had' {
+        $env:VK_DRIVER_FILES -eq $hide.VK_DRIVER_FILES -and
         (Format-Locks (Get-TestLocks $scratch)) -eq 'engine_view.1=e2e_apps+gpu_device.2 flora=+ renderer.1=+gpu_device.1'
       }
     }
-    finally { Exit-NoDriver $saved }
+    finally {
+      Exit-NoDriver $saved
+      Remove-Item -LiteralPath Env:ENGINE_TEST_NO_DRIVER -ErrorAction SilentlyContinue
+    }
 
     # The configured tree: what this build's own CTest files say, both ways.
     if (-not $Tree) { Write-Host '  skipped: no configured tree named (-Tree; CTest passes its own)' }
@@ -243,8 +251,15 @@ try {
         $script:with = Get-TestLocks $Tree
         @($script:with | Where-Object { $_.Labels -contains 'gpu' }).Count -gt 0
       }
-      $saved = Enter-NoDriver -BuildDir $buildDir -Elevated $false
+      $saved = Enter-NoDriver -BuildDir $buildDir -DropChains $true -Elevated $false
       try { Test-That 'and without one' { $script:without = Get-TestLocks $Tree; $script:without.Count -gt 0 } }
+      finally { Exit-NoDriver $saved }
+      $saved = Enter-NoDriver -BuildDir $buildDir -DropChains $false -Elevated $false
+      try {
+        Test-That 'and in the -SkipInvariantGpu pass every test of this tree holds what it holds with a driver' {
+          $script:with.Count -gt 0 -and (Format-Locks (Get-TestLocks $Tree)) -eq (Format-Locks $script:with)
+        }
+      }
       finally { Exit-NoDriver $saved }
       $gpu = @($script:with | Where-Object { $_.Labels -contains 'gpu' })
       $wrong = @($gpu | Where-Object { $_.Chains.Count -ne 1 }) + @($script:with | Where-Object { $_.Labels -notcontains 'gpu' -and $_.Chains.Count -gt 0 })

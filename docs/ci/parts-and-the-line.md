@@ -275,10 +275,10 @@ by about what the off-configurations' device parts take with release's beside th
 
 ## No chain without a driver (T394)
 
-A run given no driver (`tools/dev.ps1 test -NoDriver`, and the off-configurations' first pass under
-`-SkipInvariantGpu`) opens no device, so [the two GPU chains](what-to-run.md#two-gpu-chains) have
-nothing to order in it. It held them all the same, because a chain was a `RESOURCE_LOCK` property
-fixed at the configure and the switch is thrown when the run starts. Read from ten builders' logs of
+A run given no driver (`tools/dev.ps1 test -NoDriver`) opens no device, so
+[the two GPU chains](what-to-run.md#two-gpu-chains) have nothing to order in it. It held them all the
+same, because a chain was a `RESOURCE_LOCK` property fixed at the configure and the switch is thrown
+when the run starts. Read from ten builders' logs of
 2026-12-21: twelve tests of 940 s took 782 s at four jobs, and the night's runs, replayed without
 the two locks, come to 8,909 s of wall against 11,643 with them. The replay is a
 prediction; the wall clock of a run is owed (below).
@@ -286,7 +286,7 @@ prediction; the wall clock of a run is owed (below).
 **The locks are given when `ctest` starts.** The configure deals the chains as before and writes
 them to `build/<preset>/gpu-chains.cmake` (`engine_write_gpu_chain_script`,
 `cmake/EngineTestDeal.cmake`): one `set_tests_properties` a test, inside an `if` that skips them all
-when the run was given no driver. CTest includes the script through the directory property
+in a `-NoDriver` run. CTest includes the script through the directory property
 `TEST_INCLUDE_FILES`. Four choices in it:
 
 - **It adds the lock with a driver; it does not take one away without.** A second `RESOURCE_LOCK`
@@ -304,7 +304,8 @@ when the run was given no driver. CTest includes the script through the director
   `1` and `VK_DRIVER_FILES` names the form's own missing file, `no-vulkan-driver.json`; the variable
   left in somebody's shell leaves them held. And in an elevated Windows process the form does not
   set it, because the Vulkan loader ignores its driver variables there and the run may open devices
-  after all: such a run holds its chains.
+  after all (from memory, to be checked against the loader's documentation by T402): such a run holds
+  its chains.
 
 A script CTest stopped reading would cost a run with a driver its chains, silently. `tools.no_driver`
 is what makes it loud: it reads CTest's own listing of the configured tree both ways, and fails
@@ -317,8 +318,14 @@ where it had two. The renderer's five parts and water's four, 450 to 480 s each 
 (seconds with a driver), are the longest that no other lock orders, so they are what would meet.
 What each holds with no device has not been measured, and the table keeps seconds only, so the job
 count is the bound: nothing here raises it, and a machine short of memory passes a smaller
-one. The gate's two off-configurations each run that pass at the gate's three jobs, so three of the
-renderer's and `gfx`'s parts at once in place of two.
+one.
+
+**The gate's driverless pass keeps both chains.** The off-configurations' first pass under
+`-SkipInvariantGpu` hides the driver with the same function and does not set the fifth variable:
+`Enter-NoDriver` sets it only for a caller that asks (`-DropChains`), which `dev.ps1` does for
+`-NoDriver`, and removes it for every other. Those halves of the gate end long before `msvc-debug`'s
+suite does, so more of their tests at once would save the gate no time and cost memory beside two
+other suites.
 
 The Linux containers have no GPU and set no variable, so they hold the chains as before.
 
