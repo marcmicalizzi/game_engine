@@ -304,6 +304,16 @@ FlyState fly_state_from_camera(const renderer::Camera& camera) noexcept;
 
 // A recorded jump that never landed (W239, `SessionHeader::landings`).
 inline constexpr u32 k_landing_never = 0xFFFF'FFFFu;
+// **A run of held ticks** (W200, `SessionHeader::holds`): the walker was not stepped on `ticks`
+// ticks from `tick` on.
+struct HoldRun {
+  u64 tick = 0;
+  u32 ticks = 0;
+};
+// The runs a live session has room for, made at its start so a tick that records one allocates
+// nothing. A full list holds no more: what is not recorded could not be replayed. The ring takes
+// in tiles at an edge every 16 m walked, so this is 65 km of a walk held at every one.
+inline constexpr u32 k_hold_runs = 4096;
 
 // The `session` block of a recorded `input::InputLog` (foundation/input/input_log.h): everything
 // a replay needs besides the events and the map, whose hash the log's own header carries.
@@ -347,6 +357,17 @@ struct SessionHeader {
   // before the field): a replay decides as a live session does.
   bool has_landings = false;
   Vector<u32> landings;
+  // **The ticks the walker was held** (W200; scene_collision.md, "The walker held, not the frame"):
+  // a session whose walk block has a `hold_s` keeps the walker where it stands on a tick whose
+  // collision ring wants a tile no worker has finished, which is a matter of timing, so a live
+  // session records the runs of held ticks, in order, as the walk block's `holds` (`[tick, ticks]`
+  // each), and a replay holds on exactly those ticks and no others, whatever its own builds do. The
+  // landings above cannot say it: they are one number a jump, counted from its press, and a hold
+  // falls on a tick of a walk with nothing pressed. A tick held because a teleport waits is in no
+  // run (its landing's entry says it). `has_holds` false (a header written by hand, or before the
+  // field): a replay decides as a live session does.
+  bool has_holds = false;
+  Vector<HoldRun> holds;
   // **The game module** a `--game` session ran (game_runner.h; apps.md, "The game contract"),
   // written as the header's `game` block when `has_game`: the module's name and the build it
   // started with. A module's calls can move the walker (`walker_set`, `walker_teleport`), so a
@@ -609,7 +630,9 @@ class FlySession {
   // (a press of `walk`) or a game's teleport while walking, posted to the walker's read-ahead and
   // taken at the head of the first tick its ground is resident, the header's bound reached, or —
   // replaying a recording — the recorded tick come. While a drop waits the camera holds where it
-  // was pressed and only looks about; while a teleport waits the walker walks on where it is.
+  // was pressed and only looks about; while a teleport waits the walker walks on where it is, or,
+  // in a session that holds (W200), stands there: the jump then waits for its collision ring too,
+  // and the builds ahead go round one place, the target.
   struct Landing {
     bool pending = false;
     bool teleport = false;
@@ -623,6 +646,8 @@ class FlySession {
   void land(u64 waited, bool resident);
   void forget_landing();
   void teleport_view(f32 heading, f32 pitch) noexcept;
+  // **Whether this walking tick is held** (W200), and why: asked only where `hold_most_` is not 0.
+  bool hold_due(u64 tick, WalkHold& why);
 
   input::InputState input_;
   FlyActions actions_;
@@ -652,6 +677,10 @@ class FlySession {
   u32 landing_most_ = 0;           // ticks; 0 lands every jump at once
   bool landing_recorded_ = false;  // a replay of a recording: the header's `landings` rule
   u32 next_landing_ = 0;
+  u32 hold_most_ = 0;           // ticks in a row; 0 never holds
+  bool hold_recorded_ = false;  // a replay of a recording: the header's `holds` rule
+  bool hold_spent_ = false;     // a run reached the bound: none until a step finds its ring whole
+  u32 next_hold_ = 0;
   WindControls wind_;
 };
 

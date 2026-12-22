@@ -645,7 +645,7 @@ struct JumpRun {
 // 2026-12-03). Without `settle` nothing is parked or given time.
 JumpRun jump_session(const Ridge& ridge, tunables::Tunable& ahead_m, const input::ActionMap& map,
                      const Vector<input::RawEvent>& events, const view::SessionHeader& header,
-                     const char* radius, bool settle) {
+                     const char* radius, bool settle, u64 teleport_tick = 100) {
   REQUIRE(ahead_m.set_from_text(radius, nullptr));
   tileset::TileSet drawn_set;
   std::string why;
@@ -666,7 +666,7 @@ JumpRun jump_session(const Ridge& ridge, tunables::Tunable& ahead_m, const input
   walker.set_drawn(drawn);
   view::FlySession session;
   session.set_walker(&walker);
-  Teleports teleports{&session, 100, WorldPos{350.0, 60.0, 350.0}, 420,
+  Teleports teleports{&session, teleport_tick, WorldPos{350.0, 60.0, 350.0}, 420,
                       WorldPos{-250.0, 60.0, -400.0}};
   session.set_tick_observer(&ask_teleports, &teleports);
   REQUIRE_MESSAGE(session.start(map, header, &why), why);
@@ -941,4 +941,390 @@ TEST_CASE("walk: a jump under the collision's workers lands on the builds they f
               on_tick.timing.prefetch_inline ==
           0);
   }
+}
+
+// ---- the walker held, not the frame (W200; scene_collision.md, "The walker held, not the frame")
+
+namespace {
+
+// When the collision's workers may run, four ticks a frame: always; between every two frames;
+// between every eighth and the next, so that a tile first wanted in a frame is up to 32 ticks
+// late; or never. Parked and let go like this, how late a build is belongs to the case, in ticks.
+enum class Rest { free, each_frame, eighth_frame, never };
+
+struct HeldWalk {
+  view::WalkTiming started;  // after the session's start, whose own drop fills the first ring
+  view::WalkTiming timing;
+  view::SessionHeader header;
+  u64 walk_hash = 0;
+  u64 trajectory_hash = 0;
+  WorldPos feet{};
+  u64 held_seen = 0;   // held ticks the observer saw
+  u64 held_moved = 0;  // of them, the feet not where the tick before left them
+  u64 held_blind = 0;  // of them, the pitch not turned by the tick's mouse
+  std::string collision;
+};
+
+struct HeldWatch {
+  const view::Walker* walker = nullptr;
+  HeldWalk* out = nullptr;
+  u64 held = 0;
+  WorldPos feet{};
+  f32 pitch = 0.0f;
+};
+bool same_place(const WorldPos& a, const WorldPos& b) {
+  return a.x == b.x && a.y == b.y && a.z == b.z;
+}
+void watch_held(void* user, const view::FlySession& session, const input::InputState&) {
+  HeldWatch& w = *static_cast<HeldWatch*>(user);
+  const u64 held = w.walker->timing().held_ticks;
+  if (held != w.held) {
+    ++w.out->held_seen;
+    if (!same_place(w.walker->feet(), w.feet)) ++w.out->held_moved;
+    if (session.state().pitch == w.pitch) ++w.out->held_blind;
+  }
+  w.held = held;
+  w.feet = w.walker->feet();
+  w.pitch = session.state().pitch;
+}
+
+// Sprinting east at 40 m/s from the ridge's west for 800 ticks at 240 Hz, the mouse nodding a
+// pixel up and a pixel down on alternate ticks, so the look turns on every one.
+view::SessionHeader run_header(f32 hold_s) {
+  view::SessionHeader header = jump_header();
+  header.start.yaw = -1.5707963f;
+  header.walk.sprint = 40.0f;
+  header.walk.hold_s = hold_s;
+  return header;
+}
+Vector<input::RawEvent> run_events() {
+  constexpr u32 k_key_w = 26;
+  constexpr u32 k_key_shift = 225;
+  const u32 nod = static_cast<u32>(input::MouseAxisCode::Y);
+  Vector<input::RawEvent> events;
+  events.push_back(input::RawEvent{SimTick{1}, input::Source::Key, k_key_w, 1.0f, 0});
+  events.push_back(input::RawEvent{SimTick{1}, input::Source::Key, k_key_shift, 1.0f, 0});
+  for (u64 t = 1; t <= 800; ++t)
+    events.push_back(input::RawEvent{SimTick{t}, input::Source::MouseAxis, nod,
+                                     (t & 1) != 0 ? 1.0f : -1.0f, 0});
+  return events;
+}
+
+// The run with nothing built before the ring wants it: no lead, and a reach a hundredth of a tile
+// past the ring's, so every edge the walker crosses finds tiles nobody has begun. `ahead` false
+// builds nothing ahead at all (`prefetch_tiles` 0).
+HeldWalk held_walk(const Ridge& ridge, const view::SessionHeader& header, Rest rest,
+                   bool ahead = true) {
+  tunables::Tunable* ahead_m = tunables::find("walk.ground.ahead_m");
+  tunables::Tunable* prefetch = tunables::find("walk.collision.prefetch_tiles");
+  tunables::Tunable* lead = tunables::find("walk.collision.lead_s");
+  REQUIRE(ahead_m != nullptr);
+  REQUIRE(prefetch != nullptr);
+  REQUIRE(lead != nullptr);
+  const ResetTunable reset_ahead{ahead_m};
+  const ResetTunable reset_prefetch{prefetch};
+  const ResetTunable reset_lead{lead};
+  REQUIRE(ahead_m->set_from_text("0", nullptr));
+  REQUIRE(prefetch->set_from_text(ahead ? "0.01" : "0", nullptr));
+  REQUIRE(lead->set_from_text("0", nullptr));
+  const input::ActionMap map = view::default_fly_map();
+  const Vector<input::RawEvent> events = run_events();
+  HeldWalk out;
+  std::string why;
+  view::Walker walker;
+  REQUIRE_MESSAGE(walker.start(header.walk, header.params.tick_hz, ridge.scene, &why, nullptr),
+                  why);
+  REQUIRE(walker.available());
+  out.collision = walker.collision();
+  view::FlySession session;
+  session.set_walker(&walker);
+  HeldWatch watch{&walker, &out};
+  session.set_tick_observer(&watch_held, &watch);
+  REQUIRE_MESSAGE(session.start(map, header, &why), why);
+  REQUIRE(session.walking());
+  walker.settle_collision_ahead();
+  out.started = walker.timing();
+  watch.feet = walker.feet();
+  watch.pitch = session.state().pitch;
+  walker.pause_collision_ahead(rest != Rest::free);
+  u32 cursor = 0;
+  u32 frame = 0;
+  for (u64 t = 4; t <= header.ticks; t += 4) {
+    cursor = session.run(std::span<const input::RawEvent>(events.data(), events.size()), cursor,
+                         SimTick{t});
+    ++frame;
+    if (rest == Rest::each_frame || (rest == Rest::eighth_frame && frame % 8 == 0)) {
+      walker.pause_collision_ahead(false);
+      walker.settle_collision_ahead();
+      walker.pause_collision_ahead(true);
+    }
+  }
+  walker.pause_collision_ahead(false);
+  out.timing = walker.timing();
+  out.header = session.header();
+  out.walk_hash = walker.stats().hash;
+  out.trajectory_hash = session.trajectory().hash;
+  out.feet = walker.feet();
+  return out;
+}
+
+// A header as a log keeps it: written and read back.
+view::SessionHeader through_json(const view::SessionHeader& header) {
+  view::SessionHeader back;
+  std::string error;
+  REQUIRE_MESSAGE(view::session_from_json(view::session_to_json(header), back, &error), error);
+  return back;
+}
+
+u64 ticks_of(const view::SessionHeader& header) {
+  u64 ticks = 0;
+  for (const view::HoldRun& run : header.holds)
+    ticks += run.ticks;
+  return ticks;
+}
+
+void check_same_walk(const HeldWalk& a, const HeldWalk& b) {
+  CHECK(a.walk_hash == b.walk_hash);
+  CHECK(a.trajectory_hash == b.trajectory_hash);
+  CHECK(same_place(a.feet, b.feet));
+  CHECK(a.timing.held_ticks == b.timing.held_ticks);
+}
+
+}  // namespace
+
+// **A run over tiles that come late: no tick blocks, and a replay holds where the recording did**
+// (W200). The workers are let go between every eighth frame and the next, so each edge crossed
+// finds its tiles unbuilt for up to 32 ticks. Live, the walker stands on those ticks, its feet
+// where they were and its look turning, and every activation takes a finished build: by the
+// consumer's own counts none waited and none built. Its replays, the header through JSON, hold on
+// the same ticks with the workers given every frame, given no frame, left to run as they like and
+// with nothing built ahead: the same walk, trajectory and feet to the bit. Red when a held tick
+// moves the walker or drops the look, when a step is taken into an unbuilt tile, or when a replay
+// decides a hold by its own builds. Without the physics capability there is no ring and no hold.
+TEST_CASE("walk: a walker is held for a late tile, and a replay holds on the same ticks") {
+  const Ridge ridge;
+  const HeldWalk live = held_walk(ridge, run_header(0.5f), Rest::eighth_frame);
+  const Activations took = activations_between(live.started, live.timing);
+  MESSAGE("held " << live.timing.held_ticks << " of 800 ticks in " << live.timing.hold_runs
+                  << " runs over " << live.feet.x + 300.0 << " m; " << took.all << " activations, "
+                  << took.ready << " ready, " << took.waited << " waited for, " << took.on_tick
+                  << " made on the tick");
+  REQUIRE(live.header.has_holds);
+  CHECK(live.feet.x > -260.0);
+  CHECK(live.timing.held_ticks == ticks_of(live.header));
+  CHECK(live.timing.hold_runs == live.header.holds.size());
+  CHECK(live.timing.steps + live.timing.held_ticks == 800);
+  CHECK(live.timing.holds_expired == 0);
+  CHECK(live.timing.held_landing_ticks == 0);
+  CHECK(live.held_seen == live.timing.held_ticks);
+  CHECK(live.held_moved == 0);
+  CHECK(live.held_blind == 0);
+  if (live.collision == "physics") {
+    CHECK(live.timing.hold_runs > 0);
+    CHECK(took.all > 0);
+    CHECK(took.ready == took.all);
+    CHECK(took.waited == 0);
+    CHECK(took.on_tick == 0);
+  } else {
+    CHECK(live.timing.held_ticks == 0);
+  }
+  const view::SessionHeader recorded = through_json(live.header);
+  REQUIRE(recorded.has_holds);
+  REQUIRE(recorded.holds.size() == live.header.holds.size());
+  for (u32 i = 0; i < recorded.holds.size(); ++i) {
+    CHECK(recorded.holds[i].tick == live.header.holds[i].tick);
+    CHECK(recorded.holds[i].ticks == live.header.holds[i].ticks);
+  }
+  const HeldWalk fast = held_walk(ridge, recorded, Rest::each_frame);
+  const HeldWalk slow = held_walk(ridge, recorded, Rest::never);
+  const HeldWalk loose = held_walk(ridge, recorded, Rest::free);
+  const HeldWalk none = held_walk(ridge, recorded, Rest::each_frame, false);
+  for (const HeldWalk* replay : {&fast, &slow, &loose, &none}) {
+    check_same_walk(live, *replay);
+    CHECK(replay->timing.holds_expired == 0);
+    CHECK(replay->held_moved == 0);
+  }
+  if (live.collision == "physics") {
+    // The slow replay's tiles were built on its ticks, which the recording's hold did not wait for.
+    CHECK(activations_between(slow.started, slow.timing).on_tick > 0);
+  }
+}
+
+// **Off, nothing of it is there** (W200): the same run with `hold_s` 0 and the workers never let
+// go. No tick is held, the counters are zero, the walk block names neither field, and no tile is
+// taken finished: each is made on the tick that wants it, as in every walk before the field. Its
+// recording replays to the same walk with the workers given time. Red when a header without
+// `hold_s` holds, or an old log reads otherwise.
+TEST_CASE("walk: with no hold the walk is the one it always was") {
+  const Ridge ridge;
+  const HeldWalk off = held_walk(ridge, run_header(0.0f), Rest::never);
+  CHECK(!off.header.has_holds);
+  CHECK(off.header.holds.empty());
+  CHECK(off.timing.hold_runs == 0);
+  CHECK(off.timing.held_ticks == 0);
+  CHECK(off.timing.held_landing_ticks == 0);
+  CHECK(off.timing.holds_expired == 0);
+  CHECK(off.timing.steps == 800);
+  const JsonValue written = view::session_to_json(off.header);
+  const JsonValue* walk = written.find("walk");
+  REQUIRE(walk != nullptr);
+  CHECK(walk->find("hold_s") == nullptr);
+  CHECK(walk->find("holds") == nullptr);
+  if (off.collision == "physics") {
+    // (`on_tick` counts only the tiles a build was waiting for, so it is not all of them here.)
+    const Activations took = activations_between(off.started, off.timing);
+    CHECK(took.all > 0);
+    CHECK(took.ready + took.waited == 0);
+  }
+  const view::SessionHeader old = through_json(off.header);
+  CHECK(old.walk.hold_s == 0.0f);
+  check_same_walk(off, held_walk(ridge, old, Rest::each_frame));
+}
+
+// **A tile nobody ever builds ends the hold at its bound** (W200): the workers never let go. Each
+// run is `hold_s` long, 15 ticks here, and no longer; the step after it builds the tile on the
+// tick, as every step did before, so the walker goes on, and the expiries are counted. The replay,
+// its workers given every frame, holds as long each time. Red when a hold can outlast its bound or
+// the walker stays where a tile never came.
+TEST_CASE("walk: a hold ends at its bound where a tile is never built") {
+  const Ridge ridge;
+  const HeldWalk stuck = held_walk(ridge, run_header(0.0625f), Rest::never);
+  const Activations took = activations_between(stuck.started, stuck.timing);
+  MESSAGE("held " << stuck.timing.held_ticks << " ticks in " << stuck.timing.hold_runs << " runs, "
+                  << stuck.timing.holds_expired << " to the bound, over " << stuck.feet.x + 300.0
+                  << " m");
+  for (const view::HoldRun& run : stuck.header.holds)
+    CHECK(run.ticks <= 15);
+  CHECK(stuck.feet.x > -260.0);
+  if (stuck.collision == "physics") {
+    CHECK(stuck.timing.holds_expired > 0);
+    CHECK(took.all > 0);
+    CHECK(took.on_tick == took.all);
+  } else {
+    CHECK(stuck.timing.held_ticks == 0);
+  }
+  check_same_walk(stuck, held_walk(ridge, through_json(stuck.header), Rest::each_frame));
+}
+
+// **A jump under a hold waits for its collision too** (W200): the jump case's teleport and drop,
+// the teleport asked in the middle of a frame (tick 102), so the workers have not run when its
+// first ticks come. The walker stands while it waits, and both rings are taken whole from finished
+// builds, where the case before this one makes a teleport's on the tick. The replay lands each on
+// the recorded tick and holds the same ticks. Red when a teleport lands on tiles still building.
+TEST_CASE("walk: a teleport under a hold lands on the builds its workers finished") {
+  const Ridge ridge;
+  tunables::Tunable* ahead_m = tunables::find("walk.ground.ahead_m");
+  REQUIRE(ahead_m != nullptr);
+  const ResetTunable reset{ahead_m};
+  const input::ActionMap map = view::default_fly_map();
+  const Vector<input::RawEvent> events = jump_events();
+  view::SessionHeader header = jump_header();
+  header.walk.landing_s = 0.5f;
+  header.walk.hold_s = 0.5f;
+  const JumpRun live = jump_session(ridge, *ahead_m, map, events, header, "96", true, 102);
+  const Activations teleport = activations_between(live.started, live.before_drop);
+  const Activations drop = activations_between(live.before_drop, live.timing);
+  MESSAGE("the teleport's ring: " << teleport.all << " activations, " << teleport.ready
+                                  << " ready; the drop's: " << drop.all << ", " << drop.ready
+                                  << "; held " << live.timing.held_landing_ticks
+                                  << " ticks for the teleport");
+  CHECK(live.teleports == 2);
+  CHECK(live.drops == 3);
+  CHECK(live.walking);
+  CHECK(live.timing.held_landing_ticks > 0);
+  CHECK(live.timing.held_ticks == live.timing.held_landing_ticks);
+  CHECK(live.timing.holds_expired == 0);
+  CHECK(live.header.holds.empty());  // the landings' entries say these ticks
+  REQUIRE(live.header.landings.size() == 2);
+  if (live.collision == "physics") {
+    CHECK(teleport.all > 0);
+    CHECK(teleport.ready == teleport.all);
+    CHECK(drop.all > 0);
+    CHECK(drop.ready == drop.all);
+  }
+  const JumpRun replay =
+      jump_session(ridge, *ahead_m, map, events, through_json(live.header), "0", false, 102);
+  CHECK(replay.walk_hash == live.walk_hash);
+  CHECK(replay.trajectory_hash == live.trajectory_hash);
+  CHECK(replay.timing.held_ticks == live.timing.held_ticks);
+}
+
+// **A held walker is exactly where it was, in the air too** (W200): two walkers jump; one is held
+// for 100 ticks on the way up and the other is not. No gravity acts on a held tick, so after as
+// many steps they are the same walker to the bit. Red when anything of the walk's state moves on a
+// held tick.
+TEST_CASE("walk: a walker held in the air falls on from where it was") {
+  const Ridge ridge;
+  tunables::Tunable* prefetch = tunables::find("walk.collision.prefetch_tiles");
+  REQUIRE(prefetch != nullptr);
+  const ResetTunable reset{prefetch};
+  REQUIRE(prefetch->set_from_text("0", nullptr));
+  struct End {
+    u64 hash = 0;
+    WorldPos feet{};
+  };
+  const auto jump = [&](u32 held) {
+    std::string why;
+    view::Walker walker;
+    REQUIRE_MESSAGE(walker.start(view::WalkParams{}, 240, ridge.scene, &why, nullptr), why);
+    (void)walker.drop(WorldPos{-300.0, 60.0, 0.0});
+    view::WalkInput in;
+    for (u32 i = 0; i < 20; ++i)
+      (void)walker.step(in);
+    const f64 ground = walker.feet().y;
+    in.jump = true;
+    (void)walker.step(in);
+    in.jump = false;
+    for (u32 i = 0; i < 20; ++i)
+      (void)walker.step(in);
+    CHECK(walker.feet().y > ground + 0.1);
+    const u64 before = walker.stats().hash;
+    const WorldPos feet = walker.feet();
+    for (u32 i = 0; i < held; ++i)
+      (void)walker.hold_still(i == 0 ? view::WalkHold::first : view::WalkHold::goes_on);
+    CHECK(walker.stats().hash == before);
+    CHECK(same_place(walker.feet(), feet));
+    CHECK(walker.timing().held_ticks == held);
+    for (u32 i = 0; i < 300; ++i)
+      (void)walker.step(in);
+    return End{walker.stats().hash, walker.feet()};
+  };
+  const End straight = jump(0);
+  const End held = jump(100);
+  CHECK(held.hash == straight.hash);
+  CHECK(same_place(held.feet, straight.feet));
+}
+
+// **The bound's tunable, and a header that lies about its holds** (W200): the walk block a live
+// session starts from reads `walk.collision.hold_s` (where the build has a collision to hold for),
+// and a `holds` list without the bound, out of order, over itself or with an empty run is refused
+// with its reason rather than replayed as something else.
+TEST_CASE("walk: a header's holds are read whole or refused") {
+  tunables::Tunable* hold_s = tunables::find("walk.collision.hold_s");
+  REQUIRE(hold_s != nullptr);
+  const ResetTunable reset{hold_s};
+  CHECK(view::walk_params_from_tunables().hold_s == 0.0f);
+  REQUIRE(hold_s->set_from_text("2", nullptr));
+  const f32 bound_s = view::walk_params_from_tunables().hold_s;
+  CHECK((bound_s == 2.0f || bound_s == 0.0f));  // 0 in a build with no collision
+  view::SessionHeader header = run_header(2.0f);
+  header.has_holds = true;
+  header.holds.push_back(view::HoldRun{10, 5});
+  header.holds.push_back(view::HoldRun{15, 1});
+  CHECK(ticks_of(through_json(header)) == 6);
+  const auto refused = [](const view::SessionHeader& bad) {
+    view::SessionHeader back;
+    std::string error;
+    const bool ok = view::session_from_json(view::session_to_json(bad), back, &error);
+    return !ok && !error.empty();
+  };
+  view::SessionHeader over = header;
+  over.holds[1].tick = 14;
+  CHECK(refused(over));
+  view::SessionHeader empty = header;
+  empty.holds[0].ticks = 0;
+  CHECK(refused(empty));
+  view::SessionHeader unbounded = header;
+  unbounded.walk.hold_s = 0.0f;
+  CHECK(refused(unbounded));
 }

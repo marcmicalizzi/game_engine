@@ -2967,10 +2967,7 @@ void SceneCollision::submit_builds(WorldPos at, Vec3 velocity) {
     return;
   }
   const f64 tile_m = static_cast<f64>(tile_mm_) / 1000.0;
-  const f64 ring_m =
-      tile_m * static_cast<f64>(config_.ring_radius_tiles > 0.0f
-                                    ? config_.ring_radius_tiles
-                                    : std::max(config_.prefetch_radius_tiles - 1.0f, 0.5f));
+  const f64 ring_m = tile_m * static_cast<f64>(ring_tiles());
   const f64 vx = static_cast<f64>(velocity.x);
   const f64 vz = static_cast<f64>(velocity.z);
   const f64 vv = vx * vx + vz * vz;
@@ -3032,6 +3029,50 @@ void SceneCollision::submit_builds(WorldPos at, Vec3 velocity) {
     hand_over(build);
     ++busy;
   }
+}
+
+// **Whether the ring's update would block** (W200; docs: "The walker held, not the frame"): the
+// tiles `activate` is about to be handed, read against what `take_build` would find of each. The
+// ring scores a tile's centre in float32 metres and this in f64 tiles, so a build under way is
+// asked about a hundred-thousandth of the radius early (`reach`): never one the ring already wants
+// and this does not.
+bool SceneCollision::ring_ready(WorldPos at) noexcept {
+  if (!can_prefetch()) return true;
+  const f64 tile_m = static_cast<f64>(tile_mm_) / 1000.0;
+  const f64 r = static_cast<f64>(ring_tiles());
+  const f64 reach = r * 1.00001;
+  const f64 fx = at.x / tile_m;
+  const f64 fz = at.z / tile_m;
+  bool ready = true;
+  const i64 x1 = static_cast<i64>(std::floor(fx + reach));
+  const i64 z1 = static_cast<i64>(std::floor(fz + reach));
+  for (i64 z = static_cast<i64>(std::floor(fz - reach)); z <= z1; ++z) {
+    for (i64 x = static_cast<i64>(std::floor(fx - reach)); x <= x1; ++x) {
+      const f64 dx = static_cast<f64>(x) + 0.5 - fx;
+      const f64 dz = static_cast<f64>(z) + 0.5 - fz;
+      const f64 d2 = dx * dx + dz * dz;
+      if (d2 > reach * reach || !fits_i32(x) || !fits_i32(z)) continue;
+      const world::TileCoord coord{static_cast<i32>(x), static_cast<i32>(z)};
+      if (tiles_.find_value(world::tile_key(coord)) != nullptr) continue;
+      const Build* found = nullptr;
+      for (const std::unique_ptr<Build>& build : builds_)
+        if (build->coord.x == coord.x && build->coord.z == coord.z) found = build.get();
+      if (found != nullptr) {
+        ready = ready && found->state.load(std::memory_order_acquire) == Build::k_done;
+        continue;
+      }
+      // None: past the lattice's index there never will be one, and the activation refuses the tile
+      // at once (`build_ground`); anywhere else the last look for tiles was short of it.
+      if (d2 > r * r) continue;  // not wanted yet, and nobody has begun it
+      i64 i0 = 0;
+      i64 j0 = 0;
+      u32 n = 0;
+      if (!ground_window(coord, i0, j0, n)) continue;
+      prefetched_once_ = false;
+      ready = false;
+    }
+  }
+  return ready;
 }
 
 // ---- the consumer

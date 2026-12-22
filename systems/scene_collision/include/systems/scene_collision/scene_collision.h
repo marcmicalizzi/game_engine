@@ -67,6 +67,7 @@
 #include <systems/world/tile_ring.h>
 #include <systems/world/world.h>
 
+#include <algorithm>
 #include <memory>
 #include <mutex>
 #include <schemas/scene.h>
@@ -667,6 +668,16 @@ class SceneCollision {
   // them; a consumer is made unpaused, and no body depends on either.
   void pause_ahead(bool paused);
   void settle_ahead();
+  // **Whether the ring's update at `at` would find its tiles built** (W200; docs: "The walker held,
+  // not the frame"): every tile whose centre is within `Config::ring_radius_tiles` of `at` is held
+  // or has its build ahead finished, so activating them neither builds on this thread nor waits for
+  // a worker. A build that failed is finished: its tile will not get better by waiting. True where
+  // nothing is built ahead (no job system, a radius of 0, a ground a time-lapse moves), since no
+  // worker is on the way there. A wanted tile with no build yet answers false and makes the next
+  // `prefetch` look for tiles again however little the walker moved. Builds nothing, waits for
+  // nothing and takes no lock; what it answers is a matter of timing, so a caller that steps by it
+  // records what it was told. Set the ground's time first, as before `prefetch`.
+  bool ring_ready(WorldPos at) noexcept;
 
   // The collision ground's height under `at` (its y is not read), from the heights the tile holding
   // it was built with, interpolated across the cell as the backend's heightfield triangulates it.
@@ -1004,6 +1015,11 @@ class SceneCollision {
   // The tile's lattice window (`build_ground`); false for one past the source's i32 index.
   bool ground_window(world::TileCoord coord, i64& i0, i64& j0, u32& n) const noexcept;
   bool can_prefetch() const noexcept;
+  // The ring's radius in tiles, as the builds ahead read it (`Config::ring_radius_tiles`).
+  f32 ring_tiles() const noexcept {
+    return config_.ring_radius_tiles > 0.0f ? config_.ring_radius_tiles
+                                            : std::max(config_.prefetch_radius_tiles - 1.0f, 0.5f);
+  }
   // Whether a tile can hold placements at all: a streamed scene's entries, a whole read's bins, or
   // its cut instances, which since W275 are in no bin (`clip_rows_`).
   bool has_placements() const noexcept {

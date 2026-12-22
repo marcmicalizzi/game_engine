@@ -184,6 +184,13 @@ constexpr u32 k_ask_points = 4096;
 tunables::Float ground_landing_s{"walk.ground.landing_s", 0.5, 0.0, 10.0,
                                  "Seconds a drop or a teleport waits at most for its ground to be "
                                  "read ahead before it lands; 0 lands at once"};
+// **The walker held, not the frame** (W200; scene_collision.md, "The walker held, not the frame"):
+// the most a walker is held for its collision ring's tiles, read once when a live session starts
+// into its header's walk block (`hold_s`), so a replay holds under the recording's.
+tunables::Float collision_hold_s{"walk.collision.hold_s", 0.0, 0.0, 10.0,
+                                 "Seconds the walker is held where it stands at most while a "
+                                 "collision tile its ring wants is built on a worker, the frame "
+                                 "going on; 0 never holds: the tick builds the tile or waits"};
 // The read-ahead's slot a landing is posted in (slots 0 and 2 the feet and the lead, 1 a game's
 // box: `TileSet::k_hold_slots`).
 constexpr u32 k_landing_slot = 3;
@@ -308,6 +315,7 @@ WalkParams walk_params_from_tunables() {
   p.mesh_error_m = scene_collision::mesh_error_tunable();
   p.ground_error_m = scene_collision::ground_error_tunable();
   p.max_refreshes = scene_collision::max_refreshes_tunable();
+  p.hold_s = static_cast<f32>(collision_hold_s.get());
 #endif
   return p;
 }
@@ -340,6 +348,8 @@ JsonValue walk_params_to_json(const WalkParams& p) {
   out.set("collision", std::move(c));
   // Only above 0 (W239): a header without it lands every jump at once, as before the field.
   if (p.landing_s > 0.0f) out.set("landing_s", JsonValue(p.landing_s));
+  // The same way (W200): a header without it holds no tick.
+  if (p.hold_s > 0.0f) out.set("hold_s", JsonValue(p.hold_s));
   return out;
 }
 
@@ -388,6 +398,11 @@ bool walk_params_from_json(const JsonValue& value, WalkParams& out, std::string*
   if (value.find("landing_s") != nullptr && (!read_f32(value, "landing_s", p.landing_s) ||
                                              !(p.landing_s >= 0.0f) || !(p.landing_s <= 3600.0f))) {
     return fail("the landing_s field is not a number of seconds");
+  }
+  // **The hold's bound** (W200): absent, 0, no tick was held.
+  if (value.find("hold_s") != nullptr &&
+      (!read_f32(value, "hold_s", p.hold_s) || !(p.hold_s >= 0.0f) || !(p.hold_s <= 3600.0f))) {
+    return fail("the hold_s field is not a number of seconds");
   }
   out = p;
   return true;
@@ -872,6 +887,20 @@ struct Walker::Impl {
                     log::field("tile", tile), log::field("spacing_m", params.spacing_m),
                     log::field("radius_tiles", params.radius_tiles));
     return true;
+  }
+  // **The collision of a scene with no terrain, made where the walker is first put down** (W303),
+  // or, under a hold, where that drop first waits for its ring (`ring_ahead`, W200). True where
+  // there is nothing to make; false, and nothing to walk on from then, when it cannot be made.
+  bool make_deferred() {
+    if (!deferred) return true;
+    deferred = false;
+    std::string failed;
+    if (make_collision(*scene, failed)) return true;
+    walkable = false;
+    collision = "none";
+    why = "the scene has no terrain and its collision could not be made (" + failed + ")";
+    ENGINE_LOG_WARN(log_walk, "nothing to walk on", log::field("why", failed));
+    return false;
   }
   // The physical walker's half of `floor_under` (W307): the drop's own ray, from over the feet.
   // False where it meets nothing; `out` the terrain's rule where it meets the heightfield.
@@ -1567,18 +1596,9 @@ WorldPos Walker::drop_at(WorldPos camera, bool stay) {
   for (const HeldSet* set : {w.own_set, w.drawn_set != w.own_set ? w.drawn_set : nullptr})
     if (set != nullptr) hold(set, k_landing_slot, 0.0, 0.0, -1);
 #if ENGINE_VIEW_WALK_PHYSICS
-  if (w.deferred) {
-    // **The collision of a scene with no terrain, made where the walker is first put down** (W303).
-    w.deferred = false;
-    std::string failed;
-    if (!w.make_collision(*w.scene, failed)) {
-      w.walkable = false;
-      w.collision = "none";
-      w.why = "the scene has no terrain and its collision could not be made (" + failed + ")";
-      ENGINE_LOG_WARN(log_walk, "nothing to walk on", log::field("why", failed));
-      --w.stats.drops;
-      return camera;
-    }
+  if (!w.make_deferred()) {
+    --w.stats.drops;
+    return camera;
   }
   if (w.physical) {
     // Every tile round the camera, and its ground as drawn, before anything is looked for; and
@@ -1652,6 +1672,58 @@ WorldPos Walker::drop_at(WorldPos camera, bool stay) {
   w.stats.hash = hash_combine(hash_combine(w.stats.hash, bits64(w.feet.x)), bits64(w.feet.z));
   return eye();
 }
+
+// ---- the walker held, not the frame (W200; scene_collision.md, "The walker held, not the frame")
+
+bool Walker::step_ready() {
+#if ENGINE_VIEW_WALK_PHYSICS
+  Impl& w = *impl_;
+  if (!w.physical || !w.placed) return true;
+  // The drawn ground's time first, as before the ring's update: under a time-lapse nothing is
+  // built ahead, so nothing is waited for.
+  w.consumer.set_ground_time(w.ground_time());
+  return w.consumer.ring_ready(w.feet);
+#else
+  return true;
+#endif
+}
+
+WorldPos Walker::hold_still(WalkHold why) {
+  Impl& w = *impl_;
+  ++w.timing.held_ticks;
+  if (why == WalkHold::first) ++w.timing.hold_runs;
+  if (why == WalkHold::landing) ++w.timing.held_landing_ticks;
+  ++w.ahead_ticks;
+#if ENGINE_VIEW_WALK_PHYSICS
+  if (w.physical && why != WalkHold::landing) {
+    // As for a walker standing still, so no build is held back as outrun (`submit_builds`) and the
+    // tiles the ring wants now go first. A run ends at the next step, which reads the feet's place
+    // a tick ago as every step does. The question is for what it brings on, the missing tiles'
+    // builds (`ring_ready`), which a replay, that never asks `step_ready`, wants as much.
+    const i64 start = time::monotonic_ns();
+    w.consumer.set_ground_time(w.ground_time());
+    (void)w.consumer.ring_ready(w.feet);
+    w.consumer.prefetch(w.feet, w.still_ahead(w.feet));
+    w.timing.ring_ns += time::monotonic_ns() - start;
+  }
+#endif
+  return eye();
+}
+
+bool Walker::ring_ahead(WorldPos at) {
+#if ENGINE_VIEW_WALK_PHYSICS
+  Impl& w = *impl_;
+  if (!w.walkable || !w.make_deferred() || !w.physical) return true;
+  w.consumer.set_ground_time(w.ground_time());
+  w.consumer.prefetch(at, w.still_ahead(at));
+  return w.consumer.ring_ready(at);
+#else
+  (void)at;
+  return true;
+#endif
+}
+
+void Walker::note_hold_expired() noexcept { ++impl_->timing.holds_expired; }
 
 WorldPos Walker::step(const WalkInput& input) {
   Impl& w = *impl_;
@@ -1934,6 +2006,17 @@ JsonValue Walker::summary_json() const {
   landing.set("unread", t.landing_unread);
   reads.set("landing", std::move(landing));
   out.set("ground_reads", std::move(reads));
+  // The ticks the walker was held (W200), only in a session that may hold: every other summary is
+  // the one it always was.
+  if (w.params.hold_s > 0.0f) {
+    JsonValue hold = JsonValue::object();
+    hold.set("bound_s", JsonValue(w.params.hold_s));
+    hold.set("runs", t.hold_runs);
+    hold.set("ticks", t.held_ticks);
+    hold.set("landing_ticks", t.held_landing_ticks);
+    hold.set("expired", t.holds_expired);
+    out.set("hold", std::move(hold));
+  }
   return out;
 }
 

@@ -104,6 +104,11 @@ struct WalkParams {
   // is taken (`FlySession`); 0 takes it at once, as every walk recorded before did. The block's
   // `landing_s`, written only when above 0, so a header without it is the bytes it always was.
   f32 landing_s = 0.0f;
+  // **The walker held, not the frame** (W200; scene_collision.md, "The walker held, not the
+  // frame"): the most seconds in a row the walker is kept where it stands while a tile its
+  // collision ring wants is still being built on a worker (`FlySession`), before the tick builds or
+  // waits for it as it always did; 0 never holds. The block's `hold_s`, written only when above 0.
+  f32 hold_s = 0.0f;
 };
 WalkParams walk_params_from_tunables();
 JsonValue walk_params_to_json(const WalkParams& params);
@@ -124,6 +129,9 @@ struct WalkInput {
   // step. A walk recorded before the field never presses it.
   bool interact = false;
 };
+// Why a tick is held (`Walker::hold_still`): the first of a run waiting for the ring's tiles, one
+// that goes on from the tick before, or one waiting for a teleport's ring to be built.
+enum class WalkHold : u8 { first, goes_on, landing };
 inline constexpr f32 k_walk_door_reach_m = 1.5f;
 inline constexpr u32 k_walk_door_toggles = 16;
 // A door as the walker's collision holds it (scene_collision.h `DoorBody`), what a game is told:
@@ -304,6 +312,13 @@ struct WalkTiming {
   u64 landing_waits = 0;
   u64 landing_ticks = 0;
   u64 landing_unread = 0;
+  // **The ticks the walker was held** (W200; `Walker::hold_still`): the runs begun, every held
+  // tick, those of them that waited for a teleport's ring, and the waits a live session gave up at
+  // the bound, whose tick then built or waited. `steps` counts none of the held ticks.
+  u64 hold_runs = 0;
+  u64 held_ticks = 0;
+  u64 held_landing_ticks = 0;
+  u64 holds_expired = 0;
 };
 
 // **What a cast met** (`Walker::cast`): `what` 0 nothing, 1 the ground, 2 a piece of the
@@ -487,6 +502,24 @@ class Walker {
   // but a test calls them.
   void pause_collision_ahead(bool paused);
   void settle_collision_ahead();
+  // **The walker held, not the frame** (W200; scene_collision.md, "The walker held, not the
+  // frame"). `step_ready`: whether the collision ring's tiles round the feet are made or their
+  // builds ahead finished (`SceneCollision::ring_ready`), so a step now neither builds a tile nor
+  // waits for one; true at once with no collision or nothing built ahead. A question about timing,
+  // like `landing_ready`: the session asks it to choose the ticks it holds, and records them.
+  bool step_ready();
+  // One tick not walked, the eye returned: the feet, the speed of a fall, the stance, the eye's
+  // height, the doors, the props and the walk's hash stay what the last step left, and a game's
+  // door toggles wait for the next one. The tiles round the feet go on being built, as for a walker
+  // standing still, except while a teleport waits (`WalkHold::landing`), when they are its target's
+  // (`ring_ahead`).
+  WorldPos hold_still(WalkHold why);
+  // A jump's collision built ahead round `at`, as `look_ahead` builds a flying camera's, and
+  // whether its ring is ready there. On a scene with no terrain the collision is made here when the
+  // jump is the first (W303), as the drop would have made it. True with nothing to build ahead.
+  bool ring_ahead(WorldPos at);
+  // The session's word that a wait reached its bound with a tile not built (`holds_expired`).
+  void note_hold_expired() noexcept;
   // One tick of walking; the eye.
   WorldPos step(const WalkInput& input);
   // The feet plus `eye_height()`.

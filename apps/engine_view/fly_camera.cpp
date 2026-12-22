@@ -5,6 +5,7 @@
 #include <foundation/input/input_log.h>
 #include <foundation/tunables/tunables.h>
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstdio>
@@ -597,6 +598,17 @@ JsonValue session_to_json(const SessionHeader& header) {
         landings.push_back(JsonValue(static_cast<u64>(ticks)));
       walk.set("landings", std::move(landings));
     }
+    // The runs of ticks the walker was held (W200), in order: what a replay holds on.
+    if (header.has_holds) {
+      JsonValue holds = JsonValue::array();
+      for (const HoldRun& run : header.holds) {
+        JsonValue pair = JsonValue::array();
+        pair.push_back(JsonValue(run.tick));
+        pair.push_back(JsonValue(static_cast<u64>(run.ticks)));
+        holds.push_back(std::move(pair));
+      }
+      walk.set("holds", std::move(holds));
+    }
     out.set("walk", std::move(walk));
   }
   if (header.has_game) {
@@ -716,6 +728,26 @@ bool session_from_json(const JsonValue& value, SessionHeader& out, std::string* 
         h.landings.push_back(static_cast<u32>(waited));
       }
       h.has_landings = true;
+    }
+    // The recorded holds (W200): runs in order, none empty and none over another, since a replay
+    // walks the list once. Without the bound they were made under they are no recording of ours.
+    if (const JsonValue* holds = walk->find("holds"); holds != nullptr) {
+      const char* wrong = "the walk block's holds are not runs of ticks in order";
+      if (!holds->is_array()) return fail(wrong);
+      if (!(h.walk.hold_s > 0.0f)) return fail("the walk block has holds and no hold_s");
+      u64 after = 0;
+      for (usize k = 0; k < holds->size(); ++k) {
+        const JsonValue& pair = (*holds)[k];
+        u64 tick = 0;
+        u64 ticks = 0;
+        if (!pair.is_array() || pair.size() != 2 || !pair[0].get_u64(tick) ||
+            !pair[1].get_u64(ticks) || tick < after || ticks == 0 || ticks > 0xFFFFFFFFull ||
+            tick > ~u64{0} - ticks)
+          return fail(wrong);
+        after = tick + ticks;
+        h.holds.push_back(HoldRun{tick, static_cast<u32>(ticks)});
+      }
+      h.has_holds = true;
     }
     h.has_walk = true;
   }
@@ -858,12 +890,26 @@ bool FlySession::start(const input::ActionMap& map, const SessionHeader& header,
   // either the recording's ticks to land after or, live, a list this session records into.
   landing_ = Landing{};
   next_landing_ = 0;
-  landing_most_ = 0;
-  if (header.has_walk && header.walk.landing_s > 0.0f) {
-    const f64 ticks = std::ceil(static_cast<f64>(header.walk.landing_s) *
-                                static_cast<f64>(header.params.tick_hz));
-    landing_most_ = ticks < 1.0 ? 1u : ticks > 1.0e9 ? 1'000'000'000u : static_cast<u32>(ticks);
+  // A bound of the header's in ticks: 0 for none, and at least one above it.
+  const auto bound_ticks = [&](f32 seconds) -> u32 {
+    if (!header.has_walk || !(seconds > 0.0f)) return 0;
+    const f64 ticks =
+        std::ceil(static_cast<f64>(seconds) * static_cast<f64>(header.params.tick_hz));
+    return ticks < 1.0 ? 1u : ticks > 1.0e9 ? 1'000'000'000u : static_cast<u32>(ticks);
+  };
+  // **The walker held, not the frame** (W200): its bound, the recording's runs to hold on or, live,
+  // a list with room for the session's, and a jump's wait at least as long, since under a hold it
+  // waits for its collision ring as well.
+  hold_most_ = bound_ticks(header.walk.hold_s);
+  hold_recorded_ = header.has_holds;
+  hold_spent_ = false;
+  next_hold_ = 0;
+  if (!hold_recorded_ && hold_most_ > 0) {
+    header_.has_holds = true;
+    header_.holds.clear();
+    header_.holds.reserve(k_hold_runs);
   }
+  landing_most_ = std::max(bound_ticks(header.walk.landing_s), hold_most_);
   landing_recorded_ = header.has_landings;
   if (!landing_recorded_ && landing_most_ > 0) {
     header_.has_landings = true;
@@ -900,13 +946,15 @@ void FlySession::begin_landing(const Landing& landing, u64 since, u64 now) {
 // Whether the jump lands now, `waited` ticks after it was asked for: at once with no bound; the
 // recording's tick in a replay of one; else when its ground is resident or the bound has come.
 // `resident` says which, for the counters. The walker is asked every tick the jump waits, which
-// keeps the landing posted to its read-ahead, recorded or not.
+// keeps the landing posted to its read-ahead, recorded or not. In a session that holds (W200) the
+// jump waits for its collision ring's builds too, handed over from the tick it was asked for.
 bool FlySession::landing_due(u64 waited, bool& resident) {
   if (landing_most_ == 0 && !landing_recorded_) {
     resident = true;
     return true;
   }
   resident = walker_->landing_ready(landing_.at);
+  const bool built = hold_most_ == 0 || walker_->ring_ahead(landing_.at);
   if (landing_recorded_) {
     // The recorded wait; or, for a jump the recording forgot (`k_landing_never`) or ended with
     // still waiting (no entry left), the bound, which that forget or that end came before.
@@ -915,7 +963,51 @@ bool FlySession::landing_due(u64 waited, bool& resident) {
       return waited >= header_.landings[next_landing_];
     return waited >= landing_most_;
   }
-  return resident || waited >= landing_most_;
+  if (resident && built) return true;
+  if (waited < landing_most_) return false;
+  if (!built) walker_->note_hold_expired();
+  return true;
+}
+
+// ---- the walker held, not the frame (W200; scene_collision.md, "The walker held, not the frame")
+
+// Asked once a walking tick, before its step. A held tick is a tick like any other: the look
+// turned, the clocks run and the module asked, the walker where it was.
+bool FlySession::hold_due(u64 tick, WalkHold& why) {
+  // A teleport waiting while the walk goes on (a drop waits flying): the ticks its landing records.
+  if (landing_.pending) {
+    why = WalkHold::landing;
+    return true;
+  }
+  Vector<HoldRun>& holds = header_.holds;
+  if (hold_recorded_) {
+    // The recording's ticks and no others: a build it did not hold for is waited for in the step.
+    while (next_hold_ < holds.size() && tick >= holds[next_hold_].tick + holds[next_hold_].ticks)
+      ++next_hold_;
+    if (next_hold_ >= holds.size() || tick < holds[next_hold_].tick) return false;
+    why = tick == holds[next_hold_].tick ? WalkHold::first : WalkHold::goes_on;
+    return true;
+  }
+  if (walker_->step_ready()) {
+    hold_spent_ = false;
+    return false;
+  }
+  if (hold_spent_) return false;
+  const bool goes_on = !holds.empty() && holds.back().tick + holds.back().ticks == tick;
+  if (goes_on && holds.back().ticks >= hold_most_) {
+    // The bound: this step builds what is missing or waits for it, as every step did before holds,
+    // and so does each after it until the ring is whole, so one wait is never followed by another.
+    hold_spent_ = true;
+    walker_->note_hold_expired();
+    return false;
+  }
+  if (!goes_on) {
+    if (holds.size() >= k_hold_runs) return false;
+    holds.push_back(HoldRun{tick, 0});
+  }
+  ++holds.back().ticks;
+  why = goes_on ? WalkHold::goes_on : WalkHold::first;
+  return true;
 }
 
 // A jump that will not land: a drop forgotten by a second press of `walk`, or a teleport taken as
@@ -1009,6 +1101,9 @@ void FlySession::on_tick(void* user, SimTick tick, const input::InputState& stat
     }
   }
   const bool orbit = self.header_.orbit;
+  // **A tick the walker is held on** (W200): below, everything but its step and the body's turn.
+  WalkHold why{};
+  const bool held = self.walking_ && self.hold_most_ != 0 && self.hold_due(tick.value, why);
   if (self.walking_ && orbit) {
     // **The orbit mode** (P14; apps.md "Third person"): the mouse turns the camera (`look_yaw`,
     // and the pitch as ever); the keys are read relative to the camera's yaw, so the walker is fed
@@ -1028,9 +1123,9 @@ void FlySession::on_tick(void* user, SimTick tick, const input::InputState& stat
     in.crouch = self.actions_.crouch != input::k_invalid_action && state.held(self.actions_.crouch);
     in.interact =
         self.actions_.interact != input::k_invalid_action && state.pressed(self.actions_.interact);
-    self.state_.position = self.walker_->step(in);
+    self.state_.position = held ? self.walker_->hold_still(why) : self.walker_->step(in);
     f32 target = 0.0f;
-    if (walk_move_heading(in.move, look.yaw, target)) {
+    if (!held && walk_move_heading(in.move, look.yaw, target)) {
       constexpr f32 k_deg = 0.0174532925f;
       const f32 step =
           self.header_.turn_rate_deg_s * k_deg / static_cast<f32>(self.header_.params.tick_hz);
@@ -1049,7 +1144,7 @@ void FlySession::on_tick(void* user, SimTick tick, const input::InputState& stat
     in.crouch = self.actions_.crouch != input::k_invalid_action && state.held(self.actions_.crouch);
     in.interact =
         self.actions_.interact != input::k_invalid_action && state.pressed(self.actions_.interact);
-    self.state_.position = self.walker_->step(in);
+    self.state_.position = held ? self.walker_->hold_still(why) : self.walker_->step(in);
     self.state_.look_yaw = self.state_.yaw;
   } else if (self.landing_.pending) {
     // **A drop waiting for its ground** (W239): the camera holds where `walk` was pressed and only
