@@ -130,3 +130,62 @@ float3 water_reflection(ResolveParams* params, Surface s, float3 r, float ray_bi
   }
   return radiance;
 }
+
+// **The reflection in a pass of its own** (R380, `renderer.water.reflect_pass`, off;
+// docs/experiments/resolve-in-passes.md, "The water's reflection in a pass"). Under the switch the
+// compute pass of water_reflect_pass.slang asks a water pixel's rays by the function above, before
+// the resolve, and leaves what each came back with in two planes of three floats a pixel: plane 0
+// the reflection of the water's top, plane 1 the mirror of the film on its bed (W164). The resolve's
+// pipeline is made with this constant and reads them where it traced. Unset, its default, the
+// driver folds the read away and the traced branch is the whole of it; only the ray-traced water
+// modules declare it. The wet ground's own two rays (visibility_resolve.slang, the sheet's and the
+// film's) stay the resolve's: their normal is the ground's sampled material's.
+[vk::constant_id(380)] const bool k_water_reflect_pass = false;  // gfx::k_spec_water_reflect_pass
+
+// What a plane's x holds where the sky stands: the pixel asked no such ray, or the ray met nothing
+// (gfx::k_water_reflect_none). The resolve then keeps the sky it has itself, to the bit, so the
+// pass writes no sky of its own and a pixel the two stages judge differently at an edge (a compute
+// stage may round where a fragment stage does not) reads the sky and never another frame's words.
+// No radiance is it: what a hit returns is not negative.
+static const float k_water_reflect_none = -1.0;
+
+// Where pixel `pixel`'s three floats of `plane` lie: behind the half pass's blocks and the sun
+// pass's mask in the view's one buffer (`sun_pass_mask`), the mask's words always there under the
+// switch, so the planes' place never depends on which of the two passes runs
+// (gfx::water_reflect_plane_words).
+float* water_reflect_texel(ResolveParams* params, uint2 pixel, uint plane) {
+  const uint blocks = ((params->width + 1u) >> 1) * ((params->height + 1u) >> 1);
+  const uint mask = ((params->width + 31u) >> 5) * params->height;
+  const uint at = (plane * params->height + pixel.y) * params->width + pixel.x;
+  return (float*)(params->half_sun + (uint64_t(blocks) + uint64_t(mask)) * 4u + uint64_t(at) * 12u);
+}
+
+// The resolve's read: what the pass's ray met, or `sky`.
+float3 water_reflect_read(ResolveParams* params, uint plane, float3 sky) {
+  float* texel = water_reflect_texel(params, g_fade_pixel, plane);
+  if (texel[0] == k_water_reflect_none) return sky;
+  return float3(texel[0], texel[1], texel[2]);
+}
+
+#ifdef RESOLVE_WATER_REFLECT_PASS
+// **What a pixel's water asks**, in the pass's module alone. The pass runs the resolve's own water
+// code to the point where it would trace (`water_pixel_volume`, `water_pixel_low`), and there the
+// code says its rays here in place of tracing them, so nothing of the water's model is written
+// twice; the entry point then traces them through one written-out call to `water_reflection`, where
+// a call at each place would be a copy at each (R418).
+static uint g_reflect_asked = 0u;  // bit 0 the top's ray, bit 1 the film's
+static float3 g_reflect_from = float3(0.0);
+static float g_reflect_bias = 0.0;
+static float3 g_reflect_top = float3(0.0);
+static float3 g_reflect_film = float3(0.0);
+void water_reflect_ask(Surface s, float ray_bias, uint plane, float3 r) {
+  g_reflect_from = s.position;
+  g_reflect_bias = ray_bias;
+  if (plane == 0u) {
+    g_reflect_top = r;
+  } else {
+    g_reflect_film = r;
+  }
+  g_reflect_asked |= 1u << plane;
+}
+#endif

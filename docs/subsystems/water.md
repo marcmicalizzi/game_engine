@@ -271,6 +271,12 @@ The fix is the waves' (S100's `water.slang`): an irregular field with a spread o
 
 One plane a frame (above). Everything a ray needs a device to trace; a device without ray queries reflects the sky. The hit's shadow at half rate; no point lights, normal maps or ground detail on the hit. No second bounce: a reflected surface is lit by the sun, the sky and the cache, and a reflection of the water itself (another body's surface, met from above) is that material shaded as a plain dielectric. The ray leaves the level surface: what the waves would hide behind a crest, and the reflection's own distortion by a wave's height (the waves are slopes on a flat mesh), are not drawn. A water pixel farther than 4 km from what it would reflect, or a mirrored object past 4 km of the eye, takes the sky. Under the surface, what the volume tier's refracted view meets is [What is under the water](#what-is-under-the-water)'s (S86); the reflection is not refracted again.
 
+### The reflection in a pass of its own
+
+`renderer.water.reflect_pass` (off, read when a renderer is made; R380) asks and shades the reflection in a compute pass before the resolve, and the resolve reads the radiance. It is an instrument for a question about cost and the picture is meant to be the same bytes ([the resolve in passes](../experiments/resolve-in-passes.md#the-waters-reflection-in-a-pass)). It takes both tiers', the open sea's and the bed film's rays; the wet ground's stay in the resolve. It is refused, and the log says why, where the shadows are not traced, the scene has no water or a view is resampled.
+
+**The water's code is written once.** `water_reflect_pass.slang` includes `visibility_resolve.slang`, whose `water_pixel_volume` and `water_pixel_low` say their rays in that module where they trace them in the resolve. A change to which ray a water pixel asks, or when, is made in both arms of the `RESOLVE_WATER_REFLECT_PASS` and `k_water_reflect_pass` branches there.
+
 ## The shore
 
 Roadmap S97 (2026-11-07); the grounding and the numbers are [the shore page](../experiments/shore.md).

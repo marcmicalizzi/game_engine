@@ -93,4 +93,22 @@ void water_shore_fade_specialize(gfx::Specialization& spec, bool water) noexcept
 // holds the ground inside a live grid's film), so the mask is read here alone.
 void water_shore_fade_specialize_class(gfx::Specialization& spec, u32 resolve_class) noexcept;
 
+// `renderer.water.reflect_pass` (false; roadmap R380; resolve-in-passes.md, "The water's reflection
+// in a pass"): the water's reflection rays and the shading of what they meet in a compute pass
+// before the resolve, which reads the radiance. Read once, when a renderer is made
+// (`SceneRenderer::water_reflect_pass_built`); every later choice of a pipeline is by what it read
+// then, since the pass, its buffer and the resolve that reads it are one thing.
+bool water_reflect_pass_tunable() noexcept;
+
+// Sets `gfx::k_spec_water_reflect_pass` on `spec` where `on`, and leaves `spec` as it was otherwise:
+// a renderer without the pass makes the pipelines it made before R380. `on` is the renderer's
+// answer, never the tunable's: a resolve that reads planes no pass wrote would draw garbage.
+void water_reflect_pass_specialize(gfx::Specialization& spec, bool on) noexcept;
+// The same for a class's pipeline: the classes whose pixels may be water, as W373's above.
+void water_reflect_pass_specialize_class(gfx::Specialization& spec, bool on,
+                                         u32 resolve_class) noexcept;
+// The pass's module beside the resolve's of the same scene: the ground's layers and the stochastic
+// materials a hit samples are the resolve's modules' own difference, so the pass has it too.
+const char* water_reflect_pass_module(bool terrain, bool stochastic) noexcept;
+
 }  // namespace engine::renderer

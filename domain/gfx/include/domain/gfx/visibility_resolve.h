@@ -153,6 +153,18 @@ inline constexpr u32 k_water_shore_fade_baked = 0u;
 inline constexpr u32 k_water_shore_fade_both = 1u;
 inline constexpr u32 k_water_shore_fade_neither = 2u;
 inline constexpr u32 k_water_shore_fade_mirror = 3u;
+// **The water's reflection in a pass of its own** (roadmap R380; resolve-in-passes.md, "The water's
+// reflection in a pass"; `renderer.water.reflect_pass`, off). The specialization constant
+// water_reflect.slang's `k_water_reflect_pass` is, declared by the ray-traced water modules: true
+// makes a pipeline that reads what `water_reflect_pass.slang` left for the pixel and traces no
+// reflection of the water's own. Unset, it is false, so a pipeline made without it is the one made
+// before R380; set only with the switch on, on the water classes of a traced scene with water.
+inline constexpr u32 k_spec_water_reflect_pass = 380u;
+// The pass's compute workgroup, a side in pixels (water_reflect_pass.slang's `numthreads`).
+inline constexpr u32 k_water_reflect_workgroup = 8u;
+// What a plane's first float holds where the pixel's ray was not asked or met nothing: the resolve
+// keeps its own sky there. Mirrored by water_reflect.slang.
+inline constexpr f32 k_water_reflect_none = -1.0f;
 
 // The maps' share of a hybrid pixel's visibility at `distance` from the eye: 0 nearer than
 // `ray_distance` (the ray's answer alone), 1 past `ray_distance + band` (the maps' alone), linear
@@ -1583,6 +1595,9 @@ struct ResolveParams {
   // Under the sun pass (R283, `k_resolve_diagnose_sun_pass`) the view's blocks are followed by the
   // pass's mask, a bit a pixel (`sun_pass_words_per_row`), `half_rate_blocks` words in (R288): the
   // half pass keeps its columns beside it, and a view it leaves at full rate names [0, width).
+  // Under the water's reflection pass (R380, `k_spec_water_reflect_pass`) the mask's words are
+  // there whether or not the sun pass runs, and two planes of three f32 a pixel follow them
+  // (`water_reflect_plane_words`); a view neither of the other two passes takes names [0, width).
   u64 half_sun = 0;
   u32 half_x0 = 0;
   u32 half_x1 = 0;
@@ -2170,6 +2185,13 @@ inline HalfRateWindow half_rate_window(f32 sides, bool centre, u32 frame_width, 
 // The half pass's words for a view's region: one u32 per 2x2 block.
 inline u64 half_rate_blocks(u32 source_width, u32 source_height) noexcept {
   return u64{(source_width + 1) / 2} * ((source_height + 1) / 2);
+}
+
+// The water reflection pass's words for a view's region (R380): two planes, the water's top and the
+// film on its bed, of three f32 a pixel. Whole floats and not a packed colour, so the resolve reads
+// the very radiance it would have computed: 24 bytes a pixel, 190 MiB at 3840x2160.
+inline u64 water_reflect_plane_words(u32 source_width, u32 source_height) noexcept {
+  return u64{source_width} * source_height * 6;
 }
 
 }  // namespace engine::gfx

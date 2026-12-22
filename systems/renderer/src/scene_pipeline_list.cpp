@@ -46,6 +46,22 @@ ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, b
   // R330: on every water module's pipeline too, where the scene holds the table that
   // `renderer.water.wet_reach` (off) builds, so no pipeline reads a table that is not there.
   water_wet_reach_specialize(out.specialization, facts.water && facts.wet_reach);
+  // R380 (`renderer.water.reflect_pass`, off): the twelfth constant a resolve's word can carry, and
+  // the last one there is room for (`gfx::k_max_specialization`).
+  water_reflect_pass_specialize(out.specialization, water_reflect_pass_made(facts, shadows));
+  return out;
+}
+
+bool water_reflect_pass_made(const ScenePipelineFacts& facts, bool shadows) noexcept {
+  return shadows && facts.water && facts.water_reflect_pass;
+}
+
+ResolvePipelineChoice water_reflect_pass_choice(const ScenePipelineFacts& facts,
+                                                u32 diagnose) noexcept {
+  ScenePipelineFacts traced = facts;
+  traced.water_reflect_pass = false;
+  ResolvePipelineChoice out = resolve_pipeline_choice(traced, true, diagnose);
+  out.module = water_reflect_pass_module(facts.terrain, facts.stochastic);
   return out;
 }
 
@@ -114,6 +130,18 @@ Vector<ScenePipeline> scene_pipeline_list(const ScenePipelineFacts& facts,
     add(out, "resolve_half_sun", "half_sun_main");
     if ((options.diagnose & gfx::k_resolve_diagnose_sun_pass) != 0u)
       add(out, "resolve_half_sun", "sun_pass_main");
+    // R380: the water's reflection in a pass of its own, by the resolve's module's own difference.
+    if (facts.water && facts.water_reflect_pass && !direct) {
+      const char* reflect = "water_reflect_pass";
+      if (facts.terrain && facts.stochastic) {
+        reflect = "water_reflect_pass_terrain_stochastic";
+      } else if (facts.terrain) {
+        reflect = "water_reflect_pass_terrain";
+      } else if (facts.stochastic) {
+        reflect = "water_reflect_pass_stochastic";
+      }
+      add(out, reflect, "water_reflect_main");
+    }
   }
   if (resolved.gi_mode != GiMode::Off) {
     const char* gi = facts.terrain ? "gi_update_terrain" : "gi_update";

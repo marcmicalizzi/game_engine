@@ -251,6 +251,9 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
           // R330: the same, where the scene holds the table.
           water_wet_reach_specialize_class(folded.specialization, scene_->water_reach().width != 0u,
                                            c);
+          // R380: the water classes read the pass's radiance; a pixel another class draws traces.
+          water_reflect_pass_specialize_class(folded.specialization, water && water_reflect_pass_,
+                                              c);
         }
         if (!gfx::create_graphics_pipeline(device, folded, pipelines_.resolve_class_folded[f][c],
                                            error)) {
