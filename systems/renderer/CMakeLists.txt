@@ -45,6 +45,8 @@ engine_module(NAME renderer LAYER systems
           src/water_refract.cpp src/surface_reflect.cpp src/reflect_far.cpp
           # R330: the wet ground's reach table, built as a scene's shore records are uploaded.
           src/water_reach.cpp
+          # W325: an open body kept to where its water can get to (water_open_reach.h).
+          src/water_open_reach.cpp
           src/scene_ground_plan.cpp src/sway_forms.cpp src/source_images.cpp
           src/resolve_classes.cpp src/early_pipelines.cpp src/temporal_change.cpp src/texture_feedback.cpp
           src/exposure_pass.cpp

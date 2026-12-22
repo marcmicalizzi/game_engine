@@ -2046,8 +2046,9 @@ ResolveKey SceneRenderer::early_resolve_key(const gfx::Shader& resolve) const {
                     scene_->has_reflective_materials(),
                     scene_->has_transmitting_materials(),
                     scene_->has_projected_materials(),
-                    resolve_diagnose_,                   // R283
-                    scene_->water_reach().width != 0u};  // R330
+                    resolve_diagnose_,                  // R283
+                    scene_->water_reach().width != 0u,  // R330
+                    scene_->has_water_open_reach()};    // W325
 }
 
 // R377: the early resolve taken after the load's batch (`create_pipelines`' `take_early`), or made
@@ -2563,6 +2564,7 @@ ScenePipelineFacts SceneRenderer::pipeline_facts() const {
   facts.sky_adapted = sky_.active() && sky_.entry().exposure == scene::SkyExposure::Adapted;
   facts.sky_glow = sky_.active() && sky_.has_glow();
   facts.wet_reach = scene_->water_reach().width != 0u;
+  facts.open_reach = scene_->has_water_open_reach();
   return facts;
 }
 

@@ -203,6 +203,7 @@ bool baked_drawn_at(const void* context, bool channel, u32 index, f64 x, f64 z) 
   if (f.body_state[index] == 0) {
     water::Body& b = f.body[index];
     bool ok = water::read_body(f.bodies[index], b, nullptr);
+    if (ok && b.open) b.reach = f.data->terrain.exclusion.open_reach();  // W325: the load's flood
     if (ok && !f.ground_made) {
       // W273: the bed's sampler where there is one; else one of the rule's own, its making timed
       // apart (`baked_sampler_ms`), not as the first body's reading.

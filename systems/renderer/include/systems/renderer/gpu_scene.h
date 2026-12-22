@@ -648,6 +648,8 @@ class GpuScene {
   }
   u32 water_shore_count() const noexcept { return water_shore_count_; }
   const gfx::WetReach& water_reach() const noexcept { return water_reach_; }  // R330; width 0: none
+  // Whether the open body's plane is kept from ground its water cannot get to (W325).
+  bool has_water_open_reach() const noexcept { return water_open_reach_.size != 0; }
   // **The scene's own ground, for the traced refraction** (W369; water.md, "What is under the
   // water"): its terrain mesh plus one, 0 without a terrain (`gfx::water_ground_word`) — what
   // `ResolveParams::water_ground_mesh` carries. The shore records' and the live grids' own
@@ -2700,6 +2702,7 @@ class GpuScene {
   gfx::BufferResource water_shores_;
   u32 water_shore_count_ = 0;
   gfx::WetReach water_reach_{};  // R330: the header after the records
+  gfx::BufferResource water_open_reach_;  // W325: gfx/open_reach.h's; empty: no mask
   // The lifted water bodies (S100): their `gfx::WaterSurface`s, each one's arrival field, which
   // instance has which (~0u: none), and their deform records.
   gfx::BufferResource water_surfaces_;

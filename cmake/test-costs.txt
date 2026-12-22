@@ -207,6 +207,7 @@ engine_view game_runner_tests.cpp 4  # b101b-msvc-debug
 engine_view player_rest_tests.cpp 3  # b101b-msvc-debug
 engine_view far_tests.cpp 2  # b101b-msvc-debug
 engine_view anim_lod_tests.cpp 1  # b101b-msvc-debug
+engine_view walk_open_reach_tests.cpp 1  # W325 estimate, to measure: four walks of 480 ticks
 engine_view camera_door_tests.cpp 1  # b101b-msvc-debug
 engine_view crash_view_tests.cpp 1  # b101b-msvc-debug
 engine_view flags_tests.cpp 1  # b101b-msvc-debug
@@ -345,6 +346,7 @@ water still_pool_pair_tests.cpp 183  # b101b-msvc-debug 128, and W375's estimate
 water swash_scene_tests.cpp 124  # b101b-msvc-debug
 water early_variant_tests.cpp 118  # b101b-msvc-debug
 water channel_light_scene_tests.cpp 116  # b101b-msvc-debug
+water open_reach_scene_tests.cpp 110  # W325 estimate, to measure: 13 shots of 480 x 320 at dry_bank_scene_tests.cpp's 1.5 s, and one first compile of the traced water pipeline with constant 325 at about 90 s in debug
 water wind_scene_tests.cpp 66  # b101b-msvc-debug
 water water_scene_tests.cpp 48  # b101b-msvc-debug
 water live_body_scene_tests.cpp 37  # b101b-msvc-debug
@@ -359,6 +361,7 @@ water query_tests.cpp 4  # b101b-msvc-debug
 water live_body_shore_tests.cpp 3  # b101b-msvc-debug
 water wind_street_tests.cpp 3  # b101b-msvc-debug
 water wet_reach_tests.cpp 3  # R330 estimate, to measure: six CPU cases
+water open_reach_tests.cpp 3  # W325 estimate, to measure: five CPU cases
 water channel_index_tests.cpp 2  # b101b-msvc-debug
 water lifted_tail_tests.cpp 2  # b101b-msvc-debug
 water outline_tests.cpp 2  # b101b-msvc-debug

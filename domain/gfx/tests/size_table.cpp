@@ -14,6 +14,7 @@
 #include <domain/gfx/light_grid.h>
 #include <domain/gfx/ground_detail.h>
 #include <domain/gfx/motion.h>
+#include <domain/gfx/open_reach.h>
 #include <domain/gfx/path_trace.h>
 #include <domain/gfx/pipeline.h>
 #include <domain/gfx/ray_visibility.h>
@@ -367,6 +368,9 @@ ENGINE_EXPECT_SIZE(112, 8, gfx::WaterShore);
 // The wet ground's reach table's header (R330), after the last shore record, mirrored by
 // wet_reach.slang's `WetReach`: a multiple of 16, so the cells after it stay aligned with it.
 ENGINE_EXPECT_SIZE(48, 4, gfx::WetReach);
+// The open body's mask's header (W325), mirrored by open_reach.slang's `OpenReachMask`: the table's
+// words follow it.
+ENGINE_EXPECT_SIZE(32, 4, gfx::OpenReachMask);
 // A body's height function (water_swash.h; S100), GPU-mirrored by water_waves.slang's
 // `WaterSurface`: the header, then the spectrum's sixteen waves. 624 since S100 stage B: what the
 // mesh resolves (three spacings, one in the old pad) and the swell's flag. 632 since S102: the

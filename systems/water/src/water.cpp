@@ -290,6 +290,12 @@ bool read_body(const scene::WaterBody& block, Body& out, std::string* error) {
   if (!finite(block.swell_direction_deg)) return fail("its swell_direction_deg is not a number");
   if (block.swell_height_m > 0.0f && !(block.swell_period_s > 0.0f))
     return fail("its swell has a height and no period (swell_period_s)");
+  // The basins an open body's scene settles itself (W325): polygons, by the check every one takes.
+  for (u32 i = 0; i < block.basins.size(); ++i) {
+    std::string why;
+    if (!scene_gen::water_polygon_check(block.basins[i].outline, "basin's outline", &why))
+      return fail("basin " + std::to_string(i) + ": " + why);
+  }
   out.wet_m = block.wet_m;
   out.foam_m = block.foam_m;
   out.wind_m_s = block.wind_m_s;
@@ -340,8 +346,10 @@ f32 depth_at(std::span<const Body> bodies, const scene_gen::Ground& ground, Worl
     const f32 z = static_cast<f32>(at.z - body.center.z);
     // An open body (water.md, "To the horizon") holds every point whose ground is below its level,
     // inside its outline or past it, which is where the resolve draws it; a body that fills, its
-    // region (or, unflooded, its square of the seed), as `in_outline` says.
-    if (body.fill ? !in_outline(body, x, z) : (!body.open && !in_outline(body, x, z))) continue;
+    // region (or, unflooded, its square of the seed), as `in_outline` says. Past its outline an
+    // open body holds only what its water can get to (`Body::reach`, W325).
+    const bool sea = !body.fill && body.open && !body.reach.dry(at.x, at.z);
+    if (!sea && !in_outline(body, x, z)) continue;
     const f64 depth = body.level_m - ground.surface(at);
     if (depth > static_cast<f64>(deepest)) deepest = static_cast<f32>(depth);
   }
@@ -355,8 +363,10 @@ f32 depth_over(std::span<const Body> bodies, const scene_gen::Ground& ground, Wo
     const f32 x = static_cast<f32>(at.x - body.center.x);
     const f32 z = static_cast<f32>(at.z - body.center.z);
     // `depth_at`'s bodies (above): an open body past its outline only where its plane is drawn,
-    // over ground below its level; a floor under that level beside it is not the sea's.
-    const bool sea = !body.fill && body.open && ground.surface(at) < body.level_m;
+    // over ground below its level that its water can get to (W325); a floor under that level beside
+    // it is not the sea's.
+    const bool sea = !body.fill && body.open && !body.reach.dry(at.x, at.z) &&
+                     ground.surface(at) < body.level_m;
     if (!sea && !in_outline(body, x, z)) continue;
     const f64 depth = body.level_m - floor_m;
     if (depth > static_cast<f64>(deepest)) deepest = static_cast<f32>(depth);

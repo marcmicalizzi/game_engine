@@ -19,7 +19,8 @@
 // Registration points (ADR-0027 decision 2): a placement generator (scene_gen.h), registered from
 // src/scene_generator.cpp — the only one; no schema of its own (the block is the scene format's),
 // no scheduler entry (nothing ticks), no render pass (the surface is an instance), no protocol
-// method, no tunable. Determinism: every number is a function of the block and the ground, in f32
+// method, no tunable of its own (`water.open_reach` is scene_gen's: every reader of a body asks
+// it). Determinism: every number is a function of the block and the ground, in f32
 // and f64 + - * / and sqrt — the circle's points are a polynomial sine of this file's own, not the
 // C library's — so the mesh is the same bytes from every toolchain.
 
@@ -27,6 +28,7 @@
 #include <core/containers/vector.h>
 #include <core/math/math.h>
 #include <core/math/world.h>
+#include <domain/scene_gen/open_reach.h>
 #include <domain/scene_gen/scene_gen.h>
 
 #include <schemas/scene.h>
@@ -99,6 +101,12 @@ struct Body {
   // map are the closed body's, byte for byte; what differs is what is drawn past the outline (the
   // renderer's) and where `depth_at` finds water.
   bool open = false;
+  // **Where an open body's water can get to** (scene_gen/open_reach.h; water.md, "Where its water
+  // can get to"; roadmap W325): past the outline, a point this mask calls dry holds none. Its
+  // holder's to fill, as `region` is: the flood needs the ground, and the scene's read has run it
+  // (`TerrainDesc::exclusion`'s `open_reach`). Empty, and `read_body` leaves it so: every hollow
+  // below the level is the sea's.
+  scene_gen::OpenReach reach;
   // A body that fills: its centre is the seed (x and z, y the level), and `region` is empty until
   // `fill_body` has flooded the ground, which needs the ground and so is not `read_body`'s.
   bool fill = false;

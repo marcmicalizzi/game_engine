@@ -28,6 +28,7 @@
 #include <systems/renderer/page_source.h>
 #include <systems/renderer/rt_capacity.h>
 #include <systems/renderer/terrain_materials.h>
+#include <systems/renderer/water_open_reach.h>
 #include <systems/renderer/water_reach.h>
 #include <systems/renderer/water_reflect.h>  // R273: the relief's stand-in
 #include <systems/renderer/water_refract.h>
@@ -5408,10 +5409,13 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
                              gfx::set_water_plunges(
                                  material, plunge_entry, data_->mesh_info[m].water->plunges.data(),
                                  static_cast<u32>(data_->mesh_info[m].water->plunges.size())) > 0;
+        // W325: where the open body's water can get to, its buffer's address in the optics entry.
+        if (water && !upload_water_open_reach(*device_, *data_, m, optics, water_open_reach_, error))
+          return false;
         ++source_material_index;
         material_table.push_back(material);
         table_material.push_back(record_entry ? u8{0} : u8{1});
-        if (volume || spectrum || plunges ||
+        if (volume || spectrum || plunges || gfx::holds_open_reach(optics) ||
             (material.flags & gfx::k_material_water_depth_map) != 0) {
           material_table.push_back(optics);
           table_material.push_back(u8{0});
@@ -7132,6 +7136,8 @@ void GpuScene::destroy() noexcept {
   if (water_shores_.size != 0) gfx::destroy_buffer(device, water_shores_);
   water_shores_ = gfx::BufferResource{};
   water_shore_count_ = 0;
+  if (water_open_reach_.size != 0) gfx::destroy_buffer(device, water_open_reach_);  // W325
+  water_open_reach_ = gfx::BufferResource{};
   if (water_surfaces_.size != 0) gfx::destroy_buffer(device, water_surfaces_);
   water_surfaces_ = gfx::BufferResource{};
   for (gfx::BufferResource& field : water_fields_)

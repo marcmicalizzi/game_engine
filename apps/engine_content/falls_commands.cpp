@@ -186,6 +186,9 @@ int falls_command(int argc, char** argv) {
     }
     if (!shores.build({}, {bodies.data(), bodies.size()}, {}, &error)) return fail(error);
     context.ground = ground.view();
+    (void)scene_gen::hold_open_water({bodies.data(), bodies.size()},
+                                     static_cast<f64>(terrain.extent), context.ground, nullptr,
+                                     shores);  // W325: as a load plans
     context.exclusion = &shores;
   }
   std::unique_ptr<jobs::JobSystem> pool;

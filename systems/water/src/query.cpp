@@ -38,10 +38,11 @@ bool map_depth(const DepthMap& map, f32 x, f32 z, f32& out) noexcept {
 }
 
 // Whether body-local (x, z) is in the body: `depth_at`'s rule (water.cpp), through the one answer
-// to "inside the outline" (`in_outline`, W188).
-bool holds(const Body& body, f32 x, f32 z) noexcept {
-  if (body.fill) return in_outline(body, x, z);
-  return body.open || in_outline(body, x, z);
+// to "inside the outline" (`in_outline`, W188), and past an open body's outline through its reach
+// (W325), asked of the world point as `depth_at` asks it.
+bool holds(const Body& body, f32 x, f32 z, WorldPos at) noexcept {
+  if (!body.fill && body.open && !body.reach.dry(at.x, at.z)) return true;
+  return in_outline(body, x, z);
 }
 
 }  // namespace
@@ -51,7 +52,7 @@ bool body_water_at(const Body& body, const DepthMap& map, const scene_gen::Groun
   out = WaterPoint{};
   const f32 x = static_cast<f32>(at.x - body.center.x);
   const f32 z = static_cast<f32>(at.z - body.center.z);
-  if (!holds(body, x, z)) return false;
+  if (!holds(body, x, z, at)) return false;
   f32 depth = 0.0f;
   if (!map_depth(map, x, z, depth)) {
     // Past the map: an open body's sea goes on where the ground is below its level, and a body

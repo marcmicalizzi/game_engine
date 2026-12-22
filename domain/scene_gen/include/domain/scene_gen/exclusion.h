@@ -14,7 +14,8 @@
 //    (W93), out to the bed's edge on each side (`WaterChannel.flood_left_m`, `flood_right_m`, the
 //    cut's own numbers), whichever of the two reaches further on that side;
 //  * **water** (`water`) -- a point of a body's outline whose ground is below its level (what
-//    `water::depth_at` calls wading), and the whole of an open body's sea.
+//    `water::depth_at` calls wading), and the whole of an open body's sea: every such point its
+//    water can get to (`set_open_reach`, W325).
 //
 // **Why here**, in the registry's module like the holes (terrain_holes.h): the generators are
 // siblings that see the ground and nothing of each other (ADR-0046 decision 4), so the one thing
@@ -33,6 +34,7 @@
 // square root (correctly rounded), so the answer is the same on every toolchain, in any order and
 // on any number of threads; the object is read-only once built.
 
+#include "domain/scene_gen/open_reach.h"
 #include "domain/scene_gen/terrain_holes.h"
 
 #include <core/base/types.h>
@@ -41,6 +43,7 @@
 #include <schemas/scene.h>
 #include <span>
 #include <string>
+#include <utility>
 
 namespace engine::scene_gen {
 
@@ -139,6 +142,12 @@ class Exclusion {
   // is negative or not finite, a band with a half-width under a millimetre, or a polygon of fewer
   // than three points or with no area; nothing is added then.
   bool add_footprints(std::span<const Footprint> footprints, std::string* error = nullptr);
+  // **Where the open body's water can get to** (W325; open_reach.h): the mask the water kind and
+  // `water_level_mm` hold an open body to past its outline, after `build` (which empties it) and
+  // before the first question. The host floods it on the ground it hands with the exclusion, since
+  // this object has none of its own. Empty: every hollow below the level is the sea's.
+  void set_open_reach(OpenReach reach) { open_reach_ = std::move(reach); }
+  const OpenReach& open_reach() const noexcept { return open_reach_; }
   // Metres from the world point (whole millimetres) to the nearest footprint's edge, 0 inside one,
   // or a very large number (over 1e20) when no edge is within `reach_m`: what a reader that wants
   // a margin of its own past a shape asks (the sward, which grows to a wall's foot). Reads the
@@ -217,6 +226,18 @@ class Exclusion {
   Vector<u32> footprint_first_;   // this index
   Vector<FootprintPoint> points_;
   Vector<Cell> footprint_cells_;  // sorted by (z, x, footprint)
+  OpenReach open_reach_;          // the scene's one open body's
 };
+
+// **Holds an exclusion to where the scene's open water can get to** (W325): floods `ground` for the
+// first open body of `water` over the terrain's own square, `extent_m` either side of the origin,
+// and sets the mask on `exclusion`. Whoever builds an exclusion and hands it with a ground calls
+// this with that ground: the scene's read, and each command of engine-content that plans over a
+// scene's water, so a plan is made over the same water by either. Nothing with `water.open_reach`
+// off, with no open body, or with no ground: the exclusion then answers as it was built. True when
+// a flood ran, with what it did in `report`.
+bool hold_open_water(std::span<const scene::WaterBody> water, f64 extent_m, const Ground& ground,
+                     jobs::JobSystem* jobs, Exclusion& exclusion,
+                     OpenReachReport* report = nullptr);
 
 }  // namespace engine::scene_gen

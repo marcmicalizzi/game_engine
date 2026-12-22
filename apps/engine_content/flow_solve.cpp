@@ -102,8 +102,9 @@ Vector<scene::WaterBody> read_bodies(const JsonValue& scene) {
 // nodes and edge crossings pass 65,536; a node is wet where the ground stands under the level and,
 // for a fill with a bound, inside the bound by the water's own answer, W188),
 // run here, where the cuts are already in the ground, so that a cook names the body a load
-// would refuse. It changes nothing in the scene. The rule is the water's and is mirrored, not
-// called (this command does not link the capability): the two move together.
+// would refuse. It changes nothing in the scene. The flood is the water's own since W325
+// (scene_gen/flood.h); the spacing's rule round it is mirrored, not called (this command does not
+// link the capability): the two move together.
 struct FillCheck {
   u64 nodes = 0;    // the nodes the last flood wetted
   f64 spacing = 0;  // that flood's lattice
@@ -140,68 +141,38 @@ FillCheck check_fill(const scene::WaterBody& body, const scene_gen::Ground& grou
   f32 spacing = std::clamp(body.shore_m / 3.0f, 0.25f, 1.0f);
   while (2.0 * std::ceil(extent / static_cast<f64>(spacing)) + 1.0 > static_cast<f64>(k_max_side))
     spacing *= 1.25f;
-  Vector<u8>& state = out.state;
-  Vector<u32> stack;
+  // The draw's own flood (scene_gen/flood.h, W325). The bound is asked with the ground, so a seed
+  // outside it is a dry one here, as it was; the load refuses that block by its own sentence.
+  struct Asked {
+    const Vector<WorldPos>& bound;
+    const scene_gen::Ground& ground;
+    WorldPos seed;
+    f64 level;
+  };
+  const Asked asked{bound, ground, f.seed, level};
+  scene_gen::FloodGround of;
+  of.context = &asked;
+  of.wet = [](const void* context, f64 x, f64 z) {
+    const Asked& a = *static_cast<const Asked*>(context);
+    if (!a.bound.empty() && !scene_gen::water_polygon_contains(a.bound, x, z)) return false;
+    return a.level - a.ground.surface(WorldPos{a.seed.x + x, a.level, a.seed.z + z}) > 0.0;
+  };
   for (;;) {
-    const u32 half = static_cast<u32>(std::ceil(extent / static_cast<f64>(spacing)));
-    const u32 side = 2 * half + 1;
-    out.half = half;
-    out.side = side;
-    state.assign(side * side, u8{0});
-    stack.clear();
-    const auto wet = [&](u32 node) {
-      const f64 x = static_cast<f64>(static_cast<i64>(node % side) - static_cast<i64>(half)) *
-                    static_cast<f64>(spacing);
-      const f64 z = static_cast<f64>(static_cast<i64>(node / side) - static_cast<i64>(half)) *
-                    static_cast<f64>(spacing);
-      // A bound (W188) stops the flood as the draw's does (systems/water/src/fill.cpp): asked of
-      // the bound's points about the seed, as the water asks it.
-      if (!bound.empty() && !scene_gen::water_polygon_contains(bound, x, z)) return false;
-      return level - ground.surface(WorldPos{f.seed.x + x, level, f.seed.z + z}) > 0.0;
-    };
+    scene_gen::Flood flood;
+    scene_gen::flood_from_seed(of, f.max_extent_m, spacing, flood);
+    out.half = flood.half;
+    out.side = flood.side;
     out.spacing = static_cast<f64>(spacing);
-    out.nodes = 0;
-    const u32 seed = half * side + half;
-    if (!wet(seed)) {
+    out.nodes = flood.inside;
+    const bool spilled = flood.spilled;
+    const u64 edges = flood.inside > 0 && !spilled ? scene_gen::flood_crossings(flood) : 0;
+    out.state = std::move(flood.state);
+    if (out.nodes == 0) {
       out.seed_dry = true;
       return out;
     }
-    state[seed] = 1;
-    stack.push_back(seed);
-    u32 i0 = half, i1 = half, j0 = half, j1 = half;
-    bool spilled = false;
-    while (!stack.empty()) {
-      const u32 node = stack.back();
-      stack.pop_back();
-      ++out.nodes;
-      const u32 i = node % side, j = node / side;
-      i0 = std::min(i0, i);
-      i1 = std::max(i1, i);
-      j0 = std::min(j0, j);
-      j1 = std::max(j1, j);
-      if (i == 0 || j == 0 || i + 1 == side || j + 1 == side) {
-        spilled = true;
-        break;
-      }
-      const u32 next[4] = {node - 1, node + 1, node - side, node + side};
-      for (const u32 n : next) {
-        if (state[n] != 0) continue;
-        const bool under = wet(n);
-        state[n] = under ? 1 : 2;
-        if (under) stack.push_back(n);
-      }
-    }
     if (spilled) return out;
-    // The lattice edges between a wet node and one that is not: the mesh's edge vertices.
-    u64 crossings = 0;
-    for (u32 j = j0 - 1; j <= j1 + 1; ++j) {
-      for (u32 i = i0 - 1; i <= i1 + 1; ++i) {
-        const bool in = state[j * side + i] == 1;
-        if (i + 1 <= i1 + 1 && in != (state[j * side + i + 1] == 1)) ++crossings;
-        if (j + 1 <= j1 + 1 && in != (state[(j + 1) * side + i] == 1)) ++crossings;
-      }
-    }
-    if (out.nodes + crossings <= k_max_vertices) {
+    if (out.nodes + edges <= k_max_vertices) {
       out.holds = true;
       return out;
     }
@@ -541,6 +512,9 @@ int flow_solve_command(int argc, char** argv) {
         if (uncut == nullptr) {
           uncut = std::make_unique<renderer::SceneGround>();
           if (!uncut->open(scene_path, ddc, true, false, error, true)) return solve_fail(error);
+          (void)scene_gen::hold_open_water({bodies.data(), bodies.size()},
+                                           static_cast<f64>(terrain.extent), uncut->ground(),
+                                           job_system.get(), shores);  // W325: as a load plans
         }
         context.ground = uncut->ground();
       } else {
@@ -786,8 +760,9 @@ int flow_solve_command(int argc, char** argv) {
   // and how deep the ground under it is), for whoever places them to read. An instance is under a
   // body where the ground at its own x and z stands under the body's level **in the body's
   // water**: a filling body's own flood (above), a circle's or a polygon's inside, an open body's
-  // anywhere. It is counted under the first body of the scene's list that covers it. Authored
-  // bodies are counted as the plan's are; a scene with no body or no instance pays the look.
+  // anywhere its water can get to (the load's own mask, W325). It is counted under the first body
+  // of the scene's list that covers it. Authored bodies are counted as the plan's are; a scene with
+  // no body or no instance pays the look.
   JsonValue under = JsonValue::object();
   {
     const auto under_began = std::chrono::steady_clock::now();
@@ -838,8 +813,9 @@ int flow_solve_command(int argc, char** argv) {
       bool in_body = false;
       for (u32 b = 0; b < filling_bodies.size(); ++b) {
         const scene::WaterBody& body = filling_bodies[b];
+        const bool sea = body.open && !composed.open_reach().dry(x, z);
         const bool in = body.shape.fill.has_value() ? floods[b].wets(*body.shape.fill, x, z)
-                                                    : (body.open || inside_body(body, x, z));
+                                                    : (sea || inside_body(body, x, z));
         if (!in) continue;
         const f64 level = static_cast<f64>(body.level_m);
         const f64 depth = level - ground.surface(WorldPos{x, level, z});

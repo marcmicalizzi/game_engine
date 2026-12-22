@@ -47,6 +47,7 @@
 #include <systems/renderer/sway_forms.h>
 #include <systems/renderer/terrain.h>
 #include <systems/renderer/terrain_materials.h>
+#include <systems/renderer/water_open_reach.h>
 #include <systems/renderer/wind_places.h>
 
 #include <algorithm>
@@ -3312,6 +3313,9 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
       return false;
     }
   }
+  // W325: where the open body's water can get to, on the ground everything below stands on, before
+  // the first question is asked of the exclusion and for a read of the ground alone too.
+  if (out.terrain.enabled) hold_scene_open_water(file, ground.provider().view(), out);
   // The drawn ground and nothing on it (ground_sample.h; masks check). A placement entry this
   // executable does not carry planned nothing (`plan_scene_ground` asks only the ones it has), and
   // nothing expands here to refuse it: the caller names such entries (`SceneGround::not_carried`).
@@ -3771,6 +3775,7 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
   out.load.instances_floating = resolved.instances_floating;
   out.load.instances_in_structures = resolved.instances_in_structures;
   out.load.instances_buried = resolved.instances_buried;
+  out.load.open_reach = resolved.open_reach;
   content_build::ImageIdentities identities(resolved.cache ? resolved.ddc : std::string(),
                                             materials::pack_at(resolved.materials));
   {

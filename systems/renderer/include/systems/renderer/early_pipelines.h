@@ -278,6 +278,9 @@ struct ResolveKey {
   bool projection = false;  // R236's
   u32 diagnose = 0;         // R283's word (`gfx::k_spec_resolve_diagnose`)
   bool wet_reach = false;   // R330's: the scene holds the table its pipeline reads
+  // W325's: the scene holds the open body's mask. Known only once the ground is made and flooded,
+  // so the early compile starts without it and a scene that holds one makes its resolve again.
+  bool open_reach = false;
   bool operator==(const ResolveKey&) const noexcept = default;
 };
 

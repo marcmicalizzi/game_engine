@@ -111,6 +111,7 @@ struct SessionSoundJobs { explicit SessionSoundJobs(auto&) noexcept {} };
 #include <systems/renderer/settings.h>
 #include <systems/renderer/temporal_change.h>
 #include <systems/renderer/terrain_tiles.h>
+#include <systems/renderer/water_open_reach.h>
 // The participating medium (brief-volumetrics: systems/volumetrics, roadmap R47 and W45): linked
 // where the capability is configured, and without it a scene's `medium` block is carried and not
 // drawn.
@@ -1622,6 +1623,7 @@ struct Wading {
       }
       water::Body body;
       if (!water::read_body(info.water->body, body, nullptr)) continue;
+      if (body.open) body.reach = scene.terrain.exclusion.open_reach();  // W325: the load's flood
       bodies.push_back(std::move(body));
       maps.push_back(&info.water->depth);
     }
@@ -2010,6 +2012,8 @@ JsonValue load_summary(const renderer::SceneLoadReport& load, const gfx::Device&
   out.set("instances_floating", JsonValue(load.instances_floating));
   out.set("instances_in_structures", JsonValue(load.instances_in_structures));  // need 153 (f)
   out.set("instances_buried", JsonValue(load.instances_buried));
+  if (load.open_reach.flooded)  // W325
+    out.set("open_reach", renderer::open_reach_summary(load.open_reach));
   JsonValue textures = JsonValue::object();
   textures.set("references", JsonValue(load.references));
   textures.set("distinct", JsonValue(load.textures));

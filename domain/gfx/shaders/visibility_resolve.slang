@@ -1100,6 +1100,7 @@ void foliage_raw_ambient_pair(ResolveParams* params, SkyParams* sky, bool has_sk
 #include "water_refract.slang"  // S86: what is under the water
 #endif
 #include "wet_reach.slang"  // R330: where the wet ground's walk can find anything
+#include "open_reach.slang"  // W325: where the open body's water can get to
 // **What the scene lets through reaches under the water** (W161; water.md, "Translucent by
 // volume"): every ambient term the water takes — the bed's light and the volume's scattered light
 // coming down through the surface, the foam's, the white's — is the hemisphere `harmonics` scaled
@@ -1895,6 +1896,12 @@ bool open_water_pixel(ResolveParams* params, float2 source, uint2 noise_pixel, b
   const float3 local = float3(position.x - centre.x, 0.0, position.z - centre.z);
   ResolveMaterial* materials = (ResolveMaterial*)geo.materials;
   const uint index = params->water_open_material;
+  // W325: ground below the level that the sea cannot get to is not the sea's, and the pixel keeps
+  // what it holds. The whole plane is asked, inside the body's outline as past it: the ground there
+  // is where the flood starts, so none of it is marked.
+  if (k_water_open_reach && open_reach_dry(materials[index + 1].metallic_roughness_texture,
+                                           materials[index + 1].normal_texture, local.xz))
+    return false;
   const ResolveMaterial material = materials[index];
   WaterParams w = water_of(material);
   // The depth under the plane: the body's depth map within its square, as the mesh reads it, so the

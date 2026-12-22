@@ -245,6 +245,15 @@ struct SceneWaterDepth {
   f32 mesh_grade = 0.0f;
   Vector<u16> texels;
 };
+// **What finding an open body's reach cost and found** (W325; water.md, "Where its water can get
+// to"): the flood the read ran, its wall milliseconds and the mask's bytes in memory. `flooded`
+// false: none ran (the switch off, no open body, no terrain), and nothing else is set.
+struct OpenReachLoad {
+  bool flooded = false;
+  f64 ms = 0.0;
+  u64 mask_bytes = 0;
+  scene_gen::OpenReachReport report;
+};
 struct SceneWater {
   scene::WaterBody body;
   gfx::WaterShading shading;
@@ -834,6 +843,7 @@ struct SceneDesc {
   f64 buried_max_m = 0.0;
   u32 floating_first = 0;
   u32 buried_first = 0;
+  OpenReachLoad open_reach;  // W325; the mask itself is on `terrain.exclusion`
   // A streamed world (`engine.scene.WorldRings`): enabled by the file's `world` block or by
   // `SceneFileOptions::world`, and then every placement entry is in `streamed` and none of its
   // instances in `instances`.
@@ -1142,6 +1152,7 @@ struct SceneLoadReport {
   u32 instances_floating = 0;
   u32 instances_in_structures = 0;
   u32 instances_buried = 0;
+  OpenReachLoad open_reach;  // W325 (`SceneDesc::open_reach`)
   // **Seating by the footprint** (G201 stage 2; renderer.md, "A tree seated by its footprint"):
   // the loaded instances standing on the ground whose mesh has a seat (`seated`, each 17 ground
   // queries), the ones of those lowered because the rim stood over ground falling faster than the

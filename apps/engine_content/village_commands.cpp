@@ -139,6 +139,8 @@ int village_command(int argc, char** argv) {
   scene_gen::Exclusion water;
   if (!water.build({}, {bodies.data(), bodies.size()}, {channels.data(), channels.size()}, &error))
     return fail(error);
+  (void)scene_gen::hold_open_water({bodies.data(), bodies.size()}, static_cast<f64>(terrain.extent),
+                                   context.ground, nullptr, water);  // W325: as a load plans
   if (!water.empty()) context.exclusion = &water;
 
   JsonValue villages = JsonValue::array(), regions = JsonValue::array();

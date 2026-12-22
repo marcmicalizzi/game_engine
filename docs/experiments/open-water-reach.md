@@ -1,6 +1,6 @@
 # An open body's reach: water only where it is joined to the sea (W302, 2026-12-08)
 
-Read from the code at `bf577905c` and from web pages; **nothing is built, run or measured on this page**. It answers roadmap W302's first two asks (what stops the walker, and the design), grounds the design, and stages the rest as W325 and W326. The need is general: a water table is not always level, and ground below a level can be dry by rock, concrete, a wall or pumping. Nothing below keys on a city or on the project that found the gap; the Toronto proof of concept's figures (its gap G-T81, as the row quotes them) are used only as the worked example.
+Read from the code at `bf577905c` and from web pages; **nothing is built, run or measured on this page**. W325's code was written from it on 2026-12-22, where it differs from the design is [below](#as-written-w325-2026-12-22), and the line numbers here are still the older tree's. It answers roadmap W302's first two asks (what stops the walker, and the design), grounds the design, and stages the rest as W325 and W326. The need is general: a water table is not always level, and ground below a level can be dry by rock, concrete, a wall or pumping. Nothing below keys on a city or on the project that found the gap; the Toronto proof of concept's figures (its gap G-T81, as the row quotes them) are used only as the worked example.
 
 ## What stops the walker, by the code
 
@@ -126,11 +126,27 @@ Runs owed at the merge, not cases (they need the base's binary or the staging, w
 
 **W326 (M): what follows the mask.** W304's spaces in the flood (roof at or above the level: a wall, or a seed when the space names the body), after W304's first stage; the mask as a derived node in the DDC if W325's load time asks for it; the shore's wet band and foam at a joined basin's rim past the depth map (row 8), which today stops at the map's square. Needs W325 and W304's first stage.
 
+## As written (W325, 2026-12-22)
+
+The code, its cases and the pages are written; nothing of it has been compiled, run or measured here. [scene_gen](../subsystems/scene_gen.md#water-that-is-joined) has the flood and the mask, [water](../subsystems/water.md#where-its-water-can-get-to) who reads it. All of it is behind `water.open_reach`, off.
+
+**The first item: which ground the placements stand on.** Read in the code. In every load, a scene that returns at `scene_ground_plan.cpp:79` included, the placements are expanded on the sampler `read_scene` makes of the terrain as composed, with its edits; the water's generator is handed that same ground; and the streamed tiles and the collision hold the exclusion of the same read. **So under the level the placements' ground and the water's cannot differ.** What differs is the ground the *plans* are made on (`plan_ground`, `Context::uncut()`), which is the terrain less its edits. The design's two floods therefore became:
+- one on the composed ground, once the sampler is made and before the first placement, whose mask every reader of the scene uses;
+- one on the ground before the edits, only in a scene with an entry that plans, for the plans alone; the first one takes its place.
+
+**Where it differs from the design.**
+- **One mask, on the exclusion**, and none of the water's own: the two grounds are one, so a second flood would find the same bits. The GPU's buffer and the walker's bodies are made from it.
+- **Six lines and not five** said that an open body holds every point: `depth_over` (W307) is the sixth.
+- **By runs of nodes in a row, joined by a union-find**, and not by a stack a node: about 13 bytes a run and no byte a node. The page's 80 MB does not arise; the comb of one-cell walls it names is the worst case still, at 8 million runs or about 104 MB over 4,001² nodes, and an open coast has a run or a few a row.
+- **The plane asks everywhere, inside the depth map's square too.** The outline's nodes below the level are where the flood starts, so none of them is marked, and the square's size, which W362 may change, does not matter to the mask.
+- **A rim.** A basin with upright walls, which is the case this row is for, would keep half a node of water along them; the land nodes beside a dry one and beside no reached one are marked with it.
+- **The address is in two words of the open body's optics entry** that hold texture slots on other materials and that no water module reads. No row is added, no flag bit is taken, and no flag is tested: the read is behind the specialization constant 325, set for a scene that holds a mask.
+- **The declaration is a polygon on the body** (`WaterBody.basins`, wet or dry), which this page recommended against while W304's spaces were expected to carry it. The spaces do not reach this flood yet, and a narrow harbour mouth needs a way to be said now. W326 can let a space do the same and leave the field to the cases with no space.
+
 ## Not settled here
 
 - Which corridors the walker stopped in, and whether each is where the lowered terrain falls ahead: that scene was not read.
 - NOAA's connectivity rule (its methods are a PDF, not opened).
-- What a ground read costs, so what a load-time flood over a 4 km domain costs: not measured.
-- Where the mask's address sits among the open sea's material rows: W325's, with the layout in front of it.
-- Where a scene whose entries plan no ground gives its placements their ground, and whether the planning ground and the water's can differ under the level: not read (W325's first item).
-- The resolve's cost with the mask: nothing measured.
+- What a ground read costs, so what a load-time flood over a 4 km domain costs: not measured. The load says it (`load.open_reach.ms`).
+- The resolve's cost with the mask, and with the switch on and nothing dry: nothing measured.
+- Whether the terrain's own square is the domain for a scene whose tile set holds less ground than the square: past the tiles the ground answers whatever its provider says there, and a hollow it makes up would be named as a basin.

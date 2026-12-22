@@ -4,6 +4,7 @@
 // lattice's nodes: the flood is on integer indices (a connected component, which no visiting order
 // changes), and the edge's points, the chamfer distance and the simplification are f32 + - * / and
 // sqrt, so the mesh is the same bytes at any job count and on every toolchain.
+#include <domain/scene_gen/flood.h>
 #include <domain/scene_gen/water_outline.h>
 #include <systems/water/water.h>
 
@@ -23,91 +24,32 @@ constexpr u32 k_max_side = 4097;
 // An edge point is kept off the nodes by this share of a cell, so no triangle is degenerate.
 constexpr f32 k_edge_margin = 1.0f / 64.0f;
 
-// The flood on the full lattice about the seed: `half` nodes either side.
-struct Flood {
-  f32 spacing = 0.0f;
-  u32 half = 0;
-  u32 side = 0;
-  // 0 not asked, 1 in the region, 2 asked and not in it (the ground at or above the level), 3 asked
-  // and outside the body's bound (W188), whatever the ground there
-  Vector<u8> state;
-  u32 i0 = 0, i1 = 0, j0 = 0, j1 = 0;
-  u32 inside = 0;
-  bool spilled = false;
-};
-
 f64 node_depth(const Body& body, const scene_gen::Ground& ground, f64 x, f64 z) {
   const WorldPos at{body.center.x + x, body.level_m, body.center.z + z};
   return body.level_m - ground.surface(at);
 }
 
-void flood(const Body& body, const scene_gen::Ground& ground, f32 spacing, Flood& f) {
-  f = Flood{};
-  f.spacing = spacing;
-  f.half =
-      static_cast<u32>(std::ceil(static_cast<f64>(body.fill_extent_m) / static_cast<f64>(spacing)));
-  f.side = 2 * f.half + 1;
-  f.state.resize(f.side * f.side);
-  std::fill(f.state.begin(), f.state.end(), u8{0});
-  const auto node_offset = [&](u32 k) {
-    return static_cast<f64>(static_cast<i64>(k) - static_cast<i64>(f.half)) *
-           static_cast<f64>(spacing);
-  };
-  const auto depth_of = [&](u32 i, u32 j) {
-    return node_depth(body, ground, node_offset(i), node_offset(j));
-  };
-  f.i0 = f.j0 = f.half;
-  f.i1 = f.j1 = f.half;
-  Vector<u32> stack;
-  const u32 seed = f.half * f.side + f.half;
-  if (!(depth_of(f.half, f.half) > 0.0)) {
-    f.state[seed] = 2;
-    return;
-  }
-  f.state[seed] = 1;
-  stack.push_back(seed);
-  while (!stack.empty()) {
-    const u32 node = stack.back();
-    stack.pop_back();
-    ++f.inside;
-    const u32 i = node % f.side;
-    const u32 j = node / f.side;
-    f.i0 = std::min(f.i0, i);
-    f.i1 = std::max(f.i1, i);
-    f.j0 = std::min(f.j0, j);
-    f.j1 = std::max(f.j1, j);
-    if (i == 0 || j == 0 || i + 1 == f.side || j + 1 == f.side) {
-      f.spilled = true;
-      return;
-    }
-    const u32 next[4] = {node - 1, node + 1, node - f.side, node + f.side};
-    for (const u32 n : next) {
-      if (f.state[n] != 0) continue;
-      // A bound (W188) stops the flood as a shore does: a node outside it is never in the region.
-      if (!body.bound.empty() &&
-          !scene_gen::water_polygon_contains(body.bound, node_offset(n % f.side),
-                                             node_offset(n / f.side))) {
-        f.state[n] = 3;
-        continue;
-      }
-      const bool wet = depth_of(n % f.side, n / f.side) > 0.0;
-      f.state[n] = wet ? 1 : 2;
-      if (wet) stack.push_back(n);
-    }
-  }
-}
+// The flood on the full lattice about the seed (scene_gen/flood.h, W325: one flood for the draw and
+// for the content build's check of it), asked of this body and this ground.
+struct Asked {
+  const Body* body;
+  const scene_gen::Ground* ground;
+};
 
-// The lattice edges between a node in the region and one out of it: the mesh's edge vertices.
-u32 count_crossings(const Flood& f) {
-  u32 crossings = 0;
-  for (u32 j = f.j0 - 1; j <= f.j1 + 1; ++j) {
-    for (u32 i = f.i0 - 1; i <= f.i1 + 1; ++i) {
-      const bool in = f.state[j * f.side + i] == 1;
-      if (i + 1 <= f.i1 + 1 && in != (f.state[j * f.side + i + 1] == 1)) ++crossings;
-      if (j + 1 <= f.j1 + 1 && in != (f.state[(j + 1) * f.side + i] == 1)) ++crossings;
-    }
-  }
-  return crossings;
+void flood(const Body& body, const scene_gen::Ground& ground, f32 spacing, scene_gen::Flood& f) {
+  const Asked asked{&body, &ground};
+  scene_gen::FloodGround of;
+  of.context = &asked;
+  if (!body.bound.empty())
+    of.bounded = [](const void* context, f64 x, f64 z) {
+      return scene_gen::water_polygon_contains(static_cast<const Asked*>(context)->body->bound, x,
+                                               z);
+    };
+  of.wet = [](const void* context, f64 x, f64 z) {
+    const Asked& a = *static_cast<const Asked*>(context);
+    return node_depth(*a.body, *a.ground, x, z) > 0.0;
+  };
+  scene_gen::flood_from_seed(of, body.fill_extent_m, spacing, f);
 }
 
 f32 cross_t(f32 a, f32 b) noexcept {
@@ -179,7 +121,7 @@ bool fill_body(Body& body, const scene_gen::Ground& ground, std::string* error) 
   while (2.0 * std::ceil(static_cast<f64>(body.fill_extent_m) / static_cast<f64>(spacing)) + 1.0 >
          static_cast<f64>(k_max_side))
     spacing *= 1.25f;
-  Flood f;
+  scene_gen::Flood f;
   for (;;) {
     flood(body, ground, spacing, f);
     if (f.inside == 0)
@@ -190,7 +132,7 @@ bool fill_body(Body& body, const scene_gen::Ground& ground, std::string* error) 
       return fail(std::string("its fill reaches its max_extent_m (") + bound +
                   " m) from the seed: the level spills out of the hollow");
     }
-    if (u64{f.inside} + count_crossings(f) <= k_max_vertices) break;
+    if (u64{f.inside} + scene_gen::flood_crossings(f) <= k_max_vertices) break;
     spacing *= 1.25f;
   }
   // The region's square, a node of margin round it (inside the lattice, since nothing spilled).
@@ -259,7 +201,7 @@ bool fill_body(Body& body, const scene_gen::Ground& ground, std::string* error) 
     }
   }
   r.inside = f.inside;
-  r.crossings = count_crossings(f);
+  r.crossings = scene_gen::flood_crossings(f);  // the mesh's edge vertices
   // The edge traced: every cell's boundary segments (marching squares, as the mesher cuts them),
   // chained into loops by their end points, which are lattice edges.
   const auto node_at = [&](u32 i, u32 j) {

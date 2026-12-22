@@ -204,6 +204,7 @@ bool Exclusion::build(std::span<const scene::TerrainHole> holes,
   footprint_first_.clear();
   points_.clear();
   footprint_cells_.clear();
+  open_reach_ = OpenReach{};
   if (!holes_.build(holes, error)) return false;
 
   for (const scene::WaterBody& block : water) {
@@ -399,7 +400,8 @@ bool Exclusion::excluded_mm(const Ground& ground, i64 x_mm, i64 z_mm, u32 kinds)
   }
   if ((kinds & k_exclude_water) != 0) {
     for (const Body& body : bodies_) {
-      if (!body.open && !inside(body, x, z)) continue;
+      if (body.open ? open_reach_.dry_mm(x_mm, z_mm) && !inside(body, x, z) : !inside(body, x, z))
+        continue;
       if (ground.surface_mm(x_mm, z_mm) < body.level) return true;
     }
   }
@@ -412,7 +414,8 @@ bool Exclusion::water_level_mm(const Ground& ground, i64 x_mm, i64 z_mm,
   const f64 z = static_cast<f64>(z_mm) * 0.001;
   bool found = false;
   for (const Body& body : bodies_) {
-    if (!body.open && !inside(body, x, z)) continue;
+    if (body.open ? open_reach_.dry_mm(x_mm, z_mm) && !inside(body, x, z) : !inside(body, x, z))
+      continue;
     if (!(ground.surface_mm(x_mm, z_mm) < body.level)) continue;
     if (!found || body.level > level) level = body.level;
     found = true;
@@ -535,6 +538,20 @@ f64 Exclusion::riparian_factor_mm(i64 x_mm, i64 z_mm) const noexcept {
   const f64 t = d / k_riparian_reach_m;
   const f64 smooth = t * t * (3.0 - 2.0 * t);
   return k_riparian_floor + (1.0 - k_riparian_floor) * smooth;
+}
+
+bool hold_open_water(std::span<const scene::WaterBody> water, f64 extent_m, const Ground& ground,
+                     jobs::JobSystem* jobs, Exclusion& exclusion, OpenReachReport* report) {
+  if (!open_reach_enabled()) return false;
+  for (const scene::WaterBody& body : water) {
+    if (!body.open) continue;
+    OpenReach reach;
+    const bool flooded = build_open_reach(body, ground, open_reach_domain(extent_m),
+                                          OpenReachOptions{}, jobs, reach, report);
+    exclusion.set_open_reach(std::move(reach));
+    return flooded;
+  }
+  return false;
 }
 
 }  // namespace engine::scene_gen

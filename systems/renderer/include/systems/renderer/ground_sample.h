@@ -63,6 +63,11 @@ class SceneGround {
   // solver reads its sections from the composed ground and may not link the renderer): valid
   // while this object stands open, absent before `open`.
   scene_gen::Ground ground() const;
+  // Where the scene's open water can get to on that ground, as the load floods it (W325): empty
+  // with `water.open_reach` off and where nothing is dry.
+  const scene_gen::OpenReach& open_reach() const noexcept {
+    return desc_.terrain.exclusion.open_reach();
+  }
 
   // The placement generators the scene names that this executable does not carry, read through
   // the plan alone: not refused, since nothing of them expands, but whatever they would have

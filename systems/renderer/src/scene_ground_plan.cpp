@@ -104,6 +104,14 @@ bool plan_scene_ground(const scene::Scene& file, const std::string& path, const 
     return false;
   }
   LazyPool pool;
+  // W325: the plans are made over the water as it reaches on the ground they are made on, as
+  // engine-content's plans are. The read floods again on the ground the edits leave, and that mask
+  // takes this one's place.
+  if (out.terrain.enabled && scene_gen::open_reach_enabled())
+    (void)scene_gen::hold_open_water({file.water.data(), file.water.size()},
+                                     static_cast<f64>(out.terrain.extent),
+                                     unedited.provider().view(), LazyPool::get(&pool),
+                                     out.terrain.exclusion);
   scene_gen::Context context;
   context.world_seed = out.terrain.enabled ? out.terrain.seed : 0;
   context.tile_size = world ? rings.tile_size : 32.0f;
