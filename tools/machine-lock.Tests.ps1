@@ -150,6 +150,41 @@ try {
   $jobs | Remove-Job -Force
   Test-That 'eight simultaneous takers: exactly one wins' { @($outcomes | Where-Object { $_ -eq 'Taken' }).Count -eq 1 -and $outcomes.Count -eq 8 }
 
+  # A create that does not get the lock leaves nothing behind. Off Windows a share mode is an
+  # advisory flock asked for after the open, and with FileShare.None a reader in between made the
+  # create throw with its file already there, empty: a lock nobody holds, in the way for a minute
+  # (roadmap T385). Three readers open the lock as Read-MachineLock does while this thread creates
+  # and deletes it for three seconds; it is the only creator, so a refused create that finds a
+  # file has found its own. Windows has no such step between the open and the lock.
+  if (-not $IsWindows) {
+    $p = New-LockPath
+    $readers = 1..3 | ForEach-Object {
+      Start-ThreadJob -ArgumentList $p -ScriptBlock {
+        param($path)
+        $share = [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
+        $until = [DateTime]::UtcNow.AddSeconds(3)
+        while ([DateTime]::UtcNow -lt $until) {
+          for ($i = 0; $i -lt 500; $i++) {
+            try { ([IO.FileStream]::new($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, $share)).Dispose() } catch { }
+          }
+        }
+      }
+    }
+    $handle = [pscustomobject]@{ Path = $p; Owner = 'claude-engine'; Purpose = 'x'; Pid = [long]$PID
+                                 Started = 'now'; ExpiresText = 'later'; LeaseMinutes = 10; Host = 'TESTHOST' }
+    $created = 0; $left = 0
+    $until = [DateTime]::UtcNow.AddSeconds(3)
+    while ([DateTime]::UtcNow -lt $until) {
+      for ($i = 0; $i -lt 200; $i++) {
+        if (& (Get-Module MachineLock) { Invoke-CreateMachineLock $args[0] } $handle) { $created++ }
+        elseif ([IO.File]::Exists($p)) { $left++ }
+        [IO.File]::Delete($p)
+      }
+    }
+    $readers | Wait-Job | Remove-Job -Force
+    Test-That "a create beside three readers always gets the file it made ($created creates, $left left a file behind and failed)" { $created -gt 0 -and $left -eq 0 }
+  }
+
   Write-Host 'heartbeat and the wrapper'
   $p = New-LockPath
   $r = Enter-MachineLock -Path $p -Purpose 'long' -Owner 'claude-engine' -LeaseMinutes 0.05   # 3 s

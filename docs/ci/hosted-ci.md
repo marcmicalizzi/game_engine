@@ -98,3 +98,23 @@ places (the wind field's boxes, the channels' profile, the village, the caves' p
 impostors, the renderer's wind places and water). Which of them compiled on that run the
 annotations do not say; a C4756 named at a function's first line on a later one is this shape
 first.
+## What a red job turned out to be
+
+One entry a cause, newest last: what the job said, what it was, the mend or the proposal, and what
+verified it.
+
+- **2026-12-22, the lock's create-new left an empty lock file behind (roadmap T385; found while
+  reading the next entry, not seen red).** Off Windows .NET opens a file and only then asks for an
+  advisory `flock`, an exclusive one for `FileShare.None`; a reader's shared one that lands between
+  the two makes the open throw with the file already made. `Invoke-CreateMachineLock`
+  (`tools/lib/MachineLock.psm1`) asked for `FileShare.None`, every waiter reads the lock four times
+  a second, and the file a refused create left is empty and nobody's: "being written" to every
+  reader until it is a minute old, so the lock is stuck for a minute, then broken by the head of
+  the line. Shown here on Linux, PowerShell 7.4: one creator beside three reader processes for 38 s
+  left its file behind in 3,195 of 2.3 million creates, and in none of 1.7 million with a shared
+  mode; an empty lock file put in the way of the case below holds it for 60 s. The mend: off Windows
+  the create asks for the lock every reader asks for, which none can refuse, and create-new alone
+  decides who has the file; Windows keeps `FileShare.None`, where the mode is the open's own, and
+  nothing ran there. Verified by the new check in `tools.machine_lock`, "a create beside three
+  readers always gets the file it made": three runs before the mend failed it (17, 11 and 16 of
+  about 5,000 creates left a file), three after passed (0 of about 5,500 each).
