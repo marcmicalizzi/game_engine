@@ -1429,7 +1429,7 @@ multiplier would send a light material past 1. Every kind's dead leaf is so the 
 is **chosen**: no source read gives one by kind. The cook marks a blade aged with probability
 `straw_share` (0.1 by default).
 
-**What the sources let us take.** Two papers' facts and one table's, no text, code or data file:
+**What the sources let us take.** One table's numbers, one paper's law; no text, code or data:
 
 | Source | Taken | Licence, read 2026-12-22 |
 |---|---|---|
