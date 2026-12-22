@@ -2329,7 +2329,9 @@ TEST_CASE("wind places: in slices a list whose length changes is sampled whole a
 
 // The same in the two other forms, in the middle of what each keeps between frames: a turn's ease
 // half done, and a pass with slices landed. The trees read the new list's places at the full weight
-// in that frame: a turn's ease left running there would take them back to the free wind.
+// in that frame: a turn's ease left running there would take them back to the free wind. The wind
+// turns in that frame as well, so what the dropped pass had sampled is of another direction, and
+// the turn after it begins a pass of its own: a pass or a landing left standing there would show.
 TEST_CASE("wind places: a list that changes inside a turn's ease or a landing pass drops it") {
   REQUIRE(k_queued_registered);
   constexpr u32 k_a_frame = 40;
@@ -2352,12 +2354,21 @@ TEST_CASE("wind places: a list that changes inside a turn's ease or a landing pa
     Vector<FloraPlace> want = f.places.trees;  // tree 5 keeps its entry
     now += k_slice_frame_s;
     REQUIRE(f.places.frame(now, 0.0));
-    const TreePlacesFrame read = f.pose(to, now);
-    const f32 most = f.whole(to, want);
+    const Vec2 after = unit_deg(130.0);
+    const TreePlacesFrame read = f.pose(after, now);
+    const f32 most = f.whole(after, want);
     CHECK(read.weight == 1.0f);
     CHECK(same_places(read.places, want.data(), want.size()));
     CHECK(f.places.trees_most == most);
     CHECK(f.places.trees_fresh);
+    // The next turn's first frame: one slice sampled, and every tree on the places it had.
+    const u64 samples = f.places.tree_samples;
+    now += k_slice_frame_s;
+    REQUIRE(f.places.frame(now, 0.0));
+    const TreePlacesFrame next = f.pose(unit_deg(200.0), now);
+    CHECK(next.weight == 1.0f);
+    CHECK(same_places(next.places, want.data(), want.size()));
+    CHECK(f.places.tree_samples - samples == k_a_frame);
   }
 }
 
@@ -2381,6 +2392,9 @@ TEST_CASE("wind places: in the eased form a turn under a stopped clock is taken 
     CHECK(read.weight == 1.0f);
     CHECK(same_places(read.places, k < pass ? old.data() : want.data(), k_slice_trees));
   }
+  // The ease's own weight too: over a length of 0 it is 0 / 0, which the places above do not show
+  // (no weight under 1, no blend) and the next pass would ease every tree from.
+  CHECK(f.places.weight(now) == 1.0f);
   CHECK(f.places.trees_fresh);
 }
 
