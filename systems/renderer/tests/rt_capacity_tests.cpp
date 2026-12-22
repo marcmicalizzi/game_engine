@@ -1760,26 +1760,26 @@ TEST_CASE("rt cache: two slot classes trace the one-size cache's picture") {
     const FrameStats& cold = roomy.renderer.stats().last;
     REQUIRE(roomy.renderer.stats().folded == 1);
     REQUIRE(cold.submission == 0);
-    if (!cold.timed || cold.gpu.zones.empty()) {
-      MESSAGE("the frames were not timed: the two builds' zones have nothing to sum");
-    } else {
-      f64 large_ms = 0.0;
-      f64 small_ms = 0.0;
-      for (const gfx::GpuTimer::Zone& zone : cold.gpu.zones) {
-        if (std::strcmp(zone.name, "clas cache") == 0) large_ms += zone.ms;
-        if (std::strcmp(zone.name, "clas cache small") == 0) small_ms += zone.ms;
-      }
-      MESSAGE("the first frame's misses built in " << large_ms << " ms of the large class and "
-                                                   << small_ms << " ms of the small, clas_cache "
-                                                   << cold.gpu_clas_cache << " ms");
-      CHECK(small_ms > 0.0);  // the case: the zone ran, or the sum below holds nothing
-      CHECK(cold.gpu_clas_cache == doctest::Approx(large_ms + small_ms).epsilon(1e-9));
-      CHECK(cold.gpu_rt == doctest::Approx(cold.gpu_rt_records + cold.gpu_rt_ranges +
-                                           cold.gpu_rt_drop + cold.gpu_rt_emit + cold.gpu_clas +
-                                           cold.gpu_blas + cold.gpu_tlas + cold.gpu_rt_cache +
-                                           large_ms + small_ms)
-                               .epsilon(1e-9));
+    // Required, never skipped: a renderer is not made without its timer, and this one lists its
+    // zones, so a frame without them is a fault and not a device that cannot say.
+    REQUIRE(cold.timed);
+    REQUIRE(!cold.gpu.zones.empty());
+    f64 large_ms = 0.0;
+    f64 small_ms = 0.0;
+    for (const gfx::GpuTimer::Zone& zone : cold.gpu.zones) {
+      if (std::strcmp(zone.name, "clas cache") == 0) large_ms += zone.ms;
+      if (std::strcmp(zone.name, "clas cache small") == 0) small_ms += zone.ms;
     }
+    MESSAGE("the first frame's misses built in " << large_ms << " ms of the large class and "
+                                                 << small_ms << " ms of the small, clas_cache "
+                                                 << cold.gpu_clas_cache << " ms");
+    CHECK(small_ms > 0.0);  // the case: the zone ran, or the sum below holds nothing
+    CHECK(cold.gpu_clas_cache == doctest::Approx(large_ms + small_ms).epsilon(1e-9));
+    CHECK(cold.gpu_rt == doctest::Approx(cold.gpu_rt_records + cold.gpu_rt_ranges +
+                                         cold.gpu_rt_drop + cold.gpu_rt_emit + cold.gpu_clas +
+                                         cold.gpu_blas + cold.gpu_tlas + cold.gpu_rt_cache +
+                                         large_ms + small_ms)
+                             .epsilon(1e-9));
   }
   device.destroy();
 }
