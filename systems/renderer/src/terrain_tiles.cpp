@@ -668,16 +668,6 @@ void build_terrain_tile_mesh(const TerrainTileMeshSpec& spec, std::span<const f3
       const u32 vb = rep(i + 1, j);
       const u32 vc = rep(i, j + 1);
       const u32 vd = rep(i + 1, j + 1);
-      // The corner cell of two fanned edges at (-x, -z) or (+x, +z), where the diagonal leaves both
-      // edges to one triangle: the other diagonal gives each its own, and no fan starts from a
-      // point a finer cell away from the edge it covers. No edge that would collapse a corner of
-      // this cell is among its two.
-      if ((i == 0 && j == 0 && fan[0].pieces > 1 && fan[2].pieces > 1) ||
-          (i + 1 == c && j + 1 == c && fan[1].pieces > 1 && fan[3].pieces > 1)) {
-        for (const u32 v : {va, vc, vd, va, vd, vb})
-          tri.push_back(v);
-        continue;
-      }
       // **The corner cell of two collapsed edges** (2026-10-03, found by the far levels' tiling
       // test): b and c are pulled to the lattice points either side of the corner, so a, c, b lie
       // on one line — a triangle of no area — and a is on b d c's long edge, a T-junction. The
@@ -725,6 +715,24 @@ void build_terrain_tile_mesh(const TerrainTileMeshSpec& spec, std::span<const f3
   ENGINE_ASSERT(!fanned || fan_heights.size() == fan_points,
                 "a tile with a fanned edge needs that edge's heights");
   if (fanned) {
+    // The corner cell of two fanned edges at (-x, -z) or (+x, +z), where the diagonal leaves both
+    // edges to one triangle: the other diagonal gives each its own, and no fan starts from a point
+    // a finer cell away from the edge it covers. Such a cell's corners are all its own, since no
+    // collapsed edge moves one of them, so where it is no hole it is the first or the last cell
+    // above: two triangles, a c b and b c d, turned here into a c d and a d b. A tile of one cell
+    // is both, and is turned once.
+    const auto turn = [&](u32 at) {
+      const u32 vb = tri[at + 2];
+      const u32 vd = tri[at + 5];
+      tri[at + 2] = vd;
+      tri[at + 3] = tri[at];
+      tri[at + 4] = vd;
+      tri[at + 5] = vb;
+    };
+    const bool low = fan[0].pieces > 1 && fan[2].pieces > 1 && !hole(0, 0);
+    const bool high = fan[1].pieces > 1 && fan[3].pieces > 1 && !hole(c - 1, c - 1);
+    if (low) turn(0);
+    if (high && !(low && c == 1)) turn(tri.size() - 6);
     const auto on_edge = [&](u32 v, u32 e) {
       const u32 at = e < 2 ? v % n : v / n;
       return at == (e == 1 || e == 3 ? c : 0u);
