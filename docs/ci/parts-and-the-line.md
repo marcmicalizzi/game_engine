@@ -249,8 +249,9 @@ runs write one `LastTest.log` each in a tree another run is writing, and loses o
 
 **`tools/gate.ps1 -Line split` runs the fourth row; `-Line whole`, the default, is today's line**,
 kept selectable so that a gate the split misjudges can be run again the old way with nothing else
-changed. Under `split`, before wave one, each off-configuration's tests under the suite's filter are
-listed with its own build tree's ctest: its device half is the tests labelled `gpu` less those
+changed. Under `split`, once its own build is done
+([gate](gate.md#a-suite-starts-when-its-own-build-is-done), T400), each off-configuration's tests
+under the suite's filter are listed with its own build tree's ctest: its device half is the tests labelled `gpu` less those
 labelled `config_invariant` (which an off-configuration runs with no driver,
 `-SkipInvariantGpu`), and its first half is everything else. Wave one is `msvc-debug`'s whole suite
 beside the two first halves; wave two is release's apps beside the two device halves. A half is a

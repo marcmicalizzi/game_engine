@@ -28,7 +28,7 @@ pwsh tools/after-gate.ps1 -Gate <gate worktree> -Main <primary checkout> -Verdic
 | `-Jobs <n>` | each suite's `tools/dev.ps1 test -Jobs` (default 3) |
 | `-Line whole\|split` | the suites' line at the card (T286; [parts and the line](parts-and-the-line.md#the-line-the-gate-runs)). `whole`, the default, is the line every gate before batch 84 ran: the three wave-one suites whole, side by side. `split` moves the off-configurations' device tests to wave two beside release's apps and keeps their other tests in wave one; a preset whose lists cannot be had runs whole. Any other value is refused, exit 2 |
 | `-WeakerCard <profile>` | the weaker card's `ENGINE_GFX_TEST_DEVICE` (default `titanxp`) |
-| `-MemoryWaitMinutes <n>` | the longest wait for memory before a configure or a build attempt (default 15); a timeout proceeds and is kept in the verdict (`memory_wait_timeouts`) |
+| `-MemoryWaitMinutes <n>` | the longest wait for memory before a configure or a build attempt (default 15); a timeout proceeds and is kept in the verdict (`memory_wait_timeouts`), and every check is in `memory_checks` (T400) |
 | `-BudgetWaitQuiet <s>` | the frame budgets' `-WaitQuiet`, the longest wait for a quiet machine before each run is flown (default 120) |
 | `-BudgetPrevious <dir>` | the binaries `tools/after-gate.ps1 -CopyTo` kept at the last merge: the busy runs' end flight is then a pair against that engine-view ([below](#a-busy-end-flight-judged-by-a-pair)); a folder with no `kept.json`, or whose engine-view is not the bytes it names, flies the end flight alone, as without it, and the console says why |
 | `-Completes <verdict>` | a follow-up that completes an earlier verdict of the same tip: it runs no check or suite, only the earned steps that verdict lacks or holds inconclusive, after the release build when one of them flies its binaries (below); no `-Reach` with it, and never the verdict this run would write |
@@ -101,15 +101,17 @@ through `cmd` or a Unix shell. In order:
    release build and everything else the gate starts here: the Linux leg, the three builds and the
    suites ([the budgets first](#the-budgets-first-and-carried-by-their-bytes)), and right after them,
    in the same quiet minutes, **the card's occupancy by pass**, a recorded column that decides
-   nothing ([below](#the-cards-occupancy-by-pass)). A failed check or
-   build runs no suite; the budgets need only the release build.
+   nothing ([below](#the-cards-occupancy-by-pass)). The three builds go one after another, and
+   **each preset's wave-one suite starts when its own build is done**, beside the builds still to
+   come (T400, [below](#a-suite-starts-when-its-own-build-is-done)). A failed check or
+   build starts no suite from then on; the budgets need only the release build.
    **Every attempt is in the verdict** with its exit code and its log (`steps.builds.<preset>`), and
    a build that passed on a retry is named (`passed_on_retry`, `retried_builds`, and its console
    line): still green, never folded into a plain pass.
 3. **The suites in two waves**, each through the tree's own `tools/dev.ps1 test -Jobs 3`, the two
    off-configurations with `-SkipInvariantGpu` ([the gate's wall clock](what-to-run.md#the-gates-wall-clock-t77)):
-   `msvc-debug`, `msvc-minimal` and `msvc-no-ecs` together, then `msvc-release`'s end-to-end set
-   alone. On batch 72 four suites at once put `engine_view`'s long parts past the GPU lock's
+   `msvc-debug`, `msvc-minimal` and `msvc-no-ecs` side by side, then, once all three have ended,
+   `msvc-release`'s end-to-end set alone. On batch 72 four suites at once put `engine_view`'s long parts past the GPU lock's
    30-minute deadline, twice. `-Reach <regex>` is a follow-up's: wave one runs `^(<regex>)$`, and
    release keeps the apps' set, which is what it is in the gate for. **The reach is CTest's regex,
    which is CMake's and has no `\d`, `\w`, `\s` or `\b`**: a backslash before a letter is that
@@ -147,8 +149,8 @@ through `cmd` or a Unix shell. In order:
    follow-up that touches the gate names it in its reach. `REACH adds in <preset>: <n> tests` says
    what was added and the verdict keeps the names (`reach_added`); a list ctest could not give is
    `reach not counted`, red, as above.
-   **`-Line split` moves the off-configurations' device tests to wave two** (T286): before wave one,
-   `msvc-minimal`'s and `msvc-no-ecs`'s tests under the suite's filter are listed with their build
+   **`-Line split` moves the off-configurations' device tests to wave two** (T286): once its own
+   build is done, `msvc-minimal`'s and `msvc-no-ecs`'s tests under the suite's filter are listed with their build
    trees' ctest (`-L ^gpu$` less `-L ^config_invariant$`, which run with no driver there), and each
    suite runs as two halves of names: everything else in wave one beside `msvc-debug`'s whole
    suite, the device tests in wave two beside release's apps (`LINE <preset> split: ...`). The
@@ -203,6 +205,51 @@ through `cmd` or a Unix shell. In order:
    `not run` (not earned). The Linux leg, which runs beside everything, is red or green by what it
    did even when the suites are red, and `not run` only when it did not run. The verdict is green
    only when every state is green or skipped.
+
+## A suite starts when its own build is done
+
+`msvc-debug`'s suite is the longest thing in a gate, and until T400 it waited, built and ready, for
+two builds it does not use. In four gates read on 2026-12-22 it stood ready for 14.3, 17.2, 14.7 and
+14.2 minutes before wave one began; in the one read closest, the wave was `msvc-debug`'s 7,221 s
+with the two off-configurations' halves done in 872 s and 2,683 s beside it, so the wave ends when
+that one suite does. Now (the order as written on 2026-12-22; no gate has run it yet):
+
+step | started, until T400 | starts now
+---|---|---
+documentation check, lint, release build, budgets, occupancy | one after another, first | the same: nothing else of the gate's runs on this machine beside them
+Linux leg | after the occupancy | the same
+builds of `msvc-debug`, `msvc-minimal`, `msvc-no-ecs` | in that order, each when the one before it ended, each attempt behind its memory check | the same
+`msvc-debug`'s suite | when all three builds were done | when `msvc-debug`'s build is done
+`msvc-minimal`'s and `msvc-no-ecs`'s suites (under `-Line split`, their halves that need no driver) | when all three builds were done | each when its own build is done
+wave one's second looks | when every suite of the wave had ended | the same
+wave two, with `-Line split`'s device halves | after wave one's second looks | the same
+listener check, budgets' busy runs, weaker card | after wave two | the same
+
+- **The saving is an upper figure**: 14 to 17 minutes is how long the suite waited, not how much
+  sooner a gate ends. One build at a time and the Linux leg run beside the suite's first minutes, and
+  they slow it by an amount nobody has measured. The verdict holds what is needed to read it: when
+  each build ended (`steps.builds.<preset>.ended`) and when each suite started
+  (`suites.<preset>.started`). `WAVE 1 start` is stamped with its first suite's start, so the wave's
+  span is still start to end, and now holds the later builds.
+- **A later build that fails is red as it was** (`build <preset>`), and the console says which. The
+  gate ends no process, so a suite already begun runs to its end, second looks included, and its
+  record is in `suites`; no other suite starts, wave two and what only green suites earn are not run,
+  and the builds left are still made, since one gate reports everything. `states.suites` reads
+  `not run`, as after any failed build: the set did not run, whatever one suite of it said. The price
+  is that such a gate ends when `msvc-debug`'s suite does, not minutes after the build.
+- **The memory check stands before every build attempt**, a suite running or not. It refuses nothing:
+  it waits up to `-MemoryWaitMinutes`, then goes on and says so. With a suite's processes resident it
+  may wait where it did not before, so the verdict keeps each check (`memory_checks`: before what,
+  when it ended, how long it waited, the two figures it saw, whether it timed out).
+- **Under `-Reach` the old order stands**: all three builds, the reach counted in each, then the
+  suites. An alternative that selects nothing in any of them is red before a suite starts
+  ([above](#what-it-runs)), and that takes all three build trees; a follow-up's three builds took 0.7
+  and 2.4 minutes in the two read, so there is little to win.
+- **A gate that stops part-way waits for what it started.** On an error of the script or Ctrl+C it
+  names each suite still running, and the Linux leg, with its process id, waits for each and writes
+  no verdict (`Wait-GateLeftovers`). A gate whose own process is ended from outside can say nothing:
+  what it had started runs out by itself, as before T400, and the ids are in the console's
+  `SUITE <preset> started (<id>)` lines.
 
 ## A follow-up that completes a verdict
 
@@ -936,10 +983,12 @@ after-gate run, and the whole part took 653 s on 2026-11-30 with eight rows buil
 its mend added three (a busy end flight that waits for a held Linux leg, a red from a failed run
 and the gate of the same bytes that flies it again). With neither, the file runs both. The wave case proves
 side by side with a barrier, not a clock: each wave-one stand-in ends only once all three have
-started. **The barrier waits on that condition and on no deadline** (T245): until batch 83 it gave
+started. T400's order is proved the same way: a stand-in build ends only once the suite of the preset
+built before it has started, and in the case of a later build's failure `msvc-debug`'s suite ends only
+once `msvc-minimal`'s third attempt has failed. **The barrier waits on that condition and on no deadline** (T245): until batch 83 it gave
 up after 60 s and logged `barrier-timeout`, which failed the wave case once in 55 runs beside a
 Linux container build and never alone, so the case had a clock in it after all. Now a gate that
-ran wave one a suite at a time would leave its first suite at the barrier for good, the gate
+ran wave one a suite at a time, or built everything first, would wait at a barrier for good, the gate
 would never end, and CTest's TIMEOUT (3,000 s) ends the part red: slower, never a pass. Its one
 other way out is the test run that owns it being gone (`GATE_STANDIN_OWNER`, that run's pid, read
 every 50 ms; `barrier-abandoned` in the calls), so a run that is stopped leaves no stand-in

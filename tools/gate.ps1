@@ -25,10 +25,13 @@
        under Nsight, read by starts, a column of the verdict red only for a pass past its limit on a quiet machine (T262), its raw
        capture files deleted; with -BudgetPrevious an over is flown again as a pair against the kept binary, whose
        settled reading decides the column, T327; -Skip occupancy leaves it out); then the Linux leg (the three containers, one after another) started beside
-       everything below, and the other three Windows builds (configured if the preset has no build
-       tree, three attempts each, each after a short wait for memory to spare);
+       everything below, and the other three Windows builds one after another (configured if the
+       preset has no build tree, three attempts each, each after a short wait for memory to spare).
+       Each preset's wave-one suite starts when its own build is done, beside the builds still to
+       come (T400), as long as no check and no build before it failed; under -Reach every build
+       comes first, since the reach is counted in all three before any suite starts;
     4. the suites in two waves through the tree's own `tools/dev.ps1 test`, `-Jobs` each:
-       msvc-debug, msvc-minimal and msvc-no-ecs together (the two off-configurations with
+       msvc-debug, msvc-minimal and msvc-no-ecs side by side (the two off-configurations with
        -SkipInvariantGpu), then msvc-release's end-to-end set alone: four suites at once put long
        parts past the GPU lock's 30-minute deadline (b72). With -Line split (T286) the two
        off-configurations' device tests (labelled gpu, less config_invariant) leave wave one and run
@@ -74,6 +77,10 @@
   the budget file's pair floor is green, one a steady pair finds dearer is red, the rest
   inconclusive; a quiet over is red whatever the pair. A red at the front stops
   nothing, and only a red that is a quiet over is carried by a later gate of the same bytes. Exit 4 of the gate: nothing red, a step inconclusive.
+
+  A build that fails after a suite has begun (T400) is red as ever: the suites already running are
+  waited for and their verdicts kept, no other suite starts, and the builds left are still made. A
+  gate that an error or Ctrl+C stops part-way waits for what it started and writes no verdict.
 
   What it never does: push, merge, install, copy binaries out (tools/after-gate.ps1 does those, after
   the verdict is read), take or wait on the GPU lock itself (every test takes it, ADR-0049), kill a
@@ -202,7 +209,7 @@ $dev = Join-Path $Root 'tools/dev.ps1'
 $started = Get-Date
 $result = [ordered]@{ batch = $Batch; tip = $tip; reach = $Reach; skip = @($Skip); started = $started.ToString('s'); green = $false
                       steps = [ordered]@{}; suites = [ordered]@{}; no_verdict = @(); litter = @(); tree_changed = @()
-                      retried_builds = @(); memory_wait_timeouts = @(); states = [ordered]@{}; sources = [ordered]@{}; inconclusive = @() }
+                      retried_builds = @(); memory_wait_timeouts = @(); memory_checks = @(); states = [ordered]@{}; sources = [ordered]@{}; inconclusive = @() }
 if ($fold) {
   # The folded verdict carries the earlier one's record of what this run does not do again.
   foreach ($k in 'steps', 'suites') {
@@ -217,6 +224,7 @@ if ($fold) {
 }
 $red = New-Object System.Collections.Generic.List[string]
 $keptLogs = New-Object System.Collections.Generic.List[object]   # @{ Preset; Path } in the order written
+$devRuns = New-Object System.Collections.Generic.List[object]    # @{ Name; Process }: every `dev.ps1 test` started (T400)
 "gate $Batch over $(& git -C $Root log --oneline -1); the tree is clean at its HEAD; $(Stamp)"
 if ($Reach) { "follow-up: wave one runs ^($Reach)`$, each alternative counted first (T271), and beside it the checks every change can fail (T235)" }
 if ($fold) { "follow-up completing $completesPath ($($earlier.batch), the same tip, its suites $(if ($result.reach) { "under -Reach '$($result.reach)'" } else { 'whole' })): runs $($fold.Run -join ', '), the release build first when one of them flies its binaries, and no check or suite" }
@@ -231,19 +239,32 @@ function Wait-Memory([double]$commit, [double]$physical, [string]$what) {
   # because a string on the pipeline of a function whose result is tested is swallowed by the test
   # (the first gate's lesson).
   if (-not $IsWindows) { return }
-  $deadline = (Get-Date).AddMinutes($MemoryWaitMinutes)
+  $began = Get-Date
+  $deadline = $began.AddMinutes($MemoryWaitMinutes)
   while ($true) {
     $o = Get-CimInstance Win32_OperatingSystem
     $spare = $o.FreeVirtualMemory / 1MB; $free = $o.FreePhysicalMemory / 1MB
-    if ($spare -ge $commit -and $free -ge $physical) { return }
+    if ($spare -ge $commit -and $free -ge $physical) { Add-MemoryCheck $what $began $spare $free $false; return }
     if ((Get-Date) -ge $deadline) {
       $line = "MEMORY-WAIT TIMED OUT before $what (commit to spare {0:N1} GB, physical free {1:N1} GB); proceeding" -f $spare, $free
       Write-Host $line
       $script:result.memory_wait_timeouts += $line
+      Add-MemoryCheck $what $began $spare $free $true
       return
     }
     Start-Sleep -Seconds 30
   }
+}
+
+function Add-MemoryCheck([string]$what, [datetime]$began, [double]$spare, [double]$free, [bool]$timedOut) {
+  # Each look before a configure or a build attempt, in the verdict (T400): since a suite may now be
+  # running beside the build, how long a build waited for memory is part of what the order costs. `at`
+  # is when the wait ended, to the millisecond and no date, as text. A wait that ended in time says so.
+  $now = Get-Date
+  $waited = [math]::Round(($now - $began).TotalSeconds, 1)
+  $script:result.memory_checks += , ([ordered]@{ before = $what; at = $now.ToString('HH:mm:ss.fff'); waited_s = $waited; timed_out = $timedOut
+                                                 commit_spare_gb = [math]::Round($spare, 1); physical_free_gb = [math]::Round($free, 1) })
+  if (-not $timedOut -and $waited -ge 30) { Write-Host "MEMORY-WAIT $waited s before $what, then enough $(Stamp)" }
 }
 
 function Get-KeptNames([string]$preset) {
@@ -267,7 +288,8 @@ function Start-DevTest([string]$preset, [string]$filter, [string]$tag, [hashtabl
     $before = Get-KeptNames $preset
     $p = Start-GateProcess -Script $dev -Arguments $a -Log $console -WorkingDirectory $Root -NoWait
   } finally { foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) } }
-  [pscustomobject]@{ Preset = $preset; Tag = $tag; Process = $p; Before = $before; Console = $console; Holds = $holds }
+  $devRuns.Add([pscustomobject]@{ Name = "$preset ($tag)"; Process = $p })
+  [pscustomobject]@{ Preset = $preset; Tag = $tag; Process = $p; Before = $before; Console = $console; Holds = $holds; Started = (Get-Date) }
 }
 
 function Complete-DevTest($run) {
@@ -288,19 +310,52 @@ function Complete-DevTest($run) {
 function New-WaveItem([string]$preset, [string]$filter, [string]$tag = 'suite', [switch]$Merge) {
   # One suite's run in a wave: its preset, its filter, the tag its console, holds and kept logs are
   # named by, and whether it completes a record an earlier wave began (the split line's device half).
-  [pscustomobject]@{ Preset = $preset; Filter = $filter; Tag = $tag; Merge = [bool]$Merge }
+  # Run is its run once Start-OwnSuite has started it ahead of its wave (T400), else null.
+  [pscustomobject]@{ Preset = $preset; Filter = $filter; Tag = $tag; Merge = [bool]$Merge; Run = $null }
+}
+
+function Add-WaveOne([string]$preset) {
+  # One preset's item of wave one, from its own build tree alone, and on the split line its device
+  # half's item of wave two. Starts nothing.
+  if ($Line -ne 'split' -or $preset -eq 'msvc-debug') { $script:wave1 += New-WaveItem $preset $filters[$preset]; return }
+  # The split line (T286; docs/ci/parts-and-the-line.md, "The line the gate runs"): the two
+  # off-configurations' device tests leave wave one, where six chains asked one card for up to
+  # six devices and batch 83's gate had nine parts give up, and run in wave two beside release's
+  # apps; their other tests stay in wave one beside msvc-debug's whole suite. Each half is a list
+  # of names from the build tree's own ctest; a preset whose list cannot be had runs whole.
+  if (-not $result.Contains('split')) { $result.split = [ordered]@{} }
+  $e = (Get-SplitPlan -Builds ([ordered]@{ $preset = (Join-Path $Root "build/$preset") }) -Filters $filters)[$preset]
+  $result.split[$preset] = [ordered]@{ first = @($e.CpuNames).Count; second = @($e.DeviceNames).Count; fallback = $e.Fallback }
+  if ($e.Fallback) { "LINE $preset runs whole in wave one: $($e.Fallback)"; $script:wave1 += New-WaveItem $preset $filters[$preset]; return }
+  "LINE $preset split: $(@($e.CpuNames).Count) tests in wave one, $(@($e.DeviceNames).Count) device tests in wave two beside release ($(@($e.DeviceNames) -join ', '))"
+  if ($e.Cpu) { $script:wave1 += New-WaveItem $preset $e.Cpu }
+  # A half with no test is not started; a device half completes the record its first half began.
+  if ($e.Device) { $script:wave2 += New-WaveItem $preset $e.Device 'device' -Merge:([bool]$e.Cpu) }
+}
+
+function Start-OwnSuite([string]$preset) {
+  # A preset's wave-one suite the moment its own build is done, beside the builds still to come
+  # (T400); Invoke-Wave waits for it with the rest of its wave. The id is dev.ps1's process.
+  Add-WaveOne $preset
+  foreach ($item in @($wave1 | Where-Object { -not $_.Run })) {
+    $item.Run = Start-DevTest $item.Preset $item.Filter $item.Tag
+    "SUITE $($item.Preset) started ($($item.Run.Process.Id)) $(Stamp): its own build is done"
+  }
 }
 
 function Invoke-Wave([object[]]$items, [string]$label, [hashtable]$environment = @{}) {
-  "$label start $(Stamp): $(@($items | ForEach-Object { "$($_.Preset)$(if ($_.Tag -ne 'suite') { " ($($_.Tag))" })" }) -join ', ')"
-  $runs = @($items | ForEach-Object { Start-DevTest $_.Preset $_.Filter $_.Tag $environment.Clone() })
+  # A wave whose suites began beside the builds (T400) started when the first of them did.
+  $begun = @($items | Where-Object { $_.Run } | ForEach-Object { $_.Run.Started } | Sort-Object)
+  "$label start $(if ($begun.Count) { $begun[0].ToString('HH:mm:ss') } else { Stamp }): $(@($items | ForEach-Object { "$($_.Preset)$(if ($_.Tag -ne 'suite') { " ($($_.Tag))" })" }) -join ', ')"
+  $runs = @($items | ForEach-Object { if ($_.Run) { $_.Run } else { Start-DevTest $_.Preset $_.Filter $_.Tag $environment.Clone() } })
   # Every suite of the wave ends before any second look starts, so a rerun is alone on the card's line.
   $dones = @($runs | ForEach-Object { Complete-DevTest $_ })
   for ($i = 0; $i -lt $runs.Count; $i++) {
     $done = $dones[$i]
     $preset = $runs[$i].Preset
     # `tests` beside the filter: how many tests the suite's kept logs hold, its reruns' included (T271).
-    $suite = [ordered]@{ ok = $false; filter = $items[$i].Filter; tests = 0; exits = @($done.Exit); logs = @($done.Logs); reruns = @(); rerun_logs = @(); failed = @(); gave_up = @(); incomplete = @() }
+    $suite = [ordered]@{ ok = $false; filter = $items[$i].Filter; tests = 0; exits = @($done.Exit); logs = @($done.Logs); reruns = @(); rerun_logs = @(); failed = @(); gave_up = @(); incomplete = @()
+                          started = $runs[$i].Started.ToString('s') }   # beside its build's `ended` (T400)
     # The split line's device half completes the record wave one began for the same suite (T286): one
     # suite, one verdict, its state read over both halves' logs and their second looks.
     $earlier = if ($items[$i].Merge -and $script:result.suites.Contains($preset)) { $script:result.suites[$preset] } else { $null }
@@ -332,6 +387,7 @@ function Invoke-Wave([object[]]$items, [string]$label, [hashtable]$environment =
       $suite.filter = "$($earlier.filter) ; $($suite.filter)"
       $suite.exits = @($earlier.exits) + @($suite.exits); $suite.logs = @($earlier.logs) + @($suite.logs); $suite.reruns = @($earlier.reruns) + @($suite.reruns)
       $suite.rerun_logs = @($earlier.rerun_logs) + @($suite.rerun_logs)
+      $suite.started = $earlier.started
     }
     $state = Get-SuiteState -Logs $suite.logs
     $suite.tests = $state.Tests.Count
@@ -645,6 +701,7 @@ function Invoke-Build([string]$preset) {
   }
   $record.attempts = $attempts.ToArray()
   $record.passed_on_retry = $record.ok -and $attempts.Count -gt 1
+  $record.ended = (Get-Date).ToString('s')
   $script:builds[$preset] = $record
   if ($record.passed_on_retry) {
     "BUILD $preset OK on attempt $($attempts.Count), after $($attempts.Count - 1) failed: a pass on a retry, named in the verdict $(Stamp)"
@@ -652,6 +709,12 @@ function Invoke-Build([string]$preset) {
   } elseif ($record.ok) { "BUILD $preset OK $(Stamp)" }
   else { "BUILD $preset FAILED after $($attempts.Count) attempt(s)"; $red.Add("build $preset") }
 }
+# From here to the weaker card the gate has suites of its own running, since T400 beside its builds
+# too. Whatever ends it early (an error of the script, Ctrl+C), the `finally` below waits for them:
+# no process is left behind and none is ended. A `finally` and not a `catch`, because a `catch`
+# changes which errors inside it end the script.
+$wavesDone = $false
+try {
 if (-not $fold) {
 Invoke-Step 'docs' $dev @('docs')
 Invoke-Step 'lint' $dev @('lint')
@@ -664,7 +727,20 @@ if (Test-Runs 'budgets') {
   if ($builds['msvc-release'].ok) { Invoke-BudgetsFront; Invoke-Occupancy } else { 'BUDGETS not flown: the release build failed'; Invoke-Occupancy -NotFlown 'the release build failed, so the budgets were not flown' }
 } else { Invoke-Occupancy -NotFlown 'the budgets are skipped (-Skip budgets)' }
 Start-LinuxLeg
-foreach ($preset in 'msvc-debug', 'msvc-minimal', 'msvc-no-ecs') { Invoke-Build $preset }
+# Each wave-one suite starts when its own build is done (T400): msvc-debug's is the longest thing in
+# a gate and waited 14 to 17 minutes for two builds it does not use. The builds are still one after
+# another, each behind its memory check. A failed check starts none, and neither does a failed build,
+# from then on: what already runs is waited for below, and the builds left are made, so that one gate
+# reports every build. A reach is counted in all three builds before any suite starts (T271), so
+# under -Reach every build comes first, as before.
+$wave1 = @(); $wave2 = @()
+$filters = @{}
+$besideBuilds = $checksOk -and -not $Reach
+if ($besideBuilds) { (Get-GateFilters).GetEnumerator() | ForEach-Object { $filters[$_.Key] = $_.Value } }
+foreach ($preset in 'msvc-debug', 'msvc-minimal', 'msvc-no-ecs') {
+  Invoke-Build $preset
+  if ($besideBuilds -and -not @($builds.Values | Where-Object { -not $_.ok })) { Start-OwnSuite $preset }
+}
 $result.steps.builds = $builds
 
 # 4. and 5. The suites in two waves, each with its second looks.
@@ -692,36 +768,20 @@ if ($Reach -and $checksOk -and $buildsOk) {
   foreach ($f in $more.Faults) { $red.Add("reach not counted: $f") }
   $reachSelects = -not $selection.Empty -and -not $selection.Faults -and -not $more.Faults
 }
-$filters = @{}
 (Get-GateFilters -Reach $Reach -Added $reachAdded).GetEnumerator() | ForEach-Object { $filters[$_.Key] = $_.Value }
 $result.line = $Line
 if ($checksOk -and $buildsOk -and $reachSelects) {
-  $wave1 = @('msvc-debug', 'msvc-minimal', 'msvc-no-ecs' | ForEach-Object { New-WaveItem $_ $filters[$_] })
-  $wave2 = @(New-WaveItem 'msvc-release' $filters['msvc-release'])
-  if ($Line -eq 'split') {
-    # The split line (T286; docs/ci/parts-and-the-line.md, "The line the gate runs"): the two
-    # off-configurations' device tests leave wave one, where six chains asked one card for up to
-    # six devices and batch 83's gate had nine parts give up, and run in wave two beside release's
-    # apps; their other tests stay in wave one beside msvc-debug's whole suite. Each half is a list
-    # of names from the build tree's own ctest; a preset whose list cannot be had runs whole.
-    $offBuilds = [ordered]@{}
-    foreach ($p in 'msvc-minimal', 'msvc-no-ecs') { $offBuilds[$p] = Join-Path $Root "build/$p" }
-    $plan = Get-SplitPlan -Builds $offBuilds -Filters $filters
-    $result.split = [ordered]@{}
-    $wave1 = @(New-WaveItem 'msvc-debug' $filters['msvc-debug'])
-    foreach ($p in $plan.Keys) {
-      $e = $plan[$p]
-      $result.split[$p] = [ordered]@{ first = @($e.CpuNames).Count; second = @($e.DeviceNames).Count; fallback = $e.Fallback }
-      if ($e.Fallback) { "LINE $p runs whole in wave one: $($e.Fallback)"; $wave1 += New-WaveItem $p $filters[$p]; continue }
-      "LINE $p split: $(@($e.CpuNames).Count) tests in wave one, $(@($e.DeviceNames).Count) device tests in wave two beside release ($(@($e.DeviceNames) -join ', '))"
-      if ($e.Cpu) { $wave1 += New-WaveItem $p $e.Cpu }
-      # A half with no test is not started; a device half completes the record its first half began.
-      if ($e.Device) { $wave2 += New-WaveItem $p $e.Device 'device' -Merge:([bool]$e.Cpu) }
-    }
-  }
+  # Beside the builds, every suite of wave one is running by now; under -Reach none has started.
+  if (-not $besideBuilds) { foreach ($p in 'msvc-debug', 'msvc-minimal', 'msvc-no-ecs') { Add-WaveOne $p } }
   Invoke-Wave $wave1 'WAVE 1'
-  Invoke-Wave $wave2 'WAVE 2'
+  Invoke-Wave (@(New-WaveItem 'msvc-release' $filters['msvc-release']) + $wave2) 'WAVE 2'
 } elseif (-not $reachSelects) { 'SUITES not run: an alternative of the reach selects no test, or could not be counted' }
+elseif ($wave1.Count) {
+  # A build failed after a suite had begun (T400). The gate ends no process, so the suite runs out;
+  # its verdict, its second looks included, is kept, since one gate reports everything.
+  "SUITES not run but $(@($wave1 | ForEach-Object { $_.Preset }) -join ', '), begun before a build failed: waited for, and nothing more is started"
+  Invoke-Wave $wave1 'WAVE 1'
+}
 else { 'SUITES not run: a check or a build failed' }
 $suitesGreen = $checksOk -and $buildsOk -and $reachSelects -and $result.suites.Count -eq 4 -and -not @($result.suites.Values | Where-Object { -not $_.ok })
 } else {
@@ -756,6 +816,11 @@ if ($suitesGreen) {
     $result.weaker_card = $result.suites['msvc-debug']; $result.suites['msvc-debug'] = $saved
   }
 } else { 'LISTENERS, WEAKER CARD not run: the suites are not all green' }
+$wavesDone = $true
+} finally {
+  # Never on a gate that got here by itself: the Linux leg may still run then, and step 7 waits for it.
+  if (-not $wavesDone) { Wait-GateLeftovers -Runs @($devRuns.ToArray(); if ($legs.linux) { [pscustomobject]@{ Name = 'the linux leg'; Process = $legs.linux } }) }
+}
 
 # 7. The Linux leg, the integrity read, the litter, the summary.
 Wait-LinuxLeg
