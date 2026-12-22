@@ -1,5 +1,5 @@
-// The tier pass over materialized records (domain/ecs/record_tiers.h, roadmap S9): any record with a
-// transform changes tier as the observers move, each change heard once by every hook, and the
+// The tier pass over materialized records (domain/ecs/record_tiers.h, roadmap S9): any record with
+// a transform changes tier as the observers move, each change heard once by every hook, and the
 // result a function of the world alone. `engine.world.Node` is the record with a `Transform`; the
 // demo schema's `Stall` and `Market` are the ones without.
 #include <core/json/json.h>

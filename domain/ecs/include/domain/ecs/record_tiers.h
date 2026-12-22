@@ -29,8 +29,8 @@
 // **The rows stay in id order**, so what the pass does is a function of the world and never of how
 // the world came to be: `assign_tiers` breaks a tie by row and emits changes by row, and a row
 // order that remembered insertions and swap-removals would put that history in the result. What the
-// hooks report is collected between passes and merged at the start of the next, in one walk of the
-// rows, and only when there is something to merge.
+// hooks report is collected between passes and merged at the start of the next, or sooner when much
+// is waiting, in one walk of the rows, and only when there is something to merge.
 
 #include <core/base/macros.h>
 #include <core/base/types.h>
