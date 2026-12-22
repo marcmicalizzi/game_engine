@@ -1806,10 +1806,10 @@ TEST_CASE("world tiles: with whole far tiles no far tile is built again for the 
   };
   const auto fly = [](const TerrainTilesDesc& t) {
     Count n;
+    const TerrainDesc grid = grid_desc();  // the set keeps its address
     TerrainTileSet set;
     std::string error;
-    REQUIRE_MESSAGE(set.build(grid_desc(), t, k_waves, ground_at(1.0f, 2.0f), nullptr, &error),
-                    error);
+    REQUIRE_MESSAGE(set.build(grid, t, k_waves, ground_at(1.0f, 2.0f), nullptr, &error), error);
     Vector<TerrainTile> held;
     terrain_tiles_round(t, ground_at(1.0f, 2.0f), held);
     const u32 finest = set.far_count();
@@ -1870,11 +1870,11 @@ TEST_CASE("world tiles: with cut far tiles every key of a flight is the one it w
   constexpr u64 k_cut_keys_pin_owed = 0;
   REQUIRE_MESSAGE(k_cut_keys_pin_owed != 0,
                   "the keys' sum is owed from the tree before the rule, never from this one");
+  const TerrainDesc grid = grid_desc();  // the set keeps its address
   const TerrainTilesDesc t = small_far_tiles();
   TerrainTileSet set;
   std::string error;
-  REQUIRE_MESSAGE(set.build(grid_desc(), t, k_waves, ground_at(1.0f, 2.0f), nullptr, &error),
-                  error);
+  REQUIRE_MESSAGE(set.build(grid, t, k_waves, ground_at(1.0f, 2.0f), nullptr, &error), error);
   Vector<TerrainTile> held;
   terrain_tiles_round(t, ground_at(1.0f, 2.0f), held);
   u64 keys = 0;
@@ -1899,13 +1899,12 @@ TEST_CASE("world tiles: an outermost ring thinner than a far tile keeps the cut 
   TerrainTilesDesc asked = cut;
   asked.far_whole_tiles = 1;
   REQUIRE_FALSE(terrain_whole_far_tiles(asked));
+  const TerrainDesc grid = grid_desc();  // both sets keep its address
   TerrainTileSet a;
   TerrainTileSet b;
   std::string error;
-  REQUIRE_MESSAGE(a.build(grid_desc(), cut, k_waves, ground_at(1.0f, 2.0f), nullptr, &error),
-                  error);
-  REQUIRE_MESSAGE(b.build(grid_desc(), asked, k_waves, ground_at(1.0f, 2.0f), nullptr, &error),
-                  error);
+  REQUIRE_MESSAGE(a.build(grid, cut, k_waves, ground_at(1.0f, 2.0f), nullptr, &error), error);
+  REQUIRE_MESSAGE(b.build(grid, asked, k_waves, ground_at(1.0f, 2.0f), nullptr, &error), error);
   Vector<TerrainTile> held_a;
   terrain_tiles_round(cut, ground_at(1.0f, 2.0f), held_a);
   Vector<TerrainTile> held_b = held_a;
@@ -1924,11 +1923,11 @@ TEST_CASE("world tiles: tiles held back for their block ask a standing camera fo
   // block holds back is covered, and must not be counted with those: no move would draw it, and
   // every ring's window would move at each tile the camera crosses. So the second stand is on
   // another tile than the windows' centre.
+  const TerrainDesc grid = grid_desc();  // the set keeps its address
   const TerrainTilesDesc t = whole_far_tiles();
   TerrainTileSet set;
   std::string error;
-  REQUIRE_MESSAGE(set.build(grid_desc(), t, k_waves, ground_at(1.0f, 2.0f), nullptr, &error),
-                  error);
+  REQUIRE_MESSAGE(set.build(grid, t, k_waves, ground_at(1.0f, 2.0f), nullptr, &error), error);
   Vector<TerrainTile> held;
   terrain_tiles_round(t, ground_at(1.0f, 2.0f), held);
   const auto stands = [&](f32 x, f32 z) {
@@ -1947,11 +1946,12 @@ TEST_CASE("world tiles: whole far tiles are decided after a level's budget") {
   // A world that lets nothing go: the outermost ring holds every tile of a square 19 a side, past
   // half its slots, so the rebuild is a whole one that withholds the farthest. A tile it withholds
   // leaves its block short, and the whole block is the far level's.
+  const TerrainDesc grid = grid_desc();  // both sets keep its address
   const TerrainTilesDesc t = whole_far_tiles();
   TerrainTileSet set;
   std::string error;
   const WorldPos camera = ground_at(1.0f, 2.0f);
-  REQUIRE_MESSAGE(set.build(grid_desc(), t, k_waves, camera, nullptr, &error), error);
+  REQUIRE_MESSAGE(set.build(grid, t, k_waves, camera, nullptr, &error), error);
   Vector<TerrainTile> round;
   terrain_tiles_round(t, camera, round);
   Vector<TerrainTile> crowd = round;
@@ -1981,7 +1981,7 @@ TEST_CASE("world tiles: whole far tiles are decided after a level's budget") {
   CHECK(set.changed_only());
   CHECK(set.withheld() == 0);
   TerrainTileSet whole;
-  REQUIRE_MESSAGE(whole.build(grid_desc(), t, k_waves, camera, nullptr, &error), error);
+  REQUIRE_MESSAGE(whole.build(grid, t, k_waves, camera, nullptr, &error), error);
   CHECK(chunks_differ(set, whole, set.far_count() + 1, set.level_count()) == 0);
   CHECK(set.held_back() == whole.held_back());
   check_tiling(set, "whole far tiles, after the budget");
