@@ -6,3 +6,6 @@ engine_module(NAME io LAYER foundation
 
 engine_module_tests(NAME io
   SOURCES tests/vfs_tests.cpp tests/mapped_file_tests.cpp tests/roots_tests.cpp)
+
+# The cache sweep on a folder of 30,000 names (F54): the listing it was against the walk it is.
+engine_module_bench(NAME io SOURCES bench/io_bench.cpp)

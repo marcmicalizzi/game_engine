@@ -293,7 +293,7 @@ namespace {
 
 // `publish_file`'s waits between renames, short first (F33's decision): a brief hold, the common
 // one, costs what `write_file_atomic`'s 5 ms cadence cost, and the worst case (160 ms) is under its
-// 200 ms, since one caller publishes on the walker's tick (F52).
+// 200 ms. A caller that must not sleep at all asks `PublishWait::never` (F52).
 constexpr u32 k_publish_waits_ms[] = {5, 5, 10, 20, 40, 80};
 static_assert(std::size(k_publish_waits_ms) + 1 == k_publish_tries,
               "a publish tries one rename more than it waits");
@@ -318,7 +318,8 @@ bool holds_bytes(std::string_view native_path, std::string_view data) {
 
 }  // namespace
 
-Status publish_file(std::string_view native_path, std::string_view data, PublishReport* report) {
+Status publish_file(std::string_view native_path, std::string_view data, PublishReport* report,
+                    PublishWait wait) {
   PublishReport local;
   PublishReport& out = report != nullptr ? *report : local;
   out = PublishReport{};
@@ -347,7 +348,8 @@ Status publish_file(std::string_view native_path, std::string_view data, Publish
       fs::remove(temp, ignored);
       return Status::Ok;
     }
-    if (!held || attempt >= k_publish_tries) {
+    // `never` (F52): the one rename and the look were all a thread that must not sleep may spend.
+    if (!held || attempt >= k_publish_tries || wait == PublishWait::never) {
       std::error_code ignored;
       fs::remove(temp, ignored);
       return s;
@@ -359,38 +361,74 @@ Status publish_file(std::string_view native_path, std::string_view data, Publish
 namespace {
 
 // `<name><suffix>.<digits>.<digits>.tmp` with `<name>` not empty: `temp_beside`'s shape for a
-// target whose name ends in `suffix`.
-bool is_publish_temp(std::string_view name, std::string_view suffix) noexcept {
+// target whose name ends in `suffix`. Over the path's own characters (wide on Windows), so the
+// sweep reads a name where the directory iterator holds it; every character of the shape is ASCII.
+template <typename Char>
+bool is_publish_temp(std::basic_string_view<Char> name, std::string_view suffix) noexcept {
   constexpr std::string_view k_tail = ".tmp";
-  if (!name.ends_with(k_tail)) return false;
+  const auto ends_with = [](std::basic_string_view<Char> in, std::string_view tail) noexcept {
+    if (in.size() < tail.size()) return false;
+    const usize from = in.size() - tail.size();
+    for (usize k = 0; k < tail.size(); ++k) {
+      if (in[from + k] != static_cast<Char>(tail[k])) return false;
+    }
+    return true;
+  };
+  if (!ends_with(name, k_tail)) return false;
   name.remove_suffix(k_tail.size());
   for (u32 part = 0; part < 2; ++part) {
-    const usize dot = name.rfind('.');
-    if (dot == std::string_view::npos || dot + 1 == name.size()) return false;
-    for (const char c : name.substr(dot + 1)) {
-      if (c < '0' || c > '9') return false;
+    const usize dot = name.rfind(static_cast<Char>('.'));
+    if (dot == std::basic_string_view<Char>::npos || dot + 1 == name.size()) return false;
+    for (const Char c : name.substr(dot + 1)) {
+      if (c < static_cast<Char>('0') || c > static_cast<Char>('9')) return false;
     }
     name = name.substr(0, dot);
   }
-  return name.size() > suffix.size() && name.ends_with(suffix);
+  return name.size() > suffix.size() && ends_with(name, suffix);
 }
 
 }  // namespace
 
-u32 sweep_publish_temps(std::string_view dir, std::string_view suffix, i64 now_unix_ms,
-                        i64 age_ms) {
-  Vector<DirEntry> entries;
-  if (dir.empty() || list_directory(dir, entries) != Status::Ok) return 0;
-  u32 removed = 0;
-  for (const DirEntry& entry : entries) {
-    if (entry.is_directory || !is_publish_temp(entry.name, suffix)) continue;
-    const std::string path = join_path(dir, entry.name);
+u32 sweep_publish_temps(std::string_view dir, std::string_view suffix, i64 now_unix_ms, i64 age_ms,
+                        SweepReport* report) {
+  SweepReport local;
+  SweepReport& out = report != nullptr ? *report : local;
+  out = SweepReport{};
+  if (dir.empty()) return 0;
+  // In place (F54): the old form listed the directory into a vector of names and sorted it, a
+  // string and a kind an entry, to find the few of one shape. The name is read out of the
+  // iterator's own path, and only a name of the shape is asked whether it is a file.
+  using Native = fs::path::string_type;
+  using NativeView = std::basic_string_view<Native::value_type>;
+  Vector<fs::path> temps;
+  std::error_code ec;
+  for (fs::directory_iterator it(to_path(dir), ec), end; !ec && it != end; it.increment(ec)) {
+    ++out.names;
+    const Native& full = it->path().native();
+    NativeView name(full);
+    usize cut = name.find_last_of(static_cast<Native::value_type>('/'));
+    cut = cut == NativeView::npos ? 0 : cut + 1;
+#if ENGINE_PLATFORM_WINDOWS
+    if (const usize back = name.find_last_of(L'\\'); back != NativeView::npos)
+      cut = std::max(cut, back + 1);
+#endif
+    name.remove_prefix(cut);
+    if (!is_publish_temp(name, suffix)) continue;
+    std::error_code kind;
+    if (it->is_directory(kind) || kind) continue;
+    temps.push_back(it->path());
+  }
+  // Removed after the walk: what a directory's iteration shows of an entry removed under it is
+  // the platform's to say.
+  out.temps = static_cast<u32>(temps.size());
+  for (const fs::path& temp : temps) {
+    const std::string path = from_path(temp);
     FileInfo info;
     if (stat_file(path, info) != Status::Ok) continue;
     if (now_unix_ms - info.modified_unix_ms <= age_ms) continue;
-    if (remove_file(path) == Status::Ok) ++removed;
+    if (remove_file(path) == Status::Ok) ++out.removed;
   }
-  return removed;
+  return out.removed;
 }
 
 Status append_file(std::string_view native_path, std::string_view data) {

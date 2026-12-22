@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "F52",
+  "reason": "F52: the collision page says that a tile built on the tick publishes a cluster-cache miss without waiting on a held file, one sentence where the build ahead's not-started case is described",
+  "date": "2026-12-22",
+  "by": "Claude",
+  "deltas": {
+    "page:docs/subsystems/scene_collision.md": 267
+  }
+}

@@ -138,6 +138,41 @@ TEST_CASE("far tile: an imported mesh's far forms, placed three times, are one r
   CHECK(same);
 }
 
+// **A tile's mesh built where a tick runs** (roadmap F52; io.md, "Writing a file"): told
+// `io::PublishWait::never`, `load_placement_mesh` builds the far tile and its member as it does
+// for anyone, and with nobody holding the entry its one rename lands it: the second asking is a
+// cache hit with the same mesh. What a held entry does to it is the io and cluster file cases'.
+TEST_CASE("far tile: a build that never waits to publish lands its entry and reads it back") {
+  test::TempDir scratch;
+  const std::string path = scratch.path() + "/boulders.clusters";
+  geometry::ClusterFileData data = boulders();
+  std::string error;
+  REQUIRE_MESSAGE(geometry::write_cluster_file(path, data, &error), error);
+  scene_gen::FarTile tile;
+  tile.level = 0;
+  tile.meshes.push_back(scene_gen::PlacementMesh(path, "boulders"));
+  tile.placements.push_back(scene_gen::FarTilePlacement{});
+  scene_gen::PlacementMesh mesh;
+  REQUIRE_MESSAGE(scene_gen::far_tile_mesh(tile, scratch.path(), 40.0f, mesh, &error), error);
+  renderer::PlacementMeshOptions options;
+  options.ddc = scratch.path() + "/ddc";
+  options.cache = true;
+  renderer::PlacementMeshData built;
+  REQUIRE_MESSAGE(
+      renderer::load_placement_mesh(mesh, options, built, error, io::PublishWait::never), error);
+  renderer::PlacementMeshData again;
+  renderer::FarTileStats stats;
+  REQUIRE_MESSAGE(
+      renderer::load_far_tile(mesh, options, again, error, &stats, io::PublishWait::never), error);
+  CHECK(stats.cache_hit);
+  CHECK(again.lod.mesh.clusters.size() == built.lod.mesh.clusters.size());
+  CHECK(again.lod.mesh.vertices.size() == built.lod.mesh.vertices.size());
+  Vector<io::DirEntry> entries;
+  REQUIRE(io::list_directory(options.ddc + "/clusters", entries) == io::Status::Ok);
+  for (const io::DirEntry& entry : entries)
+    CHECK_FALSE(entry.name.ends_with(".tmp"));
+}
+
 // S91 (geometry.md, "Doors"): the leaves a container declares reach the tile's loaded source as
 // they were written, so a host places a door from the mesh it loaded and never from its triangles;
 // a container that declares none loads with none. Any mesh may declare one: this one is no

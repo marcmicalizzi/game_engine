@@ -5,7 +5,9 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdio>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <utility>
 
@@ -275,6 +277,56 @@ TEST_CASE("io: publish_file over a held target of other bytes retries to its bou
   CHECK(temps_in(tmp.path()) == 0);
 }
 
+// **A publish that never waits** (roadmap F52; io.md, "Writing a file"): what a tick's thread
+// asks. Over a held file of other bytes it is one rename and the look, by count and never by a
+// clock, then the rename's status with the file there untouched and no temporary; over a held file
+// of the same bytes it is the success the waiting form gives; and with nobody holding the target
+// it is the waiting form exactly. On POSIX a held file stops no rename, so only the last is seen.
+TEST_CASE("io: publish_file that never waits tries one rename and the look, no temp left") {
+  TempDir tmp("engine_io");
+  const std::string file = join_path(tmp.path(), "entry.bin");
+  const std::string first = publish_pattern(100000);
+  std::string other = first;
+  other[99000] = other[99000] == 'a' ? 'b' : 'a';
+  PublishReport report;
+  REQUIRE(publish_file(file, first, &report, PublishWait::never) == Status::Ok);
+  CHECK(report.renames == 1);
+  CHECK_FALSE(report.kept);
+  {
+    std::ifstream holder(file, std::ios::binary);
+    REQUIRE(holder.is_open());
+    CHECK(publish_file(file, first, &report, PublishWait::never) == Status::Ok);
+    CHECK(report.renames == 1);
+#if ENGINE_PLATFORM_WINDOWS
+    CHECK(report.kept);
+#else
+    CHECK_FALSE(report.kept);
+#endif
+    const Status published = publish_file(file, other, &report, PublishWait::never);
+    CHECK(report.renames == 1);
+    CHECK_FALSE(report.kept);
+#if ENGINE_PLATFORM_WINDOWS
+    CHECK(published != Status::Ok);
+#else
+    CHECK(published == Status::Ok);
+#endif
+    CHECK(temps_in(tmp.path()) == 0);
+  }
+  std::string data;
+  REQUIRE(read_file(file, data) == Status::Ok);
+#if ENGINE_PLATFORM_WINDOWS
+  CHECK(data == first);
+#else
+  CHECK(data == other);
+#endif
+  // Released: the next publish of the entry lands, which is what the failure left it to.
+  CHECK(publish_file(file, other, &report, PublishWait::never) == Status::Ok);
+  CHECK(report.renames == 1);
+  REQUIRE(read_file(file, data) == Status::Ok);
+  CHECK(data == other);
+  CHECK(temps_in(tmp.path()) == 0);
+}
+
 // **A publish's stale temporaries** (roadmap F53; io.md, "Writing a file"): the sweep removes
 // `temp_beside`'s shape for the suffix it is given, and only once it is older than the age; a
 // target, another suffix's temporary, a name with no stem, one counter or a counter that is not
@@ -290,17 +342,69 @@ TEST_CASE("io: sweep_publish_temps removes a target's stale temporaries and noth
     REQUIRE(write_file(join_path(tmp.path(), name), "x") == Status::Ok);
   for (const char* name : kept)
     REQUIRE(write_file(join_path(tmp.path(), name), "x") == Status::Ok);
+  // A directory of the shape is no publish's temporary, and is neither counted nor removed.
+  const std::string shaped_dir = join_path(tmp.path(), "d.clusters.1.2.tmp");
+  REQUIRE(make_directories(shaped_dir) == Status::Ok);
   FileInfo info;
   REQUIRE(stat_file(join_path(tmp.path(), removed[0]), info) == Status::Ok);
-  // A minute old: another process's write may still be under way.
-  CHECK(sweep_publish_temps(tmp.path(), ".clusters", info.modified_unix_ms + 60 * 1000) == 0);
+  // A minute old: another process's write may still be under way. The report says what the walk
+  // saw (F54): every entry of the directory, and the files of the shape whatever their age.
+  SweepReport report;
+  CHECK(sweep_publish_temps(tmp.path(), ".clusters", info.modified_unix_ms + 60 * 1000,
+                            k_publish_temp_age_ms, &report) == 0);
+  CHECK(report.names == std::size(removed) + std::size(kept) + 1);
+  CHECK(report.temps == 2);
+  CHECK(report.removed == 0);
   CHECK(sweep_publish_temps(tmp.path(), ".clusters",
-                            info.modified_unix_ms + k_publish_temp_age_ms + 60 * 1000) == 2);
+                            info.modified_unix_ms + k_publish_temp_age_ms + 60 * 1000,
+                            k_publish_temp_age_ms, &report) == 2);
+  CHECK(report.names == std::size(removed) + std::size(kept) + 1);
+  CHECK(report.temps == 2);
+  CHECK(report.removed == 2);
   for (const char* name : removed)
     CHECK_FALSE(exists(join_path(tmp.path(), name)));
   for (const char* name : kept)
     CHECK(exists(join_path(tmp.path(), name)));
-  CHECK(sweep_publish_temps(join_path(tmp.path(), "missing"), ".clusters", 0) == 0);
+  CHECK(exists(shaped_dir));
+  CHECK(sweep_publish_temps(join_path(tmp.path(), "missing"), ".clusters", 0, k_publish_temp_age_ms,
+                            &report) == 0);
+  CHECK(report.names == 0);
+}
+
+// **The sweep on a folder of many names** (roadmap F54): 2,000 entries named as the cluster cache
+// names them — more than one read of a directory returns, so the walk is held across its refills —
+// and a few temporaries among them. The walk sees every name, finds exactly the temporaries and
+// removes the stale ones, which is what the listing and sort it replaced found. The forest's
+// 30,000 are the bench's (`io.sweep.*`): making that many files costs a Windows suite a minute.
+TEST_CASE("io: sweep_publish_temps finds the few temporaries among many names") {
+  TempDir tmp("engine_io");
+  constexpr u32 k_entries = 2000;
+  char name[64];
+  for (u32 i = 0; i < k_entries; ++i) {
+    std::snprintf(name, sizeof(name), "%016llx.clusters",
+                  static_cast<unsigned long long>(i) * 0x9e3779b97f4a7c15ull);
+    REQUIRE(write_file(join_path(tmp.path(), name), "") == Status::Ok);
+  }
+  const char* temps[] = {"0000000000000001.clusters.4812.3.tmp",
+                         "ffffffffffffffff.clusters.99.12.tmp",
+                         "8000000000000000.clusters.7.0.tmp"};
+  for (const char* temp : temps)
+    REQUIRE(write_file(join_path(tmp.path(), temp), "x") == Status::Ok);
+  REQUIRE(write_file(join_path(tmp.path(), "8000000000000000.tex.7.0.tmp"), "x") == Status::Ok);
+  FileInfo info;
+  REQUIRE(stat_file(join_path(tmp.path(), temps[0]), info) == Status::Ok);
+  SweepReport report;
+  CHECK(sweep_publish_temps(tmp.path(), ".clusters",
+                            info.modified_unix_ms + k_publish_temp_age_ms + 60 * 1000,
+                            k_publish_temp_age_ms, &report) == 3);
+  CHECK(report.names == k_entries + 4);
+  CHECK(report.temps == 3);
+  for (const char* temp : temps)
+    CHECK_FALSE(exists(join_path(tmp.path(), temp)));
+  CHECK(exists(join_path(tmp.path(), "8000000000000000.tex.7.0.tmp")));
+  Vector<DirEntry> entries;
+  REQUIRE(list_directory(tmp.path(), entries) == Status::Ok);
+  CHECK(entries.size() == k_entries + 1);
 }
 
 // A publish that cannot write its temporary (no directory) tries no rename and leaves nothing.

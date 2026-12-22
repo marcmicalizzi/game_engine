@@ -432,5 +432,16 @@ TEST_CASE("load: a cached load sweeps the cluster and texture caches' stale temp
       CHECK(io::exists(io::join_path(ddc, name)) == !cache);
     for (const char* name : kept_names)
       CHECK(io::exists(io::join_path(ddc, name)));
+    // The sweep runs beside the load, on its pool (F54), and is done when the load returns: the
+    // report has what it walked (the six planted names at least; the load's own entry may be
+    // among them), what it removed, and a time of its own.
+    if (cache) {
+      CHECK(data.load.sweep_names >= std::size(old_names) + std::size(kept_names));
+      CHECK(data.load.sweep_removed == std::size(old_names));
+    } else {
+      CHECK(data.load.sweep_names == 0);
+      CHECK(data.load.sweep_removed == 0);
+      CHECK(data.load.sweep_ms == 0.0);
+    }
   }
 }

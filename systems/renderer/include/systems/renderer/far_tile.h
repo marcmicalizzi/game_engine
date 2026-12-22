@@ -41,8 +41,10 @@ struct FarTileStats {
 
 // Builds the far tile `mesh` names (`scene_gen::is_far_tile`). False, with a sentence, for a recipe
 // that does not read, a member that cannot be built, or a member with no far form (a deforming
-// mesh).
+// mesh). `publish` is `load_placement_mesh`'s (F52): how the tile's entry and its members' are
+// written on a miss, `never` from a tick's thread.
 bool load_far_tile(const scene_gen::PlacementMesh& mesh, const PlacementMeshOptions& options,
-                   PlacementMeshData& out, std::string& error, FarTileStats* stats = nullptr);
+                   PlacementMeshData& out, std::string& error, FarTileStats* stats = nullptr,
+                   io::PublishWait publish = io::PublishWait::retry);
 
 }  // namespace engine::renderer

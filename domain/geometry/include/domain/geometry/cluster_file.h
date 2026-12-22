@@ -824,10 +824,12 @@ inline ClusterFileMaterialSampling cluster_material_sampling(const ClusterFileDa
 
 // Writes the file through io::publish_file, so a reader sees the old bytes or the new ones and
 // never a mix, and a file there that someone holds and that is already these bytes is a success
-// (F33); one of other bytes is retried, up to 160 ms short waits first, on the calling thread.
+// (F33); one of other bytes is retried, up to 160 ms short waits first, on the calling thread —
+// unless `wait` is `io::PublishWait::never`, a tick's thread's (F52), which tries once and fails.
 // Parent directories are not created. Returns false and fills `error`.
 bool write_cluster_file(std::string_view path, const ClusterFileData& data,
-                        std::string* error = nullptr);
+                        std::string* error = nullptr,
+                        io::PublishWait wait = io::PublishWait::retry);
 
 // Reads a file written by `write_cluster_file`. `out` is replaced, and left empty on failure:
 // an unreadable file, a truncated one, the wrong magic or version, a section that runs past the

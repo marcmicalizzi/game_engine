@@ -187,7 +187,7 @@ bool cluster_parts(Vector<Part>& parts, const geometry::ClusterLodOptions& lod,
 // cannot be written costs the next activation a build and nothing else.
 void write_far_tile(const std::string& path, const scene_gen::PlacementMesh& mesh, u64 key,
                     const SourceMesh& source, const geometry::ClusterLodMesh& lod,
-                    const Vector<u32>& material_of_cluster) {
+                    const Vector<u32>& material_of_cluster, io::PublishWait publish) {
   geometry::ClusterFileData data;
   data.mesh = lod;
   data.cluster_material = material_of_cluster;
@@ -226,7 +226,7 @@ void write_far_tile(const std::string& path, const scene_gen::PlacementMesh& mes
   data.build_key = key;
   std::string error;
   const io::Status made = io::make_directories(io::parent_path(path));
-  if (made != io::Status::Ok || !geometry::write_cluster_file(path, data, &error)) {
+  if (made != io::Status::Ok || !geometry::write_cluster_file(path, data, &error, publish)) {
     ENGINE_LOG_WARN(
         log_renderer, "far tile cache not written", log::field("path", path),
         log::field("error", made != io::Status::Ok ? std::string(io::status_name(made)) : error));
@@ -280,7 +280,8 @@ bool far_form_level_mesh(const geometry::FarForm& form, u32 level,
 }
 
 bool load_far_tile(const scene_gen::PlacementMesh& mesh, const PlacementMeshOptions& options,
-                   PlacementMeshData& out, std::string& error, FarTileStats* stats) {
+                   PlacementMeshData& out, std::string& error, FarTileStats* stats,
+                   io::PublishWait publish) {
   out = PlacementMeshData{};
   FarTileStats own_stats;
   FarTileStats& s = stats != nullptr ? *stats : own_stats;
@@ -330,7 +331,7 @@ bool load_far_tile(const scene_gen::PlacementMesh& mesh, const PlacementMeshOpti
       return false;
     }
     std::string why;
-    if (!load_placement_mesh(member, member_options, members[k], why)) {
+    if (!load_placement_mesh(member, member_options, members[k], why, publish)) {
       error = mesh.path + ": its member " + member.name + ": " + why;
       return false;
     }
@@ -478,7 +479,7 @@ bool load_far_tile(const scene_gen::PlacementMesh& mesh, const PlacementMeshOpti
     source.part_material.push_back(static_cast<i32>(p));
   for (u32& part : part_of_cluster)
     part = drawn[part];
-  if (cached) write_far_tile(cache_path, mesh, key, source, merged, part_of_cluster);
+  if (cached) write_far_tile(cache_path, mesh, key, source, merged, part_of_cluster, publish);
   // The material map as `adopt_container` leaves a container's: part p is material p.
   source.part_material.clear();
   for (u32 p = 0; p < source.data.materials.size(); ++p)

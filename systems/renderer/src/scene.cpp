@@ -560,7 +560,8 @@ bool write_cluster_cache(const std::string& path, const std::string& source,
                          const Vector<u32>& part_of_cluster, geometry::ClusterLodMesh& lod,
                          geometry::ClusterPages& pages,
                          Vector<geometry::ClusterFileTexture>& textures, u64 source_hash,
-                         u64 build_key, const Vector<u8>* classes = nullptr,
+                         u64 build_key, io::PublishWait publish,
+                         const Vector<u8>* classes = nullptr,
                          const Vector<u32>* primitive_of_cluster = nullptr) {
   geometry::ClusterFileData data;
   // Section 54 (C62): the source's own class, as engine-content build writes it; none when null.
@@ -626,7 +627,7 @@ bool write_cluster_cache(const std::string& path, const std::string& source,
   const io::Status status = io::make_directories(io::parent_path(path));
   if (status != io::Status::Ok) {
     error = std::string("cannot create the directory: ") + io::status_name(status);
-  } else if (geometry::write_cluster_file(path, data, &error)) {
+  } else if (geometry::write_cluster_file(path, data, &error, publish)) {
     ENGINE_LOG_INFO(log_renderer, "cluster cache written", log::field("path", path),
                     log::field("clusters", data.mesh.mesh.clusters.size()));
   }
@@ -968,7 +969,7 @@ bool load_terrain(const SceneDesc& desc, SourceMesh& out, geometry::ClusterLodMe
                   log::field("sloppy_folded", lod.fold_guard.sloppy_folded));
   if (!cache_path.empty() &&
       write_cluster_cache(cache_path, "", out.data, out.part_material, out.part_of_cluster, lod,
-                          built, out.textures, hash, key, class_record)) {
+                          built, out.textures, hash, key, desc.cache_publish, class_record)) {
     out.container = cache_path;
   }
   if (desc.stream) pages = std::move(built);
@@ -1296,7 +1297,8 @@ bool load_source_mesh(const std::string& path, const SceneDesc& desc, u64 expect
   // `build-all` takes the entry as current.
   if (!cache_path.empty()) {
     if (write_cluster_cache(cache_path, path, out.data, out.part_material, out.part_of_cluster, lod,
-                            built, out.textures, source_hash, cache_key, class_record,
+                            built, out.textures, source_hash, cache_key, desc.cache_publish,
+                            class_record,
                             out.data.parts.empty() ? nullptr : &primitive_of_cluster)) {
       // The entry this load just wrote holds the same bytes in the same order this mesh is now in,
       // so a streamed run may read its pages back out of it rather than out of host memory.
@@ -3687,6 +3689,70 @@ bool apply_mesh_projection(const Vector<SceneMeshInfo::MaterialProjection>& aske
   return true;
 }
 
+namespace {
+
+// **The caches' sweep, beside the load** (F54; io.md, "Writing a file"): what a killed publish, or
+// one that kept a held entry while its own temporary was held, left beside an entry of
+// `<ddc>/clusters` or `<ddc>/textures` (F53). Until F54 it ran on the loading thread before the
+// load's first stage, a listing of some thirty thousand names that no stage counted. The walk is
+// the file system's time and cannot be made less than a listing costs, so it is one job on the
+// load's pool — the efficiency worker, the one that reads files and that the loading thread never
+// lends itself to — under a stage of its own, `cache sweep`, with the names it walked as the
+// stage's count. Nothing in the load waits for what it finds: it removes temporaries ten minutes
+// old, which no publish of this load can be. The load waits for it once, on its way out.
+struct CacheSweep {
+  jobs::JobSystem* pool = nullptr;
+  SceneLoadReport* report = nullptr;
+  std::string clusters;
+  std::string textures;
+  i64 now_ms = 0;
+  io::SweepReport seen[2];
+  i64 ns = 0;
+  jobs::Counter ran;
+
+  static void run(void* data) noexcept {
+    auto& sweep = *static_cast<CacheSweep*>(data);
+    ENGINE_STARTUP_STAGE("cache sweep");
+    const i64 start = time::monotonic_ns();
+    (void)io::sweep_publish_temps(sweep.clusters, ".clusters", sweep.now_ms,
+                                  io::k_publish_temp_age_ms, &sweep.seen[0]);
+    (void)io::sweep_publish_temps(sweep.textures, ".tex", sweep.now_ms, io::k_publish_temp_age_ms,
+                                  &sweep.seen[1]);
+    sweep.ns = time::monotonic_ns() - start;
+    profiling::trace_count(u64{sweep.seen[0].names} + sweep.seen[1].names);
+  }
+
+  void start(jobs::JobSystem& on, const std::string& ddc, SceneLoadReport& into) {
+    pool = &on;
+    report = &into;
+    clusters = io::join_path(ddc, "clusters");
+    textures = io::join_path(ddc, "textures");
+    now_ms = time::wall_unix_ms();
+    // A pool with no efficiency worker has nobody to hand it to: here, then, under the same stage.
+    if (on.worker_count(jobs::Pool::Efficiency) == 0) {
+      run(this);
+      return;
+    }
+    ran.add(1);
+    on.schedule(jobs::Pool::Efficiency, jobs::Job{&CacheSweep::run, this, &ran});
+  }
+
+  ~CacheSweep() {
+    if (pool == nullptr) return;
+    pool->wait(ran);
+    report->sweep_names = seen[0].names + seen[1].names;
+    report->sweep_removed = seen[0].removed + seen[1].removed;
+    report->sweep_ms = static_cast<f64>(ns) / 1.0e6;
+    ENGINE_LOG_INFO(log_renderer, "derived-data cache swept",
+                    log::field("names", static_cast<u64>(report->sweep_names)),
+                    log::field("temporaries", static_cast<u64>(seen[0].temps + seen[1].temps)),
+                    log::field("removed", static_cast<u64>(report->sweep_removed)),
+                    log::field("ms", report->sweep_ms));
+  }
+};
+
+}  // namespace
+
 bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
   if (desc.meshes.empty()) {
     error = "a scene needs at least one mesh";
@@ -3715,18 +3781,6 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
                       log::field("from", platform::executable_directory()));
     }
   }
-  // The two caches' stale temporaries (F53; io.md, "Writing a file"): what a killed publish, or
-  // one that kept a held entry while its own temporary was held, left beside an entry.
-  if (resolved.cache) {
-    const i64 now_ms = time::wall_unix_ms();
-    const u32 swept =
-        io::sweep_publish_temps(io::join_path(resolved.ddc, "clusters"), ".clusters", now_ms) +
-        io::sweep_publish_temps(io::join_path(resolved.ddc, "textures"), ".tex", now_ms);
-    if (swept != 0)
-      ENGINE_LOG_INFO(log_renderer, "derived-data cache: stale temporary files removed",
-                      log::field("count", static_cast<u64>(swept)));
-  }
-
   const i64 build_start = time::monotonic_ns();
   // `heightfield` is what makes the GPU scene synthesize the ripple texture and the height-banded
   // materials, so it is the *terrain* and not "procedural": the shredded atlas brings its own
@@ -3744,6 +3798,10 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
   // the mesh jobs, then the texture pass's.
   std::optional<jobs::JobSystem> pool;
   pool.emplace(content_build::job_config(resolved.load_jobs));
+  // The two caches' stale temporaries (F53), swept beside the load and not on its path (F54):
+  // declared after the pool, so every way out of the load waits for it before the pool goes.
+  CacheSweep sweep;
+  if (resolved.cache) sweep.start(*pool, resolved.ddc, out.load);
   LoadAdmission admission;
   if (!admission_before_meshes(resolved, out, admission, error, &*pool)) return false;
   if (admission.ground_refused) {
@@ -4623,14 +4681,15 @@ u64 placement_mesh_identity(const scene_gen::PlacementMesh& mesh) noexcept {
 }
 
 bool load_placement_mesh(const scene_gen::PlacementMesh& mesh, const PlacementMeshOptions& options,
-                         PlacementMeshData& out, std::string& error) {
+                         PlacementMeshData& out, std::string& error, io::PublishWait publish) {
   out = PlacementMeshData{};
   if (mesh.path.empty()) {
     error = "a tile's mesh names no path";
     return false;
   }
   // A far tile (G198; far_tile.h) is its members' far forms, which only a host can build.
-  if (scene_gen::is_far_tile(mesh)) return load_far_tile(mesh, options, out, error);
+  if (scene_gen::is_far_tile(mesh))
+    return load_far_tile(mesh, options, out, error, nullptr, publish);
   // The load's own per-mesh pass (`load_source_mesh`), under the load's options: one cache entry
   // whichever of the two asked first, and the same bytes from either.
   SceneDesc desc;
@@ -4638,6 +4697,7 @@ bool load_placement_mesh(const scene_gen::PlacementMesh& mesh, const PlacementMe
   desc.ddc = options.ddc;
   desc.cache = options.cache && !options.ddc.empty();
   desc.materials = options.materials;
+  desc.cache_publish = publish;  // where this build runs (F52): a tick's thread never waits
   if (!mesh.recipe.empty()) desc.recipes.push_back(MeshRecipe{mesh.path, mesh.recipe});
   Vector<geometry::ClusterLodMesh> dags(1);
   geometry::ClusterPages pages;

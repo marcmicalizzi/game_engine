@@ -98,16 +98,25 @@ Status write_file_atomic(std::string_view native_path, std::string_view data);
 // where it cannot is a refusal of the temporary itself (a scanner on it) while the target already
 // holds `data`: the publish succeeds and the temporary may stay. It sleeps on the calling thread
 // between tries, short first: 5, 5, 10, 20, 40 and 80 ms (vfs.cpp, `k_publish_waits_ms`; 160 ms at
-// worst), because a brief hold is the common one and one caller is a tick's thread: the walker's,
-// when a collision tile builds a cluster-cache miss inline (roadmap F52 asks that it not wait).
+// worst), because a brief hold is the common one.
+//
+// **A publish on a tick's thread never waits** (roadmap F52): `PublishWait::never` tries one
+// rename and, refused as a held file, the same-bytes look, and then fails with the rename's status,
+// its temporary removed. Nothing is lost by it: the entry is derived data, whoever asked has what
+// it built in hand, and the next build of the same key publishes. The walker's tick is the caller
+// today, when a collision tile builds a cluster-cache miss inline.
 inline constexpr u32 k_publish_tries = 7;
+enum class PublishWait : u8 {
+  retry,  // up to `k_publish_tries` renames, sleeping between them: a load's or a build's thread
+  never,  // one rename and the look: a thread that must not sleep
+};
 // What a publish did, for a caller or a test that asks.
 struct PublishReport {
   u32 renames = 0;    // renames tried: 0 when the temporary could not be written
   bool kept = false;  // a refused rename found `data` already there, and left it (Ok)
 };
 Status publish_file(std::string_view native_path, std::string_view data,
-                    PublishReport* report = nullptr);
+                    PublishReport* report = nullptr, PublishWait wait = PublishWait::retry);
 
 // **A publish's stale temporaries** (roadmap F53; io.md, "Writing a file"): a process killed
 // between the write and the rename, or a publish that kept a held target while its own temporary
@@ -116,9 +125,20 @@ Status publish_file(std::string_view native_path, std::string_view data,
 // it, last written more than `age_ms` before `now_unix_ms` — by age, since a pid is reused and a
 // write in flight lasts well under a second — and returns how many. Nothing else in `dir` is
 // touched; a directory that cannot be listed is none.
+//
+// **It walks the directory in place** (roadmap F54): each name is read where the iterator holds it
+// and judged by its shape, so a folder of thirty thousand entries costs neither a string a name
+// nor a sort, and only a name of the shape is asked its kind and its age. What it removes it
+// removes after the walk, so the walk never reads a directory it is changing.
 inline constexpr i64 k_publish_temp_age_ms = 10 * 60 * 1000;
+// What a sweep saw, for a caller that times it or a test that asks.
+struct SweepReport {
+  u32 names = 0;    // entries of the directory walked
+  u32 temps = 0;    // files of the shape, of any age
+  u32 removed = 0;  // the stale ones removed: what the call returns
+};
 u32 sweep_publish_temps(std::string_view dir, std::string_view suffix, i64 now_unix_ms,
-                        i64 age_ms = k_publish_temp_age_ms);
+                        i64 age_ms = k_publish_temp_age_ms, SweepReport* report = nullptr);
 
 // Appends to the file, creating it when absent (journals and logs).
 Status append_file(std::string_view native_path, std::string_view data);

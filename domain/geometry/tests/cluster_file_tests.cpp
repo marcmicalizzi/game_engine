@@ -1827,3 +1827,47 @@ TEST_CASE("cluster file: a write over a held file of the same bytes succeeds and
   REQUIRE(entries.size() == 1);
   CHECK(entries[0].name == "held.clusters");
 }
+
+// **The same from a tick's thread** (roadmap F52; io.md, "Writing a file"): a write told
+// `io::PublishWait::never` lands an entry nobody holds, takes a held one of the same bytes as
+// written, and over a held one of other bytes fails at once on Windows — the file there untouched,
+// no temporary, the error naming the write — where the waiting form would sleep through its
+// retries first. On POSIX a held file stops no rename and the other bytes replace it.
+TEST_CASE("cluster file: a write that never waits lands, keeps the same bytes, or fails at once") {
+  const test::TempDir tmp("engine_cluster_file");
+  ClusterFileData data;
+  Vector<u32> indices;
+  make_fixture(data, indices);
+  const std::string path = tmp.file("tick.clusters");
+  std::string error;
+  REQUIRE_MESSAGE(write_cluster_file(path, data, &error, io::PublishWait::never), error);
+  std::string first;
+  REQUIRE(io::read_file(path, first) == io::Status::Ok);
+  ClusterFileData other = data;
+  other.source_hash = data.source_hash + 1;  // another entry's bytes
+  {
+    std::ifstream holder(path, std::ios::binary);
+    REQUIRE(holder.is_open());
+    error.clear();
+    CHECK_MESSAGE(write_cluster_file(path, data, &error, io::PublishWait::never), error);
+    error.clear();
+    const bool written = write_cluster_file(path, other, &error, io::PublishWait::never);
+#if ENGINE_PLATFORM_WINDOWS
+    CHECK_FALSE(written);
+    CHECK(error.find("cannot write") != std::string::npos);
+#else
+    CHECK_MESSAGE(written, error);
+#endif
+  }
+  std::string after;
+  REQUIRE(io::read_file(path, after) == io::Status::Ok);
+#if ENGINE_PLATFORM_WINDOWS
+  CHECK(after == first);
+#else
+  CHECK(after != first);
+#endif
+  Vector<io::DirEntry> entries;
+  REQUIRE(io::list_directory(tmp.path(), entries) == io::Status::Ok);
+  REQUIRE(entries.size() == 1);
+  CHECK(entries[0].name == "tick.clusters");
+}

@@ -32,6 +32,7 @@
 #include <domain/scene_gen/seat.h>
 #include <domain/texture/texture_file.h>
 #include <foundation/content_class/content_class.h>
+#include <foundation/io/vfs.h>
 #include <systems/renderer/admission.h>
 #include <systems/renderer/far_forest.h>
 #include <systems/renderer/fire.h>
@@ -742,6 +743,10 @@ struct SceneDesc {
   u32 heightfield_grid = 257;  // vertices a side, when a mesh path is empty
   std::string ddc;             // derived-data root; empty and `cache` looks one up
   bool cache = true;           // read and write <ddc>/clusters/<key>.clusters
+  // How a cluster-cache miss publishes its entry (F52; io.md, "Writing a file"): a load waits out
+  // a held file; `never` is a build on a tick's thread (`load_placement_mesh`), one try and no
+  // more.
+  io::PublishWait cache_publish = io::PublishWait::retry;
   // R411: the early compile's worker forms the scene facts record's key (`start_early_resolve`
   // returned true), so `load_scene` reads no mesh file's identity for it and the host hands the
   // worker's path and undeclared facts over after the load (`hand_early_facts`, scene_facts.h).
@@ -1171,6 +1176,13 @@ struct SceneLoadReport {
   // The pass's wall milliseconds: the per-mesh loads, and the texture pass after them.
   f64 meshes_ms = 0.0;
   f64 textures_ms = 0.0;
+  // **The caches' sweep** (F54; io.md, "Writing a file"): the names it walked in `<ddc>/clusters`
+  // and `<ddc>/textures`, the stale temporaries it removed, and its own wall milliseconds on the
+  // pool's efficiency worker (the `cache sweep` stage) — beside the load, not part of its path.
+  // Zeros with the cache off.
+  u32 sweep_names = 0;
+  u32 sweep_removed = 0;
+  f64 sweep_ms = 0.0;
   // Jobs the load's pool ran on the submitting thread because its queues were full
   // (`jobs::JobSystemStats::inline_runs`): zero, because the load hands the pool one runner per
   // thread and never one job per mesh (renderer.md, "What the load reads"; T73).
@@ -1547,8 +1559,17 @@ u64 placement_mesh_identity(const scene_gen::PlacementMesh& mesh) noexcept;
 // entry. False, with a sentence naming the mesh, for a generator this executable does not carry, a
 // recipe its generator refuses, or a mesh that deforms (skinned or morphed: a mesh that comes and
 // goes is drawn rigid).
+//
+// **It is told where it runs** (F52; io.md, "Writing a file"): `publish` is how a cluster-cache
+// miss writes its entry (the mesh's, a far tile's and its members'). A job or a load leaves it at
+// `retry`, which waits out a held file for up to 160 ms; a caller on a tick's thread (the
+// collision's tile built on the walker's tick) says `never`: one rename and the same-bytes look,
+// and a refused entry is a warning and the next build's to publish. The mesh comes back the same
+// either way. The textures of `PlacementMeshOptions::textures` publish as a load's do: no tick
+// asks for them.
 bool load_placement_mesh(const scene_gen::PlacementMesh& mesh, const PlacementMeshOptions& options,
-                         PlacementMeshData& out, std::string& error);
+                         PlacementMeshData& out, std::string& error,
+                         io::PublishWait publish = io::PublishWait::retry);
 // The `.tex` of `key` under `options`' derived-data root, read whole: what an admitter does for a
 // texture the build skipped because the scene held it then and no longer does.
 bool read_placement_texture(const PlacementMeshOptions& options, u64 key, texture::TextureData& out,

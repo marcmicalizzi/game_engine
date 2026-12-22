@@ -142,7 +142,7 @@ bool load_generated_mesh(const std::string& path, const SceneDesc& desc, u64 exp
     const io::Status made = io::make_directories(io::parent_path(cache_path));
     if (made != io::Status::Ok) {
       write_error = std::string("cannot create the directory: ") + io::status_name(made);
-    } else if (geometry::write_cluster_file(cache_path, data, &write_error)) {
+    } else if (geometry::write_cluster_file(cache_path, data, &write_error, desc.cache_publish)) {
       container = cache_path;
     }
     if (container.empty()) {

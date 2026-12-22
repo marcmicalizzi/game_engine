@@ -690,11 +690,12 @@ ClusterImageSummary summarize_cluster_images(const ClusterFileData& data) {
   return out;
 }
 
-bool write_cluster_file(std::string_view path, const ClusterFileData& data, std::string* error) {
+bool write_cluster_file(std::string_view path, const ClusterFileData& data, std::string* error,
+                        io::PublishWait wait) {
   std::string bytes;
   encode(data, bytes);
   // A publish (F33): a file there held by another reader and already these bytes is the answer.
-  const io::Status status = io::publish_file(path, bytes);
+  const io::Status status = io::publish_file(path, bytes, nullptr, wait);
   if (status != io::Status::Ok) {
     return fail(
         error, "cannot write cluster file '" + std::string(path) + "': " + io::status_name(status));

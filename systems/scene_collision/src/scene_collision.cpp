@@ -1964,8 +1964,8 @@ const SceneCollision::Proxy* SceneCollision::tile_proxy_for(const scene_gen::Pla
       scratch.tile_mesh = std::make_unique<renderer::PlacementMeshData>();
     std::string why;
     scratch.tile_mesh_identity = identity;
-    scratch.tile_mesh_ok =
-        renderer::load_placement_mesh(mesh, scene_->mesh_options, *scratch.tile_mesh, why);
+    scratch.tile_mesh_ok = renderer::load_placement_mesh(mesh, scene_->mesh_options,
+                                                         *scratch.tile_mesh, why, scratch.publish);
     if (!scratch.tile_mesh_ok) {
       ENGINE_LOG_WARN(log_collision, "a tile's mesh has no collision: it was not built",
                       log::field("mesh", mesh.path), log::field("error", why));
@@ -2057,8 +2057,8 @@ SceneCollision::MeshCopy* SceneCollision::acquire_copy(const scene_gen::Placemen
     scratch.tile_mesh = std::make_unique<renderer::PlacementMeshData>();
   std::string why;
   scratch.tile_mesh_identity = identity;
-  scratch.tile_mesh_ok =
-      renderer::load_placement_mesh(mesh, scene_->mesh_options, *scratch.tile_mesh, why);
+  scratch.tile_mesh_ok = renderer::load_placement_mesh(mesh, scene_->mesh_options,
+                                                       *scratch.tile_mesh, why, scratch.publish);
   if (!scratch.tile_mesh_ok) {
     ENGINE_LOG_WARN(log_collision, "a tile's mesh has no collision: it was not built",
                     log::field("mesh", mesh.path), log::field("error", why));
@@ -2590,6 +2590,7 @@ bool SceneCollision::build_placements(Tile& tile, Build* build) {
   } else {
     const scene_gen::AskingGround asking(scene_gen::GroundAsk::activation_placements, true);
     const i64 start = time::monotonic_ns();
+    tick_scratch_.publish = io::PublishWait::never;  // the tick's own gather (F52)
     gather_placements(tile.coord, tick_scratch_, here);
     stats_.placement_ns += time::monotonic_ns() - start;
   }
@@ -2676,7 +2677,10 @@ std::unique_ptr<SceneCollision::Build> SceneCollision::take_build(world::TileCoo
     bool here = false;
     if (build.state.compare_exchange_strong(expected, Build::k_running,
                                             std::memory_order_acq_rel)) {
-      // Not started: built here, on the tick — its own cost, as without a build ahead.
+      // Not started: built here, on the tick — its own cost, as without a build ahead. A mesh it
+      // builds on a cold cache publishes its entry without waiting (F52): the tick never sleeps
+      // on a held file.
+      build.scratch.publish = io::PublishWait::never;
       build.compute();
       ++stats_.prefetch_inline;
       here = true;

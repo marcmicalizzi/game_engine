@@ -900,6 +900,10 @@ class SceneCollision {
     u64 tile_mesh_identity = 0;
     bool tile_mesh_ok = false;
     ProxySource tile_source;  // that mesh's copy, at the one threshold asked (`tile_proxy_for`)
+    // **Where this scratch's builds run** (F52; io.md, "Writing a file"): how a mesh built through
+    // it publishes a cluster-cache miss. A worker's waits out a held file; the tick's own scratch,
+    // and a build the tick takes because no worker started it, say `never`.
+    io::PublishWait publish = io::PublishWait::retry;
   };
   // A tile's placements as built (`gather_placements`): its compound's shape, not yet in the
   // physics world's table, and what it holds.
