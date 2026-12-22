@@ -34,14 +34,16 @@ Every save so far holds the same world, the one the replay test runs ([world](..
 
 ### The resident save
 
-The npc capability's record types (`engine.npc.Resident`, `engine.npc.Place`, [npc](../../docs/subsystems/npc.md)) are in the corpus through a save of their own, `v4-residents` (roadmap D23, 2026-11-17): the save format `v4` is written in, holding a world of 400 generated residents and their places on 64 m tiles, streamed round the replay test's walking and still observers and saved at tick 300, 61 files and 367 KB. It was written by `apps/engine_cli/tests/npc_replay_tests.cpp`'s helper, "save corpus: write the resident save when asked", which does nothing unless `ENGINE_SAVE_CORPUS_NPC_OUT` names the directory:
+The npc capability's record types (`engine.npc.Resident`, `engine.npc.Place`, [npc](../../docs/subsystems/npc.md)) are in the corpus through a save of their own, `v4-residents` (roadmap D23, 2026-11-17): the save format `v4` is written in, holding a world of 400 generated residents and their places on 64 m tiles, streamed round the replay test's walking and still observers and saved at tick 300, 61 files and 367 KB. It was written by `apps/engine_cli/tests/npc_replay_tests.cpp`'s helper, "save corpus: write the resident save when asked", which does nothing unless `ENGINE_SAVE_CORPUS_NPC_OUT` names the directory. Since 2026-12-22 (roadmap S53) the helper also sends one of the residents to eat from 2 s until 5.5 s of game time, through `doc.apply`, so what it writes holds an override in force at the save; it no longer writes `v4-residents`' world. The current version's, a directory `corpus-residents` to be copied under `saves/` as `v<N>-residents` (`N` the save format's):
 
 ```powershell
-$env:ENGINE_SAVE_CORPUS_NPC_OUT = "content/migration-corpus/saves/v4-residents"
+$out = [IO.Path]::GetTempPath().Replace('\', '/') + 'engine-tests/corpus-residents'
+$env:ENGINE_SAVE_CORPUS_NPC_OUT = $out
 build/msvc-debug/apps/engine_cli/engine_engine_cli_tests.exe -tc="save corpus: write the resident*"
+Remove-Item Env:ENGINE_SAVE_CORPUS_NPC_OUT
 ```
 
-It was meant to be `v2-residents` when the capability was built (in an environment that could not build engine-host or the store); by the time a machine that could wrote it, the format was `v4`'s, so it is named for that. It has no player, so it continues one second on its own. A build without the npc capability refuses it naming the first of its types the build does not have, which is `engine.npc.Place` and not `engine.npc.Resident` (measured in `msvc-no-ecs`, 2026-11-18), so the test lists both of the capability's types (`CorpusSave::needs`) and asks for one of them, as one without kinematics refuses the others naming `engine.kinematics.Mover`.
+`v4-residents` was meant to be `v2-residents` when the capability was built (in an environment that could not build engine-host or the store); by the time a machine that could wrote it, the format was `v4`'s, so it is named for that. It has no player, so it continues one second on its own. A build without the npc capability refuses it naming the first of its types the build does not have, which is `engine.npc.Place` and not `engine.npc.Resident` (measured in `msvc-no-ecs`, 2026-11-18), so the test lists both of the capability's types (`CorpusSave::needs`) and asks for one of them, as one without kinematics refuses the others naming `engine.kinematics.Mover`.
 
 | Save | Written by | Formats it names | Loaded tick | Hash in its manifest | Hash once loaded | Migrations | Hash after one more second |
 |---|---|---|---|---|---|---|---|
@@ -72,11 +74,14 @@ Its bytes were taken on MSVC; the Linux containers check them at the merge.
 
 When a change bumps a version a save names — a field added to the manifest's types, a store table migration, a record type's `@version` — the change also adds the save the new version writes, and the older saves stay:
 
-1. Build, and write the current version's save with the test's own helper, which writes nothing without the variable:
+1. Build, and write the current version's save with the test's own helper, which writes nothing without the variable. The variable names a new directory under the tests' scratch root, `<system temp>/engine-tests/`, the only place the engine-host the helper starts may write ([the host's file roots](../../docs/subsystems/protocol.md#the-hosts-file-roots), 2026-11-18): a path into this directory is refused with code 1003. Copy what it wrote here, whole, as `saves/v<N>`. A version of the npc capability's record types is written by the residents' helper instead ("The resident save", above):
 
    ```powershell
-   $env:ENGINE_SAVE_CORPUS_OUT = "content/migration-corpus/saves/v<N>"
-   build/msvc-debug/apps/engine_cli/engine_engine_cli_tests.exe -tc="save corpus: write*"
+   $out = [IO.Path]::GetTempPath().Replace('\', '/') + 'engine-tests/corpus-v<N>'
+   $env:ENGINE_SAVE_CORPUS_OUT = $out
+   build/msvc-debug/apps/engine_cli/engine_engine_cli_tests.exe -tc="save corpus: write the current*"
+   Remove-Item Env:ENGINE_SAVE_CORPUS_OUT
+   Copy-Item -Recurse $out content/migration-corpus/saves/v<N>
    ```
 
 2. Run the corpus test and take the new save's numbers, and the older saves' new "once loaded" and "after one more second" hashes when the change moved them (a migration that adds a column moves the store's hash of every older save it migrates, and says so as a step).
