@@ -10,6 +10,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -100,6 +101,40 @@ CheckNav nav_of(const Walk& walk) {
   nav.context = &walk;
   nav.start = WorldPos{walk.edge - 1.0, 0.0, 0.0};
   return nav;
+}
+
+// Walkable ground from `x0` to `x1` and from `z` on, joined to the start or not. It counts what it
+// is asked.
+struct Strip {
+  f64 x0 = 0.0;
+  f64 x1 = 0.0;
+  f64 z = 0.0;
+  bool joined = true;
+  mutable u32 asked = 0;
+};
+
+bool strip_nearest(const void* context, WorldPos at, f64 within_m, WorldPos& out) {
+  (void)within_m;
+  const Strip& strip = *static_cast<const Strip*>(context);
+  ++strip.asked;
+  out = WorldPos{std::min(std::max(at.x, strip.x0), strip.x1), 0.0, std::max(at.z, strip.z)};
+  return true;
+}
+
+bool strip_connected(const void* context, WorldPos from, WorldPos to) {
+  (void)from;
+  (void)to;
+  return static_cast<const Strip*>(context)->joined;
+}
+
+// The report on one box, its base at the origin, that needs a way to it.
+CheckReport check_access_to(Vec3 size, const Strip& strip, const CheckConfig& config) {
+  const PlacedBox box = standing(1, WorldPos{0.0, 0.0, 0.0}, size, k_needs_access);
+  CheckNav nav;
+  nav.nearest = &strip_nearest;
+  nav.connected = &strip_connected;
+  nav.context = &strip;
+  return check(std::span<const PlacedBox>(&box, 1), config, CheckGround{}, &nav);
 }
 
 CheckReport check_on(const Vector<PlacedBox>& boxes, const CheckGround& ground,
@@ -441,6 +476,86 @@ TEST_CASE("placement_check: a box is reached, too far, or on an island") {
   CHECK(check_on(boxes, CheckGround{}).findings.empty());
   const CheckNav nothing;
   CHECK(check_on(boxes, CheckGround{}, &nothing).findings.empty());
+}
+
+TEST_CASE("placement_check: a long wall is reached by the one stretch of it a path meets") {
+  // A wall 100 m long and 1 m thick, and a path that comes within 1.5 m of its front between x = 24
+  // and 26 and nowhere else.
+  const Vec3 wall(100.0f, 3.0f, 1.0f);
+  Strip path;
+  path.x0 = 24.0;
+  path.x1 = 26.0;
+  path.z = 2.0;
+  // 84 points along its front, 1.2 m apart and the middle two 0.6 m either side of x = 0: the ones
+  // at 24.6 and 25.8 are in the stretch.
+  CHECK(check_access_to(wall, path, CheckConfig{}).findings.empty());
+
+  // Asked every 50 m, at both ends and the middle, the nearest point is 24 m along from the path.
+  CheckConfig coarse;
+  coarse.access_step_m = 50.0;
+  const CheckReport report = check_access_to(wall, path, coarse);
+  REQUIRE(report.findings.size() == 1u);
+  CHECK(report.findings[0].rule == Rule::Unreachable);
+  CHECK(report.findings[0].detail == Detail::NoWalkablePoint);
+}
+
+TEST_CASE("placement_check: access is asked along each side, a step apart and once at the least") {
+  struct Case {
+    Vec3 size;
+    u32 asked;
+  };
+  const Case cases[] = {
+      {Vec3(1.0f, 1.0f, 1.0f), 4},      // shorter than a step: the middle of each side
+      {Vec3(0.0f, 1.0f, 0.0f), 4},      // no length at all, and still one a side
+      {Vec3(3.0f, 1.0f, 3.0f), 12},     // two whole steps, so three a side
+      {Vec3(100.0f, 1.0f, 1.0f), 170},  // 83 whole steps: 84 a long side and one a short one
+  };
+  // Too far for any point to reach, so that every one is asked.
+  Strip nowhere;
+  nowhere.z = 1000.0;
+  for (const Case& c : cases) {
+    CAPTURE(c.size.x);
+    nowhere.asked = 0;
+    const CheckReport report = check_access_to(c.size, nowhere, CheckConfig{});
+    CHECK(report.findings.size() == 1u);
+    CHECK(nowhere.asked == c.asked);
+  }
+
+  // The row along a side is centred: three metres hold points at -1.2, 0 and 1.2. The place at
+  // (2, 1.5) is 0.5 m past the point at (1.5, 1.2) in x and 0.3 m in z, and no other is as near.
+  // A row begun at a corner would have its last point at 0.9, 0.78 m away.
+  Strip place;
+  place.x0 = 2.0;
+  place.x1 = 2.0;
+  place.z = 1.5;
+  place.joined = false;
+  const CheckReport report = check_access_to(Vec3(3.0f, 1.0f, 3.0f), place, CheckConfig{});
+  REQUIRE(report.findings.size() == 1u);
+  CHECK(report.findings[0].detail == Detail::NotConnected);
+  CHECK(report.findings[0].distance_m == doctest::Approx(std::sqrt(0.34)).epsilon(1e-9));
+}
+
+TEST_CASE("placement_check: a spacing that is none is the default, and the report says") {
+  const f64 none[] = {0.0, -1.0, 0.001, std::numeric_limits<f64>::quiet_NaN(),
+                      std::numeric_limits<f64>::infinity()};
+  Strip nowhere;
+  nowhere.z = 1000.0;
+  for (const f64 step : none) {
+    CAPTURE(step);
+    CheckConfig config;
+    config.access_step_m = step;
+    nowhere.asked = 0;
+    const CheckReport report = check_access_to(Vec3(3.0f, 1.0f, 3.0f), nowhere, config);
+    CHECK(report.used.access_step_m == 1.2);
+    CHECK(nowhere.asked == 12u);
+  }
+  // One that is a spacing is used: seven points a side at half a metre.
+  CheckConfig config;
+  config.access_step_m = 0.5;
+  nowhere.asked = 0;
+  const CheckReport report = check_access_to(Vec3(3.0f, 1.0f, 3.0f), nowhere, config);
+  CHECK(report.used.access_step_m == 0.5);
+  CHECK(nowhere.asked == 28u);
 }
 
 TEST_CASE("placement_check: the order the boxes came in does not show") {

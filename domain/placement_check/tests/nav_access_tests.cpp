@@ -84,6 +84,12 @@ bool floors_connected(const void* context, WorldPos from, WorldPos to) {
 
 }  // namespace
 
+TEST_CASE("placement_check: access is asked at the width of the walker a mesh is built for") {
+  // The default spacing is a copy of nav's default, since the library cannot name nav.
+  const f32 width_m = 2.0f * nav::NavBuildParams{}.agent_radius;
+  CHECK(static_cast<f32>(CheckConfig{}.access_step_m) == width_m);
+}
+
 TEST_CASE("placement_check: the navigation mesh answers for access") {
   Floors floors;
   floors.origin = WorldPos{420000.0, 0.0, -420000.0};

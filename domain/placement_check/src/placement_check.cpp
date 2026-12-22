@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <initializer_list>
 #include <limits>
 #include <utility>
 
@@ -16,10 +17,6 @@ constexpr f64 k_infinity = std::numeric_limits<f64>::infinity();
 constexpr f64 k_sample_step_m = 1.0;
 constexpr u32 k_max_samples = 81;
 constexpr u32 k_max_side = 40;
-// Walkable ground is asked for from this many points a side of the foot, both ends counted, so they
-// are half a side apart whatever its length: a path that meets a side at one spot can be a quarter
-// of the side from the nearest of them, which is past `access_m` once a side is over four of it.
-constexpr u32 k_access_side = 3;
 // Two boxes share a place in plan when they overlap there by more than a millimetre: a crate beside
 // another is not held up by it.
 constexpr f64 k_plan_touch_m = 0.001;
@@ -326,6 +323,8 @@ CheckConfig usable(const CheckConfig& given) noexcept {
   used.float_m = tolerance_or(given.float_m, defaults.float_m);
   used.overlap_m = tolerance_or(given.overlap_m, defaults.overlap_m);
   used.access_m = tolerance_or(given.access_m, defaults.access_m);
+  if (!std::isfinite(given.access_step_m) || given.access_step_m < k_least_access_step_m)
+    used.access_step_m = defaults.access_step_m;
   return used;
 }
 
@@ -396,35 +395,62 @@ struct Support {
 
 // ---- access -------------------------------------------------------------------------------------
 
-// Asks for walkable ground from nine points of the foot — its corners, the middles of its sides and
-// its middle — since a hut's middle is farther from the ground outside it than the hut's wall is.
+// The walkable point nearest a box of those the start is not joined to.
+struct Nearest {
+  WorldPos at{};
+  f64 away = k_infinity;
+};
+
+// Whether a walker from the start gets within `access_m` of `from`, a point of a box's foot.
+bool reached(const CheckNav& nav, const CheckGround& ground, WorldPos from, f64 access_m,
+             Nearest& nearest) {
+  // From the ground where the foot is sunk in it.
+  const f64 height = ground_height(ground, from);
+  if (std::isfinite(height)) from.y = std::max(from.y, height);
+  WorldPos walkable{};
+  if (!nav.nearest(nav.context, from, access_m, walkable)) return false;
+  const f64 away = length(walkable - from);
+  if (!(away <= access_m)) return false;
+  if (nav.connected(nav.context, nav.start, walkable)) return true;
+  if (away < nearest.away) {
+    nearest.away = away;
+    nearest.at = walkable;
+  }
+  return false;
+}
+
+// How many points stand `step` apart along a side: one at the least, and one more a whole step.
+u64 points_along(f64 side, f64 step) noexcept { return 1u + static_cast<u64>(side / step); }
+
+// Where the `i`th of them stands, from -1 to 1 along the side. The row is centred, so what is left
+// of the side past its whole steps is shared by the two ends, less than half a step each, and a
+// point comes from its index alone, never from the point before it.
+f64 point_along(u64 i, u64 count, f64 side, f64 step) noexcept {
+  if (count == 1u) return 0.0;  // which a side of no length has
+  return (2.0 * static_cast<f64>(i) - static_cast<f64>(count - 1u)) * (step / side);
+}
+
+// Asks for walkable ground from points along the foot's four sides, `step` apart: a hut's middle is
+// farther from the ground outside it than its wall is, and a long wall may be met anywhere.
 void check_access(const CheckNav& nav, const CheckGround& ground, const Solid& solid, Id128 id,
-                  f64 access_m, Collector& out) {
+                  f64 access_m, f64 step, Collector& out) {
   const Foot foot = foot_of(solid);
-  f64 nearest_m = k_infinity;
-  WorldPos nearest_at{};
-  for (u32 j = 0; j < k_access_side; ++j) {
-    const f64 v = static_cast<f64>(2u * j) / static_cast<f64>(k_access_side - 1u) - 1.0;
-    for (u32 i = 0; i < k_access_side; ++i) {
-      const f64 u = static_cast<f64>(2u * i) / static_cast<f64>(k_access_side - 1u) - 1.0;
-      WorldPos from = foot.at(u, v);
-      // From the ground where the foot is sunk in it.
-      const f64 height = ground_height(ground, from);
-      if (std::isfinite(height)) from.y = std::max(from.y, height);
-      WorldPos walkable{};
-      if (!nav.nearest(nav.context, from, access_m, walkable)) continue;
-      const f64 away = length(walkable - from);
-      if (!(away <= access_m)) continue;
-      if (nav.connected(nav.context, nav.start, walkable)) return;
-      if (away < nearest_m) {
-        nearest_m = away;
-        nearest_at = walkable;
-      }
+  const u64 count_u = points_along(foot.length_u, step);
+  const u64 count_v = points_along(foot.length_v, step);
+  Nearest nearest;
+  for (const f64 end : {-1.0, 1.0}) {
+    for (u64 i = 0; i < count_u; ++i) {
+      const f64 u = point_along(i, count_u, foot.length_u, step);
+      if (reached(nav, ground, foot.at(u, end), access_m, nearest)) return;
+    }
+    for (u64 i = 0; i < count_v; ++i) {
+      const f64 v = point_along(i, count_v, foot.length_v, step);
+      if (reached(nav, ground, foot.at(end, v), access_m, nearest)) return;
     }
   }
-  if (nearest_m <= access_m) {
-    out.add(make_finding(Rule::Unreachable, Detail::NotConnected, id, Id128{}, nearest_m,
-                         nearest_at));
+  if (nearest.away <= access_m) {
+    out.add(make_finding(Rule::Unreachable, Detail::NotConnected, id, Id128{}, nearest.away,
+                         nearest.at));
   } else {
     out.add(make_finding(Rule::Unreachable, Detail::NoWalkablePoint, id, Id128{}, access_m,
                          foot.middle));
@@ -537,7 +563,7 @@ CheckReport check(std::span<const PlacedBox> boxes, const CheckConfig& config,
       out.add(make_finding(Rule::Floating, Detail::None, box.id, Id128{}, solid.gap, solid.gap_at));
     }
     if (ask_access && (box.flags & k_needs_access) != 0) {
-      check_access(*nav, ground, solid, box.id, used.access_m, out);
+      check_access(*nav, ground, solid, box.id, used.access_m, used.access_step_m, out);
     }
   }
 

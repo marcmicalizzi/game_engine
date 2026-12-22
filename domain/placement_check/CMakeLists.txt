@@ -22,3 +22,7 @@ endif()
 engine_module_tests(NAME placement_check NO_DEVICE
   SOURCES ${_placement_check_tests}
   DEPS ${_placement_check_test_deps})
+
+# What a square scatter of 10,000 and of 100,000 boxes costs (placement_check.md, "Performance
+# notes").
+engine_module_bench(NAME placement_check SOURCES bench/placement_check_bench.cpp)

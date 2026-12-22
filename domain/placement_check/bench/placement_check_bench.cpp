@@ -1,0 +1,63 @@
+// What a check costs over a square scatter (docs/subsystems/placement_check.md, "Performance
+// notes"): the sort along one axis brings some sqrt(N) / 2 pairs together a box, so ten times the
+// boxes is about 32 times the pairs. The ground is flat and no navigation mesh is asked, which
+// leaves the boxes' own arithmetic and the sweep.
+#include <core/containers/vector.h>
+#include <core/ids/id128.h>
+#include <core/math/math.h>
+#include <core/math/world.h>
+#include <domain/placement_check/placement_check.h>
+#include <foundation/bench/bench.h>
+
+#include <span>
+
+using namespace engine;
+
+namespace {
+
+// A deterministic, cheap hash: the same scatter every run.
+u32 mix(u32 x) noexcept {
+  x ^= x >> 16;
+  x *= 0x7feb352du;
+  x ^= x >> 15;
+  x *= 0x846ca68bu;
+  x ^= x >> 16;
+  return x;
+}
+
+// Up to 0.4 m either way.
+f64 jitter(u32 seed) noexcept { return static_cast<f64>(mix(seed) % 801u) * 0.001 - 0.4; }
+
+// Boxes a metre across standing on the ground, one to a cell of a square grid two metres apart and
+// moved within it. No two touch, so there is nothing to report and the time is the search's.
+Vector<placement_check::PlacedBox> square_scatter(u32 count) {
+  u32 side = 1;
+  while (static_cast<u64>(side) * side < count)
+    ++side;
+  Vector<placement_check::PlacedBox> boxes;
+  boxes.reserve(count);
+  for (u32 n = 0; n < count; ++n) {
+    placement_check::PlacedBox box;
+    box.id = Id128::from_parts(1, n + 1u);
+    box.box = Aabb3{Vec3(-0.5f, 0.0f, -0.5f), Vec3(0.5f, 1.0f, 0.5f)};
+    box.position = WorldPos{2.0 * static_cast<f64>(n / side) + jitter(2u * n), 0.0,
+                            2.0 * static_cast<f64>(n % side) + jitter(2u * n + 1u)};
+    boxes.push_back(box);
+  }
+  return boxes;
+}
+
+}  // namespace
+
+ENGINE_BENCH_ARGS(square_scatter_check, "placement_check.square_scatter", 10000, 100000) {
+  const u32 count = bench::smoke_mode() ? 100u : static_cast<u32>(state.arg());
+  const Vector<placement_check::PlacedBox> boxes = square_scatter(count);
+  const std::span<const placement_check::PlacedBox> all(boxes.data(), boxes.size());
+  while (state.keep_running()) {
+    const placement_check::CheckReport report = placement_check::check(
+        all, placement_check::CheckConfig{}, placement_check::CheckGround{}, nullptr);
+    bench::keep(report.pairs_swept);
+    bench::keep(report.findings.size());
+  }
+  state.set_items(count);
+}

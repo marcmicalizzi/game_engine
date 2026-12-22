@@ -65,13 +65,23 @@ struct CheckConfig {
   f64 float_m = 0.05;       // how far over the ground, or over what holds it, a box may stand
   f64 overlap_m = 0.05;     // how far two boxes may stand in one another
   f64 access_m = 2.0;       // how far from a box the nearest walkable point may be
+  // How far apart along a box's outline walkable ground is asked for: a walker's width, so that no
+  // stretch of wall one could stand at goes unasked. The default is twice the radius a mesh is
+  // built for when its caller names none (`nav::NavBuildParams::agent_radius`, 0.6 m;
+  // tests/nav_access_tests.cpp holds the two together). A mesh built for another walker is asked
+  // at that walker's width.
+  f64 access_step_m = 1.2;
   u32 max_per_rule = 1000;  // findings kept a rule: the first in the report's order
 };
+// An `access_step_m` under a centimetre, or not a number, is no spacing: the default is used.
+inline constexpr f64 k_least_access_step_m = 0.01;
 
 // ---- what is found ------------------------------------------------------------------------------
 
-// In the report's order. `rule_name` gives the name a diagnostic carries, as the content build's
-// rules are named (`geometry.*`, `texture.*`).
+// In the report's order. `rule_name` gives the name a diagnostic carries, in the form the content
+// build's rules have: a subject, a dot and what is wrong with it, in snake case
+// (`geometry.empty_primitive`, `source.unreadable`). These names and `detail_name`'s are published:
+// one may be added and none changes.
 enum class Rule : u8 {
   Floating,          // placement.floating
   Buried,            // placement.buried
@@ -112,8 +122,8 @@ struct CheckReport {
   Vector<Finding> findings;
   // Every finding of each rule, the ones past `max_per_rule` with them.
   u64 found[k_rule_count]{};
-  // The configuration the check ran with: what it was given, a tolerance that was not a finite
-  // number of zero or more replaced by its default.
+  // The configuration the check ran with: what it was given, with the default in place of a
+  // tolerance that was not a finite number of zero or more, or of a spacing that was none.
   CheckConfig used{};
   // Boxes with no ground under any of their samples: neither floating nor buried is said of one.
   u32 without_ground = 0;
