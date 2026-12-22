@@ -9,6 +9,7 @@
 // same again when the rocks arrived in another order, through other slots, after a rock that came
 // and went; the room's refusal is a sentence that names its bound and changes nothing; and an
 // admitted rock is traced like the prefix (the ray path's ids against the rasterizer's).
+#include "../src/pending_copies.h"
 #include "test_device.h"
 
 #include <core/log/log.h>
@@ -418,6 +419,348 @@ TEST_CASE("mesh room: the scene read whole and its load alone have the same boun
   REQUIRE(whole.instances.size() > streamed.instances.size());
   CHECK(whole.center == streamed.center);
   CHECK(whole.radius == streamed.radius);
+}
+
+// ---- a range given back takes its pending copies with it (R441; src/pending_copies.h) ----
+
+namespace {
+
+using GeometryCopy = GpuScene::TerrainUpdate::GeometryCopy;
+
+constexpr u32 k_stream_buffers = 9;
+
+// The scene's buffers a mesh's or a tile's copies land in, in the order an admission stages them.
+void stream_buffers(GpuScene& scene, gfx::BufferResource* (&out)[k_stream_buffers]) {
+  gfx::BufferResource* const buffers[k_stream_buffers] = {
+      &scene.clusters,  &scene.lods,     &scene.quantized, &scene.attributes,
+      &scene.triangles, &scene.vertices, &scene.indices8,  &scene.cluster_materials,
+      &scene.materials};
+  for (u32 b = 0; b < k_stream_buffers; ++b)
+    out[b] = buffers[b];
+}
+
+// Which of them `buffer` is, or `k_stream_buffers`.
+u32 stream_of(GpuScene& scene, gfx::BufferHandle buffer) {
+  gfx::BufferResource* buffers[k_stream_buffers];
+  stream_buffers(scene, buffers);
+  u32 b = 0;
+  while (b < k_stream_buffers && buffers[b]->buffer != buffer)
+    ++b;
+  return b;
+}
+
+// A scene whose buffers are names alone: no device made them, and a scene with no device frees
+// nothing.
+void name_buffers(GpuScene& scene) {
+  gfx::BufferResource* buffers[k_stream_buffers];
+  stream_buffers(scene, buffers);
+  for (u32 b = 0; b < k_stream_buffers; ++b)
+    buffers[b]->buffer = gfx::BufferHandle{u64{b} + 1};
+}
+
+// The copies of a mesh that holds `runs`, out of `source`, stream by stream as `admit_mesh` stages
+// them: its clusters are not full, so its vertices and triangles stop short of the runs it owns.
+void stage(const GpuScene& scene, const GivenBack& runs, u64 source, PendingGeometry& pending) {
+  u64 at = 0;
+  const auto copy = [&](const gfx::BufferResource& to, u64 first, u64 count, u64 stride) {
+    if (count == 0) return;
+    pending.push_back(GeometryCopy{gfx::BufferHandle{source}, to.buffer,
+                                   gfx::BufferCopy{at, first * stride, count * stride}});
+    at += (count * stride + 15) & ~u64{15};
+  };
+  const u64 vertices = runs.vertices.count - runs.vertices.count / 4;
+  const u64 triangles = runs.triangles.count - runs.triangles.count / 4;
+  copy(scene.clusters, runs.clusters.first, runs.clusters.count, sizeof(geometry::ClusterDesc));
+  copy(scene.lods, runs.clusters.first, runs.clusters.count, sizeof(geometry::ClusterLodDesc));
+  copy(scene.quantized, runs.vertices.first, vertices, 3 * sizeof(u16));
+  copy(scene.attributes, runs.vertices.first, vertices, sizeof(geometry::VertexAttributes));
+  copy(scene.triangles, runs.triangles.first, triangles, sizeof(u32));
+  copy(scene.vertices, runs.vertices.first, vertices, sizeof(Vec3));
+  copy(scene.indices8, runs.triangles.first, triangles, 3);
+  // A tile has neither (its material is the ground's).
+  if (runs.materials.count == 0) return;
+  copy(scene.cluster_materials, runs.clusters.first, runs.clusters.count, sizeof(u32));
+  copy(scene.materials, runs.materials.first, runs.materials.count, sizeof(gfx::ResolveMaterial));
+}
+
+// A mesh's runs in an arena of 64 vertices and 124 triangles a cluster.
+GivenBack mesh_runs(u64 cluster, u64 clusters, u64 material, u64 materials) {
+  GivenBack runs;
+  runs.clusters = {cluster, clusters};
+  runs.vertices = {cluster * 64, clusters * 64};
+  runs.triangles = {cluster * 124, clusters * 124};
+  runs.materials = {material, materials};
+  return runs;
+}
+
+bool same_copy(const GeometryCopy& a, const GeometryCopy& b) {
+  return a.src == b.src && a.dst == b.dst && a.region.src_offset == b.region.src_offset &&
+         a.region.dst_offset == b.region.dst_offset && a.region.size == b.region.size;
+}
+
+bool same_copies(const PendingGeometry& a, const PendingGeometry& b) {
+  bool same = a.size() == b.size();
+  for (u32 i = 0; same && i < a.size(); ++i)
+    same = same_copy(a[i], b[i]);
+  return same;
+}
+
+// The pairs of copies that write a byte in common.
+u32 shared_bytes(const PendingGeometry& copies) {
+  u32 pairs = 0;
+  for (u32 i = 0; i < copies.size(); ++i) {
+    for (u32 j = i + 1; j < copies.size(); ++j) {
+      const gfx::BufferCopy& a = copies[i].region;
+      const gfx::BufferCopy& b = copies[j].region;
+      pairs += copies[i].dst == copies[j].dst && a.dst_offset < b.dst_offset + b.size &&
+                       b.dst_offset < a.dst_offset + a.size
+                   ? 1u
+                   : 0u;
+    }
+  }
+  return pairs;
+}
+
+// Rock `tile` on a finer grid than the tiles' own.
+bool load_rock(Rig& rig, u32 tile, u32 grid, PlacementMeshData& out) {
+  scene_gen::PlacementMesh mesh = rock(tile);
+  mesh.recipe =
+      test::tile_rock_recipe(static_cast<i32>(tile % 2), static_cast<i32>(tile / 2), grid);
+  return load_placement_mesh(mesh, rig.data.mesh_options, out, rig.error);
+}
+
+}  // namespace
+
+// No device: the list alone. Neighbours on both sides of the range, a record of the scene's own
+// and one of the retired mesh's, as a texture's swap rewrites them, show what goes and what stays.
+TEST_CASE("mesh room: a mesh given back before a frame leaves none of its copies pending") {
+  GpuScene scene;
+  name_buffers(scene);
+  const GivenBack before = mesh_runs(900, 100, 60, 4);
+  const GivenBack first = mesh_runs(1000, 40, 64, 3);
+  const GivenBack after = mesh_runs(1040, 10, 67, 2);
+  const GivenBack second = mesh_runs(1000, 24, 64, 2);
+  const u64 record = sizeof(gfx::ResolveMaterial);
+  const auto rewrite = [&](u64 material, PendingGeometry& list) {
+    list.push_back(GeometryCopy{gfx::BufferHandle{100}, scene.materials.buffer,
+                                gfx::BufferCopy{0, material * record, record}});
+  };
+  PendingGeometry pending;
+  stage(scene, before, 100, pending);
+  rewrite(65, pending);  // the first mesh's second record, ahead of its own copies
+  stage(scene, first, 100, pending);
+  rewrite(5, pending);  // the scene's own
+  stage(scene, after, 101, pending);
+  PendingGeometry kept;
+  stage(scene, before, 100, kept);
+  rewrite(5, kept);
+  stage(scene, after, 101, kept);
+
+  const GeometryCopy* const storage = pending.data();
+  CHECK(drop_pending_copies(pending, scene, first) == 10);
+  CHECK(same_copies(pending, kept));
+  // The next mesh in the same place, from another staging buffer: its copies alone land there.
+  stage(scene, second, 102, pending);
+  stage(scene, second, 102, kept);
+  CHECK(same_copies(pending, kept));
+  CHECK(shared_bytes(pending) == 0);
+  CHECK(pending.data() == storage);  // edited in place
+  // What the drop is for: the same walk without it writes every stream of the second mesh twice.
+  PendingGeometry undropped;
+  stage(scene, first, 100, undropped);
+  stage(scene, second, 102, undropped);
+  CHECK(shared_bytes(undropped) == k_stream_buffers);
+
+  // A range nothing waits for, and an empty list.
+  CHECK(drop_pending_copies(pending, scene, mesh_runs(2000, 8, 80, 1)) == 0);
+  CHECK(same_copies(pending, kept));
+  PendingGeometry none;
+  CHECK(drop_pending_copies(none, scene, first) == 0);
+}
+
+// No device: a terrain ring's slot, whose clusters are the slot's and whose vertices and triangles
+// are wherever its arenas had room.
+TEST_CASE("mesh room: a terrain slot given back before a frame leaves none of its copies pending") {
+  struct Run {
+    u64 offset = 0;
+    u64 count = 0;
+  };
+  struct Slot {
+    Run vertices;
+    Run triangles;
+    u32 clusters = 0;
+  };
+  struct Ring {
+    u32 first_cluster = 500;
+    u32 clusters_per_slot = 16;
+    Slot slots[3];
+  } ring;
+  ring.slots[0] = Slot{Run{7000, 300}, Run{9000, 500}, 9};
+  ring.slots[1] = Slot{Run{7300, 280}, Run{8400, 600}, 11};
+  ring.slots[2] = Slot{Run{6000, 310}, Run{9500, 510}, 16};
+  GpuScene scene;
+  name_buffers(scene);
+  const auto runs = [&](u32 s) {
+    GivenBack out;
+    out.clusters = {u64{ring.first_cluster} + u64{s} * ring.clusters_per_slot,
+                    ring.slots[s].clusters};
+    out.vertices = {ring.slots[s].vertices.offset, ring.slots[s].vertices.count};
+    out.triangles = {ring.slots[s].triangles.offset, ring.slots[s].triangles.count};
+    return out;
+  };
+  PendingGeometry pending;
+  for (u32 s = 0; s < 3; ++s)
+    stage(scene, runs(s), 100, pending);
+  PendingGeometry kept;
+  stage(scene, runs(0), 100, kept);
+  stage(scene, runs(2), 100, kept);
+  CHECK(drop_chunk_copies(pending, scene, ring, 1) == 7);
+  CHECK(same_copies(pending, kept));
+}
+
+// The scene's own list, read as the frame would take it: a larger mesh admitted and retired, and
+// another in its place, hand over what the other alone hands over.
+TEST_CASE("mesh room: what a frame is handed after a mesh came and went is the next mesh's alone") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  test::TempDir tmp{"engine_renderer_mesh_room_pending"};
+  Rig walked;
+  REQUIRE_MESSAGE(walked.build(gpu.device, describe(tmp, false), plain(), true), walked.error);
+  Rig alone;
+  REQUIRE_MESSAGE(alone.build(gpu.device, describe(tmp, false), plain(), true), alone.error);
+  PlacementMeshData first;
+  REQUIRE_MESSAGE(load_rock(walked, 1, 2 * k_grid, first), walked.error);
+  const u32 slot = walked.scene.mesh_room().first_mesh;
+  REQUIRE(slot == alone.scene.mesh_room().first_mesh);
+  REQUIRE_MESSAGE(walked.renderer.admit_mesh(slot, first, &walked.error), walked.error);
+  REQUIRE_MESSAGE(walked.renderer.retire_mesh(slot, &walked.error), walked.error);
+  REQUIRE_MESSAGE(walked.admit(0, 0), walked.error);
+  REQUIRE_MESSAGE(alone.admit(0, 0), alone.error);
+  REQUIRE(first.lod.mesh.clusters.size() > walked.scene.mesh_cluster_count(slot));
+  // Taken as `record_frame` takes it. No frame is recorded after this: the scenes go.
+  GpuScene::TerrainUpdate a;
+  GpuScene::TerrainUpdate b;
+  walked.scene.terrain_prepare(0, a);
+  alone.scene.terrain_prepare(0, b);
+  for (GpuScene::TerrainUpdate* update : {&a, &b}) {
+    for (gfx::BufferResource& staging : update->retire)
+      gfx::destroy_buffer(gpu.device, staging);
+    update->retire.clear();
+  }
+  CHECK(shared_bytes(a.geometry) == 0);
+  REQUIRE(b.geometry.size() > 0);
+  REQUIRE(a.geometry.size() == b.geometry.size());
+  for (u32 i = 0; i < a.geometry.size(); ++i) {
+    const u32 stream = stream_of(walked.scene, a.geometry[i].dst);
+    CHECK(stream < k_stream_buffers);
+    CHECK(stream == stream_of(alone.scene, b.geometry[i].dst));
+    CHECK(a.geometry[i].region.dst_offset == b.geometry[i].region.dst_offset);
+    CHECK(a.geometry[i].region.size == b.geometry[i].region.size);
+  }
+}
+
+// The picture, with the two meshes' copies out of different buffers both ways round: the retired
+// mesh's from the staging ring and the next one's from a buffer of its own, and the reverse. **A
+// device that carries copies out as they were recorded draws this right without the drop**; the
+// case above is what fails without it on every device, and this one is what a device that does
+// otherwise would show. Rasterized on every tier the renderer runs on, traced where there are
+// cluster acceleration structures, which read two streams the rasterizers do not.
+TEST_CASE("mesh room: a mesh drawn where another came and went between frames is itself") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  struct Restore {
+    ~Restore() { (void)tunables::apply_overrides("renderer.terrain.staging_mib=32"); }
+  } restore;
+  test::TempDir tmp{"engine_renderer_mesh_room_reused"};
+  RenderSettings traced;
+  traced.raster = RasterMode::RayTrace;
+  traced.shadows = ShadowMode::RayTraced;
+  traced.shadow_casters = true;
+  traced.occlusion = false;
+  const u32 one[1] = {0};
+  for (u32 leg = 0; leg < 4; ++leg) {
+    const bool trace = leg >= 2;
+    const bool first_in_ring = leg % 2 == 0;
+    if (trace && !gpu.traces()) {
+      MESSAGE(gpu.device.adapter().name
+              << " has no cluster acceleration structures: the traced half not run");
+      break;
+    }
+    CAPTURE(trace);
+    CAPTURE(first_in_ring);
+    const RenderSettings settings = trace ? traced : plain();
+    REQUIRE(tunables::apply_overrides("renderer.terrain.staging_mib=32"));
+    Rig alone;
+    REQUIRE_MESSAGE(alone.build(gpu.device, describe(tmp, false), settings, true), alone.error);
+    PlacementMeshData first;
+    PlacementMeshData second;
+    const u32 first_grid = first_in_ring ? 3 * k_grid : 4 * k_grid;
+    const u32 second_grid = first_in_ring ? 4 * k_grid : k_grid;
+    REQUIRE_MESSAGE(load_rock(alone, 1, first_grid, first), alone.error);
+    REQUIRE_MESSAGE(load_rock(alone, 0, second_grid, second), alone.error);
+    const u32 slot = alone.scene.mesh_room().first_mesh;
+    REQUIRE_MESSAGE(alone.renderer.admit_mesh(slot, second, &alone.error), alone.error);
+    const u64 second_bytes = alone.scene.mesh_use().staged_bytes;
+    REQUIRE_MESSAGE(alone.renderer.admit_mesh(slot + 1, first, &alone.error), alone.error);
+    const u64 first_bytes = alone.scene.mesh_use().staged_bytes - second_bytes;
+    alone.slot_of_tile[0] = 0;
+    REQUIRE_MESSAGE(alone.hand_over(one), alone.error);
+    CapturedFrame want;
+    REQUIRE_MESSAGE(alone.shoot(want), alone.error);
+
+    // A ring of one MiB, filled by meshes nothing draws until it has room for the first mesh and
+    // not the second after it (the second is the larger), or for the second and not the first (the
+    // fillers are the second itself, so what they leave holds one more).
+    REQUIRE(first_bytes > 0);
+    REQUIRE((first_in_ring ? second_bytes > first_bytes : second_bytes < first_bytes));
+    REQUIRE(tunables::apply_overrides("renderer.terrain.staging_mib=1"));
+    Rig walked;
+    REQUIRE_MESSAGE(walked.build(gpu.device, describe(tmp, false), settings, true), walked.error);
+    const u64 ring = walked.scene.terrain_staging_bytes();
+    REQUIRE(ring == 1024 * 1024);
+    REQUIRE(ring >= first_bytes);
+    const PlacementMeshData& filler = first_in_ring ? first : second;
+    const u64 room_for = first_in_ring ? 2 * first_bytes : first_bytes;
+    u32 fillers = 0;
+    while (ring - walked.scene.mesh_use().staged_bytes >= room_for) {
+      ++fillers;
+      REQUIRE_MESSAGE(walked.renderer.admit_mesh(slot + fillers, filler, &walked.error),
+                      walked.error);
+      REQUIRE(walked.scene.terrain_staging_overflows() == 0);
+    }
+    REQUIRE_MESSAGE(walked.renderer.admit_mesh(slot, first, &walked.error), walked.error);
+    REQUIRE(walked.scene.terrain_staging_overflows() == (first_in_ring ? 0u : 1u));
+    REQUIRE_MESSAGE(walked.renderer.retire_mesh(slot, &walked.error), walked.error);
+    REQUIRE_MESSAGE(walked.renderer.admit_mesh(slot, second, &walked.error), walked.error);
+    REQUIRE(walked.scene.terrain_staging_overflows() == 1u);  // one of the two, whichever way round
+    walked.slot_of_tile[0] = 0;
+    REQUIRE_MESSAGE(walked.hand_over(one), walked.error);
+    CapturedFrame got;
+    REQUIRE_MESSAGE(walked.shoot(got), walked.error);
+    const Difference d = compare(want, alone, got, walked);
+    MESSAGE("came and went (" << first_bytes << " bytes, then " << second_bytes << ", " << fillers
+                              << " fillers): " << d.depth << " depths, " << d.color << " colours, "
+                              << d.ids << " ids over " << d.rock_pixels << " rock pixels");
+    CHECK(d.rock_pixels > 500);
+    CHECK(d.depth == 0);
+    CHECK(d.color == 0);
+    CHECK(d.ids == 0);
+    // The retired mesh in the same place is another picture, so a stale stream would be seen.
+    alone.slot_of_tile[0] = 1;
+    REQUIRE_MESSAGE(alone.hand_over(one), alone.error);
+    CapturedFrame other;
+    REQUIRE_MESSAGE(alone.shoot(other), alone.error);
+    u32 apart = 0;
+    for (u32 p = 0; p < k_width * k_height; ++p)
+      apart += want.depth[p] != other.depth[p] ? 1u : 0u;
+    CHECK(apart > 500);
+  }
 }
 
 TEST_CASE(

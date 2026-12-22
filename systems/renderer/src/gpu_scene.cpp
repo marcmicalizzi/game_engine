@@ -40,6 +40,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <pending_copies.h>
 #include <renderer_log.h>
 
 namespace engine::renderer {
@@ -4620,8 +4621,7 @@ void GpuScene::terrain_chunk_show(u32 level, u32 s, bool on) noexcept {
     // **Turned on, the slot's instance stands at its chunk's corner** (renderer.md, "The ground's
     // tiles are placed at their corners"), written in the same frame as the record that names the
     // chunk's clusters — and flagged, since its UVs are from that corner too, so the material puts
-    // them back in the grid's frame. Turned off, it stays where it was: a slot with no clusters
-    // draws nothing.
+    // them back in the grid's frame. Turned off, it stays where it was and draws nothing.
     if (slot.on) {
       const u32 instance = ring.first_instance + s;
       gfx::set_terrain_corner(instance_table_[instance], slot.corner_x_mm, slot.corner_z_mm);
@@ -4629,9 +4629,9 @@ void GpuScene::terrain_chunk_show(u32 level, u32 s, bool on) noexcept {
       mark_instance_written(instance);
     }
     if (!on && slot.loaded) {
-      // Nothing recorded from the next frame on reads it, and the copy that reuses its ranges is
-      // ordered after the frames in flight that may (the frame imports the geometry as last read
-      // everywhere), so the slot and its arena ranges are free at once.
+      // Free at once: nothing recorded from the next frame on reads it, the copy that reuses it is
+      // ordered after the frames in flight that may, and its own copies still pending go (R441).
+      drop_chunk_copies(pending_geometry_, *this, ring, s);
       give_range(ring.free_vertices, slot.vertices);
       give_range(ring.free_triangles, slot.triangles);
       slot.vertices = slot.triangles = Range{};
