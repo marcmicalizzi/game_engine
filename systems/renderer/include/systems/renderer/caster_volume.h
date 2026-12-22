@@ -38,10 +38,12 @@
 //
 // **Whose bounds** (roadmap R436). The scene's are the sphere of the instances it was loaded with
 // (`update_scene_bounds`), and ground laid round the eye is not among them: a world's tiles, its
-// far levels and what stands on them go wherever the eye does. With the eye farther from the load
-// than the load's radius and the sun on the side away from it, the far side of the scene's bounds
-// is behind the frustum and the sweep has no length. `bounds_about_eye` is the bounds that hold
-// both, for a scene that says how far such ground is drawn (`renderer.shadow.sweep_ground`, off).
+// far levels and what stands on them go wherever the eye does. Past a view turned from the sun the
+// sweep is `dot(L, centre) + radius` long, so it shortens as the eye leaves the load towards the
+// sun and has no length once that is negative. `bounds_about_eye` is the bounds that hold both, for
+// a scene that says how far such ground is drawn (`renderer.shadow.sweep_ground`, off). They close
+// the frustum farther out as well, so `h` past its farthest corner then cuts little; the caster
+// horizon (`gfx::CullParams::caster_horizon`) is the limit by distance from the eye.
 //
 // **A point light's volume** is the convex hull of the frustum and the light's position: kept
 // planes are those with the light inside, a silhouette edge's plane goes through the light, and

@@ -29,7 +29,6 @@
 #include <systems/renderer/page_source.h>
 #include <systems/renderer/rt_capacity.h>
 #include <systems/renderer/terrain_materials.h>
-#include <systems/renderer/terrain_tiles.h>  // R436: swept_ground_m
 #include <systems/renderer/water_reach.h>
 #include <systems/renderer/water_reflect.h>  // R273: the relief's stand-in
 #include <systems/renderer/water_refract.h>
@@ -7306,7 +7305,6 @@ void GpuScene::destroy() noexcept {
   free_mesh_materials_.clear();
   mesh_descs_.clear();
   rings_ = nullptr;
-  sweep_ground_m_ = 0.0f;
   scene_vertex_count_ = scene_triangle_count_ = vertex_capacity_ = triangle_capacity_ = 0;
   terrain_ring_bytes_ = terrain_chunk_uploads_ = terrain_chunk_upload_bytes_ = 0;
   gfx::destroy_buffer(device, deform_normals);

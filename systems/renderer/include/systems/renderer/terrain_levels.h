@@ -99,6 +99,17 @@ struct TerrainRingLayout {
   bool operator==(const TerrainRingLayout&) const = default;
 };
 
+struct WorldDesc;
+class TerrainLevelSet;
+
+// **How far the sun's sweep must reach for the ground that is drawn** (R436; caster_volume.h,
+// "Whose bounds"), metres from the eye, decided once when a GPU scene is made: `levels`' own extent
+// (null: the scene draws none), and for a scene whose instances come and go the extent of the rings
+// its tail stands on, whichever is larger. 0 — the scene's bounds alone — with
+// `renderer.shadow.sweep_ground` off, and for a scene with neither. In terrain_tiles.cpp.
+f32 swept_ground_m(const TerrainLevelSet* levels, bool streamed_tail,
+                   const WorldDesc& world) noexcept;
+
 class TerrainLevelSet {
  public:
   virtual ~TerrainLevelSet();

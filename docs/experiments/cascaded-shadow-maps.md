@@ -148,6 +148,36 @@ The frame's median, p95 and p99 over the path's 2,401 frames; the rows and the c
 
 **What it does not decide:** point and spot lights under maps (none cast a mapped shadow); cascade blending; caching the maps across frames; a tighter caster volume than a cascade's sphere and box; and the filter's cost on Pascal. Each is a follow-up with a number attached.
 
+## The sun's sweep and the ground drawn round the eye
+
+Roadmap R436, 2026-12-22. **Read from the code and worked out by arithmetic; nothing here was built, run or measured.** It is on this page because the maps and the rays take one volume.
+
+**The bounds are the load's.** `update_scene_bounds` takes a sphere over the instances a scene was loaded with, once. A world's tiles, its far levels and a streamed tail are placed round the eye afterwards and never widen it. The caster volume (`caster_volume.h`) reads that sphere twice: it closes the frustum at the depth `|c| + R` (c the sphere's centre from the eye, R its radius), and it caps the sweep towards the light L at `max(L·c + R, H)`, where H is the frustum's highest corner along L.
+
+**What is lost, and when.** In a view turned from the sun H is about zero, so the sweep past the view is `L·c + R` long:
+
+- by the load it is about R, and nothing that is drawn is missed;
+- as the eye leaves the load towards the sun it shortens, so an eye still inside the bounds and near their edge already loses what stands farther off than that;
+- once the angle between L and the way out from the load has a cosine over `R / |c|` it has no length. On `desert-endless`'s last key, 9,270 m from a load about 4,344 m in radius, that is any sun within 62 degrees of the way out, its height included;
+- with the sun over the load `L·c + R` is long and nothing is lost, which is how a flight can miss it;
+- a receiver deeper than `|c| + R` has no sweep wherever the sun is.
+
+Three things hide it. With the bounce on, everything within `renderer.gi.shell_m` (24 m) of the eye is a caster whatever the sun does. A cluster whose sphere crosses the cap still casts. And ground the camera sees casts anyway.
+
+**The maps lose the same casters.** Each cascade also culls against every view's volume (R49, on by default), fit to the same bounds and widened by a few texels, so what the rays lose the maps do. Scenes with water keep the cascade's whole box, whose depth towards the light is at least its own radius. Far from the load the fit has two faults of its own: its first slice starts at the load's near side, so near sand is read at that slice's texel (about 6.6 m at the key above), and a last cascade that is the load's sphere leaves ground outside it with no map.
+
+**What the switch changes.** `renderer.shadow.sweep_ground` puts the sphere about the eye, its radius the larger of `|c| + R` and the drawn ground's reach. It holds the old sphere, so no caster is lost. The reach is `terrain_extent_m`: the last far level's corner with its centre as far off as its window allows, or the outermost ring past its hysteresis; 214 km for `desert-endless`. For a streamed tail with no drawn tiles it is its world's rings. Heights are not in it.
+
+- **The sweep is bounded whatever the sun's height.** The cap is a plane across the light at the reach, so a sun on the horizon sweeps as far as the ground is drawn and no farther, and past it there is no ground to cast.
+- **Which ground joins** is the cull's answer: the tiles the frame already tests, at the picture's LOD. Those kept go on through the cut, the deformed pool and the chain like any caster, and the chain's capacity grows towards its budget for them as it does for a finer cut.
+- **`shadow_distance` hardly cuts it.** It counts from the frustum's farthest corner along L, and a frustum closed at 214 km with the sun to its side has that corner about 100 km off. `renderer.rt.caster_horizon` with a `shadow_distance` limits the traced casters by distance from the eye.
+- **The cascades' depth runs to the ground's far side.** A cascade's texel and its bias in metres do not follow the depth range, and depth is reversed, with the receivers near zero where a float is finest: a step there is about 2 mm in a cascade 13 km in radius and 0.01 mm in one of 72 m.
+- **The maps still reach only `|c| + R` from the eye**, or `shadow_distance`; the rays shadow what is deeper and the maps do not.
+
+**What it could cost, by arithmetic.** `desert-endless` draws about 12,900 ring tiles and 3,700 far ones. With a low sun behind a view 84 degrees wide the swept region is most of the disc less the view, about three quarters of them. At one cluster a tile, 18.6 ns a structure (two runs' cluster builds, 1.85 and 0.95 ms, over the structures between them, [the chain's walk](rt-chain-walk-2026-11-12.md)) and 6,280 bytes a cluster ([the pair accounting](rt-pair-accounting-2026-10-26.md)) that is 0.23 ms and 75 MiB; near tiles hold more than one, and a surround keeps a run of casters for each view. Only a flight says.
+
+**What holds it.** Without a card: `caster volume: the bounds about the eye lose nothing the scene's bounds held`, `caster volume: an eye far from the load's bounds still sweeps towards the light`, `renderer: the cascades hold the ground laid round an eye far from the scene's bounds` and `world tiles: the ground's extent holds every tile drawn, and is the sweep's reach`. On a card: `terrain shadows: a world's dunes behind an eye far from the load cast into the view` holds the traced picture with the switch on to the one the same dunes give with the load's bounds round the eye, requires that ground outside the view shades some of it, and **records** the switch off beside it, which will confirm the loss or refute it.
+
 ## Caveats
 
 - One path, one sun direction, one scene scale, and seven samples. The Khronos rig's sun is fixed and the ground flat, so steep terrain under a low sun is covered only by the flythrough's pictures, which were not compared against rays here.

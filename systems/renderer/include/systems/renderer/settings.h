@@ -268,8 +268,8 @@ struct RenderSettings {
   // **The caster horizon** (docs/subsystems/renderer.md, "Shadows"; R94): with traced shadows, a
   // shadow caster — a cluster the cone test or the frustum kept out of the picture — farther from
   // the eye than `shadow_distance` is not built, and is counted (`Stats::horizon_casters`), the
-  // cascades' rule for the rays. Without a `shadow_distance` the horizon is the far side of the
-  // scene's bounds, which no caster passes. Off (and the `renderer.rt.caster_horizon` tunable
+  // cascades' rule for the rays. Without a `shadow_distance` it is not resolved on, and the
+  // volumes alone bound the casters. Off (and the `renderer.rt.caster_horizon` tunable
   // false) keeps every caster the volumes reach — except under the hybrid, whose rays' casters
   // always end at `shadow_ray_distance_m + shadow_ray_band_m`
   // (`ResolvedSettings::caster_horizon_m`).

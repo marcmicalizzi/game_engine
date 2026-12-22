@@ -150,13 +150,6 @@ f64 terrain_far_reach_m(const TerrainTilesDesc& desc) noexcept;
 // the last far level's corner with its centre as far off as it can be, or the outermost ring's
 // reach past its hysteresis. Metres; 0 with no ring. Along the ground: heights are not in it.
 f64 terrain_extent_m(const TerrainTilesDesc& desc) noexcept;
-// **How far the sun's sweep must reach for the ground that is drawn** (R436; caster_volume.h,
-// "Whose bounds"), metres from the eye, decided once when a GPU scene is made: `levels`' own extent
-// (null: the scene draws none), and for a scene whose instances come and go the extent of the world
-// its tail stands on, whichever is larger. 0 — the scene's bounds alone — with
-// `renderer.shadow.sweep_ground` off, and for a scene with neither.
-f32 swept_ground_m(const TerrainLevelSet* levels, bool streamed_tail,
-                   const WorldDesc& world) noexcept;
 
 // **The ring's first-fill rule**: every tile whose centre is within the outermost radius of the
 // camera on the ground, in the first ring whose radius its centre's distance is within, in tile

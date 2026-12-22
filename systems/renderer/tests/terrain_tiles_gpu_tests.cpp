@@ -1838,18 +1838,22 @@ struct RestoreSweepGround {
 // **The dunes behind an eye far from the load** (R436; renderer.md, "Ray-traced"). The scene's grid
 // spans 64 m and the eye stands a kilometre from it towards the sun, 9 degrees up, looking back:
 // terrain_shadow_tests.cpp's picture, on tiles laid round the eye instead of a grid the scene
-// loaded. Three arms, everything else alike:
+// loaded. Four arms, everything else alike:
 //
 //   - **on**: the switch on;
 //   - **here**: the switch off and the scene's own sphere put round the eye, so its bounds hold the
 //     dunes: what the sweep of 2026-10 was written for;
+//   - **none**: the switch on and no caster kept outside the frustum: the witness that the dunes
+//     behind the eye shade sand in view at all;
 //   - **off**: the switch off, as the engine ships.
 //
 // **On must be here, byte for byte and caster for caster**: the switch gives a far eye what an eye
-// by the load always had. **Off is recorded and not checked**: whether the default loses these
-// shadows is a reading of the code that no run had confirmed when this was written (2026-12-22).
-// Fewer casters and less black sand off than on confirms it; the same counts refute it, and then
-// the row's reason is gone and this comment is to say so.
+// by the load always had. **On must shade sand that none lights.** **Off is recorded and not
+// checked**: whether the default loses these shadows is a reading of the code that no run had
+// confirmed when this was written (2026-12-22). Sand black on and lit off confirms it; the same
+// counts refute it, and then the row's reason is gone and this comment is to say so. Casters fewer
+// and the picture the same is neither: a cluster that crosses the cap still casts, and the dunes
+// past it may be too low to reach the view, so try a lower sun.
 TEST_CASE("terrain shadows: a world's dunes behind an eye far from the load cast into the view") {
   Gpu gpu;
   if (!gpu.ok) {
@@ -1894,7 +1898,8 @@ TEST_CASE("terrain shadows: a world's dunes behind an eye far from the load cast
     u32 black = 0;
     u32 sand = 0;
   };
-  const auto draw = [&](bool sweep, bool here, Arm& arm) {
+  const auto draw = [&](bool sweep, bool here, bool off_frustum, Arm& arm) {
+    settings.off_frustum_casters = off_frustum;
     RestoreSweepGround restore;
     REQUIRE(tunables::apply_overrides(sweep ? "renderer.shadow.sweep_ground=1"
                                             : "renderer.shadow.sweep_ground=0"));
@@ -1918,30 +1923,44 @@ TEST_CASE("terrain shadows: a world's dunes behind an eye far from the load cast
       arm.black += arm.shot.color[u64{p} * 4] == 0 ? 1u : 0u;
     }
   };
-  Arm on, here, off;
-  draw(true, false, on);
-  draw(false, true, here);
-  draw(false, false, off);
+  Arm on, at_load, none, off;
+  draw(true, false, true, on);
+  draw(false, true, true, at_load);
+  draw(true, false, false, none);
+  draw(false, false, true, off);
   const auto differ = [](const Vector<u8>& a, const Vector<u8>& b) {
     u32 n = a.size() == b.size() ? 0u : ~0u;
     for (u32 i = 0; n != ~0u && i < a.size(); ++i)
       n += a[i] != b[i] ? 1u : 0u;
     return n;
   };
+  // Sand black in `a` and lit in `b`: what the casters only `a` has shade.
+  const auto shaded_only_in = [](const Arm& a, const Arm& b) {
+    u32 n = 0;
+    for (u32 p = 0; p < k_width * k_height; ++p) {
+      if (a.shot.ids[u64{p} * k_id_words] == k_no_id) continue;
+      n += a.shot.color[u64{p} * 4] == 0 && b.shot.color[u64{p} * 4] == 255 ? 1u : 0u;
+    }
+    return n;
+  };
+  const u32 from_behind = shaded_only_in(on, none);
   MESSAGE("the sun 9 degrees up behind an eye a kilometre from the load, casters / black sand of "
           << on.sand << " pixels: on " << on.casters << " / " << on.black << " (swept "
-          << on.reach_m << " m), the load here " << here.casters << " / " << here.black
-          << ", off (recorded, not checked) " << off.casters << " / " << off.black << "; "
-          << differ(on.shot.color, off.shot.color) << " colour bytes differ between on and off");
+          << on.reach_m << " m), the load here " << at_load.casters << " / " << at_load.black
+          << ", no caster outside the view " << none.casters << " / " << none.black << " ("
+          << from_behind << " pixels shaded from outside it); off (recorded, not checked) "
+          << off.casters << " / " << off.black << ", " << shaded_only_in(on, off)
+          << " pixels lit that are shaded with the switch on");
   CHECK(on.reach_m == static_cast<f32>(terrain_extent_m(t)));
-  CHECK(here.reach_m == 0.0f);
+  CHECK(at_load.reach_m == 0.0f);
   CHECK(off.reach_m == 0.0f);
   REQUIRE(on.sand > 1000u);
   CHECK(on.overflow == 0u);
-  CHECK(on.casters == here.casters);
-  CHECK(differ(on.shot.color, here.shot.color) == 0u);
+  CHECK(on.casters == at_load.casters);
+  CHECK(differ(on.shot.color, at_load.shot.color) == 0u);
+  // The witness: ground outside the view is kept, and shades sand in it.
+  CHECK(on.casters > none.casters);
+  CHECK(from_behind > 0u);
   // The switch adds casters and takes none.
   CHECK(on.casters >= off.casters);
-  // R436_PIN_OWED: how many black pixels of sand the dunes behind the eye give. No run has said.
-  CHECK(on.black > 0u);
 }
