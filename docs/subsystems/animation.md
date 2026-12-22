@@ -216,12 +216,11 @@ frame.instance_joints = {runs.data(), runs.size()};
 
 ## Through the protocol
 
-engine-host plays clips in a session's running world for a client (roadmap S36, 2026-12-22): `animation.library` lists the skeletons and clips the world can play, `animation.attach` gives an entity a skeleton and may load the glTF or GLB file it comes from, `animation.play` cuts or cross-fades to a clip ([protocol](protocol.md#animationlibrary-animationattach-animationplay) has the fields and the refusals). They are `apps/engine_host/animation_methods.cpp` over the `Id128` surface above and nothing else, because this module knows no protocol; two reads were added for them, `holds(id)` and `skeleton(id, out)`, so a host can say why a call cannot be done before it changes anything.
+engine-host plays clips in a session's running world for a client (roadmap S36, 2026-12-22; [the calls](protocol.md#animationlibrary-animationattach-animationplay)) over the `Id128` surface above: this module knows no protocol. Two reads were added for it, `holds(id)` and `skeleton(id, out)`, so a host can say why a call cannot be done before it changes anything.
 
-- **What a client plays is runtime state.** The library and the players live as long as the world does. Nothing goes to the document, a save, the event log or `session.state_hash`, so a rig that must be there next time is attached again; a mapping from a record to a clip is what would make it content, and no type declares one.
-- **An entity is attached once.** `AnimationSystem::attach` over an attached entity takes a second pose slot and forgets the first, so the host refuses it and names the skeleton the entity rides. An entity the materializer lets go of gives its slot back through `hooks()`, and is attached again when it returns.
-- **A name is never taken over.** `Library` replaces an asset of the same name in place, under whatever rides it; the host reads a file into a library of its own first and refuses one whose names are held by other content.
-- **An entity a graph drives is refused**: its clip is the graph's to choose.
+- **What a client plays is runtime state.** Nothing goes to the document, a save, the event log or `session.state_hash`; a rig that must be there next time is attached again.
+- **An entity is attached once.** `attach` over an attached entity takes a second pose slot and forgets the first, so the host refuses it. One the materializer lets go of gives its slot back, and is attached again when it returns.
+- **A name is never taken over.** `Library` replaces an asset of the same name in place, under whatever rides it, so the host refuses a file whose names other content holds.
 
 ## The app-side LOD glue: what the camera decides
 

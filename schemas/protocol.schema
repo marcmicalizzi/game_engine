@@ -2029,12 +2029,7 @@ struct AnimationClipInfo @version(1) {
   duration: f32 = 0
 }
 
-/// Parameters of `animation.library`.
-struct AnimationLibraryParams @version(1) {
-  session: string
-}
-
-/// Result of `animation.library`; empty for a session with no running world, or with nothing
+/// Result of `animation.library` (its parameters are a `SessionRef`); empty for a session with no running world, or with nothing
 /// loaded.
 struct AnimationLibraryResult @version(1) {
   skeletons: AnimationSkeletonInfo[]

@@ -266,7 +266,7 @@ bool load_source(protocol::Context& ctx, const protocol::AnimationAttachParams& 
 
 // ---- the methods -------------------------------------------------------------------------------
 
-bool animation_library(protocol::Context& ctx, const protocol::AnimationLibraryParams& params,
+bool animation_library(protocol::Context& ctx, const protocol::SessionRef& params,
                        protocol::AnimationLibraryResult& out, protocol::RpcError& error) {
   if (ctx.sessions->require(params.session, error) == nullptr) return false;
   const WorldAnimation* world = animation_of(ctx, params.session);
@@ -468,7 +468,7 @@ bool not_built(protocol::Context& ctx, const P& params, R&, protocol::RpcError& 
 }
 
 constexpr auto animation_library =
-    &not_built<protocol::AnimationLibraryParams, protocol::AnimationLibraryResult>;
+    &not_built<protocol::SessionRef, protocol::AnimationLibraryResult>;
 constexpr auto animation_attach =
     &not_built<protocol::AnimationAttachParams, protocol::AnimationAttachResult>;
 constexpr auto animation_play =
@@ -480,8 +480,7 @@ constexpr auto animation_play =
 
 void add_animation_methods(protocol::Dispatcher& d) {
   d.add(protocol::read_only(
-      protocol::method<protocol::AnimationLibraryParams, protocol::AnimationLibraryResult,
-                       animation_library>(
+      protocol::method<protocol::SessionRef, protocol::AnimationLibraryResult, animation_library>(
           "animation.library",
           "The skeletons and clips the session's running world can play: names, ids, joints, "
           "durations and which skeleton a clip moves. Empty until animation.attach loads a file. "

@@ -220,8 +220,9 @@ TEST_CASE("protocol: a host's observer is told of a client's commits and steps, 
     std::vector<std::string> told;
     static void committed(void* context, const Session& session, std::string_view action,
                           u32 index) {
-      // After the save, so the journal already holds the patch the index names.
-      REQUIRE(index < session.document().journal().size());
+      // After the save, so the journal already holds the patch the index names. A CHECK: a REQUIRE
+      // would throw through the session, which is built without exceptions.
+      CHECK(index < session.document().journal().size());
       static_cast<Seen*>(context)->told.push_back(session.id() + " " + std::string(action) + " " +
                                                   std::to_string(index));
     }

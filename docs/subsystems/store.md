@@ -112,13 +112,17 @@ A client's edit to a document whose world is running is an input to that world: 
 | Field | Value |
 |---|---|
 | `type` | `schema::stable_type_id("engine.doc.AgentEdit")` |
-| `origin` | `Agent`: any client of the protocol, a person's editor or script included; who it was is `actor` in the payload |
+| `origin` | `Agent`: any client of the protocol, a person's editor or script included. The payload's `actor` is who made the patch; who undid or redid it is recorded nowhere |
 | `sim_tick` | the next tick to run, the first that sees the edit |
 | `game_time_us` | the game time after the last tick that ran |
 | `tile` | the recorded door's, which no world reaches ([world](world.md#the-door-in-the-store)): the rows are door entries, delivered between two ticks, in the order the host took them |
 | `payload` | the door's delivery byte, then the canonical JSON of an `engine.doc.AgentEdit` (`schemas/doc.schema`): `action` (`commit`, `undo`, `redo`), the journal's `patch`, the `layer`, the attribution's actor, role, task and rationale, and the `commands` in the order they were applied |
 
-**The commands are in the row, not only the patch's index**, because the journal forgets: an edit after an undo drops the undone patches and uses their indices again, while the world did run with them. **What the row never holds**: the wall clock, which would give two runs with the same edits two logs and two hashes, and the connection or the credential a call came on. The commands and the attribution are what `journal.jsonl` already keeps in the same directory, and are read under the same rule: `session.events` says that an edit was logged, when and how large, `store.query` reads the payload, and both are reads every role may make, as `doc.journal` is.
+**The commands are in the row, not only the patch's index**, because the journal forgets: an edit after an undo drops the undone patches and uses their indices again, while the world did run with them. **What the row never holds**: the wall clock, which would give two runs with the same edits two logs and two hashes, and the connection or the credential a call came on.
+
+**The log keeps what the journal drops.** A command is stored whole, its values included, as `journal.jsonl` in the same directory stores it; but an edit undone and then edited over leaves the journal and stays in the log. `session.events` says that an edit was logged, when and how large, and `store.query` reads the payload; both are reads every role may make, as `doc.journal` is. So with the switch on, a value written by mistake can still be read by every client after an undo and another edit have taken it out of the journal.
+
+**It is a replay's input, not an audit**: the switch is a tunable, which any role with `tunables.set` may turn. A save made with it on copies the rows and does not name `AgentEdit`'s version in its manifest yet.
 
 **What is not logged**: an edit made before the session has a world, which is part of the document the world starts from; the world's own write-back, which is `Deterministic` above; a commit whose save failed, which the call reports; and a layer added, partitioned or made the edit layer, which is no command. An append that fails is a warning and the edit stands.
 
