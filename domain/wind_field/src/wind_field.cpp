@@ -1,3 +1,6 @@
+#include "multigrid.h"
+
+#include <core/base/assert.h>
 #include <core/math/deterministic.h>
 #include <domain/wind_field/wind_field.h>
 
@@ -397,6 +400,16 @@ f64 max_divergence(const BlockField& f) noexcept {
   return worst;
 }
 
+u64 build_bytes(u32 nx, u32 ny, u32 nz, bool by_multigrid) noexcept {
+  const u64 cells = u64{nx} * ny * nz;
+  const u64 faces = (u64{nx} + 1u) * ny * nz + u64{nx} * (u64{ny} + 1u) * nz +
+                    u64{nx} * ny * (u64{nz} + 1u);
+  const u64 field = (faces + cells) * sizeof(f64) + cells * sizeof(u8);  // and the gusts, solid
+  if (by_multigrid) return field + multigrid::solve_bytes(nx, ny, nz);
+  // λ, div0 and the open faces a cell, and the column solve's two planes of doubles.
+  return field + cells * (2u * sizeof(f64) + sizeof(u8)) + u64{nx} * ny * 2u * sizeof(f64);
+}
+
 bool build_block_field(const BlockDesc& desc, BlockField& f, std::string* error) {
   f = BlockField{};
   auto refuse = [error](const char* why) {
@@ -421,6 +434,9 @@ bool build_block_field(const BlockDesc& desc, BlockField& f, std::string* error)
     const u64 cells = nx * ny * nz;
     const u64 shortest = nx < ny ? (nx < nz ? nx : nz) : (ny < nz ? ny : nz);
     if (cells + cells / shortest > limit) return refuse("the grid's arrays pass 2^32 entries");
+    // A multigrid's arrays have an empty cell round the plan and an empty layer over the top.
+    if (desc.multigrid && !multigrid::layout_fits(desc.nx, desc.ny, desc.nz))
+      return refuse("the grid's arrays pass 2^32 entries");
   }
   const u32 box_count = desc.boxes != nullptr ? desc.box_count : 0;
   const auto zones_start = std::chrono::steady_clock::now();
@@ -570,21 +586,63 @@ bool build_block_field(const BlockDesc& desc, BlockField& f, std::string* error)
   // fixed order and no threads, so the bytes depend on nothing but the desc.
   const f64 cx = desc.alpha_h * desc.alpha_h / (h * h);
   const f64 cy = desc.alpha_v * desc.alpha_v / (hy * hy);
-  f.omega = desc.sor_omega > 0.0 ? desc.sor_omega : fitted_omega(f.nx, f.ny, f.nz, cx, cy);
+  // The solve's arrays, cell for cell the field's for the line solve and padded for the multigrid
+  // (src/multigrid.h, `Layout`): `slot` is where a cell is in them.
+  multigrid::Layout grid;
+  if (desc.multigrid) {
+    grid = multigrid::layout_of(f.nx, f.ny, f.nz);
+  } else {
+    grid.row = f.nx;
+    grid.plane = f.nx * f.ny;
+    grid.entries = static_cast<u32>(cells);
+  }
+  const auto slot = [&grid](u32 i, u32 j, u32 k) {
+    return grid.origin + k * grid.plane + j * grid.row + i;
+  };
   Vector<f64> lambda;
-  lambda.resize(static_cast<u32>(cells), 0.0);
+  lambda.resize(grid.entries, 0.0);
   Vector<f64> div0;
-  div0.resize(static_cast<u32>(cells), 0.0);
+  div0.resize(grid.entries, 0.0);
   Vector<u8> faces;
-  faces.resize(static_cast<u32>(cells), u8{0});
+  faces.resize(grid.entries, u8{0});
   for (u32 k = 0; k < f.nz; ++k)
     for (u32 j = 0; j < f.ny; ++j)
       for (u32 i = 0; i < f.nx; ++i) {
-        const u32 c = cell_index(f, i, j, k);
-        if (f.solid[c]) continue;
-        div0[static_cast<u32>(c)] = cell_divergence(f, i, j, k);
-        faces[static_cast<u32>(c)] = open_faces(f, i, j, k);
+        if (f.solid[cell_index(f, i, j, k)]) continue;
+        const u32 c = slot(i, j, k);
+        div0[c] = cell_divergence(f, i, j, k);
+        faces[c] = open_faces(f, i, j, k);
+        // The multigrid reads all four neighbours across and trusts a closed side's to be 0.
+        ENGINE_ASSERT(!desc.multigrid ||
+                          (((faces[c] & 1u) || f.solid[cell_index(f, i - 1, j, k)]) &&
+                           ((faces[c] & 2u) || f.solid[cell_index(f, i + 1, j, k)]) &&
+                           ((faces[c] & 16u) || f.solid[cell_index(f, i, j, k - 1)]) &&
+                           ((faces[c] & 32u) || f.solid[cell_index(f, i, j, k + 1)])),
+                      "wind_field: a closed side of a fluid cell has a solid cell behind it");
       }
+  u32 iteration = 0;
+  // **By multigrid** (W298; wind_field.md, "The solve by multigrid"; src/multigrid.cpp): the same
+  // system to the same tolerance, the line relaxation below then given no sweep to do.
+  if (desc.multigrid) {
+    const multigrid::System system{grid,         cx,          cy,           h,
+                                   faces.data(), div0.data(), lambda.data()};
+    const multigrid::Limits limits{desc.tolerance, desc.max_iterations, desc.stop,
+                                   desc.stop_context};
+    const multigrid::Outcome solved = multigrid::solve(system, limits);
+    iteration = solved.sweeps;
+    f.iterations = solved.sweeps;
+    f.cycles = solved.cycles;
+    f.cell_sweeps = solved.cell_sweeps;
+    f.cycle_factor = solved.last_factor;
+    f.omega = 1.0;
+    if (solved.end == multigrid::End::stopped) return refuse("the build was stopped");
+    // Refused and never solved again by the other solver: a tile whose solve diverged is a fault to
+    // be seen, not a field to be handed on.
+    if (solved.end == multigrid::End::diverged) return refuse("the multigrid solve diverged");
+  } else {
+    f.omega = desc.sor_omega > 0.0 ? desc.sor_omega : fitted_omega(f.nx, f.ny, f.nz, cx, cy);
+  }
+  const u32 line_sweeps = desc.multigrid ? 0u : desc.max_iterations;
   auto neighbours = [&](u32 i, u32 j, u32 k, u8 m, f64& sum, f64& weight) {
     sum = 0.0;
     weight = 0.0;
@@ -618,12 +676,11 @@ bool build_block_field(const BlockDesc& desc, BlockField& f, std::string* error)
   // way back down, the column's solution). Two planes of doubles, never a cell's worth of memory.
   const u32 plane = f.nx * f.ny;
   Vector<f64> pivot;
-  pivot.resize(plane, 0.0);
+  pivot.resize(desc.multigrid ? 0u : plane, 0.0);
   Vector<f64> carry;
-  carry.resize(plane, 0.0);
+  carry.resize(desc.multigrid ? 0u : plane, 0.0);
   const f64 omega = f.omega;
-  u32 iteration = 0;
-  for (; iteration < desc.max_iterations; ++iteration) {
+  for (; iteration < line_sweeps; ++iteration) {
     // A stop asked (W271): a city tile's sector is up to max_iterations sweeps of millions of
     // cells, so the owner's release is answered here, before each sweep, and not after the tile.
     if (desc.stop != nullptr && desc.stop(desc.stop_context)) {
@@ -716,12 +773,12 @@ bool build_block_field(const BlockDesc& desc, BlockField& f, std::string* error)
     }
   }
   f.iterations = iteration;
+  if (!desc.multigrid) f.cell_sweeps = cells * iteration;
 
   // The faces moved by the gradient of λ (zero beyond the open sides); fixed faces keep zero.
   auto lam = [&](i64 i, i64 j, i64 k) -> f64 {
     if (i < 0 || j < 0 || k < 0 || i >= i64{f.nx} || j >= i64{f.ny} || k >= i64{f.nz}) return 0.0;
-    return lambda[static_cast<u32>(
-        cell_index(f, static_cast<u32>(i), static_cast<u32>(j), static_cast<u32>(k)))];
+    return lambda[slot(static_cast<u32>(i), static_cast<u32>(j), static_cast<u32>(k))];
   };
   auto solid_at = [&](i64 i, i64 j, i64 k) -> bool {
     if (j < 0) return true;  // the ground

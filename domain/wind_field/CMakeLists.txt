@@ -10,10 +10,11 @@
 
 engine_module(NAME wind_field LAYER domain OPTIONAL WHOLE_ARCHIVE GENERATOR wind:field
   DEPS base containers math gfx
-  SOURCES src/wind_field.cpp src/tile_builder.cpp)
+  SOURCES src/wind_field.cpp src/multigrid.cpp src/tile_builder.cpp)
 
 engine_module_tests(NAME wind_field
-  SOURCES tests/wind_field_tests.cpp tests/tile_builder_tests.cpp tests/size_table.cpp)
+  SOURCES tests/wind_field_tests.cpp tests/multigrid_tests.cpp tests/tile_builder_tests.cpp
+          tests/size_table.cpp)
 
 # The build of one direction over a city block, and the terrain's shelter index over a km².
 engine_module_bench(NAME wind_field

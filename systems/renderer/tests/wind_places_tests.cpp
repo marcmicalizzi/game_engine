@@ -488,19 +488,21 @@ namespace {
 // msvc-debug, past a suite's case.
 // `1` builds both tiles, `outskirts` or `core` the one (W271: one tile a CTest run, each under its
 // own bound); anything else, none.
-char city_build_asked() {
+char first_letter_of(const char* variable) {
 #if defined(_WIN32)
   char* v = nullptr;
   std::size_t size = 0;
-  const char asked =
-      _dupenv_s(&v, &size, "ENGINE_WIND_CITY_BUILD") == 0 && v != nullptr ? v[0] : '\0';
+  const char asked = _dupenv_s(&v, &size, variable) == 0 && v != nullptr ? v[0] : '\0';
   std::free(v);
   return asked;
 #else
-  const char* v = std::getenv("ENGINE_WIND_CITY_BUILD");
+  const char* v = std::getenv(variable);
   return v != nullptr ? v[0] : '\0';
 #endif
 }
+char city_build_asked() { return first_letter_of("ENGINE_WIND_CITY_BUILD"); }
+// ENGINE_WIND_CITY_SOLVE=multigrid builds the same tiles by the other solve (W298).
+bool city_by_multigrid() { return first_letter_of("ENGINE_WIND_CITY_SOLVE") == 'm'; }
 bool city_build_on() {
   const char asked = city_build_asked();
   return asked == '1' || asked == 'o' || asked == 'c' || asked == 's';
@@ -508,10 +510,11 @@ bool city_build_on() {
 // Each sector's line as it ends (W277), flushed, so a run its bound ends says how far it got.
 void print_city_sector(const void*, u32 sector, const gfx::WindFieldBuildReport& r) {
   std::printf(
-      "wind city:   sector %2u: %llu cells, %u sweeps, %.1f s (zones %.1f s), divergence "
-      "left %.3g\n",
+      "wind city:   sector %2u: %llu cells, %u sweeps, %u cycles, %.1f s (zones %.1f s), "
+      "divergence left %.3g\n",
       sector, static_cast<unsigned long long>(r.sector_cells[sector]), r.sector_sweeps[sector],
-      r.sector_seconds[sector], r.sector_zone_seconds[sector], r.sector_divergence[sector]);
+      r.sector_cycles[sector], r.sector_seconds[sector], r.sector_zone_seconds[sector],
+      r.sector_divergence[sector]);
   std::fflush(stdout);
 }
 
@@ -549,11 +552,13 @@ TEST_CASE("wind places: a city tile's build, outskirts and core (long form)" *
       d.layers_m = std::span<const f64>(opt_in.layers_m.data(), opt_in.layers_m.size());
       d.z0_m = 1.0;
       d.sector_done = &print_city_sector;
+      d.multigrid = city_by_multigrid();
       if (w == 2) d.nx = d.nz = 16;
       std::printf(
-          "wind city: the tile from (%lld, %lld) m starts, %llu cells in its largest sector "
+          "wind city: the tile from (%lld, %lld) m starts by %s, %llu cells in its largest sector "
           "grid\n",
           static_cast<long long>(at[0] / 1000), static_cast<long long>(at[1] / 1000),
+          d.multigrid ? "multigrid" : "line",
           static_cast<unsigned long long>(builder->sector_cells(d)));
       std::fflush(stdout);
       gfx::WindFieldTile tile;
@@ -568,9 +573,10 @@ TEST_CASE("wind places: a city tile's build, outskirts and core (long form)" *
               report.zone_places, " places, ", d.boxes.size(), " boxes in the scene");
       std::printf(
           "wind city: the tile from (%lld, %lld) m is built, %.1f s, %u sweeps at most, "
-          "%u sectors at the sweep ceiling, %llu bytes kept\n",
+          "%u sectors at the sweep ceiling, %llu cells relaxed, %llu bytes kept\n",
           static_cast<long long>(at[0] / 1000), static_cast<long long>(at[1] / 1000),
           report.seconds, report.sweeps_max, report.capped,
+          static_cast<unsigned long long>(report.cell_sweeps),
           static_cast<unsigned long long>(tile.bytes()));
       std::fflush(stdout);
       CHECK(report.cells_solved > 0u);
@@ -1310,6 +1316,17 @@ bool sized_build(const gfx::WindFieldBuildDesc& d, gfx::WindFieldTile& out,
 const bool k_sized_registered =
     gfx::add_wind_field_builder(gfx::WindFieldBuilder{"sized", &sized_build, &sized_cells});
 
+// The same, counting the tiles asked for by each solve (W298).
+std::atomic<u32> g_by_multigrid{0};
+std::atomic<u32> g_by_line{0};
+bool solver_build(const gfx::WindFieldBuildDesc& d, gfx::WindFieldTile& out,
+                  gfx::WindFieldBuildReport* report, std::string* error) {
+  (d.multigrid ? g_by_multigrid : g_by_line).fetch_add(1, std::memory_order_relaxed);
+  return sized_build(d, out, report, error);
+}
+const bool k_solver_registered =
+    gfx::add_wind_field_builder(gfx::WindFieldBuilder{"solver", &solver_build, &sized_cells});
+
 #if ENGINE_WIND_PLACES_TESTS_SKY
 // **A builder that sizes as the real one does and counts it** (the load case): its grids are the
 // "field" builder's, every one counted, and its tiles the stand-in's.
@@ -1420,6 +1437,43 @@ TEST_CASE("wind places: the runners are as many as the memory budget holds, a cu
     REQUIRE(places.start(data, four_tiles("small"), &error, config));
     CHECK(places.largest_sector_cells() == gfx::k_wind_field_max_sector_cells);
     CHECK(places.runners() == 2u);
+  }
+}
+
+// **The solve a field is started with reaches every tile, and its budget** (W298; wind_field.md,
+// "What a multigrid holds"): off by default; the runners counted at 60 bytes a cell instead of 52,
+// which the default budget still holds four of on the city fixture's largest grid (507 MiB each)
+// and two of at the build's ceiling (916 MiB). No device, no time.
+TEST_CASE("wind places: a field is built by the solve it was started with, at its bytes a cell") {
+  const u64 mib = u64{1} << 20;
+  const u64 budget = u64{k_wind_runners_budget_mib} * mib;
+  const u64 cycled = k_wind_runner_multigrid_bytes_per_cell;
+  const u64 ceiling = gfx::k_wind_field_max_sector_cells;
+  CHECK(wind_field_runners(64, budget, k_city_sector_cells, cycled) == 4u);
+  CHECK(wind_field_runners(64, budget, ceiling, cycled) == 2u);
+  CHECK(wind_field_runners(64, 16384u * mib, ceiling, cycled) == 17u);  // the line solve's 20
+  CHECK(wind_field_runners(64, 256u * mib, ceiling, cycled) == 1u);
+  CHECK_FALSE(WindPlacesConfig{}.multigrid);
+  CHECK_FALSE(gfx::WindFieldBuildDesc{}.multigrid);
+  REQUIRE(k_solver_registered);
+  const SceneData data = boxes_scene(std::span<const Vec2>(k_four_boxes, 5));
+  for (const bool multigrid : {false, true}) {
+    INFO("by multigrid: ", multigrid);
+    const u32 lines = g_by_line.load(), cycles = g_by_multigrid.load();
+    WindPlaces places;
+    std::string error;
+    WindPlacesConfig config;
+    config.workers = 2;
+    config.memory_bytes = budget;
+    config.multigrid = multigrid;
+    REQUIRE(places.start(data, four_tiles("solver"), &error, config));
+    CHECK(places.runner_peak_bytes() ==
+          k_city_sector_cells * (multigrid ? cycled : k_wind_runner_bytes_per_cell));
+    while (places.tiles_built() < 4u && !places.failed())
+      std::this_thread::yield();
+    CHECK(places.tiles_built() == 4u);
+    CHECK(g_by_line.load() - lines == (multigrid ? 0u : 4u));
+    CHECK(g_by_multigrid.load() - cycles == (multigrid ? 4u : 0u));
   }
 }
 

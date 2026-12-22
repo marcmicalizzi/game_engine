@@ -142,6 +142,13 @@ struct BlockDesc {
   /// uses; a value inside (0, 2) is taken as given, for the cases that measure the sweeps against
   /// ω.
   f64 sor_omega = 0.0;
+  /// **The solve by multigrid** (W298; wind_field.md, "The solve by multigrid"): false, the
+  /// default, is the line relaxation above, to the bit what it was; true solves the same system to
+  /// the same tolerance by V-cycles whose smoother is a red-black column relaxation at ω 1
+  /// (`sor_omega` is not read), so the field differs from the line solve's by what the tolerance
+  /// allows.
+  /// `max_iterations` then bounds the sweeps of the build's own grid.
+  bool multigrid = false;
   bool solve = true;  // false keeps the zones' field, for the cases that compare the two
   /// **The zones binned** (W271; wind_field.md, "What a place's zones look at"): each cell's zones
   /// visit only the boxes whose zones' rectangle in the wind's frame (`k_zone_bin_cells` cells a
@@ -152,7 +159,8 @@ struct BlockDesc {
   /// **A stop** (W271; wind_field.md, "What a load waits for"): null, or a function called with
   /// `stop_context` before each relaxation sweep; when it answers true the build gives up, false
   /// and "the build was stopped", `iterations` the sweeps done. The tile builder passes the
-  /// renderer's flag, so a scene's release waits for one sweep and not for a solve of hours.
+  /// renderer's flag, so a scene's release waits for one sweep and not for a solve of hours. A
+  /// multigrid solve asks before each smoothing of each level: two sweeps and one other pass.
   bool (*stop)(const void* context) = nullptr;
   const void* stop_context = nullptr;
 };
@@ -196,7 +204,14 @@ struct BlockField {
   Vector<f64> w;           // nx * ny * (nz + 1), index (k * ny + j) * nx + i, k to nz
   Vector<f64> turbulence;  // a cell's gust factor over the free wind's, nx * ny * nz
   Vector<u8> solid;        // nx * ny * nz, index (k * ny + j) * nx + i
+  // The sweeps of this grid, whichever solve ran; a multigrid's whole cycles beside them (0 for the
+  // line solve), the cells relaxed over every level (a cycle's two other passes a level, the
+  // residual's and the correction's, are not in it), and the last cycle's own factor, its largest
+  // residual over the one before (W298).
   u32 iterations = 0;
+  u32 cycles = 0;
+  u64 cell_sweeps = 0;
+  f64 cycle_factor = 0.0;
   f64 omega = 0.0;  // the over-relaxation the solve used (fitted unless the desc named one)
   f64 divergence_before = 0.0;  // the zones' field's largest |div| cell / U_ref
   f64 divergence_after = 0.0;
@@ -219,7 +234,15 @@ f64 free_profile(const BlockField& field, f64 y_m) noexcept;
 /// arrays pass the index type (2^32 entries), moduli not over zero, or an over-relaxation neither 0
 /// (fitted) nor inside (0, 2), or a sector past the sixteen. The desc is validated, never asserted:
 /// W215 feeds it a scene's data.
+/// Also false for a stop asked ("the build was stopped") and for a multigrid whose residual was not
+/// a finite number, or was larger at the ceiling on its sweeps than when it was first read ("the
+/// multigrid solve diverged"): `field` then holds no answer.
 bool build_block_field(const BlockDesc& desc, BlockField& field, std::string* error = nullptr);
+
+/// The bytes a build of this grid holds at its peak, counted from its arrays: the field's own and
+/// the solve's (W298; wind_field.md, "What a multigrid holds"). The boxes' bins and a multigrid's
+/// tables for each axis, kilobytes, are not counted. The grid is one `build_block_field` accepts.
+u64 build_bytes(u32 nx, u32 ny, u32 nz, bool by_multigrid) noexcept;
 
 /// The largest |div u| of the field, times a cell over the reference wind.
 f64 max_divergence(const BlockField& field) noexcept;
