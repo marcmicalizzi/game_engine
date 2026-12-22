@@ -5,10 +5,10 @@
   "date": "2026-12-22",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/subsystems/renderer.md": 290,
+    "page:docs/subsystems/renderer.md": 237,
     "page:docs/subsystems/apps.md": -24,
     "page:docs/subsystems/gfx.md": 303,
-    "page:docs/subsystems/water.md": 4076,
+    "page:docs/subsystems/water.md": 4999,
     "page:docs/subsystems/protocol.md": -6,
     "page:docs/ci/what-to-run.md": -42
   }
