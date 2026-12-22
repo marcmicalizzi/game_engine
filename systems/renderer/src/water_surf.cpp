@@ -33,11 +33,11 @@ bool water_material_spectrum(const SceneWater& water, gfx::ResolveMaterial& mate
                             gfx::water_gust_lead_word(lead, 1, 0.0)};
       (void)gfx::set_water_gusts_led(
           material, gfx::water_gust_word(wind, static_cast<f64>(water.gust_intensity), 0u), words);
-      return true;
+    } else {
+      (void)gfx::set_water_gusts(material,
+                                 gfx::water_gust_word(wind, static_cast<f64>(water.gust_intensity),
+                                                      gfx::water_gust_cells(wind)));
     }
-    (void)gfx::set_water_gusts(material,
-                               gfx::water_gust_word(wind, static_cast<f64>(water.gust_intensity),
-                                                    gfx::water_gust_cells(wind)));
   }
   return true;
 }
