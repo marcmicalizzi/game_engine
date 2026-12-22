@@ -212,8 +212,9 @@ TEST_CASE("sward: a far field painted thick to thin fades as the paint does (G27
   MESSAGE("neighbours' contrast along the gradient: the steps ", steps.contrast, ", the pick ",
           pick.contrast, "; the worst strip's miss ", worst);
   // SOURCE-OWED: 0.1 is the crowns' page's bound (sward-crowns-grounding.md, worked there for a
-  // repeat a standing view cannot tell from chance), borrowed; the contrast of neighbouring squares
-  // the eye does not see at the far cards' distance has not been read.
+  // repeat a standing view cannot tell from chance, and no source's number there), borrowed; the
+  // contrast of neighbouring squares the eye does not see at the far cards' distance has not been
+  // read. G272's case holds the inner ring's to 0.08 by the same measure (sward_tests.cpp).
   CHECK(steps.contrast < .1);
   CHECK(pick.contrast > .1);
 }

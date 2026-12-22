@@ -10,6 +10,7 @@ dense tall-fescue family by default, the ground layer, density paint, heightfiel
 PNGs, meshes, height grids or capture outputs belong here. It also writes recipes and provenance.
 `-FarShare centred` (or `moved`, `quartered`, `off`; G275) also cooks each class's far card at its sixteenths and writes
 the entry's `far_share` ([the far card's steps](../../../docs/experiments/grass-sward.md#the-far-cards-steps-g275)).
+`off` still cooks the steps, so the patches' keys move; leave `-FarShare` out for the cook without them.
 
 The fixture has a field, three existing birches at a shaded clearing edge, a slope, a wet pond margin and a trail. Its
 layout is a deliberately small acceptance fixture, not a botanical/ecological simulation. Density

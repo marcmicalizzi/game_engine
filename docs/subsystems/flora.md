@@ -286,10 +286,10 @@ ground is the top view composed over a floor of thatch, moss and soil (G141, "Th
 sward", below), its blades at the blade's roughness 0.7 and the floor between them at the floor's.
 The deliberately
 permissive cut selects the authored card rung; the cook rejects any retained non-card cluster.
+This is a ring policy, **not** a one-pixel error guarantee.
 A recipe's `card_steps` (G275; 0 to 15, 0 none and out of the key) adds that many thinner cards,
 `distance-sNN.clusters`, NN sixteenths of the drawn leaves, nested, over the card's one atlas.
-This is a ring policy, **not** a one-pixel error guarantee. Blades and cards keep
-roughness 0.7. External material overrides are refused for sward to preserve the bake's source.
+Blades and cards keep roughness 0.7. External material overrides are refused for sward to preserve the bake's source.
 Generated files stay outside
 the checkout. The optional `bake_level` depth output leaves existing atlas bytes unchanged.
 

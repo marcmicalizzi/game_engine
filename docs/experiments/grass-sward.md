@@ -1307,10 +1307,25 @@ a variant (15 + 7 + 5 + 3), so 240 meshes beside the 64 the four classes have. A
 6k triangles, 12k vertices and at least 3k / 16 clusters, rounded up: a variant's steps are 1,866
 triangles, 3,732 vertices and 73 clusters, and the eight variants' 14,928, 29,856 and 584. At 34
 bytes a vertex (12 the float position, 6 the grid's, 8 the attributes, 4 and 4 the motion's and
-section 41's records) and 100 a cluster that is 1.07 MB, and the triangles' indices under 0.11 MB
-more. On disk each step's file repeats the class's two encoded images, which a cold derived-data root
-builds the one atlas from; the cook's provenance and the files say how much. No loop of the renderer
-that walks every mesh of a scene was looked for: 240 more meshes may cost a frame something there.
+section 41's records) and 104 a cluster that is 1.08 MB, and the triangles' indices under 0.11 MB
+more. **The motion's parts are more than all of that**: a step keeps its patch's whole list, one part a
+drawn leaf and one a group, not the kept cards' alone. At 1,024 leaves a square metre that is at most
+14,816 parts a variant and 118,528 in all, 1.90 MB on the card (16 bytes a part, uploaded for every
+field mesh, placed or not) and 3.79 MB on the CPU and on disk (32 bytes). The mesh table and one
+deform record a mesh add 27 KB; the opacity micromaps of the 14,928 triangles are not worked. Keeping
+only the kept cards' parts would save most of it, but may move what a mesh's parts decide (its
+compliance, its padding, its rest), so it waits for the cook's own count. On disk each step's file
+repeats the class's two encoded images, which a cold derived-data root builds the one atlas from; the
+cook's provenance and the files say how much.
+
+**What walks every mesh**, by a search of the renderer's and `gfx`'s sources for such loops, names and
+context read and no time taken: none was found that every frame runs whatever the scene does. The
+nearest is the texture bound's evaluation, which clears a value a mesh and tests each when the view
+changes, the eye has moved half its lead or 60 frames have passed. The sway's levels copy a float a
+mesh when a slot's region is stale; the wind's padding is refit when the wind passes its thresholds;
+four words a mesh are cleared when a tile comes in; a skinned scene copies the deform table, 240
+records longer, each frame.
+
 **Instances**: the mean number of cards drawn a cell is the pick's, but more cells stand, each with
 fewer cards. At 42 of 255 the pick stands 0.66 of the cells at three clusters, 1.98 pairs a cell; the
 steps stand every cell at ten or eleven groups, two or three clusters, 2.54.
@@ -1320,11 +1335,17 @@ every metre strip's drawn mean within 1 % of its paint (of an eighth, where the 
 neighbouring cells' contrast (|a - b| over their mean) under 0.1 with the steps and over it with the
 pick. The 0.1 is the bound the crowns' page holds
 ([sward crowns](sward-crowns-grounding.md)), where it is worked for a repeat a standing view cannot
-tell from chance: **it is borrowed, not a source's figure for a contrast between squares**, and what
-contrast of neighbouring squares the eye does not see at this distance is a reading still owed. The
+tell from chance: **it is borrowed, not a source's figure for a contrast between squares** (nor is it
+one there), and what contrast of neighbouring squares the eye does not see at this distance is a
+reading still owed. G272 holds the inner ring to 0.08 by the same measure, above. The thresholds this
+tree does cite, a colour difference of 2.3 and Weber's 2 % of a light, are of a colour or a light as
+seen, and this case measures drawn density: they can judge the picture, not this number. The
 other cases: the steps nest and hold their share; a cell's card is one mesh, place and turn on both
 sides of the ring's edge; and off, an entry that names steps has the meshes and the placements of one
-that names none, and a recipe without `card_steps` its key.
+that names none, and a recipe without `card_steps` its key. **`off` in the cook script is not the
+cook it always was**: it asks for the steps, so the patches' recipes and keys move (their meshes do
+not) and only the drawing is the pick's. The files of before are the script's with no `-FarShare`.
+Not held yet: the two forms of one cell drawn on a device either side of the ring's edge.
 
 **What is owed before it is on**: the look from both stands, from the window (offscreen captures draw
 the far sward otherwise, T378), and the walked meadow's frame at 3840 x 2160 under traced primaries,
