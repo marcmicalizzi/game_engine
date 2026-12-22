@@ -168,6 +168,7 @@ bool build_live_fit_plan(const LiveFitSource& source, LiveFitPlan& out, std::str
     LiveFitTransition t;
     cover_of(grid, out, parent_side ? named.parent : named.own, t);
     t.error = parent_side ? named.parent_error : named.own_error;
+    if (source.finest) t.error = geometry::k_lod_terminal_error;  // over any span
     out.transitions.push_back(t);
   }
   for (const u32 r : by_depth) {
@@ -389,13 +390,17 @@ u32 live_fit_bodies(const GpuScene& scene, Vector<LiveFitSource>* sources, Vecto
   for (u32 k = 0; k < scene.water_live_count(); ++k) {
     const u32 instance = scene.water_live_instance(k);
     const gfx::WaterLiveGrid* grid = scene.water_live_grid(k);
-    if (grid == nullptr || instance >= data.instances.size()) continue;
+    ENGINE_VERIFY(grid != nullptr && instance < data.instances.size(),
+                  "live fit: a live body has its grid and its instance");
     const u32 mesh = data.instances[instance].mesh;
-    if (mesh >= data.mesh_info.size() || mesh >= data.parts.size()) continue;
-    if (!data.mesh_info[mesh].water.has_value() || !data.mesh_info[mesh].water->live_levels)
-      continue;
+    // `make_water_live` found the body by this mesh's water, so it has one.
+    ENGINE_VERIFY(mesh < data.mesh_info.size() && data.mesh_info[mesh].water.has_value(),
+                  "live fit: a live body's mesh has its water");
+    if (!data.mesh_info[mesh].water->live_levels) continue;  // built at its finest level
+    ENGINE_VERIFY(mesh < data.parts.size(), "live fit: a live body's mesh has its part");
     const geometry::ClusterMeshPart& part = data.parts[mesh];
-    if (u64{part.first_cluster} + part.cluster_count > table.size()) continue;
+    ENGINE_VERIFY(u64{part.first_cluster} + part.cluster_count <= table.size(),
+                  "live fit: the LOD table holds a live body's slice");
     ++found;
     if (sources != nullptr)
       sources->push_back(LiveFitSource{*grid, table.subspan(part.first_cluster, part.cluster_count),
@@ -405,24 +410,43 @@ u32 live_fit_bodies(const GpuScene& scene, Vector<LiveFitSource>* sources, Vecto
   return found;
 }
 
+u32 share_live_fit_sources(Vector<LiveFitSource>& sources, Vector<u32>& live) {
+  ENGINE_ASSERT(sources.size() == live.size(), "live fit: a live body a source");
+  u32 kept = 0;
+  u32 shared = 0;
+  for (u32 s = 0; s < sources.size(); ++s) {
+    u32 at = 0;
+    while (at < kept && sources[at].first_cluster != sources[s].first_cluster)
+      ++at;
+    if (at < kept) {
+      shared += sources[at].finest ? 0u : 1u;
+      sources[at].finest = true;
+      continue;
+    }
+    if (kept != s) {
+      sources[kept] = sources[s];
+      live[kept] = live[s];
+    }
+    ++kept;
+  }
+  while (sources.size() > kept) {
+    sources.pop_back();
+    live.pop_back();
+  }
+  return shared;
+}
+
 // The renderer's half: the plans at the load, and a frame's recording.
 bool SceneRenderer::create_live_fit(std::string* error) {
   live_fit_of_.clear();
   live_fit_grids_.clear();
   Vector<LiveFitSource> sources;
   if (live_fit_bodies(*scene_, &sources, &live_fit_of_) == 0) return true;
+  const u32 shared = share_live_fit_sources(sources, live_fit_of_);
+  if (shared != 0)
+    ENGINE_LOG_WARN(log_renderer, "live bodies that draw one mesh keep their finest level",
+                    log::field("meshes", shared));
   live_fit_grids_.resize(live_fit_of_.size());
-  // One slice, one state: two bodies on one mesh would each write its errors for the other. The
-  // water generator makes a mesh a body, so this is a scene put together by hand.
-  for (u32 a = 0; a < sources.size(); ++a) {
-    for (u32 b = a + 1; b < sources.size(); ++b) {
-      if (sources[a].first_cluster != sources[b].first_cluster) continue;
-      if (error != nullptr)
-        *error = "renderer.water.live_levels: two live bodies draw one mesh, whose levels can be "
-                 "fitted to one state only";
-      return false;
-    }
-  }
   return live_fit_.create(*device_, {sources.data(), sources.size()}, error);
 }
 

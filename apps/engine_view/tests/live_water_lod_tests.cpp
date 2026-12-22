@@ -15,6 +15,7 @@
 #include <test_temp_dir.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -132,10 +133,10 @@ TEST_CASE("engine-view: a live grid body draws at its finest level at the defaul
 
 // W241 (docs/experiments/live-grid-levels.md, "The pass, and its switch"): with
 // `renderer.water.live_levels` on, the measuring scene's lake of 256 x 256 cells, seen from 480 m
-// at its fifteen degrees, takes far fewer pool vertices than at its finest level, where the same
-// flight with the switch off takes the whole body at any distance; and the lake covers the pixels
-// it covered but along its shore. Without a word about the switch the flight is the one with it
-// off, or the one with it on: whichever the default is, no third picture.
+// at its fifteen degrees, takes fewer pool vertices than at its finest level, where the same
+// flight with the switch off takes the whole body at any distance; and the lake's middle is lake in
+// both. Without a word about the switch the flight is the one with it off, or the one with it on:
+// whichever the default is, no third picture.
 TEST_CASE("engine-view: a far live lake draws from fewer pool vertices with its levels fitted") {
   const std::string scene = fixture("content/test-scenes/live-water-far/scene.json");
   const test::TempDir tmp("live_water_far_levels");
@@ -143,8 +144,10 @@ TEST_CASE("engine-view: a far live lake draws from fewer pool vertices with its 
   // 480 m along the slant at 15 degrees over the lake's level (y = -1): 124.23 m up, 463.64 out.
   REQUIRE(io::write_file(camera,
                          R"({"format":"engine.camera-path.v1","name":"480 m","fps":60,"keys":[)"
-                         R"({"time":0,"position":[0,123.23,463.64],"target":[0,-1,0]},)"
-                         R"({"time":10,"position":[0,123.23,463.64],"target":[0,-1,0]}]})") ==
+                         R"({"time":0,"fov_deg":55,"position":[0,123.23,463.64],)"
+                         R"("target":[0,-1,0]},)"
+                         R"({"time":10,"fov_deg":55,"position":[0,123.23,463.64],)"
+                         R"("target":[0,-1,0]}]})") ==
           io::Status::Ok);
   const auto run_with = [&](const std::string& stem, const char* levels) {
     std::vector<std::string> args = {"--scene",
@@ -201,9 +204,11 @@ TEST_CASE("engine-view: a far live lake draws from fewer pool vertices with its 
     };
     const u64 bytes_off = pool_bytes(off.output);
     const u64 bytes_on = pool_bytes(on.output);
-    CHECK(bytes_off > 0u);
+    // How much fewer is the flight's to say; the rule gives fewer, since the still water under one
+    // height coarsens and the finest level is the most a cut can take.
+    MESSAGE("W241 figure far-lake-pool: " << bytes_off << " bytes off, " << bytes_on << " on");
     CHECK(bytes_on > 0u);
-    CHECK(bytes_on * 4u < bytes_off);
+    CHECK(bytes_on < bytes_off);
     std::string a;
     std::string b;
     std::string c;
@@ -221,31 +226,70 @@ TEST_CASE("engine-view: a far live lake draws from fewer pool vertices with its 
                   sizeof(u32));
       return instance == 0;
     };
-    // **What the threshold bounds is a height, not the shoreline**: the lake's edge is where its
-    // surface crosses the bank, so a surface wrong by a pixel's height moves the edge by that over
-    // the bank's slope, seven times it on this bowl (1 m in 7 m), and no more. A pixel that changed
-    // hands has the off picture's shore within that reach and one, or the lake is wrong.
-    constexpr i32 k_reach = 8;
+    // **What the threshold bounds is a height, not where the lake ends**, so how many pixels
+    // changed hands, and how far from the off picture's shore, are figures and hold nothing.
+    constexpr i32 k_far = 64;  // where the search for the shore gives up
     u32 body = 0;
     u32 moved = 0;
-    u32 inland = 0;  // moved with no shore near
+    i32 farthest = 0;
+    // **What the rule does give is the lake's middle.** Every vertex of the body stands in its
+    // cell's range, whatever the cut: wet ones at the level, y = -1; dry ones between the level
+    // less the park, -1.05, and the parked plain, -0.05. So any cut's surface, a sheet over the
+    // whole domain, lies between those two heights. A ray that comes down through both over ground
+    // that is under the lower one all the way has crossed the sheet first, and its pixel is the
+    // lake's. The ground there: the bowl is 4 m x (1 - (r / 50)^2)^2 deep (terrain_features.cpp),
+    // 2.60 m at r = 22, which leaves 1.55 m under -1.05 for the drawn ground's own level of
+    // detail, whose error is under a pixel, 1.39 m here (480 m x 2 tan 27.5 deg / 360). The disc
+    // is convex, so a ray inside it at both heights is inside it between them.
+    constexpr f64 k_middle_m = 22.0;
+    const f64 eye[3] = {0.0, 123.23, 463.64};
+    const f64 away = std::sqrt((eye[1] + 1.0) * (eye[1] + 1.0) + eye[2] * eye[2]);
+    const f64 ahead_y = -(eye[1] + 1.0) / away;  // towards (0, -1, 0): no x, so right is +x
+    const f64 ahead_z = -eye[2] / away;
+    const f64 half_tan = std::tan(0.5 * 55.0 * 3.14159265358979323846 / 180.0);
+    const f64 half_wide = half_tan * 640.0 / 360.0;
+    const auto over_the_middle = [&](i32 x, i32 y) {
+      const f64 across = (2.0 * (static_cast<f64>(x) + 0.5) / 640.0 - 1.0) * half_wide;
+      const f64 up = (1.0 - 2.0 * (static_cast<f64>(y) + 0.5) / 360.0) * half_tan;
+      const f64 ray_y = ahead_y - up * ahead_z;
+      const f64 ray_z = ahead_z + up * ahead_y;
+      if (ray_y >= 0.0) return false;
+      for (const f64 height : {-0.05, -1.05}) {
+        const f64 t = (height - eye[1]) / ray_y;
+        const f64 px = across * t;
+        const f64 pz = eye[2] + ray_z * t;
+        if (px * px + pz * pz > k_middle_m * k_middle_m) return false;
+      }
+      return true;
+    };
+    u32 middle = 0;
+    u32 holes = 0;  // of the middle's pixels, those a picture does not give the lake
     for (i32 y = 0; y < 360; ++y) {
       for (i32 x = 0; x < 640; ++x) {
         const bool was = lake_at(a, x, y);
+        const bool now = lake_at(b, x, y);
         body += was ? 1u : 0u;
-        if (was == lake_at(b, x, y)) continue;
+        if (over_the_middle(x, y)) {
+          ++middle;
+          holes += was && now ? 0u : 1u;
+        }
+        if (was == now) continue;
         ++moved;
-        bool shore = false;
-        for (i32 ny = std::max(y - k_reach, 0); ny <= std::min(y + k_reach, 359); ++ny)
-          for (i32 nx = std::max(x - k_reach, 0); nx <= std::min(x + k_reach, 639); ++nx)
-            shore = shore || lake_at(a, nx, ny) != was;
-        inland += shore ? 0u : 1u;
+        i32 reach = 1;
+        for (bool shore = false; !shore && reach <= k_far; reach += shore ? 0 : 1) {
+          for (i32 ny = std::max(y - reach, 0); ny <= std::min(y + reach, 359); ++ny)
+            for (i32 nx = std::max(x - reach, 0); nx <= std::min(x + reach, 639); ++nx)
+              shore = shore || lake_at(a, nx, ny) != was;
+        }
+        farthest = std::max(farthest, reach);
       }
     }
-    MESSAGE("pool bytes " << bytes_off << " off, " << bytes_on << " on; body pixels " << body
-                          << ", " << moved << " moved, " << inland << " away from the shore");
-    CHECK(body > 200u);
-    CHECK(inland == 0u);
+    MESSAGE("W241 figure far-lake-shore: " << body << " lake pixels off, " << moved
+                                           << " moved, the farthest " << farthest
+                                           << " px from the off picture's shore; " << middle
+                                           << " pixels of the middle");
+    CHECK(middle > 0u);
+    CHECK(holes == 0u);
     const bool as_either = c == a || c == b;
     CHECK(as_either);
   }

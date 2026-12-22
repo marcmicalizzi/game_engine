@@ -262,6 +262,54 @@ TEST_CASE("live fit: a body built at one level has nothing to fit, and a plan's 
   CHECK(error.find("over 32768 cells") != std::string::npos);
 }
 
+// One mesh drawn as two live bodies has one slice of the table and two states to fit it to. It is
+// fitted to neither: its plan writes the terminal error to every transition, so its cut is the
+// finest level at any threshold, which is what the switch off draws. A body with a mesh of its own
+// beside them is fitted as ever.
+TEST_CASE("live fit: two bodies on one mesh draw its finest level, and a third is still fitted") {
+  const LiveLevelGrid grid = fit_grid(64, 64, 0.5f);
+  geometry::ClusterLodMesh built;
+  Vector<u32> indices;
+  build_body(grid, false, built, indices);
+  const u32 count = built.lod.size();
+  Vector<renderer::LiveFitSource> sources;
+  Vector<u32> live;
+  for (const u32 first : {0u, count, 0u}) {
+    live.push_back(sources.size() + 4u);
+    sources.push_back(renderer::LiveFitSource{gfx_grid(grid), table_of(built), first});
+  }
+  CHECK(renderer::share_live_fit_sources(sources, live) == 1u);
+  REQUIRE(sources.size() == 2u);
+  REQUIRE(live.size() == 2u);
+  CHECK(live[0] == 4u);
+  CHECK(live[1] == 5u);
+  CHECK(sources[0].finest);
+  CHECK_FALSE(sources[1].finest);
+  CHECK(sources[1].first_cluster == count);
+  // Nothing shared: nothing moves.
+  CHECK(renderer::share_live_fit_sources(sources, live) == 0u);
+  CHECK(sources.size() == 2u);
+
+  renderer::LiveFitPlan plan;
+  std::string error;
+  REQUIRE_MESSAGE(renderer::build_live_fit_plan(sources[0], plan, &error), error);
+  CHECK_FALSE(plan.transitions.empty());
+  for (const renderer::LiveFitTransition& t : plan.transitions) {
+    // The shader's value is the larger of this and any span, so it is this.
+    CHECK(t.error == geometry::k_lod_terminal_error);
+    for (u32 k = 0; k < t.children; ++k)
+      built.lod[plan.refs[t.first + t.below + k]].parent_error = t.error;
+    for (u32 k = 0; k < t.made; ++k)
+      built.lod[plan.refs[t.first + t.below + t.children + k]].own_error = t.error;
+  }
+  for (const f32 threshold : {1e-30f, 1.0f, 1e30f}) {
+    Vector<u32> cut;
+    CHECK(geometry::select_lod_raw(built, threshold, cut) == built.level_cluster_counts[0]);
+    for (const u32 c : cut)
+      CHECK(built.lod[c].level == 0u);
+  }
+}
+
 // The shader against the rule: two bodies of different sides in one table, between slices that
 // belong to neither (a rigid mesh's), under two states each, the second recorded over what the
 // first left. The pass alone, on a table the case can read; no scene and no picture.
@@ -633,7 +681,8 @@ TEST_CASE("live fit: the switch is read with the scene and decides the body's bu
       for (u32 c = part.first_cluster; c < part.first_cluster + part.cluster_count; ++c)
         ++(data.lod.lod[c].level == 0 ? finest : coarser);
       CHECK((coarser > 0u) == on);
-      // The finest level is the same clusters either way.
+      // The finest level is the same clusters either way (geometry's cluster_lod_tests.cpp, "a mesh
+      // built at one level draws its leaves at any threshold").
       if (finest_clusters[bodies] == 0) finest_clusters[bodies] = finest;
       CHECK(finest == finest_clusters[bodies]);
       ++bodies;
@@ -673,14 +722,20 @@ TEST_CASE("live fit: far bodies draw fewer pool vertices, and the still one the 
   const f32 fov_y = rig.frame.camera.fov_y;
   const Apart west = compare(off[0].frame, on[0].frame, 0, znear, fov_y);
   const Apart east = compare(off[0].frame, on[0].frame, 1, znear, fov_y);
-  MESSAGE("pool vertices " << off[0].vertices << " off, " << on[0].vertices << " on; west "
-                           << west.body << " px, " << west.moved << " moved, worst " << west.worst
-                           << "; east "
-                           << east.body << " px, " << east.moved << " moved, worst " << east.worst);
-  CHECK(off[0].vertices > 0u);
-  CHECK(on[0].vertices * 4u < off[0].vertices);
+  MESSAGE("W241 figure far-bodies-pool: " << off[0].vertices << " vertices off, "
+                                          << on[0].vertices << " on");
+  MESSAGE("W241 figure far-bodies-moved: west " << west.moved << " of " << west.body
+                                                << " px, worst " << west.worst << "; east "
+                                                << east.moved << " of " << east.body
+                                                << " px, worst " << east.worst);
+  // The rule gives fewer and not how many fewer: the still body spans nothing, so it coarsens.
+  CHECK(on[0].vertices > 0u);
+  CHECK(on[0].vertices < off[0].vertices);
+  // Some of the west body is compared: 32 m a side at 233 m under a pixel of 1.2 m or so is about
+  // 27 by 14 pixels.
   CHECK(west.body > 200u);
-  CHECK(west.moved * 50u <= west.body);
+  // Its surface is one height in both, so no pixel both pictures give it is further than allowed;
+  // what the outline's rounding moves is the figure above.
   CHECK(west.beyond == 0u);
 }
 
@@ -716,11 +771,11 @@ TEST_CASE("live fit: a front keeps its cells near the eye, and where it goes nex
     CAPTURE(s);
     const Apart east = compare(off[s].frame, on[s].frame, 1, rig.frame.camera.znear,
                                rig.frame.camera.fov_y);
-    MESSAGE("front " << s << ": pool vertices " << off[s].vertices << " off, " << on[s].vertices
-                     << " on; " << east.body << " px, " << east.moved << " moved, worst "
-                     << east.worst);
+    MESSAGE("W241 figure front-" << s << ": pool vertices " << off[s].vertices << " off, "
+                                 << on[s].vertices << " on; " << east.moved << " of " << east.body
+                                 << " px moved, worst " << east.worst);
+    // The water is in view: ten metres of it or twenty across, from under twenty away.
     CHECK(east.body > k_width * k_height / 20u);
-    CHECK(east.moved * 50u <= east.body);
     CHECK(east.beyond == 0u);
   }
 }

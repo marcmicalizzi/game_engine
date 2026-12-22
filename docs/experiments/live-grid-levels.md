@@ -195,16 +195,47 @@ list and never the table. The write stands behind the frame before's culls by th
 which names them (`import_lod_table`, `live_fit.h`). The passes' scratch is one for every
 frame in flight and stands behind its last use the same way.
 
-**The CPU's readers keep the builder's table**, which is the host's copy and is not written: the
-flythrough's census of drawn levels, the page source's choice, and the far reflections' own cut,
-where a live body is its rest pose, under the ground, with the switch on or off.
+**The CPU keeps the builder's table**, which is the host's copy and is not written. One reader of a
+live body's errors is left there: the far reflections' own cut, where a live body is its rest pose,
+under the ground, with the switch on or off. The flythrough's census of drawn levels is right: it
+reads the `level` of the clusters the card drew, and the pass writes errors alone. No page source
+chooses by these errors, since a scene with a grid body is not streamed in pages: the body stands on
+the deformed-vertex pool, and streaming is switched off beside it with a warning (`settings.cpp`).
 
-**What it bounds is a height, not a shoreline.** A coarse surface lies within a pixel's height of
-the finest one, but the waterline is where that surface crosses the bank, and along a bank that
-rises 1 in 7, as the measuring scene's does, a height wrong by one pixel moves the line by up to
-seven pixels where the bank is seen from the side. Looking for a far lake's edge that crawls or
-turns to a polygon is the first thing the pictures are for; if it shows, the remedy is the bodies'
-own threshold under the frame's, not another rule.
+**Two bodies on one mesh** have one slice and two states, so that mesh is fitted to neither: its
+transitions are written terminal, its bodies draw at their finest level, as with the switch off, and
+the renderer warns once at its creation (`share_live_fit_sources`). The water generator makes a mesh
+a body, so only a scene a host puts together can ask for it.
+
+**What it does not do: the shoreline.** What the rule bounds is a height. A coarse surface lies
+within a pixel's height of the finest one, but the waterline is where that surface crosses the bank,
+and a height wrong by one pixel moves the line by the pixel over the bank's slope: up to nine pixels
+seen from the side where the measuring scene's bank crosses the water (1 in 8.8 at the shore), and
+more without bound on a gentler beach. **The default cannot go on before the shore has a rule of its
+own**, in a row of its own. The one proposed: a transition whose cover holds both wet and dry cells
+takes the larger of its span and its cover's width, so the shore's clusters stay until their width
+is under a pixel; one bit a texel of the pyramid and one `max` a transition, in `live_levels.h` and
+the shader together. The cost flight does not hold the shore either: its pictures are still ones, so
+its reducer counts how many pixels changed hands and how far the farthest is from the finest
+picture's shore, and says nothing of a line that crawls as the eye or the water moves.
+
+**What it does not do: dry ground.** A dry cell's vertex is parked 0.05 m under its ground, and a
+cover that is all dry spans its ground's own relief. So where the dry ground is concave, a coarse
+triangle is a chord over it and may stand clear of it, by up to the span less the park, and is drawn
+as water with no shore near. A dry hollow 40 m wide and 0.3 m deep inside a body's grid spans
+0.3 m, so at 4K a coarse triangle may bridge it from 622 m (2,074 pixels a radian × 0.3 m), and
+stand up to 0.25 m over its floor: under a pixel high, and 40 m, 133 pixels, wide. The height is
+bounded and the patch is not. On the measuring scene the ground is concave along the bank, round the
+bowl: a 16 m chord at 37.5 m from its middle stands 0.09 m over the sand, 0.04 m with the park taken
+off. At the finest level a triangle spans one cell, whose chord clears the ground only where the
+ground bends by more than the park inside a cell, so **what keeps this from a scene today is that
+the switch is off**. The shore's rule above does not mend it: dry covers would need one of their
+own, and none is written. It is the second thing the pictures are for.
+
+**A correction to the estimate above** (2026-12-22): the scene's bowl is 4 m × (1 − (r / 50)²)²
+deep (`terrain_features.cpp`), so its shore stands at 35 m and not 43, and its bank rises 1 m in
+15 m and not in 7. By the same reasoning the annulus that stays fine at 480 m is about 25 to 54 m,
+7,200 of 16,400 m², 44 % and not 48. The rule that reads the measurement keeps its 0.52.
 
 **The switch**: a tunable `renderer.water.live_levels`, **off**, read once where a scene is read
 (`scene_water.cpp`), since the levels are built there. **The setting does not reach the water
@@ -215,17 +246,18 @@ body whose shape is a grid, and `SceneWater::live_levels` records that it was. E
 reads that record and never the tunable, so what was loaded and what is fitted cannot differ. Off,
 the word stands, no body is marked, and there is no pipeline, no buffer and no pass; on, the reader
 builds every level under a cache key of its own (`cluster_cache_key` folds `finest_only` in where
-it is set), so one derived-data root holds both builds. A scene that draws one mesh as two live
-bodies is refused under the switch: one slice cannot be fitted to two states.
+it is set), so one derived-data root holds both builds.
 
 **Held by**, all in both states of the default: `systems/water/tests/live_fit_tests.cpp`, the plan
-run on the CPU against the rule's table bit for bit and each word written once; the reader's word
-and the two builds from one root; on a device, the pass alone over two bodies between a rigid
-mesh's rows, three recordings, the errors the rule's, every other row to the byte, a third recording
-that allocates nothing, and no coarse cluster over a dam break's front wherever it stands; two
+run on the CPU against the rule's table bit for bit and each word written once; two bodies on one
+mesh at their finest level; the reader's word and the two builds from one root; on a device, the
+pass alone over two bodies between a rigid mesh's rows, three recordings, the errors the rule's,
+every other row to the byte, a third recording that allocates nothing, and no coarse cluster over a dam break's front wherever it stands; two
 bodies in one scene, far (fewer pool vertices, the still body's surface within the threshold) and
 near (a front keeps its cells and keeps them where it goes next). `live_water_lod_tests.cpp`: the
-measuring scene from 480 m, on against off, and the body at its finest level with the switch off.
+measuring scene from 480 m, on against off, fewer pool bytes and the lake's middle the lake's, and
+the body at its finest level with the switch off. How many fewer, and what the shore did, those
+cases print and do not hold.
 `scene_pipeline_list_tests.cpp`: the three pipelines only for a scene with a fitted body.
 `motion_tests.cpp`: the two barriers.
 
@@ -243,4 +275,6 @@ The pass's own time is in the record's `deform_cache` bucket (zone "live fit"), 
 fills on this scene: a bucket of its own would change the frame record's format for one pass.
 
 **The default**: on once its cost is measured (the owner, 2026-12-19). It merges off; the flip is a
-later change, with the table filled and the shore looked at.
+later change that carries its figures: the table filled, the shore's rule written and the shore
+measured under it, dry ground looked at, and a decision on what holds the default command, since
+`live_water_lod_tests.cpp`'s finest-level case names the switch off.

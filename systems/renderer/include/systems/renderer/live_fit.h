@@ -93,6 +93,9 @@ struct LiveFitSource {
   gfx::WaterLiveGrid grid;
   std::span<const geometry::ClusterLodDesc> built;
   u32 first_cluster = 0;
+  // Every transition is terminal instead of fitted, so the slice draws its finest level at any
+  // threshold, as a body does with the switch off (`share_live_fit_sources`).
+  bool finest = false;
 };
 
 // A body's plan, found once at the load.
@@ -184,7 +187,16 @@ class LiveFitPass {
 
 // The bodies of `scene` whose levels are fitted: every live body whose mesh the reader left its
 // levels (`SceneWater::live_levels`). Appends a source each and the live body's index, in live
-// order; either may be null. Returns how many.
+// order; either may be null. Returns how many. None is passed over: a body built with levels and
+// left with the builder's errors would draw its coarsest cluster at any distance, so a table that
+// does not hold its slice stops the process (`ENGINE_VERIFY`; the loader made both).
 u32 live_fit_bodies(const GpuScene& scene, Vector<LiveFitSource>* sources, Vector<u32>* live);
+
+// **Bodies that draw one mesh.** One slice of the table cannot be fitted to two states, so a mesh
+// more than one live body draws keeps its first body's entry, marked `finest`: both bodies draw at
+// their finest level, as they do with the switch off. The water generator makes a mesh a body, so
+// this is a scene a host put together. `sources` and `live` are in step and stay so. Returns how
+// many meshes are drawn that way; the renderer warns of them at its creation.
+u32 share_live_fit_sources(Vector<LiveFitSource>& sources, Vector<u32>& live);
 
 }  // namespace engine::renderer
