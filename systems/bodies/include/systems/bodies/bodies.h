@@ -133,7 +133,6 @@ class BodySystem {
     physics::BodyId body;  // null when it has none: its tier, or a refusal
     Body params;           // what the body was made from
     u8 tier = 0;
-    bool live = false;  // false: a free slot
     // Dynamic: active after the last step, or set moving since. Read back until it has been read
     // once asleep, so the transform kept is where it stopped.
     bool awake = false;

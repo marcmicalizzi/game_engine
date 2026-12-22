@@ -6,7 +6,7 @@
 
 **Why this shape.** Nothing a document authored could fall: `domain/physics` had bodies and no entities, the materialized world had entities and no bodies, and neither may know the other ([ADR-0028](../adr/0028-ecs-and-persistent-store.md) seam 5 keeps physics free of the ECS). This is the bridge, a capability of its own, and it follows the materialization hooks rather than a query over the ECS because the hooks carry the two things a query does not: the **order** entities are made in, which is what makes two runs the same bytes, and the **tier** changes, which are when a body comes and goes. The physics world is borrowed and not owned because a scene's ground, its debris and its characters have to be in the same world as its props for any of them to meet.
 
-**Owned data.** One slot for each followed entity (`Slot`, 112 bytes: the transform the entity and its body last agreed on, the record's id, the body's handle, what it was made from, its tier and flags), the map from record id to slot, and the table of shapes shared by exact parameters, each let go when its last user goes. It owns the bodies and shapes it made and removes them when it is destroyed. Entities are kept by `Id128`, never by a flecs id across ticks. A body's `user_data` is its slot's index, which is how `entity_of(BodyId)` names the entity in a contact or a ray's hit; it checks that the slot holds that very body, so a body another owner made in the same world is nobody's entity whatever number it carries.
+**Owned data.** One slot for each followed entity (`Slot`, 104 bytes: the transform the entity and its body last agreed on, the record's id, the body's handle, what it was made from, its tier and flags), the map from record id to slot, and the table of shapes shared by exact parameters, each let go when its last user goes. It owns the bodies and shapes it made and removes them when it is destroyed. Entities are kept by `Id128`, never by a flecs id across ticks. A body's `user_data` is its slot's index, which is how `entity_of(BodyId)` names the entity in a contact or a ray's hit; it checks that the slot holds that very body, so a body another owner made in the same world is nobody's entity whatever number it carries.
 
 **Installing it.** `install(SimWorld&, SimScheduler&, physics::World&)` once, outside a tick; then `scheduler.add_hooks(system.hooks())` **after** the entity store's hooks, since this one finds the entity the first one made and returns no handle. The three things it is given outlive it. **From then on this system steps the physics world**, once a tick and by the entity world's own step (`SimWorld::step_seconds`), so its host must not.
 
@@ -104,7 +104,7 @@ This is a capability: it was added without editing `core/`, `foundation/`, the r
 | LOD policy | tiers 0 and 1 (above) | decided |
 | Determinism | `bodies::k_determinism` = `hashed` | cases written |
 | Zero cost when unused | no linked code (`ENGINE_WITH_BODIES=OFF`); installed with no `Body`, no slot and the backend's step of an empty world | written |
-| Tests and size table | `tests/bodies_tests.cpp`, `tests/size_table.cpp` (`Body` 36, a slot 112) | written |
+| Tests and size table | `tests/bodies_tests.cpp`, `tests/size_table.cpp` (`Body` 36, a slot 104) | written |
 | Bench | `bench/bodies_bench.cpp` | written |
 | Removal proof | `ENGINE_WITH_BODIES`, off in the minimal build and without the ECS or physics | not built yet |
 
