@@ -4048,7 +4048,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   const bool caster_instances = casters && resolved_.caster_instances && scene.rt_caster_records();
   // R226 (`renderer.trace.raster_drawn_only`, off): the untraced instances out of this frame's
   // structures and drawn by the rasterizer after the trace (scene_renderer_drawn_only.cpp).
-  const bool drawn_only = ray_path && settings.cull && drawn_only_frame(frame.rt_complete);
+  const bool drawn_only = drawn_only_frame(ray_path && settings.cull, frame.rt_complete);
   // The top-level records a frame builds and the threads its two record passes take: the frame's
   // instances, or with the casters' own records the scene's slots and then a caster record each.
   const u32 tlas_record_count =

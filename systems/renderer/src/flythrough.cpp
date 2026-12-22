@@ -1357,14 +1357,14 @@ bool VisibleCensus::count_deform(const SceneData& data, const GpuScene& scene, c
     }
     ++deform_vertices_[caster * k_deform_bins + bin];
   }
-  if (building_) count_built(data, scene, entries, slots, count, caster);
+  if (building_) count_built(data, scene, stats, entries, slots, count, caster);
   return true;
 }
 
 // The same entries by mover and ring, with what the chain made of each (motion_census.h; R413). A
 // cluster the CPU does not hold counts its block and no vertices.
-void VisibleCensus::count_built(const SceneData& data, const GpuScene& scene, const u32* entries,
-                                const u32* slots, u64 count, u32 caster) {
+void VisibleCensus::count_built(const SceneData& data, const GpuScene& scene, const Stats& stats,
+                                const u32* entries, const u32* slots, u64 count, u32 caster) {
   const u32 cluster_count = data.lod.mesh.clusters.size();
   for (u64 e = 0; e < count; ++e) {
     ChainEntry entry;
@@ -1372,6 +1372,8 @@ void VisibleCensus::count_built(const SceneData& data, const GpuScene& scene, co
     // A frame with no pool has no deformed instance in the shader's sense either (`is_deformed` in
     // scene.slang asks the mesh for its slots): its casters are built at their rest pose.
     if (slots == nullptr) entry.deformed = false;
+    // The rasterizer drew the untraced instances (R226), and the frame's records left them out.
+    if (stats.drawn_only) entry.untraced_drawn = false;
     const u32 cluster = entries[e * 2 + 1];
     const bool block = entry.deformed && slots != nullptr && slots[e] != gfx::k_no_pool_slot;
     built_.add(entry, caster != 0, block,

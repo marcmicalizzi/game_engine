@@ -228,6 +228,7 @@ renderer sky_scene_tests.cpp 19  # b98-msvc-debug
 renderer untraced_tests.cpp 19  # estimate, G250: main's 13 and nine draws; the build measures it
 renderer field_rest_tests.cpp 14  # b98-msvc-debug
 renderer mesh_texture_tests.cpp 14  # b98-msvc-debug
+renderer raster_drawn_only_tests.cpp 14  # estimate, R226: fifteen draws of untraced_tests.cpp's kind
 renderer trail_tests.cpp 14  # b98-msvc-debug
 renderer early_pipelines_tests.cpp 13  # b98-msvc-debug
 renderer hit_lamps_tests.cpp 13  # b98-msvc-debug

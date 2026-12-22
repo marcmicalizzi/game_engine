@@ -343,8 +343,8 @@ class VisibleCensus {
   JsonValue with_built(JsonValue flora) const;
 
  private:
-  void count_built(const SceneData& data, const GpuScene& scene, const u32* entries,
-                   const u32* slots, u64 count, u32 caster);
+  void count_built(const SceneData& data, const GpuScene& scene, const Stats& stats,
+                   const u32* entries, const u32* slots, u64 count, u32 caster);
   bool copy_runs(const GpuScene& scene, const Stats& stats, bool casters, u64& entries,
                  std::string* error);
   bool count_deform(const SceneData& data, const GpuScene& scene, const Stats& stats,

@@ -23,7 +23,9 @@
 // arithmetics, the ray's from its hit distance and this one's from the rasterizer's interpolation
 // (and for a rigid mesh from two sets of positions, the floats under the rays and the 16-bit grid
 // here), so a surface of each within that difference of the other is not a tie the buffer sees:
-// renderer.md states the bound and the cases count it.
+// renderer.md states the bound and the cases count it. **A masked entry keeps the rasterizer's
+// mask**, the quad's level of its texture (`mask_keeps`), where the traced frame keeps level 0
+// (`mask_keeps_level0`), so its cut-out edge is the rasterized frame's and no such count bounds it.
 //
 // **A module of its own, and no line of cluster_mesh.slang changed**, so every module the default
 // frame draws with is compiled from the sources it was compiled from: the switch off costs the

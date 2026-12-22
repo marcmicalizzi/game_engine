@@ -638,6 +638,11 @@ struct Stats {
   bool water_refract = false;
   u32 water_refract_views = 0;
   f32 water_refract_floor_m = 0.0f;
+  // **The drawn-only instances by the rasterizer** (R226; `renderer.trace.raster_drawn_only`):
+  // whether the frame last recorded left them out of its structures and rasterized them, and the
+  // traced frames that asked for it and were traced whole (`drawn_only_refusal`), over the run.
+  bool drawn_only = false;
+  u64 drawn_only_refused = 0;
   // **The geometry round the eye** (R69 stage 4; eye_shell.h), the frame last recorded: how many
   // views' culls carried the volume round the eye for the world-space cache's rays. Its casters
   // are counted in `shadow_casters` with the rest; a frame measures them as the difference with
@@ -1611,10 +1616,10 @@ class SceneRenderer {
   // **The ray path's drawn-only instances by the rasterizer** (R226; renderer.md, "Drawn-only
   // instances by the rasterizer in a traced frame"; src/scene_renderer_drawn_only.cpp).
   // `drawn_only_frame`: whether this frame's records leave every untraced instance out and the
-  // pass below draws them — the switch, a traced frame that is not the reference's
-  // (`rt_complete`), the cull on, and no blade a caster near the eye (`renderer.sward.caster_m`,
-  // read each frame: such a frame is traced whole, and the first one says so in the log).
-  bool drawn_only_frame(bool rt_complete) noexcept;
+  // pass below draws them — the switch, a traced frame (`traced`: the ray path with the cull on)
+  // that is not the reference's (`rt_complete`), and nothing of `drawn_only_refusal`'s, which is
+  // counted in `Stats::drawn_only_refused` and said once in the log. Sets `Stats::drawn_only`.
+  bool drawn_only_frame(bool traced, bool rt_complete) noexcept;
   // What `record_frame` hands the pass: its graph handles and the views' run 0 draw blocks, which
   // live until the graph has executed.
   struct DrawnOnlyInputs {
@@ -1634,7 +1639,7 @@ class SceneRenderer {
   void add_drawn_only_pass(gfx::RenderGraph& graph, const DrawnOnlyInputs& in);
   // The module's embedded SPIR-V into the library; nothing is loaded until a pipeline names it.
   void add_drawn_only_shader();
-  bool drawn_only_refused_logged_ = false;  // the sward's caster radius refused a frame, said once
+  bool drawn_only_refused_logged_ = false;  // a frame was refused the switch, said once
   // The frame steps (frame_step.h; src/frame_step.cpp): called by `record_frame` before its first
   // pass and by `submit_recorded` after an accepted submission.
   bool record_frame_steps(gfx::RenderGraph& graph, gfx::BindlessSet& bindless, u32 slot,

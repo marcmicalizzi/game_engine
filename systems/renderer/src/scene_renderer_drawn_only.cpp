@@ -21,15 +21,16 @@
 // rays over the drawn-only pixels, and is where a tie between the two writers can be settled by
 // the key; it needs a variant of the trace and is not this one.
 //
-// **Why the frame decides, and not only the settings.** Two frames must be traced whole whatever
-// the switch says: the reference renderer's (`FrameDesc::rt_complete`), whose path tracer's first
-// ray is a camera ray against these structures, and a frame under `renderer.sward.caster_m`, where
-// a blade near the eye is a caster through its drawn structure (tlas_references.slang,
-// `near_field`) and leaving it out would remove a shadow. That radius is read every frame, so the
-// refusal is too; the first refused frame says so in the log. The scene is still sized as a traced
-// scene (`GpuScene`'s estimate and its resident cache count the untraced instances), which is what
-// lets a refused frame build them without a dropped instance: the chain's capacity follows what
-// the frames build (`RtCapacity`), so the memory comes back by that policy, not at the load.
+// **Why the frame decides, and not only the settings.** Three frames are traced whole whatever the
+// switch says: the reference renderer's (`FrameDesc::rt_complete`), whose path tracer's first ray
+// is a camera ray against these structures; a frame under `renderer.sward.caster_m`, where a blade
+// near the eye is a caster through its drawn structure (tlas_references.slang, `near_field`) and
+// leaving it out would remove a shadow; and a frame of more than one view, which no case holds yet
+// (the pass below draws every view, and a wrong region would be another view's pixels). The last
+// two are refusals, `drawn_only_refusal`: counted, and the first said in the log. The scene is
+// still sized as a traced scene (`GpuScene`'s estimate and its resident cache count the untraced
+// instances); the per-frame capacity follows what recent frames built (`RtCapacity`), so a radius
+// raised while running asks its first whole frames of a capacity sized for the mixed ones.
 
 #include <core/log/log.h>
 #include <domain/gfx/bindless.h>
@@ -53,10 +54,12 @@ tunables::Bool trace_raster_drawn_only{
     "renderer.trace.raster_drawn_only", false,
     "With --raster rt on a device with mesh shaders: the instances the caster policy leaves "
     "untraced (met by no light's ray: a sward, a litter) are left out of the frame's ray tracing "
-    "structures and drawn by the mesh rasterizer into the traced visibility buffer instead. The "
-    "picture differs from the fully traced one only on those instances' silhouettes and where one "
-    "of them lies within the two rasterizers' depth difference of a traced surface. A frame under "
-    "renderer.sward.caster_m, and the reference's, is traced whole (R226; "
+    "structures and drawn by the mesh rasterizer into the traced visibility buffer instead. An "
+    "approximation of the fully traced picture: a pixel holds the nearer of the trace without "
+    "those instances and the rasterizer's word for them, so it differs on their silhouettes, along "
+    "an alpha-tested one's cut edges, and where one lies within the two writers' depth difference "
+    "of a traced surface. A frame of more than one view, one under renderer.sward.caster_m, and "
+    "the reference's are traced whole (R226; "
     "docs/subsystems/renderer.md, \"Drawn-only instances by the rasterizer in a traced frame\"; "
     "read when a renderer is made)"};
 
@@ -87,20 +90,32 @@ void SceneRenderer::add_drawn_only_shader() {
                         shaders::k_cluster_mesh_drawn_only_spirv_size);
 }
 
-bool SceneRenderer::drawn_only_frame(bool rt_complete) noexcept {
-  if (!resolved_.trace_raster_drawn_only || !pipelines_.drawn_only.valid() || rt_complete)
+const char* drawn_only_refusal(u32 views, f32 sward_caster_m) noexcept {
+  if (views > 1) return "more than one view";
+  if (sward_caster_m > 0.0f) return "a blade near the eye is a caster (renderer.sward.caster_m)";
+  return nullptr;
+}
+
+bool SceneRenderer::drawn_only_frame(bool traced, bool rt_complete) noexcept {
+  stats_.drawn_only = false;
+  if (!resolved_.trace_raster_drawn_only || !traced || rt_complete) return false;
+  // A scene with an alpha-tested material needs both draws: with one of them missing, the entries
+  // it would have drawn would be in neither the structures nor the picture.
+  if (!pipelines_.drawn_only.valid() ||
+      (scene_->has_masked() && !pipelines_.drawn_only_masked.valid())) {
     return false;
-  const f32 caster_m = sward_caster_m_tunable();
-  if (caster_m > 0.0f) {
+  }
+  if (const char* why = drawn_only_refusal(views_.size(), sward_caster_m_tunable())) {
+    ++stats_.drawn_only_refused;
     if (!drawn_only_refused_logged_) {
       drawn_only_refused_logged_ = true;
-      ENGINE_LOG_WARN(log_renderer,
-                      "drawn-only instances traced: a blade near the eye is a caster",
+      ENGINE_LOG_WARN(log_renderer, "drawn-only instances traced: the frame is refused the switch",
                       log::field("switch", "renderer.trace.raster_drawn_only"),
-                      log::field("caster_m", caster_m));
+                      log::field("why", why));
     }
     return false;
   }
+  stats_.drawn_only = true;
   return true;
 }
 
@@ -131,8 +146,8 @@ void SceneRenderer::add_drawn_only_pass(gfx::RenderGraph& graph, const DrawnOnly
         const gfx::BindlessSet& bindless = scene_->bindless();
         timer_.begin(cb, k_zone);
         for (u32 variant = 0; variant < (masked ? 2u : 1u); ++variant) {
-          cb.bind_pipeline(gfx::BindPoint::Graphics, variant == 1 ? pipelines_.drawn_only_masked
-                                                                  : pipelines_.drawn_only);
+          cb.bind_pipeline(gfx::BindPoint::Graphics,
+                           variant == 1 ? pipelines_.drawn_only_masked : pipelines_.drawn_only);
           bindless.bind(cb, gfx::BindPoint::Graphics);
           for (u32 v = 0; v < in.views; ++v) {
             set_view_viewport(cb, targets_.views[v].width, targets_.views[v].height);

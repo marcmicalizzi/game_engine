@@ -14,7 +14,10 @@
 //   mask still rules, and the tunable at 0 draws exactly what the rays drew before the proxy.
 // - The measurement sweep (R115 stage 2) steps the sun ray's rules eight frames at a time, and the
 //   proxy's table it bakes is never handed to a frame whose threshold is 0.
+// - A traced frame that rasterizes its drawn-only instances (R226) cuts a masked one by the
+//   rasterizer's mask: the frame's definition, held pixel for pixel.
 
+#include "drawn_only_composition.h"
 #include "test_device.h"
 
 #include <core/math/math.h>
@@ -2376,4 +2379,144 @@ TEST_CASE("alpha mask: on a wide frame the sun pass keeps the half pass's sides,
   }
   CHECK(taken > 0);  // the witness against R283's frame
   CHECK(dark > 0);   // and against a resolve that reads the mask alone
+}
+
+namespace {
+
+// R226's masked fixture: the opaque quad a unit behind the masked one, whose species the caster
+// policy leaves untraced, so on the ray path no light's ray meets it and the drawn-only switch
+// draws it with cluster_mesh_drawn_only.slang's masked stages. `away` stands one of the two behind
+// the camera, its pair numbers unchanged (drawn_only_composition.h).
+struct MaskedOverQuad {
+  CapturedFrame frame;
+  std::string skip;
+  bool rasterized = false;  // Stats::drawn_only
+};
+
+constexpr u32 k_behind_quad = 0;
+constexpr u32 k_masked_quad = 1;
+
+MaskedOverQuad shoot_masked_over_quad(const Fixture& fx, RasterMode raster, bool drawn_only,
+                                      u32 away = k_no_id) {
+  MaskedOverQuad out;
+  const TunableScope policy("renderer.flora.caster_policy=true",
+                            "renderer.flora.caster_policy=true");
+  const TunableScope scope(drawn_only ? "renderer.trace.raster_drawn_only=true"
+                                      : "renderer.trace.raster_drawn_only=false",
+                           "renderer.trace.raster_drawn_only=false");
+  gfx::Device device;
+  std::string error;
+  if (!device.create(renderer_test::device_options(), &error)) {
+    out.skip = "device unavailable: " + error;
+    return out;
+  }
+  SceneDesc desc;
+  desc.meshes.push_back(fx.opaque);
+  desc.meshes.push_back(fx.masked);
+  desc.cache = false;  // decoded at one level: every reader samples the same texels
+  for (u32 i = 0; i < 2; ++i) {
+    SceneInstance instance;
+    instance.mesh = i;
+    // The camera stands 2.5 in front and looks along -z.
+    instance.transform.position =
+        Vec3{0.0f, 0.0f, i == away ? 40.0f : (i == k_behind_quad ? -1.0f : 0.0f)};
+    desc.instances.push_back(instance);
+  }
+  SceneData data;
+  REQUIRE_MESSAGE(load_scene(desc, data, error), "scene: " << error);
+  REQUIRE(data.sources.size() == 2);
+  data.sources[k_masked_quad].species = "sward";
+  const RenderSettings settings = base_settings(raster);
+  ResolvedSettings resolved;
+  resolve_settings(settings, device.features(), &data, resolved);
+  const RenderAvailability availability = check_availability(resolved, device.features());
+  if (availability != RenderAvailability::Ok) {
+    out.skip = "unavailable here: " + unavailable_reason(availability, device);
+  } else if (raster == RasterMode::RayTrace && !resolved.ray_path) {
+    out.skip = "no ray-traced visibility on this device";
+  } else if (!device.features().mesh_shader) {
+    out.skip = "no mesh shaders on this device";
+  }
+  if (!out.skip.empty()) {
+    device.destroy();
+    return out;
+  }
+  GpuScene scene;
+  SceneRenderer renderer;
+  REQUIRE_MESSAGE(scene.create(device, data, resolved, &error), "gpu scene: " << error);
+  REQUIRE(scene.has_masked());
+  REQUIRE(scene.flora_stats().untraced == 1);
+  SceneRenderer::Desc rd;
+  rd.width = k_size;
+  rd.height = k_size;
+  REQUIRE_MESSAGE(renderer.create(device, scene, resolved, rd, &error), "renderer: " << error);
+  const ShotView view;
+  FrameDesc frame;
+  frame.camera.position = absolute(WorldPos::origin(), view.eye);
+  frame.camera.target = absolute(WorldPos::origin(), view.target);
+  frame.camera.fov_y = k_fov;
+  frame.view_mode = view.mode;
+  CaptureChannels channels;
+  channels.ids = true;
+  channels.depth = true;
+  REQUIRE_MESSAGE(renderer.capture(frame, channels, out.frame, &error), error);
+  out.rasterized = renderer.stats().drawn_only;
+  renderer.destroy();
+  scene.destroy();
+  device.destroy();
+  return out;
+}
+
+}  // namespace
+
+// R226 (renderer.md, "Drawn-only instances by the rasterizer in a traced frame"): an alpha-tested
+// drawn-only instance keeps the rasterizer's mask, the quad's level of its texture, where a traced
+// frame keeps level 0, so its cut-out is the rasterized frame's. What is held is the frame's
+// definition, every pixel's depth and ids, and that its words where it shows the masked quad are
+// the rasterized frame's; its difference from the fully traced frame is counted and not bounded.
+// (This fixture's textures have one level, so here the two masks sample the same texels and the
+// count is the two coverage rules' alone.)
+TEST_CASE("alpha mask: a traced frame's masked drawn-only instance keeps the rasterizer's mask") {
+  Fixture fx;
+  const MaskedOverQuad traced = shoot_masked_over_quad(fx, RasterMode::RayTrace, false);
+  if (!traced.skip.empty()) {
+    MESSAGE("skipped: " << traced.skip);
+    return;
+  }
+  const MaskedOverQuad mixed = shoot_masked_over_quad(fx, RasterMode::RayTrace, true);
+  const MaskedOverQuad raster = shoot_masked_over_quad(fx, RasterMode::Hardware, false);
+  const MaskedOverQuad without =
+      shoot_masked_over_quad(fx, RasterMode::RayTrace, false, k_masked_quad);
+  const MaskedOverQuad alone =
+      shoot_masked_over_quad(fx, RasterMode::Hardware, false, k_behind_quad);
+  for (const MaskedOverQuad* shot : {&mixed, &raster, &without, &alone})
+    REQUIRE_MESSAGE(shot->skip.empty(), shot->skip);
+  CHECK(!traced.rasterized);
+  CHECK(mixed.rasterized);
+  const drawn_only::Composition composed =
+      drawn_only::compose(mixed.frame, without.frame, alone.frame);
+  u32 masked_both = 0;
+  u32 masked_unequal = 0;
+  u32 holes = 0;  // the masked quad is cut and the quad behind shows through
+  u32 against_traced = 0;
+  for (u32 p = 0; p < k_size * k_size; ++p) {
+    const bool shown = mixed.frame.ids[p * k_id_words] == k_masked_quad;
+    if (shown && raster.frame.ids[p * k_id_words] == k_masked_quad) {
+      ++masked_both;
+      masked_unequal += drawn_only::same_word(mixed.frame, raster.frame, p) ? 0u : 1u;
+    }
+    holes += mixed.frame.ids[p * k_id_words] == k_behind_quad ? 1u : 0u;
+    against_traced += drawn_only::same_word(mixed.frame, traced.frame, p) ? 0u : 1u;
+  }
+  MESSAGE("masked drawn-only: " << composed.rasterized << " px the rasterizer's word, "
+                                << composed.traced << " the trace's, " << composed.wrong
+                                << " neither rule's; " << masked_both
+                                << " masked px in both the mixed and the rasterized frame, "
+                                << masked_unequal << " unequal; " << holes
+                                << " px of the quad behind; " << against_traced
+                                << " words differ from the traced frame's");
+  CHECK(composed.wrong == 0);
+  CHECK(masked_both > 1000);
+  CHECK(masked_unequal == 0);
+  CHECK(holes > 1000);
 }
