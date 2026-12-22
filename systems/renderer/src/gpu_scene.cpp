@@ -2038,6 +2038,7 @@ void GpuScene::declare_dynamic_tiles(u32 tiles) {
   requests_.reserve(tiles);
   admitted_.reserve(tiles);
   writes_.reserve(TileLayout::writes_bound(tiles));
+  write_order_.reserve(writes_.capacity());  // an index a write (R210)
   block_stamps_.reserve(3 * tiles + 256);
   stamps_kept_.reserve(3 * tiles + 256);
   // F41: and the tail's admission, by the block: a byte a live block and a block handed over, and
@@ -7208,6 +7209,7 @@ void GpuScene::destroy() noexcept {
   tail_keys_.clear();
   requests_.clear();
   writes_.clear();
+  cpu_shift_.clear();  // a scene made again has nothing pending (R210)
   compactions_ = 0;
   null_mesh_ = 0;
   declared_tiles_ = 0;  // a load's caller declares again (F37)

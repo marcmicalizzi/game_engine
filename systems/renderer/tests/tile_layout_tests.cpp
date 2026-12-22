@@ -968,6 +968,7 @@ u32 read_through(const ShiftTables& t, u32 slot) {
 // What `shift_forms_drive` saw.
 struct FormsDrive {
   u32 differ = 0;       // slots or runs the two forms disagree on, by any of the checks
+  u32 wrong = 0;        // slots of the swept form that are not the plain table's
   u32 past_bound = 0;   // lists of the swept form longer than `shift_run_bound`
   u64 allocations = 0;  // the swept form's, in changes and settles, the capacity's growths apart
   u32 growths = 0;
@@ -983,6 +984,8 @@ struct FormsDrive {
 // cap, so nearly every change numbers the pairs again; tiles arrive, leave, change their kind and
 // are rewritten from some instance on; slots are marked alone, as a sway or a still form's lean
 // marks them; and a set is flipped to every step or every few, copying the slots written since.
+// The judge is neither form but a **plain table** with no list at all: every numbering given to
+// every slot it names as it comes, then the change's writes, which is what the lists put off.
 // `tiles` is what the caller declared (0: nothing), and `reserved` gives the swept form's lists
 // their room where the capacity is set, as `GpuScene::reserve_shift_lists` does.
 FormsDrive shift_forms_drive(u32 seed, u32 tiles, bool reserved) {
@@ -1008,6 +1011,7 @@ FormsDrive shift_forms_drive(u32 seed, u32 tiles, bool reserved) {
     for (Vector<u32>& device : t->device)
       device.assign(k_static, 0u);
   }
+  Vector<u32> plain(k_static, 0u);
   Vector<SlotRange> pending[2];  // the slots written since each set's flip, the same in both forms
   Vector<u32> write_order;
   write_order.reserve(TileLayout::writes_bound(k_tiles));
@@ -1060,6 +1064,8 @@ FormsDrive shift_forms_drive(u32 seed, u32 tiles, bool reserved) {
           reserve_shift_runs(*runs, capacity - k_static, tiles);
       }
     }
+    const u32 bound = shift_run_bound(capacity - k_static, tiles);
+    out.past_bound += swept.change.size() > bound ? 1u : 0u;  // as the layout returned it
     for (ShiftTables* t : {&old_form, &swept}) {
       t->table.resize(end, 0u);
       for (Vector<u32>& device : t->device)
@@ -1073,6 +1079,10 @@ FormsDrive shift_forms_drive(u32 seed, u32 tiles, bool reserved) {
     }
     const std::span<const SlotWrite> written(writes.data(), writes.size());
     const std::span<const u32> pairs_each(each.data(), each.size());
+    plain.resize(end, 0u);
+    for (const PairShift& run : old_form.change)  // still as the layout returned it
+      take_run(plain, run, run.begin, run.end);
+    write_first_pairs(written, pairs_each, plain);
     change_one_by_one(old_form, written, pairs_each, end, change.tight);
     u64 before = mem::allocations_on_thread();
     change_swept(swept, written, pairs_each, write_order, end, change.tight);
@@ -1084,7 +1094,6 @@ FormsDrive shift_forms_drive(u32 seed, u32 tiles, bool reserved) {
         set.push_back(SlotRange{slot, slot + 1});
       ++out.lone;
     }
-    const u32 bound = shift_run_bound(capacity - k_static, tiles);
     const auto bounded = [&]() {
       out.swept_peak = std::max(out.swept_peak, u32{swept.cpu.size()});
       out.old_peak = std::max(out.old_peak, u32{old_form.cpu.size()});
@@ -1146,21 +1155,41 @@ FormsDrive shift_forms_drive(u32 seed, u32 tiles, bool reserved) {
         slots += want[r].end - want[r].begin;
       }
       out.differ += slots != counted.slots ? 1u : 0u;
+      // And by the plain table: a live slot whose number the set has not got is copied or expanded,
+      // and no slot is both.
+      Vector<u8> staged(end, u8{0});
+      for (const SlotRange& range : copied) {
+        for (u32 slot = range.begin; slot < range.end; ++slot)
+          staged[slot] = 1;
+      }
+      for (const PairShift& run : made) {
+        for (u32 slot = run.begin; slot < run.end; ++slot) {
+          out.wrong += staged[slot] != 0 ? 1u : 0u;
+          staged[slot] = 1;
+        }
+      }
+      for (const TileBlock& block : layout.blocks()) {
+        for (u32 slot = block.inst_begin; slot < block.inst_begin + block.instances; ++slot)
+          out.wrong += staged[slot] == 0 && swept.device[s][slot] != plain[slot] ? 1u : 0u;
+      }
       flip(old_form, s, copies);
       flip(swept, s, copies);
-      // The set the frame reads is the CPU's table through what is pending, in both forms.
+      // The set the frame reads is the plain table, slot for slot, in both forms.
       for (u32 slot = 0; slot < end; ++slot) {
         out.differ += swept.device[s][slot] != old_form.device[s][slot] ? 1u : 0u;
-        out.differ += swept.device[s][slot] != read_through(swept, slot) ? 1u : 0u;
+        out.wrong += swept.device[s][slot] != plain[slot] ? 1u : 0u;
       }
     }
-    // Every slot reads the same number either way, and every live one the number its block says.
-    for (u32 slot = 0; slot < end; ++slot)
+    // Every slot reads the plain table's number, holes and slack too, and every live one the number
+    // its block says.
+    for (u32 slot = 0; slot < end; ++slot) {
       out.differ += read_through(swept, slot) != read_through(old_form, slot) ? 1u : 0u;
+      out.wrong += read_through(swept, slot) != plain[slot] ? 1u : 0u;
+    }
     for (const TileBlock& block : layout.blocks()) {
       const u32 apiece = block.pairs / block.instances;
       for (u32 k = 0; k < block.instances; ++k) {
-        out.differ +=
+        out.wrong +=
             read_through(swept, block.inst_begin + k) != block.pair_begin + k * apiece ? 1u : 0u;
       }
     }
@@ -1177,6 +1206,21 @@ bool same_runs(const Vector<PairShift>& runs, std::initializer_list<PairShift> w
       return false;
   }
   return true;
+}
+
+// A numbering of a tail that begins at slot `first`: free runs of `open` slots and blocks of
+// `block` in turn, `tiles` of each and a block last, every one with a value of its own, so that
+// none merge.
+Vector<PairShift> numbered_in_turn(u32 first, u32 tiles, u32 open, u32 block, u32 by) {
+  Vector<PairShift> runs;
+  u32 at = first;
+  for (u32 t = 0; t < tiles; ++t) {
+    push_shift(runs, PairShift{at, at + open, 1000 * t + by, 1});
+    at += open;
+    push_shift(runs, PairShift{at, at + block, t + by, 0});
+    at += block;
+  }
+  return runs;
 }
 
 }  // namespace
@@ -1267,10 +1311,93 @@ TEST_CASE("pair shifts: a lone settle takes its chunk, and a tile's whole block 
   CHECK(taken.empty());
 }
 
-// R210. The lists swept against the lists as they were, cut one slot at a time, through the same
-// streamed world: every slot reads the same number after every change, every record a set copies
-// and every run its expansion takes is the same, the set on the device is the same slot for slot,
-// and no list of the swept form passes its bound, declared or not.
+// R210. The worst a list can be cut: as many free runs as blocks, none alike, a tail that begins
+// and ends off a chunk's edge, and one slot settled alone in every other chunk between two
+// numberings, so both edges of each such chunk cut the list. It fits the bound with nothing
+// allocated, and every slot reads what it would had each numbering been given to it as it came.
+TEST_CASE("pair shifts: the worst a list can be cut fits its bound") {
+  constexpr u32 k_first = 3;
+  struct World {
+    u32 tiles = 0;
+    u32 open = 0;   // slots a free run
+    u32 block = 0;  // slots a block
+  };
+  // The fewest slots a piece holds; blocks many chunks long; blocks and runs of about a chunk.
+  for (const World& world : {World{40, 4, 4}, World{7, 4, 1000}, World{40, 36, 52}}) {
+    CAPTURE(world.tiles);
+    CAPTURE(world.block);
+    const u32 slots = world.tiles * (world.open + world.block);
+    const u32 bound = shift_run_bound(slots, world.tiles);
+    const Vector<PairShift> one =
+        numbered_in_turn(k_first, world.tiles, world.open, world.block, 1);
+    const Vector<PairShift> two =
+        numbered_in_turn(k_first, world.tiles, world.open, world.block, 5);
+    Vector<SlotRange> lone;
+    for (u32 slot = k_first + 40; slot < k_first + slots; slot += 2 * k_settle_chunk)
+      lone.push_back(SlotRange{slot, slot + 1});
+    Vector<u32> table(k_first + slots, 0u);
+    Vector<u32> plain = table;
+    for (const Vector<PairShift>* numbering : {&one, &two}) {
+      for (const PairShift& run : *numbering)
+        take_run(plain, run, run.begin, run.end);
+    }
+    Vector<PairShift> runs;
+    Vector<PairShift> scratch;
+    reserve_shift_runs(runs, slots, world.tiles);
+    reserve_shift_runs(scratch, slots, world.tiles);
+    const u64 before = mem::allocations_on_thread();
+    compose_shifts(runs, std::span<const PairShift>(one.data(), one.size()), scratch);
+    settle_shifts(runs, std::span<const SlotRange>(lone.data(), lone.size()), scratch,
+                  [&table](const PairShift& run, u32 from, u32 to) {
+                    take_run(table, run, from, to);
+                  });
+    compose_shifts(runs, std::span<const PairShift>(two.data(), two.size()), scratch);
+    const u64 made = mem::allocations_on_thread() - before;
+    MESSAGE(slots << " slots, " << world.tiles << " blocks: " << runs.size() << " runs, bound "
+                  << bound);
+    CHECK(made == 0);
+    CHECK(runs.size() > 2 * world.tiles);  // the chunks did cut it
+    CHECK(runs.size() <= bound);
+    CHECK(runs.size() <= shift_run_bound(slots, 0));
+    u32 wrong = 0;
+    for (u32 slot = 0; slot < k_first + slots; ++slot) {
+      const PairShift* run =
+          find_shift(std::span<const PairShift>(runs.data(), runs.size()), slot);
+      wrong += (run != nullptr ? shifted(*run, table[slot]) : table[slot]) != plain[slot] ? 1u : 0u;
+    }
+    CHECK(wrong == 0);
+  }
+}
+
+// R210. Past the bound, which takes a caller that hands over more blocks than it declared: the list
+// grows, and every run is kept.
+TEST_CASE("pair shifts: a list past its declared blocks grows and drops nothing") {
+  const Vector<PairShift> one = numbered_in_turn(3, 40, 4, 4, 1);
+  Vector<PairShift> runs;
+  Vector<PairShift> scratch;
+  reserve_shift_runs(runs, 320, 1);  // forty blocks and forty free runs, where one was declared
+  reserve_shift_runs(scratch, 320, 1);
+  REQUIRE(one.size() == 80);
+  REQUIRE(runs.capacity() < one.size());
+  const u64 before = mem::allocations_on_thread();
+  compose_shifts(runs, std::span<const PairShift>(one.data(), one.size()), scratch);
+  CHECK(mem::allocations_on_thread() > before);
+  REQUIRE(runs.size() == one.size());
+  u32 differ = 0;
+  for (u32 r = 0; r < one.size(); ++r) {
+    differ += runs[r].begin != one[r].begin || runs[r].end != one[r].end ||
+                      runs[r].value != one[r].value || runs[r].set != one[r].set
+                  ? 1u
+                  : 0u;
+  }
+  CHECK(differ == 0);
+}
+
+// R210. The lists swept against a plain table that keeps none and against the lists as they were,
+// cut one slot at a time, through the same streamed world: every slot reads the plain table's
+// number after every change, every record a set copies and every run its expansion takes is the old
+// form's, the set on the device is the plain table slot for slot, and no list of the swept form
+// passes its bound, declared or not.
 TEST_CASE("pair shifts: the swept lists carry what the lists cut slot by slot carried") {
   for (const u32 seed : {20261223u, 20261224u, 20261225u}) {
     for (const u32 tiles : {160u, 0u}) {
@@ -1282,6 +1409,7 @@ TEST_CASE("pair shifts: the swept lists carry what the lists cut slot by slot ca
                               << " slots marked alone: the CPU's list at most " << drive.old_peak
                               << " runs cut slot by slot and " << drive.swept_peak
                               << " swept, a set's at most " << drive.set_peak);
+      CHECK(drive.wrong == 0);
       CHECK(drive.differ == 0);
       CHECK(drive.past_bound == 0);
       // The drive does what it is for.
