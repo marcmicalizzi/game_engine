@@ -796,7 +796,7 @@ The scheduler, tiers, NPCs, destruction, deformation, physics, navigation, anima
 | S22 | Jolt physics world | done (04bb152c, 3617723a) | | M | routine | [physics](subsystems/physics.md) |
 | S23 | Physics wrap remainder | open | S22 | M | routine | [physics](subsystems/physics.md#what-is-not-wrapped-yet) |
 | S24 | Character controller | done (f10dd918) | S22 | M | design | [physics](subsystems/physics.md#the-character) |
-| S25 | Bodies for materialized entities | open | S8, S22 | M | design | [05 §5.10](plan/05-simulation.md#510-determinism-and-replay) |
+| S25 | Bodies for materialized entities | open (2026-12-22: written, not yet compiled or run: the `bodies` capability, a `PhysicsProp` record's body at LOD0 and LOD1, its resting place written back, no velocity kept over a demotion or a save; no host installs it, [bodies](subsystems/bodies.md)) | S8, S22 | M | design | [05 §5.10](plan/05-simulation.md#510-determinism-and-replay) |
 | S26 | Scene collision from streamed tiles | open | S24, W38 | M | design | [scene_collision](subsystems/scene_collision.md#not-yet) |
 | S27 | Kinematics capability | done (bf1ba9e4) | S4 | S | routine | [kinematics](subsystems/kinematics.md) |
 | S28 | Physics islands with local origins | deferred (ADR-0053) | S22 | L | research | [physics far out](experiments/world-positions-physics-2026-10-05.md#far-from-the-origin-being-far-costs-more-than-being-double) |

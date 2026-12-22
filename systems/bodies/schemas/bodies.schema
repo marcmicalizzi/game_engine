@@ -1,0 +1,77 @@
+// bodies components and record types (ADR-0007, ADR-0027). The capability's own types live with the
+// capability, so adding them touches no shared file, and ENGINE_WITH_BODIES=OFF takes them out of
+// the build with everything else it owns. `Transform` is not here: it is the world's
+// (schemas/world.schema), because every capability that places something reads it.
+namespace engine.bodies
+import "world.schema"
+
+/// The collision shape of a body. Which of the size fields it reads is said on each of them.
+enum BodyShape : u8 {
+  Box = 0
+  Sphere = 1
+  /// A cylinder along the entity's y with a hemisphere on each end.
+  Capsule = 2
+}
+
+/// How a body moves: `physics::MotionType`, value for value.
+enum BodyMotion : u8 {
+  /// Never moves. Dynamic bodies rest on it.
+  Static = 0
+  /// Follows the entity's `Transform`, which something else moves, and pushes what is in its way.
+  Kinematic = 1
+  /// Falls, collides and comes to rest; the entity's `Transform` is where it has got to.
+  Dynamic = 2
+}
+
+/// What makes an entity a rigid body. With it and a `Transform` an entity has a body while it is at
+/// LOD0 or LOD1; without it, it costs nothing (plan 11 §11.10). The defaults are the physics
+/// module's own (`physics::BodyDesc`).
+struct Body @version(1) @kind(component) {
+  /// A box's half size along each of its axes. A box without one has no size and gets no body.
+  half_extent: vec3 @unit(m)
+  /// A sphere's or a capsule's radius.
+  radius: f32 = 0 @unit(m)
+  /// Half the length of a capsule's cylinder, its two caps not counted.
+  half_height: f32 = 0 @unit(m)
+  /// Mass of a dynamic body; 0 takes it from the shape's volume at the density of water.
+  mass: f32 = 0 @unit(kg)
+  /// Coulomb friction, 0 or more. A contact uses the geometric mean of its two bodies'.
+  friction: f32 = 0.2
+  /// How much of its speed a bounce keeps, 0 to 1.
+  restitution: f32 = 0
+  shape: BodyShape = Box
+  motion: BodyMotion = Dynamic
+}
+
+/// A thing with a size that physics moves: a crate, a ball, a barrel, a slab other things rest on.
+/// Where it comes to rest is written back to the record. Its speed is not kept: a prop that is
+/// saved while falling, or left behind by every observer, is found again at rest where it was.
+struct PhysicsProp @version(1) @kind(record) {
+  name: string
+  position: worldpos @unit(m)
+  orientation: quat
+  half_extent: vec3 @unit(m)
+  radius: f32 = 0 @unit(m)
+  half_height: f32 = 0 @unit(m)
+  mass: f32 = 0 @unit(kg)
+  friction: f32 = 0.2
+  restitution: f32 = 0
+  shape: BodyShape = Box
+  motion: BodyMotion = Dynamic
+}
+
+/// A prop is a transform and a body. Where it has got to is what the world writes back; what it is
+/// made of is the author's, so it is not.
+materialize PhysicsProp {
+  Transform.position = position @writeback
+  Transform.orientation = orientation @writeback
+  Body.half_extent = half_extent
+  Body.radius = radius
+  Body.half_height = half_height
+  Body.mass = mass
+  Body.friction = friction
+  Body.restitution = restitution
+  Body.shape = shape
+  Body.motion = motion
+  parent = ChildOf
+}

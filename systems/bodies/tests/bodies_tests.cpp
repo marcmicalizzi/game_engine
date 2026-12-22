@@ -1,0 +1,732 @@
+// The bodies capability (docs/subsystems/bodies.md) under the engine's tick, assembled as a host
+// would: `PhysicsProp` records through the driver and the entity store's hook, then this one's.
+#include <core/containers/vector.h>
+#include <core/ids/id128.h>
+#include <core/jobs/job_system.h>
+#include <core/json/json.h>
+#include <core/log/log.h>
+#include <core/math/world.h>
+#include <domain/doc/document.h>
+#include <domain/ecs/identity.h>
+#include <domain/ecs/materialize.h>
+#include <domain/ecs/scheduled_tick.h>
+#include <domain/ecs/sim_world.h>
+#include <domain/physics/physics.h>
+#include <domain/sim/materialize.h>
+#include <domain/sim/scheduler.h>
+#include <systems/bodies/bodies.h>
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <initializer_list>
+#include <limits>
+#include <memory>
+#include <schemas/bodies.h>
+#include <schemas/world.h>
+#include <string_view>
+#include <type_traits>
+#include <utility>
+
+using namespace engine;
+
+namespace {
+
+const char* const k_prop = "engine.bodies.PhysicsProp";
+
+// How far a resting box may be from where its size says it rests, metres: the backend's allowed
+// penetration is 2 cm, and the physics module's own resting cases use the same 3.
+constexpr f64 k_rest_m = 0.03;
+
+// Long enough for anything these cases drop to land and fall asleep: ten seconds.
+constexpr u32 k_settle_ticks = 600;
+
+Id128 rid(u64 n) { return Id128::from_parts(0xB0D1, n); }
+
+JsonValue numbers(std::initializer_list<f64> values) {
+  JsonValue v = JsonValue::array();
+  for (const f64 value : values)
+    v.push_back(JsonValue(value));
+  return v;
+}
+
+// A box's record: where it is, its half size, and "Static", "Kinematic" or "Dynamic".
+JsonValue box(WorldPos at, WorldPos half, const char* motion) {
+  JsonValue p = JsonValue::object();
+  p.set("position", numbers({at.x, at.y, at.z}));
+  p.set("half_extent", numbers({half.x, half.y, half.z}));
+  p.set("motion", JsonValue(motion));
+  return p;
+}
+
+// A slab whose top is at y = 0.
+JsonValue ground() { return box({0.0, -0.5, 0.0}, {20.0, 0.5, 20.0}, "Static"); }
+// A metre cube.
+JsonValue crate(WorldPos at) { return box(at, {0.5, 0.5, 0.5}, "Dynamic"); }
+
+doc::Document empty_document() {
+  doc::Document d;
+  d.add_layer("base", doc::LayerRole::Base);
+  return d;
+}
+
+void create(doc::Document& d, u64 n, JsonValue initial) {
+  REQUIRE(d.apply(doc::cmd_create(rid(n), k_prop, Id128{}, std::move(initial)), nullptr, nullptr));
+}
+
+void set(doc::Document& d, u64 n, const char* name, JsonValue value) {
+  REQUIRE(d.apply(doc::cmd_set(rid(n), name, std::move(value)), nullptr, nullptr));
+}
+
+// Takes the world's write-back into the document, and remembers which records it was for.
+struct DocumentSink {
+  doc::Document* document = nullptr;
+  u32 commits = 0;
+  Vector<Id128> records;
+
+  static bool commit(void* context, const sim::WriteBackBatch& batch) {
+    auto* self = static_cast<DocumentSink*>(context);
+    doc::Transaction t = self->document->begin(batch.attribution);
+    for (const doc::Command& c : batch.commands) {
+      if (!t.apply(c)) return false;
+    }
+    for (const sim::WriteBackChange& change : batch.changes)
+      self->records.push_back(change.record);
+    ++self->commits;
+    return t.commit();
+  }
+  bool wrote(const Id128& id) const {
+    return std::find(records.begin(), records.end(), id) != records.end();
+  }
+};
+
+struct RigOptions {
+  jobs::JobSystem* job_system = nullptr;
+  u32 workers = 0;
+  u8 tier = 0;  // what the driver materializes at
+};
+
+// What a host assembles: a physics world, an entity world, the scheduler, the two hooks in their
+// order, the driver, and the tick that joins the scheduler to the entity world.
+struct Rig {
+  physics::World phys;
+  ecs::SimWorld entities;
+  sim::SimScheduler scheduler;
+  ecs::RecordMaterializer records;
+  bodies::BodySystem system;
+  sim::Materializer driver;
+  DocumentSink sink;
+  std::unique_ptr<ecs::ScheduledTick> tick;
+
+  explicit Rig(const RigOptions& options = {})
+      : records(entities.world()), driver(scheduler, driver_config(options.tier)) {
+    physics::WorldOptions world_options;
+    world_options.max_bodies = 1024;
+    world_options.max_body_pairs = 4096;
+    world_options.max_contact_constraints = 4096;
+    world_options.job_system = options.job_system;
+    world_options.worker_count = options.workers;
+    REQUIRE(phys.init(world_options) == physics::Status::Ok);
+    system.install(entities, scheduler, phys);
+    scheduler.add_hooks(records.hooks());
+    scheduler.add_hooks(system.hooks());
+    driver.set_target(records.target());
+    tick = std::make_unique<ecs::ScheduledTick>(entities, scheduler);
+  }
+
+  static sim::MaterializeConfig driver_config(u8 tier) {
+    sim::MaterializeConfig config;
+    config.tier = tier;
+    return config;
+  }
+
+  // Every tick's changes go back to `d`. Before the first step.
+  void write_back_to(doc::Document& d) {
+    sink.document = &d;
+    driver.set_writeback_sink(sim::WriteBackSink{&sink, &DocumentSink::commit});
+    driver.install_writeback();
+  }
+
+  void step(u32 ticks) {
+    for (u32 i = 0; i < ticks; ++i)
+      tick->step();
+  }
+
+  flecs::entity entity(u64 n) { return ecs::entity_for(entities.world(), rid(n)); }
+  world::Transform transform(u64 n) {
+    const flecs::entity e = entity(n);
+    REQUIRE(e.is_valid());
+    return e.get<world::Transform>();
+  }
+  WorldPos position(u64 n) { return transform(n).position; }
+  physics::BodyId body(u64 n) const { return system.body_of(rid(n)); }
+
+  void change_tier(u64 n, u8 from, u8 to) {
+    sim::TierChange change;
+    change.index = 0;
+    change.from = from;
+    change.to = to;
+    const sim::TierChange changes[] = {change};
+    const sim::EntityHandle handles[] = {ecs::handle_for(entities.world(), rid(n))};
+    scheduler.apply_tier_changes(changes, handles);
+  }
+};
+
+bool near_to(f64 value, f64 expected, f64 bound) { return std::abs(value - expected) <= bound; }
+
+}  // namespace
+
+TEST_CASE("bodies: a component's defaults are the physics module's") {
+  const bodies::Body body;
+  const bodies::PhysicsProp prop;
+  const physics::BodyDesc desc;
+  CHECK(body.friction == desc.friction);
+  CHECK(body.restitution == desc.restitution);
+  CHECK(body.mass == desc.mass);
+  CHECK(static_cast<u32>(body.motion) == static_cast<u32>(desc.motion));
+  // And the record's are the component's, which a mapping does not say by itself.
+  CHECK(prop.friction == body.friction);
+  CHECK(prop.restitution == body.restitution);
+  CHECK(prop.mass == body.mass);
+  CHECK(static_cast<u32>(prop.motion) == static_cast<u32>(body.motion));
+  CHECK(static_cast<u32>(prop.shape) == static_cast<u32>(body.shape));
+}
+
+TEST_CASE("bodies: a box dropped on a static one comes to rest on it, and its record says where") {
+  doc::Document d = empty_document();
+  create(d, 1, ground());
+  create(d, 2, crate({0.0, 3.0, 0.0}));
+  const JsonValue authored = *d.property(rid(1), "position");
+  Rig rig;
+  rig.write_back_to(d);
+  rig.driver.materialize(d);
+  CHECK(rig.system.stats().bodies == 2);
+  CHECK(rig.phys.body_count() == 2);
+
+  // A tenth of a second in, it is falling: half of g t squared is 0.05 m, less the damping.
+  rig.step(6);
+  CHECK(rig.position(2).y < 2.97);
+  CHECK(rig.position(2).y > 2.90);
+
+  rig.step(k_settle_ticks);
+  const bool rests = near_to(rig.position(2).y, 0.5, k_rest_m);
+  CHECK(rests);
+  CHECK_FALSE(rig.phys.body_active(rig.body(2)));
+
+  // The record holds what the entity does, to the bit: both are f64, and nothing rounds between.
+  const f64 written = (*d.property(rid(2), "position"))[1].as_float();
+  CHECK(written == rig.position(2).y);
+  physics::BodyTransform pose;
+  REQUIRE(rig.phys.body_transform(rig.body(2), pose));
+  CHECK(pose.position == rig.position(2));
+
+  // The static one has not moved and was never written back.
+  CHECK(rig.position(1) == WorldPos{0.0, -0.5, 0.0});
+  const bool untouched = *d.property(rid(1), "position") == authored;
+  CHECK(untouched);
+  CHECK(rig.sink.wrote(rid(2)));
+  CHECK_FALSE(rig.sink.wrote(rid(1)));
+}
+
+TEST_CASE("bodies: a resting body is neither read back nor written back") {
+  doc::Document d = empty_document();
+  create(d, 1, ground());
+  create(d, 2, crate({0.0, 1.0, 0.0}));
+  Rig rig;
+  rig.write_back_to(d);
+  rig.driver.materialize(d);
+  rig.step(1);
+  CHECK(rig.system.stats().read == 1);
+  CHECK(rig.system.stats().written == 1);
+  rig.step(k_settle_ticks);
+
+  const u32 commits = rig.sink.commits;
+  const u32 journal = d.journal().size();
+  CHECK(commits > 0);
+  rig.step(120);
+  CHECK(rig.system.stats().read == 0);
+  CHECK(rig.system.stats().written == 0);
+  CHECK(rig.sink.commits == commits);
+  CHECK(d.journal().size() == journal);
+}
+
+TEST_CASE("bodies: a kinematic entity moved by its transform pushes a box, and stops where it is") {
+  doc::Document d = empty_document();
+  create(d, 1, ground());
+  create(d, 2, box({-3.0, 0.5, 0.0}, {0.5, 0.5, 0.5}, "Kinematic"));
+  create(d, 3, crate({0.0, 0.5, 0.0}));
+  Rig rig;
+  rig.driver.materialize(d);
+
+  // Two metres a second for two seconds: its face starts 2 m from the box's and ends 2 m past it.
+  const f64 step = static_cast<f64>(rig.entities.step_seconds());
+  const flecs::entity pusher = rig.entity(2);
+  for (u32 i = 0; i < 120; ++i) {
+    pusher.get_mut<world::Transform>().position.x += 2.0 * step;
+    pusher.modified<world::Transform>();
+    rig.step(1);
+    CHECK(rig.system.stats().pushed == 1);
+  }
+  const f64 stopped = rig.position(2).x;
+  CHECK(near_to(stopped, 1.0, 0.01));
+  // In front of it by the two half sizes, less the penetration allowed; not carried off, and not
+  // squeezed up or through the ground.
+  CHECK(rig.position(3).x > stopped + 1.0 - k_rest_m);
+  CHECK(rig.position(3).x < stopped + 2.5);
+  CHECK(near_to(rig.position(3).y, 0.5, 0.1));
+
+  // Nothing moves it now. Its body stands exactly where its transform is, and has no speed left to
+  // drift with.
+  rig.step(60);
+  CHECK(rig.system.stats().pushed == 0);
+  physics::BodyTransform pose;
+  REQUIRE(rig.phys.body_transform(rig.body(2), pose));
+  CHECK(pose.position == rig.position(2));
+  CHECK(rig.position(2).x == stopped);
+  Vec3 velocity{1.0f, 1.0f, 1.0f};
+  REQUIRE(rig.phys.body_linear_velocity(rig.body(2), velocity));
+  CHECK(velocity == Vec3{});
+}
+
+namespace {
+
+constexpr u64 k_pile = 65;  // the ground and four layers of sixteen
+
+// Boxes, balls and capsules in a leaning heap that falls apart, every third of each kind, created
+// in the document forwards or backwards.
+doc::Document pile(bool backwards) {
+  doc::Document d = empty_document();
+  for (u64 step = 1; step <= k_pile; ++step) {
+    const u64 n = backwards ? k_pile + 1 - step : step;
+    if (n == 1) {
+      create(d, 1, ground());
+      continue;
+    }
+    const u64 i = n - 2;
+    const f64 lean = 0.02 * static_cast<f64>((i * 7) % 11);
+    JsonValue p = crate({static_cast<f64>(i % 4) * 0.9 - 1.4 + lean,
+                         0.8 + static_cast<f64>(i / 16) * 1.1 + lean,
+                         static_cast<f64>((i / 4) % 4) * 0.9 - 1.4 - lean});
+    // Not of unit length, as a hand-written one is not.
+    p.set("orientation", numbers({0.1 * static_cast<f64>(i % 5), 0.0, 0.05, 1.0}));
+    p.set("half_extent", numbers({0.4, 0.4, 0.4}));
+    p.set("radius", JsonValue(0.35));
+    p.set("half_height", JsonValue(0.2));
+    if (i % 3 == 1) p.set("shape", JsonValue("Sphere"));
+    if (i % 3 == 2) p.set("shape", JsonValue("Capsule"));
+    create(d, n, std::move(p));
+  }
+  return d;
+}
+
+struct PileRun {
+  Vector<world::Transform> transforms;  // by record id
+  u64 backend_jobs = 0;
+  u32 disordered = 0;  // bodies not made in their records' order
+};
+
+PileRun run_pile(bool backwards, jobs::JobSystem* job_system, u32 workers) {
+  const doc::Document d = pile(backwards);
+  RigOptions options;
+  options.job_system = job_system;
+  options.workers = workers;
+  Rig rig(options);
+  rig.driver.materialize(d);
+  PileRun run;
+  // The records have no parents, so the order is their ids', and a body's user data is the order
+  // it was made in.
+  for (u64 n = 1; n <= k_pile; ++n) {
+    u64 made = k_pile;
+    REQUIRE(rig.phys.body_user_data(rig.body(n), made));
+    if (made != n - 1) ++run.disordered;
+  }
+  rig.step(300);
+  for (u64 n = 1; n <= k_pile; ++n)
+    run.transforms.push_back(rig.transform(n));
+  run.backend_jobs = rig.phys.stats().backend_jobs;
+  return run;
+}
+
+// Every byte of every transform; the type has no padding, which the assertion below holds it to.
+static_assert(sizeof(world::Transform) == 3 * sizeof(f64) + 4 * sizeof(f32));
+static_assert(std::is_trivially_copyable_v<world::Transform>);
+bool same_bytes(const PileRun& a, const PileRun& b) {
+  return a.transforms.size() == b.transforms.size() &&
+         std::memcmp(a.transforms.data(), b.transforms.data(),
+                     static_cast<usize>(a.transforms.size()) * sizeof(world::Transform)) == 0;
+}
+
+}  // namespace
+
+TEST_CASE("bodies: the same records end on the same bytes at one worker and at four") {
+  jobs::JobSystemConfig config;
+  config.performance_workers = 4;
+  jobs::JobSystem job_system(config);
+  const PileRun one = run_pile(false, &job_system, 1);
+  const PileRun four = run_pile(false, &job_system, 4);
+  REQUIRE(one.transforms.size() == k_pile);
+  const bool same = same_bytes(one, four);
+  CHECK(same);
+  // The two did split their steps differently, or the comparison proved nothing.
+  CHECK(four.backend_jobs > one.backend_jobs);
+  // And the heap did fall: its top layer was let go above 4 m.
+  f64 highest = 0.0;
+  for (const world::Transform& t : one.transforms)
+    highest = std::max(highest, t.position.y);
+  CHECK(highest < 3.9);
+}
+
+TEST_CASE("bodies: the order the records were inserted in changes nothing") {
+  const PileRun forwards = run_pile(false, nullptr, 0);
+  const PileRun backwards = run_pile(true, nullptr, 0);
+  CHECK(forwards.disordered == 0);
+  CHECK(backwards.disordered == 0);
+  const bool same = same_bytes(forwards, backwards);
+  CHECK(same);
+}
+
+TEST_CASE("bodies: a demoted body goes, and comes back where it was, at rest") {
+  doc::Document d = empty_document();
+  create(d, 1, ground());
+  create(d, 2, crate({0.0, 5.0, 0.0}));
+  Rig rig;
+  rig.driver.materialize(d);
+  rig.step(20);
+  Vec3 velocity;
+  REQUIRE(rig.phys.body_linear_velocity(rig.body(2), velocity));
+  CHECK(velocity.y < -2.0f);  // a third of a second of falling
+
+  // Between the two tiers that have a body nothing happens to it.
+  const physics::BodyId before = rig.body(2);
+  rig.change_tier(2, 0, 1);
+  CHECK(rig.body(2) == before);
+
+  rig.change_tier(2, 1, 2);
+  CHECK(rig.body(2).is_null());
+  CHECK(rig.system.stats().bodies == 1);
+  CHECK(rig.phys.body_count() == 1);
+  CHECK(rig.system.stats().entities == 2);
+  const world::Transform left = rig.transform(2);
+  CHECK(left.position.y < 4.6);
+  rig.step(30);
+  CHECK(rig.position(2) == left.position);  // nothing falls while nobody is near
+
+  rig.change_tier(2, 2, 0);
+  REQUIRE_FALSE(rig.body(2).is_null());
+  physics::BodyTransform pose;
+  REQUIRE(rig.phys.body_transform(rig.body(2), pose));
+  CHECK(pose.position == left.position);
+  REQUIRE(rig.phys.body_linear_velocity(rig.body(2), velocity));
+  CHECK(velocity == Vec3{});
+
+  rig.step(k_settle_ticks);
+  const bool rests = near_to(rig.position(2).y, 0.5, k_rest_m);
+  CHECK(rests);
+}
+
+TEST_CASE("bodies: an entity's tier is the tier hooks', and an edit does not undo it") {
+  doc::Document d = empty_document();
+  create(d, 1, crate({0.0, 5.0, 0.0}));
+  RigOptions options;
+  options.tier = 2;
+  Rig rig(options);
+  rig.driver.materialize(d);
+  CHECK(rig.system.stats().entities == 1);
+  CHECK(rig.phys.body_count() == 0);
+  rig.change_tier(1, 2, 0);
+  CHECK(rig.phys.body_count() == 1);
+
+  // The driver hands every edit over at its own tier, 2; the entity is still near.
+  set(d, 1, "friction", JsonValue(0.7));
+  rig.driver.materialize(d);
+  CHECK(rig.phys.body_count() == 1);
+
+  // And the other way: far, an edit of its size makes no body.
+  rig.change_tier(1, 0, 2);
+  set(d, 1, "half_extent", numbers({1.0, 1.0, 1.0}));
+  rig.driver.materialize(d);
+  CHECK(rig.phys.body_count() == 0);
+}
+
+TEST_CASE("bodies: deleting the records removes their bodies and shapes") {
+  doc::Document d = empty_document();
+  create(d, 1, ground());
+  create(d, 2, crate({0.0, 0.5, 0.0}));
+  create(d, 3, crate({3.0, 0.5, 0.0}));
+  Rig rig;
+  rig.driver.materialize(d);
+  CHECK(rig.phys.body_count() == 3);
+  CHECK(rig.phys.shape_count() == 2);  // the two crates share one
+  CHECK(rig.system.stats().shapes == 2);
+  rig.step(5);
+
+  REQUIRE(d.apply(doc::cmd_delete(rid(2)), nullptr, nullptr));
+  rig.driver.materialize(d);
+  CHECK(rig.phys.body_count() == 2);
+  CHECK(rig.phys.shape_count() == 2);  // the other crate still uses it
+  CHECK(rig.body(2).is_null());
+
+  REQUIRE(d.apply(doc::cmd_delete(rid(1)), nullptr, nullptr));
+  REQUIRE(d.apply(doc::cmd_delete(rid(3)), nullptr, nullptr));
+  rig.driver.materialize(d);
+  CHECK(rig.phys.body_count() == 0);
+  CHECK(rig.phys.shape_count() == 0);
+  CHECK(rig.system.stats().entities == 0);
+  CHECK(rig.system.stats().bodies == 0);
+  CHECK(rig.system.stats().shapes == 0);
+}
+
+TEST_CASE("bodies: an entity destroyed outside the driver takes its body with it") {
+  doc::Document d = empty_document();
+  create(d, 1, ground());
+  create(d, 2, crate({0.0, 0.5, 0.0}));
+  Rig rig;
+  rig.driver.materialize(d);
+  CHECK(rig.phys.body_count() == 2);
+  rig.entity(2).destruct();
+  CHECK(rig.phys.body_count() == 1);
+  CHECK(rig.phys.shape_count() == 1);
+  // The component taken away does it too, and leaves the entity.
+  rig.entity(1).remove<bodies::Body>();
+  CHECK(rig.phys.body_count() == 0);
+  CHECK(rig.entity(1).is_valid());
+}
+
+TEST_CASE("bodies: the system leaves nothing of its own in a physics world that outlives it") {
+  physics::World phys;
+  physics::WorldOptions options;
+  options.max_bodies = 64;
+  REQUIRE(phys.init(options) == physics::Status::Ok);
+  ecs::SimWorld entities;
+  {
+    sim::SimScheduler scheduler;
+    ecs::RecordMaterializer records(entities.world());
+    bodies::BodySystem system;
+    system.install(entities, scheduler, phys);
+    scheduler.add_hooks(records.hooks());
+    scheduler.add_hooks(system.hooks());
+    sim::Materializer driver(scheduler, Rig::driver_config(0));
+    driver.set_target(records.target());
+    doc::Document d = empty_document();
+    create(d, 1, ground());
+    create(d, 2, crate({0.0, 0.5, 0.0}));
+    driver.materialize(d);
+    CHECK(phys.body_count() == 2);
+  }
+  CHECK(phys.body_count() == 0);
+  CHECK(phys.shape_count() == 0);
+  // The observer went with it: destroying the entity reaches nothing that is gone.
+  ecs::entity_for(entities.world(), rid(2)).destruct();
+  CHECK(phys.body_count() == 0);
+}
+
+TEST_CASE("bodies: a record edited in the document changes its body's shape") {
+  doc::Document d = empty_document();
+  create(d, 1, ground());
+  create(d, 2, crate({0.0, 0.5, 0.0}));
+  Rig rig;
+  rig.write_back_to(d);
+  rig.driver.materialize(d);
+  rig.step(k_settle_ticks);
+  CHECK_FALSE(rig.phys.body_active(rig.body(2)));
+
+  // Twice the size, and high enough to clear the ground: it lands a metre up, not half of one.
+  set(d, 2, "half_extent", numbers({1.0, 1.0, 1.0}));
+  set(d, 2, "position", numbers({0.0, 1.5, 0.0}));
+  rig.driver.materialize(d);
+  CHECK(rig.phys.body_count() == 2);
+  CHECK(rig.phys.shape_count() == 2);  // the old shape went with its last user
+  rig.step(k_settle_ticks);
+  const bool larger = near_to(rig.position(2).y, 1.0, k_rest_m);
+  CHECK(larger);
+
+  // And another kind of shape: a ball of 0.3 m rests its radius up.
+  set(d, 2, "shape", JsonValue("Sphere"));
+  set(d, 2, "radius", JsonValue(0.3));
+  rig.driver.materialize(d);
+  CHECK(rig.phys.shape_count() == 2);
+  rig.step(k_settle_ticks);
+  const bool ball = near_to(rig.position(2).y, 0.3, k_rest_m);
+  CHECK(ball);
+}
+
+TEST_CASE("bodies: an edit that is not of the body leaves it falling; a new place stops it") {
+  doc::Document d = empty_document();
+  create(d, 1, crate({0.0, 50.0, 0.0}));
+  Rig rig;
+  rig.write_back_to(d);
+  rig.driver.materialize(d);
+  rig.step(30);
+  const physics::BodyId before = rig.body(1);
+  Vec3 falling;
+  REQUIRE(rig.phys.body_linear_velocity(before, falling));
+  CHECK(falling.y < -4.0f);  // half a second of g, less the damping
+
+  set(d, 1, "name", JsonValue("the falling crate"));
+  rig.driver.materialize(d);
+  CHECK(rig.body(1) == before);
+  Vec3 after;
+  REQUIRE(rig.phys.body_linear_velocity(rig.body(1), after));
+  CHECK(after == falling);
+
+  set(d, 1, "position", numbers({10.0, 60.0, 0.0}));
+  rig.driver.materialize(d);
+  CHECK(rig.body(1) == before);  // moved, not remade
+  physics::BodyTransform pose;
+  REQUIRE(rig.phys.body_transform(rig.body(1), pose));
+  CHECK(pose.position == WorldPos{10.0, 60.0, 0.0});
+  REQUIRE(rig.phys.body_linear_velocity(rig.body(1), after));
+  CHECK(after == Vec3{});
+  rig.step(6);
+  CHECK(rig.position(1).y < 59.97);  // and it falls from there
+}
+
+namespace {
+
+// Hears the log for as long as it lives, a failed REQUIRE's way out included.
+struct Listening {
+  log::RingSink ring{64};
+  Listening() { log::add_sink(&ring); }
+  ~Listening() { log::remove_sink(&ring); }
+  Listening(const Listening&) = delete;
+  Listening& operator=(const Listening&) = delete;
+};
+
+}  // namespace
+
+TEST_CASE("bodies: a size that is no size makes no body, is counted, and is logged once") {
+  Listening listening;
+  doc::Document d = empty_document();
+  create(d, 1, ground());
+  create(d, 2, box({0.0, 1.0, 0.0}, {0.0, 0.5, 0.5}, "Dynamic"));   // no width
+  create(d, 3, box({2.0, 1.0, 0.0}, {0.5, -0.5, 0.5}, "Dynamic"));  // inside out
+  JsonValue unsized_ball = crate({4.0, 1.0, 0.0});                  // a size, but not a ball's
+  unsized_ball.set("shape", JsonValue("Sphere"));
+  create(d, 4, std::move(unsized_ball));
+  Rig rig;
+  rig.driver.materialize(d);
+  CHECK(rig.system.stats().refused == 3);
+  CHECK(rig.system.stats().bodies == 1);
+  CHECK(rig.phys.body_count() == 1);
+  CHECK(rig.phys.shape_count() == 1);
+  for (const u64 n : {2u, 3u, 4u}) {
+    CHECK(rig.entity(n).is_valid());
+    CHECK(rig.body(n).is_null());
+  }
+  u32 said = 0;
+  listening.ring.for_each(0, [&](const log::RingSink::Entry& entry) {
+    if (entry.message.find("gets no body") != std::string_view::npos) ++said;
+  });
+  CHECK(said == 1);
+  rig.step(10);
+  CHECK(rig.position(2) == WorldPos{0.0, 1.0, 0.0});
+
+  // Mended, it has its body and is no longer counted; leaving makes it nobody's fault either.
+  set(d, 2, "half_extent", numbers({0.5, 0.5, 0.5}));
+  rig.driver.materialize(d);
+  CHECK(rig.system.stats().refused == 2);
+  CHECK_FALSE(rig.body(2).is_null());
+  rig.change_tier(3, 0, 2);
+  CHECK(rig.system.stats().refused == 1);
+  REQUIRE(d.apply(doc::cmd_delete(rid(4)), nullptr, nullptr));
+  rig.driver.materialize(d);
+  CHECK(rig.system.stats().refused == 0);
+}
+
+TEST_CASE("bodies: what a body may be made from is checked by kind") {
+  bodies::Body good;
+  good.half_extent = Vec3{0.5f, 0.5f, 0.5f};
+  CHECK(bodies::check_body(good) == bodies::Refusal::None);
+  const f32 infinite = std::numeric_limits<f32>::infinity();
+  const f32 nan = std::numeric_limits<f32>::quiet_NaN();
+
+  for (const f32 bad : {0.0f, -1.0f, infinite, nan, 1.0e-9f, 1.0e9f}) {
+    bodies::Body body = good;
+    body.half_extent.y = bad;
+    CHECK(bodies::check_body(body) == bodies::Refusal::Size);
+    body = good;
+    body.shape = bodies::BodyShape::Sphere;
+    body.radius = bad;
+    CHECK(bodies::check_body(body) == bodies::Refusal::Size);
+    body.shape = bodies::BodyShape::Capsule;
+    body.radius = 0.5f;
+    body.half_height = bad;
+    CHECK(bodies::check_body(body) == bodies::Refusal::Size);
+  }
+  for (const f32 bad : {-1.0f, infinite, nan, 1.0e-9f}) {
+    bodies::Body body = good;
+    body.mass = bad;
+    CHECK(bodies::check_body(body) == bodies::Refusal::Mass);
+  }
+  for (const f32 bad : {-0.1f, infinite, nan}) {
+    bodies::Body body = good;
+    body.friction = bad;
+    CHECK(bodies::check_body(body) == bodies::Refusal::Surface);
+    body = good;
+    body.restitution = bad;
+    CHECK(bodies::check_body(body) == bodies::Refusal::Surface);
+  }
+  bodies::Body bouncy = good;
+  bouncy.restitution = 1.5f;  // gains speed at every bounce
+  CHECK(bodies::check_body(bouncy) == bodies::Refusal::Surface);
+}
+
+TEST_CASE("bodies: a contact names the two entities that touched") {
+  doc::Document d = empty_document();
+  create(d, 1, ground());
+  create(d, 2, crate({0.0, 0.7, 0.0}));
+  Rig rig;
+  rig.driver.materialize(d);
+  // A body the host made itself, whose user data is a slot's number: it is nobody's entity.
+  physics::ShapeId shape;
+  REQUIRE(rig.phys.create_sphere(0.5f, shape) == physics::Status::Ok);
+  physics::BodyDesc desc;
+  desc.shape = shape;
+  desc.transform.position = WorldPos{100.0, 0.0, 0.0};
+  desc.motion = physics::MotionType::Static;
+  desc.layer = physics::Layer::Static;
+  desc.user_data = 1;
+  physics::BodyId hosts;
+  REQUIRE(rig.phys.create_body(desc, hosts) == physics::Status::Ok);
+  CHECK(rig.system.entity_of(hosts).is_null());
+  CHECK(rig.system.entity_of(physics::BodyId{}).is_null());
+
+  bool touched = false;
+  for (u32 i = 0; i < 60 && !touched; ++i) {
+    rig.step(1);
+    for (const physics::ContactEvent& event : rig.phys.contact_events()) {
+      if (event.phase != physics::ContactPhase::Begin) continue;
+      const Id128 a = rig.system.entity_of(event.a);
+      const Id128 b = rig.system.entity_of(event.b);
+      const bool named = (a == rid(1) && b == rid(2)) || (a == rid(2) && b == rid(1));
+      CHECK(named);
+      touched = true;
+    }
+  }
+  CHECK(touched);
+}
+
+TEST_CASE("bodies: what rested on a thing falls when the thing is deleted") {
+  doc::Document d = empty_document();
+  create(d, 1, ground());
+  create(d, 2, box({0.0, 0.5, 0.0}, {1.0, 0.5, 1.0}, "Static"));  // a table, its top at 1 m
+  create(d, 3, crate({0.0, 1.6, 0.0}));
+  create(d, 4, crate({10.0, 0.5, 0.0}));  // far from it, on the ground
+  Rig rig;
+  rig.write_back_to(d);
+  rig.driver.materialize(d);
+  rig.step(k_settle_ticks);
+  const bool on_table = near_to(rig.position(3).y, 1.5, k_rest_m);
+  CHECK(on_table);
+  CHECK_FALSE(rig.phys.body_active(rig.body(3)));
+
+  REQUIRE(d.apply(doc::cmd_delete(rid(2)), nullptr, nullptr));
+  rig.driver.materialize(d);
+  rig.step(1);
+  CHECK(rig.system.stats().woken == 1);  // the one on it, and not the one 10 m away
+  rig.step(k_settle_ticks);
+  const bool on_ground = near_to(rig.position(3).y, 0.5, k_rest_m);
+  CHECK(on_ground);
+}

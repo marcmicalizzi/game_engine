@@ -97,6 +97,7 @@ One page per module, created in the same change that creates the module. Templat
 | animation | systems | [animation.md](animation.md) |
 | audio_system (capability) | systems | [audio_system.md](audio_system.md) |
 | kinematics (capability) | systems | [kinematics.md](kinematics.md) |
+| bodies (capability) | systems | [bodies.md](bodies.md) |
 | world (capability) | systems | [world.md](world.md) |
 | npc | systems | [npc.md](npc.md) |
 | scene_collision (capability) | systems | [scene_collision.md](scene_collision.md) |
