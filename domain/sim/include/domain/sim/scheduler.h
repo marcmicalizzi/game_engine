@@ -321,10 +321,12 @@ struct EntityRecord {
 // it, and a table whose tile nobody simulates any more is still under it
 // (docs/subsystems/sim.md, "Why an entity goes").
 enum class LeaveReason : u8 {
-  // What it stood for is gone from where it was: deleted, no longer something this world makes an
-  // entity of, or put somewhere else by an edit.
+  // What it stood for is gone from where it was: deleted, or found by a pass over the document to
+  // have been put somewhere else by an edit, or to be no longer something this world makes an
+  // entity of.
   Removed,
-  // What it stood for is still there, as it last was; only nobody simulates it here from now on.
+  // What it stood for is still there, as far as the last pass knew; only nobody simulates it here
+  // from now on. A caller that lets go of a record looks for its deletion and for no other edit.
   Unloaded,
 };
 
