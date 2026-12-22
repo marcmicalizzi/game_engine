@@ -738,6 +738,7 @@ void adopt_container(geometry::ClusterFileData& container_data, const std::strin
   out.textures = std::move(container_data.textures);  // where the built textures are, if any
   // What a host seats an instance of it by (G201 stage 2; section 42): none but a tree's.
   out.seat = container_data.seat;
+  out.leaf_area = container_data.leaf_area;         // section 59 (G304): none for most
   out.perches = std::move(container_data.perches);  // section 43 (A43): declared perches, if any
   out.doors = std::move(container_data.doors);      // section 53 (S91): declared leaves, if any
   // Sections 56 to 58 (G225): the named parts, in the clusters' order as read.

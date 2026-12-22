@@ -1524,6 +1524,13 @@ int info(const std::string& path) {
     seat.set("skirt_y_m", JsonValue(data.seat.skirt_y_m));
     summary.set("seat", std::move(seat));
   }
+  // The leaf area (section 59, G304): what a stand of leaves draws of the canopy it stands for.
+  if (data.has_leaf_area()) {
+    JsonValue area = JsonValue::object();
+    area.set("drawn", JsonValue(static_cast<f64>(data.leaf_area.drawn_centi) / 100.0));
+    area.set("canopy", JsonValue(static_cast<f64>(data.leaf_area.canopy_centi) / 100.0));
+    summary.set("leaf_area", std::move(area));
+  }
   print_json(summary);
   return k_exit_ok;
 }

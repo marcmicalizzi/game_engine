@@ -1154,6 +1154,10 @@ struct SourceMesh {
   // on the ground by (`scene_gen::seat_on_ground`). A radius of zero for every other mesh; a
   // distance form keeps its source's.
   geometry::ClusterFileSeat seat{};
+  // **The leaf area the mesh states** (G304; the container's section 59; geometry.md, "Leaf area"):
+  // what it draws of the canopy it stands for. A canopy of zero for every mesh that states none; a
+  // distance form keeps its source's, whose canopy it stands for at a lower level.
+  geometry::ClusterFileLeafArea leaf_area{};
   // **The perches the mesh declares** (A43; the container's section 43, or the glTF's nodes;
   // apps.md, "What a module can ask the world"): mesh space, read by the collision's supports.
   // Empty for every mesh that declares none.
