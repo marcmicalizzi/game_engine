@@ -174,9 +174,9 @@ TEST_CASE("renderer: renderer.sward.vertex_shade is off, and moves no pipeline w
   }
 }
 
-// G305 (docs/experiments/grass-sward.md, "The card's law (G305)"): the same of the card's law, whose
-// constant is its own: off, no pipeline of any tier carries it, whichever way G245's switch is; on,
-// every tier's does, and nothing else of the word moves.
+// G305 (docs/experiments/grass-sward.md, "The card's law (G305)"): the same of the card's law,
+// whose constant is its own: off, no pipeline of any tier carries it, whichever way G245's switch
+// is; on, every tier's does, and nothing else of the word moves.
 TEST_CASE("renderer: renderer.sward.card_law is off, and moves no pipeline while it is off") {
   const auto value = [](const gfx::Specialization& spec, u32 id) {
     for (u32 i = 0; i < spec.count; ++i)

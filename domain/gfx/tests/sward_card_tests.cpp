@@ -1,12 +1,15 @@
 // A sward's card shaded as the blades it stands for (G305, G247; docs/experiments/grass-sward.md,
-// "The card's law (G305)"), with no device: the f32 geometry the shader runs (gfx::sward_card_of and
-// sward_card_cosines, shaders/sward_card.slang operation for operation) against the leaves summed
-// one by one in double, the turn it takes out, the law against the near form's own mean at the three
-// suns the sward's steps are measured at, and that it sends the eye no more light than the leaves.
+// "The card's law (G305)"), with no device: the f32 geometry the shader runs (gfx::sward_card_of
+// and sward_card_cosines, shaders/sward_card.slang operation for operation) against the leaves
+// summed one by one in double, the turn it takes out, the law against the near form's own mean at
+// the three suns the sward's steps are measured at (and printed at the ones it is weak at), and
+// that it sends the eye no more light than the leaves.
 #include "canopy_reference.h"
 #include "sward_card_reference.h"
 
+#include <core/math/world.h>
 #include <domain/gfx/canopy.h>
+#include <domain/gfx/cluster_cull.h>
 #include <domain/gfx/sward_card.h>
 
 #include <doctest/doctest.h>
@@ -117,8 +120,11 @@ TEST_CASE("gfx: the sward card's means in f32 are its leaves' summed in double")
 
 TEST_CASE("gfx: a sward card's tone does not move as its patch turns about its up axis") {
   // The law reads the patch by its up axis alone, which a turn about it leaves where it was but for
-  // the rounding of the instance's matrix. On level ground and on a slope of 15 degrees, a turn of
-  // any angle; the sun beside the eye, where the tone moves fastest with anything.
+  // the rounding of the instance's matrix. The axis is taken as visibility_resolve.slang takes it,
+  // the second column of the placed instance's rows, scale and all: any other column, or a row,
+  // turns with the patch. On level ground and on a slope of 15 degrees, a turn of any angle; the
+  // sun beside the eye, where the tone moves fastest with anything.
+  const Vec3 axis{0.0f, 1.0f, 0.0f};
   const Quat slope = quat_from_axis_angle(Vec3{1.0f, 0.0f, 0.0f}, radians(15.0f));
   const Vec3 view = to_f32(direction(3.9, 0.0));
   for (const Quat& ground : {Quat{}, slope}) {
@@ -126,9 +132,17 @@ TEST_CASE("gfx: a sward card's tone does not move as its patch turns about its u
       const Vec3 light = to_f32(direction(sun[0], sun[1] + 25.0));
       f32 low = 2.0f, high = 0.0f;
       for (u32 i = 0; i < 24; ++i) {
-        const Quat turn = quat_from_axis_angle(Vec3{0.0f, 1.0f, 0.0f}, radians(15.0f * static_cast<f32>(i)));
-        const Vec3 up = normalize(rotate(ground * turn, Vec3{0.0f, 1.0f, 0.0f}));
-        const gfx::SwardCardCosines got = gfx::sward_card_cosines(gfx::sward_card_of(up, view), light);
+        const Quat turn = quat_from_axis_angle(axis, radians(15.0f * static_cast<f32>(i)));
+        Transform3 placed;
+        placed.rotation = ground * turn;
+        placed.scale = Vec3{1.3f, 1.3f, 1.3f};
+        gfx::InstanceDesc instance;
+        gfx::set_instance_placement(instance, mat4_from_transform(placed), WorldPos::origin());
+        const Vec3 up =
+            normalize(Vec3{instance.rows[0].y, instance.rows[1].y, instance.rows[2].y});
+        CHECK(length(up - rotate(ground, axis)) < 1e-6f);
+        const gfx::SwardCard card = gfx::sward_card_of(up, view);
+        const gfx::SwardCardCosines got = gfx::sward_card_cosines(card, light);
         const f32 tone = got.reflected + 0.8f * got.through;
         low = std::min(low, tone);
         high = std::max(high, tone);
@@ -151,12 +165,14 @@ TEST_CASE("gfx: a sward card's tone does not move as its patch turns about its u
 }
 
 TEST_CASE("gfx: a sward card sends the eye what its canopy's blades do") {
-  // The near form is the canopy law's whole spread of inclinations, a mean of 72 degrees (Campbell's
-  // ellipsoid at chi 0.5); the card is one inclination of it and six azimuths of the lobe. At the
-  // sward's eye (1.7 m up, 25 m off: 3.9 degrees) and from 10 m up (12.5 degrees at 45 m), at the
-  // three suns, worked apart from this code the ratio of the two luminances is 0.993, 0.964 (noon),
-  // 1.041, 1.051 (low, behind), and with a leaf's transmission 0.969, 0.949, 1.041, 1.051, 1.006 and
-  // 1.000 (low, ahead): 5.2 % at most, which at a turf's L* of 40 is (40 + 16) / 3 of it, 1.0 L*.
+  // The near form is the whole spread of inclinations the canopy law stands for, a mean of 72
+  // degrees (`near_form_direct`); the card is one inclination of it and six azimuths of the lobe.
+  // At the sward's eye (1.7 m up, 25 m off: 3.9 degrees) and from 10 m up (12.5 degrees at 45 m),
+  // with the sun behind the eye or ahead of it, the ratio of the two luminances by hand is 0.993,
+  // 0.964 (noon), 1.041, 1.051 (low, behind), and with a leaf's transmission 0.969, 0.949, 1.041,
+  // 1.051, 1.006 and 1.000 (low, ahead). That is the law at its best and not its bound: with a
+  // high sun to the side an opaque card is 11 and 14 % dark, and from above it is darker still,
+  // which the last loop prints and pins nowhere (the page's table has the figures by hand).
   const double up = static_cast<double>(gfx::k_sward_card_up);
   const double chi = static_cast<double>(gfx::k_canopy_chi);
   const double noon =
@@ -185,12 +201,30 @@ TEST_CASE("gfx: a sward card sends the eye what its canopy's blades do") {
       }
     }
   }
+  // Where one inclination is not the spread: the sun to the side and beyond it, and an eye high
+  // over the field. Printed for the page's table, a line an eye and sun, and held to nothing.
+  constexpr double k_weak_suns[5][2] = {
+      {60.0, 0.0}, {60.0, 45.0}, {60.0, 90.0}, {60.0, 135.0}, {10.0, 90.0}};
+  for (const double eye : {3.9, 12.5, 22.0, 45.0, 90.0}) {
+    for (const auto& sun : k_weak_suns) {
+      double ratio[2] = {};
+      const ref::Dvec3 light = direction(sun[0], sun[1]);
+      for (int leaf = 0; leaf < 2; ++leaf) {
+        const ref::Surface s = blade(direction(eye, 0.0), leaf == 0 ? 0.0 : k_leaf_transmit);
+        ratio[leaf] = ref::luminance(leaves::card_direct(s, k_up, light, up)) /
+                      ref::luminance(leaves::near_form_direct(s, k_up, light, chi));
+      }
+      MESSAGE("CARD WEAK | eye " << eye << " down | sun " << sun[0] << " up, " << sun[1]
+                                 << " round | law over blades " << ratio[0] << " opaque, "
+                                 << ratio[1] << " transmitting");
+    }
+  }
 }
 
 TEST_CASE("gfx: a sward card sends the eye no more light than its leaves do") {
   // Over every light of a sphere, one eye at a time. The diffuse and the transmitted light are the
   // leaves' own means, so they cannot be over; the lobe at six azimuths and not all of them moves
-  // the whole by 0.6 % up at most and 3.9 % down (worked apart from this code, at the eyes below).
+  // the whole by 0.6 % up at most and 3.9 % down, by hand at the eyes below.
   const double up = static_cast<double>(gfx::k_sward_card_up);
   for (const double eye : {2.0, 16.3, 30.7, 45.0, 59.3, 73.7, 88.0}) {
     CAPTURE(eye);

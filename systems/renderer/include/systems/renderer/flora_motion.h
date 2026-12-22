@@ -198,7 +198,7 @@ bool sward_transmission_tunable() noexcept;
 // `renderer.sward.vertex_shade` (G245; docs/experiments/grass-kinds.md, "The vertex's own shade"),
 // **off by default**: on, the load keeps a container's section 41 (`SourceMesh::sward_vertices`),
 // the scene uploads it (`GpuScene::sward_shade`; a streamed scene, nothing) and the resolve reads
-// it.
+// it. The load and the upload are the card law's below as well, whichever of the two is on.
 bool sward_vertex_shade_tunable() noexcept;
 // Sets `gfx::k_spec_sward_shade` on a resolve pipeline's `spec` where the switch is on; off, `spec`
 // is untouched and the pipeline is the one without it. The value is where the occlusion's fade ends

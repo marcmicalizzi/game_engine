@@ -287,10 +287,17 @@ bool write_heightfield_container(const std::string& path, u32 page_bytes, std::s
   return geometry::write_cluster_file(path, file, &error);
 }
 
-// `renderer.sward.vertex_shade` on for a scope, then the default again.
+// `renderer.sward.vertex_shade` on for a scope, and with it the other switch that has the load keep
+// the same records (`renderer.sward.card_law`, G305), then the defaults again.
 struct ScopedVertexShade {
-  ScopedVertexShade() { REQUIRE(tunables::apply_overrides("renderer.sward.vertex_shade=true")); }
-  ~ScopedVertexShade() { (void)tunables::apply_overrides("renderer.sward.vertex_shade=false"); }
+  ScopedVertexShade() {
+    REQUIRE(tunables::apply_overrides("renderer.sward.vertex_shade=true"));
+    REQUIRE(tunables::apply_overrides("renderer.sward.card_law=true"));
+  }
+  ~ScopedVertexShade() {
+    (void)tunables::apply_overrides("renderer.sward.vertex_shade=false");
+    (void)tunables::apply_overrides("renderer.sward.card_law=false");
+  }
   ScopedVertexShade(const ScopedVertexShade&) = delete;
   ScopedVertexShade& operator=(const ScopedVertexShade&) = delete;
 };

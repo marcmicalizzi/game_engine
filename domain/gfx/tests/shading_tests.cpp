@@ -619,8 +619,8 @@ TEST_CASE("material resolve: shading matches a CPU reference over roughness and 
   device.destroy();
 }
 
-// G305 (docs/experiments/grass-sward.md, "The card's law (G305)"): the quad as a sward's card — an
-// instance of the field kind, vertex records off the neutral one, a material with a normal map —
+// G305 (docs/experiments/grass-sward.md, "The card's law (G305)"): the quad as a sward's card, an
+// instance of the field kind, vertex records off the neutral one, a material with a normal map,
 // seen from a grazing eye under a sun ahead of it and one behind it, with a point light, opaque and
 // transmitting. A pixel of it is the mean of brdf_reference.h's BSDF over the blades, summed blade
 // by blade (sward_card_reference.h), within 2 of 255. The same pipeline over neutral records and
@@ -849,7 +849,17 @@ TEST_CASE("material resolve: a sward card takes the mean of its blades") {
     const u8* law = color + image_bytes * look;
     const u8* neutral = color + image_bytes * (k_looks + look);
     const u8* plain = color + image_bytes * (2 * k_looks + look);
-    CHECK(std::memcmp(neutral, plain, image_bytes) == 0);
+    // Two pipelines, one with the constant and one without: a few bytes one apart would be the
+    // driver's arithmetic, many or large ones a card found where there is none.
+    u32 moved = 0, most = 0;
+    for (u64 b = 0; b < image_bytes; ++b) {
+      const u32 was = plain[b], is = neutral[b];
+      const u32 apart = was > is ? was - is : is - was;
+      moved += apart != 0u ? 1u : 0u;
+      most = std::max(most, apart);
+    }
+    CHECK_MESSAGE(moved == 0u, moved << " bytes of " << image_bytes << " moved, the largest by "
+                                     << most);
     CHECK(std::memcmp(law, plain, image_bytes) != 0);
     const ref::Dvec3 sun = ref::dvec3(suns[look >> 1u]);
     const ref::Dvec3 lit_ground = ref::ground_radiance(

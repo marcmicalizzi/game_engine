@@ -378,8 +378,8 @@ static const uint k_diagnose_canopy = 2147483648u;
 // loads and what they change out; else where the occlusion's fade ends for an instance with no
 // hand-off band of its own (sward_shade.slang, `sward_shade_fade_end`).
 [vk::constant_id(245)] const uint k_sward_shade_fade = 0u;
-// gfx::k_spec_sward_card_law (G305): 0 shades a sward's card as the plane it is and the driver folds
-// the law, its test of a pixel and its reads out (sward_card.slang).
+// gfx::k_spec_sward_card_law (G305): 0 shades a sward's card as the plane it is and the driver
+// folds the law, its test of a pixel and its reads out (sward_card.slang).
 [vk::constant_id(305)] const uint k_sward_card_law = 0u;
 static uint g_sweep = 0u;
 bool diagnosed(uint bit) {
@@ -1079,12 +1079,12 @@ SwardShade sward_vertex_shade(ResolveParams* params, InstanceDesc instance, Tria
 }
 
 // **Whether a pixel is a sward's card** (G305; sward_card.slang; docs/experiments/grass-sward.md,
-// "The card's law (G305)"), from what its asset declares and never from what made it: an instance of
-// the field kind (`sward_canopy`'s test) whose triangle carries a sward's vertex records, a corner
-// at least away from the neutral one, under a material with a normal map, which in such a mesh is
-// the picture of the blades the card stands for; a modelled blade has its own normals and none. A
-// scene streamed in pages has no records (`sward_vertex_shade`), so its cards stay the planes they
-// were.
+// "The card's law (G305)"), from what its asset declares and never from what made it: an instance
+// of the field kind (`sward_canopy`'s test) whose triangle carries a sward's vertex records, a
+// corner at least away from the neutral one, under a material with a normal map, which in such a
+// mesh is the picture of the blades the card stands for; a modelled blade has its own normals and
+// none. A scene streamed in pages has no records (`sward_vertex_shade`), so its cards stay the
+// planes they were, as do the ones that page's "What is not told" lists.
 bool sward_card_pixel(ResolveParams* params, InstanceDesc instance, TriangleFetch tri,
                       ResolveMaterial material) {
   if (k_sward_card_law == 0u || params->sward_shade == 0) return false;
@@ -2520,7 +2520,8 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   if (dot(shading_normal, s.geometric) < 0.0) shading_normal = -shading_normal;
   // **A sward's card takes the mean of the blades it stands for** (G305; sward_card.slang) in place
   // of its own plane and the normal baked onto it: from here its shading normal is the direction of
-  // the mean of the blades' normals the eye sees, which the hemisphere and the cache are read along.
+  // the mean of the blades' normals the eye sees, which the hemisphere and the cache are read
+  // along.
   const bool card_law = k_sward_card_law != 0u && sward_card_pixel(params, instance, tri, material);
   SwardCard card = (SwardCard)0;
   if (card_law) {
@@ -2541,7 +2542,9 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   // The card law's leaves are spread already, so the spread of the baked normals does not widen the
   // lobe a second time: the blades' own roughness, but for a card with a roughness map, whose
   // texel comes back filtered and is taken as it is.
-  if (card_law && material.metallic_roughness_texture == k_no_texture) roughness = material.albedo.w;
+  if (card_law && material.metallic_roughness_texture == k_no_texture) {
+    roughness = material.albedo.w;
+  }
   const bool detailed =
       (material.flags & k_material_ground_detail) != 0 && params->ground_detail != 0;
   if (detailed) {
@@ -2620,7 +2623,8 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   // across the stages between (R164-2: what a pixel that declares nothing would pay for).
   const bool foliage = material_is_foliage(material) && !diagnosed(k_diagnose_foliage);  // R316
   // The card law's transmission (G305): the material's, nothing where it declares no optics. A card
-  // under the law asks every light, whichever side of its plane it is on: some of its blades face it.
+  // under the law asks every light, whichever side of its plane it is on: some of its blades face
+  // it.
   const float3 card_share =
       card_law && foliage ? brdf_foliage_share(albedo, material_foliage_transmit(material))
                           : float3(0.0);

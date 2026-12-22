@@ -98,8 +98,8 @@ inline SwardCardCosines sward_card_cosines(const SwardCard& card, Vec3 light_dir
   const f32 last = std::max(azimuth, high);
   const f32 level_product = k_sward_card_across * k_sward_card_across * both;
   const f32 t1 = 2.0f * k_sward_card_up * std::fabs(card.view_up) * along + level_product * c;
-  const f32 t2 =
-      std::sin(middle) * (2.0f * card.reach * reach + level_product * std::cos(first) * std::cos(last));
+  const f32 t2 = std::sin(middle) * (2.0f * card.reach * reach +
+                                     level_product * std::cos(first) * std::cos(last));
   const f32 near_face = std::max(((k_sward_card_pi - middle) * t1 + t2) / card.area, 0.0f);
   const f32 far_face = std::max((t2 - middle * t1) / card.area, 0.0f);
   return far_side ? SwardCardCosines{far_face, near_face} : SwardCardCosines{near_face, far_face};

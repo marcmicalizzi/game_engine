@@ -1,15 +1,17 @@
-// **A sward's card shaded as the blades it stands for** (G305, G247; docs/experiments/grass-sward.md,
-// "The card's law (G305)"). No bindings and no entry points, like canopy.slang: the resolve includes
-// it, and `domain/gfx/include/domain/gfx/sward_card.h` is the same geometry on the CPU, operation
-// for operation, held against the double-precision mirror `domain/gfx/tests/sward_card_reference.h`.
+// **A sward's card shaded as the blades it stands for** (G305, G247;
+// docs/experiments/grass-sward.md, "The card's law (G305)"). No bindings and no entry points, like
+// canopy.slang: the resolve includes it, and `domain/gfx/include/domain/gfx/sward_card.h` is the
+// same geometry on the CPU, operation for operation, held against the double-precision mirror
+// `domain/gfx/tests/sward_card_reference.h`.
 //
-// A card is one plane, and the blades baked onto it are turned every way. So a pixel of it takes the
-// mean of brdf.slang's own BSDF over the leaves it stands for, each two-sided, seen on the face
+// A card is one plane, and the blades baked onto it are turned every way. So a pixel of it takes
+// the mean of brdf.slang's own BSDF over the leaves it stands for, each two-sided, seen on the face
 // toward the eye and weighted by its area toward the eye: leaves of one inclination and every
-// azimuth about the patch's up axis. The diffuse means are closed forms (Verhoef 1984's volume
-// scattering functions for one leaf inclination, divided by the leaves' projection toward the
-// eye); the specular lobe's is taken at six azimuths. Nothing here reads the card's plane or its
-// baked normal, so a patch's tone does not move as it turns about its up axis.
+// azimuth about the patch's up axis. The diffuse means are closed forms worked on that page (its
+// "The means, worked here") and checked by summing leaves; Verhoef 1984, believed to hold them, was
+// not opened. The specular lobe's is taken at six azimuths. Every leaf the eye sees is taken as
+// lit: blade shading blade is the shadow term's. Nothing here reads the card's plane or its baked
+// normal, so a patch's tone does not move as it turns about its up axis.
 
 #pragma once
 
@@ -17,7 +19,8 @@
 
 // gfx::k_sward_card_up, k_sward_card_across: the leaves' normals' part along the up axis and across
 // it. The first is the canopy law's own projection straight up, k(90 degrees) at `k_canopy_chi`
-// (canopy.slang), so the two laws stand for one canopy; leaves inclined 73 degrees.
+// (canopy.slang), so the two laws stand for one canopy: leaves inclined 73 degrees, the one
+// inclination with the whole spread's projection straight up and not its mean, which is 70.
 static const float k_sward_card_up = 0.292093904;
 static const float k_sward_card_across = 0.956389644;
 
@@ -29,7 +32,7 @@ struct SwardCard {
   float view_across;
   float turn;         // the azimuth from the eye's where a leaf turns its other face
   float reach;        // the larger of the two parts of the leaves' projection toward the eye
-  float area;         // the integral of |n.v| over the azimuth
+  float area;         // the integral of |n.v| over the azimuth: 2 pi times the leaves' projection G
   float3 normal;      // unit: the direction of the mean of the normals the eye sees
   float facing;       // that mean's length
   float n_dot_v;      // the mean of n.v over what the eye sees
@@ -66,10 +69,11 @@ SwardCard sward_card_of(float3 up, float3 view) {
   return card;
 }
 
-// The means of the lit cosine over what the eye sees: `reflected`, of the leaves lit on the face the
-// eye sees, and `through`, of those lit on the other (Verhoef 1984's two functions, of one leaf
-// inclination; the three azimuths are the two where a leaf turns a face and the light's own, in
-// order). At 90 degrees they are Lambert's phase law, (pi/4) |l_h| phi(d) and phi(pi - d).
+// The means of the lit cosine over what the eye sees: `reflected`, of the leaves lit on the face
+// the eye sees, and `through`, of those lit on the other. (n.v)(n.l) integrated over the azimuth,
+// its positive part and its negative one; the three azimuths are the light's own and the two where
+// a leaf turns a face to one of the two and not the other, in order. For upright leaves they are
+// Lambert's phase law, (pi/4) |l_h| phi(d) and phi(pi - d).
 void sward_card_cosines(SwardCard card, float3 light_dir, out float reflected, out float through) {
   const float light_up = dot(card.up, light_dir);
   const float3 level = light_dir - card.up * light_up;
@@ -103,12 +107,13 @@ void sward_card_cosines(SwardCard card, float3 light_dir, out float reflected, o
   through = far_side ? near_face : far_face;
 }
 
-// The mean of the GGX lobe's D V times the cosine, the Fresnel apart (it reads the light and the eye
-// alone): six leaves a sixth of a turn apart from the eye's azimuth, which turn with the eye and
-// never with the patch. `h` is the half vector.
+// The mean of the GGX lobe's D V times the cosine, the Fresnel apart (it reads the light and the
+// eye alone): six leaves a sixth of a turn apart from the eye's azimuth, which turn with the eye
+// and never with the patch. `h` is the half vector.
 float sward_card_lobe(SwardCard card, float3 view, float3 light_dir, float3 h, float alpha) {
-  const float2 turns[6] = {float2(1.0, 0.0),  float2(0.5, 0.866025404),  float2(-0.5, 0.866025404),
-                           float2(-1.0, 0.0), float2(-0.5, -0.866025404), float2(0.5, -0.866025404)};
+  const float2 turns[6] = {float2(1.0, 0.0),           float2(0.5, 0.866025404),
+                           float2(-0.5, 0.866025404),  float2(-1.0, 0.0),
+                           float2(-0.5, -0.866025404), float2(0.5, -0.866025404)};
   const float3 aside = cross(card.up, card.toward);
   float sum = 0.0;
   float weight = 0.0;
@@ -130,10 +135,10 @@ float sward_card_lobe(SwardCard card, float3 view, float3 light_dir, float3 h, f
   return sum / max(weight, 1e-6);
 }
 
-// Radiance leaving the card towards the eye for one light: `brdf_direct`'s mean over the leaves, and
-// their diffuse transmission by `share` (`brdf_foliage_share`; zero for a material that declares no
-// foliage optics). The diffuse Fresnel reads the light and the eye alone, so it comes out of the
-// mean as it is. The material's `spread`, a guess at the same normals, is not read.
+// Radiance leaving the card towards the eye for one light: `brdf_direct`'s mean over the leaves,
+// and their diffuse transmission by `share` (`brdf_foliage_share`; zero for a material that
+// declares no foliage optics). The diffuse Fresnel reads the light and the eye alone, so it comes
+// out of the mean as it is. The material's `spread`, a guess at the same normals, is not read.
 float3 sward_card_direct(SwardCard card, BrdfSurface s, float3 light_dir, float3 radiance,
                          float3 share) {
   float reflected;

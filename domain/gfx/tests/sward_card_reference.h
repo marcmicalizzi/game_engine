@@ -119,9 +119,12 @@ inline Dvec3 card_direct(const brdf_ref::Surface& s, Dvec3 up, Dvec3 light, doub
   return diffuse.light * (1.0 / diffuse.area) + lobe.light * (1.0 / lobe.area);
 }
 
-// The near form's: blades of Campbell's whole ellipsoidal spread of inclinations at `chi`, whose
-// density over the inclination t is sin t / (cos^2 t + chi^2 sin^2 t)^2 (Campbell 1990, the
-// ellipsoid the canopy law is the projection of), unnormalized: the areas divide it out.
+// The near form's: blades of the whole spread of inclinations the canopy law stands for, whose
+// normals are spread as an ellipsoid of revolution's surface is (axes in the ratio `chi`). The
+// density over the inclination t is sin t / (cos^2 t + chi^2 sin^2 t)^2, worked here from that
+// ellipsoid's area by the direction of its normal and unnormalized, the areas dividing it out; its
+// projection straight up is 0.2925 at chi 0.5 where the canopy law's fit gives 0.2921. That fit's
+// constants are Campbell's (1986, 1990, not opened) as Liu and others 2021 print them.
 inline Dvec3 near_form_direct(const brdf_ref::Surface& s, Dvec3 up, Dvec3 light, double chi) {
   constexpr int k_inclinations = 60;
   Sums sum;
