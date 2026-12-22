@@ -45,7 +45,7 @@ struct WaterStepParams {
   uint nx;
   uint ny;
   uint groups_x;
-  uint group_count;
+  float push_cap_m;  // the film's push reads a face's fall up to this, m (W309; `film_push`)
   uint flags;  // k_flag_* below
   float cell_m;
   float gravity;
@@ -440,7 +440,8 @@ struct Face {
 
 // The film's push on the higher cell's water down a falling bed (W260), the reference's
 // `film_push` line for line: g times the integral over the fall dz of the higher cell's own depth
-// above the lower cell's level wedge, the fall capped at one cell's width dx (ADR-0086). Only
+// above the lower cell's level wedge, the fall capped at dx, the step's push_cap_m: one cell's
+// width by default (ADR-0086), Config::push_cap_cells cells' width where asked (W309). Only
 // + - * and min / max, so it is the same bytes with or without k_fixed_ops.
 float film_push(float g, float high, float low, float dz, float dx) {
   precise float fall = dz < dx ? dz : dx;
@@ -482,7 +483,7 @@ Face face(float g, float hl0, float zl, float ln, float lt, float hr0, float zr,
   const float high = select(falls_right, hl0, hr0);
   const float low = select(falls_right, hr0, hl0);
   precise float dz = select(falls_right, zl, zr) - select(falls_right, zr, zl);
-  precise float push = film_push(g, high, low, dz, g_step.cell_m);
+  precise float push = film_push(g, high, low, dz, g_step.push_cap_m);
   nl = nl - select(falls_right, push, 0.0);
   nr = nr - select(falls_left, push, 0.0);
   out.h = f.h;
@@ -943,7 +944,9 @@ void dt_main(uint3 lid : SV_GroupThreadID) {
   float src = 0.0;
   float4 opn = float4(0.0, 0.0, 0.0, 0.0);
   float rnd = 0.0;
-  for (uint g = t; g < g_step.group_count; g += k_group_cells) {
+  // update_main's workgroups, counted from the grid: the push block has no word left for the count.
+  const uint groups = g_step.groups_x * ((g_step.ny + k_group_side - 1u) / k_group_side);
+  for (uint g = t; g < groups; g += k_group_cells) {
     const WaterPartial p = partials[g];
     a = max(a, p.speed_x);
     b = max(b, p.speed_y);

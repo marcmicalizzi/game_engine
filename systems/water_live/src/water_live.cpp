@@ -101,6 +101,12 @@ u64 hash_floats(std::span<const f32> values) noexcept {
   return hash;
 }
 
+f32 push_cap_m(const water_state::Config& config) noexcept {
+  constexpr f32 k_most = std::numeric_limits<f32>::max();
+  const f64 cap = config.cell_m * config.push_cap_cells;
+  return cap < static_cast<f64>(k_most) ? static_cast<f32>(cap) : k_most;
+}
+
 f64 open_edges_m3(const WaterLedger& ledger, f64 (&each)[k_edge_count]) noexcept {
   f64 sum = 0.0;
   for (u32 e = 0; e < k_edge_count; ++e) {
@@ -116,11 +122,13 @@ bool DeviceStep::create(const gfx::Device& device, const water_state::Config& co
                         const StepOptions& options, std::string* error) {
   destroy();
   if (config.nx == 0 || config.ny == 0) return fail(error, "water_live: an empty grid");
-  // The card's step caps the push at one cell and takes the friction in the default form (W309,
-  // W264): a configuration asking otherwise is refused, not run differently from the reference.
-  if (config.push_cap_cells != 1.0 || config.friction_full_implicit)
-    return fail(error,
-                "water_live: the card runs the reference's default push cap and friction only");
+  // The card's step takes the friction in the default form alone (W264): a configuration asking
+  // otherwise is refused, not run differently from the reference. A cap of the push that is
+  // negative or not a number is refused here, where the reference asserts (W309).
+  if (config.friction_full_implicit)
+    return fail(error, "water_live: the card runs the reference's default friction only");
+  if (!(config.push_cap_cells >= 0.0))
+    return fail(error, "water_live: the push's cap is negative or not a number");
   // The carried quantities (W193), refused as a whole rather than run differently from the
   // reference. A stored face's four floats are full, so that form has no room for what they read.
   if (config.carried > water_state::k_max_carried)
@@ -399,7 +407,7 @@ StepParams DeviceStep::params(u32 from) const noexcept {
   p.nx = config_.nx;
   p.ny = config_.ny;
   p.groups_x = groups_x_;
-  p.group_count = groups_x_ * groups_y_;
+  p.push_cap_m = push_cap_m(config_);
   p.flags = flags_;
   p.cell_m = static_cast<f32>(config_.cell_m);
   p.gravity = static_cast<f32>(config_.gravity);

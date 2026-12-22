@@ -76,7 +76,7 @@ struct StepParams {
   u32 nx = 0;
   u32 ny = 0;
   u32 groups_x = 0;
-  u32 group_count = 0;
+  f32 push_cap_m = 1.0f;  // the film's push reads a fall up to this (push_cap_m, below; W309)
   u32 flags = 0;  // k_flag_* below
   f32 cell_m = 1.0f;
   f32 gravity = 9.81f;
@@ -96,6 +96,12 @@ struct StepParams {
 /// of one kind keeps that kind's nibble, so it runs as it ran before sides were split, unless
 /// set_edges gives two or more of its runs values of their own (W316).
 inline constexpr u32 k_edge_by_cell = 15u;
+
+/// StepParams::push_cap_m for a configuration (W309): `push_cap_cells` cells' width, taken in
+/// double as the reference takes it and rounded once. At the default of one cell it is cell_m's own
+/// float, to the bit. A cap past the largest float, infinity (none) among them, is that float:
+/// every fall between two beds the card holds is under it, and no infinity reaches the shader.
+f32 push_cap_m(const water_state::Config& config) noexcept;
 
 inline constexpr u32 k_flag_manning = 16u;
 inline constexpr u32 k_flag_source = 32u;
@@ -228,7 +234,8 @@ class DeviceStep {
   /// StepOptions::stored_faces, whose faces have no room for them. The edges' lists
   /// are the reference's (water_state::edge_kinds, W280), copied here: refused as the reference
   /// refuses one that does not fit its side. The state starts dry over a bed of zero, the ledger
-  /// empty.
+  /// empty. push_cap_cells is taken as the reference takes it (W309), refused negative or NaN;
+  /// friction_full_implicit is the reference's alone (W264), refused.
   bool create(const gfx::Device& device, const water_state::Config& config,
               const StepOptions& options, std::string* error = nullptr);
   void destroy() noexcept;

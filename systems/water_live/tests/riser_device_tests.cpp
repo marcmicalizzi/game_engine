@@ -1,6 +1,6 @@
 // The film's push past its cap on the card (roadmap W260, 2026-12-06;
-// docs/subsystems/water_live.md, "Invariants"): the push's fall is capped at one cell's width in
-// both the reference and water_step.slang, and no other case of this module puts water on the
+// docs/subsystems/water_live.md, "Invariants"): the push's fall is capped, by default at a cell's
+// width, in the reference and in water_step.slang, and no other file here puts water on the
 // higher side of a face whose bed falls by more than a cell (the lakes' islands that do are dry,
 // the lakes' wet faces past a cell are at rest, where the push is zero with or without the cap, and
 // the slopes fall by a few centimetres a cell). This case does: a thin film on two plateaus, 10 m
@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -138,6 +139,120 @@ TEST_CASE("water_live: a film over risers taller than a cell runs as the referen
                          << steps << " steps");
       CHECK(card_fastest <= bound);
       CHECK(reference_fastest <= bound);
+      CHECK(least >= 0.0);
+      CHECK(l1 <= l1_bound);
+      CHECK(volume <= static_cast<f64>(steps) * k_riser_ulp_f32);
+    }
+  }
+}
+
+TEST_CASE("water_live: a push capped at 30 degrees or not at all runs as the reference does") {
+  // W309: the cap is a uniform of the card's step, and the first case holds only its default. The
+  // same film over the same risers with the cap at tan 30 degrees of a cell and with none.
+  // The first tick is one step (the film's stable step is 0.18 s) and tells the caps apart: a film
+  // at rest at a riser of n cells' width gains g dt min(cap, n) from the push along the face's axis
+  // and at most g dt h / (4 dx) from the dam break's pressure (the first case's argument, 1 % of
+  // g dt), so each axis's fastest lies between 0.9 and 1.1 of g dt min(cap, n), n being 40 across
+  // x and 20 across y: 0.094 m/s for 30 degrees both ways, 6.5 and 3.3 m/s for none. It is read
+  // over the upper plateau alone (x < 16, y < 4), which no water falls onto: a foot's cell reads
+  // sqrt(g h) / 2, 0.157 m/s, whatever the cap.
+  // After a second the first case's bounds, whose argument does not name the cap. With none the
+  // water crosses the lower ground at some 6 m/s and meets the wall inside the second. A reading
+  // over the bound there is to be understood, not given a wider one.
+  constexpr f64 k_tan_30 = 0.57735026918962573;
+  gfx::Device device;
+  if (!water_live_test::open_device(device)) return;
+  std::string error;
+
+  for (const f64 cap : {k_tan_30, std::numeric_limits<f64>::infinity()}) {
+    water_state::Config config;
+    config.nx = 32;
+    config.ny = 8;
+    config.cell_m = 0.25;
+    config.gravity = k_riser_g;
+    config.push_cap_cells = cap;
+    const u32 cells = config.nx * config.ny;
+    std::vector<f64> bed(cells), h(cells), zero(cells, 0.0);
+    for (u32 y = 0; y < config.ny; ++y) {
+      for (u32 x = 0; x < config.nx; ++x) {
+        const u32 i = y * config.nx + x;
+        bed[i] = (x < 16 ? 10.0 : 0.0) + (y < 4 ? 5.0 : 0.0);
+        h[i] = x < 16 ? 0.01 : 0.0;
+      }
+    }
+    const f64 gain_x = k_riser_g * k_riser_tick * std::min(cap, 40.0);
+    const f64 gain_y = k_riser_g * k_riser_tick * std::min(cap, 20.0);
+
+    // The two forms of the arithmetic, one with each form of the faces.
+    for (const bool fixed : {false, true}) {
+      CAPTURE(cap);
+      CAPTURE(fixed);
+      water_state::Solver reference(config);
+      std::copy(h.begin(), h.end(), reference.depth().begin());
+      water_state::Inputs in;
+      in.bed_m = bed;
+
+      water_live::DeviceStep step;
+      water_live::StepOptions options;
+      options.ops = fixed ? water_live::Ops::fixed : water_live::Ops::native;
+      options.stored_faces = fixed;
+      REQUIRE_MESSAGE(step.create(device, config, options, &error), error);
+      REQUIRE_MESSAGE(step.set_bed(bed, k_riser_datum, &error), error);
+      REQUIRE_MESSAGE(step.write_state(h, zero, zero, &error), error);
+      f64 before = 0.0;
+      for (u32 i = 0; i < cells; ++i)
+        before += static_cast<f64>(static_cast<f32>(h[i]));
+
+      reference.advance(in, k_riser_tick);
+      u64 steps = step.advance(k_riser_tick, &error);
+      REQUIRE_MESSAGE(steps == 1, error);
+      std::vector<f64> got(cells), hu(cells), hv(cells);
+      REQUIRE_MESSAGE(step.read_state(got, hu, hv, &error), error);
+      f64 card_x = 0.0, card_y = 0.0, reference_x = 0.0, reference_y = 0.0;
+      for (u32 y = 0; y < 4; ++y) {
+        for (u32 x = 0; x < 16; ++x) {
+          const u32 i = y * config.nx + x;
+          const f64 depth = reference.depth()[i];
+          REQUIRE(got[i] > 0.0);
+          REQUIRE(depth > 0.0);
+          card_x = std::max(card_x, std::fabs(hu[i] / got[i]));
+          card_y = std::max(card_y, std::fabs(hv[i] / got[i]));
+          reference_x = std::max(reference_x, std::fabs(reference.momentum_x()[i] / depth));
+          reference_y = std::max(reference_y, std::fabs(reference.momentum_y()[i] / depth));
+        }
+      }
+
+      reference.advance(in, 1.0 - k_riser_tick);
+      const u64 more = step.advance(1.0 - k_riser_tick, &error);
+      REQUIRE_MESSAGE(more > 0, error);
+      steps += more;
+      REQUIRE_MESSAGE(step.read_state(got, hu, hv, &error), error);
+      f64 diff = 0.0, norm = 0.0, after = 0.0, least = got[0];
+      u32 wet = 0;
+      for (u32 i = 0; i < cells; ++i) {
+        diff += std::fabs(got[i] - reference.depth()[i]);
+        norm += reference.depth()[i];
+        after += got[i];
+        least = std::min(least, got[i]);
+        if (got[i] > 0.0 || reference.depth()[i] > 0.0) ++wet;
+      }
+      const f64 l1 = diff / norm;
+      const f64 l1_bound = static_cast<f64>(steps) * static_cast<f64>(wet) * 2.0 * k_riser_ulp_f32 *
+                           k_riser_datum / norm;
+      const f64 volume = std::fabs(after - before) / before;
+      MESSAGE("cap " << cap << " cells: first tick " << card_x << " and " << card_y
+                     << " m/s on the card, " << reference_x << " and " << reference_y
+                     << " in the reference, against " << gain_x << " and " << gain_y
+                     << "; after 1 s L1 " << l1 << " (bound " << l1_bound << "), volume " << volume
+                     << " over " << steps << " steps");
+      CHECK(card_x >= 0.9 * gain_x);
+      CHECK(card_x <= 1.1 * gain_x);
+      CHECK(card_y >= 0.9 * gain_y);
+      CHECK(card_y <= 1.1 * gain_y);
+      CHECK(reference_x >= 0.9 * gain_x);
+      CHECK(reference_x <= 1.1 * gain_x);
+      CHECK(reference_y >= 0.9 * gain_y);
+      CHECK(reference_y <= 1.1 * gain_y);
       CHECK(least >= 0.0);
       CHECK(l1 <= l1_bound);
       CHECK(volume <= static_cast<f64>(steps) * k_riser_ulp_f32);

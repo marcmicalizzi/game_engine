@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstring>
+#include <limits>
 #include <shaders/water_fall.spv.h>
 #include <shaders/water_step.spv.h>
 #include <string>
@@ -27,6 +28,7 @@ TEST_CASE("water_live: the mirrored structs keep the shader's offsets") {
   // of device-address structs).
   CHECK(offsetof(water_live::StepParams, ledger) == 48u);
   CHECK(offsetof(water_live::StepParams, nx) == 56u);
+  CHECK(offsetof(water_live::StepParams, push_cap_m) == 68u);  // the push's cap (W309)
   CHECK(offsetof(water_live::StepParams, flags) == 72u);
   CHECK(offsetof(water_live::StepParams, max_dt) == 92u);
   CHECK(offsetof(water_live::StepParams, source_scale) == 96u);
@@ -84,6 +86,49 @@ TEST_CASE("water_live: a step that was never created refuses every call") {
   CHECK_FALSE(step.write_carried(0, one, &error));
   CHECK_FALSE(step.read_carried(0, out, &error));
   CHECK_FALSE(step.read_dissipation(out, &error));
+}
+
+TEST_CASE("water_live: the push's cap at its default is the cell's width to the bit") {
+  // W309: the card's cap is the reference's product, rounded once. At one cell it must be the very
+  // float the step read before it had a cap of its own (StepParams::cell_m), so no byte of the
+  // default moves; without a cap it is the largest float and never an infinity.
+  water_state::Config config;
+  CHECK(config.push_cap_cells == 1.0);
+  for (const f64 cell : {0.25, 0.5, 0.1, 1.0 / 3.0, 0.02, 2.0}) {
+    CAPTURE(cell);
+    config.cell_m = cell;
+    config.push_cap_cells = 1.0;
+    const f32 cap = water_live::push_cap_m(config);
+    const f32 width = static_cast<f32>(cell);
+    CHECK(std::memcmp(&cap, &width, sizeof cap) == 0);
+    config.push_cap_cells = 0.57735026918962573;  // tan 30 degrees
+    CHECK(water_live::push_cap_m(config) == static_cast<f32>(cell * 0.57735026918962573));
+    config.push_cap_cells = 0.0;
+    CHECK(water_live::push_cap_m(config) == 0.0f);
+    config.push_cap_cells = std::numeric_limits<f64>::infinity();
+    CHECK(water_live::push_cap_m(config) == std::numeric_limits<f32>::max());
+  }
+}
+
+TEST_CASE("water_live: a step refuses what the card does not run before it touches the device") {
+  gfx::Device never_opened;  // not const: a const object needs a user-given constructor
+  water_state::Config config;
+  config.nx = 4;
+  config.ny = 4;
+  water_live::DeviceStep step;
+  std::string error;
+  config.friction_full_implicit = true;  // W264's form is the reference's alone
+  CHECK_FALSE(step.create(never_opened, config, water_live::StepOptions{}, &error));
+  CHECK(error == "water_live: the card runs the reference's default friction only");
+  config.friction_full_implicit = false;
+  for (const f64 cap : {-1.0, std::numeric_limits<f64>::quiet_NaN()}) {  // W309
+    CAPTURE(cap);
+    config.push_cap_cells = cap;
+    error.clear();
+    CHECK_FALSE(step.create(never_opened, config, water_live::StepOptions{}, &error));
+    CHECK(error == "water_live: the push's cap is negative or not a number");
+  }
+  CHECK_FALSE(step.valid());
 }
 
 TEST_CASE("water_live: the hash is FNV-1a over the floats' bytes") {

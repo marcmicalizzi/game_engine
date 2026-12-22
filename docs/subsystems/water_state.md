@@ -119,7 +119,7 @@ u64 n  = solver.advance(in, duration_s, jobs); // to exactly duration_s, the las
    computed h_L − h_H is at least the capped fall, which past the cap holds by a margin of Δz − Δx).
    The cap is `Config::push_cap_cells` cells' width (W309): 1, ADR-0086's, by default, and the drop's
    cases also run tan 30° and none (infinity), the variants [the drop](../experiments/vertical-drop-cap.md)
-   compares. The card's step reads the default alone; its mirror is a later step.
+   compares. The card's step takes the same cap ([water_live](water_live.md)).
 4. **The dissipation** of the transport, below.
 5. **Clamp and sources.** A depth a rounding error below zero is set to zero and the water that
    added is counted (`Ledger::roundoff_m3`). Then the source: h += Δt s for s ≥ 0, and for s < 0 the
