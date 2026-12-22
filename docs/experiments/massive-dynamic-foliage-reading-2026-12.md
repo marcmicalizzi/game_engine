@@ -116,6 +116,124 @@ exceed the nominal angle; here the still rule reads one session-wide wind).
 **Last frame's coverage, for pose and level only (R417).** A plant hidden or off screen the frame
 before could take a coarser form and no pose; its presence stays, since shadows and the bounce
 still need what the eye does not see.
+[R413's measurement](#the-measurement-r413-2026-12-19) put the sway of both rings at about 0.3 ms
+of a 15.9 ms frame on the card and 1.2 ms of the CPU's pose. What is counted
+[below](#what-owns-no-pixel-r417) is the form's half; the CPU's pose is not in that count and stays
+with the row.
+
+## What owns no pixel (R417)
+
+**Written 2026-12-20, not yet compiled or run; the table below is empty until its flight.**
+
+**The census.** With `--census` and `renderer.rt.census_coverage` (false), the census's second
+pass reads each frame's ids once — the capture's under `--census-pixels`, otherwise
+`SceneRenderer::read_last_frame`, which draws nothing, so the history the census flies is the timed
+pass's — and marks the (instance, cluster) pairs and the instances that own at least one pixel.
+Every entry of the frame's visible list is then counted with its cluster's triangles
+(`renderer::CoverageCounter`, `coverage_census.h`):
+
+- **drawn or caster**: each view's drawn runs, then its casters' run. The casters' run holds the
+  clusters the cone test kept out of the picture *and* the volumes round the eye, the water's mirror
+  and its floor; neither the list nor the cull's counters tell those apart (`Stats::shadow_casters`
+  counts them together), so the split is a difference with the volumes switched off, as those
+  pages already say;
+- **pair seen, pair unseen in a seen instance, instance unseen**: a pair some pixel names; a pair
+  no pixel names of an instance that owns some pixel; an instance that owns none. A caster is never
+  "pair seen" (nothing draws it): one whose pair a pixel names is counted in its class and again as
+  `casters_named`, which a correct frame leaves at 0;
+- **what the chain does with the instance** (`GpuScene::rt_instance_kind`, the chain census's eight
+  kinds: built by the frame and deforming 0, built by the frame and rigid 1, the cache's 2, a static
+  form 3, and each again plus 4 where the caster policy leaves the instance untraced), at its rank
+  in the drop order (0 the load's, a tail's ring + 1), and a ninth kind for an instance the scene's
+  table does not hold, so the classes partition the list and their sums are its entries and its
+  triangles.
+
+Beside them: an id naming a pair no drawn entry holds is counted apart (`unlisted`, the first four
+named), and the **instances seen at a counted frame and owning no pixel of the one before**, with
+their entries and triangles: what a lever reading last frame's coverage would have drawn coarse.
+The census counts the path's frames one after another, so two counted frames are one path frame
+apart (a sixtieth of a second at a flight's clock, or the path's own rate when it is resampled),
+and the number is per path frame at that rate. The run's sums are the summary's `coverage` block,
+and each frame is a `coverage census` log line beside R152's `chain census`. Off, nothing is read
+back, nothing allocated and the block is null (the summary's writer writes every field of its type,
+so every summary carries the key); nothing of it is in the timed pass.
+
+**What the counts do not see.** "Pair seen" is over the whole frame: the id image is every view's
+rectangle together, so with several views an entry of one view counts as seen when another view's
+pixels name its pair (the flight has one view, and the block says how many). A pixel whose pair
+the id read cannot turn into an instance and a cluster is written as no id and counted here as
+uncovered, not as unlisted; the capture's own covered count (`CapturedFrame::covered`) would differ
+from `pixels_covered` by exactly those pixels, so a difference between the two, if a later hunk
+prints them side by side, names pairs the scene's table lost, and none should exist. Under `rt`
+the cache's and the static forms' instances (kinds 2, 3, 6, 7) are traced from structures not
+built from this frame's cut; a hit on one of them that names a pair outside the drawn run is
+`unlisted`, and the entries of those kinds then read "pair unseen" for pairs the picture does show
+at another level. Their instance column is untouched, which is the column the lever reads; a
+non-zero `unlisted` count is that, and says how far those kinds' pair columns are to be trusted.
+
+**How each column is read, by raster.** Under `--raster rt` the ids are the ray path's and the
+drawn run is the frustum's cut with nothing occluded dropped, so "drawn, instance unseen" is
+exactly what the frame builds into its structures for instances hidden behind others or too small
+to own a pixel. Under `hw` **without traced shadows** (with them the settings resolve occlusion off
+under `hw` as well, and the `hw` column reads as the `rt` one) the two-pass occlusion has already
+dropped what the Hi-Z hid, so the
+same column is what survived a conservative Hi-Z and lost the depth test, or is smaller than a
+pixel: a measure of the Hi-Z's slack, not of the occlusion, and a frame's structures there are built
+from that same drawn run. The row's interest is the traced frame; the `hw` column is for comparing
+the two culls, never for the lever.
+
+**The table** (the acceptance flight: the forest's staging at its standing view and the two
+hillside marks R397 names, 3840 × 2160, `--raster rt --shadows rt`, the bounce on, reconstruction
+off; mean per counted frame; the timed pass's milliseconds and the recorded `machine_state` beside
+them):
+
+| pose | drawn: seen / pair unseen / instance unseen (entries) | the same, triangles | of instance unseen, kinds 0, 1, 4, 5 | casters: pair unseen / instance unseen | newly seen a frame (instances, entries) | `clas` ms | `rt` ms | `trace` ms | machine state |
+|---|---|---|---|---|---|---|---|---|---|
+| standing view | | | | | | | | | |
+| hillside mark 1 | | | | | | | | | |
+| hillside mark 2 | | | | | | | | | |
+
+**The lever, weighed and not built.**
+
+- **Only an instance wholly unseen can take a coarser cut.** A cut is one threshold an instance
+  (`gfx::CullParams`' LOD test, run in the instance's frame), and the DAG's cut is crack-free only
+  where one threshold holds across the instance: a coarser threshold over part of it would open
+  seams at the boundary. So the census's "instance unseen" column is the lever's whole reach; "pair
+  unseen in a seen instance" is out of it however large it is.
+- **What a newly seen instance costs the picture.** For the one frame after it comes into view it
+  is drawn at the relaxed threshold: its projected error is at most that threshold, in pixels,
+  instead of the picture's one. The census's newly seen count says how many instances a frame that
+  happens to, and their entries how much of the picture. What would bound it: relax only instances
+  unseen for more than one frame (a newly seen one was then seen within a frame of its own coarse
+  form), keep instances within a screen margin of the frustum's edge or of an occluder's silhouette
+  at full threshold, or cap the relaxed threshold so its error stays inside the still rule's one
+  pixel at 3840 × 2160 (renderer.md, "A swaying mesh's form by ring"). Which is enough is the
+  table's newly seen column read against the frame's pixels, not a choice made here.
+- **A seen instance's own shadows are untouched**, because the lever changes no seen instance's
+  cut: the triangles a seen surface shades from, and the structure its own rays meet, are what they
+  were. What changes is the shadow and the bounce an unseen instance throws onto what is seen; its
+  coarser cut still casts (its presence is kept), at a geometric error of at most the relaxed
+  threshold projected at its own distance, which is the bound a shadow's edge on a seen receiver
+  moves by.
+- **What it would have to show to pay.** The structures a coarser cut saves are the ones the frame
+  builds itself: kinds 0, 1, 4 and 5. The cache's and the static forms' (2, 3, 6, 7) are built once,
+  and a coarser cut of theirs changes only references. If `s` is the share of a frame's built
+  entries that are "instance unseen" and a cut one DAG level coarser keeps about half the clusters
+  (`c` ≈ 0.5, the DAG's own halving; to be read off the census, not assumed), the chain saves about
+  `s · c · rt` of its milliseconds, `rt` including `clas`. At R397's hillside marks `rt` read 10 ms,
+  so a saving of 1 ms (a size chosen here as worth a lever, not a measured spread) needs
+  `s ≥ 1 / (0.5 · 10)` = 20 %; at R413's standing view, where the whole frame was 15.9 ms, the
+  table's own `rt` replaces the 10. Against it stands the cost of the coverage itself in the frame:
+  a pass that marks the instances the visibility buffer names (one read of 8.3 million ids at
+  3840 × 2160, a few tenths of a millisecond by the resolve's own reads; measured with the lever,
+  not here), so the lever breaks even near `s · c · rt` = that pass. `trace` gains too, since an
+  unseen instance's coarser structure is cheaper to traverse for shadow and bounce rays, and the
+  census does not count it.
+- **What it would need dealt.** A field of `gfx::CullParams` (the address of a per-instance
+  coverage bit array and the relaxed threshold), which is nobody's today; a buffer of a bit an
+  instance written each frame from the visibility buffer and read by the next frame's cull; and,
+  under `hw`, a rule for how it meets the two-pass occlusion, which already reads last frame's
+  depth for the same instances. None of it is written.
 
 ## The measurement (R413, 2026-12-19)
 
