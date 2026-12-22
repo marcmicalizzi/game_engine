@@ -438,7 +438,13 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
   full.projection = false;
   const ResolvePipelineChoice most =
       resolve_pipeline_choice(full, true, gfx::k_resolve_diagnose_webs);
+  // G245's switch (off) is every module's, so it is the twelfth here: none is left past it.
+  REQUIRE(tunables::apply_overrides("renderer.sward.vertex_shade=true"));
+  const ResolvePipelineChoice shaded =
+      resolve_pipeline_choice(full, true, gfx::k_resolve_diagnose_webs);
+  REQUIRE(tunables::apply_overrides("renderer.sward.vertex_shade=false"));
   REQUIRE(tunables::apply_overrides("renderer.water.shore_fade=baked"));
+  CHECK(shaded.specialization.count == 12u);
   CHECK(most.specialization.count == 11u);
   CHECK(most.specialization.count <= gfx::k_max_specialization);
 }

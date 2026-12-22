@@ -20,6 +20,7 @@
 #include <domain/gfx/cluster_acceleration.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/gi_cache.h>
+#include <domain/gfx/sward_shade.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
 #include <systems/renderer/flora_motion.h>
@@ -34,7 +35,9 @@
 #include <algorithm>
 #include <canopy_reference.h>
 #include <cmath>
+#include <cstring>
 #include <string>
+#include <sward_shade_reference.h>
 
 using namespace engine;
 using namespace engine::renderer;
@@ -104,6 +107,11 @@ struct Options {
   // vertex at this arc fraction along it, 0 the root and 1 the tip); below 0 it carries none.
   f32 canopy_lai = 0.0f;
   f32 canopy_fraction = -1.0f;
+  // G245: renderer.sward.vertex_shade, and the record every vertex of the cube carries (0: none,
+  // and the section absent); renderer.trace.raster_drawn_only, R226's draw over the trace.
+  bool vertex_shade = false;
+  u32 shade_record = 0;
+  bool drawn_only = false;
 };
 
 // A tunable set from text for a scope, put back after it.
@@ -144,6 +152,19 @@ Picture draw(const gfx::Device& device, const Options& options) {
   // default.
   const ScopedTunable calm("renderer.flora.wind_strength",
                            options.canopy_fraction >= 0.0f ? "0" : "1");
+  const ScopedTunable shade("renderer.sward.vertex_shade", options.vertex_shade ? "true" : "false");
+  const ScopedTunable over("renderer.trace.raster_drawn_only",
+                           options.drawn_only ? "true" : "false");
+  if (options.shade_record != 0u) {
+    const u32 first = data.parts[k_cube].first_vertex;
+    const u32 end = k_cube + 1 < data.parts.size()
+                        ? data.parts[k_cube + 1].first_vertex
+                        : static_cast<u32>(data.lod.mesh.vertices.size());
+    geometry::ClusterFileSwardVertex record;
+    static_assert(sizeof(record) == sizeof(options.shade_record));
+    std::memcpy(&record, &options.shade_record, sizeof(record));
+    data.sources[k_cube].sward_vertices.resize(end - first, record);
+  }
   data.sources[k_cube].species = "sward";  // the field species' policy: never met by a light's ray
   if (options.ground_field) data.sources[k_ground].species = "sward";
   if (options.canopy_fraction >= 0.0f) {
@@ -1007,6 +1028,159 @@ TEST_CASE("renderer: renderer.sward.canopy_lai darkens a field pixel by its dept
                    << root_off);
   CHECK(mid_off == 0);
   CHECK(root_off == 0);
+}
+
+namespace {
+
+// The tiers a sward's vertex shade must read the same on (G245): the vertex pipeline with no
+// shadow, the mesh path under the cascaded maps and under the rays, the ray path, and the ray path
+// with the drawn-only entries rasterized over it (R226).
+struct ShadeTier {
+  const char* name;
+  RasterMode raster;
+  ShadowMode shadows;
+  bool drawn_only;
+};
+constexpr ShadeTier k_shade_tiers[] = {
+    {"vertex", RasterMode::Vertex, ShadowMode::Off, false},
+    {"hardware, maps", RasterMode::Hardware, ShadowMode::Cascaded, false},
+    {"hardware, rays", RasterMode::Hardware, ShadowMode::RayTraced, false},
+    {"ray path", RasterMode::RayTrace, ShadowMode::RayTraced, false},
+    {"ray path, drawn-only", RasterMode::RayTrace, ShadowMode::RayTraced, true},
+};
+
+constexpr u32 shade_word(u32 ao, u32 hue, u32 age) {
+  return ao | (128u << 8) | (hue << 16) | (age << 24);
+}
+
+// Pixels whose bytes differ between two pictures, on the cube or off it.
+u32 bytes_changed(const Picture& a, const Picture& b, bool on_cube) {
+  u32 n = 0;
+  for (u32 px = 0; px < k_width * k_height; ++px) {
+    if ((instance_at(a, px) == k_cube) != on_cube) continue;
+    n += std::memcmp(&a.frame.color[u64{px} * 4], &b.frame.color[u64{px} * 4], 4) != 0 ? 1u : 0u;
+  }
+  return n;
+}
+
+}  // namespace
+
+TEST_CASE("renderer: a sward vertex's tone is the mirror's on every tier") {
+  // G245 (docs/experiments/grass-kinds.md, "The vertex's own shade"): the albedo view of a leaf of
+  // base colour (0.2, 0.4, 0.1), every vertex one record. Off with the records in the scene, and on
+  // with none or with the neutral one, the bytes are the plain run's; on, each cube pixel is the
+  // mirror's tone on that colour through the view's 1/2.2 encode, within 1 code (the rounding's
+  // half, the f32 form's 1e-5 and the store's), and no other pixel moves.
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  const double base[3] = {0.2, 0.4, 0.1};
+  for (const ShadeTier& tier : k_shade_tiers) {
+    Options plain{};
+    plain.raster = tier.raster;
+    plain.shadows = tier.shadows;
+    plain.drawn_only = tier.drawn_only;
+    plain.leaf = true;
+    plain.view = gfx::ResolveMode::Albedo;
+    const Picture none = draw(gpu.device, plain);
+    if (!none.available) {
+      MESSAGE(std::string(tier.name) << " unavailable here: " << none.why);
+      continue;
+    }
+    INFO("tier " << tier.name);
+    CHECK(pixels_of(none, k_cube) > 200);
+    Options off = plain;  // the records there, the switch off
+    off.shade_record = shade_word(89, 102, 255);
+    Options bare = plain;  // the switch on, no record
+    bare.vertex_shade = true;
+    Options neutral = bare;
+    neutral.shade_record = gfx::k_sward_shade_neutral;
+    for (const Options& same : {off, bare, neutral}) {
+      const Picture p = draw(gpu.device, same);
+      CHECK(id_differences_of(p, none) == 0);
+      CHECK(bytes_changed(none, p, true) == 0);
+      CHECK(bytes_changed(none, p, false) == 0);
+    }
+    const u32 cases[4][2] = {{102, 0}, {153, 0}, {128, 255}, {102, 128}};  // hue, age
+    for (const auto& c : cases) {
+      Options on = bare;
+      on.shade_record = shade_word(255, c[0], c[1]);
+      const Picture p = draw(gpu.device, on);
+      CHECK(id_differences_of(p, none) == 0);
+      CHECK(bytes_changed(none, p, false) == 0);
+      double worst = 0.0;
+      for (u32 px = 0; px < k_width * k_height; ++px) {
+        if (instance_at(p, px) != k_cube) continue;
+        for (int k = 0; k < 3; ++k) {
+          const double linear =
+              base[k] * gfx::sward_shade_reference::tone(k, c[0] / 128.0, c[1] / 255.0);
+          const double want = 255.0 * std::pow(std::fmin(linear, 1.0), 1.0 / 2.2);
+          const double got = static_cast<double>(p.frame.color[u64{px} * 4 + static_cast<u32>(k)]);
+          worst = std::fmax(worst, std::abs(got - want));
+        }
+      }
+      INFO("hue " << c[0] << ", age " << c[1] << ", worst " << worst << " codes");
+      CHECK(worst <= 1.0);
+    }
+  }
+}
+
+TEST_CASE("renderer: a sward vertex's occlusion takes the ambient and never the sun") {
+  // G245: the shaded cube, about 6 m from the eye, where the occlusion is whole, every vertex at an
+  // occlusion of 0. With no sky, no bounce and no lamp a pixel turned from the sun holds the
+  // ambient alone, so it goes black (a code of dither); one the sun reaches loses the ambient and
+  // keeps the sun; and nothing off the cube moves. The shadow view, the sun's term alone, does not
+  // move at all, which is what keeps this and the canopy's law (G250) from taking the sun twice.
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  for (const ShadeTier& tier : k_shade_tiers) {
+    Options off{};
+    off.raster = tier.raster;
+    off.shadows = tier.shadows;
+    off.drawn_only = tier.drawn_only;
+    const Picture sun_off = draw(gpu.device, off);
+    if (!sun_off.available) {
+      MESSAGE(std::string(tier.name) << " unavailable here: " << sun_off.why);
+      continue;
+    }
+    INFO("tier " << tier.name);
+    Options on = off;
+    on.vertex_shade = true;
+    on.shade_record = shade_word(0, 128, 0);
+    const Picture sun_on = draw(gpu.device, on);
+    CHECK(bytes_changed(sun_off, sun_on, true) == 0);
+    CHECK(bytes_changed(sun_off, sun_on, false) == 0);
+    off.view = gfx::ResolveMode::Shaded;
+    on.view = gfx::ResolveMode::Shaded;
+    const Picture lit = draw(gpu.device, off);
+    const Picture shaded = draw(gpu.device, on);
+    CHECK(id_differences_of(lit, shaded) == 0);
+    CHECK(bytes_changed(lit, shaded, false) == 0);
+    u32 away = 0, away_black = 0, sunlit = 0, sunlit_kept = 0;
+    for (u32 px = 0; px < k_width * k_height; ++px) {
+      if (instance_at(lit, px) != k_cube) continue;
+      const u8 sun = sun_off.frame.color[u64{px} * 4];
+      const u8 before = lit.frame.color[u64{px} * 4 + 1];
+      const u8 after = shaded.frame.color[u64{px} * 4 + 1];
+      if (sun == 255) {
+        sunlit += 1;
+        sunlit_kept += after > 0 && after < before ? 1u : 0u;
+      } else if (sun == 127 || sun == 128) {  // turned from the sun: the view's 0.5, as stored
+        away += 1;
+        away_black += after <= 1 && before > 1 ? 1u : 0u;
+      }
+    }
+    MESSAGE(std::string(tier.name) << ": turned from the sun " << away << ", black " << away_black
+                                   << "; sunlit " << sunlit << ", darker and lit " << sunlit_kept);
+    CHECK(sunlit > 200);
+    CHECK(sunlit_kept == sunlit);
+    CHECK(away_black == away);
+  }
 }
 
 TEST_CASE("renderer: renderer.sward.canopy_lai is refused beside the near casters") {

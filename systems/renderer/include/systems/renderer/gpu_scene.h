@@ -1265,6 +1265,10 @@ class GpuScene {
   u32 flora_motion_vertices() const noexcept {
     return flora() ? static_cast<u32>(flora_motion_.size / 4u) : 0u;
   }
+  // The vertices' own shade (G245): section 41's record a scene-wide vertex, as far as the last
+  // mesh that has them, the neutral record between; 0 and 0 where the load kept none.
+  u64 sward_shade() const noexcept { return sward_shade_.address; }
+  u32 sward_shade_vertices() const noexcept { return static_cast<u32>(sward_shade_.size / 4u); }
   // Poses every tree's parts into the region of the frame's place (frame_places.h: the renderer's,
   // the one index of every table a later frame reads; never `slot`'s, which keeps the sway caps
   // alone: T383, R419) and returns its address (0 with no
@@ -2103,6 +2107,7 @@ class GpuScene {
   bool create_morph(const ResolvedSettings& resolved, std::string* error);
   bool create_terrain(const ResolvedSettings& resolved, std::string* error);
   bool create_flora(std::string* error);
+  bool create_sward_shade(std::string* error);  // gpu_scene_place.cpp (G245)
   bool make_flora_poses(std::string* error);
   bool make_deform_tables(bool frames, std::string* error);
   // W192: the live bodies' grids and their slot copies; `live_of[i]` the instance's live body.
@@ -2389,6 +2394,7 @@ class GpuScene {
   FloraPoser flora_poser_;
   u32 flora_parts_ = 0;
   gfx::BufferResource flora_motion_;  // geometry::ClusterFileMotionVertex per scene-wide vertex
+  gfx::BufferResource sward_shade_;   // geometry::ClusterFileSwardVertex per scene-wide vertex
   gfx::BufferResource flora_poses_;   // k_joint_slots regions of gfx::FloraPartPose[flora_parts_]
   std::unique_ptr<TerrainSampler> flora_ground_;
   FloraStats flora_stats_;

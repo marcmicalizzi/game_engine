@@ -64,7 +64,7 @@ of a prairie, a dune, a steppe or a tundra**.
 |---|---|---|
 | Patch to patch | yaw, a jitter of a quarter cell, a tilt to the ground up to 15°, one of up to 16 variants, the density class (four, interpolated by hash), the form by the stature rule (wetness, slope, shade, a 20 m mosaic, a 3 m band) | flora.md, "Grass sward" and G137–G139 |
 | Blade to blade | length inside the growth range, direction, horizontal curvature 0.15–0.55 (outer leaves 0.9–1.25), ±0.2 rad twist, droop to 0.65 for outer leaves, cut height ± variation | grass-sward.md |
-| **Colour** | **one material a kind**: the blade is `k_sward_leaf_albedo` (0.055, 0.12, 0.035) linear at roughness 0.7, for every profile, every season, wet or dry. Section 41 stores per-vertex ao, thickness, hue and age, and **no shader reads it** (no `systems/` or `gfx` source names it; R95's open item): grass-sward.md's "AO (base 0.35 to tip 1), thickness (0.5), hue (0.4–0.6) ... and dry share (0.1) are uncalibrated appearance inputs", and none reaches the picture | sward.cpp, grass-sward.md |
+| **Colour** | **one material a kind**: the blade is `k_sward_leaf_albedo` (0.055, 0.12, 0.035) linear at roughness 0.7, for every profile, every season, wet or dry. Section 41 stores per-vertex ao, thickness, hue and age, and **no shader reads it** (no `systems/` or `gfx` source names it; R95's open item): grass-sward.md's "AO (base 0.35 to tip 1), thickness (0.5), hue (0.4–0.6) ... and dry share (0.1) are uncalibrated appearance inputs", and none reaches the picture. G245 (2026-12-22) reads the occlusion, hue and age behind `renderer.sward.vertex_shade`, off (section 10) | sward.cpp, grass-sward.md |
 | Colour by site or season | none for grass ("wetness-dependent colour is not implemented", flora.md; G168 open); the meadow's forbs flower by `day_of_year` (G167) | flora.md |
 | Ground | one bake per scene from one form: the floor (thatch, moss, soil) under the undrawn canopy's leaves near, the canopy's far colour past `detail_far_m`, at one stated 10° of elevation | flora.md, G141 |
 | **Light through a blade** | **none**. A blade's material is `"blade"`, which `kit.h`'s table of parts that transmit (`leaf`, `frond`, `needles`) does not name, so a back-lit blade does not glow; the meadow's herbs' leaves do (0.8 of what they reflect). Since G237 the blades transmit 0.8 at the load behind `renderer.sward.transmission`, off by default (section 7) | kit.h, flora.md "Foliage optics" |
@@ -298,7 +298,7 @@ Wimmer's draft too; Boulanger's paper and thesis refused); the entries say so.
 | Rounded normals | normals tilted outward across the blade so a flat blade reads round | GoT (secondary); Horizon's absolute-value normal, never facing away (Sanders, GDC 2018, garbled transcript, secondary) | none | flat ribbon normals |
 | Edge-on blades turned to the eye | blades near edge-on widened or turned slightly toward the camera | GoT (secondary); [GodotGrass](https://github.com/2Retr0/GodotGrass), MIT, read | none | none |
 | Normals toward the ground's far away | blade normals blend to a clump or terrain normal with distance, against specular aliasing | GoT (secondary) | none | none |
-| Root darkening | occlusion by height in the blade, fading with distance ("dark spots at a distance looked unnatural") | AMD (read: root darkening by a power of the height in the blade, brightness noise; figures not taken, licence not read); Unity-Grass (secondary) | one value a vertex | **stored (section 41 ao), never read** |
+| Root darkening | occlusion by height in the blade, fading with distance ("dark spots at a distance looked unnatural") | AMD (read: root darkening by a power of the height in the blade, brightness noise; figures not taken, licence not read); Unity-Grass (secondary) | one value a vertex | stored (section 41 ao); read behind a switch, off, and faded out by the hand-off (G245, section 10) |
 | Colour along the blade and by clump | a gradient root to tip times a clump's colour; Voronoi clumps drive height, colour, facing and lean | GoT (secondary); Unity-Grass | none | one colour a kind |
 | Short-blade folding | a short blade's vertices folded at the middle into two blades: twice the apparent density | GoT (secondary) | 0 triangles | none |
 | Translucency | thickness, absorption and scattering per vegetation; GoT outputs translucency and AO values | Sanders (secondary); GoT summary (secondary) | a term in shading | **none for grass** (the blade is not a transmitting part) |
@@ -1348,8 +1348,82 @@ triangles: what the frame pays is pairs and the trace, a flight's to measure (G2
 
 ### What it does not do
 
-The kinds' colour (G245's bytes), clover and the lawn's weeds as parts (G244), a lawn's density and
-its own band (G246), the turf surface past the blades (G239), and the lawn on a mesh (G229).
+The kinds' colour (G245's reader is written, section 10; the cook gives every kind the same bytes'
+range), clover and the lawn's weeds as parts (G244), a lawn's density and its own band (G246), the
+turf surface past the blades (G239), and the lawn on a mesh (G229).
+
+## 10. The vertex's own shade (G245)
+
+Roadmap G245 (2026-12-22), **written, not yet compiled, run or looked at**: no number below is a
+measurement of a picture. The cook has stored a sward vertex's occlusion, hue and age since G90
+(section 41, four bytes a vertex, the thickness the fourth) and no shader read them, so every blade
+of a kind was one flat tone, its base as bright under the sky as its tip. Behind
+`renderer.sward.vertex_shade` (off) the resolve reads the three.
+
+**What decides is the record.** The load keeps a container's section 41 whatever made it, a mesh
+without one is neutral, and a neutral record (all the sky, the material's own chlorophyll, live)
+returns the pixel's bytes unchanged. Nothing asks for a species or a generator.
+
+**The occlusion is the sky's and the bounce's, never the sun's.** The byte is `89 + 166 · arc`, 0.35
+at the root to 1 at the tip. It multiplies the indirect light where a material's occlusion map does;
+the sun keeps its own law ([the canopy's attenuation](grass-shadows-g249.md#12-the-canopys-own-attenuation-g250)),
+the lamps theirs. Against that law's own canopy (the gap law at χ = 0.5, weighted by the cosine over
+the hemisphere), the share of a uniform sky left at a depth of the leaf area:
+
+| Leaf area above | L = 1.5 | L = 2 | L = 2.5 | L = 4 | the byte |
+|---|---:|---:|---:|---:|---:|
+| 0 (the tip) | 1 | 1 | 1 | 1 | 1 |
+| ¼ | 0.731 | 0.667 | 0.611 | 0.477 | 0.837 |
+| ½ | 0.561 | 0.477 | 0.409 | 0.267 | 0.675 |
+| ¾ | 0.442 | 0.353 | 0.286 | 0.159 | 0.512 |
+| 1 (the root) | 0.353 | 0.267 | 0.205 | 0.099 | 0.349 |
+
+So the byte is the thinnest form's canopy at its root (darker by 0.004) and lighter than every
+form's elsewhere: a dense form's base is still too bright under the sky, which a cook by leaf area
+would mend and this row does not. The table reads the arc as the depth of leaf area, as section 12
+of that page does.
+
+**It fades with distance**, whole to half of the distance where the near blades begin to hand over
+to the cards and gone at that distance (10.5 m and 21 m at the default band). The end is the
+hand-off's because the cards are baked without the occlusion, so a blade that arrives with none
+leaves the step between the two levels as it was; the start is **chosen**: an 8 mm blade is about a
+pixel wide at 16.6 m at 2160 lines, and a gradient along a blade finer than a pixel is noise. The
+tones do not fade.
+
+**The hue is chlorophyll, and moves green alone.** The byte over 128 is the leaf's chlorophyll over
+its material's. The reciprocal of a leaf's reflectance less its near-infrared one's is linear in its
+chlorophyll over 525 to 555 nm, r² above 0.94 (Gitelson, Gritz and Merzlyak 2003, *J. Plant
+Physiol.*, the abstract read: maple, chestnut, a wild vine and beech, **no grass**). With the
+blade's green 0.12 and a grass leaf's near-infrared 0.35 (CLM 5's technical note, table 2.3.1) the
+green is multiplied by `1 / (0.343 + 0.657 c)`: 1.154 at the cook's lowest byte (102), 0.886 at its
+highest (153), 1.009 in the mean. The cook's range, ±20 % of chlorophyll from leaf to leaf, is
+**uncalibrated**: the survey found (Zhang and others 2020, *Front. Plant Sci.* 11:1244, 421 species)
+gives the spread between species, not between a sward's leaves.
+
+**The age goes to a dead leaf.** CLM 5's table 2.3.1 gives grasses a visible reflectance of 0.11 for
+the leaf and 0.31 for the stem, from Asner and others 1998's grassland spectra; **reading that stem
+as a senesced leaf is this page's**, not the note's. The ratio, 2.82, times the live blade's mean,
+in the colour of the sward's standing dead canopy ([the canopy's colour](grass-sward.md)), is
+(0.249, 0.210, 0.132) for the default blade, applied as a multiplier (4.53, 1.75, 3.78) of whatever
+the material's albedo is, held to 1. The cook marks a blade aged with probability `straw_share`
+(0.1 by default).
+
+**What it moves at the hand-off.** The cards carry a neutral hue and no age, so the near blades'
+mean tone leaves theirs behind by the straw: computed from the two albedos and the straw share, the
+near mean's L\* rises by about 0.6 at a share of 0.03, 1.95 at 0.1 and 4.65 at 0.25, over a live
+37.8. A kind with much straw needs its cards at the kind's mean tone (G305's ground, or a cook's).
+
+**Where it is read.** Once, in the resolve, from the pixel's triangle's three vertices, so the
+hardware, software and vertex rasterizers, the ray path and the drawn-only draw over it (R226) read
+the same words. **Not read**: a traced hit's shading, the bounce and the reference path tracer keep
+the kind's own albedo and no occlusion, so a mirror or a bounce sees the flat tone and a path-traced
+reference differs from the resolve on these pixels while the switch is on. An aged blade still
+transmits what a live one does (0.8 of its reflectance, G237) where CLM 5's stem has 0.12 against
+0.31, 0.39.
+
+**What it costs, by arithmetic.** Off: no stream, no constant set, and the read is folded out of
+every pipeline; the resolve's block is 16 bytes longer. On: 4 bytes a vertex up to the last mesh
+that has records, and three 4-byte loads a pixel. Its milliseconds are a flight's to measure.
 
 ## Not read
 
@@ -1371,6 +1445,7 @@ its own band (G246), the turf surface past the blades (G239), and the lawn on a 
 | a 1968 survey of seven temperate forage grasses' foliage angles (the BES record refused) | mean foliage angles by species (an excerpt says they differed little) |
 | a leaf angle distribution study of natural plant populations, PMC4359433 (refused) | measured leaf inclinations, perhaps of grassland species |
 | Sandmeier and others 1998, *RSE* 66, full text; Kimes 1983 | a lawn's hot spot and forward scatter, by band |
+| Gitelson, Gritz and Merzlyak 2003 past its abstract; Asner and others 1998, *RSE* 63:243–257 (the PDF would not parse); the USGS spectral library's dry grass and lawn (refused, values and licence unread) | the reciprocal law's constants for a grass, and a senesced grass blade's reflectance by band (section 10) |
 | maize and wheat leaf transmittance papers (Al-Abbas and others 1973 and Gausman and Allen 1973 scanned, Woolley 1971 refused, two NASA and Purdue reports' PDFs would not parse); Slapikas and others 2024 (reflectance only); LOPEX93, ANGERS (licences unread) | a grass leaf's visible transmittance by band, species and age (G237 took Majasalmi and Bright's means, section 7) |
 | Moeller 2008; Razmjoo and others 1995; the 1978 *Agronomy Journal* study of 62 bluegrass cultivars | shoots a dm² and leaves a tiller of a lawn by mowing height |
 | OMAFRA, USGA, GMA and Edinburgh standards (refused or unreadable) | read values of Ontario's mix and the sports heights given above as excerpts |

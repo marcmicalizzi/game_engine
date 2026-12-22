@@ -16,7 +16,9 @@
 #include <domain/gfx/gi_cache.h>
 #include <domain/gfx/pipeline_batch.h>
 #include <domain/gfx/visibility_resolve.h>
+#include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
+#include <systems/renderer/flora_motion.h>
 #include <systems/renderer/frame_pass.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/scene.h>
@@ -139,6 +141,35 @@ TEST_CASE("renderer: the resolve is chosen in one place") {
                          std::memcmp(leaf.specialization.values, plain.specialization.values,
                                      sizeof(u32) * plain.specialization.count) == 0;
   CHECK_FALSE(same_word);
+}
+
+// G245 (docs/experiments/grass-kinds.md, "The vertex's own shade"): off, no pipeline of any tier
+// carries the constant, so each is the one it was; on, every tier's carries the same value, the
+// occlusion's fade, gone at the hand-off's start.
+TEST_CASE("renderer: renderer.sward.vertex_shade is off, and moves no pipeline while it is off") {
+  const auto value = [](const gfx::Specialization& spec) {
+    for (u32 i = 0; i < spec.count; ++i)
+      if (spec.ids[i] == gfx::k_spec_sward_shade) return spec.values[i];
+    return ~0u;
+  };
+  CHECK_FALSE(sward_vertex_shade_tunable());  // the default
+  ScenePipelineFacts facts;
+  for (const bool water : {false, true}) {
+    for (const bool shadows : {false, true}) {
+      CAPTURE(water);
+      CAPTURE(shadows);
+      facts.water = water;
+      const ResolvePipelineChoice off = resolve_pipeline_choice(facts, shadows, 0);
+      REQUIRE(tunables::apply_overrides("renderer.sward.vertex_shade=true"));
+      const ResolvePipelineChoice on = resolve_pipeline_choice(facts, shadows, 0);
+      REQUIRE(tunables::apply_overrides("renderer.sward.vertex_shade=false"));
+      CHECK(value(off.specialization) == ~0u);
+      // The default band is 25 m less half of 8: whole to 10.5 m, gone at 21 m.
+      CHECK(value(on.specialization) == gfx::pack_sward_shade_fade(21.0f));
+      CHECK(on.specialization.count == off.specialization.count + 1u);
+      CHECK(std::string(on.module) == std::string(off.module));
+    }
+  }
 }
 
 TEST_CASE("renderer: a load creates its pipeline list, and none after the first frame") {

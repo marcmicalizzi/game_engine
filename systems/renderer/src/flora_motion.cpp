@@ -126,6 +126,14 @@ tunables::Bool sward_transmission{
     "A sward's blades transmit a grass leaf's share of what they reflect, so a blade lit from "
     "behind glows (G237); read at the load. false, the default, draws them as sheets lit from the "
     "front alone"};
+// **A sward vertex's own shade** (G245; docs/experiments/grass-kinds.md, "The vertex's own shade"):
+// off until the owner has walked it.
+tunables::Bool sward_vertex_shade{
+    "renderer.sward.vertex_shade", false,
+    "A mesh's vertices that carry a sward's shade (the container's section 41) draw it: the base "
+    "takes less of the sky's and the bounce's light, fading out by the start of the hand-off to "
+    "the cards, and a blade its own green or its straw (G245); read at the load and when the "
+    "renderer is made. false, the default, keeps no record and draws one tone a kind"};
 
 // **The trees' shadows stop swaying past a distance** (renderer.md, "The caster policy"; R95):
 // a cascade's texel past a few tens of metres is larger than a twig's travel, so a tree there can
@@ -310,6 +318,12 @@ f32 sward_canopy_lai() noexcept {
   return casters ? 0.0f : sward_canopy_lai_tunable();
 }
 bool sward_transmission_tunable() noexcept { return sward_transmission.get(); }
+bool sward_vertex_shade_tunable() noexcept { return sward_vertex_shade.get(); }
+void sward_shade_specialize(gfx::Specialization& spec) noexcept {
+  if (!sward_vertex_shade_tunable()) return;
+  const f32 end_m = gfx::handoff_from_m(sward_handoff_band_tunable());
+  spec.set(gfx::k_spec_sward_shade, gfx::pack_sward_shade_fade(end_m));
+}
 f32 flora_rest_pose_cascades_m_tunable() noexcept {
   return static_cast<f32>(flora_rest_pose_cascades_m.get());
 }
