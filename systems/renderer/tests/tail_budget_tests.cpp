@@ -1071,16 +1071,16 @@ TEST_CASE("tail budget: the ring census counts the load's tree and each ring's, 
   FrameFlora calm;
   calm.wind_set = true;
   // Off: a posed frame counts nothing, and the summary has nothing to say.
-  (void)scene.flora_frame(0, calm, 1, 0.0, 0.0);
+  (void)scene.flora_frame(0, place_at(0), calm, 1, 0.0, 0.0);
   CHECK(scene.flora_stats().ring_frames == 0);
   CHECK(scene.sway_rings_summary().is_null());
   REQUIRE(tunables::apply_overrides("renderer.flora.ring_census=true"));
-  (void)scene.flora_frame(1, calm, 2, 0.0, 0.0);
+  (void)scene.flora_frame(1, place_at(1), calm, 2, 0.0, 0.0);
   // Ring 1's tile leaves, and a second frame is counted.
   const Tile near_alone[] = {{1, 0.0, n, 0}};
   REQUIRE_MESSAGE(commit(scene, near_alone, change, error), error);
   REQUIRE(scene.flora_stats().instances == loaded + n);
-  (void)scene.flora_frame(0, calm, 3, 0.0, 0.0);
+  (void)scene.flora_frame(0, place_at(0), calm, 3, 0.0, 0.0);
   const GpuScene::FloraStats& f = scene.flora_stats();
   CHECK(f.ring_frames == 2);
   const u64 trees[GpuScene::FloraStats::k_ring_ranks] = {2 * loaded, 2 * n, 2 * n, 0, 0, 0};
