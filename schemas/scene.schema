@@ -90,13 +90,32 @@ struct MeshMaterialProjection @version(1) {
   tile_m: f32 = 1 @unit(m)
 }
 
+/// The scene's word on how one mesh's instances cast (T151; docs/subsystems/renderer.md, "A mesh's
+/// own caster policy"), for any mesh, imported or generated. A field left out keeps what the mesh
+/// has without it: its species' policy where a generator's container names one, else a rigid
+/// tree's (every light's rays, every cascade, the pose it is drawn in).
+struct MeshCasterPolicy @version(1) {
+  /// True: no light's ray meets it. It is drawn as before, throws no traced shadow, takes no part
+  /// in the bounce and is not seen in a traced reflection; a rasterized picture's frame builds no
+  /// structure for it, and a traced picture's only what the camera's rays draw. False: every ray
+  /// meets it.
+  untraced: bool?
+  /// How many of the sun's nearest shadow cascades it is drawn into: 0 none, 4 every one. More is
+  /// refused.
+  cascades: u32?
+  /// True: a cascade draws it from its rest pose, never swaying or skinned. With `untraced` it also
+  /// makes the mesh what `renderer.sward.caster_m` lets cast near the eye, as a sward is.
+  rest_pose: bool?
+}
+
 /// One mesh a scene draws.
 ///
 /// Version 2: `texel_density` (roadmap G14; docs/subsystems/texture.md, "Sized by the asset").
 /// Version 3: `sound` (roadmap S112).
 /// Version 4: `sampling` (roadmap T150).
 /// Version 5: `projection` (roadmap R236).
-struct Mesh @version(5) @additive(3, 4, 5) {
+/// Version 6: `caster_policy` (roadmap T151).
+struct Mesh @version(6) @additive(3, 4, 5, 6) {
   /// What the README, the overlay and a run's summary call it.
   name: string
   /// A glTF, GLB or .clusters file, relative to the scene file.
@@ -127,6 +146,8 @@ struct Mesh @version(5) @additive(3, 4, 5) {
   /// How its materials are projected by their surfaces' facing, in order, a later entry over an
   /// earlier one for the same material (R236). Empty: as the file says.
   projection: MeshMaterialProjection[] @since(5)
+  /// How its instances cast (T151). Absent: its species' policy, else every light and cascade.
+  caster_policy: MeshCasterPolicy? @since(6)
 }
 
 /// A skinned instance's clip, carried for the host and never read by the renderer.

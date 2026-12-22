@@ -5,9 +5,15 @@
 
 #include <string>
 
+namespace engine::geometry {
+struct FloraCasterPolicy;
+struct FloraSpeciesInfo;
+}  // namespace engine::geometry
+
 namespace engine::renderer {
 
 struct SceneData;
+struct SceneMeshInfo;
 struct ResolvedSettings;
 class TerrainLevelSet;
 
@@ -42,6 +48,12 @@ bool pairs_fit(const PairAccount& account, std::string* error) noexcept;
 // The same size class that TileLayout reserves, used before a tile is admitted.
 u32 reserved_tile_pairs(u32 pairs) noexcept;
 u32 mesh_caster_policy(const SceneData& scene, u32 mesh) noexcept;
+// **How one mesh casts, the one rule** (T151; renderer.md, "A mesh's own caster policy"): the
+// scene's word (`SceneMeshInfo::caster_policy`) field by field over the species' policy, over a
+// rigid tree's defaults where the mesh names no species. Either pointer may be null.
+// `mesh_caster_policy` turns the answer into flags; the load reads `traced` to cut a ring's forms.
+geometry::FloraCasterPolicy mesh_casters(const SceneMeshInfo* info,
+                                         const geometry::FloraSpeciesInfo* species) noexcept;
 
 // Cold reporting only: the admission account and, before upload, the terrain layout's slots.
 // A GPU scene fills the live tail and uploaded slot details from its existing tables.

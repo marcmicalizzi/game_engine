@@ -8031,7 +8031,8 @@ and between swaying cuts in the wind, no pixel.
 
 ### The caster policy
 
-Also R95. **Per species: in the ray tracing chain at all, how many of the sun's nearest cascades,
+Also R95. (A scene's mesh may say its own: [below](#a-meshs-own-caster-policy), T151.)
+**Per species: in the ray tracing chain at all, how many of the sun's nearest cascades,
 and whether a cascade draws its rest pose** (`geometry::FloraCasterPolicy`). The renderer turns the
 policy into `InstanceDesc::flags` bits 2–6 per mesh at load (`GpuScene::mesh_policy_`, the species
 the generator section names, a distance form's its source's) and ORs them into every instance of
@@ -8132,6 +8133,64 @@ structures serve the camera's rays alone**, which is what R226's switch takes ba
 (`renderer.trace.raster_drawn_only`, off: the traced frame's records leave the untraced instances
 out and the mesh rasterizer draws them over the trace; [the
 section](#drawn-only-instances-by-the-rasterizer-in-a-traced-frame)).
+
+### A mesh's own caster policy
+
+Roadmap T151 (2026-12-22: written, not yet built). **A scene's mesh says how it casts itself**,
+whatever made it: `engine.scene.Mesh.caster_policy` (version 6), three fields, each optional.
+
+```json
+{"name": "gravel", "path": "gravel.glb", "caster_policy": {"untraced": true, "cascades": 1}}
+```
+
+| Field | Said | Left out |
+|---|---|---|
+| `untraced` | `true`: no light's ray meets it (`k_instance_untraced`). `false`: every ray does | the species' word, else `false` |
+| `cascades` | the sun's nearest `n` shadow cascades draw it: 0 none, 4 every one; more is refused | the species' count, else every one |
+| `rest_pose` | `true`: a cascade draws it from its rest pose | the species' word, else `false` |
+
+**Why.** Until T151 only a species named in `geometry::k_flora_species` could be kept out of the
+lights' rays, so an imported pebble field, a carpet of ivy cards or a crowd of far props cost the
+chain its casters whether or not anyone could see their shadows, and nothing in a scene could say
+otherwise ([the static-asset world](../experiments/static-asset-world.md#the-rows-this-implies),
+row 6). The policy is a property of the asset, so it is written where the asset is named.
+
+**One rule, `mesh_casters`** (`pair_account.h`): the scene's word field by field over the species'
+row, over a rigid tree's defaults. `mesh_caster_policy` makes the flags of it for the GPU scene and
+the pair accounting alike, and `make_placement_forms` reads the same answer to decide whether a
+ring's form is a static one. The species table stays the default and is not rewritten through the
+field: it is found by the name a container already carries, so no container, cook key or generator
+changes, and a cooked sward in a scene that says nothing is untraced as it was. A water surface's
+policy and a far tile's under `renderer.far_forest.stand_light` come before either, since neither
+is a mesh of the scene file. `renderer.flora.caster_policy=false` turns off the species' rows and
+not what a scene wrote.
+
+**A mesh that says nothing has the flags it had, to the bit**: an absent block, a `null` one and an
+empty one are three spellings of the same answer.
+
+**What an author gives up with `untraced`.** The words are the policy's above: the mesh is drawn
+wherever it was, and it throws no traced shadow, takes no part in the bounce's light and is not seen
+in a traced reflection. A rasterized picture's frame builds no structure for it; a traced picture's
+still builds its drawn entries, for the camera's rays, unless `renderer.trace.raster_drawn_only`
+hands them to the rasterizer, which keys on the same flag and so serves a scene's mesh as it does a
+sward. `cascades` is the other half, for the tier that draws shadow maps: `untraced` alone leaves
+the mesh in every cascade. **`untraced` and `rest_pose` together are what the frame calls a field
+kind**: `renderer.sward.caster_m` lets such an instance cast near the eye, and the sward's contact
+march and canopy term read the same two bits. A mesh that is not grass wants `untraced` without
+`rest_pose`, which does nothing for a rigid mesh anyway.
+
+**Where it does not reach.** The far forest's tiles are merged from many meshes and keep their own
+switch. A streamed world's own instances take static forms in the outer rings whatever the policy
+says, as an untraced species' always have: no light meets them, but their structures are built once
+and kept. A `Prop` and a placement generator's meshes are not entries of `meshes` and have no such
+block yet; they keep their species' word.
+
+**What holds it** (`mesh_caster_policy_tests.cpp`): with no device, every species of the catalogue
+against its row with and without a silent `SceneMeshInfo`; the overlay field by field; and a scene
+file of imported triangles whose flags, untraced pairs and `PairAccount::frame_pairs` are what its
+words ask, equal to the silent scene's where it says nothing. With one, the fixture's cube marked by
+the scene against the same cube marked by the sward's species: the same flags, the same structures
+wanted, the same ids and colours, rasterized and traced.
 
 ### A form carries only the parts it uses
 

@@ -119,6 +119,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/serialized_frame_tests.cpp
                     # The caster policy's untraced species under a traced picture (R110).
                     tests/untraced_tests.cpp
+                    # The caster policy a scene's mesh says itself (T151).
+                    tests/mesh_caster_policy_tests.cpp
                     # A traced frame's drawn-only instances by the rasterizer (R226).
                     tests/raster_drawn_only_tests.cpp
                     tests/handoff_tests.cpp
