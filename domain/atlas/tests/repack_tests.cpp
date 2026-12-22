@@ -229,6 +229,115 @@ TEST_CASE("atlas: the repack is the same bytes on any number of threads") {
   }
 }
 
+// Jobs inside jobs (G22): each material's charting is a job, and the conformal solves inside it are
+// jobs of the same pool, so a material waits for its pieces on a worker, and that wait may run
+// another material's charting. Three materials, one after the other with no pool, against three at
+// once on pools smaller and larger than there are materials.
+TEST_CASE("atlas: several materials solved at once are the same bytes as one after the other") {
+  u32 islands = 0;
+  u32 seams = 0;
+  const assets::MeshData torus = shredded_mesh(islands, seams);
+  assets::MeshData source;
+  source.images = torus.images;
+  const f32 squash[3] = {1.0f, 0.8f, 1.25f};  // three shapes, so no two materials' solves agree
+  for (u32 m = 0; m < 3; ++m) {
+    const u32 base = source.positions.size();
+    const u32 first = source.indices.size();
+    for (u32 v = 0; v < torus.positions.size(); ++v) {
+      const Vec3 p = torus.positions[v];
+      source.positions.push_back(Vec3{p.x, p.y, p.z * squash[m]});
+      source.normals.push_back(torus.normals[v]);
+      source.uvs.push_back(torus.uvs[v]);
+    }
+    for (const u32 i : torus.indices)
+      source.indices.push_back(base + i);
+    source.primitives.push_back(
+        assets::Primitive{first, torus.indices.size(), static_cast<i32>(m), -1});
+    source.materials.push_back(torus.materials[0]);
+  }
+
+  assets::MeshData serial = source;
+  RepackReport report;
+  std::string error;
+  REQUIRE_MESSAGE(repack_atlas(serial, "", RepackOptions{}, nullptr, report, &error), error);
+  REQUIRE(report.materials_repacked == 3);
+  REQUIRE(report.materials.size() == 3);
+  u32 as_jobs = 0;
+  for (const RepackedMaterial& m : report.materials) {
+    MESSAGE(m.pieces << " pieces, " << m.shared_vertices << " shared vertices");
+    CHECK(m.pieces > 1);  // or there is nothing to share out
+    as_jobs += m.shared_vertices == 0 ? 1u : 0u;
+  }
+  CHECK(as_jobs > 1);  // or no two materials wait for jobs at once, which is what this case is for
+  for (const u32 workers : {1u, 2u, 8u}) {
+    CAPTURE(workers);
+    jobs::JobSystemConfig config;
+    config.performance_workers = workers;
+    config.efficiency_workers = 1;
+    config.pin_threads = false;
+    jobs::JobSystem pool(config);
+    assets::MeshData parallel = source;
+    RepackReport parallel_report;
+    REQUIRE_MESSAGE(repack_atlas(parallel, "", RepackOptions{}, &pool, parallel_report, &error),
+                    error);
+    CHECK(same_mesh(serial, parallel));
+    REQUIRE(parallel_report.materials.size() == 3);
+    for (u32 m = 0; m < 3; ++m) {
+      const RepackedMaterial& one = report.materials[m];
+      const RepackedMaterial& many = parallel_report.materials[m];
+      CAPTURE(m);
+      CHECK(many.material == one.material);
+      CHECK(many.charts == one.charts);
+      CHECK(many.pieces == one.pieces);
+      CHECK(many.largest_piece == one.largest_piece);
+      CHECK(many.shared_vertices == one.shared_vertices);
+      CHECK(many.folded_triangles == one.folded_triangles);
+      // What holds of the times on any pool: a piece's solve lies inside the stage.
+      CHECK(many.conformal_longest_ms <= many.conformal_ms);
+    }
+  }
+}
+
+// The split of the charting time (G22). Every part is an interval of its own inside the whole it is
+// a part of, so the sums hold however loaded the machine is; what the parts are is not asserted.
+TEST_CASE("atlas: the report's times are parts of the whole they are reported in") {
+  u32 islands = 0;
+  u32 seams = 0;
+  assets::MeshData mesh = shredded_mesh(islands, seams);
+  RepackReport report;
+  std::string error;
+  REQUIRE_MESSAGE(repack_atlas(mesh, "", RepackOptions{}, nullptr, report, &error), error);
+  REQUIRE(report.materials.size() == 1);
+  const RepackedMaterial& m = report.materials[0];
+  MESSAGE("chart " << m.chart_ms << " ms: proxy " << m.proxy_ms << ", transfer " << m.transfer_ms
+                   << ", conformal " << m.conformal_ms << " (" << m.pieces
+                   << " pieces, the longest " << m.conformal_longest_ms << "); pack " << m.pack_ms
+                   << "; the step " << report.total_ms);
+  CHECK(m.pieces > 0);
+  CHECK(m.largest_piece > 0);
+  CHECK(m.largest_piece <= m.triangles);
+  CHECK(m.proxy_ms > 0.0);
+  CHECK(m.transfer_ms > 0.0);
+  CHECK(m.conformal_work_ms > 0.0);
+  CHECK(m.conformal_longest_ms <= m.conformal_work_ms);
+  CHECK(m.conformal_work_ms <= m.conformal_ms);  // one thread: the solves follow one another
+  CHECK(m.proxy_ms + m.transfer_ms + m.conformal_ms <= m.chart_ms);
+  CHECK(m.chart_ms + m.pack_ms <= report.chart_ms);
+  CHECK(report.decode_ms + report.chart_ms + report.rebake_ms + report.encode_ms <=
+        report.total_ms);
+
+  // Charted directly there is no proxy, and so no transfer and no piece.
+  RepackOptions options;
+  options.proxy_triangles = 0;
+  assets::MeshData direct = shredded_mesh(islands, seams);
+  REQUIRE_MESSAGE(repack_atlas(direct, "", options, nullptr, report, &error), error);
+  REQUIRE(report.materials.size() == 1);
+  CHECK(report.materials[0].pieces == 0);
+  CHECK(report.materials[0].proxy_ms == 0.0);
+  CHECK(report.materials[0].conformal_ms == 0.0);
+  CHECK(report.materials[0].chart_ms > 0.0);
+}
+
 TEST_CASE("atlas: charted directly, without a proxy, the texture is carried across as well") {
   u32 islands = 0;
   u32 seams_before = 0;

@@ -12,19 +12,21 @@
 
 ## Owned data
 
-The resident table: per held resident its id, entity handle, drawn variation, clock offset, four resolved places, the document's position as a fallback, its current routine point, its timer, where it is drawn, its importance and its tier — dense arrays, swap-removed, with an index from entity handle to slot (a resident's slot is not stable; the wheel's payload names the entity handle). The place index (every `Place` of the document by id, its position and role). The schedule index (every resident of the document, held or not: its routine, clock offset and places' tiles, per tile the residents whose routines visit it, the watch timers of those not held, the live tiles the driver reported, and the arrivals not yet taken). The two table systems, the summarizer registration and the wheel's event sink. Nothing else may hold or change a resident's routine state; its components are written by this capability alone.
+The resident table: per held resident its id, entity handle, drawn variation, clock offset, four resolved places, the document's position as a fallback, its current routine point, its timer, where it is drawn, its importance and its tier — dense arrays, swap-removed, with an index from entity handle to slot (a resident's slot is not stable; the wheel's payload names the entity handle). The place index (every `Place` of the document by id, its position and role). The schedule index (every resident of the document, held or not: its routine, clock offset and places' tiles, per tile the residents whose routines visit it, the watch timers of those not held, the live tiles the driver reported, and the arrivals not yet taken). The overrides in force or to come, by resident. The two table systems, the summarizer registration and the wheel's event sink. Nothing else may hold or change a resident's routine state; its components are written by this capability alone.
 
 ## The records
 
 `systems/npc/schemas/npc.schema`:
 
 ```
-struct Place @version(1) @kind(record)     { name, position @unit(m), orientation, role: PlaceRole,
+struct Place @version(2) @kind(record)     { name, position @unit(m), orientation, role: PlaceRole,
                                               kind: u32, capacity: u32 }
-struct Resident @version(1) @kind(record)  { name, position @unit(m), home, job, service, leisure: id128,
+struct Resident @version(3) @kind(record)  { name, position @unit(m), home, job, service, leisure: id128,
                                               routine: Routine, state: ResidentState,
                                               next_event: i64 @unit(us), clock_offset: i64 @unit(us),
-                                              appearance: f32[8] }
+                                              appearance: f32[8],
+                                              override_from, override_until: i64 @unit(us),
+                                              override_state: ResidentState, override_place: PlaceRole }
 
 materialize Place {
   Transform.position = position
@@ -40,6 +42,10 @@ materialize Resident @tiers(0, 1, 2) {
   NpcState.state = state @writeback
   NpcState.next_event = next_event @writeback
   NpcState.anchor = position @writeback            // the place of its row: the record's tile
+  NpcOverride.from = override_from @writeback      // what interrupts the routine ("An override")
+  NpcOverride.until = override_until @writeback
+  NpcOverride.state = override_state @writeback
+  NpcOverride.place = override_place @writeback
 }
 ```
 
@@ -68,6 +74,29 @@ The day off every working archetype shares is a late morning, leisure, a meal ou
 **The variation** is drawn once per resident from `hash(world seed, record id)`: a shift that moves the whole day, a draw inside every row's windows, and which consecutive days of the week are off. It is 60 bytes of integers (`Variation`: two `DayPlan`s of twelve minute offsets, the days-off mask and the routine), the same on every compiler — a test pins its hash, and GCC reproduces Clang's number.
 
 **The closed form**, `routine_at(variation, t)`: the day t falls in is `floor(t / day)`, or the day before when t is earlier than that day's first row; the row is the last whose start is at or before t, a walk of at most twelve. The answer (`RoutinePoint`) is the row, its state and place, the place of the row before it, when it started and when it ends — a row is `[start, end)`, so at exactly `end` the resident is in the next row. `routine_by_stepping` gets the same answer by walking every row from a day before; the test holds the two equal to the byte at 67,000 points and at every transition of two weeks for every archetype, a decade on, and before time 0. `routine_at_offset` is the same on a clock offset from game time.
+
+## An override
+
+An event sends a resident somewhere, or keeps it where it is: a curfew, a fire at its workplace, a summons. **An override is one more row, which holds from one game time until another, and the closed form consults it first** (roadmap S53; [ADR-0045](../adr/0045-routines-are-data-with-a-closed-form.md) named the shape). It is four values — `override_from`, `override_until`, a state and a place role — and a resident has one or none. `routine_at_override(variation, t, offset, override)` is what the capability calls wherever it places a resident:
+
+- **Before it starts**, the routine's row, ending where the override starts if that is sooner — so the resident's one timer fires at the interruption.
+- **While it holds** (`[from, until)`, half-open like any row), the override's own row: its state, its place, its two times, `row` = `k_override_row`, and the day and place of the row it interrupted, read an instant before it starts. Nothing in the answer depends on when it is asked, which is why a transition delivered at its start and a summary that lands in its middle write the same bytes.
+- **From its end on, what the routine alone answers, to the byte.** The resident is where its table has it at that hour, not where it was interrupted: a routine is a function of the time, so there is nothing to catch up on. The row it goes back to keeps the start the routine gave it, which may be before the override's end.
+
+So everything that rests on the closed form holds of a resident with an override: one timer, a summary in one visit, the same resident however it is materialized, the schedule index's answer for one that is not held.
+
+**Who may make one.**
+
+- **The world, for an event**: `NpcSystem::set_override(id, override)` and `clear_override(id)`, called by whoever hears it — a handler on the [event bus](events.md), a table system's serial pass, the host between ticks. This capability knows of no bus and links none. The call answers what it did or why it did nothing: an unknown resident, an override that has ended already, a role the resident has no place for.
+- **An author or an agent, in the document**: the four properties are ordinary properties of the record, set through `doc.apply` with that path's roles, leases and proposals ([protocol](protocol.md)). There is no method of this capability's own.
+
+**When it takes effect: at the call.** A start before now becomes now, because where the resident was until now has been acted on already; a later one waits for its time. The second of two calls for one resident replaces the first, within a tick as across ticks, so the caller's order decides, and the bus delivers in one order on every run ([events](events.md)). An override written in the document takes effect when the world next reads the document, at the start of a host's call, and its start is as written, inside the bounds: a record can hold any 64-bit number, so both times go through `bounded_override` where they are read, which takes a time before 0 as 0 and one past `k_until_cleared` (2^53 − 1 µs, 285 years) as that, and an override wholly outside as none. "Until told otherwise" is `k_until_cleared`.
+
+**Held or not.** The capability keeps the overrides in force or to come in one sparse map, by resident; a resident with none costs nothing there and one test of an empty map in the closed form. A held resident is moved at once and its timer armed again. One that is not held is looked at through the schedule index at once: sent into a live tile it is an arrival, and its watch is armed at the override's times. The place is one of the resident's own four, so the tiles the index already lists it under are all the tiles an override can send it to.
+
+**It reaches the document at the next write-back**, held or not: a held resident's through `NpcOverride`'s four `@writeback` rows, marked modified as `NpcState` is; one that is not held through the same rows from `writeback_source()`, the driver's `sim::WriteBackSource` ([sim](sim.md#write-back)), which a host registers beside `tile_source()`. Until then the capability's copy wins over the document's, and **a write-back the document refuses loses no override**: it is kept, held or not, and said again whole at every flush that is made until one is taken; while the document goes on refusing they are made half as often each time, down to one in 64 of those due ([sim](sim.md#write-back)). **An end or a clear still on its way gives way to an override written in the record since, if the world reads the record before that flush**: the capability remembers what the record held when it last looked, so it tells an author's new one from the old one its write-back is about to replace. A flush does not look: one that comes before the read, with the end to say, writes it over the author's override, which is then lost from the record and stands only in the document's journal. engine-host reads the document before the first tick of every call. So a save amid overrides loads into them. **One whose time has passed is cleared where the resident is visited anyway** — its own timer, a summary, its materialization — and the record says none again at the next write-back; a record nobody visits keeps an override that is over, which every reader answers the routine for.
+
+**What a replay sees** (the stance is `hashed`, like the routine's). An override is a consequence and not an input when it is set from inside the tick: a replay raises the same event at the same tick, the handler makes the same call, and nothing is recorded for it. Set from outside the tick — a host's or a player's decision — it is an input, recorded at the [door](sim.md#the-door) by whoever made it. Written in the document, it is a document edit, and replays as one. `npc_hash_tests.cpp` runs a world whose events set and clear overrides twice, to the same hash in every table of every phase, the write-backs' among them; one event left out is found at its own tick, in `EventsIn`.
 
 ## The capability at each tier (the LOD policy)
 
@@ -141,9 +170,14 @@ In the Phase 3 replay the simulated rings cover every place, so no resident cros
 | this capability's arrays | 201, plus ~16 in the handle index and a 12-byte scratch the tier pass scores from | id 16, handle 8, variation 60, clock offset 8, four places 16, fallback and drawn position 48 (two `WorldPos`, f64, ADR-0053; 24 as float32 before 2026-10-05), point 32, timer 8, importance 4, tier 1 (`bytes_per_resident()`, pinned) |
 | the wheel | 56 | one `TimingWheel::Slot` (and one more for a resident not held that is watched) |
 | the schedule index | 155 per resident of the document, held or not | the 72-byte `ScheduledResident` (pinned), the id map, and one 4-byte entry in the list of each tile its places are in, up to four (`bytes_scheduled()` at the containers' capacity, measured at 10^5) |
-| the entity's components | 160 | `Transform` 40, `NpcRoutine` 80, `NpcState` 40 (size table; `Transform` and `NpcState` each grew by an f64 position, ADR-0053) |
-| flecs, the identity map, the write-back shadow | see [E38](../experiments/e38-scheduled-npcs.md) | measured as the process's resident-set growth |
+| the entity's components | 184 | `Transform` 40, `NpcRoutine` 80, `NpcState` 40, `NpcOverride` 24 (size table; `Transform` and `NpcState` each grew by an f64 position, ADR-0053; `NpcOverride`, S53, is on every resident, because the mapping gives every resident of a type the same components) |
+| an override | 72 and its place in the map | only for a resident that has one, held or not |
+| the write-back shadow | 51 | what the document last heard of the `@writeback` fields ([ecs](ecs.md#write-back-by-change-detection)): `NpcState`'s 33 (state 1, next event 8, anchor 24) and `NpcOverride`'s 18 (two times 16, state 1, place 1), with an override or without |
+| the watch on it | 24 and a bucket | one entry of the entity store's map |
+| flecs, the identity map | see [E38](../experiments/e38-scheduled-npcs.md) | measured as the process's resident-set growth |
 | LOD3: the document | see E38 | a record's composed JSON in memory, and its bytes on disk |
+
+**The whole of it, added up from the rows** (counted from the types, not measured): a held resident is 201 + 16 + 12 in the arrays, 56 on the wheel, 155 in the index, 184 of components, 51 of shadow and 24 of watch, **699 bytes** and two buckets, before flecs' own and the identity map's. One that is not held is the index's **155**, and 56 more while it is watched. Overrides (S53) are 42 of the 699, the component's 24 and the shadow's 18, on every held resident; nothing of a resident that is not held; and the 72 of the map for one that has one.
 
 05 §5.6's ~200 B is a *LOD3* figure; E38 says how far a held resident and a record each are from it, and why.
 
@@ -168,6 +202,15 @@ Each is a test in `tests/routine_tests.cpp`, `npc_tests.cpp` or `generator_tests
 - What the tiles bring in does not depend on the order they came in (five orders, a tile let go, a write-back: the same residents, filings, states and watches), and after the write-back exactly the residents whose routines are in a live tile are held.
 - A world brought in from the document a running world wrote back, at its time, holds the same residents in the same states under the same tiles, with the same residents watched.
 - A summary fires no watch and leaves the same residents watched as the executed gap.
+- The closed form with an override equals the rule written over stepping, at every transition of two weeks, for overrides inside a row, across midnight, over a weekend, over days and on the routine's own transitions; one that is over, or none, is the routine to the byte.
+- A week with overrides executed, summarized, and summarized in two halves whose boundary falls inside some of them ends the same.
+- An override is set, replaced and cleared at the time of the call, and what is refused changes nothing; one that runs out is cleared by the resident's own timer, and the document hears of each.
+- An override written in the document is read on a record nothing holds and on a held resident, and whatever 64-bit times it holds are bounded, or make it none, in both.
+- A document written before overrides (`Resident` version 2) reads as residents with none, held or not, at the routine's closed form.
+- A write-back that is refused loses no override, set or cleared, held or not: each is in the document after the first one that is taken.
+- An override written in the document after one that ended, and before the write-back that says the end, stays in the document and is the one the resident follows, held or not.
+- An override brings a resident nothing holds into a live tile and lets it go again, and a world loaded from a document written amid overrides goes on as the running one does.
+- Overrides set by a tick's events replay to the same hashes with nothing recorded for them.
 - End to end (`apps/engine_cli/tests/npc_replay_tests.cpp`): 10^5 residents streamed, saved at tick 300, loaded, and replayed from tick 0 reach one persistent-state hash — see "Held to the clause" — and so do 2 × 10^4 whose routines cross the edge of the simulated tiles, with the same residents arriving after the save in all three runs.
 
 ## Held to the clause
@@ -180,16 +223,16 @@ The migration corpus gains the record types through a save written by the test's
 
 ## Public API
 
-- `systems/npc/routine.h` — `RoutineRow`, `RoutineDay`, `RoutineTable`, `routine_table`, `routine_tables`, `valid_table`, `DayPlan`, `Variation`, `draw_variation`, `RoutinePoint`, `routine_at`, `routine_at_offset`, `routine_by_stepping`, `is_day_off`, `plan_of`, and the time constants.
-- `systems/npc/npc.h` — `k_determinism`, `k_timer_kind`, `k_watch_kind`, `k_entity_tiers`, `NpcConfig`, `config_from_tunables`, `PlaceIndex`, `NpcStats`, `ScheduleStats`, `ScheduledResident`, `ResidentView`, `NpcSystem` (`install`, `hooks`, `tile_source`, `set_observers`, `places`, `refresh_places`, `refresh_schedule`, `visiting`, `scheduled`, `watching`, `schedule_stats`, `bytes_scheduled`, `sink`, `summarize`, `fast_forward`, `find`, `tier_counts`, `stats`, `bytes_per_resident`, `bytes_held`).
+- `systems/npc/routine.h` — `RoutineRow`, `RoutineDay`, `RoutineTable`, `routine_table`, `routine_tables`, `valid_table`, `DayPlan`, `Variation`, `draw_variation`, `RoutinePoint`, `routine_at`, `routine_at_offset`, `RoutineOverride`, `k_until_cleared`, `k_override_row`, `bounded_override`, `routine_at_override`, `routine_by_stepping`, `is_day_off`, `plan_of`, and the time constants.
+- `systems/npc/npc.h` — `k_determinism`, `k_timer_kind`, `k_watch_kind`, `k_entity_tiers`, `NpcConfig`, `config_from_tunables`, `PlaceIndex`, `NpcStats`, `ScheduleStats`, `ScheduledResident`, `ResidentView`, `OverrideResult`, `override_result_name`, `NpcSystem` (`install`, `hooks`, `tile_source`, `writeback_source`, `set_override`, `clear_override`, `override_of`, `overrides`, `set_observers`, `places`, `refresh_places`, `refresh_schedule`, `visiting`, `scheduled`, `watching`, `schedule_stats`, `bytes_scheduled`, `sink`, `summarize`, `fast_forward`, `find`, `tier_counts`, `stats`, `bytes_per_resident`, `bytes_held`).
 - `systems/npc/generator.h` — `GeneratorParams`, `parse_params`, `GeneratorStats`, `place_id`, `resident_id`, `resolved`, `generate_layer`, `generate_document`.
-- `systems/npc/schemas/npc.schema` — `engine.npc.Place`, `Resident`, `NpcPlace`, `NpcRoutine`, `NpcState`, `PlaceRole`, `ResidentState`, `Routine`, and the two mappings.
+- `systems/npc/schemas/npc.schema` — `engine.npc.Place`, `Resident`, `NpcPlace`, `NpcRoutine`, `NpcState`, `NpcOverride`, `PlaceRole`, `ResidentState`, `Routine`, and the two mappings.
 
 **Depends on.** `base`, `containers`, `math`, `hash`, `log`, `ids`, `jobs`, `time`, `tunables`, `json`, `io`, `sim`, `ecs`, `doc`, `schema`, `schemas`, `npc_schemas`. `ecs` is a capability: `engine_capability_requires(npc ecs)`.
 
 ## Testing
 
-`tools/dev.ps1 test -Filter npc` — 27 cases in `systems/npc/tests/` (the routine, the capability through the driver and the entity store under the engine's scheduler at 1 Hz so a test walks game hours in thousands of ticks, the schedule index, the generator), `engine-content`'s `npcs` end to end, and engine-cli's two replays, at 10^5 and across the simulated edge. Benchmarks: `tools/dev.ps1 bench -Filter 'npc.*'` — `npc.tick` (10^3–10^5 held at LOD2), `npc.tick.observed` (the same with an observer at the centre), `npc.transition` (per event), `npc.summarize` (a game week), `npc.materialize` and `npc.generate`; and the schedule index's, `npc.tile_pass.scheduled` (a tile's activation with the tile source registered, against `npc.tile_pass` without), `npc.watch` (a game day with one tile live, without the source and with it: the difference over the watches fired is one watch) and `npc.schedule.build` beside `npc.places.build`.
+`tools/dev.ps1 test -Filter npc` — the cases in `systems/npc/tests/` (the routine, the capability through the driver and the entity store under the engine's scheduler at 1 Hz so a test walks game hours in thousands of ticks, the schedule index, the generator), `engine-content`'s `npcs` end to end, and engine-cli's two replays, at 10^5 and across the simulated edge. Benchmarks: `tools/dev.ps1 bench -Filter 'npc.*'` — `npc.tick` (10^3–10^5 held at LOD2), `npc.tick.observed` (the same with an observer at the centre), `npc.transition` (per event), `npc.transition.overridden` (the same with an override to come on every resident, so every closed form finds one), `npc.summarize` (a game week), `npc.materialize` and `npc.generate`; and the schedule index's, `npc.tile_pass.scheduled` (a tile's activation with the tile source registered, against `npc.tile_pass` without), `npc.watch` (a game day with one tile live, without the source and with it: the difference over the watches fired is one watch) and `npc.schedule.build` beside `npc.places.build`.
 
 ## Performance notes
 
@@ -197,7 +240,10 @@ The migration corpus gains the record types through a save written by the test's
 
 ## Not yet
 
-- **Routines cannot be interrupted** by a world event; the closed form knows only the table and the variation (ADR-0045: an override row is the shape).
+- **An override has no journey.** The resident is at the override's place from its first instant and back at its routine's from its last, as if the walk took no time; a caller that wants the walk sets a `Travelling` override and, when that ends, the stay: two calls. A trip into and out of one needs a duration, and a trip's is its table's.
+- **An override is to one of the resident's own four places**, not to any place by id: the schedule index lists a resident under those four tiles.
+- **One override a resident**: a second replaces the first, and nothing comes back when it ends but the routine.
+- **No host turns an event into an override yet.** engine-host registers the write-back source, and nothing in it installs a bus or calls `set_override`; the document's four properties are the way in through the protocol.
 - **Capacity is not enforced**: a place's `capacity` is the generator's, and nothing stops a hundred residents at a home of four.
 - **The clock and the world seed are not world settings**: `clock_offset` is per resident and the seed is the store's, 1 in a headless run.
 - **The fast-forward is the wheel's**, not the world's: the scheduler has no clock jump.
@@ -206,20 +252,20 @@ The migration corpus gains the record types through a save written by the test's
 
 ## Capability contract (ADR-0027)
 
-This is a capability: it was added without editing `core/`, `foundation/`, the render graph, the scheduler, or another capability, and it can be removed from the build the same way. Outside its directory it touched engine-host's runtime world (installing it, its hooks, its tile source, the place index and the ring's observers), engine-content's command table (`npcs`), and engine-cli's tests (the replays). **The schedule index needed one registration point that did not exist** (2026-09-25): a way to tell the one caller that brings records in by tile — the materialization driver — where a record is when its document does not know yet. It was added as the smallest thing that does that, `sim::TileSource` on `sim::Materializer` (four function pointers; [sim](sim.md#records-the-document-has-not-caught-up-with)), and the world capability's document consumer calls the driver's `materialize_arrivals` when it settles ([world](world.md#records-that-move)); nothing in the scheduler or the ring was edited, and no capability's code names this one.
+This is a capability: it was added without editing `core/`, `foundation/`, the render graph, the scheduler, or another capability, and it can be removed from the build the same way. Outside its directory it touched engine-host's runtime world (installing it, its hooks, its tile source, the place index and the ring's observers), engine-content's command table (`npcs`), and engine-cli's tests (the replays). **The schedule index needed one registration point that did not exist** (2026-09-25): a way to tell the one caller that brings records in by tile — the materialization driver — where a record is when its document does not know yet. It was added as the smallest thing that does that, `sim::TileSource` on `sim::Materializer` (four function pointers; [sim](sim.md#records-the-document-has-not-caught-up-with)), and the world capability's document consumer calls the driver's `materialize_arrivals` when it settles ([world](world.md#records-that-move)); nothing in the scheduler or the ring was edited, and no capability's code names this one. **Overrides needed a second** (S53), for the same reason the other way round: a resident nothing holds has no component whose change the write-back would find, so `sim::WriteBackSource` lets the capability say it at the flush ([sim](sim.md#write-back)).
 
 | Registration point | This capability | Status |
 |---|---|---|
 | Capabilities it requires | `engine_capability_requires(npc ecs)` | declared |
-| Component and record types | `systems/npc/schemas/npc.schema`: `Place`, `Resident`, `NpcPlace`, `NpcRoutine`, `NpcState`, and the `materialize` declarations with `@writeback` and `@tiers` | done |
+| Component and record types | `systems/npc/schemas/npc.schema`: `Place`, `Resident`, `NpcPlace`, `NpcRoutine`, `NpcState`, `NpcOverride`, and the `materialize` declarations with `@writeback` and `@tiers` | done |
 | Tick scheduler entry | `npc.lod` at `Lod`, `npc.motion` at `Systems` (table systems); the summarizer on the wheel; the materialization hooks; the wheel's sink, forwarding what is not its own | done |
-| Materialization driver | `tile_source()`, the schedule index as a `sim::TileSource` a host registers beside the hooks | done |
+| Materialization driver | `tile_source()`, the schedule index as a `sim::TileSource` a host registers beside the hooks; `writeback_source()`, the overrides of residents nothing holds as a `sim::WriteBackSource` | done |
 | Render-graph passes | none: a resident is a transform | not needed |
 | Content-build derived step | the generator is `engine-content npcs`, derived data outside the tree | done |
-| Protocol methods | none: residents reach the world through materialization, and `session.run_headless` runs them | not needed |
+| Protocol methods | none: residents reach the world through materialization, `session.run_headless` runs them, and an override is four properties `doc.apply` sets | not needed |
 | Tunables | `npc.lod.near_m`, `npc.lod.mid_m`, `npc.lod.hysteresis`, `npc.lod.max_promotions`, `npc.lod.max_demotions`, `npc.lod.every_ticks`, `npc.motion.every_ticks`, `npc.fast_forward.budget` | done |
 | LOD policy | LOD0–1 draw a trip, LOD2 transitions only, LOD3 the record and the summary (above) | done |
-| Determinism | `k_determinism` = `hashed`: the routine, its closed form, the variation, the transitions and the summary are integer functions of the world seed, the id and the time; the LOD0–1 transform and the tiers are `derived` (never written back) | done |
+| Determinism | `k_determinism` = `hashed`: the routine, its closed form, the variation, the transitions and the summary are integer functions of the world seed, the id, the resident's override and the time; the LOD0–1 transform and the tiers are `derived` (never written back) | done |
 | Zero cost when unused | no linked code (`ENGINE_WITH_NPC=OFF`); a world with no residents holds no timers and the two systems return at their first comparison | done |
 | Tests and size table | `tests/routine_tests.cpp`, `npc_tests.cpp`, `generator_tests.cpp`, `tests/size_table.cpp` | done |
 | Bench | `bench/npc_bench.cpp` | done |

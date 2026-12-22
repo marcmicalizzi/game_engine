@@ -10,4 +10,6 @@ engine_module(NAME atlas LAYER domain
   SOURCES src/repack.cpp src/rebake.cpp src/proxy_charts.cpp)
 
 engine_module_tests(NAME atlas
-  SOURCES tests/rebake_tests.cpp tests/repack_tests.cpp)
+  SOURCES tests/rebake_tests.cpp tests/repack_tests.cpp tests/conformal_tests.cpp)
+
+engine_module_bench(NAME atlas SOURCES bench/atlas_bench.cpp)

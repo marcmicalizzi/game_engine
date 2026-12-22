@@ -615,7 +615,7 @@ const std::vector<CorpusSave>& corpus() {
        300,
        "30fe42fed65a7a18",
        "30fe42fed65a7a18",
-       {"engine.doc.Patch 1 -> 2"},
+       {"engine.doc.Patch 1 -> 2", "engine.npc.Resident 2 -> 3"},
        "31278070c16babc9",
        {"engine.npc.Resident", "engine.npc.Place"}},
   };
@@ -806,7 +806,23 @@ TEST_CASE("document corpus: every save's document opens and saves to what this v
   if (saved.count("v3") != 0) CHECK(saved["v3"] == committed("v4"));
   if (saved.count("v4") != 0) CHECK(saved["v4"] == committed("v4"));
   if (saved.count("v5") != 0) CHECK(saved["v5"] == committed("v5"));
-  if (saved.count("v4-residents") != 0) CHECK(saved["v4-residents"] == committed("v4-residents"));
+  if (saved.count("v4-residents") != 0) {
+    // Written before a resident could hold an override (`Resident` version 3, roadmap S53), which
+    // none of its residents has: what this version saves differs in the version its layers' type
+    // tables give the type, and in nothing else.
+    std::map<std::string, std::string> expected = committed("v4-residents");
+    const std::string before = "\"name\": \"engine.npc.Resident\",\n      \"version\": 2";
+    const std::string after = "\"name\": \"engine.npc.Resident\",\n      \"version\": 3";
+    u32 tables = 0;
+    for (auto& [file, text] : expected) {
+      const usize at = text.find(before);
+      if (at == std::string::npos) continue;
+      text.replace(at, before.size(), after);
+      ++tables;
+    }
+    CHECK(tables > 0);
+    CHECK(saved["v4-residents"] == expected);
+  }
 }
 
 // session.save_game and session.load_game are read-only, so every role reaches them: before the

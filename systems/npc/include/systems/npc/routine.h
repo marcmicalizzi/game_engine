@@ -119,8 +119,51 @@ struct RoutinePoint {
 RoutinePoint routine_at(const Variation& variation, i64 t_us) noexcept;
 
 // The closed form on a clock offset from game time: `routine_at(variation, t + offset)` with the
-// point's times moved back onto game time. What the capability and the generator both call.
+// point's times moved back onto game time. The routine alone: what the generator calls, which gives
+// nobody an override, and what `routine_at_override` below answers with when none is in force.
 RoutinePoint routine_at_offset(const Variation& variation, i64 t_us, i64 offset_us) noexcept;
+
+// ---- an override (docs/subsystems/npc.md, "An override") ----------------------------------------
+
+// A row that interrupts the routine: from `from_us` until `until_us`, game time and half-open like
+// any row, the resident is in `state` at its place of role `place`. The default is no override.
+// Plain data in game time, not in the routine's own clock, so whoever sets one from an event says
+// when in the time the event has.
+struct RoutineOverride {
+  i64 from_us = 0;
+  i64 until_us = 0;
+  ResidentState state = ResidentState::AtHome;
+  PlaceRole place = PlaceRole::Home;
+  u8 pad[6] = {};
+
+  // Whether it interrupts anything at any time.
+  bool any() const noexcept { return until_us > from_us; }
+  bool operator==(const RoutineOverride&) const noexcept = default;
+};
+
+// An end for "until told otherwise": 285 years of game time, and the largest whole number a JSON
+// reader that keeps numbers as doubles (the browser shell) reads back exactly.
+inline constexpr i64 k_until_cleared = (i64{1} << 53) - 1;
+// `RoutinePoint::row` while an override holds: no table has this row.
+inline constexpr u8 k_override_row = 0xFFu;
+
+// `o` with both its times inside [0, `k_until_cleared`], where the closed form's arithmetic on them
+// has room. What an override read from a document, or given by a caller, goes through before
+// anything uses it: a record can hold any i64. A start before game time 0 is 0 and an end past the
+// limit is the limit, which are the same override to any world; one wholly outside is none.
+RoutineOverride bounded_override(const RoutineOverride& o) noexcept;
+
+// The closed form with an override consulted first (ADR-0045, "Consequences"), still O(k_max_rows)
+// whatever `t` is, and what the capability calls wherever it places a resident, held or not:
+//
+// - before the override, the routine's row, which ends where the override starts if that is sooner;
+// - while it holds, the override's own row: its state, its place, its two times, `row`
+//   `k_override_row`, and `from`, `day` and `day_off` of the row it interrupted, read an instant
+//   before it starts so the answer is the same at every instant of it;
+// - from its end on, exactly what the routine alone answers. The row the resident goes back to
+//   therefore keeps its own start, which may be before the override's end.
+RoutinePoint routine_at_override(const Variation& variation, i64 t_us, i64 offset_us,
+                                 const RoutineOverride& interrupt) noexcept;
 
 // The same answer by stepping: from `start` row by row until t. O(rows crossed). The test holds the
 // closed form to it; nothing else should call it.

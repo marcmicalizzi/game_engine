@@ -141,7 +141,8 @@ struct WindFieldBox {
 // time, where the tile bounds only what is kept. The grids are built one sector at a time at about
 // 50 bytes a cell (wind_field's `u`, `v`, `w`, gusts, the solve's two f64 arrays and two byte
 // arrays), so 16 million cells peak under 0.9 GiB with the largest tile beside them
-// (docs/subsystems/wind_field.md, "What it costs").
+// (docs/subsystems/wind_field.md, "What it costs"); by multigrid at up to 60 bytes a cell, 0.9 GiB
+// before the tile ("The solve by multigrid" there).
 inline constexpr u64 k_wind_field_max_sector_cells = 16'000'000;
 
 // What a build did, for the load's summary.
@@ -164,6 +165,10 @@ struct WindFieldBuildReport {
   f64 sector_zone_seconds[k_wind_place_sectors] = {};
   f64 sector_divergence[k_wind_place_sectors] = {};
   u32 capped = 0;
+  // **The solves' work, whichever ran** (W298; wind_field.md, "The solve by multigrid"): the cells
+  // relaxed over every sector and level, and a sector's whole multigrid cycles (0: the line solve).
+  u64 cell_sweeps = 0;
+  u32 sector_cycles[k_wind_place_sectors] = {};
 };
 
 // One tile's build: its boxes (the tile's own and its apron's), its corner and cells, the slices'
@@ -188,6 +193,11 @@ struct WindFieldBuildDesc {
   // origin, so two neighbouring tiles' grids share their cells. `boxes` may then be every box of
   // the scene: the build picks.
   bool reach = false;
+  // **The mass-consistent step by multigrid** (W298; wind_field.md, "The solve by multigrid"):
+  // false is the line relaxation; true reaches the same tolerance in fewer passes over a sector's
+  // grid and holds more a cell while it does. The renderer sets it from
+  // `renderer.wind.field_multigrid`.
+  bool multigrid = false;
   // **A stop asked while the tile builds** (W271, W277; wind_field.md, "What a load waits for"):
   // null, or a function the builder calls with `stop_context` before each relaxation sweep, giving
   // the tile up (false, the error saying it was stopped) once it answers true. A city tile's solve

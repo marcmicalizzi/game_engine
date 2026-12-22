@@ -298,6 +298,43 @@ RoutinePoint routine_at_offset(const Variation& variation, i64 t_us, i64 offset_
   return p;
 }
 
+RoutineOverride bounded_override(const RoutineOverride& o) noexcept {
+  const auto bounded = [](i64 t_us) {
+    if (t_us < 0) return i64{0};
+    return t_us > k_until_cleared ? k_until_cleared : t_us;
+  };
+  RoutineOverride out = o;
+  out.from_us = bounded(o.from_us);
+  out.until_us = bounded(o.until_us);
+  return out;
+}
+
+RoutinePoint routine_at_override(const Variation& variation, i64 t_us, i64 offset_us,
+                                 const RoutineOverride& interrupt) noexcept {
+  // The common case first: no override, or one that has ended, is the routine and nothing else.
+  if (!interrupt.any() || t_us >= interrupt.until_us)
+    return routine_at_offset(variation, t_us, offset_us);
+  if (t_us < interrupt.from_us) {
+    RoutinePoint p = routine_at_offset(variation, t_us, offset_us);
+    if (p.end_us > interrupt.from_us) p.end_us = interrupt.from_us;
+    return p;
+  }
+  // The row it interrupted: where the routine had the resident the instant before. Asked at a time
+  // that depends on the override alone and not on `t`, so a transition delivered at its start and a
+  // summary that lands in its middle write the same bytes.
+  const RoutinePoint before = routine_at_offset(variation, interrupt.from_us - 1, offset_us);
+  RoutinePoint p;
+  p.start_us = interrupt.from_us;
+  p.end_us = interrupt.until_us;
+  p.day = before.day;
+  p.row = k_override_row;
+  p.state = interrupt.state;
+  p.place = interrupt.place;
+  p.from = before.place;
+  p.day_off = before.day_off;
+  return p;
+}
+
 RoutinePoint routine_by_stepping(const Variation& variation, i64 from_us, i64 t_us) noexcept {
   // From row 0 of the day before `from`, which starts before `from` whatever the plans are, one row
   // at a time until the row that holds t.

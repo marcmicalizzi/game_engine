@@ -405,7 +405,8 @@ struct SimSchedulerConfig {
   // tick the scheduler's own counter begins at. A world loaded from a save starts at the tick and
   // game time it was saved at (docs/subsystems/world.md, "Save and load"), so the write-back's
   // cadence (`tick % writeback_every`), the events' ticks and every timer due after the save land
-  // on the same ticks they would have in the run that never stopped.
+  // on the same ticks they would have in the run that never stopped. The longer wait
+  // of a write-back the document was refusing is not saved: a loaded world asks when next due.
   GameTime epoch;
   SimTick start_tick;
   jobs::JobSystem* job_system = nullptr;

@@ -315,6 +315,7 @@ bool build_tile(const gfx::WindFieldBuildDesc& d, gfx::WindFieldTile& out,
     // The stop goes to the solve as it came (read before each sweep).
     desc.stop = d.stop;
     desc.stop_context = d.stop_context;
+    desc.multigrid = d.multigrid;
     const auto sector_start = std::chrono::steady_clock::now();
     BlockField field;
     if (!build_block_field(desc, field, error)) return false;
@@ -324,6 +325,8 @@ bool build_tile(const gfx::WindFieldBuildDesc& d, gfx::WindFieldTile& out,
     rep.zone_visits += field.zone_visits;
     rep.sector_cells[s] = u64{field.nx} * field.ny * field.nz;
     rep.sector_sweeps[s] = field.iterations;
+    rep.sector_cycles[s] = field.cycles;
+    rep.cell_sweeps += field.cell_sweeps;
     rep.sector_zone_seconds[s] = field.zone_seconds;
     rep.sector_divergence[s] = field.divergence_after;
     rep.capped += field.iterations >= desc.max_iterations ? 1u : 0u;

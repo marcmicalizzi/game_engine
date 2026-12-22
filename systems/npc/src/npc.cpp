@@ -263,9 +263,7 @@ sim::EntityHandle NpcSystem::materialize(const sim::EntityRecord& record, u8 tie
   // A record from the document names its mapping; one from the store (reconciliation) carries none
   // and is a resident only if we already hold it.
   const bool is_resident =
-      record.source != nullptr
-          ? static_cast<const void*>(record.source->mapping) == resident_mapping_
-          : true;
+      record.source != nullptr ? record.source->mapping == resident_mapping_ : true;
   if (!is_resident) return {};
   flecs::world& world = sim_->world();
   const flecs::entity e = ecs::entity_for(world, record.entity);
@@ -309,6 +307,33 @@ sim::EntityHandle NpcSystem::materialize(const sim::EntityRecord& record, u8 tie
   // Where the routine has it now: the closed form at the scheduler's time, whenever and however
   // often this record is materialized (13 §13.2: the same shift schedule every time).
   const i64 now = scheduler_->game_time().us;
+  // Its override: the record's, which the entity store has just written on the entity, unless ours
+  // is newer — set or cleared since the last write-back, held or not at the time — which goes back
+  // over it. One whose time has passed is cleared on the way.
+  OverrideEntry* own = overrides_.find_value(record.entity);
+  const NpcOverride* c = e.try_get<NpcOverride>();
+  RoutineOverride value;
+  if (c != nullptr) {
+    value.from_us = c->from;
+    value.until_us = c->until;
+    value.state = c->state;
+    value.place = c->place;
+    value = bounded_override(value);  // an author's times: any i64
+  }
+  // With no source the component is still ours, not the record's.
+  if (own != nullptr && own->unwritten && (record.source == nullptr || still_ours(*own, value))) {
+    write_override(i, own->value);
+    // The entity store has just taken the record's values as what it compares with, so it reports
+    // every field of ours that differs from the document, refused before or not.
+    if (record.source != nullptr) own->refused = false;
+  } else if (c != nullptr) {
+    if (value.any()) {
+      overrides_.insert_or_assign(record.entity, OverrideEntry{value, false, false, value});
+    } else if (own != nullptr) {
+      overrides_.erase(record.entity);
+    }
+  }
+  end_override(i, now);
   move_to(i, point_at(i, now), now);
   ++stats_.materialized;
   return handle;
@@ -402,7 +427,8 @@ u32 NpcSystem::refresh_places(const doc::Document& document) {
 // ---- the routine on the wheel ------------------------------------------------------------------
 
 RoutinePoint NpcSystem::point_at(u32 i, i64 t_us) const noexcept {
-  return routine_at_offset(variations_[i], t_us, offsets_[i]);
+  if (overrides_.empty()) return routine_at_offset(variations_[i], t_us, offsets_[i]);
+  return routine_at_override(variations_[i], t_us, offsets_[i], override_of(ids_[i]));
 }
 
 WorldPos NpcSystem::place_position(u32 i, PlaceRole role) const noexcept {
@@ -478,6 +504,7 @@ void NpcSystem::deliver(void* context, const sim::TimerEvent& event) {
   // The row that starts when the last one ends: the closed form at the event's own time, not at
   // the wheel's position, so a fast-forward that delivers several transitions in one advance
   // stamps each with its own instant.
+  self->end_override(i, event.at.us);
   self->move_to(i, self->point_at(i, event.at.us), event.at.us);
   ++self->stats_.transitions;
 }
@@ -493,11 +520,14 @@ u64 NpcSystem::summarize(GameTime /*from*/, GameTime to) {
   // depend on where it was summarized to before (3); it writes the resident's own state and arms
   // one timer past `to`, and delivers nothing (4); it visits each resident once, whatever the gap
   // (5). A resident whose row already runs past `to` is left alone: its timer is the next event.
+  // An override is part of the closed form, so of all five: it was set before the gap (a gap is a
+  // stretch in which no one calls), and one that ends inside it is cleared as its timer would have.
   ++stats_.summaries;
   u64 visited = 0;
   for (u32 i = 0; i < ids_.size(); ++i) {
     ++visited;
     if (points_[i].end_us > to.us) continue;
+    end_override(i, to.us);
     move_to(i, point_at(i, to.us), to.us);
     ++stats_.summarized;
   }
@@ -523,6 +553,223 @@ sim::FastForwardResult NpcSystem::fast_forward(GameTime to, u64 budget) {
   if (scheduler_ == nullptr) return none;
   sim::TimingWheel& wheel = scheduler_->wheel();
   return wheel.advance(wheel.now(), to, budget != 0 ? budget : config_.fast_forward_budget, sink());
+}
+
+// ---- overrides (docs/subsystems/npc.md, "An override") -----------------------------------------
+
+const char* override_result_name(OverrideResult result) noexcept {
+  switch (result) {
+    case OverrideResult::Set: return "set";
+    case OverrideResult::Cleared: return "cleared";
+    case OverrideResult::Unknown: return "unknown resident";
+    case OverrideResult::Ended: return "already ended";
+    case OverrideResult::NoPlace: return "no place of that role";
+    case OverrideResult::NothingSet: return "nothing set";
+  }
+  return "?";
+}
+
+i64 NpcSystem::now_us() const noexcept {
+  if (scheduler_ == nullptr) return 0;
+  const i64 tick = scheduler_->game_time().us;
+  const i64 wheel = scheduler_->wheel().now().us;
+  return wheel > tick ? wheel : tick;
+}
+
+bool NpcSystem::held_index(const Id128& id, u32& out) const {
+  if (sim_ == nullptr) return false;
+  const sim::EntityHandle handle = ecs::handle_for(sim_->world(), id);
+  const u32* held = by_handle_.find_value(handle.value);
+  if (held == nullptr) return false;
+  out = *held;
+  return true;
+}
+
+RoutineOverride NpcSystem::override_of(const Id128& resident) const noexcept {
+  const OverrideEntry* entry = overrides_.find_value(resident);
+  return entry != nullptr ? entry->value : RoutineOverride{};
+}
+
+void NpcSystem::write_override(u32 i, const RoutineOverride& value) {
+  if (sim_ == nullptr) return;
+  const flecs::entity e = ecs::entity_of(sim_->world(), handles_[i]);
+  if (!e.is_valid()) return;
+  if (NpcOverride* c = e.try_get_mut<NpcOverride>()) {
+    c->from = value.from_us;
+    c->until = value.until_us;
+    c->state = value.state;
+    c->place = value.place;
+    // Marked for the write-back's change tracking, as `write_components` marks `NpcState`.
+    e.modified<NpcOverride>();
+  }
+}
+
+void NpcSystem::end_override(u32 i, i64 t_us) {
+  if (overrides_.empty()) return;
+  const OverrideEntry* entry = overrides_.find_value(ids_[i]);
+  if (entry == nullptr || !entry->value.any() || t_us < entry->value.until_us) return;
+  // The routine answers for every time from here on whether this is done or not; it is done so a
+  // record does not carry an errand that is over. That there is none now is a change the document
+  // has yet to hear of, like any other: the entry goes once it has (`settle_overrides`).
+  const OverrideEntry ended{RoutineOverride{}, true, entry->refused, entry->said};
+  write_override(i, RoutineOverride{});
+  overrides_.insert_or_assign(ids_[i], ended);
+  ++stats_.overrides_ended;
+}
+
+bool NpcSystem::still_ours(OverrideEntry& own, const RoutineOverride& record) const noexcept {
+  const i64 now = now_us();
+  const bool standing = own.value.any() && now < own.value.until_us;
+  // The record may still hold the one ours replaced, until the write-back overwrites it: only one it
+  // did not hold at the last look was written since.
+  const bool authored = record.any() && now < record.until_us && !(record == own.said);
+  own.said = record;
+  return standing || !authored;
+}
+
+u32 NpcSystem::overrides() const noexcept {
+  u32 count = 0;
+  for (u32 n = 0; n < overrides_.size(); ++n)
+    count += overrides_.value_at(n).value.any() ? 1u : 0u;
+  return count;
+}
+
+void NpcSystem::apply_override(const Id128& resident, const RoutineOverride& value, i64 now) {
+  // One that replaces a refused one is still to be said in full: the entity store compares with the
+  // refused values, and would report only where the two differ.
+  const OverrideEntry* before = overrides_.find_value(resident);
+  OverrideEntry entry{value, true, false, RoutineOverride{}};
+  if (before != nullptr) {
+    entry.refused = before->refused;
+    entry.said = before->said;
+  }
+  overrides_.insert_or_assign(resident, entry);
+  u32 i = 0;
+  if (held_index(resident, i)) {
+    write_override(i, value);
+    move_to(i, point_at(i, now), now);
+    return;
+  }
+  const u32* slot = schedule_by_id_.find_value(resident);
+  if (slot == nullptr || live_tiles_.empty()) return;
+  // Its watch was for a transition it may not make any more, and it may be in a live tile now.
+  unwatch(*slot);
+  look_again(*slot, now);
+}
+
+OverrideResult NpcSystem::set_override(const Id128& resident, const RoutineOverride& interrupt) {
+  u32 i = 0;
+  const bool held = held_index(resident, i);
+  const u32* slot = held ? nullptr : schedule_by_id_.find_value(resident);
+  if (!held && slot == nullptr) return OverrideResult::Unknown;
+  const i64 now = now_us();
+  RoutineOverride value = bounded_override(interrupt);
+  if (value.from_us < now) value.from_us = now;
+  if (!interrupt.any() || !value.any()) return OverrideResult::Ended;
+  const u32 role = role_index(value.place);
+  const bool placed =
+      held ? places_of_[i * 4 + role] != k_no_place : ((schedule_[*slot].tiled >> role) & 1u) != 0;
+  if (!placed) return OverrideResult::NoPlace;
+  apply_override(resident, value, now);
+  ++stats_.overrides_set;
+  return OverrideResult::Set;
+}
+
+OverrideResult NpcSystem::clear_override(const Id128& resident) {
+  u32 i = 0;
+  if (!held_index(resident, i) && !schedule_by_id_.contains(resident))
+    return OverrideResult::Unknown;
+  const i64 now = now_us();
+  const RoutineOverride current = override_of(resident);
+  if (!current.any() || now >= current.until_us) return OverrideResult::NothingSet;
+  apply_override(resident, RoutineOverride{}, now);
+  ++stats_.overrides_cleared;
+  return OverrideResult::Cleared;
+}
+
+void NpcSystem::note_override(const Id128& id, const RoutineOverride& value) {
+  OverrideEntry* own = overrides_.find_value(id);
+  // Ours is newer, and on its way to the document.
+  if (own != nullptr && own->unwritten && still_ours(*own, value)) return;
+  if (value.any() && now_us() < value.until_us) {
+    overrides_.insert_or_assign(id, OverrideEntry{value, false, false, value});
+  } else if (own != nullptr) {
+    overrides_.erase(id);
+  }
+}
+
+sim::WriteBackSource NpcSystem::writeback_source() noexcept {
+  sim::WriteBackSource source;
+  source.context = this;
+  source.name = "npc";
+  source.collect = &NpcSystem::collect_overrides;
+  source.settled = &NpcSystem::settle_overrides;
+  return source;
+}
+
+void NpcSystem::collect_overrides(void* context, Vector<sim::WriteBackChange>& out) {
+  auto* self = static_cast<NpcSystem*>(context);
+  if (self->overrides_.empty() || self->resident_mapping_ == nullptr) return;
+  const schema::MaterializeInfo& mapping = *self->resident_mapping_;
+  const schema::TypeInfo* type = &schema::type_of<NpcOverride>();
+  const i64 now = self->now_us();
+  for (u32 n = 0; n < self->overrides_.size(); ++n) {
+    const Id128 id = self->overrides_.key_at(n);
+    const OverrideEntry& entry = self->overrides_.value_at(n);
+    if (!entry.unwritten) continue;
+    // A held resident's is on its entity, which the target has just reported — unless the last
+    // report was refused: the target does not say a thing twice, so we do.
+    u32 held = 0;
+    if (!entry.refused && self->held_index(id, held)) continue;
+    // One that ended while nothing held the resident is written as none, not as an errand that is
+    // over.
+    NpcOverride component;
+    if (entry.value.any() && now < entry.value.until_us) {
+      component.from = entry.value.from_us;
+      component.until = entry.value.until_us;
+      component.state = entry.value.state;
+      component.place = entry.value.place;
+    }
+    for (u32 row = 0; row < mapping.fields.size(); ++row) {
+      const schema::MaterializeField& field = mapping.fields[row];
+      if (field.component != type) continue;
+      sim::WriteBackChange change;
+      change.record = id;
+      change.mapping = &mapping;
+      change.row = row;
+      if (schema::write_mapped(field, *type->find_field(field.field), &component, change.value))
+        out.push_back(std::move(change));
+    }
+  }
+}
+
+void NpcSystem::settle_overrides(void* context, bool committed) {
+  auto* self = static_cast<NpcSystem*>(context);
+  if (self->overrides_.empty() || self->resident_mapping_ == nullptr) return;
+  if (!committed) {
+    // Nothing is forgotten: every one the document has yet to hear of is said again, whole, at the
+    // next flush that is made, whether its resident is held by then or not.
+    for (u32 n = 0; n < self->overrides_.size(); ++n) {
+      OverrideEntry& entry = self->overrides_.value_at(n);
+      if (entry.unwritten) entry.refused = true;
+    }
+    return;
+  }
+  const i64 now = self->now_us();
+  self->override_scratch_.clear();
+  for (u32 n = 0; n < self->overrides_.size(); ++n) {
+    const Id128 id = self->overrides_.key_at(n);
+    OverrideEntry& entry = self->overrides_.value_at(n);
+    entry.unwritten = false;
+    entry.refused = false;
+    entry.said = entry.value;
+    u32 held = 0;
+    // One that is over is not kept; a held resident's own timer clears it.
+    if (!entry.value.any() || (now >= entry.value.until_us && !self->held_index(id, held)))
+      self->override_scratch_.push_back(id);
+  }
+  for (const Id128& id : self->override_scratch_)
+    self->overrides_.erase(id);
 }
 
 // ---- the two table systems ---------------------------------------------------------------------
@@ -611,6 +858,10 @@ u64 NpcSystem::bytes_held() const noexcept {
   // The handle index: a key, a value and a bucket per entry, at its capacity.
   bytes += u64{by_handle_.capacity()} * (sizeof(u64) + sizeof(u32)) +
            u64{by_handle_.bucket_count()} * sizeof(u32);
+  // And the overrides', which is nothing while nobody has one.
+  bytes += u64{overrides_.capacity()} * (sizeof(Id128) + sizeof(OverrideEntry)) +
+           u64{overrides_.bucket_count()} * sizeof(u32) +
+           u64{override_scratch_.capacity()} * sizeof(Id128);
   return bytes;
 }
 
@@ -680,18 +931,21 @@ bool NpcSystem::place_tile(u32 place, f64 tile_size, u64& out) {
   return true;
 }
 
-bool NpcSystem::read_scheduled(const doc::Document& document, const Id128& id, Scheduled& out) {
+bool NpcSystem::read_scheduled(const doc::Document& document, const Id128& id, Scheduled& out,
+                               RoutineOverride& interrupt) {
   if (!document.exists(id) || document.type_of(id) != k_resident_type) return false;
-  // The composed values of the six properties the closed form and the places need, in one visit
+  // The composed values of the ten properties the closed form and the places need, in one visit
   // of the layers that hold the record, and the defining record's layer, whose grid is the one the
   // resident's record is filed on.
-  static constexpr std::string_view k_keys[6] = {"home",    "job",     "service",
-                                                 "leisure", "routine", "clock_offset"};
-  const JsonValue* values[6] = {};
+  static constexpr u32 k_key_count = 10;
+  static constexpr std::string_view k_keys[k_key_count] = {
+      "home",         "job",           "service",        "leisure",        "routine",
+      "clock_offset", "override_from", "override_until", "override_state", "override_place"};
+  const JsonValue* values[k_key_count] = {};
   u32 defining = ~0u;
   document.visit_records(id, [&](u32 layer, const doc::ObjectRecord& record) {
     if (!record.type.empty()) defining = layer;
-    for (u32 k = 0; k < 6; ++k) {
+    for (u32 k = 0; k < k_key_count; ++k) {
       if (const JsonValue* v = record.properties.find_value(k_keys[k])) values[k] = v;
     }
   });
@@ -711,6 +965,18 @@ bool NpcSystem::read_scheduled(const doc::Document& document, const Id128& id, S
     if (schema::from_json(routine, *values[4], ctx)) out.routine = routine;
   }
   if (values[5] != nullptr) (void)values[5]->get_i64(out.clock_offset);
+  interrupt = RoutineOverride{};
+  if (values[7] != nullptr) {
+    // Read as the entity store reads them for a held resident: a missing one is its default.
+    if (values[6] != nullptr) (void)values[6]->get_i64(interrupt.from_us);
+    (void)values[7]->get_i64(interrupt.until_us);
+    schema::ReadContext ctx;
+    ResidentState state = ResidentState::AtHome;
+    if (values[8] != nullptr && schema::from_json(state, *values[8], ctx)) interrupt.state = state;
+    PlaceRole place = PlaceRole::Home;
+    if (values[9] != nullptr && schema::from_json(place, *values[9], ctx)) interrupt.place = place;
+    interrupt = bounded_override(interrupt);  // an author's times: any i64
+  }
   for (u32 r = 0; r < 4; ++r) {
     Id128 place;
     if (!read_id(values[r], place) || place.is_null()) continue;
@@ -761,11 +1027,26 @@ void NpcSystem::build_schedule(const doc::Document& document) {
   schedule_.clear();
   schedule_by_id_.clear();
   schedule_by_tile_.clear();
+  // The overrides of residents nothing holds are read again with them; those of held residents are
+  // on their entities, and one the document has yet to hear of is ours to keep — unless this is
+  // another document, which was never going to.
+  const bool other = schedule_document_ != nullptr && schedule_document_ != &document;
+  override_scratch_.clear();
+  for (u32 n = 0; n < overrides_.size(); ++n) {
+    u32 held = 0;
+    if ((other || !overrides_.value_at(n).unwritten) && !held_index(overrides_.key_at(n), held))
+      override_scratch_.push_back(overrides_.key_at(n));
+  }
+  for (const Id128& id : override_scratch_)
+    overrides_.erase(id);
   // `objects()` is in id order, so slots are, and every tile's list comes out sorted as it is
   // built.
   for (const Id128& id : document.objects()) {
     Scheduled s;
-    if (!read_scheduled(document, id, s)) continue;
+    RoutineOverride interrupt;
+    if (!read_scheduled(document, id, s, interrupt)) continue;
+    u32 held = 0;
+    if (interrupt.any() && !held_index(id, held)) note_override(id, interrupt);
     const u32 slot = schedule_.size();
     schedule_.push_back(s);
     schedule_by_id_.insert(id, slot);
@@ -786,9 +1067,23 @@ void NpcSystem::build_schedule(const doc::Document& document) {
 
 void NpcSystem::update_scheduled(const doc::Document& document, const Id128& id) {
   Scheduled fresh;
-  const bool keep = read_scheduled(document, id, fresh);
+  RoutineOverride interrupt;
+  const bool keep = read_scheduled(document, id, fresh, interrupt);
   const u32* at = schedule_by_id_.find_value(id);
   ++schedule_stats_.updates;
+  // An override edited in the document, on a resident nothing holds. A held one's record is
+  // materialized again for the edit, and the hook reads it there.
+  bool interrupted = false;
+  u32 held = 0;
+  if ((interrupt.any() || !overrides_.empty()) && !held_index(id, held)) {
+    const RoutineOverride before = override_of(id);
+    if (keep) {
+      note_override(id, interrupt);
+    } else {
+      overrides_.erase(id);
+    }
+    interrupted = !(before == override_of(id));
+  }
   if (at == nullptr) {
     if (!keep) return;
     const u32 slot = schedule_.size();
@@ -812,13 +1107,20 @@ void NpcSystem::update_scheduled(const doc::Document& document, const Id128& id)
   const bool same = s.routine == fresh.routine && s.clock_offset == fresh.clock_offset &&
                     s.tiled == fresh.tiled &&
                     std::equal(std::begin(s.tiles), std::end(s.tiles), std::begin(fresh.tiles));
-  if (same) return;  // a write-back of its state, which moves nothing the index keeps
-  unlink_tiles(slot);
-  s.routine = fresh.routine;
-  s.clock_offset = fresh.clock_offset;
-  s.tiled = fresh.tiled;
-  std::copy(std::begin(fresh.tiles), std::end(fresh.tiles), std::begin(s.tiles));
-  link_tiles(slot);
+  // Neither: a write-back of its state, which moves nothing the index keeps.
+  if (same && !interrupted) return;
+  if (!same) {
+    unlink_tiles(slot);
+    s.routine = fresh.routine;
+    s.clock_offset = fresh.clock_offset;
+    s.tiled = fresh.tiled;
+    std::copy(std::begin(fresh.tiles), std::end(fresh.tiles), std::begin(s.tiles));
+    link_tiles(slot);
+  }
+  if (interrupted && !live_tiles_.empty() && scheduler_ != nullptr) {
+    unwatch(slot);
+    look_again(slot, scheduler_->game_time().us);
+  }
 }
 
 u32 NpcSystem::refresh_schedule(const doc::Document& document) {
@@ -841,8 +1143,9 @@ u32 NpcSystem::refresh_schedule(const doc::Document& document) {
 }
 
 RoutinePoint NpcSystem::scheduled_point(const Scheduled& s, i64 t_us) const noexcept {
-  return routine_at_offset(draw_variation(s.routine, config_.world_seed, s.id), t_us,
-                           s.clock_offset);
+  const Variation variation = draw_variation(s.routine, config_.world_seed, s.id);
+  if (overrides_.empty()) return routine_at_offset(variation, t_us, s.clock_offset);
+  return routine_at_override(variation, t_us, s.clock_offset, override_of(s.id));
 }
 
 bool NpcSystem::anchor_tile(const Scheduled& s, const RoutinePoint& point, u64& out) noexcept {
