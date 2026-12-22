@@ -52,3 +52,23 @@ two to three hours. A cancelled job runs no "What failed" step and names nothing
 in which the job reached its end. Each push still gets its own documentation gate, which answers in
 seconds and compares that push alone, so a queue that made `main`'s runs wait for each other would
 have to leave that job out of it.
+
+## What the Windows build said, and what answered it
+
+Read from the annotations of the run on `main` at `4e6965f0f` (image `win25-vs2026`, cl
+14.52.37032.0, newer than the compiler the gate builds with, which reports none of these). Each
+line is one cause and one commit. **No line here was compiled by MSVC**: the sandbox the mends were
+written in has no Windows toolchain, so each is a reading of the source, proved only not to change
+what GCC 13 and Clang 18 build, and the next hosted run accepts or rejects it.
+
+- **2026-12-22, C4834, a discarded result** (all three presets), at
+  `domain/geometry/src/surface_binding.cpp`, `std::frexp(m, &e);` called for its exponent alone:
+  that compiler's library marks the function `[[nodiscard]]`. The exponent is now asked of
+  `std::ilogb`, plus one, behind the same guard (positive and finite), where the two agree for
+  every float: compared here over all 2,139,095,039 positive finite f32, subnormals included, and
+  10,234 f64 across every exponent, on glibc under both compilers, with none different. Three more
+  statements of the same shape that the annotations did not name are mended with it
+  (`domain/gfx/tests/ground_detail_reference.h` and `_v2.h`, `apps/engine_content/normal_cases.cpp`,
+  each a `frexp` then `ldexp(1.0, e - 1)`, now `ldexp(1.0, ilogb(m))`); the two test references
+  differ from before for an infinite argument only, where `frexp`'s exponent was unspecified.
+  Unverified on MSVC.
