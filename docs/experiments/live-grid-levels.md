@@ -204,8 +204,9 @@ the deformed-vertex pool, and streaming is switched off beside it with a warning
 
 **Two bodies on one mesh** have one slice and two states, so that mesh is fitted to neither: its
 transitions are written terminal, its bodies draw at their finest level, as with the switch off, and
-the renderer warns once at its creation (`share_live_fit_sources`). The water generator makes a mesh
-a body, so only a scene a host puts together can ask for it.
+the renderer warns once at its creation, with how many such meshes there are and the first one's
+index and name (`share_live_fit_sources`). The water generator makes a mesh a body, so only a scene
+a host puts together can ask for it.
 
 **What it does not do: the shoreline.** What the rule bounds is a height. A coarse surface lies
 within a pixel's height of the finest one, but the waterline is where that surface crosses the bank,

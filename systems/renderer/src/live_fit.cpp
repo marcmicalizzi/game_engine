@@ -443,9 +443,16 @@ bool SceneRenderer::create_live_fit(std::string* error) {
   Vector<LiveFitSource> sources;
   if (live_fit_bodies(*scene_, &sources, &live_fit_of_) == 0) return true;
   const u32 shared = share_live_fit_sources(sources, live_fit_of_);
-  if (shared != 0)
+  if (shared != 0) {
+    u32 first = 0;  // one of them is marked, or none were counted
+    while (!sources[first].finest)
+      ++first;
+    const SceneData& data = scene_->data();
+    const u32 mesh = data.instances[scene_->water_live_instance(live_fit_of_[first])].mesh;
     ENGINE_LOG_WARN(log_renderer, "live bodies that draw one mesh keep their finest level",
-                    log::field("meshes", shared));
+                    log::field("meshes", shared), log::field("mesh", mesh),
+                    log::field("name", data.mesh_info[mesh].name));
+  }
   live_fit_grids_.resize(live_fit_of_.size());
   return live_fit_.create(*device_, {sources.data(), sources.size()}, error);
 }

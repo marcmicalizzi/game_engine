@@ -238,10 +238,12 @@ TEST_CASE("engine-view: a far live lake draws from fewer pool vertices with its 
     // whole domain, lies between those two heights. A ray that comes down through both over ground
     // that is under the lower one all the way has crossed the sheet first, and its pixel is the
     // lake's. The ground there: the bowl is 4 m x (1 - (r / 50)^2)^2 deep (terrain_features.cpp),
-    // 2.60 m at r = 22, which leaves 1.55 m under -1.05 for the drawn ground's own level of
-    // detail, whose error is under a pixel, 1.39 m here (480 m x 2 tan 27.5 deg / 360). The disc
-    // is convex, so a ray inside it at both heights is inside it between them.
-    constexpr f64 k_middle_m = 22.0;
+    // 3.55 m at r = 12, which leaves 2.50 m under -1.05 for the drawn ground's own level of
+    // detail, whose error the cut holds under a pixel by the builder's estimate: 1.42 m at the
+    // disc's far edge (491 m x 2 tan 27.5 deg / 360). The disc is convex, so a ray inside it at
+    // both heights is inside it between them. That is about 49 pixels: a ray at 15 degrees goes
+    // 3.7 m between the heights, two discs that far apart share 363 m^2, and a pixel covers 7.5.
+    constexpr f64 k_middle_m = 12.0;
     const f64 eye[3] = {0.0, 123.23, 463.64};
     const f64 away = std::sqrt((eye[1] + 1.0) * (eye[1] + 1.0) + eye[2] * eye[2]);
     const f64 ahead_y = -(eye[1] + 1.0) / away;  // towards (0, -1, 0): no x, so right is +x
