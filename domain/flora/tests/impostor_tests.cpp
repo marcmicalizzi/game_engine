@@ -728,6 +728,165 @@ TEST_CASE("impostor chain: every profile of the species table is keyed by the im
     CHECK_MESSAGE(named[i], k_late[i] << " is not a profile of the table");
 }
 
+// G321: the case above walks the tree profiles, and the shrub profiles, whose star is baked from
+// the same two materials, were left out of the key. This one walks **every kind of recipe flora
+// grows**: each species of the table (`geometry::k_flora_species`) the reader takes, by its name
+// alone, and each regeneration profile. Which of them bake is `flora::bakes_normals`, which
+// "flora: bakes_normals answers as the solver's dispatch does" holds to the solvers; the sward is
+// the one that bakes and samples no image. The key of a kind that bakes from images is its key
+// without a host with the images' hashes folded in, in material and slot order; any other kind's is
+// its key without a host, and no image is read for it, so nothing is cooked again for an image it
+// does not draw from.
+TEST_CASE("impostor chain: exactly the recipe kinds that bake from images are keyed by them") {
+  static constexpr std::string_view k_paths[4] = {"bark.png", "leaf.png", "leaf_normal.png",
+                                                  "leaf_roughness.png"};
+  struct Images {
+    Vector<u8> bytes[4];
+    u32 reads = 0;
+  } images;
+  for (u32 i = 0; i < 4; ++i)
+    images.bytes[i].push_back(static_cast<u8>(i + 1));
+  assets::MeshGeneratorHosts hosts;
+  hosts.context = &images;
+  hosts.read_image = [](void* context, std::string_view path, Vector<u8>& out, std::string& e) {
+    Images& held = *static_cast<Images*>(context);
+    for (u32 i = 0; i < 4; ++i) {
+      if (path != k_paths[i]) continue;
+      ++held.reads;
+      out = held.bytes[i];
+      return true;
+    }
+    e = "no such image";
+    return false;
+  };
+  const assets::MeshGeneratorInputs inputs{nullptr, &hosts};
+  const std::string sets =
+      R"("materials":{"bark":{"base_color":"bark.png","tile_m":1},)"
+      R"("leaf":{"base_color":"leaf.png","normal":"leaf_normal.png",)"
+      R"("roughness":"leaf_roughness.png","tile_m":1}})";
+  struct Kind {
+    std::string label;
+    flora::FloraFile file;
+  };
+  Vector<Kind> kinds;
+  std::string error, refused;
+  u32 shrubs = 0, alpines = 0;
+  for (const geometry::FloraSpeciesInfo& info : geometry::k_flora_species) {
+    CAPTURE(info.name);
+    const bool shrub = flora::shrub_profile(info.name) != nullptr;
+    const bool alpine = flora::alpine_profile(info.name) != nullptr;
+    // The sward refuses a recipe that names a set: it paints its own blades.
+    std::string text = R"({"species":")" + std::string(info.name) + "\"";
+    if (info.name != "sward") text += "," + sets;
+    text += "}";
+    Kind kind{std::string(info.name), {}};
+    if (!flora::read_flora_file(text, kind.file, error)) {
+      // The catalogue's alone (the cover's mats, the wetland's plants): no solver here grows them.
+      CHECK_MESSAGE(error.find("unknown flora species") == 0u, error);
+      CHECK_FALSE(info.profile);
+      CHECK_FALSE(shrub);
+      CHECK_FALSE(alpine);
+      refused += " " + kind.label;
+      continue;
+    }
+    shrubs += shrub ? 1u : 0u;
+    alpines += alpine ? 1u : 0u;
+    kinds.push_back(std::move(kind));
+  }
+  CHECK(shrubs == flora::shrub_profiles().size());
+  CHECK(alpines == flora::alpine_profiles().size());
+  flora::FloraFile named;
+  REQUIRE_MESSAGE(flora::read_flora_file(R"({"species":"maple",)" + sets + "}", named, error),
+                  error);
+  for (const flora::RegenerationProfile& profile : flora::regeneration_profiles()) {
+    Kind kind{"", named};
+    kind.file.species = geometry::flora_species_info(profile.species).name;
+    kind.file.regeneration.emplace();
+    kind.label = kind.file.species + " (regeneration)";
+    kinds.push_back(std::move(kind));
+  }
+
+  std::string keyed, unkeyed;
+  for (const Kind& kind : kinds) {
+    CAPTURE(kind.label);
+    const flora::FloraFile& file = kind.file;
+    const bool from_images = flora::bakes_normals(file) && file.species != "sward";
+    (from_images ? keyed : unkeyed) += " " + kind.label;
+    u64 plain = 0, key = 0, moved = 0;
+    REQUIRE(flora::flora_source_hash_with(file, {}, plain, error));
+    images.reads = 0;
+    REQUIRE_MESSAGE(flora::flora_source_hash_with(file, inputs, key, error), error);
+    CHECK(images.reads == (from_images ? 4u : 0u));
+    u64 folded = plain;
+    if (from_images) {
+      for (const Vector<u8>& bytes : images.bytes)
+        folded = hash_combine(folded, bytes_hash(bytes));
+    }
+    CHECK(key == folded);
+    for (u32 i = 0; i < 4; ++i) {
+      CAPTURE(k_paths[i]);
+      images.bytes[i][0] ^= 0x55;
+      REQUIRE(flora::flora_source_hash_with(file, inputs, moved, error));
+      images.bytes[i][0] ^= 0x55;
+      CHECK((moved != key) == from_images);
+    }
+    // Asked for no far form there is nothing baked, and the images key nothing.
+    flora::FloraFile off = file;
+    off.tree.card_bake_px = off.tree.impostor_px = 0;
+    off.broadleaf.card_bake_px = off.broadleaf.impostor_px = 0;
+    off.conifer.card_bake_px = off.conifer.impostor_px = 0;
+    off.birch.card_bake_px = off.birch.impostor_px = 0;
+    off.ancient.card_bake_px = off.ancient.impostor_px = 0;
+    off.alpine.impostor_px = 0;
+    off.shrub_growth.impostor_px = 0;
+    if (off.regeneration) off.regeneration->impostor_px = 0;
+    REQUIRE(flora::flora_source_hash_with(off, {}, plain, error));
+    REQUIRE(flora::flora_source_hash_with(off, inputs, key, error));
+    CHECK(key == plain);
+  }
+  MESSAGE("keyed by their images:" << keyed);
+  MESSAGE("bake from none:" << unkeyed);
+  MESSAGE("not flora's to grow:" << refused);
+}
+
+// G321, on the containers themselves: a shrub profile's star is painted from the leaf image, so two
+// images behind one path are two atlases, and must be two keys.
+TEST_CASE("impostor chain: a shrub profile's star and its key follow the leaf image") {
+  flora::FloraFile file;
+  std::string error;
+  file.species = geometry::flora_species_info(flora::shrub_profiles().front().species).name;
+  file.shrub_growth.impostor_px = 128;
+  file.materials.emplace();
+  file.materials->leaf.emplace();
+  file.materials->leaf->base_color = "leaf.png";
+  Vector<u8> leaf;
+  assets::MeshGeneratorHosts hosts;
+  hosts.context = &leaf;
+  hosts.read_image = [](void* context, std::string_view, Vector<u8>& out, std::string&) {
+    out = *static_cast<const Vector<u8>*>(context);
+    return true;
+  };
+  geometry::ClusterFileData red, green;
+  REQUIRE(image::encode_png(4, 4, 4, solid_image(220, 15, 30, 255).pixels, leaf));
+  REQUIRE_MESSAGE(
+      flora::build_flora_container(file, {}, 0, red, nullptr, error, nullptr, nullptr, &hosts),
+      error);
+  REQUIRE(image::encode_png(4, 4, 4, solid_image(15, 220, 30, 255).pixels, leaf));
+  REQUIRE_MESSAGE(
+      flora::build_flora_container(file, {}, 0, green, nullptr, error, nullptr, nullptr, &hosts),
+      error);
+  REQUIRE(red.impostors.size() == 1u);
+  REQUIRE(green.impostors.size() == 1u);
+  const i32 red_atlas = red.materials[red.impostors[0].material].base_color_image;
+  const i32 green_atlas = green.materials[green.impostors[0].material].base_color_image;
+  REQUIRE(red_atlas >= 0);
+  REQUIRE(green_atlas == red_atlas);
+  CHECK(bytes_hash(red.images[static_cast<u32>(red_atlas)].bytes) !=
+        bytes_hash(green.images[static_cast<u32>(green_atlas)].bytes));
+  CHECK(red.source_hash != green.source_hash);
+  CHECK(red.build_key != green.build_key);
+}
+
 // ---- the conifers' chain (G120) -----------------------------------------------------------------
 
 namespace {

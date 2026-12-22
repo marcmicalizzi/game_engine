@@ -273,19 +273,42 @@ bool seated_species(const FloraFile& file) {
           s == k_species_ancient || detail::is_tree_species(s));
 }
 
-// The families whose solver hands back an impostor chain (`solve_flora`'s `levels`), whose cards
-// and impostors `bake_chain` bakes a normal atlas for: a regeneration form, the alpine and shrub
-// profiles, every tree species, `broadleaf`, `conifer`, `birch`, `ancient` and the sward. The
-// willow, the orchard, the plain shrub, the fern, the tuft, the herb, the meadow plant, the roots
-// and the date palm solve no chain and bake no normal.
+// What a recipe's far forms are baked from (G321; flora.md, "The impostor chain"): the one answer
+// the key (`flora_source_hash_with`, `bakes_normals`) and the bake (`build_flora_container`) both
+// ask, so neither can hold a list the other does not.
+struct FarBake {
+  bool family = false;  // the family's solver hands back a chain, whose normals `bake_chain` bakes
+  bool images = false;  // the bake samples the images of the recipe's first two materials
+  bool on = false;      // the recipe's resolutions ask for a level
+};
+
+// In `solve_flora`'s order. The families are those whose solver hands back an impostor chain
+// (`solve_flora`'s `levels`): a regeneration form, the alpine and shrub profiles, every tree
+// species, `broadleaf`, `conifer`, `birch`, `ancient` and the sward, which paints its own blades
+// and takes no material set. The willow, the orchard, the plain shrub, the fern, the tuft, the
+// herb, the meadow plant, the roots and the date palm solve no chain and bake nothing. Answered
+// before any solve, so a plant that grows no leaf (a shrub of dead stems) is asked by its
+// resolution alone and is keyed by images it does not bake: a rebuild too many, never a stale one.
+FarBake far_bake(const FloraFile& file) {
+  const auto sampled = [](u32 card_px, u32 far_px) {
+    return FarBake{true, true, card_px != 0 || far_px != 0};
+  };
+  const std::string& s = file.species;
+  if (file.regeneration) return sampled(0, file.regeneration->impostor_px);
+  if (alpine_profile(s) != nullptr) return sampled(0, file.alpine.impostor_px);
+  if (shrub_profile(s) != nullptr) return sampled(0, file.shrub_growth.impostor_px);
+  if (detail::is_tree_species(s)) return sampled(file.tree.card_bake_px, file.tree.impostor_px);
+  if (s == k_species_broadleaf)
+    return sampled(file.broadleaf.card_bake_px, file.broadleaf.impostor_px);
+  if (s == k_species_conifer) return sampled(file.conifer.card_bake_px, file.conifer.impostor_px);
+  if (s == k_species_birch) return sampled(file.birch.card_bake_px, file.birch.impostor_px);
+  if (s == k_species_ancient) return sampled(file.ancient.card_bake_px, file.ancient.impostor_px);
+  if (s == "sward") return FarBake{true, false, true};
+  return FarBake{};
+}
 }  // namespace
 
-bool bakes_normals(const FloraFile& file) {
-  const std::string& s = file.species;
-  return file.regeneration || alpine_profile(s) != nullptr || shrub_profile(s) != nullptr ||
-         detail::is_tree_species(s) || s == k_species_broadleaf || s == k_species_conifer ||
-         s == k_species_birch || s == k_species_ancient || s == "sward";
-}
+bool bakes_normals(const FloraFile& file) { return far_bake(file).family; }
 
 namespace {
 
@@ -330,28 +353,11 @@ bool flora_source_hash_with(const FloraFile& file, const assets::MeshGeneratorIn
   // The bake samples a material's base-colour, normal and roughness images (G93), so the three of
   // each of the two materials key the tree. The key moves exactly when the atlases' bytes can: a
   // pack with no normal or roughness image hashes the base colours alone, as it did, and the
-  // species that bake no chain take none of this. The conifers bake one since G120. Every profile
-  // of the species table bakes one from `Tree::card_bake_px`/`impostor_px` (`resolve`,
-  // species.cpp), so the table answers, not a list kept beside it: until G122 a list named six
-  // broadleaf profiles and missed the five added after it (basswood, black_cherry, sycamore, aspen,
-  // alder), whose atlases did not move their key.
-  const bool baked = file.regeneration.has_value() || file.species == k_species_broadleaf ||
-                     file.species == k_species_birch || file.species == k_species_ancient ||
-                     builds_conifer(file.species) || detail::is_tree_species(file.species) ||
-                     alpine_profile(file.species) != nullptr;
-  if (!baked) return true;
-  const bool enabled = file.regeneration ? file.regeneration->impostor_px != 0
-                       : alpine_profile(file.species) != nullptr ? file.alpine.impostor_px != 0
-                       : file.species == k_species_broadleaf
-                           ? file.broadleaf.card_bake_px != 0 || file.broadleaf.impostor_px != 0
-                       : file.species == k_species_birch
-                           ? file.birch.card_bake_px != 0 || file.birch.impostor_px != 0
-                       : file.species == k_species_ancient
-                           ? file.ancient.card_bake_px != 0 || file.ancient.impostor_px != 0
-                       : file.species == k_species_conifer
-                           ? file.conifer.card_bake_px != 0 || file.conifer.impostor_px != 0
-                           : file.tree.card_bake_px != 0 || file.tree.impostor_px != 0;
-  if (!enabled) return true;
+  // species that bake no chain take none of this. `far_bake` says which recipes bake from images,
+  // and the bake asks it too: lists kept here missed five tree profiles until G122 and the five
+  // shrub profiles until G321, whose atlases did not move their key.
+  const FarBake baked = far_bake(file);
+  if (!baked.images || !baked.on) return true;
   geometry::ClusterFileData materials;
   materials.materials.resize(2);
   materials.material_sampling.resize(2);
@@ -818,6 +824,17 @@ bool build_flora_container(const FloraFile& file, const geometry::ClusterLodOpti
   const bool has_chain = !chain.levels.empty();
   const bool has_tree = has_chain && chain.levels.back().kind == ImpostorKind::tree;
   const f32 tree_error = has_tree ? chain.levels.back().error : 0.0f;
+  // The key takes the images `far_bake` says are baked (G321), so the bake is held to the same
+  // answer: levels it does not expect are refused, never cached under a key their images cannot
+  // move, and a recipe it says samples none is given no host to read one through.
+  const FarBake baked = far_bake(file);
+  if (has_chain && !baked.on) {
+    error = "the solver of \"" + file.species +
+            "\" made far levels that far_bake (flora.cpp) does not expect, so their images would "
+            "not be in the container's key";
+    return false;
+  }
+  if (!baked.images) hosts = nullptr;
   Vector<geometry::ClusterLodLevel> leaf_levels;
   for (const TreeLevel& level : chain.levels)
     leaf_levels.push_back(geometry::ClusterLodLevel{level.indices, level.error});
