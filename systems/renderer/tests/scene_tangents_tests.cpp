@@ -16,6 +16,7 @@
 #include <domain/geometry/cluster.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/tangent_runs.h>
+#include <domain/gfx/visibility_resolve.h>
 #include <foundation/image/png.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
@@ -519,6 +520,24 @@ TEST_CASE("scene tangents: the switch is off, and a pipeline's word off it is th
   }
   CHECK(on.specialization.ids[off.specialization.count] == gfx::k_spec_scene_tangent_runs);
   CHECK(on.specialization.values[off.specialization.count] == 1);
+  // It is one more on the fullest word too: the traced water module's, with every fact that sets a
+  // constant (the first four by being false).
+  ScenePipelineFacts full;
+  full.foliage = false;
+  full.light_cap = false;
+  full.specular = false;
+  full.projection = false;
+  full.water = true;
+  full.reflect = true;
+  full.transmit = true;
+  full.wet_reach = true;
+  const u32 before =
+      resolve_pipeline_choice(full, true, gfx::k_resolve_diagnose_webs).specialization.count;
+  full.scene_tangents = true;
+  const ResolvePipelineChoice most =
+      resolve_pipeline_choice(full, true, gfx::k_resolve_diagnose_webs);
+  CHECK(most.specialization.count == before + 1);
+  CHECK(most.specialization.count <= gfx::k_max_specialization);
 }
 
 // **Off, an asset that carries tangents is laid out as it was**: no run, no word, no head, the
@@ -690,6 +709,12 @@ TEST_CASE("scene tangents: a room's slot used again draws the mesh it holds now"
   device.destroy();
 }
 
+// R204_PIN_OWED: the reference's two bounds, in pixels more than 8 codes apart, off the MESSAGE the
+// case prints: at most the first with the switch on, at least the second with it off. Each is 0 and
+// fails until it is measured.
+constexpr u32 k_reference_apart_on_owed = 0;   // R204_PIN_OWED
+constexpr u32 k_reference_apart_off_owed = 0;  // R204_PIN_OWED
+
 // The reference path tracer reads the same words by the same function, so a frame is judged
 // against a reference that draws the author's frame too.
 TEST_CASE("scene tangents: the reference draws the stated handedness of a merged scene") {
@@ -738,13 +763,15 @@ TEST_CASE("scene tangents: the reference draws the stated handedness of a merged
     MESSAGE("the reference, switch " << (on ? "on: " : "off: ") << apart << " of "
                                      << stated.width * stated.height
                                      << " pixels more than 8 apart");
-    // The patch covers more than 3,000 of the 16,384. One seed gives both the same samples, so what
-    // is left on is the facet's, and a share of the pixels rather than none because a sample's
-    // direction follows its normal.
+    // One seed gives both the same samples, so what is left on is the facet's, and a share of the
+    // pixels rather than none because a sample's direction follows its normal. Off, the relief is
+    // turned over on most of the patch.
+    const u32 bound = on ? k_reference_apart_on_owed : k_reference_apart_off_owed;
+    CHECK_MESSAGE(bound != 0, "R204_PIN_OWED: fill the bound from the count above");
     if (on) {
-      CHECK(apart < 300);
+      CHECK(apart <= bound);
     } else {
-      CHECK(apart > 1500);
+      CHECK(apart >= bound);
     }
   }
   device.destroy();

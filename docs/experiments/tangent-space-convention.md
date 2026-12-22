@@ -167,5 +167,7 @@ that have one and not the skinned-only scene.
 The imported stream past a scene of one mesh (R204, written 2026-12-22, not yet built, behind
 `renderer.material.scene_tangents`, off): a mesh of a scene of several, a tile's mesh and a streamed
 scene draw the derived frame, which agrees with the author's to the facet wherever the file's `w`
-follows its UVs and turns the relief over along v where it does not, as on the 23 % above. The merge
-of a whole read drops the stream as the other two do, which this page and the row had not seen.
+follows its UVs and turns the relief over along v where it does not, as on the 23 % above: by glTF's
+rule those corners are shaded wrongly while the switch is off, and turning it on by default is
+R204's last step. The merge of a whole read drops the stream as the other two do, which this page
+and the row had not seen.
