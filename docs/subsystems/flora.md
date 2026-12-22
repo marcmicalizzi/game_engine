@@ -281,6 +281,15 @@ slack for their f32s. A sod's only; empty is every recipe before it, its bytes
 and its key unchanged, so `k_sward_version` does not move. Every kind's section 41 has the same
 range, so the kinds' colour is still a cook's to give ([a lawn of several kinds](../experiments/grass-kinds.md#9-a-lawn-of-several-kinds-g238);
 recipes in [`content/test-scenes/lawn/`](../../content/test-scenes/lawn/README.md)).
+
+**The open grasslands' kinds (G240, written 2026-12-22, not built)**: ten profiles more
+(`false_oatgrass`, `big_bluestem`, `little_bluestem`, `indiangrass`, `switchgrass`, `marram`,
+`bluebunch_wheatgrass`, `idaho_fescue`, `reed_canarygrass`, `pennsylvania_sedge`), and on a profile
+its spread, leaf form, culm, head, months and autumn colour, which the solve does not read (zero,
+`unread` or empty: no source was read). A profile is found by name, so a row added moves no other's
+bytes ([the numbers](../experiments/grass-kinds-profiles.md); stands by
+`tools/sward-showcase.ps1 -Kinds`).
+
 `engine-content flora patch.flora.json patch.clusters --no-materials --sward-assets <outside-dir>`
 also writes a 256² top-view colour/normal/height/roughness set, a `distance.clusters` cut at
 20 m (projection scale 2160, 1000 px geometric/coverage thresholds, fade 0.1), and `provenance.json`.

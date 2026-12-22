@@ -278,6 +278,8 @@ leaves persisting (Matthews 1992, FEIS; read). Mat-grass is a profile already.
 flowers persisting through winter, 12–93 stems a m², litter to 46 cm (Gucker 2008, FEIS; read): a reed
 bed, not a sward.
 
+Eleven of these as profiles and recipes: [G240's page](grass-kinds-profiles.md).
+
 **How kinds mix.** At a metre: the sod against the tussock (G137), a pasture's short and tall patches
 (above), little bluestem's clumps 13–25 cm apart. At tens of metres: the 2 m height mosaic (Olofsson
 2008) and the patches of stocking (Göttingen). At a hundred metres: the site, its moisture and light

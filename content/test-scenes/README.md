@@ -59,6 +59,7 @@ Its thresholds are also the first set from **both** ends: 0.0575 / 0.1870 measur
 interwoven thickets and sparse dry-site wood, with mixed live/dead stems and fixed-size leaves.
 [Wetland studies](wetland/README.md) show sedges, rushes, reeds, tussocks, emergents, floating leaves and irregular patch edges.
 [Lawn recipes](lawn/README.md) (G238) are a lawn of one kind and three seed mixes, cooked through the meadow's script.
+[Stands of eleven grasses](grass-kinds/README.md) (G240) are one recipe a species, from false oat-grass to Pennsylvania sedge, cooked side by side by `tools/sward-showcase.ps1 -Kinds`.
 
 [Alpine forms](alpine/README.md) compare a moss-campion cushion, basal saxifrage rosettes,
 snowbed willow dwarf scrub and sparse plants rooted between rocks, at their botanical scale.

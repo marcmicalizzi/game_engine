@@ -1,0 +1,17 @@
+{
+  "species": "sward",
+  "sward": {
+    "species": "big_bluestem",
+    "seed": 24003,
+    "blades_m2": 1024,
+    "segments": 3,
+    "growth_min": 0.5,
+    "growth": 1.0,
+    "leaves_per_tiller": 4,
+    "tillers_per_clump": 4,
+    "clumpiness": 0.2,
+    "clump_radius_m": 0.05,
+    "triangle_budget": 8500,
+    "card_px": 128
+  }
+}

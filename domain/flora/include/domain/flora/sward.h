@@ -21,12 +21,27 @@ namespace engine::flora {
 // 11 (G302): the engine's near-leaf floor 8 mm, 5 mm for a short sward, so a recipe that names none
 //    draws other leaves.
 inline constexpr u32 k_sward_version = 11;
+// G240 (docs/experiments/grass-kinds-profiles.md): how a species' shoots stand and how its blade is
+// held. `unread` is a fact no source was read for, never a guess.
+enum class SwardSpread : u8 { unread, sod, tufts };
+enum class SwardLeafForm : u8 { unread, flat, folded, rolled };
 struct SwardProfile {
   std::string_view name;
   f32 length_min_m, length_max_m, width_min_m, width_max_m;
   // Zero means no species-specific field measurement found, not zero biological density.
   u32 tillers_min_m2, tillers_max_m2;
   std::string_view seed_head;
+  // G240: what the seed heads (G241) and the year (G242) will read. The solve reads none of these,
+  // so a value here moves no patch. Zero, `unread` and empty mean not read.
+  SwardSpread spread = SwardSpread::unread;
+  SwardLeafForm leaf_form = SwardLeafForm::unread;
+  // A flowering culm's height and its seed head's length.
+  f32 culm_min_m = 0, culm_max_m = 0;
+  f32 head_min_m = 0, head_max_m = 0;
+  // 1..12, the northern hemisphere's; a first month alone is a source that gave no end.
+  u8 flower_first_month = 0, flower_last_month = 0;
+  // The source's words for the leaves past summer; no reflectance was read.
+  std::string_view autumn_colour{};
 };
 std::span<const SwardProfile> sward_profiles() noexcept;
 const SwardProfile* sward_profile(std::string_view name) noexcept;

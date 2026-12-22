@@ -807,7 +807,9 @@ enum CrownPattern : u8 {
 struct Sward @version(9) @additive(5, 6, 7, 8, 9) {
   /// tall_fescue, perennial_ryegrass, timothy, cocksfoot, wood_melick, wavy_hairgrass, bent, red_fescue,
   /// tufted_hairgrass, mat_grass (G137); kentucky_bluegrass, creeping_bentgrass, chewings_fescue,
-  /// hard_fescue, annual_bluegrass (G238, a lawn's).
+  /// hard_fescue, annual_bluegrass (G238, a lawn's); false_oatgrass, big_bluestem, little_bluestem,
+  /// indiangrass, switchgrass, marram, bluebunch_wheatgrass, idaho_fescue, reed_canarygrass,
+  /// pennsylvania_sedge (G240, the open grasslands').
   species: string = "perennial_ryegrass"
   /// Independent family seed. Variant uses a separate stream, 0..15.
   seed: u64 = 1

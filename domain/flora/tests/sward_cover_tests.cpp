@@ -516,8 +516,8 @@ TEST_CASE("sward floor: no profile's drawn near leaf is finer than the short sod
     }
   }
   // red fescue, wavy hair-grass and mat-grass; G238's chewings and hard fescue (0.5 mm at their
-  // mean)
-  CHECK(widened == 5);
+  // mean); G240's marram (rolled, 1.65 mm), Idaho fescue (0.475 mm) and Pennsylvania sedge (1.75 mm)
+  CHECK(widened == 8);
 }
 
 TEST_CASE("sward floor: the tall sod's fewer, wider leaves keep its leaf area and cover (G265)") {
@@ -853,7 +853,9 @@ TEST_CASE(
     ++widened;
     turf.push_back({recipe, floor_m});
   }
-  CHECK(widened == 13);  // all but tall fescue and cocksfoot (G238's five lawn kinds among them)
+  // All but tall fescue, cocksfoot and G240's switchgrass and reed canary grass, whose means are 8
+  // mm or over (G238's five lawn kinds and G240's other eight among them).
+  CHECK(widened == 21);
   flora::Sward cut = tall_sod_crown();
   cut.species = "perennial_ryegrass";
   cut.segments = 2;
@@ -866,10 +868,11 @@ TEST_CASE(
   cut.cut_height_m = .035f;  // trodden
   cut.cut_variation = .4f;
   turf.push_back({cut, flora::k_sward_short_leaf_floor_m});
-  CHECK(turf.size() == 16);
+  CHECK(turf.size() == 24);
   // The suite measures three, a pair of bakes about ten seconds in debug: the two batch 96's
   // specimens missed by (ryegrass and timothy at 8 mm) and the mown turf at 5 mm.
-  // ENGINE_SWARD_LONG_CASES=1 measures all sixteen (the page's table's eleven and G238's five).
+  // ENGINE_SWARD_LONG_CASES=1 measures all twenty-four (the page's table's eleven, G238's five and
+  // G240's eight, which no stand of theirs draws so dense).
   const bool all = sward_long_cases();
   for (const Turf& t : turf) {
     const flora::Sward& drawn = t.recipe;

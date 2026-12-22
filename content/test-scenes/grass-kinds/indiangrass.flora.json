@@ -1,0 +1,17 @@
+{
+  "species": "sward",
+  "sward": {
+    "species": "indiangrass",
+    "seed": 24005,
+    "blades_m2": 512,
+    "segments": 3,
+    "growth_min": 0.4,
+    "growth": 1.0,
+    "leaves_per_tiller": 4,
+    "tillers_per_clump": 8,
+    "clumpiness": 0.7,
+    "clump_radius_m": 0.08,
+    "triangle_budget": 4300,
+    "card_px": 128
+  }
+}

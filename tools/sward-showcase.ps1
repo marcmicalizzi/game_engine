@@ -9,6 +9,9 @@ param(
   [string]$Preset = 'msvc-debug',
   [ValidateSet('dense','dense-low','mown','grazed','trodden','clumps','tall')]
   [string[]]$Styles = @('dense','dense-low','mown','grazed','trodden','clumps','tall'),
+  # G240: the recipes of content/test-scenes/grass-kinds in place of the meadow's styles, each its
+  # own stand, and row.scene.json with a 20 m stand of every one side by side.
+  [switch]$Kinds,
   [switch]$Capture
 )
 $ErrorActionPreference = 'Stop'
@@ -26,10 +29,19 @@ $content = Join-Path $swardRoot "build/$Preset/bin/engine-content.exe"
 $view = Join-Path $swardRoot "build/$Preset/bin/engine-view.exe"
 New-Item -ItemType Directory -Path $swardOut -Force | Out-Null
 $rows = @()
-foreach ($style in $Styles) {
+$recipes = Join-Path $swardRoot 'content/test-scenes/meadow'
+$names = @($Styles)
+if ($Kinds) {
+  if ($PSBoundParameters.ContainsKey('Styles')) { throw 'Name -Styles or -Kinds, not both.' }
+  $recipes = Join-Path $swardRoot 'content/test-scenes/grass-kinds'
+  $names = @(Get-ChildItem -LiteralPath $recipes -Filter '*.flora.json' | Sort-Object Name |
+    ForEach-Object { $_.Name -replace '\.flora\.json$', '' })
+  if ($names.Count -eq 0) { throw "No recipe in $recipes" }
+}
+foreach ($style in $names) {
   $folder = Join-Path $swardOut $style
   New-Item -ItemType Directory -Path $folder -Force | Out-Null
-  $recipe = Join-Path $swardRoot "content/test-scenes/meadow/$style.flora.json"
+  $recipe = Join-Path $recipes "$style.flora.json"
   Copy-Item -LiteralPath $recipe -Destination (Join-Path $folder 'patch.flora.json')
   & $content flora "$folder/patch.flora.json" "$folder/patch.clusters" --no-materials `
     --sward-assets $folder *> "$folder/build.json"
@@ -64,8 +76,39 @@ foreach ($style in $Styles) {
     }
   }
   $p = Get-Content "$folder/provenance.json" -Raw | ConvertFrom-Json
+  # G240: what the patch costs a scene that loads it, from the container itself: the geometry the
+  # renderer keeps, and its card textures' whole chains (`engine-content info`, `cost`).
+  $info = & $content info "$folder/patch.clusters" | Select-Object -Last 1 | ConvertFrom-Json
+  if ($LASTEXITCODE -ne 0) { throw "Grass info failed: $style" }
   $rows += @{style=$style;clusters=$p.full_clusters;form_clusters=$p.form_clusters;
-    coverage=$p.projected_coverage_near_coarse_cards}
+    coverage=$p.projected_coverage_near_coarse_cards;triangles=$p.triangles_all_rungs;
+    geometry_bytes=$info.cost.geometry_bytes;texture_bytes=$info.cost.texture_bytes}
+}
+if ($Kinds) {
+  # A stand is 20 by 20 of the kind's one patch, each turned by a quarter turn of its own so the
+  # repeat shows less, 4 m of nothing between two stands. A mesh is stored once whatever its count.
+  $meshes = @()
+  $instances = [Collections.Generic.List[object]]::new()
+  $keys = @()
+  $markers = @()
+  for ($k = 0; $k -lt $names.Count; ++$k) {
+    $meshes += @{path="$($names[$k])/patch.clusters"}
+    $x0 = 24.0 * $k
+    for ($z = 0; $z -lt 20; ++$z) {
+      for ($x = 0; $x -lt 20; ++$x) {
+        $instances.Add(@{mesh=$k;translation=@(($x0 + $x + 0.5),0,(-$z - 0.5));
+          yaw_deg=(90 * ((7 * $x + 3 * $z + $x * $z) % 4))})
+      }
+    }
+    # One second a stand, from 3 m before its edge at a standing eye's height.
+    $keys += @{time=$k;position=@(($x0 + 10),1.7,3);target=@(($x0 + 10),0.2,-3)}
+    $markers += @{frame=(30 * $k);name=$names[$k]}
+  }
+  @{format='engine.scene.v1';name='grass-kinds';meshes=$meshes;instances=$instances;
+    sky=@{latitude_deg=46.5;day_of_year=200;turbidity=2.5}} |
+    ConvertTo-Json -Depth 15 | Set-Content "$swardOut/row.scene.json"
+  @{format='engine.camera-path.v1';name='grass kinds';fps=30;znear=0.02;keys=$keys;
+    markers=$markers} | ConvertTo-Json -Depth 10 | Set-Content "$swardOut/row.camera.json"
 }
 @{generator='tools/sward-showcase.ps1';preset=$Preset;capture=[bool]$Capture;
   wind=0;shadows='off';note='Isolated 8x8 m stands; visual candidates, not frame-budget measurements';

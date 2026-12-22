@@ -12,7 +12,9 @@ param(
   [ValidateSet('tall_fescue','perennial_ryegrass','timothy','cocksfoot','wood_melick',
                'wavy_hairgrass','bent','red_fescue','tufted_hairgrass','mat_grass',
                'kentucky_bluegrass','creeping_bentgrass','chewings_fescue','hard_fescue',
-               'annual_bluegrass')][string]$Species,
+               'annual_bluegrass','false_oatgrass','big_bluestem','little_bluestem','indiangrass',
+               'switchgrass','marram','bluebunch_wheatgrass','idaho_fescue','reed_canarygrass',
+               'pennsylvania_sedge')][string]$Species,
   # G141: the floor the ground bake is composed over (default: the recipe's own form).
   [ValidateSet('','tall_sod','tall_tussock','short_sod','short_tussock')][string]$Form = '',
   # G141: the ground's near colour holds to DetailNearM and is the far colour past DetailFarM,

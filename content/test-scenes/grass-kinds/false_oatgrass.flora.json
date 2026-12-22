@@ -1,0 +1,17 @@
+{
+  "species": "sward",
+  "sward": {
+    "species": "false_oatgrass",
+    "seed": 24001,
+    "blades_m2": 768,
+    "segments": 3,
+    "growth_min": 0.4,
+    "growth": 1.0,
+    "leaves_per_tiller": 4,
+    "tillers_per_clump": 4,
+    "clumpiness": 0.5,
+    "clump_radius_m": 0.06,
+    "triangle_budget": 6400,
+    "card_px": 128
+  }
+}

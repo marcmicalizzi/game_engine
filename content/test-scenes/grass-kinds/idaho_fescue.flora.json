@@ -1,0 +1,17 @@
+{
+  "species": "sward",
+  "sward": {
+    "species": "idaho_fescue",
+    "seed": 24009,
+    "blades_m2": 8192,
+    "sliver": true,
+    "growth_min": 0.4,
+    "growth": 1.0,
+    "leaves_per_tiller": 4,
+    "tillers_per_clump": 4,
+    "clump_radius_m": 0.04,
+    "tussock_spacing_m": 0.25,
+    "triangle_budget": 2400,
+    "card_px": 128
+  }
+}
