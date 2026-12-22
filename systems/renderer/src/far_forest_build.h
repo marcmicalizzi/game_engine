@@ -46,9 +46,13 @@ struct FarForestOptions {
   std::string ddc;  // the derived-data root the entries are read from and written to
   bool cache = false;
   jobs::JobSystem* pool = nullptr;  // null: every tile on the calling thread
+  // R412: how the tiles are lit, copied into `FarForestData::stand_light`; not in any cache key.
+  FarStandLight stand_light = FarStandLight::Off;
 };
-// The options' two numbers from their tunables.
-void far_forest_tunables(FarForestOptions& out) noexcept;
+// The options' two numbers and the stand's light from their tunables, read once at the load.
+// False, with a sentence naming the setting, for `renderer.far_forest.stand_light=statistics`
+// until the stand's term exists (R412): never silently `untraced`.
+bool far_forest_tunables(FarForestOptions& out, std::string& error);
 
 // What the load appends to: the far meshes after every mesh it has (a path, a description, a
 // source and a DAG each) and their instances after its prefix.

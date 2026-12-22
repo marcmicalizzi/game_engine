@@ -10,6 +10,7 @@
 #include <core/time/time.h>
 #include <domain/geometry/cluster.h>
 #include <domain/geometry/cluster_lod.h>
+#include <domain/gfx/cluster_cull.h>
 #include <foundation/io/vfs.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/far_forest_handoff.h>
@@ -18,6 +19,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <renderer_log.h>
 
 namespace engine::renderer {
@@ -31,6 +33,16 @@ tunables::Int far_max_triangles{
     "renderer.far_forest.max_triangles", static_cast<i64>(k_far_max_triangles), 1, 1 << 20,
     "A mesh whose coarsest form has more triangles than this draws no far form (renderer.md, "
     "\"The far forest\")"};
+// R412 (renderer.md, "How it casts"): indexed by `FarStandLight`.
+constexpr const char* k_stand_light_choices[] = {"off", "untraced", "statistics"};
+static_assert(std::size(k_stand_light_choices) ==
+              static_cast<usize>(FarStandLight::Statistics) + 1u);
+tunables::Enum<FarStandLight> far_stand_light{
+    "renderer.far_forest.stand_light", FarStandLight::Off, k_stand_light_choices,
+    "How a far tile is lit, read at the load: off, a caster traced and cascaded as any rigid "
+    "instance (ADR-0059); untraced, in no light's ray and no cascade, drawn as before (the "
+    "measurement's arm); statistics, untraced with the stand's own light (not built yet, refused) "
+    "(renderer.md, \"The far forest\", R412)"};
 
 constexpr u32 k_entry_magic = 0x31544646u;  // "FFT1"
 
@@ -604,9 +616,25 @@ void make_source(const TileJob& job, std::span<const SourceMesh> sources, Source
 
 }  // namespace
 
-void far_forest_tunables(FarForestOptions& out) noexcept {
+bool far_forest_tunables(FarForestOptions& out, std::string& error) {
   out.min_height_m = static_cast<f32>(far_min_height.get());
   out.max_triangles = static_cast<u32>(far_max_triangles.get());
+  out.stand_light = far_stand_light.get();
+  if (out.stand_light == FarStandLight::Statistics) {
+    // Refused by name, never read as `untraced` (R412): the stand's term in the resolve is not
+    // built, and a far stand with neither rays nor that term would be lit as if nothing stood
+    // between its crowns and the sun.
+    error =
+        "renderer.far_forest.stand_light=statistics is not built yet (R412): the stand's own light "
+        "is still to come; use off or untraced";
+    return false;
+  }
+  return true;
+}
+
+u32 far_stand_policy(FarStandLight light) noexcept {
+  if (light == FarStandLight::Off) return 0u;
+  return gfx::k_instance_untraced | (1u << gfx::k_instance_cascade_shift);
 }
 
 void far_tile_bytes(const geometry::ClusterLodMesh& mesh, std::span<const u32> part_of_cluster,
@@ -634,6 +662,7 @@ bool build_far_forest(std::span<const FarForestInstance> instances,
   const i64 started = time::monotonic_ns();
   out = FarForestData{};
   out.tile_size = options.tile_size;
+  out.stand_light = options.stand_light;  // R412: a policy, never a mesh's bytes or key
   if (instances.empty() || !(options.tile_size > 0.0f)) return true;
   // Each mesh's coarsest form, once, and whether its instances may take it.
   const u32 mesh_count = scene.dags.size();
@@ -779,7 +808,8 @@ bool build_far_forest(std::span<const FarForestInstance> instances,
       log::field("skipped_heavy", out.stats.skipped_heavy),
       log::field("skipped_textures", out.stats.skipped_textures),
       log::field("cache_hits", out.stats.cache_hits),
-      log::field("cache_misses", out.stats.cache_misses), log::field("ms", out.stats.build_ms));
+      log::field("cache_misses", out.stats.cache_misses), log::field("ms", out.stats.build_ms),
+      log::field("stand_light", k_stand_light_choices[static_cast<u32>(out.stand_light)]));
   return true;
 }
 

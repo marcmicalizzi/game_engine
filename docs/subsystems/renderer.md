@@ -6393,14 +6393,51 @@ proof of concept's 2 km region draws stars; a world larger than its ring takes t
 coarser stand-in is invented: a coverage-keeping coarser form is the flora capability's to bake (R92);
 the conifers have had a star of their own since G120 ([flora](flora.md#the-conifers-chain-g120)).
 
-**How it casts** (ADR-0059 decision 4). The far forest carries no caster policy and casts as any
-rigid instance: under traced shadows its drawn clusters are in the ray tracing chain and cast, and
+**How it casts** (ADR-0059 decision 4). Under `off` the far forest carries no caster policy and
+casts as any rigid instance: under traced shadows its drawn clusters are in the ray tracing chain and cast, and
 its trees shadow each other and the far ground; the cascades take it where their frusta reach it,
-which past the ring is the two farthest (their light-space boxes reach past their far splits). **Untraced was the intent, and is a
-choice not yet made**: since 2026-10-31 `GpuScene::place_instances` keeps every flag but the
-uniform-scale bit across a move, so a policy would survive the hand-off. What is missing is a
-writer of the far tiles' bits and a light to replace the rays
-([R412's grounding](../experiments/far-stand-reflectance-grounding.md)).
+which past the ring is the two farthest (their light-space boxes reach past their far splits). That
+is `renderer.far_forest.stand_light=off`, the default. **Untraced is a setting now** (R412, written
+2026-12-20, not yet compiled or run): `renderer.far_forest.stand_light=untraced` gives every far
+tile's instance `k_instance_untraced` and the cascade field at 1 (no cascade), the water surface's
+bits and never the rest-pose bit. The shadow rays are not the only ones that stop meeting it: the
+rays of a reflection (water's and a smooth surface's), of a refraction and of the bounce trace the
+frame's structures with the caster bit or the bounce's, and an untraced instance has neither
+(`trace_scene_hit`, `gi_bounce`), and the reflections' far field, where a load builds one
+(`renderer.reflect.far`, off by default), leaves untraced instances out (`reflect_far.cpp`). **So
+under `untraced` a far tile drops out of a water surface's reflection**, where under `off` it is
+seen if the frame's structures hold it. Neither scene of the measurement's flight holds water, and
+no configuration of it flies `untraced` with the bounce. The tile's mesh, its cache key and where
+it is drawn are `off`'s. The setting is read once at the load (`far_forest_tunables`)
+into `FarForestData::stand_light`, and the bits come from the one place a mesh takes a policy, `mesh_caster_policy` (`pair_account.cpp`), which finds a far tile's mesh by the
+tiles' own run of meshes (`far_forest_mesh`: the load appends them one a tile with nothing between),
+never by a name. So `GpuScene::create`'s per-mesh policy ORs them into each tile's instance, the
+pair accounting counts the tiles' pairs as untraced, and the two agree; since 2026-10-31
+`GpuScene::place_instances` keeps every flag but the uniform-scale bit across a move, so the
+hand-off's parking and restoring keep them. One other write reaches a far tile, the still forms'
+lean walk (`GpuScene::relean_far`, `scene_wind.cpp`, W158): it writes the 3x4, the scale bound and
+the uniform-scale bit alone and keeps every other flag, as a move does. The tail's `write_slots`
+writes tail slots, never the prefix. A host that changes the setting after the load
+sees it at the next load. Under it no light's ray meets a far tree and no cascade draws one, so the
+far trees stop shadowing each other and the ground; in a picture that is rasterized their drawn
+entries leave the per-frame chain too, and in a traced one (`--raster rt`) the records still build
+them (`k_cluster_records_untraced_drawn`) because the camera's rays must meet them, so there the
+arm saves only their casters, their shadow rays' hits and nothing of `clas`'s drawn work. It is
+the measurement's arm, lit by nothing in their place; `statistics`, untraced with the stand's own
+light ([R412's grounding](../experiments/far-stand-reflectance-grounding.md), "The design"), is
+refused at the read by name until that term exists, never taken as `untraced`. The read is where a
+far forest is built (`stream_authored`, with the authored far forest on), so the load of such a
+scene fails on it; a scene that builds no far forest never reads the setting and ignores it. Under the arm
+`FloraStats::casters_nearest` and `untraced` count the far tiles, as they count a water body's
+surface, and the far forest's load line names the setting (`stand_light`). **What holds it**: `far_forest_tests.cpp`, the bits by setting (off none, untraced
+the two, never the rest bit), the far meshes found exactly, the pair accounting's untraced pairs
+growing by the tiles' clusters and nothing else moving, `statistics` refused by name; with a device,
+the bits kept across two hand-offs, the ids word for word under both on the rasterized and the
+traced path, the hand-off's drawn count after each hand-off, and the ground under traced shadows
+lifted where a far tree's shadow was and never darkened, over the held tiles as well (the ring's own
+ground, told by each pixel's terrain triangle, from the id's cluster and triangle words, and that
+triangle's centroid on the CPU, to a 4 m quad), once the case has found such ground in view and a
+shadow on it under `off`, each asserted apart as the claim's premise.
 
 **The derived-data entry.** Each far tile is `<ddc>/far_forest/<key>.far` (`k_far_forest_version`), **A hit names only its tile's parts** (T194): every cluster's part index is compared with the tile's part count as it is; the count of parts used was `p + 1`, which wrapped to 0 for an index of 0xFFFFFFFF and took the entry as a hit ("far forest hostile: a cached tile naming a part past its tile's is rebuilt"). **And its clusters stay in its streams** (T198, the class T187 mended for `.clusters` files): a cluster whose vertex or triangle run leaves its stream, a triangle naming a vertex its cluster lacks, or a quantized stream that is not three coordinates a vertex (with its one pad word) makes the entry a miss, built again ("far forest hostile: a cached tile whose cluster leaves its streams is rebuilt").
 its DAG's streams and the part of every cluster, keyed by the version, the tile, the world's tile
@@ -7887,7 +7924,7 @@ defaults sets none, so every existing scene's instances are the bytes they were.
   swaying plants): GPU total 3.83 / 3.30 ms at 0 (off) / 100 m and the pool pass 0.097 / 0.093 ms,
   with the 50 m run (6.00 ms) taken beside a busy GPU (3% → 98%). Ring 0's trees are near enough
   that the option moves little there; it stays off until a view with swaying trees far off asks.
-- **The far forest carries no policy** ([The far forest](#the-far-forest), ADR-0059): a moved instance's flags are its placement's alone (`GpuScene::place_instances`), so a policy on an instance the hand-off moves would not survive its first move; it casts as a rigid tree does.
+- **The far forest carries no species' policy** ([The far forest](#the-far-forest), ADR-0059): its tiles have no species and cast as a rigid tree does, under `renderer.far_forest.stand_light=off` (the default). Under `untraced` (R412) `mesh_caster_policy` gives each tile's mesh the water surface's bits, untraced and no cascade, whatever `renderer.flora.caster_policy` says; a move keeps them, since `GpuScene::place_instances` has kept every flag but the uniform-scale bit since 2026-10-31.
 - **A water body's surface takes the policy too** (S107, 2026-11-14; [water](water.md#where-the-water-is)): `mesh_caster_policy` gives a body's mesh — a `SceneWater` that is not a channel — `k_instance_untraced` and no cascade (bits 2–4 hold 1, "the 0 nearest"), whatever the flora switch below says. The water branch lights what is under the surface itself, so as a caster the surface only ever shadowed ground beyond its outline under its level, which the body's definition says is dry.
 - **Two candidates for the sward's own shadow, both off** (G249, [the page](../experiments/grass-shadows-g249.md)): `renderer.sward.caster_m` gives a field-kind instance (untraced, cast at rest) inside that radius of the eye every mask bit in `tlas_references.slang` (`TlasReferenceParams::field_caster_m`), so under `--raster rt` the lights' rays meet the blades the ray path built from this frame's pool blocks; `renderer.sward.contact_m` (with `contact_steps`, `contact_thickness_m`, `contact_reach_m`) marches the sun's line through the visibility buffer from a field-kind or terrain pixel and lets a field-kind occluder take the sun away (`sward_contact` in `visibility_resolve.slang`, `ResolveParams::sward_contact_*`), on every tier. At 0 both are the frame as it was. **What they cost, and the first cut** (G268, [the page](../experiments/grass-shadows-g249.md#8-what-the-swards-shadows-cost)): `renderer.sward.caster_sun_only` (off, a shortcut) keeps the near blades from the bounce's rays and in the sun's (gfx.md, "The ray mask"). **The second** (G269, [section 9](../experiments/grass-shadows-g249.md#9-a-coarser-caster-for-the-suns-rays-g269)): `renderer.sward.caster_error_m` (off, a shortcut; only with `renderer.rt.caster_instances`) has the cull keep, for a field-kind instance in the radius, a caster cut no finer than that world error (`near_field_casts` in `cluster_cull.slang`) in its own record, and its drawn blades out of the lights' rays. **The third** (G274, [section 11](../experiments/grass-shadows-g249.md#11-a-rung-for-the-suns-rays-g274)): a sward cooked with `caster_leaves` carries a rung the picture never draws; the scene measures each mesh's rung error at the upload (`caster_rung_meshes`), the renderer uploads the table only where a mesh has one, and a camera run with the coarser cut hands it to the cull (`set_sward_caster_rungs`, `CullParams::caster_rungs`), which casts the rung where the setting lies between its error and the cards'. **The canopy's own attenuation** (G250, [section 12](../experiments/grass-shadows-g249.md#12-the-canopys-own-attenuation-g250)): `renderer.sward.canopy_lai` (off) takes a field-kind pixel's sun through the gap law for the leaf area above its height in its blade (`sward_canopy` in `visibility_resolve.slang`, `ResolveParams::sward_motion`).
 - `renderer.flora.caster_policy=false` casts every species as a tree does, for a before-and-after.
