@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "A6",
+  "reason": "A6: apps.md says what a tool call's own timeout_s does, what it costs a host the bridge started and why it only shortens the operator's deadline; describes the three prompts, how the bridge knows which tools each needs and how an argument goes into the text; and names the new cases",
+  "date": "2026-12-22",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/apps.md": 4225
+  }
+}

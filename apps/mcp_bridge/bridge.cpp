@@ -1,7 +1,9 @@
 // The MCP side of engine-mcp: initialize and the version handshake, ping, tools/list, tools/call,
-// and the conversion of what the host answered into what an agent reads (docs/subsystems/apps.md,
-// "engine-mcp").
+// prompts/list and prompts/get, and the conversion of what the host answered into what an agent
+// reads (docs/subsystems/apps.md, "engine-mcp").
 #include "bridge.h"
+
+#include "prompts.h"
 
 #include <core/json/json.h>
 #include <core/log/log.h>
@@ -262,7 +264,29 @@ void fail_from_host(std::string_view method, const HostClient::Status status,
   out.links.clear();
   JsonValue e = JsonValue::object();
   e.set("method", JsonValue(method));
-  if (status == HostClient::Status::timed_out) {
+  if (status == HostClient::Status::timed_out && error.asked_ms != 0) {
+    // The call's own `timeout_s` ran out, not the operator's deadline: the flags have nothing to do
+    // with it, and an attached host is still at work on what was asked.
+    std::string hint = "The time was this call's own timeout_s (" + seconds_text(error.asked_ms) +
+                       " s over every protocol call the tool makes), not the server's deadline. ";
+    if (error.left_running) {
+      hint +=
+          "The host is still working on it and its late answer will be dropped, so a change it was "
+          "asked for may still land: read before asking again. ";
+    } else {
+      hint +=
+          "The next call starts a new engine-host. Open sessions and loaded scenes did not "
+          "survive: call open_session again (every change the host confirmed is on disk; the one "
+          "it was working on may or may not be) and pass `load` again to the render tools. ";
+    }
+    hint += "Give a larger timeout_s, or leave it out for the server's own deadline.";
+    out.summary = error.message + "\nHint: " + hint;
+    e.set("timed_out", JsonValue(true));
+    e.set("seconds", JsonValue(static_cast<f64>(error.deadline_ms) / 1000.0));
+    e.set("timeout_s", JsonValue(static_cast<f64>(error.asked_ms) / 1000.0));
+    e.set("message", JsonValue(error.message));
+    e.set("hint", JsonValue(hint));
+  } else if (status == HostClient::Status::timed_out) {
     // The same shape as a death — the host is gone and the next call starts another — with the
     // deadline named, because "it hung" and "it was slower than the deadline" look alike from
     // here and only the caller knows which one a render of that size is.
@@ -327,7 +351,7 @@ void fail_from_host(std::string_view method, const HostClient::Status status,
 // ---- the bridge
 // ------------------------------------------------------------------------------------
 
-Bridge::Bridge(BridgeOptions options) : options_(std::move(options)), schemas_(host_) {
+Bridge::Bridge(BridgeOptions options) : options_(std::move(options)), schemas_(host_, options_) {
   protocol_version_ = k_versions[0];
 }
 
@@ -373,6 +397,30 @@ std::string human_role_refusal(std::string_view role, std::string_view roles_fil
          r + "), presented on a connection to engine-host --listen --credentials <file>";
 }
 
+// `timeout_s` in a finished tool schema, said once for every tool rather than in each one's
+// builder. The text is in every tool of tools/list, so it is short; what it must say is what a
+// short time costs, which is not the same for a host the bridge started and one it is attached to.
+// False when the tool has a field of that name already.
+bool add_timeout_argument(JsonValue& schema, bool attached) {
+  JsonValue* properties = schema.find("properties");
+  if (properties == nullptr || !properties->is_object()) {
+    properties = &schema.set("properties", JsonValue::object());
+  }
+  if (properties->find(k_timeout_argument) != nullptr) return false;
+  JsonValue timeout = JsonValue::object();
+  timeout.set("type", JsonValue("number"));
+  timeout.set("exclusiveMinimum", JsonValue(i32{0}));
+  timeout.set("description",
+              JsonValue(attached ? "Seconds this whole call may take; it only shortens the "
+                                   "server's own deadline. When it runs out the running host "
+                                   "works on, and its late answer is dropped."
+                                 : "Seconds this whole call may take; it only shortens the "
+                                   "server's own deadline. When it runs out the engine-host is "
+                                   "stopped, and its open sessions and loaded scenes are lost."));
+  properties->set(k_timeout_argument, std::move(timeout));
+  return true;
+}
+
 }  // namespace
 
 bool Bridge::start(std::string& error) {
@@ -398,7 +446,8 @@ bool Bridge::start(std::string& error) {
   if (schemas_.method("engine.roles") != nullptr) {
     JsonValue roles;
     HostClient::Error failure;
-    if (host_.call("engine.roles", JsonValue(), roles, failure) != HostClient::Status::ok) {
+    if (host_.call("engine.roles", JsonValue(), roles, failure,
+                   call_deadline_ms(options_, "engine.roles")) != HostClient::Status::ok) {
       error = "engine.roles failed: " + failure.message;
       return false;
     }
@@ -466,7 +515,27 @@ bool Bridge::start(std::string& error) {
       return false;
     }
     share_definitions(schema);
+    if (!add_timeout_argument(schema, host_.attached())) {
+      error = std::string("cannot build the input schema of ") + def.name + ": it has a field '" +
+              std::string(k_timeout_argument) + "' of its own, which the bridge's would hide";
+      return false;
+    }
     tools_.push_back(Tool{&def, std::move(schema)});
+  }
+  // A prompt is offered when every tool its text names is, so that no prompt sends a client's
+  // model to a tool the role withholds or the host does not serve.
+  for (const PromptDef& def : prompt_table()) {
+    Vector<std::string_view> named;
+    prompt_tools(def.text, named);
+    std::string missing;
+    for (const std::string_view tool : named) {
+      if (find_tool(tool) == nullptr) missing = std::string(tool);
+    }
+    if (!missing.empty()) {
+      ENGINE_LOG_INFO(log_mcp, "prompt not offered: a tool it names is not",
+                      log::field("prompt", def.name), log::field("tool", missing));
+    }
+    prompts_.push_back(Prompt{&def, std::move(missing)});
   }
   ENGINE_LOG_INFO(log_mcp, "engine-mcp ready", log::field("tools", static_cast<u64>(tools_.size())),
                   log::field("workspace", options_.workspace));
@@ -489,9 +558,27 @@ bool Bridge::call(std::string_view method, const JsonValue& params, JsonValue& r
       return false;
     }
   }
+  // The operator's deadline for the method, or what is left of the tool call's own `timeout_s`
+  // where that is sooner.
+  const u64 configured_ms = call_deadline_ms(options_, method);
+  u64 deadline_ms = configured_ms;
+  if (!budget_.next_deadline_ms(configured_ms, CallBudget::Clock::now(), deadline_ms)) {
+    fail(out,
+         "timeout_s of " + seconds_text(budget_.total_ms) + " s ran out before " +
+             std::string(method) + " was sent",
+         "Nothing was left waiting and the host was not stopped; what the tool's earlier calls did "
+         "stands. Give a larger timeout_s, or leave it out for the server's own deadline.");
+    if (JsonValue* e = out.data.find("error"); e != nullptr) {
+      e->set("method", JsonValue(method));
+      e->set("timed_out", JsonValue(true));
+      e->set("timeout_s", JsonValue(static_cast<f64>(budget_.total_ms) / 1000.0));
+    }
+    return false;
+  }
   HostClient::Error error;
-  const HostClient::Status status = host_.call(method, params, result, error);
+  const HostClient::Status status = host_.call(method, params, result, error, deadline_ms);
   if (status == HostClient::Status::ok) return true;
+  if (deadline_ms != configured_ms) error.asked_ms = budget_.total_ms;
   fail_from_host(method, status, error, out);
   return false;
 }
@@ -646,10 +733,18 @@ JsonValue Bridge::handle(const JsonValue& message) {
     }
     return rpc_result(*id, std::move(result));
   }
+  if (name == "prompts/list") return rpc_result(*id, on_prompts_list());
+  if (name == "prompts/get") {
+    JsonValue result;
+    std::string why;
+    if (!on_prompts_get(params, result, why)) return rpc_error(*id, k_invalid_params, why);
+    return rpc_result(*id, std::move(result));
+  }
   return rpc_error(*id, k_method_not_found,
                    "method not found: " + name +
-                       " (this server offers initialize, ping, tools/list, tools/call and "
-                       "resources/list, read, subscribe and unsubscribe)");
+                       " (this server offers initialize, ping, tools/list, tools/call, "
+                       "prompts/list, prompts/get and resources/list, read, subscribe and "
+                       "unsubscribe)");
 }
 
 // ---- resources ---------------------------------------------------------------------------------
@@ -834,6 +929,9 @@ JsonValue Bridge::on_initialize(const JsonValue* params) {
   resources.set("subscribe", JsonValue(host_.attached()));
   resources.set("listChanged", JsonValue(false));
   capabilities.set("resources", std::move(resources));
+  JsonValue prompts = JsonValue::object();
+  prompts.set("listChanged", JsonValue(false));
+  capabilities.set("prompts", std::move(prompts));
 
   JsonValue server = JsonValue::object();
   server.set("name", JsonValue("engine-mcp"));
@@ -917,6 +1015,49 @@ std::string Bridge::unoffered_message(std::string_view name) const {
   return "unknown tool '" + std::string(name) + "': " + offered;
 }
 
+JsonValue Bridge::on_prompts_list() const {
+  const bool titles = version_at_least(protocol_version_, "2025-06-18");
+  JsonValue list = JsonValue::array();
+  for (const Prompt& p : prompts_) {
+    if (p.missing.empty()) list.push_back(prompt_entry(*p.def, titles));
+  }
+  JsonValue result = JsonValue::object();
+  result.set("prompts", std::move(list));
+  return result;
+}
+
+bool Bridge::on_prompts_get(const JsonValue* params, JsonValue& result, std::string& why) const {
+  const std::string name = params != nullptr ? text_of(*params, "name") : std::string();
+  if (name.empty()) {
+    why = "prompts/get needs params {name, arguments}; prompts/list names the prompts";
+    return false;
+  }
+  for (const Prompt& p : prompts_) {
+    if (name != p.def->name) continue;
+    if (!p.missing.empty()) {
+      why = "prompt '" + name + "' is not offered, because a tool it names is not: " +
+            unoffered_message(p.missing);
+      return false;
+    }
+    std::string text;
+    if (!fill_prompt(*p.def, params->find("arguments"), text, why)) return false;
+    JsonValue content = JsonValue::object();
+    content.set("type", JsonValue("text"));
+    content.set("text", JsonValue(text));
+    JsonValue message = JsonValue::object();
+    message.set("role", JsonValue("user"));
+    message.set("content", std::move(content));
+    JsonValue messages = JsonValue::array();
+    messages.push_back(std::move(message));
+    result = JsonValue::object();
+    result.set("description", JsonValue(p.def->description));
+    result.set("messages", std::move(messages));
+    return true;
+  }
+  why = "unknown prompt '" + name + "': prompts/list names the prompts this bridge offers";
+  return false;
+}
+
 bool Bridge::on_tools_call(const JsonValue* params, JsonValue& result, i32& code,
                            std::string& message) {
   if (params == nullptr || !params->is_object()) {
@@ -947,6 +1088,25 @@ bool Bridge::on_tools_call(const JsonValue* params, JsonValue& result, i32& code
   // host as a field of a struct the caller never saw.
   const JsonValue* properties = tool->schema.find("properties");
   std::string problem;
+  // `timeout_s` is the bridge's own: read here, lowered to what the operator allows, and taken out,
+  // so neither the tool nor the host ever sees it.
+  AskedTimeout timeout;
+  std::string lowered;
+  if (const JsonValue* asked = args.find(k_timeout_argument); asked != nullptr) {
+    // Only a number is said back: anything else may be of any length.
+    const std::string given = asked->is_number()
+                                  ? write_json(*asked, JsonWriteOptions{.pretty = false})
+                                  : std::string("something else");
+    const u64 ceiling_ms = tool_ceiling_ms(options_, tool->def->methods);
+    if (!read_timeout_s(*asked, ceiling_ms, timeout)) {
+      problem = "timeout_s must be a number of seconds above 0, not " + given + ", for " + name;
+    } else if (timeout.lowered) {
+      lowered = "\ntimeout_s " + given + " was lowered to " + seconds_text(timeout.ms) + " s, " +
+                (ceiling_ms != 0 ? "the server's own deadline for this tool."
+                                 : "the longest this server counts.");
+    }
+    args.as_object().erase(k_timeout_argument);
+  }
   for (usize i = 0; i < args.as_object().size() && problem.empty(); ++i) {
     const std::string& key = args.as_object().key_at(static_cast<u32>(i));
     if (properties == nullptr || properties->find(key) == nullptr) {
@@ -975,7 +1135,15 @@ bool Bridge::on_tools_call(const JsonValue* params, JsonValue& result, i32& code
          name + " takes: " + takes + ". Its input schema in tools/list describes each one.");
   } else {
     ENGINE_LOG_DEBUG(log_mcp, "tool call", log::field("tool", name));
+    if (timeout.ms != 0) budget_ = CallBudget::starting(timeout.ms, CallBudget::Clock::now());
     tool->def->run(*this, args, outcome);
+    budget_ = CallBudget();
+    if (!lowered.empty()) {
+      outcome.summary += lowered;
+      if (outcome.data.is_object()) {
+        outcome.data.set("timeout_s_applied", JsonValue(static_cast<f64>(timeout.ms) / 1000.0));
+      }
+    }
   }
   result = tool_result(outcome);
   return true;
