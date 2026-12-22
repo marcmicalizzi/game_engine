@@ -254,7 +254,7 @@ included, is at native 3840 × 2160 with no upscaler or reconstruction (owner, 2
 | far-off | the same, `--far-forest off` | nothing past the ring |
 | traced-hw | `--raster hw --shadows rt` | the rasterized picture with traced shadows: the reference the untraced proxy is read against |
 | untraced-proxy | `--raster hw --shadows hybrid --shadow-ray-distance 1050 --shadow-ray-band 0 --shadow-distance 1050`, read against a `--raster hw --shadows rt` run of the same poses | no receiver past 1,050 m is shadowed: a stand-in for an untraced far forest's far ground and crowns, until the far tiles can carry the policy bits (then a flag of their own replaces it). It runs only on the rasterized path, because on the ray path `--shadows hybrid` is rays alone (`resolve_settings`). It keeps a far tree's shadow on a receiver nearer than 1,050 m, which an untraced far forest would not, and it unshadows the outer ring's last tile and any far relief |
-| untraced | `--raster rt --shadows rt --tunable renderer.far_forest.stand_light=untraced`, micromaps on | the far forest untraced and in no cascade on the ray path (R412 part 1, written 2026-12-20, not yet compiled or run): the arm itself, which replaces the proxy where the setting exists; read against traced at the same pose |
+| untraced | `--raster rt --shadows rt --tunable renderer.far_forest.stand_light=untraced`, micromaps on | the far forest untraced and in no cascade on the ray path (R412 part 1, 2026-12-20; its device cases are owed): the arm itself, which replaces the proxy where the setting exists; read against traced at the same pose |
 | csm | `--raster hw --shadows csm` | the raster path's far forest, in the two farthest cascades |
 | traced-bounce | traced, with `renderer.gi.mode=bounce` and its guide | the owner's lighting, for the ratio with the bounce in it |
 
@@ -293,7 +293,7 @@ memory cost to watch: `turnover.json`'s 30,000 trees and scatter took 35 GB of c
 ## The design, behind a switch that is off
 
 **The switch**: `renderer.far_forest.stand_light`, `off` by default, then `statistics`, later
-perhaps `shade`. Since R412 part 1 (2026-12-20, written, not yet compiled or run) it exists with
+perhaps `shade`. Since R412 part 1 (2026-12-20; its device cases are owed) it exists with
 `off`, `untraced` (the far tiles untraced and in no cascade: the measurement's arm)
 and `statistics` (refused by name at the load until the term below is built); the bits are written
 where every mesh's policy is, `mesh_caster_policy`, rather than beside it in `GpuScene::create` as

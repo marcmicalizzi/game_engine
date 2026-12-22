@@ -6397,8 +6397,8 @@ the conifers have had a star of their own since G120 ([flora](flora.md#the-conif
 casts as any rigid instance: under traced shadows its drawn clusters are in the ray tracing chain and cast, and
 its trees shadow each other and the far ground; the cascades take it where their frusta reach it,
 which past the ring is the two farthest (their light-space boxes reach past their far splits). That
-is `renderer.far_forest.stand_light=off`, the default. **Untraced is a setting now** (R412, written
-2026-12-20, not yet compiled or run): `renderer.far_forest.stand_light=untraced` gives every far
+is `renderer.far_forest.stand_light=off`, the default. **Untraced is a setting now** (R412,
+2026-12-20; its device cases and flight are owed): `renderer.far_forest.stand_light=untraced` gives every far
 tile's instance `k_instance_untraced` and the cascade field at 1 (no cascade), the water surface's
 bits and never the rest-pose bit. The shadow rays are not the only ones that stop meeting it: the
 rays of a reflection (water's and a smooth surface's), of a refraction and of the bounce trace the
