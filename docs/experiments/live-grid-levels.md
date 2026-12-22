@@ -2,9 +2,9 @@
 
 Roadmap W241, 2026-12-16. **Status: the measurement designed whole and its scene committed; the two
 forms weighed by arithmetic and one chosen; its rule written on the CPU with its cases
-(`systems/water/live_levels.h`); the pass that runs it on the card and its switch designed, not
-written. The rule compiled and its six cases pass (2026-12-18); nothing on this page has been
-flown yet.**
+(`systems/water/live_levels.h`), compiled and its six cases passing (2026-12-18); the pass that runs
+it on the card and its switch, `renderer.water.live_levels`, off. The pass: Written 2026-12-22; not
+compiled or run. Nothing on this page has been flown yet.**
 
 ## The question
 
@@ -144,31 +144,103 @@ readers equal; a still lake's table and a one-level table unchanged to the byte;
 step every finest vertex under every coarse triangle within that triangle's fitted error, which the
 builder's own error does not cover.
 
-## The pass, and its switch (designed, not written)
+## The pass, and its switch
 
-**Where it runs**: once a frame for each live grid body, after the frame step has named the state
-the pool will read (`GpuScene::set_water_live_source`) and before the first cull, as render-graph
-passes that read the state and the bed and write the body's slice of the scene's LOD table, so the
-graph orders the cull after them by its own barrier; the builder's slice is kept beside it, uploaded
-once, as the pass's input. Three dispatches: the cells' ranges, the pyramid's levels (one dispatch
-a level, or one with a group a texel of the top levels), and the clusters' errors. The cull, the
-LOD's formula, `geometry::lod_selects` and every other reader of the table are untouched: the table
-holds other numbers. The LOD spheres already take the instance's padding (`lod_padding` in
-`cluster_cull.slang`), which for a live body is the reach above, so an error is projected from a
-sphere that holds the surface, under the ceiling the culling already states.
+Written 2026-12-22; not compiled or run. `systems/renderer/live_fit.h`, `src/live_fit.cpp`,
+`shaders/live_fit.slang`.
 
-**The switch**: a tunable `renderer.water.live_levels`, **off**. Off, the generator hands a grid
-body with `finest_only` as today and the pass is not recorded: the frame's bytes and pipelines are
-today's. On, the generator hands it without, the reader builds every level (a cache entry of its
-own, by the key's existing rule), and the pass runs. The tunable is read where the scene is read,
-since the levels are built there; how a renderer setting reaches the water generator (a field of
-the read's options, as `SceneFileOptions::live_water` reaches its water stage) is the pass's part's
-first decision. **The case that holds it**: the measuring scene at 480 m, on, draws fewer pool
-vertices than off with the same picture within the threshold's own error, and off draws the bytes
-it draws today.
+**Where it runs**: once a frame for all the live grid bodies, after the frame step has named the
+state the pool will read (`GpuScene::set_water_live_source`) and before the first cull, as
+render-graph passes that read the state and the bed and write the bodies' slices of the scene's LOD
+table. The cull, the LOD's formula, `geometry::lod_selects` and every other reader of the table are
+untouched: the table holds other numbers. The LOD spheres already take the instance's padding
+(`lod_padding` in `cluster_cull.slang`), which for a live body is the reach above, so an error is
+projected from a sphere that holds the surface, under the ceiling the culling already states.
 
-**The question for the owner**, once the table is in: whether a live body's levels fitted to its
-state should be on by default. On, a far lake's open water and flat dry ground coarsen while its
-banks and fronts keep their cells (on the measuring scene about half its clusters at 480 m), so the picture moves only where a coarse cluster's error is under a pixel, and
-the pool and the rasterizer spend what the table says the finest level costs less a pass of a few
-microseconds; off, every body draws every cell, as today.
+**What is found at the load, on the CPU** (`build_live_fit_plan`): everything the state does not
+change. The transitions, named by their bound's bits as the rule names them; each one's cover, by
+`live_level_cover` operation for operation, so the only division stays on the CPU; and, a
+transition, the list of **every** transition under it. The last is how the card does without the
+rule's order. The rule raises the transitions children first, each to the largest of its own span
+and its children's results; unrolled, a transition's result is the largest over itself and
+everything under it, the same set of floats, and a largest does not depend on the order it is taken
+in. So one thread a transition takes it from spans that are all written, and no thread waits for
+another's result.
+
+**The passes** (four a frame on a 256 × 256 body, whatever the number of bodies): *the pyramid*, a
+group of 16 × 16 texels that writes the level it stands on and the four above, twice for nine
+levels; *the spans*, a thread a transition, the larger of the builder's error and its cover's
+highest less lowest; *the write*, a thread a transition, the largest over its list, into every
+cluster that reads it.
+
+**One value for a transition's readers.** `live_fit_write_main` computes `value` once and the same
+thread stores it in the parent error of the finer side (`children`) and the own error of the coarser
+(`made`); the plan names each word in one transition's lists and no other's, which the CPU case
+counts. So a cut is crack-free by what is written and by nothing about the floats.
+
+**The floats are the CPU's.** Per cell the shader does `level_offset + bed`, `+ h` and `- park`, and
+a transition one subtraction; each is a `precise` value of its own, so no compiler fuses or reorders
+it, and Vulkan requires the addition and subtraction of 32-bit floats correctly rounded; the rest is
+the lesser and the greater of two. What is left is the sign of a zero and a denormal span, which a
+device may flush: neither moves a cut, since both are under any error the builder gives a coarse
+cluster, and the device case compares the errors as numbers. A device that rounded otherwise would
+still draw a cut, by the paragraph above and because each list holds the lists under it.
+
+**Who reads the table on the card, and what orders them.** Only `cluster_cull.slang` reads it, in
+every run it makes: the two occlusion passes, each view's, the shadow cascades' and the traced
+chain's casters. `record_frame` declares the table, where the frame imported or wrote it, in the
+list of scene buffers every pass that reads the scene reads, so each cull stands behind the write
+by the graph's barrier; the pool's passes, the rasterizers and the ray chain take the cull's visible
+list and never the table. The write stands behind the frame before's culls by the table's import,
+which names them (`import_lod_table`, `live_fit.h`). The passes' scratch is one for every
+frame in flight and stands behind its last use the same way.
+
+**The CPU's readers keep the builder's table**, which is the host's copy and is not written: the
+flythrough's census of drawn levels, the page source's choice, and the far reflections' own cut,
+where a live body is its rest pose, under the ground, with the switch on or off.
+
+**What it bounds is a height, not a shoreline.** A coarse surface lies within a pixel's height of
+the finest one, but the waterline is where that surface crosses the bank, and along a bank that
+rises 1 in 7, as the measuring scene's does, a height wrong by one pixel moves the line by up to
+seven pixels where the bank is seen from the side. Looking for a far lake's edge that crawls or
+turns to a polygon is the first thing the pictures are for; if it shows, the remedy is the bodies'
+own threshold under the frame's, not another rule.
+
+**The switch**: a tunable `renderer.water.live_levels`, **off**, read once where a scene is read
+(`scene_water.cpp`), since the levels are built there. **The setting does not reach the water
+generator, and need not.** The generator says what is true of the file it writes, that its rest pose
+measures nothing in any collapse, so it hands a grid body `finest_only` either way; the renderer
+owns the pass that makes the levels honest, so its reader is where the word is set aside, for a
+body whose shape is a grid, and `SceneWater::live_levels` records that it was. Everything after
+reads that record and never the tunable, so what was loaded and what is fitted cannot differ. Off,
+the word stands, no body is marked, and there is no pipeline, no buffer and no pass; on, the reader
+builds every level under a cache key of its own (`cluster_cache_key` folds `finest_only` in where
+it is set), so one derived-data root holds both builds. A scene that draws one mesh as two live
+bodies is refused under the switch: one slice cannot be fitted to two states.
+
+**Held by**, all in both states of the default: `systems/water/tests/live_fit_tests.cpp`, the plan
+run on the CPU against the rule's table bit for bit and each word written once; the reader's word
+and the two builds from one root; on a device, the pass alone over two bodies between a rigid
+mesh's rows, three recordings, the errors the rule's, every other row to the byte, a third recording
+that allocates nothing, and no coarse cluster over a dam break's front wherever it stands; two
+bodies in one scene, far (fewer pool vertices, the still body's surface within the threshold) and
+near (a front keeps its cells and keeps them where it goes next). `live_water_lod_tests.cpp`: the
+measuring scene from 480 m, on against off, and the body at its finest level with the switch off.
+`scene_pipeline_list_tests.cpp`: the three pipelines only for a scene with a fitted body.
+`motion_tests.cpp`: the two barriers.
+
+**What it costs and saves** (off and on in turn, three rounds, `msvc-release`, 3840 × 2160,
+`--raster rt --shadows rt`, reconstruction off, `--wait-quiet`, the medians; not flown, 2026-12-22):
+
+| Distance | Pool bytes, off | Pool bytes, on | Frame GPU ms, off | Frame GPU ms, on | The pass, ms |
+|---|---|---|---|---|---|
+| 30 m | | | | | |
+| 120 m | | | | | |
+| 480 m | | | | | |
+| 1,920 m | | | | | |
+
+The pass's own time is in the record's `deform_cache` bucket (zone "live fit"), which nothing else
+fills on this scene: a bucket of its own would change the frame record's format for one pass.
+
+**The default**: on once its cost is measured (the owner, 2026-12-19). It merges off; the flip is a
+later change, with the table filled and the shore looked at.

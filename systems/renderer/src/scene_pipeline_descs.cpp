@@ -11,6 +11,7 @@
 #include <domain/gfx/gi_cache.h>
 #include <domain/gfx/visibility_resolve.h>
 #include <systems/renderer/gpu_scene.h>
+#include <systems/renderer/live_fit.h>
 #include <systems/renderer/scene_pipeline_descs.h>
 #include <systems/renderer/vertex_colors.h>
 
@@ -97,6 +98,13 @@ Vector<ScenePipelineDesc> describe_scene_pipelines(const ScenePipelineFacts& fac
     out.push_back(compute(Slot::deform_alloc_tiles, alloc, "deform_alloc_tiles_main", places));
     out.push_back(compute(Slot::deform_alloc_scan, alloc, "deform_alloc_scan_main", places));
     out.push_back(compute(Slot::deform_alloc_place, alloc, "deform_alloc_place_main", places));
+  }
+  // W241: a live body's levels fitted to its state, before the cut. Only for a scene with one.
+  if (facts.live_fit) {
+    const u32 block = sizeof(LiveFitPush);
+    out.push_back(compute(Slot::live_fit_pyramid, "live_fit", "live_fit_pyramid_main", block));
+    out.push_back(compute(Slot::live_fit_spans, "live_fit", "live_fit_spans_main", block));
+    out.push_back(compute(Slot::live_fit_write, "live_fit", "live_fit_write_main", block));
   }
   if (resolved.reconstruction_inputs)
     out.push_back(compute(Slot::motion, "motion", "motion_main", sizeof(u64)));

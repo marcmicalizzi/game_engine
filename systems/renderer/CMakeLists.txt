@@ -70,14 +70,18 @@ engine_module(NAME renderer LAYER systems
           src/frame_step.cpp
           # R227: the bytes a frame writes for the card and copies back, by path (frame_transfer.h).
           src/frame_transfer.cpp
+          # W241: a live water body's levels fitted to its state on the card (live_fit.h).
+          src/live_fit.cpp
           # R207: the micromaps' bake keyed, stored and read back (micromap_cache.h).
           src/gpu_scene_micromaps.cpp src/micromap_cache.cpp)
 # The renderer's own shader: the output encode after the frame passes (frame_pass.h,
 # shaders/frame_encode.slang), which includes domain/gfx's display.slang by its path; the texture
 # feedback (R172), which includes material.slang the same way; the eye's adaptation (R168), which
-# includes sky.slang for the sky's blocks.
+# includes sky.slang for the sky's blocks; a live water body's fitted levels (W241), which includes
+# nothing.
 engine_shaders(NAME renderer SOURCES shaders/frame_encode.slang shaders/accumulate.slang
-               shaders/texture_feedback.slang shaders/exposure.slang shaders/white_balance.slang)
+               shaders/texture_feedback.slang shaders/exposure.slang shaders/white_balance.slang
+               shaders/live_fit.slang)
 if(TARGET engine_shaders_renderer)
   target_link_libraries(engine_renderer PRIVATE engine_shaders_renderer)
 endif()

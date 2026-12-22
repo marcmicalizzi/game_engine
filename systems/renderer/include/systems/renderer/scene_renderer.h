@@ -51,6 +51,7 @@
 #include <systems/renderer/frame_transfer.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/lighting.h>
+#include <systems/renderer/live_fit.h>
 #include <systems/renderer/overlay.h>
 #include <systems/renderer/rt_capacity.h>
 #include <systems/renderer/scene_pipeline_descs.h>
@@ -1446,6 +1447,11 @@ class SceneRenderer {
     gfx::ComputePipeline deform_alloc_tiles;
     gfx::ComputePipeline deform_alloc_scan;
     gfx::ComputePipeline deform_alloc_place;
+    // live_fit.slang (W241; live_fit.h): a live body's levels fitted to its state, built only for
+    // a scene with a body `renderer.water.live_levels` left its levels.
+    gfx::ComputePipeline live_fit_pyramid;
+    gfx::ComputePipeline live_fit_spans;
+    gfx::ComputePipeline live_fit_write;
     gfx::ComputePipeline hiz;
     gfx::ComputePipeline records;
     // clas_records.slang's ranges (two dispatches, and five more past the capacity: the cut's
@@ -1615,6 +1621,17 @@ class SceneRenderer {
   // The cull's instance pass and its buffers (src/cull_instances.h; R16, R173): made with the
   // renderer, its buffers sized by the first frame that culls instances first.
   struct CullInstances* cull_instances_ = nullptr;
+  // The live bodies' levels fitted to their state (W241; live_fit.h, src/live_fit.cpp): empty, and
+  // records nothing, for a scene with no body `renderer.water.live_levels` left its levels.
+  // `live_fit_of_` is each fitted body's place among the scene's live ones.
+  LiveFitPass live_fit_;
+  Vector<u32> live_fit_of_;
+  Vector<u64> live_fit_grids_;  // this recording's grid records, one a fitted body
+  bool create_live_fit(std::string* error);
+  // Records the pass where there is a body to fit, and hands back the LOD table's handle: `table`
+  // where the frame had imported it, an import of its own otherwise. `record_frame` declares it
+  // with the scene's other tables, so every pass that reads the scene stands after the fit.
+  gfx::RgBuffer record_live_fit(gfx::RenderGraph& graph, gfx::RgBuffer table);
   // The engine's own accumulation (src/accumulation_pass.h): null unless
   // `renderer.reconstruction.accumulation` is on or mean.
   class AccumulationPass* accumulation_ = nullptr;

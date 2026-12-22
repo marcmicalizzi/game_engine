@@ -108,6 +108,12 @@ Vector<ScenePipeline> scene_pipeline_list(const ScenePipelineFacts& facts,
     add(out, alloc, "deform_alloc_scan_main");
     add(out, alloc, "deform_alloc_place_main");
   }
+  // A live body's levels fitted to its state (W241), under `renderer.water.live_levels`.
+  if (facts.live_fit) {
+    add(out, "live_fit", "live_fit_pyramid_main");
+    add(out, "live_fit", "live_fit_spans_main");
+    add(out, "live_fit", "live_fit_write_main");
+  }
   if (resolved.reconstruction_inputs) add(out, "motion", "motion_main");
   // The ray tracing chain: its records in their plain variant, and the cached one beside it with
   // the resident cluster structure cache (R106), whose four passes come from the same module.

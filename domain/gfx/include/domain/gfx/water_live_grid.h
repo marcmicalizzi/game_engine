@@ -13,9 +13,10 @@
 // cache (cluster_cull.h, `k_deform_stage_water`): no pinned struct and no shared buffer moves. A
 // zero there is today's water stage, word for word.
 //
-// Mirrored twice on the shader side: in deform.slang (`WaterLiveGrid`, its last four words
-// reserved) and in water.slang (`WaterLiveRecord`, which the resolve reads); pinned by the size
-// table.
+// Mirrored three times on the shader side: in deform.slang (`WaterLiveGrid`, its last four words
+// reserved), in water.slang (`WaterLiveRecord`, which the resolve reads) and in the renderer's
+// live_fit.slang (`LiveGrid`, W241: the pass that fits a body's levels to its state, which reads
+// what the pool's stage reads); pinned by the size table.
 
 #include <core/base/types.h>
 

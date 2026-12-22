@@ -292,6 +292,11 @@ struct SceneWater {
   // fresh foam, in place of foam that thins as it ages (gfx::water_whitecaps_of).
   bool whitecaps = false;
   bool whitecaps_fresh = false;
+  // **A live grid body's levels fitted to its state** (W241; live_fit.h): the mesh was built with
+  // every level, its `finest_only` set aside, and the renderer writes their errors each frame.
+  // `renderer.water.live_levels` when the scene was read, for a body whose shape is a grid; false,
+  // the default, for every other: the mesh is its finest level and no pass is recorded.
+  bool live_levels = false;
   // **The scene's wind** (gfx.md, "The water reads the wind"; W136): the body follows the scene's
   // wind
   // (`Sky.wind`; the body's `wind_follow`): its wind and direction are the scene's. A varying one's

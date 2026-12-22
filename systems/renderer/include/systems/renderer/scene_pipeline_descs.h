@@ -40,6 +40,10 @@ enum class ScenePipelineSlot : u8 {
   deform_alloc_tiles,
   deform_alloc_scan,
   deform_alloc_place,
+  // W241: a live body's levels fitted to its state (live_fit.h).
+  live_fit_pyramid,
+  live_fit_spans,
+  live_fit_write,
   motion,
   clas_chunks,
   tlas_references,
