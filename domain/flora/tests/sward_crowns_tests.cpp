@@ -920,7 +920,7 @@ TEST_CASE("sward ground: a dense sod's four edges over its middle, over eight pa
   // spread between the patches. One patch's band is four texels deep and its figure is that patch's
   // draw as much as its layout's; and the image wraps, so each side's band also holds the leaves
   // that overhang the opposite one. A reading for the page: no bound on it could be derived, so
-  // none is set here. What the end rows hold in crowns, the four sides' case above holds exactly.
+  // none is set here. The four sides' case above holds each end row to half a crown a patch.
   constexpr u32 k_seeds = 2, k_variants = 4, k_patches = k_seeds * k_variants;
   constexpr u32 k_pixels = 256, k_band = 4, k_inset = 32;
   for (const f32 density : {1.0f, .5f}) {
