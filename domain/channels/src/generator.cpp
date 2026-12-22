@@ -301,10 +301,11 @@ bool reach_dries(const ChannelNetwork& n, const scene_gen::Ground& ground,
   constexpr i64 k_far_mm = 4'000'000'000;
   f64 sea = 0;
   if (!water.water_level_mm(deep, n.x_mm - k_far_mm, n.z_mm - k_far_mm, sea)) return false;
-  // A point takes its nearest node's answer, so the nodes a step outside the lattice count too.
-  const i64 step = reach.spacing_mm();
-  const i64 x0 = n.x_mm - step, x1 = n.x_mm + i64{n.width - 1} * n.spacing_mm + step;
-  const i64 z0 = n.z_mm - step, z1 = n.z_mm + i64{n.depth - 1} * n.spacing_mm + step;
+  // A point takes its nearest node's answer, and a node of the mask's rim, on land, is dry for a
+  // neighbour below the level: so that neighbour may stand up to two steps outside the lattice.
+  const i64 step = reach.spacing_mm(), past = 2 * step;
+  const i64 x0 = n.x_mm - past, x1 = n.x_mm + i64{n.width - 1} * n.spacing_mm + past;
+  const i64 z0 = n.z_mm - past, z1 = n.z_mm + i64{n.depth - 1} * n.spacing_mm + past;
   constexpr u32 k_side = scene_gen::k_open_reach_block;
   const std::span<const u32> table = reach.table();
   const std::span<const u32> bits = reach.bits();
