@@ -196,3 +196,9 @@ what showed the cause and what verified the mend.
   last `TEST CASE:` line the log holds before it, and doctest prints that line only for a case
   that said something, so a report from a silent case is filed under an earlier one. The report's
   own frames name the file and line; read those.
+- **The interface that let it happen** takes no temporary now: `TerrainTileSet::build` has a
+  deleted overload for an rvalue descriptor
+  ([renderer](../subsystems/renderer.md#ground-to-the-horizon)), so the
+  test's old line is an error ("call to deleted member function 'build'", shown by compiling it)
+  and not a read of a dead object. Verified by building every caller in `linux-clang-debug`: the
+  renderer, its tests and `doc_scene`'s tests.
