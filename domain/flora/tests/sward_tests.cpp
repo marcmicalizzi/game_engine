@@ -27,7 +27,7 @@ constexpr double k_card_share = 0.10;
 // which no wrap could mend: 0.96 at the first edge and 0.91 at the last, where the crown lattice's
 // last row held 34 crowns of 37. Since G263 it holds 37 (grass-sward.md, "Every row of a sod holds
 // its share (G263)"); the band is as it was set, and the case prints the edges it now reads.
-// G263_FILL: the two row edges after, here and on the page.
+// G263_FILL: the two row edges this case reads after; the reading over eight patches is the page's.
 constexpr double k_seam_band = 0.10;
 constexpr double k_seam_step = 1.15;
 // The cooked colour's luma, whose floor under the leaves keeps its edge band near the middle's even

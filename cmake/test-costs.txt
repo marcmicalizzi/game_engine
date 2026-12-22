@@ -68,7 +68,7 @@ flora skirt_tests.cpp 7  # b98-msvc-debug
 flora shrub_growth_tests.cpp 6  # b98-msvc-debug
 flora alpine_tests.cpp 3  # b98-msvc-debug
 flora regeneration_tests.cpp 3  # b98-msvc-debug
-flora sward_crowns_tests.cpp 3  # b98-msvc-debug
+flora sward_crowns_tests.cpp 20  # b98-msvc-debug 3, and G263's estimate of 17 more (eight CPU cases: 20 solves, 16 of them baked at 256 pixels), to measure
 flora axis_taper_tests.cpp 2  # b98-msvc-debug
 flora roots_tests.cpp 2  # b98-msvc-debug
 flora sward_exclusion_tests.cpp 1  # b98-msvc-debug

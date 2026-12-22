@@ -883,6 +883,97 @@ TEST_CASE("sward crowns: the solve stands a sod's leaves at its crowns (G263)") 
   CHECK(astray == 0);
 }
 
+TEST_CASE("sward crowns: what a dense sod draws at every rung, its class and its half (G263)") {
+  // The meadow's two dense recipes with one coarse blade a crown in each bake group it reaches: the
+  // near leaves are a function of the leaf count, the coarse blades of where the crowns stand, so
+  // moving crowns moves those by a few. The figures are printed for the page and none is pinned;
+  // what is held is what the solve's own rule makes certain: an uncut sliver is one triangle, a
+  // coarse blade is drawn by a near leaf of its own, and the report counts every rung.
+  for (const char* file : {"tall-sod-crown.flora.json", "short-sod-habit.flora.json"})
+    for (const f32 density : {1.0f, .5f}) {
+      INFO(file << " at " << density);
+      flora::Sward p = recipe(file);
+      p.density = density;
+      p.fit_lods = false;  // the fit moves widths and a cutoff, no count
+      assets::MeshData mesh;
+      flora::TreeLevels levels;
+      flora::TreeReport report;
+      std::string error;
+      REQUIRE_MESSAGE(flora::solve_sward(p, mesh, &report, &error, nullptr, &levels), error);
+      REQUIRE(levels.levels.size() == 2);
+      const u32 leaves = levels.leaf_index_end / 3;
+      const u32 coarse = static_cast<u32>(levels.levels[0].indices.size() / 3);
+      const u32 cards = static_cast<u32>(levels.levels[1].indices.size() / 3);
+      MESSAGE("triangles a patch, " << file << " at " << density << ": near " << leaves
+                                    << ", coarse " << coarse << ", cards " << cards
+                                    << ", all rungs " << report.triangles);
+      CHECK(leaves == report.sprays);
+      CHECK(coarse > 0);
+      CHECK(coarse <= leaves);
+      CHECK(report.triangles == leaves + coarse + cards);
+    }
+}
+
+TEST_CASE("sward ground: a dense sod's four edges over its middle, over eight patches (G263)") {
+  // What the patch's ground image shows of its end rows: the drawn leaves' cover from above in the
+  // four texels along each side over the middle's, on two seeds and four variants, the mean and the
+  // spread between the patches. One patch's band is four texels deep and its figure is that patch's
+  // draw as much as its layout's; and the image wraps, so each side's band also holds the leaves
+  // that overhang the opposite one. A reading for the page: no bound on it could be derived, so
+  // none is set here. What the end rows hold in crowns, the four sides' case above holds exactly.
+  constexpr u32 k_seeds = 2, k_variants = 4, k_patches = k_seeds * k_variants;
+  constexpr u32 k_pixels = 256, k_band = 4, k_inset = 32;
+  for (const f32 density : {1.0f, .5f}) {
+    f64 sum[4]{}, squares[4]{};
+    for (u32 seed = 0; seed < k_seeds; ++seed)
+      for (u32 variant = 0; variant < k_variants; ++variant) {
+        flora::Sward p = dense_sod(density);
+        p.seed = 13703 + seed;  // the first is the ground image's own case's (sward_tests.cpp)
+        p.variant = variant;
+        p.triangle_budget = 22000;
+        p.fit_lods = false;
+        assets::MeshData mesh;
+        flora::TreeLevels levels;
+        std::string error;
+        REQUIRE_MESSAGE(flora::solve_sward(p, mesh, nullptr, &error, nullptr, &levels), error);
+        flora::BakedAtlas top;
+        flora::bake_sward_ground(mesh, levels, p.cell_m, k_pixels, top);
+        REQUIRE(top.colour.size() == static_cast<usize>(k_pixels) * k_pixels * 4);
+        const auto cover = [&](u32 x, u32 y) {
+          return static_cast<f64>(top.colour[(static_cast<usize>(y) * k_pixels + x) * 4 + 3]);
+        };
+        // Sides 0 and 1 are the first and last columns, 2 and 3 the first and last rows.
+        f64 side[4]{}, middle[2]{};
+        for (u32 along = 0; along < k_pixels; ++along) {
+          for (u32 k = 0; k < k_band; ++k) {
+            side[0] += cover(k, along);
+            side[1] += cover(k_pixels - 1 - k, along);
+            side[2] += cover(along, k);
+            side[3] += cover(along, k_pixels - 1 - k);
+          }
+          for (u32 k = k_inset; k < k_pixels - k_inset; ++k) {
+            middle[0] += cover(k, along);
+            middle[1] += cover(along, k);
+          }
+        }
+        for (u32 i = 0; i < 4; ++i) {
+          REQUIRE(middle[i / 2] > 0);
+          const f64 share = side[i] / k_band / (middle[i / 2] / (k_pixels - 2 * k_inset));
+          sum[i] += share;
+          squares[i] += share * share;
+        }
+      }
+    const char* names[4] = {"first column", "last column", "first row", "last row"};
+    for (u32 i = 0; i < 4; ++i) {
+      const f64 mean = sum[i] / k_patches;
+      const f64 variance = std::max(0.0, squares[i] / k_patches - mean * mean);
+      MESSAGE("edge over middle at " << density << ", " << names[i] << ": mean " << mean
+                                     << ", spread between patches "
+                                     << std::sqrt(variance * k_patches / (k_patches - 1)));
+    }
+  }
+}
+
 TEST_CASE("sward crowns: a sod's crowns and a tussock's are each their own call's (G263)") {
   Vector<flora::SwardCrown> at;
   std::string error;

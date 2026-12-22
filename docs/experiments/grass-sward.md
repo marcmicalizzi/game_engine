@@ -1136,8 +1136,8 @@ batch 85's differs in 6.2 %. So the scene to walk is the one already cooked, on 
 ### Every row of a sod holds its share (G263)
 
 Written 2026-12-22; not compiled or run. Every figure in this section is worked from the solve's own
-counts, none is a reading of a picture; the two row edges of the ground image after are owed
-(G263_FILL).
+counts, none is a reading of a picture; the ground image's two row edges and the triangles a patch,
+before and after, are owed (G263_FILL).
 
 **The fault is wider than the dense class.** The solve laid a sod's C crowns row by row on the least
 `side` whose square holds them, each crown anywhere in its own box, and the last row took what was
@@ -1186,8 +1186,14 @@ of exp(i k z), which is 1 for crowns thrown at random, C for crowns in line.
 | 43 | 0.78 | 0.02 |
 | 32 | 0.46 | 0.09 |
 
-For any count it is under 0.53 R² / C, about half of what random crowns read, so the remainder stays
-under the noise of the crowns' own draws.
+For any count it is at most R² / (π² C), which is never over 0.14: a seventh of what random crowns
+read, so the remainder stays under the noise of the crowns' own draws. The sum over the crowns at m
+cycles a cell is Σ n(r) exp(2πi m r / R) times the box's own sin(y) / y, y = π m / R. The counts n(r)
+are C / R less the steps of a sawtooth of g = gcd(C, R) periods; summed by parts, the sawtooth's
+Fourier terms give |Σ| ≤ g sin(y) / sin(π g / R), with g dividing m, and nothing where it does not.
+For y up to π / 2, g / sin(π g / R) ≤ m / sin(y), so the product is at most m sin(y) / y =
+(R / π) sin(y) ≤ R / π; past it the counts' sum mirrors and the box's factor only falls. Squared over
+C that is the bound, and R² / C is at most 4 / 3 (three crowns).
 
 **What a real sward does.** A dense sod's shoots are not evenly spaced: tillers of clonal grasses
 aggregate at very fine scales, spacer length foremost setting how much (Pottier and Evette 2011,
@@ -1197,20 +1203,35 @@ gathered by `clumpiness`, 5,462 tillers a square metre in the dense class beside
 measured for ryegrass above. Nothing read supports a thin line a metre apart, which is all this mend
 removes. No source was found that maps a mown or grazed turf's shoots in plan.
 
-**What the ground image should read.** The last row gains 3 crowns on 34, so its strip's 0.91 should
-come near the first's 0.96. It should not be expected to reach 1: the first row was already full and
-read 0.96. One candidate for the rest is the solve's own rule that moves a crown whose roots overhang
-the cell back inside, which thins the outermost strip on all four sides alike; that is not measured,
-and the columns' edges, under the same rule, read 0.997. Those figures are of 2026-12-05,
-before the floor of 5 mm drew that recipe with half the leaves at twice the width, so the image is
-read again before the mend as well as after.
+**What the ground image is read for.** Its two row edges, before the mend and after, on the same
+recipe at the floor of 5 mm it draws at now, over two seeds and four variants each, with the spread
+between them (`sward ground: a dense sod's four edges over its middle, over eight patches (G263)`
+prints them; G263_FILL). No figure is expected here before that reading. The 0.96 and 0.91 above are
+one patch's, of 2026-12-05, when the recipe drew twice the leaves at half the width, and each is a
+band four texels deep. Nor is either edge one row's alone: the image wraps, so the last row's
+overhanging leaves are drawn in at the first edge and the first row's at the last, and a thin last
+row thinned both. That the end rows carry the field's share of crowns is not read from the image: the
+four sides' case holds it exactly.
 
-**Cases** (`sward_crowns_tests.cpp`), on the crowns the solve itself lays, which `sward_sod_crowns`
-gives: `sward crowns: every row of a sod holds its share, whatever the count (G263)` (every count from
-2 to 256, 1,332 to 1,406 and 32,768); the table above row by row; the four sides of 64 patches against
-the field's density; no line at either pitch; and the solve's leaves standing at those crowns to the
-bit. `k_sward_version` is 12, so every cooked sward cooks again. One pinned value moves, the short
-sod's at a quarter density in `sward_forms_tests.cpp` (22 crowns).
+**The triangles a patch** (`sward crowns: what a dense sod draws at every rung, its class and its half
+(G263)` prints them, all rungs, with the near leaves and the coarse blades apart; G263_FILL):
+
+| Recipe | Class | Before | After |
+|---|---|---|---|
+| `tall-sod-crown` | 1 | owed | owed |
+| | 0.5 | owed | owed |
+| `short-sod-habit` | 1 | owed | owed |
+| | 0.5 | owed | owed |
+
+**Cases** (`sward_crowns_tests.cpp`, G299's file), on the crowns the solve itself lays, which
+`sward_sod_crowns` gives: `sward crowns: every row of a sod holds its share, whatever the count
+(G263)` (every count from 2 to 256, 1,332 to 1,406 and 32,768); the first table above row by row (the
+second is arithmetic and no case holds it); the four sides of 64 patches against the field's density;
+no line at either pitch; and the solve's leaves standing at those crowns to the
+bit. `k_sward_version` is 12, so every cooked sward is out of date: a scene that names a recipe builds
+it again at its next load, and one that names cooked patches by path draws the old ones until they are
+cooked again (`tools/sward-cook.ps1`), since a container named outright is read as it is. One pinned
+value moves, the short sod's at a quarter density in `sward_forms_tests.cpp` (22 crowns).
 
 ### Not mended: classes that meet within a field
 
