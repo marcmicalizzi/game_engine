@@ -7,6 +7,7 @@
 #include <foundation/gpu_lock/device_hold.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
@@ -45,6 +46,21 @@ struct ProcessHold {
   // Parents: who holds it for this process.
   u64 parent_pid = 0;
 
+  // A holder that ends gives the card back (lock_file.h, T387). `mark` is this process's own: made
+  // before its first try at the lock, named in the lock it writes, let go at its release or when
+  // an ask ends without the lock. `parent_mark` is the parent's, joined while the mode is Parents,
+  // so that it stays held for as long as this process uses the card on a hold that may outlive
+  // the parent. Two handles and not one, so that a try at taking the lock over never lets go of
+  // the parent's mark before the try has succeeded. Both empty when config.alive is off.
+  detail::MarkHandle mark;
+  detail::MarkHandle parent_mark;
+  // This ask's try at making the mark failed (a file system that keeps no sharing modes): not made
+  // again at every look of a wait that may last half an hour.
+  bool mark_refused = false;
+  // The hold's `alive`, for release_for_exit to read without the mutex: with it off that call is
+  // nothing, and the lock is left for its lease as it always was.
+  std::atomic<bool> releases_for_exit{false};
+
   std::thread keeper;
   bool keeper_running = false;
   bool stop = false;
@@ -76,6 +92,12 @@ std::string holder_text(const State& seen) {
   if (!seen.readable) return "a lock file that is being written";
   return "'" + seen.owner + "' (pid " + std::to_string(seen.pid) + "): " + seen.purpose +
          " (until " + seen.expires + ")";
+}
+
+// The same words for the lock a judgement was made on, which a second read may no longer find.
+std::string holder_text(const detail::ParsedLock& lock) {
+  return "'" + lock.owner + "' (pid " + std::to_string(lock.pid) + "): " + lock.purpose +
+         " (until " + lock.expires + ")";
 }
 
 // The protocol's own announcement (GPU-LOCK.md rule 2: say who holds it and why you wait), on
@@ -112,11 +134,18 @@ void log_event(const HoldConfig& config, const std::string& lock_path, const cha
 
 std::string body_of(const ProcessHold& h) {
   return detail::lock_body(h.config.self.owner, h.config.purpose, h.config.self.pid, h.started,
-                           h.expires_s, h.config.self.host);
+                           h.expires_s, h.config.self.host,
+                           h.mark.made() ? &h.mark.mark() : nullptr);
 }
 
 // Tries once to write the lock in this process's name. Caller holds the mutex.
 detail::CreateResult try_take(ProcessHold& h, i64 now_s) {
+  // The mark before the lock, so that no lock is ever seen naming a mark its writer does not hold
+  // yet. Made once for an ask and kept across its tries; whoever ends the ask without the lock
+  // lets it go (DeviceHold::acquire, the give-up, the keeper).
+  if (h.config.alive && !h.mark.made() && !h.mark_refused) {
+    h.mark_refused = !h.mark.make(h.path, h.config.self.pid);
+  }
   h.started = format_iso8601_utc(now_s);
   h.expires_s = now_s + std::max<i64>(h.config.lease_s, 1);
   const detail::CreateResult result = detail::create_exclusive(h.path, body_of(h));
@@ -135,6 +164,26 @@ bool still_ours(const ProcessHold& h) {
   const detail::ParsedLock lock = detail::parse_lock(text);
   return lock.readable && lock.owner == h.config.self.owner && lock.pid == h.config.self.pid &&
          lock.started == h.started;
+}
+
+// Parents: joins the mark the parent's lock names, if it names one and this process has not
+// joined that one already. A parent that dies while this process still has a device then leaves a
+// mark somebody holds, so no waiter calls the hold ended while the card is in use under it: the
+// lease decides, as it did before there were marks. Looked at again at every wake of the keeper:
+// a join can fail, and a parent that let its lock go and took it again names a new mark (until
+// the next wake this process holds the old one only; gpu_lock.md, "A holder that ends gives the
+// card back", says what that leaves open).
+// A lock that cannot be read, or is not the parent's, changes nothing here: what is held stays
+// held until the hold ends or the lock is taken over. Caller holds the mutex.
+void join_parent(ProcessHold& h) {
+  if (!h.config.alive) return;
+  std::string text;
+  bool exists = false;
+  if (!detail::read_text(h.path, text, exists)) return;
+  const detail::ParsedLock lock = detail::parse_lock(text);
+  if (!lock.readable || lock.pid != h.parent_pid || lock.owner != h.config.self.owner) return;
+  if (h.parent_mark.joined() && h.parent_mark.mark().name == lock.alive) return;
+  (void)h.parent_mark.join(h.path, lock);
 }
 
 // Keeps a Taken lease alive, or watches a parent's hold and takes over when it goes. Runs with
@@ -159,6 +208,15 @@ void keeper_main() {
         }
         continue;
       }
+      // The mark this hold's lock names, asked about as a waiter asks: closed by a bug elsewhere in
+      // this process, it would say that this process is gone. Its name goes at once, and the body
+      // written next names none, so from here the lease alone speaks for this hold.
+      if (h.mark.made() && !h.mark.still_held()) {
+        h.mark.abandon();
+        say(h.config,
+            "the mark this process kept open beside its GPU lock was closed by something "
+            "else; the lock names none from here on, and its lease decides");
+      }
       h.expires_s = now_s + std::max<i64>(h.config.lease_s, 1);
       if (detail::replace_atomically(h.path, body_of(h))) detail::update_signal_expiry(h.expires_s);
       continue;
@@ -167,7 +225,8 @@ void keeper_main() {
     const State seen = read(h.path, h.config.self, now_s);
     if (seen.present && seen.readable && seen.pid == h.parent_pid &&
         seen.owner == h.config.self.owner && !seen.expired) {
-      continue;  // the parent still holds it for us
+      join_parent(h);  // a join that failed at the start is tried again
+      continue;        // the parent still holds it for us
     }
     // The parent's hold is gone while this process still has a device: it died (its lease ran
     // out) or it released first. Take the lock in this process's own name if nobody else has it.
@@ -176,13 +235,18 @@ void keeper_main() {
     const bool got = detail::read_text(h.path, text, exists);
     if (exists && got && seen.expired && seen.owner != "marc")
       (void)detail::break_stale(h.path, text);
+    h.mark_refused = false;
     if (try_take(h, now_s) == detail::CreateResult::Created) {
       say(h.config, "took the GPU lock over from pid " + std::to_string(h.parent_pid) +
                         ", which held it for this process and let it go while this process "
                         "still has a GPU device");
       h.parent_pid = 0;
+      h.parent_mark.release();  // this process's own lock, and its own mark, stand now
       continue;
     }
+    // Not taken: the mark made for the try names nothing; made again at the next try. The
+    // parent's stays joined — this can be one unreadable look at a lock a live parent still holds.
+    h.mark.release();
     if (!warned) {
       const State now_seen = read(h.path, h.config.self, now_s);
       say(h.config, "the GPU lock pid " + std::to_string(h.parent_pid) +
@@ -213,6 +277,11 @@ void end_hold(ProcessHold& h, std::unique_lock<std::mutex>& guard) {
   }
   if (h.mode == HoldMode::Taken) {
     detail::disarm_signal_release();
+    // The mark before the lock: its name is removed while this process still holds it, so a
+    // waiter that read the lock a moment ago finds no mark and concludes nothing. Lock first, and
+    // the same waiter could find the mark at its name with nobody holding it — a release read as
+    // a death — and move aside whatever lock stands at the path by then.
+    h.mark.release();
     if (still_ours(h)) (void)detail::remove_file(h.path);
     const i64 held_ms = wall_ms() - h.taken_ms;
     h.held_total_ms += std::max<i64>(held_ms, 0);
@@ -222,13 +291,15 @@ void end_hold(ProcessHold& h, std::unique_lock<std::mutex>& guard) {
     detail::set_environment(k_env_holder, h.previous_holder);
     h.set_holder_env = false;
   }
+  h.mark.release();         // one made for a take-over that did not happen
+  h.parent_mark.release();  // the parent's: this process is off the card
   h.mode = HoldMode::Off;
   h.parent_pid = 0;
   h.waited_ms = 0;
 }
 
-void release_at_exit() {
-  ProcessHold& h = process_hold();
+// Lets the lock go for a process that is ending, whatever devices are still open.
+void release_now(ProcessHold& h) noexcept {
   // Bounded: a thread that is still waiting for the lock with the mutex held while the process
   // exits must not hang the exit. The lease lets the lock go if this gives up.
   std::unique_lock<std::mutex> guard(h.mutex, std::try_to_lock);
@@ -243,6 +314,9 @@ void release_at_exit() {
   end_hold(h, guard);
 }
 
+// What lets the lock go when the process ends normally with a device still open.
+void release_at_exit() { release_now(process_hold()); }
+
 // The first device's acquisition: take the lock, find it held for this process, or wait.
 // Caller holds the mutex; the wait sleeps with it held, which only delays another thread's
 // first device, and that one would have waited for the lock anyway.
@@ -250,6 +324,8 @@ HoldMode establish(ProcessHold& h, const HoldConfig& config) {
   h.config = config;
   if (h.config.purpose.empty()) h.config.purpose = default_purpose();
   h.path = h.config.path.empty() ? default_path() : h.config.path;
+  h.mark_refused = false;
+  h.releases_for_exit.store(h.config.alive);
   if (!h.exit_handler) {
     std::atexit(release_at_exit);
     h.exit_handler = true;
@@ -275,6 +351,7 @@ HoldMode establish(ProcessHold& h, const HoldConfig& config) {
     if (seen.mine && !seen.expired) {
       h.parent_pid = seen.pid;
       h.mode = HoldMode::Parents;
+      join_parent(h);
       start_keeper(h);
       return HoldMode::Parents;
     }
@@ -331,16 +408,33 @@ HoldMode establish(ProcessHold& h, const HoldConfig& config) {
     if (!exists && head) continue;  // released between the attempt and the look
     const State seen = read(h.path, h.config.self, now_s);
     if (const HoldMode found = held_for_us(seen); found != HoldMode::Off) return found;
-    // Only the head of the line breaks: the lock it frees is the head's to take.
-    if (head && got && seen.expired && seen.owner != "marc") {
-      say(h.config, "breaking an expired GPU lock held by " + holder_text(seen));
-      if (detail::break_stale(h.path, text)) continue;
+    // Only the head of the line breaks: the lock it frees is the head's to take. Two reasons to:
+    // the lease ran out, as always; or the holder's process is gone (T387) — judged from the very
+    // bytes the break will compare (`text`, not the second read behind `seen`), so a lock that
+    // changed hands in between is put back by the verified break, as it is for an expired one.
+    // `Unknown` is not a reason: where the waiter cannot be sure, the lease decides.
+    if (head && got) {
+      const detail::ParsedLock named = detail::parse_lock(text);
+      const bool ended = h.config.alive && !seen.expired &&
+                         detail::judge_holder(h.path, named, h.config.self) == HolderLife::Ended;
+      if ((seen.expired || ended) && seen.owner != "marc" && named.owner != "marc") {
+        say(h.config, (ended ? "breaking the GPU lock of a holder whose process has ended, "
+                             : "breaking an expired GPU lock held by ") +
+                          (ended ? holder_text(named) : holder_text(seen)));
+        if (detail::break_stale(h.path, text)) {
+          // The mark the broken lock named, if nobody holds it (a stalled holder's, or one a
+          // child still holds, stays). Not with `alive` off: that is the lock as it was.
+          if (h.config.alive) detail::remove_mark_of(h.path, named);
+          continue;
+        }
+      }
     }
 
     const std::string where = detail::describe_place(place, wall_ms());
     if (deadline_s == 0) deadline_s = now_s + k_default_wait_s;
     if (now_s >= deadline_s) {
       ticket.leave();
+      h.mark.release();  // made for the tries; this ask ends without the lock
       h.waited_ms = wall_ms() - began_ms;
       log_event(h.config, h.path, "gave_up", 0, h.waited_ms, "", &seen);
       say(h.config, "gave up waiting for the GPU lock after " + std::to_string(h.waited_ms / 1000) +
@@ -419,6 +513,7 @@ HoldConfig hold_config_from_environment() {
   }
   config.wait_until_unix_s = digits ? value : 0;
   config.deadline_moves_with_holds = true;
+  config.alive = detail::environment(k_env_alive) == "1";
   return config;
 }
 
@@ -447,6 +542,9 @@ HoldMode DeviceHold::acquire(const HoldConfig& config) {
     return h.mode;
   }
   const HoldMode mode = establish(h, config);
+  // A mark made for a try that did not end with this process's own lock names nothing: let go.
+  // (Parents made none, or made one for a try before it found the parent's hold.)
+  if (mode != HoldMode::Taken) h.mark.release();
   if (mode == HoldMode::GaveUp) {
     h.mode = HoldMode::Off;
     return mode;
@@ -466,6 +564,17 @@ void DeviceHold::release() noexcept {
   if (h.devices == 0) return;  // released at exit already
   if (--h.devices > 0) return;
   end_hold(h, guard);
+}
+
+void release_for_exit() noexcept {
+  ProcessHold& h = process_hold();
+  if (h.releases_for_exit.load()) release_now(h);
+}
+
+bool detail::stray_close_of_the_holds_mark_for_test(bool past_the_protection) noexcept {
+  ProcessHold& h = process_hold();
+  std::lock_guard<std::mutex> guard(h.mutex);
+  return h.mark.stray_close_for_test(past_the_protection);
 }
 
 void note_device_open() {

@@ -17,8 +17,10 @@
 # (window_input.cpp) for something to fly (fly_camera.cpp), and the first to step the time-lapse's
 # rates on keys (time_controls.cpp): `input` for the bindings, the tick state and the log,
 # `tunables` for the camera's speeds and tick rate.
+# `gpu_lock` by name since roadmap T387: the two ends that run no exit handler (a lost device's
+# `_Exit`, the fault hook) let the GPU lock go themselves (session_records.cpp).
 set(_view_deps base containers hash math time jobs log platform window image io gfx renderer json
-               schema schemas bench input tunables)
+               schema schemas bench input tunables gpu_lock)
 if(TARGET engine::animation)
   # The glue itself is animation.cpp (animation.h): which meshes are clip sources, which instances
   # play, the world on the session's tick, the summary's hashes; compiled only with the capability.

@@ -59,6 +59,10 @@ inline constexpr const char* k_env_wait_until = "ENGINE_GPU_LOCK_WAIT_UNTIL";
 inline constexpr const char* k_env_holder = "ENGINE_GPU_LOCK_HOLDER";
 // A file to append one JSON line to per hold and per give-up: how the suite's holds are measured.
 inline constexpr const char* k_env_log = "ENGINE_GPU_LOCK_LOG";
+// "1" turns the mark on for a process tree (gpu_lock.h, "a holder that ends"; roadmap T387), where
+// the device hold itself is on: its holds name a mark and its waits judge a holder that ended.
+// Anything else, and unset, is the lock as it was: the same files, the same waits.
+inline constexpr const char* k_env_alive = "ENGINE_GPU_LOCK_ALIVE";
 
 // The lease a device hold writes, and how often its keeper refreshes it: a crash blocks the GPU
 // for two minutes at most, and three refreshes can be missed before the lease runs out.
@@ -87,6 +91,11 @@ struct HoldConfig {
   // is for waiting, and a test whose own work on the card outlasts it still has its queue. On in
   // hold_config_from_environment; off by default, so a caller's deadline is the one it gave.
   bool deadline_moves_with_holds = false;
+  // A holder that ends gives the card back (T387): this process's hold keeps a mark open and
+  // names it in its lock, a child joins its parent's, and a wait at the head of the line breaks
+  // the lock of a holder whose mark says its process is gone without waiting out the lease. Off
+  // unless asked for: hold_config_from_environment turns it on for ENGINE_GPU_LOCK_ALIVE=1.
+  bool alive = false;
   std::string log_path;         // empty: no hold log
   std::FILE* out = stderr;      // the waiting, taking-over and giving-up lines; null: silent
   bool exit_on_give_up = true;  // false only for tests of the give-up itself
@@ -140,6 +149,18 @@ struct HoldStatus {
   u64 parent_pid = 0;  // Parents: who holds it for this process
 };
 HoldStatus hold_status();
+
+// **A process about to end without running its exit handlers lets the lock go first** (roadmap
+// T387; gpu_lock.md, "Which ends let the lock go"). `std::_Exit`, and a fault's hook that the
+// platform follows with the end of the process, run no `atexit` handler, so the hold's own
+// release at exit never happens and the lock was left for a lease. A host calls this as the last
+// thing before such an end, from an ordinary thread and only when nothing of the process will use
+// the card again: it stops the keeper and deletes the lock if this process wrote it, exactly as
+// the release at exit does, and devices still open are counted out. It waits at most two seconds
+// for the hold's own mutex and gives up silently, so it cannot hold an exit; it must not be called
+// from a signal handler or an exception filter. Does nothing when the process holds nothing, and
+// nothing for a hold whose `alive` is off: that lock is left for its lease, as it always was.
+void release_for_exit() noexcept;
 
 // **A test's label against its devices** (roadmap T170; docs/ci/what-to-run.md, "Tests that open
 // no device"). CTest's label `gpu` puts a test in a GPU chain, behind every other GPU test of the

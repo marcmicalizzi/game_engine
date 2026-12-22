@@ -94,3 +94,4 @@ Accepting a proposed ADR is the owner's. Each proposed ADR has an acceptance row
 | [0086](0086-the-film-push-on-a-falling-bed-capped-at-a-cell.md) | The film's push on a falling bed is the engine's own mend, capped at one cell's width, and the hollow's outflow is held to fifty account bounds | Proposed |
 | [0087](0087-a-scenes-pipelines-are-made-before-its-first-frame.md) | A scene's pipelines are a function of what it declares: its own made before its first frame, a streamed world's arriving and leaving with its regions, and none ever made on the frame's thread | Accepted |
 | [0088](0088-a-part-is-addressed-by-its-node-name.md) | A part of a placed mesh is addressed by its node's name, and changed by a record of its own | Accepted |
+| [0089](0089-a-dead-holder-is-known-by-a-mark-the-system-releases.md) | A device hold keeps a mark the system releases, and a dead holder's lock is broken at once | Proposed |

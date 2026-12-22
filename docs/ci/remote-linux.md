@@ -5,7 +5,7 @@ desktop. It is the third Linux path here and the only one that is a *machine*:
 
 | | Where | What it answers |
 |---|---|---|
-| `.github/workflows/ci.yml` | GitHub's hosted runners | the reference answer, when GitHub answers |
+| [`.github/workflows/ci.yml`](hosted-ci.md) | GitHub's hosted runners | does a fresh checkout build and pass with no GPU, on machines nobody here set up |
 | [`tools/linux-build.ps1`](local-linux.md) | a container on this desktop | does it compile under Clang 18 and GCC 13, in minutes |
 | **`tools/remote-build.ps1`** | the headless GPU server, over SSH | does it *run* — on a named CPU, a real kernel, that distribution's own compilers, and (since 2026-09-23) a Pascal GPU, the baseline tier |
 

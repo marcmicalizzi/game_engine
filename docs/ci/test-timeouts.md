@@ -163,8 +163,14 @@ its `TIMEOUT` of work plus queue, 2,400 s, but not inside the 600 s of work the 
 the part that holds the new file compiles one traced water module more than before, about the 86 s of
 the table's third row by that measure (not yet timed), and its other two renderers' full form with the
 bounce on if nothing earlier in the part drew it. Its row in `cmake/test-costs.txt` is an estimate of
-its warm cost until a device has run it. A new file also deals the three parts again: which part holds
+its warm cost until a device has run it. A new file also deals the parts again: which part holds
 it, and what stands beside it cold, is read from the configure as below.
+
+**The table holds a cold figure after a night that changes the water's shaders** (T386, 2026-12-21):
+the merge's gate then meets the pipelines cold itself, and its rows, 324 s for this file and 453 s
+for `reflect_scene_tests.cpp`, are what the suite's four parts are dealt by until a warm gate writes
+them again ([the water suite in four parts](parts-and-the-line.md#the-water-suite-in-four-parts-t386)).
+The parts named above are the three of 2026-12-09.
 
 **When the long form runs.** A change to the water reflection's shortcut (`renderer.water.reflect_lite`,
 `gfx::k_resolve_diagnose_water_reflect_lite`, `shade_hit`'s `lite` in `domain/gfx/shaders/hit_shade.slang`, which `water_reflect.slang` computes from the word) or to
