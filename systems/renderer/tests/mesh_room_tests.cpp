@@ -718,12 +718,14 @@ RenderSettings traced_by(RasterMode raster) {
 }
 
 // How many passes named "cache forget" the recordings since the last reset held, and whether each
-// stood before that recording's terrain upload where it had one.
+// stood before that recording's terrain upload where it had one; and every other pass's name, in
+// order, a line each.
 struct ForgetSeen {
   u32 recordings = 0;
   u32 forgets = 0;
   u32 uploads = 0;
   u32 late = 0;
+  std::string rest;
 };
 
 bool see_forgets(const FramePassContext& context, void* user, std::string*) {
@@ -732,12 +734,15 @@ bool see_forgets(const FramePassContext& context, void* user, std::string*) {
   bool uploaded = false;
   for (u32 p = 0; p < context.graph->pass_count(); ++p) {
     const std::string name = context.graph->pass_name(p);
+    if (name == "cache forget") {
+      ++seen.forgets;
+      seen.late += uploaded ? 1u : 0u;
+      continue;
+    }
+    seen.rest += name + "\n";
     if (name == "terrain upload") {
       uploaded = true;
       ++seen.uploads;
-    } else if (name == "cache forget") {
-      ++seen.forgets;
-      seen.late += uploaded ? 1u : 0u;
     }
   }
   return true;
@@ -746,9 +751,11 @@ bool see_forgets(const FramePassContext& context, void* user, std::string*) {
 }  // namespace
 
 // The switch: off, the cache is the load's — its table of bases a word a mesh of the load, its keys
-// four a cluster of them — and no frame records the pass, a tile's coming and going included; on,
-// both hold the room too, and the pass is recorded once after each and on no other frame, before
-// the upload that brings the next mesh's clusters.
+// four a cluster of them, its slots both forms of each and the inactive one — there is no object
+// of a tile's keys, and no frame records the pass, a tile's coming and going included; on, all
+// three hold the room too, and the pass is recorded once after each and on no other frame, before
+// the upload that brings the next mesh's clusters. Every other pass of every frame is the same one
+// in the same order, off and on.
 TEST_CASE("mesh room: the cluster cache holds a tile's keys only under its switch") {
   Gpu gpu;
   if (!gpu.ok) {
@@ -763,8 +770,11 @@ TEST_CASE("mesh room: the cluster cache holds a tile's keys only under its switc
   const Tuned cache("renderer.rt.cache", "true");
   const u32 one[1] = {0};
   u32 load_slots = 0;
+  Vector<std::string> passes_off;  // a frame's passes, in the order the frames are drawn below
+  Vector<std::string> passes_on;
   for (const bool on : {false, true}) {
     CAPTURE(on);
+    Vector<std::string>& passes = on ? passes_on : passes_off;
     const Tuned tiles("renderer.rt.cache_tile_mib", on ? "16" : "0");
     Rig rig;
     REQUIRE_MESSAGE(
@@ -773,14 +783,15 @@ TEST_CASE("mesh room: the cluster cache holds a tile's keys only under its switc
     REQUIRE(rig.scene.rt_cache());
     const GpuScene::MeshRoom room = rig.scene.mesh_room();
     const GpuScene::RtCacheBuffers& buffers = rig.scene.rt_cache_buffers;
-    CHECK(rig.scene.rt_cache_tiles().on() == on);
+    CHECK((rig.scene.rt_cache_tiles() != nullptr) == on);
     const u64 meshes = on ? u64{room.first_mesh} + room.slots : u64{rig.data.parts.size()};
     const u64 clusters = u64{rig.scene.rt_cache_clusters()} + (on ? room.clusters : 0u);
     CHECK(buffers.bases.size == meshes * sizeof(u32));
     CHECK(buffers.keys.size == clusters * gfx::k_cluster_cache_forms * sizeof(u32));
     if (!on) {
       load_slots = rig.scene.rt_cache_slots();
-      CHECK(load_slots <= 2 * rig.scene.rt_cache_clusters() + 1);
+      CHECK(load_slots == 2 * rig.scene.rt_cache_clusters() + 1);  // under any ceiling: 256 MiB
+      CHECK(buffers.owners.size == u64{load_slots} * sizeof(u32));
     } else {
       CHECK(rig.scene.rt_cache_slots() > load_slots);
     }
@@ -795,6 +806,7 @@ TEST_CASE("mesh room: the cluster cache holds a tile's keys only under its switc
       REQUIRE_MESSAGE(rig.shoot(frame), rig.error);
       REQUIRE(seen.recordings != 0);
       CHECK(seen.late == 0);
+      passes.push_back(seen.rest);
       return seen.forgets;
     };
     const u32 changed = on ? 1u : 0u;
@@ -814,6 +826,12 @@ TEST_CASE("mesh room: the cluster cache holds a tile's keys only under its switc
     CHECK(forgets_in_a_frame() == changed);
     CHECK(forgets_in_a_frame() == 0);
     rig.renderer.remove_frame_pass(&see_forgets, &seen);
+  }
+  REQUIRE(passes_off.size() == passes_on.size());
+  for (u32 frame = 0; frame < passes_off.size(); ++frame) {
+    CAPTURE(frame);
+    CHECK(!passes_off[frame].empty());
+    CHECK(passes_off[frame] == passes_on[frame]);
   }
 }
 
@@ -846,7 +864,7 @@ TEST_CASE("mesh room: an admitted mesh in the cluster cache is the picture it wa
       REQUIRE_MESSAGE(kept.build(gpu.device, describe(tmp, false), traced_by(raster), true),
                       kept.error);
     }
-    REQUIRE(kept.scene.rt_cache_tiles().on());
+    REQUIRE(kept.scene.rt_cache_tiles() != nullptr);
     for (Rig* rig : {&built, &kept}) {
       for (u32 tile = 0; tile < k_tiles; ++tile)
         REQUIRE_MESSAGE(rig->admit(tile, tile), rig->error);
@@ -934,7 +952,7 @@ TEST_CASE("mesh room: a mesh in a retired mesh's run is drawn, not the one befor
       Rig rig;
       REQUIRE_MESSAGE(rig.build(gpu.device, describe(tmp, false), traced_by(raster), true),
                       rig.error);
-      REQUIRE(rig.scene.rt_cache_tiles().on());
+      REQUIRE(rig.scene.rt_cache_tiles() != nullptr);
       REQUIRE((rig.scene.rt_cache_small_slots() != 0) == (small_most != 0));
       const u32 slot = rig.scene.mesh_room().first_mesh;
       CapturedFrame frame;

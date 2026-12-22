@@ -590,6 +590,46 @@ std::string field_error(const ScenePipelineDesc& d, const ScenePipelineFacts& fa
 
 }  // namespace
 
+// R434: the cluster cache's keys for a tile's meshes add the two entries of clas_cache_forget.slang
+// to a chain with the cache and move no other pipeline; a scene without them names neither, and a
+// frame with no chain none whatever the fact says. Off any device.
+TEST_CASE("renderer: the cache's forget pipelines are described only with keys for tiles") {
+  ScenePipelineOptions options;
+  const auto described = [&options](const ScenePipelineFacts& facts, bool chain) {
+    ResolvedSettings resolved;
+    resolved.rt_chain = chain;
+    Vector<ScenePipeline> out;
+    for (const ScenePipelineDesc& d :
+         describe_scene_pipelines(facts, resolved, options, gfx::Format::R8G8B8A8Unorm)) {
+      const std::string error =
+          field_error(d, facts, resolved, options, gfx::Format::R8G8B8A8Unorm);
+      CHECK_MESSAGE(error.empty(), error);
+      out.push_back(scene_pipeline_of(d));
+    }
+    return out;
+  };
+  ScenePipelineFacts off;
+  off.rt_cache = true;
+  ScenePipelineFacts on = off;
+  on.rt_cache_tiles = true;
+  const Vector<ScenePipeline> without = described(off, true);
+  const Vector<ScenePipeline> with = described(on, true);
+  CHECK(count_of(without, "clas_cache_forget") == 0);
+  CHECK(count_of(with, "clas_cache_forget") == 2);
+  CHECK(count_of(described(on, false), "clas_cache_forget") == 0);
+  Vector<ScenePipeline> rest;
+  for (const ScenePipeline& p : with) {
+    if (p.shader != "clas_cache_forget") rest.push_back(p);
+  }
+  const bool same = rest == without;
+  CHECK(same);
+  // The hand-written list names the same two.
+  ResolvedSettings chain;
+  chain.rt_chain = true;
+  CHECK(count_of(scene_pipeline_list(on, chain, options), "clas_cache_forget") == 2);
+  CHECK(count_of(scene_pipeline_list(off, chain, options), "clas_cache_forget") == 0);
+}
+
 // R383: `create_pipelines` creates `describe_scene_pipelines`' list, and the list's names are the
 // hand-written list's (`scene_pipeline_list`) less the overlay's two, on every raster path and
 // every switch the creation reads — so the descriptions a worker could compile before the upload
@@ -761,46 +801,6 @@ TEST_CASE("renderer: the water's reflection pass is described only for a rendere
     CHECK(scene_pipeline_list(on, resolved, options).size() ==
           scene_pipeline_list(off, resolved, options).size() + passes);
   }
-}
-
-// R434: the cluster cache's keys for a tile's meshes add the two entries of clas_cache_forget.slang
-// to a chain with the cache and move no other pipeline; a scene without them names neither, and a
-// frame with no chain none whatever the fact says. Off any device.
-TEST_CASE("renderer: the cache's forget pipelines are described only with keys for tiles") {
-  ScenePipelineOptions options;
-  const auto described = [&options](const ScenePipelineFacts& facts, bool chain) {
-    ResolvedSettings resolved;
-    resolved.rt_chain = chain;
-    Vector<ScenePipeline> out;
-    for (const ScenePipelineDesc& d :
-         describe_scene_pipelines(facts, resolved, options, gfx::Format::R8G8B8A8Unorm)) {
-      const std::string error =
-          field_error(d, facts, resolved, options, gfx::Format::R8G8B8A8Unorm);
-      CHECK_MESSAGE(error.empty(), error);
-      out.push_back(scene_pipeline_of(d));
-    }
-    return out;
-  };
-  ScenePipelineFacts off;
-  off.rt_cache = true;
-  ScenePipelineFacts on = off;
-  on.rt_cache_tiles = true;
-  const Vector<ScenePipeline> without = described(off, true);
-  const Vector<ScenePipeline> with = described(on, true);
-  CHECK(count_of(without, "clas_cache_forget") == 0);
-  CHECK(count_of(with, "clas_cache_forget") == 2);
-  CHECK(count_of(described(on, false), "clas_cache_forget") == 0);
-  Vector<ScenePipeline> rest;
-  for (const ScenePipeline& p : with) {
-    if (p.shader != "clas_cache_forget") rest.push_back(p);
-  }
-  const bool same = rest == without;
-  CHECK(same);
-  // The hand-written list names the same two.
-  ResolvedSettings chain;
-  chain.rt_chain = true;
-  CHECK(count_of(scene_pipeline_list(on, chain, options), "clas_cache_forget") == 2);
-  CHECK(count_of(scene_pipeline_list(off, chain, options), "clas_cache_forget") == 0);
 }
 
 // R226: the switch adds its own pipelines and moves no other. With

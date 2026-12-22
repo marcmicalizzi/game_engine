@@ -3,8 +3,9 @@
 // **The resident cluster structure cache, for the meshes that arrive with a tile** (roadmap R434;
 // docs/subsystems/renderer.md, "A tile's mesh in the cache"): which keys such a mesh has, which of
 // them the next frame must empty, and how many instances name a mesh slot. No device, no buffer:
-// `GpuScene` owns one of these and the cache's buffers, and the frame's "cache forget" pass
-// (scene_renderer_cache_forget.cpp) does on the card what `hand` lists.
+// `GpuScene` owns the cache's buffers and, only where `renderer.rt.cache_tile_mib` gave it keys at
+// load, one of these (`GpuScene::rt_cache_tiles()`, null otherwise); the frame's "cache forget"
+// pass (scene_renderer_cache_forget.cpp) does on the card what `hand` lists.
 //
 // **The keys are the arena's, not the mesh's.** A mesh that arrives with a tile takes a run of the
 // mesh room's cluster arena (gpu_scene_meshes.cpp), so its keys are that run's place in the arena,
@@ -15,8 +16,11 @@
 // forgotten before the first frame that could read it: its keys emptied and their slots freed.
 //
 // **When.** Admissions and retirements happen between frames. The runs and the bases they change
-// are kept until a frame that records the cache's passes has been submitted: a frame without them
-// reads no key, and one that failed to record did nothing on the card.
+// are kept until a frame that records the cache's passes takes them: a frame without those passes
+// reads no key. A list handed to a recording is done unless the recording failed or the queue
+// refused it, which says so (`repeat`), so a frame that was accepted has nothing to call. Said of a
+// frame that had done it, or that took no list, `repeat` costs a rebuild of the keys it empties
+// again and never a wrong picture: they are emptied before any is read.
 
 #include <core/base/types.h>
 #include <core/containers/vector.h>
@@ -69,14 +73,15 @@ class RtCacheTiles {
   void forget_names() noexcept;  // before a recount
   u32 named(u32 mesh) const noexcept;
 
-  // What the frame being recorded must do, or null for nothing. The same list until `commit`, so
-  // a recording that failed is done again whole by the next; valid until the next admission.
+  // What the frame being recorded must do, or null for nothing; valid until the next call here.
+  // Once a recording: the next one is handed what came or went since, or after `repeat` this too.
   const Forgets* hand() noexcept;
-  // The recording that was handed the list has been submitted.
-  void commit() noexcept;
+  // The recording that was last handed a list failed or was refused: the next does it again whole.
+  void repeat() noexcept { handed_ = false; }
 
  private:
   bool slot_of(u32 mesh, u32& slot) const noexcept;
+  void settle() noexcept;  // drops a list a recording took and did not give back
   void forget_run(u32 first, u32 count) noexcept;
   void set_base(u32 slot, u32 base) noexcept;
 
@@ -87,6 +92,7 @@ class RtCacheTiles {
   Vector<u8> changed_;  // per slot: in `changes_`
   Vector<u32> changes_;
   Forgets forgets_;
+  bool handed_ = false;  // a recording took the list, and has not said it failed
 };
 
 }  // namespace engine::renderer

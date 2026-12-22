@@ -980,10 +980,7 @@ class GpuScene {
   u32 next_rt_cache_frame() noexcept { return ++rt_cache_frame_; }
   // Whether `instance`'s structures come from the cache: the records pass's `instance_cached`.
   bool rt_instance_cached(const gfx::InstanceDesc& instance) const noexcept;
-  // R434 (rt_cache_tiles.h): the keys for the meshes that arrive with a tile, off without
-  // `renderer.rt.cache_tile_mib`; a frame's "cache forget" pass does what its `hand` lists.
-  RtCacheTiles& rt_cache_tiles() noexcept { return rt_cache_tiles_; }
-  const RtCacheTiles& rt_cache_tiles() const noexcept { return rt_cache_tiles_; }
+  RtCacheTiles* rt_cache_tiles() const noexcept { return rt_cache_tiles_.get(); }  // R434, or null
   u32 rt_reference_capacity() const noexcept { return rt_reference_capacity_; }
   u32 rt_reference_limit() const noexcept { return rt_reference_limit_; }
   u64 rt_bytes_per_reference() const noexcept { return rt_bytes_per_reference_; }
@@ -2865,13 +2862,9 @@ class GpuScene {
   bool plan_rt_cache_classes(const gfx::ClusterSetLimits& limits, u64 large_bytes,
                              u64 ceiling_bytes, u64 slot_ceiling, u64& first_slots,
                              std::string* error);
-  // R434 (gpu_scene_rt_cache.cpp): the clusters of the mesh room that get keys after the load's, 0
-  // with the switch off; the room's meshes as they come and go; the tests of `rt_instance_cached`
-  // but the mesh's.
-  RtCacheTiles rt_cache_tiles_;
+  std::unique_ptr<RtCacheTiles> rt_cache_tiles_;  // R434 (gpu_scene_rt_cache.cpp); null when off
   u64 plan_rt_cache_tiles(u64 load_clusters);
-  void admit_rt_cache_tile(u32 mesh) noexcept;
-  void retire_rt_cache_tile(u32 mesh) noexcept;
+  void step_rt_cache_tile(u32 mesh, bool came) noexcept;
   bool rt_instance_servable(const gfx::InstanceDesc& instance) const noexcept;
   u32 rt_cache_ceiling_mib_ = 0;  // rt_cache_ceiling_mib()
   RtBudgetSource rt_cache_ceiling_source_ = RtBudgetSource::Device;

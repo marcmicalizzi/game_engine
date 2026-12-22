@@ -9,6 +9,12 @@
 // imported behind the frame before's last use of them (the chain's import, renderer.md, "The
 // frames in flight share the chain"), as the eviction's writes are, and a slot freed here is built
 // again behind the same barrier an evicted one is.
+//
+// **What it writes**, on the one frame after a commit that changed a mesh the cache serves: of a
+// retired run every key that is not empty, at most four words a cluster; for each slot those keys
+// held, its owner's word and one step of the occupied count; and one word of the bases for each
+// mesh that came or went. It reads each key once, a thread a key. No cluster, no structure, no
+// slot's bytes.
 
 #include <core/base/assert.h>
 #include <domain/gfx/bindless.h>
@@ -40,9 +46,13 @@ void SceneRenderer::add_cache_forget_shader() {
                         shaders::k_clas_cache_forget_spirv_size);
 }
 
+void SceneRenderer::repeat_cache_forget() noexcept {
+  if (RtCacheTiles* const tiles = scene_->rt_cache_tiles()) tiles->repeat();
+}
+
 gfx::RgBuffer SceneRenderer::cache_forget(gfx::RgBuffer keys, gfx::RgBuffer owners,
                                           gfx::RgBuffer scratch) {
-  const RtCacheTiles::Forgets* forgets = scene_->rt_cache_tiles().hand();
+  const RtCacheTiles::Forgets* forgets = scene_->rt_cache_tiles()->hand();
   if (forgets == nullptr) return {};
   gfx::RenderGraph& graph = *graph_;
   const gfx::RgBuffer bases = graph.import_buffer(
@@ -58,7 +68,7 @@ gfx::RgBuffer SceneRenderer::cache_forget(gfx::RgBuffer keys, gfx::RgBuffer owne
         b.write(scratch, gfx::Access::ComputeReadWrite);
         b.write(bases, gfx::Access::ComputeWrite);
       },
-      // The list is the scene's and stands until the submission is accepted (`submit_recorded`).
+      // The list is the scene's and stands until the next frame or the next commit asks of it.
       [this, forgets](gfx::CommandList cb, gfx::RenderGraph&) {
         const GpuScene::RtCacheBuffers& c = scene_->rt_cache_buffers;
         gfx::ClusterCacheForgetParams params;

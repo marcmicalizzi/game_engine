@@ -8,6 +8,7 @@
 #include <systems/renderer/rt_capacity.h>
 
 #include <algorithm>
+#include <memory>
 #include <renderer_log.h>
 
 namespace engine::renderer {
@@ -72,8 +73,9 @@ bool GpuScene::plan_rt_cache_classes(const gfx::ClusterSetLimits& limits, u64 la
   }
   // R434: a tile's clusters are not known by size until they come, so the slots asked for them are
   // divided as the load's clusters are (both forms of a cluster to a cluster here); 0 when off.
+  const u32 keyed = rt_cache_tiles_ != nullptr ? rt_cache_tiles_->clusters() : 0u;
   const u64 tile_clusters =
-      rt_cache_tile_slots(rt_cache_tile_mib_tunable(), rt_cache_tiles_.clusters(), large_bytes) / 2;
+      rt_cache_tile_slots(rt_cache_tile_mib_tunable(), keyed, large_bytes) / 2;
   const u64 tile_small = tile_clusters * small / (small + large);
   const RtCacheClassPlan plan =
       rt_cache_class_plan(small + tile_small, large + (tile_clusters - tile_small),
@@ -126,12 +128,12 @@ bool GpuScene::rt_instance_cached(const gfx::InstanceDesc& instance) const noexc
 void GpuScene::count_rt_cache_instances() noexcept {
   rt_cache_instances_ = 0;
   rt_cache_pairs_ = 0;
-  rt_cache_tiles_.forget_names();
+  RtCacheTiles* const tiles = rt_cache_tiles_.get();
+  if (tiles != nullptr) tiles->forget_names();
   if (rt_cache_slots_ == 0) return;
-  const bool tiles = rt_cache_tiles_.on();
   for (const gfx::InstanceDesc& instance : instance_table_) {
     if (!rt_instance_servable(instance)) continue;
-    if (tiles) rt_cache_tiles_.name(instance.mesh, true);
+    if (tiles != nullptr) tiles->name(instance.mesh, true);
     if (!rt_instance_cached(instance)) continue;
     ++rt_cache_instances_;
     rt_cache_pairs_ += part_of(instance.mesh).cluster_count;
@@ -141,49 +143,58 @@ void GpuScene::count_rt_cache_instances() noexcept {
 // ---- a tile's meshes (R434; rt_cache_tiles.h; renderer.md, "A tile's mesh in the cache") ----
 
 // The mesh room's arena keyed after the load's clusters, and the table of bases grown to the
-// room's meshes, each unserved until a mesh comes. With the switch off nothing here is made, and
-// the cache's buffers are the sizes the load's meshes alone give them.
+// room's meshes, each unserved until a mesh comes; how many clusters were keyed. With the switch
+// off nothing here is made — `rt_cache_tiles_` stays null, which is what the frame, an admission, a
+// retirement and a changed instance test — and the cache's buffers are the sizes the load's meshes
+// alone give them.
 u64 GpuScene::plan_rt_cache_tiles(u64 load_clusters) {
-  rt_cache_tiles_.clear();
-  const u32 clusters_keyed =
-      rt_cache_tile_clusters(rt_cache_tile_mib_tunable(), load_clusters, mesh_room_.clusters);
-  if (clusters_keyed == 0 || mesh_room_.slots == 0) return 0;
+  rt_cache_tiles_.reset();
+  const u32 asked_mib = rt_cache_tile_mib_tunable();
+  if (asked_mib == 0 || mesh_room_.slots == 0 || mesh_room_.clusters == 0) return 0;
+  const u32 clusters_keyed = rt_cache_tile_clusters(asked_mib, load_clusters, mesh_room_.clusters);
+  if (clusters_keyed == 0) {
+    ENGINE_LOG_WARN(log_renderer,
+                    "the cluster structure cache has no keys left for tiles: their meshes are "
+                    "built every frame",
+                    log::field("asked_mib", asked_mib), log::field("load_clusters", load_clusters),
+                    log::field("room_clusters", mesh_room_.clusters));
+    return 0;
+  }
   RtCacheTiles::Room room;
   room.first_mesh = mesh_room_.first_mesh;
   room.slots = mesh_room_.slots;
   room.first_cluster = mesh_cluster_base_;
   room.clusters = clusters_keyed;
-  rt_cache_tiles_.lay_out(room, static_cast<u32>(load_clusters));
+  rt_cache_tiles_ = std::make_unique<RtCacheTiles>();
+  rt_cache_tiles_->lay_out(room, static_cast<u32>(load_clusters));
   rt_cache_base_.resize(room.first_mesh + room.slots, ~0u);
   ENGINE_LOG_INFO(log_renderer, "cluster structure cache for tiles",
-                  log::field("asked_mib", rt_cache_tile_mib_tunable()),
-                  log::field("mesh_slots", room.slots), log::field("clusters", clusters_keyed),
+                  log::field("asked_mib", asked_mib), log::field("mesh_slots", room.slots),
+                  log::field("clusters", clusters_keyed),
                   log::field("load_clusters", load_clusters));
   return clusters_keyed;
 }
 
+// A mesh of the room came, or is going, where the cache serves a tile's meshes (the caller's test).
 // An instance may name the slot before its mesh is in and after it has gone, so the counts step by
 // the instances that name it when the mesh does, and by the instance when it does
 // (`policy_count`): either order gives what a recount finds.
-void GpuScene::admit_rt_cache_tile(u32 mesh) noexcept {
-  if (!rt_cache_tiles_.on()) return;
+void GpuScene::step_rt_cache_tile(u32 mesh, bool came) noexcept {
+  RtCacheTiles& tiles = *rt_cache_tiles_;
   const geometry::ClusterMeshPart& part = part_of(mesh);
-  const u32 base = rt_cache_tiles_.admit(mesh, part.first_cluster, part.cluster_count);
-  rt_cache_base_[mesh] = base;
-  if (base == ~0u) return;  // no cluster, or more than a cached mesh may have
-  const u32 named = rt_cache_tiles_.named(mesh);
-  rt_cache_instances_ += named;
-  rt_cache_pairs_ += u64{named} * part.cluster_count;
-}
-
-void GpuScene::retire_rt_cache_tile(u32 mesh) noexcept {
-  if (!rt_cache_tiles_.on() || rt_cache_base_[mesh] == ~0u) return;
-  const geometry::ClusterMeshPart& part = part_of(mesh);
-  const u32 named = rt_cache_tiles_.named(mesh);
+  const u32 named = tiles.named(mesh);
+  if (came) {
+    rt_cache_base_[mesh] = tiles.admit(mesh, part.first_cluster, part.cluster_count);
+    if (rt_cache_base_[mesh] == ~0u) return;  // no cluster, or more than a cached mesh may have
+    rt_cache_instances_ += named;
+    rt_cache_pairs_ += u64{named} * part.cluster_count;
+    return;
+  }
+  if (rt_cache_base_[mesh] == ~0u) return;
   rt_cache_instances_ -= named;
   rt_cache_pairs_ -= u64{named} * part.cluster_count;
   rt_cache_base_[mesh] = ~0u;
-  rt_cache_tiles_.retire(mesh, part.first_cluster, part.cluster_count);
+  tiles.retire(mesh, part.first_cluster, part.cluster_count);
 }
 
 }  // namespace engine::renderer

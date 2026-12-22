@@ -1677,10 +1677,11 @@ class SceneRenderer {
   // the cache"; src/scene_renderer_cache_forget.cpp). One pass, "cache forget", on a frame that
   // follows an admission or a retirement (`RtCacheTiles::hand`), recorded where the cache's
   // buffers are imported, so before the terrain upload and every reader of a key; no pass on any
-  // other frame. Returns the graph's handle of the bases it wrote, for the passes that read them,
-  // or an invalid one.
+  // other frame, and no call on a scene without `rt_cache_tiles()`. Returns the graph's handle of
+  // the bases it wrote, for the passes that read them, or an invalid one.
   gfx::RgBuffer cache_forget(gfx::RgBuffer keys, gfx::RgBuffer owners, gfx::RgBuffer scratch);
-  void add_cache_forget_shader();
+  void repeat_cache_forget() noexcept;  // the recording failed or was refused: asked again
+  void add_cache_forget_shader();       // its module, only for a scene with `rt_cache_tiles()`
   bool drawn_only_refused_logged_ = false;  // a frame was refused the switch, said once
   // **The water's reflection in a pass of its own** (R380; src/scene_renderer_water_reflect.cpp).
   // `latch_water_reflect_pass` reads `renderer.water.reflect_pass` once, at the creation and after

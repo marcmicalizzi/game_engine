@@ -1,8 +1,8 @@
 // The resident cluster structure cache forgets a mesh that went with its tile (docs/subsystems/
 // renderer.md, "A tile's mesh in the cache"; roadmap R434). A tile's mesh is keyed by the run of
 // the cluster arena it stands in, and the next mesh in that run has the same keys: one that still
-// names its slot would trace the old mesh's structure under the new mesh's instance. So a frame after a
-// retirement runs `cache_forget_main` over the run's keys before anything looks one up, and
+// names its slot would trace the old mesh's structure under the new mesh's instance. So a frame
+// after a retirement runs `cache_forget_main` over the run's keys before anything looks one up, and
 // `cache_bases_main` over the meshes that came or went. Neither reads a cluster: the copy that
 // brings the next mesh into the run is the same frame's.
 

@@ -31,6 +31,7 @@ void RtCacheTiles::clear() noexcept {
   changes_.clear();
   forgets_.runs.clear();
   forgets_.bases.clear();
+  handed_ = false;
 }
 
 bool RtCacheTiles::slot_of(u32 mesh, u32& slot) const noexcept {
@@ -53,6 +54,7 @@ u32 RtCacheTiles::admit(u32 mesh, u32 first_cluster, u32 cluster_count) noexcept
   ENGINE_ASSERT(first_cluster >= room_.first_cluster &&
                     first_cluster - room_.first_cluster + cluster_count <= room_.clusters,
                 "a tile's mesh is a run of the arena");
+  settle();
   const u32 base = prefix_ + (first_cluster - room_.first_cluster);
   set_base(slot, base);
   return base;
@@ -61,6 +63,7 @@ u32 RtCacheTiles::admit(u32 mesh, u32 first_cluster, u32 cluster_count) noexcept
 void RtCacheTiles::retire(u32 mesh, u32 first_cluster, u32 cluster_count) noexcept {
   u32 slot = 0;
   if (!slot_of(mesh, slot) || base_[slot] == ~0u) return;
+  settle();
   set_base(slot, ~0u);
   forget_run(prefix_ + (first_cluster - room_.first_cluster), cluster_count);
 }
@@ -119,14 +122,20 @@ u32 RtCacheTiles::named(u32 mesh) const noexcept {
 }
 
 const RtCacheTiles::Forgets* RtCacheTiles::hand() noexcept {
+  settle();
   if (forgets_.runs.empty() && changes_.empty()) return nullptr;
   forgets_.bases.clear();
   for (const u32 slot : changes_)
     forgets_.bases.push_back(Base{room_.first_mesh + slot, base_[slot]});
+  handed_ = true;
   return &forgets_;
 }
 
-void RtCacheTiles::commit() noexcept {
+// Before anything is added to the list or the list is handed again, so what came or went after a
+// frame took it is never dropped with it.
+void RtCacheTiles::settle() noexcept {
+  if (!handed_) return;
+  handed_ = false;
   for (const u32 slot : changes_)
     changed_[slot] = 0;
   changes_.clear();

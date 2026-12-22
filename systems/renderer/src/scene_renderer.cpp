@@ -1190,6 +1190,7 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   add_resolve_class_modules(shaders_);  // R373: named only; loaded under class_module alone
   shaders_.add_embedded("clas_records", shaders::k_clas_records_spirv,
                         shaders::k_clas_records_spirv_size);
+  if (scene.rt_cache_tiles() != nullptr) add_cache_forget_shader();  // R434
   shaders_.add_embedded("tlas_references", shaders::k_tlas_references_spirv,
                         shaders::k_tlas_references_spirv_size);
   shaders_.add_embedded("clas_chunks", shaders::k_clas_chunks_spirv,
@@ -1233,7 +1234,6 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
                         shaders::k_opacity_micromap_bake_spirv_size);
   add_drawn_only_shader();  // R226's module, loaded only under its switch
   add_water_reflect_shaders();  // R380's four, one of them loaded only under its switch
-  add_cache_forget_shader();
   const std::string manifest = resolve_manifest_path(desc.shader_manifest);
   if (!manifest.empty()) {
     ENGINE_STARTUP_STAGE_DETAIL("shader manifest", manifest);
@@ -2656,7 +2656,7 @@ ScenePipelineFacts SceneRenderer::pipeline_facts() const {
   facts.dynamic = scene_->dynamic();
   facts.trail = scene_->trail().on();
   facts.rt_cache = scene_->rt_cache();
-  facts.rt_cache_tiles = scene_->rt_cache_tiles().on();  // R434
+  facts.rt_cache_tiles = scene_->rt_cache_tiles() != nullptr;  // R434
   facts.sky = sky_.active();
   facts.sky_adapted = sky_.active() && sky_.entry().exposure == scene::SkyExposure::Adapted;
   facts.sky_glow = sky_.active() && sky_.has_glow();
@@ -3738,6 +3738,7 @@ u64 SceneRenderer::submit_recorded(const FrameDesc& frame, std::string* error) {
   const u32 gi_before = gi_frame_;  // R327: the bounce ran this frame if its count moved
   if (!record_frame(frame, color_handle, error)) {
     sky_.forget_frame_tables();  // R284: this frame's sky tables are never written (sky.h)
+    repeat_cache_forget();       // R434: nor, it may be, the cache's keys emptied
     frames_.end_frame();
     recording_ = false;
     return 0;
@@ -3766,9 +3767,10 @@ u64 SceneRenderer::submit_recorded(const FrameDesc& frame, std::string* error) {
   if (value != 0) places_.commit();
   if (value != 0) scene_->trail().committed();  // else its rows are taken again (R423)
   if (value != 0) commit_frame_steps(slot, frame.frame_index, value);  // accepted (frame_step.h)
-  if (value == 0) sky_.forget_frame_tables();  // R284: refused, so its sky tables never ran
-  // R434: the frame did what a tile's meshes asked of the cache's keys; until one has, it is asked.
-  if (value != 0 && rt_cache_recording_) scene_->rt_cache_tiles().commit();
+  if (value == 0) {              // refused, so nothing it recorded ran
+    sky_.forget_frame_tables();  // R284: its sky tables
+    repeat_cache_forget();       // R434: the cache's keys it was to empty
+  }
   if (slot < slot_frame_.size()) {
     slot_frame_[slot] = frame.frame_index;
     slot_submission_[slot] = submitted_;
@@ -6049,7 +6051,8 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     rt.cache_references = import_chain("cache references", c.references);
     rt.cache_reference_keys = import_chain("cache reference keys", c.reference_keys);
     rt.cache_args = import_chain("cache args", c.args);
-    add_scene_read(cache_forget(rt.cache_keys, rt.cache_owners, rt.cache_scratch), k_read_always);
+    if (scene.rt_cache_tiles() != nullptr)  // R434: null with the switch off
+      add_scene_read(cache_forget(rt.cache_keys, rt.cache_owners, rt.cache_scratch), k_read_always);
   }
   if (rt_chain) {
     rt.records = import_chain("clas records", scene.records);

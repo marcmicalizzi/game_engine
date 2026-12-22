@@ -3652,7 +3652,7 @@ void GpuScene::policy_count(const gfx::InstanceDesc& placed, bool add) noexcept 
     step(rt_cache_instances_, 1u);
     step(rt_cache_pairs_, u64{part_of(placed.mesh).cluster_count});
   }
-  if (rt_cache_tiles_.on() && rt_instance_servable(placed)) rt_cache_tiles_.name(placed.mesh, add);
+  if (rt_cache_tiles_ && rt_instance_servable(placed)) rt_cache_tiles_->name(placed.mesh, add);
 }
 
 bool GpuScene::policy_counts_match() const noexcept {
@@ -6257,7 +6257,7 @@ bool GpuScene::create_rt_cache(std::string* error) {
   // built in its own set.
   const u64 slot_ceiling = rt_cache_slots_tunable() != 0 ? rt_cache_slots_tunable() : 0x7fffffffu;
   const u64 asked = rt_cache_slots_asked(rt_cache_tile_mib_tunable(), cached,
-                                         rt_cache_tiles_.clusters(), one.structure_bytes);
+                                         static_cast<u32>(tiles), one.structure_bytes);
   u64 slot_total = std::min<u64>({asked, ceiling, slot_ceiling});
   // R268 (gpu_scene_rt_cache.cpp): the served clusters by size, said at load, and the small slot
   // class where `renderer.rt.cache_small_triangles` asks for one; `slot_total` is then the first's.
@@ -6266,7 +6266,7 @@ bool GpuScene::create_rt_cache(std::string* error) {
     return false;
   }
   if (slot_total < 2) {
-    rt_cache_tiles_.clear();
+    rt_cache_tiles_.reset();
     rt_cache_base_.clear();
     rt_cache_meshes_ = 0;
     return true;
@@ -6429,11 +6429,11 @@ bool GpuScene::create_rt_cache(std::string* error) {
   count_rt_cache_instances();
   // **What the scene can ask, beside what the ceiling allows, said at load** (R264): every cluster
   // of a served mesh in its drawn and caster forms. An info and not a warning: a frame asks its
-  // cut, and the forest's staging, whose need is 41 times its slots, overflows none of them.
-  const u64 need = 2 * cached + 1;
+  // cut, and the forest's staging, whose need is 41 times its slots, overflows none of them. With
+  // R434's switch the tiles' share is in it, so a ceiling that cuts that share is seen here.
   ENGINE_LOG_INFO(log_renderer, "cluster structure cache ready",
                   log::field("meshes", rt_cache_meshes_), log::field("clusters", cached),
-                  log::field("need_slots", need), log::field("slots", slot_count),
+                  log::field("need_slots", asked), log::field("slots", slot_count),
                   log::field("slot_bytes", rt_cache_stride_), log::field("bytes", rt_cache_bytes_),
                   log::field("ceiling_mib", rt_cache_ceiling_mib_),
                   log::field("ceiling_source", rt_budget_source_name(rt_cache_ceiling_source_)),
@@ -6523,7 +6523,7 @@ void GpuScene::destroy_rt_cache() noexcept {
                                  &c.args, &c.slots, &c.references, &c.reference_keys})
     gfx::destroy_buffer(*device_, *b);
   rt_cache_base_.clear();
-  rt_cache_tiles_.clear();  // R434
+  rt_cache_tiles_.reset();  // R434
   rt_cache_slots_ = rt_cache_meshes_ = rt_cache_clusters_ = rt_cache_instances_ = 0;
   rt_cache_pairs_ = 0;
   rt_cache_bytes_ = rt_cache_stride_ = rt_cache_scratch_bytes_ = 0;

@@ -1,9 +1,9 @@
 // The resident cluster structure cache's keys for the meshes that arrive with a tile (roadmap R434;
 // rt_cache_tiles.h; docs/subsystems/renderer.md, "A tile's mesh in the cache"), off any device: the
 // sizes with the switch off are the load's alone, what a frame is handed after an admission and a
-// retirement, the list kept until a submission did it, the runs disjoint however many there are,
-// and the instances that name a slot counted whichever of the two leaves first. What the card does
-// with the list is mesh_room_tests.cpp's.
+// retirement, the list handed again after a frame that failed and only then, the runs disjoint
+// however many there are, and the instances that name a slot counted whichever of the two leaves
+// first. What the card does with the list is mesh_room_tests.cpp's.
 
 #include <domain/gfx/cluster_acceleration.h>
 #include <systems/renderer/rt_cache_tiles.h>
@@ -66,7 +66,7 @@ TEST_CASE("rt cache tiles: a mesh's keys are its run's, and its going empties th
   RtCacheTiles tiles;
   tiles.lay_out(small_room(), k_load);
   REQUIRE(tiles.on());
-  CHECK(tiles.hand() == nullptr);  // nothing came or went
+  CHECK(tiles.hand() == nullptr);           // nothing came or went
   CHECK(tiles.admit(6, 5000, 10) == ~0u);   // the load's or a ring's mesh, not the room's
   CHECK(tiles.admit(11, 5000, 10) == ~0u);  // past the room
   CHECK(tiles.admit(7, 5000, 0) == ~0u);    // no cluster to key
@@ -80,11 +80,12 @@ TEST_CASE("rt cache tiles: a mesh's keys are its run's, and its going empties th
   REQUIRE(now->bases.size() == 1);
   CHECK(now->bases[0].mesh == 8);
   CHECK(now->bases[0].base == k_load + 20);
-  // A recording that failed is handed the same again; one that was submitted ends it.
+  // A recording that failed says so and the next is handed the same; one that does not ends it.
+  tiles.repeat();
   now = tiles.hand();
   REQUIRE(now != nullptr);
-  CHECK(now->bases.size() == 1);
-  tiles.commit();
+  REQUIRE(now->bases.size() == 1);
+  CHECK(now->bases[0].base == k_load + 20);
   CHECK(tiles.hand() == nullptr);
 
   // It went and another took its slot and part of its run, between two frames: the whole of the
@@ -98,11 +99,26 @@ TEST_CASE("rt cache tiles: a mesh's keys are its run's, and its going empties th
   CHECK(now->runs[0].count == 30);
   REQUIRE(now->bases.size() == 1);
   CHECK(now->bases[0].base == k_load + 20);
-  tiles.commit();
+
+  // What comes or goes after a frame took the list is the next frame's alone: the run that frame
+  // forgot is not in it, or the mesh that stands there now would be built again.
+  CHECK(tiles.admit(9, 5100, 8) == k_load + 100);
+  now = tiles.hand();
+  REQUIRE(now != nullptr);
+  CHECK(now->runs.empty());
+  REQUIRE(now->bases.size() == 1);
+  CHECK(now->bases[0].mesh == 9);
+  // ... and after a frame that failed it is both.
+  tiles.retire(9, 5100, 8);
+  REQUIRE(tiles.hand() != nullptr);
+  tiles.repeat();
+  tiles.retire(8, 5020, 12);
+  now = tiles.hand();
+  REQUIRE(now != nullptr);
+  CHECK(now->runs.size() == 2);
+  CHECK(now->bases.size() == 2);
 
   // A second retirement of a slot with no served mesh changes nothing.
-  tiles.retire(8, 5020, 12);
-  tiles.commit();
   tiles.retire(8, 5020, 12);
   CHECK(tiles.hand() == nullptr);
 }
@@ -114,18 +130,24 @@ TEST_CASE("rt cache tiles: the runs a frame forgets are disjoint, however many")
     REQUIRE(tiles.admit(mesh, first, count) != ~0u);
     tiles.retire(mesh, first, count);
   };
+  // The list as a frame would be handed it, and left as it was.
+  const auto listed = [&tiles]() {
+    const RtCacheTiles::Forgets* list = tiles.hand();
+    tiles.repeat();
+    return list;
+  };
   // Apart, then one that joins them, then the same again.
   come_and_go(7, 5000, 10);
   come_and_go(8, 5020, 10);
-  REQUIRE(tiles.hand() != nullptr);
-  CHECK(tiles.hand()->runs.size() == 2);
+  REQUIRE(listed() != nullptr);
+  CHECK(listed()->runs.size() == 2);
   come_and_go(9, 5010, 10);
-  REQUIRE(tiles.hand()->runs.size() == 1);
-  CHECK(tiles.hand()->runs[0].first == k_load);
-  CHECK(tiles.hand()->runs[0].count == 30);
+  REQUIRE(listed()->runs.size() == 1);
+  CHECK(listed()->runs[0].first == k_load);
+  CHECK(listed()->runs[0].count == 30);
   come_and_go(7, 5005, 5);
-  REQUIRE(tiles.hand()->runs.size() == 1);
-  CHECK(tiles.hand()->runs[0].count == 30);
+  REQUIRE(listed()->runs.size() == 1);
+  CHECK(listed()->runs[0].count == 30);
 
   // Frames that record no cache keep the list: past a run a slot it is one run over them all, so
   // every key a retired mesh had is still in it and the list never grows.
