@@ -134,14 +134,14 @@ float3 path_wet_direct(PathTraceParams* params, PathWet w, BrdfSurface surface, 
     SkyParams* sky = (SkyParams*)params->sky_params;
     sun = sky_light_at(sky, position, dir, sky->sun_illuminance.rgb);
   }
-  float3 out = float3(0.0);
+  float3 lit = float3(0.0);
   if (w.sheet > 0.0 && dot(surface.normal, dir) > 0.0) {
-    out += ((1.0 - w.foam) * w.sheet) *
+    lit += ((1.0 - w.foam) * w.sheet) *
            water_sheet_over_ground(w.water, w.optics, surface.view, w.sheet_n, surface.normal, w.bed,
                                    dir, sun, 1.0, float3(0.0), float3(0.0));
   }
-  if (w.foam > 0.0) out += (w.foam * k_water_foam_albedo * dir.y / k_brdf_pi) * sun;
-  return out;
+  if (w.foam > 0.0) lit += (w.foam * k_water_foam_albedo * dir.y / k_brdf_pi) * sun;
+  return lit;
 }
 
 // The ground's own lobes towards `l`: its BSDF, less the film's share of the specular lobe, which the

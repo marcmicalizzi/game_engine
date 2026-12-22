@@ -2071,7 +2071,8 @@ bool open_water_pixel(ResolveParams* params, float2 source, uint2 noise_pixel, b
 }
 
 // The ground's wetness at a point, `water_ground_wetness_of`, is water_ground.slang's (R344), which
-// the reference path tracer reads as well. A shaded pixel's: the footprint from its kept triangle, when a swash asks.
+// the reference path tracer reads as well. A shaded pixel's: the footprint from its kept triangle,
+// when a swash asks.
 WaterWetGround water_ground_wetness(ResolveParams* params, ResolveMaterial material,
                                     InstanceDesc instance, float3 position, TriangleFetch tri,
                                     ScreenBarycentrics at) {

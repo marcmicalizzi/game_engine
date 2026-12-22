@@ -9,7 +9,8 @@
 //    thirds' light away from the same ground's traced dry;
 //  - a scene with no shore record and no live body takes the module it always had, and the same seed
 //    is the same bytes; a live body with no water in it draws that scene's ground;
-//  - a closed uniform environment comes back from no wet ground brighter than it is.
+//  - what comes back of a closed uniform environment: from the volume tier's whole sheet what the
+//    double-precision references say, from every other wet ground no more than was given.
 // **How the sun's direct light is told from the rest.** The path tracer with no bounce is the direct
 // light alone. The resolve's is its picture with the sun less its picture with the sun under the
 // horizon: on a level ground the sky's hemisphere, the film's mirror and the sheet's are the same in
@@ -19,8 +20,9 @@
 // depth within 5 cm of the bed (`k_live_drawn_m`, W374), while the mesh lies under the ground and is
 // hidden by it.
 // **Not held**: the baked shore's band, the swash and a channel's bank, which reach the path tracer
-// through the same call; foam; a sloped wet ground; the mirrors' light, whose sky the two integrators
-// do not share (renderer.md says how they differ).
+// through the same call; foam; a sloped wet ground; the mirrors' light against the resolve's, whose
+// sky the two integrators do not share (renderer.md says how they differ); and the weight of the low
+// tier's film mirror from below, since the uniform environment bounds that one from above alone.
 // On a device that can trace a reference; any other skips with the reason.
 
 #include <core/math/world.h>
@@ -33,6 +35,7 @@
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/settings.h>
+#include <systems/renderer/terrain.h>
 
 #include <doctest/doctest.h>
 #include <test_device.h>
@@ -44,6 +47,8 @@
 #include <fstream>
 #include <string>
 #include <vector>
+#include <water_reference.h>  // domain/gfx/tests
+#include <wet_reference.h>    // domain/gfx/tests
 
 using namespace engine;
 using namespace engine::renderer;
@@ -92,6 +97,11 @@ constexpr f64 k_agree_partial = -1.0;   // R344_PIN_OWED: a share of a sheet, 0.
 constexpr f64 k_agree_film = -1.0;      // R344_PIN_OWED: the low tier's film, both thirds
 constexpr f64 k_agree_dry = -1.0;       // R344_PIN_OWED: the dry third, what the two agree to anyway
 constexpr f64 k_agree_no_water = -1.0;  // R344_PIN_OWED: the wet module's dry ground, the dry one's
+// How far, as a share, the light a whole sheet returns of a uniform environment may be from what the
+// references say. Set it no higher than 0.02: on this sand the mirror is about a tenth of the green
+// return, so a mirror counted twice, or a part whose division by its chance is lost, moves the
+// return by about that tenth, and a bound near it would let one through.
+constexpr f64 k_agree_return = -1.0;  // R344_PIN_OWED
 
 const f64 k_eye[3] = {0.0, 4.5, 7.5};
 const f64 k_target[3] = {0.0, 0.0, 0.0};
@@ -278,6 +288,29 @@ u32 water_instance_of(const SceneData& data) {
   return found;
 }
 
+// What a whole sheet on the level sand at (x, z) returns to the eye of an environment of radiance
+// one in every direction, by the double-precision references: the mirror's share, and the rest
+// through the water to the sand's wet bed and back.
+brdf_ref::Dvec3 sheet_return(const SceneWater& water, f64 x, f64 z) {
+  const auto bed = [](f32 dry) {
+    return gfx::wet_reference::untop_of(
+        gfx::wet_reference::albedo(static_cast<f64>(dry), 1.0, 0.5, 1.0), 1.0);
+  };
+  const Vec3 sand = terrain_sand_albedo();
+  const brdf_ref::Dvec3 up{0.0, 1.0, 0.0};
+  const brdf_ref::Dvec3 view =
+      brdf_ref::normalize(brdf_ref::Dvec3{k_eye[0] - x, k_eye[1], k_eye[2] - z});
+  gfx::ResolveMaterial material;
+  gfx::set_water_material(material, water.shading);
+  water_ref::Optics optics;  // the sheet has no depth of its own, so only the transmission is read
+  optics.transmission = static_cast<f64>(water.body.transmission);
+  const brdf_ref::Dvec3 none{};
+  const brdf_ref::Dvec3 one = brdf_ref::splat(1.0);
+  return water_ref::sheet_over_ground(water_ref::params_of(material), optics, view, up, up,
+                                      brdf_ref::Dvec3{bed(sand.x), bed(sand.y), bed(sand.z)}, up,
+                                      none, 0.0, one, one);
+}
+
 // One water tier's comparison of the sun's direct light over the three thirds.
 void compare_direct(WaterQuality quality) {
   gfx::Device device;
@@ -439,15 +472,20 @@ TEST_CASE("wet reference: a scene with no record keeps its module and its bytes"
   CHECK(worst <= k_agree_no_water);
 }
 
-// The water's own parts of a vertex are chosen among by weight (path_trace_wet.slang): in a closed
-// environment of one radiance their sum is a reflectance, so no third returns more than it is given,
-// and one that lost a part's division by its probability does.
-TEST_CASE("wet reference: a uniform environment comes back from wet ground no brighter") {
+// The water's own parts of a vertex are chosen among by weight and divided by their chance
+// (path_trace_wet.slang): in a closed environment of one radiance their mean is a reflectance. The
+// volume tier's whole sheet is two parts, the mirror and the bed, whose sum the references give, so
+// it is held from both sides: a part that lost its division comes back darker, one counted twice
+// brighter. Everything else is held from above alone, no third returning more than it is given.
+TEST_CASE("wet reference: a uniform environment comes back from wet ground as it should") {
   gfx::Device device;
   if (!open_device(device)) return;
   const test::TempDir tmp("wet_reference_furnace");
   SceneData data;
   load(tmp, "wet", k_wet_scene, data);
+  const u32 pan = water_instance_of(data);
+  REQUIRE(pan != ~0u);
+  const SceneWater& water = *data.mesh_info[data.instances[pan].mesh].water;
   std::string error;
   for (const WaterQuality quality : {WaterQuality::High, WaterQuality::Low}) {
     ResolvedSettings day;
@@ -475,6 +513,7 @@ TEST_CASE("wet reference: a uniform environment comes back from wet ground no br
     const f64 sky[3] = {static_cast<f64>(k_sky.x), static_cast<f64>(k_sky.y),
                         static_cast<f64>(k_sky.z)};
     f64 mean[3][3] = {};
+    f64 sheet[3] = {};  // the whole sheet's, by the references, summed over the same pixels
     u32 count[3] = {};
     for (u32 py = 0; py < k_height; ++py) {
       for (u32 px = 0; px < k_width; ++px) {
@@ -485,6 +524,14 @@ TEST_CASE("wet reference: a uniform environment comes back from wet ground no br
         for (u32 ch = 0; ch < 3; ++ch)
           mean[r][ch] += static_cast<f64>(furnace.hdr[p + ch]);
         ++count[r];
+        if (third != Third::Whole) continue;
+        f64 x = 0.0;
+        f64 z = 0.0;
+        REQUIRE(ground_point(px, py, x, z));
+        const brdf_ref::Dvec3 back = sheet_return(water, x, z);
+        sheet[0] += back.x * sky[0];
+        sheet[1] += back.y * sky[1];
+        sheet[2] += back.z * sky[2];
       }
     }
     for (u32 r = 0; r < 3; ++r) {
@@ -497,6 +544,14 @@ TEST_CASE("wet reference: a uniform environment comes back from wet ground no br
         CHECK(mean[r][ch] <= count[r] * sky[ch]);
       }
     }
+    if (quality != WaterQuality::High) continue;  // the low tier draws a film, not a sheet
+    f64 worst = 0.0;
+    for (u32 ch = 0; ch < 3; ++ch) {
+      REQUIRE(sheet[ch] > 0.0);
+      worst = std::max(worst, std::fabs(mean[0][ch] / sheet[ch] - 1.0));
+    }
+    MESSAGE("the whole sheet's return against the references': worst channel apart by " << worst);
+    CHECK(worst <= k_agree_return);
   }
 }
 
