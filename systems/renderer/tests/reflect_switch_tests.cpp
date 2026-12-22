@@ -157,8 +157,8 @@ TEST_CASE("surface reflect: a built image's least is read at its first level of 
   CHECK_FALSE(load::built_texture_least_of(built, least));
 }
 
-// The words a pipeline is given, which is all a case with no device can see: what the driver makes of
-// the same words over the new SPIR-V is read from its pipeline statistics, not here.
+// The words a pipeline is given, which is all a case with no device can see: what the driver makes
+// of the same words over the new SPIR-V is read from its pipeline statistics, not here.
 TEST_CASE("reflect cut: the switch is off, and gives no pipeline a word while it is off") {
   struct Reset {
     ~Reset() { (void)tunables::apply_overrides("renderer.reflect.cut_m=0"); }
