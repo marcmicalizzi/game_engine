@@ -288,9 +288,10 @@ class NpcSystem {
   u32 overrides() const noexcept;
   // The driver's write-back source: a host that sets overrides registers it once, beside
   // `tile_source()`. It reports those of residents that are not held, and hears at every flush
-  // whether the document took them and the held ones': one it refused is kept and said again at the
-  // next. Without it the first are never saved, and an override set here outlives any later edit of
-  // the document's.
+  // that is made whether the document took them and the held ones': one it refused is kept and said
+  // again at the next one made, which comes half as often while the document goes on refusing
+  // (`sim::MaterializeConfig::writeback_every`). Without it the first are never saved, and an
+  // override set here outlives any later edit of the document's.
   sim::WriteBackSource writeback_source() noexcept;
 
   void set_world_seed(u64 seed) noexcept { config_.world_seed = seed; }
@@ -362,6 +363,8 @@ class NpcSystem {
   };
   // Whether an unwritten entry outranks the record's override, as read now. One in force or to come
   // does; a none, or one that is over, gives way to an override written in the record since.
+  // Asked where the record is read and not at a flush, so one that comes first writes the end over
+  // the author's.
   bool still_ours(OverrideEntry& own, const RoutineOverride& record) const noexcept;
   // Now, as an override counts it: the tick's time, or the wheel's where it runs ahead of it.
   i64 now_us() const noexcept;

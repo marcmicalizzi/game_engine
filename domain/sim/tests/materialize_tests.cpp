@@ -1159,3 +1159,61 @@ TEST_CASE("sim: a document that goes on refusing is asked less often, and logged
   CHECK(warnings() == 2);
   log::remove_sink(&ring);
 }
+
+TEST_CASE("sim: a flush with nothing to write ends a run of refusals") {
+  doc::Document d = yard_on_a_grid();
+  Rig rig;
+  RefusingSink sink;
+  sink.inner.document = &d;
+  KeepingSource source;
+  rig.driver.set_writeback_sink(WriteBackSink{&sink, &RefusingSink::commit});
+  rig.driver.add_writeback_source(
+      WriteBackSource{&source, "keeping", &KeepingSource::collect, &KeepingSource::settled});
+  rig.driver.install_writeback();  // every tick
+  rig.driver.materialize(d);
+  WriteBackChange change;
+  change.record = id_of(2);
+  change.mapping = schema::MaterializeRegistry::global().find(k_crate);
+  change.row = 0;  // Body.position <- position
+  change.value = vec3(16, 0, 6);
+  REQUIRE(change.mapping != nullptr);
+
+  log::RingSink ring(64);
+  log::add_sink(&ring);
+  auto warnings = [&ring]() {
+    u32 count = 0;
+    ring.for_each(0, [&count](const log::RingSink::Entry& entry) {
+      if (entry.message == "write-back refused") ++count;
+    });
+    return count;
+  };
+  // Every tick is due: 1 is refused, 2 skipped, 3 asks again; were 3 a refusal, the next is 3 + 4.
+  source.pending.push_back(change);
+  sink.refuse = true;
+  rig.scheduler.step();
+  rig.scheduler.step();
+  // The premise: one refusal, and a wait of two due flushes in force.
+  CHECK(source.refused == 1);
+  CHECK(source.committed == 0);
+  CHECK(warnings() == 1);
+  // What was refused is withdrawn, so the retry has nothing to write.
+  source.pending.clear();
+  rig.scheduler.step();
+  CHECK(source.refused == 1);
+  CHECK(source.committed == 1);
+
+  // Tick 4: a new change is written at the next due flush, not at 7.
+  sink.refuse = false;
+  change.value = vec3(17, 0, 6);
+  source.pending.push_back(change);
+  rig.scheduler.step();
+  CHECK(source.committed == 2);
+  CHECK(*d.property(id_of(2), "position") == vec3(17, 0, 6));
+  // Tick 5: a refusal now is a new run, asked at once and logged.
+  source.pending.push_back(change);
+  sink.refuse = true;
+  rig.scheduler.step();
+  CHECK(source.refused == 2);
+  CHECK(warnings() == 2);
+  log::remove_sink(&ring);
+}

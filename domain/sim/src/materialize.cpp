@@ -144,8 +144,16 @@ u32 Materializer::flush_writeback(SimTick tick, GameTime time) {
       if (source.settled != nullptr) source.settled(source.context, committed);
     }
   };
+  // A flush that is not refused ends a run of refusals, also one with nothing to write: no change
+  // is waiting any more, so the next one is not to wait either.
+  const auto end_refusals = [this] {
+    refusing_ = false;
+    retry_wait_ = 1;
+    retry_tick_ = 0;
+  };
   if (changes_.empty()) {
     settle_sources(true);
+    end_refusals();
     return 0;
   }
 
@@ -198,9 +206,7 @@ u32 Materializer::flush_writeback(SimTick tick, GameTime time) {
     refusing_ = true;
     return 0;
   }
-  refusing_ = false;
-  retry_wait_ = 1;
-  retry_tick_ = 0;
+  end_refusals();
   for (const Id128& id : scratch_ids_) {
     if (Held* held = held_.find_value(id)) held->revision = document_->revision_of(id);
   }

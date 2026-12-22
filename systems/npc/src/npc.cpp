@@ -748,7 +748,7 @@ void NpcSystem::settle_overrides(void* context, bool committed) {
   if (self->overrides_.empty() || self->resident_mapping_ == nullptr) return;
   if (!committed) {
     // Nothing is forgotten: every one the document has yet to hear of is said again, whole, at the
-    // next flush, whether its resident is held by then or not.
+    // next flush that is made, whether its resident is held by then or not.
     for (u32 n = 0; n < self->overrides_.size(); ++n) {
       OverrideEntry& entry = self->overrides_.value_at(n);
       if (entry.unwritten) entry.refused = true;

@@ -34,7 +34,8 @@
 // hook needs it.
 //
 // **Write-back.** The reverse path, for the rows the mapping marks `@writeback`: at
-// `TickPhase::Persist`, every `writeback_every` ticks, the target reports which writable fields
+// `TickPhase::Persist`, every `writeback_every` ticks (half as often each time while the document
+// goes on refusing, docs/subsystems/sim.md, "Write-back"), the target reports which writable fields
 // changed since they were last materialized or written, and they become one transaction of
 // `SetProperty` commands attributed to `system`, handed to a sink that commits them — the host
 // commits them to its session (journal, save) and logs them in the store. What a capability knows
@@ -201,10 +202,11 @@ struct TileSource {
 // `settled` ends the flush `collect` answered: `committed` true when the document has taken what
 // was said (or there was nothing to commit), false when the sink refused the transaction. **A
 // source forgets a change there and not in `collect`**, since nothing else in the world holds it:
-// after a refusal it says the same again at the next flush. It may then name a held record too, for
-// the target compares with what it last reported, refused or not; a row both report is written
-// once, as the source has it. A source with no `settled` forgets in `collect`, and loses what is
-// refused.
+// after a refusal it says the same again at the next flush that is made, and while the document
+// goes on refusing one is made half as often each time (`writeback_every` below). It may then
+// name a held record too, for the target compares with what it last reported, refused or not; a row
+// both report is written once, as the source has it. A source with no `settled` forgets in
+// `collect`, and loses what is refused.
 struct WriteBackSource {
   void* context = nullptr;
   const char* name = nullptr;
@@ -219,7 +221,8 @@ struct MaterializeConfig {
   // LOD0.
   u8 tier = 2;
   // How often, in ticks, the write-back system commits what changed; 0 commits only on an explicit
-  // `flush_writeback()`.
+  // `flush_writeback()`. A document that refuses is asked again after 2 of these, then 4, up to 64,
+  // and at every one again after a flush that is not refused.
   u32 writeback_every = 1;
   // How many skipped records a report lists by id; the counts are always complete.
   u32 max_listed_skips = 64;
@@ -479,8 +482,8 @@ class Materializer {
   Vector<WriteBackChange> changes_;
   // Held records a write-back wrote since the last `take_moved`: bounded by what is held.
   HashMap<Id128, u8> written_;
-  // From a refused write-back until the next one the document takes: whether the log has heard of
-  // it, and when the write-back system asks again (`retry_wait_` in due flushes).
+  // From a refused write-back until the next flush that is not refused: whether the log has heard
+  // of it, and when the write-back system asks again (`retry_wait_` in due flushes).
   bool refusing_ = false;
   u32 retry_wait_ = 1;
   u64 retry_tick_ = 0;
