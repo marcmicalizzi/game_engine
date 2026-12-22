@@ -30,7 +30,8 @@ engine_module_tests(NAME nav
   DEPS hash jobs)
 
 # E11's first data point: rebuild latency for one tile at three tile sizes, and the rate the
-# queue sustains on eight workers; and what the coarse tier's estimate costs (docs/subsystems/nav.md, "Performance notes").
+# queue sustains on eight workers; and what the coarse tier's estimate costs
+# (docs/subsystems/nav.md, "Performance notes").
 engine_module_bench(NAME nav
   SOURCES bench/nav_bench.cpp
   DEPS jobs)

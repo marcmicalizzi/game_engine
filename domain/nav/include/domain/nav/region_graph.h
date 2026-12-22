@@ -95,6 +95,8 @@ class RegionGraph {
   // wanted in the first place, since "unreachable" is the expensive thing to discover with
   // Detour. The answer is a function of the tiles and links the graph holds and not of the order
   // the tiles arrived in: ties are settled by place (docs/subsystems/nav.md, "The region graph").
+  // One exception: removing a link also drops a doorway or another link between the same two
+  // regions until one of their tiles lands again.
   bool estimate_distance(Vec3 from, Vec3 to, f32& out) const;
   bool connected(Vec3 from, Vec3 to) const;
 

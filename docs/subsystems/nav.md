@@ -216,7 +216,8 @@ asserts a wider band (0.9 to 1.3) because the ratio is a property of the scene's
 a long thin region would push it out without anything being wrong. A traveller promoted to LOD1
 gets a real corridor and the estimate is discarded.
 
-**The order tiles arrive in is not a property of the world, so no answer depends on it** (S152).
+**The order tiles arrive in is not a property of the world, so no estimate depends on it** (S152),
+with one exception, after a link is removed, given below.
 Tiles are built on workers and land as the workers finish, and a tile rebuilt in place takes its
 node indices back from the free list in the other order, so a node's index says when a region
 arrived and nothing about where it is. Three choices used to rest on that and now rest on place:
@@ -237,6 +238,10 @@ arrived and nothing about where it is. Three choices used to rest on that and no
 handed twice, and asks for the same bits. What stays the caller's: the order **links** are added in
 decides which of two links between the same two regions is the crossing, and node indices and
 `neighbour` slots are still handed out by arrival, so nothing kept or compared may be built on them.
+**The exception is a removed link**: `remove_link` (and `add_link` over an id already held) drops the
+edge between the two regions even where a doorway or another link also joins them, and it stays gone
+until one of their tiles lands again, so an estimate taken in between depends on when the tiles
+landed. It is a fault found while building S152, not mended here.
 
 Its resident cost is `TileRegionInfo` (44 B) and `TilePortal` (24 B) per region and per portal,
 plus a `RegionNode` (52 B) and its edges. At four regions and ten portals a tile, a 10,000-tile
@@ -381,10 +386,10 @@ cross-machine defaults ([11 §11.8](../plan/11-performance-principles.md)):
 | queue, same, 4 workers | 41.8 |
 | queue, same, 8 workers | 68.5 |
 
-What one estimate costs (`nav.graph.estimate` and `nav.graph.estimate_tied`: two regions a tile,
+What sixty-four estimates cost, one iteration of the bench (`nav.graph.estimate` and `nav.graph.estimate_tied`: two regions a tile,
 trips between scattered region centres, the second world's doorways on a lattice so that about one
-comparison in a hundred ties) was measured on 2026-12-22 for S152's comparison, on a four-core cloud
-machine **with other builds running**, so the times are upper bounds: `linux-gcc-release`, fourteen
+comparison in a hundred ties) was measured on 2026-12-22 for S152's comparison, on a shared four-core
+machine **with other builds running**, so the times are upper bounds: `linux-gcc-release`, thirteen
 interleaved runs, the median of the medians and the least.
 
 | benchmark | before S152, µs | after, µs |
@@ -394,8 +399,22 @@ interleaved runs, the median of the medians and the least.
 | tied, 16 x 16 tiles | 41.2 (least 28.6) | 44.8 (least 30.3) |
 | tied, 64 x 64 tiles | 233 (least 143) | 242 (least 155) |
 
-The runs' own spread is wider than the difference, so the count settles it: under `cachegrind` the
-same estimates execute 0.4 % more instructions at 64 x 64 and 0.7 % more at 16 x 16.
+Counted inside `estimate_distance` alone, an estimate executes 9 to 10 % more instructions, because
+the test for a tie runs at every comparison of the queue and whenever a region is reached again. The
+count is `callgrind`'s with collection toggled on that function, over the same sixty-four estimates:
+
+| benchmark | instructions before S152 | after | rise |
+|---|---|---|---|
+| estimate, 16 x 16 tiles | 393,407 | 428,200 | 8.8 % |
+| estimate, 64 x 64 tiles | 1,960,980 | 2,148,299 | 9.6 % |
+| tied, 16 x 16 tiles | 389,261 | 423,830 | 8.9 % |
+| tied, 64 x 64 tiles | 1,951,349 | 2,141,590 | 9.7 % |
+
+The medians agree with it: they rise 4 to 9 %. A count over the whole process shows a fraction of a
+percent, because start-up and building the graph swamp the walk. The cost was accepted because it is
+well under a microsecond an estimate, and an estimate that differs between two runs of one world
+breaks the simulation's determinism. Settling ties only as an entry leaves the queue was counted too,
+and is not free either: 6 to 7 % more on the ordinary world and 12 to 14 % more on the tied one.
 
 Three things the build tables say. **Cost is quadratic in the tile's side** at a fixed cell size — 4.5×
 and 4.1× for each doubling — so tile size is the budget's main lever and it costs latency, not
