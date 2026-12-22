@@ -47,6 +47,15 @@ BodyDesc floater(ShapeId shape, WorldPos position, f32 mass) {
   return desc;
 }
 
+// The same body as `BodyDesc` leaves one: slightly damped, and allowed to sleep.
+BodyDesc with_defaults(BodyDesc desc) {
+  const BodyDesc plain{};
+  desc.linear_damping = plain.linear_damping;
+  desc.angular_damping = plain.angular_damping;
+  desc.allow_sleeping = plain.allow_sleeping;
+  return desc;
+}
+
 BodyId add_body(World& world, const BodyDesc& desc) {
   BodyId body;
   REQUIRE(world.create_body(desc, body) == Status::Ok);
@@ -117,6 +126,7 @@ f64 float_for(World& world, BodyId body, std::span<const WaterPiece> water, u32 
 BuoyancySettings lift_alone() {
   BuoyancySettings settings;
   settings.drag = 0.0f;
+  settings.damping_follows_water = false;
   settings.bob_damping = 0.0f;
   settings.rock_damping = 0.0f;
   return settings;
@@ -402,12 +412,7 @@ TEST_CASE("physics: a square timber floats corner up at half the density and fla
                             WorldPos{0.0, 0.15 - 0.3 * timber.ratio, 0.0},
                             static_cast<f32>(timber.ratio * 1000.0 * 0.3 * 0.3 * 2.0));
     desc.transform.rotation = quat_from_axis_angle(Vec3(0.0f, 0.0f, 1.0f), radians(timber.start));
-    if (timber.may_sleep) {
-      const BodyDesc plain{};
-      desc.linear_damping = plain.linear_damping;
-      desc.angular_damping = plain.angular_damping;
-      desc.allow_sleeping = true;
-    }
+    if (timber.may_sleep) desc = with_defaults(desc);
     const BodyId body = add_body(world, desc);
     CHECK(std::abs(roll_of(world, body) - static_cast<f64>(timber.start)) < 0.01);
     float_for(world, body, just(level_water()), 1200);
@@ -474,6 +479,136 @@ TEST_CASE("physics: a raft in a steady flow reaches the water's speed and does n
   CHECK(velocity.x < 0.975f);
   CHECK(std::abs(velocity.z) < 1.0e-3f);
   CHECK(std::abs(static_cast<f64>(position_of(world, raft).y)) < 0.005);
+}
+
+// --- a body's own damping in moving water ---
+
+TEST_CASE("physics: a floating body made with the defaults takes the water's speed") {
+  // A metre raft, and a 6 m log end on, which shows the flow little of itself for its mass. Each
+  // goes twice, with no damping and as `BodyDesc` leaves it. Drag alone closes the slip as
+  // 1 / (1 + t / tau), tau 2 s and 9.9 s, so a minute has the undamped two at 0.968 and 0.858; a
+  // damping towards the water closes it sooner, at 0.995 and 0.983. Taken by the volume under alone
+  // the log would hang at 0.69, and taken towards rest at 0.50.
+  struct Carried {
+    bool log;
+    bool defaults;
+    f32 least;
+    f32 most;
+  };
+  constexpr Carried k_carried[] = {{false, false, 0.96f, 0.975f},
+                                   {false, true, 0.985f, 1.0f},
+                                   {true, false, 0.84f, 0.875f},
+                                   {true, true, 0.97f, 1.0f}};
+  for (const Carried& row : k_carried) {
+    World world;
+    start(world);
+    // Both of half the water's density, so both are at rest with their middle in the surface.
+    const ShapeId shape =
+        row.log ? log_shape(world, -3.0f, 3.0f) : box_shape(world, Vec3(0.5f, 0.1f, 0.5f));
+    const f32 mass = row.log ? static_cast<f32>(500.0 * 6.0 * k_octagon_area) : 100.0f;
+    BodyDesc desc = floater(shape, WorldPos{0.0, 0.0, 0.0}, mass);
+    if (row.defaults) desc = with_defaults(desc);
+    const BodyId body = add_body(world, desc);
+    const WaterPiece water = level_water(WorldPos::origin(), Vec3(0.0f, 0.0f, 1.0f));
+    f32 fastest = 0.0f;
+    for (u32 i = 0; i < 3600; ++i) {
+      float_for(world, body, just(water), 1);
+      const f32 along = velocity_of(world, body).z;
+      if (along > fastest) fastest = along;
+    }
+    CAPTURE(row.log);
+    CAPTURE(row.defaults);
+    CHECK(fastest < 1.0f);
+    CHECK(velocity_of(world, body).z > row.least);
+    CHECK(velocity_of(world, body).z < row.most);
+  }
+}
+
+TEST_CASE("physics: a sinking stone made with the defaults takes the water's speed") {
+  // Two and a half times the water's density. It falls at 2.2 m/s and the drag of that brings it to
+  // the current's speed within ten seconds. Its damping taken towards rest would leave it 0.018 m/s
+  // short, and taken towards the water by the weight it carries alone 0.011.
+  World world;
+  start(world);
+  const BodyDesc desc = floater(ball_shape(world, 0.15f), WorldPos{0.0, -5.0, 0.0},
+                                static_cast<f32>(2500.0 * k_ball_volume));
+  const WaterPiece water = level_water(WorldPos::origin(), Vec3(1.0f, 0.0f, 0.0f));
+  for (const BodyDesc& made : {desc, with_defaults(desc)}) {
+    const BodyId stone = add_body(world, made);
+    CHECK(float_for(world, stone, just(water), 600) > 0.999);
+    CHECK(std::abs(velocity_of(world, stone).x - 1.0f) < 0.002f);
+    CHECK(velocity_of(world, stone).y < -2.0f);
+    REQUIRE(world.destroy_body(stone));
+  }
+}
+
+TEST_CASE("physics: still water leaves a body's own damping as it is to the bit") {
+  const auto run = [](bool follows) {
+    World world;
+    start(world);
+    BodyDesc desc = with_defaults(floater(box_shape(world, Vec3(0.5f, 0.1f, 0.5f)),
+                                          WorldPos{0.0, 0.03125, 0.0}, 100.0f));
+    desc.linear_velocity = Vec3(0.75f, 0.0f, -0.25f);
+    desc.angular_velocity = Vec3(0.0f, 0.5f, 0.125f);
+    const BodyId raft = add_body(world, desc);
+    BuoyancySettings settings;
+    settings.damping_follows_water = follows;
+    Vector<BodyTransform> states;
+    for (u32 i = 0; i < 240; ++i) {
+      float_for(world, raft, just(level_water()), 1, settings);
+      states.push_back(transform_of(world, raft));
+    }
+    CHECK(states[239].position.x > 0.5);
+    return hash_of(states);
+  };
+  CHECK(run(true) == run(false));
+}
+
+TEST_CASE("physics: water holds a body's own damping by how much of the body it carries") {
+  // One push from rest in 1 m/s with nothing else that acts along it. Whole, it puts in the damping
+  // times the step over one less that. The raft of 100 kg floats with 0.1 m of its 0.2 under, and
+  // the one of 400 kg sinks, so it is held whole only with all of it under.
+  struct Depth {
+    f32 mass;
+    f64 under;
+    f64 share;
+  };
+  constexpr Depth k_depths[] = {{100.0f, 0.001, 0.01}, {100.0f, 0.02, 0.2}, {100.0f, 0.05, 0.5},
+                                {100.0f, 0.15, 1.0},   {100.0f, 0.5, 1.0},  {400.0f, 0.001, 0.005},
+                                {400.0f, 0.1, 0.5},    {400.0f, 0.5, 1.0}};
+  World world;
+  start(world);
+  const ShapeId shape = box_shape(world, Vec3(0.5f, 0.1f, 0.5f));
+  BuoyancySettings settings = lift_alone();
+  settings.damping_follows_water = true;
+  const WaterPiece water = level_water(WorldPos::origin(), Vec3(1.0f, 0.0f, 0.0f));
+  for (const Depth& depth : k_depths) {
+    const BodyDesc desc =
+        with_defaults(floater(shape, WorldPos{0.0, 0.1 - depth.under, 0.0}, depth.mass));
+    const f64 taken = static_cast<f64>(desc.linear_damping) * static_cast<f64>(k_step);
+    const BodyId raft = add_body(world, desc);
+    push(world, raft, just(water), settings);
+    const f64 whole = taken / (1.0 - taken);
+    CAPTURE(depth.mass);
+    CAPTURE(depth.under);
+    CHECK(std::abs(static_cast<f64>(velocity_of(world, raft).x) / whole - depth.share) < 0.001);
+    REQUIRE(world.destroy_body(raft));
+  }
+}
+
+TEST_CASE("physics: with the setting off a body's own damping holds it back in a current") {
+  // Where the drag's half a slip squared is the damping's 0.05 of the speed: 0.73 m/s in 1.
+  World world;
+  start(world);
+  const BodyId raft =
+      add_body(world, with_defaults(floater(box_shape(world, Vec3(0.5f, 0.1f, 0.5f)),
+                                            WorldPos{0.0, 0.0, 0.0}, 100.0f)));
+  BuoyancySettings settings;
+  settings.damping_follows_water = false;
+  float_for(world, raft, just(level_water(WorldPos::origin(), Vec3(1.0f, 0.0f, 0.0f))), 3600,
+            settings);
+  CHECK(velocity_of(world, raft).x > 0.72f);
+  CHECK(velocity_of(world, raft).x < 0.74f);
 }
 
 TEST_CASE("physics: the water's lift is square to its surface") {
@@ -597,8 +732,8 @@ TEST_CASE("physics: a raft at rest falls asleep and is measured without being wo
 
 namespace {
 
-// Slower than the 0.14 m/s that would give the raft below the default `rest_speed` in the half
-// second it takes to fall asleep.
+// Slower than the 0.14 m/s that would give the raft below, which has no damping of its own, the
+// default `rest_speed` in the half second it takes to fall asleep.
 constexpr Vec3 k_slow_current{0.1f, 0.0f, 0.0f};
 
 // A raft a metre square, at rest on its waterline and allowed to sleep.
@@ -754,14 +889,16 @@ TEST_CASE("physics: floating bodies give one state on every toolchain") {
     options.job_system = job_system;
     options.worker_count = worker_count;
     REQUIRE(world.init(options) == Status::Ok);
-    // A ball let go high, a raft in a current, a timber a little off its flat, and a log whose ends
-    // lie on two waters, ten metres apart. Every input is a literal, so none comes from a library's
-    // sine: the timber's five degrees are written as their quaternion.
+    // A ball let go high, a raft with `BodyDesc`'s own damping in a current, a timber a little off
+    // its flat, and a log whose ends lie on two waters, ten metres apart. Every input is a literal,
+    // so none comes from a library's sine: the timber's five degrees are written as their
+    // quaternion.
     const Vec3 current(1.0f, 0.0f, 0.0f);
     const BodyId ball =
         add_body(world, floater(ball_shape(world, 0.15f), WorldPos{0.0, 0.0625, 0.0}, 7.0f));
-    const BodyId raft = add_body(world, floater(box_shape(world, Vec3(0.5f, 0.1f, 0.5f)),
-                                                WorldPos{0.0, 0.03125, 10.0}, 100.0f));
+    const BodyId raft =
+        add_body(world, with_defaults(floater(box_shape(world, Vec3(0.5f, 0.1f, 0.5f)),
+                                              WorldPos{0.0, 0.03125, 10.0}, 100.0f)));
     BodyDesc desc = floater(box_shape(world, Vec3(0.15f, 0.15f, 1.0f)), WorldPos{0.0, 0.0, 20.0},
                             87.5f);
     desc.transform.rotation = Quat(0.0f, 0.0f, 0.04361939f, 0.99904822f);

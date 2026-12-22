@@ -873,6 +873,12 @@ caller names the water, a surface plane and a velocity: this module knows no wat
   ([Kramer et al. 2021](https://www.mdpi.com/1996-1073/14/2/269)). With no added mass it takes 0.63 s
   and not the measured 0.76. A drag of 1 is a choice, between
   [a cube's 0.8 and a long box's 2.1](https://www.engineeringtoolbox.com/drag-coefficient-d_627.html).
+- **A body's own `linear_damping` pulls towards the water**, not towards rest in the world, by the
+  share the water holds (`damping_follows_water`, on), so one made with `BodyDesc`'s defaults takes
+  the water's speed. Off, a metre raft is carried at 0.73 m/s in a current of 1, by arithmetic. The
+  share is the volume under over the most the body needs under, its own or its weight of water's,
+  whichever is less: whole for a raft half under, where the volume alone gives a half, and for a
+  sunk stone, where the weight alone falls short. `angular_damping` stays towards rest.
 - **Rocking dies by the same figure, SOURCE-OWED**, taken at the bob's rate and so no share of
   rocking's own critical damping. A round log must roll freely: its caller passes 0.
 - **Two turns meet no water**: with one piece a turn about the surface's normal, and wholly under a
@@ -886,10 +892,11 @@ caller names the water, a surface plane and a velocity: this module knows no wat
   change**, never every tick, which restarts an awake body's half second and keeps all awake. In a
   current slower than `rest_speed` a drifting body sleeps and stops.
 - **A body at rest in a slow current sleeps before it is carried**, unless it gains `rest_speed` in
-  half a second: by arithmetic from about 0.14 m/s for a metre raft, and as the root of the length
-  along the flow over the drag. `carry_speed` is a speed of the water past the body that keeps it
-  awake. It is 0, off: on, a body aground in moving water costs a solve a tick for good. That is not
-  measured, and the default waits for it, in the stage that puts floating things in a scene.
+  half a second: by arithmetic from about 0.10 m/s for a metre raft made with the defaults and 0.14
+  for one with no damping, which goes as the root of the length along the flow over the drag.
+  `carry_speed` is a speed of the water past the body that keeps it awake. It is 0, off: on, a body
+  aground in moving water costs a solve a tick for good. That is not measured, and the default waits
+  for it, in the stage that puts floating things in a scene.
 - **One sub-step.** The lift comes at once and gravity in parts, so with more a body at rest floats
   a little high and never sleeps; take shorter steps, with the call before each.
 

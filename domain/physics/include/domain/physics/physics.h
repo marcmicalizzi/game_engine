@@ -336,8 +336,9 @@ class World {
   // The same at a point of the world: off the centre of mass it turns the body as well.
   bool add_impulse(BodyId body, Vec3 impulse, WorldPos point);
   // **The water's push on a body for the step about to be taken** (buoyancy.h; physics.md,
-  // "Floating"): lift, drag towards the water's velocity, and the damping that stills it. Called
-  // once before each `step(dt_seconds)`, for the body's velocity holds the lift from the call until
+  // "Floating"): lift, drag towards the water's velocity, the damping that stills it, and the
+  // body's own `linear_damping` turned towards the water (`damping_follows_water`). Called once
+  // before each `step(dt_seconds)`, for the body's velocity holds the lift from the call until
   // that step takes gravity off it. Over more than one sub-step the lift comes at once and gravity
   // in parts, so a body at rest shows the next call a small sinking speed, floats a little high and
   // does not sleep: step `n` times instead, with this before each. `submerged` is the share of the
