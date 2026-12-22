@@ -13,6 +13,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <iterator>
 #include <renderer_log.h>
 
 namespace engine::renderer {
@@ -59,8 +60,17 @@ tunables::Int wind_trees_a_frame{
     "renderer.wind.trees_a_frame", 0, 0, 1 << 24,
     "The most trees whose place in a scene's wind field is sampled again in one frame after the "
     "wind turns or a tile arrives (W231): 0 samples every tree in that frame; a number samples "
-    "that many a frame and the trees take the new places together the frame after the last, so "
-    "they follow a turn some frames late. Read at the field's start"};
+    "that many a frame, so the trees follow a turn some frames late, in the way "
+    "renderer.wind.trees_take names. Read at the field's start"};
+constexpr const char* k_trees_take_choices[] = {"together", "eased", "landing"};
+static_assert(std::size(k_trees_take_choices) == static_cast<usize>(TreesTake::Landing) + 1u);
+tunables::Enum<TreesTake> wind_trees_take{
+    "renderer.wind.trees_take", TreesTake::Together, k_trees_take_choices,
+    "How the trees take a turn of the wind that renderer.wind.trees_a_frame sampled in slices "
+    "(W231; nothing while that is 0): together, every tree at once in the frame after the last "
+    "slice; eased, every tree from that frame on, over as long as the slices took; landing, each "
+    "slice's trees at once in the frame after that slice. A tile's arrival is eased over 2 s in "
+    "all three. Read at the field's start"};
 
 std::string field_of(const std::string& path, const char* what) {
   return path + ": sky.wind.field" + what;
@@ -941,7 +951,7 @@ gfx::WindFieldView WindPlaces::view() const noexcept {
 
 f32 WindPlaces::weight(f64 world_time_s) const noexcept {
   if (!arrived_) return 0.0f;
-  const f64 t = (world_time_s - arrived_s_) / k_wind_place_ease_s;
+  const f64 t = (world_time_s - arrived_s_) / ease_s_;
   return static_cast<f32>(std::clamp(t, 0.0, 1.0));
 }
 
@@ -983,10 +993,31 @@ void WindPlaces::sample_whole(Vec2 to, std::span<const FloraInstance> list,
 }
 
 void WindPlaces::adopt_pass(f64 world_time_s) {
-  if (pass_eases_) {
-    // The trees' first places ease from the free wind; later ones from what each reads now.
-    if (!trees.empty()) ease_from_read(weight(world_time_s));
+  if (pass_eases_ || config_.trees_take == TreesTake::Eased) {
+    // The trees' first places ease from the free wind; later ones from what each reads now, whose
+    // bound is the blend of the two bounds (a blend's length is at most the lengths' blend).
+    if (!trees.empty()) {
+      const f32 w = weight(world_time_s);
+      const f32 from = trees_from_free ? 1.0f : from_most_;
+      from_most_ = from + (own_most_ - from) * w;
+      ease_from_read(w);
+    }
     arrived_s_ = world_time_s;
+    ease_s_ = k_wind_place_ease_s;
+    if (pass_eases_) {
+      tile_ease_s_ = world_time_s;
+    } else {
+      // **A turn's ease lasts as long as its pass took to sample**, so where the wind keeps turning
+      // it ends as the next pass is taken and the trees never stand still between two; and never
+      // less than what is left of a tile's, whose places the trees are still going to.
+      ease_s_ = std::max(world_time_s - pass_began_s_,
+                         tile_ease_s_ + k_wind_place_ease_s - world_time_s);
+      if (!(ease_s_ > 0.0)) {
+        // The world's clock stood still over the pass: there is no time to ease in, so at once.
+        ease_s_ = k_wind_place_ease_s;
+        arrived_s_ = world_time_s - k_wind_place_ease_s;
+      }
+    }
   }
   trees.swap(trees_next_);
   trees_to = pass_to_;
@@ -996,20 +1027,40 @@ void WindPlaces::adopt_pass(f64 world_time_s) {
   ++tree_passes_;
 }
 
-// One frame in slices, in this order: the pass the last frame finished is taken up (this frame's
-// padding has read its largest), a pass that is due begins, its next slice is sampled, and the
-// padding's scale comes down once the trees read nothing larger.
+void WindPlaces::land_slice() {
+  std::copy(trees_next_.data() + landed_, trees_next_.data() + pass_at_, trees.data() + landed_);
+  landed_ = pass_at_;
+  if (pass_ != Pass::sampled) {
+    own_most_ = std::max(own_most_, pass_most_);  // part of the trees still read the last pass
+    return;
+  }
+  trees_to = pass_to_;
+  own_most_ = pass_most_;
+  pass_ = Pass::none;
+  pass_lands_ = false;
+  ++tree_passes_;
+}
+
+// One frame in slices, in this order: what the last frame sampled is taken up (this frame's padding
+// has read its largest), a pass that is due begins, its next slice is sampled, and the padding's
+// scale is set to what the trees may read in the next frame.
 bool WindPlaces::sample_slice(Vec2 to, f64 world_time_s, std::span<const FloraInstance> list,
                               std::span<const gfx::InstanceDesc> instances,
                               std::span<const Vec4> bounds) {
   const u32 n = static_cast<u32>(list.size());
-  if (pass_ == Pass::sampled) adopt_pass(world_time_s);
+  if (pass_lands_)
+    land_slice();
+  else if (pass_ == Pass::sampled)
+    adopt_pass(world_time_s);
   if (pass_ == Pass::none) {
     const bool turned = to.x * trees_to.x + to.y * trees_to.y < std::cos(k_wind_place_turn);
     if (trees.empty() || view_changed || turned) {
       pass_ = Pass::sampling;
       pass_eases_ = trees.empty() || view_changed;
+      pass_lands_ = !pass_eases_ && config_.trees_take == TreesTake::Landing;
+      landed_ = 0;
       pass_at_ = 0;
+      pass_began_s_ = world_time_s;
       pass_to_ = to;
       pass_most_ = 1.0f;
       trees_next_.resize(n, FloraPlace{});
@@ -1019,7 +1070,12 @@ bool WindPlaces::sample_slice(Vec2 to, f64 world_time_s, std::span<const FloraIn
   if (pass_ == Pass::sampling) {
     // A tile that changed the view under the pass: the trees sampled from here on read it, so the
     // trees ease into this pass too, and `view_changed` stays set for the next one to begin with.
-    if (view_changed) pass_eases_ = true;
+    // **A pass that lands stops landing there**: the trees that have landed keep their places, the
+    // rest keep their old ones, and all of them ease from what they read when the pass is done.
+    if (view_changed) {
+      pass_eases_ = true;
+      pass_lands_ = false;
+    }
     const u32 begin = pass_at_;
     const u32 end = n - begin > config_.trees_a_frame ? begin + config_.trees_a_frame : n;
     // A tree the sampler leaves out keeps the place it has, as in the whole form.
@@ -1030,17 +1086,47 @@ bool WindPlaces::sample_slice(Vec2 to, f64 world_time_s, std::span<const FloraIn
                                       std::span<FloraPlace>(trees_next_.data(), n)));
     tree_samples += end - begin;
     pass_at_ = end;
-    if (end == n) {
-      pass_ = Pass::sampled;
-      trees_most = std::max(trees_most, pass_most_);
-    }
+    if (end == n) pass_ = Pass::sampled;
   }
-  if (trees.empty()) return false;
-  // A blend of two places is no larger than the larger of them, so the last places' scale holds
-  // until the ease from them is over.
+  // **What the next frame's padding reads**: the largest any tree may read in the next frame. The
+  // trees' own places; while they ease, those they ease from (a blend of two places is no larger
+  // than the larger of them); and what the next frame takes up, the whole pass once it is sampled
+  // or, where the slices land, all of it so far.
   const bool eased = !(weight(world_time_s) < 1.0f);
-  if (eased && pass_ != Pass::sampled) trees_most = own_most_;
+  trees_most = eased ? own_most_ : std::max(from_most_, own_most_);
+  if (pass_ == Pass::sampled || pass_lands_) trees_most = std::max(trees_most, pass_most_);
+  if (trees.empty()) return false;
   trees_fresh = eased && pass_ == Pass::none;
+  return true;
+}
+
+bool WindPlaces::slices_frame(Vec2 to, f64 world_time_s, std::span<const FloraInstance> list,
+                              std::span<const gfx::InstanceDesc> instances,
+                              std::span<const Vec4> bounds) {
+  // Whole in slices too: no tree, the first places of a field the first frame waited for (so every
+  // picture of the scene has them), and a list whose length changed under its places.
+  const u32 n = static_cast<u32>(list.size());
+  const bool whole = n == 0 || (tree_samples == 0 && waits_ > gave_up_) ||
+                     (!trees.empty() && trees.size() != n) ||
+                     (pass_ != Pass::none && trees_next_.size() != n);
+  if (!whole) return sample_slice(to, world_time_s, list, instances, bounds);
+  if (tree_samples > 0) {
+    // The places the trees ease from are another list's: from the free wind, as the whole form does
+    // then, and from now where a tile was waiting for its pass. A turn's own ease is dropped: the
+    // trees read their new places at once.
+    if (view_changed || pass_eases_) tile_ease_s_ = world_time_s;
+    arrived_s_ = tile_ease_s_;
+    ease_s_ = k_wind_place_ease_s;
+  } else {
+    tile_ease_s_ = arrived_s_;
+  }
+  trees_from_free = true;
+  from_most_ = 1.0f;
+  pass_ = Pass::none;
+  pass_eases_ = false;
+  pass_lands_ = false;
+  sample_whole(to, list, instances, bounds);
+  own_most_ = trees_most;
   return true;
 }
 
@@ -1051,30 +1137,15 @@ TreePlacesFrame WindPlaces::trees_frame(Vec2 to, f64 world_time_s,
   const u32 n = static_cast<u32>(list.size());
   const bool turned = to.x * trees_to.x + to.y * trees_to.y < std::cos(k_wind_place_turn);
   if (!trees_fresh || turned || trees.size() != n) {
-    // Whole in slices too: no tree, the first places of a field the first frame waited for (so
-    // every picture of the scene has them), and a list whose length changed under its places.
-    const bool whole = config_.trees_a_frame == 0 || n == 0 ||
-                       (tree_samples == 0 && waits_ > gave_up_) ||
-                       (!trees.empty() && trees.size() != n) ||
-                       (pass_ != Pass::none && trees_next_.size() != n);
-    if (whole) {
-      if (config_.trees_a_frame != 0) {
-        // The places the trees ease from are another list's: from the free wind, as the whole form
-        // does then, and from now where a tile was waiting for its pass.
-        if (tree_samples > 0 && (view_changed || pass_eases_)) arrived_s_ = world_time_s;
-        trees_from_free = true;
-        pass_ = Pass::none;
-        pass_eases_ = false;
-      }
+    if (config_.trees_a_frame == 0)
       sample_whole(to, list, instances, bounds);
-      own_most_ = trees_most;
-    } else if (!sample_slice(to, world_time_s, list, instances, bounds)) {
+    else if (!slices_frame(to, world_time_s, list, instances, bounds))
       return TreePlacesFrame{};
-    }
   }
   TreePlacesFrame out{trees.data(), weight(world_time_s)};
   if (!trees_from_free && trees_from.size() == n) {
-    // Easing from what the trees read before the view changed: the blend, at the full weight.
+    // Easing from what the trees read before the view changed (in the eased form, before a turn's
+    // pass too): the blend, at the full weight.
     const f32 w = out.weight;
     if (w < 1.0f) {
       trees_now.resize(n, FloraPlace{});
@@ -1135,6 +1206,7 @@ void GpuScene::wind_places_frame(f64 sky_time_s, f64 world_time_s, const gfx::Wi
     config.multigrid = wind_field_multigrid.get();  // W298
     config.sized = &data_->wind_sized;              // the load's sizing (W297)
     config.trees_a_frame = static_cast<u32>(wind_trees_a_frame.get());
+    config.trees_take = wind_trees_take.get();
     if (!read_scene_wind_field(*data_->sky->wind->field, "the scene", opt_in, error) ||
         !wind_places_->start(*data_, opt_in, &error, config))
       wind_places_->fail(error);

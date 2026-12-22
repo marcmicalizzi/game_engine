@@ -161,6 +161,15 @@ struct TreePlacesFrame {
   f32 weight = 0.0f;
 };
 
+// **How the trees take a turn that was sampled in slices** (W231; wind_field.md, "The three forms
+// of a turn"): read only where `WindPlacesConfig::trees_a_frame` is not 0. A tile's arrival or
+// giving-back is taken the same way in all three, together and eased over `k_wind_place_ease_s`.
+enum class TreesTake : u8 {
+  Together,  // every tree in the frame after the last slice, at once
+  Eased,     // every tree from that frame on, over as long as the pass took to sample
+  Landing    // each slice's trees in the frame after that slice, at once
+};
+
 // **How a field of several tiles is built** (W277; wind_field.md, "Several workers, nearest the eye
 // first"): `workers` runners on a job system of the field's own, each taking the tile nearest the
 // eye that is not built (the plan's order with no eye, or while `await_eye` holds them for the
@@ -187,6 +196,8 @@ struct WindPlacesConfig {
   // default, is every tree in the frame that turns or takes up a tile. The GPU scene fills it from
   // `renderer.wind.trees_a_frame`.
   u32 trees_a_frame = 0;
+  // How the trees take what the slices sampled, from `renderer.wind.trees_take`; not read at 0.
+  TreesTake trees_take = TreesTake::Together;
 };
 
 // **What a runner holds while it builds** (W297; wind_field.md, "What the runners may hold"): one
@@ -254,7 +265,7 @@ class WindPlaces {
   gfx::WindFieldView view() const noexcept;
   f64 arrived_s() const noexcept { return arrived_s_; }
   // The ease of the trees' response at `world_time_s`, 0 before the tile and 1 from its arrival
-  // plus `k_wind_place_ease_s`.
+  // plus `k_wind_place_ease_s` (in the eased form, plus a turn's own ease).
   f32 weight(f64 world_time_s) const noexcept;
   // The builds' sums so far (read on the frame's thread once a tile is there).
   const gfx::WindFieldBuildReport& report() const noexcept { return report_; }
@@ -307,12 +318,14 @@ class WindPlaces {
   //
   // **In slices** (W231; wind_field.md, "The trees in slices") a turn or a tile starts a **pass**:
   // the trees in the list's order, that many a frame, at the direction the pass began with, into
-  // places beside the ones the poser goes on reading. The frame that samples the last raises
-  // `trees_most` to the pass's largest, and the next frame's poses take the whole pass at once, so
-  // the padding (which reads `trees_most` before the poses) has read the largest place before any
-  // tree is posed by it. A pass is never abandoned for a later turn or tile, which start the next
-  // one, so no wind keeps the trees waiting. Two things are sampled whole whatever the number: the
-  // trees of a field the first frame waited for, and a list whose length changed.
+  // places beside the ones the poser goes on reading. No tree reads a place in the frame that
+  // sampled it: that frame raises `trees_most` to it, the next frame's padding (which runs before
+  // the poses) reads the raise, and that frame's poses are the first that may read the place. What
+  // they then read is `WindPlacesConfig::trees_take`'s: the whole pass at once, the whole pass
+  // eased, or the slice that was just sampled. A pass is never abandoned for a later turn or tile,
+  // which start the next one, so no wind keeps the trees waiting. Two things are sampled whole
+  // whatever the number: the trees of a field the first frame waited for, and a list whose length
+  // changed.
   TreePlacesFrame trees_frame(Vec2 to, f64 world_time_s, std::span<const FloraInstance> list,
                               std::span<const gfx::InstanceDesc> instances,
                               std::span<const Vec4> bounds);
@@ -357,14 +370,20 @@ class WindPlaces {
   u32 pick_locked();
   void evict();
   f64 eye_distance2(u32 tile) const noexcept;  // under `mutex_` or on the frame's thread
-  // Every tree sampled now (the form since W215), and one frame of the form in slices, false while
-  // no tree has a place yet.
+  // Every tree sampled now (the form since W215).
   void sample_whole(Vec2 to, std::span<const FloraInstance> list,
+                    std::span<const gfx::InstanceDesc> instances, std::span<const Vec4> bounds);
+  // A frame with a number set and something due (W231), false while no tree has a place yet:
+  // `slices_frame` samples the list whole where it must be, and else calls `sample_slice`.
+  bool slices_frame(Vec2 to, f64 world_time_s, std::span<const FloraInstance> list,
                     std::span<const gfx::InstanceDesc> instances, std::span<const Vec4> bounds);
   bool sample_slice(Vec2 to, f64 world_time_s, std::span<const FloraInstance> list,
                     std::span<const gfx::InstanceDesc> instances, std::span<const Vec4> bounds);
-  // The trees take the finished pass's places, easing where the view changed under it.
+  // The trees take the finished pass together: at once, or eased (a tile's pass in every form, a
+  // turn's in the eased one).
   void adopt_pass(f64 world_time_s);
+  // The trees sampled since the last call take their places, in a pass that lands.
+  void land_slice();
   // `trees_from` becomes what the trees read at the ease's weight `w`.
   void ease_from_read(f32 w);
 
@@ -419,19 +438,28 @@ class WindPlaces {
   bool failed_ = false;
   bool arrived_ = false;  // a tile has been taken up once
   u32 warnings_ = 0;
-  // When the trees' ease began: the last tile's arrival or giving-back, and in slices the frame the
-  // trees took the pass that sampled it (W231).
+  // When the trees' ease began and its length: the last tile's arrival or giving-back and
+  // `k_wind_place_ease_s`. In slices (W231) the frame the trees took the pass that sampled the
+  // tile, and in the eased form the frame they took any pass and a turn's own length.
   f64 arrived_s_ = 0.0;
+  f64 ease_s_ = k_wind_place_ease_s;
   u32 view_version_ = 0;  // the changes of the view: a tile taken up or given back
-  // The pass in slices: where it stands, whether the trees ease into it (a tile changed the view
-  // before it began or under it), its next tree, the direction it began with, its largest place so
-  // far, the largest of `trees`, and the places it writes.
+  // The pass in slices: where it stands; whether a tile changed the view before it began or under
+  // it (the trees then ease into it over `k_wind_place_ease_s`, together, in every form); whether
+  // its slices land one by one, and the trees that have; its next tree, the frame and the
+  // direction it began with, its largest place so far, and the places it writes.
   Pass pass_ = Pass::none;
   bool pass_eases_ = false;
+  bool pass_lands_ = false;
+  u32 landed_ = 0;
   u32 pass_at_ = 0;
+  f64 pass_began_s_ = 0.0;
   Vec2 pass_to_{};
   f32 pass_most_ = 1.0f;
+  // Bounds of what the trees read, for `trees_most`: of `trees`, and of `trees_from`.
   f32 own_most_ = 1.0f;
+  f32 from_most_ = 1.0f;
+  f64 tile_ease_s_ = 0.0;  // when the ease into the last tile's pass began
   u32 tree_passes_ = 0;
   Vector<FloraPlace> trees_next_;
   Vector<WaterArea> water_;
