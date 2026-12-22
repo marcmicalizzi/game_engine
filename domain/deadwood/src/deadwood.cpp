@@ -766,14 +766,17 @@ bool solve(const DeadwoodFile& p, assets::MeshData& mesh, flora::Motion& motion,
   // kept stem's vertices under its old collar, posed.
   if (standing) {
     f64 reach = 0.0;
-    f64 lowest = 1e300;
+    // The lowest as the f32 the positions hold, from infinity: what converting the f64 stand-in
+    // this was, 1e300, gave the seat, with no f64 outside f32's range converted (MSVC C4756, T385).
+    f32 lowest = std::numeric_limits<f32>::infinity();
     for (const Vec3& v : result.positions) {
-      lowest = std::min(lowest, static_cast<f64>(v.y));
+      lowest = std::min(lowest, v.y);
       if (static_cast<f64>(v.y) < static_cast<f64>(report.lift_m) + 0.1)
         reach = std::max(reach, std::sqrt(static_cast<f64>(v.x) * static_cast<f64>(v.x) +
                                           static_cast<f64>(v.z) * static_cast<f64>(v.z)));
     }
-    flora::add_to_seat(motion.seat, reach, static_cast<f64>(report.lift_m), lowest);
+    flora::add_to_seat(motion.seat, reach, static_cast<f64>(report.lift_m),
+                       static_cast<f64>(lowest));
   }
   mesh = std::move(result);
   return true;

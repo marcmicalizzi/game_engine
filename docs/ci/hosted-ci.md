@@ -72,3 +72,15 @@ what GCC 13 and Clang 18 build, and the next hosted run accepts or rejects it.
   each a `frexp` then `ldexp(1.0, e - 1)`, now `ldexp(1.0, ilogb(m))`); the two test references
   differ from before for an infinite argument only, where `frexp`'s exponent was unspecified.
   Unverified on MSVC.
+- **2026-12-22, C4756, overflow in constant arithmetic** (`msvc-release` only), named at
+  `domain/flora/src/kit.cpp` (`build_skirt`'s first line), `domain/flora/src/palm.cpp`
+  (`build_trunk`'s first line) and `domain/deadwood/src/deadwood.cpp` (inside `solve`). The
+  optimizer names where a folded expression landed, so the expression is **a reading, not a
+  finding**: each of the three functions keeps a lowest height in f64 from the stand-in `1e300`,
+  over heights that are f32 widened, and hands it to `flora::add_to_seat`, which narrows it to f32;
+  on the path where no height compares, the narrowing is of the constant `1e300`, outside f32's
+  range, and it is the only f64 constant outside that range any of the three converts. The mend
+  keeps the value handed to the seat as the f32 the positions hold, from an infinity, which is
+  what narrowing `1e300` gave: the seat's three numbers are the same for every input (a NaN and an
+  infinite height included, by the same comparison), and the skirt's depth still reads the f64
+  with its stand-in, so no built byte moves. Unverified on MSVC.

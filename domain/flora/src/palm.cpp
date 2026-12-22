@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <string>
 #include <utility>
 
@@ -497,10 +498,15 @@ void build_trunk(const Palm& p, const Spine& spine, const Spiral& spiral, const 
   // length.
   const D3 foot = spine_point(spine, 0.0);
   f64 rim = 0.0;
+  // `rim_y` is the same minimum kept as the f32 the positions hold, for the seat's record: a ring
+  // with no height that compares leaves it at infinity, which is what converting `lowest`'s
+  // 1e300 gave, and no f64 outside f32's range is converted on any path (MSVC C4756, T385).
   f64 lowest = 1e300;
+  f32 rim_y = std::numeric_limits<f32>::infinity();
   f64 reach = 0.0;
   for (u32 i = 0; i <= segs; ++i) {
     const Vec3 v = out.mesh.positions[first + i];
+    rim_y = std::min(rim_y, v.y);
     const f64 x = static_cast<f64>(v.x);
     const f64 z = static_cast<f64>(v.z);
     rim = std::max(rim, std::sqrt((x - foot.x) * (x - foot.x) + (z - foot.z) * (z - foot.z)));
@@ -509,7 +515,7 @@ void build_trunk(const Palm& p, const Spine& spine, const Spiral& spiral, const 
   }
   const f64 bottom = std::min(-(reach * detail::k_skirt_slope_tan + detail::k_skirt_margin_m),
                               lowest - detail::k_skirt_least_run * rim);
-  add_to_seat(out.motion.seat, reach, lowest, bottom);  // the seat (G201 stage 2)
+  add_to_seat(out.motion.seat, reach, static_cast<f64>(rim_y), bottom);  // the seat (G201 stage 2)
   out.weight = 0.0;
   const u32 skirt = out.mesh.positions.size();
   for (u32 i = 0; i <= segs; ++i) {
