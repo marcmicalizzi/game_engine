@@ -530,8 +530,8 @@ TEST_CASE("fade word: a kept form no view lists is reflected as it is listed") {
 // rays, so the pixels its rays alone move are those that differ with it and not without it; they
 // are printed, and the whole picture is held. **So a red without the mend does not prove this
 // reader**: the sun's shadow may be all of it. What proves it is this case red with the mend in and
-// `k_instance_static_rt` cleared from the instance gi_update.slang's loop asks with, there alone; if
-// it stays green so, the reader is unproven.
+// `k_instance_static_rt` cleared from the instance gi_update.slang's loop asks with, there alone;
+// if it stays green so, the reader is unproven.
 TEST_CASE("fade word: the bounce does not read what the table held for an unlisted kept form") {
   Gpu gpu;
   if (!gpu.ok) {
