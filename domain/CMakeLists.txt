@@ -34,6 +34,7 @@ add_subdirectory(audio)
 # the ground providers and placement generators below register into, and the renderer's scene reader
 # and the world ring look them up in (ADR-0046).
 add_subdirectory(scene_gen)
+add_subdirectory(mesh_ground)
 add_subdirectory(ruins)
 add_subdirectory(terrain)
 add_subdirectory(tileset)
