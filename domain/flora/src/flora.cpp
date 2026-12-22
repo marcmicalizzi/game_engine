@@ -40,7 +40,9 @@ namespace engine::flora {
 namespace {
 bool materials_in_range(const FloraFile& file, std::string& error);
 bool read_flora_value(const JsonValue& root, FloraFile& out, std::string& error);
-// Whether the file asks for its size class's atlases and is of a family that can have them (G230).
+// Whether the file asks for its size class's atlases and can have them (G230): its species must be
+// one that can be grown from a size alone, the species table's `FloraSpeciesInfo::profile`, since
+// that tree is the class's stand-in. A species whose look is a parameter block of its own has none.
 bool shares_atlases(const FloraFile& file) {
   return file.share_atlases && !file.regeneration && detail::is_tree_species(file.species);
 }
@@ -74,7 +76,7 @@ bool read_flora_value(const JsonValue& root, FloraFile& out, std::string& error)
     return false;
   }
   if (out.share_atlases && !shares_atlases(out)) {
-    error = "share_atlases is for a named tree profile (one that reads `tree`), not \"" +
+    error = "share_atlases needs a species with a growth profile (one that reads `tree`), not \"" +
             out.species + (out.regeneration ? "\" with regeneration" : "\"");
     return false;
   }

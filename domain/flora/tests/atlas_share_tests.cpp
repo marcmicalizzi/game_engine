@@ -8,6 +8,7 @@
 #include <domain/flora/atlas_share.h>
 #include <domain/flora/flora.h>
 #include <domain/geometry/cluster_file.h>
+#include <domain/geometry/flora_species.h>
 
 #include <doctest/doctest.h>
 
@@ -82,9 +83,9 @@ Vec3 on_card(const flora::BakeView& c, f32 u, f32 v) {
 
 }  // namespace
 
-TEST_CASE("shared atlases: a crown's class is its rung on a ladder of one branching order") {
+TEST_CASE("shared atlases: a crown's class is its rung on the ladder") {
   const f64 s = flora::k_crown_class_step;
-  // Four children, lengths by n^(-1/3): three steps are a factor of four.
+  // The step is 4^(1/3): three of them are a factor of four.
   CHECK(s * s * s == doctest::Approx(4.0));
   CHECK(flora::crown_class({0.0, 0.0, 0.0}) == flora::CrownClass{0, 0, 0});
   CHECK(flora::crown_class({0.999, 1.0, 1.58}) == flora::CrownClass{0, 1, 1});
@@ -286,17 +287,33 @@ TEST_CASE("shared atlases: a recipe that does not ask builds and keys as it did"
   CHECK(data.source_hash == G230_PIN_OWED_source);
 }
 
-TEST_CASE("shared atlases: only a named tree profile may ask") {
+TEST_CASE("shared atlases: a species may ask when it can be grown from a size, and no other may") {
+  // The property is the species table's, `FloraSpeciesInfo::profile`, so a species added to it is
+  // held here with no list to edit: it may ask exactly when a stand-in can be grown for a class.
   std::string error;
   flora::FloraFile file;
-  CHECK_FALSE(flora::read_flora_file(R"({"species":"sward","share_atlases":true})", file, error));
-  CHECK(error.find("share_atlases") != std::string::npos);
-  CHECK_FALSE(
-      flora::read_flora_file(R"({"species":"broadleaf","share_atlases":true})", file, error));
+  u32 may = 0, may_not = 0;
+  for (const geometry::FloraSpeciesInfo& info : geometry::k_flora_species) {
+    const std::string name(info.name);
+    CAPTURE(name);
+    const std::string text = R"({"species":")" + name + R"(","share_atlases":true})";
+    error.clear();
+    const bool read = flora::read_flora_file(text, file, error);
+    CHECK_MESSAGE(read == info.profile, error);
+    if (!info.profile) {
+      ++may_not;
+      CHECK(error.find("share_atlases") != std::string::npos);
+    }
+    flora::FloraFile asks, stand;
+    asks.species = name;
+    CHECK(flora::atlas_stand_in(asks, flora::CrownClass{2, 5, 5}, stand) == info.profile);
+    if (info.profile) ++may;
+  }
+  CHECK(may > 0);
+  CHECK(may_not > 0);
+  // A profile's juvenile model is grown by other rules.
   CHECK_FALSE(flora::read_flora_file(
       R"({"species":"maple","share_atlases":true,"regeneration":{"height_m":0.4,"plants":3}})",
       file, error));
   CHECK(error.find("regeneration") != std::string::npos);
-  CHECK_MESSAGE(flora::read_flora_file(R"({"species":"maple","share_atlases":true})", file, error),
-                error);
 }

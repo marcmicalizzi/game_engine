@@ -1167,7 +1167,8 @@ struct FloraFile @version(12) @additive(12) {
   meadow: MeadowPlant @since(11)
   /// G230: the tree's baked card and far images are those of its species and crown's size class,
   /// the same bytes in every tree of the class, wherever they stand for its leaves well enough;
-  /// off, its own. Only for a named tree profile (one that reads `tree`), without `regeneration`.
+  /// off, its own. Only for a species with a growth profile (one that reads `tree`), which can be
+  /// grown from a size alone, and without `regeneration`.
   share_atlases: bool = false @since(12)
 }
 

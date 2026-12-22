@@ -9,8 +9,10 @@
 // (renderer.md, "One upload per distinct image"), whichever trees a scene or a tile names and in
 // whatever order they are cooked.
 //
-// Deterministic like the solver: IEEE + - * / and sqrt only, the class found by comparing against a
-// ladder of products, never by a logarithm.
+// Deterministic like the solver: the class is found by comparing against a ladder of products,
+// never by a logarithm, and the stand-in's size with + - * / and sqrt. Whether a level is shared is
+// decided by `measure_level`, whose ring of views takes the sine and cosine of twelve fixed angles
+// from the C library, as every fitted atlas already does (`bake_matched`).
 
 #include <core/base/types.h>
 #include <core/containers/vector.h>
@@ -28,15 +30,17 @@ namespace engine::flora {
 // other. Bump it with a change to the classes, to the stand-in or to what is accepted.
 inline constexpr u32 k_atlas_share_version = 1;
 
-// One size class to the next: 4^(1/3), the length of a shoot over its child's in the crowns'
-// recursion (four children, lengths by n^(-1/3); docs/experiments/tree-allometry.md, "The size
-// class of a crown"), so two crowns of one class differ by less than one order of branching.
+// One size class to the next. A quantization step, not a law of trees: 4^(1/3) is taken from the
+// crowns' recursion (four children, lengths by n^(-1/3)), and what a class's width can move in the
+// picture is worked out in docs/experiments/tree-allometry.md, "The size class of a crown". That a
+// viewer accepts it is SOURCE-OWED.
 inline constexpr f64 k_crown_class_step = 1.5874010519681994;
 
 // How far the shared cards' coverage may stand from the tree's own leaves, either way, before the
-// tree keeps its own atlas (`LevelMeasure::kept` within 1 -+ this). An authored number, not a
-// measured one: the fit holds a tree's own cards within a tenth (flora.md, "The coverage under the
-// mask"), and the plain masks that rule replaced drew 1.15 to 1.62 of the leaves.
+// tree keeps its own atlas (`LevelMeasure::kept` within 1 -+ this). SOURCE-OWED: authored, with no
+// source for what a viewer sees at the switch. What the tree holds either side of it: a tree's own
+// cards are fitted within about a tenth, and levels that drew a third too much were worth a row to
+// mend (G121; flora.md, "The coverage under the mask").
 inline constexpr f64 k_shared_kept_tolerance = 0.25;
 
 // A crown as built, measured on the finest leaves: the clear stem below them, their height from the
@@ -64,8 +68,10 @@ CrownSize crown_class_size(const CrownClass& of);
 // The recipe of the tree whose bake stands for a class: the species' reference profile at the
 // class's middle size, seeded by the class, with `file`'s materials, tile sizes and triangle budget
 // (which decides whether a leaf card is a leaf or a cluster of them, so what a tile shows). Nothing
-// else of `file` reaches it, so every tree of a class names the same one. False when the species
-// has no tree of that size in range.
+// else of `file` reaches it, its age, site and vitality included, so every tree of a class names
+// the same one. The size is what the profile is asked for, held to `Tree`'s ranges; what it grows
+// to is not measured against the class. False when the species has no growth profile (`Tree`) to be grown
+// from a size, or none of that size in range.
 bool atlas_stand_in(const FloraFile& file, const CrownClass& of, FloraFile& out);
 
 // A level of the chain that takes the stand-in's atlas: its images, and the coverage bake's

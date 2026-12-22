@@ -339,27 +339,37 @@ the size of the vertex array it is handed), the 12 m oak's 12.5 s.
 
 ## The size class of a crown
 
-(G230, 2026-12-22.) When may two trees of one species be drawn from one set of baked cards? The
-sources above give a natural step rather than a tuned one. With a branching ratio of four, WBE's
-lengths fall by 4^(-1/3) = 0.63 an order, so a crown with one more order of branching is
-4^(1/3) = 1.587 times as long. Elastic similarity gives the same step from the trunk: one more order
-at an area exponent of two doubles the trunk's radius, and H ∝ D^(2/3) makes that 2^(2/3) = 1.587
-times the height. Crown radius goes as D^(≈2/3) (0.6 to 0.8 measured), so the width takes the same
-step. Two crowns less than a rung of 1.587 apart therefore differ by less than one order of
-branching.
+(G230, 2026-12-22.) Trees of one species that share one set of baked cards are sorted by size into
+rungs of 4^(1/3) = 1.587 from a metre, on three measures: the clear stem, the crown's height and its
+width. They are separate because a street tree's pruning and an open or crowded site move them apart.
 
-The classes are those rungs, laid from a metre on three measures: the clear stem, the crown's height
-and its width. The three are separate because a street tree's pruning and an open or crowded site
-move them apart. A class's stand-in is grown at the middle of its rungs (their geometric mean), so a
-tree is at most 1.26 times larger or smaller than the size its cards were meant for, on any one
-measure.
+**The rung is a quantization step, not a law of trees.** Its size is borrowed from the sources above:
+with four children WBE's lengths fall by 4^(-1/3) an order, so crowns less than a rung apart in
+height differ by less than one order of branching, and elastic similarity with crown radius as
+D^(≈2/3) gives height and width about the same step. It is not every species' order (the
+opposite-branching profiles fork in five, whose step is 1.71), the lengths' exponent is the rule the
+data hold most loosely, and nothing cited here says how a clear stem should be divided.
 
-**What the sources do not say.** The step says when two crowns have the same structure, not when an
-eye takes one for the other; the lengths' exponent is the one rule of the set the data hold only
-roughly (above). So the class proposes and a measurement of each tree against the class's cards
-decides ([flora](../subsystems/flora.md#atlases-shared-by-a-size-class)). The leaf and the terminal
-twig are a species' own size whatever the tree's (Corner), so a stretched card changes the size of
-the leaves painted on it, by up to that same 1.26.
+**What a class's width can move in the picture**, by arithmetic. The stand-in is asked for the middle
+of the rungs, so a tree is up to 1.26 times larger or smaller than it on each measure.
+
+- The star is stretched to the tree's own height and reach, so its outline's extents are right. What
+  is painted inside is not: with a clear stem *c* and a crown *l* high on the stand-in, a tree at
+  opposite ends of the two rungs has its crown's foot drawn (1.26 − 1/1.26) *c l* / (*c* + *l*) =
+  0.47 *c l* / (*c* + *l*) from where it is. For the class of 3.2 m and 8.0 m that is 1.06 m. Where a
+  12 m oak's star comes in, 420 m at 1080p, a metre is 2.2 pixels (935 pixels a radian, a 60° view),
+  so the foot can stand 2.4 pixels off; at 2160p the switch is twice as far and the pixels the same.
+- A leaf painted on it is stretched by at most 1.26: 0.07 of a pixel for a 0.12 m leaf there.
+- A branch-group card is not stretched by the class. Its sub-tree is the tree's own, and its tile was
+  already another sub-tree's.
+
+Rungs of half an order (1.26) would halve the first figure and share less. The outer figure is more
+than a pixel and under the five the foliage threshold allows a coverage error; whether it is seen is
+SOURCE-OWED, and is what a pair of pictures is to decide. So the class only proposes, and a
+measurement of each tree against the class's cards decides
+([flora](../subsystems/flora.md#atlases-shared-by-a-size-class)). Its guard sums coverage over the
+whole view, so a displaced foot passes it; the level's difference, taken texel by texel, does count
+one, and moves the switch farther out.
 
 ## G74: what self-organising growth would add
 

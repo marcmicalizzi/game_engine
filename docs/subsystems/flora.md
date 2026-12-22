@@ -1567,63 +1567,33 @@ size, only which texels pass the mask.
 
 #### Atlases shared by a size class
 
-(G230, 2026-12-22.) A recipe bakes its own atlases, so a scene that shapes every tree by its own
-height and crown pays for textures by the recipe: at the default tile sizes a star's colour and
-normal are 1024 texels a side, 2.8 MB block-compressed with their mips, and each level of cards 448,
-0.5 MB more. The Toronto proof of concept went from 220 to 670 street-tree recipes and from 733 to
-2,015 textures. Textures are the first thing a card with less memory runs out of, and most of those
-atlases are pictures of the same species at nearly the same size.
+(G230, 2026-12-22; written, not yet measured.) A recipe bakes its own atlases, so a scene that shapes
+every tree pays textures by the recipe. **`FloraFile::share_atlases`** (off by default;
+`atlas_share.h`) draws its size class's instead. It needs a species that can be grown from a size
+alone, one with a growth profile (`FloraSpeciesInfo::profile`, the species that read `tree`), and
+refuses any other, and a `regeneration`: `broadleaf`, `conifer`, `birch` and `ancient` are drawn by a
+parameter block of their own, so no tree of the species stands for a class.
 
-**`FloraFile::share_atlases`** (off by default; `atlas_share.h`) makes a tree draw the atlases of
-its species' size class. It is for the named tree profiles, the species that read `tree`; any other
-species, or a `regeneration`, is refused by name. The rule reads the tree as it was solved, never
-the recipe's name or its fields:
+- **The class** is three rungs measured on the solved crown: the clear stem, the leaves' height and
+  twice their farthest reach. A rung is 1.587 times the last, a quantization step; what its width can
+  move in the picture is [worked out](../experiments/tree-allometry.md#the-size-class-of-a-crown).
+- **The stand-in**, the tree baked for a class, is the species' profile asked for the middle of the
+  rungs, seeded by the class, with the recipe's materials, tile sizes and triangle budget and nothing
+  else of it (not its age or vitality). It depends on no other tree, so adding one cooks that one.
+- **Its images** are the same bytes in every container of the class, and a texture is keyed by its
+  bytes, so they are [one upload](renderer.md#one-upload-per-distinct-image). Each container keeps its
+  own copy on disk. The star's planes move to the stand-in's, scaled to this tree's height and reach
+  about its trunk, so the painted trunk stands on the trunk.
+- **A level is shared only** where both trees lay it out alike and the shared cards draw 0.75 to 1.25
+  of this tree's coverage (`k_shared_kept_tolerance`, authored); otherwise it keeps its own bake.
 
-- **The class** is three rungs: the clear stem under the finest leaves, the height of the leaves,
-  and twice their farthest reach from the trunk's axis (`measure_crown`, `crown_class`). A rung is
-  4^(1/3) = 1.587 times the one below, starting at a metre: one order of the crown's own branching
-  ([the size class of a crown](../experiments/tree-allometry.md#the-size-class-of-a-crown)).
-- **The stand-in** (`atlas_stand_in`) is the tree whose bake a class draws: the species' reference
-  profile at the middle of the three rungs, its seed made from the class, with the recipe's
-  materials, tile sizes and triangle budget. Nothing else of the recipe reaches it. Every tree of a
-  class therefore works out the same stand-in alone, in whatever order the trees are cooked, with no
-  list of a scene's trees and no tree chosen from among them, so adding a tree cooks that tree only.
-- **The images are the stand-in's**, fitted to the stand-in's own leaves by `bake_matched`, so they
-  are the same bytes in every container of the class. A texture is keyed by its bytes, so they are
-  one built texture and [one upload](renderer.md#one-upload-per-distinct-image) with no change to the
-  renderer. Each container still carries its copy of the PNGs, so the disk saves nothing.
-- **The star's planes move** to where the stand-in's stand, scaled foot to top by the two heights
-  and across the trunk's axis by the two reaches. The tile was painted for those planes; stretched
-  over this tree's own slices instead, each direction would put the trunk somewhere else, the fault
-  `tree_star` avoids by standing its planes on the axis. A branch-group card stays where it is, since
-  a card already draws the tile of another sub-tree.
-- **A level is shared only where it stands for the tree.** Both trees must lay the level out alike
-  (kind, orders merged, tiles), and `measure_level` compares this tree's own geometry with the
-  shared atlas: the level is taken when the cards draw between 0.75 and 1.25 of the leaves' coverage
-  (`k_shared_kept_tolerance`, an authored number: the fit above holds a tree's own cards within a
-  tenth). A thin or half-dead crown falls outside it and keeps the bake of its own that it had. The
-  difference measured there is the level's coverage error, so a poorer likeness switches in farther
-  away.
+**Keys.** Off, the canonical parameters leave the field out and no version is mixed in: every key and
+byte is what it was. On, the container's key takes the field and `k_atlas_share_version`;
+`flora_source_hash` and the deadwood's keys do not move.
 
-**Keys.** With the field off the canonical parameters leave it out and no version is mixed in, so
-every key and every byte is what it was. On, the canonical parameters name it and
-`k_atlas_share_version` (1) is mixed into the container's source hash; `flora_source_hash`, the
-tree's shape, leaves it out, so the deadwood's keys do not move. Turning it on for a world cooks
-again the trees that ask for it, with their textures; their opacity micromap parts are keyed by the
-atlas ([renderer](renderer.md)) and are baked again at the next load.
-
-**What it costs**: the cook of a sharing tree solves and bakes a second tree and measures each level
-once more. A run-time frame does nothing new. **What it saves** is read, not claimed: the
-`textures` block of `engine-view`'s summary (`distinct`, `bytes`, `shared`, `bytes_saved`) over one
-scene cooked both ways, and `engine-content flora`'s `shared_atlases` says a recipe's class and how
-many of its levels took the class's atlas.
-
-**What is not shared**: the `broadleaf`, `conifer`, `birch` and `ancient` recipes with parameter
-blocks of their own, and a crown scale or a pruning height carried by an instance.
-
-`atlas_share_tests.cpp` holds the ladder, that a stand-in is the class's and no tree's, that two
-trees of a class embed the same images, that a shared star stands on the tree's trunk, that a crown
-with its leaves gone keeps its own, and that a recipe which does not ask keeps its key and bytes.
+**Owed**: the saving (`engine-view`'s `textures` block over one scene cooked both ways, and
+`shared_atlases` in `engine-content flora`'s line), a source or a look for the two numbers, and the
+crown an instance would carry. `atlas_share_tests.cpp` holds the rest.
 
 ### The broadleaf
 
