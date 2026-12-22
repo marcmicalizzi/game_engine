@@ -251,7 +251,10 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
           // R330: the same, where the scene holds the table.
           water_wet_reach_specialize_class(folded.specialization, scene_->water_reach().width != 0u,
                                            c);
-          // R380: the water classes read the pass's radiance; a pixel another class draws traces.
+          // R380: the water classes read the pass's planes; where another class's draw meets the
+          // open sea it traces, as it did. A class with a module of its own (above) keeps the
+          // choice's whole word, this constant with it, so the sky's and the ground's modules read
+          // the planes: in a scene with an open sea the pass writes every pixel of them.
           water_reflect_pass_specialize_class(folded.specialization, water && water_reflect_pass_,
                                               c);
         }

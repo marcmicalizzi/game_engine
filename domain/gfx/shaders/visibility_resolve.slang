@@ -1194,12 +1194,12 @@ float3 water_pixel_volume(ResolveParams* params, SceneGeometry geo, InstanceDesc
   float3 albedo = w.shallow;
 #ifdef RESOLVE_WATER_REFLECT_PASS
   // R380: the pass asks the bed for the film's mirror alone (its normal there, `n_b`), so not where
-  // the tier's top is whole or the bed dry, which is where that mirror weighs nothing.
-  const bool bed_asked = top < 1.0 && wet_s > 0.0;
+  // the tier's top is whole or the bed dry, which is where that mirror weighs nothing. The
+  // resolve's line stands apart as it was, so the modules that trace nothing keep their source.
+  if (top < 1.0 && wet_s > 0.0 && o.ground != k_water_no_ground) {
 #else
-  const bool bed_asked = true;
+  if (o.ground != k_water_no_ground) {
 #endif
-  if (bed_asked && o.ground != k_water_no_ground) {
     const float2 uv = o.ground_uv + bottom.xz * o.ground_uv_per_m;
     albedo = water_ground_albedo(materials[o.ground], uv, dp_dx.xz * o.ground_uv_per_m,
                                  dp_dy.xz * o.ground_uv_per_m);
@@ -1286,7 +1286,7 @@ float3 water_pixel_volume(ResolveParams* params, SceneGeometry geo, InstanceDesc
   if (mirror > 0.0) film_reflected = wet_film_sky(params, sky, has_sky, film_r);
   if (k_water_reflect_pass) {
     // R380 (`renderer.water.reflect_pass`, off): both rays were asked by a pass before this one,
-    // which left what they met; a constant of the pipeline, so one branch of the two is compiled.
+    // which left what they met; a constant of the pipeline, for the driver to fold to one branch.
     if (top > 0.0) reflected = water_reflect_read(params, 0u, reflected);
     if (mirror > 0.0) film_reflected = water_reflect_read(params, 1u, film_reflected);
   } else {

@@ -101,8 +101,10 @@ void water_shore_fade_specialize_class(gfx::Specialization& spec, u32 resolve_cl
 bool water_reflect_pass_tunable() noexcept;
 
 // Sets `gfx::k_spec_water_reflect_pass` on `spec` where `on`, and leaves `spec` as it was otherwise:
-// a renderer without the pass makes the pipelines it made before R380. `on` is the renderer's
-// answer, never the tunable's: a resolve that reads planes no pass wrote would draw garbage.
+// a renderer without the pass asks for its pipelines with the words it gave before R380. That the
+// driver makes the same programs of the traced water modules, whose SPIR-V holds the new read, is
+// expected and yet to be read (resolve-in-passes.md). `on` is the renderer's answer, never the
+// tunable's: a resolve that reads planes no pass wrote would draw garbage.
 void water_reflect_pass_specialize(gfx::Specialization& spec, bool on) noexcept;
 // The same for a class's pipeline: the classes whose pixels may be water, as W373's above.
 void water_reflect_pass_specialize_class(gfx::Specialization& spec, bool on,

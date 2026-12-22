@@ -157,8 +157,9 @@ inline constexpr u32 k_water_shore_fade_mirror = 3u;
 // reflection in a pass"; `renderer.water.reflect_pass`, off). The specialization constant
 // water_reflect.slang's `k_water_reflect_pass` is, declared by the ray-traced water modules: true
 // makes a pipeline that reads what `water_reflect_pass.slang` left for the pixel and traces no
-// reflection of the water's own. Unset, it is false, so a pipeline made without it is the one made
-// before R380; set only with the switch on, on the water classes of a traced scene with water.
+// reflection of the water's own. Unset, it is false, and a pipeline made without it is expected to
+// be the one made before R380, which the driver's statistics have yet to show; set only with the
+// switch on, on the water classes of a traced scene with water.
 inline constexpr u32 k_spec_water_reflect_pass = 380u;
 // The pass's compute workgroup, a side in pixels (water_reflect_pass.slang's `numthreads`).
 inline constexpr u32 k_water_reflect_workgroup = 8u;

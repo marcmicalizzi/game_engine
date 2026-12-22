@@ -58,10 +58,10 @@ tunables::Bool water_reflect_pass{
     "renderer.water.reflect_pass", false,
     "An instrument, set before the renderer is made: the water's reflection rays and the shading "
     "of what they meet in a compute pass of its own, whose radiance the resolve reads in place of "
-    "tracing; the picture is the same bytes. On makes one more pipeline, resolve pipelines of "
-    "their own and 24 bytes a pixel of buffer; refused where the device does not trace the "
-    "shadows, the scene has no water or the picture is resampled (resolve-in-passes.md, The "
-    "water's reflection in a pass; R380)"};
+    "tracing; the picture is meant to be the same bytes. On makes one more pipeline, resolve "
+    "pipelines of their own and 24 bytes a pixel of buffer; refused where the device does not "
+    "trace the shadows, the scene has no water or the picture is resampled (resolve-in-passes.md, "
+    "The water's reflection in a pass; R380)"};
 
 }  // namespace
 

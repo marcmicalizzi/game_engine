@@ -46,8 +46,8 @@ ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, b
   // R330: on every water module's pipeline too, where the scene holds the table that
   // `renderer.water.wet_reach` (off) builds, so no pipeline reads a table that is not there.
   water_wet_reach_specialize(out.specialization, facts.water && facts.wet_reach);
-  // R380 (`renderer.water.reflect_pass`, off): the twelfth constant a resolve's word can carry, and
-  // the last one there is room for (`gfx::k_max_specialization`).
+  // R380: on the traced water modules' pipelines, where the renderer draws the reflection in a pass
+  // of its own (`renderer.water.reflect_pass`, off), so no pipeline reads planes no pass wrote.
   water_reflect_pass_specialize(out.specialization, water_reflect_pass_made(facts, shadows));
   return out;
 }

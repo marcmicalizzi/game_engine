@@ -7,7 +7,8 @@
 // it holds its own pixel's shading state. Under the switch this compute pass does them before the
 // resolve, a thread a pixel, holding the ray's origin and little else, and leaves the radiance in
 // the view's own buffer; the resolve's pipeline is made with `k_water_reflect_pass`
-// (water_reflect.slang) and reads two planes of floats where it traced. The picture is the same.
+// (water_reflect.slang) and reads two planes of floats where it traced. The picture is meant
+// to be the same bytes, which systems/water/tests/water_reflect_pass_tests.cpp asks.
 //
 // **Nothing of the water is written twice.** This file includes the resolve's, with
 // RESOLVE_WATER_REFLECT_PASS: the resolve's own `water_pixel` and `open_water_pixel` run to the

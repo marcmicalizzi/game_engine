@@ -444,7 +444,7 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
   REQUIRE(tunables::apply_overrides("renderer.water.shore_fade=baked"));
   CHECK(most.specialization.count == 11u);
   CHECK(spec_value(most.specialization, gfx::k_spec_water_reflect_pass) == ~0u);
-  CHECK(passed.specialization.count == 12u);
+  CHECK(passed.specialization.count == most.specialization.count + 1u);
   CHECK(spec_value(passed.specialization, gfx::k_spec_water_reflect_pass) == 1u);
   CHECK(passed.specialization.count <= gfx::k_max_specialization);
 }

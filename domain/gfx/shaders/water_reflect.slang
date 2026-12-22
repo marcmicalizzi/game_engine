@@ -137,9 +137,10 @@ float3 water_reflection(ResolveParams* params, Surface s, float3 r, float ray_bi
 // the resolve, and leaves what each came back with in two planes of three floats a pixel: plane 0
 // the reflection of the water's top, plane 1 the mirror of the film on its bed (W164). The resolve's
 // pipeline is made with this constant and reads them where it traced. Unset, its default, the
-// driver folds the read away and the traced branch is the whole of it; only the ray-traced water
-// modules declare it. The wet ground's own two rays (visibility_resolve.slang, the sheet's and the
-// film's) stay the resolve's: their normal is the ground's sampled material's.
+// driver is expected to fold the read away and leave the traced branch alone, which its statistics
+// have yet to show; only the ray-traced water modules and the pass's own declare it. The wet
+// ground's own two rays (visibility_resolve.slang, the sheet's and the film's) stay the resolve's:
+// their normal is the ground's sampled material's.
 [vk::constant_id(380)] const bool k_water_reflect_pass = false;  // gfx::k_spec_water_reflect_pass
 
 // What a plane's x holds where the sky stands: the pixel asked no such ray, or the ray met nothing

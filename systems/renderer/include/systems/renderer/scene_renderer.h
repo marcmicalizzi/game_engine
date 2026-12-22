@@ -258,7 +258,9 @@ struct GiStats {
 //   terrain_upload a moving terrain's field uploads
 //   sky            a sky's passes, every view's; what it adds to the resolve is in `resolve`
 //   frame_passes   the frame passes (frame_pass.h) and the encode they end on
-//   half_sun       the half-rate sun pass (R126), every view's
+//   half_sun       the half-rate sun pass (R126) and the sun pass (R283), every view's, and with
+//                  `renderer.water.reflect_pass` the water's reflection beside them (R380): read
+//                  that pass by its own zone, "water reflect", never by this bucket
 //   gi_trace, gi_fold  the world-space cache's sample pass and fold (R69)
 //   resolve_classify   the resolve's classify pass (R151); the per-class draws are in `resolve`
 //   motion         the motion pass and the pool's second write (R154)
