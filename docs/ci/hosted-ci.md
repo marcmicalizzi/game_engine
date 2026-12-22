@@ -253,3 +253,20 @@ Windows**: each mend was made and checked on Linux, and the next hosted run acce
   and, with `-Push`, pushes `main` without it; the cost table's refused commit is put back, the
   fold's is not. And its first line prints the changed files' names and the text `.Count)` where
   it means their number (`tools/after-gate.ps1`, the line that begins `"after `).
+- **`cover` on `msvc-asan`: AddressSanitizer stack-use-after-scope at
+  `domain/cover/tests/cover_tests.cpp`, the line `for (const f64 s : suitable().kind)`. The source
+  is well-formed; the compiler is read as wrong.** `suitable()` returns a `cover::Suitability` by
+  value and `kind` is its array of four `f64`. A range-for binds a reference to its range, here a
+  member of a temporary reached by a member access, and the reference keeps the whole temporary
+  for the loop ([class.temporary], the temporary "that is the complete object of a subobject to
+  which the reference is bound", through "a class member access … where the left operand is one
+  of these expressions"). The same job's Linux twin, `linux-clang-asan`, has never reported it,
+  and nothing reported it here: the case passes in `linux-clang-debug`. The shape with a member
+  of class type is in other loops (`meadow.tile().instances` in flora's sward tests,
+  `device.verdict().degraded`, `policy->roles().roles`), and the ones that ran in that job passed,
+  so what the compiler mishandles is read as the array member, which older versions of it also
+  copied where the language keeps it in place. A reading: no MSVC here. The test names the
+  result before the loop, which checks the same four numbers and is no longer the shape; nothing
+  else was changed. The 28 loops of the shape the tree holds (`git grep` for a range-for whose
+  range ends `).member)`) were not each read for an array member.
+  Unverified on Windows.

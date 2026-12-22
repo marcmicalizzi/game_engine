@@ -365,7 +365,11 @@ TEST_CASE("surface colonization separates substrate from roughness and surface a
   g.habitat.substrate = cover::Substrate::living_bark;
   CHECK(suitable().kind[cover::k_fungus] == 0.0);
   g.habitat.substrate = cover::Substrate::sealed;
-  for (const f64 s : suitable().kind)
+  // Named, not looped over as `suitable().kind`: that is well-formed (the reference a range-for
+  // binds to a member of a temporary keeps the whole temporary, [class.temporary]), and the hosted
+  // msvc-asan build still read the array after its scope (roadmap T385).
+  const cover::Suitability sealed = suitable();
+  for (const f64 s : sealed.kind)
     CHECK(s == 0.0);
   g.habitat.substrate = cover::Substrate::siliceous_rock;
   g.moss_crevice_bias = 1.0f;
