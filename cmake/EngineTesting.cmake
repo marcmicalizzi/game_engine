@@ -314,6 +314,10 @@ function(_engine_finalize_tests)
 endfunction()
 cmake_language(DEFER CALL _engine_finalize_tests)
 
+# A path a test is compiled with goes to the sources that read it, not to the whole target, so that
+# the rest of a target's sources compile the same in every checkout (roadmap T395).
+include(EngineTestPaths)
+
 # The finalize's promise, read back from CTest's own listing of the generated tree (roadmap T324):
 # a test registered after the finalize ran (a deferred call of the top directory's), or one whose
 # TIMEOUT was set to 0, would have none, and this fails naming it.

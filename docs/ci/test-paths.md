@@ -40,3 +40,39 @@ of what it hashed (`CCACHE_DEBUG=1`, which writes a `.ccache-input-text` file fo
 cause holds if the second checkout's "DIRECT MODE" section differs from the first's in path-carrying
 `-D` values and nothing else. If "COMMON" differs, or "DIRECT MODE" differs in anything else, the
 cause is another one, and taking the paths off the line would not mend it.
+
+## Which sources get a path
+
+**A source is compiled with the paths it names, and no others.** A definition is still declared where
+it always was, on the test target; at the end of the configure
+[`cmake/EngineTestPaths.cmake`](../../cmake/EngineTestPaths.cmake) takes each one whose value is an
+absolute path (or a target's file) off every test and bench target and gives it to the sources of
+that target that name the macro. The configure prints how many read one, and which definitions no
+source reads. No test source changed for it, and a new definition needs nothing said about it.
+
+- **What counts as reading**: the macro's name in the source's text, or in a test header it includes
+  (beside it, in `tests/support/`, or in the target's own include directories), however deep. A
+  comment counts, at the cost of a compile. `test_paths.h` itself is left out: it names the macros
+  to explain them.
+- **Why not one generated source with the paths in it**: the macros are joined to literals
+  (`ENGINE_SOURCE_DIR "/content/input-logs"`), tested by `#if defined(...)` and used in constants, so
+  a string from another object would have meant editing about 140 sources.
+- **What it does not save**: a source that reads a path still compiles once in each checkout. Those
+  were the other 763 misses of the night measured above. They are most of the end-to-end tests: every
+  source of `engine_content`'s and `engine_cli`'s tests names one, but 17 of the renderer's 112 test
+  sources and 2 of gfx's 65 files under `tests/`.
+- **A source that starts to read one** in a tree configured before does not compile until the tree is
+  configured again. `tools/dev.ps1 build` recognises the error by the names in
+  `build/<preset>/test_paths.txt`, configures and builds once more (`Find-MissingTestPath` in
+  `tools/lib/BuildTree.psm1`); a build run straight through `ninja` needs a `tools/dev.ps1 configure`.
+  A source whose only use is a new `#if defined(X)` compiles without it instead of failing, so
+  configure after adding one. The containers and the GPU server configure at every run.
+- **The values are the same**, so `ENGINE_BUNDLE_ROOT` takes them over in a
+  [test bundle](self-hosted-runners.md) as before, and
+  [what an object's debug information names](local-linux.md#the-windows-half) is as it was: the
+  checkout that compiled it first. More of the tests' objects are now such objects.
+
+`build.test_paths` reads the build's `compile_commands.json` and fails when an engine target's
+source has the checkout's path in a definition it does not read (`cmake/CheckTestPaths.cmake`;
+`build.test_paths.self_test` runs its rule over lines written in it). `tools.build_tree` holds the
+configure-again.

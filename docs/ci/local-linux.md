@@ -582,7 +582,8 @@ definition on its test target, through `test::data_path` in `tests/support/test_
 test bundle overrides — exactly as the tests reading `content/` already did. The cost is not small,
 as this page said until 2026-12-22: 2,495 of one night's 3,258 misses (28,633 s of compiling,
 2026-12-21) were in sources that name no such macro. The cause, to be proven, is the path in
-every source's `-D`: [the paths a test is compiled with](test-paths.md) (T395).
+every source's `-D`, which only the sources that read it now have:
+[the paths a test is compiled with](test-paths.md) (T395).
 The GPU server's builds go through a cache of their own, with a `base_dir` because its checkouts
 do not share one path ([remote Linux](remote-linux.md#the-compiler-cache)).
 

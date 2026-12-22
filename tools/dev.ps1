@@ -32,6 +32,9 @@
                 fails with LNK1236 or LNK1107 (a corrupt object or library) is repaired once: the
                 files are moved to build/<preset>/lnk1236/, that target is rebuilt with
                 CCACHE_RECACHE=1 at a lower parallel level, and the build runs again (docs/ci/local-linux.md, "A corrupt object at the link").
+                A test source that does not compile because it started to read a path macro
+                (ENGINE_SOURCE_DIR and its kin) since the last configure is configured for and
+                built once more (docs/ci/test-paths.md, roadmap T395).
     test       Run CTest for the preset. -Filter is a regex on test names. Tests take the
                 machine-wide GPU lock themselves, per GPU device, so do not wrap this in
                 tools/gpu-lock.ps1 run: that still works, and holds the GPU for the whole
@@ -260,6 +263,15 @@ function Invoke-Build {
   }
   $built = Invoke-CMakeBuild $buildArgs
   if ($built.Code -eq 0) { return }
+  # A path macro is given to the sources that read it, found at configure (cmake/EngineTestPaths.cmake,
+  # T395): an error that names one may be a source that reads it since. Configured and built once more.
+  $unread = @(Find-MissingTestPath -Lines $built.Lines -BuildDir $BuildDir)
+  if ($unread.Count -gt 0) {
+    Write-Host "build: an error names $($unread -join ', '), which a source is given at configure; configuring again and building once more" -ForegroundColor Yellow
+    Invoke-Configure
+    $built = Invoke-CMakeBuild $buildArgs
+    if ($built.Code -eq 0) { return }
+  }
   # A corrupt object at the link (LNK1236; docs/ci/local-linux.md, "A corrupt object at the link"):
   # the object and its library are removed, that target is rebuilt once with the cache told to
   # compile and store again, and the build runs once more. Anything else fails as it always did.

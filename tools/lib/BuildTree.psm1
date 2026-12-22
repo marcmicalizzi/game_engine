@@ -58,4 +58,26 @@ function Get-BuildTreeState {
   return (& $state 'configured' $true 'configured')
 }
 
-Export-ModuleMember -Function Get-BuildTreeState
+<#
+.SYNOPSIS
+  The path macros a failed build's errors name (ENGINE_SOURCE_DIR and its kin), or nothing.
+
+.DESCRIPTION
+  A test source is compiled with a path only when the configure found that it reads it (roadmap T395;
+  cmake/EngineTestPaths.cmake, docs/ci/test-paths.md), so a source that starts to read one in a tree
+  configured before fails to compile on the macro's name until the tree is configured again. The
+  names are the `name|<macro>` lines of the tree's test_paths.txt; a tree without the file has none.
+  An error that only quotes such a name costs one configure and one more build, and fails again.
+#>
+function Find-MissingTestPath {
+  param([AllowNull()][AllowEmptyCollection()][AllowEmptyString()][string[]]$Lines, [Parameter(Mandatory)][string]$BuildDir)
+  $list = Join-Path $BuildDir 'test_paths.txt'
+  if (-not (Test-Path -LiteralPath $list -PathType Leaf)) { return }
+  $names = @(Get-Content -LiteralPath $list | Where-Object { $_ -clike 'name|*' } | ForEach-Object { $_.Substring(5) })
+  $errors = @($Lines | Where-Object { "$_" -cmatch '\berror\b' })
+  foreach ($name in $names) {
+    if (@($errors | Where-Object { $_ -cmatch "\b$([regex]::Escape($name))\b" }).Count -gt 0) { $name }
+  }
+}
+
+Export-ModuleMember -Function Get-BuildTreeState, Find-MissingTestPath
