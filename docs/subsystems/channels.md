@@ -98,7 +98,8 @@ load the whole plan (24 to 32 s on v35).
   what the routing reads; the line's own tests (the trough, the banks, the flood bed's walk) ask
   the ground between its points, so two grounds that agree at every lattice point and differ
   between them would share a key, which for a ground sampled every 4 m or finer is a ground that
-  is the same one.
+  is the same one. With `water.open_reach` on, dry ground below the sea's level in the region moves
+  the key too (W383), since a hollow narrower than the lattice is covered at none of its points.
 - **An entry on uncut ground names no plan.** `ensure_plan` samples the lattice, keys it, reads
   the file on a hit and plans and writes it on a miss: the first load of a world plans, every
   load after it reads.

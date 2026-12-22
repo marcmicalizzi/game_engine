@@ -15,6 +15,7 @@
 #include <cstring>
 #include <filesystem>
 #include <memory>
+#include <span>
 
 namespace engine::channels {
 
@@ -281,6 +282,47 @@ std::string channels_dir(std::string_view root) {
       std::filesystem::absolute(io::join_path(root, "channels"), ec).generic_string();
   return ec ? std::string() : dir;
 }
+
+// The open water's level: it alone stands over ground this far down and this far from the region.
+f64 far_below(const void*, i64, i64) noexcept { return -1e6; }
+
+// **Whether the mask dries ground the plan could otherwise find water on** (W383; channels.md,
+// "One plan"): a dry node over the lattice `n` whose ground on `ground` is below the open body's
+// level. The lattice's own points miss a hollow narrower than their spacing, and the line asks the
+// water between them, so the plan's key takes this beside them. The ground is asked and not the
+// mask alone, since the mask a scene's placements are handed is of the ground its edits left: a
+// node the edits lowered is not a difference on the ground the plan is made from.
+bool reach_dries(const ChannelNetwork& n, const scene_gen::Ground& ground,
+                 const scene_gen::Exclusion& water) {
+  const scene_gen::OpenReach& reach = water.open_reach();
+  if (reach.empty()) return false;
+  scene_gen::Ground deep;
+  deep.surface_fn = &far_below;
+  constexpr i64 k_far_mm = 4'000'000'000;
+  f64 sea = 0;
+  if (!water.water_level_mm(deep, n.x_mm - k_far_mm, n.z_mm - k_far_mm, sea)) return false;
+  // A point takes its nearest node's answer, so the nodes a step outside the lattice count too.
+  const i64 step = reach.spacing_mm();
+  const i64 x0 = n.x_mm - step, x1 = n.x_mm + i64{n.width - 1} * n.spacing_mm + step;
+  const i64 z0 = n.z_mm - step, z1 = n.z_mm + i64{n.depth - 1} * n.spacing_mm + step;
+  constexpr u32 k_side = scene_gen::k_open_reach_block;
+  const std::span<const u32> table = reach.table();
+  const std::span<const u32> bits = reach.bits();
+  for (u32 b = 0; b < reach.blocks_x() * reach.blocks_z(); ++b) {
+    if (table[b] == scene_gen::k_open_reach_no_block) continue;
+    const u32 first = table[b] * scene_gen::k_open_reach_block_words;
+    const i64 corner_x = reach.corner_x_mm() + i64{b % reach.blocks_x() * k_side} * step;
+    const i64 corner_z = reach.corner_z_mm() + i64{b / reach.blocks_x() * k_side} * step;
+    for (u32 at = 0; at < k_side * k_side; ++at) {
+      if (((bits[first + at / 32u] >> (at % 32u)) & 1u) == 0u) continue;
+      const i64 x = corner_x + i64{at % k_side} * step;
+      const i64 z = corner_z + i64{at / k_side} * step;
+      if (x < x0 || x > x1 || z < z0 || z > z1) continue;
+      if (ground.surface_mm(x, z) < sea) return true;
+    }
+  }
+  return false;
+}
 }  // namespace
 
 bool derived_dir(std::string_view ddc, std::string_view scene_dir, std::string& out,
@@ -518,6 +560,10 @@ bool ensure_plan(const ChannelLayer& layer, const scene_gen::Context& context, s
               ? 1
               : 0;
     ground_hash = hash_combine(ground_hash, hash_bytes(covered.data(), covered.size()));
+    // And whether water is kept from any of it between them (W383). With no mask, or none of it
+    // here, the key is what it was.
+    if (reach_dries(n, context.ground, *context.exclusion))
+      ground_hash = hash_combine(ground_hash, 0x5245414348ull);  // "REACH"
   }
   const u64 key = hash_combine(
       hash_combine(hash_combine(layer_hash, context.world_seed), ground_hash), 0x4348504C414Eull);

@@ -2435,6 +2435,80 @@ TEST_CASE("channels: one plan is read by the cut, the water, the exclusion and t
   CHECK_FALSE(read_plan(bytes, refused, error));
 }
 
+namespace {
+// The notch a metre up, level south of the region, with a sea's pit three metres deep west of it
+// and a hole 1.3 m in radius about `context`'s x and z.
+f64 holed_notch(const void* context, i64 x, i64 z) noexcept {
+  const f64* const hole = static_cast<const f64*>(context);
+  const f64 xx = static_cast<f64>(x) / 1000.0, zz = static_cast<f64>(z) / 1000.0;
+  if (xx > -80 && xx < -40 && zz > -40 && zz < 40) return -3;
+  const f64 dx = xx - hole[0], dz = zz - hole[1];
+  if (dx * dx + dz * dz < 1.69) return -3;
+  return 1 + .05 * std::max(zz, 0.0) + .15 * std::abs(xx - 128);
+}
+}  // namespace
+
+// **The key holds the mask where the lattice cannot see it** (W383; channels.md, "One plan"): a
+// hole below the sea's level that lies between the lattice's points is covered at none of them,
+// with the sea held to its reach or not, and a line that crosses it is ended by the water in the
+// one and not in the other. So the two have two keys; and a hole outside the region moves none.
+TEST_CASE("channels: water kept from a hole between the lattice's points moves the plan's key") {
+  test::TempDir scratch;
+  REQUIRE(scratch.ok());
+  const std::string dir = scratch.path();
+  std::string plans_dir, error;
+  REQUIRE_MESSAGE(derived_dir(dir, dir, plans_dir, error), error);
+  scene::WaterBody sea;
+  sea.name = "sea";
+  sea.level_m = 0;
+  sea.open = true;
+  for (const auto& [x, z] : {std::pair<f64, f64>{-70, -30}, {-50, -30}, {-50, 30}, {-70, 30}})
+    sea.shape.polygon.push_back(WorldPos{x, 0, z});
+  const ChannelLayer p = layer();
+
+  const auto keys = [&](const f64 (&hole)[2], u64& everywhere, u64& held) {
+    scene_gen::Context c;
+    c.dir = dir;
+    c.ddc = dir;
+    c.ground = ground(holed_notch);
+    c.ground.context = hole;
+    c.tile_size = 64;
+    c.world_seed = 7;
+    scene_gen::Exclusion water;
+    REQUIRE_MESSAGE(water.build({}, {&sea, 1}, {}, &error), error);
+    const auto none_covered = [&] {
+      for (i64 z = 0; z <= 512; z += 4)
+        for (i64 x = 0; x <= 256; x += 4)
+          if (water.excluded_mm(c.ground, x * 1000, z * 1000, scene_gen::k_exclude_water))
+            return false;
+      return true;
+    };
+    c.exclusion = &water;
+    ChannelPlan plan;
+    CHECK(none_covered());
+    CHECK(water.excluded_mm(c.ground, scene_gen::nearest_mm(hole[0]),
+                            scene_gen::nearest_mm(hole[1]), scene_gen::k_exclude_water));
+    REQUIRE_MESSAGE(ensure_plan(p, c, plans_dir, plan, error), error);
+    everywhere = plan.key;
+    scene_gen::OpenReach reach;
+    REQUIRE(scene_gen::build_open_reach(sea, c.ground, scene_gen::open_reach_domain(256.0), {},
+                                        nullptr, reach));
+    REQUIRE(reach.dry(hole[0], hole[1]));
+    water.set_open_reach(std::move(reach));
+    CHECK(none_covered());
+    REQUIRE_MESSAGE(ensure_plan(p, c, plans_dir, plan, error), error);
+    held = plan.key;
+  };
+  // Each centre is one of the mask's nodes and midway between the lattice's. The first stands ten
+  // metres beside the stream: the key asks the region, before there is a line.
+  const f64 inside[2] = {138, 202}, outside[2] = {-22, 102};
+  u64 everywhere = 0, held = 0;
+  keys(inside, everywhere, held);
+  CHECK(everywhere != held);
+  keys(outside, everywhere, held);
+  CHECK(everywhere == held);
+}
+
 // **The host's root wins, the plan's too** (T112; channels.md, "In a scene"): a plan written under
 // the scene's own root (what `engine-content channels` does without `--ddc`) is read by a host that
 // names no root, and by one that names that root; a host that names another root does not read it
