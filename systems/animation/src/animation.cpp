@@ -1000,6 +1000,20 @@ bool AnimationSystem::player(const Id128& entity, AnimationPlayer& out) const {
   return true;
 }
 
+bool AnimationSystem::holds(const Id128& entity) const {
+  return world_ != nullptr && ecs::entity_for(*world_, entity) != 0;
+}
+
+bool AnimationSystem::skeleton(const Id128& entity, Id128& out) const {
+  if (world_ == nullptr) return false;
+  const flecs::entity found = ecs::entity_for(*world_, entity);
+  if (found == 0) return false;
+  const SkeletonInstance* instance = found.try_get<SkeletonInstance>();
+  if (instance == nullptr) return false;
+  out = instance->skeleton;
+  return true;
+}
+
 // ---- graphs (S35 stage 1) ----------------------------------------------------------------------
 
 bool AnimationSystem::add_graph(const GraphDesc& desc, std::string& why) {

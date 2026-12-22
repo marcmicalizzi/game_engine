@@ -286,6 +286,14 @@ All fifteen types were new, so nothing existing moved a version; they are schema
 
 `MaterializeResult` says whether the pass was full or followed the change feed, the document revision the world now reflects, and the counts — `visited`, `created`, `updated`, `unchanged` (looked at and already in sync), `dematerialized`, `relinked` (held records materialized again because their parent now has an entity), `skipped`, `live`, `orphans` (held records whose parent has none) — and the wall time and tier. Then **which types mapped and which records were skipped and why**: `types`, one `MaterializeTypeReport` per record type the pass met, with `mapped`, `records`, `materialized`, `skipped` and, when it skipped any, the first `reason` — `no mapping` (document-only by design), `unknown type` (not in this build's registry), `tier`, `missing component` (with the component in `detail`), `no entity store`, `no hook` — and `skips`, the first 64 skipped records by id. And `mappings`: every mapping this build compiled, whether or not the document uses it — the record type, its components, each field row with its conversion and write-back flag, the parent rule and the tiers — so a client learns what a record type becomes before it authors one. A `scope` that is not one of the three is 1004.
 
+### `animation.library`, `animation.attach`, `animation.play`
+
+The clips a session's running world plays (roadmap S36; [animation](animation.md#through-the-protocol) has what it means for the capability). `animation.library` (`AnimationLibraryParams` → `AnimationLibraryResult`) lists the world's skeletons and clips, and is empty for a session with no world. `animation.attach` (`AnimationAttachParams` → `AnimationAttachResult`) gives an entity a skeleton, with a clip or at rest, after loading `source` when it names one. `animation.play` (`AnimationPlayParams` → `AnimationState`) cuts or fades to a clip, at a `time` and a `speed`. A skeleton or a clip is given by its name, `<prefix>/<the file's own name for it>`, or by its id; the prefix is the file's name without its extension unless `prefix` says another.
+
+The object must be an entity already — `session.materialize` or `session.run_headless` makes its record one — and the calls make no world: 1003 says so. Everything else that cannot be done is 1004 in words: an object that rides a skeleton already, or none; one a graph drives; a clip of another skeleton; a time past the clip's end; names other content holds. `source` is admitted against the host's roots like every client path, and **must hold its own buffers**: the importer opens a buffer a file names by a path of its own, which the roots never saw, so the host reads the file and refuses one that names another. A call that is refused after its file was loaded leaves the file loaded, which `loaded` would have said and `animation.library` does.
+
+`session.run_headless` moves the playhead, and its `until` waits on it: `{"object": …, "component": "engine.animation.AnimationPlayer", "field": "time", "at_least": 0.5}`. A build without the capability answers 1006 to all three. Cases: `apps/engine_cli/tests/animation_methods_tests.cpp`.
+
 ### `engine.run_tests`
 
 `engine.run_tests` runs the engine's own checks that are safe inside a host and returns one report: each `TestCheck` has a `suite`, a stable `id`, a `subject`, a `severity` (error, warning, info), a `verdict` (pass, fail, skipped, info), a `message`, pathed `diagnostics` and a `value`, and the result counts them, with `ok` true when no error-severity check failed. **It never spawns a process** — ctest, the test executables and the benches are a CI job, which is where their machine state and their GPU lock are handled — **and never opens a socket.** Each input is optional:
@@ -441,6 +449,7 @@ A credential that may only read — one that names no role, or a role the host c
 | `session.close` | read | lets go of this connection's holds, leases and transactions — none, for a connection that may only read |
 | `session.events` | read | the journal, and the store opened read-only |
 | `session.state_hash` | read | hashes the world; makes none |
+| `animation.library` | read | the world's clips; makes no world |
 | `doc.layers`, `doc.objects`, `doc.get`, `doc.diff`, `doc.validate`, `doc.journal`, `doc.describe`, `doc.query`, `doc.blob`, `doc.checkpoints` | read | |
 | `doc.transactions`, `lease.list`, `task.list`, `review.list` | read | they drop what has lapsed (housekeeping, above) |
 | `tunables.list`, `log.tail`, `gpu.adapters`, `gpu.displays`, `audio.devices`, `schema.types`, `schema.describe` | read | |
@@ -455,6 +464,7 @@ A credential that may only read — one that names no role, or a role the host c
 | `session.save_game` | read that leaves a file | a new save directory |
 | `doc.save` | write | rewrites the document's files from this host's memory, over what another host saved since |
 | `session.materialize` | write | changes the session's running world, which every client of it runs |
+| `animation.attach`, `animation.play` | write | the same: what an entity of that world plays |
 | `session.load_game` | write | copies a save into a new directory and makes a running world there |
 | `render.unload` | write | the host's scenes are every client's: an id releases what another client loaded |
 | `profile.start`, `profile.stop` | write | the capture is one switch for the whole process, paid for by every frame and thread, and a stop ends whichever client's capture is running |
@@ -728,6 +738,7 @@ class Roots {
 | `content.build` `output` (and a manifest entry's) | write | the manifest's directory, else `--doc` | |
 | `session.events` `store` | read | session | |
 | `session.run_headless` `stream.player.log` | read | session | |
+| `animation.attach` `source` | read | session | one that names a buffer in another file is refused |
 | `session.save_game` `path`; `session.load_game` `dir` | make_directory, write | `--doc` | the loaded session is protected; `load_game`'s `dir` is refused where `session.open`'s `create` is (a root's own directory, a served or an open document's directory or one holding them, an open document's `out/`); a save's own directory holds `save.json` and its document's copy in `document/` below it, so it is never a document where it lands and asks nothing more |
 | `session.load_game` `path` | read | `--doc` | |
 | `engine.run_tests` `tissue`, `containers` | read | session, else `--doc` | |

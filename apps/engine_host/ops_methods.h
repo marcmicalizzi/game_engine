@@ -14,9 +14,10 @@
 //   session.save_game      SaveGameParams      -> SaveGameResult        (03 §3.5's save game)
 //   session.load_game      LoadGameParams      -> LoadGameResult        (and its load)
 //   store.query            StoreQueryParams    -> StoreQueryResult      (06 §6.6's query(sql))
+//   animation.library, .attach, .play   Animation*Params -> ...         (the world's clips, S36)
 //
-// The last three are the world capability's (docs/subsystems/world.md, "Save and load") and answer
-// 1006 in a build without it.
+// `session.state_hash`, `.save_game` and `.load_game` are the world capability's
+// (docs/subsystems/world.md, "Save and load") and answer 1006 in a build without it.
 //
 // They live in the app rather than in `domain/protocol` for the reason `render.*` does: each is
 // over something above the protocol's layer — the content build (`domain/content_build`), the
@@ -40,6 +41,10 @@
 namespace engine::protocol {
 class SessionManager;
 }
+namespace engine::animation {
+class AnimationSystem;
+class Library;
+}  // namespace engine::animation
 
 namespace engine::host {
 
@@ -74,6 +79,21 @@ class OpsHost {
   Vector<std::unique_ptr<RuntimeWorld>> worlds_;
 };
 
+// What `animation.*` (animation_methods.cpp) reaches of a runtime world: the library its clips are
+// loaded into and the system that plays them, both null in a build without the animation
+// capability, and what has been loaded, so a file is not loaded twice. The pointers are into the
+// world and live as long as it does.
+struct WorldAnimation {
+  struct Source {
+    std::string prefix;
+    u64 hash = 0;  // of the file's bytes
+  };
+  animation::Library* library = nullptr;
+  animation::AnimationSystem* system = nullptr;
+  Vector<Source> sources;
+};
+WorldAnimation& world_animation(RuntimeWorld& world) noexcept;
+
 // Registers content.build, session.events, engine.budgets, session.run_headless,
 // engine.run_tests, session.materialize, session.state_hash, session.save_game and
 // session.load_game, and store.query. `Context::app` must point at the host's `HostState`.
@@ -83,5 +103,9 @@ void add_ops_methods(protocol::Dispatcher& dispatcher);
 // under store::run_sql_query's rules (docs/subsystems/store.md, "SQL a client wrote"); 1006 in a
 // build without the store capability. add_ops_methods registers it.
 void add_store_query_method(protocol::Dispatcher& dispatcher);
+
+// animation.library, animation.attach and animation.play (animation_methods.cpp; roadmap S36):
+// 1006 in a build without the animation capability. add_ops_methods registers them.
+void add_animation_methods(protocol::Dispatcher& dispatcher);
 
 }  // namespace engine::host

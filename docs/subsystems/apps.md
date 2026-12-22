@@ -79,6 +79,8 @@ engine-cli --doc ./world session.run_headless '{"seconds":0.5}'
 engine-cli --doc ./world session.run_headless '{"seconds":60,"until":{"object":"0000000000000010000000000000000a","property":"generator","equals":"done"}}'
 engine-cli --doc ./world session.run_headless '{"seconds":10,"write_back_every":1,"until":{"object":"<cart>","component":"engine.world.Transform","field":"position[0]","at_least":5}}'
 engine-cli --doc ./world session.materialize '{}'                            # what mapped, what was skipped and why
+# in one engine-host --stdio, since the world is the host's: materialize, then
+#   animation.attach {"object":"<cart>","source":"hero.glb","clip":"hero/walk"}, animation.play {"object":"<cart>","clip":"hero/idle","fade_seconds":0.25}
 engine-cli --doc ./world engine.run_tests '{"containers":["prop.clusters"]}'
 engine-cli engine.run_tests '{"tissue":"torso.tissue"}'
 

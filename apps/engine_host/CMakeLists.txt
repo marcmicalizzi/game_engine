@@ -14,12 +14,12 @@
 # module when this configuration has it and define ENGINE_HOST_<NAME> so the code that uses it
 # compiles. Without one, the method that needs it answers 1006 Unavailable naming it (the store
 # for `session.events` with `source: "store"`, the tissue validators for `engine.run_tests` with a
-# tissue file), a method that merely reports less says so in its result (`engine.budgets` without
-# audio), and `audio.devices` is "method not found". The runtime world of `session.run_headless`
-# and `session.materialize` is the engine's own scheduler, with a flecs world whose systems run
-# inside its phases and the ticking capabilities installed when ECS is built, and the scheduler
-# alone — which materializes nothing and says so — when it is not. `msvc-minimal` and the
-# `*-no-ecs` presets are the proof.
+# tissue file, the animation capability for `animation.*`), a method that merely reports less says
+# so in its result (`engine.budgets` without audio), and `audio.devices` is "method not found". The
+# runtime world of `session.run_headless` and `session.materialize` is the engine's own scheduler,
+# with a flecs world whose systems run inside its phases and the ticking capabilities installed when
+# ECS is built, and the scheduler alone — which materializes nothing and says so — when it is not.
+# `msvc-minimal` and the `*-no-ecs` presets are the proof.
 set(_host_deps base containers hash json log io image memory tunables protocol renderer schema
                schemas bench time platform jobs geometry gfx sim content_build doc input net doc_scene
                profiling profiler)
@@ -41,7 +41,7 @@ endforeach()
 engine_host_generators(engine_host _host_deps)
 engine_app(NAME engine_host OUTPUT engine-host
   SOURCES main.cpp render_methods.cpp ops_methods.cpp store_query.cpp profile_methods.cpp
-          console.cpp listen.cpp
+          animation_methods.cpp console.cpp listen.cpp
   DEPS ${_host_deps}
   E2E_TESTS tests/transport_tests.cpp)
 if(_host_defs)

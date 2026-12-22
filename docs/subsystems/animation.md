@@ -214,6 +214,15 @@ frame.instance_joints = {runs.data(), runs.size()};
 
 **The step is the simulation clock's, not the frame's** (roadmap S87): engine-view steps the world from its session's tick observer, step *k* at tick `k * tick_hz / 60` with the tiers decided from that tick's camera, and a frame only reads the runs — so a window and an offscreen replay of one recording end on the same poses, and `AnimationSystem::player(Id128, AnimationPlayer&)` gives a host the player as it stands for the per-instance clip and playhead hashes its summary carries ([apps](apps.md#animation-in-a-session)). The `// per frame` above is the frame clock of a run with no session, one step a frame. **A game's actors (roadmap S88) are driven through this surface and nothing new**: `play(Id128, clip, seconds, looping)` and `set_playhead` at the tick the module asks, and a stop — which the surface has no call for — as the player's own `weight` faded to 0 and its clip cleared, written back with `ecs::WorldCommands::set_bytes` between steps, since `weight` is what `sample_poses` already blends toward the bind pose by ([apps](apps.md#actors-the-characters-a-game-moves)).
 
+## Through the protocol
+
+engine-host plays clips in a session's running world for a client (roadmap S36, 2026-12-22): `animation.library` lists the skeletons and clips the world can play, `animation.attach` gives an entity a skeleton and may load the glTF or GLB file it comes from, `animation.play` cuts or cross-fades to a clip ([protocol](protocol.md#animationlibrary-animationattach-animationplay) has the fields and the refusals). They are `apps/engine_host/animation_methods.cpp` over the `Id128` surface above and nothing else, because this module knows no protocol; two reads were added for them, `holds(id)` and `skeleton(id, out)`, so a host can say why a call cannot be done before it changes anything.
+
+- **What a client plays is runtime state.** The library and the players live as long as the world does. Nothing goes to the document, a save, the event log or `session.state_hash`, so a rig that must be there next time is attached again; a mapping from a record to a clip is what would make it content, and no type declares one.
+- **An entity is attached once.** `AnimationSystem::attach` over an attached entity takes a second pose slot and forgets the first, so the host refuses it and names the skeleton the entity rides. An entity the materializer lets go of gives its slot back through `hooks()`, and is attached again when it returns.
+- **A name is never taken over.** `Library` replaces an asset of the same name in place, under whatever rides it; the host reads a file into a library of its own first and refuses one whose names are held by other content.
+- **An entity a graph drives is refused**: its clip is the graph's to choose.
+
 ## The app-side LOD glue: what the camera decides
 
 The tier policy above sat unused until 2026-09-18, because nothing told it where the cameras were: `engine-view --animate` attached every instance at LOD0 and left it there, so 1,024 foxes cost **3.3 ms** of CPU a frame for a crowd of which most is a smudge. `engine-view --anim-lod` (on by default) closes that, and the code is `apps/engine_view/anim_lod.h` plus forty lines of `main.cpp` — **this is the pattern a game copies**, so it is spelled out rather than folded in.
@@ -519,7 +528,7 @@ This is a capability: it was added without editing `core/`, `foundation/`, the r
 | Tick scheduler entry | five `sim::SystemDesc` through `ecs::register_system` (two of them a graph's, S35 stage 2) | done |
 | Render-graph passes | none | this capability produces a buffer; it does not draw |
 | Content-build derived step | none | clips are imported at load, not precomputed |
-| Protocol methods | none | the components are already reachable through `world.apply`; a `animation.play` method is a follow-up |
+| Protocol methods | `animation.library`, `.attach`, `.play`, engine-host's | "Through the protocol" |
 | Tunables | `animation.lod.near/mid/far/hysteresis/max_promotions/max_demotions/full_max/skinned_max`, `animation.graph.batch` | read once per call, never per entity |
 | LOD policy | `lod_plan()`, `lod_tier()`, `AnimationSystem::hooks()` | done, over `sim::TierParams` |
 | Determinism | `hashed` (the playhead and the pose); the matrices are `derived` | done |
@@ -536,6 +545,6 @@ This is a capability: it was added without editing `core/`, `foundation/`, the r
 - ~~**A track cursor.**~~ **Answered another way, 2026-11-16 (A48)**: `anim::Clip::sample` searches a track of more than eight keys instead of walking it from the front, which takes the clip's length off a sample's cost (16.6 to 5.6 us for a 37-joint rig's eight-second baked clip; [anim](anim.md#sampling)) with no state per player. A cursor would still save the search's few compares; nothing measured asks for it.
 - **Additive layers.** `anim::blend_additive` and `make_additive` exist and nothing here calls them.
 - **IK, foot locking, a contact channel, retarget-driven playback.** `Library::build_retarget` exposes the retarget; no system applies one.
-- **Protocol methods.** `animation.play`, `animation.attach` and a query over the library would be a small `register_methods()` — and would now have the `Id128` overloads to call, which is what the host-facing surface above was shaped for.
+- **More of the protocol**: a detach, a graph's parameters, and a play kept in the world's event log ("Through the protocol").
 - ~~**Tiers driven by the camera.**~~ **Closed, 2026-09-18**: `engine-view --anim-lod` (on by default) builds a `sim::ObserverSet` from the renderer's views and runs `sim::TierAssignment` over the animated instances every frame. See "The app-side LOD glue" above for the pattern and the numbers. What is still open there: the crowd's positions are rebuilt once because engine-view's instances do not move, so nothing yet measures the cost of refilling them per tick; the scoring visits every instance every tick, which is 0.04 ms at 1,024 and would want a spatial structure at 10^5; and the tier is still a field rather than a relationship, so `sample_poses` visits the frozen instances too (see "What the contract could not express").
 - **A tier relationship instead of a tier field**, once there is a scene whose tier distribution is worth measuring. See "What the contract could not express".

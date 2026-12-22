@@ -117,9 +117,10 @@ ENGINE_LOG_CATEGORY_DEFINE(log_ops, "host.ops");
 // capability: a flecs world (`ecs::SimWorld`) whose systems the scheduler runs inside its phases
 // (`ecs::ScheduledTick`, ADR-0038), the entity store's hook (`ecs::RecordMaterializer`) first in
 // the hooks table, and every ticking capability the host links installed into it — `kinematics`
-// (so `Mover` records move), `animation` (over an empty clip library) and `audio_system` (over a
-// mixer on the null backend). Without it: the scheduler alone, which still has the tick and the
-// game clock, and a driver with no target, which materializes nothing and says so in its report.
+// (so `Mover` records move), `animation` (over a clip library that starts empty) and
+// `audio_system` (over a mixer on the null backend). Without it: the scheduler alone, which still
+// has the tick and the game clock, and a driver with no target, which materializes nothing and says
+// so in its report.
 class RuntimeWorld {
  public:
   // A world starts at tick 0 and game time 0, or — loaded from a save — where the save was taken,
@@ -160,6 +161,8 @@ class RuntimeWorld {
   const Vector<std::string>& systems() const noexcept { return systems_; }
   // A live entity's component, by the schema's name, as JSON; false without one.
   bool component_json(const Id128& id, std::string_view component, JsonValue& out);
+  // What `animation.*` reaches (ops_methods.h): null pointers without the capability.
+  WorldAnimation& clips_played() noexcept { return clips_played_; }
 
 #if defined(ENGINE_HOST_AUDIO_SYSTEM)
   const audio::ClipStore& clips() const noexcept { return clips_; }
@@ -268,6 +271,7 @@ class RuntimeWorld {
   Vector<std::string> systems_;
   // The write-back cadence the last call ran at (the driver's own default until one does).
   u32 writeback_every_ = 1;
+  WorldAnimation clips_played_;
   sim::SimScheduler scheduler_;
 #if defined(ENGINE_HOST_ECS)
   ecs::SimWorld sim_;
@@ -284,8 +288,8 @@ class RuntimeWorld {
   sim::ObserverSet npc_observers_;
 #endif
 #if defined(ENGINE_HOST_ANIMATION)
-  // An empty library: the capability is installed and its three systems tick, over the instances
-  // something attaches — a record whose mapping names `AnimationPlayer`, once a clip is loaded.
+  // A library that starts empty: the capability is installed and its systems tick, over the
+  // instances `animation.attach` makes, which also loads the files their clips are in.
   animation::Library library_;
   animation::AnimationSystem animation_;
 #endif
@@ -392,6 +396,8 @@ RuntimeWorld::RuntimeWorld(std::string session_id, SimTick start_tick, GameTime 
 #endif
 #if defined(ENGINE_HOST_ANIMATION)
   animation_.install(sim_);
+  clips_played_.library = &library_;
+  clips_played_.system = &animation_;
 #endif
 #if defined(ENGINE_HOST_AUDIO_SYSTEM)
   audio_.install(sim_);
@@ -430,6 +436,8 @@ RuntimeWorld::RuntimeWorld(std::string session_id, SimTick start_tick, GameTime 
 }
 
 RuntimeWorld::~RuntimeWorld() = default;
+
+WorldAnimation& world_animation(RuntimeWorld& world) noexcept { return world.clips_played(); }
 
 sim::MaterializeReport RuntimeWorld::materialize(const doc::Document& document,
                                                  const sim::MaterializeScope& scope) {
@@ -3038,6 +3046,7 @@ void add_ops_methods(protocol::Dispatcher& d) {
       "and, when the host has the store capability and the document a world.db, the world's event "
       "log. Filter by kind and actor; pass next back as cursor to continue or to poll.")));
   add_store_query_method(d);
+  add_animation_methods(d);
   d.add(protocol::read_only(protocol::method<protocol::BudgetsParams, protocol::BudgetsResult,
                                              &engine_budgets>(
       "engine.budgets",

@@ -8,7 +8,8 @@ engine_app(NAME engine_cli OUTPUT engine-cli
   # `sim` and `io` for --bisect, which reads two hash logs and two captures with no host.
   DEPS base containers json platform sim io
   E2E_TESTS tests/cli_tests.cpp tests/render_tests.cpp tests/ops_tests.cpp tests/policy_tests.cpp
-            tests/save_tests.cpp tests/npc_replay_tests.cpp tests/console_tests.cpp
+            tests/save_tests.cpp tests/animation_methods_tests.cpp
+            tests/npc_replay_tests.cpp tests/console_tests.cpp
             tests/content_build_parity_tests.cpp tests/content_build_clips_tests.cpp
             tests/profile_tests.cpp
   # The engine-host these tests start opens a GPU device for render.* (render_tests.cpp, and
@@ -64,6 +65,12 @@ if(TARGET engine_engine_cli_tests)
   # that checks the report checks that instead.
   if(TARGET engine::kinematics)
     target_compile_definitions(engine_engine_cli_tests PRIVATE ENGINE_CLI_TESTS_KINEMATICS=1)
+  endif()
+  # animation.* plays clips in a session's running world when the host has the animation capability
+  # (docs/subsystems/animation.md, "Through the protocol"); without it each answers 1006, which is
+  # what the case then checks. The fixture is written by the test, so nothing is linked.
+  if(TARGET engine::animation)
+    target_compile_definitions(engine_engine_cli_tests PRIVATE ENGINE_CLI_TESTS_ANIMATION=1)
   endif()
   # session.run_headless streams a partitioned document tile by tile when the host has the world
   # capability (docs/subsystems/world.md); without it the `stream` field is 1006 Unavailable.
