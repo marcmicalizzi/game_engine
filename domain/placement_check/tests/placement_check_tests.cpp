@@ -100,6 +100,7 @@ CheckNav nav_of(const Walk& walk) {
   nav.connected = &walk_connected;
   nav.context = &walk;
   nav.start = WorldPos{walk.edge - 1.0, 0.0, 0.0};
+  nav.walker_width_m = 1.2;
   return nav;
 }
 
@@ -127,13 +128,15 @@ bool strip_connected(const void* context, WorldPos from, WorldPos to) {
   return static_cast<const Strip*>(context)->joined;
 }
 
-// The report on one box, its base at the origin, that needs a way to it.
-CheckReport check_access_to(Vec3 size, const Strip& strip, const CheckConfig& config) {
+// The report on one box, its base at the origin, that a walker `width_m` wide needs a way to.
+CheckReport check_access_to(Vec3 size, const Strip& strip, const CheckConfig& config,
+                            f64 width_m = 1.2) {
   const PlacedBox box = standing(1, WorldPos{0.0, 0.0, 0.0}, size, k_needs_access);
   CheckNav nav;
   nav.nearest = &strip_nearest;
   nav.connected = &strip_connected;
   nav.context = &strip;
+  nav.walker_width_m = width_m;
   return check(std::span<const PlacedBox>(&box, 1), config, CheckGround{}, &nav);
 }
 
@@ -535,7 +538,8 @@ TEST_CASE("placement_check: access is asked along each side, a step apart and on
   CHECK(report.findings[0].distance_m == doctest::Approx(std::sqrt(0.34)).epsilon(1e-9));
 }
 
-TEST_CASE("placement_check: a spacing that is none is the default, and the report says") {
+TEST_CASE("placement_check: a spacing that is none is the walker's width, and the report says") {
+  CHECK(CheckConfig{}.access_step_m == 0.0);
   const f64 none[] = {0.0, -1.0, 0.001, std::numeric_limits<f64>::quiet_NaN(),
                       std::numeric_limits<f64>::infinity()};
   Strip nowhere;
@@ -548,6 +552,11 @@ TEST_CASE("placement_check: a spacing that is none is the default, and the repor
     const CheckReport report = check_access_to(Vec3(3.0f, 1.0f, 3.0f), nowhere, config);
     CHECK(report.used.access_step_m == 1.2);
     CHECK(nowhere.asked == 12u);
+    // A wider walker is asked for at its own width: one whole step of two metres, two a side.
+    nowhere.asked = 0;
+    const CheckReport wide = check_access_to(Vec3(3.0f, 1.0f, 3.0f), nowhere, config, 2.0);
+    CHECK(wide.used.access_step_m == 2.0);
+    CHECK(nowhere.asked == 8u);
   }
   // One that is a spacing is used: seven points a side at half a metre.
   CheckConfig config;
@@ -556,6 +565,109 @@ TEST_CASE("placement_check: a spacing that is none is the default, and the repor
   const CheckReport report = check_access_to(Vec3(3.0f, 1.0f, 3.0f), nowhere, config);
   CHECK(report.used.access_step_m == 0.5);
   CHECK(nowhere.asked == 28u);
+}
+
+TEST_CASE("placement_check: a walker of no width is refused once, and no box is asked about") {
+  const f64 none[] = {0.0, -1.2, 0.001, std::numeric_limits<f64>::quiet_NaN(),
+                      std::numeric_limits<f64>::infinity()};
+  Strip here;  // walkable at the box itself, so that a box asked about would be reached
+  CheckNav nav;
+  nav.nearest = &strip_nearest;
+  nav.connected = &strip_connected;
+  nav.context = &here;
+  const Vec3 one = Vec3::one();
+  const Vector<PlacedBox> boxes{standing(1, WorldPos{0.0, 0.0, 0.0}, one, k_needs_access),
+                                standing(2, WorldPos{5.0, 0.0, 0.0}, one, k_needs_access)};
+  const Vector<PlacedBox> unasked{standing(1, WorldPos{0.0, 0.0, 0.0}, one)};
+  CheckConfig spaced;
+  spaced.access_step_m = 0.5;
+  for (const f64 width : none) {
+    CAPTURE(width);
+    nav.walker_width_m = width;
+    here.asked = 0;
+    const CheckReport report = check_on(boxes, CheckGround{}, &nav);
+    // One for the table, of no box, and not one a box.
+    REQUIRE(report.findings.size() == 1u);
+    CHECK(report.findings[0].rule == Rule::Unreachable);
+    CHECK(report.findings[0].detail == Detail::NoWalkerWidth);
+    CHECK(report.findings[0].id == Id128{});
+    CHECK(report.used.access_step_m == 0.0);
+    CHECK(here.asked == 0u);
+
+    // Where no box needs access, and where the spacing is named, nobody needs the width.
+    CHECK(check_on(unasked, CheckGround{}, &nav).findings.empty());
+    const CheckReport named = check(std::span<const PlacedBox>(boxes.data(), 1), spaced,
+                                    CheckGround{}, &nav);
+    CHECK(named.findings.empty());
+    CHECK(here.asked > 0u);
+  }
+}
+
+TEST_CASE("placement_check: a box past the most points is asked at a step widened to fit") {
+  struct Case {
+    Vec3 size;
+    u32 most;
+    u32 asked;
+    bool widened;
+  };
+  const u32 by_default = CheckConfig{}.max_access_points;
+  CHECK(by_default == 4096u);
+  const Case cases[] = {
+      // Four whole steps of 1.2 m a side: five points, twenty in all, which is the bound.
+      {Vec3(5.0f, 1.0f, 5.0f), 20, 20, false},
+      // Five points and six are 22. Eight whole steps are left to 12 m, 1.5 m each: four and five.
+      {Vec3(5.0f, 1.0f, 7.0f), 20, 18, true},
+      // No room for a step: the middle of each side.
+      {Vec3(5.0f, 1.0f, 7.0f), 0, 4, true},
+      // 1,023 whole steps a side: 1,024 points, and 4,096 in all.
+      {Vec3(1228.0f, 1.0f, 1228.0f), by_default, 4096, false},
+      // 1,084 and 1,001 are 4,170. 2,046 steps to 2,501 m: 1,063.5 and 982.5 of them.
+      {Vec3(1300.0f, 1.0f, 1201.0f), by_default, 4094, true},
+      // A thousand kilometres by seven hundred, a scale gone wrong: 1,203.5 steps and 842.5.
+      {Vec3(1.0e6f, 1.0f, 7.0e5f), by_default, 4094, true},
+  };
+  // Too far for any point to reach, so that every one is asked.
+  Strip nowhere;
+  nowhere.z = 1.0e7;
+  for (const Case& c : cases) {
+    CAPTURE(c.size.x);
+    CAPTURE(c.most);
+    CheckConfig config;
+    config.max_access_points = c.most;
+    nowhere.asked = 0;
+    const CheckReport report = check_access_to(c.size, nowhere, config);
+    CHECK(nowhere.asked == c.asked);
+    CHECK(report.used.max_access_points == std::max(c.most, 4u));
+    CHECK(report.used.access_step_m == 1.2);
+    CHECK(report.access_widened == (c.widened ? 1u : 0u));
+    REQUIRE(report.findings.size() == 1u);
+    CHECK(report.findings[0].step_widened == c.widened);
+  }
+}
+
+TEST_CASE("placement_check: a widened step can miss the one way in, and its finding says so") {
+  // The long wall again, reached between x = 24 and 26 alone. Ten points leave three whole steps to
+  // 101 m: a third of that apart, at -33.7, 0 and 33.7, and the last is 7.7 m from the path.
+  const Vec3 wall(100.0f, 3.0f, 1.0f);
+  Strip path;
+  path.x0 = 24.0;
+  path.x1 = 26.0;
+  path.z = 2.0;
+  CheckConfig few;
+  few.max_access_points = 10;
+  const CheckReport missed = check_access_to(wall, path, few);
+  CHECK(path.asked == 8u);
+  CHECK(missed.access_widened == 1u);
+  REQUIRE(missed.findings.size() == 1u);
+  CHECK(missed.findings[0].detail == Detail::NoWalkablePoint);
+  CHECK(missed.findings[0].step_widened);
+
+  // A box reached at a widened step is reached: counted, and nothing found.
+  path.x0 = 33.0;
+  path.x1 = 34.0;
+  const CheckReport met = check_access_to(wall, path, few);
+  CHECK(met.access_widened == 1u);
+  CHECK(met.findings.empty());
 }
 
 TEST_CASE("placement_check: the order the boxes came in does not show") {
@@ -761,4 +873,5 @@ TEST_CASE("placement_check: the rules have the names a diagnostic carries") {
   CHECK(std::string_view(rule_name(Rule::Unreachable)) == "placement.unreachable");
   CHECK(std::string_view(rule_name(Rule::InvalidBox)) == "placement.invalid_box");
   CHECK(std::string_view(detail_name(Detail::NotConnected)) == "not_connected");
+  CHECK(std::string_view(detail_name(Detail::NoWalkerWidth)) == "no_walker_width");
 }

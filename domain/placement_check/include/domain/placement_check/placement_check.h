@@ -47,8 +47,8 @@ struct CheckGround {
   const void* context = nullptr;
 };
 
-// The two questions asked of a navigation mesh. Null pointers in a table that is handed over are
-// the same as no table: the rule is not asked.
+// What is asked of a navigation mesh: two questions, and whom it was built for. Null pointers in a
+// table that is handed over are the same as no table: the rule is not asked.
 struct CheckNav {
   // The walkable point nearest `at`, looked for within `within_m`; false when there is none. The
   // distance is measured again by the check, so a search wider than asked is harmless.
@@ -57,6 +57,12 @@ struct CheckNav {
   bool (*connected)(const void* context, WorldPos from, WorldPos to) = nullptr;
   const void* context = nullptr;
   WorldPos start{};  // where a walker starts: a walkable point, or nothing is reachable
+  // How wide the walker the mesh was built for is, metres: twice the radius in the parameters it
+  // was built with (`nav::NavBuildParams::agent_radius`). A box's outline is asked at this spacing
+  // unless `CheckConfig::access_step_m` names another. There is no default to guess: a width of
+  // zero, or negative, not finite or under `k_least_access_step_m`, is refused where it is needed,
+  // with one finding for the table (`Detail::NoWalkerWidth`), and access is not asked.
+  f64 walker_width_m = 0.0;
 };
 
 // The tolerances. They are **choices**, not measurements, and no source is claimed for them: 5 cm
@@ -65,15 +71,18 @@ struct CheckConfig {
   f64 float_m = 0.05;       // how far over the ground, or over what holds it, a box may stand
   f64 overlap_m = 0.05;     // how far two boxes may stand in one another
   f64 access_m = 2.0;       // how far from a box the nearest walkable point may be
-  // How far apart along a box's outline walkable ground is asked for: a walker's width, so that no
-  // stretch of wall one could stand at goes unasked. The default is twice the radius a mesh is
-  // built for when its caller names none (`nav::NavBuildParams::agent_radius`, 0.6 m;
-  // tests/nav_access_tests.cpp holds the two together). A mesh built for another walker is asked
-  // at that walker's width.
-  f64 access_step_m = 1.2;
+  // How far apart along a box's outline walkable ground is asked for. Zero is the walker's width
+  // (`CheckNav::walker_width_m`), so that no stretch of wall one could stand at goes unasked.
+  f64 access_step_m = 0.0;
+  // The most points one box is asked from. A box whose sides hold more is asked at a step widened
+  // to fit, which its finding and `CheckReport::access_widened` say. The default holds a footprint
+  // of 1,228 m by 1,228 m at 1.2 m (placement_check.md, "The rules"). Under four it is four: one
+  // point a side.
+  u32 max_access_points = 4096;
   u32 max_per_rule = 1000;  // findings kept a rule: the first in the report's order
 };
-// An `access_step_m` under a centimetre, or not a number, is no spacing: the default is used.
+// Less than this, or not a number, is no spacing: as an `access_step_m` it is taken as zero, and as
+// a `walker_width_m` it is refused.
 inline constexpr f64 k_least_access_step_m = 0.01;
 
 // ---- what is found ------------------------------------------------------------------------------
@@ -101,19 +110,23 @@ enum class Detail : u8 {
   EmptyBox,         // InvalidBox: the box's least corner is past its greatest
   NoRotation,       // InvalidBox: the quaternion is zero
   OutsideWorld,     // InvalidBox: a corner is past `k_world_extent_m`
+  NoWalkerWidth,    // Unreachable: `walker_width_m` is none, so no box was asked; of no box
 };
 const char* detail_name(Detail detail) noexcept;
 
 // One finding. 72 bytes, 8-aligned, its spare bytes named and zero, so two reports are compared as
 // bytes (tests/size_table.cpp).
 struct Finding {
-  Id128 id{};
+  Id128 id{};            // null with NoWalkerWidth, which is the nav table's fault
   Id128 other{};         // Interpenetrating: the second box, whose id is the larger; else null
   WorldPos at{};         // where to look (placement_check.md, "The rules", says which point)
   f64 distance_m = 0.0;  // how far off, metres
   Rule rule = Rule::Floating;
   Detail detail = Detail::None;
-  u8 reserved[6]{};
+  // Unreachable: the box was asked at a step widened to `max_access_points`, so there may be a way
+  // to it narrower than that step.
+  bool step_widened = false;
+  u8 reserved[5]{};
   constexpr bool operator==(const Finding&) const = default;
 };
 
@@ -123,10 +136,14 @@ struct CheckReport {
   // Every finding of each rule, the ones past `max_per_rule` with them.
   u64 found[k_rule_count]{};
   // The configuration the check ran with: what it was given, with the default in place of a
-  // tolerance that was not a finite number of zero or more, or of a spacing that was none.
+  // tolerance that was not a finite number of zero or more, and the walker's width in place of an
+  // `access_step_m` that was zero or no spacing (still zero where access was not asked).
   CheckConfig used{};
   // Boxes with no ground under any of their samples: neither floating nor buried is said of one.
   u32 without_ground = 0;
+  // Boxes asked for access at a step wider than `used.access_step_m`, because their sides hold more
+  // than `max_access_points` of it: the reached ones with the others.
+  u32 access_widened = 0;
   // What the search for neighbours cost: pairs the sort along one axis brought together, and those
   // of them whose upright bounds met too, so that the exact test was run.
   u64 pairs_swept = 0;

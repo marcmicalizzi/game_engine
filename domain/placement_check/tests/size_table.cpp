@@ -8,5 +8,6 @@ using namespace engine;
 
 // Id (16), box (24), position (24, at offset 40), rotation (16), scale (12), flags (4): no padding.
 ENGINE_EXPECT_SIZE(96, 8, placement_check::PlacedBox);
-// Two ids (32), position (24), distance (8), rule and detail (2), six bytes named and zero.
+// Two ids (32), position (24), distance (8), rule, detail and one flag (3), five bytes named and
+// zero.
 ENGINE_EXPECT_SIZE(72, 8, placement_check::Finding);

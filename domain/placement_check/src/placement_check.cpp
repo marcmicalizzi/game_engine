@@ -17,6 +17,8 @@ constexpr f64 k_infinity = std::numeric_limits<f64>::infinity();
 constexpr f64 k_sample_step_m = 1.0;
 constexpr u32 k_max_samples = 81;
 constexpr u32 k_max_side = 40;
+// The sides of a foot, each of which is asked for access from one point at the least.
+constexpr u32 k_sides = 4;
 // Two boxes share a place in plan when they overlap there by more than a millimetre: a crate beside
 // another is not held up by it.
 constexpr f64 k_plan_touch_m = 0.001;
@@ -262,6 +264,7 @@ bool before(const Finding& a, const Finding& b) noexcept {
   if (a.id != b.id) return a.id < b.id;
   if (a.other != b.other) return a.other < b.other;
   if (a.detail != b.detail) return a.detail < b.detail;
+  if (a.step_widened != b.step_widened) return b.step_widened;
   if (a.distance_m != b.distance_m) return a.distance_m < b.distance_m;
   if (a.at.x != b.at.x) return a.at.x < b.at.x;
   if (a.at.y != b.at.y) return a.at.y < b.at.y;
@@ -317,14 +320,18 @@ f64 tolerance_or(f64 given, f64 fallback) noexcept {
   return std::isfinite(given) && given >= 0.0 ? given : fallback;
 }
 
+bool is_spacing(f64 metres) noexcept {
+  return std::isfinite(metres) && metres >= k_least_access_step_m;
+}
+
 CheckConfig usable(const CheckConfig& given) noexcept {
   const CheckConfig defaults;
   CheckConfig used = given;
   used.float_m = tolerance_or(given.float_m, defaults.float_m);
   used.overlap_m = tolerance_or(given.overlap_m, defaults.overlap_m);
   used.access_m = tolerance_or(given.access_m, defaults.access_m);
-  if (!std::isfinite(given.access_step_m) || given.access_step_m < k_least_access_step_m)
-    used.access_step_m = defaults.access_step_m;
+  used.access_step_m = is_spacing(given.access_step_m) ? given.access_step_m : 0.0;
+  used.max_access_points = std::max(given.max_access_points, k_sides);
   return used;
 }
 
@@ -430,31 +437,59 @@ f64 point_along(u64 i, u64 count, f64 side, f64 step) noexcept {
   return (2.0 * static_cast<f64>(i) - static_cast<f64>(count - 1u)) * (step / side);
 }
 
-// Asks for walkable ground from points along the foot's four sides, `step` apart: a hut's middle is
-// farther from the ground outside it than its wall is, and a long wall may be met anywhere.
-void check_access(const CheckNav& nav, const CheckGround& ground, const Solid& solid, Id128 id,
-                  f64 access_m, f64 step, Collector& out) {
+// The points a foot is asked from: how many along each of its two kinds of side, and how far apart.
+struct Outline {
+  f64 step = 0.0;
+  u64 count_u = 1;
+  u64 count_v = 1;
+  bool widened = false;
+};
+
+// At `step`, or, where the four sides would hold more than `max_points` (four at the least), at the
+// step that shares the whole steps the bound leaves between a long side and a short one by length.
+// Two sides u + v long hold no more than (u + v) / step whole steps between them, so at that step
+// they hold no more than was left.
+Outline outline_of(const Foot& foot, f64 step, u32 max_points) noexcept {
+  Outline outline;
+  outline.step = step;
+  outline.count_u = points_along(foot.length_u, step);
+  outline.count_v = points_along(foot.length_v, step);
+  if (2u * (outline.count_u + outline.count_v) <= max_points) return outline;
+  const u32 whole_steps = (max_points - k_sides) / 2u;
+  outline.widened = true;
+  outline.step = whole_steps == 0u
+                     ? k_infinity
+                     : (foot.length_u + foot.length_v) / static_cast<f64>(whole_steps);
+  outline.count_u = points_along(foot.length_u, outline.step);
+  outline.count_v = points_along(foot.length_v, outline.step);
+  return outline;
+}
+
+// Asks for walkable ground from points along the foot's four sides: a hut's middle is farther from
+// the ground outside it than its wall is, and a long wall may be met anywhere. True when the step
+// was widened to `max_points`.
+bool check_access(const CheckNav& nav, const CheckGround& ground, const Solid& solid, Id128 id,
+                  f64 access_m, f64 step, u32 max_points, Collector& out) {
   const Foot foot = foot_of(solid);
-  const u64 count_u = points_along(foot.length_u, step);
-  const u64 count_v = points_along(foot.length_v, step);
+  const Outline outline = outline_of(foot, step, max_points);
   Nearest nearest;
   for (const f64 end : {-1.0, 1.0}) {
-    for (u64 i = 0; i < count_u; ++i) {
-      const f64 u = point_along(i, count_u, foot.length_u, step);
-      if (reached(nav, ground, foot.at(u, end), access_m, nearest)) return;
+    for (u64 i = 0; i < outline.count_u; ++i) {
+      const f64 u = point_along(i, outline.count_u, foot.length_u, outline.step);
+      if (reached(nav, ground, foot.at(u, end), access_m, nearest)) return outline.widened;
     }
-    for (u64 i = 0; i < count_v; ++i) {
-      const f64 v = point_along(i, count_v, foot.length_v, step);
-      if (reached(nav, ground, foot.at(end, v), access_m, nearest)) return;
+    for (u64 i = 0; i < outline.count_v; ++i) {
+      const f64 v = point_along(i, outline.count_v, foot.length_v, outline.step);
+      if (reached(nav, ground, foot.at(end, v), access_m, nearest)) return outline.widened;
     }
   }
-  if (nearest.away <= access_m) {
-    out.add(make_finding(Rule::Unreachable, Detail::NotConnected, id, Id128{}, nearest.away,
-                         nearest.at));
-  } else {
-    out.add(make_finding(Rule::Unreachable, Detail::NoWalkablePoint, id, Id128{}, access_m,
-                         foot.middle));
-  }
+  const bool near_one = nearest.away <= access_m;
+  Finding finding = make_finding(
+      Rule::Unreachable, near_one ? Detail::NotConnected : Detail::NoWalkablePoint, id, Id128{},
+      near_one ? nearest.away : access_m, near_one ? nearest.at : foot.middle);
+  finding.step_widened = outline.widened;
+  out.add(finding);
+  return outline.widened;
 }
 
 }  // namespace
@@ -479,6 +514,7 @@ const char* detail_name(Detail detail) noexcept {
     case Detail::EmptyBox: return "empty_box";
     case Detail::NoRotation: return "no_rotation";
     case Detail::OutsideWorld: return "outside_world";
+    case Detail::NoWalkerWidth: return "no_walker_width";
   }
   return "unknown";
 }
@@ -557,14 +593,26 @@ CheckReport check(std::span<const PlacedBox> boxes, const CheckConfig& config,
   }
 
   const bool ask_access = nav != nullptr && nav->nearest != nullptr && nav->connected != nullptr;
+  if (ask_access && used.access_step_m == 0.0 && is_spacing(nav->walker_width_m))
+    report.used.access_step_m = nav->walker_width_m;
+  bool width_refused = false;
   for (const Solid& solid : solids) {
     const PlacedBox& box = boxes[solid.box];
     if (!solid.stands) {
       out.add(make_finding(Rule::Floating, Detail::None, box.id, Id128{}, solid.gap, solid.gap_at));
     }
-    if (ask_access && (box.flags & k_needs_access) != 0) {
-      check_access(*nav, ground, solid, box.id, used.access_m, used.access_step_m, out);
+    if (!ask_access || (box.flags & k_needs_access) == 0) continue;
+    if (used.access_step_m == 0.0) {
+      width_refused = true;
+    } else if (check_access(*nav, ground, solid, box.id, used.access_m, used.access_step_m,
+                            used.max_access_points, out)) {
+      ++report.access_widened;
     }
+  }
+  // Once for the table, and not for each box that would have asked it: the fault is the table's.
+  if (width_refused) {
+    out.add(make_finding(Rule::Unreachable, Detail::NoWalkerWidth, Id128{}, Id128{}, 0.0,
+                         WorldPos{}));
   }
 
   out.finish(report);

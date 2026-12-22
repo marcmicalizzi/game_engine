@@ -35,11 +35,11 @@ void add_top(Vector<Vec3>& vertices, Vector<u32>& indices, f32 x0, f32 x1, f32 y
 // origin is `origin`, as a mesh's float32 places have to be far from the world's.
 struct Floors {
   WorldPos origin{};
+  nav::NavBuildParams params;
   nav::NavMesh mesh;
   nav::RegionGraph graph;
 
   bool build() {
-    nav::NavBuildParams params;
     params.agent_radius = 0.5f;
     params.height_min = -8.0f;
     params.height_max = 32.0f;
@@ -82,24 +82,40 @@ bool floors_connected(const void* context, WorldPos from, WorldPos to) {
   return floors.graph.connected(relative(from, floors.origin), relative(to, floors.origin));
 }
 
+// The table a host fills, its walker's width from the parameters the mesh was built with.
+CheckNav nav_of(const Floors& floors) {
+  CheckNav nav;
+  nav.nearest = &floors_nearest;
+  nav.connected = &floors_connected;
+  nav.context = &floors;
+  nav.start = floors.origin + DVec3{8.0, 0.0, 8.0};
+  nav.walker_width_m = 2.0 * static_cast<f64>(floors.params.agent_radius);
+  return nav;
+}
+
 }  // namespace
 
-TEST_CASE("placement_check: access is asked at the width of the walker a mesh is built for") {
-  // The default spacing is a copy of nav's default, since the library cannot name nav.
-  const f32 width_m = 2.0f * nav::NavBuildParams{}.agent_radius;
-  CHECK(static_cast<f32>(CheckConfig{}.access_step_m) == width_m);
+TEST_CASE("placement_check: a host fills the walker's width from the mesh's build parameters") {
+  Floors floors;
+  REQUIRE(floors.build());
+  const CheckNav nav = nav_of(floors);
+  PlacedBox box;
+  box.id = Id128::from_parts(1, 1);
+  box.box = Aabb3{Vec3(-0.5f, 0.0f, -0.5f), Vec3(0.5f, 1.0f, 0.5f)};
+  box.position = WorldPos{20.0, 0.0, 20.0};
+  box.flags = k_needs_access;
+  const CheckReport report =
+      check(std::span<const PlacedBox>(&box, 1), CheckConfig{}, CheckGround{}, &nav);
+  // Twice this mesh's radius of 0.5 m, and not twice nav's default of 0.6.
+  CHECK(report.used.access_step_m == 1.0);
+  CHECK(report.findings.empty());
 }
 
 TEST_CASE("placement_check: the navigation mesh answers for access") {
   Floors floors;
   floors.origin = WorldPos{420000.0, 0.0, -420000.0};
   REQUIRE(floors.build());
-
-  CheckNav nav;
-  nav.nearest = &floors_nearest;
-  nav.connected = &floors_connected;
-  nav.context = &floors;
-  nav.start = floors.origin + DVec3{8.0, 0.0, 8.0};
+  const CheckNav nav = nav_of(floors);
 
   const DVec3 places[4] = {
       DVec3{20.0, 0.0, 20.0},   // on the start's floor
