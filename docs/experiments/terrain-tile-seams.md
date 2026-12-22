@@ -80,8 +80,10 @@ triangles against an outer ring's 128 on the endless desert.
 
 ## What it should save, derived
 
-From the triangles of two tiles and the number of tiles round a border, **none of it measured**. A forest
-world's crossing: the innermost ring at 131,072 triangles a tile, the next at 8,192.
+A forest world's crossing: the innermost ring at 131,072 triangles a tile, the next at 8,192. **What it is
+today was recorded** on that world's walk (T137, 2026-11-14): four to six tiles and 14 to 27 MB a rebuild
+([renderer](../subsystems/renderer.md#what-a-frame-waits-for)). The rest is derived from the triangles of two
+tiles and the number of tiles round a border, **none of it measured**.
 
 | a tile entering the innermost ring | the finer side carrying | the coarser side carrying |
 |---|---:|---:|

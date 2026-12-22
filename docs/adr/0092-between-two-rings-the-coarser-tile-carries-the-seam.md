@@ -10,7 +10,7 @@
 
 A world tile is a mesh with a cluster DAG, and its border must meet its neighbours' without a crack. ADR-0050 gave the border between two levels to the finer tile: it drops the edge vertices the coarser lattice does not have. The mesh of a tile is therefore a function of its coarser neighbours' levels, and a tile is built again when one of them changes.
 
-That is the wrong tile to build again. A tile of 256 cells has 131,072 triangles and its neighbour of 64 has 8,192, and a camera crossing one tile's border changes the ring of tiles on two sides of it. By the code's arithmetic, not by a measurement, a crossing that brings one tile into the innermost ring builds four to six tiles of that ring, of which one is new. [What was derived, and what is still to be measured](../experiments/terrain-tile-seams.md#what-it-should-save-derived), is on the experiment's page.
+That is the wrong tile to build again. A tile of 256 cells has 131,072 triangles and its neighbour of 64 has 8,192, and a camera crossing one tile's border changes the ring of tiles on two sides of it. On a forest world's walk (T137, 2026-11-14) a crossing that brings one tile into the innermost ring was seen to build four to six tiles of that ring, 14 to 27 MB of them ([what a frame waits for](../subsystems/renderer.md#what-a-frame-waits-for)); one of them is new. [What the change should save, derived, and what is still to be measured](../experiments/terrain-tile-seams.md#what-it-should-save-derived), is on the experiment's page.
 
 ## Decision
 
