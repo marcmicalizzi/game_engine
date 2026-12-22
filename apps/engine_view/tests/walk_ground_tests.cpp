@@ -1324,8 +1324,9 @@ TEST_CASE("walk: a header's holds are read whole or refused") {
   const ResetTunable reset{hold_s};
   CHECK(view::walk_params_from_tunables().hold_s == 0.0f);
   REQUIRE(hold_s->set_from_text("2", nullptr));
-  const f32 bound_s = view::walk_params_from_tunables().hold_s;
-  CHECK((bound_s == 2.0f || bound_s == 0.0f));  // 0 in a build with no collision
+  // The collision's own tunables are there only where a build links it, and so is a hold.
+  const bool collides = tunables::find("walk.collision.spacing_m") != nullptr;
+  CHECK(view::walk_params_from_tunables().hold_s == (collides ? 2.0f : 0.0f));
   view::SessionHeader header = run_header(2.0f);
   header.has_holds = true;
   header.holds.push_back(view::HoldRun{10, 5});
