@@ -51,8 +51,9 @@ bool names_taken(std::string_view command, std::string_view spec) {
 }  // namespace
 
 bool reads_scene_water(std::string_view command) noexcept {
-  constexpr std::string_view k_commands[] = {"channels", "falls",  "flow",  "routes",       "village",
-                                             "masks",    "ground", "facts", "terrain-masks"};
+  constexpr std::string_view k_commands[] = {"channels", "falls",  "flow",
+                                             "routes",   "village", "masks",
+                                             "ground",   "facts",  "terrain-masks"};
   for (const std::string_view name : k_commands)
     if (command == name) return true;
   return false;

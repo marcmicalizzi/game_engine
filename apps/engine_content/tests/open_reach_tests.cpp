@@ -1,10 +1,11 @@
 // `--tunable water.open_reach=true` on engine-content's command line (roadmap W383;
 // docs/subsystems/scene_gen.md, "Water that is joined"; docs/subsystems/apps.md,
-// "engine-content --tunable"): a valley that drains into a closed basin below the level of a sea it is not joined to. Without the
-// option and with the switch named off the command writes the bytes it wrote; with it on the plan is
-// another plan under another key, with no mouth at the sea's level in the basin, the network the
-// one made in-process over the held water, the same bytes twice; a load's read of the ground with
-// the switch the same way finds that plan and makes none; and what the option refuses.
+// "engine-content --tunable"): a valley that drains into a closed basin below the level of a sea it
+// is not joined to. Without the option and with the switch named off the command writes the bytes
+// it wrote; with it on the plan is another plan under another key, with no mouth at the sea's level
+// in the basin, the network the one made in-process over the held water, the same bytes twice; a
+// load's read of the ground with the switch the same way finds that plan and makes none; and what
+// the option refuses.
 #include <core/json/json.h>
 #include <core/platform/process.h>
 #include <foundation/io/vfs.h>
@@ -78,7 +79,8 @@ TEST_CASE("engine-content --tunable: the one name, and the commands that read a 
   const Output both = run_reach({"ground", "sample", "s.json", "--tunable", on + ",jobs.x=1"});
   CHECK(both.code == 2);
   CHECK_MESSAGE(says(both, "not 'jobs.x'"), both.text);
-  const Output value = run_reach({"channels", "s.json", "o.json", "--tunable", "water.open_reach=9"});
+  const Output value =
+      run_reach({"channels", "s.json", "o.json", "--tunable", "water.open_reach=9"});
   CHECK(value.code == 2);
   CHECK_MESSAGE(says(value, "--tunable: "), value.text);
   const Output bare = run_reach({"channels", "s.json", "o.json", "--tunable", "water.open_reach"});

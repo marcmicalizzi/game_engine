@@ -480,11 +480,11 @@ bool ensure_plan(const ChannelLayer& layer, const scene_gen::Context& context, s
       error += remake;
       return false;
     }
-    // **Made over a sea that is not there** (W383): the scene holds its open body to where its water
-    // can get to and the plan was made before it did, so its cuts run into a dry basin and stop at
-    // a shoreline nothing stands at. Asked on the ground before any edit alone, which is the ground
-    // the mask of the plan's own cook was made on: where the host hands an uncut ground beside this
-    // one, the mask is of the ground the edits left, and a cut may have shut an inlet.
+    // **Made over a sea that is not there** (W383): the scene holds its open body to where its
+    // water can get to and the plan was made before it did, so its cuts run into a dry basin and
+    // stop at a shoreline nothing stands at. Asked on the ground before any edit alone, which is
+    // the ground the mask of the plan's own cook was made on: where the host hands an uncut ground
+    // beside this one, the mask is of the ground the edits left, and a cut may have shut an inlet.
     if (context.exclusion != nullptr && !context.exclusion->open_reach().empty() &&
         context.uncut_ground.fn == nullptr) {
       const u32 k = mouth_out_of_reach(layer, out.network, *context.exclusion);
