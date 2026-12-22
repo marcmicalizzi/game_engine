@@ -1,0 +1,13 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R423",
+  "reason": "R423: the trail's rows a failed recording took are owed again; the frame's place says how and which cases hold it",
+  "date": "2026-12-22",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 993,
+    "page:docs/subsystems/apps.md": -24,
+    "page:docs/subsystems/protocol.md": -6,
+    "page:docs/ci/what-to-run.md": -42
+  }
+}
