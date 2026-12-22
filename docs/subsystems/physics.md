@@ -884,8 +884,12 @@ caller names the water, a surface plane and a velocity: this module knows no wat
   never equals the weight of a crate standing on the bed, which would stay awake for good.
 - **A sleeper wakes for no water**, risen or quickened. The caller calls `activate_body` **on the
   change**, never every tick, which restarts an awake body's half second and keeps all awake. In a
-  current slower than `rest_speed` a drifting body sleeps and stops; one at rest joins only a current
-  that gives it that speed in half a second, about 0.14 m/s for a metre raft by arithmetic.
+  current slower than `rest_speed` a drifting body sleeps and stops.
+- **A body at rest in a slow current sleeps before it is carried**, unless it gains `rest_speed` in
+  half a second: by arithmetic from about 0.14 m/s for a metre raft, and as the root of the length
+  along the flow over the drag. `carry_speed` is a speed of the water past the body that keeps it
+  awake. It is 0, off: on, a body aground in moving water costs a solve a tick for good. That is not
+  measured, and the default waits for it, in the stage that puts floating things in a scene.
 - **One sub-step.** The lift comes at once and gravity in parts, so with more a body at rest floats
   a little high and never sleeps; take shorter steps, with the call before each.
 

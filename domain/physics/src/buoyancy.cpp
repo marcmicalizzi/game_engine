@@ -104,7 +104,8 @@ Status World::apply_buoyancy(BodyId body, std::span<const WaterPiece> water,
   if (impl_ == nullptr || water.empty()) return Status::InvalidArgument;
   if (!(dt_seconds > 0.0f) || !std::isfinite(dt_seconds)) return Status::InvalidArgument;
   if (!usable(settings.density) || !usable(settings.drag) || !usable(settings.bob_damping) ||
-      !usable(settings.rock_damping) || !usable(settings.rest_speed))
+      !usable(settings.rock_damping) || !usable(settings.rest_speed) ||
+      !usable(settings.carry_speed))
     return Status::InvalidArgument;
   const Impl::BodyEntry* entry = impl_->body_entry(body);
   if (entry == nullptr) return Status::NotFound;
@@ -150,6 +151,7 @@ Status World::apply_buoyancy(BodyId body, std::span<const WaterPiece> water,
   // what it resists, at any step length and however light the body.
   f32 under = 0.0f;
   f32 stiffness = 0.0f;  // newtons a metre of sinking
+  f32 passing = 0.0f;    // the fastest any piece's water goes past it
   JPH::Vec3 up = JPH::Vec3::sZero();
   JPH::Vec3 lift = JPH::Vec3::sZero();
   JPH::Vec3 lift_turn = JPH::Vec3::sZero();
@@ -168,6 +170,7 @@ Status World::apply_buoyancy(BodyId body, std::span<const WaterPiece> water,
     const JPH::Vec3 velocity = to_jph(piece.velocity);
     const JPH::Vec3 slip = velocity - held.GetPointVelocityCOM(cut.center);
     const f32 speed = slip.Length();
+    if (speed > passing) passing = speed;
     if (speed > 1.0e-6f) {  // slower than that has no direction to speak of
       const JPH::Vec3 along = slip / speed;
       const JPH::Vec3 facing = rotation.InverseRotate(along).Abs();
@@ -215,7 +218,8 @@ Status World::apply_buoyancy(BodyId body, std::span<const WaterPiece> water,
   }
   if (awake && under > 0.0f) {
     // The backend's sleep test is of place alone and would stop a small bob or a slow roll halfway.
-    if (moving > settings.rest_speed) held.ResetSleepTimer();
+    const bool pulled = settings.carry_speed > 0.0f && passing > settings.carry_speed;
+    if (moving > settings.rest_speed || pulled) held.ResetSleepTimer();
     held.SetLinearVelocityClamped(held.GetLinearVelocity() + lift * inverse_mass);
     held.SetAngularVelocityClamped(
         held.GetAngularVelocity() +

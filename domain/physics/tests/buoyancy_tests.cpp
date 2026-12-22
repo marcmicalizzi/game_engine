@@ -595,12 +595,55 @@ TEST_CASE("physics: a raft at rest falls asleep and is measured without being wo
   CHECK(velocity_of(world, raft).x > 0.2f);
 }
 
+namespace {
+
+// Slower than the 0.14 m/s that would give the raft below the default `rest_speed` in the half
+// second it takes to fall asleep.
+constexpr Vec3 k_slow_current{0.1f, 0.0f, 0.0f};
+
+// A raft a metre square, at rest on its waterline and allowed to sleep.
+BodyId raft_at_rest(World& world) {
+  BodyDesc desc = floater(box_shape(world, Vec3(0.5f, 0.1f, 0.5f)), WorldPos{0.0, 0.0, 0.0},
+                          100.0f);
+  desc.allow_sleeping = true;
+  return add_body(world, desc);
+}
+
+}  // namespace
+
+TEST_CASE("physics: a raft at rest in a slow current is carried when told to stay awake") {
+  World world;
+  start(world);
+  const BodyId raft = raft_at_rest(world);
+  BuoyancySettings settings;
+  settings.carry_speed = 0.05f;
+  float_for(world, raft, just(level_water(WorldPos::origin(), k_slow_current)), 3600, settings);
+  REQUIRE(world.body_active(raft));
+  // From rest the drag's law gives u n / (1 + n) after n times 2 m / (density drag area u), which
+  // is 20 s here: three quarters of the water's speed by the sixtieth second, and as much stepped.
+  CHECK(velocity_of(world, raft).x > 0.073f);
+  CHECK(velocity_of(world, raft).x < 0.077f);
+}
+
+TEST_CASE("physics: a raft at rest in a slow current falls asleep by default and stays") {
+  // The limit `carry_speed` is there to lift, held as it is: a new default changes this case.
+  World world;
+  start(world);
+  const BodyId raft = raft_at_rest(world);
+  float_for(world, raft, just(level_water(WorldPos::origin(), k_slow_current)), 3600);
+  REQUIRE(!world.body_active(raft));
+  CHECK(length(velocity_of(world, raft)) == 0.0f);
+  // By arithmetic it is asleep in half a second, 0.6 mm on.
+  CHECK(std::abs(transform_of(world, raft).position.x) < 0.005);
+}
+
 TEST_CASE("physics: a crate standing in shallow water falls asleep") {
   World world;
   start(world);
   add_ground(world);
   // It would draw 0.4 m and has 0.2, so the bed carries half its weight and its lift never equals
-  // it. Let go 2 cm up, to land first.
+  // it. Let go 2 cm up, to land first. With a bed that stops it dead, the arithmetic has it asleep
+  // after 0.6 s; what speed the solver leaves a standing body is not in that.
   BodyDesc desc = floater(box_shape(world, Vec3(0.25f, 0.25f, 0.25f)), WorldPos{0.0, 0.27, 0.0},
                           100.0f);
   desc.allow_sleeping = true;
@@ -660,6 +703,9 @@ TEST_CASE("physics: a push that makes no sense is refused and moves nothing") {
   CHECK(status(body, just(good), settings, k_step) == Status::InvalidArgument);
   settings = {};
   settings.rest_speed = -0.1f;
+  CHECK(status(body, just(good), settings, k_step) == Status::InvalidArgument);
+  settings = {};
+  settings.carry_speed = -0.1f;
   CHECK(status(body, just(good), settings, k_step) == Status::InvalidArgument);
 
   // The second piece is the wrong one, and the first must not have pushed.
