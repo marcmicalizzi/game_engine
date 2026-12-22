@@ -765,6 +765,10 @@ TEST_CASE("scheduler: a system claiming a resource with no room is refused by na
   const ResourceMask whole = registry.mask(held);
   CHECK(whole.refused == nullptr);
   CHECK(whole.test(3));
+  // Equality is the bits': the name a claim was refused is not part of it.
+  CHECK(past == whole);
+  CHECK(by_id == ResourceMask{});
+  CHECK_FALSE(past == by_id);
 
   Trace trace;
   SystemStub stubs[3] = {{&trace}, {&trace}, {&trace}};

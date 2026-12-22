@@ -118,6 +118,13 @@ bool ResourceMask::intersects(const ResourceMask& other) const noexcept {
   return false;
 }
 
+bool ResourceMask::operator==(const ResourceMask& other) const noexcept {
+  for (u32 i = 0; i < k_resource_mask_words; ++i) {
+    if (words[i] != other.words[i]) return false;
+  }
+  return true;
+}
+
 // --- the resource registry --------------------------------------------------------------------
 
 u32 ResourceRegistry::find(const char* name) const noexcept {

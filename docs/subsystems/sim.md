@@ -254,7 +254,7 @@ The store is a pair of function pointers, not an include of `foundation/store`: 
 
 The entity store's side — the hook against flecs, `ChildOf`, write-back from a flecs system under the scheduler, a pinned world hash — is `domain/ecs`'s `tests/materialize_tests.cpp` ([ecs](ecs.md#testing)); the executor seam is `domain/ecs`'s `tests/scheduled_tick_tests.cpp`, and each ticking capability checks its own systems under both executors.
 
-The size table pins `TimingWheel::Slot` at 56 bytes and twenty-nine other types; at 10^6 timers the slab is 56 MB, so a byte there is a megabyte. `SystemDesc` is 152 bytes rather than 120 for the two `ResourceMask`s, a word and a refused name each: one row per system, its masks read when the schedule is built and never inside a tick, for an ordering the schedule could not otherwise express. `EntityRecord` is 56 rather than 48 for `source`, built on the stack per record handed to the hooks and never stored; `TickExecutor` is 32, `RecordSource` 48, `MaterializeTarget` 40 and `WriteBackChange` 56.
+The size table pins `TimingWheel::Slot` at 56 bytes and twenty-nine other types; at 10^6 timers the slab is 56 MB, so a byte there is a megabyte. `SystemDesc` is 152 bytes rather than 120 for the two `ResourceMask`s, a word and a refused name each: one row per system, which every tick walks (engine-host's table has three), though it reads the masks only when the schedule is built, for an ordering the schedule could not otherwise express. `EntityRecord` is 56 rather than 48 for `source`, built on the stack per record handed to the hooks and never stored; `TickExecutor` is 32, `RecordSource` 48, `MaterializeTarget` 40 and `WriteBackChange` 56.
 
 ## Performance notes
 

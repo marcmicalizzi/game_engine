@@ -158,9 +158,10 @@ class RuntimeWorld {
   u32 materialized() const noexcept { return driver_.live(); }
   const sim::MaterializeStats& driver_stats() const noexcept { return driver_.stats(); }
   const Vector<std::string>& systems() const noexcept { return systems_; }
-  // The systems its installs were refused, each with the resource that had no room; empty for a
-  // world that may run. One that is not empty is made and never run (`may_run`).
-  const std::string& refused() const noexcept { return refused_; }
+  // The systems refused so far, each with the resource that had no room; empty for a world that may
+  // run (`may_run`). Read from the two lists as they are now and kept nowhere, so a system that
+  // joins after the constructor is answered for by the next ask.
+  std::string refused() const;
   // A live entity's component, by the schema's name, as JSON; false without one.
   bool component_json(const Id128& id, std::string_view component, JsonValue& out);
 
@@ -264,10 +265,10 @@ class RuntimeWorld {
 
   static bool commit_writeback(void* context, const sim::WriteBackBatch& batch);
   void log_writeback(const sim::WriteBackBatch& batch, u32 patch);
-  void note_refused(std::span<const sim::RefusedSystem> rows);
+  // The entity world's half of `refused`: none in a build without the entity store.
+  std::span<const sim::RefusedSystem> refused_by_store() const noexcept;
 
   std::string session_;
-  std::string refused_;
   protocol::Session* session_ptr_ = nullptr;
   io::Vfs* vfs_ = nullptr;
   Vector<std::string> systems_;
@@ -420,12 +421,10 @@ RuntimeWorld::RuntimeWorld(std::string session_id, SimTick start_tick, GameTime 
   // And what an event did to a resident nothing holds reaches the document at the same flush.
   driver_.add_writeback_source(npc_.writeback_source());
 #endif
-  // Every install above answers here, whichever capability it is.
-  note_refused(ecs::systems(sim_.world()).refused());
 #endif
   driver_.set_writeback_sink(sim::WriteBackSink{this, &RuntimeWorld::commit_writeback});
+  // No install's answer is held here: each refusal is in a list `refused` reads.
   driver_.install_writeback();
-  note_refused(scheduler_.refused_systems());
 #if defined(ENGINE_HOST_ECS)
   tick_ = std::make_unique<ecs::ScheduledTick>(sim_, scheduler_);
   for (const ecs::RegisteredSystem& system : ecs::systems(sim_.world()).all())
@@ -462,29 +461,39 @@ u32 RuntimeWorld::flush_writeback() {
   return driver_.flush_writeback(scheduler_.tick(), scheduler_.game_time());
 }
 
-void RuntimeWorld::note_refused(std::span<const sim::RefusedSystem> rows) {
-  for (const sim::RefusedSystem& row : rows) {
-    if (!refused_.empty()) refused_ += ", ";
-    refused_ += std::string(row.system) + " (" + row.resource + ")";
+std::string RuntimeWorld::refused() const {
+  std::string out;
+  for (const std::span<const sim::RefusedSystem> rows :
+       {refused_by_store(), scheduler_.refused_systems()}) {
+    for (const sim::RefusedSystem& row : rows) {
+      if (!out.empty()) out += ", ";
+      out += std::string(row.system) + " (" + row.resource + ")";
+    }
   }
+  return out;
 }
 
-const char* RuntimeWorld::kind() const noexcept {
+// What the world answers with the entity store, and without it.
 #if defined(ENGINE_HOST_ECS)
-  return "ecs";
-#else
-  return "scheduler";
-#endif
-}
+const char* RuntimeWorld::kind() const noexcept { return "ecs"; }
 
 u32 RuntimeWorld::entities() const noexcept {
-#if defined(ENGINE_HOST_ECS)
   const ecs::IdentityMap* map = ecs::identity_map_if_present(sim_.world());
   return map != nullptr ? map->size() : 0u;
-#else
-  return 0;
-#endif
 }
+
+std::span<const sim::RefusedSystem> RuntimeWorld::refused_by_store() const noexcept {
+  const ecs::SystemRegistry* registry = ecs::systems_if_present(sim_.world());
+  if (registry == nullptr) return {};
+  return registry->refused();
+}
+#else
+const char* RuntimeWorld::kind() const noexcept { return "scheduler"; }
+
+u32 RuntimeWorld::entities() const noexcept { return 0; }
+
+std::span<const sim::RefusedSystem> RuntimeWorld::refused_by_store() const noexcept { return {}; }
+#endif
 
 bool RuntimeWorld::component_json([[maybe_unused]] const Id128& id,
                                   [[maybe_unused]] std::string_view component,
@@ -1891,13 +1900,15 @@ void fill_materialize(const sim::MaterializeReport& report, u8 tier,
 }
 
 // Whether a world may run: false, naming the systems, when an install was refused one for want of a
-// resource bit. The world without them would answer every call and be wrong.
+// resource bit. The world without them would answer every call and be wrong. Asked by a call and
+// never by a tick; a call whose own work can install a system asks again after it.
 bool may_run(const RuntimeWorld& world, protocol::RpcError& error) {
-  if (world.refused().empty()) return true;
+  const std::string refused = world.refused();
+  if (refused.empty()) return true;
   error = protocol::make_error(
       protocol::codes::k_unavailable,
       "this world cannot run: the resource registry holds " + std::to_string(sim::k_max_resources) +
-          " names and had no room for what these systems claim: " + world.refused());
+          " names and had no room for what these systems claim: " + refused);
   return false;
 }
 

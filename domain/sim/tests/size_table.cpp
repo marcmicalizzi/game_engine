@@ -46,9 +46,10 @@ ENGINE_EXPECT_SIZE(16, 8, ResourceMask);
 ENGINE_EXPECT_SIZE(8, 4, Batch);
 ENGINE_EXPECT_SIZE(40, 8, SystemContext);
 // 152 and not 120: the two `ResourceMask`s that let a system declare data outside the ECS, each
-// with the name it was refused. A descriptor is one row per system, its masks read when the
-// schedule is built and never in a tick, so the bytes buy an ordering the schedule could not
-// otherwise express and a claim that cannot go missing.
+// with the name it was refused. A descriptor is one row per system. The tick walks the rows for
+// their phase, hooks and tiers and never reads a mask, so the names cost it a stride of 152 where
+// it was 136 (roadmap T412), over engine-host's three rows; what they buy is a claim that cannot
+// go missing.
 ENGINE_EXPECT_SIZE(152, 8, SystemDesc);
 ENGINE_EXPECT_SIZE(4, 2, ScheduleEntry);
 ENGINE_EXPECT_SIZE(8, 8, EntityHandle);

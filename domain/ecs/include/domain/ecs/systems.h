@@ -83,7 +83,7 @@ class SystemRegistry {
   u16 count_in(TickPhase phase) const noexcept;
 
   // The systems `register_system` turned away, in the order they were offered: none of them is in
-  // `all()`. A host looks here after its installs and runs nothing when it is not empty.
+  // `all()`. A host looks here after any install and runs nothing when it is not empty.
   void refuse(const sim::RefusedSystem& system) { refused_.push_back(system); }
   std::span<const sim::RefusedSystem> refused() const noexcept {
     return {refused_.data(), refused_.size()};

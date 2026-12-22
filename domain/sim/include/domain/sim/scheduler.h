@@ -115,7 +115,9 @@ struct ResourceMask {
   bool test(u32 resource) const noexcept;
   bool any() const noexcept;
   bool intersects(const ResourceMask& other) const noexcept;
-  bool operator==(const ResourceMask&) const noexcept = default;
+  // The bits alone. The name is not part of what is claimed: it says why a claim is short, and its
+  // address differs between two copies of one literal, so comparing it would part equal claims.
+  bool operator==(const ResourceMask& other) const noexcept;
 };
 
 // Names to ids, in registration order, for the process.
@@ -454,7 +456,7 @@ class SimScheduler {
   // since the same table twice would run every system twice.
   u32 add_static_systems();
   // The systems `add_system` refused, in the order they were offered. A host that means to run what
-  // it installed looks here once, after its installs, and runs nothing when it is not empty.
+  // it installed looks here after any install, and runs nothing when it is not empty.
   std::span<const RefusedSystem> refused_systems() const noexcept {
     return {refused_.data(), refused_.size()};
   }
