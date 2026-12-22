@@ -667,8 +667,8 @@ u32 NpcSystem::overrides() const noexcept {
 }
 
 void NpcSystem::apply_override(const Id128& resident, const RoutineOverride& value, i64 now) {
-  // One that replaces a refused one is still to be said in full: the entity store compares with the
-  // refused values, and would report only where the two differ.
+  // One that replaces a refused one is still to be said in full, as that one was: the entity store
+  // reports only where a held resident's differs from the record as the world last knew it.
   const OverrideEntry* before = overrides_.find_value(resident);
   OverrideEntry entry{value, RoutineOverride{}, true};
   if (before != nullptr) {
@@ -768,8 +768,8 @@ void NpcSystem::collect_overrides(void* context, Vector<sim::WriteBackChange>& o
     const OverrideEntry& entry = self->overrides_.value_at(n);
     if (!entry.unwritten) continue;
     // A held resident's is on its entity, which the target has just reported — unless the last
-    // report was refused, for the target does not say a thing twice, or the record was edited, for
-    // it compares with the record as last read: then we say it, whole.
+    // report was refused or the record was edited, for the target says only where it differs from
+    // the record as last read, and leaves what was edited since: then we say it, whole.
     u32 held = 0;
     if (!entry.refused && !entry.edited && self->held_index(id, held)) continue;
     // One that ended while nothing held the resident is written as none, not as an errand that is

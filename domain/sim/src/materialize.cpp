@@ -108,6 +108,7 @@ u32 Materializer::flush_writeback(SimTick tick, GameTime time) {
     if (source.look != nullptr) source.look(source.context, *document_);
   }
   target_.collect_writeback(target_.context, changes_);
+  leave_edits();
   const u32 from_target = changes_.size();
   for (const WriteBackSource& source : writeback_sources_) {
     if (source.collect != nullptr) source.collect(source.context, changes_);
@@ -219,6 +220,11 @@ u32 Materializer::flush_writeback(SimTick tick, GameTime time) {
                       log::field("fields", fields));
     }
     refusing_ = true;
+    // The document holds what it held, so that is what the target compares with again.
+    if (target_.put_back != nullptr) {
+      for (const WriteBackChange& change : changes_)
+        target_.put_back(target_.context, change.record, change.row);
+    }
     return 0;
   }
   end_refusals();
@@ -233,6 +239,42 @@ u32 Materializer::flush_writeback(SimTick tick, GameTime time) {
   ++stats_.writeback_flushes;
   stats_.writeback_fields += fields;
   return fields;
+}
+
+void Materializer::leave_edits() {
+  if (target_.knew == nullptr || target_.put_back == nullptr) return;
+  // The changes are in record order, so a record is looked up once. One the driver holds at the
+  // document's own revision was edited by nobody, and nothing more is asked about it.
+  Id128 record;
+  bool behind = false;
+  u32 kept = 0;
+  for (u32 i = 0; i < changes_.size(); ++i) {
+    if (i == 0 || !(changes_[i].record == record)) {
+      record = changes_[i].record;
+      const Held* held = held_.find_value(record);
+      behind = held != nullptr && held->revision != document_->revision_of(record);
+    }
+    if (behind && edited_since(changes_[i])) {
+      target_.put_back(target_.context, record, changes_[i].row);
+      continue;
+    }
+    if (kept != i) changes_[kept] = std::move(changes_[i]);
+    ++kept;
+  }
+  while (changes_.size() > kept)
+    changes_.pop_back();
+}
+
+bool Materializer::edited_since(const WriteBackChange& change) {
+  // A deletion is an edit of every property; one command to a record that is gone would have the
+  // whole transaction refused.
+  if (!document_->exists(change.record)) return true;
+  // By value and not by the record's revision, which an edit of any property moves: one of its name
+  // is not to hold back where the world has it.
+  const JsonValue* value =
+      document_->property(change.record, change.mapping->fields[change.row].property);
+  if (value == nullptr) value = &mapping_state(*change.mapping).defaults[change.row];
+  return !target_.knew(target_.context, change.record, change.row, *value);
 }
 
 // ---- the mapping table --------------------------------------------------------------------------

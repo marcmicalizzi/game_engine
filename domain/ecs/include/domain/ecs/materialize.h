@@ -47,12 +47,19 @@
 // query calls `modified`. `WritebackScan::Every` is the scan of every watched entity it replaced,
 // kept as the oracle, and `verify` runs it behind the tracked scan and counts what the tracking
 // missed.
+//
+// **The shadow is what the document held when the world last read or wrote it** (roadmap S142;
+// ecs.md, "An edit the world has not read"). A collect takes what it reports into the shadow at
+// once and keeps the bytes it replaced until the next one, so that the driver can ask whether a
+// property has been edited since (`target().knew`) and undo the taking of a row the document did
+// not get (`target().put_back`).
 
 #include <core/base/macros.h>
 #include <core/base/types.h>
 #include <core/containers/hash_map.h>
 #include <core/containers/vector.h>
 #include <core/ids/id128.h>
+#include <core/json/json_value.h>
 #include <core/schema/materialize.h>
 #include <domain/sim/materialize.h>
 #include <domain/sim/scheduler.h>
@@ -119,7 +126,8 @@ class RecordMaterializer {
   // Entities whose writable fields are being watched for write-back.
   u32 watched() const noexcept { return watches_.size(); }
   // What the write-back holds, in bytes (the owner's memory budget): the shadow slabs and the
-  // watch map, which grow with the watched entities, and the tracked scan's cached queries, one per
+  // watch map, which grow with the watched entities, the list of what the last collect reported,
+  // which keeps the size of the largest one, and the tracked scan's cached queries, one per
   // mapping that writes back and nothing until the first entity of that mapping is watched. flecs'
   // own per-table cost of the tracking — a change counter per column and a query's monitor per
   // matched table — is not in it; `docs/subsystems/ecs.md` states it.
@@ -158,6 +166,15 @@ class RecordMaterializer {
     u32 resolved = 0;
     u32 slot = 0;
   };
+  // One row the last collect reported: where its field is in the entity's slot of the shadow, and
+  // where in `before_` the bytes the report replaced there are.
+  struct Reported {
+    Id128 record;
+    u32 resolved = 0;
+    u32 row = 0;
+    u32 offset = 0;
+    u32 before = 0;
+  };
 
   static sim::EntityHandle materialize_hook(void* context, const sim::EntityRecord& record,
                                             u8 tier);
@@ -165,6 +182,8 @@ class RecordMaterializer {
   static bool has_component(void* context, const schema::TypeInfo& component);
   static sim::EntityHandle resolve(void* context, const Id128& id);
   static void collect_writeback(void* context, Vector<sim::WriteBackChange>& out);
+  static bool knew(void* context, const Id128& record, u32 row, const JsonValue& value);
+  static void put_back(void* context, const Id128& record, u32 row);
 
   u32 resolve_mapping(const schema::MaterializeInfo& info);
   sim::EntityHandle materialize(const sim::EntityRecord& record);
@@ -172,6 +191,15 @@ class RecordMaterializer {
   void collect(Vector<sim::WriteBackChange>& out);
   void collect_every(Vector<sim::WriteBackChange>& out);
   void collect_changed(Vector<sim::WriteBackChange>& out);
+  // One watched entity's writable fields against its shadow.
+  void compare(const Id128& id, const Watch& watch, flecs::entity_t entity,
+               Vector<sim::WriteBackChange>& out);
+  // A field that differs from the shadow: reported, and its bytes the new baseline.
+  void report(const Id128& id, u32 resolved, u32 row, const u8* component, u32 offset, u8* shadow,
+              Vector<sim::WriteBackChange>& out);
+  const Reported* find_reported(const Id128& record, u32 row);
+  bool baseline_was(const Reported& reported, const JsonValue& value) const;
+  void restore(const Reported& reported);
   void make_query(u32 resolved);
   void snapshot(const Id128& id, u32 resolved, flecs::entity_t entity);
   void release_watch(const Id128& id);
@@ -184,6 +212,13 @@ class RecordMaterializer {
   Vector<ecs_id_t> ids_;              // scratch: the archetype of an entity being created
   Vector<flecs::entity_t> children_;  // scratch: children to unlink
   Vector<const u8*> columns_;         // scratch: a changed table's writable columns
+  // What the last collect reported and the shadow bytes it replaced; in (record, row) order once
+  // something has been looked up in it. `again_`: the records with a row put back since, which the
+  // next collect compares whatever touched their tables, the tracking having counted those writes.
+  Vector<Reported> reported_;
+  Vector<u8> before_;
+  Vector<Id128> again_;
+  bool reported_sorted_ = false;
   RecordStats stats_;
 };
 

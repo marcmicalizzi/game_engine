@@ -359,8 +359,8 @@ class NpcSystem {
     // from this has been edited since.
     RoutineOverride said;
     bool unwritten = false;
-    // The document refused a write-back that held it, so the entity store, which compares with what
-    // it last reported, will not say it again: this capability does, held or not.
+    // The document refused a write-back that held it: this capability says it again, whole, held or
+    // not, where the entity store says again only the fields that differ, and only of one held.
     bool refused = false;
     // Found by `look_overrides`, for the flush it begins and no longer. `edited`: the record's
     // differs from `said`, so the entity store, which compares with the record as last read, would

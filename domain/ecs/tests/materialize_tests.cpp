@@ -490,3 +490,254 @@ TEST_CASE("ecs far: world positions materialize and write back exactly far from 
     CHECK(survey[2].as_float() == (sites[i].survey_km.z * 1000.0 + 1.0) / 1000.0);
   }
 }
+
+namespace {
+
+// The market with a driver that writes back into it, and an author. The cases below make every pass
+// and every flush themselves, to put an edit between two.
+struct EditedMarket {
+  doc::Document d = market();
+  Rig rig;
+  DocumentSink sink;
+  bool refuse = false;
+
+  explicit EditedMarket(WritebackScan scan) : rig(config(scan)) {
+    sink.document = &d;
+    rig.driver.set_writeback_sink(sim::WriteBackSink{this, &EditedMarket::commit});
+    pass();
+    REQUIRE(rig.records.watched() == 2);
+  }
+  static RecordMaterializerConfig config(WritebackScan scan) {
+    RecordMaterializerConfig c;
+    c.scan = scan;
+    return c;
+  }
+  static bool commit(void* context, const sim::WriteBackBatch& batch) {
+    auto* self = static_cast<EditedMarket*>(context);
+    return !self->refuse && DocumentSink::commit(&self->sink, batch);
+  }
+  void pass() { rig.driver.materialize(d); }
+  u32 flush() { return rig.driver.flush_writeback(SimTick{1}, GameTime{0}); }
+  // The world moves a stall along x and pays it, as a tracked writer does.
+  void work(u64 n, f32 x, i64 wealth) {
+    const flecs::entity e = rig.entity(n);
+    demo::Standing& s = e.get_mut<demo::Standing>();
+    s.position.x = x;
+    s.wealth = wealth;
+    e.modified<demo::Standing>();
+  }
+  void author(u64 n, const char* property, JsonValue value) {
+    REQUIRE(d.apply(doc::cmd_set(rid(n), property, std::move(value)), nullptr, nullptr));
+  }
+  // What the document has: -1 where it has nothing.
+  f64 written_x(u64 n) const {
+    const JsonValue* v = d.property(rid(n), "position");
+    return v != nullptr ? (*v)[0].as_float() : -1.0;
+  }
+  i64 written_wealth(u64 n) const {
+    const JsonValue* v = d.property(rid(n), "wealth");
+    return v != nullptr ? v->as_int() : -1;
+  }
+  f32 held_x(u64 n) {
+    const flecs::entity e = rig.entity(n);
+    return e.get<demo::Standing>().position.x;
+  }
+};
+
+}  // namespace
+
+// Roadmap S142 (ecs.md, "An edit the world has not read"): by the comparison every `@writeback` row
+// carries, whichever scan found the change.
+TEST_CASE("ecs: an author's edit between a pass and its flush stands until the world reads it") {
+  for (const WritebackScan scan : {WritebackScan::Changed, WritebackScan::Every}) {
+    const bool every = scan == WritebackScan::Every;
+    CAPTURE(every);
+    EditedMarket m(scan);
+    // The world moves and pays both stalls. The author moves one and renames the other: the rename
+    // holds back nothing, and the move only itself.
+    m.work(10, 102.0f, 105);
+    m.work(20, 6.0f, 105);
+    m.author(10, "position", vec3(50, 0, 0));
+    m.author(20, "name", JsonValue("the baker's"));
+    CHECK(m.flush() == 3);
+    CHECK(m.written_x(10) == 50.0);
+    CHECK(m.written_wealth(10) == 105);
+    CHECK(m.written_x(20) == 6.0);
+    CHECK(m.written_wealth(20) == 105);
+
+    // It stands at every flush until the world reads it, whether the world moves on or not, and no
+    // flush reads it into the world.
+    CHECK(m.flush() == 0);
+    m.work(10, 103.0f, 110);
+    CHECK(m.flush() == 1);
+    CHECK(m.written_x(10) == 50.0);
+    CHECK(m.written_wealth(10) == 110);
+    CHECK(m.held_x(10) == 103.0f);
+
+    // The next pass brings it in, and the world goes on from there.
+    m.pass();
+    CHECK(m.held_x(10) == 50.0f);
+    CHECK(m.flush() == 0);
+    m.work(10, 51.0f, 115);
+    CHECK(m.flush() == 2);
+    CHECK(m.written_x(10) == 51.0);
+    CHECK(m.written_wealth(10) == 115);
+  }
+}
+
+TEST_CASE("ecs: an author who puts a property back has not edited it") {
+  for (const WritebackScan scan : {WritebackScan::Changed, WritebackScan::Every}) {
+    const bool every = scan == WritebackScan::Every;
+    CAPTURE(every);
+    EditedMarket m(scan);
+    m.work(10, 102.0f, 100);
+    m.author(10, "position", vec3(50, 0, 0));
+    CHECK(m.flush() == 0);
+    CHECK(m.written_x(10) == 50.0);
+    // Back to what the world read: the world's own is written after all, though nothing has touched
+    // the stall since the flush that left it.
+    m.author(10, "position", vec3(101, 0, 0));
+    CHECK(m.flush() == 1);
+    CHECK(m.written_x(10) == 102.0);
+  }
+}
+
+TEST_CASE("ecs: a refused flush is said again, and is no edit of the author's") {
+  for (const WritebackScan scan : {WritebackScan::Changed, WritebackScan::Every}) {
+    const bool every = scan == WritebackScan::Every;
+    CAPTURE(every);
+    EditedMarket m(scan);
+    m.refuse = true;
+    m.work(10, 102.0f, 105);
+    CHECK(m.flush() == 0);
+    REQUIRE(m.rig.driver.stats().writeback_refused == 1);
+    CHECK(m.written_x(10) == 101.0);
+    // The document still has where the stall was, which is what the world last read. A rename makes
+    // the record one that was edited, and the refused position is written all the same, though
+    // nothing has touched the stall since.
+    m.refuse = false;
+    m.author(10, "name", JsonValue("the fishmonger's"));
+    CHECK(m.flush() == 2);
+    CHECK(m.written_x(10) == 102.0);
+    CHECK(m.written_wealth(10) == 105);
+    CHECK(m.flush() == 0);
+
+    // Edited after a refusal, or before it, the author's stands.
+    for (const bool before : {false, true}) {
+      CAPTURE(before);
+      m.pass();
+      const f64 put = before ? 70.0 : 60.0;
+      const f32 x = m.held_x(10);
+      const i64 wealth = m.written_wealth(10) + 5;
+      m.refuse = true;
+      m.work(10, x + 1.0f, wealth);
+      if (before) m.author(10, "position", vec3(put, 0, 0));
+      CHECK(m.flush() == 0);
+      m.refuse = false;
+      if (!before) m.author(10, "position", vec3(put, 0, 0));
+      CHECK(m.flush() == 1);
+      CHECK(m.written_x(10) == put);
+      CHECK(m.written_wealth(10) == wealth);
+      m.pass();
+      CHECK(m.held_x(10) == static_cast<f32>(put));
+    }
+  }
+}
+
+TEST_CASE("ecs: a value that does not convert back to the same bytes is not taken for an edit") {
+  // What the world wrote: a survey held in metres and recorded in kilometres. Between 1000 and
+  // 1024 m about half of all doubles do not come back from the division as they were.
+  doc::Document d;
+  d.add_layer("base", doc::LayerRole::Base);
+  constexpr u32 k_posts = 32;
+  for (u64 i = 0; i < k_posts; ++i) {
+    JsonValue p = JsonValue::object();
+    p.set("survey", vec3(0.5, 0, 0));
+    create(d, 100 + i, "engine.ecs.demo.Post", 0, std::move(p));
+  }
+  // What the world read: a double no f32 is, on a row that does not convert.
+  create(d, 10, k_stall, 0, stall(0.1, "fish"));
+  Rig rig;
+  DocumentSink sink;
+  sink.document = &d;
+  rig.driver.set_writeback_sink(sim::WriteBackSink{&sink, &DocumentSink::commit});
+  rig.driver.materialize(d);
+  const auto survey_at = [&rig](u64 i, f64 x) {
+    const flecs::entity e = rig.entity(100 + i);
+    e.get_mut<demo::Beacon>().survey.x = x;
+    e.modified<demo::Beacon>();
+  };
+  u32 lossy = 0;
+  for (u64 i = 0; i < k_posts; ++i) {
+    const f64 x = 1000.1 + 0.7 * static_cast<f64>(i);
+    lossy += (x / 1000.0) * 1000.0 != x ? 1u : 0u;
+    survey_at(i, x);
+  }
+  REQUIRE(lossy > 0);
+  CHECK(rig.driver.flush_writeback(SimTick{1}, GameTime{0}) == k_posts);
+
+  // Renamed, every record is one somebody edited; no survey and no position is.
+  for (u64 i = 0; i < k_posts; ++i) {
+    REQUIRE(d.apply(doc::cmd_set(rid(100 + i), "name", JsonValue("post")), nullptr, nullptr));
+    survey_at(i, 2000.0);
+  }
+  REQUIRE(d.apply(doc::cmd_set(rid(10), "name", JsonValue("stall")), nullptr, nullptr));
+  const flecs::entity e = rig.entity(10);
+  REQUIRE(static_cast<f64>(e.get<demo::Standing>().position.x) != 0.1);
+  e.get_mut<demo::Standing>().position.x = 7.0f;
+  e.modified<demo::Standing>();
+  CHECK(rig.driver.flush_writeback(SimTick{2}, GameTime{0}) == k_posts + 1);
+  CHECK((*d.property(rid(10), "position"))[0].as_float() == 7.0);
+  for (u64 i = 0; i < k_posts; ++i) {
+    CAPTURE(i);
+    CHECK((*d.property(rid(100 + i), "survey"))[0].as_float() == 2.0);
+  }
+}
+
+TEST_CASE("ecs: with nobody editing, a flush writes what a target that is not asked would have") {
+  // The same twelve ticks with the target as it is and with the two questions taken out of it,
+  // which is the flush as it was before roadmap S142: the same transactions, value for value.
+  doc::Document documents[2];
+  for (u32 side = 0; side < 2; ++side) {
+    doc::Document& d = documents[side];
+    d = two_tables();
+    Rig rig;
+    sim::MaterializeTarget target = rig.records.target();
+    REQUIRE(target.knew != nullptr);
+    REQUIRE(target.put_back != nullptr);
+    if (side == 1) {
+      target.knew = nullptr;
+      target.put_back = nullptr;
+    }
+    rig.driver.set_target(target);
+    DocumentSink sink;
+    sink.document = &d;
+    rig.driver.set_writeback_sink(sim::WriteBackSink{&sink, &DocumentSink::commit});
+    rig.driver.materialize(d);
+    for (u32 t = 1; t <= 12; ++t) {
+      for (const u64 n : {10u, 11u, 12u, 20u, 21u, 22u}) {
+        if ((n + t) % 3 == 0) continue;
+        const flecs::entity e = rig.entity(n);
+        e.get_mut<demo::Standing>().position.x += 0.1f;
+        if (t % 2 == 0) e.get_mut<demo::Standing>().wealth += 3;
+        e.modified<demo::Standing>();
+      }
+      rig.driver.flush_writeback(SimTick{t}, GameTime{0});
+      if (t % 4 == 0) rig.driver.materialize(d);
+    }
+    REQUIRE(sink.commits == 12);
+  }
+  REQUIRE(documents[0].journal().size() == documents[1].journal().size());
+  for (u32 i = 0; i < documents[0].journal().size(); ++i) {
+    CAPTURE(i);
+    const doc::Patch& a = documents[0].journal()[i];
+    const doc::Patch& b = documents[1].journal()[i];
+    CHECK(a.attribution.rationale == b.attribution.rationale);
+    REQUIRE(a.forward.size() == b.forward.size());
+    for (u32 k = 0; k < a.forward.size(); ++k) {
+      CHECK(a.forward[k].id == b.forward[k].id);
+      CHECK(a.forward[k].name == b.forward[k].name);
+      CHECK(a.forward[k].value == b.forward[k].value);
+    }
+  }
+}
