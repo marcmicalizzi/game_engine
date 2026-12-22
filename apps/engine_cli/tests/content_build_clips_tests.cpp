@@ -52,6 +52,21 @@ Run build_all(const std::string& manifest, bool merge_stderr = false) {
   return run({test::app_path(ENGINE_CONTENT_PATH), "build-all", manifest}, merge_stderr);
 }
 
+// The JSON objects a run printed, a line each.
+std::vector<JsonValue> json_lines(const std::string& out) {
+  std::vector<JsonValue> lines;
+  usize begin = 0;
+  while (begin < out.size()) {
+    usize end = out.find('\n', begin);
+    if (end == std::string::npos) end = out.size();
+    JsonValue value;
+    if (parse_json(std::string_view(out).substr(begin, end - begin), value).ok && value.is_object())
+      lines.push_back(std::move(value));
+    begin = end + 1;
+  }
+  return lines;
+}
+
 // `content.build` with `params` against one engine-host under `roots`, each a `--root` spec: the
 // whole response, a result or an error.
 JsonValue content_build(const std::vector<std::string>& roots, const std::string& params) {
@@ -232,21 +247,6 @@ bool is_true(const JsonValue& o, std::string_view key) {
   bool out = false;
   const JsonValue* v = o.find(key);
   return v != nullptr && v->get_bool(out) && out;
-}
-
-// The JSON objects a run printed, a line each.
-std::vector<JsonValue> json_lines(const std::string& out) {
-  std::vector<JsonValue> lines;
-  usize begin = 0;
-  while (begin < out.size()) {
-    usize end = out.find('\n', begin);
-    if (end == std::string::npos) end = out.size();
-    JsonValue value;
-    if (parse_json(std::string_view(out).substr(begin, end - begin), value).ok && value.is_object())
-      lines.push_back(std::move(value));
-    begin = end + 1;
-  }
-  return lines;
 }
 
 constexpr i64 k_not_found = 1003;  // the roots' one answer, for a refused path and a missing one
@@ -534,6 +534,7 @@ TEST_CASE("content build clips: without audio both hosts build the meshes and sa
   const Run lines = build_all(manifest);
   CHECK_MESSAGE(lines.exit_code == 0, lines.out);
   CHECK_MESSAGE(lines.out.find("derived.step_not_built") == std::string::npos, lines.out);
+  CHECK_MESSAGE(json_lines(lines.out).size() == 2, lines.out);  // the mesh and the summary
 
   // Clips alone leave nothing to build: both refuse, and say which array has no step here.
   const std::string alone = tmp.file("clips.json");
