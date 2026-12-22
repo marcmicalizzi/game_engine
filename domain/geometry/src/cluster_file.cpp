@@ -45,9 +45,8 @@ u32 leaf_lean_code(f32 chi) noexcept {
 }
 
 namespace {
-// The lowest of the lean's four bits in the alpha word (G316). Owed: the name below is defined
-// nowhere, so nothing compiles until the bits this row is given are written in its place.
-constexpr u32 k_lean_shift = G316_ALPHA_BITS_OWED;
+// The lowest of the lean's four bits in the alpha word (G316): 12 to 15.
+constexpr u32 k_lean_shift = 12u;
 constexpr u32 k_lean_mask = 15u << k_lean_shift;
 static_assert((k_lean_mask >> k_lean_shift) == 15u && (k_lean_mask & 0xFFFF0FF7u) == 0u,
               "the lean's bits are the mode's, the two-sided one, the foliage's or the cutoff's");
