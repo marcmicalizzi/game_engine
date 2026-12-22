@@ -129,7 +129,7 @@ ConstraintId& World::Impl::next_link(ConstraintId id, BodyId body) noexcept {
 void World::Impl::link_constraint(BodyId body, ConstraintId id) noexcept {
   // Kept in handle order rather than prepended: a slot is reused, so the order things were made in
   // is not the order of their handles, and a body's destruction promises the second.
-  ConstraintId* link = &body_entry(body)->constraints;
+  ConstraintId* link = &constraints_of_body[body.handle.index];
   while (!link->is_null() && *link < id)
     link = &next_link(*link, body);
   next_link(id, body) = *link;
@@ -137,7 +137,7 @@ void World::Impl::link_constraint(BodyId body, ConstraintId id) noexcept {
 }
 
 void World::Impl::unlink_constraint(BodyId body, ConstraintId id) noexcept {
-  ConstraintId* link = &body_entry(body)->constraints;
+  ConstraintId* link = &constraints_of_body[body.handle.index];
   while (!link->is_null() && *link != id)
     link = &next_link(*link, body);
   if (!link->is_null()) *link = next_link(id, body);
@@ -156,7 +156,7 @@ void World::Impl::wake_ends(ConstraintId id) {
   wake(entry->b);
 }
 
-Status World::Impl::check_ends(const ConstraintEnds& ends, HeldPoints& out) const {
+Status World::Impl::check_ends(const ConstraintEnds& ends, HeldPoints& out) {
   const BodyEntry* a = body_entry(ends.a);
   if (a == nullptr) return Status::NotFound;
   if (!all_finite(ends.anchor_a)) return Status::InvalidArgument;
@@ -179,7 +179,11 @@ Status World::Impl::check_ends(const ConstraintEnds& ends, HeldPoints& out) cons
   }
   // Two bodies neither of which a constraint can move.
   if (!dynamic) return Status::Unsupported;
-  if (constraints.size() >= options.max_constraints) return Status::LimitReached;
+  // The one place a constraint is refused for want of room, so the count is every such refusal.
+  if (constraints.size() >= options.max_constraints) {
+    ++constraints_refused;
+    return Status::LimitReached;
+  }
   return Status::Ok;
 }
 
@@ -241,10 +245,10 @@ bool World::Impl::remove_constraint(ConstraintId id) {
 }
 
 void World::Impl::remove_constraints_of(BodyId body) {
-  const BodyEntry* entry = body_entry(body);
-  if (entry == nullptr) return;
-  while (!entry->constraints.is_null())
-    remove_constraint(entry->constraints);
+  if (!bodies.contains(body.handle)) return;
+  // Each removal moves the head on to the next; a null head names no constraint and ends it.
+  while (remove_constraint(constraints_of_body[body.handle.index])) {
+  }
 }
 
 void World::Impl::remove_all_constraints() noexcept {

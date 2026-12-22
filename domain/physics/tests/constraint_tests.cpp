@@ -16,6 +16,7 @@
 #include <doctest/doctest.h>
 
 #include <cmath>
+#include <span>
 
 using namespace engine;
 using namespace engine::physics;
@@ -391,27 +392,114 @@ TEST_CASE("physics: a welded pair moves as one body") {
   REQUIRE(world.set_body_velocities(a, drift + cross(spin, -arm), spin));
   REQUIRE(world.set_body_velocities(b, drift + cross(spin, arm), spin));
 
+  // A second pair, one of it spinning about the line between the two and the other still. That line
+  // is through both centres and the weld, so nothing moves off it: only a joint that locks rotation
+  // sees this at all. Equal boxes share the spin, half each; free of each other in rotation, they
+  // would turn 2 rad apart every second.
+  const BodyId c = add_free_body(world, shape, WorldPos{-0.5, 8.0, 0.0});
+  const BodyId d = add_free_body(world, shape, WorldPos{0.5, 8.0, 0.0});
+  desc.ends.a = c;
+  desc.ends.b = d;
+  ConstraintId lock;
+  REQUIRE(world.create_constraint(desc, lock) == Status::Ok);
+  REQUIRE(world.set_body_velocities(c, Vec3::zero(), Vec3(2.0f, 0.0f, 0.0f)));
+
   // Both ends stray outwards at once, so the two errors add.
   const f64 allowed = k_settled * 2.0 * step_error(0.5, static_cast<f64>(k_spin), dt) + 1.0e-6;
   f64 worst = 0.0;
   f32 worst_turn = 0.0f;
+  f32 worst_twist = 0.0f;
+  // The sine of half the turn from one body to the other.
+  const auto turn_between = [&](BodyId from, BodyId to) {
+    BodyTransform at_from;
+    BodyTransform at_to;
+    REQUIRE(world.body_transform(from, at_from));
+    REQUIRE(world.body_transform(to, at_to));
+    const Quat turn = conjugate(at_from.rotation) * at_to.rotation;
+    return length(Vec3(turn.x, turn.y, turn.z));
+  };
   for (u32 i = 0; i < 300; ++i) {
     REQUIRE(world.step() == Status::Ok);
     const DVec3 gap =
         point_of(world, a, desc.ends.anchor_a) - point_of(world, b, desc.ends.anchor_b);
     const f64 apart = length(gap);
     worst = apart > worst ? apart : worst;
-    BodyTransform ta;
-    BodyTransform tb;
-    REQUIRE(world.body_transform(a, ta));
-    REQUIRE(world.body_transform(b, tb));
-    const Quat turn = conjugate(ta.rotation) * tb.rotation;
-    worst_turn = std::fmax(worst_turn, length(Vec3(turn.x, turn.y, turn.z)));
+    worst_turn = std::fmax(worst_turn, turn_between(a, b));
+    worst_twist = std::fmax(worst_twist, turn_between(c, d));
   }
-  INFO("worst gap " << worst << " m of " << allowed << ", worst turn " << worst_turn);
+  MESSAGE("worst gap " << worst * 1000.0 << " mm of " << allowed * 1000.0 << ", worst turn "
+                       << worst_turn << ", worst twist " << worst_twist);
   CHECK(worst <= allowed);
   // The pull is along the line between the centres and turns neither.
   CHECK(worst_turn <= 1.0e-4f);
+  CHECK(worst_twist <= 1.0e-4f);
+  Vec3 spin_c;
+  Vec3 spin_d;
+  REQUIRE(world.body_angular_velocity(c, spin_c));
+  REQUIRE(world.body_angular_velocity(d, spin_d));
+  CHECK(std::abs(spin_c.x - 1.0f) <= 1.0e-4f);
+  CHECK(std::abs(spin_d.x - 1.0f) <= 1.0e-4f);
+}
+
+// Every other body here is a box or a ball with its centre of mass at its own origin, where an
+// anchor given from the one and an anchor given from the other are the same number. This one is two
+// equal boxes at x = 0 and x = 2 of its frame, so its centre of mass is midway, at x = 1: an anchor
+// at the frame's origin is one metre from it, and a joint that took the anchor from the centre of
+// mass would hold the point at x = 1 instead and leave the origin a metre from where it belongs.
+TEST_CASE("physics: an anchor is held on a body whose centre of mass is not its origin") {
+  World world;
+  REQUIRE(world.init(floating_options()) == Status::Ok);
+  const f64 dt = static_cast<f64>(world.step_seconds());
+  const ShapeId box = add_box_shape(world, Vec3(0.2f, 0.2f, 0.2f));
+  CompoundChild ends[2];
+  ends[0].shape = box;
+  ends[1].shape = box;
+  ends[1].transform.position = Vec3(2.0f, 0.0f, 0.0f);
+  ShapeId bar_shape;
+  REQUIRE(world.create_compound(std::span<const CompoundChild>(ends, 2), bar_shape) == Status::Ok);
+
+  // As a constraint's `a`: hinged to the world at its own origin and turning a radian a second
+  // about it, so its centre moves at w x r = (0, 1, 0).
+  const WorldPos pivot{0.0, 2.0, 0.0};
+  const BodyId turning = add_free_body(world, bar_shape, pivot);
+  HingeConstraintDesc pin;
+  pin.ends.a = turning;
+  pin.ends.world_anchor = pivot;
+  pin.axis_a = Vec3::unit_z();
+  pin.axis_b = Vec3::unit_z();
+  ConstraintId hinge;
+  REQUIRE(world.create_constraint(pin, hinge) == Status::Ok);
+  REQUIRE(world.set_body_velocities(turning, Vec3(0.0f, 1.0f, 0.0f), Vec3(0.0f, 0.0f, 1.0f)));
+
+  // As a constraint's `b`: a box welded a metre along z from the bar's own origin, both at rest.
+  const WorldPos still{10.0, 2.0, 0.0};
+  const BodyId resting = add_free_body(world, bar_shape, still);
+  const BodyId block = add_free_body(world, box, still + DVec3{0.0, 0.0, 1.0});
+  FixedConstraintDesc weld_desc;
+  weld_desc.ends.a = block;
+  weld_desc.ends.b = resting;
+  weld_desc.ends.anchor_a = Vec3(0.0f, 0.0f, -1.0f);
+  ConstraintId weld;
+  REQUIRE(world.create_constraint(weld_desc, weld) == Status::Ok);
+
+  f64 worst_turning = 0.0;
+  f64 worst_resting = 0.0;
+  for (u32 i = 0; i < 120; ++i) {
+    REQUIRE(world.step() == Status::Ok);
+    const f64 off = length(point_of(world, turning, Vec3::zero()) - pivot);
+    const f64 gap = length(point_of(world, block, weld_desc.ends.anchor_a) -
+                           point_of(world, resting, Vec3::zero()));
+    worst_turning = off > worst_turning ? off : worst_turning;
+    worst_resting = gap > worst_resting ? gap : worst_resting;
+  }
+  // The arm is the metre from the centre of mass to the pivot: 1.78 * 1 * (1/60)^2 / 2 = 0.25 mm.
+  // Twice that is allowed, since the mistake this looks for is a metre and not a fraction of it.
+  const f64 allowed = 2.0 * k_settled * step_error(1.0, 1.0, dt);
+  MESSAGE("worst slop " << worst_turning * 1000.0 << " mm of " << allowed * 1000.0
+                        << ", at rest " << worst_resting * 1000.0 << " mm");
+  CHECK(worst_turning <= allowed);
+  // Made where it holds and pushed by nothing, the other pair has only rounding to show.
+  CHECK(worst_resting <= 1.0e-5);
 }
 
 TEST_CASE("physics: destroying a body destroys its constraints and no others") {
@@ -474,6 +562,57 @@ TEST_CASE("physics: destroying a body destroys its constraints and no others") {
   // to the world in it is every other case's end.
 }
 
+// A body's list is found by its slot, and a slot is used again.
+TEST_CASE("physics: a body in a destroyed one's slot starts with no constraints") {
+  World world;
+  REQUIRE(world.init(floating_options()) == Status::Ok);
+  const ShapeId shape = add_box_shape(world, Vec3(0.2f, 0.2f, 0.2f));
+  const BodyId kept = add_free_body(world, shape, WorldPos{0.0, 2.0, 0.0});
+  const BodyId first = add_free_body(world, shape, WorldPos{2.0, 2.0, 0.0});
+  FixedConstraintDesc held;
+  held.ends.a = kept;
+  held.ends.world_anchor = WorldPos{0.0, 2.0, 0.0};
+  ConstraintId kept_weld;
+  REQUIRE(world.create_constraint(held, kept_weld) == Status::Ok);
+  DistanceConstraintDesc rope;
+  rope.ends.a = first;
+  rope.ends.b = kept;
+  rope.max_distance = 3.0f;
+  ConstraintId first_rope;
+  REQUIRE(world.create_constraint(rope, first_rope) == Status::Ok);
+  REQUIRE(world.destroy_body(first));
+  CHECK_FALSE(world.contains(first_rope));
+  CHECK(world.constraint_count() == 1);
+
+  // The new body has no constraint, so destroying it destroys none: not the two that are alive, one
+  // of them in the slot the rope had.
+  const BodyId second = add_free_body(world, shape, WorldPos{2.0, 2.0, 0.0});
+  REQUIRE(second.handle.index == first.handle.index);
+  REQUIRE(second != first);
+  rope.ends.a = kept;
+  rope.ends.b = BodyId{};
+  rope.ends.world_anchor = WorldPos{0.0, 4.0, 0.0};
+  ConstraintId kept_rope;
+  REQUIRE(world.create_constraint(rope, kept_rope) == Status::Ok);
+  REQUIRE(world.destroy_body(second));
+  CHECK(world.constraint_count() == 2);
+  CHECK(world.contains(kept_weld));
+  CHECK(world.contains(kept_rope));
+
+  // And one that is given a constraint in that slot has it destroyed with it, alone. A stale id
+  // left at the head of the slot's list would be walked through here.
+  const BodyId third = add_free_body(world, shape, WorldPos{2.0, 2.0, 0.0});
+  REQUIRE(third.handle.index == first.handle.index);
+  rope.ends.a = third;
+  rope.ends.world_anchor = WorldPos{2.0, 4.0, 0.0};
+  ConstraintId third_rope;
+  REQUIRE(world.create_constraint(rope, third_rope) == Status::Ok);
+  REQUIRE(world.destroy_body(third));
+  CHECK_FALSE(world.contains(third_rope));
+  CHECK(world.constraint_count() == 2);
+  step_n(world, 5);
+}
+
 TEST_CASE("physics: letting go of a sleeping body wakes it") {
   World world;
   REQUIRE(world.init(small_world_options()) == Status::Ok);
@@ -510,14 +649,19 @@ TEST_CASE("physics: a full constraint table refuses one more and the world goes 
   REQUIRE(world.init(options) == Status::Ok);
   const ShapeId shape = add_box_shape(world, Vec3(0.2f, 0.2f, 0.2f));
   ConstraintId ids[3];
+  BodyId bodies[3];
+  WorldPos anchors[3];
   Status results[3] = {};
   for (u32 i = 0; i < 3; ++i) {
-    const WorldPos anchor{2.0 * static_cast<f64>(i), 5.0, 0.0};
-    const BodyId body = add_free_body(world, shape, anchor + DVec3{0.5, 0.0, 0.0});
+    anchors[i] = WorldPos{2.0 * static_cast<f64>(i), 5.0, 0.0};
+    bodies[i] = add_free_body(world, shape, anchors[i] + DVec3{0.5, 0.0, 0.0});
     HingeConstraintDesc desc;
-    desc.ends.a = body;
-    desc.ends.anchor_a = Vec3(-0.5f, 0.0f, 0.0f);
-    desc.ends.world_anchor = anchor;
+    desc.ends.a = bodies[i];
+    desc.ends.anchor_a = k_rod_end;
+    desc.ends.world_anchor = anchors[i];
+    desc.axis_a = Vec3::unit_z();
+    desc.axis_b = Vec3::unit_z();
+    CHECK(world.stats().constraints_refused == 0);
     results[i] = world.create_constraint(desc, ids[i]);
   }
   CHECK(results[0] == Status::Ok);
@@ -525,7 +669,22 @@ TEST_CASE("physics: a full constraint table refuses one more and the world goes 
   CHECK(results[2] == Status::LimitReached);
   CHECK(ids[2].is_null());
   CHECK(world.constraint_count() == 2);
-  step_n(world, 30);
+  // Told of whether or not the caller looks at the status.
+  CHECK(world.stats().constraints_refused == 1);
+  CHECK(world.stats().constraint_count == 2);
+
+  // The two that were taken still hold, and the third body falls: 1.2 m in half a second. A body
+  // let go level half a metre from its pivot swings no faster than a point there would, which is
+  // sqrt(2 g / r) at the bottom and one step's g / r ahead of it (`rod_slop_bound`).
+  const f64 dt = static_cast<f64>(world.step_seconds());
+  const f64 fastest = std::sqrt(2.0 * k_gravity / 0.5) + k_gravity / 0.5 * dt;
+  const f64 allowed = k_settled * step_error(0.5, fastest, dt);
+  for (u32 step = 0; step < 30; ++step) {
+    REQUIRE(world.step() == Status::Ok);
+    for (u32 i = 0; i < 2; ++i)
+      CHECK(length(point_of(world, bodies[i], k_rod_end) - anchors[i]) <= allowed);
+  }
+  CHECK(position_of(world, bodies[2]).y < 4.0f);
 
   // Room again, and it is used.
   REQUIRE(world.destroy_constraint(ids[0]));
@@ -534,6 +693,8 @@ TEST_CASE("physics: a full constraint table refuses one more and the world goes 
   weld.ends.a = late;
   weld.ends.world_anchor = WorldPos{8.0, 5.0, 0.0};
   CHECK(world.create_constraint(weld, ids[2]) == Status::Ok);
+  CHECK(world.stats().constraint_count == 2);
+  CHECK(world.stats().constraints_refused == 1);
   step_n(world, 5);
 }
 

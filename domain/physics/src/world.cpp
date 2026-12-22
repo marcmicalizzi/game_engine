@@ -267,6 +267,8 @@ WorldStats World::stats() const noexcept {
   out.soft_body_count = impl_->soft_bodies.size();
   out.debris_count = debris_count();
   out.shape_count = impl_->shapes.size();
+  out.constraint_count = impl_->constraints.size();
+  out.constraints_refused = impl_->constraints_refused;
   return out;
 }
 
@@ -371,6 +373,11 @@ Status World::create_body(const BodyDesc& desc, BodyId& out) {
   entry.sensor = desc.sensor;
   if (desc.sensor) ++impl_->sensor_count;
   const BodyId handle{impl_->bodies.insert(entry)};
+  // Grown with the table's slots, and never shrunk, as they are not.
+  if (impl_->constraints_of_body.size() < impl_->bodies.slot_count())
+    impl_->constraints_of_body.resize(impl_->bodies.slot_count());
+  ENGINE_ASSERT(impl_->constraints_of_body[handle.handle.index].is_null(),
+                "physics: a new body's slot still names a constraint");
   impl_->body_of_jph[id.GetIndex()] = handle;
   impl_->user_data_of_jph[id.GetIndex()] = desc.user_data;
   ++impl_->shapes.get(desc.shape.handle)->body_refs;
@@ -382,8 +389,8 @@ bool World::destroy_body(BodyId body) {
   if (impl_ == nullptr) return false;
   Impl::BodyEntry* entry = impl_->body_entry(body);
   if (entry == nullptr) return false;
-  // The joints hold pointers to the body, and must be gone before it is. `entry` stays good: this
-  // changes the body's list and no entry's place.
+  // The joints hold pointers to the body, and must be gone before it is; and its slot's list must
+  // be empty before the slot is another's. `entry` stays good: this touches no body's entry.
   impl_->remove_constraints_of(body);
   if (entry->sensor) --impl_->sensor_count;
   JPH::BodyInterface& bodies = impl_->system.GetBodyInterface();

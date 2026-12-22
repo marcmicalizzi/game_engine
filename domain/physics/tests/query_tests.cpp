@@ -609,6 +609,16 @@ TEST_CASE("physics: an overlap finds every body it touches, once, in the order o
     CHECK(hits[0].body == row[3]);
     CHECK(world.shape_count() == shapes);
 
+    // The compound asks too, and its place is its own origin's, not its centre of mass's. Its
+    // pieces stand at -4, -2 and 0 along z from there, so from z = 4 they are at 0, 2 and 4 and the
+    // first is on the fourth body. Placed by the centre of mass, at -2, they would be at 2, 4 and
+    // 6, the nearest a metre clear of it.
+    BodyTransform beside;
+    beside.position = place(Vec3(6.0f, 1.0f, 4.0f), site);
+    REQUIRE(world.overlap_shape(compound, beside, hits));
+    REQUIRE(hits.size() == 1);
+    CHECK(hits[0].body == row[3]);
+
     // Nothing there, no such shape, no radius: false, and the list is emptied each time.
     CHECK_FALSE(world.overlap_sphere(place(Vec3(2.0f, 9.0f, 0.0f), site), 0.5f, hits));
     CHECK(hits.empty());

@@ -196,6 +196,8 @@ TEST_CASE("physics: ten hinged pairs give bit-identical transforms with 1 and wi
   REQUIRE(one.size() == 20);
   REQUIRE(four.size() == 20);
   CHECK(std::memcmp(one.data(), four.data(), one.size() * sizeof(BodyTransform)) == 0);
+  // The worlds did split their work differently.
+  CHECK(four_stats.backend_jobs > one_stats.backend_jobs);
   // They came down, the highest from 4.6 m: a scene where nothing happens agrees with itself too.
   for (u32 i = 0; i < one.size(); ++i)
     CHECK(one[i].position.y < 2.0);
