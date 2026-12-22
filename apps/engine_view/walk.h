@@ -78,9 +78,8 @@ inline constexpr u32 k_walk_version = 4;
 // without one stays the bytes it always was. Never equal to a `k_walk_version`, past or to come,
 // and always above the one it stands beside: a change that moves that one changes a held walk too,
 // so it takes a new number for each, and the case in walk_tests.cpp fails where it took one.
-// **0 until its number is dealt** ("W200_VERSION_OWED" in walk_tests.cpp fails until then); 0 is
-// refused by every reader already out.
-inline constexpr u32 k_walk_version_held = 0;
+// 5 beside a `k_walk_version` of 4 (2026-12-22).
+inline constexpr u32 k_walk_version_held = 5;
 
 // The walker's numbers: the session header's `walk` block, read from the `view.walk.*` and
 // `walk.collision.*` tunables when a live session starts, so a replay walks with the recording's.

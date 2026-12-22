@@ -323,8 +323,9 @@ TEST_CASE("walk: a session header's walk block reads back, and another walk vers
 // the recording held. Red when a held block is written under the version every reader takes, or an
 // unheld one under any other, and when a block is read whose version and `hold_s` disagree.
 TEST_CASE("walk: a held walk's log is written under a version of its own") {
-  // W200_VERSION_OWED: walk.h's `k_walk_version_held` is 0 until its number is dealt.
-  CHECK_MESSAGE(view::k_walk_version_held > view::k_walk_version, "W200_VERSION_OWED");
+  // Above the version it stands beside, never equal to it (walk.h): a change that moves one and
+  // forgets the other fails here.
+  CHECK(view::k_walk_version_held > view::k_walk_version);
   view::SessionHeader held = walk_header();
   held.walk.hold_s = 0.5f;
   held.has_holds = true;
