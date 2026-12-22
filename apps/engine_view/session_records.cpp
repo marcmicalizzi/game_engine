@@ -203,11 +203,13 @@ void on_device_lost(void* context, const gfx::DeviceLost& lost) {
                     std::string("device: lost at ") + gfx::device_lost_at_name(lost.at),
                     "device_lost", block, write_vendor_dump, &vendor);
   // `_Exit` runs no exit handler, so the GPU lock a test's engine-view holds for its device was
-  // left behind for a lease, with a line of tests behind it (roadmap T387; gpu_lock.md, "Which
-  // ends let the lock go"). The device is lost and the next statement ends the process: nothing
-  // here uses the card again. The watchdog's exit above does not do this — it fires when a write
-  // hangs, and must not wait on anything — and a waiter learns of that end from the system. Does
-  // nothing unless ENGINE_GPU_LOCK_ALIVE=1.
+  // left behind for a lease, with a line of tests behind it (roadmap T387, T397; gpu_lock.md,
+  // "Which ends let the lock go"). The device is lost and the next statement ends the process:
+  // nothing here uses the card again. The device is not destroyed first: this runs inside the gfx
+  // call that met the loss, under everything that owns the device's objects. The watchdog's exit
+  // above does not do this — it fires when something hangs, and must not wait on anything — and
+  // covers this call too, should the hold's keeper not stop. Nothing outside a test's tree: the
+  // owner's sessions hold no lock.
   gpu_lock::release_for_exit();
   std::_Exit(platform::k_exit_device_lost);
 }
@@ -236,12 +238,13 @@ void on_crash(void* context, const platform::CrashInfo& info) {
   write_session_end(report, "crashed", platform::k_exit_crashed,
                     std::string("crashed: ") + info.what, "crashed", block, nullptr, nullptr,
                     frame_side);
-  // The GPU lock, last (roadmap T387; gpu_lock.md, "Which ends let the lock go"): the platform
-  // ends the process when this returns and no exit handler runs, so the lock was left for a
-  // lease. Only when the fault stopped the frame's thread — with that thread still drawing, the
-  // lock stays until the process is gone and a waiter learns of the end from the system. This is
-  // the hook's own thread, inside its deadline: an ordinary thread, which the call requires.
-  if (frame_side) gpu_lock::release_for_exit();
+  // The GPU lock, last (roadmap T387, T397; gpu_lock.md, "Which ends let the lock go"): the
+  // platform ends the process when this returns and no exit handler runs, so the lock was left for
+  // a lease. Only when the fault stopped the frame's thread — with that thread still drawing, the
+  // lock stays. The fault's form of the release and not the exit's: the faulting thread may have
+  // stopped with the hold's mutex or the heap's lock held, so this is one delete of a path
+  // prepared when the lock was taken, and waits on nothing.
+  if (frame_side) gpu_lock::release_after_fault();
   // Returns: the platform ends the process with platform::k_exit_crashed.
 }
 

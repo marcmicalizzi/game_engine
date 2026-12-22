@@ -326,8 +326,9 @@ std::string lock_body(std::string_view owner, std::string_view purpose, u64 pid,
 
 namespace {
 
-// A hold's path is here while it is armed, so SIGINT and SIGTERM can delete the file before the
-// process dies. Only what a signal handler may touch lives here — a fixed buffer and atomics.
+// A hold's path is here while it is armed, so SIGINT and SIGTERM, and a fault's hook
+// (release_after_fault), can delete the file before the process dies. Only what a signal handler
+// may touch lives here — a fixed buffer and atomics.
 char g_signal_path[1024] = {};
 std::atomic<i64> g_signal_expires{0};
 std::atomic<bool> g_signal_armed{false};
@@ -336,19 +337,26 @@ SignalHandler g_previous_int = SIG_DFL;
 SignalHandler g_previous_term = SIG_DFL;
 
 void release_on_signal(int sig) {
-  // Only while the lease has not run out: after that the file may already be somebody else's.
-  if (g_signal_armed.load() && static_cast<i64>(std::time(nullptr)) < g_signal_expires.load()) {
-#if ENGINE_PLATFORM_WINDOWS
-    (void)DeleteFileA(g_signal_path);
-#else
-    (void)::unlink(g_signal_path);
-#endif
-  }
+  delete_armed_lock();
   std::signal(sig, SIG_DFL);
   std::raise(sig);
 }
 
 }  // namespace
+
+void delete_armed_lock() noexcept {
+  if (!g_signal_armed.load()) return;
+  // Only while the lease has not run out: after that the file may already be somebody else's. And
+  // once: the expiry goes to zero with the delete, since what stands at the path from then on is
+  // the next holder's, and a signal may still reach this process before it ends.
+  const i64 expires = g_signal_expires.exchange(0);
+  if (static_cast<i64>(std::time(nullptr)) >= expires) return;
+#if ENGINE_PLATFORM_WINDOWS
+  (void)DeleteFileA(g_signal_path);
+#else
+  (void)::unlink(g_signal_path);
+#endif
+}
 
 void arm_signal_release(const std::string& path, i64 expires_unix_s) {
   if (path.size() >= sizeof(g_signal_path)) return;

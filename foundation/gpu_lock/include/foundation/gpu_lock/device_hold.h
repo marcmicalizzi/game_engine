@@ -151,16 +151,26 @@ struct HoldStatus {
 HoldStatus hold_status();
 
 // **A process about to end without running its exit handlers lets the lock go first** (roadmap
-// T387; gpu_lock.md, "Which ends let the lock go"). `std::_Exit`, and a fault's hook that the
-// platform follows with the end of the process, run no `atexit` handler, so the hold's own
-// release at exit never happens and the lock was left for a lease. A host calls this as the last
-// thing before such an end, from an ordinary thread and only when nothing of the process will use
-// the card again: it stops the keeper and deletes the lock if this process wrote it, exactly as
-// the release at exit does, and devices still open are counted out. It waits at most two seconds
-// for the hold's own mutex and gives up silently, so it cannot hold an exit; it must not be called
-// from a signal handler or an exception filter. Does nothing when the process holds nothing, and
-// nothing for a hold whose `alive` is off: that lock is left for its lease, as it always was.
+// T387, T397; gpu_lock.md, "Which ends let the lock go"). `std::_Exit`, and a fault's hook that
+// the platform follows with the end of the process, run no `atexit` handler, so the hold's own
+// release at exit never happens and the lock was left for a lease. Two calls, one for each end,
+// and neither depends on ENGINE_GPU_LOCK_ALIVE: a holder that lets go of its own lock judges
+// nobody. Each only when nothing of the process will use the card again, and each does nothing
+// when this process did not write the lock (a parent's hold is the parent's).
+//
+// Before a `std::_Exit` of a process that is otherwise whole (a lost device's), from an ordinary
+// thread: it stops the keeper and deletes the lock, exactly as the release at exit does, and
+// devices still open are counted out. It allocates, and waits at most two seconds for the hold's
+// own mutex, then gives up silently and leaves the lease; it joins the keeper, so the caller
+// keeps a watchdog of its own. Never from a signal handler or an exception filter.
 void release_for_exit() noexcept;
+
+// As the last act of a fault's hook, in a process whose heap and mutexes the faulting thread may
+// have left held: one delete of a path copied to a fixed buffer when the lock was taken, or nothing
+// when the lock names a mark, which the system lets go of itself. It takes no mutex, stops no
+// thread and tries once; a delete that fails, or a keeper in the middle of a refresh that puts the
+// file back, leaves the lock for its lease, which is what every fault left before.
+void release_after_fault() noexcept;
 
 // **A test's label against its devices** (roadmap T170; docs/ci/what-to-run.md, "Tests that open
 // no device"). CTest's label `gpu` puts a test in a GPU chain, behind every other GPU test of the

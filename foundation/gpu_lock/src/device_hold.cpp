@@ -57,9 +57,6 @@ struct ProcessHold {
   // This ask's try at making the mark failed (a file system that keeps no sharing modes): not made
   // again at every look of a wait that may last half an hour.
   bool mark_refused = false;
-  // The hold's `alive`, for release_for_exit to read without the mutex: with it off that call is
-  // nothing, and the lock is left for its lease as it always was.
-  std::atomic<bool> releases_for_exit{false};
 
   std::thread keeper;
   bool keeper_running = false;
@@ -71,6 +68,10 @@ ProcessHold& process_hold() {
   static ProcessHold* hold = new ProcessHold();  // engine-lint: allow-raw-new a leak on purpose
   return *hold;
 }
+
+// Whether the lock this process wrote names a mark: what release_after_fault asks, without the
+// hold's mutex and without process_hold(), whose first call allocates.
+std::atomic<bool> g_lock_names_mark{false};
 
 i64 wall_ms() { return time::wall_unix_ms(); }
 
@@ -152,6 +153,7 @@ detail::CreateResult try_take(ProcessHold& h, i64 now_s) {
   if (result != detail::CreateResult::Created) return result;
   h.mode = HoldMode::Taken;
   h.taken_ms = wall_ms();
+  g_lock_names_mark.store(h.mark.made());
   detail::arm_signal_release(h.path, h.expires_s);
   return result;
 }
@@ -213,6 +215,7 @@ void keeper_main() {
       // written next names none, so from here the lease alone speaks for this hold.
       if (h.mark.made() && !h.mark.still_held()) {
         h.mark.abandon();
+        g_lock_names_mark.store(false);
         say(h.config,
             "the mark this process kept open beside its GPU lock was closed by something "
             "else; the lock names none from here on, and its lease decides");
@@ -277,6 +280,7 @@ void end_hold(ProcessHold& h, std::unique_lock<std::mutex>& guard) {
   }
   if (h.mode == HoldMode::Taken) {
     detail::disarm_signal_release();
+    g_lock_names_mark.store(false);
     // The mark before the lock: its name is removed while this process still holds it, so a
     // waiter that read the lock a moment ago finds no mark and concludes nothing. Lock first, and
     // the same waiter could find the mark at its name with nobody holding it — a release read as
@@ -325,7 +329,6 @@ HoldMode establish(ProcessHold& h, const HoldConfig& config) {
   if (h.config.purpose.empty()) h.config.purpose = default_purpose();
   h.path = h.config.path.empty() ? default_path() : h.config.path;
   h.mark_refused = false;
-  h.releases_for_exit.store(h.config.alive);
   if (!h.exit_handler) {
     std::atexit(release_at_exit);
     h.exit_handler = true;
@@ -566,9 +569,15 @@ void DeviceHold::release() noexcept {
   end_hold(h, guard);
 }
 
-void release_for_exit() noexcept {
-  ProcessHold& h = process_hold();
-  if (h.releases_for_exit.load()) release_now(h);
+void release_for_exit() noexcept { release_now(process_hold()); }
+
+void release_after_fault() noexcept {
+  // A lock that names a mark is left to it: the system lets the mark go when the process has
+  // ended, and a lock deleted while its mark still stands would let a waiter that read the lock a
+  // moment before take this end for a death at a path somebody else may hold by then (end_hold's
+  // order). A waiter that judges no marks waits the lease out, as it does for every other death.
+  if (g_lock_names_mark.load()) return;
+  detail::delete_armed_lock();
 }
 
 bool detail::stray_close_of_the_holds_mark_for_test(bool past_the_protection) noexcept {
