@@ -64,8 +64,10 @@ ENGINE_BENCH_ARGS(bodies_tick_resting, "bodies.tick_resting", 100, 1000, 10000) 
   system.install(world, scheduler, phys);
   populate(world, system, count, 0.25);
   ecs::ScheduledTick tick(world, scheduler);
-  // Long enough for every box to settle and fall asleep.
-  for (u32 i = 0; i < 180; ++i)
+  // Long enough for every box to settle and fall asleep; a smoke run measures nothing, so it does
+  // not wait for them.
+  const u32 settle_ticks = bench::smoke_mode() ? 1 : 180;
+  for (u32 i = 0; i < settle_ticks; ++i)
     tick.step();
   while (state.keep_running()) {
     tick.step();
