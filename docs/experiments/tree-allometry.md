@@ -353,7 +353,9 @@ data hold most loosely, and nothing cited here says how a clear stem should be d
 
 **What a class's width can move in the picture**, by arithmetic, at the default step. The stand-in is
 asked for the middle of the rungs, so a tree is up to √1.587 = 1.26 times larger or smaller than it
-on each measure.
+on each measure of a metre or more. The lowest rung has no lower edge: it holds everything under a
+metre and is asked for at 1/√step, 0.79 m, or 0.89 m at a step of 1.26, so a finer step does not
+bring it closer. A crown clothed to the ground and 8 m high has its foot drawn 0.7 m up.
 
 - The star is stretched to the tree's own height and reach, so its outline's extents are right. What
   is painted inside is not: with a clear stem *c* and a crown *l* high on the stand-in, a tree at

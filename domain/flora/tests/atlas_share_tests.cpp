@@ -242,6 +242,35 @@ TEST_CASE("shared atlases: a shared star stands on the tree's own trunk, foot to
   }
 }
 
+TEST_CASE("shared atlases: the recipe's step is the one its atlases are baked at") {
+  // The step is in the container's key, so it has to be in the pictures too: one tree at two steps
+  // is put in the class each step says and draws another stand-in's star.
+  flora::FloraFile f = small_tree("maple", 1, 7.0f);
+  const f64 steps[2] = {f.atlas_class_step, 1.26};
+  flora::CrownClass of[2];
+  Vector<flora::SharedLevel> shared[2];
+  for (u32 k = 0; k < 2; ++k) {
+    CAPTURE(steps[k]);
+    f.atlas_class_step = steps[k];
+    Solved t;
+    solve(f, t);
+    of[k] = t.of;
+    flora::TreeReport report;
+    std::string error;
+    REQUIRE_MESSAGE(flora::share_atlases(f, flora::BakeLook{}, t.motion, t.mesh, t.levels,
+                                         shared[k], &report, error),
+                    error);
+    CHECK(report.crown_clear_class == t.of.clear);
+    CHECK(report.crown_length_class == t.of.length);
+    CHECK(report.crown_width_class == t.of.width);
+    // The case is about nothing if the guard keeps the star at either step.
+    REQUIRE(report.shared_levels > 0);
+    REQUIRE(shared[k].back().used);
+  }
+  CHECK_FALSE(of[0] == of[1]);
+  CHECK_FALSE(same_bytes(shared[0].back().atlas.colour, shared[1].back().atlas.colour));
+}
+
 TEST_CASE("shared atlases: a crown the class does not stand for keeps its own") {
   const flora::FloraFile f = small_tree("maple", 1, 7.0f);
   Solved t;
@@ -308,8 +337,8 @@ TEST_CASE("shared atlases: a recipe that does not ask builds and keys as it did"
       flora::build_flora_container(absent, {}, 0, data, nullptr, error, nullptr, &report), error);
   CHECK(report.shared_levels == 0);
   // The whole container, key and bytes, as it was before sharing existed: `cluster_file_hash` of
-  // this recipe's container and its source hash, both read from a build of the code before G230
-  // and written here. Zero until then, and the case fails.
+  // this recipe's container and its source hash, both read from a build of this same tree without
+  // G230 and written here. Zero until then, and the case fails.
   constexpr u64 G230_PIN_OWED_container = 0;
   constexpr u64 G230_PIN_OWED_source = 0;
   CHECK(geometry::cluster_file_hash(data) == G230_PIN_OWED_container);

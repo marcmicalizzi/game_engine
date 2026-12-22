@@ -69,7 +69,8 @@ struct CrownClass {
   bool operator==(const CrownClass&) const = default;
 };
 CrownClass crown_class(const CrownSize& size, f64 step);
-// The size at the class's middle: each rung's geometric mean.
+// The size at the class's middle: each rung's geometric mean, and for rung 0, which has no lower
+// edge, 1 / sqrt(step) m, as if it had one a step below.
 CrownSize crown_class_size(const CrownClass& of, f64 step);
 
 // The recipe of the tree whose bake stands for a class of `file`'s step: the species' reference
