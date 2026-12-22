@@ -47,7 +47,8 @@ struct DepositPile {
   i64 z_mm = 0;
   f64 apex_m = 0;     // the apex's world height: the foot's ground plus `height_m`
   f64 height_m = 0;   // the apex over the foot's ground
-  f64 face_m2 = 0;    // the face area routed to the foot (surface area, not plan area)
+  f64 face_m2 = 0;    // the face area routed to the foot (surface area, not plan area), each
+                      // sample's times its share of the supply where the layer has a climate (G193)
   f64 volume_m3 = 0;  // what it was asked to hold: `face_m2` times the supply
   f64 held_m3 = 0;    // what the part of the deposit it won holds
   f64 reach_m = 0;    // the farthest sample it covers, horizontally from the apex
@@ -115,8 +116,15 @@ struct DepositPlan {
 // (`scene_gen::Context::uncut()`), when it differs from `ground`. A sample sheds only where both
 // are steep, so a channel's cut bank or a bench's riser, a face an edit made, sheds nothing. Null:
 // the ground has no edits.
+// `site` (G193): what a layer with a `climate` reads each face sample's aspect through, the host's
+// (`scene_gen::Context::site`). Null: `Site::fallback()`. A layer with no climate never asks it.
 bool plan_deposits(const DepositLayer& layer, const scene_gen::Ground& ground, DepositPlan& out,
-                   std::string& error, const scene_gen::Ground* uncut = nullptr);
+                   std::string& error, const scene_gen::Ground* uncut = nullptr,
+                   const scene_gen::Site* site = nullptr);
+// The share of a layer's `supply_m` a face sheds where it stands (G193; rocks.md, "A supply read
+// from the site"), `climate.outside` to 1: from the sample's elevation and sunward tilt alone, so
+// it is a function of the world's point and never of the window it is planned in.
+f64 deposit_supply_share(const DepositClimate& climate, const scene_gen::SiteSample& at);
 // The plan's ground converges here (G143): the contour curvature over `scale_samples` samples,
 // per metre, positive in a hollow; zero on a face whose contours are straight.
 f64 deposit_convergence(const DepositPlan& plan, u32 i, u32 scale_samples);

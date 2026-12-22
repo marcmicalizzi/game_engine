@@ -36,7 +36,7 @@ engine_module_tests(NAME rocks NO_DEVICE
           tests/formation_tests.cpp tests/deposits_exclusion_tests.cpp
           tests/deposits_cone_tests.cpp tests/exposure_tests.cpp tests/ledges_tests.cpp
           tests/deposits_rest_tests.cpp tests/deposits_limit_tests.cpp
-          tests/deposits_far_tests.cpp)
+          tests/deposits_far_tests.cpp tests/deposits_site_tests.cpp)
 
 # The committed recipes in content/rocks/ are pinned by hash; the test finds them through
 # test_paths.h, by this path or in a test bundle.

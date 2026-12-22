@@ -1028,7 +1028,7 @@ the scheduler, or another capability, and it can be removed from the build the s
 | Registration point | This capability | Status |
 |---|---|---|
 | Capabilities it requires | none | this capability stands alone |
-| Component and event types | `domain/rocks/schemas/rocks.schema`: `RockType`, `RockShape`, `RockMaterial`, `Boulder`, `Outcrop`, `Scree`, `CliffPoint`, `Cliff`, `RockFile`, `DepositBlock`, `DepositPatch`, `DepositLithology`, `DepositLayer` | parameters, not components: a rock has no runtime state |
+| Component and event types | `domain/rocks/schemas/rocks.schema`: `RockType`, `RockShape`, `RockMaterial`, `Boulder`, `Outcrop`, `Scree`, `CliffPoint`, `Cliff`, `RockFile`, `DepositBlock`, `DepositPatch`, `DepositLithology`, `DepositClimate`, `DepositLayer` | parameters, not components: a rock has no runtime state |
 | Tick scheduler entry | none | the solver runs at content-build time and has no tick |
 | Render-graph passes | none | a rock is a cluster mesh like any other |
 | Content-build derived step | `engine-content rocks`, mesh generators `rock` and `deposit` (and through them `build`, `build-all`) | [the build](#the-build): keyed by the canonical parameters and `k_rocks_version` |
@@ -1311,8 +1311,40 @@ By setting: an alpine wall's Holocene, 3-4.2 m (Mohadjer et al. 2020's 0.27-0.38
 11 ka); a temperate wall since deglaciation, 4.3-7.8 m (Hinchliffe and Ballantyne); a wall in
 recent rockfall, Sanders' 7-18 mm a year for decades after the event. At 1.2 m a 10 m crag is
 buried 42% and a 100 m wall 15%; at the alpine 3.5 m, 59% and 25% (the talus' 20 m cap holds the
-latter at 20%). What sets it from the world (a layer's elevation, aspect and climate from
-`scene_gen::Site`, G144, and the age of the deglaciation) is not read yet; the field is the knob.
+latter at 20%). With a `climate` it is read from the site ([below](#a-supply-read-from-the-site));
+the age of the deglaciation is not read, and `supply_m` stays the knob for it.
+
+### A supply read from the site
+
+G193 (2026-12-22, written as text and not built; `DepositLayer` version 5, `DepositClimate`;
+[grounding](../experiments/rockfall-deposits.md#g193-a-supply-read-from-the-site-2026-12-22)). One
+`supply_m` over a kilometre and a half of relief lays the same talus under a crag in the meadow and
+under a summit wall. Frost breaks rock off a mountain's walls in a band of temperature (its numbers
+still owe their sources, on that page), so a layer may name a `climate`: **each face sample's share of `supply_m` is a
+function of the temperature of the wall where the sample stands**.
+
+| Step | Rule |
+|---|---|
+| The wall's mean annual temperature | `temperature_c` at the height `datum_m`, `lapse_c_per_km` colder a kilometre up, `aspect_c` warmer times the site's `sunward` tilt ([scene_gen](scene_gen.md#the-site)): a wall facing the reference sun is warmer than the air, one facing away colder |
+| Its share | 1 between `frost_min_c` and `frost_max_c`, falling by a smoothstep over `soft_c` past either end to `outside` |
+| The supply | the sample's face area times its share, wherever the area counted: what is routed to the foot, and what a rising pile buries |
+
+`supply_m` is then the retreat of a wall inside the band (3-4.2 m for an alpine Holocene), and
+`outside` the part of it a wall sheds with no frost to speak of. The share is a function of the
+world's point and of nothing of the plan's window. It reads the ground five metres either side of
+the sample, as every reader of the site does, so a boulder's face has no aspect of its own.
+`DepositPile::face_m2` is the weighted area. The shed blocks' density is not scaled: a face
+with no pile sheds none, and what stands round a smaller pile is the same rubble.
+
+**No `climate`, the default, asks the site nothing**: every sample's area counts whole through the
+same expression as before, and no patch's bytes or key move (`deposits: a layer with no climate lays
+what it laid, whatever the site`). The process's plan key covers the site's latitude and the heights
+its derivatives read when there is one, so two hosts at two latitudes never share a plan. A climate costs
+five ground reads a face sample in the plan and four a sample in the key, once a load.
+
+**What it does not do.** The band is a climate's mean and not a year's swing, so a maritime and a
+continental wall at one mean shed alike. Snow cover, water in the joints, permafrost thaw and the
+rock's own strength are not read (a formation's beds name their rock, not its rate).
 
 ### Cones that climb their gullies
 

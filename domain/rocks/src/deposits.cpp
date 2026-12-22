@@ -287,8 +287,23 @@ f64 deposit_convergence(const DepositPlan& p, u32 i, u32 k) {
   return (hxx * hz * hz - 2.0 * hxz * hx * hz + hzz * hx * hx) / (q * std::sqrt(q));
 }
 
+f64 deposit_supply_share(const DepositClimate& c, const scene_gen::SiteSample& at) {
+  // The wall's mean annual temperature: the air's at its height, and the sun's part, which is
+  // linear in the sunward tilt as the treeline's aspect shift is (site-and-ecotope.md).
+  // SOURCE-OWED (G193): that the wall's own temperature leaves the air's by a few degrees by its
+  // aspect, and the band frost breaks rock in (rockfall-deposits.md, "G193").
+  const f64 wall = wide(c.temperature_c) -
+                   wide(c.lapse_c_per_km) * (at.elevation - c.datum_m) / 1000.0 +
+                   wide(c.aspect_c) * at.sunward;
+  const f64 past = std::max(wide(c.frost_min_c) - wall, wall - wide(c.frost_max_c));
+  if (past <= 0.0) return 1.0;
+  const f64 t = c.soft_c > 0.0f ? clamp01(past / wide(c.soft_c)) : 1.0;
+  return 1.0 - (1.0 - wide(c.outside)) * (t * t * (3.0 - 2.0 * t));
+}
+
 bool plan_deposits(const DepositLayer& p, const scene_gen::Ground& ground, DepositPlan& out,
-                   std::string& error, const scene_gen::Ground* uncut) {
+                   std::string& error, const scene_gen::Ground* uncut,
+                   const scene_gen::Site* site) {
   out = {};
   if (!ground.present()) return fail(error, "ground (required)");
   if (!in(wide(p.spacing_m), .25, 8)) return fail(error, "spacing_m");
@@ -321,6 +336,16 @@ bool plan_deposits(const DepositLayer& p, const scene_gen::Ground& ground, Depos
   if (p.lithology.size() > 64) return fail(error, "lithology (at most 64 rows)");
   for (const auto& row : p.lithology)
     if (!valid_rock_type(row.type)) return fail(error, "lithology type");
+  if (p.climate.has_value()) {
+    const DepositClimate& c = *p.climate;
+    if (!in(wide(c.temperature_c), -40, 40) || !in(c.datum_m, -1e6, 1e6) ||
+        !in(wide(c.lapse_c_per_km), 0, 10) || !in(wide(c.aspect_c), -10, 10) ||
+        !in(wide(c.frost_min_c), -40, 40) || !in(wide(c.frost_max_c), -40, 40) ||
+        c.frost_min_c > c.frost_max_c || !in(wide(c.soft_c), 0, 40) || !in(wide(c.outside), 0, 1))
+      return fail(error,
+                  "climate (temperature_c and frost_min_c/max_c -40..40, min at most max, "
+                  "lapse_c_per_km 0..10, aspect_c -10..10, soft_c 0..40, outside 0..1)");
+  }
   gfx::FormationParams formation;
   if (p.formation.has_value()) {
     std::string why;
@@ -418,10 +443,28 @@ bool plan_deposits(const DepositLayer& p, const scene_gen::Ground& ground, Depos
     const u32 x = i % pw, z = i / pw;
     return next[i] == ~0u && (x == 0 || z == 0 || x + 1 == pw || z + 1 == pd);
   };
+  // G193 (rocks.md, "A supply read from the site"): with a climate, each shedding sample's share of
+  // `supply_m`, read at its own point of the world, and its area counts by it from here on, so a
+  // foot's volume is the sum of what each part of its face sheds. Empty without one: the area alone.
+  Vector<f64> share;
+  if (p.climate.has_value()) {
+    const scene_gen::Site& at = site != nullptr ? *site : scene_gen::Site::fallback();
+    share.assign(n, 0.0);
+    for (u32 i = 0; i < n; ++i) {
+      if (!sheds(i)) continue;
+      const scene_gen::SiteSample here =
+          at.sample_mm(ground, world_x(i), world_z(i), scene_gen::k_site_form);
+      share[i] = deposit_supply_share(*p.climate, here);
+    }
+  }
+  auto shedding_m2 = [&](u32 i) {
+    const f64 area = sp * sp * std::sqrt(1.0 + slopes[i] * slopes[i]);
+    return share.empty() ? area : area * share[i];
+  };
   Vector<f64> face_m2(n, 0.0), fed(n, 0.0);
   Vector<u32> up(n, ~0u);  // the inflow carrying the most face, to walk up the face by
   for (u32 i : order) {
-    if (sheds(i) && next[i] != ~0u) face_m2[i] += sp * sp * std::sqrt(1.0 + slopes[i] * slopes[i]);
+    if (sheds(i) && next[i] != ~0u) face_m2[i] += shedding_m2(i);
     if (face_m2[i] <= 0.0 || !carries(i)) continue;
     const u32 j = next[i];
     if (j == ~0u) {
@@ -512,7 +555,7 @@ bool plan_deposits(const DepositLayer& p, const scene_gen::Ground& ground, Depos
       if (f == ~0u || pile_of[f] == ~0u) continue;
       const u32 at = fill[pile_of[f]]++;
       face_rise[at] = plan.ground[i] - plan.ground[f];
-      face_area[at] = sp * sp * std::sqrt(1.0 + slopes[i] * slopes[i]);
+      face_area[at] = shedding_m2(i);
     }
   };
   // What pile k's face sheds while its pile stands `height` over its foot: the face above it.

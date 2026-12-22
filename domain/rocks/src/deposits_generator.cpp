@@ -18,6 +18,7 @@
 #include <foundation/io/vfs.h>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -67,8 +68,9 @@ bool migrate_layer_1(JsonValue& object, schema::ReadContext&) {
   if (none) object["supply_m"] = JsonValue(0.0);
   return true;
 }
-// DepositLayer 2 -> 3 (G191, `far_rings`) and 3 -> 4 (G198, `near_rings`) only added a field each,
-// `@since` its version with a default: those steps are generated (`schema::additive_step`, D27).
+// DepositLayer 2 -> 3 (G191, `far_rings`), 3 -> 4 (G198, `near_rings`) and 4 -> 5 (G193,
+// `climate`) only added a field each, `@since` its version with a default: those steps are generated
+// (`schema::additive_step`, D27).
 const bool k_migration_registered = [] {
   schema::MigrationRegistry::global().add({"engine.rocks.DepositLayer", 1, &migrate_layer_1});
   return true;
@@ -142,8 +144,11 @@ Entry::~Entry() {
 }
 // The plan's key: the layer's canonical bytes (its version and the solver's), the world seed, and
 // every height the plan samples, in whole micrometres, in its own order.
+// With a climate (G193), what a face's share is read from as well: the site's latitude and the
+// heights its derivatives are taken over, which may stand off the lattice and past the region.
 bool plan_key(const DepositLayer& layer, const scene_gen::Ground& ground,
-              const scene_gen::Ground* uncut, u64 world_seed, u64& out, std::string& error) {
+              const scene_gen::Ground* uncut, const scene_gen::Site* site, u64 world_seed, u64& out,
+              std::string& error) {
   if (!ground.present()) {
     error = "engine.rocks deposits: invalid ground (required)";
     return false;
@@ -190,6 +195,20 @@ bool plan_key(const DepositLayer& layer, const scene_gen::Ground& ground,
         const i64 um = std::isfinite(y) && std::fabs(y) < 1e9 ? std::llround(y * 1e6) : i64{0x7ff0};
         h = hash_combine(h, static_cast<u64>(um));
       }
+  }
+  if (layer.climate.has_value()) {
+    const scene_gen::Site& at = site != nullptr ? *site : scene_gen::Site::fallback();
+    h = hash_combine(h, std::bit_cast<u64>(at.latitude_deg()));
+    constexpr i64 arm = scene_gen::k_site_step_mm;
+    constexpr i64 k_arms[4][2] = {{arm, 0}, {-arm, 0}, {0, arm}, {0, -arm}};
+    for (i64 z = z0; z <= z1; z += spacing)
+      for (i64 x = x0; x <= x1; x += spacing)
+        for (const auto& a : k_arms) {
+          const f64 y = ground.surface_mm(x + a[0], z + a[1]);
+          const i64 um =
+              std::isfinite(y) && std::fabs(y) < 1e9 ? std::llround(y * 1e6) : i64{0x7ff0};
+          h = hash_combine(h, static_cast<u64>(um));
+        }
   }
   out = h;
   return true;
@@ -327,14 +346,15 @@ bool open(const JsonValue& params, const scene_gen::Context& context, void** sta
   const scene_gen::Ground before = context.uncut();
   const bool edited = before.present() && (before.surface_fn != context.ground.surface_fn ||
                                            before.context != context.ground.context);
-  if (!plan_key(e->layer, context.ground, edited ? &before : nullptr, context.world_seed, e->key,
-                why))
+  if (!plan_key(e->layer, context.ground, edited ? &before : nullptr, context.site,
+                context.world_seed, e->key, why))
     return refused(error, why);
   e->plan = hold_plan(e->key);
   const bool found = e->plan != nullptr;
   if (!found) {
     DepositPlan plan;
-    if (!plan_deposits(e->layer, context.ground, plan, why, edited ? &before : nullptr))
+    if (!plan_deposits(e->layer, context.ground, plan, why, edited ? &before : nullptr,
+                       context.site))
       return refused(error, why);
     // The drainage is the plan's own working; a patch never reads it.
     plan.drainage_m2 = Vector<f64>();

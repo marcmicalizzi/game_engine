@@ -632,14 +632,44 @@ struct DepositLithology @version(1) {
   type: RockType = Granite
 }
 
+/// What sets a face's retreat where it stands (G193; rocks.md, "A supply read from the site"): the
+/// wall's mean annual temperature, from its height and which way it faces, against the band frost
+/// breaks rock in. A face inside the band retreats the layer's whole `supply_m`, one far outside it
+/// `outside` of it, warmer and colder alike.
+struct DepositClimate @version(1) {
+  /// The mean annual air temperature at the height `datum_m`, -40..40.
+  temperature_c: f32 = 0.0 @unit(degC)
+  /// The world height the temperature is given at, metres, within +/-1e6: a scene's 0 is wherever
+  /// its author put it.
+  datum_m: f64 = 0.0 @unit(m)
+  /// How much colder the air is a kilometre up, 0..10 (site-and-ecotope.md: about 6).
+  lapse_c_per_km: f32 = 6.0
+  // SOURCE-OWED (G193): 3.5, half the difference between a sunny and a shaded alpine wall's own
+  // mean annual temperature (rockfall-deposits.md, "G193").
+  /// How much warmer than the air a vertical wall facing the reference sun is, and how much colder
+  /// one facing away, -10..10: times the site's sunward tilt, so nothing on level ground.
+  aspect_c: f32 = 3.5
+  // SOURCE-OWED (G193): -5, 1 and 4, the mean annual temperatures at which a wall's yearly swing
+  // spends most time inside the frost-cracking window, and how soon it stops (the same page).
+  /// The band, as the wall's mean annual temperature, -40..40, min at most max.
+  frost_min_c: f32 = -5.0 @unit(degC)
+  frost_max_c: f32 = 1.0 @unit(degC)
+  /// How far past either end of the band the retreat takes to fall to `outside`, 0..40.
+  soft_c: f32 = 4.0
+  /// The share of the supply a face far outside the band still sheds, 0..1: a temperate wall's
+  /// Holocene retreat over an alpine wall's, 1.2 m over 3.5 m.
+  outside: f32 = 0.34
+}
+
 /// Static deposition authoring over a finite terrain window; not a hazard or fluid simulation.
 /// Version 2 (G143) replaces version 1's capped apron (`talus_depth_m`, removed; a migration drops
 /// it, and a layer that set it to zero asked for no talus, `supply_m` 0) with one supply rule: what
 /// lies at a face's foot is what the face shed, a cone under a gully and a sheet under a planar
 /// face; and adds the blocks shed below the faces and the formation's lithology. Version 3 (G191)
 /// adds `far_rings`: a tile's patches arrive with the tile, and rings past it draw none. Version 4
-/// (G198) adds `near_rings`: rings past it and before `far_rings` draw the tile's far tile.
-struct DepositLayer @version(4) @additive(3, 4) {
+/// (G198) adds `near_rings`: rings past it and before `far_rings` draw the tile's far tile. Version 5
+/// (G193) adds `climate`: a face's supply read from its site; absent, `supply_m` everywhere.
+struct DepositLayer @version(5) @additive(3, 4, 5) {
   seed: u64 = 1
   /// World metres, finite within +/-1e8; max exceeds min, aligned to spacing_m.
   region_min: f64[2]
@@ -703,4 +733,7 @@ struct DepositLayer @version(4) @additive(3, 4) {
   /// (rocks.md, "A deposit past the first ring"; renderer.md, "The far tile"), the ring past
   /// `near_rings` at the far form's first level and each ring after at the next.
   near_rings: u32 = 1 @since(4)
+  /// G193: a face's share of `supply_m` read from its elevation and aspect; `supply_m` is then the
+  /// retreat of a face inside the climate's band. Absent: every face sheds `supply_m`.
+  climate: DepositClimate? @since(5)
 }
