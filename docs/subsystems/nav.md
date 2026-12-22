@@ -238,13 +238,13 @@ arrived and nothing about where it is. Three choices used to rest on that and no
 handed twice, and asks for the same bits. What stays the caller's: the order **links** are added in
 decides which of two links between the same two regions is the crossing, and node indices and
 `neighbour` slots are still handed out by arrival, so nothing kept or compared may be built on them.
-**The exception is a link removed or replaced.** `remove_link` drops the edge between the two regions
-even where a doorway or another link also joins them, and it stays gone until one of their tiles
-lands again. `add_link` over an id already held removes the old link the same way and then joins the
-new one's regions: where they are the same two, the edge comes back at once, but with the new link's
-crossing in place of the doorway's or the other link's, until one of their tiles lands again. So an
-estimate taken in between depends on when the tiles landed. It is a fault found while building S152
-and is roadmap S161's to mend.
+**The exception is a link removed or replaced.** `remove_link` drops the edge between the two
+regions even where a doorway or another link also joins them, and it stays gone until one of their
+tiles lands again. `add_link` over an id already held removes the old link the same way and then
+joins the new one's regions: where they are the same two, the edge comes back at once, but with the
+new link's crossing in place of the doorway's or the other link's, until one of their tiles lands
+again. So an estimate taken in between depends on when the tiles landed. It is a fault found while
+building S152 and is roadmap S161's to mend.
 
 Its resident cost is `TileRegionInfo` (44 B) and `TilePortal` (24 B) per region and per portal,
 plus a `RegionNode` (52 B) and its edges. At four regions and ten portals a tile, a 10,000-tile
@@ -425,13 +425,16 @@ rounds, the median of the medians and the least.
 
 The medians rise 7 to 26 %, and the leasts show how far the load moves them: one of the four fell.
 For one estimate that is about 16,700 instructions and 4.7 µs over 16 x 16 tiles (14,100 and 4.4 µs
-before), and about 277,000 and 111 µs over 64 x 64 (223,000 and 88 µs before). The rise is the test
-for a tie, which runs at every comparison of the queue, about seven instructions each, whether or
-not anything ties; it is paid because an estimate that differs between two runs of one world breaks
-the simulation's determinism. **Settling ties only as an entry leaves the queue is cheaper by the
-same count**: 5.8 and 5.9 % more than before S152 on the ordinary world and 12.4 and 14.6 % on the
-tied one. It is not what is built, and it is the first thing to try if the estimate shows in a
-profile.
+before), and about 277,000 and 111 µs over 64 x 64 (223,000 and 88 µs before). Nine tenths of the
+rise is the test for a tie, which runs at every comparison of the queue, about seven instructions
+each, whether or not anything ties; the rest is the test for two equal ways into a region, on the
+edges the search looks at. A search that arrives keeps a wide frontier, so its queue makes nine to
+thirteen comparisons for each region it takes, which is why the figure grows with the world. It is
+paid because an estimate that differs between two runs of one world breaks the simulation's
+determinism. **Settling ties only as an entry leaves the queue is cheaper by the same count**: 5.8
+and 5.9 % more than before S152 on the ordinary world and 12.4 and 14.6 % on the tied one (the
+test for two equal ways stays). It is not what is built, and it is the first thing to try if the
+estimate shows in a profile.
 
 Three things the build tables say. **Cost is quadratic in the tile's side** at a fixed cell size — 4.5×
 and 4.1× for each doubling — so tile size is the budget's main lever and it costs latency, not

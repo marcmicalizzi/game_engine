@@ -325,6 +325,7 @@ TEST_CASE("nav: a doorway and a link between the same regions give one estimate 
         else
           graph.set_tile(tiles[i]);
       }
+      CHECK(graph.link_count() == 1);  // held in every order, before its tiles or after
       CHECK(graph.neighbour_count(graph.find_region(Vec3(32.0f, 0.0f, 32.0f))) == 1);
       answers.add(graph, Vec3(32.0f, 0.0f, 32.0f), Vec3(96.0f, 0.0f, 32.0f));
     } while (std::next_permutation(std::begin(order), std::end(order)));
