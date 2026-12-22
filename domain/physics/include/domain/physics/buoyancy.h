@@ -26,8 +26,10 @@
 // for half a second, which a small bob does while it still moves. So a body with any of it under
 // stays awake while it moves faster than `BuoyancySettings::rest_speed`. The test is of its motion
 // and not of its balance: the lift of a crate standing on the bed never equals its weight, and it
-// would never sleep. A sleeper wakes for no water, risen or quickened: `activate_body` it **on the
-// change**, never every tick, for that restarts an awake body's half second and none would sleep.
+// would never sleep. So one at rest in a slow current sleeps before it is carried, unless
+// `BuoyancySettings::carry_speed` says otherwise. A sleeper wakes for no water, risen or quickened:
+// `activate_body` it **on the change**, never every tick, for that restarts an awake body's half
+// second and none would sleep.
 //
 // **Added mass is left out**: the water a bobbing body drags along with it. A half-sunk sphere bobs
 // 17 % quicker here than a measured one for want of it (buoyancy_tests.cpp). It would be one more
@@ -74,10 +76,22 @@ struct BuoyancySettings {
   // half its box's diagonal out. A choice: a sixth of the 30 mm/s that the backend's own rule comes
   // to, which leaves a metre raft that bobs at 10 rad/s within half a millimetre of its waterline.
   // A current slower than this carries nothing for long: what drifts in it sleeps and stops. A body
-  // at rest joins a faster one only if it gains this much in the half second: by arithmetic, a
-  // metre raft of 100 kg from about 0.14 m/s. A body with no `linear_damping` may drift above it
-  // for a long while, for drag alone never quite stops one. 0 keeps a body awake while it moves.
+  // with no `linear_damping` may drift above it for a long while, for drag alone never quite stops
+  // one. 0 keeps a body awake while it moves.
   f32 rest_speed = 0.005f;
+
+  // The speed of the water past the body, metres a second, above which it may not fall asleep
+  // either, so that one the water still pulls at is not stopped before it is carried. 0 is off, and
+  // the default.
+  //
+  // Off leaves a limit: a body at rest joins a steady current only if it gains `rest_speed` in the
+  // backend's half second, and else sleeps and is never carried. By arithmetic a raft a metre long
+  // starts from about 0.14 m/s, and one of another length from about that times the root of its
+  // metres along the flow over `drag`: a 6 m log end on from 0.35. On costs a solve a tick, for
+  // good, for every body aground or standing in water that passes it faster than this. No such cost
+  // is measured, and the default waits for that measurement in a scene with floating things in it.
+  // It wakes nothing already asleep.
+  f32 carry_speed = 0.0f;
 };
 
 }  // namespace engine::physics
