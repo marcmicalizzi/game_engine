@@ -53,10 +53,11 @@ struct ComputePipeline {
 // same picture and the same price as a module compiled without it, from one SPIR-V and no second
 // build. A constant the module does not declare changes nothing (Vulkan's rule); one the pipeline
 // does not set keeps the module's default. Every stage of the pipeline is given the same values.
-// Twenty-four since 2026-12-22: the resolve's family filled eleven of twelve, and four rows
-// (R380, W370, G245, G305) each wanted the one slot left. The arrays ride `GraphicsPipelineDesc`
-// by value and nothing hashes them, so the limit is cold bytes of a description and no more.
-inline constexpr u32 k_max_specialization = 24;
+// Thirty-two since 2026-12-22: the resolve's family filled eleven of twelve, and the rows drafted
+// that week asked for fifteen more, a switch each that folds out of the program when it is off.
+// The arrays ride `GraphicsPipelineDesc` by value and nothing hashes them, so the limit is cold
+// bytes of a description and no more.
+inline constexpr u32 k_max_specialization = 32;
 struct Specialization {
   u32 ids[k_max_specialization] = {};
   u32 values[k_max_specialization] = {};
