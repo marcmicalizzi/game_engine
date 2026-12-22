@@ -8,6 +8,7 @@
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/CollideShape.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/NarrowPhaseQuery.h>
 #include <Jolt/Physics/Collision/RayCast.h>
@@ -121,6 +122,8 @@ u32 temp_allocator_size_for(const WorldOptions& options) noexcept {
   // ContactConstraint (480 bytes) per configured contact constraint; the island builder and
   // the large-island splitter add the rest. The multipliers carry headroom because being a
   // little over costs address space and being under costs a malloc in the middle of a step.
+  // `max_constraints` is left out: the backend's scratch for one is an index or two a constraint
+  // (its list of active ones and the island builder's link), a few kilobytes at the default limit.
   const u64 bytes = 640ull * options.max_contact_constraints + 64ull * options.max_body_pairs +
                     256ull * options.max_bodies;
   const u64 floor = 4ull << 20;
@@ -194,6 +197,7 @@ Status World::init(const WorldOptions& world_options) {
   impl->body_of_jph.resize(world_options.max_bodies);
   impl->user_data_of_jph.resize(world_options.max_bodies, 0);
   impl->debris_ring.resize(world_options.debris_cap);
+  impl->constraints.reserve(world_options.max_constraints);
 
   impl_ = std::move(impl);
   return Status::Ok;
@@ -205,6 +209,8 @@ void World::shutdown() noexcept {
   // A built shape outliving its world would release into freed memory (physics.h, `BuiltShape`).
   ENGINE_ASSERT(impl->built_shapes.load() == 0, "a built shape outlived its physics world");
 
+  // A joint points at its bodies, so the joints go first.
+  impl->remove_all_constraints();
   JPH::BodyInterface& bodies = impl->system.GetBodyInterface();
   for (const Impl::BodyEntry& entry : impl->bodies.values()) {
     bodies.RemoveBody(entry.id);
@@ -346,6 +352,7 @@ Status World::create_body(const BodyDesc& desc, BodyId& out) {
   settings.mGravityFactor = desc.gravity_factor;
   settings.mAllowSleeping = desc.allow_sleeping;
   settings.mUserData = desc.user_data;
+  settings.mIsSensor = desc.sensor;
   if (desc.mass > 0.0f) {
     settings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
     settings.mMassPropertiesOverride.mMass = desc.mass;
@@ -361,6 +368,8 @@ Status World::create_body(const BodyDesc& desc, BodyId& out) {
   entry.shape = desc.shape;
   entry.user_data = desc.user_data;
   entry.layer = desc.layer;
+  entry.sensor = desc.sensor;
+  if (desc.sensor) ++impl_->sensor_count;
   const BodyId handle{impl_->bodies.insert(entry)};
   impl_->body_of_jph[id.GetIndex()] = handle;
   impl_->user_data_of_jph[id.GetIndex()] = desc.user_data;
@@ -373,6 +382,10 @@ bool World::destroy_body(BodyId body) {
   if (impl_ == nullptr) return false;
   Impl::BodyEntry* entry = impl_->body_entry(body);
   if (entry == nullptr) return false;
+  // The joints hold pointers to the body, and must be gone before it is. `entry` stays good: this
+  // changes the body's list and no entry's place.
+  impl_->remove_constraints_of(body);
+  if (entry->sensor) --impl_->sensor_count;
   JPH::BodyInterface& bodies = impl_->system.GetBodyInterface();
   bodies.RemoveBody(entry->id);
   bodies.DestroyBody(entry->id);
@@ -571,6 +584,44 @@ u32 compound_child(const JPH::Body& body, const JPH::SubShapeID& id) noexcept {
   JPH::SubShapeID remainder;
   return static_cast<const JPH::CompoundShape*>(shape)->GetSubShapeIndexFromID(id, remainder);
 }
+
+// Every rigid body a shape touches, once, with the sub-shape it is deepest in. The backend visits
+// one body at a time: within one, a shallower hit is not worth finding, so the deepest so far is
+// its early out; between two, that starts over. A hit's `child` holds the raw sub-shape id until
+// the caller has turned it into a child, which spares the call a list of its own.
+class TouchedBodies final : public JPH::CollideShapeCollector {
+ public:
+  TouchedBodies(std::span<const BodyId> body_of_jph, Vector<OverlapHit>& out) noexcept
+      : body_of_jph_(body_of_jph), out_(out) {}
+
+  void OnBody(const JPH::Body& body) override {
+    const u32 index = body.GetID().GetIndex();
+    // Null for a soft body, which no `BodyId` names.
+    body_ = index < body_of_jph_.size() ? body_of_jph_[index] : BodyId{};
+    found_ = false;
+    outer_fraction_ = GetEarlyOutFraction();
+  }
+
+  void AddHit(const JPH::CollideShapeResult& hit) override {
+    if (body_.is_null()) return;
+    const f32 fraction = hit.GetEarlyOutFraction();
+    if (found_ && !(fraction < GetEarlyOutFraction())) return;
+    UpdateEarlyOutFraction(fraction);
+    if (!found_) out_.push_back(OverlapHit{});
+    found_ = true;
+    out_.back().body = body_;
+    out_.back().child = hit.mSubShapeID2.GetValue();
+  }
+
+  void OnBodyEnd() override { ResetEarlyOutFraction(outer_fraction_); }
+
+ private:
+  std::span<const BodyId> body_of_jph_;
+  Vector<OverlapHit>& out_;
+  BodyId body_{};
+  bool found_ = false;
+  f32 outer_fraction_ = 0.0f;
+};
 }  // namespace
 
 bool World::cast_ray(WorldPos origin, Vec3 direction, RayHit& out, LayerMask mask) const {
@@ -648,6 +699,59 @@ bool World::cast_backend_shape(const void* backend_shape, const BodyTransform& s
   const JPH::BodyLockRead lock(impl_->system.GetBodyLockInterfaceNoLock(), collector.mHit.mBodyID2);
   if (lock.Succeeded()) out.child = compound_child(lock.GetBody(), collector.mHit.mSubShapeID2);
   return true;
+}
+
+bool World::overlap_sphere(WorldPos center, f32 radius, Vector<OverlapHit>& out,
+                           LayerMask mask) const {
+  out.clear();
+  if (impl_ == nullptr || !(radius > 0.0f)) return false;
+  // On the stack and embedded, as `cast_sphere`'s.
+  JPH::SphereShape sphere(radius);
+  sphere.SetEmbedded();
+  BodyTransform at;
+  at.position = center;
+  return overlap_backend_shape(&sphere, at, out, mask);
+}
+
+bool World::overlap_shape(ShapeId shape, const BodyTransform& transform, Vector<OverlapHit>& out,
+                          LayerMask mask) const {
+  out.clear();
+  if (impl_ == nullptr) return false;
+  const JPH::Shape* jph_shape = impl_->shape_ptr(shape);
+  // A surface against a surface is a pair the backend has no test for, and it asserts on one.
+  if (jph_shape == nullptr || jph_shape->MustBeStatic()) return false;
+  return overlap_backend_shape(jph_shape, transform, out, mask);
+}
+
+bool World::overlap_backend_shape(const void* backend_shape, const BodyTransform& transform,
+                                  Vector<OverlapHit>& out, LayerMask mask) const {
+  const JPH::Shape* jph_shape = static_cast<const JPH::Shape*>(backend_shape);
+
+  // As a cast: hits are floats from a base, and the shape's own place keeps them small.
+  const JPH::RVec3 base = to_jph(transform.position);
+  const JPH::RMat44 from = JPH::RMat44::sRotationTranslation(to_jph(transform.rotation), base)
+                               .PreTranslated(jph_shape->GetCenterOfMass());
+  JPH::CollideShapeSettings settings;
+  // A shape standing behind a one-sided triangle still touches it.
+  settings.mBackFaceMode = JPH::EBackFaceMode::CollideWithBackFaces;
+  TouchedBodies touched(std::span<const BodyId>(impl_->body_of_jph), out);
+  const MaskBroadPhaseLayerFilter bp_filter(mask);
+  const MaskObjectLayerFilter object_filter(mask);
+  impl_->system.GetNarrowPhaseQuery().CollideShape(jph_shape, JPH::Vec3::sOne(), from, settings,
+                                                   base, touched, bp_filter, object_filter);
+
+  for (OverlapHit& hit : out) {
+    JPH::SubShapeID sub_shape;
+    sub_shape.SetValue(hit.child);
+    hit.child = 0;
+    const JPH::BodyLockRead lock(impl_->system.GetBodyLockInterfaceNoLock(),
+                                 impl_->body_entry(hit.body)->id);
+    if (lock.Succeeded()) hit.child = compound_child(lock.GetBody(), sub_shape);
+  }
+  // The order the broadphase met them in is its tree's.
+  std::sort(out.begin(), out.end(),
+            [](const OverlapHit& l, const OverlapHit& r) { return l.body < r.body; });
+  return !out.empty();
 }
 
 // --- the step ------------------------------------------------------------------------------
@@ -789,6 +893,9 @@ Status World::step(f32 dt_seconds, u32 sub_steps) {
     event.normal = raw.normal;
     event.penetration = raw.penetration;
     event.phase = raw.phase;
+    // From the entries rather than the callback: an End is told by two ids and nothing else.
+    if (impl_->sensor_count != 0)
+      event.sensor = impl_->body_entry(event.a)->sensor || impl_->body_entry(event.b)->sensor;
     if (event.b < event.a) {
       std::swap(event.a, event.b);
       std::swap(event.user_data_a, event.user_data_b);
