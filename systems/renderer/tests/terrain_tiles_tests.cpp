@@ -106,9 +106,11 @@ TerrainTilesDesc small_tiles() {
   return t;
 }
 
-// A tile's mesh built as the set builds it, from the waves, with the neighbours given.
+// A tile's mesh built as the set builds it, from the waves, with the neighbours given; and, where
+// the coarser side carries the seam, `fans_to`, four entries of the spec's.
 TerrainTileMesh mesh_of(i32 x, i32 z, u8 level, u32 cells, TerrainTileNeighbours n,
-                        const u32 (&level_cells)[4], i64 tile_mm = 8000) {
+                        const u32 (&level_cells)[4], i64 tile_mm = 8000,
+                        const u8* fans_to = nullptr) {
   TerrainTileMeshSpec spec;
   spec.x = x;
   spec.z = z;
@@ -118,14 +120,19 @@ TerrainTileMesh mesh_of(i32 x, i32 z, u8 level, u32 cells, TerrainTileNeighbours
   spec.neighbours = n;
   for (u32 l = 0; l < 4; ++l)
     spec.level_cells[l] = level_cells[l];
+  for (u32 l = 0; l < 4 && fans_to != nullptr; ++l)
+    spec.fans_to[l] = fans_to[l];
   spec.uv_size_mm = 128000;  // the 128 m grid's (`grid_desc`)
   const u32 a = cells + 3;
   Vector<f32> h(static_cast<usize>(a) * a);
   REQUIRE(k_waves.heights(0.0, spec.spacing_mm, x * static_cast<i32>(cells) - 1,
                           z * static_cast<i32>(cells) - 1, a, a,
                           std::span<f32>(h.data(), h.size())));
+  Vector<f32> fans;
+  REQUIRE(terrain_fan_heights(spec, k_waves, 0.0, fans));
   TerrainTileMesh mesh;
-  build_terrain_tile_mesh(spec, std::span<const f32>(h.data(), h.size()), mesh);
+  build_terrain_tile_mesh(spec, std::span<const f32>(h.data(), h.size()), mesh,
+                          std::span<const f32>(fans.data(), fans.size()));
   return mesh;
 }
 
@@ -133,6 +140,11 @@ using Point = std::pair<i64, i64>;  // millimetres
 using Segment = std::pair<Point, Point>;
 
 Point point_of(const TerrainTileMesh& m, u32 v, i64 spacing_mm) {
+  // A fan's vertex is counted on the finer level's lattice (ADR-0092): from its position, which is
+  // a whole millimetre from the corner.
+  if (v >= m.own_vertices)
+    return {m.corner_x_mm + std::llround(static_cast<f64>(m.positions[v].x) * 1000.0),
+            m.corner_z_mm + std::llround(static_cast<f64>(m.positions[v].z) * 1000.0)};
   return {static_cast<i64>(m.lattice_i[v]) * spacing_mm,
           static_cast<i64>(m.lattice_j[v]) * spacing_mm};
 }
@@ -547,7 +559,9 @@ TEST_CASE("world tiles: a rebuild of what changed draws what a whole build draws
   // A camera flies a curve across 30 tiles in steps of a third of a tile, handing the set the
   // first-fill rule's tiles as changes; at every step the set is compared with one built afresh.
   const TerrainDesc grid = grid_desc();
-  const TerrainTilesDesc t = small_tiles();
+  TerrainTilesDesc t = small_tiles();
+  SUBCASE("the finer tile dropping its edge") {}
+  SUBCASE("the coarser tile carrying the seam") { t.seam_coarse_side = 1; }
   TerrainTileSet set;
   std::string error;
   REQUIRE_MESSAGE(set.build(grid, t, k_waves, ground_at(1.0f, 2.0f), nullptr, &error), error);
@@ -944,12 +958,17 @@ struct Tiling {
   u32 inner_edges = 0;
   u32 unmatched = 0;  // an inner edge not exactly two meshes'
   u32 border_bad = 0;
+  // Points two meshes share that they would draw from two levels, and the edges that carry fans.
+  u32 names_differ = 0;
+  u32 fanned_edges = 0;
+  u32 most_pieces = 0;
   i64 lo_x = 0, hi_x = 0, lo_z = 0, hi_z = 0;
 };
 
 Tiling tiling(const TerrainTileSet& set) {
   Tiling out;
   std::map<Segment, i32> count;
+  std::map<Point, u8> named;
   for (u32 l = 1; l < set.level_count(); ++l) {
     for (u32 c = 0; c < set.chunks(l).size(); ++c) {
       TerrainTileMeshSpec spec;
@@ -961,8 +980,21 @@ Tiling tiling(const TerrainTileSet& set) {
       REQUIRE(k_waves.filtered(
           0.0, spec.spacing_mm, set.lattice(l).filter_mm, spec.x * static_cast<i32>(spec.cells) - 1,
           spec.z * static_cast<i32>(spec.cells) - 1, a, a, std::span<f32>(h.data(), h.size())));
+      Vector<f32> fans;
+      REQUIRE(terrain_fan_heights(spec, k_waves, 0.0, fans));
+      for (u32 e = 0; e < 4; ++e) {
+        const TerrainTileFan fan = terrain_tile_fan(spec, e);
+        out.fanned_edges += fan.level != 0 ? 1u : 0u;
+        out.most_pieces = std::max(out.most_pieces, fan.pieces);
+      }
       TerrainTileMesh mesh;
-      build_terrain_tile_mesh(spec, std::span<const f32>(h.data(), h.size()), mesh);
+      build_terrain_tile_mesh(spec, std::span<const f32>(h.data(), h.size()), mesh,
+                              std::span<const f32>(fans.data(), fans.size()));
+      for (u32 v = 0; v < mesh.positions.size(); ++v) {
+        if (mesh.locked[v] == 0) continue;
+        const auto at = named.emplace(point_of(mesh, v, spec.spacing_mm), mesh.drawn_from[v]);
+        out.names_differ += !at.second && at.first->second != mesh.drawn_from[v] ? 1u : 0u;
+      }
       i64 flipped = 0;
       out.area2 += twice_area(mesh, spec.spacing_mm, flipped);
       out.flipped += flipped;
@@ -1128,10 +1160,19 @@ TEST_CASE("world tiles: the forest envelope refuses one and two pixels and prese
 TEST_CASE("world tiles: the far levels tile the ground to their outermost square, seamed") {
   const TerrainDesc grid = grid_desc();
   TerrainTilesDesc t = small_far_tiles();
-  // Both ways to meet the rings, the whole case for each.
+  // Both ways to meet the rings, and both sides of a seam between two rings, the whole case for
+  // each of the four.
   SUBCASE("a far tile with the rings' tiles cut out of it") {}
   SUBCASE("a far tile whole or not at all") {
     t.far_whole_tiles = 1;
+    REQUIRE(terrain_whole_far_tiles(t));
+  }
+  SUBCASE("a cut far tile, and the coarser ring's tile carrying the seam") {
+    t.seam_coarse_side = 1;
+  }
+  SUBCASE("a whole far tile, and the coarser ring's tile carrying the seam") {
+    t.far_whole_tiles = 1;
+    t.seam_coarse_side = 1;
     REQUIRE(terrain_whole_far_tiles(t));
   }
   std::string error;
@@ -1189,7 +1230,11 @@ TEST_CASE("world tiles: the far levels tile the ground to their outermost square
   // A ring's tile beside the first far level collapses its edge onto that level's lattice and
   // names it: the ring tiles keep every vertex they had along each other.
   const Tiling first = tiling(set);
-  MESSAGE(first.chunks << " chunks, " << first.inner_edges << " inner edges");
+  MESSAGE(first.chunks << " chunks, " << first.inner_edges << " inner edges, "
+                       << first.fanned_edges << " edges with fans");
+  // Every point two tiles share is drawn from one level by both, whichever side carries the seam.
+  CHECK(first.names_differ == 0);
+  CHECK((first.fanned_edges > 0) == (t.seam_coarse_side != 0));
 
   // **Flying 300 m east and 120 m north**, the rings handed over by the first-fill rule a step at
   // a time and every far square following by its margin: after every rebuild the ground is
@@ -1214,6 +1259,7 @@ TEST_CASE("world tiles: the far levels tile the ground to their outermost square
   CHECK(far_moves >= 4);
   CHECK(set.withheld() == 0);
   check_tiling(set, "after the flight");
+  CHECK(tiling(set).names_differ == 0);
 
   // **Fifty kilometres out**: the same arithmetic, the same seams.
   TerrainTileSet out;
@@ -1550,7 +1596,9 @@ TerrainTilesDesc four_rings() {
 // seamed, every ring and far level on its lattice.
 TEST_CASE("world tiles: four rings ask a tile set for the far levels of their outermost ring") {
   const TerrainDesc grid = grid_desc();
-  const TerrainTilesDesc t = four_rings();
+  TerrainTilesDesc t = four_rings();
+  SUBCASE("the finer tile dropping its edge") {}
+  SUBCASE("the coarser tile carrying the seam") { t.seam_coarse_side = 1; }
   std::string error;
   REQUIRE_MESSAGE(validate_terrain_tiles(t, &error), error);
   CHECK(terrain_tile_cells(t, 3) == 2);
@@ -1583,6 +1631,7 @@ TEST_CASE("world tiles: four rings ask a tile set for the far levels of their ou
   CHECK(set.lattice(1).spacing_mm == 16000);  // the coarsest far level
   CHECK(set.lattice(2).filter_mm == 8000);
   check_tiling(set, "four rings");
+  CHECK(tiling(set).names_differ == 0);
 }
 
 // ---- a far tile whole or not at all (roadmap F6 and W18; renderer.md, "Ground to the horizon") --
@@ -1985,4 +2034,539 @@ TEST_CASE("world tiles: whole far tiles are decided after a level's budget") {
   CHECK(chunks_differ(set, whole, set.far_count() + 1, set.level_count()) == 0);
   CHECK(set.held_back() == whole.held_back());
   check_tiling(set, "whole far tiles, after the budget");
+}
+
+// ---- between two rings the coarser tile carries the seam (roadmap W20; ADR-0092) ---------------
+
+namespace {
+
+// `renderer.terrain.seam_coarse_side` back at its default however a case leaves.
+struct RestoreSeamCoarseSide {
+  ~RestoreSeamCoarseSide() {
+    if (tunables::Tunable* t = tunables::find("renderer.terrain.seam_coarse_side")) t->reset();
+  }
+};
+
+// The boundary's segments that lie on edge `e` (-x, +x, -z, +z) of the 8 m tile at the origin.
+std::set<Segment> on_edge(const std::set<Segment>& boundary, u32 e) {
+  const i64 at = e == 1 || e == 3 ? 8000 : 0;
+  std::set<Segment> out;
+  for (const Segment& s : boundary) {
+    const i64 a = e < 2 ? s.first.first : s.first.second;
+    const i64 b = e < 2 ? s.second.first : s.second.second;
+    if (a == at && b == at) out.insert(s);
+  }
+  return out;
+}
+
+// The level a downward rest normal names, as the case of the coarser edge reads it above.
+u32 level_named(Vec3 n) {
+  const f64 turn = static_cast<f64>(std::atan2(n.z, n.x)) * 8.0 / 3.14159265358979;
+  const i32 sixteenths = static_cast<i32>(std::lround(turn));
+  return static_cast<u32>((sixteenths + 16) % 16);
+}
+
+// The level each world tile of the rings is drawn at.
+HashMap<u64, u8> ring_levels(const TerrainTileSet& set) {
+  HashMap<u64, u8> out;
+  for (u32 l = set.far_count() + 1; l < set.level_count(); ++l) {
+    for (const TerrainChunk& c : set.chunks(l))
+      out.insert(place_of(c), static_cast<u8>(l));
+  }
+  return out;
+}
+
+}  // namespace
+
+TEST_CASE("world tiles: the coarser tile carries the seam between two rings only when asked") {
+  const WorldDesc world{};
+  CHECK(terrain_tiles_desc(world, 3).seam_coarse_side == 0);
+  {
+    RestoreSeamCoarseSide restore;
+    REQUIRE(tunables::apply_overrides("renderer.terrain.seam_coarse_side=1"));
+    CHECK(terrain_tiles_desc(world, 3).seam_coarse_side == 1);
+  }
+  CHECK(terrain_tiles_desc(world, 3).seam_coarse_side == 0);
+}
+
+TEST_CASE("world tiles: a tile beside finer ones meets their whole edges with fans") {
+  // The case of the coarser edge above, turned round: tile (0, 0) at level 1 with every choice of
+  // its four sides at level 2, and its corners with them or finer by the diagonal alone. A cell is
+  // 2, 4, 8 or 16 of the finer ones, and a tile is down to one cell, whose triangles have two sides
+  // to split.
+  struct Ratio {
+    u32 cells = 0;
+    u32 finer = 0;
+  };
+  const Ratio ratios[] = {{8, 16}, {4, 16}, {2, 16}, {1, 16}, {2, 4}, {1, 2}};
+  const u8 fans_to[4] = {0, 2, 2, 0};
+  for (const Ratio r : ratios) {
+    const u32 level_cells[4] = {0, r.cells, r.finer, 0};
+    const i64 spacing = 8000 / r.cells;
+    const u32 pieces = r.finer / r.cells;
+    for (u32 choice = 0; choice < 32; ++choice) {
+      const bool diagonals = choice >= 16;
+      TerrainTileNeighbours n;
+      u32 sides = 0;
+      for (u32 e = 0; e < 4; ++e) {
+        const bool finer = ((choice >> e) & 1u) != 0;
+        n.edge[e] = finer ? 2 : 1;
+        sides += finer ? 1u : 0u;
+      }
+      for (u32 k = 0; k < 4; ++k)
+        n.corner[k] = diagonals ? u8{2} : std::max(n.edge[k & 1u], n.edge[2 + (k >> 1)]);
+      const TerrainTileMesh m = mesh_of(0, 0, 1, r.cells, n, level_cells, 8000, fans_to);
+      CAPTURE(r.cells);
+      CAPTURE(r.finer);
+      CAPTURE(choice);
+      // It covers its square once, face up, whatever is split, and adds a triangle for each point.
+      i64 flipped = 0;
+      CHECK(twice_area(m, spacing, flipped) == 2 * 8000 * 8000);
+      CHECK(flipped == 0);
+      CHECK(m.own_vertices == (r.cells + 1) * (r.cells + 1));
+      const u32 added = sides * r.cells * (pieces - 1);
+      CHECK(m.positions.size() == m.own_vertices + added);
+      CHECK(m.indices.size() == 3 * (2 * r.cells * r.cells + added));
+      const std::set<Segment> boundary = boundary_of(m, spacing);
+      CHECK(boundary.size() == sides * r.finer + (4 - sides) * r.cells);
+      for (u32 e = 0; e < 4; ++e)
+        CHECK(on_edge(boundary, e).size() == (n.edge[e] == 2 ? r.finer : r.cells));
+      // Every vertex on a finer side is drawn from the finer level, at a point of its lattice, from
+      // the height the ground has there; every other from the tile's own.
+      u32 bad = 0;
+      for (u32 v = 0; v < m.positions.size(); ++v) {
+        const Point p = point_of(m, v, spacing);
+        const bool x0 = p.first == 0, x1 = p.first == 8000, z0 = p.second == 0,
+                   z1 = p.second == 8000;
+        u8 want = 1;
+        if ((x0 || x1) && (z0 || z1)) {
+          want = n.corner[(x1 ? 1u : 0u) + (z1 ? 2u : 0u)];
+        } else if (x0 || x1 || z0 || z1) {
+          want = n.edge[x0 ? 0 : x1 ? 1 : z0 ? 2 : 3];
+        }
+        bad += m.drawn_from[v] != want ? 1u : 0u;
+        bad += (m.locked[v] != 0) != (x0 || x1 || z0 || z1) ? 1u : 0u;
+        if (want == 2) {
+          bad += p.first % (8000 / r.finer) != 0 || p.second % (8000 / r.finer) != 0 ? 1u : 0u;
+          bad += !(m.normals[v].y < -0.5f) || level_named(m.normals[v]) != 2 ? 1u : 0u;
+        }
+        if (v >= m.own_vertices) {
+          const i64 fine = 8000 / r.finer;
+          bad += m.lattice_i[v] * fine != p.first || m.lattice_j[v] * fine != p.second ? 1u : 0u;
+        }
+        bad += m.positions[v].y != wave_at(static_cast<f64>(p.first) / 1000.0,
+                                           static_cast<f64>(p.second) / 1000.0)
+                   ? 1u
+                   : 0u;
+      }
+      CHECK(bad == 0);
+      if ((choice & 2u) == 0) continue;
+      // The finer tile past +x has its whole edge, the same segments, and is what it is with no
+      // coarser tile beside it: nothing along that edge named, nothing in its key.
+      TerrainTileNeighbours beside;
+      beside.edge[0] = 1;
+      beside.corner[0] = beside.corner[2] = 1;
+      const TerrainTileMesh fine = mesh_of(1, 0, 2, r.finer, beside, level_cells, 8000, fans_to);
+      std::set<Segment> shared;
+      for (const Segment& s : boundary_of(fine, 8000 / r.finer))
+        if (s.first.first == 8000 && s.second.first == 8000) shared.insert(s);
+      CHECK(shared.size() == r.finer);
+      CHECK(shared == on_edge(boundary, 1));
+      u32 named = 0;
+      for (const u8 from : fine.drawn_from)
+        named += from != 2 ? 1u : 0u;
+      CHECK(named == 0);
+    }
+  }
+}
+
+TEST_CASE("world tiles: a tile between a far level and a finer ring meets both") {
+  // A ring's tile of 8 cells at level 2, each side its own level, a far level's of 4 cells (level
+  // 1) or a finer ring's of 16 (level 3): the far level's side is dropped onto its lattice as ever,
+  // the finer ring's is met with fans, and a corner with the far level round it is the far level's.
+  const u32 level_cells[4] = {0, 4, 8, 16};
+  const u8 fans_to[4] = {0, 0, 3, 3};
+  for (u32 choice = 0; choice < 81; ++choice) {
+    TerrainTileNeighbours n;
+    u32 rest = choice;
+    for (u32 e = 0; e < 4; ++e, rest /= 3)
+      n.edge[e] = static_cast<u8>(1 + rest % 3);
+    for (u32 k = 0; k < 4; ++k) {
+      const u8 a = n.edge[k & 1u];
+      const u8 b = n.edge[2 + (k >> 1)];
+      n.corner[k] = a == 1 || b == 1 ? u8{1} : std::max(a, b);
+    }
+    CAPTURE(choice);
+    const TerrainTileMesh m = mesh_of(0, 0, 2, 8, n, level_cells, 8000, fans_to);
+    i64 flipped = 0;
+    CHECK(twice_area(m, 1000, flipped) == 2 * 8000 * 8000);
+    CHECK(flipped == 0);
+    const std::set<Segment> boundary = boundary_of(m, 1000);
+    u32 segments = 0;
+    for (u32 e = 0; e < 4; ++e) {
+      CHECK(on_edge(boundary, e).size() == level_cells[n.edge[e]]);
+      segments += level_cells[n.edge[e]];
+    }
+    CHECK(boundary.size() == segments);
+    u32 bad = 0;
+    for (u32 v = 0; v < m.positions.size(); ++v) {
+      const Point p = point_of(m, v, 1000);
+      const bool on_x = p.first == 0 || p.first == 8000;
+      const bool on_z = p.second == 0 || p.second == 8000;
+      if (on_x && on_z)
+        bad += m.drawn_from[v] !=
+                       n.corner[(p.first != 0 ? 1u : 0u) + (p.second != 0 ? 2u : 0u)]
+                   ? 1u
+                   : 0u;
+    }
+    CHECK(bad == 0);
+  }
+}
+
+TEST_CASE("world tiles: fans reach across a thin ring, and a pair out of step has none") {
+  const TerrainDesc grid = grid_desc();  // the sets keep its address
+  std::string error;
+  // The middle ring from 1.5 to 2 tiles: with the camera at a tile's centre the tile a step out is
+  // the innermost ring's and the next one the outermost's.
+  TerrainTilesDesc thin = small_far_tiles();
+  thin.radius[1] = 2.0f;
+  thin.seam_coarse_side = 1;
+  REQUIRE_MESSAGE(validate_terrain_tiles(thin, &error), error);
+  TerrainTileSet across;
+  REQUIRE_MESSAGE(across.build(grid, thin, k_waves, ground_at(4.0f, 4.0f), nullptr, &error), error);
+  check_tiling(across, "a ring thinner than a tile");
+  const Tiling t = tiling(across);
+  CHECK(t.names_differ == 0);
+  CHECK(t.most_pieces == 4);  // a 2 m cell beside 50 cm ones
+
+  // The rings as they are, with one tile the world left a ring behind: the outermost ring's beside
+  // the innermost's, which no slot of the outermost was sized for. The finer tile drops its edge as
+  // it does with the switch off, and the ground is still covered once.
+  TerrainTilesDesc rings = small_far_tiles();
+  rings.seam_coarse_side = 1;
+  const WorldPos camera = ground_at(4.0f, 4.0f);
+  TerrainTileSet set;
+  REQUIRE_MESSAGE(set.build(grid, rings, k_waves, camera, nullptr, &error), error);
+  CHECK(tiling(set).most_pieces == 2);
+  Vector<TerrainTile> tiles;
+  terrain_tiles_round(rings, camera, tiles);
+  bool behind = false;
+  for (TerrainTile& tile : tiles) {
+    if (tile.x != 2 || tile.z != 0) continue;
+    REQUIRE(tile.ring == 1);
+    tile.ring = 2;
+    behind = true;
+  }
+  REQUIRE(behind);
+  REQUIRE(set.set_tiles(std::span<const TerrainTile>(tiles.data(), tiles.size())));
+  const TerrainRingLayout target = set.next_layout(camera, set.layout());
+  set.prepare(target);
+  u32 moved = 0;
+  REQUIRE_MESSAGE(set.update(camera, 0.0, target, {}, nullptr, moved, &error), error);
+  u32 level = 0;
+  u32 index = 0;
+  REQUIRE(set.find(1, 0, level, index));
+  TerrainTileMeshSpec spec;
+  REQUIRE(set.chunk_spec(level, index, spec));
+  REQUIRE(spec.level == set.level_of_ring(0));
+  REQUIRE(spec.neighbours.edge[1] == set.level_of_ring(2));  // the premise: the pair is there
+  CHECK(set.chunks(level)[index].fans.empty());
+  check_tiling(set, "a tile a ring behind");
+  const Tiling late = tiling(set);
+  CHECK(late.names_differ == 0);
+  CHECK(late.most_pieces == 2);
+}
+
+TEST_CASE("world tiles: with the coarser side carrying no tile is built for a coarser ring's") {
+  // What roadmap W20 is for. Over a flight, the tiles built again at the level they had, with no
+  // far level beside them before or after: which of them had a finer tile come, go or change round
+  // them, and which had only a coarser one. Counted from the levels the tiles are drawn at, not
+  // from their keys.
+  struct Count {
+    u32 rebuilds = 0;
+    u32 built = 0;
+    u32 for_finer = 0;
+    u32 for_coarser = 0;
+  };
+  const auto fly = [](const TerrainTilesDesc& t) {
+    Count n;
+    const TerrainDesc grid = grid_desc();  // the set keeps its address
+    TerrainTileSet set;
+    std::string error;
+    REQUIRE_MESSAGE(set.build(grid, t, k_waves, ground_at(1.0f, 2.0f), nullptr, &error), error);
+    Vector<TerrainTile> held;
+    terrain_tiles_round(t, ground_at(1.0f, 2.0f), held);
+    for (u32 step = 1; step <= 60; ++step) {
+      const HashMap<u64, u8> before = ring_levels(set);
+      const f32 along = static_cast<f32>(step);
+      if (!fly_to(set, held, 1.0f + 2.7f * along, 2.0f + 1.1f * along)) continue;
+      REQUIRE(set.changed_only());  // the premise: what it says it added is what it built
+      ++n.rebuilds;
+      const HashMap<u64, u8> after = ring_levels(set);
+      for (u32 l = set.far_count() + 1; l < set.level_count(); ++l) {
+        for (const u32 index : set.added(l)) {
+          ++n.built;
+          const TerrainChunk& c = set.chunks(l)[index];
+          const u8* was = before.find_value(place_of(c));
+          if (was == nullptr || *was != l) continue;  // its own level changed
+          bool far = false;
+          bool finer = false;
+          for (i32 dz = -1; dz <= 1; ++dz) {
+            for (i32 dx = -1; dx <= 1; ++dx) {
+              if (dx == 0 && dz == 0) continue;
+              TerrainChunk at;
+              at.i = c.i + dx;
+              at.j = c.j + dz;
+              const u8* a = before.find_value(place_of(at));
+              const u8* b = after.find_value(place_of(at));
+              if (a == nullptr || b == nullptr) {
+                far = true;  // no ring's: a far level's
+              } else if (*a != *b && (*a > l || *b > l)) {
+                finer = true;
+              }
+            }
+          }
+          if (far) continue;
+          (finer ? n.for_finer : n.for_coarser) += 1;
+        }
+      }
+    }
+    return n;
+  };
+  TerrainTilesDesc t = small_far_tiles();
+  SUBCASE("beside cut far tiles") {}
+  SUBCASE("beside whole far tiles") { t.far_whole_tiles = 1; }
+  const Count off = fly(t);
+  t.seam_coarse_side = 1;
+  const Count on = fly(t);
+  MESSAGE("the rings' tiles built over "
+          << off.rebuilds << " rebuilds: " << off.built << " with the finer side carrying and "
+          << on.built << " with the coarser; at an unchanged level, for a finer tile beside them "
+          << off.for_finer << " and " << on.for_finer << ", for a coarser one alone "
+          << off.for_coarser << " and " << on.for_coarser);
+  CHECK(off.rebuilds > 30);
+  CHECK(on.rebuilds == off.rebuilds);
+  CHECK(off.for_coarser > 0);  // the premise: what W20 is about happens on this flight
+  CHECK(on.for_coarser == 0);
+  CHECK(on.for_finer > 0);  // and the coarser side is what is built in its place
+}
+
+namespace {
+
+// Flat ground with one point that rises 5 m at time 1.
+struct Riser {
+  i64 x_mm = 0;
+  i64 z_mm = 0;
+};
+bool riser_heights(const void* state, f64 time_s, i64 spacing_mm, i64, i32 i0, i32 j0, u32 nx,
+                   u32 nz, u32, u32, std::span<f32> out) noexcept {
+  const Riser& r = *static_cast<const Riser*>(state);
+  if (out.size() != static_cast<usize>(nx) * nz) return false;
+  for (u32 z = 0; z < nz; ++z) {
+    for (u32 x = 0; x < nx; ++x) {
+      const bool there = (i0 + static_cast<i64>(x)) * spacing_mm == r.x_mm &&
+                         (j0 + static_cast<i64>(z)) * spacing_mm == r.z_mm;
+      out[static_cast<usize>(z) * nx + x] = there && time_s >= 1.0 ? 5.0f : 0.0f;
+    }
+  }
+  return true;
+}
+constexpr scene_gen::TileSourceOps k_riser_ops{.heights = &riser_heights};
+
+}  // namespace
+
+TEST_CASE("world tiles: a level's padding holds the coarser tiles' fans it draws") {
+  // A fan's points are drawn from the finer level's field and are none of the coarser tile's own
+  // lattice, so neither level's own rests bound them. The one place only a fan's rest can show it:
+  // the middle of an edge between a finer tile that stays and a coarser one built later, when the
+  // ground there is another.
+  const TerrainDesc grid = grid_desc();  // the sets keep its address
+  TerrainTilesDesc t = small_tiles();
+  t.seam_coarse_side = 1;
+  std::string error;
+  const auto update = [&](TerrainTileSet& set, f32 x, f64 time_s, u32& moved) {
+    Vector<TerrainTile> tiles;
+    terrain_tiles_round(t, ground_at(x, 2.0f), tiles);
+    if (!set.set_tiles(std::span<const TerrainTile>(tiles.data(), tiles.size()))) return false;
+    const TerrainRingLayout target = set.next_layout(ground_at(x, 2.0f), set.layout());
+    set.prepare(target);
+    REQUIRE_MESSAGE(set.update(ground_at(x, 2.0f), time_s, target, {}, nullptr, moved, &error),
+                    error);
+    return true;
+  };
+  // Where that is, on ground that does not matter: the coarser tile's +x or -x side.
+  f32 to_x = 0.0f;
+  Riser riser;
+  bool found = false;
+  for (u32 k = 1; k <= 16 && !found; ++k) {
+    TerrainTileSet set;
+    REQUIRE_MESSAGE(set.build(grid, t, k_waves, ground_at(1.0f, 2.0f), nullptr, &error), error);
+    const HashMap<u64, u8> before = ring_levels(set);
+    to_x = 1.0f + 0.5f * static_cast<f32>(k);
+    u32 moved = 0;
+    if (!update(set, to_x, 0.0, moved)) continue;
+    REQUIRE(set.changed_only());
+    const HashMap<u64, u8> after = ring_levels(set);
+    const u32 coarse = set.level_of_ring(1);
+    const u8 fine = static_cast<u8>(set.level_of_ring(0));
+    for (const u32 index : set.added(coarse)) {
+      const TerrainChunk& c = set.chunks(coarse)[index];
+      for (const i32 side : {-1, 1}) {
+        TerrainChunk beside;
+        beside.i = c.i + side;
+        beside.j = c.j;
+        const u8* was = before.find_value(place_of(beside));
+        const u8* is = after.find_value(place_of(beside));
+        if (found || was == nullptr || is == nullptr || *was != fine || *is != fine) continue;
+        found = true;
+        riser.x_mm = static_cast<i64>(c.i + (side > 0 ? 1 : 0)) * 8000;
+        riser.z_mm = static_cast<i64>(c.j) * 8000 + 3500;  // on the 50 cm lattice, not the 1 m one
+      }
+    }
+  }
+  REQUIRE(found);
+
+  const scene_gen::TileSource source{&k_riser_ops, &riser};
+  TerrainTileSet set;
+  REQUIRE_MESSAGE(set.build(grid, t, source, ground_at(1.0f, 2.0f), nullptr, &error), error);
+  u32 moved = 0;
+  REQUIRE(update(set, to_x, 1.0, moved));
+  const u32 fine = set.level_of_ring(0);
+  const gfx::TerrainField window = set.field_window(fine, set.layout());
+  const Vector<f32> flat(static_cast<usize>(window.nx) * window.nz, 0.0f);  // the field at time 0
+  const std::span<const f32> field(flat.data(), flat.size());
+  const Vector<TerrainChunk>& own = set.chunks(fine);
+  // The premise: the finer level's own tiles were all built flat there.
+  CHECK(TerrainLevelSet::padding_of(std::span<const TerrainChunk>(own.data(), own.size()), field,
+                                    window) == 0.0);
+  CHECK(set.padding(fine, field, window) == 5.0);
+  CHECK(set.padding_added(fine, field, window) == 5.0);
+  CHECK(((moved >> fine) & 1u) == 1u);
+
+  // Over a flight, every level a new tile's fans are drawn from is one the rebuild says it moved,
+  // which is what has its padding measured again.
+  u32 fans = 0;
+  u32 silent = 0;
+  for (u32 step = 1; step <= 40; ++step) {
+    moved = 0;
+    if (!update(set, to_x + 2.7f * static_cast<f32>(step), 0.0, moved)) continue;
+    for (u32 l = 1; l < set.level_count(); ++l) {
+      for (const u32 index : set.added(l)) {
+        for (const TerrainFanRest& f : set.chunks(l)[index].fans) {
+          ++fans;
+          silent += ((moved >> f.level) & 1u) == 0 ? 1u : 0u;
+        }
+      }
+    }
+  }
+  CHECK(fans > 0);
+  CHECK(silent == 0);
+}
+
+TEST_CASE("world tiles: a slot holds a tile with a fan on every side") {
+  // The first layout need not hold one, and a tile past its slot stops the rings for good: so the
+  // set sizes a slot by one it builds for that. Here every ring's tile that carries fans is built
+  // with four over the ground itself, and must fit what the set reserved.
+  const TerrainDesc grid = grid_desc();  // the set keeps its address
+  TerrainTilesDesc t = small_tiles();
+  SUBCASE("beside the ring inside it") {}
+  SUBCASE("across a ring thinner than a tile") { t.radius[1] = 2.0f; }
+  t.seam_coarse_side = 1;
+  TerrainTileSet set;
+  std::string error;
+  REQUIRE_MESSAGE(set.build(grid, t, k_waves, ground_at(1.0f, 2.0f), nullptr, &error), error);
+  const u32 level_cells[4] = {0, terrain_tile_cells(t, 2), terrain_tile_cells(t, 1),
+                              terrain_tile_cells(t, 0)};
+  u32 checked = 0;
+  for (u32 l = 1; l + 1 < set.level_count(); ++l) {
+    TerrainTileMeshSpec derived;
+    REQUIRE(set.chunks(l).size() > 0);
+    REQUIRE(set.chunk_spec(l, 0, derived));
+    const u8 finest = derived.fans_to[l];
+    REQUIRE(finest > l);
+    TerrainTileNeighbours n;
+    for (u32 e = 0; e < 4; ++e)
+      n.edge[e] = n.corner[e] = finest;
+    for (const i32 x : {0, 3, -5}) {
+      const TerrainTileMesh m =
+          mesh_of(x, 1 - x, static_cast<u8>(l), level_cells[l], n, level_cells, 8000,
+                  derived.fans_to);
+      REQUIRE(m.positions.size() > m.own_vertices);
+      geometry::ClusterLodOptions options;  // as the set builds a tile's DAG
+      options.up = Vec3{0.0f, 1.0f, 0.0f};
+      geometry::AttributeSource attributes;
+      attributes.normals = std::span<const Vec3>(m.normals.data(), m.normals.size());
+      attributes.uvs = std::span<const Vec2>(m.uvs.data(), m.uvs.size());
+      attributes.locked = std::span<const u8>(m.locked.data(), m.locked.size());
+      geometry::ClusterLodMesh lod;
+      REQUIRE_MESSAGE(geometry::build_cluster_lod(
+                          std::span<const Vec3>(m.positions.data(), m.positions.size()),
+                          std::span<const u32>(m.indices.data(), m.indices.size()), options, lod,
+                          &error, attributes),
+                      error);
+      const TerrainTileSet::Capacity c = set.capacity(l);
+      CAPTURE(l);
+      CAPTURE(x);
+      CHECK(lod.mesh.clusters.size() <= c.clusters_per_slot);
+      CHECK(u64{lod.mesh.vertices.size()} * c.slots <= c.vertices);
+      CHECK(u64{lod.mesh.triangles.size()} * c.slots <= c.triangles);
+      ++checked;
+    }
+  }
+  CHECK(checked == 6);
+}
+
+TEST_CASE("world tiles: with the finer side carrying a tile's mesh and key are as they were") {
+  // The switch off, the default: over every choice of a tile's sides, and with a far tile's hole,
+  // the bytes of its mesh and its key. The heights are eighths of whole numbers, and the normals
+  // that name a level are left out, so that no C library decides a byte.
+  // W20_PIN_OWED: the hash from this case run on the tree **before** the rule. This tree's own is
+  // not printed while the pin is owed, since a pin filled from it would hold nothing.
+  constexpr u64 k_mesh_bytes_pin_owed = 0;
+  REQUIRE_MESSAGE(k_mesh_bytes_pin_owed != 0,
+                  "the meshes' hash is owed from the tree before the rule, never from this one");
+  const u32 level_cells[4] = {0, 4, 8, 16};
+  u64 hash = 0;
+  for (u32 choice = 0; choice < 4 * 81; ++choice) {
+    TerrainTileMeshSpec spec;
+    spec.x = 3;
+    spec.z = -2;
+    spec.level = static_cast<u8>(1 + choice / 81 % 3);
+    const bool holed = choice >= 3 * 81;
+    if (holed) {
+      spec.hole_mask = 0b0110;
+      spec.hole_side = 2;
+      spec.hole_cells = 2;
+    }
+    spec.cells = level_cells[spec.level];
+    spec.spacing_mm = 8000 / spec.cells;
+    spec.uv_size_mm = 128000;
+    u32 rest = choice % 81;
+    for (u32 e = 0; e < 4; ++e, rest /= 3)
+      spec.neighbours.edge[e] = static_cast<u8>(1 + rest % 3);
+    for (u32 k = 0; k < 4; ++k)
+      spec.neighbours.corner[k] =
+          std::min(spec.neighbours.edge[k & 1u], spec.neighbours.edge[2 + (k >> 1)]);
+    for (u32 l = 0; l < 4; ++l)
+      spec.level_cells[l] = level_cells[l];
+    const u32 a = spec.cells + 3;
+    Vector<f32> h(static_cast<usize>(a) * a);
+    for (u32 p = 0; p < h.size(); ++p)
+      h[p] = static_cast<f32>((p % a * 7 + p / a * 13) % 17) * 0.125f;
+    TerrainTileMesh m;
+    build_terrain_tile_mesh(spec, std::span<const f32>(h.data(), h.size()), m);
+    hash = hash_combine(hash, terrain_tile_key(spec));
+    hash = hash_combine(hash, hash_bytes(m.positions.data(), m.positions.size() * sizeof(Vec3)));
+    hash = hash_combine(hash, hash_bytes(m.uvs.data(), m.uvs.size() * sizeof(Vec2)));
+    hash = hash_combine(hash, hash_bytes(m.locked.data(), m.locked.size()));
+    hash = hash_combine(hash, hash_bytes(m.indices.data(), m.indices.size() * sizeof(u32)));
+    hash = hash_combine(hash, hash_bytes(m.lattice_i.data(), m.lattice_i.size() * sizeof(i32)));
+    hash = hash_combine(hash, hash_bytes(m.lattice_j.data(), m.lattice_j.size() * sizeof(i32)));
+    hash = hash_combine(hash, hash_bytes(m.drawn_from.data(), m.drawn_from.size()));
+    for (u32 v = 0; v < m.normals.size(); ++v) {
+      if (m.drawn_from[v] == spec.level)
+        hash = hash_combine(hash, hash_bytes(&m.normals[v], sizeof(Vec3)));
+    }
+  }
+  CHECK(hash == k_mesh_bytes_pin_owed);
 }

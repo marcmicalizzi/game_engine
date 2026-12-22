@@ -37,3 +37,71 @@ How to read it:
 | cells | heights | mesh | dag | mesh + dag over half as many cells |
 |---:|---:|---:|---:|---:|
 | 8 to 256 | not run | not run | not run | not run |
+
+## The rule
+
+`renderer.terrain.seam_coarse_side`, off ([ADR-0092](../adr/0092-between-two-rings-the-coarser-tile-carries-the-seam.md)).
+Between two rings the finer tile keeps its whole edge. The coarser tile's edge cells are split at the
+finer one's vertices, each into a fan from the cell's opposite corner. A corner cell with two such edges
+on one triangle takes the cell's other diagonal, so that each edge has a triangle of its own.
+
+**A fan's vertices are the finer level's.** Every vertex on such an edge names the finer level in its rest
+normal, and the pool's terrain stage draws it from that level's description. Read, not run: the stage
+finds the lattice point from the vertex's rest position by the *named* level's spacing, so it needs no
+change to draw a finer level's point than it did for a coarser one's.
+
+**What the fans are drawn within.** A tile's clusters are culled within a padding: how far a level's field
+stands from the heights its tiles were built from. A fan's points are on none of the coarser tile's own
+lattice, and the finer level's field draws them, so nothing measured them. Each fanned edge therefore
+keeps its own heights (`TerrainFanRest`), and the finer level's padding takes them in; a rebuild says that
+level moved, which has it measured again. On still ground the difference is zero either way.
+
+**What a slot holds.** A tile with fans on four sides is the largest its ring can have, and the first
+layout need not hold one. The set builds one for its size, with the edge's own heights drawn straight
+between its points: a tile set built ahead may not hold the finer lattice there.
+
+**How fine a ring's tile may have to go.** To the ring inside it, and further in where that ring is thinner
+than a tile. A world held back by its budget can leave a tile more rings behind than that. No slot was sized
+for it, so there the finer tile drops its edge, as it does with the switch off, on both sides of that border.
+
+### With whole far tiles
+
+The two switches meet only at a corner, and neither reads the other:
+
+| `far_whole_tiles` | `seam_coarse_side` | ring to ring | ring to far level | a corner |
+|---|---|---|---|---|
+| off | off | the finer tile drops its edge | the ring's tile drops its edge onto the far tile, which is cut where rings draw | the coarsest |
+| on | off | the finer tile drops its edge | the same, onto a far tile that is whole | the coarsest |
+| off | on | the coarser tile has fans | as with both off | the coarsest with a far level round it, else the finest |
+| on | on | the coarser tile has fans | as with whole far tiles alone | the coarsest with a far level round it, else the finest |
+
+A far tile never has fans and never meets a ring's with them: it is the dearer of the two there, 512
+triangles against an outer ring's 128 on the endless desert.
+
+## What it should save, derived
+
+From the triangles of two tiles and the number of tiles round a border, **none of it measured**. A forest
+world's crossing: the innermost ring at 131,072 triangles a tile, the next at 8,192.
+
+| a tile entering the innermost ring | the finer side carrying | the coarser side carrying |
+|---|---:|---:|
+| tiles built | 4 to 6 large | 1 large and up to about 5 small |
+| triangles | 524,000 to 786,000 | about 172,000 |
+| bytes to the card | 14 to 27 MB | about 4 to 6 MB |
+
+- A tile **leaving** that ring should build no large tile at all.
+- **The entering rebuild's wall should not fall** where there are workers enough: the tiles are built side
+  by side and the longest is one tile on one thread.
+- **It adds triangles to every frame**, about 6,000 over the desert's layout and 5,000 over the forest's,
+  on edges locked at every level of the DAG. Locked edges can also leave a coarse level with more clusters
+  than the triangles alone say, which is why the flight reads pairs and not triangles.
+
+## What decides the switch
+
+One flight in two worlds, off and on: a walker's crossing of a world with 64 m tiles and rings of 256, 64, 32
+and 16 cells, at 1.4 m/s over 360 m, and the endless desert. No committed scene has the first. Read the
+frames whose `terrain.wait_ms` passes 50 and their sum, `chunk_upload_bytes` a crossing, the visible pairs,
+`clas`, `trace` and `total`, and on the desert `rebuild_ms`. **It stays off** if either holds:
+
+- the walk's summed `terrain.wait_ms` falls by less than a third;
+- the visible pairs rise by more than 1 % on either world.

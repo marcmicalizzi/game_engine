@@ -55,7 +55,7 @@ Accepting a proposed ADR is the owner's. Each proposed ADR has an acceptance row
 | [0047](0047-reference-games-are-licensed-apart-from-the-engine.md) | The reference games are licensed apart from the engine — Desert Survival's code under GPL-3.0, its assets non-commercial, its title a trademark, in its own repository | Proposed |
 | [0048](0048-the-sky-is-a-providers-model-drawn-by-the-renderer.md) | The sky is a provider's model drawn by the renderer, and a scene that names none draws what it drew | Proposed |
 | [0049](0049-tests-take-the-gpu-lock-per-device.md) | Tests take the GPU lock per device, at device creation | Accepted |
-| [0050](0050-the-ground-is-drawn-from-the-worlds-tiles.md) | The ground is drawn from the world's tiles: the rings' levels laid out by the tile ring, fed by a tile source | Accepted |
+| [0050](0050-the-ground-is-drawn-from-the-worlds-tiles.md) | The ground is drawn from the world's tiles: the rings' levels laid out by the tile ring, fed by a tile source (decision 3's "Two levels" between two rings superseded by ADR-0092, proposed) | Accepted |
 | [0051](0051-the-far-ground-is-the-renderers.md) | The far ground is the renderer's: coarser tile levels past the world's rings, fed by filtered lattices | Accepted |
 | [0052](0052-the-picture-is-quantized-once-with-dither.md) | The picture is quantized once, with dither, at the depth the display takes | Accepted |
 | [0053](0053-world-positions-are-f64-and-the-gpu-sees-none.md) | World positions are f64 on the CPU, and the GPU never sees an absolute one: a cell and a local in memory, eye-relative in a frame | Accepted |
@@ -95,3 +95,4 @@ Accepting a proposed ADR is the owner's. Each proposed ADR has an acceptance row
 | [0087](0087-a-scenes-pipelines-are-made-before-its-first-frame.md) | A scene's pipelines are a function of what it declares: its own made before its first frame, a streamed world's arriving and leaving with its regions, and none ever made on the frame's thread | Accepted |
 | [0088](0088-a-part-is-addressed-by-its-node-name.md) | A part of a placed mesh is addressed by its node's name, and changed by a record of its own | Accepted |
 | [0089](0089-a-dead-holder-is-known-by-a-mark-the-system-releases.md) | A device hold keeps a mark the system releases, and a dead holder's lock is broken at once | Proposed |
+| [0092](0092-between-two-rings-the-coarser-tile-carries-the-seam.md) | Between two rings, the coarser tile carries the seam: the finer tile keeps its whole edge and the coarser one meets it with fans named at the finer level, so no tile is built again for a coarser ring's; a far level's border stays as it is | Proposed |

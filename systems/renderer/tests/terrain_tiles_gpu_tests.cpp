@@ -798,7 +798,12 @@ TEST_CASE("world tiles: no crack, no T-junction and no lighting seam at any bord
   }
   test::TempDir tmp{"engine_renderer_tiles_seams"};
   const SceneDesc desc = dune_scene(slashes(tmp.native() / "ddc"));
-  const TerrainTilesDesc t = small_tiles();
+  TerrainTilesDesc t = small_tiles();
+  // Both sides of a seam (ADR-0092), each drawn by the device's own tier, the mesh pipeline or
+  // without mesh shaders the vertex one, and it says which; any device with 64-bit buffer atomics
+  // runs them.
+  SUBCASE("the finer tile dropping its edge") {}
+  SUBCASE("the coarser tile carrying the seam") { t.seam_coarse_side = 1; }
   RenderSettings settings;
   settings.shadows = ShadowMode::Off;
   jobs::JobSystem pool(jobs::JobSystemConfig{.performance_workers = 2, .pin_threads = false});
@@ -815,6 +820,14 @@ TEST_CASE("world tiles: no crack, no T-junction and no lighting seam at any bord
                               &t, absolute(WorldPos::origin(), centre)),
                     rig.error);
     REQUIRE(rig.tiles->level_count() == 4);
+    MESSAGE("drawn by the raster path " << raster_name(rig.resolved.settings.raster));
+    // The premise: the coarser rings' tiles have fans exactly where the coarser side carries.
+    u32 fans = 0;
+    for (u32 l = 1; l < rig.tiles->level_count(); ++l) {
+      for (const TerrainChunk& chunk : rig.tiles->chunks(l))
+        fans += chunk.fans.size();
+    }
+    CHECK((fans > 0) == (t.seam_coarse_side != 0));
     const scene_gen::TileSource source = rig.ground->provider().tiles();
     SurfaceModel model;
     model.source = &source;
@@ -1114,6 +1127,8 @@ TEST_CASE("world tiles: whole far tiles meet the rings with no crack and no seam
   channels.ids = true;
   TerrainTilesDesc t = small_far_tiles();
   t.far_whole_tiles = 1;
+  SUBCASE("the finer ring's tile dropping its edge") {}
+  SUBCASE("the coarser ring's tile carrying the seam") { t.seam_coarse_side = 1; }  // ADR-0092
   REQUIRE(terrain_whole_far_tiles(t));
   const Vec3 centre{3.0f, 0.0f, -2.0f};
   TileRig rig;
@@ -1163,7 +1178,11 @@ TEST_CASE("world tiles: in time-lapse, one surface time, each level's bound, and
   const SceneDesc desc = dune_scene(slashes(tmp.native() / "ddc"));
   // With the far levels past the rings (renderer.md, "Ground to the horizon"): they share the one
   // surface time and their own bounds, a quarter of 4, 8 and 16 m a frame.
-  const TerrainTilesDesc t = small_far_tiles();
+  TerrainTilesDesc t = small_far_tiles();
+  // With the coarser side carrying (ADR-0092) a coarse tile's fans are drawn from the finer level's
+  // fields, whose pair of times may be another than its own: the frames below are the seam's proof.
+  SUBCASE("the finer tile dropping its edge") {}
+  SUBCASE("the coarser tile carrying the seam") { t.seam_coarse_side = 1; }
   RenderSettings settings;
   settings.shadows = ShadowMode::Off;
   settings.time_rate = 604'800.0;  // a game week a real second
@@ -1181,6 +1200,7 @@ TEST_CASE("world tiles: in time-lapse, one surface time, each level's bound, and
   REQUIRE_MESSAGE(rig.build(gpu.device, desc, settings, k_width, k_height, lapse, &pool, &t,
                             absolute(WorldPos::origin(), start)),
                   rig.error);
+  MESSAGE("drawn by the raster path " << raster_name(rig.resolved.settings.raster));
   CaptureChannels channels;
   channels.depth = true;
   channels.normals = true;

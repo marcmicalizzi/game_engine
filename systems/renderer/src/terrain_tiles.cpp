@@ -1,5 +1,6 @@
 // The ground from the world's tiles (terrain_tiles.h; docs/subsystems/renderer.md, "The ground from
-// the world's tiles"; ADR-0050).
+// the world's tiles"; ADR-0050, ADR-0092).
+#include <core/base/assert.h>
 #include <core/containers/hash_map.h>
 #include <core/hash/hash.h>
 #include <core/jobs/job_system.h>
@@ -49,6 +50,11 @@ tunables::Bool far_whole_tunable{
     "renderer.terrain.far_whole_tiles", false,
     "Draw a tile of the finest far level whole or not at all: the rings leave it their tiles "
     "until they can draw every one under it, so coarser ground starts up to its diagonal nearer"};
+tunables::Bool seam_coarse_tunable{
+    "renderer.terrain.seam_coarse_side", false,
+    "Between two rings' tiles the coarser one meets the finer one's whole edge with fans, so a "
+    "tile is not built again when a coarser ring's tile beside it changes; false drops the finer "
+    "edge onto the coarser lattice"};
 
 i64 floor_div(i64 a, i64 b) noexcept {
   const i64 q = a / b;
@@ -100,6 +106,10 @@ std::string tile_refusal(const scene_gen::TileSource& source, const TerrainTileM
       source.filtered(time_s, spec.spacing_mm, filter_mm, i0, j0, 1, 1, std::span<f32>(&h, 1));
   std::string s = "world tiles: " + level + "'s tile (" + std::to_string(spec.x) + ", " +
                   std::to_string(spec.z) + ") ";
+  Vector<f32> fans;
+  if (heights && !terrain_fan_heights(spec, source, time_s, fans))
+    return s + "has its heights, and none from the tile source at a finer ring's spacing along the "
+               "edge it meets that ring at";
   if (heights) return s + "has its heights, and its cluster LOD could not be made";
   s += "has no heights from the tile source every " + metres(spec.spacing_mm);
   if (filter_mm != 0) s += ", filtered to " + metres(filter_mm);
@@ -135,6 +145,34 @@ u8 coarsest(u8 a, u8 b) noexcept {
   return std::min(a, b);
 }
 
+// **What decides a tile's edge and its corners** (ADR-0050 decision 3; ADR-0092), read by its key
+// and its mesh alike, so that a key says what its mesh is.
+//
+// Whether the coarser of two levels' tiles carries the seam between them. Every entry of `fans_to`
+// is 0 while the finer one does.
+bool coarse_carries(const TerrainTileMeshSpec& spec, u8 coarse, u8 fine) noexcept {
+  return coarse != 0 && spec.fans_to[coarse] >= fine;
+}
+
+// The level beside edge `e` that changes the tile's mesh, 0 for none: a coarser one whose lattice
+// the edge drops onto, or a finer one whose vertices it meets with fans.
+u8 edge_decides(const TerrainTileMeshSpec& spec, u32 e) noexcept {
+  const u8 n = spec.neighbours.edge[e];
+  if (n == 0 || n == spec.level) return 0;
+  if (n < spec.level) return coarse_carries(spec, n, spec.level) ? u8{0} : n;
+  return coarse_carries(spec, spec.level, n) ? n : u8{0};
+}
+
+// The level that draws corner `k` where it is not the tile's own, else 0: the coarsest of the four
+// tiles round it, or the finest where the coarser side carries and all four are rings'
+// (`fans_to` has an entry for each; `corner` is then the finest of the other three).
+u8 corner_decides(const TerrainTileMeshSpec& spec, u32 k) noexcept {
+  const u8 n = spec.neighbours.corner[k];
+  const bool rings = n != 0 && spec.fans_to[n] != 0 && spec.fans_to[spec.level] != 0;
+  const u8 draws = rings ? std::max(n, spec.level) : coarsest(n, spec.level);
+  return draws != spec.level ? draws : u8{0};
+}
+
 }  // namespace
 
 u32 terrain_tile_cells(const TerrainTilesDesc& desc, u32 ring) noexcept {
@@ -149,6 +187,7 @@ TerrainTilesDesc terrain_tiles_desc(const WorldDesc& world, i32 far_levels) noex
   t.far_levels = far_levels < 0 ? terrain_far_levels_default()
                                 : std::min<u32>(static_cast<u32>(far_levels), k_max_far_levels);
   t.far_whole_tiles = far_whole_tunable.get() ? 1u : 0u;
+  t.seam_coarse_side = seam_coarse_tunable.get() ? 1u : 0u;
   if (!world.enabled) return t;
   t.tile_size = world.tile_size;
   t.hysteresis = world.hysteresis;
@@ -472,15 +511,12 @@ u64 terrain_tile_key(const TerrainTileMeshSpec& spec) noexcept {
   h = hash_combine(h, static_cast<u64>(spec.cells));
   h = hash_combine(h, static_cast<u64>(spec.spacing_mm));
   // Only what changes the mesh: a neighbour coarser than the tile (its edge is collapsed onto that
-  // neighbour's lattice and drawn from its level), and a corner a coarser tile draws.
-  for (u32 e = 0; e < 4; ++e) {
-    const u8 n = spec.neighbours.edge[e];
-    h = hash_combine(h, n != 0 && n < spec.level ? static_cast<u64>(n) : 0u);
-  }
-  for (u32 c = 0; c < 4; ++c) {
-    const u8 n = coarsest(spec.neighbours.corner[c], spec.level);
-    h = hash_combine(h, n < spec.level ? static_cast<u64>(n) : 0u);
-  }
+  // neighbour's lattice and drawn from its level), and a corner a coarser tile draws; with the
+  // coarser side carrying (ADR-0092), a finer ring's edge and corner in a coarser ring's place.
+  for (u32 e = 0; e < 4; ++e)
+    h = hash_combine(h, static_cast<u64>(edge_decides(spec, e)));
+  for (u32 c = 0; c < 4; ++c)
+    h = hash_combine(h, static_cast<u64>(corner_decides(spec, c)));
   // A far tile's hole: the world tiles the rings draw inside it.
   if (spec.hole_mask != 0) h = hash_combine(h, spec.hole_mask);
   // The terrain's holes: the tile's hole cells, only where it has some (W87).
@@ -493,8 +529,57 @@ u64 terrain_tile_key(const TerrainTileMeshSpec& spec) noexcept {
   return h;
 }
 
+TerrainTileFan terrain_tile_fan(const TerrainTileMeshSpec& spec, u32 edge) noexcept {
+  TerrainTileFan fan;
+  const u8 n = edge_decides(spec, edge);
+  if (n <= spec.level) return fan;
+  // By the spacings where the spec gives them, else by the cells of two tiles of one size, as the
+  // collapse's ratio is (`build_terrain_tile_mesh`).
+  const i64 ns = spec.level_spacing_mm[n];
+  const u32 nc = spec.level_cells[n];
+  if (ns > 0 && spec.spacing_mm % ns == 0) {
+    fan.pieces = static_cast<u32>(spec.spacing_mm / ns);
+  } else if (ns <= 0 && nc != 0 && nc % spec.cells == 0) {
+    fan.pieces = nc / spec.cells;
+  }
+  fan.level = fan.pieces != 0 ? n : u8{0};
+  return fan;
+}
+
+// One fanned edge's lattice points at the finer level's spacing, both corners in. Edges 0 and 1 run
+// along z, 2 and 3 along x.
+static gfx::TerrainField fan_window(const TerrainTileMeshSpec& spec, u32 edge,
+                                    u32 pieces) noexcept {
+  const i32 across = static_cast<i32>(spec.cells * pieces);
+  gfx::TerrainField w{};
+  w.i0 = (spec.x + (edge == 1 ? 1 : 0)) * across;
+  w.j0 = (spec.z + (edge == 3 ? 1 : 0)) * across;
+  w.nx = edge < 2 ? 1u : static_cast<u32>(across) + 1u;
+  w.nz = edge < 2 ? static_cast<u32>(across) + 1u : 1u;
+  return w;
+}
+
+bool terrain_fan_heights(const TerrainTileMeshSpec& spec, const scene_gen::TileSource& source,
+                         f64 time_s, Vector<f32>& out) {
+  out.clear();
+  for (u32 e = 0; e < 4; ++e) {
+    const TerrainTileFan fan = terrain_tile_fan(spec, e);
+    if (fan.level == 0) continue;
+    const gfx::TerrainField w = fan_window(spec, e, fan.pieces);
+    const u32 at = out.size();
+    const u32 count = w.nx * w.nz;
+    out.resize(at + count);
+    // A ring's lattice, so the ground at the point itself (filter 0): where the two lattices share
+    // a point it has the height the tile's own has.
+    if (!source.filtered(time_s, spec.spacing_mm / static_cast<i64>(fan.pieces), 0, w.i0, w.j0,
+                         w.nx, w.nz, std::span<f32>(out.data() + at, count)))
+      return false;
+  }
+  return true;
+}
+
 void build_terrain_tile_mesh(const TerrainTileMeshSpec& spec, std::span<const f32> heights,
-                             TerrainTileMesh& out) {
+                             TerrainTileMesh& out, std::span<const f32> fan_heights) {
   const u32 c = spec.cells;
   const u32 n = c + 1;  // vertices a side
   const u32 a = c + 3;  // heights a side, with a point of apron
@@ -505,12 +590,21 @@ void build_terrain_tile_mesh(const TerrainTileMeshSpec& spec, std::span<const f3
     return heights[static_cast<usize>(j + 1) * a + static_cast<usize>(i + 1)];
   };
   // Along each edge: the level a coarser neighbour is drawn at and how many of this tile's cells
-  // one of its cells is (1: not collapsed). Edges -x, +x, -z, +z.
+  // one of its cells is (1: not collapsed). Edges -x, +x, -z, +z. A finer neighbour's edge that
+  // this tile meets with fans (ADR-0092) is drawn from that level and not collapsed.
   u8 edge_level[4] = {};
   u32 ratio[4] = {1, 1, 1, 1};
+  TerrainTileFan fan[4];
+  bool fanned = false;
   for (u32 e = 0; e < 4; ++e) {
-    const u8 nl = spec.neighbours.edge[e];
-    if (nl == 0 || nl >= spec.level) continue;
+    const u8 nl = edge_decides(spec, e);
+    if (nl == 0) continue;
+    if (nl > spec.level) {
+      fan[e] = terrain_tile_fan(spec, e);
+      edge_level[e] = fan[e].level;
+      fanned = fanned || fan[e].pieces > 1;
+      continue;
+    }
     // How many of this tile's cells one of the coarser lattice's is: by the spacings where the
     // spec gives them (a far level's tiles are larger than the world's), else by the cells of two
     // tiles of one size.
@@ -547,10 +641,8 @@ void build_terrain_tile_mesh(const TerrainTileMeshSpec& spec, std::span<const f3
     return ((spec.hole_mask >> bit) & 1u) != 0;
   };
   u8 corner_level[4] = {};
-  for (u32 k = 0; k < 4; ++k) {
-    const u8 nl = coarsest(spec.neighbours.corner[k], spec.level);
-    corner_level[k] = nl < spec.level ? nl : u8{0};
-  }
+  for (u32 k = 0; k < 4; ++k)
+    corner_level[k] = corner_decides(spec, k);
   // Which grid vertex each one is drawn as: itself, or — on an edge along a coarser tile, between
   // two of its lattice points — the nearer of them (the lower on a tie).
   const auto rep = [&](u32 i, u32 j) -> u32 {
@@ -576,6 +668,16 @@ void build_terrain_tile_mesh(const TerrainTileMeshSpec& spec, std::span<const f3
       const u32 vb = rep(i + 1, j);
       const u32 vc = rep(i, j + 1);
       const u32 vd = rep(i + 1, j + 1);
+      // The corner cell of two fanned edges at (-x, -z) or (+x, +z), where the diagonal leaves both
+      // edges to one triangle: the other diagonal gives each its own, and no fan starts from a
+      // point a finer cell away from the edge it covers. No edge that would collapse a corner of
+      // this cell is among its two.
+      if ((i == 0 && j == 0 && fan[0].pieces > 1 && fan[2].pieces > 1) ||
+          (i + 1 == c && j + 1 == c && fan[1].pieces > 1 && fan[3].pieces > 1)) {
+        for (const u32 v : {va, vc, vd, va, vd, vb})
+          tri.push_back(v);
+        continue;
+      }
       // **The corner cell of two collapsed edges** (2026-10-03, found by the far levels' tiling
       // test): b and c are pulled to the lattice points either side of the corner, so a, c, b lie
       // on one line — a triangle of no area — and a is on b d c's long edge, a T-junction. The
@@ -608,8 +710,84 @@ void build_terrain_tile_mesh(const TerrainTileMeshSpec& spec, std::span<const f3
       }
     }
   }
-  // The vertices the triangles use, in grid order.
-  Vector<u32> slot(static_cast<usize>(n) * n, ~0u);
+  // **The fans** (ADR-0092): every triangle side lying on a fanned edge is split at the finer
+  // tile's vertices along it. A fan's vertices are numbered after the grid's, an edge's from
+  // `fan_first`: point k of it stands k finer cells along, and its height is
+  // `fan_heights[fan_at + k]`. The points the two lattices share stay the grid's vertices.
+  u32 fan_first[4] = {};
+  u32 fan_at[4] = {};
+  u32 fan_points = 0;
+  for (u32 e = 0; e < 4; ++e) {
+    fan_at[e] = fan_points;
+    fan_first[e] = n * n + fan_points;
+    if (fan[e].pieces != 0) fan_points += c * fan[e].pieces + 1;
+  }
+  ENGINE_ASSERT(!fanned || fan_heights.size() == fan_points,
+                "a tile with a fanned edge needs that edge's heights");
+  if (fanned) {
+    const auto on_edge = [&](u32 v, u32 e) {
+      const u32 at = e < 2 ? v % n : v / n;
+      return at == (e == 1 || e == 3 ? c : 0u);
+    };
+    // The points of side p to q: both ends, and the fan's between them.
+    const auto side = [&](u32 p, u32 q, Vector<u32>& points) {
+      points.clear();
+      points.push_back(p);
+      for (u32 e = 0; e < 4; ++e) {
+        const u32 r = fan[e].pieces;
+        if (r <= 1 || !on_edge(p, e) || !on_edge(q, e)) continue;
+        const u32 from = (e < 2 ? p / n : p % n) * r;
+        const u32 to = (e < 2 ? q / n : q % n) * r;
+        for (u32 k = 1; k < r; ++k)
+          points.push_back(fan_first[e] + (to > from ? from + k : from - k));
+        break;
+      }
+      points.push_back(q);
+    };
+    Vector<u32> split;
+    split.reserve(tri.size() + 6 * static_cast<usize>(fan_points));
+    const auto triangle = [&](u32 p, u32 q, u32 r) {
+      split.push_back(p);
+      split.push_back(q);
+      split.push_back(r);
+    };
+    Vector<u32> first;
+    Vector<u32> second;
+    for (u32 t = 0; t < tri.size(); t += 3) {
+      bool is_split[3] = {};
+      for (u32 k = 0; k < 3; ++k) {
+        side(tri[t + k], tri[t + (k + 1) % 3], first);
+        is_split[k] = first.size() > 2;
+      }
+      if (!is_split[0] && !is_split[1] && !is_split[2]) {
+        triangle(tri[t], tri[t + 1], tri[t + 2]);
+        continue;
+      }
+      // From a split side, and of two (a tile of one cell) from the one the other follows: three
+      // never are, since a cell's diagonal lies on no edge.
+      u32 k0 = 0;
+      while (!is_split[k0] || is_split[(k0 + 2) % 3])
+        ++k0;
+      const u32 v[3] = {tri[t + k0], tri[t + (k0 + 1) % 3], tri[t + (k0 + 2) % 3]};
+      side(v[0], v[1], first);
+      side(v[1], v[2], second);
+      if (second.size() == 2) {
+        for (u32 k = 0; k + 1 < first.size(); ++k)
+          triangle(first[k], first[k + 1], v[2]);
+        continue;
+      }
+      // Two sides from v[1]: the first's fan stands on v[2] but for its last piece, and the
+      // second's on the point before v[1].
+      const u32 last = first[first.size() - 2];
+      for (u32 k = 0; k + 2 < first.size(); ++k)
+        triangle(first[k], first[k + 1], v[2]);
+      for (u32 k = 0; k + 1 < second.size(); ++k)
+        triangle(second[k], second[k + 1], last);
+    }
+    tri = std::move(split);
+  }
+  // The vertices the triangles use, in grid order, and then the fans'.
+  Vector<u32> slot(static_cast<usize>(n) * n + fan_points, ~0u);
   for (const u32 v : tri)
     slot[v] = 0;
   out.positions.clear();
@@ -653,9 +831,9 @@ void build_terrain_tile_mesh(const TerrainTileMeshSpec& spec, std::span<const f3
       out.locked.push_back(border ? u8{1} : u8{0});
       out.lattice_i.push_back(li);
       out.lattice_j.push_back(lj);
-      // Which level draws it: a corner the coarsest tile round it, an edge along a coarser tile
-      // that tile, anything else this tile. A heightfield normal by central differences over the
-      // apron, or the drawing level named in a downward one.
+      // Which level draws it: a corner the tile `corner_decides` says, an edge along a coarser tile
+      // or a fanned one that tile, anything else this tile. A heightfield normal by central
+      // differences over the apron, or the drawing level named in a downward one.
       u8 from = spec.level;
       const bool on_x0 = i == 0, on_x1 = i == c, on_z0 = j == 0, on_z1 = j == c;
       if ((on_x0 || on_x1) && (on_z0 || on_z1)) {
@@ -682,6 +860,30 @@ void build_terrain_tile_mesh(const TerrainTileMeshSpec& spec, std::span<const f3
         out.normals.push_back(Vec3{static_cast<f32>(-dx / len), static_cast<f32>(1.0 / len),
                                    static_cast<f32>(-dz / len)});
       }
+    }
+  }
+  out.own_vertices = out.positions.size();
+  // The fans' vertices: on the border, drawn from the finer level, at its lattice points.
+  for (u32 e = 0; e < 4; ++e) {
+    if (fan[e].pieces <= 1) continue;
+    const gfx::TerrainField w = fan_window(spec, e, fan[e].pieces);
+    const i64 fs = s / static_cast<i64>(fan[e].pieces);
+    for (u32 k = 0; k < c * fan[e].pieces; ++k) {
+      u32& v = slot[fan_first[e] + k];
+      if (v == ~0u) continue;
+      v = out.positions.size();
+      const i32 li = w.i0 + (e < 2 ? 0 : static_cast<i32>(k));
+      const i32 lj = w.j0 + (e < 2 ? static_cast<i32>(k) : 0);
+      const f64 xm = static_cast<f64>(static_cast<i64>(li) * fs - out.corner_x_mm);
+      const f64 zm = static_cast<f64>(static_cast<i64>(lj) * fs - out.corner_z_mm);
+      out.positions.push_back(Vec3{static_cast<f32>(xm / 1000.0), fan_heights[fan_at[e] + k],
+                                   static_cast<f32>(zm / 1000.0)});
+      out.uvs.push_back(Vec2{static_cast<f32>(xm * uv_scale), static_cast<f32>(zm * uv_scale)});
+      out.locked.push_back(u8{1});
+      out.lattice_i.push_back(li);
+      out.lattice_j.push_back(lj);
+      out.drawn_from.push_back(fan[e].level);
+      out.normals.push_back(gfx::terrain_level_normal(fan[e].level));
     }
   }
   out.indices.reserve(tri.size());
@@ -1053,7 +1255,66 @@ f64 TerrainTileSet::padding_added(u32 level, std::span<const f32> field,
     most = std::max(
         most, padding_of(std::span<const TerrainChunk>(&chunks_[level][c], 1), field, window));
   }
+  return std::max(most, fan_padding(level, field, window, true));
+}
+
+// Under the lock `padding` takes.
+f64 TerrainTileSet::fan_padding(u32 level, std::span<const f32> field,
+                                const gfx::TerrainField& window, bool added_only) const {
+  f64 most = 0.0;
+  if (tiles_.seam_coarse_side == 0) return most;
+  const auto chunk = [&](const TerrainChunk& c) {
+    for (const TerrainFanRest& f : c.fans) {
+      if (f.level != level) continue;
+      const std::span<const f32> rest(f.rest.data(), f.rest.size());
+      most = std::max(most, padding_of(f.window, rest, field, window));
+    }
+  };
+  for (u32 coarser = far_ + 1; coarser < level; ++coarser) {
+    if (added_only) {
+      for (const u32 c : added_[coarser])
+        if (c < chunks_[coarser].size()) chunk(chunks_[coarser][c]);
+      continue;
+    }
+    for (const TerrainChunk& c : chunks_[coarser])
+      chunk(c);
+    for (const TerrainChunk& c : previous_[coarser])
+      chunk(c);
+  }
   return most;
+}
+
+u32 TerrainTileSet::fan_levels(const TerrainChunk& chunk) noexcept {
+  u32 levels = 0;
+  for (const TerrainFanRest& f : chunk.fans)
+    levels |= 1u << f.level;
+  return levels;
+}
+
+// **How fine a ring's tiles go to meet a neighbour** (ADR-0092): the ring inside it, and any ring
+// further in that a tile of its own could stand beside while the world is in step — the ring
+// between them narrower than a tile. A ring's tile is past the radius of the ring inside it, and an
+// inner ring's within its own past the hysteresis. A pair no such world makes (a budget holding a
+// ring back) is not a coarser tile's to carry, and its finer tile drops its edge: a slot is sized
+// for a tile fanned to this level on every side, one that passed its slot would stop the rings for
+// good, and slots sized for the finest ring whatever the world does are pairs every frame's cull
+// would visit.
+void TerrainTileSet::fill_fans() {
+  for (u8& to : fans_to_)
+    to = 0;
+  if (tiles_.seam_coarse_side == 0) return;
+  for (u32 level = far_ + 1; level < levels_; ++level) {
+    const u32 ring = ring_of_level(level);
+    fans_to_[level] = static_cast<u8>(level);
+    if (ring == 0) continue;
+    const f64 from = static_cast<f64>(tiles_.radius[ring - 1]);
+    for (u32 inner = ring; inner-- > 0;) {
+      const f64 reach =
+          static_cast<f64>(tiles_.radius[inner]) * (1.0 + static_cast<f64>(tiles_.hysteresis));
+      if (inner + 1 < ring && reach + 1.0 < from) break;
+      fans_to_[level] = static_cast<u8>(level_of_ring(inner));
+    }
+  }
 }
 
 // The incremental model from the chunk lists as they stand (after the first fill or a whole
@@ -1183,7 +1444,7 @@ f64 TerrainTileSet::padding(u32 level, std::span<const f32> field,
   const f64 before =
       padding_of(std::span<const TerrainChunk>(previous_[level].data(), previous_[level].size()),
                  field, window);
-  return std::max(now, before);
+  return std::max(std::max(now, before), fan_padding(level, field, window, false));
 }
 
 bool TerrainTileSet::build(const TerrainDesc& terrain, const TerrainTilesDesc& tiles,
@@ -1257,6 +1518,12 @@ bool TerrainTileSet::build(const TerrainDesc& terrain, const TerrainTilesDesc& t
         margin_tiles;
     margin_mm_[level] = std::llround(margin_tiles * t * 1000.0);
     half_mm_[level] = static_cast<i64>(std::ceil(reach_tiles)) * tile_mm_;
+  }
+  fill_fans();
+  if (tiles.seam_coarse_side != 0) {
+    ENGINE_LOG_INFO(log_renderer, "between two rings the coarser tile carries the seam",
+                    log::field("outer_ring_fans_to_ring",
+                               ring_of_level(static_cast<u32>(fans_to_[far_ + 1]))));
   }
   // **Every far level is one the source answers** (roadmap W77), asked once at the camera's
   // lattice point before anything is built: a tile set holds the filtered lattices it was built
@@ -1360,7 +1627,11 @@ bool TerrainTileSet::build(const TerrainDesc& terrain, const TerrainTilesDesc& t
       vertices = std::max<u64>(vertices, chunk.lod.mesh.vertices.size());
       triangles = std::max<u64>(triangles, chunk.lod.mesh.triangles.size());
     }
-    if (clusters == 0) {
+    // **Where the coarser tile carries the seam, a tile is its largest with a fan on every side**
+    // (ADR-0092), which no tile of the first layout need have: one is built for its size, where the
+    // ring already has one.
+    const bool fans = fans_to_[level] > level;
+    if (clusters == 0 || fans) {
       // No tile of this ring in the first layout (a ring narrower than a tile's half-diagonal):
       // one built where the camera is, for its size alone.
       TerrainTileMeshSpec spec;
@@ -1368,15 +1639,49 @@ bool TerrainTileSet::build(const TerrainDesc& terrain, const TerrainTilesDesc& t
       spec.cells = level_cells_[level];
       spec.spacing_mm = lattice_[level].spacing_mm;
       spec.uv_size_mm = uv_size_mm_;
+      if (fans) {
+        if (!chunks_[level].empty()) {
+          spec.x = chunks_[level][0].i;
+          spec.z = chunks_[level][0].j;
+        }
+        for (u32 l = 0; l < k_max_terrain_levels; ++l) {
+          spec.level_cells[l] = level_cells_[l];
+          spec.fans_to[l] = fans_to_[l];
+        }
+        for (u32 e = 0; e < 4; ++e) {
+          spec.neighbours.edge[e] = fans_to_[level];
+          spec.neighbours.corner[e] = fans_to_[level];
+        }
+      }
       const u32 a = spec.cells + 3;
       Vector<f32> h(static_cast<usize>(a) * a);
-      if (!source_.filtered(terrain.time_s, spec.spacing_mm, lattice_[level].filter_mm, -1, -1, a,
-                            a, std::span<f32>(h.data(), h.size())))
+      if (!source_.filtered(terrain.time_s, spec.spacing_mm, lattice_[level].filter_mm,
+                            spec.x * static_cast<i32>(spec.cells) - 1,
+                            spec.z * static_cast<i32>(spec.cells) - 1, a, a,
+                            std::span<f32>(h.data(), h.size())))
         return fail(
             "world tiles: the source refused an empty ring's sizing tile (missing tile or "
             "unsupported filter)");
+      // The fans' heights are the edge's own, drawn straight between its points: a tile set built
+      // ahead may hold the finer lattice only where a finer tile can stand, and the edge is locked
+      // at every level of the DAG whatever its heights.
+      Vector<f32> along;
+      for (u32 e = 0; e < 4 && fans; ++e) {
+        const u32 pieces = terrain_tile_fan(spec, e).pieces;
+        if (pieces == 0) continue;
+        for (u32 k = 0; k <= spec.cells * pieces; ++k) {
+          const u32 k0 = std::min(k / pieces, spec.cells - 1);
+          const u32 across = e == 1 || e == 3 ? spec.cells + 1 : 1u;
+          const auto at = [&](u32 p) {
+            return e < 2 ? h[(p + 1) * a + across] : h[across * a + p + 1];
+          };
+          const f32 t1 = static_cast<f32>(k - k0 * pieces) / static_cast<f32>(pieces);
+          along.push_back(at(k0) + (at(k0 + 1) - at(k0)) * t1);
+        }
+      }
       TerrainTileMesh mesh;
-      build_terrain_tile_mesh(spec, std::span<const f32>(h.data(), h.size()), mesh);
+      build_terrain_tile_mesh(spec, std::span<const f32>(h.data(), h.size()), mesh,
+                              std::span<const f32>(along.data(), along.size()));
       geometry::ClusterLodMesh lod;
       geometry::AttributeSource attributes;
       attributes.normals = std::span<const Vec3>(mesh.normals.data(), mesh.normals.size());
@@ -1389,9 +1694,9 @@ bool TerrainTileSet::build(const TerrainDesc& terrain, const TerrainTilesDesc& t
         levels_ = 0;
         return false;
       }
-      clusters = lod.mesh.clusters.size();
-      vertices = lod.mesh.vertices.size();
-      triangles = lod.mesh.triangles.size();
+      clusters = std::max<u32>(clusters, lod.mesh.clusters.size());
+      vertices = std::max<u64>(vertices, lod.mesh.vertices.size());
+      triangles = std::max<u64>(triangles, lod.mesh.triangles.size());
     }
     Capacity& c = capacity_[level];
     c.slots = static_cast<u32>(2 * most_tiles);
@@ -1401,8 +1706,10 @@ bool TerrainTileSet::build(const TerrainDesc& terrain, const TerrainTilesDesc& t
     // first layout held must not find its slot too small. Rounded to four, not to the sixteen it
     // was: a slot's run is pairs the cull pass visits every frame whether the tile fills it or
     // not, and a coarse ring's tile is one or two clusters, so sixteen was eight times its pairs
-    // over the ring with the most slots.
-    const u32 grid_triangles = 2 * level_cells_[level] * level_cells_[level];
+    // over the ring with the most slots. A fan adds a triangle for each vertex it adds, on four
+    // sides at most.
+    const u32 fan_triangles = fans ? 4 * (level_cells_[fans_to_[level]] - level_cells_[level]) : 0u;
+    const u32 grid_triangles = 2 * level_cells_[level] * level_cells_[level] + fan_triangles;
     const u32 unsimplified = 2 * ((grid_triangles + 63) / 64);
     c.clusters_per_slot =
         (std::max(static_cast<u32>(std::ceil(static_cast<f64>(clusters) * slack)), unsimplified) +
@@ -1463,9 +1770,14 @@ TerrainTileMeshSpec TerrainTileSet::spec_of(i32 x, i32 z, u8 level,
   const i32 dx[4] = {-1, 1, -1, 1};
   const i32 dz[4] = {-1, -1, 1, 1};
   for (u32 c = 0; c < 4; ++c) {
-    spec.neighbours.corner[c] =
-        coarsest(coarsest(at(x + dx[c], z), at(x, z + dz[c])), at(x + dx[c], z + dz[c]));
+    const u8 a = at(x + dx[c], z), b = at(x, z + dz[c]), d = at(x + dx[c], z + dz[c]);
+    u8 corner = coarsest(coarsest(a, b), d);
+    // All rings, with the coarser side carrying: the finest draws it (`corner_decides`).
+    if (fans_to_[corner] != 0) corner = std::max(std::max(a, b), d);
+    spec.neighbours.corner[c] = corner;
   }
+  for (u32 l = 0; l < k_max_terrain_levels; ++l)
+    spec.fans_to[l] = fans_to_[l];
   return spec;
 }
 
@@ -1737,6 +2049,9 @@ bool TerrainTileSet::rebuild_changes(const TerrainRingLayout& target, f64 time_s
     const u32 index = list.size();
     place(level, todo[t].spec.x, todo[t].spec.z, index);
     if (built[t].grid_vertices == 0) ++empty_[level];
+    // A level a new tile's fans are drawn from has its fields measured against them, though its own
+    // tiles may be the ones it had. Its `previous_` above is left as it is.
+    touched_levels |= fan_levels(built[t]);
     list.push_back(std::move(built[t]));
     added_[level].push_back(index);
   }
@@ -1812,9 +2127,12 @@ bool TerrainTileSet::build_tile(const TerrainTileMeshSpec& spec, u64 key, f64 ti
   if (!source_.filtered(time_s, spec.spacing_mm, lattice_[spec.level].filter_mm, i0, j0, a, a,
                         std::span<f32>(h.data(), h.size())))
     return false;
+  Vector<f32> fans;  // empty, and nothing asked, for a tile with no fanned edge
+  if (!terrain_fan_heights(spec, source_, time_s, fans)) return false;
   const i64 t1 = time::monotonic_ns();
   heights_ns.fetch_add(t1 - t0, std::memory_order_relaxed);
-  build_terrain_tile_mesh(spec, std::span<const f32>(h.data(), h.size()), mesh);
+  build_terrain_tile_mesh(spec, std::span<const f32>(h.data(), h.size()), mesh,
+                          std::span<const f32>(fans.data(), fans.size()));
   chunk.i = spec.x;
   chunk.j = spec.z;
   chunk.corner_x_mm = mesh.corner_x_mm;
@@ -1839,6 +2157,7 @@ bool TerrainTileSet::build_tile(const TerrainTileMeshSpec& spec, u64 key, f64 ti
       chunk.lod = geometry::ClusterLodMesh{};
       chunk.rest_window = gfx::TerrainField{};
       chunk.rest.clear();
+      chunk.fans.clear();
       mesh_ns.fetch_add(time::monotonic_ns() - t1, std::memory_order_relaxed);
       return true;
     }
@@ -1855,7 +2174,7 @@ bool TerrainTileSet::build_tile(const TerrainTileMeshSpec& spec, u64 key, f64 ti
   }
   // The rest heights: the tile's lattice points at the level's spacing, which every vertex of every
   // level of its DAG is one of (a vertex drawn from a coarser level too: that lattice is part of
-  // this one).
+  // this one) but a fan's, whose edge keeps its own, over the lattice of the level that draws it.
   chunk.rest_window = gfx::TerrainField{};
   chunk.rest_window.i0 = i0 + 1;
   chunk.rest_window.j0 = j0 + 1;
@@ -1865,6 +2184,19 @@ bool TerrainTileSet::build_tile(const TerrainTileMeshSpec& spec, u64 key, f64 ti
   for (u32 j = 0; j <= spec.cells; ++j) {
     for (u32 i = 0; i <= spec.cells; ++i)
       chunk.rest[j * (spec.cells + 1) + i] = h[(j + 1) * a + i + 1];
+  }
+  chunk.fans.clear();
+  for (u32 e = 0, at = 0; e < 4 && !fans.empty(); ++e) {
+    const TerrainTileFan fan = terrain_tile_fan(spec, e);
+    if (fan.level == 0) continue;
+    TerrainFanRest rest;
+    rest.level = fan.level;
+    rest.window = fan_window(spec, e, fan.pieces);
+    rest.rest.resize(rest.window.nx * rest.window.nz);
+    for (u32 k = 0; k < rest.rest.size(); ++k)
+      rest.rest[k] = fans[at + k];
+    at += rest.rest.size();
+    chunk.fans.push_back(std::move(rest));
   }
   mesh_ns.fetch_add(time::monotonic_ns() - t1, std::memory_order_relaxed);
   return true;
@@ -2079,6 +2411,9 @@ bool TerrainTileSet::rebuild(const TerrainRingLayout& target, f64 time_s, jobs::
     previous_[level] = std::move(replaced);
     moved |= 1u << level;
   }
+  // And the levels the new tiles' fans are drawn from, as the rebuild of what changed has it.
+  for (const Job& job : todo)
+    moved |= fan_levels(chunks_[job.level][job.index]);
   layout_ = target;
   layout_.generation = target.generation;
   withheld_ = withheld;
