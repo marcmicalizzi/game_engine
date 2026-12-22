@@ -702,7 +702,8 @@ TEST_CASE("deformation: the same entities end on the same bytes at one worker an
   jobs::JobSystemConfig config;
   config.performance_workers = 4;
   jobs::JobSystem job_system(config);
-  // Two particle groups each, so there is a solve to split, and close enough to touch.
+  // Two cages of two particle groups each, so there is a solve to split. They are apart: the
+  // backend has no contact between one soft body and another.
   const auto run = [&job_system](u32 workers, u64& backend_jobs) {
     Rig rig(world_options(&job_system, workers));
     add_ground(rig.phys, k_origin);
@@ -710,7 +711,7 @@ TEST_CASE("deformation: the same entities end on the same bytes at one worker an
     Placed placed;
     placed.volume = k_wide;
     rig.place(1, placed);
-    placed.at = WorldPos{0.2, 2.0, 0.1};
+    placed.at = WorldPos{2.0, 2.0, 0.0};
     rig.place(2, placed);
     rig.step(180);
     backend_jobs = rig.phys.stats().backend_jobs;

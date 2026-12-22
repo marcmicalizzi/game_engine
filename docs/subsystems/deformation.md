@@ -65,6 +65,8 @@ A cage's size is held to ADR-0029's too. More than 800 particles is refused when
 
 The physics world has no way to move a soft body or to change which budget it is on, so a new one is the only way to say either.
 
+**A cage meets rigid bodies and not other cages.** The backend has no contact between one soft body and another ([ADR-0026](../adr/0026-deformable-volumes-first-class.md) leaves it for later), so two cushions pass through each other.
+
 **One entity is a rigid body or a deformable volume, not both.** Nothing refuses the pair: it gets a body and a cage in the same place, which push each other apart. The cage of something with a rigid part inside it is roadmap S69's.
 
 ## Tiers
