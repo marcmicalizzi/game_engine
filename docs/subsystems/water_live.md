@@ -258,6 +258,43 @@ With the tier baked, or in a build without the capability, the rule is not asked
 
 **A tile's body, and the switch for looking** (W335, W254's first stage, 2026-12-10): `TileBodies` (`tile_bodies.h`) matches the scene's grid bodies to a `TiledArea`'s tile squares (64 cells of the area's size, the corner on the world's grid, at the datum) and says at each tick which body draws, one for each awake tile and none other, with each body's bed and depths in its own cells. engine-view's `water_live.mixed.look` (off by default; ADR-0083 decision 6(b)) uses it to step a mixed area's first reach on the host and draw it by those bodies, with the channels running into the area left undrawn while it is on, so no water is drawn twice. Held by `tests/tile_bodies_tests.cpp`; the rule and what it lacks on [water-tile-bodies](../experiments/water-tile-bodies.md).
 
+**What engine-view keeps by the frame's place** (R420, 2026-12-21; built, not yet run on a card).
+Under the switch, engine-view's frame step (`record_look` in `apps/engine_view/live_water_view.cpp`)
+writes each awake tile's depths on the host, from `TileBodies::depths`, into a host-visible plane
+of 64 × 64 floats and points the body's grid copy at it (`GpuScene::set_water_live_source`). It
+keeps **three planes a tile, one for each [frame place](renderer.md#the-frames-place), and writes
+the one of `FrameStepContext::place`**, never the frame slot's. The reason is the reader a frame
+later: with sampling over time's inputs on, the next frame's second pool write reads last frame's
+water through last frame's deform table, which names last frame's grid copy, which names last
+frame's plane; and at two frames in flight a plane kept by frame slot is the one the frame after
+that is writing on the host while the read may still be on the card. That is the deform table's
+fault (R419) in a region the renderer does not own, so the renderer's mend alone could not close
+it: the step is handed the place beside the slot, and the grid copy it sets is the place's as
+well. What stays by frame slot is what the step's own frame alone reads, `LiveWater::record`'s
+staging and read-backs. A live domain's body (`record_step`) keeps no plane, since its grid copy
+names the state the card steps, and sets the place's copy for the same reason; whether last
+frame's *state* is still there for that read is another question (R422). The memory is what it
+was: 16,384 bytes a plane, three a tile with a body, of which the third was untouched at two
+frames in flight while they were kept by slot. Held without engine-view by `water live body: no
+frame in flight rewrites the plane last frame's is read from` (`systems/water`'s
+`live_body_scene_tests.cpp`): a frame step of the test's own keeps a plane a place, and over eight
+frames the plane a recording writes is the one the renderer named and neither of the two the
+frames before wrote. engine-view's own step is read and not run by a case.
+
+**A live domain's own motion is measured, not yet held** (R422, 2026-12-21; built, not yet run
+on a card). A live body's vertices stand at the bed plus the depth, so its motion between two frames
+is the change of its depths. The state has two copies and every sub-step writes the other, and
+last frame's grid copy names the copy that was current after last frame's step, so by reading
+the pool's second write finds this frame's state, or a sub-step of it, where it wants last
+frame's, and a moving body's own motion would measure as zero. `water_live motion: a live body's
+motion is the change of its depths (R422)` (`tests/live_body_motion_tests.cpp`) measures it: a
+mound 0.4 m high falling in still water 0.3 m deep, four ticks a frame through a frame step as
+engine-view's `record_step` records them, the depths read back before and after the captured
+frame, and each cell whose surface moved 0.3 px or more projected at both depths through the
+frame's own matrix against the motion channel's vector there. It asserts first that the body
+moved, prints what it measured, and is `doctest::skip()`: no suite runs it until the row is
+decided, and it runs by name with `--no-skip`. No mend is made before the fault is seen.
+
 ## A fall's two ends
 
 (Roadmap W255, 2026-12-21; `live_fall.h`, the reference's form over two `TiledArea`s.) A fall
@@ -327,43 +364,6 @@ against the reference within S × 2⁻²³ of the water involved, as the step's 
 ends awake and over the four states in turn, and over a pool with a source and a sink of its own
 (the landing water is a term apart after them, in the reference's order); the GPU time of a tick
 with and without one link is reported. By how much the two agree is written here at the first run.
-
-**What engine-view keeps by the frame's place** (R420, 2026-12-21; built, not yet run on a card).
-Under the switch, engine-view's frame step (`record_look` in `apps/engine_view/live_water_view.cpp`)
-writes each awake tile's depths on the host, from `TileBodies::depths`, into a host-visible plane
-of 64 × 64 floats and points the body's grid copy at it (`GpuScene::set_water_live_source`). It
-keeps **three planes a tile, one for each [frame place](renderer.md#the-frames-place), and writes
-the one of `FrameStepContext::place`**, never the frame slot's. The reason is the reader a frame
-later: with sampling over time's inputs on, the next frame's second pool write reads last frame's
-water through last frame's deform table, which names last frame's grid copy, which names last
-frame's plane; and at two frames in flight a plane kept by frame slot is the one the frame after
-that is writing on the host while the read may still be on the card. That is the deform table's
-fault (R419) in a region the renderer does not own, so the renderer's mend alone could not close
-it: the step is handed the place beside the slot, and the grid copy it sets is the place's as
-well. What stays by frame slot is what the step's own frame alone reads, `LiveWater::record`'s
-staging and read-backs. A live domain's body (`record_step`) keeps no plane, since its grid copy
-names the state the card steps, and sets the place's copy for the same reason; whether last
-frame's *state* is still there for that read is another question (R422). The memory is what it
-was: 16,384 bytes a plane, three a tile with a body, of which the third was untouched at two
-frames in flight while they were kept by slot. Held without engine-view by `water live body: no
-frame in flight rewrites the plane last frame's is read from` (`systems/water`'s
-`live_body_scene_tests.cpp`): a frame step of the test's own keeps a plane a place, and over eight
-frames the plane a recording writes is the one the renderer named and neither of the two the
-frames before wrote. engine-view's own step is read and not run by a case.
-
-**A live domain's own motion is measured, not yet held** (R422, 2026-12-21; built, not yet run
-on a card). A live body's vertices stand at the bed plus the depth, so its motion between two frames
-is the change of its depths. The state has two copies and every sub-step writes the other, and
-last frame's grid copy names the copy that was current after last frame's step, so by reading
-the pool's second write finds this frame's state, or a sub-step of it, where it wants last
-frame's, and a moving body's own motion would measure as zero. `water_live motion: a live body's
-motion is the change of its depths (R422)` (`tests/live_body_motion_tests.cpp`) measures it: a
-mound 0.4 m high falling in still water 0.3 m deep, four ticks a frame through a frame step as
-engine-view's `record_step` records them, the depths read back before and after the captured
-frame, and each cell whose surface moved 0.3 px or more projected at both depths through the
-frame's own matrix against the motion channel's vector there. It asserts first that the body
-moved, prints what it measured, and is `doctest::skip()`: no suite runs it until the row is
-decided, and it runs by name with `--no-skip`. No mend is made before the fault is seen.
 
 ## Capability contract (ADR-0027)
 
