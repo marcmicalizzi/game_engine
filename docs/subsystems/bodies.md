@@ -46,10 +46,13 @@ The entity store rewrites every mapped field, so an edit of any kind also puts t
 **A body at LOD0 and LOD1, none past it** ([05 §5.11](../plan/05-simulation.md#511-integration-notes)). The system follows an entity at every tier and makes or removes its body as the tier hooks say:
 
 - demoted past tier 1: the body is removed, and the entity keeps the transform the last read back gave it;
+- promoted for the first time, with no body before: the body is made at the entity's transform and starts awake, as one materialized at tier 0 does;
 - promoted back: a body is made at the entity's transform, asleep if it was asleep when it left;
 - between tiers 0 and 1: nothing.
 
-**A tier change is not an event in the world: it wakes nothing and writes nothing back.** What rests on a demoted body stays asleep where it is, and finds its support under it when that returns. A body that left asleep comes back asleep, its support there or not, so a tile of props crossing the edge of tier 1 writes none of them to the document. A deletion or an edit is an event wherever the things are: a support deleted or edited while it is away wakes the load lying where it was, and one deleted while the load is away brings the load back awake. Two bodies are awake after a promotion, neither because of it: one that had never had a body before, which is new to the world and finds its own rest as it would at tier 0, and one whose entity's transform was changed while it was away.
+A kinematic body is made asleep on every one of these paths, at first sight too, and its first move wakes it: awake, it would wake what lies on it.
+
+**A body's first promotion makes it, and it starts awake; every later change of its tier is not an event in the world: it wakes nothing and writes nothing back.** The first can wake a sleeper the new body touches and write its record as it settles, and where a tile materializes far and comes near it is every prop's first approach. After it, what rests on a demoted body stays asleep where it is, and finds its support under it when that returns. A body that left asleep comes back asleep, its support there or not, so a tile of props crossing the edge of tier 1 writes none of them to the document. A deletion or an edit is an event wherever the things are: a support deleted or edited while it is away wakes the load lying where it was, and one deleted while the load is away brings the load back awake. A body also comes back awake when it was moving as it left, and when its record or its entity's transform was changed while it was away.
 
 It never picks a tier. The tier an entity is materialized at counts once, when it is first seen: the driver passes its own configured tier on every edit, and an entity that has been promoted since keeps the tier it was given.
 
@@ -57,7 +60,7 @@ It never picks a tier. The tier an entity is materialized at counts once, when i
 
 **A load that is awake while its support is away falls through the place where it was.** The sequence: a crate sleeps on a table; the table is demoted to tier 2 and its body goes, the crate staying at tier 1, asleep at its place; something else wakes the crate, a thrown stone, a push, an edit of its record or of the table's; there is nothing under it, so it falls to the ground or, with no body there, for good, and write-back follows it into the document. A crate that had not yet fallen asleep when the table went falls at once. When the table returns the crate is where it fell, which can be inside the table: it lies there until something wakes it and is then pushed out. This stands until the tier assigner moves a support and what rests on it together (roadmap S146).
 
-**A tile let go is a deletion, to this module.** The driver dematerializes a deleted record and one whose tile a host let go through the same hook, which does not say which, so a load in the next tile that rested on something in the tile wakes and falls.
+**A tile let go is a deletion, to this module.** The driver dematerializes a deleted record and one whose tile a host let go through the same hook, which does not say which, so a load in the next tile that rested on something in the tile wakes and falls, and one that is away itself comes back awake.
 
 ### What a body loses
 
@@ -84,7 +87,7 @@ A body that cannot be made is not made: the entity still exists with its compone
 - `Body`'s defaults are `physics::BodyDesc`'s, and `PhysicsProp`'s are `Body`'s.
 - A static record is never written back.
 - A resting body is neither read back nor written back.
-- A change of tier wakes no sleeping body and writes no transform.
+- After a body's first promotion, which makes it awake, a change of tier wakes no sleeping body and writes no transform.
 - The same records end on the same bytes at one worker and at four, and in whatever order they were inserted into the document.
 - A body never outlives its entity or its `Body` component, whatever removed them, nor the system.
 - After the last record is deleted the physics world holds none of this module's bodies or shapes.
