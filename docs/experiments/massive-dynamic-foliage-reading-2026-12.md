@@ -123,7 +123,7 @@ with the row.
 
 ## What owns no pixel (R417)
 
-**Written 2026-12-20, not yet compiled or run; the table below is empty until its flight.**
+**Written 2026-12-20; its device cases are owed, and the table below is empty until its flight.**
 
 **The census.** With `--census` and `renderer.rt.census_coverage` (false), the census's second
 pass reads each frame's ids once — the capture's under `--census-pixels`, otherwise
