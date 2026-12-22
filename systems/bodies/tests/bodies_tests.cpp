@@ -1476,6 +1476,42 @@ TEST_CASE("bodies: a prop never near enough for a body says it moves once its su
   CHECK_FALSE(rig.sink.wrote(rid(4)));
 }
 
+// Each of these leaves a settled prop to start awake at its next body, or already awake in one, and
+// its component says so at once, not at the next read-back: a prop with no body is never read back.
+TEST_CASE("bodies: a settled prop says it moves when its next body is to start awake") {
+  enum class How : u8 { EditedAway, MovedAway, WokenAsItLeft };
+  for (const How how : {How::EditedAway, How::MovedAway, How::WokenAsItLeft}) {
+    CAPTURE(static_cast<u32>(how));
+    doc::Document d = empty_document();
+    create(d, 1, ground());
+    create(d, 2, crate({0.0, 0.6, 0.0}));
+    Rig rig;
+    rig.write_back_to(d);
+    rig.driver.materialize(d);
+    rig.step(k_settle_ticks);
+    REQUIRE(rest_of(d, 2) == "rests");
+
+    if (how == How::WokenAsItLeft) REQUIRE(rig.phys.activate_body(rig.body(2)));
+    rig.change_tier(2, 0, 2);
+    REQUIRE(rig.body(2).is_null());
+    if (how == How::EditedAway) {
+      CHECK(rig.entity(2).get<bodies::Body>().resting);  // it left asleep
+      set(d, 2, "friction", JsonValue(0.7));
+      rig.driver.materialize(d);
+    }
+    if (how == How::MovedAway) {
+      const flecs::entity moved = rig.entity(2);
+      moved.get_mut<world::Transform>().position.y = 2.0;
+      moved.modified<world::Transform>();
+      rig.change_tier(2, 2, 0);
+      REQUIRE_FALSE(rig.body(2).is_null());
+    }
+    CHECK_FALSE(rig.entity(2).get<bodies::Body>().resting);
+    rig.step(1);
+    CHECK(rest_of(d, 2) == "moves");
+  }
+}
+
 // The mark is about the place it was written with, and only a world that runs can see the place
 // change: an edit made while none does has to say both.
 TEST_CASE("bodies: a settled prop lifted while no world runs falls if its mark is cleared too") {
