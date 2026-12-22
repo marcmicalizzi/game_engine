@@ -100,6 +100,12 @@ Vector<ScenePipeline> scene_pipeline_list(const ScenePipelineFacts& facts,
   if (resolved.ray_path) {
     add(out, "ray_visibility", resolved.trace_tie_count ? "trace_count_main" : "trace_main");
   }
+  // R226: the drawn-only entries' mesh draw over the trace, and its masked variant.
+  if (resolved.trace_raster_drawn_only) {
+    add(out, "cluster_mesh_drawn_only", "mesh_drawn_only_main/fs_visibility");
+    if (facts.masked)
+      add(out, "cluster_mesh_drawn_only", "mesh_drawn_only_main_masked/fs_visibility_masked");
+  }
   if (resolved.shadows) {
     add(out, "resolve_half_sun", "half_sun_main");
     if ((options.diagnose & gfx::k_resolve_diagnose_sun_pass) != 0u)

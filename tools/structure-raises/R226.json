@@ -1,0 +1,15 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R226",
+  "reason": "R226 first stage: record_frame takes the frame decision, the records line and the call of the drawn-only pass (the pass itself is in a file of its own and adds no add_pass to record_frame); engine-view main.cpp one line naming the switch in the report; renderer.md, gfx.md, apps.md and frame-waits-on-the-card.md take the row's sections: the mixed frame's definition, where it differs from the traced one and by how much, the masked instance's mask level, and the refusals",
+  "date": "2026-12-21",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.record_frame.lines": 14,
+    "engine_view.main_cpp.lines": 1,
+    "page:docs/subsystems/renderer.md": 11359,
+    "page:docs/subsystems/apps.md": 196,
+    "page:docs/subsystems/gfx.md": 1657,
+    "page:docs/experiments/frame-waits-on-the-card.md": 4222
+  }
+}

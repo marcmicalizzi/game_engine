@@ -646,6 +646,26 @@ At **3840×2160** (one view, the same path and flags, the same hour) there is no
 
 **What is left** (proposed, unnumbered): build the top level over the live records only (the casters' half compacted, as R143 compacted the bottom level), which takes back the 0.4–0.5 ms; size the bottom-level set's structure count by what recent frames built, as `RtCapacity` sizes the clusters, which takes back most of the 449 MB; and say whether the bounce should trace the caster half at all (its rays leave surfaces the camera sees; a caster that faces away from the camera can still face such a surface, so leaving it out changes the bounce's light).
 
+### Drawn-only instances by the rasterizer in a traced frame
+
+Roadmap R226, first stage (2026-12-21; built, its cases off a device green; its device cases and its flights are owed, and until they are in, what is said of the picture and the cost is the design's). **It is an approximation of the traced frame with a definition, not the traced frame**, and it is off by default. **Under `--raster rt` an instance no light's ray may meet is in the frame's structures for the camera's rays alone**: the caster policy's untraced instances ([the caster policy](#the-caster-policy)) carry the mask 0xfe, and only the primary rays, their tie scan and the reference path tracer's first ray trace with a mask that meets it ([gfx](gfx.md#the-ray-mask); the shadow rays, the bounce, `hit_shade.slang`'s reflection rays and the path tracer's later bounces all trace the caster bit). So everything the chain does for such an instance — its records, its cluster structures, its share of the bottom-level and top-level builds, and every camera ray's traversal past it — buys one thing a rasterizer also gives: its pixels in the visibility buffer. On a world with a sward that is most of what the frame builds (the page's own counts: 2,308 → 67,934 structures on the grass-only scene when R110 put the grass in the chain).
+
+**The switch**: `renderer.trace.raster_drawn_only` (false; read when a renderer is made; `ResolvedSettings::trace_raster_drawn_only`, set only on the ray path of a device with mesh shaders). With it, a frame's records leave every untraced instance out and one raster pass, `drawn only`, draws them after the trace into the buffer the trace wrote. **It keys on two flags of the instance and nothing of what generated it**: `k_instance_untraced` set and `k_instance_static_rt` clear (a rigid form with a static structure is referenced by its top-level record whatever the records pass did, so the rays keep drawing it).
+
+**How little moves, and why that is the point.** The records pass already has the rule: with the mode bit `untraced_drawn` clear, `clas_records.slang` refuses every untraced entry, which is what a rasterized picture with traced shadows runs every frame. The switch clears that bit on a traced frame (`record_frame`, one line), so **the chain a mixed frame builds is the chain `--raster hw --shadows rt` builds**, and no records module, no cull module and not `trace_main` gained a line or a branch. The rasterizer is a module of its own, `cluster_mesh_drawn_only.slang`: it includes `cluster_mesh.slang`, takes its fragment stages as they are, and repeats its two mesh stages with one more term in `keep` (the two flags above). **Off costs the default path nothing by construction**: no shader source the default frame compiles is edited, the two pipelines (`ScenePipelineSlot::drawn_only`, and `drawn_only_masked` in a scene with an alpha-tested material) are described only under the switch (`describe_scene_pipelines`; the library loads a module on first use, so the module is not even loaded), and the frame's one new test is a bool read once (`SceneRenderer::drawn_only_frame`).
+
+**The order: trace first, then rasterize.** The trace stores a word in every pixel and reads none (R284), so the rasterizer's atomic max over those words is the whole merge, and the trace is untouched. The other order, rasterize first and end each camera ray at the rasterized depth, is the second stage: it is what shortens the rays over the drawn-only pixels, and it needs a variant of the trace.
+
+**What the mixed frame is.** **A pixel, the maximum of the trace without the drawn-only entries and the rasterizer's words for them**, depth, pair and triangle in that order; so the picture is a function of the scene, as each writer's is, and a pixel the rasterizer misses keeps the traced word behind it, so there is no hole. It is **not** the fully traced frame's word for word, and neither was `--raster hw` ever `--raster rt`'s: the ray's depth is `clip.z / clip.w` of the hit point and the rasterizer's is interpolated, a rigid mesh's structures hold its float positions while the rasterizers draw its 16-bit grid (within √3/2 of a grid step through the instance's scale; a deformed instance's are the pool's floats on both sides), and the two cover a silhouette's pixels by two rules. So against the fully traced frame the mixed frame may differ (a) on the drawn-only instances' own silhouettes and shared edges, the pixels where the two rasterizers have always differed (`rt_tests.cpp` bounds them at one in 200 of the covered pixels), (b) where a drawn-only surface and a traced one lie within that depth difference of each other — a blade's foot at the ground it stands in — and (c) **along the whole cut edge of an alpha-tested drawn-only instance: it keeps the rasterizer's mask, the quad's level of its texture (`mask_keeps`), where the traced frame keeps level 0 (`mask_keeps_level0`), so its cut-out is the rasterized frame's** at every distance where the level is not 0, and no count of silhouettes bounds that. **How large (a) and (b) should be**, derived and not measured: a ray through a pixel's centre and the interpolated depth there are one point of one plane, so a deformed instance's two depths differ by arithmetic alone, a few units in the last place of a reversed-Z word, about 1e-7 of the distance each; an instance drawn from its grid adds at most the √3/2 of a step above (a 2 m patch's step is 30 µm); and of the pixels a silhouette crosses, about one in a hundred changes owner, two of the rasterizer's 1/256 sub-pixel steps. The flights' counts are read against these. **The tie rule holds within each writer and not across the two**: equal depth bits still go to the larger (pair, triangle), but a rasterized and a traced surface at the same place do not produce equal bits, so their order is the arithmetic's, the same every frame. Stage two is where that is settled by the key, since there one thread holds both words. Everywhere else — a drawn-only pixel off its silhouette and its cut edges, a traced pixel no drawn-only surface is near — the word is the one the rasterized frame, or the traced frame, writes.
+
+**The run, the pool and the readers.** No run is added and `gfx::CullParams` does not grow: the drawn-only entries stay in run 0 of the visible list, the pass draws that run with the view's own run 0 block (`visible_offset` and all), and a workgroup whose instance the rays drew emits nothing. So an entry's index is what it was, a deformed instance's pool block is the one the pool pass filled for it, and the resolve's pair-to-entry table, the motion pass, the screen-space contact march and the occlusion term's Hi-Z (built after this pass) read a buffer of the same pairs. The pass draws each view through its own viewport, as the hardware pass does, but **past one view the switch does nothing yet**: no case holds the pass there, and a wrong region would be another view's pixels, which no later pass undoes (the refusals, below). **What the one run costs** is a mesh workgroup per traced entry that draws nothing; a run of the drawn-only entries alone is the cut to make if the flights say that cost shows. The pass's time is under the frame's `hw` zone (`gpu_hw`, the first view's name for every view), which a traced frame otherwise leaves empty, so the frame record gains no field.
+
+**Three frames are traced whole whatever the switch says**, decided each frame (`SceneRenderer::drawn_only_frame`): the reference renderer's (`rt_complete`: the path tracer's first ray is a camera ray against these structures), and the two `drawn_only_refusal` names — a frame of **more than one view**, a surround's, until a case holds the pass over several, and a frame under `renderer.sward.caster_m`, where a blade near the eye is a caster through its drawn structure and leaving it out would remove a shadow. **A refusal is counted** (`Stats::drawn_only_refused`, the frames of the run; `Stats::drawn_only` says what the last frame did) and the first is logged with its reason (`drawn-only instances traced: the frame is refused the switch`), and a refused flight shows as a `gpu_hw` of 0, though the report's `machine.trace_raster_drawn_only` says the switch resolved on. Because a frame may be refused, **the scene is still sized as a traced scene** (`GpuScene`'s first estimate and the resident cache count the untraced instances): the per-frame capacity follows what recent frames built (below), so the chain's memory comes back by that policy within its window, and the resident cache's structures for meshes only untraced instances use are not given back in this stage. The other side of that policy: `renderer.sward.caster_m` raised while running asks its first whole frames of a capacity sized for the mixed ones, and a frame in flight then keeps whole instances, drawn before caster, and counts the rest, as any frame does that asks for more than recent ones built.
+
+**How it scales down.** Memory first: the saving is the untraced instances' share of the frame's cluster structures and of the two builds' scratch, which on a card with little memory is the part of a traced forest's chain that grows with the sward's density rather than with the picture. The cost side is a mesh-shader draw, so a device without mesh shaders resolves the switch off and draws the fully traced frame.
+
+**What holds it**: `renderer: the drawn-only rasterizer's pipelines are described only under its switch` and `renderer: the drawn-only switch resolves on the ray path of a mesh-shader device` and `renderer: the drawn-only switch is refused past one view and beside near casters` off any device; on one, `renderer: a traced frame's drawn-only instance is rasterized and leaves the chain` (**the definition, every pixel's depth and ids**, against the ground traced alone and the cube rasterized alone, `drawn_only_composition.h`; equal words, depth included, where the same writer wrote in the mixed and a pure frame; the pixels whose instance differs counted and held to one in 200; the structures wanted equal to the rasterized frame's; rigid and deformed), `alpha mask: a traced frame's masked drawn-only instance keeps the rasterizer's mask` (the same definition over a masked quad, its difference from the traced frame counted and not bounded; the fixture's texture has one level, so the two masks' levels are not told apart there) and `renderer: a frame refused the drawn-only switch is the traced frame, and counted` (`raster_drawn_only_tests.cpp`, `alpha_mask_tests.cpp`). **Not held by a case yet**: a static form flagged untraced, more than one view, and a tie between the two writers. **Owed before the default could move**: the flights ([the experiment's section](../experiments/frame-waits-on-the-card.md)), and the owner's word on whether a traced frame that rasterizes its sward still counts as the traced setting.
+
 ## The ray tracing chain's memory
 
 **The per-frame structures are sized by what the frames build, not by what the scene could build** (2026-09-24). Until then `GpuScene::create_ray_tracing` created the cluster acceleration structure set for `views * pair_count` clusters — every (instance, cluster) pair in every view, because any of them *could* be in some frame's cut — and the driver reserves every one of those at its worst case: **6,144 bytes** a cluster of 124 triangles and 64 vertices on the RTX 5090 at driver 610. The desert overlook with the owner's landmarks as a three-monitor surround is 2,629,611 such clusters, so the set alone was 16.2 GB and the process 20.6 GB, for a path whose frames build at most 43,291 (the [flythrough](../experiments/flythrough-desert-overlook.md#the-ray-tracing-chain-sized-by-the-frame)). The chain's per-frame half is now held a step above what recent frames built, and the scene-sized half is what is left:
@@ -7253,7 +7273,7 @@ both versions of the test now require zero ([measurement](../experiments/streame
 Roadmap R413 (2026-12-19), a measurement's two levers, both off. **`renderer.flora.ring_census`**
 counts, every posed frame, the trees the poser holds by their slot's rank in the drop order (0 the
 load's, a tail tree's ring + 1, the last rank everything past) and their parts, into fixed arrays
-(`GpuScene::FloraStats::ring_*`, `count_sway_rings` in `flora_census.cpp`); the summary's
+(`GpuScene::FloraStats::ring_*`, `count_sway_rings`, folded by `motion_census.h`); the summary's
 `flora.rings` gives each rank's mean and most, and the instances a split into one rigid piece a part,
 or two, would add (a tree of `n` parts becomes `n` or `2n` instances). **`renderer.flora.still_rings`**
 is a mask over the tail's rings, bit r for ring r: a tree of a named ring is placed rigid — no
@@ -7267,8 +7287,43 @@ tile commit, and `flora.rings` is null. The commit reads the mask once and hands
 (`commit_still_rings_`), so the admission's budget and the slots' writes agree though another thread
 sets it. `tail_budget_tests.cpp` holds the mask: a named ring's palms take no record and are padded
 exactly as the swaying ones, and under a budget two rings fill, a third ring's tile is admitted only
-while the mask names a ring. No case holds the census's counts yet. The numbers are on
+while the mask names a ring. The numbers are on
 [the reading's page](../experiments/massive-dynamic-foliage-reading-2026-12.md).
+
+**What the frame builds, by what moves it** (2026-12-21). The trees the poser holds are not the
+clusters a frame builds, and a walk's cost is the second, so under the same switch engine-view's
+`--census` pass, which flies the path again untimed and reads each frame's visible list back, also
+sorts every entry by its instance's **mover** (`Mover`: rigid, terrain, tree, a field's blades inside
+the rest distance, a field at rest, skin, morph channels alone, live water, water, other) and its
+rank in the drop order, and says what became of it: a pool block and its vertices, a structure the
+frame built, a resident one it named. The summary's `flora.built` has a row for each mover and rank
+that held an entry, every count as a mean a frame and the most one frame held, and `drawn_only`,
+**the structures built for the picture alone**: an untraced instance's drawn entries, which no
+light's ray may meet (R110), so what a frame would stop building if those instances were drawn some
+other way (R226).
+
+It is no second reading of the chain: the entries, the kinds and the ranks are the chain census's
+(`VisibleCensus::count`, R152) and the movers the pool census's (`deform_kind`, R295, one function
+for both). What it adds is **the rule that turns an entry into a structure**, `chain_fate`, which is
+`records_main` of `clas_records.slang` test for test; and because a mirror can drift, each frame is
+held to the device's own count. An entry counted as built, with the cache's misses that found no slot
+(the frame builds those itself, one a key), has to come to the structures the frame *wanted*, and
+`frames_agreeing` beside `frames` says how many did. Wanted and not built, because a frame past its
+capacity drops whole instances the CPU cannot name: with drops the rows say what was asked for, and
+`device.built_mean` what was had. A frame that drew its untraced instances by the rasterizer (R226,
+`Stats::drawn_only`) counts none of them as built, as its records do not. **A table whose frames do
+not all agree is not to be read.** A frame made complete on request (`FrameDesc::rt_complete`) and
+R321's measurement module that leaves the field's entries out are outside the mirror, and show as
+frames that disagree.
+
+Off, it costs what the census of the trees does, one tunable read a posed frame: the rows are
+counted in a pass no timed frame runs, no shader or pipeline knows of them, and the summary is the
+one it was. It needs `--benchmark` with a camera path, as every `--census` does, so a replayed
+session has the trees' census alone. `motion_census_tests.cpp` holds the folding, the split's
+arithmetic, the rule's table and the agreement without a device; `tail_budget_tests.cpp` the trees'
+counts over the load's palm and two rings, one of which leaves; `field_rest_tests.cpp` the
+structures of a palm, a patch inside the rest distance, one past it and a rigid mesh, against the
+device's counts under a rasterized and a traced picture.
 
 ### The field kind
 
@@ -7909,7 +7964,11 @@ the ray path's grass is word for word what it draws with the policy off (0 of 1,
 differ on the proof of concept's grass-only scene at 1600×900), and the chain builds it — 2,308 →
 67,934 structures and `rt` 0.54 → 2.00 ms on that scene, 99,811 → 100,957 on the v20 forest at
 1600×900, and 247,302 at 11520×2160, all built at the device's default budget and not at the
-proof of concept's pinned 1,024 MiB. A rasterized frame's grass is the bytes it was.
+proof of concept's pinned 1,024 MiB. A rasterized frame's grass is the bytes it was. **Those
+structures serve the camera's rays alone**, which is what R226's switch takes back
+(`renderer.trace.raster_drawn_only`, off: the traced frame's records leave the untraced instances
+out and the mesh rasterizer draws them over the trace; [the
+section](#drawn-only-instances-by-the-rasterizer-in-a-traced-frame)).
 
 ### A form carries only the parts it uses
 

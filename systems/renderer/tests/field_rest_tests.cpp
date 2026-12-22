@@ -14,7 +14,9 @@
 #include <domain/gfx/cluster_cull.h>
 #include <domain/gfx/flora_motion.h>
 #include <systems/renderer/capture.h>
+#include <systems/renderer/flythrough.h>
 #include <systems/renderer/gpu_scene.h>
+#include <systems/renderer/motion_census.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/settings.h>
@@ -138,6 +140,11 @@ constexpr const char* k_sward =
     R"("tillers_per_clump":4,"leaves_per_tiller":3,"leaf_floor_mm":2.5,"clumpiness":0.6,)"
     R"("seed":8801,)"
     R"("triangle_budget":2400,"card_px":32}})";
+
+// The flora tests' young palm (flora_motion_tests.cpp), for the census's case.
+constexpr const char* k_census_palm =
+    R"({"species":"date_palm","palm":{"seed":4,"height_m":3.5,"frond_count":10,)"
+    R"("leaflet_count":12,"dead_skirt_fronds":3,"triangle_budget":9000}})";
 
 constexpr u32 k_w = 1280;
 constexpr u32 k_h = 960;
@@ -395,6 +402,166 @@ TEST_CASE(
     CHECK(built.stats.rt.references == 0);
     CHECK(built.stats.rt.built == off.stats.rt.built);
     CHECK(differing(on.frame, built.frame) == 0);
+  }
+}
+
+// R413 (renderer.md, "What a ring's sway costs"): the census says which mover's entries a frame
+// built its structures for, and the device's own counts agree. One of each kind that matters to a
+// walk: a palm that sways, a sward patch inside the rest distance and one past it, and a rigid
+// mesh. Under a traced picture the patch past the distance and the rigid mesh build nothing once
+// the cache holds them, the near patch's structures are the drawn-only ones (no light's ray meets
+// an untraced instance), and the palm's are not; under a rasterized picture with traced shadows the
+// sward is in none of the frame's structures at all.
+TEST_CASE("renderer: the census of what a frame builds, by mover, is the device's own count") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  if (!gpu.device.features().ray_query || !gpu.device.features().acceleration_structure) {
+    MESSAGE("skipped: the device has no ray queries");
+    return;
+  }
+  const test::TempDir tmp("renderer_built_census");
+  REQUIRE(tmp.ok());
+  REQUIRE(write_text(tmp.file("sward.flora.json"), k_sward));
+  REQUIRE(write_text(tmp.file("palm.flora.json"), k_census_palm));
+  REQUIRE(write_ground_glb(tmp.file("slab.glb")));
+  SceneDesc desc;
+  desc.meshes.push_back(tmp.file("sward.flora.json"));
+  desc.meshes.push_back(tmp.file("palm.flora.json"));
+  desc.meshes.push_back(tmp.file("slab.glb"));
+  desc.ddc = tmp.file("ddc");
+  desc.cache = true;
+  // The near patch (6.4 m from the eye), the far one (20.6 m, past the rule's 15), and beside the
+  // row, in view and hiding neither, the palm and the slab.
+  const struct {
+    u32 mesh;
+    Vec3 at;
+  } placed[] = {{0, Vec3{0.0f, 0.0f, 0.0f}},
+                {0, Vec3{0.0f, 0.0f, -16.0f}},
+                {1, Vec3{4.0f, 0.0f, -5.0f}},
+                {2, Vec3{-3.0f, 0.0f, -4.0f}}};
+  for (const auto& p : placed) {
+    SceneInstance instance;
+    instance.mesh = p.mesh;
+    instance.transform.position = p.at;
+    desc.instances.push_back(instance);
+  }
+  std::string error;
+  SceneData data;
+  REQUIRE_MESSAGE(load_scene(desc, data, error), error);
+  const ScopedTunable rest("renderer.flora.field_rest_m", k_rest_m);
+  const ScopedTunable fade("renderer.flora.field_rest_fade_m", k_fade_m);
+  for (const RasterMode raster : {RasterMode::Hardware, RasterMode::RayTrace}) {
+    CAPTURE(static_cast<u32>(raster));
+    RenderSettings settings;
+    settings.raster = raster;
+    settings.shadows = ShadowMode::RayTraced;
+    settings.lights = false;
+    ResolvedSettings resolved;
+    resolve_settings(settings, gpu.device.features(), &data, resolved);
+    const RenderAvailability availability = check_availability(resolved, gpu.device.features());
+    if (availability != RenderAvailability::Ok || !resolved.flora_motion || !resolved.rt_chain) {
+      MESSAGE("path " << static_cast<u32>(raster) << " unavailable here");
+      continue;
+    }
+    GpuScene scene;
+    REQUIRE_MESSAGE(scene.create(gpu.device, data, resolved, &error), error);
+    SceneRenderer renderer;
+    SceneRenderer::Desc rd;
+    rd.width = k_w;
+    rd.height = k_h;
+    REQUIRE_MESSAGE(renderer.create(gpu.device, scene, resolved, rd, &error), error);
+    VisibleCensus census;
+    REQUIRE_MESSAGE(census.create(gpu.device, scene, &error), error);
+    FrameDesc frame;
+    frame.camera.position = absolute(WorldPos::origin(), k_eye);
+    frame.camera.target = absolute(WorldPos::origin(), k_target);
+    frame.world_time_s = 2.0;
+    frame.flora.wind_set = true;
+    frame.flora.wind_to = Vec2{1.0f, 0.0f};
+    frame.flora.wind_strength = 1.0f;
+    Vector<u32> levels;
+    Vector<u32> meshes;
+    // Three frames settle the occlusion history and fill the cache; the third is read with the
+    // switch off, which counts nothing and leaves the summary's block as it was handed over.
+    for (u32 f = 0; f < 3; ++f)
+      REQUIRE_MESSAGE(renderer.render_offscreen(frame, &error), error);
+    REQUIRE_MESSAGE(census.count(data, scene, renderer.stats(), levels, meshes, &error), error);
+    CHECK(census.built().frames() == 0);
+    CHECK(census.with_built(JsonValue{}).is_null());
+    const ScopedTunable counting("renderer.flora.ring_census", "true");
+    constexpr u32 k_counted = 2;
+    u64 blocks = 0;
+    u64 vertices = 0;
+    for (u32 f = 0; f < k_counted; ++f) {
+      REQUIRE_MESSAGE(renderer.render_offscreen(frame, &error), error);
+      REQUIRE_MESSAGE(census.count(data, scene, renderer.stats(), levels, meshes, &error), error);
+      CHECK(renderer.stats().rt.built == renderer.stats().rt.wanted);  // nothing dropped
+      blocks += renderer.stats().deform_entries;
+      vertices += renderer.stats().deform_vertices;
+    }
+    const BuiltCensus& built = census.built();
+    CHECK(built.frames() == k_counted);
+    CHECK(built.frames_agreeing() == k_counted);
+    const auto sum = [&built](Mover mover, BuiltCensus::Column column) {
+      return built.sum(mover, 0, column);  // a scene read whole: every instance is the load's
+    };
+    MESSAGE("path " << static_cast<u32>(raster) << ", two frames: the palm's "
+                    << sum(Mover::tree, BuiltCensus::built_drawn) << " drawn and "
+                    << sum(Mover::tree, BuiltCensus::built_casters)
+                    << " caster structures, the near patch's "
+                    << sum(Mover::field, BuiltCensus::built_drawn) << " of "
+                    << sum(Mover::field, BuiltCensus::drawn) << " entries, the far patch's "
+                    << sum(Mover::field_rest, BuiltCensus::built_drawn) << " of "
+                    << sum(Mover::field_rest, BuiltCensus::drawn) << ", the slab's "
+                    << sum(Mover::rigid, BuiltCensus::built_drawn) << " of "
+                    << sum(Mover::rigid, BuiltCensus::drawn));
+    // Every one of the four is drawn, so a zero below is a count and not an absence.
+    CHECK(sum(Mover::tree, BuiltCensus::drawn) > 0);
+    CHECK(sum(Mover::field, BuiltCensus::drawn) > 0);
+    CHECK(sum(Mover::field_rest, BuiltCensus::drawn) > 0);
+    CHECK(sum(Mover::rigid, BuiltCensus::drawn) > 0);
+    // The palm is posed and built every frame, and lights' rays meet it.
+    CHECK(sum(Mover::tree, BuiltCensus::blocks) > 0);
+    CHECK(sum(Mover::tree, BuiltCensus::built_drawn) == sum(Mover::tree, BuiltCensus::drawn));
+    CHECK(sum(Mover::tree, BuiltCensus::drawn_only) == 0);
+    // The near patch is posed on either path, and built only where the structures are the picture.
+    const bool traced = raster == RasterMode::RayTrace;
+    CHECK(sum(Mover::field, BuiltCensus::blocks) > 0);
+    CHECK(sum(Mover::field, BuiltCensus::drawn_only) ==
+          (traced ? sum(Mover::field, BuiltCensus::drawn) : u64{0}));
+    CHECK(sum(Mover::field, BuiltCensus::built_drawn) ==
+          sum(Mover::field, BuiltCensus::drawn_only));
+    CHECK(sum(Mover::field, BuiltCensus::built_casters) == 0);
+    // The far patch takes no block; it and the slab name the cache's structures.
+    CHECK(sum(Mover::field_rest, BuiltCensus::blocks) == 0);
+    CHECK(sum(Mover::rigid, BuiltCensus::blocks) == 0);
+    if (scene.rt_cache()) {
+      CHECK(sum(Mover::field_rest, BuiltCensus::built_drawn) == 0);
+      CHECK(sum(Mover::rigid, BuiltCensus::built_drawn) == 0);
+      CHECK(sum(Mover::rigid, BuiltCensus::referenced) > 0);
+      if (traced) {
+        CHECK(sum(Mover::field_rest, BuiltCensus::referenced) ==
+              sum(Mover::field_rest, BuiltCensus::drawn));
+      }
+    }
+    // The pool's blocks and vertices, every mover together, are the allocator's.
+    u64 census_blocks = 0;
+    u64 census_vertices = 0;
+    for (u32 m = 0; m < k_movers; ++m) {
+      census_blocks += sum(static_cast<Mover>(m), BuiltCensus::blocks);
+      census_vertices += sum(static_cast<Mover>(m), BuiltCensus::vertices);
+    }
+    CHECK(census_blocks == blocks);
+    CHECK(census_vertices == vertices);
+    const JsonValue flora = census.with_built(JsonValue{});
+    REQUIRE(flora.find("built") != nullptr);
+    CHECK(flora.find("built")->find("rows") != nullptr);
+    census.destroy();
+    renderer.destroy();
+    scene.destroy();
   }
 }
 

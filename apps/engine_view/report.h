@@ -81,6 +81,9 @@ struct RunReport {
   // R321: the field kinds left out of the drawn structures (`renderer.trace.field_out`), a wrong
   // picture by design.
   bool trace_field_out = false;
+  // R226: the ray path drew its drawn-only instances with the rasterizer
+  // (`renderer.trace.raster_drawn_only`, as resolved): which side of a pair a flight was.
+  bool trace_raster_drawn_only = false;
   u32 width = 0;
   u32 height = 0;
   FrameTimes frames;

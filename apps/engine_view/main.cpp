@@ -716,6 +716,7 @@ void report_device(const gfx::Device& device, const renderer::ResolvedSettings& 
   g_report.shadows = renderer::resolved_shadow_name(resolved);
   g_report.resolve_diagnose = renderer::resolve_diagnose_of(resolved);  // R283
   g_report.trace_field_out = resolved.trace_field_out;                  // R321
+  g_report.trace_raster_drawn_only = resolved.trace_raster_drawn_only;  // R226
   g_report.width = width;
   g_report.height = height;
   note_game_graphics(device, resolved, width, height);
@@ -3582,7 +3583,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
     summary.sun =
         renderer::sun_summary(resolved.settings, day_state(sun, world), view_renderer.stats());
     summary.medium = medium_summary(medium, view_renderer.stats());  // brief-volumetrics
-    summary.flora = flora_summary(view_renderer.scene());
+    summary.flora = census.with_built(flora_summary(view_renderer.scene()));  // R413's `built`
     summary.live_water = view::live_water_summary();  // W191: null without a domain
     if (interactive.on) summary.interactive = interactive_summary(interactive, session, options);
 #if ENGINE_VIEW_ANIMATION

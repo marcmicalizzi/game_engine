@@ -31,7 +31,7 @@ set(_renderer_deps base containers hash math time jobs log platform io image geo
                    gfx json texture tunables content_build content_class schema schemas scene_gen profiling)
 engine_module(NAME renderer LAYER systems
   DEPS ${_renderer_deps}
-  SOURCES src/settings.cpp src/view_set.cpp src/motion_pass.cpp src/accumulation_pass.cpp src/reconstruction.cpp src/reconstruction_pass.cpp src/scene.cpp src/gpu_scene.cpp src/gpu_scene_meshes.cpp src/gpu_scene_place.cpp src/gpu_scene_textures.cpp src/gpu_scene_texture_bound.cpp src/gpu_scene_rt_step.cpp src/gpu_scene_rt_cache.cpp src/gpu_scene_relayout.cpp src/gpu_scene_runs.cpp src/scene_renderer_runs.cpp src/scene_renderer_ties.cpp src/scene_renderer_queue.cpp
+  SOURCES src/settings.cpp src/view_set.cpp src/motion_pass.cpp src/accumulation_pass.cpp src/reconstruction.cpp src/reconstruction_pass.cpp src/scene.cpp src/gpu_scene.cpp src/gpu_scene_meshes.cpp src/gpu_scene_place.cpp src/gpu_scene_textures.cpp src/gpu_scene_texture_bound.cpp src/gpu_scene_rt_step.cpp src/gpu_scene_rt_cache.cpp src/gpu_scene_relayout.cpp src/gpu_scene_runs.cpp src/scene_renderer_runs.cpp src/scene_renderer_ties.cpp src/scene_renderer_drawn_only.cpp src/scene_renderer_queue.cpp
           src/lighting.cpp
           src/settings_swap.cpp src/scene_renderer_swap.cpp
           src/page_source.cpp src/streaming.cpp src/scene_renderer.cpp src/cull_instances.cpp src/cull_nodes.cpp src/node_layout.cpp src/reference.cpp
@@ -41,7 +41,7 @@ engine_module(NAME renderer LAYER systems
           src/terrain_time.cpp
           src/terrain_rings.cpp src/terrain_tiles.cpp src/sky.cpp src/request.cpp
           src/overlay.cpp src/scene_leaves.cpp src/scene_water.cpp src/water_surf.cpp src/scene_wind.cpp src/wind_places.cpp src/scene_flora.cpp src/flora_motion.cpp src/flora_water.cpp src/trail_field.cpp
-          src/flora_poser.cpp src/flora_census.cpp src/sway_lod.cpp src/scene_fire.cpp src/far_forest.cpp src/far_tile.cpp src/far_offered.cpp src/water_reflect.cpp
+          src/flora_poser.cpp src/flora_census.cpp src/motion_census.cpp src/sway_lod.cpp src/scene_fire.cpp src/far_forest.cpp src/far_tile.cpp src/far_offered.cpp src/water_reflect.cpp
           src/water_refract.cpp src/surface_reflect.cpp src/reflect_far.cpp
           src/scene_ground_plan.cpp src/sway_forms.cpp src/source_images.cpp
           src/resolve_classes.cpp src/early_pipelines.cpp src/temporal_change.cpp src/texture_feedback.cpp
@@ -111,6 +111,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/serialized_frame_tests.cpp
                     # The caster policy's untraced species under a traced picture (R110).
                     tests/untraced_tests.cpp
+                    # A traced frame's drawn-only instances by the rasterizer (R226).
+                    tests/raster_drawn_only_tests.cpp
                     tests/handoff_tests.cpp
                     # The pairs the keep drops whole leave the cut and change no picture (G285).
                     tests/sward_cut_tests.cpp
@@ -194,7 +196,9 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/flora_poser_tests.cpp
                     tests/wind_places_tests.cpp
                     # The streamed trees' budget: records counted once, the nearest tiles first (R137).
-                    tests/tail_budget_tests.cpp tests/mesh_room_tests.cpp tests/mesh_texture_tests.cpp
+                    tests/tail_budget_tests.cpp
+                    # What a frame poses and builds by mover and ring: the arithmetic, no device (R413).
+                    tests/motion_census_tests.cpp tests/mesh_room_tests.cpp tests/mesh_texture_tests.cpp
                     # R69: indirect light from the world-space cache.
                     tests/gi_cache_tests.cpp
                     # R171 leg 4: the change between displayed frames, by luma band, on the CPU.
