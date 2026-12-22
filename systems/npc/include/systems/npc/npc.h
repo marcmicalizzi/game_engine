@@ -356,7 +356,13 @@ class NpcSystem {
     // The document refused a write-back that held it, so the entity store, which compares with what
     // it last reported, will not say it again: this capability does, held or not.
     bool refused = false;
+    // What the document held when it was last read or written: a record whose override differs from
+    // this has been edited since.
+    RoutineOverride said;
   };
+  // Whether an unwritten entry outranks the record's override, as read now. One in force or to come
+  // does; a none, or one that is over, gives way to an override written in the record since.
+  bool still_ours(OverrideEntry& own, const RoutineOverride& record) const noexcept;
   // Now, as an override counts it: the tick's time, or the wheel's where it runs ahead of it.
   i64 now_us() const noexcept;
   // The index of a held resident, by id. False when it is not held.

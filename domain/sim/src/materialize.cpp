@@ -20,6 +20,9 @@ namespace {
 // must end whatever it is handed.
 constexpr u32 k_max_depth = 1u << 16;
 
+// The longest the write-back system waits to ask a refusing document again, in due flushes.
+constexpr u32 k_max_retry_wait = 64;
+
 bool covers(u8 mask, u8 tier) noexcept {
   if (static_cast<u32>(tier) >= 8u) return false;
   return ((static_cast<u32>(mask) >> tier) & 1u) != 0u;
@@ -87,7 +90,13 @@ void Materializer::writeback_tick(SystemContext& context, Batch) {
   auto* self = static_cast<Materializer*>(context.context);
   const u32 every = self->config_.writeback_every;
   if (every == 0 || context.tick.value % every != 0) return;
+  // A document that goes on refusing is asked half as often each time. Nothing is lost by it: a
+  // flush that is not made collects nothing, so the target and the sources keep what they have.
+  if (self->refusing_ && context.tick.value < self->retry_tick_) return;
   self->flush_writeback(context.tick, context.time);
+  if (!self->refusing_) return;
+  self->retry_wait_ = std::min(self->retry_wait_ * 2u, k_max_retry_wait);
+  self->retry_tick_ = context.tick.value + u64{every} * self->retry_wait_;
 }
 
 u32 Materializer::flush_writeback(SimTick tick, GameTime time) {
@@ -181,10 +190,17 @@ u32 Materializer::flush_writeback(SimTick tick, GameTime time) {
   settle_sources(ok);
   if (!ok) {
     ++stats_.writeback_refused;
-    ENGINE_LOG_WARN(log_sim, "write-back refused", log::field("tick", tick.value),
-                    log::field("fields", fields));
+    // Once for a run of refusals; `writeback_refused` counts them all.
+    if (!refusing_) {
+      ENGINE_LOG_WARN(log_sim, "write-back refused", log::field("tick", tick.value),
+                      log::field("fields", fields));
+    }
+    refusing_ = true;
     return 0;
   }
+  refusing_ = false;
+  retry_wait_ = 1;
+  retry_tick_ = 0;
   for (const Id128& id : scratch_ids_) {
     if (Held* held = held_.find_value(id)) held->revision = document_->revision_of(id);
   }

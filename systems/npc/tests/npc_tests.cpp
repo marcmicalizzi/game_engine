@@ -1609,6 +1609,88 @@ TEST_CASE("npc: an override the document refuses is kept, and said again until i
   CHECK(rig.npc.overrides() == 0);
 }
 
+TEST_CASE("npc: an override written after one that ended outranks the end not yet written back") {
+  // The end is on its way to the document, held back by the cadence alone or by a refusal, when an
+  // author gives the resident another: one that is held, and one that is a record.
+  for (const bool refused : {false, true}) {
+    CAPTURE(refused);
+    const u32 n = 150;
+    doc::Document d = make_document(small_world(n, k_morning));
+    Rig rig(k_morning);
+    RefusingSink sink;
+    sink.inner.document = &d;
+    rig.driver.set_writeback_sink(sim::WriteBackSink{&sink, &RefusingSink::commit});
+    rig.driver.set_writeback_every(2);
+    rig.driver.install_writeback();
+    rig.driver.add_tile_source(rig.npc.tile_source());
+    rig.driver.add_writeback_source(rig.npc.writeback_source());
+    auto bring_in = [&]() {
+      rig.npc.refresh_places(d);
+      for (const doc::TileCoord& t : occupied(d)) {
+        if (t.x < 1) rig.driver.materialize(d, sim::MaterializeScope::of_tile(t));
+      }
+    };
+    bring_in();
+    rig.run(2);  // tick 2: a flush is due, and the next at tick 4
+    // Both where neither override brings the record into a live tile, or lets the held one go.
+    Id128 held;
+    Id128 record;
+    for (u32 i = 0; i < n; ++i) {
+      const Id128 id = resident_id(k_seed, i);
+      const Reading r = read_resident(d, rig.npc.places(), id);
+      if (!r.tiled[3]) continue;
+      const bool live = rig.driver.tile_live(r.tiles[3]);
+      if (rig.driver.holds(id) && live && held.is_null()) held = id;
+      if (!rig.driver.holds(id) && !live && record.is_null()) record = id;
+    }
+    REQUIRE_FALSE(held.is_null());
+    REQUIRE_FALSE(record.is_null());
+
+    const i64 start = rig.scheduler.game_time().us;
+    const RoutineOverride brief =
+        errand(start, start + i64{1'000'000}, ResidentState::AtHome, PlaceRole::Leisure);
+    REQUIRE(rig.npc.set_override(held, brief) == OverrideResult::Set);
+    REQUIRE(rig.npc.set_override(record, brief) == OverrideResult::Set);
+    if (refused) {
+      sink.refuse = true;
+      rig.driver.flush_writeback(rig.scheduler.tick(), rig.scheduler.game_time());
+      CHECK(rig.driver.stats().writeback_refused == 1);
+    }
+    rig.run(1);  // tick 3: both are over, and the document has heard of neither
+    CHECK(rig.npc.stats().overrides_ended == 1);
+    REQUIRE(integer(d, held, "override_until") == 0);
+    REQUIRE(integer(d, record, "override_until") == 0);
+
+    const i64 now = rig.scheduler.game_time().us;
+    const RoutineOverride authored =
+        errand(now, now + 5 * k_hour, ResidentState::Leisure, PlaceRole::Leisure);
+    for (const Id128& id : {held, record}) {
+      REQUIRE(d.apply(doc::cmd_set(id, "override_from", JsonValue(authored.from_us)), nullptr,
+                      nullptr));
+      REQUIRE(d.apply(doc::cmd_set(id, "override_until", JsonValue(authored.until_us)), nullptr,
+                      nullptr));
+      REQUIRE(d.apply(doc::cmd_set(id, "override_state", JsonValue("Leisure")), nullptr, nullptr));
+      REQUIRE(d.apply(doc::cmd_set(id, "override_place", JsonValue("Leisure")), nullptr, nullptr));
+    }
+    bring_in();
+    REQUIRE(rig.driver.holds(held));
+    REQUIRE_FALSE(rig.driver.holds(record));
+    CHECK(rig.npc.override_of(held) == authored);
+    CHECK(rig.npc.override_of(record) == authored);
+
+    sink.refuse = false;
+    const u32 commits = sink.inner.commits;
+    rig.run(1);  // tick 4: the flush, which is taken
+    REQUIRE(sink.inner.commits == commits + 1);
+    for (const Id128& id : {held, record}) {
+      CHECK(rig.npc.override_of(id) == authored);
+      CHECK(integer(d, id, "override_from") == authored.from_us);
+      CHECK(integer(d, id, "override_until") == authored.until_us);
+    }
+    check_override(rig, held, authored, rig.scheduler.game_time().us);
+  }
+}
+
 TEST_CASE("npc: an override sends a resident nothing holds into a live tile, and away again") {
   // A day worker at work in a tile nobody simulates, called home for an hour: the schedule index
   // has it in the live tile at the next settle, and gone from it when the hour is over.

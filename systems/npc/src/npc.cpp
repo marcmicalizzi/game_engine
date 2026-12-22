@@ -311,20 +311,24 @@ sim::EntityHandle NpcSystem::materialize(const sim::EntityRecord& record, u8 tie
   // is newer — set or cleared since the last write-back, held or not at the time — which goes back
   // over it. One whose time has passed is cleared on the way.
   OverrideEntry* own = overrides_.find_value(record.entity);
-  if (own != nullptr && own->unwritten) {
-    write_override(i, own->value);
-    // The entity store has just taken the record's values as what it compares with, so it reports
-    // every field of ours that differs from the document, refused before or not.
-    if (record.source != nullptr) own->refused = false;
-  } else if (const NpcOverride* c = e.try_get<NpcOverride>()) {
-    RoutineOverride value;
+  const NpcOverride* c = e.try_get<NpcOverride>();
+  RoutineOverride value;
+  if (c != nullptr) {
     value.from_us = c->from;
     value.until_us = c->until;
     value.state = c->state;
     value.place = c->place;
     value = bounded_override(value);  // an author's times: any i64
+  }
+  // With no source the component is still ours, not the record's.
+  if (own != nullptr && own->unwritten && (record.source == nullptr || still_ours(*own, value))) {
+    write_override(i, own->value);
+    // The entity store has just taken the record's values as what it compares with, so it reports
+    // every field of ours that differs from the document, refused before or not.
+    if (record.source != nullptr) own->refused = false;
+  } else if (c != nullptr) {
     if (value.any()) {
-      overrides_.insert_or_assign(record.entity, OverrideEntry{value, false, false});
+      overrides_.insert_or_assign(record.entity, OverrideEntry{value, false, false, value});
     } else if (own != nullptr) {
       overrides_.erase(record.entity);
     }
@@ -607,10 +611,20 @@ void NpcSystem::end_override(u32 i, i64 t_us) {
   // The routine answers for every time from here on whether this is done or not; it is done so a
   // record does not carry an errand that is over. That there is none now is a change the document
   // has yet to hear of, like any other: the entry goes once it has (`settle_overrides`).
-  const bool refused = entry->refused;
+  const OverrideEntry ended{RoutineOverride{}, true, entry->refused, entry->said};
   write_override(i, RoutineOverride{});
-  overrides_.insert_or_assign(ids_[i], OverrideEntry{RoutineOverride{}, true, refused});
+  overrides_.insert_or_assign(ids_[i], ended);
   ++stats_.overrides_ended;
+}
+
+bool NpcSystem::still_ours(OverrideEntry& own, const RoutineOverride& record) const noexcept {
+  const i64 now = now_us();
+  const bool standing = own.value.any() && now < own.value.until_us;
+  // The record may still hold the one ours replaced, until the write-back overwrites it: only one it
+  // did not hold at the last look was written since.
+  const bool authored = record.any() && now < record.until_us && !(record == own.said);
+  own.said = record;
+  return standing || !authored;
 }
 
 u32 NpcSystem::overrides() const noexcept {
@@ -624,8 +638,12 @@ void NpcSystem::apply_override(const Id128& resident, const RoutineOverride& val
   // One that replaces a refused one is still to be said in full: the entity store compares with the
   // refused values, and would report only where the two differ.
   const OverrideEntry* before = overrides_.find_value(resident);
-  const bool refused = before != nullptr && before->refused;
-  overrides_.insert_or_assign(resident, OverrideEntry{value, true, refused});
+  OverrideEntry entry{value, true, false, RoutineOverride{}};
+  if (before != nullptr) {
+    entry.refused = before->refused;
+    entry.said = before->said;
+  }
+  overrides_.insert_or_assign(resident, entry);
   u32 i = 0;
   if (held_index(resident, i)) {
     write_override(i, value);
@@ -670,10 +688,11 @@ OverrideResult NpcSystem::clear_override(const Id128& resident) {
 }
 
 void NpcSystem::note_override(const Id128& id, const RoutineOverride& value) {
-  const OverrideEntry* own = overrides_.find_value(id);
-  if (own != nullptr && own->unwritten) return;  // ours is newer, and on its way to the document
+  OverrideEntry* own = overrides_.find_value(id);
+  // Ours is newer, and on its way to the document.
+  if (own != nullptr && own->unwritten && still_ours(*own, value)) return;
   if (value.any() && now_us() < value.until_us) {
-    overrides_.insert_or_assign(id, OverrideEntry{value, false, false});
+    overrides_.insert_or_assign(id, OverrideEntry{value, false, false, value});
   } else if (own != nullptr) {
     overrides_.erase(id);
   }
@@ -743,6 +762,7 @@ void NpcSystem::settle_overrides(void* context, bool committed) {
     OverrideEntry& entry = self->overrides_.value_at(n);
     entry.unwritten = false;
     entry.refused = false;
+    entry.said = entry.value;
     u32 held = 0;
     // One that is over is not kept; a held resident's own timer clears it.
     if (!entry.value.any() || (now >= entry.value.until_us && !self->held_index(id, held)))

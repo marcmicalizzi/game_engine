@@ -3,6 +3,8 @@
 // hooks' order. The world here is a fake that keeps plain structs, because the driver's contract is
 // what it hands the hooks; the entity store's hook is tested against flecs in domain/ecs.
 #include <core/json/json.h>
+#include <core/log/log.h>
+#include <core/memory/memory.h>
 #include <core/schema/materialize.h>
 #include <domain/doc/document.h>
 #include <domain/doc/partition.h>
@@ -1098,4 +1100,62 @@ TEST_CASE("sim: a write-back source hears whether the document took what it said
   CHECK(d.journal().back().forward.size() == 2);
   CHECK(*d.property(id_of(2), "position") == vec3(16, 0, 6));
   CHECK(*d.property(id_of(10), "position") == vec3(7, 0, 7));
+}
+
+TEST_CASE("sim: a document that goes on refusing is asked less often, and logged once") {
+  doc::Document d = yard_on_a_grid();
+  Rig rig;
+  RefusingSink sink;
+  sink.inner.document = &d;
+  KeepingSource source;
+  rig.driver.set_writeback_sink(WriteBackSink{&sink, &RefusingSink::commit});
+  rig.driver.add_writeback_source(
+      WriteBackSource{&source, "keeping", &KeepingSource::collect, &KeepingSource::settled});
+  rig.driver.install_writeback();  // every tick
+  rig.driver.materialize(d);
+  WriteBackChange change;
+  change.record = id_of(2);
+  change.mapping = schema::MaterializeRegistry::global().find(k_crate);
+  change.row = 0;  // Body.position <- position
+  change.value = vec3(16, 0, 6);
+  REQUIRE(change.mapping != nullptr);
+  for (u32 i = 0; i < 4; ++i)
+    rig.scheduler.step();
+
+  log::RingSink ring(64);
+  log::add_sink(&ring);
+  auto warnings = [&ring]() {
+    u32 count = 0;
+    ring.for_each(0, [&count](const log::RingSink::Entry& entry) {
+      if (entry.message == "write-back refused") ++count;
+    });
+    return count;
+  };
+  source.pending.push_back(change);
+  sink.refuse = true;
+  rig.scheduler.step();
+  CHECK(source.refused == 1);
+  CHECK(warnings() == 1);
+  // The next flush that is due is not made: it allocates nothing and logs nothing.
+  const u64 before = mem::allocation_counter();
+  rig.scheduler.step();
+  CHECK(mem::allocation_counter() == before);
+  CHECK(source.refused == 1);
+  // Asked again 2, 4 and 8 ticks after the time before.
+  for (u32 i = 0; i < 13; ++i)
+    rig.scheduler.step();
+  CHECK(source.refused == 4);
+  CHECK(rig.driver.stats().writeback_refused == 4);
+  CHECK(warnings() == 1);
+
+  // A flush the host asks for is made at once, and one that is taken ends it.
+  sink.refuse = false;
+  CHECK(rig.driver.flush_writeback(rig.scheduler.tick(), rig.scheduler.game_time()) == 1);
+  CHECK(*d.property(id_of(2), "position") == vec3(16, 0, 6));
+  source.pending.push_back(change);
+  sink.refuse = true;
+  rig.scheduler.step();
+  CHECK(source.refused == 5);
+  CHECK(warnings() == 2);
+  log::remove_sink(&ring);
 }

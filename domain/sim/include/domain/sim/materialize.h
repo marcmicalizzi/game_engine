@@ -479,6 +479,11 @@ class Materializer {
   Vector<WriteBackChange> changes_;
   // Held records a write-back wrote since the last `take_moved`: bounded by what is held.
   HashMap<Id128, u8> written_;
+  // From a refused write-back until the next one the document takes: whether the log has heard of
+  // it, and when the write-back system asks again (`retry_wait_` in due flushes).
+  bool refusing_ = false;
+  u32 retry_wait_ = 1;
+  u64 retry_tick_ = 0;
   MaterializeStats stats_;
 };
 
