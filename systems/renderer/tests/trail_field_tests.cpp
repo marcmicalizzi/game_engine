@@ -295,7 +295,9 @@ u32 stale_regions(const TrailField& start, u32 steps, u32 fails, u32 remade_at, 
     s.at = WorldPos{-1.0 + 0.25 * static_cast<f64>(r), 0.0, -1.25 + 0.2 * static_cast<f64>(r)};
     s.time_s = 10.0 + static_cast<f64>(r);
     field.stamp(s);
-    if (r == 4) field.follow(WorldPos{0.5, 0.0, -1.25});
+    // Columns -12 to 3 become -2 to 13: -5 to -3 leave with what the first stamps laid in them,
+    // which marks their rows while a failed recording's may be owed, and the later stamps stay in.
+    if (r == 4) field.follow(WorldPos{1.5, 0.0, -1.25});
     const u32 place = places.write().index();
     bool rows[k_side] = {};
     field.take_dirty(place, [&](u32 row) {
@@ -1105,9 +1107,10 @@ TEST_CASE("renderer: the frame after a failed recording draws the trail laid bef
   u32 differ[FramePlaces::k_places] = {};
   for (u32 k = 0; k < FramePlaces::k_places; ++k)
     differ[k] = frame_differs(after[k], whole);
-  MESSAGE("the trail after a failure: " << lost << " bytes taken again, " << laid << " of " << pixels
-                                        << " pixels laid; the first two frames differ from the last"
-                                        << " by " << differ[0] << " and " << differ[1]);
+  MESSAGE("the trail after a failure: " << lost << " bytes taken again, " << laid << " of "
+                                        << pixels << " pixels laid; the first two frames differ "
+                                        << "from the last by " << differ[0] << " and "
+                                        << differ[1]);
   CHECK(pixels > 100u);
   CHECK(laid * 10 > pixels);  // the second line is in the picture
   CHECK(differ[0] == 0u);

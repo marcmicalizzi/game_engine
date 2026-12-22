@@ -8760,7 +8760,9 @@ the recording was accepted (`TrailState::committed`, beside the place's own comm
 that finds the one before it still owed marks those rows dirty again first, in the region they
 were taken from. The field is told, and does not work it out from the place it is handed: a
 renderer made again after a failure starts at the first place, which need not be the one that
-failed. It costs eight words at the default 512 cells and nothing in a frame that commits.
+failed. It costs eight words of memory at the default 512 cells, made with the dirty bits, and in
+a frame that commits a test, two stores and a store for each of those words in the take, and one
+store at the commit; nothing is allocated.
 
 **What the second write reads**, for every such table (the deform table and through it the bones,
 the pose weights and the grid copies; the part poses and their field block and through it the
