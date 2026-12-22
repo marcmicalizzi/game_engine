@@ -87,7 +87,10 @@ It never picks a tier. The tier an entity is materialized at counts once, when i
 - **A prop whose record never carried the mark gains it when it first settles**: one value more in its record. Without that a settled village would be awake again at every load.
 - **With no body it says how the next one starts.** Away at a far tier it is as the body left. A load whose support is deleted or edited, or a prop whose own body was edited while it was away, is marked as moving although nothing moves yet, so a save made then loses nothing.
 - **A load writes nothing by itself.** A body made as its record says agrees with its record, so there is no change to flush, and the world's own write does not come back to it as an edit. An edit that contradicts a body there is, saying a sleeping crate moves or a falling one rests, changes no body and is answered once, at the next flush.
-- **The mark is about the place it was written with, and only a world that runs sees the place change.** A settled prop whose record is moved while a world runs is awake in its new place. **One lifted in the document while no world runs, or whose support is deleted then, still says it rests, and hangs in the next world**: whoever makes that edit clears `resting` with it.
+- **A write-back the document refuses is not said again until the state changes**: the entity store takes the bytes as its baseline when it reports them. So a prop whose "it moves" was refused still says it rests, and one saved then hangs where the document last had it.
+- **An undo of the world's own write is an edit like any other.** With its place put back, the mark with it or not, the prop is awake there and falls again. With the mark alone put back nothing moves, and the next flush writes it again, which drops what could be redone.
+- **The mark is about the place it was written with, and only a world that holds the prop sees the place change.** A settled prop whose record is moved while a world holds it is awake in its new place. **One lifted in the document while no world holds it, because none runs or because its tile is not loaded, or whose support is deleted then, still says it rests, and hangs when it is next read**: whoever makes that edit clears `resting` with it.
+- **Two narrower ways lead to the same**: a support deleted and its load's tile let go before the next tick, which is when the load would have been woken; and a host that wakes a body between two ticks and lets its tile go before the next. engine-host does not do the second.
 - **A static or kinematic prop's mark is left alone**: nothing reads it.
 
 **Whether write-back should have a tolerance is not settled here.** It has none: `write_transform` skips only a transform equal to the last, the entity store's collection compares bits, and the flush commits every row. So a prop that says nothing still has its pose replaced by the one it settles to, up to the backend's 2 cm of allowed penetration away: once, since it then says it rests.
@@ -128,7 +131,7 @@ A body that cannot be made is not made: the entity still exists with its compone
 - A static record is never written back.
 - A resting body is neither read back nor written back.
 - A dynamic body whose record says it rests is first made asleep and is not written until something wakes it; one whose record says nothing is made awake.
-- Once a dynamic body has been made, its record says after each flush whether it rests, and a world loaded from the record makes it so.
+- Once a dynamic body has been made, its record says after each flush that the document took whether it rests, and a world loaded from the record makes it so.
 - A load writes nothing for a prop that lies still.
 - After a body's first promotion a change of tier wakes no sleeping body and writes no transform.
 - A tile let go wakes no sleeping body and writes no transform; a record deleted or moved wakes what rested on it.

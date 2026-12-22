@@ -66,7 +66,7 @@ struct PhysicsProp @version(S148_VERSION_OWED) @additive(S148_VERSION_OWED) @kin
   /// It lies at rest where the record puts it, so it starts asleep there and nothing is written
   /// back until something wakes it. An author may say it of a prop no world has simulated yet; the
   /// world then keeps it true, off while the prop moves and on once it has settled. Whoever moves a
-  /// settled prop in the document while no world runs it clears this too, or it hangs there.
+  /// settled prop in the document while no world holds it clears this too, or it hangs there.
   resting: bool = false @since(S148_VERSION_OWED)
 }
 
