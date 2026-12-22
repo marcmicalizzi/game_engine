@@ -318,6 +318,7 @@ bool read_scene_water(const scene::Scene& file, const std::string& path, const s
     ENGINE_LOG_WARN(log_renderer, "renderer.water.gusts draws nothing without the ripples",
                     log::field("needs", "renderer.water.ripples"));
   const bool whitecaps = water_whitecaps_tunable();  // W133: once a scene too
+  const bool whitecaps_fresh = water_whitecaps_fresh_tunable();
   for (u32 k = 0, p = 0; k < file.water.size(); ++k) {
     if (k == claim) continue;  // R266: mesh p is body k, the claimed body handed to no generator
     const u32 mesh = out.meshes.size();
@@ -354,6 +355,7 @@ bool read_scene_water(const scene::Scene& file, const std::string& path, const s
     if (water.gusts)
       water.gust_intensity = static_cast<f32>(gfx::wind_turbulence(out.wind.roughness_m));
     water.whitecaps = whitecaps;
+    water.whitecaps_fresh = whitecaps_fresh;
     water.depth = read_depth_map(placed.meshes[p].path);
     water.fetch_m = file.water[k].fetch_km * 1000.0f;
     if (!file.water[k].open && (wind > 0.0f || scene_wind))

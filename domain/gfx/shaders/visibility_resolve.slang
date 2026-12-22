@@ -1878,10 +1878,14 @@ float3 water_pixel(ResolveParams* params, SceneGeometry geo, InstanceDesc instan
     edge = water_live_film(depth);
   }
   // W133 (`renderer.water.whitecaps`): the wind's own white offshore, over and beside the shore's.
-  if (k_water_whitecaps)
+  // By the map's still depth, as the plane past the outline takes it: a lifted body's `depth` has
+  // each wave's height in it by now, and the white would come and go with them.
+  if (k_water_whitecaps) {
+    const float still = has_map ? water_depth_sample(map, local.xz) : depth;
     foam = 1.0 - (1.0 - foam) * (1.0 - water_whitecaps(geo.materials, index, material.flags,
                                                        local.xz, params->water_time_s, footprint,
-                                                       depth));
+                                                       still));
+  }
   // A fall's plunge into this body (k_material_water_plunge; water.md, "The plunge"; S98).
   white = water_plunge_foam(geo.materials, index, material.flags, local.xz,
                             params->water_time_s, footprint, w.seed);

@@ -26,7 +26,7 @@ struct WaterWhitecaps {
   float streak;
   float spacing_m;
   float drift_m_s;
-  float pad0;
+  float tone;
   float pad1;
   float pad2;
 };
@@ -40,6 +40,7 @@ static const uint k_whitecap_echoes = 2u;          // gfx::k_whitecap_echoes
 static const float k_whitecap_cell_m = 24.0;       // gfx::k_whitecap_cell_m
 static const float k_whitecap_cell_edge = 0.15;    // gfx::k_whitecap_cell_edge
 static const float k_whitecap_cell_wander = 0.35;  // gfx::k_whitecap_cell_wander
+static const float k_whitecap_streak_depth = 0.5;  // gfx::k_whitecap_streak_depth
 static const float k_whitecap_draw_out = 3.0;      // gfx::k_whitecap_draw_out
 static const float k_whitecap_edge = 0.3;          // gfx::k_whitecap_edge
 
@@ -75,15 +76,16 @@ float water_whitecap_fold(WaterWave* waves, float2 p, float t, float grain, bool
 }
 
 // **The streaks' factor on the left foam** at p: 1 in the mean over the sea at every wind, lines
-// along the wind `spacing_m` apart that wander over a few spacings, from no lines at 10 m/s to bare
-// water between them at 20. `footprint` fades a streak the pixel cannot hold into the mean.
+// along the wind `spacing_m` apart that wander over a few spacings, from no lines at 13 m/s to
+// `k_whitecap_streak_depth` either way of the mean at 22. `footprint` fades a streak the pixel
+// cannot hold into the mean.
 float water_wind_streaks(WaterWhitecaps c, float2 p, float footprint) {
   if (!(c.streak > 0.0)) return 1.0;
   const float2 q = float2(dot(float2(-c.wind.y, c.wind.x), p), dot(c.wind, p)) / c.spacing_m;
   const float wander = 1.2 * water_value_noise(float2(q.x * 0.35, q.y * 0.12) + float2(4.7, 8.3));
   const float keep =
       footprint > 0.0 ? clamp(c.spacing_m / (2.0 * footprint) - 1.0, 0.0, 1.0) : 1.0;
-  return 1.0 + c.streak * keep * sin(k_water_two_pi * (q.x + wander));
+  return 1.0 + k_whitecap_streak_depth * c.streak * keep * sin(k_water_two_pi * (q.x + wander));
 }
 
 // A patch's age in its life at the clock t, its cell's phase in [0, 1). A life divides the clock's
@@ -142,15 +144,18 @@ float water_whitecap_left(WaterWhitecaps c, WaterWave* waves, bool capillary, fl
   return min(white, 1.0);
 }
 
-// **An open sea's white at body-local p**, `depth` metres of water under it: 0 to 1, laid by
+// **An open sea's white at body-local p**, `depth` metres of still water under it: 0 to 1, laid by
 // `water_foam_over` with the shore's. The pixel's footprint decides first: past half a cap's chord
-// it takes the cover itself, in its streaks, and sums no wave. Offshore only, by the weight the
-// table takes against the shore's train (`water_offshore_weight`), from the wind sea's own peak in
-// the record, so the mesh and the plane past its outline weigh it alike.
+// it takes the cover's mean white itself (gfx::whitecap_mean_of), in its streaks, and sums no wave.
+// Offshore only, by the weight the table takes against the shore's train (`water_offshore_weight`),
+// from the wind sea's own peak in the record, so the mesh and the plane past its outline weigh it
+// alike. **Never on a live body's surface** (ADR-0080, decision 6), nor a channel's: such a body
+// carries no record, and its bit is refused here whatever the table holds.
 float water_whitecaps(uint64_t materials, uint index, uint flags, float2 p, float t,
                       float footprint, float depth) {
   const uint both = k_material_water_open | k_material_water_spectrum;
-  if ((flags & both) != both) return 0.0;
+  const uint never = k_material_water_live | k_material_water_channel;
+  if ((flags & (both | never)) != both) return 0.0;
   WaterWave* waves = water_waves(materials, index);
   const uint64_t table = materials + uint64_t(index + 2u) * uint64_t(k_resolve_material_bytes);
   const WaterWhitecaps c = ((WaterWhitecaps*)(table + k_water_whitecaps_offset))[0];
@@ -160,9 +165,11 @@ float water_whitecaps(uint64_t materials, uint index, uint flags, float2 p, floa
   if (!(offshore > 0.0)) return 0.0;
   const float keep = footprint > 0.0 ? clamp(c.cap_m / (2.0 * footprint) - 1.0, 0.0, 1.0) : 1.0;
   float white = 0.0;
-  if (keep < 1.0)
+  if (keep < 1.0) {
+    const float streaks = water_wind_streaks(c, p, footprint);
     white = (1.0 - keep) *
-            clamp(c.active + (c.cover - c.active) * water_wind_streaks(c, p, footprint), 0.0, 1.0);
+            clamp(c.active + (c.cover - c.active) * c.tone * streaks, 0.0, 1.0);
+  }
   if (keep > 0.0) {
     const bool capillary = (flags & k_material_water_capillary) != 0;
     const float now = water_whitecap_over(

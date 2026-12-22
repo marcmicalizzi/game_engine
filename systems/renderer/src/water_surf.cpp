@@ -36,7 +36,8 @@ bool water_material_spectrum(const SceneWater& water, gfx::ResolveMaterial& mate
   if (water_whitecaps_on(water))  // W133: the load's wind; `water_wind_frame` writes it with a redraw
     gfx::set_water_whitecaps(
         entries, gfx::water_whitecaps_of(waves, static_cast<f64>(water.wind_m_s),
-                                         water.shading.direction, static_cast<f64>(water.fetch_m)));
+                                         water.shading.direction, static_cast<f64>(water.fetch_m),
+                                         water.whitecaps_fresh));
   return true;
 }
 

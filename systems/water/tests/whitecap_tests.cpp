@@ -1,12 +1,15 @@
 // Whitecaps and wind streaks on open water (roadmap W133; docs/subsystems/water.md, "Whitecaps and
 // wind streaks"; the grounding, docs/experiments/white-water.md), no device. The cover's law and its
 // onset; the threshold's closed form against the table's own fold; the near form's white averaged
-// over a square kilometre and the clock's whole period against the law, and against the far tone; a
-// patch's age through the clock's wrap; and the switch, off and on, to the bytes and the pipelines.
+// over square kilometres and the clock's whole period against the record's mean, and against the far
+// tone; a patch's age through the clock's wrap; the switch, off and on, to the bytes and the
+// pipelines; and a body drawn from a live state, which takes none of it.
 //
 // The areas are counted over the double mirror (water_reference.h, `whitecaps`), whose waves are the
 // table the shader sums. Its one difference is that a patch's lace is taken at its own mean, so what
-// is held is how much of the sea the foam covers, and the lace's mean is the shore's to hold.
+// is held is how much of the sea the foam covers and how white, and the lace's mean is the shore's
+// to hold. One table's long waves have few groups in a square kilometre, so its own fold stands a
+// few parts in a hundred off what any sea of that wind has: the counts are taken over `k_seas` seas.
 #include <core/math/math.h>
 #include <domain/gfx/resolve_classes.h>
 #include <domain/gfx/water_spectrum.h>
@@ -37,6 +40,7 @@ constexpr f64 k_fetch_m = 60000.0;  // the beach's
 constexpr f64 k_side_m = 1000.0;    // the square kilometre
 constexpr f64 k_period_s = 1024.0;  // the water's clock, which an hour is three and a half of
 constexpr f64 k_deep_m = 100.0;     // offshore at every wind here
+constexpr u32 k_seas = 8;           // tables of one wind a count is shared out over
 
 // A tunable set for the case's length and given back after it.
 struct ScopedTunable {
@@ -73,13 +77,30 @@ struct Sea {
   gfx::WaterWave waves[gfx::k_water_waves];
   gfx::WaterWhitecaps caps;
 };
-Sea sea_at(f64 u10) {
+Sea sea_at(f64 u10, u32 seed = 11u, bool fresh = false) {
   const Vec2 wind{0.6f, 0.8f};
   Sea s;
-  gfx::water_spectrum(u10, k_fetch_m, wind, 11u, s.waves);
-  s.caps = gfx::water_whitecaps_of(s.waves, u10, wind, k_fetch_m);
+  gfx::water_spectrum(u10, k_fetch_m, wind, seed, s.waves);
+  s.caps = gfx::water_whitecaps_of(s.waves, u10, wind, k_fetch_m, fresh);
   return s;
 }
+
+// A mean and its own standard error, from the samples it is the mean of.
+struct Mean {
+  f64 sum = 0.0;
+  f64 squares = 0.0;
+  u32 n = 0;
+  void add(f64 v) noexcept {
+    sum += v;
+    squares += v * v;
+    ++n;
+  }
+  f64 value() const noexcept { return sum / static_cast<f64>(n); }
+  f64 error() const noexcept {
+    const f64 m = value();
+    return std::sqrt(std::max(squares / static_cast<f64>(n) - m * m, 0.0) / static_cast<f64>(n));
+  }
+};
 
 u32 spec_value(const gfx::Specialization& spec, u32 id) {
   for (u32 i = 0; i < spec.count; ++i)
@@ -147,15 +168,19 @@ void read_bodies(const std::string& path, SceneDesc& desc, const SceneWater*& se
 
 }  // namespace
 
-// The law itself, from its published constants written again here, and what the engine adds to it:
-// nothing at and under 3 m/s, the law whole from 5, and held past 25.
-TEST_CASE("whitecaps: the cover is the published law from 5 m/s and nothing under 3") {
-  const auto law = [](f64 u) { return 3.84e-6 * std::pow(u, 3.41); };
-  for (const f64 u : {0.0, 1.0, 2.5, 3.0})
+// The law itself, from its published constants in percent written again here (Callaghan et al. 2008:
+// the first branch for 3.70 to 11.25 m/s, the second for 9.25 to 23.09), and what the engine adds to
+// it: which branch where both hold, and the cover held past the last wind of its data.
+TEST_CASE("whitecaps: the cover is the published law, nothing under its threshold") {
+  const auto low = [](f64 u) { return 0.01 * 3.18e-3 * std::pow(u - 3.70, 3.0); };
+  const auto high = [](f64 u) { return 0.01 * 4.82e-4 * std::pow(u + 1.98, 3.0); };
+  for (const f64 u : {0.0, 1.0, 3.0, 3.70})
     CHECK(gfx::water_whitecap_cover(u) == 0.0);
-  for (const f64 u : {5.0, 7.0, 12.0, 20.0, 25.0})
-    CHECK(gfx::water_whitecap_cover(u) == doctest::Approx(law(u)).epsilon(1e-12));
-  CHECK(gfx::water_whitecap_cover(40.0) == doctest::Approx(law(25.0)).epsilon(1e-12));
+  for (const f64 u : {4.0, 5.0, 7.0, 9.0, 10.0})
+    CHECK(gfx::water_whitecap_cover(u) == doctest::Approx(low(u)).epsilon(1e-9));
+  for (const f64 u : {10.5, 12.0, 15.0, 20.0, 23.09})
+    CHECK(gfx::water_whitecap_cover(u) == doctest::Approx(high(u)).epsilon(1e-9));
+  CHECK(gfx::water_whitecap_cover(40.0) == doctest::Approx(high(23.09)).epsilon(1e-9));
   f64 last = 0.0;
   for (u32 i = 0; i <= 100; ++i) {
     const f64 now = gfx::water_whitecap_cover(0.25 * static_cast<f64>(i));
@@ -186,26 +211,29 @@ TEST_CASE("whitecaps: the normal quantile is within its fit's error") {
 
 // **The threshold leaves the area it is asked for**, on the table's own fold over the square
 // kilometre and the clock's period: the closed form (a normal sum short in its tails) against a
-// count. 2^17 samples hold 393 at the least area here, a standard error of 5 %; the bound is the
-// roadmap row's tenth, plus three of the count's own standard errors.
+// count, each sea's samples against its own threshold. 2^17 samples hold 393 at the least area here,
+// a standard error of 5 %; the bound is the roadmap row's tenth, plus three of the count's own
+// standard errors.
 TEST_CASE("whitecaps: the fold over the threshold covers the area it was asked for") {
   constexpr u32 k_samples = 1u << 17;
   for (const f64 u10 : {7.0, 12.0, 20.0}) {
     CAPTURE(u10);
-    const Sea s = sea_at(u10);
     const f64 areas[3] = {0.003, 0.02, 0.2};
-    f64 at[3];
-    for (u32 a = 0; a < 3; ++a)
-      at[a] = gfx::whitecap_threshold(static_cast<f64>(s.caps.sigma),
-                                      static_cast<f64>(s.caps.excess), areas[a]);
     u32 hits[3] = {0, 0, 0};
     Uniform u{static_cast<u64>(u10)};
-    for (u32 i = 0; i < k_samples; ++i) {
-      const f64 x = u.next() * k_side_m, z = u.next() * k_side_m, t = u.next() * k_period_s;
-      const f64 fold =
-          water_ref::whitecap_fold(s.waves, x, z, t, static_cast<f64>(s.caps.grain_m));
+    for (u32 sea = 0; sea < k_seas; ++sea) {
+      const Sea s = sea_at(u10, 11u + sea);
+      f64 at[3];
       for (u32 a = 0; a < 3; ++a)
-        if (fold > at[a]) ++hits[a];
+        at[a] = gfx::whitecap_threshold(static_cast<f64>(s.caps.sigma),
+                                        static_cast<f64>(s.caps.excess), areas[a]);
+      for (u32 i = 0; i < k_samples / k_seas; ++i) {
+        const f64 x = u.next() * k_side_m, z = u.next() * k_side_m, t = u.next() * k_period_s;
+        const f64 fold =
+            water_ref::whitecap_fold(s.waves, x, z, t, static_cast<f64>(s.caps.grain_m));
+        for (u32 a = 0; a < 3; ++a)
+          if (fold > at[a]) ++hits[a];
+      }
     }
     for (u32 a = 0; a < 3; ++a) {
       const f64 n = static_cast<f64>(k_samples);
@@ -217,33 +245,78 @@ TEST_CASE("whitecaps: the fold over the threshold covers the area it was asked f
   }
 }
 
-// **The near form's white is the law's, and the far tone's.** The mean over the square kilometre and
-// the clock's period, which an hour runs through three and a half times, at 7, 12 and 20 m/s: within
-// a tenth of the cover, close by (footprint 0: patches and streaks) and from far enough that no cap
-// is held (the tone in its streaks). So a sea does not brighten or darken as it is walked away from.
-TEST_CASE("whitecaps: near and far cover what the wind asks for, within a tenth") {
+// **The near form's white is the record's mean, and the far tone's.** The mean over the square
+// kilometre and the clock's period, which an hour runs through three and a half times, at 7, 12 and
+// 20 m/s: within a tenth of what the cover comes to with its left foam thinned by age
+// (`gfx::whitecap_mean_of`), close by (footprint 0: patches and streaks) and from far enough that no
+// cap is held (the tone in its streaks). So a sea does not brighten or darken as it is walked away
+// from. The near mean is a count of rare patches, 1 in 1,000 at 7 m/s, so it is allowed three of its
+// own standard errors besides; both are printed.
+TEST_CASE("whitecaps: near and far are as white as the wind asks for, within a tenth") {
   for (const f64 u10 : {7.0, 12.0, 20.0}) {
     CAPTURE(u10);
-    const Sea s = sea_at(u10);
     const f64 cover = gfx::water_whitecap_cover(u10);
-    REQUIRE(static_cast<f64>(s.caps.cover) == doctest::Approx(cover).epsilon(1e-6));
-    // The rarest white is at 7 m/s, 3 in 1,000: four times the samples hold it to about 2 %.
     const u32 samples = u10 < 10.0 ? 1u << 18 : 1u << 16;
-    const f64 far_px = static_cast<f64>(s.caps.cap_m);  // half a chord already takes the mean
-    f64 near_sum = 0.0, far_sum = 0.0;
+    f64 want = 0.0;
+    Mean near_white, far_white;
     Uniform u{static_cast<u64>(u10) + 100u};
-    for (u32 i = 0; i < samples; ++i) {
-      const f64 x = u.next() * k_side_m, z = u.next() * k_side_m, t = u.next() * k_period_s;
-      near_sum += water_ref::whitecaps(s.caps, s.waves, x, z, t, 0.0, k_deep_m);
-      far_sum += water_ref::whitecaps(s.caps, s.waves, x, z, t, far_px, k_deep_m);
+    for (u32 sea = 0; sea < k_seas; ++sea) {
+      const Sea s = sea_at(u10, 11u + sea);
+      REQUIRE(static_cast<f64>(s.caps.cover) == doctest::Approx(cover).epsilon(1e-6));
+      want = gfx::whitecap_mean_of(s.caps);  // the cover's and the ages', so every table's alike
+      const f64 far_px = static_cast<f64>(s.caps.cap_m);  // half a chord already takes the mean
+      for (u32 i = 0; i < samples / k_seas; ++i) {
+        const f64 x = u.next() * k_side_m, z = u.next() * k_side_m, t = u.next() * k_period_s;
+        near_white.add(water_ref::whitecaps(s.caps, s.waves, x, z, t, 0.0, k_deep_m));
+        far_white.add(water_ref::whitecaps(s.caps, s.waves, x, z, t, far_px, k_deep_m));
+      }
     }
-    const f64 near_mean = near_sum / static_cast<f64>(samples);
-    const f64 far_mean = far_sum / static_cast<f64>(samples);
-    MESSAGE("cover " << cover << ", near " << near_mean << ", far " << far_mean);
-    CHECK(std::fabs(near_mean - cover) <= 0.1 * cover);
-    CHECK(std::fabs(far_mean - cover) <= 0.1 * cover);
-    CHECK(std::fabs(near_mean - far_mean) <= 0.1 * cover);
+    MESSAGE("cover " << cover << ", white asked " << want << ", near " << near_white.value()
+                     << " (error " << near_white.error() << "), far " << far_white.value());
+    CHECK(std::fabs(near_white.value() - want) <= 0.1 * want + 3.0 * near_white.error());
+    CHECK(std::fabs(far_white.value() - want) <= 0.1 * want);
   }
+}
+
+// **How white the cover is** (gfx::water_whitecaps_of): with foam that thins as it ages, a
+// reflectance over the cover inside what is measured over a whitecap's life, 22 % give or take 11
+// (Koepke 1984), fresh foam's being 55 %; with the other reading, `fresh`, fresh foam's over all of
+// it. The one record differs from the other in the left foam's area and its tone alone.
+TEST_CASE("whitecaps: the cover is as white as a whitecap over its life, or as fresh foam") {
+  for (const f64 u10 : {7.0, 12.0, 20.0}) {
+    CAPTURE(u10);
+    const Sea aged = sea_at(u10);
+    const Sea fresh = sea_at(u10, 11u, true);
+    const f64 cover = static_cast<f64>(aged.caps.cover);
+    const f64 reflectance = 0.55 * gfx::whitecap_mean_of(aged.caps) / cover;
+    CHECK(reflectance >= 0.11);
+    CHECK(reflectance <= 0.33);
+    CHECK(gfx::whitecap_mean_of(fresh.caps) == doctest::Approx(cover).epsilon(1e-6));
+    CHECK(aged.caps.left < fresh.caps.left);
+    gfx::WaterWhitecaps same = fresh.caps;
+    same.left = aged.caps.left;
+    same.tone = aged.caps.tone;
+    CHECK(std::memcmp(&same, &aged.caps, sizeof(same)) == 0);
+  }
+}
+
+// **The streaks' spacing follows the sea in steps** (gfx::whitecap_streak_spacing): two thirds of
+// the peak's length to within the fourth root of two either way, and one number for every sea
+// between two steps, so a growing sea does not sweep its streaks over the water.
+TEST_CASE("whitecaps: the streaks lie two thirds of a wavelength apart, in steps") {
+  f64 last = 0.0;
+  u32 steps = 0;
+  for (u32 i = 0; i <= 400; ++i) {
+    const f64 length = 10.0 + 0.5 * static_cast<f64>(i);
+    const f64 spacing = gfx::whitecap_streak_spacing(2.0 * 3.141592653589793 / length);
+    const f64 want = 2.0 / 3.0 * length;
+    CHECK(spacing <= want * 1.1893);
+    CHECK(spacing >= want / 1.1893);
+    CHECK(spacing >= last);
+    if (spacing > last) ++steps;
+    last = spacing;
+  }
+  CHECK(steps <= 10u);  // a factor of 21 in length is 8.8 steps of the square root of two
 }
 
 // **A patch's age never runs backwards while it shows**, through the clock's wrap at 1,024 s: at
@@ -301,6 +374,7 @@ TEST_CASE("whitecaps: nothing inshore, where the train takes the waves over") {
 // closed water and carries none.
 TEST_CASE("whitecaps: the switch is off, and off no byte and no pipeline moves") {
   CHECK_FALSE(water_whitecaps_tunable());
+  CHECK_FALSE(water_whitecaps_fresh_tunable());
   test::TempDir tmp("water-whitecaps");
   const std::string path = tmp.file("sea.json");
   REQUIRE(write_scene(path));
@@ -366,16 +440,64 @@ TEST_CASE("whitecaps: the switch is off, and off no byte and no pipeline moves")
   }
 }
 
+// **A live body never takes the wind's cover** (ADR-0080, decision 6: inside an awake tile foam is
+// what the state loses). The scene's own open sea, which carries a record with the switch on, given
+// a grid, as the scene reader gives a body the live state draws: the switch no longer reaches it,
+// its table is the sixteen waves with nothing behind them, and a scene of it alone sets no pipeline's
+// constant, so neither its mesh nor its plane past the outline can draw this white. The shader's own
+// refusal of the live bit (`water_whitecaps`) stands behind this and is not held here: it needs a
+// device, and a record this function never writes.
+TEST_CASE("whitecaps: a body drawn from a live state takes none") {
+  test::TempDir tmp("water-whitecaps-live");
+  const std::string path = tmp.file("sea.json");
+  REQUIRE(write_scene(path));
+  ScopedTunable whitecaps("renderer.water.whitecaps", "true");
+  SceneDesc desc;
+  const SceneWater* sea = nullptr;
+  const SceneWater* pool = nullptr;
+  read_bodies(path, desc, sea, pool);
+  REQUIRE(water_whitecaps_on(*sea));
+
+  SceneWater live = *sea;
+  scene::WaterGrid grid;
+  grid.nx = 16;
+  grid.nz = 16;
+  grid.cell_m = 0.5f;
+  live.body.shape.grid = grid;
+  CHECK(live.whitecaps);  // the switch was on
+  CHECK(live.body.open);
+  CHECK_FALSE(water_whitecaps_on(live));
+  gfx::ResolveMaterial material{};
+  gfx::ResolveMaterial entries[gfx::k_water_wave_entries];
+  REQUIRE(water_material_spectrum(live, material, entries));
+  gfx::ResolveMaterial want[gfx::k_water_wave_entries];
+  gfx::ResolveMaterial plain{};
+  gfx::WaterWave waves[gfx::k_water_waves];
+  for (u32 w = 0; w < gfx::k_water_waves; ++w)
+    waves[w] = live.waves[w];
+  gfx::set_water_spectrum(plain, want, waves, live.ripples);
+  CHECK(std::memcmp(static_cast<const void*>(entries), static_cast<const void*>(want),
+                    sizeof(want)) == 0);
+
+  SceneData held;
+  held.mesh_info.push_back(SceneMeshInfo{});
+  held.mesh_info[0].water = *sea;
+  CHECK(water_whitecaps_held(held));
+  held.mesh_info[0].water = live;
+  CHECK_FALSE(water_whitecaps_held(held));
+}
+
 // **The record follows the wind** (scene_wind.cpp, `water_wind_write`): every table a frame writes
-// for a body with whitecaps carries the record of the wind it was drawn for, 576 bytes in one copy,
-// and a body without them the 512 it always did, the same waves in both.
+// for a body with whitecaps carries the record of the wind it was drawn for and of the fetch its sea
+// has grown over, 576 bytes in one copy, and a body without them the 512 it always did, the same
+// waves in both.
 TEST_CASE("whitecaps: a redrawn table brings its own wind's record") {
   WaterWindBody on[1] = {body_at(8.0, true)};
   WaterWindBody off[1] = {body_at(8.0, false)};
   Vector<WaterWindUpload> on_up, off_up;
   water_wind_frame(on, 0.0, on_up);  // the first frame writes the load's table once
   water_wind_frame(off, 0.0, off_up);
-  const auto check = [&](f64 u10, Vec2 to) {
+  const auto check = [&](f64 u10, Vec2 to, f64 sea_fetch_m) {
     const WaterWindUpload* a = table_of(on_up);
     const WaterWindUpload* b = table_of(off_up);
     REQUIRE(a != nullptr);
@@ -385,18 +507,25 @@ TEST_CASE("whitecaps: a redrawn table brings its own wind's record") {
     CHECK(std::memcmp(a->data, b->data, 512) == 0);
     gfx::WaterWave waves[gfx::k_water_waves];
     std::memcpy(waves, a->data, sizeof(waves));
-    const gfx::WaterWhitecaps want = gfx::water_whitecaps_of(waves, u10, to, k_fetch_m);
+    const gfx::WaterWhitecaps want = gfx::water_whitecaps_of(waves, u10, to, sea_fetch_m);
     CHECK(want.cover == static_cast<f32>(gfx::water_whitecap_cover(u10)));
     CHECK(std::memcmp(a->data + gfx::k_water_whitecaps_offset, &want, sizeof(want)) == 0);
   };
-  check(8.0, on[0].direction);
+  check(8.0, on[0].direction, k_fetch_m);
 
   gfx::WindLive live;
   live.set = true;
   live.mean_m_s = gfx::beaufort_speed(8);
   live.to_deg = 90.0;
-  water_wind_frame(on, 0.0, on_up, live, 100.0, 0.0002);
-  water_wind_frame(off, 0.0, off_up, live, 100.0, 0.0002);
-  check(on[0].drawn_sea.wind_m_s, on[0].drawn_sea.wind_to);
+  // The gale blows across the old sea, which passes to swell in the frame that turns it, with no wind
+  // sea raised yet; ten minutes on there is one.
+  for (const f64 world_s : {100.0, 700.0}) {
+    water_wind_frame(on, 0.0, on_up, live, world_s, 0.0002);
+    water_wind_frame(off, 0.0, off_up, live, world_s, 0.0002);
+  }
+  check(on[0].drawn_sea.wind_m_s, on[0].drawn_sea.wind_to, on[0].drawn_sea.sea_fetch_m);
   CHECK(on[0].drawn_sea.wind_m_s > 8.0);
+  // Ten minutes of gale have only begun its sea: its fetch so far is a small part of the water's.
+  CHECK(on[0].drawn_sea.sea_fetch_m > 0.0);
+  CHECK(on[0].drawn_sea.sea_fetch_m < 0.5 * k_fetch_m);
 }

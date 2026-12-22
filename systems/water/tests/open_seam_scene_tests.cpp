@@ -573,15 +573,16 @@ struct Whitecaps {
 
 // **A sea's white crosses the outline** (W133; water.md, "Whitecaps and wind streaks"): the mesh's
 // pixels and the plane's past it read one record and one function, at the same body-local point,
-// clock and footprint, so whitecaps at 15 m/s show no line where the one ends and the other begins.
+// clock and footprint, so whitecaps show no line where the one ends and the other begins.
 // The step across the outline is held to the bound the case above holds the water to (`step_at`),
 // the output's dither off and the water too dark for the bed to show.
 //
-// Two fetches for the two forms. Over 60 km the caps are metres across and every row here (about
-// 0.2 m of z) draws them near; there may be none at the outline at a given second, so the second is
-// chosen by the double mirror, which has the picture's own table: of 128 through the clock's period
-// the one with the most white in the mean over the rows' width at the outline. Over 50 m the caps
-// are under 0.3 m and the same rows take the far tone, which is white at every second. In both the
+// Two fetches for the two forms. Over 60 km, at 15 m/s, the caps are metres across and every row here
+// (about 0.2 m of z) draws them near; there may be none at the outline at a given second, so the
+// second is chosen by the double mirror, which has the picture's own table: of 128 through the
+// clock's period the one with the most white in the mean over the rows' width at the outline. Over
+// 50 m the caps are under 0.3 m and the same rows take the far tone, which is white at every second:
+// at 20 m/s, whose mean white is 1.9 % and about five codes over water this dark. In both the
 // row either side of the outline is lighter with the switch on than off by two codes at least in
 // green, or the case holds nothing and fails.
 TEST_CASE("water open seam: whitecaps cross a lifted open body's outline without a line") {
@@ -596,7 +597,7 @@ TEST_CASE("water open seam: whitecaps cross a lifted open body's outline without
     const std::string text =
         near_form
             ? seam_scene(R"(, "wind_m_s": 15, "fetch_km": 60, "absorption": [0.6, 0.4, 0.4])")
-            : seam_scene(R"(, "wind_m_s": 15, "fetch_km": 0.05, "absorption": [0.6, 0.4, 0.4])");
+            : seam_scene(R"(, "wind_m_s": 20, "fetch_km": 0.05, "absorption": [0.6, 0.4, 0.4])");
     f64 at_s = 3.0;
     if (near_form) {
       const std::string path = tmp.file("table.json");

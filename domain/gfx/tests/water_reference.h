@@ -1265,7 +1265,8 @@ inline Dvec3 eye_ceiling_low(Dvec3 deep, double depth_fade, Dvec3 sun_dir, Dvec3
 // ---- whitecaps and wind streaks (W133; water_whitecaps.slang, step for step in double) ----------
 // One thing is not mirrored: the lace a patch is drawn in. `whitecap_left` takes the lace's own mean
 // at the patch's density (`gfx::whitecap_lace_mean`, which is what `water_lace` returns past its
-// resolution), so what is counted here is the cover, and the pattern inside a patch is the shore's.
+// resolution), so what is counted here is the mean white, and the pattern inside a patch is the
+// shore's.
 
 // water_whitecaps.slang's `water_whitecap_over`.
 inline double whitecap_over(const gfx::WaterWhitecaps& c, double fold, double area) {
@@ -1294,7 +1295,8 @@ inline double wind_streaks(const gfx::WaterWhitecaps& c, double x, double z, dou
   const double wander = 1.2 * value_noise(across * 0.35 + 4.7, along * 0.12 + 8.3);
   const double keep =
       footprint > 0.0 ? brdf_ref::clamp01(spacing / (2.0 * footprint) - 1.0) : 1.0;
-  return 1.0 + streak * keep * std::sin(k_two_pi * (across + wander));
+  return 1.0 + gfx::k_whitecap_streak_depth * streak * keep *
+                   std::sin(k_two_pi * (across + wander));
 }
 
 inline double whitecap_age(double t, double phase) {
@@ -1374,7 +1376,8 @@ inline double whitecaps(const gfx::WaterWhitecaps& c, const gfx::WaterWave* wave
   double white = 0.0;
   if (keep < 1.0)
     white = (1.0 - keep) *
-            brdf_ref::clamp01(active + (cover - active) * wind_streaks(c, x, z, footprint));
+            brdf_ref::clamp01(active + (cover - active) * static_cast<double>(c.tone) *
+                                           wind_streaks(c, x, z, footprint));
   if (keep > 0.0) {
     const double fold =
         whitecap_fold(waves, x, z, t, static_cast<double>(c.grain_m), capillary);

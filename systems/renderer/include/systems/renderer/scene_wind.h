@@ -108,8 +108,10 @@ struct WaterWindBody {
   f64 gust_intensity = 0.0;
   u32 gust_word = 0;
   // W133: every table written takes the whitecaps of the wind it is drawn for after it
-  // (`water_whitecaps_on`); false, the sixteen waves alone, as before.
+  // (`water_whitecaps_on`); false, the sixteen waves alone, as before. `whitecaps_fresh` as
+  // `SceneWater`'s.
   bool whitecaps = false;
+  bool whitecaps_fresh = false;
   gfx::WaterWave load_waves[gfx::k_water_waves]{};
   gfx::WaterSurface load_surface{};
   // What was last written: 0 the load's table, 1 a hand wind, 2 the scene's wind at `key_time`.

@@ -21,9 +21,15 @@ namespace engine::renderer {
 // guess.
 bool water_whitecaps_tunable() noexcept;
 
+// `renderer.water.whitecaps_fresh` (false), read with the switch into `SceneWater::whitecaps_fresh`:
+// the whole cover as white as fresh foam. A number in the record and nothing of a pipeline's, kept so
+// the two can be looked at side by side (gfx::water_whitecaps_of says what each means).
+bool water_whitecaps_fresh_tunable() noexcept;
+
 // Whether the body carries a record: read with the switch on, open, and drawing a wind's table. The
 // cover's law is the open sea's, so a pool or a lake, whose waves are their own short fetch's,
-// carries none.
+// carries none. **Nor does a body drawn from a live state** (`shape.grid`), open or not: its foam is
+// the energy that state loses and never a law of the wind (ADR-0080, decision 6).
 bool water_whitecaps_on(const SceneWater& water) noexcept;
 
 // Whether any of the scene's bodies does, whatever its wind is now: a sea loaded calm may be blown
