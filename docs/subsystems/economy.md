@@ -10,7 +10,7 @@ It holds aggregates and never people. Its cost goes with how many of its values 
 - **Accounts**: a stock of one good at one place, never below zero. What the place is, is the game's.
 - **Goods**: a ledger each, made by the first account that names the good: opened, produced, consumed, the stock over all accounts, and what pushes asked for and did not get.
 - **Prices**: the account a price follows, the need it is measured against, its curve and its bounds.
-- One table of names, sorted by id, over variables, accounts and goods: **one id names one thing**. The list of variables away from rest, sorted by id. The game's rules. Counters.
+- One table of names, sorted by id, over variables, accounts and goods: **one id names one thing**. The list of variables away from rest, sorted by id. The game's rules, sorted by their own ids. Counters.
 
 Everything is an i64: an amount is in **thousandths of a unit**, a time in microseconds. No float is held or computed.
 
@@ -30,7 +30,7 @@ A variable at its target costs nothing: it is not on the list the step walks. A 
 
 ## Saying so
 
-A variable with a `band` raises `engine.economy.Changed` when it is in another band than the last one it said: whole bands from its baseline, toward zero, so the band around the baseline is twice as wide as the rest. That is judged when a push is heard and at the step, and nowhere else: no event for a step that crossed nothing. A crossing by a direct call (`push` from the host's code, a stock moved) is said at the next step. If the bus refuses the event, by its depth cap or a full bank, the band stays unsaid, the refusal is counted, and the next step says it.
+A variable with a `band` raises `engine.economy.Changed` when it is in another band than the last one it said: whole bands from its baseline, toward zero, so the band around the baseline is twice as wide as the rest. That is judged when a push is heard and at the step, and nowhere else: no event for a step that crossed nothing. A crossing by a direct call (`push` from the host's code, a stock moved) is said at the next step. If the bus refuses the event, by its depth cap or a full bank, the band stays unsaid, the refusal is counted, and the next step says the band the value is in by then, if that is not the one last said.
 
 ## Stocks
 
@@ -52,18 +52,22 @@ A variable between two parties, found by `standing_id(from, to)`. `EconomyConfig
 
 ## Events and rules
 
-`engine.economy.Push` moves a variable or an account by an amount, for whoever wants no table. A `Rule` is an event type, a target, an amount and optionally a function that says from the payload whether this event counts; `attach(bus, rules)` copies the table and subscribes to its types. One event may match many rules, taken in the table's order.
+`engine.economy.Push` moves a variable or an account by an amount, for whoever wants no table. A `Rule` is an id, an event type, a target, an amount and optionally a function that says from the payload whether this event counts; `attach(bus, rules)` copies the table and subscribes to its types.
+
+**One event may match many rules, and they answer in the order of their ids**, never in the order the table lists them or was filled in. The order shows: a push held at a bound and one the other way leave different values either way round, and what the pushes say goes out in it. So `attach` sorts its copy once, and refuses a rule with no id and two rules with one. The ids are the game's data, and a table's alone: they need not differ from a variable's id or from another economy's rules. A rule on `Push` comes after the push itself.
 
 **Two economies on one bus** both hear every `Push`; one that names nothing here is counted as an unknown target and ignored, which is how an id tells them apart.
 
 **A rule may hear `Changed`**, and when it does depends on what said it:
 
-- **Said while answering an event** (a push was heard and crossed a band): the economy hears a type it raises from its own handler, and the bus's self-loop guard ([events](events.md#the-runaway-guards)) carries the word to the next tick.
-- **Said by the step**: the step answers no event. It runs on the timing wheel, before the bus delivers `EventsIn`, and raises as a source and not as a subscriber, which is all the guard looks at. So the word is delivered **in that same tick**, and a rule that hears it, this economy's own included, pushes in that tick.
+- **Said while answering an event** (a push was heard and crossed a band), by an economy with a rule on `Changed`: it raises from its handler a type it hears, and the bus's self-loop guard ([events](events.md#the-runaway-guards)) carries the word to the next tick, for everybody who hears it. An economy with no such rule says it in the same delivery, to the rules of others as to any listener.
+- **Said by the step**: the step answers no event. Under `install` it runs on the timing wheel, before the bus delivers `EventsIn`, and raises as a source and not as a subscriber, which is all the guard looks at. So the word is heard **in that same tick**, unless one of the bus's caps holds it over, and a rule that hears it, this economy's own included, pushes in that tick.
 
-**It cannot loop within a tick.** The step says at most one word for each variable away from rest, once. A push that a rule makes on hearing one is made in the handler of an economy that hears `Changed`, so whatever that push says is of the first kind and waits. One hop, then a tick. The same holds with several economies whose rules hear `Changed`, since each carries its own words. A game's subscriber that turns `Changed` into an event of its own is outside this: an economy whose rules hear only that event is not answering its own type, and such a round goes on within the tick until the depth cap.
+**It cannot loop within a tick.** A step says at most one word for each variable it visits. A push that a rule makes on hearing one is made in the handler of an economy that hears `Changed`, so whatever that push says is of the first kind and waits. One hop, then a tick. The same holds with several economies, since each whose rules hear `Changed` carries its own words. A game's subscriber that turns `Changed` into an event of its own is outside this: an economy whose rules hear only that event is not answering its own type, and such a round goes on within the tick until the depth cap.
 
-**A chain between consequences ends.** Two economies that push each other up go on a tick at a time until the bus's depth cap refuses the next word, which is counted on both sides. The band left unsaid is said at the next step as a new chain, if the value is still in it, so a pair that feeds itself harder than it decays goes on, a cap's worth of steps an hour, until both are at their bounds: bounded, and visible in `depth_dropped`, but not settled. **Rules that answer only a move away from the baseline settle**, because a value on its way back makes none; the test's two values stand above their baselines, so there a rise is such a move.
+**Why the step's words are not held over as well.** What has to be kept out of a tick is an economy feeding itself, and one hop does that. Holding the step's words for a tick would make them state, to be saved and compared, and would bring every listener its news a tick late with a value a tick old; and the word and its answer would still share the tick the word is heard in.
+
+**A chain between consequences ends.** Two economies that push each other up go on a tick at a time until the bus's depth cap refuses the next word, which is counted on both sides. The band left unsaid is said at the next step as a new chain, if the value is then in another band than the last one said, so a pair that feeds itself harder than it decays goes on, a cap's worth of steps an hour, until both are at their bounds: bounded, and visible in `depth_dropped`, but not settled. **Rules that answer only a move away from the baseline settle**, because a value on its way back makes none; the test's two values stand above their baselines, so there a rise is such a move.
 
 ## LOD policy
 
@@ -71,7 +75,7 @@ None of its own by distance: the economy is an aggregate already and runs the sa
 
 ## Determinism
 
-`hashed` ([ADR-0010](../adr/0010-deterministic-sim-and-lod-contract.md)). State is integers; pushes come in the bus's stated order; the step walks variables by id; the emitter's key is the step's own time. `append_state` gives everything that decides what the economy does next, in id order, and `state_hash` its hash.
+`hashed` ([ADR-0010](../adr/0010-deterministic-sim-and-lod-contract.md)). State is integers; pushes come in the bus's stated order, and one event's rules in the order of their ids; the step walks variables by id; the emitter's key is the step's own time. `append_state` gives everything that decides what the economy does next, in id order, and `state_hash` its hash.
 
 ## Invariants
 
@@ -114,7 +118,7 @@ The scheduler has one sink and the host owns it, so the economy cannot take it f
 
 - **The arithmetic** (`tests/decay_tests.cpp`): each table entry squared is the one before it; a half after a half-life, both signs; down to zero without a rise; one step against 720, inside the bound; the largest deviation and the longest half-life; the curve's points, between them and outside them.
 - **The economy alone** (`tests/economy_tests.cpp`): one step of a month and 720 of an hour to the same bytes, and a fast-forward to the same again; two thousand random pushes inside the range with every loss counted; a push that settles in ten half-lives and leaves the list; ten thousand random transfers with the sum unchanged; refusals that move nothing; a price up on a halved stock, under its bound, and back; standings one way and both; the largest legal values and one past them; the ledger and the counts of what was lost stopping at their ends; a push and a step that allocate nothing.
-- **On the bus** (`tests/economy_bus_tests.cpp`): a crossing said in the same phase; an answer to a word said from a handler a tick later; a game's event through a table; two economies cut at the depth cap and settling; the hourly step under the scheduler; the step's own word answered in its tick and the answer's word a tick later; no two events with one key and the same bytes with no job system, one worker and four.
+- **On the bus** (`tests/economy_bus_tests.cpp`): a crossing said in the same phase; an answer to a word said from a handler a tick later; a game's event through a table; five rules listed in two orders answering one word in the order of their ids; two economies cut at the depth cap and settling; the hourly step under the scheduler; the step's own word answered in its tick and the answer's word a tick later; no two events with one key and the same bytes with no job system, one worker and four.
 
 There is no bench: the step runs once a game hour over what is away from rest, and a push is a search and a decay, so there is no hot path to hold.
 

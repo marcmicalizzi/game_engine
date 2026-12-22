@@ -3,6 +3,8 @@
 #include <domain/economy/economy.h>
 #include <foundation/tunables/tunables.h>
 
+#include <utility>
+
 namespace engine::economy {
 
 namespace {
@@ -242,21 +244,31 @@ bool Economy::define_price(const PriceDesc& desc, VariableRef& out, const char**
 
 bool Economy::attach(events::EventBus& bus, std::span<const Rule> rules, const char** why) {
   ENGINE_VERIFY(bus_ == nullptr, "economy: an economy attaches to one bus, once");
+  Vector<Rule> sorted;
+  sorted.reserve(static_cast<u32>(rules.size()));
   for (const Rule& rule : rules) {
+    if (rule.id.is_null()) return refuse(why, "a rule needs an id");
     if (rule.type >= bus.type_count()) return refuse(why, "a rule names a type the bus carries");
     if (rule.target.is_null()) return refuse(why, "a rule names a target");
     if (!within(rule.amount)) return refuse(why, "a rule's amount is past the largest amount");
+    // By id, so that which rule answers first is the game's data and not the order it was read in.
+    u32 position = sorted.size();
+    while (position > 0 && rule.id < sorted[position - 1u].id)
+      --position;
+    if (position > 0 && sorted[position - 1u].id == rule.id) {
+      return refuse(why, "two rules have one id");
+    }
+    sorted.insert(position, rule);
   }
+  rules_ = std::move(sorted);
   bus_ = &bus;
   push_type_ = bus.register_type<Push>();
   changed_type_ = bus.register_type<Changed>();
   source_ = bus.add_source("economy");
   Vector<u16> types;
   types.push_back(push_type_.index);
-  for (const Rule& rule : rules) {
-    rules_.push_back(rule);
+  for (const Rule& rule : rules_)
     types.push_back(rule.type);
-  }
   events::SubscriberDesc desc;
   desc.name = "economy";
   desc.context = this;

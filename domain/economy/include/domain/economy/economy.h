@@ -115,8 +115,11 @@ struct PriceDesc {
   u64 tile = events::k_any_tile;
 };
 
-// One line of a game's table: an event of this type pushes this target by this amount.
+// One line of a game's table: an event of this type pushes this target by this amount. Several
+// rules answer one event in the order of their ids, whatever order the table lists them in: two
+// pushes at one bound leave different values either way round.
 struct Rule {
+  Id128 id;  // the rule's own, unlike any other rule's of the table
   u16 type = events::k_invalid_type;
   Id128 target;
   i64 amount = 0;
@@ -197,11 +200,13 @@ class Economy {
 
   // Subscribes to `Push` and to every type the rules name, and raises `Changed`. Once; the types
   // are registered with the bus before, the rules are copied, and the bus outlives the economy. A
-  // rule that names no type, no target or an amount past `k_max_amount` refuses the table.
+  // rule with no id or another's, no type, no target or an amount past `k_max_amount` refuses the
+  // table.
   //
-  // When a rule hears `Changed`: one said while answering an event is heard the tick after (the
-  // bus's guard against self-loops). One the step says answers no event, so it is heard at that
-  // tick's own delivery, and the rule pushes then; what that push says is the tick after's.
+  // With a rule on `Changed`, one this economy says while answering an event is heard the tick
+  // after (the bus's guard against self-loops). One its step says answers no event, so it is heard
+  // at the bus's next delivery, which is that tick's under `install`, and the rule pushes then;
+  // what that push says is the tick after's.
   bool attach(events::EventBus& bus, std::span<const Rule> rules = {}, const char** why = nullptr);
 
   // Adds the economy's clock to the scheduler's table and its step to the wheel. The host's event
@@ -337,7 +342,7 @@ class Economy {
   Vector<GoodTotals> goods_;
   Vector<Name> names_;   // sorted by id
   Vector<u32> active_;   // variables away from rest or with a band unsaid, sorted by id
-  Vector<Rule> rules_;
+  Vector<Rule> rules_;   // sorted by id, once, when attached
   EconomyCounters counters_;
 
   events::EventBus* bus_ = nullptr;

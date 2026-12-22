@@ -135,21 +135,27 @@ TEST_CASE("bus: a game's event pushes what its rules say") {
   };
   Severe severe{burned};
   Rule rules[2];
+  rules[0].id = id(101);
   rules[0].type = burned.index;
   rules[0].target = id(10);
   rules[0].amount = -3'000;
+  rules[1].id = id(102);
   rules[1].type = burned.index;
   rules[1].target = id(1);
   rules[1].amount = 400;
   rules[1].accepts = &Severe::accepts;
   rules[1].context = &severe;
 
-  Rule wrong;
+  Rule wrong = rules[1];
   wrong.type = 999;
-  wrong.target = id(1);
   const char* why = nullptr;
   CHECK_FALSE(economy.attach(bus, std::span<const Rule>(&wrong, 1), &why));
   CHECK(why != nullptr);
+  wrong = rules[1];
+  wrong.id = Id128{};
+  CHECK_FALSE(economy.attach(bus, std::span<const Rule>(&wrong, 1)));
+  const Rule twice[] = {rules[1], rules[0], rules[1]};
+  CHECK_FALSE(economy.attach(bus, twice));
   REQUIRE(economy.attach(bus, rules));
 
   events::Emitter emit = bus.emitter(bus.add_source("game"));
@@ -174,6 +180,7 @@ TEST_CASE("bus: an economy's answer to a `Changed` it said from a handler waits 
   const VariableRef b = variable(economy, 2, 0);
   Rise a_rose{bus.register_type<Changed>(), id(1)};
   Rule rule;
+  rule.id = id(101);
   rule.type = a_rose.type.index;
   rule.target = id(2);
   rule.amount = 500;
@@ -191,6 +198,80 @@ TEST_CASE("bus: an economy's answer to a `Changed` it said from a handler waits 
   CHECK(bus.pending() == 0u);
 }
 
+namespace {
+
+struct Answered {
+  Vector<u64> said;  // the subjects of the `Changed` heard, in the order they were heard
+  i64 pushed_twice = 0;
+  u64 lost = 0;
+  u64 state = 0;
+  u64 deliveries = 0;
+};
+
+// Five rules that answer one word, a's rise, listed in the order given. In the order of their ids
+// they push 4, 2 and 3 up a band each, and then 5 by 15,000 and by -4,000.
+Answered answer_in(std::span<const u32> order) {
+  events::EventBus bus;
+  Economy economy;
+  for (u64 n = 1; n <= 4u; ++n)
+    variable(economy, n, 1'000);
+  const VariableRef twice = variable(economy, 5, 0);
+  Rise a_rose{bus.register_type<Changed>(), id(1)};
+  constexpr u64 k_targets[] = {4, 2, 3, 5, 5};
+  constexpr i64 k_amounts[] = {1'000, 1'000, 1'000, 15'000, -4'000};
+  Vector<Rule> rules;
+  for (const u32 i : order) {
+    Rule rule;
+    rule.id = id(101u + i);
+    rule.type = a_rose.type.index;
+    rule.target = id(k_targets[i]);
+    rule.amount = k_amounts[i];
+    rule.accepts = &Rise::accepts;
+    rule.context = &a_rose;
+    rules.push_back(rule);
+  }
+  REQUIRE(economy.attach(bus, rules));
+  Listener listener;
+  listener.listen(bus);
+  raise_push(bus, bus.add_source("game"), 1, 1'000);
+  // a's word is heard in the second tick, and what its answers say in the third.
+  for (u64 tick = 1; tick <= 3u; ++tick)
+    bus.deliver(sim::TickPhase::EventsIn, tick);
+  CHECK(bus.pending() == 0u);
+  CHECK(bus.total_trips().key_ties == 0u);
+  Answered answered;
+  for (const Changed& changed : listener.heard)
+    answered.said.push_back(changed.subject.lo);
+  answered.pushed_twice = economy.value(twice);
+  answered.lost = economy.lost(twice);
+  answered.state = economy.state_hash();
+  answered.deliveries = bus.delivery_hash();
+  return answered;
+}
+
+}  // namespace
+
+TEST_CASE("bus: the rules that answer one word do it in the order of their ids") {
+  const u32 k_one[] = {4, 2, 0, 3, 1};
+  const u32 k_other[] = {1, 0, 4, 3, 2};
+  const Answered one = answer_in(k_one);
+  const Answered other = answer_in(k_other);
+  // By the order they were listed in, the first would say 3, 4, 2 and the second 2, 4, 3.
+  REQUIRE(one.said.size() == 4u);
+  CHECK(one.said[0] == 1u);
+  CHECK(one.said[1] == 4u);
+  CHECK(one.said[2] == 2u);
+  CHECK(one.said[3] == 3u);
+  // 15,000 is held at the bound of 10,000 and loses 5,000, then 4,000 come off. The other way
+  // round, which is how both lists have it, is 10,000 with 1,000 lost.
+  CHECK(one.pushed_twice == 6'000);
+  CHECK(one.lost == 5'000u);
+  CHECK(other.pushed_twice == 6'000);
+  CHECK(other.lost == 5'000u);
+  CHECK(one.state == other.state);
+  CHECK(one.deliveries == other.deliveries);
+}
+
 TEST_CASE("bus: two economies that push each other are cut at the depth cap, and then settle") {
   events::EventBus bus;  // max_depth 8
   Economy first;
@@ -201,7 +282,8 @@ TEST_CASE("bus: two economies that push each other are cut at the depth cap, and
   Rise a_rose{changed, id(1)};
   Rise b_rose{changed, id(2)};
   // Each rise of one band pushes the other up one band: a chain with no end of its own.
-  Rule on_b;
+  Rule on_b;  // one id does for both: each economy has a table of its own
+  on_b.id = id(101);
   on_b.type = changed.index;
   on_b.target = id(1);
   on_b.amount = 1'000;
@@ -299,6 +381,8 @@ TEST_CASE("scheduler: the step's own word is answered in its tick, and the answe
   Fall a_fell{changed, id(1)};
   Rise b_rose{changed, id(2)};
   Rule rules[2];
+  rules[0].id = id(101);
+  rules[1].id = id(102);
   rules[0].type = changed.index;  // a's fall pushes b
   rules[0].target = id(2);
   rules[0].amount = 900;
