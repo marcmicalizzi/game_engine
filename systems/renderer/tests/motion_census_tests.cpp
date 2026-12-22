@@ -152,8 +152,10 @@ TEST_CASE("motion census: the rows add up to the frame's structures, or the fram
   census.add(rock, false, false, 90);
   BuiltCensus::Device device;
   // Six entries built, and one key of the cache's that found no slot, which the frame built itself.
+  // The device had room for five of the seven: the frame agrees by what it wanted, not by what it
+  // built, since a frame past its capacity drops instances this side cannot name.
   device.wanted = 7;
-  device.built = 7;
+  device.built = 5;
   device.cache_misses = 3;
   device.cache_built = 2;
   device.blocks = 6;
@@ -201,6 +203,7 @@ TEST_CASE("motion census: the rows add up to the frame's structures, or the fram
   const JsonValue* said = out.find("device");
   REQUIRE(said != nullptr);
   CHECK(number(*said, "wanted_mean") == 4.5);
+  CHECK(number(*said, "built_mean") == 3.5);  // 5 and 2: what the device had, not the rows' 6 and 1
   CHECK(number(*said, "cache_overflow_mean") == 0.5);
   CHECK(number(*said, "blocks_mean") == 3.0);
 }

@@ -283,6 +283,7 @@ renderer ground_parts_tests.cpp 1  # estimate, R384 2026-12-16: CPU only, a sour
 renderer hostile_scene_tests.cpp 1  # b98-msvc-debug
 renderer imported_streams_tests.cpp 1  # b98-msvc-debug
 renderer micromap_cache_tests.cpp 1  # b98-msvc-debug
+renderer motion_census_tests.cpp 1  # estimate, R413: three CPU cases
 renderer named_parts_tests.cpp 1  # b98-msvc-debug
 renderer node_layout_tests.cpp 1  # b98-msvc-debug
 renderer request_tests.cpp 1  # b98-msvc-debug

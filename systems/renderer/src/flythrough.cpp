@@ -1369,6 +1369,9 @@ void VisibleCensus::count_built(const SceneData& data, const GpuScene& scene, co
   for (u64 e = 0; e < count; ++e) {
     ChainEntry entry;
     if (!scene.chain_entry(entries[e * 2 + 0], entry)) continue;
+    // A frame with no pool has no deformed instance in the shader's sense either (`is_deformed` in
+    // scene.slang asks the mesh for its slots): its casters are built at their rest pose.
+    if (slots == nullptr) entry.deformed = false;
     const u32 cluster = entries[e * 2 + 1];
     const bool block = entry.deformed && slots != nullptr && slots[e] != gfx::k_no_pool_slot;
     built_.add(entry, caster != 0, block,
