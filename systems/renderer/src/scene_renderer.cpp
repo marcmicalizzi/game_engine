@@ -2242,6 +2242,10 @@ void SceneRenderer::reset_stats() noexcept {
   // Submissions are numbered from zero again, so a slot's last folded number means nothing now.
   for (u64& folded : rt_drop_folded_)
     folded = ~u64{0};
+  // The cache's sums the same (R444): a slot whose number after the reset is the one it last folded
+  // was left out of the run's sums while its record carried it.
+  for (u64& folded : rt_cache_folded_)
+    folded = ~u64{0};
   rt_observed_ = false;
   run_policy_set_ = false;
   // A step asked of the policy before goes with it (F45).
@@ -2725,6 +2729,8 @@ void SceneRenderer::fold_visible(u32 slot) {
     // The cache's words (gfx::k_cluster_record_count_words; renderer.md, "The resident cluster
     // structure cache"): the frame's references, its misses, what it built into the cache, what it
     // had no room for, and what it evicted.
+    chain.cache_frame_overflow = scene_->rt_cache() ? rt[8] : 0u;  // the record's (R444), and
+    chain.cache_frame_unbuilt = scene_->rt_cache() ? rt[11] : 0u;  // what the sums below add
     if (scene_->rt_cache()) {
       chain.references = rt[4];
       chain.references_wanted = rt[5];
@@ -2743,9 +2749,9 @@ void SceneRenderer::fold_visible(u32 slot) {
       if (fresh) {
         chain.cache_built_total += rt[7];
         chain.cache_build_frames += rt[7] > 0 ? 1u : 0u;
-        chain.cache_overflow += rt[8];
-        chain.cache_unbuilt += rt[11];
-        chain.cache_unbuilt_frames += rt[11] > 0 ? 1u : 0u;
+        chain.cache_overflow += chain.cache_frame_overflow;
+        chain.cache_unbuilt += chain.cache_frame_unbuilt;
+        chain.cache_unbuilt_frames += chain.cache_frame_unbuilt > 0 ? 1u : 0u;
         chain.cache_evictions += rt[9];
       }
       // Said once: a cost, not a change of the picture since R114 — those misses were built in the
@@ -2913,6 +2919,8 @@ void SceneRenderer::collect_slot(u32 slot) {
   last.rt_built_capacity = slot < slot_rt_capacity_.size() ? slot_rt_capacity_[slot] : 0u;
   last.rt_references = stats_.rt.references;
   last.rt_cache_built = stats_.rt.cache_built;
+  last.rt_cache_overflow = stats_.rt.cache_frame_overflow;  // R444
+  last.rt_cache_unbuilt = stats_.rt.cache_frame_unbuilt;
   last.rt_micromaps = rt_micromaps_;
   if (slot < slot_water_.size()) {
     const SlotWater& water = slot_water_[slot];

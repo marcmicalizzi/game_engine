@@ -3185,7 +3185,10 @@ struct FrameWind @version(1) {
 ///
 /// Version 32 (R327): `gi`, the cache's counts of the frame (`FrameGi`), null where it ran neither
 /// of the cache's passes.
-struct FrameRecord @version(32) @additive(30, 31, 32) {
+///
+/// Version 33 (R444): `rt_cache_overflow` and `rt_cache_unbuilt`, what the cluster structure cache
+/// had no slot for in the frame, and what the frame's own set had no room for either.
+struct FrameRecord @version(33) @additive(30, 31, 32, 33) {
   /// Which pass over the path, from 0.
   repeat: u32 = 0
   /// The path frame, from 0; an interactive session's frame, from 0.
@@ -3289,6 +3292,13 @@ struct FrameRecord @version(32) @additive(30, 31, 32) {
   rt_references: u32 = 0 @since(12)
   rt_cache_built: u32 = 0 @since(12)
   rt_cache_evicted: u32 = 0 @since(12)
+  /// The frame's misses the cache had no slot for (R444), which the frame built in its own set and
+  /// `rt_built` counts: the frame's part of the summary's `rt.cache_overflow`. And of those, the
+  /// ones its own set had no room for either (`rt_cache_unbuilt`): structures the frame traced
+  /// nothing for, so where it is not zero a shadow, or under the ray path the picture, may have a
+  /// hole. Zero without the cache, and in a record before 33.
+  rt_cache_overflow: u32 = 0 @since(33)
+  rt_cache_unbuilt: u32 = 0 @since(33)
   /// Whether the frame's cluster structures named the scene's opacity micromaps (R120;
   /// docs/subsystems/renderer.md, "Opacity micromaps"): its drawn alpha-tested records carried them.
   /// False without the chain, without masks, or with `renderer.shadow.micromaps` off.
