@@ -39,7 +39,7 @@ struct ChunkBatch {
   u64 bytes = 0;  // what they count for staged one by one: the frame's upload budget reads this
 };
 
-// A run begun: where the next tile's part of each stream goes, and how many tiles are still to come.
+// A run begun: where the next tile's part of each stream goes, and how many tiles are to come.
 struct ChunkRun {
   ChunkStreams at;
   u32 left = 0;
