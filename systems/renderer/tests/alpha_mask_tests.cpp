@@ -1800,6 +1800,79 @@ TEST_CASE("alpha mask: a load with no store shares its micromap's entries by the
                                              << " pixel(s)");
 }
 
+// **A load with no store held to the budget by its shared entries** (R385; renderer.md, "The bake
+// is read back"; `renderer.rt.micromap_share_budget`, off by default). The noise grid written twice
+// under two names is two meshes of one mask, so the bake makes every entry twice. At a budget of a
+// MiB one grid's entries are over it at level 6 and under it at 5, and two grids' own entries are
+// still over it at 5: off, the load drops past the cap the keyed load of the same scene lands on;
+// on, it lands on that cap, with the keyed micromap's states triangle by triangle, over the rounds
+// the store takes. At a budget nothing is over, on and off are the same load.
+TEST_CASE("alpha mask: a load with no store can hold the budget to its shared entries") {
+  test::TempDir root{"omm_share_budget"};
+  const std::filesystem::path dir(root.path());
+  REQUIRE(write_noise_grid(dir, "grid.gltf", 28));
+  REQUIRE(write_noise_grid(dir, "grid_again.gltf", 28));
+  const std::string grid = (dir / "grid.gltf").string();
+  const std::string again = (dir / "grid_again.gltf").string();
+  RenderSettings traced = base_settings(RasterMode::RayTrace);
+  traced.shadows = ShadowMode::RayTraced;
+  ShotView view;
+  view.mode = static_cast<u32>(gfx::ResolveMode::Shaded);
+  TunableScope on("renderer.shadow.micromaps=true", "renderer.shadow.micromaps=true");
+  TunableScope cap("renderer.rt.micromap_level=6", "renderer.rt.micromap_level=6");
+  TunableScope fine("renderer.rt.micromap_texels=0.01", "renderer.rt.micromap_texels=4");
+  TunableScope floor("renderer.rt.micromap_store_min=0", "renderer.rt.micromap_store_min=0");
+  TunableScope capture("renderer.rt.micromap_capture=true", "renderer.rt.micromap_capture=false");
+  auto bare = [&](bool by_shared) {
+    TunableScope rule(by_shared ? "renderer.rt.micromap_share_budget=true"
+                                : "renderer.rt.micromap_share_budget=false",
+                      "renderer.rt.micromap_share_budget=false");
+    return shoot_micromaps(grid, traced, view, false, {}, again);
+  };
+  {
+    // The default budget, which nothing here is near.
+    const MicromapShot off = bare(false);
+    if (!off.skip.empty() || !off.baked) {
+      MESSAGE("skipped: " << (off.skip.empty() ? std::string("no micromaps here") : off.skip));
+      return;
+    }
+    const MicromapShot with = bare(true);
+    CHECK(off.stats.level_cap == 6);
+    CHECK(with.stats.level_cap == 6);
+    CHECK(with.cache.levels_dropped == 0);
+    CHECK(with.stats.unique_entries == off.stats.unique_entries);
+    CHECK(differing_pixels(off.frame, with.frame) == 0);
+  }
+  TunableScope small("renderer.rt.micromap_mib=1", "renderer.rt.micromap_mib=1024");
+  const u64 budget = u64{1} << 20;
+  const MicromapShot off = bare(false);
+  const MicromapShot with = bare(true);
+  const MicromapShot keyed =
+      shoot_micromaps(grid, traced, view, false, root.path() + "/keyed", again);
+  auto held = [](const gfx::MicromapStats& s) {
+    return s.data_bytes + s.index_bytes + u64{s.unique_entries} * gfx::k_micromap_triangle_bytes;
+  };
+  MESSAGE("budget " << budget << ": off, cap " << off.stats.level_cap << " holding "
+                    << held(off.stats) << " bytes; on, cap " << with.stats.level_cap << " holding "
+                    << held(with.stats) << " of " << with.cache.bake_entries
+                    << " baked entries; keyed, cap " << keyed.stats.level_cap);
+  CHECK(keyed.cache.unkeyed.empty());
+  CHECK_FALSE(with.cache.unkeyed.empty());
+  CHECK(with.stats.level_cap == keyed.stats.level_cap);
+  CHECK(with.stats.levels_dropped == keyed.stats.levels_dropped);
+  CHECK(with.cache.levels_dropped == keyed.cache.levels_dropped);
+  CHECK(with.stats.unique_entries == keyed.stats.unique_entries);
+  CHECK(with.stats.data_bytes == keyed.stats.data_bytes);
+  CHECK(held(with.stats) <= budget);
+  // The premise, and what the switch is for: by its own entries the load is a level or more lower.
+  CHECK(off.stats.level_cap < with.stats.level_cap);
+  CHECK(off.cache.levels_dropped == 6 - off.stats.level_cap);
+  const StateDiff states = compare_states(keyed.cache, with.cache);
+  CHECK(states.triangles > 0);
+  CHECK(states.triangles_apart == 0);
+  CHECK(states.micro_apart == 0);
+}
+
 // The micromaps are really in the structures: `renderer.shadow.opaque_rays` forces every caster
 // solid, which a micromap's transparent micro-triangle is not — the traversal never reports it,
 // forced or not — so with micromaps the forced shadow loses the bake's transparent micro-triangles,

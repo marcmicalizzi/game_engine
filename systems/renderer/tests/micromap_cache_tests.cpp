@@ -527,6 +527,17 @@ TEST_CASE("micromap cache: a bake with no store shares its entries by their byte
   CHECK(a.stats.special_opaque == 1);
   // Every entry a triangle names hashed once: 4 + 4 + 4 + 16 + 16 + 16 bytes.
   CHECK(shared.hashed_bytes == 60);
+  // What the budget is held to under `renderer.rt.micromap_share_budget` (R385) and under the
+  // bake's own rule: eight indices, and 40 bytes of states in four entries against 60 in six. At
+  // a budget between them the bake's own are over it and the shared are not.
+  const u64 own_bytes = sizeof(data) + sizeof(indices) + 6 * u64{gfx::k_micromap_triangle_bytes};
+  CHECK(own_bytes == 60 + 32 + 48);
+  CHECK(a.total_bytes == 40 + 32 + 32);
+  for (const u64 budget : {a.total_bytes, own_bytes - 1}) {
+    CHECK(micromap_over_budget(own_bytes, budget, a.stats.level_cap));
+    CHECK_FALSE(micromap_over_budget(a.total_bytes, budget, a.stats.level_cap));
+  }
+  CHECK(micromap_over_budget(a.total_bytes, a.total_bytes - 1, a.stats.level_cap));
   // What the states cannot say is the bake's; a refused proposal of either is an entry.
   CHECK(a.stats.wanted_per_level[3] == 5);
   CHECK(a.stats.wanted_per_level[5] == 3);

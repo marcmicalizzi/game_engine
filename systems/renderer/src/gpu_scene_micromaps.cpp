@@ -28,6 +28,18 @@ tunables::Bool micromap_capture{
     "records, states) is copied into the load's micromap report, keyed or baked, so two loads "
     "can be compared triangle by triangle (renderer.md, The bake is read back; read at load)"};
 
+// R385. Off, a load with no store lands on the cap it always has; read once, at load.
+tunables::Bool micromap_share_budget{
+    "renderer.rt.micromap_share_budget", false,
+    "A load that stores no opacity micromaps holds renderer.rt.micromap_mib to its entries shared "
+    "by their bytes, as a load with a store does, where it holds it to the bake's own entries: a "
+    "scene over by its own and not by its shared ones keeps a finer level, and its shadows' edges "
+    "are the stored load's (renderer.md, The bake is read back; read at load)"};
+
+// The most a bake held to its shared entries may make of its own before it drops a level by
+// itself: an entry's place among the bake's states is 32 bits.
+constexpr u64 k_own_micromap_bytes = 0xffffffffu;
+
 // The input the restore builds from, laid out as the restore's fill lays it, into the report: a
 // keyed load's and, since R212, an unkeyed one's alike, since both build from an assembly.
 void capture_assembly(MicromapCacheReport& r, std::span<const MicromapPackView> sources,
@@ -165,16 +177,21 @@ struct Assemble {
 
 // **The sink of a bake with no store** (R212; micromap_cache.h, `share_micromap_sections`): the
 // bake's entries shared by their bytes, as a keyed load's assembly shares them, and the scene's
-// micromap built from that before the bake frees its sections. Nothing is stored.
+// micromap built from that before the bake frees its sections. Nothing is stored. With a `budget`
+// (R385) it is held to the shared entries, by the store's own rule: over it, nothing is built and
+// the caller bakes again a level below `cap`.
 struct ShareBake {
   const gfx::Device* device = nullptr;
   const gfx::MicromapBakeInput* scene = nullptr;
   MicromapCacheReport* report = nullptr;
   bool capture = false;  // `renderer.rt.micromap_capture`
+  u64 budget = 0;        // 0: the bake held its own, or there is none
   gfx::OpacityMicromapSet* out = nullptr;
   // Out.
   bool taken = false;
   bool restored = false;
+  bool over_budget = false;
+  u32 cap = 0;  // the cap the sections were baked at
   std::string error;
 
   static void take(void* context, const gfx::MicromapSections& sections) {
@@ -187,6 +204,11 @@ struct ShareBake {
     }
     self.report->bake_entries = shared.bake_entries;
     self.report->share_hashed_bytes = shared.hashed_bytes;
+    self.cap = shared.assembly.stats.level_cap;
+    if (micromap_over_budget(shared.assembly.total_bytes, self.budget, self.cap)) {
+      self.over_budget = true;
+      return;
+    }
     const std::span<const MicromapPackView> sources(&shared.source, 1);
     if (self.capture) capture_assembly(*self.report, sources, shared.assembly);
     self.restored = restore_assembled_micromaps(*self.device, self.scene->cluster_count,
@@ -513,7 +535,10 @@ bool GpuScene::bake_micromaps(gfx::ShaderLibrary& shaders, std::string* error) {
     // R212: the bake's sections, not its build — its entries shared by their bytes and built as a
     // keyed load's are (`ShareBake`), so a load with no root holds what a keyed load holds. The
     // bake's budget is its own rule over its own entries, as before: the cap it lands on, and so
-    // every triangle's states and the picture, are what this load drew before R212.
+    // every triangle's states and the picture, are what this load drew before R212. With
+    // `renderer.rt.micromap_share_budget` (R385) the budget is the shared entries', in rounds as
+    // the store's are: baked at a cap, shared, and baked again a level down while over.
+    const bool by_shared = micromap_share_budget.get() && in.budget_bytes != 0;
     ShareBake share;
     share.device = &device;
     share.scene = &in;
@@ -522,12 +547,21 @@ bool GpuScene::bake_micromaps(gfx::ShaderLibrary& shaders, std::string* error) {
     share.out = &micromaps_;
     gfx::MicromapBakeInput bake = in;
     bake.build = false;
+    if (by_shared) {
+      share.budget = in.budget_bytes;
+      bake.budget_bytes = k_own_micromap_bytes;
+    }
     gfx::MicromapSink sink;
     sink.take = &ShareBake::take;
     sink.context = &share;
-    gfx::OpacityMicromapSet unbuilt;  // the bake leaves it empty when it does not build
-    if (!gfx::bake_opacity_micromaps(device, shaders, bindless_, bake, sink, unbuilt, error)) {
-      return false;
+    for (;;) {
+      gfx::OpacityMicromapSet unbuilt;  // the bake leaves it empty when it does not build
+      if (!gfx::bake_opacity_micromaps(device, shaders, bindless_, bake, sink, unbuilt, error)) {
+        return false;
+      }
+      if (!share.over_budget) break;
+      share.over_budget = false;
+      bake.max_level = share.cap - 1;  // over is never said at cap 0
     }
     if (share.taken && !share.restored) {
       // A sharing that failed is a cost, never a failed load: the bake's own entries, built.
@@ -546,7 +580,19 @@ bool GpuScene::bake_micromaps(gfx::ShaderLibrary& shaders, std::string* error) {
     } else if (share.restored) {
       // The whole of it: the bake, the sharing and the build.
       micromaps_.stats.bake_ms = static_cast<f64>(time::monotonic_ns() - bake_start) / 1e6;
+      if (by_shared) {
+        // The last round's bake knows only its own drop.
+        gfx::MicromapStats& stats = micromaps_.stats;
+        const u32 first_cap = std::min(in.max_level, u32{gfx::k_micromap_max_level});
+        stats.levels_dropped = first_cap - stats.level_cap;
+        if (stats.levels_dropped != 0) {
+          ENGINE_LOG_WARN(log_renderer, "opacity micromap budget lowered the level cap",
+                          log::field("from", first_cap), log::field("to", stats.level_cap),
+                          log::field("budget_bytes", in.budget_bytes));
+        }
+      }
     }
+    report.levels_dropped = micromaps_.stats.levels_dropped;
     // Every part baked, none stored.
     report.parts = 0;
     for (u32 i = 0; i < micromap_key_.parts.size(); i += 2)
