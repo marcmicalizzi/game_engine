@@ -4,11 +4,12 @@
 // The first three cases hold the **integral** and pass with no coefficient filled in: against two
 // closed forms at roughness 1, against a second quadrature, and against itself at twice the
 // resolution both ways. The rest hold the **fit** to that integral, and every one of them stops at
-// `REQUIRE(is_filled(k_fit))` until the builder has run the last case, which is skipped and prints
-// the coefficients:
+// its first line, naming R386_FIT_OWED, until the builder has run the last case, which is skipped
+// because it makes the numbers and holds nothing, and prints the coefficients:
 //
 //   engine_gfx_tests --no-skip --test-case="brdf energy: the fitter prints its coefficients"
 //
+// The five that stop are owed work and not a regression. The row does not join while they do.
 // One table of the integral, 33 roughnesses by 33 views, is made once and shared.
 
 #include "energy_fit.h"
@@ -24,6 +25,12 @@ using namespace engine;
 using namespace engine::energy_fit;
 
 namespace {
+
+// What a case says when it has no fit to read.
+constexpr const char* k_owed =
+    "R386_FIT_OWED: the fit's coefficients are not written yet. Run engine_gfx_tests --no-skip "
+    "--test-case=\"brdf energy: the fitter prints its coefficients\" and paste what it prints over "
+    "k_fit in energy_fit.h";
 
 const std::vector<Cell>& check_table() {
   static const std::vector<Cell> cells = integrate_grid(k_check_intervals);
@@ -49,7 +56,8 @@ std::string braced(const double (&values)[N]) {
 
 std::string braced(const Coefficients& c) {
   return "{\n    " + braced(c.p) + ",\n    " + braced(c.q) + ",\n    " + number(c.v) + ",\n    " +
-         braced(c.u) + ",\n    " + braced(c.c) + ",\n    " + braced(c.d) + "};";
+         braced(c.n) + ",\n    " + braced(c.d) + ",\n    " + braced(c.c) + ",\n    " + braced(c.g) +
+         "};";
 }
 
 std::string described(const Reading& reading) {
@@ -157,7 +165,7 @@ TEST_CASE("brdf energy: the integral is of the reference's lobe, but for the flo
 }
 
 TEST_CASE("brdf energy: the fit is exact where the lobe loses nothing, and has no pole") {
-  REQUIRE(is_filled(k_fit));
+  REQUIRE_MESSAGE(is_filled(k_fit), k_owed);
   // Roughness zero, under the clamp a surface meets: a mirror, whatever the coefficients are.
   for (const double x : {1e-4, 0.01, 0.3, 1.0}) {
     const Fitted<double> mirror = evaluate_unclamped(k_fit, 0.0, x);
@@ -167,24 +175,21 @@ TEST_CASE("brdf energy: the fit is exact where the lobe loses nothing, and has n
   }
   // A ratio's pole can stand between two points of the table, so the denominators are read far more
   // densely than it, in f32: both positive, and the two numbers within what they stand for.
-  constexpr u32 k_dense = 256;
-  u32 poles = 0;
   u32 outside = 0;
   for (u32 i = 0; i <= k_dense; ++i) {
     for (u32 j = 0; j <= k_dense; ++j) {
       const f32 roughness = static_cast<f32>(i) / static_cast<f32>(k_dense);
       const f32 a = static_cast<f32>(j) / static_cast<f32>(k_dense);
       const Fitted<f32> fit = evaluate<f32>(k_fit, roughness, a * a);
-      if (!(fit.loss_denominator > 0.0f) || !(fit.bias_denominator > 0.0f)) ++poles;
       if (!(fit.e1 > 0.0f && fit.e1 <= 1.0f && fit.b >= 0.0f && fit.b <= fit.e1)) ++outside;
     }
   }
-  CHECK(poles == 0);
+  CHECK(poles_of(k_fit) == 0);
   CHECK(outside == 0);
 }
 
 TEST_CASE("brdf energy: the fit is never under the integral and within two display codes of it") {
-  REQUIRE(is_filled(k_fit));
+  REQUIRE_MESSAGE(is_filled(k_fit), k_owed);
   const Reading reading = read_fit(k_fit, check_table());
   MESSAGE(described(reading));
   CHECK(reading.under_e1 <= k_integral_error);
@@ -194,7 +199,7 @@ TEST_CASE("brdf energy: the fit is never under the integral and within two displ
 }
 
 TEST_CASE("brdf energy: the fit falls with roughness where the integral does") {
-  REQUIRE(is_filled(k_fit));
+  REQUIRE_MESSAGE(is_filled(k_fit), k_owed);
   // From n.v 0.25 up, a rougher white metal returns less, all the way. Nearer grazing neither does:
   // the integral falls and rises again. What is held is the largest climb over the least so far.
   double truth_climb = 0.0;
@@ -223,7 +228,7 @@ TEST_CASE("brdf energy: the fit falls with roughness where the integral does") {
 }
 
 TEST_CASE("brdf energy: a surface compensated by the fit returns no more than it receives") {
-  REQUIRE(is_filled(k_fit));
+  REQUIRE_MESSAGE(is_filled(k_fit), k_owed);
   // The white furnace of the model the later stage draws, by arithmetic on the integrals: both
   // corrections are functions of the view alone, so they come out of the integral over the light.
   //
@@ -291,7 +296,7 @@ TEST_CASE("brdf energy: a surface compensated by the fit returns no more than it
 }
 
 TEST_CASE("brdf energy: the fit of the hemisphere average") {
-  REQUIRE(is_filled(k_fit));
+  REQUIRE_MESSAGE(is_filled(k_fit), k_owed);
   double worst = 0.0;
   for (u32 i = 0; i <= 8; ++i) {
     const double s = static_cast<double>(i) / 8.0;
@@ -315,10 +320,18 @@ TEST_CASE("brdf energy: the fitter prints its coefficients" * doctest::skip()) {
   for (const auto& entry : forms) {
     Coefficients c{};
     const bool one_sided = fit_all(cells, entry.form, c);
-    MESSAGE("the " << entry.name << " form" << (one_sided ? "" : ", NOT ONE-SIDED: do not paste")
+    // What the cases above will ask of it, so what is printed says whether to paste it. If neither
+    // form meets the bound, these lines are the report of the best each reached.
+    const Reading judged = read_fit(c, check_table());
+    const bool meets = one_sided && judged.under_e1 <= k_integral_error &&
+                       judged.under_b <= k_integral_error && judged.lights <= k_bound_codes &&
+                       judged.sky <= k_bound_codes && poles_of(c) == 0;
+    MESSAGE("the " << entry.name << " form "
+                   << (meets ? "MEETS the bound" : "MISSES the bound: do not paste it")
+                   << (one_sided ? "" : " (no round was one-sided and without a pole)")
                    << "\ninline constexpr Coefficients k_fit = " << braced(c)
                    << "\non the grid it was fitted on: " << described(read_fit(c, cells))
-                   << "\non the grid it is judged on: " << described(read_fit(c, check_table())));
+                   << "\non the grid it is judged on: " << described(judged));
     CHECK(is_filled(c));
   }
 }
