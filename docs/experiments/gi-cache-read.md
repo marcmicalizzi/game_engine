@@ -179,7 +179,10 @@ which waits on the hash; on a match `gi_mean`, the cell's last 8 bytes, which wa
 read. Two dependent reads a hit, one a miss, and the hash before them. A level's eight corners do
 not depend on each other, so they can be in flight together; **a level depends on the one before
 it** (the walk decides from what a level took whether to read the next), so a face's levels are
-in series, and the two faces of a blended normal are independent of each other.
+in series, and the two faces of a blended normal are independent of each other. The two waits a
+level that the table below counts are therefore what the read **could** be: the loop as written asks
+for a corner's cell before it asks for the next corner's keys, up to sixteen in a row, and whether
+the driver overlaps them is [R430's question](#r430-a-levels-corners-read-together).
 
 **What a pixel reads** at the owner's settings (the read on, `face_blend` on, `reveal` on,
 `spread` off, `confident` 255, the ladder of four):
@@ -717,3 +720,96 @@ do not remove the same thing, and the count says which one is large:
 **Scaling down.** The count adds no memory. Each lever above but the block's leaves the cache's
 size alone, and a smaller cache evicts more, which makes more empty levels and longer walks: a card
 with less memory stands nearer the walking column than the standing one.
+
+## R430: a level's corners read together
+
+Roadmap [R430](../roadmap.md), 2026-12-22. **Written; not yet compiled, run or flown.** Every
+figure below that is not cited to a flight is a count from the source.
+
+**The question.** [What one probe is](#the-probes-a-pixel-makes) counts a level as two waits,
+because its eight corners do not depend on each other. The code does not ask for them that way.
+`gi_read_level` looks up a corner's keys, leaves the turn if the key is absent, reads the cell, adds
+it, and goes on to the next corner, so as written a level is up to **sixteen** reads one after
+another, and a walk of four levels sixty-four. A driver may move a load above a branch it can prove
+harmless, or it may keep the written order; the source cannot say which. R299 took 20 to 30 % of the
+walk's probes away and the resolve became dearer
+([above](#r299-a-levels-probes-shared-across-a-quad)), so the *number* of probes is not plainly the
+price. How many are waited for in turn is the other candidate, and it can be changed without
+changing which cells are summed.
+
+**The forms.** `renderer.gi.corners` (0, the default; 4; 8) becomes the specialization constant
+`gfx::k_spec_gi_corners` on the traced resolve's pipelines and the bounce's sample pass, whose hits
+read the cache by the same function. Under 4 or 8 that many corners' key blocks are asked for with
+no branch between them, each block is compared down to a slot by selects, their cells are asked for
+the same way, and **today's own summing loop** takes each corner's words from what is held. A corner
+of zero weight, or with no cell, is loaded too and dropped where the loop dropped it before: its
+bucket is always an address inside the cache, and a corner with no cell reads its bucket's first
+one. The order of the sum, its expressions and its tests are the loop's, written once.
+
+| the form | waits a level, by the source | held while the keys are waited for | held while the loop sums |
+|---|---:|---:|---:|
+| 0, in turn | up to 16 | one block, a key and a bucket: 10 words | one cell's 2 words |
+| 4 | 4 | four of each: 40 | 8 (12 with the measured spread) |
+| 8 | 2 | eight of each: 80 | 16 (24 with the measured spread) |
+
+The words are the most a form can hold by its text, and the driver may hold fewer. They matter
+because the forest's resolve is given 168 registers a thread and spills already (720 bytes of local
+memory, at the head of this page): a form that raises that count lowers the warps an SM holds, and
+pays for its shorter chain with them. That is why there are two widths: four holds half as much for
+twice the waits.
+
+**What is not changed**: the key, the bucket's layout, the insert, the fold, the ladder's rules and
+the order of the levels. The next level is still asked for only once this one is known.
+
+**The bench goes first.** `gfx.occupancy.corners` ([bench](../subsystems/bench.md#the-occupancy-reference-loads-engine_gfx_bench))
+calls `gi_read_face` itself, from the same source file the resolve includes, over a table of 2^23
+cells (288 MiB, three times the RTX 5090's L2) that the card fills with a heightfield's cells
+through the cache's own insert. A thread is a pixel of a view, ten pixels a cell, the group a block
+of 16 by 8 neighbours; it makes twelve reads, each of a view laid elsewhere on the ground and each
+waiting for the one before, so that the only reads that can overlap are a level's own. It runs at
+the resolve's twelve warps an SM, at one level a read and at three, in the order 0 4 8 8 4 0.
+
+*What it can and cannot say.* It is a favourable case for the forms: twelve warps leave the card
+little else to do while one waits, and the shader round the read is small, so holding the blocks
+should spill nothing (the bench prints the registers and the local memory, which say). Neighbouring
+pixels share their cells as they do in a frame, so most of its reads should be answered by the L2
+and the first of each patch by memory. **So a bench that shows nothing stops the row, and one that
+shows a gain does not finish it.** The rule: if neither 4 nor 8 is faster than 0 by more than the
+bench's own spread (the 10th to the 90th percentile of form 0, and the difference between its two
+runs), the driver already overlaps the reads or does not wait for them, the switch and the forms go,
+and this section keeps the figures.
+
+| the bench | 0, ms | 4, ms | 8, ms | registers 0 / 4 / 8 |
+|---|---:|---:|---:|---:|
+| one level | owed | owed | owed | owed |
+| three levels | owed | owed | owed | owed |
+
+**Off must be free.** The SPIR-V of every traced resolve module and of both sample modules grows by
+the forms' text whatever the switch says; the driver should fold them away where the constant is not
+set. That is a claim until it is read: the forest's resolve and sample pipelines at 0 must hold the
+registers and the local memory they held before the change, and a binary of the same size. If they do
+not, off is not free and the row stops there.
+
+**What holds it.** Without a device: `renderer: the bounce's corners reach the pipelines that read
+its cache, unset at 0` (`scene_pipeline_list_tests.cpp`) holds the constant to the two kinds of
+pipeline that read the cache and to neither at 0, and `renderer: a level's corners are summed by one
+loop, however many are read together` (`ground_parts_tests.cpp`) reads the source for the one loop
+and for the measurement module of [R224's count](#r224-a-pixels-read-counted) taking form 0 always,
+so its probes and hits mean one thing. On a card: the bench's smoke run requires every form's words
+to be form 0's, and `gi cache: a level's corners read together draw the bytes of the read in turn`
+(`gi_cache_tests.cpp`) draws the rock on its slab and the stand of crowns at 0, 0 again, 4 and 8,
+over a cold cache and a filled one, the measured spread off and on, and holds ids and colours to the
+byte. **On a device without ray queries or cluster acceleration structures that last case says so
+and returns, which CTest shows as a pass**: green there says nothing about the forms. One risk only
+the card can judge: the forms are separate programs, and a driver that fuses a multiply and an add in
+one and not in the other would part them in a last bit.
+
+**What the flight must show**, on the forest at 3840 x 2160 with traced primaries and shadows, the
+bounce on and the accumulation off: three interleaved pairs of 0 against the better width, walking
+and standing. It is kept if the walk's resolve (3.19 to 3.32 ms of it is this read, R316, R319) is at
+least 0.3 ms shorter and the standing one no more than 0.05 ms longer, with no byte different and
+the registers not over 168. Otherwise it goes, and this section says what it cost.
+
+**Scaling down.** The forms add no memory on the device. A card with fewer registers an SM has more
+to lose from a wide form, and one whose cache is smaller walks more levels and has more to gain from
+a shorter chain, so the better width on one card is not taken for the better width on another.

@@ -747,6 +747,9 @@ bool resolve_class_fold_tunable() noexcept;
 // R373: `renderer.resolve.class_module` (false): under the fold, a class that has a module of its
 // own (the class folded by slangc, `resolve_class_module_name`) is drawn by that module's pipeline.
 bool resolve_class_module_tunable() noexcept;
+// R430: `renderer.gi.corners` (0): how many of a level's eight corners the bounce's read asks for
+// together, 0, 4 or 8, as `gfx::k_spec_gi_corners` takes it (`gi_corners_specialize`).
+u32 gi_corners_tunable() noexcept;
 // The split's measurement switches, never defaults (R151;
 // docs/experiments/resolve-by-class-2026-11-12.md): `renderer.resolve.class_mask` (127, every
 // class), the classes a frame draws — a class left out keeps the clear, so a flight under one bit

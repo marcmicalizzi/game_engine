@@ -16,6 +16,7 @@
 #include <domain/gfx/gi_cache.h>
 #include <domain/gfx/pipeline_batch.h>
 #include <domain/gfx/visibility_resolve.h>
+#include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
 #include <systems/renderer/frame_pass.h>
 #include <systems/renderer/gpu_scene.h>
@@ -497,6 +498,85 @@ TEST_CASE("renderer: the scene's pipeline descriptions are its list on every tie
     resolves += d.slot == ScenePipelineSlot::resolve ? 1u : 0u;
   CHECK(resolves == 0);
   CHECK(cases == 6 * 256 + 256 + 8);
+}
+
+// R430 (docs/experiments/gi-cache-read.md, "R430: a level's corners read together"):
+// `renderer.gi.corners` reaches the pipelines that read the bounce's cache, the traced resolve and
+// the cache's own sample pass, and no other; at 0, the default, no pipeline's word carries it, so
+// the default's words are the ones they were. Fails if the resolve's choice, the sample's word or
+// the untraced exemption is lost. The class fold's words are made beside a device and are not seen
+// here. Off any device.
+TEST_CASE("renderer: the bounce's corners reach the pipelines that read its cache, unset at 0") {
+  struct Restore {
+    ~Restore() { (void)tunables::apply_overrides("renderer.gi.corners=0"); }
+  } restore;
+  // The value `gfx::k_spec_gi_corners` has in a word, or ~0 where it is not set.
+  const auto corners_in = [](const gfx::Specialization& spec) {
+    for (u32 i = 0; i < spec.count; ++i)
+      if (spec.ids[i] == gfx::k_spec_gi_corners) return spec.values[i];
+    return ~0u;
+  };
+  // Whether `with` is `without` and the corners' value, in any order.
+  const auto only_adds = [&](const gfx::Specialization& with, const gfx::Specialization& without) {
+    if (with.count != without.count + 1) return false;
+    for (u32 i = 0; i < without.count; ++i) {
+      bool held = false;
+      for (u32 j = 0; j < with.count; ++j)
+        held = held || (with.ids[j] == without.ids[i] && with.values[j] == without.values[i]);
+      if (!held) return false;
+    }
+    return corners_in(with) != ~0u && corners_in(without) == ~0u;
+  };
+
+  CHECK(gi_corners_tunable() == 0u);  // the default
+  for (const bool water : {false, true}) {
+    ScenePipelineFacts facts;
+    facts.water = water;
+    facts.foliage = true;
+    INFO("water " << water);
+    REQUIRE(tunables::apply_overrides("renderer.gi.corners=0"));
+    const gfx::Specialization resolve_0 = resolve_pipeline_choice(facts, true, 0).specialization;
+    const gfx::Specialization maps_0 = resolve_pipeline_choice(facts, false, 0).specialization;
+    const gfx::Specialization sample_0 = scene_gi_sample_specialization(facts, 0);
+    CHECK(corners_in(resolve_0) == ~0u);
+    CHECK(corners_in(maps_0) == ~0u);
+    CHECK(corners_in(sample_0) == ~0u);
+    for (const u32 form : {4u, 8u}) {
+      INFO("form " << form);
+      REQUIRE(tunables::apply_overrides("renderer.gi.corners=" + std::to_string(form)));
+      CHECK(gi_corners_tunable() == form);
+      const gfx::Specialization resolve_n = resolve_pipeline_choice(facts, true, 0).specialization;
+      const gfx::Specialization sample_n = scene_gi_sample_specialization(facts, 0);
+      CHECK(corners_in(resolve_n) == form);
+      CHECK(corners_in(sample_n) == form);
+      CHECK(only_adds(resolve_n, resolve_0));
+      CHECK(only_adds(sample_n, sample_0));
+      const gfx::Specialization maps_n = resolve_pipeline_choice(facts, false, 0).specialization;
+      CHECK(maps_n.count == maps_0.count);
+      CHECK(corners_in(maps_n) == ~0u);
+
+      // Every pipeline of a traced scene with the bounce on.
+      ResolvedSettings traced;
+      traced.shadows = true;
+      traced.rt_chain = true;
+      traced.gi_mode = GiMode::Bounce;
+      u32 resolves = 0;
+      u32 samples = 0;
+      for (const ScenePipelineDesc& d : describe_scene_pipelines(
+               facts, traced, ScenePipelineOptions{}, gfx::Format::R8G8B8A8Unorm)) {
+        const bool resolve = d.slot == ScenePipelineSlot::resolve;
+        const bool sample = d.slot == ScenePipelineSlot::gi_sample;
+        resolves += resolve ? 1u : 0u;
+        samples += sample ? 1u : 0u;
+        CHECK(corners_in(d.specialization) == (resolve || sample ? form : ~0u));
+      }
+      CHECK(resolves >= 1u);
+      CHECK(samples == 1u);
+    }
+  }
+  // A width the shader has no form for is refused, never rounded to one.
+  const bool five = tunables::apply_overrides("renderer.gi.corners=5");
+  CHECK_FALSE(five);
 }
 
 // R226: the switch adds its own pipelines and moves no other. With

@@ -122,6 +122,11 @@ gfx::Specialization scene_fact_specialization(const ScenePipelineFacts& facts) n
 // hits and their webs, only where its hits are lit by lamps at all.
 gfx::Specialization scene_gi_sample_specialization(const ScenePipelineFacts& facts,
                                                    u32 diagnose) noexcept;
+// R430: sets `gfx::k_spec_gi_corners` on `spec` to `renderer.gi.corners` where the pipeline is
+// `traced` and the value is not 0, and leaves `spec` as it was otherwise, so at the default every
+// pipeline's word is the one it was. The one rule the resolve's choice, its class fold and the
+// bounce's sample take it by.
+void gi_corners_specialize(gfx::Specialization& spec, bool traced) noexcept;
 
 // What `create_pipelines` creates for these facts and settings, in the order it records them.
 // `options.diagnose` and `options.classes` are read (the resolve's word, and whether it is one

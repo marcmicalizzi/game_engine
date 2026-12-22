@@ -65,7 +65,14 @@ gfx::Specialization scene_gi_sample_specialization(const ScenePipelineFacts& fac
   const u32 lamps = (diagnose & gfx::k_resolve_diagnose_hit_lamps) != 0u
                         ? (gfx::k_resolve_diagnose_hit_lamps | gfx::k_resolve_diagnose_webs)
                         : 0u;
-  return resolve_diagnosed(scene_fact_specialization(facts), diagnose & lamps);
+  gfx::Specialization out = resolve_diagnosed(scene_fact_specialization(facts), diagnose & lamps);
+  gi_corners_specialize(out, true);  // R430: the pass exists only where rays are traced
+  return out;
+}
+
+void gi_corners_specialize(gfx::Specialization& spec, bool traced) noexcept {
+  const u32 corners = traced ? gi_corners_tunable() : 0u;
+  if (corners != 0u) spec.set(gfx::k_spec_gi_corners, corners);
 }
 
 Vector<ScenePipelineDesc> describe_scene_pipelines(const ScenePipelineFacts& facts,

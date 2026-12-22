@@ -225,6 +225,7 @@ if(TARGET engine_gfx_bench)
   endif()
   engine_shaders(NAME gfx_bench
     SOURCES bench/shaders/occupancy_loads.slang bench/shaders/occupancy_rays.slang
+            bench/shaders/occupancy_corners.slang  # R430: the bounce's own read, gi_cache.slang's
             bench/shaders/occupancy_icache_k64.slang bench/shaders/occupancy_icache_k256.slang
             bench/shaders/occupancy_icache_k1024.slang ${_gfx_bench_icache_large})
   target_link_libraries(engine_gfx_bench PRIVATE engine_shaders_gfx_bench)

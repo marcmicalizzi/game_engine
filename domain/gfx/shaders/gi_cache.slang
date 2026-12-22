@@ -233,12 +233,14 @@ uint gi_insert(uint64_t cache, uint count, uint frame, uint64_t h) {
   return k_gi_no_slot;
 }
 
-// A cell's mean ratio, and how many samples it averages (0: nothing yet).
-float3 gi_mean(uint64_t cache, uint count, uint slot, out uint samples) {
-  uint2* words = (uint2*)(gi_cell_words(cache, count) + uint64_t(slot) * 32u + 24u);
-  const uint2 m = words[0];
+// A cell's mean ratio, and how many samples it averages (0: nothing yet), from its last two words.
+float3 gi_mean_of(uint2 m, out uint samples) {
   samples = m.y >> 16;
   return float3(f16tof32(m.x & 0xffffu), f16tof32(m.x >> 16), f16tof32(m.y & 0xffffu));
+}
+float3 gi_mean(uint64_t cache, uint count, uint slot, out uint samples) {
+  uint2* words = (uint2*)(gi_cell_words(cache, count) + uint64_t(slot) * 32u + 24u);
+  return gi_mean_of(words[0], samples);
 }
 
 // A cell's measured spread (gfx::gi_spread_fold, R171): a sample's variance in luminance as the
@@ -375,6 +377,155 @@ float4 gi_count_codes() {
 }
 #endif
 
+// **R430: a level's corners read together** (gfx::k_spec_gi_corners, `renderer.gi.corners`;
+// docs/experiments/gi-cache-read.md, "R430: a level's corners read together"). The loop of
+// `gi_read_level` asks for a corner's keys, leaves the turn where the key is absent, reads the
+// cell, and only then asks for the next corner's keys: as written, sixteen waits a level. The
+// corners do not depend on each other, so the forms below ask for 4 or for all 8 corners' key
+// blocks first, then for their cells, with no branch between, and hand the held words to **the
+// same loop**: only the loads move. 0 is the loop's own reads, and the driver folds the rest away.
+// The measurement module that counts the read (R224) always counts form 0, so its probes and hits
+// mean the same at every setting.
+#ifdef TERRAIN_PARTS_OUT
+static const uint k_gi_corners = 0u;
+#else
+[vk::constant_id(430)] const uint k_gi_corners = 0u;  // gfx::k_spec_gi_corners
+#endif
+
+// Four corners' key blocks, with the key and the bucket each was asked for.
+struct GiKeyBlocks {
+  uint4 lo[4];  // a bucket's first four keys
+  uint4 hi[4];  // and its last four
+  uint key[4];
+  uint bucket[4];
+};
+// The key blocks of corners `first` to `first + 3`: four hashes, then eight loads.
+GiKeyBlocks gi_key_blocks(uint64_t cache, uint count, int64_t3 base, uint l, uint face,
+                          uint first) {
+  GiKeyBlocks out;
+  [ForceUnroll]
+  for (int i = 0; i < 4; ++i) {
+    const uint corner = first + uint(i);
+    const int64_t3 o = int64_t3(corner & 1u, (corner >> 1) & 1u, (corner >> 2) & 1u);
+    const uint64_t h = gi_hash(base + o, l, face);
+    out.key[i] = gi_key_of(h);
+    out.bucket[i] = gi_bucket_of(h, count);
+  }
+  [ForceUnroll]
+  for (int i = 0; i < 4; ++i) {
+    uint4* keys = (uint4*)(gi_keys(cache) + uint64_t(out.bucket[i]) * 4u);
+    out.lo[i] = keys[0];
+    out.hi[i] = keys[1];
+  }
+  return out;
+}
+
+// `gi_find`'s answer from a held block, by selects and no branch: the first slot that holds the
+// key, or k_gi_no_slot.
+uint gi_slot_in(uint4 lo, uint4 hi, uint key, uint bucket) {
+  const uint4 key4 = uint4(key);
+  const uint4 none = uint4(k_gi_no_slot);
+  const uint4 a = select(lo == key4, bucket + uint4(0u, 1u, 2u, 3u), none);
+  const uint4 b = select(hi == key4, bucket + uint4(4u, 5u, 6u, 7u), none);
+  // A slot is under k_gi_no_slot, the largest word there is, so the least is the first found.
+  return min(min(min(a.x, a.y), min(a.z, a.w)), min(min(b.x, b.y), min(b.z, b.w)));
+}
+
+// Four corners' cells: each one's last two words (`gi_mean_of`), two corners a vector, with the
+// count 0 where the corner has no cell, and the slots they were read from. A corner with no cell
+// reads its bucket's first cell, an address that is always the cache's, and its answer is dropped.
+struct GiFourCells {
+  uint4 a;  // corners 0 (xy) and 1 (zw)
+  uint4 b;  // corners 2 and 3
+  uint4 slots;
+};
+GiFourCells gi_four_cells(uint64_t cache, uint count, GiKeyBlocks blocks) {
+  uint slot[4];
+  uint keep[4];
+  [ForceUnroll]
+  for (int i = 0; i < 4; ++i) {
+    const uint found = gi_slot_in(blocks.lo[i], blocks.hi[i], blocks.key[i], blocks.bucket[i]);
+    // Every bit where there is a cell and none where there is not. The bucket is a multiple of
+    // eight, and a slot found is one of its eight.
+    keep[i] = uint(found != k_gi_no_slot) * 0xffffffffu;
+    slot[i] = blocks.bucket[i] | (found & keep[i]);
+  }
+  const uint64_t cells = gi_cell_words(cache, count);
+  uint2 words[4];
+  [ForceUnroll]
+  for (int i = 0; i < 4; ++i) {
+    words[i] = ((uint2*)(cells + uint64_t(slot[i]) * 32u + 24u))[0];
+  }
+  GiFourCells out;
+  out.a = uint4(words[0].x, words[0].y & keep[0], words[1].x, words[1].y & keep[1]);
+  out.b = uint4(words[2].x, words[2].y & keep[2], words[3].x, words[3].y & keep[3]);
+  out.slots = uint4(slot[0], slot[1], slot[2], slot[3]);
+  return out;
+}
+// Their first words, the spread's (`gi_cell_spread`): asked for only by a measured read.
+uint4 gi_four_first_words(uint64_t cache, uint count, uint4 slots) {
+  const uint64_t cells = gi_cell_words(cache, count);
+  return uint4(((uint*)(cells + uint64_t(slots.x) * 32u))[0],
+               ((uint*)(cells + uint64_t(slots.y) * 32u))[0],
+               ((uint*)(cells + uint64_t(slots.z) * 32u))[0],
+               ((uint*)(cells + uint64_t(slots.w) * 32u))[0]);
+}
+
+// What the summing loop takes the held corners from: under form 8 the level's eight, under form 4
+// the four of the turn's half in the first half's place.
+struct GiHeld {
+  uint4 a0;
+  uint4 b0;
+  uint4 a1;
+  uint4 b1;
+  uint4 first0;
+  uint4 first1;
+};
+GiHeld gi_hold_corners(uint64_t cache, uint count, int64_t3 base, uint l, uint face, uint first,
+                       bool measured) {
+  GiHeld out;
+  out.a1 = uint4(0u);
+  out.b1 = uint4(0u);
+  out.first0 = uint4(0u);
+  out.first1 = uint4(0u);
+  const GiKeyBlocks near = gi_key_blocks(cache, count, base, l, face, first);
+  if (k_gi_corners == 8u) {
+    // Every key block is asked for before the first of them is looked at.
+    const GiKeyBlocks far = gi_key_blocks(cache, count, base, l, face, first + 4u);
+    const GiFourCells c0 = gi_four_cells(cache, count, near);
+    const GiFourCells c1 = gi_four_cells(cache, count, far);
+    out.a0 = c0.a;
+    out.b0 = c0.b;
+    out.a1 = c1.a;
+    out.b1 = c1.b;
+    if (measured) {
+      out.first0 = gi_four_first_words(cache, count, c0.slots);
+      out.first1 = gi_four_first_words(cache, count, c1.slots);
+    }
+  } else {
+    const GiFourCells c0 = gi_four_cells(cache, count, near);
+    out.a0 = c0.a;
+    out.b0 = c0.b;
+    if (measured) out.first0 = gi_four_first_words(cache, count, c0.slots);
+  }
+  return out;
+}
+// One corner's words out of the held ones, by selects and never by an index into an array: an index
+// the driver does not see as a constant (the loop left rolled) puts the array in local memory.
+uint2 gi_held_mean(GiHeld held, uint corner) {
+  const bool4 upper = bool4(k_gi_corners == 8u && (corner & 4u) != 0u);
+  const uint4 a = select(upper, held.a1, held.a0);
+  const uint4 b = select(upper, held.b1, held.b0);
+  const uint4 pair = select(bool4((corner & 2u) != 0u), b, a);
+  return select(bool2((corner & 1u) != 0u), pair.zw, pair.xy);
+}
+uint gi_held_first(GiHeld held, uint corner) {
+  const bool4 upper = bool4(k_gi_corners == 8u && (corner & 4u) != 0u);
+  const uint4 four = select(upper, held.first1, held.first0);
+  const uint2 pair = select(bool2((corner & 2u) != 0u), four.zw, four.xy);
+  return (corner & 1u) != 0u ? pair.y : pair.x;
+}
+
 GiLevelRead gi_read_level(uint64_t cache, uint count, int64_t3 mm, uint l, uint face,
                           uint confident, bool measured = false) {
   GiLevelRead out;
@@ -397,21 +548,31 @@ GiLevelRead gi_read_level(uint64_t cache, uint count, int64_t3 mm, uint l, uint 
 #ifdef TERRAIN_PARTS_OUT
   const uint gi_count_hits_before = g_gi_count_hits;  // R224
 #endif
+  GiHeld held = (GiHeld)0;  // R430: the corners read together, under forms 4 and 8
+  if (k_gi_corners == 8u) held = gi_hold_corners(cache, count, base, l, face, 0u, measured);
   for (uint corner = 0u; corner < 8u; ++corner) {
+    if (k_gi_corners == 4u && (corner & 3u) == 0u)
+      held = gi_hold_corners(cache, count, base, l, face, corner, measured);
     const int64_t3 o = int64_t3(corner & 1u, (corner >> 1) & 1u, (corner >> 2) & 1u);
     const float3 w3 = lerp(1.0 - f, f, float3(o));
     const float w = w3.x * w3.y * w3.z;
     if (w <= 0.0) continue;
-    const uint slot = gi_find(cache, count, gi_hash(base + o, l, face));
-#ifdef TERRAIN_PARTS_OUT
-    if (gi_counting()) {  // R224: a probe, and whether it found its key
-      ++g_gi_count_probes;
-      if (slot != k_gi_no_slot) ++g_gi_count_hits;
-    }
-#endif
-    if (slot == k_gi_no_slot) continue;
+    uint slot = k_gi_no_slot;
     uint samples;
-    const float3 mean = gi_mean(cache, count, slot, samples);
+    float3 mean;
+    if (k_gi_corners == 0u) {
+      slot = gi_find(cache, count, gi_hash(base + o, l, face));
+#ifdef TERRAIN_PARTS_OUT
+      if (gi_counting()) {  // R224: a probe, and whether it found its key
+        ++g_gi_count_probes;
+        if (slot != k_gi_no_slot) ++g_gi_count_hits;
+      }
+#endif
+      if (slot == k_gi_no_slot) continue;
+      mean = gi_mean(cache, count, slot, samples);
+    } else {
+      mean = gi_mean_of(gi_held_mean(held, corner), samples);  // no cell: no samples
+    }
     if (samples == 0u) continue;
     const float c = w * min(float(samples) / float(confident), 1.0);
     out.sum += mean * c;
@@ -421,7 +582,13 @@ GiLevelRead gi_read_level(uint64_t cache, uint count, int64_t3 mm, uint l, uint 
     out.weight += w;
     // The spread is the cell's first word, in the 32-byte block its mean was read from.
     if (measured) {
-      const float variance = gi_cell_spread(cache, count, slot) / float(samples);
+      float spread;
+      if (k_gi_corners == 0u) {
+        spread = gi_cell_spread(cache, count, slot);
+      } else {
+        spread = f16tof32(gi_held_first(held, corner) & 0xffffu);
+      }
+      const float variance = spread / float(samples);
       const float y = gi_luminance(mean);
       out.noise += c * c * variance;
       out.cells += c;

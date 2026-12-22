@@ -309,3 +309,60 @@ TEST_CASE("renderer: the bounce's read is counted in the measurement module alon
   }
   CHECK(returned == 1u);
 }
+
+// R430 (docs/experiments/gi-cache-read.md, "R430: a level's corners read together"): however many
+// corners are asked for together, one loop sums them, so the forms cannot drift apart in how they
+// weigh a corner. In gi_cache.slang the walk over the eight corners, the weight and the first sum
+// are each written once, and in the function that reads a level; the form is the specialization
+// constant the C++ side names, declared once in all the shader sources; and the measurement module
+// that counts the read takes form 0, whose probes and hits are the ones it counts. No device.
+TEST_CASE("renderer: a level's corners are summed by one loop, however many are read together") {
+  const std::string dir =
+      test::data_path(ENGINE_SOURCE_DIR "/domain/gfx/shaders", "domain/gfx/shaders");
+  if (!test::path_exists(dir + "/gi_cache.slang")) {
+    MESSAGE("no shader sources here (" << dir << "): nothing to read");
+    return;
+  }
+  const char* const k_once[] = {"for (uint corner = 0u; corner < 8u; ++corner)",
+                                "lerp(1.0 - f, f, float3(o))", "out.sum += mean * c;",
+                                "out.weight += w;", "if (samples == 0u) continue;"};
+  u32 in_file[5] = {};
+  u32 in_read[5] = {};
+  bool reading = false;  // inside `gi_read_level`
+  bool parts = false;    // inside the constant's `#ifdef TERRAIN_PARTS_OUT`
+  u32 fixed_in_parts = 0;
+  u32 fixed_elsewhere = 0;
+  for (const std::string& line : read_lines(dir + "/gi_cache.slang")) {
+    if (line.compare(0, 26, "GiLevelRead gi_read_level(") == 0) reading = true;
+    if (starts_with_directive(line, "#ifdef TERRAIN_PARTS_OUT")) parts = true;
+    if (starts_with_directive(line, "#el") || starts_with_directive(line, "#endif")) parts = false;
+    for (u32 i = 0; i < 5; ++i) {
+      if (line.find(k_once[i]) == std::string::npos) continue;
+      ++in_file[i];
+      in_read[i] += reading ? 1u : 0u;
+    }
+    if (line.find("static const uint k_gi_corners = 0u;") != std::string::npos)
+      ++(parts ? fixed_in_parts : fixed_elsewhere);
+    if (reading && line == "}") reading = false;
+  }
+  for (u32 i = 0; i < 5; ++i) {
+    INFO(std::string(k_once[i]));
+    CHECK(in_file[i] == 1u);
+    CHECK(in_read[i] == 1u);
+  }
+  CHECK(fixed_in_parts == 1u);
+  CHECK(fixed_elsewhere == 0u);
+
+  const std::string constant =
+      "[vk::constant_id(" + std::to_string(gfx::k_spec_gi_corners) + ")]";
+  u32 declared = 0;
+  for (const auto& entry : std::filesystem::directory_iterator(dir)) {
+    if (entry.path().extension() != ".slang") continue;
+    for (const std::string& line : read_lines(entry.path().string())) {
+      if (line.find(constant) == std::string::npos) continue;
+      ++declared;
+      CHECK(line.find("const uint k_gi_corners = 0u;") != std::string::npos);
+    }
+  }
+  CHECK(declared == 1u);
+}

@@ -702,6 +702,17 @@ tunables::Int gi_show_level{
     "A diagnostic: the resolve's read of the cache takes one level of the ladder whole, the "
     "surface's own plus this many, with the cache filled as ever (-1: the walk) (renderer.md, "
     "Indirect light, Stage 6; read at load)"};
+// **R430** (docs/experiments/gi-cache-read.md, "R430: a level's corners read together"): the form
+// of the read, never its answer. Named by the shader's own values, so a flight's record says the
+// number the pipelines carry and no other can be asked for. (In a JSON file it is the text "4": a
+// bare number there is a choice's index, as for every named choice.)
+constexpr const char* k_gi_corners_choices[] = {"0", "4", "8"};
+enum class GiCorners : u8 { InTurn, Four, Eight };
+tunables::Enum<GiCorners> gi_corners{
+    "renderer.gi.corners", GiCorners::InTurn, k_gi_corners_choices,
+    "How many of a level's eight corners the cache's read asks for before it sums the first: 0 one "
+    "at a time, 4 or 8 that many together, so their reads wait together; the same picture "
+    "(gi-cache-read.md, R430: a level's corners read together; read when a pipeline is described)"};
 // **R171** (renderer.md, "Indirect light", "R171: the grain on a plain wall"): the read's
 // shrinkage by the cells' measured spreads. Off: it costs 0.5 ms indoors and 0.9 ms on an open lane
 // at 3840 x 2160 for six-tenths of the grain indoors. The fold measures the spread either way.
@@ -1104,6 +1115,17 @@ bool sun_pass_tunable() noexcept { return shadow_sun_pass.get(); }
 ResolveClassMode resolve_classes_tunable() noexcept { return resolve_classes.get(); }
 bool resolve_class_fold_tunable() noexcept { return resolve_class_fold.get(); }
 bool resolve_class_module_tunable() noexcept { return resolve_class_module.get(); }
+u32 gi_corners_tunable() noexcept {
+  switch (gi_corners.get()) {
+    case GiCorners::Four:
+      return 4u;
+    case GiCorners::Eight:
+      return 8u;
+    case GiCorners::InTurn:
+      break;
+  }
+  return 0u;
+}
 ResolveClassMode resolve_classes_tunable(u64 frame_index) noexcept {
   const ResolveClassMode mode = resolve_classes.get();
   if (mode != ResolveClassMode::Cycle) return mode;

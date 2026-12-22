@@ -27,6 +27,13 @@
 // and `gfx.occupancy.coherent` (sun rays against a structure larger than the L2), each variant 0 at
 // 48 warps and 1 at 12. Under ENGINE_PIPELINE_STATISTICS=1 the line also carries the driver's
 // binary size and shared memory.
+//
+// R430 adds `gfx.occupancy.corners` (shaders/occupancy_corners.slang): the bounce cache's own read,
+// `gi_read_face`, over a table laid out as the cache is and larger than the L2, at the resolve's 12
+// warps. Its variant is 10 * levels + form: /10, /14 and /18 read one level with its corners in
+// turn, four and eight together, /30, /34 and /38 three levels the same way. The line's `live` is
+// the form. The smoke run also holds that every form returns form 0's words, bit for bit; the
+// measured run's words stay on the card and are not compared.
 #include <core/base/assert.h>
 #include <core/base/macros.h>
 #include <core/base/types.h>
@@ -36,6 +43,7 @@
 #include <domain/gfx/bindless.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/frame.h>
+#include <domain/gfx/gi_cache.h>
 #include <domain/gfx/gpu_timer.h>
 #include <domain/gfx/pipeline.h>
 #include <domain/gfx/pipeline_batch.h>
@@ -50,6 +58,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <shaders/occupancy_corners.spv.h>
 #include <shaders/occupancy_icache_k1024.spv.h>
 #include <shaders/occupancy_icache_k256.spv.h>
 #include <shaders/occupancy_icache_k64.spv.h>
@@ -89,10 +98,11 @@ enum Kind : u32 {
   k_near = 4,
   k_diverge = 5,
   k_coherent = 6,
-  k_kinds = 7
+  k_corners = 7,
+  k_kinds = 8
 };
-constexpr const char* k_kind_names[k_kinds] = {"arith", "reads",   "rays",    "icache",
-                                               "near",  "diverge", "coherent"};
+constexpr const char* k_kind_names[k_kinds] = {"arith", "reads",   "rays",     "icache",
+                                               "near",  "diverge", "coherent", "corners"};
 
 // The SPIR-V modules. The instruction kind has one a step (its hot path is the module).
 enum Module : u32 {
@@ -102,6 +112,7 @@ enum Module : u32 {
   m_icache_256,
   m_icache_1024,
   m_icache_4096,
+  m_corners,
   k_modules
 };
 struct Spirv {
@@ -120,17 +131,18 @@ const Spirv k_spirv[k_modules] = {
      "occupancy_icache_k1024"},
 #if ENGINE_GFX_BENCH_ICACHE_4096
     {shaders::k_occupancy_icache_k4096_spirv, shaders::k_occupancy_icache_k4096_spirv_size,
-     "occupancy_icache_k4096"}
+     "occupancy_icache_k4096"},
 #else
-    {nullptr, 0, "occupancy_icache_k4096"}  // built with ENGINE_GFX_BENCH_ICACHE_4096=ON
+    {nullptr, 0, "occupancy_icache_k4096"},  // built with ENGINE_GFX_BENCH_ICACHE_4096=ON
 #endif
-};
-constexpr bool k_module_rays[k_modules] = {false, true, false, false, false, false};
+    {shaders::k_occupancy_corners_spirv, shaders::k_occupancy_corners_spirv_size,
+     "occupancy_corners"}};
+constexpr bool k_module_rays[k_modules] = {false, true, false, false, false, false, false};
 
 // One variant: its entry point and module; `live`, the K of R286's loads
-// (shaders/occupancy_*.slang) or the instruction kind's copies; whether the form keeps its K values
-// alive across the step; and the warps an SM the control leaves room for (0: no control, R286's
-// forms).
+// (shaders/occupancy_*.slang), the instruction kind's copies or the corners kind's form (its
+// pipelines' `gfx::k_spec_gi_corners`: 0, 4 or 8); whether the form keeps its K values alive across
+// the step; and the warps an SM the control leaves room for (0: no control, R286's forms).
 struct Variant {
   const char* entry;
   Module module;
@@ -168,7 +180,15 @@ constexpr Variant k_variants[k_kinds][k_forms] = {
      {"icache_w12", m_icache_4096, 4096, false, 12}},
     {{"near_w48", m_loads, 0, false, 48}, {"near_w12", m_loads, 0, false, 12}},
     {{"diverge_w48", m_rays, 0, false, 48}, {"diverge_w12", m_rays, 0, false, 12}},
-    {{"coherent_w48", m_rays, 0, false, 48}, {"coherent_w12", m_rays, 0, false, 12}}};
+    {{"coherent_w48", m_rays, 0, false, 48}, {"coherent_w12", m_rays, 0, false, 12}},
+    {{"corners_one", m_corners, 0, false, 12},
+     {"corners_one", m_corners, 4, false, 12},
+     {"corners_one", m_corners, 8, false, 12},
+     {"corners_three", m_corners, 0, false, 12},
+     {"corners_three", m_corners, 4, false, 12},
+     {"corners_three", m_corners, 8, false, 12}}};
+// The forms of the corners kind at one number of levels.
+constexpr u32 k_corner_forms = 3;
 // The copies a thread walks at every step of the instruction kind in the measured run: `steps`
 // rounds of K copies, so the work is the same and only the hot path's footprint moves. A step of
 // 16,384 copies was built and dropped (2026-12-11): the driver took 43 minutes and 42 GB to create
@@ -190,16 +210,21 @@ struct Sizes {
   // Dispatches a submit: back to back inside one timed zone, so the card is not idle between them
   // while the host waits (the watts are read over the run); a dispatch's time is the zone's share.
   u32 per_submit;
+  u32 corners_log2;      // the corners' table holds 2^corners_log2 cells, 36 bytes each
+  f32 corners_extent_m;  // the side of the ground whose cells fill about three tenths of it
 };
 
 Sizes run_sizes() {
   if (bench::smoke_mode())
-    return Sizes{1u << 13, 20, 16, {64, 16, 1, 1, 16, 1, 1}, 16, 2, 16, 2, 1};
+    return Sizes{1u << 13, 20, 16, {64, 16, 1, 1, 16, 1, 1, 2}, 16, 2, 16, 2, 1, 16, 16.0f};
   // 2^21 threads are eight full waves of 48 warps on the 170 SMs of an RTX 5090; a gigabyte of
   // words is ten times its L2, 16 MiB a sixth of it. The steps put each load at several
   // milliseconds there. The large structure is 64 distinct tiles of 64,800 triangles (u16 indices
-  // cap a tile's vertices at 65,536), 4.1 M triangles in one bottom level.
-  return Sizes{1u << 21, 28, 22, {24576, 64, 96, 1, 1024, 64, 32}, 64, 7, 180, 8, 4};
+  // cap a tile's vertices at 65,536), 4.1 M triangles in one bottom level. The corners' table is 288
+  // MiB, three times the L2, and its twelve rounds are 25 M level reads at one level, about what a
+  // walked frame's resolve makes at 3840 x 2160 (3.2 to 3.6 a pixel, gi-cache-read.md).
+  return Sizes{1u << 21, 28, 22, {24576, 64, 96, 1, 1024, 64, 32, 12},
+               64,       7,  180, 8, 4, 23, 180.0f};
 }
 
 constexpr f32 k_tile_size = 16.0f;
@@ -266,9 +291,44 @@ class Fixture {
            large_scene_ != gfx::BindlessSet::k_invalid_slot;
   }
 
+  // The smoke run's check that a form of the corners' read returns form 0's words (R430): both run
+  // with one salt, so their threads read the same places, and each word is a hash of the bits of
+  // every sum the read returned. Not one word may differ. Bit 0 of a word says that every read of
+  // its thread found its light: nine in ten must, or a table that was never filled would have the
+  // forms agree about nothing. Form 0 is run against itself, which holds that the words repeat.
+  bool corners_agree(u32 form) {
+    const u32* words = static_cast<const u32*>(out_.mapped);
+    if (words == nullptr) {
+      why_ = "the output is not host-visible";
+      return false;
+    }
+    Vector<u32> in_turn;
+    in_turn.reserve(sizes_.threads);
+    fixed_salt_ = 0x43000430u;
+    bool ok = run(k_corners, form / k_corner_forms * k_corner_forms);
+    for (u32 i = 0; ok && i < sizes_.threads; ++i)
+      in_turn.push_back(words[i]);
+    clear_output();
+    ok = ok && run(k_corners, form);
+    fixed_salt_ = 0;
+    if (!ok) return false;
+    u32 differ = 0;
+    u32 lit = 0;
+    for (u32 i = 0; i < sizes_.threads; ++i) {
+      differ += words[i] != in_turn[i] ? 1u : 0u;
+      lit += words[i] & 1u;
+    }
+    std::printf("occupancy corners/%u together=%u: %u of %u words differ from in turn, %u lit\n",
+                form, k_variants[k_corners][form].live, differ, sizes_.threads, lit);
+    if (differ == 0 && u64{lit} * 10 >= u64{sizes_.threads} * 9) return true;
+    why_ = differ != 0 ? "a form's words are not form 0's" : "the reads found no light";
+    return false;
+  }
+
   // One dispatch of `kind`'s form, timed, waited for.
   bool run(Kind kind, u32 form) {
     Load& load = loads_[kind][form];
+    if (kind == k_corners && !corners_filled_ && !fill_corners()) return false;
     if (!load.tried) make(kind, form);
     if (!load.ok) return false;
     const Variant& variant = k_variants[kind][form];
@@ -279,8 +339,13 @@ class Fixture {
     push.steps = kind == k_icache && !bench::smoke_mode() ? k_icache_copies / variant.live
                                                           : sizes_.steps[kind];
     push.scene = has_rays() ? scene_ : 0;
-    push.salt = salt_++;
+    push.salt = fixed_salt_ != 0 ? fixed_salt_ : salt_++;
     push.extent = extent_;
+    if (kind == k_corners) {
+      push.data = corners_.address;
+      push.mask = (1u << sizes_.corners_log2) - 1;
+      push.extent = sizes_.corners_extent_m;
+    }
     push.threads = sizes_.threads;
     push.near_mask = static_cast<u32>((u64{1} << sizes_.near_log2) - 1);
     push.scene_large = has_rays() ? large_scene_ : 0;
@@ -305,6 +370,9 @@ class Fixture {
         rays ? graph.import_buffer("occupancy tlas", tlas_.buffer) : gfx::RgBuffer{};
     const gfx::RgBuffer rg_large =
         large ? graph.import_buffer("occupancy large tlas", large_tlas_.buffer) : gfx::RgBuffer{};
+    const bool corners = kind == k_corners;
+    const gfx::RgBuffer rg_corners =
+        corners ? graph.import_buffer("occupancy corners", corners_) : gfx::RgBuffer{};
     const u32 last = sizes_.per_submit - 1;
     for (u32 i = 0; i <= last; ++i) {
       graph.add_pass(
@@ -314,6 +382,7 @@ class Fixture {
             if (reads) b.read(rg_data, gfx::Access::ComputeRead);
             if (rays) b.read(rg_scene, gfx::Access::RayQueryRead);
             if (large) b.read(rg_large, gfx::Access::RayQueryRead);
+            if (corners) b.read(rg_corners, gfx::Access::ComputeRead);
           },
           [&, i](gfx::CommandList pass, gfx::RenderGraph&) {
             if (i == 0) timer_.begin(pass, "load");
@@ -410,6 +479,62 @@ class Fixture {
         },
         &why_);
     gfx::destroy_compute_pipeline(device_, fill);
+    return ok;
+  }
+
+  // R430's table, made at the first corners load so that no other load's run holds its bytes:
+  // cleared, then filled on the card by the cache's own insert (occupancy_corners.slang), a thread
+  // a 100 mm square of the ground.
+  bool fill_corners() {
+    const u32 count = 1u << sizes_.corners_log2;
+    const u32 side = static_cast<u32>(sizes_.corners_extent_m * 10.0f + 0.5f);
+    if (!corners_.buffer.valid() &&
+        !gfx::create_buffer(device_, gfx::gi_buffer_bytes(count),
+                            gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress |
+                                gfx::BufferUsage::TransferDst,
+                            false, corners_, &why_)) {
+      return false;
+    }
+    gfx::ComputePipeline fill;
+    const gfx::DescriptorSetLayoutHandle set_layout = bindless_.layout();
+    if (!gfx::create_compute_pipeline(
+            device_, modules_[m_corners], "corners_fill",
+            std::span<const gfx::DescriptorSetLayoutHandle>(&set_layout, 1), sizeof(LoadPush), fill,
+            &why_)) {
+      return false;
+    }
+    LoadPush push;
+    push.data = corners_.address;
+    push.mask = count - 1;
+    push.steps = side;
+    push.threads = side * side;
+    // A graph for the barrier between the clear and the inserts that read what it wrote, and a
+    // last pass that reads the table, so the inserts are behind a barrier before any load.
+    gfx::RenderGraph graph(device_);
+    const gfx::RgBuffer rg_corners = graph.import_buffer("occupancy corners", corners_);
+    graph.add_pass(
+        "corners clear", gfx::PassKind::Transfer,
+        [&](gfx::PassBuilder& b) { b.write(rg_corners, gfx::Access::TransferWrite); },
+        [&](gfx::CommandList cb, gfx::RenderGraph&) {
+          cb.fill_buffer(corners_.buffer, 0, gfx::k_whole_size, 0);
+        });
+    graph.add_pass(
+        "corners fill", gfx::PassKind::Compute,
+        [&](gfx::PassBuilder& b) { b.write(rg_corners, gfx::Access::ComputeReadWrite); },
+        [&](gfx::CommandList cb, gfx::RenderGraph&) {
+          cb.bind_pipeline(gfx::BindPoint::Compute, fill.pipeline);
+          cb.push_constants(fill.layout, gfx::ShaderStage::Compute, 0, sizeof(push), &push);
+          cb.dispatch((push.threads + 127) / 128, 1, 1);
+        });
+    graph.add_pass(
+        "corners filled", gfx::PassKind::Compute,
+        [&](gfx::PassBuilder& b) { b.read(rg_corners, gfx::Access::ComputeRead); },
+        [](gfx::CommandList, gfx::RenderGraph&) {});
+    bool ok = graph.compile(&why_);
+    ok = ok && gfx::submit_immediate(
+                   device_, [&](gfx::CommandList cb) { graph.execute(cb); }, &why_);
+    gfx::destroy_compute_pipeline(device_, fill);
+    corners_filled_ = ok;
     return ok;
   }
 
@@ -600,10 +725,14 @@ class Fixture {
     const Variant& variant = k_variants[kind][form];
     const gfx::DescriptorSetLayoutHandle set_layout = bindless_.layout();
     std::string error;
+    // The corners kind's form is the constant the resolve's pipelines take, unset at 0 as there.
+    gfx::Specialization specialization;
+    if (kind == k_corners && variant.live != 0)
+      specialization.set(gfx::k_spec_gi_corners, variant.live);
     load.ok = gfx::create_compute_pipeline(
         device_, modules_[variant.module], variant.entry,
         std::span<const gfx::DescriptorSetLayoutHandle>(&set_layout, 1), sizeof(LoadPush),
-        load.pipeline, &error);
+        specialization, load.pipeline, &error);
     if (!load.ok) {
       std::fprintf(stderr, "occupancy: %s: %s\n", variant.entry, error.c_str());
       why_ = error;
@@ -696,6 +825,7 @@ class Fixture {
     gfx::destroy_buffer(device_, instances_);
     gfx::destroy_buffer(device_, indices_);
     gfx::destroy_buffer(device_, vertices_);
+    gfx::destroy_buffer(device_, corners_);
     gfx::destroy_buffer(device_, data_);
     gfx::destroy_buffer(device_, out_);
     bindless_.destroy();
@@ -715,6 +845,8 @@ class Fixture {
   gfx::ShaderModuleHandle modules_[k_modules]{};
   gfx::BufferResource out_;
   gfx::BufferResource data_;
+  gfx::BufferResource corners_;  // R430's table, at the first corners load
+  bool corners_filled_ = false;
   gfx::BufferResource vertices_;
   gfx::BufferResource indices_;
   gfx::BufferResource instances_;
@@ -730,6 +862,7 @@ class Fixture {
   f32 extent_ = 0.0f;
   f32 large_extent_ = 0.0f;
   u32 salt_ = 1;
+  u32 fixed_salt_ = 0;  // not 0: every dispatch's salt, so two loads read the same places
   Load loads_[k_kinds][k_forms];
   Load* slot_owner_[2] = {nullptr, nullptr};
 };
@@ -755,7 +888,9 @@ void run_load(bench::State& state, Kind kind) {
     return;
   }
   const u32 arg = static_cast<u32>(state.arg());
-  const u32 form = kind == k_icache ? (arg / 10 - 1) * 2 + arg % 10 : arg;
+  const u32 form = kind == k_icache    ? (arg / 10 - 1) * 2 + arg % 10
+                   : kind == k_corners ? (arg >= 30 ? k_corner_forms : 0) + arg % 10 / 4
+                                       : arg;
   const bool check = bench::smoke_mode();
   if (kind == k_icache && k_variants[kind][form].live > k_icache_default_copies) {
     // The driver's pipeline create grows about as the square of the module (2026-12-11, cold, no
@@ -805,6 +940,10 @@ void run_load(bench::State& state, Kind kind) {
     }
     ENGINE_VERIFY(written + fixture.threads() / 1024 >= fixture.threads(),
                   "occupancy bench: a load did not write its output");
+    if (kind == k_corners && !fixture.corners_agree(form)) {
+      std::fprintf(stderr, "occupancy: corners/%u: %s\n", form, fixture.why().c_str());
+      ENGINE_VERIFY(false, "occupancy bench: the corners read together are not the read in turn");
+    }
   }
 }
 
@@ -831,4 +970,10 @@ ENGINE_BENCH_ARGS(occupancy_diverge, "gfx.occupancy.diverge", 0, 1, 1, 0) {
 }
 ENGINE_BENCH_ARGS(occupancy_coherent, "gfx.occupancy.coherent", 0, 1, 1, 0) {
   run_load(state, k_coherent);
+}
+// R430: a level's corners in turn, four and eight together, at one level and at three, listed A B C
+// C B A as the pairs above, so a drift of the card falls on the three forms alike.
+ENGINE_BENCH_ARGS(occupancy_corners, "gfx.occupancy.corners", 10, 14, 18, 18, 14, 10, 30, 34, 38,
+                  38, 34, 30) {
+  run_load(state, k_corners);
 }

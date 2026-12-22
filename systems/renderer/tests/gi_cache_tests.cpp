@@ -2741,3 +2741,70 @@ TEST_CASE("gi cache: what a pixel's read does is counted into its codes") {
   CHECK(cold.first_four == cold.covered);
   CHECK(cold.floor_empty > cold.floor * 2);
 }
+
+// R430 (docs/experiments/gi-cache-read.md, "R430: a level's corners read together"): the read that
+// asks for four or for all eight of a level's corners before it sums the first is the read that
+// asks for them in turn, to the byte. The rock on its slab (one face and two) and the stand of
+// crowns (the crowns' own cells) are drawn at `renderer.gi.corners` 0, 0 again, 4 and 8, with the
+// measured spread's read off and on, each from an empty cache: the first frame, whose walks climb
+// the ladder over levels that are mostly without a cell, and a frame the cache has filled for. The
+// constant is the sample pass's as well, so the hits' reads fed the later picture. The second
+// form 0 is the case's own ground: were the bounce not the same bytes twice, no form could be
+// judged, and that line says so before a form is blamed. The young rays' budget is far above the
+// pixels here, so which pixel takes one is no race. Proved by leaving one corner out: set `keep[3]`
+// to 0 in `gi_four_cells` and both widths fail.
+TEST_CASE("gi cache: a level's corners read together draw the bytes of the read in turn") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("gi cache unavailable here: " << gpu.why);
+    return;
+  }
+  constexpr const char* k_forms[] = {"0", "0", "4", "8"};
+  constexpr u32 k_form_count = 4;
+  constexpr u32 k_frames = 12;  // the last one is the filled cache's
+  const ScopedTunable mode("renderer.gi.mode", "bounce");
+  const ScopedTunable preroll("renderer.gi.preroll", "0");  // so the first frame's cache is young
+  for (const bool stand : {false, true}) {
+    const test::TempDir tmp(stand ? "engine_gi_corners_stand" : "engine_gi_corners_rock");
+    const Fixture fixture = stand ? stand_fixture(tmp.native()) : rock_fixture(tmp.native());
+    for (const char* measured : {"false", "true"}) {
+      const ScopedTunable spread("renderer.gi.spread", measured);
+      CapturedFrame shots[k_form_count][2];
+      for (u32 m = 0; m < k_form_count; ++m) {
+        const ScopedTunable corners("renderer.gi.corners", k_forms[m]);
+        Rig rig;
+        REQUIRE_MESSAGE(rig.build(gpu.device, fixture.desc, false), rig.error);
+        REQUIRE(rig.resolved.gi_mode == GiMode::Bounce);
+        CaptureChannels channels;
+        channels.ids = true;
+        FrameDesc frame;
+        frame.camera = fixture.camera;
+        for (u32 i = 0; i < k_frames; ++i) {
+          frame.frame_index = i;
+          if (i == 0 || i + 1 == k_frames) {
+            CapturedFrame& shot = shots[m][i == 0 ? 0 : 1];
+            REQUIRE_MESSAGE(rig.renderer.capture(frame, channels, shot, &rig.error), rig.error);
+          } else {
+            REQUIRE_MESSAGE(rig.renderer.render_offscreen(frame, &rig.error), rig.error);
+          }
+        }
+      }
+      INFO(fixture.name << ", spread " << measured);
+      // The premise: the picture shows the cache, whose filling moves it.
+      const u64 filled = bytes_apart(shots[0][0], shots[0][1]);
+      CHECK(filled > 0);
+      for (u32 m = 1; m < k_form_count; ++m) {
+        for (u32 s = 0; s < 2; ++s) {
+          const char* when = s == 0 ? "first frame" : "filled";
+          const u64 apart = bytes_apart(shots[0][s], shots[m][s]);
+          const bool same_ids = shots[0][s].ids == shots[m][s].ids;
+          MESSAGE(fixture.name << ", spread " << measured << ", " << when << ": corners "
+                               << k_forms[m] << " against in turn " << apart
+                               << " colour steps apart (filling moved it " << filled << ")");
+          CHECK(apart == 0);
+          CHECK(same_ids);
+        }
+      }
+    }
+  }
+}
