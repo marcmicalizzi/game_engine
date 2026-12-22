@@ -984,7 +984,10 @@ TEST_CASE("water wind: the swash's sheet is wet sand with a lace on it, and no s
 
 // **Cat's paws, drawn** (W338 stage 2; water.md, "Ripples under a light wind"): the basin under
 // its own 1 m/s over 50 m. With the ripples off, asking for the gusts draws the bytes of not
-// asking; with the ripples on it moves the water's pixels. A basin with no wind has no table, and
+// asking; with the ripples on it moves the water's pixels. It holds that the switch reaches the
+// picture, through the reader, the table and the bit, and no more: the table alone, whole under the
+// gusts, moves pixels too, so the shader's reading of the word is the probe's to hold
+// (gust_tests.cpp). A basin with no wind has no table, and
 // both switches together draw the bytes of neither. The switches are read with the scene, so each
 // picture is a load of its own, and both are given back as they were.
 TEST_CASE("water wind: the gusts draw paws beside the ripples and nothing without them") {

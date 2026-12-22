@@ -55,6 +55,7 @@ struct WaterParams {
   float shore;
   float2 direction;
   uint seed;
+  uint gust_word;  // W338 stage 2: with `k_material_water_gusts`, and `chop` is then 0; 0 without
 };
 
 // The flags word's classes (gfx::k_material_common_flags and its neighbours, visibility_resolve.h;
@@ -97,7 +98,13 @@ WaterParams water_of(ResolveMaterial m) {
   w.depth_fade = m.uv_transform.w;
   w.amplitude = m.uv_offset.x;
   w.wavelength = m.uv_offset.y;
-  w.chop = m.uv_offset.z;
+  // One slot, two meanings, by the bit: the gust word's bits, never read as a number, or the chop.
+  w.chop = 0.0;
+  w.gust_word = 0u;
+  if ((m.flags & k_material_water_gusts) != 0)
+    w.gust_word = asuint(m.uv_offset.z);
+  else
+    w.chop = m.uv_offset.z;
   w.shore = m.uv_offset.w;
   w.direction = float2(m.normal_scale, m.occlusion_strength);
   w.seed = m.sampler;
@@ -268,11 +275,11 @@ float3 water_surface_normal(WaterSurface* s, float2 p, float edge, float time, f
       float3(-w.grad.x * k, 1.0 - min(w.lift, k_water_max_lift) * k, -w.grad.y * k));
 }
 
-// **A pixel's paws** (W338 stage 2; `water_gust_at`, water_waves.slang): the gust word is the
-// chop's slot, which the four sines alone read, and a body with the bit draws a table instead.
+// **A pixel's paws** (W338 stage 2; `water_gust_at`, water_waves.slang) from the word `water_of`
+// took out of the material behind its bit.
 WaterGust water_gust_of(WaterParams w, uint flags, float2 p, float time, float footprint) {
   if ((flags & k_material_water_gusts) == 0) return (WaterGust)0;
-  return water_gust_at(asuint(w.chop), w.direction, w.seed, p, time, footprint);
+  return water_gust_at(w.gust_word, w.direction, w.seed, p, time, footprint);
 }
 
 // The waves' normal for a water material: the spectrum's where it has one, the four sines'

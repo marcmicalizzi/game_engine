@@ -57,7 +57,8 @@ inline Params params_of(const gfx::ResolveMaterial& m) {
   p.depth_fade = static_cast<double>(m.uv_transform.w);
   p.amplitude = static_cast<double>(m.uv_offset.x);
   p.wavelength = static_cast<double>(m.uv_offset.y);
-  p.chop = static_cast<double>(m.uv_offset.z);
+  // With the gusts' bit the slot is their word (`gust_of` below), and there is no chop.
+  if ((m.flags & gfx::k_material_water_gusts) == 0) p.chop = static_cast<double>(m.uv_offset.z);
   p.shore = static_cast<double>(m.uv_offset.w);
   p.dir_x = static_cast<double>(m.normal_scale);
   p.dir_z = static_cast<double>(m.occlusion_strength);
@@ -201,12 +202,10 @@ inline void wave_add(const gfx::WaterWave& wave, double x, double z, double t, d
   r.lift += static_cast<double>(wave.steepness) * weight * carrier;
 }
 
-// ---- cat's paws (W338 stage 2; water_waves.slang's `water_gust_field`, `water_gust_ripples` and
-// `water_gust_at`; water_gust.h) ------------------------------------------------------------------
-// `cells` is a double of whole value. With `renormalized` false the plain value noise times
-// sqrt(3), which has the field's variance at a corner and a quarter of it at a cell's middle: what
-// the shader does not draw, for the case that says why.
-inline double gust_field(double u, double v, double cells, u32 salt, bool renormalized = true) {
+// ---- cat's paws (W338 stage 2; water_waves.slang's `water_gust_lattice`, `water_gust_field`,
+// `water_gust_ripples` and `water_gust_at`; water_gust.h) -----------------------------------------
+// `cells` is a double of whole value.
+inline double gust_lattice(double u, double v, double cells, u32 salt, double& power) {
   const double cu = std::floor(u);
   const double cv = std::floor(v);
   const double fu = u - cu;
@@ -225,9 +224,16 @@ inline double gust_field(double u, double v, double cells, u32 salt, bool renorm
   const double sv = fv * fv * (3.0 - 2.0 * fv);
   const double ab = value(iu0, iv0) * (1.0 - su) + value(iu1, iv0) * su;
   const double cd = value(iu0, iv1) * (1.0 - su) + value(iu1, iv1) * su;
-  const double power =
-      ((1.0 - su) * (1.0 - su) + su * su) * ((1.0 - sv) * (1.0 - sv) + sv * sv);
-  return (ab * (1.0 - sv) + cd * sv) * std::sqrt(3.0 / (renormalized ? power : 1.0));
+  power = ((1.0 - su) * (1.0 - su) + su * su) * ((1.0 - sv) * (1.0 - sv) + sv * sv);
+  return ab * (1.0 - sv) + cd * sv;
+}
+
+inline double gust_field(double u, double v, double cells, u32 salt) {
+  double power = 0.0;
+  double power2 = 0.0;
+  const double g = gust_lattice(u, v, cells, salt, power);
+  const double g2 = gust_lattice(u + 0.5, v + 0.5, cells, salt + 0x6A09E667u, power2);
+  return (g + g2) * std::sqrt(3.0 / (power + power2));
 }
 
 struct Gust {
@@ -305,6 +311,18 @@ inline Dvec3 normal_spectrum(const gfx::WaterWave* waves, double x, double z, do
   if (dropped != nullptr) *dropped = sum.dropped;
   return brdf_ref::normalize(
       Dvec3{-sum.gx, 1.0 - std::min(sum.lift, gfx::k_water_max_lift), -sum.gz});
+}
+
+// water.slang's `water_normal_of`: which of the two a material draws, and with what, by its bits
+// alone. `waves` is its table, read only behind the spectrum's bit.
+inline Dvec3 normal_of(const gfx::ResolveMaterial& m, const gfx::WaterWave* waves, double x,
+                       double z, double time, double footprint, double depth, double& dropped) {
+  dropped = 0.0;
+  if ((m.flags & gfx::k_material_water_spectrum) != 0)
+    return normal_spectrum(waves, x, z, time, footprint, depth, &dropped,
+                           (m.flags & gfx::k_material_water_capillary) != 0,
+                           gust_of(m, x, z, time, footprint));
+  return normal(params_of(m), x, z, time, footprint, depth);
 }
 
 // water.slang's `water_roughness`: the lobe's roughness with the slope variance the pixel dropped.

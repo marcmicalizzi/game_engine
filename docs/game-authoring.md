@@ -417,9 +417,10 @@ of a game module is needed:
   is glass, a breeze's sea comes in by 1.5 m/s, and a basin's millimetre ripples take surface
   tension's wavenumber and speed. Off, every body draws what it drew before.
 - **Cat's paws** (roadmap W338, stage 2): with `renderer.water.gusts` set beside
-  `renderer.water.ripples` (off by default; read when the scene is read), the gusts of a light wind
-  cross the water as dark patches 8 m long that run with it. They show from about 0.5 m/s, and a
-  body has them only if it drew waves at load.
+  `renderer.water.ripples` (the gusts are off by default; read with the scene), those of a light wind
+  cross the water as dark patches 8 m long that run with it. The model takes a gust as a share of
+  the mean wind, so they show from about 0.5 m/s, and a body has them only if it drew waves at
+  load.
 - **Not there yet** (roadmap W338, stage 3): no calm strip across part of a body; nothing from a
   fountain's jets falling into its basin.
 

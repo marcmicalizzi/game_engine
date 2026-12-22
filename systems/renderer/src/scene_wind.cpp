@@ -322,11 +322,12 @@ u32 body_gust_word(const WaterWindBody& b, f64 wind_m_s) noexcept {
 f64 body_gust_fetch(const WaterWindBody& b) noexcept { return b.gusts ? b.fetch_m : 0.0; }
 // The gust word's place before the table's first entry, bytes.
 constexpr u64 k_gust_word_before_table =
-    2 * sizeof(gfx::ResolveMaterial) - gfx::k_water_gust_word_offset;
+    u64{gfx::k_water_waves_after_material} * sizeof(gfx::ResolveMaterial) -
+    gfx::k_water_gust_word_offset;
 
 // The table and the surface into the frame's copies, and the lift's bound the sea now needs. With
-// paws the gust word goes with the table, after it, into the water material two entries before the
-// table's first (the material, its next entry, the table: gpu_scene.cpp).
+// paws the gust word goes with the table, after it, into the water material the table belongs to
+// (`gfx::k_water_waves_after_material` entries before the table's first, as gpu_scene.cpp has it).
 void water_wind_write(WaterWindBody& b, const gfx::WaterWave (&waves)[gfx::k_water_waves],
                       gfx::WaterSurface& surface, Vector<WaterWindUpload>& uploads) {
   for (u32 i = 0; i < gfx::k_water_waves; ++i)

@@ -33,6 +33,10 @@ namespace engine::gfx {
 // they were (the fifth entry's tail is the material default and nothing reads it).
 inline constexpr u32 k_water_waves = 16;
 inline constexpr u32 k_water_wave_entries = 5;
+// The table's first entry, counted from the water material's own (the material, its next entry,
+// the table): water.slang's `water_waves`, the GPU scene's record of where a table went, and from
+// it the gust word's place in a wind's redraw (scene_wind.cpp).
+inline constexpr u32 k_water_waves_after_material = 2;
 
 // `k_material_water_spectrum`: the water material's waves are the table in the five entries after
 // its next one (`set_water_spectrum`) instead of the four sines. Only an open body with a wind.
@@ -167,11 +171,12 @@ inline f64 water_envelope_cells(f64 cycles, f64 group = 0.5) noexcept {
 // `renderer.water.ripples`, off) that it did not before:
 //
 // **The onset.** Wind waves start at a friction velocity near 2 cm/s (Kahma and Donelan 1988),
-// which over aerodynamically smooth water (z0 = 0.11 ν_air / u*, the form Banner et al. 1999 quote
-// for winds under 3 m/s) is about 0.6 m/s at 10 m; Beaufort 1 ends, and the engine's swash starts,
-// at 1.5 m/s. The wind sea's amplitudes are its own times a smoothstep of the wind over [0.6, 1.5]
-// m/s: glass at and under 0.6, whole from 1.5. The ramp's shape between is the engine's choice; no
-// source measures it. A swell, which the wind now did not raise, is not gated.
+// which over aerodynamically smooth water (z0 = 0.11 ν_air / u*, the light-wind term of Larsen,
+// Imberger and Floors 2026, eq. 17) is about 0.6 m/s at 10 m; Beaufort 1 ends, and the engine's
+// swash starts, at 1.5 m/s. Clean water's: a film can raise the onset several times over.
+// The wind sea's amplitudes are its own times a smoothstep of the wind over [0.6, 1.5] m/s: glass
+// at and under 0.6, whole from 1.5. The ramp's shape between is the engine's choice; no source
+// measures it. A swell, which the wind now did not raise, is not gated.
 inline constexpr f64 k_water_ripple_onset_m_s = 0.6;
 inline constexpr f64 k_water_ripple_whole_m_s = 1.5;
 inline f64 water_ripple_share(f64 u10) noexcept {

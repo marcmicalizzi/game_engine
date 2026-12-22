@@ -333,10 +333,21 @@ struct ResolveMaterial {
   u32 samplers_mr_normal = k_same_samplers;           // low half metallic-roughness, high normal
   u32 samplers_occlusion_emissive = k_same_samplers;  // low half occlusion, high emissive
   // The UV transform, read with k_material_uv_transform: u' = x u + y v + offset.x and
-  // v' = z u + w v + offset.y. `uv_offset.z` and `.w` are an alpha-tested material's cutoff and its
-  // base colour factor's alpha (`set_alpha_mask`); `.z` is a stochastic material's means
-  // (`set_stochastic`, which refuses an alpha-tested one), and a water material's chop or, with
-  // `k_material_water_gusts`, its gust word (`set_water_gusts`); unused otherwise.
+  // v' = z u + w v + offset.y (`set_uv_transform`, which zeroes `uv_offset.z` and `.w`).
+  // **`uv_offset`'s other meanings**, each behind its bit, each with the one setter that writes it:
+  //   alpha mask     z the cutoff, w the base colour factor's alpha      `set_alpha_mask`
+  //   stochastic     z's bits the four means                             `set_stochastic`
+  //   transmission   w the factor                                        `set_transmission`
+  //   terrain root   z's bits its record's table index                   `set_terrain_root`
+  //   terrain layer  weight, porosity, rotation, mean height             `set_terrain_layer`
+  //   water          amplitude, wavelength, chop, shore_m                `set_water_material`
+  //   water, gusts   z's bits the gust word in the chop's place          `set_water_gusts`
+  //   water, relief  x and y a channel's bed sigma and grain             `set_water_channel_relief`
+  // and an entry that is no material's: a water body's depth map (`set_water_depth_map`: the map's
+  // UV at the centre, the UV a metre, the depth's scale), a terrain record (its own fields). A
+  // setter of another class leaves a water material as it is, and `set_water_material` starts the
+  // entry again, so no word is read under another's bit. A word kept as bits is written and read
+  // by a bit cast, never as a number.
   Vec4 uv_transform{1.0f, 0.0f, 0.0f, 1.0f};
   Vec4 uv_offset{};
   // **A dielectric's own reflectance** (R234; `set_dielectric_specular` below; brdf.slang, "a
@@ -466,8 +477,10 @@ static_assert(sizeof(TerrainRecord) == sizeof(ResolveMaterial),
               "a terrain record is one material-table entry");
 inline constexpr u32 k_terrain_no_mask_tile = 0xFFFFFFFFu;
 
-// The root's one terrain word: its record's absolute table index.
+// The root's one terrain word: its record's absolute table index. A water material is left as it
+// is: its `uv_offset` is its own.
 inline void set_terrain_root(ResolveMaterial& root, u32 record_index) noexcept {
+  if ((root.flags & k_material_water) != 0) return;
   root.flags |= k_material_terrain_layers;
   root.uv_offset.z = std::bit_cast<f32>(record_index);
 }
@@ -512,6 +525,7 @@ struct TerrainLayerFields {
   f32 relief_m = 0.0f;
 };
 inline void set_terrain_layer(ResolveMaterial& layer, const TerrainLayerFields& f) noexcept {
+  if ((layer.flags & k_material_water) != 0) return;  // its words are the water's own
   if (f.relief_m > 0.0f) layer.specular = Vec4{f.relief_m, 0.0f, 0.0f, 0.0f};
   layer.uv_scale = f.pitch_mm;
   layer.uv_transform = Vec4{f.mean_colour.x, f.mean_colour.y, f.mean_colour.z, f.mean_roughness};
@@ -767,8 +781,10 @@ inline void set_dielectric_specular(ResolveMaterial& material, f32 ior, f32 spec
 }
 
 // Marks `material` alpha-tested at `cutoff` (0..1), with the base colour factor's alpha
-// `factor_alpha`, which multiplies the texture's as glTF says.
+// `factor_alpha`, which multiplies the texture's as glTF says. A water material is left as it is:
+// it has no texture to test, and `uv_offset` is its own.
 inline void set_alpha_mask(ResolveMaterial& material, f32 cutoff, f32 factor_alpha) noexcept {
+  if ((material.flags & k_material_water) != 0) return;
   material.flags |= k_material_alpha_mask;
   // The cutoff takes the word a stochastic material's means are in (below): an alpha-tested
   // material is never stochastic, in either order of the two calls.
@@ -935,7 +951,8 @@ inline constexpr u32 k_material_water_open = 128u;
 //   albedo        shallow.rgb, roughness       (what every reader takes as the base colour)
 //   emissive      0, metallic 0                (nothing glows, nothing is a metal)
 //   uv_transform  deep.rgb, depth_fade_m       (read only with k_material_uv_transform, never set)
-//   uv_offset     amplitude, wavelength, chop, shore_m
+//   uv_offset     amplitude, wavelength, chop, or the gust word with `k_material_water_gusts`
+//                 (`set_water_gusts`), shore_m
 //   normal_scale, occlusion_strength           the direction's x and z (read only with their maps)
 //   sampler                                    the seed (read only with a base colour texture)
 //
@@ -1214,6 +1231,8 @@ static_assert(sizeof(WaterShore) == 112);
 
 inline void set_uv_transform(ResolveMaterial& material, Vec2 offset, f32 rotation,
                              Vec2 scale) noexcept {
+  // A water material is left as it is: both words are its own numbers (`set_water_material`).
+  if ((material.flags & k_material_water) != 0) return;
   const bool identity = offset.x == 0.0f && offset.y == 0.0f && rotation == 0.0f &&
                         scale.x == 1.0f && scale.y == 1.0f;
   if (identity) {

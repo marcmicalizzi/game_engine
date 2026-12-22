@@ -231,12 +231,9 @@ struct WaterGust {
   float slope2;
 };
 
-// The gust field at (u, v) cells, u down the wind and periodic in `cells`: value noise of uniform
-// corners on the envelope's lattice, **divided by its own standard deviation at the place**, so its
-// mean is 0 and its variance 1 at every point. Plain value noise varies most at its corners and a
-// quarter as much at a cell's middle, which would draw the lattice as a pattern of its own: paws at
-// every corner and none between.
-float water_gust_field(float u, float v, float cells, uint salt) {
+// One lattice of the gust field at (u, v) cells, u down the wind and periodic in `cells`: value
+// noise of uniform corners on the envelope's hash, and `power` its variance there over a corner's.
+float water_gust_lattice(float u, float v, float cells, uint salt, out float power) {
   const float cu = floor(u);
   const float cv = floor(v);
   const float fu = u - cu;
@@ -253,9 +250,22 @@ float water_gust_field(float u, float v, float cells, uint salt) {
   const float d = water_envelope_value(water_envelope_hash(iu1, iv1, salt)).x;
   const float su = fu * fu * (3.0 - 2.0 * fu);
   const float sv = fv * fv * (3.0 - 2.0 * fv);
-  const float power =
-      ((1.0 - su) * (1.0 - su) + su * su) * ((1.0 - sv) * (1.0 - sv) + sv * sv);
-  return lerp(lerp(a, b, su), lerp(c, d, su), sv) * sqrt(3.0 / power);
+  power = ((1.0 - su) * (1.0 - su) + su * su) * ((1.0 - sv) * (1.0 - sv) + sv * sv);
+  return lerp(lerp(a, b, su), lerp(c, d, su), sv);
+}
+
+// **The gust field**: two lattices half a cell apart both ways, summed and divided by their
+// standard deviation at the place, so its mean is 0 and its variance 1 at every point. Plain value
+// noise varies most at its corners and a quarter as much at a cell's middle, paws at every corner
+// and none between; and one lattice so divided is a single uniform draw at a corner, never past
+// sqrt(3), which in the lightest air left a corner no paw ever touched. With the second the most it
+// can be is 3.10 to 3.46, by the place.
+float water_gust_field(float u, float v, float cells, uint salt) {
+  float power = 0.0;
+  float power2 = 0.0;
+  const float g = water_gust_lattice(u, v, cells, salt, power);
+  const float g2 = water_gust_lattice(u + 0.5, v + 0.5, cells, salt + 0x6A09E667u, power2);
+  return (g + g2) * sqrt(3.0 / (power + power2));
 }
 
 // (the short bands' share squared, the ripples' mean square slope) under the wind `wind` times

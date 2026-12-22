@@ -28,6 +28,7 @@
 #endif
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -172,13 +173,152 @@ TEST_CASE("water gusts: only a table with the ripples takes the gust word") {
   CHECK(read.field == made.field);
   CHECK(read.share == made.share);
   CHECK_FALSE(water_ref::gust_of(with(ripples), 3.0, 2.0, 7.0, 0.0).on);
+  // A word with no cells is refused, since the field divides by them; one cell is enough.
+  gfx::ResolveMaterial empty = with(ripples);
+  const gfx::ResolveMaterial empty_before = empty;
+  CHECK_FALSE(gfx::set_water_gusts(empty, 0u));
+  CHECK_FALSE(gfx::set_water_gusts(empty, (1u << gfx::k_water_gust_cells_shift) - 1u));
+  CHECK(std::memcmp(&empty, &empty_before, sizeof(empty)) == 0);
+  CHECK(gfx::set_water_gusts(empty, 1u << gfx::k_water_gust_cells_shift));
+}
+
+// **The other classes' setters leave a water material alone** (visibility_resolve.h, `uv_offset`'s
+// comment): each writes words that are the water's own, among them the slot of the chop or the gust
+// word, so on a water material, with the paws or without, each changes no byte. On a plain
+// material each still writes.
+TEST_CASE("water gusts: no other class's setter writes a water material's words") {
+  gfx::WaterShading shading;
+  shading.seed = 3;
+  gfx::ResolveMaterial calm;
+  gfx::set_water_material(calm, shading);
+  gfx::ResolveMaterial gusty = calm;
+  gusty.flags |= gfx::k_material_water_spectrum | gfx::k_material_water_capillary;
+  REQUIRE(gfx::set_water_gusts(gusty, word_of(1.0, 0.3)));
+  gfx::TerrainLayerFields fields;
+  fields.relief_m = 0.02f;
+  fields.response = gfx::TerrainResponse::Snow;
+  using Setter = void (*)(gfx::ResolveMaterial&, const gfx::TerrainLayerFields&);
+  const Setter setters[] = {
+      [](gfx::ResolveMaterial& m, const gfx::TerrainLayerFields&) {
+        gfx::set_alpha_mask(m, 0.25f, 0.75f);
+      },
+      [](gfx::ResolveMaterial& m, const gfx::TerrainLayerFields&) {  // the identity, which zeroes
+        gfx::set_uv_transform(m, Vec2{0.0f, 0.0f}, 0.0f, Vec2{1.0f, 1.0f});
+      },
+      [](gfx::ResolveMaterial& m, const gfx::TerrainLayerFields&) {
+        gfx::set_uv_transform(m, Vec2{0.5f, 0.25f}, 0.3f, Vec2{2.0f, 2.0f});
+      },
+      [](gfx::ResolveMaterial& m, const gfx::TerrainLayerFields&) {
+        gfx::set_terrain_root(m, 77u);
+      },
+      [](gfx::ResolveMaterial& m, const gfx::TerrainLayerFields& f) {
+        gfx::set_terrain_layer(m, f);
+      }};
+  for (const Setter set : setters) {
+    for (const gfx::ResolveMaterial& before : {calm, gusty}) {
+      gfx::ResolveMaterial m = before;
+      set(m, fields);
+      CHECK(std::memcmp(&m, &before, sizeof(m)) == 0);
+    }
+    gfx::ResolveMaterial plain;
+    plain.uv_offset = Vec4{0.1f, 0.2f, 0.3f, 0.4f};
+    const gfx::ResolveMaterial plain_before = plain;
+    set(plain, fields);
+    CHECK(std::memcmp(&plain, &plain_before, sizeof(plain)) != 0);
+  }
+}
+
+// **One slot, two meanings, held apart by the bit** (`water_of` and `water_normal_of`, mirrored by
+// `params_of` and `normal_of`): the word of a body whose float is large (20 m/s, 2,560 cells), a
+// denormal (0.1 m/s, 13 cells) and a signaling NaN (31.9 m/s, 4,083 cells). Each comes back as it
+// was packed, gives no chop, and draws, to the bit, what the same word draws with no material in
+// sight. Without the gusts' bit the slot is not looked at by a body with a table: the word's bits
+// there draw what 0 does. And a leak would show: the four sines at the large float are not those
+// at no chop.
+TEST_CASE("water gusts: the gust word is never a chop and the chop never a gust word") {
+  gfx::WaterShading shading;
+  shading.seed = 3;
+  shading.chop = 0.0f;
+  gfx::WaterWave waves[gfx::k_water_waves];
+  gfx::water_spectrum(1.0, 50.0, shading.direction, shading.seed, waves, true, true);
+  gfx::ResolveMaterial calm;
+  gfx::set_water_material(calm, shading);
+  gfx::ResolveMaterial entries[gfx::k_water_wave_entries];
+  gfx::ResolveMaterial rippled = calm;
+  gfx::set_water_spectrum(rippled, entries, waves, true);
+  const auto slot_bits = [](const gfx::ResolveMaterial& m) {
+    u32 bits = 0;
+    std::memcpy(&bits, reinterpret_cast<const unsigned char*>(&m) + gfx::k_water_gust_word_offset,
+                sizeof(bits));
+    return bits;
+  };
+  const u32 words[] = {gfx::water_gust_word(20.0, 0.3, gfx::water_gust_cells(20.0)),
+                       gfx::water_gust_word(0.1, 0.3, gfx::water_gust_cells(0.1)),
+                       gfx::water_gust_word(31.9, 0.3, gfx::water_gust_cells(31.9))};
+  // The three kinds of float, by the exponent's bits and the quiet bit.
+  CHECK((words[0] & 0x7f800000u) > (150u << 23));
+  CHECK((words[0] & 0x7f800000u) != 0x7f800000u);
+  CHECK((words[1] & 0x7f800000u) == 0u);
+  CHECK((words[1] & 0x007fffffu) != 0u);
+  CHECK((words[2] & 0x7f800000u) == 0x7f800000u);
+  CHECK((words[2] & 0x00400000u) == 0u);
+  CHECK((words[2] & 0x003fffffu) != 0u);
+  const f64 places[][3] = {{0.4, 1.9, 0.0}, {3.0, -7.1, 8.3}, {-11.7, 2.6, 61.3}};
+  const auto same = [](const auto& a, const auto& b) {
+    return a.x == b.x && a.y == b.y && a.z == b.z;
+  };
+  for (const u32 word : words) {
+    gfx::ResolveMaterial gusty = rippled;
+    REQUIRE(gfx::set_water_gusts(gusty, word));
+    const gfx::ResolveMaterial copied = gusty;  // a table holds copies
+    CHECK(slot_bits(copied) == word);
+    CHECK(water_ref::params_of(copied).chop == 0.0);
+    gfx::ResolveMaterial unasked = rippled;  // the word's bits in the slot, and no bit to say so
+    std::memcpy(reinterpret_cast<unsigned char*>(&unasked) + gfx::k_water_gust_word_offset, &word,
+                sizeof(word));
+    for (const auto& at : places) {
+      f64 dropped = 0.0;
+      f64 want_dropped = 0.0;
+      const auto got =
+          water_ref::normal_of(copied, waves, at[0], at[1], at[2], 0.005, 1.0, dropped);
+      const water_ref::Gust gust =
+          water_ref::gust_at(word, static_cast<f64>(shading.direction.x),
+                             static_cast<f64>(shading.direction.y), 3u, at[0], at[1], at[2], 0.005);
+      const auto want = water_ref::normal_spectrum(waves, at[0], at[1], at[2], 0.005, 1.0,
+                                                   &want_dropped, true, gust);
+      CHECK(same(got, want));
+      CHECK(dropped == want_dropped);
+      const auto bits =
+          water_ref::normal_of(unasked, waves, at[0], at[1], at[2], 0.005, 1.0, dropped);
+      const auto zero =
+          water_ref::normal_of(rippled, waves, at[0], at[1], at[2], 0.005, 1.0, want_dropped);
+      CHECK(same(bits, zero));
+      CHECK(dropped == want_dropped);
+    }
+    // The first meaning's setter starts the entry again: no bit is left behind.
+    gfx::set_water_material(gusty, shading);
+    CHECK(gusty.flags == gfx::k_material_water);
+    CHECK(slot_bits(gusty) == 0u);
+  }
+  gfx::ResolveMaterial leaked = calm;
+  std::memcpy(reinterpret_cast<unsigned char*>(&leaked) + gfx::k_water_gust_word_offset, &words[0],
+              sizeof(words[0]));
+  u32 differ = 0;
+  for (const auto& at : places) {
+    f64 dropped = 0.0;
+    const auto none = water_ref::normal_of(calm, waves, at[0], at[1], at[2], 0.005, 1.0, dropped);
+    const auto leak = water_ref::normal_of(leaked, waves, at[0], at[1], at[2], 0.005, 1.0, dropped);
+    if (!same(none, leak)) ++differ;
+  }
+  CHECK(differ > 0u);
 }
 
 // **Mean 0 and variance 1 at every point** (water_waves.slang, `water_gust_field`): over 25,600
-// independent draws at a corner, a cell's middle and two places between. The mean's deviation is
-// 1/160 and the variance's at most sqrt(2 / 25600) (a sum of uniforms is flatter than a normal, so
-// its fourth moment is under 3); each is held to five of its own. The plain value noise, without
-// the division by its own deviation, is a quarter of that at a cell's middle: a lattice of paws.
+// independent draws at a corner, a cell's middle (the second lattice's corner) and two places
+// between. The mean's deviation is 1/160 and the variance's at most sqrt(2 / 25600) (a sum of
+// uniforms is flatter than a normal, so its fourth moment is under 3); each is held to five of its
+// own. One lattice's plain value noise is a quarter of its corner's at a cell's middle: a lattice
+// of paws.
 TEST_CASE("water gusts: the field's variance is one at every point of its cells") {
   const u32 word = word_of(1.0, 0.3);
   const f64 places[][2] = {{0.0, 0.0}, {4.0, 2.0}, {2.0, 2.0}, {4.0, 0.0}};
@@ -198,26 +338,69 @@ TEST_CASE("water gusts: the field's variance is one at every point of its cells"
   f64 plain = 0.0;
   for (u32 i = 0; i < k_along; ++i)
     for (u32 j = 0; j < k_across; ++j) {
-      const f64 g = water_ref::gust_field(2.0 * static_cast<f64>(i) + 0.5,
-                                          2.0 * static_cast<f64>(j) + 0.5, 128.0, 9u, false);
-      plain += g * g;
+      f64 power = 0.0;
+      const f64 g = water_ref::gust_lattice(2.0 * static_cast<f64>(i) + 0.5,
+                                            2.0 * static_cast<f64>(j) + 0.5, 128.0, 9u, power);
+      CHECK(power == 0.25);
+      plain += 3.0 * g * g;
     }
   plain /= k_draws;
-  MESSAGE("the plain value noise's variance at a cell's middle: " << plain);
+  MESSAGE("one lattice's plain variance at a cell's middle: " << plain);
   CHECK(std::fabs(plain - 0.25) < 0.25 * 5.0 * std::sqrt(2.0 / k_draws));
 }
 
-// **Twice as long as it is wide**: half a cell from a corner the correlation is 1 / sqrt(2) (the
-// middle is half the corner's value over a deviation of sqrt(1/2)) and a whole cell off it is 0.
-// Down the wind half a cell is 4 m, across it 2 m. The mean of a product's deviation is at most
-// sqrt(3 / 25600); five of them are 0.054. Turning the wind a quarter turns the pattern with it.
+// **A paw may stand anywhere**: how often the field passes 2, which is what lifts a mean of 0.3 m/s
+// at I 0.5 to the onset. At a corner of either lattice the field is a uniform draw and a mean of
+// four others over sqrt(1.25 / 3), past 2 where they sum to over 1.291: half the mean excess of the
+// four's mean over 0.291, 0.01184. Midway along a cell's side it is the mean of two and the mean of
+// two, past 2 where the four sum to over 2.309: (4 - 2.309)^4 / 384 = 0.02127. Each count over the
+// 25,600 draws is held to five of its deviations. With one lattice a corner's field is never past
+// sqrt(3), so its count is 0: glass on a grid of 8 m by 4 m that no gust of such a day touches.
+TEST_CASE("water gusts: a paw reaches a lattice's corner as it does the water between") {
+  const u32 word = word_of(1.0, 0.3);
+  const auto past_two = [&](f64 x, f64 z) {
+    u32 count = 0;
+    for (u32 i = 0; i < k_along; ++i)
+      for (u32 j = 0; j < k_across; ++j)
+        if (paws(word, x + 16.0 * static_cast<f64>(i), z + 8.0 * static_cast<f64>(j), 0.0).field >
+            2.0)
+          ++count;
+    return static_cast<f64>(count);
+  };
+  const f64 at[][3] = {{0.0, 0.0, 0.01184}, {4.0, 2.0, 0.01184}, {4.0, 0.0, 0.02127},
+                       {0.0, 2.0, 0.02127}};
+  for (const auto& p : at) {
+    const f64 want = p[2] * k_draws;
+    const f64 got = past_two(p[0], p[1]);
+    MESSAGE("at " << p[0] << ", " << p[1] << " m: past 2 in " << got << " of " << k_draws
+                  << " draws, " << want << " expected");
+    CHECK(std::fabs(got - want) < 5.0 * std::sqrt(want));
+  }
+}
+
+// **Twice as long as it is wide**: from a corner of the first lattice the correlation is
+// 0.75 / sqrt(1.25) = 0.671 half a cell off (half the corner's own value, and half of the second
+// lattice's four), 0.1 a whole cell off (two of the second's four) and 0 at two. Down the wind half
+// a cell is 4 m, across it 2 m. The mean of a product's deviation is at most sqrt(3 / 25600); five
+// of them are 0.054. **Its integral scale** along the wind, by Simpson's rule over quarter cells,
+// is 0.637 of a cell from there, 5.1 m, which is Kaimal's length (5.67 z) at 0.9 m: the reason for
+// the 8 m. Turning the wind a quarter turns the pattern with it.
 TEST_CASE("water gusts: a paw is 8 m down the wind and 4 m across it") {
   const f64 five = 5.0 * std::sqrt(3.0 / k_draws);
-  const f64 half = std::sqrt(0.5);
+  const f64 half = 0.75 / std::sqrt(1.25);
   CHECK(std::fabs(field_product(0.0, 0.0, 4.0, 0.0) - half) < five);
   CHECK(std::fabs(field_product(0.0, 0.0, 0.0, 2.0) - half) < five);
-  CHECK(std::fabs(field_product(0.0, 0.0, 8.0, 0.0)) < five);
-  CHECK(std::fabs(field_product(0.0, 0.0, 0.0, 4.0)) < five);
+  CHECK(std::fabs(field_product(0.0, 0.0, 8.0, 0.0) - 0.1) < five);
+  CHECK(std::fabs(field_product(0.0, 0.0, 0.0, 4.0) - 0.1) < five);
+  CHECK(std::fabs(field_product(0.0, 0.0, 16.0, 0.0)) < five);
+  CHECK(std::fabs(field_product(0.0, 0.0, 0.0, 8.0)) < five);
+  f64 scale_m = 0.0;
+  for (u32 i = 0; i <= 6; ++i) {
+    const f64 weight = i == 0 || i == 6 ? 1.0 : (i % 2 == 1 ? 4.0 : 2.0);
+    scale_m += weight * (2.0 / 3.0) * field_product(0.0, 0.0, 2.0 * static_cast<f64>(i), 0.0);
+  }
+  MESSAGE("the field's integral scale down the wind: " << scale_m << " m");
+  CHECK(std::fabs(scale_m - 0.637 * 8.0) < 12.0 * five);  // the seven weights sum to 12 m
   const u32 word = word_of(1.0, 0.3);
   for (const f64 a : {1.0, 3.5, 21.0})
     for (const f64 b : {0.5, 2.25, 9.0})
@@ -256,8 +439,10 @@ TEST_CASE("water gusts: the paws move down the wind by its speed times the time"
 }
 
 // **The clock wraps with no jump**: at the period's end the pattern has gone a whole number of
-// cells round. A millisecond before it the field is within its steepest slope, 21 a cell (3 over
-// the least deviation 0.289, twice: the noise's own and the division's), of the start's.
+// cells round. A millisecond before it the field is within its steepest slope of the start's, under
+// 11 a cell: the two lattices' own, 2 x 2.25 (the smoothstep's slopes half a cell apart sum to at
+// most 2.25), times sqrt(3), 7.8; and the division's, at most 2 sqrt(3) / 2 times the 1.56 a cell
+// the variance moves by, 2.7.
 TEST_CASE("water gusts: the clock wraps with no jump") {
   for (const f64 wind : {0.3, 0.7, 1.0, 4.0}) {
     const u32 word = word_of(wind, 0.4);
@@ -269,7 +454,7 @@ TEST_CASE("water gusts: the clock wraps with no jump") {
       CHECK(std::fabs(end.field - start.field) < 1e-9);
       CHECK(std::fabs(end.share - start.share) < 1e-9);
       CHECK(std::fabs(before.field - start.field) <
-            21.0 * cells * 1e-3 / gfx::k_water_period_s + 1e-9);
+            11.0 * cells * 1e-3 / gfx::k_water_period_s + 1e-9);
     }
   }
 }
@@ -507,11 +692,12 @@ TEST_CASE("water gusts: the switch reaches the material and only beside the ripp
 }
 
 // **The paws follow a live wind** (scene_wind.cpp, `water_wind_frame`): the body's word goes up
-// after its table, into the material two entries before the table's first, with the wind now and
+// after its table, into the material the table belongs to, with the wind now and
 // the load's cells, so the pattern never jumps. Under the onset the drawn sea stands still as the
 // wind moves from 0.3 to 0.4 m/s and a body without the paws is not redrawn; one with them is.
 TEST_CASE("water gusts: a live wind rewrites the word and never the pattern's cells") {
-  constexpr u32 table_entry = 8;  // the table's first entry; the water material is entry 6
+  constexpr u32 material_entry = 6;
+  constexpr u32 table_entry = material_entry + gfx::k_water_waves_after_material;
   const auto body_with = [](bool gusts, f64 wind) {
     WaterWindBody b;
     b.fetch_m = 50.0;  // short enough that a light wind's table has bands under 5 cm
@@ -546,12 +732,17 @@ TEST_CASE("water gusts: a live wind rewrites the word and never the pattern's ce
   Vector<WaterWindUpload> uploads;
   WaterWindBody with[1] = {body_with(true, 0.3)};
   WaterWindBody without[1] = {body_with(false, 0.3)};
+  // First what the claim stands on: without the paws the step from 0.3 to 0.4 m/s redraws nothing.
+  water_wind_frame(without, 0.0, uploads, light);
+  CHECK(uploads.size() == 1u);
+  water_wind_frame(without, 0.0, uploads, more);
+  REQUIRE(uploads.empty());
   water_wind_frame(with, 0.0, uploads, light);
   REQUIRE(uploads.size() == 2u);
   CHECK(uploads[0].bytes == sizeof(with[0].load_waves));
   CHECK_FALSE(uploads[1].surface);
   CHECK(uploads[1].bytes == 4u);
-  CHECK(uploads[1].offset == u64{table_entry - 2} * sizeof(gfx::ResolveMaterial) +
+  CHECK(uploads[1].offset == u64{material_entry} * sizeof(gfx::ResolveMaterial) +
                                  gfx::k_water_gust_word_offset);
   CHECK(word_in(uploads[1]) == gfx::water_gust_word(0.3, 0.3, gfx::water_gust_cells(0.3)));
   water_wind_frame(with, 0.0, uploads, light);
@@ -559,10 +750,6 @@ TEST_CASE("water gusts: a live wind rewrites the word and never the pattern's ce
   water_wind_frame(with, 0.0, uploads, more);
   REQUIRE(uploads.size() == 2u);
   CHECK(word_in(uploads[1]) == gfx::water_gust_word(0.4, 0.3, gfx::water_gust_cells(0.3)));
-  water_wind_frame(without, 0.0, uploads, light);
-  CHECK(uploads.size() == 1u);
-  water_wind_frame(without, 0.0, uploads, more);
-  CHECK(uploads.empty());
 
   // Over the onset the redrawn short bands are whole: more than the ripples' own at 1 m/s.
   WaterWindBody gusty[1] = {body_with(true, 1.0)};
@@ -584,19 +771,41 @@ TEST_CASE("water gusts: a live wind rewrites the word and never the pattern's ce
     if (gusty_waves[i].amplitude > plain_waves[i].amplitude) ++raised;
   }
   CHECK(raised > 0u);
+
+  // **What following it costs the frame's thread**, printed and judged by nobody here: a hundred
+  // bodies under a wind that moves a step of the word a frame, so each is redrawn every frame with
+  // the paws, and without them under the onset not at all.
+  for (const bool gusts : {false, true}) {
+    std::vector<WaterWindBody> many(100, body_with(gusts, 0.3));
+    constexpr u32 frames = 40;
+    u64 redrawn = 0;
+    const auto start = std::chrono::steady_clock::now();
+    for (u32 f = 0; f < frames; ++f) {
+      water_wind_frame(many, 0.0, uploads, live_at(0.2 + static_cast<f64>(f) / 128.0));
+      redrawn += uploads.size();
+    }
+    const std::chrono::duration<f64, std::milli> spent = std::chrono::steady_clock::now() - start;
+    MESSAGE("a hundred bodies under a moving live wind, paws " << gusts << ": "
+                                                               << spent.count() / frames
+                                                               << " ms a frame, " << redrawn
+                                                               << " uploads in " << frames);
+  }
 }
 
 // **The resolve's own reading** (water.slang), on a GPU at 5 and 20 mm a pixel: three materials
 // over one table, without the ripples' bit, with it, and with the paws, and a fourth with the paws
 // over the table at a tenth, whose bands hold too little of the slope, so the lobe has the rest;
-// by the branch's function for a body with no surface record and by the one for a lifted body. The
-// bounds are float's. The field's place, under 10 cells, carries four roundings, 2.4e-6 of a cell,
-// times its steepest slope both ways, 42: 1e-4 of g, so under 2e-4 of the share and 4e-6 of the
-// slope variance at 1 m/s. A band's phase is six roundings of its cycles at the place and
-// at the clock, and its slope moves by at most four times that of a k (the envelope is under 1.65
-// sqrt(2) and its own slope an eighth of the carrier's). The bits must show: somewhere two
-// materials' normals differ, in the reference, by more than twice the bound, so no one reading
-// could pass for the other.
+// a fifth and a sixth with the paws of a word whose float is a denormal (13 cells) and a signaling
+// NaN (4,083 cells), which a load that carried the slot as a number could lose; by the branch's
+// function for a body with no surface record and by the one for a lifted body. The bounds are
+// float's. The field's place, P cells from its origin, carries eight roundings of P + 1, times its
+// steepest slope both ways, 22: that is the bound on g, 1.3e-4 at the 128 cells' farthest and
+// 2.6e-3 at the 4,083's. The share moves by at most 0.5 of it (the smoothstep's 1.67 a m/s times
+// I U) and the slope variance by 0.0122, neither held closer than 2e-4 and 4e-6. A band's phase is
+// six roundings of its cycles at the place and at the clock, and its slope moves by at most four
+// times that of a k (the envelope is under 1.65 sqrt(2) and its own slope an eighth of the
+// carrier's). The bits must show: somewhere two materials' normals differ, in the reference, by
+// more than twice the bound, so no one reading could pass for the other.
 TEST_CASE("water gusts: the resolve reads the ripples' bit and the gust word as the mirror does") {
 #if __has_include(<shaders/gust_probe.spv.h>)
   gfx::Device device;
@@ -608,20 +817,29 @@ TEST_CASE("water gusts: the resolve reads the ripples' bit and the gust word as 
   gfx::WaterShading shading;
   shading.direction = Vec2{0.8f, 0.6f};
   shading.seed = 3;
-  constexpr u32 materials = 4;
-  constexpr u32 stride = 2 + gfx::k_water_wave_entries;
+  constexpr u32 materials = 6;
+  constexpr u32 stride = gfx::k_water_waves_after_material + gfx::k_water_wave_entries;
   gfx::WaterWave waves[materials][gfx::k_water_waves];
   std::vector<gfx::ResolveMaterial> table(materials * stride);
   std::vector<gfx::WaterSurface> surfaces(materials);
-  const u32 word = word_of(1.0, 0.3);
+  const u32 words[materials] = {0u,
+                                0u,
+                                word_of(1.0, 0.3),
+                                word_of(1.0, 0.3),
+                                gfx::water_gust_word(1.0, 0.3, 13),
+                                gfx::water_gust_word(1.0, 0.3, 4083)};
+  CHECK((words[4] & 0x7f800000u) == 0u);
+  CHECK((words[5] & 0x7fc00000u) == 0x7f800000u);
   for (u32 m = 0; m < materials; ++m) {
     gfx::water_spectrum(1.0, 50.0, shading.direction, shading.seed, waves[m], true, true);
     if (m == 3)
       for (gfx::WaterWave& wave : waves[m])
         wave.amplitude *= 0.1f;
     gfx::set_water_material(table[m * stride], shading);
-    gfx::set_water_spectrum(table[m * stride], &table[m * stride + 2], waves[m], m > 0);
-    if (m > 1) REQUIRE(gfx::set_water_gusts(table[m * stride], word));
+    gfx::set_water_spectrum(table[m * stride],
+                            &table[m * stride + gfx::k_water_waves_after_material], waves[m],
+                            m > 0);
+    if (m > 1) REQUIRE(gfx::set_water_gusts(table[m * stride], words[m]));
     surfaces[m] = gfx::WaterSurface{};
     std::memcpy(surfaces[m].waves, waves[m], sizeof(waves[m]));
     surfaces[m].flags =
@@ -677,6 +895,9 @@ TEST_CASE("water gusts: the resolve reads the ripples' bit and the gust word as 
     f64 n[3] = {0.0, 0.0, 0.0};
     f64 dropped = 0.0;
     f64 bound = 0.0;
+    f64 share_bound = 2e-4;
+    f64 slope2_bound = 4e-6;
+    f64 lobe_bound = 1e-5;
   };
   const auto want_at = [&](u32 m, u32 i) {
     Want w;
@@ -692,13 +913,25 @@ TEST_CASE("water gusts: the resolve reads the ripples' bit and the gust word as 
     w.n[2] = n.z;
     w.bound = 1e-6;
     const f64 r = std::sqrt(x * x + z * z);
+    const f64 cells = static_cast<f64>(words[m] >> gfx::k_water_gust_cells_shift);
+    const f64 place = r / gfx::k_water_gust_across_m + cells * t / gfx::k_water_period_s;
+    const f64 g_bound = 22.0 * 8.0 * (place + 1.0) / 16777216.0;
+    w.share_bound = std::max(w.share_bound, 0.5 * g_bound);
+    w.slope2_bound = std::max(w.slope2_bound, 0.0122 * g_bound);
+    // The lobe's variance: the gust's own, and what a share twice squared leaves out of the bands.
+    f64 bands = 0.0;
+    for (const gfx::WaterWave& wave : waves[m]) {
+      const f64 slope = static_cast<f64>(wave.amplitude) * static_cast<f64>(wave.k);
+      bands += 0.5 * slope * slope;
+    }
+    if (w.gust.on) w.lobe_bound += (0.0122 + bands) * g_bound;
     for (const gfx::WaterWave& wave : waves[m]) {
       const f64 k = static_cast<f64>(wave.k);
       const f64 slope =
           static_cast<f64>(wave.amplitude) * k + std::fabs(static_cast<f64>(wave.steepness));
       const f64 cycles = r * k / 6.283185307179586 + static_cast<f64>(wave.cycles) * t / 1024.0;
       const f64 phase = 6.283185307179586 * 6.0 * (cycles + 1.0) / 16777216.0;
-      w.bound += 4.0 * slope * (phase + (w.gust.on ? 2e-4 : 0.0));
+      w.bound += 4.0 * slope * (phase + (w.gust.on ? w.share_bound : 0.0));
     }
     return w;
   };
@@ -753,8 +986,8 @@ TEST_CASE("water gusts: the resolve reads the ripples' bit and the gust word as 
       const Want w = want_at(m, i);
       const Vec4 g = out[3 * i];
       if ((g.x != 0.0f) != w.gust.on ||
-          std::fabs(static_cast<f64>(g.y) - w.gust.share) > 2e-4 ||
-          std::fabs(static_cast<f64>(g.z) - w.gust.slope2) > 4e-6)
+          !(std::fabs(static_cast<f64>(g.y) - w.gust.share) <= w.share_bound) ||
+          !(std::fabs(static_cast<f64>(g.z) - w.gust.slope2) <= w.slope2_bound))
         ++gust_off;
       for (u32 path = 0; path < 2; ++path) {
         const Vec4 n = out[3 * i + 1 + path];
@@ -764,7 +997,8 @@ TEST_CASE("water gusts: the resolve reads the ripples' bit and the gust word as 
           most = std::max(most, std::fabs(got[c] - w.n[c]));
         worst = std::max(worst, most / w.bound);
         if (!(most <= w.bound)) ++far_off[path];
-        if (!(std::fabs(static_cast<f64>(n.w) - w.dropped) <= 1e-5)) ++lobe_off[path];
+        if (!(std::fabs(static_cast<f64>(n.w) - w.dropped) <= w.lobe_bound))
+          ++lobe_off[path];
       }
     }
     MESSAGE("material " << m << ": the worst normal " << worst << " of its bound");
