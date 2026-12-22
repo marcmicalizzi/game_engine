@@ -28,6 +28,7 @@ RecordTiers::RecordTiers(flecs::world& world, const RecordTiersConfig& config)
       importance_fn_(config.importance),
       importance_context_(config.importance_context),
       every_(config.every != 0 ? config.every : 1u) {
+  static_assert(sizeof(Pending) == 32, "docs/subsystems/ecs.md states a waiting report's bytes");
   // Idempotent, and wanted before `install` builds a mask from it. The identity map too: made here,
   // outside a tick, as `RecordMaterializer` makes it.
   world::register_world_components(world);
@@ -56,10 +57,13 @@ void RecordTiers::install(sim::SimScheduler& scheduler) {
   sim::SystemDesc desc;
   desc.name = "ecs.record_tiers";
   desc.phase = sim::TickPhase::Lod;
-  // Reads `Transform` and is declared as writing it, as `npc.lod` is: the hooks a pass drives write
-  // the entities they are handed, and two passes that both call `apply_tier_changes` must not share
-  // a wave. The write is what puts every tier pass of a world after another.
-  desc.writes = mask_of<world::Transform>(*world_);
+  desc.reads = mask_of<world::Transform>(*world_);
+  // Every hooks row hears every pass's changes, on that pass's thread: another pass in this one's
+  // wave would push into `pending_` while this one reads it. The claim is on the hook table, which
+  // the scheduler cannot see, so it is a named resource, for every system that calls
+  // `apply_tier_changes`. `npc.lod` does not name it yet; it writes `Transform`, so the read above
+  // keeps the two apart.
+  desc.writes_resources = sim::resource_mask("sim.tier_changes");
   desc.tiers = 0xFFu;
   // The tiers follow the observers, which may be a camera; nothing here is written back or hashed.
   desc.determinism = sim::Determinism::Derived;
@@ -154,9 +158,17 @@ void RecordTiers::settle() {
             tier = next.tier;
           }
           break;
-        case Report::Leave: entity = sim::EntityHandle{}; break;
+        case Report::Leave:
         case Report::Tier:
-          if (!entity.is_null()) tier = next.tier;
+          // Said of an entity that is no member: a type left out, a record with no transform, or
+          // the entity that held this id before the one that holds it now.
+          if (!(entity == next.entity)) {
+            ++stats_.foreign;
+          } else if (next.report == Report::Leave) {
+            entity = sim::EntityHandle{};
+          } else {
+            tier = next.tier;
+          }
           break;
       }
     }

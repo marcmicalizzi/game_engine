@@ -45,8 +45,8 @@ engine_module_tests(NAME ecs
 # document records into a fresh world, the no-change pass after it, and a 1% change
 # (docs/subsystems/sim.md, "Performance notes"). writeback_bench.cpp is the write-back flush at
 # 10^3 to 10^5 watched entities, tracked and scanning every entity (ecs.md, "Write-back by change
-# detection"). record_tiers_bench.cpp is a tier pass over 10^5 members that changes nothing (ecs.md,
-# "The tier pass over materialized records").
+# detection"). record_tiers_bench.cpp is a tier pass over 10^5 members that changes nothing, and
+# one arrival merged into them (ecs.md, "The tier pass over materialized records").
 engine_module_bench(NAME ecs
   SOURCES bench/ecs_bench.cpp bench/materialize_bench.cpp bench/tick_hash_bench.cpp
           bench/writeback_bench.cpp bench/record_tiers_bench.cpp

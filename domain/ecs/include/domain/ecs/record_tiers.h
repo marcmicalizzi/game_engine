@@ -68,6 +68,9 @@ struct RecordTiersStats {
   u64 deferred = 0;  // changes a pass wanted and its budget put off; counted again in each pass
   u64 merges = 0;    // times the rows were rebuilt because members came or went
   u64 dropped = 0;   // members whose entity had died, or lost its transform, with no hook called
+  // Tier changes and departures heard of entities that are no members (a resident npc moved, say):
+  // each is kept until the next merge, sorted there and thrown away.
+  u64 foreign = 0;
 };
 
 class RecordTiers {

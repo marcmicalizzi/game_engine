@@ -371,6 +371,13 @@ TEST_CASE("ecs: record tiers pass over a record with no transform") {
   CHECK(rig.tier(1) == 99);
   CHECK(rig.tier(3) == 99);
   CHECK(rig.tiers.stats().dropped == 0);
+  CHECK(rig.tiers.stats().foreign == 0);
+
+  // The hook is told of its departure all the same, and the report is counted and thrown away.
+  take_away(d, 1);
+  CHECK(rig.driver.materialize(d).dematerialized == 1);
+  CHECK(rig.tiers.members() == 1);
+  CHECK(rig.tiers.stats().foreign == 1);
 }
 
 TEST_CASE("ecs: record tiers under a budget of one all arrive one a pass") {
@@ -408,31 +415,60 @@ TEST_CASE("ecs: record tiers under a budget of one all arrive one a pass") {
   CHECK(rig.tiers.stats().deferred == 7);
 }
 
-TEST_CASE("ecs: record tiers allocate nothing in a pass over a world that has not grown") {
-  constexpr u32 k_records = 64;
-  doc::Document d = empty_document();
-  for (u32 n = 1; n <= k_records; ++n)
-    place(d, n, k_node, 0.25 * n);
+namespace {
+
+constexpr u32 k_alloc_records = 64;
+
+// Engine allocations over twenty steady ticks, and over the one tick after them.
+struct Allocations {
+  u64 steady = 0;
+  u64 moved = 0;
+};
+
+// The same world and the same ticks with the pass at work or idle. The counter is the process's and
+// a tick is more than the pass, so what a count means is its difference from the idle one.
+Allocations count_allocations(const doc::Document& d, bool idle) {
   Rig rig;
   rig.driver.materialize(d);
-  rig.listener.heard.reserve(k_records);
+  rig.listener.heard.reserve(k_alloc_records);
   rig.observe(0.0);
   rig.step();  // merges the 64 and reserves for them; all are within 16 m, so nothing changes
   CHECK(rig.tiers.stats().merges == 1);
   CHECK(rig.listener.heard.empty());
+  if (idle) rig.tiers.set_observers(nullptr);
 
-  const u64 before = mem::allocation_counter();
+  Allocations made;
+  u64 before = mem::allocation_counter();
   rig.step(20);
-  CHECK(mem::allocation_counter() == before);
-  CHECK(rig.tiers.stats().runs == 21);
+  made.steady = mem::allocation_counter() - before;
+  CHECK(rig.tiers.stats().runs == (idle ? 1u : 21u));
   CHECK(rig.tiers.stats().merges == 1);
 
-  // Nor does the first pass in which every member changes: the lists it fills have their room.
+  // Every member changes, for the first time: the lists that takes have their room already.
   rig.observe(2000.0);
-  const u64 moved = mem::allocation_counter();
+  before = mem::allocation_counter();
   rig.step();
-  CHECK(mem::allocation_counter() == moved);
-  CHECK(rig.tiers.stats().demoted == k_records);
+  made.moved = mem::allocation_counter() - before;
+  CHECK(rig.tiers.stats().demoted == (idle ? 0u : k_alloc_records));
+  return made;
+}
+
+}  // namespace
+
+TEST_CASE("ecs: record tiers add no allocation to a tick over a world that has not grown") {
+  doc::Document d = empty_document();
+  for (u32 n = 1; n <= k_alloc_records; ++n)
+    place(d, n, k_node, 0.25 * n);
+  // Once unread, so that what a process allocates the first time only is in neither count below.
+  (void)count_allocations(d, true);
+  const Allocations idle = count_allocations(d, true);
+  const Allocations pass = count_allocations(d, false);
+  MESSAGE("record_tiers.allocations: 20 steady ticks " << pass.steady << " with the pass, "
+                                                       << idle.steady << " idle; the tick all 64 "
+                                                       << "change in " << pass.moved << ", idle "
+                                                       << idle.moved);
+  CHECK(pass.steady == idle.steady);
+  CHECK(pass.moved == idle.moved);
 }
 
 TEST_CASE("ecs: record tiers 420 km out are the tiers by the origin") {
@@ -546,14 +582,63 @@ TEST_CASE("ecs: record tiers divide the distance by the importance the host give
   CHECK(rig.tier(2) == 0);  // 100 m at four times the importance is 25
 }
 
-TEST_CASE("ecs: record tiers never share a wave with another pass over transforms") {
+TEST_CASE("ecs: record tiers never share a wave with another tier pass") {
   Rig rig;
-  sim::SystemDesc other;
-  other.name = "test.lod";
-  other.phase = sim::TickPhase::Lod;
-  other.writes = mask_of<world::Transform>(rig.world.world());
-  const u16 index = rig.scheduler.add_system(other);
-  REQUIRE(index == 1);  // the pass is the rig's one system
+  sim::SystemDesc named;  // one that claims what it does by the resource, and no component
+  named.name = "test.tier_pass";
+  named.phase = sim::TickPhase::Lod;
+  named.writes_resources = sim::resource_mask("sim.tier_changes");
+  REQUIRE(rig.scheduler.add_system(named) == 1);  // the pass is the rig's one system
+  sim::SystemDesc mover;  // one that claims `Transform` alone, as npc's does
+  mover.name = "test.mover";
+  mover.phase = sim::TickPhase::Lod;
+  mover.writes = mask_of<world::Transform>(rig.world.world());
+  REQUIRE(rig.scheduler.add_system(mover) == 2);
   CHECK(rig.scheduler.wave_of(0) == 0);
-  CHECK(rig.scheduler.wave_of(index) == 1);
+  CHECK(rig.scheduler.wave_of(1) == 1);
+  CHECK(rig.scheduler.wave_of(2) == 1);
+
+  // A system that only reads transforms waits for nothing.
+  Rig beside;
+  sim::SystemDesc reader;
+  reader.name = "test.reader";
+  reader.phase = sim::TickPhase::Lod;
+  reader.reads = mask_of<world::Transform>(beside.world.world());
+  REQUIRE(beside.scheduler.add_system(reader) == 1);
+  CHECK(beside.scheduler.wave_of(1) == 0);
+}
+
+TEST_CASE("ecs: record tiers keep a row when an earlier holder of its id lets go") {
+  // Two live entities under one id, which the world counts as a collision and survives: the last
+  // to claim the id holds it. No entity store's row here, so nothing deletes either.
+  SimWorld store;
+  sim::SimScheduler scheduler;
+  RecordTiers tiers(store.world(), every_tick());
+  tiers.install(scheduler);
+  sim::EntityRecord record;
+  record.entity = rid(1);
+  const flecs::entity first = create_entity(store.world(), rid(1));
+  first.set<world::Transform>(world::Transform{});
+  (void)scheduler.materialize(record, 0);
+  const flecs::entity second = store.world().entity();
+  second.set<Identity>(Identity{rid(1)});
+  second.set<world::Transform>(world::Transform{});
+  (void)scheduler.materialize(record, 2);
+
+  const sim::EntityHandle before = handle_of(first);
+  const sim::EntityHandle now = handle_of(second);
+  const sim::TierChange change{0, 0, 3};
+  scheduler.apply_tier_changes(std::span<const sim::TierChange>(&change, 1),
+                               std::span<const sim::EntityHandle>(&before, 1));
+  scheduler.dematerialize(std::span<const sim::EntityHandle>(&before, 1));
+  u8 tier = 99;
+  CHECK(tiers.members() == 1);
+  REQUIRE(tiers.tier_of(rid(1), tier));
+  CHECK(tier == 2);
+  CHECK(tiers.stats().foreign == 2);
+
+  // The one that holds the row now takes it away.
+  scheduler.dematerialize(std::span<const sim::EntityHandle>(&now, 1));
+  CHECK(tiers.members() == 0);
+  CHECK(tiers.stats().foreign == 2);
 }
