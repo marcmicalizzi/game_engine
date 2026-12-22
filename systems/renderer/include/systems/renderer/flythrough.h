@@ -47,10 +47,11 @@ namespace engine::renderer {
 // **The zones' names, once a file** (R289, `scene::FrameZones`;
 // docs/experiments/frame-waits-on-the-card.md, "17. The zones on every record"). With zones in
 // `stats` (`renderer.frame.zones`) the record carries each as an index into its file's table of
-// names, a start and a length in whole nanoseconds, and lists in `zones_ns.added` the names it is
-// the first of its file to use. `zone_names` is that file's table, kept by whoever writes the file:
-// a flight keeps one (`fly_camera_path`), a window session another. With none, the record keeps a
-// table of its own and lists every name it uses, so it reads alone.
+// names, the gap from the end of the zone before it to its start (`scene::FrameZones` has the rule
+// a reader sums by) and a length, in whole nanoseconds, and lists in `zones_ns.added` the names it
+// is the first of its file to use. `zone_names` is that file's table, kept by whoever writes the
+// file: a flight keeps one (`fly_camera_path`), a window session another. With none, the record
+// keeps a table of its own and lists every name it uses, so it reads alone.
 class ZoneNames;
 scene::FrameRecord frame_record(const FrameStats& stats, u32 repeat, u32 frame, f64 time,
                                 ZoneNames* zone_names = nullptr);

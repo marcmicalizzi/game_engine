@@ -95,11 +95,14 @@
           the one `systemClockNs` is on; on Linux the two are not known to be one clock, and where
           the device has no calibrated timestamps `first_ns` is 0: both are read by the layout.
           The records carry zones only when engine-view ran with `--tunable renderer.frame.zones=true`,
-          which `record` passes; a file without them says so and is read as before. Both forms of
-          the zones are read (R289): FrameGpu version 4's `gpu_frame.zones_ns` (a name index into
-          the file's table, which every record's `added` builds in the records' order, and a start
-          and a length in whole nanoseconds) and version 3's `gpu_frame.zones` (a name, `start_ms`
-          and `ms` each), since the gate pairs a binary against a kept one of the older version.
+          which `record` passes; a file without them says so and is read as before. Every form of
+          the zones is read (R289): FrameGpu version 5's `gpu_frame.zones_ns` (a name index into
+          the file's table, which every record's `added` builds in the records' order, the gap from
+          the end of the zone before it to its start, `gap_ns`, and a length, in whole
+          nanoseconds), version 4's (the same with the start whole, `start_ns`) and version 3's
+          `gpu_frame.zones` (a name, `start_ms` and `ms` each), since the gate pairs a binary
+          against a kept one of an older version. Where a record's times alone are read, the zones
+          are cut from its line before it is parsed, so they cost that read next to nothing.
 
   gate    (T260; docs/ci/gate.md, "The card's occupancy by pass"). The gate's occupancy step: the
           budget file's `occupancy` flights (a budget run's scene and path at a size and settings of
@@ -1078,6 +1081,97 @@ namespace EngineNsys {
       return l.ToArray();
     }
   }
+  // **A frame record's `zones_ns` block, read apart from the record** (R289; docs/experiments/
+  // frame-waits-on-the-card.md, "17. The zones on every record"). A zone is three numbers, and
+  // PowerShell's JSON makes an object of each, so a file with zones cost a reader that wants a
+  // record's times a tenth or more of its read for numbers it dropped. The block is cut from the
+  // line before the line is parsed (`WithoutZones`), and read here, by itself, for the few records
+  // whose zones are dealt.
+  public sealed class FrameZone { public string name; public double start_ms; public double ms; }
+  public sealed class FrameZoneSet { public FrameZone[] Zones; public int Unnamed = -1; public long Dropped; }
+  public static class FrameLine {
+    const string Key = "\"zones_ns\":{";
+    const string NoNames = "{\"added\":[]";
+    // The block's first and last brace; false where the line has none (null, version 3, no GPU
+    // block) or is cut short inside it. A brace inside a zone's name is text and not counted.
+    static bool Block(string line, out int open, out int close) {
+      open = -1; close = -1;
+      int at = line.IndexOf(Key, StringComparison.Ordinal);
+      if (at < 0) return false;
+      int depth = 0; bool text = false;
+      for (int i = at + Key.Length - 1; i < line.Length; i++) {
+        char c = line[i];
+        if (text) { if (c == '\\') i++; else if (c == '"') text = false; }
+        else if (c == '"') text = true;
+        else if (c == '{') depth++;
+        else if (c == '}') { depth--; if (depth == 0) { open = at + Key.Length - 1; close = i; return true; } }
+      }
+      return false;
+    }
+    // The line as the same frame would have written it with no zones: `"zones_ns":null`.
+    public static string WithoutZones(string line) {
+      int open, close;
+      if (!Block(line, out open, out close)) return line;
+      return line.Substring(0, open) + "null" + line.Substring(close + 1);
+    }
+    // The names a line adds to its file's table, in order. The writer adds a name to one file once
+    // (`renderer::ZoneNames`), so a name the table already holds is a second file joined to the
+    // first: that line starts a new table. True when it did (the first table included), so the
+    // caller counts the file's tables.
+    public static bool AddNames(string line, List<string> table) {
+      int at = line.IndexOf(Key, StringComparison.Ordinal);
+      if (at < 0 || string.CompareOrdinal(line, at + Key.Length - 1, NoNames, 0, NoNames.Length) == 0) return false;
+      int open, close;
+      if (!Block(line, out open, out close)) return false;
+      var names = new List<string>();
+      using (var doc = JsonDocument.Parse(line.Substring(open, close - open + 1))) {
+        JsonElement added;
+        if (doc.RootElement.TryGetProperty("added", out added)) { foreach (var n in added.EnumerateArray()) names.Add(n.GetString()); }
+      }
+      if (names.Count == 0) return false;
+      bool fresh = table.Count == 0;
+      foreach (var n in names) { if (table.Contains(n)) { table.Clear(); fresh = true; break; } }
+      table.AddRange(names);
+      return fresh;
+    }
+    // A line's zones by name, each start and length in milliseconds from the record's nanoseconds,
+    // whichever version wrote them: FrameGpu version 5's `gap_ns` (each start the gap from the end of
+    // the zone before it, summed modulo 2^32: schemas/scene.schema, `FrameZones`) or version 4's
+    // `start_ns` (each start whole). An index the table does not hold is a fault: `Unnamed` says
+    // which, and no zone comes back. A block in neither form, or whose lists differ in length, is
+    // not one this reader knows, and it throws rather than read it wrongly.
+    public static FrameZoneSet Zones(string line, List<string> table) {
+      var read = new FrameZoneSet { Zones = new FrameZone[0] };
+      int open, close;
+      if (!Block(line, out open, out close)) return read;
+      using (var doc = JsonDocument.Parse(line.Substring(open, close - open + 1))) {
+        var o = doc.RootElement;
+        JsonElement name, gap, whole, length, dropped;
+        if (o.TryGetProperty("dropped", out dropped)) read.Dropped = dropped.GetInt64();
+        bool gaps = o.TryGetProperty("gap_ns", out gap);
+        bool starts = o.TryGetProperty("start_ns", out whole);
+        if (gaps == starts || !o.TryGetProperty("name", out name) || !o.TryGetProperty("ns", out length))
+          throw new InvalidDataException("a frame record's zones_ns is in neither form this reader knows (name, ns and one of gap_ns and start_ns)");
+        var at = gaps ? gap : whole;
+        int count = name.GetArrayLength();
+        if (at.GetArrayLength() != count || length.GetArrayLength() != count)
+          throw new InvalidDataException("a frame record's zones_ns holds lists of different lengths");
+        var zones = new FrameZone[count];
+        uint end = 0;
+        for (int k = 0; k < count; k++) {
+          int i = name[k].GetInt32();
+          if (i >= table.Count) { read.Zones = new FrameZone[0]; read.Unnamed = i; return read; }
+          uint n = length[k].GetUInt32();
+          uint s = unchecked((uint)at[k].GetInt64());
+          if (gaps) s = unchecked(end + s);
+          end = unchecked(s + n);
+          zones[k] = new FrameZone { name = table[i], start_ms = s / 1e6, ms = n / 1e6 };
+        }
+        read.Zones = zones;
+      }
+      return read;
+    }
+  }
 }
 '@
 }
@@ -1225,41 +1319,14 @@ $script:occ = [ordered]@{ state = 'none'; why = ''; tie = ''; tie_checked = $fal
                           reduction = $script:reduction }
 function Save-Occupancy { if ($ZonesJson) { [IO.File]::WriteAllText($ZonesJson, ($script:occ | ConvertTo-Json -Depth 6), [Text.UTF8Encoding]::new($false)) } }
 function Set-OccWhy([string]$text) { $script:occ.why = $text; return $text }
-# A record's zones in one shape, whichever version wrote them (R289; frame-waits-on-the-card.md
-# §17): FrameGpu version 4's `zones_ns` (each zone a name index into the file's table, `$Table`,
-# which every record's `added` builds in the records' order, and a start and a length in whole
-# nanoseconds) or version 3's `zones` (a name, `start_ms` and `ms` each). Version 3's form is read
-# for a present need, not for compatibility: the kept binaries the gate and the after-merge flights
-# pair against (batch 90's and 91's gated copies) write it. When no kept binary that writes FrameGpu
-# version 3 is still a reference, the `zones` branch below goes (bench.md, "The read by starts").
-# An index the table does not hold is a fault: `$null` comes back, and the caller refuses the read
-# rather than invent a name.
-function Get-RecordZones($g, [Collections.Generic.List[string]]$Table) {
-  if ($null -ne $g.PSObject.Properties['zones_ns'] -and $null -ne $g.zones_ns) {
-    $zn = $g.zones_ns; $nm = @($zn.name); $st = @($zn.start_ns); $ln = @($zn.ns)
-    $out = [Collections.Generic.List[object]]::new()
-    for ($k = 0; $k -lt $nm.Count; $k++) {
-      $i = [int]$nm[$k]
-      if ($i -ge $Table.Count) { $script:unnamedIndex = $i; return $null }
-      $out.Add([pscustomobject]@{ name = $Table[$i]; start_ms = [double]$st[$k] / 1e6; ms = [double]$ln[$k] / 1e6 })
-    }
-    return , $out.ToArray()
-  }
-  if ($null -ne $g.PSObject.Properties['zones'] -and $g.zones) { return , @($g.zones) }
-  return , @()
-}
-# The names a version 4 line adds to its file's table, in order (none for any other line). The
-# writer adds a name to one file once (`renderer::ZoneNames`), so a name the table already holds
-# is a second file joined to the first: that line starts a new table. True when it did (the first
-# table included), so the caller counts the file's tables.
-function Add-ZoneNames([string]$Line, [Collections.Generic.List[string]]$Table) {
-  if (-not $Line.Contains('"zones_ns":{"added":[') -or $Line.Contains('"zones_ns":{"added":[]')) { return $false }
-  $added = @(($Line | ConvertFrom-Json -Depth 8).gpu_frame.zones_ns.added)
-  $fresh = $Table.Count -eq 0
-  foreach ($n in $added) { if ($Table.Contains([string]$n)) { $Table.Clear(); $fresh = $true; break } }
-  foreach ($n in $added) { $Table.Add([string]$n) }
-  return $fresh
-}
+# A record's zones come in one shape, a name, `start_ms` and `ms` each, whichever version wrote them
+# (R289; frame-waits-on-the-card.md §17): `zones_ns` through EngineNsys.FrameLine (FrameGpu version
+# 5's gaps and version 4's whole starts, each zone a name index into the file's table, which every
+# record's `added` builds in the records' order), or version 3's `zones`, whose entries are that
+# shape already. The two older forms are read for a present need, not for compatibility: a kept
+# binary that the gate and the after-merge flights pair against writes what it was built to write.
+# When no kept binary that writes a version is still a reference, its form goes from here (bench.md,
+# "The read by starts").
 function Invoke-ByStarts {
   $framesFile = Join-Path $Out 'frames.jsonl'
   if (-not (Test-Path $framesFile)) { $null = Set-OccWhy 'no frames.jsonl beside the capture: no frame records to deal by'; return }
@@ -1280,24 +1347,26 @@ function Invoke-ByStarts {
   # The records: only the frames whose first mark falls in the capture's window are parsed whole.
   $reFirst = [regex]'"first_ns":(-?\d+)'
   $frames = [Collections.Generic.List[object]]::new(); $withZones = 0; $uncal = 0; $emptyZones = 0; $dropped = 0
-  # The file's table of zone names (version 4, R289): every line's names join it in the lines'
+  # The file's table of zone names (since version 4, R289): every line's names join it in the lines'
   # order, a line outside the window included, so an index read later finds its name.
   $zoneTable = [Collections.Generic.List[string]]::new(); $segments = 0
   $lo = $sessionClockNs + $tLo - 100000000; $hi = $sessionClockNs + $tHi
   foreach ($l in [IO.File]::ReadLines($framesFile)) {
-    if (Add-ZoneNames $l $zoneTable) { $segments++ }
-    if (-not $l.Contains('"zones":[{') -and -not $l.Contains('"zones_ns":{')) { if ($l.Contains('"gpu_frame"')) { $emptyZones++ }; continue }
+    $packed = $l.Contains('"zones_ns":{')
+    if ($packed -and [EngineNsys.FrameLine]::AddNames($l, $zoneTable)) { $segments++ }
+    if (-not $packed -and -not $l.Contains('"zones":[{')) { if ($l.Contains('"gpu_frame"')) { $emptyZones++ }; continue }
     $m = $reFirst.Match($l); $f = if ($m.Success) { [long]$m.Groups[1].Value } else { 0L }
     $withZones++
     if ($f -eq 0) { $uncal++ } elseif ($sessionClockNs -gt 0 -and ($f -lt $lo -or $f -gt $hi)) { continue }
-    $j = $l | ConvertFrom-Json -Depth 8
+    $j = [EngineNsys.FrameLine]::WithoutZones($l) | ConvertFrom-Json -Depth 8
     if ($null -eq $j.PSObject.Properties['frame'] -or -not $j.gpu_frame) { continue }
-    if ($null -ne $j.gpu_frame.PSObject.Properties['zones_ns'] -and $null -ne $j.gpu_frame.zones_ns) { $dropped += [int]$j.gpu_frame.zones_ns.dropped }
-    $zones = Get-RecordZones $j.gpu_frame $zoneTable
-    if ($null -eq $zones) {
+    $zones = @(); $unnamed = -1
+    if ($packed) { $block = [EngineNsys.FrameLine]::Zones($l, $zoneTable); $dropped += $block.Dropped; $unnamed = $block.Unnamed; $zones = $block.Zones }
+    elseif ($null -ne $j.gpu_frame.PSObject.Properties['zones'] -and $j.gpu_frame.zones) { $zones = @($j.gpu_frame.zones) }
+    if ($unnamed -ge 0) {
       $script:occ.segments = $segments
       $which = if ($null -ne $j.PSObject.Properties['repeat']) { "frame $($j.frame) of repeat $($j.repeat)" } else { "frame $($j.frame)" }
-      Set-OccWhy "The read by starts refuses: the record of $which names zone index $script:unnamedIndex, which the file's table does not hold (it holds $($zoneTable.Count) names, of $segments tables so far): the line that named it is missing or the file was cut. No name is guessed; nothing dealt."
+      Set-OccWhy "The read by starts refuses: the record of $which names zone index $unnamed, which the file's table does not hold (it holds $($zoneTable.Count) names, of $segments tables so far): the line that named it is missing or the file was cut. No name is guessed; nothing dealt."
       $script:occ.state = 'refused'; Stop-Phase 'records'; Complete-Reduction
       exit 3
     }
@@ -1587,11 +1656,14 @@ Save-Occupancy
 
 # The engine's frame records of the same flight, the summary line (percentiles, no `frame`) skipped.
 # With accumulation on a record's times are under `reconstructed` (ADR-0064), and read from there.
+# The zones are cut from each line before it is parsed (R289): no figure here is theirs, and what
+# the parser is given is then the line a flight with `renderer.frame.zones` off writes, so every
+# frame of a long flight costs the same to read either way (`gpu-pass-metrics.Tests.ps1 -ReadTime`).
 function Read-FrameRecords([string]$file) {
   $recs = [Collections.Generic.List[object]]::new()
   if (-not (Test-Path $file)) { return , $recs }
   foreach ($l in [IO.File]::ReadLines($file)) {
-    $j = $l | ConvertFrom-Json -Depth 8
+    $j = [EngineNsys.FrameLine]::WithoutZones($l) | ConvertFrom-Json -Depth 8
     if ($null -eq $j.PSObject.Properties['frame']) { continue }
     $g = if ($j.reconstructed -and $j.reconstructed.gpu_ms) { $j.reconstructed.gpu_ms } else { $j.gpu_ms }
     if ($g) { $recs.Add([pscustomobject]@{ gpu = $g; frame = $j.gpu_frame }) }
@@ -1834,7 +1906,7 @@ $framesFile = Join-Path $Out 'frames.jsonl'
 if (Test-Path $framesFile) {
   $fr = 0
   foreach ($l in [IO.File]::ReadLines($framesFile)) {
-    $j = $l | ConvertFrom-Json -Depth 8
+    $j = [EngineNsys.FrameLine]::WithoutZones($l) | ConvertFrom-Json -Depth 8   # as Read-FrameRecords (R289)
     if ($null -eq $j.PSObject.Properties['frame']) { continue }
     $g = if ($j.gpu_ms) { $j.gpu_ms } elseif ($j.reconstructed) { $j.reconstructed.gpu_ms }
     if (-not $g) { continue }; $fr++

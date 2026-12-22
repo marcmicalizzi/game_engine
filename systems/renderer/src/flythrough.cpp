@@ -158,14 +158,19 @@ namespace {
 // into `names`, the file's table, a start and a length in the timer's own whole nanoseconds. A zone
 // whose start or length is past a `u32` (4.29 s), or whose name would be the table's 257th, is left
 // out and counted, and the file's first such zone is logged: never wrapped into a wrong number.
+// Since version 5 a start is the gap from the end of the zone before it in the record, which prints
+// in a few digits where the start took seven or eight; negative for the first zone inside another
+// (R406). The difference is taken modulo 2^32 and so is the reader's sum, so every start a `u32`
+// holds comes back exactly, a gap past an `i32` included.
 scene::FrameZones carry_zones(std::span<const gfx::GpuTimer::Zone> zones, ZoneNames& names) {
   constexpr u64 k_most = std::numeric_limits<u32>::max();
   scene::FrameZones out;
   const u32 count = static_cast<u32>(zones.size());
   out.name.reserve(count);
-  out.start_ns.reserve(count);
+  out.gap_ns.reserve(count);
   out.ns.reserve(count);
   const char* first_dropped = nullptr;
+  u32 end = 0;  // where the zone before this one ended, from the frame's first mark
   for (u32 z = 0; z < count; ++z) {
     const gfx::GpuTimer::Zone& zone = zones[z];
     u8 index = 0;
@@ -177,8 +182,11 @@ scene::FrameZones carry_zones(std::span<const gfx::GpuTimer::Zone> zones, ZoneNa
       continue;
     }
     out.name.push_back(index);
-    out.start_ns.push_back(static_cast<u32>(zone.start_ns));
-    out.ns.push_back(static_cast<u32>(zone.ns));
+    const u32 start = static_cast<u32>(zone.start_ns);
+    const u32 length = static_cast<u32>(zone.ns);
+    out.gap_ns.push_back(static_cast<i32>(start - end));
+    out.ns.push_back(length);
+    end = start + length;
   }
   if (first_dropped != nullptr && names.first_drop()) {
     ENGINE_LOG_WARN(log_renderer, "frame record: a zone left out of the record",
