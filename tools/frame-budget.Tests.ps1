@@ -434,9 +434,11 @@ if ($IsWindows) {
   # The child lives until this case lets it go, never for a count of seconds (T404, 2026-12-22):
   # it used to sleep four, the pin's first call compiles its three imports before it looks for a
   # thread, and a look after the process has gone is not counted, so on a machine running three
-  # suites the case could fail with nothing wrong in the tool. A child whose parent dies reads the
-  # end of its input and ends too. A failing case prints the pin's record, since the one failure
-  # seen printed none and its cause was left a likelihood.
+  # suites the case could fail by the child's short life alone. A child whose parent dies reads the
+  # end of its input and ends too. A failing case prints the pin's record and whether the child was
+  # alive when it was let go, since the one failure seen printed nothing and its cause was not
+  # shown: a thread of the child that ends while the tool chooses one fails the pin as well, and
+  # that one is the tool's (T405).
   $pinChildStart = [System.Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path)
   foreach ($word in '-NoProfile', '-Command', '$null = [Console]::In.ReadLine()') { $pinChildStart.ArgumentList.Add($word) }
   $pinChildStart.UseShellExecute = $false
@@ -446,12 +448,16 @@ if ($IsWindows) {
   $live = Set-FrameThreadPin -Process $child -Cpu 0
   Test-FrameThreadPin -Pin $live -Process $child
   Close-FrameThreadPin $live
+  $pinChildLived = -not $child.HasExited
   $child.StandardInput.Close()
   $pinChildGone = $child.WaitForExit(60000)
+  # A child that did not end holds this test's output open past the test's own end: it is the
+  # case's own process, and the case ends it.
+  if (-not $pinChildGone) { $child.Kill() }
   $livePinned = $live.Applied -and $live.Held -and $live.Looks -eq 1 -and $live.Thread -gt 0
   Test-That 'a live process''s first thread is pinned, and a look finds the mask it was given' { $livePinned }
   if (-not $livePinned) {
-    Write-Host ("       the pin's record: applied {0}, held {1}, looks {2}, thread {3}, why '{4}'" -f $live.Applied, $live.Held, $live.Looks, $live.Thread, $live.Why)
+    Write-Host ("       the pin's record: applied {0}, held {1}, looks {2}, thread {3}, why '{4}'; the child alive when let go: {5}" -f $live.Applied, $live.Held, $live.Looks, $live.Thread, $live.Why, $pinChildLived)
   }
   Test-That 'and the process ends by itself once the case closes its input' { $pinChildGone }
 }
