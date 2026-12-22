@@ -110,9 +110,9 @@ inline double live_total(const LiveFlow& f, bool flume) {
 
 inline constexpr double k_live_noise_grad2 = 0.780230;
 inline constexpr double k_live_noise_wavenumber = 4.0949;
-inline constexpr double k_live_noise_blur = 1.3974;
+inline constexpr double k_live_noise_blur = 2.1277;
 inline constexpr double k_live_detail_steepest = 0.12;
-inline constexpr double k_live_standing_share = 0.53;
+inline constexpr double k_live_standing_share = 0.47;
 inline constexpr double k_live_standing_speed = 0.95;
 inline constexpr double k_live_standing_tension = 7.2931276e-5;
 

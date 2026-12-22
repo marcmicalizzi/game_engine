@@ -26,8 +26,12 @@ static const float k_live_noise_grad2 = 0.780230;
 // Its root mean square wavenumber, radians a cell: that over the value's mean square,
 // 4 int W^2 int x^2 W^2 = 0.046531. A wavelength of 1.53 cells.
 static const float k_live_noise_wavenumber = 4.0949;
-// What a pixel as wide as a cell would blur of that variance to second order: wavenumber^2 / 12.
-static const float k_live_noise_blur = 1.3974;
+// What a pixel as wide as a cell would blur of the **slope's** variance, to second order: a twelfth
+// of the slope's own mean square wavenumber, its gradient's mean square over it, 19.9210 / 0.780230
+// = 25.533 (the height's is 4.0949^2 = 16.768 and would leave the lobe short). With V = xW:
+// 4 (int V''^2 int W^2 + 2 int V'^2 int W'^2 + int V^2 int W''^2)
+// = 4 (8.571429 x 0.391775 + 2 x 0.389610 x 1.428571 + 0.029693 x 17.142857).
+static const float k_live_noise_blur = 2.1277;
 
 // ---- how much is drawn: the engine's own choices, of no source -----------------------------------
 // Under this variance (a rms slope of 0.0003) nothing is drawn, and all of it at twice it: by
@@ -43,13 +47,14 @@ static const float k_live_detail_whole_m = 0.020;
 static const float k_live_detail_steepest = k_channel_wave_steepness;
 
 // ---- the standing part ---------------------------------------------------------------------------
-// Its share of the variance: 0.84 of the flume's surface stands (81 and 87 % by the two spectra of
-// Dolcetti and Krynkin 2017), and 0.63 of that has its crests within 30 degrees of square to the
-// flow, which is what a crest pattern can be drawn as; the rest shimmers and is drawn as carried.
-// SOURCE-OWED: 0.63 is worked out from that paper's directional spread as the row's research notes
-// give it, not read again here.
-static const float k_live_standing_share = 0.53;
-// The wave stands on 0.95 of the surface's speed (the same authors' fit).
+// Its share of the **slope's** variance: 0.75 of it is at the stationary wave's wavenumber by the
+// spectrum of Dolcetti and Krynkin 2017 (0.68 and 0.81 for its two exponents; their 81 and 87 % are
+// the height's), and 0.63 of that has its crests within 30 degrees of square to the flow by their
+// spread (docs/experiments/live-water-surface-grounding.md, "What R274 draws of it"). Drawing those
+// as standing and the rest as carried, and the 30 degrees, are the engine's own.
+static const float k_live_standing_share = 0.47;
+// The wave stands on 0.95 of the surface's speed: this project's arithmetic, the speed at which the
+// relation below gives the flume runs' own wavenumbers (0.91 to 0.97 by run, mean 0.946).
 static const float k_live_standing_speed = 0.95;
 // Water's surface tension over its density, m^3/s^2 (the baked channel's).
 static const float k_live_standing_tension = k_channel_tension;
@@ -74,7 +79,9 @@ static const float k_live_phase_cell_m = 12.0;
 // The share of a pattern's variance a pixel `footprint` metres wide can hold, its cells `cell`
 // metres: 0 at two pixels a cell and under, whole at four but for what the pixel's own width
 // averages away. Rises with the cell throughout, so nothing pops as the eye moves. 1 where there is
-// no pixel.
+// no pixel. **It counts the cells at rest**: a current that shears packs the carried ones closer,
+// by about 1 + 0.58 of the shear (1/s) half way through a cycle, and past some 3.4 /s they can fall
+// under the pixel at full strength (water.md says what to look for).
 float water_live_detail_kept(float cell, float footprint) {
   if (!(footprint > 0.0)) return 1.0;
   const float r = cell / footprint;
@@ -86,7 +93,9 @@ float water_live_detail_kept(float cell, float footprint) {
 // `depth` metres: the gravity wave whose phase speed is U = 0.95 of it, (g + T k^2) tanh(k h) =
 // U^2 k. In deep water that is a quadratic, whose gravity root is k = g / u2 with u2 below; the
 // depth then asks x coth(x) = y with x = k h and y = g h / u2, and x = sqrt(y^2 - e^(1 - y)) is its
-// inverse within 0.5 % (exact at both ends; the reference's case holds 0.6 % against Newton's).
+// inverse within 0.5 % (exact at both ends). The tension is the deep wave's, too much in thin
+// water: the crests come out short by 1.6 % at 4 cm, 7 at 2 cm and 18 at 1 cm, where the film's
+// ramp draws a third of them. A fixed count of operations: no loop.
 float water_live_standing_k(float surface, float depth) {
   const float u = k_live_standing_speed * surface;
   const float square = u * u;

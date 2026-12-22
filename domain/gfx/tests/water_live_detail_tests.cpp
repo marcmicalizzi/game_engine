@@ -45,33 +45,47 @@ double off_by(double value, double wanted) { return std::abs(value / wanted - 1.
 
 }  // namespace
 
-// The two numbers every variance below is counted by: the mean square of the noise's gradient,
-// 0.780230 a cell squared, and its root mean square wavenumber, 4.0949 radians a cell, both worked
-// out by hand beside the shader's constants. Averaged here over 128 by 128 cells, 36 points each,
-// whose own scatter is about 1 %; and the gradient is the value's derivative.
+// The three numbers every variance below is counted by: the mean square of the noise's gradient,
+// 0.780230 a cell squared, its root mean square wavenumber, 4.0949 radians a cell, and a twelfth of
+// the gradient's own mean square wavenumber, 2.1277, which is what a pixel blurs of a slope; all
+// worked out by hand beside the shader's constants. Averaged here over 128 by 128 cells, 36 points
+// each, whose own scatter is about 1 % (the third over every fifth point each way, which still
+// falls on all 36 places of a cell); and the gradient is the value's derivative.
 TEST_CASE("water reference: the flow detail's noise is as steep and as long as its budget says") {
   constexpr int k_cells = 128;
   constexpr int k_points = 6;
   double steep = 0.0;
   double steep_x = 0.0;
   double high = 0.0;
+  double bent = 0.0;        // the slope's own gradient, squared
+  double bent_steep = 0.0;  // the slope squared at the same points
   for (int j = 0; j < k_cells * k_points; ++j) {
     for (int i = 0; i < k_cells * k_points; ++i) {
-      const wref::ChannelNoise n =
-          wref::channel_noise((i + 0.5) / k_points - 40.0, (j + 0.5) / k_points - 70.0, 628u);
+      const double px = (i + 0.5) / k_points - 40.0;
+      const double pz = (j + 0.5) / k_points - 70.0;
+      const wref::ChannelNoise n = wref::channel_noise(px, pz, 628u);
       steep += square(n.slope);
       steep_x += n.slope.x * n.slope.x;
       high += n.value * n.value;
+      if (i % 5 != 0 || j % 5 != 0) continue;
+      constexpr double k_apart = 1.0e-4;
+      const wref::Slope2 along_x = wref::channel_noise(px + k_apart, pz, 628u).slope -
+                                   wref::channel_noise(px - k_apart, pz, 628u).slope;
+      const wref::Slope2 along_z = wref::channel_noise(px, pz + k_apart, 628u).slope -
+                                   wref::channel_noise(px, pz - k_apart, 628u).slope;
+      bent += (square(along_x) + square(along_z)) / (4.0 * k_apart * k_apart);
+      bent_steep += square(n.slope);
     }
   }
   const double count = static_cast<double>(k_cells * k_points) * (k_cells * k_points);
   const double wavenumber = std::sqrt(steep / high);
   MESSAGE("mean square gradient " << steep / count << ", wavenumber " << wavenumber
-                                  << " a cell, along x " << steep_x / steep << " of it");
+                                  << " a cell, along x " << steep_x / steep
+                                  << " of it; a pixel's blur " << bent / bent_steep / 12.0);
   CHECK(off_by(steep / count, wref::k_live_noise_grad2) < 0.04);
   CHECK(off_by(wavenumber, wref::k_live_noise_wavenumber) < 0.04);
-  CHECK(off_by(wref::k_live_noise_blur,
-               wref::k_live_noise_wavenumber * wref::k_live_noise_wavenumber / 12.0) < 1.0e-3);
+  // The height's own figure, 4.0949^2 / 12 = 1.397, is a third under it.
+  CHECK(off_by(bent / bent_steep / 12.0, wref::k_live_noise_blur) < 0.06);
   CHECK(off_by(steep_x / steep, 0.5) < 0.06);
   constexpr double h = 1.0e-5;
   for (const double x : {-3.7, 0.31, 12.62}) {
@@ -229,7 +243,11 @@ TEST_CASE("water reference: the flow detail fades in with the pixel and never st
   CHECK(wref::live_detail_kept(0.25, -1.0) == 1.0);
   CHECK(wref::live_detail_kept(1.0, 0.5) == 0.0);
   CHECK(wref::live_detail_kept(1.0, 3.0) == 0.0);
-  CHECK(wref::live_detail_kept(8.0, 1.0) > 0.97);
+  CHECK(wref::live_detail_kept(8.0, 1.0) > 0.96);  // 1 - 2.1277 / 64 = 0.967
+  // At 4K and 60 degrees from 1.9 m up, a pixel 200 m away is 11 m long: no octave of a 0.25 m
+  // grid is drawn there, nor a crest pattern whose cells are under 22 m.
+  for (const double cell : {0.0625, 0.125, 0.25, 16.0})
+    CHECK(wref::live_detail_kept(cell, 11.0) == 0.0);
   double last = 0.0;
   double step = 0.0;
   double fell = 0.0;
@@ -245,10 +263,13 @@ TEST_CASE("water reference: the flow detail fades in with the pixel and never st
 }
 
 // **The standing wavelength is the dispersion relation's.** The closed form against the relation
-// solved: without surface tension within 0.6 % over every depth the wave can stand on, with it
-// within 1 % from 0.28 m/s and 4 cm up; and against the wavenumbers the flume's authors give for
-// their twelve runs with waves (Dolcetti and others 2016, Table II, in their form for a sheared
-// current, which this is not) within 10 %.
+// solved: without surface tension within 0.6 % over every depth the wave can stand on; with it,
+// from 0.28 m/s, within 1 % from 7 cm up, 2 % at 4 cm and 8 % at 2 cm (0.5, 1.6 and 7.0 when the
+// bounds were set, solved apart from this code): in the shallows the deep wave's tension is too
+// much.
+// And against the wavenumbers the flume's authors give for their twelve runs with waves (Dolcetti
+// and others 2016, Table II, in their form for a sheared current, which this is not) within 10 %:
+// the 0.95 was worked from those same runs, so that holds the spread about it and not its middle.
 TEST_CASE("water reference: the standing crests' wavelength is the stationary wave's") {
   double worst = 0.0;
   for (double y = 1.0 / 0.9; y < 12.0; y += 0.01) {
@@ -263,9 +284,16 @@ TEST_CASE("water reference: the standing crests' wavelength is the stationary wa
   MESSAGE("the closed form is off the gravity wave's relation by " << 100.0 * worst << " %");
   CHECK(worst < 0.006);
 
-  double worst_tension = 0.0;
+  struct Depth {
+    double metres;
+    double allowed;
+  };
+  constexpr Depth k_depths[] = {{0.02, 0.08}, {0.04, 0.02}, {0.07, 0.01}, {0.1, 0.01},
+                                {0.3, 0.01},  {1.0, 0.01},  {3.0, 0.01}};
   u32 solved = 0;
-  for (const double depth : {0.04, 0.07, 0.1, 0.3, 1.0, 3.0}) {
+  for (const Depth& at : k_depths) {
+    const double depth = at.metres;
+    double worst_tension = 0.0;
     for (u32 i = 28; i <= 300; ++i) {
       const double surface = 0.01 * i;
       const double u = 0.95 * surface;
@@ -282,10 +310,11 @@ TEST_CASE("water reference: the standing crests' wavelength is the stationary wa
           std::max(worst_tension, std::abs(wref::live_standing_k(surface, depth) / hi - 1.0));
       ++solved;
     }
+    MESSAGE("with surface tension over " << depth << " m by " << 100.0 * worst_tension << " %");
+    CHECK(worst_tension > 0.0);
+    CHECK(worst_tension < at.allowed);
   }
-  MESSAGE("with surface tension by " << 100.0 * worst_tension << " % over " << solved << " flows");
   CHECK(solved > 500);
-  CHECK(worst_tension < 0.01);
 
   struct Run {
     double depth_mm;
@@ -358,7 +387,17 @@ TEST_CASE("water reference: crests stand only on a current fast enough and turn 
   CHECK(slow.standing.z == 0.0);
   const wref::LiveDetail run =
       wref::live_detail(flow_of(0.47, 0.0, 0.1), 0.25, 0.4, 0.9, 0.3, 0.0, true);
-  CHECK(off_by(run.drawn_standing, 0.53 * run.drawn) < 1.0e-9);
+  CHECK(off_by(run.drawn_standing, wref::k_live_standing_share * run.drawn) < 1.0e-9);
+  // The share, from the flume's authors' model (the grounding page, "What R274 draws of it"): the
+  // slope's variance at the stationary wavenumber, the mean over the two exponents, times what a
+  // Poisson spread of 0.698 holds within 30 degrees of the flow.
+  const double k_pi = 2.0 * std::acos(0.0);
+  constexpr double k_spread = 0.698;
+  constexpr double k_ratio = (1.0 + k_spread) / (1.0 - k_spread);
+  const double both_ways = (k_ratio + 1.0 / k_ratio) / (2.0 * k_pi);  // 0.923
+  const double at_k0 = 0.5 * (1.0 / (1.0 + both_ways / 2.0) + 1.0 / (1.0 + both_ways / 4.0));
+  const double within = std::atan(k_ratio * std::tan(k_pi / 12.0)) * 2.0 / k_pi;
+  CHECK(off_by(at_k0 * within, wref::k_live_standing_share) < 0.01);
 
   const wref::Slope2 d{0.6, -0.8};
   const wref::LiveFronts tranquil = wref::live_fronts(d, 0.7);
