@@ -37,6 +37,7 @@
 #include <core/containers/vector.h>
 #include <core/math/math.h>
 #include <core/time/time.h>
+#include <domain/physics/buoyancy.h>
 #include <domain/physics/constraints.h>
 #include <domain/physics/soft_body.h>
 #include <domain/physics/types.h>
@@ -332,6 +333,18 @@ class World {
   bool body_angular_velocity(BodyId body, Vec3& out) const;
   bool set_body_velocities(BodyId body, Vec3 linear, Vec3 angular);
   bool add_impulse(BodyId body, Vec3 impulse);
+  // The same at a point of the world: off the centre of mass it turns the body as well.
+  bool add_impulse(BodyId body, Vec3 impulse, WorldPos point);
+  // **The water's push on a body for the step about to be taken** (buoyancy.h; physics.md,
+  // "Floating"): lift, drag towards the water's velocity, and the damping that stills it. Called
+  // once before each `step(dt_seconds)`, for the body's velocity holds the lift from the call until
+  // that step takes gravity off it. `submerged` is the share of the volume under water, 0 to 1. A
+  // sleeping body is measured and left asleep: `activate_body` it when the water changes.
+  // `Unsupported` for a body that is not dynamic and for a shape the backend does not measure
+  // exactly (a capsule, a mesh, a heightfield, a compound holding one); a call that does not return
+  // `Ok` has moved nothing.
+  Status apply_buoyancy(BodyId body, std::span<const WaterPiece> water,
+                        const BuoyancySettings& settings, f32 dt_seconds, f32& submerged);
   // Sets the velocity that reaches `target` in one step of `dt_seconds`, which is how a
   // kinematic body pushes dynamic ones instead of teleporting through them.
   bool move_kinematic(BodyId body, const BodyTransform& target, f32 dt_seconds);

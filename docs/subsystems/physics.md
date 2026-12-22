@@ -82,7 +82,8 @@ creation and `read_soft_body_vertices` (relative to an origin the caller names),
 `stats`. `domain/physics/character.h`
 ([The character](#the-character)): `Ground`/`ground_name`, `CharacterConfig`, `CharacterInput`,
 `CharacterState`, `hash_character_state`, and `CharacterBody` — `create`, `step`, `teleport`,
-`state`, `feet`, `eye`, `hash`.
+`state`, `feet`, `eye`, `hash`. `domain/physics/buoyancy.h` ([Floating](#floating)): `WaterPiece`,
+`BuoyancySettings`.
 
 **Depends on.** `base`, `containers`, `math`, `hash` (the character's state chain), `time`,
 `jobs`, `log`.
@@ -856,6 +857,23 @@ constraints stand for at small strain, for any cell shape.
   incompressible block pressed onto a floor exactly its own size bulged over the floor's edge and
   never settled (0.7 m/s after 25 s); on a floor 20 mm wider it settled in 216 steps.
 
+## Floating
+
+Roadmap S157; written 2026-12-22, not compiled or run. **`apply_buoyancy`, once before each `step`**
+(`buoyancy.h`), gives a body one step of the water's push and says what share of it is under. The
+caller names the water, a surface plane and a velocity: this module knows no water.
+
+- **The volume is the backend's**, exact for a sphere, a box, a convex hull and a compound of them.
+  **A log is a hull**: the backend measures a capsule by its box, so one is refused.
+- **A long body takes several pieces**, hulls cut along it, each on its own plane and current.
+- **The impulses are ours**: the backend's drag never starts a body at rest, and its lift ignores
+  the surface's slope.
+- **A bob dies at 0.084 of critical**, a floating sphere's
+  ([Kramer et al. 2021](https://www.mdpi.com/1996-1073/14/2/269)). With no added mass it takes 0.63 s
+  and not the measured 0.76. Rocking's damping is a choice, and so is a drag of 1, between
+  [a cube's 0.8 and a long box's 2.1](https://www.engineeringtoolbox.com/drag-coefficient-d_627.html).
+- **A sleeping body is measured, not woken**: the caller wakes it when the water changes.
+
 ## The character
 
 `CharacterBody` (`character.h`, `src/character.cpp`) is plan 05 §5.11's "character controllers via
@@ -1073,6 +1091,10 @@ flags say and its overruns are the budget arithmetic; and a strain limit that is
 above 1 is refused. The divergence itself is measured where it happened — the E19 press grid, in
 `msvc-release` — rather than in a unit test, because a test that waits for a NaN is a test tuned
 to one machine's rounding.
+
+Floating adds `tests/buoyancy_tests.cpp`: the waterline, the bob, a square timber corner up at half the
+water's density and flat at 0.93 ([Anderson et al. 2022](https://arxiv.org/abs/2204.08991)), the
+current's speed, pieces against the whole, and one pinned state.
 
 The character adds eight, in `tests/character_tests.cpp`, none of which needs a device: a config
 that describes no capsule is refused (a radius over half the height, an eye over the crown, a
