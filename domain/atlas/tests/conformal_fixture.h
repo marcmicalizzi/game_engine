@@ -149,7 +149,7 @@ inline SharedVertex shared_pair() {
 }
 
 // The same between two patches that touch at a corner: 8 x 8 quads, then 24 x 24. The second is
-// the larger, so a pool given the two begins with it, before the first has moved the vertex.
+// the larger, so jobs would queue it ahead of the piece it has to follow, for a worker to take.
 inline SharedVertex shared_patches() {
   constexpr u32 k_small = 8;
   constexpr u32 k_large = 24;

@@ -105,9 +105,12 @@ TEST_CASE("atlas: the pieces' solves are the same bytes on any number of threads
 // Two pieces that hold one UV vertex: the later is solved from where the earlier put the vertex and
 // has the last word on it, so there is one right order and no solving them at once. The expected
 // UVs come from two calls, each given one piece's triangles, so they rest neither on what one call
-// carries from a piece to the next nor on a pool. Whole outputs are compared, and in the larger
-// fixture the piece that comes second is the one a pool would begin with: solved at once, it would
-// read the vertex before it moved, whichever thread won.
+// carries from a piece to the next nor on a pool. Whole outputs are compared. Were these pieces
+// jobs, the waiting thread would take the last one queued first. Of the two triangles, equal in
+// size, that is the second piece: the wrong order, or, with a worker on the first, one of them
+// reading the index the other has just given the vertex. The two patches are queued the larger
+// first, so the waiting thread begins with the first piece, as it should, and the bytes differ
+// only if a worker takes the second meanwhile: likely, and not certain.
 TEST_CASE("atlas: pieces that share a vertex are solved in their order on any number of threads") {
   const fixture::SharedVertex fixtures[2] = {fixture::shared_pair(), fixture::shared_patches()};
   for (const fixture::SharedVertex& shared : fixtures) {
