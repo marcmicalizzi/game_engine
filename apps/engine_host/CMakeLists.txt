@@ -31,6 +31,13 @@ foreach(_cap audio ecs animation audio_system kinematics npc scripting store tis
     list(APPEND _host_defs ENGINE_HOST_${_cap_upper}=1)
   endif()
 endforeach()
+# A manifest's derived steps for `content.build` (roadmap T84): engine-content's own file, compiled
+# here too as engine-editor compiles engine-view's camera, so the audio step has one definition. Its
+# macro is the file's, not this app's: both targets define it where the configuration has audio.
+set(_host_derived_steps ${CMAKE_SOURCE_DIR}/apps/engine_content/derived_steps.cpp)
+if(TARGET engine::audio)
+  list(APPEND _host_defs ENGINE_DERIVED_STEPS_AUDIO=1)
+endif()
 # The scene generators this configuration has (ADR-0046; docs/subsystems/scene_gen.md, "Which
 # generators a host carries"): the build's one list, every module tagged GENERATOR, linked for their
 # registrars alone, which is what makes `render.load` read a scene whose terrain names the dunes or
@@ -41,7 +48,7 @@ endforeach()
 engine_host_generators(engine_host _host_deps)
 engine_app(NAME engine_host OUTPUT engine-host
   SOURCES main.cpp render_methods.cpp ops_methods.cpp store_query.cpp profile_methods.cpp
-          console.cpp listen.cpp
+          console.cpp listen.cpp ${_host_derived_steps}
   DEPS ${_host_deps}
   E2E_TESTS tests/transport_tests.cpp)
 if(_host_defs)

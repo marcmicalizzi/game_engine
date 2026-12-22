@@ -50,7 +50,8 @@ endif()
 # The audio capability's derived step, the `.clip` (docs/subsystems/audio.md, "Built clips"), the
 # same way: `build` of a WAV, FLAC or MP3, a manifest's "clips" and `info` of a `.clip` exist when
 # this configuration has audio. content_build holds the step's table, not the capability, so it is
-# this app that links audio and hands the step over (clip_commands.cpp).
+# this app that links audio and hands the step over (derived_steps.cpp, which engine-host compiles
+# too, under the same ENGINE_DERIVED_STEPS_AUDIO).
 # The npc generator's command; its test runs either way, and without the capability checks the
 # refusal.
 list(APPEND _content_tests tests/npc_tests.cpp)
@@ -149,7 +150,7 @@ engine_host_generators(engine_content _content_deps)
 
 engine_app(NAME engine_content OUTPUT engine-content
   SOURCES main.cpp tissue_commands.cpp ruins_commands.cpp city_commands.cpp limit_dump.cpp
-          normal_cases.cpp clip_commands.cpp terrain_commands.cpp tileset_commands.cpp masks_check_commands.cpp npc_commands.cpp
+          normal_cases.cpp clip_commands.cpp derived_steps.cpp terrain_commands.cpp tileset_commands.cpp masks_check_commands.cpp npc_commands.cpp
           flora_commands.cpp rocks_commands.cpp channels_commands.cpp cover_commands.cpp soil_commands.cpp morphs.cpp
           landform_commands.cpp matgen_commands.cpp routes_commands.cpp caves_commands.cpp
           bridges_commands.cpp ground_commands.cpp falls_commands.cpp static_kit_commands.cpp
@@ -203,7 +204,8 @@ if(TARGET engine::city)
   endif()
 endif()
 if(TARGET engine::audio)
-  target_compile_definitions(engine_engine_content PRIVATE ENGINE_CONTENT_AUDIO=1)
+  target_compile_definitions(engine_engine_content PRIVATE ENGINE_CONTENT_AUDIO=1
+                             ENGINE_DERIVED_STEPS_AUDIO=1)
   if(TARGET engine_engine_content_tests)
     target_compile_definitions(engine_engine_content_tests PRIVATE ENGINE_CONTENT_AUDIO=1)
     # The clip test reads a built `.clip` back, and builds one itself to compare.

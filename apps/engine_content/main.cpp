@@ -714,6 +714,8 @@ int build_all(const BuildAllCommandOptions& options) {
                      &categories)) {
     return failed(message);
   }
+  // An array for a step this build does not have (clips, without audio) is said, not passed over.
+  log_warnings(options.manifest, content::unbuilt_step_arrays(options.manifest));
   for (ManifestEntry& entry : entries)
     content_build::attach_repository_pack(entry.source, platform::executable_directory(),
                                           entry.options);

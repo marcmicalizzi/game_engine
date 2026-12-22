@@ -3,6 +3,7 @@
 // engine.run_tests.
 #include "ops_methods.h"
 
+#include "../engine_content/derived_steps.h"
 #include "host_state.h"
 
 #include <core/json/json.h>
@@ -1150,6 +1151,62 @@ void fill_output(const content_build::MeshTask& task, bool want_stats,
   }
 }
 
+// One derived output as the client sees it. Its error is a sentence the step or the reader wrote
+// about a native path, so it is shown by the roots' names, as `source` is (T174).
+void fill_derived(const protocol::Context& ctx, const content_build::DerivedTask& task,
+                  protocol::ContentBuildDerived& out) {
+  out.step = task.step->name;
+  out.source = protocol::portable_path(ctx, task.entry->source);
+  out.path = task.path;
+  out.cached = task.entry->output.empty();
+  out.source_hash = task.source_hash;
+  out.build_key = task.build_key;
+  out.bytes = task.bytes;
+  switch (task.state) {
+    case content_build::TaskState::Built:
+      out.status = "built";
+      out.build_ms = task.build_ms;
+      out.report = task.report;
+      break;
+    case content_build::TaskState::Skipped: out.status = "skipped"; break;
+    case content_build::TaskState::Failed:
+      out.status = "failed";
+      out.rule = task.error.rule;
+      out.error = protocol::shown_message(task.error.message,
+                                          std::span<const protocol::ShownPath>{}, ctx.roots);
+      break;
+  }
+}
+
+// **The one door for a manifest's entries**, a mesh's and a derived step's alike (T84): the client
+// wrote both paths, so the source is admitted as a read and a named output as a write, from the
+// manifest's directory, and `source` and `output` become the admitted native paths. False with
+// `error` for a path the roots refuse, or an entry with no output in a call that asked for no
+// cache. Every entry of every array passes here before anything is made or built.
+bool admit_manifest_entry(protocol::Context& ctx, const protocol::ContentBuildParams& params,
+                          std::string_view manifest_dir, std::string& source, std::string& output,
+                          protocol::RpcError& error) {
+  if (output.empty() && !params.cache) {
+    error = invalid("manifest '" + params.manifest + "' entry '" + source +
+                    "' has no \"output\" and cache was not asked for");
+    return false;
+  }
+  io::Admitted from;
+  if (!protocol::admit_client_path(ctx, "manifest.source", source, manifest_dir, io::Access::read,
+                                   from, error)) {
+    return false;
+  }
+  source = from.native;
+  if (output.empty()) return true;
+  io::Admitted to;
+  if (!protocol::admit_client_path(ctx, "manifest.output", output, manifest_dir, io::Access::write,
+                                   to, error)) {
+    return false;
+  }
+  output = to.native;
+  return true;
+}
+
 bool content_build_method(protocol::Context& ctx, const protocol::ContentBuildParams& params,
                           protocol::ContentBuildResult& out, protocol::RpcError& error) {
   const i64 start_ns = time::monotonic_ns();
@@ -1181,6 +1238,9 @@ bool content_build_method(protocol::Context& ctx, const protocol::ContentBuildPa
   // directory (the survey's row 17) — and a manifest's entries the same, from its directory.
   const std::string base = protocol::client_base(ctx, {});
   Vector<content_build::ManifestEntry> entries;
+  // The derived steps this build has (a manifest's clips, with audio), and each one's entries.
+  const std::span<const content_build::DerivedStep* const> steps = content::derived_steps();
+  Vector<Vector<content_build::DerivedEntry>> derived_entries(static_cast<u32>(steps.size()));
   if (!params.manifest.empty()) {
     io::Admitted manifest;
     if (!protocol::admit_client_path(ctx, "manifest", params.manifest, base, io::Access::read,
@@ -1192,33 +1252,44 @@ bool content_build_method(protocol::Context& ctx, const protocol::ContentBuildPa
       return false;
     }
     std::string message;
+    // A manifest of a step's entries alone has no meshes, and is read as `build-all` reads one.
+    Vector<const char*> step_arrays;
+    for (const content_build::DerivedStep* step : steps)
+      step_arrays.push_back(step->manifest_array);
     // No categories table (C62): a manifest naming a categories file is refused here, because
     // that path would be read without the roots' admission every other path of the call takes.
-    if (!content_build::read_manifest(manifest.native, options, entries, message)) {
+    if (!content_build::read_manifest(
+            manifest.native, options, entries, message,
+            std::span<const char* const>(step_arrays.data(), step_arrays.size()))) {
       error = invalid(std::move(message));
       return false;
     }
     const std::string manifest_dir(io::parent_path(manifest.native));
     for (content_build::ManifestEntry& entry : entries) {
-      if (entry.output.empty() && !params.cache) {
-        error = invalid("manifest '" + params.manifest + "' entry '" + entry.source +
-                        "' has no \"output\" and cache was not asked for");
+      if (!admit_manifest_entry(ctx, params, manifest_dir, entry.source, entry.output, error))
+        return false;
+    }
+    for (u32 s = 0; s < steps.size(); ++s) {
+      if (!content_build::read_derived_entries(manifest.native, *steps[s], derived_entries[s],
+                                               message)) {
+        error = invalid(
+            protocol::shown_message(std::move(message), manifest.native, params.manifest));
         return false;
       }
-      io::Admitted source;
-      if (!protocol::admit_client_path(ctx, "manifest.source", entry.source, manifest_dir,
-                                       io::Access::read, source, error)) {
-        return false;
-      }
-      entry.source = source.native;
-      if (!entry.output.empty()) {
-        io::Admitted output;
-        if (!protocol::admit_client_path(ctx, "manifest.output", entry.output, manifest_dir,
-                                         io::Access::write, output, error)) {
+      for (content_build::DerivedEntry& entry : derived_entries[s]) {
+        if (!admit_manifest_entry(ctx, params, manifest_dir, entry.source, entry.output, error))
           return false;
-        }
-        entry.output = output.native;
       }
+    }
+    // An array for a step this build does not have is said in the answer, as `build-all` says it
+    // on stderr: the meshes are built and the client is told what was not.
+    for (content_build::Diagnostic& w : content::unbuilt_step_arrays(manifest.native)) {
+      ENGINE_LOG_WARN(log_ops, "a manifest's entries are not built", log::field("rule", w.rule),
+                      log::field("detail", w.message));
+      protocol::Diagnostic d;
+      d.path = w.rule;
+      d.message = std::move(w.message);
+      out.warnings.push_back(std::move(d));
     }
   } else {
     content_build::ManifestEntry entry;
@@ -1240,12 +1311,19 @@ bool content_build_method(protocol::Context& ctx, const protocol::ContentBuildPa
   }
   // An admitted output's directory is made, as a capture's is: a document's `out/` exists only once
   // something is written under it. The message names no host path.
+  const auto make_output_directory = [&error](const std::string& file) {
+    if (file.empty()) return true;
+    const io::Status made = io::make_directories(io::parent_path(file));
+    if (made == io::Status::Ok) return true;
+    error = io_error(std::string("cannot make an output's directory: ") + io::status_name(made));
+    return false;
+  };
   for (const content_build::ManifestEntry& entry : entries) {
-    if (entry.output.empty()) continue;
-    const io::Status made = io::make_directories(io::parent_path(entry.output));
-    if (made != io::Status::Ok) {
-      error = io_error(std::string("cannot make an output's directory: ") + io::status_name(made));
-      return false;
+    if (!make_output_directory(entry.output)) return false;
+  }
+  for (const Vector<content_build::DerivedEntry>& list : derived_entries) {
+    for (const content_build::DerivedEntry& entry : list) {
+      if (!make_output_directory(entry.output)) return false;
     }
   }
   // A generated mesh's parts fall back to the repository's material pack, as `engine-content build`
@@ -1261,6 +1339,11 @@ bool content_build_method(protocol::Context& ctx, const protocol::ContentBuildPa
   bool to_cache = false;
   for (const content_build::ManifestEntry& entry : entries)
     to_cache = to_cache || entry.output.empty();
+  bool derived_to_cache = false;  // a step's task makes its own directory under the root
+  for (const Vector<content_build::DerivedEntry>& list : derived_entries) {
+    for (const content_build::DerivedEntry& entry : list)
+      derived_to_cache = derived_to_cache || entry.output.empty();
+  }
   std::string ddc;
   if (!params.ddc.empty()) {
     // A client-named cache is a place the host writes: under a writable root, as any output.
@@ -1271,7 +1354,7 @@ bool content_build_method(protocol::Context& ctx, const protocol::ContentBuildPa
     }
     ddc = named.native;
   }
-  if (to_cache && ddc.empty()) {
+  if ((to_cache || derived_to_cache) && ddc.empty()) {
     // The host's own derived-data root, as a session's load takes it.
     ddc = protocol::derived_data_root(ctx, nullptr);
     if (ddc.empty()) {
@@ -1302,6 +1385,18 @@ bool content_build_method(protocol::Context& ctx, const protocol::ContentBuildPa
     task.force = params.force;
     tasks.push_back(std::move(task));
   }
+  // In the manifest's order, which is the order they are answered in: each job writes its own task.
+  Vector<content_build::DerivedTask> derived;
+  for (u32 s = 0; s < steps.size(); ++s) {
+    for (const content_build::DerivedEntry& entry : derived_entries[s]) {
+      content_build::DerivedTask task;
+      task.step = steps[s];
+      task.entry = &entry;
+      task.ddc = &ddc;
+      task.force = params.force;
+      derived.push_back(std::move(task));
+    }
+  }
   Vector<content_build::TextureResult> texture_results;
   {
     jobs::JobSystem pool(content_build::job_config(params.jobs));
@@ -1314,6 +1409,9 @@ bool content_build_method(protocol::Context& ctx, const protocol::ContentBuildPa
       content_build::run_mesh_tasks(std::span<content_build::MeshTask>(tasks.data(), tasks.size()),
                                     pool);
     }
+    // The derived outputs after the meshes, as in `build-all`: nothing a mesh builds needs one.
+    content_build::run_derived_tasks(
+        std::span<content_build::DerivedTask>(derived.data(), derived.size()), pool);
     // The texture step once every container is settled, as `build-all` runs it: in manifest order
     // and then image order, a texture two meshes share built once, and a mesh that was skipped
     // still has its textures checked, from its container.
@@ -1362,7 +1460,24 @@ bool content_build_method(protocol::Context& ctx, const protocol::ContentBuildPa
     }
     out.outputs.push_back(std::move(output));
   }
+  for (const content_build::DerivedTask& task : derived) {
+    protocol::ContentBuildDerived output;
+    fill_derived(ctx, task, output);
+    switch (task.state) {
+      case content_build::TaskState::Built: ++out.derived_built; break;
+      case content_build::TaskState::Skipped: ++out.derived_skipped; break;
+      case content_build::TaskState::Failed:
+        ++out.derived_failed;
+        ENGINE_LOG_WARN(log_ops, "derived output not built", log::field("step", output.step),
+                        log::field("source", output.source), log::field("rule", output.rule),
+                        log::field("detail", output.error));
+        break;
+    }
+    out.derived.push_back(std::move(output));
+  }
+  u32 texture_failures = 0;  // the state engine-content's exit code counts, and no other
   for (const content_build::TextureResult& r : texture_results) {
+    if (r.state == content_build::TextureState::Failed) ++texture_failures;
     if (r.state == content_build::TextureState::Built ||
         r.state == content_build::TextureState::Skipped ||
         r.state == content_build::TextureState::Shared) {
@@ -1373,6 +1488,7 @@ bool content_build_method(protocol::Context& ctx, const protocol::ContentBuildPa
                     log::field("detail", r.error));
   }
   out.textures = content_build::textures_json(texture_results, ~u32{0}, textures, false);
+  out.ok = out.failed == 0 && out.derived_failed == 0 && texture_failures == 0;
   // The derived-data root as a root's name and a path under it (the host's `ddc`, or the
   // client's own admitted one), never the host's directory.
   out.ddc = protocol::portable_path(ctx, ddc);
@@ -2907,8 +3023,9 @@ void add_ops_methods(protocol::Dispatcher& d) {
                          &content_build_method>(
       "content.build",
       "Build one glTF or GLB file, or a manifest of them, into .clusters containers in the host's "
-      "process: engine-content build and build-all, with the derived-data cache, the job pool, "
-      "the identity skip, and each output's content-build metrics."));
+      "process, with the manifest's sound clips into .clip files: engine-content build and "
+      "build-all, with the derived-data cache, the job pool, the identity skip, and each output's "
+      "content-build metrics. ok is false when anything failed."));
   d.add(protocol::read_only(protocol::method<protocol::SessionEventsParams,
                                              protocol::SessionEventsResult, &session_events>(
       "session.events",
