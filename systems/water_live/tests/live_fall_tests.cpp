@@ -407,10 +407,8 @@ TEST_CASE("water_live: fall ends: a lip over two tiles counts each cell once") {
   // reach is uniform across the flow, so the two tiles' lips are the one tile's halves. The bound:
   // the two rigs' sub-steps may differ in length where a tile's ghosts are faster, and the lip's
   // sum then by the step's own error, which the settled flow makes small: a thousandth.
-  // Both start from the one tile's settled flow and run one second. The reach's other end is a flux
-  // edge, whose discharge a tile's grid still spreads over its halo's end cell too (water-tiles.md,
-  // "What one kind a side gets wrong"), so the cut reach is fed 6 parts in 7 and would settle to
-  // that; the news of it, at u + c = 2.8 m/s over 8 m, is 5 m from the lip when the case ends.
+  // Both start from the one tile's settled flow and run one second. That a reach cut like this one
+  // is fed whole and settles by itself to the uncut flow is W378's case (tiles_tests.cpp).
   Ends moved = settled();
   moved.upper.grid.origin.z = 58 * 0.25;
   moved.lower.grid.origin.z = 58 * 0.25;

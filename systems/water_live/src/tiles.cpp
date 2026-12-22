@@ -123,8 +123,6 @@ bool TiledArea::create(const DomainDesc& desc, const TileRanges& ranges, std::st
   pending_.reserve(2u * count);
   account_ = {};
   pages_made_ = 0;
-  for (bool& lip : lip_)
-    lip = false;
   feet_ = false;
   landing_ = false;
   landed_before_ = false;
@@ -135,12 +133,6 @@ bool TiledArea::create(const DomainDesc& desc, const TileRanges& ranges, std::st
 }
 
 // ---- a fall's two ends (W255) -------------------------------------------------------------------
-
-void TiledArea::expect_lip(u32 side) {
-  lip_[side] = true;
-  for (Tile& t : tiles_)
-    t.dirty = true;
-}
 
 void TiledArea::accept_feet() {
   if (feet_) return;
@@ -400,9 +392,9 @@ void TiledArea::retire(u32 tile, bool settled) {
   }
 }
 
-// W305: a kind per border cell (a run-length list a side) replaces the one kind a side here, and
-// nowhere else. The one kind today covers a halo side's two end cells too, which are the awake
-// neighbour's (docs/experiments/water-tiles.md, "Seams").
+// One kind a side, over the tile's own cells of it; make_grid puts a wall at a halo's end cells
+// (W378). A kind per border cell (the lists W280 and W305 gave the step) would replace the one kind
+// here, and nowhere else (docs/experiments/water-tiles.md, "Seams").
 TileEdges TiledArea::tile_edges(u32 tile) const {
   TileEdges out;
   const TileRect r = rect(tile);
@@ -484,20 +476,23 @@ void TiledArea::make_grid(u32 tile) {
   c.ny = r.ny + hs + hn;
   c.cell_m = static_cast<f64>(desc_.grid.cell_m);
   c.edges = t.edges.edges;
-  // A lip's side (W255) is listed: its own cells keep the edge's kind and a halo's end cells are
-  // walls, so what the side let out is what this tile's cells let out and no crossing is counted
-  // by two tiles. Those cells' own update is thrown away, so no cell of the tile sees the wall.
-  water_state::EdgeRun lip_runs[4][3];
+  // A side's kind is its own cells' alone (W378). Where the side runs on over a halo's end cell,
+  // that cell is the awake neighbour's, stepped there under that tile's own edge, and here it is a
+  // wall: a flux edge's discharge is then shared over the cells that keep it, and no crossing is
+  // counted by two tiles. No cell of this tile sees the wall: its faces read the halo's cells as
+  // they stood before the sub-step, and the halo's own update is thrown away.
+  water_state::EdgeRun listed[4][3];
   for (u32 side = 0; side < 4; ++side) {
-    if (!lip_[side] || !t.edges.area_edge[side]) continue;
+    const water_state::Edge kind = side_kind(t.edges.edges, side);
     const bool x_side = side == k_edge_west || side == k_edge_east;
     const u32 low = x_side ? hs : hw;
     const u32 high = x_side ? hn : he;
+    if (kind == water_state::Edge::closed || low + high == 0) continue;
     u32 runs = 0;
-    if (low != 0) lip_runs[side][runs++] = {water_state::Edge::closed, low};
-    lip_runs[side][runs++] = {side_kind(t.edges.edges, side), side_length(r, side)};
-    if (high != 0) lip_runs[side][runs++] = {water_state::Edge::closed, high};
-    c.edge_runs[side] = std::span<const water_state::EdgeRun>(lip_runs[side], runs);
+    if (low != 0) listed[side][runs++] = {water_state::Edge::closed, low};
+    listed[side][runs++] = {kind, side_length(r, side)};
+    if (high != 0) listed[side][runs++] = {water_state::Edge::closed, high};
+    c.edge_runs[side] = std::span<const water_state::EdgeRun>(listed[side], runs);
   }
   t.grid = std::make_unique<water_state::Solver>(c);
   const u32 n = c.nx * c.ny;
@@ -627,9 +622,7 @@ f64 TiledArea::substep(f64 max_dt) {
     account_.roundoff_m3 += l.roundoff_m3;
     for (u32 e = 0; e < 4; ++e) {
       if (t.edges.halo[e]) continue;
-      // A side's sum covers every cell of the grid along it, a halo's end cells too: where one
-      // stands at an edge that is not a wall, its crossing is counted by both tiles (the page,
-      // "Seams", has the size; W305's list puts a wall there).
+      // A side's sum is its own cells': a halo's end cells are walls there (make_grid).
       const f64 out = l.edge_out_m3[e];
       if (t.edges.area_edge[e]) {
         account_.edge_out_m3 += out;

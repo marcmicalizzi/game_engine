@@ -93,7 +93,6 @@ bool LiveFall::create(const LiveFallDesc& desc, std::string* error) {
         if (pool.depth_m[y * pool.grid.nx + x] >= k_settle_floor_m) foot_wet_m2_ += area;
   }
   deep_foot_ = foot_depth_m_ >= water_state::plunge_pool_depth_m(desc.drop_m, critical_depth);
-  desc.upper->expect_lip(desc.side);
   desc.lower->accept_feet();
   account_ = {};
   landed_m3_ = 0.0;
