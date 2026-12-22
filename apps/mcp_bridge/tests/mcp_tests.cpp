@@ -1237,6 +1237,44 @@ TEST_CASE("mcp: query pages through a filter and says where to go on") {
   CHECK(is_error(mcp.tool("query", "{" + s + ",\"filter\":{\"colour\":1}}")));
 }
 
+// diff (protocol.md, "What a diff says in words").
+TEST_CASE("mcp: diff says what changed in words, the same on every page of commands") {
+  const test::TempDir tmp("mcp_bridge_diff_words");
+  Mcp mcp(tmp.file("ws"));
+  REQUIRE(mcp.ok);
+  mcp.initialize();
+  const JsonValue opened =
+      ok(mcp.tool("open_session", "{\"path\":\"" + tmp.file("world") + "\",\"create\":true}"));
+  const std::string s = "\"session\":\"" + str(opened, "session") + "\"";
+  // The new layer is the edit layer, so the two objects are its own and the base holds none.
+  ok(mcp.tool("add_layer", "{" + s + ",\"name\":\"quest\"}"));
+  for (const char* id : {k_b, k_c}) {
+    ok(mcp.tool("create_object", "{" + s + ",\"id\":\"" + id + "\",\"type\":\"" + k_type + "\"," +
+                                     attribution("one of two") + "}"));
+  }
+  const std::string layers = s + ",\"from_layer\":\"base\",\"to_layer\":\"quest\",\"limit\":1";
+  const std::string words =
+      "From base to quest, layer against layer: 2 " + std::string(k_type) + " added.\n";
+  const JsonValue first = mcp.tool("diff", "{" + layers + "}");
+  const JsonValue data = ok(first);
+  CHECK(at(data, "commands").size() == 1);
+  CHECK(num(data, "total") == 2);
+  CHECK(text_of(first).find(words + "Commands 1-1 of 2; more: pass cursor \"1\".") == 0);
+  const JsonValue& groups = at(at(data, "summary"), "groups");
+  REQUIRE(groups.size() == 1);
+  CHECK(str(groups[0], "kind") == "added");
+  CHECK(num(groups[0], "count") == 2);
+  const JsonValue second = mcp.tool("diff", "{" + layers + ",\"cursor\":\"1\"}");
+  CHECK(at(ok(second), "commands").size() == 1);
+  CHECK(text_of(second).find(words + "Commands 2-2 of 2.") == 0);
+  CHECK(at(ok(second), "summary") == at(data, "summary"));
+  // Nothing to turn into anything: the words alone.
+  const JsonValue same =
+      mcp.tool("diff", "{" + s + ",\"from_layer\":\"quest\",\"to_layer\":\"quest\"}");
+  CHECK(at(ok(same), "commands").size() == 0);
+  CHECK(text_of(same).find("nothing changed") != std::string::npos);
+}
+
 TEST_CASE("mcp: a mutation with no rationale is refused, with what to add") {
   const test::TempDir tmp("mcp_bridge_rationale");
   Mcp mcp(tmp.file("ws"));

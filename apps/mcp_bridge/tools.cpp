@@ -922,20 +922,52 @@ bool schema_diff(Bridge& b, JsonValue& s, std::string& e) {
   return true;
 }
 
+// How many lines of the host's summary the tool's first line carries; the rest are in the data.
+constexpr u32 k_diff_lines = 8;
+
+// The first lines of a text, joined into one, and how many more there are.
+std::string first_lines(std::string_view text, u32 most) {
+  std::string joined;
+  u32 lines = 0;
+  while (!text.empty()) {
+    const usize end = text.find('\n');
+    if (lines < most) {
+      if (lines > 0) joined += "; ";
+      joined += text.substr(0, end);
+    }
+    ++lines;
+    if (end == std::string_view::npos) break;
+    text.remove_prefix(end + 1);
+  }
+  if (lines > most) joined += "; and " + std::to_string(lines - most) + " more in data.summary";
+  return joined;
+}
+
 void run_diff(Bridge& b, const JsonValue& args, ToolOutcome& out) {
   Page page;
   if (!read_page(args, k_list_default, k_list_max, page, out)) return;
   JsonValue r;
   if (!b.call("doc.diff", without(args, {"cursor", "limit"}), r, out)) return;
   const JsonValue all = r.find("commands") != nullptr ? *r.find("commands") : JsonValue::array();
+  const JsonValue* said = r.find("summary");
+  JsonValue summary = said != nullptr && said->is_object() ? *said : JsonValue::object();
+  // The first line is the host's words and the same on every page; what the page holds is said on
+  // a line of its own.
+  out.summary = "From " + text_of(args, "from_layer") + " to " + text_of(args, "to_layer") +
+                ", layer against layer: " + first_lines(text_of(summary, "text"), k_diff_lines) +
+                ".";
+  // The words are made from the groups and the changes, which are here whole.
+  summary.as_object().erase(std::string_view("text"));
   out.data = JsonValue::object();
+  out.data.set("summary", std::move(summary));
   page_array(all, page, "commands", out.data);
   const u64 total = all.size();
-  out.summary = total == 0
-                    ? "The two layers say the same thing: no commands."
-                    : std::to_string(total) + " command(s) turn " + text_of(args, "from_layer") +
-                          " into " + text_of(args, "to_layer") + "; showing " +
-                          range_text(page.offset, out.data.find("commands")->size(), total) + ".";
+  if (total == 0) return;
+  out.summary += "\nCommands " +
+                 range_text(page.offset, out.data.find("commands")->size(), total) +
+                 (out.data.contains("next_cursor")
+                      ? "; more: pass cursor \"" + text_of(out.data, "next_cursor") + "\"."
+                      : std::string("."));
 }
 
 bool schema_merge(Bridge& b, JsonValue& s, std::string& e) {
@@ -3035,7 +3067,9 @@ constexpr ToolDef k_tools[] = {
      "doc.journal", true, false, true, &schema_journal, &run_journal},
     {"diff", "Diff two layers",
      "The commands that would turn one layer into another: what the second says that the first "
-     "does not. A page at a time.",
+     "does not, layer against layer and not as composed. The answer opens with what they change in "
+     "words, records counted by kind of change, type and tile, with the first changed values in "
+     "data.summary; the commands follow a page at a time.",
      "doc.diff", true, false, true, &schema_diff, &run_diff},
     {"merge_layers", "Merge layers",
      "Three-way structural merge, per object and per property: the changes ours and theirs each "
