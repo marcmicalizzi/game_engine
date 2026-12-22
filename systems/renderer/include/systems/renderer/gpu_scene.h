@@ -2291,10 +2291,10 @@ class GpuScene {
   // upload of a held texture names and whose `destroy_image` frees one it could not place.
   gfx::ImageChunks* texture_bound_chunks() noexcept;
   void destroy_held_image(gfx::ImageChunks* chunks, gfx::ImageResource& image) noexcept;
-  // W167: under a ceiling alone (no bound) a held texture is offered to the meshes tiles hand,
-  // at its current pair: `texture_bound_slot` is that pair's slot (~0u for one it does not hold
-  // or with the bound on, where a tile's mesh brings its own whole), and an admitted mesh's
-  // records that name a held pair are kept with the texture's own, so a swap rewrites them too.
+  u64 texture_bound_ring_bytes() const noexcept;  // W169: the least staging ring its swaps need
+  // W167: under a ceiling alone (no bound) a held texture is offered to the meshes tiles hand, at
+  // its current pair's slot (~0u: not held, or the bound on, where a tile's mesh brings its own),
+  // and an admitted mesh's records that name a held pair are kept with it: a swap rewrites them.
   u32 texture_bound_slot(u64 key) const noexcept;
   void texture_bound_admitted(u32 first_material, std::span<const gfx::ResolveMaterial> made);
   void texture_bound_retired(u32 first_material, u32 count) noexcept;

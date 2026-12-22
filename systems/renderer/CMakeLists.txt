@@ -112,6 +112,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/tile_layout_tests.cpp tests/node_layout_tests.cpp tests/alpha_mask_tests.cpp
                     # R207: the micromaps' stored bake's key and bytes on the CPU; no device.
                     tests/micromap_cache_tests.cpp
+                    # W169: what a frame may use under a texture ceiling, as arithmetic; no device.
+                    tests/texture_bound_reserve_tests.cpp
                     tests/sun_arc_tests.cpp
                     # The sun's masks by region and by distance (R139).
                     tests/sun_region_tests.cpp

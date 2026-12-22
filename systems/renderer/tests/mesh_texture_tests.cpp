@@ -316,6 +316,17 @@ RenderSettings plain() {
 
 const u32 k_in_order[k_tiles] = {0, 1, 2, 3};
 
+// A tunable set for one scope, back to its default after.
+struct Scope {
+  tunables::Tunable* tunable;
+  Scope(const char* name, const char* value) : tunable(tunables::find(name)) {
+    REQUIRE(tunable != nullptr);
+    std::string error;
+    REQUIRE_MESSAGE(tunable->set_from_text(value, &error), error);
+  }
+  ~Scope() { tunable->reset(); }
+};
+
 }  // namespace
 
 TEST_CASE("mesh textures: a textured tile mesh is the scene read whole, in any order") {
@@ -1043,15 +1054,6 @@ TEST_CASE("mesh textures: under a texture ceiling a tile mesh shares the load's 
                   whole.error);
   CapturedFrame w;
   REQUIRE_MESSAGE(whole.shoot(w), whole.error);
-  struct Scope {
-    tunables::Tunable* tunable;
-    Scope(const char* name, const char* value) : tunable(tunables::find(name)) {
-      REQUIRE(tunable != nullptr);
-      std::string error;
-      REQUIRE_MESSAGE(tunable->set_from_text(value, &error), error);
-    }
-    ~Scope() { tunable->reset(); }
-  };
   const Scope cap("renderer.textures.ceiling_mib", "0.001");
   const Scope hold("renderer.textures.hold_s", "0.25");
   // The fixture's maps are small: a floor of 4 texels holds them by level, so the trim has levels
@@ -1094,6 +1096,77 @@ TEST_CASE("mesh textures: under a texture ceiling a tile mesh shares the load's 
                    << " ids over " << d.rock_pixels << " rock pixels");
   CHECK(trimmed >= 1);
   CHECK(bound.promotions >= 1);
+  CHECK(d.depth == 0);
+  CHECK(d.ids == 0);
+  CHECK(d.color == 0);
+}
+
+// **A swap in the frame that also copies a tile's block of records writes into the block** (W167's
+// L12, W169; texture.md, "Stage 3: the bytes go back to the device", item 5). The case above, with
+// tile 2's rock retired and admitted again into another slot before every frame, so that every
+// frame with a swap has a block of records pending that names both held textures: the swap finds
+// the record's staged bytes by the record (`MaterialCopy::staged`) and adds no second copy into the
+// block. A record the block's own bytes won for would name a pair that has gone, and draw the
+// residency's placeholder; the last frame is the scene read whole.
+TEST_CASE("mesh textures: a held texture swapped in the frame a tile's mesh arrives keeps both") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  const u32 look = test::k_tile_rock_textured;
+  test::TempDir tmp{"engine_renderer_mesh_textures_swap"};
+  Rig whole;
+  REQUIRE_MESSAGE(whole.build(gpu.device, describe(tmp, true, look, look), plain(), false, look),
+                  whole.error);
+  CapturedFrame w;
+  REQUIRE_MESSAGE(whole.shoot(w), whole.error);
+  const Scope cap("renderer.textures.ceiling_mib", "0.001");
+  const Scope hold("renderer.textures.hold_s", "0.25");
+  const Scope floor("renderer.textures.floor", "4");
+  Rig held;
+  REQUIRE_MESSAGE(held.build(gpu.device, describe(tmp, false, look, look), plain(), true, look),
+                  held.error);
+  REQUIRE(held.scene.texture_bound_active());
+  REQUIRE(held.scene.texture_bound_use().managed == 2);
+  for (u32 t = 0; t < k_tiles; ++t)
+    REQUIRE_MESSAGE(held.admit(t, t), held.error);
+  REQUIRE_MESSAGE(held.hand_over(k_in_order), held.error);
+  // Tile 2's rock out of its slot and into the other of 2 and 4, both before the next frame.
+  const u32 without[3] = {0, 1, 3};
+  const auto again = [&] {
+    const u32 from = held.slot_of_tile[2];
+    REQUIRE_MESSAGE(held.hand_over(without), held.error);
+    REQUIRE_MESSAGE(
+        held.renderer.retire_mesh(held.scene.mesh_room().first_mesh + from, &held.error),
+        held.error);
+    REQUIRE_MESSAGE(held.admit(2, from == 2 ? 4 : 2), held.error);
+    REQUIRE_MESSAGE(held.hand_over(k_in_order), held.error);
+  };
+  for (u32 f = 0; f < 60; ++f) {  // looking away, past the hold: the trim's swaps
+    again();
+    FrameDesc frame;
+    frame.camera.position = WorldPos{-9.0, 13.0, 17.0};
+    frame.camera.target = WorldPos{-19.0, 25.0, 33.0};
+    CaptureChannels channels;
+    channels.color = true;
+    CapturedFrame scratch;
+    REQUIRE_MESSAGE(held.renderer.capture(frame, channels, scratch, &held.error), held.error);
+  }
+  const u64 trimmed = held.scene.texture_bound_use().demotions;
+  CapturedFrame last;
+  for (u32 f = 0; f < 90; ++f) {  // and back: the promotions'
+    again();
+    REQUIRE_MESSAGE(held.shoot(last), held.error);
+  }
+  const TextureBoundUse& bound = held.scene.texture_bound_use();
+  const Difference d = compare(w, whole, last, held);
+  MESSAGE("after " << bound.demotions << " demotions and " << bound.promotions
+                   << " promotions, each beside an arrival: " << d.depth << " depths, " << d.color
+                   << " colours, " << d.ids << " ids over " << d.rock_pixels << " rock pixels");
+  CHECK(trimmed >= 1);
+  CHECK(bound.promotions >= 1);
+  CHECK(d.rock_pixels > 3000);
   CHECK(d.depth == 0);
   CHECK(d.ids == 0);
   CHECK(d.color == 0);

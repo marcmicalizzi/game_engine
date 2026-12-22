@@ -5,6 +5,8 @@
 // that sample each one, the material records that name each one, the images leaving, and the one
 // thread that reads a promotion's levels off the frame. gpu_scene_texture_bound.cpp is its code.
 
+#include "texture_bound_reserve.h"
+
 #include <core/base/types.h>
 #include <core/containers/hash_map.h>
 #include <core/containers/vector.h>
@@ -33,6 +35,7 @@ struct TextureBoundState {
     u32 width = 0;     // the whole chain's level 0
     u32 height = 0;
     u32 levels = 0;
+    u64 chain_bytes = 0;  // the whole chain's and its variance's: the most a swap of it stages
     gfx::Format format = gfx::Format::Undefined;
     bool variance = false;  // a normal map with its variance chain at the pair's second slot
     u32 floor_top = 0;      // the levels from here down are always resident (the floor)
@@ -69,6 +72,12 @@ struct TextureBoundState {
   struct MaterialCopy {
     u32 index = 0;  // in the scene's material table
     gfx::ResolveMaterial record;
+    // W169: the staged bytes the copy pending this frame reads the record from, a swap's own or an
+    // admitted mesh's block of records', and the recorded frame (`frames`) that copy is made in. A
+    // second swap of the frame writes there, since two copies into the same bytes in one pass are
+    // not ordered: the pending copy is found by the record it writes, never by a walk of them all.
+    u8* staged = nullptr;
+    u64 staged_frame = 0;
   };
   struct Leaving {
     gfx::ImageResource image;
@@ -153,7 +162,9 @@ struct TextureBoundState {
   u64 budget = 0;           // `renderer.textures.device_budget_mib` in bytes, 0: none named
   f64 budget_at = -1.0e30;  // the clock when the ceiling was last worked out from it
 
-  // The reader: one thread, a queue in and a list out.
+  // The reader: one thread, a queue in and a list out, started by the load; the three lists are
+  // reserved to `reads.bound`, which the frame asks no read past (W169).
+  TextureReads reads;
   std::thread worker;
   std::mutex mutex;
   std::condition_variable wake;

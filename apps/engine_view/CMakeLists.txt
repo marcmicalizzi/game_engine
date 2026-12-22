@@ -303,6 +303,14 @@ if(TARGET engine_engine_view_tests)
     set_tests_properties(engine_view.frame_transfer PROPERTIES
       LABELS "unit;e2e;engine_view;frame_loop;desktop" TIMEOUT ${ENGINE_TEST_WORK_TIMEOUT_S})
     engine_test_waits_for_gpu(engine_view.frame_transfer)
+    # The same loop under a texture ceiling (W169): a test of its own, since `.frame_loop`'s flights
+    # fill its budget. Registered here because the file's cases are compiled only with the dunes.
+    add_test(NAME engine_view.frame_loop_ceiling
+      COMMAND engine_engine_view_tests --duration=true --no-skip
+              "--test-case=ceiling frame loop*")
+    set_tests_properties(engine_view.frame_loop_ceiling PROPERTIES
+      LABELS "unit;e2e;engine_view;frame_loop;desktop" TIMEOUT ${ENGINE_TEST_WORK_TIMEOUT_S})
+    engine_test_waits_for_gpu(engine_view.frame_loop_ceiling)
   endif()
   if(TARGET engine::cover)
     target_compile_definitions(engine_engine_view_tests PRIVATE ENGINE_VIEW_TESTS_COVER=1)

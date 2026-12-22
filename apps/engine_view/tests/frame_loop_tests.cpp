@@ -28,11 +28,13 @@
 // (apps/engine_view/CMakeLists.txt): the three flights take about 220 s in `msvc-debug` and 60 s in
 // `msvc-release`, which inside `engine_view` would double its run and bring it near its timeout. So
 // they are marked `doctest::skip()`, which the `engine_view` run honours, and
-// `engine_view.frame_loop` runs the same executable with `--no-skip` and these cases alone.
+// `engine_view.frame_loop` runs the same executable with `--no-skip` and these cases alone. The
+// flight under a texture ceiling at the end is a second such test (W169).
 #include "view_process.h"
 
 #include <core/json/json.h>
 #include <foundation/image/decode.h>
+#include <foundation/image/png.h>
 #include <foundation/io/vfs.h>
 
 #include <doctest/doctest.h>
@@ -41,8 +43,10 @@
 
 #include <cstring>
 #include <filesystem>
+#include <span>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using namespace engine;
@@ -1028,5 +1032,141 @@ TEST_CASE("frame loop: a walk over a sward on the world's tiles allocates only a
 }
 #endif  // ENGINE_VIEW_TESTS_FLORA
 #endif  // ENGINE_VIEW_WORLD
+
+namespace {
+
+constexpr u32 k_wall_panels = 6;
+constexpr u32 k_wall_image = 512;       // a whole chain is 349,552 bytes
+constexpr f32 k_wall_spacing_m = 8.0f;  // from 3.9 m the frame is 6.8 m wide: one panel at a time
+
+// A row of panels 2 m a side facing +z, `k_wall_spacing_m` apart along +x, each with a map of its
+// own (their colours differ, so no two share a content key) whose corner an eighth across it wears:
+// a panel's 47 pixels then read its 64 texels at level 0. Written as glTF into `tmp`, with a scene
+// of it and a path that walks past every panel and back.
+void write_panels(const test::TempDir& tmp) {
+  std::string bin;
+  const auto put = [&bin](const auto& v) {
+    char bytes[sizeof(v)];
+    std::memcpy(bytes, &v, sizeof(v));
+    bin.append(bytes, sizeof(v));
+  };
+  const f32 positions[12] = {-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0};
+  const f32 normals[12] = {0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1};
+  const f32 m = 0.125f;
+  const f32 uvs[8] = {0, m, m, m, m, 0, 0, 0};
+  const u16 indices[6] = {0, 1, 2, 0, 2, 3};
+  for (const f32 v : positions)
+    put(v);
+  for (const f32 v : normals)
+    put(v);
+  for (const f32 v : uvs)
+    put(v);
+  for (const u16 v : indices)
+    put(v);
+  REQUIRE(io::write_file(tmp.file("panels.bin"), bin) == io::Status::Ok);
+  std::string roots, nodes, meshes, materials, textures, images;
+  for (u32 i = 0; i < k_wall_panels; ++i) {
+    const std::string at = std::to_string(i);
+    const std::string sep = i == 0 ? "" : ",";
+    roots += sep + at;
+    nodes += sep + R"({"mesh":)" + at + R"(,"translation":[)" +
+             std::to_string(k_wall_spacing_m * static_cast<f32>(i)) + ",0,0]}";
+    meshes += sep +
+              R"({"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},)"
+              R"("indices":3,"material":)" +
+              at + "}]}";
+    materials += sep + R"({"pbrMetallicRoughness":{"baseColorTexture":{"index":)" + at +
+                 R"(},"metallicFactor":0,"roughnessFactor":1},"doubleSided":true})";
+    textures += sep + R"({"source":)" + at + "}";
+    images += sep + R"({"uri":"panel)" + at + R"(.png"})";
+    Vector<u8> rgba(k_wall_image * k_wall_image * 4);
+    for (u32 y = 0; y < k_wall_image; ++y) {
+      for (u32 x = 0; x < k_wall_image; ++x) {
+        u8* p = &rgba[(y * k_wall_image + x) * 4];
+        p[0] = static_cast<u8>(x / 2);
+        p[1] = static_cast<u8>(y / 2);
+        p[2] = static_cast<u8>(40 * i);
+        p[3] = 255;
+      }
+    }
+    Vector<u8> png;
+    REQUIRE(image::encode_png(k_wall_image, k_wall_image, 4,
+                              std::span<const u8>(rgba.data(), rgba.size()), png));
+    const std::string_view bytes(reinterpret_cast<const char*>(png.data()), png.size());
+    REQUIRE(io::write_file(tmp.file("panel" + at + ".png"), bytes) == io::Status::Ok);
+  }
+  const std::string gltf =
+      R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[)" + roots + R"(]}],"nodes":[)" +
+      nodes + R"(],"meshes":[)" + meshes + R"(],"materials":[)" + materials + R"(],"textures":[)" +
+      textures + R"(],"images":[)" + images +
+      R"(],"accessors":[)"
+      R"({"bufferView":0,"componentType":5126,"count":4,"type":"VEC3",)"
+      R"("min":[-1,-1,0],"max":[1,1,0]},)"
+      R"({"bufferView":1,"componentType":5126,"count":4,"type":"VEC3"},)"
+      R"({"bufferView":2,"componentType":5126,"count":4,"type":"VEC2"},)"
+      R"({"bufferView":3,"componentType":5123,"count":6,"type":"SCALAR"}],)"
+      R"("bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":48},)"
+      R"({"buffer":0,"byteOffset":48,"byteLength":48},)"
+      R"({"buffer":0,"byteOffset":96,"byteLength":32},)"
+      R"({"buffer":0,"byteOffset":128,"byteLength":12}],)"
+      R"("buffers":[{"uri":"panels.bin","byteLength":140}]})";
+  REQUIRE(io::write_file(tmp.file("panels.gltf"), gltf) == io::Status::Ok);
+  REQUIRE(io::write_file(tmp.file("panels.json"),
+                         R"({"format":"engine.scene.v1","name":"frame-loop-ceiling",)"
+                         R"("meshes":[{"path":"panels.gltf"}],)"
+                         R"("instances":[{"mesh":0,"translation":[0,0,0]}]})") == io::Status::Ok);
+  const std::string last = std::to_string(k_wall_spacing_m * static_cast<f32>(k_wall_panels - 1));
+  const std::string walk =
+      R"({"format":"engine.camera-path.v1","name":"past-the-panels","fps":30,)"
+      R"("keys":[{"time":0,"position":[0,0,3.9],"target":[0,0,0]},)"
+      R"({"time":2,"position":[)" +
+      last + R"(,0,3.9],"target":[)" + last +
+      R"(,0,0]},{"time":4,"position":[0,0,3.9],"target":[0,0,0]}]})";
+  REQUIRE(io::write_file(tmp.file("walk.json"), walk) == io::Status::Ok);
+}
+
+}  // namespace
+
+// **Under a texture ceiling the frame loop allocates nothing either** (roadmap W169; texture.md,
+// "Stage 3: the bytes go back to the device", item 7). Six panels, each with a 512-texel map of its
+// own, walked past and back under a 10 KiB ceiling with a hold of 0.05 s (three frames of the
+// residency's clock): a panel out of view is trimmed to its floor and one that comes back is
+// promoted, all along both flights, into chunks of 1 MiB. The first flight is the warm-up, as in
+// the cases above; the second holds the rule with no exception: no engine allocation and no device
+// buffer on the frame's thread, in the frames that trim, promote and move included. The premise is
+// the flights' own account: textures did go and come back.
+//
+// **A CTest test of its own**, `engine_view.frame_loop_ceiling`, beside `engine_view.frame_loop`,
+// whose budget its cases fill: so its name does not begin with "frame loop", which is that test's
+// filter. It needs nothing fetched and no generator.
+TEST_CASE("ceiling frame loop: textures trimmed and promoted allocate nothing in a second flight" *
+          doctest::skip()) {
+  const test::TempDir tmp("engine_view_frame_loop_ceiling");
+  write_panels(tmp);
+  const Flown flown = fly(
+      tmp, "panels under a ceiling", tmp.file("panels.json"), tmp.file("walk.json"),
+      {"--tunable", "renderer.textures.ceiling_mib=0.01", "--tunable",
+       "renderer.textures.hold_s=0.05", "--tunable", "renderer.textures.chunk_mib=1"});
+  if (!flown.ran) return;
+  const JsonValue* textures = flown.summary.find("textures");
+  REQUIRE_MESSAGE(textures != nullptr, "the summary has no textures block");
+  const u64 held = number(*textures, "bound_textures");
+  if (held == 0) {
+    MESSAGE("no texture is held by level here (no block compression on this device); skipped");
+    return;
+  }
+  const u64 demotions = number(*textures, "residency_demotions");
+  const u64 promotions = number(*textures, "bound_promotions");
+  MESSAGE("over both flights " << demotions << " demotions and " << promotions << " promotions of "
+                               << held << " textures");
+  CHECK(held == k_wall_panels);
+  // Each panel leaves the view and comes back on the way back, in each flight: once at the least.
+  CHECK(demotions != ~u64{0});
+  CHECK(demotions >= k_wall_panels);
+  CHECK(promotions != ~u64{0});
+  CHECK(promotions >= k_wall_panels);
+  CHECK_MESSAGE(flown.allocations == 0, flown.first << '\n' << flown.allocation_sites);
+  CHECK(flown.buffers == 0);
+}
 
 #endif  // ENGINE_VIEW_TESTS_DUNES

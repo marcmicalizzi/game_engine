@@ -256,7 +256,8 @@ by them, and one that cannot be written never fails a run.
   the filter's small test count does not imply a small build.
 - A module's tests are the test named after it, its bench's smoke run (`bench.<module>`), and a part
   of its tests registered as a test of its own, `<module>.<part>`: `engine_view.frame_loop`, whose
-  flights would double the module's, and `.frame_transfer`.
+  flights would double the module's, `.frame_transfer`, and `.frame_loop_ceiling` (W169), which
+  would lengthen the first.
 - **It builds only what those tests need** (since 2026-10-20, roadmap T68): each affected module's
   library, test executable and bench, the apps among them, every app when the tools' own tests run
   (they start them; [local Linux](local-linux.md#build--affected)), and **what each selected
