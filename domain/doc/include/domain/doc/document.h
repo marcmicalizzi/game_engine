@@ -89,6 +89,11 @@ class Layer {
   bool partitioned() const noexcept { return partition_.tile_size > 0; }
   void set_partition(LayerPartition partition) { partition_ = std::move(partition); }
 
+  // True while a document holds this layer with some of its tiles not opened (`UnloadedTiles`), and
+  // of every copy taken then: a record missing here is not a record that does not exist, so
+  // `merge_layers` refuses such a layer. No part of equality, as the partition is not.
+  bool partly_loaded() const noexcept { return partly_loaded_; }
+
   // Canonical file form: records in id order. A tile file is this, restricted to the records
   // of one tile, so a partitioned layer's files carry the same header as a single-file one.
   LayerFile to_file() const;
@@ -107,8 +112,11 @@ class Layer {
   }
 
  private:
+  friend class Document;  // which sets partly_loaded_ as tiles are left on disk and arrive
+
   std::string name_;
   LayerRole role_;
+  bool partly_loaded_ = false;
   LayerPartition partition_;
   FlatMap<ObjectId, ObjectRecord> records_;
 };
@@ -347,7 +355,8 @@ class Document {
   // (`presence`) is refused with `not_loaded_message`, never applied as if the record were
   // missing; and a command that would leave the edit layer's record in a tile that was not opened
   // is refused too, naming the tile, with the record as it was. A strict command whose parent is
-  // not loaded is refused by the same sentence.
+  // not loaded is refused by the same sentence, and so is a strict SetParent any ancestor of whose
+  // new parent is not loaded: the part of the chain left on disk may close a cycle.
   bool apply(const Command& command, Command* inverse, Vector<Diagnostic>* diagnostics,
              bool strict = true);
 

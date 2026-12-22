@@ -1008,6 +1008,7 @@ void Document::set_unloaded(u32 index, UnloadedTiles&& unloaded) {
   if (unloaded_[index].any()) --partial_layers_;
   unloaded_[index] = std::move(unloaded);
   if (unloaded_[index].any()) ++partial_layers_;
+  layers_[index].partly_loaded_ = unloaded_[index].any();
 }
 
 void Document::adopt_tiles(u32 index, std::span<const TileCoord> tiles,
@@ -1022,6 +1023,7 @@ void Document::adopt_tiles(u32 index, std::span<const TileCoord> tiles,
     u.tiles.erase(tile);
   }
   if (was_partial && !u.any()) --partial_layers_;
+  layers_[index].partly_loaded_ = u.any();
   Vector<ObjectId> arrived;
   arrived.reserve(records.size());
   for (const ObjectRecord& r : records)
@@ -1340,6 +1342,16 @@ bool Document::apply_command(const Command& cmd, Command* inverse, Vector<Diagno
           return fail("parent does not exist");
         }
         if (would_cycle(cmd.id, parent)) return fail("parent would create a cycle");
+        // In a document loaded in part that walk ends at an ancestor that is not loaded, whose own
+        // parent only its tile says: it may be this record, and the save would then hold a cycle
+        // no load accepts. So a chain that leaves what is held is refused by name.
+        if (partial_layers_ != 0) {
+          for (ObjectId up = parent; !up.is_null(); up = parent_of(up)) {
+            const char* what = up == parent ? "the parent: " : "an ancestor of the parent: ";
+            if (refuse_not_loaded(up, what)) return false;
+            if (!is_defined(up)) break;  // where would_cycle's walk ended
+          }
+        }
       }
       snapshot_inverse();
       layer.ensure(cmd.id).parent = parent;

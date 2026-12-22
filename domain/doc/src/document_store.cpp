@@ -1887,6 +1887,7 @@ bool DocumentStore::load_tiles(const io::Vfs& vfs, std::string_view dir, Documen
   StoredState scratch;  // the files read, kept by the store only once every check has passed
   Vector<Gathered> gathered;
   Vector<u8> tile_canonical;
+  bool listed_empty = false;  // a tile the index lists with no records, which no save writes
   std::string text;
   for (u32 k = 0; k < open.size(); ++k) {
     const TileRef* ref = find_tile(stored->index, open[k]);
@@ -1902,6 +1903,7 @@ bool DocumentStore::load_tiles(const io::Vfs& vfs, std::string_view dir, Documen
                    canonical, gathered, text, error))
       return false;
     tile_canonical.push_back(canonical ? 1 : 0);
+    listed_empty = listed_empty || ref->objects.empty();
   }
   {
     // The partition is the one the layer was opened under; records that would have it follow a
@@ -2052,6 +2054,10 @@ bool DocumentStore::load_tiles(const io::Vfs& vfs, std::string_view dir, Documen
   // has the save after it rewrite such a layer: its records are noted, and only they.
   for (const ObjectId id : not_canonical)
     doc.changes_[li].ids.insert(id);
+  // An empty tile has no record to note, and the index the store keeps lists it still: the next
+  // save looks at the layer whole, as it does after a whole load of such an index, and drops the
+  // entry and its file.
+  if (listed_empty) doc.changes_[li].whole = true;
   if (!defined_now.empty() || !kept_new.empty()) {
     // What the load kept under former names because nothing defined the object: no longer so for
     // an object defined now. In the order a whole load lists them: layer, record, property.

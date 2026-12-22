@@ -524,6 +524,7 @@ TEST_CASE(
           CHECK(doc.layer(i) == want.layer(i));
           CHECK(doc.layer(i).partition() == want.layer(i).partition());
           CHECK_FALSE(doc.unloaded(i).any());
+          CHECK_FALSE(doc.layer(i).partly_loaded());
         }
         CHECK(doc.objects() == want.objects());
         CHECK(doc.untiled() == want.untiled());
@@ -674,20 +675,37 @@ TEST_CASE("doc tiles: every write that names what is not loaded is refused, by n
     index_holds(doc);
   }
 
-  // A merge whose result names a record that is not loaded, written as a session writes one: the
-  // merged layer's diff against the layer, replayed. Refused with the same sentence.
+  // A merge: refused by name whichever side is the layer loaded in part, a copy of it included. A
+  // record not loaded would read as one that side deleted, so a side that did delete it would
+  // agree, and the deletion be lost with no conflict and no command for `apply` to refuse.
   {
-    const Layer base = std::as_const(doc).layer(w);
-    Layer ours = base;
-    Layer theirs = base;
-    theirs.set(placed(2, TileCoord{1, 1}));  // "creates" a record the layer has, not loaded
-    theirs.ensure(id_of(13)).properties.insert_or_assign("name", JsonValue("theirs"));
+    const Layer in_part = std::as_const(doc).layer(w);
+    CHECK(in_part.partly_loaded());
+    Open whole{"docs://w", {}, {}};
+    load_whole(vfs, whole);
+    const Layer& all_of_it = std::as_const(whole.doc).layer(w);
+    CHECK_FALSE(all_of_it.partly_loaded());
+    Layer deleted = all_of_it;
+    deleted.remove(id_of(2));
     MergeResult merged;
-    std::string error;
-    REQUIRE(merge_layers(base, ours, theirs, merged, &error));
+    const auto merge_refused = [&](const Layer& base, const Layer& ours, const Layer& theirs) {
+      std::string why;
+      CHECK_FALSE(merge_layers(base, ours, theirs, merged, &why));
+      CHECK_MESSAGE(why.find("layer 'world' is loaded in part") != std::string::npos, why);
+    };
+    merge_refused(all_of_it, in_part, deleted);
+    merge_refused(all_of_it, deleted, in_part);
+    merge_refused(in_part, all_of_it, deleted);
+  }
+  // A diff that names a record that is not loaded, replayed as a merge's or a rollback's is:
+  // refused with the same sentence.
+  {
+    Layer to = std::as_const(doc).layer(w);
+    to.set(placed(2, TileCoord{1, 1}));  // "creates" a record the layer has, not loaded
+    to.ensure(id_of(13)).properties.insert_or_assign("name", JsonValue("theirs"));
     Transaction tx = doc.begin(who());
     bool all = true;
-    for (const Command& c : diff_layers(std::as_const(doc).layer(w), merged.merged))
+    for (const Command& c : diff_layers(std::as_const(doc).layer(w), to))
       all = tx.apply(c, /*strict=*/false) && all;
     CHECK_FALSE(all);
     CHECK(mentions(tx.diagnostics(), names_two));
@@ -726,6 +744,47 @@ TEST_CASE("doc tiles: every write that names what is not loaded is refused, by n
   CHECK(doc.undo(doc.journal()[0]));
   CHECK(doc.property(id_of(9), "name")->as_string() == "p9");
   index_holds(doc);
+}
+
+TEST_CASE("doc tiles: a reparent whose chain leaves what is loaded is refused: it may be a cycle") {
+  TempDir tmp("engine_doc_tiles_reparent");
+  io::Vfs vfs;
+  REQUIRE(vfs.mount("docs", tmp.path(), /*writable=*/true) == io::Status::Ok);
+  build_world(vfs, "docs://w");
+  std::string error;
+  // On disk record 8, in tile (2, 2), is the child of record 9, in (0, 0); record 4, in (1, 1), is
+  // already the child of 8. So 9 made the child of 4 closes 9 -> 4 -> 8 -> 9.
+  {
+    Open whole{"docs://w", {}, {}};
+    load_whole(vfs, whole);
+    Transaction tx = whole.doc.begin(who());
+    REQUIRE(tx.apply(cmd_set_parent(id_of(8), id_of(9))));
+    commit(vfs, whole, tx);
+    REQUIRE_MESSAGE(DocumentStore::save(vfs, whole.dir, whole.doc, whole.manifest, &error), error);
+  }
+  Open open{"docs://w", {}, {}};
+  load_part(vfs, open, only({TileCoord{0, 0}, TileCoord{1, 1}}));
+  const std::string names_eight = "an ancestor of the parent: record " + hex(id_of(8)) +
+                                  " is in tile 2_2 of layer 'world', which is not loaded";
+  Vector<Diagnostic> diagnostics;
+  CHECK_FALSE(open.doc.apply(cmd_set_parent(id_of(9), id_of(4)), nullptr, &diagnostics));
+  CHECK(mentions(diagnostics, names_eight));
+  // Two steps up the chain is as far as one: record 13 is the child of 4.
+  diagnostics.clear();
+  CHECK_FALSE(open.doc.apply(cmd_set_parent(id_of(9), id_of(13)), nullptr, &diagnostics));
+  CHECK(mentions(diagnostics, names_eight));
+  CHECK_FALSE(open.doc.dirty());
+  CHECK(open.doc.parent_of(id_of(9)).is_null());
+  index_holds(open.doc);
+  // A chain held to its root is as it was.
+  CHECK(open.doc.apply(cmd_set_parent(id_of(18), id_of(9)), nullptr, nullptr));
+
+  // With the tile open the document can say what it is.
+  const TileCoord far[] = {TileCoord{2, 2}};
+  REQUIRE_MESSAGE(DocumentStore::load_tiles(vfs, open.dir, open.doc, k_world, far, &error), error);
+  diagnostics.clear();
+  CHECK_FALSE(open.doc.apply(cmd_set_parent(id_of(9), id_of(4)), nullptr, &diagnostics));
+  CHECK(mentions(diagnostics, "parent would create a cycle"));
 }
 
 TEST_CASE("doc tiles: a save that could cost an unopened tile is refused and writes nothing") {
@@ -993,6 +1052,58 @@ TEST_CASE("doc tiles: a hostile store, and whether it is found at the open or at
     fs::copy_file(tmp.file(name + "/" + tile_path(TileCoord{2, 2})),
                   tmp.file(name + "/" + tile_path(TileCoord{9, 9})));
     fails_at_open(name, "a tile file the index does not list");
+  }
+  SUBCASE("an unopened tile listed under a name that is not its own, or its ids out of order") {
+    // The name on disk is the coordinate's, and one that could lead elsewhere is never a path.
+    for (const char* const listed : {"../../../2_2.json", "2_2.JSON", "02_2.json"}) {
+      CAPTURE(listed);
+      const std::string name = world();
+      rewrite(name, "layers/world/index.json", "\"2_2.json\"", "\"" + std::string(listed) + "\"");
+      fails_at_open(name, "tile 2_2.json is listed as '" + std::string(listed) + "'");
+    }
+    // Record 8 is the first of tile (2, 2); given an id past its last's, it is out of order.
+    const std::string name = world();
+    rewrite(name, "layers/world/index.json", "\"" + hex(id_of(8)) + "\"",
+            "\"" + hex(id_of(500)) + "\"");
+    fails_at_open(name, "records are not in id order at " + hex(id_of(17)));
+  }
+  SUBCASE("a tile listed with no records, brought in: the next save drops its entry and its file") {
+    // A whole load of such an index has the save after it rewrite the layer; brought in by
+    // `load_tiles` there is no record to note, and the entry must not outlive the save.
+    const std::string name = world();
+    const TileCoord empty{9, 9};
+    const std::string index_path = tmp.file(name + "/layers/world/index.json");
+    const std::string sound = read_bytes(index_path);
+    LayerIndex index;
+    schema::ReadContext ctx;
+    JsonValue tree;
+    REQUIRE(parse_json(sound, tree).ok);
+    REQUIRE(schema::from_json(index, tree, ctx));
+    TileRef ref;
+    ref.x = empty.x;
+    ref.y = empty.y;
+    ref.file = tile_file_name(empty);
+    index.tiles.push_back(std::move(ref));
+    index.max_x = empty.x;
+    index.max_y = empty.y;
+    std::ofstream(index_path, std::ios::binary | std::ios::trunc)
+        << write_json(schema::to_json(index)) << "\n";
+    std::ofstream(tmp.file(name + "/" + tile_path(empty)), std::ios::binary | std::ios::trunc)
+        << Layer(k_world, LayerRole::Feature).to_json_text();
+
+    Open open{"docs://" + name, {}, {}};
+    load_part(vfs, open, two);
+    const TileCoord tile[] = {empty};
+    REQUIRE_MESSAGE(DocumentStore::load_tiles(vfs, open.dir, open.doc, k_world, tile, &error),
+                    error);
+    Transaction tx = open.doc.begin(who());
+    REQUIRE(tx.apply(cmd_set(id_of(9), "name", JsonValue("edited"))));
+    commit(vfs, open, tx);
+    REQUIRE_MESSAGE(DocumentStore::save(vfs, open.dir, open.doc, open.manifest, &error), error);
+    CHECK_FALSE(fs::exists(tmp.file(name + "/" + tile_path(empty))));
+    CHECK(read_bytes(index_path) == sound);
+    CHECK(open.doc.unloaded(world_layer(open.doc)).tiles.size() == 7);
+    index_holds(open.doc);
   }
   SUBCASE("the index files one record in two tiles, one of them unopened: at the open") {
     // Record 8, of unopened (2, 2), listed in opened (0, 0) as well, in the index and its file.
