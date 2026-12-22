@@ -61,8 +61,8 @@ struct NestedShape {
   const char* label;
   std::string (*source)(i32 levels);
   // Whether the deepest one the parser takes is sure to compile. Tables, calls and operators hold a
-  // register or more a level, and Luau has 255 for a function whatever the nesting allowed: at 256
-  // levels these are refused for that, by the compiler, from its own deepest frame.
+  // register or more a level, and Luau has 255 for a function whatever the nesting allowed: where
+  // the limit wants more than that, the compiler refuses these for their registers.
   bool compiles;
 };
 

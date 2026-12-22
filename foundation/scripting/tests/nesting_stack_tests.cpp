@@ -19,6 +19,7 @@
 // AddressSanitizer on Linux, the locals its runtime moves to a stack of its own on the heap.
 #include "nested_source.h"
 
+#include <core/base/macros.h>  // ENGINE_PLATFORM_WINDOWS: undefined, the test below reads as 0
 #include <foundation/scripting/compile_check.h>
 
 #include <doctest/doctest.h>
