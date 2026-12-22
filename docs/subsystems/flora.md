@@ -1575,8 +1575,11 @@ refuses any other, and a `regeneration`: `broadleaf`, `conifer`, `birch` and `an
 parameter block of their own, so no tree of the species stands for a class.
 
 - **The class** is three rungs measured on the solved crown: the clear stem, the leaves' height and
-  twice their farthest reach. A rung is 1.587 times the last, a quantization step; what its width can
-  move in the picture is [worked out](../experiments/tree-allometry.md#the-size-class-of-a-crown).
+  twice their farthest reach. A rung is **`atlas_class_step`** times the last, the recipe's (1.587 by
+  default, 1.25 to 4, anything else refused as it is read): a quantization step, and what its width
+  can move in the picture is
+  [worked out](../experiments/tree-allometry.md#the-size-class-of-a-crown). The edges are products of
+  the step, compared and never a logarithm, so every compiler finds the same class.
 - **The stand-in**, the tree baked for a class, is the species' profile asked for the middle of the
   rungs, seeded by the class, with the recipe's materials, tile sizes and triangle budget and nothing
   else of it (not its age or vitality). It depends on no other tree, so adding one cooks that one.
@@ -1587,9 +1590,11 @@ parameter block of their own, so no tree of the species stands for a class.
 - **A level is shared only** where both trees lay it out alike and the shared cards draw 0.75 to 1.25
   of this tree's coverage (`k_shared_kept_tolerance`, authored); otherwise it keeps its own bake.
 
-**Keys.** Off, the canonical parameters leave the field out and no version is mixed in: every key and
-byte is what it was. On, the container's key takes the field and `k_atlas_share_version`;
-`flora_source_hash` and the deadwood's keys do not move.
+**Keys.** Off, the step is not read, the canonical parameters leave both fields out and no version is
+mixed in: every key and byte is what it was. On, the canonical parameters name both and the
+container's key takes `k_atlas_share_version` and the step, so two steps never read each other's
+containers; a built texture is keyed by its bytes, which are the stand-in's. `flora_source_hash` and
+the deadwood's keys do not move.
 
 **Owed**: the saving (`engine-view`'s `textures` block over one scene cooked both ways, and
 `shared_atlases` in `engine-content flora`'s line), a source or a look for the two numbers, and the

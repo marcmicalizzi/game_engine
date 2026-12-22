@@ -80,6 +80,8 @@ bool read_flora_value(const JsonValue& root, FloraFile& out, std::string& error)
             out.species + (out.regeneration ? "\" with regeneration" : "\"");
     return false;
   }
+  // The classes' step is read only by a recipe that shares (G230), so only there is it checked.
+  if (out.share_atlases && !class_step_in_range(out.atlas_class_step, error)) return false;
   if (out.regeneration)
     return regeneration_in_range(out.species, *out.regeneration, error) &&
            materials_in_range(out, error);
@@ -329,7 +331,12 @@ u64 container_hash(const FloraFile& file) {
     h = hash_combine(h, k_flora_structure_version);
   // The atlases of a size class (G230): the container's images and its star's planes, never the
   // tree's shape, so here and not in `flora_source_hash`; and only for a recipe that asks for them.
-  if (file.share_atlases) h = hash_combine(h, k_atlas_share_version);
+  // The classes' step with it, by its bits: `flora_source_hash` drops both fields, so this is the
+  // one place the step reaches the key, and two steps never answer for each other's container.
+  if (file.share_atlases) {
+    h = hash_combine(h, k_atlas_share_version);
+    h = hash_combine(h, hash_bytes(&file.atlas_class_step, sizeof(file.atlas_class_step)));
+  }
   return h;
 }
 }  // namespace
@@ -465,8 +472,11 @@ std::string canonical_flora_json(const FloraFile& file) {
   if (!file.regeneration && !detail::is_tree_species(file.species) && file.tree.age_years > 0)
     canonical.set("tree", schema::to_json(file.tree));
   // G230: named only when it is asked for, so every other recipe's canonical bytes are the ones it
-  // had.
-  if (file.share_atlases) canonical.set("share_atlases", JsonValue(true));
+  // had; and the classes' step only beside it, since nothing else reads it.
+  if (file.share_atlases) {
+    canonical.set("share_atlases", JsonValue(true));
+    canonical.set("atlas_class_step", JsonValue(file.atlas_class_step));
+  }
   JsonWriteOptions compact;
   compact.pretty = false;
   return write_json(canonical, compact);

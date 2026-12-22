@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <string>
 
 using namespace engine;
@@ -46,7 +47,8 @@ void solve(const flora::FloraFile& f, Solved& out) {
   REQUIRE_MESSAGE(flora::solve_flora(f, out.mesh, out.motion, nullptr, nullptr, error, &out.levels),
                   error);
   REQUIRE_FALSE(out.levels.levels.empty());
-  out.of = flora::crown_class(flora::measure_crown(out.mesh, out.levels, out.motion));
+  out.of = flora::crown_class(flora::measure_crown(out.mesh, out.levels, out.motion),
+                              f.atlas_class_step);
 }
 
 // Another tree of `first`'s class: a different seed and a slightly different height.
@@ -83,18 +85,34 @@ Vec3 on_card(const flora::BakeView& c, f32 u, f32 v) {
 
 }  // namespace
 
-TEST_CASE("shared atlases: a crown's class is its rung on the ladder") {
-  const f64 s = flora::k_crown_class_step;
-  // The step is 4^(1/3): three of them are a factor of four.
+TEST_CASE("shared atlases: a crown's class is its rung on the recipe's ladder") {
+  const f64 s = flora::FloraFile{}.atlas_class_step;
+  // The default step is 4^(1/3): three of them are a factor of four.
   CHECK(s * s * s == doctest::Approx(4.0));
-  CHECK(flora::crown_class({0.0, 0.0, 0.0}) == flora::CrownClass{0, 0, 0});
-  CHECK(flora::crown_class({0.999, 1.0, 1.58}) == flora::CrownClass{0, 1, 1});
-  CHECK(flora::crown_class({s, 3.99, 4.01}) == flora::CrownClass{2, 3, 4});
-  // The class's middle is in the class, a step or less from anything else in it.
-  for (u32 rung = 0; rung < 10; ++rung) {
-    const flora::CrownClass of{rung, rung, rung};
-    CHECK(flora::crown_class(flora::crown_class_size(of)) == of);
+  CHECK(flora::crown_class({0.0, 0.0, 0.0}, s) == flora::CrownClass{0, 0, 0});
+  CHECK(flora::crown_class({0.999, 1.0, 1.58}, s) == flora::CrownClass{0, 1, 1});
+  CHECK(flora::crown_class({s, 3.99, 4.01}, s) == flora::CrownClass{2, 3, 4});
+  // One crown, two steps: the step is what the class is counted in.
+  CHECK(flora::crown_class({1.3, 3.2, 8.0}, s) == flora::CrownClass{1, 3, 5});
+  CHECK(flora::crown_class({1.3, 3.2, 8.0}, 1.26) == flora::CrownClass{2, 6, 9});
+  for (const f64 step : {flora::k_least_class_step, 1.26, s, flora::k_most_class_step}) {
+    CAPTURE(step);
+    f64 edge = 1.0;
+    for (u32 rung = 0; rung < 10; ++rung) {
+      // The class's middle is in the class, half a step from either edge.
+      const flora::CrownClass of{rung, rung, rung};
+      CHECK(flora::crown_class(flora::crown_class_size(of, step), step) == of);
+      // An edge is the rung above's to the last bit, whichever compiler multiplied it out.
+      CHECK(flora::crown_class({edge, edge, edge}, step) ==
+            flora::CrownClass{rung + 1, rung + 1, rung + 1});
+      const f64 under = edge * (1.0 - 1e-12);
+      CHECK(flora::crown_class({under, under, under}, step) == of);
+      edge *= step;
+    }
   }
+  // The least step's ladder still closes above the largest tree the solver grows (60 m tall, limbs
+  // to 0.9 of that on either side), so the open class past its end is nobody's.
+  CHECK(flora::crown_class({60.0, 60.0, 120.0}, flora::k_least_class_step).width < 24);
 }
 
 TEST_CASE("shared atlases: the stand-in is the class's and no one tree's") {
@@ -114,6 +132,15 @@ TEST_CASE("shared atlases: the stand-in is the class's and no one tree's") {
     CHECK_FALSE(stand_a.share_atlases);
     REQUIRE(flora::atlas_stand_in(a, flora::CrownClass{2, 5, 4}, other));
     CHECK(flora::canonical_flora_json(stand_a) != flora::canonical_flora_json(other));
+    // Another step asks for another tree, and is again no one tree's. The class is the one this
+    // step puts about the same crown (1.8 m of clear stem, 7.1 m of leaves).
+    a.atlas_class_step = b.atlas_class_step = 1.26;
+    const flora::CrownClass finer{3, 9, 9};
+    flora::FloraFile finer_a, finer_b;
+    REQUIRE(flora::atlas_stand_in(a, finer, finer_a));
+    REQUIRE(flora::atlas_stand_in(b, finer, finer_b));
+    CHECK(flora::canonical_flora_json(finer_a) == flora::canonical_flora_json(finer_b));
+    CHECK(finer_a.tree.height_m != stand_a.tree.height_m);
   }
 }
 
@@ -270,7 +297,9 @@ TEST_CASE("shared atlases: a recipe that does not ask builds and keys as it did"
   REQUIRE(flora::flora_source_hash_with(spelled, {}, key_spelled, error));
   REQUIRE(flora::flora_source_hash_with(asked, {}, key_asked, error));
   CHECK(key_absent == key_spelled);
-  CHECK(key_asked == hash_combine(key_absent, flora::k_atlas_share_version));
+  const f64 step = asked.atlas_class_step;
+  CHECK(key_asked == hash_combine(hash_combine(key_absent, flora::k_atlas_share_version),
+                                  hash_bytes(&step, sizeof(step))));
   CHECK(flora::flora_source_hash(asked) == flora::flora_source_hash(absent));
 
   geometry::ClusterFileData data;
@@ -285,6 +314,102 @@ TEST_CASE("shared atlases: a recipe that does not ask builds and keys as it did"
   constexpr u64 G230_PIN_OWED_source = 0;
   CHECK(geometry::cluster_file_hash(data) == G230_PIN_OWED_container);
   CHECK(data.source_hash == G230_PIN_OWED_source);
+}
+
+TEST_CASE("shared atlases: the classes' step is in the key when a recipe shares, and only then") {
+  std::string error;
+  const auto read = [&error](const std::string& rest) {
+    flora::FloraFile file;
+    error.clear();
+    REQUIRE_MESSAGE(
+        flora::read_flora_file(R"({"species":"maple","tree":{"seed":1,"height_m":7})" + rest + "}",
+                               file, error),
+        error);
+    return file;
+  };
+  const auto key = [&error](const flora::FloraFile& file) {
+    u64 out = 0;
+    REQUIRE(flora::flora_source_hash_with(file, {}, out, error));
+    return out;
+  };
+  // Without sharing it is not read: no step moves the canonical text or a key, not even one that
+  // sharing would refuse.
+  const flora::FloraFile plain = read("");
+  for (const char* step : {"1.26", "1.587", "0.5"}) {
+    CAPTURE(step);
+    const flora::FloraFile file = read(std::string(R"(,"atlas_class_step":)") + step);
+    CHECK(file.atlas_class_step != plain.atlas_class_step);
+    CHECK(flora::canonical_flora_json(file) == flora::canonical_flora_json(plain));
+    CHECK(flora::flora_source_hash(file) == flora::flora_source_hash(plain));
+    CHECK(key(file) == key(plain));
+  }
+
+  // With it, the default spelled out is the default, and any other step is another container.
+  const std::string on = R"(,"share_atlases":true)";
+  const flora::FloraFile shares = read(on);
+  const flora::FloraFile spelled = read(on + R"(,"atlas_class_step":1.5874010519681994)");
+  const flora::FloraFile finer = read(on + R"(,"atlas_class_step":1.26)");
+  const flora::FloraFile near_default = read(on + R"(,"atlas_class_step":1.587)");
+  CHECK(flora::canonical_flora_json(spelled) == flora::canonical_flora_json(shares));
+  CHECK(key(spelled) == key(shares));
+  CHECK(key(shares) != key(plain));
+  CHECK(key(finer) != key(plain));
+  CHECK(key(finer) != key(shares));
+  CHECK(key(near_default) != key(shares));
+  CHECK(key(near_default) != key(finer));
+  // The tree's shape is one whatever the step, and the container's record reads back to its key.
+  CHECK(flora::flora_source_hash(finer) == flora::flora_source_hash(plain));
+  flora::FloraFile back;
+  REQUIRE_MESSAGE(flora::read_flora_file(flora::canonical_flora_json(finer), back, error), error);
+  CHECK(back.atlas_class_step == finer.atlas_class_step);
+  CHECK(key(back) == key(finer));
+}
+
+TEST_CASE("shared atlases: a step that makes a class empty or endless is refused with a sentence") {
+  std::string error;
+  flora::FloraFile file;
+  const auto reads = [&](const char* step) {
+    error.clear();
+    return flora::read_flora_file(
+        std::string(R"({"species":"maple","share_atlases":true,"atlas_class_step":)") + step + "}",
+        file, error);
+  };
+  for (const char* step : {"1.25", "1.26", "1.587", "2", "4"}) {
+    CAPTURE(step);
+    CHECK_MESSAGE(reads(step), error);
+  }
+  for (const char* step : {"1", "1.0", "0.63", "0", "-1.587", "1.2499", "4.001", "1e300", "null"}) {
+    CAPTURE(step);
+    CHECK_FALSE(reads(step));
+    CHECK(error.find("atlas_class_step") != std::string::npos);
+  }
+  // JSON has no NaN and no infinity; a number past a double's range does not parse.
+  CHECK_FALSE(reads("NaN"));
+  CHECK_FALSE(reads("1e999"));
+
+  // A recipe built in code never went through the reader. Its step is refused where it is used, and
+  // by the reader when it comes back as text (a remain's source tree does), never by an assert.
+  const f64 no_number = std::numeric_limits<f64>::quiet_NaN();
+  const f64 endless = std::numeric_limits<f64>::infinity();
+  for (const f64 step : {no_number, endless, -endless, 1.0, 0.0}) {
+    CAPTURE(step);
+    error.clear();
+    CHECK_FALSE(flora::class_step_in_range(step, error));
+    CHECK(error.find("atlas_class_step") != std::string::npos);
+    flora::FloraFile built = small_tree("maple", 1, 7.0f);
+    built.atlas_class_step = step;
+    flora::FloraFile stand;
+    CHECK_FALSE(flora::atlas_stand_in(built, flora::CrownClass{2, 5, 5}, stand));
+    CHECK_FALSE(flora::read_flora_file(flora::canonical_flora_json(built), file, error));
+    assets::MeshData mesh;
+    flora::Motion motion;
+    flora::TreeLevels levels;
+    Vector<flora::SharedLevel> shared;
+    error.clear();
+    CHECK_FALSE(flora::share_atlases(built, flora::BakeLook{}, motion, mesh, levels, shared,
+                                     nullptr, error));
+    CHECK(error.find("atlas_class_step") != std::string::npos);
+  }
 }
 
 TEST_CASE("shared atlases: a species may ask when it can be grown from a size, and no other may") {

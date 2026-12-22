@@ -279,6 +279,10 @@ TEST_CASE("deadwood: a source tree that shares its atlases leaves the remain's k
   shares.tree.share_atlases = true;
   CHECK(deadwood::canonical_json(shares) == deadwood::canonical_json(own));
   CHECK(deadwood::source_hash(shares) == deadwood::source_hash(own));
+  // Nor does the step of the living trees' size classes, which only a tree that shares reads.
+  shares.tree.atlas_class_step = 1.26;
+  CHECK(deadwood::canonical_json(shares) == deadwood::canonical_json(own));
+  CHECK(deadwood::source_hash(shares) == deadwood::source_hash(own));
 }
 TEST_CASE("deadwood: leaning support contact is checked and hashed") {
   auto p = recipe();

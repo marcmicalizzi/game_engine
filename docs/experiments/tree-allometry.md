@@ -340,18 +340,20 @@ the size of the vertex array it is handed), the 12 m oak's 12.5 s.
 ## The size class of a crown
 
 (G230, 2026-12-22.) Trees of one species that share one set of baked cards are sorted by size into
-rungs of 4^(1/3) = 1.587 from a metre, on three measures: the clear stem, the crown's height and its
-width. They are separate because a street tree's pruning and an open or crowded site move them apart.
+rungs from a metre, each the recipe's `atlas_class_step` times the last, on three measures: the clear
+stem, the crown's height and its width. They are separate because a street tree's pruning and an open
+or crowded site move them apart. The step is 4^(1/3) = 1.587 unless a recipe says another.
 
-**The rung is a quantization step, not a law of trees.** Its size is borrowed from the sources above:
+**The rung is a quantization step, not a law of trees.** Its default is borrowed from the sources above:
 with four children WBE's lengths fall by 4^(-1/3) an order, so crowns less than a rung apart in
 height differ by less than one order of branching, and elastic similarity with crown radius as
 D^(≈2/3) gives height and width about the same step. It is not every species' order (the
 opposite-branching profiles fork in five, whose step is 1.71), the lengths' exponent is the rule the
 data hold most loosely, and nothing cited here says how a clear stem should be divided.
 
-**What a class's width can move in the picture**, by arithmetic. The stand-in is asked for the middle
-of the rungs, so a tree is up to 1.26 times larger or smaller than it on each measure.
+**What a class's width can move in the picture**, by arithmetic, at the default step. The stand-in is
+asked for the middle of the rungs, so a tree is up to √1.587 = 1.26 times larger or smaller than it
+on each measure.
 
 - The star is stretched to the tree's own height and reach, so its outline's extents are right. What
   is painted inside is not: with a clear stem *c* and a crown *l* high on the stand-in, a tree at
@@ -363,10 +365,12 @@ of the rungs, so a tree is up to 1.26 times larger or smaller than it on each me
 - A branch-group card is not stretched by the class. Its sub-tree is the tree's own, and its tile was
   already another sub-tree's.
 
-Rungs of half an order (1.26) would halve the first figure and share less. The outer figure is more
-than a pixel and under the five the foliage threshold allows a coverage error; whether it is seen is
-SOURCE-OWED, and is what a pair of pictures is to decide. So the class only proposes, and a
-measurement of each tree against the class's cards decides
+Rungs of half an order (a step of 1.26) halve the first figure, √1.26 − 1/√1.26 = 0.23 for 0.47, and
+share less. The outer figure is more than a pixel and under the five the foliage threshold allows a
+coverage error; whether it is seen is SOURCE-OWED, and is what pictures of the same trees unshared,
+at 1.587 and at 1.26 are to decide, which is why the step is a recipe's field. The field's range,
+1.25 to 4, is authored too: it bounds the ladder and says nothing of trees. The class only proposes,
+and a measurement of each tree against the class's cards decides
 ([flora](../subsystems/flora.md#atlases-shared-by-a-size-class)). Its guard sums coverage over the
 whole view, so a displaced foot passes it; the level's difference, taken texel by texel, does count
 one, and moves the switch farther out.

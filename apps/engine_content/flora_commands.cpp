@@ -471,6 +471,7 @@ int flora(int argc, char** argv) {
     if (file.share_atlases) {
       // What the recipe shares (G230; flora.md, "Atlases shared by a size class").
       JsonValue shared = JsonValue::object();
+      shared.set("class_step", JsonValue(file.atlas_class_step));
       shared.set("clear_class", JsonValue(tree.crown_clear_class));
       shared.set("length_class", JsonValue(tree.crown_length_class));
       shared.set("width_class", JsonValue(tree.crown_width_class));

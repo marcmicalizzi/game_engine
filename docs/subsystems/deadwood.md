@@ -144,8 +144,8 @@ version too (`flora::flora_needle_card_version`, G203's third leg, 2026-11-15): 
 keeps a share of its needle cards, the tree's parameters do not say which cards those are, and
 when the cards were folded a dead spruce's entry would otherwise have answered with the old
 ones. Every dead conifer's entry rebuilds once for it; no other dead tree's key moved.
-The canonical JSON leaves out the source tree's `share_atlases` (G230): a remain draws no baked card,
-so a world that turns sharing on keeps every remain's key.
+The canonical JSON leaves out the source tree's `share_atlases` and its `atlas_class_step` (G230): a
+remain draws no baked card, so a world that turns sharing on keeps every remain's key.
 `engine-content build asset.deadwood.json out.clusters` and scene mesh paths use the registry.
 
 - Same canonical recipe gives the same mesh/container across supported toolchains.

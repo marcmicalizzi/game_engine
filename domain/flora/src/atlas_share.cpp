@@ -17,23 +17,27 @@ namespace {
 using detail::D3;
 using detail::from_f32;
 
-constexpr u32 k_most_rungs = 24;  // 1.587^23 m is past 40 km: a bound on the loop, never a class
+// A bound on the loop, and never a tree's class: `k_least_class_step`^23 m is 169 m. It also keeps
+// a rung in the five bits `atlas_stand_in`'s seed gives it.
+constexpr u32 k_most_rungs = 24;
 
-u32 rung_of(f64 metres) {
+// The edges are the step multiplied out one rung at a time, the same products in the same order
+// here and in `rung_middle`, so a class is the same on every compiler: no power, no logarithm.
+u32 rung_of(f64 metres, f64 step) {
   u32 rung = 0;
   f64 top = 1.0;
   while (rung < k_most_rungs && metres >= top) {
-    top *= k_crown_class_step;
+    top *= step;
     ++rung;
   }
   return rung;
 }
 
-f64 rung_middle(u32 rung) {
+f64 rung_middle(u32 rung, f64 step) {
   f64 top = 1.0;
   for (u32 k = 0; k < rung; ++k)
-    top *= k_crown_class_step;
-  return top / std::sqrt(k_crown_class_step);
+    top *= step;
+  return top / std::sqrt(step);
 }
 
 // What the star is fitted by: the drawn tree's foot, top and trunk axis, and its farthest reach
@@ -162,22 +166,34 @@ CrownSize measure_crown(const assets::MeshData& mesh, const TreeLevels& levels,
   return out;
 }
 
-CrownClass crown_class(const CrownSize& size) {
-  return CrownClass{rung_of(size.clear_m), rung_of(size.length_m), rung_of(size.width_m)};
+bool class_step_in_range(f64 step, std::string& error) {
+  // Written so that a NaN, which compares false with everything, is refused.
+  if (step >= k_least_class_step && step <= k_most_class_step) return true;
+  error = "engine.flora.FloraFile.atlas_class_step is out of range (1.25 to 4)";
+  return false;
 }
 
-CrownSize crown_class_size(const CrownClass& of) {
-  return CrownSize{rung_middle(of.clear), rung_middle(of.length), rung_middle(of.width)};
+CrownClass crown_class(const CrownSize& size, f64 step) {
+  return CrownClass{rung_of(size.clear_m, step), rung_of(size.length_m, step),
+                    rung_of(size.width_m, step)};
+}
+
+CrownSize crown_class_size(const CrownClass& of, f64 step) {
+  return CrownSize{rung_middle(of.clear, step), rung_middle(of.length, step),
+                   rung_middle(of.width, step)};
 }
 
 bool atlas_stand_in(const FloraFile& file, const CrownClass& of, FloraFile& out) {
   out = FloraFile{};
+  std::string refused;
+  if (!class_step_in_range(file.atlas_class_step, refused)) return false;
   out.species = file.species;
   out.materials = file.materials;
-  const CrownSize size = crown_class_size(of);
+  const CrownSize size = crown_class_size(of, file.atlas_class_step);
   const f64 height = size.clear_m + size.length_m;
   Tree& tree = out.tree;
-  // The class in one number: five bits a measure, never zero.
+  // The class in one number: five bits a measure, never zero. Classes of two steps may share a
+  // seed; the middle sizes below are what tells their trees apart.
   tree.seed = 1u + static_cast<u64>(of.clear) + (static_cast<u64>(of.length) << 5) +
               (static_cast<u64>(of.width) << 10);
   tree.height_m = static_cast<f32>(std::clamp(height, 0.35, 60.0));
@@ -186,7 +202,6 @@ bool atlas_stand_in(const FloraFile& file, const CrownClass& of, FloraFile& out)
   tree.impostor_px = file.tree.impostor_px;
   tree.triangle_budget = file.tree.triangle_budget;
   // The species' own reach at this height is what a crown scale of one draws.
-  std::string refused;
   f32 radius = 0.0f;
   f32 reach = 0.0f;
   if (!detail::tree_root_dimensions(out.species, tree, radius, reach, refused) || !(reach > 0.0f))
@@ -200,8 +215,10 @@ bool share_atlases(const FloraFile& file, const BakeLook& look, const Motion& mo
                    assets::MeshData& mesh, TreeLevels& chain, Vector<SharedLevel>& shared,
                    TreeReport* report, std::string& error) {
   shared.clear();
+  // A recipe read from text was refused there; one built in code is refused here.
+  if (!class_step_in_range(file.atlas_class_step, error)) return false;
   shared.resize(chain.levels.size());
-  const CrownClass of = crown_class(measure_crown(mesh, chain, motion));
+  const CrownClass of = crown_class(measure_crown(mesh, chain, motion), file.atlas_class_step);
   if (report != nullptr) {
     report->crown_clear_class = of.clear;
     report->crown_length_class = of.length;

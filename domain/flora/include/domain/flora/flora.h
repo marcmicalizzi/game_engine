@@ -194,8 +194,9 @@ std::string canonical_flora_json(const FloraFile& file);
 // `k_flora_version` — what a flora container's source hash starts from (`flora_source_hash_with`
 // adds the conifers' `k_conifer_chain_version` and the bake's images) and what the deadwood keys
 // the tree it kills by. Every species' starts with the foliage optics folded in after the species
-// (`fold_foliage_optics`; flora.md, "Foliage optics": R164-3, review B2). `share_atlases` is left
-// out (G230): it changes a container's images and its star's planes, never the tree's shape.
+// (`fold_foliage_optics`; flora.md, "Foliage optics": R164-3, review B2). `share_atlases` and its
+// `atlas_class_step` are left out (G230): they change a container's images and its star's planes,
+// never the tree's shape, and `flora_source_hash_with` adds them.
 u64 flora_source_hash(const FloraFile& file);
 // `h` with the foliage optics flora declares for its parts (kit.h's three numbers) folded in, so a
 // change of any of them moves every flora key.
