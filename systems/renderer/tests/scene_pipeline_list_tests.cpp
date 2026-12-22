@@ -144,8 +144,8 @@ TEST_CASE("renderer: the resolve is chosen in one place") {
 }
 
 // G245 (docs/experiments/grass-kinds.md, "The vertex's own shade"): off, no pipeline of any tier
-// carries the constant, so each is the one it was; on, every tier's carries the same value, the
-// occlusion's fade, gone at the hand-off's start.
+// carries the constant, so each is the one it was; on, every tier's carries the same value, where
+// the occlusion's fade ends for an instance with no hand-off band of its own.
 TEST_CASE("renderer: renderer.sward.vertex_shade is off, and moves no pipeline while it is off") {
   const auto value = [](const gfx::Specialization& spec) {
     for (u32 i = 0; i < spec.count; ++i)
@@ -164,12 +164,24 @@ TEST_CASE("renderer: renderer.sward.vertex_shade is off, and moves no pipeline w
       const ResolvePipelineChoice on = resolve_pipeline_choice(facts, shadows, 0);
       REQUIRE(tunables::apply_overrides("renderer.sward.vertex_shade=false"));
       CHECK(value(off.specialization) == ~0u);
-      // The default band is 25 m less half of 8: whole to 10.5 m, gone at 21 m.
+      // The default band starts at 25 m less half of 8: 21 m, as an instance's own word reads it.
       CHECK(value(on.specialization) == gfx::pack_sward_shade_fade(21.0f));
+      CHECK(gfx::sward_shade_fade_end(value(on.specialization)) ==
+            gfx::handoff_from_m(sward_handoff_band_tunable()));
       CHECK(on.specialization.count == off.specialization.count + 1u);
       CHECK(std::string(on.module) == std::string(off.module));
     }
   }
+}
+
+// G245: the shader's neutral word and the container's default record are one thing said in two
+// modules that do not link each other; this is where both are in reach.
+TEST_CASE("renderer: a sward vertex's neutral word is the container's default record") {
+  const geometry::ClusterFileSwardVertex neutral{};
+  u32 word = 0;
+  static_assert(sizeof(word) == sizeof(neutral));
+  std::memcpy(&word, &neutral, sizeof(word));
+  CHECK(word == gfx::k_sward_shade_neutral);
 }
 
 TEST_CASE("renderer: a load creates its pipeline list, and none after the first frame") {

@@ -1379,7 +1379,7 @@ inline constexpr u32 k_resolve_stops = 8;
 // pixel — straight into the target's codes, for a capture to count. A measurement, never a picture.
 inline constexpr u32 k_resolve_count_rays = 0x100u;
 
-// Mirrors ResolveParams in visibility_resolve.slang. 544 bytes.
+// Mirrors ResolveParams in visibility_resolve.slang. 720 bytes.
 struct ResolveParams {
   Vec4 sky{};  // rgb shown for empty pixels, and the hemisphere ambient's upper half
   Vec4 sun{};  // xyz normalized direction towards the light, w intensity
@@ -1714,11 +1714,11 @@ struct ResolveParams {
   u32 sward_motion_vertices = 0;
   // **The sward vertex's own shade** (G245; sward_shade.h; docs/experiments/grass-kinds.md, "The
   // vertex's own shade"): `sward_shade`, the scene's section 41 records (`GpuScene::sward_shade`),
-  // a u32 a scene-wide vertex, 0 for none; `sward_shade_vertices`, how many it holds, past which a
-  // vertex is neutral. Read by every resolve module, and only by a pipeline made with
-  // `k_spec_sward_shade`. The last word is pad. A new 16-byte row at 672, laid before R273's as
-  // G250's is, so that the rows only the water modules declare stay the block's last: the block
-  // grew from 704 to 720 bytes.
+  // a u32 a scene-wide vertex, 0 for none and for a scene streamed in pages, whose vertices are its
+  // page slots'; `sward_shade_vertices`, how many it holds, past which a vertex is neutral. Read by
+  // every resolve module, and only by a pipeline made with `k_spec_sward_shade`. The last word is
+  // pad. A new 16-byte row at 672, laid before R273's as G250's is, so that the rows only the water
+  // modules declare stay the block's last: the block grew from 704 to 720 bytes.
   u64 sward_shade = 0;
   u32 sward_shade_vertices = 0;
   u32 sward_shade_pad = 0;

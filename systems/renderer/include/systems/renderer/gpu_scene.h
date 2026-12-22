@@ -1266,7 +1266,7 @@ class GpuScene {
     return flora() ? static_cast<u32>(flora_motion_.size / 4u) : 0u;
   }
   // The vertices' own shade (G245): section 41's record a scene-wide vertex, as far as the last
-  // mesh that has them, the neutral record between; 0 and 0 where the load kept none.
+  // mesh that has them, the neutral record between; 0 and 0 for none kept and for a streamed scene.
   u64 sward_shade() const noexcept { return sward_shade_.address; }
   u32 sward_shade_vertices() const noexcept { return static_cast<u32>(sward_shade_.size / 4u); }
   // Poses every tree's parts into the region of the frame's place (frame_places.h: the renderer's,

@@ -1,6 +1,6 @@
 // The sward vertex's own shade in double precision (G245; docs/experiments/grass-kinds.md, "The
 // vertex's own shade"): the mirror shaders/sward_shade.slang and gfx::sward_shade_at are held to,
-// written from the sources' own numbers (the reflectances, not the multipliers the shader carries),
+// written from the sources' own numbers (the reflectances, not the constants the shader carries),
 // so the two are a check on each other and not one table twice.
 #pragma once
 
@@ -10,29 +10,32 @@
 
 namespace engine::gfx::sward_shade_reference {
 
-// A live blade's albedo (flora::k_sward_leaf_albedo) and a grass leaf's near-infrared reflectance.
-inline constexpr double k_live[3] = {0.055, 0.12, 0.035};
+// The default live blade's albedo (flora::k_sward_leaf_albedo), whose mean a dead leaf's is stated
+// against, and a grass leaf's near-infrared reflectance.
+inline constexpr double k_blade[3] = {0.055, 0.12, 0.035};
 inline constexpr double k_nir = 0.35;
 // Visible reflectances, senesced and live, and the standing dead canopy's colour.
 inline constexpr double k_visible_senesced = 0.31;
 inline constexpr double k_visible_live = 0.11;
 inline constexpr double k_dead_colour[3] = {0.16, 0.135, 0.085};
 
-// The green reflectance at `c` times the blade's chlorophyll: 1/R less 1/R_nir linear in it.
-inline double green_reflectance(double c) {
-  return 1.0 / (1.0 / k_nir + (1.0 / k_live[1] - 1.0 / k_nir) * c);
+// The green reflectance of a leaf of green `green` at `c` times its chlorophyll: 1/R less 1/R_nir
+// linear in it. A green at or over the near-infrared's stays as it is.
+inline double green_reflectance(double green, double c) {
+  if (green >= k_nir) return green;
+  return 1.0 / (1.0 / k_nir + (1.0 / green - 1.0 / k_nir) * c);
 }
-// A senesced blade's albedo in channel `k`: the live mean times the visible ratio, in the dead
-// canopy's proportions.
+// A senesced leaf's albedo in channel `k`: the live blade's mean times the visible ratio, in the
+// dead canopy's proportions.
 inline double senesced(int k) {
-  const double live = (k_live[0] + k_live[1] + k_live[2]) / 3.0;
+  const double live = (k_blade[0] + k_blade[1] + k_blade[2]) / 3.0;
   const double dead = (k_dead_colour[0] + k_dead_colour[1] + k_dead_colour[2]) / 3.0;
   return live * (k_visible_senesced / k_visible_live) * (k_dead_colour[k] / dead);
 }
-// The albedo's multiplier in channel `k`.
-inline double tone(int k, double chlorophyll, double age) {
-  const double live = k == 1 ? green_reflectance(chlorophyll) : k_live[k];
-  return ((1.0 - age) * live + age * senesced(k)) / k_live[k];
+// The albedo in channel `k` of a leaf whose material's is `base`.
+inline double albedo(int k, const double (&base)[3], double chlorophyll, double age) {
+  const double live = k == 1 ? green_reflectance(base[1], chlorophyll) : base[k];
+  return (1.0 - age) * live + age * senesced(k);
 }
 // The share of the sky's and the bounce's light left at `open` of the sky, `distance` from the eye,
 // the occlusion whole to `from` and gone at `to`.

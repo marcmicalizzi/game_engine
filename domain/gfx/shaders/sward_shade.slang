@@ -13,51 +13,61 @@
 
 // gfx::k_sward_shade_neutral: the record of a vertex that declares nothing.
 static const uint k_sward_shade_neutral = 0x008080ffu;
-// gfx::k_sward_green_over_nir: a live blade's green reflectance over its near-infrared one, what is
-// left of the reciprocal law at no chlorophyll (sward_shade.h has the sources of these constants).
-static const float k_sward_green_over_nir = 0.342857143;
-// gfx::k_sward_senesced_tone: a senesced blade's albedo over the live one's, by channel.
-static const float3 k_sward_senesced_tone = float3(4.53066551, 1.75209330, 3.78229665);
+// gfx::k_sward_leaf_nir: a grass leaf's near-infrared reflectance, where the reciprocal law leaves
+// a leaf with no chlorophyll (sward_shade.h has the sources of these constants).
+static const float k_sward_leaf_nir = 0.35;
+// gfx::k_sward_dead_leaf: a senesced leaf's albedo, linear.
+static const float3 k_sward_dead_leaf = float3(0.249186603, 0.210251196, 0.132380383);
+// gfx::k_sward_shade_whole_share: the share of the fade's end the occlusion is whole up to.
+static const float k_sward_shade_whole_share = 0.5;
 
-// What a pixel takes of its triangle's records: its albedo's multiplier, and the share of the sky's
-// and the bounce's light that reaches it. The sun's share is never here (canopy.slang has it).
+// What a pixel takes of its triangle's records: the leaf's chlorophyll over its material's and how
+// far it has senesced (`sward_shade_albedo` takes both), and the share of the sky's and the
+// bounce's light that reaches it. The sun's share is never here (canopy.slang has it).
 struct SwardShade {
-  float3 tone;
+  float chlorophyll;
+  float age;
   float sky;
 };
 
 SwardShade sward_shade_none() {
   SwardShade none;
-  none.tone = float3(1.0, 1.0, 1.0);
+  none.chlorophyll = 1.0;
+  none.age = 0.0;
   none.sky = 1.0;
   return none;
 }
 
 float sward_shade_byte(uint record, uint shift) { return float((record >> shift) & 255u); }
 
-// The albedo's multiplier for a leaf of `chlorophyll` times its material's, `age` of the way to
-// senesced.
-float3 sward_shade_tone(float chlorophyll, float age) {
-  const float green =
-      1.0 / (k_sward_green_over_nir + (1.0 - k_sward_green_over_nir) * chlorophyll);
-  const float3 live = float3(1.0, green, 1.0);
-  return live + (k_sward_senesced_tone - live) * age;
+// The albedo of a leaf whose material's is `albedo`, with `chlorophyll` times that material's and
+// `age` of the way to senesced. The law starts from the pixel's own green, so it holds for any
+// leaf's material; a green at or over the near-infrared's has no chlorophyll to move. Exactly
+// `albedo` where the record says nothing.
+float3 sward_shade_albedo(float3 albedo, float chlorophyll, float age) {
+  if (chlorophyll == 1.0 && age == 0.0) return albedo;
+  const float ratio = saturate(albedo.y / k_sward_leaf_nir);
+  const float green = albedo.y / max(ratio + (1.0 - ratio) * chlorophyll, 1e-4);
+  const float3 live = float3(albedo.x, green, albedo.z);
+  return live + (k_sward_dead_leaf - live) * age;
 }
 
-// How much of the occlusion is drawn `distance_m` from the eye: 1 up to the fade's start, 0 from
-// its end. `fade`: the start in decimetres in the low half, the end in the high one
-// (gfx::pack_sward_shade_fade).
-float sward_shade_weight(uint fade, float distance_m) {
-  const float from = float(fade & 0xffffu) * 0.1;
-  const float to = float(fade >> 16) * 0.1;
-  if (distance_m <= from) return 1.0;
-  if (distance_m >= to) return 0.0;
-  return (to - distance_m) / (to - from);
+// The fade's end in metres from the resolve's constant (gfx::pack_sward_shade_fade: centimetres),
+// for an instance that carries no hand-off band of its own.
+float sward_shade_fade_end(uint fade) { return float(fade) * 0.01; }
+
+// How much of the occlusion is drawn `distance_m` from the eye: 1 up to half of `end_m`, 0 from it.
+float sward_shade_weight(float end_m, float distance_m) {
+  const float whole = end_m * k_sward_shade_whole_share;
+  if (distance_m >= end_m) return 0.0;
+  if (distance_m <= whole) return 1.0;
+  return (end_m - distance_m) / (end_m - whole);
 }
 
-// The shade at barycentrics `b` of a triangle of the three records, `distance_m` from the eye.
-// Exactly none where all three are neutral, so such a pixel keeps its bytes.
-SwardShade sward_shade_at(uint r0, uint r1, uint r2, float3 b, uint fade, float distance_m) {
+// The shade at barycentrics `b` of a triangle of the three records, the occlusion drawn by `weight`
+// (`sward_shade_weight`). Exactly none where all three are neutral, so such a pixel keeps its
+// bytes.
+SwardShade sward_shade_at(uint r0, uint r1, uint r2, float3 b, float weight) {
   SwardShade shade = sward_shade_none();
   if (r0 == k_sward_shade_neutral && r1 == k_sward_shade_neutral && r2 == k_sward_shade_neutral)
     return shade;
@@ -67,7 +77,8 @@ SwardShade sward_shade_at(uint r0, uint r1, uint r2, float3 b, uint fade, float 
                              b.z * sward_shade_byte(r2, 16u)) * (1.0 / 128.0);
   const float age = (b.x * sward_shade_byte(r0, 24u) + b.y * sward_shade_byte(r1, 24u) +
                      b.z * sward_shade_byte(r2, 24u)) * (1.0 / 255.0);
-  shade.tone = sward_shade_tone(saturate(chlorophyll * 0.5) * 2.0, saturate(age));
-  shade.sky = 1.0 - sward_shade_weight(fade, distance_m) * (1.0 - saturate(open));
+  shade.chlorophyll = saturate(chlorophyll * 0.5) * 2.0;
+  shade.age = saturate(age);
+  shade.sky = 1.0 - weight * (1.0 - saturate(open));
   return shade;
 }

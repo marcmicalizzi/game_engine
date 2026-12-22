@@ -5306,7 +5306,7 @@ The banding test holds every undithered pixel-channel to the float's nearest cod
 | 234 | `gfx::k_spec_scene_specular` | `material.slang` | a declared reflectance (R234) |
 | 235 | `gfx::k_spec_scene_transmit` | `surface_reflect.slang` | a material seen through (R235) |
 | 236 | `gfx::k_spec_scene_projection` | `material.slang` | 0 where no material is projected (R236) |
-| 245 | `gfx::k_spec_sward_shade` | `visibility_resolve.slang` | the sward vertex's own shade, `renderer.sward.vertex_shade` (off), on every resolve pipeline and class, its value the occlusion's fade (G245, 2026-12-22, written, not yet compiled or run; [grass kinds](../experiments/grass-kinds.md), section 10): twelve at most with the water's, the limit |
+| 245 | `gfx::k_spec_sward_shade` | `visibility_resolve.slang` | the sward vertex's own shade, `renderer.sward.vertex_shade` (off), on every resolve pipeline and class, its value where the occlusion's fade ends for an instance with no hand-off band of its own, in centimetres (G245, 2026-12-22, written, not yet compiled or run; [grass kinds](../experiments/grass-kinds.md), section 10): one more than the count above, so twelve at most with the water's |
 | 283 | `gfx::k_spec_resolve_diagnose` | `visibility_resolve.slang` | the diagnostic word and the sun pass (R283); its bits 22 and 26 are the water reflection's shortcut by halves, `renderer.water.reflect_lite` (R325, R329), and bit 23 the ground's reading of thin live water, `gfx::k_resolve_diagnose_water_live`, set for a scene with a live body and folded away in every other (R273; [water](water.md#thin-live-water-on-the-ground)) |
 | 330 | `gfx::k_spec_water_wet_reach` | `wet_reach.slang` | the wet ground's reach table, `renderer.water.wet_reach` (off), on the pipelines 373 is set on, where the scene holds the table (R330; [water](water.md#the-wet-grounds-reach-table)): eleven at most |
 | 373 | `gfx::k_spec_water_shore_fade` | `water.slang` | which still water fades its top in from the waterline, `renderer.water.shore_fade` (`baked` 0, the default, unset; `both` 1; `neither` 2; `mirror` 3, W375), on every water module's pipeline and the class fold's water classes, only off the default (W373, 2026-12-20, written, not yet compiled or run; [water](water.md#the-shore)): ten at most with W369's, inside the twelve |
@@ -8061,10 +8061,13 @@ defaults sets none, so every existing scene's instances are the bytes they were.
   kinds](../experiments/grass-kinds.md), section 10): `renderer.sward.vertex_shade` has the load keep
   a container's section 41 (`SourceMesh::sward_vertices`, a form's remapped with its vertices), the
   scene upload it (`GpuScene::sward_shade`, 4 bytes a scene-wide vertex up to the last mesh that has
-  records) and the resolve multiply a pixel's albedo by its vertices' tone and its sky's and bounce's
-  light by their occlusion, which is gone where the hand-off to the cards starts. Never the sun's.
-  Every mesh is asked, by its records and not its species; a traced hit, the bounce and the reference
-  path tracer do not read it.
+  records) and the resolve move a pixel's green by its vertices' chlorophyll, its albedo towards a
+  dead leaf's by their age, and take their occlusion from its sky's and bounce's light, never the
+  sun's. The occlusion is gone where the instance's own hand-off band starts, or the session's for
+  an instance with no role. Every mesh is asked, by its records and not its species. **A streamed scene
+  uploads none and draws none** (the row's second stage): a page's vertices are its pool slot's. A
+  reflection's hit, the bounce's gather, the traced refraction and the reference path tracer do not
+  read it, so a path-traced reference differs on shaded blades while the switch is on.
 - `renderer.flora.caster_policy=false` casts every species as a tree does, for a before-and-after.
   `FloraStats::casters_nearest`, `casters_rest` and `untraced` count the instances by policy, when
   the instances change.

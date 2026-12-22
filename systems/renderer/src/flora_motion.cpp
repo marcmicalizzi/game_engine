@@ -133,7 +133,8 @@ tunables::Bool sward_vertex_shade{
     "A mesh's vertices that carry a sward's shade (the container's section 41) draw it: the base "
     "takes less of the sky's and the bounce's light, fading out by the start of the hand-off to "
     "the cards, and a blade its own green or its straw (G245); read at the load and when the "
-    "renderer is made. false, the default, keeps no record and draws one tone a kind"};
+    "renderer is made; a scene streamed in pages draws none. false, the default, keeps no record "
+    "and draws one tone a kind"};
 
 // **The trees' shadows stop swaying past a distance** (renderer.md, "The caster policy"; R95):
 // a cascade's texel past a few tens of metres is larger than a twig's travel, so a tree there can

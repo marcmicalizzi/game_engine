@@ -374,8 +374,8 @@ static const uint k_diagnose_sweep_shift = 10u;
 // gfx::k_resolve_diagnose_canopy (G250): the canopy's own attenuation, a bit of the pipeline's key.
 static const uint k_diagnose_canopy = 2147483648u;
 // gfx::k_spec_sward_shade (G245): 0 reads no vertex's shade and the driver folds the read, its
-// loads and the two products out; else the occlusion's fade (sward_shade.slang,
-// `sward_shade_weight`).
+// loads and what they change out; else where the occlusion's fade ends for an instance with no
+// hand-off band of its own (sward_shade.slang, `sward_shade_fade_end`).
 [vk::constant_id(245)] const uint k_sward_shade_fade = 0u;
 static uint g_sweep = 0u;
 bool diagnosed(uint bit) {
@@ -1055,15 +1055,23 @@ float sward_canopy(ResolveParams* params, InstanceDesc instance, TriangleFetch t
 // a vertex past the stream (a terrain ring's, a tile's mesh that came later) or of a mesh with no
 // record is neutral. It reads the triangle's scene-wide vertices, which every rasterizer, the ray
 // path and the drawn-only draw over it name through the one visibility word, and which a deformed
-// instance keeps as it bends, so every tier reads the same three words.
-SwardShade sward_vertex_shade(ResolveParams* params, TriangleFetch tri, float3 b,
-                              float distance_m) {
+// instance keeps as it bends, so every tier reads the same three words. **The occlusion is gone
+// where the instance's own hand-off band starts** (`InstanceDesc::band`, which the scene gave it:
+// G136), whichever of the two forms it is, and at the constant's distance for an instance with no
+// role, whose band says nothing of a distance (gfx::sward_shade_end_m is this choice on the CPU).
+// A streamed scene hands over no records (`GpuScene::create_sward_shade`): its vertices are its
+// page slots'.
+SwardShade sward_vertex_shade(ResolveParams* params, InstanceDesc instance, TriangleFetch tri,
+                              float3 b, float distance_m) {
   if (k_sward_shade_fade == 0u || params->sward_shade == 0) return sward_shade_none();
   const uint last = max(tri.local[0], max(tri.local[1], tri.local[2]));
   if (last >= params->sward_shade_vertices) return sward_shade_none();
   uint* records = (uint*)params->sward_shade;
+  const float end_m = (instance.flags & k_instance_handoff_mask) != 0u
+                          ? handoff_from(instance)
+                          : sward_shade_fade_end(k_sward_shade_fade);
   return sward_shade_at(records[tri.local[0]], records[tri.local[1]], records[tri.local[2]], b,
-                        k_sward_shade_fade, distance_m);
+                        sward_shade_weight(end_m, distance_m));
 }
 
 // The hemisphere ambient along `x` and along `-x` before the scene's cache scales it — the sky's
@@ -2452,13 +2460,13 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
                                            : sample_material_grad(material, uv, duv_dx, duv_dy);
 #endif
   float3 albedo = sampled.albedo;
-  // G245: the vertex's own shade, its tone on the albedo every light shares (and so on what a blade
-  // transmits) and its share of the sky below, on the indirect light alone. Folded to 1 without the
-  // constant.
+  // G245: the vertex's own shade, its leaf's chlorophyll and age in the albedo every light shares
+  // (and so in what a blade transmits) and its share of the sky below, on the indirect light alone.
+  // Folded out without the constant.
   float vertex_sky = 1.0;
   if (k_sward_shade_fade != 0u) {
-    const SwardShade shade = sward_vertex_shade(params, tri, at.b, length(from_eye));
-    albedo = min(albedo * shade.tone, float3(1.0, 1.0, 1.0));
+    const SwardShade shade = sward_vertex_shade(params, instance, tri, at.b, length(from_eye));
+    albedo = sward_shade_albedo(albedo, shade.chlorophyll, shade.age);
     vertex_sky = shade.sky;
   }
   if (params->mode == 7) return float4(display_encode(albedo), 1.0);

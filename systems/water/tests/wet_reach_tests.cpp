@@ -425,7 +425,7 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
     CHECK(spec.count == (water ? 1u : 0u));
   }
   // The fullest word the resolve can be made with, every scene fact and every switch of the water's
-  // off its default, still has room: eleven of the twelve.
+  // off its default, is eleven constants, and still has room for one of every module's.
   REQUIRE(tunables::apply_overrides("renderer.water.shore_fade=neither"));
   ScenePipelineFacts full;
   full.water = true;
@@ -438,13 +438,13 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
   full.projection = false;
   const ResolvePipelineChoice most =
       resolve_pipeline_choice(full, true, gfx::k_resolve_diagnose_webs);
-  // G245's switch (off) is every module's, so it is the twelfth here: none is left past it.
+  // G245's switch (off) is every module's, so the fullest word has it too, and it must fit.
   REQUIRE(tunables::apply_overrides("renderer.sward.vertex_shade=true"));
   const ResolvePipelineChoice shaded =
       resolve_pipeline_choice(full, true, gfx::k_resolve_diagnose_webs);
   REQUIRE(tunables::apply_overrides("renderer.sward.vertex_shade=false"));
   REQUIRE(tunables::apply_overrides("renderer.water.shore_fade=baked"));
-  CHECK(shaded.specialization.count == 12u);
   CHECK(most.specialization.count == 11u);
-  CHECK(most.specialization.count <= gfx::k_max_specialization);
+  CHECK(shaded.specialization.count == most.specialization.count + 1u);
+  CHECK(shaded.specialization.count <= gfx::k_max_specialization);
 }

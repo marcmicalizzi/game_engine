@@ -23,5 +23,5 @@ field's. The kinds, the sources and the choices are in
 
 Stand on the field at 1.7 m with the sun low and compare `bluegrass` with `guelph-sun`.
 A blade's own shade is drawn with `renderer.sward.vertex_shade` on (G245, off by default), the same
-range for every kind, so the kinds do not differ in colour yet; a lawn's own density and band are G246's. No generated
-image, mesh or capture belongs here.
+range for every kind, so the kinds do not differ in colour yet; a lawn's own density and band are
+G246's. No generated image, mesh or capture belongs here.

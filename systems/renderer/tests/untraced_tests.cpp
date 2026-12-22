@@ -72,6 +72,8 @@ struct Picture {
   std::string why;
   ReferenceFrame reference;  // direct light only, when asked
   bool referenced = false;
+  bool drawn_only_resolved = false;  // R226's switch in the resolved settings: none without meshes
+  bool rasterized = false;           // Stats::drawn_only: the frame drew them over its trace
 };
 
 struct Options {
@@ -108,11 +110,23 @@ struct Options {
   f32 canopy_lai = 0.0f;
   f32 canopy_fraction = -1.0f;
   // G245: renderer.sward.vertex_shade, and the record every vertex of the cube carries (0: none,
-  // and the section absent); renderer.trace.raster_drawn_only, R226's draw over the trace.
+  // and the section absent) or, `shade_by_place`, a record a vertex whose age is `age_at` of its own
+  // place; renderer.trace.raster_drawn_only, R226's draw over the trace.
   bool vertex_shade = false;
   u32 shade_record = 0;
+  bool shade_by_place = false;
   bool drawn_only = false;
+  // The leaf's base colour, and the cube the near form of a hand-off whose band is [3, 20) m.
+  Vec4 leaf_color{0.2f, 0.4f, 0.1f, 1.0f};
+  bool near_role = false;
 };
+
+// An age byte linear in the vertex's place in the cube's own frame (0.5 either way of its axis, 0.5
+// to 1.5 up): 0 at one corner, 255 at the far one, about 11 a step of the cube's eight.
+u8 age_at(Vec3 p) {
+  const f32 age = 85.0f * (p.x + p.y + p.z + 0.5f) + 0.5f;
+  return static_cast<u8>(std::min(255.0f, std::max(0.0f, age)));
+}
 
 // A tunable set from text for a scope, put back after it.
 struct ScopedTunable {
@@ -165,6 +179,18 @@ Picture draw(const gfx::Device& device, const Options& options) {
     std::memcpy(&record, &options.shade_record, sizeof(record));
     data.sources[k_cube].sward_vertices.resize(end - first, record);
   }
+  if (options.shade_by_place) {
+    const u32 first = data.parts[k_cube].first_vertex;
+    for (u32 v = first; v < data.lod.mesh.vertices.size(); ++v) {  // the cube is the last mesh
+      geometry::ClusterFileSwardVertex record;
+      record.age = age_at(data.lod.mesh.vertices[v]);
+      data.sources[k_cube].sward_vertices.push_back(record);
+    }
+  }
+  if (options.near_role) {
+    gfx::set_instance_handoff(data.instances[k_cube], gfx::k_instance_handoff_near,
+                              gfx::pack_handoff_band(3.0f, 20.0f), 0u);
+  }
   data.sources[k_cube].species = "sward";  // the field species' policy: never met by a light's ray
   if (options.ground_field) data.sources[k_ground].species = "sward";
   if (options.canopy_fraction >= 0.0f) {
@@ -188,7 +214,7 @@ Picture draw(const gfx::Device& device, const Options& options) {
     // A leaf as an exporter states one (two-sided, KHR_materials_diffuse_transmission's share).
     assets::Material leaf;
     leaf.name = "leaf";
-    leaf.base_color = Vec4{0.2f, 0.4f, 0.1f, 1.0f};
+    leaf.base_color = options.leaf_color;
     leaf.metallic = 0.0f;
     leaf.double_sided = true;
     leaf.transmission = 0.5f;
@@ -215,6 +241,7 @@ Picture draw(const gfx::Device& device, const Options& options) {
         availability != RenderAvailability::Ok ? unavailable_reason(availability, device) : error;
     return out;
   }
+  out.drawn_only_resolved = resolved.trace_raster_drawn_only;
   GpuScene scene;
   REQUIRE_MESSAGE(scene.create(device, data, resolved, &error), error);
   out.untraced = scene.flora_stats().untraced;
@@ -240,6 +267,7 @@ Picture draw(const gfx::Device& device, const Options& options) {
   // structures: together every structure the frame's top level names.
   out.wanted = renderer.stats().rt.wanted + renderer.stats().rt.references_wanted;
   out.built_here = renderer.stats().rt.wanted;
+  out.rasterized = renderer.stats().drawn_only;
   if (options.reference) {
     ReferenceRenderer reference;
     REQUIRE_MESSAGE(reference.create(device, scene, renderer, {}, &error), error);
@@ -1067,29 +1095,40 @@ u32 bytes_changed(const Picture& a, const Picture& b, bool on_cube) {
 
 TEST_CASE("renderer: a sward vertex's tone is the mirror's on every tier") {
   // G245 (docs/experiments/grass-kinds.md, "The vertex's own shade"): the albedo view of a leaf of
-  // base colour (0.2, 0.4, 0.1), every vertex one record. Off with the records in the scene, and on
-  // with none or with the neutral one, the bytes are the plain run's; on, each cube pixel is the
-  // mirror's tone on that colour through the view's 1/2.2 encode, within 1 code (the rounding's
-  // half, the f32 form's 1e-5 and the store's), and no other pixel moves.
+  // base colour (0.1, 0.2, 0.05), which is not the sward's own, so a multiplier baked for that one
+  // would show. Every vertex one record: off with the records in the scene, and on with none or
+  // with the neutral one, the bytes are the plain run's; on, each cube pixel is the mirror's albedo
+  // through the view's 1/2.2 encode, within 1 code (the rounding's half, the f32 form's 1e-5 and
+  // the store's), and no other pixel moves. Then every vertex a record of its own, by its place:
+  // each pixel lies between the codes of its own triangle's three, so the three read are its.
   Gpu gpu;
   if (!gpu.ok) {
     MESSAGE("renderer unavailable here: " << gpu.why);
     return;
   }
-  const double base[3] = {0.2, 0.4, 0.1};
+  const double base[3] = {0.1, 0.2, 0.05};
+  SceneData mesh;  // what `draw` draws, for the triangles the ids name
+  std::string error;
+  REQUIRE_MESSAGE(make_scene(Caster::cube, mesh, error), error);
   for (const ShadeTier& tier : k_shade_tiers) {
     Options plain{};
     plain.raster = tier.raster;
     plain.shadows = tier.shadows;
     plain.drawn_only = tier.drawn_only;
     plain.leaf = true;
+    plain.leaf_color = Vec4{0.1f, 0.2f, 0.05f, 1.0f};
     plain.view = gfx::ResolveMode::Albedo;
     const Picture none = draw(gpu.device, plain);
     if (!none.available) {
       MESSAGE(std::string(tier.name) << " unavailable here: " << none.why);
       continue;
     }
+    if (tier.drawn_only && !none.drawn_only_resolved) {
+      MESSAGE(std::string(tier.name) << " unavailable here: the device has no mesh shaders");
+      continue;
+    }
     INFO("tier " << tier.name);
+    CHECK(none.rasterized == tier.drawn_only);
     CHECK(pixels_of(none, k_cube) > 200);
     Options off = plain;  // the records there, the switch off
     off.shade_record = shade_word(89, 102, 255);
@@ -1108,14 +1147,16 @@ TEST_CASE("renderer: a sward vertex's tone is the mirror's on every tier") {
       Options on = bare;
       on.shade_record = shade_word(255, c[0], c[1]);
       const Picture p = draw(gpu.device, on);
+      CHECK(p.rasterized == tier.drawn_only);
       CHECK(id_differences_of(p, none) == 0);
       CHECK(bytes_changed(none, p, false) == 0);
+      CHECK(bytes_changed(none, p, true) > 200);  // the record is seen: 4 codes of green or more
       double worst = 0.0;
       for (u32 px = 0; px < k_width * k_height; ++px) {
         if (instance_at(p, px) != k_cube) continue;
         for (int k = 0; k < 3; ++k) {
           const double linear =
-              base[k] * gfx::sward_shade_reference::tone(k, c[0] / 128.0, c[1] / 255.0);
+              gfx::sward_shade_reference::albedo(k, base, c[0] / 128.0, c[1] / 255.0);
           const double want = 255.0 * std::pow(std::fmin(linear, 1.0), 1.0 / 2.2);
           const double got = static_cast<double>(p.frame.color[u64{px} * 4 + static_cast<u32>(k)]);
           worst = std::fmax(worst, std::abs(got - want));
@@ -1124,6 +1165,40 @@ TEST_CASE("renderer: a sward vertex's tone is the mirror's on every tier") {
       INFO("hue " << c[0] << ", age " << c[1] << ", worst " << worst << " codes");
       CHECK(worst <= 1.0);
     }
+    Options placed = bare;  // a record a vertex, the age by its place
+    placed.shade_by_place = true;
+    const Picture p = draw(gpu.device, placed);
+    CHECK(id_differences_of(p, none) == 0);
+    CHECK(bytes_changed(none, p, false) == 0);
+    u32 compared = 0, outside = 0;
+    u8 lowest = 255, highest = 0;
+    for (u32 px = 0; px < k_width * k_height; ++px) {
+      if (instance_at(p, px) != k_cube) continue;
+      const geometry::ClusterMesh& m = mesh.lod.mesh;
+      const geometry::ClusterDesc& cluster = m.clusters[p.frame.ids[px * k_id_words + 1]];
+      const u32 packed = m.triangles[cluster.triangle_offset + p.frame.ids[px * k_id_words + 2]];
+      double least = 255.0, most = 0.0;
+      for (u32 k = 0; k < 3; ++k) {
+        const u32 v = cluster.vertex_offset + geometry::ClusterMesh::unpack(packed, k);
+        const double age = age_at(m.vertices[v]) / 255.0;
+        // The red goes one way with the age: 0.1 live to 0.249 dead.
+        const double red = gfx::sward_shade_reference::albedo(0, base, 1.0, age);
+        const double code = 255.0 * std::pow(red, 1.0 / 2.2);
+        least = std::fmin(least, code);
+        most = std::fmax(most, code);
+      }
+      const u8 got = p.frame.color[u64{px} * 4];
+      lowest = std::min(lowest, got);
+      highest = std::max(highest, got);
+      const double code = static_cast<double>(got);
+      outside += code < least - 1.0 || code > most + 1.0 ? 1u : 0u;
+      compared += 1;
+    }
+    INFO("by place: codes " << u32{lowest} << " to " << u32{highest});
+    CHECK(compared > 200);
+    CHECK(outside == 0);
+    // A triangle spans about 4 codes and the cube 46, so a vertex read for another is seen.
+    CHECK(highest - lowest >= 20);
   }
 }
 
@@ -1133,6 +1208,10 @@ TEST_CASE("renderer: a sward vertex's occlusion takes the ambient and never the 
   // ambient alone, so it goes black (a code of dither); one the sun reaches loses the ambient and
   // keeps the sun; and nothing off the cube moves. The shadow view, the sun's term alone, does not
   // move at all, which is what keeps this and the canopy's law (G250) from taking the sun twice.
+  // The eye stands in the plane of the sun and the up axis, so the two faces it sees are the one
+  // turned from the sun and the top. Last, the cube as the near form of a hand-off that starts at
+  // 3 m: its own band ends the fade, so at 6 m the same records leave its bytes alone, where the
+  // session's band, 21 m, draws them whole.
   Gpu gpu;
   if (!gpu.ok) {
     MESSAGE("renderer unavailable here: " << gpu.why);
@@ -1143,12 +1222,18 @@ TEST_CASE("renderer: a sward vertex's occlusion takes the ambient and never the 
     off.raster = tier.raster;
     off.shadows = tier.shadows;
     off.drawn_only = tier.drawn_only;
+    off.eye = Vec3{-6.0f, 3.0f, 0.0f};
     const Picture sun_off = draw(gpu.device, off);
     if (!sun_off.available) {
       MESSAGE(std::string(tier.name) << " unavailable here: " << sun_off.why);
       continue;
     }
+    if (tier.drawn_only && !sun_off.drawn_only_resolved) {
+      MESSAGE(std::string(tier.name) << " unavailable here: the device has no mesh shaders");
+      continue;
+    }
     INFO("tier " << tier.name);
+    CHECK(sun_off.rasterized == tier.drawn_only);
     Options on = off;
     on.vertex_shade = true;
     on.shade_record = shade_word(0, 128, 0);
@@ -1179,7 +1264,16 @@ TEST_CASE("renderer: a sward vertex's occlusion takes the ambient and never the 
                                    << "; sunlit " << sunlit << ", darker and lit " << sunlit_kept);
     CHECK(sunlit > 200);
     CHECK(sunlit_kept == sunlit);
+    CHECK(away > 200);
     CHECK(away_black == away);
+    off.near_role = true;
+    on.near_role = true;
+    const Picture banded = draw(gpu.device, off);
+    const Picture banded_on = draw(gpu.device, on);
+    CHECK(pixels_of(banded, k_cube) > 200);
+    CHECK(id_differences_of(banded, banded_on) == 0);
+    CHECK(bytes_changed(banded, banded_on, true) == 0);
+    CHECK(bytes_changed(banded, banded_on, false) == 0);
   }
 }
 

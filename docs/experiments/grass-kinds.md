@@ -1364,6 +1364,12 @@ of a kind was one flat tone, its base as bright under the sky as its tip. Behind
 without one is neutral, and a neutral record (all the sky, the material's own chlorophyll, live)
 returns the pixel's bytes unchanged. Nothing asks for a species or a generator.
 
+**A scene streamed in pages draws none yet: that is the row's second stage.** The records are laid
+out by scene-wide vertex, and the streamer rewrites a resident cluster's vertices to its page's slot
+of the pool, so they would be read at some other vertex's place. Until the pages carry the records
+themselves a streamed scene uploads none (`GpuScene::create_sward_shade`) and its picture is the one
+with the switch off.
+
 **The occlusion is the sky's and the bounce's, never the sun's.** The byte is `89 + 166 · arc`, 0.35
 at the root to 1 at the tip. It multiplies the indirect light where a material's occlusion map does;
 the sun keeps its own law ([the canopy's attenuation](grass-shadows-g249.md#12-the-canopys-own-attenuation-g250)),
@@ -1388,25 +1394,53 @@ to the cards and gone at that distance (10.5 m and 21 m at the default band). Th
 hand-off's because the cards are baked without the occlusion, so a blade that arrives with none
 leaves the step between the two levels as it was; the start is **chosen**: an 8 mm blade is about a
 pixel wide at 16.6 m at 2160 lines, and a gradient along a blade finer than a pixel is noise. The
-tones do not fade.
+hue and the age do not fade.
+
+**Whose distance that is.** An instance with a hand-off role, near or far, carries its own band
+(`InstanceDesc::band`, G136), and the fade reads that, so a scene or a patch with another band
+(G246's) needs nothing here. An instance with no role carries no distance, and two kinds of patch
+have none: the cards past the hand-off's own ring, placed alone, and a near form placed alone where
+a scene is read whole. Those take the session's band (`renderer.flora.sward_near_m` and
+`sward_fade_m`), which is what every instance's own word is made from today. Read as "no band, no
+fade" instead, a card past that ring would darken where the same card inside it does not (the far
+forms carry the cook's occlusion too), a step at the ring's edge.
 
 **The hue is chlorophyll, and moves green alone.** The byte over 128 is the leaf's chlorophyll over
 its material's. The reciprocal of a leaf's reflectance less its near-infrared one's is linear in its
 chlorophyll over 525 to 555 nm, r² above 0.94 (Gitelson, Gritz and Merzlyak 2003, *J. Plant
-Physiol.*, the abstract read: maple, chestnut, a wild vine and beech, **no grass**). With the
-blade's green 0.12 and a grass leaf's near-infrared 0.35 (CLM 5's technical note, table 2.3.1) the
-green is multiplied by `1 / (0.343 + 0.657 c)`: 1.154 at the cook's lowest byte (102), 0.886 at its
-highest (153), 1.009 in the mean. The cook's range, ±20 % of chlorophyll from leaf to leaf, is
+Physiol.* 160:271–282, the abstract read: maple, chestnut, a wild vine and beech, **no grass**).
+With the pixel's own green `g` and a grass leaf's near-infrared `n`, 0.35 (CLM 5.0's technical note,
+table 2.3.1), the green at `c` times the material's chlorophyll is `g / (g/n + (1 − g/n) c)`. **It
+starts from the pixel's green and not from a multiplier worked out for one leaf**, so a material of
+another green, or a texture's texel, obeys the same law, and a green at or over the near-infrared's
+is a surface chlorophyll does not explain and stays as it is. On the default blade (0.12) the
+multiplier is `1 / (0.343 + 0.657 c)`: 1.154 at the cook's lowest byte (102), 0.886 at its highest
+(153), 1.009 in the mean. The cook's range, ±20 % of chlorophyll from leaf to leaf, is
 **uncalibrated**: the survey found (Zhang and others 2020, *Front. Plant Sci.* 11:1244, 421 species)
 gives the spread between species, not between a sward's leaves.
 
-**The age goes to a dead leaf.** CLM 5's table 2.3.1 gives grasses a visible reflectance of 0.11 for
-the leaf and 0.31 for the stem, from Asner and others 1998's grassland spectra; **reading that stem
-as a senesced leaf is this page's**, not the note's. The ratio, 2.82, times the live blade's mean,
-in the colour of the sward's standing dead canopy ([the canopy's colour](grass-sward.md)), is
-(0.249, 0.210, 0.132) for the default blade, applied as a multiplier (4.53, 1.75, 3.78) of whatever
-the material's albedo is, held to 1. The cook marks a blade aged with probability `straw_share`
-(0.1 by default).
+**The age goes to a dead leaf.** CLM 5.0's table 2.3.1 gives grasses a visible reflectance of 0.11
+for the leaf and 0.31 for the stem, from Asner and others 1998's grassland spectra; **reading that
+stem as a senesced leaf is this page's**, not the note's. The ratio, 2.82, times the default live
+blade's mean, in the colour of the sward's standing dead canopy ([the canopy's
+colour](grass-sward.md)), is (0.249, 0.210, 0.132). **That is a colour the albedo goes to, linearly
+in the age, not a multiplier of it**: a dead leaf has lost what made the live ones differ, and a
+multiplier would send a light material past 1. Every kind's dead leaf is so the same colour, which
+is **chosen**: no source read gives one by kind. The cook marks a blade aged with probability
+`straw_share` (0.1 by default).
+
+**What the sources let us take.** Two papers' facts and one table's, no text, code or data file:
+
+| Source | Taken | Licence, read 2026-12-22 |
+|---|---|---|
+| CLM 5.0's technical note, table 2.3.1 | grass leaf 0.11 visible and 0.35 near-infrared, grass stem 0.31 visible | its source sits in the CTSM repository, whose licence (UCAR's) lets the software "and associated documentation files" be used, copied and changed with its notice kept |
+| Gitelson, Gritz and Merzlyak 2003 | that the reciprocal reflectance is linear in chlorophyll, and over which bands | Elsevier's; no open licence found; the abstract alone read, the relation stated in our own words and none of its fitted constants used |
+| Asner and others 1998 | nothing directly: the note's table derives its grasses from it | not read |
+
+The model's current note gives the same grass leaf 0.05 and 0.28, from Majasalmi and Bright 2019,
+and keeps the stem's 0.31. Taken instead, the near-infrared would move the default blade's green by
+1.131 and 0.900 at the cook's two ends, and the ratio of dead to live would be 6.2, a dead leaf of
+0.43: brighter than the stem it is read from, so the pair of one table is kept.
 
 **What it moves at the hand-off.** The cards carry a neutral hue and no age, so the near blades'
 mean tone leaves theirs behind by the straw: computed from the two albedos and the straw share, the
@@ -1415,15 +1449,39 @@ near mean's L\* rises by about 0.6 at a share of 0.03, 1.95 at 0.1 and 4.65 at 0
 
 **Where it is read.** Once, in the resolve, from the pixel's triangle's three vertices, so the
 hardware, software and vertex rasterizers, the ray path and the drawn-only draw over it (R226) read
-the same words. **Not read**: a traced hit's shading, the bounce and the reference path tracer keep
-the kind's own albedo and no occlusion, so a mirror or a bounce sees the flat tone and a path-traced
-reference differs from the resolve on these pixels while the switch is on. An aged blade still
-transmits what a live one does (0.8 of its reflectance, G237) where CLM 5's stem has 0.12 against
-0.31, 0.39.
+the same words. An aged blade still transmits what a live one does (0.8 of its reflectance, G237)
+where CLM 5's stem has 0.12 against 0.31, 0.39.
+
+**Where it is not read, accepted for this stage**: four other shaders light a blade and none asks
+for its record, so each draws the kind's flat tone and no occlusion.
+
+| Reader | When it meets a blade |
+|---|---|
+| a reflection's hit (`hit_shade.slang`) | its rays are the casters', which meet an untraced sward only inside `renderer.sward.caster_m` (0, off) |
+| the bounce's gather (`gi_update.slang`) | the same rays |
+| the water's traced refraction (`water_refract.slang`) | the same rays |
+| the reference path tracer | its camera's rays meet every blade, so **a path-traced reference differs from the resolve on shaded pixels while the switch is on** |
+
+The existing cases that hold two of these readers together, with the switch on, by what their scenes
+contain (read, not run):
+
+| Case | Why it holds |
+|---|---|
+| `reference_tests.cpp`, "at one bounce it converges to the resolve's picture" | no mesh with section 41 |
+| `gi_cache_tests.cpp`, the bounce against the path tracer | the same |
+| `surface_reflect_tests.cpp`, "the mirror pixels agree with the reference path tracer" | the same |
+| `alpha_mask_tests.cpp`, "the reference path tracer sees through the holes" | the same; its sward is a hand-made quad with no record |
+| `untraced_tests.cpp`, "the reference path tracer sees an untraced instance and is not shadowed by it" | its cube carries records only where a case sets them, and this one sets none |
+
+None of them would differ, and none would notice: a case that holds the path tracer to a shaded
+blade comes with the reader that shades one. `sward_steps_tests.cpp` cooks a real sward and prints
+its table by the resolve alone; with the switch on the numbers move and its checks, which are
+counts, do not.
 
 **What it costs, by arithmetic.** Off: no stream, no constant set, and the read is folded out of
 every pipeline; the resolve's block is 16 bytes longer. On: 4 bytes a vertex up to the last mesh
-that has records, and three 4-byte loads a pixel. Its milliseconds are a flight's to measure.
+that has records, three 4-byte loads a pixel and, on a pixel whose three are not neutral, two
+divisions. Its milliseconds are a flight's to measure.
 
 ## Not read
 
