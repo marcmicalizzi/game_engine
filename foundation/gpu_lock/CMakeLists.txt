@@ -4,7 +4,7 @@
 # implementation, tools/lib/MachineLock.psm1.
 engine_module(NAME gpu_lock LAYER foundation
   DEPS base containers json platform time
-  SOURCES src/gpu_lock.cpp src/device_hold.cpp)
+  SOURCES src/gpu_lock.cpp src/device_hold.cpp src/liveness.cpp)
 
 engine_module_tests(NAME gpu_lock
   SOURCES tests/gpu_lock_tests.cpp tests/device_hold_tests.cpp)

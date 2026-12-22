@@ -279,6 +279,9 @@ ParsedLock parse_lock(std::string_view text) {
   text_of("started", out.started);
   text_of("expires", out.expires);
   text_of("host", out.host);
+  text_of("alive", out.alive);
+  text_of("alive_kind", out.alive_kind);
+  text_of("alive_id", out.alive_id);
   if (const JsonValue* v = root.find("pid"); v != nullptr) {
     if (!v->get_u64(out.pid)) {
       std::string_view s;
@@ -300,7 +303,8 @@ ParsedLock parse_lock(std::string_view text) {
 }
 
 std::string lock_body(std::string_view owner, std::string_view purpose, u64 pid,
-                      std::string_view started, i64 expires_unix_s, std::string_view host) {
+                      std::string_view started, i64 expires_unix_s, std::string_view host,
+                      const AliveMark* mark) {
   JsonValue body = JsonValue::object();
   body.set("owner", owner);
   body.set("purpose", purpose);
@@ -308,6 +312,13 @@ std::string lock_body(std::string_view owner, std::string_view purpose, u64 pid,
   body.set("started", started);
   body.set("expires", format_iso8601_utc(expires_unix_s));
   body.set("host", host);
+  // After the protocol's six, and only when the holder keeps a mark: a lock with none is the
+  // bytes it always was.
+  if (mark != nullptr && !mark->name.empty()) {
+    body.set("alive", std::string_view(mark->name));
+    body.set("alive_kind", std::string_view(mark->kind));
+    body.set("alive_id", std::string_view(mark->id));
+  }
   return write_json(body, JsonWriteOptions{.pretty = false});
 }
 
