@@ -72,6 +72,7 @@
 // top-level record's mask (tlas_references.slang, `instance_ray_mask` in scene.slang).
 
 #include "dispatch.slang"
+#include "exact.slang"
 #include "scene.slang"
 #include "field_rest.slang"
 
@@ -778,15 +779,15 @@ uint keep_capacity(uint kind) { return kind == 0 ? g_params.capacity : reference
 
 // One row of the 3x4 applied to the sphere's centre, then the instance's translation from the eye,
 // one rounding a line: `gfx::rt_keep_key` mirrors exactly this. Not `instance_point`, whose dots
-// are not `precise` and which a driver may fuse.
+// a driver may fuse: every operation here is exact.slang's, which the compiled module's
+// NoContraction holds (tests/exact_arithmetic_tests.cpp; R237).
 float keep_axis(float4 row, float4 c, float from_eye) {
-  precise const float a = row.x * c.x;
-  precise const float b = row.y * c.y;
-  precise const float ab = a + b;
-  precise const float e = row.z * c.z;
-  precise const float abe = ab + e;
-  precise const float result = abe + from_eye;
-  return result;
+  const float a = exact_mul(row.x, c.x);
+  const float b = exact_mul(row.y, c.y);
+  const float ab = exact_add(a, b);
+  const float e = exact_mul(row.z, c.z);
+  const float abe = exact_add(ab, e);
+  return exact_add(abe, from_eye);
 }
 
 // `q` (gfx::rt_keep_q): (asuint(d²) − asuint(r²) + 8·2²³) >> 13, clamped first so nothing wraps.
@@ -825,13 +826,13 @@ uint2 keep_key(InstanceDesc instance, FrameEye eye, float4 sphere) {
   const float x = keep_axis(instance.rows[0], sphere, from_eye.x);
   const float y = keep_axis(instance.rows[1], sphere, from_eye.y);
   const float z = keep_axis(instance.rows[2], sphere, from_eye.z);
-  precise const float xx = x * x;
-  precise const float yy = y * y;
-  precise const float zz = z * z;
-  precise const float xy = xx + yy;
-  precise const float d2 = xy + zz;
-  precise const float r = sphere.w * instance.scale_max;
-  precise const float r2 = r * r;
+  const float xx = exact_mul(x, x);
+  const float yy = exact_mul(y, y);
+  const float zz = exact_mul(z, z);
+  const float xy = exact_add(xx, yy);
+  const float d2 = exact_add(xy, zz);
+  const float r = exact_mul(sphere.w, instance.scale_max);
+  const float r2 = exact_mul(r, r);
   return uint2(keep_q(d2, r2), keep_hash(instance, eye));
 }
 

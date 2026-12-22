@@ -68,9 +68,11 @@ float3 display_output(float3 linear_color, uint2 pixel, uint steps) {
 // bits under a code first, so a value handed over as it is lands on the lower code up to a
 // sixteenth of a code above an edge — where, is the driver's to say, and a last bit of a
 // driver's `pow` moves it. A code's centre is half a code from either edge, so whatever a store
-// does within that is this code: the picture's bytes are the shader's. `precise`, so the product
-// is rounded before the half is added, as display.h's is. `codes` 0 is the value as it came — a
-// float target, or a caller that leaves the rounding to the store.
+// does within that is this code: the picture's bytes are the shader's. `precise` asks that the
+// product be rounded before the half is added, as display.h's is, and today's compiler passes the
+// word on to no driver (gfx.md, "Exact arithmetic"): one that fuses the two moves a value within a
+// rounding of a code's edge. `codes` 0 is the value as it came — a float target, or a caller that
+// leaves the rounding to the store.
 float3 display_stored(float3 value, uint codes) {
   if (codes == 0) return value;
   const float s = float(codes);

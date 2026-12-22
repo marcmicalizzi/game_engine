@@ -1,0 +1,47 @@
+// Float arithmetic no compiler may change (docs/subsystems/gfx.md, "Exact arithmetic"; roadmap
+// R237). No bindings and no entry points.
+//
+// Each function is one correctly rounded operation that carries SPIR-V's NoContraction: neither
+// spirv-opt nor a driver may fuse it with another into a multiply-add, and neither may reassociate
+// it. A computation two shaders, or a shader and the CPU, must agree on to the bit is written with
+// these, one call an operation, in the order its mirror uses.
+//
+// **Why not `precise`.** The pinned Slang writes no decoration for the keyword when it emits SPIR-V
+// directly, which engine_shaders() asks for: it marks nothing. And why not `-fp-mode precise`: it
+// is a whole module's, and these computations sit inside the rasterizers and the resolve, whose
+// other arithmetic a driver should stay free to fuse. A module that must be exact throughout
+// (systems/water_live) takes the flag.
+//
+// There is no division, square root or dot here: Vulkan does not round the first two correctly, so
+// the decoration would not make them agree, and a dot is written out as products and sums.
+//
+// Held by tests/exact_arithmetic_tests.cpp, which reads the compiled modules.
+
+#ifndef ENGINE_EXACT_SLANG
+#define ENGINE_EXACT_SLANG
+
+float exact_add(float a, float b) {
+  return spirv_asm {
+    %sum:$float = OpFAdd $a $b;
+    OpDecorate %sum NoContraction;
+    result:$float = OpCopyObject %sum;
+  };
+}
+
+float exact_sub(float a, float b) {
+  return spirv_asm {
+    %difference:$float = OpFSub $a $b;
+    OpDecorate %difference NoContraction;
+    result:$float = OpCopyObject %difference;
+  };
+}
+
+float exact_mul(float a, float b) {
+  return spirv_asm {
+    %product:$float = OpFMul $a $b;
+    OpDecorate %product NoContraction;
+    result:$float = OpCopyObject %product;
+  };
+}
+
+#endif  // ENGINE_EXACT_SLANG

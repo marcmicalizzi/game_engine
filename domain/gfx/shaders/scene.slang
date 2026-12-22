@@ -120,9 +120,10 @@ uint software_count(uint64_t eye_address, FrameEye eye) {
 // 2^24 cells), then the two offsets, in the order that keeps every intermediate the size of the
 // result — `(cells - eye) + local` where the point's cell is above the eye's, which near the eye is
 // an eye at the top of its cell and a point at the bottom of the next, and `(cells + local) - eye`
-// otherwise — and the eye's residual last. `precise` is SPIR-V's NoContraction on every operation,
-// so the driver neither fuses nor reorders it: the world-eye test holds this function to the CPU's
-// to the bit, and a scene moved by whole cells hands it the same operands and gets the same bits.
+// otherwise — and the eye's residual last. `precise` asks that nothing fuse or reorder it, and
+// today's compiler passes the word on to no driver (gfx.md, "Exact arithmetic"). The world-eye test
+// holds this function to the CPU's to the bit, and a scene moved by whole cells hands it the same
+// operands and gets the same bits.
 float relative_axis(int cell, float local, int eye_cell, float eye_local, float eye_residual) {
   precise const float cells = float(cell - eye_cell) * 64.0;
   precise const float from_local =
