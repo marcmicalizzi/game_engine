@@ -6,11 +6,9 @@
   "by": "Marc Micalizzi",
   "deltas": {
     "engine_view.main_cpp.lines": 1,
-    "page:docs/subsystems/renderer.md": 1156,
-    "page:docs/subsystems/apps.md": 111,
-    "page:docs/subsystems/gfx.md": 360,
-    "page:docs/subsystems/protocol.md": -6,
-    "page:docs/ci/what-to-run.md": -42,
+    "page:docs/subsystems/renderer.md": 1161,
+    "page:docs/subsystems/apps.md": 135,
+    "page:docs/subsystems/gfx.md": 390,
     "page:docs/experiments/frame-waits-on-the-card.md": 7128
   }
 }
