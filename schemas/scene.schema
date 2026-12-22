@@ -96,8 +96,8 @@ struct MeshMaterialProjection @version(1) {
 /// Version 3: `sound` (roadmap S112).
 /// Version 4: `sampling` (roadmap T150).
 /// Version 5: `projection` (roadmap R236).
-/// Version T410_VERSION_OWED: `ground` (roadmap T410).
-struct Mesh @version(5) @additive(3, 4, 5) {
+/// Version 7: `ground` (roadmap T410).
+struct Mesh @version(7) @additive(3, 4, 5, 7) {
   /// What the README, the overlay and a run's summary call it.
   name: string
   /// A glTF, GLB or .clusters file, relative to the scene file.
@@ -134,7 +134,7 @@ struct Mesh @version(5) @additive(3, 4, 5) {
   /// water body, beside the scene's terrain or in place of one. Read once, at the load. A mesh that
   /// bends (a skin, morph targets, moving parts), that a generator makes, that declares a content
   /// class itself or by an image, or whose instance raises one is refused.
-  ground: bool = false @since(T410_VERSION_OWED)
+  ground: bool = false @since(7)
 }
 
 /// A skinned instance's clip, carried for the host and never read by the renderer.
