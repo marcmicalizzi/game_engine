@@ -7286,7 +7286,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
               // words, and the kept passes read the cut.
               if (p == 2 && keep_bounds)
                 b.read(cull_instances_->rg_bounds, gfx::Access::ComputeRead);
-              if (p >= (rt_blas_by_use_ ? 1u : 2u) && p <= 7) {  // R439: the first scan counts there
+              if (p >= (rt_blas_by_use_ ? 1u : 2u) && p <= 7) {  // R439: the first scan counts too
                 b.read(rt.keep, gfx::Access::ComputeRead);
                 b.write(rt.keep, gfx::Access::ComputeReadWrite);
               }

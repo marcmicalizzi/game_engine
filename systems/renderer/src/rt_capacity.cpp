@@ -133,7 +133,7 @@ tunables::Int rt_reference_mib{"renderer.rt.reference_mib", k_default_rt_referen
                                "Most device memory the frame's references to the cluster cache "
                                "may take, in MiB; past it a frame drops whole instances"};
 
-// R439 (rt_capacity.h, "The bottom-level set by what frames built"). Off: no flight has measured it.
+// R439 (rt_capacity.h, "The bottom-level set by what frames built"). Off: nothing has measured it.
 tunables::Bool rt_blas_by_use{
     "renderer.rt.blas_by_use", false,
     "Size the per-instance bottom-level structures' set by what recent frames built instead of by "

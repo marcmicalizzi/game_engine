@@ -5,12 +5,13 @@
 //   is the switch off — and the policy over a trace of demands with a jump in it: how long a frame
 //   may be short, what the floor keeps whole, and what the drop's warning calls the bound;
 // - on a device: with the switch on, a scene within the floor draws what it drew from a set of the
-//   same size; a set its frames have shrunk, met by a camera's cut, drops whole instances and says
-//   so for the frames in flight and no longer; and a frame somebody waits for never does.
+//   same size; a set its frames have shrunk draws what it drew while the frames fit it, and, met by
+//   a camera's cut, drops whole instances and says so for the frames in flight and no longer; and a
+//   frame somebody waits for never does.
 //
-// The cut itself is held to its rule word for word by `domain/gfx`'s records tests. The scene is ten
-// thousand rigid heightfield tiles, so it needs no content. The device cases say so and stop on a
-// device without cluster acceleration structures and ray queries.
+// The cut itself is held to its rule word for word by `domain/gfx`'s records tests. The scene is
+// ten thousand rigid heightfield tiles, so it needs no content. The device cases say so and stop on
+// a device without cluster acceleration structures and ray queries.
 #include "test_device.h"
 
 #include <domain/gfx/device.h>
@@ -233,8 +234,8 @@ TEST_CASE("rt structures: over a camera's cut the set is short for the read-back
       t.frame(9000);
     CHECK(t.held == t.floor);  // 9,000 and its headroom are within the floor
     CHECK(t.short_frames == 0);
-    // The cut: 90,000 structures from one frame to the next. The frames recorded before the first of
-    // them was read back are short, and the one that reads it is not.
+    // The cut: 90,000 structures from one frame to the next. The frames recorded before the first
+    // of them was read back are short, and the one that reads it is not.
     for (u32 k = 0; k < 120; ++k)
       t.frame(90000);
     CHECK(t.short_frames == k_frames_in_flight);
@@ -289,7 +290,8 @@ TEST_CASE("rt structures: a drop names the set's count beside the bounds it met"
          k_rt_bound_capacity | k_rt_bound_budget) == 31u);
 }
 
-TEST_CASE("rt structures: a scene within the floor draws what it drew, from a set of the same size") {
+TEST_CASE(
+    "rt structures: a scene within the floor draws what it drew, from a set of the same size") {
   gfx::Device device;
   if (!open_tracing(device)) return;
   std::string error;
@@ -358,9 +360,18 @@ TEST_CASE("rt structures: a camera's cut drops for the frames in flight, counts 
     CHECK(rt.overflow_frames == 0);
     CHECK(rt.dropped_instances == 0);
 
+    // **A frame that fits the smaller set draws what it drew**: the picture of a renderer that
+    // holds the worst case, with the set still shrunk after it and nothing dropped or grown for.
+    CHECK(differing(whole, sized, k_near, index) == 0);
+    ++index;
+    CHECK(whole.held() == whole.worst());
+    CHECK(sized.held() * 2 <= first);
+    CHECK(rt.blas_built == rt.blas_wanted);
+    CHECK(rt.overflow_frames == 0);
+
     // **The cut**, with frames in flight: the ones recorded before the first of them was read back
-    // drop, each counted, and none after. (The chain's other capacities shrank by the same knobs, so
-    // the bound may name one of them too.)
+    // drop, each counted, and none after. (The chain's other capacities shrank by the same knobs,
+    // so the bound may name one of them too.)
     sized.fly(k_far, 10, index);
     MESSAGE("the cut to " << rt.blas_wanted << " structures: " << rt.overflow_frames
                           << " frames dropped " << rt.dropped_instances << " instances, bound by "
