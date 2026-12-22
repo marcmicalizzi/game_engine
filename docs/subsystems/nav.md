@@ -241,7 +241,7 @@ decides which of two links between the same two regions is the crossing, and nod
 **The exception is a removed link**: `remove_link` (and `add_link` over an id already held) drops the
 edge between the two regions even where a doorway or another link also joins them, and it stays gone
 until one of their tiles lands again, so an estimate taken in between depends on when the tiles
-landed. It is a fault found while building S152, not mended here.
+landed. It is a fault found while building S152 and not mended here: roadmap S161.
 
 Its resident cost is `TileRegionInfo` (44 B) and `TilePortal` (24 B) per region and per portal,
 plus a `RegionNode` (52 B) and its edges. At four regions and ten portals a tile, a 10,000-tile
