@@ -4,8 +4,8 @@
   invalid COFF sections`. The build's repair compiles the object again, and mostly the next build
   links. Is the object corrupt, and if not, what is it?
 - **Answer, 2026-12-22.** None of the forty objects kept is corrupt. The refusals follow what is being
-  linked, not the machine's load. The likely cause is the state of the incremental link (the `.ilk`
-  and the old image) after an object of a library, nearly always a `/WHOLEARCHIVE` one, is replaced.
+  linked; load alone does not explain them. The likely cause is the state of the incremental link (the
+  `.ilk` and the old image) after an object of a library, nearly always a `/WHOLEARCHIVE` one, is replaced.
   That is not proved: nothing was reproduced, built or linked for this page.
 - **What follows for a contributor** is in
   [a corrupt object at the link](../ci/local-linux.md#a-corrupt-object-at-the-link): what the repair
@@ -122,11 +122,12 @@ Twelve sources in ten libraries; five of the repairs are in `msvc-release`.
   trees within thirty minutes (C, D, E), in two of them as the same bytes. `heightfield` on 2026-12-21
   in two (G, C) 15 minutes apart, each its own compile. `collision_draw` on the night of 2026-11-20 in
   four (D, F, B, G).
-- **An object the repair had compiled was refused again, three times.** `protocol` in tree F on 12-01,
-  two minutes after it was compiled again; `tissue` in tree C, compiled by the repair of 11-20 15:31
-  and refused nine hours later; and `tissue` in tree D, if the empty folder of 00:22:37 was its first
-  refusal. In the first two the object is the same as the one before it but for the time stamp. So
-  compiling it again is not what makes the next link pass.
+- **An object the repair had compiled was refused again, twice for certain and likely a third time.**
+  `protocol` in tree F on 12-01, two minutes after it was compiled again; `tissue` in tree C, compiled
+  by the repair of 11-20 15:31 and refused nine hours later; and `tissue` in tree D, if the
+  empty folder of 00:22:37 was its first refusal. In the first two the object is the same
+  as the one before it but for the time stamp. So compiling it again is likely not what makes the next
+  link pass.
 - **A few sources carry most of it.** `collision_draw` is 18 of the forty, in five trees; the schemas'
   `protocol` 6, `tissue` 4, audio's `protocol` 3, `heightfield` 2, and seven others one each.
 - **The dates cluster.** The repairs fall on eighteen nights. Eleven of the thirty-nine are in the

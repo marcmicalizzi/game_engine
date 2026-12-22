@@ -625,9 +625,9 @@ pure (`tools/lib/CompilerCache.psm1`), tested in `tools.linux_build`. Keeping th
 objects kept by thirty-nine repairs between 2026-11-16 and 2026-12-21 are all whole, each the same
 bytes as its library's member, and all but one in libraries linked `/WHOLEARCHIVE`
 ([what was refused, and the causes ranked](../experiments/link-refusals.md)). Compiling the object
-again is not what lets the next link pass: an object the repair had just compiled, the same but for
-its time stamp, was refused again. A refused link seems to leave no image, which would make the next
-link of it a full one. So the change is not at fault, and the repair may itself bring the next
+again is likely not what lets the next link pass: an object the repair had just compiled, the
+same but for its time stamp, was refused again. A refused link seems to leave no image, which would
+make the next link of it a full one. So the change is not at fault, and the repair may itself bring the next
 refusal: a library archived again is linked again, incrementally, into every image that uses it.
 
 **Reading `found.json`**, whose `refused` lists the images of the first refusal and `second` those of
@@ -648,9 +648,9 @@ Any of the last three is news: keep the folder and write it on that page, with t
 **LNK1123 is not recognised or repaired** (2026-11-02). Two MSVC links stopped that day on a single
 object, with LNK1236 or LNK1123: `engine_ruins_impl.lib(synthetic_blocks.cpp.obj)` in the gate's
 `msvc-debug`, and an object of `systems/muscle`'s tests in an `msvc-no-ecs` tree. It was laid on the
-compiler cache at the time; no reading of its bytes is recorded. What was done by hand still holds
-for a refusal the script does not repair: delete that one `.obj` under `build/<preset>/` and build
-again, which linked in a minute; never a clean build.
+compiler cache at the time; no reading of its bytes is recorded. For a refusal the script
+does not repair, start the build again unchanged first. If it is refused again, delete that one
+`.obj` under `build/<preset>/` and build, which linked in a minute that day; never a clean build.
 
 #### `build -Affected`
 
