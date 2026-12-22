@@ -618,6 +618,18 @@ const std::vector<CorpusSave>& corpus() {
        {"engine.doc.Patch 1 -> 2", "engine.npc.Resident 2 -> 3"},
        "31278070c16babc9",
        {"engine.npc.Resident", "engine.npc.Place"}},
+      // Written by the build that made `Resident` version 3 (an override of its routine, S53): the
+      // same world in v5's formats, one of its residents sent to eat from 2 s until 5.5 s, so its
+      // override is in force in the save and ends in the second after it.
+      // S53_FILL: the save and its three hashes are a build's to make (the README, "Adding a
+      // version"). A hash is 16 hex digits, so none of the three can pass as it stands.
+      {"v5-residents",
+       300,
+       "S53_FILL saved",
+       "S53_FILL loaded",
+       {},
+       "S53_FILL continued",
+       {"engine.npc.Resident", "engine.npc.Place"}},
   };
   return saves;
 }
@@ -806,6 +818,7 @@ TEST_CASE("document corpus: every save's document opens and saves to what this v
   if (saved.count("v3") != 0) CHECK(saved["v3"] == committed("v4"));
   if (saved.count("v4") != 0) CHECK(saved["v4"] == committed("v4"));
   if (saved.count("v5") != 0) CHECK(saved["v5"] == committed("v5"));
+  if (saved.count("v5-residents") != 0) CHECK(saved["v5-residents"] == committed("v5-residents"));
   if (saved.count("v4-residents") != 0) {
     // Written before a resident could hold an override (`Resident` version 3, roadmap S53), which
     // none of its residents has: what this version saves differs in the version its layers' type
