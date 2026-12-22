@@ -391,12 +391,12 @@ TEST_CASE("water reference: crests stand only on a current fast enough and turn 
   // The share, from the flume's authors' model (the grounding page, "What R274 draws of it"): the
   // slope's variance at the stationary wavenumber, the mean over the two exponents, times what a
   // Poisson spread of 0.698 holds within 30 degrees of the flow.
-  const double k_pi = 2.0 * std::acos(0.0);
+  const double half_turn = 2.0 * std::acos(0.0);  // pi
   constexpr double k_spread = 0.698;
   constexpr double k_ratio = (1.0 + k_spread) / (1.0 - k_spread);
-  const double both_ways = (k_ratio + 1.0 / k_ratio) / (2.0 * k_pi);  // 0.923
+  const double both_ways = (k_ratio + 1.0 / k_ratio) / (2.0 * half_turn);  // 0.923
   const double at_k0 = 0.5 * (1.0 / (1.0 + both_ways / 2.0) + 1.0 / (1.0 + both_ways / 4.0));
-  const double within = std::atan(k_ratio * std::tan(k_pi / 12.0)) * 2.0 / k_pi;
+  const double within = std::atan(k_ratio * std::tan(half_turn / 12.0)) * 2.0 / half_turn;
   CHECK(off_by(at_k0 * within, wref::k_live_standing_share) < 0.01);
 
   const wref::Slope2 d{0.6, -0.8};
