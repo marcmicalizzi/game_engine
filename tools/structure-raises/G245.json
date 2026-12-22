@@ -8,13 +8,10 @@
     "renderer.gpu_scene_cpp.lines": 1,
     "renderer.gpu_scene_h.lines": 6,
     "page:docs/subsystems/renderer.md": 1572,
-    "page:docs/subsystems/apps.md": -24,
-    "page:docs/subsystems/gfx.md": 628,
+    "page:docs/subsystems/gfx.md": 632,
     "page:docs/subsystems/flora.md": 147,
     "page:docs/subsystems/water.md": 9,
-    "page:docs/subsystems/protocol.md": -6,
-    "page:docs/ci/what-to-run.md": -42,
-    "page:docs/experiments/grass-kinds.md": 10164,
+    "page:docs/experiments/grass-kinds.md": 10162,
     "page:docs/experiments/grass-sward.md": 99,
     "page:docs/experiments/grass-shadows-g249.md": 145
   }
