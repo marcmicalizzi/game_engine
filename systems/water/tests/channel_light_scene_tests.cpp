@@ -175,8 +175,9 @@ constexpr const char* k_brook = R"([{"name": "brook",
 // same cache; and the white is lit on its own plane. Before W161 the water took the raw sky
 // (`sky_ambient`), so its ratio was a little below 1 against the ground's share. Measured
 // 2026-11-22 (RTX 5090, 320 x 240): before, the water 0.896 against the ground 0.300 (ln 1.09,
-// 3.6 times the bound); after, the water 0.252 against the same 0.300 (ln 0.17). The cache-off
-// colour's bytes hash the same at W161's rule 1 and rule 2 (e61fb2948277c59d on that card).
+// 3.6 times the bound); after, the water 0.252 against the same 0.300 (ln 0.17). On that day
+// the cache-off colour's bytes hashed the same at W161's rule 1 and rule 2 (e61fb2948277c59d on
+// that card: a record of 2026-11-22 that nothing holds and later rows may move).
 TEST_CASE("water channel: under a roof, the water's ambient is what the scene lets through") {
   if (!traces_here()) return;
   const test::TempDir tmp("water_channel_roof");

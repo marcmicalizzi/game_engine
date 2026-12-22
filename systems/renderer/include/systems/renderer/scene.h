@@ -265,7 +265,7 @@ struct SceneWater {
   // **Ripples under a light wind** (W338 stage 1; water.md, "Ripples under a light wind"): the
   // table above, and every redraw of it, takes the onset and the capillary-gravity bands
   // (`gfx::water_spectrum`'s `ripples`). The `renderer.water.ripples` tunable's value when the
-  // scene was read; false, the default, is the table as before W338.
+  // scene was read (true by default since 2026-12-21); false is the table as before W338.
   bool ripples = false;
   // **The scene's wind** (gfx.md, "The water reads the wind"; W136): the body follows the scene's
   // wind
@@ -337,6 +337,15 @@ WaterSwashNumbers water_swash_numbers(const SceneWater& water);
 // GPU scene's own), so a host's ears read the arrival the picture's waves are drawn from.
 void water_surface_of(const SceneWater& water, const WaterSwashNumbers& n, gfx::WaterSurface& out,
                       Vector<f32>& field);
+
+// **A body's wave table into its resolve material** (S93; W338 stage 1; water.md, "Ripples under a
+// light wind"): when the body has a table (`gfx::k_water_waves` waves), the table into `entries`
+// and the material's flags `gfx::k_material_water_spectrum`, with `gfx::k_material_water_capillary`
+// where the table was drawn with the ripples (`SceneWater::ripples`) — the resolve's half of the
+// switch, written here so a case reads it with no device (the GPU scene's one caller). False, with
+// nothing written, for a body that draws its four sines.
+bool water_material_spectrum(const SceneWater& water, gfx::ResolveMaterial& material,
+                             gfx::ResolveMaterial (&entries)[gfx::k_water_wave_entries]);
 
 // **Where a body's train breaks, for a host's ears** (S113; world_sound.md, "Running water and the
 // surf"): one record a `cell_m` square of the depth map where **the field loses wave energy** — the

@@ -5241,10 +5241,12 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
         // A channel (water.md, "Channels"; S96): its UV.x is the flow phase.
         if (water && data_->mesh_info[m].water->channel) {
           material.flags |= gfx::k_material_water_channel;
-          // Its bed's clasts, where the scene names them (water.md, "The surface over the
-          // clasts"; W172); a channel that names none keeps its bytes.
-          const scene::WaterChannel& bed = data_->mesh_info[m].water->channel_source;
-          (void)gfx::set_water_channel_relief(material, bed.bed_sigma_m, bed.bed_grain_m);
+          // Its bed's clasts, as the scene names them or the default bed where it names none
+          // (water.md, "The surface over the clasts"; W172: `gfx::water_channel_bed`).
+          const scene::WaterChannel& named_bed = data_->mesh_info[m].water->channel_source;
+          const gfx::WaterChannelBed bed =
+              gfx::water_channel_bed(named_bed.bed_sigma_m, named_bed.bed_grain_m);
+          (void)gfx::set_water_channel_relief(material, bed.sigma_m, bed.grain_m);
         }
         // A body drawn from a live state (water.md, "A body drawn from the live state"; R265).
         if (water && !data_->mesh_info[m].water->channel &&
@@ -5294,17 +5296,10 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
         }
         // An open sea's waves from the spectrum (water.md, "The spectrum"): the table in the five
         // entries after the material's next one, which is then always there (empty at the low
-        // tier with no map).
-        const bool spectrum =
-            water && data_->mesh_info[m].water->waves.size() == gfx::k_water_waves;
+        // tier with no map). With the ripples, the capillary bit (W338: `water_material_spectrum`).
         gfx::ResolveMaterial wave_entries[gfx::k_water_wave_entries];
-        if (spectrum) {
-          gfx::WaterWave waves[gfx::k_water_waves];
-          for (u32 w = 0; w < gfx::k_water_waves; ++w)
-            waves[w] = data_->mesh_info[m].water->waves[w];
-          gfx::set_water_spectrum(material, wave_entries, waves,
-                                  data_->mesh_info[m].water->ripples);
-        }
+        const bool spectrum =
+            water && water_material_spectrum(*data_->mesh_info[m].water, material, wave_entries);
         // The volume tier (`RenderSettings::water_quality` high; water.md, "Translucent by
         // volume"): the body's optics in the entry right after its material, which no cluster
         // names (the water mesh has the one material). Its ground — the terrain's material and

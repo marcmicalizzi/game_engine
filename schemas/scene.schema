@@ -2083,11 +2083,12 @@ struct WaterChannel @version(8) @additive(8) {
   derived_from: string @since(7)
   /// **The bed's clasts under the water** (W172; docs/subsystems/water.md, "The surface over the
   /// clasts"): the standard deviation of the bed's elevations about its mean, metres, and the
-  /// clasts' size across, metres (a D84). Both or neither, each >= 0. With both the draw stands
-  /// the waves a current raises over such a bed, at each pixel's depth and speed: a riffle is
-  /// broken and its reflection with it, a pool is not. 0, the default: none, and the channel is
-  /// drawn as before. No reader derives either from the other (the two are not tied by one ratio
-  /// across beds) or from `manning_n`.
+  /// clasts' size across, metres (a D84). Each >= 0. With both the draw stands the waves a current
+  /// raises over such a bed, at each pixel's depth and speed: a riffle is broken and its reflection
+  /// with it, a pool is not. A grain with `bed_sigma_m` 0 is a smooth bed, drawn with no waves; a
+  /// relief with no grain is refused. Both 0, the defaults: the channel names no bed and the draw
+  /// takes its default bed (`gfx::water_channel_bed`). No reader derives either from the other
+  /// (the two are not tied by one ratio across beds) or from `manning_n`.
   bed_sigma_m: f32 = 0 @since(8) @unit(m)
   bed_grain_m: f32 = 0 @since(8) @unit(m)
 }
