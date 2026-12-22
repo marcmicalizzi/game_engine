@@ -9,7 +9,9 @@
 #include <core/math/math.h>
 #include <core/math/world.h>
 #include <domain/geometry/cluster.h>
+#include <domain/geometry/cluster_file.h>
 #include <domain/geometry/cluster_lod.h>
+#include <domain/geometry/cluster_pages.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/vertex_color.h>
 #include <domain/gfx/visibility_resolve.h>
@@ -44,6 +46,30 @@ using namespace engine::renderer;
 namespace {
 
 constexpr u32 k_size = 128;
+
+// **The bounds. Each was chosen from the text and none has met a picture: the first run on a card
+// owes every one of them its measured value** (R244).
+//
+// One code of 255, derived: the two base colours compared differ by the product's rounding (about
+// 1e-6), so a pixel moves only where that crosses a byte's edge.
+constexpr int k_rounding = 1;
+// Chosen: how far, in linear light, a pixel of the reference may be from the product's. A path
+// whose lobe is drawn within that rounding of its threshold takes the other one, so one pixel far
+// out among thousands at zero is that and not a colour lost; every tinted pixel out is.
+constexpr f64 k_reference_apart = 0.002;
+// Chosen: how many times nearer to the product's floor than to a white wall's the floor under a
+// coloured wall is, summed, once the bounce has gathered `k_bounce_frames`. The bounce is an
+// estimate, so its worst pixel is reported and not bounded.
+constexpr u64 k_bounce_nearer = 4;
+constexpr u32 k_bounce_frames = 32;
+// Chosen: a difference nobody could take for rounding, which the tint makes in green and blue.
+constexpr int k_plain_to_see = 32;
+// By arithmetic at the default field of view: a quad 2 m wide 3 m off covers about 6,700 of the
+// 16,384 pixels, and one of the two at 5 m about 2,400. Floors, so that a case has a subject.
+constexpr u32 k_near_pixels = 2000;
+constexpr u32 k_far_pixels = 500;
+// Chosen: of the floor before the wall.
+constexpr u32 k_floor_pixels = 1000;
 
 // A tunable set for the length of a scope.
 struct ScopedTunable {
@@ -339,6 +365,63 @@ const char* name_of(RasterMode mode) {
   return mode == RasterMode::Vertex ? "vertex" : mode == RasterMode::Hardware ? "mesh" : "ray";
 }
 
+// ---- a colour that says where it was authored --------------------------------------------------
+
+// Red is x and green is y, over -1 to 1. Both are whole numbers of 32nds below, so this is the same
+// float wherever it is asked, and a cluster's vertex, whose position is its source's own, says
+// which colour it must hold.
+Vec4 color_at(Vec3 p) { return Vec4{(p.x + 1.0f) * 0.5f, (p.y + 1.0f) * 0.5f, 1.0f, 1.0f}; }
+
+// The buffer `upload_vertex_streams` fills, and `vertex_color_tint`'s arithmetic over it.
+Vector<u32> buffer_of(const SceneData& data) {
+  Vector<u32> words;
+  for (const geometry::VertexExtra& v : data.lod.mesh.extra) {
+    words.push_back(v.tangent);
+    words.push_back(v.uv1);
+    words.push_back(v.color);
+  }
+  Vector<u32> table;
+  vertex_color_table(data.vertex_colors, table);
+  for (const u32 word : table)
+    words.push_back(word);
+  return words;
+}
+u32 color_read(const Vector<u32>& words, u32 extra_vertices, u32 mesh, u32 vertex) {
+  const u32 table = extra_vertices * 3;
+  if (mesh >= words[table]) return geometry::k_vertex_color_white;
+  const u32 run = table + 1 + mesh * 4;
+  const u32 at = vertex - words[run];
+  if (at >= words[run + 1]) return geometry::k_vertex_color_white;
+  return words[words[run + 2] + at * words[run + 3]];
+}
+
+// Mesh `mesh`'s vertices whose colour is not the one authored at their position (white for a plain
+// mesh), and how many of its vertices are a coarse level's.
+struct Held {
+  u32 vertices = 0;
+  u32 coarse = 0;
+  u32 wrong = 0;
+};
+Held held(const SceneData& data, u32 mesh, bool colored) {
+  REQUIRE(data.vertex_colors.any());
+  const Vector<u32> words = buffer_of(data);
+  const geometry::ClusterMesh& merged = data.lod.mesh;
+  const geometry::ClusterMeshPart& part = data.parts[mesh];
+  Held out;
+  for (u32 c = part.first_cluster; c < part.first_cluster + part.cluster_count; ++c) {
+    const geometry::ClusterDesc& cluster = merged.clusters[c];
+    for (u32 k = 0; k < cluster.vertex_count; ++k) {
+      const u32 v = cluster.vertex_offset + k;
+      const u32 want = colored ? geometry::encode_color_rgba8(color_at(merged.vertices[v]))
+                               : geometry::k_vertex_color_white;
+      ++out.vertices;
+      if (data.lod.lod[c].level > 0) ++out.coarse;
+      if (color_read(words, static_cast<u32>(merged.extra.size()), mesh, v) != want) ++out.wrong;
+    }
+  }
+  return out;
+}
+
 }  // namespace
 
 // **What a load collects, and what it costs**: the runs one a mesh, the colours four bytes a vertex
@@ -352,7 +435,7 @@ TEST_CASE("vertex colour: only the coloured meshes of a scene pay for a colour")
   meshes.push_back(made_mesh(3, true, 0xff00ff00u));
 
   // Several meshes: the merge dropped the stream, so the merged mesh carries none.
-  const geometry::ClusterMesh dropped;
+  const geometry::ClusterMesh dropped{};
   const SceneVertexColors colors = collected(meshes, dropped);
   REQUIRE(colors.any());
   REQUIRE(colors.runs.size() == 4);
@@ -404,6 +487,92 @@ TEST_CASE("vertex colour: a scene of one mesh draws the colours its stream alrea
   CHECK(words.size() == 5);  // what the switch adds to a one-mesh scene's buffer: twenty bytes
 }
 
+// **A coarse level's vertex holds the colour of the vertex it is.** A saddle of 8,192 triangles
+// whose colour says where it was authored, built into its levels, laid out in pages (which reorders
+// every stream) and written as a container: each vertex of each level is read as the shader reads
+// it, in a scene of the one mesh, whose stream is uploaded, and behind another mesh, where the
+// colours are copied out. Then a glTF without the cache, into it and out of it.
+TEST_CASE("vertex colour: every level's vertices hold the colour authored at them") {
+  const test::TempDir tmp("renderer_vertex_color_levels");
+  constexpr u32 k_side = 65;
+  Vector<Vec3> positions;
+  Vector<Vec4> colors;
+  Vector<u32> indices;
+  for (u32 j = 0; j < k_side; ++j) {
+    for (u32 i = 0; i < k_side; ++i) {
+      const f32 x = static_cast<f32>(i) / 32.0f - 1.0f;
+      const f32 y = static_cast<f32>(j) / 32.0f - 1.0f;
+      const Vec3 p{x, y, 0.125f * (x * x - y * y)};
+      positions.push_back(p);
+      colors.push_back(color_at(p));
+    }
+  }
+  for (u32 j = 0; j + 1 < k_side; ++j) {
+    for (u32 i = 0; i + 1 < k_side; ++i) {
+      const u32 a = j * k_side + i;
+      for (const u32 v : {a, a + 1, a + k_side + 1, a, a + k_side + 1, a + k_side})
+        indices.push_back(v);
+    }
+  }
+  geometry::AttributeSource attributes;
+  attributes.colors = std::span<const Vec4>(colors.data(), colors.size());
+  geometry::ClusterFileData file;
+  std::string error;
+  REQUIRE_MESSAGE(geometry::build_cluster_lod(positions, indices, geometry::ClusterLodOptions{},
+                                              file.mesh, &error, attributes),
+                  error);
+  geometry::ClusterPagesOptions pages;
+  pages.page_bytes = 16 * 1024;  // several pages, so the clusters really are reordered
+  REQUIRE_MESSAGE(geometry::build_cluster_pages(file.mesh, pages, file.pages, &error), error);
+  REQUIRE(file.pages.pages.size() > 1);
+  const std::string container = tmp.file("saddle.clusters");
+  REQUIRE_MESSAGE(geometry::write_cluster_file(container, file, &error), error);
+
+  const ScopedTunable on(k_switch, "true");
+  {
+    SceneData data;
+    REQUIRE_MESSAGE(load_scene(one(container), data, error), error);
+    CHECK(data.vertex_colors.colors.empty());  // one mesh: the stream it already holds
+    const Held h = held(data, 0, true);
+    MESSAGE("one mesh: " << h.vertices << " vertices, " << h.coarse << " of coarse levels");
+    REQUIRE(h.coarse > 0);
+    CHECK(h.wrong == 0);
+  }
+  const std::string plain = write_quad(tmp.native(), "plain", {}, nullptr);
+  {
+    SceneDesc desc = one(plain);
+    desc.meshes.push_back(container);
+    for (u32 m = 0; m < 2; ++m) {
+      SceneInstance at;
+      at.mesh = m;
+      desc.instances.push_back(at);
+    }
+    SceneData data;
+    REQUIRE_MESSAGE(load_scene(desc, data, error), error);
+    REQUIRE(data.lod.mesh.extra.empty());  // several: the merge dropped it
+    const Held beside = held(data, 0, false);
+    CHECK(beside.vertices > 0);
+    CHECK(beside.wrong == 0);
+    const Held h = held(data, 1, true);
+    REQUIRE(h.coarse > 0);
+    CHECK(h.wrong == 0);
+  }
+
+  const Corners corners{{Vec3{0, 0, 1}, Vec3{1, 0, 1}, Vec3{1, 1, 1}, Vec3{0, 1, 1}}};
+  const std::string gltf = write_quad(tmp.native(), "corners", {}, &corners);
+  for (u32 load = 0; load < 3; ++load) {
+    INFO((load == 0 ? "without the cache" : load == 1 ? "into the cache" : "out of the cache"));
+    SceneDesc desc = one(gltf);
+    desc.cache = load != 0;
+    desc.ddc = tmp.file("ddc");
+    SceneData data;
+    REQUIRE_MESSAGE(load_scene(desc, data, error), error);
+    const Held h = held(data, 0, true);
+    CHECK(h.vertices >= 4);
+    CHECK(h.wrong == 0);
+  }
+}
+
 // The constant goes to the resolve and to the bounce's sample where the scene holds colours, and to
 // no pipeline otherwise; the early compile's key tells the two apart.
 TEST_CASE("vertex colour: a pipeline takes the constant only where the scene holds colours") {
@@ -443,7 +612,7 @@ TEST_CASE("vertex colour: off, or with no colour to draw, a scene is the bytes i
     }
     CHECK(rig.scene.extra.address == 0);
     reference = rig.shot(facing(3.0f));
-    REQUIRE(reference.covered > 2000);
+    REQUIRE(reference.covered > k_near_pixels);
   }
   {
     Rig rig;  // the switch off, a colour in the file: nothing collected, the picture unmoved
@@ -465,7 +634,7 @@ TEST_CASE("vertex colour: off, or with no colour to draw, a scene is the bytes i
     REQUIRE(rig.build(device, one(colored), plain_settings(), skip));
     CHECK(rig.data.vertex_colors.any());
     const CapturedFrame drawn = rig.shot(facing(3.0f));
-    CHECK(apart_on(rig, 0, drawn, reference).worst > 32);
+    CHECK(apart_on(rig, 0, drawn, reference).worst > k_plain_to_see);
   }
 }
 
@@ -494,8 +663,8 @@ TEST_CASE("vertex colour: a coloured quad is the quad whose base colour is the p
     const CapturedFrame ca = a.shot(facing(3.0f));
     const Apart d = apart_on(a, 0, ca, b.shot(facing(3.0f)));
     MESSAGE(what << ": " << d.pixels << " pixels, worst " << d.worst);
-    CHECK(d.pixels > 2000);
-    CHECK(d.worst <= 1);
+    CHECK(d.pixels > k_near_pixels);
+    CHECK(d.worst <= k_rounding);
     ++ran;
   };
   for (const RasterMode mode : {RasterMode::Vertex, RasterMode::Hardware, RasterMode::RayTrace})
@@ -556,8 +725,8 @@ TEST_CASE("vertex colour: corner colours are interpolated in linear light") {
     }
   }
   MESSAGE("interpolated corners: " << pixels << " pixels, worst " << worst << " of 255");
-  CHECK(pixels > 2000);
-  CHECK(worst <= 1);
+  CHECK(pixels > k_near_pixels);
+  CHECK(worst <= k_rounding);
 }
 
 // **In a scene of several meshes the coloured one alone changes**, where the merge drops the
@@ -605,11 +774,11 @@ TEST_CASE("vertex colour: beside a plain mesh only the coloured one is tinted") 
   const CapturedFrame want = baked.shot(facing(5.0f));
   const Apart left = apart_on(rig, 0, drawn, off);
   const Apart right = apart_on(rig, 1, drawn, want);
-  CHECK(left.pixels > 500);
+  CHECK(left.pixels > k_far_pixels);
   CHECK(left.worst == 0);
-  CHECK(right.pixels > 500);
-  CHECK(right.worst <= 1);
-  CHECK(apart_on(rig, 1, drawn, off).worst > 32);
+  CHECK(right.pixels > k_far_pixels);
+  CHECK(right.worst <= k_rounding);
+  CHECK(apart_on(rig, 1, drawn, off).worst > k_plain_to_see);
 }
 
 // **What draws without**: a streamed scene, whose vertices are its pages'.
@@ -662,16 +831,21 @@ TEST_CASE("vertex colour: the reference path tracer draws the product") {
   }
   REQUIRE(frames[0].hdr.size() == frames[1].hdr.size());
   f64 worst = 0.0;
+  u32 past = 0;
   for (u32 i = 0; i < frames[0].hdr.size(); ++i) {
-    worst = std::max(worst, std::fabs(static_cast<f64>(frames[0].hdr[i]) -
-                                      static_cast<f64>(frames[1].hdr[i])));
+    const f64 d =
+        std::fabs(static_cast<f64>(frames[0].hdr[i]) - static_cast<f64>(frames[1].hdr[i]));
+    worst = std::max(worst, d);
+    if (d >= k_reference_apart) ++past;
   }
   // The colour is in the picture: under this sky, bluer than it is red, a grey surface's blue is
   // over its red and the tinted one's is under it.
   const u32 centre = (frames[0].height / 2 * frames[0].width + frames[0].width / 2) * 4;
   CHECK(frames[0].hdr[centre + 2] < frames[0].hdr[centre + 0]);
-  MESSAGE("reference: worst difference in linear light " << worst);
-  CHECK(worst < 0.002);
+  MESSAGE("reference: worst difference in linear light " << worst << ", " << past << " of "
+                                                         << frames[0].hdr.size()
+                                                         << " values past the bound");
+  CHECK(worst < k_reference_apart);
 }
 
 // **A hit takes the colour too**: a wall behind a floor, lit by the default sun, seen in the floor
@@ -722,16 +896,18 @@ TEST_CASE("vertex colour: a reflection and a bounce carry the wall's colour") {
       }
       REQUIRE(rig.resolved.gi_mode == (f == 0 ? GiMode::Off : GiMode::Bounce));
       if (f == 0) REQUIRE(rig.scene.has_reflective_materials());
-      shots[w] = rig.shot(frame, f == 0 ? 2 : 32);
+      shots[w] = rig.shot(frame, f == 0 ? 2 : k_bounce_frames);
       if (w != 0) d[w] = apart_on(rig, 0, shots[0], shots[w]);
     }
     MESSAGE(what << ": the floor under a coloured wall, " << d[1].pixels
                  << " pixels; against the product's, summed " << d[1].sum << ", worst "
                  << d[1].worst << "; against a white wall's, summed " << d[2].sum << ", worst "
                  << d[2].worst);
-    REQUIRE(d[1].pixels > 1000);
-    REQUIRE(d[2].sum > d[2].pixels / 4);  // the wall's colour reaches the floor at all
-    CHECK(d[1].sum * 4 < d[2].sum);
-    if (f == 0) CHECK(d[1].worst <= 1);  // a mirror's ray is the same ray; a bounce's cache is not
+    REQUIRE(d[1].pixels > k_floor_pixels);
+    // The wall's colour reaches the floor at all: a code at a pixel in four, on the mean.
+    REQUIRE(d[2].sum > d[2].pixels / 4);
+    CHECK(d[1].sum * k_bounce_nearer < d[2].sum);
+    // A mirror's ray is the same ray; a bounce's cache is not.
+    if (f == 0) CHECK(d[1].worst <= k_rounding);
   }
 }

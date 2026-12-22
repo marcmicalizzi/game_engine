@@ -256,19 +256,19 @@ u64 release_uploaded_streams(SceneData& data, HostReaders readers) {
   mesh.attributes.shrink_to_fit();
   mesh.vertex_ids.clear();
   mesh.vertex_ids.shrink_to_fit();
+  // R244: the collected vertex colours, which only the upload reads; the runs stay, by which a
+  // renderer made later knows the scene holds a table.
+  const u64 colors = u64{data.vertex_colors.colors.capacity()} * sizeof(u32);
+  data.vertex_colors.colors.clear();
+  data.vertex_colors.colors.shrink_to_fit();
   // The float positions, the packed triangles and the per-vertex source indices (T138): the
   // collision's cut proxies read them for as long as a walker walks, and nothing else does once
   // `GpuScene::create` has measured the sway bounds, the crowns and the sky-facing meshes from
   // them.
   u64 floats = 0;
-  // R244: the collected vertex colours, which only the upload reads; the runs stay, by which a
-  // renderer made later knows the scene holds a table.
-  floats += u64{data.vertex_colors.colors.capacity()} * sizeof(u32);
-  data.vertex_colors.colors.clear();
-  data.vertex_colors.colors.shrink_to_fit();
   if (readers != HostReaders::collision) {
-    floats += u64{mesh.vertices.capacity()} * sizeof(Vec3) +
-              u64{mesh.vertex_source.capacity()} * sizeof(u32);
+    floats = u64{mesh.vertices.capacity()} * sizeof(Vec3) +
+             u64{mesh.vertex_source.capacity()} * sizeof(u32);
     mesh.vertices.clear();
     mesh.vertices.shrink_to_fit();
     mesh.vertex_source.clear();
@@ -280,10 +280,11 @@ u64 release_uploaded_streams(SceneData& data, HostReaders readers) {
     mesh.triangles.clear();
     mesh.triangles.shrink_to_fit();
   }
-  const u64 freed = quantized + attributes + ids + floats;
+  const u64 freed = quantized + attributes + ids + floats + colors;
   ENGINE_LOG_INFO(log_renderer, "uploaded host streams released", log::field("bytes", freed),
                   log::field("quantized", quantized), log::field("attributes", attributes),
                   log::field("vertex_ids", ids), log::field("floats", floats),
+                  log::field("vertex_colors", colors),
                   log::field("kept_for", readers == HostReaders::none    ? "nothing"
                                          : readers == HostReaders::chain ? "chain"
                                                                          : "collision"));

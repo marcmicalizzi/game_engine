@@ -280,7 +280,8 @@ struct ResolveKey {
   bool wet_reach = false;   // R330's: the scene holds the table its pipeline reads
   bool water_reflect_pass = false;  // R380's: it reads the reflection a pass before it left
   // R244's: the scene holds vertex colours. The early compile does not guess it, so a coloured scene
-  // under `renderer.material.vertex_color` makes its resolve at creation.
+  // under `renderer.material.vertex_color` makes its resolve at creation. The fields are filled by
+  // position (`early_resolve_key`), and a bool in another's place compiles: keep the two in step.
   bool vertex_color = false;
   bool operator==(const ResolveKey&) const noexcept = default;
 };

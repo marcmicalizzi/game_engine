@@ -2128,9 +2128,9 @@ ResolveKey SceneRenderer::early_resolve_key(const gfx::Shader& resolve) const {
                     .reflect = scene_->has_reflective_materials(),
                     .transmit = scene_->has_transmitting_materials(),
                     .projection = scene_->has_projected_materials(),
-                    .diagnose = resolve_diagnose_,                   // R283
-                    .wet_reach = scene_->water_reach().width != 0u,  // R330
-                    .water_reflect_pass = water_reflect_pass_,       // R380
+                    .diagnose = resolve_diagnose_,                        // R283
+                    .wet_reach = scene_->water_reach().width != 0u,       // R330
+                    .water_reflect_pass = water_reflect_pass_,            // R380
                     .vertex_color = scene_->data().vertex_colors.any()};  // R244
 }
 
