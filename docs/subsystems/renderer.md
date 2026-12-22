@@ -1818,68 +1818,33 @@ differ; two walls abutting across cells -1 and 0 in the world form against one w
 
 ### An instance's tint
 
-**An instance may colour its materials** (R261, 2026-12-22; the Toronto proof of concept's gap
-G-T67; written as text, not yet built). A scene placed a mesh with a transform alone, so a building
-whose stone is darker than its class's needed a material of its own, and a colour per building a
-material per building. `Instance.tint` (`engine.scene.Instance` version 6) is a **linear RGB factor,
-each channel in [0, 1], on the base colour factor** of every material the instance draws.
+**An instance may colour its materials** (R261, 2026-12-22; written as text, not yet built).
+`Instance.tint` is a **linear RGB factor, each channel in [0, 1], on the base colour factor** of
+every material the instance draws: the base colour is the material's factor times the tint, times
+the texture, times the mesh's vertex colour once R244 draws it. **A tinted instance is the instance
+of a material whose factor is the product**, metal, glass and all; roughness, the normal and what a
+material gives off are its own. Why it is shaped so, and what is not measured:
+[where an instance's tint lives](../experiments/instance-tint-placement.md).
 
-- **What it multiplies.** The factor an imported material carries is the metallic-roughness model's
-  base colour factor ([assets](assets.md)), which the base colour's texture multiplies in linear
-  light, so the tint is one more factor of a product. **The base colour is the material's factor
-  times the instance's tint (R261, on the row as it is read), times the texture, times the mesh's
-  vertex colour (R244, on the sampled colour)**, the last once R244 draws it. The row is tinted
-  before anything is made from the base colour: a metal's reflectance, a pane's transmitted colour,
-  a projected material's three planes and the stochastic sampler's means (scaled by the tint's root,
-  as they are kept) all follow. Roughness, metallic, the
-  normal and what the material gives off do not. **A tinted instance is the instance of a material
-  whose factor is the product**, and that sentence is what the cases hold. A water's row and a
-  layered ground's (`albedo` is not a base colour there) take none. It darkens and never brightens:
-  a material meant to be tinted is authored at the lightest it is wanted.
-- **Where it lives: the record's own spare bits.** `gfx::InstanceDesc` stays 96 bytes. Its last
-  word, `band`, holds [the hand-off's distances](#the-hand-off-by-distance) in bits 0-9 and 16-31,
-  which mean something only under a hand-off role; with no role they hold the tint
-  (`gfx::k_band_tint_mask`), red in 16-23, green in 24-31, blue in 0-7. Each byte is the
-  **complement** of the factor's square root, so zero bits are exactly 1 and an instance that
-  declares none is the record it was; the root spends eight bits where a dark colour's steps show.
-  Every reader already loads the record by the index it would find a tint with, so a tint costs no
-  memory on the card and no dependent read: one more word of that record, a test, a square and a
-  product, whose time is not measured yet. A table beside the instances would be four bytes each and a
-  dependent read a shaded pixel and a hit; a material row a colour would be 128 bytes for each
-  colour of each material, and would part neighbours that share a row today.
-- **One function reads it**, `tinted_material_of` (material.slang), in place of `material_of`
-  wherever a surface's colour is shaded: the resolve, a traced hit (reflections, what is behind a
-  pane), the bounce, the ray through water, a pane's tint, and the reference path tracer. What asks a
-  row for its flags alone keeps `material_of`.
-- **A scene with none pays nothing on the card.** The function is `material_of` unless
-  `gfx::k_spec_scene_tint` ([the constants](#a-shading-rate-by-region)) is given, and it is given
-  only where the scene lists a tint. **On the CPU a scene with none pays nothing either**: a tint is
-  not in `SceneInstance`, which keeps its size, but in a list beside the instances
-  (`SceneDesc::tints`, `InstanceTint`: eight bytes a tinted instance, by its place, in their order;
-  a list out of order is refused by the load).
-- **Streamed worlds.** The load walks the list beside the instances, and what it hands to the tiles
-  goes to `SceneData::tail_tints`, still by the place in the whole read. That place is the
-  `SceneInstance::motion_key` a placement is given in every ring, so `make_instance` finds a tail
-  instance's tint by it (a binary search, when a block is written and never in a frame); no
-  generator, no placement and no tile carries one. Past the ring, [a far tile](#the-far-forest)
-  merges its instances by (mesh, material, tint), and a tinted part's material is the product, so a
-  tint does not end where a tile merges; a tile is cut into more parts, and so more clusters,
-  for each colour on it (not counted yet). An untinted tile's key and bytes are what they were.
-- **What each kind draws.** Tinted: a file's instance, read whole, in any ring and in a far tile
-  (but for a part that names no material, which keeps the default grey there), and the leaves the
-  doors of a house read whole hang, which are copies of it. **Not tinted**: scatters, props, placement records and a
-  generator's own placements, whose types have no field, so they draw their materials' colours. An
-  instance with a hand-off role (the sward's patches) refuses one by name. A tint is the load's and
-  does not change while a scene runs.
+- **Where it lives.** On the card in the record's `band`, in the bits that hold
+  [the hand-off's distances](#the-hand-off-by-distance) where there is a role
+  (`gfx::k_band_tint_mask`), zero for none: no byte and no dependent read. On the CPU in a list
+  beside the instances (`SceneDesc::tints`, in their order), so an instance with none costs nothing;
+  a streamed instance's stays in `SceneData::tail_tints`, found by its `motion_key` when its tile's
+  block is written.
+- **Who reads it.** `tinted_material_of` (material.slang), in place of `material_of` wherever a
+  surface's colour is shaded: the resolve, traced hits, the bounce, water's ray, panes and the
+  reference. It is `material_of` unless the scene lists a tint (`gfx::k_spec_scene_tint`).
+  [A far tile](#the-far-forest) has a part a colour, whose material is the product.
+- **The limits.** **An instance with a hand-off (the sward's patches) takes no tint: a scene that
+  gives it one is refused by name.** Scatters, props, placement records and a generator's placements
+  have no field and draw their materials' colours; so do water, a layered ground and a far part that
+  names no material. A house's door leaves take its tint where it is read whole. A tint darkens and
+  never brightens, and is the load's: it does not change while a scene runs.
 
-Held by `instance_tint_tests.cpp`: the code and the bits it shares; the constant given only with a
-tint; the file's field and its refusals; the loaded records alike but for the tinted one's word; and,
-on a device, the instance against the material of the product as the eye sees it, in a pane, in the
-bounce on the floor and through the reference, and a scene with no tint the same bytes with the
-constant given. A tail's in `dynamic_instances_tests.cpp`, a streamed scene's list in
-`authored_scene_tests.cpp`, the key the world gives a placement in `scene_order_tests.cpp`, a
-house's leaves in `structure_walk_tests.cpp`, and a far tile's part and key in
-`far_forest_tests.cpp`.
+Held by `instance_tint_tests.cpp`, and by cases in `dynamic_instances_tests.cpp`,
+`authored_scene_tests.cpp`, `far_forest_tests.cpp`, `scene_order_tests.cpp` and
+`structure_walk_tests.cpp`.
 
 ### Ground materials by place
 
@@ -5383,10 +5348,8 @@ One constant is the bounce's sample pipeline's and no resolve pipeline's: `gfx::
 | 380 | `gfx::k_spec_water_reflect_pass` | `water_reflect.slang` | the water's reflection read from a pass before the resolve, `renderer.water.reflect_pass` (off), on the traced water modules' pipelines (R380, 2026-12-22, built, not yet run on a card; [water](water.md#the-reflection-in-a-pass-of-its-own)): thirteen at most |
 | 389 | `gfx::k_spec_scene_webs` | `material.slang` | a lamp's photometric web, from the word's bit 25 (R389) |
 
-**And 261, `gfx::k_spec_scene_tint`** (R261; `material.slang`, `k_scene_tint`): an instance of the
-scene has [a tint](#an-instances-tint). Set by `scene_tint_specialize` on the resolve's pipelines, the
-folded classes' among them, the bounce's sampling pass and the reference path tracer, which
-otherwise takes no constant but the webs'.
+**And 261, `gfx::k_spec_scene_tint`** (R261): an instance has [a tint](#an-instances-tint); also on
+the bounce's sampling pass and the reference (`scene_tint_specialize`).
 
 **The regions.** `renderer.resolve.half_rate_sides` is the share of the frame's width at each side that is half rate; its default is negative, which is a rule rather than a number (`gfx::half_rate_sides`): **a third at each side of a frame wider than 2.5:1** — a surround, whose side thirds are its outer monitors — **and nothing otherwise**, so 4K, 16:9 and 21:9 draw exactly what they drew unless asked; any value from 0 to ½ is taken as it is. `renderer.resolve.half_rate_centre` (false) puts the centre at half rate too. A view's full-rate columns (`gfx::half_rate_window`) are the frame's band cut to the view's rectangle and scaled into its visibility region, rounded outwards to whole blocks: a surround of three views has its side views wholly at half rate and the centre's not at all, and a Panini view's wider source has the band scaled linearly (its nonlinear map moves the edges a few columns, nothing more). The block reaches the shader as a new row of `gfx::ResolveParams` (496 bytes, from 480): `half_sun`, the view's answers, and `half_x0`/`half_x1`, its full-rate columns. **Off — 0 and false, the default below 2.5:1 — no pass is recorded, `half_sun` is 0, the resolve reads nothing and the frame is the bytes it was**; the case that asserts it draws the frame off after a frame at half rate in the same renderer.
 
@@ -6537,7 +6500,7 @@ mesh (`far_forest.cpp`, `build_far_forest`): each instance's **coarsest form** �
 mesh's DAG whose parent error is terminal, which for a tree with an impostor chain is its whole-tree
 star of at most 16 planes ([flora](flora.md#the-impostor-chain)) and for any other mesh the top of
 its decimated chain — with the instance's fit and transform applied, the tile's corner its origin,
-one part per (mesh, material), and per [tint](#an-instances-tint), and the clusters two-sided (no cone). Each far tile is a mesh after
+one part per (mesh, material, [tint](#an-instances-tint)), and the clusters two-sided (no cone). Each far tile is a mesh after
 every other mesh and **an instance after the prefix**, at its corner: the far forest is its own run
 of the prefix, laid out once, and the prefix never moves (`SceneData::far_forest`,
 `FarForestData`, one `FarForestTile` a tile, sorted by key). What it takes is ruled by two tunables:
