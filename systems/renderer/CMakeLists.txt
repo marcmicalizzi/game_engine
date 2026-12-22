@@ -313,7 +313,8 @@ if(TARGET engine_renderer_tests AND TARGET engine_shaders_gfx_tests)
 endif()
 # What posing the trees costs on the frame's thread and on the poser's pool (flora_poser.h).
 engine_module_bench(NAME renderer SOURCES bench/flora_bench.cpp bench/scene_read_bench.cpp
-                                          bench/authored_params_bench.cpp bench/lamps_bench.cpp)
+                                          bench/authored_params_bench.cpp bench/lamps_bench.cpp
+                                          bench/wind_places_bench.cpp)  # W231: a turn of the wind
 if(TARGET engine_renderer_tests AND TARGET engine::sky AND TARGET engine::terrain)
   target_compile_definitions(engine_renderer_tests PRIVATE ENGINE_SKY_TESTS_TERRAIN=1)
 endif()

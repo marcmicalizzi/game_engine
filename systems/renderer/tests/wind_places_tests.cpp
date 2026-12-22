@@ -2,6 +2,7 @@
 // a place"): the opt-in's refusals, and the trees' rule at an ease of 0 drawing exactly the free
 // wind. The fixture's counts are systems/water's (wind_street_tests.cpp: it has water). No device.
 #include <core/log/log.h>
+#include <core/memory/memory.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/wind_places.h>
 
@@ -15,6 +16,7 @@
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <mutex>
 #include <span>
@@ -1580,3 +1582,475 @@ TEST_CASE(
   CHECK(sized.largest_sector_cells > 0u);
 }
 #endif
+
+// ---- W231: the trees in slices, and a water body's area kept ------------------------------------
+
+namespace {
+
+// **A tile whose every cell and sector reads differently** (the slices' cases): the queued build,
+// so the case says in which frame a tile arrives, its cells a pattern of their index and the tile's
+// corner. A turn, another tile or another tree then reads another place, and many read over 1.
+bool varied_build(const gfx::WindFieldBuildDesc& d, gfx::WindFieldTile& out,
+                  gfx::WindFieldBuildReport* report, std::string* error) {
+  if (!queued_build(d, out, report, error)) return false;
+  const u32 seed = static_cast<u32>(d.corner_x_mm / 1000 * 3 + d.corner_z_mm / 1000 * 5);
+  for (u32 c = 0; c < out.cells.size(); ++c) {
+    const u32 at = c + seed;
+    out.cells[c].along = static_cast<i8>(8 + static_cast<i32>(at * 7u % 57u));
+    out.cells[c].across = static_cast<i8>(static_cast<i32>(at * 5u % 33u) - 16);
+    out.cells[c].turbulence = static_cast<u8>(32u + at * 11u % 127u);
+  }
+  return true;
+}
+const bool k_varied_registered =
+    gfx::add_wind_field_builder(gfx::WindFieldBuilder{"varied", &varied_build, nullptr});
+
+// 257 trees over the four tiles' kilometre, their crowns at the slice's 2 m, one naming an instance
+// that is not there (the sampler leaves it out); and the field they stand in, one tile a permit.
+constexpr u32 k_slice_trees = 257;
+SceneData slice_scene() {
+  const Vec2 one[1] = {{24.0f, 24.0f}};
+  return boxes_scene(std::span<const Vec2>(one, 1));
+}
+struct SliceField {
+  SceneData data = slice_scene();
+  Vector<gfx::InstanceDesc> instances;
+  Vector<FloraInstance> trees;
+  Vec4 bounds[1] = {Vec4{0.0f, 2.0f, 0.0f, 3.0f}};
+  u32 arrivals = 0;
+  WindPlaces places;  // last: its destructor waits for the runner
+
+  SliceField() {
+    queue_reset();
+    for (u32 i = 0; i < k_slice_trees; ++i) {
+      gfx::InstanceDesc d;
+      d.rows[0].w = static_cast<f32>(i * 37u % 1024u) + 0.5f;
+      d.rows[2].w = static_cast<f32>(i * 101u % 1024u) + 0.25f;
+      instances.push_back(d);
+      FloraInstance tree;
+      tree.instance = i == 5u ? 100000u : i;
+      trees.push_back(tree);
+    }
+  }
+  ~SliceField() {
+    places.stop();
+    queue_permit(64);
+  }
+  SliceField(const SliceField&) = delete;
+  SliceField& operator=(const SliceField&) = delete;
+
+  bool start(const WindFieldOptIn& opt_in, u32 trees_a_frame) {
+    WindPlacesConfig config;
+    config.trees_a_frame = trees_a_frame;
+    std::string error;
+    if (!places.start(data, opt_in, &error, config)) return false;
+    places.reserve(trees.size(), 1);
+    return true;
+  }
+  // The next tile finished, so the next `frame` takes it up.
+  void arrive() {
+    ++arrivals;
+    queue_permit(1);
+    while (places.tiles_built() < arrivals)
+      std::this_thread::yield();
+  }
+  std::span<const FloraInstance> list() const {
+    return std::span<const FloraInstance>(trees.data(), trees.size());
+  }
+  std::span<const gfx::InstanceDesc> placed() const {
+    return std::span<const gfx::InstanceDesc>(instances.data(), instances.size());
+  }
+  TreePlacesFrame pose(Vec2 to, f64 now) {
+    return places.trees_frame(to, now, list(), placed(), bounds);
+  }
+  // The places a whole sampling gives now, over `out`'s own (a tree left out keeps its entry).
+  f32 whole(Vec2 to, Vector<FloraPlace>& out) const {
+    return sample_tree_places(places.view(), to, list(), placed(), bounds, out);
+  }
+};
+
+bool same_places(const FloraPlace* a, const FloraPlace* b, u32 n) {
+  return n == 0 || (a != nullptr && b != nullptr && std::memcmp(a, b, n * sizeof(FloraPlace)) == 0);
+}
+bool same_places(const Vector<FloraPlace>& a, const Vector<FloraPlace>& b) {
+  return a.size() == b.size() && same_places(a.data(), b.data(), a.size());
+}
+
+// What a tree reads once the frame's weight is taken: the free wind where there is no place.
+FloraPlace tree_reads(const TreePlacesFrame& frame, u32 i) {
+  if (frame.places == nullptr) return FloraPlace{1.0f, 0.0f, 1.0f};
+  const FloraPlace& p = frame.places[i];
+  return FloraPlace{1.0f + (p.along - 1.0f) * frame.weight, p.across * frame.weight,
+                    1.0f + (p.turbulence - 1.0f) * frame.weight};
+}
+// The largest factor or turbulence any tree reads, as the padding's scale counts it.
+f32 largest_read(const TreePlacesFrame& frame, u32 n) {
+  f32 most = 1.0f;
+  for (u32 i = 0; i < n; ++i) {
+    const FloraPlace p = tree_reads(frame, i);
+    most = std::max(most, std::max(std::sqrt(p.along * p.along + p.across * p.across),
+                                   p.turbulence));
+  }
+  return most;
+}
+
+// **The trees' places as every frame took them before W231**, word for word: what the default is
+// held to. Called before `trees_frame`, which clears what `frame` set.
+struct BeforeSlices {
+  Vector<FloraPlace> trees, from, now;
+  Vec2 trees_to{0.0f, 0.0f};
+  bool fresh = false;
+  bool from_free = true;
+  f32 most = 1.0f;
+  u64 samples = 0;
+
+  TreePlacesFrame frame(const SliceField& f, Vec2 to, f64 time_s) {
+    const WindPlaces& places = f.places;
+    if (places.view_changed) fresh = false;
+    const bool turned = to.x * trees_to.x + to.y * trees_to.y < std::cos(k_wind_place_turn);
+    const u32 n = f.trees.size();
+    if (!fresh || turned || trees.size() != n) {
+      if (places.view_changed && samples > 0 && trees.size() == n) {
+        const f32 w = places.weight_before;
+        from.resize(n, FloraPlace{1.0f, 0.0f, 1.0f});
+        for (u32 i = 0; i < n; ++i) {
+          const FloraPlace a = from_free ? FloraPlace{1.0f, 0.0f, 1.0f} : from[i];
+          const FloraPlace& b = trees[i];
+          from[i] =
+              FloraPlace{a.along + (b.along - a.along) * w, a.across + (b.across - a.across) * w,
+                         a.turbulence + (b.turbulence - a.turbulence) * w};
+        }
+        from_free = false;
+      }
+      most = f.whole(to, trees);
+      samples += n;
+      trees_to = to;
+      fresh = true;
+    }
+    TreePlacesFrame out{trees.data(), places.weight(time_s)};
+    if (!from_free && from.size() == n) {
+      const f32 w = out.weight;
+      if (w < 1.0f) {
+        now.resize(n, FloraPlace{});
+        for (u32 i = 0; i < n; ++i) {
+          const FloraPlace& a = from[i];
+          const FloraPlace& b = trees[i];
+          now[i] =
+              FloraPlace{a.along + (b.along - a.along) * w, a.across + (b.across - a.across) * w,
+                         a.turbulence + (b.turbulence - a.turbulence) * w};
+        }
+        out.places = now.data();
+      }
+      out.weight = 1.0f;
+    }
+    return out;
+  }
+};
+
+}  // namespace
+
+// **With no number set the trees read what they read before W231, to the byte**: tiles arriving
+// before, during and after an ease, turns between them and on two frames running, and a tree gone
+// from the list, each frame's places, weight, padding scale and count against the code as it was.
+TEST_CASE("wind places: with no slices asked every tree is sampled in the frame that turns") {
+  REQUIRE(k_varied_registered);
+  SliceField f;
+  REQUIRE(f.start(four_tiles("varied"), 0));
+  BeforeSlices before;
+  Vec2 to = unit_deg(10.0);
+  u32 frames = 0;
+  for (u32 n = 0; n < 200; ++n) {
+    if (n == 2 || n == 20 || n == 31 || n == 120) f.arrive();
+    if (n == 10 || n == 32 || n == 33 || n == 90) to = unit_deg(10.0 + 3.0 * n);
+    if (n == 91) to = unit_deg(280.1);  // under half a degree from the last: nothing sampled
+    if (n == 125) f.trees.pop_back();
+    const f64 now = 5.0 + 0.05 * n;
+    if (!f.places.frame(now, 0.0)) continue;
+    ++frames;
+    const TreePlacesFrame was = before.frame(f, to, now);
+    const TreePlacesFrame is = f.pose(to, now);
+    INFO("frame ", n);
+    CHECK(is.weight == was.weight);
+    CHECK(same_places(is.places, was.places, f.trees.size()));
+    CHECK(f.places.trees_most == before.most);
+    CHECK(f.places.tree_samples == before.samples);
+  }
+  CHECK(frames == 198u);
+  CHECK(f.places.tree_passes() == 0u);
+}
+
+// **In slices a turn reaches every tree within a stated number of frames, and ends at the whole
+// form's bytes.** With n trees and b a frame a pass is K = ceil(n / b) frames; every frame of it
+// reads the last places whole and at most b trees are sampled, and the frame after it reads the new
+// ones whole. A turn that comes during a pass waits for it, so it is read at most 2 K frames after
+// the frame it came in.
+TEST_CASE("wind places: in slices a turn ends at the whole form's places in a stated number of "
+          "frames") {
+  REQUIRE(k_varied_registered);
+  for (const u32 a_frame : {40u, 128u, 256u, 257u, 5000u}) {
+    INFO(a_frame, " trees a frame");
+    const u32 pass = (k_slice_trees + a_frame - 1u) / a_frame;
+    SliceField f;
+    REQUIRE(f.start(four_tiles("varied"), a_frame));
+    Vec2 to = unit_deg(10.0);
+    f64 now = 0.0;
+    f.arrive();
+    // The first places: the free wind while the pass runs, then eased in from it over the ease.
+    for (u32 k = 0; k < pass; ++k, now += 0.01) {
+      REQUIRE(f.places.frame(now, 0.0));
+      CHECK(f.pose(to, now).places == nullptr);
+    }
+    REQUIRE(f.places.frame(now, 0.0));
+    TreePlacesFrame read = f.pose(to, now);
+    REQUIRE(read.places != nullptr);
+    CHECK(read.weight == 0.0f);
+    now += k_wind_place_ease_s;
+    REQUIRE(f.places.frame(now, 0.0));
+    read = f.pose(to, now);
+    CHECK(read.weight == 1.0f);
+    CHECK(f.places.trees_fresh);
+    Vector<FloraPlace> want;
+    f32 most = f.whole(to, want);
+    CHECK(same_places(f.places.trees, want));
+    CHECK(f.places.trees_most == most);
+    // A turn.
+    const Vector<FloraPlace> old = f.places.trees;
+    to = unit_deg(70.0);
+    for (u32 k = 0; k < pass; ++k) {
+      now += 0.01;
+      const u64 samples = f.places.tree_samples;
+      REQUIRE(f.places.frame(now, 0.0));
+      read = f.pose(to, now);
+      CHECK(read.weight == 1.0f);
+      CHECK(same_places(read.places, old.data(), old.size()));
+      CHECK(f.places.tree_samples - samples <= a_frame);
+      CHECK(f.places.tree_samples > samples);
+    }
+    now += 0.01;
+    REQUIRE(f.places.frame(now, 0.0));
+    read = f.pose(to, now);
+    most = f.whole(to, want);
+    CHECK_FALSE(same_places(want, old));
+    CHECK(same_places(read.places, want.data(), want.size()));
+    CHECK(f.places.trees_most == most);
+    CHECK(f.places.trees_fresh);
+    // Two turns, the second one frame into the first's pass.
+    to = unit_deg(130.0);
+    now += 0.01;
+    REQUIRE(f.places.frame(now, 0.0));
+    f.pose(to, now);
+    to = unit_deg(200.0);
+    most = f.whole(to, want);
+    for (u32 k = 0; k < 2u * pass; ++k) {
+      now += 0.01;
+      REQUIRE(f.places.frame(now, 0.0));
+      read = f.pose(to, now);
+    }
+    CHECK(same_places(read.places, want.data(), want.size()));
+    CHECK(f.places.trees_most == most);
+    CHECK(f.places.trees_fresh);
+    CHECK(f.places.tree_passes() == 4u);
+    // Nothing is due: no tree is sampled.
+    const u64 samples = f.places.tree_samples;
+    now += 0.01;
+    REQUIRE(f.places.frame(now, 0.0));
+    f.pose(to, now);
+    CHECK(f.places.tree_samples == samples);
+  }
+}
+
+// **The padding's scale is never under a place the poser reads**: the padding reads `trees_most`
+// before the frame's poses, so each frame's largest place is held to the value the frame before
+// left, through turns, tiles arriving during a pass and during an ease, and one whole ease more.
+// The margin is a blend's rounding.
+TEST_CASE("wind places: in slices the padding has read a place's scale before any tree reads it") {
+  REQUIRE(k_varied_registered);
+  SliceField f;
+  REQUIRE(f.start(four_tiles("varied"), 40));
+  Vec2 to = unit_deg(10.0);
+  f32 seen = 1.0f, worst = 0.0f;
+  for (u32 n = 0; n < 260; ++n) {
+    if (n == 0 || n == 3 || n == 60 || n == 80) f.arrive();
+    if (n == 5 || n == 30 || n == 62 || n == 90 || n == 91 || n == 160)
+      to = unit_deg(10.0 + 7.0 * n);
+    const f64 now = 0.05 * n;
+    REQUIRE(f.places.frame(now, 0.0));
+    const f32 padded = f.places.trees_most;
+    const f32 read = largest_read(f.pose(to, now), f.trees.size());
+    seen = std::max(seen, read);
+    worst = std::max(worst, read / padded);
+  }
+  MESSAGE("the largest place read ", seen, "; the largest over its frame's scale ", worst);
+  CHECK(seen > 1.0f);
+  CHECK(worst <= 1.0f + 1e-5f);
+  // Settled, the scale is the trees' own again and not the largest there ever was.
+  Vector<FloraPlace> want;
+  CHECK(f.places.trees_most == f.whole(to, want));
+  CHECK(same_places(f.places.trees, want));
+}
+
+// **A tile's arrival never steps a tree, however much of a pass is sampled** (W277's promise in
+// slices): tiles arriving before the first places, inside a pass, between two and during an ease,
+// 10 ms a frame. What a tree reads moves in a frame by at most the ease's share of the distance
+// between two places (0.01 s of 2 s, and no two places of these tiles are 4 apart); a pass whose
+// ease began at the arrival would step it by most of that distance.
+TEST_CASE("wind places: in slices a tile that arrives while trees hold old places steps none") {
+  REQUIRE(k_varied_registered);
+  SliceField f;
+  REQUIRE(f.start(four_tiles("varied"), 40));
+  const Vec2 to = unit_deg(33.0);
+  Vector<FloraPlace> last;
+  last.resize(k_slice_trees, FloraPlace{1.0f, 0.0f, 1.0f});
+  f32 step = 0.0f;
+  for (u32 n = 0; n < 700; ++n) {
+    if (n == 0 || n == 3 || n == 100 || n == 104) f.arrive();
+    const f64 now = 0.01 * n;
+    REQUIRE(f.places.frame(now, 0.0));
+    const TreePlacesFrame read = f.pose(to, now);
+    for (u32 i = 0; i < k_slice_trees; ++i) {
+      const FloraPlace p = tree_reads(read, i);
+      step = std::max(step, std::fabs(p.along - last[i].along));
+      step = std::max(step, std::fabs(p.across - last[i].across));
+      step = std::max(step, std::fabs(p.turbulence - last[i].turbulence));
+      last[i] = p;
+    }
+  }
+  MESSAGE("the largest step of a tree's reading in one frame: ", step);
+  CHECK(step > 0.0f);
+  CHECK(step <= 4.0f * 0.01f / static_cast<f32>(k_wind_place_ease_s) + 1e-4f);
+  CHECK(f.places.resident() == 4u);
+  Vector<FloraPlace> want;
+  f.whole(to, want);
+  CHECK(same_places(f.places.trees, want));
+}
+
+// **The same turns and arrivals at the same frames give the same frames**, and with the room taken
+// at the field's start no frame allocates for the trees.
+TEST_CASE("wind places: slices are the scene's order, twice the same, and allocate nothing") {
+  REQUIRE(k_varied_registered);
+  Vector<FloraPlace> first;
+  for (const bool again : {false, true}) {
+    SliceField f;
+    REQUIRE(f.start(four_tiles("varied"), 40));
+    Vec2 to = unit_deg(10.0);
+    u64 allocations = 0;
+    u32 differ = 0, at = 0;
+    for (u32 n = 0; n < 120; ++n) {
+      if (n == 0 || n == 4 || n == 50) f.arrive();
+      if (n == 6 || n == 52 || n == 70) to = unit_deg(10.0 + 5.0 * n);
+      const f64 now = 0.05 * n;
+      REQUIRE(f.places.frame(now, 0.0));
+      const u64 before = mem::allocations_on_thread();
+      const TreePlacesFrame read = f.pose(to, now);
+      allocations += mem::allocations_on_thread() - before;
+      for (u32 i = 0; i < k_slice_trees; ++i, ++at) {
+        const FloraPlace p = tree_reads(read, i);
+        if (!again)
+          first.push_back(p);
+        else if (!same_places(&p, &first[at], 1))
+          ++differ;
+      }
+    }
+    CHECK(allocations == 0u);
+    CHECK(differ == 0u);
+    CHECK(f.places.tree_passes() > 3u);
+  }
+}
+
+// A tree gone from the list in the middle of a pass: the places are parallel to another list, so
+// every tree is sampled in that frame, as with no slices, and the pass is dropped.
+TEST_CASE("wind places: in slices a list whose length changes is sampled whole at once") {
+  REQUIRE(k_varied_registered);
+  SliceField f;
+  REQUIRE(f.start(four_tiles("varied"), 40));
+  Vec2 to = unit_deg(10.0);
+  f.arrive();
+  f64 now = 0.0;
+  for (u32 n = 0; n < 100; ++n, now += 0.05) {
+    REQUIRE(f.places.frame(now, 0.0));
+    f.pose(to, now);
+  }
+  REQUIRE(f.places.trees_fresh);
+  to = unit_deg(100.0);
+  for (u32 n = 0; n < 2; ++n, now += 0.05) {
+    REQUIRE(f.places.frame(now, 0.0));
+    f.pose(to, now);
+  }
+  CHECK_FALSE(f.places.trees_fresh);
+  f.trees.pop_back();
+  const u64 samples = f.places.tree_samples;
+  REQUIRE(f.places.frame(now, 0.0));
+  const TreePlacesFrame read = f.pose(to, now);
+  CHECK(f.places.tree_samples - samples == k_slice_trees - 1u);
+  CHECK(f.places.trees_fresh);
+  CHECK(f.places.tree_passes() == 1u);
+  CHECK(read.weight == 1.0f);
+  Vector<FloraPlace> want;
+  const f32 most = f.whole(to, want);
+  // The tree the sampler leaves out keeps its place; every other is the whole form's.
+  CHECK(same_places(read.places, want.data(), 5));
+  CHECK(same_places(read.places + 6, want.data() + 6, want.size() - 6u));
+  CHECK(f.places.trees_most == most);
+}
+
+// A field the first frame waits for has every tree's place in that frame, in slices too, so a
+// picture of the scene never depends on how many frames came before it; its next turn is a pass.
+TEST_CASE("wind places: in slices the first frame's wait still places every tree") {
+  REQUIRE(k_varied_registered);
+  SliceField f;
+  WindFieldOptIn opt_in;
+  opt_in.builder = "varied";
+  opt_in.margin_m = 8.0;
+  REQUIRE(f.start(opt_in, 40));
+  REQUIRE(f.places.tiles() == 1u);
+  queue_permit(1);
+  REQUIRE(f.places.frame(5.0, 600.0));
+  CHECK(f.places.waits() == 1u);
+  TreePlacesFrame read = f.pose(unit_deg(10.0), 5.0);
+  CHECK(read.weight == 1.0f);
+  Vector<FloraPlace> want;
+  f.whole(unit_deg(10.0), want);
+  CHECK(same_places(read.places, want.data(), want.size()));
+  CHECK(f.places.tree_samples == k_slice_trees);
+  REQUIRE(f.places.frame(5.1, 600.0));
+  read = f.pose(unit_deg(70.0), 5.1);
+  CHECK(same_places(read.places, want.data(), want.size()));
+  CHECK(f.places.tree_samples == k_slice_trees + 40u);
+}
+
+// **A water body's area is sampled when its wind turns, not every frame** (W231), and the answer
+// is always a fresh sampling's: the same direction again takes no response, a direction one float
+// apart, another rectangle and a tile's arrival each take the area again.
+TEST_CASE("wind places: a water body's area is kept until its wind, its place or the view moves") {
+  REQUIRE(k_varied_registered);
+  SliceField f;
+  REQUIRE(f.start(four_tiles("varied"), 0));
+  f.arrive();
+  REQUIRE(f.places.frame(0.0, 0.0));
+  const auto fresh = [&](Vec2 to, f64 x0) {
+    const u64 before = f.places.water_samples();
+    const gfx::WindAreaResponse is = f.places.water_area(0, to, x0, 40.0, 700.0, 300.0, 1.0);
+    const gfx::WindAreaResponse want =
+        gfx::wind_area_response(f.places.view(), to, x0, 40.0, 700.0, 300.0, 1.0);
+    CHECK(is.along == want.along);
+    CHECK(is.across == want.across);
+    CHECK(is.speed == want.speed);
+    CHECK(is.inside == want.inside);
+    CHECK(is.samples == want.samples);
+    CHECK(want.samples > 0u);
+    return f.places.water_samples() - before;
+  };
+  Vec2 to = unit_deg(20.0);
+  CHECK(fresh(to, 100.0) > 0u);
+  CHECK(fresh(to, 100.0) == 0u);
+  to.x = std::nextafter(to.x, 0.0f);
+  CHECK(fresh(to, 100.0) > 0u);
+  CHECK(fresh(to, 100.0) == 0u);
+  CHECK(fresh(to, 90.0) > 0u);
+  CHECK(fresh(to, 90.0) == 0u);
+  f.arrive();
+  REQUIRE(f.places.frame(1.0, 0.0));
+  CHECK(fresh(to, 90.0) > 0u);
+  REQUIRE(f.places.frame(2.0, 0.0));
+  CHECK(fresh(to, 90.0) == 0u);
+}

@@ -147,6 +147,19 @@ f32 sample_tree_places(const gfx::WindFieldView& view, Vec2 to,
                        std::span<const FloraInstance> trees,
                        std::span<const gfx::InstanceDesc> instances, std::span<const Vec4> bounds,
                        Vector<FloraPlace>& out);
+// The same for trees [begin, end) alone, written at their own indices of `out` (at least `end`
+// long; a tree with no instance or bound leaves its entry as it was), the largest over them
+// returned: what the whole is one call of, and a slice of a pass another (W231).
+f32 sample_tree_range(const gfx::WindFieldView& view, Vec2 to, std::span<const FloraInstance> trees,
+                      std::span<const gfx::InstanceDesc> instances, std::span<const Vec4> bounds,
+                      u32 begin, u32 end, std::span<FloraPlace> out) noexcept;
+
+// What the poser reads of the trees' places in one frame: null, every tree takes the free wind; and
+// the weight they are eased in at from it (`FloraPoseFrame::places`, `place_weight`).
+struct TreePlacesFrame {
+  const FloraPlace* places = nullptr;
+  f32 weight = 0.0f;
+};
 
 // **How a field of several tiles is built** (W277; wind_field.md, "Several workers, nearest the eye
 // first"): `workers` runners on a job system of the field's own, each taking the tile nearest the
@@ -170,6 +183,10 @@ struct WindPlacesConfig {
   // taken and no tile is sized again; else (null, a scene made by hand, boxes moved since) the
   // start sizes every tile.
   const WindFieldSized* sized = nullptr;
+  // **The most trees sampled in one frame** (W231; wind_field.md, "The trees in slices"): 0, the
+  // default, is every tree in the frame that turns or takes up a tile. The GPU scene fills it from
+  // `renderer.wind.trees_a_frame`.
+  u32 trees_a_frame = 0;
 };
 
 // **What a runner holds while it builds** (W297; wind_field.md, "What the runners may hold"): one
@@ -276,12 +293,49 @@ class WindPlaces {
   u32 late_arrivals() const noexcept { return late_arrivals_; }
   const std::string& error() const noexcept { return error_; }
 
+  // Room for `tree_count` trees' places where the field is sampled in slices (nothing is reserved
+  // where it is not), and for `bodies` water bodies' areas, so no frame allocates for either.
+  // Called once, at the field's start.
+  void reserve(u32 tree_count, u32 bodies);
+  // **The trees' places for one frame's poses** (the GPU scene's `wind_places_pose`, once a frame
+  // after `frame` answered true): samples what is due and returns what the poser reads. `to` is the
+  // free wind's direction now, `list` the swaying trees, `instances` and `bounds` as
+  // `sample_tree_places` takes them.
+  //
+  // With `WindPlacesConfig::trees_a_frame` 0 every tree is sampled in the frame that finds the wind
+  // turned past `k_wind_place_turn`, a tile arrived or given back, or the list another length.
+  //
+  // **In slices** (W231; wind_field.md, "The trees in slices") a turn or a tile starts a **pass**:
+  // the trees in the list's order, that many a frame, at the direction the pass began with, into
+  // places beside the ones the poser goes on reading. The frame that samples the last raises
+  // `trees_most` to the pass's largest, and the next frame's poses take the whole pass at once, so
+  // the padding (which reads `trees_most` before the poses) has read the largest place before any
+  // tree is posed by it. A pass is never abandoned for a later turn or tile, which start the next
+  // one, so no wind keeps the trees waiting. Two things are sampled whole whatever the number: the
+  // trees of a field the first frame waited for, and a list whose length changed.
+  TreePlacesFrame trees_frame(Vec2 to, f64 world_time_s, std::span<const FloraInstance> list,
+                              std::span<const gfx::InstanceDesc> instances,
+                              std::span<const Vec4> bounds);
+  // The passes whose places the trees took (a count the cases read).
+  u32 tree_passes() const noexcept { return tree_passes_; }
+
+  // **Water body `body`'s area** (W231): `gfx::wind_area_response` over the rectangle at
+  // `height_m`, sampled again only where the free wind's direction, the rectangle or the view is
+  // not the last call's to the bit, so a wind that holds its direction samples a body once and the
+  // answer is always the one a fresh sampling gives.
+  const gfx::WindAreaResponse& water_area(u32 body, Vec2 to, f64 x0, f64 z0, f64 x1, f64 z1,
+                                          f64 height_m);
+  // The responses the bodies' areas took since the load (a count the cases read).
+  u64 water_samples() const noexcept { return water_samples_; }
+
   // What the trees read, parallel to the GPU scene's swaying instances; sampled again when the
   // free wind turned past `k_wind_place_turn` or the tile arrived.
   Vector<FloraPlace> trees;
   Vec2 trees_to{0.0f, 0.0f};
-  bool trees_fresh = false;
-  f32 trees_most = 1.0f;  // the largest factor or turbulence of any tree: the padding's scale
+  bool trees_fresh = false;  // nothing is due: no sampling, and in slices no pass under way
+  // The largest factor or turbulence of any tree: the padding's scale. In slices, of every place
+  // the poser reads or will read next frame.
+  f32 trees_most = 1.0f;
   u64 tree_samples = 0;   // trees sampled since the load (a count the cases read)
   // **A later arrival eases from what the trees read** (W277): when the view changes after the
   // trees first took their places (a tile arrives or is given back), `trees_from` is what each
@@ -291,8 +345,8 @@ class WindPlaces {
   Vector<FloraPlace> trees_from;
   Vector<FloraPlace> trees_now;
   bool trees_from_free = true;
-  // Set by `frame` when the view changed this frame, with the ease's weight just before it; the
-  // GPU scene's pose takes it and clears it.
+  // Set by `frame` when the view changed this frame, with the ease's weight just before it;
+  // `trees_frame` takes it and clears it (in slices, as the next pass begins).
   bool view_changed = false;
   f32 weight_before = 0.0f;
 
@@ -303,6 +357,26 @@ class WindPlaces {
   u32 pick_locked();
   void evict();
   f64 eye_distance2(u32 tile) const noexcept;  // under `mutex_` or on the frame's thread
+  // Every tree sampled now (the form since W215), and one frame of the form in slices, false while
+  // no tree has a place yet.
+  void sample_whole(Vec2 to, std::span<const FloraInstance> list,
+                    std::span<const gfx::InstanceDesc> instances, std::span<const Vec4> bounds);
+  bool sample_slice(Vec2 to, f64 world_time_s, std::span<const FloraInstance> list,
+                    std::span<const gfx::InstanceDesc> instances, std::span<const Vec4> bounds);
+  // The trees take the finished pass's places, easing where the view changed under it.
+  void adopt_pass(f64 world_time_s);
+  // `trees_from` becomes what the trees read at the ease's weight `w`.
+  void ease_from_read(f32 w);
+
+  // A pass in slices (W231): none, sampling at `pass_at_`, or sampled whole and taken next frame.
+  enum class Pass : u8 { none, sampling, sampled };
+  // One body's area as last sampled (`water_area`): what it was sampled for, and the answer.
+  struct WaterArea {
+    u32 view = 0;  // `view_version_` then; 0: never sampled
+    Vec2 to{};
+    f64 rect[5] = {};  // x0, z0, x1, z1 and the height
+    gfx::WindAreaResponse area;
+  };
 
   static constexpr u32 k_no_tile = ~0u;
   static constexpr u32 k_started_kept = 4096;
@@ -345,7 +419,23 @@ class WindPlaces {
   bool failed_ = false;
   bool arrived_ = false;  // a tile has been taken up once
   u32 warnings_ = 0;
+  // When the trees' ease began: the last tile's arrival or giving-back, and in slices the frame the
+  // trees took the pass that sampled it (W231).
   f64 arrived_s_ = 0.0;
+  u32 view_version_ = 0;  // the changes of the view: a tile taken up or given back
+  // The pass in slices: where it stands, whether the trees ease into it (a tile changed the view
+  // before it began or under it), its next tree, the direction it began with, its largest place so
+  // far, the largest of `trees`, and the places it writes.
+  Pass pass_ = Pass::none;
+  bool pass_eases_ = false;
+  u32 pass_at_ = 0;
+  Vec2 pass_to_{};
+  f32 pass_most_ = 1.0f;
+  f32 own_most_ = 1.0f;
+  u32 tree_passes_ = 0;
+  Vector<FloraPlace> trees_next_;
+  Vector<WaterArea> water_;
+  u64 water_samples_ = 0;
   Vector<gfx::WindFieldBox> boxes_;
   Vector<f64> layers_;
   Vector<gfx::WindFieldBuildDesc> descs_;
