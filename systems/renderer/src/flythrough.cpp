@@ -389,6 +389,9 @@ void summarize_rt(const RtStats& stats, scene::FlythroughRt& out) {
   out.cache_overflow = stats.cache_overflow;
   out.cache_unbuilt_frames = stats.cache_unbuilt_frames;
   out.cache_evictions = stats.cache_evictions;
+  out.cache_ceiling_mib = stats.cache_ceiling_mib;
+  out.cache_grows = stats.cache_grows;
+  out.cache_grows_refused = stats.cache_grows_refused;
   out.peak_references_wanted = stats.peak_references_wanted;
   out.reference_capacity = stats.reference_capacity;
   out.reference_limit = stats.reference_limit;

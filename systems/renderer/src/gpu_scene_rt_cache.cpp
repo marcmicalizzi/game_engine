@@ -124,7 +124,9 @@ u64 GpuScene::rt_cache_small_tables_address(u32 slot) const noexcept {
 // `ceiling_mib` holds, never more than both forms of every cached cluster, and with two classes
 // shared between them by the load's need as the load shared its own ceiling (`rt_cache_class_plan`
 // — so the shares follow the scene's population by size and not which class overflowed, which no
-// counter says). False where that gives no slot more, or there is no cache.
+// counter says). False where that gives no slot more, or either class fewer — the frame that takes
+// the new cache asks its own set for no more than it would have over the old one only while neither
+// class has lost a slot — or where there is no cache.
 bool GpuScene::rt_cache_step_inputs(u32 ceiling_mib, RtCacheStepInputs& out) const noexcept {
   out = RtCacheStepInputs{};
   if (!rt_cache() || rt_cache_stride_ == 0) return false;
@@ -146,6 +148,7 @@ bool GpuScene::rt_cache_step_inputs(u32 ceiling_mib, RtCacheStepInputs& out) con
   }
   const u64 held = u64{rt_cache_slots_} + rt_cache_small_slots_;
   if (slots + small_slots <= held) return false;
+  if (slots < rt_cache_slots_ || small_slots < rt_cache_small_slots_) return false;
   out.ceiling_mib = ceiling_mib;
   out.from_slots = static_cast<u32>(held);
   out.limits = rt_cache_limits;
@@ -183,6 +186,8 @@ bool make_rt_cache_step(const gfx::Device& device, const RtCacheStepInputs& in, 
   if (classed) {
     if (!gfx::cluster_explicit_sizes(device, in.small_limits, sizes)) return false;
     out.build_scratch_bytes = std::max(out.build_scratch_bytes, sizes.scratch_bytes);
+    // And the small class's: its slots are laid out below by the size the load was told.
+    if (sizes.structure_bytes != in.small_stride) return false;
     one = in.small_limits;
     one.max_clusters = 1;
     if (!gfx::cluster_explicit_sizes(device, one, sizes)) return false;

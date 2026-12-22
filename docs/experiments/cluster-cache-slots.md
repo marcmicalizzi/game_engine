@@ -50,7 +50,7 @@ The larger cache overflowed nothing. The card's memory in use fell with it, 8,63
 
 The load served 1,033,056 clusters: 449,388 of at most 32 triangles, 396,249 to 48, 148,371 to 64, 35,458 to 96 and 3,590 more.
 
-**What a cap holds, by arithmetic** from 8,832 bytes a slot, one class. The street's distinct structures a frame are about 156,800 at the median and 230,700 at the 95th percentile (the default's slots, and what its own builds had over the large cache's: two arms' figures joined, so an estimate).
+**What a cap holds, by arithmetic** from 8,832 bytes a slot, one class. The street's distinct structures a frame are about 156,800 at the median and 230,400 at the 95th percentile (the default's slots, and what its own builds had over the large cache's: two arms' figures joined, so an estimate).
 
 | MiB | slots | what it is |
 |---:|---:|---|
@@ -60,13 +60,39 @@ The load served 1,033,056 clusters: 449,388 of at most 32 triangles, 396,249 to 
 | 768 | 91,180 | the most on 12 GB |
 | 1,024 | 121,574 | the most on 16 GB |
 | 1,359 | 161,346 | about the street's median |
+| 1,536 | 182,361 | the most on 24 GB (its load's ceiling is 384 MiB, 45,590 slots) |
 | 2,025 | 240,417 | the most on the 32 GB card, and past the street's 95th percentile |
 
-So on 12 GB a grown cache leaves about 65,700 of the median frame's structures to the frame's own set, whose budget there (768 MiB, and 1,104 with micromaps) holds about 126,800 at the flight's 9,130 bytes a cluster; the 95th percentile's 139,500 are past it still. On 8 GB the 96,000 left at the median are past its 84,500 too. **On those cards growth alone does not hold this street**, and the small class is the other lever: at 48 triangles 512 MiB is about 115,700 slots by the load's shares, 768 MiB about 173,500. No smaller card was flown.
+So on 12 GB a grown cache leaves about 65,700 of the median frame's structures to the frame's own set, whose budget there (768 MiB, and 1,104 with micromaps) holds about 126,800 at the flight's 9,130 bytes a cluster; the 95th percentile's 139,200 are past it still. On 8 GB the 96,000 left at the median are past its 84,500 too. **On those cards growth alone does not hold this street**, and the small class is the other lever: at 48 triangles 512 MiB is about 115,700 slots by the load's shares, 768 MiB about 173,500. No smaller card was flown.
+
+**The sixteenth is a choice**, not a consequence: `k_rt_cache_grow_device_share` holds the cap so that a number chosen on a large card is not carried whole to a small one. The load's own ceiling is a sixty-fourth, and that share would allow no growth at all. A sixteenth is what the chain's budget takes before its micromaps; the cap takes nothing from that budget, so with micromaps (8,832 bytes over 6,144) the two together may reach about 15 % of the device. A smaller share would hold less of a street on every card.
+
+**What a growth holds at its worst.** Both caches stand from the worker's allocation until the frames in flight that read the old one are done. The largest that pair can be is the last step before the cap, by arithmetic:
+
+| device | load's ceiling | most the cap allows | both caches at the last step, MiB |
+|---|---:|---:|---:|
+| 8 GB | 256 | 512 | 896 |
+| 12 GB | 256 | 768 | 1,408 |
+| 16 GB | 256 | 1,024 | 1,920 |
+| 24 GB | 384 | 1,536 | 2,944 |
+| 32 GB (32,404 MiB) | 506 | 2,025 | 3,939 |
+
+The frame's own set stays at its grown size beside them until its own shrink window ends, so a growth raises the peak before it can lower anything. A device whose budget has no room for the pair refuses it.
+
+**Why the rule is shaped so.**
+
+- *The overflow, not the load's need.* A forest's scene needs forty-one times its slots and overflows none; a city's street overflows on most frames. Only the second gains by more slots.
+- *The slots and the overflow together.* On a frame that overflows, every slot holds a key that frame drew, so the sum is what it asked for. With two classes one may have had room, and the sum is then over what was asked.
+- *The second largest frame.* One frame's spike, a cut inside a run, would otherwise size the cache for what no other frame asks.
+- *A count that leaks rather than restarts.* A street that overflows on two frames in three is answered after about three times the frames; one that overflows on every other frame never is, because its middle frame has room.
+- *Nothing copied.* A resident structure's address is in its slot, and a copy would be a build's worth of memory traffic, with every address rewritten, for what one frame builds again.
+- *Never smaller.* Giving slots back would build again, on the walk back, what the walk out paid for. The price is the memory a scene keeps after the place that needed it.
+
+**The frame that takes the new cache.** It misses everything it draws. Every slot a frame does not draw is free or can be evicted, so what it leaves to its own set is the structures it draws less the slots of their class, whatever was resident; neither class loses a slot, so the empty larger cache leaves its own set no more than the full smaller one would have. A hole there is one the smaller cache would have made too, and is counted the same way. What the frame pays is time: at most the slots held before, built once more. At the default arm's 2.33 ms of `clas` for 98,558 builds that is about 1.4 ms over a cache of 60,074 slots, in proportion over a larger one: arithmetic from a loaded machine's figures, not a measurement. Keeping the old cache readable until the new one fills would save that one frame's builds and no hole, for both memories over many frames and a second table looked up for every key.
 
 **What a sweep of caps must settle**, none of it assumed by the rule: the MiB at which the street's overflow reaches zero at the median and at the 95th percentile; whether the frame's time falls with the slots or only once the overflow is gone, which says whether 128 MiB is a useful step; the same with the small class; and whether one class is full while the other has room, which would say the shares should follow the frames and not the load's population (the load's is all the rule uses, since the two classes' overflow is counted as one).
 
-**The flights that decide**: on the street, `renderer.rt.cache_grow_mib` at the cap against `renderer.rt.cache_mib` fixed at the MiB it grew to, and against the default; and a forest walk with the same cap, which must log no growth, since nothing there overflows.
+**The flights that decide**: on the street, `renderer.rt.cache_grow_mib` at the cap against `renderer.rt.cache_mib` fixed at the MiB it grew to, and against the default, each arm's growths, refusals and last ceiling read from its summary (`rt.cache_grows`, `rt.cache_grows_refused`, `rt.cache_ceiling_mib`); and a forest walk with the same cap, which must log no growth, since nothing there overflows.
 
 ## How it is flown
 

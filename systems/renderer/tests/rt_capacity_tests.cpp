@@ -944,6 +944,10 @@ TEST_CASE("rt cache growth: a frame's overflow grows nothing, a run of them does
   // A cut every third frame, for ever: up one, down two.
   for (u32 f = 0; f < 300; ++f)
     CHECK(cut.observe(f % 3 == 0 ? 100000u : 0u) == 0);
+  // Every other frame, for ever: up one, down one, so half the frames ask for nothing.
+  for (u32 f = 0; f < 300; ++f)
+    CHECK(cut.observe(f % 2 == 0 ? 100000u : 0u) == 0);
+  CHECK(cut.run() == 0);
   // Seven of eight, then as many without: nothing.
   for (u32 f = 0; f < 7; ++f)
     CHECK(cut.observe(5000) == 0);
@@ -1043,6 +1047,20 @@ TEST_CASE("rt cache growth: after a growth or a refusal a whole run asks again, 
   for (u32 f = 0; f < 100000; ++f)
     REQUIRE(growth.observe(0) == 0);
   CHECK(growth.config().held_mib == 762);
+}
+
+// Fails if a flight's summary leaves out a growth, a refusal, or what the slots stand under, or
+// says one for another: no frame's own `buffers` shows a growth, whose memory a worker makes.
+TEST_CASE("rt cache growth: a flight's summary carries the growths, the refusals and the ceiling") {
+  RtStats stats;
+  stats.cache_ceiling_mib = 762;
+  stats.cache_grows = 3;
+  stats.cache_grows_refused = 2;
+  scene::FlythroughRt report;
+  summarize_rt(stats, report);
+  CHECK(report.cache_ceiling_mib == 762);
+  CHECK(report.cache_grows == 3);
+  CHECK(report.cache_grows_refused == 2);
 }
 
 // The same rule on a real scene: with nothing named, the chain's limit is the device's budget in
