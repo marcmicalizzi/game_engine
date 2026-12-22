@@ -19,7 +19,8 @@
 //   [x] scheduler entry   bodies.push and bodies.step in Physics, bodies.read_back in PostPhysics
 //   [ ] render passes     none: whoever draws reads the transforms
 //   [ ] derived data      none
-//   [ ] protocol methods  none; its records reach the world through materialization
+//   [ ] protocol methods  none of its own; its records reach the world through materialization, and
+//                         `session.run_headless` reports `bodies`
 //   [ ] tunables          none: what a body is like is its component's
 //   [x] LOD policy        a body at LOD0 and LOD1, none past it (below)
 //   [x] determinism       k_determinism = "hashed"
@@ -113,10 +114,11 @@ class BodySystem {
   ENGINE_NON_COPYABLE(BodySystem);
 
   // Registers `world::Transform` and `Body` with the world and the three systems with the
-  // scheduler. Once per object, outside a tick, before the first record is materialized. All three
-  // arguments must outlive this object. `physics` is initialized, and from here on **this system
-  // steps it**, once a tick by the entity world's own step and whichever tiers are active: its host
-  // must not.
+  // scheduler. Once per object, outside a tick, before the first record with a `Body` is
+  // materialized: a host may do it from a hook of its own that sees that record first, once the
+  // world knows `Body`. All three arguments must outlive this object. `physics` is initialized, and
+  // from here on **this system steps it**, once a tick by the entity world's own step and whichever
+  // tiers are active: its host must not.
   void install(ecs::SimWorld& sim, sim::SimScheduler& scheduler, physics::World& physics);
 
   // For `SimScheduler::add_hooks`, **after** the hooks of the store that makes the entities

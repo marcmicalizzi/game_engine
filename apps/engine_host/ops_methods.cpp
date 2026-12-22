@@ -158,8 +158,10 @@ class RuntimeWorld {
   u32 entities() const noexcept;
   u32 materialized() const noexcept { return driver_.live(); }
   const sim::MaterializeStats& driver_stats() const noexcept { return driver_.stats(); }
-  const Vector<std::string>& systems() const noexcept { return systems_; }
-  // The world's rigid bodies, for a call's report; nothing in a build without the capability.
+  // What it ticks, by name: the flecs systems in registration order, then the scheduler's table as
+  // it is now, which the rigid bodies' systems join with the first record that has a body.
+  void list_systems(Vector<std::string>& out) const;
+  // The world's rigid bodies, for a call's report; nothing without the capability or a body.
   WorldBodies& rigid_bodies() noexcept { return rigid_bodies_; }
   // A live entity's component, by the schema's name, as JSON; false without one.
   bool component_json(const Id128& id, std::string_view component, JsonValue& out);
@@ -268,7 +270,7 @@ class RuntimeWorld {
   std::string session_;
   protocol::Session* session_ptr_ = nullptr;
   io::Vfs* vfs_ = nullptr;
-  Vector<std::string> systems_;
+  Vector<std::string> flecs_systems_;  // by name; empty without the entity store
   // The write-back cadence the last call ran at (the driver's own default until one does).
   u32 writeback_every_ = 1;
   sim::SimScheduler scheduler_;
@@ -300,8 +302,9 @@ class RuntimeWorld {
   audio::AudioSystem audio_;
 #endif
 #endif
-  // The physics world and the system that steps it (world_bodies.h; docs/subsystems/bodies.md, "In
-  // engine-host"). After the entity world and the scheduler, so it lets go of both before they go.
+  // The physics world and the system that steps it, once a record has a body (world_bodies.h;
+  // docs/subsystems/bodies.md, "In engine-host"). After the entity world and the scheduler, so it
+  // lets go of both before they go.
   WorldBodies rigid_bodies_;
   sim::Materializer driver_;
 #if defined(ENGINE_HOST_ECS)
@@ -412,8 +415,8 @@ RuntimeWorld::RuntimeWorld(std::string session_id, SimTick start_tick, GameTime 
   // After the entity store's: it attaches to the entity that hook made, and lets go of it first.
   scheduler_.add_hooks(npc_.hooks());
 #endif
-  // Its systems and its hook, which finds the entity the store's hook made. From here the tick
-  // steps the physics world, and this class never does.
+  // After the store's as well: it finds the entity that hook made. It makes no physics world until
+  // a record has a body. From then on the tick steps that world, and this class never does.
   rigid_bodies_.install(sim_, scheduler_);
   driver_.set_target(records_.target());
 #if defined(ENGINE_HOST_NPC)
@@ -430,15 +433,20 @@ RuntimeWorld::RuntimeWorld(std::string session_id, SimTick start_tick, GameTime 
 #if defined(ENGINE_HOST_ECS)
   tick_ = std::make_unique<ecs::ScheduledTick>(sim_, scheduler_);
   for (const ecs::RegisteredSystem& system : ecs::systems(sim_.world()).all())
-    systems_.push_back(system.desc.name != nullptr ? system.desc.name : "?");
+    flecs_systems_.push_back(system.desc.name != nullptr ? system.desc.name : "?");
 #endif
-  for (u16 i = 0; i < scheduler_.system_count(); ++i) {
-    const char* name = scheduler_.system(i).name;
-    systems_.push_back(name != nullptr ? name : "?");
-  }
 }
 
 RuntimeWorld::~RuntimeWorld() = default;
+
+void RuntimeWorld::list_systems(Vector<std::string>& out) const {
+  for (const std::string& name : flecs_systems_)
+    out.push_back(name);
+  for (u16 i = 0; i < scheduler_.system_count(); ++i) {
+    const char* name = scheduler_.system(i).name;
+    out.push_back(name != nullptr ? name : "?");
+  }
+}
 
 sim::MaterializeReport RuntimeWorld::materialize(const doc::Document& document,
                                                  const sim::MaterializeScope& scope) {
@@ -2302,8 +2310,7 @@ bool session_run_headless(protocol::Context& ctx, const protocol::RunHeadlessPar
   out.hz = RuntimeWorld::hz();
   out.world = world->kind();
   out.executor = "scheduler";
-  for (const std::string& name : world->systems())
-    out.systems.push_back(name);
+  world->list_systems(out.systems);
   out.entities = world->entities();
   out.materialized = world->materialized();
   out.materialize = std::move(report);

@@ -2040,9 +2040,11 @@ struct HeadlessRefusedBody @version(1) {
   reason: string
 }
 
-/// The rigid bodies of a headless world (a build with the bodies capability).
+/// The rigid bodies of a headless world that has a physics world: one is made when the first record
+/// with a body is materialized, and stays for the session.
 struct HeadlessBodies @version(1) {
-  /// Steps the physics world took during the call: one a tick, with bodies in it or without.
+  /// Steps the physics world took during the call: one a tick from when it was made, with bodies in
+  /// it or without.
   steps: u64 = 0
   /// Of the call's ticks, those the physics world answered with an error; the host's log has the
   /// first.
@@ -2063,7 +2065,8 @@ struct HeadlessBodies @version(1) {
   refusals: HeadlessRefusedBody[]
 }
 
-struct RunHeadlessResult @version(4) @additive(4) {
+/// Version S144_VERSION_OWED: `bodies` (roadmap S144).
+struct RunHeadlessResult @version(S144_VERSION_OWED) @additive(S144_VERSION_OWED) {
   /// Ticks this call ran, and the game time they advanced.
   ticks: u64 = 0
   game_seconds: f64 = 0
@@ -2082,7 +2085,8 @@ struct RunHeadlessResult @version(4) @additive(4) {
   /// (`sim::SimScheduler` alone, in a build without the ECS capability, which materializes nothing).
   world: string
   /// The systems the world ticks, by name: the flecs systems in registration order, then the
-  /// scheduler's own table (the residents' and the bodies' systems, `sim.write_back`).
+  /// scheduler's own table (the residents' systems, `sim.write_back`, and the bodies' from the call
+  /// that materialized the first one).
   systems: string[]
   /// Entities with a persistent identity (an `Id128`) in the world; always 0 in the scheduler's.
   entities: u32 = 0
@@ -2098,8 +2102,9 @@ struct RunHeadlessResult @version(4) @additive(4) {
   written_fields: u32 = 0 @since(2)
   /// The streamed world's call, when `stream` was given or the world was already streamed.
   streamed: HeadlessWorldResult? @since(3)
-  /// The world's rigid bodies; null in a build without the bodies capability.
-  bodies: HeadlessBodies? @since(4)
+  /// The world's rigid bodies; null until a record with a body has been materialized, and in a
+  /// build without the bodies capability.
+  bodies: HeadlessBodies? @since(S144_VERSION_OWED)
 }
 
 // ---- session.save_game, session.load_game, session.state_hash ------------------------------------

@@ -328,12 +328,16 @@ struct PileRun {
   u32 disordered = 0;  // bodies not made in their records' order
 };
 
-PileRun run_pile(bool backwards, jobs::JobSystem* job_system, u32 workers) {
+// `empty_ticks` are run before the first record is materialized.
+PileRun run_pile(bool backwards, jobs::JobSystem* job_system, u32 workers, u32 empty_ticks = 0) {
   const doc::Document d = pile(backwards);
   RigOptions options;
   options.job_system = job_system;
   options.workers = workers;
   Rig rig(options);
+  rig.step(empty_ticks);
+  REQUIRE(rig.phys.stats().steps == empty_ticks);
+  REQUIRE(rig.phys.body_count() == 0);
   rig.driver.materialize(d);
   PileRun run;
   // The records have no parents, so the order is their ids', and a body's user data is the order
@@ -385,6 +389,16 @@ TEST_CASE("bodies: the order the records were inserted in changes nothing") {
   CHECK(forwards.disordered == 0);
   CHECK(backwards.disordered == 0);
   const bool same = same_bytes(forwards, backwards);
+  CHECK(same);
+}
+
+// What lets a host make its physics world with the first body instead of with the session: the
+// steps it then never takes would have left nothing behind.
+TEST_CASE("bodies: steps of an empty physics world change nothing that falls in it later") {
+  const PileRun fresh = run_pile(false, nullptr, 0);
+  const PileRun stepped = run_pile(false, nullptr, 0, 300);
+  REQUIRE(fresh.transforms.size() == k_pile);
+  const bool same = same_bytes(fresh, stepped);
   CHECK(same);
 }
 
