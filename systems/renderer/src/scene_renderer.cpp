@@ -4939,8 +4939,8 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
       resolve.coverage = targets_.hiz.address + u64{target.coverage_offset} * 4;
       resolve.coverage_pitch = target.coverage_pitch;
     }
-    // The deformed shading normals the chain wrote beside the positions. Null for a scene with no
-    // morph channels, and the resolve then reads the rest attribute stream exactly as it did.
+    // The deformed shading normals the chain wrote beside the positions. Null where nothing of the
+    // scene turns a normal, and the resolve then reads the rest attribute stream.
     resolve.normal_pool = scene.frame_normal_pool_address();
     resolve.sun = lighting.sun;
     // The water's clock (water.slang, `ResolveParams::water_time_s`): the world clock (clocks.h),

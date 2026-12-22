@@ -10,11 +10,10 @@
 //     they are and once by a mirroring instance, scale (-1, 1, 1). The flank that faces the sun is
 //     the brighter one exactly where the convention and the frame agree.
 //   - **A deformed instance's frame follows its deformed surface.** The author's tangent is a rest
-//     tangent, so an instance whose `deform` is not `k_invalid_deform` takes the frame derived from
-//     the deformed positions: at rest it draws what the rigid instance draws, turned 90 degrees
-//     about the surface (a bend: the rest tangent lies along the new normal) and about its normal
-//     (a twist: the rest tangent stays where it was while the surface turns) it draws what the
-//     reference computes from the deformed corners.
+//     tangent, so the frame of a deformed instance must come from its deformed corners: at rest it
+//     draws what the rigid instance draws, turned 90 degrees about the surface (a bend: the rest
+//     tangent lies along the new normal) and about its normal (a twist: the rest tangent stays
+//     where it was while the surface turns) it draws what the reference computes from them.
 //   - **A deformed instance draws its author's tangents** (R203), where they turn across the
 //     corners and the derived frame is another picture.
 //
@@ -533,10 +532,10 @@ TEST_CASE("material resolve: a bump lights the flank its normal map's convention
   }
 }
 
-// **M3**: a deformed instance takes the derived frame, built from the positions it is drawn at, so
-// its normal map follows the skin. One quad (the unmirrored one above) carrying the exporter's
-// tangents, a map leaning the normal along both T and B, drawn four ways: rigid; deformed at rest
-// (the pool holding the rest positions and normals); bent, the pool turned 90 degrees about z so
+// **M3**: a deformed instance's frame comes from the positions it is drawn at, so its normal map
+// follows the skin. One quad (the unmirrored one above) carrying the exporter's tangents, which are
+// the derived frame's own, so either frame passes if it follows and neither if it does not; a map
+// leaning the normal along both T and B, drawn four ways: rigid; deformed at rest (the pool holding the rest positions and normals); bent, the pool turned 90 degrees about z so
 // the surface faces +x and its rest tangent +x lies along its normal; twisted, turned 90 degrees
 // about y, its own normal, so the rest tangent stays +x while the surface's du runs along -z. The
 // camera and the sun turn with the bend and the twist. Every pixel is held to the reference built
@@ -669,7 +668,7 @@ TEST_CASE("material resolve: a deformed instance's tangent frame follows its def
     const ref::Dvec3 mapped = ref::map_normal(n, t, b, lean, 1.0);
     if (k == 2) {
       // What the rest tangent leaves once it is made orthogonal to the bent normal: the reason the
-      // author's frame cannot stand for a deformed instance.
+      // author's frame cannot stand for a deformed instance uncarried.
       const ref::Dvec3 rest_t{1.0, 0.0, 0.0};
       const ref::Dvec3 left = rest_t - n * ref::dot(n, rest_t);
       MESSAGE("bent: the rest tangent's part in the surface is " << std::sqrt(ref::dot(left, left))

@@ -152,9 +152,10 @@ SceneGeometry geometry_of(PathTraceParams* params) {
   geo.materials = params->materials;
   geo.cluster_materials = params->cluster_materials;
   geo.visible = params->visible;
-  // The reference tracer has no deformed normal pool of its own: it traces the frame's own
-  // structures, but it is a *reference*, and a morphed scene's comparison against it is the next
-  // step rather than this one.
+  // The reference tracer is handed no deformed normal pool: it traces the frame's own structures and
+  // shades a deformed hit from its **rest** normals, so on a bent skin or a morphed surface it is
+  // not yet a reference for the resolve, which reads the pool (R203; gfx.md, "What happens to the
+  // shading normal").
   geo.normal_pool = 0;
   geo.extra = params->extra;
   geo.extra_vertices = params->extra_vertices;

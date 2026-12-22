@@ -1400,7 +1400,8 @@ struct MorphParams {
 static_assert(sizeof(MorphParams) == 48);
 
 // **104, not the 88 it was.** Two addresses were appended: the morph block above, and the
-// deformed normal pool. Both are null for a scene with no morph channels.
+// deformed normal pool. The first is null for a scene with no morph channels, the second for one
+// where nothing turns a normal (`GpuScene::normal_pool_address`).
 struct DeformParams {
   u64 clusters = 0;       // geometry::ClusterDesc[]
   u64 instances = 0;      // InstanceDesc[]

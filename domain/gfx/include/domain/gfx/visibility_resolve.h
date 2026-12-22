@@ -1454,11 +1454,10 @@ struct ResolveParams {
   // The **deformed normal pool**: one octahedral `u32` per vertex of the frame's deformed-vertex
   // pool, parallel to it and written by the same pass, in exactly the packing
   // `geometry::VertexAttributes::normal_oct` uses — so the shader decodes it with the function it
-  // already had. Zero, and every shading normal comes off the rest attribute stream as it always
-  // has; that is what a frame with no morph channels passes, which is why every existing picture
-  // is byte-identical. Read only for a pixel whose visible entry actually has a pool block, so a
-  // rigid instance in a morphed scene is unaffected too (gfx.md, "What happens to the shading
-  // normal").
+  // already had. Zero, and every shading normal comes off the rest attribute stream: what a frame
+  // passes with no skin, morph channel, terrain level or moving tree. Read only for a pixel whose
+  // visible entry actually has a pool block, so a rigid instance beside a deformed one is
+  // unaffected (gfx.md, "What happens to the shading normal").
   u64 normal_pool = 0;
   // **This view's pair-to-entry table** (`CullParams::pair_entries`). A pixel's id is the scene's
   // pair and triangle (docs/subsystems/gfx.md, "The tie rule"), and the entry the pair was drawn

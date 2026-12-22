@@ -267,7 +267,7 @@ float3 deform_skin(MeshDesc mesh, DeformDesc deform, uint vertex, float3 rest) {
 // The same blend applied to a **direction**: the matrices' upper-left 3x3 with no translation.
 // It is the rotation part of the skin rather than the inverse transpose, which is exact for the
 // rigid joints every skeleton has and differs only where a joint carries a non-uniform scale.
-// Nothing calls it unless the frame carries a normal pool, so no existing picture sees it.
+// Called only where the frame carries a normal pool, which a skinned scene's always does (R203).
 float3 skin_normal(MeshDesc mesh, DeformDesc deform, uint vertex, float3 rest) {
   if (mesh.skin == 0 || deform.joints == 0 || deform.joint_count == 0) return rest;
   SkinBinding* bindings = (SkinBinding*)mesh.skin;

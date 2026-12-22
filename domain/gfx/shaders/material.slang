@@ -221,8 +221,8 @@ struct SceneGeometry {
   uint64_t visible;            // uint2[]: the cull pass's visible list; 0 reads {0, index}
   // The deformed **normal** pool, parallel to the position pool and written by the same pass;
   // 0 when the frame carries none, and every shading normal then comes off the rest attribute
-  // stream as it always has. That is what keeps every picture of a scene with no morph channels
-  // byte-identical (gfx.md, "What happens to the shading normal").
+  // stream: a scene with no skin, morph channel, terrain level or moving tree, and the reference
+  // path tracer always (gfx.md, "What happens to the shading normal").
   uint64_t normal_pool;
   // The imported streams (scene.slang, `vertex_extra_word`; roadmap G2): VertexExtra[] parallel to
   // the attributes for its first `extra_vertices`, or 0 when no mesh of the scene carries one,
@@ -337,9 +337,8 @@ Surface surface_at(SceneGeometry geo, InstanceDesc instance, TriangleFetch tri, 
     const VertexAttributes a2 = attributes[tri.local[2]];
     // The three vertex normals: the **deformed** ones out of the frame's normal pool when this
     // triangle came out of a pool block and the frame carries one, and the rest ones off the
-    // attribute stream otherwise. The branch is on an address that is zero for every scene with
-    // no morph channels, so a picture that had no normal pool reads exactly the instructions it
-    // always read.
+    // attribute stream otherwise. The branch is on an address that is zero for every scene where
+    // nothing turns a normal, which reads the attribute stream alone.
     float3 n0 = decode_normal_oct(a0.normal_oct);
     float3 n1 = decode_normal_oct(a1.normal_oct);
     float3 n2 = decode_normal_oct(a2.normal_oct);
@@ -593,6 +592,36 @@ float screen_geometric_alpha2_at(SceneGeometry geo, InstanceDesc instance, Trian
   return brdf_geometric_alpha2((dx - n * dot(n, dx)) / len, (dy - n * dot(n, dy)) / len);
 }
 
+// **A rest direction of the mesh carried to where this frame draws the triangle** (R203): `v`
+// written in the rest triangle's own basis — its two edges and its unit normal — and read back in
+// the deformed one's. A direction in the surface moves as the surface's material does, a turn
+// turning it and a stretch leaning it towards the stretch, which is what a skin's matrices do to a
+// tangent; one out of it (a smooth normal's tangent leans out of a facet) keeps its length along
+// the facet's normal. The two poses are the triangle's corners off the mesh's grid and out of the
+// pool, so every stage of the chain is in it — skin, morph and procedural — with nothing carried
+// per vertex. False, `v` as it was, where either pose of the triangle has no area.
+bool carry_rest_direction(SceneGeometry geo, InstanceDesc instance, TriangleFetch tri,
+                          inout float3 v) {
+  MeshDesc* meshes = (MeshDesc*)geo.mesh;
+  const MeshDesc mesh = meshes[instance.mesh];
+  const float3 rest0 = load_position(mesh, k_no_pool_slot, tri.local[0], 0);
+  const float3 r1 = load_position(mesh, k_no_pool_slot, tri.local[1], 0) - rest0;
+  const float3 r2 = load_position(mesh, k_no_pool_slot, tri.local[2], 0) - rest0;
+  const float3 moved0 = load_position(mesh, tri.pool_base, 0, tri.pool_local[0]);
+  const float3 q1 = load_position(mesh, tri.pool_base, 0, tri.pool_local[1]) - moved0;
+  const float3 q2 = load_position(mesh, tri.pool_base, 0, tri.pool_local[2]) - moved0;
+  const float3 rest_normal = cross(r1, r2);
+  const float3 moved_normal = cross(q1, q2);
+  const float rest_area2 = dot(rest_normal, rest_normal);
+  const float moved_area2 = dot(moved_normal, moved_normal);
+  if (!(rest_area2 > 0.0) || !(moved_area2 > 0.0)) return false;
+  const float along1 = dot(cross(v, r2), rest_normal) / rest_area2;
+  const float along2 = dot(cross(r1, v), rest_normal) / rest_area2;
+  const float out_of = dot(v, rest_normal) / (sqrt(rest_area2) * sqrt(moved_area2));
+  v = q1 * along1 + q2 * along2 + moved_normal * out_of;
+  return true;
+}
+
 // The hit triangle's tangent frame, from its own positions and UVs: with dp1 = T du1 + B dv1 and
 // dp2 = T du2 + B dv2, the two edge deltas and the two UV deltas solve for T and B, which are
 // then Gram-Schmidt orthonormalized against the shading normal so the frame is orthonormal and
@@ -609,36 +638,39 @@ float screen_geometric_alpha2_at(SceneGeometry geo, InstanceDesc instance, Trian
 // the caller then leaves the normal alone rather than perturbing it by a frame it invented.
 //
 // **The author's frame first** (roadmap G2; docs/subsystems/gfx.md, "The author's tangent frame"):
-// where the scene carries imported streams, the instance is rigid and all three corners have a
-// tangent, the frame is the asset's — the three tangents interpolated at `b`, through the
-// instance's linear part, made orthogonal to the shading normal, and the bitangent
-// `cross(normal, tangent) * w` exactly as glTF defines it. That is the frame a normal map baked
-// against the asset's tangents (MikkTSpace) expects: smooth across the vertices where the derived
-// one is flat across each triangle, and with the handedness the file states. The normal is the
-// outward one (`transform_normal`) and the tangent the asset's moved by the linear part, so under a
+// where the scene carries imported streams and all three corners have a tangent, the frame is the
+// asset's — the three tangents interpolated at `b`, carried by the triangle's own deformation where
+// it came out of the pool (`carry_rest_direction`), through the instance's linear part, made
+// orthogonal to the shading normal, and the bitangent `cross(normal, tangent) * w` exactly as glTF
+// defines it. That is the frame a normal map baked against the asset's tangents (MikkTSpace)
+// expects: smooth across the vertices of a surface at rest or turned whole (a bend steps it from
+// facet to facet by the facets' strain), where the derived one is flat across each triangle, and
+// with the handedness the file states. The normal is the outward one (`transform_normal`) and the tangent the asset's moved by the linear part, so under a
 // mirroring instance `cross(normal, tangent)` is the mirror image of the asset's bitangent turned
 // over: the product takes the instance's handedness too (`instance_handedness`; R202,
 // docs/subsystems/gfx.md, "A mirroring instance"). The derived frame below needs none, since its
 // bitangent comes from the positions and only its length is taken against the normal. A corner
-// without a tangent sends the triangle to the derived frame below, and so does a
-// **deformed** instance (`deform` not `k_invalid_deform`): its stream holds rest tangents, which
-// no bone has turned — a 90 degree bend leaves the rest tangent along the new normal — and no
-// deformed tangent is carried, so the frame derived from the deformed positions is the one that
-// follows the surface.
+// without a tangent sends the triangle to the derived frame below, and so does a deformed triangle
+// with no area. Until R203 every **deformed** instance went there too, since its stream holds rest
+// tangents, which no bone has turned — a 90 degree bend leaves the rest tangent along the new
+// normal. A triangle of one with no pool block is drawn at rest, and its rest tangents are right.
 bool tangent_frame(SceneGeometry geo, InstanceDesc instance, TriangleFetch tri, float3 b,
                    float3 normal, out float3 tangent, out float3 bitangent) {
   tangent = float3(1.0, 0.0, 0.0);
   bitangent = float3(0.0, 0.0, 1.0);
   if (geo.attributes == 0) return false;
-  if (geo.extra != 0 && instance.deform == k_invalid_deform) {
+  if (geo.extra != 0) {
     const float4 t0 = decode_tangent(extra_word(geo, tri.local[0], 0, 0u));
     const float4 t1 = decode_tangent(extra_word(geo, tri.local[1], 0, 0u));
     const float4 t2 = decode_tangent(extra_word(geo, tri.local[2], 0, 0u));
     if (t0.w != 0.0 && t1.w != 0.0 && t2.w != 0.0) {
-      float3 t = instance_direction(instance, b.x * t0.xyz + b.y * t1.xyz + b.z * t2.xyz);
+      float3 rest = b.x * t0.xyz + b.y * t1.xyz + b.z * t2.xyz;
+      bool carried = true;
+      if (tri.pool_base != k_no_pool_slot) carried = carry_rest_direction(geo, instance, tri, rest);
+      float3 t = instance_direction(instance, rest);
       t -= normal * dot(normal, t);
       const float t_length = length(t);
-      if (t_length >= 1e-12) {
+      if (carried && t_length >= 1e-12) {
         tangent = t / t_length;
         const float w = b.x * t0.w + b.y * t1.w + b.z * t2.w;
         bitangent = cross(normal, tangent) * ((w < 0.0 ? -1.0 : 1.0) * instance_handedness(instance));

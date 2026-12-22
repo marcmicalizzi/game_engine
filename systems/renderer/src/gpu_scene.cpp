@@ -3059,6 +3059,7 @@ bool GpuScene::upload_geometry(const ResolvedSettings& resolved, std::string* er
       const u64 joint_region = joint_bytes();
       ok = gfx::create_buffer(device, joint_region * k_joint_slots, k_address, true, joints, error);
       if (ok) std::memset(joints.mapped, 0, joint_region * k_joint_slots);
+      ok = ok && make_deform_normals(error);  // a skin turns its normals (R203)
     }
     if (ok && !lod.mesh.morph_channels.empty()) ok = create_morph(resolved, error);
     if (ok && resolved.terrain_levels) ok = create_terrain(resolved, error);
@@ -3217,13 +3218,7 @@ bool GpuScene::create_morph(const ResolvedSettings& resolved, std::string* error
   if (!gfx::upload_buffer(device, &params, sizeof(params), k_storage, morph_params, error))
     return false;
 
-  // The deformed normal pool, parallel to the position pool: one octahedral word a vertex
-  // against the position's twelve bytes, which is why carrying deformed normals costs a third of
-  // what carrying deformed positions does.
-  if (!gfx::create_buffer(device, u64{deform_pool_vertices_} * sizeof(u32), k_normal_pool, false,
-                          deform_normals, error)) {
-    return false;
-  }
+  if (!make_deform_normals(error)) return false;
   const u64 weight_floats = morph_weight_floats();
   if (!gfx::create_buffer(device, weight_floats * sizeof(f32) * k_joint_slots, k_address, true,
                           morph_weights, error)) {
@@ -3569,11 +3564,7 @@ bool GpuScene::create_flora(std::string* error) {
   flora_state_.clear();
   flora_state_.reserve(flora_part_capacity_);
   flora_state_.resize(flora_parts_, FloraPartState{});
-  if (!deform_normals.buffer.valid() &&
-      !gfx::create_buffer(device, u64{deform_pool_vertices_} * sizeof(u32), k_normal_pool, false,
-                          deform_normals, error)) {
-    return false;
-  }
+  if (!make_deform_normals(error)) return false;
   if (data_->terrain.enabled) flora_ground_ = std::make_unique<TerrainSampler>(data_->terrain);
   // The poser's chunks and, for a scene with enough parts, its pool (renderer.md, "Who poses the
   // trees"): the tunable read once, here.
@@ -3727,6 +3718,14 @@ void GpuScene::put_deform_record(u32 index, const gfx::DeformDesc& desc) noexcep
     for (u32 slot = 0; slot < k_joint_slots; ++slot)
       deform_frame(place_at(slot))[index] = desc;
   }
+}
+
+// The deformed normal pool, parallel to the position pool: one octahedral word a vertex against the
+// position's twelve bytes, a third of its cost. Made once, by the first tenant that writes normals.
+bool GpuScene::make_deform_normals(std::string* error) {
+  if (deform_normals.buffer.valid()) return true;
+  return gfx::create_buffer(*device_, u64{deform_pool_vertices_} * sizeof(u32), k_normal_pool,
+                            false, deform_normals, error);
 }
 
 bool GpuScene::make_deform_tables(bool frames, std::string* error) {
@@ -4004,13 +4003,8 @@ bool GpuScene::create_terrain(const ResolvedSettings& resolved, std::string* err
     return false;
   }
   std::memset(terrain_table_.mapped, 0, terrain_table_.size);
-  // The moved field's normals go into the normal pool, which a scene with morph channels already
-  // has; one without makes it here, parallel to the position pool.
-  if (!deform_normals.buffer.valid() &&
-      !gfx::create_buffer(device, u64{deform_pool_vertices_} * sizeof(u32), k_normal_pool, false,
-                          deform_normals, error)) {
-    return false;
-  }
+  // The moved field's normals go into the normal pool.
+  if (!make_deform_normals(error)) return false;
   // The fields' staging lists at more than a level can have in flight — a field evaluating, its
   // pieces uploading and a re-centre's pair — so taking one back allocates nothing on the frame's
   // thread (`terrain_staging`).

@@ -1238,10 +1238,10 @@ class GpuScene {
   u32 morph_channel_count() const noexcept { return morph_channel_count_; }
   bool morphed() const noexcept { return morph_channel_count_ > 0; }
   u64 morph_params_address() const noexcept { return morphed() ? morph_params.address : 0; }
-  // The deformed normal pool: a scene with morph channels carries one, and so does one with terrain
-  // levels, whose pool pass writes the moved field's normals (below).
+  // The deformed normal pool: a scene with a skin (R203), morph channels, swaying trees or terrain
+  // levels carries one, since the pool pass turns the normals of each.
   u64 normal_pool_address() const noexcept {
-    return morphed() || !terrain_.empty() || flora() ? deform_normals.address : 0;
+    return skinned_ || morphed() || !terrain_.empty() || flora() ? deform_normals.address : 0;
   }
 
   // ---- swaying trees (docs/subsystems/renderer.md, "The flora stage") -------------------------
@@ -1414,13 +1414,12 @@ class GpuScene {
     return slot < k_joint_slots && sway_cap_written_[slot] == sway_cap_version_;
   }
   // **The normal pool this frame reads** — `normal_pool_address()`, except in a scene whose pool
-  // normals are the trees' alone on a frame where no part of any tree moves: then 0, and the
-  // resolve shades every tree from the attribute stream's rest normals with the rigid path's own
-  // instructions. The pool's decode is not the attribute stream's (scene.slang's
-  // `decode_oct_normal` and material.slang's `decode_normal_oct`), so a calm tree shades from the
-  // rigid path's own normals, and a calm frame writes no normal pool at all.
+  // normals are the trees' alone on a frame where no part of any tree moves: then 0, a calm frame
+  // writes no normal pool, and every tree shades from the rigid path's own normals (the pool's
+  // decode, scene.slang's, is not the attribute stream's, material.slang's).
   u64 frame_normal_pool_address() const noexcept {
-    return flora() && !morphed() && terrain_.empty() && !flora_moving_ ? 0 : normal_pool_address();
+    const bool trees_alone = flora() && !skinned_ && !morphed() && terrain_.empty();
+    return trees_alone && !flora_moving_ ? 0 : normal_pool_address();
   }
 
   // ---- terrain levels (docs/subsystems/renderer.md, "The dunes in time-lapse") ----------------
@@ -2104,6 +2103,7 @@ class GpuScene {
   bool create_terrain(const ResolvedSettings& resolved, std::string* error);
   bool create_flora(std::string* error);
   bool make_flora_poses(std::string* error);
+  bool make_deform_normals(std::string* error);
   bool make_deform_tables(bool frames, std::string* error);
   // W192: the live bodies' grids and their slot copies; `live_of[i]` the instance's live body.
   bool make_water_live(Vector<u32>& live_of, std::string* error);
