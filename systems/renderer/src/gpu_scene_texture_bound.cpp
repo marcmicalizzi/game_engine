@@ -211,6 +211,11 @@ void GpuScene::destroy_held_image(gfx::ImageChunks* chunks, gfx::ImageResource& 
   }
 }
 
+u64 GpuScene::pending_copy_room() const noexcept {
+  return u64{pending_geometry_.capacity()} + pending_images_.capacity();
+}
+
+// The mapped bytes of the staging buffer a pending copy reads: the ring, or one of its own.
 u8* GpuScene::staged_bytes_of(gfx::BufferHandle buffer) noexcept {
   if (staging_ring_.mapped != nullptr && staging_ring_.buffer == buffer)
     return static_cast<u8*>(staging_ring_.mapped);
@@ -580,7 +585,8 @@ void GpuScene::texture_bound_materials(const Vector<gfx::ResolveMaterial>& table
   ENGINE_LOG_INFO(log_renderer, "texture bound", log::field("textures", s.use.managed),
                   log::field("pairs", s.pairs), log::field("materials", s.materials.size()),
                   log::field("whole_bytes", s.use.whole_bytes),
-                  log::field("floor_bytes", s.use.resident_bytes));
+                  log::field("floor_bytes", s.use.resident_bytes),
+                  log::field("ring_bytes", texture_bound_ring_bytes()));
 }
 
 // The least staging ring a swap never outwaits (W169): twice the largest one swap stages, which is
@@ -931,7 +937,9 @@ void GpuScene::texture_bound_frame(WorldPos eye, f32 fov_y, f32 znear, u32 width
     gfx::ImageViewHandle view_handle;
     gfx::ImageResource variance;
     gfx::ImageViewHandle variance_view;
+    // The reason is made for the one line that says it: a full device fails here every frame.
     std::string error;
+    std::string* const why = s.use.failed_admits == 0 ? &error : nullptr;
     const auto undo = [&] {
       if (view_handle.valid()) gfx::destroy_image_view(*device_, view_handle);
       if (image.image.valid()) s.chunks.destroy_image(image);
@@ -940,12 +948,12 @@ void GpuScene::texture_bound_frame(WorldPos eye, f32 fov_y, f32 znear, u32 width
     };
     if (levels == 0 || levels > gfx::k_max_image_levels ||
         !s.chunks.create_sampled_image_levels(tail.width, tail.height, tex.format, levels, image,
-                                              &error) ||
-        !gfx::create_image_view(*device_, image, view_handle, &error) ||
+                                              why) ||
+        !gfx::create_image_view(*device_, image, view_handle, why) ||
         (with_variance &&
          (!s.chunks.create_sampled_image_levels(tail.width, tail.height, gfx::Format::Bc4Unorm,
-                                                levels, variance, &error) ||
-          !gfx::create_image_view(*device_, variance, variance_view, &error)))) {
+                                                levels, variance, why) ||
+          !gfx::create_image_view(*device_, variance, variance_view, why)))) {
       undo();
       // Kept and tried again the next frame (W167 mend, L13): said once, counted always.
       if (s.use.failed_admits++ == 0) {
@@ -956,7 +964,7 @@ void GpuScene::texture_bound_frame(WorldPos eye, f32 fov_y, f32 znear, u32 width
     }
     gfx::BufferResource staging;
     u64 at = 0;
-    if (!stage_bytes(staged, staging, at, &error)) {
+    if (!stage_bytes(staged, staging, at, nullptr)) {
       undo();
       return false;
     }
@@ -1070,8 +1078,11 @@ void GpuScene::texture_bound_frame(WorldPos eye, f32 fov_y, f32 znear, u32 width
       std::string error;
       if (!texture::read_texture_file_levels(tex.path, want, tail, &error) ||
           tail.levels.size() != tex.levels - want) {
-        ENGINE_LOG_WARN(log_renderer, "texture bound: a promotion's levels did not read",
-                        log::field("path", tex.path), log::field("error", error));
+        if (!tex.unread) {
+          ENGINE_LOG_WARN(log_renderer, "texture bound: a promotion's levels did not read",
+                          log::field("path", tex.path), log::field("error", error));
+        }
+        tex.unread = true;
         continue;
       }
       admit(t, tail, want, false, true);
@@ -1253,9 +1264,10 @@ void GpuScene::texture_bound_frame(WorldPos eye, f32 fov_y, f32 znear, u32 width
         }
       };
       if (stale) {
-        if (!read.ok) {
+        if (!read.ok && !tex.unread) {  // asked again while it is wanted, and said once
           ENGINE_LOG_WARN(log_renderer, "texture bound: a promotion's levels did not read",
                           log::field("path", *read.path));
+          tex.unread = true;
         }
         if (in_hold) ++s.use.refused_in_hold;
         settle_read();

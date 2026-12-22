@@ -1536,6 +1536,7 @@ class GpuScene {
   // and leaves the rest for the next.
   bool terrain_chunk_fits(const TerrainChunk& chunk) const noexcept;
   u64 terrain_staging_bytes() const noexcept { return staging_ring_.size; }
+  u64 pending_copy_room() const noexcept;  // entries the pending lists hold before they grow (W169)
   u64 terrain_staging_peak() const noexcept { return ring_peak_; }
   u64 terrain_staging_overflows() const noexcept { return ring_overflows_; }
   u64 terrain_staging_overflow_bytes() const noexcept { return ring_overflow_bytes_; }
@@ -2298,8 +2299,7 @@ class GpuScene {
   u32 texture_bound_slot(u64 key) const noexcept;
   void texture_bound_admitted(u32 first_material, std::span<const gfx::ResolveMaterial> made);
   void texture_bound_retired(u32 first_material, u32 count) noexcept;
-  // The mapped bytes of a staging buffer a pending copy reads (the ring, or one of its own).
-  u8* staged_bytes_of(gfx::BufferHandle buffer) noexcept;
+  u8* staged_bytes_of(gfx::BufferHandle buffer) noexcept;  // a pending copy's staging, mapped
   void texture_bound_materials(const Vector<gfx::ResolveMaterial>& table,
                                const Vector<u8>& is_material);
   void destroy_texture_bound() noexcept;

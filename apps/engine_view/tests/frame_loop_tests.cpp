@@ -1127,8 +1127,10 @@ void write_panels(const test::TempDir& tmp) {
 
 }  // namespace
 
-// **Under a texture ceiling the frame loop allocates nothing either** (roadmap W169; texture.md,
-// "Stage 3: the bytes go back to the device", item 7). Six panels, each with a 512-texel map of its
+// **A swap under a texture ceiling allocates nothing either** (roadmap W169; texture.md,
+// "Stage 3: the bytes go back to the device", item 7). The scene is read whole and admits no tile
+// in either flight, so this says nothing of what an admission allocates under a ceiling, which is
+// not covered yet. Six panels, each with a 512-texel map of its
 // own, walked past and back under a 10 KiB ceiling with a hold of 0.05 s (three frames of the
 // residency's clock): a panel out of view is trimmed to its floor and one that comes back is
 // promoted, all along both flights, into chunks of 1 MiB. The first flight is the warm-up, as in
@@ -1160,11 +1162,12 @@ TEST_CASE("ceiling frame loop: textures trimmed and promoted allocate nothing in
   MESSAGE("over both flights " << demotions << " demotions and " << promotions << " promotions of "
                                << held << " textures");
   CHECK(held == k_wall_panels);
-  // Each panel leaves the view and comes back on the way back, in each flight: once at the least.
+  // In each flight each panel leaves the view and comes back, once at the least. These are totals:
+  // no record says which frames swapped.
   CHECK(demotions != ~u64{0});
-  CHECK(demotions >= k_wall_panels);
+  CHECK(demotions >= u64{k_repeats} * k_wall_panels);
   CHECK(promotions != ~u64{0});
-  CHECK(promotions >= k_wall_panels);
+  CHECK(promotions >= u64{k_repeats} * k_wall_panels);
   CHECK_MESSAGE(flown.allocations == 0, flown.first << '\n' << flown.allocation_sites);
   CHECK(flown.buffers == 0);
 }

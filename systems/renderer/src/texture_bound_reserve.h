@@ -2,10 +2,10 @@
 
 // **What the texture residency's frames may use, as arithmetic** (roadmap W169; docs/subsystems/
 // texture.md, "Stage 3: the bytes go back to the device", item 7). A scene whose textures are held
-// by level swaps images inside its frames, and a frame allocates nothing: every list a swap touches
-// is reserved at the load to a bound stated here from what the scene holds, and a swap or a read
-// past its bound waits a frame. gpu_scene_texture_bound.cpp reserves by these and tests against
-// them; texture_bound_reserve_tests.cpp holds them with no device.
+// by level swaps images inside its frames, and a swap allocates nothing: every list it touches is
+// reserved at the load to a bound stated here, and a swap or a read past its bound waits a frame. A
+// tile's admission is not covered: it grows lists of its own. gpu_scene_texture_bound.cpp reserves
+// by these and tests against them; texture_bound_reserve_tests.cpp holds them with no device.
 
 #include <core/base/types.h>
 

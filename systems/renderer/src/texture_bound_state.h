@@ -52,6 +52,7 @@ struct TextureBoundState {
     Vector<u32> materials;  // indices into `materials` below: the records that name it
     bool placed = false;    // the load uploaded it (a key no mesh's built set reached is not)
     bool late = false;      // counted late at the current `now_top`
+    bool unread = false;    // a read of its file failed, which is said once and not at each ask
     // Stage 2, the residency (R172; texture.md, "Stage 2: the trim under a ceiling"). On the
     // residency's clock (`now`): the last time level `l` or a finer one was asked by the feedback
     // or made resident, so the levels' times never fall towards the coarse end, and a level is

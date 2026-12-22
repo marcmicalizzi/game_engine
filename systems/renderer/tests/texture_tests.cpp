@@ -1334,8 +1334,10 @@ TEST_CASE("renderer: the texture residency with no pressure changes no pixel and
     }
     CHECK(!none.scene.texture_bound_active());
     // W169: with no ceiling the residency's reserves are not made: no staging ring for a scene
-    // with nothing to stage, no chunk, nothing counted.
+    // with nothing to stage, no room in the pending lists, no chunk, nothing counted. The reader's
+    // lists are the state's, which is not made.
     CHECK(none.scene.terrain_staging_bytes() == 0);
+    CHECK(none.scene.pending_copy_room() == 0);
     for (const f32 d : distances)
       plain.push_back(none.shot(d, true));
     plain_bytes = none.scene.texture_bytes();
@@ -1349,6 +1351,7 @@ TEST_CASE("renderer: the texture residency with no pressure changes no pixel and
   REQUIRE(held.build(mesh, ddc));
   REQUIRE(held.scene.texture_bound_active());
   CHECK(held.scene.terrain_staging_bytes() > 0);
+  CHECK(held.scene.pending_copy_room() > 0);
   u32 differing = 0;
   for (u32 k = 0; k < std::size(distances); ++k)
     differing += differing_pixels(plain[k], held.shot(distances[k], true)) != 0 ? 1u : 0u;
