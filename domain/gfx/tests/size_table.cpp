@@ -72,8 +72,9 @@ ENGINE_EXPECT_SIZE(48, 8, gfx::MorphParams);
 ENGINE_EXPECT_SIZE(16, 4, gfx::DeformAlloc);
 
 // 104, not 88: the chain gained the morph stream's block address and the deformed normal pool's.
-// Both are null for a scene with no morph channels, so the pass then runs the instructions it ran
-// before them. The 128-byte push limit is why the morph stream is one address and not six.
+// The first is null for a scene with no morph channels, the second where nothing turns a normal
+// (a skin does, R203), and the pass then runs the instructions it ran before them. The 128-byte
+// push limit is why the morph stream is one address and not six.
 // 112, not 104: the terrain stage's table of levels (`terrain`), null for a scene with none, so
 // every other scene's pool pass runs the instructions it ran before (renderer.md, "The dunes in
 // time-lapse").
@@ -288,8 +289,8 @@ ENGINE_EXPECT_SIZE(48, 8, gfx::HizParams);
 // and the shader then writes the sky and reads every word, exactly as it always did.
 // 288, not 272: `normal_pool` is the deformed shading normals the deform chain writes beside the
 // positions, and it is an address because the resolve reads it per covered pixel. It is zero for
-// every frame with no morph channels, and the shader then reads the rest attribute stream exactly
-// as it did, which is what keeps those pictures byte-identical.
+// every frame where nothing turns a normal (a skin does, R203), and the shader then reads the rest
+// attribute stream.
 // 304, not 288: the visibility id became the scene's pair (docs/subsystems/gfx.md, "The tie
 // rule"), so the resolve decodes it through the scene's pair table (`pairs`, one load, as
 // `visible[entry]` was) and reaches the entry through the view's pair-to-entry table
@@ -438,8 +439,11 @@ static_assert(offsetof(gfx::RayVisibilityParams, tie_counts) == 264);  // R298, 
 // row.
 // 384, not 368: the frame's fires and lamps, an address and a count where the frame uploaded them
 // for the resolve, and a pad (R346, 2026-12-10). The block had no spare word, so it grew a row.
-ENGINE_EXPECT_SIZE(384, 8, gfx::PathTraceParams);
+// 400, not 384: the frame's deformed normal pool, the resolve's address, and a pad (R203,
+// 2026-12-22): the only spare was the u32 `lamps_pad`, so it grew a row.
+ENGINE_EXPECT_SIZE(400, 8, gfx::PathTraceParams);
 static_assert(offsetof(gfx::PathTraceParams, lamps) == 368);
+static_assert(offsetof(gfx::PathTraceParams, normal_pool) == 384);
 
 // 112, not 64: the occlusion and emissive textures, the occlusion strength, a sampler for each
 // slot (two 16-bit halves per word, the base colour keeping `sampler`) and one UV transform (a

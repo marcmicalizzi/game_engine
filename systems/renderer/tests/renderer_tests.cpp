@@ -3022,6 +3022,95 @@ TEST_CASE("renderer: a skinned instance shades from its turned normals with no m
   CHECK(worst <= 2);
 }
 
+// **R203**, the reference's half: the path tracer is handed the pool the frame's resolve read, so
+// it is a reference for a posed skin. The pair above, path traced: one sample at the pixels'
+// centres and no bounce, so nothing is random and the two pictures are one but where a ray grazes —
+// a silhouette, or a shadow ray along the surface at the terminator — which is why the rule is a
+// share of the balls' pixels and not every one. From the rest normals the skinned ball's lit side
+// is a quarter turn off.
+TEST_CASE("renderer: the reference shades a skinned instance from its turned normals") {
+  SkinnedBall ball;
+  build_skinned_ball(ball);
+  constexpr u32 k_width = 200;
+  constexpr u32 k_height = 200;
+  constexpr f32 k_turn = 90.0f;
+  Vector<anim::JointMatrix> turned;
+  ball_matrices(ball, k_turn, turned);
+  const std::span<const anim::JointMatrix> joints(turned.data(), turned.size());
+  const InstanceJoints runs[2] = {{0, 2}, {0, 0}};
+
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  ReferenceFrame shots[2];  // 0 skinned, 1 the same ball rigid under the rotation
+  Camera camera;
+  for (u32 k = 0; k < 2; ++k) {
+    Rig rig;
+    REQUIRE_MESSAGE(make_ball_scene(ball, 0.8f, rig.data, rig.error), rig.error);
+    if (k == 0) {
+      camera = skinned_frame(rig.data, joints, std::span<const InstanceJoints>(runs, 2), 22.0f)
+                   .camera;
+    } else {
+      gfx::InstanceDesc& instance = rig.data.instances[0];
+      gfx::set_instance_transform(instance, mat4_from_quat(quat_from_axis_angle(
+                                                Vec3{0.0f, 1.0f, 0.0f}, radians(k_turn))));
+      instance.bounds_padding = 0.0f;
+      rig.data.instance_joints[0] = 0;
+      rig.data.skinned_instances = 0;
+      rig.data.max_joints = 0;
+      update_scene_bounds(rig.data);
+    }
+    RenderSettings settings;
+    settings.shadows = ShadowMode::RayTraced;
+    settings.lights = false;
+    settings.dither = false;
+    ResolvedSettings probe;
+    resolve_settings(settings, gpu.device.features(), &rig.data, probe);
+    std::string why;
+    if (!reference_available(probe, gpu.device, &why)) {
+      MESSAGE("skipped, no reference here: " << why);
+      return;
+    }
+    REQUIRE_MESSAGE(rig.finish(gpu.device, settings, k_width, k_height), rig.error);
+    ReferenceRenderer reference;
+    REQUIRE_MESSAGE(reference.create(gpu.device, rig.scene, rig.renderer, ReferenceRenderer::Desc{},
+                                     &rig.error),
+                    rig.error);
+    ReferenceSettings traced;
+    traced.spp = 1;
+    traced.batch = 1;
+    traced.max_bounces = 0;
+    traced.pixel_center = true;
+    traced.finest = true;  // the leaves, so both trace the same triangles
+    if (k == 0) {
+      traced.joints = joints;
+      traced.instance_joints = std::span<const InstanceJoints>(runs, 2);
+    }
+    REQUIRE_MESSAGE(reference.render(camera, traced, shots[k], &rig.error), rig.error);
+  }
+  // A pixel of either ball: one that is not the sky's, which the picture's first pixel is.
+  REQUIRE(shots[0].color.size() == u64{k_width} * k_height * 4);
+  REQUIRE(shots[1].color.size() == shots[0].color.size());
+  u32 covered = 0;
+  u32 off = 0;
+  for (u32 p = 0; p < k_width * k_height; ++p) {
+    const u8* a = &shots[0].color[p * 4];
+    const u8* b = &shots[1].color[p * 4];
+    if (std::memcmp(b, &shots[1].color[0], 4) == 0) continue;
+    ++covered;
+    int apart = 0;
+    for (u32 c = 0; c < 3; ++c)
+      apart = std::max(apart, std::abs(int{a[c]} - int{b[c]}));
+    off += apart > 2 ? 1u : 0u;
+  }
+  MESSAGE("the reference, skinned against rigid under one rotation: "
+          << off << " of the balls' " << covered << " pixels past 2 of 255");
+  CHECK(covered > 2000);      // two balls, each more than 1000 (the case above)
+  CHECK(off * 50 < covered);  // under 2%
+}
+
 // A protocol host admits every file a capture writes before it is written, from
 // `capture_file_names`; a channel added to `write_capture` and not to the list would be written
 // unadmitted. CPU only: a frame of every channel, one pixel, written and listed.

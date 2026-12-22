@@ -221,8 +221,8 @@ struct SceneGeometry {
   uint64_t visible;            // uint2[]: the cull pass's visible list; 0 reads {0, index}
   // The deformed **normal** pool, parallel to the position pool and written by the same pass;
   // 0 when the frame carries none, and every shading normal then comes off the rest attribute
-  // stream: a scene with no skin, morph channel, terrain level or moving tree, and the reference
-  // path tracer always (gfx.md, "What happens to the shading normal").
+  // stream: a scene with no skin, morph channel, terrain level or moving tree (gfx.md, "What
+  // happens to the shading normal").
   uint64_t normal_pool;
   // The imported streams (scene.slang, `vertex_extra_word`; roadmap G2): VertexExtra[] parallel to
   // the attributes for its first `extra_vertices`, or 0 when no mesh of the scene carries one,

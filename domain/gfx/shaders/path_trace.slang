@@ -51,7 +51,7 @@
 
 [[vk::binding(3, 0)]] RaytracingAccelerationStructure g_scenes[];
 
-// Mirrors gfx::PathTraceParams (384 bytes).
+// Mirrors gfx::PathTraceParams (400 bytes).
 struct PathTraceParams {
   column_major float4x4 clip_to_ray;  // clip to the world direction of a primary ray (view_ray.slang)
   float4 camera;  // xyz the eye in the frame's space (PathTraceParams::eye)
@@ -100,6 +100,8 @@ struct PathTraceParams {
   uint64_t lamps;
   uint lamp_count;
   uint lamps_pad;
+  uint64_t normal_pool;  // the frame's deformed normals, the resolve's own address (R203); 0: none
+  uint64_t normal_pool_pad;
 };
 
 struct PathTracePush {
@@ -152,11 +154,9 @@ SceneGeometry geometry_of(PathTraceParams* params) {
   geo.materials = params->materials;
   geo.cluster_materials = params->cluster_materials;
   geo.visible = params->visible;
-  // The reference tracer is handed no deformed normal pool: it traces the frame's own structures
-  // and shades a deformed hit from its **rest** normals, so on a bent skin or a morphed surface it
-  // is not yet a reference for the resolve, which reads the pool (R203; gfx.md, "What happens to
-  // the shading normal").
-  geo.normal_pool = 0;
+  // The frame's own pool, as its positions are (R203): a deformed hit shades from the normals the
+  // resolve reads (gfx.md, "What happens to the shading normal"). Until R203 it was the rest ones.
+  geo.normal_pool = params->normal_pool;
   geo.extra = params->extra;
   geo.extra_vertices = params->extra_vertices;
   geo.eye = params->eye;

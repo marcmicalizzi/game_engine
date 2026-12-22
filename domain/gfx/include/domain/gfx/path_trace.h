@@ -53,7 +53,7 @@ inline constexpr u32 k_pt_alpha_masks = 8u;
 // is the default (R346; docs/experiments/line-light-grounding.md, "Stage 2").
 inline constexpr u32 k_pt_one_lamp = 16u;
 
-// Mirrors PathTraceParams in path_trace.slang. 384 bytes.
+// Mirrors PathTraceParams in path_trace.slang. 400 bytes.
 struct PathTraceParams {
   // Clip space to the world direction of a primary ray, `clip_to_ray(projection, view)`
   // (view_ray.h): the camera's rotation and projection, never its position.
@@ -143,6 +143,11 @@ struct PathTraceParams {
   u64 lamps = 0;
   u32 lamp_count = 0;
   u32 lamps_pad = 0;
+  // **The frame's deformed normal pool** (R203): the address the frame's resolve was given
+  // (`ResolveParams::normal_pool`), so a deformed hit is shaded from the normals the resolve shades
+  // it from. 0 where the resolve has none: the rest normals. A row of its own (384 to 400).
+  u64 normal_pool = 0;
+  u64 normal_pool_pad = 0;
 };
 
 // A linear-space colour into the byte a UNORM target would hold, in double precision so the
@@ -154,7 +159,7 @@ inline u32 pack_unorm_rgba8(Vec4 color) noexcept {
   };
   return quantize(color.x) | (quantize(color.y) << 8) | (quantize(color.z) << 16) | (255u << 24);
 }
-static_assert(sizeof(PathTraceParams) == 384);
+static_assert(sizeof(PathTraceParams) == 400);
 static_assert(sizeof(PathTraceParams) % 16 == 0, "the block is read as float4 rows on the GPU");
 
 // Russian roulette starts after this many scattering events, so a short path is never cut and a
