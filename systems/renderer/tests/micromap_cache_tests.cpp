@@ -3,8 +3,8 @@
 // every toolchain must give the same words), every input a part's key covers moving it, a pack's
 // bytes pinned, a pack refused by its header and by its tables before anything is copied, the
 // assembly the same micromap whichever parts were stored, a bake with no store shared by its bytes
-// (R212), a pack read by the parts a load holds, its cap decided before any states are read, packs
-// merged and the merged ones removed (R211), and the folder's pruning. No device: the
+// (R212), a pack read by the parts a load holds, its cap decided before any states are read, a pack
+// of the layout before still read, packs merged (R211), and the folder's pruning. No device: the
 // read back itself and the picture are alpha_mask_tests.cpp's.
 
 #include "../src/micromap_assembly.h"
@@ -16,11 +16,13 @@
 #include <test_temp_dir.h>
 
 #include <chrono>
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <span>
 #include <string>
 
 using namespace engine;
@@ -100,9 +102,8 @@ TEST_CASE("micromap cache: the keys are the engine's own arithmetic, the same on
   const KeyFixture fx;
   const u64 part = micromap_part_key(fx.input());
   MESSAGE("generation " << hex(generation) << ", part " << hex(part));
-  // Pinned on MSVC (R208; the generation again at the cache's version 3, R211); GCC and Clang must
-  // give the same words.
-  CHECK(hex(generation) == "R211_PIN_OWED");
+  // Pinned on MSVC (R208); GCC and Clang must give the same words.
+  CHECK(hex(generation) == "0xbe95f623e8515e87");
   CHECK(hex(part) == "0xf880eaf05d66dfb8");
   CHECK(micromap_generation_dir("ddc", generation) == "ddc/micromaps/" + hex(generation).substr(2));
 }
@@ -194,7 +195,7 @@ TEST_CASE("micromap cache: a pack's bytes are the engine's own layout") {
   CHECK(header.size() == k_micromap_pack_fixed_bytes + 2 * k_micromap_part_record_bytes);
   CHECK(static_cast<u8>(header[0]) == 0x45);  // "EOMM"
   CHECK(static_cast<u8>(header[3]) == 0x4d);
-  CHECK(static_cast<u8>(header[4]) == k_micromap_cache_version);
+  CHECK(static_cast<u8>(header[4]) == k_micromap_layout_parts);
   const u64 hashed = hash_bytes(header.data(), header.size());
   MESSAGE("header " << header.size() << " bytes, hash " << hex(hashed));
   // Pinned on MSVC (R211's layout): the header, whose words hold every part's content hash, which
@@ -775,10 +776,46 @@ MicromapStore open_made(const std::string& root, u64 generation) {
   return store;
 }
 
-i64 wall_ms() {
-  return std::chrono::duration_cast<std::chrono::milliseconds>(
-             std::chrono::system_clock::now().time_since_epoch())
-      .count();
+// A pack as R208 wrote it: the magic, 2, the generation, one hash over everything after the
+// prefix, the header's length, the counts, each part's key, triangles and histogram, then the
+// indices, the records and the states. Written out here and not by the engine, which reads this
+// layout and never writes it.
+std::string whole_layout(u64 generation, const MicromapPackView& pack,
+                         std::string* header = nullptr) {
+  std::string out;
+  auto put = [&](u64 v, u32 bytes) {
+    for (u32 i = 0; i < bytes; ++i)
+      out.push_back(static_cast<char>((v >> (8 * i)) & 0xffu));
+  };
+  put(k_micromap_file_magic, 4);
+  put(2, 4);
+  put(generation, 8);
+  put(0, 8);
+  put(48 + (12 + sizeof(MicromapPackPart::wanted)) * pack.parts.size(), 4);
+  put(pack.parts.size(), 4);
+  put(pack.indices.size(), 4);
+  put(pack.triangles.size(), 4);
+  put(pack.data.size() * sizeof(u32), 8);
+  for (const MicromapPackPart& part : pack.parts) {
+    put(part.key, 8);
+    put(part.triangle_count, 4);
+    for (const u32 wanted : part.wanted)
+      put(wanted, 4);
+  }
+  // Each section here is under the 4 MiB pieces the layout hashes by: one piece each.
+  u64 h = hash_bytes(out.data() + 28, out.size() - 28);
+  const std::span<const std::byte> sections[3] = {
+      std::as_bytes(pack.indices), std::as_bytes(pack.triangles), std::as_bytes(pack.data)};
+  for (const std::span<const std::byte>& section : sections) {
+    REQUIRE(section.size() <= 4194304);
+    if (!section.empty()) h = hash_bytes(section.data(), section.size(), h);
+  }
+  for (u32 i = 0; i < 8; ++i)
+    out[16 + i] = static_cast<char>((h >> (8 * i)) & 0xffu);
+  if (header != nullptr) *header = out;
+  for (const std::span<const std::byte>& section : sections)
+    out.append(reinterpret_cast<const char*>(section.data()), section.size());
+  return out;
 }
 
 }  // namespace
@@ -892,12 +929,97 @@ TEST_CASE("micromap cache: a cap over the budget is told by headers and tables, 
   CHECK_FALSE(micromap_over_budget(11, 0, 6));
 }
 
-// **Packs that pile up are merged, and what was merged is removed later** (R211). Sixteen packs
-// are left alone; with a seventeenth the smallest are merged into one, whose bytes and name do not
-// depend on which process does it or in what order the packs were stored. Every scene builds the
-// micromap it built before: read from the packs by a load that listed the folder before the merge,
-// from the merged pack after it, and once the merged ones are gone. They go only when the pack
-// that holds their parts has stood a minute, and never one this load stored.
+// **A pack of the layout before bakes nothing again** (R211). The bytes R208 wrote, held to the pin
+// its own case had for this fixture's header, are listed and read: whole, to be checked, and then
+// the parts a scene holds and no more, into the micromap the new layout gives. A budget is held by
+// what it holds, never by its silent header; a changed byte anywhere in it refuses it whole; the
+// same parts stored again are read from the new layout; and a merge takes it in.
+TEST_CASE("micromap cache: a pack of the layout before is read and nothing is baked again") {
+  {
+    const PackFixture fx;
+    std::string header;
+    (void)whole_layout(0x00c0ffee00c0ffeeull, fx.view(), &header);
+    CHECK(hex(hash_bytes(header.data(), header.size())) == "0x86b48845e0660e5b");  // R208's pin
+  }
+  test::TempDir dir{"omm_whole"};
+  const u64 generation = 0x2114;
+  const std::string folder = micromap_generation_dir(dir.path(), generation);
+  std::filesystem::create_directories(std::filesystem::path(folder));
+  const std::string old_path = folder + "/00000000000000aa.omm";
+  const MicromapPackData old_pack = made_pack({1, 2, 3, 4});
+  const std::string old_bytes = whole_layout(generation, old_pack.view());
+  write_all(old_path, old_bytes);
+
+  MicromapStore store = open_made(dir.path(), generation);
+  REQUIRE(store.packs.size() == 1);
+  CHECK(store.packs[0].layout == k_micromap_layout_whole);
+  const StoreLoad some = load_made(store, {4, 2});
+  REQUIRE(some.found == 2);
+  CHECK(same_micromap(some.micromap, made_pack({4, 2})));
+  CHECK(some.report.read_bytes == old_bytes.size());
+  CHECK(some.report.held_bytes >= old_bytes.size());  // whole, for a moment
+  REQUIRE(some.read.packs.size() == 1);
+  CHECK(some.read.packs[0].held_bytes() < old_bytes.size());
+  const StoreLoad all = load_made(store, {1, 2, 3, 4});
+  REQUIRE(all.found == 4);
+  CHECK(same_micromap(all.micromap, made_pack({1, 2, 3, 4})));
+
+  // The budget at two parts' own bytes stands, and a byte under them it does not: the two parts
+  // not asked for are not counted.
+  const u64 two = made_bytes(made_pack({4, 2}));
+  CHECK_FALSE(load_made(store, {4, 2}, two).read.over_budget);
+  const StoreLoad over = load_made(store, {4, 2}, two - 1);
+  CHECK(over.read.over_budget);
+  CHECK(over.report.caps_from_headers == 0);
+  CHECK(over.report.caps_from_tables == 1);
+
+  // Merged with packs of the new layout: the parts are the same.
+  store_made(dir.path(), generation, {7, 8});
+  store = open_made(dir.path(), generation);
+  REQUIRE(store.packs.size() == 2);
+  const u32 both[2] = {0, 1};
+  MicromapMergeReport merged;
+  REQUIRE_MESSAGE(merge_micromap_packs(dir.path(), store, both, merged), merged.error);
+  CHECK(merged.error.empty());
+  CHECK(read_all(old_path) == old_bytes);  // left as it was
+  store = open_made(dir.path(), generation);
+  REQUIRE(store.packs.size() == 3);
+  CHECK(store.packs[0].path == merged.path);
+  CHECK(store.packs[0].layout == k_micromap_layout_parts);
+  const StoreLoad across = load_made(store, {8, 3});
+  REQUIRE(across.found == 2);
+  CHECK(across.report.packs_read == 1);
+  CHECK(same_micromap(across.micromap, made_pack({8, 3})));
+
+  // In a folder that holds the same parts in both layouts, the new one is read.
+  test::TempDir twice{"omm_whole_twice"};
+  const std::string beside = store_made(twice.path(), generation, {1, 2, 3, 4});
+  write_all(micromap_generation_dir(twice.path(), generation) + "/00000000000000aa.omm", old_bytes);
+  MicromapStore pair = open_made(twice.path(), generation);
+  REQUIRE(pair.packs.size() == 2);
+  CHECK(pair.packs[0].path == beside);
+  CHECK(pair.superseded[1] == 1);
+
+  // A changed byte in a part the scene does not hold: there is one hash, so the pack is refused.
+  test::TempDir spoiled{"omm_whole_spoiled"};
+  const std::string bad = micromap_generation_dir(spoiled.path(), generation) + "/bad.omm";
+  std::filesystem::create_directories(std::filesystem::path(bad).parent_path());
+  std::string bytes = old_bytes;
+  bytes[bytes.size() - 1] ^= 0x01;
+  write_all(bad, bytes);
+  store = open_made(spoiled.path(), generation);
+  const StoreLoad refused = load_made(store, {1});
+  CHECK(refused.found == 0);
+  CHECK(refused.report.refused.find("content hash") != std::string::npos);
+  REQUIRE(refused.damaged.size() == 1);
+  CHECK(refused.damaged[0] == bad);
+}
+
+// **Packs that pile up are merged, and none is removed** (R211). Sixteen packs are left alone; with
+// a seventeenth the smallest are merged into one, whose bytes and name do not depend on which
+// process does it or in what order the packs were stored. Every scene builds the micromap it built
+// before: read from the packs by a load that listed the folder before the merge, however long ago,
+// and from the merged pack, alone, after it.
 TEST_CASE("micromap cache: packs that pile up are merged and every scene's micromap is the same") {
   test::TempDir dir{"omm_merge"};
   test::TempDir elsewhere{"omm_merge_other"};
@@ -937,19 +1059,23 @@ TEST_CASE("micromap cache: packs that pile up are merged and every scene's micro
         std::filesystem::path(merged.path).filename());
   CHECK(read_all(again.path) == read_all(merged.path));
 
-  // The load that listed the folder before the merge still reads what it listed.
+  // The load that listed the folder before the merge still reads what it listed: every pack is
+  // where it was.
+  for (const std::string& path : paths)
+    CHECK(std::filesystem::exists(std::filesystem::path(path)));
   const StoreLoad old_list = load_made(before, scene);
   REQUIRE(old_list.found == scene.size());
+  CHECK(old_list.report.packs_refused == 0);
   CHECK(same_micromap(old_list.micromap, expected));
 
   MicromapStore after = open_made(dir.path(), generation);
   REQUIRE(after.packs.size() == k_packs + 1);
   CHECK(after.packs[0].path == merged.path);
-  u32 redundant = 0;
-  for (const u8 r : after.redundant)
-    redundant += r;
-  CHECK(redundant == k_packs);
-  CHECK(after.redundant[0] == 0);
+  u32 superseded = 0;
+  for (const u8 s : after.superseded)
+    superseded += s;
+  CHECK(superseded == k_packs);
+  CHECK(after.superseded[0] == 0);
   plan_micromap_merge(after, plan);
   CHECK(plan.empty());
   const StoreLoad from_one = load_made(after, scene);
@@ -957,31 +1083,19 @@ TEST_CASE("micromap cache: packs that pile up are merged and every scene's micro
   CHECK(from_one.report.packs_read == 1);
   CHECK(same_micromap(from_one.micromap, expected));
 
-  // Not while the merged pack is new, then all but the one this load stored, then that one.
-  const i64 now = wall_ms();
-  CHECK(remove_redundant_micromap_packs(after, {}, now) == 0);
-  const i64 later = now + k_micromap_redundant_age_ms + 5'000;
-  const std::span<const std::string> keep(paths.data(), 1);
-  CHECK(remove_redundant_micromap_packs(after, keep, later) == k_packs - 1);
-  CHECK(std::filesystem::exists(paths[0]));
-  CHECK(std::filesystem::exists(merged.path));
-  after = open_made(dir.path(), generation);
-  CHECK(remove_redundant_micromap_packs(after, {}, later) == 1);
-  after = open_made(dir.path(), generation);
-  REQUIRE(after.packs.size() == 1);
-  const StoreLoad last = load_made(after, scene);
-  REQUIRE(last.found == scene.size());
-  CHECK(same_micromap(last.micromap, expected));
-
-  // And a listing from before the removal finds its packs gone: a miss, baked, never damage.
+  // A pack someone else takes away under a listing (another generation's prune, a hand) is a miss,
+  // baked, and never damage.
+  for (const std::string& path : paths)
+    std::filesystem::remove(std::filesystem::path(path));
   const StoreLoad gone = load_made(before, scene);
   CHECK(gone.found == 0);
   CHECK(gone.report.packs_refused > 0);
   CHECK(gone.damaged.empty());
 }
 
-// **What a merge will not do** (R211): take a pack that does not read, or take more than its bytes.
-// And of two packs of the same parts one alone is redundant, whichever process asks.
+// **What a merge will not do** (R211): take a pack that does not read, take more than its bytes, or
+// write for fewer than eight packs. And of two packs of the same parts one alone is superseded,
+// whichever process asks.
 TEST_CASE("micromap cache: a merge takes only sound packs, the smallest, up to its bytes") {
   test::TempDir dir{"omm_merge_refused"};
   const u64 generation = 0x2113;
@@ -1001,10 +1115,23 @@ TEST_CASE("micromap cache: a merge takes only sound packs, the smallest, up to i
   store_made(dir.path(), generation, {2, 1});
   store = open_made(dir.path(), generation);
   REQUIRE(store.packs.size() == 3);
-  u32 redundant = 0;
-  for (const u8 r : store.redundant)
-    redundant += r;
-  CHECK(redundant == 1);
+  u32 superseded = 0;
+  for (const u8 s : store.superseded)
+    superseded += s;
+  CHECK(superseded == 1);
+  // With two sound packs beside it the spoiled one is passed over, named, and left where it is.
+  store_made(dir.path(), generation, {5, 6, 7});
+  store = open_made(dir.path(), generation);
+  REQUIRE(store.packs.size() == 4);
+  const u32 every[4] = {0, 1, 2, 3};
+  MicromapMergeReport passed;
+  REQUIRE_MESSAGE(merge_micromap_packs(dir.path(), store, every, passed), passed.error);
+  CHECK(passed.packs == 3);
+  CHECK(passed.error.find("content hash") != std::string::npos);
+  CHECK(std::filesystem::exists(std::filesystem::path(spoiled)));
+  store = open_made(dir.path(), generation);
+  CHECK(store.packs[0].path == passed.path);
+  CHECK(store.packs[0].parts.size() == 5);
 
   // The plan reads headers alone: made-up lengths.
   auto listed = [](u32 count, u64 file_bytes, u32 large) {
@@ -1015,7 +1142,7 @@ TEST_CASE("micromap cache: a merge takes only sound packs, the smallest, up to i
       index.file_bytes = i < large ? k_micromap_merge_bytes + 1 : file_bytes;
       made.packs.push_back(std::move(index));
     }
-    made.redundant.assign(count, u8{0});
+    made.superseded.assign(count, u8{0});
     made.refused.assign(count, u8{0});
     return made;
   };
@@ -1024,10 +1151,16 @@ TEST_CASE("micromap cache: a merge takes only sound packs, the smallest, up to i
   plan_micromap_merge(listed(k_packs, u64{1} << 20, 1), plan);
   CHECK(plan.size() == k_packs - 1);  // every one but the large
   if (!plan.empty()) CHECK(plan[0] == 1);
-  plan_micromap_merge(listed(k_packs, k_micromap_merge_bytes / 4, 0), plan);
-  CHECK(plan.size() == 4);  // as many as the bytes allow
-  plan_micromap_merge(listed(k_packs, k_micromap_merge_bytes, 0), plan);
-  CHECK(plan.empty());  // no two fit: left as they are
+  plan_micromap_merge(listed(k_packs, k_micromap_merge_bytes / 10, 0), plan);
+  CHECK(plan.size() == 10);  // as many as the bytes allow
+  plan_micromap_merge(listed(k_packs, k_micromap_merge_bytes / k_micromap_merge_least, 0), plan);
+  CHECK(plan.size() == k_micromap_merge_least);
+  // Fewer than the least fit, so a folder of large packs is not written again at every store.
+  plan_micromap_merge(listed(k_packs, k_micromap_merge_bytes / (k_micromap_merge_least - 1), 0),
+                      plan);
+  CHECK(plan.empty());
+  plan_micromap_merge(listed(k_packs, u64{1} << 20, k_packs - k_micromap_merge_least + 1), plan);
+  CHECK(plan.empty());
 }
 
 // **What bounds the folder** (R208): a store keeps its own generation and the most recently used
@@ -1056,6 +1189,7 @@ TEST_CASE("micromap cache: a store keeps two generations and leaves no dead stor
   age(micromap_generation_dir(root, recent) + "/used", std::chrono::minutes(10));
   age(micromap_generation_dir(root, old) + "/used", std::chrono::minutes(100));
   age(micromap_generation_dir(root, older) + "/used", std::chrono::minutes(1000));
+  make(micromap_generation_dir(root, old) + "/c.omp");        // a pack of the newer layout
   make(micromap_generation_dir(root, older) + "/notes.txt");  // not a store's: the folder stays
   const std::string here = micromap_generation_dir(root, current);
   make(here + "/b.omm");
@@ -1095,6 +1229,6 @@ TEST_CASE("micromap cache: a store keeps two generations and leaves no dead stor
   CHECK_FALSE(fs::exists(kept + "/dead.omm.5.bb.tmp"));
   CHECK(fs::exists(kept + "/live.omm.6.aa.tmp"));
   CHECK(report.swept == 3);
-  CHECK(report.packs == 4);  // the damaged pack, old's, older's and R207's file
+  CHECK(report.packs == 5);  // the damaged pack, old's two, older's and R207's file
   CHECK(report.generations == 1);
 }

@@ -217,17 +217,15 @@ struct ShareBake {
   }
 };
 
-// **The generation's folder kept short** (R211), once this load's micromap is built and what it
-// read is freed: the packs other packs hold every part of are removed, and a load that stored a
-// pack past `k_micromap_packs_max` merges the smallest. At the end of a load, before the scene's
-// first frame, and on no other path. A merge that fails is a line in the log and nothing else.
-void tidy_store(const MicromapKeyState& state, const MicromapStore& store,
-                const Vector<std::string>& stored_paths, MicromapCacheReport& r) {
-  const std::span<const std::string> keep(stored_paths.data(), stored_paths.size());
+// **Packs that pile up merged** (R211), once this load's micromap is built and what it read is
+// freed: a load that stored a pack past `k_micromap_packs_max` merges the smallest, and removes
+// none of them (micromap_cache.h says why). At the end of a load, before the scene's first frame,
+// and on no other path. A merge that fails is a line in the log and nothing else.
+void merge_store(const MicromapKeyState& state, const MicromapStore& store,
+                 const Vector<std::string>& stored_paths, MicromapCacheReport& r) {
   u32 live = static_cast<u32>(stored_paths.size());
   for (u32 p = 0; p < store.packs.size(); ++p)
-    if (store.redundant[p] == 0 && store.refused[p] == 0) ++live;
-  r.redundant_packs = remove_redundant_micromap_packs(store, keep, time::wall_unix_ms());
+    if (store.superseded[p] == 0 && store.refused[p] == 0) ++live;
   if (stored_paths.empty() || live <= k_micromap_packs_max) return;
   const i64 start = time::monotonic_ns();
   // Listed again: this load's pack is in the folder now, and so may another process's be. What
@@ -244,20 +242,21 @@ void tidy_store(const MicromapKeyState& state, const MicromapStore& store,
                            merged)) {
     r.merged_packs = merged.packs;
     r.merged_bytes = merged.bytes;
-  } else {
+  }
+  if (!merged.error.empty()) {  // none merged, or the first pack passed over
     ENGINE_LOG_WARN(log_renderer, "opacity micromap packs not merged",
-                    log::field("packs", take.size()),
+                    log::field("packs", take.size() - merged.packs),
                     log::field("reason", std::string_view{merged.error}));
   }
   r.merge_ms = static_cast<f64>(time::monotonic_ns() - start) / 1e6;
 }
 
 // **The scene's micromaps from the store** (R208): its parts found in the generation's packs are
-// read, and of those packs nothing else (R211); the rest are baked in one dispatch and stored as a
-// new pack, and one micromap is built from both. The budget is the bake's rule over the whole:
-// while the assembled micromap is over it the cap is lowered a level and the parts are found or
-// baked again at that cap. A cap the packs' headers or tables already show to be over is passed
-// with no states read and nothing baked (`read_micromap_store`).
+// read, and of those packs nothing else (R211, but for a pack of the layout before, checked whole);
+// the rest are baked in one dispatch and stored as a new pack, and one micromap is built from both.
+// The budget is the bake's rule over the whole: while the assembled micromap is over it the cap is
+// lowered a level and the parts are found or baked again at that cap. A cap the packs' headers or
+// tables already show to be over is passed with nothing baked (`read_micromap_store`).
 bool micromaps_from_store(const gfx::Device& device, gfx::ShaderLibrary& shaders,
                           const gfx::BindlessSet& bindless, const gfx::MicromapBakeInput& in,
                           const gfx::Shader& shader, MicromapKeyState& state,
@@ -449,7 +448,7 @@ bool micromaps_from_store(const gfx::Device& device, gfx::ShaderLibrary& shaders
     r.pruned_packs = pruned.packs;
     r.pruned_generations = pruned.generations;
   }
-  tidy_store(state, store, stored_paths, r);
+  merge_store(state, store, stored_paths, r);
   if (r.path.empty()) r.path = dir;
   return true;
 }
@@ -537,8 +536,11 @@ bool GpuScene::bake_micromaps(gfx::ShaderLibrary& shaders, std::string* error) {
     // bake's budget is its own rule over its own entries, as before: the cap it lands on, and so
     // every triangle's states and the picture, are what this load drew before R212. With
     // `renderer.rt.micromap_share_budget` (R385) the budget is the shared entries', in rounds as
-    // the store's are: baked at a cap, shared, and baked again a level down while over.
-    const bool by_shared = micromap_share_budget.get() && in.budget_bytes != 0;
+    // the store's are: baked at a cap, shared, and baked again a level down while over. A round
+    // that fails there (its states at the top cap are more host-visible memory than the budget
+    // would have let the bake ask for) falls back to the bake's own budget: a cost, never a failed
+    // load.
+    bool by_shared = micromap_share_budget.get() && in.budget_bytes != 0;
     ShareBake share;
     share.device = &device;
     share.scene = &in;
@@ -556,8 +558,19 @@ bool GpuScene::bake_micromaps(gfx::ShaderLibrary& shaders, std::string* error) {
     sink.context = &share;
     for (;;) {
       gfx::OpacityMicromapSet unbuilt;  // the bake leaves it empty when it does not build
-      if (!gfx::bake_opacity_micromaps(device, shaders, bindless_, bake, sink, unbuilt, error)) {
-        return false;
+      std::string failed;
+      if (!gfx::bake_opacity_micromaps(device, shaders, bindless_, bake, sink, unbuilt, &failed)) {
+        if (!by_shared) {
+          if (error != nullptr) *error = failed;
+          return false;
+        }
+        ENGINE_LOG_WARN(log_renderer, "opacity micromaps not held to their shared entries",
+                        log::field("reason", std::string_view{failed}));
+        by_shared = false;
+        share.budget = 0;
+        bake.budget_bytes = in.budget_bytes;
+        bake.max_level = in.max_level;
+        continue;
       }
       if (!share.over_budget) break;
       share.over_budget = false;
@@ -645,7 +658,7 @@ bool GpuScene::bake_micromaps(gfx::ShaderLibrary& shaders, std::string* error) {
       log::field("whole_bytes", report.whole_bytes), log::field("held_bytes", report.held_bytes),
       log::field("caps_from_headers", report.caps_from_headers),
       log::field("caps_from_tables", report.caps_from_tables),
-      log::field("redundant_packs", report.redundant_packs),
+      log::field("superseded_packs", report.superseded_packs),
       log::field("merged_packs", report.merged_packs), log::field("merge_ms", report.merge_ms),
       log::field("written", report.stored), log::field("written_bytes", report.stored_bytes),
       log::field("pruned_packs", report.pruned_packs), log::field("swept", report.swept),

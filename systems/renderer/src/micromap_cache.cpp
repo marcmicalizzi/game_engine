@@ -67,6 +67,10 @@ bool is_hex16(std::string_view name) noexcept {
 bool ends_with(std::string_view s, std::string_view tail) noexcept {
   return s.size() >= tail.size() && s.substr(s.size() - tail.size()) == tail;
 }
+// A stored pack's name, of either layout: R211's, and R208's, which is read and never written.
+bool is_pack_name(std::string_view name) noexcept {
+  return ends_with(name, ".omp") || ends_with(name, ".omm");
+}
 
 struct Section {
   const void* bytes;
@@ -158,7 +162,7 @@ std::string pack_header(u64 generation, const MicromapPackView& pack,
                         std::span<const MicromapPackPart> parts) {
   std::string out;
   put_u32(out, k_micromap_file_magic);
-  put_u32(out, k_micromap_cache_version);
+  put_u32(out, k_micromap_layout_parts);
   put_u64(out, generation);
   put_u64(out, 0);  // the content hash, filled below
   put_u32(out, 0);  // the header's length, filled below
@@ -263,6 +267,129 @@ bool open_listed(io::FileHandle& file, const MicromapPackIndex& index, std::stri
   if (get_u64(prefix + k_hash_offset) != index.content_hash) {
     why = "it was replaced since its header was read";
     return false;
+  }
+  return true;
+}
+
+// ---- the layout before (R208's) ----
+
+// A pack of the older layout, every section read and held to its one hash: the header after its
+// prefix, then the sections in order, chained over pieces of `k_piece`, which is the layout's own
+// rule and not only the read's. Then its indices and records, held to its counts. `content` says
+// whether a refusal is of bytes that were read.
+bool read_whole_layout(const io::FileHandle& file, const MicromapPackIndex& index,
+                       MicromapPackData& out, std::string& why, bool& content) {
+  content = false;
+  Vector<u8> header(index.header_bytes - static_cast<u32>(k_prefix_bytes));
+  u64 read = 0;
+  if (file.read_at(k_prefix_bytes, header.data(), header.size(), read) != io::Status::Ok ||
+      read != header.size()) {
+    why = "its header did not read";
+    return false;
+  }
+  out.parts = index.parts;
+  out.indices.resize(index.triangle_count);
+  out.triangles.resize(index.entry_count);
+  out.data.resize(static_cast<u32>(index.data_bytes / sizeof(u32)));
+  struct Into {
+    void* bytes;
+    u64 size;
+  };
+  const Into sections[3] = {
+      {out.indices.data(), u64{out.indices.size()} * sizeof(i32)},
+      {out.triangles.data(), u64{out.triangles.size()} * sizeof(gfx::MicromapTriangle)},
+      {out.data.data(), u64{out.data.size()} * sizeof(u32)}};
+  u64 h = hash_bytes(header.data(), header.size());
+  u64 cursor = index.header_bytes;
+  for (const Into& section : sections) {
+    auto* dst = static_cast<u8*>(section.bytes);
+    for (u64 at = 0; at < section.size; at += k_piece) {
+      const u64 piece = std::min(k_piece, section.size - at);
+      if (file.read_at(cursor, dst + at, piece, read) != io::Status::Ok || read != piece) {
+        why = "a section did not read";
+        return false;
+      }
+      h = hash_bytes(dst + at, static_cast<usize>(piece), h);
+      cursor += piece;
+    }
+  }
+  content = true;
+  if (h != index.content_hash) {
+    why = "its content hash is not its bytes'";
+    return false;
+  }
+  for (u32 t = 0; t < out.indices.size(); ++t) {
+    if (!gfx::micromap_index_valid(out.indices[t], index.entry_count)) {
+      why = "an index names no stored entry (triangle " + std::to_string(t) + ", " +
+            std::to_string(out.indices[t]) + " of " + std::to_string(index.entry_count) + ")";
+      return false;
+    }
+  }
+  for (u32 e = 0; e < out.triangles.size(); ++e) {
+    const gfx::MicromapTriangle& r = out.triangles[e];
+    if (r.level > gfx::k_micromap_max_level || r.format != gfx::k_micromap_format_4state ||
+        r.data_offset % sizeof(u32) != 0 ||
+        u64{r.data_offset} + gfx::micromap_entry_bytes(r.level) > index.data_bytes) {
+      why = "a triangle record names states the pack does not hold (entry " + std::to_string(e) +
+            ")";
+      return false;
+    }
+  }
+  u32 first = 0;
+  for (const MicromapPackPart& part : out.parts) {
+    out.first_triangle.push_back(first);
+    first += part.triangle_count;
+  }
+  return true;
+}
+
+// Of a pack read whole, the parts asked for, as the other layout's two steps leave them: their
+// indices, the entries they name and those entries' states, and the hashes that layout stores. When
+// that is every part and every entry the pack is kept as it is, with no second copy of it. False
+// when `parts` is not ascending parts of the pack.
+bool keep_parts(MicromapPackData& whole, std::span<const u32> parts, MicromapPackData& out) {
+  Vector<MicromapRun> runs;
+  for (usize k = 0; k < parts.size(); ++k) {
+    const u32 p = parts[k];
+    if (p >= whole.parts.size() || (k != 0 && parts[k - 1] >= p)) return false;
+    runs.push_back(MicromapRun{0, whole.first_triangle[p], whole.parts[p].triangle_count, nullptr});
+  }
+  bool all = parts.size() == whole.parts.size();
+  if (all) {
+    Vector<u8> named(whole.triangles.size(), u8{0});
+    u32 count = 0;
+    for (const i32 index : whole.indices) {
+      if (index < 0 || named[static_cast<u32>(index)] != 0) continue;
+      named[static_cast<u32>(index)] = 1;
+      ++count;
+    }
+    all = count == whole.triangles.size();
+  }
+  if (all) {
+    out = std::move(whole);
+  } else {
+    const MicromapPackView view = whole.view();
+    if (!compact_micromaps(std::span<const MicromapPackView>(&view, 1),
+                           std::span<const MicromapRun>(runs.data(), runs.size()), out)) {
+      return false;
+    }
+    u32 first = 0;
+    for (const u32 p : parts) {
+      out.parts.push_back(whole.parts[p]);
+      out.first_triangle.push_back(first);
+      first += whole.parts[p].triangle_count;
+    }
+  }
+  out.hashes.resize(out.triangles.size());
+  for (u32 e = 0; e < out.triangles.size(); ++e) {
+    const gfx::MicromapTriangle& r = out.triangles[e];
+    out.hashes[e] = micromap_entry_hash(out.data.data() + r.data_offset / sizeof(u32), r.level);
+  }
+  for (u32 p = 0; p < out.parts.size(); ++p) {
+    out.parts[p].content =
+        part_content(std::span<const i32>(out.indices.data() + out.first_triangle[p],
+                                          out.parts[p].triangle_count),
+                     out.hashes);
   }
   return true;
 }
@@ -380,7 +507,7 @@ std::string micromap_pack_path(std::string_view ddc_root, u64 generation,
   u64 h = hash_bytes("engine.micromap.pack", 20);
   for (const MicromapPackPart& p : parts)
     h = hash_combine(h, p.key);
-  return io::join_path(micromap_generation_dir(ddc_root, generation), hex16(h) + ".omm");
+  return io::join_path(micromap_generation_dir(ddc_root, generation), hex16(h) + ".omp");
 }
 
 std::string micromap_pack_header(u64 generation, const MicromapPackView& pack) {
@@ -463,6 +590,7 @@ MicromapPackView MicromapPackData::view() const {
 }
 
 u64 MicromapPackData::states_bytes() const noexcept {
+  if (!data.empty()) return u64{data.size()} * sizeof(u32);
   return triangles.empty() ? 0
                            : u64{triangles.back().data_offset} +
                                  gfx::micromap_entry_bytes(triangles.back().level);
@@ -501,9 +629,12 @@ bool read_micromap_pack_index(const std::string& path, u64 generation, MicromapP
     out.refused = "not a stored bake";
     return false;
   }
-  if (get_u32(prefix + 4) != k_micromap_cache_version) {
-    out.refused = "made by version " + std::to_string(get_u32(prefix + 4)) + ", this is " +
-                  std::to_string(k_micromap_cache_version);
+  out.layout = get_u32(prefix + 4);
+  const bool whole = out.layout == k_micromap_layout_whole;
+  if (!whole && out.layout != k_micromap_layout_parts) {
+    out.refused = "of layout version " + std::to_string(out.layout) + ", this reads " +
+                  std::to_string(k_micromap_layout_whole) + " and " +
+                  std::to_string(k_micromap_layout_parts);
     return false;
   }
   if (get_u64(prefix + 8) != generation) {
@@ -518,15 +649,16 @@ bool read_micromap_pack_index(const std::string& path, u64 generation, MicromapP
   out.data_bytes = get_u64(prefix + k_prefix_bytes + 12);
   // The file bounds every count before anything is allocated: the header is exactly its parts'
   // records, every section fits the file, and the sections and the header are the file.
-  if (u64{part_count} * k_micromap_part_record_bytes + k_micromap_pack_fixed_bytes !=
-          out.header_bytes ||
+  const u32 record_bytes =
+      whole ? k_micromap_whole_part_record_bytes : k_micromap_part_record_bytes;
+  if (u64{part_count} * record_bytes + k_micromap_pack_fixed_bytes != out.header_bytes ||
       out.header_bytes > out.file_bytes) {
     out.refused = "its header's length is not its parts'";
     return false;
   }
   const u64 sizes[k_sections] = {u64{out.triangle_count} * sizeof(i32),
                                  u64{out.entry_count} * sizeof(gfx::MicromapTriangle),
-                                 u64{out.entry_count} * sizeof(u64), out.data_bytes};
+                                 whole ? 0 : u64{out.entry_count} * sizeof(u64), out.data_bytes};
   u64 total = out.header_bytes;
   for (const u64 size : sizes) {
     if (size > out.file_bytes) {
@@ -544,7 +676,9 @@ bool read_micromap_pack_index(const std::string& path, u64 generation, MicromapP
     out.refused = "it stores more entries than it has triangles";
     return false;
   }
-  // Everything after the prefix, the counts again among it: what the header's hash covers.
+  // Everything after the prefix, the counts again among it: what the header's hash covers. The
+  // older layout's covers the sections too, so it is held when they are read, and until then its
+  // parts are only a claim: at worst a pack read for nothing.
   Vector<u8> hashed(out.header_bytes - static_cast<u32>(k_prefix_bytes));
   if (file.read_at(k_prefix_bytes, hashed.data(), hashed.size(), read) != io::Status::Ok ||
       read != hashed.size()) {
@@ -552,7 +686,7 @@ bool read_micromap_pack_index(const std::string& path, u64 generation, MicromapP
     out.refused = "its part records did not read";
     return false;
   }
-  if (hash_bytes(hashed.data(), hashed.size()) != out.content_hash) {
+  if (!whole && hash_bytes(hashed.data(), hashed.size()) != out.content_hash) {
     out.refused = "its header's content hash is not its bytes'";
     return false;
   }
@@ -560,17 +694,18 @@ bool read_micromap_pack_index(const std::string& path, u64 generation, MicromapP
   out.parts.resize(part_count);
   for (u32 p = 0; p < part_count; ++p) {
     const u8* r = hashed.data() + (k_micromap_pack_fixed_bytes - k_prefix_bytes) +
-                  u64{p} * k_micromap_part_record_bytes;
+                  u64{p} * record_bytes;
     MicromapPackPart& part = out.parts[p];
     part.key = get_u64(r);
     part.triangle_count = get_u32(r + 8);
     for (u32 l = 0; l < k_levels; ++l)
       part.wanted[l] = get_u32(r + 12 + 4 * l);
-    const u8* own = r + 12 + 4 * k_levels;
+    triangles += part.triangle_count;
+    if (whole) continue;
+    const u8* own = r + k_micromap_whole_part_record_bytes;
     part.own_entries = get_u32(own);
     part.own_bytes = get_u64(own + 4);
     part.content = get_u64(own + 12);
-    triangles += part.triangle_count;
   }
   if (triangles != out.triangle_count) {
     out.refused = "its parts' triangles are not its own count";
@@ -595,6 +730,16 @@ bool read_micromap_part_tables(const MicromapPackIndex& index, std::span<const u
   io::FileHandle file;
   std::string why;
   if (!open_listed(file, index, why)) return fail(why, false);
+  if (index.layout == k_micromap_layout_whole) {
+    MicromapPackData whole;
+    bool content = false;
+    if (!read_whole_layout(file, index, whole, why, content)) return fail(why, content);
+    if (!keep_parts(whole, parts, out)) {
+      return fail("it was asked for parts it does not hold", false);
+    }
+    out.read_bytes = index.file_bytes;
+    return true;
+  }
 
   // The parts asked for, where each one's triangles are in the pack and where they go here.
   Vector<u32> pack_first;
@@ -696,6 +841,10 @@ bool read_micromap_part_states(const MicromapPackIndex& index, MicromapPackData&
     return false;
   };
   if (damaged != nullptr) *damaged = false;
+  if (index.layout == k_micromap_layout_whole) {
+    out.hashes = Vector<u64>{};  // its states were read, and checked, with its tables
+    return true;
+  }
   io::FileHandle file;
   std::string why;
   if (!open_listed(file, index, why)) return fail(why, false);
@@ -1012,7 +1161,7 @@ void open_micromap_store(std::string_view ddc_root, u64 generation, MicromapStor
   Vector<io::DirEntry> entries;
   if (io::list_directory(dir, entries) != io::Status::Ok) return;
   for (const io::DirEntry& e : entries) {
-    if (e.is_directory || !ends_with(e.name, ".omm")) continue;
+    if (e.is_directory || !is_pack_name(e.name)) continue;
     MicromapPackIndex index;
     if (!read_micromap_pack_index(io::join_path(dir, e.name), generation, index)) {
       // A pack in this generation's folder whose bytes are not one of its packs is of no use to
@@ -1027,11 +1176,12 @@ void open_micromap_store(std::string_view ddc_root, u64 generation, MicromapStor
   }
   std::sort(out.packs.begin(), out.packs.end(),
             [](const MicromapPackIndex& a, const MicromapPackIndex& b) {
-              return a.parts.size() != b.parts.size() ? a.parts.size() > b.parts.size()
-                                                      : a.path < b.path;
+              if (a.parts.size() != b.parts.size()) return a.parts.size() > b.parts.size();
+              if (a.layout != b.layout) return a.layout > b.layout;
+              return a.path < b.path;
             });
   const u32 count = static_cast<u32>(out.packs.size());
-  out.redundant.assign(count, u8{0});
+  out.superseded.assign(count, u8{0});
   out.refused.assign(count, u8{0});
   for (u32 p = 0; p < count; ++p) {
     bool first_to_hold = false;
@@ -1039,7 +1189,9 @@ void open_micromap_store(std::string_view ddc_root, u64 generation, MicromapStor
       first_to_hold =
           out.parts.try_emplace(out.packs[p].parts[i].key, (u64{p} << 32) | i).second ||
           first_to_hold;
-    if (!first_to_hold) out.redundant[p] = 1;
+    if (first_to_hold) continue;
+    out.superseded[p] = 1;
+    ++report.superseded_packs;
   }
   report.packs = count;
 }
@@ -1124,6 +1276,7 @@ void read_micromap_store(MicromapStore& store, std::span<const MicromapWant> wan
   // The tables of the parts wanted, and nothing else of any pack.
   Vector<u32> pack_of;  // per pack of `out.packs`, its place in the store
   u64 entry_bytes = 0;  // an entry in two packs counted twice
+  u64 kept = 0;         // held of the packs before the one being read
   Vector<u32> parts;
   for (u32 n = 0; n < needs.size();) {
     const u32 pack = needs[n].pack;
@@ -1140,6 +1293,10 @@ void read_micromap_store(MicromapStore& store, std::span<const MicromapWant> wan
       refuse(pack, why, spoiled);
       continue;
     }
+    // A pack of the older layout was whole in memory a moment ago.
+    if (store.packs[pack].layout == k_micromap_layout_whole)
+      report.held_bytes = std::max(report.held_bytes, kept + store.packs[pack].file_bytes);
+    kept += data.held_bytes();
     entry_bytes +=
         data.states_bytes() + u64{data.triangles.size()} * gfx::k_micromap_triangle_bytes;
     u32 place = 0;
@@ -1198,7 +1355,7 @@ void plan_micromap_merge(const MicromapStore& store, Vector<u32>& out) {
   out.clear();
   Vector<u32> live;
   for (u32 p = 0; p < store.packs.size(); ++p)
-    if (store.redundant[p] == 0 && store.refused[p] == 0) live.push_back(p);
+    if (store.superseded[p] == 0 && store.refused[p] == 0) live.push_back(p);
   if (live.size() <= k_micromap_packs_max) return;
   std::sort(live.begin(), live.end(), [&](u32 a, u32 b) {
     const MicromapPackIndex& x = store.packs[a];
@@ -1211,7 +1368,7 @@ void plan_micromap_merge(const MicromapStore& store, Vector<u32>& out) {
     if (bytes > k_micromap_merge_bytes) break;
     out.push_back(p);
   }
-  if (out.size() < 2) out.clear();
+  if (out.size() < k_micromap_merge_least) out.clear();
   // In the store's order, so that two processes that take the same packs write the same file.
   std::sort(out.begin(), out.end());
 }
@@ -1225,14 +1382,20 @@ bool merge_micromap_packs(std::string_view ddc_root, const MicromapStore& store,
     MicromapPackData data;
     std::string why;
     if (!read_micromap_pack(store.packs[p], data, &why)) {
-      out.error = store.packs[p].path + ": " + why;
-      return false;
+      // Passed over: it stays as it is, for the load that asks for one of its parts to refuse.
+      if (out.error.empty()) out.error = store.packs[p].path + ": " + why;
+      continue;
     }
     held.push_back(std::move(data));
   }
+  if (held.size() < 2) {
+    if (out.error.empty()) out.error = "fewer than two packs to merge";
+    return false;
+  }
+  const u32 taken_packs = held.size();
   // Every distinct part of theirs, the first pack's that holds it. Parts another pack of the store
   // holds are taken too: the merged pack then has more parts than any it took, comes before them
-  // in the store's order, and makes every one of them redundant.
+  // in the store's order, and supersedes every one of them.
   Vector<MicromapPackView> sources;
   Vector<MicromapRun> runs;
   Vector<MicromapPackPart> parts;
@@ -1273,47 +1436,10 @@ bool merge_micromap_packs(std::string_view ddc_root, const MicromapStore& store,
       ddc_root, store.generation,
       std::span<const MicromapPackPart>(merged.parts.data(), merged.parts.size()));
   if (!write_micromap_pack(out.path, store.generation, merged.view(), &out.error)) return false;
-  out.packs = static_cast<u32>(packs.size());
+  out.packs = taken_packs;
   io::FileInfo info;
   if (io::stat_file(out.path, info) == io::Status::Ok) out.bytes = info.size;
   return true;
-}
-
-u32 remove_redundant_micromap_packs(const MicromapStore& store, std::span<const std::string> keep,
-                                    i64 now_unix_ms) {
-  // Whether a pack is still the one that was listed: a store may have renamed another over it.
-  auto as_listed = [&](const MicromapPackIndex& index) {
-    MicromapPackIndex now;
-    return read_micromap_pack_index(index.path, store.generation, now) &&
-           now.file_bytes == index.file_bytes && now.content_hash == index.content_hash;
-  };
-  // Per pack, whether a redundant one may rest on it: 0 not asked, 1 yes, 2 no.
-  Vector<u8> stands(static_cast<u32>(store.packs.size()), u8{0});
-  auto stood = [&](u32 pack) {
-    if (stands[pack] == 0) {
-      io::FileInfo info;
-      const bool yes =
-          store.refused[pack] == 0 &&
-          io::stat_file(store.packs[pack].path, info) == io::Status::Ok &&
-          now_unix_ms - info.modified_unix_ms >= k_micromap_redundant_age_ms &&
-          as_listed(store.packs[pack]);
-      stands[pack] = yes ? u8{1} : u8{2};
-    }
-    return stands[pack] == 1;
-  };
-  u32 removed = 0;
-  for (u32 p = 0; p < store.packs.size(); ++p) {
-    if (store.redundant[p] == 0) continue;
-    const MicromapPackIndex& index = store.packs[p];
-    if (std::find(keep.begin(), keep.end(), index.path) != keep.end()) continue;
-    bool rests = true;
-    for (const MicromapPackPart& part : index.parts) {
-      const u64* at = store.parts.find_value(part.key);
-      rests = rests && at != nullptr && stood(static_cast<u32>(*at >> 32));
-    }
-    if (rests && as_listed(index) && io::remove_file(index.path) == io::Status::Ok) ++removed;
-  }
-  return removed;
 }
 
 // ---- the folder ---------------------------------------------------------------------------------
@@ -1394,10 +1520,10 @@ void prune_micromap_store(std::string_view ddc_root, u64 generation,
     if (io::list_directory(dir, files) != io::Status::Ok) continue;
     bool empty = true;
     for (const io::DirEntry& f : files) {
-      const bool ours = !f.is_directory && (ends_with(f.name, ".omm") ||
-                                            ends_with(f.name, ".tmp") || f.name == "used");
+      const bool ours = !f.is_directory && (is_pack_name(f.name) || ends_with(f.name, ".tmp") ||
+                                            f.name == "used");
       if (ours && io::remove_file(io::join_path(dir, f.name)) == io::Status::Ok) {
-        if (ends_with(f.name, ".omm")) ++out.packs;
+        if (is_pack_name(f.name)) ++out.packs;
       } else {
         empty = false;
       }

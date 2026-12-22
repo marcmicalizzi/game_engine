@@ -522,13 +522,13 @@ JsonValue with_micromaps(JsonValue load, const renderer::GpuScene& scene) {
   out.set("packs_refused", JsonValue(r.packs_refused));
   out.set("read_bytes", JsonValue(r.read_bytes));
   // R211: the packs' whole length beside what was read of them, the most the read held, the caps
-  // passed over with no states read, and what the generation's folder was tidied by.
+  // passed over by headers or tables, the packs others hold every part of, and what was merged.
   out.set("whole_bytes", JsonValue(r.whole_bytes));
   out.set("header_bytes", JsonValue(r.header_bytes));
   out.set("held_bytes", JsonValue(r.held_bytes));
   out.set("caps_from_headers", JsonValue(r.caps_from_headers));
   out.set("caps_from_tables", JsonValue(r.caps_from_tables));
-  out.set("redundant_packs", JsonValue(r.redundant_packs));
+  out.set("superseded_packs", JsonValue(r.superseded_packs));
   out.set("merged_packs", JsonValue(r.merged_packs));
   out.set("merged_bytes", JsonValue(r.merged_bytes));
   out.set("merge_ms", JsonValue(r.merge_ms));

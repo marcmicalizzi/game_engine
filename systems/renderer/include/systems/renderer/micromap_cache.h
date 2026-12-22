@@ -18,7 +18,7 @@
 // (`gfx::micromap_item_digests`). Nothing about the load — which slot, which place in the list,
 // which other meshes — is in it, so a part is found by any load that holds the same mesh.
 //
-// **Where they are kept**: `<ddc>/micromaps/<generation>/<pack>.omm`. A *pack* is what one load
+// **Where they are kept**: `<ddc>/micromaps/<generation>/<pack>.omp`. A *pack* is what one load
 // stored: the parts that load had to bake, in one file, their entries deduplicated across the pack
 // as the bake deduplicated them (most sharing is between meshes: a forest's trees cut their cards
 // from the same atlas regions, so a file a part would store those entries again per mesh, and open
@@ -43,21 +43,31 @@
 // refused for what they say (a pack that did not open or was replaced under the read is left), and
 // never when this load stored it. Damage in a part no load asks for is found by the load that does.
 //
+// **A pack of the layout before is read as it was** (R211), so that nothing is baked again: R208's
+// packs (`<pack>.omm`, `k_micromap_layout_whole`) hold the same bakes under the same keys, with one
+// hash over the whole file. One that holds a part of the scene is read whole and checked whole, and
+// then only the scene's parts of it are kept. What this binary writes is the new layout, under an
+// extension of its own: a binary of the older layout lists `.omm` files alone, so it never refuses,
+// and never removes as damaged, a pack it cannot read. A later layout takes another extension for
+// the same reason.
+//
 // **What bounds the folder** (`prune_micromap_store`, at every store): the generations kept are the
 // current one and the most recently used other (`k_micromap_generations_kept`: a driver rolled
 // back, or a second card), by a `used` file each keyed load rewrites; every other generation's
 // packs are removed. R207's whole-scene files are removed. Within a generation the bytes grow with
 // the distinct parts the machine has loaded under it, as `<ddc>/clusters` grows with the meshes
-// built; **the number of packs does not** (R211): the load that stores one more than
+// built. A temporary file a store that died left behind, in the current generation, the kept other
+// or the root, is removed by the next store once it is a minute old (a younger one may be another
+// process's store under way).
+//
+// **Packs that pile up are merged** (R211): the load that stores one more than
 // `k_micromap_packs_max` merges the smallest of them (`plan_micromap_merge`,
-// `merge_micromap_packs`) after its own micromap is built and before its first frame. A merge
-// writes the merged pack beside the others and renames it in, as every store does, and removes
-// nothing: the packs it took are then redundant — every part of theirs is in a pack before them in
-// the store's order — and a later load removes a redundant pack once what holds its parts has
-// stood a minute (`remove_redundant_micromap_packs`), so a load in another process that listed the
-// folder before the merge still finds the packs it listed. A temporary file a store that died left
-// behind, in the current generation, the kept other or the root, is removed by the next store once
-// it is a minute old (a younger one may be another process's store under way).
+// `merge_micromap_packs`) after its own micromap is built and before its first frame, so a scene
+// whose parts lie in many packs reads one. A merge writes the merged pack beside the others and
+// renames it in, as every store does, and **removes nothing**: the packs it took are then
+// superseded — every part of theirs is in a pack before them in the store's order — and a later
+// load reads their headers and no more. Nothing here deletes them, because no load can know that
+// another process, which listed the folder before the merge, will not open one yet.
 
 #include <core/base/types.h>
 #include <core/containers/hash_map.h>
@@ -71,15 +81,18 @@
 
 namespace engine::renderer {
 
-// Bumped when an entry made before would be wrong: the file's layout, what the key covers, or the
-// bake's rule (the shader's bytes are in the generation already, so a change to the shader alone
-// does not need it). The bake's host-side rules — `gfx::bake_opacity_micromaps`' sort, dedup,
-// special indices — are **not** in the key: a change there bumps this. 2: R208's packs of parts.
-// 3: R211's layout, hashed a part and an entry at a time. The version is in the generation, so a
-// binary of the older layout and one of this keep a folder each and never refuse, or remove, each
-// other's packs.
-inline constexpr u32 k_micromap_cache_version = 3;
+// Bumped when a bake stored before would be wrong: what the key covers, or the bake's rule (the
+// shader's bytes are in the generation already, so a change to the shader alone does not need it).
+// The bake's host-side rules — `gfx::bake_opacity_micromaps`' sort, dedup, special indices — are
+// **not** in the key: a change there bumps this, and every scene bakes again. 2: R208's packs of
+// parts. A file layout that can still be read is not a reason: it has a number of its own, below.
+inline constexpr u32 k_micromap_cache_version = 2;
 inline constexpr u32 k_micromap_file_magic = 0x4d4d4f45u;  // "EOMM", little-endian
+// The word after the magic: how the pack is laid out. The older is R208's, one content hash over
+// the whole file (its number was the cache version's, 2), read and never written; the other is
+// R211's, hashed a part and an entry at a time.
+inline constexpr u32 k_micromap_layout_whole = 2;
+inline constexpr u32 k_micromap_layout_parts = 3;
 // The generations a store keeps: the current one and the most recently used other.
 inline constexpr u32 k_micromap_generations_kept = 2;
 // A temporary file younger than this may be another process's store under way.
@@ -88,16 +101,16 @@ inline constexpr i64 k_micromap_temp_age_ms = 60'000;
 // deletion) tries this many times in all, this far apart, unless the pack there is its own (F30).
 inline constexpr u32 k_micromap_publish_tries = 6;
 inline constexpr u32 k_micromap_publish_wait_ms = 50;
-// The packs a generation may hold before the load that stores another merges the smallest (R211).
-// Each costs every load an open and a header; sixteen opens are a few milliseconds.
+// The packs that are not superseded a generation may hold before the load that stores another
+// merges the smallest (R211). A choice, not a measurement, as the two below are.
 inline constexpr u32 k_micromap_packs_max = 16;
 // The most bytes of packs one merge takes, and so what it holds in memory: at most this read, at
-// most this written, and the assembly's tables between. A pack larger than this is never merged:
-// its one header is a small part of what it stores. Arithmetic, not a measurement.
+// most this written, and the assembly's tables between. A pack larger than this is never merged.
 inline constexpr u64 k_micromap_merge_bytes = u64{32} << 20;
-// A redundant pack is removed only when every pack that holds its parts was written at least this
-// long ago, so that a load that listed the folder before a merge can still open what it listed.
-inline constexpr i64 k_micromap_redundant_age_ms = 60'000;
+// The fewest packs a merge takes. Where most packs are too large to merge, the count stays over the
+// most, and without this every storing load would write the last merged pack again with one more in
+// it.
+inline constexpr u32 k_micromap_merge_least = 8;
 // Two ranges of a pack this near each other are read as one: a read of its own costs more than the
 // bytes between.
 inline constexpr u64 k_micromap_read_gap = u64{64} << 10;
@@ -105,6 +118,9 @@ inline constexpr u64 k_micromap_read_gap = u64{64} << 10;
 // then (R211) the entries it is the first in the pack to name, their states' bytes, its content.
 inline constexpr u32 k_micromap_part_record_bytes =
     8 + 4 + 4 * (gfx::k_micromap_max_level + 1) + 4 + 8 + 8;
+// The same in the layout before: the key, the count and the histogram.
+inline constexpr u32 k_micromap_whole_part_record_bytes =
+    8 + 4 + 4 * (gfx::k_micromap_max_level + 1);
 // The bytes of one entry's tables in a pack: its triangle record and its states' hash.
 inline constexpr u32 k_micromap_entry_table_bytes = gfx::k_micromap_triangle_bytes + 8;
 // A pack's header before its part records: the prefix (magic, version, generation, content hash,
@@ -159,11 +175,13 @@ u64 micromap_part_key(const MicromapPartKeyInput& in) noexcept;
 // tried; `whole_bytes` the lengths of the packs that hold a part of the scene, at every cap tried —
 // what a read of whole packs would have read, so the two stand side by side in one load's report;
 // `header_bytes` the headers of every pack listed; `held_bytes` the most the read's sections held
-// in host memory at once. `caps_from_headers` and `caps_from_tables` count the caps found over the
-// budget with no states read (and nothing baked): from the packs' headers alone, or from the
-// indices and entry tables of the scene's parts. And what the folder cost: `redundant_packs` those
-// removed because other packs hold every part of theirs, `merged_packs` how many this load merged
-// into one of `merged_bytes`, in `merge_ms` (inside `ms`).
+// in host memory at once (a pack of the older layout whole, while its parts are taken from it).
+// `caps_from_headers` and `caps_from_tables` count the caps found over the budget with nothing
+// baked: from the packs' headers alone, or from the indices and entry tables of the scene's parts
+// (with no states read, but for a pack of the older layout, which is read whole to have them). And
+// the folder: `superseded_packs` the listed packs whose every part another holds, of which the
+// header alone is read, `merged_packs` how many this load merged into one of `merged_bytes`, in
+// `merge_ms` (inside `ms`).
 struct MicromapCacheReport {
   u32 parts = 0;
   u32 baked = 0;
@@ -188,7 +206,7 @@ struct MicromapCacheReport {
   u64 held_bytes = 0;
   u32 caps_from_headers = 0;
   u32 caps_from_tables = 0;
-  u32 redundant_packs = 0;
+  u32 superseded_packs = 0;
   u32 merged_packs = 0;
   u64 merged_bytes = 0;
   f64 merge_ms = 0.0;
@@ -238,7 +256,8 @@ struct MicromapPackPart {
   // Written by the pack's writer from its sections, whatever a caller leaves here (R211). The
   // entries this part is the first in its pack to name, by their hashes, and their states' bytes:
   // summed over parts of one pack they never exceed what those parts assemble to, and over all of
-  // its parts they are that, which is how a cap is found over the budget from headers alone.
+  // its parts they are that, which is how a cap is found over the budget from headers alone. 0 from
+  // a pack of the older layout, whose header does not say: a lower bound still.
   u32 own_entries = 0;
   u64 own_bytes = 0;
   // The hash of what the part's triangles name, in order: a special index, or an entry's
@@ -256,7 +275,7 @@ struct MicromapPackView {
   std::span<const gfx::MicromapTriangle> triangles;
   std::span<const u32> data;
 };
-// "<generation dir>/<hash of the parts' keys as 16 hex digits>.omm".
+// "<generation dir>/<hash of the parts' keys as 16 hex digits>.omp".
 std::string micromap_pack_path(std::string_view ddc_root, u64 generation,
                                std::span<const MicromapPackPart> parts);
 // The file's bytes before its sections: the prefix, the counts and the part records.
@@ -271,14 +290,16 @@ std::string micromap_pack_header(u64 generation, const MicromapPackView& pack);
 bool write_micromap_pack(const std::string& path, u64 generation, const MicromapPackView& pack,
                          std::string* error = nullptr);
 
-// A pack's header as read: its parts and counts, or why it was refused (another magic, version or
-// generation, a header or a length its counts do not add up to). No section is read. `damaged` is
-// set only when the bytes it read were refused for what they say; a pack that did not open or did
-// not read is a miss for this load and is left alone (R208-L7: another process may be replacing it
-// or a scanner holding it).
+// A pack's header as read: its parts and counts, or why it was refused (another magic, layout or
+// generation, a header or a length its counts do not add up to). No section is read, so the header
+// of a pack of the older layout is not yet held to its hash, which covers the sections too: the
+// read of its parts does that, before any of them is used. `damaged` is set only when the bytes it
+// read were refused for what they say; a pack that did not open or did not read is a miss for this
+// load and is left alone (R208-L7: another process may be replacing it or a scanner holding it).
 struct MicromapPackIndex {
   std::string path;
   u64 file_bytes = 0;
+  u32 layout = 0;  // k_micromap_layout_parts or k_micromap_layout_whole
   u32 header_bytes = 0;
   u64 content_hash = 0;
   u32 triangle_count = 0;
@@ -294,7 +315,9 @@ bool read_micromap_pack_index(const std::string& path, u64 generation, MicromapP
 // the pack's order with their states laid out together. In two steps, so that a cap can be found
 // over the budget before any states are read: the *tables* (the parts' indices, and the records and
 // hashes of the entries they name) and then the *states*. `parts` names parts of `index` by
-// number, ascending, each once.
+// number, ascending, each once. A pack of the older layout can only be checked whole: the first
+// step reads all of it, refuses it for its content hash, an index or a record, and keeps the parts
+// asked for with their states and the hashes the other layout stores; the second reads nothing.
 //
 // Checked: the header is the one `index` was read from, every index a special index or one of the
 // pack's entries, every record a 4-state entry inside its states, every part's content its
@@ -404,17 +427,17 @@ bool share_micromap_sections(const gfx::MicromapSections& sections, MicromapShar
 // ---- a generation's packs (R211) ----------------------------------------------------------------
 
 // The packs of one generation by their headers, in **the store's order**: the most parts first,
-// then by path. `parts` is each part key's pack and place (pack << 32 | part), the first pack in
-// that order that names it. `redundant` marks a pack every part of which is in packs before it: no
-// load reads it, and it may be removed. The order is a function of the packs alone, so two
-// processes that list different folders never each remove what the other relies on: the first pack
-// in the order that holds a part is redundant to neither.
+// then the newer layout (which is read by its parts), then by path. `parts` is each part key's pack
+// and place (pack << 32 | part), the first pack in that order that names it. `superseded` marks a
+// pack every part of which is in packs before it: no load reads more of it than its header. Which
+// of two packs that hold a part is read moves no byte of a micromap: the key names everything the
+// bake read, so the two hold the same states.
 struct MicromapStore {
   u64 generation = 0;
   Vector<MicromapPackIndex> packs;
   HashMap<u64, u64> parts;
-  Vector<u8> redundant;  // per pack
-  Vector<u8> refused;    // per pack: a read of it failed in this load
+  Vector<u8> superseded;  // per pack
+  Vector<u8> refused;     // per pack: a read of it failed in this load
 };
 // Lists the generation's folder and reads every header, no section. A pack refused is counted in
 // `report` and, when its bytes were what was refused, named in `damaged` for the next store.
@@ -441,34 +464,33 @@ struct MicromapStoreRead {
 // the scene's indices and the most any one pack's headers say its wanted parts assemble to; then,
 // from the tables, every distinct entry by its hash. Over by either, `over_budget` is set and
 // nothing is held: the assembly would have been over too, so the cap a load lands on is the one it
-// landed on when it read the states to find out. A figure within the budget proves nothing (parts
-// not stored, a hash two entries share), and the assembly still decides.
+// landed on when it read the states to find out. (A pack of the older layout says less in its
+// header and has its states read with its tables; the figures stay lower bounds.) A figure within
+// the budget proves nothing (parts not stored, a hash two entries share), and the assembly still
+// decides.
 void read_micromap_store(MicromapStore& store, std::span<const MicromapWant> wants, u64 budget,
                          MicromapStoreRead& out, MicromapCacheReport& report,
                          Vector<std::string>& damaged);
 
-// **When packs are merged**: past `k_micromap_packs_max` packs that are not redundant, the smallest
-// by file, taken while they are at most `k_micromap_merge_bytes` together. Empty when there are not
-// so many, or no two that fit. Whichever scenes stored them: a load reads parts, not packs.
+// **When packs are merged**: past `k_micromap_packs_max` packs that are not superseded, the
+// smallest by file, taken while they are at most `k_micromap_merge_bytes` together. Empty when
+// there are not so many, or fewer than `k_micromap_merge_least` fit. Whichever scenes stored them:
+// a load reads parts, not packs.
 void plan_micromap_merge(const MicromapStore& store, Vector<u32>& out);
 struct MicromapMergeReport {
   u32 packs = 0;      // the packs merged
   u64 bytes = 0;      // the merged pack's file
   std::string path;
-  std::string error;  // why nothing was merged
+  std::string error;  // why nothing was merged, or why the first pack passed over was
 };
 // Reads `packs` whole, writes every distinct part of theirs as one pack and publishes it as any
 // store does (a file of its own beside, then a rename). It removes nothing: the packs it took
-// are redundant from then on. Two processes that merge the same packs write the same bytes under
-// the same name. False, with nothing written, when a pack does not read or a part's content came
-// out other than its source's.
+// are superseded from then on. A pack that does not read is passed over, so that one damaged pack
+// does not stop every merge after it. Two processes that merge the same packs write the same bytes
+// under the same name. False, with nothing written, when fewer than two read or a part's content
+// came out other than its source's.
 bool merge_micromap_packs(std::string_view ddc_root, const MicromapStore& store,
                           std::span<const u32> packs, MicromapMergeReport& out);
-// Removes the redundant packs whose parts' holders are all as they were listed and at least
-// `k_micromap_redundant_age_ms` old, and which are themselves as they were listed; none named in
-// `keep` (what this load stored). Returns how many.
-u32 remove_redundant_micromap_packs(const MicromapStore& store, std::span<const std::string> keep,
-                                    i64 now_unix_ms);
 
 // ---- the folder ---------------------------------------------------------------------------------
 
