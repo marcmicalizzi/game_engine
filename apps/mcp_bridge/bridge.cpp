@@ -411,12 +411,13 @@ bool add_timeout_argument(JsonValue& schema, bool attached) {
   timeout.set("type", JsonValue("number"));
   timeout.set("exclusiveMinimum", JsonValue(i32{0}));
   timeout.set("description",
-              JsonValue(attached ? "Seconds this whole call may take; it only shortens the "
-                                   "server's own deadline. When it runs out the running host "
-                                   "works on, and its late answer is dropped."
-                                 : "Seconds this whole call may take; it only shortens the "
-                                   "server's own deadline. When it runs out the engine-host is "
-                                   "stopped, and its open sessions and loaded scenes are lost."));
+              JsonValue(attached ? "Seconds this whole call may take once the host is up; it only "
+                                   "shortens the server's own deadline. When it runs out the "
+                                   "running host works on, and its late answer is dropped."
+                                 : "Seconds this whole call may take once the host is up; it only "
+                                   "shortens the server's own deadline. When it runs out the "
+                                   "engine-host is stopped, and its open sessions and loaded "
+                                   "scenes are lost."));
   properties->set(k_timeout_argument, std::move(timeout));
   return true;
 }
@@ -552,10 +553,28 @@ bool Bridge::call(std::string_view method, const JsonValue& params, JsonValue& r
                   ToolOutcome& out) {
   if (!host_.running()) {
     // The last host died and a call reported it; this one starts the next.
+    const CallBudget::Clock::time_point since = CallBudget::Clock::now();
     std::string error;
     if (!host_.start(options_, error)) {
       fail(out, error, "Check that engine-host is beside engine-mcp or named by --host.");
       return false;
+    }
+    if (budget_.total_ms != 0) {
+      // A `timeout_s` is time for the request, not for a host to come up: `start` returns when the
+      // process is spawned, and a short one would stop that host before it had read anything, and
+      // so would every call after it. So the new host answers a ping first, under the operator's
+      // deadline (`connect` has done as much for a running one), and the call's time starts then.
+      if (!host_.attached()) {
+        JsonValue pong;
+        HostClient::Error down;
+        const HostClient::Status up = host_.call("engine.ping", JsonValue(), pong, down,
+                                                 call_deadline_ms(options_, "engine.ping"));
+        if (up == HostClient::Status::timed_out || up == HostClient::Status::gone) {
+          fail_from_host("engine.ping", up, down, out);
+          return false;
+        }
+      }
+      budget_.due += CallBudget::Clock::now() - since;
     }
   }
   // The operator's deadline for the method, or what is left of the tool call's own `timeout_s`

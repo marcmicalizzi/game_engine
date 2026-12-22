@@ -332,7 +332,8 @@ class Bridge {
   // Calls the host, starting a new one first when the last one died. On failure `out` is the
   // error result — the code, the message, the diagnostics and a hint — and the call returns false.
   // Inside a tool call with a `timeout_s`, the call waits for no more than is left of it, and is
-  // not made when nothing is.
+  // not made when nothing is. A host it has to start comes up under the operator's deadline first,
+  // and that wait is not taken from the `timeout_s`.
   bool call(std::string_view method, const JsonValue& params, JsonValue& result, ToolOutcome& out);
 
   // A scene the render tools work on: `scene` as given, or `load` loaded now — or reused, when
