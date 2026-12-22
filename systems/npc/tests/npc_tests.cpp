@@ -1522,7 +1522,9 @@ TEST_CASE("npc: a resident written before overrides reads as having none, and ma
 TEST_CASE("npc: an override the document refuses is kept, and said again until it is taken") {
   // One on a held resident and one on a record nothing holds, through a write-back that is refused.
   const u32 n = 150;
-  doc::Document d = make_document(small_world(n, k_morning));
+  GeneratorParams params = small_world(n, k_morning);
+  params.leisure = 8;  // in live tiles and outside them; 150 residents alone make one
+  doc::Document d = make_document(params);
   Rig rig(k_morning);
   RefusingSink sink;
   sink.inner.document = &d;
@@ -1615,7 +1617,9 @@ TEST_CASE("npc: an override written after one that ended outranks the end not ye
   for (const bool refused : {false, true}) {
     CAPTURE(refused);
     const u32 n = 150;
-    doc::Document d = make_document(small_world(n, k_morning));
+    GeneratorParams params = small_world(n, k_morning);
+    params.leisure = 8;  // in live tiles and outside them; 150 residents alone make one
+    doc::Document d = make_document(params);
     Rig rig(k_morning);
     RefusingSink sink;
     sink.inner.document = &d;
