@@ -10,6 +10,7 @@
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/scene_pipeline_list.h>
 #include <systems/renderer/water_eye.h>
+#include <systems/renderer/water_live_slope.h>
 #include <systems/renderer/water_reach.h>
 #include <systems/renderer/water_reflect.h>
 #include <systems/renderer/water_refract.h>
@@ -42,6 +43,9 @@ ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, b
   // only their pipelines carry it; off, every pipeline's word is the one it was.
   if (shadows && facts.water && water_refract_objects_tunable())
     out.specialization.set(gfx::k_spec_water_refract_objects, 1u);
+  // W365 (`renderer.water.live_flume_slope`, off): the water modules of a scene with a live body,
+  // whose word says so (`gfx::k_resolve_diagnose_water_live`); off, nothing is set.
+  water_live_flume_specialize(out.specialization, facts.water, diagnose);
   // W373 (`renderer.water.shore_fade`, `baked`): every water module declares it, traced or not;
   // set only off the default, so at the default every pipeline's word is the one it was.
   water_shore_fade_specialize(out.specialization, facts.water);

@@ -143,12 +143,16 @@ StripMaterials strip_materials(const gfx::WaterShading& still) {
 
 // A ground mesh (`positions`, `normals`, `indices`) drawn from the eye overhead under a sun
 // `sun_ref` of radiance `sun` and a black sky, with the resolve pipeline a scene with a live body
-// makes: `drawn` with the grid named, `taken_out` without; `path` the rasterizer's name.
+// makes: `drawn` with the grid named, `taken_out` without; `path` the rasterizer's name. `flume` is
+// what the pipeline gives `gfx::k_spec_water_live_flume` (W365); `k_flume_unset`, the default,
+// gives it nothing, as the renderer does with the switch off.
+constexpr u32 k_flume_unset = ~0u;
 void draw_ground(gfx::Device& device, const std::vector<Vec3>& positions,
                  const std::vector<Vec3>& normals, const std::vector<u32>& indices,
                  const StripMaterials& m, gfx::WaterLiveGrid grid, const std::vector<f32>& depths,
                  const std::vector<f32>& beds, ref::Dvec3 sun_ref, double sun,
-                 std::vector<u8>& drawn, std::vector<u8>& taken_out, std::string& path) {
+                 std::vector<u8>& drawn, std::vector<u8>& taken_out, std::string& path,
+                 u32 flume = k_flume_unset) {
   std::string error;
   std::vector<Vec2> uvs(positions.size(), Vec2{0.0f, 0.0f});
   geometry::ClusterMesh mesh;
@@ -232,6 +236,8 @@ void draw_ground(gfx::Device& device, const std::vector<Vec3>& positions,
     resolve_desc.color_format = gfx::Format::R8G8B8A8Unorm;
     resolve_desc.specialization.set(gfx::k_spec_resolve_diagnose,
                                     gfx::k_resolve_diagnose_water_live);
+    if (flume != k_flume_unset)
+      resolve_desc.specialization.set(gfx::k_spec_water_live_flume, flume);
     REQUIRE_MESSAGE(gfx::create_graphics_pipeline(device, resolve_desc, live_pipeline, &error),
                     error);
   }
@@ -343,7 +349,8 @@ void draw_ground(gfx::Device& device, const std::vector<Vec3>& positions,
 void draw_strip(gfx::Device& device, const Strip& strip, const StripMaterials& m,
                 gfx::WaterLiveGrid grid, const std::vector<f32>& depths,
                 const std::vector<f32>& beds, ref::Dvec3 sun_ref, double sun,
-                std::vector<u8>& drawn, std::vector<u8>& taken_out, std::string& path) {
+                std::vector<u8>& drawn, std::vector<u8>& taken_out, std::string& path,
+                u32 flume = k_flume_unset) {
   std::vector<u32> indices;
   for (u32 i = 0; i < k_columns; ++i) {
     const u32 a = 2 * i;  // (x_i, -5), (x_i, 5), (x_i+1, -5), (x_i+1, 5)
@@ -351,7 +358,7 @@ void draw_strip(gfx::Device& device, const Strip& strip, const StripMaterials& m
       indices.push_back(v);
   }
   draw_ground(device, strip.positions, strip.normals, indices, m, grid, depths, beds, sun_ref, sun,
-              drawn, taken_out, path);
+              drawn, taken_out, path, flume);
 }
 
 // **The renderer's own ground with a twist** (W374, 2026-12-20): the surface y = s x + tau x z
@@ -972,12 +979,15 @@ constexpr f32 k_lobe_film = 0.005f;
 struct LobeParting {
   u32 sheeted = 0;
   u32 parted = 0;  // pixels where the references with and without the flow's lobe part by over 2
+  u32 off_judged = 0;  // and where it parts so from the lobe R273's policy gives (W365)
 };
 
 // Over the lobe case's strip at Manning's n `n`, both references on the processor: the sheet with
 // the flow's variance joined to its lobe and the sheet as a mirror, counted where they part by more
-// than 2 of 255, the bound a drawn picture is held to against either.
-LobeParting lobe_parting(f32 n) {
+// than 2 of 255, the bound a drawn picture is held to against either. `film`, `sun` and `flume` are
+// the flume case's (W365): its depth, its sun and the policy the lobe is taken by.
+LobeParting lobe_parting(f32 n, f32 film = k_lobe_film, double sun = k_lobe_sun,
+                         bool flume = false) {
   const double rise = reach_rise();
   const Strip strip = make_strip([rise](double x) { return static_cast<f32>(rise * x); },
                                  [rise](double) { return rise; });
@@ -987,7 +997,7 @@ LobeParting lobe_parting(f32 n) {
   still.roughness = 0.06f;
   still.depth_fade_m = 1.0f;
   const StripMaterials materials = strip_materials(still);
-  const std::vector<f32> depths(k_cells * k_cells, k_lobe_film);
+  const std::vector<f32> depths(k_cells * k_cells, film);
   std::vector<f32> beds(k_cells * k_cells, 0.0f);
   for (u32 z = 0; z < k_cells; ++z) {
     for (u32 x = 0; x < k_cells; ++x)
@@ -1009,22 +1019,23 @@ LobeParting lobe_parting(f32 n) {
       if (!a.inside) continue;
       const ref::Dvec3 n_sheet = ref::normalize(ref::Dvec3{-a.slope_x, 1.0, -a.slope_z});
       const ref::Dvec3 v = ref::normalize(eye_d - p);
-      wref::Params w = body;
-      w.roughness = wref::roughness_with(w.roughness,
-                                         wref::live_dropped(grid, a.depth, a.slope_x, a.slope_z));
-      wref::Params w0 = body;
-      w0.roughness = wref::roughness_with(w0.roughness, 0.0);
+      // The sheet with the slope variance `dropped` joined to its lobe.
+      const auto sheet = [&](double dropped) {
+        wref::Params w = body;
+        w.roughness = wref::roughness_with(w.roughness, dropped);
+        return wref::sheet_over_ground(w, o, v, n_sheet, strip.normal(p.x), wetted, sun_ref,
+                                       ref::splat(sun), 1.0, ref::splat(0.0), ref::splat(0.0));
+      };
+      const auto apart = [](const ref::Dvec3& a_lit, const ref::Dvec3& b_lit) {
+        return std::max({std::abs(int{ref::display(a_lit.x)} - int{ref::display(b_lit.x)}),
+                         std::abs(int{ref::display(a_lit.y)} - int{ref::display(b_lit.y)}),
+                         std::abs(int{ref::display(a_lit.z)} - int{ref::display(b_lit.z)})});
+      };
       const ref::Dvec3 lobe =
-          wref::sheet_over_ground(w, o, v, n_sheet, strip.normal(p.x), wetted, sun_ref,
-                                  ref::splat(k_lobe_sun), 1.0, ref::splat(0.0), ref::splat(0.0));
-      const ref::Dvec3 mirror =
-          wref::sheet_over_ground(w0, o, v, n_sheet, strip.normal(p.x), wetted, sun_ref,
-                                  ref::splat(k_lobe_sun), 1.0, ref::splat(0.0), ref::splat(0.0));
-      const int parts =
-          std::max({std::abs(int{ref::display(lobe.x)} - int{ref::display(mirror.x)}),
-                    std::abs(int{ref::display(lobe.y)} - int{ref::display(mirror.y)}),
-                    std::abs(int{ref::display(lobe.z)} - int{ref::display(mirror.z)})});
-      if (parts > 2) ++out.parted;
+          sheet(wref::live_dropped(grid, a.depth, a.slope_x, a.slope_z, flume));
+      if (apart(lobe, sheet(0.0)) > 2) ++out.parted;
+      if (apart(lobe, sheet(wref::live_dropped(grid, a.depth, a.slope_x, a.slope_z))) > 2)
+        ++out.off_judged;
       ++out.sheeted;
     }
   }
@@ -1049,6 +1060,123 @@ TEST_CASE("water reference: the lobe case's slow film parts from the mirror") {
     CHECK(at.sheeted > 8000);
     CHECK(u64{at.parted} * 4 > u64{at.sheeted} * 3);
   }
+}
+
+// **The flume case's streams are held by the references too** (W365, 2026-12-22): 10 cm of water on
+// the same plane, at n 0.24, which no bed has and which brings this steep plane inside the flume's
+// range (surface Froude number 0.55), and at n 0.08, past the critical flow (1.41 by the mean). The
+// sun is a tenth of the film's, since the law's narrower lobe under the film's sun is past white,
+// where a picture cannot tell it from a mirror. In the flume's range the law's lobe parts from
+// R273's as well, so the device case would see a switch that did nothing.
+constexpr f32 k_flume_depth = 0.10f;
+constexpr double k_flume_sun = 0.3;
+constexpr f32 k_flume_tranquil_n = 0.24f;
+constexpr f32 k_flume_rapid_n = 0.08f;
+
+TEST_CASE("water reference: the flume case's streams part from the mirror and the judged lobe") {
+  for (const f32 n : {k_flume_tranquil_n, k_flume_rapid_n}) {
+    const LobeParting at = lobe_parting(n, k_flume_depth, k_flume_sun, true);
+    MESSAGE("n " << n << ": of " << at.sheeted << " pixels " << at.parted
+                 << " part from the mirror, " << at.off_judged << " from the judged lobe");
+    CHECK(at.sheeted > 8000);
+    CHECK(u64{at.parted} * 4 > u64{at.sheeted} * 3);
+    if (n == k_flume_tranquil_n) CHECK(u64{at.off_judged} * 4 > u64{at.sheeted} * 3);
+  }
+}
+
+// **The law from a flume's runs, by hand** (W365, 2026-12-22; water.slang, `water_live_flume_rms`;
+// water.md, "The lobe by a flume's runs"), with no device. `mean_at` gives the depth's mean speed
+// at a surface Froude number, so the case states the source's quantity and the law makes its own:
+// - 0 at rest and on a dry sample;
+// - 0.048 at surface Froude numbers 0.41, 0.55 and 0.68, 10 cm deep, inside the source's range;
+// - 0.007 at its slowest run's surface speed, 0.19 m/s over 42.2 mm, and on a deep slow river that
+//   value's square law held from 0.23 m/s;
+// - the engine's own past the range: 0.048 still at the mean's Froude number 1, 0.25 at 2 and held;
+// - R273's policy to the bit at 2 cm and under, half of each at 3 cm;
+// - continuous: a step of 0.01 in the surface's Froude number moves it by 0.008 at most, a step of
+//   1 mm/s by 0.0015, a millimetre of depth by 0.003, where a cut at 0.23 m/s or at 0.41 would be
+//   0.038; and it never falls as the flow quickens;
+// - the variance the lobe takes is its square, by Manning's speed, and nothing on a level surface
+//   or with no n; the policy left at its default is R273's.
+TEST_CASE("water: live water's lobe by a flume's runs, by hand") {
+  const auto mean_at = [](double surface_froude, double depth) {
+    return surface_froude * std::sqrt(9.81 * depth) * 6.0 / 7.0;
+  };
+  CHECK(wref::live_flume_rms(0.0, 0.1) == 0.0);
+  CHECK(wref::live_flume_rms(-1.0, 0.1) == 0.0);
+  CHECK(wref::live_flume_rms(1.0, 0.0) == 0.0);
+  for (const double froude : {0.41, 0.55, 0.68})
+    CHECK(wref::live_flume_rms(mean_at(froude, 0.1), 0.1) == doctest::Approx(0.048).epsilon(1e-9));
+  CHECK(wref::live_flume_rms(0.19 * 6.0 / 7.0, 0.0422) == doctest::Approx(0.007).epsilon(1e-9));
+  CHECK(wref::live_flume_rms(0.5, 3.0) ==
+        doctest::Approx(0.007 * (0.23 * 0.23) / (0.19 * 0.19)).epsilon(1e-9));
+  const double critical = std::sqrt(9.81 * 0.1);  // the mean speed at Froude 1, 10 cm deep
+  CHECK(wref::live_flume_rms(critical, 0.1) == doctest::Approx(0.048).epsilon(1e-9));
+  CHECK(wref::live_flume_rms(1.5 * critical, 0.1) == doctest::Approx(0.149).epsilon(1e-9));
+  CHECK(wref::live_flume_rms(2.0 * critical, 0.1) == doctest::Approx(0.25).epsilon(1e-9));
+  CHECK(wref::live_flume_rms(7.0 * critical, 0.1) == doctest::Approx(0.25).epsilon(1e-9));
+  for (const double depth : {0.001, 0.005, 0.02}) {
+    for (u32 i = 1; i <= 40; ++i) {
+      const double speed = 0.05 * i;
+      CHECK(wref::live_flume_rms(speed, depth) ==
+            wref::live_slope_rms(speed / std::sqrt(9.81 * depth)));
+    }
+  }
+  const double half = 0.4;  // m/s: the standing waves whole at 3 cm, the flow under critical
+  CHECK(wref::live_flume_rms(half, 0.03) ==
+        doctest::Approx(0.5 * (0.048 + wref::live_slope_rms(half / std::sqrt(9.81 * 0.03))))
+            .epsilon(1e-9));
+
+  double by_froude = 0.0;
+  double by_speed = 0.0;
+  double fell = 0.0;
+  for (const double depth : {0.01, 0.025, 0.03, 0.04, 0.054, 0.1, 1.0, 3.0}) {
+    double last = 0.0;
+    for (u32 i = 1; i <= 400; ++i) {
+      const double rms = wref::live_flume_rms(mean_at(0.01 * i, depth), depth);
+      by_froude = std::max(by_froude, std::abs(rms - last));
+      fell = std::max(fell, last - rms);
+      last = rms;
+    }
+    last = 0.0;
+    for (u32 i = 1; i <= 3000; ++i) {
+      const double rms = wref::live_flume_rms(0.001 * i, depth);
+      by_speed = std::max(by_speed, std::abs(rms - last));
+      fell = std::max(fell, last - rms);
+      last = rms;
+    }
+  }
+  double by_depth = 0.0;
+  for (const double speed : {0.1, 0.2, 0.3}) {
+    double last = wref::live_flume_rms(speed, 0.01);
+    for (u32 i = 11; i <= 200; ++i) {
+      const double rms = wref::live_flume_rms(speed, 0.001 * i);
+      by_depth = std::max(by_depth, std::abs(rms - last));
+      last = rms;
+    }
+  }
+  MESSAGE("the largest step: " << by_froude << " by 0.01 of Froude number, " << by_speed
+                               << " by 1 mm/s, " << by_depth << " by 1 mm of depth");
+  CHECK(by_froude < 0.008);
+  CHECK(by_speed < 0.0015);
+  CHECK(by_depth < 0.003);
+  CHECK(fell < 1.0e-12);
+
+  gfx::WaterLiveGrid g = strip_grid();
+  CHECK(wref::live_dropped(g, 0.1, 0.003, 0.0, true) == 0.0);
+  // The stream the row's pictures are owed on: 10 cm on a slope of 0.003 at n 0.025, 0.472 m/s in
+  // the mean, a surface Froude number of 0.556.
+  g.manning_n = 0.025f;
+  CHECK(wref::live_dropped(g, 0.1, 0.0, 0.0, true) == 0.0);
+  CHECK(wref::live_dropped(g, 0.0, 0.003, 0.0, true) == 0.0);
+  CHECK(wref::live_dropped(g, 0.1, 0.003, 0.0, true) ==
+        doctest::Approx(0.048 * 0.048).epsilon(1e-9));
+  CHECK(wref::live_dropped(g, 0.1, 0.0, 0.003, true) ==
+        doctest::Approx(0.048 * 0.048).epsilon(1e-9));
+  const double judged = wref::live_slope_rms(std::sqrt(0.003) * std::pow(0.1, 1.0 / 6.0) /
+                                             (static_cast<double>(g.manning_n) * std::sqrt(9.81)));
+  CHECK(judged < 0.008);
+  CHECK(wref::live_dropped(g, 0.1, 0.003, 0.0) == doctest::Approx(judged * judged).epsilon(1e-9));
 }
 
 // **The lobe by the flow, by hand** (R273, 2026-12-16; water.slang, `water_live_slope_rms` and
@@ -1121,13 +1249,13 @@ TEST_CASE("water: thin live water's lobe by its flow, and its film by the ground
 //   their pixels off the mirror's on both tiers, as the references say);
 // - a level film of the same depth over level ground, with n 0.04, draws the bytes it draws with no
 //   n: still water has no speed and its lobe is the body's own.
-TEST_CASE("material resolve: thin live water's lobe widens with its flow") {
-  gfx::Device device;
-  if (!gfx_test::open_device(device)) return;
-  if (!gfx_test::require(device, {gfx_test::Need::VisibilityBuffer})) return;
+//
+// `check_flow_lobe` is that check for a depth, two Manning's n, a sun and what the pipeline gives
+// the flume's constant (W365); the reference takes the flume's law where that is 1.
+namespace {
 
-  constexpr double k_sun = 3.0;
-  constexpr f32 k_film = 0.005f;
+void check_flow_lobe(gfx::Device& device, f32 k_film, const f32 (&speeds)[2], double k_sun,
+                     u32 flume) {
   const double rise = reach_rise();
   const Strip strip = make_strip([rise](double x) { return static_cast<f32>(rise * x); },
                                  [rise](double) { return rise; });
@@ -1150,14 +1278,13 @@ TEST_CASE("material resolve: thin live water's lobe widens with its flow") {
   const ref::Dvec3 eye_d = ref::dvec3(k_eye);
 
   std::vector<u8> pictures[2];
-  const f32 speeds[2] = {k_lobe_slow_n, 0.04f};
   for (u32 k = 0; k < 2; ++k) {
     gfx::WaterLiveGrid grid = strip_grid();
     grid.manning_n = speeds[k];
     std::vector<u8> taken_out;
     std::string path;
     draw_strip(device, strip, materials, grid, depths, beds, sun_ref, k_sun, pictures[k], taken_out,
-               path);
+               path, flume);
     const std::vector<u8>& drawn = pictures[k];
     int worst = 0;
     u32 sheeted = 0;
@@ -1177,8 +1304,9 @@ TEST_CASE("material resolve: thin live water's lobe widens with its flow") {
                       std::pow(a.depth, 1.0 / 6.0) /
                       (static_cast<double>(grid.manning_n) * std::sqrt(9.81));
         wref::Params w = body;
-        w.roughness = wref::roughness_with(w.roughness,
-                                           wref::live_dropped(grid, a.depth, a.slope_x, a.slope_z));
+        w.roughness = wref::roughness_with(
+            w.roughness,
+            wref::live_dropped(grid, a.depth, a.slope_x, a.slope_z, flume == 1u));
         wref::Params w0 = body;
         w0.roughness = wref::roughness_with(w0.roughness, 0.0);
         const ref::Dvec3 linear =
@@ -1219,15 +1347,79 @@ TEST_CASE("material resolve: thin live water's lobe widens with its flow") {
   std::string path;
   gfx::WaterLiveGrid grid = strip_grid();
   draw_strip(device, level, materials, grid, depths, flat, sun_ref, k_sun, without_n, taken_out,
-             path);
+             path, flume);
   grid.manning_n = 0.04f;
-  draw_strip(device, level, materials, grid, depths, flat, sun_ref, k_sun, with_n, taken_out, path);
+  draw_strip(device, level, materials, grid, depths, flat, sun_ref, k_sun, with_n, taken_out, path,
+             flume);
   u32 differ = 0;
   for (u64 i = 0; i < with_n.size(); ++i)
     if (with_n[i] != without_n[i]) ++differ;
   MESSAGE("a still film: " << differ << " bytes differ with n 0.04 and with none");
   CHECK(with_n.size() == u64{k_frame} * k_frame * 4);
   CHECK(differ == 0);
+}
+
+}  // namespace
+
+TEST_CASE("material resolve: thin live water's lobe widens with its flow") {
+  gfx::Device device;
+  if (!gfx_test::open_device(device)) return;
+  if (!gfx_test::require(device, {gfx_test::Need::VisibilityBuffer})) return;
+  const f32 speeds[2] = {k_lobe_slow_n, 0.04f};
+  check_flow_lobe(device, k_lobe_film, speeds, k_lobe_sun, k_flume_unset);
+  device.destroy();
+}
+
+// **The same with the flume's law on** (W365, 2026-12-22; `renderer.water.live_flume_slope`): the
+// streams of the reference's case above, 10 cm deep, one inside the flume's range and one past the
+// critical flow, each within 2 of 255 of the reference with the law's variance in its lobe, and
+// still water the same bytes with an n and without. Then what the switch leaves alone, as bytes: a
+// pipeline given the constant as 0 draws the one given nothing, on the stream and on the film; and
+// the 5 mm film, thinner than the law reaches, draws its R273 bytes with the switch on, where the
+// stream's differ.
+TEST_CASE("material resolve: live water's lobe by a flume's runs") {
+  gfx::Device device;
+  if (!gfx_test::open_device(device)) return;
+  if (!gfx_test::require(device, {gfx_test::Need::VisibilityBuffer})) return;
+  const f32 speeds[2] = {k_flume_tranquil_n, k_flume_rapid_n};
+  check_flow_lobe(device, k_flume_depth, speeds, k_flume_sun, 1u);
+
+  const double rise = reach_rise();
+  const Strip strip = make_strip([rise](double x) { return static_cast<f32>(rise * x); },
+                                 [rise](double) { return rise; });
+  gfx::WaterShading still;
+  still.roughness = 0.06f;
+  const StripMaterials materials = strip_materials(still);
+  std::vector<f32> beds(k_cells * k_cells, 0.0f);
+  for (u32 z = 0; z < k_cells; ++z) {
+    for (u32 x = 0; x < k_cells; ++x)
+      beds[z * k_cells + x] = static_cast<f32>(rise * cell_centre(x));
+  }
+  const ref::Dvec3 sun_ref{-std::cos(k_reach_elevation), std::sin(k_reach_elevation), 0.0};
+  const auto drawn = [&](f32 depth, f32 n, double sun, u32 flume) {
+    gfx::WaterLiveGrid grid = strip_grid();
+    grid.manning_n = n;
+    const std::vector<f32> depths(k_cells * k_cells, depth);
+    std::vector<u8> picture;
+    std::vector<u8> taken_out;
+    std::string path;
+    draw_strip(device, strip, materials, grid, depths, beds, sun_ref, sun, picture, taken_out, path,
+               flume);
+    return picture;
+  };
+  const std::vector<u8> stream =
+      drawn(k_flume_depth, k_flume_tranquil_n, k_flume_sun, k_flume_unset);
+  const std::vector<u8> film = drawn(k_lobe_film, k_lobe_slow_n, k_lobe_sun, k_flume_unset);
+  REQUIRE(stream.size() == u64{k_frame} * k_frame * 4);
+  REQUIRE(film.size() == stream.size());
+  const bool stream_off = drawn(k_flume_depth, k_flume_tranquil_n, k_flume_sun, 0u) == stream;
+  const bool stream_on = drawn(k_flume_depth, k_flume_tranquil_n, k_flume_sun, 1u) == stream;
+  const bool film_off = drawn(k_lobe_film, k_lobe_slow_n, k_lobe_sun, 0u) == film;
+  const bool film_on = drawn(k_lobe_film, k_lobe_slow_n, k_lobe_sun, 1u) == film;
+  CHECK(stream_off);
+  CHECK_FALSE(stream_on);
+  CHECK(film_off);
+  CHECK(film_on);
   device.destroy();
 }
 

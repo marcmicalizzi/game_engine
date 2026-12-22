@@ -1912,11 +1912,67 @@ float water_live_slope_rms(float froude) {
   return lerp(k_live_calm_slope, k_live_broken_slope,
               saturate((froude - k_live_calm_froude) / (k_live_broken_froude - k_live_calm_froude)));
 }
+// **The same slope from a flume's runs** (W365, 2026-12-22, `renderer.water.live_flume_slope`, off;
+// water.md, "The lobe by a flume's runs"; docs/experiments/live-water-surface-grounding.md,
+// "How steep a flowing surface is: a flume's runs"). False unless a pipeline sets it, so off is
+// R273's policy above and none of what follows.
+[vk::constant_id(365)] const bool k_water_live_flume = false;  // gfx::k_spec_water_live_flume
+// **Derived from the source, never measured as a slope**: 0.048 is the mean over twelve runs of the
+// surface's height (its standard deviation) times its stationary wave's wavenumber, 0.045, times
+// what the shorter waves add (1.03 to 1.09, by the companion paper's fitted spectrum). By run it is
+// 0.031 to 0.088, with no trend in the Froude number. Dolcetti, Horoshenkov, Krynkin and Tait 2016,
+// Phys. Fluids 28, 105105, CC BY 4.0, Table II: surface Froude numbers 0.41 to 0.68, depths 40 to
+// 101 mm, one bed. Their speed is the **surface's**; the state gives the depth's mean.
+static const float k_live_flume_slope = 0.048;
+// The surface over the mean: the baked channel's 7/6 (`k_channel_surface_factor`, the 1/6 power law
+// that goes with Manning's). The flume's own profiles, exponents 1/3.5 to 1/2.8, say 1.29 to 1.36.
+static const float k_live_surface_factor = 7.0 / 6.0;
+// The slowest speed a gravity-capillary wave has, 0.23 m/s: no wave stands on a slower surface (the
+// same paper). Under it the pattern is the turbulence's, carried: 0.007 at the one run that slow,
+// 0.19 m/s (its height is measured; that its pattern is a depth long is this engine's assumption).
+static const float k_live_wave_speed = 0.23;
+static const float k_live_carried_speed = 0.19;
+static const float k_live_carried_slope = 0.007;
+// **From here on the engine's own choices, of no source**: how each value joins the next. By speed
+// the waves come in from 0.23 m/s to 0.30, the slowest run that had them; by the surface's Froude
+// number from 0.30, the run that had none, to 0.41, the lowest that had them; the carried slope
+// goes as the speed's square and is held from 0.23 m/s; 0.048 is held from 0.68 to where the mean's
+// Froude number is 1, and from there rises to R273's 0.25 at 2, held past it, the judgement call it
+// was; and water shallower than the flume's 4 cm goes back to R273's policy, whole at 2 cm.
+static const float k_live_wave_whole_speed = 0.30;
+static const float k_live_wave_froude = 0.30;
+static const float k_live_wave_whole_froude = 0.41;
+static const float k_live_film_policy_m = 0.02;
+static const float k_live_flume_policy_m = 0.04;
+// The rms slope by the depth's mean speed and the depth: 0 at rest and on a dry sample, continuous
+// in both, and never falling as the flow quickens.
+float water_live_flume_rms(float speed, float depth) {
+  if (!(speed > 0.0) || !(depth > 0.0)) return 0.0;
+  const float froude = speed / sqrt(9.81 * depth);
+  const float surface = k_live_surface_factor * speed;
+  const float slow = min(surface, k_live_wave_speed) / k_live_carried_speed;
+  const float carried = k_live_carried_slope * slow * slow;
+  const float stands =
+      saturate((surface - k_live_wave_speed) / (k_live_wave_whole_speed - k_live_wave_speed)) *
+      saturate((k_live_surface_factor * froude - k_live_wave_froude) /
+               (k_live_wave_whole_froude - k_live_wave_froude));
+  const float tranquil = lerp(carried, k_live_flume_slope, stands);
+  const float flume =
+      lerp(tranquil, k_live_broken_slope,
+           saturate((froude - k_live_calm_froude) / (k_live_broken_froude - k_live_calm_froude)));
+  return lerp(water_live_slope_rms(froude), flume,
+              saturate((depth - k_live_film_policy_m) /
+                       (k_live_flume_policy_m - k_live_film_policy_m)));
+}
 // The flow's slope variance (sigma^2) at a sample of depth `depth` and level slope `slope`: 0 at
 // rest, on a dry sample and where the grid names no Manning's n.
 float water_live_dropped(WaterLiveRecord g, float depth, float2 slope) {
   if (!(g.manning_n > 0.0) || !(depth > 0.0)) return 0.0;
   const float speed = sqrt(length(slope)) * pow(depth, 2.0 / 3.0) / g.manning_n;
+  if (k_water_live_flume) {
+    const float rms = water_live_flume_rms(speed, depth);
+    return rms * rms;
+  }
   const float sigma = water_live_slope_rms(speed / sqrt(9.81 * depth));
   return sigma * sigma;
 }

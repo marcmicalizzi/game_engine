@@ -15,6 +15,7 @@
 #include <domain/gfx/dispatch.h>
 #include <domain/gfx/gi_cache.h>
 #include <domain/gfx/pipeline_batch.h>
+#include <domain/gfx/resolve_classes.h>
 #include <domain/gfx/visibility_resolve.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
@@ -26,6 +27,7 @@
 #include <systems/renderer/scene_pipeline_list.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/settings.h>
+#include <systems/renderer/water_live_slope.h>
 
 #include <doctest/doctest.h>
 
@@ -218,6 +220,65 @@ TEST_CASE("renderer: a sward vertex's neutral word is the container's default re
   static_assert(sizeof(word) == sizeof(neutral));
   std::memcpy(&word, &neutral, sizeof(word));
   CHECK(word == gfx::k_sward_shade_neutral);
+}
+
+// W365 (`renderer.water.live_flume_slope`; water.md, "The lobe by a flume's runs"): off, its
+// default, no pipeline's word carries its constant; on, the water modules' pipelines of a scene
+// with a live body carry it, one entry more than off, and no other pipeline does.
+TEST_CASE("renderer: a live body's lobe by a flume's runs keys its water pipelines alone") {
+  struct Held {
+    tunables::Tunable* tunable = tunables::find("renderer.water.live_flume_slope");
+    std::string previous;
+    Held() {
+      REQUIRE(tunable != nullptr);
+      tunable->append_value(previous);
+    }
+    ~Held() {
+      if (tunable != nullptr) (void)tunable->set_from_text(previous);
+    }
+    Held(const Held&) = delete;
+    Held& operator=(const Held&) = delete;
+  } held;
+  const auto word = [](const gfx::Specialization& spec) {
+    for (u32 i = 0; i < spec.count; ++i)
+      if (spec.ids[i] == gfx::k_spec_water_live_flume) return spec.values[i];
+    return ~0u;
+  };
+  REQUIRE(gfx::k_resolve_class_water_mask != 0u);
+  CHECK_FALSE(water_live_flume_tunable());  // the default
+  const u32 live = gfx::k_resolve_diagnose_water_live;
+  ScenePipelineFacts wet;
+  wet.water = true;
+  for (const bool shadows : {true, false}) {
+    CAPTURE(shadows);
+    REQUIRE(held.tunable->set_from_text("false"));
+    const ResolvePipelineChoice off = resolve_pipeline_choice(wet, shadows, live);
+    CHECK(word(off.specialization) == ~0u);
+    REQUIRE(held.tunable->set_from_text("true"));
+    const ResolvePipelineChoice on = resolve_pipeline_choice(wet, shadows, live);
+    CHECK(word(on.specialization) == 1u);
+    CHECK(on.specialization.count == off.specialization.count + 1u);
+    CHECK(std::string(on.module) == std::string(off.module));
+    // Water with no live body, and no water.
+    CHECK(word(resolve_pipeline_choice(wet, shadows, 0).specialization) == ~0u);
+    CHECK(word(resolve_pipeline_choice(ScenePipelineFacts{}, shadows, live).specialization) == ~0u);
+  }
+  // The class fold's rule (its own call is read, not run): the water classes, on.
+  for (u32 c = 0; c < gfx::k_resolve_classes; ++c) {
+    CAPTURE(c);
+    const bool water_class = (gfx::k_resolve_class_water_mask & (1u << c)) != 0u;
+    gfx::Specialization on;
+    water_live_flume_specialize_class(on, live, c);
+    CHECK(word(on) == (water_class ? 1u : ~0u));
+    gfx::Specialization still;
+    water_live_flume_specialize_class(still, 0u, c);
+    CHECK(still.count == 0u);
+    REQUIRE(held.tunable->set_from_text("false"));
+    gfx::Specialization off;
+    water_live_flume_specialize_class(off, live, c);
+    CHECK(off.count == 0u);
+    REQUIRE(held.tunable->set_from_text("true"));
+  }
 }
 
 TEST_CASE("renderer: a load creates its pipeline list, and none after the first frame") {
