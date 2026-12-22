@@ -777,7 +777,7 @@ void gi_sample_main(uint3 id : SV_DispatchThreadID) {
       bool kept = false;
       uint rays = 0u;
       // R431: with the term out these threads run empty and the dispatch, the windows' threads and
-      // the young half's budget are what they were; the program loses its third copy of the bounce.
+      // the young half's budget are what they were; the program loses one call of the bounce.
       if (!gi_term_out(k_gi_out_shell) && t - shell_base < params->gi_shell_rays) {
         rays = gi_shell_sample(params, t - shell_base, hit, near, kept);
       }

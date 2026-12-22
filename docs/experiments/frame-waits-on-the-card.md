@@ -900,12 +900,12 @@ Bits 1 to 8 act on a hit's shading, so they do nothing under `renderer.gi.mode=s
 
 **How it can mislead, and what is done about each.**
 
-- **The driver removes what nothing uses.** With the shading out, a constant for every ray would let it drop the ray, and a constant by hit or miss would let it stop at any hit. So the constant depends on the hit's distance as well: 1, ½ or ¼ of the harmonics, the last within a metre. The case `gi cache: with a term out the bounce's rays still find what is over them` holds it, by drawing one view with and without a roof the camera cannot see, after dark, when nothing but the cache's rays can tell the two apart. **The record's `rays` cannot hold it**: that word counts the threads that meant to trace, not the queries the card ran, and it would read the same with the ray gone.
+- **The driver removes what nothing uses.** With the shading out, a constant for every ray would let it drop the ray, and a constant by hit or miss would let it stop at any hit. So the constant depends on the hit's distance as well: 1, ½ or ¼ of the harmonics, the last within a metre. The case `gi cache: with a term out the bounce's rays still find what is over them` holds that the ray is still traced, by drawing one view with and without a roof the camera cannot see, after dark, when nothing but the cache's rays can tell the two apart. That it is traced to the nearest surface rests on the constant's form, not on a case. **The record's `rays` cannot hold it**: that word counts the threads that meant to trace, not the queries the card ran, and it would read the same with the ray gone.
 - **A changed bounce changes the next frame.** A cell's key does not depend on its light, so at one pose the same cells are asked for in every rung. What can move is what learns from the light: the memory lets go by it (`renderer.gi.memory`) and the guide draws its directions by it (`renderer.gi.guide`), and a guided direction under the surface counts as a ray though none is traced. So every rung states `rays`, `dropped` and `cells` from the record's `gi` (R327), and the milliseconds are compared **per million rays**. Bit 16 takes up to two rays a direction out of the count, so it can be read no other way.
 - **`rays` leaves out the sun's rays at the hits**, before and after. Bit 4's milliseconds per counted ray therefore hold a second ray's worth of traversal, not only a term's bytes.
 - **The resolve reads the changed cells.** Its time may move with the picture. The figure is the pass's own zone, never the frame.
 - **The pass runs at two levels** (§12). Each rung states the share of its frames at each, and is compared with the flights at 0 at the same level.
-- **A term out takes its work with its bytes.** So one pair takes bytes and no work: bit 16 with `renderer.gi.shell_rays=0` against 0 with `renderer.gi.shell_rays=0`. Neither traces round the eye, the counts are the same, and only the first has lost the code for it, one of the three places the bounce is compiled in if the driver inlines it. If size is what holds the card, this pair shows it; if this pair shows nothing, no other rung may be quoted as showing it.
+- **A term out takes its work with its bytes**, so no rung alone says which of the two was paid for. One pair holds the work still: bit 16 against 0, both with `renderer.gi.shell_rays=0`. Neither traces round the eye and the counts are the same, but the second is compiled with the code for it, a call of the bounce among it, which no thread enters. So the pair prices code that is **compiled and never run**: the registers and the local memory a warp is given for the whole program, and where the driver lays the rest. It does not price the fetching of instructions, since neither side fetches that code. No difference therefore says only that unused code is free; the bytes a thread does run are read from the instruction requests beside the milliseconds, in a capture of words 0 and 1.
 
 **The programs** (one load a rung, `ENGINE_PIPELINE_STATISTICS=1`; owed). Word 0 must equal the binary before the change, by every figure the driver gives; a row that differs there has made the default path pay.
 
@@ -937,10 +937,11 @@ Bits 1 to 8 act on a hit's shading, so they do nothing under `renderer.gi.mode=s
 
 | read | then |
 |---|---|
-| bit 1 takes half or more of the time per ray | a row that keeps the ray here and shades its hits in a pass of their own |
+| bit 1 takes half or more of the time per ray | a row that keeps the ray here and shades its hits in a pass of their own, with this figure as the ceiling of what it can return: the rung drops the shading's work, the sun's ray included, and a division only moves it |
 | most of that is bit 2's | divide by what was hit, the layered ground apart from the meshes, as R380 divides the water |
 | most of it is bit 8's | the read's own rows come first; they pay here as they do in the resolve |
 | bit 1 takes little | the pass waits on its rays; dividing it is closed, and this page says so |
 | the time falls and the instruction requests do not (a capture of words 0 and 1) | the program's size is not the cause, and the ladder's page is told |
+| the pair with no shell rays differs | code that never runs is paid for; the programs' table says whether in registers. If it does not differ, unused code is free, and nothing is said of the code that runs |
 
 **What makes it a failure**: every rung inside the spread of the two flights at 0. Then the pass is not divided on this evidence, and the table is kept as the reason.

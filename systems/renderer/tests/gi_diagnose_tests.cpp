@@ -75,8 +75,8 @@ std::vector<std::string> read_lines(const std::string& path) {
 
 }  // namespace
 
-// Seen to fail if the word is left out of `scene_gi_sample_specialization`, is given to the fold or
-// to a resolve, or is given as a 0.
+// Fails if the word is left out of `scene_gi_sample_specialization`, is given to the fold or to a
+// resolve, or is given as a 0.
 TEST_CASE("gi diagnose: the word reaches the bounce's sample pipeline and no other") {
   struct Restore {
     ~Restore() {

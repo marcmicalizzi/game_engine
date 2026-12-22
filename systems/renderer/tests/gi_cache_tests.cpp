@@ -1451,8 +1451,9 @@ TEST_CASE("gi cache: every place of the motion pass draws the same bytes, frame 
 // and not queries. A roof can: over the field, out of the frame, twelve hours on, when the sun is
 // down and the harmonics know no geometry, so the cache's rays are the only thing in the frame
 // that can tell the field under it from the field without it. With the mode off the two pictures
-// are the floor. Seen red, once, by giving gi_update.slang's `k_gi_out_escaped`, `k_gi_out_hit` and
-// `k_gi_out_near` one value: word 1's two pictures are then one.
+// are the floor. To see it red, give gi_update.slang's `k_gi_out_escaped`, `k_gi_out_hit` and
+// `k_gi_out_near` one value: word 1's two pictures should then be one. (Not that the ray goes to
+// the nearest surface: a hit against a miss alone moves the picture.)
 TEST_CASE("gi cache: with a term out the bounce's rays still find what is over them") {
   Gpu gpu;
   if (!gpu.ok) {
