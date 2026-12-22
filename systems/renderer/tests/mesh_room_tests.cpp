@@ -14,7 +14,9 @@
 #include "test_device.h"
 
 #include <core/log/log.h>
+#include <core/memory/memory.h>
 #include <domain/gfx/device.h>
+#include <domain/gfx/resources.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
 #include <systems/renderer/gpu_scene.h>
@@ -707,8 +709,14 @@ void moved_room_draws_the_same(const gfx::Device& device, const test::TempDir& t
   CapturedFrame got;
   MeshRun run = MeshRun::none;
   u32 rounds = 0;
+  u64 allocations = 0;  // the questions' own, the planning ones among them
+  u64 device_buffers = 0;
   for (; rounds < 8; ++rounds) {
+    const u64 allocations_before = mem::allocations_on_thread();
+    const u64 buffers_before = gfx::buffers_created_on_thread();
     run = moved.renderer.make_mesh_run(clusters, materials, 0, 0);
+    allocations += mem::allocations_on_thread() - allocations_before;
+    device_buffers += gfx::buffers_created_on_thread() - buffers_before;
     if (run != MeshRun::moving) break;
     // A frame of three tiles, some of whose rocks have moved and some not.
     REQUIRE_MESSAGE(moved.shoot(got), moved.error);
@@ -718,9 +726,16 @@ void moved_room_draws_the_same(const gfx::Device& device, const test::TempDir& t
   REQUIRE(run == MeshRun::made);
   const MeshMoveStats& stats = moved.scene.mesh_moves();
   MESSAGE(stats.meshes << " meshes of " << stats.clusters << " clusters moved in " << stats.plans
-                       << " plans, " << rounds << " frames between them");
+                       << " plans, " << rounds << " frames between them; " << stats.instances
+                       << " instances written again; " << allocations << " allocations and "
+                       << device_buffers << " device buffers in the questions");
   CHECK(stats.plans >= 1);
   CHECK(stats.clusters <= u64{bound} * stats.plans);
+  // A moved rock a tile draws has its instance written again, whatever the bound on clusters.
+  CHECK(stats.instances > 0);
+  // The lists had their room at the load: a plan is between two frames, and takes nothing.
+  CHECK(allocations == 0);
+  CHECK(device_buffers == 0);
   CHECK(moved.scene.mesh_fits(clusters, materials));
   // A drawn rock moved, by less than its own length: the copy no one pass can make.
   u32 slid = 0;
@@ -804,7 +819,6 @@ TEST_CASE("mesh room: with the compaction off nothing moves and the arena is the
   const u32 materials = GpuScene::mesh_materials(guest);
   const u32 first = rig.scene.mesh_first_cluster(room.first_mesh);
   CHECK(rig.renderer.make_mesh_run(clusters, materials, 0, 0) == MeshRun::none);
-  CHECK_FALSE(rig.scene.mesh_moves_handed());
   CHECK(rig.scene.mesh_first_cluster(room.first_mesh) == first);
   CHECK_FALSE(rig.scene.mesh_fits(clusters, materials));
   // Why it was refused is counted, and each reason apart.

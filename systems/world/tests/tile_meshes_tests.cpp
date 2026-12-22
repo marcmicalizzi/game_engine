@@ -527,6 +527,36 @@ TEST_CASE("tile meshes: a run is made before a farther tile yields, and waited f
     CHECK(placements.meshes().stats().run_waits == 0);
     CHECK(told.violations == 0);
   }
+  // The order itself: one tile's walk, after which a nearer tile is refused while a farther one
+  // draws. With no run to be made the farther tile yields, which is what shows there was one to
+  // give up; with one made it keeps what it draws. A run asked for after the yield fails here.
+  for (const bool makes : {false, true}) {
+    CAPTURE(makes);
+    Fragmented told;
+    told.most = 3;
+    PlacementTiles placements;
+    REQUIRE_MESSAGE(placements.create(scene, config, &error), error);
+    placements.set_meshes(room(32, 1u << 20, 0), told.sink_that_moves());
+    placements.set_run_sink(&Recorder::runs, &told);
+    World world(ring(1.5f));
+    add_scene_consumers(world, nullptr, &placements);
+    step(world, placements, at(0, 0), 0);
+    REQUIRE(told.held.size() == 3);
+    REQUIRE(placements.stats().mesh_yielded == 0);
+    const u32 asked = told.asks;
+    if (makes) told.answer = renderer::MeshRun::made;
+    step(world, placements, at(1, 0), 1);
+    if (makes) {
+      CHECK(placements.stats().mesh_yielded == 0);
+      CHECK(placements.stats().mesh_starved == 0);
+      CHECK(placements.meshes().stats().runs_made == 1);
+      CHECK(told.asks == asked + 1);
+    } else {
+      CHECK(placements.stats().mesh_yielded > 0);
+      CHECK(placements.meshes().stats().runs_made == 0);
+    }
+    CHECK(told.violations == 0);
+  }
 }
 
 // W51-5 (world.md, "A withheld mesh is let go and built again"): standing where the room is full,
