@@ -626,7 +626,8 @@ TEST_CASE("material resolve: shading matches a CPU reference over roughness and 
 // transmitting. A pixel of it is the mean of brdf_reference.h's BSDF over the blades, summed blade
 // by blade (sward_card_reference.h), within 2 of 255. The same pipeline over neutral records and
 // the pipeline made without the constant draw the same bytes: a pixel that is no card's is
-// today's. The mesh has no UVs, so the normal map is named and never sampled.
+// today's. A blade of an age of 0 draws the same bytes with the shade's constant and without it
+// (G312). The mesh has no UVs, so the normal map is named and never sampled.
 TEST_CASE("material resolve: a sward card takes the mean of its blades") {
   namespace card_ref = engine::gfx::sward_card_reference;
   namespace shade_ref = engine::gfx::sward_shade_reference;
@@ -645,11 +646,14 @@ TEST_CASE("material resolve: a sward card takes the mean of its blades") {
 
   // Two materials by two suns, drawn three ways: the law over a card's records, the law over
   // neutral ones, and no law over a card's records. Then G312's three: a card with straw under each
-  // sun, and a dead blade lit from behind.
+  // sun, and a dead blade lit from behind. Then a live blade lit from behind twice, with the
+  // shade's constant and without it.
   constexpr u32 k_looks = 4;
   constexpr u32 k_straw = 3 * k_looks;
   constexpr u32 k_straw_draws = 3;
-  constexpr u32 k_draws = k_straw + k_straw_draws;
+  constexpr u32 k_live = k_straw + k_straw_draws;
+  constexpr u32 k_live_draws = 2;
+  constexpr u32 k_draws = k_live + k_live_draws;
   constexpr gfx::BufferUsage k_storage = gfx::BufferUsage::Storage;
   gfx::ResolveMaterial material_table[2];
   for (gfx::ResolveMaterial& m : material_table) {
@@ -796,6 +800,12 @@ TEST_CASE("material resolve: a sward card takes the mean of its blades") {
     block.sun = Vec4{i < 2u ? suns[i] : k_sun_below, sun_intensity};
     block.sward_shade = shade.address + (i < 2u ? 8u : 12u) * sizeof(u32);
   }
+  for (u32 i = 0; i < k_live_draws; ++i) {
+    gfx::ResolveParams& block = blocks[k_live + i];
+    block.cluster_materials = cluster_materials.address + sizeof(u32);
+    block.sun = Vec4{k_sun_below, sun_intensity};
+    block.sward_shade = shade.address + 4u * sizeof(u32);  // neutral: an age of 0
+  }
 
   gfx::RenderGraph graph(device);
   const gfx::RgBuffer rg_vis = graph.import_buffer("vis", vis);
@@ -831,7 +841,8 @@ TEST_CASE("material resolve: a sward card takes the mean of its blades") {
           cb.bind_pipeline(gfx::BindPoint::Graphics, i < 2 * k_looks    ? law_pipeline
                                                      : i < k_straw      ? plain_pipeline
                                                      : i < k_straw + 2u ? straw_card_pipeline
-                                                                        : straw_blade_pipeline);
+                                                     : i <= k_live      ? straw_blade_pipeline
+                                                                        : plain_pipeline);
           bindless.bind(cb, gfx::BindPoint::Graphics);
           cb.push_constants(bindless.pipeline_layout(), gfx::ShaderStage::All, 0, sizeof(u64),
                             &block_address[i]);
@@ -995,6 +1006,35 @@ TEST_CASE("material resolve: a sward card takes the mean of its blades") {
   }
   MESSAGE("a sward's straw, a card of it and a dead blade lit from behind: worst " << straw_worst
                                                                                    << " of 255");
+  // A blade that is not dead, lit through: its share is multiplied by exactly 1, so the pipeline
+  // with the shade's constant draws the bytes of the one without it, light through the blade and
+  // all. That there is such light in the pixel is the reference's to say: the same blade letting
+  // none through is darker by more than the tolerance above.
+  const u8* shaded = color + image_bytes * k_live;
+  const u8* unshaded = color + image_bytes * (k_live + 1u);
+  u32 live_moved = 0, live_most = 0;
+  for (u64 b = 0; b < image_bytes; ++b) {
+    const u32 was = unshaded[b], is = shaded[b];
+    const u32 apart = was > is ? was - is : is - was;
+    live_moved += apart != 0u ? 1u : 0u;
+    live_most = std::max(live_most, apart);
+  }
+  CHECK_MESSAGE(live_moved == 0u, "a live blade under the shade: " << live_moved << " bytes of "
+                                                                   << image_bytes
+                                                                   << " moved, the largest by "
+                                                                   << live_most);
+  for (const u32(&at)[2] : samples) {
+    ref::Surface s = surface_at(at, material_table[1]);
+    const auto lit = [&] {
+      return ref::shade(s, ref::dvec3(k_sun_below), static_cast<double>(sun_intensity),
+                        ref::dvec3(sky), ref::dvec3(base.ground), &near_light, 1, ref::Dvec3{});
+    };
+    const int through = ref::display(lit().y);
+    s.transmit = 0.0;
+    CHECK(through > int{ref::display(lit().y)} + 2);
+    const u8* got = unshaded + (std::size_t{at[1]} * k_size + at[0]) * 4;
+    CHECK(std::abs(int{got[1]} - through) <= 2);
+  }
 
   graph.reset();
   gfx::destroy_pipeline(device, straw_card_pipeline);

@@ -40,7 +40,8 @@ inline constexpr Vec3 k_sward_dead_leaf{0.249186603f, 0.210251196f, 0.132380383f
 // against 0.05 of 0.11 in the visible (the same table, the same reading of its stem), 0.39 and
 // 0.45. A blade's material states its own share, 0.8 (`geometry::k_grass_blade_transmission`), so
 // what is taken from the table is the ratio of the two, (0.12 / 0.31) / (0.05 / 0.11), and a dead
-// leaf's share is that many times its material's.
+// leaf's share is that many times its material's. SOURCE-OWED: the table's own origin, Asner and
+// others 1998, has not been read for a dead leaf's transmittance.
 inline constexpr f32 k_sward_dead_transmit = 0.851612903f;
 
 // The share of the fade's end the occlusion is whole up to (chosen; the page says why).

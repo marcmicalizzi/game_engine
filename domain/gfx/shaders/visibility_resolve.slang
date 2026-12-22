@@ -2636,8 +2636,10 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   float3 card_share =
       card_law && foliage ? brdf_foliage_share(albedo, material_foliage_transmit(material))
                           : float3(0.0);
-  // G312: its dead leaves' part of what it reflects goes through them at a dead leaf's share.
-  if (k_sward_shade_fade != 0u) card_share *= sward_shade_transmit_mean(albedo, vertex_age);
+  // G312: its dead leaves' part of what it reflects goes through them at a dead leaf's share. Under
+  // the card's own condition: any other pixel's share is zero, and would pay the divides for it.
+  if (k_sward_shade_fade != 0u && card_law && foliage)
+    card_share *= sward_shade_transmit_mean(albedo, vertex_age);
 
   // Shadows are `shadow_visibility`'s: a ray leaves the surface offset along the geometric normal
   // by `ray_offset` (so that the quantized position the resolve reconstructs cannot start it

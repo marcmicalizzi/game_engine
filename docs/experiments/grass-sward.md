@@ -1942,7 +1942,8 @@ a fair sample over a patch. And not the ground, whose standing dead is its form'
 
 **What a dead leaf transmits.** A dead blade sends less of what it reflects through itself, 0.12
 of 0.31 against a live one's 0.05 of 0.11 in the visible (CLM 5.0's table 2.3.1, its grass stem read
-as a dead leaf, as Majasalmi and Bright 2019 read it): 0.39 and 0.45. The sward's own blade
+as a dead leaf, as Majasalmi and Bright 2019 read it): 0.39 and 0.45. `SOURCE-OWED`: the table's own
+origin, Asner and others 1998, has not been read for it. The sward's own blade
 states 0.8 (G237), so what is taken is the ratio of the two, 0.852, and not either value. Under
 the same switch a dead blade now transmits 0.852 of its material's share, and a card the mean of what
 its blades do, light for light: of what the card reflects, its dead blades hold more than their share
@@ -1953,7 +1954,8 @@ shaded as one leaf there). It is seen only with `renderer.sward.transmission` on
 
 **What moves.** The cards' ages in section 41 of every sward whose straw share is not 0 (0.1 by
 default), and nothing else in a container; no size changes. The cook's version steps with it, so
-every sward is cooked again. With the shade off no picture moves: the records are not kept.
+every sward is cooked again. With the shade off no picture moves: with the card's law off too the
+records are not kept, and under the law alone they are, but an age is read only under the shade.
 
 **The measure**, owed: `sward_steps_tests.cpp`, "a patch's straw does not open the step to its
 cards": the step H2 of one patch with no straw and with a quarter dead, both switches on, and of the
@@ -1971,4 +1973,5 @@ By hand the last column is about −4.7 and the one before it under 0.2. With no
 holds the card's transmitted light to its blades'. `shading_tests.cpp` holds two drawn pixels to 2 of
 255 of the same sums: a card a quarter dead, and a dead blade lit from behind. That tolerance would
 not tell the card's factor by channel from the area's alone (1 of 255 at a quarter dead); the case
-with no device does.
+with no device does. A live blade lit from behind is held to the same bytes with the shade and
+without it.

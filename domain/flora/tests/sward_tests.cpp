@@ -33,8 +33,8 @@ constexpr double k_seam_step = 1.15;
 // is held at this share, set after the result between the two.
 constexpr double k_seam_luma_band = 0.02;
 // G312_PIN_OWED: the four pins below that hash section 41 moved with the cards' ages, and the
-// cook's version took a number for it. Each is 0 and its check fails until the value a build gives
-// is written here. The values before stand beside each check.
+// cook's version is owed a number for it. Each is 0 and its check fails until the value a build
+// gives, or the number, is written here. The values before stand beside each check.
 constexpr engine::u64 k_g312_records_least_owed = 0;  // G312_PIN_OWED
 constexpr engine::u64 k_g312_records_owed = 0;        // G312_PIN_OWED
 constexpr engine::u64 k_g312_family_least_owed = 0;   // G312_PIN_OWED
@@ -384,7 +384,7 @@ TEST_CASE("sward: eight-variant geometry and attribute family is deterministic")
 TEST_CASE("sward: a group's cards carry their leaves' mean age by leaf area") {
   // A container cooked before the cards' ages is another version's, so its key is another.
   CHECK(k_g312_version_owed != 0u);
-  CHECK(flora::k_sward_version >= k_g312_version_owed);
+  CHECK(flora::k_sward_version == k_g312_version_owed);
   for (const f32 straw : {0.0f, 0.25f, 1.0f}) {
     CAPTURE(straw);
     flora::Sward p;
@@ -409,6 +409,8 @@ TEST_CASE("sward: a group's cards carry their leaves' mean age by leaf area") {
     Vector<f64> area, aged;
     area.resize(groups, 0.0);
     aged.resize(groups, 0.0);
+    Vector<f64> leaf_area;  // of each drawn leaf, by its motion part
+    leaf_area.resize(drawn, 0.0);
     f64 all_area = 0.0, all_aged = 0.0;
     for (u32 t = 0; t < triangles; ++t) {
       const u32 group = levels.leaf_element[t];
@@ -421,6 +423,8 @@ TEST_CASE("sward: a group's cards carry their leaves' mean age by leaf area") {
       CHECK((attrs[corner[0]].age == 0 || attrs[corner[0]].age == 255));
       area[group] += one;
       aged[group] += one * age;
+      REQUIRE(motion.vertex_part[corner[0]] < drawn);
+      leaf_area[motion.vertex_part[corner[0]]] += one;
       all_area += one;
       all_aged += one * age;
     }
@@ -446,8 +450,20 @@ TEST_CASE("sward: a group's cards carry their leaves' mean age by leaf area") {
     if (straw == 0.0f) CHECK(high == 0);
     if (straw == 1.0f) CHECK(low == 255);
     if (straw == 0.25f) {
-      CHECK(std::abs(share - 0.25) < 0.1);  // 128 drawn leaves: 2.6 standard deviations
-      CHECK(low < high);                    // a group's own, not the patch's
+      // Each leaf dies by a draw of its own that its area has no part in, so the share by area is a
+      // weighted mean of independent zeros and ones, and Hoeffding's inequality bounds how far from
+      // the recipe's it can fall: 2 exp(-2 t^2 / sum w^2), w a leaf's share of the area. `apart` is
+      // the t at which that is one in a million, whatever the leaves' areas are; it has to stay
+      // short of the half that would let a share of three quarters through.
+      f64 squares = 0.0;
+      for (const f64 one : leaf_area)
+        squares += (one / all_area) * (one / all_area);
+      const f64 apart = std::sqrt(0.5 * std::log(2e6) * squares);
+      MESSAGE("a quarter dead: " << drawn << " drawn leaves, their share within " << apart
+                                 << " of it but for one seed in a million");
+      CHECK(apart < 0.5);
+      CHECK(std::abs(share - 0.25) < apart);
+      CHECK(low < high);  // a group's own, not the patch's
     }
   }
 }
