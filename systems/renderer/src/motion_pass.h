@@ -15,6 +15,7 @@
 // second write) and `record` (the pass's dispatches).
 
 #include <domain/gfx/motion.h>
+#include <domain/gfx/render_graph.h>
 #include <systems/renderer/scene_renderer.h>
 
 #include <span>
@@ -25,6 +26,24 @@ namespace engine::renderer {
 // The most instances the moved table holds. An instance moved past it is not followed: its motion
 // is the camera's, as a rigid instance's that never moved is, and the renderer says so once.
 inline constexpr u32 k_motion_moved_capacity = 4096;
+
+// **A buffer the frame before read is imported naming that read** (R421; renderer.md, "The frames
+// in flight share the chain"). With the inputs on, the visibility buffer a frame draws into is the
+// one the frame before read as last frame's (the accumulation and the reconstruction at the
+// compute stage, and the frame before that one's resolve at the fragment stage, which at three
+// frames in flight may not be done), and the motion buffer and its depths likewise. The graph puts
+// no barrier before a first write behind an import that names no last use, and the queue orders
+// nothing between two submissions, so the first write of each (the "reset" pass's fill or the
+// "trace" pass for the visibility buffer, the "motion" pass for the other two) was ordered behind
+// those reads only by whichever barriers of the frame happened to chain. `named` false is the
+// import as it was, for a renderer without the inputs, whose frame is not changed by this.
+inline gfx::RgBuffer import_kept(gfx::RenderGraph& graph, const char* name,
+                                 const gfx::BufferResource& buffer, bool named) {
+  if (!named) return graph.import_buffer(name, buffer);
+  return graph.import_buffer(
+      name, buffer, gfx::PipelineStage::ComputeShader | gfx::PipelineStage::FragmentShader,
+      gfx::MemoryAccess::MemoryRead);
+}
 
 class MotionPass {
  public:
@@ -75,11 +94,17 @@ class MotionPass {
   // Before the scene writes `indices`' new placements: each one's transform as it stands, for the
   // instances not yet in the table. False once, when the table is full.
   bool note_moves(const GpuScene& scene, std::span<const u32> indices);
-  void prepare(const Frame& frame, const ViewSet& views, const GpuScene& scene);
+  // `places` is the renderer's (frame_places.h): the place this recording's tables were written
+  // in, and whether last frame's may be read.
+  void prepare(const Frame& frame, const ViewSet& views, const GpuScene& scene,
+               const FramePlaces& places);
   // The pool pass's block for its second write: `current` with last frame's inputs and the second
-  // pool. With no last frame to read (the first frame, one frame in flight, a table change) the
-  // inputs are this frame's, and a deformed vertex's motion is its instance's and the camera's.
+  // pool. With no last frame to read (the first frame, as many frames in flight as places, a table
+  // change, a recording before this one that was never submitted) the inputs are this frame's, and
+  // a deformed vertex's motion is its instance's and the camera's.
   gfx::DeformParams previous(const gfx::DeformParams& current) const noexcept;
+  // Whether the last prepared recording's second write is given last frame's deform table.
+  bool reads_last_inputs() const noexcept { return prev_inputs_; }
   void record(gfx::CommandList cb, const gfx::ComputePipeline& pipeline, gfx::GpuTimer& timer,
               u32 slot) const;
 
@@ -155,7 +180,7 @@ class MotionPass {
  private:
   struct Last {
     bool valid = false;
-    u32 slot = 0;
+    FramePlace place;  // the place its tables and poses were written in
     WorldPos eye{};
     gfx::FrameEye gpu_eye;
     Mat4 view_proj[k_max_views];  // un-offset
@@ -182,8 +207,7 @@ class MotionPass {
   u64 prev_deform_table_ = 0;
   f32 prev_deform_time_ = 0.0f;
   u64 prev_flora_ = 0;
-  bool prev_inputs_ = false;
-  bool prev_poses_ = false;  // and the part poses' region (T383)
+  bool prev_inputs_ = false;  // last frame's table and part poses may be read (frame_places.h)
   u32 view_count_ = 0;
   u32 view_width_[k_max_views] = {};
   u32 view_height_[k_max_views] = {};

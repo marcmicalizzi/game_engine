@@ -814,7 +814,7 @@ struct Stats {
 // flecs, so what crosses the boundary is data and not a system. The caller ticks its world at its
 // own fixed step, takes `AnimationSystem::joint_matrices()` — one contiguous span of every
 // animated instance's bone matrices — and says where each scene instance's run is. The renderer
-// copies the span into this frame slot's region of the joint buffer with one memcpy and points
+// copies the span into the frame's place's region of the joint buffer with one memcpy and points
 // each skinned instance's `gfx::DeformDesc::joints` at its run.
 //
 // An instance whose `InstanceJoints::count` is zero, or that the array does not reach, **draws
@@ -1327,6 +1327,14 @@ class SceneRenderer {
   void remove_frame_step(FrameStepFn fn, void* user) noexcept;
   u32 frame_step_count() const noexcept { return frame_step_count_; }
   u32 frames_in_flight() const noexcept { return desc_.frames_in_flight; }
+  // **The frame's place** (frame_places.h; renderer.md, "The frame's place"; R419): which region
+  // of the scene's place-keyed tables the next recording writes, stepped for every recording the
+  // queue accepted. A host's frame step is handed it (`FrameStepContext::place`); a case reads it.
+  const FramePlaces& frame_places() const noexcept { return places_; }
+  // Whether the last recorded frame's second pool write was given last frame's table and poses
+  // (false without the inputs, at three frames in flight, on a first frame, after a table change
+  // or a recording that was not submitted): what a case of the guard asks.
+  bool motion_reads_last_inputs() const noexcept;
   void remove_overlay_texture(u32 texture) noexcept {
     frames_.wait_idle();
     overlay_.remove_texture(texture);
@@ -1962,7 +1970,8 @@ class SceneRenderer {
   // Frames recorded since create, never reset: the occlusion flags' ping-pong parity, which has
   // to alternate every frame whatever frame number the caller passes and whatever reset_stats did.
   u64 recorded_ = 0;
-  u64 collected_ = 0;  // the timeline value whose statistics were last folded in
+  FramePlaces places_;  // the frame's place (frame_places.h): committed in `submit_recorded`
+  u64 collected_ = 0;   // the timeline value whose statistics were last folded in
   bool flags_dirty_ = true;
   // The last frame recorded built the occlusion term's Hi-Z (R118), so this one may read it.
   bool hiz_lod_built_ = false;

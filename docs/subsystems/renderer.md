@@ -166,7 +166,7 @@ A mesh with morph channels ([geometry](geometry.md)) is **deformed whatever the 
 
 **The stream, once per scene.** `GpuScene::create_morph` uploads the six arrays `merge_cluster_meshes` concatenated — the channel records, the per-cluster slice directory, the slices, the delta indices, and the two delta streams — and one `gfx::MorphParams` block naming them. They are the *scene's*: the slices are keyed by the global cluster index and the channels by the global channel index, so one block serves every mesh and every view of a frame, the way `StreamParams` serves the page table.
 
-**The weights, on the same contract the joint matrices travel on.** Each deformed instance has `2 x channel_count` floats: the **static** half and the **pose** half. The static half is the scene's — `RenderSettings::morph_static_weights`, written at create and again through `GpuScene::set_static_weights`, which marks the caches dirty — and the pose half is the frame's, `FrameDesc::morph_weights`, one plain span the caller samples from a clip's weight tracks (`anim::Clip::sample(time, pose, weights)`) and the renderer copies into this slot's region. A morphed scene therefore always has the **per-frame** copy of the deform table that skinning already forced, because each record has to point at this slot's weights.
+**The weights, on the same contract the joint matrices travel on.** Each deformed instance has `2 x channel_count` floats: the **static** half and the **pose** half. The static half is the scene's — `RenderSettings::morph_static_weights`, written at create and again through `GpuScene::set_static_weights`, which marks the caches dirty — and the pose half is the frame's, `FrameDesc::morph_weights`, one plain span the caller samples from a clip's weight tracks (`anim::Clip::sample(time, pose, weights)`) and the renderer copies into the region of this frame's place ([the frame's place](#the-frames-place)). A morphed scene therefore always has the **per-frame** copy of the deform table that skinning already forced, because each record has to point at this place's weights.
 
 **The caches, budgeted.** `RenderSettings::static_shape_kib` (4 MiB by default, 16 bytes a mesh vertex) is handed out in instance order; an instance that gets none runs its static stage every frame over the cut, which is the same picture for more work. When the weights change, the frame dispatches `deform_cache_main` once per cached instance — over the whole mesh, not the cut — and the next frames read the cache. The summary reports `morph_channels`, `morph_static_cache_bytes` and `morph_cached_instances`, so "did this character get a cache?" is a number rather than a guess.
 
@@ -187,7 +187,7 @@ That is the whole interface, and it is spans rather than a system because **the 
 
 **An instance with no matrices this frame draws its rest pose.** A `count` of zero, or an instance the array does not reach, leaves `DeformDesc::joints` at zero, and `deform_skin` then writes the rest position into the pool. That is what an instance at animation LOD3 — no pool slot — looks like from here. The alternative, marking it `k_invalid_deform` for the frame, would mean rewriting the instance table mid-frame, which is a per-instance upload to save a pool write the cut had already paid for.
 
-**The upload: one memcpy, and two deform tables.** `GpuScene` allocates a host-visible, persistently mapped joint buffer with `k_joint_slots` regions, one per frame in flight, so the host write never races a device read and needs no staging copy and no barrier; `SceneRenderer::create` refuses more frames in flight than there are regions rather than letting a character twitch one frame in ten. A frame copies the whole span into its slot's region with **one memcpy** and then walks the deform table once, rewriting the two words that change.
+**The upload: one memcpy, and two deform tables.** `GpuScene` allocates a host-visible, persistently mapped joint buffer with `k_joint_slots` regions, one per frame in flight, so the host write never races a device read and needs no staging copy and no barrier; `SceneRenderer::create` refuses more frames in flight than there are regions rather than letting a character twitch one frame in ten. A frame copies the whole span into its place's region with **one memcpy** and then walks the deform table once, rewriting the two words that change.
 
 The two words are the problem that shapes the rest. `MeshDesc::deform` is baked into an array uploaded at create, and `scene.slang`'s `load_position` reads it on every position read of every rasterizer — for `pool_offset` alone, which never changes. Only `joints` and `joint_count` change per frame, and only `deform.slang` reads them, through a push constant. So the static table stays exactly what it was (device-local, written once, what a `--deform` run without skinning still uses) and the per-frame one is a **separate** host-visible buffer with a region per slot, whose address goes into `DeformParams::deform`. A skinned scene therefore has no host write racing a device read; a rigid one has no second table at all, and no allocation, and no changed instruction.
 
@@ -766,7 +766,80 @@ Roadmap R152 (2026-11-12). **The frame's cluster structures are stored in chunks
 
 ### The frames in flight share the chain
 
-Roadmap R189 (batch 69, from the pass audit). **Every buffer of the chain — the records, the record-to-entry table, the counts, the cluster set's chunks and arrays, the bottom-level set, the top-level records and structure, the cache's tables and the one build scratch — is one set for every frame in flight, so each is imported into the frame's graph naming its last use: every stage the chain is used at (the builds, compute, the fragment stage) and every access** (`import_chain` in `SceneRenderer::record_frame`). Until then they were imported naming none, and the graph emits no barrier before a first write behind an import with no history, so frame N+1's first write of a buffer was ordered after frame N's last read of it only by whichever barriers happened to chain between them; the queue orders nothing between two submissions (`FrameContext::end_frame` waits on nothing from the frame before, and frames two slots apart overlap on the device). Most of the chain rode those barriers — a build's last read in frame N is followed by a build-to-compute barrier, which chains through frame N+1's compute-to-compute ones — but **a buffer last read at the fragment stage did not**: the resolve's shadow rays traverse the top-level structure, the bottom-level set and the cluster chunks and read the record-to-entry table, and in a traced frame no barrier between frame N's resolve and frame N+1's builds names the fragment stage in its source. That is a write-after-read hazard across frames, the class R171's fault was one level up, which no case has shown (a capture waits for its frame) and which a flight could show as shadows from a half-built structure or a lost device. The import naming the last use costs a barrier at each buffer's first use a frame (the counts are in [the audit](../experiments/pass-declarations-audit.md#r186-1-what-was-mended)) and makes frame N+1's chain wait for frame N's resolve, which it had to. **The scratch** (`GpuScene::rt_scratch`) is declared by all four builds ("clas cache", each "clas" chunk, "blas", "tlas"): every one starts its scratch at the same address, and between two chunks the only barrier had been the arrays' write-to-write one, whose destination named no read (R186 D1, gfx.md's rule for a declared build write). The other per-frame buffers a frame leaves for the next (the visibility buffer, the visible list, the deform pool, the Hi-Z) are the audit's class (c), still imported naming nothing; the graph carrying an import's last state across frames is their row.
+Roadmap R189 (batch 69, from the pass audit). **Every buffer of the chain — the records, the record-to-entry table, the counts, the cluster set's chunks and arrays, the bottom-level set, the top-level records and structure, the cache's tables and the one build scratch — is one set for every frame in flight, so each is imported into the frame's graph naming its last use: every stage the chain is used at (the builds, compute, the fragment stage) and every access** (`import_chain` in `SceneRenderer::record_frame`). Until then they were imported naming none, and the graph emits no barrier before a first write behind an import with no history, so frame N+1's first write of a buffer was ordered after frame N's last read of it only by whichever barriers happened to chain between them; the queue orders nothing between two submissions (`FrameContext::end_frame` waits on nothing from the frame before, and frames two slots apart overlap on the device). Most of the chain rode those barriers — a build's last read in frame N is followed by a build-to-compute barrier, which chains through frame N+1's compute-to-compute ones — but **a buffer last read at the fragment stage did not**: the resolve's shadow rays traverse the top-level structure, the bottom-level set and the cluster chunks and read the record-to-entry table, and in a traced frame no barrier between frame N's resolve and frame N+1's builds names the fragment stage in its source. That is a write-after-read hazard across frames, the class R171's fault was one level up, which no case has shown (a capture waits for its frame) and which a flight could show as shadows from a half-built structure or a lost device. The import naming the last use costs a barrier at each buffer's first use a frame (the counts are in [the audit](../experiments/pass-declarations-audit.md#r186-1-what-was-mended)) and makes frame N+1's chain wait for frame N's resolve, which it had to. **The scratch** (`GpuScene::rt_scratch`) is declared by all four builds ("clas cache", each "clas" chunk, "blas", "tlas"): every one starts its scratch at the same address, and between two chunks the only barrier had been the arrays' write-to-write one, whose destination named no read (R186 D1, gfx.md's rule for a declared build write). The other per-frame buffers a frame leaves for the next (the visibility buffer of a renderer without sampling over time's inputs, the visible list, the deform pool, the occlusion flags, the Hi-Z) are the audit's class (c), still imported naming nothing; the graph carrying an import's last state across frames is their row.
+
+**The buffers a frame hands the next as last frame's** (R421, 2026-12-21; decided by reading, no
+fault was shown). With sampling over time's inputs on, a frame draws into the visibility buffer
+the frame before last drew into (`MotionPass::swap_visibility`): the frame before read it as last
+frame's at the compute stage (`AccumulationPass::record` and the reconstruction's "visibility
+before"), and the frame that drew it read it in its resolve, at the fragment stage. The motion
+buffer is swapped the same way under `keep_motion` (`MotionPass::prepare`), and the points' depths
+beside it are one buffer. **What ordered a frame's first write of each behind those reads was no
+mechanism.** `RenderGraph::compute_barriers` gives a buffer's first use no barrier when its import
+names no last use (`needs = s.written || (writes && s.stage != PipelineStage::None)`), and every
+buffer barrier it does emit is a global `VkMemoryBarrier2`, so the order came from whichever other
+buffer's barrier stood in front of the write: in a frame with the traced chain, the "reset" pass's
+barrier behind the chain's counts and `rt keep`, which name every stage, so the fill stood behind
+the whole frame before; in a frame of traced primaries, the "trace" pass's barriers behind the
+cull's list; for the motion buffer, the "motion" pass's barrier behind the cull's pair-to-entry
+table, compute to compute, wherever the cull is on. **In a rasterized frame without the chain**
+(the cascades, or no shadows) "reset" is the frame's first pass and none of its fills has a
+history, so its fill of the visibility buffer stood behind nothing. So the three are imported
+naming their last use, the compute and fragment stages as a read (`import_kept` in
+`src/motion_pass.h`, called where `record_frame` imports "visibility", "motion" and "motion
+depth"), in a renderer with the inputs and in no other, whose imports are what they were. The cost
+in barriers is one in the "reset" pass of a rasterized frame without the chain, one entry more in
+the barrier "trace" already had and two more in "motion"'s (the vectors and the points' depths);
+a traced frame's "reset" already waited for more. **What that barrier makes wait is more than
+these buffers' readers, and what it costs is not measured.** A buffer barrier is global and this
+one's source names the fragment stage, so the first write stands behind all the compute and
+fragment work submitted before it, the frame before's resolve included. That is the order the
+write needs against the frame two before at three frames in flight, and more than it needs at
+two, where only the frame before's compute reads are not already waited for. No frame budget
+flies a rasterized frame with the inputs on (the occupancy flight has them and is traced with the
+chain, whose "reset" waited for every stage already), so no budget moves and none would show it.
+To be measured before R421 is called done: one flight at two frames in flight, rasterized with
+the cascades and the inputs on, at native resolution with no reconstruction, with this import and
+with `import_kept` naming nothing, interleaved on a quiet machine; the frame's GPU median and
+p95, each pass's median and the wall time a frame. If the frame's median or the wall time rises
+by more than 0.05 ms and by more than twice the spread between rounds of one binary, the source
+narrows to the compute stage below three frames in flight: `RenderGraph::import_buffer` takes
+the stages as an argument, so that is `import_kept` handed the count and nothing in the graph.
+Narrower than a stage it cannot be: the barrier is global, and names no pass.
+`motion: the first write of a buffer the frame before read waits for that read` holds the masks
+with no device. **The reads of last frame's** ("visibility before", "motion before") need no
+history: the frame that wrote each read it itself at the compute stage ("motion" reads the
+visibility buffer, "accumulate" the motion buffer), and the barrier before that read has every
+later compute read in its second scope.
+
+**The same question for four more imports that name nothing**, from the same reading:
+
+- **The accumulation's light samples and moments** (`AccumulationPass`'s `light_[2]` and
+  `moments_`; "accumulate light", "accumulate light before", "accumulate moments"): read and
+  written by "accumulate" alone, at the compute stage. A frame's "accumulate" reads the motion
+  buffer its own "motion" pass wrote, so a compute-to-compute barrier stands between the two in
+  every frame, and the frame before's "accumulate" is earlier than both. Covered, by a barrier that
+  must exist, in every mode that reads the motion buffer; the `mean` mode, a measurement's, reads
+  none and holds no order of its own for them.
+- **The occlusion flags** (`GpuScene::flags[2]`, "flags0" and "flags1"): "reset" fills the pair's
+  buffer the frame before's "cull" read as last frame's, which is the visibility buffer's case:
+  behind the chain's barrier in a frame with the traced chain, behind nothing in a rasterized
+  frame without it.
+- **The Hi-Z** (`targets.hiz`, "hiz"): one buffer, and a frame's first "cull" reads what the frame
+  before's last "hiz" pass wrote, both at the compute stage. The barrier behind that write stands
+  before its first reader in its own frame, and after the last build the pyramid's readers are the
+  resolve, at the fragment stage, and at the compute stage only the half-resolution sun and the
+  bounce's sample where they are on; under the term's Hi-Z (R118) nothing reads it after the
+  build. A frame with the traced chain has the "reset" pass's barrier and the "cull" pass's behind
+  the reset's fills, which chain. Without the chain there is none that must exist, as
+  [the pass audit](../experiments/pass-declarations-audit.md#class-c-what-the-previous-frame-wrote)
+  found for its plain configuration.
+
+The flags and the Hi-Z are on the default path, where a named import is a barrier in every frame
+and a cost the frame budgets have to see first; they are not changed here and stay class (c)'s,
+as the visibility buffer of a renderer without the inputs does, which the same "reset" fills
+behind the frame before's resolve. With the inputs on all three now stand behind the kept
+buffers' barrier in "reset", which is the accident described above again and not their mechanism.
 
 ### A step is made on the worker
 
@@ -8582,7 +8655,9 @@ eye as a `WorldPos` (the eyes' difference between two frames is taken in f64 on 
 to the pass inside a matrix: [ADR-0053](../adr/0053-world-positions-are-f64-and-the-gpu-sees-none.md)),
 and **last frame's visibility buffer**: the renderer has two, and each frame draws into the one
 the frame before last drew into (`swap_visibility`, at the top of `record_frame`), so the other
-still holds last frame's words when this frame's passes run. Nothing reads it in this stage; it is
+still holds last frame's words when this frame's passes run (what orders this frame's first write
+behind the frame before's read of the same buffer is the import's last use,
+[above](#the-frames-in-flight-share-the-chain), R421). Nothing reads it in this stage; it is
 there for R158's history test, at 8 bytes a pixel. `FrameDesc::history_reset` (and
 `SceneRenderer::reset_history`) is how a host says a frame has no frame before it, a camera cut, a
 teleport or a load: its motion is measured from itself and the phase starts again. A resize resets
@@ -8616,24 +8691,9 @@ pool of the same size, with last frame's values in those three fields (`MotionPa
 no normal pool. No shader changed, and a stage a capability adds later gets motion by being run
 twice. It is exact at a cut change (the blocks are this frame's) and costs the pool pass again
 whatever the resolution or the number of views. What "last frame's" is good for: the clock is a
-number, so wherever there was a last frame; the table is a region of a per-slot buffer, so only
-while last frame's slot has not been rewritten (two or more frames in flight) and the scene's
-tables did not change under it (a streamed world's tail). **The part poses, and the field block
-before them, are the pose ring's** (T383, 2026-12-21): `GpuScene::flora_frame` writes each frame
-into the next of the table's `k_joint_slots` regions (`flora_region()`), never into its frame
-slot's, and the trail's copy follows the block into the same region. By frame slot, the frame
-after this one took the region this frame's second write reads, and wrote it on the CPU while this
-frame could still be on the card, whenever the CPU ran ahead: a release replay of a walk in moving
-grass with the accumulation on drew other bytes on every run (thousands of pixels at the blades,
-up to 38 of 255), and a debug build, a busy machine or the accumulation off did not show it in the runs made. In
-the ring a region is written again three frames on, by a frame that waited for this one, so the
-poses are read from last frame's while fewer than `k_joint_slots` frames are in flight; at three,
-the second write reads this frame's poses. The bytes a frame reads are the ones it always meant to
-read, so a picture the race did not touch is unchanged; the trail's third region goes up whole the first time it is used, once. Where last frame's are not good, the second
-write reads this frame's inputs and a deformed vertex's motion is its instance's and the camera's.
-**Still open, the same race on the table**: a skinned, morphed or lifted-water scene's per-frame
-deform table (and the bone matrices and weights its records name) is a frame slot's region, which
-the next frame rewrites under this frame's second write at two frames in flight, and at three, since the table's guard has no count (R419). **Not in it: a moving terrain's levels**, whose second write reads this frame's table
+number, so wherever there was a last frame; the table and the poses are regions the host writes,
+and which region a frame writes, and when last frame's may be read, is
+[the frame's place](#the-frames-place), below. **Not in it: a moving terrain's levels**, whose second write reads this frame's table
 (last frame's fields may already be on their way back to the scene), so a dune ground in
 time-lapse has no motion of its own; and the shadow cascades' runs, which no pixel names. **Way
 (a)**, keeping last frame's pool with its slots and a pair-to-entry table per view, was not built:
@@ -8641,6 +8701,119 @@ it would save the second dispatch and cost the pool again plus four bytes a pair
 view on the forest's 16.7 million pairs), and is wrong for a frame wherever the cut changed. The
 second dispatch's milliseconds are the most it could give back; they are `gpu_ms.motion` less the
 motion pass, and the pair is R158's to fly on the forest.
+
+### The frame's place
+
+**The rule** (R419, T383; `systems/renderer/frame_places.h`): a region the host writes through a
+mapping while a frame is recorded, and that a later frame reads as last frame's, is addressed by
+**the frame's place and never by its frame slot**. A place is one index for the frame over the
+three regions every such table has, owned by the renderer (`SceneRenderer::frame_places()`), and
+a type of its own (`FramePlace`): nothing converts an integer into one, so
+`deform_frame(frames_.slot())` does not compile, and the one door from an index, `place_at`, is
+for code that walks every region (a creation loop, a record written into every copy, a test). A
+new per-frame table that a later frame will read takes three regions and the place; one that only
+its own frame reads may keep the slot (the cull, resolve and statistics blocks, the motion pass's
+own blocks and moved table, the terrain levels' table, the sway caps).
+
+**Why the slot was wrong for these.** `FrameContext::begin_frame` waits only for the frame that
+last had the slot, so with N frames in flight the N-1 frames before the one being recorded may
+all be on the card. A slot's region is safe for the frame's own reads and for nothing else: frame
+k+1 reads frame k's region as last frame's, and frame k+N writes that region having waited for
+frame k alone. At two in flight the writer is the very next frame. That was T383 on the trees'
+part poses (a release replay of a walk in moving grass with the accumulation on drew other bytes
+on every run, thousands of pixels at the blades, up to 38 of 255, while a debug build, a busy
+machine or the accumulation off did not show it in the runs made), and by the same reading R419
+on a skinned, morphed or lifted-water scene's per-frame deform table and on everything its
+records name by address, and R420 on a region the renderer does not own. The rule the comments
+carried, that a slot's region is not written until the card has finished the frame that last had
+it, is true and was never the whole condition.
+
+**One index, because it is one region.** The deform table's records carry the addresses of the
+same frame's bone matrices, pose weights and live grid copy; a grid copy carries the address of
+its host's depth plane of the same frame; the field block carries the trail's. A frame's second
+write follows those addresses from last frame's table and last frame's field block, so what has
+to hold is one statement: the place a recording writes on the host is no place a frame still on
+the card was told to read, as its own or as last frame's. With N frames in flight and M places
+that is M >= N for the own reads and M >= N + 1 where last frame's is read; with the three
+regions the tables have, both hold at one and two frames in flight, and at three the first holds
+and last frame's place is not handed over (`FramePlaces::previous` answers none), for every table
+at once, where before it was a count on the poses alone.
+
+**It steps at the submission.** `FramePlaces::write()` is a function of the last *committed*
+place, and `SceneRenderer::submit_recorded` commits for a recording the queue accepted, beside the
+frame steps' commit. So: a `record_frame` that fails (a frame step's refusal, a table that could
+not be prepared) or a recording the queue refuses leaves the place where it was, and the frame
+drawn after it writes the failed recording's place again, which no frame on the card was told to
+read; before, the pose ring stepped at the write, and the frame drawn after a failure wrote the
+region the last submitted frame read as its last frame's (engine-host answers a failed call with
+an error and draws again at the next; the windowed hosts stop). And each recording of a frame
+drawn more than once (`render_offscreen`'s growth, the measured runs' redraw, a capture's cycle
+and its normals frame) is a frame of its own on the card and steps once, so a redraw reads the
+recording before it as its last frame, as it did by slot. The motion pass keeps the place its
+last prepared recording wrote and reads last frame's inputs only when that is the place the owner
+calls last committed: a recording prepared and never submitted is nobody's last frame. **What a
+failed recording does not get back is the trail's rows**: `TrailState::frame` takes a region's
+dirty rows at the write, and their copy to the card is a pass of the recording that failed, so
+the recording after it, which takes only the rows dirtied since, leaves that region on the card
+without them until they change again. The loss is older than the place (by the ring it showed
+three frames on) and is not mended here; the mend is the taken rows marked dirty again when a
+recording is not committed.
+
+**What the second write reads**, for every such table (the deform table and through it the bones,
+the pose weights and the grid copies; the part poses and their field block and through it the
+trail); the deformer's clock is last frame's wherever there was a last frame:
+
+| frames in flight | before | now |
+|---|---|---|
+| 1 | this frame's (last frame's slot was this one) | last frame's place: no frame is on the card while another is recorded |
+| 2 | last frame's region, which the next frame could be writing (the table by slot; the poses by slot until T383) | last frame's place, written again three recordings on by a frame that waited for this one |
+| 3 | the table: last frame's slot's region, written under the read; the poses: this frame's (T383's count) | this frame's |
+
+Wherever last frame's may not be read (three frames in flight, the first frame, a history reset,
+a change of the scene's tables, a recording before this one that failed or was refused) the
+second write reads this frame's table and poses: a deformed vertex's motion is then its
+instance's and the camera's, and the accumulation, which measures from the motion pass's serial,
+starts again after a failed frame in any case. That is the deform inputs' last frame; the
+camera's and the moved instances' last frame are the motion pass's own, and after a recording
+that failed past its `prepare` they are still the failed recording's, as they were. **One frame
+in flight changes**: last frame's inputs are readable there where by slot they were not, so a
+deformed vertex's own motion is measured; no case draws the inputs at one in flight, and a host
+can (`engine-view --frames-in-flight 1`). **The recording after a frame slot that carried no
+recording changes at the default two**: a window's present-only submission behind a measured
+frame (`submit_frame`) and `abort_frame` use a slot and write no table, so by slot the recording
+after one had last frame's own slot and its second write read this frame's inputs; by place it
+reads last frame's, which is the right side. No golden, hash or budget is fed by a windowed run
+with the inputs on. **With the inputs off nothing changes at any count**: a frame then reads only
+what it wrote, and the place names another region for it. That is why the cases that run three
+frames in flight (`dynamic_instances_tests.cpp`'s tiles and its skinned rig) draw what they drew.
+**More frames in flight than places** is refused by `SceneRenderer::create` for a scene with any
+of these tables (`FramePlaces::fits`): the fourth recording would write the first's place, and
+the first is not waited for.
+
+**What it costs: no memory and no copy.** Every table already had three regions; by slot the
+third was untouched at two frames in flight. A region's bytes: 48 a bone matrix of the scene's
+`max_joints` (the skinned bar of the motion cases: 96); 48 a deform record of the table's
+capacity (a dynamic scene's first room of 1,024 records: 49,152); 4 a pose weight, two halves a
+channel a loaded record; 64 a live grid body; 240 of field block and 80 a part of the pose
+table's capacity (the first room's 8,192 parts: 655,600); 8 a trail cell, on the device and in
+its staging; and, engine-view's, 16,384 a live tile's depth plane. Three of each, as before. A
+fourth region, which would make last frame's readable at three frames in flight, is a third more
+of each and is not built. The alternative R419 named, last frame's table kept in a copy of its
+own as the moved table is, costs a second `memcpy` of every bone matrix a frame and a second set
+of regions, and cannot reach a host's depth planes without copying those too.
+
+**After a change.** A renderer made again (a settings change that rebuilds) starts
+at the first place with nothing committed, and its first frame reads no last frame; the regions
+keep whatever an older renderer wrote and no frame of that renderer is left on the card
+(`destroy` waits). A settings change swapped at a frame's boundary (`adopt_settings_swap`,
+`GpuScene::fit_cascades`) and a resize wait for the device and leave the place and the regions
+alone: the frame after reads last frame's place as last frame's, unless the motion pass's own
+history was reset. In a scene with no tree, no deformed mesh and no live water the place steps
+all the same and nothing is addressed by it. **A host's own region** follows it through the frame
+step's context: `FrameStepContext::place` beside `slot` (a step's read-backs and staging stay per
+slot; what it hands the scene for the pool pass to read is per place), which is how
+engine-view's depth planes under the switch for looking are kept (R420;
+[water_live](water_live.md#a-mixed-area), "What engine-view keeps by the frame's place").
 
 **The motion pass** is `motion.slang`, one thread a pixel over the finished visibility buffer,
 recorded before the resolve; [gfx](gfx.md#motion-from-the-visibility-buffer) has the block and
@@ -8693,15 +8866,40 @@ frame before it measures zero; a rigid instance moved and scaled follows its two
 the same, and stands still a frame later; a deformed surface (the procedural deformer) through the
 two pools matches the still scene's vectors with its clock held, moves when the clock does and
 stops when it does not; and, with two frames in flight over three frames so each reads last frame's
-inputs out of another region (the table's the other slot's, the poses' the ring's last), a skinned bar that bends further and steps each frame
+inputs out of another region (the table's and the poses' alike, the place before), a skinned bar that bends further and steps each frame
 (the bones and the moved table together, on the mesh path and again on the vertex tier's indexed
 draw) and a young palm swaying in a wind, each against its deformer's CPU mirror (`anim::skin_positions`;
 `gfx::flora_bend` over the poses `flora_pose_instances` gives a tree laid out as `GpuScene` lays
 it out): 0.0032 px and 0.0024 px at worst under vectors of 4 px. Those captures wait for the card
-each frame, so they cannot see a region rewritten under a frame still on it; the pose ring is held
-by bookkeeping instead, which no clock decides (T383): over eight frames of the palm with two in
-flight, the region a frame writes is neither the one the frame before it poses from nor the one
-its second write reads as last frame's.
+each frame, so they cannot see a region rewritten under a frame still on it; the poses' region is
+held by bookkeeping instead, which no clock decides (T383; the region is the frame's place's since
+R419, the pose ring of T383 moved onto the one owner): over eight frames of the palm with two in
+flight, counted by recordings and not by calls, the place a frame writes is neither the one the
+frame before it poses from nor the one its second write reads as last frame's, and each recording
+is one pose and one step; at three frames in flight last frame's place is never handed over and
+the second write is never given last frame's inputs ("motion: three frames in flight never read
+last frame's part poses", red if the count is dropped from `FramePlaces::previous`); and a
+recording a frame step fails leaves the place where it was, the last submitted frame's region
+unwritten, and the frame after it reading no last frame ("motion: a recording that fails leaves
+the frame's place and last frame's poses"). **The frame's place** (R419) is held the same way, and
+first with no device: over every pattern of failed recordings in twelve, at one, two and three
+frames in flight, no recording writes a region a frame on the card was told to read as its own or
+as last frame's, where the same model by frame slot does at two and at three ("frame places: no
+recording writes a region a frame on the card was told to read"); a failed recording is written
+again where it was, and three frames in flight are never handed last frame's place; and a place
+is no integer, so a table's region asked for by a frame slot does not compile (the `static_assert`s
+beside them). On a device, the bytes a recording writes on the host are compared with the place
+the renderer named: the skinned bar's bone matrices over eight frames at two and at three frames
+in flight ("motion: no frame in flight rewrites the bones last frame's are read from", which also
+holds that the second write is given last frame's table at two and never at three), and in
+`systems/water`'s `lifted_tail_tests.cpp` one lifted pool's clock words in the deform table
+("water: no frame in flight rewrites the lifted body's clock last frame's is read from"): each
+frame's write lands in the named region and in neither of the two regions before it. **A host's
+own region** (R420) is held in `systems/water`'s `live_body_scene_tests.cpp` by a frame step of
+the test's own, which writes a depth plane of the place it is handed and points a grid body at it
+("water live body: no frame in flight rewrites the plane last frame's is read from"): the plane a
+recording writes is the place the renderer named and neither of the two before it, which a step
+keyed by `FrameStepContext::slot` fails at two frames in flight.
 
 ## Sampling over time: the accumulation
 

@@ -495,7 +495,7 @@ TEST_CASE("tail budget: a skinned scene's every copy of the deform table holds t
   u32 missed = 0;
   const std::span<const gfx::DeformDesc> table = scene.deform_descs();
   for (u32 slot = 0; slot < k_joint_slots; ++slot) {
-    const gfx::DeformDesc* copy = scene.deform_frame(slot);
+    const gfx::DeformDesc* copy = scene.deform_frame(place_at(slot));
     for (u32 d = before; d < scene.deform_count(); ++d)
       missed += std::memcmp(&copy[d], &table[d], sizeof(gfx::DeformDesc)) != 0 ? 1u : 0u;
   }
