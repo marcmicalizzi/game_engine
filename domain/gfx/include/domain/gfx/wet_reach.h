@@ -3,10 +3,10 @@
 // **The wet ground's reach table** (roadmap R330; docs/subsystems/water.md, "The wet ground's reach
 // table"; `renderer.water.wet_reach`, off). Every ground pixel of a scene with water walks the
 // bodies' shore records and the banks' tree (visibility_resolve.slang, `water_ground_wetness_of`)
-// before it knows it is dry, and on the forest's walk next to none of it is wet. This is the table a
-// pixel reads first: a grid of cells over every record's box, each holding the **heights** between
-// which some record can wet the ground there. A pixel outside its cell's heights is one the walk
-// returns nothing for, so it takes that nothing without walking: the same bytes.
+// before it knows it is dry, and on the forest's walk next to none of it is wet. This is the table
+// a pixel reads first: a grid of cells over every record's box, each holding the **heights**
+// between which some record can wet the ground there. A pixel outside its cell's heights is one the
+// walk returns nothing for, so it takes that nothing without walking: the same bytes.
 //
 // **Why heights and not a bit.** R324's mask was a bit a cell over the records' boxes and returned
 // nothing on the forest, whose lake's box alone holds nearly all the ground the walk sees. A finer
@@ -37,16 +37,17 @@
 namespace engine::gfx {
 
 // The specialization constant wet_reach.slang's `k_water_wet_reach` is: 1 where
-// `renderer.water.wet_reach` is on, on the water modules' pipelines alone. Unset it is false and the
-// driver folds the read away, so a pipeline made without it walks as it did before R330.
+// a scene holds the table (`renderer.water.wet_reach` was on at its load), on the water modules'
+// pipelines alone. Unset it is false and the driver folds the read away, so a pipeline made without
+// it walks as it did before R330.
 inline constexpr u32 k_spec_water_wet_reach = 330u;
 
 // The table's header, mirrored by wet_reach.slang's `WetReach`. It lies in the shore records' own
 // buffer right after the last record (a 112-byte stride, so 16-byte aligned), its cells after it,
 // one u32 a cell in rows of x: the lowest height in the low 16 bits and the highest in the high 16,
 // both in steps of `step_m` over `base_m`. A cell nothing reaches is `k_wet_reach_clear`, whose
-// lowest stands over its highest. **Every shore buffer carries the header**, with `width` 0 where no
-// table was built, so a pipeline that reads it over a scene loaded with the switch off walks.
+// lowest stands over its highest. **A buffer with no table has no header either**: the constant is
+// set only on the pipelines of a scene that holds one, so nothing asks for it.
 struct WetReach {
   Vec2 origin{};        // the grid's corner (x, z) in the reference instance's frame, metres
   f32 inv_cell = 0.0f;  // cells per metre
@@ -64,8 +65,8 @@ static_assert(sizeof(WetReach) == 48);
 
 inline constexpr u32 k_wet_reach_clear = 0x0000ffffu;
 
-// The cells: at least two metres (a fine sand bank's reach is 10.7 m past its water, so a finer cell
-// parts little more), and at most 1,024 a side, which bounds the table at 4 MiB on any scene.
+// The cells: at least two metres (a fine sand bank's reach is 10.7 m past its water, so a finer
+// cell parts little more), and at most 1,024 a side, which bounds the table at 4 MiB on any scene.
 inline constexpr u32 k_wet_reach_cells_max = 1024;
 inline constexpr f32 k_wet_reach_cell_min_m = 2.0f;
 // What a record is grown by before it is marked, across and up.
@@ -75,9 +76,9 @@ inline constexpr f32 k_wet_reach_rise_m = 0.125f;
 // 12.5 cm: a scene whose records reach further gets no table and walks.
 inline constexpr f64 k_wet_reach_extent_max_m = 65536.0;
 
-// The heights over a body's level at which the walk asks its record (`water_ground_wetness_of`'s own
-// tests): the fringe over a still level, or where the front and the tide can reach and the fringe
-// above. False where the record wets nothing.
+// The heights over a body's level at which the walk asks its record (`water_ground_wetness_of`'s
+// own tests): the fringe over a still level, or where the front and the tide can reach and the
+// fringe above. False where the record wets nothing.
 inline bool wet_reach_body_heights(const WaterShore& s, f64& low, f64& high) noexcept {
   const f64 wet = static_cast<f64>(s.wet_m);
   low = 0.0;

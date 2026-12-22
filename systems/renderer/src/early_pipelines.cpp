@@ -28,6 +28,7 @@
 #include <systems/renderer/scene_pipeline_list.h>
 #include <systems/renderer/settings.h>
 #include <systems/renderer/surface_reflect.h>
+#include <systems/renderer/water_reach.h>
 
 #include <algorithm>
 #include <atomic>
@@ -1040,6 +1041,8 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
   stats_.key.projection = variant.projection;  // R236
   stats_.key.layout = bindless_.capacity();
   stats_.key.diagnose = variant.diagnose;  // R283
+  // R330: what the load will find where the switch is on and its water has a shore to hold.
+  stats_.key.wet_reach = variant.water && water_wet_reach_tunable();
   stats_.mesh_files = mesh_files.size();
   stats_.started = true;
   ENGINE_LOG_INFO(log_renderer, "early pipeline started",
@@ -1096,6 +1099,7 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
     facts.reflect = declared.reflect;
     facts.transmit = through && declared.transmit;
     facts.projection = declared.projection;
+    facts.wet_reach = stats_.key.wet_reach;
     const ResolvePipelineChoice choice =
         resolve_pipeline_choice(facts, predicted.shadows, stats_.key.diagnose);
     std::string missing;
@@ -1208,6 +1212,7 @@ bool EarlyPipelines::take(const ResolveKey& key, gfx::PipelineHandle& out) {
       if (key.transmit != stats_.key.transmit) add("transmit");  // R235
       if (key.projection != stats_.key.projection) add("projection");
       if (key.diagnose != stats_.key.diagnose) add("diagnose");  // R283
+      if (key.wet_reach != stats_.key.wet_reach) add("wet_reach");
       if (!(key.layout == stats_.key.layout)) add("layout");
       stats_.reason =
           "asked for " + key.module + ", started " + stats_.key.module + "; differs in " + differs;

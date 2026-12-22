@@ -7003,10 +7003,11 @@ bool GpuScene::upload_water_shores(std::string* error) {
                     log::field("records", shores.size()));
   }
   if (shores.empty()) return true;
-  Vector<u8> bytes;  // the records, then the wet ground's reach table (R330)
+  Vector<u8> bytes;  // R330: the records and the wet ground's reach table, empty with none
   water_reach_upload(shores, data_->instances, water_reach_, bytes);
-  if (!gfx::upload_buffer(*device_, bytes.data(), bytes.size(), k_storage, water_shores_, error))
-    return false;
+  const void* from = bytes.empty() ? static_cast<const void*>(shores.data()) : bytes.data();
+  const u64 size = bytes.empty() ? u64{shores.size()} * sizeof(gfx::WaterShore) : bytes.size();
+  if (!gfx::upload_buffer(*device_, from, size, k_storage, water_shores_, error)) return false;
   water_shore_count_ = shores.size();
   return true;
 }
@@ -7459,7 +7460,9 @@ bool GpuScene::place_instances(std::span<const u32> indices,
       if (error != nullptr) *error = "instance " + std::to_string(index) + " is off the world grid";
       return false;
     }
-    if (water_reach_pins(water_reach_, *data_, placements[i].mesh, error)) return false;  // R330
+    if (water_reach_.width != 0u &&  // R330
+        water_reach_pins(water_reach_, *data_, placements[i].mesh, error))
+      return false;
   }
   for (usize i = 0; i < indices.size(); ++i) {
     gfx::InstanceDesc& entry = instance_table_[indices[i]];

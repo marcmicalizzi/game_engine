@@ -7,8 +7,8 @@
 #ifndef WET_REACH_SLANG
 #define WET_REACH_SLANG 1
 
-// gfx::k_spec_water_wet_reach, set where `renderer.water.wet_reach` is on. False, its default, the
-// driver folds the read and its branch away.
+// gfx::k_spec_water_wet_reach, set where the scene holds the table (`renderer.water.wet_reach` on at
+// its load). False, its default, the driver folds the read and its branch away.
 [vk::constant_id(330)] const bool k_water_wet_reach = false;
 
 // Mirrors gfx::WetReach (48 bytes): right after the last shore record, its cells right after it.
@@ -30,7 +30,8 @@ static const uint64_t k_water_shore_bytes = 112;  // sizeof(gfx::WaterShore)
 
 // False where the walk finds nothing at `position` (the frame's space): in no record's box, or
 // lower or higher than any record of its cell can wet. gfx::wet_reach_holds, step for step. Asked
-// only with a shore record (`water_shore_count` above 0), whose buffer always has the header.
+// only under the constant and with a shore record (`water_shore_count` above 0), whose buffer then
+// has the header.
 bool water_wet_reach_holds(ResolveParams* params, float3 position) {
   const uint64_t at =
       params->water_shores + uint64_t(params->water_shore_count) * k_water_shore_bytes;

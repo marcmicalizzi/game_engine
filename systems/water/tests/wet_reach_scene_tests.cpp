@@ -109,9 +109,9 @@ void draw(const gfx::Device& device, const SceneData& data, const ResolvedSettin
   REQUIRE_MESSAGE(gfx::upload_buffer(device, depth.data(), depth.size() * sizeof(f32), k_usage,
                                      state_buffer, &error),
                   error);
-  REQUIRE_MESSAGE(gfx::upload_buffer(device, bed.data(), bed.size() * sizeof(f32), k_usage,
-                                     bed_buffer, &error),
-                  error);
+  REQUIRE_MESSAGE(
+      gfx::upload_buffer(device, bed.data(), bed.size() * sizeof(f32), k_usage, bed_buffer, &error),
+      error);
   {
     GpuScene scene;
     REQUIRE_MESSAGE(scene.create(device, data, resolved, &error), error);
@@ -215,7 +215,7 @@ void compare(ShadowMode shadows, bool counted) {
     u64 tests_off = 0;  // tree records tested
     u64 tests_on = 0;
     u64 worse = 0;  // pixels testing more with the table than without
-    for (usize at = 0; at + 3 < a.color.size(); at += 4) {
+    for (u32 at = 0; at + 3 < a.color.size(); at += 4) {
       const bool asked = a.color[at + 2] >= gfx::k_wet_count_ground;
       const bool wet = a.color[at + 1] >= gfx::k_wet_count_reached;
       ground += asked ? 1u : 0u;
@@ -234,7 +234,12 @@ void compare(ShadowMode shadows, bool counted) {
     CHECK(ground_apart == 0u);
     CHECK(reached_apart == 0u);
     CHECK(worse == 0u);
-    CHECK(tests_on < tests_off);
+    CHECK(tests_on <= tests_off);
+    // The walker's plain lies past every record's reach (z -20 to 7.8, the brook's reach 12.2 m
+    // from its line at z 20), so there the table has to have spared some. At the bank it cannot be
+    // asked: every ground pixel of that view stands inside the brook's reach and heights, and a
+    // table that is right walks them all.
+    if (p == 1u) CHECK(tests_on < tests_off);
   }
 }
 

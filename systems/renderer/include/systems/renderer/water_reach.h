@@ -18,23 +18,26 @@
 
 namespace engine::renderer {
 
-// `renderer.water.wet_reach` (false). Read twice, each once: when a scene's shore records are
-// uploaded, which builds the table, and when the resolve's pipeline is chosen, which reads it. So
-// it is set before both; either one alone is the walk (no table: every pixel is told to walk; no
-// constant: no pixel asks).
+// `renderer.water.wet_reach` (false). Read when a scene's shore records are uploaded, which builds
+// the table; the pipelines then follow the table the scene holds (`ScenePipelineFacts::wet_reach`)
+// and not the switch, so a switch turned after a load changes nothing until the next one. The early
+// compile, which runs before the scene, guesses the fact from the switch, and its key carries the
+// guess.
 bool water_wet_reach_tunable() noexcept;
 
-// Sets `gfx::k_spec_water_wet_reach` on `spec` where `water` and the switch is on, and leaves
-// `spec` as it was otherwise, so with the switch off every pipeline's word is the one before R330.
-void water_wet_reach_specialize(gfx::Specialization& spec, bool water) noexcept;
+// Sets `gfx::k_spec_water_wet_reach` on `spec` where the scene holds a table, and leaves `spec` as
+// it was otherwise, so with the switch off every pipeline's word is the one before R330.
+void water_wet_reach_specialize(gfx::Specialization& spec, bool table) noexcept;
 
 // The same for the class fold's pipeline of `resolve_class`: set on the classes whose pixels may
 // run the water module (`gfx::k_resolve_class_water_mask`).
-void water_wet_reach_specialize_class(gfx::Specialization& spec, u32 resolve_class) noexcept;
+void water_wet_reach_specialize_class(gfx::Specialization& spec, bool table,
+                                      u32 resolve_class) noexcept;
 
-// The bytes of the buffer `gfx::ResolveParams::water_shores` names: the records, the table's header
-// and its cells. `reach` is the header, `width` 0 with the switch off or where no table can be made
-// (gfx::build_wet_reach), and then no cells follow it. `shores` holds a record at least.
+// With the switch on, the table over `shores`: its header in `reach`, and in `bytes` the whole
+// buffer `gfx::ResolveParams::water_shores` then names, the records, the header and the cells. With
+// it off, or where no table can be made (gfx::build_wet_reach), `reach.width` is 0 and `bytes` is
+// empty: the records are uploaded from where they stand, and nothing of the table is made or held.
 void water_reach_upload(const Vector<gfx::WaterShore>& shores,
                         const Vector<gfx::InstanceDesc>& instances, gfx::WetReach& reach,
                         Vector<u8>& bytes);

@@ -68,13 +68,15 @@ gfx::InstanceDesc place(Vec3i cell, Vec3 at) {
 
 // Four bodies (a still one, a swash, a tide with a swash, one that wets nothing), each in its own
 // instance, and three brooks of 40 stretches: a wandering one, one that falls 3 m in a stretch with
-// its spray, and one with stretches of no length.
-World world_of(u64 seed) {
+// its spray, and one with stretches of no length. The bodies' instances stand up to `apart` world
+// cells (64 m) from the grid's middle.
+World world_of(u64 seed, f32 apart = 9.0f) {
   Rng rng{seed};
   World w;
   for (u32 i = 0; i < 4; ++i) {
     // In braces, which draw left to right on every compiler; a call's arguments need not.
-    const Vec3 cell{rng.between(-9.0f, 9.0f), rng.between(-1.0f, 2.0f), rng.between(-9.0f, 9.0f)};
+    const Vec3 cell{rng.between(-apart, apart), rng.between(-1.0f, 2.0f),
+                    rng.between(-apart, apart)};
     const Vec3 at{rng.between(0.0f, 64.0f), rng.between(0.0f, 64.0f), rng.between(0.0f, 64.0f)};
     w.instances.push_back(place(
         Vec3i{static_cast<i32>(cell.x), static_cast<i32>(cell.y), static_cast<i32>(cell.z)}, at));
@@ -167,7 +169,9 @@ struct Tally {
 };
 
 // Points round every record, in its box and past it, from a metre under what it wets to a metre
-// over, and on the table's own cell edges; every one asked of the walk and of the table.
+// over, and on the table's own cell edges; then the places a record's own answer ends: a body's box
+// at its corners and a stretch's reach across its two ends, each at the foot and the top of the
+// heights it wets. Every one asked of the walk and of the table.
 Tally compare(const World& w, const gfx::WetReach& reach, const Vector<u32>& cells, u64 seed) {
   Rng rng{seed};
   Tally t;
@@ -201,6 +205,12 @@ Tally compare(const World& w, const gfx::WetReach& reach, const Vector<u32>& cel
       both(to_reference(w, s.instance,
                         Vec3{rng.between(s.lo.x - 3.0f, s.hi.x + 3.0f), rng.between(low, high),
                              rng.between(s.lo.y - 3.0f, s.hi.y + 3.0f)}));
+    const f32 foot = std::nextafter(low + 1.0f, 1e9f);
+    const f32 top = std::nextafter(high - 1.0f, -1e9f);
+    for (const f32 x : {s.lo.x, s.hi.x})
+      for (const f32 z : {s.lo.y, s.hi.y})
+        for (const f32 y : {foot, 0.0f, top})
+          both(to_reference(w, s.instance, Vec3{x, y, z}));
   }
   for (const gfx::WaterShore& s : w.stretches) {
     const f32 low = std::min(s.stretch_a.z, s.stretch_b.z) - gfx::k_bank_below_m - 1.0f;
@@ -208,6 +218,15 @@ Tally compare(const World& w, const gfx::WetReach& reach, const Vector<u32>& cel
     for (u32 k = 0; k < 250; ++k)
       both(Vec3{rng.between(s.lo.x - 3.0f, s.hi.x + 3.0f), rng.between(low, high),
                 rng.between(s.lo.y - 3.0f, s.hi.y + 3.0f)});
+    const f32 dx = s.stretch_b.x - s.stretch_a.x, dz = s.stretch_b.y - s.stretch_a.y;
+    const f32 run = std::sqrt(dx * dx + dz * dz);
+    const Vec2 side = run > 0.0f ? Vec2{-dz / run, dx / run} : Vec2{1.0f, 0.0f};
+    for (const Vec4 end : {s.stretch_a, s.stretch_b}) {
+      const f32 reach_m = 0.999f * (end.w + gfx::k_bank_run * s.wet_m);
+      for (const f32 across : {-reach_m, 0.0f, reach_m})
+        for (const f32 y : {end.z - 0.999f * gfx::k_bank_below_m, end.z, end.z + 0.999f * s.wet_m})
+          both(Vec3{end.x + side.x * across, y, end.y + side.y * across});
+    }
   }
   return t;
 }
@@ -233,9 +252,11 @@ struct Switch {
 }  // namespace
 
 TEST_CASE("wet reach: the table holds every point the walk asks a record at") {
-  for (u64 seed = 1; seed <= 6; ++seed) {
+  // The last two worlds' bodies stand up to 19 km out, where a float's step is a millimetre or two
+  // and the table's cells are tens of metres wide.
+  for (u64 seed = 1; seed <= 8; ++seed) {
     CAPTURE(seed);
-    const World w = world_of(seed);
+    const World w = world_of(seed, seed > 6 ? 300.0f : 9.0f);
     gfx::WetReach reach;
     Vector<u32> cells;
     gfx::build_wet_reach(w.shores, w.instances, reach, cells);
@@ -338,8 +359,9 @@ TEST_CASE("wet reach: its bytes are bounded, and what it cannot hold is walked")
   }
 }
 
-// The upload: the records' own bytes first, whatever the switch, the header right after them where
-// the shader looks for it, and cells only with the switch on.
+// The upload: with the switch off nothing is made, so the scene uploads the records from where they
+// stand; with it on, the records' own bytes first, the header right after them where the shader
+// looks for it, and the cells. Records no table can hold are the switch off again.
 TEST_CASE("wet reach: the buffer is the records, the header and the cells") {
   Switch held;
   const World w = world_of(2);
@@ -349,32 +371,41 @@ TEST_CASE("wet reach: the buffer is the records, the header and the cells") {
   held.set(false);
   water_reach_upload(w.shores, w.instances, reach, bytes);
   CHECK(reach.width == 0u);
-  REQUIRE(bytes.size() == records + sizeof(gfx::WetReach));
-  CHECK(std::memcmp(bytes.data(), w.shores.data(), records) == 0);
-  gfx::WetReach read;
-  std::memcpy(&read, bytes.data() + records, sizeof(read));
-  CHECK(read.width == 0u);
+  CHECK(bytes.empty());
   held.set(true);
   water_reach_upload(w.shores, w.instances, reach, bytes);
   REQUIRE(reach.width > 0u);
   REQUIRE(bytes.size() ==
           records + sizeof(gfx::WetReach) + u64{reach.width} * reach.height * sizeof(u32));
   CHECK(std::memcmp(bytes.data(), w.shores.data(), records) == 0);
+  gfx::WetReach read;
   std::memcpy(&read, bytes.data() + records, sizeof(read));
   CHECK(std::memcmp(&read, &reach, sizeof(read)) == 0);
+  Vector<gfx::WaterShore> past = w.shores;
+  past[0].hi.x = 1.0e6f;
+  water_reach_upload(past, w.instances, reach, bytes);
+  CHECK(reach.width == 0u);
+  CHECK(bytes.empty());
 }
 
+// The pipelines follow the table a scene holds and not the switch: one turned after the load would
+// otherwise read a header past the end of a buffer that has none.
 TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off") {
   Switch held;
   CHECK(!water_wet_reach_tunable());  // the default
   ScenePipelineFacts facts;
   facts.water = true;
+  CHECK(!facts.wet_reach);
   for (const bool shadows : {true, false}) {
     CAPTURE(shadows);
     held.set(false);
+    facts.wet_reach = false;
     const ResolvePipelineChoice off = resolve_pipeline_choice(facts, shadows, 0);
     CHECK(spec_value(off.specialization, gfx::k_spec_water_wet_reach) == ~0u);
     held.set(true);
+    const ResolvePipelineChoice late = resolve_pipeline_choice(facts, shadows, 0);
+    CHECK(spec_value(late.specialization, gfx::k_spec_water_wet_reach) == ~0u);
+    facts.wet_reach = true;
     const ResolvePipelineChoice on = resolve_pipeline_choice(facts, shadows, 0);
     CHECK(spec_value(on.specialization, gfx::k_spec_water_wet_reach) == 1u);
     CHECK(on.specialization.count == off.specialization.count + 1u);
@@ -387,7 +418,9 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
   for (u32 c = 0; c < gfx::k_resolve_classes; ++c) {
     CAPTURE(c);
     gfx::Specialization spec;
-    water_wet_reach_specialize_class(spec, c);
+    water_wet_reach_specialize_class(spec, false, c);
+    CHECK(spec.count == 0u);
+    water_wet_reach_specialize_class(spec, true, c);
     const bool water = (gfx::k_resolve_class_water_mask & (1u << c)) != 0u;
     CHECK(spec.count == (water ? 1u : 0u));
   }
@@ -396,6 +429,7 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
   REQUIRE(tunables::apply_overrides("renderer.water.shore_fade=neither"));
   ScenePipelineFacts full;
   full.water = true;
+  full.wet_reach = true;
   full.foliage = false;
   full.light_cap = false;
   full.specular = false;
