@@ -19,7 +19,8 @@ ENGINE_LOG_CATEGORY_DEFINE(log_deformation, "deformation");
 namespace {
 
 // The physics world's bodies, under the name every system that touches them gives the scheduler:
-// `bodies.push` and `bodies.step` write it (docs/subsystems/bodies.md, "The tick").
+// `bodies.push` and `bodies.step` write it (docs/subsystems/bodies.md, "The tick"). The same words
+// as in systems/bodies/src/bodies.cpp, which this module does not link: change both or neither.
 constexpr const char* k_world_resource = "bodies.world";
 
 // The report runs at every tier, though a cage is made at one: the world is stepped at every tier,
@@ -94,6 +95,7 @@ void DeformationSystem::install(ecs::SimWorld& sim, sim::SimScheduler& scheduler
   ENGINE_VERIFY(physics.initialized(), "deformation: the physics world is not initialized");
   sim_ = &sim;
   physics_ = &physics;
+  steps_seen_ = physics.stats().steps;
   flecs::world& world = sim.world();
   world::register_world_components(world);
   register_deformation_components(world);
@@ -317,6 +319,8 @@ void DeformationSystem::make_cage(Slot& slot) {
   }
   slot.wide = physics::cage_size_verdict(volume.vertices.size(), desc.hero) ==
               physics::CageSizeVerdict::Wide;
+  // The world's only cage: no step so far had it in, and with none there the report did not look.
+  if (physics_->soft_body_count() == 1) steps_seen_ = physics_->stats().steps;
   ++made_;
 }
 
@@ -354,7 +358,20 @@ void DeformationSystem::read_budget() {
     report_.last = physics::SoftBodyBudget{};
     return;
   }
-  const physics::SoftBodyBudget budget = physics_->stats().soft_body_budget;
+  const physics::WorldStats measured = physics_->stats();
+  if (measured.steps == steps_seen_) {
+    // Nothing stepped it, so its figures are of a step counted already, or of none.
+    ++report_.unstepped;
+    if (logged_unstepped_) return;
+    logged_unstepped_ = true;
+    ENGINE_LOG_WARN(log_deformation,
+                    "nothing steps the physics world and its deformable volumes stand still; later "
+                    "ticks are only counted",
+                    log::field("cages", physics_->soft_body_count()));
+    return;
+  }
+  steps_seen_ = measured.steps;
+  const physics::SoftBodyBudget& budget = measured.soft_body_budget;
   count_step(report_, budget);
   if (!budget.over_budget || logged_over_) return;
   logged_over_ = true;

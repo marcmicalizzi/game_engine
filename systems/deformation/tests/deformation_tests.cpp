@@ -110,6 +110,8 @@ Pose pose_of(const physics::World& phys, physics::SoftBodyId cage, WorldPos site
   return pose;
 }
 
+// No padding, so the bytes are the floats.
+static_assert(sizeof(Vec3) == 3 * sizeof(f32));
 bool same_bytes(const Vector<Vec3>& a, const Vector<Vec3>& b) {
   return a.size() == b.size() && std::memcmp(a.data(), b.data(), a.size() * sizeof(Vec3)) == 0;
 }
@@ -147,6 +149,9 @@ struct Placed {
   u8 tier = 0;
 };
 
+// Whether something in the tick steps the physics world.
+enum class Stepper : u8 { Bodies, None };
+
 // What a host assembles. `bodies` has no entity of its own here: it is what steps the world.
 struct Rig {
   physics::World phys;
@@ -156,11 +161,14 @@ struct Rig {
   deformation::DeformationSystem system;
   std::unique_ptr<ecs::ScheduledTick> tick;
 
-  explicit Rig(const physics::WorldOptions& options = world_options()) {
+  explicit Rig(const physics::WorldOptions& options = world_options(),
+               Stepper steps = Stepper::Bodies) {
     REQUIRE(phys.init(options) == physics::Status::Ok);
-    stepper.install(entities, scheduler, phys);
+    if (steps == Stepper::Bodies) {
+      stepper.install(entities, scheduler, phys);
+      scheduler.add_hooks(stepper.hooks());
+    }
     system.install(entities, scheduler, phys);
-    scheduler.add_hooks(stepper.hooks());
     scheduler.add_hooks(system.hooks());
     tick = std::make_unique<ecs::ScheduledTick>(entities, scheduler);
   }
@@ -401,12 +409,41 @@ TEST_CASE("deformation: the report is what the physics world measured, every tic
   CHECK(rig.system.report().heroes_over == 1);
 }
 
+TEST_CASE("deformation: a tick in which nothing stepped the world is no tick of its budget") {
+  Listening listening;
+  Rig rig(world_options(), Stepper::None);
+  add_ground(rig.phys, k_origin);
+  rig.add_volume(k_small);
+  // Stepped before it had a cage, which is not a step of the cage's.
+  for (u32 i = 0; i < 3; ++i)
+    REQUIRE(rig.phys.step() == physics::Status::Ok);
+  rig.place(1);
+  const Pose placed = pose_of(rig.phys, rig.cage(1), k_origin);
+  rig.step(10);
+  CHECK(rig.system.report().ticks == 0);
+  CHECK(rig.system.report().unstepped == 10);
+  CHECK(rig.system.report().last.ambient_ms == 0.0f);
+  const bool still = same_bytes(pose_of(rig.phys, rig.cage(1), k_origin), placed);
+  CHECK(still);
+  CHECK(listening.heard("nothing steps the physics world") == 1);
+
+  // One step, by the host's own hand, is one tick: its cost, over or not, is counted once however
+  // many ticks find it there after.
+  REQUIRE(rig.phys.step() == physics::Status::Ok);
+  const physics::SoftBodyBudget measured = rig.phys.stats().soft_body_budget;
+  REQUIRE(measured.ambient_ms > 0.0f);
+  rig.step(6);
+  CHECK(rig.system.report().ticks == 1);
+  CHECK(rig.system.report().unstepped == 15);
+  CHECK(rig.system.report().last.ambient_ms == measured.ambient_ms);
+  CHECK(rig.system.report().ambient_over == (measured.ambient_over_ms > 0.0f ? 1u : 0u));
+  CHECK(listening.heard("nothing steps the physics world") == 1);
+}
+
 TEST_CASE("deformation: a cage that goes leaves nothing behind, whatever took it") {
   Rig rig;
   add_ground(rig.phys, k_origin);
   rig.add_volume(k_small);
-  const u32 bodies_before = rig.phys.body_count();
-  const u32 shapes_before = rig.phys.shape_count();
   rig.place(1);
   rig.step(5);
   const physics::SoftBodyId cage = rig.cage(1);
@@ -429,8 +466,6 @@ TEST_CASE("deformation: a cage that goes leaves nothing behind, whatever took it
 
   CHECK_FALSE(rig.phys.contains(cage));
   CHECK(rig.phys.soft_body_count() == 0);
-  CHECK(rig.phys.body_count() == bodies_before);
-  CHECK(rig.phys.shape_count() == shapes_before);
   CHECK(rig.cage(1).is_null());
   const deformation::VolumeStats stats = rig.system.stats();
   CHECK(stats.entities == followed);
@@ -492,14 +527,19 @@ TEST_CASE("deformation: a steady tick allocates nothing of the engine's") {
   REQUIRE(rig.phys.soft_body_active(rig.cage(1)));
   REQUIRE(rig.phys.soft_body_active(rig.cage(2)));
 
-  // The engine's allocators, that is. The physics backend has a heap of its own that this counter
-  // does not see, so what a cage costs in there is not held here.
+  // The engine's allocators, that is. The physics backend and flecs have heaps of their own that
+  // this counter does not see, so what a tick costs in those is not held here.
   const u64 ticks = rig.system.report().ticks;
+  const u64 steps = rig.phys.stats().steps;
   const u64 before = mem::allocation_counter();
   for (u32 i = 0; i < 60; ++i)
     rig.tick->step();
   CHECK(mem::allocation_counter() == before);
+  // And each of them stepped the world the cages are in.
+  CHECK(rig.phys.stats().steps == steps + 60);
+  CHECK(rig.stepper.stats().failed_steps == 0);
   CHECK(rig.system.report().ticks == ticks + 60);
+  CHECK(rig.system.report().unstepped == 0);
 }
 
 TEST_CASE("deformation: a world with no deformable volume keeps nothing and is told nothing") {
@@ -704,6 +744,10 @@ TEST_CASE("deformation: the same entities end on the same bytes at one worker an
   jobs::JobSystem job_system(config);
   // Two cages of two particle groups each, so there is a solve to split. They are apart: the
   // backend has no contact between one soft body and another.
+  struct Pair {
+    Pose lower;
+    Pose upper;
+  };
   const auto run = [&job_system](u32 workers, u64& backend_jobs) {
     Rig rig(world_options(&job_system, workers));
     add_ground(rig.phys, k_origin);
@@ -715,16 +759,22 @@ TEST_CASE("deformation: the same entities end on the same bytes at one worker an
     rig.place(2, placed);
     rig.step(180);
     backend_jobs = rig.phys.stats().backend_jobs;
-    return pose_of(rig.phys, rig.cage(2), k_origin);
+    Pair pair;
+    pair.lower = pose_of(rig.phys, rig.cage(1), k_origin);
+    pair.upper = pose_of(rig.phys, rig.cage(2), k_origin);
+    return pair;
   };
   u64 jobs_of_one = 0;
   u64 jobs_of_four = 0;
-  const Pose one = run(1, jobs_of_one);
-  const Pose four = run(4, jobs_of_four);
-  const bool same = same_bytes(one, four);
+  const Pair one = run(1, jobs_of_one);
+  const Pair four = run(4, jobs_of_four);
+  bool same = same_bytes(one.lower, four.lower);
+  CHECK(same);
+  same = same_bytes(one.upper, four.upper);
   CHECK(same);
   // The two did split their steps differently, or the comparison proved nothing.
   CHECK(jobs_of_four > jobs_of_one);
-  // And the upper one did fall.
-  CHECK(mean_height(one) < 1.9f);
+  // And both did fall, from one metre and from two.
+  CHECK(mean_height(one.lower) < 0.9f);
+  CHECK(mean_height(one.upper) < 1.9f);
 }

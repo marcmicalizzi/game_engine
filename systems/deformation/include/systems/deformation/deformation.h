@@ -36,8 +36,9 @@
 // makes it again **in its rest shape where the entity is, awake**. The reduced cage of tier 1 costs
 // about a quarter of the full one and does not exist yet (roadmap S71), and the full cage in its
 // place would spend the ambient budget on what the plan prices at a quarter. A cage has nowhere to
-// keep its shape, its speed or its sleep while it is gone. Its going wakes nothing. The tier is the
-// caller's to assign: this capability follows the hooks, and never demotes a cage for its cost.
+// keep its shape, its speed or its sleep while it is gone. Its going wakes nothing. **The tier is
+// the caller's to assign until roadmap S71**, which gives this capability the assignment ADR-0026
+// asks of it: today it follows the hooks, and never demotes a cage for its cost.
 //
 // **Determinism: hashed**, whatever `DeformableVolume::gameplay` says: a cage pushes the rigid
 // bodies it touches, and those are in the hash. Cages are made in the order the hooks are called,
@@ -79,14 +80,19 @@ const char* refusal_name(Refusal refusal) noexcept;
 // What the deformable volumes of a physics world cost, against ADR-0029's two budgets: all of
 // them, whoever made them, as `physics::WorldStats::soft_body_budget` measures them.
 struct BudgetReport {
-  physics::SoftBodyBudget last;  // the last step's; all zero when the world holds no cage
-  // Since `install`. A tick is counted while the world holds a cage, awake or not.
+  // The last counted step's; all zero when the world holds no cage.
+  physics::SoftBodyBudget last;
+  // Since `install`. A tick is counted here when the world was stepped with a cage in it, awake or
+  // not.
   u64 ticks = 0;
   u64 ambient_over = 0;  // ticks past `physics::k_deformable_ambient_budget_ms`
   u64 hero_over = 0;     // ticks past `physics::k_deformable_hero_budget_ms`
   u64 heroes_over = 0;   // ticks with more than the one hero the allowance is for
   f32 worst_ambient_ms = 0.0f;
   f32 worst_hero_ms = 0.0f;
+  // Ticks that found a cage in a world nothing had stepped since the tick before. In none of the
+  // counts above: there is no step to read, and the cages stand still.
+  u64 unstepped = 0;
 };
 
 // Counts one step's figures into `report`. What the system does once a tick, apart so that a case
@@ -116,8 +122,9 @@ class DeformationSystem {
 
   // Registers `world::Transform` and `DeformableVolume` with the world and the report with the
   // scheduler. Once per object, outside a tick, before the first record is materialized. All three
-  // arguments must outlive this object. `physics` is initialized; **somebody else steps it**, and a
-  // host with nothing that does has cages that never move.
+  // arguments must outlive this object. `physics` is initialized; **somebody else steps it**. With
+  // nothing that does, its cages never move, which `BudgetReport::unstepped` counts and the log
+  // says once.
   void install(ecs::SimWorld& sim, sim::SimScheduler& scheduler, physics::World& physics);
 
   // For `SimScheduler::add_hooks`, **after** the hooks of the store that makes the entities
@@ -187,10 +194,12 @@ class DeformationSystem {
   Vector<u32> free_;
   HashMap<Id128, u32> by_id_;  // looked up, never walked
   BudgetReport report_;
+  u64 steps_seen_ = 0;  // the physics world's step count when it was last looked at
   u64 made_ = 0;
   u64 removed_ = 0;
-  u32 logged_refusals_ = 0;   // one bit a reason: each is logged once
-  bool logged_over_ = false;  // the first tick past a budget is logged, the rest are counted
+  u32 logged_refusals_ = 0;        // one bit a reason: each is logged once
+  bool logged_over_ = false;       // the first tick past a budget is logged, the rest are counted
+  bool logged_unstepped_ = false;  // so is the first that found the world not stepped
 };
 
 }  // namespace engine::deformation
