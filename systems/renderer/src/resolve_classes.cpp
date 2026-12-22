@@ -252,7 +252,8 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
           // R330: the same, where the scene holds the table.
           water_wet_reach_specialize_class(folded.specialization, scene_->water_reach().width != 0u,
                                            c);
-          sward_shade_specialize(folded.specialization);  // G245: on every class
+          sward_shade_specialize(folded.specialization);     // G245: on every class
+          sward_card_law_specialize(folded.specialization);  // G305: the same
         }
         if (!gfx::create_graphics_pipeline(device, folded, pipelines_.resolve_class_folded[f][c],
                                            error)) {

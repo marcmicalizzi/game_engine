@@ -34,6 +34,7 @@
 #include "brdf_reference.h"
 #include "raster_path.h"
 #include "scene_fixture.h"
+#include "sward_card_reference.h"
 
 #include <domain/geometry/cluster.h>
 #include <domain/gfx/acceleration.h>
@@ -43,6 +44,8 @@
 #include <domain/gfx/device.h>
 #include <domain/gfx/frame.h>
 #include <domain/gfx/render_graph.h>
+#include <domain/gfx/sward_card.h>
+#include <domain/gfx/sward_shade.h>
 #include <domain/gfx/visibility_resolve.h>
 
 #include <doctest/doctest.h>
@@ -610,6 +613,300 @@ TEST_CASE("material resolve: shading matches a CPU reference over roughness and 
   scene.destroy(device);
   for (gfx::BufferResource* b : {&host_color, &params, &vis, &vis_below, &lights,
                                  &cluster_materials, &materials, &triangles, &clusters}) {
+    gfx::destroy_buffer(device, *b);
+  }
+  frames.destroy();
+  device.destroy();
+}
+
+// G305 (docs/experiments/grass-sward.md, "The card's law (G305)"): the quad as a sward's card — an
+// instance of the field kind, vertex records off the neutral one, a material with a normal map —
+// seen from a grazing eye under a sun ahead of it and one behind it, with a point light, opaque and
+// transmitting. A pixel of it is the mean of brdf_reference.h's BSDF over the blades, summed blade
+// by blade (sward_card_reference.h), within 2 of 255. The same pipeline over neutral records and
+// the pipeline made without the constant draw the same bytes: a pixel that is no card's is
+// today's. The mesh has no UVs, so the normal map is named and never sampled.
+TEST_CASE("material resolve: a sward card takes the mean of its blades") {
+  namespace card_ref = engine::gfx::sward_card_reference;
+  gfx::Device device;
+  std::string error;
+  if (!gfx_test::open_device(device)) return;
+  if (!gfx_test::require(device, {gfx_test::Need::VisibilityBuffer})) return;
+
+  const Vec3 positions[4] = {Vec3{-5.0f, 0.0f, -5.0f}, Vec3{5.0f, 0.0f, -5.0f},
+                             Vec3{5.0f, 0.0f, 5.0f}, Vec3{-5.0f, 0.0f, 5.0f}};
+  const u32 indices[6] = {0, 2, 1, 0, 3, 2};
+  geometry::ClusterMesh mesh;
+  REQUIRE(
+      geometry::build_clusters(positions, indices, geometry::ClusterBuildOptions{}, mesh, &error));
+  REQUIRE(mesh.clusters.size() == 1);
+
+  // Two materials by two suns, drawn three ways: the law over a card's records, the law over
+  // neutral ones, and no law over a card's records.
+  constexpr u32 k_looks = 4;
+  constexpr u32 k_draws = 3 * k_looks;
+  constexpr gfx::BufferUsage k_storage = gfx::BufferUsage::Storage;
+  gfx::ResolveMaterial material_table[2];
+  for (gfx::ResolveMaterial& m : material_table) {
+    m.albedo = Vec4{0.055f, 0.12f, 0.035f, 0.7f};
+    m.emissive = Vec4{};
+    m.normal_texture = 1u;  // any but none: what tells a card, never sampled here
+  }
+  gfx::set_foliage_optics(material_table[1], 0.8f, 0.0f);
+  const u32 material_index[2] = {0u, 1u};
+  gfx::InstanceDesc card_instance{};
+  gfx::set_instance_placement(card_instance, Mat4::identity(), WorldPos::origin());
+  card_instance.flags |= gfx::k_instance_untraced | gfx::k_instance_shadow_rest;
+  // A record a vertex, twice: a card's (a floor's occlusion, a neutral hue), then neutral ones.
+  u32 records[8];
+  for (u32 i = 0; i < 8; ++i)
+    records[i] = i < 4 ? 0x00808059u : gfx::k_sward_shade_neutral;
+  REQUIRE(records[0] != gfx::k_sward_shade_neutral);
+  gfx::ResolveLight light_table[1];
+  light_table[0].position_radius = Vec4{3.0f, 4.0f, -2.0f, 12.0f};
+  light_table[0].color_intensity = Vec4{1.0f, 0.85f, 0.7f, 40.0f};
+
+  gfx::BufferResource clusters;
+  gfx::BufferResource triangles;
+  gfx::BufferResource instances;
+  gfx::BufferResource materials;
+  gfx::BufferResource cluster_materials;
+  gfx::BufferResource shade;
+  gfx::BufferResource lights;
+  gfx_test::SingleInstance scene;
+  REQUIRE(scene.create(device, mesh, 1, &error));
+  REQUIRE(gfx::upload_buffer(device, mesh.clusters.data(), sizeof(geometry::ClusterDesc), k_storage,
+                             clusters, &error));
+  REQUIRE(gfx::upload_buffer(device, mesh.triangles.data(), mesh.triangles.size() * sizeof(u32),
+                             k_storage, triangles, &error));
+  REQUIRE(gfx::upload_buffer(device, &card_instance, sizeof(card_instance), k_storage, instances,
+                             &error));
+  REQUIRE(gfx::upload_buffer(device, material_table, sizeof(material_table), k_storage, materials,
+                             &error));
+  REQUIRE(gfx::upload_buffer(device, material_index, sizeof(material_index), k_storage,
+                             cluster_materials, &error));
+  REQUIRE(gfx::upload_buffer(device, records, sizeof(records), k_storage, shade, &error));
+  REQUIRE(gfx::upload_buffer(device, light_table, sizeof(light_table), k_storage, lights, &error));
+
+  const Vec3 eye{0.0f, 3.0f, 9.0f};  // 18 degrees down to the quad's middle
+  const Vec3 target{};
+  const Vec3 up{0.0f, 1.0f, 0.0f};
+  const f32 fov_y = radians(60.0f);
+  const Mat4 view_proj = perspective_reversed_z(fov_y, 1.0f, 0.1f) * look_at(eye, target, up);
+  gfx::BufferResource vis;
+  gfx::BufferResource params;
+  gfx::BufferResource host_color;
+  REQUIRE(gfx::create_buffer(
+      device, u64{k_size} * k_size * sizeof(u64),
+      k_storage | gfx::BufferUsage::ShaderDeviceAddress | gfx::BufferUsage::TransferDst, false, vis,
+      &error));
+  REQUIRE(gfx::create_buffer(device, sizeof(gfx::ResolveParams) * k_draws,
+                             k_storage | gfx::BufferUsage::ShaderDeviceAddress, true, params,
+                             &error));
+  REQUIRE(gfx::create_buffer(device, u64{k_size} * k_size * 4 * k_draws,
+                             gfx::BufferUsage::TransferDst, true, host_color, &error));
+
+  gfx::FrameContext frames;
+  REQUIRE(frames.create(device, 2, &error));
+  gfx::BindlessSet bindless;
+  REQUIRE(bindless.create(device, gfx::BindlessConfig{}, &error));
+  gfx::ShaderModuleHandle resolve_module =
+      gfx::create_shader_module(device, shaders::k_visibility_resolve_spirv,
+                                shaders::k_visibility_resolve_spirv_size, &error);
+  REQUIRE(resolve_module.valid());
+  gfx_test::ClusterRaster raster;
+  REQUIRE_MESSAGE(raster.create(device, bindless.pipeline_layout(),
+                                geometry::ClusterBuildOptions{}.max_triangles, &error),
+                  error);
+  gfx::GraphicsPipelineDesc resolve_desc;
+  resolve_desc.vertex = resolve_module;
+  resolve_desc.vertex_entry = "vs_fullscreen";
+  resolve_desc.fragment = resolve_module;
+  resolve_desc.fragment_entry = "fs_resolve";
+  resolve_desc.layout = bindless.pipeline_layout();
+  resolve_desc.color_format = gfx::Format::R8G8B8A8Unorm;
+  gfx::PipelineHandle plain_pipeline = {};
+  gfx::PipelineHandle law_pipeline = {};
+  REQUIRE_MESSAGE(gfx::create_graphics_pipeline(device, resolve_desc, plain_pipeline, &error),
+                  error);
+  resolve_desc.specialization.set(gfx::k_spec_sward_card_law, 1u);
+  REQUIRE_MESSAGE(gfx::create_graphics_pipeline(device, resolve_desc, law_pipeline, &error), error);
+
+  gfx::ClusterDrawParams draw{};
+  draw.view_proj = view_proj;
+  draw.clusters = clusters.address;
+  draw.mesh = scene.meshes.address;
+  draw.instances = instances.address;
+  draw.triangles = triangles.address;
+  draw.visibility = vis.address;
+  draw.extent = gfx::draw_extent(k_size, k_size);
+
+  const Vec4 sky{0.2f, 0.3f, 0.4f, 1.0f};
+  const f32 sun_intensity = 4.0f;  // a green this dark sits low on the display's curve at 1
+  const Vec3 suns[2] = {normalize(Vec3{0.3f, 0.4f, -1.0f}), normalize(Vec3{0.5f, 1.2f, 1.0f})};
+  gfx::ResolveParams base{};
+  base.sky = sky;
+  base.camera = Vec4{eye, 0.0f};
+  base.view_proj = view_proj;
+  base.visibility = vis.address;
+  base.clusters = clusters.address;
+  base.mesh = scene.meshes.address;
+  base.instances = instances.address;
+  base.triangles = triangles.address;
+  base.materials = materials.address;
+  base.lights = lights.address;
+  base.light_count = 1;
+  base.width = k_size;
+  base.height = k_size;
+  base.sward_shade_vertices = 4;
+  auto* blocks = static_cast<gfx::ResolveParams*>(params.mapped);
+  u64 block_address[k_draws];
+  for (u32 i = 0; i < k_draws; ++i) {
+    const u32 look = i % k_looks;
+    blocks[i] = base;
+    blocks[i].cluster_materials = cluster_materials.address + (look & 1u) * sizeof(u32);
+    blocks[i].sun = Vec4{suns[look >> 1u], sun_intensity};
+    blocks[i].sward_shade = shade.address + (i / k_looks == 1u ? 4u * sizeof(u32) : 0u);
+    block_address[i] = params.address + i * sizeof(gfx::ResolveParams);
+  }
+
+  gfx::RenderGraph graph(device);
+  const gfx::RgBuffer rg_vis = graph.import_buffer("vis", vis);
+  const gfx::RgBuffer rg_host = graph.import_buffer("host", host_color);
+  gfx::RgImage targets[k_draws];
+  for (gfx::RgImage& image : targets) {
+    image = graph.create_image(
+        "resolved", {k_size, k_size, gfx::Format::R8G8B8A8Unorm,
+                     gfx::ImageUsage::ColorAttachment | gfx::ImageUsage::TransferSrc});
+  }
+  graph.add_pass(
+      "clear", gfx::PassKind::Transfer,
+      [&](gfx::PassBuilder& b) { b.write(rg_vis, gfx::Access::TransferWrite); },
+      [&](gfx::CommandList cb, gfx::RenderGraph&) {
+        cb.fill_buffer(vis.buffer, 0, gfx::k_whole_size, 0);
+      });
+  graph.add_pass(
+      "visibility", gfx::PassKind::Raster,
+      [&](gfx::PassBuilder& b) {
+        b.render_area(k_size, k_size);
+        b.write(rg_vis, gfx::Access::FragmentReadWrite);
+      },
+      [&](gfx::CommandList cb, gfx::RenderGraph&) { raster.draw(cb, bindless, draw, 1); });
+  for (u32 i = 0; i < k_draws; ++i) {
+    graph.add_pass(
+        "resolve", gfx::PassKind::Raster,
+        [&, i](gfx::PassBuilder& b) {
+          gfx::ClearColor clear{};
+          b.color_attachment(targets[i], gfx::LoadOp::Clear, clear);
+          b.read(rg_vis, gfx::Access::FragmentRead);
+        },
+        [&, i](gfx::CommandList cb, gfx::RenderGraph&) {
+          cb.bind_pipeline(gfx::BindPoint::Graphics,
+                           i < 2 * k_looks ? law_pipeline : plain_pipeline);
+          bindless.bind(cb, gfx::BindPoint::Graphics);
+          cb.push_constants(bindless.pipeline_layout(), gfx::ShaderStage::All, 0, sizeof(u64),
+                            &block_address[i]);
+          cb.draw(3, 1, 0, 0);
+        });
+  }
+  graph.add_pass(
+      "readback", gfx::PassKind::Transfer,
+      [&](gfx::PassBuilder& b) {
+        for (const gfx::RgImage& image : targets)
+          b.read(image, gfx::Access::TransferRead);
+        b.write(rg_host, gfx::Access::TransferWrite);
+      },
+      [&](gfx::CommandList cb, gfx::RenderGraph& g) {
+        for (u32 i = 0; i < k_draws; ++i) {
+          VkBufferImageCopy region{};
+          region.bufferOffset = u64{k_size} * k_size * 4 * i;
+          region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+          region.imageExtent = {k_size, k_size, 1};
+          vkCmdCopyImageToBuffer(gfx::vk::native(cb), gfx::vk::native(g.image(targets[i]).image),
+                                 gfx::vk::native(g.image_layout(targets[i])),
+                                 gfx::vk::native(host_color.buffer), 1, &region);
+        }
+      });
+  REQUIRE_MESSAGE(graph.compile(&error), error);
+  gfx::CommandList commands = frames.begin_frame();
+  graph.execute(commands);
+  REQUIRE(frames.wait(frames.end_frame()));
+
+  const std::size_t image_bytes = std::size_t{k_size} * k_size * 4;
+  const auto* color = static_cast<const u8*>(host_color.mapped);
+  const double normal_up = static_cast<double>(gfx::k_sward_card_up);
+  const ref::Dvec3 axis{0.0, 1.0, 0.0};
+  ref::Light near_light;
+  near_light.position = ref::dvec3(light_table[0].position_radius);
+  near_light.radius = static_cast<double>(light_table[0].position_radius.w);
+  near_light.color = ref::dvec3(light_table[0].color_intensity);
+  near_light.intensity = static_cast<double>(light_table[0].color_intensity.w);
+  const ref::Dvec3 sky_light = ref::sky_radiance(ref::dvec3(sky));
+  const u32 samples[3][2] = {{64, 64}, {88, 74}, {34, 84}};
+  int worst = 0;
+  for (u32 look = 0; look < k_looks; ++look) {
+    CAPTURE(look);
+    const u8* law = color + image_bytes * look;
+    const u8* neutral = color + image_bytes * (k_looks + look);
+    const u8* plain = color + image_bytes * (2 * k_looks + look);
+    CHECK(std::memcmp(neutral, plain, image_bytes) == 0);
+    CHECK(std::memcmp(law, plain, image_bytes) != 0);
+    const ref::Dvec3 sun = ref::dvec3(suns[look >> 1u]);
+    const ref::Dvec3 lit_ground = ref::ground_radiance(
+        ref::dvec3(base.ground), sun, static_cast<double>(sun_intensity), ref::dvec3(sky));
+    for (const u32(&at)[2] : samples) {
+      const gfx::ResolveMaterial& m = material_table[look & 1u];
+      ref::Surface s;
+      s.position =
+          ref::pixel_on_plane(ref::dvec3(eye), ref::dvec3(target), ref::dvec3(up),
+                              static_cast<double>(fov_y), 1.0, k_size, k_size, at[0], at[1], 0.0);
+      s.view = ref::normalize(ref::dvec3(eye) - s.position);
+      s.normal = axis;  // the card's plane, which the law does not read
+      s.albedo = ref::dvec3(m.albedo);
+      s.roughness = static_cast<double>(m.albedo.w);
+      s.transmit = static_cast<double>(gfx::foliage_transmit(m));
+      ref::Dvec3 linear = card_ref::card_direct(s, axis, sun, normal_up) *
+                          static_cast<double>(sun_intensity);
+      const ref::Dvec3 to_light = near_light.position - s.position;
+      const double reach =
+          ref::distance_attenuation(ref::dot(to_light, to_light), near_light.radius);
+      REQUIRE(reach > 0.0);
+      linear = linear + card_ref::card_direct(s, axis, ref::normalize(to_light), normal_up) *
+                            near_light.color * (near_light.intensity * reach);
+      const card_ref::Means mean = card_ref::means(axis, s.view, sun, normal_up);
+      const ref::Dvec3 front = ref::hemisphere_ambient(sky_light, lit_ground, mean.normal.y);
+      const ref::Dvec3 back = ref::hemisphere_ambient(sky_light, lit_ground, -mean.normal.y);
+      const double n_dot_v = ref::dot(mean.normal, s.view);
+      linear = linear +
+               (front + back * ref::foliage_share(s.albedo, s.transmit)) *
+                   ref::env_albedo(s, n_dot_v) +
+               front * ref::env_specular_of(s, n_dot_v);
+      const u8 expect[3] = {ref::display(linear.x), ref::display(linear.y),
+                            ref::display(linear.z)};
+      const u8* got = law + (std::size_t{at[1]} * k_size + at[0]) * 4;
+      int here = 0;
+      for (u32 c = 0; c < 3; ++c)
+        here = std::max(here, std::abs(int{got[c]} - int{expect[c]}));
+      worst = std::max(worst, here);
+      CHECK(got[3] == 255);
+      CHECK_MESSAGE(here <= 2, "pixel " << at[0] << "," << at[1] << ": gpu " << int{got[0]} << ","
+                                        << int{got[1]} << "," << int{got[2]} << " reference "
+                                        << int{expect[0]} << "," << int{expect[1]} << ","
+                                        << int{expect[2]});
+    }
+  }
+  MESSAGE("a sward card against its blades summed one by one, "
+          << std::string(raster.name()) << " path: worst " << worst << " of 255 (tolerance 2)");
+
+  graph.reset();
+  gfx::destroy_pipeline(device, law_pipeline);
+  gfx::destroy_pipeline(device, plain_pipeline);
+  raster.destroy(device);
+  gfx::destroy_shader_module(device, resolve_module);
+  bindless.destroy();
+  scene.destroy(device);
+  for (gfx::BufferResource* b : {&host_color, &params, &vis, &lights, &shade, &cluster_materials,
+                                 &materials, &instances, &triangles, &clusters}) {
     gfx::destroy_buffer(device, *b);
   }
   frames.destroy();

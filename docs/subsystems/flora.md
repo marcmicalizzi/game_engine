@@ -263,7 +263,9 @@ Section 37 has no load-bearing or collider flags. Section 41 is ao/thickness/hue
 unorm8 bytes per **cluster** vertex after page reordering. Phase needs no stored attribute.
 The resolve reads its ao, hue and age behind `renderer.sward.vertex_shade`, off by default (G245,
 [grass kinds](../experiments/grass-kinds.md), section 10), but for a scene streamed in pages;
-thickness is read by nothing. UVs cover each blade, and cards address their own atlas rectangle.
+thickness is read by nothing. `renderer.sward.card_law`, off, tells a card by them (G305, [the
+law](../experiments/grass-sward.md#the-cards-law-g305)). UVs cover each blade, and cards address
+their own atlas rectangle.
 
 **A seed mix (G238)**: `mix` names up to three kinds beside `species` (`k_sward_mix_most`), each
 with its share of the patch's crowns, the lead taking what they leave; five lawn profiles join the

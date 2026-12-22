@@ -1712,3 +1712,106 @@ as `card_tile_coverage`, on by default since G266; G236's case takes `ENGINE_SWA
 mown turf (2026-12-16: ryegrass at 5 cm and 16,384 blades a square metre, a visible line where the
 far form starts and a woven pattern of rows on the hill past it) is the case the mend is judged on,
 with a meadow of several patches beside it, since one repeated patch makes the rows plainer.
+
+## The card's law (G305)
+
+2026-12-22, roadmaps G305 and G247. Written 2026-12-22; not compiled or run. The form the section
+above asks for: behind `renderer.sward.card_law`, **off** by default, a pixel of a sward's card is
+shaded as the mean of the blades the card stands for, whatever way its plane or its baked normal
+faces, so its tone does not turn with its patch. Off, no pipeline carries the constant and no load
+keeps a record for it: the frame is today's.
+
+**What is known.** Radiative transfer through leaves does not shade a leaf layer as a surface: it
+averages one leaf's scattering over the leaves' normals, each weighted by its area toward the eye
+and toward the light (the area scattering phase function: Ross 1981; Shultis and Myneni 1988).
+For leaves of one inclination and every azimuth the average is a closed form, the volume
+scattering functions of the SAIL model (Verhoef 1984). A leaf in those models is bi-Lambertian,
+with a specular term beside it where the angles ask for one (after Vanderbilt and Grant 1985 and
+Nilson and Kuusk 1989, in Privette and others 1994). A lawn is an erectophile canopy, its leaves
+steep (Sandmeier and others 1998, [grass kinds](grass-kinds.md)).
+
+| Source | Used for | How far read |
+|---|---|---|
+| Verhoef 1984, *Remote Sensing of Environment* 16, 125–141 | the closed form of the two diffuse means | not opened: its abstract in a search's excerpt, and the functions as a later page describes them; held here by summing leaves, below |
+| Privette, Myneni, Tucker and Emery 1994, *Remote Sensing of Environment* 48, 89–105 | the leaf as a bi-Lambertian sheet with a specular term; five idealized leaf angle distributions | the introduction |
+| Ross 1981; Shultis and Myneni 1988 | the average as published | not opened, excerpts only |
+| Campbell 1986, 1990 | the ellipsoidal spread of inclinations | not opened, as [the canopy law](grass-shadows-g249.md) has it |
+
+No code was copied and no constant is taken from any of them.
+
+**The law.** The leaves stand for one canopy with G250's gap law, so no number is new: their
+normals' part along the patch's up axis is that law's own projection straight up, k(90°) =
+0.292 at `k_canopy_chi` 0.5, an inclination of 73 degrees, every azimuth alike, each leaf
+two-sided and seen on the face toward the eye. Then
+
+- **the diffuse means are exact**: of the light's cosine on the face the eye sees (reflected, by the
+  material's own albedo and Fresnel, which reads the light and the eye alone) and on the other
+  (through the blade, by the material's transmittance share). At 90 degrees they are the two
+  functions above, (π/4) cos e φ(Δ) and φ(π − Δ), over the leaves' projection;
+- **the lobe is taken at six azimuths** from the eye's own, so it too never reads the patch's turn.
+  Against the converged mean over suns, azimuths and eyes it is 1.5 % of the lit tone off on
+  average and 36 % at worst, on an opaque card with a sun 5 degrees up nearly ahead, where the tone
+  is close to nothing; four azimuths were 4.2 % on average and eight 0.9 %. The lobe is 12 % of the
+  tone on average and up to half of it, so it could not be left out;
+- **the ambient is taken over the faces the eye sees**, by their mean normal: exact for a
+  hemisphere linear in the normal. The scene's cache is read along that mean's direction;
+- the roughness is the blades' own (the spread of the baked normals widens it for a card drawn as a
+  plane, and here would count the same spread twice), and the material's `spread` is not read.
+
+`sward_card.slang` holds it, over `brdf.slang`'s own terms and with none of them changed;
+`domain/gfx/sward_card.h` is its geometry on the CPU and `sward_card_reference.h` sums the leaves one
+by one in double over `brdf_reference.h`'s `eval`. It is a file of its own because it is a law
+of an axis and a distribution, where `brdf.slang` is a law of a normal. By arithmetic beside the
+source, the closed form is the leaves' sum to 5e-9 in double, and to 6e-8 in f32.
+
+**Against the near form**, blades of Campbell's whole spread (the reference's `near_form_direct`),
+the sun's share in luminance, law over blades, at the green (0.055, 0.12, 0.035) and roughness 0.7:
+
+| Sun | Eye | Opaque | Transmittance share 0.8 |
+|---|---|---:|---:|
+| 60°, behind | 3.9° down | 0.993 | 0.969 |
+| 60°, behind | 12.5° down | 0.964 | 0.949 |
+| 10°, behind | 3.9° / 12.5° down | 1.041 / 1.051 | the same |
+| 10°, ahead | 3.9° / 12.5° down | nothing against nothing | 1.006 / 1.000 |
+
+At most 5.2 % of the sun's share, about 1 L* at a turf's 40: the bound the section above set. The
+turn's own ratio, 1.31 to 1.41, is 1 by construction. **Where it is weak**: one inclination is
+not the whole spread for an eye high over the field. Within 12 % to 22 degrees down; about 17 % dark
+at 45 degrees with the sun to the side, and 30 % dark straight down at noon.
+
+**What tells a card.** Nothing new is stored. A pixel is a card's where its instance is of the field
+kind (`k_instance_untraced` and `k_instance_shadow_rest`), its triangle has a corner whose section 41
+record is not the neutral one, and its material has a normal map: a modelled blade has its own
+normals and none, and a card's map is the picture of the blades it stands for. It is what the
+asset declares, never which generator made it; an asset of modelled blades that carries both the
+records and a normal map would be taken for a card. The records are G245's, loaded when either
+switch is on, so **a scene streamed in pages, which uploads none, draws its cards as today**. No
+cooked byte, atlas or coverage moves, and no version steps.
+
+**What does not read it**: a traced hit's shading (a reflection, the bounce, refraction) and the
+reference path tracer, as with G245's shade; a field-kind instance is masked from those rays unless
+its caster is asked for. Under the sun pass the ray leaves from the side the pass chose for the
+plane. A card under the law asks the sun and every light, whichever side of its plane they are
+on, and is left out of the backlit tier's estimate: rays a plane facing away did not ask. That and
+the arithmetic are its cost: **resolve on the walked meadow at 3840 x 2160, native, off / on:
+`____` / `____` ms** (owed).
+
+**What it does not close.** The cards carry no straw: their records have a neutral hue and no age,
+so where a kind has dead blades the near form's mean stands above the cards' by about 0.6, 2.0 and
+4.7 L* at a dead share of 0.03, 0.1 and 0.25. The mend is in the cook (a card's record carrying its
+kind's mean age), which moves cooked bytes, and is not made here.
+
+**The measure**, owed: `sward_steps_tests.cpp`'s case of this name, a line a sun and tier.
+
+| Configuration | H2 L* off | H2 L* on | ΔE off / on | square − diagonal L*, off / on | patches' spread L*, off / on |
+|---|---|---|---|---|---|
+| traced, 60° | `____` | `____` | `____` | `____` | `____` |
+| traced, 10° behind | `____` | `____` | `____` | `____` | `____` |
+| traced, 10° ahead | `____` | `____` | `____` | `____` | `____` |
+| maps, 60° | `____` | `____` | `____` | `____` | `____` |
+| maps, 10° behind | `____` | `____` | `____` | `____` | `____` |
+| maps, 10° ahead | `____` | `____` | `____` | `____` | `____` |
+
+The cases with no device (`sward_card_tests.cpp`) hold the f32 form to the summed leaves, the tone to
+a patch turned by any angle, the table above, and the energy to the leaves'; `shading_tests.cpp`
+holds a drawn card to 2 of 255 of the summed blades, and a pixel that is no card's to today's bytes.

@@ -174,6 +174,42 @@ TEST_CASE("renderer: renderer.sward.vertex_shade is off, and moves no pipeline w
   }
 }
 
+// G305 (docs/experiments/grass-sward.md, "The card's law (G305)"): the same of the card's law, whose
+// constant is its own: off, no pipeline of any tier carries it, whichever way G245's switch is; on,
+// every tier's does, and nothing else of the word moves.
+TEST_CASE("renderer: renderer.sward.card_law is off, and moves no pipeline while it is off") {
+  const auto value = [](const gfx::Specialization& spec, u32 id) {
+    for (u32 i = 0; i < spec.count; ++i)
+      if (spec.ids[i] == id) return spec.values[i];
+    return ~0u;
+  };
+  CHECK_FALSE(sward_card_law_tunable());  // the default
+  ScenePipelineFacts facts;
+  for (const bool water : {false, true}) {
+    for (const bool shadows : {false, true}) {
+      for (const bool shade : {false, true}) {
+        CAPTURE(water);
+        CAPTURE(shadows);
+        CAPTURE(shade);
+        facts.water = water;
+        REQUIRE(tunables::apply_overrides(shade ? "renderer.sward.vertex_shade=true"
+                                                : "renderer.sward.vertex_shade=false"));
+        const ResolvePipelineChoice off = resolve_pipeline_choice(facts, shadows, 0);
+        REQUIRE(tunables::apply_overrides("renderer.sward.card_law=true"));
+        const ResolvePipelineChoice on = resolve_pipeline_choice(facts, shadows, 0);
+        REQUIRE(tunables::apply_overrides("renderer.sward.card_law=false"));
+        REQUIRE(tunables::apply_overrides("renderer.sward.vertex_shade=false"));
+        CHECK(value(off.specialization, gfx::k_spec_sward_card_law) == ~0u);
+        CHECK(value(on.specialization, gfx::k_spec_sward_card_law) == 1u);
+        CHECK(value(off.specialization, gfx::k_spec_sward_shade) ==
+              value(on.specialization, gfx::k_spec_sward_shade));
+        CHECK(on.specialization.count == off.specialization.count + 1u);
+        CHECK(std::string(on.module) == std::string(off.module));
+      }
+    }
+  }
+}
+
 // G245: the shader's neutral word and the container's default record are one thing said in two
 // modules that do not link each other; this is where both are in reach.
 TEST_CASE("renderer: a sward vertex's neutral word is the container's default record") {

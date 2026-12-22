@@ -1716,9 +1716,10 @@ struct ResolveParams {
   // vertex's own shade"): `sward_shade`, the scene's section 41 records (`GpuScene::sward_shade`),
   // a u32 a scene-wide vertex, 0 for none and for a scene streamed in pages, whose vertices are its
   // page slots'; `sward_shade_vertices`, how many it holds, past which a vertex is neutral. Read by
-  // every resolve module, and only by a pipeline made with `k_spec_sward_shade`. The last word is
-  // pad. A new 16-byte row at 672, laid before R273's as G250's is, so that the rows only the water
-  // modules declare stay the block's last: the block grew from 704 to 720 bytes.
+  // every resolve module, and only by a pipeline made with `k_spec_sward_shade`, or with
+  // `k_spec_sward_card_law`, which tells a card by them (G305). The last word is pad. A new 16-byte
+  // row at 672, laid before R273's as G250's is, so that the rows only the water modules declare
+  // stay the block's last: the block grew from 704 to 720 bytes.
   u64 sward_shade = 0;
   u32 sward_shade_vertices = 0;
   u32 sward_shade_pad = 0;
