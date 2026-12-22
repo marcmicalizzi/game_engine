@@ -317,6 +317,49 @@ TEST_CASE("engine-content flora: a sward cook's provenance holds its cover targe
         doctest::Approx(flora::sward_drawn_width_scale(file.sward)).epsilon(1e-12));
 }
 
+// G275 (docs/experiments/grass-sward.md, "The far card's steps (G275)"): a recipe that names
+// `card_steps` cooks that many thinner cards beside `distance.clusters`, the top sixteenths, and
+// says in its provenance what each kept; one that names none writes none and says nothing.
+TEST_CASE("engine-content flora: a sward cook writes the far card's steps it is asked for (G275)") {
+  const test::TempDir tmp("engine_content_sward_steps");
+  REQUIRE(tmp.ok());
+  const auto cook = [&tmp](const char* name, const char* steps) {
+    const std::string params = tmp.file(std::string(name) + ".flora.json");
+    write_text(params, std::string(R"({"species":"sward","sward":{"seed":8801,"blades_m2":64,)") +
+                           R"("card_px":32,"fit_lods":false)" + steps + "}}");
+    const std::string dir = tmp.file(name);
+    const Output built = run({"flora", params, tmp.file(std::string(name) + ".clusters"),
+                              "--no-materials", "--sward-assets", dir});
+    REQUIRE_MESSAGE(built.exit_code == 0, built.text);
+    return dir;
+  };
+  const std::string none = cook("none", ""), some = cook("some", R"(,"card_steps":2)");
+  const auto bytes = [](const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  };
+  CHECK_FALSE(std::filesystem::exists(none + "/distance-s15.clusters"));
+  CHECK_FALSE(std::filesystem::exists(some + "/distance-s13.clusters"));
+  CHECK(bytes(none + "/provenance.json").find("card_steps") == std::string::npos);
+  JsonValue provenance;
+  REQUIRE(parse_json(bytes(some + "/provenance.json"), provenance).ok);
+  const JsonValue* steps = provenance.find("card_steps");
+  REQUIRE(steps != nullptr);
+  REQUIRE(steps->is_array());
+  REQUIRE(steps->size() == 2);
+  u64 groups = 0;
+  for (usize i = 0; i < 2; ++i) {
+    const JsonValue& row = (*steps)[i];
+    CHECK(number(row, "sixteenths") == 14 + i);
+    CHECK(number(row, "triangles") == 6 * number(row, "groups"));
+    CHECK(number(row, "groups") >= groups);  // the finer step holds the coarser one's groups
+    groups = number(row, "groups");
+    const std::string path = some + (i == 0 ? "/distance-s14.clusters" : "/distance-s15.clusters");
+    const Output info = run({"info", path});
+    CHECK_MESSAGE(info.exit_code == 0, info.text);
+  }
+}
+
 namespace {
 struct SectionHash {
   u32 kind;

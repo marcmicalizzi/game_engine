@@ -804,7 +804,7 @@ enum CrownPattern : u8 {
 
 /// Grass ground cover (G90, docs/experiments/grass-sward.md). Dimensions come from the named
 /// species profile; budget controls sampled blades, never silently enlarges their near width.
-struct Sward @version(9) @additive(5, 6, 7, 8, 9) {
+struct Sward @version(10) @additive(5, 6, 7, 8, 9, 10) {
   /// tall_fescue, perennial_ryegrass, timothy, cocksfoot, wood_melick, wavy_hairgrass, bent, red_fescue,
   /// tufted_hairgrass, mat_grass (G137); kentucky_bluegrass, creeping_bentgrass, chewings_fescue,
   /// hard_fescue, annual_bluegrass (G238, a lawn's).
@@ -942,6 +942,12 @@ struct Sward @version(9) @additive(5, 6, 7, 8, 9) {
   /// it; `false` builds the atlas G248 found, and is left out of the key, so such a recipe keeps
   /// the key and the derived data it had.
   card_tile_coverage: bool = true @since(9)
+  /// G275: how many thinner forms of the card `engine-content flora --sward-assets` writes beside
+  /// `distance.clusters`, 0..15: the top that many sixteenths of the patch's drawn leaves, each the
+  /// card groups of the next with some left out, over the whole card's one atlas and material. 0
+  /// writes none and is left out of the key. A placement reads them by `SwardFamily.steps`
+  /// (docs/experiments/grass-sward.md, "The far card's steps (G275)").
+  card_steps: u32 = 0 @since(10)
 }
 
 
@@ -1177,8 +1183,21 @@ enum SwardForm : u8 {
   short_sod
   short_tussock
 }
+/// G275: how the far cards (ring 1's, and the inner ring's card of an evenly painted cell) meet a
+/// density between two classes, and where such a card stands.
+enum SwardFarShare : u8 {
+  /// Ring 1 picks a class by whole cells, moved and freely turned; the families' `steps` are not
+  /// read.
+  off
+  /// The card's step nearest the paint's share, at the cell's centre with the free turn.
+  centred
+  /// The step, moved and freely turned as the pick's cards are.
+  moved
+  /// The step at the cell's centre on the near form's quarter turn, in both rings.
+  quartered
+}
 /// One density class, shared patches in two resident forms. Paths resolve relative to the scene.
-struct SwardFamily @version(2) {
+struct SwardFamily @version(3) @additive(3) {
   /// Rendered density fraction: (0,1], ascending across the placement entry's families.
   density: f32 = 1.0
   /// Equal nonempty lists, 1..16 variants. Cards are cooked distance forms of the same meshes.
@@ -1187,6 +1206,11 @@ struct SwardFamily @version(2) {
   /// The growth form this family is a density class of (G137). Either every family of an entry
   /// names a form or none does; each named form's families ascend to a density of 1 on their own.
   form: SwardForm = any @since(2)
+  /// G275: the cards' thinner steps, read only where the entry's `far_share` is on: for each of
+  /// `cards` in order, the same number n of step meshes (0..15), ascending, which are the shares
+  /// (16 - n) / 16 to 15/16 of that card. Empty: this class has none, and its cells take it or the
+  /// class below whole.
+  steps: string[] @since(3)
 }
 /// G137's stature rule (flora.md, "Growth forms by site"): two scores per cell, tall against
 /// short and tussock against sod, each a weighted sum of the site's fields and a value noise of the
@@ -1256,7 +1280,7 @@ struct MeadowSpecies @version(1) {
 }
 /// The sward placement registry's parameters. The paint already contains shade, wet margins,
 /// slopes and excluded trails; do not apply those factors twice at runtime.
-struct SwardPlacements @version(5) @additive(5) {
+struct SwardPlacements @version(6) @additive(5, 6) {
   seed: u64 = 1
   /// Patch edge, metres: 1 or 2. Must divide the context tile size.
   cell_m: f32 = 1.0 @unit(m)
@@ -1301,4 +1325,8 @@ struct SwardPlacements @version(5) @additive(5) {
   /// renderer reads a read-whole scene's blocks part by part (`gfx::paint_pool_share`); a streamed
   /// tile's blocks have no pool yet and thin evenly to their mean, so it stays off.
   paint_blocks: bool = false @since(5)
+  /// G275 (docs/experiments/grass-sward.md, "The far card's steps (G275)"): ring 1's card is the
+  /// class above the paint at the cooked step nearest its share, rounded by the cell's hash, and
+  /// not a class picked by whole cells; needs a family that names `steps`. Off by default.
+  far_share: SwardFarShare = off @since(6)
 }

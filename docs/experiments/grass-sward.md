@@ -1191,10 +1191,11 @@ metres.
   hand-off's order (an independent stream of each part's hash), so the parts a share keeps are a
   nested set and the near form's blades and the card's bake groups thin alike. A thinned instance
   is never put at rest (`field_rests`, both mirrors): its rest pose is every part.
-- **Ring 1 and the far forms are outside the pool's reach** and keep the pick, the free turn and the
-  move: at a class edge their cards still draw whole cells of one class, as before, and the inner
-  ring's thinned cards hand over to them at the ring's edge, where the expected density is the same
-  and the cells' pattern is not. They need their own answer (the roadmap's G275, proposed).
+- **Ring 1 and the far forms are outside the pool's reach** and by default keep the pick, the free
+  turn and the move: at a class edge their cards draw whole cells of one class, as before, and the
+  inner ring's thinned cards hand over to them at the ring's edge, where the expected density is the
+  same and the cells' pattern is not. Behind the entry's `far_share` they draw cooked steps of the
+  class instead ([The far card's steps (G275)](#the-far-cards-steps-g275)).
 - **The forbs keep their cells** (G140, G167): a cell's drift follows the pick's answer and the
   moved centre the cell had, so the community's cover and every plant's place are main's.
 
@@ -1260,6 +1261,75 @@ steps by whole cells where the paint itself steps, now from the paint's density 
 paint's on the other instead of from bare to full. The walked meadow paints three values (0, 42 and
 255 of 255), so its trail is still a line of 1 m cells, each side drawn at its paint. G278 mends
 it, next.
+
+### The far card's steps (G275)
+
+Written 2026-12-22 as a design with its code and cases; **nothing here has been compiled, cooked or
+drawn yet**, every number below is arithmetic, and the switch is off. The fault: past the inner ring
+a field painted thick to thin is a mosaic of light and dark 1 m squares, seen from 98 m up at 64
+degrees down and from standing (the roadmap's G275 row), because each cell draws one whole class or
+the one below it.
+
+**Steps, not a threshold.** A card's own alpha threshold raised by the share was the other way, and
+is not taken: the traced card is drawn through opacity micromaps baked at one cutoff, its atlas's
+mips are held to that cutoff (G248), and every mask test would have to read the instance. A step is
+a mesh, so nothing downstream learns anything: no pose, no shader, no word.
+
+- **What is cooked.** A patch's card is one group of three cards a bake group, 16 a square metre. A
+  recipe's `card_steps` (0, left out of the key) writes that many thinner cards beside
+  `distance.clusters`, the top sixteenths: `distance-s09.clusters` is nine sixteenths of the patch's
+  drawn leaves. The groups are taken in one order, an ordered dither's thresholds over the patch's
+  square moved and mirrored by the patch's hash, and a step keeps the start of the order whose
+  leaves are nearest its share, so **each step's groups are among the next one's** and those left
+  out are spread over the square. A step carries the patch's materials, texture records and images,
+  so a class has one atlas on the card (`sward_card_step`, `build_sward_card_step`).
+- **What a cell draws** (`far_card`). Between one class and the next stands a ladder: the class below
+  whole, the steps of the class above that are denser than it, the class above whole. The paint lies
+  between two rungs and the cell's hash rounds it, with odds that make a field's mean its paint's:
+  the pick between classes over a finer ladder. It is the near form's own draw (stream 13), so both
+  round the same way. The classes 0.25, 0.5, 0.75 and 1 take 15, 7, 5 and 3 steps. **The thinnest
+  class takes all fifteen**: the walked blob, 42 of 255, lies under it, where a ladder that stopped
+  at the lowest class would leave cells bare as the pick does.
+- **Where it stands** (`far_share`): `centred` on its cell with the free turn; `moved`, the pick's
+  place and turn; `quartered`, on the near form's quarter turn. Three words, so the turn and the move
+  are each judged with and without on one cook. The inner ring's card of an evenly painted cell is
+  the same step (code 0), and under `centred` and `quartered` at the same place and turn, so a cell's
+  groups do not change as its tile crosses the ring's edge. Centring asks the exclusion and the
+  bank's factor (G135) at the cell's centre, as the inner ring does.
+
+**What it leaves.** A cell a painted edge crosses (G278, G282) or a block lays (G308) keeps its own
+card in the inner ring and is one even step in ring 1: a painted edge finer than a cell past the
+hand-off is G308's fifth stage. The forbs keep the pick's cells. Section 41's hue is the leaf's and
+does not move.
+
+**The meshes, counted by hand** for the cook's eight variants with sixteen occupied groups: 30 steps
+a variant (15 + 7 + 5 + 3), so 240 meshes beside the 64 the four classes have. A step of k groups is
+6k triangles, 12k vertices and at least 3k / 16 clusters, rounded up: a variant's steps are 1,866
+triangles, 3,732 vertices and 73 clusters, and the eight variants' 14,928, 29,856 and 584. At 34
+bytes a vertex (12 the float position, 6 the grid's, 8 the attributes, 4 and 4 the motion's and
+section 41's records) and 100 a cluster that is 1.07 MB, and the triangles' indices under 0.11 MB
+more. On disk each step's file repeats the class's two encoded images, which a cold derived-data root
+builds the one atlas from; the cook's provenance and the files say how much. No loop of the renderer
+that walks every mesh of a scene was looked for: 240 more meshes may cost a frame something there.
+**Instances**: the mean number of cards drawn a cell is the pick's, but more cells stand, each with
+fewer cards. At 42 of 255 the pick stands 0.66 of the cells at three clusters, 1.98 pairs a cell; the
+steps stand every cell at ten or eleven groups, two or three clusters, 2.54.
+
+**What should hold it** (`sward_far_share_tests.cpp`; no driver). A field painted 0 to 255 over 64 m:
+every metre strip's drawn mean within 1 % of its paint (of an eighth, where the paint is thinner);
+neighbouring cells' contrast (|a - b| over their mean) under 0.1 with the steps and over it with the
+pick. The 0.1 is the bound the crowns' page holds
+([sward crowns](sward-crowns-grounding.md)), where it is worked for a repeat a standing view cannot
+tell from chance: **it is borrowed, not a source's figure for a contrast between squares**, and what
+contrast of neighbouring squares the eye does not see at this distance is a reading still owed. The
+other cases: the steps nest and hold their share; a cell's card is one mesh, place and turn on both
+sides of the ring's edge; and off, an entry that names steps has the meshes and the placements of one
+that names none, and a recipe without `card_steps` its key.
+
+**What is owed before it is on**: the look from both stands, from the window (offscreen captures draw
+the far sward otherwise, T378), and the walked meadow's frame at 3840 x 2160 under traced primaries,
+each `far_share` against `off`. If the squares read as a banding on the cell grid with the cards at
+their centres, `moved` gives the free turn and the move back and keeps the steps.
 
 ## A painted edge that is not the cell grid
 

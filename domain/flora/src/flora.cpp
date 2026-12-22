@@ -439,6 +439,7 @@ std::string canonical_flora_json(const FloraFile& file) {
            (name == "crown_clump_m" && file.sward.crown_clump_m == 0) ||
            (name == "crown_corners" && file.sward.crown_corners == 0) ||
            (name == "caster_leaves" && file.sward.caster_leaves == 0) ||      // G274
+           (name == "card_steps" && file.sward.card_steps == 0) ||            // G275
            (name == "card_tile_coverage" && !file.sward.card_tile_coverage);  // G248
   };
   if (JsonValue* sward = canonical.find("sward"); sward != nullptr) {

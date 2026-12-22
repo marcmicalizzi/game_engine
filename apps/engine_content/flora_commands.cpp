@@ -56,7 +56,8 @@ const char* k_flora_usage =
     "      --force        build even when the output is already the answer\n"
     "      --root-tree <tree.flora.json>  fit a roots recipe to the solved trunk before cooking\n"
     "      --sward-assets <dir>  bake ground PBR and a 20 m distance form beside a sward recipe;\n"
-    "                     directory must be outside a checkout (contains no ancestor AGENTS.md)\n"
+    "                     directory must be outside a checkout (contains no ancestor AGENTS.md);\n"
+    "                     a recipe's card_steps adds that many thinner cards, distance-sNN\n"
     "      --sward-form <form>  the floor the ground is composed over: tall_sod, tall_tussock,\n"
     "                     short_sod or short_tussock (default: the recipe's own form)\n"
     "      --materials <dir>  the material pack a part with no set of its own takes its role's\n"
@@ -90,7 +91,8 @@ constexpr const char* form_names[] = {"any", "tall_sod", "tall_tussock", "short_
 
 bool sward_assets(const flora::FloraFile& file, const geometry::ClusterFileData& data,
                   const std::string& directory, const materials::Pack* pack,
-                  const std::string& form_name, std::string& error) {
+                  const std::string& form_name, const geometry::ClusterLodOptions& lod,
+                  std::string& error) {
   flora::SwardForm named_form = flora::SwardForm::any;
   for (u32 f = 1; f < 5; ++f)
     if (form_name == form_names[f]) named_form = static_cast<flora::SwardForm>(f);
@@ -119,7 +121,10 @@ bool sward_assets(const flora::FloraFile& file, const geometry::ClusterFileData&
   flora::Motion motion;
   flora::TreeLevels chain;
   flora::TreeReport report;
-  if (!flora::solve_sward(file.sward, mesh, &report, &error, &motion, &chain)) return false;
+  Vector<geometry::ClusterFileSwardVertex> attributes;  // the card's steps read them (G275)
+  if (!flora::solve_sward(file.sward, mesh, &report, &error, &motion, &chain,
+                          file.sward.card_steps != 0 ? &attributes : nullptr))
+    return false;
   // G141 (flora.md, "The ground under the sward"): the top view composed over the form's floor —
   // a pack's `ground/thatch`, `ground/moss` and `ground/soil` roles where the pack has them, the
   // stated procedural floor where it does not — at the floor's roughness between blades.
@@ -202,7 +207,32 @@ bool sward_assets(const flora::FloraFile& file, const geometry::ClusterFileData&
       hash_combine(hash_combine(data.build_key, Hash<std::string_view>{}("sward-distance-v1")),
                    hash_bytes(form_parameters, sizeof(form_parameters)));
   if (!geometry::write_cluster_file(path("distance.clusters"), form, &error)) return false;
+  // G275 (grass-sward.md, "The far card's steps (G275)"): the card's thinner steps, the top
+  // `card_steps` sixteenths, `distance-s09.clusters` for nine of them; the form above is all
+  // sixteen. Each is reported with what it kept, so a cook says its achieved share.
+  JsonValue card_steps = JsonValue::array();
+  for (u32 step = flora::k_sward_card_sixteenths - file.sward.card_steps;
+       step < flora::k_sward_card_sixteenths; ++step) {
+    geometry::ClusterFileData thinner;
+    flora::SwardCardStep kept;
+    if (!flora::build_sward_card_step(file.sward, data, mesh, motion, chain, attributes, step, lod,
+                                      thinner, &kept, &error))
+      return false;
+    char name[32];
+    std::snprintf(name, sizeof(name), "distance-s%02u.clusters", step);
+    if (!geometry::write_cluster_file(path(name), thinner, &error)) return false;
+    JsonValue row = JsonValue::object();
+    row.set("file", JsonValue(std::string(name)));
+    row.set("sixteenths", JsonValue(step));
+    row.set("leaf_share", JsonValue(kept.share));
+    row.set("groups", JsonValue(kept.groups.size()));
+    row.set("clusters", JsonValue(thinner.mesh.mesh.clusters.size()));
+    row.set("vertices", JsonValue(thinner.mesh.mesh.vertices.size()));
+    row.set("triangles", JsonValue(kept.indices.size() / 3u));
+    card_steps.push_back(std::move(row));
+  }
   JsonValue provenance = JsonValue::object();
+  if (file.sward.card_steps != 0) provenance.set("card_steps", std::move(card_steps));
   provenance.set("generator", JsonValue("engine.flora.Sward"));
   provenance.set("version", JsonValue(flora::k_sward_version));
   provenance.set("recipe", JsonValue(flora::canonical_flora_json(file)));
@@ -418,7 +448,7 @@ int flora(int argc, char** argv) {
   }
 
   if (!sward_directory.empty() &&
-      !sward_assets(file, data, sward_directory, pack, sward_form, error))
+      !sward_assets(file, data, sward_directory, pack, sward_form, lod, error))
     return failed(error);
   JsonValue summary = JsonValue::object();
   summary.set("path", JsonValue(path));
