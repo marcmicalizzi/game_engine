@@ -12,6 +12,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <string>
 
 using namespace engine;
@@ -172,6 +173,17 @@ TEST_CASE("city validators: fit") {
   const Report r1 = check(plan, small);
   CHECK(r1.by_rule[static_cast<u32>(Rule::FitRoom)] >= 1);
   CHECK(r1.by_rule[static_cast<u32>(Rule::FitBed)] == 1);
+  // The bed rule at its edge, in numbers and not through the arithmetic the grammar shares with it
+  // (src/rule_limits.h): a 160 by 200 cm bed with 60 cm at its side and foot is 220 by 260 cm.
+  const auto bed_failures = [&](i32 w, i32 d) {
+    r.x1 = r.x0 + w;
+    r.z1 = r.z0 + d;
+    return check(plan, small).by_rule[static_cast<u32>(Rule::FitBed)];
+  };
+  CHECK(bed_failures(220, 260) == 0);
+  CHECK(bed_failures(260, 220) == 0);
+  CHECK(bed_failures(219, 260) == 1);
+  CHECK(bed_failures(220, 259) == 1);
   // A corridor narrower than its building's.
   Building bar = make(plan, lot_of(plan, Archetype::Office));
   Building narrow = bar;
@@ -205,6 +217,20 @@ TEST_CASE("city validators: structure") {
   b.bay_z_cm = plan.params.rules.max_span_hall_cm + 100;
   const Report r = check(plan, b);
   CHECK_MESSAGE(only(r, {Rule::StructureSpan}), rules_of(r));
+  // A frame's limit and a house's, each at the limit and a centimetre past it, in numbers and not
+  // through the arithmetic the grammar shares with the rule (src/rule_limits.h).
+  Building frame = make(plan, lot_of(plan, Archetype::ApartmentTower));
+  frame.bay_z_cm = 900;
+  CHECK(check(plan, frame).passed());
+  frame.bay_z_cm = 901;
+  const Report past_frame = check(plan, frame);
+  CHECK_MESSAGE(only(past_frame, {Rule::StructureSpan}), rules_of(past_frame));
+  Building house = make(plan, lot_of(plan, Archetype::DetachedHouse));
+  house.bay_z_cm = 700;
+  CHECK(check(plan, house).passed());
+  house.bay_z_cm = 701;
+  const Report past_house = check(plan, house);
+  CHECK_MESSAGE(only(past_house, {Rule::StructureSpan}), rules_of(past_house));
 }
 
 TEST_CASE("city validators: site") {
@@ -501,6 +527,7 @@ TEST_CASE("city yield: a tighter span or bed clearance changes the building, not
   const Program base_program = program_of(base);
   report("defaults", base_yield, base_program);
   REQUIRE(base_yield.all.units == 4838);
+  REQUIRE(base_program.empty == 0);  // the shares below divide by each building's units
 
   struct Case {
     const char* what;
