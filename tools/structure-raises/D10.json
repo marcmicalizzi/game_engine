@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "D10",
+  "reason": "docs/subsystems/doc.md takes the section on what a record costs in memory: the footprint by owner, the bookkeeping's 144 bytes and what was taken out of it, what a load does not give back, and the pointers to the measured stages; docs/experiments/README.md takes the row for the page the measurements are on",
+  "date": "2026-12-22",
+  "by": "the row's author",
+  "deltas": {
+    "page:docs/experiments/README.md": 715,
+    "page:docs/subsystems/doc.md": 4205
+  }
+}

@@ -79,6 +79,14 @@ class Layer {
   // and move everything after it.
   void insert_sorted(Vector<ObjectRecord>&& records);
   bool remove(ObjectId id) noexcept { return records_.erase(id) != 0; }
+  // Room for `records` records, taken exactly: what a reader that knows the count calls before it
+  // sets them in id order, so the layer's map is one block of that size and not the last step of a
+  // growth by halves with what that leaves over (doc.md, "What a record costs in memory"). A
+  // record a file was read into is held the same way: its property map at the size it has, the
+  // capacity the reader's growth left given back as the record arrives (`from_file`, the store's
+  // tiles). The values inside are left as read: an array's spare element is given back only by
+  // moving the array, which cost a load more than it saved (the page has the figures).
+  void reserve(u32 records) { records_.reserve(records); }
   const FlatMap<ObjectId, ObjectRecord>& records() const noexcept { return records_; }
   u32 size() const noexcept { return records_.size(); }
 
@@ -124,6 +132,7 @@ struct ResolvedObject {
 };
 
 class Transaction;
+struct DocumentSizeTable;
 
 // What changed in one layer since the store last saved it (DocumentStore::save): the ids whose
 // record in this layer was added, changed or removed, or `whole` when the store has to look at
@@ -155,6 +164,55 @@ struct UnloadedTiles {
   HashMap<ObjectId, TileCoord> ids;
 
   bool any() const noexcept { return !tiles.empty(); }
+};
+
+// **What a document holds in memory, by owner** (doc.md, "What a record costs in memory"): the
+// bytes each part of it has asked an allocator for, by exact container arithmetic — a capacity
+// times an element's size, summed — never an estimate. `bytes` counts whole capacities; `slack` is
+// the part of it past the sizes in use; `allocations` the blocks. An owner is either the engine
+// heap's
+// (`mem::allocate`: every engine container and JSON value, so the sum of those lines is what
+// `mem::total_stats` counts for the document, and the footprint test holds the two equal) or the
+// C++ heap's (`std::string`'s buffers past its inline ones, and the store's one `new`), which the
+// engine's counter does not see. Neither includes what the allocator itself adds to a block.
+struct DocumentFootprint {
+  enum Owner : u32 {
+    Stack,           // the layer stack's own arrays: layers, changes, unloaded, kept names
+    Records,         // every layer's sorted map: an id and an ObjectRecord a record
+    PropertyMaps,    // every record's property map: a key string and a JsonValue a property
+    PropertyValues,  // what the values hold beyond themselves: strings, arrays, objects
+    Index,           // the composed index: an id and an IndexEntry an id, and its buckets
+    Children,        // the parent-to-children multimap
+    Live,            // the sorted live list and its pending ids
+    Tiles,           // the tile index's lists, and the untiled list and its pending ids
+    Feed,            // the change feed
+    Changes,         // per layer, the ids changed since the last save
+    Unloaded,        // per layer, the ids of the tiles that were not opened
+    Journal,         // the patches: commands, their values and records
+    Stored,          // what the store knows of the disk: each layer's index and each id's place
+    // The C++ heap's.
+    TypeStrings,     // records' type names past the inline buffer
+    KeyStrings,      // property names past the inline buffer
+    JournalStrings,  // the journal's strings
+    StoredStrings,   // the stored state itself and its paths
+    StackStrings,    // layer names, partition properties, kept names
+    k_owner_count,
+  };
+  struct Line {
+    u64 bytes = 0;
+    u64 slack = 0;
+    u64 allocations = 0;
+  };
+  Line lines[k_owner_count];
+  // Records every layer holds, summed over the layers; ids the composed index holds.
+  u64 records = 0;
+  u64 ids = 0;
+
+  static const char* name(Owner owner) noexcept;
+  static bool engine_heap(Owner owner) noexcept { return owner < TypeStrings; }
+  // The sums over the engine heap's owners, and over the C++ heap's.
+  Line engine() const noexcept;
+  Line other() const noexcept;
 };
 
 class Document {
@@ -319,6 +377,13 @@ class Document {
   // what the randomized command test checks after each step.
   bool validate_index(Vector<Diagnostic>* out = nullptr) const;
 
+  // --- memory ---------------------------------------------------------------------------------
+
+  // What this document holds, by owner: see `DocumentFootprint`. A pass over every record and
+  // every value, so a measurement's call and never a frame's. Changes nothing: it reads the index
+  // as it stands and does not rebuild one the mutable accessor left stale.
+  DocumentFootprint footprint() const;
+
   // --- change tracking ------------------------------------------------------------------------
   //
   // Per layer, what changed since the last save, so that DocumentStore::save visits the layers a
@@ -394,6 +459,8 @@ class Document {
  private:
   friend class Transaction;
   friend class DocumentStore;
+  // tests/size_table.cpp's way to the private hot type below, and nothing else's.
+  friend struct DocumentSizeTable;
 
   // What `apply` makes of a command naming a type or a property by a former name (`@alias`; doc.md,
   // "A command that names a former name"): `renamed`, with `out` the command in the current names
@@ -404,27 +471,23 @@ class Document {
 
   // One id's composed position across the stack. `layer_mask` names the layers holding a record
   // for the id so a query visits only those; bit 63 stands for "layer 63 and every layer above
-  // it", so a stack deeper than 63 costs a scan of the tail and nothing else breaks.
+  // it", so a stack deeper than 63 costs a scan of the tail and nothing else breaks. 48 bytes, kept
+  // per id the document holds and pinned in the size table: the count of layers holding the id
+  // that stood here was only ever compared with zero, which the mask says (D10).
   struct IndexEntry {
     ObjectId parent;         // composed parent; the null id is the root
+    u64 layer_mask = 0;      // zero when no layer holds a record for the id
+    u64 revision = 0;        // the change feed's stamp for this id's latest change
+    TileCoord tile;          // the defining record's tile; meaningful when `tiled`
     u32 defining_layer = 0;  // strongest layer whose record carries a type
-    u32 record_count = 0;    // layers holding a record for this id
-    u64 layer_mask = 0;
-    u64 revision = 0;  // the change feed's stamp for this id's latest change
-    TileCoord tile;    // the defining record's tile; meaningful when `tiled`
     bool defined = false;
     bool deleted = false;
     bool tiled = false;  // the defining record falls in a tile of its layer's partition
 
+    bool held() const noexcept { return layer_mask != 0; }
     bool live() const noexcept { return defined && !deleted; }
     bool in_tile() const noexcept { return live() && tiled; }
     bool untiled() const noexcept { return live() && !tiled; }
-  };
-
-  // One change, in revision order.
-  struct FeedEntry {
-    u64 revision = 0;
-    ObjectId id;
   };
 
   void commit(Patch&& patch) { journal_.push_back(std::move(patch)); }
@@ -460,6 +523,10 @@ class Document {
     touch(id);
     changes_[edit_layer_].ids.insert(id);
   }
+  // Room in the index for the ids of `arriving` it does not hold yet, taken exactly and once,
+  // before a layer or a tile's records are touched in: the entries are then one block of the size
+  // they need, not the last step of a growth by halves (doc.md, "What a record costs in memory").
+  void reserve_index(std::span<const ObjectId> arriving) const;
   void link_child(ObjectId parent, ObjectId id) const;
   void unlink_child(ObjectId parent, ObjectId id) const;
   // Folds the ids whose liveness changed into the sorted live list, in one merge pass.
@@ -526,7 +593,11 @@ class Document {
   std::unique_ptr<StoredState> stored_;
 
   // The change feed. Mutable for the index's reason: a rebuild a const query triggers restamps.
-  mutable Vector<FeedEntry> feed_;  // revision order
+  // An entry is the id alone: every stamp is the revision before it plus one and appends one id,
+  // a trim moves the floor to the last revision it dropped and a rebuild to the revision it
+  // stamps, so `feed_[i]` changed at revision `feed_floor_ + 1 + i` and no entry need say so
+  // (`validate_index` holds the feed's length to `revision_ - feed_floor_`).
+  mutable Vector<ObjectId> feed_;  // revision order
   mutable u64 revision_ = 0;
   mutable u64 feed_floor_ = 0;  // changed_since(since) answers only for since >= this
 };

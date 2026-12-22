@@ -118,6 +118,10 @@ class JsonValue {
 
   // Number of elements or members; 0 for scalars.
   usize size() const noexcept;
+  // What the value's own block has room for — a string's bytes, an array's elements, an object's
+  // members — and 0 for a scalar: with `size`, what an accounting of memory needs and nothing else
+  // may depend on (domain/doc's footprint; a copied string's capacity is not its length).
+  usize capacity() const noexcept;
 
   // Object member lookup; nullptr when absent or not an object.
   const JsonValue* find(std::string_view key) const noexcept;

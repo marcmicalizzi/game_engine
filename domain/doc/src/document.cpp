@@ -377,7 +377,13 @@ bool Document::rename_override_records(u32& renamed, Vector<KeptName>& kept, std
 
 Layer Layer::from_file(LayerFile&& file) {
   Layer layer(std::move(file.name), file.role);
+  // A file's records are in id order when the store wrote it, so each is an append into a map of
+  // exactly their count; one out of order still lands where it belongs.
+  layer.records_.reserve(file.objects.size());
   for (ObjectRecord& r : file.objects) {
+    // The reader grew the map a step at a time; the record keeps what it holds (document.h,
+    // `Layer::reserve`). A map already at its size is not touched.
+    r.properties.shrink_to_fit();
     const ObjectId id = r.id;
     layer.records_.insert_or_assign(id, std::move(r));
   }
@@ -441,6 +447,7 @@ u32 Document::add_layer(Layer&& layer) {
   // strongest, so nothing below it moves.
   if (layers_[index].size() != 0) {
     ensure_index();
+    reserve_index(layers_[index].records().keys());
     for (const ObjectId id : layers_[index].records().keys())
       touch(id);
   }
@@ -504,7 +511,6 @@ Document::IndexEntry Document::compose(ObjectId id) const {
   for (u32 i = 0; i < count; ++i) {
     const ObjectRecord* r = layers_[i].find(id);
     if (r == nullptr) continue;
-    ++entry.record_count;
     entry.layer_mask |= u64{1} << (i < 63 ? i : 63);
     if (!r->type.empty()) {
       entry.defined = true;
@@ -559,6 +565,23 @@ void Document::unlink_child(ObjectId parent, ObjectId id) const {
   if (list->empty()) children_.erase(parent);
 }
 
+namespace {
+
+// A pending list after its merge: emptied, and its block given back when it had grown past what a
+// burst of edits leaves — after a load it held every id of the document, sixteen bytes a record
+// kept for nothing (doc.md, "What a record costs in memory"). A small one keeps its block, so a
+// command and a query in turn do not allocate each time.
+constexpr u32 k_pending_kept = 1024;
+void release_pending(Vector<ObjectId>& pending) {
+  if (pending.capacity() > k_pending_kept) {
+    pending = Vector<ObjectId>{};
+  } else {
+    pending.clear();
+  }
+}
+
+}  // namespace
+
 void Document::flush_live() const {
   if (live_pending_.empty()) return;
   std::sort(live_pending_.begin(), live_pending_.end());
@@ -580,7 +603,7 @@ void Document::flush_live() const {
     ++i;
   }
   live_ = std::move(merged);
-  live_pending_.clear();
+  release_pending(live_pending_);
 }
 
 void Document::flush_untiled() const {
@@ -606,7 +629,7 @@ void Document::flush_untiled() const {
     ++i;
   }
   untiled_ = std::move(merged);
-  untiled_pending_.clear();
+  release_pending(untiled_pending_);
 }
 
 void Document::refile_tile(ObjectId id, const IndexEntry& was, const IndexEntry& now) const {
@@ -669,18 +692,27 @@ void Document::rebuild_index() const {
   }
 }
 
+void Document::reserve_index(std::span<const ObjectId> arriving) const {
+  u32 fresh = 0;
+  for (const ObjectId id : arriving)
+    fresh += index_.contains(id) ? 0u : 1u;
+  if (fresh != 0) index_.reserve(index_.size() + fresh);
+}
+
 u64 Document::stamp(ObjectId id) const {
   const u64 revision = ++revision_;
-  feed_.push_back(FeedEntry{revision, id});
+  feed_.push_back(id);
   // Bounded at twice the index (and never below 4,096, so a small document is not trimming every
   // few edits): the older half goes, and the floor moves to the last revision it held. An entry is
-  // 24 bytes, so the bound is about 48 bytes per record the document holds.
+  // an id, 16 bytes — its revision is its place (document.h) — so the bound is about 32 bytes per
+  // record the document holds.
   const u32 bound = index_.size() * 2u > 4096u ? index_.size() * 2u : 4096u;
   if (feed_.size() > bound) {
     const u32 half = feed_.size() / 2u;
-    feed_floor_ = feed_[half - 1u].revision;
+    feed_floor_ += half;  // the revision of feed_[half - 1]
     feed_.erase(feed_.begin(), feed_.begin() + half);
   }
+  ENGINE_ASSERT(feed_.size() == revision_ - feed_floor_, "doc: the feed lost its place");
   return revision;
 }
 
@@ -697,7 +729,7 @@ void Document::touch(ObjectId id) {
   // tiles: its defining record's position, its defining layer, or its liveness.
   refile_tile(id, was, fresh);
 
-  if (fresh.record_count == 0) {
+  if (!fresh.held()) {
     index_.erase(id);
   } else if (existing != nullptr) {
     index_.insert_or_assign(id, fresh);
@@ -766,8 +798,8 @@ bool Document::validate_index(Vector<Diagnostic>* out) const {
       continue;
     }
     if (have->defined != want.defined || have->deleted != want.deleted ||
-        have->defining_layer != want.defining_layer || have->record_count != want.record_count ||
-        have->layer_mask != want.layer_mask || !(have->parent == want.parent)) {
+        have->defining_layer != want.defining_layer || have->layer_mask != want.layer_mask ||
+        !(have->parent == want.parent)) {
       ++mismatches;
       report(id, "the index entry disagrees with the layers");
     }
@@ -865,6 +897,11 @@ bool Document::validate_index(Vector<Diagnostic>* out) const {
   if (partial != partial_layers_) {
     ++mismatches;
     diag(out, "$index", "the count of layers loaded in part disagrees with the layers");
+  }
+  // The feed keeps no revision an entry: an entry's place is its revision.
+  if (feed_.size() != revision_ - feed_floor_) {
+    ++mismatches;
+    diag(out, "$index", "the change feed's length is not the revisions since its floor");
   }
   return mismatches == 0;
 }
@@ -1027,6 +1064,7 @@ void Document::adopt_tiles(u32 index, std::span<const TileCoord> tiles,
   for (const ObjectRecord& r : records)
     arrived.push_back(r.id);
   layers_[index].insert_sorted(std::move(records));
+  if (!index_dirty_) reserve_index(arrived);
   // Each id's composition changed — it is held now — so the index and the feed hear of it, as
   // they do of a layer that arrives with records. Nothing is noted for the next save: the records
   // are what the files hold.
@@ -1047,14 +1085,12 @@ u64 Document::revision_of(ObjectId id) const noexcept {
 bool Document::changed_since(u64 since, Vector<ObjectId>& out) const {
   ensure_index();
   if (since < feed_floor_) return false;
-  // The feed is in revision order, so the changes after `since` are a suffix of it.
-  const FeedEntry* begin = feed_.data();
-  const FeedEntry* end = feed_.data() + feed_.size();
-  const FeedEntry* first = std::upper_bound(
-      begin, end, since, [](u64 value, const FeedEntry& e) { return value < e.revision; });
+  // The feed is in revision order, one revision an entry from the floor's next on, so the changes
+  // after `since` are the suffix that starts `since - feed_floor_` entries in.
+  const u64 skip = since - feed_floor_;
   const u32 before = out.size();
-  for (const FeedEntry* e = first; e != end; ++e)
-    out.push_back(e->id);
+  for (u64 k = skip; k < feed_.size(); ++k)
+    out.push_back(feed_[static_cast<u32>(k)]);
   // Each id once, in id order: a record edited forty times since the reader last looked is one
   // record to look at, and id order is what makes what the reader does with them reproducible.
   std::sort(out.begin() + before, out.end());

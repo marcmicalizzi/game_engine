@@ -245,18 +245,61 @@ LayerIndex index_to_hold(const Layer& layer, const UnloadedTiles& unloaded) {
   return index;
 }
 
-void fill_places(StoredLayer& layer) {
-  layer.places.clear();
-  u32 count = layer.index.untiled.size();
-  for (const TileRef& t : layer.index.tiles)
-    count += t.objects.size();
-  layer.places.reserve(count);
-  for (const TileRef& t : layer.index.tiles) {
-    for (const ObjectId id : t.objects)
-      layer.places.insert_or_assign(id, Place{true, coord_of(t)});
+// **Where the kept index files an id is asked of the index itself** (roadmap D10; doc.md, "What a
+// record costs in memory"). A map from every id to its place stood beside the index until then —
+// 28 bytes a record and its buckets, 47 a record of the residents' document — to answer one
+// question a save asks of the ids a commit named: where was this record filed? The index's lists
+// are sorted, so the answer is a binary search of the tile the record stands in now, which is
+// where it was filed unless the commit moved or made it; only then is every list searched, and a
+// save with enough of those to cost more than a pass over the index makes the map once, for
+// itself (`WasFiled`).
+
+bool lists(const Vector<ObjectId>& ids, ObjectId id) {
+  return std::binary_search(ids.begin(), ids.end(), id);
+}
+
+// True when `index` files `id` at `place`.
+bool filed_at(const LayerIndex& index, ObjectId id, const Place& place) {
+  if (!place.tiled) return lists(index.untiled, id);
+  const TileRef* ref = find_tile(index, place.tile);
+  return ref != nullptr && lists(ref->objects, id);
+}
+
+// Where `index` files `id`, searching every list: each is sorted, and an id is in one at most.
+std::optional<Place> find_filed(const LayerIndex& index, ObjectId id) {
+  for (const TileRef& t : index.tiles) {
+    if (lists(t.objects, id)) return Place{true, coord_of(t)};
   }
-  for (const ObjectId id : layer.index.untiled)
-    layer.places.insert_or_assign(id, Place{false, TileCoord{}});
+  if (lists(index.untiled, id)) return Place{false, TileCoord{}};
+  return std::nullopt;
+}
+
+u32 filed_count(const LayerIndex& index) {
+  u32 count = index.untiled.size();
+  for (const TileRef& t : index.tiles)
+    count += t.objects.size();
+  return count;
+}
+
+// Every id of `index` to its place: what `find_filed` answers, for a save that asks it often.
+void fill_places(const LayerIndex& index, HashMap<ObjectId, Place>& places) {
+  places.clear();
+  places.reserve(filed_count(index));
+  for (const TileRef& t : index.tiles) {
+    for (const ObjectId id : t.objects)
+      places.insert_or_assign(id, Place{true, coord_of(t)});
+  }
+  for (const ObjectId id : index.untiled)
+    places.insert_or_assign(id, Place{false, TileCoord{}});
+}
+
+// Gives back what a reader's growth left in an index's lists: the store keeps the index as long
+// as the document is open, sixteen bytes an id.
+void compact_index(LayerIndex& index) {
+  index.tiles.shrink_to_fit();
+  for (TileRef& t : index.tiles)
+    t.objects.shrink_to_fit();
+  index.untiled.shrink_to_fit();
 }
 
 // --- planning a save ------------------------------------------------------------------------
@@ -364,7 +407,6 @@ void plan_single(SavePlan& plan, const Layer& layer, const LayerFiles& lf, const
   }
   next.partitioned = false;
   next.index = LayerIndex{};
-  next.places.clear();
 }
 
 // A partitioned layer looked at whole: every file it should have, each compared with what is there,
@@ -408,7 +450,7 @@ void plan_partitioned_whole(SavePlan& plan, const Layer& layer, const LayerFiles
   }
   next.partitioned = true;
   next.index = std::move(index);
-  fill_places(next);
+  compact_index(next.index);
 }
 
 // A partitioned layer after commands: the records they named, the tiles each was filed in and
@@ -420,16 +462,53 @@ void plan_partitioned_changes(SavePlan& plan, const Layer& layer, const LayerFil
   FlatSet<TileCoord> affected;
   bool untiled_affected = false;
   bool moved = false;
-  for (const ObjectId id : ids.keys()) {
+  // Where each id is filed and where it belongs, before the index moves: a record that stayed
+  // where it was is found by one search of that list. The rest — moved, made or removed — are
+  // searched for through the whole index, or, when there are enough of them that a pass over every
+  // id of the index is the cheaper, looked up in a map made here and dropped with the plan.
+  struct Filing {
     std::optional<Place> was;
-    if (const Place* p = known.places.find_value(id)) was = *p;
     std::optional<Place> now;
+    bool known = false;
+  };
+  Vector<Filing> filings;
+  filings.reserve(ids.size());
+  u64 unknown = 0;
+  for (const ObjectId id : ids.keys()) {
+    Filing f;
     if (const ObjectRecord* r = layer.find(id)) {
       Place p;
       p.tiled = tile_of(*r, partition, p.tile);
       if (!p.tiled) p.tile = TileCoord{};
-      now = p;
+      f.now = p;
+      if (filed_at(known.index, id, p)) {
+        f.was = p;
+        f.known = true;
+      }
     }
+    unknown += f.known ? 0u : 1u;
+    filings.push_back(f);
+  }
+  if (unknown != 0) {
+    HashMap<ObjectId, Place> places;
+    const bool mapped = unknown * (known.index.tiles.size() + u64{1}) > filed_count(known.index);
+    if (mapped) fill_places(known.index, places);
+    u32 k = 0;
+    for (const ObjectId id : ids.keys()) {
+      Filing& f = filings[k++];
+      if (f.known) continue;
+      if (!mapped) {
+        f.was = find_filed(known.index, id);
+      } else if (const Place* p = places.find_value(id)) {
+        f.was = *p;
+      }
+    }
+  }
+  u32 at = 0;
+  for (const ObjectId id : ids.keys()) {
+    const std::optional<Place>& was = filings[at].was;
+    const std::optional<Place>& now = filings[at].now;
+    ++at;
     for (const std::optional<Place>* place : {&was, &now}) {
       if (!place->has_value()) continue;
       if ((*place)->tiled) {
@@ -441,11 +520,6 @@ void plan_partitioned_changes(SavePlan& plan, const Layer& layer, const LayerFil
     if (was == now) continue;
     moved = true;
     refile(known.index, id, was, now);
-    if (now.has_value()) {
-      known.places.insert_or_assign(id, *now);
-    } else {
-      known.places.erase(id);
-    }
   }
   if (moved) recompute_bounds(known.index);
   ENGINE_ASSERT(known.index == index_to_hold(layer, unloaded),
@@ -1198,6 +1272,7 @@ bool read_tile(const DiskView& disk, const LayerFiles& lf, std::string_view laye
       set_error(error, index_path, "records are not in id order at " + hex_of(r.id));
       return false;
     }
+    r.properties.shrink_to_fit();  // as Layer::from_file
     gathered.push_back(Gathered{std::move(r), source});
   }
   ++report.tiles_read;
@@ -1262,6 +1337,7 @@ bool load_partitioned(const DiskView& disk, const LayerRef& ref, Layer& out, Sto
                     (untiled ? " is already in a tile" : " is already in another tile"));
       return false;
     }
+    out.reserve(gathered.size());
     for (const u32 k : order)
       out.set(std::move(gathered[k].record));
     return true;
@@ -1363,6 +1439,7 @@ bool load_partitioned(const DiskView& disk, const LayerRef& ref, Layer& out, Sto
                   "record " + hex_of(r.id) + " is not the one the index lists");
         return false;
       }
+      r.properties.shrink_to_fit();  // as Layer::from_file
       gathered.push_back(Gathered{std::move(r), index.tiles.size()});
     }
     report.records_read += untiled.objects.size();
@@ -1435,7 +1512,7 @@ bool load_partitioned(const DiskView& disk, const LayerRef& ref, Layer& out, Sto
   if (!commit()) return false;
   canonical = canonical && index_to_hold(out, unloaded) == index;
   stored.index = std::move(index);
-  fill_places(stored);
+  compact_index(stored.index);
   return true;
 }
 
