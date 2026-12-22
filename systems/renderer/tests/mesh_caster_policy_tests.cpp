@@ -13,6 +13,8 @@
 #include <systems/renderer/scene.h>
 #include <systems/renderer/settings.h>
 
+#include <foundation/tunables/tunables.h>
+
 #include <doctest/doctest.h>
 #include <test_temp_dir.h>
 
@@ -30,8 +32,24 @@ namespace {
 // The bits of "the `n` nearest cascades" (cluster_cull.h, bits 2 to 4).
 constexpr u32 nearest(u32 n) { return (n + 1u) << gfx::k_instance_cascade_shift; }
 
-// The three bits of the sward's policy, which every untraced species of the catalogue has.
-constexpr u32 k_sward_bits = gfx::k_instance_untraced | gfx::k_instance_shadow_rest | nearest(1u);
+// The bits a catalogue row asks for, written out here rather than asked of the code under test.
+u32 bits_of(const geometry::FloraCasterPolicy& row) {
+  return (row.traced ? 0u : gfx::k_instance_untraced) |
+         (row.rest_pose ? gfx::k_instance_shadow_rest : 0u) |
+         (row.cascades == geometry::k_flora_all_cascades ? 0u : nearest(row.cascades));
+}
+
+// `renderer.flora.caster_policy` off for a scope: the other cases of the binary see it as it was.
+struct SpeciesPolicyOff {
+  tunables::Tunable* tunable = tunables::find("renderer.flora.caster_policy");
+  std::string previous;
+  SpeciesPolicyOff() {
+    REQUIRE(tunable != nullptr);
+    tunable->append_value(previous);
+    REQUIRE(tunable->set_from_text("false"));
+  }
+  ~SpeciesPolicyOff() { (void)tunable->set_from_text(previous); }
+};
 
 bool write_bytes(const std::string& path, const void* data, usize size) {
   std::ofstream f(path, std::ios::binary);
@@ -89,7 +107,8 @@ bool load(const test::TempDir& tmp, const std::vector<std::string>& words, Scene
 TEST_CASE("renderer: a mesh that says nothing of its casters keeps its species' flags") {
   // What the rule was before a scene could speak, written out: the catalogue's row and nothing
   // else. A mesh with no species has no bit, and so has a species with a rigid tree's defaults.
-  const SceneMeshInfo silent;
+  const SceneMeshInfo silent{};
+  const ResolvedSettings resolved{};
   const geometry::FloraCasterPolicy none = mesh_casters(nullptr, nullptr);
   CHECK(none.traced);
   CHECK(none.cascades == geometry::k_flora_all_cascades);
@@ -107,11 +126,17 @@ TEST_CASE("renderer: a mesh that says nothing of its casters keeps its species' 
     data.parts.resize(1);
     data.sources.resize(1);
     data.sources[0].species = std::string(species.name);
+    // One instance of seven clusters, so the account the structures are sized by has pairs to lose.
+    data.parts[0].cluster_count = 7;
+    data.pair_count = 7;
+    data.instances.push_back(gfx::InstanceDesc{});
     const u32 without_info = mesh_caster_policy(data, 0);
+    const PairAccount account = account_pairs(data, resolved);
     data.mesh_info.resize(1);
     CHECK(mesh_caster_policy(data, 0) == without_info);
-    // Two policies are in the catalogue today: a tree's, no bit, and the sward's.
-    CHECK(without_info == (species.casters.traced ? 0u : k_sward_bits));
+    CHECK(account_pairs(data, resolved) == account);
+    CHECK(without_info == bits_of(species.casters));
+    CHECK(account.untraced_pairs == (species.casters.traced ? 0u : 7u));
     untraced_species += species.casters.traced ? 0u : 1u;
   }
   CHECK(untraced_species > 0);
@@ -157,6 +182,14 @@ TEST_CASE("renderer: a scene's caster policy is laid over the species' field by 
   CHECK(mesh_caster_policy(data, 0) == gfx::k_instance_untraced);
   data.mesh_info[0].caster_policy.cascades = 2u;
   CHECK(mesh_caster_policy(data, 0) == (gfx::k_instance_untraced | nearest(2u)));
+  // The species' switch, off, silences the species' row and not the scene's word.
+  data.sources[0].species = "sward";
+  CHECK(mesh_caster_policy(data, 0) ==
+        (gfx::k_instance_untraced | gfx::k_instance_shadow_rest | nearest(2u)));
+  const SpeciesPolicyOff off;
+  CHECK(mesh_caster_policy(data, 0) == (gfx::k_instance_untraced | nearest(2u)));
+  data.mesh_info[0].caster_policy = {};
+  CHECK(mesh_caster_policy(data, 0) == 0u);
 }
 
 TEST_CASE("renderer: a scene file's caster policy reaches an imported mesh's flags and pairs") {
@@ -194,7 +227,7 @@ TEST_CASE("renderer: a scene file's caster policy reaches an imported mesh's fla
   CHECK(mesh_caster_policy(asked, 3) == (gfx::k_instance_untraced | nearest(0u)));
 
   // The account the chain's structures are sized and admitted by (`resolve_settings`).
-  const ResolvedSettings resolved;
+  const ResolvedSettings resolved{};
   const PairAccount none = account_pairs(silent, resolved);
   CHECK(account_pairs(empty, resolved) == none);
   CHECK(none.untraced_pairs == 0);
@@ -208,14 +241,23 @@ TEST_CASE("renderer: a scene file's caster policy reaches an imported mesh's fla
   CHECK(some.frame_pairs(false) == none.frame_pairs(false) - kept_out);
   CHECK(some.frame_pairs(true) == none.frame_pairs(true));  // the camera's rays draw them (R110)
 
-  // Refused by name: more cascades than there are, a field nobody declared.
+  // Refused by name: more cascades than there are, a field nobody declared, and the block on a
+  // prop, which has none: a word that would do nothing is never read in silence.
   SceneData refused;
   error.clear();
   CHECK_FALSE(load(tmp, {R"("caster_policy":{"cascades":5})"}, refused, error));
   CHECK(error.find("mesh 0: caster_policy.cascades must be 0 (none) to 4") != std::string::npos);
   error.clear();
   CHECK_FALSE(load(tmp, {R"("caster_policy":{"traced":false})"}, refused, error));
-  CHECK(error.find("traced") != std::string::npos);
+  CHECK(error.find("unknown field") != std::string::npos);
+  REQUIRE(write_text(tmp.file("prop.json"),
+                     R"({"name":"casters","meshes":[{"name":"m","path":"triangle.gltf"}],)"
+                     R"("instances":[{"mesh":0}],"props":[{"name":"p","mesh":"triangle.gltf",)"
+                     R"("caster_policy":{"untraced":true}}]})"));
+  error.clear();
+  SceneDesc prop;
+  CHECK_FALSE(read_scene_file(tmp.file("prop.json"), prop, error));
+  CHECK(error.find("unknown field") != std::string::npos);
 }
 
 TEST_CASE("renderer: a scene's untraced mesh is on the card what an untraced species is") {

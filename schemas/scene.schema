@@ -93,18 +93,21 @@ struct MeshMaterialProjection @version(1) {
 /// The scene's word on how one mesh's instances cast (T151; docs/subsystems/renderer.md, "A mesh's
 /// own caster policy"), for any mesh, imported or generated. A field left out keeps what the mesh
 /// has without it: its species' policy where a generator's container names one, else a rigid
-/// tree's (every light's rays, every cascade, the pose it is drawn in).
+/// tree's (every light's rays, every cascade, the pose it is drawn in). Two things made from the
+/// mesh do not take its word: a far-forest tile its instances are merged into, which casts by
+/// `renderer.far_forest.stand_light`, and a door leaf a house hangs, which casts as any rigid mesh.
 struct MeshCasterPolicy @version(1) {
   /// True: no light's ray meets it. It is drawn as before, throws no traced shadow, takes no part
-  /// in the bounce and is not seen in a traced reflection; a rasterized picture's frame builds no
-  /// structure for it, and a traced picture's only what the camera's rays draw. False: every ray
-  /// meets it.
+  /// in the bounce and is not seen in a traced reflection or refraction; a rasterized picture's
+  /// frame builds no structure for it, and a traced picture's only what the camera's rays draw.
+  /// False: every ray meets it.
   untraced: bool?
   /// How many of the sun's nearest shadow cascades it is drawn into: 0 none, 4 every one. More is
   /// refused.
   cascades: u32?
-  /// True: a cascade draws it from its rest pose, never swaying or skinned. With `untraced` it also
-  /// makes the mesh what `renderer.sward.caster_m` lets cast near the eye, as a sward is.
+  /// True: a cascade draws it from its rest pose, never swaying or skinned; alone, nothing for a
+  /// rigid mesh. With `untraced` it makes any mesh, a rigid one too, what the frame treats as a
+  /// sward: `renderer.sward.caster_m` lets it cast near the eye, and the contact march shades it.
   rest_pose: bool?
 }
 
