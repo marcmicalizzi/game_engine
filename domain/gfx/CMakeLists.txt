@@ -169,7 +169,7 @@ if(TARGET engine_gfx_tests)
                                           tests/pipeline_cache_tests.cpp
                                           # T417: a creation's key with no device, and on one the
                                           # log's line and the record of slow creations; the record
-                                          # of requests, two cases of it on a device.
+                                          # of requests, mostly without a device.
                                           tests/pipeline_key_tests.cpp tests/pipeline_log_tests.cpp
                                           tests/pipeline_record_tests.cpp
                                           tests/render_graph_tests.cpp tests/bindless_tests.cpp

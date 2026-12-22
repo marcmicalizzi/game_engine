@@ -2,7 +2,7 @@
 // roadmap T417): a line gives its request back under the key the creation was logged with, several
 // processes' files merge into one set, a line that is not this build's is refused, and a run that
 // does not ask records nothing. A request is described and recorded by the device's recorder alone
-// (pipeline_recorder.h), so all but the last two cases open no device.
+// (pipeline_recorder.h), so only a case that says it needs a device opens one.
 #include "../src/pipeline_recorder.h"
 #include "raster_path.h"
 
@@ -40,10 +40,23 @@ constexpr gfx::ShaderModuleHandle k_task{u64{0x12}};
 constexpr gfx::ShaderModuleHandle k_small{u64{0x13}};
 constexpr gfx::ShaderModuleHandle k_unnamed{u64{0x14}};
 constexpr gfx::ShaderModuleHandle k_from_a_path{u64{0x15}};
+constexpr gfx::ShaderModuleHandle k_other{u64{0x16}};
 constexpr gfx::DescriptorSetLayoutHandle k_table_set{u64{0x20}};
 constexpr gfx::DescriptorSetLayoutHandle k_other_set{u64{0x21}};
 constexpr gfx::PipelineLayoutHandle k_table_layout{u64{0x30}};
 constexpr gfx::PipelineLayoutHandle k_other_layout{u64{0x31}};
+
+// The table's granted capacities, none of them what a `BindlessConfig` begins with: a reader that
+// lost one would give the default back.
+gfx::BindlessConfig granted_table() {
+  gfx::BindlessConfig granted;
+  granted.sampled_images = 1024;
+  granted.storage_images = 512;
+  granted.samplers = 64;
+  granted.acceleration_structures = 16;
+  granted.push_constant_bytes = 96;
+  return granted;
+}
 
 // The recorder of a device that made these modules and one bindless table, writing to `file`.
 // `build` stands in every module's hash: two builds of the same shaders.
@@ -58,12 +71,25 @@ struct Recording {
     add(k_small, "overlay", 4096, 0x4000 + build);
     add(k_unnamed, "", 2 * gfx::k_recorded_spirv_bytes, 0x5000 + build);
     add(k_from_a_path, "shaders/resolve", 2 * gfx::k_recorded_spirv_bytes, 0x6000 + build);
-    gfx::BindlessConfig granted;
-    granted.sampled_images = 1024;
-    granted.acceleration_structures = 16;
+    add(k_other, "path_trace", 2 * gfx::k_recorded_spirv_bytes, 0x7000 + build);
+    const gfx::BindlessConfig granted = granted_table();
     gfx::detail::register_layout(recorder,
                                  {k_table_set.bits(), k_table_layout.bits(),
                                   gfx::detail::table_layout_hash(granted), granted});
+  }
+
+  // The same table of other capacities, as another device grants them.
+  void grant(const gfx::BindlessConfig& granted) {
+    recorder.layouts[0].granted = granted;
+    recorder.layouts[0].hash = gfx::detail::table_layout_hash(granted);
+  }
+
+  // What the device calls a module; "" for none.
+  std::string name_of(gfx::ShaderModuleHandle module) const {
+    for (const gfx::detail::ModuleName& m : recorder.modules) {
+      if (module.valid() && m.module == module.bits()) return m.name;
+    }
+    return {};
   }
 
   void add(gfx::ShaderModuleHandle module, const char* name, u64 bytes, u64 hash) {
@@ -154,13 +180,165 @@ usize files_in(const std::string& directory) {
   return count;
 }
 
+constexpr u32 k_both_facts = gfx::detail::k_key_micromaps | gfx::detail::k_key_statistics;
+
+// Three requests with every field the key reads set to something a fresh `RecordedPipeline` does
+// not hold.
+PipelineRequest full_compute(Recording& from) { return compute_request(from, true); }
+
+PipelineRequest full_graphics(Recording&) {
+  PipelineRequest r = graphics_request();
+  r.graphics.vertex = k_other;  // of the size by itself, so that the fragment stage can go
+  r.graphics.depth_write = true;
+  return r;
+}
+
+PipelineRequest full_mesh(Recording&) {
+  PipelineRequest r = mesh_request(true);
+  r.mesh.mesh = k_other;
+  r.mesh.depth_format = gfx::Format::D32Sfloat;
+  r.mesh.cull = gfx::CullMode::Back;
+  r.mesh.depth_test = true;
+  r.mesh.depth_compare = gfx::CompareOp::Equal;
+  return r;
+}
+
+// Asks for `base` with one thing changed and holds that the line, read as text, gives the key the
+// creation had and the modules' names, and that the key is none of `keys`.
+template <class Change>
+void comes_through(PipelineRecordFile& file, Vector<u64>& keys, const char* what,
+                   PipelineRequest (*base)(Recording&), Change change,
+                   const gfx::BindlessConfig& granted = granted_table(),
+                   u32 facts = k_both_facts) {
+  CAPTURE(what);
+  Recording run(&file);
+  run.recorder.key_bits = facts;
+  run.grant(granted);
+  PipelineRequest request = base(run);
+  change(request);
+  const PipelineRequest made = run.make(request);
+  REQUIRE_FALSE(made.record_line.is_null());
+  gfx::RecordedPipeline read;
+  std::string why;
+  const bool parsed = gfx::parse_recorded_pipeline(line_text(made), read, &why);
+  REQUIRE_MESSAGE(parsed, why);
+  const u64 spirv[3] = {read.stages[0].spirv_hash, read.stages[1].spirv_hash,
+                        read.stages[2].spirv_hash};
+  CHECK(gfx::recorded_pipeline_key(read, spirv) == made.key);
+  // The names, which no key holds and by which the next build's modules are found.
+  gfx::ShaderModuleHandle modules[3];
+  switch (made.kind) {
+    case gfx::PipelineKind::Compute: modules[0] = made.module; break;
+    case gfx::PipelineKind::Graphics:
+      modules[0] = made.graphics.vertex;
+      modules[1] = made.graphics.fragment;
+      break;
+    case gfx::PipelineKind::Mesh:
+      modules[0] = made.mesh.task;
+      modules[1] = made.mesh.mesh;
+      modules[2] = made.mesh.fragment;
+      break;
+  }
+  for (u32 i = 0; i < 3; ++i) {
+    CAPTURE(i);
+    CHECK(read.stages[i].module == run.name_of(modules[i]));
+  }
+  for (const u64 earlier : keys)
+    CHECK(earlier != made.key);
+  keys.push_back(made.key);
+}
+
 }  // namespace
 
-// Fails when a field the key is taken from is not in the line, or is read back as another value.
-// It cannot pass by accident: `request.key` is taken by stage 0's function from the engine's own
-// description, before there is a line, and the key it is held against is taken from nothing but
-// what the parser gave back; the two agree only if every input came through. The keys are held
-// apart from each other, so a key that ignored its request would fail too.
+// Fails when one input of the key is not in the line, or is not read from it. Every input is away
+// from what a reader that lost it would leave, and then changed alone: a field left out, or written
+// as a constant, gives the wrong key here whatever the others say, where one request that happens
+// to hold a default would let it by. An input the key gains is a line to add below.
+TEST_CASE("pipeline record: every input of the key comes through the line on its own") {
+  const test::TempDir tmp("gfx_pipeline_record");
+  REQUIRE(tmp.ok());
+  PipelineRecordFile file(tmp.file("engine-1.jsonl"));
+  Vector<u64> keys;
+  const auto unchanged = [](PipelineRequest&) {};
+
+  const auto compute = [&](const char* what, auto change) {
+    comes_through(file, keys, what, full_compute, change);
+  };
+  compute("compute", unchanged);
+  compute("module", [](PipelineRequest& r) { r.module = k_other; });
+  compute("entry", [](PipelineRequest& r) { r.entries[0] = "other_main"; });
+  compute("a constant's value", [](PipelineRequest& r) { r.specialization.set(41, 8); });
+  compute("a constant's id", [](PipelineRequest& r) { r.specialization.ids[1] = 4; });
+  compute("the constants' order", [](PipelineRequest& r) {
+    r.specialization = {};
+    r.specialization.set(3, 0xfffffff0u).set(41, 7);
+  });
+  compute("a constant fewer", [](PipelineRequest& r) { r.specialization.count = 1; });
+  compute("no constant", [](PipelineRequest& r) { r.specialization = {}; });
+  compute("push constants", [](PipelineRequest& r) { r.push_constant_bytes = 20; });
+  comes_through(
+      file, keys, "no table", [](Recording& run) { return compute_request(run, false); },
+      unchanged);
+  constexpr u32 gfx::BindlessConfig::*k_capacities[] = {
+      &gfx::BindlessConfig::sampled_images, &gfx::BindlessConfig::storage_images,
+      &gfx::BindlessConfig::samplers, &gfx::BindlessConfig::acceleration_structures,
+      &gfx::BindlessConfig::push_constant_bytes};
+  for (const auto capacity : k_capacities) {
+    gfx::BindlessConfig granted = granted_table();
+    granted.*capacity += 4;
+    comes_through(file, keys, "a capacity of the table", full_compute, unchanged, granted);
+  }
+  for (const u32 facts : {0u, gfx::detail::k_key_micromaps, gfx::detail::k_key_statistics})
+    comes_through(file, keys, "the device's facts", full_compute, unchanged, granted_table(), facts);
+
+  const auto graphics = [&](const char* what, auto change) {
+    comes_through(file, keys, what, full_graphics, change);
+  };
+  graphics("graphics", unchanged);
+  graphics("vertex", [](PipelineRequest& r) { r.graphics.vertex = k_vertex; });
+  graphics("vertex entry", [](PipelineRequest& r) { r.entries[0] = "vs_other"; });
+  graphics("fragment", [](PipelineRequest& r) { r.graphics.fragment = k_vertex; });
+  graphics("fragment entry", [](PipelineRequest& r) { r.entries[1] = "fs_other"; });
+  graphics("no fragment", [](PipelineRequest& r) { r.graphics.fragment = {}; });
+  graphics("color format",
+           [](PipelineRequest& r) { r.graphics.color_format = gfx::Format::R8G8B8A8Srgb; });
+  graphics("depth format",
+           [](PipelineRequest& r) { r.graphics.depth_format = gfx::Format::D16Unorm; });
+  graphics("cull", [](PipelineRequest& r) { r.graphics.cull = gfx::CullMode::Front; });
+  graphics("depth test", [](PipelineRequest& r) { r.graphics.depth_test = false; });
+  graphics("depth write", [](PipelineRequest& r) { r.graphics.depth_write = false; });
+  graphics("depth compare",
+           [](PipelineRequest& r) { r.graphics.depth_compare = gfx::CompareOp::Less; });
+  graphics("blend", [](PipelineRequest& r) { r.graphics.blend = gfx::BlendMode::None; });
+  graphics("a constant", [](PipelineRequest& r) { r.graphics.specialization.set(2, 5); });
+
+  const auto mesh = [&](const char* what, auto change) {
+    comes_through(file, keys, what, full_mesh, change);
+  };
+  mesh("mesh", unchanged);
+  mesh("task", [](PipelineRequest& r) { r.mesh.task = k_vertex; });
+  mesh("task entry", [](PipelineRequest& r) { r.entries[0] = "task_other"; });
+  mesh("no task", [](PipelineRequest& r) { r.mesh.task = {}; });
+  mesh("mesh stage", [](PipelineRequest& r) { r.mesh.mesh = k_vertex; });
+  mesh("mesh entry", [](PipelineRequest& r) { r.entries[1] = "mesh_other"; });
+  mesh("mesh's fragment", [](PipelineRequest& r) { r.mesh.fragment = k_vertex; });
+  mesh("mesh's fragment entry", [](PipelineRequest& r) { r.entries[2] = "fs_other"; });
+  mesh("mesh, no fragment", [](PipelineRequest& r) { r.mesh.fragment = {}; });
+  mesh("mesh's color format",
+       [](PipelineRequest& r) { r.mesh.color_format = gfx::Format::R8G8B8A8Srgb; });
+  mesh("mesh's depth format",
+       [](PipelineRequest& r) { r.mesh.depth_format = gfx::Format::D16Unorm; });
+  mesh("mesh's cull", [](PipelineRequest& r) { r.mesh.cull = gfx::CullMode::Front; });
+  mesh("mesh's depth test", [](PipelineRequest& r) { r.mesh.depth_test = false; });
+  mesh("mesh's depth write", [](PipelineRequest& r) { r.mesh.depth_write = false; });
+  mesh("mesh's depth compare",
+       [](PipelineRequest& r) { r.mesh.depth_compare = gfx::CompareOp::Less; });
+}
+
+// Fails when a line does not give back the request it was written from, or when the request found
+// again in the next build, its shaders' bytes changed, does not have the key that build logs. The
+// key it is held against is the engine's own, taken before there is a line. That each input of the
+// key comes through is the case above's.
 TEST_CASE("pipeline record: a line gives back its request, under the key it was made with") {
   const test::TempDir tmp("gfx_pipeline_record");
   REQUIRE(tmp.ok());
@@ -226,7 +404,7 @@ TEST_CASE("pipeline record: a line gives back its request, under the key it was 
   CHECK(drawn.depth_test);
   CHECK_FALSE(drawn.depth_write);
   CHECK(drawn.has_table);
-  CHECK(drawn.table.sampled_images == 1024);
+  CHECK((drawn.table == granted_table()));
   CHECK(drawn.micromaps);
   CHECK_FALSE(drawn.statistics);
   gfx::RecordedPipeline computed;
@@ -541,6 +719,7 @@ TEST_CASE("pipeline record: a pipeline made from its line is the compile that wa
   const test::TempDir tmp("gfx_pipeline_record");
   REQUIRE(tmp.ok());
   const std::string directory = tmp.file("record");
+  const test::ScopedEnv unsalted("ENGINE_SHADER_SALT", "");  // a salted device records nothing
   Vector<gfx::PipelineCreation> made;
   {
     const test::ScopedEnv named(gfx::k_pipeline_record_env, directory);
@@ -609,6 +788,62 @@ TEST_CASE("pipeline record: a pipeline made from its line is the compile that wa
   other_device.statistics = !other_device.statistics;
   CHECK_FALSE(gfx::create_recorded_pipeline(device, other_device, modules, &small.table, handles));
   CHECK(gfx::pipeline_creation_count(device) == 3);
+}
+
+// Needs a Vulkan device, any tier. The night a record is kept for: every shader's bytes have changed
+// since the lines were written, and their names have not. A salted device stands in for the next
+// build, since its modules are other bytes and the same programs. Fails when a line is held to the
+// bytes it was recorded with, or when what it makes is not the compile the next build asks for.
+TEST_CASE("pipeline record: a line older than its shader makes the changed shader's pipeline") {
+  const test::TempDir tmp("gfx_pipeline_record");
+  REQUIRE(tmp.ok());
+  const std::string directory = tmp.file("record");
+  {
+    const test::ScopedEnv unsalted("ENGINE_SHADER_SALT", "");
+    const test::ScopedEnv named(gfx::k_pipeline_record_env, directory);
+    gfx::Device device;
+    if (!gfx_test::open_device(device)) return;  // says so, and fails under a forced profile
+    gfx::set_recorded_spirv_bytes(device, 0);
+    const SmallPipelines small(device);
+    small.make();
+  }
+  gfx::PipelineRecord record;
+  gfx::PipelineRecordRead report;
+  REQUIRE(record.read(directory, report));
+  CHECK_MESSAGE(report.refused == 0, report.first_refusal);
+  REQUIRE(record.requests().size() == 3);
+
+  const test::ScopedEnv unset(gfx::k_pipeline_record_env, "");
+  const test::ScopedEnv salted("ENGINE_SHADER_SALT", "the-next-build");
+  gfx::Device device;
+  REQUIRE(gfx_test::open_device(device));
+  const SmallPipelines small(device);
+  REQUIRE(device.handles().pipelines != nullptr);
+  const PipelineRecorder& recorder = *device.handles().pipelines;
+  for (u32 i = 0; i < 3; ++i) {
+    const gfx::RecordedPipeline& request = record.requests()[i];
+    CAPTURE(i);
+    gfx::ShaderModuleHandle modules[3];
+    u64 spirv[3] = {};
+    for (u32 s = 0; s < 3; ++s) {
+      modules[s] = small.by_name(request.stages[s].module);
+      for (const gfx::detail::ModuleName& m : recorder.modules) {
+        if (modules[s].valid() && m.module == modules[s].bits()) spirv[s] = m.spirv_hash;
+      }
+    }
+    gfx::RecordedPipelineHandles handles;
+    std::string error;
+    REQUIRE_MESSAGE(gfx::create_recorded_pipeline(device, request, modules, &small.table, handles,
+                                                  &error),
+                    error);
+    gfx::destroy_recorded_pipeline(device, handles);
+    const u64 next_key = gfx::recorded_pipeline_key(request, spirv);
+    CHECK(next_key != request.key);
+    Vector<gfx::PipelineCreation> made;
+    gfx::pipeline_creations(device, made);
+    REQUIRE(made.size() == i + 1);
+    CHECK(made[i].key == next_key);
+  }
 }
 
 // Needs a Vulkan device, any tier. Fails when a run that did not ask gets a record: the recorder's
