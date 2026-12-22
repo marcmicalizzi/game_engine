@@ -23,6 +23,7 @@
 #include <core/containers/vector.h>
 #include <domain/gfx/device.h>
 #include <systems/renderer/camera_path.h>
+#include <systems/renderer/coverage_census.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/motion_census.h>
 #include <systems/renderer/scene.h>
@@ -333,6 +334,17 @@ class VisibleCensus {
   std::span<const u64> deform_vertices() const noexcept {
     return std::span<const u64>(deform_vertices_, 2 * k_deform_bins);
   }
+  // **What owns no pixel** (R417; coverage_census.h): the frame `count` has just counted, its
+  // drawn and caster entries against `ids`, that frame's id image (`k_id_words` a pixel, as
+  // `SceneRenderer::read_last_frame` or `capture` reads it), by visibility class, chain kind and
+  // rank, summed over the counted frames into `coverage()` and logged a line a frame. Called only
+  // with `census_coverage_tunable()`; off, nothing here is read back or allocated. Blocking.
+  bool count_coverage(const SceneData& data, const GpuScene& scene, const Stats& stats,
+                      std::span<const u32> ids, std::string* error = nullptr);
+  const CoverageTally& coverage() const noexcept { return coverage_; }
+  bool coverage_instance_seen(u32 instance) const noexcept {
+    return coverage_counter_.instance_seen(instance);
+  }
 
   // **What the frames built and posed, by mover and ring** (R413; motion_census.h), with
   // `renderer.flora.ring_census`: the drawn runs' entries and the casters', each by its instance's
@@ -365,6 +377,14 @@ class VisibleCensus {
   bool building_ = false;   // the frame being counted goes into `built_`
   Vector<u32> trees_seen_;  // per instance slot, the frame it was last counted in, for the trees
   u32 counted_ = 0;  // frames counted, for the log's line
+  // The coverage census's (R417): its counter, the run's sums, and a frame's inputs, kept.
+  CoverageCounter coverage_counter_;
+  CoverageTally coverage_;
+  Vector<u32> coverage_drawn_;
+  Vector<u32> coverage_casters_;
+  Vector<u8> coverage_kind_;
+  Vector<u8> coverage_rank_;
+  Vector<u32> coverage_triangles_;
 };
 
 }  // namespace engine::renderer

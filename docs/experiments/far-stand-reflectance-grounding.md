@@ -21,7 +21,8 @@ keeps every bit but the uniform-scale one (`gpu_scene.cpp`, `place_instances`: `
 forest needs exist (`gfx::k_instance_untraced`, bit 6, R110: drawn, out of every light's ray mask;
 the cascade bits 2 to 4), and the far tiles simply carry none: a far tile's mesh has no generator
 section, so `mesh_caster_policy` gives it 0 and it is traced and cascaded as any rigid instance.
-The renderer page's "Untraced was the intent, and is not possible today" is stale on that point.
+The renderer page's "Untraced was the intent, and is not possible today" was stale on that point
+(mended since; R412 part 1, 2026-12-20, makes the write a setting).
 What an untraced far forest still lacks is one write and a decision. The write: nothing sets a far
 tile's bits today (its `SourceMesh` has no species, `far_forest.cpp`'s `make_source`, so
 `mesh_caster_policy` gives 0), so the switch ORs them into the far tiles' instances beside
@@ -235,9 +236,12 @@ the sun's side, looking with the light: the back-scatter side; 180° looking int
 β 0 and 180, the grazing views a walker on a hill has. Distances on √2 steps from 40 m to 5,120 m,
 each set starting where the eye is 35 m above the ground (over the crowns) and δ 10° stopping at
 3,620 m; inside 400 m three patch centres a step and their mean, beyond one. A patch is 128 m
-across and 128 m (δ 10°: 512 m) along the view. 124 poses a scene; each is a camera-path key held
-0.2 s and a marker, and engine-view's marker captures draw eight frames at each marker's camera
-with the world's ring completed there before the picture (read in `apps/engine_view/main.cpp`).
+across and 128 m (δ 10°: 512 m) along the view. 124 poses a scene; each is two
+camera-path keys at one camera, held 90 frames (the owner, 2026-12-21), and the run's own
+`--capture <dir>\f.exr --capture-every 90` writes each hold's last frame, drawn in the run under its
+budgeted streaming. Nothing the run writes shows that the world's ring was whole at that frame: a
+ratio that steps between neighbouring distances and does not at a longer hold is a ring still
+streaming.
 
 **The configurations**, every one `--offscreen --width 3840 --height 2160 --present-format linear`
 (the exposed radiance before any curve, as an EXR), `--sun 0,30`, the derived data and materials
@@ -250,10 +254,11 @@ included, is at native 3840 × 2160 with no upscaler or reconstruction (owner, 2
 | far-off | the same, `--far-forest off` | nothing past the ring |
 | traced-hw | `--raster hw --shadows rt` | the rasterized picture with traced shadows: the reference the untraced proxy is read against |
 | untraced-proxy | `--raster hw --shadows hybrid --shadow-ray-distance 1050 --shadow-ray-band 0 --shadow-distance 1050`, read against a `--raster hw --shadows rt` run of the same poses | no receiver past 1,050 m is shadowed: a stand-in for an untraced far forest's far ground and crowns, until the far tiles can carry the policy bits (then a flag of their own replaces it). It runs only on the rasterized path, because on the ray path `--shadows hybrid` is rays alone (`resolve_settings`). It keeps a far tree's shadow on a receiver nearer than 1,050 m, which an untraced far forest would not, and it unshadows the outer ring's last tile and any far relief |
+| untraced | `--raster rt --shadows rt --tunable renderer.far_forest.stand_light=untraced`, micromaps on | the far forest untraced and in no cascade on the ray path (R412 part 1, 2026-12-20; its device cases are owed): the arm itself, which replaces the proxy where the setting exists; read against traced at the same pose |
 | csm | `--raster hw --shadows csm` | the raster path's far forest, in the two farthest cascades |
 | traced-bounce | traced, with `renderer.gi.mode=bounce` and its guide | the owner's lighting, for the ratio with the bounce in it |
 
-**What is read and how it is reduced.** Each marker's EXR; the patch's four ground corners
+**What is read and how it is reduced.** Each pose's EXR, its hold's last frame; the patch's four ground corners
 projected through the pose's camera (55° vertical field, the frame's aspect); every pixel centre
 inside the quad taken; luminance Y = 0.2126 R + 0.7152 G + 0.0722 B averaged; the centres' mean and
 spread. Per configuration and set: the ratio of each distance's mean to the set's nearest; per pose:
@@ -264,33 +269,37 @@ star from 868 m) — so a step between two rows that straddle a boundary is that
 reducer writes a CSV and a Markdown table and keeps, of each configuration's EXRs, only the four
 the row's acceptance wants (the hotspot set and the into-the-sun set, nearest and at 1,280 m); a
 4K half-float EXR is tens of megabytes, and the whole flight's would be tens of gigabytes.
-A second, short flight times the far forest's cost (traced, traced-hw, untraced-proxy, csm: the δ 30°, β 90°
-poses past 1,280 m held 2 s, `--benchmark` with three repeats and `--wait-quiet`), and the reducer
-copies the GPU medians of its summary.
+A second, short flight times the far forest's cost (traced, untraced, traced-hw, untraced-proxy,
+csm: the five δ 30°, β 90° poses of the first patch centre from 1,280 to 5,120 m, held 2 s,
+`--benchmark` with three repeats and `--wait-quiet`), and the reducer copies the GPU medians of its summary.
 
 **What closes the row**, as the row says: the ratio within a few percent at every distance and
 bearing for the configuration the far forest is to ship in. What would make the design below
 wanted: the untraced proxy's far ratio departing from traced's by more than that, most likely on
 the into-the-sun set, where the shadowed parts dominate.
 
-**The flight's files** (PowerShell 7, read-only of every tracked file, never run on 2026-12-18), in
-`$env:ENGINE_LOCAL_ROOT\coordinator\b99\R412\`: `fly-r412.ps1`, the wrapper — no parameters, run
-from a checkout's root with `msvc-release` built, every configuration's argument list holding
-`--offscreen` or it stops, and the whole under `tools/gpu-lock.ps1 run`; `r412-flight.ps1`, the
-scene, the path, the runs and the per-configuration reduction; `r412-reduce.ps1`, the reducer (its
-EXR reader is C# compiled by `Add-Type`, ZIP and uncompressed scanline files). What was not checked
-because nothing ran: that a scene outside the checkout reads meshes by absolute path, that marker
-captures honour `--present-format linear` as `--capture` does (that `--shadows hybrid` is rays
-alone under `--raster rt` was found on reading, `settings.cpp`'s `resolve_settings`, and the
-proxy moved to `--raster hw`; the flight's files written on 2026-12-18 still fly it under
-`--raster rt` and are to be changed to the table above before they run), the exact tunable names for accumulation and the bounce, and the summary's field
-names; each is a line the builder reads in the first run's log. The dense stand's load is the
+**The flight's files** (PowerShell 7, read-only of every tracked file, kept in the local folder
+outside the repository; rewritten 2026-12-20 and 2026-12-21 to the table above, not yet run):
+`fly-r412.ps1`, the wrapper — `-Out`, a folder outside any repository, and `-Commit`, which must be
+the checkout's HEAD; run from a checkout's root with `msvc-release` built, every configuration's
+argument list holding `--offscreen` or it stops, and the whole under `tools/gpu-lock.ps1 run`;
+`r412-flight.ps1`, the scene, the path, the runs and the per-configuration reduction;
+`r412-reduce.ps1`, the reducer (its EXR reader is C# compiled by `Add-Type`, ZIP and uncompressed
+scanline files). What is not checked because nothing ran: that a scene outside the checkout reads
+meshes by absolute path, that the load's log line names `stand_light`, and the cost summary's field
+names; each is a line the builder reads in the first run's output. The dense stand's load is the
 memory cost to watch: `turnover.json`'s 30,000 trees and scatter took 35 GB of commit.
 
 ## The design, behind a switch that is off
 
 **The switch**: `renderer.far_forest.stand_light`, `off` by default, then `statistics`, later
-perhaps `shade`. Off builds no record, uploads nothing, compiles the resolve's far-stand branch out
+perhaps `shade`. Since R412 part 1 (2026-12-20; its device cases are owed) it exists with
+`off`, `untraced` (the far tiles untraced and in no cascade: the measurement's arm)
+and `statistics` (refused by name at the load until the term below is built); the bits are written
+where every mesh's policy is, `mesh_caster_policy`, rather than beside it in `GpuScene::create` as
+first planned here, so that the pair accounting and the GPU scene cannot disagree
+([renderer](../subsystems/renderer.md#the-far-forest), "How it casts"). The owner, 2026-12-19:
+`shade` is a later step and only for a world larger than 2 km. Off builds no record, uploads nothing, compiles the resolve's far-stand branch out
 (a specialisation, not a uniform branch), and gives the far tiles today's bits, so the default
 frame is the bytes it is. On, the far tiles take `k_instance_untraced` and no cascade (the
 mechanism above), and the resolve lights what the rays no longer reach:

@@ -35,7 +35,7 @@ engine_module(NAME renderer LAYER systems
           src/lighting.cpp
           src/settings_swap.cpp src/scene_renderer_swap.cpp
           src/page_source.cpp src/streaming.cpp src/scene_renderer.cpp src/cull_instances.cpp src/cull_nodes.cpp src/node_layout.cpp src/reference.cpp
-          src/capture.cpp src/named_parts.cpp src/terrain.cpp src/terrain_materials.cpp src/camera_path.cpp src/flythrough.cpp
+          src/capture.cpp src/named_parts.cpp src/coverage_census.cpp src/terrain.cpp src/terrain_materials.cpp src/camera_path.cpp src/flythrough.cpp
           src/rt_capacity.cpp src/shadow_cascades.cpp src/caster_volume.cpp src/eye_shell.cpp src/crown_priors.cpp src/tile_layout.cpp src/pair_shift.cpp
           src/pair_account.cpp src/ground_sample.cpp src/ring_forms.cpp src/scene_admission.cpp
           src/terrain_time.cpp
@@ -86,6 +86,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     # R272: light that moves over a still surface under the accumulation.
                     tests/light_trail_tests.cpp
                     tests/shadow_map_tests.cpp tests/texture_tests.cpp tests/imported_streams_tests.cpp tests/imported_stochastic_tests.cpp tests/named_parts_tests.cpp
+                    # R417: what the chain builds for what owns no pixel, counted with no device.
+                    tests/coverage_census_tests.cpp
                     # R236: a material mapped by its surface's own facing.
                     tests/projected_material_tests.cpp
                     tests/dynamic_instances_tests.cpp tests/fire_tests.cpp tests/lamp_tests.cpp

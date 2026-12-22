@@ -2025,6 +2025,109 @@ TEST_CASE("flythrough: the frame thread's priority is the host's, and the render
   frames.join();
 }
 
+// **What owns no pixel** (R417; coverage_census.h). Under the ray path nothing hidden is dropped
+// from the drawn run, so at the path's frame 3, where the eye holds behind the ridge, the cubes
+// are drawn and own no pixel: every cube entry's instance is unseen, some other instance (the
+// ground) is seen, and each frame's classes sum, caster flag by caster flag, to what the chain's
+// census counts of the same frame (`VisibleCensus::chain`, kinds 0 to 7).
+TEST_CASE("flythrough: the coverage census counts the cubes behind the ridge unseen under rt") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  World world;
+  REQUIRE_MESSAGE(world.write(), world.error);
+  RenderSettings settings;
+  settings.raster = RasterMode::RayTrace;
+  settings.shadows = ShadowMode::Off;
+  constexpr u32 k_width = 170;
+  constexpr u32 k_height = 98;
+  Rig rig;
+  if (!rig.build(gpu.device, world.desc, settings, k_width, k_height)) {
+    const bool unavailable = rig.error == "unavailable";
+    if (unavailable) {
+      MESSAGE("the ray path is unavailable on " << gpu.device.adapter().name);
+      return;
+    }
+    FAIL(rig.error);
+  }
+  CameraPath path;
+  REQUIRE_MESSAGE(parse_camera_path(k_path_json, &rig.data.terrain, path, world.error),
+                  world.error);
+  VisibleCensus census;
+  REQUIRE_MESSAGE(census.create(gpu.device, rig.scene, &world.error), world.error);
+  CaptureChannels channels;
+  channels.color = false;
+  channels.ids = true;
+  // The coverage tally's entries of one caster flag over the chain's kinds, as the chain counts.
+  const auto covered = [](const CoverageTally& t, u32 caster) {
+    u64 n = 0;
+    for (u32 v = 0; v < k_coverage_classes; ++v)
+      for (u32 r = 0; r < k_coverage_ranks; ++r)
+        for (u32 k = 0; k < VisibleCensus::k_chain_kinds; ++k)
+          n += t.cells[CoverageTally::cell(caster, v, r, k)].entries;
+    return n;
+  };
+  const u32 frames = path.frame_count();
+  REQUIRE(frames > 3);
+  for (u32 f = 0; f <= 3; ++f) {
+    CAPTURE(f);
+    FrameDesc frame;
+    frame.camera = camera_path_frame(path, f, frames);
+    frame.frame_index = f;
+    CapturedFrame shot;
+    REQUIRE_MESSAGE(rig.renderer.capture(frame, channels, shot, &world.error), world.error);
+    REQUIRE(shot.ids.size() == static_cast<usize>(k_width) * k_height * k_id_words);
+    Vector<u32> levels;
+    Vector<u32> meshes;
+    REQUIRE_MESSAGE(census.count(rig.data, rig.scene, rig.renderer.stats(), levels, meshes,
+                                 &world.error),
+                    world.error);
+    const u64 drawn_before = covered(census.coverage(), 0);
+    const u64 casters_before = covered(census.coverage(), 1);
+    const std::span<const u32> ids(shot.ids.data(), shot.ids.size());
+    REQUIRE_MESSAGE(
+        census.count_coverage(rig.data, rig.scene, rig.renderer.stats(), ids, &world.error),
+        world.error);
+    u64 chain_drawn = 0;
+    u64 chain_casters = 0;
+    for (u32 r = 0; r < VisibleCensus::k_chain_ranks; ++r) {
+      for (u32 k = 0; k < VisibleCensus::k_chain_kinds; ++k) {
+        chain_drawn += census.chain()[r * VisibleCensus::k_chain_kinds + k];
+        chain_casters +=
+            census.chain()[(VisibleCensus::k_chain_ranks + r) * VisibleCensus::k_chain_kinds + k];
+      }
+    }
+    CHECK(covered(census.coverage(), 0) - drawn_before == chain_drawn);
+    CHECK(covered(census.coverage(), 1) - casters_before == chain_casters);
+  }
+  Vector<u64> pairs;
+  REQUIRE_MESSAGE(census.pairs(rig.scene, rig.renderer.stats(), pairs, &world.error), world.error);
+  u32 cube_entries = 0;
+  u32 cube_entries_seen = 0;
+  bool other_seen = false;
+  for (const u64 pair : pairs) {
+    const u32 instance = static_cast<u32>(pair >> 32);
+    const bool seen = census.coverage_instance_seen(instance);
+    if (rig.scene.instance_mesh(instance) == 0) {
+      ++cube_entries;
+      cube_entries_seen += seen ? 1u : 0u;
+    } else if (seen) {
+      other_seen = true;
+    }
+  }
+  MESSAGE("cube entries drawn at frame 3: " << cube_entries << ", of them seen: "
+                                            << cube_entries_seen);
+  CHECK(cube_entries > 0);  // the premise: the ray path keeps the hidden cubes in its drawn run
+  CHECK(cube_entries_seen == 0);
+  CHECK(other_seen);
+  const CoverageCell unseen = census.coverage().total(0, k_coverage_instance_unseen);
+  CHECK(unseen.entries >= cube_entries);
+  CHECK(census.coverage().frames == 4);
+  CHECK(census.coverage().frames_compared == 3);
+}
+
 TEST_CASE("flythrough: occlusion culling changes no pixel on the path, and culls what is hidden") {
   Gpu gpu;
   if (!gpu.ok) {

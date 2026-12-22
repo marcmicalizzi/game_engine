@@ -3994,7 +3994,10 @@ struct FlythroughGi @version(1) {
 /// Version 25 (W248): `ground_waits`, the frames that waited for the ground's rebuilds.
 ///
 /// Version 26 (R327): `gi`, the bounce's counts over the run (`FlythroughGi`).
-struct FlythroughSummary @version(26) @additive(24, 25, 26) {
+///
+/// Version 27 (R417): `coverage`, the census's entries by whether their pair or instance owns a
+/// pixel.
+struct FlythroughSummary @version(27) @additive(24, 25, 26, 27) {
   /// "engine.flythrough.v1".
   format: string
   scene: string
@@ -4148,4 +4151,10 @@ struct FlythroughSummary @version(26) @additive(24, 25, 26) {
   /// Version 26 (R327): the bounce's counts over the run (see `FlythroughGi`). Null when no record
   /// carries `gi`: no frame ran the cache's passes, or a run before version 32 of the record.
   gi: FlythroughGi? = null @since(26)
+  /// Version 27 (R417): with `renderer.rt.census_coverage` and `--census`, the census pass's drawn
+  /// and caster entries and their triangles by whether their pair, or only their instance, or
+  /// nothing of theirs owns a pixel, by the ray tracing chain's kind and by rank, summed over the
+  /// counted frames, with the instances newly seen between consecutive counted frames
+  /// (`renderer::coverage_summary`). Null with the tunable off.
+  coverage: json @since(27)
 }

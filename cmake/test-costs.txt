@@ -336,6 +336,7 @@ renderer tile_layout_tests.cpp 1  # b101b-msvc-debug
 renderer vertex_id_tests.cpp 1  # b101b-msvc-debug
 renderer white_balance_tests.cpp 1  # b101b-msvc-debug
 renderer motion_census_tests.cpp 1  # estimate, R413: three CPU cases
+renderer coverage_census_tests.cpp 1  # estimate, R417 2026-12-20: CPU only, made lists and ids
 water reflect_scene_tests.cpp 453  # b101b-msvc-debug
 water refract_scene_tests.cpp 388  # b101b-msvc-debug
 water resolve_class_water_tests.cpp 324  # b101b-msvc-debug

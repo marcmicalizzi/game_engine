@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R412",
+  "reason": "R412: renderer.far_forest.stand_light, the untraced far stand, where it is read, what stops meeting a far tile under it and what holds it",
+  "date": "2026-12-21",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 3958
+  }
+}

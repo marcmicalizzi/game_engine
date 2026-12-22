@@ -56,6 +56,18 @@ struct FarTileMix {
   f32 weight = 0.0f;
 };
 
+// **How a far stand is lit** (R412; renderer.md, "How it casts"; `renderer.far_forest.stand_light`,
+// read once at the load by `far_forest_tunables` and carried in `FarForestData::stand_light`).
+// `Off` is the far forest as ADR-0059 decision 4 has it: a rigid caster, traced and cascaded, its
+// tiles' flags the bytes they were. `Untraced`: every far tile's instance is `k_instance_untraced`
+// and in no cascade: no light's ray, no reflection's, refraction's or bounce's ray meets it, the
+// reflections' far field leaves it out and no cascade draws it, while a traced picture's camera
+// rays still do; its mesh, its cache key and where it is drawn are `Off`'s. It is the measurement's
+// arm. `Statistics` is `Untraced` with the stand's own light in the resolve
+// (docs/experiments/far-stand-reflectance-grounding.md, "The design"), refused by name at the read
+// until that term exists.
+enum class FarStandLight : u8 { Off = 0, Untraced = 1, Statistics = 2 };
+
 // What the load reports about the far forest (engine-view's summary, the tests).
 struct FarForestStats {
   u32 tiles = 0;             // far tiles built (one mesh and one prefix instance each)
@@ -79,8 +91,27 @@ struct FarForestData {
   Vector<f32> mesh_lean;
   f32 tile_size = 0.0f;
   FarForestStats stats;
+  // How its tiles are lit (R412), as the load read it: `mesh_caster_policy` gives a far tile's mesh
+  // `far_stand_policy(stand_light)`. Never part of a tile's cache key: the meshes are the same.
+  FarStandLight stand_light = FarStandLight::Off;
   bool empty() const noexcept { return tiles.empty(); }
 };
+
+// Whether `mesh` is one of the far forest's tile meshes (R412). The load appends them one a tile,
+// in tile order and with nothing between (`build_far_forest`), so tile k's mesh is the first's
+// plus k: a test of the range and of that tile's own record, never a search and never a name.
+inline bool far_forest_mesh(const FarForestData& far, u32 mesh) noexcept {
+  if (far.tiles.empty() || mesh < far.tiles[0].mesh) return false;
+  const u32 k = mesh - far.tiles[0].mesh;
+  return k < far.tiles.size() && far.tiles[k].mesh == mesh;
+}
+
+// The caster policy bits (`gfx::InstanceDesc::flags` bits 2 to 6, renderer.md, "The caster
+// policy") a far tile's instance takes under `light` (R412): none under `Off`, so the tile casts
+// as ADR-0059 has it; `k_instance_untraced` and the cascade field at 1 ("the 0 nearest", no
+// cascade) otherwise, the water surface's bits (S107) and never `k_instance_shadow_rest`, which
+// with untraced would make the tile a field kind to the cull, the records and the resolve.
+u32 far_stand_policy(FarStandLight light) noexcept;
 
 // Where a far tile stands while the tail draws its tile: a million kilometres below its corner,
 // where no view, no cascade and no camera ray reaches (renderer.md, "The far forest", "Parked, not
