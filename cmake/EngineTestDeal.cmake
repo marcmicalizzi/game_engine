@@ -201,12 +201,16 @@ endfunction()
 # was given no driver (roadmap T394; docs/ci/what-to-run.md, "Two GPU chains"). <entries> is a list
 # of `<test>=<lock>[,<lock>...]`: every RESOURCE_LOCK the test holds in a run with a driver, its
 # chain's and any other (the desktop's `e2e_apps`), so the line says the same thing whether CTest
-# adds a second RESOURCE_LOCK to a test's first or replaces it. ENGINE_TEST_NO_DRIVER is
-# tools/lib/NoDriver.psm1's; anything but `1` is a run that may open a device and holds the chains.
+# adds a second RESOURCE_LOCK to a test's first or replaces it. A run was given no driver when
+# ENGINE_TEST_NO_DRIVER is `1` and the Vulkan loader is pointed at the missing file that
+# tools/lib/NoDriver.psm1 names, which sets both; the variable alone, left in somebody's shell, is a
+# run that may open a device, and it holds the chains like every other.
 # CTest reads the file, so it uses only what a CTest script has: `if` and `set_tests_properties`.
 function(engine_write_gpu_chain_script file entries)
   set(_text "# Written by the configure (engine_write_gpu_chain_script, cmake/EngineTestDeal.cmake).\n")
-  string(APPEND _text "if(NOT \"\$ENV{ENGINE_TEST_NO_DRIVER}\" STREQUAL \"1\")\n")
+  string(APPEND _text "if(NOT (\"\$ENV{ENGINE_TEST_NO_DRIVER}\" STREQUAL \"1\"\n")
+  string(APPEND _text "        AND \"\$ENV{VK_DRIVER_FILES}\" MATCHES \"no-vulkan-driver[.]json\$\"\n")
+  string(APPEND _text "        AND NOT EXISTS \"\$ENV{VK_DRIVER_FILES}\"))\n")
   foreach(_entry IN LISTS entries)
     if(NOT _entry MATCHES "^([^=]+)=([^=]+)$")
       message(FATAL_ERROR "engine_write_gpu_chain_script: '${_entry}' is not `<test>=<lock>[,<lock>...]`")

@@ -286,19 +286,25 @@ prediction; the wall clock of a run is owed (below).
 **The locks are given when `ctest` starts.** The configure deals the chains as before and writes
 them to `build/<preset>/gpu-chains.cmake` (`engine_write_gpu_chain_script`,
 `cmake/EngineTestDeal.cmake`): one `set_tests_properties` a test, inside an `if` that skips them all
-when `ENGINE_TEST_NO_DRIVER` is `1`. CTest includes the script through the directory property
-`TEST_INCLUDE_FILES`. Three choices in it:
+when the run was given no driver. CTest includes the script through the directory property
+`TEST_INCLUDE_FILES`. Four choices in it:
 
 - **It adds the lock with a driver; it does not take one away without.** A second `RESOURCE_LOCK`
-  given to a test may join the first instead of replacing it, and then nothing could be taken away.
-  Each line names every lock the test holds, the window's `e2e_apps` too, so it says the same under
-  either rule.
+  given to a test joins the first and never replaces it (CMake's own source at 3.28 and 4.3, read
+  2026-12-22; its documentation does not say), so a script could not take a chain away. Each line
+  names every lock the test holds, the window's `e2e_apps` too, so it would say the same under the
+  other rule.
 - **It hangs on the tree's last directory**, `cmake/gpu_chains`, which declares nothing else. A
   directory's scripts are read before its own tests, and a property for a test CTest has not met is
   dropped without a word, so on the top directory the script would do nothing.
 - **The variable is one of its own**, set with the other four by `tools/lib/NoDriver.psm1` alone.
   The GPU lock's switch at `0` says that nobody asks for the lock, not that no device can open; a
   run that had only that and dropped the chains would open two devices at once.
+- **The variable is not believed alone.** The script drops the chains when `ENGINE_TEST_NO_DRIVER` is
+  `1` and `VK_DRIVER_FILES` names the form's own missing file, `no-vulkan-driver.json`; the variable
+  left in somebody's shell leaves them held. And in an elevated Windows process the form does not
+  set it, because the Vulkan loader ignores its driver variables there and the run may open devices
+  after all: such a run holds its chains.
 
 A script CTest stopped reading would cost a run with a driver its chains, silently. `tools.no_driver`
 is what makes it loud: it reads CTest's own listing of the configured tree both ways, and fails
