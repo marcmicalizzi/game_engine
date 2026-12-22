@@ -1343,12 +1343,13 @@ const bool k_counted_registered =
 }  // namespace
 
 // **No builder of this executable was refused** (roadmap T406). gfx's registry has a fixed room and
-// answers a registration past it with false. The stand-ins above register before the capability's
-// own builder does (they are this file's objects, it is a library's), so with one stand-in too many
-// it was "field" that was left out, and every case here that asks for "field" and returns when it
-// is not there passed without checking: the 1, 2 and 8 runners' bytes, a stop in the middle of a
-// solve, the first frame's wait, the load's sizing. Each answer is required here, and "field" itself
-// wherever its capability is linked, so a full registry is a failed case and not a quiet one.
+// answers a registration past it with false. Which one is refused is the link's order, which C++
+// does not fix between files: as linked, the stand-ins above registered before the capability's own
+// builder, so with one stand-in too many it was "field" that was left out, and the cases here that
+// ask for "field" passed having checked nothing or only a part: the 1, 2 and 8 runners' bytes, a
+// stop in the middle of a solve, the first frame's wait, the load's sizing. Each answer is required
+// here, and "field" itself wherever its capability is linked, so a full registry is a failed case
+// and not a quiet one.
 TEST_CASE("wind places: no wind field builder of this executable was refused") {
   CHECK(k_parked_registered);
   CHECK(k_small_registered);
