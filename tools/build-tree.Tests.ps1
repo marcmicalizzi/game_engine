@@ -353,7 +353,7 @@ foreach ($i in 1..40) { Add-LedgerLine -Path $Path -Line ('{"who":' + $Who + ',"
       [IO.File]::AppendAllText((Join-Path $buildDir 'CMakeCache.txt'), "CMAKE_CXX_COMPILER_LAUNCHER:STRING=$($plan.Launcher)`n")
       [IO.File]::WriteAllText((Join-Path $counters 'machine.txt'), "cache_miss`t10`ndirect_cache_hit`t90`npreprocessed_cache_hit`t10`n")
       [IO.File]::WriteAllText((Join-Path $counters 'after.txt'), "cache_miss`t15`ndirect_cache_hit`t108`npreprocessed_cache_hit`t12`n")
-      [IO.File]::WriteAllText((Join-Path $counters 'own.txt'), "cache_miss`t1`ndirect_cache_hit`t3`nlocal_storage_hit`t6`npreprocessed_cache_hit`t0`n")
+      [IO.File]::WriteAllText((Join-Path $counters 'own.txt'), "cache_miss`t1`ndirect_cache_hit`t3`nlocal_storage_hit`t6`nmax_cache_size_kibibyte`t5242880`nmax_files_in_cache`t0`npreprocessed_cache_hit`t0`n")
     }
     $r = Invoke-Dev 'build' $true $real 'mend' -Also @{ ENGINE_CCACHE = '1'; ENGINE_CCACHE_DIR = ''; STUB_CCACHE = $counters } -Then $cached
     Test-That 'dev.ps1 build with the cache on: this build''s own counts, not the machine''s, and the machine''s behind them' {

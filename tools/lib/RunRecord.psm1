@@ -13,7 +13,8 @@ function Format-RunEdge {
   <#
   .SYNOPSIS
     One edge of a run: `edge: <date> <time> <preset> <what> (<seconds since -Since>, <detail>)`.
-    Every one starts with `edge: `, so a night's log is searched by that.
+    Every one starts with `edge: `, so a night's log is searched by that. Times and seconds are in
+    the invariant culture, here and in the ledger: a line reads the same whatever the machine's is.
   #>
   param(
     [Parameter(Mandatory)][string]$Edge,
@@ -22,11 +23,12 @@ function Format-RunEdge {
     [AllowNull()][object]$Since,
     [AllowEmptyString()][string]$Detail
   )
+  $culture = [cultureinfo]::InvariantCulture
   $notes = @()
-  if ($null -ne $Since) { $notes += ('{0:F1} s' -f ($At - [datetime]$Since).TotalSeconds) }
+  if ($null -ne $Since) { $notes += "$(($At - [datetime]$Since).TotalSeconds.ToString('F1', $culture)) s" }
   if ($Detail) { $notes += $Detail }
   $tail = if ($notes.Count -gt 0) { " ($($notes -join ', '))" } else { '' }
-  return "edge: $($At.ToString('yyyy-MM-dd HH:mm:ss')) $Preset $Edge$tail"
+  return "edge: $($At.ToString('yyyy-MM-dd HH:mm:ss', $culture)) $Preset $Edge$tail"
 }
 
 function ConvertFrom-CTestSummary {
@@ -126,9 +128,10 @@ function ConvertTo-TestLedgerLine {
   foreach ($p in $ended_) { $seconds += $p.Seconds }
   $id = $Run.Identity
   $stamp = 'yyyy-MM-ddTHH:mm:sszzz'
+  $culture = [cultureinfo]::InvariantCulture
   $entry = [ordered]@{
-    began = ([datetime]$Run.Began).ToString($stamp)
-    ended = $Ended.ToString($stamp)
+    began = ([datetime]$Run.Began).ToString($stamp, $culture)
+    ended = $Ended.ToString($stamp, $culture)
     commit = $(if ($id) { $id.Commit } else { $null })
     tree = $(if ($id) { $id.Tree } else { $null })
     dirty = $(if ($id) { $id.Dirty } else { $null })

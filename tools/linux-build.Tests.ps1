@@ -668,7 +668,8 @@ Test-That 'a tree reconfigures when its launcher is not the one wanted, and only
 # --- what the cache answered in one build (tools/lib/CompilerCache.psm1, Format-CcacheReport; roadmap T401) ---
 #
 # Over `ccache --print-stats` as it prints: a counter, a tab, a value. dev.ps1's own use of it, with
-# the cache on and off, is tools/build-tree.Tests.ps1's.
+# the cache on and off, is tools/build-tree.Tests.ps1's. `--print-log-stats` gives the cache's two
+# limits beside the counts, whatever the log holds, so a build's own counts here carry them.
 
 function Stats([string[]]$pairs) { ConvertFrom-CcacheStatistics @($pairs | ForEach-Object { $_ -replace ' ', "`t" }) }
 Test-That 'ccache''s counters parse, and a text that holds none is not a row of zeros' {
@@ -679,12 +680,13 @@ Test-That 'ccache''s counters parse, and a text that holds none is not a row of 
 $statsBefore = Stats @('cache_miss 100', 'direct_cache_hit 900', 'preprocessed_cache_hit 50', 'files_in_cache 7000')
 $statsAfter = Stats @('cache_miss 140', 'direct_cache_hit 1000', 'preprocessed_cache_hit 60', 'files_in_cache 7100', 'local_storage_hit 220', 'called_for_link 4')
 Test-That 'one line a build: its own counts in the containers'' words, then the machine''s before and after' {
-  $own = Stats @('cache_miss 1', 'direct_cache_hit 1584', 'preprocessed_cache_hit 0', 'direct_cache_miss 1', 'local_storage_write 2', 'could_not_use_precompiled_header 3')
+  $own = Stats @('cache_miss 1', 'direct_cache_hit 1584', 'preprocessed_cache_hit 0', 'direct_cache_miss 1', 'local_storage_write 2', 'could_not_use_precompiled_header 3',
+                 'max_cache_size_kibibyte 5242880', 'max_files_in_cache 1000')
   (Format-CcacheReport -Own $own -Before $statsBefore -After $statsAfter) -ceq
     'ccache: 1584 of 1585 compiles from the cache (99.9%: 1584 direct, 0 preprocessed), 1 compiled, 3 not cacheable; the machine''s counters 950 hits, 100 misses before and 1060, 140 after'
 }
 Test-That 'a build that compiled nothing says so, and an uncacheable compile alone is not nothing' {
-  (Format-CcacheReport -Own (Stats @('cache_miss 0')) -Before $statsBefore -After $statsBefore).StartsWith('ccache: nothing was compiled; the machine''s counters 950 hits, ') -and
+  (Format-CcacheReport -Own (Stats @('cache_miss 0', 'max_cache_size_kibibyte 5242880')) -Before $statsBefore -After $statsBefore).StartsWith('ccache: nothing was compiled; the machine''s counters 950 hits, ') -and
     (Format-CcacheReport -Own (Stats @('called_for_link 2')) -Before $null -After $null) -ceq
       'ccache: 0 of 0 compiles from the cache (0.0%: 0 direct, 0 preprocessed), 0 compiled, 2 not cacheable; the machine''s counters were not read'
 }

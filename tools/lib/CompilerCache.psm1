@@ -255,7 +255,9 @@ function Get-CcacheStatistics {
 function Measure-CcacheUse([hashtable]$Counters, [hashtable]$Since = @{}) {
   # Hits (Direct and Preprocessed), Compiled and NotCacheable between two readings, sorted as the
   # containers' ccache_report sorts them: what is neither a hit, a miss nor one of the bookkeeping
-  # counters is a compile ccache would not cache.
+  # counters is a compile ccache would not cache. Both print options also give two of the cache's
+  # settings, max_cache_size_kibibyte and max_files_in_cache. A difference of two readings cancels
+  # them; a stats log's counts stand alone, and the size limit would read as millions of compiles.
   $use = [pscustomobject]@{ Direct = [long]0; Preprocessed = [long]0; Hits = [long]0; Compiled = [long]0; NotCacheable = [long]0 }
   foreach ($id in $Counters.Keys) {
     $n = [long]$Counters[$id]
@@ -263,7 +265,7 @@ function Measure-CcacheUse([hashtable]$Counters, [hashtable]$Since = @{}) {
     if ($id -eq 'direct_cache_hit') { $use.Direct = $n }
     elseif ($id -eq 'preprocessed_cache_hit') { $use.Preprocessed = $n }
     elseif ($id -eq 'cache_miss') { $use.Compiled = $n }
-    elseif ($n -gt 0 -and $id -notmatch '^(direct_cache_miss|preprocessed_cache_miss|cache_size_kibibyte|files_in_cache|cleanups_performed|recache|stats_.*|local_storage_.*|remote_storage_.*)$') { $use.NotCacheable += $n }
+    elseif ($n -gt 0 -and $id -notmatch '^(direct_cache_miss|preprocessed_cache_miss|cache_size_kibibyte|files_in_cache|max_cache_size_kibibyte|max_files_in_cache|cleanups_performed|recache|stats_.*|local_storage_.*|remote_storage_.*)$') { $use.NotCacheable += $n }
   }
   $use.Hits = $use.Direct + $use.Preprocessed
   return $use

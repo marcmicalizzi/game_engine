@@ -59,6 +59,14 @@ what it answered, and `ccache --print-log-stats` adds that up. The setting names
 it changes neither a compile nor a cache key, and a value the caller had is put back. The machine's
 counters stand behind it as the check: with no other build running, the two agree.
 
+**The build's own counts are exact from ccache 4.13.5**, the first release that synchronizes the
+writes of one build's many compiles to that file
+([its release notes](https://ccache.dev/releasenotes.html)). An older 4.13 can lose a few, so its own
+half may read a little low. Two builds at once in one build directory share the file, and their counts
+are then mixed; where the second cannot begin the file anew, it prints a `record: ` line and no
+`ccache: ` line. `--print-log-stats` also prints the cache's size and file limits, which are settings
+and not compiles; the line leaves them out.
+
 If ccache gives no answer for the build's own file, the line says `this build's own counts were not
 read` and gives the machine's difference by that name, never a zero.
 
@@ -93,10 +101,13 @@ When `tools/dev.ps1 test` ends, it adds one line of JSON to `build/<preset>/test
 | `interrupted` | CTest was begun and did not end (Ctrl+C) |
 | `not-run` | the configure or the build failed, or the run was refused, before a test |
 
-A run whose process is killed from outside leaves no line.
+A run whose process is killed from outside leaves no line. **Nor does a run that is not `dev.ps1`'s**:
+the Linux containers (`tools/linux-build.ps1`), the GPU server (`tools/remote-build.ps1`) and a
+packaged bundle start `cmake` and `ctest` themselves, and leave no edge line either.
 
 **Where it lives, and why.** In the preset's build tree. Git ignores it there; it stands beside the
-logs it names; it goes when a worktree is removed or the tree is cleaned, as those logs do; and a
+logs it names; it goes when a worktree is removed or `dev.ps1 clean` runs, as those logs do, and stays
+through a `-Fresh` configure, which removes only CMake's cache and its `CMakeFiles/`; and a
 slot's outlives the rows that use the slot, which is why each line names its commit. One file a
 preset also means that a gate's suites, which run side by side, never write to one file.
 

@@ -480,7 +480,9 @@ function Invoke-BestEffort([string]$bestEffortWhat, [scriptblock]$bestEffortBody
 }
 
 function Write-RunEdge([string]$edge, $since = $null, [string]$detail = '') {
-  Write-Host (Format-RunEdge -Edge $edge -Preset $Preset -At (Get-Date) -Since $since -Detail $detail) -ForegroundColor Cyan
+  Invoke-BestEffort 'printing an edge line' {
+    Write-Host (Format-RunEdge -Edge $edge -Preset $Preset -At (Get-Date) -Since $since -Detail $detail) -ForegroundColor Cyan
+  }
 }
 
 # One build between its edges: the compiler cache read, the build, the edge, the cache read again.
