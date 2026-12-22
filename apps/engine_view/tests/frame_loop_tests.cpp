@@ -112,6 +112,7 @@ struct Flown {
   // R289: the second flight's records whose `gpu_frame` carries `zones_ns`, and what building that
   // flight's records allocated (the summary's `measured[].record_allocations`; ~0 when absent).
   u32 zone_records = 0;
+  u32 transfer_records = 0;  // R227: the same of `gpu_frame.transfer`
   u64 record_allocations = ~u64{0};
   JsonValue summary;
 };
@@ -171,6 +172,9 @@ Flown fly(const test::TempDir& tmp, const std::string& name, const std::string& 
     const JsonValue* zones = gpu != nullptr && gpu->is_object() ? gpu->find("zones_ns") : nullptr;
     if (zones != nullptr && zones->is_object() && number(value, "repeat") == k_repeats - 1)
       ++out.zone_records;
+    const JsonValue* moved = gpu != nullptr && gpu->is_object() ? gpu->find("transfer") : nullptr;
+    if (moved != nullptr && moved->is_object() && number(value, "repeat") == k_repeats - 1)
+      ++out.transfer_records;
     const u64 a = number(value, "allocations");
     const u64 b = number(value, "buffers");
     REQUIRE_MESSAGE(a != ~u64{0}, "a record without `allocations`: " << line.substr(0, 200));
@@ -339,6 +343,38 @@ TEST_CASE(
   }
   CHECK(on.zone_records == k_frames);
   CHECK(on.record_allocations == off.record_allocations + 3 * u64{k_frames});
+}
+
+// Roadmap R227 (renderer.md, "What a frame moves to and from the card"): with
+// `renderer.frame.transfer` on, every write of the frame adds to a count held inline and the
+// frame's snapshot goes into its slot's place, so the frame allocates nothing, nor does building
+// its record (the block is fifteen numbers). The other flights of this file are the switch off, and
+// carry no block.
+TEST_CASE(
+    "frame loop: the desert overlook with its transfer count on allocates nothing in its second "
+    "flight" *
+    doctest::skip()) {
+  const test::TempDir tmp("engine_view_frame_loop_transfer");
+  const std::string file = overlook_scene(tmp);
+  if (file.empty()) return;
+  const std::string path = committed_dir("desert-overlook") + "/camera-path.json";
+  const Flown on = fly(tmp, "desert-overlook transfer on", file, path,
+                       {"--tunable", "renderer.frame.transfer=true"});
+  if (!on.ran) return;
+  CHECK_MESSAGE(on.allocations == 0, on.first << '\n' << on.allocation_sites);
+  CHECK(on.buffers == 0);
+  if (on.transfer_records == 0) {
+    MESSAGE("no record carries a transfer block: this device's timer gives no frame span");
+    return;
+  }
+  CHECK(on.transfer_records == k_frames);
+  CHECK(on.record_allocations == 0);  // the zones' case above has the base's own figure, none
+  const JsonValue* moved = on.summary.find("transfer");
+  REQUIRE(moved != nullptr);
+  REQUIRE(moved->is_object());
+  const JsonValue* params = moved->find("params");
+  REQUIRE(params != nullptr);
+  CHECK(number(*moved, "records") >= k_frames);
 }
 // Roadmap R158 (renderer.md, "Sampling over time: the accumulation"): with the engine's own
 // accumulation on, its images are made at load and at a resize and nothing in a frame, and its

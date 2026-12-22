@@ -77,6 +77,45 @@ $localMin = [int]([DateTimeOffset]$t0).Offset.TotalMinutes
 $off = Read-BoardPowerSamples -Lines @((Line 0 '400')) -OffsetMinutes ($localMin + 60)
 Test-That 'a stamp is read in the sampler''s own offset' { $off.Samples[0].UnixMs -eq ($t0ms - 3600000) }
 
+Write-Host 'the link beside the watts (R227)'
+# Twelve seconds of `nvidia-smi dmon -s pucvmt -o DT -d 1` recorded beside a flight on 2026-11-30:
+# the sampler's own form (`-s t`) has fewer columns, and both are read by the header's names. Its
+# header comes twice and its clock skips a second, as dmon's does.
+$dmon = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot 'testdata/dmon-link.txt'))
+$link = Read-BoardLinkSamples -Lines $dmon -OffsetMinutes 0
+$l0 = [DateTimeOffset]::new(2026, 11, 30, 15, 23, 0, [TimeSpan]::Zero).ToUnixTimeMilliseconds()
+Test-That 'every row of the recording is a sample, its columns found by name, the headers none' {
+  $link.Samples.Count -eq 10 -and -not $link.Said -and $link.Samples[0].UnixMs -eq ($l0 + 12000) -and
+  $link.Samples[0].rx_mb_s -eq 348 -and $link.Samples[0].tx_mb_s -eq 8 -and
+  $link.Samples[4].UnixMs -eq ($l0 + 16000) -and $link.Samples[4].rx_mb_s -eq 67 -and $link.Samples[4].tx_mb_s -eq 111
+}
+# From 14 s to 21 s: the stamps 14, 15, 16, 18, 19 and 20, whose whole seconds lie inside it.
+$lw = Get-BoardLinkWindow -Samples $link.Samples -Windows @([pscustomobject]@{ repeat = 0; start_unix_ms = $l0 + 14000; end_unix_ms = $l0 + 21000 })
+Test-That 'a window''s whole seconds are reduced as the watts are' {
+  $lw.count -eq 6 -and -not $lw.absent -and $lw.rx_mb_s.median -eq 364.5 -and $lw.rx_mb_s.p10 -eq 69 -and
+  $lw.rx_mb_s.p90 -eq 696.5 -and $lw.tx_mb_s.median -eq 92.5
+}
+$lp = Get-BoardLinkWindow -Samples $link.Samples -Windows @([pscustomobject]@{ repeat = 0; start_unix_ms = $l0 + 14001; end_unix_ms = $l0 + 20999 })
+Test-That 'a second the window only partly holds is left out at both ends' { $lp.count -eq 4 }
+$own = Read-BoardLinkSamples -OffsetMinutes 0 -Lines @('#Date       Time        gpu  rxpci  txpci', '#YYYYMMDD   HH:MM:SS    Idx   MB/s   MB/s',
+  ' 20261130   15:23:14      0   1180    971', ' 20261130   15:23:15      0      -      -')
+$ow = Get-BoardLinkWindow -Samples $own.Samples -Windows @([pscustomobject]@{ repeat = 0; start_unix_ms = $l0 + 14000; end_unix_ms = $l0 + 16000 })
+Test-That 'the sampler''s own columns read the same way, and a - is no number' {
+  $own.Samples.Count -eq 2 -and $null -eq $own.Samples[1].rx_mb_s -and $ow.count -eq 2 -and $ow.rx_mb_s.count -eq 1 -and
+  (Format-BoardLink $ow) -eq 'to the card 1,180 MB/s (1,180-1,180), from it 971 (971-971), n 2'
+}
+$ls = Read-BoardLinkSamples -OffsetMinutes 0 -Lines @('No devices were found')
+Test-That 'no card, no column and no window: absent with the reason, never a zero' {
+  (Get-BoardLinkWindow -Samples $ls.Samples -Windows @((Window 0 5000)) -Said $ls.Said).absent -eq 'nvidia-smi said: No devices were found' -and
+  (Get-BoardLinkWindow -Samples @($own.Samples[1]) -Windows @([pscustomobject]@{ start_unix_ms = $l0; end_unix_ms = $l0 + 60000 })).absent -match 'no PCIe rate' -and
+  (Get-BoardLinkWindow -Samples $link.Samples -Windows @()).absent -match 'no measured window'
+}
+$savedLink = $env:ENGINE_BOARD_LINK
+try {
+  $env:ENGINE_BOARD_LINK = ''
+  Test-That 'the link sampler starts nothing unless it is asked for' { $null -eq (Start-BoardLinkSampler -Path 'never-written.link.txt') }
+} finally { $env:ENGINE_BOARD_LINK = $savedLink }
+
 # A scratch directory of the test's own, removed at the end.
 $scratch = Join-Path ([IO.Path]::GetTempPath()) ("engine-board-power-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $scratch | Out-Null

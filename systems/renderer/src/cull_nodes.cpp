@@ -149,6 +149,8 @@ bool CullNodes::prepare(const gfx::Device& device, gfx::FrameContext& frames, bo
     const NodeLayout::Node node = nodes[ids[k]];
     entries[k] = gfx::CullNodeListEntry{ids[k], node.first_slot, node.count, 0u};
   }
+  scene.transfer().add(TransferPath::Records,  // R227
+                       sizeof(header) + u64{list_count} * sizeof(gfx::CullNodeListEntry));
   // A run's surviving ids and their dispatch.
   const u64 item_bytes = u64{runs} * run_stride();
   if (!items.buffer.valid() || items.size < item_bytes) {

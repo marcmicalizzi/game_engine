@@ -24,6 +24,13 @@
   windows, or a summary that carries no windows (an engine-view older than summary version 24).
   `ENGINE_BOARD_POWER_SMI` names another program to start in its place (a `.ps1` runs under pwsh),
   which is how the tests feed canned output; `ENGINE_BOARD_POWER=0` turns the sampler off.
+
+  **The link beside the watts** (roadmap R227; bench.md, the same section): a second sampler, held,
+  stopped and reduced the same way, runs only when `ENGINE_BOARD_LINK=1` asks for it. It is
+  `nvidia-smi dmon -s t -o DT -d 1`, whose `rxpci` and `txpci` are what the card receives from and
+  sends to the machine over PCIe, in MB/s: the driver's own byte counters over about 20 ms, once a
+  second. It needs no rights and no counter switch either. It is a second process beside a flight,
+  so a flight whose times are the result is flown without it.
 #>
 
 $script:Fields = @('watts', 'util_pct', 'memory_mib')
@@ -81,6 +88,26 @@ function Resolve-BoardPowerCommand {
 function Start-BoardPowerSampler {
   [CmdletBinding()]
   param([Parameter(Mandatory)] [string]$Path, [int]$IntervalMs = 250)
+  # One GPU, the first: nvidia-smi prints a line per GPU per tick, and a second card's lines would
+  # be mixed into the first's median.
+  return Start-SmiSampler -Path $Path -Arguments @('--query-gpu=timestamp,power.draw,utilization.gpu,memory.used',
+                                                   '--format=csv,noheader,nounits', '-i', '0', '-lms', "$IntervalMs")
+}
+
+<#
+  The link's sampler (R227), once a second to `Path`: the same object as Start-BoardPowerSampler's
+  and stopped by the same Stop-BoardPowerSampler. $null, and nothing started, unless
+  ENGINE_BOARD_LINK=1 asks for it.
+#>
+function Start-BoardLinkSampler {
+  [CmdletBinding()]
+  param([Parameter(Mandatory)] [string]$Path)
+  if ($env:ENGINE_BOARD_LINK -ne '1') { return $null }
+  return Start-SmiSampler -Path $Path -Arguments @('dmon', '-s', 't', '-o', 'DT', '-d', '1', '-i', '0')
+}
+
+# nvidia-smi with `Arguments`, its output into `Path`, held by a job object: what both samplers are.
+function Start-SmiSampler([string]$Path, [string[]]$Arguments) {
   # The local offset nvidia-smi's stamps are written in, taken once as the sampler starts and kept
   # beside the samples (`<Path>.offset`, minutes), so a stamp in the hour a clock falls back is not
   # read an hour off (a flight never spans an offset change in a way that matters).
@@ -98,10 +125,7 @@ function Start-BoardPowerSampler {
       return $sampler
     }
   }
-  # One GPU, the first: nvidia-smi prints a line per GPU per tick, and a second card's lines would
-  # be mixed into the first's median.
-  $argv = @($cmd.Prefix) + @('--query-gpu=timestamp,power.draw,utilization.gpu,memory.used',
-                             '--format=csv,noheader,nounits', '-i', '0', '-lms', "$IntervalMs")
+  $argv = @($cmd.Prefix) + @($Arguments)
   $quoted = @($argv | ForEach-Object { '"' + ("$_" -replace '"', '\"') + '"' })
   try {
     Set-Content -LiteralPath "$Path.offset" -Value ([int]$sampler.Offset.TotalMinutes)
@@ -250,6 +274,14 @@ function Get-BoardPower {
   if ($null -ne $Sampler -and $Sampler.Absent) { return Get-BoardPowerWindow -Samples @() -Absent $Sampler.Absent }
   if ($null -ne $Sampler) { $Path = $Sampler.Path }
   if (-not $Path -or -not (Test-Path -LiteralPath $Path)) { return Get-BoardPowerWindow -Samples @() -Absent 'no sampler file beside the run' }
+  $kept = Read-SamplerFile $Path
+  $read = Read-BoardPowerSamples -Lines $kept.Lines -OffsetMinutes $kept.Offset
+  return Get-BoardPowerWindow -Samples $read.Samples -Windows (Get-MeasuredWindows $Summary) -Said $read.Said
+}
+
+# What a sampler left: its lines with what it said on stderr behind them, and the offset its stamps
+# were written in ($null with no `.offset` beside the file).
+function Read-SamplerFile([string]$Path) {
   $lines = @(Get-Content -LiteralPath $Path -ErrorAction SilentlyContinue)
   if (Test-Path -LiteralPath "$Path.err") { $lines += @(Get-Content -LiteralPath "$Path.err" -ErrorAction SilentlyContinue) }
   $offset = $null
@@ -257,10 +289,111 @@ function Get-BoardPower {
     $o = 0
     if ([int]::TryParse("$(Get-Content -LiteralPath "$Path.offset" -TotalCount 1)".Trim(), [ref]$o)) { $offset = $o }
   }
-  $read = Read-BoardPowerSamples -Lines @($lines | ForEach-Object { "$_" }) -OffsetMinutes $offset
-  $windows = @()
-  if ($null -ne $Summary -and $Summary.PSObject.Properties['measured'] -and $null -ne $Summary.measured) { $windows = @($Summary.measured) }
-  return Get-BoardPowerWindow -Samples $read.Samples -Windows $windows -Said $read.Said
+  return [pscustomobject]@{ Lines = [string[]]@($lines | ForEach-Object { "$_" }); Offset = $offset }
+}
+
+# A summary's measured windows, an empty list where it has none.
+function Get-MeasuredWindows($Summary) {
+  if ($null -ne $Summary -and $Summary.PSObject.Properties['measured'] -and $null -ne $Summary.measured) { return , @($Summary.measured) }
+  return , @()
+}
+
+<#
+  `nvidia-smi dmon -s t -o DT`'s lines as samples: UnixMs (the stamp, whole seconds of local time)
+  and rx_mb_s, tx_mb_s ($null where a column reads `-`). The columns are found by the header's
+  names, never by their place: dmon prints its two header lines again every so many rows, and a
+  driver that adds a column moves the others. A line that is neither is `Said`, as above.
+#>
+function Read-BoardLinkSamples {
+  [CmdletBinding()]
+  param([Parameter(Mandatory)] [AllowEmptyCollection()] [AllowEmptyString()] [string[]]$Lines,
+        [Nullable[int]]$OffsetMinutes = $null)
+  $samples = New-Object System.Collections.Generic.List[object]
+  $said = ''
+  $head = @()
+  $style = if ($null -ne $OffsetMinutes) { [Globalization.DateTimeStyles]::None } else { [Globalization.DateTimeStyles]::AssumeLocal }
+  foreach ($line in $Lines) {
+    if (-not $line -or -not $line.Trim()) { continue }
+    $parts = @(($line.Trim() -replace '^#\s*', '') -split '\s+')
+    if ($line.TrimStart().StartsWith('#')) {
+      if ($parts -contains 'rxpci' -and $parts -contains 'txpci') { $head = $parts }  # not the units' line
+      continue
+    }
+    $at = [datetime]::MinValue
+    if ($head.Count -gt 0 -and $parts.Count -eq $head.Count -and
+        [datetime]::TryParseExact("$($parts[0]) $($parts[1])", 'yyyyMMdd HH:mm:ss',
+          [Globalization.CultureInfo]::InvariantCulture, $style, [ref]$at)) {
+      $stamp = if ($null -ne $OffsetMinutes) {
+        [DateTimeOffset]::new([datetime]::SpecifyKind($at, [DateTimeKind]::Unspecified), [TimeSpan]::FromMinutes([int]$OffsetMinutes))
+      } else { [DateTimeOffset]$at }
+      $samples.Add([pscustomobject]@{
+        UnixMs = $stamp.ToUnixTimeMilliseconds()
+        rx_mb_s = ConvertFrom-SmiNumber $parts[[array]::IndexOf($head, 'rxpci')]
+        tx_mb_s = ConvertFrom-SmiNumber $parts[[array]::IndexOf($head, 'txpci')]
+      })
+    } elseif (-not $said) { $said = $line.Trim() }
+  }
+  return [pscustomobject]@{ Samples = [object[]]$samples.ToArray(); Said = $said }
+}
+
+<#
+  The link over the measured windows: { count, rx_mb_s, tx_mb_s, absent, instrument }, each rate its
+  median, p10, p90 and count, as Get-BoardPowerWindow's fields are. A stamp is a whole second and
+  the sample was taken somewhere in it, so one counts when its whole second lies in a window; there
+  is no trailing average to lead in, the counter being read over about 20 ms.
+#>
+function Get-BoardLinkWindow {
+  [CmdletBinding()]
+  param([Parameter(Mandatory)] [AllowEmptyCollection()] [object[]]$Samples, [AllowEmptyCollection()] [object[]]$Windows = @(),
+        [string]$Said = '', [string]$Absent = '')
+  $block = [ordered]@{ count = 0; rx_mb_s = $null; tx_mb_s = $null; absent = ''
+                       instrument = 'nvidia-smi dmon rxpci/txpci (the PCIe link, the card''s side; about 20 ms of it once a second)' }
+  if ($Absent) { $block.absent = $Absent; return [pscustomobject]$block }
+  if (@($Windows).Count -eq 0) { $block.absent = 'the summary carries no measured window'; return [pscustomobject]$block }
+  if (@($Samples).Count -eq 0) {
+    $block.absent = if ($Said) { "nvidia-smi said: $Said" } else { 'nvidia-smi wrote no sample' }
+    return [pscustomobject]$block
+  }
+  $inside = @($Samples | Where-Object {
+      $t = $_.UnixMs
+      @($Windows | Where-Object { $t -ge [long]$_.start_unix_ms -and ($t + 1000) -le [long]$_.end_unix_ms }).Count -gt 0 })
+  $block.count = $inside.Count
+  if ($inside.Count -eq 0) { $block.absent = "no sample inside the measured frames ($(@($Samples).Count) outside them)"; return [pscustomobject]$block }
+  foreach ($f in @('rx_mb_s', 'tx_mb_s')) {
+    $values = @($inside | ForEach-Object { $_.$f } | Where-Object { $null -ne $_ } | ForEach-Object { [double]$_ })
+    if ($values.Count -eq 0) { continue }
+    $sorted = [double[]]@($values | Sort-Object)
+    $block[$f] = [pscustomobject]@{
+      median = [math]::Round((Get-BoardPercentile $sorted 50), 2)
+      p10 = [math]::Round((Get-BoardPercentile $sorted 10), 2)
+      p90 = [math]::Round((Get-BoardPercentile $sorted 90), 2)
+      count = $values.Count
+    }
+  }
+  if ($null -eq $block.rx_mb_s -or $null -eq $block.tx_mb_s) { $block.absent = 'dmon reads no PCIe rate on this card' }
+  return [pscustomobject]$block
+}
+
+# A stopped link sampler's file over a summary's windows, as Get-BoardPower is for the watts.
+function Get-BoardLink {
+  [CmdletBinding()]
+  param($Sampler, [string]$Path = '', $Summary)
+  if ($null -ne $Sampler -and $Sampler.Absent) { return Get-BoardLinkWindow -Samples @() -Absent $Sampler.Absent }
+  if ($null -ne $Sampler) { $Path = $Sampler.Path }
+  if (-not $Path -or -not (Test-Path -LiteralPath $Path)) { return Get-BoardLinkWindow -Samples @() -Absent 'no link sampler file beside the run' }
+  $kept = Read-SamplerFile $Path
+  $read = Read-BoardLinkSamples -Lines $kept.Lines -OffsetMinutes $kept.Offset
+  return Get-BoardLinkWindow -Samples $read.Samples -Windows (Get-MeasuredWindows $Summary) -Said $read.Said
+}
+
+# "to the card 1,180 MB/s (1,050-1,310), from it 971 (840-1,090), n 57" or "absent: <reason>".
+function Format-BoardLink($Block) {
+  if ($null -eq $Block) { return 'not sampled' }
+  if ($Block.absent) { return "absent: $($Block.absent)" }
+  $rx = $Block.rx_mb_s; $tx = $Block.tx_mb_s
+  return [string]::Format([Globalization.CultureInfo]::InvariantCulture,
+    'to the card {0:N0} MB/s ({1:N0}-{2:N0}), from it {3:N0} ({4:N0}-{5:N0}), n {6}',
+    $rx.median, $rx.p10, $rx.p90, $tx.median, $tx.p10, $tx.p90, $Block.count)
 }
 
 # One line for a table or a console: "412 W (398-431), 97 %, n 37" or "absent: <reason>".
@@ -273,4 +406,5 @@ function Format-BoardPower($Block) {
 }
 
 Export-ModuleMember -Function Start-BoardPowerSampler, Stop-BoardPowerSampler, Read-BoardPowerSamples,
-  Get-BoardPowerWindow, Get-BoardPower, Format-BoardPower
+  Get-BoardPowerWindow, Get-BoardPower, Format-BoardPower, Start-BoardLinkSampler, Read-BoardLinkSamples,
+  Get-BoardLinkWindow, Get-BoardLink, Format-BoardLink

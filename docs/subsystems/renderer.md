@@ -6319,6 +6319,31 @@ Document-backed `render.load` forwards the same pre-load `terrain_tiles` hint as
 
 And with no device: **a rebuild of changes draws what a whole build draws** (`terrain_tiles_tests.cpp`) — a camera flies a curve across 30 tiles in steps of a third of a tile, handing the set the first-fill rule's tiles as changes, and after each of the 90 rebuilds every tile a set built afresh round the same camera has is drawn at the same level with the same key, no other tile is, nothing is withheld, every chunk the rebuild says it added has no slot yet, and no rebuild builds more than 37 tiles, under half the set. And end to end (`apps/engine_view/tests/walk_view_tests.cpp`): **a flight started high over the tiles has them where it starts** — a session started in flight 1.5 km off the erg's window and 350 m up, replayed offscreen, draws from its first frame the tiles the world holds round it, with no rebuild; with the first layout built round the orbit camera, as it was until 2026-10-03, it rebuilt all 52.
 
+### What a frame moves to and from the card
+
+**The bytes a frame writes for the card and copies back from it, by path** (roadmap R227, 2026-12-22; `frame_transfer.h`). `renderer.frame.transfer` (off by default, read when a renderer is made) counts them where they are written, and the record carries them as `gpu_frame.transfer` (`engine.scene.FrameTransfer`, `FrameGpu` version 6), the summary as `transfer` (`FlythroughSummary` version 28: each figure's median, most and percentiles over the path). A frame's count is what was written since the submission before it, so a record changed between two frames belongs to the later one; it is kept with the frame's slot and folded with the frame's other numbers. A frame whose GPU span did not come back carries no `gpu_frame` and so no count.
+
+**A byte counted is a byte written, not a byte over the link.** Every buffer the CPU can write or read lives in the **machine's** memory: `gfx::create_buffer` asks for random host access, which the allocator answers on a card with memory of its own with cached machine memory. So the CPU's write crosses nothing, and what crosses is the card's side:
+
+| field | what is written | where it lives, and what crosses |
+|---|---|---|
+| `poses` | every swaying instance's part poses, the field block, the trail's rows | the machine's; the pool pass reads the poses and the block in place, the trail's rows are copied once |
+| `deform` | the bones, the pose morph weights, a skinned frame's deform table, a changed record in every copy | the machine's; read in place |
+| `motion` | the moved and fresh tables, a block a view | the machine's; read in place |
+| `instances` | instance and mesh records, top-level records, the numbering's runs, the changed nodes | staged in the machine's, copied once into the card's own buffers; the nodes read in place |
+| `params` | a block a pass and a view or cascade, the cluster cache's tables, the terrain's level table, the inline updates | the machine's, read in place; an inline update travels in the command buffer |
+| `lights` | the light array and its grid | the machine's; read in place, by every shaded pixel |
+| `streamed`, `fields` (sum `staged`) | meshes, textures and geometry pages; a moving ground's fields | staged in the machine's, copied once into the card's |
+| `statistics`, `pages`, `textures`, `captures` (sum `from_card`) | the statistics blocks, the geometry pages' and the textures' feedback, a picture or buffer read back whole | copied once from the card's memory into the machine's |
+
+**A table read in place crosses as often as the shaders' reads miss the card's caches**, which no count on the CPU can say; a staged byte crosses once. The fold's comparison is therefore this block against the link's own rate beside the flight ([bench](bench.md#the-cards-watts-beside-a-flight)): more traffic to the card than bytes written is a table read more than once, and traffic from the card past `from_card` is something the engine does not copy.
+
+**Which thread.** `to_card` is written by the frame's thread. `staged` is a sum of its own because it is written between frames, but only the fields are evaluated on workers: the streamed bytes are staged by the frame's thread too, and `streamed` counts them when the frame that copies them takes them.
+
+**What is not counted.** The command buffers' own bytes and the descriptors' writes, which are the driver's; the small blocks of the passes off by default or a few hundred bytes each (the eye adaptation, the overlay, the volumetrics, live water's grids and source, the reference's); what the load itself uploads; the censuses' reads of the visible list. And **what the card writes into the machine's memory by itself, with no copy to count**: the accumulation's census (`renderer.reconstruction.census`), the trace's tie count (`renderer.trace.tie_count`) and the occluded histogram (`renderer.lod.occluded_histogram`) are atomics into host-visible blocks, each behind a switch that is off by default.
+
+**What it costs.** Off, each write site tests one bool that no frame writes, and the record has no block: the default frame allocates, writes and draws what it did. On, it is that test and an addition into a fixed array in the scene, and a copy of the array into the slot at submission. Neither allocates: `engine_view.frame_loop` flies the overlook with the switch on beside its flights with it off. `frame_transfer_tests.cpp` holds the block's round trip, an older record's read and the summary's arithmetic with no device; `motion_tests.cpp`'s `frame transfer:` cases hold a tree's poses, a skinned frame's bones and table to the byte, and a still scene's zeros (`params`, `lights` and `statistics` are a frame's own and never zero).
+
 ## Ground to the horizon
 
 **Optional error rule (2026-10-26, F20).** `terrain_far_error_px` is zero by default:

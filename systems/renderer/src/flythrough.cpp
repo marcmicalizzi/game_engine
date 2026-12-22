@@ -196,6 +196,25 @@ scene::FrameZones carry_zones(std::span<const gfx::GpuTimer::Zone> zones, ZoneNa
   return out;
 }
 
+// A frame's bytes by path as the record carries them (R227; frame_transfer.h).
+scene::FrameTransfer transfer_block(const FrameTransferCounts& counts) {
+  return scene::FrameTransfer{.to_card = counts.to_card(),
+                              .poses = counts.at(TransferPath::Poses),
+                              .deform = counts.at(TransferPath::Deform),
+                              .motion = counts.at(TransferPath::Motion),
+                              .instances = counts.at(TransferPath::Records),
+                              .params = counts.at(TransferPath::Params),
+                              .lights = counts.at(TransferPath::Lights),
+                              .staged = counts.staged(),
+                              .streamed = counts.at(TransferPath::Streamed),
+                              .fields = counts.at(TransferPath::Fields),
+                              .from_card = counts.from_card(),
+                              .statistics = counts.at(TransferPath::Statistics),
+                              .pages = counts.at(TransferPath::Pages),
+                              .textures = counts.at(TransferPath::Textures),
+                              .captures = counts.at(TransferPath::Captures)};
+}
+
 }  // namespace
 
 scene::FrameRecord frame_record(const FrameStats& stats, u32 repeat, u32 frame, f64 time,
@@ -317,6 +336,8 @@ scene::FrameRecord frame_record(const FrameStats& stats, u32 repeat, u32 frame, 
       ZoneNames own;  // a record given no file's table names its zones itself
       gpu.zones_ns = carry_zones(stats.gpu.zones, zone_names != nullptr ? *zone_names : own);
     }
+    // R227: the bytes moved, by path; null with the count off, never a block of zeros.
+    if (stats.gpu.transfer.counted) gpu.transfer = transfer_block(stats.gpu.transfer);
     out.gpu_frame = std::move(gpu);
   }
   // The thread's own facts, with or without a span (version 30, R228).
@@ -904,6 +925,7 @@ void summarize_frames(std::span<const scene::FrameRecord> records, u32 frames, u
   }
   summarize_slow(records, k_slow_frame_ms, out);
   summarize_ground_waits(records, k_ground_wait_frame_ms, out);
+  summarize_transfer(records, frames, repeats, out);
   // R327: the bounce's counts over the path's frames, each frame's median across its repeats, and
   // null when no record carries them.
   out.gi.reset();
@@ -932,6 +954,56 @@ void summarize_frames(std::span<const scene::FrameRecord> records, u32 frames, u
       *to[c] = percentiles(std::span<const f64>(per_count[c].data(), per_count[c].size()));
     out.gi = std::move(gi);
   }
+}
+
+void summarize_transfer(std::span<const scene::FrameRecord> records, u32 frames, u32 repeats,
+                        scene::FlythroughSummary& out) {
+  out.transfer.reset();
+  // The two types name every figure alike; the pairs are written once, here.
+  struct Figure {
+    u64 scene::FrameTransfer::*of;
+    scene::Percentiles scene::FlythroughTransfer::*to;
+  };
+  using From = scene::FrameTransfer;
+  using To = scene::FlythroughTransfer;
+  constexpr Figure k_figures[] = {
+      {&From::to_card, &To::to_card},       {&From::poses, &To::poses},
+      {&From::deform, &To::deform},         {&From::motion, &To::motion},
+      {&From::instances, &To::instances},   {&From::params, &To::params},
+      {&From::lights, &To::lights},         {&From::staged, &To::staged},
+      {&From::streamed, &To::streamed},     {&From::fields, &To::fields},
+      {&From::from_card, &To::from_card},   {&From::statistics, &To::statistics},
+      {&From::pages, &To::pages},           {&From::textures, &To::textures},
+      {&From::captures, &To::captures},
+  };
+  // The records that carry the block, by frame: a frame's repeats are neighbours after this.
+  Vector<const scene::FrameRecord*> carried;
+  for (const scene::FrameRecord& r : records) {
+    if (r.frame < frames && r.repeat < repeats && r.gpu_frame.has_value() &&
+        r.gpu_frame->transfer.has_value())
+      carried.push_back(&r);
+  }
+  if (carried.empty()) return;
+  std::sort(carried.begin(), carried.end(),
+            [](const scene::FrameRecord* a, const scene::FrameRecord* b) {
+              return a->frame < b->frame;
+            });
+  scene::FlythroughTransfer block;
+  block.records = static_cast<u32>(carried.size());
+  Vector<f64> medians;
+  Vector<f64> repeats_of;
+  for (const Figure& figure : k_figures) {
+    medians.clear();
+    for (u32 at = 0; at < carried.size();) {
+      const u32 frame = carried[at]->frame;
+      repeats_of.clear();
+      for (; at < carried.size() && carried[at]->frame == frame; ++at)
+        repeats_of.push_back(static_cast<f64>(*carried[at]->gpu_frame->transfer.*figure.of));
+      medians.push_back(median_of(repeats_of));
+    }
+    block.*figure.to = percentiles(std::span<const f64>(medians.data(), medians.size()));
+  }
+  out.transfer = std::move(block);
 }
 
 void summarize_ground_waits(std::span<const scene::FrameRecord> records, f64 threshold_ms,

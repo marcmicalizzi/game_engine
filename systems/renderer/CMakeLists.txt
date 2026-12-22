@@ -58,6 +58,8 @@ engine_module(NAME renderer LAYER systems
           src/scene_facts.cpp
           # R252: the frame steps' registration, call and commit (frame_step.h, ADR-0081).
           src/frame_step.cpp
+          # R227: the bytes a frame moves to and from the card, by path (frame_transfer.h).
+          src/frame_transfer.cpp
           # R207: the micromaps' bake keyed, stored and read back (micromap_cache.h).
           src/gpu_scene_micromaps.cpp src/micromap_cache.cpp)
 # The renderer's own shader: the output encode after the frame passes (frame_pass.h,
@@ -144,6 +146,9 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     # R252: the frame-step registration point: a step recorded once and committed
                     # once a handed-over frame, and the frame's bytes without it (frame_step.h).
                     tests/frame_step_tests.cpp
+                    # R227: a frame's bytes to and from the card, by path: the record and the
+                    # summary with no device, and what a deforming frame counted against its tables.
+                    tests/frame_transfer_tests.cpp
     tests/overlay_tests.cpp
                     # One request, two hosts: every RenderSettings and FrameDesc field named with
                     # the protocol field that reaches it or the reason none does, by a structured

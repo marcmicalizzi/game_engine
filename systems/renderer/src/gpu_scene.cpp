@@ -2407,6 +2407,12 @@ bool GpuScene::prepare_tables(u32 slot, TableUpdate& out, std::string* error) {
     std::memcpy(base + expand_runs_at, expand_runs_.data(),
                 expand_runs_.size() * sizeof(PairShift));
   }
+  // R227: what was written, without the alignment between the four.
+  transfer_.add(TransferPath::Records,
+                instance_bytes + u64{listed} * sizeof(u32) + record_bytes +
+                    (set.shift.empty()
+                         ? 0u
+                         : u64{set.shift.size() + expand_runs_.size()} * sizeof(PairShift)));
   out.shift_address = set.shift.empty() ? 0 : staging.address + shifts_at;
   out.shift_runs = set.shift.size();
   out.expand_runs_address = expand_runs_.empty() ? 0 : staging.address + expand_runs_at;
@@ -2521,6 +2527,7 @@ bool GpuScene::prepare_records(u32 slot, RecordUpdate& out, std::string* error) 
   stage(pending_mesh_writes_, mesh_at, sizeof(gfx::MeshDesc), mesh_descs_.data(), out.meshes);
   record_uploads_ += pending_instance_writes_.size() + pending_mesh_writes_.size();
   record_upload_bytes_ += bytes;
+  transfer_.add(TransferPath::Records, bytes);
   pending_instance_writes_.clear();
   pending_mesh_writes_.clear();
   out.staging = staging;
@@ -3719,13 +3726,16 @@ bool GpuScene::make_flora_poses(std::string* error) {
 // trees sway").
 void GpuScene::put_deform_record(u32 index, const gfx::DeformDesc& desc) noexcept {
   if (index >= deform_capacity_) return;
-  if (deform_table.mapped != nullptr)
+  if (deform_table.mapped != nullptr) {
     static_cast<gfx::DeformDesc*>(deform_table.mapped)[index] = desc;
+    transfer_.add(TransferPath::Deform, sizeof(desc));
+  }
   // Every per-frame copy takes it too, a skinned scene's included (T213): the motion pool reads last
   // frame's copy, which a skinned frame's rewrite of its own never reached (renderer.md).
   if (deform_frames.mapped != nullptr) {
     for (u32 slot = 0; slot < k_joint_slots; ++slot)
       deform_frame(place_at(slot))[index] = desc;
+    transfer_.add(TransferPath::Deform, u64{k_joint_slots} * sizeof(desc));
   }
 }
 
@@ -3880,6 +3890,7 @@ u64 GpuScene::flora_frame(u32 slot, FramePlace place, const FrameFlora& frame, u
     const u32 tick = handoff_tick();
     std::memcpy(&block.push.w, &tick, sizeof(tick));
     std::memcpy(region, &block, sizeof(block));
+    transfer_.add(TransferPath::Poses, sizeof(block) + trail_.copied_bytes());  // R227
     field_last_ = block;
     field_moving = block.wind.z > 0.0f || block.walker.w > 0.0f || gfx::trail_present(block);
   }
@@ -3915,6 +3926,12 @@ u64 GpuScene::flora_frame(u32 slot, FramePlace place, const FrameFlora& frame, u
   flora_stats_.pose_ns_max = std::max(flora_stats_.pose_ns_max, static_cast<u64>(pose_ns));
   ++flora_stats_.posed_frames;
   flora_stats_.posed_place = ring;  // the region just written, for the case that holds it (T383)
+  // R227: the poses written, every instance's parts; the region's room past them is not.
+  if (transfer_.on()) {
+    for (const FloraInstance& fi : flora_instances_)
+      transfer_.add(TransferPath::Poses,
+                    u64{flora_meshes_[fi.mesh].part_count()} * sizeof(gfx::FloraPartPose));
+  }
   flora_stats_.pushed_parts = posed.pushed_parts;
   flora_moving_ = posed.moving || field_moving;
   measure_motion(place, eye);  // the census's (R206): nothing unless it measures
@@ -4142,6 +4159,7 @@ void GpuScene::terrain_prepare(u32 slot, TerrainUpdate& out) {
       out.retire.push_back(staging);
     pending_staging_.clear();
     out.geometry_bytes = pending_geometry_bytes_;
+    transfer_.add(TransferPath::Streamed, out.geometry_bytes);
     pending_geometry_bytes_ = 0;
     if (staging_ring_.mapped != nullptr) ring_slot_end_[region] = ring_head_;
   };
@@ -4194,6 +4212,7 @@ void GpuScene::terrain_prepare(u32 slot, TerrainUpdate& out) {
       copy.bytes = room;
       copy.last = p.done + room == p.bytes;
       out.copies.push_back(copy);
+      transfer_.add(TransferPath::Fields, room);  // the piece this frame copies (R227)
       if (!p.urgent) budget -= room;
       p.done += room;
       if (!copy.last) {
@@ -4224,6 +4243,7 @@ void GpuScene::terrain_prepare(u32 slot, TerrainUpdate& out) {
     still = still && std::memcmp(&desc, &l.drawn, sizeof(desc)) == 0;
     l.drawn = desc;
   }
+  transfer_.add(TransferPath::Params, u64{terrain_.size()} * sizeof(gfx::TerrainLevelDesc));
   terrain_still_ = still && out.copies.empty();
   out.table =
       terrain_table_.address + u64{region} * terrain_.size() * sizeof(gfx::TerrainLevelDesc);
@@ -6423,6 +6443,8 @@ u64 GpuScene::rt_cache_tables_address(u32 slot) noexcept {
   ENGINE_ASSERT(slot < k_rt_cache_table_copies, "more frames in flight than the table's copies");
   const u32 copy = slot % k_rt_cache_table_copies;
   write_rt_cache_tables(copy);
+  transfer_.add(TransferPath::Params,  // R227: the copy's block, and the small class's (R268)
+                (rt_cache_small_slots_ != 0 ? 2u : 1u) * sizeof(gfx::ClusterCacheTables));
   return c.tables.address + u64{copy} * sizeof(gfx::ClusterCacheTables);
 }
 

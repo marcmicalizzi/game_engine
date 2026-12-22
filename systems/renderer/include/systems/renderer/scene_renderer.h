@@ -48,6 +48,7 @@
 #include <systems/renderer/fire.h>
 #include <systems/renderer/frame_pass.h>
 #include <systems/renderer/frame_step.h>
+#include <systems/renderer/frame_transfer.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/lighting.h>
 #include <systems/renderer/overlay.h>
@@ -191,6 +192,10 @@ struct FrameGpu {
   // goes.
   i64 first_ns = 0;
   std::span<const gfx::GpuTimer::Zone> zones;
+  // R227: the bytes this frame wrote for the card and copied back from it (frame_transfer.h),
+  // `counted` false with `renderer.frame.transfer` off. Good whether or not the span is `valid`;
+  // the record carries it only beside one.
+  FrameTransferCounts transfer;
 };
 
 // **The bounce's counts of one frame** (R327; the record's `gi`, docs/experiments/
@@ -1926,6 +1931,7 @@ class SceneRenderer {
   // R327: the cache's frame count each slot's frame ran its bounce to, 0 for a frame that ran none:
   // only such a frame copied its counts into the slot's statistics block.
   Vector<u32> slot_gi_frame_;
+  Vector<FrameTransferCounts> slot_transfer_;  // R227: what each slot's frame moved, by path
   Vector<u32> slot_holes_;
   Vector<u32> slot_table_slots_;  // and what it wrote into the table set it flipped to
   Vector<u32> slot_table_pairs_;
