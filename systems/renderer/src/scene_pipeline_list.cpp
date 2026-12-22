@@ -5,6 +5,7 @@
 // branch, so a pipeline added there and not here fails a case rather than a frame.
 #include "resolve_classes.h"
 
+#include <domain/gfx/cluster_cull.h>
 #include <domain/gfx/resolve_classes.h>
 #include <domain/gfx/visibility_resolve.h>
 #include <systems/renderer/flora_motion.h>
@@ -30,6 +31,10 @@ void add(Vector<ScenePipeline>& out, const char* shader, const char* entry) {
 
 }  // namespace
 
+void kept_unlisted_specialize(gfx::Specialization& spec, const ScenePipelineFacts& facts) noexcept {
+  if (facts.kept_unlisted) spec.set(gfx::k_spec_kept_unlisted, 1u);
+}
+
 ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, bool shadows,
                                               u32 diagnose) noexcept {
   ResolvePipelineChoice out;
@@ -42,6 +47,7 @@ ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, b
   // only their pipelines carry it; off, every pipeline's word is the one it was.
   if (shadows && facts.water && water_refract_objects_tunable())
     out.specialization.set(gfx::k_spec_water_refract_objects, 1u);
+  if (shadows) kept_unlisted_specialize(out.specialization, facts);  // R435: the modules with rays
   // W373 (`renderer.water.shore_fade`, `baked`): every water module declares it, traced or not;
   // set only off the default, so at the default every pipeline's word is the one it was.
   water_shore_fade_specialize(out.specialization, facts.water);

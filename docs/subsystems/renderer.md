@@ -956,6 +956,39 @@ Roadmap R94 (2026-10-25). **The chain built a structure for every visible pair e
 
 **The KHR fallback** has nothing to split: its bottom-level path is not wired into this module (above), so the static structures are cluster structures only, and a device without them has no chain to build them for.
 
+### A kept structure's instance leaves the traced lists
+
+Roadmap R435 (drafted 2026-12-22, off by default, not measured). Under traced primaries the cull still tests every cluster of an instance whose structure is kept and lists the frontier's, and the records pass then reads each of those entries to drop it (`records_main`: "Left out before it is counted"). `renderer.cull.kept_unlisted`, read at load, has three values: `off`; `read`, the same lists, but no ray reads a fade word of a kept instance; `on`, `read` with none of it listed. The key is the instance's own flag, `gfx::k_instance_static_rt`, so an instance of any mesh the scene keeps a structure for is taken, whatever placed it. An instance whose *clusters* are cached ([below](#the-resident-cluster-structure-cache)) is not: its bottom-level structure is built from its entries every frame, and it needs them.
+
+**Where the test is.** `append_instance_items` (cluster_cull.slang), the one place a surviving instance, from the instance pass or from behind the node pass, turns into items of clusters to test. The instance's record is in hand there for its mesh, so the flag is no new load. The renderer puts `gfx::k_cull_kept_unlisted` in `CullParams::cull_flags` of the camera views' runs alone, and the test is behind the specialization constant 435, so with the switch off it is not in the pipeline.
+
+**Who reads an entry, and whether of a kept instance** (read in the code, `--raster rt --shadows rt` with the bounce on):
+
+| reader | of a kept instance |
+|---|---|
+| the records chain (`clas_records.slang`, `records_main`) and its hit table | read and dropped before it is counted, drawn or caster; no record, so no row of the table |
+| the top level (`tlas_references.slang`) | none: the mesh's static address, whatever the cull said |
+| the deformed-vertex pool (`deform_alloc.slang`, `deform.slang`) | read and dropped: a form is rigid and asks for no block |
+| the pair-to-entry table (`entry_of_pair`) | only for a deformed instance's block |
+| a hit of the primary rays, a shadow ray, the bounce, a reflection, a refraction, the path tracer (`hit_visible_entry`, `hit_pair`) | none: the hit names the cluster within its mesh |
+| the resolve, the half and sun passes, the classes, the motion pass, the captures (color, ids, depth, normals) | none: a pixel's pair through the scene's pair table |
+| occlusion's second pass and the Hi-Z | not run with traced primaries |
+| **the cross-fade's word of the pair** (`fade_keeps`, in every ray loop over alpha-tested clusters) | **read**: not an entry, but the cull writes it on the thread that lists the entry |
+| the visible census (`--census`), the coverage census (`renderer.rt.census_coverage`) | read: a diagnostic of what was listed |
+| the counts: `visible_hw`, `visible_pairs` and what is summed from them, the casters, the runs' high-water mark | count it |
+
+**The fade word is the one reader to mend.** For a kept instance the word can only say one thing: the frontier's own error is 0 and its parent terminal, so its splits are 0 and 1 and every pixel is kept, at any distance, threshold and band. `ray_fade_keeps` (alpha_mask.slang) therefore answers from the instance's flag, under the same constant, and the ray loops call it in place of `fade_keeps`; the rasterizers do not, since a cluster they draw was listed and has its word. The path tracer's own loop is left as it is: its frames carry no fade.
+
+**`off` and `read` may differ in color, and that is a fault of `off`.** A ray that is not a pixel's own (a shadow, the bounce, a reflection) can meet an alpha-tested cluster of a kept structure that this frame's cull did not list, because it is outside the frustum. Its fade word was never written, the table is not cleared, and a zero word drops the hit. `read` keeps it. So the comparison that holds the row is `read` against `on`; `off` against `read` holds the ids and reports the color.
+
+**Raster modes and the cascades are untouched.** `resolve_kept_unlisted` gives `off` wherever the primary rays are not traced or no structure is kept, so such a renderer's pipelines, parameter blocks and lists are the ones it had: a rasterized picture draws kept instances from exactly these entries. A frame whose cull does not run instances first (`renderer.cull.instances=false`, or more meshes than one dispatch reaches) lists as before under any value.
+
+**What moves when it is on.** The counts above fall by the kept instances' clusters and are then what the frame *lists*, not what it shows: a visible-pair count taken with it on is not comparable with one taken with it off, and a census is taken with it `off` or `read`. The cull census's items fall and its surviving instances do not. The chain's capacity (`RtCapacity`) does not move: what it is sized by never counted a kept instance. Kept structures are built once at the load and live as long as the scene, so nothing evicts one and no instance falls back to a per-frame build; the resident cache does evict, and its instances are listed as before. In a scene whose instances come and go, the visible list's runs ([sized by the frame](#the-visible-lists-runs-are-sized-by-the-frame)) follow the smaller count down after their window; a change to a rasterized mode is a new renderer, whose runs start again.
+
+**What holds it.** Off any device: `distance forms: at a kept form's fixed cut the fade word keeps every pixel` (the word's constancy, over distances, thresholds and bands), `renderer: the kept-structure switch is off wherever the picture is rasterized`, `renderer: the kept-structure constant is on the traced pipelines and the cull alone`. With cluster structures and ray queries: `engine-view: a kept structure's instance out of the traced lists moves no pixel` (`read` against `on` with the bounce, with the node pass off and on: 0 pixels, the same ids, fewer pairs listed; and `--raster hw` asked for `on`: the counts and bytes of `off`). None has run yet.
+
+**What decides the default** is a flight, not a count: the streamed forest's path at 3840×2160 under traced primaries and shadows with the bounce, `off`, `read` and `on` alternated in one lease, read as the `cull` and `rt records` zones, the trace, the resolve and the frame. On a smaller card the work left out is the same per kept cluster, and in a streamed world the lists' memory is smaller too.
+
 ### The resident cluster structure cache
 
 Roadmap R101 (2026-10-26), which is R63's "cluster structures shared across rigid instances". **The chain built a cluster's structure for every visible (instance, cluster) pair, every frame**, so the same rigid cluster of the same mesh was built again for each instance that drew it and again the next frame. A forest is a few dozen meshes placed tens of thousands of times: the proof of concept's expanded forest at 11520×2160 under traced shadows wanted 222,455 structures a frame against the 1 GiB budget's 166,937, dropped instances on every frame, and spent 33.9 ms of its 98.5 ms in the chain. R94 took the rigid distance forms out by building their frontier once; the prefix's rigid instances and the inner ring's full meshes still rebuilt. The cluster extension is made for the other arrangement — a structure is built once and **referenced** by any number of bottom-level builds, which take only addresses — and this is that.
@@ -5301,6 +5334,8 @@ The banding test holds every undithered pixel-channel to the float's nearest cod
 **The resolve family's specialization constants** (`gfx::k_max_specialization` is 32, held by `ENGINE_VERIFY` in `gfx/pipeline.h`, which aborts in release too): a resolve pipeline sets at most fifteen ([gfx](gfx.md#specialization-constants) counts them), the eight the limit met at R389 (2026-12-14: a scene with all six of the scene facts and a lamp's web sets them all) and W369's `gfx::k_spec_water_refract_objects` on the traced water module's pipelines under `renderer.water.refract_objects` (2026-12-18, on by default since 2026-12-20, so a scene with water sets it wherever the resolve traces; [water](water.md#what-is-under-the-water)), set in `resolve_pipeline_choice` and beside R287's folded class pipelines, and the four water switches below that are off by default (373, 330, 370, 380) and the sward's two (245, 305). The limit was widened for 369 (the array, `device.cpp`'s storage for it, and `GraphicsPipelineDesc`); two cases without a device count the fullest word, nine with the off switches at their defaults (`refract_scene_tests.cpp`) and twelve with 373, 330 and 370 on, one more with 380 or with G245's, and two more with G245's and G305's (`wet_reach_tests.cpp`).
 
 One constant is the bounce's sample pipeline's and no resolve pipeline's: `gfx::k_spec_gi_sample_diagnose` (431, `gi_update.slang`'s `k_gi_sample_diagnose`), the terms out under `renderer.gi.diagnose`, set in `scene_gi_sample_specialization` only when the word is not 0 (R431; "Indirect light", above).
+
+Constant 435, `gfx::k_spec_kept_unlisted` (`alpha_mask.slang`, `cluster_cull.slang`), is set beside those above, one more than their count, on a resolve with shadow rays, and on the trace, the half and sun passes, the bounce's sample pass and the cull's two instance passes, only under `renderer.cull.kept_unlisted` (off; R435, [above](#a-kept-structures-instance-leaves-the-traced-lists)).
 
 | id | constant | read in | set where |
 |---:|---|---|---|

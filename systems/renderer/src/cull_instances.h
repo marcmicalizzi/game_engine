@@ -94,6 +94,8 @@ struct CullInstances {
   Vector<CensusFrame> census_frames;
   SceneRenderer::CullCensus totals;
   gfx::RgBuffer rg_census;
+  // `renderer.cull.kept_unlisted` at `on` (R435): the camera runs carry `k_cull_kept_unlisted`.
+  bool kept_unlisted = false;
   // The renderer's, bound once (`bind`): they outlive every frame.
   const gfx::ComputePipeline* instances_pipeline = nullptr;
   const gfx::ComputePipeline* fold_pipeline = nullptr;

@@ -449,6 +449,15 @@ static_assert(sizeof(CullParams) == 1904);
 static_assert(offsetof(CullParams, cull_flags) == 1876);
 static_assert(offsetof(CullParams, retest) == 1880);
 inline constexpr u32 k_cull_census = 1u;
+// `cull_flags`, bit 1 (R435; renderer.md, "A kept structure's instance leaves the traced lists"):
+// this run is a camera view's in a traced frame, and an instance flagged `k_instance_static_rt`
+// appends no items to it. Never on a cascade's run or in a frame that rasterizes its picture, whose
+// draws read those entries. Read only by a pipeline made with `k_spec_kept_unlisted`.
+inline constexpr u32 k_cull_kept_unlisted = 2u;
+// The specialization constant of `renderer.cull.kept_unlisted`: cluster_cull.slang's (the test on
+// the bit above) and alpha_mask.slang's (`ray_fade_keeps`: a ray reads no fade word of a kept
+// instance). False, the default of both, is the shader as it was.
+inline constexpr u32 k_spec_kept_unlisted = 435u;
 // What a run's instance or node test said (cluster_cull.slang, `instance_verdict`): rejected by a
 // test whose inputs the two occlusion passes of a view share, rejected by the Hi-Z alone, or kept.
 inline constexpr u32 k_cull_rejected = 0u;

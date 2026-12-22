@@ -58,8 +58,15 @@ struct ScenePipelineFacts {
   // the renderer's, read once from `renderer.water.reflect_pass` and refused where it cannot be
   // (`SceneRenderer::water_reflect_pass_built`), so the pass and the resolve that reads it agree.
   bool water_reflect_pass = false;
+  // R435, a setting's and not the scene's: `ResolvedSettings::kept_unlisted` is not `Off`.
+  bool kept_unlisted = false;
   bool operator==(const ScenePipelineFacts&) const noexcept = default;
 };
+
+// R435: `gfx::k_spec_kept_unlisted` where the facts carry it, on the pipelines that trace the
+// frame's rays and on the instance passes of the cull; nothing set, and so every pipeline's word as
+// it was, where they do not.
+void kept_unlisted_specialize(gfx::Specialization& spec, const ScenePipelineFacts& facts) noexcept;
 
 // The resolve's module and its specialization (R177, R213, R234, R71, R235, R236, R283).
 struct ResolvePipelineChoice {

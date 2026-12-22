@@ -702,3 +702,95 @@ TEST_CASE("renderer: the drawn-only rasterizer's pipelines are described only un
     CHECK(masked == (facts.masked ? 1u : 0u));
   }
 }
+
+// R435 (renderer.md, "A kept structure's instance leaves the traced lists"): where the switch
+// applies, off any device. Only a traced picture over a chain that keeps rigid forms takes the
+// value asked for: a rasterized one draws from the entries the switch would leave out, with traced
+// shadows or with the maps, and so resolves to off whatever is asked.
+TEST_CASE("renderer: the kept-structure switch is off wherever the picture is rasterized") {
+  u32 on = 0;
+  for (const KeptUnlisted asked : {KeptUnlisted::Off, KeptUnlisted::Read, KeptUnlisted::On}) {
+    CHECK(resolve_kept_unlisted(false, false, asked) == KeptUnlisted::Off);
+    CHECK(resolve_kept_unlisted(false, true, asked) == KeptUnlisted::Off);
+    CHECK(resolve_kept_unlisted(true, false, asked) == KeptUnlisted::Off);
+    CHECK(resolve_kept_unlisted(true, true, asked) == asked);
+    on += resolve_kept_unlisted(true, true, asked) == KeptUnlisted::On ? 1u : 0u;
+  }
+  CHECK(on == 1);
+  CHECK(ResolvedSettings{}.kept_unlisted == KeptUnlisted::Off);
+}
+
+// The constant (435) is on exactly the pipelines that read it — the primary rays, the half-rate sun
+// and the sun pass, the bounce's sample pass, a resolve with shadow rays, and the cull's two
+// instance passes — and moves no name, no entry and no other word; clear, no description carries
+// it, so a renderer made with the switch off asks for the pipelines it asked for before.
+TEST_CASE("renderer: the kept-structure constant is on the traced pipelines and the cull alone") {
+  using Slot = ScenePipelineSlot;
+  const auto reads = [](Slot slot, bool shadows) {
+    switch (slot) {
+      case Slot::trace:
+      case Slot::half_sun:
+      case Slot::sun_pass:
+      case Slot::gi_sample:
+      case Slot::cull_instances:
+      case Slot::cull_node_instances: return true;
+      case Slot::resolve: return shadows;
+      default: return false;
+    }
+  };
+  // The value `spec` gives `id`, or ~0 for none.
+  const auto value_of = [](const gfx::Specialization& spec, u32 id) {
+    for (u32 i = 0; i < spec.count; ++i) {
+      if (spec.ids[i] == id) return spec.values[i];
+    }
+    return ~0u;
+  };
+  u32 carried = 0;
+  for (u32 bits = 0; bits < 16; ++bits) {
+    ScenePipelineFacts facts;
+    facts.masked = (bits & 1u) != 0;
+    facts.foliage = facts.masked;
+    facts.water = (bits & 2u) != 0;
+    facts.terrain = (bits & 4u) != 0;
+    facts.rt_cache = true;
+    facts.dynamic = true;
+    ResolvedSettings resolved;
+    resolved.ray_path = true;
+    resolved.rt_chain = true;
+    resolved.settings.raster = RasterMode::RayTrace;
+    resolved.shadows = (bits & 8u) != 0;
+    resolved.gi_mode = resolved.shadows ? GiMode::Bounce : GiMode::Off;
+    ScenePipelineOptions options;
+    options.diagnose = gfx::k_resolve_diagnose_sun_pass;
+    ScenePipelineFacts with = facts;
+    with.kept_unlisted = true;
+    const Vector<ScenePipelineDesc> off =
+        describe_scene_pipelines(facts, resolved, options, gfx::Format::R8G8B8A8Unorm);
+    const Vector<ScenePipelineDesc> on =
+        describe_scene_pipelines(with, resolved, options, gfx::Format::R8G8B8A8Unorm);
+    CAPTURE(bits);
+    REQUIRE(off.size() == on.size());
+    u32 here = 0;
+    for (u32 i = 0; i < off.size(); ++i) {
+      CAPTURE(i);
+      const bool same_slot = off[i].slot == on[i].slot && off[i].index == on[i].index;
+      CHECK(same_slot);
+      const bool same_name = scene_pipeline_of(off[i]) == scene_pipeline_of(on[i]);
+      CHECK(same_name);
+      CHECK(value_of(off[i].specialization, gfx::k_spec_kept_unlisted) == ~0u);
+      const bool wanted = reads(on[i].slot, resolved.shadows);
+      CHECK(value_of(on[i].specialization, gfx::k_spec_kept_unlisted) == (wanted ? 1u : ~0u));
+      here += wanted ? 1u : 0u;
+      CHECK(on[i].specialization.count == off[i].specialization.count + (wanted ? 1u : 0u));
+      for (u32 k = 0; k < off[i].specialization.count; ++k) {
+        CHECK(value_of(on[i].specialization, off[i].specialization.ids[k]) ==
+              off[i].specialization.values[k]);
+      }
+    }
+    // The trace and the cull's two; with shadow rays the half pass, the sun pass, the bounce and
+    // the resolve too.
+    CHECK(here == (resolved.shadows ? 7u : 3u));
+    carried += here;
+  }
+  CHECK(carried == 8u * 7u + 8u * 3u);
+}

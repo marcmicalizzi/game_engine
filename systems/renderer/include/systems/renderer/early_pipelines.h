@@ -71,6 +71,9 @@ struct ResolveVariant {
   bool projection = false;
   // R283: the diagnostic word (`resolve_diagnose_of`, which reads `direct` too).
   u32 diagnose = 0;
+  // R435: `ResolvedSettings::kept_unlisted` is not `Off`, as the settings alone resolve it; a scene
+  // whose load drops the kept structures (a paged one) is one compile more.
+  bool kept_unlisted = false;
   gfx::Format color_format = gfx::Format::R8G8B8A8Unorm;
   bool operator==(const ResolveVariant&) const noexcept = default;
 };
@@ -279,6 +282,8 @@ struct ResolveKey {
   u32 diagnose = 0;         // R283's word (`gfx::k_spec_resolve_diagnose`)
   bool wet_reach = false;   // R330's: the scene holds the table its pipeline reads
   bool water_reflect_pass = false;  // R380's: it reads the reflection a pass before it left
+  // R435's: `ResolvedSettings::kept_unlisted` is not `Off`.
+  bool kept_unlisted = false;
   bool operator==(const ResolveKey&) const noexcept = default;
 };
 

@@ -101,6 +101,14 @@ enum class GiMode : u8 { Off, Sky, Bounce };
 // choose.
 enum class MotionPlace : u8 { BeforeLight, AfterLight, AfterResolve };
 
+// **What a traced frame lists of an instance whose structure is kept** (`renderer.cull.
+// kept_unlisted`, read at load; R435; renderer.md, "A kept structure's instance leaves the traced
+// lists"). `Off`: its clusters are culled and listed like any other's, and a ray reads their fade
+// words. `Read`: listed the same, but no ray reads a fade word of it, which is the picture `On`
+// draws. `On`: the camera views' runs list none of it. The step between is what tells a difference
+// the lists make from one the fade word makes.
+enum class KeptUnlisted : u8 { Off, Read, On };
+
 // How many views the frame has and how they are laid out over the target (04 §4.6,
 // systems/renderer/view_set.h). `Single` is one rectilinear view over the whole target and is
 // what every existing caller gets. `Surround3` is three views with per-monitor off-axis frusta,
@@ -578,6 +586,10 @@ struct ResolvedSettings {
   // `renderer.rt.static_forms` tunable, and build records rather than templates. A scene with no
   // rigid form is unchanged by it.
   bool static_forms = false;
+  // **The instances whose structures are kept, out of the traced frame's lists**
+  // (`renderer.cull.kept_unlisted`, R435, read at load; `resolve_kept_unlisted`): off wherever the
+  // picture is rasterized and wherever no structure is kept.
+  KeptUnlisted kept_unlisted = KeptUnlisted::Off;
   // The casters are bounded by the horizon (`RenderSettings::rt_caster_horizon`): casters on, the
   // setting or the `renderer.rt.caster_horizon` tunable, and a `shadow_distance` to bound them by;
   // or the hybrid with casters, whose rays end at `shadow_ray_distance_m + shadow_ray_band_m`.
@@ -938,6 +950,9 @@ bool cull_census_tunable() noexcept;
 // `renderer.cull.retest` (false): with occlusion's two passes, the second tests only what the first
 // kept or rejected by the Hi-Z alone (R188 stage 2; docs/experiments/instance-hierarchy.md).
 bool cull_retest_tunable() noexcept;
+// What `renderer.cull.kept_unlisted` comes to on a path (R435): the value asked for where the
+// primary rays are traced and the chain keeps rigid forms' structures, else `Off`.
+KeptUnlisted resolve_kept_unlisted(bool ray_path, bool static_forms, KeptUnlisted asked) noexcept;
 // What the frame actually shadows with, as a summary reports it: "rt", "csm", "hybrid", or "off".
 const char* resolved_shadow_name(const ResolvedSettings& resolved) noexcept;
 // "none", "identity", "wave", or "lattice" into `deform` and `deform_kind`.
