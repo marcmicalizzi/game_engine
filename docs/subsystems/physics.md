@@ -809,7 +809,10 @@ no opinion about which tier an entity is in. The module never assigns a tier its
 assignment is the deformation system's, above this layer. What it does provide, since
 [ADR-0029](../adr/0029-deformable-volume-budgets.md), is the number that decides: the per-step
 wall clock the deformable set cost, split between the ambient volumes the tiers may demote and
-the one flagged `hero` that they may not, with how far each is past its budget.
+the one flagged `hero` that they may not, with how far each is past its budget. The capability
+that makes a cage for an entity and counts that number is [deformation](deformation.md) (roadmap
+S68; written 2026-12-22, not yet compiled or run); it holds a cage at LOD0 and demotes none for
+its cost yet.
 
 **Determinism.** The world is part of the fixed-step sim and enters the sim hash. It reads no
 wall clock, sorts its contacts and islands, and produces bit-identical results whatever worker

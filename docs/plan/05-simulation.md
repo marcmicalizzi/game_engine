@@ -279,6 +279,8 @@ E19 stays *measured* rather than *done*: two of its four criteria still fail, an
 
 One result belongs to the asset side rather than the solver: **XPBD compliance is not scale-free, and a volume constraint's compliance is not an edge constraint's.** Giving both the same number leaves volume preservation switched off — the cage takes a permanent set at two thirds of its volume — because the constraint gradient is a length for an edge and an area for a tetrahedron, four orders of magnitude apart at a 6 cm cell. Whatever turns `material.volume_preservation` into a compliance has to know the cell size. [E22](10-roadmap-risks.md#105-experiments-to-run-before-committing) also has early data from the same fixture: under 1× and 5× its own mass for 20 s the cage shows no creep, no plane penetration, 0.03 mm/s residual surface velocity, and volume within 1.6%.
 
+**Status note, 2026-12-22 (roadmap S68, stage 1; written, not yet compiled or run).** The abstraction is a capability, [deformation](../subsystems/deformation.md). A cage is an object of the physics world and moves in its one step, so `deformation` makes cages, removes them and counts their cost against ADR-0029's budgets, and never steps. It holds T0 alone, at LOD0: T1 to T3 have nothing to stand for them until S71.
+
 ## 5.15 Capability inventory
 
 One row per simulation capability the engine roughs in ([§5.1](#51-principles)). What matters is the four middle columns — the level of abstraction and the asset hook, the LOD policy, the determinism stance, and the mechanism that makes the capability free when nothing uses it — because those are what is expensive to retrofit. The implementation is not, which is why most rows are honest about having none.

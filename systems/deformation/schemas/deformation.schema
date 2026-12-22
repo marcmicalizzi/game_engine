@@ -1,0 +1,26 @@
+// deformation component types (ADR-0007, ADR-0027). The capability's own types live with the
+// capability, so adding them touches no shared file, and ENGINE_WITH_DEFORMATION=OFF takes them out
+// of the build with everything else it owns. Where a volume is placed is the entity's `Transform`,
+// which is the world's (schemas/world.schema).
+namespace engine.deformation
+
+/// Which of the two budgets of ADR-0029 a volume draws on.
+enum VolumeRole : u8 {
+  /// One of the many: 1.5 ms a tick for all of them together.
+  Ambient = 0
+  /// The one the player is in contact with: 2.5 ms a tick, for at most one at a time.
+  Hero = 1
+}
+
+/// What makes an entity a deformable volume (ADR-0026). With it and a `Transform` an entity has a
+/// cage in the physics world while it is at LOD0; without it, it costs nothing (plan 11 §11.10).
+struct DeformableVolume @version(1) @kind(component) {
+  /// The volume it is a copy of: the id `DeformationSystem::add_volume` was given.
+  volume: id128
+  /// The budget its cost is counted against.
+  role: VolumeRole = Ambient
+  /// Whether gameplay reads its particles. Every cage is solved on the CPU inside the tick today,
+  /// so this changes nothing about how one is made: it is what will keep a volume there when one
+  /// that only has to look right can be solved on the GPU.
+  gameplay: bool = false
+}
