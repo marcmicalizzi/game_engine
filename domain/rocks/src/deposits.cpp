@@ -292,14 +292,27 @@ f64 deposit_convergence(const DepositPlan& p, u32 i, u32 k) {
   return (hxx * hz * hz - 2.0 * hxz * hx * hz + hzz * hx * hx) / (q * std::sqrt(q));
 }
 
-f64 deposit_supply_share(const DepositClimate& c, const scene_gen::SiteSample& at) {
-  // The wall's mean annual temperature: the air's at its height, and the sun's part, which is
-  // linear in the sunward tilt as the treeline's aspect shift is (site-and-ecotope.md).
-  // SOURCE-OWED (G193): that the wall's own temperature leaves the air's by a few degrees by its
-  // aspect, and the band frost breaks rock in (rockfall-deposits.md, "G193").
-  const f64 wall = wide(c.temperature_c) -
-                   wide(c.lapse_c_per_km) * (at.elevation - c.datum_m) / 1000.0 +
-                   wide(c.aspect_c) * at.sunward;
+f64 deposit_wall_temperature(const DepositClimate& c, const scene_gen::SiteSample& at,
+                             f64 latitude_deg) {
+  const f64 air =
+      wide(c.temperature_c) - wide(c.lapse_c_per_km) * (at.elevation - c.datum_m) / 1000.0;
+  // The unit normal's horizontal part toward the equator, -1..1. North is -z, so the equator lies
+  // along +z north of it and -z south of it; on it neither way is toward it. The angle between the
+  // wall's bearing and the equator's is never formed: its cosine is `down_z`, a unit vector's
+  // component. One correctly rounded root, so the same bits from every toolchain.
+  const f64 toward = latitude_deg > 0.0 ? at.down_z : latitude_deg < 0.0 ? -at.down_z : 0.0;
+  const f64 tilt = toward * at.slope / std::sqrt(1.0 + at.slope * at.slope);
+  // SOURCE-TO-VERIFY (G193): a shaded wall stands at about the air's temperature and a sunny one
+  // above it (Magnin 2019, Czekirda 2023), linearly in the sun it gets (Boeckli 2012, Magnin 2019):
+  // deposit-climate-grounding.md, "The wall's temperature". Not the site's `sunward`, whose
+  // south-west axis is the afternoon a plant feels.
+  return air + wide(c.aspect_c) * (1.0 + tilt);
+}
+f64 deposit_supply_share(const DepositClimate& c, const scene_gen::SiteSample& at,
+                         f64 latitude_deg) {
+  const f64 wall = deposit_wall_temperature(c, at, latitude_deg);
+  // SOURCE-OWED (G193): a plateau with smoothstep ends, and one `outside` past both of them, are
+  // choices (deposit-climate-grounding.md, "The band").
   const f64 past = std::max(wide(c.frost_min_c) - wall, wall - wide(c.frost_max_c));
   if (past <= 0.0) return 1.0;
   const f64 t = c.soft_c > 0.0f ? clamp01(past / wide(c.soft_c)) : 1.0;
@@ -342,12 +355,12 @@ bool check_layer(const DepositLayer& p, gfx::FormationParams& formation, std::st
   if (p.climate.has_value()) {
     const DepositClimate& c = *p.climate;
     if (!in(wide(c.temperature_c), -40, 40) || !in(c.datum_m, -1e6, 1e6) ||
-        !in(wide(c.lapse_c_per_km), 0, 10) || !in(wide(c.aspect_c), -10, 10) ||
+        !in(wide(c.lapse_c_per_km), 0, 10) || !in(wide(c.aspect_c), 0, 10) ||
         !in(wide(c.frost_min_c), -40, 40) || !in(wide(c.frost_max_c), -40, 40) ||
         c.frost_min_c > c.frost_max_c || !in(wide(c.soft_c), 0, 40) || !in(wide(c.outside), 0, 1))
       return fail(error,
                   "climate (temperature_c and frost_min_c/max_c -40..40, min at most max, "
-                  "lapse_c_per_km 0..10, aspect_c -10..10, soft_c 0..40, outside 0..1)");
+                  "lapse_c_per_km 0..10, aspect_c 0..10, soft_c 0..40, outside 0..1)");
   }
   if (p.formation.has_value()) {
     std::string why;
@@ -465,7 +478,7 @@ bool plan_window(const DepositLayer& p, const gfx::FormationParams& formation,
       if (!sheds(i)) continue;
       const scene_gen::SiteSample here =
           asked.sample_mm(ground, world_x(i), world_z(i), scene_gen::k_site_form);
-      share[i] = deposit_supply_share(*p.climate, here);
+      share[i] = deposit_supply_share(*p.climate, here, asked.latitude_deg());
     }
   }
   auto shedding_m2 = [&](u32 i) {

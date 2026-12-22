@@ -172,10 +172,17 @@ bool plan_deposits_cell(const DepositLayer& layer, const scene_gen::Ground& grou
                         DepositCellReport& report, std::string& error,
                         const scene_gen::Ground* uncut = nullptr,
                         const scene_gen::Site* site = nullptr);
-// The share of a layer's `supply_m` a face sheds where it stands (G193; rocks.md, "A supply read
-// from the site"), `climate.outside` to 1: from the sample's elevation and sunward tilt alone, so
-// it is a function of the world's point and never of the window it is planned in.
-f64 deposit_supply_share(const DepositClimate& climate, const scene_gen::SiteSample& at);
+// The mean annual temperature of the wall at a sample (G193; rocks.md, "A supply read from the
+// site"): the air's at its elevation, plus `aspect_c` times one more than its unit normal's
+// horizontal part toward the equator. `latitude_deg` is the site's (`Site::latitude_deg`), read for
+// its sign alone: the equator is south of a positive one and north of a negative one.
+f64 deposit_wall_temperature(const DepositClimate& climate, const scene_gen::SiteSample& at,
+                             f64 latitude_deg);
+// The share of a layer's `supply_m` a face sheds where it stands, `climate.outside` to 1: from
+// that temperature alone, so it is a function of the world's point and never of the window it is
+// planned in.
+f64 deposit_supply_share(const DepositClimate& climate, const scene_gen::SiteSample& at,
+                         f64 latitude_deg);
 // The plan's ground converges here (G143): the contour curvature over `scale_samples` samples,
 // per metre, positive in a hollow; zero on a face whose contours are straight.
 f64 deposit_convergence(const DepositPlan& plan, u32 i, u32 scale_samples);

@@ -1,5 +1,5 @@
 // G193: a deposit's supply read from the site (docs/subsystems/rocks.md, "A supply read from the
-// site"; docs/experiments/rockfall-deposits.md, G193).
+// site"; docs/experiments/deposit-climate-grounding.md).
 #include <core/json/json.h>
 #include <core/schema/json_reflect.h>
 #include <domain/rocks/deposits.h>
@@ -9,6 +9,7 @@
 #include <test_temp_dir.h>
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <string>
 
@@ -100,15 +101,23 @@ void check_same(const DepositPlan& a, const DepositPlan& b) {
                   : 0u;
   CHECK(differ == 0);
 }
+// A vertical wall falling toward (`east`, `south`), a unit vector: a slope of 1e9 over the root of
+// 1 + 1e18, which rounds to 1e18, is 1 exactly.
+scene_gen::SiteSample upright(f64 elevation, f64 east, f64 south) {
+  scene_gen::SiteSample at;
+  at.elevation = elevation;
+  at.slope = 1e9;
+  at.down_x = east;
+  at.down_z = south;
+  return at;
+}
 }  // namespace
 
 TEST_CASE("deposits: a face's share of the supply is its site's, by height and by aspect") {
   DepositClimate c = climate();
-  auto share = [&](f64 elevation, f64 sunward) {
-    scene_gen::SiteSample at;
-    at.elevation = elevation;
-    at.sunward = sunward;
-    return deposit_supply_share(c, at);
+  auto share = [&](f64 elevation, f64 south, f64 latitude = 45.0) {
+    const f64 east = std::sqrt(1.0 - south * south);
+    return deposit_supply_share(c, upright(elevation, east, south), latitude);
   };
   // 10 degrees at 0 m, nine past the band; -2 at 2,000 m, inside it; -20 at 5,000 m, fifteen past.
   CHECK(share(0, 0) == doctest::Approx(.25));
@@ -122,17 +131,23 @@ TEST_CASE("deposits: a face's share of the supply is its site's, by height and b
   CHECK(share(2500, 0) == 1.0);
   CHECK(share(500, 0) == doctest::Approx(.25));
   c.datum_m = 0;
-  // Aspect: at 1,000 m the air is 4 degrees; a wall facing away is in the band, one facing the sun
-  // is out of it.
-  c.aspect_c = 4;
-  CHECK(share(1000, -1) == 1.0);
-  CHECK(share(1000, 1) == doctest::Approx(.25));
-  CHECK(share(1000, 0) > .25);
-  CHECK(share(1000, 0) < 1.0);
+  // Aspect: at 1,500 m the air is 10 - 6 * 1.5 = 1 degree. North of the equator a wall facing north
+  // stands at it, on the band's warm end; one facing east at 1 + 2 = 3, half the soft edge past it;
+  // one facing south at 1 + 2 * 2 = 5, all of it.
+  c.aspect_c = 2;
+  CHECK(share(1500, -1) == 1.0);
+  CHECK(share(1500, 0) == doctest::Approx(.625));
+  CHECK(share(1500, 1) == doctest::Approx(.25));
+  // South of it the two change places, and on it neither way is toward it.
+  CHECK(share(1500, 1, -45.0) == 1.0);
+  CHECK(share(1500, 0, -45.0) == doctest::Approx(.625));
+  CHECK(share(1500, -1, -45.0) == doctest::Approx(.25));
+  CHECK(share(1500, 1, 0.0) == doctest::Approx(.625));
+  CHECK(share(1500, -1, 0.0) == doctest::Approx(.625));
   // No soft edge: a step, and never outside [outside, 1].
   c.soft_c = 0;
-  CHECK(share(1000, -1) == 1.0);
-  CHECK(share(1000, 0) == doctest::Approx(.25));
+  CHECK(share(1500, -1) == 1.0);
+  CHECK(share(1500, 0) == doctest::Approx(.25));
   c.soft_c = 4;
   for (i32 e = -20; e <= 80; ++e)
     for (i32 s = -4; s <= 4; ++s) {
@@ -140,6 +155,66 @@ TEST_CASE("deposits: a face's share of the supply is its site's, by height and b
       CHECK(v >= .25 - 1e-12);
       CHECK(v <= 1.0);
     }
+}
+
+TEST_CASE("deposits: a shaded wall stands at the air's temperature and a sunny one over it") {
+  // The defaults against what was measured (deposit-climate-grounding.md, "The wall's
+  // temperature"); the published numbers here are SOURCE-TO-VERIFY (G193) as that page's are.
+  const DepositClimate c{};  // 0 degrees at 0 m
+  const f64 r = std::sqrt(0.5);
+  for (const bool north : {true, false}) {
+    CAPTURE(north);
+    const f64 side = north ? 1.0 : -1.0;
+    scene_gen::Site site;
+    REQUIRE(site.build(45.0 * side, {}, {}));
+    auto wall = [&](f64 east, f64 toward) {
+      return deposit_wall_temperature(c, upright(0, east, side * toward), site.latitude_deg());
+    };
+    // One wall's two faces at one height: 2.5 * (1 - 1) and 2.5 * (1 + 1) over the air.
+    CHECK(wall(0, -1) == 0.0);
+    CHECK(wall(1, 0) == 2.5);
+    CHECK(wall(-1, 0) == 2.5);
+    CHECK(wall(0, 1) == 5.0);
+    // Published for middle latitudes: about 4 degrees apart in British Columbia (Hasler 2015), up
+    // to 8 in the Alps (Magnin 2019).
+    CHECK(wall(0, 1) - wall(0, -1) >= 4.0);
+    CHECK(wall(0, 1) - wall(0, -1) <= 8.0);
+    // The Eiger (Mair 2020): +1.8 on the south-east face at 3,100 m and -0.5 on the north-west one
+    // at 2,820 m, so 1.8 + 0.28 * 6 + 0.5 = 3.98 apart at one height. The rule: 2.5 * 2 *
+    // sqrt(1/2), 3.54. The bound is the error of the regression over the Alps the rule's form is
+    // taken from (Boeckli 2012), 1.6. An axis to the south-west puts both faces at one temperature
+    // and fails it.
+    const f64 eiger = wall(r, r) - wall(-r, -r);
+    CHECK(eiger == doctest::Approx(5.0 * r));
+    CHECK(std::fabs(eiger - 3.98) < 1.6);
+    // The same through the ground, on the cases' wall, 2 up for 1 along: five metres either side of
+    // its middle, 45 m in, are its foot and its crest, so the slope is 2, the normal's horizontal
+    // part 2 / sqrt(5), and the faces 2.5 * 2 * 2 / sqrt(5) = 2 * sqrt(5) apart. Its middle is 10 m
+    // up, so the air there is 0.06 degrees colder.
+    const Wall falls_south{0, Falls::South}, falls_north{0, Falls::North};
+    auto stands = [&](const Wall& w, i64 z_mm) {
+      return deposit_wall_temperature(
+          c, site.sample_mm(ground_of(w), 40000, z_mm, scene_gen::k_site_form),
+          site.latitude_deg());
+    };
+    const f64 on_south = stands(falls_south, 35000), on_north = stands(falls_north, 45000);
+    const f64 sunny = north ? on_south : on_north, shaded = north ? on_north : on_south;
+    CHECK(sunny - shaded == doctest::Approx(2.0 * std::sqrt(5.0)));
+    CHECK(shaded == doctest::Approx(2.5 * (1.0 - 2.0 / std::sqrt(5.0)) - 0.06));
+  }
+  // What the defaults lay by height, vertical walls: at 500 m the air is -3, so the shaded wall is
+  // at the band's cold end and the sunny one, at +2, at its warm end: both shed whole. At 0 m the
+  // sunny one is at 5 and at 1,000 m the shaded one at -6, each 3 past, 3/4 of the soft edge, whose
+  // smoothstep is 9/16 * 3/2 = 27/32: a share of 1 - 27/64 = 37/64.
+  auto share = [&](f64 elevation, f64 toward) {
+    return deposit_supply_share(c, upright(elevation, 0, toward), 45.0);
+  };
+  CHECK(share(500, -1) == 1.0);
+  CHECK(share(500, 1) == 1.0);
+  CHECK(share(0, -1) == 1.0);
+  CHECK(share(0, 1) == doctest::Approx(37.0 / 64.0));
+  CHECK(share(1000, -1) == doctest::Approx(37.0 / 64.0));
+  CHECK(share(1000, 1) == 1.0);
 }
 
 TEST_CASE("deposits: a layer with no climate lays what it laid, whatever the site") {
@@ -176,12 +251,16 @@ TEST_CASE("deposits: a site's height changes what the same wall lays") {
 TEST_CASE("deposits: a wall in the shade lays more than one in the sun, in either hemisphere") {
   DepositLayer p = layer();
   p.climate = climate();
-  p.climate->temperature_c = 3;
-  p.climate->aspect_c = 6;
+  // The site reads this wall over ten metres, so between its foot and its crest a slope of 1 to 2
+  // and a horizontal part of the normal of 0.71 to 0.89. Facing the pole it stands at -1 + 4 *
+  // (0.11 to 0.29), -0.6 to 0.2, all in the band; facing the equator at -1 + 4 * (1.71 to 1.89),
+  // 5.8 to 6.6, all past the band's soft edge at 5: a quarter of the supply. Its height takes 0.12
+  // off at most.
+  p.climate->temperature_c = -1;
+  p.climate->aspect_c = 4;
   scene_gen::Site north, south;
   REQUIRE(north.build(45.0, {}, {}));
   REQUIRE(south.build(-45.0, {}, {}));
-  // The reference sun stands in the south-west north of the equator, in the north-west south of it.
   const Wall to_south{0, Falls::South}, to_north{0, Falls::North};
   const f64 n_sun = fed_m2(plan_of(p, to_south, &north));
   const f64 n_shade = fed_m2(plan_of(p, to_north, &north));
@@ -190,8 +269,8 @@ TEST_CASE("deposits: a wall in the shade lays more than one in the sun, in eithe
   MESSAGE("north of the equator: ", n_sun, " m2 facing the sun, ", n_shade, " away; south of it: ",
           s_sun, ", ", s_shade);
   CHECK(n_sun > 0);
-  CHECK(n_shade > 1.5 * n_sun);
-  CHECK(s_shade > 1.5 * s_sun);
+  CHECK(n_shade == doctest::Approx(4.0 * n_sun));
+  CHECK(s_shade == doctest::Approx(4.0 * s_sun));
   // With no aspect the four are one wall.
   p.climate->aspect_c = 0;
   CHECK(fed_m2(plan_of(p, to_south, &north)) ==
@@ -201,7 +280,7 @@ TEST_CASE("deposits: a wall in the shade lays more than one in the sun, in eithe
 TEST_CASE("deposits: a climate out of its range is refused by name") {
   const Wall wall;
   const f32 nan = std::numeric_limits<f32>::quiet_NaN();
-  Vector<DepositClimate> bad(11, climate());
+  Vector<DepositClimate> bad(12, climate());
   bad[0].temperature_c = 41;
   bad[1].temperature_c = nan;
   bad[2].datum_m = 2e6;
@@ -213,6 +292,7 @@ TEST_CASE("deposits: a climate out of its range is refused by name") {
   bad[8].outside = 1.5f;
   bad[9].outside = nan;
   bad[10].soft_c = nan;
+  bad[11].aspect_c = -1;  // a sunny wall under the shaded one
   for (u32 k = 0; k < bad.size(); ++k) {
     CAPTURE(k);
     DepositLayer p = layer();
@@ -258,8 +338,9 @@ TEST_CASE("deposits: the generator plans by the host's site, and again at anothe
   DepositLayer p = layer();
   p.seed = 19301;
   p.climate = climate();
-  p.climate->temperature_c = 3;
-  p.climate->aspect_c = 6;
+  // The wall of the case above: a quarter of the supply in the north, all of it in the south.
+  p.climate->temperature_c = -1;
+  p.climate->aspect_c = 4;
   u64 made = 0;
   const std::string sun = recipes(p, &north, made);
   CHECK(made == 1);

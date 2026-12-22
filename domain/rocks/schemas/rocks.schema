@@ -632,34 +632,41 @@ struct DepositLithology @version(1) {
   type: RockType = Granite
 }
 
+// The markers below: SOURCE-TO-VERIFY, a number read through a tool that answers about a paper and
+// does not show it, with the paper's key on the grounding page; SOURCE-OWED, one with no source.
 /// What sets a face's retreat where it stands (G193; rocks.md, "A supply read from the site"): the
 /// wall's mean annual temperature, from its height and which way it faces, against the band frost
 /// breaks rock in. A face inside the band retreats the layer's whole `supply_m`, one far outside it
-/// `outside` of it, warmer and colder alike. No scene names one until the sources it owes are read.
+/// `outside` of it, warmer and colder alike. The pattern is an author's choice and not a law
+/// (deposit-climate-grounding.md, "How strong the case is"), and no scene names one until each
+/// number below is checked against its paper.
 struct DepositClimate @version(1) {
   /// The mean annual air temperature at the height `datum_m`, -40..40.
   temperature_c: f32 = 0.0 @unit(degC)
   /// The world height the temperature is given at, metres, within +/-1e6: a scene's 0 is wherever
   /// its author put it.
   datum_m: f64 = 0.0 @unit(m)
-  /// How much colder the air is a kilometre up, 0..10 (site-and-ecotope.md: about 6).
+  // SOURCE-TO-VERIFY (G193): 6 (Draebing 2022, Mair 2020; site-and-ecotope.md has it from another).
+  /// How much colder the air is a kilometre up, 0..10.
   lapse_c_per_km: f32 = 6.0
-  // SOURCE-OWED (G193): 3.5, half the difference between a sunny and a shaded alpine wall's own
-  // mean annual temperature (rockfall-deposits.md, "G193").
-  /// How much warmer than the air a vertical wall facing the reference sun is, and how much colder
-  /// one facing away, -10..10: times the site's sunward tilt, so nothing on level ground.
-  aspect_c: f32 = 3.5
-  // SOURCE-OWED (G193): -5, 1 and 4, the mean annual temperatures at which a wall's yearly swing
-  // spends most time inside the frost-cracking window, and how soon it stops (the same page).
+  // SOURCE-TO-VERIFY (G193): 2.5, half of 5 between the two faces in middle latitudes (Magnin 2019,
+  // Hasler 2015, Mair 2020); about 1.75 at 60 degrees of latitude and 0.75 at 70 (Magnin 2019).
+  /// How much warmer than the air a vertical wall facing east or west stands, 0..10: one facing the
+  /// equator stands twice this above it, one facing the pole at the air's own temperature. The
+  /// site's latitude says which way the equator is.
+  aspect_c: f32 = 2.5
+  // SOURCE-TO-VERIFY (G193): -3 (Draebing 2022, Mair 2020) and 2 (Mair 2020). The cold end is the
+  // weaker and is open: -5 is the other published reading (Sharma 2022).
   /// The band, as the wall's mean annual temperature, -40..40, min at most max.
-  frost_min_c: f32 = -5.0 @unit(degC)
-  frost_max_c: f32 = 1.0 @unit(degC)
+  frost_min_c: f32 = -3.0 @unit(degC)
+  frost_max_c: f32 = 2.0 @unit(degC)
+  // SOURCE-TO-VERIFY (G193) past the warm end: 4 (Mair 2020). SOURCE-OWED past the cold one.
   /// How far past either end of the band the retreat takes to fall to `outside`, 0..40.
   soft_c: f32 = 4.0
-  // SOURCE-OWED (G193): 0.34, a temperate wall's Holocene retreat over an alpine wall's, 1.2 m over
-  // 3.5 m; the two differ in rock as well as in climate (the same page).
+  // SOURCE-OWED (G193): 0.5, a choice between 0.15 and 1; no measured ratio on one rock was found
+  // (nearest, a modelled one: Mair 2020), nor any reason the two sides should share one.
   /// The share of the supply a face far outside the band still sheds, 0..1.
-  outside: f32 = 0.34
+  outside: f32 = 0.5
 }
 
 /// Static deposition authoring over a finite terrain window; not a hazard or fluid simulation.

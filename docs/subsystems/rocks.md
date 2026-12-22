@@ -1318,32 +1318,29 @@ the age of the deglaciation is not read, and `supply_m` stays the knob for it.
 ### A supply read from the site
 
 G193 (2026-12-22, written as text and not built; `DepositLayer` version 5, `DepositClimate`;
-[grounding](../experiments/rockfall-deposits.md#g193-a-supply-read-from-the-site-2026-12-22)). One
-`supply_m` over a kilometre and a half of relief lays the same talus under a crag in the meadow and
-under a summit wall. Frost breaks rock off a mountain's walls in a band of temperature, so a layer
-may name a `climate`: **each face sample's share of `supply_m` is a function of the temperature of
-the wall where the sample stands**. **No scene names one yet**: the band, the aspect's part and
-`outside` are from memory, grounded in nothing until the sources that page lists are read.
+[grounding](../experiments/deposit-climate-grounding.md)). A layer may name a `climate`: **each face
+sample's share of `supply_m` is a function of the yearly mean temperature of the wall where the
+sample stands**. The evidence for the pattern is divided, so it is an author's choice, and **no scene
+names one until each number on that page is checked against its paper**.
 
 | Step | Rule |
 |---|---|
-| The wall's mean annual temperature | `temperature_c` at the height `datum_m`, `lapse_c_per_km` colder a kilometre up, `aspect_c` warmer times the site's `sunward` tilt ([scene_gen](scene_gen.md#the-site)): a wall facing the reference sun is warmer than the air, one facing away colder |
+| The wall's temperature | the air's, `temperature_c` at the height `datum_m` and `lapse_c_per_km` colder a kilometre up, plus `aspect_c` times (1 + the part of the unit normal toward the equator): a vertical wall facing the pole stands at the air's, one facing the equator twice `aspect_c` over it |
 | Its share | 1 between `frost_min_c` and `frost_max_c`, falling by a smoothstep over `soft_c` past either end to `outside` |
-| The supply | the sample's face area times its share, wherever the area counted: what is routed to the foot, and what a rising pile buries |
+| The supply | the sample's face area times its share: what is routed to the foot, and what a rising pile buries |
 
-`supply_m` is then the retreat of a wall inside the band (3-4.2 m for an alpine Holocene), and
-`outside` the part of it a wall sheds with no frost to speak of. The share is a function of the
-world's point and of nothing of the plan's window. It reads the ground five metres either side of
-the sample, as every reader of the site does, so a boulder's face has no aspect of its own.
-`DepositPile::face_m2` is the weighted area. The shed blocks' density is not scaled: a face
-with no pile sheds none, and what stands round a smaller pile is the same rubble.
+**Which way the equator is, the site's latitude says** ([scene_gen](scene_gen.md#the-site)): south of
+a scene whose sky's `latitude_deg` is over 0, north under 0, no way at 0. A scene with no sky is read
+at the site's 30° north. `supply_m` is then the retreat of a wall inside the band. The share is a
+function of the world's point and of nothing of the plan's window; the ground is read five metres
+either side, so a boulder's face has no aspect of its own. `DepositPile::face_m2` is the weighted
+area. The shed blocks' density is not scaled.
 
 **No `climate`, the default, asks the site nothing**: every sample's area counts whole through the
 same expression as before, and no patch's bytes or key move (`deposits: a layer with no climate lays
 what it laid, whatever the site`). The process's plan key covers the site's latitude and the heights
 its derivatives read when there is one, so two hosts at two latitudes never share a plan. A climate
-costs five ground reads a face sample in the plan and four a sample in the key, once a load. What it
-does not read (the year's swing, snow, water, thaw, the rock's strength) is on the grounding page.
+costs five ground reads a face sample in the plan and four a sample in the key, once a load.
 
 ### Cones that climb their gullies
 
