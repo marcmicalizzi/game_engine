@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "C43",
+  "reason": "C43: tissue.md gains the realized-thickness row, the unilateral reaction's sign, and what each validator row still owed waits for",
+  "date": "2026-12-22",
+  "by": "Claude",
+  "deltas": {
+    "page:docs/subsystems/tissue.md": 6994
+  }
+}

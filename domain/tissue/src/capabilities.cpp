@@ -85,6 +85,7 @@ constexpr RowCapability k_rows[] = {
     {"surface.embedding", evaluated},
     {"fat.thickness_positive", evaluated},
     {"fat.field_jacobian", evaluated},
+    {"fat.thickness_ripple", evaluated},
     {"fat.mass_ledger", evaluated},
     {"fat.depot_partition", evaluated},
     {"skin.material_binding", evaluated},

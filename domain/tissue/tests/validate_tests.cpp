@@ -10,7 +10,9 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <string>
 
@@ -507,6 +509,96 @@ TEST_CASE("validate: the equilibrium gap is reported beside every stored state, 
   report = validated(built.file);
   CHECK(number_at(find(report, "state.equilibrium_gap")->value, {"states", "standing", "max_n"}) ==
         0.0);
+}
+
+TEST_CASE("validate: a unilateral contact's reaction is read with its sign") {
+  // The slab resting on its support sheet with every state its construction and one density
+  // throughout, so the elastic terms vanish and each node's gradient is its weight: the 25 inner
+  // support nodes touch the support, and what holds them there is the reaction.
+  fixture::Built built = fixture::make();
+  TissueDefinition& d = built.file.definition;
+  for (Attachment& a : d.attachments)
+    if (a.name == "posterior") a.kind = AttachmentKind::Unilateral;
+  const Vector<Vec3> nodes = fixture::read<Vec3>(built.file, "slab.nodes");
+  fixture::replace(built.file, "state.standing", nodes);
+  fixture::replace(built.file, "state.rest", nodes);
+  d.regions[0].phases[1].material.density_kg_m3 = d.regions[0].phases[0].material.density_kg_m3;
+  // From the support into the slab: the support nodes' centroid to every node's.
+  const Vector<u32> posterior = fixture::read<u32>(built.file, "slab.posterior");
+  query::D3 all{};
+  query::D3 under{};
+  for (const Vec3& p : nodes)
+    all = all + query::d3(p) * (1.0 / static_cast<f64>(nodes.size()));
+  for (const u32 v : posterior)
+    under = under + query::d3(nodes[v]) * (1.0 / static_cast<f64>(posterior.size()));
+  const query::D3 up = query::unit(all - under);
+  const auto with_gravity = [&](f64 along_up) {
+    for (RegionState& s : d.states)
+      s.load.gravity = Vec3{static_cast<f32>(up.x * along_up), static_cast<f32>(up.y * along_up),
+                            static_cast<f32>(up.z * along_up)};
+    return validated(built.file);
+  };
+
+  // Gravity pressing the slab onto its support: every reaction presses back, none is tensile.
+  TissueReport report = with_gravity(-9.81);
+  const ValidationRow* row = find(report, "state.equilibrium_gap");
+  REQUIRE(row != nullptr);
+  CHECK(row->verdict == Verdict::info);
+  CHECK(number_at(row->value, {"states", "standing", "classes", "contact", "nodes"}) == 25.0);
+  CHECK(number_at(row->value, {"states", "standing", "unilateral_contact", "nodes"}) == 25.0);
+  CHECK(number_at(row->value, {"states", "standing", "unilateral_contact", "tensile_nodes"}) ==
+        0.0);
+  CHECK(number_at(row->value,
+                  {"states", "standing", "unilateral_contact", "nodes_without_a_side"}) == 0.0);
+  CHECK(row->value.find("states")
+            ->find("standing")
+            ->find("unilateral_contact")
+            ->find("tensile_witness") == nullptr);
+  MESSAGE("pressed onto the support: "
+          << write_json(*row->value.find("states")->find("standing")->find("unilateral_contact")));
+  const f64 pressed_gap = number_at(row->value, {"states", "standing", "max_n"});
+
+  // Gravity lifting it off: the same nodes are held down by reactions that pull, which no
+  // unilateral contact gives. The gap's own numbers do not move; the pull is named beside them.
+  report = with_gravity(9.81);
+  row = find(report, "state.equilibrium_gap");
+  REQUIRE(row != nullptr);
+  CHECK(row->verdict == Verdict::info);
+  CHECK(number_at(row->value, {"states", "standing", "unilateral_contact", "tensile_nodes"}) ==
+        25.0);
+  const f64 pull =
+      number_at(row->value, {"states", "standing", "unilateral_contact", "tensile_max_n"});
+  MESSAGE("lifted off it: " << write_json(
+              *row->value.find("states")->find("standing")->find("unilateral_contact")));
+  CHECK(pull > 0.0);
+  CHECK(pull == doctest::Approx(number_at(
+                    row->value, {"states", "standing", "terms", "sliding_reaction_max_n"})));
+  CHECK(number_at(row->value, {"states", "standing", "max_n"}) ==
+        doctest::Approx(pressed_gap).epsilon(1e-12));
+  std::string_view witness;
+  REQUIRE(row->value.find("states")
+              ->find("standing")
+              ->find("unilateral_contact")
+              ->find("tensile_witness")
+              ->get_string(witness));
+  const u32 node = static_cast<u32>(
+      number_at(row->value, {"states", "standing", "unilateral_contact", "tensile_witness_node"}));
+  char expected[200];
+  std::snprintf(expected, sizeof(expected),
+                "state standing: node %u is held on its unilateral target by a tensile reaction "
+                "of %.4g N (25 of 25 contact nodes are)",
+                node, pull);
+  CHECK(witness == expected);
+  CHECK(std::find(posterior.begin(), posterior.end(), node) != posterior.end());
+
+  // A sliding (bilateral) attachment has no sign to read: nothing is reported for it.
+  for (Attachment& a : d.attachments)
+    if (a.name == "posterior") a.kind = AttachmentKind::SlidingBilateral;
+  report = validated(built.file);
+  CHECK(find(report, "state.equilibrium_gap")
+            ->value.find("states")
+            ->find("standing")
+            ->find("unilateral_contact") == nullptr);
 }
 
 TEST_CASE("validate: the cells' rows: thickness, the affine patch test, the reference's strain") {

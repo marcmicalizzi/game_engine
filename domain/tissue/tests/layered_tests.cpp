@@ -489,3 +489,142 @@ TEST_CASE("layered: a required row the data never reaches fails the requirements
   CHECK(r->verdict == Verdict::fail);
   CHECK(r->witness.find("muscle.target_volume never ran") != std::string::npos);
 }
+
+// The realized thickness against the law's (fat.thickness_ripple). Every fixture here is a box of
+// straight-sided ten-node cells, 160 x 80 x 15 mm, on a flat lower surface.
+TEST_CASE("layered: the thickness a field's cells realize is held to its law") {
+  const auto row_of = [](const TissueReport& report) {
+    const ValidationRow* r = find(report, "fat.thickness_ripple", "thickness field fat");
+    REQUIRE(r != nullptr);
+    return r;
+  };
+  const auto number_of = [](const ValidationRow& r, const char* key) {
+    f64 out = std::nan("");
+    const JsonValue* v = r.value.find(key);
+    if (v != nullptr) v->get_f64(out);
+    return out;
+  };
+  // The node of the box at a place, to a micrometre.
+  const auto node_at = [](const Vector<Vec3>& nodes, f32 x, f32 y, f32 z) {
+    u32 found = ~0u;
+    for (u32 i = 0; i < nodes.size(); ++i)
+      if (std::fabs(nodes[i].x - x) < 1.0e-6f && std::fabs(nodes[i].y - y) < 1.0e-6f &&
+          std::fabs(nodes[i].z - z) < 1.0e-6f)
+        found = i;
+    REQUIRE(found != ~0u);
+    return found;
+  };
+  // Moves one node by `by` in the construction and every state alike, and reseals what names the
+  // reference's bytes.
+  const auto move_node = [](TissueFile& file, u32 node, Vec3 by) {
+    for (const char* block : {"fat.nodes", "state.rest", "state.reference", "state.compressed"}) {
+      Vector<Vec3> x = fixture::read<Vec3>(file, block);
+      x[node] = x[node] + by;
+      fixture::replace(file, block, x);
+    }
+    file.definition.certificates[0].state_sha256 = sha256_hex(file.find("state.reference")->bytes);
+  };
+  const auto matches = [](const TissueReport& report, const char* declaration) {
+    ExpectationResult result;
+    compare_expectation(report, declared(declaration), result);
+    INFO(expectation_text(result));
+    CHECK(result.matched());
+  };
+  const char* k_ripple_alone = R"({
+    "format": "astra.tissue.expected-failures.v1",
+    "failures": [{"id": "fat.thickness_ripple", "subject": "thickness field fat",
+                  "severity": "error"}]
+  })";
+
+  SUBCASE("the box as built: 15 mm at every node measured") {
+    const TissueReport report = validated(make_layered_slab());
+    const ValidationRow* r = row_of(report);
+    MESSAGE("as built: " << write_json(r->value));
+    CHECK(r->severity == Severity::error);
+    CHECK(r->verdict == Verdict::pass);
+    CHECK(r->threshold.find("chordal") != std::string::npos);
+    // 64 faces of the lower surface: 17 x 9 nodes, the 48 on its rim not measured.
+    CHECK(number_of(*r, "nodes_measured") == 105.0);
+    CHECK(number_of(*r, "rim_nodes") == 48.0);
+    CHECK(number_of(*r, "nodes_where_the_surface_turns") == 0.0);
+    CHECK(number_of(*r, "nodes_outside_the_range") == 0.0);
+    CHECK(number_of(*r, "declared_min_mm") == doctest::Approx(15.0).epsilon(1e-12));
+    CHECK(number_of(*r, "declared_max_mm") == doctest::Approx(15.0).epsilon(1e-12));
+    CHECK(std::fabs(number_of(*r, "realized_min_mm") - 15.0) < 1.0e-5);
+    CHECK(std::fabs(number_of(*r, "realized_max_mm") - 15.0) < 1.0e-5);
+    CHECK(number_of(*r, "ripple_mm") < 1.0e-5);
+    // Straight-sided cells: the chords are the faces, to the float32 of a midpoint.
+    CHECK(number_of(*r, "chord_deviation_mm") < 1.0e-5);
+  }
+
+  SUBCASE("one node of the upper surface raised 0.02 mm: the ledger holds and the ripple fails") {
+    // A corner node at the middle of the upper surface, raised in the construction and every
+    // state alike. A corner node's quadratic shape function integrates to zero over each flat
+    // face, so no cell's volume moves to first order: the mass ledger still passes, and the
+    // thickness under that node is 15.02 mm where the law says 15.
+    TissueFile slab = make_layered_slab();
+    const Vector<Vec3> nodes = fixture::read<Vec3>(slab, "fat.nodes");
+    const u32 below = node_at(nodes, 0.0f, 0.0f, 0.0f);
+    move_node(slab, node_at(nodes, 0.0f, 0.0f, 0.015f), Vec3{0.0f, 0.0f, 2.0e-5f});
+    const TissueReport report = validated(slab);
+    matches(report, k_ripple_alone);
+    const ValidationRow* r = row_of(report);
+    CHECK(r->verdict == Verdict::fail);
+    CHECK(r->witness == "node " + std::to_string(below) +
+                            " at (0.00000, 0.00000, 0.00000): the realized thickness is 15.02 mm, "
+                            "0.02 mm above the law's 15 mm");
+    MESSAGE("one node raised: " << r->witness << " " << write_json(r->value));
+    CHECK(number_of(*r, "nodes_outside_the_range") == 1.0);
+    CHECK(number_of(*r, "ripple_mm") == doctest::Approx(0.02).epsilon(1e-3));
+    CHECK(find(report, "fat.mass_ledger", "thickness field fat")->verdict == Verdict::pass);
+    CHECK(find(report, "fat.thickness_positive", "thickness field fat")->verdict == Verdict::pass);
+
+    // The same body under a law that declares a modulation of 1%: 14.85 to 15.15 mm, and the
+    // 0.02 mm is inside it.
+    slab.definition.thickness_fields[0].law = "cosine-modulation-v1";
+    JsonValue coefficients = JsonValue::object();
+    coefficients.set("modulation", JsonValue(0.01));
+    coefficients.set("length_m", JsonValue(0.16));
+    coefficients.set("width_m", JsonValue(0.08));
+    slab.definition.thickness_fields[0].coefficients = coefficients;
+    const TissueReport modulated = validated(slab);
+    check_clean(modulated);
+    CHECK(number_of(*row_of(modulated), "declared_min_mm") == doctest::Approx(14.85));
+    CHECK(number_of(*row_of(modulated), "declared_max_mm") == doctest::Approx(15.15));
+  }
+
+  SUBCASE("the same node lowered: below the law, named the same way") {
+    TissueFile slab = make_layered_slab();
+    const Vector<Vec3> nodes = fixture::read<Vec3>(slab, "fat.nodes");
+    const u32 below = node_at(nodes, 0.0f, 0.0f, 0.0f);
+    move_node(slab, node_at(nodes, 0.0f, 0.0f, 0.015f), Vec3{0.0f, 0.0f, -2.0e-5f});
+    const TissueReport report = validated(slab);
+    matches(report, k_ripple_alone);
+    CHECK(row_of(report)->witness ==
+          "node " + std::to_string(below) +
+              " at (0.00000, 0.00000, 0.00000): the realized thickness is 14.98 mm, 0.02 mm "
+              "below the law's 15 mm");
+  }
+
+  SUBCASE("a lower surface that is not flat is skipped, never passed") {
+    // An edge node inside the lower surface pushed 0.02 mm out of its plane: the faces that share
+    // it curve, the chords' normals at their nodes turn, and the row says it did not measure.
+    TissueFile slab = make_layered_slab();
+    const Vector<Vec3> nodes = fixture::read<Vec3>(slab, "fat.nodes");
+    move_node(slab, node_at(nodes, 0.01f, 0.0f, 0.0f), Vec3{0.0f, 0.0f, -2.0e-5f});
+    const TissueReport report = validated(slab);
+    const ValidationRow* r = row_of(report);
+    CHECK(r->verdict == Verdict::skipped);
+    CHECK(r->note.find("the reference surface turns at") != std::string::npos);
+    CHECK(number_of(*r, "nodes_where_the_surface_turns") > 0.0);
+  }
+
+  SUBCASE("a law this build does not evaluate is skipped") {
+    TissueFile slab = make_layered_slab();
+    slab.definition.thickness_fields[0].law = "sampled-v1";
+    const TissueReport report = validated(slab);
+    const ValidationRow* r = row_of(report);
+    CHECK(r->verdict == Verdict::skipped);
+    CHECK(r->note == "law 'sampled-v1' is not one this build evaluates");
+  }
+}

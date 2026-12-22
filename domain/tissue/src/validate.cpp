@@ -2120,6 +2120,30 @@ void Validator::check_mechanics() {
       f64 weight_max = 0.0;
       f64 reaction_max = 0.0;
       f64 total_weight = 0.0;
+      // A unilateral contact's reaction has a sign: it can press its node into the tissue and it
+      // cannot pull. Which side of its target a node's tissue is on is read from the cells — toward
+      // the mean centroid of the linear cells the node is a corner of — because a target surface
+      // need not be wound to face the region. The reaction is still removed either way, so the
+      // gap's numbers are what they were; a tensile one is counted and named beside them.
+      Vector<D3> toward(n);
+      Vector<u32> incident(n, 0);
+      for (u32 t = 0; t < linear_count; ++t) {
+        const u32* v = region.tets.data() + 4 * t;
+        bool any = false;
+        for (u32 k = 0; k < 4; ++k)
+          any = any || unilateral[v[k]] != 0;
+        if (!any) continue;
+        const D3 centroid = (x[v[0]] + x[v[1]] + x[v[2]] + x[v[3]]) * 0.25;
+        for (u32 k = 0; k < 4; ++k) {
+          toward[v[k]] = toward[v[k]] + centroid;
+          ++incident[v[k]];
+        }
+      }
+      u32 contact_nodes = 0;
+      u32 tensile_nodes = 0;
+      u32 sideless_nodes = 0;
+      u32 tensile_node = query::k_none;
+      f64 tensile_max = 0.0;
       for (u32 i = 0; i < n; ++i) {
         const f64 mass = lumped_volume_density[i] - load.medium_density_kg_m3 * lumped_volume[i];
         total_weight += mass * query::length(gravity);
@@ -2141,6 +2165,26 @@ void Validator::check_mechanics() {
             g = g - q.normal * reaction;
             reaction_max = std::max(reaction_max, std::fabs(reaction));
             c = unilateral[i] == 0 ? k_sliding : k_contact;
+            if (unilateral[i] != 0) {
+              ++contact_nodes;
+              const f64 side =
+                  incident[i] == 0
+                      ? 0.0
+                      : query::dot(q.normal,
+                                   toward[i] * (1.0 / static_cast<f64>(incident[i])) - x[i]);
+              // The reaction on the node is `reaction` along the target's normal (it balances
+              // the gradient), so along the direction into the tissue it is this.
+              const f64 press = side > 0.0 ? reaction : -reaction;
+              if (side == 0.0) {
+                ++sideless_nodes;
+              } else if (press < 0.0) {
+                ++tensile_nodes;
+                if (-press > tensile_max || tensile_node == query::k_none) {
+                  tensile_max = -press;
+                  tensile_node = i;
+                }
+              }
+            }
           }
         }
         const f64 norm = query::length(g);
@@ -2192,6 +2236,24 @@ void Validator::check_mechanics() {
       terms.set("weight_max_n", number(weight_max));
       terms.set("sliding_reaction_max_n", number(reaction_max));
       e.set("terms", std::move(terms));
+      if (contact_nodes > 0) {
+        JsonValue contact = JsonValue::object();
+        contact.set("nodes", JsonValue(contact_nodes));
+        contact.set("tensile_nodes", JsonValue(tensile_nodes));
+        contact.set("tensile_max_n", number(tensile_max));
+        contact.set("tensile_witness_node",
+                    tensile_node == query::k_none ? JsonValue::null() : JsonValue(tensile_node));
+        contact.set("nodes_without_a_side", JsonValue(sideless_nodes));
+        if (tensile_node != query::k_none) {
+          char buffer[200];
+          std::snprintf(buffer, sizeof(buffer),
+                        "state %s: node %u is held on its unilateral target by a tensile "
+                        "reaction of %.4g N (%u of %u contact nodes are)",
+                        s.name.c_str(), tensile_node, tensile_max, tensile_nodes, contact_nodes);
+          contact.set("tensile_witness", JsonValue(std::string(buffer)));
+        }
+        e.set("unilateral_contact", std::move(contact));
+      }
       e.set("weight_n", number(total_weight));
       e.set("energy_bulk_j", number(energies.bulk));
       e.set("energy_edge_j", number(energies.edge));

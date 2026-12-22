@@ -571,7 +571,7 @@ or `Fat` cage kind — they are `Volume` regions with declared laws.
 | `FrameState` | a frame's (or a bone's) rigid transform at a state (`"construction"` or a state's name): a row-major rotation, orthonormal with determinant +1, and a translation, in doubles in the JSON; and the rule the certificate pins for how it travels from the frame's previous state. A frame's FrameStates in the definition's order are its load path; a frame with none at a state is where its vertices are | `frame.rigidity`, `attachment.pose_binding`, `contact.frame_trajectory`; and `frame.containment` and `frame.intersections` test the frame where its FrameState puts it |
 | `Attachment.enforcement`, `.patch_surface`, `.patch`, `.transition_band` | `Spring` (the default: version 1's meaning, unchanged) or `Essential`: exact, kind `Fixed`, to a frame or the world, no stiffness. An essential attachment holds its nodes where the target frame's transform at each state carries their construction positions (the frame binding's material map; frame-local targets are the construction's, undone by the construction's transform), and names its finite patch — faces of a material surface, a `BoundaryFaceRefs` block — and the collar node set it owns | `attachment.enforcement`, `attachment.pose_binding`, `attachment.contact_compatibility`; `attachment.reaction_balance` is not implemented |
 | `Attachment.interface`, `.gap_m` (Attachment version 3) | how an essential patch lies against its frame: `Coincident` (the default: flush, its contact against the frame excluded) or `Separated` (held `gap_m` off the frame's surface, that contact active) | `attachment.contact_compatibility` (per interface), `attachment.target_gap` |
-| `ThicknessField`, `CosineModulation` | fat as a thickness over a material surface's canonical coordinates, generating a `Volume` region's material: the region, the surface it is measured from, its normal convention (a spelling the construction pins), its law — `uniform-v1`, or `cosine-modulation-v1`, DESIGN's h = h_mean [1 + d cos(2πu/L) cos(πv/W)] — with its mean and coefficients, and the authoring side's own ledger (reference volume and mass) | `fat.thickness_positive`, `fat.field_jacobian`, `fat.mass_ledger` |
+| `ThicknessField`, `CosineModulation` | fat as a thickness over a material surface's canonical coordinates, generating a `Volume` region's material: the region, the surface it is measured from, its normal convention (a spelling the construction pins), its law — `uniform-v1`, or `cosine-modulation-v1`, DESIGN's h = h_mean [1 + d cos(2πu/L) cos(πv/W)] — with its mean and coefficients, and the authoring side's own ledger (reference volume and mass) | `fat.thickness_positive`, `fat.field_jacobian`, `fat.thickness_ripple`, `fat.mass_ledger` |
 | `DepotPartition`, `Depot` | the depots of one field, each a share of every cell of the field's region (a `PhaseFraction` block: a per-cell volume fraction, exactly that block's meaning) with its declared volume and mass; in every cell the shares sum to one — a depot partitions or redistributes the field's volume and never adds to it | `fat.depot_partition`, `fat.mass_ledger` |
 | `MaterialBoundarySurface` | an oriented surface of a ten-node region's own boundary faces (`BoundaryFaceRefs`, Gmsh's local faces, outward), evaluated as six-node triangles (`p2-six-node-v1`); shared by the membrane, the contact and the skin binding | `surface.material_boundary`, `surface.orientation`, `surface.embedding` |
 | `MaterialSkin` | a mechanical membrane on a material surface: its law and parameters (carried, pinned by the execution declaration, not evaluated), E·t and ν, an optional thickness, its **natural metric** (a `StateNodes` block of the region whose surface is the skin's rest; empty is the construction), its declared `coincident` zero offset — version 1 reads no other skin, and never assumes it — and its **material-surface binding**, sampled canonical ids (`CanonicalIds`) with one `MaterialSurfaceCoordinates` point each | `skin.material_binding`, `skin.rest_metric`, `skin.energy_transfer` |
@@ -691,7 +691,7 @@ works as "The ten-node cell" says, and on a reference body the two runtime-only 
 | `region.through_thickness` | info | the cells that span both sheets; the nodes inside the cage (off its boundary) and on neither sheet | a slab one cell thick has no through-thickness freedom, and refining it changes its response for that reason alone |
 | `region.affine_patch` | info | ten affine shears and a dilation of the whole region at its rest, under the declared energy: each shear's effective modulus against the declared one, globally and in the region's frame, the isotropic mean, the bulk | an edge network carries its mesh's fabric; the declared energy calibrates the isotropic part, so what the row shows is the mesh's |
 | `region.volumetric_strain` | info | the reference's volumetric strain \|V / V0 − 1\| against the rest **per cell, node-averaged** (each node's rest-volume-weighted mean of its cells) **and the deviation between them** (a cell against the mean of its corners), p50, p95, max, the pressure it stands for, how many of the ten worst cells touch a held node, **beside the declared load, the declared interior prior and the reference's equilibrium gap**: read with them; never a verdict, no threshold | stress at a loaded reference is physical, so a strain alone does not name its cause; a fit can also put a pre-stress an order of magnitude above its load into the interior, and a checkerboard averages away at the nodes and shows in the deviation |
-| `state.equilibrium_gap` | info, never a failure | the norm of the declared energy's exact gradient at the free nodes of the rest, the reference and every response, max and rms in newtons, **naming the solver** whose fixed point the reference is, with what it does not include and the nodes where it is complete | the static-equilibrium residual of every stored state, and the distance between the solver's fixed point and the energy's stationary point |
+| `state.equilibrium_gap` | info, never a failure | the norm of the declared energy's exact gradient at the free nodes of the rest, the reference and every response, max and rms in newtons, **naming the solver** whose fixed point the reference is, with what it does not include and the nodes where it is complete; and for the nodes a unilateral attachment holds in contact, how many of their reactions **pull**, the largest and its node | the static-equilibrium residual of every stored state, and the distance between the solver's fixed point and the energy's stationary point |
 | `region.shell_closed` | error | the sheets' refined triangles and the stitch close a consistently wound 2-manifold of positive volume | the closed smooth shell is one of the four volumes |
 | `attachments.resolve` | error | every attachment names a region, one of its node sets and a target that exists | an attachment to nothing is a region that falls |
 | `frame.closed_manifold` | error | every edge used twice in opposite directions, no triangle without area, positive volume | the winding number needs a closed, consistently wound frame |
@@ -736,6 +736,7 @@ never gate; the one *not-implemented* row is never emitted.
 | `surface.embedding` | error; evaluated, **chordal** | at every state no two chords that share no node cross, no chord without area, no two sharing an edge folded onto each other (normals' dot above −0.99) | a positive det J does not prove the surface does not pass through itself |
 | `fat.thickness_positive` | error; evaluated (skipped for an unknown law) | a `Volume` region and a surface of it; `uniform-v1`'s mean above 0; `cosine-modulation-v1`'s h_mean (1 − \|d\|) above 0 with \|d\| < 1 and L, W above 0 | thickness is a positive material-coordinate field, not softness |
 | `fat.field_jacobian` | error; evaluated | every cell of the field's region proven positive at the construction (Bernstein, depth 4) | a positive thickness proves nothing about the realized offset, which can fold |
+| `fat.thickness_ripple` | error; evaluated, **chordal** (skipped for an unknown law, and where the reference surface is not flat) | at the construction, the realized thickness at every node of the field's reference surface off its rim — from the node along the inward normal to the region's far boundary — inside the law's own range within 0.1 µm and the cells' largest chord deviation: `uniform-v1`'s h_mean; `cosine-modulation-v1`'s h_mean (1 − \|d\|) to h_mean (1 + \|d\|); the realized least, greatest and peak to peak reported | a ripple of the far surface moves volume and adds none, so the ledger holds through it, and a positive law says nothing about the cells ([below](#the-realized-thickness-and-a-contacts-sign)) |
 | `fat.depot_partition` | error; evaluated | a field no other partition names; depots named once, each a share in [0, 1] of every cell; in every cell the shares sum to one within 1e-6 | a share that leaves a cell short or over is volume lost or added |
 | `fat.mass_ledger` | error; evaluated | the region's reference volume and mass (exact cells, density × reference volume) within 1e-6 of the field's declared ledger; each partition's depots summing to them within 1e-9 and each within 1e-6 of what it declares; h_mean × the reference surface's area reported beside it, never substituted | a depot never adds volume; mass is stored density times reference volume |
 | `skin.material_binding` | error; evaluated | a material surface; its zero-offset coincidence declared; sampled ids strictly ascending, each a valid point of the surface (barycentrics in [0, 1] summing to one within 1e-6); with an observation, each id one of its vertices and the surface there within 0.1 µm of it at the region's reference | the mechanical skin is the boundary itself; the observation's identity where there is one (D3's, to float32, since a P2 evaluation is arithmetic and not a copy) |
@@ -788,6 +789,52 @@ nodes where they are, minus what it sweeps with them where the bound surface wou
 The review of the authoring side's refinement pair is why: a 121-control binding over a 457-node
 anterior surface omitted +2.1 ml at standing and −1.6 ml of the response, against a whole visible
 response of +0.75 ml. The decomposition is unchanged and stays exact either way.
+
+### The realized thickness, and a contact's sign
+
+Two of the rows this page owed (roadmap C43) are measured now, both on what a definition already
+carries.
+
+**`fat.thickness_ripple`: the thickness the cells realize, against the law that declares it.** A
+`ThicknessField` says how thick its region is over a reference surface, and until this row nothing
+measured the region against it: `fat.thickness_positive` reads the law's coefficients,
+`fat.field_jacobian` proves the cells positive, and `fat.mass_ledger` holds their volume — which a
+ripple does not change, since it moves volume from one place to another (a corner node's quadratic
+shape function integrates to zero over each flat face, so one raised corner moves no cell's volume
+to first order). The row measures, at the construction, from every node of the reference surface
+**off its rim** (a rim node's normal is one-sided and its ray would run in the side wall) along the
+**inward normal** (the surface's chords' outward normals at the node, summed and reversed: the
+field's `inward-normal-v1`) to the first chord of the region's boundary that is not the reference
+surface's own, and holds that distance to the law's own range: `uniform-v1` declares one value,
+`cosine-modulation-v1` the interval h_mean (1 ± |d|). It reads no (u, v): where on the surface the
+law's crest falls is a chart the definition does not carry, so a modulation is held to its
+amplitude and not to its phase. The tolerance is the module's 0.1 µm for float32 positions plus
+the largest distance any face of any of the region's cells can be from its chords (the Bernstein
+bound of `p2_face.h`; nanometres on a canonical reference's straight-sided cells), and the row
+reports the realized least, greatest, mean and peak to peak (`ripple_mm`) beside the declared
+range. **It is evaluated only where the reference surface is flat**: a node whose chords' normals
+are not parallel to 1e-9 (one minus their cosine) has a curved surface under it, whose normal and
+whose far face are not the chords', so the row is then **skipped, never passed** — measured in
+part is not measured — unless a node it could measure already failed. Every far chord is tried
+for every node, each with a 1e-9 margin on its barycentrics, because the ray from a node of a
+structured body leaves exactly through a node of the far surface and a ray test that is not
+watertight there would report a hole; a node whose ray meets nothing fails the row. The fixtures'
+requirements do not list the row (their bytes are what they were); a file that wants its reader
+to have it names it in `requirements.rows` like any other.
+
+**A unilateral contact's reaction has a sign.** The equilibrium gap removes the normal component of
+the gradient at a node a unilateral attachment holds within 0.1 mm of its target, as it does for a
+sliding one, and that component is the contact's reaction. A unilateral contact presses and cannot
+pull, so the gap's value now says, per state, under `unilateral_contact`: how many nodes are in
+such contact, how many of their reactions are **tensile**, the largest in newtons and its node,
+with a sentence naming it. Which side of the target the tissue is on is read from the cells —
+toward the mean centroid of the linear cells the node is a corner of — because a `Surface` target
+need not be wound to face its region; a node whose cells give no side is counted apart. **Nothing
+else moves**: the reaction is still removed, so every number the gap printed is the one it
+prints, and the row is still info and never a failure — a state is the runtime solver's fixed
+point, so a reaction's sign at the energy's stationary point is read with the gap beside it, and
+no page states a force below which a pull is noise. A state with no node in unilateral contact
+gets no `unilateral_contact` entry.
 
 ## The fixture mode
 
@@ -861,7 +908,8 @@ separated tie added `"Attachment": 3` to `records`, `Attachment.interface` and `
 record itself did not change. The cage derivation added `"Region": 4` and `"CageDerivation": 1` to
 `records` with their fields, the five `cage.*` rows (`cage.strain_energy` info-only, the rest
 evaluated), and the law family `cage_derivation` with `corner-collapse-v1`; a derived cage requires
-none of them.
+none of them. The realized-thickness row added `"fat.thickness_ripple": "evaluated"` to `rows` and
+nothing else: no record, field, block or law.
 
 **The rule.** A definition's `requirements` (the `requires` list) names what its meaning depends on:
 `records` — a record (`"ContactPair"`), one field (`"Attachment.enforcement"`), an enumeration or
@@ -952,7 +1000,7 @@ max, with the active support features in the projection) is owed (below, "Not ye
 from the construction's cells, where the densities are declared. Nodes are held (a fixed attachment,
 or a target the gap has no geometry for), sliding (the component along the target's angle-weighted
 pseudonormal at the nearest point is the reaction and is removed), in contact (a unilateral
-attachment within 0.1 mm of its target, treated as sliding; v0 does not check the reaction's sign),
+attachment within 0.1 mm of its target, treated as sliding, its reaction's sign reported: [above](#the-realized-thickness-and-a-contacts-sign)),
 or free. Membranes and cables are **not included yet**, and the row lists them and reports the gap
 separately at the nodes none of them reaches, where it is complete. The gradient is the energy's own
 to 4 × 10⁻¹¹ of its largest component against central differences.
@@ -1153,7 +1201,7 @@ containers, the worked examples of every layered record.
   attachment and frame rows.
 
 All three pass every row clean — every error, warning and info row, nothing skipped (the tied slab's
-80 rows). **Their variants**
+81 rows). **Their variants**
 (`layered_tests.cpp`) fail chosen rows on purpose, and the fixture mode matches a declaration of
 exactly those: the slab with an incident exclusion naming two faces that share no node, a depot
 share that leaves a cell over, the base raised to 0.05 mm under the fat, and a skin that does not
@@ -1197,7 +1245,7 @@ prior, and a normal mode spelled any way but the three; a rest without a solver 
 one whose identity pins nothing refused; the equilibrium gap never failed, exactly zero at a rest
 and under no gravity, and exactly a free node's weight less the air's when the reference is its
 own rest; the slab's through-thickness counts, its patch test's isotropic and bulk ratios of one,
-and a rest shrunk 3% read as 9.56% at every cell, with the load and the prior beside it; and the side
+and a rest shrunk 3% read as 9.56% at every cell, with the load and the prior beside it; the support attachment made unilateral with every state the construction: 25 nodes in contact, no reaction tensile under gravity onto the support, all 25 under gravity off it with the witness sentence and the gap's own numbers unmoved, and no entry for a sliding attachment; and the side
 wall's middle layer released and pushed out 1 mm, 24 uncovered nodes and 1.78 ml omitted, with the
 smooth rows labelled restricted, containment evaluated; a declared skin clearance floor of 20 mm
 refused on a slab 2 mm under the skin, with the clearance on the tetrahedra's boundary and from the
@@ -1232,7 +1280,7 @@ declarations, the separated tie's one declaration each; a held node moved a micr
 essential attachment, and a version-1 attachment reading as a spring; a file with none of the
 records getting none of the rows; all three round-tripping through the interchange and the
 container to the same report; a required row the data never reaches failing
-`definition.requirements`); `capabilities_tests.cpp` (the table's records, fields, blocks, rows and
+`definition.requirements`; and the realized thickness — the box's 105 nodes off the lower surface's rim at 15 mm, one upper corner node raised or lowered 0.02 mm failing `fat.thickness_ripple` alone with the node, the thickness and the excess in its witness while the ledger passes, the same body clean under a law declaring a 1% modulation, a lower surface pushed out of flat skipped, and an unknown law skipped); `capabilities_tests.cpp` (the table's records, fields, blocks, rows and
 laws, `Attachment` at version 3 with its interface enumeration; every emitted row in the table with
 its status, info-only rows at info severity; requirements met, unmet, of an unknown kind or
 unreadable; an older build refusing a new file from the container and the interchange while both
@@ -1383,17 +1431,32 @@ above, a measurement in a world of its own, and membranes and cables are describ
 not simulated; a cable's slack and recruitment are carried without a law that reads them. No GPU pass: the transfer is the CPU reference in `domain/geometry`.
 No content-build step past the cage: a `.tissue` is imported, validated and derived into a runtime
 cage, and not into a binding stream in the cluster pages. No resolution of canonical ids against a built mesh's
-identity stream. No packed binding-record section (above). No transition-continuity row (the
-dihedral turning at the band against the base's own, gated per sector on the maximum), no rim step
-per sector, no ripple row on the thickness field, and no refinement-convergence row; the first two
-need a sector definition (a chart and its angle origin) the schema does not carry yet, the last a
-second fixture. No tetrahedralizer: the
+identity stream. No packed binding-record section (above). **The validator rows still owed**
+(roadmap C43, which measured the realized thickness and a contact's sign,
+[above](#the-realized-thickness-and-a-contacts-sign)), each with what it waits for:
+**transition continuity** (the dihedral turning at the band against the base's own, gated per
+sector on the maximum) waits for a sector definition — a chart and its angle origin — in the
+schema, which is the authoring side's to agree, and for the base's own positions inside the
+observation's domain, which the definition does not carry (it holds the base only outside it).
+**The rim step per sector** waits for the same sector definition. **The cover's ripple** — the
+roof's cover thickness against the skin, the version-1 thickness that `cover.report` distributes —
+waits for a review to state its measure and its threshold: no page gives either, and a gate on
+every definition with a depth budget cannot be chosen here. **A modulated field's phase** — that
+`cosine-modulation-v1`'s crest falls where the law puts it, and not only inside its amplitude —
+waits for the reference surface's (u, v) chart in the definition. **The realized thickness over a
+curved reference surface** waits for a curved evaluation, the six-node face's own normal and a
+ray against curved far faces: `fat.thickness_ripple` skips such a field. **Refinement
+convergence** waits for the pair it compares — one body at two resolutions, with the quantity
+held between them and its tolerance declared — which is the comparator's
+([05 §5.16](../plan/05-simulation.md#516-characters-at-run-time)) and which one file does not
+carry. **A tensile unilateral reaction as a failure** waits for the gap as a displacement (below)
+or a stated force floor: until then it is counted, never gated. No tetrahedralizer: the
 tetrahedral cage kind is imported (the authoring side's Gmsh) or derived from an imported one by
 collapses, never generated. The equilibrium gap
 does not include membranes (a tension field on principal stress, Pipkin's relaxed energy) or cables
 (the schema's slack and linear recruitment ramp is not the authoring kernel's cubic recruitment), so
-it is complete only at the nodes neither reaches; a unilateral contact's reaction is removed without
-checking its sign. **Owed from the round-seven review:** the gap as a **displacement** — the static
+it is complete only at the nodes neither reaches; a unilateral contact's reaction is removed
+whatever its sign, which is reported beside it. **Owed from the round-seven review:** the gap as a **displacement** — the static
 correction a Newton step or a static solve would make, p95 and max, with the **active support
 features** (the face, edge or vertex of the support each sliding node sits on) in the projection
 rather than one pseudonormal — which needs the declared energy's Hessian, a constrained solve, and

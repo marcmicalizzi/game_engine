@@ -944,7 +944,7 @@ The character standard and the tissue program: [ADR-0032](adr/0032-characters-ar
 | C40 | Settle gap to the certified supine state | open | C37 | L | research | [runtime cage](experiments/tissue-runtime-cage-2026-09-29.md) |
 | C41 | Tissue runtime laws | open | C39 | L | design | [tissue](subsystems/tissue.md#not-yet) |
 | C42 | Tissue element-kind registry | open | C41 | M | design | [05 §5.16](plan/05-simulation.md#516-characters-at-run-time) |
-| C43 | Tissue validator rows owed | open | C27 | M | design | [tissue](subsystems/tissue.md#not-yet) |
+| C43 | Tissue validator rows owed | open (2026-12-22: two measured, the rest waiting on data — `fat.thickness_ripple` holds the thickness a field's cells realize to its law's range, and the equilibrium gap counts the unilateral reactions that pull; transition continuity and the rim step wait for a sector chart in the schema and the base inside the domain, the cover's ripple for a stated measure and threshold, a modulation's phase for the surface's chart, a curved reference surface for a curved evaluation, refinement convergence for a declared pair, and a pull as a failure for C44) | C27 | M | design | [tissue](subsystems/tissue.md#not-yet) |
 | C44 | Equilibrium gap as a displacement | open | C41 | M | design | [tissue](subsystems/tissue.md#the-declared-energy-the-patch-test-and-the-equilibrium-gap) |
 | C45 | Tissue in the deform chain | open | C13, C20, S68 | L | design | [05 §5.16](plan/05-simulation.md#516-characters-at-run-time) |
 | C46 | E30: attachment-aware tissue against jiggle bones | in progress | C35, C40 | L | research | [10 §10.5](plan/10-roadmap-risks.md#105-experiments-to-run-before-committing) |
