@@ -119,7 +119,10 @@ a derived cage's source for its rows (`cage_source`, `cage_source_sha256`).
 `domain/tissue/soft_body.h`: `SoftBodyOptions`, `SoftBodyTarget`, `TissueSoftBody`,
 `build_soft_body`, `SettleResult`, `settle_soft_body`, `settle_json` (`SoftBodyOptions` carries plan
 07 §7.10's `limits.max_strain` 0.5 and, since C50, `limits.max_velocity` 20 m/s, which the settle's
-report names as `max_velocity_m_s`; [physics](physics.md#the-velocity-limit)). The types themselves are
+report names as `max_velocity_m_s`; [physics](physics.md#the-velocity-limit)).
+`domain/tissue/shell_region.h`: `ShellPatch`, `ShellRegionOptions`, `ShellRefusalKind`,
+`shell_refusal_name`, `ShellRefusal`, `build_shell_region`, `k_shell_outer_set`, `k_shell_inner_set`,
+`k_shell_attachment`. The types themselves are
 `engine::tissue::*` in `<schemas/tissue.h>`, generated from `schemas/tissue.schema`.
 
 **Depends on.** `base`, `containers`, `math`, `hash`, `io`, `json`, `schema`, `schemas`,
@@ -546,6 +549,89 @@ above are pinned as a regression (`tissue_tests.cpp`) so that whatever closes it
 cage's vibration is the contact's: damping at 20 per second does not stop it, friction 0.2 slows it
 to 1.9 mm/s, 16 iterations do not stop it, and 4 collision sub-steps, which recompute each node's
 contact plane twice as often, do.
+
+## A shell region from a patch of surface
+
+`domain/tissue/shell_region.h` (roadmap C58) makes a region where nobody authored one:
+`build_shell_region` takes a patch of surface — positions, triangles, a unit normal a vertex, all
+the caller's — extrudes it inward by a thickness into one layer of prisms, splits each prism into
+three tetrahedra, and ties the inner face to one bone. What it returns is a `TissueFile` holding one
+`Runtime` region of four-node cells, which is the type `build_soft_body` and the validators read;
+nothing downstream knows how it was made. It is the smallest region that puts the solver under skin
+without any anatomy's volumes.
+
+| The patch | The region |
+|---|---|
+| vertex i | node i, the caller's position bit for bit, in the node set `outer`; and node n + i, at position − normal × thickness, in the node set `inner` |
+| triangle t | cells 3t, 3t + 1 and 3t + 2, positive |
+| the anchor | one attachment, `inner-face`: the set `inner`, `Fixed`, to the `Bone` named or to the `World` |
+| the material | the region's one phase |
+
+It carries no state and no load, which are the caller's to add; until it has a rest and a reference the
+validators skip the rows that compare them (`region.affine_patch`, `region.volumetric_strain`,
+`state.equilibrium_gap`) and pass the rest.
+
+**The diagonal rule.** A prism's side is a quad standing on one edge of the patch, and two prisms
+share it. If they split it along different diagonals the mesh has a crack: four triangles where two
+should be shared, which the solver reads as two faces that happen to touch. So the diagonal is
+chosen from what both prisms see and nothing else, the edge's two vertex numbers: **from the outer
+node of the lower-numbered vertex to the inner node of the higher-numbered one.** That is not yet
+enough, because three diagonals chosen side by side need not be ones three tetrahedra can fill. Of
+the eight choices on a prism two are not: the cyclic ones, where every outer corner starts one
+diagonal, so that every four corners of the prism not on one side include a diagonal that was not
+chosen, and there is no tetrahedron to begin with. Under the rule the lowest-numbered corner starts
+two diagonals and the highest-numbered none, whatever the numbers are, so neither cyclic choice can
+occur. With the corners in rising order l < m < h, outer A and inner B, the cells are
+(A_l, A_m, A_h, B_h), (A_l, A_m, B_m, B_h) and (A_l, B_l, B_m, B_h). The argument is the proof and
+the test repeats it by exhaustion over all eight choices; no publication is cited because none was
+read for it. (`src/body.cpp`'s `prism` makes the same three cells in the order its corners arrive,
+which is right for a cutter that measures a volume and never shares a side.)
+
+**A thickness has no default**, and neither do the moduli. Each would be a number standing for
+something real, and the module has no source for one; a zero is refused rather than filled in.
+
+**Refused, by name, and never repaired** (`ShellRefusal`: the kind, the element, the value and a
+sentence; nothing is built): a thickness that is not positive; a material that is not, or one the
+solver's law cannot represent (K ≤ 5μ/3); an anchor that is neither a named bone nor the world; arrays
+that do not match; a value that is not finite; a normal more than 10⁻⁴ from unit length, because its
+length scales the thickness; a triangle without area; an edge with three triangles; two triangles
+that run an edge the same way; a vertex where the patch touches itself; a vertex in no triangle; a
+patch in pieces, closed, or with a hole (a second boundary loop, so a sleeve right round a limb is
+refused too); a normal that points behind one of its triangles; and **an inverted cell**. The last is
+what a thickness past the radius of curvature makes: the inner face folds through itself, and the
+refusal names the first such cell, its triangle and its volume. "Nothing" is refused with
+"negative": a cell no larger than the rounding of its own f32 positions could make it (a third of its
+faces' area times 2⁻²² of its largest coordinate) has a sign the data cannot vouch for. The check is
+a cell at a time, so two far parts of a patch whose inner faces meet across a gap — the two sides of
+a crease — are not looked for.
+
+**Over the budget is not a refusal.** A shell has two nodes a vertex, so ADR-0029's 256 are a patch of
+128 vertices and a hero's 800 one of 400; `region.cage_size` says so of a bigger one, as it does of
+any cage, and a patch for the runtime is chosen or decimated to fit before it comes here.
+
+**It settles.** Built at 10 mm thick and tied to the world, under gravity at ADR-0029's 8 iterations and
+2 sub-steps, on K = 100 kPa, μ = 350 Pa and 950 kg/m³ (a test's numbers, standing for nothing):
+
+| Patch | Nodes, cells | Settles | The free face |
+|---|---|---|---|
+| flat, 80 mm square, gravity along it | 162, 384 | in 139 steps (2.3 s simulated) | up to 2.40 mm, 1.90 mm along gravity on average |
+| cylinder, radius 50 mm, 1.2 rad by 60 mm, gravity into the crown | 126, 288 | in 145 steps (2.4 s) | up to 0.95 mm, 0.15 mm on average |
+
+**The flat patch says what one layer gives up.** A slab of shear modulus μ held at one face and
+loaded along it moves ρg·t²/(2μ) at the other, 1.33 mm here, and this one moves 1.90. The declared
+energy is a network of edges calibrated for the mean over all directions
+([the declared energy](#the-declared-energy-the-patch-test-and-the-equilibrium-gap)), and a layer's
+only edges that stretch in that shear are its prisms' diagonals: summed over this grid's cells
+(w = 5/4 μV an edge, the squared axial strain 1/4 on a diagonal over a side along the load, 1/9 over
+a triangle's long side, 0 over one across it) they give 0.69 μ, and 1.33 / 0.69 is 1.92 mm. So a
+shell's shear stiffness depends on the patch's triangles and on how its vertices are numbered, not on
+μ alone, and a look is tuned on the patch it ships with.
+
+**What C56 does with it.** A bone is data so far: the validators accept the attachment and
+`build_soft_body` refuses it by name, since the soft body cannot follow a bone yet. C56's stage A1 is
+that anchor, its A2 ticks the body on a posed actor, and its A4 binds render vertices to the `outer`
+nodes, which are the patch's own vertices in the patch's own order so that the binding there is the
+identity. Not here: more than one layer, a graded thickness, the binding, any drawing.
 
 ## The layered model
 
@@ -1259,7 +1345,16 @@ held rigid, the box and the support its targets, the support turned to face the 
 state's gravity less the air's; settled under it with the rim where it rests, moved by its load,
 and the same bytes a second time; the block's derived cage settled on a floor it slides on,
 frictionless, the floor nodes held on it; a ten-node body, a missing state, a settle without a load
-and an attachment to a bone refused); the size table pins the two container records.
+and an attachment to a bone refused); `shell_region_tests.cpp` (a flat, a cylinder and a sphere patch
+made from formulas: every cell positive and every node where the rule puts it; every inner face
+shared by exactly two cells over sixteen renumberings of each patch, with a corner-order split as the
+control that cracks on all of them; the eight choices of three diagonals by exhaustion, six split and
+two impossible, and the rule making exactly the six; the volume against area × thickness and the two
+analytic shells, inside bounds that follow from the faceting and the f32 rounding; a thickness at and
+past the radius of curvature refused at its first cell; every other refusal by name; each region's
+container against its pinned SHA-256; the validators clean on a bone and on the world and warning past
+one solve group; the settle above, its held face still and the same bytes twice; and a bone refused by
+the soft body); the size table pins the two container records.
 `apps/engine_content`'s end-to-end `tissue_tests.cpp` drives `example`, `import`, `info`,
 `validate`, `report` and the fixture mode's `--write-expect` and `--expect`; `capabilities`, with
 the tie's field, enumeration and row; the three layered fixtures imported byte for byte and
@@ -1294,6 +1389,12 @@ second each in `msvc-debug`; the contact rows measure only the chord pairs whose
 pair's offset and activation band, found through the same bounding-volume hierarchy the
 intersection rows use. Nothing here runs per frame.
 
+`bench/tissue_bench.cpp`'s `tissue.shell_region.build` checks, extrudes, splits and seals a flat patch
+(2026-12-22, `linux-gcc-release`, four cores with every one of them taken by another build, load
+average 9.5, so upper bounds): 200 triangles, 242 nodes and 600 cells, in 0.28 ms; 2,048, 2,178 nodes,
+in 2.7 ms; 4,050, 4,232 nodes and 12,150 cells, in 6.0 ms. The last two are far past ADR-0029's 256
+nodes, and past a hero's 800: building a shell is never what limits it, the solve is.
+
 ## LOD policy and determinism stance
 
 ADR-0027 asks both of a capability. **LOD**: none yet — the definition is authoring data, and the
@@ -1307,7 +1408,8 @@ file (every traversal breaks ties by index). A derived cage is derived data unde
 build's rule: a function of its source, its options and its method alone — the same bytes on every
 thread count (it is single-threaded) and every toolchain (no C-library call decides anything;
 `cage_tests.cpp` pins the sections) — keyed by its build key. A settle is the physics module's
-deterministic world on one thread: the same bytes every run and on every configuration. Nothing
+deterministic world on one thread: the same bytes every run and on every configuration. A shell region is a function of its patch and
+its options, in the patch's own order, with its containers' hashes pinned. Nothing
 here enters the sim hash, because nothing here runs in the game's tick.
 
 ## Not yet
@@ -1388,8 +1490,8 @@ dihedral turning at the band against the base's own, gated per sector on the max
 per sector, no ripple row on the thickness field, and no refinement-convergence row; the first two
 need a sector definition (a chart and its angle origin) the schema does not carry yet, the last a
 second fixture. No tetrahedralizer: the
-tetrahedral cage kind is imported (the authoring side's Gmsh) or derived from an imported one by
-collapses, never generated. The equilibrium gap
+tetrahedral cage kind is imported (the authoring side's Gmsh), derived from an imported one by
+collapses, or extruded in one layer from a patch of surface (above); a volume is never filled. The equilibrium gap
 does not include membranes (a tension field on principal stress, Pipkin's relaxed energy) or cables
 (the schema's slack and linear recruitment ramp is not the authoring kernel's cubic recruitment), so
 it is complete only at the nodes neither reaches; a unilateral contact's reaction is removed without
