@@ -1385,6 +1385,10 @@ class SceneRenderer {
     gfx::PipelineHandle vertex_fallback_masked;
     gfx::PipelineHandle shadow_masked;
     gfx::PipelineHandle shadow_fallback_masked;
+    // R226: a traced frame's drawn-only entries by the mesh rasterizer, and the alpha-tested pairs
+    // of the same entries; made only under `renderer.trace.raster_drawn_only`.
+    gfx::PipelineHandle drawn_only;
+    gfx::PipelineHandle drawn_only_masked;
     gfx::PipelineHandle resolve;
     gfx::ComputePipeline software;
     gfx::ComputePipeline fold;  // fold_args.slang: folded arguments from GPU counts (T165)
@@ -1604,6 +1608,33 @@ class SceneRenderer {
   // Where view `v`'s count words are in `slot`'s ray block: behind every view's parameters.
   u64 tie_counts_offset(u32 v) const noexcept;
   RayTieCounts tie_totals_;
+  // **The ray path's drawn-only instances by the rasterizer** (R226; renderer.md, "Drawn-only
+  // instances by the rasterizer in a traced frame"; src/scene_renderer_drawn_only.cpp).
+  // `drawn_only_frame`: whether this frame's records leave every untraced instance out and the
+  // pass below draws them — the switch, a traced frame that is not the reference's
+  // (`rt_complete`), the cull on, and no blade a caster near the eye (`renderer.sward.caster_m`,
+  // read each frame: such a frame is traced whole, and the first one says so in the log).
+  bool drawn_only_frame(bool rt_complete) noexcept;
+  // What `record_frame` hands the pass: its graph handles and the views' run 0 draw blocks, which
+  // live until the graph has executed.
+  struct DrawnOnlyInputs {
+    const gfx::ClusterDrawParams* draws = nullptr;  // view v's run 0 block at `v * draw_stride`
+    u32 draw_stride = 0;
+    u32 views = 0;
+    gfx::RgBuffer vis, args, visible, pool, slots, fade;
+    bool deform = false;  // the frame has a deformed-vertex pool: `pool` and `slots` are read
+    bool fading = false;  // the cross-fade's tables are read by the masked variant
+    // `record_frame`'s scene reads at one access, as its other helpers are given them.
+    void (*read_scene)(void* user, gfx::PassBuilder& builder, gfx::Access access) = nullptr;
+    void* user = nullptr;
+  };
+  // One raster pass, "drawn only", after the trace: run 0 of every view through
+  // `Pipelines::drawn_only` (and `drawn_only_masked` in a scene with an alpha-tested material)
+  // into the traced visibility buffer, under the frame's "hw" zone.
+  void add_drawn_only_pass(gfx::RenderGraph& graph, const DrawnOnlyInputs& in);
+  // The module's embedded SPIR-V into the library; nothing is loaded until a pipeline names it.
+  void add_drawn_only_shader();
+  bool drawn_only_refused_logged_ = false;  // the sward's caster radius refused a frame, said once
   // The frame steps (frame_step.h; src/frame_step.cpp): called by `record_frame` before its first
   // pass and by `submit_recorded` after an accepted submission.
   bool record_frame_steps(gfx::RenderGraph& graph, gfx::BindlessSet& bindless, u32 slot,

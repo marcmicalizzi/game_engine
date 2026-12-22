@@ -1241,6 +1241,9 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
   out.ray_path = s.raster == RasterMode::RayTrace;
   out.trace_tie_scan = trace_tie_scan.get();  // R293: false is a wrong tie, for measurement
   out.trace_field_out = out.ray_path && trace_field_out.get();  // R321: measurement only
+  // R226: the drawn-only entries by the mesh rasterizer, which the device must have.
+  out.trace_raster_drawn_only =
+      out.ray_path && features.mesh_shader && trace_raster_drawn_only_tunable();
   out.trace_tie_count = trace_tie_count.get();                  // R298: a measurement, off
 
   // Ray-traced shadows want the same per-frame structures --raster rt builds, so they need the

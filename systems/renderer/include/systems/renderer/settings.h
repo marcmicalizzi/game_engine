@@ -416,6 +416,12 @@ struct ResolvedSettings {
   // The field kinds out of the ray path's primary structures (`renderer.trace.field_out`, R321;
   // frame-waits-on-the-card.md, "The walk without the sward"): a wrong picture by design.
   bool trace_field_out = false;
+  // The ray path's drawn-only instances by the rasterizer (`renderer.trace.raster_drawn_only`,
+  // R226; renderer.md, "Drawn-only instances by the rasterizer in a traced frame"): the switch, on
+  // the ray path of a device with mesh shaders. A frame still decides for itself
+  // (`SceneRenderer::drawn_only_frame`): the reference's frame and one under
+  // `renderer.sward.caster_m` are traced whole.
+  bool trace_raster_drawn_only = false;
   // R298: the second look counted (`renderer.trace.tie_count`; primary-rays-second-look.md, "Where
   // a tie can exist"): every hit, the pixels the look changed, and of them those within one
   // cluster.
@@ -696,6 +702,10 @@ bool parse_water_quality(std::string_view text, WaterQuality& out) noexcept;
 // `renderer.shadow.opaque_rays` (false), a measurement switch: the shadow rays force every caster
 // opaque, so the alpha-tested masks are not evaluated (renderer.md, "Rays near, maps far").
 bool shadow_opaque_rays_tunable() noexcept;
+// `renderer.trace.raster_drawn_only` (false; R226), declared beside its pass in
+// src/scene_renderer_drawn_only.cpp: `resolve_settings` reads it into
+// `ResolvedSettings::trace_raster_drawn_only`.
+bool trace_raster_drawn_only_tunable() noexcept;
 // `renderer.resolve.stop_after` (none), a measurement switch: the `gfx::ResolveStop` the frame of
 // that index draws its resolve to — the tunable's stage, or under `cycle` the frame index modulo
 // `gfx::k_resolve_stops` — and 0, the picture, by default (R115; renderer.md, "Where the resolve's

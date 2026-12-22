@@ -111,6 +111,7 @@ JsonValue report_json(const RunReport& report) {
   machine.set("shadows", report.shadows);
   machine.set("resolve_diagnose", report.resolve_diagnose);  // R283
   machine.set("trace_field_out", report.trace_field_out);    // R321
+  machine.set("trace_raster_drawn_only", report.trace_raster_drawn_only);  // R226
   machine.set("device", report.have_device);
   machine.set("os", os_version());
   machine.set("cpu", std::string(platform::cpu_features().brand));

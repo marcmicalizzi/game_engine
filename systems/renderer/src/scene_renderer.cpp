@@ -599,6 +599,8 @@ void SceneRenderer::Pipelines::destroy(const gfx::Device& device) noexcept {
   if (shadow.valid()) gfx::destroy_pipeline(device, shadow);
   if (shadow_fallback.valid()) gfx::destroy_pipeline(device, shadow_fallback);
   if (hardware_masked.valid()) gfx::destroy_pipeline(device, hardware_masked);
+  if (drawn_only.valid()) gfx::destroy_pipeline(device, drawn_only);  // R226's two
+  if (drawn_only_masked.valid()) gfx::destroy_pipeline(device, drawn_only_masked);
   if (vertex_masked.valid()) gfx::destroy_pipeline(device, vertex_masked);
   if (vertex_fallback_masked.valid()) gfx::destroy_pipeline(device, vertex_fallback_masked);
   if (shadow_masked.valid()) gfx::destroy_pipeline(device, shadow_masked);
@@ -1136,6 +1138,7 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
                         shaders::k_alpha_coverage_spirv_size);
   shaders_.add_embedded("opacity_micromap_bake", shaders::k_opacity_micromap_bake_spirv,
                         shaders::k_opacity_micromap_bake_spirv_size);
+  add_drawn_only_shader();  // R226's module, loaded only under its switch
   const std::string manifest = resolve_manifest_path(desc.shader_manifest);
   if (!manifest.empty()) {
     ENGINE_STARTUP_STAGE_DETAIL("shader manifest", manifest);
@@ -1916,6 +1919,8 @@ SceneRenderer::PipelineSlotRef SceneRenderer::slot_in(Pipelines& p, ScenePipelin
     case ScenePipelineSlot::shadow: out.pipeline = &p.shadow; break;
     case ScenePipelineSlot::shadow_fallback: out.pipeline = &p.shadow_fallback; break;
     case ScenePipelineSlot::hardware_masked: out.pipeline = &p.hardware_masked; break;
+    case ScenePipelineSlot::drawn_only: out.pipeline = &p.drawn_only; break;
+    case ScenePipelineSlot::drawn_only_masked: out.pipeline = &p.drawn_only_masked; break;
     case ScenePipelineSlot::shadow_masked: out.pipeline = &p.shadow_masked; break;
     case ScenePipelineSlot::vertex_fallback_masked: out.pipeline = &p.vertex_fallback_masked; break;
     case ScenePipelineSlot::vertex_masked: out.pipeline = &p.vertex_masked; break;
@@ -4041,6 +4046,9 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   const bool casters = resolved_.casters;
   // The casters in top-level records of their own (R140), where the scene laid them out.
   const bool caster_instances = casters && resolved_.caster_instances && scene.rt_caster_records();
+  // R226 (`renderer.trace.raster_drawn_only`, off): the untraced instances out of this frame's
+  // structures and drawn by the rasterizer after the trace (scene_renderer_drawn_only.cpp).
+  const bool drawn_only = ray_path && settings.cull && drawn_only_frame(frame.rt_complete);
   // The top-level records a frame builds and the threads its two record passes take: the frame's
   // instances, or with the casters' own records the scene's slots and then a caster record each.
   const u32 tlas_record_count =
@@ -5489,7 +5497,8 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     // the structures are what camera rays see — the ray path, and the reference renderer's frame
     // (`rt_complete`), whose path tracer's first ray is a camera ray. No light's ray meets them in
     // either: their top-level masks have no caster bit (`tlas_references`).
-    const bool untraced_drawn = ray_path || frame.rt_complete;
+    // R226: unless this frame's rasterizer draws them over the trace (`drawn_only`, below).
+    const bool untraced_drawn = (ray_path && !drawn_only) || frame.rt_complete;
     // **Past the capacity a traced picture keeps its drawn structures before any caster** (R143;
     // renderer.md, "What a frame past its capacity keeps"): there a dropped drawn instance is a
     // hole in the picture, and a dropped caster the far side of a shadow.
@@ -7420,6 +7429,16 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
               zones.end(cb, v);
             }
           });
+    }
+    if (drawn_only) {  // R226: the untraced entries by the rasterizer, over the trace's words
+      const DrawnOnlyInputs in{&draws[0][0], k_visible_runs, views,     rg_vis,
+                               rg_args[0],   rg_visible,     rg_pool,   rg_slots,
+                               rg_fade,      deform_on,      fading,
+                               [](void* user, gfx::PassBuilder& b, gfx::Access access) {
+                                 (*static_cast<decltype(read_scene)*>(user))(b, access, false);
+                               },
+                               &read_scene};
+      add_drawn_only_pass(graph, in);
     }
     // **The occlusion term's Hi-Z** (R118): from the frame's finished visibility buffer — traced,
     // rasterized, or both — for the next frame's cull pass, as the two-pass scheme's second build

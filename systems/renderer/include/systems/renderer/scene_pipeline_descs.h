@@ -86,6 +86,10 @@ enum class ScenePipelineSlot : u8 {
   cull_node_guard,
   hiz,
   resolve,
+  // R226: a traced frame's drawn-only entries by the mesh rasterizer, and the alpha-tested pairs
+  // of the same entries (`renderer.trace.raster_drawn_only`; cluster_mesh_drawn_only.slang).
+  drawn_only,
+  drawn_only_masked,
 };
 
 enum class ScenePipelineKind : u8 { compute, graphics, mesh };
