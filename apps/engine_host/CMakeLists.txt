@@ -59,17 +59,6 @@ if(_host_defs)
 endif()
 # A save names the engine that wrote it (`SaveManifest::saved_by`), as engine.info does.
 target_compile_definitions(engine_engine_host PRIVATE ENGINE_VERSION="${PROJECT_VERSION}")
-# `script.check` hands any client's text to Luau's compiler, which recurses over its nesting to a
-# depth of 1000 before it refuses, and MSVC's linker gives a thread one megabyte. By estimate, not
-# run: a debug build wants about 3 MB for that depth, and no more than 7, or 10 under
-# AddressSanitizer, going by Luau's own tests, which link with two megabytes and lower the depth to
-# 300 and 200 in those builds; an optimized build may do with the one. A request is answered on the
-# main thread or a connection's, and both take what the executable's header says: 16 MB, of address
-# space, since a page is committed when a thread reaches it. Linux has no such option here: its
-# threads stand on the 8 MB a process is given by default.
-if(MSVC)
-  target_link_options(engine_engine_host PRIVATE /STACK:16777216)
-endif()
 # `bench` is here for foundation/bench/machine_state.h alone: render.benchmark reports what else
 # the machine was doing, in the same shape and with the same thresholds the CPU benchmarks use,
 # rather than growing a second copy of the sampler (docs/subsystems/bench.md).

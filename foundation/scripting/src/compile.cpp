@@ -5,12 +5,40 @@
 
 #include <foundation/scripting/compile_check.h>
 
+#include <Luau/Common.h>
 #include <luacode.h>
+#include <string>
 #include <utility>
+
+// Luau's parser's own nesting limit, a plain int it reads at every level (Ast/src/Parser.cpp,
+// `Parser::incrementRecursionCounter`).
+LUAU_FASTINT(LuauRecursionLimit)
 
 namespace engine::scripting {
 
+namespace {
+
+// How that function words its refusal. Luau gives a parse error a line and a text and no code, so
+// the text is the only way to tell this refusal from another. compile_check_tests.cpp holds the
+// whole message, so a Luau that words it differently fails there.
+constexpr std::string_view k_nesting_refusal = "Exceeded allowed recursion depth";
+
+// Puts `k_max_script_nesting` in the place of Luau's 1000, once a process. Every compile comes
+// through here before it parses, and a function's static is initialized by one thread while any
+// other that arrives waits for it, so the one write comes before every read and no two threads'
+// compiles race on it. Not a namespace-scope initializer: Luau's variable has one of its own, in
+// another file, and which ran last would decide the limit.
+void limit_nesting() {
+  [[maybe_unused]] static const bool limited = [] {
+    FInt::LuauRecursionLimit.value = k_max_script_nesting;
+    return true;
+  }();
+}
+
+}  // namespace
+
 CompiledSource compile_source(std::string_view source) {
+  limit_nesting();
   lua_CompileOptions options{};
   options.optimizationLevel = 1;  // no inlining: line numbers in errors stay the source's
   options.debugLevel = 1;         // line info and function names, for errors
@@ -37,6 +65,9 @@ CompiledSource compile_source(std::string_view source) {
     if (i + 1 < text.size() && text[i] == ':' && text[i + 1] == ' ') text = text.substr(i + 2);
   }
   out.message.assign(text);
+  // Luau's words do not say what the depth allowed is.
+  if (text.starts_with(k_nesting_refusal))
+    out.message += " (a script may nest " + std::to_string(k_max_script_nesting) + " levels)";
   out.bytecode.reset();  // after the copy: `text` looks into it
   return out;
 }

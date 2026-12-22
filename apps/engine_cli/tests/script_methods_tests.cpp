@@ -3,7 +3,7 @@
 // typed API for one type, for none and for all, and an unknown name refused by name; a script that
 // compiles, one that does not as an answer rather than a failed call, one that would edit the
 // document and never end checked with the document untouched, a source past the limit refused with
-// the limit in the words, and sources nested past the compiler's depth, which the host outlives; a
+// the limit in the words, and sources nested at the depth allowed and past it; a
 // role that may write nothing calling both; and, in a build without the scripting capability,
 // neither method in the catalogue. Nothing here opens a device.
 //
@@ -258,8 +258,8 @@ TEST_CASE("host: script.check refuses a source past its limit and outlives a dee
   CHECK(code_of(past) == k_invalid_argument);
   CHECK(text_of(at(past, "error"), "message").find("1048576") != std::string::npos);
 
-  // The compiler recurses over a source's nesting to a depth of 1000. Whatever the depth and the
-  // construct, the host answers; past the compiler's depth the answer is a diagnostic.
+  // The compiler recurses over a source's nesting. Whatever the depth and the construct, the host
+  // answers; past the depth a script may have the answer is a diagnostic.
   struct Nesting {
     const char* open;
     const char* core;
@@ -288,10 +288,28 @@ TEST_CASE("host: script.check refuses a source past its limit and outlives a dee
     CHECK(text_of(at(refused, "diagnostics")[0], "message").find("recursion depth") !=
           std::string::npos);
   }
-  // A hundred parentheses are a program.
-  const JsonValue hundred = host.call("script.check", check_params(nested("(", "1", ")", 100)));
-  REQUIRE(code_of(hundred) == 0);
-  CHECK(flag_of(at(hundred, "result"), "ok"));
+  CHECK(code_of(host.call("engine.ping", "{}")) == 0);
+}
+
+TEST_CASE("host: script.check takes 256 levels of nesting and answers the 257th with the limit") {
+  Host host;
+  // scripting::k_max_script_nesting, spelled out: it is what a client meets. The statement is a
+  // level and its expression another, so 254 parentheses are 256; they stand on line 2.
+  const std::string first_line = "local a = 1\n";
+  const JsonValue deepest =
+      host.call("script.check", check_params(first_line + nested("(", "a", ")", 254)));
+  REQUIRE(code_of(deepest) == 0);
+  CHECK(flag_of(at(deepest, "result"), "ok"));
+
+  const JsonValue past =
+      host.call("script.check", check_params(first_line + nested("(", "a", ")", 255)));
+  REQUIRE(code_of(past) == 0);
+  const JsonValue& refused = at(past, "result");
+  CHECK_FALSE(flag_of(refused, "ok"));
+  REQUIRE(at(refused, "diagnostics").size() == 1u);
+  const JsonValue& diagnostic = at(refused, "diagnostics")[0];
+  CHECK(number_of(diagnostic, "line") == 2u);
+  CHECK(text_of(diagnostic, "message").find("a script may nest 256 levels") != std::string::npos);
   CHECK(code_of(host.call("engine.ping", "{}")) == 0);
 }
 
