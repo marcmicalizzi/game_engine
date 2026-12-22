@@ -538,8 +538,9 @@ TEST_CASE("material resolve: a bump lights the flank its normal map's convention
 // leaning the normal along both T and B, drawn four ways: rigid; deformed at rest (the pool holding
 // the rest positions and normals); bent, the pool turned 90 degrees about z so the surface faces +x
 // and its rest tangent +x lies along its normal; twisted, turned 90 degrees about y, its own
-// normal, so the rest tangent stays +x while the surface's du runs along -z. The camera and the sun turn with the bend and the twist. Every pixel is held to the reference built
-// from the deformed corners, and the rest and the twist are the rigid picture.
+// normal, so the rest tangent stays +x while the surface's du runs along -z. The camera
+// and the sun turn with the bend and the twist. Every pixel is held to the reference built from the
+// deformed corners, and the rest and the twist are the rigid picture.
 TEST_CASE("material resolve: a deformed instance's tangent frame follows its deformed surface") {
   Rig rig;
   if (!rig.open()) return;
