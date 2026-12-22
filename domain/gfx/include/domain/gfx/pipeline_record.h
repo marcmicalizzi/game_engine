@@ -131,8 +131,8 @@ class PipelineRecord {
  public:
   // False when it took the place of one that was there.
   bool add(const RecordedPipeline& request);
-  // Every line of `text`, refused ones counted and passed over. A full process's mark is counted and
-  // not kept: whoever writes the set out again says it was cut from `report`.
+  // Every line of `text`, refused ones counted and passed over. A full process's mark is counted
+  // in `report` and not kept: whoever writes the set out again says from there that it was cut.
   void read_text(std::string_view text, PipelineRecordRead& report);
   // One file, or every `*.jsonl` of a directory in the order of their names. False when `path` or a
   // file in it could not be read; what was read stays.

@@ -288,8 +288,9 @@ TEST_CASE("pipeline record: every input of the key comes through the line on its
     granted.*capacity += 4;
     comes_through(file, keys, "a capacity of the table", full_compute, unchanged, granted);
   }
+  const gfx::BindlessConfig table = granted_table();
   for (const u32 facts : {0u, gfx::detail::k_key_micromaps, gfx::detail::k_key_statistics})
-    comes_through(file, keys, "the device's facts", full_compute, unchanged, granted_table(), facts);
+    comes_through(file, keys, "the device's facts", full_compute, unchanged, table, facts);
 
   const auto graphics = [&](const char* what, auto change) {
     comes_through(file, keys, what, full_graphics, change);
@@ -790,8 +791,8 @@ TEST_CASE("pipeline record: a pipeline made from its line is the compile that wa
   CHECK(gfx::pipeline_creation_count(device) == 3);
 }
 
-// Needs a Vulkan device, any tier. The night a record is kept for: every shader's bytes have changed
-// since the lines were written, and their names have not. A salted device stands in for the next
+// Needs a Vulkan device, any tier. The night a record is kept for: every shader's bytes changed
+// since the lines were written, and their names did not. A salted device stands in for the next
 // build, since its modules are other bytes and the same programs. Fails when a line is held to the
 // bytes it was recorded with, or when what it makes is not the compile the next build asks for.
 TEST_CASE("pipeline record: a line older than its shader makes the changed shader's pipeline") {
