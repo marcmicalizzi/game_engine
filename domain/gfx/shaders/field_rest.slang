@@ -72,8 +72,8 @@ float field_fade(FloraFieldFrame field, float d) {
 }
 
 // gfx::field_rests, operation for operation: a field instance every one of whose roots is at least
-// the rest distance from the eye. `precise`, as `relative_axis` is: the allocator and the records'
-// passes each compile this, and must answer alike for the words they share.
+// the rest distance from the eye. Exact, as `relative_axis` is (exact.slang; R237): the allocator
+// and the records' passes each compile this, and must answer alike for the words they share.
 bool field_rests(InstanceDesc instance, float3 from_eye, FloraFieldFrame field) {
   if (!(field.rest.x > 0.0)) return false;
   if (instance.deform - field.field_first >= field.field_count) return false;
@@ -82,29 +82,30 @@ bool field_rests(InstanceDesc instance, float3 from_eye, FloraFieldFrame field) 
   if (handoff_thinned(instance)) return false;  // G272: its rest pose is every part
   float bound = field.rest.x;
   if (role == k_instance_handoff_far) bound = max(bound, handoff_to(instance));
-  precise const float reach = field.rest.z * instance.scale_max;
-  precise const float least = bound + reach;
-  precise const float far2 = least * least;
-  precise const float d2 =
-      from_eye.x * from_eye.x + from_eye.y * from_eye.y + from_eye.z * from_eye.z;
+  const float reach = exact_mul(field.rest.z, instance.scale_max);
+  const float least = exact_add(bound, reach);
+  const float far2 = exact_mul(least, least);
+  const float d2 = exact_add(
+      exact_add(exact_mul(from_eye.x, from_eye.x), exact_mul(from_eye.y, from_eye.y)),
+      exact_mul(from_eye.z, from_eye.z));
   if (!(d2 >= far2)) return false;
   if (field.rest.w > 0.0) {
-    precise const float dx = from_eye.x - field.walker.x;
-    precise const float dz = from_eye.z - field.walker.z;
-    precise const float near = field.rest.w + reach;
-    precise const float w2 = dx * dx + dz * dz;
-    precise const float near2 = near * near;
+    const float dx = exact_sub(from_eye.x, field.walker.x);
+    const float dz = exact_sub(from_eye.z, field.walker.z);
+    const float near = exact_add(field.rest.w, reach);
+    const float w2 = exact_add(exact_mul(dx, dx), exact_mul(dz, dz));
+    const float near2 = exact_mul(near, near);
     if (w2 < near2) return false;
   }
 #ifdef FIELD_TRAIL
   // Nor one whose roots the trail's window may reach (W222), widened by a cell and the reach.
   if (trail_present(field)) {
-    precise const float widen = reach + field.trail_cell_m;
-    precise const float span = float(field.trail_side) * field.trail_cell_m;
-    precise const float x0 = field.trail_corner.x - widen;
-    precise const float z0 = field.trail_corner.y - widen;
-    precise const float x1 = field.trail_corner.x + span + widen;
-    precise const float z1 = field.trail_corner.y + span + widen;
+    const float widen = exact_add(reach, field.trail_cell_m);
+    const float span = exact_mul(float(field.trail_side), field.trail_cell_m);
+    const float x0 = exact_sub(field.trail_corner.x, widen);
+    const float z0 = exact_sub(field.trail_corner.y, widen);
+    const float x1 = exact_add(exact_add(field.trail_corner.x, span), widen);
+    const float z1 = exact_add(exact_add(field.trail_corner.y, span), widen);
     if (from_eye.x > x0 && from_eye.x < x1 && from_eye.z > z0 && from_eye.z < z1) return false;
   }
 #endif
@@ -195,7 +196,7 @@ bool field_part_kept(InstanceDesc instance, float3 from_eye, uint tick, float4 b
 // `field_part_kept` above, which this leaves untouched, so its bits are the base's.
 //
 // The bound, with e = 2^-24 (the unit roundoff) and nothing assumed of either compile but that each
-// float operation is correctly rounded or fused (`instance_from_eye` is `precise`, so `from_eye` is
+// float operation is correctly rounded or fused (`instance_from_eye` is exact, so `from_eye` is
 // the same bits on both sides; `order`, `h` and the age are exact integer work):
 //  - `root_at`: a component is a dot of three products plus `from_eye`'s, four operations, so any
 //    two orders or fusions of it differ by at most 2 * 4e * S_i, S_i the sum of the terms' sizes;

@@ -15,6 +15,9 @@
 // There is no division, square root or dot here: Vulkan does not round the first two correctly, so
 // the decoration would not make them agree, and a dot is written out as products and sums.
 //
+// SOURCE-OWED: Slang's interop page shows a block's own `%name` and its tests an OpDecorate in a
+// block, on a parameter; none shows the two together.
+//
 // Held by tests/exact_arithmetic_tests.cpp, which reads the compiled modules.
 
 #ifndef ENGINE_EXACT_SLANG
