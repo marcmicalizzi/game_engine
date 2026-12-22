@@ -75,7 +75,9 @@ inline constexpr u32 k_walk_version = 4;
 // frame"): a reader that does not know `hold_s` and `holds` passes over both, steps on the ticks
 // the recording held, and ends somewhere else without saying so. So a block with a `hold_s` above 0
 // is written under this number, which every reader of `k_walk_version` alone refuses, and a block
-// without one stays the bytes it always was. Never equal to a `k_walk_version`, past or to come.
+// without one stays the bytes it always was. Never equal to a `k_walk_version`, past or to come,
+// and always above the one it stands beside: a change that moves that one changes a held walk too,
+// so it takes a new number for each, and the case in walk_tests.cpp fails where it took one.
 // **0 until its number is dealt** ("W200_VERSION_OWED" in walk_tests.cpp fails until then); 0 is
 // refused by every reader already out.
 inline constexpr u32 k_walk_version_held = 0;
