@@ -171,7 +171,7 @@ bool sun_pass_pixel(ResolveParams* params, uint2 p) {
                                        params->width, params->height, from_eye);
   const float3 sun = params->sun.xyz;
   const bool foliage = material_is_foliage(material);
-  // 512: k_material_terrain_layers, whose name only the terrain variant includes.
+  // 512: k_material_terrain_layers (material.slang).
   const bool perturbs = foliage || material.normal_texture != k_no_texture ||
                         (material.flags & (512u | k_material_ground_detail)) != 0u;
   if (!perturbs) {

@@ -60,9 +60,10 @@ struct WaterParams {
 // The flags word's classes (gfx::k_material_common_flags and its neighbours, visibility_resolve.h;
 // R141): no water bit may be a bit a reader that never asks the class tests (the alpha mask's, 32,
 // was the volume tier's until 2026-11-09). The water bits are defined below this point (Slang's
-// constants are order-free); the terrain root's (512), the stochastic one (131072) and the terrain
-// class's are written by value, since their names exist only in the modules built with
-// MATERIAL_TERRAIN or MATERIAL_STOCHASTIC. The check runs wherever a water material is unpacked.
+// constants are order-free); the terrain root's (512, `k_material_terrain_layers`), the stochastic
+// one (131072) and the terrain class's are written by value, the last two since their names exist
+// only in the modules built with MATERIAL_STOCHASTIC or MATERIAL_TERRAIN. The check runs wherever a
+// water material is unpacked.
 static const uint k_material_common_flags_mirror =
     k_material_mipped | k_material_normal_rg | k_material_uv_transform | k_material_ground_detail |
     k_material_water | k_material_masked | 512u | k_material_normal_variance | 131072u;
@@ -674,9 +675,9 @@ static const float k_water_foam_albedo = 0.55;
 // The wave amplitude at which the foam line is whole: the pond's default 2 cm.
 static const float k_water_foam_full_amplitude = 0.02;
 // Lekner and Dorf's darkening is wet_ground.slang's (S99), which the ground's material applies.
-// The materials the wet band darkens: a terrain's (k_material_ground_detail, and terrain_material.
-// slang's k_material_terrain_layers and k_material_terrain_map). 1024 is also a water material's
-// k_material_water_relief (W172): this mask means a terrain's bits only after the class is asked,
+// The materials the wet band darkens: a terrain's (k_material_ground_detail,
+// k_material_terrain_layers and terrain_material.slang's k_material_terrain_map). 1024 is also a
+// water material's k_material_water_relief (W172): this mask means a terrain's bits only after the class is asked,
 // and every caller asks k_material_water first.
 static const uint k_water_wet_materials = 8u | 512u | 1024u;
 

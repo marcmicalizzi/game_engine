@@ -43,6 +43,9 @@ static const uint k_material_ground_detail = 8u;
 // The material is a water surface, shaded by the resolve's water branch (water.slang) from the
 // numbers gfx::set_water_material packed into slots an untextured material never reads.
 static const uint k_material_water = 16u;
+// A terrain's root (gfx::k_material_terrain_layers): the ground whose layers terrain_material.slang
+// reads. Named here and not there, since a module without the terrain asks a material's kind too.
+static const uint k_material_terrain_layers = 512u;
 static const uint k_material_normal_variance = 8192u;
 // **Foliage optics** (gfx::set_foliage_optics, R164; brdf.slang, "foliage"): the flags word's top
 // byte, bits 24..27 the diffuse transmittance over the reflectance in fifteenths, bits 28..31 the
@@ -50,15 +53,16 @@ static const uint k_material_normal_variance = 8192u;
 // material without it is shaded as it always was.
 static const uint k_material_foliage_shift = 24u;
 // **How the leaves a material stands for lean** (gfx::set_leaf_lean, G316): `k_canopy_lean`'s row
-// (canopy.slang) in four bits, lowest first, gfx::k_material_leaf_bit0 to 3: bits another class may
-// use for its own, so asked only of a material that is neither water nor a terrain's, which a pixel
-// of a field-kind instance is. Zero declares nothing. Owed as the header's are: the name is defined
-// nowhere, so no module compiles until the four are written.
-static const uint k_material_leaf_bit0 = G316_FLAG_BITS_OWED;
-static const uint k_material_leaf_bit1 = G316_FLAG_BITS_OWED;
-static const uint k_material_leaf_bit2 = G316_FLAG_BITS_OWED;
-static const uint k_material_leaf_bit3 = G316_FLAG_BITS_OWED;
+// (canopy.slang) in four bits, lowest first, gfx::k_material_leaf_bit0 to 3. The bits mean this by
+// the material's kind: a terrain layer's snow, sand, beach and formation are the same four, and
+// live water's is the last. So the kind is asked first, as gfx::leaf_lean asks it: a water material
+// and a terrain's root answer 0, the row of a material that declares nothing.
+static const uint k_material_leaf_bit0 = 14u;
+static const uint k_material_leaf_bit1 = 15u;
+static const uint k_material_leaf_bit2 = 16u;
+static const uint k_material_leaf_bit3 = 18u;
 uint leaf_lean_step(uint flags) {
+  if ((flags & (k_material_water | k_material_terrain_layers)) != 0u) return 0u;
   return ((flags >> k_material_leaf_bit0) & 1u) | (((flags >> k_material_leaf_bit1) & 1u) << 1u) |
          (((flags >> k_material_leaf_bit2) & 1u) << 2u) |
          (((flags >> k_material_leaf_bit3) & 1u) << 3u);

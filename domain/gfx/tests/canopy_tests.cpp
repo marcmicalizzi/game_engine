@@ -127,6 +127,26 @@ TEST_CASE("gfx: a kind's lean keeps its step through the container's word and th
     gfx::set_leaf_lean(other, 9u);
     CHECK(other.flags == marker);
   }
+  // The load's order: the lean first, the kind's marker after it (GpuScene's upload). No record
+  // ends as a leaf's and a water's, a root's or a layer's at once, whatever lean its source had.
+  for (u32 code = 1; code <= geometry::k_leaf_leans; ++code) {
+    CAPTURE(code);
+    gfx::ResolveMaterial water{};
+    gfx::set_leaf_lean(water, code);
+    CHECK(gfx::leaf_lean(water) == code);  // a leaf's until the marker
+    gfx::set_water_material(water, gfx::WaterShading{});
+    CHECK(water.flags == gfx::k_material_water);
+    water.flags |= gfx::k_material_water_live;  // the water's own meaning of one of the four
+    CHECK(gfx::leaf_lean(water) == 0u);
+    gfx::ResolveMaterial root{};
+    gfx::set_leaf_lean(root, code);
+    gfx::set_terrain_root(root, 7u);
+    CHECK(gfx::leaf_lean(root) == 0u);
+    gfx::ResolveMaterial layer{};
+    gfx::set_leaf_lean(layer, code);
+    gfx::set_terrain_layer(layer, gfx::TerrainLayerFields{});
+    CHECK((layer.flags & gfx::k_material_terrain_flags) == 0u);
+  }
 }
 
 TEST_CASE("gfx: canopy_gap is the mirror in f32") {

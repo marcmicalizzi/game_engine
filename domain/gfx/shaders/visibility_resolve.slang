@@ -978,7 +978,7 @@ float sward_contact(ResolveParams* params, InstanceDesc instance, uint material_
   if (!(params->sward_contact_m > 0.0)) return 1.0;
   const uint field = k_instance_untraced | k_instance_shadow_rest;
   const bool field_receiver = (instance.flags & field) == field;
-  // 512: k_material_terrain_layers, whose name only the terrain variant includes.
+  // 512: k_material_terrain_layers (material.slang).
   if (!field_receiver && (material_flags & 512u) == 0) return 1.0;
   const float3 at = position - params->camera.xyz;
   if (dot(at, at) > params->sward_contact_reach_m * params->sward_contact_reach_m) return 1.0;
@@ -2701,7 +2701,7 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   // R97's measurement channel: sunlight specular alone before aerial scattering or display
   // encoding. Green identifies native ground, including shadowed ground with zero red.
   if (params->mode == 11 || params->mode == 12) {
-    // 512: k_material_terrain_layers, whose name only the terrain variant includes.
+    // 512: k_material_terrain_layers (material.slang).
     if ((material.flags & 512u) == 0) return float4(0, 0, 0, 1);
     BrdfSurface specular = surface;
     specular.albedo = float3(0);

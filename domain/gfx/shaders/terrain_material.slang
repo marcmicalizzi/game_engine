@@ -18,7 +18,7 @@
 // (`k_material_terrain_stochastic`). Without MATERIAL_STOCHASTIC the plain names are the same
 // functions (material.slang), so those modules do not move.
 
-static const uint k_material_terrain_layers = 512u;
+// The root's own bit, `k_material_terrain_layers`, is material.slang's.
 static const uint k_material_terrain_map = 1024u;
 static const uint k_material_terrain_height = 2048u;
 static const uint k_material_terrain_stochastic = 4096u;

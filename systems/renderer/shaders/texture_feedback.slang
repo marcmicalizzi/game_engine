@@ -69,8 +69,8 @@ struct TextureFeedbackPush {
 // code = (lambda + 32) * 256, clamped to [0, 64 * 256). 0xffffffff is "never sampled".
 static const float k_feedback_offset = 32.0;
 static const float k_feedback_steps = 256.0;
-// gfx::k_material_terrain_layers (terrain_material.slang, which only the ground's variants include):
-// the layered ground samples its layers' textures at their own scales, not the material's slots.
+// gfx::k_material_terrain_layers (material.slang has it by that name): the layered ground samples
+// its layers' textures at their own scales, not the material's slots.
 static const uint k_feedback_terrain_layers = 512u;
 
 // The resident image's lambda at a slot (its own level 0, which is the chain's resident top).

@@ -65,7 +65,7 @@ float surface_reflect_weight(float roughness) {
 // (each has its own reflection or none), not foliage (its branch is its own) — with
 // `k_material_may_reflect`, which the upload sets where the roughness factor times the least its
 // map can give is under the end (gfx::set_may_reflect). (512 is `k_material_terrain_layers`,
-// which only the terrain modules declare; 0xFF000000 the foliage byte.)
+// material.slang; 0xFF000000 the foliage byte.)
 static const uint k_material_may_reflect = 1u << 19;  // gfx::k_material_may_reflect
 bool surface_reflect_material(ResolveMaterial material) {
   return (material.flags & (k_material_water | 512u | 0xFF000000u)) == 0u &&

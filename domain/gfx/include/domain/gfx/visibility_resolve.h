@@ -507,7 +507,10 @@ inline void set_terrain_layer(ResolveMaterial& layer, const TerrainLayerFields& 
   layer.uv_scale = f.pitch_mm;
   layer.uv_transform = Vec4{f.mean_colour.x, f.mean_colour.y, f.mean_colour.z, f.mean_roughness};
   layer.uv_offset = Vec4{f.weight, f.porosity, f.rotation, f.mean_height};
-  layer.flags &= ~(k_material_terrain_snow | k_material_terrain_sand | k_material_terrain_beach);
+  // The formation's bit with the response's three: the load sets it after this call, and a source
+  // that declares a leaf's lean (`set_leaf_lean`) would otherwise leave its own meaning there.
+  layer.flags &= ~(k_material_terrain_snow | k_material_terrain_sand | k_material_terrain_beach |
+                   k_material_terrain_formation);
   switch (f.response) {
     case TerrainResponse::Default: break;
     case TerrainResponse::WindSand:
@@ -1090,9 +1093,9 @@ inline void set_water_shore(ResolveMaterial& water, ResolveMaterial& entry, f32 
 //            (projected, in the world's space; R236), on a material with no class marker: not
 //            water, no terrain root, no foliage byte
 //            (`material_surface_class`)
-//   leaf     `k_material_leaf_bit0` to `bit3`, below (how a kind's leaves lean, one code of four
-//            bits; G316), on a material that is not water and no terrain root, beside the foliage
-//            byte or without it: another class's bits, and never a surface one's
+//   leaf     14-16, 18 (how a kind's leaves lean, one code of four bits; G316), on a material that
+//            is not water and no terrain root, beside the foliage byte or without it: a terrain
+//            layer's bits and live water's, and never a surface one's (`leaf_lean` asks the kind)
 //   free     none outside a class
 //
 // A new bit takes a free one and joins exactly one of the masks below; the static_asserts refuse a
@@ -1150,19 +1153,24 @@ static_assert((k_material_surface_flags & k_material_common_flags) == 0,
 // kind's leaves lean (G316)"): the row of canopy.h's `k_canopy_lean`. Read by the resolve for a
 // pixel of a field-kind instance, whose material is neither water nor a terrain's, and only in a
 // pipeline made with `k_spec_sward_leaf_lean`. Zero declares nothing. The code's bits, lowest
-// first; material.slang's `leaf_lean_step` reads the same four by the same names. Owed: the name
-// they are set to is defined nowhere, here or there, so nothing compiles until the four bits this
-// row is given are written in both places.
-inline constexpr u32 k_material_leaf_bit0 = G316_FLAG_BITS_OWED;
-inline constexpr u32 k_material_leaf_bit1 = G316_FLAG_BITS_OWED;
-inline constexpr u32 k_material_leaf_bit2 = G316_FLAG_BITS_OWED;
-inline constexpr u32 k_material_leaf_bit3 = G316_FLAG_BITS_OWED;
+// first; material.slang's `leaf_lean_step` reads the same four by the same names, so a change of
+// one is made in both. **By kind**: a terrain layer's snow, sand, beach and formation are the same
+// bits, and live water's is the last, so both readers ask the kind before the code.
+inline constexpr u32 k_material_leaf_bit0 = 14u;
+inline constexpr u32 k_material_leaf_bit1 = 15u;
+inline constexpr u32 k_material_leaf_bit2 = 16u;
+inline constexpr u32 k_material_leaf_bit3 = 18u;
 inline constexpr u32 k_material_leaf_flags =
     (1u << k_material_leaf_bit0) | (1u << k_material_leaf_bit1) | (1u << k_material_leaf_bit2) |
     (1u << k_material_leaf_bit3);
 static_assert(std::popcount(k_material_leaf_flags) == 4, "a leaf's lean is a code of four bits");
 static_assert((k_material_leaf_flags & (k_material_common_flags | k_material_surface_flags)) == 0,
               "a leaf flag is a common or a surface flag's bit, which the same material may carry");
+static_assert((k_material_leaf_flags &
+               ~(k_material_terrain_snow | k_material_terrain_sand | k_material_terrain_beach |
+                 k_material_terrain_formation)) == 0,
+              "a leaf's bit that set_terrain_layer does not clear: a terrain layer filled from a "
+              "source that declares a lean would keep it as the terrain's own");
 // Refuses a material marked water's or a terrain root's. The one caller, the load's
 // `fill_material`, runs before either marker is written, so the refusal guards nothing there: it is
 // for a caller that writes a finished record. No recipe but a sward's declares a lean.
@@ -1174,7 +1182,9 @@ inline void set_leaf_lean(ResolveMaterial& material, u32 code) noexcept {
                    (((code >> 2u) & 1u) << k_material_leaf_bit2) |
                    (((code >> 3u) & 1u) << k_material_leaf_bit3);
 }
+// The code, and 0, nothing declared, for a water material or a terrain root, whatever its bits.
 inline u32 leaf_lean(const ResolveMaterial& material) noexcept {
+  if ((material.flags & (k_material_water | k_material_terrain_layers)) != 0u) return 0u;
   return ((material.flags >> k_material_leaf_bit0) & 1u) |
          (((material.flags >> k_material_leaf_bit1) & 1u) << 1u) |
          (((material.flags >> k_material_leaf_bit2) & 1u) << 2u) |
