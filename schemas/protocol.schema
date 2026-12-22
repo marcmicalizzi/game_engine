@@ -2065,8 +2065,8 @@ struct HeadlessBodies @version(1) {
   refusals: HeadlessRefusedBody[]
 }
 
-/// Version S144_VERSION_OWED: `bodies` (roadmap S144).
-struct RunHeadlessResult @version(S144_VERSION_OWED) @additive(S144_VERSION_OWED) {
+/// Version 4: `bodies` (roadmap S144).
+struct RunHeadlessResult @version(4) @additive(4) {
   /// Ticks this call ran, and the game time they advanced.
   ticks: u64 = 0
   game_seconds: f64 = 0
@@ -2104,7 +2104,7 @@ struct RunHeadlessResult @version(S144_VERSION_OWED) @additive(S144_VERSION_OWED
   streamed: HeadlessWorldResult? @since(3)
   /// The world's rigid bodies; null until a record with a body has been materialized, and in a
   /// build without the bodies capability.
-  bodies: HeadlessBodies? @since(S144_VERSION_OWED)
+  bodies: HeadlessBodies? @since(4)
 }
 
 // ---- session.save_game, session.load_game, session.state_hash ------------------------------------
