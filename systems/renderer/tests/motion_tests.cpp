@@ -14,6 +14,7 @@
 // (`gfx::flora_bend` over the poses `flora_pose_instances` gives, `anim::skin_positions`), over
 // three frames with two in flight, so "last frame's inputs" is read from the other frame slot's
 // part poses and bone matrices both ways round.
+#include "../src/kept_imports.h"
 #include "../src/motion_pass.h"
 #include "test_device.h"
 
@@ -955,8 +956,8 @@ TEST_CASE("frame places: a failed recording is written again where it was and la
 // ---- R421: a buffer the frame before read is imported naming that read -------------------------
 //
 // No device: a graph of imports compiles without one (gfx's "a declared write names the read in
-// its barriers" is the form). `import_kept` (motion_pass.h) is the import `record_frame` makes of
-// the visibility buffer, the motion buffer and its depths with the inputs on: the frame before
+// its barriers" is the form). `import_kept` (kept_imports.h) is the import `record_frame` makes of
+// the visibility buffer, the motion buffer and its depths. With the inputs on the frame before
 // read them as last frame's at the compute stage, and the frame before that one's resolve read the
 // visibility buffer at the fragment stage. The graph puts no barrier before a first write behind
 // an import that names no last use, so the first write of each (the "reset" pass's fill in a
@@ -969,10 +970,10 @@ TEST_CASE("motion: the first write of a buffer the frame before read waits for t
   gfx::BufferResource fake{};
   fake.size = 256;
   gfx::RenderGraph graph(device);
-  const gfx::RgBuffer filled = import_kept(graph, "visibility of a rasterized frame", fake, true);
-  const gfx::RgBuffer traced = import_kept(graph, "visibility of a traced frame", fake, true);
-  const gfx::RgBuffer motion = import_kept(graph, "motion", fake, true);
-  const gfx::RgBuffer plain = import_kept(graph, "visibility without the inputs", fake, false);
+  const gfx::RgBuffer filled = import_kept(graph, "visibility of a rasterized frame", fake);
+  const gfx::RgBuffer traced = import_kept(graph, "visibility of a traced frame", fake);
+  const gfx::RgBuffer motion = import_kept(graph, "motion", fake);
+  const gfx::RgBuffer plain = graph.import_buffer("a buffer naming nothing", fake);
   auto add = [&](const char* name, gfx::PassKind kind, auto&& setup) {
     graph.add_pass(name, kind, setup, [](gfx::CommandList, gfx::RenderGraph&) {});
   };
@@ -1008,6 +1009,83 @@ TEST_CASE("motion: the first write of a buffer the frame before read waits for t
   CHECK(has(graph.pass_barrier(2, 1).src_access, MemoryAccess::MemoryRead));
   CHECK(graph.pass_barrier(2, 1).dst_stage == PipelineStage::ComputeShader);
   CHECK(graph.stats().buffer_barriers == 4);
+  graph.reset();
+}
+
+// ---- R424: the default path's three, the occlusion flags, the Hi-Z and the visibility buffer ----
+//
+// No device. A rasterized frame without the traced chain: "reset" fills the visibility buffer the
+// frame before's resolve read and the flags buffer its cull read, and the first cull reads the
+// flags its cull wrote and the Hi-Z its last build wrote. Nothing earlier in the frame has a
+// history, so the barriers in front of those uses are the imports' own. Import the three naming
+// nothing again and "reset" has none and "cull" only the one behind the fill of the flags.
+TEST_CASE("renderer: a rasterized frame's first fills and first cull wait for the frame before") {
+  using gfx::MemoryAccess;
+  using gfx::PipelineStage;
+  gfx::Device device;  // never opened: compile() touches no device for imported resources
+  gfx::BufferResource fake{};
+  fake.size = 256;
+  const PipelineStage both = PipelineStage::ComputeShader | PipelineStage::FragmentShader;
+  auto has = [](MemoryAccess mask, MemoryAccess bits) { return (mask & bits) == bits; };
+  // The two flags buffers swap a frame, so each is the filled one in turn.
+  for (u32 cur = 0; cur < 2; ++cur) {
+    CAPTURE(cur);
+    gfx::RenderGraph graph(device);
+    const gfx::RgBuffer flags[2] = {import_flags(graph, "flags0", fake, cur == 0),
+                                    import_flags(graph, "flags1", fake, cur == 1)};
+    const gfx::RgBuffer vis = import_kept(graph, "visibility", fake);
+    const gfx::RgBuffer hiz = import_hiz(graph, fake, true);
+    auto add = [&](const char* name, gfx::PassKind kind, auto&& setup) {
+      graph.add_pass(name, kind, setup, [](gfx::CommandList, gfx::RenderGraph&) {});
+    };
+    add("reset", gfx::PassKind::Transfer, [&](gfx::PassBuilder& b) {
+      b.write(vis, gfx::Access::TransferWrite);
+      b.write(flags[cur], gfx::Access::TransferWrite);
+    });
+    add("cull", gfx::PassKind::Compute, [&](gfx::PassBuilder& b) {
+      b.read(hiz, gfx::Access::ComputeRead);
+      b.read(flags[1 - cur], gfx::Access::ComputeRead);
+      b.write(flags[cur], gfx::Access::ComputeReadWrite);
+    });
+    std::string error;
+    REQUIRE_MESSAGE(graph.compile(&error), error);
+    // reset: the visibility buffer's fill behind the resolve and the compute reads after it, the
+    // flags' behind the cull that read them.
+    REQUIRE(graph.pass_barrier_count(0) == 2);
+    CHECK(graph.pass_barrier(0, 0).src_stage == both);
+    CHECK(has(graph.pass_barrier(0, 0).src_access, MemoryAccess::MemoryRead));
+    CHECK(has(graph.pass_barrier(0, 0).dst_access, MemoryAccess::TransferWrite));
+    CHECK(graph.pass_barrier(0, 1).src_stage == PipelineStage::ComputeShader);
+    CHECK(has(graph.pass_barrier(0, 1).src_access, MemoryAccess::ShaderStorageRead));
+    CHECK(has(graph.pass_barrier(0, 1).dst_access, MemoryAccess::TransferWrite));
+    // cull: a read behind each write of the frame before, which makes it visible, and then this
+    // frame's own fill.
+    REQUIRE(graph.pass_barrier_count(1) == 3);
+    CHECK(graph.pass_barrier(1, 0).src_stage == both);
+    CHECK(graph.pass_barrier(1, 1).src_stage == PipelineStage::ComputeShader);
+    for (u32 k = 0; k < 2; ++k) {
+      CAPTURE(k);
+      CHECK(has(graph.pass_barrier(1, k).src_access, MemoryAccess::ShaderStorageWrite));
+      CHECK(graph.pass_barrier(1, k).dst_stage == PipelineStage::ComputeShader);
+      CHECK(has(graph.pass_barrier(1, k).dst_access, MemoryAccess::ShaderStorageRead));
+    }
+    CHECK(has(graph.pass_barrier(1, 2).src_access, MemoryAccess::TransferWrite));
+    CHECK(graph.stats().buffer_barriers == 5);
+    graph.reset();
+  }
+  // Under the term's Hi-Z (R118) no resolve reads the pyramid, so the first cull waits for the
+  // build alone and for no fragment work.
+  gfx::RenderGraph graph(device);
+  const gfx::RgBuffer hiz = import_hiz(graph, fake, false);
+  graph.add_pass(
+      "cull", gfx::PassKind::Compute,
+      [&](gfx::PassBuilder& b) { b.read(hiz, gfx::Access::ComputeRead); },
+      [](gfx::CommandList, gfx::RenderGraph&) {});
+  std::string error;
+  REQUIRE_MESSAGE(graph.compile(&error), error);
+  REQUIRE(graph.pass_barrier_count(0) == 1);
+  CHECK(graph.pass_barrier(0, 0).src_stage == PipelineStage::ComputeShader);
+  CHECK(has(graph.pass_barrier(0, 0).src_access, MemoryAccess::ShaderStorageWrite));
   graph.reset();
 }
 
