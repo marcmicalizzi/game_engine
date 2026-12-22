@@ -5,8 +5,8 @@
 #include "exact.slang"
 
 struct ExactProbeParams {
-  uint64_t values;  // float[4]
-  uint64_t out;     // float[1]
+  uint64_t values;   // float[4]
+  uint64_t written;  // float[1]
 };
 
 [[vk::push_constant]] ConstantBuffer<ExactProbeParams> g_params;
@@ -16,8 +16,8 @@ struct ExactProbeParams {
 [numthreads(1, 1, 1)]
 void exact_main() {
   float* v = (float*)g_params.values;
-  float* out = (float*)g_params.out;
-  out[0] = exact_sub(exact_add(exact_mul(v[0], v[1]), v[2]), v[3]);
+  float* written = (float*)g_params.written;
+  written[0] = exact_sub(exact_add(exact_mul(v[0], v[1]), v[2]), v[3]);
 }
 
 // Two products that share a factor, which an optimizer free to reassociate makes one of: they stay
@@ -26,8 +26,8 @@ void exact_main() {
 [numthreads(1, 1, 1)]
 void shared_factor_main() {
   float* v = (float*)g_params.values;
-  float* out = (float*)g_params.out;
-  out[0] = exact_add(exact_mul(v[0], v[1]), exact_mul(v[0], v[2]));
+  float* written = (float*)g_params.written;
+  written[0] = exact_add(exact_mul(v[0], v[1]), exact_mul(v[0], v[2]));
 }
 
 // The keyword on every line, and nothing else.
@@ -35,8 +35,8 @@ void shared_factor_main() {
 [numthreads(1, 1, 1)]
 void keyword_main() {
   float* v = (float*)g_params.values;
-  float* out = (float*)g_params.out;
+  float* written = (float*)g_params.written;
   precise const float product = v[0] * v[1];
   precise const float sum = product + v[2];
-  out[0] = sum;
+  written[0] = sum;
 }
