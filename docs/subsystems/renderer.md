@@ -768,8 +768,24 @@ history, so its fill of the visibility buffer stood behind nothing. So the three
 naming their last use, the compute and fragment stages as a read (`import_kept` in
 `src/motion_pass.h`, called where `record_frame` imports "visibility", "motion" and "motion
 depth"), in a renderer with the inputs and in no other, whose imports are what they were. The cost
-is one barrier in the "reset" pass of a rasterized frame without the chain, and one entry more in
-the barriers "trace" and "motion" already had; a traced frame's "reset" already waited for more.
+in barriers is one in the "reset" pass of a rasterized frame without the chain, one entry more in
+the barrier "trace" already had and two more in "motion"'s (the vectors and the points' depths);
+a traced frame's "reset" already waited for more. **What that barrier makes wait is more than
+these buffers' readers, and what it costs is not measured.** A buffer barrier is global and this
+one's source names the fragment stage, so the first write stands behind all the compute and
+fragment work submitted before it, the frame before's resolve included. That is the order the
+write needs against the frame two before at three frames in flight, and more than it needs at
+two, where only the frame before's compute reads are not already waited for. No frame budget
+flies a rasterized frame with the inputs on (the occupancy flight has them and is traced with the
+chain, whose "reset" waited for every stage already), so no budget moves and none would show it.
+To be measured before R421 is called done: one flight at two frames in flight, rasterized with
+the cascades and the inputs on, at native resolution with no reconstruction, with this import and
+with `import_kept` naming nothing, interleaved on a quiet machine; the frame's GPU median and
+p95, each pass's median and the wall time a frame. If the frame's median or the wall time rises
+by more than 0.05 ms and by more than twice the spread between rounds of one binary, the source
+narrows to the compute stage below three frames in flight: `RenderGraph::import_buffer` takes
+the stages as an argument, so that is `import_kept` handed the count and nothing in the graph.
+Narrower than a stage it cannot be: the barrier is global, and names no pass.
 `motion: the first write of a buffer the frame before read waits for that read` holds the masks
 with no device. **The reads of last frame's** ("visibility before", "motion before") need no
 history: the frame that wrote each read it itself at the compute stage ("motion" reads the
@@ -800,7 +816,10 @@ later compute read in its second scope.
   found for its plain configuration.
 
 The flags and the Hi-Z are on the default path, where a named import is a barrier in every frame
-and a cost the frame budgets have to see first; they are not changed here and stay class (c)'s.
+and a cost the frame budgets have to see first; they are not changed here and stay class (c)'s,
+as the visibility buffer of a renderer without the inputs does, which the same "reset" fills
+behind the frame before's resolve. With the inputs on all three now stand behind the kept
+buffers' barrier in "reset", which is the accident described above again and not their mechanism.
 
 ### A step is made on the worker
 
