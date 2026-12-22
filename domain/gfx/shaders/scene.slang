@@ -17,8 +17,6 @@
 #ifndef ENGINE_SCENE_SLANG
 #define ENGINE_SCENE_SLANG
 
-#include "exact.slang"
-
 // Mirrors geometry::ClusterDesc (48 bytes).
 struct ClusterDesc {
   uint vertex_offset;
@@ -122,14 +120,16 @@ uint software_count(uint64_t eye_address, FrameEye eye) {
 // 2^24 cells), then the two offsets, in the order that keeps every intermediate the size of the
 // result — `(cells - eye) + local` where the point's cell is above the eye's, which near the eye is
 // an eye at the top of its cell and a point at the bottom of the next, and `(cells + local) - eye`
-// otherwise — and the eye's residual last. Every operation is exact.slang's, so no driver fuses or
-// reorders it (gfx.md, "Exact arithmetic"): the world-eye test holds this function to the CPU's to
-// the bit, and a scene moved by whole cells hands it the same operands and gets the same bits.
+// otherwise — and the eye's residual last. `precise` asks that nothing fuse or reorder it, and
+// today's compiler passes the word on to no driver (gfx.md, "Exact arithmetic"). The world-eye test
+// holds this function to the CPU's to the bit, and a scene moved by whole cells hands it the same
+// operands and gets the same bits.
 float relative_axis(int cell, float local, int eye_cell, float eye_local, float eye_residual) {
-  const float cells = exact_mul(float(cell - eye_cell), 64.0);
-  const float from_local = cells > 0.0 ? exact_add(exact_sub(cells, eye_local), local)
-                                       : exact_sub(exact_add(cells, local), eye_local);
-  return exact_sub(from_local, eye_residual);
+  precise const float cells = float(cell - eye_cell) * 64.0;
+  precise const float from_local =
+      cells > 0.0 ? (cells - eye_local) + local : (cells + local) - eye_local;
+  precise const float result = from_local - eye_residual;
+  return result;
 }
 
 // The instance's translation from the frame's eye: engine::relative(WorldCell, WorldEye).

@@ -3,9 +3,8 @@
 // core/math/world.h, **to the bit**, for instances and eyes by the origin, at the owner's 419 km,
 // at 10,000 km, at 1e8 m and out to 1e11 m, an eye a centimetre to 80 km from the instance, and an
 // eye or an instance on either side of a cell's edge. The shader's function is the CPU's operation
-// for operation, each decorated NoContraction (exact.slang; exact_arithmetic_tests.cpp reads the
-// modules for it); a driver that reordered it all the same, or a mirror that drifted, fails here
-// before any picture does.
+// for operation and marked `precise`; a driver that fused or reordered it, or a mirror that
+// drifted, fails here before any picture does.
 //
 // And the property the translation suite rests on, one level down: every case is drawn again moved
 // by 6,548, 156,250 and 1,562,500 whole cells, eye and instance together, and `instance_from_eye`
