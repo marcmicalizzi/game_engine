@@ -480,13 +480,15 @@ affected build sees without a driver. A file's cases run alone with doctest's fi
   `engine_renderer_tests`: "flythrough: a frame's sections sum to its wall time, and a slow host
   turn is named" (the span and every zone on a device, with `renderer.frame.zones` on), "flythrough:
   a flight's records carry no zones unless renderer.frame.zones is on", "flythrough: a record
-  carries each zone's start from the frame's first mark", "flythrough: a file's records name each
+  carries each zone's start from the frame's first mark", "flythrough: a zone's start is rebuilt
+  exactly from the gaps, nested zones included", "flythrough: a file's records name each
   zone once, a new zone where it first appears", "flythrough: a zone past the record's range is
   counted in dropped, not wrapped", "flythrough: a record allocates nothing for zones it was not
   given" and "flythrough: a record with no GPU span still says whether its thread stopped".
   `engine_engine_view_tests`: the cases of `frame_records_tests.cpp`, which build
-  `scene::FrameGpu`. `tools.gpu_pass_metrics`, which reads `first_ns` and both forms of the zones
-  (`zones_ns` since `FrameGpu` version 4, `zones` before it).
+  `scene::FrameGpu`. `tools.gpu_pass_metrics`, which reads `first_ns` and every form of the zones
+  (`zones_ns` with `gap_ns` since `FrameGpu` version 5, with `start_ns` at version 4, `zones`
+  before it).
 - **Push blocks checked against the shader's reflection** need no driver to fail:
   "dynamic instances: the pair expansion's push constants are the shader's" (`PairExpandParams`).
 

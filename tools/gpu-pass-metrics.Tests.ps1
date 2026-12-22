@@ -27,9 +27,11 @@
     "not checked" with its tables marked when nothing falls within reach (never "tied"); each
     label's instants by the zone they were dealt to; records with no zones named as recorded
     without renderer.frame.zones; and the names `record` scrubs from the capture's environment;
-  - both forms of the records' zones (R289): FrameGpu version 4's (name indices into the file's
-    table, built from a record outside the window, and whole nanoseconds) read zone for zone as
-    version 3's; two files joined start a second table (segments); a file cut from its names refuses.
+  - the three forms of the records' zones (R289): FrameGpu version 4's (name indices into the file's
+    table, built from a record outside the window, and whole nanoseconds) and version 5's (each
+    start the gap from the end of the zone before it, nested zones included) read zone for zone as
+    version 3's; two files joined start a second table (segments); a file cut from its names refuses;
+    and a line with its zones cut is, byte for byte, the line a flight without them writes.
   - what a read costs (T287): its last line and -ZonesJson's `reduction`, by phase, counted against
     the export; the export's C# reader over rows at each of its rules' edges, keeping only what the
     join reads whatever else the export holds; instants built by time, not file order; `nsys stats`
@@ -37,10 +39,20 @@
     fixture at any size (-FrameCount, -Filler, -Noise, -ExtraLabels), which is how bench.md's
     "What a read costs" was timed.
 
+  -ReadTime runs none of the cases: it times the read of a ten-minute flight's records with the
+  zones off and on and holds the difference to a tenth (R289; frame-waits-on-the-card.md §17). It is
+  a measurement, a minute or more of one core, so CTest never runs it: a clock on a shared machine is
+  no case. The file is 33,000 synthetic records of sixty zones, or those of -ReadFrom, a real
+  flight's .jsonl with zones, repeated to that length; the off side is the same lines with
+  `"zones_ns":null`. Two figures, each the median of -Rounds rounds taken in turns: the tool's own read
+  of the records (Read-FrameRecords, the one judged, exit 1 over a tenth) and, for what any other
+  reader pays, ConvertFrom-Json over the whole lines.
+
       pwsh tools/gpu-pass-metrics.Tests.ps1 [-KeepTemp]
+      pwsh tools/gpu-pass-metrics.Tests.ps1 -ReadTime [-ReadFrom <frames.jsonl>] [-Rounds <n>]
 #>
 [CmdletBinding()]
-param([switch]$KeepTemp)
+param([switch]$KeepTemp, [switch]$ReadTime, [string]$ReadFrom = '', [ValidateRange(1, 99)][int]$Rounds = 5)
 
 $ErrorActionPreference = 'Stop'
 $tool = Join-Path $PSScriptRoot 'gpu-pass-metrics.ps1'
@@ -58,6 +70,93 @@ function Test-That([string]$what, [scriptblock]$condition, [scriptblock]$Seen = 
     Write-Host "  FAIL $what" -ForegroundColor Red; $failures.Add($what)
     if ($Seen) { try { @(& $Seen) | ForEach-Object { Write-Host "       saw: $_" } } catch { Write-Host "       (what it saw does not print: $($_.Exception.Message))" } }
   }
+}
+
+# The tool's own C# readers, taken from its text and compiled once in this process.
+function Import-ToolReaders {
+  $toolAst = [System.Management.Automation.Language.Parser]::ParseFile($tool, [ref]$null, [ref]$null)
+  $text = $toolAst.FindAll({ param($a) $a -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $a.Value -match 'namespace EngineNsys' }, $true) | Select-Object -First 1
+  if (-not ('EngineNsys.ExportReader' -as [type])) { Add-Type -TypeDefinition $text.Value }
+  return $toolAst
+}
+
+# -ReadTime (R289): what sixty zones a record cost the read of a ten-minute flight's file.
+if ($ReadTime) {
+  $toolAst = Import-ToolReaders
+  $readFn = $toolAst.Find({ param($a) $a -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq 'Read-FrameRecords' }, $true)
+  . ([scriptblock]::Create($readFn.Extent.Text))
+  $count = 33000   # ten minutes at 55 frames a second
+  $over = $false
+  New-Item -ItemType Directory -Force $root | Out-Null
+  try {
+    $source = [System.Collections.Generic.List[string]]::new()
+    if ($ReadFrom) {
+      foreach ($l in [System.IO.File]::ReadLines((Resolve-Path -LiteralPath $ReadFrom).Path)) { if ($l.StartsWith('{') -and $l.Contains('"gpu_frame"') -and $l.Contains('"zones_ns":{')) { $source.Add($l) } }
+      if ($source.Count -eq 0) { Write-Host "no record of $ReadFrom carries zones_ns: fly it with renderer.frame.zones on"; exit 2 }
+    } else {
+      # Sixty zones end to end with a few microseconds between them, five of them nested in the
+      # thirty-first, in a record whose other numbers are 120 doubles printed in full (some 3.6 KB, the
+      # static world's record's size). The first record names the forty names, the rest name none.
+      $gap = [System.Collections.Generic.List[long]]::new(); $len = [System.Collections.Generic.List[long]]::new(); $idx = [System.Collections.Generic.List[int]]::new()
+      for ($z = 0; $z -lt 60; $z++) {
+        $nested = $z -ge 31 -and $z -le 35
+        $len.Add($(if ($z -eq 30) { 5000011 } elseif ($nested) { 900011 + 13 * $z } else { 20011 + 3001 * $z }))
+        $gap.Add($(if ($z -eq 31) { -4998008 } elseif ($nested) { 1009 } else { 1009 + 331 * $z })); $idx.Add($z % 40)
+      }
+      $inv = [cultureinfo]::InvariantCulture
+      $numbers = @(for ($n = 0; $n -lt 120; $n++) { '"bucket_{0}":{1}' -f $n, (0.0123456789012 * ($n + 1)).ToString('R', $inv) }) -join ','
+      $table = @(for ($n = 0; $n -lt 40; $n++) { """zone $n""" }) -join ','
+      for ($f = 0; $f -lt 1000; $f++) {
+        $added = if ($f -eq 0) { $table } else { '' }
+        $source.Add('{"repeat":0,"frame":' + $f + ',"gpu_ms":{' + $numbers + '},"gpu_frame":{"span_ms":17.25,"idle_ms":0.5,"first_ns":' + (5000000000000 + 18000000 * [long]$f) +
+          ',"zones_ns":{"added":[' + $added + '],"name":[' + ($idx -join ',') + '],"gap_ns":[' + ($gap -join ',') + '],"ns":[' + ($len -join ',') + '],"dropped":0}}}')
+      }
+    }
+    $onFile = Join-Path $root 'zones-on.jsonl'; $offFile = Join-Path $root 'zones-off.jsonl'
+    $wOn = [System.IO.StreamWriter]::new($onFile); $wOff = [System.IO.StreamWriter]::new($offFile)
+    try { for ($n = 0; $n -lt $count; $n++) { $l = $source[$n % $source.Count]; $wOn.WriteLine($l); $wOff.WriteLine([EngineNsys.FrameLine]::WithoutZones($l)) } }
+    finally { $wOn.Dispose(); $wOff.Dispose() }
+    # Wall seconds, and this process's processor seconds beside them: on a shared machine the wall holds
+    # the waits for a core that the others' work costs, and the processor's time does not.
+    $self = [Diagnostics.Process]::GetCurrentProcess()
+    $timeOf = { param([scriptblock]$what)
+      [GC]::Collect(); $self.Refresh(); $cpu = $self.TotalProcessorTime.TotalSeconds; $w = [Diagnostics.Stopwatch]::StartNew()
+      $null = & $what
+      $wall = $w.Elapsed.TotalSeconds; $self.Refresh(); [pscustomobject]@{ wall = $wall; cpu = $self.TotalProcessorTime.TotalSeconds - $cpu } }
+    $whole = { param($path) foreach ($l in [System.IO.File]::ReadLines($path)) { $null = $l | ConvertFrom-Json -Depth 8 } }
+    # The machine's state beside the figures: the processors' load over two seconds in which this
+    # process sleeps, so what it reads is the others'.
+    $machine = {
+      if (-not $IsWindows) { return "load average $((Get-Content /proc/loadavg -ErrorAction SilentlyContinue) -split ' ' | Select-Object -First 1)" }
+      $load = @((Get-Counter '\Processor(_Total)\% Processor Time' -SampleInterval 2 -MaxSamples 1).CounterSamples)[0].CookedValue
+      '{0:F0} % of {1} logical processors busy, {2:F1} GB of memory free' -f $load, [Environment]::ProcessorCount, ((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB)
+    }
+    $before = "$((Get-Date).ToString('yyyy-MM-dd HH:mm')), $(& $machine)"
+    $took = @{ toolOff = @(); toolOn = @(); wholeOff = @(); wholeOn = @() }
+    $null = Read-FrameRecords $offFile; & $whole $offFile   # the first pass compiles what it runs: not timed
+    for ($round = 0; $round -lt $Rounds; $round++) {
+      $order = if ($round % 2) { @('On', 'Off') } else { @('Off', 'On') }
+      foreach ($side in $order) {
+        $path = if ($side -eq 'On') { $onFile } else { $offFile }
+        $took["tool$side"] += & $timeOf { Read-FrameRecords $path }
+        $took["whole$side"] += & $timeOf { & $whole $path }
+      }
+    }
+    $mid = { param($of, $what) @($took[$of].$what | Sort-Object)[[int][math]::Floor($Rounds / 2)] }
+    $a = & $mid 'toolOff' 'wall'; $b = & $mid 'toolOn' 'wall'; $c = & $mid 'wholeOff' 'wall'; $d = & $mid 'wholeOn' 'wall'
+    Write-Host ('{0} records, {1:N1} MB with zones and {2:N1} MB without' -f $count, ((Get-Item $onFile).Length / 1e6), ((Get-Item $offFile).Length / 1e6))
+    Write-Host ('the tool''s read of the records: {0:F2} s off, {1:F2} s on, {2:+0.0;-0.0} % (no more than 10)' -f $a, $b, (100 * ($b / $a - 1)))
+    Write-Host ('ConvertFrom-Json of whole lines: {0:F2} s off, {1:F2} s on, {2:+0.0;-0.0} % (what a reader that does not cut the zones pays)' -f $c, $d, (100 * ($d / $c - 1)))
+    Write-Host "the machine, this process idle: before, $before; after, $((Get-Date).ToString('HH:mm')), $(& $machine)"
+    foreach ($kind in 'tool', 'whole') {
+      $offCpu = & $mid "${kind}Off" 'cpu'; $onCpu = & $mid "${kind}On" 'cpu'
+      Write-Host ('  {0}, processor seconds: {1:F2} off, {2:F2} on, {3:+0.0;-0.0} %' -f $kind, $offCpu, $onCpu, (100 * ($onCpu / $offCpu - 1)))
+      foreach ($side in 'Off', 'On') { Write-Host ('  {0}{1}, wall (processor) by round: {2}' -f $kind, $side, (@($took["$kind$side"] | ForEach-Object { '{0:F2} ({1:F2})' -f $_.wall, $_.cpu }) -join ', ')) }
+    }
+    $over = $b -gt 1.1 * $a
+  } finally { Remove-Item -Recurse -Force -LiteralPath $root -ErrorAction SilentlyContinue }
+  if ($over) { Write-Host 'over the figure' -ForegroundColor Red; exit 1 }
+  exit 0
 }
 
 # The metric names a GB20x general set carries that the reader reads, under its own ids.
@@ -425,6 +524,74 @@ try {
   Test-That 'two version 4 files joined: a name added again starts a new table, and every zone reads as version 3''s' { $r.code -eq 0 -and (((& $zoneRows $r3) -join "`n") -eq ((& $zoneRows $r) -join "`n")) } { & $zoneRows $r }
   Test-That 'and the read counts the two tables (segments 2), in its text and in -ZonesJson' { $r.text -match 'name their zones in 2 tables' -and $null -ne $joinedOcc -and $joinedOcc.segments -eq 2 } { Get-Content -Raw $joinedJson }
 
+  # FrameGpu version 5 (R289): each start the gap from the end of the zone before it. The version 4
+  # file's records with their starts as gaps read zone for zone as version 3's file; so do the nested
+  # classes of R408's gap fixture, the first of them a gap back over the resolve's five milliseconds.
+  $toFive = { param([string]$name, [scriptblock]$edit)
+    $d = Join-Path $root $name; New-Item -ItemType Directory -Force $d | Out-Null
+    Copy-Item (Join-Path $root 'starts\profile.jsonl') $d
+    [System.IO.File]::WriteAllLines((Join-Path $d 'frames.jsonl'), [string[]]@([System.IO.File]::ReadAllLines((Join-Path $root 'starts-v4\frames.jsonl')) | ForEach-Object { & $edit $_ }))
+    $d }
+  $flat = & $toFive 'starts-v5' { param($l) $l.Replace('"start_ns":[0,1000000,3000000,8000000]', '"gap_ns":[0,0,0,0]').Replace('"start_ns":[3000000]', '"gap_ns":[3000000]') }
+  $r5 = Invoke-Read $flat @('-SampleAt', 'mid')
+  Test-That 'version 5 records: no start left whole in the file, and every zone''s row as version 3''s and version 4''s files give it' {
+    $text = [System.IO.File]::ReadAllText((Join-Path $flat 'frames.jsonl')); $a = & $zoneRows $r3; $b = & $zoneRows $r5
+    -not $text.Contains('"start_ns"') -and $r5.code -eq 0 -and $r5.text -match '\(4 carry zones\); the clocks tied' -and $a.Count -ge 6 -and ($a -join "`n") -eq ($b -join "`n")
+  } { $r5.lines | Select-Object -First 30 }
+  $allRows = { param($res) @($res.lines | Where-Object { $_ -match '^(cull|trace|resolve( sky| rigid)?|accumulate|\(between (zones|frames)\)) \| ' }) }
+  $nest = & $toFive 'starts-v5-nested' { param($l)
+    $l.Replace('"cull"],"name":[0],"start_ns":[3000000]', '"cull","resolve sky","resolve rigid"],"name":[0],"gap_ns":[3000000]').Replace(
+      '"name":[3,1,0,2],"start_ns":[0,1000000,3000000,8000000],"ns":[1000000,2000000,5000000,1500000]',
+      '"name":[3,1,0,4,5,2],"gap_ns":[0,0,0,-5000000,1000000,1000000],"ns":[1000000,2000000,5000000,1000000,2000000,1500000]') }
+  $r = Invoke-Read $nest @('-SampleAt', 'mid'); $rg = Invoke-Read (Join-Path $root 'starts-nested-gap') @('-SampleAt', 'mid')
+  # (Sorted: three of the rows are 2 ms, and the table's order among equals is a hashtable's.)
+  Test-That 'version 5 records: zones nested in the resolve''s read as version 3''s file gives them' { $a = @(& $allRows $rg | Sort-Object); $b = @(& $allRows $r | Sort-Object); $r.code -eq 0 -and $a.Count -ge 8 -and ($a -join "`n") -eq ($b -join "`n") } { & $allRows $r }
+  # The line reader itself, the tool's own C#: the starts to the nanosecond in both packed forms, a
+  # gap written wrapped (its start past what a signed 32-bit gap reaches) and an end past 2^32 with
+  # it, the values flythrough_tests.cpp holds the writer to.
+  $null = Import-ToolReaders
+  $table = [System.Collections.Generic.List[string]]::new()
+  $five = '{"frame":7,"gpu_frame":{"span_ms":1.0,"zones_ns":{"added":["a","b}\"{","c"],"name":[0,1,2,0,1],"gap_ns":[3,-1,-2000009,-303967306,94967294],"ns":[1000001,2000009,7999999,200000000,4294967295],"dropped":2},"first_ns":5},"cpu_ms":0.25}'
+  $fresh = [EngineNsys.FrameLine]::AddNames($five, $table)
+  $z5 = [EngineNsys.FrameLine]::Zones($five, $table)
+  # By hand: 3; 1000004 - 1; 3000012 - 2000009; 9000002 - 303967306 + 2^32; 4199999992 + 94967294.
+  $want = @(3, 1000003, 1000003, 3999999992, 4294967286)
+  Test-That 'the line reader: every start of version 5''s gaps to the nanosecond, negative and wrapped ones, names with braces and quotes, and the dropped count' {
+    $fresh -and $table.Count -eq 3 -and $table[1] -ceq 'b}"{' -and $z5.Unnamed -eq -1 -and $z5.Dropped -eq 2 -and
+      (@($z5.Zones | ForEach-Object { $_.start_ms }) -join ',') -ceq (@($want | ForEach-Object { $_ / 1e6 }) -join ',') -and
+      (@($z5.Zones | ForEach-Object { $_.ms }) -join ',') -ceq (@(1000001, 2000009, 7999999, 200000000, 4294967295 | ForEach-Object { $_ / 1e6 }) -join ',') -and
+      (@($z5.Zones | ForEach-Object { $_.name }) -join ',') -ceq 'a,b}"{,c,a,b}"{'
+  } { $z5.Zones | ConvertTo-Json -Compress; $want -join ',' }
+  $four = $five.Replace('"gap_ns":[3,-1,-2000009,-303967306,94967294]', '"start_ns":[3,1000003,1000003,3999999992,4294967286]')
+  $z4 = [EngineNsys.FrameLine]::Zones($four, $table)
+  Test-That 'the line reader: version 4''s whole starts give the same zones' { ($z4.Zones | ConvertTo-Json -Compress) -ceq ($z5.Zones | ConvertTo-Json -Compress) } { $z4.Zones | ConvertTo-Json -Compress }
+  Test-That 'the line reader: a line with its zones cut is the line a frame without them writes, and any other line is itself' {
+    $off = '{"frame":7,"gpu_frame":{"span_ms":1.0,"zones_ns":null,"first_ns":5},"cpu_ms":0.25}'
+    $three = '{"frame":7,"gpu_frame":{"zones":[{"name":"a","start_ms":0.0,"ms":1.0}]}}'; $short = $five.Substring(0, 90)
+    [EngineNsys.FrameLine]::WithoutZones($five) -ceq $off -and [EngineNsys.FrameLine]::WithoutZones($four) -ceq $off -and
+      @($off, $three, $short, '', '{"format":"engine.flythrough.v1"}' | Where-Object { [EngineNsys.FrameLine]::WithoutZones($_) -cne $_ }).Count -eq 0
+  } { [EngineNsys.FrameLine]::WithoutZones($five) }
+  Test-That 'the line reader: a block in neither form, in both, or with lists of different lengths is refused, never read' {
+    $bad = @($five.Replace('"gap_ns"', '"begin_ns"'), $five.Replace('"dropped":2', '"start_ns":[0,0,0,0,0],"dropped":2'), $five.Replace('"gap_ns":[3,', '"gap_ns":['))
+    $threw = 0; foreach ($l in $bad) { try { $null = [EngineNsys.FrameLine]::Zones($l, $table) } catch { $threw++ } }
+    $threw -eq 3
+  }
+  # The same fault met by the whole read: a refusal like the unnamed index's, not an exception's exit.
+  $odd = & $toFive 'starts-odd-form' { param($l) $l.Replace('"start_ns"', '"begin_ns"') }
+  $oddJson = Join-Path $odd 'occupancy.json'
+  $r = Invoke-Read $odd @('-SampleAt', 'mid', '-ZonesJson', $oddJson)
+  $oddOcc = if (Test-Path $oddJson) { Get-Content -Raw $oddJson | ConvertFrom-Json } else { $null }
+  Test-That 'records whose zones are in a form this reader does not know refuse the read (exit 3), naming the frame, in its text and in -ZonesJson' {
+    $r.code -eq 3 -and $r.text -match 'The read by starts refuses the record of frame \d+.*: a frame record''s zones_ns is in neither form' -and @(& $zoneRows $r).Count -eq 0 -and
+      $null -ne $oddOcc -and $oddOcc.state -eq 'refused' -and $oddOcc.why -match 'in neither form' -and @($oddOcc.zones).Count -eq 0
+  } { $r.lines | Select-Object -Last 12 }
+  # Every reader of a record's times cuts the zones first: no parse of a frame record's whole line is
+  # left in the tool, so the read costs what it does with the zones off (R289; -ReadTime times it).
+  Test-That 'the tool parses no frame record with its zones in it' {
+    $src = Get-Content $tool -Raw
+    ([regex]::Matches($src, [regex]::Escape('[EngineNsys.FrameLine]::WithoutZones($l) | ConvertFrom-Json'))).Count -eq 3 -and $src -notmatch '\$l \| ConvertFrom-Json'
+  }
+
   # -ZonesJson (T260): the read by starts as data, the gate's recorded column. The tied capture's
   # zones, numbers as the table prints them; the records without zones and the refusal say why.
   $zj = Join-Path $root 'starts\occupancy.json'
@@ -574,9 +741,7 @@ try {
   # value), one earlier in time later in the file, one with no typeId (its own metric), one with a null
   # value (counted, not kept), a label, a workload with a null textId and one with none, a row with no
   # table, an empty line, and rows of a table nobody reads (counted, columns listed, not kept).
-  $tast = [System.Management.Automation.Language.Parser]::ParseFile($tool, [ref]$null, [ref]$null)
-  $src = $tast.FindAll({ param($a) $a -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $a.Value -match 'namespace EngineNsys' }, $true) | Select-Object -First 1
-  if (-not ('EngineNsys.ExportReader' -as [type])) { Add-Type -TypeDefinition $src.Value }
+  $tast = Import-ToolReaders
   $edge = Join-Path $root 'reader-edges.jsonl'
   [System.IO.File]::WriteAllLines($edge, [string[]]@(
     '{"localTime":"2026-11-30T14:40:00","systemClockNs":7,"table":"TARGET_INFO_SESSION_START_TIME"}',
