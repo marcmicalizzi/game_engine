@@ -755,6 +755,7 @@ TEST_CASE("bodies: a demoted support leaves its load asleep in its place, and re
   CHECK(on_table);
   CHECK_FALSE(rig.phys.body_active(rig.body(3)));
   const u32 commits = rig.sink.commits;
+  REQUIRE(commits > 0);  // the fall was heard, or a silence below says nothing
 
   rig.change_tier(2, 0, 2);
   CHECK(rig.body(2).is_null());
@@ -789,6 +790,7 @@ TEST_CASE("bodies: a body that left asleep comes back asleep, its support there 
   const world::Transform placed = rig.transform(3);
   CHECK_FALSE(rig.phys.body_active(rig.body(3)));
   const u32 commits = rig.sink.commits;
+  REQUIRE(commits > 0);
 
   rig.change_tier(3, 0, 2);
   rig.change_tier(2, 0, 2);
@@ -823,6 +825,7 @@ TEST_CASE("bodies: what rested on a thing falls when it is deleted while either 
 
     const u64 away = load_away ? 3u : 2u;
     rig.change_tier(away, 0, 2);
+    REQUIRE(rig.body(away).is_null());  // it is away, or this is the case of a near deletion
     rig.step(1);
     REQUIRE(d.apply(doc::cmd_delete(rid(2)), nullptr, nullptr));
     rig.driver.materialize(d);
