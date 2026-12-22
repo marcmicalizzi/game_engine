@@ -198,7 +198,7 @@ scene::FrameZones carry_zones(std::span<const gfx::GpuTimer::Zone> zones, ZoneNa
 
 // A frame's bytes by path as the record carries them (R227; frame_transfer.h).
 scene::FrameTransfer transfer_block(const FrameTransferCounts& counts) {
-  return scene::FrameTransfer{.to_card = counts.to_card(),
+  return scene::FrameTransfer{.written = counts.written(),
                               .poses = counts.at(TransferPath::Poses),
                               .deform = counts.at(TransferPath::Deform),
                               .motion = counts.at(TransferPath::Motion),
@@ -208,7 +208,7 @@ scene::FrameTransfer transfer_block(const FrameTransferCounts& counts) {
                               .staged = counts.staged(),
                               .streamed = counts.at(TransferPath::Streamed),
                               .fields = counts.at(TransferPath::Fields),
-                              .from_card = counts.from_card(),
+                              .copied_back = counts.copied_back(),
                               .statistics = counts.at(TransferPath::Statistics),
                               .pages = counts.at(TransferPath::Pages),
                               .textures = counts.at(TransferPath::Textures),
@@ -336,7 +336,7 @@ scene::FrameRecord frame_record(const FrameStats& stats, u32 repeat, u32 frame, 
       ZoneNames own;  // a record given no file's table names its zones itself
       gpu.zones_ns = carry_zones(stats.gpu.zones, zone_names != nullptr ? *zone_names : own);
     }
-    // R227: the bytes moved, by path; null with the count off, never a block of zeros.
+    // R227: the bytes written, by path; null with the count off, never a block of zeros.
     if (stats.gpu.transfer.counted) gpu.transfer = transfer_block(stats.gpu.transfer);
     out.gpu_frame = std::move(gpu);
   }
@@ -967,13 +967,13 @@ void summarize_transfer(std::span<const scene::FrameRecord> records, u32 frames,
   using From = scene::FrameTransfer;
   using To = scene::FlythroughTransfer;
   constexpr Figure k_figures[] = {
-      {&From::to_card, &To::to_card},       {&From::poses, &To::poses},
-      {&From::deform, &To::deform},         {&From::motion, &To::motion},
-      {&From::instances, &To::instances},   {&From::params, &To::params},
-      {&From::lights, &To::lights},         {&From::staged, &To::staged},
-      {&From::streamed, &To::streamed},     {&From::fields, &To::fields},
-      {&From::from_card, &To::from_card},   {&From::statistics, &To::statistics},
-      {&From::pages, &To::pages},           {&From::textures, &To::textures},
+      {&From::written, &To::written},         {&From::poses, &To::poses},
+      {&From::deform, &To::deform},           {&From::motion, &To::motion},
+      {&From::instances, &To::instances},     {&From::params, &To::params},
+      {&From::lights, &To::lights},           {&From::staged, &To::staged},
+      {&From::streamed, &To::streamed},       {&From::fields, &To::fields},
+      {&From::copied_back, &To::copied_back}, {&From::statistics, &To::statistics},
+      {&From::pages, &To::pages},             {&From::textures, &To::textures},
       {&From::captures, &To::captures},
   };
   // The records that carry the block, by frame: a frame's repeats are neighbours after this.

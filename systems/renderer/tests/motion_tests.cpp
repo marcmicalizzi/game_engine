@@ -121,6 +121,7 @@ struct Rig {
     rd.width = k_width;
     rd.height = k_height;
     rd.frames_in_flight = in_flight;
+    rd.views.layout = resolved.settings.views;  // as both hosts fill it in
     return renderer.create(device, scene, resolved, rd, &error);
   }
 };
@@ -1713,8 +1714,9 @@ TEST_CASE("frame transfer: a swaying tree's frame counts its parts' poses") {
 }
 #endif  // ENGINE_RENDERER_TESTS_FLORA
 
-// Roadmap R227 (renderer.md, "What a frame moves to and from the card"): the bar's frame writes its
-// two bones and rewrites the deform table's copy, and the count is those bytes and no more.
+// Roadmap R227 (renderer.md, "What a frame writes for the card and copies back"): the bar's frame
+// writes its two bones and rewrites the deform table's copy, and the count is those bytes and no
+// more.
 TEST_CASE("frame transfer: a skinned frame counts its bones and its deform table") {
   Gpu gpu;
   if (!gpu.ok) {
@@ -1752,10 +1754,24 @@ TEST_CASE("frame transfer: a skinned frame counts its bones and its deform table
   CHECK(moved.at(TransferPath::Motion) == 0u);  // nothing asked for the motion pass
 }
 
+namespace {
+
+// What the renderer's statistics copy brings back a frame with no shadows, no traced chain, no sky
+// and no bounce: three blocks of three words a view and four totals, two cursors and their fallback
+// counts more a view where the culled draw is the indexed one, and the deform pool's allocator.
+u64 statistics_bytes(const ResolvedSettings& resolved, u64 views) {
+  const u64 words = views * (9u + (resolved.vertex_indexed ? 4u : 0u)) + 4u;
+  return words * sizeof(u32) + (resolved.deform_pass ? sizeof(gfx::DeformAlloc) : 0u);
+}
+
+}  // namespace
+
 // A still scene under a still camera deforms nothing, moves nothing and streams nothing. Its
 // parameter blocks, its lights and the statistics read back are a frame's own and never zero: a
-// count of nothing at all would be a counter nothing reaches.
-TEST_CASE("frame transfer: a still scene moves its frame's own blocks and nothing else") {
+// count of nothing at all would be a counter nothing reaches. The statistics are held to the byte.
+// Tier: any device with 64-bit buffer atomics; the indexed draw's four words a view are only there
+// without mesh shaders, so the case is run under ENGINE_GFX_TEST_DEVICE=baseline as well.
+TEST_CASE("frame transfer: a still scene counts its frame's own blocks and nothing else") {
   Gpu gpu;
   if (!gpu.ok) {
     MESSAGE("skipped: " << gpu.why);
@@ -1777,21 +1793,122 @@ TEST_CASE("frame transfer: a still scene moves its frame's own blocks and nothin
       frame.history_reset = k == 0;
       REQUIRE_MESSAGE(rig.renderer.render_offscreen(frame, &why), why);
     }
-    const FrameTransferCounts& moved = rig.renderer.stats().last.gpu.transfer;
+    const FrameTransferCounts& counts = rig.renderer.stats().last.gpu.transfer;
     if (std::strcmp(on, "false") == 0) {
-      CHECK_FALSE(moved.counted);
-      CHECK(moved.to_card() + moved.staged() + moved.from_card() == 0u);
+      CHECK_FALSE(counts.counted);
+      CHECK(counts.written() + counts.staged() + counts.copied_back() == 0u);
       continue;
     }
-    REQUIRE(moved.counted);
+    REQUIRE(counts.counted);
     for (const TransferPath still :
          {TransferPath::Poses, TransferPath::Deform, TransferPath::Motion, TransferPath::Records,
           TransferPath::Streamed, TransferPath::Fields, TransferPath::Captures}) {
       CAPTURE(static_cast<u32>(still));
-      CHECK(moved.at(still) == 0u);
+      CHECK(counts.at(still) == 0u);
     }
-    CHECK(moved.at(TransferPath::Params) >= sizeof(gfx::ResolveParams));
-    CHECK(moved.at(TransferPath::Lights) > 0u);
-    CHECK(moved.at(TransferPath::Statistics) > 0u);
+    CHECK(counts.at(TransferPath::Params) >= sizeof(gfx::ResolveParams));
+    CHECK(counts.at(TransferPath::Lights) > 0u);
+    CHECK(counts.at(TransferPath::Statistics) == statistics_bytes(rig.resolved, 1));
   }
+}
+
+// The parameter blocks are summed in one place for the frame, a view's times the views, so the same
+// still scene under one view and under three differs by two views' blocks exactly, and the blocks a
+// frame has one of drop out. Three because no layout has two views. Tier: any device with 64-bit
+// buffer atomics; the draw headers' resets are the indexed vertex tier's, so the case is run under
+// ENGINE_GFX_TEST_DEVICE=baseline as well.
+TEST_CASE("frame transfer: a view more is its parameter blocks and its statistics more") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  ScopedTunable transfer("renderer.frame.transfer", "true");
+  SceneDesc desc;
+  desc.meshes.push_back("");
+  constexpr ViewLayout k_layouts[2] = {ViewLayout::Single, ViewLayout::Surround3};
+  constexpr u64 k_views[2] = {1, 3};
+  u64 params[2] = {};
+  u64 a_view = 0;
+  for (u32 i = 0; i < 2; ++i) {
+    CAPTURE(i);
+    RenderSettings settings = plain_settings();
+    settings.views = k_layouts[i];
+    Rig rig;
+    REQUIRE_MESSAGE(rig.build(gpu.device, desc, settings), rig.error);
+    std::string why;
+    for (u32 k = 0; k < k_transfer_frames; ++k) {
+      FrameDesc frame;
+      frame.camera =
+          orbit_camera_at(rig.data.center, rig.data.radius, 22.0f, 0.4f, k_orbit_pitch);
+      frame.frame_index = k;
+      frame.history_reset = k == 0;
+      REQUIRE_MESSAGE(rig.renderer.render_offscreen(frame, &why), why);
+    }
+    const FrameTransferCounts& counts = rig.renderer.stats().last.gpu.transfer;
+    REQUIRE(counts.counted);
+    params[i] = counts.at(TransferPath::Params);
+    CHECK(counts.at(TransferPath::Statistics) == statistics_bytes(rig.resolved, k_views[i]));
+    a_view = sizeof(gfx::ResolveParams) + 2u * sizeof(gfx::CullParams) +
+             (rig.resolved.vertex_indexed ? 2u * sizeof(gfx::VertexDrawHeader) : 0u);
+  }
+  REQUIRE(params[1] > params[0]);
+  CHECK(params[1] - params[0] == (k_views[1] - k_views[0]) * a_view);
+}
+
+// The motion pass's words: a block a view, and an entry an instance that has moved, from the frame
+// after the move on (the table keeps it). The move itself is one instance record, staged for the
+// frame that draws it and no other. Tier: any device with 64-bit buffer atomics; nothing here
+// differs between the mesh and the vertex tiers.
+TEST_CASE("frame transfer: a moved instance is one motion entry and one record") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  ScopedTunable transfer("renderer.frame.transfer", "true");
+  ScopedTunable inputs("renderer.reconstruction.inputs", "true");
+  SceneDesc desc;
+  desc.meshes.push_back("");
+  desc.instances.push_back(SceneInstance{});
+  SceneInstance mover;
+  mover.transform.position = Vec3{0.0f, 2.0f, 0.0f};
+  mover.transform.scale = Vec3{0.25f, 0.25f, 0.25f};
+  desc.instances.push_back(mover);
+  Rig rig;
+  REQUIRE_MESSAGE(rig.build(gpu.device, desc, plain_settings()), rig.error);
+  std::string why;
+  constexpr u32 k_move_before = 4;  // moved between frame 3 and frame 4
+  bool still_seen = false;
+  bool moved_seen = false;
+  for (u32 k = 0; k < k_transfer_frames; ++k) {
+    if (k == k_move_before) {
+      mover.transform.position.x += rig.data.radius * 0.02f;
+      const u32 index = 1;
+      REQUIRE_MESSAGE(rig.renderer.move_instances(std::span<const u32>(&index, 1),
+                                                  std::span<const SceneInstance>(&mover, 1), &why),
+                      why);
+    }
+    FrameDesc frame;
+    frame.camera = orbit_camera_at(rig.data.center, rig.data.radius, 22.0f, 0.4f, k_orbit_pitch);
+    frame.frame_index = k;
+    frame.history_reset = k == 0;
+    REQUIRE_MESSAGE(rig.renderer.render_offscreen(frame, &why), why);
+    // The statistics are an earlier frame's, and name it: read the two either side of the move.
+    const FrameStats& last = rig.renderer.stats().last;
+    if (!last.gpu.transfer.counted) continue;
+    const u64 motion = last.gpu.transfer.at(TransferPath::Motion);
+    const u64 records = last.gpu.transfer.at(TransferPath::Records);
+    if (last.frame == k_move_before - 1) {
+      still_seen = true;
+      CHECK(motion == sizeof(gfx::MotionParams));
+      CHECK(records == 0u);
+    } else if (last.frame == k_move_before) {
+      moved_seen = true;
+      CHECK(motion == sizeof(gfx::MotionParams) + sizeof(gfx::MovedInstance));
+      CHECK(records == sizeof(gfx::InstanceDesc));
+    }
+  }
+  CHECK(still_seen);
+  CHECK(moved_seen);
 }

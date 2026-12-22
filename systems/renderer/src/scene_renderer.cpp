@@ -1050,8 +1050,8 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   slot_rt_references_.assign(desc.frames_in_flight, 0);
   slot_water_.assign(desc.frames_in_flight, SlotWater{});
   slot_gi_frame_.assign(desc.frames_in_flight, 0u);  // R327
-  slot_transfer_.assign(desc.frames_in_flight, FrameTransferCounts{});
-  scene.transfer().arm(frame_transfer_tunable());  // R227: read once, here
+  scene.transfer().arm(frame_transfer_tunable());  // R227: read once, here; off keeps no slots
+  slot_transfer_.assign(scene.transfer().on() ? desc.frames_in_flight : 0u, FrameTransferCounts{});
   slot_terrain_bytes_.assign(desc.frames_in_flight, 0);
   slot_cpu_.assign(desc.frames_in_flight, FrameCpu{});
   slot_submit_ns_.assign(desc.frames_in_flight, i64{0});
@@ -3678,7 +3678,7 @@ u64 SceneRenderer::submit_recorded(const FrameDesc& frame, std::string* error) {
     slot_counted_[slot] = count_frames_ ? u8{1} : u8{0};
     slot_rt_capacity_[slot] = resolved_.rt_chain ? scene_->rt_capacity() : 0u;
     slot_gi_frame_[slot] = gi_frame_ != gi_before ? gi_frame_ : 0u;  // R327
-    slot_transfer_[slot] = scene_->transfer().take();                // R227
+    if (slot < slot_transfer_.size()) slot_transfer_[slot] = scene_->transfer().take();  // R227
     if (slot < slot_rt_references_.size()) {
       slot_rt_references_[slot] = resolved_.rt_chain ? scene_->rt_reference_capacity() : 0u;
     }
@@ -4255,8 +4255,8 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     for (const u32 d : scene.water_deforms()) {
       table[d].first_part = std::bit_cast<u32>(clock);
       table[d].first_channel = std::bit_cast<u32>(tide_phase);
-      transfer.add(TransferPath::Deform, 2 * sizeof(u32));
     }
+    transfer.add(TransferPath::Deform, u64{scene.water_deforms().size()} * 2u * sizeof(u32));
     deform_table_address = scene.deform_frame_address(place);
   }
 
@@ -4275,6 +4275,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     // The load's entries carry weights; a streamed world's trees past them carry none
     // (renderer.md, "Streamed trees sway").
     const u32 weighted = scene.load_deform_count();
+    u64 weights_written = 0;  // R227
     for (u32 d = 0; d < weighted; ++d) {
       f32* pose = region + u64{d} * 2 * channels + channels;
       const u32 first = statics[d].first_channel;
@@ -4282,10 +4283,12 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
         const u32 at = first + c;
         pose[c] = at < frame.morph_weights.size() ? frame.morph_weights[at] : 0.0f;
       }
-      transfer.add(TransferPath::Deform, u64{statics[d].channel_count} * sizeof(f32));
+      weights_written += statics[d].channel_count;
     }
-    if (!scene.skinned())  // the records below; a skinned scene's are counted above
-      transfer.add(TransferPath::Deform, u64{statics.size()} * sizeof(gfx::DeformDesc));
+    // The weights, and the records below; a skinned scene's records are counted above.
+    transfer.add(TransferPath::Deform,
+                 weights_written * sizeof(f32) +
+                     (scene.skinned() ? 0u : u64{statics.size()} * sizeof(gfx::DeformDesc)));
     // A morphed scene always has a per-frame table, because the pose weights live in a per-place
     // region and each record has to point at this place's.
     gfx::DeformDesc* table = scene.deform_frame(place);
@@ -8101,12 +8104,17 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
         [&, stat_target](gfx::CommandList cb, gfx::RenderGraph&) {
           const gfx::BufferResource* arg_blocks[3] = {&scene.draw_args[0], &scene.draw_args[1],
                                                       &scene.sw_args};
+          u64 copied = 0;  // R227: the bytes of the copies below, summed where each is recorded
+          const auto copy_stat = [&](gfx::BufferHandle from, const gfx::BufferCopy& region) {
+            cb.copy_buffer(from, stat_target->buffer, region);
+            copied += region.size;
+          };
           for (u32 v = 0; v < views; ++v) {
             for (u32 i = 0; i < 3; ++i) {
               const gfx::BufferCopy copy{view_frames[v].args_offset,
                                          sizeof(u32) * (u64{v} * k_stat_words + 3 * i),
                                          sizeof(u32) * 3};
-              cb.copy_buffer(arg_blocks[i]->buffer, stat_target->buffer, copy);
+              copy_stat(arg_blocks[i]->buffer, copy);
             }
             // The indexed draw's cursor and fallback count, words 5 and 15 of each run's header.
             for (u32 run = 0; vertex_indexed && run < 2; ++run) {
@@ -8116,53 +8124,47 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
                                            sizeof(u32)};
               const gfx::BufferCopy overflow{header + offsetof(gfx::VertexDrawHeader, overflow),
                                              at + sizeof(u32), sizeof(u32)};
-              cb.copy_buffer(scene.vertex_headers.buffer, stat_target->buffer, cursor);
-              cb.copy_buffer(scene.vertex_headers.buffer, stat_target->buffer, overflow);
+              copy_stat(scene.vertex_headers.buffer, cursor);
+              copy_stat(scene.vertex_headers.buffer, overflow);
             }
           }
           {  // the frame's drop counts and the resolve's capped pixels, into view 0's last three
             const gfx::BufferCopy drops{scene.run_drops_offset(), sizeof(u32) * k_run_drop_word,
                                         sizeof(u32) * 3};
-            cb.copy_buffer(scene.visible.buffer, stat_target->buffer, drops);
+            copy_stat(scene.visible.buffer, drops);
             // The smooth surfaces' rays (R71), the list's fourth word, behind the chain's block.
             const gfx::BufferCopy rays{scene.run_drops_offset() + sizeof(u32) * 3,
                                        sizeof(u32) * reflect_stat_word(views), sizeof(u32)};
-            cb.copy_buffer(scene.visible.buffer, stat_target->buffer, rays);
+            copy_stat(scene.visible.buffer, rays);
           }
           if (deform_on) {
             const gfx::BufferCopy copy{0, sizeof(u32) * u64{k_stat_words} * views,
                                        sizeof(gfx::DeformAlloc)};
-            cb.copy_buffer(scene.deform_alloc.buffer, stat_target->buffer, copy);
+            copy_stat(scene.deform_alloc.buffer, copy);
           }
           // What the ray tracing chain built and wanted, which is what its capacity is sized by.
           if (rt_chain) {
             const gfx::BufferCopy copy{0, sizeof(u32) * (u64{k_stat_words} * views + k_alloc_words),
                                        sizeof(u32) * k_rt_words};
-            cb.copy_buffer(scene.record_count.buffer, stat_target->buffer, copy);
+            copy_stat(scene.record_count.buffer, copy);
           }
           // Each shadow cascade's block and, on the indexed draw, its cursor and fallback count,
           // behind the chain's.
           for (u32 c = 0; c < cascade_runs; ++c) {
             const u64 at = sizeof(u32) * (shadow_stat_base(views) + u64{k_shadow_stat_words} * c);
             const gfx::BufferCopy args{scene.shadow_args_offset(c), at, sizeof(u32) * 3};
-            cb.copy_buffer(scene.shadow_args.buffer, stat_target->buffer, args);
+            copy_stat(scene.shadow_args.buffer, args);
             if (vertex_indexed) {
               const u64 header = scene.shadow_vertex_header_offset(c);
               const gfx::BufferCopy cursor{header + offsetof(gfx::VertexDrawHeader, cursor),
                                            at + 3 * sizeof(u32), sizeof(u32)};
               const gfx::BufferCopy overflow{header + offsetof(gfx::VertexDrawHeader, overflow),
                                              at + 4 * sizeof(u32), sizeof(u32)};
-              cb.copy_buffer(scene.vertex_headers.buffer, stat_target->buffer, cursor);
-              cb.copy_buffer(scene.vertex_headers.buffer, stat_target->buffer, overflow);
+              copy_stat(scene.vertex_headers.buffer, cursor);
+              copy_stat(scene.vertex_headers.buffer, overflow);
             }
           }
-          // R227: the words those copies hold (three blocks and two cursors a view, four totals,
-          // the chain's, a block and a cursor a cascade) and the allocator's.
-          const u64 words = u64{views} * (9u + (vertex_indexed ? 4u : 0u)) + 4u +
-                            (rt_chain ? k_rt_words : 0u) +
-                            u64{cascade_runs} * (3u + (vertex_indexed ? 2u : 0u));
-          scene.transfer().add(TransferPath::Statistics,
-                               words * sizeof(u32) + (deform_on ? sizeof(gfx::DeformAlloc) : 0u));
+          scene.transfer().add(TransferPath::Statistics, copied);
         });
   }
   // The sky's sums into this slot's statistics block, behind everything else there: the exposure

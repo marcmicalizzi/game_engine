@@ -25,18 +25,30 @@
   `ENGINE_BOARD_POWER_SMI` names another program to start in its place (a `.ps1` runs under pwsh),
   which is how the tests feed canned output; `ENGINE_BOARD_POWER=0` turns the sampler off.
 
-  **The link beside the watts** (roadmap R227; bench.md, the same section): a second sampler, held,
-  stopped and reduced the same way, runs only when `ENGINE_BOARD_LINK=1` asks for it. It is
+  **The link beside the watts** (roadmap R227; bench.md, the same section): a second sampler, held in
+  the same job object and reduced the same way, runs only when `ENGINE_BOARD_LINK=1` asks for it
+  (and not under `ENGINE_BOARD_POWER=0`, which turns both off). It reads
   `nvidia-smi dmon -s t -o DT -d 1`, whose `rxpci` and `txpci` are what the card receives from and
-  sends to the machine over PCIe, in MB/s: the driver's own byte counters over about 20 ms, once a
-  second. It needs no rights and no counter switch either. It is a second process beside a flight,
-  so a flight whose times are the result is flown without it.
+  sends to the machine over PCIe, in MB/s, one reading a second. How long the driver averages a
+  reading over is not known here, so the median over a long flight is what is read, never one
+  sample. It only reads, and needs nothing elevated and no counter switch.
+
+  It ends by its own count and is never ended by the tool on the ordinary path: the held child is a
+  loop of short counted rounds (`-c 5`) which writes each finished round into the run's file and
+  leaves when the stop file (`<Path>.stop`) is there. A stop writes that file and waits, so it takes
+  up to a round, about five seconds, and the file holds whole rounds: a program that keeps its lines
+  back until it ends loses none. Between two rounds a second may go unread. It is a second process
+  beside a flight, so a flight whose times are the result is flown without it.
 #>
 
 $script:Fields = @('watts', 'util_pct', 'memory_mib')
 # How a measured window is read against a one-second trailing average (Get-BoardPowerWindow).
 $script:LeadMs = 1000
 $script:TailMs = 250
+# The link's rounds: readings a round, one a second, and how long a stop waits for the round under
+# way before it ends the child itself.
+$script:LinkRoundCount = 5
+$script:LinkStopWaitMs = 30000
 
 function Initialize-BoardPowerJobApi {
   if ('EngineBoardPower.Job' -as [type]) { return }
@@ -95,26 +107,59 @@ function Start-BoardPowerSampler {
 }
 
 <#
-  The link's sampler (R227), once a second to `Path`: the same object as Start-BoardPowerSampler's
-  and stopped by the same Stop-BoardPowerSampler. $null, and nothing started, unless
-  ENGINE_BOARD_LINK=1 asks for it.
+  The link's sampler (R227), a reading a second to `Path`: the same object as
+  Start-BoardPowerSampler's and stopped by the same Stop-BoardPowerSampler, which waits for the round
+  under way. $null, and nothing started, unless ENGINE_BOARD_LINK=1 asks for it.
 #>
 function Start-BoardLinkSampler {
   [CmdletBinding()]
   param([Parameter(Mandatory)] [string]$Path)
   if ($env:ENGINE_BOARD_LINK -ne '1') { return $null }
-  return Start-SmiSampler -Path $Path -Arguments @('dmon', '-s', 't', '-o', 'DT', '-d', '1', '-i', '0')
+  # Whole, because the child writes the file itself and not through a redirection made here.
+  $full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
+  $quote = { param([string]$text) "'" + ($text -replace "'", "''") + "'" }
+  $loop = "Import-Module $(& $quote $PSCommandPath); Invoke-BoardLinkRounds -Path $(& $quote $full) -Owner $PID; exit 0"
+  return Start-SmiSampler -Path $full -Arguments @('-NoProfile', '-NonInteractive', '-Command', $loop) -Rounds
 }
 
-# nvidia-smi with `Arguments`, its output into `Path`, held by a job object: what both samplers are.
-function Start-SmiSampler([string]$Path, [string[]]$Arguments) {
+<#
+  The link sampler's child: rounds of `dmon -c 5`, each written into `Path` once it has ended, until
+  `<Path>.stop` is there. It leaves by itself in every case: at the stop file, when the process
+  `Owner` is gone (Linux has no job object), and after a round that failed or said nothing (no card),
+  whose words are kept for the reason. The program is resolved as the watts' is, the environment
+  being the starting tool's.
+#>
+function Invoke-BoardLinkRounds {
+  [CmdletBinding()]
+  param([Parameter(Mandatory)] [string]$Path, [Parameter(Mandatory)] [int]$Owner)
+  $cmd = Resolve-BoardPowerCommand
+  if ($null -eq $cmd) { return }
+  $argv = @($cmd.Prefix) + @('dmon', '-s', 't', '-o', 'DT', '-d', '1', '-c', "$script:LinkRoundCount", '-i', '0')
+  while (-not (Test-Path -LiteralPath "$Path.stop") -and (Get-Process -Id $Owner -ErrorAction SilentlyContinue)) {
+    $round = @(& $cmd.File @argv | ForEach-Object { "$_" })
+    $code = $LASTEXITCODE
+    if ($round.Count -gt 0) { [IO.File]::AppendAllLines($Path, [string[]]$round) }
+    if ($code -ne 0 -or $round.Count -eq 0) { break }
+  }
+}
+
+# nvidia-smi with `Arguments`, its output into `Path`, held by a job object: the watts' sampler. With
+# `Rounds` it is this PowerShell with them, the link's loop, which writes `Path` itself.
+function Start-SmiSampler([string]$Path, [string[]]$Arguments, [switch]$Rounds) {
   # The local offset nvidia-smi's stamps are written in, taken once as the sampler starts and kept
   # beside the samples (`<Path>.offset`, minutes), so a stamp in the hour a clock falls back is not
-  # read an hour off (a flight never spans an offset change in a way that matters).
-  $sampler = [pscustomobject]@{ Process = $null; Path = $Path; Job = [IntPtr]::Zero; Absent = ''; Offset = [DateTimeOffset]::Now.Offset }
+  # read an hour off (a flight never spans an offset change in a way that matters). `Stop` is the
+  # file whose presence asks a loop of rounds to leave, empty for a sampler that has to be ended.
+  $sampler = [pscustomobject]@{ Process = $null; Path = $Path; Job = [IntPtr]::Zero; Absent = ''; Offset = [DateTimeOffset]::Now.Offset; Stop = '' }
   if ($env:ENGINE_BOARD_POWER -eq '0') { $sampler.Absent = 'the sampler is off (ENGINE_BOARD_POWER=0)'; return $sampler }
   $cmd = Resolve-BoardPowerCommand
   if ($null -eq $cmd) { $sampler.Absent = 'no nvidia-smi on this machine'; return $sampler }
+  $stdout = $Path
+  if ($Rounds) {
+    $cmd = [pscustomobject]@{ File = (Get-Process -Id $PID).Path; Prefix = @() }
+    $sampler.Stop = "$Path.stop"
+    $stdout = "$Path.out"
+  }
   $isWin = $IsWindows -or ($env:OS -eq 'Windows_NT')
   # The job API is compiled before the process exists, so what lies between the start and the job
   # is a few calls and not the compile's second: a tool that dies there orphans nothing that never
@@ -129,8 +174,12 @@ function Start-SmiSampler([string]$Path, [string[]]$Arguments) {
   $quoted = @($argv | ForEach-Object { '"' + ("$_" -replace '"', '\"') + '"' })
   try {
     Set-Content -LiteralPath "$Path.offset" -Value ([int]$sampler.Offset.TotalMinutes)
+    if ($Rounds) {  # what an earlier run left would stop the loop at once, or be read as this run's
+      Remove-Item -LiteralPath $sampler.Stop -Force -ErrorAction SilentlyContinue
+      [IO.File]::WriteAllText($Path, '')
+    }
     $sampler.Process = Start-Process -FilePath $cmd.File -ArgumentList $quoted -PassThru -NoNewWindow `
-      -RedirectStandardOutput $Path -RedirectStandardError "$Path.err"
+      -RedirectStandardOutput $stdout -RedirectStandardError "$Path.err"
     $null = $sampler.Process.Handle  # kept, so the exit code is there after the exit
   } catch {
     $sampler.Absent = "nvidia-smi did not start: $($_.Exception.Message)"
@@ -153,15 +202,28 @@ function Start-SmiSampler([string]$Path, [string[]]$Arguments) {
   return $sampler
 }
 
-# Stops a sampler and waits for it to be gone. Safe to call twice and on an absent one.
+# Stops a sampler and waits for it to be gone. Safe to call twice and on an absent one. A loop of
+# rounds is asked to leave by its stop file and waited for, a round at most; only one that has not
+# left by the bound is ended here, as the watts' sampler, which has no count of its own, always is.
 function Stop-BoardPowerSampler {
   [CmdletBinding()]
   param($Sampler)
   if ($null -eq $Sampler) { return }
   $p = $Sampler.Process
   if ($null -ne $p) {
+    if ($Sampler.Stop) {
+      try {
+        if (-not $p.HasExited) {
+          [IO.File]::WriteAllText($Sampler.Stop, '')
+          $null = $p.WaitForExit($script:LinkStopWaitMs)
+        }
+      } catch { }
+    }
     try { if (-not $p.HasExited) { $p.Kill() } } catch { }
     try { $null = $p.WaitForExit(10000) } catch { }
+    if ($Sampler.Stop) {
+      Remove-Item -LiteralPath $Sampler.Stop, "$($Sampler.Path).out" -Force -ErrorAction SilentlyContinue
+    }
   }
   if ($Sampler.Job -ne [IntPtr]::Zero) {
     try { [void][EngineBoardPower.Job]::CloseHandle($Sampler.Job) } catch { }
@@ -339,15 +401,16 @@ function Read-BoardLinkSamples {
 <#
   The link over the measured windows: { count, rx_mb_s, tx_mb_s, absent, instrument }, each rate its
   median, p10, p90 and count, as Get-BoardPowerWindow's fields are. A stamp is a whole second and
-  the sample was taken somewhere in it, so one counts when its whole second lies in a window; there
-  is no trailing average to lead in, the counter being read over about 20 ms.
+  the sample was taken somewhere in it, so one counts when its whole second lies in a window. How
+  long the driver averages a reading over is not known here, so a window's first sample may carry
+  some of what came before it: read the median over a long flight, never one sample.
 #>
 function Get-BoardLinkWindow {
   [CmdletBinding()]
   param([Parameter(Mandatory)] [AllowEmptyCollection()] [object[]]$Samples, [AllowEmptyCollection()] [object[]]$Windows = @(),
         [string]$Said = '', [string]$Absent = '')
   $block = [ordered]@{ count = 0; rx_mb_s = $null; tx_mb_s = $null; absent = ''
-                       instrument = 'nvidia-smi dmon rxpci/txpci (the PCIe link, the card''s side; about 20 ms of it once a second)' }
+                       instrument = 'nvidia-smi dmon rxpci/txpci (the PCIe link, the card''s side; one reading a second, its averaging period not known)' }
   if ($Absent) { $block.absent = $Absent; return [pscustomobject]$block }
   if (@($Windows).Count -eq 0) { $block.absent = 'the summary carries no measured window'; return [pscustomobject]$block }
   if (@($Samples).Count -eq 0) {
@@ -406,5 +469,5 @@ function Format-BoardPower($Block) {
 }
 
 Export-ModuleMember -Function Start-BoardPowerSampler, Stop-BoardPowerSampler, Read-BoardPowerSamples,
-  Get-BoardPowerWindow, Get-BoardPower, Format-BoardPower, Start-BoardLinkSampler, Read-BoardLinkSamples,
-  Get-BoardLinkWindow, Get-BoardLink, Format-BoardLink
+  Get-BoardPowerWindow, Get-BoardPower, Format-BoardPower, Start-BoardLinkSampler, Invoke-BoardLinkRounds,
+  Read-BoardLinkSamples, Get-BoardLinkWindow, Get-BoardLink, Format-BoardLink

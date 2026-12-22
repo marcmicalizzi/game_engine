@@ -9,7 +9,9 @@
   the percentiles, `[N/A]`, a card nvidia-smi does not find, no window at all), and a stand-in for
   nvidia-smi (ENGINE_BOARD_POWER_SMI, a script printing a line every 50 ms until it is stopped) is
   started and stopped: the samples land in the run's folder and the sampler is gone afterwards,
-  also when the tool that started it ends without running its `finally`. Then tools/flythrough.ps1
+  also when the tool that started it ends without running its `finally`. The link's sampler (R227)
+  runs over a stand-in that prints only when its count is reached, and is stopped in mid-round: it
+  leaves by itself and its file holds whole rounds. Then tools/flythrough.ps1
   over a stand-in engine-view puts the watts of its measured window in summary.json and the table,
   and tools/frame-budget.ps1 -FromSummaries reports them as a column held to no limit.
 
@@ -110,15 +112,19 @@ Test-That 'no card, no column and no window: absent with the reason, never a zer
   (Get-BoardLinkWindow -Samples @($own.Samples[1]) -Windows @([pscustomobject]@{ start_unix_ms = $l0; end_unix_ms = $l0 + 60000 })).absent -match 'no PCIe rate' -and
   (Get-BoardLinkWindow -Samples $link.Samples -Windows @()).absent -match 'no measured window'
 }
-$savedLink = $env:ENGINE_BOARD_LINK
-try {
-  $env:ENGINE_BOARD_LINK = ''
-  Test-That 'the link sampler starts nothing unless it is asked for' { $null -eq (Start-BoardLinkSampler -Path 'never-written.link.txt') }
-} finally { $env:ENGINE_BOARD_LINK = $savedLink }
 
 # A scratch directory of the test's own, removed at the end.
 $scratch = Join-Path ([IO.Path]::GetTempPath()) ("engine-board-power-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $scratch | Out-Null
+
+$savedLink = $env:ENGINE_BOARD_LINK
+try {
+  $env:ENGINE_BOARD_LINK = ''
+  $notAsked = Join-Path $scratch 'never-written.link.txt'
+  Test-That 'the link sampler starts nothing and writes nothing unless it is asked for' {
+    $null -eq (Start-BoardLinkSampler -Path $notAsked) -and @(Get-ChildItem -LiteralPath $scratch).Count -eq 0
+  }
+} finally { $env:ENGINE_BOARD_LINK = $savedLink }
 
 Write-Host 'absent, with a reason'
 $na = Get-BoardPowerWindow -Samples (Read-BoardPowerSamples -Lines @((Line 1000 '[N/A]'), (Line 1250 '[N/A]'))).Samples -Windows @((Window 0 2000))
@@ -195,6 +201,47 @@ try {
   Test-That 'its lines are in the run''s folder and reduce over the window' { (Test-Path $csv) -and $block.count -ge 5 -and $block.watts.median -ge 300 -and $block.watts.median -le 302 -and $block.util_pct.median -eq 88 }
   Stop-BoardPowerSampler $sampler
   Test-That 'stopping twice is harmless' { $sampler.Process.HasExited }
+
+  Write-Host 'the link''s sampler ends by its own count (R227)'
+  # A stand-in that keeps its rows back until its count is reached, as a program with a buffered
+  # output does: ended in mid-round it would print none of them. It notes each round as it begins,
+  # so the stop below lands inside the second one, whatever the machine's load.
+  $rounds = Join-Path $scratch 'rounds.txt'
+  $linkSmi = Join-Path $scratch "smi-stub-$tag-link.ps1"
+  @(
+    '$n = [int]$args[[array]::IndexOf($args, ''-c'') + 1]'
+    "[IO.File]::AppendAllText('$($rounds -replace "'", "''")', 'round' + [Environment]::NewLine)"
+    '$rows = @(for ($i = 0; $i -lt $n; $i++) {'
+    '  Start-Sleep -Milliseconds 300'
+    '  '' {0}      0   {1}      8'' -f (Get-Date).ToString(''yyyyMMdd   HH:mm:ss'', [Globalization.CultureInfo]::InvariantCulture), (100 + $i)'
+    '})'
+    '''#Date       Time        gpu  rxpci  txpci'''
+    '''#YYYYMMDD   HH:MM:SS    Idx   MB/s   MB/s'''
+    '$rows'
+    'exit 0'
+  ) | Set-Content $linkSmi
+  $begun = { if (Test-Path -LiteralPath $rounds) { @(Get-Content -LiteralPath $rounds).Count } else { 0 } }
+  $linkFile = Join-Path $scratch 'run.link.txt'
+  try {
+    $env:ENGINE_BOARD_POWER_SMI = $linkSmi
+    $env:ENGINE_BOARD_LINK = '1'
+    $from = [DateTimeOffset]::Now.ToUnixTimeMilliseconds()
+    $linker = Start-BoardLinkSampler -Path $linkFile
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    while ((& $begun) -lt 2 -and $sw.Elapsed.TotalSeconds -lt 60) { Start-Sleep -Milliseconds 50 }
+    Stop-BoardPowerSampler $linker
+  } finally { $env:ENGINE_BOARD_POWER_SMI = $smi; $env:ENGINE_BOARD_LINK = $savedLink }
+  $to = [DateTimeOffset]::Now.ToUnixTimeMilliseconds()
+  $ran = & $begun
+  $wide = [pscustomobject]@{ measured = @([pscustomobject]@{ repeat = 0; start_unix_ms = $from - 5000; end_unix_ms = $to + 5000 }) }
+  $linked = Get-BoardLink -Sampler $linker -Summary $wide
+  Test-That 'stopped in mid-round it leaves by itself, not ended by the tool' {
+    -not $linker.Absent -and $linker.Process.HasExited -and $linker.Process.ExitCode -eq 0 -and (Get-Stubs).Count -eq 0
+  }
+  Test-That 'and its file holds whole rounds, the one under way at the stop included' {
+    $ran -ge 2 -and -not $linked.absent -and $linked.count -eq 5 * $ran -and $linked.rx_mb_s.median -eq 102 -and $linked.tx_mb_s.median -eq 8
+  }
+  Test-That 'the stop file and the loop''s own output are gone' { -not (Test-Path "$linkFile.stop") -and -not (Test-Path "$linkFile.out") }
 
   if ($IsWin) {
     Write-Host 'a tool that ends without its finally'

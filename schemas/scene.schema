@@ -3038,17 +3038,18 @@ struct FrameZones @version(2) {
   dropped: u32 = 0
 }
 
-/// **The bytes a frame moved to and from the card, by path** (R227; docs/subsystems/renderer.md,
-/// "What a frame moves to and from the card"; `renderer::FrameTransferCounts`): what was written
-/// since the submission before this frame's, counted where it was written, with
-/// `renderer.frame.transfer` on. `to_card` is the frame's thread's own writes for the frame, the sum
-/// of `poses` to `lights`; `staged` is what was staged for the frame's copies, `streamed` and
-/// `fields`; `from_card` is what the frame's commands copied into memory the CPU reads, the sum of
-/// `statistics` to `captures`. **Bytes written, not bytes over the link**: every one of these
-/// buffers is in the machine's memory, so a table the shaders read in place crosses as often as
-/// their reads miss the card's caches and a staged byte crosses once.
+/// **The bytes a frame wrote for the card, staged for it and copied back, by path** (R227;
+/// docs/subsystems/renderer.md, "What a frame writes for the card and copies back";
+/// `renderer::FrameTransferCounts`): what was written since the submission before this frame's,
+/// counted where it was written, with `renderer.frame.transfer` on. `written` is the frame's
+/// thread's own writes for the frame, the sum of `poses` to `lights`, and leaves `staged` out;
+/// `staged` is what was staged for the frame's copies, `streamed` and `fields`; `copied_back` is
+/// what the frame's commands copied into memory the CPU reads, the sum of `statistics` to
+/// `captures`. **Bytes written, not bytes over the link**: every one of these buffers is in the
+/// machine's memory, so a table the shaders read in place crosses as often as their reads miss the
+/// card's caches and a staged byte crosses once.
 struct FrameTransfer @version(1) {
-  to_card: u64 = 0
+  written: u64 = 0
   /// The trees' part poses, the field block and the trail's rows.
   poses: u64 = 0
   /// The deform table's copies, the bones and the pose morph weights.
@@ -3066,7 +3067,7 @@ struct FrameTransfer @version(1) {
   streamed: u64 = 0
   /// A moving ground's fields, evaluated on the workers.
   fields: u64 = 0
-  from_card: u64 = 0
+  copied_back: u64 = 0
   statistics: u64 = 0
   /// The geometry pages' feedback.
   pages: u64 = 0
@@ -3108,10 +3109,10 @@ struct FrameTransfer @version(1) {
 /// 2026-12-21; the same section): `zones_ns` at `FrameZones` version 2, each start as the gap from
 /// the end of the zone before it (`gap_ns`) where version 4 wrote it whole (`start_ns`, gone and
 /// refused in the same way). The one reader of versions 3 and 4 is `tools/gpu-pass-metrics.ps1`, for
-/// kept binaries (bench.md). Version 6 (R227): `transfer`, the bytes the frame moved to and from the
-/// card by path (`FrameTransfer`), null with `renderer.frame.transfer` off. It is a CPU count and
-/// stands here because it is read against the frame's span; a frame whose span did not come back has
-/// no block of either.
+/// kept binaries (bench.md). Version 6 (R227): `transfer`, the bytes the frame wrote for the card,
+/// staged for it and copied back, by path (`FrameTransfer`), null with `renderer.frame.transfer`
+/// off. It is a CPU count and stands here because it is read against the frame's span; a frame whose
+/// span did not come back has no block of either.
 struct FrameGpu @version(6) @additive(2, 3, 4, 6) {
   span_ms: f64 = 0
   untimed_ms: f64 = 0
@@ -3999,14 +4000,14 @@ struct FlythroughGi @version(1) {
   guided: Percentiles
 }
 
-/// **The bytes moved to and from the card over a run** (R227; `FrameGpu.transfer`): the records that
-/// carried the block, and over the path's frames, of each frame's median across the repeats, every
-/// figure of `FrameTransfer` under its own name, in bytes a frame. Read `median` and `max`: a path
-/// that moves on a few frames only (`streamed`, `instances`) has a median of zero and a most that is
-/// not.
+/// **The bytes written for the card, staged for it and copied back over a run** (R227;
+/// `FrameGpu.transfer`): the records that carried the block, and over the path's frames, of each
+/// frame's median across the repeats, every figure of `FrameTransfer` under its own name, in bytes
+/// a frame: written, not over the link. Read `median` and `max`: a path written on a few frames
+/// only (`streamed`, `instances`) has a median of zero and a most that is not.
 struct FlythroughTransfer @version(1) {
   records: u32 = 0
-  to_card: Percentiles
+  written: Percentiles
   poses: Percentiles
   deform: Percentiles
   motion: Percentiles
@@ -4016,7 +4017,7 @@ struct FlythroughTransfer @version(1) {
   staged: Percentiles
   streamed: Percentiles
   fields: Percentiles
-  from_card: Percentiles
+  copied_back: Percentiles
   statistics: Percentiles
   pages: Percentiles
   textures: Percentiles
@@ -4065,8 +4066,8 @@ struct FlythroughTransfer @version(1) {
 /// Version 27 (R417): `coverage`, the census's entries by whether their pair or instance owns a
 /// pixel.
 ///
-/// Version 28 (R227): `transfer`, the bytes the frames moved to and from the card
-/// (`FlythroughTransfer`).
+/// Version 28 (R227): `transfer`, the bytes the frames wrote for the card, staged for it and copied
+/// back (`FlythroughTransfer`).
 struct FlythroughSummary @version(28) @additive(24, 25, 26, 27, 28) {
   /// "engine.flythrough.v1".
   format: string
@@ -4227,7 +4228,7 @@ struct FlythroughSummary @version(28) @additive(24, 25, 26, 27, 28) {
   /// counted frames, with the instances newly seen between consecutive counted frames
   /// (`renderer::coverage_summary`). Null with the tunable off.
   coverage: json @since(27)
-  /// Version 28 (R227): the bytes a frame moved to and from the card, by path (see
-  /// `FlythroughTransfer`). Null when no record carries them: `renderer.frame.transfer` off.
+  /// Version 28 (R227): the bytes a frame wrote for the card, staged for it and copied back, by path
+  /// (see `FlythroughTransfer`). Null when no record carries them: `renderer.frame.transfer` off.
   transfer: FlythroughTransfer? = null @since(28)
 }

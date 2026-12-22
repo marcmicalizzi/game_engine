@@ -1931,7 +1931,7 @@ class SceneRenderer {
   // R327: the cache's frame count each slot's frame ran its bounce to, 0 for a frame that ran none:
   // only such a frame copied its counts into the slot's statistics block.
   Vector<u32> slot_gi_frame_;
-  Vector<FrameTransferCounts> slot_transfer_;  // R227: what each slot's frame moved, by path
+  Vector<FrameTransferCounts> slot_transfer_;  // R227: a slot's frame's; empty with the count off
   Vector<u32> slot_holes_;
   Vector<u32> slot_table_slots_;  // and what it wrote into the table set it flipped to
   Vector<u32> slot_table_pairs_;

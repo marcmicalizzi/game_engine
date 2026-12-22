@@ -48,7 +48,9 @@
   `board_power` and into the table; absent with a reason where nothing could be read. On by default
   here (ENGINE_BOARD_POWER=0 turns it off); tools/frame-budget.ps1 samples only with =1 (T259).
   With ENGINE_BOARD_LINK=1 a second sampler reads the PCIe link once a second into `<tag>.link.txt`,
-  and the summary carries it as `board_link` (R227; the same section of bench.md).
+  and the summary carries it as `board_link` (R227; the same section of bench.md). It ends by its
+  own count, so each run then waits for its last round, about five seconds. ENGINE_BOARD_POWER=0
+  turns both off.
 
   Exit code: 0 when every run succeeded, 1 otherwise.
 #>

@@ -1,18 +1,18 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "R227",
-  "reason": "R227: record_frame, submit_recorded and the scene count the bytes they write where they write them, behind renderer.frame.transfer (off), a line a site; renderer.md takes the section that says where each buffer lives and what crosses, bench.md the link beside the watts, frame-waits-on-the-card.md section 19 (the flights and how they are read), apps.md the two JSON fields",
+  "reason": "record_frame, submit_recorded and the scene count the bytes they write where they write them, behind renderer.frame.transfer (off), a line a site; renderer.md takes the section that says where each buffer lives, what crosses, what is not counted and what the switch costs off, bench.md the link beside the watts and how its sampler ends, frame-waits-on-the-card.md section 19 (the flights and how they are read), apps.md the two JSON fields",
   "date": "2026-12-22",
   "by": "Marc Micalizzi",
   "deltas": {
-    "renderer.record_frame.lines": 36,
+    "renderer.record_frame.lines": 38,
     "renderer.gpu_scene_cpp.lines": 22,
     "renderer.gpu_scene_h.lines": 5,
-    "page:docs/subsystems/renderer.md": 4736,
-    "page:docs/subsystems/apps.md": 293,
+    "page:docs/subsystems/renderer.md": 6170,
+    "page:docs/subsystems/apps.md": 367,
     "page:docs/subsystems/protocol.md": -6,
     "page:docs/ci/what-to-run.md": -42,
-    "page:docs/experiments/frame-waits-on-the-card.md": 3538,
-    "page:docs/subsystems/bench.md": 1392
+    "page:docs/experiments/frame-waits-on-the-card.md": 4365,
+    "page:docs/subsystems/bench.md": 2028
   }
 }

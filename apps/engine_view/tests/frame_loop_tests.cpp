@@ -345,11 +345,11 @@ TEST_CASE(
   CHECK(on.record_allocations == off.record_allocations + 3 * u64{k_frames});
 }
 
-// Roadmap R227 (renderer.md, "What a frame moves to and from the card"): with
+// Roadmap R227 (renderer.md, "What a frame writes for the card and copies back"): with
 // `renderer.frame.transfer` on, every write of the frame adds to a count held inline and the
 // frame's snapshot goes into its slot's place, so the frame allocates nothing, nor does building
 // its record (the block is fifteen numbers). The other flights of this file are the switch off, and
-// carry no block.
+// their records carry the field as null.
 TEST_CASE(
     "frame loop: the desert overlook with its transfer count on allocates nothing in its second "
     "flight" *

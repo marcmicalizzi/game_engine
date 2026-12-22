@@ -1,7 +1,7 @@
-// What a frame moves to and from the card, by path (roadmap R227; docs/subsystems/renderer.md,
-// "What a frame moves to and from the card"): the counter, the record's block and the summary's
-// arithmetic, with no device. The device's side, a deforming frame's count against the tables it
-// wrote, is in motion_tests.cpp beside the fixtures that deform.
+// What a frame writes for the card and copies back, by path (roadmap R227;
+// docs/subsystems/renderer.md, "What a frame writes for the card and copies back"): the counter,
+// the record's block and the summary's arithmetic, with no device. The device's side, a frame's
+// count against what it wrote, is in motion_tests.cpp beside the fixtures that deform and move.
 #include <core/json/json.h>
 #include <core/json/json_value.h>
 #include <core/schema/json_reflect.h>
@@ -33,9 +33,9 @@ scene::FrameRecord through_json(const scene::FrameRecord& record) {
   return back;
 }
 
-// A frame with a GPU span whose paths moved 1, 2, 4, ... times `unit` bytes in the enum's order, so
-// a figure that summed a wrong path, or landed under a wrong name, is another number.
-FrameStats moved(u64 unit) {
+// A frame with a GPU span whose paths counted 1, 2, 4, ... times `unit` bytes in the enum's order,
+// so a figure that summed a wrong path, or landed under a wrong name, is another number.
+FrameStats counted(u64 unit) {
   FrameStats stats;
   stats.gpu.valid = true;
   stats.gpu.span_ms = 1.0;
@@ -57,7 +57,7 @@ TEST_CASE("frame transfer: the switch is off by default, and off counts nothing"
   const FrameTransferCounts taken = counter.take();
   CHECK_FALSE(counter.on());
   CHECK_FALSE(taken.counted);
-  CHECK(taken.to_card() == 0u);
+  CHECK(taken.written() == 0u);
 }
 
 TEST_CASE("frame transfer: a take is the bytes since the take before it, each under its path") {
@@ -70,22 +70,22 @@ TEST_CASE("frame transfer: a take is the bytes since the take before it, each un
   const FrameTransferCounts first = counter.take();
   CHECK(first.counted);
   CHECK(first.at(TransferPath::Poses) == 120u);
-  CHECK(first.to_card() == 120u);  // the staged bytes are a sum of their own
+  CHECK(first.written() == 120u);  // the staged bytes are a sum of their own
   CHECK(first.staged() == 7u);
-  CHECK(first.from_card() == 3u);
+  CHECK(first.copied_back() == 3u);
   counter.add(TransferPath::Lights, 5);
   const FrameTransferCounts second = counter.take();
   CHECK(second.counted);  // still on
-  CHECK(second.to_card() == 5u);
+  CHECK(second.written() == 5u);
   CHECK(second.staged() == 0u);
-  CHECK(second.from_card() == 0u);
+  CHECK(second.copied_back() == 0u);
   counter.add(TransferPath::Lights, 5);
   counter.arm(true);  // a renderer made again starts over
-  CHECK(counter.take().to_card() == 0u);
+  CHECK(counter.take().written() == 0u);
 }
 
 TEST_CASE("frame transfer: the record carries the block through its file, and none when off") {
-  const scene::FrameRecord record = through_json(frame_record(moved(1), 0, 0, 0.0));
+  const scene::FrameRecord record = through_json(frame_record(counted(1), 0, 0, 0.0));
   REQUIRE(record.gpu_frame.has_value());
   REQUIRE(record.gpu_frame->transfer.has_value());
   const scene::FrameTransfer& t = *record.gpu_frame->transfer;
@@ -101,22 +101,22 @@ TEST_CASE("frame transfer: the record carries the block through its file, and no
   CHECK(t.pages == 512u);
   CHECK(t.textures == 1024u);
   CHECK(t.captures == 2048u);
-  CHECK(t.to_card == 63u);
+  CHECK(t.written == 63u);
   CHECK(t.staged == 192u);
-  CHECK(t.from_card == 3840u);
+  CHECK(t.copied_back == 3840u);
 
-  // Counted and nothing moved is a block of zeros; not counted is no block.
-  const scene::FrameRecord still = through_json(frame_record(moved(0), 0, 0, 0.0));
+  // Counted and nothing written is a block of zeros; not counted is a null field.
+  const scene::FrameRecord still = through_json(frame_record(counted(0), 0, 0, 0.0));
   REQUIRE(still.gpu_frame.has_value());
   REQUIRE(still.gpu_frame->transfer.has_value());
-  CHECK(still.gpu_frame->transfer->to_card == 0u);
-  FrameStats off = moved(1);
+  CHECK(still.gpu_frame->transfer->written == 0u);
+  FrameStats off = counted(1);
   off.gpu.transfer = FrameTransferCounts{};
   const scene::FrameRecord plain = through_json(frame_record(off, 0, 0, 0.0));
   REQUIRE(plain.gpu_frame.has_value());
   CHECK_FALSE(plain.gpu_frame->transfer.has_value());
   // A frame whose span did not come back has no `gpu_frame` to carry it.
-  FrameStats lost = moved(1);
+  FrameStats lost = counted(1);
   lost.gpu.valid = false;
   CHECK_FALSE(frame_record(lost, 0, 0, 0.0).gpu_frame.has_value());
 }
@@ -140,33 +140,54 @@ TEST_CASE("frame transfer: a record written before the block still reads") {
 }
 
 TEST_CASE("frame transfer: the summary is each frame's median across its repeats, by figure") {
-  // Four frames of three repeats. Frame f moves f + 1 times the unit; the repeats differ by one
+  // Four frames of three repeats. Frame f counts f + 1 times the unit; the repeats differ by one
   // unit either side, so each frame's median is its middle repeat's. In no order of the file's.
   Vector<scene::FrameRecord> records;
   const u64 offset[3] = {11, 9, 10};
   for (u32 r = 0; r < 3; ++r) {
     for (u32 f = 4; f-- > 0;)
-      records.push_back(frame_record(moved((f + 1) * offset[r]), r, f, 0.0));
+      records.push_back(frame_record(counted((f + 1) * offset[r]), r, f, 0.0));
   }
-  // A path that moved on one frame alone: its median is zero and its most is not.
-  for (scene::FrameRecord& record : records)
-    record.gpu_frame->transfer->streamed = record.frame == 2 ? 5000u : 0u;
   CameraPath path;
   scene::FlythroughSummary summary;
   summarize_frames(std::span<const scene::FrameRecord>(records.data(), records.size()), 4, 3, path,
                    summary);
   REQUIRE(summary.transfer.has_value());
-  const scene::FlythroughTransfer& t = *summary.transfer;
-  CHECK(t.records == 12u);
-  // The frames' medians are 10, 20, 30 and 40 units, whose median is 25.
-  CHECK(t.poses.median == doctest::Approx(25.0));
-  CHECK(t.poses.max == doctest::Approx(40.0));
-  CHECK(t.deform.median == doctest::Approx(50.0));
-  CHECK(t.lights.max == doctest::Approx(40.0 * 32.0));
-  CHECK(t.to_card.median == doctest::Approx(25.0 * 63.0));
-  CHECK(t.from_card.max == doctest::Approx(40.0 * 3840.0));
-  CHECK(t.streamed.median == doctest::Approx(0.0));
-  CHECK(t.streamed.max == doctest::Approx(5000.0));
+  CHECK(summary.transfer->records == 12u);
+  // The frames' medians are 10, 20, 30 and 40 units, whose median is 25: every figure's, times its
+  // path's weight, so a figure missing from the summary's table or crossed with another fails here
+  // by its name.
+  struct Weighed {
+    const char* name;
+    scene::Percentiles scene::FlythroughTransfer::*figure;
+    f64 weight;
+  };
+  using Block = scene::FlythroughTransfer;
+  const Weighed figures[] = {
+      {"written", &Block::written, 63.0},       {"poses", &Block::poses, 1.0},
+      {"deform", &Block::deform, 2.0},          {"motion", &Block::motion, 4.0},
+      {"instances", &Block::instances, 8.0},    {"params", &Block::params, 16.0},
+      {"lights", &Block::lights, 32.0},         {"staged", &Block::staged, 192.0},
+      {"streamed", &Block::streamed, 64.0},     {"fields", &Block::fields, 128.0},
+      {"copied_back", &Block::copied_back, 3840.0},
+      {"statistics", &Block::statistics, 256.0}, {"pages", &Block::pages, 512.0},
+      {"textures", &Block::textures, 1024.0},   {"captures", &Block::captures, 2048.0},
+  };
+  for (const Weighed& figure : figures) {
+    CAPTURE(figure.name);
+    const scene::Percentiles& found = (*summary.transfer).*figure.figure;
+    CHECK(found.median == doctest::Approx(25.0 * figure.weight));
+    CHECK(found.max == doctest::Approx(40.0 * figure.weight));
+  }
+
+  // A path written on one frame alone: its median is zero and its most is not.
+  for (scene::FrameRecord& record : records)
+    record.gpu_frame->transfer->streamed = record.frame == 2 ? 5000u : 0u;
+  summarize_frames(std::span<const scene::FrameRecord>(records.data(), records.size()), 4, 3, path,
+                   summary);
+  REQUIRE(summary.transfer.has_value());
+  CHECK(summary.transfer->streamed.median == doctest::Approx(0.0));
+  CHECK(summary.transfer->streamed.max == doctest::Approx(5000.0));
 
   // One record without the block is left out of its frame's median; none with it is no block.
   records[0].gpu_frame->transfer.reset();
