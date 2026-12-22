@@ -1792,7 +1792,7 @@ the point's two coordinates across it, blended by the normal's components (mater
   sampler, so a projected stochastic material reads every plane at its three tiles, nine reads a
   map at a chamfer; the cells case below holds that it draws, and differs from the projection alone.
 - **A scene with none pays nothing.** The specialization constant `gfx::k_spec_scene_projection`
-  (236; `k_max_specialization` was raised to 8 for it, 12 since W369) is set 0 wherever no material row is projected
+  (236; `k_max_specialization` was raised to 8 for it, 16 today) is set 0 wherever no material row is projected
   (`GpuScene::has_projected_materials`), so every projected line folds out of the resolve, its
   classes, its half pass and the bounce at the driver's compile; the early compile predicts it from
   the scene's `Mesh.projection` over a mesh no file of which it reads, and from the files' own words
