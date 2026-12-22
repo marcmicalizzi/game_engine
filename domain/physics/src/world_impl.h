@@ -86,10 +86,11 @@ struct World::Impl {
     Layer layer = Layer::Moving;
     bool debris = false;
     bool sensor = false;
-    // The body's constraints: the first of a list threaded through the constraints themselves, in
-    // the order of their handles, so destroying a body meets its own and reads no other.
-    ConstraintId constraints;
   };
+  // Two to a cache line: `read_transforms` reads one a body. What only some calls want of a body
+  // goes in an array beside the table (`constraints_of_body`). Here and not in the tests' size
+  // table, which cannot name a private type.
+  static_assert(sizeof(BodyEntry) == 32, "physics: BodyEntry is read a body a call; keep it at 32");
   struct ConstraintEntry {
     JPH::Ref<JPH::TwoBodyConstraint> joint;
     // A constraint to the world is one to a body of its own that stands at the anchor: static,
@@ -127,6 +128,13 @@ struct World::Impl {
   SlotMap<BodyEntry> bodies;
   SlotMap<SoftEntry> soft_bodies;
   SlotMap<ConstraintEntry> constraints;
+  // Each body's constraints, by its slot (`BodyId::handle.index`): the first of a list threaded
+  // through the constraints themselves, in the order of their handles, so destroying a body meets
+  // its own and reads no other. As long as `bodies` has slots; a free slot's is null, because
+  // `destroy_body` empties the list before it frees the slot.
+  Vector<ConstraintId> constraints_of_body;
+  // Calls refused because `max_constraints` were alive (`WorldStats::constraints_refused`).
+  u64 constraints_refused = 0;
   // The one shape every `world_anchor` shares, made with the first of them.
   JPH::RefConst<JPH::Shape> anchor_shape;
   // Bodies that are sensors: a world with none never looks an event's bodies up.
@@ -180,8 +188,8 @@ struct World::Impl {
     JPH::Vec3 a = JPH::Vec3::sZero();
     JPH::Vec3 b = JPH::Vec3::sZero();
   };
-  // Says whether the ends can be held together at all, and where.
-  Status check_ends(const ConstraintEnds& ends, HeldPoints& out) const;
+  // Says whether the ends can be held together at all, and where; counts a refusal past the limit.
+  Status check_ends(const ConstraintEnds& ends, HeldPoints& out);
   // Makes the joint `settings` describes between checked ends and enters it. The backend's body 1
   // is the engine's `b` and its body 2 the engine's `a`, because it measures 2 from 1.
   Status add_constraint(const JPH::TwoBodyConstraintSettings& settings, const ConstraintEnds& ends,

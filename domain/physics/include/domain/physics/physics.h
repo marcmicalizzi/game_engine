@@ -74,8 +74,9 @@ struct WorldOptions {
   // The debris pool (plan 05 §5.11). Spawning past the cap recycles the oldest piece.
   u32 debris_cap = 256;
 
-  // How many constraints may be alive at once; one past it is refused with `LimitReached`. The
-  // table that names them is allocated up front, 0 allocates none.
+  // How many constraints may be alive at once; one past it is refused with `LimitReached` and
+  // counted (`WorldStats::constraints_refused`). The table that names them is allocated up front, 0
+  // allocates none.
   u32 max_constraints = 1024;
 
   // Jolt's jobs run on the engine's performance pool. A null job system runs them inline on
@@ -129,6 +130,11 @@ struct WorldStats {
   u32 soft_body_count = 0;
   u32 debris_count = 0;
   u32 shape_count = 0;
+  u32 constraint_count = 0;
+  // `create_constraint` calls refused with `LimitReached` since the world was created. Anything but
+  // zero says `WorldOptions::max_constraints` is too small, whether or not the caller looked at the
+  // status it was given.
+  u64 constraints_refused = 0;
 };
 
 // --- shapes ---------------------------------------------------------------------------------

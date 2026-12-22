@@ -22,6 +22,9 @@ the only thing that advances it is `step()`.
   `ConstraintId` fails every lookup rather than aliasing a live object.
 - No constraint outlives a body it holds: destroying a body destroys its constraints first, in the
   order of their handles.
+- A constraint past `WorldOptions::max_constraints` is refused with `LimitReached` and counted in
+  `WorldStats::constraints_refused`; those already made are untouched, and none is dropped in
+  silence.
 - A sensor pushes nothing and is pushed by nothing; every contact event it is in says so
   (`ContactEvent::sensor`).
 - `layers_collide` is symmetric, and `Layer::Query` collides with nothing.
@@ -135,6 +138,8 @@ shape, for [the reason `cast_sphere`'s is](#a-sphere-of-any-radius).
   the backend has no test of one surface against another. As the body met it is found wherever its
   surface is touched, from either side; a shape wholly behind the surface and clear of it touches
   nothing.
+- **Asked on the world's own thread, between steps**, as the casts are: it reads the body table and
+  takes no lock on it.
 - **Soft bodies are not listed**, since no `BodyId` names one.
 - The shape is asked about relative to its own place, as a cast is
   ([Far from the origin](#far-from-the-origin)).
@@ -162,12 +167,14 @@ instead, whose position is a double. It is outside the body table and the broadp
 place in `max_bodies`, changes no other body's id, and nothing can meet it.
 
 **What destroying does.** Destroying a body destroys its constraints first, in the order of their
-handles, whichever end it was; so does the debris pool when it recycles a piece. Each body keeps the
-head of a list threaded through its own constraints, so this reads those and no others, and making
-one costs a walk along the two bodies' lists. Destroying, disabling, enabling or driving a constraint
-wakes both ends, since what held them has changed; making one does not, so a scene that is built
-asleep stays asleep. A disabled constraint keeps its handle and still costs the backend a look a
-step; one that is off for good is better destroyed.
+handles, whichever end it was; so does the debris pool when it recycles a piece. Each body has a
+list threaded through its own constraints, so this reads those and no others, and making one costs a
+walk along the two bodies' lists. The lists' heads are an array of their own, by the body's slot,
+and not a field of the body's 32-byte entry, which `read_transforms` reads for every body it is
+asked about and which would have grown to 40 for something only these calls want. Destroying,
+disabling, enabling or driving a constraint wakes both ends, since what held them has changed;
+making one does not, so a scene that is built asleep stays asleep. A disabled constraint keeps its
+handle and still costs the backend a look a step; one that is off for good is better destroyed.
 
 **What is refused**, rather than left to the backend, which asserts or does nothing: a body that is
 gone (`NotFound`, which is not the null that means the world), two ends neither of which can move
@@ -191,9 +198,11 @@ with two `sub_steps`. `tests/constraint_tests.cpp` holds each case to that arith
 
 **What it costs.** A world with no constraint steps exactly as it did: the backend's list is empty
 and no job is added. The table is `WorldOptions::max_constraints` long (1,024 by default) and
-allocated by `init`; past it `create_constraint` answers `LimitReached`. The joints themselves are
-the backend's allocations, one each, and one more for an anchor in the world. A body's entry in the
-module's table grew by eight bytes for the head of its list. The cost of a step is
+allocated by `init`; past it `create_constraint` answers `LimitReached`, and `WorldStats` says how
+many are alive (`constraint_count`) and how many calls were refused (`constraints_refused`). The
+joints themselves are the backend's allocations, one each, and one more for an anchor in the world.
+The heads of the bodies' lists are eight bytes for each slot the body table has had to make. The
+cost of a step is
 `physics.step.hinged_pairs_1000` in the bench: not measured yet.
 
 ## Sensors
@@ -996,12 +1005,14 @@ swing and the step's integrator account for; a rod swinging on a hinge keeps its
 bound [Constraints](#constraints) derives, by the origin and 419 km out; limits hold at both ends; a
 velocity motor reaches its speed, one with too little torque gains exactly what its torque buys, and
 a position motor arrives; a slider reads its offset and stops at its ends; a welded pair turns as
-one; destroying a body takes its constraints and no others, and their handles stay stale; letting go
-of a sleeping body wakes it; a full table refuses one more and the world steps on; and descriptions
-that make no sense are refused. In `tests/query_tests.cpp`: a box falling through a sensor is told of
-once each way and falls to the same bytes as without it, and an overlap finds three of five bodies in
-the order of their ids. In `tests/determinism_tests.cpp`: the ten hinged pairs, and the 64-body scene
-with the constraint table at none and at its default.
+one, and shares a spin given to one of the two; an anchor holds on a body whose centre of mass is a
+metre from its origin; destroying a body takes its constraints and no others, and their handles stay
+stale; a body in a destroyed one's slot starts with none; letting go of a sleeping body wakes it; a
+full table refuses one more, counts it, and holds what it had; and descriptions that make no sense
+are refused. In `tests/query_tests.cpp`: a box falling through a sensor is told of once each way and
+falls to the same bytes as without it, and an overlap finds three of five bodies in the order of
+their ids, and asks with a compound as well. In `tests/determinism_tests.cpp`: the ten hinged pairs,
+and the 64-body scene with the constraint table at none and at its default.
 
 [ADR-0029](../adr/0029-deformable-volume-budgets.md) adds seven more, in
 `tests/deformable_tests.cpp`: the volume-compliance conversion scales as the cube of the cell size
@@ -1048,8 +1059,10 @@ solver instead of one.
 The size table pins `BodyId`/`ShapeId`/`SoftBodyId`/`ConstraintId` at 8 bytes, `ContactEvent` at 80
 (64, one cache line, until its point became a `WorldPos` on 2026-10-05; the user data still rides
 inline, since the buffer is drained once a step and not walked in a hot loop; the sensor flag took a
-byte of its padding), `RayHit` and `ShapeHit` at 56 (the same `WorldPos`), `BodyTransform` at 40, the three cage-element structs, and
-`CharacterState` at 64 bytes (48 before the feet became a `WorldPos`).
+byte of its padding), `RayHit` and `ShapeHit` at 56 (the same `WorldPos`), `OverlapHit` at 12,
+`BodyTransform` at 40, the three cage-element structs, and `CharacterState` at 64 bytes (48 before
+the feet became a `WorldPos`). The body table's entry, private to `src/`, is held to 32 where it is
+declared.
 
 **The bench.** `bench/physics_bench.cpp` is the step cost of the module's own fixtures (and, since
 2026-09-28, of one character step, `physics.character.step`: [The character](#the-character); since

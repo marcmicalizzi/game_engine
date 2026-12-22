@@ -23,6 +23,8 @@ ENGINE_EXPECT_SIZE(80, 8, physics::ContactEvent);
 // (ADR-0053), so both grew by its twelve bytes and their alignment is a double's.
 ENGINE_EXPECT_SIZE(56, 8, physics::RayHit);
 ENGINE_EXPECT_SIZE(56, 8, physics::ShapeHit);
+// One a body touched, in a caller's array that is sorted by body.
+ENGINE_EXPECT_SIZE(12, 4, physics::OverlapHit);
 
 // Where a body is: a `WorldPos` and a quaternion, no scale. Returned per body by the renderer's
 // batch read (`World::read_transforms`).
