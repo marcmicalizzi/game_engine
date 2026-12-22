@@ -1257,9 +1257,9 @@ TEST_CASE("world tiles: the ground's extent holds every tile drawn, and is the s
     const TerrainTilesDesc t = with_far ? small_far_tiles() : small_tiles();
     const f64 extent = terrain_extent_m(t);
     CHECK(extent > terrain_far_reach_m(t));
+    const TerrainDesc grid = grid_desc();  // the set keeps its address
     TerrainTileSet set;
-    REQUIRE_MESSAGE(set.build(grid_desc(), t, k_waves, ground_at(1.0f, 2.0f), nullptr, &error),
-                    error);
+    REQUIRE_MESSAGE(set.build(grid, t, k_waves, ground_at(1.0f, 2.0f), nullptr, &error), error);
     f64 worst = farthest_corner_m(set, 1.0, 2.0);
     Vector<TerrainTile> round;
     f32 x = 1.0f;
