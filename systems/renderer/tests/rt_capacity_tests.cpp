@@ -1615,6 +1615,18 @@ TEST_CASE("rt cache: a full cache evicts the least recently drawn and the pictur
     CHECK(rt.cache_overflow == 0);  // every frame on its own did
     CHECK(differ.colour == 0);
     CHECK(differ.ids == 0);
+    // **The first record after a reset carries its own frame's evictions** (R444): none, at the
+    // pose the cache already holds. A reset that keeps what the last fold saw of the sum records
+    // that much below zero, wrapped, and is red here because the flight above evicted.
+    small.renderer.reset_stats();
+    for (u32 k = 0; k < 3; ++k, ++frame_index)  // the first is folded when its slot comes round
+      REQUIRE_MESSAGE(
+          small.renderer.render_offscreen(frame_at(small.data, near_at, frame_index), &error),
+          error);
+    REQUIRE(small.renderer.stats().folded == 1);
+    REQUIRE(small.renderer.stats().last.submission == 0);
+    CHECK(small.renderer.stats().rt.cache_evictions == 0);
+    CHECK(frame_record(small.renderer.stats().last, 0, 0, 0.0).rt_cache_evicted == 0);
   }
   device.destroy();
 }

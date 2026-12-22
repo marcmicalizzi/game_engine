@@ -2246,6 +2246,12 @@ void SceneRenderer::reset_stats() noexcept {
   // was left out of the run's sums while its record carried it.
   for (u64& folded : rt_cache_folded_)
     folded = ~u64{0};
+  // And the runs' drops, summed under the same guard.
+  for (u64& folded : run_drop_folded_)
+    folded = ~u64{0};
+  // A frame's evictions are the sum less what the last fold saw of it, and the sum is zero again:
+  // kept, the first record after a reset held the difference wrapped below zero.
+  rt_evictions_folded_ = 0;
   rt_observed_ = false;
   run_policy_set_ = false;
   // A step asked of the policy before goes with it (F45).
