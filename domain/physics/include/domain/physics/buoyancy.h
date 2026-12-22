@@ -60,6 +60,19 @@ struct BuoyancySettings {
   // published figures, a cube's 0.8 and a long box's 2.1 (physics.md says whose).
   f32 drag = 1.0f;
 
+  // A body's own `linear_damping` stands for the resistance of what it moves through, and the step
+  // takes it towards rest in the world. With this on it is taken towards the water's velocity
+  // instead, by the share of the body the water holds, so a body made with `BodyDesc`'s defaults
+  // takes the water's speed. Off, by arithmetic, a metre raft made so is carried at 0.73 m/s in a
+  // current of 1 and a 6 m log end on at 0.50.
+  //
+  // The share is the volume under over the most the body needs under, its own or that of its weight
+  // of water, whichever is less: nothing as it touches, and whole for anything afloat or wholly
+  // under. In still water this changes no bit. It is exact for a step of one sub-step; with more it
+  // leaves a term of the second order in damping times step, and a body carried settles too fast by
+  // at most half that product, 0.04 % at 60 Hz. `angular_damping` stays towards rest.
+  bool damping_follows_water = true;
+
   // How fast a bob dies, as a share of critical damping: 0.084 is a measured floating sphere's
   // (Kramer et al. 2021, Energies 14(2):269). Alone it leaves a tenth of the first swing after
   // about five bobs, and with a `drag` of 1 after about four. It acts only on a body the surface
@@ -75,9 +88,9 @@ struct BuoyancySettings {
   // The speed under which a floating body may fall asleep, metres a second: its own, and its spin's
   // half its box's diagonal out. A choice: a sixth of the 30 mm/s that the backend's own rule comes
   // to, which leaves a metre raft that bobs at 10 rad/s within half a millimetre of its waterline.
-  // A current slower than this carries nothing for long: what drifts in it sleeps and stops. A body
-  // with no `linear_damping` may drift above it for a long while, for drag alone never quite stops
-  // one. 0 keeps a body awake while it moves.
+  // A current slower than this carries nothing for long: what drifts in it sleeps and stops. In
+  // still water a body with no `linear_damping` may drift above it for a long while, for drag alone
+  // never quite stops one. 0 keeps a body awake while it moves.
   f32 rest_speed = 0.005f;
 
   // The speed of the water past the body, metres a second, above which it may not fall asleep
@@ -86,11 +99,12 @@ struct BuoyancySettings {
   //
   // Off leaves a limit: a body at rest joins a steady current only if it gains `rest_speed` in the
   // backend's half second, and else sleeps and is never carried. By arithmetic a raft a metre long
-  // starts from about 0.14 m/s, and one of another length from about that times the root of its
-  // metres along the flow over `drag`: a 6 m log end on from 0.35. On costs a solve a tick, for
-  // good, for every body aground or standing in water that passes it faster than this. No such cost
-  // is measured, and the default waits for that measurement in a scene with floating things in it.
-  // It wakes nothing already asleep.
+  // with no `linear_damping` starts from about 0.14 m/s, and one of another length from about that
+  // times the root of its metres along the flow over `drag`: a 6 m log end on from 0.35.
+  // `BodyDesc`'s damping pulls with the drag: 0.10 and 0.17, and never more than about 0.2. On
+  // costs a solve a tick, for good, for every body aground or standing in water that passes it
+  // faster than this. No such cost is measured, and the default waits for that measurement in a
+  // scene with floating things in it. It wakes nothing already asleep.
   f32 carry_speed = 0.0f;
 };
 

@@ -152,6 +152,8 @@ Status World::apply_buoyancy(BodyId body, std::span<const WaterPiece> water,
   f32 under = 0.0f;
   f32 stiffness = 0.0f;  // newtons a metre of sinking
   f32 passing = 0.0f;    // the fastest any piece's water goes past it
+  // The waters' velocities, each times the volume it holds.
+  JPH::Vec3 flow = JPH::Vec3::sZero();
   JPH::Vec3 up = JPH::Vec3::sZero();
   JPH::Vec3 lift = JPH::Vec3::sZero();
   JPH::Vec3 lift_turn = JPH::Vec3::sZero();
@@ -168,6 +170,7 @@ Status World::apply_buoyancy(BodyId body, std::span<const WaterPiece> water,
     if (!awake || !(cut.volume > 0.0f)) continue;
 
     const JPH::Vec3 velocity = to_jph(piece.velocity);
+    flow += velocity * cut.volume;
     const JPH::Vec3 slip = velocity - held.GetPointVelocityCOM(cut.center);
     const f32 speed = slip.Length();
     if (speed > passing) passing = speed;
@@ -220,7 +223,24 @@ Status World::apply_buoyancy(BodyId body, std::span<const WaterPiece> water,
     // The backend's sleep test is of place alone and would stop a small bob or a slow roll halfway.
     const bool pulled = settings.carry_speed > 0.0f && passing > settings.carry_speed;
     if (moving > settings.rest_speed || pulled) held.ResetSleepTimer();
-    held.SetLinearVelocityClamped(held.GetLinearVelocity() + lift * inverse_mass);
+    JPH::Vec3 gained = lift * inverse_mass;
+    // The step will multiply the velocity by one less `taken`, a pull towards rest in the world.
+    // For the pull to be towards the water by the share it holds, that share of the water's
+    // velocity times `taken` has to be there after the step, so it goes in divided by what the step
+    // leaves. Still water adds nothing, and a damping that stops a body within the step leaves
+    // nothing to add to.
+    const f32 taken = motion.GetLinearDamping() * dt_seconds;
+    const bool follows = settings.damping_follows_water && flow.LengthSq() > 0.0f;
+    if (follows && taken > 0.0f && taken < 1.0f) {
+      // The volume under over the most the body needs under: what floats it, or all of it if it
+      // sinks. The volume alone is a half for a raft afloat, and the weight alone is under one for
+      // a stone on the bottom, yet each moves through nothing but water.
+      const f32 floats_whole = settings.density * whole * inverse_mass;
+      const f32 needed = floats_whole > 1.0f ? whole / floats_whole : whole;
+      const f32 share = under < needed ? under / needed : 1.0f;
+      gained += flow * (share / under * (taken / (1.0f - taken)));
+    }
+    held.SetLinearVelocityClamped(held.GetLinearVelocity() + gained);
     held.SetAngularVelocityClamped(
         held.GetAngularVelocity() +
         motion.MultiplyWorldSpaceInverseInertiaByVector(rotation, lift_turn));
