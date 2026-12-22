@@ -29,8 +29,8 @@
 //
 // Constraints between bodies are described in constraints.h and made and changed here.
 //
-// Not wrapped yet, deliberately: ragdolls, vehicles, collision groups, scaled shapes, state
-// save/restore for rollback (ADR-0016), and Jolt's GPU hair solver.
+// Not wrapped yet, deliberately: ragdolls, vehicles, scaled shapes, state save/restore for rollback
+// (ADR-0016), and Jolt's GPU hair solver.
 
 #include <core/base/macros.h>
 #include <core/base/types.h>
@@ -213,6 +213,9 @@ struct BodyDesc {
   // `ContactEvent::sensor` set, and neither pushes anything nor is pushed. Its layer decides which
   // bodies it meets, as for any body; casts and overlaps still find it in that layer.
   bool sensor = false;
+  // Which bodies this one passes through whatever their layers say (types.h; physics.md, "Collision
+  // groups"). In none by default, and then only the layers decide.
+  CollisionGroup collision_group{};
 };
 
 // --- queries --------------------------------------------------------------------------------
@@ -347,23 +350,31 @@ class World {
   // --- constraints (constraints.h; physics.md, "Constraints"). `NotFound` for an end that names a
   // body that is gone, `Unsupported` when neither end is dynamic, `InvalidArgument` for a
   // description that makes no sense, `LimitReached` past `WorldOptions::max_constraints`. The two
-  // bodies still collide with each other when their layers do. Making one wakes nobody; destroying,
-  // enabling, disabling or driving one wakes both ends.
+  // bodies still collide with each other when their layers do, unless their collision groups say
+  // otherwise. Making one wakes nobody; destroying, enabling, disabling or driving one wakes both
+  // ends.
   Status create_constraint(const FixedConstraintDesc& desc, ConstraintId& out);
   Status create_constraint(const DistanceConstraintDesc& desc, ConstraintId& out);
   Status create_constraint(const HingeConstraintDesc& desc, ConstraintId& out);
   Status create_constraint(const SliderConstraintDesc& desc, ConstraintId& out);
+  Status create_constraint(const PointConstraintDesc& desc, ConstraintId& out);
+  Status create_constraint(const ConeConstraintDesc& desc, ConstraintId& out);
+  Status create_constraint(const SwingTwistConstraintDesc& desc, ConstraintId& out);
   bool destroy_constraint(ConstraintId constraint);
   bool contains(ConstraintId constraint) const noexcept;
   u32 constraint_count() const noexcept;
   // A disabled constraint holds nothing and keeps its handle.
   bool set_constraint_enabled(ConstraintId constraint, bool enabled);
-  // Replaces a hinge's or a slider's motor; `Unsupported` for the other two kinds.
+  // Replaces a hinge's or a slider's motor, or the one about a swing-twist joint's twist axis;
+  // `Unsupported` for the kinds that have none.
   Status set_motor(ConstraintId constraint, const MotorDesc& motor);
   // Where the joint stands now, from the bodies' own transforms: radians in [-pi, pi], and metres.
   // False for a stale handle or another kind of constraint.
   bool hinge_angle(ConstraintId constraint, f32& out) const;
   bool slider_offset(ConstraintId constraint, f32& out) const;
+  // The same for a swing-twist joint: `swing` is the angle between the two axes, in [0, pi], and
+  // `twist` how far `a` has turned about its own from `b`'s normal, in [-pi, pi].
+  bool swing_twist_angles(ConstraintId constraint, f32& swing, f32& twist) const;
 
   // --- debris (plan 05 §5.11). A dynamic body from a dedicated pool with a hard cap: past the
   // cap the oldest piece is destroyed to make room, so destruction cannot grow without bound.

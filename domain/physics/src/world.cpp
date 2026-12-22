@@ -335,6 +335,9 @@ Status World::create_body(const BodyDesc& desc, BodyId& out) {
   const JPH::Shape* shape = impl_->shape_ptr(desc.shape);
   if (shape == nullptr) return Status::NotFound;
   if (desc.layer >= Layer::Count) return Status::InvalidArgument;
+  const CollisionGroup& group = desc.collision_group;
+  if (group.id != 0 && (group.id > k_max_collision_group || group.part >= k_collision_parts))
+    return Status::InvalidArgument;
   // A mesh or heightfield has no inertia tensor and no inside, so Jolt only moves it as a
   // static body. Saying so here beats an assert inside the backend.
   if (shape->MustBeStatic() && desc.motion != MotionType::Static) return Status::Unsupported;
@@ -355,6 +358,7 @@ Status World::create_body(const BodyDesc& desc, BodyId& out) {
   settings.mAllowSleeping = desc.allow_sleeping;
   settings.mUserData = desc.user_data;
   settings.mIsSensor = desc.sensor;
+  if (group.id != 0) settings.mCollisionGroup = impl_->part_filter.pack(group);
   if (desc.mass > 0.0f) {
     settings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
     settings.mMassPropertiesOverride.mMass = desc.mass;

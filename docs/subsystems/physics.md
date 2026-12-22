@@ -54,10 +54,12 @@ the only thing that advances it is `step()`.
 **Public API.** Points in the world are `WorldPos` and everything else is `Vec3`
 ([Far from the origin](#far-from-the-origin)). `domain/physics/types.h`: `BodyTransform` (a
 `WorldPos` and a rotation: where a body is), `Status`/`status_name`, `Layer`/`layer_name`/
-`layers_collide`/`LayerMask`, `MotionType`, and the four handle types.
-`domain/physics/constraints.h` ([Constraints](#constraints)): `ConstraintEnds`, `MotorMode`,
-`MotorDesc`, and the four descriptions, `FixedConstraintDesc`, `DistanceConstraintDesc`,
-`HingeConstraintDesc` and `SliderConstraintDesc`.
+`layers_collide`/`LayerMask`, `CollisionGroup`/`groups_collide` with `k_collision_parts` and
+`k_max_collision_group` ([Collision groups](#collision-groups)), `MotionType`, and the four handle
+types. `domain/physics/constraints.h` ([Constraints](#constraints)): `ConstraintEnds`, `MotorMode`,
+`MotorDesc`, and the descriptions, `FixedConstraintDesc`, `DistanceConstraintDesc`,
+`HingeConstraintDesc`, `SliderConstraintDesc`, `PointConstraintDesc`, `ConeConstraintDesc` and
+`SwingTwistConstraintDesc`.
 `domain/physics/soft_body.h`: `SoftEdge`, `SoftVolumeConstraint`, `AttachmentKind`,
 `SoftAttachment`, `SoftBodyDesc`, `k_soft_body_constraint_batch` and `soft_body_solve_width`,
 and the two cage builders `build_cloth_sheet` and `build_lattice_volume` with
@@ -73,7 +75,8 @@ a worker and adopted on the world's thread (`BuiltShape`, `BuiltChild`, `build_m
 `build_compound`, `built_memory`, `built_shape_count`, `adopt_shape`; [below](#shapes-built-on-a-worker)), body creation and
 destruction, transform and velocity access, `move_kinematic`, activation and sleep, the batch
 `read_transforms`, constraints (`create_constraint`, `destroy_constraint`,
-`set_constraint_enabled`, `set_motor`, `hinge_angle`, `slider_offset`), `spawn_debris`, soft-body
+`set_constraint_enabled`, `set_motor`, `hinge_angle`, `slider_offset`, `swing_twist_angles`),
+`spawn_debris`, soft-body
 creation and `read_soft_body_vertices` (relative to an origin the caller names), `cast_ray`,
 `cast_shape`, `cast_sphere`, `overlap_shape`, `overlap_sphere`, `step`, `contact_events`, and
 `stats`. `domain/physics/character.h`
@@ -185,10 +188,8 @@ for a hinge) because the backend's default is unlimited, and an unlimited motor 
 attached to. A velocity motor drives at a speed; a position motor is a spring to a place inside the
 limits, given as a frequency and a damping ratio.
 
-**Connected bodies still collide** when their layers do, so a door's edge must clear its frame. The
-backend can switch one pair off through a collision group, and the module gives bodies none: a group
-is a word on every body and a table to own, which belongs with ragdolls ([What is not wrapped
-yet](#what-is-not-wrapped-yet)).
+**Connected bodies still collide** when their layers do, so a door's edge must clear its frame,
+unless both are put in one [collision group](#collision-groups).
 
 **How well a joint holds.** The step moves each body along a straight line and then pulls the joint
 together, twice taking back a fifth of what is left. A point `c` metres from the centre of a body
@@ -204,6 +205,37 @@ joints themselves are the backend's allocations, one each, and one more for an a
 The heads of the bodies' lists are eight bytes for each slot the body table has had to make. The
 cost of a step is
 `physics.step.hinged_pairs_1000` in the bench: not measured yet.
+
+**Three more kinds turn more than one way** (roadmap S23; written 2026-12-22, not compiled or run).
+A **point** holds two anchors together and leaves all turning free. A **cone** is a point whose axes
+may lean at most `half_angle` apart. A **swing-twist** joint limits the lean, by its direction
+(`swing_to_normal`, `swing_to_side`, an ellipse between), apart from the turn about the axis
+(`min_twist`, `max_twist`): a shoulder or a hip. There a limit at zero is a lock, all three together
+too; a hinge or a slider with equal limits stays refused.
+
+- **Only the twist has a motor**, the hinge's in all but its axis, and `swing_twist_angles` reads both
+  angles. A cone has no reading, because the backend gives none.
+- **A narrow cone recovers slowly.** The backend measures a cone's lean by its cosine, so it takes
+  back a share of an overshoot that falls with the sine of the limit, and none at zero, which is
+  refused. Under about a quarter of a radian use a swing-twist joint, which works in the angle.
+- **Every description is plain data**: numbers, flags and the two body handles.
+
+## Collision groups
+
+Roadmap S23; written 2026-12-22, not compiled or run. **`BodyDesc::collision_group` lets the pieces
+of one jointed thing pass through each other** where they overlap at their joints, which their layers
+would have push apart every step. Bodies with the same `id` pass through each other when either names
+the other's `part` in its mask `passes`; bodies of different groups, and a body in none, collide as
+their layers do. The `id` alone makes a whole group pass through itself. A ragdoll or a chain numbers
+its parts and names the neighbours', so a hand still meets a hip; past 32 parts the numbers go round
+again, and links 32 apart are then told apart from nobody.
+
+- **It is three words of the body's own and no table**, so nothing has to be made before the first
+  body or outlive the last. The backend's own table filter is an object every group would share.
+- **It is about bodies that are simulated**, sensors among them. Casts, overlaps and the character ask
+  the layers alone. A soft body is in no group.
+- **A body in no group costs nothing a step**: the backend asks a pair's filter only where one has
+  one. `create_body` refuses a part or an `id` past the last (`InvalidArgument`).
 
 ## Sensors
 
@@ -954,12 +986,11 @@ The GPU is not involved at all: there is no derived GPU state here to read back.
 ## What is not wrapped yet
 
 Ragdolls, vehicles, `SaveState`/`RestoreState` for rollback
-([ADR-0016](../adr/0016-multiplayer-readiness.md)), scaled shape instances, collision groups and
-sub-shape filtering (so two bodies a constraint joins cannot be told to ignore each other), the
-backend's other constraints (point, cone, swing-twist, six-degree, path, pulley, gears), a hinge's
-or slider's friction and springy limits, contact points from an overlap (it says which bodies, not
-where), soft-body contact events, and Jolt's GPU hair solver. None of them needs the public surface
-to change shape; each is an addition.
+([ADR-0016](../adr/0016-multiplayer-readiness.md)), scaled shape instances (these two are what is left
+of roadmap S23), sub-shape filtering, the backend's other constraints (six-degree, path, pulley,
+gears), a motor for a swing-twist joint's lean, a joint's friction and springy limits, contact points
+from an overlap (it says which bodies, not where), soft-body contact events, and Jolt's GPU hair
+solver. None of them needs the public surface to change shape; each is an addition.
 
 The character (above) is wrapped for a walker and no further: **not yet** its inner body (so
 rigid bodies do not see it and it pushes no crate), character-against-character collision, a
@@ -1014,6 +1045,14 @@ falls to the same bytes as without it, and an overlap finds three of five bodies
 their ids, and asks with a compound as well. In `tests/determinism_tests.cpp`: the ten hinged pairs,
 and the 64-body scene with the constraint table at none and at its default.
 
+Collision groups and the last three joints add theirs in `tests/joint_tests.cpp` (written
+2026-12-22, not compiled or run): fourteen pairs of overlapping bodies collide or not as their groups
+say; bodies each in a group of its own move as bodies in none, to the bit; a chain of eight
+overlapping links swings with no contact and comes to rest straight, within a millimetre; a cone, a
+lean in each of its two directions and a twist hold a 2 kg rod's weight to 8 mrad; a point leaves a
+spin alone; the twist's motor pushes with its torque, reaches its speed and its angle, and stops at a
+limit; and the state of all of them is one pinned number on every compiler.
+
 [ADR-0029](../adr/0029-deformable-volume-budgets.md) adds seven more, in
 `tests/deformable_tests.cpp`: the volume-compliance conversion scales as the cube of the cell size
 and reproduces E19's hand-tuned working point at E19's cell; the cage size verdicts are the ones
@@ -1059,10 +1098,10 @@ solver instead of one.
 The size table pins `BodyId`/`ShapeId`/`SoftBodyId`/`ConstraintId` at 8 bytes, `ContactEvent` at 80
 (64, one cache line, until its point became a `WorldPos` on 2026-10-05; the user data still rides
 inline, since the buffer is drained once a step and not walked in a hot loop; the sensor flag took a
-byte of its padding), `RayHit` and `ShapeHit` at 56 (the same `WorldPos`), `OverlapHit` at 12,
-`BodyTransform` at 40, the three cage-element structs, and `CharacterState` at 64 bytes (48 before
-the feet became a `WorldPos`). The body table's entry, private to `src/`, is held to 32 where it is
-declared.
+byte of its padding), `RayHit` and `ShapeHit` at 56 (the same `WorldPos`), `OverlapHit` and
+`CollisionGroup` at 12, `BodyTransform` at 40, the three cage-element structs, and `CharacterState`
+at 64 bytes (48 before the feet became a `WorldPos`). The body table's entry, private to
+`src/`, is held to 32 where it is declared.
 
 **The bench.** `bench/physics_bench.cpp` is the step cost of the module's own fixtures (and, since
 2026-09-28, of one character step, `physics.character.step`: [The character](#the-character); since

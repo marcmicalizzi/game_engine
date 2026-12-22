@@ -69,6 +69,9 @@ struct World::Impl {
   LayerInterface broad_phase_layers;
   ObjectVsBroadPhaseFilter object_vs_broad_phase;
   LayerPairFilter layer_pairs;
+  // Every body in a collision group points at this one, so it too is made before the system and
+  // outlives it.
+  PartFilter part_filter;
 
   JPH::PhysicsSystem system;
   std::unique_ptr<JPH::TempAllocator> temp_allocator;

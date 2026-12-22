@@ -16,6 +16,8 @@
 
 #include <Jolt/Physics/Body/BodyID.h>
 #include <Jolt/Physics/Collision/BroadPhase/BroadPhaseLayer.h>
+#include <Jolt/Physics/Collision/CollisionGroup.h>
+#include <Jolt/Physics/Collision/GroupFilter.h>
 #include <Jolt/Physics/Collision/ObjectLayer.h>
 
 namespace engine::physics {
@@ -120,6 +122,37 @@ class LayerPairFilter final : public JPH::ObjectLayerPairFilter {
  public:
   bool ShouldCollide(JPH::ObjectLayer a, JPH::ObjectLayer b) const override {
     return layers_collide(from_object_layer(a), from_object_layer(b));
+  }
+};
+
+// --- collision groups -----------------------------------------------------------------------
+//
+// The backend asks a body's group filter about a pair its layers let collide, and a body with no
+// filter asks nobody, so only a body in a group is given one. A `CollisionGroup` travels inside the
+// backend's own two words, id and part in the first and the mask in the second, so the one filter a
+// world owns holds no table and answers for every group there is.
+class PartFilter final : public JPH::GroupFilter {
+  static constexpr u32 k_part_bits = 5;
+  static_assert(k_collision_parts == (1u << k_part_bits));
+  static_assert(k_max_collision_group == (~0u >> k_part_bits));
+
+ public:
+  // Owned by the world and not by the bodies that point at it.
+  PartFilter() { SetEmbedded(); }
+
+  JPH::CollisionGroup pack(const CollisionGroup& group) const {
+    return JPH::CollisionGroup(this, (group.id << k_part_bits) | group.part, group.passes);
+  }
+  bool CanCollide(const JPH::CollisionGroup& a, const JPH::CollisionGroup& b) const override {
+    return groups_collide(unpack(a), unpack(b));
+  }
+
+ private:
+  static CollisionGroup unpack(const JPH::CollisionGroup& packed) noexcept {
+    // A body in no group has the backend's own defaults here, all ones, and no filter.
+    if (packed.GetGroupFilter() == nullptr) return CollisionGroup{};
+    return CollisionGroup{packed.GetGroupID() >> k_part_bits,
+                          packed.GetGroupID() & (k_collision_parts - 1u), packed.GetSubGroupID()};
   }
 };
 

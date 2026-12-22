@@ -95,6 +95,32 @@ struct LayerMask {
   constexpr bool operator==(const LayerMask&) const noexcept = default;
 };
 
+// How many parts a collision group tells apart, and the largest id a group may have: a part and an
+// id share one 32-bit word in the backend.
+inline constexpr u32 k_collision_parts = 32;
+inline constexpr u32 k_max_collision_group = (1u << 27) - 1u;
+
+// **Which bodies pass through each other whatever their layers say** (physics.md, "Collision
+// groups"): the pieces of one jointed thing, that overlap where they are held together. Two bodies
+// of one group pass through each other when either names the other's part in `passes`. Bodies of
+// different groups, and a body in none, collide as their layers do.
+//
+// The `id` alone makes every body of the group pass through every other. To let only joined
+// neighbours pass, number the parts and name the neighbours'; a chain longer than
+// `k_collision_parts` numbers its links round again.
+struct CollisionGroup {
+  u32 id = 0;                // 0 is no group, and then the other two are not read
+  u32 part = 0;              // which part of the group the body is, below `k_collision_parts`
+  u32 passes = 0xFFFFFFFFu;  // bit p: passes through part p of its own group
+  constexpr bool operator==(const CollisionGroup&) const noexcept = default;
+};
+
+// True when their groups leave two bodies to collide. Symmetric; both parts must be in range.
+constexpr bool groups_collide(const CollisionGroup& a, const CollisionGroup& b) noexcept {
+  if (a.id == 0 || a.id != b.id) return true;
+  return ((a.passes >> b.part) & 1u) == 0 && ((b.passes >> a.part) & 1u) == 0;
+}
+
 // How a body is driven. Static never moves; Kinematic moves because something told it to and
 // is infinitely heavy to everything it hits; Dynamic is solved.
 enum class MotionType : u8 { Static, Kinematic, Dynamic };

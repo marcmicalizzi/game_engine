@@ -7,10 +7,13 @@
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyLockInterface.h>
 #include <Jolt/Physics/Collision/Shape/EmptyShape.h>
+#include <Jolt/Physics/Constraints/ConeConstraint.h>
 #include <Jolt/Physics/Constraints/DistanceConstraint.h>
 #include <Jolt/Physics/Constraints/FixedConstraint.h>
 #include <Jolt/Physics/Constraints/HingeConstraint.h>
+#include <Jolt/Physics/Constraints/PointConstraint.h>
 #include <Jolt/Physics/Constraints/SliderConstraint.h>
+#include <Jolt/Physics/Constraints/SwingTwistConstraint.h>
 
 #include <cmath>
 #include <utility>
@@ -107,6 +110,23 @@ void drive_slider(JPH::SliderConstraint& slider, const MotorDesc& motor) {
   slider.SetMotorState(motor_state(motor.mode));
 }
 
+// The motor about the twist axis alone; the backend's swing motor stays off.
+void drive_twist(JPH::SwingTwistConstraint& joint, const MotorDesc& motor) {
+  if (motor.mode != MotorMode::Off) {
+    JPH::MotorSettings& settings = joint.GetTwistMotorSettings();
+    settings.SetTorqueLimit(motor.max_force);
+    if (motor.mode == MotorMode::Position) {
+      settings.mSpringSettings.mFrequency = motor.frequency;
+      settings.mSpringSettings.mDamping = motor.damping;
+      // Clamped to the limits the joint has now.
+      joint.SetTargetOrientationCS(JPH::Quat::sRotation(JPH::Vec3::sAxisX(), motor.target));
+    } else {
+      joint.SetTargetAngularVelocityCS(JPH::Vec3(motor.target, 0.0f, 0.0f));
+    }
+  }
+  joint.SetTwistMotorState(motor_state(motor.mode));
+}
+
 JPH::HingeConstraint* as_hinge(JPH::TwoBodyConstraint* joint) noexcept {
   if (joint == nullptr || joint->GetSubType() != JPH::EConstraintSubType::Hinge) return nullptr;
   return static_cast<JPH::HingeConstraint*>(joint);
@@ -115,6 +135,12 @@ JPH::HingeConstraint* as_hinge(JPH::TwoBodyConstraint* joint) noexcept {
 JPH::SliderConstraint* as_slider(JPH::TwoBodyConstraint* joint) noexcept {
   if (joint == nullptr || joint->GetSubType() != JPH::EConstraintSubType::Slider) return nullptr;
   return static_cast<JPH::SliderConstraint*>(joint);
+}
+
+JPH::SwingTwistConstraint* as_swing_twist(JPH::TwoBodyConstraint* joint) noexcept {
+  if (joint == nullptr || joint->GetSubType() != JPH::EConstraintSubType::SwingTwist)
+    return nullptr;
+  return static_cast<JPH::SwingTwistConstraint*>(joint);
 }
 
 }  // namespace
@@ -361,6 +387,78 @@ Status World::create_constraint(const SliderConstraintDesc& desc, ConstraintId& 
   return Status::Ok;
 }
 
+Status World::create_constraint(const PointConstraintDesc& desc, ConstraintId& out) {
+  if (impl_ == nullptr) return Status::InvalidArgument;
+  Impl::HeldPoints points;
+  const Status status = impl_->check_ends(desc.ends, points);
+  if (status != Status::Ok) return status;
+
+  JPH::PointConstraintSettings settings;
+  settings.mSpace = JPH::EConstraintSpace::LocalToBodyCOM;
+  settings.mEnabled = desc.enabled;
+  settings.mPoint1 = JPH::RVec3(points.b);
+  settings.mPoint2 = JPH::RVec3(points.a);
+  return impl_->add_constraint(settings, desc.ends, out);
+}
+
+Status World::create_constraint(const ConeConstraintDesc& desc, ConstraintId& out) {
+  if (impl_ == nullptr) return Status::InvalidArgument;
+  Impl::HeldPoints points;
+  const Status status = impl_->check_ends(desc.ends, points);
+  if (status != Status::Ok) return status;
+  // Zero is refused and not a lock: the backend measures the lean by its cosine, which has no slope
+  // there, so it could not hold one.
+  if (!(desc.half_angle > 0.0f && desc.half_angle <= k_pi)) return Status::InvalidArgument;
+  if (!all_finite(desc.axis_a) || !(length(desc.axis_a) > k_min_length) ||
+      !all_finite(desc.axis_b) || !(length(desc.axis_b) > k_min_length)) {
+    return Status::InvalidArgument;
+  }
+
+  JPH::ConeConstraintSettings settings;
+  settings.mSpace = JPH::EConstraintSpace::LocalToBodyCOM;
+  settings.mEnabled = desc.enabled;
+  settings.mPoint1 = JPH::RVec3(points.b);
+  settings.mPoint2 = JPH::RVec3(points.a);
+  settings.mTwistAxis1 = to_jph(normalize(desc.axis_b));
+  settings.mTwistAxis2 = to_jph(normalize(desc.axis_a));
+  settings.mHalfConeAngle = desc.half_angle;
+  return impl_->add_constraint(settings, desc.ends, out);
+}
+
+Status World::create_constraint(const SwingTwistConstraintDesc& desc, ConstraintId& out) {
+  if (impl_ == nullptr) return Status::InvalidArgument;
+  Impl::HeldPoints points;
+  const Status status = impl_->check_ends(desc.ends, points);
+  if (status != Status::Ok) return status;
+  if (!(desc.swing_to_normal >= 0.0f && desc.swing_to_normal <= k_pi) ||
+      !(desc.swing_to_side >= 0.0f && desc.swing_to_side <= k_pi) ||
+      !(desc.min_twist >= -k_pi && desc.min_twist <= 0.0f) ||
+      !(desc.max_twist >= 0.0f && desc.max_twist <= k_pi) || !motor_valid(desc.twist_motor)) {
+    return Status::InvalidArgument;
+  }
+
+  JPH::SwingTwistConstraintSettings settings;
+  settings.mSpace = JPH::EConstraintSpace::LocalToBodyCOM;
+  settings.mEnabled = desc.enabled;
+  settings.mPosition1 = JPH::RVec3(points.b);
+  settings.mPosition2 = JPH::RVec3(points.a);
+  if (!make_frame(desc.axis_b, desc.normal_b, settings.mTwistAxis1, settings.mPlaneAxis1) ||
+      !make_frame(desc.axis_a, desc.normal_a, settings.mTwistAxis2, settings.mPlaneAxis2)) {
+    return Status::InvalidArgument;
+  }
+  settings.mSwingType = JPH::ESwingType::Cone;
+  // The backend's plane is the one the axis leans in when it leans towards the normal.
+  settings.mPlaneHalfConeAngle = desc.swing_to_normal;
+  settings.mNormalHalfConeAngle = desc.swing_to_side;
+  settings.mTwistMinAngle = desc.min_twist;
+  settings.mTwistMaxAngle = desc.max_twist;
+  const Status added = impl_->add_constraint(settings, desc.ends, out);
+  if (added != Status::Ok) return added;
+  if (JPH::SwingTwistConstraint* joint = as_swing_twist(impl_->joint_of(out)); joint != nullptr)
+    drive_twist(*joint, desc.twist_motor);
+  return Status::Ok;
+}
+
 bool World::destroy_constraint(ConstraintId constraint) {
   return impl_ != nullptr && impl_->remove_constraint(constraint);
 }
@@ -391,10 +489,12 @@ Status World::set_motor(ConstraintId constraint, const MotorDesc& motor) {
   if (joint == nullptr) return Status::NotFound;
   JPH::HingeConstraint* hinge = as_hinge(joint);
   JPH::SliderConstraint* slider = as_slider(joint);
-  if (hinge == nullptr && slider == nullptr) return Status::Unsupported;
+  JPH::SwingTwistConstraint* swing_twist = as_swing_twist(joint);
+  if (hinge == nullptr && slider == nullptr && swing_twist == nullptr) return Status::Unsupported;
   if (!motor_valid(motor)) return Status::InvalidArgument;
   if (hinge != nullptr) drive_hinge(*hinge, motor);
   if (slider != nullptr) drive_slider(*slider, motor);
+  if (swing_twist != nullptr) drive_twist(*swing_twist, motor);
   impl_->wake_ends(constraint);
   return Status::Ok;
 }
@@ -412,6 +512,20 @@ bool World::slider_offset(ConstraintId constraint, f32& out) const {
   const JPH::SliderConstraint* slider = as_slider(impl_->joint_of(constraint));
   if (slider == nullptr) return false;
   out = slider->GetCurrentPosition();
+  return true;
+}
+
+bool World::swing_twist_angles(ConstraintId constraint, f32& swing, f32& twist) const {
+  if (impl_ == nullptr) return false;
+  const JPH::SwingTwistConstraint* joint = as_swing_twist(impl_->joint_of(constraint));
+  if (joint == nullptr) return false;
+  JPH::Quat lean;
+  JPH::Quat turn;
+  joint->GetRotationInConstraintSpace().GetSwingTwist(lean, turn);
+  // By the backend's own arctangent, which is the same on every compiler. The lean's w is never
+  // negative, so its angle is in [0, pi].
+  swing = 2.0f * JPH::ATan2(lean.GetXYZ().Length(), lean.GetW());
+  twist = turn.GetRotationAngle(JPH::Vec3::sAxisX());
   return true;
 }
 

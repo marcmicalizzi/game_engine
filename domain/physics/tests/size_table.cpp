@@ -11,6 +11,8 @@ ENGINE_EXPECT_SIZE(8, 4, physics::BodyId);
 ENGINE_EXPECT_SIZE(8, 4, physics::ShapeId);
 ENGINE_EXPECT_SIZE(8, 4, physics::SoftBodyId);
 ENGINE_EXPECT_SIZE(8, 4, physics::ConstraintId);
+// Three words on every `BodyDesc`. The backend keeps the same three in two of its own a body.
+ENGINE_EXPECT_SIZE(12, 4, physics::CollisionGroup);
 
 // One per reported contact per step. 80, not 64, since the contact's point became a `WorldPos`
 // (ADR-0053): twelve more bytes for the position and four of alignment after the phase. The sensor
