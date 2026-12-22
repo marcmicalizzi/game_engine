@@ -32,6 +32,7 @@
 #include "memory_report.h"
 #include "pacing.h"
 #include "replay_ground.h"
+#include "replay_marks.h"
 #include "report.h"
 #include "session_records.h"
 #include "startup.h"
@@ -3017,7 +3018,8 @@ int run_offscreen(Options& options, Interactive& interactive) {
         // frames and the world as the run had them — and one picture serves both names. A marker
         // on an earlier tick of the frame is drawn by the capture from its own tick's camera and
         // clocks: that one draw feeds the history (apps.md, "Marker captures are frames of a
-        // run"). The normals channel is a frame of its own, so with it the frame is drawn again.
+        // run"), unless the replay asked for its frame instead (`view.replay.marks_as_frames`,
+        // S126). The normals channel is a frame of its own, so with it the frame is drawn again.
         // Every fold a draw makes of the loop's frames is taken into the records as it is made,
         // and the captures' time is taken out of the records' clocks and `timed_seconds`.
         const auto& markers = session.trajectory().markers;
@@ -3034,10 +3036,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
           FoldTaker taker{&folded, &pending, &records};
           view_renderer.set_fold_listener(&FoldTaker::take, &taker);
           // The loop's own frame, read before anything else is drawn over it.
-          bool frame_wanted = every;
-          for (u32 m = marker_next;
-               marks && m < markers.size() && markers[m].tick <= now_tick; ++m)
-            frame_wanted = frame_wanted || (markers[m].tick == now_tick && !session.orbit());
+          bool frame_wanted = every || (marks && view::marks_want_frame(session, marker_next));
           renderer::CapturedFrame frame_shot;
           if (frame_wanted) {
             ok = options.capture_channels.normals
@@ -3059,7 +3058,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
                 session, marker.state,
                 view::fly_view(marker.state, interactive.header.fov_y, interactive.header.znear),
                 marker.third_person, marker.tick);
-            if (marker.tick == now_tick && !session.orbit()) {
+            if (view::mark_is_frame(session, marker.tick)) {  // S126: replay_marks.h
               ok = write_shot(file, frame_shot, error);
             } else {
               at.frame_index = marker.tick * view::k_frame_index_hz / tick_hz;
