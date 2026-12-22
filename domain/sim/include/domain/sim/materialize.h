@@ -34,11 +34,13 @@
 // hook needs it.
 //
 // **Write-back.** The reverse path, for the rows the mapping marks `@writeback`: at
-// `TickPhase::Persist`, every `writeback_every` ticks, the target reports which writable fields
+// `TickPhase::Persist`, every `writeback_every` ticks (half as often each time while the document
+// goes on refusing, docs/subsystems/sim.md, "Write-back"), the target reports which writable fields
 // changed since they were last materialized or written, and they become one transaction of
 // `SetProperty` commands attributed to `system`, handed to a sink that commits them — the host
-// commits them to its session (journal, save) and logs them in the store. Nothing else writes the
-// document from the world.
+// commits them to its session (journal, save) and logs them in the store. What a capability knows
+// of a record no entity stands for joins the same transaction (`WriteBackSource`). Nothing else
+// writes the document from the world.
 
 #include <core/base/macros.h>
 #include <core/base/types.h>
@@ -186,6 +188,32 @@ struct TileSource {
   void (*arrivals)(void* context, Vector<Id128>& out) = nullptr;
 };
 
+// **What the world knows of a record it does not hold** (docs/subsystems/sim.md, "Write-back"). The
+// target reports the writable fields of the components it holds; a capability that keeps something
+// true of a record with no entity — a resident sent somewhere by an event while its tile is not
+// simulated — has no component to change, and says it here instead, at the same flush, into the
+// same transaction, through the same `@writeback` rows of the record's mapping.
+//
+// `collect` appends the changes the document has yet to hear of. It names rows of the record's own
+// mapping that carry `@writeback`, of records the target does not hold: a held record's changes are
+// its components'. Order does not matter (the driver sorts), and a record that has left the
+// document since is dropped rather than refusing the batch.
+//
+// `settled` ends the flush `collect` answered: `committed` true when the document has taken what
+// was said (or there was nothing to commit), false when the sink refused the transaction. **A
+// source forgets a change there and not in `collect`**, since nothing else in the world holds it:
+// after a refusal it says the same again at the next flush that is made, and while the document
+// goes on refusing one is made half as often each time (`writeback_every` below). It may then
+// name a held record too, for the target compares with what it last reported, refused or not; a row
+// both report is written once, as the source has it. A source with no `settled` forgets in
+// `collect`, and loses what is refused.
+struct WriteBackSource {
+  void* context = nullptr;
+  const char* name = nullptr;
+  void (*collect)(void* context, Vector<WriteBackChange>& out) = nullptr;
+  void (*settled)(void* context, bool committed) = nullptr;
+};
+
 struct MaterializeConfig {
   // The tier records are materialized at: LOD2 by default, as [05
   // §5.5](../../../docs/plan/05-simulation.md#55-reconciliation-when-a-tile-activates) step 4 has
@@ -193,7 +221,8 @@ struct MaterializeConfig {
   // LOD0.
   u8 tier = 2;
   // How often, in ticks, the write-back system commits what changed; 0 commits only on an explicit
-  // `flush_writeback()`.
+  // `flush_writeback()`. A document that refuses is asked again after 2 of these, then 4, up to 64,
+  // and at every one again after a flush that is not refused.
   u32 writeback_every = 1;
   // How many skipped records a report lists by id; the counts are always complete.
   u32 max_listed_skips = 64;
@@ -321,6 +350,9 @@ class Materializer {
   // brings records in by tile is this driver, so the only place a capability can say "this record
   // is in that tile now" without editing the ring or the scheduler is here.
   void add_tile_source(const TileSource& source);
+  // Registers a source of write-back changes for records the target does not hold
+  // (`WriteBackSource` above). A driver with none flushes exactly what its target reports.
+  void add_writeback_source(const WriteBackSource& source);
   // Whether this driver has passed `tile` and not let go of it since.
   bool tile_live(doc::TileCoord tile) const noexcept;
   // Brings in the records the sources report as having arrived in a live tile since the last call,
@@ -433,6 +465,7 @@ class Materializer {
   // Records the document has not caught up with: the sources, the tiles passed and not let go of
   // (keyed as `filed_` is), and a pass's scratch for what the sources place in its tile.
   Vector<TileSource> sources_;
+  Vector<WriteBackSource> writeback_sources_;
   HashSet<u64> live_tiles_;
   Vector<Id128> claims_;
   Vector<MappingState> mappings_;
@@ -449,6 +482,11 @@ class Materializer {
   Vector<WriteBackChange> changes_;
   // Held records a write-back wrote since the last `take_moved`: bounded by what is held.
   HashMap<Id128, u8> written_;
+  // From a refused write-back until the next flush that is not refused: whether the log has heard
+  // of it, and when the write-back system asks again (`retry_wait_` in due flushes).
+  bool refusing_ = false;
+  u32 retry_wait_ = 1;
+  u64 retry_tick_ = 0;
   MaterializeStats stats_;
 };
 

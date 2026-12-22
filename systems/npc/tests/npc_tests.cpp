@@ -7,23 +7,28 @@
 #include <core/schema/json_reflect.h>
 #include <core/schema/materialize.h>
 #include <domain/doc/document.h>
+#include <domain/doc/document_store.h>
 #include <domain/doc/partition.h>
 #include <domain/ecs/identity.h>
 #include <domain/ecs/materialize.h>
 #include <domain/ecs/scheduled_tick.h>
 #include <domain/ecs/sim_world.h>
 #include <domain/sim/materialize.h>
+#include <foundation/io/vfs.h>
 #include <systems/npc/generator.h>
 #include <systems/npc/npc.h>
 #include <systems/npc/routine.h>
 
 #include <doctest/doctest.h>
+#include <test_temp_dir.h>
 
 #include <algorithm>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <schemas/npc.h>
 #include <schemas/world.h>
+#include <string>
 
 using namespace engine;
 using namespace engine::npc;
@@ -1175,4 +1180,667 @@ TEST_CASE("npc: a summary looks at every watch once and fires none of them") {
     CHECK(watching[path] > 0);
   }
   CHECK(watching[0] == watching[1]);
+}
+
+// ---- overrides (npc.md, "An override") ---------------------------------------------------------
+
+namespace {
+
+RoutineOverride errand(i64 from, i64 until, ResidentState state, PlaceRole place) {
+  RoutineOverride o;
+  o.from_us = from;
+  o.until_us = until;
+  o.state = state;
+  o.place = place;
+  return o;
+}
+
+// A spread of errands: starting now, hours or days on, for minutes or days, some past the week's
+// end, at home or at the place of leisure, which every generated resident has.
+RoutineOverride errand_of(u32 i, i64 now) {
+  const i64 from = now + i64{(i * 37u) % 2880u} * k_us_per_minute * (i % 4 == 0 ? 0 : 3);
+  const i64 length = i64{30u + (i * 211u) % 4000u} * k_us_per_minute;
+  return i % 2 == 0 ? errand(from, from + length, ResidentState::AtHome, PlaceRole::Home)
+                    : errand(from, from + length, ResidentState::Leisure, PlaceRole::Leisure);
+}
+
+const NpcOverride* override_component(Rig& rig, const Id128& id) {
+  const flecs::entity e = ecs::entity_for(rig.sim.world(), id);
+  return e.is_valid() ? e.try_get<NpcOverride>() : nullptr;
+}
+
+// The resident is where the closed form with `o` has it at `t`.
+void check_override(Rig& rig, const Id128& id, const RoutineOverride& o, i64 t) {
+  const RoutinePoint expected =
+      routine_at_override(draw_variation(routine_of(rig, id), k_seed, id), t, 0, o);
+  ResidentView view;
+  REQUIRE(rig.npc.find(id, view));
+  CHECK(std::memcmp(&view.point, &expected, sizeof(RoutinePoint)) == 0);
+  CHECK(view.timer_live);
+}
+
+// A document that refuses every write-back for as long as it is told to.
+struct RefusingSink {
+  DocumentSink inner;
+  bool refuse = false;
+  static bool commit(void* context, const sim::WriteBackBatch& batch) {
+    auto* self = static_cast<RefusingSink*>(context);
+    return !self->refuse && DocumentSink::commit(&self->inner, batch);
+  }
+};
+
+i64 integer(const doc::Document& d, const Id128& id, const char* name) {
+  const JsonValue* v = d.property(id, name);
+  i64 out = 0;
+  return v != nullptr && v->get_i64(out) ? out : 0;
+}
+
+}  // namespace
+
+TEST_CASE("npc: a week with overrides executed, summarized and summarized in two halves agree") {
+  const u32 n = 120;
+  doc::Document d = make_document(small_world(n, k_morning));
+  const GameTime a{k_morning};
+  const GameTime b{k_morning + 2 * k_day_us + 17 * k_us_per_minute};
+  const GameTime week{k_morning + 7 * k_day_us};
+  Rig executed(k_morning);
+  Rig summarized(k_morning);
+  Rig split(k_morning);
+  Rig* const rigs[] = {&executed, &summarized, &split};
+  u32 straddling = 0;
+  for (Rig* rig : rigs) {
+    rig->npc.places().refresh(d);
+    rig->driver.materialize(d);
+    straddling = 0;
+    for (u32 i = 0; i < n; ++i) {
+      if (i % 5 == 0) continue;  // some have none
+      const RoutineOverride o = errand_of(i, k_morning);
+      REQUIRE(rig->npc.set_override(resident_id(k_seed, i), o) == OverrideResult::Set);
+      straddling += o.from_us < b.us && o.until_us > b.us ? 1u : 0u;
+    }
+  }
+  CHECK(straddling > 0);  // the split falls inside some of them, or it splits nothing
+
+  const sim::FastForwardResult run = executed.npc.fast_forward(week, 10'000'000);
+  CHECK_FALSE(run.over_budget);
+  const sim::FastForwardResult skip = summarized.npc.fast_forward(week, 16);
+  CHECK(skip.over_budget);
+  CHECK(skip.delivered == 0);
+  split.npc.summarize(a, b);
+  split.npc.summarize(b, week);
+
+  u32 in_force = 0;
+  for (u32 i = 0; i < n; ++i) {
+    const Id128 id = resident_id(k_seed, i);
+    CAPTURE(i);
+    const RoutineOverride o = i % 5 == 0 ? RoutineOverride{} : errand_of(i, k_morning);
+    CHECK(same(snapshot(executed, id), snapshot(summarized, id)));
+    CHECK(same(snapshot(executed, id), snapshot(split, id)));
+    check_override(executed, id, o, week.us);
+    // One that is over is gone from the entity, on every path; one still to end is there on all.
+    const bool over = !o.any() || o.until_us <= week.us;
+    in_force += over ? 0u : 1u;
+    for (Rig* rig : rigs) {
+      const NpcOverride* c = override_component(*rig, id);
+      REQUIRE(c != nullptr);
+      CHECK(c->until == (over ? 0 : o.until_us));
+      CHECK(rig->npc.override_of(id) == (over ? RoutineOverride{} : o));
+    }
+  }
+  CHECK(executed.npc.overrides() == in_force);
+  CHECK(summarized.npc.stats().overrides_ended == executed.npc.stats().overrides_ended);
+}
+
+TEST_CASE("npc: an override is set, replaced and cleared at the tick of the call") {
+  doc::Document d = make_document(small_world(60, k_morning));
+  Rig rig(k_morning);
+  rig.npc.places().refresh(d);
+  DocumentSink sink{&d};
+  rig.driver.set_writeback_sink(sim::WriteBackSink{&sink, &DocumentSink::commit});
+  rig.driver.add_writeback_source(rig.npc.writeback_source());
+  rig.driver.materialize(d);
+  rig.run(1800);
+  rig.driver.flush_writeback(rig.scheduler.tick(), rig.scheduler.game_time());
+  const i64 now = rig.scheduler.game_time().us;
+  const Id128 who = resident_id(k_seed, 1);
+
+  // What is refused, and that it changes nothing.
+  CHECK(rig.npc.clear_override(who) == OverrideResult::NothingSet);
+  const Id128 nobody = Id128::from_parts(0x5EED, 1);
+  CHECK(rig.npc.set_override(nobody, errand(now, now + k_hour, ResidentState::AtHome,
+                                            PlaceRole::Home)) == OverrideResult::Unknown);
+  CHECK(rig.npc.clear_override(nobody) == OverrideResult::Unknown);
+  CHECK(rig.npc.set_override(who, errand(now - k_hour, now, ResidentState::AtHome,
+                                         PlaceRole::Home)) == OverrideResult::Ended);
+  CHECK(rig.npc.set_override(who, RoutineOverride{}) == OverrideResult::Ended);
+  Id128 jobless;
+  for (u32 i = 0; i < 60 && jobless.is_null(); ++i) {
+    const Routine r = routine_of(rig, resident_id(k_seed, i));
+    if (r == Routine::Retiree || r == Routine::Idle) jobless = resident_id(k_seed, i);
+  }
+  REQUIRE_FALSE(jobless.is_null());
+  CHECK(rig.npc.set_override(jobless, errand(now, now + k_hour, ResidentState::Working,
+                                             PlaceRole::Work)) == OverrideResult::NoPlace);
+  CHECK(rig.npc.overrides() == 0);
+  CHECK(rig.driver.flush_writeback(rig.scheduler.tick(), rig.scheduler.game_time()) == 0);
+
+  // Set with a start in the past: it starts now, and the resident is there at once, its place the
+  // anchor and its end the next event.
+  const RoutineOverride first =
+      errand(now - k_hour, now + k_hour, ResidentState::Leisure, PlaceRole::Leisure);
+  REQUIRE(rig.npc.set_override(who, first) == OverrideResult::Set);
+  const RoutineOverride started =
+      errand(now, now + k_hour, ResidentState::Leisure, PlaceRole::Leisure);
+  CHECK(rig.npc.override_of(who) == started);
+  check_override(rig, who, started, now);
+  REQUIRE(rig.state(who) != nullptr);
+  CHECK(rig.state(who)->state == ResidentState::Leisure);
+  CHECK(rig.state(who)->next_event == now + k_hour);
+
+  // Another in the same tick replaces it: the later call stands, and one timer is armed, not two.
+  const RoutineOverride second =
+      errand(now + 600 * i64{1'000'000}, now + 1200 * i64{1'000'000}, ResidentState::AtHome,
+             PlaceRole::Home);
+  REQUIRE(rig.npc.set_override(who, second) == OverrideResult::Set);
+  CHECK(rig.npc.overrides() == 1);
+  check_override(rig, who, second, now);
+  const u64 transitions = rig.npc.stats().transitions;
+  rig.run(599);
+  check_override(rig, who, second, rig.scheduler.game_time().us);
+  REQUIRE(rig.state(who) != nullptr);
+  rig.run(1);  // the tick its start falls on
+  CHECK(rig.npc.stats().transitions > transitions);
+  CHECK(rig.state(who)->next_event == second.until_us);
+  ResidentView view;
+  REQUIRE(rig.npc.find(who, view));
+  CHECK(view.point.row == k_override_row);
+
+  // The document hears of it, in the record's own properties.
+  rig.driver.flush_writeback(rig.scheduler.tick(), rig.scheduler.game_time());
+  CHECK(integer(d, who, "override_from") == second.from_us);
+  CHECK(integer(d, who, "override_until") == second.until_us);
+  CHECK(integer(d, who, "next_event") == second.until_us);
+
+  // Cleared halfway: the routine has it back at that instant, and the document hears of that too.
+  rig.run(300);
+  CHECK(rig.npc.clear_override(who) == OverrideResult::Cleared);
+  CHECK(rig.npc.clear_override(who) == OverrideResult::NothingSet);
+  check_closed_form(rig, who, routine_of(rig, who), rig.scheduler.game_time().us);
+  rig.driver.flush_writeback(rig.scheduler.tick(), rig.scheduler.game_time());
+  CHECK(integer(d, who, "override_until") == 0);
+  CHECK(rig.npc.overrides() == 0);
+
+  // One left to run out is cleared by its own timer.
+  const i64 later = rig.scheduler.game_time().us;
+  REQUIRE(rig.npc.set_override(who, errand(later, later + 120 * i64{1'000'000},
+                                           ResidentState::AtHome,
+                                           PlaceRole::Home)) == OverrideResult::Set);
+  rig.driver.flush_writeback(rig.scheduler.tick(), rig.scheduler.game_time());
+  CHECK(integer(d, who, "override_until") == later + 120 * i64{1'000'000});
+  rig.run(120);
+  check_closed_form(rig, who, routine_of(rig, who), rig.scheduler.game_time().us);
+  CHECK(rig.npc.stats().overrides_ended == 1);
+  rig.driver.flush_writeback(rig.scheduler.tick(), rig.scheduler.game_time());
+  CHECK(integer(d, who, "override_until") == 0);
+}
+
+TEST_CASE("npc: an override written in the document is read, on a held resident and on a record") {
+  doc::Document d = make_document(small_world(60, k_morning));
+  const Id128 who = resident_id(k_seed, 2);
+  const i64 until = k_morning + 5 * k_hour;
+  // An author's: two of the four properties, the others their defaults.
+  REQUIRE(d.apply(doc::cmd_set(who, "override_until", JsonValue(until)), nullptr, nullptr));
+  Rig rig(k_morning);
+  rig.npc.refresh_places(d);
+  const RoutineOverride home = errand(0, until, ResidentState::AtHome, PlaceRole::Home);
+  CHECK(rig.npc.override_of(who) == home);  // a record nothing holds yet
+  rig.driver.materialize(d);
+  check_override(rig, who, home, k_morning);
+  // Edited while held: the record is materialized again, and the resident follows.
+  REQUIRE(d.apply(doc::cmd_set(who, "override_state", JsonValue("Leisure")), nullptr, nullptr));
+  REQUIRE(d.apply(doc::cmd_set(who, "override_place", JsonValue("Leisure")), nullptr, nullptr));
+  rig.npc.refresh_places(d);
+  rig.driver.materialize(d);
+  check_override(rig, who, errand(0, until, ResidentState::Leisure, PlaceRole::Leisure), k_morning);
+  // A resident with none is what it was: no entry kept, and nothing to write.
+  CHECK(rig.npc.overrides() == 1);
+  check_closed_form(rig, resident_id(k_seed, 5), routine_of(rig, resident_id(k_seed, 5)),
+                    k_morning);
+}
+
+TEST_CASE("npc: an override written in the document with any times at all is bounded or is none") {
+  // A record holds whatever i64 its author wrote. Each row is read by both readers: the schedule
+  // index's, for a record nothing holds, and the hook's, for a held one.
+  constexpr i64 k_least = std::numeric_limits<i64>::min();
+  constexpr i64 k_most = std::numeric_limits<i64>::max();
+  const i64 later = k_morning + 5 * k_hour;
+  struct Row {
+    i64 from;
+    i64 until;
+    i64 read_from;
+    i64 read_until;  // both 0: none
+  };
+  const Row rows[] = {
+      {0, later, 0, later},
+      {-1, later, 0, later},
+      {k_least, later, 0, later},
+      {later, k_until_cleared, later, k_until_cleared},
+      {later, k_until_cleared + 1, later, k_until_cleared},
+      {k_least, k_most, 0, k_until_cleared},
+      {k_until_cleared, k_until_cleared + 1, 0, 0},
+      {k_until_cleared + 1, k_most, 0, 0},
+      {k_least, 0, 0, 0},
+  };
+  for (const Row& row : rows) {
+    CAPTURE(row.from);
+    CAPTURE(row.until);
+    doc::Document d = make_document(small_world(60, k_morning));
+    const Id128 who = resident_id(k_seed, 2);
+    REQUIRE(d.apply(doc::cmd_set(who, "override_from", JsonValue(row.from)), nullptr, nullptr));
+    REQUIRE(d.apply(doc::cmd_set(who, "override_until", JsonValue(row.until)), nullptr, nullptr));
+    const RoutineOverride expected =
+        errand(row.read_from, row.read_until, ResidentState::AtHome, PlaceRole::Home);
+    Rig rig(k_morning);
+    rig.npc.refresh_places(d);
+    CHECK(rig.npc.override_of(who) == expected);
+    rig.driver.materialize(d);
+    CHECK(rig.npc.override_of(who) == expected);
+    check_override(rig, who, expected, k_morning);
+  }
+}
+
+TEST_CASE("npc: a resident written before overrides reads as having none, and may be given one") {
+  // A document as version 2 of `Resident` left it: this build's generator writes none of the four
+  // properties, and the files are then made to say version 2, as that build's did.
+  const test::TempDir tmp("npc_resident_v2");
+  REQUIRE(tmp.ok());
+  io::Vfs vfs;
+  REQUIRE(vfs.mount("docs", tmp.path(), /*writable=*/true) == io::Status::Ok);
+  std::string error;
+  GeneratorStats stats;
+  const u32 n = 60;
+  REQUIRE_MESSAGE(
+      generate_document(vfs, "docs://world", small_world(n, k_morning), nullptr, error, &stats),
+      error);
+  const std::string tiles = "docs://world/layers/residents/tiles";
+  Vector<io::DirEntry> entries;
+  REQUIRE(vfs.list(tiles, entries) == io::Status::Ok);
+  u32 residents = 0;
+  for (const io::DirEntry& entry : entries) {
+    const std::string path = tiles + "/" + std::string(entry.name);
+    std::string text;
+    REQUIRE(vfs.read(path, text) == io::Status::Ok);
+    JsonValue json;
+    REQUIRE(parse_json(text, json).ok);
+    schema::ReadContext ctx;
+    doc::LayerFile file;
+    REQUIRE(schema::from_json(file, json, ctx));
+    for (doc::RecordTypeVersion& type : file.types) {
+      if (type.name == k_resident_type) type.version = 2;
+    }
+    for (const doc::ObjectRecord& record : file.objects) {
+      if (record.type != k_resident_type) continue;
+      ++residents;
+      for (const char* key : {"override_from", "override_until", "override_state",
+                              "override_place"}) {
+        CHECK(record.properties.find_value(key) == nullptr);
+      }
+    }
+    REQUIRE(vfs.write(path, write_json(schema::to_json(file))) == io::Status::Ok);
+  }
+  REQUIRE(residents == n);
+
+  doc::Document d;
+  doc::DocumentManifest manifest;
+  REQUIRE_MESSAGE(doc::DocumentStore::load(vfs, "docs://world", d, manifest, &error), error);
+  Rig rig(k_morning);
+  DocumentSink sink{&d};
+  rig.driver.set_writeback_sink(sim::WriteBackSink{&sink, &DocumentSink::commit});
+  rig.driver.add_writeback_source(rig.npc.writeback_source());
+  rig.npc.refresh_places(d);
+  CHECK(rig.npc.scheduled() == n);
+  CHECK(rig.npc.overrides() == 0);  // on the records
+  rig.driver.materialize(d);
+  CHECK(rig.npc.residents() == n);
+  CHECK(rig.npc.overrides() == 0);  // and on the held residents
+  for (u32 i = 0; i < n; ++i) {
+    const Id128 id = resident_id(k_seed, i);
+    CAPTURE(i);
+    CHECK(rig.npc.override_of(id) == RoutineOverride{});
+    check_closed_form(rig, id, routine_of(rig, id), k_morning);
+  }
+  // Nothing to write, as before the version; and one set now goes into the record.
+  CHECK(rig.driver.flush_writeback(rig.scheduler.tick(), rig.scheduler.game_time()) == 0);
+  const Id128 who = resident_id(k_seed, 2);
+  const i64 until = k_morning + k_hour;
+  REQUIRE(rig.npc.set_override(who, errand(k_morning, until, ResidentState::Leisure,
+                                           PlaceRole::Leisure)) == OverrideResult::Set);
+  rig.driver.flush_writeback(rig.scheduler.tick(), rig.scheduler.game_time());
+  CHECK(integer(d, who, "override_until") == until);
+}
+
+TEST_CASE("npc: an override the document refuses is kept, and said again until it is taken") {
+  // One on a held resident and one on a record nothing holds, through a write-back that is refused.
+  const u32 n = 150;
+  doc::Document d = make_document(small_world(n, k_morning));
+  Rig rig(k_morning);
+  RefusingSink sink;
+  sink.inner.document = &d;
+  rig.driver.set_writeback_sink(sim::WriteBackSink{&sink, &RefusingSink::commit});
+  rig.driver.add_tile_source(rig.npc.tile_source());
+  rig.driver.add_writeback_source(rig.npc.writeback_source());
+  rig.npc.refresh_places(d);
+  for (const doc::TileCoord& t : occupied(d)) {
+    if (t.x < 1) rig.driver.materialize(d, sim::MaterializeScope::of_tile(t));
+  }
+  // Both where neither override brings the record into a live tile, or lets the held one go.
+  Id128 held;
+  Id128 record;
+  for (u32 i = 0; i < n; ++i) {
+    const Id128 id = resident_id(k_seed, i);
+    const Reading r = read_resident(d, rig.npc.places(), id);
+    if (!r.tiled[3]) continue;
+    const bool live = rig.driver.tile_live(r.tiles[3]);
+    if (rig.driver.holds(id) && live && held.is_null()) held = id;
+    if (!rig.driver.holds(id) && !live && record.is_null()) record = id;
+  }
+  REQUIRE_FALSE(held.is_null());
+  REQUIRE_FALSE(record.is_null());
+  auto flush = [&]() {
+    return rig.driver.flush_writeback(rig.scheduler.tick(), rig.scheduler.game_time());
+  };
+  const i64 now = rig.scheduler.game_time().us;
+  const RoutineOverride first =
+      errand(now, now + 5 * k_hour, ResidentState::Leisure, PlaceRole::Leisure);
+  REQUIRE(rig.npc.set_override(held, first) == OverrideResult::Set);
+  REQUIRE(rig.npc.set_override(record, first) == OverrideResult::Set);
+  sink.refuse = true;
+  CHECK(flush() == 0);
+  CHECK(rig.driver.stats().writeback_refused == 1);
+  CHECK(integer(d, held, "override_until") == 0);
+  CHECK(integer(d, record, "override_until") == 0);
+
+  // The whole schedule read again from a document that has heard of neither: a place has moved.
+  const Id128 place = read_resident(d, rig.npc.places(), record).places[3];
+  const JsonValue* at = d.property(place, "position");
+  REQUIRE(at != nullptr);
+  f64 x = 0.0;
+  f64 z = 0.0;
+  REQUIRE(doc::read_position(*at, x, z));
+  JsonValue nudged = JsonValue::array();
+  nudged.push_back(JsonValue(x));
+  nudged.push_back(JsonValue(0.5));
+  nudged.push_back(JsonValue(z));
+  const u64 builds = rig.npc.schedule_stats().builds;
+  REQUIRE(d.apply(doc::cmd_set(place, "position", std::move(nudged)), nullptr, nullptr));
+  rig.npc.refresh_places(d);
+  CHECK(rig.npc.schedule_stats().builds > builds);
+  CHECK(rig.npc.override_of(held) == first);
+  CHECK(rig.npc.override_of(record) == first);
+
+  // The held one's replaced by another that differs in its end alone: the entity store, which
+  // compares with what it last said, would report only that.
+  const RoutineOverride second =
+      errand(now, now + 6 * k_hour, ResidentState::Leisure, PlaceRole::Leisure);
+  REQUIRE(rig.npc.set_override(held, second) == OverrideResult::Set);
+  sink.refuse = false;
+  CHECK(flush() > 0);
+  for (const Id128& id : {held, record}) {
+    CHECK(integer(d, id, "override_from") == now);
+    REQUIRE(d.property(id, "override_state") != nullptr);
+    CHECK(*d.property(id, "override_state") == JsonValue("Leisure"));
+    REQUIRE(d.property(id, "override_place") != nullptr);
+    CHECK(*d.property(id, "override_place") == JsonValue("Leisure"));
+  }
+  CHECK(integer(d, held, "override_until") == second.until_us);
+  CHECK(integer(d, record, "override_until") == first.until_us);
+  CHECK(rig.npc.overrides() == 2);
+  CHECK(flush() == 0);  // said once, now that it is taken
+
+  // Cleared through a refusal as well: the document is told there is none.
+  REQUIRE(rig.npc.clear_override(held) == OverrideResult::Cleared);
+  REQUIRE(rig.npc.clear_override(record) == OverrideResult::Cleared);
+  sink.refuse = true;
+  CHECK(flush() == 0);
+  sink.refuse = false;
+  CHECK(flush() > 0);
+  CHECK(integer(d, held, "override_until") == 0);
+  CHECK(integer(d, record, "override_until") == 0);
+  CHECK(rig.npc.overrides() == 0);
+}
+
+TEST_CASE("npc: an override written after one that ended outranks the end not yet written back") {
+  // The end is on its way to the document, held back by the cadence alone or by a refusal, when an
+  // author gives the resident another: one that is held, and one that is a record.
+  for (const bool refused : {false, true}) {
+    CAPTURE(refused);
+    const u32 n = 150;
+    doc::Document d = make_document(small_world(n, k_morning));
+    Rig rig(k_morning);
+    RefusingSink sink;
+    sink.inner.document = &d;
+    rig.driver.set_writeback_sink(sim::WriteBackSink{&sink, &RefusingSink::commit});
+    rig.driver.set_writeback_every(2);
+    rig.driver.install_writeback();
+    rig.driver.add_tile_source(rig.npc.tile_source());
+    rig.driver.add_writeback_source(rig.npc.writeback_source());
+    auto bring_in = [&]() {
+      rig.npc.refresh_places(d);
+      for (const doc::TileCoord& t : occupied(d)) {
+        if (t.x < 1) rig.driver.materialize(d, sim::MaterializeScope::of_tile(t));
+      }
+    };
+    bring_in();
+    rig.run(2);  // tick 2: a flush is due, and the next at tick 4
+    // Both where neither override brings the record into a live tile, or lets the held one go.
+    Id128 held;
+    Id128 record;
+    for (u32 i = 0; i < n; ++i) {
+      const Id128 id = resident_id(k_seed, i);
+      const Reading r = read_resident(d, rig.npc.places(), id);
+      if (!r.tiled[3]) continue;
+      const bool live = rig.driver.tile_live(r.tiles[3]);
+      if (rig.driver.holds(id) && live && held.is_null()) held = id;
+      if (!rig.driver.holds(id) && !live && record.is_null()) record = id;
+    }
+    REQUIRE_FALSE(held.is_null());
+    REQUIRE_FALSE(record.is_null());
+
+    const i64 start = rig.scheduler.game_time().us;
+    const RoutineOverride brief =
+        errand(start, start + i64{1'000'000}, ResidentState::AtHome, PlaceRole::Leisure);
+    REQUIRE(rig.npc.set_override(held, brief) == OverrideResult::Set);
+    REQUIRE(rig.npc.set_override(record, brief) == OverrideResult::Set);
+    if (refused) {
+      sink.refuse = true;
+      rig.driver.flush_writeback(rig.scheduler.tick(), rig.scheduler.game_time());
+      CHECK(rig.driver.stats().writeback_refused == 1);
+    }
+    rig.run(1);  // tick 3: both are over, and the document has heard of neither
+    CHECK(rig.npc.stats().overrides_ended == 1);
+    REQUIRE(integer(d, held, "override_until") == 0);
+    REQUIRE(integer(d, record, "override_until") == 0);
+
+    const i64 now = rig.scheduler.game_time().us;
+    const RoutineOverride authored =
+        errand(now, now + 5 * k_hour, ResidentState::Leisure, PlaceRole::Leisure);
+    for (const Id128& id : {held, record}) {
+      REQUIRE(d.apply(doc::cmd_set(id, "override_from", JsonValue(authored.from_us)), nullptr,
+                      nullptr));
+      REQUIRE(d.apply(doc::cmd_set(id, "override_until", JsonValue(authored.until_us)), nullptr,
+                      nullptr));
+      REQUIRE(d.apply(doc::cmd_set(id, "override_state", JsonValue("Leisure")), nullptr, nullptr));
+      REQUIRE(d.apply(doc::cmd_set(id, "override_place", JsonValue("Leisure")), nullptr, nullptr));
+    }
+    bring_in();
+    REQUIRE(rig.driver.holds(held));
+    REQUIRE_FALSE(rig.driver.holds(record));
+    CHECK(rig.npc.override_of(held) == authored);
+    CHECK(rig.npc.override_of(record) == authored);
+
+    sink.refuse = false;
+    const u32 commits = sink.inner.commits;
+    rig.run(1);  // tick 4: the flush, which is taken
+    REQUIRE(sink.inner.commits == commits + 1);
+    for (const Id128& id : {held, record}) {
+      CHECK(rig.npc.override_of(id) == authored);
+      CHECK(integer(d, id, "override_from") == authored.from_us);
+      CHECK(integer(d, id, "override_until") == authored.until_us);
+    }
+    check_override(rig, held, authored, rig.scheduler.game_time().us);
+  }
+}
+
+TEST_CASE("npc: an override sends a resident nothing holds into a live tile, and away again") {
+  // A day worker at work in a tile nobody simulates, called home for an hour: the schedule index
+  // has it in the live tile at the next settle, and gone from it when the hour is over.
+  const u32 n = 150;
+  doc::Document d = make_document(small_world(n, k_morning));
+  Rig rig(k_morning);
+  rig.driver.add_tile_source(rig.npc.tile_source());
+  rig.driver.add_writeback_source(rig.npc.writeback_source());
+  rig.npc.refresh_places(d);
+  Id128 who;
+  Reading places;
+  for (u32 i = 0; i < n && who.is_null(); ++i) {
+    const Id128 id = resident_id(k_seed, i);
+    const Reading r = read_resident(d, rig.npc.places(), id);
+    if (r.routine != Routine::DayWorker || !r.tiled[0] || !r.tiled[1]) continue;
+    if (r.tiles[0] == r.tiles[1]) continue;
+    // At work from 11:00 to 12:30 of the first day.
+    const Variation v = draw_variation(r.routine, k_seed, id);
+    const RoutinePoint p = routine_at(v, 11 * k_hour);
+    if (p.state != ResidentState::Working || p.end_us < 11 * k_hour + 90 * k_us_per_minute) {
+      continue;
+    }
+    who = id;
+    places = r;
+  }
+  REQUIRE_FALSE(who.is_null());
+  DocumentSink sink{&d};
+  rig.driver.set_writeback_sink(sim::WriteBackSink{&sink, &DocumentSink::commit});
+  rig.driver.set_writeback_every(60);
+  rig.driver.install_writeback();
+  for (const doc::TileCoord& t : occupied(d)) {
+    if (!(t == places.tiles[1])) rig.driver.materialize(d, sim::MaterializeScope::of_tile(t));
+  }
+  run_settled(rig, d, 5 * 3600);
+  REQUIRE_FALSE(rig.driver.holds(who));
+
+  const i64 now = rig.scheduler.game_time().us;
+  const RoutineOverride home = errand(now, now + k_hour, ResidentState::AtHome, PlaceRole::Home);
+  REQUIRE(rig.npc.set_override(who, home) == OverrideResult::Set);
+  settle(rig, d);
+  REQUIRE(rig.driver.holds(who));
+  check_override(rig, who, home, now);
+  Vector<Id128> filed;
+  rig.driver.held(sim::MaterializeScope::of_tile(places.tiles[0]), filed);
+  CHECK(std::find(filed.begin(), filed.end(), who) != filed.end());
+
+  // Its entity was made from a record that had not heard of the override; the flush tells it.
+  run_settled(rig, d, 60);
+  CHECK(rig.driver.holds(who));
+  CHECK(integer(d, who, "override_until") == home.until_us);
+  // The hour over: back at work, and let go with the write-back that moves its record there.
+  run_settled(rig, d, 3600 + 60);
+  CHECK_FALSE(rig.driver.holds(who));
+  CHECK(integer(d, who, "override_until") == 0);
+  CHECK(rig.npc.overrides() == 0);
+}
+
+TEST_CASE("npc: overrides are in the document at a flush, and a world loaded amid them goes on") {
+  // Residents held and not, sent somewhere at one tick; the document the run leaves an hour later
+  // brings the same residents in, in the same state, and both worlds are the same six hours on.
+  const u32 n = 150;
+  doc::Document d = make_document(small_world(n, k_morning));
+  Vector<doc::TileCoord> live;
+  for (const doc::TileCoord& t : occupied(d)) {
+    if (t.x < 2) live.push_back(t);
+  }
+  DocumentSink sink{&d};
+  Rig running(k_morning);
+  running.driver.add_tile_source(running.npc.tile_source());
+  running.driver.add_writeback_source(running.npc.writeback_source());
+  running.npc.refresh_places(d);
+  running.driver.set_writeback_sink(sim::WriteBackSink{&sink, &DocumentSink::commit});
+  running.driver.set_writeback_every(60);
+  running.driver.install_writeback();
+  for (const doc::TileCoord& t : live)
+    running.driver.materialize(d, sim::MaterializeScope::of_tile(t));
+  run_settled(running, d, 4 * 3600);
+
+  const i64 now = running.scheduler.game_time().us;
+  u32 away = 0;
+  Id128 record;  // one nothing holds, before and after
+  for (u32 i = 0; i < n; i += 3) {
+    const Id128 id = resident_id(k_seed, i);
+    const bool held = running.driver.holds(id);
+    const RoutineOverride o =
+        errand(now + i64{i} * k_us_per_minute, now + i64{i + 200u} * k_us_per_minute,
+               i % 2 == 0 ? ResidentState::AtHome : ResidentState::Leisure,
+               i % 2 == 0 ? PlaceRole::Home : PlaceRole::Leisure);
+    REQUIRE(running.npc.set_override(id, o) == OverrideResult::Set);
+    away += held ? 0u : 1u;
+  }
+  CHECK(away > 5);
+  run_settled(running, d, 3600);
+  running.driver.flush_writeback(running.scheduler.tick(), running.scheduler.game_time());
+  settle(running, d);
+  for (u32 i = 0; i < n; i += 3) {
+    const Id128 id = resident_id(k_seed, i);
+    CAPTURE(i);
+    CHECK(integer(d, id, "override_from") == now + i64{i} * k_us_per_minute);
+    CHECK(integer(d, id, "override_until") == now + i64{i + 200u} * k_us_per_minute);
+    if (record.is_null() && !running.driver.holds(id)) record = id;
+  }
+  CHECK_FALSE(record.is_null());
+
+  // The loaded world has a document of its own from here, as a load opens a copy.
+  // Read through the const accessor: the mutable one would mark the running world's index stale.
+  const doc::Document& left = d;
+  doc::Document copy;
+  for (u32 l = 0; l < left.layer_count(); ++l) {
+    doc::Layer layer = left.layer(l);
+    copy.add_layer(std::move(layer));
+  }
+  copy.set_edit_layer(static_cast<u32>(copy.find_layer("residents")));
+  copy.rebuild_index();
+  DocumentSink copy_sink{&copy};
+  Rig loaded(running.scheduler.game_time().us);
+  loaded.driver.add_tile_source(loaded.npc.tile_source());
+  loaded.driver.add_writeback_source(loaded.npc.writeback_source());
+  loaded.npc.refresh_places(copy);
+  loaded.driver.set_writeback_sink(sim::WriteBackSink{&copy_sink, &DocumentSink::commit});
+  for (u32 i = live.size(); i-- > 0;)
+    loaded.driver.materialize(copy, sim::MaterializeScope::of_tile(live[i]));
+
+  auto agree = [&]() {
+    const Vector<Id128> held = held_residents(running, n);
+    CHECK(held.size() > 10);
+    CHECK(held_residents(loaded, n) == held);
+    CHECK(loaded.npc.watching() == running.npc.watching());
+    for (const Id128& id : held) {
+      CAPTURE(id.lo);
+      CHECK(same(snapshot(running, id), snapshot(loaded, id)));
+    }
+    for (u32 i = 0; i < n; ++i) {
+      CAPTURE(i);
+      CHECK(running.npc.override_of(resident_id(k_seed, i)) ==
+            loaded.npc.override_of(resident_id(k_seed, i)));
+    }
+  };
+  agree();
+  // On together, each writing its own document at the same instants: the running world's cadence
+  // counts ticks, which the loaded one numbers from its own start, so both are flushed here.
+  running.driver.set_writeback_every(0);
+  for (u32 hour = 0; hour < 6; ++hour) {
+    run_settled(running, d, 3600);
+    run_settled(loaded, copy, 3600);
+    running.driver.flush_writeback(running.scheduler.tick(), running.scheduler.game_time());
+    loaded.driver.flush_writeback(loaded.scheduler.tick(), loaded.scheduler.game_time());
+    settle(running, d);
+    settle(loaded, copy);
+    CAPTURE(hour);
+    agree();
+  }
 }

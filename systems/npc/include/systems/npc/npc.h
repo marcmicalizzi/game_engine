@@ -24,11 +24,16 @@
 // the transform a tier moves along a trip is not written back. So materializing a resident twice,
 // in any order, at any tier, at any time, gives the same resident.
 //
+// **An override interrupts the routine and leaves it a closed form** (docs/subsystems/npc.md, "An
+// override"): an event that sends a resident somewhere is `set_override`, one more row the closed
+// form looks at first, so all of the above — the one timer, the summary, the schedule index — holds
+// of a resident that has one, and none of it costs a resident that does not.
+//
 // ---- ADR-0027 decision 2, registration point by registration point ----------------------------
 //
 //   [x] capability graph  engine_capability_requires(npc ecs)
-//   [x] schema types      schemas/npc.schema: Place, Resident, NpcPlace, NpcRoutine, NpcState and
-//                         the two materialize declarations
+//   [x] schema types      schemas/npc.schema: Place, Resident, NpcPlace, NpcRoutine, NpcState,
+//                         NpcOverride and the two materialize declarations
 //   [x] scheduler entry   two table systems (npc.lod at Lod, npc.motion at Systems), the wheel's
 //                         summarizer table, the materialization hooks, and the wheel's event sink
 //   [ ] render passes     none: a resident is a transform; whoever draws reads it
@@ -141,7 +146,21 @@ struct NpcStats {
   u64 promotions = 0;
   u64 demotions = 0;
   u64 moved = 0;  // LOD0–1 transforms moved along a trip
+  u64 overrides_set = 0;
+  u64 overrides_cleared = 0;  // by `clear_override`
+  u64 overrides_ended = 0;    // of held residents, cleared because their time had passed
 };
+
+// What `set_override` and `clear_override` did, or why they did nothing.
+enum class OverrideResult : u8 {
+  Set = 0,
+  Cleared,
+  Unknown,     // neither held nor in the schedule index: not a resident this capability can place
+  Ended,       // its end is not after its start, or has passed already
+  NoPlace,     // the resident has no place of that role (a retiree's job)
+  NothingSet,  // `clear_override` of a resident with no override in force or to come
+};
+const char* override_result_name(OverrideResult result) noexcept;
 
 // What the schedule index did, cumulative (docs/subsystems/npc.md, "The schedule index").
 struct ScheduleStats {
@@ -241,6 +260,40 @@ class NpcSystem {
   u64 bytes_scheduled() const noexcept;
   const PlaceIndex& places() const noexcept { return places_; }
   const NpcConfig& config() const noexcept { return config_; }
+
+  // ---- overrides (docs/subsystems/npc.md, "An override") ------
+  //
+  // An event that sends a resident somewhere, or keeps it where it is, is a call here: from
+  // whoever hears the event — a bus consumer's handler, a table system's serial pass, the host
+  // between ticks — on the world's thread, while the entity world is not deferred (as the wheel's
+  // sink is called). Nothing here knows of an event bus.
+  //
+  // The override takes effect at the call: a start before now is now, because where a resident was
+  // up to now has already been acted on, and a later one waits. One a resident: another replaces
+  // the first, and of two in one tick the later call is what stands, so the caller's order is the
+  // answer (a bus delivers in one order on every run). The resident need not be held: the schedule
+  // index watches it by the override too, and the change reaches the document at the next
+  // write-back either way (`writeback_source` for one that is not held), so a save mid-override
+  // loads into it.
+  //
+  // Determinism is the caller's to keep in one respect: these are inputs. A call made from inside a
+  // tick by something the replay runs again is made again; one from outside the tick has to be
+  // recorded by whoever made it, as any other input is.
+  OverrideResult set_override(const Id128& resident, const RoutineOverride& interrupt);
+  // Back to its routine from now on.
+  OverrideResult clear_override(const Id128& resident);
+  // The override in force or to come of a resident, or one that is none (`any()` false).
+  RoutineOverride override_of(const Id128& resident) const noexcept;
+  // Residents with an override in force or to come. Counted over the ones kept, for a report.
+  u32 overrides() const noexcept;
+  // The driver's write-back source: a host that sets overrides registers it once, beside
+  // `tile_source()`. It reports those of residents that are not held, and hears at every flush
+  // that is made whether the document took them and the held ones': one it refused is kept and said
+  // again at the next one made, which comes half as often while the document goes on refusing
+  // (`sim::MaterializeConfig::writeback_every`). Without it the first are never saved, and an
+  // override set here outlives any later edit of the document's.
+  sim::WriteBackSource writeback_source() noexcept;
+
   void set_world_seed(u64 seed) noexcept { config_.world_seed = seed; }
 
   // The routing sink the wheel delivers to; a test that drives the wheel directly passes it.
@@ -295,6 +348,40 @@ class NpcSystem {
   void write_components(u32 i);
   void remove(u32 i);
 
+  // ---- overrides ----
+  // One resident's: the override, and whether the document has yet to hear of it. `value` none
+  // with `unwritten` is one that was cleared, kept until the write-back has said so.
+  struct OverrideEntry {
+    RoutineOverride value;
+    bool unwritten = false;
+    // The document refused a write-back that held it, so the entity store, which compares with what
+    // it last reported, will not say it again: this capability does, held or not.
+    bool refused = false;
+    // What the document held when it was last read or written: a record whose override differs from
+    // this has been edited since.
+    RoutineOverride said;
+  };
+  // Whether an unwritten entry outranks the record's override, as read now. One in force or to come
+  // does; a none, or one that is over, gives way to an override written in the record since.
+  // Asked where the record is read and not at a flush, so one that comes first writes the end over
+  // the author's.
+  bool still_ours(OverrideEntry& own, const RoutineOverride& record) const noexcept;
+  // Now, as an override counts it: the tick's time, or the wheel's where it runs ahead of it.
+  i64 now_us() const noexcept;
+  // The index of a held resident, by id. False when it is not held.
+  bool held_index(const Id128& id, u32& out) const;
+  // Records `value` for `resident`, held or not, and has it act from `now`.
+  void apply_override(const Id128& resident, const RoutineOverride& value, i64 now);
+  // Puts `value` on held resident `i`'s entity, marked for the write-back.
+  void write_override(u32 i, const RoutineOverride& value);
+  // An override of held resident `i` whose time has passed at `t` goes, from here and from its
+  // record. Called where the resident is visited anyway, never by a pass that looks for them.
+  void end_override(u32 i, i64 t_us);
+  // The document's override of a resident that is not held, unless ours has yet to reach it.
+  void note_override(const Id128& id, const RoutineOverride& value);
+  static void collect_overrides(void* context, Vector<sim::WriteBackChange>& out);
+  static void settle_overrides(void* context, bool committed);
+
   // ---- the schedule index ----
   static bool where_fn(void* context, const doc::Document& document, const Id128& id,
                        doc::TileCoord& out);
@@ -304,9 +391,11 @@ class NpcSystem {
   static void arrivals_fn(void* context, Vector<Id128>& out);
 
   using Scheduled = ScheduledResident;
-  // Reads resident `id` from the document into `out`; false when it is not a resident the index
-  // keeps (not live, not a resident, or on no grid a routine moves it across).
-  bool read_scheduled(const doc::Document& document, const Id128& id, Scheduled& out);
+  // Reads resident `id` from the document into `out`, and the override its record holds into
+  // `interrupt`; false when it is not a resident the index keeps (not live, not a resident, or on
+  // no grid a routine moves it across).
+  bool read_scheduled(const doc::Document& document, const Id128& id, Scheduled& out,
+                      RoutineOverride& interrupt);
   void build_schedule(const doc::Document& document);
   void update_scheduled(const doc::Document& document, const Id128& id);
   void link_tiles(u32 slot);
@@ -334,7 +423,7 @@ class NpcSystem {
   const sim::ObserverSet* observers_ = nullptr;
   sim::EventSink next_;
   PlaceIndex places_;
-  const void* resident_mapping_ = nullptr;
+  const schema::MaterializeInfo* resident_mapping_ = nullptr;
   sim::TierAssignment tiers_;
   sim::TierParams tier_params_;
   Vector<sim::TierChange> changes_;
@@ -356,6 +445,11 @@ class NpcSystem {
   HashMap<u64, u32> by_handle_;
   u64 places_generation_ = 0;
   NpcStats stats_;
+
+  // Sparse: residents with an override, held or not, and nothing for one without. The closed
+  // form's callers look here only when it holds anything.
+  HashMap<Id128, OverrideEntry> overrides_;
+  Vector<Id128> override_scratch_;
 
   // The schedule index: every resident of the document by slot (a slot is stable until the next
   // whole build, which is what a watch timer's payload names), by id, and per tile the slots whose

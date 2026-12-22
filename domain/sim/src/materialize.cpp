@@ -20,6 +20,9 @@ namespace {
 // must end whatever it is handed.
 constexpr u32 k_max_depth = 1u << 16;
 
+// The longest the write-back system waits to ask a refusing document again, in due flushes.
+constexpr u32 k_max_retry_wait = 64;
+
 bool covers(u8 mask, u8 tier) noexcept {
   if (static_cast<u32>(tier) >= 8u) return false;
   return ((static_cast<u32>(mask) >> tier) & 1u) != 0u;
@@ -87,14 +90,72 @@ void Materializer::writeback_tick(SystemContext& context, Batch) {
   auto* self = static_cast<Materializer*>(context.context);
   const u32 every = self->config_.writeback_every;
   if (every == 0 || context.tick.value % every != 0) return;
+  // A document that goes on refusing is asked half as often each time. Nothing is lost by it: a
+  // flush that is not made collects nothing, so the target and the sources keep what they have.
+  if (self->refusing_ && context.tick.value < self->retry_tick_) return;
   self->flush_writeback(context.tick, context.time);
+  if (!self->refusing_) return;
+  self->retry_wait_ = std::min(self->retry_wait_ * 2u, k_max_retry_wait);
+  self->retry_tick_ = context.tick.value + u64{every} * self->retry_wait_;
 }
 
 u32 Materializer::flush_writeback(SimTick tick, GameTime time) {
   if (target_.collect_writeback == nullptr || document_ == nullptr) return 0;
   changes_.clear();
   target_.collect_writeback(target_.context, changes_);
-  if (changes_.empty()) return 0;
+  const u32 from_target = changes_.size();
+  for (const WriteBackSource& source : writeback_sources_) {
+    if (source.collect != nullptr) source.collect(source.context, changes_);
+  }
+  if (changes_.size() != from_target) {
+    // A record the document has let go of since would have the whole transaction refused, and every
+    // other record's changes with it.
+    u32 kept = from_target;
+    for (u32 i = from_target; i < changes_.size(); ++i) {
+      if (!document_->exists(changes_[i].record)) continue;
+      if (kept != i) changes_[kept] = std::move(changes_[i]);
+      ++kept;
+    }
+    while (changes_.size() > kept)
+      changes_.pop_back();
+    // One order for the batch whoever reported a change: by record, then by row, as the target's
+    // own are and as everything below that walks a record's changes together expects.
+    std::stable_sort(changes_.begin(), changes_.end(),
+                     [](const WriteBackChange& a, const WriteBackChange& b) {
+                       if (!(a.record == b.record)) return a.record < b.record;
+                       return a.row < b.row;
+                     });
+    // A row the target and a source both report, which a source does after a refusal, once: the
+    // sort is stable, so the source's is the later of the two.
+    kept = 0;
+    for (u32 i = 0; i < changes_.size(); ++i) {
+      if (kept != 0 && changes_[kept - 1].record == changes_[i].record &&
+          changes_[kept - 1].row == changes_[i].row) {
+        --kept;
+      }
+      if (kept != i) changes_[kept] = std::move(changes_[i]);
+      ++kept;
+    }
+    while (changes_.size() > kept)
+      changes_.pop_back();
+  }
+  const auto settle_sources = [this](bool committed) {
+    for (const WriteBackSource& source : writeback_sources_) {
+      if (source.settled != nullptr) source.settled(source.context, committed);
+    }
+  };
+  // A flush that is not refused ends a run of refusals, also one with nothing to write: no change
+  // is waiting any more, so the next one is not to wait either.
+  const auto end_refusals = [this] {
+    refusing_ = false;
+    retry_wait_ = 1;
+    retry_tick_ = 0;
+  };
+  if (changes_.empty()) {
+    settle_sources(true);
+    end_refusals();
+    return 0;
+  }
 
   WriteBackBatch batch;
   batch.tick = tick;
@@ -134,12 +195,18 @@ u32 Materializer::flush_writeback(SimTick tick, GameTime time) {
   const bool ok = sink_.commit != nullptr && sink_.commit(sink_.context, batch);
   const u32 fields = batch.changes.size();
   changes_ = std::move(batch.changes);
+  settle_sources(ok);
   if (!ok) {
     ++stats_.writeback_refused;
-    ENGINE_LOG_WARN(log_sim, "write-back refused", log::field("tick", tick.value),
-                    log::field("fields", fields));
+    // Once for a run of refusals; `writeback_refused` counts them all.
+    if (!refusing_) {
+      ENGINE_LOG_WARN(log_sim, "write-back refused", log::field("tick", tick.value),
+                      log::field("fields", fields));
+    }
+    refusing_ = true;
     return 0;
   }
+  end_refusals();
   for (const Id128& id : scratch_ids_) {
     if (Held* held = held_.find_value(id)) held->revision = document_->revision_of(id);
   }
@@ -843,6 +910,10 @@ u32 Materializer::dematerialize(std::span<const Id128> ids) {
 }
 
 void Materializer::add_tile_source(const TileSource& source) { sources_.push_back(source); }
+
+void Materializer::add_writeback_source(const WriteBackSource& source) {
+  writeback_sources_.push_back(source);
+}
 
 bool Materializer::tile_live(doc::TileCoord tile) const noexcept {
   return live_tiles_.contains(tile_key(tile));

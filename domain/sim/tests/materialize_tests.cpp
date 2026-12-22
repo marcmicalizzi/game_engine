@@ -3,6 +3,8 @@
 // hooks' order. The world here is a fake that keeps plain structs, because the driver's contract is
 // what it hands the hooks; the entity store's hook is tested against flecs in domain/ecs.
 #include <core/json/json.h>
+#include <core/log/log.h>
+#include <core/memory/memory.h>
 #include <core/schema/materialize.h>
 #include <domain/doc/document.h>
 #include <domain/doc/partition.h>
@@ -950,4 +952,268 @@ TEST_CASE("sim: a tile source places records the document has not caught up with
     CHECK(source.outs[1] == doc::TileCoord{1, 0});
     CHECK_FALSE(rig.driver.tile_live(doc::TileCoord{1, 0}));
   }
+}
+
+namespace {
+
+// A capability that knows something of records nothing holds (WriteBackSource).
+struct FakeWriteBackSource {
+  std::vector<WriteBackChange> pending;
+  static void collect(void* context, Vector<WriteBackChange>& out) {
+    auto* self = static_cast<FakeWriteBackSource*>(context);
+    for (const WriteBackChange& change : self->pending)
+      out.push_back(change);
+    self->pending.clear();
+  }
+};
+
+}  // namespace
+
+TEST_CASE("sim: a write-back source's changes join the target's transaction, in one order") {
+  // Write-back (sim.md): the target holds A (10) and reports it; the source knows of records the
+  // driver does not hold, one before A in id order and one after, given out of order, and one the
+  // document no longer has.
+  doc::Document d = yard_on_a_grid();
+  create(d, 10, k_crate, 0, props({{"position", vec3(5, 0, 5)}}));
+  Rig rig;
+  DocumentSink sink;
+  sink.document = &d;
+  FakeWriteBackSource source;
+  rig.driver.set_writeback_sink(WriteBackSink{&sink, &DocumentSink::commit});
+  rig.driver.add_writeback_source(
+      WriteBackSource{&source, "fake", &FakeWriteBackSource::collect, nullptr});
+  rig.driver.materialize(d, MaterializeScope::of_tile(doc::TileCoord{0, 0}));
+  REQUIRE(rig.driver.holds(id_of(10)));
+  REQUIRE_FALSE(rig.driver.holds(id_of(2)));
+  REQUIRE_FALSE(rig.driver.holds(id_of(3)));
+  // Nothing to say costs no commit.
+  CHECK(rig.driver.flush_writeback(SimTick{1}, GameTime{1}) == 0);
+  CHECK(sink.commits == 0);
+
+  const schema::MaterializeInfo* crate = schema::MaterializeRegistry::global().find(k_crate);
+  REQUIRE(crate != nullptr);
+  auto change_of = [&](u64 n, JsonValue value) {
+    WriteBackChange change;
+    change.record = id_of(n);
+    change.mapping = crate;
+    change.row = 0;  // Body.position <- position
+    change.value = std::move(value);
+    return change;
+  };
+  rig.world.pending.push_back(change_of(10, vec3(6, 0, 6)));
+  source.pending.push_back(change_of(77, vec3(0, 0, 0)));  // never in the document
+  source.pending.push_back(change_of(3, vec3(26, 0, 6)));
+  source.pending.push_back(change_of(2, vec3(16, 0, 6)));
+  CHECK(rig.driver.flush_writeback(SimTick{2}, GameTime{2}) == 3);
+  CHECK(sink.commits == 1);
+  const doc::Patch& patch = d.journal().back();
+  CHECK(patch.attribution.actor == "system");
+  REQUIRE(patch.forward.size() == 3);
+  CHECK(patch.forward[0].id == id_of(2));
+  CHECK(patch.forward[1].id == id_of(3));
+  CHECK(patch.forward[2].id == id_of(10));
+  CHECK(*d.property(id_of(3), "position") == vec3(26, 0, 6));
+  // A record nothing holds is not reported as one the world moved, and is not brought in.
+  Vector<TileMove> moves;
+  rig.driver.take_moved(moves);
+  CHECK(moves.empty());
+  CHECK_FALSE(rig.driver.holds(id_of(3)));
+
+  // The source alone, with nothing from the target.
+  source.pending.push_back(change_of(2, vec3(17, 0, 6)));
+  CHECK(rig.driver.flush_writeback(SimTick{3}, GameTime{3}) == 1);
+  CHECK(*d.property(id_of(2), "position") == vec3(17, 0, 6));
+}
+
+namespace {
+
+// A source that forgets a change once the document has it, and not before.
+struct KeepingSource {
+  std::vector<WriteBackChange> pending;
+  u32 committed = 0;
+  u32 refused = 0;
+  static void collect(void* context, Vector<WriteBackChange>& out) {
+    for (const WriteBackChange& change : static_cast<KeepingSource*>(context)->pending)
+      out.push_back(change);
+  }
+  static void settled(void* context, bool ok) {
+    auto* self = static_cast<KeepingSource*>(context);
+    if (ok) self->pending.clear();
+    ++(ok ? self->committed : self->refused);
+  }
+};
+
+// A document that refuses for as long as it is told to.
+struct RefusingSink {
+  DocumentSink inner;
+  bool refuse = false;
+  static bool commit(void* context, const WriteBackBatch& batch) {
+    auto* self = static_cast<RefusingSink*>(context);
+    return !self->refuse && DocumentSink::commit(&self->inner, batch);
+  }
+};
+
+}  // namespace
+
+TEST_CASE("sim: a write-back source hears whether the document took what it said") {
+  doc::Document d = yard_on_a_grid();
+  create(d, 10, k_crate, 0, props({{"position", vec3(5, 0, 5)}}));
+  Rig rig;
+  RefusingSink sink;
+  sink.inner.document = &d;
+  KeepingSource source;
+  rig.driver.set_writeback_sink(WriteBackSink{&sink, &RefusingSink::commit});
+  rig.driver.add_writeback_source(
+      WriteBackSource{&source, "keeping", &KeepingSource::collect, &KeepingSource::settled});
+  rig.driver.materialize(d, MaterializeScope::of_tile(doc::TileCoord{0, 0}));
+  REQUIRE(rig.driver.holds(id_of(10)));
+  REQUIRE_FALSE(rig.driver.holds(id_of(2)));
+  // A flush with nothing to commit ends well.
+  CHECK(rig.driver.flush_writeback(SimTick{1}, GameTime{1}) == 0);
+  CHECK(source.committed == 1);
+
+  const schema::MaterializeInfo* crate = schema::MaterializeRegistry::global().find(k_crate);
+  REQUIRE(crate != nullptr);
+  auto change_of = [&](u64 n, JsonValue value) {
+    WriteBackChange change;
+    change.record = id_of(n);
+    change.mapping = crate;
+    change.row = 0;  // Body.position <- position
+    change.value = std::move(value);
+    return change;
+  };
+  source.pending.push_back(change_of(2, vec3(16, 0, 6)));
+  sink.refuse = true;
+  CHECK(rig.driver.flush_writeback(SimTick{2}, GameTime{2}) == 0);
+  CHECK(rig.driver.stats().writeback_refused == 1);
+  CHECK(source.refused == 1);
+  CHECK(source.committed == 1);
+  REQUIRE(source.pending.size() == 1);
+
+  // Said again and taken, with a row the target reports as well: written once, the source's value.
+  sink.refuse = false;
+  rig.world.pending.push_back(change_of(10, vec3(6, 0, 6)));
+  source.pending.push_back(change_of(10, vec3(7, 0, 7)));
+  CHECK(rig.driver.flush_writeback(SimTick{3}, GameTime{3}) == 2);
+  CHECK(source.committed == 2);
+  CHECK(source.pending.empty());
+  CHECK(d.journal().back().forward.size() == 2);
+  CHECK(*d.property(id_of(2), "position") == vec3(16, 0, 6));
+  CHECK(*d.property(id_of(10), "position") == vec3(7, 0, 7));
+}
+
+TEST_CASE("sim: a document that goes on refusing is asked less often, and logged once") {
+  doc::Document d = yard_on_a_grid();
+  Rig rig;
+  RefusingSink sink;
+  sink.inner.document = &d;
+  KeepingSource source;
+  rig.driver.set_writeback_sink(WriteBackSink{&sink, &RefusingSink::commit});
+  rig.driver.add_writeback_source(
+      WriteBackSource{&source, "keeping", &KeepingSource::collect, &KeepingSource::settled});
+  rig.driver.install_writeback();  // every tick
+  rig.driver.materialize(d);
+  WriteBackChange change;
+  change.record = id_of(2);
+  change.mapping = schema::MaterializeRegistry::global().find(k_crate);
+  change.row = 0;  // Body.position <- position
+  change.value = vec3(16, 0, 6);
+  REQUIRE(change.mapping != nullptr);
+  for (u32 i = 0; i < 4; ++i)
+    rig.scheduler.step();
+
+  log::RingSink ring(64);
+  log::add_sink(&ring);
+  auto warnings = [&ring]() {
+    u32 count = 0;
+    ring.for_each(0, [&count](const log::RingSink::Entry& entry) {
+      if (entry.message == "write-back refused") ++count;
+    });
+    return count;
+  };
+  source.pending.push_back(change);
+  sink.refuse = true;
+  rig.scheduler.step();
+  CHECK(source.refused == 1);
+  CHECK(warnings() == 1);
+  // The next flush that is due is not made: it allocates nothing and logs nothing.
+  const u64 before = mem::allocation_counter();
+  rig.scheduler.step();
+  CHECK(mem::allocation_counter() == before);
+  CHECK(source.refused == 1);
+  // Asked again 2, 4 and 8 ticks after the time before.
+  for (u32 i = 0; i < 13; ++i)
+    rig.scheduler.step();
+  CHECK(source.refused == 4);
+  CHECK(rig.driver.stats().writeback_refused == 4);
+  CHECK(warnings() == 1);
+
+  // A flush the host asks for is made at once, and one that is taken ends it.
+  sink.refuse = false;
+  CHECK(rig.driver.flush_writeback(rig.scheduler.tick(), rig.scheduler.game_time()) == 1);
+  CHECK(*d.property(id_of(2), "position") == vec3(16, 0, 6));
+  source.pending.push_back(change);
+  sink.refuse = true;
+  rig.scheduler.step();
+  CHECK(source.refused == 5);
+  CHECK(warnings() == 2);
+  log::remove_sink(&ring);
+}
+
+TEST_CASE("sim: a flush with nothing to write ends a run of refusals") {
+  doc::Document d = yard_on_a_grid();
+  Rig rig;
+  RefusingSink sink;
+  sink.inner.document = &d;
+  KeepingSource source;
+  rig.driver.set_writeback_sink(WriteBackSink{&sink, &RefusingSink::commit});
+  rig.driver.add_writeback_source(
+      WriteBackSource{&source, "keeping", &KeepingSource::collect, &KeepingSource::settled});
+  rig.driver.install_writeback();  // every tick
+  rig.driver.materialize(d);
+  WriteBackChange change;
+  change.record = id_of(2);
+  change.mapping = schema::MaterializeRegistry::global().find(k_crate);
+  change.row = 0;  // Body.position <- position
+  change.value = vec3(16, 0, 6);
+  REQUIRE(change.mapping != nullptr);
+
+  log::RingSink ring(64);
+  log::add_sink(&ring);
+  auto warnings = [&ring]() {
+    u32 count = 0;
+    ring.for_each(0, [&count](const log::RingSink::Entry& entry) {
+      if (entry.message == "write-back refused") ++count;
+    });
+    return count;
+  };
+  // Every tick is due: 1 is refused, 2 skipped, 3 asks again; were 3 a refusal, the next is 3 + 4.
+  source.pending.push_back(change);
+  sink.refuse = true;
+  rig.scheduler.step();
+  rig.scheduler.step();
+  // The premise: one refusal, and a wait of two due flushes in force.
+  CHECK(source.refused == 1);
+  CHECK(source.committed == 0);
+  CHECK(warnings() == 1);
+  // What was refused is withdrawn, so the retry has nothing to write.
+  source.pending.clear();
+  rig.scheduler.step();
+  CHECK(source.refused == 1);
+  CHECK(source.committed == 1);
+
+  // Tick 4: a new change is written at the next due flush, not at 7.
+  sink.refuse = false;
+  change.value = vec3(17, 0, 6);
+  source.pending.push_back(change);
+  rig.scheduler.step();
+  CHECK(source.committed == 2);
+  CHECK(*d.property(id_of(2), "position") == vec3(17, 0, 6));
+  // Tick 5: a refusal now is a new run, asked at once and logged.
+  source.pending.push_back(change);
+  sink.refuse = true;
+  rig.scheduler.step();
+  CHECK(source.refused == 2);
+  CHECK(warnings() == 2);
+  log::remove_sink(&ring);
 }

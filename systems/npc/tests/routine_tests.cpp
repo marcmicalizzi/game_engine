@@ -7,6 +7,7 @@
 #include <doctest/doctest.h>
 
 #include <cstring>
+#include <limits>
 
 using namespace engine;
 using namespace engine::npc;
@@ -141,6 +142,151 @@ TEST_CASE("npc routine: a night worker's shift crosses midnight and ends the nex
     if (p.state == ResidentState::Working && p.end_us > (p.day + 1) * k_day_us) crossed = true;
   }
   CHECK(crossed);
+}
+
+namespace {
+
+RoutineOverride errand(i64 from, i64 until, ResidentState state, PlaceRole place) {
+  RoutineOverride o;
+  o.from_us = from;
+  o.until_us = until;
+  o.state = state;
+  o.place = place;
+  return o;
+}
+
+// An override's rule written out a second time, over stepping instead of the closed form.
+RoutinePoint stepped(const Variation& v, const RoutineOverride& o, i64 t) {
+  if (o.until_us <= o.from_us || t >= o.until_us) return routine_by_stepping(v, 0, t);
+  if (t < o.from_us) {
+    RoutinePoint p = routine_by_stepping(v, 0, t);
+    p.end_us = p.end_us < o.from_us ? p.end_us : o.from_us;
+    return p;
+  }
+  const RoutinePoint before = routine_by_stepping(v, 0, o.from_us - 1);
+  RoutinePoint p;
+  p.start_us = o.from_us;
+  p.end_us = o.until_us;
+  p.day = before.day;
+  p.day_off = before.day_off;
+  p.from = before.place;
+  p.row = k_override_row;
+  p.state = o.state;
+  p.place = o.place;
+  return p;
+}
+
+}  // namespace
+
+TEST_CASE("npc routine: an override is a row the closed form consults, at every transition") {
+  // Against stepping, row by row over two weeks, for an override inside one row, across midnight,
+  // over a weekend, over days, starting and ending on the routine's own transitions, and one that
+  // never ends within the walk.
+  u32 checked = 0;
+  for (u32 r = 0; r < k_routine_count; ++r) {
+    for (u32 n = 0; n < 3; ++n) {
+      const Variation v = draw_variation(static_cast<Routine>(r), 77, id_of(n));
+      const RoutinePoint row = routine_at(v, 3 * k_day_us + 13 * 60 * k_us_per_minute);
+      const RoutinePoint later = routine_at(v, row.end_us + 2 * k_day_us);
+      const i64 friday = 4 * k_day_us + 20 * 60 * k_us_per_minute;
+      const RoutineOverride overrides[] = {
+          errand(row.start_us + k_us_per_minute, row.start_us + 3 * k_us_per_minute,
+                 ResidentState::Shopping, PlaceRole::Service),
+          errand(2 * k_day_us - 60 * k_us_per_minute, 2 * k_day_us + 90 * k_us_per_minute,
+                 ResidentState::Leisure, PlaceRole::Leisure),
+          errand(friday, 7 * k_day_us + 5 * 60 * k_us_per_minute, ResidentState::AtHome,
+                 PlaceRole::Home),
+          errand(k_day_us + 7, 3 * k_day_us + 12345, ResidentState::Sleeping, PlaceRole::Home),
+          errand(row.start_us, later.end_us, ResidentState::Eating, PlaceRole::Leisure),
+          errand(5 * k_day_us, k_until_cleared, ResidentState::AtHome, PlaceRole::Home),
+      };
+      for (const RoutineOverride& o : overrides) {
+        CAPTURE(r);
+        CAPTURE(n);
+        CAPTURE(o.from_us);
+        CAPTURE(o.until_us);
+        RoutinePoint p = routine_at_override(v, 0, 0, o);
+        u32 rows = 0;
+        while (p.end_us < 14 * k_day_us) {
+          CHECK(same(p, stepped(v, o, p.end_us - 1)));
+          const RoutinePoint next = routine_at_override(v, p.end_us, 0, o);
+          // No gap and no overlap: the next row holds the instant the last one ends at. It starts
+          // there too, but for the row gone back to, which keeps the start the routine gave it.
+          CHECK(next.start_us <= p.end_us);
+          CHECK(next.end_us > p.end_us);
+          if (p.end_us != o.until_us) CHECK(next.start_us == p.end_us);
+          p = next;
+          ++rows;
+          ++checked;
+          REQUIRE(rows < 1000);
+        }
+        CHECK(same(p, stepped(v, o, 14 * k_day_us)));
+        // While it holds, one answer whenever it is asked.
+        const RoutinePoint first = routine_at_override(v, o.from_us, 0, o);
+        CHECK(first.row == k_override_row);
+        CHECK(same(first, routine_at_override(v, o.until_us - 1, 0, o)));
+      }
+    }
+  }
+  MESSAGE("rows checked: " << checked);
+  CHECK(checked > 1000);
+}
+
+TEST_CASE("npc routine: an override that is over, or none, is the routine to the byte") {
+  const Variation v = draw_variation(Routine::DayWorker, 5, id_of(4));
+  const i64 offset = 7 * 60 * k_us_per_minute;
+  const RoutineOverride over =
+      errand(k_day_us, k_day_us + 60 * k_us_per_minute, ResidentState::Eating, PlaceRole::Leisure);
+  const RoutineOverride backwards =
+      errand(2 * k_day_us, k_day_us, ResidentState::Eating, PlaceRole::Leisure);
+  CHECK(over.any());
+  CHECK_FALSE(backwards.any());
+  CHECK_FALSE(RoutineOverride{}.any());
+  for (i64 t = 0; t < 9 * k_day_us; t += 97 * k_us_per_minute) {
+    const RoutinePoint routine = routine_at_offset(v, t, offset);
+    CHECK(same(routine, routine_at_override(v, t, offset, RoutineOverride{})));
+    CHECK(same(routine, routine_at_override(v, t, offset, backwards)));
+    if (t >= over.until_us) CHECK(same(routine, routine_at_override(v, t, offset, over)));
+  }
+  // Its times are game time, whatever hour the routine's own clock stands at.
+  const RoutinePoint p = routine_at_override(v, k_day_us, offset, over);
+  CHECK(p.start_us == over.from_us);
+  CHECK(p.end_us == over.until_us);
+  CHECK(p.from == routine_at_offset(v, k_day_us - 1, offset).place);
+}
+
+TEST_CASE("npc routine: an override's times are bounded before anything computes with them") {
+  constexpr i64 k_least = std::numeric_limits<i64>::min();
+  constexpr i64 k_most = std::numeric_limits<i64>::max();
+  const auto bounded = [](i64 from, i64 until) {
+    return bounded_override(errand(from, until, ResidentState::Eating, PlaceRole::Leisure));
+  };
+  const auto made = [](i64 from, i64 until) {
+    return errand(from, until, ResidentState::Eating, PlaceRole::Leisure);
+  };
+  // Inside, both ends included, it is what it was.
+  CHECK(bounded(0, 1) == made(0, 1));
+  CHECK(bounded(k_until_cleared - 1, k_until_cleared) ==
+        made(k_until_cleared - 1, k_until_cleared));
+  // One past an end is the end, and so is the type's own limit.
+  CHECK(bounded(-1, 5) == made(0, 5));
+  CHECK(bounded(k_least, 5) == made(0, 5));
+  CHECK(bounded(7, k_until_cleared + 1) == made(7, k_until_cleared));
+  CHECK(bounded(7, k_most) == made(7, k_until_cleared));
+  CHECK(bounded(k_least, k_most) == made(0, k_until_cleared));
+  // Wholly outside is none.
+  CHECK_FALSE(bounded(k_until_cleared, k_until_cleared + 1).any());
+  CHECK_FALSE(bounded(k_until_cleared + 1, k_most).any());
+  CHECK_FALSE(bounded(k_least, -1).any());
+  CHECK_FALSE(bounded(k_least, 0).any());
+  // The closed form at both ends of the widest there is.
+  const Variation v = draw_variation(Routine::DayWorker, 5, id_of(4));
+  for (const i64 t : {i64{0}, k_until_cleared - 1}) {
+    const RoutinePoint p = routine_at_override(v, t, 0, bounded(k_least, k_most));
+    CHECK(p.row == k_override_row);
+    CHECK(p.start_us == 0);
+    CHECK(p.end_us == k_until_cleared);
+  }
 }
 
 TEST_CASE("npc routine: the variation and the closed form are the same bytes on every compiler") {

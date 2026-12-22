@@ -71,8 +71,9 @@ materialize Place {
 /// One resident: 13 §13.2's persistent record — home, job, the state it is in and when its next
 /// transition is. `state`, `next_event` and `position` are what the timing wheel decided and the
 /// world writes back; everything else is the author's (or the generator's). Version 2 (ADR-0053):
-/// `position` is a `worldpos`.
-struct Resident @version(2) @kind(record) {
+/// `position` is a `worldpos`. Version 3 (roadmap S53): the four `override_` properties, which a
+/// record that sets none of them reads as no override.
+struct Resident @version(3) @kind(record) @additive(3) {
   name: string
   /// Where its routine has it: the place of its current row, or — travelling — the place it is going
   /// to. The partition reads it, so it is also the tile the record is filed under.
@@ -93,6 +94,15 @@ struct Resident @version(2) @kind(record) {
   clock_offset: i64 = 0 @unit(us)
   /// ADR-0032's appearance parameter vector, reserved beside home and job and read by nothing yet.
   appearance: f32[8]
+  /// Its routine, interrupted: from `override_from` until `override_until` (game time, microseconds,
+  /// the end not included) it is in `override_state` at its place of role `override_place`, whatever
+  /// its table says. None when the end is not after the start, and one that has ended counts for
+  /// nothing. An author may write one, and so does the world, for an event that sent the resident
+  /// somewhere (docs/subsystems/npc.md, "An override").
+  override_from: i64 = 0 @unit(us) @since(3)
+  override_until: i64 = 0 @unit(us) @since(3)
+  override_state: ResidentState = AtHome @since(3)
+  override_place: PlaceRole = Home @since(3)
 }
 
 /// The author's side of a resident on its entity: where it goes and which table its day is.
@@ -116,10 +126,22 @@ struct NpcState @version(2) @kind(component) {
   state: ResidentState = Sleeping
 }
 
-/// A resident is a transform, its routine and its state. LOD3 is not an entity (05 §5.6: a record in
-/// the store), so the mapping stops at LOD2. `position` fills two rows: the anchor, which is written
-/// back and so moves the record between tiles, and the transform, which a tier may move along a trip
-/// and which is never written back — so a tier changes what runs, not what is true.
+/// What interrupts the routine: the record's four `override_` properties on its entity, written back
+/// because the world sets one when an event sends a resident somewhere, and clears it once it has
+/// ended. A component of its own and not four more fields of `NpcState`, so a transition, which
+/// marks `NpcState` modified, does not mark this one.
+struct NpcOverride @version(1) @kind(component) {
+  from: i64 = 0 @unit(us)
+  until: i64 = 0 @unit(us)
+  state: ResidentState = AtHome
+  place: PlaceRole = Home
+}
+
+/// A resident is a transform, its routine, its state and what interrupts it. LOD3 is not an entity
+/// (05 §5.6: a record in the store), so the mapping stops at LOD2. `position` fills two rows: the
+/// anchor, which is written back and so moves the record between tiles, and the transform, which a
+/// tier may move along a trip and which is never written back — so a tier changes what runs, not
+/// what is true. The override's rows are last, so a record's earlier rows keep their numbers.
 materialize Resident @tiers(0, 1, 2) {
   Transform.position = position
   NpcRoutine.home = home
@@ -131,4 +153,8 @@ materialize Resident @tiers(0, 1, 2) {
   NpcState.state = state @writeback
   NpcState.next_event = next_event @writeback
   NpcState.anchor = position @writeback
+  NpcOverride.from = override_from @writeback
+  NpcOverride.until = override_until @writeback
+  NpcOverride.state = override_state @writeback
+  NpcOverride.place = override_place @writeback
 }
