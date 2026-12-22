@@ -223,6 +223,10 @@ for the engine's; under 2.5 (`k_sward_leaf_floor_min_mm`) is refused, and so is 
 recipe naming no floor draws to `sward_default_leaf_floor_m`, 5 mm where `sward_drawn_height_m`
 (its lower cut, else its leaf at mid-growth) is under 10 cm, else 8 mm. A floor named is kept; no
 floor named cooks the bytes of naming the rule's, and 2.5 mm named the old default's.
+**A sod's rows of crowns differ by at most one (G263, `k_sward_version` 12)**: the crowns lie in rows
+of even height, the odd ones dealt at an even step, so all four sides of a patch carry the field's
+density; `sward_sod_crowns` gives them as the solve lays them
+([why, and what moved](../experiments/grass-sward.md#every-row-of-a-sod-holds-its-share-g263)).
 **The near sward's caster rung** (G274): `caster_leaves`, 0 (left out of the key, today's
 container) or 2 to 8 without `sliver`, cooks a rung that no picture draws, for the sun's rays
 through the near blades alone. It is a pruned stand: one drawn leaf in that many kept on its own
@@ -352,8 +356,8 @@ G138's band, below):
   blades is short turf spread anywhere in the cell, single leaves from the bottom `between_growth` of
   the profile's range.
 
-With `tussock_spacing_m` 0 the sod layout is the bytes it was (the variant family's pins in
-`sward_tests.cpp` hold it, and the forms tests compare a recipe spelling every new field at its
+With `tussock_spacing_m` 0 the layout is the sod's, which none of these fields moves (the variant
+family's pins in `sward_tests.cpp` hold it, and the forms tests compare a recipe spelling every new field at its
 default).
 
 **Crowns on no lattice: the pattern (G299, stage 1, 2026-12-16).** `engine.flora.Sward` 9 adds

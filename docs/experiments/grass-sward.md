@@ -1072,12 +1072,13 @@ and 1.40 for the luma; wrapped: cover 0.997 and 0.936, luma 0.9997 and 0.994, wr
 1.02 and 0.97). Without the wrap the cover's band and both wrap steps fail; the luma's band, whose
 floor under the leaves keeps it near its middle, fails only at its own tighter bound. The 6 % the
 wrapped rows still lack is the patch's own and no wrap mends it: 0.96 of the middle at the first
-edge and 0.91 at the last, where the crown lattice's last row holds 34 crowns of 37 (1,366 crowns on
+edge and 0.91 at the last, where the crown lattice's last row held 34 crowns of 37 (1,366 crowns on
 a side of 37); exact tiling lines that row up on the cell grid, one edge in four a cell. It belongs
-to the patch solve, not the placement: G263. **Fault (a) is stated, not held**: `sward: a step in
-the painted density steps by whole cells (G257, stated for G272)` paints a field full on one half
-and 42 of 255 on the other and prints how the two columns of cells beside the step draw (the full
-class, the half or nothing), so that G272's mend is seen to move them; it bounds nothing.
+to the patch solve, not the placement ([G263](#every-row-of-a-sod-holds-its-share-g263)).
+**Fault (a) is stated, not held**: `sward: a step in the painted density steps by whole cells
+(G257, stated for G272)` paints a field full on one half and 42 of 255 on the other and prints how
+the two columns of cells beside the step draw (the full class, the half or nothing),
+so that G272's mend is seen to move them; it bounds nothing.
 
 **The capture, after** (the standing eye over the blob, the tip's cook in a root of its own, the
 same settings; 1 m and 0.25 m squares, before → after). Both measures are given: the coefficient of
@@ -1131,6 +1132,85 @@ a cook of the same recipe by the merged binaries, drawn by the merged binaries f
 stand and from 5 m above (20, −15), differ by more than 24 of 255 in no sampled pixel (0.4 and 0.5 %
 by more than 8, the ground images' edges), where the old cook drawn by batch 84's binary and by
 batch 85's differs in 6.2 %. So the scene to walk is the one already cooked, on the new binaries.
+
+### Every row of a sod holds its share (G263)
+
+Written 2026-12-22; not compiled or run. Every figure in this section is worked from the solve's own
+counts, none is a reading of a picture; the two row edges of the ground image after are owed
+(G263_FILL).
+
+**The fault is wider than the dense class.** The solve laid a sod's C crowns row by row on the least
+`side` whose square holds them, each crown anywhere in its own box, and the last row took what was
+left, spread over the full width. The dense class loses 3 crowns of 37 there. Its half class, which a
+field painted between full and bare is made of, loses 19 of 27, and the fixture's short sod at a half 6
+of 7: a row a twenty-sixth of a metre deep with 0.30 of its leaves, or a seventh deep with a seventh
+of them, on one edge of every patch.
+
+| Sod (blades a m² / leaves a crown) | Class | Crowns | Side × rows | Last row before | Rows now | Leaves a filled lattice would add |
+|---|---|---|---|---|---|---|
+| dense short sod (16,384 / 12) | 1 | 1,366 | 37 × 37 | 34 of 37 | 37, three of 36 | 44 |
+| | 0.75 | 1,024 | 32 × 32 | full | unchanged | 0 |
+| | 0.5 | 683 | 27 × 26 | 8 of 27 | 26, seven of 27 | 232 |
+| | 0.25 | 342 | 19 × 18 | full | unchanged | 0 |
+| short sod (1,024 / 12) | 1 | 86 | 10 × 9 | 6 of 10 | 10 and 9 in turn | 56 |
+| | 0.5 | 43 | 7 × 7 | 1 of 7 | 6, one of 7 | 76 |
+| | 0.25 | 22 | 5 × 5 | 2 of 5 | 4 and 5 in turn | 44 |
+| dense, lawn, mown (1,024 / 16) | 0.75 | 48 | 7 × 7 | 6 of 7 | 7, the middle one 6 | 16 |
+| | 0.5 | 32 | 6 × 6 | 2 of 6 | 5, two of 6 | 64 |
+| a test's ryegrass (192 / 12) | 0.5 | 8 | 3 × 3 | 2 of 3 | 3 2 3 | 12 |
+
+**The rows are spread, not the count rounded.** With R rows, row r starts at crown
+floor(r C / R + 1/2): rows differ by at most one crown, the odd ones fall at an even step, and the half
+centres the pattern, so the first row and the last are each within half a crown of C / R. A joint
+between any two sides then carries the field's density whichever quarter turn the cell took. Rounding
+the count up to a full lattice fills the row too, but it adds leaves, 3 % of the dense half class and
+15 % of the short sod's; a recipe's leaf count would no longer be the one it names, and its triangle
+budget would count them. Spreading moves crowns and nothing else: **no crown, leaf or
+near triangle is added or lost**, a class whose rows were full keeps its bytes apart from its key,
+and a tussock never reads these rows. A recipe with `coarse_crown` may gain or lose a few coarse
+blades, since a crown draws one in each bake group it reaches.
+
+**Even rows do not show as rows.** What would show is a line at the pitch. A crown is drawn uniformly
+over its box, and a lattice point displaced uniformly over its own cell leaves no line: Klatt, Kim and
+Torquato 2020 ([Phys. Rev. E 101, 032118](https://arxiv.org/abs/2001.08161), its abstract read) state
+it as all Bragg peaks vanishing exactly when the displaced points' densities sum to a constant. Here
+they do along each row, and across the rows up to the one crown that n differs by. That difference has
+a pattern of its own, whose strongest line is easily worked: C times the squared magnitude of the mean
+of exp(i k z), which is 1 for crowns thrown at random, C for crowns in line.
+
+| Crowns | Filled row by row | Spread |
+|---|---|---|
+| 1,366 | 0.007 | 0.006 |
+| 683 | 0.53 | 0.04 |
+| 86 | 0.18 | 0.05 |
+| 43 | 0.78 | 0.02 |
+| 32 | 0.46 | 0.09 |
+
+For any count it is under 0.53 R² / C, about half of what random crowns read, so the remainder stays
+under the noise of the crowns' own draws.
+
+**What a real sward does.** A dense sod's shoots are not evenly spaced: tillers of clonal grasses
+aggregate at very fine scales, spacer length foremost setting how much (Pottier and Evette 2011,
+*Elymus repens*, [J. Veg. Sci. 22, 973-982](https://agris.fao.org/search/en/records/65dfbb894c5aef494fe4c9f6),
+the abstract read; no distance is given there). The solve has that scale in its crowns, four tillers
+gathered by `clumpiness`, 5,462 tillers a square metre in the dense class beside the 5,815 to 7,414
+measured for ryegrass above. Nothing read supports a thin line a metre apart, which is all this mend
+removes. No source was found that maps a mown or grazed turf's shoots in plan.
+
+**What the ground image should read.** The last row gains 3 crowns on 34, so its strip's 0.91 should
+come near the first's 0.96. It should not be expected to reach 1: the first row was already full and
+read 0.96. One candidate for the rest is the solve's own rule that moves a crown whose roots overhang
+the cell back inside, which thins the outermost strip on all four sides alike; that is not measured,
+and the columns' edges, under the same rule, read 0.997. Those figures are of 2026-12-05,
+before the floor of 5 mm drew that recipe with half the leaves at twice the width, so the image is
+read again before the mend as well as after.
+
+**Cases** (`sward_crowns_tests.cpp`), on the crowns the solve itself lays, which `sward_sod_crowns`
+gives: `sward crowns: every row of a sod holds its share, whatever the count (G263)` (every count from
+2 to 256, 1,332 to 1,406 and 32,768); the table above row by row; the four sides of 64 patches against
+the field's density; no line at either pitch; and the solve's leaves standing at those crowns to the
+bit. `k_sward_version` is 12, so every cooked sward cooks again. One pinned value moves, the short
+sod's at a quarter density in `sward_forms_tests.cpp` (22 crowns).
 
 ### Not mended: classes that meet within a field
 

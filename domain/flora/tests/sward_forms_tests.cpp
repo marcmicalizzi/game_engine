@@ -179,6 +179,9 @@ TEST_CASE("sward forms: the same form from the same seed twice, another from ano
   // 2.5 mm named), and the short sod's again when the rule gave a sward under 10 cm 5 mm (bent
   // grown to 6 cm: one leaf in two at twice its width, where 8 mm drew one in 3.2; it was
   // 1876063906287294165 at 8 mm). Taken on MSVC.
+  // G263_FILL: the third, the short sod's, is still the value from before a sod's rows held their
+  // share: its 22 crowns lay 5 5 5 5 2 and lie 4 5 4 5 4, so this case is red on it and names the
+  // new one. The other three do not move: 16 crowns in rows of 4, and two tussocks.
   constexpr u64 k_pins[] = {9834275389114051663ull, 14172111160598860830ull,
                             11444369101545068829ull, 14507553073941486112ull};
   for (u32 i = 0; i < 4; ++i) {

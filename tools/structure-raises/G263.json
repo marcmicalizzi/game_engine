@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "G263",
+  "reason": "G263: a section of its own on grass-sward.md (which classes' last row came up short and by how much, why the rows are spread and the count is not rounded, why even rows do not show, the cases) and a paragraph on flora.md naming the rule, the version and sward_sod_crowns",
+  "date": "2026-12-22",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/flora.md": 382,
+    "page:docs/experiments/grass-sward.md": 5516
+  }
+}

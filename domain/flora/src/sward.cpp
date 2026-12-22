@@ -592,6 +592,65 @@ bool crown_inhibition_fits(const Sward& p) noexcept {
 }
 }  // namespace
 
+namespace {
+// G263, a sod's crowns (grass-sward.md, "Every row of a sod holds its share (G263)"): `crowns`
+// laid in `rows` rows over the cell, the first row and the last each within half a crown of the
+// mean and no two rows more than one apart. With t = crowns / rows, row r starts at the crown
+// nearest r t, floor(r t + 1/2), so the odd crowns are dealt over the rows at an even step and the
+// pattern is centred: a row an edge has is as full as the one across the seam, on any quarter turn.
+// Where every row holds `side` (crowns = rows * side) it is the row-by-row fill it replaces, crown
+// k in row k / side at column k % side. Integers only, so the same rows from every toolchain; the
+// largest product is 2 rows crowns, 9.5e7 for the most leaves a recipe may solve at one a crown
+// (131,072 of them in 362 rows).
+struct SodRows {
+  u32 crowns = 0;
+  u32 side = 1;  // the least with side * side >= crowns: a full row's crowns
+  u32 rows = 1;
+  // The first crown of row `row`; `crowns` for `rows` itself.
+  u32 first(u32 row) const noexcept { return (2 * row * crowns + rows) / (2 * rows); }
+  // The row crown `crown` stands in: the largest r with first(r) <= crown.
+  u32 row_of(u32 crown) const noexcept { return (rows * (2 * crown + 1) - 1) / (2 * crowns); }
+};
+SodRows sod_rows(const Sward& p, u32 leaves) noexcept {
+  const u32 leaves_per_crown = p.leaves_per_tiller * p.tillers_per_clump;
+  SodRows r;
+  r.crowns = (leaves + leaves_per_crown - 1) / leaves_per_crown;
+  while (r.side * r.side < r.crowns)
+    ++r.side;
+  r.rows = (r.crowns + r.side - 1) / r.side;
+  return r;
+}
+// Each crown drawn anywhere in its own box, its row's height by its share of the row's width. The
+// draw is what leaves no line of crowns at the rows' pitch: a crown at the middle of its box would
+// put one there.
+void lay_sod_crowns(const Sward& p, const SodRows& r, Vector<SwardCrown>& out) {
+  const u64 seed = p.seed ^ (static_cast<u64>(p.variant) * 0x9e3779b97f4a7c15ull);
+  const f64 cell = static_cast<f64>(p.cell_m);
+  out.reserve(r.crowns);
+  for (u32 crown = 0; crown < r.crowns; ++crown) {
+    Rng crng = stream_of(seed ^ 0x63726f776eull, crown + 1);
+    const u32 row = r.row_of(crown);
+    const u32 row_first = r.first(row);
+    const u32 row_count = r.first(row + 1) - row_first;
+    SwardCrown k;
+    k.x = ((crown - row_first + crng.unit()) / row_count - .5) * cell;
+    k.z = ((row + crng.unit()) / r.rows - .5) * cell;
+    out.push_back(k);
+  }
+}
+}  // namespace
+
+bool sward_sod_crowns(const Sward& p, Vector<SwardCrown>& out, std::string* error) {
+  out.clear();
+  std::string why;
+  if (!sward_in_range(p, why) || p.tussock_spacing_m > 0) {
+    if (error != nullptr) *error = why.empty() ? "engine.flora.Sward is no sod (a tussock)" : why;
+    return false;
+  }
+  lay_sod_crowns(p, sod_rows(p, tussock_counts(p, 0).count), out);
+  return true;
+}
+
 bool sward_crown_centres(const Sward& p, Vector<SwardCrown>& out, SwardCrownReport* report,
                          Vector<SwardCrown>* known, std::string* error) {
   out.clear();
@@ -912,10 +971,9 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
   Vector<Axis> axes;
   Vector<BakeRange> ranges;
   const u32 leaves_per_crown = p.leaves_per_tiller * p.tillers_per_clump;
-  const u32 crowns = (count + leaves_per_crown - 1) / leaves_per_crown;
-  u32 side = 1;
-  while (side * side < crowns)
-    ++side;
+  // G263: a sod's crowns, every row holding its share. A tussock's are above.
+  const SodRows sod = sod_rows(p, count);
+  if (!tussock) lay_sod_crowns(p, sod, crown_at);
   const f64 cell = static_cast<f64>(p.cell_m);
   const f64 half = cell * .5;
   const u64 seed = p.seed ^ (static_cast<u64>(p.variant) * 0x9e3779b97f4a7c15ull);
@@ -957,17 +1015,13 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
     if (!tussock) {
       const u32 crown = i / leaves_per_crown;
       const u32 tiller = i / p.leaves_per_tiller;
-      Rng crng = stream_of(seed ^ 0x63726f776eull, crown + 1);
       Rng trng = stream_of(seed ^ 0x74696c6c6572ull, tiller + 1);
       b.shoot = tiller;
       b.crown = crown;
-      const u32 row_count = std::min(side, crowns - (crown / side) * side);
-      const u32 rows = (crowns + side - 1) / side;
-      const D3 centre{((crown % side + crng.unit()) / row_count - .5) * cell, 0,
-                      ((crown / side + crng.unit()) / rows - .5) * cell};
+      const D3 centre{crown_at[crown].x, 0, crown_at[crown].z};  // `lay_sod_crowns`
       shoot_angle = trng.unit() * 2 * k_pi;
       const f64 radius = std::sqrt(trng.unit()) * static_cast<f64>(p.clump_radius_m);
-      const f64 spread = cell / side * .45;
+      const f64 spread = cell / sod.side * .45;
       const f64 gather = static_cast<f64>(p.clumpiness);
       b.root =
           centre + D3{lerp(trng.symmetric() * spread, det::cos(shoot_angle) * radius, gather), 0,
@@ -1048,7 +1102,7 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
   // G299: never a corner tile's crown, whose centre is its pattern's and is held d from every other
   // across the cell's edges: its roots may stand over the edge, as its leaves do, and the cell
   // beside it draws no crown there.
-  const u32 groups_of_roots = tussock ? t_crowns + between : crowns;
+  const u32 groups_of_roots = tussock ? t_crowns + between : sod.crowns;
   for (u32 crown = corners ? t_crowns : 0u; crown < groups_of_roots; ++crown) {
     u32 first = crown * leaves_per_crown, end = std::min(count, first + leaves_per_crown);
     if (tussock) {

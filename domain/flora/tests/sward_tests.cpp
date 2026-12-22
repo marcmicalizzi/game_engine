@@ -23,9 +23,11 @@ constexpr double k_card_share = 0.10;
 // texels — for the drawn leaves' cover from above and for the colour the cook writes. Set after the
 // result, between the two states it tells apart: cut at the cell the test recipe's cover read 0.80
 // and 0.74 of its middle along its edges and 1.28 and 1.33 inner steps across its wrap; wrapped,
-// 0.997 and 0.936, and 0.98 and 1.00 (2026-12-05). The 6 % left on the rows is the patch's own, a
-// wrap cannot mend it: 0.96 at the first edge and 0.91 at the last, where the crown lattice's last
-// row holds 34 crowns of 37 (grass-sward.md, "Cells that tile and a ground image that wraps").
+// 0.997 and 0.936, and 0.98 and 1.00 (2026-12-05). The 6 % left on the rows was the patch's own,
+// which no wrap could mend: 0.96 at the first edge and 0.91 at the last, where the crown lattice's
+// last row held 34 crowns of 37. Since G263 it holds 37 (grass-sward.md, "Every row of a sod holds
+// its share (G263)"); the band is as it was set, and the case prints the edges it now reads.
+// G263_FILL: the two row edges after, here and on the page.
 constexpr double k_seam_band = 0.10;
 constexpr double k_seam_step = 1.15;
 // The cooked colour's luma, whose floor under the leaves keeps its edge band near the middle's even

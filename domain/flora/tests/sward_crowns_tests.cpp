@@ -22,6 +22,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <vector>
 
 using namespace engine;
 
@@ -625,4 +626,277 @@ TEST_CASE("sward crowns: a corner tile's leaves follow its crowns (G299)") {
   area_a_leaf /= flora::k_sward_crown_tiles;
   MESSAGE("leaf area a leaf: corners " << area_a_leaf << ", lattice " << base_area_a_leaf);
   CHECK(std::abs(area_a_leaf / base_area_a_leaf - 1) < .02);
+}
+
+// ---- G263, a sod's rows (grass-sward.md, "Every row of a sod holds its share (G263)") -----------
+namespace {
+// A sod of `crowns` crowns, one leaf each: the leaves a patch solves are blades_m2 * density, both
+// exact in f32 here (a sixteenth is), and 16 is the least blades_m2 a recipe may name.
+flora::Sward sod_of(u32 crowns) {
+  flora::Sward p = recipe("short-sod.flora.json");
+  p.sliver = true;  // blades_m2 up to 32,768
+  p.leaves_per_tiller = 1;
+  p.tillers_per_clump = 1;
+  p.blades_m2 = std::max(16u, crowns);
+  p.density = crowns < 16 ? static_cast<f32>(crowns) / 16.0f : 1.0f;
+  return p;
+}
+// The meadow's dense short sod (3 leaves by 4 tillers, 12 a crown) at a class's share of it.
+flora::Sward dense_sod(f32 density) {
+  flora::Sward p = recipe("short-sod.flora.json");
+  p.sliver = true;
+  p.blades_m2 = 16384;
+  p.density = density;
+  return p;
+}
+// The rows as the crowns' positions show them: a crown's row from its z over the rows' height, the
+// crowns a row holds, and `astray`, the crowns that are not in their order's place: out of the
+// rows' order, or not alone in their own share of their row's width.
+struct SodRead {
+  u32 crowns = 0;
+  u32 side = 1;
+  u32 rows = 1;
+  u32 astray = 0;
+  std::vector<u32> held;
+};
+SodRead read_sod(const flora::Sward& p, Vector<flora::SwardCrown>& at) {
+  std::string error;
+  REQUIRE_MESSAGE(flora::sward_sod_crowns(p, at, &error), error);
+  SodRead s;
+  s.crowns = at.size();
+  while (s.side * s.side < s.crowns)
+    ++s.side;
+  s.rows = (s.crowns + s.side - 1) / s.side;
+  s.held.assign(s.rows, 0u);
+  const f64 cell = static_cast<f64>(p.cell_m);
+  const auto row_of = [&](const flora::SwardCrown& c) {
+    return static_cast<i64>(std::floor((c.z / cell + .5) * s.rows));
+  };
+  i64 before = 0;
+  for (const auto& c : at) {
+    const i64 row = row_of(c);
+    if (row < before || row >= static_cast<i64>(s.rows)) {
+      ++s.astray;
+      continue;
+    }
+    before = row;
+    ++s.held[static_cast<usize>(row)];
+  }
+  if (s.astray != 0) return s;
+  u32 k = 0;
+  for (const u32 n : s.held)
+    for (u32 column = 0; column < n; ++column, ++k)
+      s.astray += static_cast<i64>(std::floor((at[k].x / cell + .5) * n)) != column ? 1u : 0u;
+  return s;
+}
+}  // namespace
+
+TEST_CASE("sward crowns: every row of a sod holds its share, whatever the count (G263)") {
+  // Every count from 2 to 256 (all the shapes a side of up to 16 gives), the counts round the
+  // meadow's full class (36 * 37 to 38 * 37) and the most a square metre may hold. The bounds are
+  // the layout's own: with C crowns in R rows, row r's first crown is floor(r C / R + 1/2), so a
+  // row holds the floor or the ceiling of C / R, never more than the side, and the first and the
+  // last within half a crown of C / R. In integers the last is |2 R n - 2 C| <= R.
+  std::vector<u32> counts;
+  for (u32 c = 2; c <= 256; ++c)
+    counts.push_back(c);
+  for (u32 c = 1332; c <= 1406; ++c)
+    counts.push_back(c);
+  counts.push_back(32768);
+  Vector<flora::SwardCrown> at;
+  for (const u32 c : counts) {
+    INFO(c << " crowns");
+    const SodRead s = read_sod(sod_of(c), at);
+    REQUIRE(s.crowns == c);
+    CHECK(s.astray == 0);
+    u32 least = c, most = 0;
+    for (const u32 n : s.held) {
+      least = std::min(least, n);
+      most = std::max(most, n);
+    }
+    CHECK(most - least <= 1);
+    CHECK(least >= 1);
+    CHECK(most <= s.side);
+    for (const u32 n : {s.held.front(), s.held.back()}) {
+      const i64 over = 2 * static_cast<i64>(s.rows) * n - 2 * static_cast<i64>(c);
+      CHECK(std::abs(over) <= static_cast<i64>(s.rows));
+    }
+    // A count of whole rows is laid as it always was: every row the side, crown k in row k / side.
+    if (c == s.rows * s.side) CHECK(least == s.side);
+  }
+}
+
+TEST_CASE("sward crowns: the meadow's classes, row by row (G263)") {
+  // Worked by hand from floor(r C / R + 1/2), and what the last row held when every row before it
+  // was filled first: 34 of 37 in the dense class, 8 of 27 in its half and 1 of 7 in the short
+  // sod's half. `usual` crowns a row, but `other` in the rows named.
+  struct Class {
+    u32 blades;
+    f32 density;
+    u32 leaves_per_tiller, tillers_per_clump;
+    u32 crowns, rows, usual, other;
+    std::vector<u32> others;
+  };
+  const std::vector<Class> classes = {
+      {16384, 1.0f, 3, 4, 1366, 37, 37, 36, {6, 18, 30}},
+      {16384, .75f, 3, 4, 1024, 32, 32, 32, {}},
+      {16384, .5f, 3, 4, 683, 26, 26, 27, {1, 5, 9, 12, 16, 20, 24}},
+      {16384, .25f, 3, 4, 342, 18, 19, 19, {}},
+      {1024, 1.0f, 3, 4, 86, 9, 10, 9, {1, 3, 5, 7}},
+      {1024, .5f, 3, 4, 43, 7, 6, 7, {3}},
+      {1024, .25f, 3, 4, 22, 5, 4, 5, {1, 3}},
+      {1024, .75f, 4, 4, 48, 7, 7, 6, {3}},
+      {1024, .5f, 4, 4, 32, 6, 5, 6, {1, 4}},
+      {192, .5f, 3, 4, 8, 3, 3, 2, {1}},
+  };
+  Vector<flora::SwardCrown> at;
+  for (const Class& c : classes) {
+    INFO(c.blades << " blades at " << c.density << ", " << c.crowns << " crowns");
+    flora::Sward p = dense_sod(c.density);
+    p.blades_m2 = c.blades;
+    p.leaves_per_tiller = c.leaves_per_tiller;
+    p.tillers_per_clump = c.tillers_per_clump;
+    const SodRead s = read_sod(p, at);
+    CHECK(s.crowns == c.crowns);
+    CHECK(s.astray == 0);
+    REQUIRE(s.rows == c.rows);
+    for (u32 row = 0; row < c.rows; ++row) {
+      INFO("row " << row);
+      const bool other = std::find(c.others.begin(), c.others.end(), row) != c.others.end();
+      CHECK(s.held[row] == (other ? c.other : c.usual));
+    }
+  }
+}
+
+TEST_CASE("sward crowns: a sod's four sides carry the field's density, whichever meet (G263)") {
+  // A settled cell stands on a quarter turn its hash draws, so any two sides of the patch may meet
+  // and the density at the joint is the mean of theirs: each side must carry the field's. Read over
+  // 64 patches (four seeds, sixteen variants) of the dense class and of its half, in crowns.
+  //  - The sides along the rows (z): the first row and the last, C / R crowns each at the field's
+  //    density. What they hold is the layout's and not the draw's, within half a crown.
+  //  - The sides across them (x), a strip 1 / side wide: a row of n crowns has its end crown in the
+  //    strip with the chance n / side, so a patch has C / side there, the field's density exactly,
+  //    with the variance sum (n / side)(1 - n / side). Held at five times the 64 patches' spread:
+  //    0.5 % of the count in the dense class and 2 % in its half.
+  // Filled row by row the last row's side read 0.92 of the field's in the dense class and 0.30 in
+  // its half.
+  constexpr u32 k_seeds = 4, k_variants = 16, k_patches = k_seeds * k_variants;
+  for (const f32 density : {1.0f, .5f}) {
+    INFO("density " << density);
+    u32 left = 0, right = 0, bottom = 0, top = 0;
+    f64 spread = 0, crowns = 0, side = 1, rows = 1;
+    Vector<flora::SwardCrown> at;
+    for (u32 seed = 0; seed < k_seeds; ++seed)
+      for (u32 variant = 0; variant < k_variants; ++variant) {
+        flora::Sward p = dense_sod(density);
+        p.seed = 8801 + seed;
+        p.variant = variant;
+        const SodRead s = read_sod(p, at);
+        REQUIRE(s.astray == 0);
+        crowns = s.crowns;
+        side = s.side;
+        rows = s.rows;
+        for (const u32 n : s.held)
+          spread += n / side * (1 - n / side);
+        for (const auto& c : at) {  // the cell is a metre
+          left += (c.x + .5) * side < 1 ? 1u : 0u;
+          right += (c.x + .5) * side >= side - 1 ? 1u : 0u;
+          bottom += (c.z + .5) * rows < 1 ? 1u : 0u;
+          top += (c.z + .5) * rows >= rows - 1 ? 1u : 0u;
+        }
+      }
+    const f64 across = k_patches * crowns / side, along = k_patches * crowns / rows;
+    MESSAGE("sides over the field's density: left " << left / across << ", right " << right / across
+                                                    << ", bottom " << bottom / along << ", top "
+                                                    << top / along);
+    CHECK(std::abs(left - across) <= 5 * std::sqrt(spread));
+    CHECK(std::abs(right - across) <= 5 * std::sqrt(spread));
+    CHECK(std::abs(bottom - along) <= .5 * k_patches);
+    CHECK(std::abs(top - along) <= .5 * k_patches);
+  }
+}
+
+TEST_CASE("sward crowns: even rows draw no line at the rows' pitch (G263)") {
+  // Rows that hold their share must not show as rows. The measure is the tussocks', N times the
+  // squared magnitude of the mean of exp(i k.x): N for crowns on a line at the pitch, 1 for crowns
+  // thrown at random. A crown is drawn anywhere in its box, so at one cycle a row (z) its phase is
+  // uniform and the mean of the sum is zero; at `side` cycles a cell (x) it is zero in a full row,
+  // and in a row of side - 1 the boxes' own phases go once round the circle and cancel. The
+  // expectation is therefore at most 1, near exponential, and the mean of 64 patches spreads by an
+  // eighth: under 2 is eight spreads, and an exponential mean of 64 passes it 3 times in 10^9.
+  constexpr u32 k_seeds = 4, k_variants = 16, k_patches = k_seeds * k_variants;
+  constexpr f64 k_turn = 2 * 3.14159265358979323846;
+  for (const f32 density : {1.0f, .5f}) {
+    INFO("density " << density);
+    f64 at_columns = 0, at_rows = 0;
+    Vector<flora::SwardCrown> at;
+    for (u32 seed = 0; seed < k_seeds; ++seed)
+      for (u32 variant = 0; variant < k_variants; ++variant) {
+        flora::Sward p = dense_sod(density);
+        p.seed = 8801 + seed;
+        p.variant = variant;
+        const SodRead s = read_sod(p, at);
+        f64 cx = 0, sx = 0, cz = 0, sz = 0;
+        for (const auto& c : at) {
+          cx += std::cos(k_turn * s.side * c.x);
+          sx += std::sin(k_turn * s.side * c.x);
+          cz += std::cos(k_turn * s.rows * c.z);
+          sz += std::sin(k_turn * s.rows * c.z);
+        }
+        at_columns += (cx * cx + sx * sx) / s.crowns;
+        at_rows += (cz * cz + sz * sz) / s.crowns;
+      }
+    MESSAGE("at the columns' pitch " << at_columns / k_patches << ", at the rows' "
+                                     << at_rows / k_patches);
+    CHECK(at_columns / k_patches < 2);
+    CHECK(at_rows / k_patches < 2);
+  }
+}
+
+TEST_CASE("sward crowns: the solve stands a sod's leaves at its crowns (G263)") {
+  // With every tiller gathered (clumpiness 1) to a radius of nothing, a leaf's root is its crown's
+  // centre to the bit, and no crown overhangs the cell to be moved in; at the species' own width
+  // every leaf solved is drawn, so part i is leaf i. 256 leaves, 12 a crown: 22 crowns in rows of
+  // 4 5 4 5 4, the last crown holding 4.
+  flora::Sward p = recipe("short-sod.flora.json");
+  p.density = .25f;
+  p.clumpiness = 1;
+  p.clump_radius_m = 0;
+  p.species_width = true;
+  p.fit_lods = false;
+  Vector<flora::SwardCrown> at;
+  std::string error;
+  REQUIRE_MESSAGE(flora::sward_sod_crowns(p, at, &error), error);
+  REQUIRE(at.size() == 22);
+  assets::MeshData mesh;
+  flora::TreeReport report;
+  flora::Motion motion;
+  REQUIRE_MESSAGE(flora::solve_sward(p, mesh, &report, &error, &motion), error);
+  REQUIRE(report.sprays == 256);
+  REQUIRE(motion.parts.size() >= 256);
+  u32 astray = 0;
+  for (u32 i = 0; i < 256; ++i) {
+    const auto& root = motion.parts[i].pivot;
+    const auto& crown = at[i / 12];
+    astray += root.x != static_cast<f32>(crown.x) || root.z != static_cast<f32>(crown.z) ? 1u : 0u;
+  }
+  CHECK(astray == 0);
+}
+
+TEST_CASE("sward crowns: a sod's crowns and a tussock's are each their own call's (G263)") {
+  Vector<flora::SwardCrown> at;
+  std::string error;
+  for (const char* file : k_tussocks) {
+    INFO(file);
+    at.push_back({});
+    CHECK_FALSE(flora::sward_sod_crowns(recipe(file), at, &error));
+    CHECK(at.empty());
+    CHECK(error.find("tussock") != std::string::npos);
+  }
+  flora::Sward sod = recipe("short-sod.flora.json");
+  CHECK_FALSE(flora::sward_crown_centres(sod, at, nullptr, nullptr, &error));
+  CHECK(at.empty());
+  sod.leaves_per_tiller = 0;
+  CHECK_FALSE(flora::sward_sod_crowns(sod, at, &error));
+  CHECK(error.find("leaves_per_tiller") != std::string::npos);
 }

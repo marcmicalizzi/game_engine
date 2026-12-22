@@ -30,7 +30,7 @@ at most `0.4 (s − 2 clump_radius_m)` along each axis. The two forms that use i
 | `short-tussock` | mat-grass | 0.25 m | 4 × 4 | 0.25 m | 0.060 m | 0.240 |
 
 The turf between (`between_share`) is single leaves drawn uniformly over the cell and is not on the lattice.
-A sod recipe lays its crowns on a lattice too (`side` columns, each crown drawn anywhere in its stratum and
+A sod recipe lays its crowns on a lattice too (`side` columns, one fewer in some rows since G263, each crown drawn anywhere in its stratum and
 pulled to its clump by `clumpiness`), which is a stratified sample, much finer (37 a side on the dense sod),
 and not what the owner named; the cases of section 3 report it beside the tussocks.
 

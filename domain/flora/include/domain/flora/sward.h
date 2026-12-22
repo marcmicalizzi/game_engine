@@ -20,7 +20,10 @@ namespace engine::flora {
 //    edges.
 // 11 (G302): the engine's near-leaf floor 8 mm, 5 mm for a short sward, so a recipe that names none
 //    draws other leaves.
-inline constexpr u32 k_sward_version = 11;
+// 12 (G263): a sod's rows of crowns differ by at most one, so a patch whose crown count is no whole
+//    number of full rows draws its crowns elsewhere; the counts and every other patch are as they
+//    were.
+inline constexpr u32 k_sward_version = 12;
 struct SwardProfile {
   std::string_view name;
   f32 length_min_m, length_max_m, width_min_m, width_max_m;
@@ -156,6 +159,14 @@ f64 sward_crown_inhibition_m(const Sward& params) noexcept;
 bool sward_crown_centres(const Sward& params, Vector<SwardCrown>& out,
                          SwardCrownReport* report = nullptr, Vector<SwardCrown>* known = nullptr,
                          std::string* error = nullptr);
+// G263 (grass-sward.md, "Every row of a sod holds its share (G263)"): a sod recipe's crown centres,
+// in the order the solve gives each crown its leaves and in the bits it draws them at, before a
+// crown whose roots would overhang the cell is moved in. C crowns lie in ceil(C / side) rows of
+// even height, `side` the least whole number whose square is at least C; row r holds crowns
+// floor(r C / rows + 1/2) up to the next row's first, each drawn anywhere in its own share of the
+// row. `region` is left at `lattice`. False, with `out` empty and the reason in `error`, for a
+// recipe out of range or a tussock (whose crowns are `sward_crown_centres`').
+bool sward_sod_crowns(const Sward& params, Vector<SwardCrown>& out, std::string* error = nullptr);
 
 // G137, the stature rule (flora.md, "Growth forms by site"). What a cell's site gives it: the
 // wetness (0..1), the slope in degrees, the shade (0..1) and two values of the mosaic noise (0..1).
