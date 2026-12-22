@@ -599,8 +599,8 @@ finds each LNK1236 line, finds the object in the build graph (`ninja -t query` o
 line names, whose path it takes from the failed link's command line or CMake's phony alias),
 moves the object and the library aside to `build/<preset>/lnk1236/<time>/` (the evidence),
 rebuilds that library (or the object, when it was linked directly) with `CCACHE_RECACHE=1` — so a
-cache entry, if that is where the bad bytes were, is compiled and stored again rather than served again — at a quarter of the cores (at most 4), and
-runs the build once more, printing one line, `build: <code> (a corrupt object or library) in
+cache entry with bad bytes would be stored again rather than served again; none has been found — at a quarter of the cores (at most 4), and
+runs the build once more, printing one line, `build: <code> (a refused object or library) in
 <file>: moved <paths> (<sizes>) to <dir>, rebuilding <target> once with CCACHE_RECACHE=1 at -j <n>,
 <free> GB of commit free`. **LNK1107** ("invalid or corrupt file: cannot read at 0x…") is repaired
 the same way: it names the library or object itself, and a library is archived again from its
@@ -621,13 +621,14 @@ time; otherwise, or on a third refusal, it fails. The parsing, the byte reading 
 pure (`tools/lib/CompilerCache.psm1`), tested in `tools.linux_build`. Keeping the output means
 `cmake --build` writes to a pipe, so Ninja prints each step on its own line.
 
-**The likely cause is the incremental link's own state, not the object** (T377, not proved). Nine
-objects kept by eight repairs between 2026-11-21 and 2026-12-21 are all whole, each the same bytes
-as its library's member, and all in libraries linked `/WHOLEARCHIVE`
-([what was refused, and the causes ranked](../experiments/link-refusals.md)). A refused link seems
-to leave no image, which would make the next link of it a full one. So the change is not at fault,
-and the repair may itself bring the next refusal: a library archived again is linked again,
-incrementally, into every image that uses it.
+**The likely cause is the incremental link's own state, not the object** (T377, not proved). Forty
+objects kept by thirty-nine repairs between 2026-11-16 and 2026-12-21 are all whole, each the same
+bytes as its library's member, and all but one in libraries linked `/WHOLEARCHIVE`
+([what was refused, and the causes ranked](../experiments/link-refusals.md)). Compiling the object
+again is not what lets the next link pass: an object the repair had just compiled, the same but for
+its time stamp, was refused again. A refused link seems to leave no image, which would make the next
+link of it a full one. So the change is not at fault, and the repair may itself bring the next
+refusal: a library archived again is linked again, incrementally, into every image that uses it.
 
 **Reading `found.json`**, whose `refused` lists the images of the first refusal and `second` those of
 the one after the repair:
@@ -635,8 +636,10 @@ the one after the repair:
 - `image_left` or `ilk_left` false: the next link of that image is a full one, so its passing
   (`linked_alone`) says nothing about the cause.
 - `image_left` and `linked_alone` both true: evidence against the incremental state.
-- `whole_link` true, or `linked_before` false: there was no incremental state to blame, and the
-  likely cause above is wrong for that refusal. `whole_link` is `null` when the command did not say.
+- `whole_link` true, or `linked_before` false unless its `.ilk` was left: there was no incremental
+  state to blame, and the likely cause above is wrong for that refusal. So it is when an image refused
+  with `image_left` false is refused again in `second`. `null` in either field means that nothing
+  could be told, and is not news.
 - `problem` not empty, or `same_as_object` false: the object or its library was damaged after all,
   which no kept one has been.
 
@@ -645,9 +648,9 @@ Any of the last three is news: keep the folder and write it on that page, with t
 **LNK1123 is not recognised or repaired** (2026-11-02). Two MSVC links stopped that day on a single
 object, with LNK1236 or LNK1123: `engine_ruins_impl.lib(synthetic_blocks.cpp.obj)` in the gate's
 `msvc-debug`, and an object of `systems/muscle`'s tests in an `msvc-no-ecs` tree. It was laid on the
-compiler cache at the time, with no bytes read. What was done by hand still holds for a refusal the
-script does not repair: delete that one `.obj` under `build/<preset>/` and build again, which linked
-in a minute; never a clean build.
+compiler cache at the time; no reading of its bytes is recorded. What was done by hand still holds
+for a refusal the script does not repair: delete that one `.obj` under `build/<preset>/` and build
+again, which linked in a minute; never a clean build.
 
 #### `build -Affected`
 

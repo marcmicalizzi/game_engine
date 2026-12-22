@@ -1,78 +1,147 @@
 # T377: what the linker refused with LNK1236, read from the files
 
 - **Question.** MSVC's linker now and then stops on one object with `fatal error LNK1236: corrupt or
-  invalid COFF sections`, the build's repair compiles the object again, and the next build links.
-  Is the object corrupt, and if not, what is it?
-- **Answer, 2026-12-22.** No object kept so far is corrupt. The likely cause is the state of the
-  incremental link (the `.ilk` and the old image) when an object inside a `/WHOLEARCHIVE` library is
-  replaced. That is not proved: nothing was reproduced, built or linked for this page.
+  invalid COFF sections`. The build's repair compiles the object again, and mostly the next build
+  links. Is the object corrupt, and if not, what is it?
+- **Answer, 2026-12-22.** None of the forty objects kept is corrupt. The refusals follow what is being
+  linked, not the machine's load. The likely cause is the state of the incremental link (the `.ilk`
+  and the old image) after an object of a library, nearly always a `/WHOLEARCHIVE` one, is replaced.
+  That is not proved: nothing was reproduced, built or linked for this page.
 - **What follows for a contributor** is in
   [a corrupt object at the link](../ci/local-linux.md#a-corrupt-object-at-the-link): what the repair
   does, and how to read the `found.json` it writes.
 
 ## What was read
 
-`tools/dev.ps1 build` moves a refused object and its library aside. The folders of eight repairs
-between 2026-11-21 and 2026-12-21, in four build trees, held nine objects. Every one was read whole,
-with its library; beside them the trees' `build.ninja`, `.ninja_log` and file times, and the build
-log of 2026-12-21. Linker 14.51.36231.
+`tools/dev.ps1 build` moves a refused object and its library aside. In ten build trees, thirty-nine
+repairs between 2026-11-16 and 2026-12-21 had kept forty objects; the tenth tree held none, and one
+more folder (tree D, 2026-11-21 00:22:37) holds no file. Every object and its library were read whole.
+In four of the trees (E, G, I and the tenth) the `build.ninja`, `.ninja_log` and file times were read
+too, with the build log of 2026-12-21 in tree G. Linker 14.51.36231.
 
-What this does not cover: refusals in other trees, the 2026-12-18 one among them; a second refusal,
-which left no folder; and the refused images themselves, whose names are kept for 2026-11-14 (one)
-and 2026-12-21 (three) alone. The count is of repairs, so it is a floor.
+What this does not cover:
 
-| Repair | Preset | Object, in its library | Bytes | Sections | Compiled | Put in place | Library written |
-|---|---|---|---|---|---|---|---|
-| 11-21 00:49:45 | `msvc-debug` | `tissue`, schemas | 3,821,899 | 7,362 | 11-20 15:31:48 | 00:13:46 | 00:31:24 |
-| 11-21 05:58:28 | `msvc-debug` | `collision_draw`, scene_collision | 2,630,567 | 1,645 | 05:56:19 | 05:56:19 | 05:58:21 |
-| 11-24 00:50:58 | `msvc-debug` | `collision_draw`, scene_collision | 2,755,123 | 1,645 | 00:49:01 | 00:49:01 | 00:50:47 |
-| 11-26 00:31:59 | `msvc-release` | `rock`, scatter | 1,627,761 | 1,167 | 00:09:17 | 00:31:45 | 00:31:46 |
-| 11-28 04:14:04 | `msvc-debug` | `protocol`, audio | 1,211,249 | 686 | 04:09:38 | 04:09:38 | 04:10:07 |
-| 12-05 07:17:36 | `msvc-debug` | `wind_field`, wind_field | 514,730 | 653 | 07:03:33 | 07:07:33 | 07:07:50 |
-| the same | `msvc-debug` | `collision_draw`, scene_collision | 3,002,718 | 1,644 | 07:15:45 | 07:15:45 | 07:15:46 |
-| 12-06 00:15:56 | `msvc-debug` | `drawn_tiles`, world | 1,094,535 | 344 | 00:15:28 | 00:15:28 | 00:15:31 |
-| 12-21 21:23:26 | `msvc-debug` | `heightfield`, schemas | 969,843 | 934 | 21:10:45 | 21:10:45 | 21:10:51 |
+- **The count is a floor.** The merge gate's tree is not in it, nor any tree since removed.
+- **A second refusal in the same run leaves no folder**; one in a build started again does.
+- **The refused images** are known by name for 2026-11-14 (one) and for tree G on 2026-12-21 (three)
+  alone. The folders do not name them.
 
-"Compiled" is the time stamp in the object's header, "put in place" the file's write time.
+Times are local. "Compiled" is the time stamp in the object's header and "put in place" the file's
+write time; a date is given where it is not the repair's. The trees are lettered by first appearance.
+
+| Repair | Tree | Preset | Object, in its library | Bytes | Sections | Compiled | Put in place | Library written |
+|---|---|---|---|---|---|---|---|---|
+| 11-16 02:14:52 | A | `msvc-debug` | `protocol`, audio | 1,029,757 | 686 | 02:08:12 | 02:08:12 | 02:08:41 |
+| 11-17 05:36:17 | B | `msvc-release` | `protocol`, schemas | 9,870,941 | 18,898 | 05:34:07 | 05:34:07 | 05:34:08 |
+| 11-20 15:31:33 | C | `msvc-debug` | `tissue`, schemas | 3,821,899 | 7,362 | 11-19 21:12:36 | 11-19 21:12:36 | 15:20:56 |
+| 11-20 22:07:01 | D | `msvc-debug` | `collision_draw`, scene_collision | 2,577,895 | 1,645 | 21:15:55 | 22:06:50 | 22:06:51 |
+| 11-21 00:20:39 | C | `msvc-debug` | `tissue`, schemas | 3,821,899 | 7,362 | 11-20 15:31:48 | 11-20 15:31:48 | 00:15:48 |
+| 11-21 00:26:18 | D | `msvc-debug` | `tissue`, schemas | 3,821,899 | 7,362 | 00:23:49 | 00:23:49 | 00:23:50 |
+| 11-21 00:49:45 | E | `msvc-debug` | `tissue`, schemas | 3,821,899 | 7,362 | 11-20 15:31:48 | 00:13:46 | 00:31:24 |
+| 11-21 02:33:46 | F | `msvc-debug` | `collision_draw`, scene_collision | 2,581,611 | 1,645 | 01:18:21 | 02:31:53 | 02:33:36 |
+| 11-21 03:33:48 | B | `msvc-debug` | `collision_draw`, scene_collision | 2,627,774 | 1,645 | 03:27:49 | 03:27:49 | 03:32:53 |
+| 11-21 05:58:28 | G | `msvc-debug` | `collision_draw`, scene_collision | 2,630,567 | 1,645 | 05:56:19 | 05:56:19 | 05:58:21 |
+| 11-21 06:08:08 | F | `msvc-debug` | `collision_draw`, scene_collision | 2,581,615 | 1,645 | 06:06:23 | 06:06:23 | 06:07:55 |
+| 11-21 07:05:15 | F | `msvc-debug` | `collision_draw`, scene_collision | 2,581,615 | 1,645 | 07:03:29 | 07:03:29 | 07:05:02 |
+| 11-21 09:15:57 | F | `msvc-debug` | `collision_draw`, scene_collision | 2,581,623 | 1,645 | 09:14:27 | 09:14:27 | 09:15:50 |
+| 11-22 01:33:25 | C | `msvc-debug` | `protocol`, schemas | 10,585,121 | 19,499 | 01:00:26 | 01:00:26 | 01:00:26 |
+| 11-22 01:51:12 | D | `msvc-debug` | `collision_draw`, scene_collision | 2,664,979 | 1,645 | 01:49:21 | 01:49:21 | 01:51:06 |
+| 11-22 02:08:02 | D | `msvc-debug` | `collision_draw`, scene_collision | 2,665,007 | 1,645 | 02:05:15 | 02:05:15 | 02:07:51 |
+| 11-23 01:18:27 | C | `msvc-release` | `protocol`, audio | 1,120,146 | 439 | 01:18:16 | 01:18:16 | 01:18:16 |
+| 11-23 02:30:42 | D | `msvc-debug` | `gpu_scene_micromaps`, renderer | 1,935,279 | 904 | 02:28:03 | 02:28:03 | 02:29:48 |
+| 11-23 04:30:22 | B | `msvc-debug` | `collision_draw`, scene_collision | 2,748,950 | 1,645 | 04:25:20 | 04:25:20 | 04:27:04 |
+| 11-23 22:40:42 | B | `msvc-debug` | `collision_draw`, scene_collision | 2,755,646 | 1,645 | 22:38:38 | 22:38:38 | 22:40:35 |
+| 11-24 00:50:58 | G | `msvc-debug` | `collision_draw`, scene_collision | 2,755,123 | 1,645 | 00:49:01 | 00:49:01 | 00:50:47 |
+| 11-25 23:56:04 | C | `msvc-debug` | `sky_provider`, sky | 1,089,780 | 863 | 21:45:50 | 21:45:50 | 21:45:50 |
+| 11-26 00:31:59 | E | `msvc-release` | `rock`, scatter | 1,627,761 | 1,167 | 00:09:17 | 00:31:45 | 00:31:46 |
+| 11-27 22:40:38 | B | `msvc-release` | `placement`, wetland | 2,143,487 | 2,125 | 22:34:51 | 22:34:51 | 22:35:02 |
+| 11-28 04:14:04 | E | `msvc-debug` | `protocol`, audio | 1,211,249 | 686 | 04:09:38 | 04:09:38 | 04:10:07 |
+| 11-29 23:45:42 | H | `msvc-debug` | `protocol`, schemas | 10,939,875 | 20,112 | 22:31:45 | 23:38:40 | 23:38:45 |
+| 11-30 02:11:24 | B | `msvc-debug` | `collision_draw`, scene_collision | 2,905,545 | 1,645 | 02:09:22 | 02:09:22 | 02:11:09 |
+| 12-01 00:38:04 | C | `msvc-debug` | `collision_draw`, scene_collision | 2,956,486 | 1,645 | 00:31:59 | 00:31:59 | 00:36:59 |
+| 12-01 21:25:07 | F | `msvc-debug` | `protocol`, schemas | 10,984,555 | 20,191 | 21:11:40 | 21:11:40 | 21:11:41 |
+| 12-01 21:27:44 | F | `msvc-debug` | `protocol`, schemas | 10,984,555 | 20,191 | 21:25:19 | 21:25:19 | 21:25:20 |
+| 12-05 07:17:36 | G | `msvc-debug` | `wind_field`, wind_field | 514,730 | 653 | 07:03:33 | 07:07:33 | 07:07:50 |
+| the same | G | `msvc-debug` | `collision_draw`, scene_collision | 3,002,718 | 1,644 | 07:15:45 | 07:15:45 | 07:15:46 |
+| 12-06 00:15:56 | I | `msvc-debug` | `drawn_tiles`, world | 1,094,535 | 344 | 00:15:28 | 00:15:28 | 00:15:31 |
+| 12-07 01:17:11 | F | `msvc-release` | `protocol`, schemas | 13,747,074 | 26,299 | 01:04:42 | 01:04:42 | 01:04:47 |
+| 12-10 02:11:43 | B | `msvc-debug` | `collision_draw`, scene_collision | 3,001,144 | 1,644 | 02:09:28 | 02:09:28 | 02:09:28 |
+| 12-12 22:10:05 | C | `msvc-debug` | `collision_draw`, scene_collision | 3,015,513 | 1,644 | 21:56:33 | 22:09:45 | 22:09:46 |
+| 12-17 01:36:34 | C | `msvc-debug` | `collision_draw`, scene_collision | 3,026,957 | 1,644 | 01:34:25 | 01:34:25 | 01:34:25 |
+| 12-21 21:16:17 | H | `msvc-debug` | `synthetic_blocks`, ruins | 1,240,088 | 1,448 | 12-20 23:08:36 | 12-20 23:10:45 | 21:11:33 |
+| 12-21 21:23:26 | G | `msvc-debug` | `heightfield`, schemas | 969,843 | 934 | 21:10:45 | 21:10:45 | 21:10:51 |
+| 12-21 21:38:10 | C | `msvc-debug` | `heightfield`, schemas | 973,603 | 934 | 21:23:18 | 21:23:18 | 21:23:43 |
+
+Twelve sources in ten libraries; five of the repairs are in `msvc-release`.
 
 ## The bytes
 
-- **Every object is whole.** The section table, each section's data and relocations, the symbol table
-  and the string table lie inside the file, the string table ends at its last byte, and the symbols'
-  section numbers and the COMDAT records are in range. None is `/bigobj`, and the largest section
-  count is far under the ordinary format's limit.
-- **Every library is whole**, and its member is the object byte for byte. No short write, then, of an
-  object or of an archive.
-- **The cache is not what they share.** Six of the nine were compiled on the spot: their time stamp is
-  their file's write time to the second. The three the cache served (`tissue`, `rock`, `wind_field`)
-  are whole by their tables; none was compared with a fresh compile of the same tree.
-- **Compiled again, `heightfield` differs in two bytes**, both in its time stamp, and every other
-  member of its library is the same at the same place. `tissue` differs from a later compile in
-  1,149 bytes, which were not traced.
+- **All forty objects are whole.** The section table, each section's data and relocations, the symbol
+  table and the string table lie inside the file, and the string table ends at its last byte. None is
+  `/bigobj`, and the largest section count is well under the ordinary format's limit. For the nine of
+  trees E, G and I the symbols' section numbers and the COMDAT records were read too, and are in
+  range; for the other thirty-one they were not.
+- **All their libraries are whole**, and the refused member is the object byte for byte. No short
+  write, then, of an object or of an archive.
+- **The cache is not what they share.** Thirty-two of the forty were compiled on the spot: their time
+  stamp is their file's write time. The other eight the cache served, and it checks an entry's
+  checksum when it reads it. One of the eight, tree E's `tissue`, is the object tree C had compiled,
+  byte for byte, and tree C refused the same bytes 29 minutes earlier, so there the cache was not at fault.
+- **Compiled again, an object is the same but for its time stamp**, where that was compared: tree G's
+  `heightfield`, tree F's `protocol` of 12-01, tree C's `tissue` of 11-20. Tree E's `tissue` differs
+  from a later compile there in 1,149 bytes, which were not traced.
 
-## What the nine share, and what they do not
+## What they share, and what they do not
 
-- **All nine are members of a library linked `/WHOLEARCHIVE`.** Of 1,288 library objects in one debug
-  tree 247 are (19 %). That is the share of objects, not of what a night's builds replace: the
-  libraries that change most are whole-archive ones, and the exposure was not counted. Were they three
-  quarters of it, nine of nine would happen about once in thirteen. A busy night's `.ninja_log` could
-  count it.
+- **Thirty-nine are members of a library linked `/WHOLEARCHIVE`; one is not** (`gpu_scene_micromaps`,
+  in the renderer's ordinary library). So whole-archive is not needed for a refusal. The share looks
+  decisive and is not, because the forty are not independent: one source reaches every tree on the
+  same night. By source it is 11 of 12, by library 9 of 10. The libraries that change most are
+  whole-archive ones, and the exposure was not counted; were they three quarters of it, 11 of 12 would
+  happen about once in six and 9 of 10 about once in four. Of 1,288 library objects in one debug tree
+  247 (19 %) are in such a library. A busy night's `.ninja_log` could count the exposure.
 - **None is an object linked directly**, though a test's own objects are replaced and linked again
-  more often than anything, **and none is in an ordinary library**. (One of the two of 2026-11-02 was
-  an object linked directly; its code may have been LNK1123, and nobody read its bytes.)
-- **All were put in place 11 s to 36 min before the refusal.**
-- **Not size, not sections, not generated code.** Among 1,234 library objects they rank 70th to 514th
-  by size and 43rd to 679th by sections; two of the seven sources are generated.
-- **Not debug alone.** `msvc-release` had one of the eight, and the merge gate's of 2026-11-14. Its
-  tests link `/debug /INCREMENTAL` as debug's do. Its apps link `/INCREMENTAL:NO`, but only since
-  2026-12-06 (T258), and none is known to have been refused since: eight images for sixteen days, a
-  small control.
+  more often than anything. (One of the two of 2026-11-02 was an object linked directly; its code may
+  have been LNK1123, and no reading of its bytes is recorded.)
+- **Most were new, and a replaced object is not needed either.** Thirty-six were put in place 11 s to
+  36 min before the repair. Four were older: `sky_provider` 2 h 10 min, `tissue` 8 h 49 min and
+  18 h 19 min, `synthetic_blocks` 22 h 6 min. The last three were unchanged members of a library
+  written 5 to 11 minutes before, so another member had been replaced and the linker named one that
+  had not.
+- **Not size, not sections, not generated code.** They run from 0.5 to 13.7 MB and from 344 to 26,299
+  sections, and most are not generated.
+- **Not debug alone.** The five in `msvc-release`, and the merge gate's of 2026-11-14, are in a preset
+  whose tests link `/debug /INCREMENTAL` as debug's do. Its apps link `/INCREMENTAL:NO`, but only
+  since 2026-12-06 (T258), and none is known to have been refused since: eight images for sixteen days, a small
+  control. The release repair of 2026-12-07 01:17:11 came nine minutes before that change's commit
+  time. Whether its tree already held the change, and which image it was, the folder does not say.
 
-## The refused links of 2026-12-21
+## What ten trees show that one cannot
+
+- **The same source is refused in independent trees on one night.** `tissue` on 2026-11-21 in three
+  trees within thirty minutes (C, D, E), in two of them as the same bytes. `heightfield` on 2026-12-21
+  in two (G, C) 15 minutes apart, each its own compile. `collision_draw` on the night of 2026-11-20 in
+  four (D, F, B, G).
+- **An object the repair had compiled was refused again, three times.** `protocol` in tree F on 12-01,
+  two minutes after it was compiled again; `tissue` in tree C, compiled by the repair of 11-20 15:31
+  and refused nine hours later; and `tissue` in tree D, if the empty folder of 00:22:37 was its first
+  refusal. In the first two the object is the same as the one before it but for the time stamp. So
+  compiling it again is not what makes the next link pass.
+- **A few sources carry most of it.** `collision_draw` is 18 of the forty, in five trees; the schemas'
+  `protocol` 6, `tissue` 4, audio's `protocol` 3, `heightfield` 2, and seven others one each.
+- **The dates cluster.** The repairs fall on eighteen nights. Eleven of the thirty-nine are in the
+  twenty-four hours from noon on 2026-11-20, in six trees; three are on the evening of 2026-12-21, in
+  three trees within 22 minutes.
+- **The other presets say little.** Of six trees looked at, all hold an `msvc-minimal` build folder,
+  five an `msvc-no-ecs` and one an `msvc-asan`, and none of those holds a repair. They are built far
+  less often, and T377's row records a repair in `msvc-no-ecs` on 2026-12-21, in a tree not read here.
+
+## The refused links of 2026-12-21, in tree G
 
 - **The library was not being written.** It was twelve minutes old at the first refusal. At the last,
   about 20 s after it was archived again, eight links were reading it and seven took it.
-- **Memory was not short**: 414 GB of commit and about 22 GB of physical memory were free.
+- **Memory was not short**: 23.2 GB of physical memory at the build's start and 414.5 GB of commit at
+  the repair.
 - **Three images were refused, all of one small family**: `engine_audio_tests` and
   `engine_audio_bench` in the first pass, `engine_audio_system_tests` after the repair. 88 images take
   the schemas, and 12 of those take the audio library too. In the first pass 24 other images of the
@@ -87,10 +156,10 @@ and 2026-12-21 (three) alone. The count is of repairs, so it is a floor.
 ## The images' creation times
 
 An incremental link patches an image in place, so its creation time stays; an image made anew has a
-new one, while its PDB keeps its own. Of 1,287 executables in eight debug and release trees, thirteen
-were created more than two minutes after their PDB: ten of them within two minutes of a repair, one at
-the link after the second refusal of 2026-12-21, and two release apps on the night they became
-`/INCREMENTAL:NO`.
+new one, while its PDB keeps its own. Of 1,287 executables in eight debug and release folders of four
+trees, thirteen were created more than two minutes after their PDB: ten of them within two minutes of
+a repair, one at the link after the second refusal of 2026-12-21, and two release apps on the night
+they became `/INCREMENTAL:NO`.
 
 So **a refused link seems to leave no image**, and the next link of it is then a full one, by the
 vendor's own list. The limits: no one has looked at a refused image (`found.json`'s `image_left`
@@ -100,38 +169,43 @@ may remove its image, so this says how the next attempt differs, not why the fir
 
 ## The causes, ranked
 
-1. **The incremental link's own state: likely.** For it: whole objects, whole-archive members alone,
-   an image that links when linked again, and [the sward's build notes](grass-sward.md), where
-   compiling the objects again was not enough for every image and clearing the `.ilk` files alone
-   completed the links, in a tree with no compiler cache. Against it: nothing reproduces it, and most
-   incremental links of the same library pass. Two readings of the same evidence put it at two in
-   three to three in four, and at four in five.
-2. **A read that fails under load: not excluded.** For it: refusals come while several large links
-   run. Against it: the memory free on 2026-12-21, the seven links that read the same library
-   unharmed, and the sward's notes.
-3. **A short write, or an archive racing its reader: ruled out for these nine** by the bytes and the
-   times.
+1. **The incremental link's own state: likely.** For it: whole objects; refusals of one
+   source in several trees on one night; an image that links when linked again; and
+   [the sward's build notes](grass-sward.md), where compiling the objects again was not enough for
+   every image and clearing the `.ilk` files alone completed the links, in a tree with no compiler
+   cache. Against it: nothing reproduces it, and most incremental links of the same library pass. An
+   object refused again after the repair fits it only if another image, with its old state, met it
+   then, as on 2026-12-21; the folders do not say which image it was.
+2. **A linker fault that needs no incremental state: possible.** It fits the same folders, because
+   every test link in these trees is incremental: they tell something fixed in what is linked from
+   chance, and not the `.ilk` from the linker. This linker version has been on the machine since
+   2026-06-02, five months before the first sighting (2026-11-02), so its arrival alone does not
+   explain the start. The vendor's issue tracker was not searched. The sward's notes speak against it.
+3. **A read that fails under load, or a filter driver (a real-time scan, an indexer) on a file just
+   written: far behind.** Either would fall on files without regard to what they are. Here one 3 MB
+   object is named 18 times in forty while a library of 163 MB and 70 members is named once, three
+   trees refuse one source within half an hour, two of them as the same bytes, and an object equal to
+   the refused one but for its time stamp is refused again minutes later.
+   For it: refusals come while several large links run.
+4. **A short write, or an archive racing its reader: ruled out for these forty** by the bytes.
 
-Not ranked, for want of evidence:
+A member that shares its file name with another object of the image is not it: of the seven sources of
+trees E, G and I, only `protocol` and `rock` have a namesake.
 
-- **A defect of this linker version.** It has been on the machine since 2026-06-02, five months before
-  the first sighting (2026-11-02), so its arrival alone does not explain the start. The vendor's issue
-  tracker was not searched; the same tree refused under another toolset would rule it out.
-- **A filter driver on a file just written** (a real-time scan, an indexer). The same images refused in
-  independent trees would rule it out; only a trace taken at a refusal would rule it in.
-- **A member that shares its file name with another object of the image.** Only `protocol` and `rock`
-  of the seven sources have a namesake, so it is not this.
-
-LNK1107 is a separate fault, seen on one library (2026-11-14, refused twice), and unexplained.
+LNK1107 is a separate fault, seen on one library (2026-11-14, refused twice), and unexplained; no
+folder in the ten trees is of one.
 
 ## What would tell them apart
 
+- **One refusal of a whole link** (`/INCREMENTAL:NO`, or an image linked for the first time) ends the
+  first cause and leaves the second. `found.json` says so at the next refusal: `whole_link` true, or
+  `linked_before` false unless its `.ilk` was left. `linked_before` `null` means that nothing could be
+  told, and is not news. `image_left` true with `linked_alone` true is evidence against the first
+  cause too, and so is an image refused with `image_left` false and then refused again.
 - **The names of the refused images in independent trees**, for one object on one night. The same
-  names mean a fixed state; different names bring load back.
-- **`found.json` at the next refusal.** `whole_link` true, or `linked_before` false, ends the first
-  cause: there was no incremental state. `image_left` true with `linked_alone` true is evidence
-  against it too.
-- **Tests linked `/INCREMENTAL:NO` in a busy tree for some weeks.** The first cause predicts none.
+  names mean a state those images share.
+- **Tests linked `/INCREMENTAL:NO` in a busy tree for some weeks.** The first cause predicts no
+  refusal, the second as many as before.
 - **The `.exe`, `.ilk` and `.pdb` saved before a build that replaces such an object.** Put back after a
   refusal and linked again, the first cause predicts the same refusal every time.
 

@@ -934,6 +934,15 @@ Test-That 'a link command is whole when its last incremental switch says so, and
     (Test-WholeLink @("$line /INCREMENTAL:NO /INCREMENTAL")) -eq $false -and
     $null -eq (Test-WholeLink @('link.exe /nologo /out:x\INCREMENTAL.exe')) -and $null -eq (Test-WholeLink @())
 }
+Test-That 'an image had linked before when its PDB or its .ilk is older than the build, not when its PDB is newer, and otherwise nobody knows' {
+  $began = [DateTime]::new(2026, 12, 21, 21, 8, 36, [DateTimeKind]::Utc)
+  $older = $began.AddDays(-1)
+  $newer = $began.AddMinutes(1)
+  $told = @((Test-LinkedBefore $older $null $began), (Test-LinkedBefore $null $older $began), (Test-LinkedBefore $newer $older $began),
+            (Test-LinkedBefore $newer $null $began), (Test-LinkedBefore $newer $newer $began),
+            (Test-LinkedBefore $null $newer $began), (Test-LinkedBefore $null $null $began))
+  (@($told | ForEach-Object { if ($null -eq $_) { 'unknown' } elseif ($_) { 'yes' } else { 'no' } }) -join ' ') -eq 'yes yes yes no no unknown unknown'
+}
 Test-That 'an object linked directly and not compiled again says only what it is' {
   $f = Compare-KeptObject (New-ByteStream $whole) $null 'two.cpp.obj' $null
   $null -eq $f.member -and $null -eq $f.again -and
@@ -945,9 +954,10 @@ Test-That 'tools/dev.ps1 build reads the refused images before it moves anything
     $dev -match "'--parallel', '1', '--target'\) \+ \`$lone\.Targets" -and $dev -match "'found\.json'" -and
     $dev -match 'Get-LoneLinkRetry -Lines \$again\.Lines -Earlier \$built\.Lines'
 }
-Test-That 'and no reading of a refusal can stop the repair or keep a file from the linker' {
+Test-That 'and no reading of a refusal can stop the repair or the lone link, or keep a file from the linker' {
   $dev = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'dev.ps1')
-  $dev -match 'try \{\s+\$links = Get-LinkResult \$built\.Lines' -and $dev -match 'try \{\s+\$lone = Get-LoneLinkRetry' -and
+  $dev -match 'try \{\s+\$links = Get-LinkResult \$built\.Lines' -and $dev -match 'try \{\s+\$lone = Get-LoneLinkRetry [^\r\n]+\s+\}\s+catch' -and
+    $dev -match 'try \{\s+\$secondLinks = Get-LinkResult \$again\.Lines' -and
     $dev -match '\[System\.IO\.FileShare\]''ReadWrite, Delete''' -and $dev -notmatch 'File\]::OpenRead'
 }
 

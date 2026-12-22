@@ -278,9 +278,9 @@ function Read-CachedShaderCacheDir([string]$BuildDir) {
 # LNK1236: corrupt or invalid COFF sections", four times on 2026-11-14 (docs/ci/local-linux.md,
 # "A corrupt object at the link"). `tools/dev.ps1 build` recognises the line in the build's output,
 # removes the object and the library holding it, rebuilds that one target with CCACHE_RECACHE=1
-# (so a cache entry, if that is where the bad bytes were, is replaced rather than served again),
-# and runs the build once more. These are the pure parts, tested on canned logs in
-# tools/linux-build.Tests.ps1.
+# (so that a cache entry with bad bytes would be replaced; none has been found), and runs the build
+# once more. Every object kept so far was whole (docs/experiments/link-refusals.md). These are the
+# pure parts, tested on canned logs in tools/linux-build.Tests.ps1.
 
 # Every LNK1236 line of a build's output: Library (the archive as the linker named it, or $null),
 # Member (the object inside it), Object (an object linked directly, or $null) and Named (what the
@@ -382,7 +382,7 @@ function Get-CorruptObjectRepair {
 
 # --- what a repair found, and a second refusal (roadmap T377) --------------------------------------
 #
-# Nine kept objects read on 2026-12-22 were all well formed, so a repair now says what it found
+# The forty kept objects read on 2026-12-22 were all whole, so a repair now says what it found
 # instead of leaving it to be read later, and a link that refuses again an object another link has
 # just taken is tried once more alone. Pure over a build's lines and over streams, so the tests
 # need no compiler and no build tree.
@@ -454,7 +454,7 @@ function Get-LoneLinkRetry {
   $no = { param($why) [pscustomobject]@{ Targets = @(); Elsewhere = @(); Reason = $why } }
   $now = Get-LinkResult $Lines
   $outputs = @($now.Refused | ForEach-Object { $_.Output } | Select-Object -Unique)
-  if ($outputs.Count -eq 0) { return & $no 'no link was refused for a corrupt object' }
+  if ($outputs.Count -eq 0) { return & $no 'no link was refused an object' }
   $other = @($now.Failed | Where-Object { $_ -notin $outputs })
   if ($other.Count -gt 0) { return & $no "$($other[0]) failed for another reason" }
   $before = @((Get-LinkResult $Earlier).Linked)
@@ -481,6 +481,17 @@ function Test-WholeLink([string[]]$Lines) {
   $switches = [regex]::Matches($command, '(?i)(?<=^|[\s"])[/-]INCREMENTAL(:\w+)?(?=$|[\s"])')
   if ($switches.Count -eq 0) { return $null }
   return $switches[$switches.Count - 1].Groups[1].Value -ieq ':NO'
+}
+
+# Whether an image had linked before the build that began at -Since, from the creation times of its
+# PDB (-Symbols) and its .ilk (-State), $null for a file that is not there: $true when either is older
+# than the build, $false when the PDB is there and is not, $null when neither can say, since what a
+# refused link does to these files is not known.
+function Test-LinkedBefore([Nullable[DateTime]]$Symbols, [Nullable[DateTime]]$State, [DateTime]$Since) {
+  if ($null -ne $Symbols -and $Symbols -lt $Since) { return $true }
+  if ($null -ne $State -and $State -lt $Since) { return $true }
+  if ($null -ne $Symbols) { return $false }
+  return $null
 }
 
 # Up to -Count bytes of a stream from an offset: fewer only where the stream ends.
@@ -511,7 +522,7 @@ function Read-CoffFacts([System.IO.Stream]$Stream, [long]$Offset = 0, [long]$Siz
   $facts = [pscustomobject]@{ Size = $Size; Sections = 0L; BigObject = $false; Stamp = [uint32]0; StampAt = 4; Problem = '' }
   # A library cut short inside this member: its stated size is there and its bytes are not.
   if ($Offset + $Size -gt $Stream.Length) { $facts.Problem = 'its member runs past the library''s end'; return $facts }
-  $head =Read-StreamBytes $Stream $Offset ([int][Math]::Min(56, [Math]::Max(0, $Size)))
+  $head = Read-StreamBytes $Stream $Offset ([int][Math]::Min(56, [Math]::Max(0, $Size)))
   $big = $head.Length -ge 4 -and [BitConverter]::ToUInt16($head, 0) -eq 0 -and [BitConverter]::ToUInt16($head, 2) -eq 0xffff
   if ($head.Length -lt $(if ($big) { 56 } else { 20 })) { $facts.Problem = 'shorter than a COFF header'; return $facts }
   if ($big) {
@@ -670,4 +681,4 @@ Export-ModuleMember -Function Get-CheckoutKind, ConvertFrom-CcacheVersion, Find-
   Test-CcacheReconfigure, Read-CachedLauncher, Find-CorruptObjectError, ConvertFrom-NinjaQueryInput, Resolve-LinkedLibrary,
   Get-CorruptObjectRepair, Get-ShaderCachePlan, Get-ShaderCacheConfigureArgs, Test-ShaderCacheReconfigure,
   Read-CachedShaderCacheDir, ConvertTo-NinjaPath, ConvertFrom-NinjaQueryOutput, Get-LinkResult, Get-LoneLinkRetry,
-  Test-WholeLink, Read-CoffFacts, Find-LibraryMember, Compare-StreamBytes, Compare-KeptObject, Format-KeptObject
+  Test-WholeLink, Test-LinkedBefore, Read-CoffFacts, Find-LibraryMember, Compare-StreamBytes, Compare-KeptObject, Format-KeptObject
