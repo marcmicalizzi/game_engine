@@ -645,9 +645,9 @@ bool carry_rest_direction(SceneGeometry geo, InstanceDesc instance, TriangleFetc
 // defines it. That is the frame a normal map baked against the asset's tangents (MikkTSpace)
 // expects: smooth across the vertices of a surface at rest or turned whole (a bend steps it from
 // facet to facet by the facets' strain), where the derived one is flat across each triangle, and
-// with the handedness the file states. The normal is the outward one (`transform_normal`) and the tangent the asset's moved by the linear part, so under a
-// mirroring instance `cross(normal, tangent)` is the mirror image of the asset's bitangent turned
-// over: the product takes the instance's handedness too (`instance_handedness`; R202,
+// with the handedness the file states. The normal is the outward one (`transform_normal`) and the
+// tangent the asset's moved by the linear part, so under a mirroring instance
+// `cross(normal, tangent)` is the mirror image of the asset's bitangent turned over: the product takes the instance's handedness too (`instance_handedness`; R202,
 // docs/subsystems/gfx.md, "A mirroring instance"). The derived frame below needs none, since its
 // bitangent comes from the positions and only its length is taken against the normal. A corner
 // without a tangent sends the triangle to the derived frame below, and so does a deformed triangle
