@@ -893,6 +893,24 @@ foreach ($e in 'flora', 'tools.lint', 'renderer.1@gpu;config_invariant', 'engine
     $inA.carryable -and $inA.digest -eq $inB.digest -and $inB.digest -ne $inC.digest -and
       $inA.stamps["build/msvc-release/bin/$viewName"] -eq $commitA -and $inB.stamps["build/msvc-release/bin/$viewName"] -eq $commitB
   }
+  # Two trees of one source, each with its own link and commit (T315). A release app names its PDB by
+  # file name (cmake/EngineBuildStamp.cmake), so their images differ only in what the digest reads
+  # past; with each tree's full path in the record, as the link wrote it before, they do not agree.
+  $treeDigest = { param([string]$Name, [string]$Commit, [int]$Link, [string]$Pdb)
+    $treeRoot = Join-Path $base $Name
+    Copy-Item -LiteralPath (Join-Path $bi 'content') -Destination (Join-Path $treeRoot 'content') -Recurse
+    & $newPe (Join-Path $treeRoot "build/msvc-release/bin/$viewName") 7 $Commit $false $Link $Pdb
+    Get-BudgetInputs -Root $treeRoot }
+  $bare1 = & $treeDigest 'tree-bare-1' $commitA 11 'engine-view.pdb'
+  $bare2 = & $treeDigest 'tree-bare-2' $commitB 12 'engine-view.pdb'
+  $full1 = & $treeDigest 'tree-full-1' $commitA 11 'D:\t\engine-view.pdb'
+  $full2 = & $treeDigest 'tree-full-2' $commitB 12 'D:\u\engine-view.pdb'
+  Test-That 'two trees of one source give one budgets'' digest where the image names its PDB by file name, and two where it names a path (T315)' {
+    $bare1.carryable -and $bare2.carryable -and $bare1.digest -eq $bare2.digest -and
+      $full1.carryable -and $full2.carryable -and $full1.digest -ne $full2.digest -and
+      (Get-FileHash -LiteralPath (Join-Path $base "tree-bare-1/build/msvc-release/bin/$viewName")).Hash -ne
+      (Get-FileHash -LiteralPath (Join-Path $base "tree-bare-2/build/msvc-release/bin/$viewName")).Hash
+  }
   $cv = Join-Path $base 'carry-verdicts'
   $mk = { param($name, $ended, $state, $digest, $carryable = $true)
     Write-Text (Join-Path $cv "$name-gate.verdict.json") (@{ batch = $name; ended = $ended; budgets = @{ state = $state; inputs = @{ digest = $digest; carryable = $carryable } }; steps = @{ budgets = 0 } } | ConvertTo-Json -Depth 6)

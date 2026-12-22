@@ -18,7 +18,7 @@ set(_content_deps base containers math hash time log platform jobs io json geome
     assets atlas texture content_build image)
 set(_content_tests tests/content_tests.cpp tests/determinism_tests.cpp tests/limit_dump_tests.cpp
     tests/normal_cases_tests.cpp tests/texture_tests.cpp tests/ground_tests.cpp tests/facts_tests.cpp
-    tests/static_kit_tests.cpp)
+    tests/static_kit_tests.cpp tests/pdb_name_tests.cpp)
 if(TARGET engine::tissue)
   list(APPEND _content_deps tissue schemas)
   list(APPEND _content_tests tests/tissue_tests.cpp)

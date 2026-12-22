@@ -50,5 +50,13 @@ engine_apply_warnings(engine_build_stamp)
 # two `/Brepro` links of one tree still differed in the time stamp, the signature and the hash
 # record and in nothing else, so its hash reads more than the image (the PDB is the likely input),
 # and it bought nothing the digest does not already read past.
+#
+# **And it names its PDB by file name** (roadmap T315): `/PDBALTPATH:%_PDB%`. The linker otherwise
+# writes the PDB's absolute path into the image, so two checkouts of one commit linked two different
+# images. The option changes only what the image says, not where the PDB is written, and `%_PDB%` is
+# the linker's own variable, the PDB's file name with no path. The build's `cmd /C` leaves it as it
+# is, since no environment variable of that name exists. The PDB is written beside the executable
+# and copied beside it, which is where the debuggers look for a bare name (docs/subsystems/platform.md,
+# "Resolving a line"). apps/engine_content/tests/pdb_name_tests.cpp reads it back from a linked app.
 target_link_options(engine_build_stamp INTERFACE
-  "$<$<AND:$<CXX_COMPILER_ID:MSVC>,$<NOT:$<CONFIG:Debug>>>:/INCREMENTAL:NO>")
+  "$<$<AND:$<CXX_COMPILER_ID:MSVC>,$<NOT:$<CONFIG:Debug>>>:/INCREMENTAL:NO;/PDBALTPATH:%_PDB%>")
