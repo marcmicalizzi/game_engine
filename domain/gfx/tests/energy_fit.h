@@ -1,0 +1,560 @@
+#pragma once
+
+// What the engine's own specular lobe returns of the light that reaches it, by integration, and an
+// analytic fit of it (roadmap R386's first stage; docs/experiments/brdf-energy-fit.md has the
+// derivation, the sources, the bound and why each term is there).
+//
+// The lobe is the reference's: GGX (`d_ggx`), Smith height-correlated visibility (`v_smith`) and
+// Schlick's Fresnel (brdf_reference.h). For a view at cosine x its directional albedo is
+//
+//   E(x) = F0 A + F90 B = F0 E1 + (F90 - F0) B,    E1 = A + B,
+//
+// so two numbers of roughness and x give it for every reflectance: E1, what a white metal's lobe
+// returns, and B, the part that does not scale with F0. Both are fitted from above, and since both
+// weights are never negative E is then never under its integral for any F0 <= F90.
+//
+// **Nothing here is engine code and nothing here is drawn.** It is a header of the gfx tests, apart
+// from brdf_reference.h because that file mirrors brdf.slang line for line and the shader does not
+// evaluate this yet. When it does, `evaluate` moves into brdf_reference.h in the commit that writes
+// its twin in brdf.slang; the integral and the fitter stay here.
+
+#include "brdf_reference.h"
+
+#include <core/base/types.h>
+
+#include <cmath>
+#include <cstddef>
+#include <limits>
+#include <vector>
+
+namespace engine::energy_fit {
+
+// ---- the integral -------------------------------------------------------------------------------
+
+struct Albedo {
+  double e1 = 0.0;  // F0 = F90 = 1: all the lobe returns
+  double b = 0.0;   // F0 = 0, F90 = 1: the share of it that comes by Schlick's fifth power
+};
+
+// The grid every table here is made on, and how far it may be from the integral. The error is held
+// by a case that doubles both counts, and by a closed form; a grid that misses it is made finer,
+// the bound is not widened.
+inline constexpr u32 k_heights = 128;
+inline constexpr u32 k_turns = 64;  // over half a turn: the view's plane is one of symmetry
+inline constexpr double k_integral_error = 5e-4;
+
+// GGX's D at a half vector given by its place on the stretched hemisphere: `length` is the length
+// of (alpha sin, cos), and D = length^4 / (pi alpha^2). Written without the subtraction and without
+// the floor `d_ggx` puts under its denominator, which is not idle: below roughness 0.065 it cuts
+// the peak off the drawn lobe (`as_drawn`, and the page, "The floor under D").
+inline double d_whole(double length, double alpha) {
+  const double l2 = length * length;
+  return l2 * l2 / (brdf_ref::k_pi * alpha * alpha);
+}
+
+// The two albedos at a view, by the midpoint rule over half vectors.
+//
+// D(h) cos(h) is a density over half vectors, and stretching the hemisphere by alpha turns it into
+// the cosine density: h = normalize(alpha sin t cos p, alpha sin t sin p, cos t) with z = cos t of
+// density 2z. Against it the lobe is worth 4 (v.h) (n.l) V / (n.h), which grows as 1 / (n.h) and
+// makes a uniform grid in the density's own variable converge slowly at grazing (the grounding page
+// of 2026-12-11 is 0.005 out at roughness 1, n.v 0.01, against the closed form below). The 2z of
+// the density cancels that growth, and z = w^2 puts the samples where a smooth lobe seen at grazing
+// changes, at heights of the order of alpha: the measure is 4 w^3 dw.
+//
+// `as_drawn` weighs each half vector by what `d_ggx` returns there over the whole D.
+inline Albedo integrate_albedo(double roughness, double n_dot_v, u32 heights = k_heights,
+                               u32 turns = k_turns, bool as_drawn = false) {
+  const double alpha = brdf_ref::alpha_of(roughness);
+  const double vz = n_dot_v > brdf_ref::k_min_n_dot_v ? n_dot_v : brdf_ref::k_min_n_dot_v;
+  const double vx = std::sqrt(vz < 1.0 ? 1.0 - vz * vz : 0.0);
+  std::vector<double> cos_turn(turns);
+  for (u32 j = 0; j < turns; ++j) {
+    cos_turn[j] =
+        std::cos(brdf_ref::k_pi * (static_cast<double>(j) + 0.5) / static_cast<double>(turns));
+  }
+  Albedo total;
+  for (u32 i = 0; i < heights; ++i) {
+    const double w = (static_cast<double>(i) + 0.5) / static_cast<double>(heights);
+    const double z = w * w;
+    const double side = alpha * std::sqrt(1.0 - z * z);
+    const double length = std::sqrt(side * side + z * z);
+    const double hz = z / length;
+    const double hs = side / length;
+    double ring_e1 = 0.0;
+    double ring_b = 0.0;
+    for (u32 j = 0; j < turns; ++j) {
+      const double v_dot_h = vx * hs * cos_turn[j] + vz * hz;
+      if (v_dot_h <= 0.0) continue;
+      const double n_dot_l = 2.0 * v_dot_h * hz - vz;
+      if (n_dot_l <= 0.0) continue;  // sent under the horizon: what single scattering loses
+      const double worth = 4.0 * v_dot_h * n_dot_l * brdf_ref::v_smith(vz, n_dot_l, alpha) / hz;
+      const double m = brdf_ref::clamp01(1.0 - v_dot_h);
+      const double m2 = m * m;
+      ring_e1 += worth;
+      ring_b += worth * (m2 * m2 * m);
+    }
+    double measure = 4.0 * w * w * w;
+    if (as_drawn) measure *= brdf_ref::d_ggx(hz, alpha) / d_whole(length, alpha);
+    total.e1 += ring_e1 * measure;
+    total.b += ring_b * measure;
+  }
+  const double count = static_cast<double>(heights) * static_cast<double>(turns);
+  return {total.e1 / count, total.b / count};
+}
+
+// The same E1 by a second road that shares no change of variable with the first: over the visible
+// normals, against which a white lobe is worth G2 / G1 (sampling_tests.cpp, "what a specular sample
+// is worth is what the model says"). A check, not a table: its grid has a square root at its edge.
+inline double integrate_e1_by_visible_normals(double roughness, double n_dot_v, u32 steps = 192) {
+  const double alpha = brdf_ref::alpha_of(roughness);
+  const brdf_ref::Dvec3 v{std::sqrt(n_dot_v < 1.0 ? 1.0 - n_dot_v * n_dot_v : 0.0), 0.0, n_dot_v};
+  const double g1 = brdf_ref::ggx_g1(v.z, alpha);
+  double total = 0.0;
+  for (u32 i = 0; i < steps; ++i) {
+    for (u32 j = 0; j < steps; ++j) {
+      const double u1 = (static_cast<double>(i) + 0.5) / static_cast<double>(steps);
+      const double u2 = (static_cast<double>(j) + 0.5) / static_cast<double>(steps);
+      const brdf_ref::Dvec3 h = brdf_ref::sample_ggx_vndf(v, alpha, u1, u2);
+      const double n_dot_l = 2.0 * brdf_ref::dot(v, h) * h.z - v.z;
+      if (n_dot_l <= 0.0) continue;
+      total += 4.0 * v.z * n_dot_l * brdf_ref::v_smith(v.z, n_dot_l, alpha) / g1;
+    }
+  }
+  return total / (static_cast<double>(steps) * static_cast<double>(steps));
+}
+
+// At roughness 1 D is the constant 1 / pi and the visibility is 0.5 / (n.l + n.v), so
+// E1(x) = integral of l / (l + x) over l in [0, 1], and its hemisphere average is an integral of
+// logarithms: the two closed forms the quadratures are held to.
+inline double e1_at_roughness_one(double n_dot_v) {
+  return 1.0 - n_dot_v * std::log((1.0 + n_dot_v) / n_dot_v);
+}
+inline double average_at_roughness_one() { return 4.0 / 3.0 * (1.0 - std::log(2.0)); }
+
+// The hemisphere average, 2 * integral of E1(x) x dx, as one less the average of what is lost, by
+// the midpoint rule in sqrt(x) (the measure 4 w^3 dw again).
+inline constexpr u32 k_average_views = 48;
+inline double integrate_average(double roughness, u32 views = k_average_views) {
+  double lost = 0.0;
+  for (u32 i = 0; i < views; ++i) {
+    const double w = (static_cast<double>(i) + 0.5) / static_cast<double>(views);
+    lost += 4.0 * w * w * w * (1.0 - integrate_albedo(roughness, w * w).e1);
+  }
+  return 1.0 - lost / static_cast<double>(views);
+}
+
+// ---- the form -----------------------------------------------------------------------------------
+//
+// With x = n.v, y = alpha = roughness^2, r = roughness and a = sqrt(x):
+//
+//   1 - E1 = x y^2 P / (x^3 + y^2 Q)
+//   B      = E1 (1 - x)^5 V / (V + y^2 U),   V = y + v x
+//   1 - Eavg = y^2 (c0 + c1 r + c2 y) / (1 + d0 r + d1 y)
+//
+// The shape is the lobe's own at its edges, so no coefficient has to find it: nothing is lost at
+// y = 0, where B is a mirror's (1 - x)^5, exactly and whatever the coefficients; what is lost goes
+// as y^2 / x^2 where the view is well above the lobe's width and as x at grazing; and near the
+// corner, where both are small, it depends on x / y alone.
+//
+// P, Q and U are sums of the terms below, in this order. **The first form takes the first few of
+// each** (sixteen numbers with v); the second, to be tried only if the first misses its bound,
+// takes them all. A term not taken has the coefficient zero, so one function evaluates both.
+
+inline constexpr std::size_t k_p_terms = 8;
+inline constexpr std::size_t k_q_terms = 7;
+inline constexpr std::size_t k_u_terms = 6;
+
+struct Form {
+  std::size_t p = 0;
+  std::size_t q = 0;
+  std::size_t u = 0;
+};
+inline constexpr Form k_first_form{6, 5, 4};
+inline constexpr Form k_second_form{k_p_terms, k_q_terms, k_u_terms};
+
+template <typename T>
+struct Terms {
+  T p[k_p_terms];
+  T q[k_q_terms];
+  T u[k_u_terms];
+};
+
+template <typename T>
+Terms<T> terms_of(T r, T x) {
+  const T y = r * r;
+  const T a = std::sqrt(x);
+  return {{T(1), x, y, a * y, y * y, a * y * y, x * y, x * y * y},
+          {y, y * y, a * r, a * r * y, x * y, x, x * a * r},
+          {T(1), x, y, x * y, a, x * x}};
+}
+
+struct Coefficients {
+  double p[k_p_terms];
+  double q[k_q_terms];
+  double v;
+  double u[k_u_terms];
+  double c[3];
+  double d[2];
+};
+
+// **R386_FIT_OWED.** Not a number, so every case that reads the fit fails at its first line until
+// the builder runs the fitter ("brdf energy: the fitter prints its coefficients", a skipped case of
+// energy_fit_tests.cpp) and pastes what it prints over the marker. The zeros are the second form's
+// terms, which the first does not take.
+inline constexpr double R386_FIT_OWED = std::numeric_limits<double>::quiet_NaN();
+inline constexpr Coefficients k_fit = {
+    {R386_FIT_OWED, R386_FIT_OWED, R386_FIT_OWED, R386_FIT_OWED, R386_FIT_OWED, R386_FIT_OWED, 0.0,
+     0.0},
+    {R386_FIT_OWED, R386_FIT_OWED, R386_FIT_OWED, R386_FIT_OWED, R386_FIT_OWED, 0.0, 0.0},
+    R386_FIT_OWED,
+    {R386_FIT_OWED, R386_FIT_OWED, R386_FIT_OWED, R386_FIT_OWED, 0.0, 0.0},
+    {R386_FIT_OWED, R386_FIT_OWED, R386_FIT_OWED},
+    {R386_FIT_OWED, R386_FIT_OWED}};
+
+inline bool is_filled(const Coefficients& c) {
+  bool finite = std::isfinite(c.v);
+  for (const double k : c.p) finite = finite && std::isfinite(k);
+  for (const double k : c.q) finite = finite && std::isfinite(k);
+  for (const double k : c.u) finite = finite && std::isfinite(k);
+  for (const double k : c.c) finite = finite && std::isfinite(k);
+  for (const double k : c.d) finite = finite && std::isfinite(k);
+  return finite;
+}
+
+template <typename T>
+struct Fitted {
+  T e1;
+  T b;
+  // The two denominators, which must not reach zero anywhere in the domain: a ratio has a pole
+  // where one does, and a pole can stand between two points of a grid.
+  T loss_denominator;
+  T bias_denominator;
+};
+
+// The form as it is written above, with no clamp: r in [0, 1], x in (0, 1].
+template <typename T>
+Fitted<T> evaluate_unclamped(const Coefficients& c, T r, T x) {
+  const Terms<T> t = terms_of(r, x);
+  T p = T(0);
+  T q = T(0);
+  T u = T(0);
+  for (std::size_t i = 0; i < k_p_terms; ++i) p += static_cast<T>(c.p[i]) * t.p[i];
+  for (std::size_t i = 0; i < k_q_terms; ++i) q += static_cast<T>(c.q[i]) * t.q[i];
+  for (std::size_t i = 0; i < k_u_terms; ++i) u += static_cast<T>(c.u[i]) * t.u[i];
+  const T y = r * r;
+  const T y2 = y * y;
+  Fitted<T> out;
+  out.loss_denominator = x * x * x + y2 * q;
+  out.e1 = T(1) - x * y2 * p / out.loss_denominator;
+  const T m = T(1) - x;
+  const T m2 = m * m;
+  const T v = y + static_cast<T>(c.v) * x;
+  out.bias_denominator = v + y2 * u;
+  out.b = out.e1 * (m2 * m2 * m) * v / out.bias_denominator;
+  return out;
+}
+
+// What a shader would evaluate: roughness and n.v clamped as `brdf_alpha` and `brdf_eval` clamp
+// them, E1 at most 1 and B between 0 and E1. In `f32` where a case asks what the shader would get.
+// A coefficient that is not a number comes out as one that is not, through every comparison here.
+template <typename T>
+Fitted<T> evaluate(const Coefficients& c, T roughness, T n_dot_v) {
+  const T low_r = static_cast<T>(brdf_ref::k_min_roughness);
+  const T low_x = static_cast<T>(brdf_ref::k_min_n_dot_v);
+  const T r = roughness < low_r ? low_r : (roughness > T(1) ? T(1) : roughness);
+  const T x = n_dot_v < low_x ? low_x : (n_dot_v > T(1) ? T(1) : n_dot_v);
+  Fitted<T> out = evaluate_unclamped(c, r, x);
+  if (out.e1 > T(1)) out.e1 = T(1);
+  if (out.b < T(0)) out.b = T(0);
+  if (out.b > out.e1) out.b = out.e1;
+  return out;
+}
+
+inline double evaluate_average(const Coefficients& c, double roughness) {
+  const double r = roughness < brdf_ref::k_min_roughness ? brdf_ref::k_min_roughness
+                                                         : (roughness > 1.0 ? 1.0 : roughness);
+  const double y = r * r;
+  return 1.0 - y * y * (c.c[0] + c.c[1] * r + c.c[2] * y) / (1.0 + c.d[0] * r + c.d[1] * y);
+}
+
+// ---- what an error of the fit is worth on screen ------------------------------------------------
+
+// A linear value as display codes, not rounded: brdf_reference.h's `display` before its rounding.
+inline double display_codes(double linear) {
+  return 255.0 * std::pow(brdf_ref::clamp01(linear), 1.0 / 2.2);
+}
+
+// The bound, in the shading tests' own unit. A proposal (the page, "How near the fit has to be").
+inline constexpr double k_bound_codes = 2.0;
+
+// How dark the compensated lobe comes out under a lamp for a fit over its integral, where it shows
+// most: a white metal, which returns E1 / fit of white. Negative where the fit is under.
+inline double codes_lost_by_lights(double e1, double fitted_e1) {
+  return 255.0 - 255.0 * std::pow(e1 / fitted_e1, 1.0 / 2.2);
+}
+
+// How bright the sky's reflection comes out on a black dielectric (F0 0.04), where the reflection
+// is all there is to see and the display's curve is steepest.
+inline double dielectric_albedo(double e1, double b) { return 0.04 * e1 + 0.96 * b; }
+inline double codes_gained_from_sky(const Albedo& truth, double fitted_e1, double fitted_b) {
+  return display_codes(dielectric_albedo(fitted_e1, fitted_b)) -
+         display_codes(dielectric_albedo(truth.e1, truth.b));
+}
+
+// ---- the grids ----------------------------------------------------------------------------------
+
+struct Cell {
+  double roughness = 0.0;
+  double n_dot_v = 0.0;
+  Albedo truth;
+};
+
+// `intervals + 1` roughnesses from the floor to 1 by as many views from the n.v clamp to 1, even in
+// roughness and in sqrt(n.v), so every edge of the domain is on it.
+inline std::vector<Cell> integrate_grid(u32 intervals) {
+  std::vector<Cell> cells;
+  cells.reserve(static_cast<std::size_t>(intervals + 1) * (intervals + 1));
+  const double low_a = std::sqrt(brdf_ref::k_min_n_dot_v);
+  for (u32 i = 0; i <= intervals; ++i) {
+    const double s = static_cast<double>(i) / static_cast<double>(intervals);
+    const double roughness = brdf_ref::k_min_roughness + (1.0 - brdf_ref::k_min_roughness) * s;
+    for (u32 j = 0; j <= intervals; ++j) {
+      const double t = static_cast<double>(j) / static_cast<double>(intervals);
+      const double a = low_a + (1.0 - low_a) * t;
+      Cell cell;
+      cell.roughness = roughness < 1.0 ? roughness : 1.0;
+      cell.n_dot_v = a * a < 1.0 ? a * a : 1.0;
+      cell.truth = integrate_albedo(cell.roughness, cell.n_dot_v);
+      cells.push_back(cell);
+    }
+  }
+  return cells;
+}
+
+// The fit is made on one grid and judged on another: 32 and 39 share no factor, so the two have
+// only the domain's corners in common.
+inline constexpr u32 k_check_intervals = 32;
+inline constexpr u32 k_fit_intervals = 39;
+
+// What a set of coefficients does over a grid, evaluated in `f32` as the shader will. A fit that is
+// not a number anywhere reads as infinitely bad, never as good.
+struct Reading {
+  double under_e1 = 0.0;  // the most the fit is below the integral
+  double under_b = 0.0;
+  double lights = 0.0;  // codes_lost_by_lights at its largest
+  double sky = 0.0;     // codes_gained_from_sky at its largest
+  Cell worst_lights;
+  Cell worst_sky;
+};
+
+inline Reading read_fit(const Coefficients& c, const std::vector<Cell>& cells) {
+  Reading out;
+  for (const Cell& cell : cells) {
+    const Fitted<f32> fit =
+        evaluate<f32>(c, static_cast<f32>(cell.roughness), static_cast<f32>(cell.n_dot_v));
+    const double e1 = static_cast<double>(fit.e1);
+    const double b = static_cast<double>(fit.b);
+    if (!std::isfinite(e1) || !std::isfinite(b) || e1 <= 0.0) {
+      constexpr double k_bad = std::numeric_limits<double>::infinity();
+      out.under_e1 = out.under_b = out.lights = out.sky = k_bad;
+      out.worst_lights = out.worst_sky = cell;
+      return out;
+    }
+    if (cell.truth.e1 - e1 > out.under_e1) out.under_e1 = cell.truth.e1 - e1;
+    if (cell.truth.b - b > out.under_b) out.under_b = cell.truth.b - b;
+    const double lights = codes_lost_by_lights(cell.truth.e1, e1);
+    if (lights > out.lights) {
+      out.lights = lights;
+      out.worst_lights = cell;
+    }
+    const double sky = codes_gained_from_sky(cell.truth, e1, b);
+    if (sky > out.sky) {
+      out.sky = sky;
+      out.worst_sky = cell;
+    }
+  }
+  return out;
+}
+
+// ---- the fitter ---------------------------------------------------------------------------------
+//
+// Run once by hand through the skipped case; nothing else calls it. Each ratio is multiplied out,
+// which makes it linear in its coefficients, and solved by least squares again and again with the
+// last round's denominator dividing the residual back to an error of the albedo. From the ninth
+// round on a point the last fit left on the wrong side of the integral weighs more and more, which
+// is what makes the fit one-sided without lifting it everywhere by its largest error.
+
+// min |A k - rhs| by modified Gram-Schmidt on (A | rhs), `columns` holding the columns of A and
+// then rhs. False when a column is spent, that is when two terms cannot be told apart on the grid.
+inline bool least_squares(std::vector<std::vector<double>>& columns, std::vector<double>& out) {
+  const std::size_t n = columns.size() - 1;
+  const std::size_t rows = columns[0].size();
+  std::vector<double> upper(n * (n + 1), 0.0);
+  const auto dot = [rows](const std::vector<double>& s, const std::vector<double>& t) {
+    double total = 0.0;
+    for (std::size_t i = 0; i < rows; ++i) total += s[i] * t[i];
+    return total;
+  };
+  std::vector<double> first_norm(n);
+  for (std::size_t j = 0; j < n; ++j) first_norm[j] = std::sqrt(dot(columns[j], columns[j]));
+  for (std::size_t j = 0; j < n; ++j) {
+    const double norm = std::sqrt(dot(columns[j], columns[j]));
+    if (!(norm > 1e-12 * first_norm[j])) return false;
+    upper[j * (n + 1) + j] = norm;
+    for (double& value : columns[j]) value /= norm;
+    for (std::size_t k = j + 1; k <= n; ++k) {
+      const double along = dot(columns[j], columns[k]);
+      upper[j * (n + 1) + k] = along;
+      for (std::size_t i = 0; i < rows; ++i) columns[k][i] -= along * columns[j][i];
+    }
+  }
+  out.assign(n, 0.0);
+  for (std::size_t j = n; j-- > 0;) {
+    double value = upper[j * (n + 1) + n];
+    for (std::size_t k = j + 1; k < n; ++k) value -= upper[j * (n + 1) + k] * out[k];
+    out[j] = value / upper[j * (n + 1) + j];
+  }
+  return true;
+}
+
+inline constexpr u32 k_fit_rounds = 32;
+inline double wrong_side_weight(u32 round) {
+  return round < 8 ? 1.0 : std::pow(1.5, static_cast<double>(round < 24 ? round - 7 : 16));
+}
+
+// One round for 1 - E1: residual (1 - E1) (x^3 + y^2 Q) - x y^2 P, an error of E1 once divided by
+// the denominator, then weighed by 1 / E1 since that is what a lamp's light sees of it.
+inline bool fit_loss_round(const std::vector<Cell>& cells, Form form, u32 round,
+                           Coefficients& c) {
+  std::vector<std::vector<double>> columns(form.p + form.q + 1, std::vector<double>(cells.size()));
+  for (std::size_t i = 0; i < cells.size(); ++i) {
+    const Cell& cell = cells[i];
+    const double x = cell.n_dot_v;
+    const double y = cell.roughness * cell.roughness;
+    const Terms<double> t = terms_of(cell.roughness, x);
+    const double lost = 1.0 - cell.truth.e1;
+    double denominator = x * x * x + y * y * (y + std::sqrt(x) * cell.roughness);
+    double weight = 1.0;
+    if (round > 0) {
+      const Fitted<double> last = evaluate_unclamped(c, cell.roughness, x);
+      if (last.loss_denominator > 0.0) denominator = last.loss_denominator;
+      if (last.e1 < cell.truth.e1) weight = wrong_side_weight(round);
+    }
+    weight /= denominator * cell.truth.e1;
+    for (std::size_t k = 0; k < form.p; ++k) columns[k][i] = weight * x * y * y * t.p[k];
+    for (std::size_t k = 0; k < form.q; ++k) {
+      columns[form.p + k][i] = -weight * lost * y * y * t.q[k];
+    }
+    columns[form.p + form.q][i] = weight * lost * x * x * x;
+  }
+  std::vector<double> solved;
+  if (!least_squares(columns, solved)) return false;
+  for (std::size_t k = 0; k < form.p; ++k) c.p[k] = solved[k];
+  for (std::size_t k = 0; k < form.q; ++k) c.q[k] = solved[form.p + k];
+  return true;
+}
+
+// One round for B, over the E1 already fitted: residual B (V + y^2 U) - E1 (1 - x)^5 V, linear in v
+// and in U, weighed by the slope of the display's curve at the dielectric's albedo.
+inline bool fit_bias_round(const std::vector<Cell>& cells, Form form, u32 round,
+                           Coefficients& c) {
+  std::vector<std::vector<double>> columns(form.u + 2, std::vector<double>(cells.size()));
+  for (std::size_t i = 0; i < cells.size(); ++i) {
+    const Cell& cell = cells[i];
+    const double x = cell.n_dot_v;
+    const double y = cell.roughness * cell.roughness;
+    const Terms<double> t = terms_of(cell.roughness, x);
+    const Fitted<double> last = evaluate_unclamped(c, cell.roughness, x);
+    const double m = 1.0 - x;
+    const double mirror = last.e1 * m * m * m * m * m;
+    double denominator = y + x + 16.0 * y * y;
+    double weight = 1.0;
+    if (round > 0) {
+      if (last.bias_denominator > 0.0) denominator = last.bias_denominator;
+      if (last.b < cell.truth.b) weight = wrong_side_weight(round);
+    }
+    const double seen = dielectric_albedo(cell.truth.e1, cell.truth.b);
+    weight *= std::pow(seen, 1.0 / 2.2 - 1.0) / denominator;
+    for (std::size_t k = 0; k < form.u; ++k) columns[k][i] = weight * cell.truth.b * y * y * t.u[k];
+    columns[form.u][i] = weight * x * (cell.truth.b - mirror);
+    columns[form.u + 1][i] = weight * y * (mirror - cell.truth.b);
+  }
+  std::vector<double> solved;
+  if (!least_squares(columns, solved)) return false;
+  for (std::size_t k = 0; k < form.u; ++k) c.u[k] = solved[k];
+  c.v = solved[form.u];
+  return true;
+}
+
+// The hemisphere average has no side to keep: no shading reads it (the page, "The average").
+inline bool fit_average(Coefficients& c) {
+  constexpr u32 k_intervals = 21;
+  std::vector<double> roughness(k_intervals + 1);
+  std::vector<double> lost(k_intervals + 1);
+  for (u32 i = 0; i <= k_intervals; ++i) {
+    const double s = static_cast<double>(i) / static_cast<double>(k_intervals);
+    roughness[i] = brdf_ref::k_min_roughness + (1.0 - brdf_ref::k_min_roughness) * s;
+    lost[i] = 1.0 - integrate_average(roughness[i]);
+  }
+  c.d[0] = c.d[1] = 0.0;
+  for (u32 round = 0; round < k_fit_rounds; ++round) {
+    std::vector<std::vector<double>> columns(6, std::vector<double>(k_intervals + 1));
+    for (u32 i = 0; i <= k_intervals; ++i) {
+      const double r = roughness[i];
+      const double y = r * r;
+      const double denominator = 1.0 + c.d[0] * r + c.d[1] * y;
+      const double weight = 1.0 / ((denominator > 0.0 ? denominator : 1.0) * (1.0 - lost[i]));
+      columns[0][i] = weight * y * y;
+      columns[1][i] = weight * y * y * r;
+      columns[2][i] = weight * y * y * y;
+      columns[3][i] = -weight * lost[i] * r;
+      columns[4][i] = -weight * lost[i] * y;
+      columns[5][i] = weight * lost[i];
+    }
+    std::vector<double> solved;
+    if (!least_squares(columns, solved)) return false;
+    for (std::size_t k = 0; k < 3; ++k) c.c[k] = solved[k];
+    for (std::size_t k = 0; k < 2; ++k) c.d[k] = solved[3 + k];
+  }
+  return true;
+}
+
+// The whole fit on `cells`, keeping of all rounds the one that reads best there: the smallest
+// larger-of-the-two codes among those under the integral by no more than half its stated error,
+// which leaves the other half for a grid it was not fitted on. False if no round got there; the
+// coefficients are then the last round's, to be read and not used.
+inline bool fit_all(const std::vector<Cell>& cells, Form form, Coefficients& best) {
+  constexpr double k_side = 0.5 * k_integral_error;
+  Coefficients c{};
+  c.v = 1.0;
+  Coefficients best_loss = c;
+  double best_codes = std::numeric_limits<double>::infinity();
+  bool found = false;
+  for (u32 round = 0; round < k_fit_rounds; ++round) {
+    if (!fit_loss_round(cells, form, round, c)) return false;
+    const Reading reading = read_fit(c, cells);
+    if (reading.under_e1 <= k_side && reading.lights < best_codes) {
+      best_codes = reading.lights;
+      best_loss = c;
+      found = true;
+    }
+  }
+  if (found) c = best_loss;
+  best = c;
+  double best_sky = std::numeric_limits<double>::infinity();
+  bool found_bias = false;
+  for (u32 round = 0; round < k_fit_rounds; ++round) {
+    if (!fit_bias_round(cells, form, round, c)) return false;
+    const Reading reading = read_fit(c, cells);
+    if (reading.under_b <= k_side && reading.sky < best_sky) {
+      best_sky = reading.sky;
+      best = c;
+      found_bias = true;
+    }
+  }
+  if (!found_bias) best = c;
+  return fit_average(best) && found && found_bias;
+}
+
+}  // namespace engine::energy_fit
