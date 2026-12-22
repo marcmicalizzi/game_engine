@@ -879,9 +879,12 @@ TEST_CASE("water gusts: a wind that turns moves no paw by more than its own trav
   CHECK(led > frames / 2);  // the wind moved, and the lead with it
 }
 
-// **A wind that holds still writes nothing**, and the drift is then the clock's: one copy when a
-// body meets the live wind, one where the clock wraps, and a clock taken back finds the words it
-// had. The load's own wind has none at all before a wrap. The same frames give the same bytes.
+// **A wind that holds still writes nothing but at the clock's wrap**, and the drift is then the
+// clock's: one copy when a body meets the live wind; one where the clock wraps, in which the rates
+// stand and each drift takes in the cells of the period that has passed, so a point carried with
+// the wind reads the same field on both sides (within the turning case's bound); and a clock taken
+// back finds the words it had. The load's own wind has none at all before a wrap. The same frames
+// give the same bytes.
 TEST_CASE("water gusts: a steady wind leads the paws by the clock alone") {
   const Vec2 axis{0.8f, 0.6f};
   const gfx::WindLive steady = live_wind(1.5, 100.0);
@@ -894,8 +897,24 @@ TEST_CASE("water gusts: a steady wind leads the paws by the clock alone") {
     water.frame(steady, world_s);
     CHECK(water.leads == 0u);
   }
+  const f64 last = water.field(2.3, -1.1, 1023.9);
   water.frame(steady, 1024.1);
   CHECK(water.leads == 1u);
+  const u32 wrapped[2] = {water.table[0].samplers_mr_normal,
+                          water.table[0].samplers_occlusion_emissive};
+  for (u32 i = 0; i < 2; ++i) {
+    const u32 rate = met[i] >> gfx::k_water_gust_lead_shift;
+    CHECK((wrapped[i] >> gfx::k_water_gust_lead_shift) == rate);
+    // The period's cells in 1/1024, modulo a repeat; unsigned, so a rate backwards wraps too.
+    const u32 cells = rate - static_cast<u32>(gfx::k_water_gust_lead_zero);
+    CHECK((wrapped[i] & gfx::k_water_gust_lead_mask) ==
+          ((met[i] + cells * 1024u) & gfx::k_water_gust_lead_mask));
+    CHECK(wrapped[i] != met[i]);
+  }
+  const Vec2 to = gfx::wind_unit(100.0);
+  const f64 on = water.field(2.3 + static_cast<f64>(to.x) * 1.5 * 0.2,
+                             -1.1 + static_cast<f64>(to.y) * 1.5 * 0.2, 1024.1);
+  CHECK(std::fabs(on - last) <= 22.0 * (1.0 / 1024.0 + 0.2 / 2048.0 + 3.2e-5));
   water.frame(steady, 1500.0);
   CHECK(water.leads == 0u);
   water.frame(steady, 500.0);
@@ -994,6 +1013,9 @@ TEST_CASE("water gusts: the follow switch reaches the material and only beside t
   u32 word = 0;
   std::memcpy(&word, &held.material.uv_offset.z, sizeof(word));
   CHECK(word == word_of(1.0, static_cast<f64>(held.water.gust_intensity)));
+  // With the gusts on and the follow off the two words are what every other material has there.
+  CHECK(held.material.samplers_mr_normal == gfx::k_same_samplers);
+  CHECK(held.material.samplers_occlusion_emissive == gfx::k_same_samplers);
 
   CHECK(led.water.gusts_follow);
   gfx::ResolveMaterial want = held.material;

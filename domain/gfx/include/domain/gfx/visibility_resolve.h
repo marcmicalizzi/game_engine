@@ -330,6 +330,8 @@ struct ResolveMaterial {
   u32 emissive_texture = k_no_texture;            // multiplies the emissive factor
   // glTF occlusionTexture.strength: occlusion = 1 + strength * (texel.r - 1).
   f32 occlusion_strength = 1.0f;
+  // The four maps' samplers; or, on a water material whose gust word has no cells, the two words of
+  // a led body's drift (W382; `set_water_gusts_led`, which refuses a material with such a map).
   u32 samplers_mr_normal = k_same_samplers;           // low half metallic-roughness, high normal
   u32 samplers_occlusion_emissive = k_same_samplers;  // low half occlusion, high emissive
   // The UV transform, read with k_material_uv_transform: u' = x u + y v + offset.x and

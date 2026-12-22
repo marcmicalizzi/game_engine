@@ -125,8 +125,9 @@ inline bool set_water_gusts(ResolveMaterial& water, u32 word) noexcept {
 // the rate a whole number of cells a clock period as the word's cells are. When the wind moves, the
 // base takes up what the new rate would have added since the clock's zero, so the drift now is the
 // one it had: nothing jumps, and under a wind that holds still the drift is a function of the clock
-// alone, forward or back, with nothing to write. The two lattices repeat every
-// `k_water_gust_lattice` cells both ways (2,048 m by 1,024 m), so a base is kept within one repeat.
+// alone, forward or back, with nothing to write but at the clock's wrap, where the words' base
+// takes in the period that has passed. The two lattices repeat every `k_water_gust_lattice` cells
+// both ways (2,048 m by 1,024 m), so a base is kept within one repeat.
 inline constexpr u32 k_water_gust_lattice = 256;
 // **The lead's words**, one an axis (along, then across): the drift at the start of the clock's
 // period now, in 1/1024 of a cell (bits 0 to 17: one repeat), and the rate with 8,192 added (18 to
