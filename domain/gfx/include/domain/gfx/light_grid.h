@@ -86,8 +86,8 @@ bool build_light_grid(std::span<const ResolveLight> lights, std::span<u32> cells
 // and, inside the box, its cell, and then the light where the cell holds it. That is a count of
 // reads and not a time. Where the light is far from the picture the grid's reader stops at the
 // header, and the grid may be the cheaper: the forest staging's one campfire, seen from its
-// standing pose, is such a frame, and it is not measured (lights-by-reach.md, "The fires,
-// measured").
+// standing pose, is such a frame, and it is not measured
+// (lights-by-reach.md, "The fires, measured").
 inline constexpr u32 k_light_grid_least_lights = 2;
 
 // **The frame's grid, built only where it culls** (R214): `build_light_grid` for a frame whose eye
