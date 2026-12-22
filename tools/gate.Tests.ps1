@@ -1268,6 +1268,20 @@ foreach ($e in 'flora', 'tools.lint', 'renderer.1@gpu;config_invariant', 'engine
     $fl.Verdict.steps.builds.'msvc-no-ecs'.ok -and $fl.Verdict.states.builds -eq 'red' -and $fl.Verdict.states.suites -eq 'not run' -and
       $fl.Verdict.states.listeners -eq 'not run' -and ($fl.Calls -match 'check-no-listeners').Count -eq 0
   } { $fl.Verdict.states | ConvertTo-Json }
+  # T400 on the split line: the third build fails once two suites have begun. msvc-minimal's first half
+  # is kept and its device half never starts, so its record is not a green suite's.
+  $lateSplit = @{
+    test = @{ 'msvc-debug' = $suiteGreen['msvc-debug']; 'msvc-minimal' = @(@{ records = @('b:passed', 'tools.lint:passed', 'renderer.1:passed') }) }
+    ctest = $split.ctest; 'build-fails' = @{ 'msvc-no-ecs' = 3 }
+  }
+  $fs = Invoke-Gate 'lineSplitFL' $lateSplit @('-Line', 'split', '-Skip', 'linux,budgets')
+  Test-That 'on the split line a last build that fails leaves a first half with no device half: that suite is not ok and the gate says so, and the failed preset''s suite never starts (T400)' {
+    $m = $fs.Verdict.suites.'msvc-minimal'
+    $fs.Code -eq 1 -and (@($fs.Verdict.red) -join ',') -eq 'build msvc-no-ecs' -and $fs.Verdict.states.suites -eq 'not run' -and
+      -not $m.ok -and $m.device_half -eq 'not run' -and $m.tests -eq 3 -and $fs.Verdict.suites.'msvc-debug'.ok -and
+      @($fs.Verdict.suites.PSObject.Properties).Count -eq 2 -and ($fs.Calls -match 'dev test').Count -eq 2 -and
+      $fs.Out -match 'SUITES msvc-minimal ran its first half only'
+  } { $fs.Out }
 
   # ---- what only green suites earn, red when it fails ---------------------------------------------
   $after = @{

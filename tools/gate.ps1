@@ -781,6 +781,13 @@ elseif ($wave1.Count) {
   # its verdict, its second looks included, is kept, since one gate reports everything.
   "SUITES not run but $(@($wave1 | ForEach-Object { $_.Preset }) -join ', '), begun before a build failed: waited for, and nothing more is started"
   Invoke-Wave $wave1 'WAVE 1'
+  # On the split line a first half may have run whose device half (all $wave2 holds here) now never
+  # does: half a suite is no green suite, whatever its half said.
+  foreach ($p in @($wave2 | ForEach-Object { $_.Preset } | Where-Object { $result.suites.Contains($_) })) {
+    $result.suites[$p].ok = $false
+    $result.suites[$p].device_half = 'not run'
+    "SUITES $p ran its first half only: its device tests were not started, so its record is not ok"
+  }
 }
 else { 'SUITES not run: a check or a build failed' }
 $suitesGreen = $checksOk -and $buildsOk -and $reachSelects -and $result.suites.Count -eq 4 -and -not @($result.suites.Values | Where-Object { -not $_.ok })
@@ -819,7 +826,8 @@ if ($suitesGreen) {
 $wavesDone = $true
 } finally {
   # Never on a gate that got here by itself: the Linux leg may still run then, and step 7 waits for it.
-  if (-not $wavesDone) { Wait-GateLeftovers -Runs @($devRuns.ToArray(); if ($legs.linux) { [pscustomobject]@{ Name = 'the linux leg'; Process = $legs.linux } }) }
+  # PowerShell prints the error that ended the script only after this block, so its first line says so.
+  if (-not $wavesDone) { Write-Host "the gate stops here, part-way $(Stamp): an error that stopped it is printed last, once what it started has ended"; Wait-GateLeftovers -Runs @($devRuns.ToArray(); if ($legs.linux) { [pscustomobject]@{ Name = 'the linux leg'; Process = $legs.linux } }) }
 }
 
 # 7. The Linux leg, the integrity read, the litter, the summary.

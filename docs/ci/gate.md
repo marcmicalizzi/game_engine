@@ -230,26 +230,36 @@ listener check, budgets' busy runs, weaker card | after wave two | the same
   they slow it by an amount nobody has measured. The verdict holds what is needed to read it: when
   each build ended (`steps.builds.<preset>.ended`) and when each suite started
   (`suites.<preset>.started`). `WAVE 1 start` is stamped with its first suite's start, so the wave's
-  span is still start to end, and now holds the later builds.
+  span is still start to end, and now holds the later builds: the line is printed below their lines
+  with an earlier time, and the steps' minutes no longer add up to the gate's.
 - **A later build that fails is red as it was** (`build <preset>`), and the console says which. The
   gate ends no process, so a suite already begun runs to its end, second looks included, and its
   record is in `suites`; no other suite starts, wave two and what only green suites earn are not run,
   and the builds left are still made, since one gate reports everything. `states.suites` reads
-  `not run`, as after any failed build: the set did not run, whatever one suite of it said. The price
+  `not run`, as after any failed build: the set did not run, whatever one suite of it said. Under
+  `-Line split` a first half whose device half will now never run is recorded as not ok
+  (`suites.<preset>.device_half` is `not run`). The price
   is that such a gate ends when `msvc-debug`'s suite does, not minutes after the build.
 - **The memory check stands before every build attempt**, a suite running or not. It refuses nothing:
   it waits up to `-MemoryWaitMinutes`, then goes on and says so. With a suite's processes resident it
   may wait where it did not before, so the verdict keeps each check (`memory_checks`: before what,
-  when it ended, how long it waited, the two figures it saw, whether it timed out).
+  when it ended, how long it waited, the two figures it saw, whether it timed out). **It cannot see
+  what a suite is about to take**: the check before `msvc-minimal`'s build comes within a second of
+  `msvc-debug`'s suite being started, so it reads the machine without it.
+- **Two tools' tests read whichever preset's tree is newest** and can now meet a build at work:
+  `tools.e10_harness` copies the newest programs under `build/*/bin`, and `tools.generate` reads the
+  newest generated `provenance.schema.json`. In `msvc-debug`'s suite of the whole gates read they began
+  35 to 62 minutes in, long after the builds; a change to the order of a suite's tests can move them.
 - **Under `-Reach` the old order stands**: all three builds, the reach counted in each, then the
   suites. An alternative that selects nothing in any of them is red before a suite starts
   ([above](#what-it-runs)), and that takes all three build trees; a follow-up's three builds took 0.7
   and 2.4 minutes in the two read, so there is little to win.
 - **A gate that stops part-way waits for what it started.** On an error of the script or Ctrl+C it
   names each suite still running, and the Linux leg, with its process id, waits for each and writes
-  no verdict (`Wait-GateLeftovers`). A gate whose own process is ended from outside can say nothing:
-  what it had started runs out by itself, as before T400, and the ids are in the console's
-  `SUITE <preset> started (<id>)` lines.
+  no verdict (`Wait-GateLeftovers`); the error itself is printed last, after the wait. A gate whose own
+  process is ended from outside can say nothing: what it had started runs out by itself, as before
+  T400, except that since T400 that can be a suite while the builds are still going. The ids are in the
+  console's `SUITE <preset> started (<id>)` lines.
 
 ## A follow-up that completes a verdict
 
