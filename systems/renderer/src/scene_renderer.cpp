@@ -246,8 +246,9 @@ u32 write_light_grid(const FrameLighting& lighting, Vector<u32>& cells, u8* reso
   // Only where it culls at the eye, the frame's origin (R214, over R87's mend and R217): a grid
   // that leaves no light out where the eye stands culls little that a pixel near it would skip, so
   // its walk costs more than the whole array's (four fires over a street: 0.04 ms of the resolve at
-  // 4K), and one over a single light has a header and a cell read to spare one light's read (a
-  // count, not timed). The whole array then, which is the same picture, and no cell is filled.
+  // 4K), and one over a single light has its header, and in its box a cell, read to spare one
+  // light's read (a count, not timed: `gfx::k_light_grid_least_lights`). The whole array then,
+  // which is the same picture, and no cell is filled.
   const std::span<const gfx::ResolveLight> lights(lighting.lights, lighting.light_count);
   if (!light_grid_on.get() ||
       !gfx::build_light_grid_at(lights, Vec3{}, std::span<u32>(cells.data(), cells.size()), grid)) {

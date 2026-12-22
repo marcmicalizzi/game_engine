@@ -226,10 +226,14 @@ flicker's peak, and the +0.04 ms pays for that grid's cells and the walk over th
 the walk's code in the module (every pixel's leading-light loop asked through `light_walk_next`).
 The flight did not record `Stats::light_grid_cells`; a frame record of the forest would.
 *(2026-12-22, R214, written and not yet built or flown: a frame of one light with a reach builds no
-grid, so of the three parts of that +0.04 ms the cells and the lookup go and the walk's code
-stays. The pair that would say how much: the staging standing at the settings above, the commit
-against the one before it, 300 frames, A B B A, the resolve's median and the frame's
-`cpu.passes`.)*
+grid. Whether that is cheaper here is not known. The standing pose is 153 m from the fire and looks
+away from it, so no pixel in view is inside the grid's box: with the grid a pixel reads its 48-byte
+header and is done, without it the pixel reads the 64-byte light and tests its distance; the
+processor's build and copy of the cells go, and the walk's code stays. The pair is
+`renderer.lights.grid` on against off in one binary, since off draws a one-light frame by the walk
+R214 gives it: the settings above with the fire lit (`--no-lights` puts it out since R239), 300
+frames, A B B A, the resolve's median and `cpu.passes`; and again from a pose past the fire's reach
+that looks at it.)*
 
 **The modules' size** (`fs_resolve`'s instructions, counted by walking each module's SPIR-V from
 `OpFunction` to `OpFunctionEnd`, as [resolve-cold-compile](resolve-cold-compile.md) counts them):

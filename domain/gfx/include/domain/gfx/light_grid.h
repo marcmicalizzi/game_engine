@@ -82,11 +82,12 @@ bool build_light_grid(std::span<const ResolveLight> lights, std::span<u32> cells
                       LightGrid& header) noexcept;
 
 // The fewest lights with a reach a frame's grid is built over (R214). A reader of the whole array
-// reads that light and tests its distance; a reader of a grid over it reads the grid's header and,
-// inside the box, its cell first, and is spared the light only where the cell is empty. That is a
-// count of reads and not a time: one light far from most of the picture is the case where a grid
-// could have been the cheaper, and it is not measured. The forest staging's one campfire behind a
-// moon was that grid (lights-by-reach.md, "The fires, measured").
+// reads that one light and tests its distance; a reader of a grid over it reads the grid's header
+// and, inside the box, its cell, and then the light where the cell holds it. That is a count of
+// reads and not a time. Where the light is far from the picture the grid's reader stops at the
+// header, and the grid may be the cheaper: the forest staging's one campfire, seen from its
+// standing pose, is such a frame, and it is not measured (lights-by-reach.md, "The fires,
+// measured").
 inline constexpr u32 k_light_grid_least_lights = 2;
 
 // **The frame's grid, built only where it culls** (R214): `build_light_grid` for a frame whose eye
@@ -102,6 +103,8 @@ inline constexpr u32 k_light_grid_least_lights = 2;
 // falloff clamps it to exactly 1 (a device's division, a few units in the last place off, cannot
 // bring it under) and its window is exactly 0: `light_sample` returns false and every reader passes
 // over the light before a term, a ray or a rank. So what is decided here is a cost, never a byte.
+// (For a reach that is not negative and a point that is a finite number, as every reader's are: the
+// falloff squares the reach, and a grid's reader passes over a point that is not a number.)
 bool build_light_grid_at(std::span<const ResolveLight> lights, Vec3 eye, std::span<u32> cells,
                          LightGrid& header) noexcept;
 

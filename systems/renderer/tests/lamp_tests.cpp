@@ -221,6 +221,21 @@ TEST_CASE("lamp: no light grid where every light reaches the eye, and one where 
     REQUIRE(gfx::build_light_grid_at(lit, Vec3{}, std::span<u32>(cells.data(), cells.size()),
                                      grid));
     CHECK(gfx::light_grid_culls_at(grid, std::span<const u32>(cells.data(), cells.size()), Vec3{}));
+    // That lamp with the stand-in's lights off, the frame's one light with a reach (R214): a grid
+    // over it culls at the eye, so one was built and kept every frame, and now none is.
+    LightingOptions lamp_only;
+    lamp_only.lights = false;
+    FrameLighting single;
+    frame_lighting(scene, 0, lamp_only, single, eye);
+    REQUIRE(add_lamp_lights(std::span<const FrameFire>(&lamp, 1), eye, single) == 1);
+    REQUIRE(single.light_count == 1);
+    const std::span<const gfx::ResolveLight> alone(single.lights, single.light_count);
+    gfx::LightGrid over_one;
+    REQUIRE(gfx::build_light_grid(alone, std::span<u32>(cells.data(), cells.size()), over_one));
+    CHECK(gfx::light_grid_culls_at(over_one, std::span<const u32>(cells.data(), cells.size()),
+                                   Vec3{}));
+    CHECK_FALSE(gfx::build_light_grid_at(alone, Vec3{}, std::span<u32>(cells.data(), cells.size()),
+                                         over_one));
   }
 }
 
@@ -628,7 +643,6 @@ void lamp_on_the_floor(ShadowMode shadows, const char* name) {
   REQUIRE_MESSAGE(dark.renderer.capture(frame, channels, b, &dark.error), dark.error);
   REQUIRE_MESSAGE(unlit.renderer.capture(frame, channels, c, &unlit.error), unlit.error);
   CHECK(lit.renderer.stats().lamp_lights == 1);
-  CHECK(lit.renderer.stats().light_grid_cells == 0);  // one light with a reach: no grid (R214)
   CHECK(dark.renderer.stats().lamp_lights == 0);
   CHECK(unlit.renderer.stats().lamp_lights == 0);
   CHECK(lit.renderer.stats().fire_lights == 0);
