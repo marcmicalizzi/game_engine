@@ -16,6 +16,6 @@ engine_module_tests(NAME mesh_ground
   SOURCES tests/mesh_ground_tests.cpp tests/size_table.cpp
   DEPS memory scene_gen)
 
-# A million triangles built, and a million heights asked at random and along a line (mesh_ground.md,
-# "What it costs").
+# A million triangles built, a million heights asked at random and along a line, and the ground that
+# is worst for a query (mesh_ground.md, "What it costs").
 engine_module_bench(NAME mesh_ground SOURCES bench/mesh_ground_bench.cpp)

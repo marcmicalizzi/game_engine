@@ -43,9 +43,23 @@
 
 **The side of an edge is exact.** Measured in thousandths of a step, a corner is 1000 times its steps and a query's point its millimetres times the steps in a metre: whole numbers both. The edge function of the two is under 2.3 x 10^18, which an i64 holds. So two triangles with a corner in common have it at one place, their shared edge's functions are each other's negatives, and no point is outside both.
 
-**An edge is one step wide.** Corners that are not shared can still mean one line: two meshes each with its own transform, a tile against its neighbour, a corner part-way along another triangle's edge. Each rounds its own way, and a point may fall between. Each corner is moved by at most half a step along each axis, so two roundings of one line whose ends differ by (dx, dz) stand at most (|dx| + |dz|) / length steps apart. A point that far outside an edge or nearer is covered, and as both triangles allow it, no seam of that kind answers "none". The same width covers a query on the outermost edge of a mesh whose float32 corner fell short of the round number a caller asks at.
+**An edge is one step wide.** Corners that are not shared can still mean one line: two meshes each with its own transform, a tile against its neighbour, a corner part-way along another triangle's edge. Each rounds its own way, and a point may fall between. Each corner is moved by at most half a step along each axis, so two roundings of one line whose ends differ by (dx, dz) stand at most (|dx| + |dz|) / length steps apart: one for a line along x or z, 1.41 for a diagonal. A point that far outside an edge or nearer is covered, and as both triangles allow it, no seam of that kind answers "none" while the premise below holds. The same width covers a query on the outermost edge of a mesh whose float32 corner fell short of the round number a caller asks at.
 
-**What it does not close.** A gap wider than that is a gap: two tiles modelled a millimetre apart have no ground between them.
+**For which meshes the seam closes.** Those whose placed corners are within half a step of the line both meant before they are rounded to steps. A mesh placed by its translation alone keeps that when its own float32 coordinates are no larger than the ground's reach, since a float32 that size is itself within half a step. One that is turned or evenly scaled adds the rounding of its float32 transform, and keeps it when its corners stand within a quarter of the reach from its own origin. Beyond that a seam can answer "none", at the very millimetre both meshes meant: a tile modelled 1 km from its own origin has coordinates 0.06 mm apart, which on a ground reaching 8 m is 128 steps. Model a tile about its own origin and place it by its translation, which is f64.
+
+**What it does not close.** A gap wider than that is a gap: two tiles modelled a millimetre apart have no ground between them, on a ground small enough for its steps to tell.
+
+**What a step costs.** A step grows with the ground's reach, and the ground's outer edge is as wide as a seam is. With the corner's own rounding, a point is answered as ground up to 1.5 steps outside an edge along x or z and 2.12 steps outside a diagonal one, at the edge's height; and a height is off by up to its slope times 0.71 step.
+
+| Reach from the middle, up to | Step | Outside a straight edge | Outside a diagonal edge |
+|---|---|---|---|
+| 1,024 m | 0.061 mm | 0.09 mm | 0.13 mm |
+| 4,096 m | 0.24 mm | 0.37 mm | 0.52 mm |
+| 8,192 m | 0.49 mm | 0.73 mm | 1.04 mm |
+| 16,384 m | 0.98 mm | 1.5 mm | 2.1 mm |
+| 131,072 m | 7.8 mm | 11.7 mm | 16.6 mm |
+
+So up to 4,096 m of reach no point a whole millimetre outside a mesh is answered as inside. Past that one can be at a diagonal edge, and past 8,192 m at any. A ground that needs the millimetre at its rim is built as several.
 
 A height is the plane through the three corners, held within the triangle's own heights, so the point a step outside a steep triangle is at its edge and not on the plane carried past it.
 
@@ -62,10 +76,14 @@ A cell's side starts at the mean of the footprints' longer sides and grows until
 - there are no more cells than `max_cells`, nor than two a triangle (four at the fewest);
 - the cells list no more than eight triangles for each there is, and one a cell.
 
-So the ground holds 36 bytes a triangle, 4 a cell and 4 a reference: at the most 36 + 8 + 40 bytes a triangle, whatever its area. The second rule is for a few triangles much larger than the rest: a kilometre's slab under a hundred thousand paving stones is listed in every cell it covers. What it costs is a longer list in each cell, and a ground of two very different scales is quicker as two grounds.
+So the ground holds 36 bytes a triangle, 4 a cell and 4 a reference: at the most 36 + 8 + 40 bytes a triangle, whatever its area. The second rule is for a few triangles much larger than the rest: a kilometre's slab under a hundred thousand paving stones is listed in every cell it covers. What either rule costs is longer lists, and on a ground of two very different scales they are very long ([below](#what-it-costs)): such a ground is quicker as two grounds.
 
 ## What it costs
 
-`engine_mesh_ground_bench` builds a million triangles (1000 by 500 quads of 0.25 m) and asks a million heights of them, at random and along the patch's diagonal. `mesh_ground.build` records the ground's bytes beside its triangles, so bytes over items is the bytes a triangle. It has not been run on a quiet machine yet, and no figure is claimed here until it has.
+**A query reads every triangle its cell lists**, and nothing but the number of triangles bounds one cell's list: the index bounds what the cells list in all. On a ground of one scale a cell is about a triangle wide and lists a few. Where the cap of two cells a triangle holds the cells large, because a few triangles stretch the ground's box far past the rest, a cell among the small ones lists about the box's area over twice the area the small ones cover, and up to 1.6 times that, as the side grows by quarters.
+
+The tests' ground of two scales is the example, counted by the code and not measured: 10,000 triangles over 100 by 50 m, and one with legs of 4 km. The cap is 20,002 cells, the side grows from 1.4 m to 31.9 m, and the small triangles fall in twelve cells. A query among them reads up to about 2,180 triangles, and about 1,400 at a random point.
+
+`engine_mesh_ground_bench` builds a million triangles (1000 by 500 quads of 0.25 m) and asks a million heights of them, at random and along the patch's diagonal; `mesh_ground.height.two_scales` asks ten thousand at random of the ground above. `mesh_ground.build` records the ground's bytes beside its triangles, so bytes over items is the bytes a triangle. It has not been run on a quiet machine yet, and no figure is claimed here until it has.
 
 Written 2026-12-22; not compiled or run.
