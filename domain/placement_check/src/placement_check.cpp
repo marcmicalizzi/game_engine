@@ -352,9 +352,11 @@ f64 middle_half(Vector<f64>& values) noexcept {
   const u32 first_kept = last / 4u;
   const u32 last_kept = last - first_kept;
   std::nth_element(values.begin(), values.begin() + first_kept, values.end());
-  // Nothing from there on is less, so the second search is of the rest.
+  // Read before the second search, which may move it: that is of the values from there on, since
+  // none of them is less.
+  const f64 least_kept = values[first_kept];
   std::nth_element(values.begin() + first_kept, values.begin() + last_kept, values.end());
-  return values[last_kept] - values[first_kept];
+  return values[last_kept] - least_kept;
 }
 
 // The world axis to sort along: the one the middle half of the solids' middles is spread along the

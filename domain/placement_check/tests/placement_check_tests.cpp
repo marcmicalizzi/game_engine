@@ -878,13 +878,26 @@ TEST_CASE("placement_check: one box far above the rest does not turn the sweep u
       const WorldPos at{0.0, 1000.0 * static_cast<f64>(n), 0.0};
       boxes.push_back(standing(70u + n, at, Vec3::one(), k_may_float));
     }
-    // Along x the column's boxes and the row's first are one place: 24 * 23 / 2 pairs.
-    CHECK(check_on(boxes, CheckGround{}).pairs_swept == 276u);
+    // Two boxes of the row moved half into the next, the second of which is sunk 0.2 m: sorted
+    // upright it is the lowest of all, so the last pair met along x is then the first, turned.
+    boxes[1].position.x = 3.5;
+    boxes[10].position.x = 21.5;
+    boxes[11].position.y = -0.2;
+    // Along x the column's boxes and the row's first are one place: 24 * 23 / 2 pairs, and the two.
+    const CheckReport level = check_on(boxes, CheckGround{});
+    CHECK(level.pairs_swept == 278u);
+    CHECK(level.pairs_tested == 2u);
+    REQUIRE(level.findings.size() == 2u);
+    CHECK(level.findings[0].id == id_of(2));
+    CHECK(level.findings[0].other == id_of(3));
+    CHECK(level.findings[1].id == id_of(11));
+    CHECK(level.findings[1].other == id_of(12));
     boxes.push_back(standing(94, WorldPos{0.0, 24000.0, 0.0}, Vec3::one(), k_may_float));
-    const CheckReport report = check_on(boxes, CheckGround{});
-    CHECK(report.findings.empty());
-    CHECK(report.pairs_swept == 2415u);
-    CHECK(report.pairs_tested == 0u);
+    const CheckReport upright = check_on(boxes, CheckGround{});
+    CHECK(upright.pairs_swept == 2415u);
+    CHECK(upright.pairs_tested == 2u);
+    // What is found does not know which axis was swept.
+    CHECK(same_bytes(level, upright));
   }
 }
 
