@@ -14,7 +14,9 @@ each stands, here and in the code:
 - **SOURCE-OWED**: no source was found. The value is a choice.
 
 **No scene names a climate, with the defaults or with numbers of its own, until each number is checked
-against its paper.**
+against its paper.** A case in `deposits_site_tests.cpp` refuses one in `content/test-scenes`, and the
+change that has checked the numbers takes it out; a scene kept outside this repository is held by this
+sentence alone.
 
 ## How strong the case is
 
@@ -54,10 +56,11 @@ yearly mean follows the whole year's sun.
 **Which way the equator is.** The site carries the latitude of the scene's sky
 (`scene_gen::Site::latitude_deg`), and its sign is all the rule reads: south over 0, north under 0. At
 exactly 0 neither way is toward the equator, and every wall is `aspect_c` over the air. A scene with
-no sky is read at 30° north, the site's default, so a southern scene has to name its sky before it
-names a climate. Within the tropics the sun passes to both sides in a year, the two faces should draw
-together, and the rule, which has one `aspect_c`, does not know it: no source read here covers them,
-and an author there sets `aspect_c` low.
+no sky, or whose sky names no latitude, is read at 30° north, the default of both, so a southern scene
+has to name its latitude before it names a climate. Within the tropics the sun passes to both sides in
+a year, the two faces should draw together, and the rule, which has one `aspect_c`, does not know it:
+it steps at the equator, where the warm face and the cold one change places at once. No source read
+here covers the tropics, and an author there sets `aspect_c` low, 0 for no aspect at all.
 
 **The same on every compiler.** No angle is formed. The cosine between the wall's bearing and the
 equator's is the north-south component of the unit vector down the slope, which the site gives, and
@@ -84,13 +87,14 @@ both faces lie square to it. `deposits_site_tests.cpp` holds the rule to this an
 **The warm end's arithmetic.** Let a wall's year be a sine of amplitude A about its mean. It spends most
 time between -8 and -3 when its coldest day just reaches -8, a mean of A - 8, and none once its coldest
 day is over -3, a mean of A - 3. For 8.1 °C those are 0.1 and 5.1; for 10.7 they are 2.7 and 7.7. The
-daily swing is left out and would move both warmer.
+daily swing is left out and would move the end further into the warm.
 
-**The cold end is open**, a question for the project's owner. The other published reading is about
--5 °C: a plain count of time spent in the window peaks at means of -10 to -5 (Sharma 2022), and with
-it the coldest summits shed almost as much as the walls below them. -3 follows the models that ask for
-water as well as cold, so high summits shed less. Neither is safe: the Eiger's wall at -0.5 °C already
-cracks only about half as well as its warmer ones (Mair 2020).
+**The cold end is open**, a question for the project's owner. No source read here names one. The other
+choice is -5 °C or colder, which leans on a plain count of time spent in the window: that peaks at means
+of -10 to -5 (Sharma 2022) and has no water in it, and with it the coldest summits shed almost as much
+as the walls below them. -3 follows the models that ask for water as well as cold, so high summits shed
+less. Neither is safe: the Eiger's wall at -0.5 °C already cracks only about half as well as its warmer
+ones (Mair 2020).
 
 **What it lays.** With the defaults, a shaded vertical wall sheds its whole supply from about 330 m
 below the height where the air's yearly mean is 0 °C to 500 m above it, and a sunny one from 500 to

@@ -1330,8 +1330,8 @@ names one until each number on that page is checked against its paper**.
 | The supply | the sample's face area times its share: what is routed to the foot, and what a rising pile buries |
 
 **Which way the equator is, the site's latitude says** ([scene_gen](scene_gen.md#the-site)): south of
-a scene whose sky's `latitude_deg` is over 0, north under 0, no way at 0. A scene with no sky is read
-at the site's 30° north. `supply_m` is then the retreat of a wall inside the band. The share is a
+a scene whose sky's `latitude_deg` is over 0, north under 0, no way at 0. A scene naming none is read
+at 30° north. `supply_m` is then the retreat of a wall inside the band. The share is a
 function of the world's point and of nothing of the plan's window; the ground is read five metres
 either side, so a boulder's face has no aspect of its own. `DepositPile::face_m2` is the weighted
 area. The shed blocks' density is not scaled.

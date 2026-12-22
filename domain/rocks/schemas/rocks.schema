@@ -655,8 +655,8 @@ struct DepositClimate @version(1) {
   /// equator stands twice this above it, one facing the pole at the air's own temperature. The
   /// site's latitude says which way the equator is.
   aspect_c: f32 = 2.5
-  // SOURCE-TO-VERIFY (G193): -3 (Draebing 2022, Mair 2020) and 2 (Mair 2020). The cold end is the
-  // weaker and is open: -5 is the other published reading (Sharma 2022).
+  // SOURCE-TO-VERIFY (G193): -3 (Draebing 2022) and 2 (Mair 2020). The cold end is the weaker and
+  // is open: -5 or colder leans on a count of time in the window with no water in it (Sharma 2022).
   /// The band, as the wall's mean annual temperature, -40..40, min at most max.
   frost_min_c: f32 = -3.0 @unit(degC)
   frost_max_c: f32 = 2.0 @unit(degC)

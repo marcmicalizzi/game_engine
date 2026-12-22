@@ -4,14 +4,18 @@
 #include <core/schema/json_reflect.h>
 #include <domain/rocks/deposits.h>
 #include <domain/scene_gen/site.h>
+#include <foundation/io/vfs.h>
 
 #include <doctest/doctest.h>
+#include <test_paths.h>
 #include <test_temp_dir.h>
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <limits>
 #include <string>
+#include <system_error>
 
 using namespace engine;
 using namespace engine::rocks;
@@ -354,6 +358,44 @@ TEST_CASE("deposits: the generator plans by the host's site, and again at anothe
   CHECK(made == 1);
   CHECK(recipes(p, &south, made) == plain);
   CHECK(made == 0);
+}
+
+TEST_CASE("deposits: no tracked scene names a climate before its numbers are checked") {
+  // DepositClimate's numbers are SOURCE-TO-VERIFY or SOURCE-OWED (deposit-climate-grounding.md).
+  // The change that has checked each one against its paper takes this case out.
+  const std::string dir =
+      test::data_path(ENGINE_SOURCE_DIR "/content/test-scenes", "content/test-scenes");
+  if (!test::path_exists(dir)) {
+    MESSAGE("content/test-scenes is not here (a bundle without it): skipped");
+    return;
+  }
+  u32 layers = 0;
+  std::error_code ec;
+  for (const auto& file : std::filesystem::recursive_directory_iterator(dir, ec)) {
+    if (file.path().extension() != ".json") continue;
+    const std::string path = file.path().generic_string();
+    CAPTURE(path);
+    std::string text;
+    REQUIRE(io::read_file(path, text) == io::Status::Ok);
+    if (text.find("\"deposits\"") == std::string::npos) continue;
+    JsonValue scene;
+    REQUIRE(parse_json(text, scene).ok);
+    const JsonValue* placements = scene.find("placements");
+    if (placements == nullptr || !placements->is_array()) continue;
+    for (const JsonValue& entry : placements->as_array()) {
+      const JsonValue* generator = entry.find("generator");
+      if (generator == nullptr || !generator->is_string() || generator->as_string() != "deposits")
+        continue;
+      const JsonValue* params = entry.find("params");
+      REQUIRE(params != nullptr);
+      const JsonValue* named = params->find("climate");
+      CHECK((named == nullptr || named->is_null()));
+      ++layers;
+    }
+  }
+  CHECK(ec.value() == 0);
+  // The scene `rockfall-deposits` lays one, so a walk that finds none has read nothing.
+  CHECK(layers > 0);
 }
 
 TEST_CASE("deposits: a layer written before the climate reads as one without it") {
