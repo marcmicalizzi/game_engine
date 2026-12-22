@@ -186,22 +186,63 @@ f64 TiledArea::baked_out_m3s(u32 tile, u32 side) const noexcept {
 }
 
 // The tiles' weights are what the baked answer runs in across each one's cells, a tile it runs out
-// of or carries nothing over weighing nothing, so the weights add up to `whole` and the tiles'
-// parts to the declared discharge, whatever the baked momenta add up to. Where the baked answer
-// runs nothing in across any tile (still or dry along the edge) it says nothing of the split, and
-// each tile weighs its cells, as the solver shares an edge with no wet cell.
-TiledArea::FluxPart TiledArea::flux_part(u32 tile, u32 side) const noexcept {
-  FluxPart part;
-  for (u32 i = 0; i < tile_count(); ++i) {
-    const f64 inward = -baked_out_m3s(i, side);  // 0 for a tile with no cell on the edge
-    if (!(inward > 0.0)) continue;
-    part.whole += inward;
-    if (i == tile) part.own = inward;
+// of or carries nothing over weighing nothing, so the tiles' parts add up to the declared
+// discharge, whatever the baked momenta add up to (W380). Where the baked answer runs nothing in
+// across any tile (still or dry along the edge) it says nothing of the split, and each tile weighs
+// its cells, as the solver shares an edge with no wet cell. Awake tiles divide their parts' sum by
+// their live conveyance (W379), so it is that sum an awake tile is handed; with every tile awake
+// the two sums are the same additions, the part is 1 and the discharge the declared one to the bit.
+f64 TiledArea::awake_flux_part(u32 tile, u32 side) const noexcept {
+  f64 live = 0.0;
+  f64 whole = 0.0;
+  for (const bool by_cells : {false, true}) {
+    for (u32 i = 0; i < tile_count(); ++i) {
+      if (!on_edge(i, side)) continue;
+      const f64 weight =
+          by_cells ? static_cast<f64>(side_length(rect(i), side)) : -baked_out_m3s(i, side);
+      if (!(weight > 0.0)) continue;
+      whole += weight;
+      if (i == tile || tiles_[i].awake) live += weight;
+    }
+    if (whole > 0.0) break;
   }
-  if (part.whole > 0.0) return part;
-  part.own = static_cast<f64>(side_length(rect(tile), side));
-  part.whole = static_cast<f64>(side == k_edge_west || side == k_edge_east ? ny_ : nx_);
-  return part;
+  return live / whole;
+}
+
+// One sum over the awake tiles' own flux cells, tile by tile and cell by cell from the side's low
+// end: a single grid's order, and the solver's own expression, so with every tile awake it is that
+// grid's sum to the bit. A lone awake tile is the whole edge, whose sum the solver takes itself.
+water_state::EdgeWhole TiledArea::awake_conveyance(u32 side) const noexcept {
+  water_state::EdgeWhole whole;
+  const f64 dry = water_state::Config{}.dry_depth_m;
+  u32 sharers = 0;
+  for (u32 i = 0; i < tile_count(); ++i)
+    sharers += tiles_[i].awake && on_edge(i, side) ? 1u : 0u;
+  if (sharers < 2) return whole;
+  for (u32 i = 0; i < tile_count(); ++i) {
+    const Tile& t = tiles_[i];
+    if (!t.awake || !on_edge(i, side)) continue;
+    const TileRect r = rect(i);
+    for (u32 k = 0; k < side_length(r, side); ++k) {
+      u32 x = 0;
+      u32 y = 0;
+      side_cell(r, side, k, x, y);
+      const f64 h = t.h[(y - r.y0) * r.nx + (x - r.x0)];
+      whole.conveyance += water_state::flux_conveyance(h, desc_.manning, dry);
+      ++whole.cells;
+    }
+  }
+  return whole;
+}
+
+// A tile that wakes or retires changes what the area's flux edge asks of every awake tile on it,
+// its neighbour or not (W379): their grids are made again.
+void TiledArea::flux_sharers_changed(u32 tile) noexcept {
+  for (u32 side = 0; side < 4; ++side) {
+    if (side_kind(desc_.edges, side) != water_state::Edge::flux || !on_edge(tile, side)) continue;
+    for (u32 i = 0; i < tile_count(); ++i)
+      if (on_edge(i, side)) tiles_[i].dirty = true;
+  }
 }
 
 void TiledArea::need(u32 tile, u64 tick) {
@@ -378,6 +419,7 @@ void TiledArea::wake(u32 tile, TileWake reason) {
     const i32 nb = neighbour(tile, s);
     if (nb >= 0) tiles_[static_cast<u32>(nb)].dirty = true;
   }
+  flux_sharers_changed(tile);
   ++account_.wakes;
   ++account_.wakes_by[static_cast<u32>(reason)];
 }
@@ -409,6 +451,7 @@ void TiledArea::retire(u32 tile, bool settled) {
     const i32 nb = neighbour(tile, s);
     if (nb >= 0) tiles_[static_cast<u32>(nb)].dirty = true;
   }
+  flux_sharers_changed(tile);
 }
 
 // One kind a side, over the tile's own cells of it; make_grid puts a wall at a halo's end cells
@@ -455,13 +498,13 @@ TileEdges TiledArea::tile_edges(u32 tile) const {
       out.area_edge[side] = true;
       kind = side_kind(desc_.edges, side);
       if (kind == water_state::Edge::flux) {
-        // The tile's part of the discharge the area declares, by what the baked answer runs in
-        // across its own cells against the whole edge (W380): never the baked momenta themselves,
-        // whose sum need not be the declared discharge. A tile that is the whole edge has part 1,
-        // the declared value to the bit.
-        const FluxPart part = flux_part(tile, side);
-        if (part.own > 0.0)
-          out.discharge_m3s[side] = desc_.edge_discharge_m3s[side] * (part.own / part.whole);
+        // What the edge's awake tiles bring in together: the discharge the area declares (W380:
+        // never the baked momenta themselves, whose sum need not be it) less the sleeping tiles'
+        // parts. The step gives this tile its own cells' share of it (W379). Where the sleeping
+        // tiles keep it all there is nothing to share.
+        const f64 part = awake_flux_part(tile, side);
+        if (part > 0.0)
+          out.discharge_m3s[side] = desc_.edge_discharge_m3s[side] * part;
         else
           kind = water_state::Edge::outflow;
       } else if (kind == water_state::Edge::stage) {
@@ -592,6 +635,11 @@ f64 TiledArea::substep(f64 max_dt) {
   const f64 cell = static_cast<f64>(desc_.grid.cell_m);
   const f64 stable = speed > 0.0 ? c.cfl * cell / speed : std::numeric_limits<f64>::infinity();
   f64 dt = stable < max_dt ? stable : max_dt;
+  // The area's flux edges are shared over every awake tile's cells of them by the conveyance the
+  // sub-step starts from (W379), which a retry below does not change.
+  water_state::EdgeWhole whole[4];
+  for (u32 e = 0; e < 4; ++e)
+    if (side_kind(desc_.edges, e) == water_state::Edge::flux) whole[e] = awake_conveyance(e);
   // Every awake tile takes the same length. A tile whose baked edges' ghosts are faster than the
   // cells takes a shorter one; the sub-step is then taken again by every tile at that length, from
   // the pages, which nothing has written yet.
@@ -613,6 +661,7 @@ f64 TiledArea::substep(f64 max_dt) {
       for (u32 e = 0; e < 4; ++e) {
         in.edge_discharge_m3_per_s[e] = t.edges.discharge_m3s[e];
         in.edge_level_m[e] = t.edges.level_datum_m[e];
+        if (t.edges.area_edge[e]) in.edge_whole[e] = whole[e];
       }
       const f64 taken = t.grid->step(in, dt);
       if (!(taken > 0.0)) return 0.0;

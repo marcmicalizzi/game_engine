@@ -216,6 +216,13 @@ bool edge_kinds(const Config& config, std::span<Edge> out) noexcept {
   return fit;
 }
 
+f64 flux_conveyance(f64 depth_m, f64 manning, f64 dry_depth_m) noexcept {
+  if (!(depth_m >= dry_depth_m)) return 0.0;
+  const f64 cb = cube_root(depth_m);
+  const f64 n = manning > 0.0 ? manning : 1.0;
+  return depth_m * cb * cb / n;
+}
+
 Solver::Solver(const Config& config) : config_(config) {
   ENGINE_ASSERT(config_.carried <= k_max_carried, "water_state: too many carried quantities");
   ENGINE_ASSERT(config_.push_cap_cells >= 0.0, "water_state: the push's cap is negative or NaN");
@@ -350,6 +357,11 @@ bool Solver::inputs_fit(const Inputs& in) const noexcept {
       const f64 q = in.edge_discharge_m3_per_s[e];
       if (!(q >= 0.0) || !std::isfinite(q)) return false;
     }
+    const EdgeWhole& whole = in.edge_whole[e];
+    if (flux_cells_[e] != 0 && whole.cells != 0 &&
+        (!run_q.empty() || whole.cells < flux_cells_[e] || !(whole.conveyance >= 0.0) ||
+         !std::isfinite(whole.conveyance)))
+      return false;
     if (edge_stage_[e] && run_level.empty() && !std::isfinite(in.edge_level_m[e])) return false;
   }
   return true;
@@ -449,7 +461,8 @@ void Solver::ghost_edges(const Inputs& in, f64& a, f64& b) noexcept {
     // A flux edge shares its discharge by each wet cell's conveyance h^(5/3) / n (Manning's law per
     // strip of the section), summed along the edge in its order; with no wet cell, evenly. On a
     // side split by cells, over its flux cells alone; with a value a run (W316), each flux run's
-    // discharge over that run's flux cells, its sum taken in the same order over the run alone.
+    // discharge over that run's flux cells, its sum taken in the same order over the run alone. On
+    // an edge wider than the grid (W379) the sum is the caller's, over the whole edge.
     const std::span<const f64> run_q = in.edge_run_discharge_m3_per_s[e];
     const std::span<const f64> run_level = in.edge_run_level_m[e];
     const u32* run_of = edge_run_.data() + base;
@@ -461,13 +474,7 @@ void Solver::ghost_edges(const Inputs& in, f64& a, f64& b) noexcept {
       for (u32 k = 0; k < count; ++k) {
         if (kinds[k] != Edge::flux) continue;
         const u32 i = cell_of(k);
-        const f64 h = h_[i];
-        f64 conveyance = 0.0;
-        if (h >= dry) {
-          const f64 cb = cube_root(h);
-          const f64 n = manning != nullptr && manning[i] > 0.0 ? manning[i] : 1.0;
-          conveyance = h * cb * cb / n;
-        }
+        const f64 conveyance = flux_conveyance(h_[i], manning != nullptr ? manning[i] : 0.0, dry);
         ghost_h_[base + k] = conveyance;  // kept here until the shares are known
         if (run_q.empty())
           conveyance_sum += conveyance;
@@ -497,6 +504,9 @@ void Solver::ghost_edges(const Inputs& in, f64& a, f64& b) noexcept {
           discharge = run_q[r];
           sum = run_conveyance_[first_run + r];
           sharers = run_flux_cells_[first_run + r];
+        } else if (in.edge_whole[e].cells != 0) {
+          sum = in.edge_whole[e].conveyance;
+          sharers = in.edge_whole[e].cells;
         }
         const f64 share = sum > 0.0 ? discharge * ghost_h_[base + k] / sum
                                     : discharge / static_cast<f64>(sharers);

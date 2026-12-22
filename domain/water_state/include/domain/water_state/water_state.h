@@ -154,6 +154,23 @@ struct Config {
 /// the card share.
 bool edge_kinds(const Config& config, std::span<Edge> out) noexcept;
 
+/// A flux cell's weight in the sharing of its edge's discharge: its conveyance h^(5/3) / n,
+/// Manning's law for a strip of the section, n 1 where `manning` is not above 0, and 0 below the
+/// dry depth (Config::dry_depth_m). The one expression the step's own sum and a caller's sum over
+/// an edge wider than one grid (EdgeWhole) both take, so the two agree to the bit.
+/// SOURCE-OWED (W379): it supposes one friction slope across the whole section; how far measured
+/// sections keep to that is not read yet.
+f64 flux_conveyance(f64 depth_m, f64 manning, f64 dry_depth_m) noexcept;
+
+/// The whole of a flux edge that runs on past one grid (W379; docs/subsystems/water_state.md, "An
+/// edge wider than its grid"): the conveyance summed over all its flux cells, this grid's among
+/// them, from the state the step starts from, and how many cells those are. `cells` 0: the grid's
+/// side is the whole edge.
+struct EdgeWhole {
+  f64 conveyance = 0.0;
+  u32 cells = 0;
+};
+
 /// The inputs of one step, read and never kept: a step may find any of them changed.
 /// Every non-empty span has nx * ny values in the state's index order.
 struct Inputs {
@@ -190,6 +207,13 @@ struct Inputs {
   /// given the same value.
   std::array<std::span<const f64>, k_edge_count> edge_run_discharge_m3_per_s{};
   std::array<std::span<const f64>, k_edge_count> edge_run_level_m{};
+  /// Per edge, the whole flux edge its flux cells are a part of (W379). With `cells` not 0 the
+  /// edge's one discharge above is the whole edge's, and each cell here takes its conveyance's part
+  /// of it over `conveyance`, or 1 / `cells` of it where that is 0 (no cell of the edge is wet).
+  /// Read for a side with a flux cell alone; it does not fit with fewer cells than the side's own
+  /// flux cells, a conveyance that is negative or not finite, or values a run for the same side.
+  /// The caller's sum is trusted to hold this grid's cells. The card's step has no such input.
+  std::array<EdgeWhole, k_edge_count> edge_whole{};
   /// A fall's landing water (W255; docs/subsystems/water_state.md, "The foot's momentum"): water
   /// added per area a second, m/s, not negative, beside `source_m_per_s` and after it, a term of
   /// its own as on the card (water_step.slang), so a sink under a fall takes from the pool and not
