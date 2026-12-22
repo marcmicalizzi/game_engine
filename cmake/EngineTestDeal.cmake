@@ -195,3 +195,26 @@ function(engine_deal_gpu_chains chains items out)
     set(${out}_load_${_k} "${_deal_load_${_k}}" PARENT_SCOPE)
   endforeach()
 endfunction()
+
+#   engine_write_gpu_chain_script(<file> <entries>)
+# Writes the script that gives the GPU chains' locks to the tests when `ctest` starts, unless the run
+# was given no driver (roadmap T394; docs/ci/what-to-run.md, "Two GPU chains"). <entries> is a list
+# of `<test>=<lock>[,<lock>...]`: every RESOURCE_LOCK the test holds in a run with a driver, its
+# chain's and any other (the desktop's `e2e_apps`), so the line says the same thing whether CTest
+# adds a second RESOURCE_LOCK to a test's first or replaces it. ENGINE_TEST_NO_DRIVER is
+# tools/lib/NoDriver.psm1's; anything but `1` is a run that may open a device and holds the chains.
+# CTest reads the file, so it uses only what a CTest script has: `if` and `set_tests_properties`.
+function(engine_write_gpu_chain_script file entries)
+  set(_text "# Written by the configure (engine_write_gpu_chain_script, cmake/EngineTestDeal.cmake).\n")
+  string(APPEND _text "if(NOT \"\$ENV{ENGINE_TEST_NO_DRIVER}\" STREQUAL \"1\")\n")
+  foreach(_entry IN LISTS entries)
+    if(NOT _entry MATCHES "^([^=]+)=([^=]+)$")
+      message(FATAL_ERROR "engine_write_gpu_chain_script: '${_entry}' is not `<test>=<lock>[,<lock>...]`")
+    endif()
+    set(_name "${CMAKE_MATCH_1}")
+    string(REPLACE "," ";" _locks "${CMAKE_MATCH_2}")
+    string(APPEND _text "  set_tests_properties([=[${_name}]=] PROPERTIES RESOURCE_LOCK \"${_locks}\")\n")
+  endforeach()
+  string(APPEND _text "endif()\n")
+  file(WRITE "${file}" "${_text}")
+endfunction()

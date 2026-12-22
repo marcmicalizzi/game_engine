@@ -1172,13 +1172,14 @@ same 712 names in the parts before and after, and `ctest -N` the same 158 tests.
 ### The no-driver form
 
 **`tools/dev.ps1 test -NoDriver`** (T177) is how a change that needs no GPU is tested: `test
--Affected -Base <base> -NoDriver`, in any configuration. It sets four variables for the whole run
+-Affected -Base <base> -NoDriver`, in any configuration. It sets five variables for the whole run
 and puts them back when the run ends, failed or not (`tools/lib/NoDriver.psm1`, the one function
 the `-SkipInvariantGpu` pass below uses too; `tools.no_driver` tests it): `VK_DRIVER_FILES` and
 `VK_ICD_FILENAMES` at a file in the build directory that does not exist and `VK_ADD_DRIVER_FILES`
 removed, so the Vulkan loader finds no driver and every GPU case skips as on a hosted runner with
-no GPU; and `ENGINE_GPU_LOCK_ON_DEVICE=0`, so nothing in the run asks for the machine-wide GPU lock
-([gpu_lock](../subsystems/gpu_lock.md)). It prints one line saying so, and refuses any command but
+no GPU; `ENGINE_GPU_LOCK_ON_DEVICE=0`, so nothing in the run asks for the machine-wide GPU lock
+([gpu_lock](../subsystems/gpu_lock.md)); and `ENGINE_TEST_NO_DRIVER=1`, by which CTest leaves the
+two GPU chains out (T394, below). It prints one line saying so, and refuses any command but
 `test`. It cannot tell from a `-Filter` whether the tests named are wanted for their GPU cases (a
 test labelled `gpu` holds CPU cases too), so it does not refuse one: what it runs with a filter is
 those tests' CPU cases.
@@ -1192,12 +1193,19 @@ its turn in the GPU's line before it finds there is no device. On the evening of
 that set the three and not the switch had `engine_view`'s parts each wait out their half-hour
 budget, in a line 12 to 21 deep, and skip with 75: about two hours of a run spent learning there
 was no GPU. The switch at `0` alone would be wrong the other way, since a run that forgot the three
-would open devices with no lock. So the four go together, from one switch. Measured on
+would open devices with no lock. So they go together, from one switch. Measured on
 2026-11-18 in `msvc-debug` with the machine's lock held by others and 10 to 12 waiting:
 `engine_view.1` with the three alone skipped after 1,805 s (its `engine-view` seventh of ten in
 the line), and with `-NoDriver` passed in 25 s; the whole `test -Affected -NoDriver -Jobs 3` on
 this branch, which reached everything, passed 171 of 171 in 2,311 s, and no process in it waited
 for the machine's lock.
+
+**No chain either** (T394, 2026-12-22). Until then the tests labelled `gpu` still took turns, two at
+a time, at a card none of them could open: on 2026-12-21 twelve tests of 940 s took 782 s at four
+jobs, and that night's no-driver runs, replayed without the chains, come to 8,909 s of wall against
+11,643 (a prediction). Now `-Jobs <n>` runs `n` of them at once, and only the window's lock and the
+wall-clock tests still order anything. How, and what it asks of the memory:
+[no chain without a driver](parts-and-the-line.md#no-chain-without-a-driver-t394).
 
 ### The off-configurations' GPU cases
 
@@ -1207,7 +1215,7 @@ app test; what they no longer need to run is the GPU cases of a library that is 
 every configuration, which the all-on suite runs. **`tools/dev.ps1 test -SkipInvariantGpu`**, which
 the gate passes to the two Windows off-configurations: in a tree whose `modules.json` says `minimal`
 or names a disabled capability, the tests labelled `config_invariant` run first with no Vulkan driver
-to find (the four variables of [the no-driver form](#the-no-driver-form), for that pass alone), so their CPU cases run and their GPU cases skip exactly as on a hosted runner
+to find (the five variables of [the no-driver form](#the-no-driver-form), for that pass alone), so their CPU cases run and their GPU cases skip exactly as on a hosted runner
 with no GPU, and then everything else runs as usual. In an all-on tree the switch changes nothing,
 and an author's run without it is what it was. The containers have no GPU at all, so there the two
 Linux off-configurations already skip every GPU case.
@@ -1377,7 +1385,10 @@ each to the chain with the least so far, the unmeasured after them round the cha
   would hold a chain idle behind the other.
 
 The configure prints the deal, `GPU chains: 2 over 34 gpu-labelled tests (gpu_device.1 17 tests
-2247 s, gpu_device.2 17 tests 2245 s by cmake/test-costs.txt; 0 unmeasured)` on d6534963.
+2247 s, gpu_device.2 17 tests 2245 s by cmake/test-costs.txt; 0 unmeasured)` on d6534963. The locks
+are in `build/<preset>/gpu-chains.cmake`, which CTest reads when it starts, and not in the tests'
+own properties: a run with a driver holds both chains, and [a run without one](#the-no-driver-form)
+holds neither (T394).
 
 **The desktop's lock is the desktop's alone.** Until T89 every end-to-end test held `e2e_apps`,
 "windows, GPU devices and input devices, one of each". The GPU device is the machine-wide lock's

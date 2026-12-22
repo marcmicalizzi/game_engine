@@ -2,12 +2,16 @@
 # -NoDriver`, and the off-configurations' pass under -SkipInvariantGpu; docs/ci/what-to-run.md,
 # "The no-driver form"). Tested by tools/no-driver.Tests.ps1.
 #
-# Four variables, always together. The loader's three point its driver search at a file that does
+# Five variables, always together. The loader's three point its driver search at a file that does
 # not exist and add none, so every GPU case skips as on a hosted runner with no GPU. The fourth is
 # the engine's own switch at 0 (docs/subsystems/gpu_lock.md): the test main sets it to 1 only when
 # it is empty, and a process that has it at 1 still asks for the machine-wide lock before a Vulkan
 # window appears, driver or none, so a run that hides the driver by hand and leaves the switch
 # alone stands in the GPU's line for every windowed test, half an hour a test (batch 68, T177).
+# The fifth, ENGINE_TEST_NO_DRIVER, is for CTest: the script it includes when it starts gives the
+# `gpu` tests their chain's lock unless this is 1, so they do not take turns at a card none of them
+# can open (roadmap T394; engine_write_gpu_chain_script, cmake/EngineTestDeal.cmake). It hides
+# nothing by itself, which is why nothing but this function should set it.
 
 # A process variable set, or removed when the value is null. Not [Environment]::SetEnvironmentVariable
 # with $null: PowerShell hands a .NET string parameter "" for $null, which leaves the variable
@@ -17,7 +21,7 @@ function Set-ProcessVariable([string]$Name, $Value) {
   else { [Environment]::SetEnvironmentVariable($Name, [string]$Value) }
 }
 
-# The four, as name and value; a null value removes the variable.
+# The five, as name and value; a null value removes the variable.
 function Get-NoDriverEnvironment([string]$BuildDir) {
   $none = Join-Path $BuildDir 'no-vulkan-driver.json'
   [ordered]@{
@@ -25,10 +29,11 @@ function Get-NoDriverEnvironment([string]$BuildDir) {
     VK_ICD_FILENAMES          = $none
     VK_ADD_DRIVER_FILES       = $null
     ENGINE_GPU_LOCK_ON_DEVICE = '0'
+    ENGINE_TEST_NO_DRIVER     = '1'
   }
 }
 
-# Sets the four in this process, where every process it starts from now on inherits them, and
+# Sets the five in this process, where every process it starts from now on inherits them, and
 # returns what they were, for Exit-NoDriver. With -When:$false it sets nothing and returns $null, so
 # a caller passes its switch straight through and calls Exit-NoDriver in a finally either way.
 function Enter-NoDriver([string]$BuildDir, [bool]$When = $true) {
