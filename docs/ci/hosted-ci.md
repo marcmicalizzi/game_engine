@@ -84,3 +84,17 @@ what GCC 13 and Clang 18 build, and the next hosted run accepts or rejects it.
   what narrowing `1e300` gave: the seat's three numbers are the same for every input (a NaN and an
   infinite height included, by the same comparison), and the skirt's depth still reads the f64
   with its stand-in, so no built byte moves. Unverified on MSVC.
+- **2026-12-22, C4756 again** (`msvc-release` only), named at `domain/flora/src/root_stem.cpp`
+  inside `fit_root_stem`, and by the same reading, with the same caution: the trunk's least and
+  greatest u start from the largest f64 and its negative, and the seam's samples narrow them to
+  f32. The faces are never empty there and every u is finite, so neither stand-in outlives the
+  loop, but a compiler that cannot rule the empty path out folds the narrowing of the largest f64.
+  They start from the infinities instead, which narrow to themselves; nothing a run can reach
+  changes. Unverified on MSVC.
+
+Not mended, because no compiler named them and reading cannot tell which of them one would: the
+same stand-in, an f64 of `1e300` or the largest f64 under a minimum, is written in some fifty more
+places (the wind field's boxes, the channels' profile, the village, the caves' passage, the
+impostors, the renderer's wind places and water). Which of them compiled on that run the
+annotations do not say; a C4756 named at a function's first line on a later one is this shape
+first.
