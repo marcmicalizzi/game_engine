@@ -318,6 +318,42 @@ TEST_CASE("walk: a session header's walk block reads back, and another walk vers
   CHECK(error.find("crouch") != std::string::npos);
 }
 
+// **A log that may hold its walker is refused by a reader that does not know how** (W200; walk.h,
+// `k_walk_version_held`): such a reader takes `k_walk_version` alone and would step on the ticks the
+// recording held. Red when a held block is written under the version every reader takes, or an
+// unheld one under any other, and when a block is read whose version and `hold_s` disagree.
+TEST_CASE("walk: a held walk's log is written under a version of its own") {
+  // W200_VERSION_OWED: walk.h's `k_walk_version_held` is 0 until its number is dealt.
+  CHECK_MESSAGE(view::k_walk_version_held > view::k_walk_version, "W200_VERSION_OWED");
+  view::SessionHeader held = walk_header();
+  held.walk.hold_s = 0.5f;
+  held.has_holds = true;
+  const JsonValue unheld_json = view::session_to_json(walk_header());
+  const JsonValue held_json = view::session_to_json(held);
+  u64 version = 0;
+  REQUIRE(unheld_json.find("walk")->find("version")->get_u64(version));
+  CHECK(version == view::k_walk_version);
+  REQUIRE(held_json.find("walk")->find("version")->get_u64(version));
+  CHECK(version == view::k_walk_version_held);
+  CHECK(version != view::k_walk_version);
+  view::SessionHeader back;
+  std::string error;
+  REQUIRE_MESSAGE(view::session_from_json(held_json, back, &error), error);
+  CHECK(back.walk.hold_s == 0.5f);
+  CHECK(back.has_holds);
+  const auto refused_under = [&](const JsonValue& json, u32 as) {
+    JsonValue changed = json;
+    JsonValue walk = *changed.find("walk");
+    walk.set("version", static_cast<u64>(as));
+    changed.set("walk", std::move(walk));
+    error.clear();
+    return !view::session_from_json(changed, back, &error) &&
+           error.find("walk integration version") != std::string::npos;
+  };
+  CHECK(refused_under(held_json, view::k_walk_version));
+  CHECK(refused_under(unheld_json, view::k_walk_version_held));
+}
+
 // **The crouch layer's pose** (crouch_pose.h; apps.md "The crouch layer"): on a body of its own in
 // centimetres — hips at 95, knees at 50 a little ahead, ankles at 8, the trunk's pivot at 105, the
 // eye at 165 and 8 ahead — a full crouch's 0.55 m: the turns put each ankle back where it stood

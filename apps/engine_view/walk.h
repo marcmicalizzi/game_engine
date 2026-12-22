@@ -71,6 +71,14 @@ namespace engine::view {
 // terrain, on a scene with no terrain that has water (version 3 did not ask there), and wherever
 // the chest's look a quarter metre ahead met a submerged mesh; so version 3 is refused too.
 inline constexpr u32 k_walk_version = 4;
+// **A walk that may hold is another version** (W200; scene_collision.md, "The walker held, not the
+// frame"): a reader that does not know `hold_s` and `holds` passes over both, steps on the ticks
+// the recording held, and ends somewhere else without saying so. So a block with a `hold_s` above 0
+// is written under this number, which every reader of `k_walk_version` alone refuses, and a block
+// without one stays the bytes it always was. Never equal to a `k_walk_version`, past or to come.
+// **0 until its number is dealt** ("W200_VERSION_OWED" in walk_tests.cpp fails until then); 0 is
+// refused by every reader already out.
+inline constexpr u32 k_walk_version_held = 0;
 
 // The walker's numbers: the session header's `walk` block, read from the `view.walk.*` and
 // `walk.collision.*` tunables when a live session starts, so a replay walks with the recording's.
@@ -107,10 +115,15 @@ struct WalkParams {
   // **The walker held, not the frame** (W200; scene_collision.md, "The walker held, not the
   // frame"): the most seconds in a row the walker is kept where it stands while a tile its
   // collision ring wants is still being built on a worker (`FlySession`), before the tick builds or
-  // waits for it as it always did; 0 never holds. The block's `hold_s`, written only when above 0.
+  // waits for it as it always did; 0 never holds. The block's `hold_s`, written only when above 0,
+  // and then under `k_walk_version_held`.
   f32 hold_s = 0.0f;
 };
 WalkParams walk_params_from_tunables();
+// The version a walk with these numbers is written under, and the only one it is read under.
+constexpr u32 walk_version(const WalkParams& params) noexcept {
+  return params.hold_s > 0.0f ? k_walk_version_held : k_walk_version;
+}
 JsonValue walk_params_to_json(const WalkParams& params);
 // False with the reason for a block this engine-view cannot walk with: another walk version, a
 // missing or mistyped field.

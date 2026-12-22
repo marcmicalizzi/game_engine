@@ -322,7 +322,7 @@ WalkParams walk_params_from_tunables() {
 
 JsonValue walk_params_to_json(const WalkParams& p) {
   JsonValue out = JsonValue::object();
-  out.set("version", static_cast<u64>(k_walk_version));
+  out.set("version", static_cast<u64>(walk_version(p)));
   out.set("height", JsonValue(p.height));
   out.set("radius", JsonValue(p.radius));
   out.set("eye_height", JsonValue(p.eye_height));
@@ -361,15 +361,21 @@ bool walk_params_from_json(const JsonValue& value, WalkParams& out, std::string*
   if (!value.is_object()) return fail("not an object");
   u32 version = 0;
   if (!read_u32(value, "version", version)) return fail("no version");
-  // One version: a walk from before the floor under the water is refused (walk.h, `k_walk_version`
-  // 4), and one from before the doors with it.
-  if (version != k_walk_version) {
+  WalkParams p;
+  // **The hold's bound** (W200), before the version it decides: absent, 0, no tick was held.
+  if (value.find("hold_s") != nullptr &&
+      (!read_f32(value, "hold_s", p.hold_s) || !(p.hold_s >= 0.0f) || !(p.hold_s <= 3600.0f))) {
+    return fail("the hold_s field is not a number of seconds");
+  }
+  // One version, or its held twin for a block with a hold: a walk from before the floor under the
+  // water is refused (walk.h, `k_walk_version` 4), and one from before the doors with it.
+  if (version != walk_version(p)) {
     return fail("recorded with walk integration version " + std::to_string(version) +
-                ", and this engine-view walks version " + std::to_string(k_walk_version) +
+                ", and this engine-view walks version " + std::to_string(walk_version(p)) +
+                (p.hold_s > 0.0f ? " with a hold_s" : " without a hold_s") +
                 "; a walk from another version would go somewhere else without saying so, so the "
                 "log is refused rather than misread");
   }
-  WalkParams p;
   const JsonValue* c = value.find("collision");
   if (!read_f32(value, "height", p.height) || !read_f32(value, "radius", p.radius) ||
       !read_f32(value, "eye_height", p.eye_height) || !read_f32(value, "speed", p.speed) ||
@@ -398,11 +404,6 @@ bool walk_params_from_json(const JsonValue& value, WalkParams& out, std::string*
   if (value.find("landing_s") != nullptr && (!read_f32(value, "landing_s", p.landing_s) ||
                                              !(p.landing_s >= 0.0f) || !(p.landing_s <= 3600.0f))) {
     return fail("the landing_s field is not a number of seconds");
-  }
-  // **The hold's bound** (W200): absent, 0, no tick was held.
-  if (value.find("hold_s") != nullptr &&
-      (!read_f32(value, "hold_s", p.hold_s) || !(p.hold_s >= 0.0f) || !(p.hold_s <= 3600.0f))) {
-    return fail("the hold_s field is not a number of seconds");
   }
   out = p;
   return true;
@@ -1837,7 +1838,7 @@ JsonValue Walker::summary_json() const {
   JsonValue out = JsonValue::object();
   out.set("collision", w.collision);
   out.set("why", w.why);
-  out.set("version", static_cast<u64>(k_walk_version));
+  out.set("version", static_cast<u64>(walk_version(w.params)));
   out.set("params", walk_params_to_json(w.params));
   out.set("ticks", w.stats.ticks);
   out.set("distance_m", w.stats.distance_m);
