@@ -1380,8 +1380,6 @@ bool Device::create(const DeviceOptions& options, std::string* error) {
   // and the record's file, from the one environment read this costs a run that keeps none.
   if (impl->features.opacity_micromap) impl->pipelines->key_bits |= detail::k_key_micromaps;
   if (h.pipeline_statistics) impl->pipelines->key_bits |= detail::k_key_statistics;
-  if (impl->features.acceleration_structure)
-    impl->pipelines->key_bits |= detail::k_key_acceleration_structures;
   impl->pipelines->slow_record = gpu_lock::log_beside(gpu_lock::hold_log_path(), "pipelines");
   h.pipelines = impl->pipelines.get();
 
@@ -1635,6 +1633,11 @@ namespace engine::gfx {
 
 ShaderModuleHandle create_shader_module(const Device& device, const unsigned char* spirv,
                                         usize bytes, std::string* error) {
+  return detail::make_shader_module(device, spirv, bytes, hash_bytes(spirv, bytes), error);
+}
+
+ShaderModuleHandle detail::make_shader_module(const Device& device, const unsigned char* spirv,
+                                              usize bytes, u64 spirv_hash, std::string* error) {
   if (bytes == 0 || (bytes % 4) != 0 || (reinterpret_cast<std::uintptr_t>(spirv) % 4) != 0) {
     if (error != nullptr) *error = "SPIR-V must be a non-empty, 4-byte-aligned multiple of 4 bytes";
     return {};
@@ -1654,6 +1657,8 @@ ShaderModuleHandle create_shader_module(const Device& device, const unsigned cha
     }
     info.codeSize = usize{salted.size()} * 4u;
     info.pCode = salted.data();
+    // The salted bytes are a function of these two, so their hashes together are the module's.
+    spirv_hash = hash_bytes(recorder->shader_salt.data(), recorder->shader_salt.size(), spirv_hash);
   }
   VkShaderModule module = VK_NULL_HANDLE;
   const VkResult r = vkCreateShaderModule(device.handles().device, &info, nullptr, &module);
@@ -1662,12 +1667,10 @@ ShaderModuleHandle create_shader_module(const Device& device, const unsigned cha
     return {};
   }
   // Known by its size, and by its name once the library names it, for the pipelines' timings.
-  // The bytes' hash is taken here, once a module, for its pipelines' keys (T417): the driver keeps
-  // no copy to hash later, and a salted module's are the salted ones, as every cache sees them.
-  if (detail::PipelineRecorder* recorder = device.handles().pipelines; recorder != nullptr) {
-    detail::register_module(*recorder, vk::wrap(module), info.codeSize,
-                            hash_bytes(info.pCode, info.codeSize));
-  }
+  // The bytes' hash is kept beside them for its pipelines' keys (T417), taken once a module: a
+  // creation reads no SPIR-V.
+  if (detail::PipelineRecorder* recorder = device.handles().pipelines; recorder != nullptr)
+    detail::register_module(*recorder, vk::wrap(module), info.codeSize, spirv_hash);
   return vk::wrap(module);
 }
 
@@ -1840,7 +1843,8 @@ bool create_compute_pipeline(const Device& device, ShaderModuleHandle module, co
   request.layout = out.layout;
   request.entries[0] = entry;
   request.specialization = specialization;
-  request.set_layouts = layout_info.setLayoutCount;
+  if (h.pipelines != nullptr)
+    request.layout_hash = detail::set_layouts_hash(*h.pipelines, set_layouts);
   request.push_constant_bytes = push_constant_bytes;
   request.compute_out = &out;
   return create_or_record(device, request, error);

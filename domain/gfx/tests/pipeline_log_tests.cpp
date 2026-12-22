@@ -1,6 +1,7 @@
 // What a run's logs say of its compiles (pipeline_batch.h; gfx.md, "Which compile it was"; roadmap
-// T417), on a device: the `key` of the line "pipeline created", and the record of slow creations
-// beside the GPU lock's hold log. The key's own rules are pipeline_key_tests.cpp's, with no device.
+// T417), on a device: the `key` of the line "pipeline created", the bindless table's part of it,
+// and the record of slow creations beside the GPU lock's hold log. The key's own rules are
+// pipeline_key_tests.cpp's, with no device.
 #include "../src/pipeline_recorder.h"
 #include "raster_path.h"
 
@@ -9,6 +10,7 @@
 #include <core/log/log.h>
 #include <core/time/time.h>
 #include <domain/gfx/backend/vulkan/vulkan.h>
+#include <domain/gfx/bindless.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/pipeline.h>
 #include <domain/gfx/pipeline_batch.h>
@@ -97,6 +99,23 @@ struct CaptureLog {
   }
 };
 
+// The category of the line "pipeline created" at a level that leaves the line out, and put back.
+class QuietPipelines {
+ public:
+  QuietPipelines() : category_(log::find_category("gfx.pipelines")) {
+    REQUIRE(category_ != nullptr);
+    previous_ = category_->min_level();
+    category_->set_min_level(log::Level::Warn);
+  }
+  ~QuietPipelines() { category_->set_min_level(previous_); }
+  QuietPipelines(const QuietPipelines&) = delete;
+  QuietPipelines& operator=(const QuietPipelines&) = delete;
+
+ private:
+  log::Category* category_;
+  log::Level previous_ = log::Level::Trace;
+};
+
 Vector<std::string> lines_of(const std::string& path) {
   Vector<std::string> out;
   std::ifstream in(path, std::ios::binary);
@@ -118,10 +137,10 @@ std::string text_of(const JsonValue& object, const char* name) {
 TEST_CASE("pipeline created: a key a compile, and a slow one recorded beside the hold log") {
   const test::TempDir tmp("gfx_pipeline_log");
   REQUIRE(tmp.ok());
-  // This process's hold is taken first, so that it is logged where the run asked and not in this
-  // case's scratch: a hold keeps the environment its first device found.
-  gpu_lock::DeviceHold hold;
-  (void)hold.acquire();
+  // A device before the variable is changed, so that this process's hold is logged where the run
+  // asked and not in this case's scratch: a hold keeps the environment its first device found.
+  gfx::Device first;
+  if (!gfx_test::open_device(first)) return;  // says so, and fails under a forced profile
   const std::string holds = tmp.file("suite-holds.jsonl");
   const test::ScopedEnv named(gpu_lock::k_env_log, holds);
   // A run may keep one cache for its suites (T269); this case's creations are compiles.
@@ -129,7 +148,7 @@ TEST_CASE("pipeline created: a key a compile, and a slow one recorded beside the
   const std::string record = gpu_lock::log_beside(holds, "pipelines");
 
   gfx::Device device;
-  if (!gfx_test::open_device(device)) return;  // says so, and fails under a forced profile
+  REQUIRE(gfx_test::open_device(device));
   const FillPipelines fill(device);
   const CaptureLog log_lines;
 
@@ -185,12 +204,12 @@ TEST_CASE("pipeline created: a key a compile, and a slow one recorded beside the
   CHECK(start_ms <= after_ms + 2);
 }
 
-TEST_CASE("pipeline created: nothing is recorded in a run that logs no holds") {
-  gpu_lock::DeviceHold hold;  // as above
-  (void)hold.acquire();
+TEST_CASE("pipeline created: a run that logs no holds records nothing; a key unheard is none") {
+  gfx::Device first;  // as above
+  if (!gfx_test::open_device(first)) return;
   const test::ScopedEnv unset(gpu_lock::k_env_log, "");
   gfx::Device device;
-  if (!gfx_test::open_device(device)) return;  // says so, and fails under a forced profile
+  REQUIRE(gfx_test::open_device(device));
   REQUIRE(device.handles().pipelines != nullptr);
   CHECK(device.handles().pipelines->slow_record.empty());
   const FillPipelines fill(device);
@@ -198,4 +217,56 @@ TEST_CASE("pipeline created: nothing is recorded in a run that logs no holds") {
   gfx::set_slow_pipeline_seconds(device, 0.0);
   fill.make(1);
   CHECK(log_lines.keys().size() == 1);  // the log's line is the same either way
+  {
+    const QuietPipelines quiet;  // the line filtered out: no key is computed
+    fill.make(1);
+  }
+  Vector<gfx::PipelineCreation> made;
+  gfx::pipeline_creations(device, made);
+  REQUIRE(made.size() == 2);
+  CHECK(made[0].key != 0);
+  CHECK(made[1].key == 0);
+}
+
+// engine-view's loading frame draws the overlay with a small table while the renderer draws the
+// same overlay, in the same state, with the full one: two compiles, told apart by the layout alone.
+TEST_CASE("pipeline created: what a bindless table is made of is in its pipelines' keys") {
+  gfx::Device device;
+  if (!gfx_test::open_device(device)) return;  // says so, and fails under a forced profile
+  REQUIRE(device.handles().pipelines != nullptr);
+  gfx::detail::PipelineRecorder& recorder = *device.handles().pipelines;
+  std::string error;
+  gfx::BindlessConfig small_config;
+  small_config.sampled_images = 64;
+  small_config.storage_images = 4;
+  small_config.samplers = 4;
+  small_config.acceleration_structures = 0;
+  gfx::BindlessSet full;
+  gfx::BindlessSet same;
+  gfx::BindlessSet small_set;
+  REQUIRE_MESSAGE(full.create(device, gfx::BindlessConfig{}, &error), error);
+  REQUIRE_MESSAGE(same.create(device, gfx::BindlessConfig{}, &error), error);
+  REQUIRE_MESSAGE(small_set.create(device, small_config, &error), error);
+
+  const auto drawn = [&recorder](const gfx::BindlessSet& set) {
+    gfx::detail::PipelineRequest r;
+    r.kind = gfx::PipelineKind::Graphics;
+    r.graphics.layout = set.pipeline_layout();
+    gfx::detail::describe_request(recorder, r);
+    return r.key;
+  };
+  const auto computed = [&recorder](const gfx::BindlessSet& set) {
+    const gfx::DescriptorSetLayoutHandle layouts[] = {set.layout()};
+    return gfx::detail::set_layouts_hash(recorder, layouts);
+  };
+  CHECK(drawn(full) == drawn(same));
+  CHECK(drawn(full) != drawn(small_set));
+  CHECK(computed(full) == computed(same));
+  CHECK(computed(full) != computed(small_set));
+
+  // A table that is gone is forgotten, before the driver can hand its handles out again.
+  CHECK(recorder.layouts.size() == 3);
+  small_set.destroy();
+  CHECK(recorder.layouts.size() == 2);
+  CHECK(drawn(full) == drawn(same));
 }

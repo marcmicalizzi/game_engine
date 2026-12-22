@@ -26,7 +26,7 @@ PipelineRequest compute_request() {
   r.layout = gfx::PipelineLayoutHandle(u64{0x20});
   r.entries[0] = "main";
   r.specialization.set(3, 1).set(7, 0);
-  r.set_layouts = 1;
+  r.layout_hash = 0x4444;
   r.push_constant_bytes = 16;
   r.shader = "resolve";
   r.entry = "main";
@@ -135,14 +135,13 @@ TEST_CASE("pipeline key: the module's bytes, the entry, the layout and the devic
   changed.entries[0] = "main2";
   keys.push_back(key_of(changed));
   changed = compute_request();
-  changed.set_layouts = 2;
+  changed.layout_hash = 0x4445;
   keys.push_back(key_of(changed));
   changed = compute_request();
   changed.push_constant_bytes = 20;
   keys.push_back(key_of(changed));
   keys.push_back(pipeline_request_key(base, k_spirv, gfx::detail::k_key_micromaps));
   keys.push_back(pipeline_request_key(base, k_spirv, gfx::detail::k_key_statistics));
-  keys.push_back(pipeline_request_key(base, k_spirv, gfx::detail::k_key_acceleration_structures));
   check_distinct(keys);
 
   // A compute request has one stage: the other two words are nobody's.
@@ -169,6 +168,7 @@ TEST_CASE("pipeline key: every field of a graphics and a mesh description counts
   add_graphics([](PipelineRequest& r) { r.graphics.depth_compare = gfx::CompareOp::Less; });
   add_graphics([](PipelineRequest& r) { r.graphics.blend = gfx::BlendMode::Alpha; });
   add_graphics([](PipelineRequest& r) { r.graphics.specialization.set(7, 1); });
+  add_graphics([](PipelineRequest& r) { r.layout_hash = 0x4445; });
 
   const auto add_mesh = [&keys](auto&& change) {
     PipelineRequest r = mesh_request();
@@ -187,6 +187,7 @@ TEST_CASE("pipeline key: every field of a graphics and a mesh description counts
   add_mesh([](PipelineRequest& r) { r.mesh.depth_test = true; });
   add_mesh([](PipelineRequest& r) { r.mesh.depth_write = true; });
   add_mesh([](PipelineRequest& r) { r.mesh.depth_compare = gfx::CompareOp::Less; });
+  add_mesh([](PipelineRequest& r) { r.layout_hash = 0x4445; });
   check_distinct(keys);
 
   // A depth-only pipeline has no fragment stage, whatever entry its description still names.

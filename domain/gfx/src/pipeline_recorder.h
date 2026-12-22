@@ -13,6 +13,7 @@
 
 #include <atomic>
 #include <mutex>
+#include <span>
 #include <string>
 #include <thread>
 
@@ -34,10 +35,12 @@ struct PipelineRequest {
   std::string shader;                      // the modules' names, for the report
   std::string entry;                       // the entry points, for the report
   u64 spirv_bytes = 0;
-  // compute: what its layout was made of, for the key (the layout's handle says nothing of it)
-  u32 set_layouts = 0;
-  u32 push_constant_bytes = 0;
-  u64 key = 0;  // `pipeline_request_key`, set by `describe_request` (T417)
+  // T417, for the key, since a layout's handle says nothing of it. `layout_hash`: what the layout
+  // is made of; compute: `set_layouts_hash`, set by the asker; graphics and mesh: the bindless
+  // table's (`BindlessLayout`), found by `describe_request`.
+  u64 layout_hash = 0;
+  u32 push_constant_bytes = 0;  // compute: beside the sets (a table's own are in its hash)
+  u64 key = 0;                  // `pipeline_request_key`, set by `describe_request` if wanted
   VkResult result = VK_SUCCESS;
   VkPipeline pipeline = VK_NULL_HANDLE;
   i64 begin_ns = 0;
@@ -59,26 +62,35 @@ struct PipelineRequest {
 struct ModuleName {
   u64 module = 0;  // the handle's bits
   u64 spirv_bytes = 0;
-  u64 spirv_hash = 0;  // `hash_bytes` over what the driver was given, salted if it was (T417)
+  u64 spirv_hash = 0;  // of the bytes, with the salt's when there is one (`make_shader_module`)
   std::string name;
 };
 
+// A bindless table's layouts and what they are made of (T417; bindless.cpp, `BindlessSet::create`):
+// one hash over the granted capacities and the push-constant bytes, all that differs from one table
+// to another. No other set layout and no other graphics layout is made outside the tests, and one
+// process does hold two tables at once (engine-view's loading frame has a small one).
+struct BindlessLayout {
+  u64 set_layout = 0;       // the handles' bits
+  u64 pipeline_layout = 0;  // the same, of the table's own pipeline layout
+  u64 hash = 0;
+};
+
 // What every pipeline of a device is made with whatever its request says, a bit each, in the key:
-// the micromap constant every stage carries (device.cpp, `micromap_key`), the statistics flag
-// (R205), and the acceleration structures' binding in the bindless table's layout.
+// the micromap constant every stage carries (device.cpp, `micromap_key`) and the statistics flag
+// (R205).
 inline constexpr u32 k_key_micromaps = 1u << 0;
 inline constexpr u32 k_key_statistics = 1u << 1;
-inline constexpr u32 k_key_acceleration_structures = 1u << 2;
 
 // **Which compile a request asks the driver for** (T417; gfx.md, "Which compile it was"): one hash
 // over each present stage's SPIR-V (`spirv`, in the order of `PipelineRequest::entries`) and entry
-// point, the specialization constants as they are handed over, and every field of the description
-// that enters the create info, with `device_bits` (above). A pure function, so that a case holds it
-// with no device, and the same in every process: no handle, address or report's name is in it. The
-// state device.cpp fixes for every pipeline (triangle lists, one sample, counter-clockwise fronts,
-// a dynamic viewport and scissor) is not, being one value; **a description that gains a field, or a
-// fixed state that becomes one, joins it here**. A graphics or mesh pipeline's layout is a handle
-// whose making the device does not see (the bindless table's), so only `device_bits` speaks for it.
+// point, the specialization constants as they are handed over, what the layout is made of, and
+// every field of the description that enters the create info, with `device_bits` (above). A pure
+// function, so that a case holds it with no device, and the same in every process: no handle,
+// address or report's name is in it. The state device.cpp fixes for every pipeline (triangle lists,
+// one sample, counter-clockwise fronts, a dynamic viewport and scissor) is not, being one value;
+// **a description that gains a field, or a fixed state that becomes one, joins it here**. It
+// combines hashes taken before: no SPIR-V is read.
 u64 pipeline_request_key(const PipelineRequest& request, const u64 (&spirv)[3],
                          u32 device_bits) noexcept;
 
@@ -86,6 +98,7 @@ struct PipelineRecorder {
   // Guards everything below: a pipeline may be created on any thread, a batch is one thread's.
   std::mutex mutex;
   Vector<ModuleName> modules;
+  Vector<BindlessLayout> layouts;  // T417: the live tables', one or two
   Vector<PipelineCreation> creations;
   Vector<PipelineBatchRecord> batches;
   // The open batch: the thread that opened it, how deep it is nested there, what it holds.
@@ -110,9 +123,17 @@ struct PipelineRecorder {
 void register_module(PipelineRecorder& recorder, ShaderModuleHandle module, u64 spirv_bytes,
                      u64 spirv_hash);
 void forget_module(PipelineRecorder& recorder, ShaderModuleHandle module);
-// Fills the request's `shader`, `entry`, `spirv_bytes` and `key` from its modules, entry points and
-// state, and its `after_first_frame`, `reloaded`, `queued` and `cache_only` from the device's mark
-// and the calling thread's scopes.
+// T417: a bindless table made, and one about to be destroyed (before its handles can be reused).
+void register_layout(PipelineRecorder& recorder, const BindlessLayout& layout);
+void forget_layout(PipelineRecorder& recorder, DescriptorSetLayoutHandle set_layout);
+// A compute request's `layout_hash`: how many sets, and what each is made of; a set layout that is
+// no table's (a test's own) counts and says nothing more. 0 when no key is wanted.
+u64 set_layouts_hash(PipelineRecorder& recorder,
+                     std::span<const DescriptorSetLayoutHandle> set_layouts);
+// Fills the request's `shader`, `entry` and `spirv_bytes` from its modules and entry points, and
+// its `after_first_frame`, `reloaded`, `queued` and `cache_only` from the device's mark and the
+// calling thread's scopes. Its `key` too, when the creation's log line or the record of slow
+// creations would carry it; 0 otherwise.
 void describe_request(PipelineRecorder& recorder, PipelineRequest& request);
 // Whether the calling thread holds `recorder`'s open batch, and if so records the request.
 bool record_if_batched(PipelineRecorder& recorder, PipelineRequest& request);
@@ -121,6 +142,11 @@ bool record_if_batched(PipelineRecorder& recorder, PipelineRequest& request);
 void record_creation(PipelineRecorder& recorder, const PipelineRequest& made, bool batched);
 // R402: adds a queued request's outcome to the calling thread's open `PipelineJobScope`, if any.
 void tally_job_creation(const PipelineRequest& made);
+
+// device.cpp: `create_shader_module` for a caller that holds `hash_bytes` of the bytes already (the
+// shader library keeps it, `Shader::hash`), so that they are hashed once a module (T417).
+ShaderModuleHandle make_shader_module(const Device& device, const unsigned char* spirv, usize bytes,
+                                      u64 spirv_hash, std::string* error);
 
 // device.cpp: the `vkCreate*Pipelines` call behind each kind, made from a request's copies, and
 // the result into the caller's out-parameter (on failure: the error as the unbatched call gives

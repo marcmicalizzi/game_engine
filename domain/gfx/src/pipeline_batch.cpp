@@ -98,6 +98,22 @@ u64 spirv_hash_of(const detail::PipelineRecorder& recorder, ShaderModuleHandle m
   return 0;
 }
 
+// What a bindless table's pipeline layout is made of; 0 for a layout that is no table's.
+u64 pipeline_layout_hash_of(const detail::PipelineRecorder& recorder,
+                            PipelineLayoutHandle layout) noexcept {
+  for (const detail::BindlessLayout& l : recorder.layouts) {
+    if (l.pipeline_layout == layout.bits()) return l.hash;
+  }
+  return 0;
+}
+
+// Whether anything would say a creation's key: its log line at the level in force, or the record of
+// slow creations. Asked as the pipeline is asked for, so a line let through only after a batch was
+// recorded and before its end says 0.
+bool key_wanted(const detail::PipelineRecorder& recorder) noexcept {
+  return log_pipelines.enabled(log::Level::Info) || !recorder.slow_record.empty();
+}
+
 // `PipelineReloadScope`s open on this thread (R377): a reload is the act of its own thread.
 thread_local u32 t_reload_depth = 0;
 
@@ -150,11 +166,11 @@ u64 pipeline_request_key(const PipelineRequest& request, const u64 (&spirv)[3],
                          u32 device_bits) noexcept {
   u64 key = hash_combine(k_hash_seed, static_cast<u64>(request.kind));
   key = hash_combine(key, device_bits);
+  key = hash_combine(key, request.layout_hash);
   switch (request.kind) {
     case PipelineKind::Compute:
       key = key_stage(key, true, spirv[0], request.entries[0]);
       key = key_constants(key, request.specialization);
-      key = hash_combine(key, request.set_layouts);
       key = hash_combine(key, request.push_constant_bytes);
       break;
     case PipelineKind::Graphics:
@@ -222,6 +238,36 @@ void forget_module(PipelineRecorder& recorder, ShaderModuleHandle module) {
   }
 }
 
+void register_layout(PipelineRecorder& recorder, const BindlessLayout& layout) {
+  const std::lock_guard<std::mutex> lock(recorder.mutex);
+  recorder.layouts.push_back(layout);
+}
+
+void forget_layout(PipelineRecorder& recorder, DescriptorSetLayoutHandle set_layout) {
+  const std::lock_guard<std::mutex> lock(recorder.mutex);
+  for (u32 i = 0; i < recorder.layouts.size(); ++i) {
+    if (recorder.layouts[i].set_layout != set_layout.bits()) continue;
+    recorder.layouts[i] = recorder.layouts[recorder.layouts.size() - 1];
+    recorder.layouts.pop_back();
+    return;
+  }
+}
+
+u64 set_layouts_hash(PipelineRecorder& recorder,
+                     std::span<const DescriptorSetLayoutHandle> set_layouts) {
+  if (!key_wanted(recorder)) return 0;
+  const std::lock_guard<std::mutex> lock(recorder.mutex);
+  u64 hash = hash_combine(k_hash_seed, set_layouts.size());
+  for (const DescriptorSetLayoutHandle set_layout : set_layouts) {
+    u64 made_of = 0;
+    for (const BindlessLayout& l : recorder.layouts) {
+      if (l.set_layout == set_layout.bits()) made_of = l.hash;
+    }
+    hash = hash_combine(hash, made_of);
+  }
+  return hash;
+}
+
 void describe_request(PipelineRecorder& recorder, PipelineRequest& request) {
   const std::lock_guard<std::mutex> lock(recorder.mutex);
   ShaderModuleHandle seen;
@@ -234,31 +280,41 @@ void describe_request(PipelineRecorder& recorder, PipelineRequest& request) {
   request.queued = t_job_tally != nullptr;
   request.cache_only = request.queued && t_job_cache_only;
   request.after_first_frame = recorder.first_frame && !request.reloaded && !request.queued;
-  u64 spirv[3] = {};  // T417: each stage's, in the order of `entries`
   switch (request.kind) {
     case PipelineKind::Compute:
-      spirv[0] = spirv_hash_of(recorder, request.module);
       add_module(recorder, request.module, seen, request.shader, request.spirv_bytes);
       append_entry(request.entry, request.entries[0], true);
       break;
     case PipelineKind::Graphics:
-      spirv[0] = spirv_hash_of(recorder, request.graphics.vertex);
-      spirv[1] = spirv_hash_of(recorder, request.graphics.fragment);
       add_module(recorder, request.graphics.vertex, seen, request.shader, request.spirv_bytes);
       add_module(recorder, request.graphics.fragment, seen, request.shader, request.spirv_bytes);
       append_entry(request.entry, request.entries[0], true);
       append_entry(request.entry, request.entries[1], request.graphics.fragment.valid());
       break;
     case PipelineKind::Mesh:
-      spirv[0] = spirv_hash_of(recorder, request.mesh.task);
-      spirv[1] = spirv_hash_of(recorder, request.mesh.mesh);
-      spirv[2] = spirv_hash_of(recorder, request.mesh.fragment);
       add_module(recorder, request.mesh.task, seen, request.shader, request.spirv_bytes);
       add_module(recorder, request.mesh.mesh, seen, request.shader, request.spirv_bytes);
       add_module(recorder, request.mesh.fragment, seen, request.shader, request.spirv_bytes);
       append_entry(request.entry, request.entries[0], request.mesh.task.valid());
       append_entry(request.entry, request.entries[1], true);
       append_entry(request.entry, request.entries[2], request.mesh.fragment.valid());
+      break;
+  }
+  request.key = 0;
+  if (!key_wanted(recorder)) return;
+  u64 spirv[3] = {};  // T417: each stage's, in the order of `entries`
+  switch (request.kind) {
+    case PipelineKind::Compute: spirv[0] = spirv_hash_of(recorder, request.module); break;
+    case PipelineKind::Graphics:
+      spirv[0] = spirv_hash_of(recorder, request.graphics.vertex);
+      spirv[1] = spirv_hash_of(recorder, request.graphics.fragment);
+      request.layout_hash = pipeline_layout_hash_of(recorder, request.graphics.layout);
+      break;
+    case PipelineKind::Mesh:
+      spirv[0] = spirv_hash_of(recorder, request.mesh.task);
+      spirv[1] = spirv_hash_of(recorder, request.mesh.mesh);
+      spirv[2] = spirv_hash_of(recorder, request.mesh.fragment);
+      request.layout_hash = pipeline_layout_hash_of(recorder, request.mesh.layout);
       break;
   }
   request.key = pipeline_request_key(request, spirv, recorder.key_bits);

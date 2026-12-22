@@ -76,9 +76,10 @@ struct PipelineCreation {
   // thread, which ADR-0087 allows in play — and so never `after_first_frame`.
   bool queued = false;
   // T417 (gfx.md, "Which compile it was"): one hash over what the driver was asked to compile, each
-  // stage's SPIR-V and entry point, the specialization constants and the state, so two creations
-  // with one key, in any two processes, are the same compile asked for twice. A report's identity,
-  // which decides nothing: no cache is looked up by it.
+  // stage's SPIR-V and entry point, the specialization constants, the layout and the state, so two
+  // creations with one key, in any two processes, are the same compile asked for twice. A report's
+  // identity, which decides nothing: no cache is looked up by it. 0, uncomputed, when neither the
+  // log's line at the level in force nor the record below would say it.
   u64 key = 0;
 };
 

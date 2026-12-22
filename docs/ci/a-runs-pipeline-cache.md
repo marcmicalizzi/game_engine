@@ -337,8 +337,8 @@ log of a process a test starts.
 
 Two things say it now ([gfx](../subsystems/gfx.md#pipelines-created-in-parallel)):
 
-- **The `key`** of every `pipeline created` line: one hash of the module's bytes, the constants and the
-  state, the same in every process and every run.
+- **The `key`** of every `pipeline created` line: one hash of the module's bytes, the constants, the
+  layout and the state, the same in every process and every run.
 - **The record**: every creation of a second or more by any process of a suite, engine-view under a
   test included, is a line of `<...>-holds-pipelines.jsonl`, beside the suite's hold log
   (`<...>-holds.jsonl`) in the gate's logs and kept with it. `pid` and `exe` find the hold it was made
@@ -349,7 +349,7 @@ name:
 
 | the pair in an earlier record or log, on this driver | what the line is |
 |---|---|
-| nowhere | a first compile for that executable: a changed module, a new constant or state, or a new case |
+| nowhere | a first compile for that executable: a changed module, a new constant, layout or state, or a new case |
 | there | a lost one: the driver had compiled it and no longer holds it |
 | the key there under another `exe` | a first compile for this one, which a cache shared by content would have answered |
 

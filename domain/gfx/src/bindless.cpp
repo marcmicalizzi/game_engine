@@ -1,4 +1,7 @@
+#include "pipeline_recorder.h"
+
 #include <core/base/assert.h>
+#include <core/hash/hash.h>
 #include <core/log/log.h>
 #include <domain/gfx/backend/vulkan/vulkan.h>
 #include <domain/gfx/bindless.h>
@@ -16,6 +19,17 @@ void set_error(std::string* error, const char* what, VkResult result) {
   error->assign(what);
   error->append(": ");
   error->append(result_name(result));
+}
+
+// All that tells one table's layouts from another's, for its pipelines' keys (T417): the bindings,
+// their types, stages and flags are `create`'s own, the same every time. **A field of the layouts
+// that comes to vary joins it here.**
+u64 layout_hash(const BindlessConfig& granted) noexcept {
+  u64 hash = hash_combine(k_hash_seed, granted.sampled_images);
+  hash = hash_combine(hash, granted.storage_images);
+  hash = hash_combine(hash, granted.samplers);
+  hash = hash_combine(hash, granted.acceleration_structures);
+  return hash_combine(hash, granted.push_constant_bytes);
 }
 
 }  // namespace
@@ -144,6 +158,10 @@ bool BindlessSet::create(const Device& device, const BindlessConfig& config, std
     return false;
   }
   pipeline_layout_ = vk::wrap(pipeline_layout);
+  if (h.pipelines != nullptr) {
+    detail::register_layout(*h.pipelines,
+                            {layout_.bits(), pipeline_layout_.bits(), layout_hash(capacity_)});
+  }
 
   pools_[0].capacity = capacity_.sampled_images;
   pools_[1].capacity = capacity_.storage_images;
@@ -161,6 +179,7 @@ bool BindlessSet::create(const Device& device, const BindlessConfig& config, std
 void BindlessSet::destroy() noexcept {
   if (device_ == nullptr) return;
   const Handles& h = device_->handles();
+  if (h.pipelines != nullptr) detail::forget_layout(*h.pipelines, layout_);
   if (pipeline_layout_) vkDestroyPipelineLayout(h.device, vk::native(pipeline_layout_), nullptr);
   if (pool_) vkDestroyDescriptorPool(h.device, vk::native(pool_), nullptr);  // frees the set
   if (layout_) vkDestroyDescriptorSetLayout(h.device, vk::native(layout_), nullptr);
