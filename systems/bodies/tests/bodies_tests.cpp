@@ -1135,6 +1135,51 @@ TEST_CASE("bodies: a prop that says it rests falls when its support is deleted, 
   }
 }
 
+// An edited thing leaves a note of its place for whatever rests on it, and the next tick wakes the
+// sleepers round it. This fails where a thing answers its own note: the crate comes awake at its
+// first promotion, or is woken in the tick after it, falls and is written. It would pass by
+// accident with no tick after the edit, with the crate moved clear of its old place (past twice
+// its reach, about 1.8 m), or with nowhere to fall, which is why it hangs 10 cm over the ground.
+TEST_CASE("bodies: a resting prop edited before it ever had a body is still asleep at its first") {
+  for (const bool moved : {false, true}) {
+    for (const bool tick_between : {false, true}) {
+      CAPTURE(moved);
+      CAPTURE(tick_between);
+      doc::Document d = empty_document();
+      create(d, 1, ground());
+      create(d, 2, resting_crate({0.0, 0.6, 0.0}));
+      create(d, 3, crate({5.0, 0.6, 0.0}));
+      RigOptions options;
+      options.tier = 2;
+      Rig rig(options);
+      rig.write_back_to(d);
+      rig.driver.materialize(d);
+      rig.change_tier(1, 2, 0);
+      rig.change_tier(3, 2, 0);
+      rig.step(10);
+      REQUIRE(rig.body(2).is_null());
+
+      if (moved) {
+        set(d, 2, "position", numbers({0.1, 0.6, 0.0}));
+      } else {
+        set(d, 2, "friction", JsonValue(0.7));
+      }
+      const WorldPos placed{moved ? 0.1 : 0.0, 0.6, 0.0};
+      rig.driver.materialize(d);
+      if (tick_between) rig.step(1);
+      rig.change_tier(2, 2, 0);
+      REQUIRE_FALSE(rig.body(2).is_null());
+      CHECK_FALSE(rig.phys.body_active(rig.body(2)));
+      rig.step(k_settle_ticks);
+      CHECK_FALSE(rig.phys.body_active(rig.body(2)));
+      CHECK(rig.position(2) == placed);
+      CHECK(rig.system.stats().woken == 0);
+      CHECK_FALSE(rig.sink.wrote(rid(2)));
+      CHECK(rig.sink.wrote(rid(3)));  // the other fell, so a write would have been heard
+    }
+  }
+}
+
 TEST_CASE("bodies: what a record says of rest is for its first body, where the record put it") {
   doc::Document d = empty_document();
   create(d, 1, crate({0.0, 50.0, 0.0}));

@@ -564,10 +564,12 @@ void BodySystem::release_shape(const Body& body) {
 // wakes this system's own sleepers round it. It is for what happens to a thing, its record deleted
 // or edited, and never for a change of tier or a tile let go; a body that is away, or was never
 // near enough to be made, is deleted or moved all the same, and its load is still lying where it
-// was. A refused one held nothing up.
+// was. A refused one held nothing up. It is for the others: what an edit does to the thing itself
+// is `follow`'s to say, so no thing answers its own.
 void BodySystem::disturb(const Slot& slot) {
   if (is_refused(slot.absence)) return;
   Disturbance disturbance;
+  disturbance.by = slot.id;
   disturbance.position = slot.seen.position;
   disturbance.reach = reach_of(slot.params);
   disturbed_.push_back(disturbance);
@@ -583,6 +585,7 @@ void BodySystem::wake_disturbed() {
     if (slot.awake || slot.params.motion != BodyMotion::Dynamic) continue;
     const f64 own = static_cast<f64>(reach_of(slot.params)) + k_wake_margin_m;
     for (const Disturbance& disturbance : disturbed_) {
+      if (disturbance.by == slot.id) continue;
       const f64 reach = own + static_cast<f64>(disturbance.reach);
       if (length_squared(slot.seen.position - disturbance.position) > reach * reach) continue;
       slot.awake = true;

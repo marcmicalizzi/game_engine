@@ -173,8 +173,10 @@ class BodySystem {
     physics::ShapeId shape;
     u32 users = 0;
   };
-  // Where a body went from or was moved to, and how far round it a sleeper is woken.
+  // Where a thing went from or was moved to, and how far round it a sleeper other than itself is
+  // woken.
   struct Disturbance {
+    Id128 by;
     WorldPos position;
     f32 reach = 0.0f;
   };
