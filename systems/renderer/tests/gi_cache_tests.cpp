@@ -2696,6 +2696,8 @@ TEST_CASE("gi cache: what a pixel's read does is counted into its codes") {
     Rig rig;
     rig.shader_manifest = manifest;
     REQUIRE_MESSAGE(rig.build(gpu.device, fixture.desc, false), rig.error);
+    REQUIRE((rig.renderer.resolve_diagnose() & gfx::k_resolve_diagnose_read_count) ==
+            gfx::k_resolve_diagnose_read_count);  // the word reached the pipeline
     CapturedFrame shot;
     REQUIRE_MESSAGE(capture_after(rig, fixture.camera, 8, shot), rig.error);
     warm = tally_reads(shot, surface);
@@ -2707,6 +2709,8 @@ TEST_CASE("gi cache: what a pixel's read does is counted into its codes") {
     Rig rig;
     rig.shader_manifest = manifest;
     REQUIRE_MESSAGE(rig.build(gpu.device, fixture.desc, false), rig.error);
+    REQUIRE((rig.renderer.resolve_diagnose() & gfx::k_resolve_diagnose_read_count) ==
+            gfx::k_resolve_diagnose_read_count);  // the word reached the pipeline
     CapturedFrame shot;
     REQUIRE_MESSAGE(capture_after(rig, fixture.camera, 1, shot), rig.error);
     cold = tally_reads(shot, surface);

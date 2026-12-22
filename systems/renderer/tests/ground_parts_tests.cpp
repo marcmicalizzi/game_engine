@@ -209,10 +209,9 @@ TEST_CASE("renderer: the layered ground's parts are compiled into the measuremen
 TEST_CASE("renderer: the bounce's read is counted in the measurement module alone") {
   // The word's layout, both ends: a whole ladder on two faces, and every field at its cap.
   const auto packed = [](u32 probes, u32 hits, u32 first, u32 second, u32 empty) {
-    const u32 word = probes | (hits << gfx::k_gi_count_hits_shift) |
-                     (first << gfx::k_gi_count_first_shift) |
-                     (second << gfx::k_gi_count_second_shift) |
-                     (empty << gfx::k_gi_count_empty_shift);
+    const u32 word =
+        probes | (hits << gfx::k_gi_count_hits_shift) | (first << gfx::k_gi_count_first_shift) |
+        (second << gfx::k_gi_count_second_shift) | (empty << gfx::k_gi_count_empty_shift);
     REQUIRE(word < (1u << 24));
     return gfx::gi_read_count_of(static_cast<u8>(word & 255u), static_cast<u8>((word >> 8) & 255u),
                                  static_cast<u8>(word >> 16));
@@ -251,8 +250,8 @@ TEST_CASE("renderer: the bounce's read is counted in the measurement module alon
                   {"k_gi_count_probes_cap = ", gfx::k_gi_count_probes_cap},
                   {"k_gi_count_levels_cap = ", gfx::k_gi_count_levels_cap},
                   {"k_gi_count_empty_cap = ", gfx::k_gi_count_empty_cap}};
-  const char* const k_sums[] = {"++g_gi_count_faces;", "++g_gi_count_probes;",
-                                "++g_gi_count_hits;",  "++g_gi_count_first;",
+  const char* const k_sums[] = {"++g_gi_count_faces;",  "++g_gi_count_probes;",
+                                "++g_gi_count_hits;",   "++g_gi_count_first;",
                                 "++g_gi_count_second;", "++g_gi_count_empty;"};
   u32 values_found = 0;
   u32 added[6] = {};

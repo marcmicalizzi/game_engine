@@ -379,7 +379,7 @@ constexpr GiReadCount gi_read_count_of(u8 r, u8 g, u8 b) noexcept {
   out.empty = (word >> k_gi_count_empty_shift) & k_gi_count_empty_cap;
   return out;
 }
-//
+
 // **Stage 6: what a difference between two levels shows** (renderer.md, "Indirect light", "Stage
 // 6"). The count's rule alone treats a level under `confident` samples as if nothing were known of
 // it but its count, and that is the rule of a surface with no detail between the levels: there the
