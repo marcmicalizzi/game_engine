@@ -9,12 +9,10 @@
     "engine_view.run_offscreen.lines": 15,
     "engine_view.main_cpp.if_engine_view": 3,
     "engine_view.if_engine_view": 3,
-    "page:docs/subsystems/renderer.md": 513,
-    "page:docs/subsystems/apps.md": -24,
-    "page:docs/subsystems/gfx.md": 234,
+    "page:docs/subsystems/renderer.md": 511,
+    "page:docs/subsystems/gfx.md": 238,
     "page:docs/subsystems/water.md": 6128,
-    "page:docs/subsystems/protocol.md": -6,
-    "page:docs/ci/what-to-run.md": -15,
+    "page:docs/ci/what-to-run.md": 51,
     "page:docs/experiments/README.md": 70
   }
 }
