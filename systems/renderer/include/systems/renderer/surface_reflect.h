@@ -53,8 +53,10 @@ u32 surface_transmit_flags() noexcept;
 // the load: on, a material that states a transmission keeps 1 - t of its diffuse lobe wherever it
 // is shaded, so where no ray goes through it the pane is dark and not painted with its tint. Its
 // record is marked as `renderer.glass.through` marks it, and the pipelines that shade it are made
-// with `gfx::k_spec_transmit_share`; off, neither, and a scene compiles and draws what it did. A
-// change waits for the next load, both ways. The two switches are apart: either, both or neither.
+// with `gfx::k_spec_transmit_share`; off, neither, and a scene compiles and draws what it did. What
+// is loaded keeps what it was loaded with until the next load, both ways; a mesh a tile brings
+// after a change is marked by the switch as it then stands, beside panes marked by the old value.
+// The two switches are apart: either, both or neither.
 bool transmit_share_enabled() noexcept;
 
 }  // namespace engine::renderer

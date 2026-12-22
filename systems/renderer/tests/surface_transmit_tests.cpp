@@ -23,8 +23,9 @@
 //   `renderer.glass.share` off, the default, a scene with panes marks none and its early key says
 //   so; on at the load, the room is byte for byte the room whose panes were painted 1 less their
 //   transmission of their colour by hand, on both tiers and by the reference path tracer; a
-//   metallic pane and a scene with no transmitting material draw what they drew; and with both
-//   switches on at the load the through ray's turned off leaves the share given up.
+//   metallic pane and a scene with no transmitting material draw what they drew; with both switches
+//   on at the load the through ray's turned off leaves the share given up; and a mirror's hit and
+//   a bounce's on the panes give up the same share, seen on the pavement before them.
 
 #include "test_device.h"
 
@@ -60,6 +61,7 @@ namespace {
 constexpr i32 k_clear = 0;
 constexpr i32 k_opaque = 1;
 constexpr i32 k_tinted = 2;
+constexpr i32 k_pavement = 5;
 constexpr f64 k_morning_s = 10.0 * 3600.0;
 
 struct Gpu {
@@ -354,6 +356,11 @@ bool set_glass(bool through, bool share) {
                                            : "renderer.glass.through=0") &&
          tunables::apply_overrides(share ? "renderer.glass.share=1" : "renderer.glass.share=0");
 }
+
+// The bounce's default, off (settings.cpp), after a case that turns it on.
+struct RestoreBounce {
+  ~RestoreBounce() { (void)tunables::apply_overrides("renderer.gi.mode=off"); }
+};
 
 // The two panes' colours as the fixture writes them, and as a hand would paint them for an engine
 // that draws no transmission: 1 less the factor (1 and 0.5) of each channel. The half is exact in
@@ -832,8 +839,7 @@ TEST_CASE("a pane not seen through: off by default, and on it is the pane a hand
     CHECK(on.color == painted.color);
 
     // And it is a change: each pane's pixels are darker and none is lighter by more than a code's
-    // rounding. The bounce may carry a pane's darkening past its own pixels, so what changed
-    // elsewhere is said and not held.
+    // rounding. With no bounce (the default) and no mirror before the panes, nothing else changes.
     const Counts c = count(on_room, on, off);
     u32 clear_darker = 0;
     u32 tinted_darker = 0;
@@ -854,6 +860,7 @@ TEST_CASE("a pane not seen through: off by default, and on it is the pane a hand
     CHECK(clear_darker * 10 > c.clear * 9);
     CHECK(tinted_darker * 10 > c.tinted * 9);
     CHECK(lighter == 0u);
+    CHECK(c.changed_other == 0u);
     CHECK(c.ids_moved == 0u);
   }
 }
@@ -904,6 +911,11 @@ TEST_CASE("a pane not seen through: a metal and a scene without a pane draw what
       REQUIRE_MESSAGE(on_room.shoot(on), on_room.error);
       REQUIRE_MESSAGE(on_room.shoot(on), on_room.error);
       CHECK(on.color == off.color);
+      if (street) continue;
+      // The metal panes are in the picture, so the equality is about them.
+      const Counts c = count(on_room, on, off);
+      REQUIRE(c.clear > 1000u);
+      REQUIRE(c.tinted > 1000u);
     }
   }
 }
@@ -957,6 +969,77 @@ TEST_CASE("a pane not seen through: the through ray turned off leaves the share 
   }
 }
 
+// The panes as the other rays find them. The eye's own pixels are the case above; here the pavement
+// before the front is what is read, once made a mirror, whose reflection rays meet the panes, and
+// once as it is under the bounce, whose rays meet them and light it. The pavement changes only by
+// what those hits shade, so a hit that kept the whole diffuse fails the comparison with the room
+// painted by hand.
+TEST_CASE("a pane not seen through: a mirror's hit and a bounce's give up the same share") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  const RestoreGlass restore;
+  const RestoreBounce restore_bounce;
+  const test::TempDir tmp("renderer_glass_share_hits");
+  REQUIRE(tmp.ok());
+  for (const bool mirror : {true, false}) {
+    CAPTURE(mirror);
+    const std::string way = mirror ? "mirror" : "bounce";
+    const Swap metal{"pavement.gltf", "\"metallicFactor\": 0,",
+                     mirror ? "\"metallicFactor\": 1," : "\"metallicFactor\": 0,"};
+    const Swap smooth{"pavement.gltf", "\"roughnessFactor\": 0.9",
+                      mirror ? "\"roughnessFactor\": 0.05" : "\"roughnessFactor\": 0.9"};
+    std::string error;
+    const std::string plain_scene =
+        write_room_variant(tmp.file(way + "-plain"), {metal, smooth}, error);
+    REQUIRE_MESSAGE(!plain_scene.empty(), error);
+    const std::string painted_scene = write_room_variant(
+        tmp.file(way + "-painted"),
+        {metal, smooth, Swap{"clear.gltf", k_clear_color, "\"baseColorFactor\": [0, 0, 0, 1]"},
+         Swap{"tinted.gltf", k_tinted_color, "\"baseColorFactor\": [0.275, 0.36, 0.45, 1]"}},
+        error);
+    REQUIRE_MESSAGE(!painted_scene.empty(), error);
+    REQUIRE(tunables::apply_overrides(mirror ? "renderer.gi.mode=off" : "renderer.gi.mode=bounce"));
+    // The bounce's cells fill over frames, two a shot.
+    const u32 shots = mirror ? 2u : 8u;
+    // The room with the switch off, with it on, and painted by hand with it off.
+    CapturedFrame frames[3];
+    for (u32 k = 0; k < 3; ++k) {
+      CAPTURE(k);
+      REQUIRE(set_glass(false, k == 1));
+      Room room;
+      if (!room.build(gpu.device, tmp.file("ddc"), RenderSettings{},
+                      k == 2 ? painted_scene : plain_scene)) {
+        REQUIRE_MESSAGE((k == 0 && room.error == "unavailable"), room.error);
+        MESSAGE("skipped: the default settings are not on this device");
+        return;
+      }
+      if (!room.traced) {
+        MESSAGE("skipped: this device traces no reflection and no bounce");
+        return;
+      }
+      REQUIRE((room.resolved.gi_mode == GiMode::Bounce) == !mirror);
+      for (u32 s = 0; s < shots; ++s) REQUIRE_MESSAGE(room.shoot(frames[k]), room.error);
+      if (k != 1) continue;
+      u32 pavement = 0;
+      u32 changed = 0;
+      for (u32 p = 0; p < frames[1].width * frames[1].height; ++p) {
+        if (room.mesh_at(frames[1], p) != k_pavement) continue;
+        ++pavement;
+        if (channel_difference(&frames[1].color[u64{p} * 4], &frames[0].color[u64{p} * 4]) != 0u)
+          ++changed;
+      }
+      MESSAGE(way << ": pavement " << pavement << " pixels, changed by the panes' share in "
+                  << changed);
+      // Without this the equality below would say nothing of a hit.
+      CHECK(changed > 1000u);
+    }
+    CHECK(frames[1].color == frames[2].color);
+  }
+}
+
 TEST_CASE("a pane not seen through: the reference path tracer gives up the same share") {
   Gpu gpu;
   if (!gpu.ok) {
@@ -984,15 +1067,14 @@ TEST_CASE("a pane not seen through: the reference path tracer gives up the same 
     const std::string scene = k == 2 ? painted_scene : room_file("scene.json");
     Room room;
     if (!room.build(gpu.device, tmp.file("ddc"), rt, scene)) {
-      REQUIRE_MESSAGE(room.error == "unavailable", room.error);
+      // Only the first load may find the device wanting: the other two ask the same of it.
+      REQUIRE_MESSAGE((k == 0 && room.error == "unavailable"), room.error);
       MESSAGE("skipped: traced primaries and shadows are not on this device");
       return;
     }
+    // The device's features are checked above and this room is traced, so a refusal is a fault.
     std::string why;
-    if (!reference_available(room.resolved, gpu.device, &why)) {
-      MESSAGE("skipped: " << why);
-      return;
-    }
+    REQUIRE_MESSAGE(reference_available(room.resolved, gpu.device, &why), why);
     ReferenceRenderer reference;
     REQUIRE_MESSAGE(reference.create(gpu.device, room.scene, room.renderer, {}, &error), error);
     ReferenceSettings settings;

@@ -346,7 +346,13 @@ TEST_CASE("renderer: a live body's flow detail keys its water pipelines alone") 
 // material's diffuse do, the resolve and the bounce's sample, and every other description is the
 // one it was. Off any device.
 TEST_CASE("renderer: a pane's share is a constant of the pipelines that shade it, only when set") {
-  const auto held = [](const gfx::Specialization& s) {
+  // Named at all, at any value: a constant set to 0 is not one that is absent.
+  const auto names = [](const gfx::Specialization& s) {
+    for (u32 i = 0; i < s.count; ++i)
+      if (s.ids[i] == gfx::k_spec_transmit_share) return true;
+    return false;
+  };
+  const auto value = [](const gfx::Specialization& s) {
     for (u32 i = 0; i < s.count; ++i)
       if (s.ids[i] == gfx::k_spec_transmit_share) return s.values[i];
     return 0u;
@@ -376,10 +382,11 @@ TEST_CASE("renderer: a pane's share is a constant of the pipelines that shade it
     for (u32 i = 0; i < base.size(); ++i) {
       INFO(scene_pipeline_of(base[i]).shader << " " << scene_pipeline_of(base[i]).entry);
       CHECK(scene_pipeline_of(base[i]) == scene_pipeline_of(with[i]));
-      CHECK(held(base[i].specialization) == 0u);
+      CHECK_FALSE(names(base[i].specialization));
       const bool shades = with[i].slot == ScenePipelineSlot::resolve ||
                           with[i].slot == ScenePipelineSlot::gi_sample;
-      CHECK(held(with[i].specialization) == (shades ? 1u : 0u));
+      CHECK(names(with[i].specialization) == shades);
+      if (shades) CHECK(value(with[i].specialization) == 1u);
       const bool same = same_words(base[i].specialization, with[i].specialization);
       CHECK(same == !shades);
       given += shades ? 1u : 0u;

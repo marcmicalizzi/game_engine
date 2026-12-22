@@ -2880,8 +2880,9 @@ switch on and off.
 proof of concept's gap G-T70). An exporter writes clear glass as a base colour of 0.6 to 0.9 with a
 transmission near 1: the colour is the tint of what passes through, not of anything the surface
 scatters. With nothing traced through the pane the engine draws that colour as an opaque diffuse, so
-clear glass is a light grey panel, and the city kept a second copy of every glazed mesh, painted
-dark by hand. **`renderer.glass.share`** (0 off, the default; 1 on from the next load) makes the one
+clear glass is a light grey panel, and the city kept two files of every glazed mesh: an opaque one
+whose dark base stands in for the room, and one that states the transmission, for the through ray.
+**`renderer.glass.share`** (0 off, the default; 1 on from the next load) makes the one
 file serve both: a material that states a transmission t keeps `1 - t` of its diffuse lobe wherever
 it is shaded, which is what it keeps where it is seen through, and the share it gave up goes
 nowhere. The pane then looks as a window onto a dark room does by day: its reflection over near
@@ -2907,8 +2908,10 @@ black, and a tinted pane of 0.5 its reflection over half its colour.
   through as it is with `renderer.glass.through` alone, and turning that one off leaves the pane
   dark instead of painted. A pane met by a ray (a reflection's hit, the fourth trace's opaque one)
   gives up its share only with this switch on.
-- **Off, nothing is paid.** No record is marked, and `gfx::k_spec_transmit_share` (270) is set on no
-  pipeline, so the function folds to the constant 1 each reader wrote before. On, and only in a
+- **Off, no pipeline names it.** No record is marked, and `gfx::k_spec_transmit_share` (270) is set
+  on no pipeline, so the function is the constant 1 each reader wrote before. The modules' SPIR-V
+  does change, by the constant and a branch on it, and folding that away is the driver's: that the
+  default pipelines compile to what they were is expected and not yet shown. On, and only in a
   scene whose load found a transmitting material (`GpuScene::gives_transmitted_share`, logged as
   "materials that give up their transmitted share"), it is set on the resolve's family, the bounce's
   `gi_sample_main` and the reference's `path_trace_main`; the early compile predicts it from the
@@ -2918,15 +2921,18 @@ black, and a tinted pane of 0.5 its reflection over half its colour.
   an exporter's pane, whose metallic factor is 1 over a map of 0: the load does not know the map's
   value, and a scaled colour on a real metal is the black mirror R235's review mended. A scene-level
   material override, the row's other form, leaves every scene to say what its materials already say.
-- **Not done**: a tile's mesh arriving later with a pane, in a scene whose load had none, draws its
-  whole colour, as it does for the through ray; `transmissionTexture` is not read, so a pane gives
-  up its factor's share everywhere.
+- **Not done**: with the switch on, a mesh that a tile brings after the load, in a scene whose load
+  had no pane, draws its panes with their whole colour, as it does for the through ray, and nothing
+  logs it: the constant is the load's, so the same tile is dark in a session that loaded beside a
+  pane and light in one that did not. `transmissionTexture` is not read, so a pane gives up its
+  factor's share everywhere.
 
 `surface_transmit_tests.cpp` ("a pane not seen through") holds the room with the switch on to the
 bytes of the room whose panes were painted by hand at `1 - t` of their colour, on both tiers and by
-the reference path tracer; the default to no pane marked; a metallic pane and glass-street to the
-bytes they had; and both switches on, with the through ray then turned off, to the bytes of this one
-alone.
+the reference path tracer; the pavement before the panes to the same bytes where it is a mirror and
+where the bounce lights it, which is what a reflection's hit and a bounce's shade; the default to no
+pane marked; a metallic pane and glass-street to the bytes they had; and both switches on, with the
+through ray then turned off, to the bytes of this one alone. No case reaches a hit through water.
 
 ## Alpha-tested geometry
 
