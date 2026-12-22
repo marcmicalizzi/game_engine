@@ -344,23 +344,53 @@ struct Swept {
   u32 solid = 0;
 };
 
+// How far apart the ends of the middle half of `values` are: of N sorted, (N - 1) / 4 are left out
+// at each end, so of four or fewer none is. It is a function of the values alone, whatever order
+// they came in, and leaves them in another. There is one at the least, and all are finite.
+f64 middle_half(Vector<f64>& values) noexcept {
+  const u32 last = values.size() - 1u;
+  const u32 first_kept = last / 4u;
+  const u32 last_kept = last - first_kept;
+  std::nth_element(values.begin(), values.begin() + first_kept, values.end());
+  // Nothing from there on is less, so the second search is of the rest.
+  std::nth_element(values.begin() + first_kept, values.begin() + last_kept, values.end());
+  return values[last_kept] - values[first_kept];
+}
+
+// The world axis to sort along: the one the middle half of the solids' middles is spread along the
+// furthest. Not all of them: one box far above the rest, as a record with a wrong scale is, would
+// turn the sort upright, where boxes on level ground all overlap. Of equal spreads x comes first,
+// then z.
+u32 sweep_axis(const Vector<Solid>& solids) {
+  Vector<f64> values;
+  values.resize(solids.size());
+  f64 spread[3]{};
+  for (u32 axis = 0; axis < 3; ++axis) {
+    for (u32 i = 0; i < solids.size(); ++i) {
+      const WorldPos& centre = solids[i].centre;
+      values[i] = axis == 0 ? centre.x : (axis == 1 ? centre.y : centre.z);
+    }
+    spread[axis] = middle_half(values);
+  }
+  u32 along = 0;
+  if (spread[2] > spread[0]) along = 2;
+  if (spread[1] > spread[along]) along = 1;
+  return along;
+}
+
 // Calls `visit(i, j)` for every pair of solids whose upright bounds meet, or come within `float_m`
 // of it up and down (a box a finger over another still rests on it). The solids are sorted along
-// the world axis their middles are spread along the furthest, and each is compared with those that
-// begin before it ends: a pair apart on that axis is never looked at. That is all it spares: boxes
-// that all overlap along that axis are all compared, bounds to bounds (`pairs_swept`).
+// one world axis, and each is compared with those that begin before it ends: a pair apart on that
+// axis is never looked at. That is all it spares: boxes that all overlap along that axis are all
+// compared, bounds to bounds (`pairs_swept`). Which pairs are visited does not depend on the axis:
+// a pair that meets on all three meets on the one sorted along, and no other is visited.
 template <class Visit>
 void sweep(const Vector<Solid>& solids, f64 float_m, CheckReport& report, Visit&& visit) {
   if (solids.empty()) return;
-  WorldPos least = solids[0].centre, most = solids[0].centre;
   Vector<Swept> swept;
   swept.reserve(solids.size());
   for (u32 i = 0; i < solids.size(); ++i) {
     const Solid& solid = solids[i];
-    least = WorldPos{std::min(least.x, solid.centre.x), std::min(least.y, solid.centre.y),
-                     std::min(least.z, solid.centre.z)};
-    most = WorldPos{std::max(most.x, solid.centre.x), std::max(most.y, solid.centre.y),
-                    std::max(most.z, solid.centre.z)};
     Swept& row = swept.emplace_back();
     row.lo[0] = solid.lo.x;
     row.lo[1] = solid.lo.y;
@@ -370,10 +400,7 @@ void sweep(const Vector<Solid>& solids, f64 float_m, CheckReport& report, Visit&
     row.hi[2] = solid.hi.z;
     row.solid = i;
   }
-  const DVec3 spread = most - least;
-  u32 along = 0;
-  if (spread.z > spread.x) along = 2;
-  if (spread.y > std::max(spread.x, spread.z)) along = 1;
+  const u32 along = sweep_axis(solids);
   std::sort(swept.begin(), swept.end(),
             [along](const Swept& a, const Swept& b) { return a.lo[along] < b.lo[along]; });
 
@@ -595,7 +622,6 @@ CheckReport check(std::span<const PlacedBox> boxes, const CheckConfig& config,
   const bool ask_access = nav != nullptr && nav->nearest != nullptr && nav->connected != nullptr;
   if (ask_access && used.access_step_m == 0.0 && is_spacing(nav->walker_width_m))
     report.used.access_step_m = nav->walker_width_m;
-  bool width_refused = false;
   for (const Solid& solid : solids) {
     const PlacedBox& box = boxes[solid.box];
     if (!solid.stands) {
@@ -603,14 +629,14 @@ CheckReport check(std::span<const PlacedBox> boxes, const CheckConfig& config,
     }
     if (!ask_access || (box.flags & k_needs_access) == 0) continue;
     if (used.access_step_m == 0.0) {
-      width_refused = true;
+      ++report.access_unasked;
     } else if (check_access(*nav, ground, solid, box.id, used.access_m, used.access_step_m,
                             used.max_access_points, out)) {
       ++report.access_widened;
     }
   }
   // Once for the table, and not for each box that would have asked it: the fault is the table's.
-  if (width_refused) {
+  if (report.access_unasked > 0u) {
     out.add(make_finding(Rule::Unreachable, Detail::NoWalkerWidth, Id128{}, Id128{}, 0.0,
                          WorldPos{}));
   }

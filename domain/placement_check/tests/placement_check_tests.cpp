@@ -166,6 +166,18 @@ struct Draw {
   }
 };
 
+// `side` by `side` boxes a metre across standing on the ground, two metres apart, by x and then z.
+Vector<PlacedBox> square_grid(u32 side) {
+  Vector<PlacedBox> boxes;
+  for (u32 i = 0; i < side; ++i) {
+    for (u32 j = 0; j < side; ++j) {
+      const WorldPos at{2.0 * static_cast<f64>(i), 0.0, 2.0 * static_cast<f64>(j)};
+      boxes.push_back(standing(static_cast<u64>(i) * side + j + 1u, at));
+    }
+  }
+  return boxes;
+}
+
 void shuffle(Vector<PlacedBox>& boxes, Draw& draw) {
   for (u32 i = boxes.size(); i > 1; --i)
     std::swap(boxes[i - 1], boxes[draw.next() % i]);
@@ -246,11 +258,16 @@ TEST_CASE("placement_check: a stack stands on what it stands on") {
       standing(3, WorldPos{0.0, 1.0, 0.0}), standing(4, WorldPos{0.0, 0.0, 0.0})};
   CHECK(check_on(stack, CheckGround{}).findings.empty());
 
-  // With a box fifty metres to either side the sweep runs along x, where the stack's boxes tie and
-  // its pairs do not come from the lowest up: the pass has to put them in order itself.
+  // With three boxes some fifty metres to either side the sweep runs along x, where the stack's
+  // boxes tie and its pairs do not come from the lowest up: the pass has to put them in order
+  // itself. Three, because the axis is chosen by the middle half of the boxes: of these ten, by the
+  // third and the eighth, which are 100 m apart in x and 1 m in height.
   Vector<PlacedBox> wide = stack;
-  wide.push_back(standing(5, WorldPos{-50.0, 0.0, 0.0}));
-  wide.push_back(standing(6, WorldPos{50.0, 0.0, 0.0}));
+  for (u32 n = 0; n < 3; ++n) {
+    const f64 out = 50.0 + 2.0 * static_cast<f64>(n);
+    wide.push_back(standing(5u + 2u * n, WorldPos{-out, 0.0, 0.0}));
+    wide.push_back(standing(6u + 2u * n, WorldPos{out, 0.0, 0.0}));
+  }
   CHECK(check_on(wide, CheckGround{}).findings.empty());
 
   // The lowest taken away: the three that stood on it all float, each by its height over the
@@ -593,12 +610,16 @@ TEST_CASE("placement_check: a walker of no width is refused once, and no box is 
     CHECK(report.findings[0].id == Id128{});
     CHECK(report.used.access_step_m == 0.0);
     CHECK(here.asked == 0u);
+    CHECK(report.access_unasked == 2u);  // and how many boxes it left unjudged
 
     // Where no box needs access, and where the spacing is named, nobody needs the width.
-    CHECK(check_on(unasked, CheckGround{}, &nav).findings.empty());
+    const CheckReport none_needs = check_on(unasked, CheckGround{}, &nav);
+    CHECK(none_needs.findings.empty());
+    CHECK(none_needs.access_unasked == 0u);
     const CheckReport named = check(std::span<const PlacedBox>(boxes.data(), 1), spaced,
                                     CheckGround{}, &nav);
     CHECK(named.findings.empty());
+    CHECK(named.access_unasked == 0u);
     CHECK(here.asked > 0u);
   }
 }
@@ -782,14 +803,7 @@ TEST_CASE("placement_check: a sort along one axis brings neighbours together, an
   constexpr u32 k_side = 100;
   constexpr u64 k_count = 10000;
   SUBCASE("a square grid") {
-    Vector<PlacedBox> boxes;
-    for (u32 i = 0; i < k_side; ++i) {
-      for (u32 j = 0; j < k_side; ++j) {
-        const WorldPos at{2.0 * static_cast<f64>(i), 0.0, 2.0 * static_cast<f64>(j)};
-        boxes.push_back(standing(static_cast<u64>(i) * k_side + j + 1u, at));
-      }
-    }
-    const CheckReport report = check_on(boxes, CheckGround{});
+    const CheckReport report = check_on(square_grid(k_side), CheckGround{});
     CHECK(report.findings.empty());
     // The boxes of one row of x meet along x, and no two rows do: 100 rows of 100 * 99 / 2. The
     // bound is half the grid's side a box, where every pair would be 5,000 a box.
@@ -824,6 +838,52 @@ TEST_CASE("placement_check: a sort along one axis brings neighbours together, an
     const CheckReport report = check_on(boxes, CheckGround{});
     CHECK(report.findings.empty());
     CHECK(report.pairs_swept == 19900u);
+    CHECK(report.pairs_tested == 0u);
+  }
+}
+
+TEST_CASE("placement_check: one box far above the rest does not turn the sweep upright") {
+  // The square grid's 10,000 boxes are 495,000 pairs along x. Sorted upright they are every pair,
+  // 49,995,000, since all of them stand on one level. One box more may add a pair with each.
+  constexpr u64 k_grid_pairs = 495000;
+  constexpr u64 k_grid_boxes = 10000;
+  SUBCASE("scaled a million times too large on every axis") {
+    // Its middle is 500 km up, and it holds the whole grid: a pair with each, all of them tested.
+    Vector<PlacedBox> boxes = square_grid(100);
+    boxes.push_back(standing(k_grid_boxes + 1u, WorldPos{99.0, 0.0, 99.0}, Vec3(1.0e6f),
+                             k_may_overlap));
+    const CheckReport report = check_on(boxes, CheckGround{});
+    CHECK(report.findings.empty());
+    CHECK(report.pairs_swept == k_grid_pairs + k_grid_boxes);
+    CHECK(report.pairs_tested == k_grid_boxes);
+  }
+  SUBCASE("placed a thousand kilometres up") {
+    // Over the first row, whose hundred boxes it meets along x and none of them in height.
+    Vector<PlacedBox> boxes = square_grid(100);
+    boxes.push_back(
+        standing(k_grid_boxes + 1u, WorldPos{0.0, 1.0e6, 0.0}, Vec3::one(), k_may_float));
+    const CheckReport report = check_on(boxes, CheckGround{});
+    CHECK(report.findings.empty());
+    CHECK(report.pairs_swept == k_grid_pairs + 100u);
+    CHECK(report.pairs_tested == 0u);
+  }
+  SUBCASE("a quarter of the boxes in one tall column do, a limit") {
+    // Seventy boxes in a row, and over its first a column with a kilometre between box and box. Of
+    // 93 boxes 23 are left out at each end, so 23 in the column choose nothing; of 94 it is 23
+    // still, and the 24th is the middle half's last. Then the row's 70 * 69 / 2 pairs are compared.
+    Vector<PlacedBox> boxes;
+    for (u32 n = 0; n < 70; ++n)
+      boxes.push_back(standing(n + 1u, WorldPos{2.0 * static_cast<f64>(n), 0.0, 0.0}));
+    for (u32 n = 1; n <= 23; ++n) {
+      const WorldPos at{0.0, 1000.0 * static_cast<f64>(n), 0.0};
+      boxes.push_back(standing(70u + n, at, Vec3::one(), k_may_float));
+    }
+    // Along x the column's boxes and the row's first are one place: 24 * 23 / 2 pairs.
+    CHECK(check_on(boxes, CheckGround{}).pairs_swept == 276u);
+    boxes.push_back(standing(94, WorldPos{0.0, 24000.0, 0.0}, Vec3::one(), k_may_float));
+    const CheckReport report = check_on(boxes, CheckGround{});
+    CHECK(report.findings.empty());
+    CHECK(report.pairs_swept == 2415u);
     CHECK(report.pairs_tested == 0u);
   }
 }

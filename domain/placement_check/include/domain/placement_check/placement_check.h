@@ -144,6 +144,10 @@ struct CheckReport {
   // Boxes asked for access at a step wider than `used.access_step_m`, because their sides hold more
   // than `max_access_points` of it: the reached ones with the others.
   u32 access_widened = 0;
+  // Boxes that needed access and were not asked for it, because the walker had no width: whether
+  // they can be reached is not known. The one finding that says why (`Detail::NoWalkerWidth`) is of
+  // no box, so a caller that goes by a finding's box has this.
+  u32 access_unasked = 0;
   // What the search for neighbours cost: pairs the sort along one axis brought together, and those
   // of them whose upright bounds met too, so that the exact test was run.
   u64 pairs_swept = 0;

@@ -1,8 +1,9 @@
 // What a check costs over a square scatter (docs/subsystems/placement_check.md, "Performance
 // notes"): the sort along one axis brings some sqrt(N) / 2 pairs together a box, so ten times the
 // boxes is about 32 times the pairs. The ground is flat and no navigation mesh is asked, which
-// leaves the boxes' own arithmetic and the sweep. A row of its own has one box among them whose
-// footprint is a million times too large and which needs access: what a record gone wrong costs.
+// leaves the boxes' own arithmetic and the sweep. Two rows more have one box among them that is a
+// million times too large, in its footprint or on every axis, and needs access: what a record gone
+// wrong costs.
 #include <core/containers/vector.h>
 #include <core/ids/id128.h>
 #include <core/math/math.h>
@@ -64,6 +65,27 @@ bool nowhere_connected(const void* context, WorldPos from, WorldPos to) {
   return false;
 }
 
+// The scatter with its middle box scaled by `scale`, which needs access.
+void check_one_misscaled(bench::State& state, Vec3 scale) {
+  const u32 count = bench::smoke_mode() ? 100u : static_cast<u32>(state.arg());
+  Vector<placement_check::PlacedBox> boxes = square_scatter(count);
+  boxes[count / 2u].scale = scale;
+  boxes[count / 2u].flags = placement_check::k_needs_access;
+  const std::span<const placement_check::PlacedBox> all(boxes.data(), boxes.size());
+  placement_check::CheckNav nav;
+  nav.nearest = &nowhere_nearest;
+  nav.connected = &nowhere_connected;
+  nav.walker_width_m = 1.2;
+  while (state.keep_running()) {
+    const placement_check::CheckReport report = placement_check::check(
+        all, placement_check::CheckConfig{}, placement_check::CheckGround{}, &nav);
+    bench::keep(report.pairs_swept);
+    bench::keep(report.access_widened);
+    bench::keep(report.findings.size());
+  }
+  state.set_items(count);
+}
+
 }  // namespace
 
 ENGINE_BENCH_ARGS(square_scatter_check, "placement_check.square_scatter", 10000, 100000) {
@@ -84,23 +106,13 @@ ENGINE_BENCH_ARGS(square_scatter_check, "placement_check.square_scatter", 10000,
 // navigation mesh than `max_access_points`, where a 1.2 m step along its sides would be 3,333,336.
 ENGINE_BENCH_ARGS(square_scatter_one_misscaled_check,
                   "placement_check.square_scatter_one_misscaled", 100000) {
-  const u32 count = bench::smoke_mode() ? 100u : static_cast<u32>(state.arg());
-  Vector<placement_check::PlacedBox> boxes = square_scatter(count);
-  // Its height is left alone: a middle far above the others' would turn the sweep upright, which is
-  // the sweep's own limit (placement_check.md, "Invariants") and not this row's.
-  boxes[count / 2u].scale = Vec3(1.0e6f, 1.0f, 1.0e6f);
-  boxes[count / 2u].flags = placement_check::k_needs_access;
-  const std::span<const placement_check::PlacedBox> all(boxes.data(), boxes.size());
-  placement_check::CheckNav nav;
-  nav.nearest = &nowhere_nearest;
-  nav.connected = &nowhere_connected;
-  nav.walker_width_m = 1.2;
-  while (state.keep_running()) {
-    const placement_check::CheckReport report = placement_check::check(
-        all, placement_check::CheckConfig{}, placement_check::CheckGround{}, &nav);
-    bench::keep(report.pairs_swept);
-    bench::keep(report.access_widened);
-    bench::keep(report.findings.size());
-  }
-  state.set_items(count);
+  check_one_misscaled(state, Vec3(1.0e6f, 1.0f, 1.0e6f));
+}
+
+// On every axis, its middle is 500 km above the others'. The pairs are the row's above, because the
+// sweep's axis is chosen by the middle half of the boxes; chosen by all of them it would be the
+// upright one, and the pairs five thousand million.
+ENGINE_BENCH_ARGS(square_scatter_one_misscaled_all_axes_check,
+                  "placement_check.square_scatter_one_misscaled_all_axes", 100000) {
+  check_one_misscaled(state, Vec3(1.0e6f, 1.0e6f, 1.0e6f));
 }
