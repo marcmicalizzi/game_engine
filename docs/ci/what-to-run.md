@@ -143,6 +143,15 @@ not a short one; and 2 bytes is exactly a line ending, which is what PowerShell'
 `Out-File` writes for an empty string. So the likelier cause is a script or a hand that wrote to the
 path, not CMake; whichever it was, the build now says so instead of passing.
 
+### What a run writes down
+
+A build and a test run leave three records for a reader (T401, [run records](run-records.md)): an
+`edge: ` line with the time and the seconds when a configure, a build, a link repair or the tests end;
+one `ccache: ` line of what the compiler cache answered in that build; and one line of JSON a test run
+in `build/<preset>/test-ledger.jsonl`, with the commit, the selection, the counts and the failed
+tests. `Select-String '^(edge|ccache): ' <log>` splits a night's log into its parts. Nothing decides
+by them, and one that cannot be written never fails a run.
+
 ## What "affected" means
 
 `tools/dev.ps1 test -Affected [-Base main]` (the rule is `tools/lib/Affected.psm1`, tested by

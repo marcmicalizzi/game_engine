@@ -32,6 +32,9 @@
                 fails with LNK1236 or LNK1107 (a corrupt object or library) is repaired once: the
                 files are moved to build/<preset>/lnk1236/, that target is rebuilt with
                 CCACHE_RECACHE=1 at a lower parallel level, and the build runs again (docs/ci/local-linux.md, "A corrupt object at the link").
+                Prints a time-stamped `edge: ` line when a configure, the build and a link repair
+                end, and one `ccache: ` line of what the compiler cache answered in this build
+                (docs/ci/run-records.md, roadmap T401).
     test       Run CTest for the preset. -Filter is a regex on test names. Tests take the
                 machine-wide GPU lock themselves, per GPU device, so do not wrap this in
                 tools/gpu-lock.ps1 run: that still works, and holds the GPU for the whole
@@ -77,6 +80,9 @@
                 -SkipInvariantGpu's two passes -invariant-no-driver and -rest), the newest 16,
                 so a later pass or a rerun does not overwrite the seconds tools/test-costs.ps1
                 reads (tools/lib/CTestLogs.psm1).
+                When it ends, however it ends, it adds one line of JSON to
+                build/<preset>/test-ledger.jsonl: the commit, the selection, the counts, the
+                seconds and the failed tests (docs/ci/run-records.md, roadmap T401).
     affected   Print what `test -Affected` would run, without building or running it.
     bench       Build, then run every engine_*_bench executable. -Filter is a glob on
                 benchmark names; JSON lines land in build/<preset>/bench/<module>.jsonl.
@@ -216,9 +222,12 @@ function Invoke-Configure {
   } else {
     Write-Verbose "ccache: off ($($plan.Reason))"
   }
+  $started = Get-Date
   Push-Location $Root
-  try { & cmake @args; if ($LASTEXITCODE -ne 0) { throw "cmake configure failed ($LASTEXITCODE)" } }
+  try { & cmake @args; $code = $LASTEXITCODE }
   finally { Pop-Location }
+  Write-RunEdge $(if ($code -eq 0) { 'configure done' } else { 'configure failed' }) $started
+  if ($code -ne 0) { throw "cmake configure failed ($code)" }
 }
 
 function Invoke-Build {
@@ -258,6 +267,12 @@ function Invoke-Build {
       $buildArgs += @('--target') + $targets
     }
   }
+  Invoke-RecordedBuild $buildArgs
+}
+
+# The build itself, with the one repair of a corrupt object. Invoke-RecordedBuild calls it, between
+# its two readings of the compiler cache.
+function Invoke-BuildWithRepair([string[]]$buildArgs) {
   $built = Invoke-CMakeBuild $buildArgs
   if ($built.Code -eq 0) { return }
   # A corrupt object at the link (LNK1236; docs/ci/local-linux.md, "A corrupt object at the link"):
@@ -273,6 +288,8 @@ function Invoke-Build {
       throw "build failed ($($built.Code))"
     }
   }
+  $repairStarted = Get-Date
+  Write-RunEdge 'link repair begun'
   # The bad files are moved aside, not deleted: the cause is not known, and they are the evidence.
   # The lead is a short write under pressure (2026-11-14: a library LNK1107 twice while free commit
   # fell from 53 to 29 GB, then linked at parallel level 4 with 38 GB free), so the line says the
@@ -299,6 +316,7 @@ function Invoke-Build {
   $env:CCACHE_RECACHE = '1'
   try { $rebuilt = Invoke-CMakeBuild (@('--build', '--preset', $Preset, '--parallel', "$jobs", '--target') + @($repairs | ForEach-Object { $_.Target })) }
   finally { $env:CCACHE_RECACHE = $recache }
+  Write-RunEdge $(if ($rebuilt.Code -eq 0) { 'link repair done' } else { 'link repair failed' }) $repairStarted
   if ($rebuilt.Code -ne 0) { throw "build failed ($($rebuilt.Code))" }
   $built = Invoke-CMakeBuild $buildArgs
   if ($built.Code -ne 0) { throw "build failed ($($built.Code))" }
@@ -442,17 +460,121 @@ Import-Module (Join-Path $PSScriptRoot 'lib/BuildTree.psm1') -Force
 # test presets' `execution.interactiveDebugging: false`) sets its own, 0x0003, and creates every
 # test with that; an interactive one creates each with the default mode.
 . (Join-Path $PSScriptRoot 'lib/QuietErrorMode.ps1')
+
+# --- what a run writes down (tools/lib/RunRecord.psm1, roadmap T401; docs/ci/run-records.md) ------
+#
+# Three records for a reader: the `edge: ` lines, the build's `ccache: ` line and the test ledger.
+# Nothing decides by them, and none of them can fail a run: what can go wrong in one goes through
+# Invoke-BestEffort.
+Import-Module (Join-Path $PSScriptRoot 'lib/RunRecord.psm1') -Force
+
+# Runs -bestEffortBody; an error in it is one line on the console and no more. The last program's
+# exit code is put back too: package-tests.ps1 and check-no-listeners.ps1 read $LASTEXITCODE after
+# `& tools/dev.ps1 build`, and it must be the build's and never a git's or a ccache's asked here. The
+# long names are because the body runs in a scope under this one and would see short ones as its own.
+function Invoke-BestEffort([string]$bestEffortWhat, [scriptblock]$bestEffortBody) {
+  $bestEffortCode = $global:LASTEXITCODE
+  try { & $bestEffortBody }
+  catch { Write-Host "record: $bestEffortWhat failed, and the run goes on: $("$($_.Exception.Message)" -replace '\s+', ' ')" -ForegroundColor Yellow }
+  finally { $global:LASTEXITCODE = $bestEffortCode }
+}
+
+function Write-RunEdge([string]$edge, $since = $null, [string]$detail = '') {
+  Write-Host (Format-RunEdge -Edge $edge -Preset $Preset -At (Get-Date) -Since $since -Detail $detail) -ForegroundColor Cyan
+}
+
+# One build between its edges: the compiler cache read, the build, the edge, the cache read again.
+function Invoke-RecordedBuild([string[]]$buildArgs) {
+  $record = Enter-BuildRecord
+  $ok = $false
+  try { Invoke-BuildWithRepair $buildArgs; $ok = $true }
+  finally { Exit-BuildRecord $record $ok }
+}
+
+# CCACHE_STATSLOG makes every ccache of this build also write its result to a file of the build's
+# own, begun empty each time: the machine's counters move with every other checkout's build. It
+# changes neither a compile nor a cache key. A setting the caller had is put back at the end.
+function Enter-BuildRecord {
+  $record = [pscustomobject]@{ Started = $null; Plan = $null; Before = $null; Log = ''; SavedLog = $env:CCACHE_STATSLOG }
+  Invoke-BestEffort 'reading the compiler cache before the build' {
+    $record.Plan = Get-CcacheSetup
+    if ($record.Plan.Enabled) {
+      $log = Join-Path $BuildDir 'ccache-stats.log'
+      if (Test-Path -LiteralPath $log) { Remove-Item -LiteralPath $log -Force }
+      $record.Before = Get-CcacheStatistics -Plan $record.Plan
+      $env:CCACHE_STATSLOG = $log
+      $record.Log = $log
+    }
+  }
+  $record.Started = Get-Date
+  return $record
+}
+
+function Exit-BuildRecord($record, [bool]$ok) {
+  Write-RunEdge $(if ($ok) { 'build done' } else { 'build failed' }) $record.Started
+  if ($record.Log) { $env:CCACHE_STATSLOG = $record.SavedLog }
+  Invoke-BestEffort 'reading the compiler cache after the build' {
+    if ($record.Log) {
+      $own = Get-CcacheStatistics -Plan $record.Plan -StatsLog $record.Log
+      $after = Get-CcacheStatistics -Plan $record.Plan
+      Write-Host (Format-CcacheReport -Own $own -Before $record.Before -After $after) -ForegroundColor Cyan
+    } elseif ($record.Plan -and -not $record.Plan.Enabled) {
+      Write-Host "ccache: off for this build ($($record.Plan.Reason))" -ForegroundColor Cyan
+    }
+  }
+}
+
+# One test run between its edges, and its line in the ledger. The commit is read before the build, as
+# the tree the run was asked about; the line is written in a `finally`, so a failed test, an `exit
+# 75`, a build that failed first and a Ctrl+C each leave one. A process killed from outside does not.
+function Invoke-RecordedTest {
+  $script:TestRun = [pscustomobject]@{
+    Began = Get-Date; Preset = $Preset; Filter = $Filter; Affected = [bool]$Affected; Base = $Base; Jobs = $Jobs
+    NoDriver = [bool]$NoDriver; SkipInvariantGpu = [bool]$SkipInvariantGpu; Identity = $null
+    Passes = [System.Collections.Generic.List[object]]::new()
+  }
+  Invoke-BestEffort 'reading the commit for the test ledger' {
+    $script:TestRun.Identity = Get-TreeIdentity -Root $Root -Base $(if ($Affected) { $Base } else { '' })
+  }
+  try { Invoke-Test }
+  finally {
+    Invoke-BestEffort 'adding to the test ledger' {
+      Add-LedgerLine -Path (Join-Path $BuildDir 'test-ledger.jsonl') -Line (ConvertTo-TestLedgerLine -Run $script:TestRun -Ended (Get-Date))
+      Write-Host "ledger: one line added to build/$Preset/test-ledger.jsonl" -ForegroundColor Cyan
+    }
+  }
+}
+
+# One ctest of the run: entered with no exit code, which is what an interrupted one keeps.
+function Enter-TestPass([string]$pass, [datetime]$started) {
+  $record = [pscustomobject]@{ Pass = $pass; Started = $started; Seconds = 0.0; Exit = $null; Summary = $null; Log = '' }
+  $script:TestRun.Passes.Add($record)
+  Write-RunEdge 'tests begun' $null $pass
+  return $record
+}
+
+function Exit-TestPass($record, [int]$code, $lines) {
+  $record.Seconds = ((Get-Date) - $record.Started).TotalSeconds
+  $record.Exit = $code
+  Invoke-BestEffort 'reading the counts of the test run' { $record.Summary = ConvertFrom-CTestSummary -Lines @($lines) -Exit $code }
+  $s = $record.Summary
+  $counts = if ($s -and $null -ne $s.Passed) { "$($s.Passed) passed, $($s.Failed) failed, $($s.Skipped) skipped" } else { "no summary, ctest exited $code" }
+  Write-RunEdge 'tests done' $record.Started "$($record.Pass): $counts"
+}
+
 function Invoke-CTest([string[]]$ctestArgs, [string]$pass) {
   Push-Location $Root
   $lines = @()
   $started = Get-Date
+  $record = Enter-TestPass $pass $started
   try {
     & ctest @ctestArgs | Tee-Object -Variable lines | Out-Host
     $code = $LASTEXITCODE
   }
   finally { Pop-Location }
+  Exit-TestPass $record $code $lines
   $kept = Save-CTestLog -BuildDir $BuildDir -Pass $pass -Started $started
-  if ($kept) { Write-Host "ctest log ($pass): $kept" -ForegroundColor Cyan }
+  if ($kept) { Write-Host "ctest log ($pass): $kept" -ForegroundColor Cyan; $record.Log = Split-Path -Leaf $kept }
   return [pscustomobject]@{ Code = $code; Lines = @($lines); Log = $kept }
 }
 
@@ -584,7 +706,7 @@ if ($IsWin) { Import-VsDevEnvironment }
 switch ($Command) {
   'configure' { Invoke-Configure }
   'build'     { Invoke-Build }
-  'test'      { Invoke-Test }
+  'test'      { Invoke-RecordedTest }
   'affected'  { Show-Affected }
   'bench'     { Invoke-Bench }
   'lint'      { Invoke-Lint }
