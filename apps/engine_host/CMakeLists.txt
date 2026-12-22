@@ -15,11 +15,11 @@
 # compiles. Without one, the method that needs it answers 1006 Unavailable naming it (the store
 # for `session.events` with `source: "store"`, the tissue validators for `engine.run_tests` with a
 # tissue file), a method that merely reports less says so in its result (`engine.budgets` without
-# audio), and `audio.devices` is "method not found". The runtime world of `session.run_headless`
-# and `session.materialize` is the engine's own scheduler, with a flecs world whose systems run
-# inside its phases and the ticking capabilities installed when ECS is built, and the scheduler
-# alone — which materializes nothing and says so — when it is not. `msvc-minimal` and the
-# `*-no-ecs` presets are the proof.
+# audio), and `audio.devices`, `script.types` and `script.check` are "method not found". The runtime
+# world of `session.run_headless` and `session.materialize` is the engine's own scheduler, with a
+# flecs world whose systems run inside its phases and the ticking capabilities installed when ECS is
+# built, and the scheduler alone — which materializes nothing and says so — when it is not.
+# `msvc-minimal` and the `*-no-ecs` presets are the proof.
 set(_host_deps base containers hash json log io image memory tunables protocol renderer schema
                schemas bench time platform jobs geometry gfx sim content_build doc input net doc_scene
                profiling profiler)
@@ -31,6 +31,16 @@ foreach(_cap audio ecs animation audio_system kinematics npc scripting store tis
     list(APPEND _host_defs ENGINE_HOST_${_cap_upper}=1)
   endif()
 endforeach()
+# `script.types` and `script.check` (script_methods.h) are the host's own methods over the scripting
+# capability, with their params and results in a schema library of the host's own: without the
+# capability the library is not declared and the empty registration is compiled in the methods'
+# place, so neither is in `engine.methods` and no source asks which configuration it is in.
+engine_schema_library(NAME engine_host_schemas SCHEMAS script_methods.schema CAPABILITY scripting)
+set(_host_script_methods script_methods_off.cpp)
+if(TARGET engine::scripting)
+  set(_host_script_methods script_methods.cpp)
+  list(APPEND _host_deps engine_host_schemas)
+endif()
 # The scene generators this configuration has (ADR-0046; docs/subsystems/scene_gen.md, "Which
 # generators a host carries"): the build's one list, every module tagged GENERATOR, linked for their
 # registrars alone, which is what makes `render.load` read a scene whose terrain names the dunes or
@@ -41,7 +51,7 @@ endforeach()
 engine_host_generators(engine_host _host_deps)
 engine_app(NAME engine_host OUTPUT engine-host
   SOURCES main.cpp render_methods.cpp ops_methods.cpp store_query.cpp profile_methods.cpp
-          console.cpp listen.cpp
+          console.cpp listen.cpp ${_host_script_methods}
   DEPS ${_host_deps}
   E2E_TESTS tests/transport_tests.cpp)
 if(_host_defs)
@@ -49,6 +59,15 @@ if(_host_defs)
 endif()
 # A save names the engine that wrote it (`SaveManifest::saved_by`), as engine.info does.
 target_compile_definitions(engine_engine_host PRIVATE ENGINE_VERSION="${PROJECT_VERSION}")
+# `script.check` hands any client's text to Luau's compiler, which recurses over its nesting to a
+# depth of 1000 before it refuses, and MSVC's linker gives a thread one megabyte. Luau's own tests
+# link with two and still lower that depth to 300 in a debug build and 200 under AddressSanitizer,
+# so the full depth may want 7 and 10 MB. A request is answered on the main thread or a
+# connection's, and both take what the executable's header says: 16 MB, of address space, since a
+# page is committed when a thread reaches it.
+if(MSVC)
+  target_link_options(engine_engine_host PRIVATE /STACK:16777216)
+endif()
 # `bench` is here for foundation/bench/machine_state.h alone: render.benchmark reports what else
 # the machine was doing, in the same shape and with the same thresholds the CPU benchmarks use,
 # rather than growing a second copy of the sampler (docs/subsystems/bench.md).
