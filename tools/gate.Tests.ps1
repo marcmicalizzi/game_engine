@@ -1742,7 +1742,10 @@ exit 0
   $verdictA = Join-Path $av 'bA-gate.verdict.json'
   # T250: two parted tests in the gate's msvc-debug build; x.2 gave up in the suite and passed on its
   # second look, so x is written only with that look's log, and y.2 ran nowhere, so y is not written.
-  Write-Text (Join-Path $gateTree 'build/msvc-debug/CTestTestfile.cmake') (@('x.1', 'x.2', 'y.1', 'y.2' | ForEach-Object { "add_test([=[$_]=] `"t`" `"--duration=true`" [=[--source-file=*/a.cpp,*\a.cpp]=])" }) -join "`n")
+  # x's lines are as CMake writes them from 4.4, the name quoted, and y's as it did before, in
+  # brackets (roadmap T385): the rows written below are x's, so the quoted form is the one read.
+  Write-Text (Join-Path $gateTree 'build/msvc-debug/CTestTestfile.cmake') ((@('x.1', 'x.2' | ForEach-Object { "add_test(`"$_`" `"t`" `"--duration=true`" [[--source-file=*/a.cpp,*\a.cpp]])" }) +
+      @('y.1', 'y.2' | ForEach-Object { "add_test([=[$_]=] `"t`" `"--duration=true`" [=[--source-file=*/a.cpp,*\a.cpp]=])" })) -join "`n")
   $suiteLog = Join-Path $av 'bA-msvc-debug-suite-LastTest-1.log'; Write-Text $suiteLog (Format-CTestLog @('x.1:passed', 'x.2:gaveup', 'y.1:passed'))
   $lookLog = Join-Path $av 'bA-msvc-debug-rerun-x.2-LastTest-2.log'; Write-Text $lookLog (Format-CTestLog @('x.2:passed'))
   # The suite's run kept its holds beside its log; the second look's did not (T273).

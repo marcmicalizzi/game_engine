@@ -372,6 +372,20 @@ try {
     (@($ctestRead[1].command) -join '|') -eq 'X:/b/bin/engine_gfx_tests.exe' -and
     (@($ctestRead[2].command) -join '|') -eq 'X:/b/bin/far.exe|--x'
   }
+  # The same read of the lines CMake writes from 4.4 (roadmap T385; the two forms as 4.3.0 and
+  # 4.5.1 wrote one add_test on 2026-12-22): the name quoted, an argument with a backslash in
+  # brackets and as written, the rest quoted as before.
+  [void](New-Item -ItemType Directory -Force -Path (Join-Path $ctestScratch 'c'))
+  [System.IO.File]::WriteAllText((Join-Path $ctestScratch 'c/CTestTestfile.cmake'), (@(
+    'add_test("r.1" "X:/b/bin/engine_r_tests.exe" "--duration=true" [[--source-file=*/a.cpp,*\a.cpp]])',
+    'set_tests_properties("r.1" PROPERTIES  LABELS "unit;r" _CMAKE_TEST_BUILD_DEPENDS "" _BACKTRACE_TRIPLES "x;1;add_test")',
+    'add_test("q\"n" "X:/b/bin/p.exe" [==[a]]b]==] "s\\z")') -join "`n"))
+  $ctestQuoted = @((Get-CTestCommands -BuildDir (Join-Path $ctestScratch 'c')) | ConvertFrom-Json).tests
+  Test-That 'the CTest files of CMake 4.4 and later read: a quoted name, a bracket argument as written, no property line (T385)' {
+    ((@($ctestQuoted) | ForEach-Object { $_.name }) -join '|') -eq 'r.1|q"n' -and
+    (@($ctestQuoted[0].command) -join '|') -eq 'X:/b/bin/engine_r_tests.exe|--duration=true|--source-file=*/a.cpp,*\a.cpp' -and
+    (@($ctestQuoted[1].command) -join '|') -eq 'X:/b/bin/p.exe|a]]b|s\z'
+  }
 } finally {
   Remove-Item -LiteralPath $ctestScratch -Recurse -Force -ErrorAction SilentlyContinue
 }

@@ -202,3 +202,32 @@ what showed the cause and what verified the mend.
   test's old line is an error ("call to deleted member function 'build'", shown by compiling it)
   and not a read of a dead object. Verified by building every caller in `linux-clang-debug`: the
   renderer, its tests and `doc_scene`'s tests.
+
+## What the Windows suite said once it built, 2026-12-22
+
+The run on the branch that carried the mends above was the first in which `msvc-debug` and
+`msvc-release` reached their tests since mid-November. One entry a cause. **Nothing here ran on
+Windows**: each mend was made and checked on Linux, and the next hosted run accepts or rejects it.
+
+- **`tools.affected` (two checks, "the tree's CTest files list its tests and ninja its targets" and
+  "every target the tree's 0 module tests … run") and `tools.test_costs` (the two T283 checks of a
+  scratch configure), both presets: one cause, the image's CMake.** From 4.4 CMake writes a test's
+  name in `CTestTestfile.cmake` quoted, `add_test("r.1" …)`, and an argument holding a backslash
+  as a bracket argument, `[[--source-file=*/a.cpp,*\a.cpp]]`; up to 4.3 it wrote the name in
+  brackets, `add_test([=[r.1]=] …)`, and every argument quoted. Shown here with CMake 3.28.3,
+  4.2.1, 4.3.0, 4.4.0 and 4.5.1 over one scratch project, the first three writing the old form and
+  the last two the new. Four readers knew the old form alone and read a tree of the new as holding
+  no test: `Get-CTestCommands` (`tools/lib/Affected.psm1`), `tools/test-costs.ps1` under
+  `-Predict` and under `-Whole`, and `tools/after-gate.ps1`'s list of parted tests; the two T283
+  checks looked for the bracket spelling in the file a configure wrote. Both failures were
+  reproduced on Linux by handing the tests CMake 4.5.1 (`tools.test_costs` the same two checks,
+  `tools.affected` over this tree configured by it the same two), and both pass after:
+  `tools.test_costs` with 3.28.3, 4.3.0 and 4.5.1, `tools.affected` over the tree as 4.5.1
+  configured it. The readers take either form now, and the T283 checks ask whether the test is
+  registered, whichever way the name is spelt. Each reader has a check on lines of the new form:
+  those of `tools.affected` and `tools.test_costs` were seen to fail without the mend, and
+  after-gate's is its scenario's fixture, whose first parted test is now written the new way
+  (`tools.gate_scenarios`, registered on `msvc-debug` alone; run here by hand, passing). That the image's CMake is 4.4 or later is a reading: the log
+  names no version, and says "Building for: Visual Studio 18 2026", a generator CMake has from
+  4.2. That line is not the cause: a scratch configure that names no generator takes the image's
+  default, a multi-configuration one, and the two checks hold under it as under Ninja.
