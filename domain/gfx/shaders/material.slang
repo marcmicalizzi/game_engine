@@ -647,8 +647,9 @@ bool carry_rest_direction(SceneGeometry geo, InstanceDesc instance, TriangleFetc
 // facet to facet by the facets' strain), where the derived one is flat across each triangle, and
 // with the handedness the file states. The normal is the outward one (`transform_normal`) and the
 // tangent the asset's moved by the linear part, so under a mirroring instance
-// `cross(normal, tangent)` is the mirror image of the asset's bitangent turned over: the product takes the instance's handedness too (`instance_handedness`; R202,
-// docs/subsystems/gfx.md, "A mirroring instance"). The derived frame below needs none, since its
+// `cross(normal, tangent)` is the mirror image of the asset's bitangent turned over: the product
+// takes the instance's handedness too (`instance_handedness`; R202, docs/subsystems/gfx.md, "A
+// mirroring instance"). The derived frame below needs none, since its
 // bitangent comes from the positions and only its length is taken against the normal. A corner
 // without a tangent sends the triangle to the derived frame below, and so does a deformed triangle
 // with no area. Until R203 every **deformed** instance went there too, since its stream holds rest
