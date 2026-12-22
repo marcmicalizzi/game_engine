@@ -2965,8 +2965,8 @@ bool GpuScene::upload_geometry(const ResolvedSettings& resolved, std::string* er
         if (i < water_surface_of_.size() && water_surface_of_[i] != ~0u)
           desc.joints =
               water_surfaces_.address + u64{water_surface_of_[i]} * sizeof(gfx::WaterSurface);
-        if (water_live) {  // W192: slot 0's copy of its grid; a frame names its own slot's
-          desc.cache = water_live_grid_address(0, water_live_of[i]);
+        if (water_live) {  // W192: place 0's copy of its grid; a frame names its own place's
+          desc.cache = water_live_grid_address(place_at(0), water_live_of[i]);
           water_live_deforms_[water_live_of[i]] = deform_descs_.size();
         }
         water_deforms_.push_back(deform_descs_.size());
@@ -3171,7 +3171,7 @@ u64 GpuScene::stream_params_address(u32 slot) const noexcept {
 //   - the stream's six arrays and the `gfx::MorphParams` block that names them. They are the
 //     *scene's*: `merge_cluster_meshes` concatenated every mesh's channels and keyed the slices
 //     by the global cluster index, so one block serves every mesh and every view of a frame.
-//   - one weights region per frame slot, `2 * channels` floats per deformed instance. The static
+//   - one weights region per frame place, `2 * channels` floats per deformed instance. The static
 //     half is written once here and again whenever the settings' weights change; the pose half is
 //     what a frame writes from `FrameDesc::morph_weights`.
 //   - the static shape caches, handed out in instance order until the budget runs out. An
@@ -3320,7 +3320,7 @@ void GpuScene::set_static_weights(std::span<const f32> weights) {
   // Every slot, not just the current one: the static weights are the scene's, so a slot the frame
   // loop has not reached yet must already hold them rather than the previous character's.
   for (u32 slot = 0; slot < k_joint_slots; ++slot) {
-    f32* region = morph_weight_slot(slot);
+    f32* region = morph_weight_slot(place_at(slot));
     for (u32 d = 0; d < deform_descs_.size(); ++d) {
       const u32 first = deform_descs_[d].first_channel;
       const u32 count = deform_descs_[d].channel_count;
@@ -3363,7 +3363,7 @@ bool GpuScene::set_instance_static_weights(u32 instance, std::span<const f32> we
   // Every slot, as `set_static_weights` writes them: a slot the frame loop has not reached yet
   // must already hold the new shape. Only this entry's static half; every other instance keeps its.
   for (u32 slot = 0; slot < k_joint_slots; ++slot) {
-    f32* statics = morph_weight_slot(slot) + u64{d} * 2 * morph_channel_count_;
+    f32* statics = morph_weight_slot(place_at(slot)) + u64{d} * 2 * morph_channel_count_;
     for (u32 c = 0; c < channels; ++c)
       statics[c] = c < weights.size() ? weights[c] : 0.0f;
   }
@@ -3475,40 +3475,46 @@ bool GpuScene::make_water_live(Vector<u32>& live_of, std::string* error) {
   return true;
 }
 
-// Each slot's copy of a live record names that slot's copy of its grid. The copies are written here,
-// with the table; a skinned or morphed frame rewrites its records from the static table, whose live
-// record names slot 0's grid, and the frame's recording puts its own slot's grid back in each
-// (scene_renderer.cpp), so every slot reads its own (water.md, "A body drawn from the live
-// state").
+// Each place's copy of a live record names that place's copy of its grid (frame_places.h). The
+// copies are written here, with the table; a skinned or morphed frame rewrites its records from the
+// static table, whose live record names place 0's grid, and the frame's recording puts its own
+// place's grid back in each (scene_renderer.cpp), so every place reads its own (water.md, "A body
+// drawn from the live state").
 void GpuScene::stamp_water_live_slots() noexcept {
   if (deform_frames.mapped == nullptr) return;
-  for (u32 slot = 0; slot < k_joint_slots; ++slot) {
+  for (u32 p = 0; p < k_joint_slots; ++p) {
     for (u32 k = 0; k < water_live_deforms_.size(); ++k) {
       const u32 d = water_live_deforms_[k];
-      if (d < deform_capacity_) deform_frame(slot)[d].cache = water_live_grid_address(slot, k);
+      if (d >= deform_capacity_) continue;
+      deform_frame(place_at(p))[d].cache = water_live_grid_address(place_at(p), k);
     }
   }
 }
 
-u64 GpuScene::water_live_grid_address(u32 slot, u32 k) const noexcept {
-  if (k >= water_live_load_.size() || slot >= k_joint_slots) return 0;
+u64 GpuScene::water_live_grid_address(FramePlace place, u32 k) const noexcept {
+  if (k >= water_live_load_.size()) return 0;
   return water_live_grids_.address +
-         (u64{slot} * water_live_load_.size() + k) * sizeof(gfx::WaterLiveGrid);
+         (u64{place.index()} * water_live_load_.size() + k) * sizeof(gfx::WaterLiveGrid);
 }
 
-bool GpuScene::set_water_live_source(u32 k, u64 state, u64 bed, u32 slot,
+bool GpuScene::set_water_live_source(u32 k, u64 state, u64 bed, FramePlace place,
                                      f32 dry_depth_m) const noexcept {
   if (k >= water_live_load_.size() || water_live_grids_.mapped == nullptr) return false;
-  if (slot != ~0u && slot >= k_joint_slots) return false;
   gfx::WaterLiveGrid grid = water_live_load_[k];
   grid.state = state != 0 ? state : water_live_zero_.address;
   grid.bed = bed != 0 ? bed : water_live_zero_.address;
   if (dry_depth_m >= 0.0f) grid.dry_depth_m = dry_depth_m;
   auto* copies = static_cast<gfx::WaterLiveGrid*>(water_live_grids_.mapped);
-  for (u32 s = 0; s < k_joint_slots; ++s) {
-    if (slot == ~0u || s == slot) copies[u64{s} * water_live_load_.size() + k] = grid;
-  }
+  copies[u64{place.index()} * water_live_load_.size() + k] = grid;
   return true;
+}
+
+// A stand-in set once between frames: every place's copy.
+bool GpuScene::set_water_live_source(u32 k, u64 state, u64 bed) const noexcept {
+  bool set = true;
+  for (u32 p = 0; p < k_joint_slots; ++p)
+    set = set_water_live_source(k, state, bed, place_at(p)) && set;
+  return set;
 }
 
 void GpuScene::set_water_live_reads(const gfx::RenderGraph* graph, gfx::RgBuffer state,
@@ -3536,7 +3542,7 @@ u32 GpuScene::take_static_cache_rebuilds() noexcept {
 
 // **The trees' device side** (renderer.md, "The flora stage"): the scene's motion vertex stream —
 // each tree mesh's records at its run of the merged vertex streams, zero for every other mesh,
-// which no rigid instance reads — and the part-pose table, a region per frame slot like the joint
+// which no rigid instance reads — and the part-pose table, a region a frame place like the joint
 // matrices, host-visible and persistently mapped, so a frame's poses are written in place. Every
 // region starts at rest. The ground the wind is asked of is the sand detail's when the scene has
 // one, and one made here for a terrain that has none.
@@ -3682,7 +3688,7 @@ void GpuScene::flora_counts(bool policy) noexcept {
   flora_stats_.workers = flora_poser_.worker_count();
   flora_stats_.tail_records = tail_trees_.size();
   // What the tail's room costs: its records in the table and every per-frame copy, and its parts'
-  // poses in every slot's region and their push state.
+  // poses in every place's region and their push state.
   const u64 tail_parts = u64{flora_part_capacity_ - load_flora_parts_};
   flora_stats_.tail_bytes =
       u64{deform_capacity_ - load_deforms_} * sizeof(gfx::DeformDesc) *
@@ -3718,7 +3724,7 @@ void GpuScene::put_deform_record(u32 index, const gfx::DeformDesc& desc) noexcep
   // frame's copy, which a skinned frame's rewrite of its own never reached (renderer.md).
   if (deform_frames.mapped != nullptr) {
     for (u32 slot = 0; slot < k_joint_slots; ++slot)
-      deform_frame(slot)[index] = desc;
+      deform_frame(place_at(slot))[index] = desc;
   }
 }
 
@@ -3755,7 +3761,7 @@ bool GpuScene::make_deform_tables(bool frames, std::string* error) {
       const u64 room = u64{deform_capacity_} * sizeof(gfx::DeformDesc);
       ENGINE_ASSERT(deform_frames.size >= room * k_joint_slots, "the copies hold the capacity");
       for (u32 slot = 0; slot < k_joint_slots; ++slot)
-        std::memcpy(deform_frame(slot), deform_descs_.data(), used < room ? used : room);
+        std::memcpy(deform_frame(place_at(slot)), deform_descs_.data(), used < room ? used : room);
     }
     stamp_water_live_slots();
     return true;
@@ -3766,7 +3772,7 @@ bool GpuScene::make_deform_tables(bool frames, std::string* error) {
     return false;
   }
   for (u32 slot = 0; slot < k_joint_slots; ++slot) {
-    if (used > 0) std::memcpy(deform_frame(slot), deform_descs_.data(), used);
+    if (used > 0) std::memcpy(deform_frame(place_at(slot)), deform_descs_.data(), used);
   }
   stamp_water_live_slots();
   return true;
@@ -3800,8 +3806,9 @@ u32 GpuScene::block_stamp(const DynamicBlock& block) {
   return stamp;
 }
 
-u64 GpuScene::flora_frame(u32 slot, const FrameFlora& frame, u64 frame_index, f64 world_time_s,
-                          f64 sky_time_s, const WorldEye& eye, const gfx::WindLive& live) noexcept {
+u64 GpuScene::flora_frame(u32 slot, FramePlace place, const FrameFlora& frame, u64 frame_index,
+                          f64 world_time_s, f64 sky_time_s, const WorldEye& eye,
+                          const gfx::WindLive& live) noexcept {
   ++flora_frames_;  // what a given-back record's age is counted in
   // Where the eye stands, for the next commit's nearest-first admission past the tail's budget.
   set_tail_eye(to_world(eye));
@@ -3812,9 +3819,11 @@ u64 GpuScene::flora_frame(u32 slot, const FrameFlora& frame, u64 frame_index, f6
     return 0;
   }
   write_sway_caps(slot);  // the LOD caps (R206), before any pass of this frame reads them
-  // The pose ring's next region, never the frame slot's (T383): the motion pass's second write
-  // reads last frame's, which a slot's region would have the next frame rewrite under it.
-  const u32 ring = flora_region_ = (flora_region_ + 1) % k_joint_slots;
+  // The region of the frame's place, never the frame slot's (T383; frame_places.h): the motion
+  // pass's second write reads last frame's, which a slot's region would have the next frame
+  // rewrite under it. The renderer's owner steps it at the submission, so a recording that failed
+  // is posed again into the same region and last frame's stays whole.
+  const u32 ring = place.index();
   u8* region = static_cast<u8*>(flora_poses_.mapped) + u64{ring} * flora_region_bytes();
   const u64 poses_address =
       flora_poses_.address + u64{ring} * flora_region_bytes() + gfx::k_flora_field_frame_bytes;
@@ -3904,9 +3913,10 @@ u64 GpuScene::flora_frame(u32 slot, const FrameFlora& frame, u64 frame_index, f6
   flora_stats_.pose_ns_sum += static_cast<u64>(pose_ns);
   flora_stats_.pose_ns_max = std::max(flora_stats_.pose_ns_max, static_cast<u64>(pose_ns));
   ++flora_stats_.posed_frames;
+  flora_stats_.posed_place = ring;  // the region just written, for the case that holds it (T383)
   flora_stats_.pushed_parts = posed.pushed_parts;
   flora_moving_ = posed.moving || field_moving;
-  measure_motion(ring, eye);  // the census's (R206): nothing unless it measures
+  measure_motion(place, eye);  // the census's (R206): nothing unless it measures
   count_sway_rings();         // R413's: nothing unless it counts
   return poses_address;
 }

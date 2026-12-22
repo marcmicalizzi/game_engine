@@ -560,7 +560,7 @@ struct State {
   u32 reaches = 0;
   const gfx::Device* device = nullptr;
   Vector<gfx::BufferResource> look_bed;        // by tile; empty for a tile with no body
-  Vector<gfx::BufferResource> look_depth;      // by tile, then frame slot
+  Vector<gfx::BufferResource> look_depth;      // by tile, then frame place (R420)
   Vector<water_live::TileObserver> stand_ins;  // a tile's centre each, where no walker observes
   const FlySession* session = nullptr;         // a walking session's walker is the one observer
   u64 look_ticks = 0;
@@ -577,11 +577,12 @@ bool record_step(const renderer::FrameStepContext& context, void* user, std::str
   State& state = *static_cast<State*>(user);
   if (!state.water.record(*context.graph, context.timer, k_zone, context.slot, error)) return false;
   // W192 (water.md, "A body drawn from the live state"): the body's grid reads this recording's
-  // current copy, and the pool pass declares the step's buffers as reads.
+  // current copy, and the pool pass declares the step's buffers as reads. The grid's copy is the
+  // frame's place's, never the slot's (R419): the next frame reads it as last frame's.
   if (state.body != ~0u && state.renderer != nullptr) {
     const water_live::StateView view = state.water.reader(*context.graph);
     const renderer::GpuScene& scene = state.renderer->scene();
-    scene.set_water_live_source(state.body, view.state_address, view.bed_address, context.slot,
+    scene.set_water_live_source(state.body, view.state_address, view.bed_address, context.place,
                                 water_live::StepParams{}.dry_depth_m);  // the solver's default
     scene.set_water_live_reads(context.graph, view.state, view.bed);
   }
@@ -647,15 +648,16 @@ void look_tick(State& s, f64 rate) {
   slowest = std::max(slowest, ms);
 }
 
-// The frame step: each body of an awake tile is pointed at this slot's copy of its tile's depths,
-// written now, and every other body at the GPU scene's zero buffer, parked under the ground. It
-// records no pass: the copies are host-visible and written before the recording is submitted.
+// The frame step: each body of an awake tile is pointed at its tile's depth plane of this frame's
+// place, written now, and every other body at the GPU scene's zero buffer, parked under the
+// ground. It records no pass: the planes are host-visible and written before the recording is
+// submitted. By the place and never the frame slot (R420; renderer.md, "The frame's place"): the
+// next frame's second pool write reads this plane through last frame's grid copy, and by slot the
+// frame after was writing it.
 bool record_look(const renderer::FrameStepContext& context, void* user, std::string* error) {
+  (void)error;  // nothing here fails: a place is always one of the planes
   State& s = *static_cast<State*>(user);
-  if (context.slot >= renderer::k_joint_slots) {
-    if (error != nullptr) *error = "live water: a frame slot past the bodies' copies";
-    return false;
-  }
+  const u32 place = context.place.index();  // which of a tile's planes this frame writes
   const renderer::GpuScene& scene = s.renderer->scene();
   const f32 dry = water_live::StepParams{}.dry_depth_m;
   u32 live = 0;
@@ -665,14 +667,14 @@ bool record_look(const renderer::FrameStepContext& context, void* user, std::str
     if (body == ~0u) continue;
     if (s.tiles->awake(t)) ++owed;
     if (!s.bodies.drawn(t)) {
-      (void)scene.set_water_live_source(body, 0, 0, context.slot);
+      (void)scene.set_water_live_source(body, 0, 0, context.place);
       continue;
     }
-    const gfx::BufferResource& depth = s.look_depth[t * renderer::k_joint_slots + context.slot];
+    const gfx::BufferResource& depth = s.look_depth[t * renderer::FramePlaces::k_places + place];
     s.bodies.depths(*s.tiles, t,
                     {static_cast<f32*>(depth.mapped),
                      usize{water_live::k_tile_cells} * water_live::k_tile_cells});
-    (void)scene.set_water_live_source(body, depth.address, s.look_bed[t].address, context.slot,
+    (void)scene.set_water_live_source(body, depth.address, s.look_bed[t].address, context.place,
                                       dry);
     ++live;
   }
@@ -712,7 +714,7 @@ bool look_start(State& s, std::string* error) {
   return true;
 }
 
-// The switch's load: the tiles, the bodies' storage (a bed and a depth copy a frame slot, 64²
+// The switch's load: the tiles, the bodies' storage (a bed and a depth plane a frame place, 64²
 // floats each, host-visible), the stand-ins and the frame step. Everything a frame touches is made
 // here.
 bool look_load(State& s, const gfx::Device& device, renderer::SceneRenderer& renderer,
@@ -724,16 +726,16 @@ bool look_load(State& s, const gfx::Device& device, renderer::SceneRenderer& ren
   const u64 bytes = u64{water_live::k_tile_cells} * water_live::k_tile_cells * sizeof(f32);
   const gfx::BufferUsage usage = gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress;
   s.look_bed.resize(tiles, gfx::BufferResource{});
-  s.look_depth.resize(tiles * renderer::k_joint_slots, gfx::BufferResource{});
+  s.look_depth.resize(tiles * renderer::FramePlaces::k_places, gfx::BufferResource{});
   for (u32 t = 0; t < tiles; ++t) {
     if (s.bodies.body_of(t) == ~0u) continue;
     if (!gfx::create_buffer(device, bytes, usage, true, s.look_bed[t], error)) return false;
     s.bodies.beds(s.look_desc, t,
                   {static_cast<f32*>(s.look_bed[t].mapped),
                    usize{water_live::k_tile_cells} * water_live::k_tile_cells});
-    for (u32 slot = 0; slot < renderer::k_joint_slots; ++slot)
+    for (u32 p = 0; p < renderer::FramePlaces::k_places; ++p)
       if (!gfx::create_buffer(device, bytes, usage, true,
-                              s.look_depth[t * renderer::k_joint_slots + slot], error))
+                              s.look_depth[t * renderer::FramePlaces::k_places + p], error))
         return false;
   }
   // A stand-in observer at each tile's centre, for a run with no walker: the reach awake whole.

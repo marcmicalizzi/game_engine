@@ -908,13 +908,13 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   }
 
   // The joint buffer holds `k_joint_slots` frames' worth of bone matrices, one region per frame
-  // slot, which is what makes the host write safe with no staging copy and no barrier. A renderer
-  // with more frames in flight than regions would write a region the GPU is still reading, so it
-  // is refused here rather than discovered as a character that twitches one frame in ten.
+  // place (frame_places.h), which is what makes the host write safe with no staging copy and no
+  // barrier. A renderer with more frames in flight than regions would write a region the GPU is
+  // still reading, so it is refused here rather than discovered as a twitching character.
   if (scene.skinned() && desc.frames_in_flight > k_joint_slots) {
     if (error != nullptr) {
       *error = "a skinned scene supports at most " + std::to_string(k_joint_slots) +
-               " frames in flight; the joint buffer has one region per frame slot";
+               " frames in flight; the joint buffer has one region per frame place";
     }
     destroy();
     return false;
@@ -932,11 +932,28 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   if ((scene.flora() || scene.flora_tail()) && desc.frames_in_flight > k_joint_slots) {
     if (error != nullptr) {
       *error = "a scene whose trees sway supports at most " + std::to_string(k_joint_slots) +
-               " frames in flight; its part-pose table has one region per frame slot";
+               " frames in flight; its part-pose table has one region per frame place";
     }
     destroy();
     return false;
   }
+  // And every other table kept by the frame's place (frame_places.h): a morphed mesh's weights, a
+  // lifted or a live water body's records and grid copies. A recording writes the place the third
+  // recording before it wrote, and with more frames in flight than places that frame may still be
+  // on the card reading it.
+  if ((scene.has_frame_table() || scene.morphed() || scene.water_live_count() > 0) &&
+      !FramePlaces::fits(desc.frames_in_flight)) {
+    if (error != nullptr) {
+      *error = "a scene with a per-frame deform table supports at most " +
+               std::to_string(FramePlaces::k_places) +
+               " frames in flight; its tables have one region per frame place";
+    }
+    destroy();
+    return false;
+  }
+  // The frame's place starts again with the renderer: nothing committed, so the first frame reads
+  // no last frame, and the count decides whether last frame's place is ever handed over.
+  places_.reset(desc.frames_in_flight);
 
   // A streamed world's tables: one set per frame in flight, so a change is written into a set no
   // frame in flight reads and never waits for the device (GpuScene, "Instances that come and go").
@@ -1751,6 +1768,10 @@ void SceneRenderer::reset_history() noexcept {
 
 u64 SceneRenderer::motion_bytes() const noexcept {
   return motion_ != nullptr ? motion_->device_bytes() : 0;
+}
+
+bool SceneRenderer::motion_reads_last_inputs() const noexcept {
+  return motion_ != nullptr && motion_->reads_last_inputs();
 }
 
 const gfx::BufferResource* SceneRenderer::motion_pool() const noexcept {
@@ -3628,6 +3649,9 @@ u64 SceneRenderer::submit_recorded(const FrameDesc& frame, std::string* error) {
     value = frames_.end_frame();
   }
   recording_ = false;
+  // Accepted: the frame's place steps here and nowhere else (frame_places.h), so a recording that
+  // failed above, or that the queue refused, is written again where it was.
+  if (value != 0) places_.commit();
   if (value != 0) commit_frame_steps(slot, frame.frame_index, value);  // accepted (frame_step.h)
   if (value == 0) sky_.forget_frame_tables();  // R284: refused, so its sky tables never ran
   if (slot < slot_frame_.size()) {
@@ -4147,20 +4171,20 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
 
   // ---- the tick's bone matrices (docs/subsystems/animation.md, "The renderer contract") -------
   //
-  // One memcpy of the whole population's matrices into this slot's region, then one pass over the
-  // deform table rewriting the two words that change. The slot was not reused until the GPU
-  // finished the frame that last had it, so neither write races a read, and neither allocates.
-  // Everything else about the pool pass — the indirect dispatch, the per-run blocks below — is
-  // exactly what a procedural deformer already does.
+  // One memcpy of the whole population's matrices into the frame's place (frame_places.h: never
+  // the frame slot's region, which the frame after would write under the next frame's second pool
+  // write, R419), then one pass over the deform table rewriting the two words that change.
+  // Everything else about the pool pass is exactly what a procedural deformer already does.
+  const FramePlace place = places_.write();
   u64 deform_table_address = scene.deform_table.address;
   // **The trees' poses** (renderer.md, "The flora stage"): every swaying instance's parts posed
-  // from the frame's wind and walker into the pose ring's next region (T383), on the CPU and in
+  // from the frame's wind and walker into the frame's place's region (T383), on the CPU and in
   // place, before the pool pass reads them. Zero, and nothing written, in a scene with no tree.
   // The frame's clocks (clocks.h): the sky's hour, the scene's epoch plus the frame's sky seconds.
   const f64 sky_time_s = scene.epoch_s() + frame.sky_time_s;
   const u64 flora_table =
-      scene.flora_frame(slot, frame.flora, frame.frame_index, frame.world_time_s, sky_time_s,
-                        frame_origin, frame.wind);
+      scene.flora_frame(slot, place, frame.flora, frame.frame_index, frame.world_time_s,
+                        sky_time_s, frame_origin, frame.wind);
   // **The far field at rest** (renderer.md, "The far field at rest"; R152): the frame's field
   // block, which the pool's allocator and the chain's records ask whether an instance rests.
   const u64 field_block =
@@ -4174,13 +4198,13 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
                       log::field("joints", span), log::field("max_joints", scene.max_joints()));
     }
     if (uploaded > 0) {
-      std::memcpy(scene.joint_slot(slot), frame.joints.data(),
+      std::memcpy(scene.joint_slot(place), frame.joints.data(),
                   u64{uploaded} * sizeof(anim::JointMatrix));
     }
-    gfx::DeformDesc* table = scene.deform_frame(slot);
+    gfx::DeformDesc* table = scene.deform_frame(place);
     const std::span<const gfx::DeformDesc> statics = scene.deform_descs();
     const std::span<const u32> owners = scene.deform_instances();
-    const u64 base = scene.joint_slot_address(slot);
+    const u64 base = scene.joint_slot_address(place);
     for (u32 d = 0; d < statics.size(); ++d) {
       gfx::DeformDesc desc = statics[d];
       const u32 instance = owners[d];
@@ -4196,17 +4220,17 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
         }
       }
       table[d] = desc;
-      if (const u64 grid = scene.water_live_cache(slot, d)) table[d].cache = grid;  // W192
+      if (const u64 grid = scene.water_live_cache(place, d)) table[d].cache = grid;  // W192
     }
-    deform_table_address = scene.deform_frame_address(slot);
+    deform_table_address = scene.deform_frame_address(place);
   }
   // **The water's clock in the pool's records** (S100; water.md, "The mesh"): a lifted body's
-  // record carries the frame's water clock and the tide's phase as float bits in this slot's copy
+  // record carries the frame's water clock and the tide's phase as float bits in this place's copy
   // of the table — the clock reduced in double as the resolve's is (`water_clock`), the tide's
   // phase the world clock over M2's period — so the pool lifts the mesh to the waves the resolve
   // shades.
   if (scene.water_lifted() && scene.has_frame_table()) {
-    gfx::DeformDesc* table = scene.deform_frame(slot);
+    gfx::DeformDesc* table = scene.deform_frame(place);
     const f32 clock = gfx::water_clock(frame.world_time_s);
     const f64 tide_cycles = frame.world_time_s / gfx::k_water_m2_period_s;
     const f32 tide_phase = static_cast<f32>(tide_cycles - std::floor(tide_cycles));
@@ -4214,11 +4238,11 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
       table[d].first_part = std::bit_cast<u32>(clock);
       table[d].first_channel = std::bit_cast<u32>(tide_phase);
     }
-    deform_table_address = scene.deform_frame_address(slot);
+    deform_table_address = scene.deform_frame_address(place);
   }
 
   // The **pose** morph weights, on the same contract as the joint matrices: one span in, one
-  // write into this slot's region, and each deformed instance's record pointed at its own run of
+  // write into this place's region, and each deformed instance's record pointed at its own run of
   // it. The static half is the scene's and is left exactly as it was, which is the whole
   // difference between the two stages.
   //
@@ -4228,7 +4252,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   if (scene.morphed()) {
     const u32 channels = scene.morph_channel_count();
     const std::span<const gfx::DeformDesc> statics = scene.deform_descs();
-    f32* region = scene.morph_weight_slot(slot);
+    f32* region = scene.morph_weight_slot(place);
     // The load's entries carry weights; a streamed world's trees past them carry none
     // (renderer.md, "Streamed trees sway").
     const u32 weighted = scene.load_deform_count();
@@ -4240,18 +4264,18 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
         pose[c] = at < frame.morph_weights.size() ? frame.morph_weights[at] : 0.0f;
       }
     }
-    // A morphed scene always has a per-frame table, because the pose weights live in a per-slot
-    // region and each record has to point at this slot's.
-    gfx::DeformDesc* table = scene.deform_frame(slot);
-    const u64 weights_base = scene.morph_weight_slot_address(slot);
+    // A morphed scene always has a per-frame table, because the pose weights live in a per-place
+    // region and each record has to point at this place's.
+    gfx::DeformDesc* table = scene.deform_frame(place);
+    const u64 weights_base = scene.morph_weight_slot_address(place);
     for (u32 d = 0; d < statics.size(); ++d) {
       if (!scene.skinned()) table[d] = statics[d];
-      if (const u64 grid = scene.water_live_cache(slot, d)) table[d].cache = grid;  // W192
-      // A field record's `weights` is the scene's paint pool (G308), never a slot's weights.
+      if (const u64 grid = scene.water_live_cache(place, d)) table[d].cache = grid;  // W192
+      // A field record's `weights` is the scene's paint pool (G308), never a place's weights.
       if (d < weighted && (table[d].stages & gfx::k_deform_flora_field) == 0)
         table[d].weights = weights_base + u64{d} * 2 * channels * sizeof(f32);
     }
-    deform_table_address = scene.deform_frame_address(slot);
+    deform_table_address = scene.deform_frame_address(place);
     // The cached entries whose static weights changed since the last frame (all of them after a
     // scene-wide change, one after an instance's; renderer.md, "Morphed instances").
     if (scene.static_cache_dirty()) cache_rebuilds = scene.take_static_cache_rebuilds();
@@ -4919,7 +4943,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     resolve.water_open_material = scene.water_open_material();
     resolve.water_shores = scene.water_shores_address();
     resolve.water_shore_count = scene.water_shore_count();
-    resolve.water_live = scene.water_live_grid_address(slot, 0);  // R273: this slot's grids
+    resolve.water_live = scene.water_live_grid_address(place, 0);  // R273: this place's grids
     resolve.water_live_count = resolve.water_live != 0 ? scene.water_live_count() : 0u;
     resolve.water_live_flags = scene.water_live_relief() ? gfx::k_water_live_relief : 0u;
     eye_water_resolve(frame.eye_water, frame.camera.position.y, resolve);  // W370 (water_eye.h)
@@ -5223,7 +5247,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     mf.tables_changed =
         write_tables && tables_.layout && (tables_.whole || !resolved_.accumulation_layout_follow);
     if (write_tables && !tables_.whole) mf.fresh = tables_.fresh;  // R194 leg 2
-    motion_->prepare(mf, views_, scene);
+    motion_->prepare(mf, views_, scene, places_);
   }
 
   // ---- the shadow cascades' cull blocks, draws, index expansions and pool passes ---------------
@@ -5597,7 +5621,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
                                                     : gfx::PipelineStage::FragmentShader,
                            gfx::MemoryAccess::ShaderSampledRead);
   }
-  const gfx::RgBuffer rg_vis = graph.import_buffer("visibility", targets.vis);
+  const gfx::RgBuffer rg_vis = import_kept(graph, "visibility", targets.vis, motion_ != nullptr);
   const gfx::RgBuffer rg_hiz = hiz_on ? graph.import_buffer("hiz", targets.hiz) : gfx::RgBuffer{};
   const gfx::RgBuffer rg_stats = graph.import_buffer("stats", stat_blocks_[slot]);
   // A streamed world's table set, on the frame that brings it up to date: the changed instance
@@ -5660,11 +5684,11 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   const bool motion_pool = motion_on && resolved_.deform_pass && motion_->has_pool();
   gfx::RgBuffer rg_motion{};
   gfx::RgBuffer rg_prev_pool{};
-  if (motion_on) rg_motion = graph.import_buffer("motion", motion_->output());
+  if (motion_on) rg_motion = import_kept(graph, "motion", motion_->output(), true);  // R421
   // The points' depths a frame ago, beside the vectors, where the accumulation asked (R194).
   gfx::RgBuffer rg_motion_depth{};
   if (motion_on && motion_->depth().buffer.valid())
-    rg_motion_depth = graph.import_buffer("motion depth", motion_->depth());
+    rg_motion_depth = import_kept(graph, "motion depth", motion_->depth(), true);
   if (motion_pool) rg_prev_pool = graph.import_buffer("deform pool before", motion_->prev_pool());
   // The terrain levels' fields: every field buffer this frame's table names, which the pool pass
   // reads, and the ones the host handed over, which this frame copies in from their staging. A

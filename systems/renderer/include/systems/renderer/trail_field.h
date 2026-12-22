@@ -12,10 +12,10 @@
 //   called; the falloff and the blend are products). A cell holds its lean **as stamped** and the
 //   tick it was stamped at; the recovery since is the shader's, from the frame's clock, so a cell
 //   changes only when it is stamped.
-// - **The card's copy follows by rows**: one device-local region per frame slot, which the pool
-//   pass reads, and one host-visible staging region per slot beside it, each slot with a bit a
-//   ring row that says the CPU's row changed since the slot was written; a frame writes its slot's
-//   dirty rows into the slot's staging and copies those rows, and nothing else, into the slot's
+// - **The card's copy follows by rows**: one device-local region per frame place, which the pool
+//   pass reads, and one host-visible staging region per place beside it, each with a bit a
+//   ring row that says the CPU's row changed since the place was written; a frame writes its
+//   place's dirty rows into that staging and copies those rows, and nothing else, into the place's
 //   device region in a transfer pass before the pool pass ("trail upload", SceneRenderer).
 // - **The window moves without a copy**: a cell's place in the ring is its lattice index modulo
 //   the side, so moving the window changes its corner and clears only the rows and columns that
@@ -160,8 +160,8 @@ class TrailWalk {
 f32 trail_stamp_strength(f32 pass, f32 step_m, f32 radius_m) noexcept;
 
 // **What a scene keeps for its trail** (GpuScene's): the field, the walker's and the eye's steps,
-// and the card's copy: one device-local region per frame slot that the pool pass reads, and a
-// host-visible staging region per slot the dirty rows go up through.
+// and the card's copy: one device-local region per frame place that the pool pass reads, and a
+// host-visible staging region per place the dirty rows go up through.
 class TrailState {
  public:
   // **At load, once** (GpuScene, with the scene's frame slots): `renderer.trail.enabled` and the
