@@ -424,6 +424,20 @@ It prints a head line (`scene`, `provider`, `uncut`, `edits`, `grid_spacing_m` â
 writes edited terrain, a fitted feature recipe, provenance and a review scene. It
 requires the soil capability; see [soil](soil.md#cook-and-scene-workflow).
 
+## engine-content --tunable: the open water's reach
+
+`engine-content channels|falls|flow solve|routes|village|masks|terrain-masks|ground|facts ... --tunable water.open_reach=true`
+(roadmap W383) holds a scene's open body to the ground its water can get to while the command reads
+the scene ([scene_gen](scene_gen.md#water-that-is-joined)). It is the option engine-view takes, and
+**a scene drawn with the switch on is cooked with it on**: a plan is keyed by the ground the water
+covers, so a load with the switch the other way asks for another plan and makes it. The commands
+that plan (the first five) then say on stderr how many places below the level the water does not get
+to and how large they are, or why it could not be told; nothing on stdout or in a written file says
+so. Without the option, or with `=false`, every command writes what it wrote. **It is the only
+tunable taken**, and a command that reads no scene's water refuses it (exit 2): the derived files are
+found by keys that name no other tunable, so a value that changed one would be read by a load that
+was not given it.
+
 ## engine-content channels: the water's channel description
 
 `engine-content channels <scene.json> <out.json> [--ddc <dir>] [--min-area-m2 <m2>] [--stage <fraction>] [--entry <i>] [--cut] [--measure <water.json>]`

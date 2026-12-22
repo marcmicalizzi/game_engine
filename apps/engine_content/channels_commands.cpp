@@ -9,6 +9,7 @@
 // the water's surface then lies inside, with `--cut` (without it the surface stands on the ground
 // as W86 laid it, and no cuts are written).
 #include "content_commands.h"
+#include "scene_water.h"
 
 #include <cstdio>
 #if ENGINE_CONTENT_CHANNELS
@@ -183,8 +184,8 @@ int channels_command(int argc, char** argv) {
   const scene_gen::Ground uncut_view = ground.view();
   scene_gen::Exclusion shores;
   if (!shores.build({}, {bodies.data(), bodies.size()}, {}, &error)) return fail(error);
-  (void)scene_gen::hold_open_water({bodies.data(), bodies.size()}, static_cast<f64>(terrain.extent),
-                                   uncut_view, nullptr, shores);  // W325: as a load plans
+  hold_scene_water("channels", {bodies.data(), bodies.size()}, static_cast<f64>(terrain.extent),
+                   uncut_view, nullptr, shores);  // W325: as a load plans
   context.ground = uncut_view;
   context.exclusion = &shores;
   JsonValue plans = JsonValue::array();

@@ -87,6 +87,8 @@ endif()
 list(APPEND _content_tests tests/channels_tests.cpp tests/channel_cut_tests.cpp
      tests/channel_mouth_tests.cpp tests/channel_reach_tests.cpp tests/falls_tests.cpp
      tests/flow_tests.cpp)
+# The switch that holds a scene's open water to its reach, on this command line (roadmap W383).
+list(APPEND _content_tests tests/open_reach_tests.cpp)
 if(TARGET engine::channels)
   list(APPEND _content_deps channels channels_schemas schema schemas scene_gen)
 endif()
@@ -144,7 +146,8 @@ list(REMOVE_DUPLICATES _content_deps)
 # engine-host and engine-editor do, and the configure holds it to the same list. `ground sample`
 # (G201 stage 2) reads the same ground through the same reader, so it carries every entry's plan
 # too; the renderer is not a capability, so every configuration has both commands.
-list(APPEND _content_deps renderer scene_gen)
+# `tunables` for the one switch a command line may set (scene_water.cpp, roadmap W383).
+list(APPEND _content_deps renderer scene_gen tunables)
 engine_host_generators(engine_content _content_deps)
 
 engine_app(NAME engine_content OUTPUT engine-content
@@ -153,7 +156,7 @@ engine_app(NAME engine_content OUTPUT engine-content
           flora_commands.cpp rocks_commands.cpp channels_commands.cpp cover_commands.cpp soil_commands.cpp morphs.cpp
           landform_commands.cpp matgen_commands.cpp routes_commands.cpp caves_commands.cpp
           bridges_commands.cpp ground_commands.cpp falls_commands.cpp static_kit_commands.cpp
-          facts_commands.cpp
+          facts_commands.cpp scene_water.cpp
           alpha_merge_commands.cpp
           flow_commands.cpp flow_solve.cpp
           dwellings_commands.cpp village_commands.cpp

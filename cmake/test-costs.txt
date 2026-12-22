@@ -161,6 +161,7 @@ engine_content morphs_tests.cpp 5  # b101b-msvc-debug
 engine_content soil_tests.cpp 5  # b101b-msvc-debug
 engine_content channel_cut_tests.cpp 3  # b101b-msvc-debug
 engine_content falls_tests.cpp 3  # b101b-msvc-debug
+engine_content open_reach_tests.cpp 6  # W383 estimate, to measure
 engine_content channel_mouth_tests.cpp 2  # b101b-msvc-debug
 engine_content channel_reach_tests.cpp 2  # b101b-msvc-debug
 engine_content litter_tests.cpp 1  # b101b-msvc-debug

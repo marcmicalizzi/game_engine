@@ -23,6 +23,7 @@
 // worst, where), rises of the level by kind, and the cook's seconds a kilometre. `--scene-out`
 // also writes the scene with its `water_channels` replaced.
 #include "content_commands.h"
+#include "scene_water.h"
 
 #include <cstdio>
 #if ENGINE_CONTENT_CHANNELS && ENGINE_CONTENT_TILESET
@@ -541,9 +542,9 @@ int flow_solve_command(int argc, char** argv) {
         if (uncut == nullptr) {
           uncut = std::make_unique<renderer::SceneGround>();
           if (!uncut->open(scene_path, ddc, true, false, error, true)) return solve_fail(error);
-          (void)scene_gen::hold_open_water({bodies.data(), bodies.size()},
-                                           static_cast<f64>(terrain.extent), uncut->ground(),
-                                           job_system.get(), shores);  // W325: as a load plans
+          hold_scene_water("flow solve", {bodies.data(), bodies.size()},
+                           static_cast<f64>(terrain.extent), uncut->ground(), job_system.get(),
+                           shores);  // W325: as a load plans
         }
         context.ground = uncut->ground();
       } else {

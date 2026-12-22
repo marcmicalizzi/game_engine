@@ -35,6 +35,7 @@
 //
 // Exit codes: 0 ok; 1 a file could not be loaded, validated, built, or written; 2 usage.
 #include "content_commands.h"
+#include "scene_water.h"
 
 #include <core/hash/hash.h>
 #include <core/jobs/job_system.h>
@@ -263,6 +264,12 @@ const char* k_usage =
     "         [--id <revision>]                MakeHuman shape targets appended to a canonical-\n"
     "                                          topology body as morph channels by canonical id\n"
     "                                          (morphs --help)\n"
+    "  --tunable water.open_reach=true         after a command that reads a scene's water\n"
+    "                                          (channels, falls, flow solve, routes, village,\n"
+    "                                          masks, terrain-masks, ground, facts): an open\n"
+    "                                          body's water is held to the ground it can get to,\n"
+    "                                          as a load given the same option holds it; off by\n"
+    "                                          default, and the only tunable taken\n"
     "  --version                           the commit this binary was built from, as JSON\n"
     "\n"
     "the build-all manifest:\n"
@@ -1741,6 +1748,8 @@ JsonValue generated_textures(const geometry::ClusterFileData& data, const std::s
 int main(int argc, char** argv) {
   engine::platform::require_cpu_baseline();  // ADR-0031, first statement
   if (argc < 2) return usage(nullptr);
+  // `--tunable water.open_reach=true` (W383), off the line before the command reads it.
+  if (!content::take_tunables(argc, argv)) return k_exit_usage;
   const std::string_view command = argv[1];
   if (command == "--help" || command == "-h" || command == "help") {
     std::fputs(k_usage, stdout);

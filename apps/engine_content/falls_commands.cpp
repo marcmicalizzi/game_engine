@@ -7,6 +7,7 @@
 // as one JSON line. With `<out.json>` it also writes the falls as JSON (`--paths`: every column's
 // path).
 #include "content_commands.h"
+#include "scene_water.h"
 
 #include <cstdio>
 #if ENGINE_CONTENT_CHANNELS
@@ -186,9 +187,8 @@ int falls_command(int argc, char** argv) {
     }
     if (!shores.build({}, {bodies.data(), bodies.size()}, {}, &error)) return fail(error);
     context.ground = ground.view();
-    (void)scene_gen::hold_open_water({bodies.data(), bodies.size()},
-                                     static_cast<f64>(terrain.extent), context.ground, nullptr,
-                                     shores);  // W325: as a load plans
+    hold_scene_water("falls", {bodies.data(), bodies.size()}, static_cast<f64>(terrain.extent),
+                     context.ground, nullptr, shores);  // W325: as a load plans
     context.exclusion = &shores;
   }
   std::unique_ptr<jobs::JobSystem> pool;

@@ -6,6 +6,7 @@
 // generator calls (`routes::ensure_plan`), over the ground the scene's terrain names before any
 // edit, found through the same registry the renderer finds it through.
 #include "content_commands.h"
+#include "scene_water.h"
 
 #include <cstdio>
 #if ENGINE_CONTENT_ROUTES
@@ -138,8 +139,8 @@ int routes_command(int argc, char** argv) {
   scene_gen::Exclusion water;
   if (!water.build({}, {bodies.data(), bodies.size()}, {channels.data(), channels.size()}, &error))
     return fail(error);
-  (void)scene_gen::hold_open_water({bodies.data(), bodies.size()}, static_cast<f64>(terrain.extent),
-                                   context.ground, nullptr, water);  // W325: as a load plans
+  hold_scene_water("routes", {bodies.data(), bodies.size()}, static_cast<f64>(terrain.extent),
+                   context.ground, nullptr, water);  // W325: as a load plans
   context.exclusion = &water;
   std::string plan_dir;
   if (!routes::derived_dir(root, plan_dir, error)) return fail(error);
