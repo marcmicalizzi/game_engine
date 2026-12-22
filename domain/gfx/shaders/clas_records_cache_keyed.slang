@@ -281,7 +281,8 @@ void reference_ranks(uint group, uint t, uint references, out uint ranks[k_key_e
   const uint begin = group * k_key_block + t * k_key_each;
   uint last = 0;
   for (uint k = 0; k < k_key_each; ++k) {
-    ranks[k] = begin + k < references ? marks[begin + k] : 0u;
+    ranks[k] = 0;
+    if (begin + k < references) ranks[k] = marks[begin + k];  // no `?:`, which may read both sides
     if (ranks[k] != 0) last = ranks[k];
   }
   uint mark = group_last_before(t, last);
