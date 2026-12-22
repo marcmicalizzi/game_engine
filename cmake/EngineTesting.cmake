@@ -346,10 +346,11 @@ add_test(NAME build.test_timeouts
           -P "${CMAKE_SOURCE_DIR}/cmake/CheckTestTimeouts.cmake")
 set_tests_properties(build.test_timeouts PROPERTIES LABELS "build")
 
-# And the chains' order, read back from the same listing (roadmap T398): every test in a chain costs
-# more than any test outside them can, and a chain's costs fall by its tests' seconds, longest first.
+# And the chains' order, read back from the CTestTestfile.cmake files the configure wrote and never
+# through a second ctest (roadmap T398; the script says why): every test in a chain costs more than any
+# test outside them can, and a chain's costs fall by its tests' seconds, longest first.
 add_test(NAME build.chain_order
-  COMMAND "${CMAKE_COMMAND}" "-DCTEST=${CMAKE_CTEST_COMMAND}" "-DBUILD_DIR=${CMAKE_BINARY_DIR}"
+  COMMAND "${CMAKE_COMMAND}" "-DBUILD_DIR=${CMAKE_BINARY_DIR}"
           "-DTABLE=${_engine_cost_file}" "-DFLOOR=${_engine_chain_cost_floor}"
           -P "${CMAKE_SOURCE_DIR}/cmake/CheckChainOrder.cmake")
 set_tests_properties(build.chain_order PROPERTIES LABELS "build")

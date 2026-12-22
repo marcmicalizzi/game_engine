@@ -301,6 +301,13 @@ outside the chains gets no `COST`, so CTest goes on ordering those by its averag
 the chains are dealt, and every timeout are as they were. Two job slots go to the chains from the
 start and the tests outside them fill the others.
 
+**What CTest does with it**, read in its source at 3.28 and 4.3 (`cmCTestMultiProcessHandler.cxx`), since
+its page says less. A project's `COST` is never replaced by a saved average, so the rule holds in a tree
+that has run before. With jobs, the tests that failed in the tree's last run go ahead of every cost: after
+a red suite they start first, and a chain may start behind them. **A run of one test at a time follows
+`COST` too**, and uses no averages: an author's `test -Affected` runs its card tests first and then the
+others as registered, so the lint and the documentation check now come after the card tests.
+
 **What it should give back**, by a replay of four gates' logs (each test's measured stretches of
 work and of card time, the locks, one card served in order; it reads 1 to 5 % under those waves as they
 ran, so these are estimates). Wave one, seconds:
@@ -315,11 +322,13 @@ ran, so these are estimates). Wave one, seconds:
 That is 10 to 18 minutes a gate at three jobs and 17 to 25 at four. How many jobs a gate runs is its
 own parameter and did not move.
 
-**The check.** `build.chain_order` (`cmake/CheckChainOrder.cmake`) reads CTest's listing of the
-configured tree, as `build.test_timeouts` does, and fails naming the test when one labelled `gpu`
+**The check.** `build.chain_order` (`cmake/CheckChainOrder.cmake`) evaluates the `CTestTestfile.cmake`
+files the configure wrote, as CTest does, and starts no `ctest`: it runs inside a CTest run of the same
+build directory, and a second one there, even one that only lists, opens the run's own `LastTest.log`
+again. It fails naming the test when one labelled `gpu`
 has no chain or no `COST`, when a test outside the chains has a `COST` or a `TIMEOUT` as high as the
 chains' lowest cost, or when a chain's costs do not fall by its tests' seconds, longest first and as
-the table's whole-test rows say. Inside a run with no driver a listing with no chain passes, since
+the table's whole-test rows say. Inside a run with no driver a tree with no chain passes, since
 nothing there opens a device. `tools.test_costs` holds the order and each refusal over fixtures.
 
 **When a test fails in the new order and passed in the old one**, or fails in a suite and passes
@@ -329,16 +338,15 @@ of those two tests and is mended there (a scratch directory of its own, a wait f
 resource lock they really share), never by giving a test a `COST` that puts the old order back.
 `ctest --schedule-random` is CTest's own way to look for such pairs.
 
-**What stays in a build tree.** CTest keeps its averages in `Testing/Temporary/CTestCostData.txt`. A
+**What stays in a build tree.** CTest keeps its averages in `Testing/Temporary/CTestCostData.txt`, and
+from a test's second run in a tree it averages the `COST` in with the seconds. A
 test that leaves the chains, or a tree taken back to before this rule, may find an average there
 that a chain's cost has raised, and start early until later runs bring it down. Only the order is
 touched; removing the file starts the averages again.
 
 **Not shown yet** (2026-12-22): this was written without a build. A suite's log with both chains begun
-in its first minute, in a tree that already holds averages, is what closes T398; the wave's own
-length is the next gate's to measure. Two things CTest's pages do not say are read from that run: whether
-a run with jobs still puts the tests that failed in the tree's last run ahead of every cost, which after
-a red suite would hold a chain's start back, and whether a run of one test at a time follows `COST` too.
+in its first minute, in a tree that already holds averages and whose last run was green, is what closes
+T398; the wave's own length is the next gate's to measure.
 
 ## What is owed
 

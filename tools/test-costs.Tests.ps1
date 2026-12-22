@@ -31,8 +31,8 @@
   no log ran named, the tests a build labels `gpu` that are not parts, and its usage refusal.
 
   The chains' order (roadmap T398): engine_order_gpu_chain in script mode, the COST each of a
-  chain's tests gets, and cmake/CheckChainOrder.cmake (the test build.chain_order) over listings
-  written here: the tree it passes, each fault it refuses, and a run with no driver.
+  chain's tests gets, and cmake/CheckChainOrder.cmake (the test build.chain_order) over CTest
+  files written here: the tree it passes, each fault it refuses, and a run with no driver.
 
   Every case writes into its own directory under the system temp directory, named by a GUID, so
   two copies of this script never share one.
@@ -527,27 +527,35 @@ Test Passed.
     $o = & $order @()
     Test-That 'a chain with no test has no order (T398)' { $o.Code -eq 0 -and $o.Order -eq '' -and $o.Out.Contains('order|') } { "exit $($o.Code); $($o.Out)" }
 
-    # ---- build.chain_order's refusals (cmake/CheckChainOrder.cmake, roadmap T398), over listings in
-    # the shape of `ctest --show-only=json-v1` written here. The registered test reads the real tree's.
+    # ---- build.chain_order's refusals (cmake/CheckChainOrder.cmake, roadmap T398), over
+    # CTestTestfile.cmake files as the configure writes them, the last test's in a subdirectory. The
+    # registered test reads the real tree's.
     $orderTable = Join-Path $scratch 'order-costs.txt'
     Write-Text $orderTable "rocks * 330`nwater * 120`nlate * 50`n"
     $listed = {
       param([string]$name, [int]$cost, [int]$timeout, [string[]]$labels, [string[]]$locks)
-      $p = @()
-      if ($cost) { $p += @{ name = 'COST'; value = [double]$cost } }
-      $p += @{ name = 'LABELS'; value = @($labels) }
-      if ($locks) { $p += @{ name = 'RESOURCE_LOCK'; value = @($locks) } }
-      $p += @{ name = 'TIMEOUT'; value = [double]$timeout }
-      @{ name = $name; command = @('x'); properties = @($p) }
+      $p = 'ENVIRONMENT "ENGINE_TEST_DEVICES=report"'
+      if ($cost) { $p = "COST `"$cost`" $p" }
+      $p += " LABELS `"$($labels -join ';')`""
+      if ($locks) { $p += " RESOURCE_LOCK `"$($locks -join ';')`"" }
+      $p += " TIMEOUT `"$timeout`" _BACKTRACE_TRIPLES `"C:/w/CMakeLists.txt;1;add_test;C:/w/CMakeLists.txt;0;`""
+      "add_test([=[$name]=] `"x`" `"--duration=true`" [=[--source-file=*/a.cpp,*\a.cpp]=])`nset_tests_properties([=[$name]=] PROPERTIES  $p)"
     }
+    # $included: the text of a script the subdirectory's file includes after its test.
     $checkOrder = {
-      param([object[]]$tests, [string]$driverFiles)
-      $listing = Join-Path $scratch "listing-$([guid]::NewGuid().ToString('N')).json"
-      Write-Text $listing (@{ tests = @($tests) } | ConvertTo-Json -Depth 8)
+      param([string[]]$tests, [string]$driverFiles, [string]$included)
+      $tree = Join-Path $scratch "tree-$([guid]::NewGuid().ToString('N'))"
+      New-Item -ItemType Directory -Force -Path (Join-Path $tree 'sub') | Out-Null
+      $at = $tree -replace '\\', '/'
+      $last = $tests.Count - 1
+      Write-Text (Join-Path $tree 'CTestTestfile.cmake') ((@($tests | Select-Object -First $last) + 'subdirs("no_such_directory")' + 'subdirs("sub")') -join "`n")
+      $sub = @($tests[$last])
+      if ($included) { Write-Text (Join-Path $tree 'given.cmake') $included; $sub += "include(`"$at/given.cmake`")" }
+      Write-Text (Join-Path $tree 'sub/CTestTestfile.cmake') ($sub -join "`n")
       # The variable is set or removed for the child alone, whatever form this run itself has.
       $set = if ($driverFiles) { "VK_DRIVER_FILES=$driverFiles" } else { '--unset=VK_DRIVER_FILES' }
-      $out = @(& $Cmake -E env $set $Cmake "-DLISTING=$($listing -replace '\\', '/')" "-DTABLE=$($orderTable -replace '\\', '/')" '-DFLOOR=100000' -P "$repo/cmake/CheckChainOrder.cmake" 2>&1 | ForEach-Object { "$_" })
-      [pscustomobject]@{ Code = $LASTEXITCODE; Out = (($out -join ' ') -replace '\s+', ' ') }
+      $out = @(& $Cmake -E env $set $Cmake "-DBUILD_DIR=$at" "-DTABLE=$($orderTable -replace '\\', '/')" '-DFLOOR=100000' -P "$repo/cmake/CheckChainOrder.cmake" 2>&1 | ForEach-Object { "$_" })
+      [pscustomobject]@{ Code = $LASTEXITCODE; Out = (($out -join ' ') -replace '\s+', ' '); Tree = $tree }
     }
     $sawOrder = { param($c) "exit $($c.Code); $($c.Out)" }
     $outside = @((& $listed 'gpu_lock' 0 1500 @('unit', 'gpu_lock')), (& $listed 'tools.long' 0 3000 @('tools')))
@@ -560,6 +568,9 @@ Test Passed.
     Test-That 'build.chain_order passes a tree whose chains cost more than any test outside them can, in the order of their remaining seconds (T398)' {
       $c.Code -eq 0 -and $c.Out.Contains('gpu_device.1 3 tests from renderer.1 at 100850, gpu_device.2 1 tests from late at 100050') -and $c.Out.Contains('of the 2 tests outside them is 3000')
     } { & $sawOrder $c }
+    Test-That 'and starts no ctest in that tree, which would open its run''s log again (T398)' { $c.Code -eq 0 -and -not (Test-Path -LiteralPath (Join-Path $c.Tree 'Testing')) } { & $sawOrder $c }
+    $c = & $checkOrder ($outside + $one + (& $listed 'late' 0 2400 @('gpu'))) '' 'set_tests_properties(late no_such_test PROPERTIES COST 100050 RESOURCE_LOCK "gpu_device.2")'
+    Test-That 'and reads a lock given by a script the CTest files include, as CTest does (T398)' { $c.Code -eq 0 -and $c.Out.Contains('gpu_device.2 1 tests from late at 100050') } { & $sawOrder $c }
     $c = & $checkOrder ($outside + $one + (& $listed 'late' 0 2400 @('gpu') @('gpu_device.2')))
     Test-That 'and refuses a test in a chain with no COST, naming it (T398)' { $c.Code -ne 0 -and $c.Out.Contains('in a chain with no COST: late') } { & $sawOrder $c }
     $c = & $checkOrder ($outside + $one + $two + (& $listed 'dear' 200000 1500 @('unit')))
@@ -576,7 +587,7 @@ Test Passed.
     $c = & $checkOrder $noChain
     Test-That 'and a tree whose gpu-labelled tests hold no chain at all (T398)' { $c.Code -ne 0 -and $c.Out.Contains('labelled gpu and in no chain: late') } { & $sawOrder $c }
     $c = & $checkOrder $noChain (Join-Path $scratch 'no-vulkan-driver.json')
-    Test-That 'but not in a run with no driver, which needs no chain (T398)' { $c.Code -eq 0 -and $c.Out.Contains('this run has no driver and its listing no chain') } { & $sawOrder $c }
+    Test-That 'but not in a run with no driver, which needs no chain (T398)' { $c.Code -eq 0 -and $c.Out.Contains('this run has no driver and its tests no chain') } { & $sawOrder $c }
     $c = & $checkOrder $outside
     Test-That 'and a tree with no gpu-labelled test has nothing to hold (T398)' { $c.Code -eq 0 -and $c.Out.Contains('is labelled gpu, so it has no chain to order') } { & $sawOrder $c }
   }
