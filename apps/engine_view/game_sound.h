@@ -79,6 +79,13 @@ struct SoundTile {
   u64 version = 0;
 };
 using SoundTileList = void (*)(const void* user, Vector<SoundTile>& out);
+// **The tiles that changed** (S138; world_sound.md, "What a refresh costs"), where the list's owner
+// keeps them (world::PlacementTiles::tile_changes, `tile_own_of`): the keys changed since `cursor`,
+// with repeats, or false for a reader that must take the whole list; and one tile as it stands, its
+// count zero when it is not listed. A source with neither is listed whole at every refresh, and the
+// table is the same either way.
+using SoundTileChanges = bool (*)(const void* user, u64& cursor, Vector<u64>& keys);
+using SoundTileFind = SoundTile (*)(const void* user, u64 key);
 
 // **What shelters the walker's ears** (S114; world_sound.md, "Distance"): the stage's
 // `ShelterSource` over the walker's collision. `cast` is a downward ray from `origin` for `length`
@@ -157,9 +164,13 @@ class GameSoundHost {
   // world's drawn tiles, each tile's crowns made again only when its version moves.
   void attach_scene(const renderer::SceneData& scene);
   void attach_tiles(void* placements) noexcept;  // a world::PlacementTiles*
-  void attach_tile_list(SoundTileList list, const void* user) noexcept {
+  void attach_tile_list(SoundTileList list, const void* user, SoundTileChanges changes = nullptr,
+                        SoundTileFind find = nullptr) noexcept {
     tile_list_ = list;
     tile_user_ = user;
+    tile_changes_ = find != nullptr ? changes : nullptr;
+    tile_find_ = find;
+    tile_cursor_ = 0;  // the first refresh lists every tile
   }
   static void visit(void* user, const WorldPos& centre, f64 reach_m,
                     const world_sound::CrownSink& sink);
@@ -216,6 +227,10 @@ class GameSoundHost {
     // Wall time: the tiles' walk and the whole visit, summed and the most one refresh took.
     i64 walk_ns = 0, walk_ns_max = 0, visit_ns = 0, visit_ns_max = 0;
     u32 tile_groups = 0;  // tiles held now
+    // S138: the tiles looked at to find the changed ones — every drawn one in a refresh that lists
+    // them whole, and otherwise each the owner named and each carried — and the refreshes that did.
+    u64 tiles_visited = 0;
+    u64 whole_lists = 0;
   };
   const Counters& counters() const noexcept { return counters_; }
 
@@ -241,6 +256,13 @@ class GameSoundHost {
   };
   bool tile_crown(const renderer::SceneInstance& s, world_sound::Crown& out) const noexcept;
   void refresh_tiles(const WorldPos& listener, u32& allowance);
+  // The two ways a refresh brings `tile_groups_` to the drawn tiles and fills `changed_` (S138):
+  // from the whole list, and from the keys in `keys_` and `carried_`.
+  void match_all(const WorldPos& listener);
+  void match_changed(const WorldPos& listener);
+  void collect_changed(const WorldPos& listener, u32 tile, u32 group);
+  u32 group_at(u64 key) const noexcept;    // the first group whose key is not less
+  void open_group(TileGroup& g, u64 key);  // a new tile's, with a let-go one's room
   static void merge(Group& g, std::span<const world_sound::Crown> crowns) noexcept;
   void tick_listener(const WorldPos& eye, const Vec3& forward, const Vec3& up) noexcept;
 
@@ -250,6 +272,9 @@ class GameSoundHost {
   gfx::WindDesc wind_held_{};  // the hand tunable's wind, when set (`scene_wind`)
   SoundTileList tile_list_ = nullptr;
   const void* tile_user_ = nullptr;
+  SoundTileChanges tile_changes_ = nullptr;
+  SoundTileFind tile_find_ = nullptr;
+  u64 tile_cursor_ = 0;  // this reader's place in the owner's changes
   Vector<u8> mesh_heard_;  // 1: a crown; 0: silent (no leaves, or no class)
   Vector<world_sound::CanopyClass> mesh_class_;
   Vector<f32> mesh_needle_mm_;
@@ -259,15 +284,23 @@ class GameSoundHost {
   Vector<TileGroup> tile_groups_;                    // by key, ascending
   Vector<TileGroup> tile_next_;                      // the re-keying's scratch
   Vector<Vector<world_sound::Crown>> spare_crowns_;  // let-go tiles' room, for the next drawn
-  Vector<SoundTile> tiles_now_;                      // the list's scratch
+  Vector<SoundTile> tiles_now_;                      // a refresh's: all, or those looked at
   // A refresh's changed tiles, nearest the listener first (S112-3, N2): what is walked first.
   struct Changed {
     f64 d = 0.0;
     u64 key = 0;
-    u32 index = 0;
+    u32 tile = 0;   // in `tiles_now_`
+    u32 group = 0;  // in `tile_groups_`
   };
   Vector<Changed> changed_;
-  Vector<Near> near_;  // a refresh's near groups, nearest first
+  // Up to this many tiles named, or a quarter of the groups held, are looked at one by one; past
+  // that they are listed whole (`refresh_tiles`). Counted from a tile's searches, not measured.
+  static constexpr u32 k_named_least = 32;
+  Vector<u64> carried_;  // changed tiles the allowance left for the next refresh
+  Vector<u64> keys_;     // the owner's changes' scratch, and the carried ones with them
+  Vector<u32> gone_;     // `match_changed`'s: the groups of the tiles let go, ascending
+  Vector<u64> arrived_;  // and the tiles newly drawn, by key
+  Vector<Near> near_;    // a refresh's near groups, nearest first
   // **The far field by cell** (S112-2): past four times `audio.world.near_m` a group is summed
   // into a 512 m cell of a 9 x 9 grid round the listener's (the reach's 2 km inside it), one
   // crown a class a cell, so a refresh sends a few hundred far crowns however many tiles are

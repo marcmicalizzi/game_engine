@@ -565,7 +565,51 @@ struct Tiles {
       out.push_back(view::SoundTile{t.keys[i], t.placed[i].data(),
                                     static_cast<u32>(t.placed[i].size()), t.versions[i]});
   }
+  // The tiles that changed (S138), as `world::PlacementTiles` keeps them: every change's key in
+  // order, of which a reader may be `room` behind before it must list the tiles whole.
+  std::vector<u64> named;
+  u64 room = 64;
+  static bool changes(const void* user, u64& cursor, Vector<u64>& keys) {
+    const Tiles& t = *static_cast<const Tiles*>(user);
+    const u64 from = cursor;
+    cursor = static_cast<u64>(t.named.size()) + 1;
+    keys.clear();
+    if (from == 0 || cursor - from > t.room) return false;
+    for (u64 i = from - 1; i + 1 < cursor; ++i)
+      keys.push_back(t.named[static_cast<usize>(i)]);
+    return true;
+  }
+  static view::SoundTile find(const void* user, u64 key) {
+    const Tiles& t = *static_cast<const Tiles*>(user);
+    for (usize i = 0; i < t.keys.size(); ++i) {
+      if (t.keys[i] == key)
+        return view::SoundTile{key, t.placed[i].data(), static_cast<u32>(t.placed[i].size()),
+                               t.versions[i]};
+    }
+    return view::SoundTile{key, nullptr, 0, 0};
+  }
 };
+
+// Every crown a refresh sent, in the order sent.
+struct Sent {
+  std::vector<world_sound::Crown> crowns;
+  static void emit(void* user, const world_sound::Crown& c) noexcept {
+    static_cast<Sent*>(user)->crowns.push_back(c);
+  }
+};
+bool same_crowns(const Sent& a, const Sent& b) {
+  if (a.crowns.size() != b.crowns.size()) return false;
+  for (usize i = 0; i < a.crowns.size(); ++i) {
+    const world_sound::Crown& p = a.crowns[i];
+    const world_sound::Crown& q = b.crowns[i];
+    if (p.at.x != q.at.x || p.at.y != q.at.y || p.at.z != q.at.z || p.height_m != q.height_m ||
+        p.leaf_area_m2 != q.leaf_area_m2 || p.kind != q.kind || p.needle_mm != q.needle_mm ||
+        p.extent_m != q.extent_m || p.merged != q.merged) {
+      return false;
+    }
+  }
+  return true;
+}
 
 struct Count {
   u64 crowns = 0;
@@ -703,6 +747,142 @@ TEST_CASE("engine-view: a sound refresh walks the changed tile nearest the liste
   Count last;
   view::GameSoundHost::visit(&host, centre, 2000.0, world_sound::CrownSink{&last, &Count::emit});
   CHECK(last.merged == 0u);  // the far tile walked at last: no tree left in it
+  walk->reset();
+}
+
+// **S138: a refresh fed by the tiles that changed sends what one that lists every tile sends**,
+// crown for crown and in order, over a made-up walk: tiles drawn, let go, given new trees, and let
+// go and drawn again as they were; a few a refresh, and now and then more than are looked at one by
+// one, or more than the owner's list holds. Three hosts over one world: one lists the tiles whole
+// at every refresh, one follows the changes, and one follows them at a seventh of the pace. The
+// work is held by the tiles looked at, never by a clock.
+TEST_CASE("engine-view: a sound refresh fed by the changed tiles is the one that lists them all") {
+  renderer::SceneData scene;
+  scene.mesh_leaves.push_back(renderer::MeshLeaves{60.0f, 2.0f, 10.0f, 0.0f, 0.0f, 3.0f});
+  scene.mesh_leaves.push_back(renderer::MeshLeaves{5.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f});
+  scene.sources.resize(2);
+  scene.sources[0].species = "oak";
+  scene.mesh_info.resize(2);
+  constexpr u32 k_tiles = 96;
+  constexpr u32 k_each = 40;
+  Tiles tiles;
+  for (u32 i = 0; i < k_tiles; ++i)
+    tiles.add(10 + 2 * u64{i}, 40.0 * i, k_each);
+  view::GameSoundHost whole;
+  view::GameSoundHost named;
+  view::GameSoundHost seldom;
+  for (view::GameSoundHost* host : {&whole, &named, &seldom})
+    host->attach_scene(scene);
+  whole.attach_tile_list(&Tiles::list, &tiles);
+  named.attach_tile_list(&Tiles::list, &tiles, &Tiles::changes, &Tiles::find);
+  seldom.attach_tile_list(&Tiles::list, &tiles, &Tiles::changes, &Tiles::find);
+  tunables::Tunable* walk = tunables::find("audio.world.walk_instances");
+  REQUIRE(walk != nullptr);
+  REQUIRE(walk->set_from_text("320"));  // eight tiles a refresh, so a burst is carried
+  const auto refresh = [](view::GameSoundHost& host, const WorldPos& at) {
+    Sent sent;
+    view::GameSoundHost::visit(&host, at, 2000.0, world_sound::CrownSink{&sent, &Sent::emit});
+    return sent;
+  };
+  u64 next_version = 2;
+  u64 state = 138;
+  const auto roll = [&state](u64 below) {  // a small congruential generator: the same walk anywhere
+    state = state * 6364136223846793005ull + 1442695040888963407ull;
+    return (state >> 33) % below;
+  };
+  // Tiles let go as they were, to come back with the version they had.
+  struct Away {
+    u64 key;
+    u64 version;
+    std::vector<renderer::SceneInstance> placed;
+  };
+  std::vector<Away> away;
+  u64 next_key = 11;
+  const auto change = [&]() {
+    const u64 what = roll(4);
+    if (what == 0 && !away.empty()) {
+      Away back = std::move(away.back());
+      away.pop_back();
+      tiles.keys.push_back(back.key);
+      tiles.versions.push_back(back.version);
+      tiles.placed.push_back(std::move(back.placed));
+      tiles.named.push_back(back.key);
+      return;
+    }
+    if (what == 1) {  // a new tile, between two that are there or past them all
+      tiles.add(next_key, 20.0 + 40.0 * static_cast<f64>(roll(k_tiles)), k_each);
+      tiles.versions.back() = next_version++;
+      tiles.named.push_back(next_key);
+      next_key += 2;
+      return;
+    }
+    const usize i = static_cast<usize>(roll(tiles.keys.size()));
+    tiles.named.push_back(tiles.keys[i]);
+    if (what == 2) {  // new trees
+      tiles.versions[i] = next_version++;
+      const f64 by = 0.1 * static_cast<f64>(roll(30));
+      for (renderer::SceneInstance& s : tiles.placed[i])
+        s.origin.z += by;
+      tiles.placed[i][0].mesh = static_cast<u32>(roll(2));
+      return;
+    }
+    away.push_back(Away{tiles.keys[i], tiles.versions[i], std::move(tiles.placed[i])});
+    const auto at = static_cast<std::ptrdiff_t>(i);
+    tiles.keys.erase(tiles.keys.begin() + at);
+    tiles.versions.erase(tiles.versions.begin() + at);
+    tiles.placed.erase(tiles.placed.begin() + at);
+  };
+  WorldPos centre{0.0, 1.7, 0.0};
+  for (u32 step = 0; step < 400; ++step) {
+    CAPTURE(step);
+    // Up to three changes a refresh; forty at once, past the ones looked at one by one; and eighty,
+    // past the room of the changes.
+    const u64 changes = step % 100 == 99 ? 80 : step % 100 == 49 ? 40 : roll(4);
+    for (u64 k = 0; k < changes; ++k)
+      change();
+    centre.x = 5.0 * step;
+    const Sent a = refresh(whole, centre);
+    const Sent b = refresh(named, centre);
+    REQUIRE(!a.crowns.empty());
+    REQUIRE(same_crowns(a, b));
+    REQUIRE(whole.counters().tile_groups == tiles.keys.size());
+    REQUIRE(named.counters().tile_groups == tiles.keys.size());
+    REQUIRE(whole.counters().last_walked == named.counters().last_walked);
+    if (step % 7 == 6) (void)refresh(seldom, centre);
+  }
+  CHECK(whole.counters().instances_walked == named.counters().instances_walked);
+  CHECK(whole.counters().tiles_carried == named.counters().tiles_carried);
+  CHECK(named.counters().tiles_carried > 0u);
+  CHECK(whole.counters().whole_lists == 400u);
+  CHECK(named.counters().whole_lists > 1u);  // the bursts, and never a refresh that missed a tile
+  CHECK(named.counters().whole_lists < 100u);
+  CHECK(named.counters().tiles_visited * 2u < whole.counters().tiles_visited);
+
+  // It stands: what was carried is made, and the slow reader ends with the same table.
+  for (u32 i = 0; i < 40; ++i)
+    for (view::GameSoundHost* host : {&whole, &named, &seldom})
+      (void)refresh(*host, centre);
+  REQUIRE(same_crowns(refresh(whole, centre), refresh(named, centre)));
+  REQUIRE(same_crowns(refresh(whole, centre), refresh(seldom, centre)));
+  // Nothing changed: a refresh fed by the changes looks at no tile, where a whole one looks at
+  // each, and allocates nothing.
+  const u64 steady = named.counters().tiles_visited;
+  const u64 listed = whole.counters().tiles_visited;
+  Count n;
+  const u64 allocations = mem::allocations_on_thread();
+  for (u32 i = 0; i < 8; ++i)
+    view::GameSoundHost::visit(&named, centre, 2000.0, world_sound::CrownSink{&n, &Count::emit});
+  CHECK(mem::allocations_on_thread() == allocations);
+  CHECK(named.counters().tiles_visited == steady);
+  (void)refresh(whole, centre);
+  CHECK(whole.counters().tiles_visited == listed + tiles.keys.size());
+  // One tile changed, named twice: one tile looked at, its placements walked and no other's.
+  tiles.versions[3] = next_version++;
+  tiles.named.push_back(tiles.keys[3]);
+  tiles.named.push_back(tiles.keys[3]);
+  (void)refresh(named, centre);
+  CHECK(named.counters().tiles_visited == steady + 1u);
+  CHECK(named.counters().last_walked == k_each);
   walk->reset();
 }
 

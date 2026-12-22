@@ -8,9 +8,12 @@
 // again while it is still held — where the rule it replaced traded on the same walk; a budgeted
 // walk with a job system asks no generator on the walking thread and settles on the tail a consumer
 // that built every tile in its event holds, instance for instance and bit for bit; and a room
-// smaller than two tiles' meshes, after a ring step, draws the observer's tile (W118).
+// smaller than two tiles' meshes, after a ring step, draws the observer's tile (W118). And over the
+// same walks, that a reader fed by the tiles that changed holds what a walk of them all builds
+// (S138).
 #include <core/jobs/job_system.h>
 #include <core/json/json.h>
+#include <core/memory/memory.h>
 #include <systems/renderer/scene.h>
 #include <systems/world/placement_tiles.h>
 #include <systems/world/scene_consumers.h>
@@ -518,4 +521,357 @@ TEST_CASE(
   }
   CHECK(placements.stats().mesh_yielded > 0);
   CHECK(room.violations == 0);
+}
+
+// ---- S138: the tiles that changed (tile_changes.h; world.md, "The tiles that changed")
+
+TEST_CASE(
+    "tile changes: readers at their own paces lose nothing, and one a lap behind is told to walk") {
+  TileChanges list;
+  Vector<u64> keys;
+  // With no room ever made, every reader walks.
+  u64 early = 0;
+  list.add(5);
+  CHECK_FALSE(list.read(early, keys));
+  CHECK_FALSE(list.read(early, keys));
+
+  list.reserve(100);
+  REQUIRE(list.room() == 128u);
+  u64 often = 0;
+  u64 seldom = 0;
+  CHECK_FALSE(list.read(often, keys));  // never read: walk
+  CHECK_FALSE(list.read(seldom, keys));
+  CHECK_FALSE(list.read(early, keys));  // the room was made after it read: walk
+  CHECK(list.read(often, keys));
+  CHECK(keys.empty());  // nothing since
+
+  // One reader's read takes nothing from the other's.
+  Vector<u64> heard;
+  for (u64 k = 0; k < 90; ++k) {
+    list.add(k);
+    if (k % 7 != 6) continue;
+    REQUIRE(list.read(often, keys));
+    for (const u64 key : keys)
+      heard.push_back(key);
+  }
+  REQUIRE(list.read(often, keys));
+  for (const u64 key : keys)
+    heard.push_back(key);
+  REQUIRE(heard.size() == 90u);
+  REQUIRE(list.read(seldom, keys));
+  REQUIRE(keys.size() == 90u);
+  for (u32 k = 0; k < 90; ++k) {
+    CHECK(heard[k] == u64{k});
+    CHECK(keys[k] == u64{k});
+  }
+
+  // Exactly the room behind: every entry is still there. One more: walk, and then it follows on.
+  for (u64 k = 0; k < 128; ++k)
+    list.add(1000 + k);
+  u64 edge = seldom;
+  REQUIRE(list.read(edge, keys));
+  REQUIRE(keys.size() == 128u);
+  CHECK(keys[0] == 1000u);
+  CHECK(keys[127] == 1127u);
+  list.add(2000);
+  CHECK_FALSE(list.read(seldom, keys));
+  CHECK(keys.empty());
+  list.add(2001);
+  REQUIRE(list.read(seldom, keys));
+  REQUIRE(keys.size() == 1u);
+  CHECK(keys[0] == 2001u);
+
+  // Everything changed: each reader walks once.
+  REQUIRE_FALSE(list.read(often, keys));  // 130 behind by now
+  list.restart();
+  CHECK_FALSE(list.read(often, keys));
+  CHECK_FALSE(list.read(seldom, keys));
+  CHECK(list.read(often, keys));
+  // More room for a larger ring is the same as everything changed, and the room never shrinks.
+  list.reserve(200);
+  CHECK(list.room() == 256u);
+  CHECK_FALSE(list.read(often, keys));
+  list.reserve(10);
+  CHECK(list.room() == 256u);
+
+  // Once a reader has read, neither side allocates, laps and all.
+  (void)list.read(often, keys);
+  const u64 allocations = mem::allocations_on_thread();
+  for (u64 k = 0; k < 4096; ++k) {
+    list.add(k);
+    if (k % 100 == 0 || k % 1000 == 999) (void)list.read(often, keys);
+    if (k % 700 == 0) (void)list.read(seldom, keys);
+  }
+  CHECK(mem::allocations_on_thread() == allocations);
+}
+
+namespace {
+
+// A reader that keeps a table by tile, as the world's sound does: from the changes where it can,
+// whole where it is told to.
+struct Follower {
+  struct Entry {
+    u64 version = 0;
+    u32 count = 0;
+  };
+  FlatMap<u64, Entry> table;
+  Vector<u64> keys;
+  Vector<PlacementTiles::TileOwn> own;
+  u64 cursor = 0;
+  u64 looked = 0;  // tiles looked at from the changes
+  u32 walks = 0;
+
+  void follow(const PlacementTiles& tiles) {
+    if (!tiles.tile_changes(cursor, keys)) {
+      ++walks;
+      table.clear();
+      tiles.tile_own(own);
+      for (const PlacementTiles::TileOwn& t : own)
+        table[t.key] = Entry{t.version, t.count};
+      return;
+    }
+    for (const u64 key : keys) {
+      ++looked;
+      const PlacementTiles::TileOwn t = tiles.tile_own_of(key);
+      if (t.count != 0) {
+        table[key] = Entry{t.version, t.count};
+      } else if (table.find_value(key) != nullptr) {
+        table.erase(key);
+      }
+    }
+  }
+  // Whether the table is what a walk of every tile gives now.
+  bool whole(const PlacementTiles& tiles) {
+    tiles.tile_own(own);
+    if (own.size() != table.size()) return false;
+    for (const PlacementTiles::TileOwn& t : own) {
+      const Entry* e = table.find_value(t.key);
+      if (e == nullptr || e->version != t.version || e->count != t.count) return false;
+      const PlacementTiles::TileOwn one = tiles.tile_own_of(t.key);
+      if (one.key != t.key || one.instances != t.instances || one.count != t.count ||
+          one.version != t.version) {
+        return false;
+      }
+    }
+    return true;
+  }
+};
+
+}  // namespace
+
+// **A table fed by the changes is the table a walk builds**, after every update of a walk at the
+// pair cap: tiles arriving, let go, rebuilt by a ring step, withheld and drawn again, and the whole
+// ring let go; with the builds in place and on a job, whose results a query takes outside any
+// commit. Three readers, so none may take another's entries; and once the walk stands still the
+// list is empty, whatever is held.
+TEST_CASE("tile changes: a table fed by the tiles that changed is the one a whole walk builds") {
+  const renderer::SceneData scene = field_scene(24);
+  PlacementTilesConfig config;
+  config.ring_count = 3;
+  config.fixed_pairs = 1000;
+  config.admit_hold_off = 8;  // so a tile let go comes back within the walk, and none once it stood
+  std::string error;
+  {
+    // The pairs the rings hold at the start with no budget, and room for three fifths of them.
+    PlacementTiles all;
+    PlacementTilesConfig unbounded;
+    unbounded.ring_count = 3;
+    REQUIRE_MESSAGE(all.create(scene, unbounded, &error), error);
+    World world(field_rings());
+    add_scene_consumers(world, nullptr, &all);
+    world.update(at(0.5, 0.5), 0, true);
+    u32 pairs = 0;
+    for (u32 i = 0; i < world.ring().active_count(); ++i) {
+      const TileCoord t = tile_of_key(world.ring().active_keys()[i]);
+      pairs += renderer::reserved_tile_pairs(static_cast<u32>(all.tile_instances(t).size()));
+    }
+    config.max_pairs = config.fixed_pairs + pairs * 3u / 5u;
+  }
+  for (const bool on_jobs : {false, true}) {
+    CAPTURE(on_jobs);
+    jobs::JobSystem pool(jobs::JobSystemConfig{
+        .performance_workers = 1, .efficiency_workers = 2, .pin_threads = false});
+    PlacementTiles placements;
+    REQUIRE_MESSAGE(placements.create(scene, config, &error), error);
+    if (on_jobs) placements.set_build_jobs(&pool);
+    Drawn drawn;
+    placements.set_run_sink(&Drawn::take, &drawn);
+    World world(field_rings());
+    add_scene_consumers(world, nullptr, &placements);
+    Follower every;
+    Follower fifth;
+    Follower fortieth;
+    u64 tick = 0;
+    u32 withheld_steps = 0;
+    const auto look = [&](u32 step) {
+      every.follow(placements);
+      REQUIRE(every.whole(placements));
+      if (step % 5 == 4) {
+        fifth.follow(placements);
+        REQUIRE(fifth.whole(placements));
+      }
+      if (step % 40 == 39) {
+        fortieth.follow(placements);
+        REQUIRE(fortieth.whole(placements));
+      }
+    };
+    placements.begin_update(0);
+    world.update(at(0.5, 0.5), tick++, true);
+    (void)placements.end_update();
+    look(0);
+    f64 x = 0.5;
+    for (u32 step = 0; step < 120; ++step) {
+      CAPTURE(step);
+      const f64 sway = step % 2 == 0 ? 0.25 : -0.25;
+      x = 0.5 + 0.125 * static_cast<f64>(step) + sway;
+      placements.begin_update(2);
+      world.update(at(x, 0.5 + sway), tick++);
+      (void)placements.end_update();
+      look(step);
+      withheld_steps += placements.stats().withheld != 0 ? 1u : 0u;
+      if (step % 16 == 15) {
+        // A query waits for the job and takes what it built, between two commits.
+        (void)placements.query_tile(TileCoord{static_cast<i32>(step), 20}, 1);
+        every.follow(placements);
+        REQUIRE(every.whole(placements));
+      }
+      if (step == 70) {  // the whole ring let go, as a restart does
+        placements.begin_update(0);
+        world.clear(tick++);
+        (void)placements.end_update();
+        every.follow(placements);
+        REQUIRE(every.whole(placements));
+        CHECK(every.table.size() == 0u);
+      }
+    }
+    CHECK(withheld_steps > 0u);
+    CHECK(every.walks == 1u);  // the first alone: a reader that keeps up never walks again
+    // It stands: the builds drain, and then nothing changes and nothing is looked at.
+    for (u32 tries = 0; tries < 20000 && placements.stats().pending != 0; ++tries) {
+      placements.begin_update(2);
+      world.update(at(x, 0.5), tick++);
+      (void)placements.end_update();
+      if (on_jobs) std::this_thread::sleep_for(std::chrono::microseconds(200));
+    }
+    REQUIRE(placements.stats().pending == 0u);
+    // Past every hold-off, so the budget has nothing left to give back.
+    for (u32 still = 0; still < 64; ++still) {
+      placements.begin_update(2);
+      world.update(at(x, 0.5), tick++);
+      (void)placements.end_update();
+    }
+    every.follow(placements);
+    REQUIRE(every.whole(placements));
+    CHECK(every.table.size() > 0u);
+    const u64 looked = every.looked;
+    for (u32 still = 0; still < 16; ++still) {
+      placements.begin_update(2);
+      world.update(at(x, 0.5), tick++);
+      (void)placements.end_update();
+      every.follow(placements);
+    }
+    CHECK(every.looked == looked);
+    REQUIRE(every.whole(placements));
+    fifth.follow(placements);
+    fortieth.follow(placements);
+    CHECK(fifth.whole(placements));
+    CHECK(fortieth.whole(placements));
+    MESSAGE((on_jobs ? "on a job: " : "in place: ")
+            << every.table.size() << " tiles held, " << every.looked << " looked at over "
+            << tick << " updates; whole walks " << every.walks << ", " << fifth.walks << ", "
+            << fortieth.walks);
+  }
+}
+
+// The same where the mesh room yields tiles and a build waits for its meshes, drawing what it held;
+// and one tile's arrival names that tile and no other.
+TEST_CASE("tile changes: a yielded tile and a waiting one are named, and one arrival names one") {
+  test::TempDir tmp{"engine_world_tile_changes_yield"};
+  test::register_tile_rocks();
+  (void)scene_gen::GeneratorRegistry::global().add(k_ring_rocks);
+  renderer::SceneData scene;
+  renderer::StreamedPlacements entry;
+  entry.generator = "test-ring-rocks";
+  REQUIRE(parse_json("{}", entry.params).ok);
+  entry.where = "placements 0";
+  entry.tile_meshes = true;
+  scene.streamed.push_back(std::move(entry));
+  scene.tile_meshes = true;
+  scene.world.tile_size = 32.0f;
+  scene.dynamic = true;
+  scene.mesh_options.ddc = tmp.file("ddc");
+  scene.mesh_options.cache = true;
+  Room room;
+  room.most = 3;  // a tile and a half, as the case above
+  PlacementTiles placements;
+  PlacementTilesConfig config;
+  config.ring_count = 2;
+  std::string error;
+  REQUIRE_MESSAGE(placements.create(scene, config, &error), error);
+  TileMeshConfig meshes;
+  meshes.first_mesh = 7;
+  meshes.slots = 64;
+  meshes.clusters = 1u << 20;
+  meshes.max_clusters = 4096;
+  meshes.cluster_bytes = 3000;
+  meshes.linger = 0;
+  placements.set_meshes(meshes, room.sink());
+  placements.set_run_sink(&Room::runs, &room);
+  RingParams rings;
+  rings.tile_size = 32.0f;
+  rings.ring_count = 2;
+  rings.radius[0] = 0.5f;
+  rings.radius[1] = 1.5f;
+  rings.max_activations = 0;
+  rings.max_deactivations = 0;
+  World world(rings);
+  add_scene_consumers(world, nullptr, &placements);
+  Follower reader;
+  u64 tick = 0;
+  u32 waited = 0;
+  for (const f64 x : {0.0, 1.0, 2.0, 1.0, 0.0, -1.0, 0.0}) {
+    CAPTURE(x);
+    for (u32 repeat = 0; repeat < 3; ++repeat) {
+      placements.begin_update(0);
+      world.update(at(x + 0.5, 0.5), tick++);
+      (void)placements.end_update();
+      reader.follow(placements);
+      REQUIRE(reader.whole(placements));
+      waited += placements.stats().mesh_waiting != 0 ? 1u : 0u;
+    }
+  }
+  CHECK(placements.stats().mesh_yielded > 0u);
+  CHECK(waited > 0u);
+  CHECK(reader.walks == 1u);
+
+  // One tile's arrival, of a field with no ring: every entry since names it.
+  const renderer::SceneData field = field_scene(4);
+  PlacementTiles alone;
+  REQUIRE_MESSAGE(alone.create(field, PlacementTilesConfig{}, &error), error);
+  const TileConsumer consumer = alone.consumer();
+  const auto arrive = [&](i32 x) {
+    TileEvent e;
+    e.tile = TileCoord{x, 0};
+    e.kind = TileEventKind::Activate;
+    e.from = k_inactive;
+    e.to = 0;
+    alone.begin_update(0);
+    REQUIRE(consumer.activate(consumer.context, e));
+    consumer.commit(consumer.context);
+    (void)alone.end_update();
+  };
+  arrive(0);
+  arrive(1);
+  Follower one;
+  one.follow(alone);
+  REQUIRE(one.table.size() == 2u);
+  arrive(2);
+  Vector<u64> keys;
+  u64 cursor = one.cursor;
+  REQUIRE(alone.tile_changes(cursor, keys));
+  CHECK(keys.size() == 1u);
+  for (const u64 key : keys)
+    CHECK(key == tile_key(TileCoord{2, 0}));
+  one.follow(alone);
+  CHECK(one.whole(alone));
 }
