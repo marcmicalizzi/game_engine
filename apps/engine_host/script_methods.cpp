@@ -17,8 +17,11 @@ namespace {
 // bound on what one read can make the host do, since any role may call it.
 constexpr usize k_max_source = usize{1} << 20;
 
-bool script_types(protocol::Context&, const ScriptTypesParams& params, ScriptTypesResult& out,
-                  protocol::RpcError& error) {
+// The definitions `params` asks for, or false and the error naming a type there is none of. Reads
+// the schema registry, which is filled before main and only read after it, and nothing else of the
+// process's.
+bool write_definitions(const ScriptTypesParams& params, ScriptTypesResult& out,
+                       protocol::RpcError& error) {
   const schema::Registry& registry = schema::Registry::global();
   if (!params.types.has_value()) {
     out.definitions = scripting::emit_type_definitions(registry.all());
@@ -35,6 +38,14 @@ bool script_types(protocol::Context&, const ScriptTypesParams& params, ScriptTyp
   }
   out.definitions = scripting::emit_type_definitions({types.data(), types.size()});
   return true;
+}
+
+bool script_types(protocol::Context& ctx, const ScriptTypesParams& params, ScriptTypesResult& out,
+                  protocol::RpcError& error) {
+  // Every type the host has is a large file to write, and none of it is the host's state.
+  bool written = false;
+  protocol::without_dispatch_lock(ctx, [&] { written = write_definitions(params, out, error); });
+  return written;
 }
 
 bool script_check(protocol::Context& ctx, const ScriptCheckParams& params, ScriptCheckResult& out,

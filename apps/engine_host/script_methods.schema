@@ -23,7 +23,7 @@ struct ScriptCheckParams @version(1) {
   /// The script's text, at most 1 MiB of it.
   source: string
   /// What the caller calls the script, given back in the answer. The host opens nothing by it.
-  path: string
+  path: string = ""
 }
 
 /// One thing wrong with a script.

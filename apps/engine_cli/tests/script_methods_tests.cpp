@@ -195,6 +195,12 @@ TEST_CASE("host: script.check says whether a script compiles, and that no types 
   CHECK(number_of(valid, "left_out") == 0u);
   CHECK(text_of(valid, "path") == "quests/q17.luau");
 
+  // A script nobody named is checked all the same.
+  const JsonValue unnamed = host.call("script.check", R"({"source":"return 1"})");
+  REQUIRE(code_of(unnamed) == 0);
+  CHECK(flag_of(at(unnamed, "result"), "ok"));
+  CHECK(text_of(at(unnamed, "result"), "path").empty());
+
   // A syntax error is what the check found, not a call that failed.
   const JsonValue bad =
       host.call("script.check", check_params("local a = 1\nlocal b = = 2\nreturn a\n"));
