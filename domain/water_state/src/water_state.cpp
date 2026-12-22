@@ -216,13 +216,6 @@ bool edge_kinds(const Config& config, std::span<Edge> out) noexcept {
   return fit;
 }
 
-f64 flux_conveyance(f64 depth_m, f64 manning, f64 dry_depth_m) noexcept {
-  if (!(depth_m >= dry_depth_m)) return 0.0;
-  const f64 cb = cube_root(depth_m);
-  const f64 n = manning > 0.0 ? manning : 1.0;
-  return depth_m * cb * cb / n;
-}
-
 Solver::Solver(const Config& config) : config_(config) {
   ENGINE_ASSERT(config_.carried <= k_max_carried, "water_state: too many carried quantities");
   ENGINE_ASSERT(config_.push_cap_cells >= 0.0, "water_state: the push's cap is negative or NaN");
@@ -426,6 +419,13 @@ f64 Solver::stable_step(jobs::JobSystem* jobs) {
   const f64 speed = a + b;
   if (!(speed > 0.0)) return std::numeric_limits<f64>::infinity();
   return config_.cfl * config_.cell_m / speed;
+}
+
+f64 flux_conveyance(f64 depth_m, f64 manning, f64 dry_depth_m) noexcept {
+  if (!(depth_m >= dry_depth_m)) return 0.0;
+  const f64 cb = cube_root(depth_m);
+  const f64 n = manning > 0.0 ? manning : 1.0;
+  return depth_m * cb * cb / n;
 }
 
 // ---- the baked edges (W251; docs/subsystems/water_state.md, "Edges") --------------------------

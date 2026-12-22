@@ -320,13 +320,10 @@ starts from; taken in the edge's order it is one grid's sum to the bit, and so a
 refused with a count under the side's own flux cells, a sum that is negative or not finite, or values
 a run on the same side, and is not read on a side with no flux cell. A count of 0, the default, is
 the arithmetic without it. The card's step has no such input: its tiles are not built. The user is
-[water-tiles](../experiments/water-tiles.md#seams). **What it rests on**: h^(5/3)/n a strip is
-Manning's law with one friction slope across the whole section. How far measured sections keep to
-that, above all where a deep channel runs beside a shallow bank, is not read yet (SOURCE-OWED). The
-rule adds no such assumption: it is the one a single grid's edge already makes, made over the same
-section whether or not a tile line cuts it. The case (`edge_run_values_tests.cpp`): a side told that
-it is half of an edge of twice its conveyance, its cells and its discharge steps the bytes of the
-side alone, wet and dry, and what does not fit is refused.
+[water-tiles](../experiments/water-tiles.md#seams), which also says what the weight h^(5/3)/n
+supposes and what is still to be read for it (SOURCE-OWED). The case (`edge_run_values_tests.cpp`): a
+side told that it is half of an edge of twice its conveyance, its cells and its discharge steps the
+bytes of the side alone, wet and dry, and what does not fit is refused.
 
 **The bed and its roughness.** `Inputs::bed_m` and `Inputs::manning` are read at every step and
 nothing derived from either is kept, so a step may find them changed: a bed raised or scoured, a bed

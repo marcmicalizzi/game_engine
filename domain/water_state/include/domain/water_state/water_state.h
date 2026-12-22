@@ -147,19 +147,13 @@ struct Config {
   u32 rows_per_job = 16;  // rows a job takes when a JobSystem is given; does not change the bytes
 };
 
-/// The edges' kinds cell by cell (W280), from `config.edges` and `config.edge_runs`: `out` holds
-/// 2 * (nx + ny) kinds, west's ny, east's ny, south's nx and north's nx, each side from its low end
-/// (the order of a solver's ghosts and of the card's). False, with `out` all walls, when a list
-/// does not fit its side or `out` is not that long. The one reading of the lists the reference and
-/// the card share.
-bool edge_kinds(const Config& config, std::span<Edge> out) noexcept;
-
 /// A flux cell's weight in the sharing of its edge's discharge: its conveyance h^(5/3) / n,
 /// Manning's law for a strip of the section, n 1 where `manning` is not above 0, and 0 below the
 /// dry depth (Config::dry_depth_m). The one expression the step's own sum and a caller's sum over
 /// an edge wider than one grid (EdgeWhole) both take, so the two agree to the bit.
 /// SOURCE-OWED (W379): it supposes one friction slope across the whole section; how far measured
-/// sections keep to that is not read yet.
+/// sections keep to that is not read yet (docs/experiments/water-tiles.md, "What the sharing
+/// supposes").
 f64 flux_conveyance(f64 depth_m, f64 manning, f64 dry_depth_m) noexcept;
 
 /// The whole of a flux edge that runs on past one grid (W379; docs/subsystems/water_state.md, "An
@@ -170,6 +164,13 @@ struct EdgeWhole {
   f64 conveyance = 0.0;
   u32 cells = 0;
 };
+
+/// The edges' kinds cell by cell (W280), from `config.edges` and `config.edge_runs`: `out` holds
+/// 2 * (nx + ny) kinds, west's ny, east's ny, south's nx and north's nx, each side from its low end
+/// (the order of a solver's ghosts and of the card's). False, with `out` all walls, when a list
+/// does not fit its side or `out` is not that long. The one reading of the lists the reference and
+/// the card share.
+bool edge_kinds(const Config& config, std::span<Edge> out) noexcept;
 
 /// The inputs of one step, read and never kept: a step may find any of them changed.
 /// Every non-empty span has nx * ny values in the state's index order.
