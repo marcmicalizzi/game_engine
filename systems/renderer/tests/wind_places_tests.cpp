@@ -396,6 +396,88 @@ TEST_CASE("wind places: a body's boxes are the field's, each turned by its own t
   CHECK(boxes[1].top_y == doctest::Approx(12.0).epsilon(1e-6));
 }
 
+// W323 (terrain.md, "Spaces under the ground"): a house on the street and a platform under it. The
+// platform's box is an obstacle standing on the field's ground until the scene declares the station,
+// and the field's ground is then the street's; a stair's housing that rises out of the station
+// stays, as does a box under the street that no space holds. From the file as read and from the
+// loaded scene alike.
+TEST_CASE("renderer: a wind box inside a declared space is not a building to the wind") {
+  const auto box_of = [](Vec3 half) {
+    PropCollider box;
+    box.shape = PropShape::box;
+    box.half_extents = half;
+    box.center = Vec3{0.0f, half.y, 0.0f};  // standing on its instance's origin
+    return box;
+  };
+  const PropCollider colliders[3] = {box_of(Vec3{5.0f, 6.0f, 5.0f}), box_of(Vec3{4.0f, 2.0f, 4.0f}),
+                                     box_of(Vec3{1.0f, 7.5f, 1.0f})};
+  struct Stands {
+    u16 collider;
+    Vec3 at;
+  };
+  // The house, the platform (-12 to -8 m) and, when asked for, the housing (-12 to 3 m).
+  const Stands stands[3] = {{1, Vec3{0.0f, 0.0f, 0.0f}},
+                            {2, Vec3{30.0f, -12.0f, 0.0f}},
+                            {3, Vec3{36.0f, -12.0f, 0.0f}}};
+  const auto check = [&](u32 count, bool declared, f64 platform_x, u32 boxes_expected,
+                         f64 ground_expected) {
+    CAPTURE(count);
+    CAPTURE(declared);
+    CAPTURE(platform_x);
+    SceneDesc desc;
+    SceneData data;
+    for (const PropCollider& c : colliders) {
+      desc.colliders.push_back(c);
+      data.colliders.push_back(c);
+    }
+    for (u32 i = 0; i < count; ++i) {
+      Vec3 at = stands[i].at;
+      if (i == 1) at.x = static_cast<f32>(platform_x);
+      SceneInstance instance;
+      instance.transform = Transform3::identity();
+      instance.origin =
+          WorldPos{static_cast<f64>(at.x), static_cast<f64>(at.y), static_cast<f64>(at.z)};
+      instance.collider = stands[i].collider;
+      desc.instances.push_back(instance);
+      gfx::InstanceDesc placed;
+      placed.rows[0] = Vec4{1.0f, 0.0f, 0.0f, at.x};
+      placed.rows[1] = Vec4{0.0f, 1.0f, 0.0f, at.y};
+      placed.rows[2] = Vec4{0.0f, 0.0f, 1.0f, at.z};
+      data.instances.push_back(placed);
+      data.instance_colliders.push_back(stands[i].collider);
+    }
+    if (declared) {
+      scene::TerrainSpace station;
+      station.name = "station";
+      station.polygon = {WorldPos{20.0, 0.0, -10.0}, WorldPos{40.0, 0.0, -10.0},
+                         WorldPos{40.0, 0.0, 10.0}, WorldPos{20.0, 0.0, 10.0}};
+      station.floor_m = -12.1;
+      station.roof_m = -6.0;
+      std::string why;
+      REQUIRE_MESSAGE(desc.terrain.spaces.build({&station, 1}, {}, &why), why);
+      data.terrain.spaces = desc.terrain.spaces;
+    }
+    Vector<gfx::WindFieldBox> read, loaded;
+    scene_wind_boxes(desc, read);
+    scene_wind_boxes(data, loaded);
+    CHECK(read.size() == boxes_expected);
+    CHECK(loaded.size() == boxes_expected);
+    CHECK(wind_boxes_hash(std::span<const gfx::WindFieldBox>(read.data(), read.size())) ==
+          wind_boxes_hash(std::span<const gfx::WindFieldBox>(loaded.data(), loaded.size())));
+    WindFieldOptIn opt_in;
+    gfx::WindFieldBuildDesc tile;
+    std::string error;
+    REQUIRE_MESSAGE(scene_wind_tile(std::span<const gfx::WindFieldBox>(read.data(), read.size()),
+                                    opt_in, tile, &error),
+                    error);
+    CHECK(tile.ground_y == doctest::Approx(ground_expected));
+  };
+  check(2, false, 30.0, 2, -12.0);
+  check(2, true, 30.0, 1, 0.0);
+  check(3, true, 30.0, 2, -12.0);  // the housing reaches over the roof
+  check(2, true, 60.0, 2, -12.0);  // under the street, in no space
+}
+
 // The renderer's own reading of the field (wind_places.cpp, `sample_tree_places`, which the GPU
 // scene's trees call): a tree is read at its mesh bound's centre, placed by its own instance's
 // cell and rows. The tile stands in cell 3 (x 192 to 208 m), calm at 6 m (0.75) and calmer at

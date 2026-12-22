@@ -826,10 +826,13 @@ struct SceneDesc {
   // refusal: the author may mean it. Zero for a scene with no terrain. **One over a building is
   // not floating** (need 153 (f)): an instance more than the threshold up whose x and z a
   // placement entry's disc or polygon covers — a house's footprint, which it stands on a floor of
-  // or hangs from a joist of — is counted in `instances_in_structures` instead.
+  // or hangs from a joist of — is counted in `instances_in_structures` instead. **One in a space the
+  // scene declares under its terrain is not buried** (W323; terrain.md, "Spaces under the ground"):
+  // it is counted in `instances_under_space` instead.
   u32 instances_floating = 0;
   u32 instances_in_structures = 0;
   u32 instances_buried = 0;
+  u32 instances_under_space = 0;
   f64 floating_max_m = 0.0;
   f64 buried_max_m = 0.0;
   u32 floating_first = 0;
@@ -1138,10 +1141,12 @@ struct SceneLoadReport {
   std::string materials;
   // The file's `ground: false` instances more than a metre above (`floating`) or below (`buried`)
   // the ground they stand over (`SceneDesc::instances_floating`); only counted, never refused.
-  // Those over a building's footprint are `in_structures`, not floating.
+  // Those over a building's footprint are `in_structures`, not floating; those in a declared space
+  // under the ground are `under_space`, not buried (W323).
   u32 instances_floating = 0;
   u32 instances_in_structures = 0;
   u32 instances_buried = 0;
+  u32 instances_under_space = 0;
   // **Seating by the footprint** (G201 stage 2; renderer.md, "A tree seated by its footprint"):
   // the loaded instances standing on the ground whose mesh has a seat (`seated`, each 17 ground
   // queries), the ones of those lowered because the rim stood over ground falling faster than the

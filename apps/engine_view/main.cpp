@@ -1629,6 +1629,7 @@ struct Wading {
     if (scene.terrain.enabled) {
       terrain = std::make_unique<renderer::TerrainSampler>(scene.terrain);
       if (terrain->ok()) ground = terrain->provider().view();
+      if (!scene.terrain.spaces.empty()) ground.spaces = &scene.terrain.spaces;  // dry rooms (W323)
     }
     // A body that fills is flooded over the same ground the scene's reader flooded it over
     // (water.md, "A body that fills"), so the walker wades in its region and not in every hollow
@@ -2010,6 +2011,7 @@ JsonValue load_summary(const renderer::SceneLoadReport& load, const gfx::Device&
   out.set("instances_floating", JsonValue(load.instances_floating));
   out.set("instances_in_structures", JsonValue(load.instances_in_structures));  // need 153 (f)
   out.set("instances_buried", JsonValue(load.instances_buried));
+  out.set("instances_under_space", JsonValue(load.instances_under_space));  // W323
   JsonValue textures = JsonValue::object();
   textures.set("references", JsonValue(load.references));
   textures.set("distinct", JsonValue(load.textures));

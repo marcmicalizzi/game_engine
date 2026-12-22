@@ -317,6 +317,46 @@ TEST_CASE("renderer: instances off the ground are counted at the read, grounded 
   CHECK(grounded.instances_buried == 0);
 }
 
+TEST_CASE("renderer: an instance in a declared space is not counted buried") {
+  // W323 (renderer.md, "Instances off the ground"): the test ground is the plane at 3 m, and a hall
+  // under it from -8 to -2 m holds a bench at -7 m, 10 m under the surface. A second bench at the
+  // same height outside the hall is buried whatever the scene declares, and a crate 1.5 m under the
+  // surface over the hall's roof is in the ground and not in the hall.
+  const test::TempDir tmp("renderer_under_space");
+  const std::string path = tmp.file("scene.json");
+  const auto scene = [](const char* spaces) {
+    return std::string(
+               R"({"format":"engine.scene.v1","name":"hall",)"
+               R"("meshes":[{"name":"marker","path":"marker.glb"}],"instances":[)"
+               R"({"mesh":0,"translation":[1,-7,1],"name":"bench"},)"
+               R"({"mesh":0,"translation":[12,-7,1],"name":"lost"},)"
+               R"({"mesh":0,"translation":[1,1.5,1],"name":"crate"}],)"
+               R"("terrain":{"size":17,"extent":20,"dune_height":3,)"
+               R"("provider":"scene-gen-test-plane")") +
+           spaces + "}}";
+  };
+  SceneDesc bare;
+  std::string error;
+  REQUIRE(write_text(path, scene("")));
+  REQUIRE_MESSAGE(read_scene_file(path, bare, error), error);
+  CHECK(bare.instances_buried == 3);
+  CHECK(bare.instances_under_space == 0);
+  CHECK(bare.buried_first == 0);
+  SceneDesc desc;
+  REQUIRE(write_text(path, scene(R"(,"spaces":[{"name":"hall","polygon":[[-5,0,-5],[5,0,-5],)"
+                                 R"([5,0,5],[-5,0,5]],"floor_m":-8,"roof_m":-2}])")));
+  REQUIRE_MESSAGE(read_scene_file(path, desc, error), error);
+  CHECK(desc.instances_under_space == 1);
+  CHECK(desc.instances_buried == 2);
+  CHECK(desc.instances_floating == 0);
+  CHECK(desc.buried_first == 1);
+  CHECK(desc.buried_max_m == doctest::Approx(10.0));
+  // Counted apart and moved nowhere.
+  REQUIRE(desc.instances.size() == bare.instances.size());
+  for (u32 i = 0; i < 3; ++i)
+    CHECK(desc.instances[i].origin == bare.instances[i].origin);
+}
+
 TEST_CASE("renderer: an instance over a building's footprint stands in it and does not float") {
   // Need 153 (f): the forest's chests on an upper floor and flitches hung from a joist, 1 to 3.5 m
   // over the ground, were 53 `floating`. Over the test plane at 3 m: one 3.5 m up inside the

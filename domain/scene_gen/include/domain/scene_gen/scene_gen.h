@@ -85,6 +85,7 @@ using HeightFn = f64 (*)(const void* context, i64 x_mm, i64 z_mm) noexcept;
 // at the scene's time, and the **floor** — what a building stands on, the ground that does not move
 // while the surface does (the dunes migrate over the interdune floor and bury what stands there;
 // with the waves the two are the same). No surface is flat ground at 0: a scene with no terrain.
+class TerrainSpaces;
 struct Ground {
   HeightFn surface_fn = nullptr;
   HeightFn floor_fn = nullptr;  // null: the surface
@@ -106,6 +107,11 @@ struct Ground {
   // Under a world position: its x and z to the nearest millimetre; its y is not read.
   f64 surface(WorldPos at) const noexcept { return surface_mm(nearest_mm(at.x), nearest_mm(at.z)); }
   f64 floor(WorldPos at) const noexcept { return floor_mm(nearest_mm(at.x), nearest_mm(at.z)); }
+  // The spaces the scene declares under this ground (terrain_spaces.h; terrain.md, "Spaces under
+  // the ground"; W323), for a reader that holds a **point**; null: none, or a ground whose readers
+  // ask by place. Nothing above reads it. Only a host sets it, and only on a view whose every reader
+  // passes the height it means: the generators' `Context::ground` has none.
+  const TerrainSpaces* spaces = nullptr;
 };
 
 // ---- what a generator sees ----------------------------------------------------------------------
