@@ -378,6 +378,49 @@ TEST_CASE("nav: removing a link between neighbouring tiles leaves their shared b
   CHECK(graph.edge_count() == 0);
 }
 
+TEST_CASE("nav: a border met in two stretches keeps its crossing when a link comes and goes") {
+  World world;
+  REQUIRE(world.init() == Status::Ok);
+  // Open floor with a box over the middle of the border, so the two tiles' regions, each one
+  // piece round the box, meet once on either side of it.
+  Soup soup = world_with_divider(128.0f);
+  add_box(soup, Vec3(63.5f, 0.0f, 20.0f), Vec3(64.5f, 3.0f, 44.0f));
+  REQUIRE(world.build_one(soup, TileCoord{0, 0}) == Status::Ok);
+  REQUIRE(world.build_one(soup, TileCoord{1, 0}) == Status::Ok);
+  RegionGraph& graph = world.graph;
+  REQUIRE(graph.node_count() == 2);
+  REQUIRE(graph.edge_count() == 2);  // one pair, though it meets twice
+
+  for (const i32 x : {0, 1}) {
+    NavTileData tile;
+    REQUIRE(tile.from_bytes(world.mesh.tile_bytes(TileCoord{x, 0})));
+    const u32 shared_side = x == 0 ? 2u : 0u;  // +x of the west tile, -x of the east one
+    u32 stretches = 0;
+    for (const TilePortal& portal : tile.portals()) {
+      if (portal.side == shared_side) ++stretches;
+    }
+    REQUIRE(stretches == 2);
+  }
+
+  const Vec3 west(8.0f, 0.5f, 54.0f);
+  const Vec3 east(120.0f, 0.5f, 54.0f);
+  const f32 over_border = estimate_or_none(graph, west, east);
+  REQUIRE(over_border > 0.0f);
+
+  // The same stretch whichever tile landed last.
+  RegionGraph backward;
+  hand_over(backward, world.mesh, TileCoord{1, 0});
+  hand_over(backward, world.mesh, TileCoord{0, 0});
+  CHECK(estimate_or_none(backward, west, east) == over_border);
+
+  // And the same one after a link beside it has been and gone.
+  REQUIRE(graph.add_link(7, Vec3(60.0f, 0.0f, 54.0f), Vec3(68.0f, 0.0f, 54.0f)));
+  CHECK(estimate_or_none(graph, west, east) == over_border);
+  CHECK(graph.remove_link(7));
+  CHECK(graph.edge_count() == 2);
+  CHECK(estimate_or_none(graph, west, east) == over_border);
+}
+
 TEST_CASE("nav: the region graph is a function of its tiles and links, not of their order") {
   World world;
   REQUIRE(world.init() == Status::Ok);

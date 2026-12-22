@@ -1,7 +1,7 @@
 #pragma once
 
-// The coarse connectivity graph: one node per walkable region of a tile, one edge per border
-// portal between two of them (plan 05 §5.11, §5.4).
+// The coarse connectivity graph: one node per walkable region of a tile, one edge between two of
+// them that a border portal or an off-mesh link joins (plan 05 §5.11, §5.4).
 //
 // **Why a second tier exists.** Plan 05 §5.6 puts 10^5 scheduled NPCs in a world, and §5.4 says
 // only the LOD0/LOD1 ones get detailed simulation. A
@@ -79,7 +79,8 @@ class RegionGraph {
   // Two regions stay joined while anything joins them: a shared border, or any of the links added
   // between them. `remove_link` takes away one link and never the border or another link. A pair
   // has one crossing however many things join it, the border's before any link's and then the
-  // lowest id's, so the edge does not depend on the order links and tiles were handed over.
+  // lowest id's, so for the same ids the edge does not depend on the order links and tiles were
+  // handed over. It is not always the nearest crossing (docs/subsystems/nav.md).
   bool add_link(u64 id, Vec3 from, Vec3 to);
   bool remove_link(u64 id);
   u32 link_count() const noexcept { return static_cast<u32>(links_.size()); }

@@ -36,9 +36,11 @@ backend object; nothing outside `src/` sees one.
   coarse tier never claims a route the detailed mesh does not have.
 - **A connection between two regions stands while any cause of it stands**: their shared border, or
   any link between them. Removing a link takes away that link alone. A pair has one crossing, the
-  border's first and then the lowest link id's, so the graph is a function of the tiles and links it
-  holds and not of the order they came in. The causes are read again from the tiles and the links
-  when a link comes or goes, and not counted on the edge: a count would keep a pair joined and go on
+  border's first and then the lowest link id's, so its edges are a function of the tiles, the links
+  and the links' ids, and not of the order they came in. The ids are the caller's: a `NavMesh`
+  handle's id rises when its slot is used again, so a door closed and opened again as a new link
+  comes after the doors that stayed. The causes are read again from the tiles and the links when a
+  link comes or goes, and not counted on the edge: a count would keep a pair joined and go on
   measuring through the door that was closed (roadmap S151).
 
 **Public API.** `domain/nav/types.h`: `Status`/`status_name`, `TileCoord`/`tile_key`/
@@ -186,7 +188,7 @@ that catches a touch only by chance; a stress case they can catch it in is T379.
 ## The region graph, and why a coarse tier exists
 
 The region graph is one node per **connected component of one tile's walkable polygons** and one
-edge per border portal between two of them, plus one edge per off-mesh link.
+edge between two of them that a border portal or an off-mesh link joins, however many do.
 
 [05 §5.6](../plan/05-simulation.md#56-what-npc-scale-is-realistic) puts 10^5 scheduled NPCs in a
 world and [§5.4](../plan/05-simulation.md#54-lod-tier-assignment) gives detailed simulation only
@@ -220,8 +222,13 @@ truth) nor detour via a centroid (it is not much longer). Measured against `NavM
 the test's 128 m two-tile-square scene with a divider, the ratio is **1.00 to 1.09**; the test
 asserts a wider band (0.9 to 1.3) because the ratio is a property of the scene's region shapes and
 a long thin region would push it out without anything being wrong. A traveller promoted to LOD1
-gets a real corridor and the estimate is discarded. One thing still rests on arrival order: two
-routes that tie to the bit are settled by node index, and indices are handed out as tiles land.
+gets a real corridor and the estimate is discarded.
+
+**A pair's one crossing is not always its nearest.** Where two doors join the same two regions, or a
+border does so in two stretches, or a door stands beside a border, the estimate goes through the one
+crossing the pair has and may be longer than the way an agent would take, by the detour to that
+crossing. One thing still rests on arrival order: two routes that tie to the bit are settled by
+node index, and indices are handed out as tiles land.
 
 Its resident cost is `TileRegionInfo` (44 B) and `TilePortal` (24 B) per region and per portal,
 plus a `RegionNode` (52 B) and its edges. At four regions and ten portals a tile, a 10,000-tile
@@ -310,7 +317,7 @@ area marking (convex volumes, cylinders) after a tile is built; and per-agent qu
 crowd, which today shares one. None of them needs the public surface to change shape; each is an
 addition.
 
-**Testing.** `tools/dev.ps1 test -Preset msvc-debug -Filter nav`. Forty-four cases across five
+**Testing.** `tools/dev.ps1 test -Preset msvc-debug -Filter nav`. Forty-five cases across five
 files: a tile builds from a floor and spans exactly its grid square; a wall splits a tile into two
 regions, with border portals when the geometry reaches past the tile and none when it stops at it;
 the same input builds byte-identical bytes twice and survives a round trip through `from_bytes`
@@ -331,8 +338,9 @@ borders, its estimate tracks the detailed path within a bounded factor, it never
 the detailed mesh lacks, an off-mesh link joins two regions in it too, rebuilding a tile keeps it
 in step and removing one leaves nothing dangling, and it can be fed from the bytes the mesh
 already holds; closing one of two doors leaves the other open and the estimate goes through it,
-removing a link leaves a shared border joined, and the same tiles and links give the same answers
-in any order; the queue coalesces a doubly-requested tile into one build with the second input,
+removing a link leaves a shared border joined, a border met in two stretches keeps its crossing,
+and the same tiles and links give the same answers in any order;
+the queue coalesces a doubly-requested tile into one build with the second input,
 runs builds off the calling thread and applies on it, works with no job system at all, applies
 nine tiles in tile order, serves the nearest observer first, evicts at the pending cap, drains
 under the starvation guard, removes a tile whose floor was destroyed, and refuses a bad request
