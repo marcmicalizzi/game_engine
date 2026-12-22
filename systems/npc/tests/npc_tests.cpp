@@ -1937,34 +1937,6 @@ TEST_CASE("npc: an override set over an author's the world has not read is writt
   CHECK(w.written(w.record) == ours);
 }
 
-TEST_CASE("npc: an author's edit of what the routine writes stands until the world reads it") {
-  // Roadmap S142, for the properties the routine owns: the edit is the document's until the next
-  // read, at which the routine decides again.
-  EditedWorld w;
-  const i64 now = w.now();
-  ResidentView view;
-  REQUIRE(w.rig.npc.find(w.held, view));
-  // Kept where it is, so that its record stays in a live tile.
-  const RoutineOverride ours =
-      errand(now, now + 5 * k_hour, ResidentState::AtHome, view.point.place);
-  REQUIRE(w.rig.npc.set_override(w.held, ours) == OverrideResult::Set);
-  REQUIRE(w.rig.npc.find(w.held, view));
-  const i64 authored = now + 7 * k_hour + 1;
-  REQUIRE(view.point.end_us != integer(w.d, w.held, "next_event"));  // the world has one to write
-  REQUIRE(view.point.end_us != authored);
-  REQUIRE(w.d.apply(doc::cmd_set(w.held, "next_event", JsonValue(authored)), nullptr, nullptr));
-  CHECK(w.flush() > 0);
-  CHECK(integer(w.d, w.held, "next_event") == authored);
-  CHECK(w.written(w.held) == ours);  // the rest of what the world had to say
-
-  w.pass();
-  w.flush();
-  REQUIRE(w.rig.driver.holds(w.held));
-  REQUIRE(w.rig.npc.find(w.held, view));
-  CHECK(view.point.end_us != authored);
-  CHECK(integer(w.d, w.held, "next_event") == view.point.end_us);
-}
-
 TEST_CASE("npc: an override sends a resident nothing holds into a live tile, and away again") {
   // A day worker at work in a tile nobody simulates, called home for an hour: the schedule index
   // has it in the live tile at the next settle, and gone from it when the hour is over.
@@ -2117,4 +2089,32 @@ TEST_CASE("npc: overrides are in the document at a flush, and a world loaded ami
     CAPTURE(hour);
     agree();
   }
+}
+
+TEST_CASE("npc: an author's edit of what the routine writes stands until the world reads it") {
+  // Roadmap S142, for the properties the routine owns: the edit is the document's until the next
+  // read, at which the routine decides again.
+  EditedWorld w;
+  const i64 now = w.now();
+  ResidentView view;
+  REQUIRE(w.rig.npc.find(w.held, view));
+  // Kept where it is, so that its record stays in a live tile.
+  const RoutineOverride ours =
+      errand(now, now + 5 * k_hour, ResidentState::AtHome, view.point.place);
+  REQUIRE(w.rig.npc.set_override(w.held, ours) == OverrideResult::Set);
+  REQUIRE(w.rig.npc.find(w.held, view));
+  const i64 authored = now + 7 * k_hour + 1;
+  REQUIRE(view.point.end_us != integer(w.d, w.held, "next_event"));  // the world has one to write
+  REQUIRE(view.point.end_us != authored);
+  REQUIRE(w.d.apply(doc::cmd_set(w.held, "next_event", JsonValue(authored)), nullptr, nullptr));
+  CHECK(w.flush() > 0);
+  CHECK(integer(w.d, w.held, "next_event") == authored);
+  CHECK(w.written(w.held) == ours);  // the rest of what the world had to say
+
+  w.pass();
+  w.flush();
+  REQUIRE(w.rig.driver.holds(w.held));
+  REQUIRE(w.rig.npc.find(w.held, view));
+  CHECK(view.point.end_us != authored);
+  CHECK(integer(w.d, w.held, "next_event") == view.point.end_us);
 }

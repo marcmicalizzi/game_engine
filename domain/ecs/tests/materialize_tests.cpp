@@ -2,6 +2,7 @@
 // a document becomes entities keyed by its records' ids, the parent becomes `ChildOf`, later passes
 // follow the document, and what systems change goes back.
 #include <core/json/json.h>
+#include <core/memory/memory.h>
 #include <domain/doc/document.h>
 #include <domain/ecs/components.h>
 #include <domain/ecs/identity.h>
@@ -599,6 +600,56 @@ TEST_CASE("ecs: an author who puts a property back has not edited it") {
     m.author(10, "position", vec3(101, 0, 0));
     CHECK(m.flush() == 1);
     CHECK(m.written_x(10) == 102.0);
+  }
+}
+
+TEST_CASE("ecs: a row left to an edit is asked about once, and its flushes allocate nothing") {
+  for (const WritebackScan scan : {WritebackScan::Changed, WritebackScan::Every}) {
+    const bool every = scan == WritebackScan::Every;
+    CAPTURE(every);
+    EditedMarket m(scan);
+    const RecordStats& stats = m.rig.records.stats();
+    m.work(10, 102.0f, 100);
+    m.author(10, "position", vec3(50, 0, 0));
+    // The premise: the flush that asks makes the value it asks about, and the counter sees it.
+    const u64 asking = mem::allocation_counter();
+    CHECK(m.flush() == 0);
+    REQUIRE(mem::allocation_counter() > asking);
+    const u64 said = stats.writeback_changes;
+    REQUIRE(said != 0);
+
+    // The world goes on moving the stall, and no pass comes.
+    for (u32 i = 0; i < 8; ++i) {
+      CAPTURE(i);
+      m.work(10, 103.0f + static_cast<f32>(i), 100);
+      const u64 before = mem::allocation_counter();
+      const u32 written = m.flush();
+      const u64 after = mem::allocation_counter();
+      CHECK(written == 0);
+      CHECK(after == before);
+    }
+    CHECK(stats.writeback_changes == said);
+
+    // Paid as well, only the pay is said: the world's own commit to the record is no reason to ask
+    // again about the place.
+    for (u32 i = 0; i < 3; ++i) {
+      m.work(10, 120.0f + static_cast<f32>(i), 105 + static_cast<i64>(i));
+      CHECK(m.flush() == 1);
+    }
+    CHECK(stats.writeback_changes == said + 3);
+    // A rename is somebody else's: asked once more, and left once more.
+    m.author(10, "name", JsonValue("the fishmonger's"));
+    CHECK(m.flush() == 0);
+    CHECK(m.flush() == 0);
+    CHECK(stats.writeback_changes == said + 4);
+    CHECK(m.written_x(10) == 50.0);
+
+    // Read, the stall is the world's to move again.
+    m.pass();
+    CHECK(m.held_x(10) == 50.0f);
+    m.work(10, 51.0f, 107);
+    CHECK(m.flush() == 1);
+    CHECK(m.written_x(10) == 51.0);
   }
 }
 

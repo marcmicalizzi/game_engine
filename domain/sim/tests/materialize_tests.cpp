@@ -65,11 +65,13 @@ struct FakeWorld {
   std::vector<std::string>* log = nullptr;
   // With `knowing`, the target says what it last knew of a record's position (row 0), as the entity
   // store does of every row; `asked` and `returned` are the records it was asked about and handed
-  // back.
+  // back. What it is handed back it says again (`pending`), or keeps to itself (`quiet`).
   bool knowing = false;
   std::map<Id128, JsonValue> known;
   std::vector<Id128> asked;
   std::vector<Id128> returned;
+  std::map<Id128, WriteBackChange> said;
+  std::map<Id128, WriteBackChange> quiet;
 
   static EntityHandle materialize(void* context, const EntityRecord& record, u8 tier) {
     auto* self = static_cast<FakeWorld*>(context);
@@ -80,6 +82,7 @@ struct FakeWorld {
       e.handle = self->next_handle++;
       self->by_handle[e.handle] = record.entity;
     }
+    self->quiet.erase(record.entity);
     e.parent = source.parent;
     e.tier = tier;
     ++e.writes;
@@ -112,6 +115,15 @@ struct FakeWorld {
   }
   static void collect(void* context, Vector<WriteBackChange>& out) {
     auto* self = static_cast<FakeWorld*>(context);
+    if (self->knowing) {
+      std::sort(self->pending.begin(), self->pending.end(),
+                [](const WriteBackChange& a, const WriteBackChange& b) {
+                  return a.record < b.record;
+                });
+      self->said.clear();
+      for (const WriteBackChange& change : self->pending)
+        self->said[change.record] = change;
+    }
     for (WriteBackChange& change : self->pending)
       out.push_back(std::move(change));
     self->pending.clear();
@@ -122,9 +134,22 @@ struct FakeWorld {
     self->asked.push_back(record);
     return self->known.at(record) == value;
   }
-  static void put_back(void* context, const Id128& record, u32 row) {
+  static void put_back(void* context, const Id128& record, u32 row, PutBack why) {
+    auto* self = static_cast<FakeWorld*>(context);
     REQUIRE(row == 0);
-    static_cast<FakeWorld*>(context)->returned.push_back(record);
+    if (why == PutBack::Ask) {
+      const auto it = self->quiet.find(record);
+      if (it == self->quiet.end()) return;
+      self->pending.push_back(it->second);
+      self->quiet.erase(it);
+      return;
+    }
+    self->returned.push_back(record);
+    if (why == PutBack::Refused) {
+      self->pending.push_back(self->said.at(record));
+    } else {
+      self->quiet[record] = self->said.at(record);
+    }
   }
 
   MaterializationHooks hooks() {
@@ -1211,129 +1236,6 @@ TEST_CASE("sim: a source leaves a row to the document, and the target's change w
   CHECK(*d.property(id_of(10), "position") == vec3(7, 0, 7));
 }
 
-namespace {
-
-// Two crates in one tile, A (1) and B (10), under a target that knows where the document had them.
-struct KnowingYard {
-  doc::Document d = yard_on_a_grid();
-  Rig rig;
-  RefusingSink sink;
-  KnowingYard() {
-    create(d, 10, k_crate, 0, props({{"position", vec3(5, 0, 5)}}));
-    sink.inner.document = &d;
-    rig.world.knowing = true;
-    rig.driver.set_target(rig.world.target());
-    rig.driver.set_writeback_sink(WriteBackSink{&sink, &RefusingSink::commit});
-    pass();
-    REQUIRE(rig.driver.holds(id_of(1)));
-    REQUIRE(rig.driver.holds(id_of(10)));
-    rig.world.known[id_of(1)] = vec3(5, 0, 5);
-    rig.world.known[id_of(10)] = vec3(5, 0, 5);
-  }
-  void pass() { rig.driver.materialize(d, MaterializeScope::of_tile(doc::TileCoord{0, 0})); }
-  // The world has moved crate `n` to `value`.
-  void moved(u64 n, JsonValue value) {
-    WriteBackChange change;
-    change.record = id_of(n);
-    change.mapping = schema::MaterializeRegistry::global().find(k_crate);
-    REQUIRE(change.mapping != nullptr);
-    change.row = 0;  // Body.position <- position
-    change.value = std::move(value);
-    rig.world.pending.push_back(std::move(change));
-  }
-  void author(const doc::Command& command) { REQUIRE(d.apply(command, nullptr, nullptr)); }
-  u32 flush() { return rig.driver.flush_writeback(SimTick{1}, GameTime{1}); }
-};
-
-}  // namespace
-
-TEST_CASE("sim: an edit the world has not read stands, and holds back nothing else") {
-  // Write-back (sim.md, roadmap S142). With nobody editing, the target is asked nothing.
-  KnowingYard y;
-  FakeWorld& world = y.rig.world;
-  y.moved(1, vec3(4, 0, 4));
-  y.moved(10, vec3(6, 0, 6));
-  CHECK(y.flush() == 2);
-  CHECK(world.asked.empty());
-  CHECK(world.returned.empty());
-  world.known[id_of(1)] = vec3(4, 0, 4);
-  world.known[id_of(10)] = vec3(6, 0, 6);
-
-  // A is renamed and B moved between the pass and the flush. Both records are behind; only B's
-  // position is an edit of what the world is about to write.
-  y.author(doc::cmd_set(id_of(1), "name", JsonValue("oak")));
-  y.author(doc::cmd_set(id_of(10), "position", vec3(8, 0, 8)));
-  y.moved(1, vec3(3, 0, 3));
-  y.moved(10, vec3(7, 0, 7));
-  CHECK(y.flush() == 1);
-  CHECK(world.asked == std::vector<Id128>{id_of(1), id_of(10)});
-  CHECK(world.returned == std::vector<Id128>{id_of(10)});
-  REQUIRE(y.d.journal().back().forward.size() == 1);
-  CHECK(y.d.journal().back().forward[0].id == id_of(1));
-  CHECK(*y.d.property(id_of(1), "position") == vec3(3, 0, 3));
-  CHECK(*y.d.property(id_of(10), "position") == vec3(8, 0, 8));
-
-  // With nothing else to write there is no transaction.
-  const u32 commits = y.sink.inner.commits;
-  y.moved(10, vec3(7, 0, 7));
-  CHECK(y.flush() == 0);
-  CHECK(y.sink.inner.commits == commits);
-  CHECK(y.rig.driver.stats().writeback_refused == 0);
-
-  // The next pass reads the edit, and the world is in sync again: what it moves is written unasked.
-  y.pass();
-  CHECK(world.entities.at(id_of(10)).body.position == Vec3{8.0f, 0.0f, 8.0f});
-  world.asked.clear();
-  y.moved(10, vec3(9, 0, 9));
-  CHECK(y.flush() == 1);
-  CHECK(world.asked.empty());
-  CHECK(*y.d.property(id_of(10), "position") == vec3(9, 0, 9));
-}
-
-TEST_CASE("sim: a property cleared since is an edit, and a record deleted since is left out") {
-  KnowingYard y;
-  FakeWorld& world = y.rig.world;
-  // Cleared, the property is its type's default, which is not where the world knew B to be.
-  y.author(doc::cmd_clear(id_of(10), "position"));
-  y.moved(10, vec3(6, 0, 6));
-  CHECK(y.flush() == 0);
-  CHECK(y.d.property(id_of(10), "position") == nullptr);
-  CHECK(world.returned == std::vector<Id128>{id_of(10)});
-  // Where the default is what the world knew, there was no edit of it.
-  world.known[id_of(10)] = vec3(0, 0, 0);
-  y.moved(10, vec3(6, 0, 6));
-  CHECK(y.flush() == 1);
-  REQUIRE(y.d.property(id_of(10), "position") != nullptr);
-  CHECK(*y.d.property(id_of(10), "position") == vec3(6, 0, 6));
-
-  // A deleted record the world still holds: a command to it would have B's refused as well.
-  world.known[id_of(10)] = vec3(6, 0, 6);
-  world.returned.clear();
-  y.author(doc::cmd_delete(id_of(1)));
-  y.moved(1, vec3(4, 0, 4));
-  y.moved(10, vec3(7, 0, 7));
-  CHECK(y.flush() == 1);
-  CHECK(y.rig.driver.stats().writeback_refused == 0);
-  CHECK(world.returned == std::vector<Id128>{id_of(1)});
-  CHECK_FALSE(y.d.exists(id_of(1)));
-  CHECK(*y.d.property(id_of(10), "position") == vec3(7, 0, 7));
-}
-
-TEST_CASE("sim: what the document refused is handed back to the target") {
-  KnowingYard y;
-  y.sink.refuse = true;
-  y.moved(1, vec3(4, 0, 4));
-  y.moved(10, vec3(6, 0, 6));
-  CHECK(y.flush() == 0);
-  CHECK(y.rig.driver.stats().writeback_refused == 1);
-  CHECK(y.rig.world.returned == std::vector<Id128>{id_of(1), id_of(10)});
-  CHECK(y.rig.world.asked.empty());
-  y.sink.refuse = false;
-  y.moved(10, vec3(6, 0, 6));
-  CHECK(y.flush() == 1);
-  CHECK(y.rig.world.returned.size() == 2);
-}
-
 TEST_CASE("sim: a document that goes on refusing is asked less often, and logged once") {
   doc::Document d = yard_on_a_grid();
   Rig rig;
@@ -1448,4 +1350,191 @@ TEST_CASE("sim: a flush with nothing to write ends a run of refusals") {
   CHECK(source.refused == 2);
   CHECK(warnings() == 2);
   log::remove_sink(&ring);
+}
+
+namespace {
+
+// Two crates in one tile, A (1) and B (10), under a target that knows where the document had them.
+struct KnowingYard {
+  doc::Document d = yard_on_a_grid();
+  Rig rig;
+  RefusingSink sink;
+  KnowingYard() {
+    create(d, 10, k_crate, 0, props({{"position", vec3(5, 0, 5)}}));
+    sink.inner.document = &d;
+    rig.world.knowing = true;
+    rig.driver.set_target(rig.world.target());
+    rig.driver.set_writeback_sink(WriteBackSink{&sink, &RefusingSink::commit});
+    pass();
+    REQUIRE(rig.driver.holds(id_of(1)));
+    REQUIRE(rig.driver.holds(id_of(10)));
+    rig.world.known[id_of(1)] = vec3(5, 0, 5);
+    rig.world.known[id_of(10)] = vec3(5, 0, 5);
+  }
+  void pass() { rig.driver.materialize(d, MaterializeScope::of_tile(doc::TileCoord{0, 0})); }
+  // The world has moved crate `n` to `value`, which it says at the next flush unless the crate's
+  // position is one it keeps quiet about.
+  void moved(u64 n, JsonValue value) {
+    WriteBackChange change;
+    change.record = id_of(n);
+    change.mapping = schema::MaterializeRegistry::global().find(k_crate);
+    REQUIRE(change.mapping != nullptr);
+    change.row = 0;  // Body.position <- position
+    change.value = std::move(value);
+    const auto it = rig.world.quiet.find(change.record);
+    if (it != rig.world.quiet.end()) {
+      it->second = std::move(change);
+    } else {
+      rig.world.pending.push_back(std::move(change));
+    }
+  }
+  void author(const doc::Command& command) { REQUIRE(d.apply(command, nullptr, nullptr)); }
+  u32 flush() { return rig.driver.flush_writeback(SimTick{1}, GameTime{1}); }
+};
+
+}  // namespace
+
+TEST_CASE("sim: an edit the world has not read stands, and holds back nothing else") {
+  // Write-back (sim.md, roadmap S142). With nobody editing, the target is asked nothing.
+  KnowingYard y;
+  FakeWorld& world = y.rig.world;
+  y.moved(1, vec3(4, 0, 4));
+  y.moved(10, vec3(6, 0, 6));
+  CHECK(y.flush() == 2);
+  CHECK(world.asked.empty());
+  CHECK(world.returned.empty());
+  world.known[id_of(1)] = vec3(4, 0, 4);
+  world.known[id_of(10)] = vec3(6, 0, 6);
+
+  // A is renamed and B moved between the pass and the flush. Both records are behind; only B's
+  // position is an edit of what the world is about to write.
+  y.author(doc::cmd_set(id_of(1), "name", JsonValue("oak")));
+  y.author(doc::cmd_set(id_of(10), "position", vec3(8, 0, 8)));
+  y.moved(1, vec3(3, 0, 3));
+  y.moved(10, vec3(7, 0, 7));
+  CHECK(y.flush() == 1);
+  CHECK(world.asked == std::vector<Id128>{id_of(1), id_of(10)});
+  CHECK(world.returned == std::vector<Id128>{id_of(10)});
+  REQUIRE(y.d.journal().back().forward.size() == 1);
+  CHECK(y.d.journal().back().forward[0].id == id_of(1));
+  CHECK(*y.d.property(id_of(1), "position") == vec3(3, 0, 3));
+  CHECK(*y.d.property(id_of(10), "position") == vec3(8, 0, 8));
+
+  // With nothing else to write there is no transaction, and the edit is not asked about again.
+  const u32 commits = y.sink.inner.commits;
+  y.moved(10, vec3(6, 0, 7));
+  CHECK(y.flush() == 0);
+  CHECK(y.sink.inner.commits == commits);
+  CHECK(y.rig.driver.stats().writeback_refused == 0);
+  CHECK(world.asked.size() == 2);
+  // Until the document changes the record once more: a rename, and the edit still stands.
+  y.author(doc::cmd_set(id_of(10), "name", JsonValue("elm")));
+  CHECK(y.flush() == 0);
+  CHECK(world.asked.size() == 3);
+  CHECK(world.returned.size() == 2);
+  CHECK(y.flush() == 0);
+  CHECK(world.asked.size() == 3);
+
+  // The next pass reads the edit, and the world is in sync again: what it moves is written unasked.
+  y.pass();
+  CHECK(world.entities.at(id_of(10)).body.position == Vec3{8.0f, 0.0f, 8.0f});
+  world.asked.clear();
+  y.moved(10, vec3(9, 0, 9));
+  CHECK(y.flush() == 1);
+  CHECK(world.asked.empty());
+  CHECK(*y.d.property(id_of(10), "position") == vec3(9, 0, 9));
+}
+
+TEST_CASE("sim: a property cleared since is an edit, and a record deleted since is left out") {
+  KnowingYard y;
+  FakeWorld& world = y.rig.world;
+  // Cleared, the property is its type's default, which is not where the world knew B to be.
+  y.author(doc::cmd_clear(id_of(10), "position"));
+  y.moved(10, vec3(6, 0, 6));
+  CHECK(y.flush() == 0);
+  CHECK(y.d.property(id_of(10), "position") == nullptr);
+  CHECK(world.returned == std::vector<Id128>{id_of(10)});
+  // Where the default is what the world knew, there was no edit of it. The rename has it asked.
+  world.known[id_of(10)] = vec3(0, 0, 0);
+  y.author(doc::cmd_set(id_of(10), "name", JsonValue("elm")));
+  CHECK(y.flush() == 1);
+  REQUIRE(y.d.property(id_of(10), "position") != nullptr);
+  CHECK(*y.d.property(id_of(10), "position") == vec3(6, 0, 6));
+
+  // A deleted record the world still holds: a command to it would have B's refused as well.
+  world.known[id_of(10)] = vec3(6, 0, 6);
+  world.returned.clear();
+  y.author(doc::cmd_delete(id_of(1)));
+  y.moved(1, vec3(4, 0, 4));
+  y.moved(10, vec3(7, 0, 7));
+  CHECK(y.flush() == 1);
+  CHECK(y.rig.driver.stats().writeback_refused == 0);
+  CHECK(world.returned == std::vector<Id128>{id_of(1)});
+  CHECK_FALSE(y.d.exists(id_of(1)));
+  CHECK(*y.d.property(id_of(10), "position") == vec3(7, 0, 7));
+}
+
+TEST_CASE("sim: what the document refused is handed back to the target") {
+  KnowingYard y;
+  y.sink.refuse = true;
+  y.moved(1, vec3(4, 0, 4));
+  y.moved(10, vec3(6, 0, 6));
+  CHECK(y.flush() == 0);
+  CHECK(y.rig.driver.stats().writeback_refused == 1);
+  CHECK(y.rig.world.returned == std::vector<Id128>{id_of(1), id_of(10)});
+  CHECK(y.rig.world.asked.empty());
+  // The world has not moved since, and says both again.
+  y.sink.refuse = false;
+  CHECK(y.flush() == 2);
+  CHECK(y.rig.world.returned.size() == 2);
+}
+
+TEST_CASE("sim: a held record's refused change is said again at the back-off's pace, no faster") {
+  // sim.md, "Write-back". One change, made once, keeps a run of refusals open for as long as the
+  // document refuses, so the pace is all that bounds what it costs: asked again 2, 4, 8, 16, 32 and
+  // 64 due flushes after the time before, then every 64.
+  KnowingYard y;
+  y.rig.driver.install_writeback();  // every tick
+  const MaterializeStats& stats = y.rig.driver.stats();
+  const auto ticks = [&y](u32 n) {
+    for (u32 i = 0; i < n; ++i)
+      y.rig.scheduler.step();
+  };
+  y.sink.refuse = true;
+  y.moved(10, vec3(6, 0, 6));
+  ticks(1);
+  REQUIRE(stats.writeback_refused == 1);
+  ticks(1);
+  CHECK(stats.writeback_refused == 1);
+  ticks(125);
+  CHECK(stats.writeback_refused == 7);
+  ticks(63);
+  CHECK(stats.writeback_refused == 7);
+  ticks(1);
+  CHECK(stats.writeback_refused == 8);
+  ticks(64);
+  CHECK(stats.writeback_refused == 9);
+  // The document takes it at the next flush that is made, and the run is over.
+  y.sink.refuse = false;
+  ticks(63);
+  CHECK(*y.d.property(id_of(10), "position") == vec3(5, 0, 5));
+  ticks(1);
+  CHECK(*y.d.property(id_of(10), "position") == vec3(6, 0, 6));
+  CHECK(stats.writeback_refused == 9);
+
+  // An author's edit of the refused property ends a run as well: the row is left, nothing is to be
+  // written, and what the world does next goes at the next due flush.
+  y.rig.world.known[id_of(10)] = vec3(6, 0, 6);
+  y.sink.refuse = true;
+  y.moved(10, vec3(7, 0, 7));
+  ticks(1);
+  REQUIRE(stats.writeback_refused == 10);
+  y.author(doc::cmd_set(id_of(10), "position", vec3(8, 0, 8)));
+  ticks(2);
+  CHECK(stats.writeback_refused == 10);
+  y.sink.refuse = false;
+  y.moved(1, vec3(4, 0, 4));
+  ticks(1);
+  CHECK(*y.d.property(id_of(1), "position") == vec3(4, 0, 4));
+  CHECK(*y.d.property(id_of(10), "position") == vec3(8, 0, 8));
 }

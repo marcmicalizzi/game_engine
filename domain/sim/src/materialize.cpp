@@ -107,6 +107,7 @@ u32 Materializer::flush_writeback(SimTick tick, GameTime time) {
   for (const WriteBackSource& source : writeback_sources_) {
     if (source.look != nullptr) source.look(source.context, *document_);
   }
+  ask_again();
   target_.collect_writeback(target_.context, changes_);
   leave_edits();
   const u32 from_target = changes_.size();
@@ -223,7 +224,7 @@ u32 Materializer::flush_writeback(SimTick tick, GameTime time) {
     // The document holds what it held, so that is what the target compares with again.
     if (target_.put_back != nullptr) {
       for (const WriteBackChange& change : changes_)
-        target_.put_back(target_.context, change.record, change.row);
+        target_.put_back(target_.context, change.record, change.row, PutBack::Refused);
     }
     return 0;
   }
@@ -231,6 +232,10 @@ u32 Materializer::flush_writeback(SimTick tick, GameTime time) {
   for (const Id128& id : scratch_ids_) {
     if (Held* held = held_.find_value(id)) held->revision = document_->revision_of(id);
   }
+  // Nor is a commit of the world's own to another row of a record a reason to ask again about the
+  // one left to an edit: every entry was the document's current one before it.
+  for (Left& left : left_)
+    left.revision = document_->revision_of(left.record);
   // Every record this wrote may now be in another tile of the document's; `take_moved` says which.
   for (u32 i = 0; i < changes_.size(); ++i) {
     if (i != 0 && changes_[i].record == changes_[i - 1].record) continue;
@@ -255,7 +260,9 @@ void Materializer::leave_edits() {
       behind = held != nullptr && held->revision != document_->revision_of(record);
     }
     if (behind && edited_since(changes_[i])) {
-      target_.put_back(target_.context, record, changes_[i].row);
+      const u32 row = changes_[i].row;
+      target_.put_back(target_.context, record, row, PutBack::Edited);
+      left_.push_back(Left{record, document_->revision_of(record), row});
       continue;
     }
     if (kept != i) changes_[kept] = std::move(changes_[i]);
@@ -263,6 +270,26 @@ void Materializer::leave_edits() {
   }
   while (changes_.size() > kept)
     changes_.pop_back();
+}
+
+void Materializer::ask_again() {
+  // Whether a row was edited is a question about the value the world last knew and the document's.
+  // Neither has moved while the record is behind at the revision it was left at, so the answer has
+  // not either. The world's own value is no part of it.
+  u32 kept = 0;
+  for (u32 i = 0; i < left_.size(); ++i) {
+    const Left left = left_[i];
+    const Held* held = held_.find_value(left.record);
+    const u64 revision = document_->revision_of(left.record);
+    if (held != nullptr && held->revision != revision && left.revision == revision) {
+      left_[kept] = left;
+      ++kept;
+    } else {
+      target_.put_back(target_.context, left.record, left.row, PutBack::Ask);
+    }
+  }
+  while (left_.size() > kept)
+    left_.pop_back();
 }
 
 bool Materializer::edited_since(const WriteBackChange& change) {

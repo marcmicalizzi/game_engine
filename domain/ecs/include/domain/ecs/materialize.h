@@ -52,7 +52,8 @@
 // ecs.md, "An edit the world has not read"). A collect takes what it reports into the shadow at
 // once and keeps the bytes it replaced until the next one, so that the driver can ask whether a
 // property has been edited since (`target().knew`) and undo the taking of a row the document did
-// not get (`target().put_back`).
+// not get (`target().put_back`). A row left to an edit is quiet from then on: compared as bytes and
+// not reported, until the record is read or let go or the driver asks for the row again.
 
 #include <core/base/macros.h>
 #include <core/base/types.h>
@@ -127,8 +128,8 @@ class RecordMaterializer {
   u32 watched() const noexcept { return watches_.size(); }
   // What the write-back holds, in bytes (the owner's memory budget): the shadow slabs and the
   // watch map, which grow with the watched entities, the list of what the last collect reported,
-  // which keeps the size of the largest one, and the tracked scan's cached queries, one per
-  // mapping that writes back and nothing until the first entity of that mapping is watched. flecs'
+  // which keeps the size of the largest one, the rows left to an edit, and the tracked scan's
+  // cached queries, one per mapping that writes back and none before its first entity. flecs'
   // own per-table cost of the tracking — a change counter per column and a query's monitor per
   // matched table — is not in it; `docs/subsystems/ecs.md` states it.
   usize writeback_bytes() const noexcept;
@@ -183,7 +184,7 @@ class RecordMaterializer {
   static sim::EntityHandle resolve(void* context, const Id128& id);
   static void collect_writeback(void* context, Vector<sim::WriteBackChange>& out);
   static bool knew(void* context, const Id128& record, u32 row, const JsonValue& value);
-  static void put_back(void* context, const Id128& record, u32 row);
+  static void put_back(void* context, const Id128& record, u32 row, sim::PutBack why);
 
   u32 resolve_mapping(const schema::MaterializeInfo& info);
   sim::EntityHandle materialize(const sim::EntityRecord& record);
@@ -194,12 +195,16 @@ class RecordMaterializer {
   // One watched entity's writable fields against its shadow.
   void compare(const Id128& id, const Watch& watch, flecs::entity_t entity,
                Vector<sim::WriteBackChange>& out);
-  // A field that differs from the shadow: reported, and its bytes the new baseline.
+  // A field that differs from the shadow: reported, and its bytes the new baseline, or neither
+  // where the row is quiet.
   void report(const Id128& id, u32 resolved, u32 row, const u8* component, u32 offset, u8* shadow,
               Vector<sim::WriteBackChange>& out);
   const Reported* find_reported(const Id128& record, u32 row);
-  bool baseline_was(const Reported& reported, const JsonValue& value) const;
-  void restore(const Reported& reported);
+  bool baseline_was(const Reported& reported, const JsonValue& value);
+  // The replaced bytes into the shadow again; false where the record is not watched as it was.
+  bool restore(const Reported& reported);
+  bool is_quiet(const Id128& record, u32 row) const noexcept;
+  void unquiet(const Id128& record, u32 row);
   void make_query(u32 resolved);
   void snapshot(const Id128& id, u32 resolved, flecs::entity_t entity);
   void release_watch(const Id128& id);
@@ -213,12 +218,20 @@ class RecordMaterializer {
   Vector<flecs::entity_t> children_;  // scratch: children to unlink
   Vector<const u8*> columns_;         // scratch: a changed table's writable columns
   // What the last collect reported and the shadow bytes it replaced; in (record, row) order once
-  // something has been looked up in it. `again_`: the records with a row put back since, which the
+  // something has been looked up in it. `again_`: the records with a row to say again, which the
   // next collect compares whatever touched their tables, the tracking having counted those writes.
   Vector<Reported> reported_;
   Vector<u8> before_;
   Vector<Id128> again_;
   bool reported_sorted_ = false;
+  // The rows left to an edit, by record; an entry goes with its last row.
+  HashMap<Id128, Vector<u32>> quiet_;
+  // One field on its own, for `baseline_was`: as large as the largest writable field of any mapping
+  // resolved so far, and aligned for all of them.
+  struct alignas(16) FieldBlock {
+    u8 bytes[16];
+  };
+  Vector<FieldBlock> field_;
   RecordStats stats_;
 };
 
