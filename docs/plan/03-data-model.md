@@ -145,3 +145,5 @@ Canon is authored data in the document, not prose in a model's context.
 - Agent output is **authored content** compiled into the document before play. At runtime it is indistinguishable from human-authored content.
 - During play only deterministic systems mutate persistent state, with two exceptions: player input and runtime-LLM outputs, both logged as events and replayed from the log.
 - Agents editing a *live* session (for iteration) do so through transactions that are also logged as `Agent`-origin events, so a live-edited session remains replayable.
+
+**Status (2026-12-22, roadmap D35, first stage).** engine-host can log each edit made while a session's world runs as an `Agent`-origin entry of the world's event log, with its commands and the tick it reached the world at, behind a tunable that is off ([store](../subsystems/store.md#edits-made-to-a-live-session)). The bullet's second half is not true yet: a replay also needs the flushes, the observers and the calls of the session recorded and handed back, which that page lists.

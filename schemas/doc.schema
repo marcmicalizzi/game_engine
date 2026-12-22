@@ -105,6 +105,29 @@ struct Patch @version(2) @kind(journal) @additive(2) {
   transaction: u64 = 0 @since(2)
 }
 
+/// One edit a client made to a document while a world of it ran, as the world's event log keeps it
+/// (docs/plan/03-data-model.md §3.10; docs/subsystems/store.md, "Edits made to a live session"): a
+/// commit, or one patch undone or redone. What it cannot hold: when it was made by the wall clock,
+/// and which connection or credential made it. The journal's patch has the time; two runs with the
+/// same edits must log the same bytes.
+struct AgentEdit @version(1) @kind(event) {
+  /// "commit", "undo" or "redo".
+  action: string
+  /// The journal's index of the patch committed, undone or redone. An index is used again once an
+  /// undone tail is dropped, so `commands` and not the journal say what the edit did.
+  patch: u32 = 0
+  /// The layer the edit wrote.
+  layer: string
+  /// Who the edit is attributed to, as the patch says: for an undo or a redo, who made the patch.
+  actor: string
+  role: string
+  task: string
+  rationale: string
+  /// The commands in the order they were applied: a commit's and a redo's the patch's own, an
+  /// undo's the patch's inverse, last first.
+  commands: Command[]
+}
+
 /// How a layer's records are spread over tile files (docs/plan/03-data-model.md §3.7). A layer
 /// with a partition is stored as `layers/<layer>/tiles/<x>_<y>.json` plus `index.json` and
 /// `untiled.json`; a layer without one is a single `layers/<layer>.json`.

@@ -217,6 +217,9 @@ class RuntimeWorld {
   // open.
   store::Database* store_database() noexcept;
   store::EventLog* store_log() noexcept;
+  // The one to write events to: `store_log`, opened first when nothing has been and the document
+  // keeps a store. Null when it keeps none, or it does not open.
+  store::EventLog* writable_log();
 #endif
 
  private:
@@ -307,7 +310,8 @@ class RuntimeWorld {
   std::unique_ptr<ecs::ScheduledTick> tick_;
 #endif
 #if defined(ENGINE_HOST_STORE)
-  // The document's `world.db`, opened for writing the first time a write-back has events to log.
+  // The document's `world.db`, opened for writing the first time a write-back, or a logged edit of
+  // a client's, has events for it.
   std::unique_ptr<store::Database> db_;
   std::unique_ptr<store::EventLog> log_;
   bool store_checked_ = false;
@@ -903,30 +907,8 @@ void RuntimeWorld::log_writeback([[maybe_unused]] const sim::WriteBackBatch& bat
   // The store's log is the persistent world's record of what happened (03 §3.5, ADR-0003): a
   // write-back happened, so it is an event there as well as a commit in the journal. Only where the
   // document keeps one — `session.events`' convention, `world.db` in its directory — and through
-  // the tile store's connection when the world is streamed with one (`store_log`).
-  store::EventLog* event_log = store_log();
-  if (event_log == nullptr && !store_checked_) {
-    store_checked_ = true;
-    std::string native;
-    const std::string wanted = io::join_path(session_ptr_->dir(), "world.db");
-    if (vfs_ != nullptr && vfs_->resolve(wanted, native) == io::Status::Ok && io::exists(native)) {
-      auto db = std::make_unique<store::Database>();
-      store::OpenOptions options;
-      options.create = false;
-      if (db->open(native, options) == store::Status::Ok) {
-        auto events = std::make_unique<store::EventLog>(*db);
-        if (events->open() == store::Status::Ok) {
-          db_ = std::move(db);
-          log_ = std::move(events);
-        }
-      }
-      if (log_ == nullptr) {
-        ENGINE_LOG_WARN(log_ops, "world.db is there but could not be opened for writing",
-                        log::field("path", native));
-      }
-    }
-  }
-  if (event_log == nullptr) event_log = log_.get();
+  // the tile store's connection when the world is streamed with one (`writable_log`).
+  store::EventLog* event_log = writable_log();
   if (event_log == nullptr) return;
   const doc::Document& document = session_ptr_->document();
   const u32 type = schema::stable_type_id(schema::type_of<world::WriteBack>().qualified_name);
@@ -983,10 +965,51 @@ store::Database* RuntimeWorld::store_database() noexcept {
 #endif
   return db_.get();
 }
+
+store::EventLog* RuntimeWorld::writable_log() {
+  if (store::EventLog* open = store_log(); open != nullptr) return open;
+  // Looked for once a world, and only when the world is bound to a session.
+  if (store_checked_ || session_ptr_ == nullptr) return nullptr;
+  store_checked_ = true;
+  std::string native;
+  const std::string wanted = io::join_path(session_ptr_->dir(), "world.db");
+  if (vfs_ == nullptr || vfs_->resolve(wanted, native) != io::Status::Ok || !io::exists(native))
+    return nullptr;
+  auto db = std::make_unique<store::Database>();
+  store::OpenOptions options;
+  options.create = false;
+  if (db->open(native, options) == store::Status::Ok) {
+    auto events = std::make_unique<store::EventLog>(*db);
+    if (events->open() == store::Status::Ok) {
+      db_ = std::move(db);
+      log_ = std::move(events);
+    }
+  }
+  if (log_ == nullptr) {
+    ENGINE_LOG_WARN(log_ops, "world.db is there but could not be opened for writing",
+                    log::field("path", native));
+  }
+  return log_.get();
+}
+
+WorldLog world_log(RuntimeWorld& world) {
+  return WorldLog{world.writable_log(), world.tick(), world.game_time_us()};
+}
+#else
+WorldLog world_log(RuntimeWorld& world) {
+  return WorldLog{nullptr, world.tick(), world.game_time_us()};
+}
 #endif
 
 OpsHost::OpsHost() noexcept = default;
 OpsHost::~OpsHost() = default;
+
+RuntimeWorld* OpsHost::held(std::string_view session) noexcept {
+  for (const std::unique_ptr<RuntimeWorld>& w : worlds_) {
+    if (w->session() == session) return w.get();
+  }
+  return nullptr;
+}
 
 RuntimeWorld* OpsHost::world_at(std::string_view session, const protocol::SessionManager& sessions,
                                 u64 tick, i64 game_time_us) {
@@ -3047,6 +3070,7 @@ void add_ops_methods(protocol::Dispatcher& d) {
       "log. Filter by kind and actor; pass next back as cursor to continue or to poll.")));
   add_store_query_method(d);
   add_animation_methods(d);
+  add_agent_events(d);
   d.add(protocol::read_only(protocol::method<protocol::BudgetsParams, protocol::BudgetsResult,
                                              &engine_budgets>(
       "engine.budgets",

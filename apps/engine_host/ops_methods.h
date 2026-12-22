@@ -45,6 +45,9 @@ namespace engine::animation {
 class AnimationSystem;
 class Library;
 }  // namespace engine::animation
+namespace engine::store {
+class EventLog;
+}
 
 namespace engine::host {
 
@@ -72,6 +75,9 @@ class OpsHost {
   // world the session had (docs/subsystems/world.md, "Save and load").
   RuntimeWorld* world_at(std::string_view session, const protocol::SessionManager& sessions,
                          u64 tick, i64 game_time_us);
+  // The session's world if it has one, looked up and nothing else: no closed session's world is
+  // dropped, so a caller inside a session's own call may ask.
+  RuntimeWorld* held(std::string_view session) noexcept;
   u32 count() const noexcept { return worlds_.size(); }
   RuntimeWorld* at(u32 index) noexcept { return worlds_[index].get(); }
 
@@ -94,6 +100,16 @@ struct WorldAnimation {
 };
 WorldAnimation& world_animation(RuntimeWorld& world) noexcept;
 
+// Where a runtime world's events go and when it is: the event log of its document's `world.db`,
+// opened for writing on the first ask (null when the document keeps none, or without the store
+// capability), and the last tick it ran with the game time after it.
+struct WorldLog {
+  store::EventLog* log = nullptr;
+  u64 tick = 0;
+  i64 game_time_us = 0;
+};
+WorldLog world_log(RuntimeWorld& world);
+
 // Registers content.build, session.events, engine.budgets, session.run_headless,
 // engine.run_tests, session.materialize, session.state_hash, session.save_game and
 // session.load_game, and store.query. `Context::app` must point at the host's `HostState`.
@@ -107,5 +123,11 @@ void add_store_query_method(protocol::Dispatcher& dispatcher);
 // animation.library, animation.attach and animation.play (animation_methods.cpp; roadmap S36):
 // 1006 in a build without the animation capability. add_ops_methods registers them.
 void add_animation_methods(protocol::Dispatcher& dispatcher);
+
+// Has the host told of clients' edits and, with the tunable `host.log_agent_edits` on (it is off
+// by default), logs each one made while its session's world runs as an agent's entry of that
+// world's event log (agent_events.cpp; roadmap D35). Nothing in a build without the world
+// capability. add_ops_methods calls it.
+void add_agent_events(protocol::Dispatcher& dispatcher);
 
 }  // namespace engine::host
