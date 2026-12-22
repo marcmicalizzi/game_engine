@@ -285,6 +285,9 @@ struct LiveOptions {
   /// carried quantity, water_state::foam_config's, and the step's dissipation. Off, as by default,
   /// the step is the one with neither; nothing draws the foam yet.
   bool foam = false;
+  /// With `foam`: a jump that stands still feeds the foam too (ADR-0091, proposed). Off, ADR-0080's
+  /// decision holds as accepted and the white below a weir or in a riffle stays dark.
+  bool foam_standing = false;
   water_state::FoamWater foam_water = water_state::FoamWater::fresh;
   /// The depth the foam's bubbles are taken to, m (positive): the air a joule makes is inverse in
   /// it and fresh water's foam clears in it over a bubble's rise.

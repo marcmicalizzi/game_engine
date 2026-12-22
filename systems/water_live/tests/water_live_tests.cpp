@@ -45,11 +45,19 @@ TEST_CASE("water_live: the mirrored structs keep the shader's offsets") {
   // The carried quantities' block (W193), behind the ledger with room to spare between.
   CHECK(sizeof(water_live::WaterLedger) <= water_live::k_carried_params_at);
   CHECK(water_live::k_carried_params_at == 80u);
+  CHECK(offsetof(water_live::CarriedParams, water_density) == 0u);
   CHECK(offsetof(water_live::CarriedParams, front_rise) == 4u);
+  CHECK(offsetof(water_live::CarriedParams, pad) == 8u);
   CHECK(offsetof(water_live::CarriedParams, quantity) == 16u);
+  CHECK(offsetof(water_live::CarriedQuantity, per_joule) == 0u);
   CHECK(offsetof(water_live::CarriedQuantity, min_speed_m_per_s) == 4u);
   CHECK(offsetof(water_live::CarriedQuantity, decay_s) == 8u);
-  CHECK(offsetof(water_live::CarriedQuantity, fronts_only) == 12u);
+  CHECK(offsetof(water_live::CarriedQuantity, fronts) == 12u);
+  // The shader's own copies of these (water_step.slang, k_carried_fronts, k_carried_standing and
+  // k_breaking_rise): a change here is a change there.
+  CHECK(water_live::k_carried_fronts == 1u);
+  CHECK(water_live::k_carried_standing == 2u);
+  CHECK(water_state::k_breaking_rise == 0.65);
   // shaders/water_fall.slang's (W255).
   CHECK(offsetof(water_live::FallParams, side) == 32u);
   CHECK(offsetof(water_live::FallParams, first) == 48u);

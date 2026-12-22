@@ -208,7 +208,9 @@ bool DeviceStep::create(const gfx::Device& device, const water_state::Config& co
   }
   gfx::Specialization spec;
   spec.set(0, options.ops == Ops::fixed ? 1u : 0u);
-  // Left unset for a grid that carries nothing, whose pipelines are the ones it had (W193).
+  // Left unset for a grid that carries nothing (W193): its pipelines keep the constant's default of
+  // zero, under which every carried line of the module is dead code. They are made from the new
+  // module's bytes all the same, so each is a miss of a pipeline cache filled before W193.
   if (config.carried != 0) spec.set(1, config.carried);
   const u32 push = sizeof(StepParams);
   if (!gfx::create_compute_pipeline(device, module_, "prime_main", {}, push, spec, prime_, error) ||
@@ -315,7 +317,8 @@ bool DeviceStep::create(const gfx::Device& device, const water_state::Config& co
       to.per_joule = static_cast<f32>(from.per_joule);
       to.min_speed_m_per_s = static_cast<f32>(from.min_speed_m_per_s);
       to.decay_s = static_cast<f32>(from.decay_s);
-      to.fronts_only = from.fronts_only ? 1u : 0u;
+      to.fronts = (from.fronts_only ? k_carried_fronts : 0u) |
+                  (from.standing_fronts ? k_carried_standing : 0u);
     }
     if (!upload(ledger_, &carried, sizeof carried, error, k_carried_params_at)) {
       destroy();

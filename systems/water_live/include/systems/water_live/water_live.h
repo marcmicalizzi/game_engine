@@ -164,8 +164,10 @@ struct CarriedQuantity {
   f32 per_joule = 0.0f;
   f32 min_speed_m_per_s = 0.0f;
   f32 decay_s = 0.0f;
-  u32 fronts_only = 0;
+  u32 fronts = 0;  // k_carried_fronts, k_carried_standing
 };
+inline constexpr u32 k_carried_fronts = 1u;    // CarriedConfig::fronts_only
+inline constexpr u32 k_carried_standing = 2u;  // CarriedConfig::standing_fronts (ADR-0091)
 
 /// The carried quantities' block (`CarriedParams`), k_carried_params_at bytes into the ledger's
 /// buffer, which is that long only for a grid that carries any (W193). Behind the ledger because

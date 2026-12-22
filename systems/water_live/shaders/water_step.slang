@@ -29,8 +29,9 @@
 [vk::constant_id(0)] const bool k_fixed_ops = false;
 // How many quantities ride the water (W193; docs/subsystems/water_live.md, "Carried quantities"):
 // the planes behind the state's four, one a quantity, then the last step's dissipation. Zero by
-// default, and then every line under `k_carried != 0u` folds away with the pipeline's creation: no
-// plane, no block and no load is there for a grid that carries nothing.
+// default, and then every line under `k_carried != 0u` is dead code: a grid that carries nothing
+// has no plane and no block and does no load for one. That a driver drops the dead code when it
+// makes the pipeline is expected and is measured, not promised (water_live.md).
 [vk::constant_id(1)] const uint k_carried = 0u;
 
 struct WaterStepParams {
@@ -130,9 +131,9 @@ struct WaterLedger {
 // Config and CarriedConfig in single precision.
 struct CarriedQuantity {
   float per_joule;
-  float min_speed;    // m/s
-  float decay_s;      // 0: none
-  uint fronts_only;
+  float min_speed_m_per_s;
+  float decay_s;  // 0: none
+  uint fronts;    // k_carried_fronts bits; 0: the whole dissipation feeds it
 };
 struct CarriedParams {
   float water_density;
@@ -143,6 +144,12 @@ struct CarriedParams {
 };
 static const uint k_carried_at = 80u;     // bytes past the ledger's start
 static const uint k_first_carried = 4u;   // the state plane of quantity 0
+// CarriedQuantity::fronts: fed at fronts alone, and by a front that stands as well (ADR-0091,
+// proposed; off unless a host asks).
+static const uint k_carried_fronts = 1u;
+static const uint k_carried_standing = 2u;
+// ADR-0080's gate, water_state::k_breaking_rise: the two change together.
+static const float k_breaking_rise = 0.65;
 
 CarriedParams* carried_params() { return (CarriedParams*)(g_step.ledger + k_carried_at); }
 
@@ -392,6 +399,31 @@ float front_speed(float g, float dry, float rise, float hl, float ul, float hr, 
   return w >= sqrt_op(gh) ? w : 0.0;
 }
 
+// Whether a front's face passes from shooting to tranquil in the ground's frame: the reference's
+// `front_stands` line for line.
+bool front_stands(float g, float hl, float ul, float hr, float ur) {
+  const bool left = hl < hr;  // the shallow side
+  const float ha = left ? hl : hr;
+  const float hb = left ? hr : hl;
+  const float ua = left ? ul : ur;
+  const float ub = left ? ur : ul;
+  precise float aa = ua * ua;
+  precise float ga = g * ha;
+  precise float bb = ub * ub;
+  precise float gb = g * hb;
+  return aa >= ga && bb < gb;
+}
+
+// Whether a cell's surface rises as a breaking wave's does, its depth going from h0 to h1 over a
+// transport dt long: the reference's `surface_breaks` line for line.
+bool surface_breaks(float g, float h0, float h1, float dt) {
+  precise float rise = h1 - h0;
+  const float rate = div_op(rise, dt);
+  precise float gh = g * h0;
+  precise float least = k_breaking_rise * sqrt_op(gh);
+  return rate >= least;
+}
+
 // One face between a left (or south) cell and a right (or north) cell, the reference's
 // ENGINE_WATER_FACE: the face's bed the larger of the two, each side's depth reconstructed against
 // it, the flux between them, and the normal momentum's flux less each side's own pressure.
@@ -403,7 +435,7 @@ struct Face {
   // k_carried only, else 0 (a stored face holds the four above; a grid that carries refuses them):
   float g;  // the energy's flux, the bed at zero
   float z;  // the face's bed
-  float w;  // the speed into a front
+  float w;  // the speed into a front, negative where that front stands
 };
 
 // The film's push on the higher cell's water down a falling bed (W260), the reference's
@@ -457,7 +489,9 @@ Face face(float g, float hl0, float zl, float ln, float lt, float hr0, float zr,
   out.w = 0.0;
   if (k_carried != 0u) {
     out.z = zf;
-    out.w = front_speed(g, g_step.dry_depth_m, carried_params()[0].front_rise, hl, ln, hr, rn);
+    const float into =
+        front_speed(g, g_step.dry_depth_m, carried_params()[0].front_rise, hl, ln, hr, rn);
+    out.w = into > 0.0 && front_stands(g, hl, ln, hr, rn) ? -into : into;
   }
   return out;
 }
@@ -1087,9 +1121,9 @@ float scheme_loss(float g, float dt, Cell c, float h, float hu, float hv, Face f
 
 // The cell's carried planes and its dissipation, after everything else of the step: the
 // reference's loop over them in update_rows, in its order (transport, what the dissipation makes,
-// decay). `loss` is scheme_loss's; h, hu and hv the step's result.
-void write_carried(uint x, uint y, float dt, float lam, float loss, float h, float hu, float hv,
-                   Face fw, Face fe, Face fs, Face fn) {
+// decay). `loss` is scheme_loss's and `breaks` surface_breaks'; h, hu and hv the step's result.
+void write_carried(uint x, uint y, float dt, float lam, float loss, bool breaks, float h, float hu,
+                   float hv, Face fw, Face fe, Face fs, Face fn) {
   const uint nx = g_step.nx;
   const uint cells = nx * g_step.ny;
   const uint i = y * nx + x;
@@ -1120,7 +1154,10 @@ void write_carried(uint x, uint y, float dt, float lam, float loss, float h, flo
   }
   const float lost = loss > 0.0 ? loss : 0.0;
   precise float dissipation = lost + friction;
-  const float front = max(max(fw.w, fe.w), max(fs.w, fn.w));
+  // The fastest water entering a front through this cell's faces, and entering one that stands; 0
+  // beside none.
+  const float front = max(max(abs(fw.w), abs(fe.w)), max(abs(fs.w), abs(fn.w)));
+  const float stands = max(0.0, max(max(-fw.w, -fe.w), max(-fs.w, -fn.w)));
   const uint w = x > 0u ? i - 1u : i;
   const uint e = x + 1u < nx ? i + 1u : i;
   const uint s = y > 0u ? i - nx : i;
@@ -1134,9 +1171,13 @@ void write_carried(uint x, uint y, float dt, float lam, float loss, float h, flo
     precise float ld = lam * d;
     precise float moved = state[plane + i] - ld;
     float q = moved;
-    const bool fronts = cc.fronts_only != 0u;
-    const float at = fronts ? front : speed;
-    if (cc.per_joule > 0.0 && at >= cc.min_speed && (!fronts || front > 0.0)) {
+    // At fronts only: the scheme's own loss there, where the surface rises as a breaking wave's or
+    // (k_carried_standing) the front stands, gated by the water entering the front.
+    const bool fronts = (cc.fronts & k_carried_fronts) != 0u;
+    const bool standing = (cc.fronts & k_carried_standing) != 0u;
+    const float enters = breaks ? front : (standing ? stands : 0.0);
+    const float at = fronts ? enters : speed;
+    if (cc.per_joule > 0.0 && at >= cc.min_speed_m_per_s && (!fronts || enters > 0.0)) {
       precise float m1 = cc.per_joule * (fronts ? lost : dissipation);
       precise float made = m1 * dt;
       precise float q2 = q + made;
@@ -1267,9 +1308,14 @@ void update_main(uint3 id : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint3 l
     precise float dv = dv1 + dv2;
     precise float lv = lam * dv;
     precise float hv = state[2u * cells + i] - lv;
-    // The energy the transport lost, taken where the reference takes it: before the clamp.
+    // The energy the transport lost and whether it raised the surface as a breaking wave does, taken
+    // where the reference takes them: before the clamp and before any source adds water.
     float loss = 0.0;
-    if (k_carried != 0u) loss = scheme_loss(g, dt, c, h, hu, hv, fw, fe, fs, fn);
+    bool breaks = false;
+    if (k_carried != 0u) {
+      loss = scheme_loss(g, dt, c, h, hu, hv, fw, fe, fs, fn);
+      breaks = surface_breaks(g, c.h, h, dt);
+    }
     // What rounding leaves below zero is clamped and counted (water_state.md, "The step's length").
     if (h < 0.0) {
       precise float lost = h * area;
@@ -1372,7 +1418,8 @@ void update_main(uint3 id : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint3 l
     out[cells + i] = hu;
     out[2u * cells + i] = hv;
     if ((flags & k_flag_compensate) != 0u) out[3u * cells + i] = residual;
-    if (k_carried != 0u) write_carried(x, y, dt, lam, loss, h, hu, hv, fw, fe, fs, fn);
+    if (k_carried != 0u)
+      write_carried(x, y, dt, lam, loss, breaks, h, hu, hv, fw, fe, fs, fn);
     speeds = cell_speeds(h, hu, hv);
     }
   }

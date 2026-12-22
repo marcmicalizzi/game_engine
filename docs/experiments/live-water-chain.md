@@ -52,7 +52,7 @@ A live stream in the forest is drawn by W254, which ADR-0083's sixth decision ho
 
 **Left.**
 - (a) The card's carried planes and per-cell dissipation, held to the reference's two cases: M. Needs nothing in the reference; it edits `water_step.slang`, so it is built when no other row holds that file's hunks. Its memory is stated per cell when it lands.
-- (b) The foam's source (the scheme's own jump, gated by the surface-rise criterion, ADR-0080 decision 9 as accepted; written with a least rise across the face in that criterion's place, since a standing jump's surface rises nowhere in time), its decay and the entrainment gate, in the reference first and the card after: M. Needs (a) for the card half.
+- (b) The foam's source (the scheme's own jump, gated by the surface-rise criterion, ADR-0080 decision 9 as accepted; that gate keeps a standing jump dark, so a second term for one is written beside it, off unless asked for and proposed as [ADR-0091](../adr/0091-a-standing-jump-feeds-the-foam.md)), its decay and the entrainment gate, in the reference first and the card after: M. Needs (a) for the card half.
 - (c) The foam drawn for a live body: M. Needs R273's and R274's edits of the water modules merged (the files the resolve includes), and W199's second order before it is judged.
 - (d) The closed forms off inside an awake tile, a pair each: S each. Needs W254.
 

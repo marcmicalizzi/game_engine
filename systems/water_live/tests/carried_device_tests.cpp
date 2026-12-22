@@ -18,6 +18,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <span>
@@ -46,6 +47,8 @@ const char* ops_name(Ops ops) { return ops == Ops::fixed ? "fixed" : "native"; }
 struct Flow {
   Config config;
   std::vector<f64> bed, manning, h;
+  std::vector<f64> hu;  // empty: still
+  std::array<f64, water_state::k_edge_count> level{};
 };
 
 void add_foam(Config& config) {
@@ -54,7 +57,12 @@ void add_foam(Config& config) {
   config.carried_config[0] = water_state::foam_config(config, water_state::FoamWater::fresh, 0.25);
 }
 
-// foam_tests.cpp's dam, a metre onto 0.2 m, in 200 cells of 0.2 m along either axis.
+// foam_tests.cpp's dam at twice the size, two metres onto 0.4 m in 200 cells of 0.2 m along either
+// axis: the same flow cell for cell, so its bore opens the same gate, and one whose stable step is
+// over 1/128 s.
+constexpr f64 k_dam_high = 2.0;
+constexpr f64 k_dam_low = 0.4;
+
 Flow dam(bool along_y) {
   Flow f;
   constexpr u32 n = 200;
@@ -65,7 +73,7 @@ Flow dam(bool along_y) {
   f.bed.assign(n, 0.0);
   f.h.resize(n);
   for (u32 i = 0; i < n; ++i)
-    f.h[i] = (i + 0.5) * f.config.cell_m <= 15.0 ? 1.0 : 0.2;
+    f.h[i] = (i + 0.5) * f.config.cell_m <= 15.0 ? k_dam_high : k_dam_low;
   return f;
 }
 
@@ -77,13 +85,17 @@ void load(DeviceStep& step, const gfx::Device& device, const Flow& f, Ops ops) {
   REQUIRE_MESSAGE(step.create(device, f.config, options, &error), error);
   REQUIRE_MESSAGE(step.set_bed(f.bed, 0.0, &error), error);
   REQUIRE_MESSAGE(step.set_manning(f.manning, &error), error);
-  REQUIRE_MESSAGE(step.write_state(f.h, zero, zero, &error), error);
+  if (f.config.edges.east == Edge::stage) {
+    REQUIRE_MESSAGE(step.set_edges({}, f.level, 0.0, &error), error);
+  }
+  REQUIRE_MESSAGE(step.write_state(f.h, f.hu.empty() ? zero : f.hu, zero, &error), error);
 }
 
 void run_reference(Solver& solver, const Flow& f, u32 steps) {
   Inputs in;
   in.bed_m = f.bed;
   in.manning = f.manning;
+  in.edge_level_m = f.level;
   for (u32 s = 0; s < steps; ++s)
     REQUIRE(solver.step(in, static_cast<f64>(k_dt)) == static_cast<f64>(k_dt));
 }
@@ -113,9 +125,10 @@ f64 dissipation_bound(f64 h_max) {
 }  // namespace
 
 TEST_CASE("water_live: a bore's foam and dissipation on the card are the reference's") {
-  // The dam along x and along y, 256 steps (2 s), both forms of the arithmetic. In a port of the
-  // step to single precision the foam was off by a sixteenth of its bound and the dissipation by a
-  // twentieth of its.
+  // The dam along x and along y, 256 steps (2 s), both forms of the arithmetic. The foam's bound
+  // takes it that both sides open and close a cell's gate on the same step; one that turns a step
+  // apart is about 1e-4 of the foam, over the bound, so a small excess here is looked for there
+  // first and the bound stays.
   gfx::Device device;
   if (!open_device(device)) return;
   constexpr u32 k_steps = 256;
@@ -124,8 +137,11 @@ TEST_CASE("water_live: a bore's foam and dissipation on the card are the referen
     const Flow f = dam(along_y);
     Solver reference(f.config);
     std::copy(f.h.begin(), f.h.end(), reference.depth().begin());
-    run_reference(reference, f, k_steps);
-    REQUIRE(reference.carried_total(0) > 0.0);
+    // The gate is open to the end, so what is compared is a bore being fed and not one fading.
+    run_reference(reference, f, k_steps - 32);
+    const f64 made_before = reference.ledger().carried[0].from_dissipation;
+    run_reference(reference, f, 32);
+    REQUIRE(reference.ledger().carried[0].from_dissipation > made_before);
     for (const Ops ops : {Ops::native, Ops::fixed}) {
       CAPTURE(ops_name(ops));
       DeviceStep step;
@@ -143,10 +159,62 @@ TEST_CASE("water_live: a bore's foam and dissipation on the card are the referen
       const f64 off_lost = most_off(lost, reference.dissipation());
       MESSAGE("dam along " << (along_y ? "y" : "x") << " (" << ops_name(ops) << "): depth off "
                            << off_h << ", foam " << off_foam << " (relative L1), dissipation "
-                           << off_lost << " W/m2 at most, bound " << dissipation_bound(1.0));
+                           << off_lost << " W/m2 at most, bound "
+                           << dissipation_bound(k_dam_high));
       CHECK(off_h <= k_steps * 2.0 * k_ulp_f32);
       CHECK(off_foam <= k_steps * 2.0 * k_ulp_f32);
-      CHECK(off_lost <= dissipation_bound(1.0));
+      CHECK(off_lost <= dissipation_bound(k_dam_high));
+    }
+  }
+}
+
+TEST_CASE("water_live: a standing jump's foam on the card is the reference's, term or no term") {
+  // foam_tests.cpp's standing jump, 0.2 m at 4.43 m/s into 0.8 m held at the east edge, on 0.2 m
+  // cells for three seconds, carrying the foam as ADR-0080 decided it and the foam with ADR-0091's
+  // proposed term. The first is fed for the instants the jump takes to settle and then only fades;
+  // the second is fed throughout. Both are held to the dam's bound.
+  gfx::Device device;
+  if (!open_device(device)) return;
+  constexpr u32 k_steps = 384;
+  constexpr f64 h1 = 0.2;
+  constexpr f64 h2 = 0.8;
+  Flow f;
+  constexpr u32 n = 200;
+  f.config.nx = n;
+  f.config.ny = 1;
+  f.config.cell_m = 0.2;
+  f.config.edges.west = Edge::open;
+  f.config.edges.east = Edge::stage;
+  add_foam(f.config);
+  f.config.carried = 2;
+  f.config.carried_config[1] = f.config.carried_config[0];
+  f.config.carried_config[1].standing_fronts = true;
+  f.level[1] = h2;
+  f.bed.assign(n, 0.0);
+  f.h.resize(n);
+  for (u32 x = 0; x < n; ++x)
+    f.h[x] = x < n / 2 ? h1 : h2;
+  f.hu.assign(n, h1 * std::sqrt(k_g * h2 * (h1 + h2) / (2.0 * h1)));
+  Solver reference(f.config);
+  std::copy(f.h.begin(), f.h.end(), reference.depth().begin());
+  std::copy(f.hu.begin(), f.hu.end(), reference.momentum_x().begin());
+  run_reference(reference, f, k_steps);
+  REQUIRE(reference.carried_total(0) > 0.0);
+  REQUIRE(reference.carried_total(1) > reference.carried_total(0));
+  for (const Ops ops : {Ops::native, Ops::fixed}) {
+    CAPTURE(ops_name(ops));
+    DeviceStep step;
+    load(step, device, f, ops);
+    std::string error;
+    REQUIRE_MESSAGE(step.run_steps(k_steps, k_dt, &error), error);
+    for (u32 k = 0; k < 2; ++k) {
+      CAPTURE(k);
+      std::vector<f64> foam(f.h.size());
+      REQUIRE_MESSAGE(step.read_carried(k, foam, &error), error);
+      const f64 off = l1(foam, reference.carried(k));
+      MESSAGE("standing jump (" << ops_name(ops) << "), quantity " << k << ": off " << off
+                                << " (relative L1)");
+      CHECK(off <= k_steps * 2.0 * k_ulp_f32);
     }
   }
 }
@@ -202,6 +270,8 @@ TEST_CASE("water_live: the bed friction's work on the card is the reference's") 
   std::copy(f.h.begin(), f.h.end(), reference.depth().begin());
   run_reference(reference, f, k_steps);
   REQUIRE(reference.ledger().friction_work_j > 0.0);
+  CHECK(reference.ledger().carried[0].from_dissipation == 0.0);
+  CHECK(reference.carried_total(0) == 0.0);
   const f64 rounding = dissipation_bound(0.1);
   for (const Ops ops : {Ops::native, Ops::fixed}) {
     CAPTURE(ops_name(ops));
@@ -329,10 +399,12 @@ TEST_CASE("water_live: a still pool makes no foam on the card and a patch fades 
 TEST_CASE(
     "water_live: a grid that carries nothing is the grid it was, and one that carries steps the "
     "same water") {
-  // Nothing carried: four planes, a ledger's buffer with nothing behind it. The bytes such a grid
-  // steps are held by the hashes the other device cases compare; here the same dam with its foam
-  // gives those bytes again in the four planes the two have in common, so carrying changes no
-  // water.
+  // Nothing carried: four planes, a ledger's buffer with nothing behind it. Here the same dam with
+  // its foam gives the bytes of the one without in the four planes the two have in common, so
+  // carrying changes no water. That a grid with none steps the bytes it stepped before it could
+  // carry any is held by no case: the other device cases compare runs of one build with each other
+  // and pin no number. It is checked by hand, the hashes "400 steps: gather ..." prints
+  // (water_live_device_tests.cpp) from a build of each side on one card.
   gfx::Device device;
   if (!open_device(device)) return;
   const Flow with = dam(false);

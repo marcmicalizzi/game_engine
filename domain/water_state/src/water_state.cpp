@@ -30,7 +30,9 @@
 //   - the dissipation as the residual of each cell's energy balance, with the same flux formula
 //     carrying the energy across the faces (derived on the page);
 //   - a front, for the foam, as a face whose shallow side shoots into the deep one, the front's own
-//     speed taken out by the mass that crosses it (W193, derived on the page).
+//     speed taken out by the mass that crosses it (W193, derived on the page), feeding it where the
+//     surface rises as a breaking wave's does (Kennedy et al. 2000's onset, ADR-0080) or, by an
+//     option that is off, where the front stands (ADR-0091, proposed).
 
 namespace engine::water_state {
 
@@ -243,6 +245,20 @@ f64 front_speed(f64 gravity, f64 dry_depth_m, f64 rise, f64 hl, f64 ul, f64 hr, 
   if (!(ha >= dry_depth_m) || !(dh > 0.0) || !(dh >= rise * ha) || !(du > 0.0)) return 0.0;
   const f64 w = hb * du / dh;
   return w >= std::sqrt(gravity * ha) ? w : 0.0;
+}
+
+bool front_stands(f64 gravity, f64 hl, f64 ul, f64 hr, f64 ur) noexcept {
+  const bool left = hl < hr;  // the shallow side
+  const f64 ha = left ? hl : hr;
+  const f64 hb = left ? hr : hl;
+  const f64 ua = left ? ul : ur;
+  const f64 ub = left ? ur : ul;
+  return ua * ua >= gravity * ha && ub * ub < gravity * hb;
+}
+
+bool surface_breaks(f64 gravity, f64 h0, f64 h1, f64 dt) noexcept {
+  const f64 rate = (h1 - h0) / dt;
+  return rate >= k_breaking_rise * std::sqrt(gravity * h0);
 }
 
 Solver::Solver(const Config& config) : config_(config) {
@@ -677,8 +693,10 @@ void Solver::face(const f64* bed, u32 l, u32 r, f64 ln, f64 lt, f64 rn, f64 rt, 
   out.nr[index] = nr;
   out.t[index] = f.t;
   out.g[index] = f.g;
-  if (out.w != nullptr)
-    out.w[index] = front_speed(g, config_.dry_depth_m, config_.front_rise, hl, ln, hr, rn);
+  if (out.w != nullptr) {
+    const f64 into = front_speed(g, config_.dry_depth_m, config_.front_rise, hl, ln, hr, rn);
+    out.w[index] = into > 0.0 && front_stands(g, hl, ln, hr, rn) ? -into : into;
+  }
   const u32 carried = config_.carried;
   if (carried != 0) {
     const u32 up = f.h > 0.0 ? l : r;
@@ -834,6 +852,8 @@ void Solver::update_rows(const Inputs& in, f64 dt, u32 begin, u32 end) noexcept 
         scheme_loss = -rho * ((energy1 - energy0) / dt + through / config_.cell_m);
       }
       sums.scheme_loss += scheme_loss * area * dt;
+      // The transport's own rise, before the clamp and before any source adds water (W193).
+      const bool breaks = fronts && surface_breaks(g, h0, h, dt);
       // Under the step's limit the depth cannot go negative in exact arithmetic
       // (docs/subsystems/water_state.md, "The step's length"); what rounding leaves below zero is
       // clamped and counted.
@@ -923,19 +943,26 @@ void Solver::update_rows(const Inputs& in, f64 dt, u32 begin, u32 end) noexcept 
       sums.friction += friction * area * dt;
       const f64 lost = scheme_loss > 0.0 ? scheme_loss : 0.0;
       const f64 dissipation = lost + friction;
-      // The fastest water entering a front through this cell's faces; 0 beside none.
+      // The fastest water entering a front through this cell's faces, and entering one that stands;
+      // 0 beside none.
       f64 front = 0.0;
+      f64 stands = 0.0;
       if (fronts) {
-        front = fx_w_[w] > fx_w_[e] ? fx_w_[w] : fx_w_[e];
-        front = fy_w_[s] > front ? fy_w_[s] : front;
-        front = fy_w_[n] > front ? fy_w_[n] : front;
+        const std::array<f64, 4> into{fx_w_[w], fx_w_[e], fy_w_[s], fy_w_[n]};
+        for (const f64 at : into) {
+          const f64 speed_in = at < 0.0 ? -at : at;
+          front = speed_in > front ? speed_in : front;
+          stands = -at > stands ? -at : stands;
+        }
       }
       for (u32 k = 0; k < carried; ++k) {
         const CarriedConfig& cc = config_.carried_config[k];
         CarriedLedger& account = sums.carried[k];
         f64& q = carried_[k * cells_ + i];
-        // At fronts only: the scheme's own loss there, gated by the water entering the front.
-        const bool feeds = cc.fronts_only ? front > 0.0 && front >= cc.min_speed_m_per_s
+        // At fronts only: the scheme's own loss there, where the surface rises as a breaking wave's
+        // or (standing_fronts) the front stands, gated by the water entering the front.
+        const f64 enters = breaks ? front : (cc.standing_fronts ? stands : 0.0);
+        const bool feeds = cc.fronts_only ? enters > 0.0 && enters >= cc.min_speed_m_per_s
                                           : speed >= cc.min_speed_m_per_s;
         if (cc.per_joule > 0.0 && feeds) {
           const f64 made = cc.per_joule * (cc.fronts_only ? lost : dissipation) * dt;

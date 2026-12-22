@@ -583,15 +583,16 @@ metre of water; how much white that is belongs to the drawing.
 | number | value | from | how firm |
 |---|---|---|---|
 | air a joule holds | 0.4 / (ρ g d) m³/J, d the plume's depth | *derived*: keeping a volume V of air at a depth d takes ρ g V d; the form is Callaghan's (2018, abstract read, above), cover proportional to the dissipation and inverse in the plume's depth | the form firm |
-| the share | 0.4 | the middle of 30 to 50 % for breaking waves (§4) | **a search summary's**; for deep-water breakers, and nothing read gives a jump's |
-| the speed that takes air in | 1.0 m/s | [white-water](white-water.md#what-white-water-is)'s inception, 0.74 to 1.58 m/s; a search summary of Chanson (1995, gas transfer at hydraulic jumps) gives 0.8 to 1 m/s for jumps and plunging jets alike, one of 2009 gives 0.5 to 2 m/s for turbulent flows | the range agrees across them, the value is the engine's; the papers' own texts refused the fetch |
-| fresh water's decay | d / 0.25 m/s | a plume clears as its bubbles rise (white-water's u_r, recalled there; "within about a second" above): one second for d = 0.25 m | the engine's form |
+| the share | 0.4 | **the engine's own, unread**: the middle of the 30 to 50 % a search summary gives for breaking waves (§4) | no source read; for deep-water breakers, and nothing read gives a jump's |
+| the speed that takes air in | 1.0 m/s | **the engine's own, unread**: within [white-water](white-water.md#what-white-water-is)'s inception, 0.74 to 1.58 m/s; a search summary of Chanson (1995, gas transfer at hydraulic jumps) gives 0.8 to 1 m/s for jumps and plunging jets alike, one of 2009 gives 0.5 to 2 m/s for turbulent flows | the range agrees across them, the value is the engine's; the papers' own texts refused the fetch |
+| fresh water's decay | d / 0.25 m/s | the rise of 0.25 m/s is **the engine's own, unread**; a plume clears as its bubbles rise (white-water's u_r, recalled there; "within about a second" above): one second for d = 0.25 m | the engine's form |
 | salt water's decay | 2.6 s | Callaghan et al. (2012), "Observed variation in the decay time of oceanic whitecap foam", abstract read as OpenAlex's record gives it: 552 breakers, 0.2 to 10.4 s an event, the area-weighted mean of four periods 1.4 to 4.8 s; 2.6 is those two's geometric mean (*derived*) | the range read, the choice the engine's |
 | the plume's depth d | the caller's; a live domain's default 0.25 m | none: a stream's and a small bore's depth, the engine's | a guess, stated |
+| the rise that marks breaking | 0.65 √(g h) | Kennedy's onset, ADR-0080's gate, as FUNWAVE-TVD's documentation gives it (§4) | read there; the paper itself not |
 
-**Kept apart, because it may be the one that moves**: the share of 0.4 was measured under breaking
-waves. For the standing jump of the reference's case (a Froude number of 3.2) it gives 0.54 m³ of air a
-cubic metre of water, and the air a jump draws in is a measured quantity (Kalinske and Robertson 1943,
+**Kept apart, because it may be the one that moves**: the share of 0.4. For the standing jump of the
+reference's case (a Froude number of 3.2) it would give, were its whole loss fed, 0.54 m³ of air a cubic
+metre of water, and the air a jump draws in is a measured quantity (Kalinske and Robertson 1943,
 Rajaratnam 1962, Wisner 1965 give it against Fr₁ − 1; named by the summaries found, **their numbers not
 reached**), which a jump whose loss goes mostly into its roller's turbulence may put well below that.
 Read one of them before the drawing's scale is judged; the number is one constant.

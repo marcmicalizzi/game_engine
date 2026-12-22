@@ -892,6 +892,7 @@ water_state::Config step_config(const DomainDesc& domain, const LiveOptions& opt
     config.carried = 1;
     config.carried_config[0] =
         water_state::foam_config(config, options.foam_water, options.foam_plume_m);
+    config.carried_config[0].standing_fronts = options.foam_standing;
   }
   return config;
 }
