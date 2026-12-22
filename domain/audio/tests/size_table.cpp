@@ -41,6 +41,12 @@ ENGINE_EXPECT_SIZE(64, 4, NoiseParams);
 ENGINE_EXPECT_SIZE(64, 4, NoisePayload);
 ENGINE_EXPECT_SIZE(12, 4, NoiseBand);
 ENGINE_EXPECT_SIZE(12, 4, NoiseLowpass);
+// A submix (mixer.h; S41): its gain's ramp (12 bytes), its filter (12), the filter's two delays for
+// each of the widest layout's twelve channels (96) and the two bus indices, padded to two cache
+// lines. Walked once a block a submix; its signal is a row of the mixer's one buffer.
+ENGINE_EXPECT_SIZE(128, 64, Submix);
+ENGINE_EXPECT_SIZE(12, 4, BusFilter);
+ENGINE_EXPECT_SIZE(12, 4, BusFilterPayload);
 ENGINE_EXPECT_SIZE(8, 4, VoiceEvent);
 ENGINE_EXPECT_SIZE(8, 4, VoiceHandle);
 ENGINE_EXPECT_SIZE(4, 4, ClipHandle);

@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "S41",
+  "reason": "S41 stage 1: submixes and the bus low-pass land on the audio page as the row asks (the Buses section's rule, the filter's formula and its determinism, the row's stages, the pins, the cases and a bench note), with one dated clause in plan 05's audio status note",
+  "date": "2026-12-22",
+  "by": "the row's author",
+  "deltas": {
+    "page:docs/plan/05-simulation.md": 122,
+    "page:docs/subsystems/audio.md": 10049
+  }
+}

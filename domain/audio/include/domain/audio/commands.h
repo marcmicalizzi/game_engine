@@ -38,14 +38,15 @@ struct VoiceHandle {
 };
 
 enum class CommandKind : u8 {
-  Play = 0,     // start a voice in `slot`, replacing whatever the slot held
-  Stop,         // fade the voice out over the ramp time, then free it
-  SetParams,    // gain, pitch, pan, bus and loop of a live voice
-  SetSource,    // the whole spatial block of a live voice
-  SetListener,  // where the listener is; applies to every 3D source
-  SetBusGain,   // one bus's gain; `bus` names it
-  SetNoise,     // a shaped-noise voice's seed, nine gains and movable band (noise_voice.h)
-  StrikeNoise,  // one of a shaped-noise voice's resonators struck: a bubble (S113)
+  Play = 0,      // start a voice in `slot`, replacing whatever the slot held
+  Stop,          // fade the voice out over the ramp time, then free it
+  SetParams,     // gain, pitch, pan, bus and loop of a live voice
+  SetSource,     // the whole spatial block of a live voice
+  SetListener,   // where the listener is; applies to every 3D source
+  SetBusGain,    // one bus's gain; `bus` names it
+  SetNoise,      // a shaped-noise voice's seed, nine gains and movable band (noise_voice.h)
+  StrikeNoise,   // one of a shaped-noise voice's resonators struck: a bubble (S113)
+  SetBusFilter,  // a submix's low-pass; `bus` names it (S41; mixer.h, `BusFilter`)
 };
 
 // Voice flags, in `Command::flags` and in the audio thread's voice.
@@ -122,6 +123,13 @@ struct StrikePayload {
   u32 life;
 };
 
+// `BusFilter`, flattened (12 bytes): b0 (0: none), a1, a2.
+struct BusFilterPayload {
+  f32 b0;
+  f32 a1;
+  f32 a2;
+};
+
 union CommandPayload {
   PlayPayload play;
   ParamsPayload params;
@@ -130,12 +138,13 @@ union CommandPayload {
   BusPayload bus;
   NoisePayload noise;
   StrikePayload strike;
+  BusFilterPayload bus_filter;
 };
 
 struct alignas(64) Command {
   CommandKind kind = CommandKind::Play;
   u8 channels = 0;  // Play: 1 or 2
-  u8 bus = 0;       // Play, SetParams, SetBusGain
+  u8 bus = 0;       // Play, SetParams, SetBusGain, SetBusFilter
   u8 flags = 0;     // Play, SetParams: k_voice_*
   u32 slot = 0;
   u32 generation = 0;

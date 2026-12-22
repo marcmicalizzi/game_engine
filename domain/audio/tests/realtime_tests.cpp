@@ -248,6 +248,64 @@ TEST_CASE("the audio thread allocates nothing and logs nothing, whatever the com
   log::remove_sink(&sink);
 }
 
+// The same contract for the submix pass (S41): the submixes' signals are one buffer sized at
+// construction, and a submix's gain ramp and filter are arithmetic over it.
+TEST_CASE("the submix pass allocates nothing and logs nothing") {
+  CountingSink sink;
+  log::add_sink(&sink);
+  log::set_global_min_level(log::Level::Trace);
+  std::string spec_error;
+  REQUIRE(log::apply_level_spec("trace", &spec_error));
+  {
+    const BusDesc tree[] = {
+        {"master", k_no_parent, 1.0f, false, ChannelMapping::FrontPair, true, {}},
+        {"music", k_bus_master, 1.0f, true, ChannelMapping::FrontPair, false, {}},
+        {"sfx", k_bus_master, 1.0f, false, ChannelMapping::FrontPair, true, bus_lowpass(2000.0f)},
+        {"steps", k_bus_sfx, 0.7f, false, ChannelMapping::FrontPair, true, {}},
+    };
+    ClipStore clips;
+    MixerConfig config;
+    config.voices = 6;
+    config.layout = ChannelLayout::Surround51;
+    config.buses = tree;
+    Mixer mixer(clips, config);
+    REQUIRE(mixer.submix_count() == 3u);
+    const Vector<f32> tone = exact_sine(4800, 48, 0.3f);
+    const ClipHandle clip = clips.add_pcm(Id128{9, 7}, tone, 1);
+    Vector<f32> out;
+    out.resize_exact(4000u * mixer.channels());
+    Counted total;
+    for (u32 block = 0; block < 30; ++block) {
+      mixer.update();
+      PlayParams p;
+      p.clip = clip;
+      p.loop = block % 3u != 0;
+      p.pitch = 0.75f + 0.05f * static_cast<f32>(block % 7u);
+      p.bus = static_cast<u8>(1u + block % 3u);
+      p.priority = static_cast<u8>(block * 37u);
+      p.source.position = Vec3{static_cast<f32>(block % 5u) - 2.0f, 0.0f, -2.0f};
+      mixer.play(p);
+      mixer.set_bus_gain(k_bus_sfx, 0.5f + 0.01f * static_cast<f32>(block));
+      mixer.set_bus_gain(k_bus_master, block % 2u == 0 ? 0.9f : 0.6f);
+      mixer.set_bus_filter(
+          3, block % 4u == 0 ? BusFilter{} : bus_lowpass(300.0f * static_cast<f32>(block + 1u)));
+      mixer.set_bus_filter(k_bus_master, bus_lowpass(8000.0f));
+      const Counted c = render_counted(mixer, out.data(), block % 2u == 0 ? 480u : 4000u, sink);
+      total.new_calls += c.new_calls;
+      total.engine_allocations += c.engine_allocations;
+      total.log_records += c.log_records;
+    }
+    CHECK(mixer.stats().blocks > 30u);
+    CHECK(mixer.stats().stale_commands == 0u);
+    CHECK(mixer.control_stats().bus_filters == 60u);
+    CHECK(total.new_calls == 0u);
+    CHECK(total.engine_allocations == 0u);
+    CHECK(total.log_records == 0u);
+  }
+  log::reset_levels();
+  log::remove_sink(&sink);
+}
+
 // The same contract for streamed voices: the ring read, the hold when it runs dry and the count of
 // what was missing are atomics, a memset and arithmetic. The rings here are short (600 frames) and
 // some calls are 4000 frames, so the voices run dry inside a call as well as filling between them;

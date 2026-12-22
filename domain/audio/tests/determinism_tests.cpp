@@ -37,7 +37,14 @@ struct Options {
   // The master's limiter, at -1 dBFS given linearly (limiter.h: the dB tunable goes through the C
   // library's pow) and a 100 ms release. Off is the default and what the first two pins are.
   bool limiter = false;
+  // Submixes and the bus filter (S41): the session's tree with music and sfx as submixes, a third
+  // submix under sfx that the burst's tones play on, a low-pass on sfx from the first frame that
+  // is moved twice and removed, one put on the child, and the submixes' gains moved. Off, the
+  // tree is the default one and the pins above are what they were.
+  bool submixes = false;
 };
+
+constexpr u8 k_bus_burst = 5;
 
 Vector<f32> run_session(ChannelLayout layout, const Options& options = {}) {
   const std::span<const u32> calls = options.calls;
@@ -49,7 +56,17 @@ Vector<f32> run_session(ChannelLayout layout, const Options& options = {}) {
   config.limiter = options.limiter ? LimiterMode::On : LimiterMode::Off;
   config.limiter_ceiling = 0.89125094f;
   config.limiter_release_frames = 4800;
+  const BusDesc submix_tree[] = {
+      {"master", k_no_parent, 1.0f, false, ChannelMapping::FrontPair, false, {}},
+      {"music", k_bus_master, 1.0f, true, ChannelMapping::FrontPair, true, {}},
+      {"sfx", k_bus_master, 1.0f, false, ChannelMapping::FrontPair, true, bus_lowpass(3000.0f)},
+      {"voice", k_bus_master, 1.0f, false, ChannelMapping::FrontPair, false, {}},
+      {"ambient", k_bus_master, 1.0f, false, ChannelMapping::FrontPair, false, {}},
+      {"burst", k_bus_sfx, 0.8f, false, ChannelMapping::FrontPair, true, {}},
+  };
+  if (options.submixes) config.buses = submix_tree;
   Mixer mixer(clips, config);
+  REQUIRE(mixer.submix_count() == (options.submixes ? 3u : 0u));
   REQUIRE(mixer.layout() == layout);
 
   const Vector<f32> tone = exact_sine(12000, 48, 0.5f);
@@ -166,6 +183,7 @@ Vector<f32> run_session(ChannelLayout layout, const Options& options = {}) {
         p.pitch = 0.5f + 0.125f * static_cast<f32>(i);
         p.priority = i < 8u ? 200 : 20;
         p.source.position = Vec3{static_cast<f32>(i) - 6.0f, 0.0f, -3.0f};
+        if (options.submixes && i % 2u != 0) p.bus = k_bus_burst;
         mixer.play(p);
       }
     }
@@ -175,6 +193,15 @@ Vector<f32> run_session(ChannelLayout layout, const Options& options = {}) {
       l.forward = Vec3{-1.0f, 0.0f, 0.0f};
       l.up = Vec3{0.0f, 1.0f, 0.1f};
       mixer.set_listener(l);
+    }
+    if (options.submixes) {
+      if (b == 2) mixer.set_bus_filter(k_bus_sfx, bus_lowpass(900.0f));
+      if (b == 7) mixer.set_bus_gain(k_bus_sfx, 1.25f);
+      if (b == 12) mixer.set_bus_filter(k_bus_sfx, bus_lowpass(5000.0f));
+      if (b == 18) mixer.set_bus_filter(k_bus_sfx, BusFilter{});
+      if (b == 31) mixer.set_bus_filter(k_bus_burst, bus_lowpass(250.0f));
+      if (b == 33) mixer.set_bus_gain(k_bus_burst, 1.5f);
+      if (b == 36) mixer.set_bus_filter(k_bus_sfx, bus_lowpass(20000.0f));
     }
     u32 done = 0;
     for (const u32 n : calls) {
@@ -201,6 +228,7 @@ Vector<f32> run_session(ChannelLayout layout, const Options& options = {}) {
   CHECK(control.steals > 0u);
   CHECK(control.refused_pool > 0u);
   CHECK(control.events > 0u);
+  CHECK(control.bus_filters == (options.submixes ? 5u : 0u));
   return all;
 }
 
@@ -216,8 +244,8 @@ void check_session(ChannelLayout layout, u64 pinned, const Options& options = {}
   REQUIRE(first.size() == k_blocks * k_block_frames * layout_channels(layout));
   CHECK(first == second);
   const u64 hash = hash_mix(layout, {first.data(), first.size()});
-  const std::string name =
-      std::string(layout_name(layout)) + (options.limiter ? " limited" : "") + " session hash ";
+  const std::string name = std::string(layout_name(layout)) + (options.limiter ? " limited" : "") +
+                           (options.submixes ? " submixes" : "") + " session hash ";
   MESSAGE(name << hex64(hash));
   CHECK(hash == pinned);
 }
@@ -251,6 +279,25 @@ TEST_CASE("the session through the master's limiter is its own pinned output") {
   check_session(ChannelLayout::Stereo, 0xdc377a2dac6eb43aull, options);
 }
 
+// The session through submixes and the bus filter (S41, stage 1; `Options::submixes`). The submix
+// pass is a fixed order of IEEE f32 operations with contraction off, its gains ramp by the decode
+// stage's formula and its filter's coefficients come from `bus_lowpass`, f64 arithmetic with no C
+// library call, so these are cross-toolchain pins like the ones above. **Taken on Clang 18
+// (linux-clang-debug) and reproduced by GCC 13 (linux-gcc-release) on 2026-12-22; MSVC has not run
+// them yet and must reproduce them.**
+TEST_CASE("the session through submixes and a bus filter is its own pinned output: stereo") {
+  Options options;
+  options.submixes = true;
+  check_session(ChannelLayout::Stereo, 0x9a6481b386515f0bull, options);
+  CHECK(run_session(ChannelLayout::Stereo, options) != run_session(ChannelLayout::Stereo));
+}
+
+TEST_CASE("the submix session declared 5.1 is its own pinned output") {
+  Options options;
+  options.submixes = true;
+  check_session(ChannelLayout::Surround51, 0x859ef19974436036ull, options);
+}
+
 // The period a device asks for is not an input: the same commands at the same frames mix to the
 // same bytes however the frames between them are divided into render calls. Before the ramp was a
 // time this was false — a change ramped across whatever block it landed in, so a 160-frame period
@@ -282,6 +329,20 @@ TEST_CASE("the session mixes to the same bytes whatever the render calls' sizes"
   CHECK(run_session(ChannelLayout::Stereo, split(thirds, limited)) == through);
   CHECK(run_session(ChannelLayout::Stereo, split(ragged, limited)) == through);
   CHECK(run_session(ChannelLayout::Stereo, split(many, limited)) == through);
+  // Nor do the submixes: a submix's gain ramp and its filter's delays are per frame and carried
+  // across calls, the filter's rest rule included.
+  Options submixed;
+  submixed.submixes = true;
+  for (const ChannelLayout layout : {ChannelLayout::Stereo, ChannelLayout::Surround51}) {
+    CAPTURE(layout_name(layout));
+    const Vector<f32> whole = run_session(layout, submixed);
+    CHECK(run_session(layout, split(thirds, submixed)) == whole);
+    CHECK(run_session(layout, split(ragged, submixed)) == whole);
+    CHECK(run_session(layout, split(many, submixed)) == whole);
+  }
+  submixed.ramp_frames = 720;
+  const Vector<f32> slow_submixed = run_session(ChannelLayout::Stereo, submixed);
+  CHECK(run_session(ChannelLayout::Stereo, split(ragged, submixed)) == slow_submixed);
 }
 
 namespace {

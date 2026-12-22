@@ -21,6 +21,12 @@
 //                      the first with a clip of its own for every voice — 64 clips, 12 MB, where
 //                      the rows above share one clip that stays in L2: what memory costs a voice,
 //                      apart from its arithmetic
+//   audio.mix.3d_submix
+//                      the first with sfx, the bus every voice is on, a submix: the voices
+//                      decoded into its signal and that added to the mix at its gain (S41)
+//   audio.mix.3d_submix_lowpass
+//                      the same with a 2 kHz low-pass on the submix: the bus filter's price, a
+//                      block of two channels
 //   audio.mix.noise    shaped-noise voices (noise_voice.h; S112) positioned around the listener,
 //                      every lane sounding and a ramp in flight: what a world voice costs
 //   audio.mix.noise_struck  the same with every voice's four resonators ringing (S113): a
@@ -70,7 +76,7 @@ Vector<f32> noise(u32 frames, u32 channels, u64 seed) {
   return out;
 }
 
-enum class Kind { Positioned, Flat, Turning, LimiterIdle, Limited, Distinct, Air };
+enum class Kind { Positioned, Flat, Turning, LimiterIdle, Limited, Distinct, Air, Submix, Lowpass };
 
 void run(bench::State& state, Kind kind, ChannelLayout layout) {
   const u32 voices = static_cast<u32>(state.arg());
@@ -83,6 +89,14 @@ void run(bench::State& state, Kind kind, ChannelLayout layout) {
   // S114: the air's low-pass by distance on every positioned voice (0.0776 dB a metre at 8 kHz,
   // 20 degC and 70 %), its coefficient taken a voice a block.
   if (kind == Kind::Air) config.air_db_per_m_8k = 0.0776f;
+  // S41: the default tree with sfx a submix, and for the second row a low-pass on it.
+  const BusDesc submix_tree[] = {
+      {"master", k_no_parent, 1.0f, false, ChannelMapping::FrontPair, false, {}},
+      {"music", k_bus_master, 1.0f, true, ChannelMapping::FrontPair, false, {}},
+      {"sfx", k_bus_master, 1.0f, false, ChannelMapping::FrontPair, true,
+       kind == Kind::Lowpass ? bus_lowpass(2000.0f) : BusFilter{}},
+  };
+  if (kind == Kind::Submix || kind == Kind::Lowpass) config.buses = submix_tree;
   Mixer mixer(clips, config);
   if (limiter) mixer.set_bus_gain(k_bus_master, kind == Kind::Limited ? 4.0f : 0.25f);
   const u8 channels = kind == Kind::Flat ? 2 : 1;
@@ -161,6 +175,14 @@ ENGINE_BENCH_ARGS(mix_3d_limited, "audio.mix.3d_limited", 64) {
 
 ENGINE_BENCH_ARGS(mix_3d_distinct, "audio.mix.3d_distinct", 64) {
   run(state, Kind::Distinct, ChannelLayout::Stereo);
+}
+
+ENGINE_BENCH_ARGS(mix_3d_submix, "audio.mix.3d_submix", 64) {
+  run(state, Kind::Submix, ChannelLayout::Stereo);
+}
+
+ENGINE_BENCH_ARGS(mix_3d_submix_lowpass, "audio.mix.3d_submix_lowpass", 64) {
+  run(state, Kind::Lowpass, ChannelLayout::Stereo);
 }
 
 namespace {
