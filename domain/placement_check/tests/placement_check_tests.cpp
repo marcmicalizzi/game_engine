@@ -208,6 +208,13 @@ TEST_CASE("placement_check: a stack stands on what it stands on") {
       standing(3, WorldPos{0.0, 1.0, 0.0}), standing(4, WorldPos{0.0, 0.0, 0.0})};
   CHECK(check_on(stack, CheckGround{}).findings.empty());
 
+  // With a box fifty metres to either side the sweep runs along x, where the stack's boxes tie and
+  // its pairs do not come from the lowest up: the pass has to put them in order itself.
+  Vector<PlacedBox> wide = stack;
+  wide.push_back(standing(5, WorldPos{-50.0, 0.0, 0.0}));
+  wide.push_back(standing(6, WorldPos{50.0, 0.0, 0.0}));
+  CHECK(check_on(wide, CheckGround{}).findings.empty());
+
   // The lowest taken away: the three that stood on it all float, each by its height over the
   // ground.
   const Vector<PlacedBox> without{stack[0], stack[1], stack[2]};
