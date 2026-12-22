@@ -373,3 +373,4 @@ water mesh_pin_tests.cpp 1  # b101b-msvc-debug
 water outline_index_tests.cpp 1  # b101b-msvc-debug
 water ripple_tests.cpp 1  # b101b-msvc-debug
 water tileset_ground_tests.cpp 1  # b101b-msvc-debug
+nav region_order_tests.cpp 1  # estimate, S152 (2026-12-22): 0.2 s in linux-clang-debug, no device

@@ -216,6 +216,28 @@ asserts a wider band (0.9 to 1.3) because the ratio is a property of the scene's
 a long thin region would push it out without anything being wrong. A traveller promoted to LOD1
 gets a real corridor and the estimate is discarded.
 
+**The order tiles arrive in is not a property of the world, so no answer depends on it** (S152).
+Tiles are built on workers and land as the workers finish, and a tile rebuilt in place takes its
+node indices back from the free list in the other order, so a node's index says when a region
+arrived and nothing about where it is. Three choices used to rest on that and now rest on place:
+
+- **Two regions tied in the queue** (equal `f`, to the bit) are taken by their tile, in
+  `TileCoord`'s own order (x, then y), and then by their component within it. The cost is compared
+  first and the nodes are read on a tie alone. That order is total, so which region is expanded
+  next is a function of the world.
+- **Two equal ways into one region** keep the one whose crossing is the lesser place: x, then z,
+  then y. The walk goes on from the crossing it entered by, so two ways equal so far may differ from
+  there; the rule makes the choice the same everywhere, not the shorter.
+- **Two doorways between the same two regions** share one edge, whose crossing is the lesser place
+  of them. The first found was the first in the list of whichever tile arrived second, and where a
+  region has two floors at one stretch of the border the two tiles' lists may differ. This one
+  needed no tie between routes.
+
+`region_order_tests.cpp` hands one world over in every order, or in seeded shuffles with some tiles
+handed twice, and asks for the same bits. What stays the caller's: the order **links** are added in
+decides which of two links between the same two regions is the crossing, and node indices and
+`neighbour` slots are still handed out by arrival, so nothing kept or compared may be built on them.
+
 Its resident cost is `TileRegionInfo` (44 B) and `TilePortal` (24 B) per region and per portal,
 plus a `RegionNode` (52 B) and its edges. At four regions and ten portals a tile, a 10,000-tile
 world spends about 2.6 MB.
@@ -359,7 +381,23 @@ cross-machine defaults ([11 §11.8](../plan/11-performance-principles.md)):
 | queue, same, 4 workers | 41.8 |
 | queue, same, 8 workers | 68.5 |
 
-Three things the table says. **Cost is quadratic in the tile's side** at a fixed cell size — 4.5×
+What one estimate costs (`nav.graph.estimate` and `nav.graph.estimate_tied`: two regions a tile,
+trips between scattered region centres, the second world's doorways on a lattice so that about one
+comparison in a hundred ties) was measured on 2026-12-22 for S152's comparison, on a four-core cloud
+machine **with other builds running**, so the times are upper bounds: `linux-gcc-release`, fourteen
+interleaved runs, the median of the medians and the least.
+
+| benchmark | before S152, µs | after, µs |
+|---|---|---|
+| estimate, 16 x 16 tiles | 41.9 (least 30.0) | 45.4 (least 31.1) |
+| estimate, 64 x 64 tiles | 263 (least 183) | 288 (least 180) |
+| tied, 16 x 16 tiles | 41.2 (least 28.6) | 44.8 (least 30.3) |
+| tied, 64 x 64 tiles | 233 (least 143) | 242 (least 155) |
+
+The runs' own spread is wider than the difference, so the count settles it: under `cachegrind` the
+same estimates execute 0.4 % more instructions at 64 x 64 and 0.7 % more at 16 x 16.
+
+Three things the build tables say. **Cost is quadratic in the tile's side** at a fixed cell size — 4.5×
 and 4.1× for each doubling — so tile size is the budget's main lever and it costs latency, not
 throughput: a 128 m tile is one 133 ms job that cannot be split, where the same ground as four
 64 m tiles is four 32 ms jobs that can. **The knobs are worth a factor of 3.2 to 3.9**, so E11's
@@ -377,8 +415,8 @@ Other hot-path decisions: tile bytes are decoded into typed vectors per bake rat
 place, because the arrays are `u16` and `f32` views of a `Vector<u8>` and reading them in place
 would be an aliasing and alignment bet against a pipeline that costs milliseconds; the A* scratch
 in `RegionGraph` is reused across queries with an epoch stamp, so an estimate allocates nothing in
-steady state and its priority queue is a plain `u64` heap of `(float bits << 32 | node)` with no
-comparator; `NavMesh` keeps one `dtNavMeshQuery` and one polygon-corridor buffer sized at
+steady state and its priority queue is a `u64` heap of `(float bits << 32 | node)` compared as one
+integer unless the two costs tie; `NavMesh` keeps one `dtNavMeshQuery` and one polygon-corridor buffer sized at
 `init`, so a query allocates nothing; and `Crowd::read_positions` is one pass over the caller's id
 array.
 

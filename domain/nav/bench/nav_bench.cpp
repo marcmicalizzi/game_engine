@@ -7,6 +7,8 @@
 // rectangle. Rebuild cost is quadratic in the tile's side at a fixed cell size, so the three tile
 // sizes are the measurement that decides the nav rebuild budget.
 
+#include "../src/tile_format.h"
+
 #include <core/containers/vector.h>
 #include <core/jobs/job_system.h>
 #include <core/math/math.h>
@@ -203,4 +205,94 @@ ENGINE_BENCH_ARGS(nav_queue_tiles, "nav.queue.tiles", 1, 4, 8) {
   state.set_items(k_tiles);
   bench::keep(mesh.tile_count());
   bench::keep(graph.node_count());
+}
+
+namespace {
+
+// A coarse world of `side` x `side` tiles of 64 m, two regions a tile, each joined to its
+// neighbour across x and the two rows of tiles to each other across z: about four neighbours a
+// region, which is a town's streets rather than one open field. The tiles are written by hand,
+// because what is measured is the walk over the graph and a voxelized world this size takes
+// minutes to build. Doorways on a `lattice` make routes tie; off it,
+// almost none do to the bit.
+void make_graph(RegionGraph& graph, u32 side, bool lattice) {
+  constexpr f32 k_tile = 64.0f;
+  // A doorway's place along the border between two tiles, the same whichever tile asks.
+  const auto along = [lattice](u32 x, u32 y, u32 which) {
+    const f32 middle = which == 0 ? 16.0f : 48.0f;
+    if (lattice) return middle;
+    const u32 h = mix(x * 73856093u ^ y * 19349663u ^ which * 83492791u);
+    return middle + static_cast<f32>(h % 4096u) * (24.0f / 4096.0f) - 12.0f;
+  };
+  for (u32 x = 0; x < side; ++x) {
+    for (u32 y = 0; y < side; ++y) {
+      const Vec3 corner(static_cast<f32>(x) * k_tile, 0.0f, static_cast<f32>(y) * k_tile);
+      detail::TileMesh mesh;
+      for (u32 r = 0; r < 2; ++r) {
+        TileRegionInfo info;
+        info.bounds.expand(corner + Vec3(0.0f, -1.0f, 32.0f * static_cast<f32>(r)));
+        info.bounds.expand(corner + Vec3(k_tile, 1.0f, 32.0f * static_cast<f32>(r + 1)));
+        info.centroid = corner + Vec3(32.0f, 0.0f, 16.0f + 32.0f * static_cast<f32>(r));
+        info.area = 2048.0f;
+        mesh.regions.push_back(info);
+      }
+      const auto door = [&mesh](u8 door_side, u32 region, f32 centre, f32 axis) {
+        TilePortal portal;
+        portal.lo = centre - 2.0f;
+        portal.hi = centre + 2.0f;
+        portal.axis = axis;
+        portal.region = static_cast<u16>(region);
+        portal.side = door_side;
+        mesh.portals.push_back(portal);
+      };
+      for (u32 r = 0; r < 2; ++r) {
+        door(0, r, corner.z + along(x, y, r), corner.x);
+        door(2, r, corner.z + along(x + 1, y, r), corner.x + k_tile);
+      }
+      door(1, 1, corner.x + along(y + 1, x, 0), corner.z + k_tile);
+      door(3, 0, corner.x + along(y, x, 0), corner.z);
+      mesh.header.tile_x = static_cast<i32>(x);
+      mesh.header.tile_y = static_cast<i32>(y);
+      mesh.header.grid_tile_size = k_tile;
+      mesh.header.walkable_climb = 0.4f;
+      mesh.header.nvp = 6;
+      mesh.header.region_count = mesh.regions.size();
+      mesh.header.portal_count = mesh.portals.size();
+      Vector<u8> bytes;
+      detail::encode_tile(mesh, bytes);
+      graph.set_tile_bytes(std::span<const u8>(bytes.data(), bytes.size()));
+    }
+  }
+}
+
+// Sixty-four trips between region centres scattered over the world, one estimate an item.
+void run_estimates(bench::State& state, bool lattice) {
+  constexpr u32 k_trips = 64;
+  const u32 side = static_cast<u32>(state.arg());
+  RegionGraph graph;
+  make_graph(graph, side, lattice);
+  Vector<Vec3> ends;
+  for (u32 i = 0; i < k_trips * 2; ++i)
+    ends.push_back(graph.nodes()[mix(i + 1) % graph.node_count()].centroid);
+
+  while (state.keep_running()) {
+    f32 total = 0.0f;
+    for (u32 i = 0; i < k_trips; ++i) {
+      f32 estimate = 0.0f;
+      graph.estimate_distance(ends[i * 2], ends[i * 2 + 1], estimate);
+      total += estimate;
+    }
+    bench::keep(total);
+  }
+  state.set_items(k_trips);
+}
+
+}  // namespace
+
+// What one coarse estimate costs, by the world's side in tiles: the ordinary world, where next to
+// nothing ties, and the lattice, where the queue settles about one comparison in a hundred by
+// place.
+ENGINE_BENCH_ARGS(nav_graph_estimate, "nav.graph.estimate", 16, 64) { run_estimates(state, false); }
+ENGINE_BENCH_ARGS(nav_graph_estimate_tied, "nav.graph.estimate_tied", 16, 64) {
+  run_estimates(state, true);
 }

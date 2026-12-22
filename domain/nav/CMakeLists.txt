@@ -25,11 +25,12 @@ target_include_directories(engine_nav SYSTEM PRIVATE
 
 engine_module_tests(NAME nav
   SOURCES tests/tile_tests.cpp tests/path_tests.cpp tests/region_tests.cpp
-          tests/queue_tests.cpp tests/crowd_tests.cpp tests/size_table.cpp
-  DEPS jobs)
+          tests/region_order_tests.cpp tests/queue_tests.cpp tests/crowd_tests.cpp
+          tests/size_table.cpp
+  DEPS hash jobs)
 
 # E11's first data point: rebuild latency for one tile at three tile sizes, and the rate the
-# queue sustains on eight workers (docs/subsystems/nav.md, "Performance notes").
+# queue sustains on eight workers; and what the coarse tier's estimate costs (docs/subsystems/nav.md, "Performance notes").
 engine_module_bench(NAME nav
   SOURCES bench/nav_bench.cpp
   DEPS jobs)
