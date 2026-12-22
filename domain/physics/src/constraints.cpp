@@ -4,6 +4,7 @@
 
 #include "world_impl.h"
 
+#include <Jolt/Math/Trigonometry.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyLockInterface.h>
 #include <Jolt/Physics/Collision/Shape/EmptyShape.h>

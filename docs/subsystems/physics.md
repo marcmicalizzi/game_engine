@@ -228,14 +228,15 @@ would have push apart every step. Bodies with the same `id` pass through each ot
 the other's `part` in its mask `passes`; bodies of different groups, and a body in none, collide as
 their layers do. The `id` alone makes a whole group pass through itself. A ragdoll or a chain numbers
 its parts and names the neighbours', so a hand still meets a hip; past 32 parts the numbers go round
-again, and links 32 apart are then told apart from nobody.
+again, and a link then also passes through the links 31 and 33 along. A body's group is set when it
+is made and stays.
 
 - **It is three words of the body's own and no table**, so nothing has to be made before the first
   body or outlive the last. The backend's own table filter is an object every group would share.
 - **It is about bodies that are simulated**, sensors among them. Casts, overlaps and the character ask
   the layers alone. A soft body is in no group.
-- **A body in no group costs nothing a step**: the backend asks a pair's filter only where one has
-  one. `create_body` refuses a part or an `id` past the last (`InvalidArgument`).
+- **A body in no group is given no filter**, and the backend asks a pair's filter only where one of
+  the two has one. `create_body` refuses a part or an `id` past the last (`InvalidArgument`).
 
 ## Sensors
 
@@ -1049,9 +1050,12 @@ Collision groups and the last three joints add theirs in `tests/joint_tests.cpp`
 2026-12-22, not compiled or run): fourteen pairs of overlapping bodies collide or not as their groups
 say; bodies each in a group of its own move as bodies in none, to the bit; a chain of eight
 overlapping links swings with no contact and comes to rest straight, within a millimetre; a cone, a
-lean in each of its two directions and a twist hold a 2 kg rod's weight to 8 mrad; a point leaves a
-spin alone; the twist's motor pushes with its torque, reaches its speed and its angle, and stops at a
-limit; and the state of all of them is one pinned number on every compiler.
+lean in each of its two directions and a twist hold a 2 kg rod's weight to a milliradian, a bound to
+be tightened to ten times what the first run measures; the lean's direction is `b`'s own whatever
+the twist; a lean and a twist are read together; two turned bodies with different axes hold as well;
+a point leaves a spin alone; the twist's motor pushes with its torque, reaches its speed and its
+angle, and stops at a limit; and the state of all of them is one pinned number on every compiler,
+stepped inline or by four workers.
 
 [ADR-0029](../adr/0029-deformable-volume-budgets.md) adds seven more, in
 `tests/deformable_tests.cpp`: the volume-compliance conversion scales as the cube of the cell size

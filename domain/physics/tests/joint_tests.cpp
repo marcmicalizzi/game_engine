@@ -4,14 +4,21 @@
 // w may pass it by one step's turn, w * dt. The velocity it came with is taken away the step after,
 // and the position solve brings the overshoot back by a constant share a step. A rod held at its
 // end answers slowly, because pushing its angle back moves the held end and the point pushes back:
-// by arithmetic on the rods here, 4 % to 6 % a step. So a case waits six seconds, by which nothing
-// of an arrival is left, and what remains at rest is the one step's fall, a * dt^2 at the load's
-// own acceleration a, that a body off its limit makes before the limit is seen again. Twice that is
-// allowed, with a ten-thousandth of a radian for the floats.
+// by arithmetic on the rods here, 4 % to 6 % a step. So a case waits six seconds.
+//
+// **What is left at rest** (`k_rest`). The backend starts a step from the impulses the last one
+// ended with, so a limit that carries a weight carries all of it from the first iteration, and the
+// rod closes on the limit from outside and does not drop back through it. Stepping these rods' two
+// equations in f64, in the order the backend solves them, leaves less than 1e-6 rad after the six
+// seconds, and 2.4e-3 to 3.9e-3 if the impulses were not carried over. A thousandth lies between:
+// a thousand times the first, for f32 and three dimensions, and under half of the second. **It is a
+// first run's bound**: once the largest rest error is measured, it comes down to ten times that,
+// and to no less than `k_float_slack`.
 
 #include "physics_test_support.h"
 
 #include <core/containers/vector.h>
+#include <core/jobs/job_system.h>
 #include <domain/physics/physics.h>
 
 #include <doctest/doctest.h>
@@ -28,6 +35,7 @@ namespace {
 
 constexpr f64 k_gravity = 9.81;
 constexpr f64 k_float_slack = 1.0e-4;  // rad
+constexpr f64 k_rest = 1.0e-3;         // rad, a first run's bound (above)
 
 WorldOptions floating_options() {
   WorldOptions options = small_world_options();
@@ -157,11 +165,6 @@ constexpr f32 k_rod_mass = 2.0f;
 // Its inertia about the held end over its mass, square metres: (l^2 + h^2) / 12 + (l / 2)^2.
 constexpr f64 k_rod_inertia = (1.0 + 0.01) / 12.0 + 0.25;
 
-// The turn gravity gives the rod in one step from rest at `angle` below level.
-f64 fall_in_a_step(f64 angle, f64 dt) {
-  return k_gravity * 0.5 * std::cos(angle) / k_rod_inertia * dt * dt;
-}
-
 // The most the rod may pass a limit by when it arrives: the speed it falls to by energy, one step's
 // gain on top because the step adds gravity before it moves, for one step.
 f64 arrival_overshoot(f64 angle, f64 dt) {
@@ -189,6 +192,12 @@ Held settle(World& world, Read read) {
     held.most = angle > held.most ? angle : held.most;
   }
   return held;
+}
+
+// The angle between the world's +x and the direction `along` of a body's own frame.
+f64 lean_of(const World& world, BodyId body, Vec3 along) {
+  const DVec3 axis{rotate(transform_of(world, body).rotation, along)};
+  return std::atan2(std::sqrt(axis.y * axis.y + axis.z * axis.z), axis.x);
 }
 
 f64 swing_of(const World& world, ConstraintId joint) {
@@ -435,16 +444,12 @@ TEST_CASE("physics: a cone's limit holds a rod's weight") {
 
   // It holds 8.6 N m there.
   const f64 limit = static_cast<f64>(desc.half_angle);
-  const Held held = settle(world, [&] {
-    const DVec3 axis{rotate(transform_of(world, rod).rotation, Vec3::unit_x())};
-    return std::atan2(std::sqrt(axis.y * axis.y + axis.z * axis.z), axis.x);
-  });
-  MESSAGE("cone of " << limit << " rad: reached " << held.furthest << ", rests in " << held.least
-                     << " to " << held.most);
+  const Held held = settle(world, [&] { return lean_of(world, rod, Vec3::unit_x()); });
+  MESSAGE("cone of " << limit << " rad: reached " << held.furthest << ", rests past it by "
+                     << (held.least - limit) << " to " << (held.most - limit));
   CHECK(held.furthest <= limit + arrival_overshoot(limit, dt));
-  const f64 allowed = 2.0 * fall_in_a_step(limit, dt) + k_float_slack;
-  CHECK(held.least >= limit - allowed);
-  CHECK(held.most <= limit + allowed);
+  CHECK(held.least >= limit - k_rest);
+  CHECK(held.most <= limit + k_rest);
   // Down, and not some other way out of the cone.
   CHECK(position_of(world, rod).y < 4.8f);
 }
@@ -473,14 +478,157 @@ TEST_CASE("physics: a swing-twist joint limits the lean by its direction") {
     const f64 limit = static_cast<f64>(upright ? desc.swing_to_normal : desc.swing_to_side);
     const Held held = settle(world, [&] { return swing_of(world, joint); });
     INFO("limit " << limit << " rad, normal upright " << upright);
-    MESSAGE("reached " << held.furthest << ", rests in " << held.least << " to " << held.most);
+    MESSAGE("lean of " << limit << " rad: reached " << held.furthest << ", rests past it by "
+                       << (held.least - limit) << " to " << (held.most - limit));
     CHECK(held.furthest <= limit + arrival_overshoot(limit, dt));
-    const f64 allowed = 2.0 * fall_in_a_step(limit, dt) + k_float_slack;
-    CHECK(held.least >= limit - allowed);
-    CHECK(held.most <= limit + allowed);
+    CHECK(held.least >= limit - k_rest);
+    CHECK(held.most <= limit + k_rest);
     CHECK(position_of(world, rod).y < 4.9f);
     // Nothing turned it about itself.
     CHECK(std::abs(twist_of(world, joint)) <= 1.0e-3);
+  }
+}
+
+TEST_CASE("physics: a lean is limited towards b's normal whatever the twist") {
+  // The rod starts a quarter turn about its own length, so its own normal lies level while `b`'s
+  // stands upright. Falling, it leans away from `b`'s normal and square to its own: it stops at 0.3
+  // because the lean is the turn made after the twist. Taken before it, the lean would be measured
+  // in the rod's own frame, and the rod would go on to 0.6.
+  World world;
+  REQUIRE(world.init(small_world_options()) == Status::Ok);
+  const f64 dt = static_cast<f64>(world.step_seconds());
+  const WorldPos anchor{0.0, 5.0, 0.0};
+  BodyDesc body =
+      free_body(box_shape(world, k_rod_half), anchor + DVec3{0.5, 0.0, 0.0}, k_rod_mass);
+  body.transform.rotation = Quat{0.70710678f, 0.0f, 0.0f, 0.70710678f};
+  const BodyId rod = add_body(world, body);
+  SwingTwistConstraintDesc desc;
+  desc.ends.a = rod;
+  desc.ends.anchor_a = k_rod_end;
+  desc.ends.world_anchor = anchor;
+  desc.swing_to_normal = 0.3f;
+  desc.swing_to_side = 0.6f;
+  ConstraintId joint;
+  REQUIRE(world.create_constraint(desc, joint) == Status::Ok);
+  CHECK(std::abs(swing_of(world, joint)) <= k_float_slack);
+  CHECK(std::abs(twist_of(world, joint) - 0.5 * static_cast<f64>(k_pi)) <= k_float_slack);
+
+  const f64 limit = static_cast<f64>(desc.swing_to_normal);
+  const Held held = settle(world, [&] { return swing_of(world, joint); });
+  MESSAGE("lean while twisted: reached " << held.furthest << ", rests past it by "
+                                         << (held.least - limit) << " to " << (held.most - limit));
+  CHECK(held.furthest <= limit + arrival_overshoot(limit, dt));
+  CHECK(held.least >= limit - k_rest);
+  CHECK(held.most <= limit + k_rest);
+  CHECK(position_of(world, rod).y < 4.9f);
+  // Nothing turned it about itself on the way.
+  CHECK(std::abs(twist_of(world, joint) - 0.5 * static_cast<f64>(k_pi)) <= 1.0e-3);
+}
+
+TEST_CASE("physics: a swing-twist joint reads a lean and a twist together") {
+  // `b` is the world and both frames are its axes, so the rod's rotation is the joint's. It is made
+  // by turning the rod about its own axis, x, and then leaning it by 0.3 about an axis square to x:
+  // the first turn is the twist and the second the swing by what the words mean, so the readings
+  // are the two angles put in. No step is taken, so nothing moves them. Two sizes cannot tell the
+  // order the two turns were made in; the case above does.
+  World world;
+  REQUIRE(world.init(floating_options()) == Status::Ok);
+  const BodyId rod =
+      add_body(world, free_body(box_shape(world, k_rod_half), WorldPos{0.5, 5.0, 0.0}, k_rod_mass));
+  SwingTwistConstraintDesc desc;
+  desc.ends.a = rod;
+  desc.ends.anchor_a = k_rod_end;
+  desc.ends.world_anchor = WorldPos{0.0, 5.0, 0.0};
+  ConstraintId joint;
+  REQUIRE(world.create_constraint(desc, joint) == Status::Ok);
+
+  for (const Vec3 across : {Vec3::unit_y(), Vec3::unit_z()}) {
+    for (const f32 turn : {0.2f, -0.2f}) {
+      BodyTransform pose = transform_of(world, rod);
+      pose.rotation =
+          quat_from_axis_angle(across, 0.3f) * quat_from_axis_angle(Vec3::unit_x(), turn);
+      REQUIRE(world.set_body_transform(rod, pose));
+      INFO("twist " << turn << ", leaned about y " << (across.y > 0.5f));
+      CHECK(std::abs(swing_of(world, joint) - 0.3) <= k_float_slack);
+      CHECK(std::abs(twist_of(world, joint) - static_cast<f64>(turn)) <= k_float_slack);
+    }
+  }
+}
+
+TEST_CASE("physics: a joint's axes are each read in their own body's frame") {
+  // Two bodies, both turned from the world's axes, and no axis the same numbers in both. `a` is a
+  // rod with its length along its own y, laid along +x by a quarter turn about z that takes its -x
+  // to the world's up. `b` is a fixed post turned a quarter about x, which leaves its x along the
+  // world's and takes its -z up. So the joint's axis is `a`'s y and `b`'s x, and its normal `a`'s
+  // -x and `b`'s -z.
+  //
+  // **What makes it fail**: exchange the two bodies' axes, with their normals, and `a`'s axis is
+  // its x, which points down, and `b`'s is its y, which points along z. They stand a right angle
+  // apart: the swing-twist joint reads 1.57 where it must read zero, and the cone, whose limit is
+  // half a radian, holds the rod's thickness near its axis and lets its length hang down.
+  for (const bool cone : {true, false}) {
+    World world;
+    REQUIRE(world.init(small_world_options()) == Status::Ok);
+    const f64 dt = static_cast<f64>(world.step_seconds());
+    const WorldPos anchor{0.0, 5.0, 0.0};
+    const Vec3 rod_half(k_rod_half.y, k_rod_half.x, k_rod_half.z);
+    BodyDesc body =
+        free_body(box_shape(world, rod_half), anchor + DVec3{0.5, 0.0, 0.0}, k_rod_mass);
+    body.transform.rotation = Quat{0.0f, 0.0f, -0.70710678f, 0.70710678f};
+    const BodyId rod = add_body(world, body);
+
+    // Its near face is a quarter of a metre from the joint, clear of the rod.
+    BodyDesc fixed;
+    fixed.shape = box_shape(world, Vec3(0.25f, 0.25f, 0.25f));
+    fixed.transform.position = anchor + DVec3{-0.5, 0.0, 0.0};
+    fixed.transform.rotation = Quat{0.70710678f, 0.0f, 0.0f, 0.70710678f};
+    fixed.motion = MotionType::Static;
+    fixed.layer = Layer::Static;
+    const BodyId post = add_body(world, fixed);
+
+    ConstraintEnds ends;
+    ends.a = rod;
+    ends.b = post;
+    ends.anchor_a = Vec3(0.0f, -0.5f, 0.0f);
+    ends.anchor_b = Vec3(0.5f, 0.0f, 0.0f);
+    const Vec3 axis_a = Vec3::unit_y();
+    const Vec3 axis_b = Vec3::unit_x();
+
+    ConstraintId joint;
+    f64 limit = 0.0;
+    if (cone) {
+      ConeConstraintDesc desc;
+      desc.ends = ends;
+      desc.axis_a = axis_a;
+      desc.axis_b = axis_b;
+      desc.half_angle = 0.5f;
+      limit = static_cast<f64>(desc.half_angle);
+      REQUIRE(world.create_constraint(desc, joint) == Status::Ok);
+    } else {
+      SwingTwistConstraintDesc desc;
+      desc.ends = ends;
+      desc.axis_a = axis_a;
+      desc.axis_b = axis_b;
+      desc.normal_a = -Vec3::unit_x();
+      desc.normal_b = -Vec3::unit_z();
+      desc.swing_to_normal = 0.3f;
+      desc.swing_to_side = 0.6f;
+      limit = static_cast<f64>(desc.swing_to_normal);
+      REQUIRE(world.create_constraint(desc, joint) == Status::Ok);
+      CHECK(std::abs(swing_of(world, joint)) <= k_float_slack);
+      CHECK(std::abs(twist_of(world, joint)) <= k_float_slack);
+    }
+
+    // Read from the rod itself for both kinds: how far its length has leaned from level.
+    const Held held = settle(world, [&] { return lean_of(world, rod, axis_a); });
+    INFO("cone " << cone);
+    MESSAGE("own frames: limit " << limit << ", reached " << held.furthest << ", rests past it by "
+                                 << (held.least - limit) << " to " << (held.most - limit));
+    CHECK(held.furthest <= limit + arrival_overshoot(limit, dt));
+    CHECK(held.least >= limit - k_rest);
+    CHECK(held.most <= limit + k_rest);
+    CHECK(position_of(world, rod).y < 4.9f);
+    if (!cone) CHECK(std::abs(swing_of(world, joint) - limit) <= k_rest);
   }
 }
 
@@ -508,11 +656,11 @@ TEST_CASE("physics: a swing-twist joint's twist limit holds a rod's weight") {
   // It holds 9.0 N m there.
   const f64 limit = static_cast<f64>(desc.max_twist);
   const Held held = settle(world, [&] { return twist_of(world, joint); });
-  MESSAGE("twist: reached " << held.furthest << ", rests in " << held.least << " to " << held.most);
+  MESSAGE("twist of " << limit << " rad: reached " << held.furthest << ", rests past it by "
+                      << (held.least - limit) << " to " << (held.most - limit));
   CHECK(held.furthest <= limit + arrival_overshoot(limit, dt));
-  const f64 allowed = 2.0 * fall_in_a_step(limit, dt) + k_float_slack;
-  CHECK(held.least >= limit - allowed);
-  CHECK(held.most <= limit + allowed);
+  CHECK(held.least >= limit - k_rest);
+  CHECK(held.most <= limit + k_rest);
   // The two locks held.
   CHECK(swing_of(world, joint) <= 1.0e-3);
 }
@@ -668,9 +816,12 @@ TEST_CASE("physics: a point or cone or swing-twist joint that makes no sense is 
 // --- the same bits everywhere -----------------------------------------------------------------
 
 TEST_CASE("physics: grouped links and limited joints give one state on every toolchain") {
-  const auto run = [] {
+  const auto run = [](jobs::JobSystem* job_system, u32 worker_count) {
     World world;
-    REQUIRE(world.init(small_world_options()) == Status::Ok);
+    WorldOptions options = small_world_options();
+    options.job_system = job_system;
+    options.worker_count = worker_count;
+    REQUIRE(world.init(options) == Status::Ok);
     // A chain let go level, which whips; a rod that falls into its cone; and one that falls onto a
     // lean limit while a weak motor and its own spin take it to both twist limits. Every input is a
     // literal, so none comes from a library's sine.
@@ -711,9 +862,11 @@ TEST_CASE("physics: grouped links and limited joints give one state on every too
       REQUIRE(all_finite(transform));
     return hash_of(state);
   };
-  const u64 first = run();
-  const u64 second = run();
-  CHECK(first == second);
+  jobs::JobSystemConfig config;
+  config.performance_workers = 4;
+  jobs::JobSystem job_system(config);
+  const u64 first = run(nullptr, 1);
+  CHECK(first == run(&job_system, 4));
   char hex[17];
   std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(first));
   MESSAGE("joints after 240 steps: hash " << hex);
