@@ -767,6 +767,9 @@ TEST_CASE("impostor chain: exactly the recipe kinds that bake from images are ke
   struct Kind {
     std::string label;
     flora::FloraFile file;
+    // A row of a profile table (tree, shrub, alpine, regeneration): every one bakes from images,
+    // whatever `bakes_normals` says, since the key and that answer are one function.
+    bool profile = false;
   };
   Vector<Kind> kinds;
   std::string error, refused;
@@ -791,6 +794,7 @@ TEST_CASE("impostor chain: exactly the recipe kinds that bake from images are ke
     }
     shrubs += shrub ? 1u : 0u;
     alpines += alpine ? 1u : 0u;
+    kind.profile = info.profile || shrub || alpine;
     kinds.push_back(std::move(kind));
   }
   CHECK(shrubs == flora::shrub_profiles().size());
@@ -802,6 +806,7 @@ TEST_CASE("impostor chain: exactly the recipe kinds that bake from images are ke
     Kind kind{"", named};
     kind.file.species = geometry::flora_species_info(profile.species).name;
     kind.file.regeneration.emplace();
+    kind.profile = true;
     kind.label = kind.file.species + " (regeneration)";
     kinds.push_back(std::move(kind));
   }
@@ -811,6 +816,7 @@ TEST_CASE("impostor chain: exactly the recipe kinds that bake from images are ke
     CAPTURE(kind.label);
     const flora::FloraFile& file = kind.file;
     const bool from_images = flora::bakes_normals(file) && file.species != "sward";
+    if (kind.profile) CHECK(from_images);
     (from_images ? keyed : unkeyed) += " " + kind.label;
     u64 plain = 0, key = 0, moved = 0;
     REQUIRE(flora::flora_source_hash_with(file, {}, plain, error));
@@ -830,19 +836,33 @@ TEST_CASE("impostor chain: exactly the recipe kinds that bake from images are ke
       images.bytes[i][0] ^= 0x55;
       CHECK((moved != key) == from_images);
     }
-    // Asked for no far form there is nothing baked, and the images key nothing.
-    flora::FloraFile off = file;
-    off.tree.card_bake_px = off.tree.impostor_px = 0;
-    off.broadleaf.card_bake_px = off.broadleaf.impostor_px = 0;
-    off.conifer.card_bake_px = off.conifer.impostor_px = 0;
-    off.birch.card_bake_px = off.birch.impostor_px = 0;
-    off.ancient.card_bake_px = off.ancient.impostor_px = 0;
-    off.alpine.impostor_px = 0;
-    off.shrub_growth.impostor_px = 0;
-    if (off.regeneration) off.regeneration->impostor_px = 0;
-    REQUIRE(flora::flora_source_hash_with(off, {}, plain, error));
-    REQUIRE(flora::flora_source_hash_with(off, inputs, key, error));
-    CHECK(key == plain);
+    // Asked for no far form there is nothing baked, and the images key nothing. One block's
+    // resolutions are put out at a time: the recipe's own, the block its canonical text holds, take
+    // the images out of its key, and another family's leave them in.
+    const std::string canonical = flora::canonical_flora_json(file);
+    bool own_seen = false;
+    for (u32 block = 0; block < 8; ++block) {
+      CAPTURE(block);
+      flora::FloraFile off = file;
+      switch (block) {
+        case 0: off.tree.card_bake_px = off.tree.impostor_px = 0; break;
+        case 1: off.broadleaf.card_bake_px = off.broadleaf.impostor_px = 0; break;
+        case 2: off.conifer.card_bake_px = off.conifer.impostor_px = 0; break;
+        case 3: off.birch.card_bake_px = off.birch.impostor_px = 0; break;
+        case 4: off.ancient.card_bake_px = off.ancient.impostor_px = 0; break;
+        case 5: off.alpine.impostor_px = 0; break;
+        case 6: off.shrub_growth.impostor_px = 0; break;
+        default:
+          if (off.regeneration) off.regeneration->impostor_px = 0;
+          break;
+      }
+      const bool own = flora::canonical_flora_json(off) != canonical;
+      own_seen = own_seen || own;
+      REQUIRE(flora::flora_source_hash_with(off, {}, plain, error));
+      REQUIRE(flora::flora_source_hash_with(off, inputs, key, error));
+      CHECK((key == plain) == (own || !from_images));
+    }
+    CHECK(own_seen == from_images);
   }
   MESSAGE("keyed by their images:" << keyed);
   MESSAGE("bake from none:" << unkeyed);
@@ -854,7 +874,7 @@ TEST_CASE("impostor chain: exactly the recipe kinds that bake from images are ke
 TEST_CASE("impostor chain: a shrub profile's star and its key follow the leaf image") {
   flora::FloraFile file;
   std::string error;
-  file.species = geometry::flora_species_info(flora::shrub_profiles().front().species).name;
+  file.species = "bearberry";  // the smallest budget of the five: the case builds it twice
   file.shrub_growth.impostor_px = 128;
   file.materials.emplace();
   file.materials->leaf.emplace();
