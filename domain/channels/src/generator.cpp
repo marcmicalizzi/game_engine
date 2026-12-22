@@ -386,6 +386,55 @@ bool read_plan(std::string_view bytes, ChannelPlan& out, std::string& error) {
   return true;
 }
 
+namespace {
+f64 one_height(const void* context, i64, i64) noexcept { return *static_cast<const f64*>(context); }
+
+// **The link of a plan that ends in the open sea where the sea's water cannot get to** (W383;
+// channels.md, "One plan"), or ~0u: a mouth at the open body's level whose wet side the mask holds
+// dry and no other body covers. The planner asks the same mask of the same side (`apply_water`), so
+// a plan made with the mask has no such mouth there. Asked in plan and of levels alone, since the
+// ground a named plan is read on may be the one its cuts lowered.
+u32 mouth_out_of_reach(const ChannelLayer& layer, const ChannelNetwork& network,
+                       const scene_gen::Exclusion& water) {
+  // The open body's level: it alone holds ground this far below everything and outside the region.
+  scene_gen::Ground flat;
+  flat.surface_fn = &one_height;
+  const f64 deep = -1e6;
+  flat.context = &deep;
+  constexpr i64 k_far_mm = 4'000'000'000;
+  f64 sea = 0;
+  if (!water.water_level_mm(flat, scene_gen::nearest_mm(layer.region_min[0]) - k_far_mm,
+                            scene_gen::nearest_mm(layer.region_min[1]) - k_far_mm, sea))
+    return ~0u;
+  const auto at_sea = [&](f64 level) { return std::abs(level - sea) < 1e-3; };
+  // A lake of the plan's own that stands at the sea's level, to the millimetre, is told from it by
+  // nothing the plan keeps: nothing is refused then.
+  for (const Hollow& hollow : network.basins.hollows)
+    if (hollow.body() && at_sea(hollow.level_m)) return ~0u;
+  const f64 under = sea - 1.0;
+  flat.context = &under;
+  for (u32 k = 0; k < network.links.size(); ++k) {
+    const ChannelLink& link = network.links[k];
+    if (!link.mouth || link.line.size() < 2 || !at_sea(link.mouth_level)) continue;
+    // The line ends on the dry side of the shoreline, at a whole millimetre: two past it, along the
+    // last stretch, is the water's side.
+    const WorldPos& end = link.line.back().at;
+    for (u32 i = link.line.size() - 1; i-- > 0;) {
+      const f64 dx = end.x - link.line[i].at.x, dz = end.z - link.line[i].at.z;
+      const f64 run = std::sqrt(dx * dx + dz * dz);
+      if (!(run > 1e-3)) continue;
+      const i64 x_mm = scene_gen::nearest_mm(end.x + .002 * dx / run);
+      const i64 z_mm = scene_gen::nearest_mm(end.z + .002 * dz / run);
+      f64 other = 0;
+      if (water.open_reach().dry_mm(x_mm, z_mm) && !water.water_level_mm(flat, x_mm, z_mm, other))
+        return k;
+      break;
+    }
+  }
+  return ~0u;
+}
+}  // namespace
+
 bool ensure_plan(const ChannelLayer& layer, const scene_gen::Context& context, std::string_view dir,
                  ChannelPlan& out, std::string& error) {
   out = {};
@@ -430,6 +479,26 @@ bool ensure_plan(const ChannelLayer& layer, const scene_gen::Context& context, s
             "is flow.stage, which re-plans nothing";
       error += remake;
       return false;
+    }
+    // **Made over a sea that is not there** (W383): the scene holds its open body to where its water
+    // can get to and the plan was made before it did, so its cuts run into a dry basin and stop at
+    // a shoreline nothing stands at. Asked on the ground before any edit alone, which is the ground
+    // the mask of the plan's own cook was made on: where the host hands an uncut ground beside this
+    // one, the mask is of the ground the edits left, and a cut may have shut an inlet.
+    if (context.exclusion != nullptr && !context.exclusion->open_reach().empty() &&
+        context.uncut_ground.fn == nullptr) {
+      const u32 k = mouth_out_of_reach(layer, out.network, *context.exclusion);
+      if (k != ~0u) {
+        const WorldPos end = out.network.links[k].line.back().at;
+        char where[96];
+        std::snprintf(where, sizeof(where), "link %u at (%.1f, %.1f)", k, end.x, end.z);
+        error = "channels: the plan " + layer.plan + " ends " + where +
+                " in the open water, at a place that water cannot get to: it was made without "
+                "water.open_reach" +
+                remake + ", with `--tunable water.open_reach=true` on its line";
+        out = {};
+        return false;
+      }
     }
     return true;
   }

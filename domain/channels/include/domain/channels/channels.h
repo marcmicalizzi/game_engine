@@ -369,7 +369,8 @@ bool derived_dir(std::string_view ddc, std::string_view scene_dir, std::string& 
 // seed, the job system (asked only on a miss) and the exclusion whose water bodies end a link at a
 // shoreline. With `layer.plan` empty: keys the plan from the ground, reads it on a hit, plans and
 // writes it on a miss. With `layer.plan` a key: reads that file and plans nothing, whatever the
-// ground. `dir` is `derived_dir`'s.
+// ground, and refuses one whose link ends in an open sea the exclusion's mask holds dry there
+// (W383; before any edit alone). `dir` is `derived_dir`'s.
 bool ensure_plan(const ChannelLayer& layer, const scene_gen::Context& context, std::string_view dir,
                  ChannelPlan& out, std::string& error);
 // The file's bytes for a plan, and a plan from them: the same bytes from every toolchain (integers

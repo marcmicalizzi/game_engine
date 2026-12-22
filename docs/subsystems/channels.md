@@ -116,6 +116,16 @@ load the whole plan (24 to 32 s on v35).
   entry that carries pasted cuts and names no plan plans over the cut ground as every entry did
   before, since the generator cannot tell a cut ground from another; the subcommand's output is
   what says to paste the key.
+- **A named plan made over a sea that is not there is refused** (roadmap W383; written 2026-12-22,
+  not yet run). A scene loaded with `water.open_reach` on holds its open body to
+  [where its water can get to](scene_gen.md#water-that-is-joined), and a plan made without it may
+  end a stream at the sea's level in a basin the sea does not reach: its cuts would stop at a
+  shoreline with nothing in it. `ensure_plan` looks for such a mouth, on the ground before any edit
+  alone (the mask of a ground its cuts lowered may differ from the plan's own), and says to run the
+  subcommand again with `--tunable water.open_reach=true`. **What it cannot see**: a stream that lay
+  wholly under the false sea, which the plan left out and keeps no record of; and the other way
+  round, a plan made with the switch on that a load with it off reads. With the switch off, or no
+  such basin, nothing is asked. The file and its key are what they were.
 - **The subcommand** clears the entry's `plan` and the terrain's `cuts`, opens the ground before
   its cuts and asks `ensure_plan`, so a second run over the same ground and layer plans nothing;
   its summary carries `plans` (the keys), `planned` (how many this run made) and `plan_s`.
