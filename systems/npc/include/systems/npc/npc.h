@@ -326,7 +326,7 @@ class NpcSystem {
   static sim::EntityHandle materialize_hook(void* context, const sim::EntityRecord& record,
                                             u8 tier);
   static void promote_hook(void* context, sim::EntityHandle entity, u8 from, u8 to);
-  static void dematerialize_hook(void* context, sim::EntityHandle entity);
+  static void dematerialize_hook(void* context, sim::EntityHandle entity, sim::LeaveReason reason);
   static void deliver(void* context, const sim::TimerEvent& event);
   static void summarize_fn(void* context, const sim::SummarizeInterval& interval);
   static void lod_tick(sim::SystemContext& context, sim::Batch batch);

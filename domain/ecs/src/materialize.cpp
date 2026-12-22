@@ -70,7 +70,9 @@ sim::EntityHandle RecordMaterializer::materialize_hook(void* context,
   return static_cast<RecordMaterializer*>(context)->materialize(record);
 }
 
-void RecordMaterializer::dematerialize_hook(void* context, sim::EntityHandle entity) {
+// The entity is destroyed whichever reason it goes for: a tile that comes back makes it again.
+void RecordMaterializer::dematerialize_hook(void* context, sim::EntityHandle entity,
+                                            sim::LeaveReason) {
   static_cast<RecordMaterializer*>(context)->dematerialize(entity);
 }
 

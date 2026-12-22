@@ -918,3 +918,122 @@ TEST_CASE("bodies: the physics world is stepped whichever tiers are active") {
   rig.step(10);
   CHECK(rig.phys.stats().steps == 10);
 }
+
+namespace {
+
+const sim::MaterializeScope k_west = sim::MaterializeScope::of_tile({0, 0});
+const sim::MaterializeScope k_east = sim::MaterializeScope::of_tile({1, 0});
+
+// `table_and_crate` across the edge between two tiles of 10 m: the table at 2 is the west tile's,
+// and the crate at 3, which rests on it, and the ground are the east tile's.
+doc::Document table_in_the_next_tile() {
+  doc::Document d = empty_document();
+  doc::LayerPartition partition;
+  partition.tile_size = 10.0;
+  d.set_layer_partition(0, partition);
+  create(d, 1, box({15.0, -0.5, 5.0}, {20.0, 0.5, 20.0}, "Static"));
+  create(d, 2, box({9.0, 0.5, 5.0}, {2.5, 0.5, 1.0}, "Static"));
+  create(d, 3, crate({10.5, 1.6, 5.0}));
+  return d;
+}
+
+// Both tiles in, the crate asleep on the table.
+void settle_on_the_table(Rig& rig, const doc::Document& d) {
+  rig.driver.materialize(d, k_west);
+  REQUIRE(rig.driver.live() == 1);  // the table alone, or its tile is not let go alone below
+  rig.driver.materialize(d, k_east);
+  REQUIRE(rig.driver.live() == 3);
+  rig.step(k_settle_ticks);
+  const bool on_table = near_to(rig.position(3).y, 1.5, k_rest_m);
+  REQUIRE(on_table);
+  REQUIRE_FALSE(rig.phys.body_active(rig.body(3)));
+  REQUIRE(rig.sink.commits > 0);  // the fall was heard, or a silence later says nothing
+}
+
+}  // namespace
+
+// Its record stands, so the table is still there: only nobody simulates it.
+TEST_CASE("bodies: a crate stays asleep on a table whose tile is let go, and when it returns") {
+  // Neither is away, the crate is, or the table is, when the tile goes and when it comes back.
+  for (const u64 away : {u64{0}, u64{3}, u64{2}}) {
+    CAPTURE(away);
+    doc::Document d = table_in_the_next_tile();
+    Rig rig;
+    rig.write_back_to(d);
+    settle_on_the_table(rig, d);
+    const world::Transform placed = rig.transform(3);
+    const u32 commits = rig.sink.commits;
+    const u32 journal = d.journal().size();
+
+    if (away != 0) {
+      rig.change_tier(away, 0, 2);
+      REQUIRE(rig.body(away).is_null());
+    }
+    CHECK(rig.driver.dematerialize(k_west) == 1);
+    REQUIRE_FALSE(rig.entity(2).is_valid());
+    CHECK(rig.body(2).is_null());
+    rig.step(120);
+    if (away != 3) CHECK_FALSE(rig.phys.body_active(rig.body(3)));
+    const bool stayed = rig.transform(3) == placed;
+    CHECK(stayed);
+
+    // The tile comes back: near, as the driver brings it, or far and then near.
+    CHECK(rig.driver.materialize(d, k_west).created == 1);
+    REQUIRE_FALSE(rig.body(2).is_null());
+    if (away == 2) {
+      rig.change_tier(2, 0, 2);
+      rig.step(10);
+      rig.change_tier(2, 2, 0);
+      REQUIRE_FALSE(rig.body(2).is_null());
+    }
+    if (away == 3) rig.change_tier(3, 2, 0);
+    REQUIRE_FALSE(rig.body(3).is_null());
+    CHECK_FALSE(rig.phys.body_active(rig.body(3)));
+    rig.step(120);
+    CHECK_FALSE(rig.phys.body_active(rig.body(3)));
+    const bool still = rig.transform(3) == placed;
+    CHECK(still);
+
+    // None of it was an event: nothing was woken and nothing was written.
+    CHECK(rig.system.stats().woken == 0);
+    CHECK(rig.sink.commits == commits);
+    CHECK(d.journal().size() == journal);
+
+    // It rests on the table and does not hang over it: woken by hand, it stays.
+    CHECK(rig.phys.activate_body(rig.body(3)));
+    rig.step(k_settle_ticks);
+    const bool rests = near_to(rig.position(3).y, 1.5, k_rest_m);
+    CHECK(rests);
+  }
+}
+
+// The same table in the same tile, gone rather than let go.
+TEST_CASE("bodies: a crate falls when the table in the next tile is deleted or moved away") {
+  enum class Gone : u8 { Deleted, DeletedWithItsTile, Moved };
+  for (const Gone how : {Gone::Deleted, Gone::DeletedWithItsTile, Gone::Moved}) {
+    CAPTURE(static_cast<u32>(how));
+    doc::Document d = table_in_the_next_tile();
+    Rig rig;
+    rig.write_back_to(d);
+    settle_on_the_table(rig, d);
+    // From here a live pass follows the document's changes, as a streamed host's does.
+    REQUIRE(rig.driver.materialize(d, sim::MaterializeScope::live()).dematerialized == 0);
+
+    if (how == Gone::Moved) {
+      set(d, 2, "position", numbers({105.0, 0.5, 5.0}));  // to a tile nobody simulates
+    } else {
+      REQUIRE(d.apply(doc::cmd_delete(rid(2)), nullptr, nullptr));
+    }
+    if (how == Gone::DeletedWithItsTile) {
+      CHECK(rig.driver.dematerialize(k_west) == 1);  // before any pass has seen the deletion
+    } else {
+      CHECK(rig.driver.materialize(d, sim::MaterializeScope::live()).dematerialized == 1);
+    }
+    REQUIRE_FALSE(rig.entity(2).is_valid());
+    rig.step(1);
+    CHECK(rig.system.stats().woken == 1);
+    rig.step(k_settle_ticks);
+    const bool on_ground = near_to(rig.position(3).y, 0.5, k_rest_m);
+    CHECK(on_ground);
+  }
+}

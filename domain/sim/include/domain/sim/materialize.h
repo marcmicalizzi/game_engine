@@ -309,11 +309,14 @@ class Materializer {
   // Materializes `scope` of `document` into the world: creates what is new, updates what changed,
   // dematerializes what went. The first call, and any call the change feed cannot answer, is a full
   // pass; later whole-document calls follow the feed. The document must outlive the driver's use
-  // of it (write-back reads it); it is the one it was last called with.
+  // of it (write-back reads it); it is the one it was last called with. The hooks hear of a record
+  // it lets go as `Removed`, unless it is where the world itself put it (`LeaveReason`).
   MaterializeReport materialize(const doc::Document& document,
                                 const MaterializeScope& scope = MaterializeScope::whole());
 
-  // Dematerializes everything the driver holds, deepest first. Returns how many.
+  // Dematerializes everything the driver holds, deepest first. Returns how many. This and the two
+  // below tell the hooks `Unloaded` of every record the document still has, and `Removed` of one
+  // that was deleted before any pass had seen it go.
   u32 dematerialize_all();
 
   // Dematerializes what the driver holds **filed under `scope`** — the records a tile pass of that
@@ -429,7 +432,10 @@ class Materializer {
   // counted on its own, not as a creation or an update.
   bool materialize_one(const doc::Document& document, const Candidate& candidate,
                        MaterializeReport& report, bool relink);
-  void dematerialize_ids(Vector<Id128>& ids, MaterializeReport& report);
+  // `by_pass`: a pass over the document found them gone, rather than a caller letting go of them.
+  void dematerialize_ids(Vector<Id128>& ids, MaterializeReport& report, bool by_pass);
+  // What the hooks are told of one of them. Read while `held_` still has it.
+  LeaveReason leave_reason(const Id128& id, bool by_pass) const;
   void relink_orphans(const doc::Document& document, MaterializeReport& report);
   bool in_scope(const MaterializeScope& scope, bool tiled, doc::TileCoord tile) const noexcept;
   // What is filed under one tile, or under none (`tiled` false); null when nothing is and `create`

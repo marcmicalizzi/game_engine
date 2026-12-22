@@ -161,7 +161,7 @@ class RecordMaterializer {
 
   static sim::EntityHandle materialize_hook(void* context, const sim::EntityRecord& record,
                                             u8 tier);
-  static void dematerialize_hook(void* context, sim::EntityHandle entity);
+  static void dematerialize_hook(void* context, sim::EntityHandle entity, sim::LeaveReason reason);
   static bool has_component(void* context, const schema::TypeInfo& component);
   static sim::EntityHandle resolve(void* context, const Id128& id);
   static void collect_writeback(void* context, Vector<sim::WriteBackChange>& out);

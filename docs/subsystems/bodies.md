@@ -22,7 +22,7 @@
 - **What a call reports** is the result's `bodies` ([protocol](protocol.md#sessionrun_headless-the-materialized-world)): the physics steps, one a tick; what was made, removed and woken since the call began, its materialization included; how many are awake; and the refused, all counted and the first 32 by record id listed with their reasons. A call of 0 seconds asks without ticking.
 - **The limits are the physics module's defaults**, 10,240 bodies among them, and a prop past that is reported as `full`. The step runs on the thread that ticks the world.
 - **Between two calls a body keeps its speed**, so a run made in two calls is the run made in one. Between a save and a load it does not ("What a body loses"), and a prop that lay at rest starts awake after a load and settles again.
-- **In a streamed world** a tile let go is a deletion to this module (below), so what rested on something in it falls.
+- **In a streamed world** a tile let go is no event (below): what sleeps on something in it, from the next tile, stays asleep in its place, and finds it there when the tile returns.
 
 A host built without the capability compiles `world_bodies_off.cpp` instead: `bodies` is null and a `PhysicsProp` is an `unknown type` in the materialization report.
 
@@ -55,7 +55,7 @@ The driver hands an edited record to the hooks after the entity store has rewrit
 
 The entity store rewrites every mapped field, so an edit of any kind also puts the record's position into the transform. With write-back at every tick the two are the same. **With a slower write-back an edit of a moving prop puts it back where its record last said it was**, at rest: the record is the authority and the edit is newer than what the world had not yet said.
 
-**What rested on a thing falls when the thing goes.** The backend leaves a sleeping body asleep when what is under it is removed or put elsewhere, so a crate would hang where its table was. Each body that is removed or moved by its record (never by a change of tier, below) leaves a note of its place, and the next tick wakes this module's own sleeping dynamic bodies whose bounding spheres reach it with 5 cm to spare; a sleeper another owner made in the same world (debris) is that owner's to wake. Spheres are loose round a long thin box, so some bodies are woken that need not be; they fall asleep again.
+**What rested on a thing falls when the thing goes.** The backend leaves a sleeping body asleep when what is under it is removed or put elsewhere, so a crate would hang where its table was. Each body that is removed or moved by its record (never by a change of tier or a tile let go, below) leaves a note of its place, and the next tick wakes this module's own sleeping dynamic bodies whose bounding spheres reach it with 5 cm to spare; a sleeper another owner made in the same world (debris) is that owner's to wake. Spheres are loose round a long thin box, so some bodies are woken that need not be; they fall asleep again.
 
 ## Tiers
 
@@ -76,7 +76,11 @@ It never picks a tier. The tier an entity is materialized at counts once, when i
 
 **A load that is awake while its support is away falls through the place where it was.** The sequence: a crate sleeps on a table; the table is demoted to tier 2 and its body goes, the crate staying at tier 1, asleep at its place; something else wakes the crate, a thrown stone, a push, an edit of its record or of the table's; there is nothing under it, so it falls to the ground or, with no body there, for good, and write-back follows it into the document. A crate that had not yet fallen asleep when the table went falls at once. When the table returns the crate is where it fell, which can be inside the table: it lies there until something wakes it and is then pushed out. This stands until the tier assigner moves a support and what rests on it together (roadmap S146).
 
-**A tile let go is a deletion, to this module.** The driver dematerializes a deleted record and one whose tile a host let go through the same hook, which does not say which, so a load in the next tile that rested on something in the tile wakes and falls, and one that is away itself comes back awake. This stands until a tile let go has a road of its own through the driver (roadmap S147).
+**A tile let go is not a deletion** (roadmap S147, written 2026-12-22, not yet compiled or run). The driver's hook says why an entity goes ([sim](sim.md#why-an-entity-goes)). `Unloaded`: the body is removed and nothing is woken, so a load in the next tile sleeps on, and one that is away itself comes back asleep. `Removed`, a record deleted or edited to a tile nobody simulates: what rested on it wakes and falls. An entity destroyed by something other than the driver counts as removed. What it leaves as it is:
+
+- a load that is awake, or woken by something else, while its support's tile is not loaded falls, as it does when the support is away (above);
+- **a support deleted or moved while its tile is not loaded reaches no hook**, since nothing holds it: its load sleeps where it was, over nothing, until something wakes it;
+- a tile that comes back brings new bodies, so a dynamic one in it starts awake, wakes the sleepers it touches and is written where it settles. A static one does none of that.
 
 ### What a body loses
 
@@ -104,6 +108,7 @@ A body that cannot be made is not made: the entity still exists with its compone
 - A static record is never written back.
 - A resting body is neither read back nor written back.
 - After a body's first promotion, which makes it awake, a change of tier wakes no sleeping body and writes no transform.
+- A tile let go wakes no sleeping body and writes no transform; a record deleted or moved wakes what rested on it.
 - The same records end on the same bytes at one worker and at four, and in whatever order they were inserted into the document.
 - A body never outlives its entity or its `Body` component, whatever removed them, nor the system.
 - After the last record is deleted the physics world holds none of this module's bodies or shapes.
@@ -112,11 +117,11 @@ A body that cannot be made is not made: the entity still exists with its compone
 
 **Depends on.** `base`, `containers`, `math`, `log`, `ids`, `sim`, `ecs`, `physics`, `schema`, `schemas`, `bodies_schemas`.
 
-**Testing.** `tools/dev.ps1 test -Filter bodies`; no case opens a device. Each invariant above has a case, and so have a box dropped on another and its record's position, a kinematic entity pushing a box, a demotion and a promotion, an edit of the shape, of the name and of the place, the refusals, a contact naming its two entities, a crate falling when its table is deleted, near or while either is away, the step under a narrowed tier mask, a heap that falls the same after 300 empty steps, and the refused listed with their reasons. Through the protocol: `apps/engine_cli/tests/world_bodies_tests.cpp` (`-Filter engine_cli`), a crate dropped, rested and read back from its record, the steps against the ticks, a refused prop named and mended, a run in one call against the same run in two, a session with no body and then its first, and a box in a fresh session against one in a session 300 ticks old. Benchmarks: `tools/dev.ps1 bench -Preset msvc-release -Filter 'bodies.*'`.
+**Testing.** `tools/dev.ps1 test -Filter bodies`; no case opens a device. Each invariant above has a case, and so have a box dropped on another and its record's position, a kinematic entity pushing a box, a demotion and a promotion, an edit of the shape, of the name and of the place, the refusals, a contact naming its two entities, a crate falling when its table is deleted, near or while either is away, a crate that stays asleep when its table's tile is let go and returns beside one that falls when that table is deleted, deleted with its tile or moved to another, the step under a narrowed tier mask, a heap that falls the same after 300 empty steps, and the refused listed with their reasons. Through the protocol: `apps/engine_cli/tests/world_bodies_tests.cpp` (`-Filter engine_cli`), a crate dropped, rested and read back from its record, the steps against the ticks, a refused prop named and mended, a run in one call against the same run in two, a session with no body and then its first, and a box in a fresh session against one in a session 300 ticks old. Benchmarks: `tools/dev.ps1 bench -Preset msvc-release -Filter 'bodies.*'`.
 
 **Performance notes.** `bodies.tick_resting`, `bodies.tick_one_awake` and `bodies.tick_falling` tick the whole scheduler over 100, 1,000 and 10,000 boxes: all asleep, all but one asleep, all awake; not measured yet. Waking is the product of the bodies that went and the sleepers left, so removing a thousand from among a thousand is a million distance checks, once.
 
-**Not yet.** engine-host alone installs it, and with no ground but the records'. A support and its load changing tier together (S146), a tile let go that wakes nothing (S147), a record that says its body rests (S148). The velocity a body had; a wake that asks the backend's broad phase instead of measuring; a list of active bodies from the physics module, for a world where a few of many are awake.
+**Not yet.** engine-host alone installs it, and with no ground but the records'. A support and its load changing tier together (S146), a support deleted while its tile is not loaded that still wakes its load, a record that says its body rests (S148). The velocity a body had; a wake that asks the backend's broad phase instead of measuring; a list of active bodies from the physics module, for a world where a few of many are awake.
 
 ## Capability contract (ADR-0027)
 

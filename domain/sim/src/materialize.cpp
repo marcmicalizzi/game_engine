@@ -521,7 +521,20 @@ bool Materializer::materialize_one(const doc::Document& document, const Candidat
   return true;
 }
 
-void Materializer::dematerialize_ids(Vector<Id128>& ids, MaterializeReport& report) {
+LeaveReason Materializer::leave_reason(const Id128& id, bool by_pass) const {
+  if (document_ == nullptr) return LeaveReason::Unloaded;
+  if (!document_->exists(id)) return LeaveReason::Removed;
+  // A caller's let-go of a record the document has: it is where it was, and nobody simulates it.
+  if (!by_pass) return LeaveReason::Unloaded;
+  // A pass lets go of a live record for what the document says of it now. At the revision the
+  // entity reflects nobody edited it — this world's own write-back put it in a tile that is not
+  // live, or a source placed it elsewhere — and past it an edit moved it or unmapped it.
+  const Held* held = held_.find_value(id);
+  return held != nullptr && held->revision == document_->revision_of(id) ? LeaveReason::Unloaded
+                                                                         : LeaveReason::Removed;
+}
+
+void Materializer::dematerialize_ids(Vector<Id128>& ids, MaterializeReport& report, bool by_pass) {
   if (ids.empty()) return;
   // Deepest first, then by id: the mirror of the creation order, so a child lets go before its
   // parent does and the order is the same on every run.
@@ -533,13 +546,18 @@ void Materializer::dematerialize_ids(Vector<Id128>& ids, MaterializeReport& repo
     if (da != db) return da > db;
     return a < b;
   });
+  // Every handle before any hook, one per id (null for an id with no entity, which the scheduler
+  // skips), and then one entity at a time: two next to each other may go for different reasons, and
+  // the order above is not broken to group them.
   handles_.clear();
   for (const Id128& id : ids) {
     if (target_.resolve == nullptr) break;
-    const EntityHandle handle = target_.resolve(target_.context, id);
-    if (!handle.is_null()) handles_.push_back(handle);
+    handles_.push_back(target_.resolve(target_.context, id));
   }
-  scheduler_->dematerialize(std::span<const EntityHandle>(handles_.data(), handles_.size()));
+  for (u32 i = 0; i < handles_.size(); ++i) {
+    scheduler_->dematerialize(std::span<const EntityHandle>(&handles_[i], 1),
+                              leave_reason(ids[i], by_pass));
+  }
   for (const Id128& id : ids) {
     const Held* gone = held_.find_value(id);
     if (gone == nullptr) continue;
@@ -779,7 +797,7 @@ MaterializeReport Materializer::materialize(const doc::Document& document,
   });
   for (const Candidate& candidate : candidates_)
     materialize_one(document, candidate, report, false);
-  dematerialize_ids(gone_, report);
+  dematerialize_ids(gone_, report, true);
   relink_orphans(document, report);
 
   if (scope.kind == MaterializeScope::Kind::Whole) {
@@ -822,7 +840,7 @@ u32 Materializer::dematerialize_all() {
   gone_.clear();
   for (const Id128& id : held_.keys())
     gone_.push_back(id);
-  dematerialize_ids(gone_, report);
+  dematerialize_ids(gone_, report, false);
   orphans_.clear();
   filed_.clear();
   filed_untiled_.clear();
@@ -845,7 +863,7 @@ u32 Materializer::dematerialize(const MaterializeScope& scope) {
   }
   gone_.clear();
   filed_in(scope, gone_);
-  dematerialize_ids(gone_, report);
+  dematerialize_ids(gone_, report, false);
   // Anything left in the orphan list that is gone now is skipped by the next relink.
   return report.dematerialized;
 }
@@ -905,7 +923,7 @@ u32 Materializer::dematerialize(std::span<const Id128> ids) {
   for (const Id128& id : ids) {
     if (held_.contains(id)) gone_.push_back(id);
   }
-  dematerialize_ids(gone_, report);
+  dematerialize_ids(gone_, report, false);
   return report.dematerialized;
 }
 

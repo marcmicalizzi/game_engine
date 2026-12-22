@@ -147,7 +147,7 @@ void BodySystem::install(ecs::SimWorld& sim, sim::SimScheduler& scheduler,
   const flecs::entity observer = world.observer<const Body>("engine::bodies::body_removed")
                                      .event(flecs::OnRemove)
                                      .each([this](flecs::entity entity, const Body& /*body*/) {
-                                       release(ecs::id_of(entity));
+                                       release(ecs::id_of(entity), sim::LeaveReason::Removed);
                                      });
   removed_observer_ = observer.id();
 
@@ -256,10 +256,11 @@ void BodySystem::tier_hook(void* context, sim::EntityHandle entity, u8 /*from*/,
   if (e.is_valid()) self->set_tier(ecs::id_of(e), to);
 }
 
-void BodySystem::dematerialize_hook(void* context, sim::EntityHandle entity) {
+void BodySystem::dematerialize_hook(void* context, sim::EntityHandle entity,
+                                    sim::LeaveReason reason) {
   auto* self = static_cast<BodySystem*>(context);
   const flecs::entity e = ecs::entity_of(self->sim_->world(), entity);
-  if (e.is_valid()) self->release(ecs::id_of(e));
+  if (e.is_valid()) self->release(ecs::id_of(e), reason);
 }
 
 // The record is new, or was edited, and the store's hook has just written the entity's components
@@ -270,7 +271,7 @@ void BodySystem::follow(const Id128& id, u8 tier) {
   const Body* body = e.is_valid() ? e.try_get<Body>() : nullptr;
   const world::Transform* transform = e.is_valid() ? e.try_get<world::Transform>() : nullptr;
   if (body == nullptr || transform == nullptr) {
-    release(id);
+    release(id, sim::LeaveReason::Removed);
     return;
   }
 
@@ -341,11 +342,18 @@ void BodySystem::set_tier(const Id128& id, u8 tier) {
   make_body(index);
 }
 
-void BodySystem::release(const Id128& id) {
+// A thing whose tile was let go is still where it was, so its going is no more an event in the
+// world than a change of tier is: what rested on it stays asleep, and finds it there again when the
+// tile comes back.
+void BodySystem::release(const Id128& id, sim::LeaveReason reason) {
   const u32* held = by_id_.find_value(id);
   if (held == nullptr) return;
   const u32 index = *held;
-  drop_body(slots_[index]);
+  if (reason == sim::LeaveReason::Unloaded) {
+    remove_body(slots_[index]);
+  } else {
+    drop_body(slots_[index]);
+  }
   slots_[index] = Slot{};
   free_.push_back(index);
   by_id_.erase(id);
@@ -541,8 +549,8 @@ void BodySystem::release_shape(const Body& body) {
 // The backend does not wake a sleeping body when the one under it is removed or put elsewhere: a
 // crate would hang in the air where its table was. So the place is remembered, and the next push
 // wakes this system's own sleepers round it. It is for what happens to a thing, its record deleted
-// or edited, and never for a change of tier; a body that is away is deleted or moved all the same,
-// and its load is still lying where it was.
+// or edited, and never for a change of tier or a tile let go; a body that is away is deleted or
+// moved all the same, and its load is still lying where it was.
 void BodySystem::disturb(const Slot& slot) {
   if (slot.body.is_null() && slot.absence != Absence::Away) return;
   Disturbance disturbance;

@@ -1207,7 +1207,8 @@ sim::MaterializationHooks AnimationSystem::hooks() noexcept {
     const flecs::entity found = ecs::entity_of(*self->world_, entity);
     if (found.is_valid()) self->apply_tier(found, to);
   };
-  row.dematerialize = [](void* context, sim::EntityHandle entity) {
+  // The pose slot is given back whichever reason the entity goes for.
+  row.dematerialize = [](void* context, sim::EntityHandle entity, sim::LeaveReason) {
     AnimationSystem* self = static_cast<AnimationSystem*>(context);
     if (self->world_ == nullptr) return;
     const flecs::entity found = ecs::entity_of(*self->world_, entity);

@@ -17,6 +17,7 @@
 #include <map>
 #include <schemas/sim_world.h>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace engine;
@@ -86,7 +87,7 @@ struct FakeWorld {
     }
     return EntityHandle{e.handle};
   }
-  static void dematerialize(void* context, EntityHandle handle) {
+  static void dematerialize(void* context, EntityHandle handle, LeaveReason) {
     auto* self = static_cast<FakeWorld*>(context);
     if (self->log != nullptr) self->log->push_back("world");
     const auto it = self->by_handle.find(handle.value);
@@ -654,7 +655,7 @@ TEST_CASE("sim: dematerialization walks the hooks backwards, deepest record firs
   // A second hook that attaches to what the first created, as a capability's does.
   struct Observer {
     std::vector<std::string>* log;
-    static void dematerialize(void* context, EntityHandle) {
+    static void dematerialize(void* context, EntityHandle, LeaveReason) {
       static_cast<Observer*>(context)->log->push_back("observer");
     }
   } observer{&log};
@@ -672,6 +673,121 @@ TEST_CASE("sim: dematerialization walks the hooks backwards, deepest record firs
     CHECK(log[i + 1] == "world");
   }
   CHECK(rig.world.entities.empty());
+}
+
+namespace {
+
+// Hears why each entity goes. Registered after the fake world, so it is told before the world
+// forgets which record the handle was.
+struct Leavers {
+  using Heard = std::vector<std::pair<Id128, LeaveReason>>;
+  const FakeWorld* world = nullptr;
+  Heard heard;
+
+  static void dematerialize(void* context, EntityHandle entity, LeaveReason reason) {
+    auto* self = static_cast<Leavers*>(context);
+    self->heard.emplace_back(self->world->by_handle.at(entity.value), reason);
+  }
+  MaterializationHooks hooks() {
+    MaterializationHooks row;
+    row.name = "leavers";
+    row.context = this;
+    row.dematerialize = &dematerialize;
+    return row;
+  }
+  // Whether exactly `expected` was heard since the last call, in that order.
+  bool took(const Heard& expected) {
+    const bool same = heard == expected;
+    heard.clear();
+    return same;
+  }
+};
+
+}  // namespace
+
+TEST_CASE("sim: the hooks are told whether what goes is gone or only not simulated any more") {
+  constexpr LeaveReason k_removed = LeaveReason::Removed;
+  constexpr LeaveReason k_unloaded = LeaveReason::Unloaded;
+  const MaterializeScope west = MaterializeScope::of_tile({0, 0});
+  const MaterializeScope east = MaterializeScope::of_tile({1, 0});
+
+  doc::Document d = base_document();
+  doc::LayerPartition partition;
+  partition.tile_size = 10.0;
+  d.set_layer_partition(0, partition);
+  create(d, 5, k_crate, 0, props({{"position", vec3(5, 0, 5)}}));
+  create(d, 9, k_crate, 5, props({{"position", vec3(4, 0, 5)}}));  // a child of 5: the deepest
+  create(d, 6, k_crate, 0, props({{"position", vec3(6, 0, 5)}}));
+  create(d, 7, k_crate, 0, props({{"position", vec3(7, 0, 5)}}));
+  create(d, 8, k_crate, 0, props({{"position", vec3(15, 0, 5)}}));  // alone in the east tile
+
+  Rig rig;
+  Leavers leavers;
+  leavers.world = &rig.world;
+  rig.scheduler.add_hooks(leavers.hooks());
+  DocumentSink sink;
+  sink.document = &d;
+  rig.driver.set_writeback_sink(WriteBackSink{&sink, &DocumentSink::commit});
+
+  // A tile let go: its records are where they were.
+  rig.driver.materialize(d, west);
+  rig.driver.materialize(d, east);
+  REQUIRE(rig.driver.live() == 5);
+  CHECK(rig.driver.dematerialize(west) == 4);
+  const bool tile = leavers.took({{id_of(9), k_unloaded},
+                                  {id_of(5), k_unloaded},
+                                  {id_of(6), k_unloaded},
+                                  {id_of(7), k_unloaded}});
+  CHECK(tile);
+
+  // One pass that follows the feed, and three ways to go: 9 deleted, 6 edited out of every live
+  // tile, 7 taken out by the world itself. The order is still deepest first and then by id.
+  rig.driver.materialize(d, west);
+  rig.driver.materialize(d, MaterializeScope::live());
+  REQUIRE(rig.driver.live() == 5);
+  WriteBackChange change;
+  change.record = id_of(7);
+  change.mapping = schema::MaterializeRegistry::global().find(k_crate);
+  change.row = 0;
+  change.value = vec3(305, 0, 5);
+  rig.world.pending.push_back(change);
+  REQUIRE(rig.driver.flush_writeback(SimTick{1}, GameTime{16667}) == 1);
+  REQUIRE(d.apply(doc::cmd_delete(id_of(9)), nullptr, nullptr));
+  REQUIRE(d.apply(doc::cmd_set(id_of(6), "position", vec3(205, 0, 5)), nullptr, nullptr));
+  const MaterializeReport live = rig.driver.materialize(d, MaterializeScope::live());
+  CHECK_FALSE(live.full);
+  CHECK(live.dematerialized == 3);
+  const bool mixed =
+      leavers.took({{id_of(9), k_removed}, {id_of(6), k_removed}, {id_of(7), k_unloaded}});
+  CHECK(mixed);
+
+  // A tile's own pass that finds a record edited into another tile.
+  REQUIRE(d.apply(doc::cmd_set(id_of(5), "position", vec3(16, 0, 5)), nullptr, nullptr));
+  CHECK(rig.driver.materialize(d, west).dematerialized == 1);
+  const bool edited = leavers.took({{id_of(5), k_removed}});
+  CHECK(edited);
+
+  // Let go by name, and by tile, with a record in each that was deleted before any pass saw it go.
+  rig.driver.materialize(d, east);
+  REQUIRE(rig.driver.live() == 2);
+  REQUIRE(d.apply(doc::cmd_delete(id_of(8)), nullptr, nullptr));
+  const Id128 both[] = {id_of(5), id_of(8)};
+  CHECK(rig.driver.dematerialize(std::span<const Id128>(both, 2)) == 2);
+  const bool named = leavers.took({{id_of(5), k_unloaded}, {id_of(8), k_removed}});
+  CHECK(named);
+  rig.driver.materialize(d, east);
+  REQUIRE(rig.driver.live() == 1);
+  REQUIRE(d.apply(doc::cmd_delete(id_of(5)), nullptr, nullptr));
+  CHECK(rig.driver.dematerialize(east) == 1);
+  const bool unseen = leavers.took({{id_of(5), k_removed}});
+  CHECK(unseen);
+
+  // Everything at once is every tile let go.
+  create(d, 11, k_crate, 0, props({{"position", vec3(15, 0, 5)}}));
+  rig.driver.materialize(d, east);
+  CHECK(rig.driver.dematerialize_all() == 1);
+  const bool all = leavers.took({{id_of(11), k_unloaded}});
+  CHECK(all);
 }
 
 namespace {

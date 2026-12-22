@@ -254,7 +254,9 @@ void NpcSystem::promote_hook(void* context, sim::EntityHandle entity, u8 /*from*
   static_cast<NpcSystem*>(context)->set_tier(entity, to);
 }
 
-void NpcSystem::dematerialize_hook(void* context, sim::EntityHandle entity) {
+// The same for both reasons: the resident is let go, and its routine goes on while its record does.
+// Whether the record does is the schedule index's own to find, from the document.
+void NpcSystem::dematerialize_hook(void* context, sim::EntityHandle entity, sim::LeaveReason) {
   static_cast<NpcSystem*>(context)->dematerialize(entity);
 }
 
