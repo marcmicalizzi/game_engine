@@ -156,6 +156,16 @@ sand, not the first layer` 315 s and 299 s of it. A deal made from warm costs ca
 the merge's gate, which runs warm, does not meet it. A cold card does: the part still ends inside
 its `TIMEOUT` of work plus queue, 2,400 s, but not inside the 600 s of work the deal planned for it.
 
+**One more traced water pipeline a cold card compiles** (R329, 2026-12-21).
+`systems/water/tests/reflect_ambient_scene_tests.cpp` draws one renderer with
+`renderer.water.reflect_lite=ambient`, whose word is bit 22 alone. The standing form above draws bits
+22 and 26 together, and the only other maker of bit 22 alone is the long form, which no suite runs; so
+the part that holds the new file compiles one traced water module more than before, about the 86 s of
+the table's third row by that measure (not yet timed), and its other two renderers' full form with the
+bounce on if nothing earlier in the part drew it. Its row in `cmake/test-costs.txt` is an estimate of
+its warm cost until a device has run it. A new file also deals the three parts again: which part holds
+it, and what stands beside it cold, is read from the configure as below.
+
 **When the long form runs.** A change to the water reflection's shortcut (`renderer.water.reflect_lite`,
 `gfx::k_resolve_diagnose_water_reflect_lite`, `shade_hit`'s `lite` in `domain/gfx/shaders/hit_shade.slang`, which `water_reflect.slang` computes from the word) or to
 what the layered ground's reflected hit reads runs it once on a device before it is handed over:

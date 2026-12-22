@@ -184,7 +184,10 @@ u32 codes_apart(const CapturedFrame& a, const CapturedFrame& b, u32 p) {
   return static_cast<u32>(worst);
 }
 
-bool same_light(const CapturedFrame& a, const CapturedFrame& b, u32 p) {
+// `light` is the picture's own 8-bit codes decoded to linear light, after the exposure, the
+// shoulder and the dither, and not a radiance: so this is equality of codes, and `Wall::ratio`
+// below is of displayed light.
+bool same_codes(const CapturedFrame& a, const CapturedFrame& b, u32 p) {
   return std::memcmp(&a.light[p * 3], &b.light[p * 3], 3 * sizeof(f32)) == 0;
 }
 
@@ -269,8 +272,7 @@ Wall wall_in_water(const CapturedFrame& full, const CapturedFrame& lite, u32 wal
 //      is checked is that none differs by more than 2 codes, and every bound below is the floor's
 //      own largest difference rather than zero.
 //   2. **Only what the reflection met moves.** Off the water, and at water whose reflection met
-//      nothing (the light is, to the bit, the picture's with the reflection off), nothing moves
-//      past the floor.
+//      nothing (its codes are the picture's with the reflection off), nothing moves past the floor.
 //   3. **The shelter's back wall is drawn too bright, and by more than the wall in the open.** The
 //      hemisphere of a vertical face is half sky and half sunlit ground. From the middle of the
 //      back wall the mouth, 12 m by 5 m at 10 m, fills 0.15 of the cosine lobe; the rest is grey of
@@ -407,7 +409,7 @@ TEST_CASE("water reflect: the shortcut's ambient half overlights a shaded bank a
     whole.add(apart);
     if (full.ids[p * k_id_words] != water) {
       off.add(apart);
-    } else if (same_light(unreflected, full, p)) {
+    } else if (same_codes(unreflected, full, p)) {
       unmet.add(apart);
     }
   }
