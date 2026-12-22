@@ -772,6 +772,46 @@ TEST_CASE("water gusts: a live wind rewrites the word and never the pattern's ce
   }
   CHECK(raised > 0u);
 
+  // **A mesh's second water material is reached at its own place**: two gusty materials one after
+  // the other, each followed by its next entry and its table, as the GPU scene lays a mesh's out,
+  // and a body a table. Each redraw lands in its own table and word and moves nothing else.
+  std::vector<gfx::ResolveMaterial> mesh_table(material_entry);  // other meshes' entries
+  std::vector<WaterWindBody> of_mesh;
+  std::vector<usize> own;
+  gfx::WaterShading shading;
+  shading.seed = 5;
+  for (const f64 wind : {0.3, 1.0}) {  // two loads, so the two words' cells differ
+    WaterWindBody b = body_with(true, wind);
+    gfx::ResolveMaterial water;
+    gfx::set_water_material(water, shading);
+    gfx::ResolveMaterial entries[gfx::k_water_wave_entries];
+    gfx::set_water_spectrum(water, entries, b.load_waves, true);
+    REQUIRE(gfx::set_water_gusts(water, word_of(wind, 0.3)));
+    own.push_back(mesh_table.size());
+    mesh_table.push_back(water);
+    mesh_table.push_back(gfx::ResolveMaterial{});
+    b.entry_offset = u64{mesh_table.size()} * sizeof(gfx::ResolveMaterial);
+    mesh_table.insert(mesh_table.end(), std::begin(entries), std::end(entries));
+    of_mesh.push_back(b);
+  }
+  std::vector<gfx::ResolveMaterial> want_table = mesh_table;
+  water_wind_frame(of_mesh, 0.0, uploads, more);
+  REQUIRE(uploads.size() == 4u);
+  for (u32 i = 0; i < 2; ++i) {
+    const u32 word = gfx::water_gust_word(0.4, 0.3, of_mesh[i].gust_cells);
+    std::memcpy(static_cast<void*>(&want_table[own[i] + gfx::k_water_waves_after_material]),
+                uploads[2 * i].data, uploads[2 * i].bytes);
+    std::memcpy(reinterpret_cast<unsigned char*>(&want_table[own[i]]) +
+                    gfx::k_water_gust_word_offset,
+                &word, sizeof(word));
+  }
+  const usize table_bytes = mesh_table.size() * sizeof(gfx::ResolveMaterial);
+  for (const WaterWindUpload& up : uploads) {
+    REQUIRE(up.offset + up.bytes <= table_bytes);
+    std::memcpy(reinterpret_cast<unsigned char*>(mesh_table.data()) + up.offset, up.data, up.bytes);
+  }
+  CHECK(std::memcmp(mesh_table.data(), want_table.data(), table_bytes) == 0);
+
   // **What following it costs the frame's thread**, printed and judged by nobody here: a hundred
   // bodies under a wind that moves a step of the word a frame, so each is redrawn every frame with
   // the paws, and without them under the onset not at all.
@@ -805,7 +845,9 @@ TEST_CASE("water gusts: a live wind rewrites the word and never the pattern's ce
 // six roundings of its cycles at the place and at the clock, and its slope moves by at most four
 // times that of a k (the envelope is under 1.65 sqrt(2) and its own slope an eighth of the
 // carrier's). The bits must show: somewhere two materials' normals differ, in the reference, by
-// more than twice the bound, so no one reading could pass for the other.
+// more than twice the bound, so no one reading could pass for the other: the second from the first,
+// the third from the second, the fifth and the sixth each from the third, whose wind and intensity
+// they have and whose cells they do not. The fourth's lobe shows what its bands cannot hold.
 TEST_CASE("water gusts: the resolve reads the ripples' bit and the gust word as the mirror does") {
 #if __has_include(<shaders/gust_probe.spv.h>)
   gfx::Device device;
@@ -938,6 +980,8 @@ TEST_CASE("water gusts: the resolve reads the ripples' bit and the gust word as 
   f64 capillary_shows = 0.0;  // the largest difference over the bound, material 1 from 0
   f64 paws_show = 0.0;        // and material 2 from 1
   f64 lobe_shows = 0.0;       // material 3's slope variance past its bands'
+  // And materials 4 and 5 from 2, over the larger of the two bounds.
+  f64 cells_show[2] = {0.0, 0.0};
   const auto apart = [](const Want& a, const Want& b) {
     f64 most = 0.0;
     for (u32 c = 0; c < 3; ++c)
@@ -950,6 +994,8 @@ TEST_CASE("water gusts: the resolve reads the ripples' bit and the gust word as 
     const Want gusty = want_at(2, i);
     capillary_shows = std::max(capillary_shows, apart(plain, capillary));
     paws_show = std::max(paws_show, apart(capillary, gusty));
+    for (u32 c = 0; c < 2; ++c)
+      cells_show[c] = std::max(cells_show[c], apart(gusty, want_at(4 + c, i)));
     // The fourth's lobe over what its bands alone could give it: all of them, dropped whole.
     const Want thin = want_at(3, i);
     f64 bands = 0.0;
@@ -1009,9 +1055,13 @@ TEST_CASE("water gusts: the resolve reads the ripples' bit and the gust word as 
     CHECK(lobe_off[1] == 0u);
   }
   MESSAGE("over the bound: the ripples' bit " << capillary_shows << ", the paws " << paws_show
+                                              << ", the denormal's cells " << cells_show[0]
+                                              << ", the NaN's " << cells_show[1]
                                               << "; the thin table's lobe " << lobe_shows);
   CHECK(capillary_shows > 2.0);
   CHECK(paws_show > 2.0);
+  CHECK(cells_show[0] > 2.0);
+  CHECK(cells_show[1] > 2.0);
   CHECK(lobe_shows > 2e-5);  // twice the lobe's own bound above
   gfx::destroy_compute_pipeline(device, pipeline);
   gfx::destroy_shader_module(device, module);
