@@ -58,9 +58,11 @@ over water full of bubbles is turquoise: the bubbles under the surface lift the 
 (Clift et al., recalled). Water carried at a speed V out of a plume d deep clears over about
 L = V d / u_r: a step's plume 0.2 m deep at 1 m/s is clear in under a metre, a jump's 0.5 m roller
 at 2 m/s in four. In fresh water the bubbles also merge and burst at the surface within a second
-(Craig et al.: no salt to stop coalescence), so **a stream's white is local**: a short white fall at
-each step, a band behind each stone and jump, streaked downstream and gone within a metre or two,
-with dark clear water between even where the flow is supercritical (need 147; the reels
+(Craig et al., recalled: no salt to stop coalescence; laboratory foam in fresh water took 2.54 s to fade
+by e, against 3.85 s in salt: Monahan and Zietlow 1969, a secondary reading,
+[water-state-grounding](water-state-grounding.md#the-foams-numbers)), so **a stream's white is
+local**: a short white fall at each step, a band behind each stone and jump, streaked downstream and
+gone within a metre or two, with dark clear water between even where the flow is supercritical (need 147; the reels
 `step-pools-locked`, `boulder-step-pools`, `snowmelt-boulder-rapid`). Sea water keeps its foam:
 a whitecap's patch decays over 0.2 to 10 s (Callaghan et al. 2012), and foam left on a beach lasts
 until the film drains from under it.
