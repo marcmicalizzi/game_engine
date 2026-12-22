@@ -585,17 +585,20 @@ TEST_CASE("shell region: a thickness past the radius of curvature is refused at 
 }
 
 // Two squares of side w meeting at a right angle, the fold's normals the mean of the two faces':
-// the one patch here that is neither flat nor smooth. Fails when the inner twins go the wrong way
-// (the ridge and the valley then change places), when a sharp edge is refused for being one, or
-// when a fold with no radius of curvature to speak of is built.
+// the one patch here that is neither flat nor smooth. Fails when the inner twins go the wrong way,
+// when a sharp edge is refused for being one, when a fold with no radius of curvature to speak of
+// is built, or when the thickness at which this numbering's ridge first turns a cell over moves.
 //
 // In a face's own plane the inner node under the fold lies t / sqrt(2) in from the fold on a ridge
 // and t / sqrt(2) beyond it in a valley, and the one under the outer edge lies straight below it.
 // So along the face the inner edge measures w - t / sqrt(2) on a ridge, nothing at t = sqrt(2) w
 // and backwards past it, and w + t / sqrt(2) in a valley, which no thickness turns round. (A side
 // split from the fold's outer node turns a cell over sooner, at t = w; one split from the outer
-// edge's, as the first triangle's is here, at sqrt(2) w.) The first triangle's third cell is then
-// the first to go, with a volume of w t (w - t / sqrt(2)) / 6: at t = 1.5 w, -0.0152 w^3.
+// edge's, as the first triangle's is here, at sqrt(2) w.) With this grid's numbering the third
+// triangle is split from the fold, and its third cell, cell 8, has the volume
+// (t / sqrt(2)) w (w - t) / 6, so it is the first to go as the layer thickens, at t = w. Past
+// sqrt(2) w the first triangle's third cell is the lowest-numbered one turned over, and so the one
+// named, with a volume of w t (w - t / sqrt(2)) / 6: at t = 1.5 w, -0.0152 w^3.
 TEST_CASE("shell region: a right-angled crease builds, and folds as a ridge but not as a valley") {
   constexpr f64 w = 0.02;
   const auto crease = [](f64 up) {  // -1 a ridge, +1 a valley, seen from outside, which is +z
@@ -620,10 +623,29 @@ TEST_CASE("shell region: a right-angled crease builds, and folds as a ridge but 
   REQUIRE(refusal.kind == ShellRefusalKind::InvertedCell);
   CHECK(refusal.value < 0.0);
   CHECK(refusal.element == 2);
-  CHECK(refusal.value == doctest::Approx(w * 1.5 * w * (w - 1.5 * w / std::sqrt(2.0)) / 6.0));
+  // Relative: Approx's default scale of 1 would pass any volume this small, nothing among them.
+  // The builder's own rounding bound for this cell is 3e-5 of the volume.
+  CHECK(
+      refusal.value ==
+      doctest::Approx(w * 1.5 * w * (w - 1.5 * w / std::sqrt(2.0)) / 6.0).epsilon(1e-4).scale(0.0));
   CHECK(refusal.sentence.find("folds the inner face") != std::string::npos);
   CHECK(file.blocks.empty());
   MESSAGE("ridge at 1.5 w: " << refusal.sentence);
+
+  // The threshold of this numbering: just under w it builds, just over w the fold's own split
+  // turns cell 8, of triangle 2, over.
+  (void)build(ridge, options_for(0.99 * w));
+  TissueFile over;
+  ShellRefusal at_w;
+  CHECK_FALSE(build_shell_region(ridge.view(), options_for(1.01 * w), over, &at_w));
+  REQUIRE(at_w.kind == ShellRefusalKind::InvertedCell);
+  CHECK(at_w.element == 8);
+  CHECK(at_w.other == 2);
+  CHECK(at_w.value == doctest::Approx(1.01 * w / std::sqrt(2.0) * w * (w - 1.01 * w) / 6.0)
+                          .epsilon(1e-3)
+                          .scale(0.0));
+  CHECK(at_w.sentence.find("folds the inner face") != std::string::npos);
+  CHECK(over.blocks.empty());
 }
 
 // Fails when a layer too thin for its positions is built, or is refused as a fold: a flat patch has
