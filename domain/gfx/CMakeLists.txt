@@ -31,6 +31,8 @@ engine_shaders(NAME gfx SOURCES shaders/cluster_mesh.slang shaders/cluster_cull.
                              shaders/deform_trail.slang shaders/deform_alloc_trail.slang shaders/clas_records_trail.slang
                              # R321 (measurement only): the records with the field kinds' drawn entries left out.
                              shaders/clas_records_field_out.slang shaders/clas_records_trail_field_out.slang
+                             # R190: the cache's overflow kept by a key of the scene, its two instance lookups; no frame records them yet.
+                             shaders/clas_records_cache_keyed.slang shaders/clas_records_cache_keyed_runs.slang
                              # R226: a traced frame's drawn-only entries by the mesh rasterizer, drawn only under renderer.trace.raster_drawn_only.
                              shaders/cluster_mesh_drawn_only.slang
                              # T165: folded arguments for the dispatches whose counts the GPU writes.
@@ -74,8 +76,8 @@ engine_module(NAME gfx LAYER domain
           src/bindless.cpp src/swapchain.cpp src/capture.cpp src/shader_library.cpp src/pipeline_cache.cpp
           src/pipeline_batch.cpp src/pipeline_queue.cpp src/pipeline_runner.cpp src/pipeline_swap.cpp
           src/gpu_timer.cpp src/acceleration.cpp src/cluster_acceleration.cpp src/opacity_micromap.cpp
-          src/display_probe.cpp src/rt_keep.cpp src/image_chunks.cpp src/light_grid.cpp
-          src/wind_place.cpp)
+          src/display_probe.cpp src/rt_keep.cpp src/rt_cache_keep.cpp
+          src/image_chunks.cpp src/light_grid.cpp src/wind_place.cpp)
 target_link_libraries(engine_gfx PUBLIC engine_shaders_gfx)
 # The display probe (display_probe.h, E39) asks DXGI for the outputs' luminances on Windows.
 if(WIN32)
@@ -138,6 +140,9 @@ engine_module_tests(NAME gfx PARTS 2 CONFIG_INVARIANT
           # The keep rule of a frame past the ray tracing chain's capacity (rt_keep.h, R174); no
           # device.
           tests/rt_keep_tests.cpp
+          # What a frame short of its structure cache and its own set keeps (rt_cache_keep.h, R190);
+          # no device.
+          tests/rt_cache_keep_tests.cpp
           # A lost device's names and its test seam's reading (device_lost.h, T212); no device.
           tests/device_lost_tests.cpp
           # Which lights reach a point (light_grid.h, R87): the grid never leaves out a light that
@@ -179,6 +184,7 @@ if(TARGET engine_gfx_tests)
                                           tests/vertex_path_tests.cpp tests/cone_tests.cpp
                                           tests/rt_tests.cpp tests/rt_cluster_tests.cpp
                                           tests/clas_records_tests.cpp tests/scene_tests.cpp
+                                          tests/rt_cache_keyed_tests.cpp
                                           tests/deform_tests.cpp tests/skin_tests.cpp tests/morph_deform_tests.cpp
                                           tests/flora_deform_tests.cpp tests/deform_alloc_tests.cpp
                                           tests/sampling_tests.cpp tests/stream_tests.cpp
