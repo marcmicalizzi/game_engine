@@ -768,8 +768,10 @@ TEST_CASE("sim: the hooks are told whether what goes is gone or only not simulat
   CHECK(edited);
 
   // Let go by name, and by tile, with a record in each that was deleted before any pass saw it go.
+  // 5 has an edit no pass has read either, which is no reason to call it gone.
   rig.driver.materialize(d, east);
   REQUIRE(rig.driver.live() == 2);
+  REQUIRE(d.apply(doc::cmd_set(id_of(5), "label", JsonValue("repainted")), nullptr, nullptr));
   REQUIRE(d.apply(doc::cmd_delete(id_of(8)), nullptr, nullptr));
   const Id128 both[] = {id_of(5), id_of(8)};
   CHECK(rig.driver.dematerialize(std::span<const Id128>(both, 2)) == 2);
