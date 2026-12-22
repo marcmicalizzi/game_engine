@@ -39,8 +39,9 @@ function(add_test name)
   set_property(GLOBAL PROPERTY "_CHAIN_ORDER:${name}" 1)
 endfunction()
 
-# As CTest's: of the tests named, those already added; the last value given to a property holds. By
-# position (ARGV<n>), because a value may be a list or empty.
+# As CTest's: of the tests named, those already added; locks and labels add to what the test has, and
+# the last value given to any other property holds. By position (ARGV<n>), because a value may be a
+# list or empty.
 function(set_tests_properties)
   set(_names "")
   set(_in_properties 0)
@@ -59,7 +60,9 @@ function(set_tests_properties)
     else()
       foreach(_name IN LISTS _names)
         get_property(_added GLOBAL PROPERTY "_CHAIN_ORDER:${_name}")
-        if(_added)
+        if(_added AND _property MATCHES "^(RESOURCE_LOCK|LABELS)$")
+          set_property(GLOBAL APPEND PROPERTY "_CHAIN_ORDER:${_name}:${_property}" ${_word})
+        elseif(_added)
           set_property(GLOBAL PROPERTY "_CHAIN_ORDER:${_name}:${_property}" "${_word}")
         endif()
       endforeach()
