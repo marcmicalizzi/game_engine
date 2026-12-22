@@ -46,12 +46,14 @@
 #include <domain/geometry/cluster_file.h>
 #include <domain/geometry/cluster_lod.h>
 #include <domain/geometry/flora_species.h>
+#include <domain/gfx/canopy.h>
 #include <domain/gfx/cluster_acceleration.h>
 #include <domain/gfx/cluster_cull.h>
 #include <domain/gfx/flora_motion.h>
 #include <domain/gfx/pipeline.h>
 #include <domain/gfx/sward_card.h>
 #include <domain/gfx/sward_shade.h>
+#include <domain/gfx/visibility_resolve.h>
 #include <domain/scene_gen/scene_gen.h>
 
 #include <span>
@@ -187,9 +189,26 @@ SwardContact sward_contact_tunables() noexcept;
 f32 sward_canopy_lai_tunable() noexcept;
 // The leaf area the law takes: the tunable's, or 0 — **refused** — wherever the drawn blades
 // already cast on the grass (`renderer.sward.caster_m` or `renderer.sward.contact_m` above 0),
-// since the law would take their leaf area a second time and no mesh's drawn share reaches the
-// resolve yet (grass-shadows-g249.md, "Beside the near casters: refused").
+// since the law would take their leaf area a second time (grass-shadows-g249.md, "Beside the near
+// casters: refused"). It is what a mesh that states no leaf area of its own takes.
 f32 sward_canopy_lai() noexcept;
+// **Each mesh's own canopy** (G304; geometry.md, "Leaf area"): per mesh of `sources`, the area the
+// law takes with its drawn blades casting and without (`gfx::canopy_area`), 0 for a mesh whose
+// container states none. Returns the meshes that state one: with 0 the renderer uploads no table.
+struct SourceMesh;
+u32 canopy_area_meshes(std::span<const SourceMesh> sources, Vector<gfx::CanopyArea>& out);
+// Whether the resolve's pipelines carry the law's term (`gfx::k_resolve_diagnose_canopy`): the leaf
+// area above 0 and no contact march. Not refused by `renderer.sward.caster_m`, since the early
+// compile asks before it knows whether a mesh states its canopy; a frame with no such mesh there
+// writes zeros, which the term answers 1 to.
+bool sward_canopy_term() noexcept;
+// A view's canopy words, `gfx::ResolveParams::sward_motion` to `canopy_caster_m`, by the tunables:
+// the motion stream and its records, the meshes' table and its count, and whether this frame's rays
+// meet the blades inside `renderer.sward.caster_m` (`rays`: the ray path, `sward_casters`' chain; a
+// rasterized picture leaves them out of it). The scene's one number stays refused beside the
+// casters, the table does not; the contact march, which has no radius to mirror, refuses both.
+void set_sward_canopy(gfx::ResolveParams& resolve, u64 motion, u32 records, u64 areas, u32 count,
+                      bool rays) noexcept;
 // `renderer.sward.transmission` (G237; renderer.md, "Light through a blade"), **off by default**:
 // read at the load, on, a sward container's two-sided materials that declare no optics take a grass
 // leaf's (`geometry::flora_blade_transmission`), so a blade lit from behind glows as a leaf does;

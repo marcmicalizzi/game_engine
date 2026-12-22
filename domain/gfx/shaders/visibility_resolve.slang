@@ -78,7 +78,7 @@
 // the visibility buffer. A **Panini** view goes one step further: its region holds a wider
 // rectilinear picture, and `panini_x`/`source_x`/`panini_d` map each output pixel back into it.
 //
-// Read through a device address; mirrors gfx::ResolveParams (736 bytes).
+// Read through a device address; mirrors gfx::ResolveParams (752 bytes).
 struct ResolveParams {
   float4 sky;     // rgb, shown for empty pixels and the hemisphere ambient's upper half
   float4 sun;     // xyz normalized direction towards the light, w intensity
@@ -259,6 +259,11 @@ struct ResolveParams {
   uint glossy_pad0;
   uint glossy_pad1;
   uint glossy_pad2;
+  // Each mesh's own canopy (gfx::ResolveParams::canopy_areas; G304), gfx::CanopyArea as a float2:
+  // x the whole canopy, y what the mesh leaves undrawn; 0 is no table. The radius: the sun rays'.
+  uint64_t canopy_areas;
+  uint canopy_area_count;
+  float canopy_caster_m;
 #ifdef RESOLVE_WATER
   // Thin live water on the ground (gfx::ResolveParams::water_live; R273): this frame's copy of the
   // live bodies' grids (water.slang, `WaterLiveRecord`) and their count. Only the water modules
@@ -1067,28 +1072,94 @@ float sward_contact(ResolveParams* params, InstanceDesc instance, uint material_
   return 1.0;
 }
 
+// **Whether the maps answer for the drawn blades here** (G304): the cascade `cascade_visibility`
+// samples for this surface is one of the `nearest` an instance's caster policy casts into (0: every
+// cascade). Its containment test, line for line — the lift, the depth range, the footprint's base —
+// and no gather: the two are kept in step, or the law and the maps disagree in a band one footprint
+// wide at the cascade's edge. No cascade holds the surface: nothing is drawn there, none.
+bool canopy_blades_mapped(ShadowMapParams* maps, uint nearest, float3 position, float3 geometric) {
+  const float res = float(maps->resolution);
+  const float lift =
+      maps->normal_offset * saturate(1.0 - dot(geometric, maps->light_dir.xyz));
+  const uint cascades = nearest == 0u ? maps->cascade_count : min(nearest, maps->cascade_count);
+  for (uint c = 0; c < cascades; ++c) {
+    const ShadowCascade cascade = maps->cascades[c];
+    const float3 lifted = position + geometric * (lift * cascade.texel_world);
+    const float4 clip = mul(cascade.view_proj, float4(lifted, 1.0));
+    if (clip.z < 0.0 || clip.z > 1.0) continue;
+    const float2 t = float2((clip.x * 0.5 + 0.5) * res, (0.5 - clip.y * 0.5) * res) - 0.5;
+    const float2 base = floor(t);
+    if (base.x < 1.0 || base.y < 1.0 || base.x > res - 3.0 || base.y > res - 3.0) continue;
+    return true;
+  }
+  return false;
+}
+// The share of this pixel's sun query in which its instance's drawn blades cast, 0 to 1: the split
+// `shadow_visibility_given` makes, over where each implementation has the blades. The rays meet
+// them inside `canopy_caster_m` of the instance's origin (`near_field_caster`, the top level's own
+// test); the maps hold them in the cascades their policy names. `geometric`: the shadow query's.
+float canopy_drawn_cast(ResolveParams* params, InstanceDesc instance, float3 position,
+                        float3 geometric) {
+  if ((params->shadow_flags & k_shadow_sun) == 0u) return 0.0;
+  float maps_share = 0.0;
+  if ((params->shadow_flags & k_shadow_cascades) != 0u) {
+    maps_share = (params->shadow_flags & k_shadow_hybrid) != 0u ? hybrid_weight(params, position)
+                                                                : 1.0;
+  }
+  float cast = 0.0;
+  if (maps_share < 1.0 && near_field_caster(instance, params->canopy_caster_m,
+                                            instance_from_eye(instance, params->eye))) {
+    cast = 1.0 - maps_share;
+  }
+  if (maps_share > 0.0 && params->shadow_maps != 0) {
+    ShadowMapParams* maps = (ShadowMapParams*)params->shadow_maps;
+    // The instance flags hold n + 1 for the n nearest, 0 for every cascade; n = 0 casts into none.
+    const uint policy = (instance.flags & k_instance_cascade_mask) >> k_instance_cascade_shift;
+    if (maps->light == 0u && policy != 1u &&
+        canopy_blades_mapped(maps, policy == 0u ? 0u : policy - 1u, position, geometric)) {
+      cast += maps_share;
+    }
+  }
+  return cast;
+}
+// The leaf area over Campbell's denominator this pixel's law takes (gfx::canopy_leaf_area,
+// operation for operation): a mesh that states its canopy takes its own, less the blades it draws
+// in the share of the sun query where they cast; one that states none, the scene's.
+float canopy_leaf_area(ResolveParams* params, InstanceDesc instance, float3 position,
+                       float3 geometric) {
+  if (params->canopy_areas == 0 || instance.mesh >= params->canopy_area_count) {
+    return params->canopy_lai_over_d;
+  }
+  const float2 area = ((float2*)params->canopy_areas)[instance.mesh];
+  if (!(area.x > 0.0)) return params->canopy_lai_over_d;
+  return area.x + (area.y - area.x) * canopy_drawn_cast(params, instance, position, geometric);
+}
 // **The canopy's own attenuation** (G250, G249 candidate a; gfx::ResolveParams::sward_motion and
 // canopy_*; canopy.slang; docs/experiments/grass-shadows-g249.md, "12. The canopy's own attenuation
 // (G250)"). A drawn sward carries 0.07 to 3.53 of its canopy's 1.5 to 4.0 leaf area (the kinds:
 // grass-kinds.md, section 6), so the sun reaches most of their bases as it reaches no real
-// sward's; beside the near casters the switch is refused (`sward_canopy_lai`). A field-kind pixel
+// sward's; beside the near casters the scene's one number is refused (`sward_canopy_lai`), and only
+// a mesh that states its own drawn and whole leaf area takes the law (G304). A field-kind pixel
 // (the caster policy's `{false, 1, true}`) whose mesh carries a motion contract takes the sun times
-// the gap law for the leaf area above it:
-// the canopy's, `canopy_lai_over_d`, times its patch's density share where the point stands
-// (`handoff_density_at`, G272 and G278), times the share of it above the point, `1 - h`, h the
-// point's arc fraction along its blade (the motion record's high half, 0 at the root and 1 at the
-// tip: leaf area spread evenly over the height, the page's stand-in), at the sun's elevation over
-// the patch's own plane (its mesh's +y through the instance). A mesh whose three corners carry no
-// record (a rigid field species: litter) asks nothing, nor does a pixel with the switch at 0: both
-// return exactly 1, so the sun they multiply keeps its bytes. It reads the frame's posed triangle
-// only for the point's place in the patch; the share above is the rest record's, which travels
-// with the blade as it bends.
-float sward_canopy(ResolveParams* params, InstanceDesc instance, TriangleFetch tri, float3 b) {
+// the gap law for the leaf area above it: the canopy's, `canopy_leaf_area`'s, times its patch's
+// density share where the point stands (`handoff_density_at`, G272 and G278), times the share of it
+// above the point, `1 - h`, h the point's arc fraction along its blade (the motion record's high
+// half, 0 at the root and 1 at the tip: leaf area spread evenly over the height, the page's
+// stand-in), at the sun's elevation over the patch's own plane (its mesh's +y through the
+// instance). A mesh whose three corners carry no record (a rigid field species: litter) asks
+// nothing, nor does a pixel with the switch at 0: both return exactly 1, so the sun they multiply
+// keeps its bytes. It reads the frame's posed triangle only for the point's place in the patch; the
+// share above is the rest record's, which travels with the blade as it bends. `position` and
+// `geometric` are the shadow query's, for where the drawn blades cast.
+float sward_canopy(ResolveParams* params, InstanceDesc instance, TriangleFetch tri, float3 b,
+                   float3 position, float3 geometric) {
   // gfx::k_resolve_diagnose_canopy: a pipeline made with the leaf area at 0 folds all of this out.
   if ((k_resolve_diagnose & k_diagnose_canopy) == 0u) return 1.0;
-  if (!(params->canopy_lai_over_d > 0.0) || params->sward_motion == 0) return 1.0;
+  if (params->sward_motion == 0) return 1.0;
   const uint field = k_instance_untraced | k_instance_shadow_rest;
   if ((instance.flags & field) != field) return 1.0;
+  const float lai_over_d = canopy_leaf_area(params, instance, position, geometric);
+  if (!(lai_over_d > 0.0)) return 1.0;
   // A vertex past the stream's records (one the load did not upload) reads as no contract.
   const uint last = max(tri.local[0], max(tri.local[1], tri.local[2]));
   if (last >= params->sward_motion_vertices) return 1.0;
@@ -1103,8 +1174,8 @@ float sward_canopy(ResolveParams* params, InstanceDesc instance, TriangleFetch t
   const float share = handoff_density_at(instance, in_mesh.xz);
   const float3 up =
       normalize(float3(instance.rows[0].y, instance.rows[1].y, instance.rows[2].y));
-  return canopy_gap(params->canopy_lai_over_d * share, k_canopy_chi,
-                    dot(up, params->sun.xyz), saturate(1.0 - height));
+  return canopy_gap(lai_over_d * share, k_canopy_chi, dot(up, params->sun.xyz),
+                    saturate(1.0 - height));
 }
 
 // **The sward vertex's own shade** (G245; sward_shade.slang; docs/experiments/grass-kinds.md, "The
@@ -2702,8 +2773,10 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
                         foliage || card_law ? ray_side(s.geometric, params->sun.xyz) : s.geometric,
                         ray_bias, params->sun.xyz, 1e30, shadow_from_pass, shadow_pass_blocked) *
                     sward_contact(params, instance, material.flags, s.position, s.geometric,
-                                  pixel) *                  // G249
-                    sward_canopy(params, instance, tri, at.b);  // G250
+                                  pixel) *  // G249
+                    sward_canopy(params, instance, tri, at.b, s.position,  // G250, G304
+                                 foliage || card_law ? ray_side(s.geometric, params->sun.xyz)
+                                                     : s.geometric);
     return float4(v, v, v, 1.0);
   }
 
@@ -2790,7 +2863,10 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
                                                     sun_pass_said) *
                                 sward_contact(params, instance, material.flags, s.position,
                                               s.geometric, pixel) *
-                                sward_canopy(params, instance, tri, at.b);  // G250
+                                sward_canopy(params, instance, tri, at.b, s.position,  // G250, G304
+                                             foliage || card_law
+                                                 ? ray_side(s.geometric, params->sun.xyz)
+                                                 : s.geometric);
       g_count_sun = false;
 #ifdef RESOLVE_RAY_SHADOWS
       g_sun_block = k_half_none;  // the lights' queries trace their own rays

@@ -1736,3 +1736,69 @@ TEST_CASE("renderer: the caster rungs' table and the cull block's words") {
   CHECK(after.caster_rungs == 0u);
   CHECK(after.caster_rung_count == 0u);
 }
+
+// G304 (grass-shadows-g249.md, "What the mend took"): the table is each mesh's stated leaf area and
+// zeros where it states none, and a view's canopy words are zeros with the leaf area 0, G250's own
+// with no table, and with one the law's even beside the near casters, whose radius is named only
+// where the frame's rays meet them. The contact march refuses both. No device.
+TEST_CASE("renderer: the meshes' canopies and the resolve block's canopy words") {
+  Vector<SourceMesh> sources;
+  sources.resize(3);
+  sources[1].leaf_area = geometry::make_leaf_area(3.53, 4.0);
+  Vector<gfx::CanopyArea> areas;
+  CHECK(canopy_area_meshes(std::span<const SourceMesh>(sources.data(), sources.size()), areas) ==
+        1u);
+  REQUIRE(areas.size() == 3u);
+  CHECK(areas[0].whole == 0.0f);
+  CHECK(areas[2].whole == 0.0f);
+  const gfx::CanopyArea want = gfx::canopy_area(3.53, 4.0);
+  CHECK(areas[1].whole == want.whole);
+  CHECK(areas[1].undrawn == want.undrawn);
+
+  struct Scoped {
+    tunables::Tunable* tunable;
+    std::string previous;
+    explicit Scoped(const char* name) : tunable(tunables::find(name)) {
+      REQUIRE(tunable != nullptr);
+      tunable->append_value(previous);
+    }
+    ~Scoped() { (void)tunable->set_from_text(previous); }
+    void set(const char* value) { REQUIRE(tunable->set_from_text(value)); }
+  };
+  Scoped lai("renderer.sward.canopy_lai");
+  Scoped caster("renderer.sward.caster_m");
+  Scoped contact("renderer.sward.contact_m");
+  contact.set("0");
+  const auto words = [](u64 table, bool rays) {
+    gfx::ResolveParams p{};
+    set_sward_canopy(p, 0x1000u, 12u, table, table != 0 ? 3u : 0u, rays);
+    return p;
+  };
+  const auto zero = [](const gfx::ResolveParams& p) {
+    return p.sward_motion == 0 && p.canopy_lai_over_d == 0.0f && p.sward_motion_vertices == 0u &&
+           p.canopy_areas == 0 && p.canopy_area_count == 0u && p.canopy_caster_m == 0.0f;
+  };
+  lai.set("0");
+  caster.set("30");
+  CHECK_FALSE(sward_canopy_term());
+  CHECK(zero(words(0x2000u, true)));  // off: the table and the casters notwithstanding
+  lai.set("2");
+  CHECK(sward_canopy_term());
+  CHECK(zero(words(0u, true)));  // beside the casters with no mesh's word: refused, as G250
+  const gfx::ResolveParams beside = words(0x2000u, true);
+  CHECK(beside.sward_motion == 0x1000u);
+  CHECK(beside.sward_motion_vertices == 12u);
+  CHECK(beside.canopy_lai_over_d == 0.0f);  // the scene's number stays refused
+  CHECK(beside.canopy_areas == 0x2000u);
+  CHECK(beside.canopy_area_count == 3u);
+  CHECK(beside.canopy_caster_m == 30.0f);
+  CHECK(words(0x2000u, false).canopy_caster_m == 0.0f);  // no ray meets a blade: the whole canopy
+  caster.set("0");
+  const gfx::ResolveParams alone = words(0u, true);
+  CHECK(alone.canopy_lai_over_d > 0.0f);
+  CHECK(alone.canopy_areas == 0);
+  CHECK(alone.canopy_area_count == 0u);
+  contact.set("2");
+  CHECK_FALSE(sward_canopy_term());
+  CHECK(zero(words(0x2000u, true)));
+}

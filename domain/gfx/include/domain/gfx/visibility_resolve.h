@@ -1537,7 +1537,7 @@ inline constexpr u32 k_resolve_stops = 8;
 // pixel — straight into the target's codes, for a capture to count. A measurement, never a picture.
 inline constexpr u32 k_resolve_count_rays = 0x100u;
 
-// Mirrors ResolveParams in visibility_resolve.slang. 736 bytes.
+// Mirrors ResolveParams in visibility_resolve.slang. 752 bytes.
 struct ResolveParams {
   Vec4 sky{};  // rgb shown for empty pixels, and the hemisphere ambient's upper half
   Vec4 sun{};  // xyz normalized direction towards the light, w intensity
@@ -1896,12 +1896,23 @@ struct ResolveParams {
   u32 glossy_pad0 = 0;
   u32 glossy_pad1 = 0;
   u32 glossy_pad2 = 0;
+  // **Each mesh's own canopy, less the blades it draws where they cast** (G304; canopy.h,
+  // `CanopyArea`; docs/experiments/grass-shadows-g249.md, "What the mend took"): `canopy_areas`, a
+  // `CanopyArea` a mesh, 0 for none; `canopy_area_count`, the meshes it covers, past which a mesh
+  // states none; `canopy_caster_m`, the radius inside which this frame's sun rays meet the drawn
+  // blades (`TlasReferenceParams::field_caster_m`), 0 where no ray does (a rasterized picture's
+  // chain leaves them out). All zero, the default, is G250's law as it was. A new 16-byte row at
+  // 704, after R456's and before R273's for the reason G250's is: the block grew from 736 to 752
+  // bytes.
+  u64 canopy_areas = 0;
+  u32 canopy_area_count = 0;
+  f32 canopy_caster_m = 0.0f;
   // **Thin live water on the ground** (R273; water-shading.md, "Thin live water on the ground"):
   // this frame's copy of the scene's live bodies' `WaterLiveGrid` records (water_live_grid.h, its
   // last words the body's instance, its water material and the scene's terrain mesh) and their
   // count; 0 and 0 for none. Read only by the resolve's water modules under the diagnose word's
   // `k_resolve_diagnose_water_live`, and by the classify pass. A new 16-byte row: the block grew
-  // from 656 to 672 bytes, and the row sits at 704 since G250's, G245's and R456's.
+  // from 656 to 672 bytes, and the row sits at 720 since G250's, G245's, R456's and G304's.
   // `water_live_flags` (the row's last word, its pad until 2026-12-16): `k_water_live_relief` where
   // the scene's terrain layers carry a relief (R273, behind `renderer.water.live_relief_mm`, off),
   // so a ground pixel's film takes its knee there; 0 reads no layer.
@@ -1929,7 +1940,7 @@ struct ResolveParams {
   // and no live grid included, where nothing else names the terrain's mesh. Read only by the traced
   // water modules where `k_spec_water_refract_objects` is set, and by every water module where
   // `k_spec_water_underwater` is, to light the bed as a bed (water_eye.slang). The row's last word,
-  // its pad until 2026-12-20; the block stays 704 bytes.
+  // its pad until 2026-12-20; the block stayed the 704 bytes it was then.
   u32 water_ground_mesh = 0;
 };
 // `ResolveParams::water_ground_mesh` for a scene whose terrain mesh is `terrain_mesh`
@@ -1965,7 +1976,7 @@ inline f32 water_clock(f64 time_s) noexcept {
   const f64 t = std::fmod(time_s, k_water_period_s);
   return static_cast<f32>(t < 0.0 ? t + k_water_period_s : t);
 }
-static_assert(sizeof(ResolveParams) == 736);
+static_assert(sizeof(ResolveParams) == 752);
 static_assert(sizeof(ResolveParams) % 16 == 0, "the block is read as float4 rows on the GPU");
 // R347's run-time word in `ResolveParams::light_cap_rays`' upper half (renderer.md, "What a traced
 // hit is lit by"): bits 16 to 23 the first light of the array a hit reads (behind the stand-in's

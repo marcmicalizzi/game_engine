@@ -119,6 +119,9 @@ struct Options {
   // The leaf's base colour, and the cube the near form of a hand-off whose band is [3, 20) m.
   Vec4 leaf_color{0.2f, 0.4f, 0.1f, 1.0f};
   bool near_role = false;
+  // G304: the leaf area the cube's mesh states, drawn and whole; a whole of 0 states none.
+  geometry::ClusterFileLeafArea leaf_area{};
+  u32 cascades = k_default_shadow_cascades;  // RenderSettings::shadow_cascades, under the maps
 };
 
 // An age byte linear in the vertex's place in the cube's own frame (0.5 either way of its axis, 0.5
@@ -194,6 +197,7 @@ Picture draw(const gfx::Device& device, const Options& options) {
                               gfx::pack_handoff_band(3.0f, 20.0f), 0u);
   }
   data.sources[k_cube].species = "sward";  // the field species' policy: never met by a light's ray
+  data.sources[k_cube].leaf_area = options.leaf_area;
   if (options.ground_field) data.sources[k_ground].species = "sward";
   if (options.canopy_fraction >= 0.0f) {
     // One blade's contract over the whole cube: a parentless part rooted at the mesh's origin, and
@@ -228,6 +232,7 @@ Picture draw(const gfx::Device& device, const Options& options) {
   settings.raster = options.raster;
   settings.shadows = options.shadows;
   settings.lights = options.lights;  // the sun alone unless a case asks
+  settings.shadow_cascades = options.cascades;
   if (options.deform) {
     settings.deform = true;
     settings.deform_kind = gfx::k_deform_wave;
@@ -1318,5 +1323,103 @@ TEST_CASE("renderer: renderer.sward.canopy_lai is refused beside the near caster
             << ": lit cube pixels " << asked << ", changed by the leaf area " << changed);
     CHECK(asked > 200);
     CHECK(changed == 0);
+  }
+}
+
+namespace {
+
+// How `on`'s lit cube pixels read against two gap laws: a lit pixel is one `off`, the same run with
+// the leaf area 0, draws at 255 (facing the sun, no shadow on it), so its code is 255 T alone.
+struct LawCount {
+  u32 lit = 0;
+  u32 whole = 0;    // within 2 codes of the whole canopy's law
+  u32 undrawn = 0;  // within 2 codes of the undrawn leaf area's
+};
+LawCount law_count(const Picture& off, const Picture& on, double whole, double undrawn) {
+  LawCount n;
+  const auto near = [](u8 code, double t) {
+    return std::abs(static_cast<double>(code) - 255.0 * t) <= 2.0 ? 1u : 0u;
+  };
+  for (u32 px = 0; px < k_width * k_height; ++px) {
+    if (instance_at(off, px) != k_cube || off.frame.color[u64{px} * 4] != 255) continue;
+    n.lit += 1;
+    n.whole += near(on.frame.color[u64{px} * 4], whole);
+    n.undrawn += near(on.frame.color[u64{px} * 4], undrawn);
+  }
+  return n;
+}
+
+}  // namespace
+
+TEST_CASE("renderer: a mesh that states its leaf area takes the canopy's law beside its casters") {
+  // G304 (docs/experiments/grass-shadows-g249.md, "What the mend took"): the cube states G237's
+  // tall fescue's leaf area, 3.53 drawn of 4.0, and stands at the root, the sun at 53 degrees.
+  // Where its own clusters cast on the grass the law takes the undrawn 0.47 alone, T = 0.780, and
+  // elsewhere the whole canopy's 0.121: codes 199 and 31, the bound 2 codes for the reason the
+  // law's case above gives. `renderer.sward.canopy_lai` is 2 throughout and only the switch: were
+  // its value taken, the root would read 89. Without the row the runs beside the casters read 255
+  // (refused), and with the casters not told apart, 31. A convex cube's lit faces meet no caster,
+  // so a pixel's code is the law's alone; the blades' own mean shadow is canopy_tests.cpp's.
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  const double beta = std::asin(0.8 / std::sqrt(0.4 * 0.4 + 0.8 * 0.8 + 0.45 * 0.45));
+  const double above = 1.0 - 1.0 / 65535.0;
+  const double whole = gfx::canopy_reference::gap(4.0, 1.0, 0.5, beta, above);
+  const double undrawn = gfx::canopy_reference::gap(4.0 - 3.53, 1.0, 0.5, beta, above);
+  const auto pair = [&](Options options, const char* name) {
+    options.canopy_fraction = 0.0f;
+    options.leaf_area = geometry::make_leaf_area(3.53, 4.0);
+    options.canopy_lai = 0.0f;
+    const Picture off = draw(gpu.device, options);
+    if (!off.available) {
+      MESSAGE(std::string(name) << " unavailable here: " << off.why);
+      return LawCount{};
+    }
+    options.canopy_lai = 2.0f;
+    const Picture on = draw(gpu.device, options);
+    CHECK(id_differences_of(on, off) == 0);
+    const LawCount n = law_count(off, on, whole, undrawn);
+    MESSAGE(std::string(name) << ": lit " << n.lit << ", the whole canopy's law " << n.whole
+                              << ", the undrawn's " << n.undrawn);
+    CHECK(n.lit > 200);
+    return n;
+  };
+  SUBCASE("no shadow asked: the whole canopy") {
+    Options options{};
+    options.shadows = ShadowMode::Off;
+    const LawCount n = pair(options, "shadows off");
+    CHECK(n.whole == n.lit);
+  }
+  SUBCASE("a rasterized picture's rays meet no blade, whatever the radius: the whole canopy") {
+    Options options{};
+    options.caster_m = 100.0f;
+    const LawCount n = pair(options, "raster, 100 m");
+    CHECK(n.whole == n.lit);
+  }
+  SUBCASE("the ray path: the undrawn inside the radius, the whole outside it") {
+    Options options{RasterMode::RayTrace, true, false, false};
+    const LawCount none = pair(options, "rays, radius 0");
+    CHECK(none.whole == none.lit);
+    options.caster_m = 100.0f;  // the cube's origin is about 6.8 m from the eye
+    const LawCount inside = pair(options, "rays, 100 m");
+    CHECK(inside.undrawn == inside.lit);
+    options.caster_m = 1.0f;
+    const LawCount outside = pair(options, "rays, 1 m");
+    CHECK(outside.whole == outside.lit);
+  }
+  SUBCASE("the maps: the undrawn in the nearest cascade, one law or the other in every pixel") {
+    // The field kind casts into the nearest cascade alone, so with one cascade every pixel's lookup
+    // is in it; with four each pixel is in it or past it, and takes one of the two laws whole.
+    Options options{};
+    options.shadows = ShadowMode::Cascaded;
+    options.cascades = 1;
+    const LawCount one = pair(options, "one cascade");
+    CHECK(one.undrawn == one.lit);
+    options.cascades = 4;
+    const LawCount four = pair(options, "four cascades");
+    CHECK(four.undrawn + four.whole == four.lit);
   }
 }

@@ -3,6 +3,7 @@
 // shader contract as well as the footprint budget. Changing one means changing its mirror in
 // every shader that reads it.
 #include <core/base/size_table.h>
+#include <domain/gfx/canopy.h>
 #include <domain/gfx/cluster_acceleration.h>
 #include <domain/gfx/cluster_cull.h>
 #include <domain/gfx/commands.h>
@@ -359,10 +360,15 @@ ENGINE_EXPECT_SIZE(48, 8, gfx::HizParams);
 // R455's `sun_disc_word` — a row that every module declares, at 672 before the water modules' rows.
 // 736, not 720: where a view's glossy block is (R456) — its offset from the lights and three pad
 // words — a row of its own that every module declares, laid at 688 before the water modules' rows.
-ENGINE_EXPECT_SIZE(736, 8, gfx::ResolveParams);
+// 752, not 736: each mesh's own canopy (G304) — the table's address, the meshes it covers and the
+// near casters' radius — a row of its own at 704, before the water modules' two as G250's is.
+ENGINE_EXPECT_SIZE(752, 8, gfx::ResolveParams);
 // One per view of a frame that draws glossy reflections (R456; glossy_reflect.slang mirrors it):
 // this frame's motion and last frame's visibility, the phase, the form and the pairs' bound.
 ENGINE_EXPECT_SIZE(32, 8, gfx::GlossyFrame);
+// G304: a mesh's canopy, whole and undrawn, each over Campbell's denominator: two floats read as a
+// float2 by the resolve's `canopy_leaf_area`.
+ENGINE_EXPECT_SIZE(8, 4, gfx::CanopyArea);
 // One per mesh of a scene with crowns, mirrored on the GPU (gi_cache.slang, `CrownPrior`): where
 // the mesh's grid of its own shade is, in mesh space and in the table's bytes (crown_prior.h).
 ENGINE_EXPECT_SIZE(32, 4, gfx::CrownPriorDesc);

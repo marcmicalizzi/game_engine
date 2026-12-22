@@ -1998,6 +1998,9 @@ class SceneRenderer {
   // empty where no mesh has one. A camera run with G269's coarser cut reads it.
   gfx::BufferResource caster_rungs_;
   u32 caster_rung_count_ = 0;
+  // Each mesh's own canopy (G304; flora_motion.h, `canopy_area_meshes`), a `gfx::CanopyArea` each;
+  // empty where no mesh states one, or with `renderer.sward.canopy_lai` 0 at the renderer's making.
+  gfx::BufferResource canopy_areas_;
   // The cache's own frame count: its stamps' clock and the sample pass's rotation, counted by the
   // frames that record its passes rather than taken from `FrameDesc::frame_index`, which a caller
   // that captures one pose again and again leaves at zero.

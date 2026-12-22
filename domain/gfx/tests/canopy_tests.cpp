@@ -5,6 +5,7 @@
 #include "canopy_reference.h"
 
 #include <domain/gfx/canopy.h>
+#include <domain/gfx/cluster_cull.h>
 
 #include <doctest/doctest.h>
 
@@ -98,4 +99,59 @@ TEST_CASE("gfx: canopy_gap keeps a tip's sun, and a sun in the plane reaches no 
   const bool lower_darker = low_sun < shallow;
   CHECK(deeper_darker);
   CHECK(lower_darker);
+}
+
+TEST_CASE("gfx: a mesh's own canopy less its drawn blades is the whole law beside their shadows") {
+  // G304 (the page, "What the mend took"). Where the drawn blades cast, their own shadows leave a
+  // base exp(-k drawn) of the sun on average and the law takes the rest, so the product is the
+  // whole canopy's law: for the measured kinds (grass-kinds.md, section 6: drawn against canopy) at
+  // the page's 53 degrees and two others. The bound is the f32 case's above, and one rounding more
+  // in `canopy_leaf_area`'s subtraction: at 20 degrees its 3e-7 of the area is 1e-6 of T, inside.
+  struct Kind {
+    double drawn;
+    double canopy;
+  };
+  const f64 d = gfx::canopy_denominator(static_cast<f64>(gfx::k_canopy_chi));
+  const f32 scene = static_cast<f32>(2.5 / d);
+  for (const Kind kind : {Kind{3.53, 4.0}, Kind{2.40, 4.0}, Kind{0.19, 4.0}, Kind{0.24, 2.0}}) {
+    const gfx::CanopyArea area = gfx::canopy_area(kind.drawn, kind.canopy);
+    for (const double deg : {20.0, 53.0, 90.0}) {
+      INFO("drawn " << kind.drawn << " of " << kind.canopy << ", elevation " << deg);
+      const f32 sin_beta = static_cast<f32>(std::sin(deg * k_deg));
+      const auto law = [&](f32 cast) {
+        return static_cast<double>(gfx::canopy_gap(gfx::canopy_leaf_area(area, scene, cast),
+                                                   gfx::k_canopy_chi, sin_beta, 1.0f));
+      };
+      const double whole = ref::gap(kind.canopy, 1.0, 0.5, deg * k_deg, 1.0);
+      const double undrawn = ref::gap(kind.canopy - kind.drawn, 1.0, 0.5, deg * k_deg, 1.0);
+      const double blades = ref::gap(kind.drawn, 1.0, 0.5, deg * k_deg, 1.0);
+      CHECK(std::abs(law(0.0f) - whole) <= 3e-5 * whole + 1e-7);
+      CHECK(std::abs(law(1.0f) - undrawn) <= 3e-5 * undrawn + 1e-7);
+      CHECK(std::abs(blades * law(1.0f) - whole) <= 3e-5 * whole + 1e-7);
+    }
+  }
+  // Drawn past its canopy: nothing undrawn, and the base keeps the sun its own blades leave it.
+  const gfx::CanopyArea over = gfx::canopy_area(4.5, 4.0);
+  CHECK(over.undrawn == 0.0f);
+  CHECK(gfx::canopy_leaf_area(over, scene, 1.0f) == 0.0f);
+  // A mesh that states no canopy takes the scene's number, whatever casts.
+  const gfx::CanopyArea none = gfx::canopy_area(1.0, 0.0);
+  CHECK(none.whole == 0.0f);
+  CHECK(none.undrawn == 0.0f);
+  CHECK(gfx::canopy_leaf_area(none, scene, 0.0f) == scene);
+  CHECK(gfx::canopy_leaf_area(none, scene, 1.0f) == scene);
+}
+
+TEST_CASE("gfx: the near casters' test takes a field kind inside the radius and nothing else") {
+  // One function for the top level's mask, the coarser caster cut and the canopy's law (G304;
+  // scene.slang, `near_field_caster`, whose mirror this is). Strictly inside, by the origin.
+  constexpr u32 field = gfx::k_instance_untraced | gfx::k_instance_shadow_rest;
+  const Vec3 at{3.0f, 0.0f, 4.0f};  // 5 m, exactly in f32
+  CHECK(gfx::near_field_caster(field, 5.5f, at));
+  CHECK_FALSE(gfx::near_field_caster(field, 5.0f, at));
+  CHECK_FALSE(gfx::near_field_caster(field, 4.5f, at));
+  CHECK_FALSE(gfx::near_field_caster(field, 0.0f, Vec3{}));  // off: not even at the eye
+  CHECK_FALSE(gfx::near_field_caster(gfx::k_instance_untraced, 5.5f, at));  // a water surface
+  CHECK_FALSE(gfx::near_field_caster(gfx::k_instance_shadow_rest, 5.5f, at));
+  CHECK_FALSE(gfx::near_field_caster(0u, 5.5f, at));
 }

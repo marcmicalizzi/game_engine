@@ -752,6 +752,9 @@ class GpuScene {
   // G274: each mesh's caster rung error (`caster_rung_meshes`) and how many meshes have one.
   std::span<const f32> caster_rungs() const noexcept { return caster_rungs_; }
   u32 caster_rung_count() const noexcept { return caster_rung_count_; }
+  // G304: each mesh's own canopy (`canopy_area_meshes`) and how many meshes state one.
+  std::span<const gfx::CanopyArea> canopy_areas() const noexcept { return canopy_areas_; }
+  u32 canopy_area_count() const noexcept { return canopy_area_count_; }
   PlaceBytes place_bytes() const noexcept;  // what the place holds, by kind (place_bytes.h, T138)
   // A mesh of the scene carries coverage errors (geometry.md, "Two errors"): `lod_coverage` holds
   // them and `fade` the cross-fade's tables.
@@ -2501,6 +2504,8 @@ class GpuScene {
   u32 sky_facing_count_ = 0;
   Vector<f32> caster_rungs_;  // G274: `caster_rung_meshes` at `create`
   u32 caster_rung_count_ = 0;
+  Vector<gfx::CanopyArea> canopy_areas_;  // G304: `canopy_area_meshes` at `create`
+  u32 canopy_area_count_ = 0;
   // **The tail's trees** (renderer.md, "Streamed trees sway"). A record is a deform entry and a run
   // of the pose table, made for one mesh and reused by the next tree of that mesh to arrive: its
   // entry never changes once written, so a frame in flight that still draws the tree that left

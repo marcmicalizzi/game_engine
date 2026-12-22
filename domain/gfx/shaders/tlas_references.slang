@@ -79,9 +79,7 @@ uint bounce_bit(uint mask) {
 // takes the caster bit alone, so every light's ray meets that cut instead of the picture's blades,
 // and under the sun's cut the bounce meets neither.
 bool near_field(InstanceDesc instance, float3 from_eye) {
-  const uint field = k_instance_untraced | k_instance_shadow_rest;
-  return g_params.field_caster_m > 0.0 && (instance.flags & field) == field &&
-         dot(from_eye, from_eye) < g_params.field_caster_m * g_params.field_caster_m;
+  return near_field_caster(instance, g_params.field_caster_m, from_eye);  // scene.slang
 }
 bool coarse_casters() { return (g_params.field_caster_flags & k_field_caster_coarse) != 0u; }
 uint record_mask(InstanceDesc instance, float3 from_eye) {

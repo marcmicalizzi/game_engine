@@ -298,10 +298,10 @@ enum class ClusterSection : u32 {
   // **What a stand of leaves draws of its canopy** (G304; geometry.md, "Leaf area"): exactly one
   // `ClusterFileLeafArea`, the leaf area index of the canopy the mesh stands for and of the leaves
   // it draws. A light law that dims a canopy's base by the whole canopy needs both where the drawn
-  // leaves cast shadows of their own, or their area is counted twice. A statement about the mesh and
-  // not about its maker: a scanned or modelled stand may carry it. **Written only when the canopy is
-  // above zero**, so every other container is the bytes it was; a reader without it takes the
-  // scene's one number. Resident.
+  // leaves cast shadows of their own, or their area is counted twice. A statement about the mesh
+  // and not about its maker: a scanned or modelled stand may carry it. **Written only when the
+  // canopy is above zero**, so every other container is the bytes it was; a reader without it takes
+  // the scene's one number. Resident.
   LeafArea = 59,
   // **Which materials ask for masks from the mesh's own shape** (G335; geometry.md, "Shape
   // masks"): one `ClusterFileMaterialShape` per material, parallel to `Materials` — whether it

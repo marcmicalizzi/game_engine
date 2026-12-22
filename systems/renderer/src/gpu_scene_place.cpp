@@ -26,6 +26,9 @@ void GpuScene::measure_host_reads(const SceneData& data, const ResolvedSettings&
   }
   sky_facing_count_ = sky_facing_meshes(data.lod.mesh, data.parts, sky_facing_);
   caster_rung_count_ = caster_rung_meshes(data.lod.lod, data.parts, caster_rungs_);  // G274
+  // G304: each mesh's own canopy, for the resolve's law.
+  canopy_area_count_ = canopy_area_meshes(
+      std::span<const SourceMesh>(data.sources.data(), data.sources.size()), canopy_areas_);
   u32 bins[5] = {};  // up to 32, 48, 64 and 96 triangles, and more
   for (const geometry::ClusterDesc& c : data.lod.mesh.clusters) {
     const u32 t = c.triangle_count;

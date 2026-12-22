@@ -36,4 +36,30 @@ inline f32 canopy_gap(f32 lai_over_d, f32 chi, f32 sin_beta, f32 above) noexcept
   return std::exp(-(tau * std::sqrt(chi * chi * s2 + (1.0f - s2)) / sin_beta));
 }
 
+// **A mesh's own canopy** (G304; the page's "What the mend took"), GPU-mirrored: one a mesh of the
+// scene, `ResolveParams::canopy_areas`, read by visibility_resolve.slang's `canopy_leaf_area` as a
+// float2. Both are Omega L / D(chi), what `canopy_gap` takes: `whole` the canopy the mesh stands
+// for, `undrawn` that less the leaves it draws. A `whole` of 0 is a mesh that states none, whose
+// pixels take the scene's one number. Divided here once, so a pixel unpacks nothing.
+struct CanopyArea {
+  f32 whole = 0.0f;
+  f32 undrawn = 0.0f;
+};
+inline CanopyArea canopy_area(f64 drawn_lai, f64 canopy_lai) noexcept {
+  if (!(canopy_lai > 0.0)) return CanopyArea{};
+  const f64 scale =
+      static_cast<f64>(k_canopy_clumping) / canopy_denominator(static_cast<f64>(k_canopy_chi));
+  // A mesh drawing more than its canopy leaves nothing undrawn, never a negative area: the gap law
+  // would light the base past the sun.
+  const f64 undrawn = canopy_lai > drawn_lai ? canopy_lai - drawn_lai : 0.0;
+  return CanopyArea{static_cast<f32>(canopy_lai * scale), static_cast<f32>(undrawn * scale)};
+}
+// visibility_resolve.slang's `canopy_leaf_area`, operation for operation: the leaf area over the
+// denominator a pixel takes the law with. `scene`: `ResolveParams::canopy_lai_over_d`;
+// `drawn_cast`: the share of the pixel's sun query in which the mesh's drawn blades cast, 0 to 1.
+inline f32 canopy_leaf_area(CanopyArea mesh, f32 scene, f32 drawn_cast) noexcept {
+  if (!(mesh.whole > 0.0f)) return scene;
+  return mesh.whole + (mesh.undrawn - mesh.whole) * drawn_cast;
+}
+
 }  // namespace engine::gfx
