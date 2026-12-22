@@ -47,7 +47,9 @@ TEST_CASE("npc generator: the layer is the same bytes at none, one and four work
   MESSAGE("layer hash " << hash_bytes(serial.data(), serial.size()));
   // 1890793958909862474 until 2026-10-06, when a layer file began to name its record types'
   // versions (`LayerFile` 2, docs/subsystems/doc.md); the same on MSVC and Clang 18.
-  CHECK(hash_bytes(serial.data(), serial.size()) == 10378943820066845251ull);
+  // 10378943820066845251 until 2026-12-21, when `Resident` became version 3 (S53): that number in
+  // the text is all that differs, for the generator writes none of the version's new properties.
+  CHECK(hash_bytes(serial.data(), serial.size()) == 17142362044324638926ull);
   // Another seed is another world.
   p.seed = 10;
   CHECK(layer_text(generate_layer(p)) != serial);
