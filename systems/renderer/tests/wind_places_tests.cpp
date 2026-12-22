@@ -1607,8 +1607,8 @@ namespace {
 // 257 trees over the four tiles' kilometre, their crowns at the slice's 2 m, one naming an instance
 // that is not there (the sampler leaves it out); and the field they stand in, the queued builder's
 // with its cells varied: one tile a permit, so the case says in which frame a tile arrives. No
-// builder of their own is registered: gfx's registry has room for eight, and this executable
-// already names nine.
+// builder of their own is registered: gfx's registry has room for eight and refuses the next one
+// without a word.
 constexpr u32 k_slice_trees = 257;
 SceneData slice_scene() {
   const Vec2 one[1] = {{24.0f, 24.0f}};
@@ -1696,8 +1696,9 @@ f32 largest_read(const TreePlacesFrame& frame, u32 n) {
   return most;
 }
 
-// **The trees' places as every frame took them before W231**, word for word: what the default is
-// held to. Called before `trees_frame`, which clears what `frame` set.
+// **The trees' places as every frame took them before W231**, word for word, the sampling loop too
+// (so a change of the module's own sampler cannot move both sides): what the default is held to.
+// Called before `trees_frame`, which clears what `frame` set.
 struct BeforeSlices {
   Vector<FloraPlace> trees, from, now;
   Vec2 trees_to{0.0f, 0.0f};
@@ -1705,6 +1706,25 @@ struct BeforeSlices {
   bool from_free = true;
   f32 most = 1.0f;
   u64 samples = 0;
+
+  // `sample_tree_places` as it was.
+  f32 sample(const SliceField& f, Vec2 to) {
+    const gfx::WindFieldView view = f.places.view();
+    trees.resize(f.trees.size(), FloraPlace{});
+    f32 largest = 1.0f;
+    for (u32 i = 0; i < f.trees.size(); ++i) {
+      const FloraInstance& fi = f.trees[i];
+      if (fi.instance >= f.instances.size() || fi.mesh >= 1u) continue;
+      const Vec4 b = f.bounds[fi.mesh];
+      const WorldPos crown = wind_place_of(f.instances[fi.instance], Vec3{b.x, b.y, b.z});
+      const gfx::WindResponse r = gfx::wind_response(view, to, crown, crown.y);
+      trees[i] = FloraPlace{static_cast<f32>(r.along), static_cast<f32>(r.across),
+                            static_cast<f32>(r.turbulence)};
+      largest = std::max(largest, std::max(static_cast<f32>(std::hypot(r.along, r.across)),
+                                           static_cast<f32>(r.turbulence)));
+    }
+    return largest;
+  }
 
   TreePlacesFrame frame(const SliceField& f, Vec2 to, f64 time_s) {
     const WindPlaces& places = f.places;
@@ -1724,7 +1744,7 @@ struct BeforeSlices {
         }
         from_free = false;
       }
-      most = f.whole(to, trees);
+      most = sample(f, to);
       samples += n;
       trees_to = to;
       fresh = true;
@@ -1753,7 +1773,8 @@ struct BeforeSlices {
 
 // **With no number set the trees read what they read before W231, to the byte**: tiles arriving
 // before, during and after an ease, turns between them and on two frames running, and a tree gone
-// from the list, each frame's places, weight, padding scale and count against the code as it was.
+// from the list, each frame's places, weight, padding scale and count against the code as it was,
+// and the ease's clock at the frame of the last arrival.
 TEST_CASE("wind places: with no slices asked every tree is sampled in the frame that turns") {
   REQUIRE(k_queued_registered);
   SliceField f;
@@ -1761,8 +1782,12 @@ TEST_CASE("wind places: with no slices asked every tree is sampled in the frame 
   BeforeSlices before;
   Vec2 to = unit_deg(10.0);
   u32 frames = 0;
+  f64 arrived_at = 0.0;
   for (u32 n = 0; n < 200; ++n) {
-    if (n == 2 || n == 20 || n == 31 || n == 120) f.arrive();
+    if (n == 2 || n == 20 || n == 31 || n == 120) {
+      f.arrive();
+      arrived_at = 5.0 + 0.05 * n;
+    }
     if (n == 10 || n == 32 || n == 33 || n == 90) to = unit_deg(10.0 + 3.0 * n);
     if (n == 91) to = unit_deg(280.1);  // under half a degree from the last: nothing sampled
     if (n == 125) f.trees.pop_back();
@@ -1772,6 +1797,7 @@ TEST_CASE("wind places: with no slices asked every tree is sampled in the frame 
     const TreePlacesFrame was = before.frame(f, to, now);
     const TreePlacesFrame is = f.pose(to, now);
     INFO("frame ", n);
+    CHECK(f.places.arrived_s() == arrived_at);
     CHECK(is.weight == was.weight);
     CHECK(same_places(is.places, was.places, f.trees.size()));
     CHECK(f.places.trees_most == before.most);
