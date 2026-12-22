@@ -339,18 +339,13 @@ tunables::Bool cull_retest{
     "With occlusion's two passes, the second tests only the instances (or, with "
     "renderer.cull.nodes, the nodes) the first kept or rejected by the Hi-Z alone (R188 stage 2)"};
 // R435: off until its flight; keyed on the instance's own flag, whatever put it in the scene.
-constexpr const char* k_kept_unlisted_choices[] = {"off", "read", "on"};
-tunables::Enum<KeptUnlisted> cull_kept_unlisted{
-    "renderer.cull.kept_unlisted", KeptUnlisted::Off, k_kept_unlisted_choices,
-    "With traced primary rays, what the cull lists of an instance whose structure is kept between "
-    "frames (renderer.rt.static_forms). off, its clusters like any other's; read, the same lists, "
-    "and no ray reads a fade word of it; on, read's picture with none of it listed. Off wherever "
+tunables::Bool cull_kept_unlisted{
+    "renderer.cull.kept_unlisted", false,
+    "With traced primary rays, the cull lists no cluster of an instance whose structure is kept "
+    "between frames (renderer.rt.static_forms); false lists them like any other's. No effect where "
     "the picture is rasterized (renderer.md, A kept structure's instance leaves the traced lists; "
     "read at load)"};
 }  // namespace
-KeptUnlisted resolve_kept_unlisted(bool ray_path, bool static_forms, KeptUnlisted asked) noexcept {
-  return ray_path && static_forms ? asked : KeptUnlisted::Off;
-}
 bool cull_census_tunable() noexcept { return cull_census.get(); }
 bool cull_retest_tunable() noexcept { return cull_retest.get(); }
 bool pipeline_queue_tunable() noexcept { return pipelines_queue.get(); }
@@ -1688,8 +1683,7 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
   }
   out.static_forms = out.rt_chain && s.cull && s.rt_static_forms && rt_static_forms_tunable() &&
                      !s.rt_templates && !out.stream;
-  out.kept_unlisted =
-      resolve_kept_unlisted(out.ray_path, out.static_forms, cull_kept_unlisted.get());  // R435
+  out.kept_unlisted = out.ray_path && out.static_forms && cull_kept_unlisted.get();  // R435
   // **A morphed mesh is not streamed**, and the reason is said out loud rather than discovered as
   // a wrong picture. A page's payload is the cluster's positions, attributes, triangles and
   // bindings; the morph stream is keyed by cluster too, but its slice directory indexes a

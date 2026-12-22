@@ -628,16 +628,21 @@ TEST_CASE("engine-view: a rigid form's structures built once trace the per-frame
 // Roadmap R435 (renderer.md, "A kept structure's instance leaves the traced lists"): under traced
 // primaries and shadows with the bounce, leaving the instances whose structures are kept out of the
 // cull's lists moves no pixel and no id, while the lists do shrink; and a rasterized picture is
-// given the lists it always had. The comparison is `read` against `on`, which differ by the lists
-// alone. `off` and `read` differ by whether a ray reads the fade word of a cluster the frame did
-// not list, which nothing wrote (R438): there the ids are held and the colour is only reported.
+// given the lists it always had.
 //
-// Two legs. The first is the cull's instance pass alone with the opacity micromaps where the device
-// has them; there a shadow, bounce or reflection ray never hands its loop a triangle a micromap
-// covers, so only the primary rays ask the fade test. The second has the micromaps off, so that
-// every ray loop asks it, and puts the instance pass behind the node pass. The runs are measured
-// ones (`--benchmark`), since only those fill the summary's visible pairs. Wants cluster
+// Two legs. `micromaps` is the cull's instance pass alone with the opacity micromaps where the
+// device has them; there a shadow, bounce or reflection ray never hands its loop a triangle a
+// micromap covers, so only the primary rays ask the fade test. `loops` has the micromaps off, so
+// that every ray loop asks it, and puts the instance pass behind the node pass. The runs are
+// measured ones (`--benchmark`), since only those fill the summary's visible pairs. Wants cluster
 // acceleration structures and ray queries.
+//
+// **The edit that turns `loops` red**: drop `|| (instance.flags & k_instance_static_rt) != 0u` from
+// `ray_fade_keeps` (alpha_mask.slang). With the switch on nothing ever writes a kept form's word,
+// so the rays then read what the table's memory held, zeros or anything but "everything", and the
+// forms' masked cards go from the picture and its shadows. This case cannot choose that memory;
+// `fade word: a kept form left out of the traced lists draws as it does in them`
+// (fade_word_tests.cpp) fills it first and turns red by the same edit on any device.
 TEST_CASE("engine-view: a kept structure's instance out of the traced lists moves no pixel") {
   const test::TempDir tmp("engine_view_kept_unlisted");
   REQUIRE(write_text(tmp.file("oak.flora.json"), k_oak));
@@ -709,37 +714,31 @@ TEST_CASE("engine-view: a kept structure's instance out of the traced lists move
     CAPTURE(name);
     const std::vector<const char*> traced = {"--raster",  "rt",      "--shadows", "rt",
                                              "--tunable", leg.nodes, "--tunable", leg.micromaps};
-    const Shot off = capture("off-" + name, "off", traced);
+    const Shot off = capture("off-" + name, "false", traced);
     if (off.run.exit_code == 3) {
       MESSAGE("engine-view unavailable here: " << off.run.output);
       return;
     }
     REQUIRE_MESSAGE(off.run.exit_code == 0, off.run.output);
     REQUIRE(off.referenced > 0);  // no kept structure: the case would compare two equal runs
-    const Shot read = capture("read-" + name, "read", traced);
-    REQUIRE_MESSAGE(read.run.exit_code == 0, read.run.output);
-    const Shot on = capture("on-" + name, "on", traced);
+    const Shot on = capture("on-" + name, "true", traced);
     REQUIRE_MESSAGE(on.run.exit_code == 0, on.run.output);
-    const u32 lists = differing_pixels(read.png, on.png);
-    const u32 word = differing_pixels(off.png, read.png);
-    MESSAGE(name << ": " << read.listed << " pairs listed, " << on.listed
-                 << " with the kept ones out, " << on.referenced << " kept instances; " << lists
-                 << " pixels differ by the lists, " << word << " by the unwritten fade word");
+    const u32 differing = differing_pixels(off.png, on.png);
+    MESSAGE(name << ": " << off.listed << " pairs listed, " << on.listed
+                 << " with the kept ones out, " << on.referenced << " kept instances; " << differing
+                 << " pixels differ");
     CHECK(on.referenced == off.referenced);
-    CHECK(read.listed == off.listed);
-    CHECK(on.listed < read.listed);
-    CHECK(lists == 0);
-    const bool same_ids = on.ids == read.ids;
+    CHECK(on.listed < off.listed);
+    CHECK(differing == 0);
+    const bool same_ids = on.ids == off.ids;
     CHECK(same_ids);
-    const bool same_ids_as_off = off.ids == read.ids;
-    CHECK(same_ids_as_off);
   }
   // The rasterized picture under traced shadows draws from the lists: asked for, the switch
   // resolves to off, so the counts, the ids and the colour are the ones without it.
   const std::vector<const char*> rastered = {"--raster", "hw", "--shadows", "rt"};
-  const Shot plain = capture("hw-off", "off", rastered);
+  const Shot plain = capture("hw-off", "false", rastered);
   REQUIRE_MESSAGE(plain.run.exit_code == 0, plain.run.output);
-  const Shot asked = capture("hw-on", "on", rastered);
+  const Shot asked = capture("hw-on", "true", rastered);
   REQUIRE_MESSAGE(asked.run.exit_code == 0, asked.run.output);
   CHECK(asked.listed == plain.listed);
   const bool same_raster_ids = asked.ids == plain.ids;

@@ -221,6 +221,10 @@ struct Gpu {
 // direction of the ground's middle points at the same sheet.
 constexpr Vec3 k_eye{-1.5f, 3.0f, -1.5f};
 constexpr Vec3 k_sheet_at{2.0f, 4.0f, 2.25f};
+// R435's: the sheet in the view, a unit over the ground's middle and whole inside the frame. It is
+// a quadrilateral of about 5,000 px there by hand, half of it cut, and over half of its shadow,
+// moved half a unit towards the eye on both axes, falls on ground it does not hide.
+constexpr Vec3 k_sheet_in_view{0.0f, 1.0f, 0.0f};
 // The surround: the centre view looks along -z and 45 degrees down at the same middle, the side
 // views are turned 60 degrees, and the sun stands 30 degrees up along +x. A sheet 2 units up and
 // 2 / tan(30) along +x shades the centre view's ground, stands past the centre view's right plane
@@ -247,6 +251,7 @@ struct Ask {
   bool surround = false;  // three views
   bool band = false;      // the sheet stands inside a fade band (the surround's distances)
   bool mirror = false;    // the ground reflects
+  bool in_view = false;   // the sheet stands in the one view (R435)
   u32 word = k_word_everything;  // what the fade table holds before the first frame
   u32 frames = 2;                // the last is captured; its counts are the frame before's
 };
@@ -254,6 +259,7 @@ struct Ask {
 struct Run {
   CapturedFrame frame;
   std::string skip;
+  u32 drawn = 0;           // clusters listed for the picture
   u32 casters = 0;         // clusters listed for the rays alone
   u32 kept_instances = 0;  // instances whose structure was built once
   u32 reflect_rays = 0;
@@ -270,7 +276,9 @@ Run draw(const gfx::Device& device, const Fixture& fx, const Ask& ask) {
   desc.instances.push_back(SceneInstance{});  // the ground, at the origin
   SceneInstance sheet;
   sheet.mesh = k_sheet;
-  sheet.transform.position = ask.surround ? k_surround_sheet_at : k_sheet_at;
+  sheet.transform.position = ask.surround  ? k_surround_sheet_at
+                             : ask.in_view ? k_sheet_in_view
+                                           : k_sheet_at;
   if (ask.sheet && !ask.kept) desc.instances.push_back(sheet);
   SceneData data;
   REQUIRE_MESSAGE(load_scene(desc, data, error), "scene: " << error);
@@ -360,6 +368,7 @@ Run draw(const gfx::Device& device, const Fixture& fx, const Ask& ask) {
   REQUIRE_MESSAGE(renderer.capture(frame, channels, out.frame, &error), error);
   // The frames read the table that was filled, not one made since.
   REQUIRE(scene.fade.address == filled);
+  out.drawn = renderer.stats().visible_pairs();
   out.casters = renderer.stats().shadow_casters;
   out.kept_instances = renderer.stats().rt.static_instances;
   out.reflect_rays = renderer.stats().surface_reflect_rays;
@@ -479,6 +488,73 @@ TEST_CASE("fade word: a kept form no view lists shades the ground as it does lis
       CHECK(apart(half, listed) == 0);
     }
   }
+}
+
+// Roadmap R435 (renderer.md, "A kept structure's instance leaves the traced lists"). With
+// `renderer.cull.kept_unlisted` on, a kept form in plain view is listed by nobody, so no frame ever
+// writes its word: what the table held stays, and the primary rays, the shadow rays and every other
+// loop answer without it. The reference is the switch off over a table that keeps nothing, where
+// the cull lists the sheet and writes its word before a ray reads it.
+//
+// **The edit that turns this red**, and with it the `loops` leg of engine-view's case for the
+// switch: drop `|| (instance.flags & k_instance_static_rt) != 0u` from `ray_fade_keeps`
+// (alpha_mask.slang). The sheet and its shadow then go from the run over a table that keeps
+// nothing, and half of each from the run over half a screen door.
+TEST_CASE("fade word: a kept form left out of the traced lists draws as it does in them") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  const Fixture fx;
+  const ScopedTunable micromaps("renderer.shadow.micromaps", "false");
+  Ask ask;
+  ask.raster = RasterMode::RayTrace;  // the switch is off wherever the picture is rasterized
+  ask.kept = true;
+  ask.in_view = true;
+  ask.word = k_word_nothing;
+  Run off;
+  {
+    const ScopedTunable lists("renderer.cull.kept_unlisted", "false");
+    off = draw(gpu.device, fx, ask);
+  }
+  if (!off.skip.empty()) {
+    MESSAGE("skipped: " << off.skip);
+    return;
+  }
+  Ask bare_ask = ask;
+  bare_ask.sheet = false;
+  const Run bare = draw(gpu.device, fx, bare_ask);
+  const ScopedTunable lists("renderer.cull.kept_unlisted", "true");
+  const Run nothing = draw(gpu.device, fx, ask);
+  ask.word = k_word_half;
+  const Run half = draw(gpu.device, fx, ask);
+  ask.word = k_word_everything;
+  const Run everything = draw(gpu.device, fx, ask);
+  // The shadow's own pixels: the ground's in both pictures, and another colour.
+  u32 shadow = 0;
+  for (u32 p = 0; p < off.frame.width * off.frame.height; ++p) {
+    const bool ground = off.frame.ids[u64{p} * k_id_words] == k_ground;
+    shadow += ground && !same_pixel(off.frame, bare.frame, p) ? 1u : 0u;
+  }
+  MESSAGE("the sheet shows on " << shows(off, k_sheet) << " px and shades " << shadow << "; "
+                                << off.drawn << " clusters listed, " << nothing.drawn
+                                << " with the kept one out; against the listed frame, over a table "
+                                << "that keeps nothing " << apart(nothing, off) << " px, half "
+                                << apart(half, off) << ", everything " << apart(everything, off));
+  // The subject: a structure built once, in the picture and shading it, listed by the one run and
+  // by none of the others.
+  CHECK(off.kept_instances == 1);
+  CHECK(nothing.kept_instances == 1);
+  CHECK(nothing.drawn > 0);
+  CHECK(nothing.drawn < off.drawn);
+  CHECK(nothing.casters == 0);
+  CHECK(shows(off, k_sheet) > 1000);
+  CHECK(shadow > 300);
+  // Leaving it out moves nothing, whatever the table holds.
+  CHECK(apart(everything, off) == 0);
+  CHECK(apart(nothing, off) == 0);
+  CHECK(apart(half, off) == 0);
 }
 
 // A hit's own loop (hit_shade.slang), which the reflection, the ray through a pane and the water

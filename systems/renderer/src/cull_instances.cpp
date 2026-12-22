@@ -143,8 +143,6 @@ bool CullInstances::prepare_nodes(const gfx::Device& device, gfx::FrameContext& 
                      active ? runs : 0u, bounds_due, guard, error)) {
     return false;
   }
-  // R435: the scene's own settings, which resolve the switch to off on every path that rasterizes.
-  kept_unlisted = scene.resolved().kept_unlisted == KeptUnlisted::On;
   if (!active) return true;
   // The retest lists, a view each, as long as what the first pass can list: every node, or every
   // instance (R188 stage 2).
@@ -204,8 +202,6 @@ void CullInstances::fill(gfx::CullParams& params, u32 run) const noexcept {
   params.item_args = active ? args.address + u64{run} * 16u : 0u;
   params.mesh_bounds = active ? bounds.address : 0u;
   params.cull_flags = active && census_on ? gfx::k_cull_census : 0u;  // R188 stage 0
-  // R435: a camera view's two runs alone; a cascade's draw reads what its run lists.
-  if (active && kept_unlisted && run < views * 2u) params.cull_flags |= gfx::k_cull_kept_unlisted;
   // R188 stage 2: a view's two occlusion blocks share its list; nothing else has one.
   params.retest = active && retest_on && run < views * 2u
                       ? retest.address + u64{run / 2u} * retest_stride()

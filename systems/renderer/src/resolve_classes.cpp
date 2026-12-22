@@ -3,7 +3,6 @@
 #include "renderer_log.h"
 
 #include <domain/gfx/capture.h>
-#include <domain/gfx/cluster_cull.h>
 #include <domain/gfx/pipeline.h>
 #include <domain/gfx/pipeline_batch.h>
 #include <domain/gfx/visibility_resolve.h>
@@ -250,9 +249,6 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
           // W369: the choice's own switch (`resolve_pipeline_choice`), which `spec` predates.
           if (resolved_.shadows && water && water_refract_objects_tunable())
             folded.specialization.set(gfx::k_spec_water_refract_objects, 1u);
-          // R435: the choice's, on every class, since each traces its shadow rays.
-          if (resolved_.shadows && resolved_.kept_unlisted != KeptUnlisted::Off)
-            folded.specialization.set(gfx::k_spec_kept_unlisted, 1u);
           // W373: the choice's other water switch, on the water classes alone, off the default.
           water_shore_fade_specialize_class(folded.specialization, c);
           // R330: the same, where the scene holds the table.

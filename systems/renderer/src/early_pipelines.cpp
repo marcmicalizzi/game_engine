@@ -902,7 +902,6 @@ ResolveVariant predict_resolve_variant(const SceneDesc& desc, const ResolvedSett
   v.shadows = resolved.shadows;
   v.diagnose = resolve_diagnose_of(resolved);  // R283 S6: zero with `direct`, as the renderer's
   v.color_format = color_format;
-  v.kept_unlisted = resolved.kept_unlisted != KeptUnlisted::Off;  // R435
   for (const SceneMeshInfo& info : desc.mesh_info) {
     if (info.water.has_value()) v.water = true;
     // R273: a body drawn from a live grid keys the resolve as the renderer will, by the grid's own
@@ -1049,7 +1048,6 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
   // are laid out: then the keys differ and the renderer makes its own.
   stats_.key.water_reflect_pass =
       variant.water && variant.shadows && water_reflect_pass_tunable();
-  stats_.key.kept_unlisted = variant.kept_unlisted;  // R435
   stats_.mesh_files = mesh_files.size();
   stats_.started = true;
   ENGINE_LOG_INFO(log_renderer, "early pipeline started",
@@ -1108,7 +1106,6 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
     facts.projection = declared.projection;
     facts.wet_reach = stats_.key.wet_reach;
     facts.water_reflect_pass = stats_.key.water_reflect_pass;
-    facts.kept_unlisted = stats_.key.kept_unlisted;  // R435
     const ResolvePipelineChoice choice =
         resolve_pipeline_choice(facts, predicted.shadows, stats_.key.diagnose);
     std::string missing;
@@ -1223,7 +1220,6 @@ bool EarlyPipelines::take(const ResolveKey& key, gfx::PipelineHandle& out) {
       if (key.diagnose != stats_.key.diagnose) add("diagnose");  // R283
       if (key.wet_reach != stats_.key.wet_reach) add("wet_reach");
       if (key.water_reflect_pass != stats_.key.water_reflect_pass) add("water_reflect_pass");
-      if (key.kept_unlisted != stats_.key.kept_unlisted) add("kept_unlisted");  // R435
       if (!(key.layout == stats_.key.layout)) add("layout");
       stats_.reason =
           "asked for " + key.module + ", started " + stats_.key.module + "; differs in " + differs;

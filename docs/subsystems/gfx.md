@@ -458,7 +458,7 @@ Outside the resolve's family, `gfx::k_spec_gi_sample_diagnose` (431, `gi_cache.h
 
 **One more under R380's switch.** `gfx::k_spec_water_reflect_pass` (380, `water_reflect.slang`'s `k_water_reflect_pass`) joins those on the traced water modules' pipelines of a renderer that draws the reflection in a pass of its own (`renderer.water.reflect_pass`, off; [water](water.md#the-reflection-in-a-pass-of-its-own)). There the fullest pipeline holds thirteen, the twelve counted above and this one, and fifteen with the sward's two; `wet_reach_tests.cpp` builds that word and holds it to `gfx::k_max_specialization`.
 
-`gfx::k_spec_kept_unlisted` (435), the first the cull's pipelines take, and value 2 of `CullParams::cull_flags`, `k_cull_kept_unlisted`: [R435](renderer.md#a-kept-structures-instance-leaves-the-traced-lists).
+`gfx::k_spec_kept_unlisted` (435), the first the cull's pipelines take, on its two instance passes: [R435](renderer.md#a-kept-structures-instance-leaves-the-traced-lists).
 
 ## The frame's origin
 

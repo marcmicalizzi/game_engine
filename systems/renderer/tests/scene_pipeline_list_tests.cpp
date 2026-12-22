@@ -704,39 +704,78 @@ TEST_CASE("renderer: the drawn-only rasterizer's pipelines are described only un
 }
 
 // R435 (renderer.md, "A kept structure's instance leaves the traced lists"): where the switch
-// applies, off any device. Only a traced picture over a chain that keeps rigid forms takes the
-// value asked for: a rasterized one draws from the entries the switch would leave out, with traced
-// shadows or with the maps, and so resolves to off whatever is asked.
-TEST_CASE("renderer: the kept-structure switch is off wherever the picture is rasterized") {
+// applies, off any device, over every raster and shadow mode a device with rays resolves. A
+// rasterized picture draws from the entries the switch would leave out, and so does a cascade; the
+// cull's pipelines carry the switch for every run of theirs, so it may be on only in a renderer
+// that traces its primary rays and draws no map. A path that ever gives a traced picture the maps
+// fails here before it loses a caster.
+TEST_CASE("renderer: the kept-structure switch is off wherever a rasterizer draws the lists") {
+  struct Switch {
+    tunables::Tunable* tunable = tunables::find("renderer.cull.kept_unlisted");
+    std::string previous;
+    Switch() {
+      REQUIRE(tunable != nullptr);
+      tunable->append_value(previous);
+    }
+    ~Switch() {
+      if (tunable != nullptr) (void)tunable->set_from_text(previous);
+    }
+    Switch(const Switch&) = delete;
+    Switch& operator=(const Switch&) = delete;
+  };
+  const Switch kept;
+  std::string unset;
+  kept.tunable->append_default(unset);
+  CHECK(unset == "false");
+  gfx::DeviceFeatures features;
+  features.mesh_shader = features.buffer_int64_atomics = true;
+  features.acceleration_structure = features.cluster_acceleration_structure = features.ray_query =
+      true;
   u32 on = 0;
-  for (const KeptUnlisted asked : {KeptUnlisted::Off, KeptUnlisted::Read, KeptUnlisted::On}) {
-    CHECK(resolve_kept_unlisted(false, false, asked) == KeptUnlisted::Off);
-    CHECK(resolve_kept_unlisted(false, true, asked) == KeptUnlisted::Off);
-    CHECK(resolve_kept_unlisted(true, false, asked) == KeptUnlisted::Off);
-    CHECK(resolve_kept_unlisted(true, true, asked) == asked);
-    on += resolve_kept_unlisted(true, true, asked) == KeptUnlisted::On ? 1u : 0u;
+  u32 maps = 0;
+  for (const char* asked : {"false", "true"}) {
+    REQUIRE(kept.tunable->set_from_text(asked));
+    for (const RasterMode raster :
+         {RasterMode::Direct, RasterMode::Hardware, RasterMode::Software, RasterMode::Auto,
+          RasterMode::Vertex, RasterMode::RayTrace}) {
+      for (const ShadowMode shadows : {ShadowMode::Auto, ShadowMode::Off, ShadowMode::RayTraced,
+                                       ShadowMode::Cascaded, ShadowMode::Hybrid}) {
+        for (const bool forms : {false, true}) {
+          RenderSettings settings;
+          settings.raster = raster;
+          settings.shadows = shadows;
+          settings.rt_static_forms = forms;
+          ResolvedSettings resolved;
+          resolve_settings(settings, features, nullptr, resolved);
+          const std::string value = asked;
+          const u32 raster_mode = static_cast<u32>(raster);
+          const u32 shadow_mode = static_cast<u32>(shadows);
+          CAPTURE(value);
+          CAPTURE(raster_mode);
+          CAPTURE(shadow_mode);
+          CAPTURE(forms);
+          const bool wanted = value == "true" && forms && raster == RasterMode::RayTrace;
+          CHECK(resolved.kept_unlisted == wanted);
+          const bool on_with_maps = resolved.kept_unlisted && resolved.csm;
+          CHECK_FALSE(on_with_maps);
+          on += resolved.kept_unlisted ? 1u : 0u;
+          maps += resolved.csm ? 1u : 0u;
+        }
+      }
+    }
   }
-  CHECK(on == 1);
-  CHECK(ResolvedSettings{}.kept_unlisted == KeptUnlisted::Off);
+  CHECK(on == 5);    // the ray path under each shadow mode, asked for, with forms kept
+  CHECK(maps > 0u);  // the maps were among what was tried
 }
 
-// The constant (435) is on exactly the pipelines that read it — the primary rays, the half-rate sun
-// and the sun pass, the bounce's sample pass, a resolve with shadow rays, and the cull's two
-// instance passes — and moves no name, no entry and no other word; clear, no description carries
-// it, so a renderer made with the switch off asks for the pipelines it asked for before.
-TEST_CASE("renderer: the kept-structure constant is on the traced pipelines and the cull alone") {
+// The constant (435) is on exactly the two pipelines that read it, the cull's instance passes —
+// no ray's: a ray answers for a kept form from the instance's flag alone (R438) — and moves no
+// name, no entry and no other word; clear, no description carries it, so a renderer made with the
+// switch off asks for the pipelines it asked for before.
+TEST_CASE("renderer: the kept-structure constant is on the cull's instance passes alone") {
   using Slot = ScenePipelineSlot;
-  const auto reads = [](Slot slot, bool shadows) {
-    switch (slot) {
-      case Slot::trace:
-      case Slot::half_sun:
-      case Slot::sun_pass:
-      case Slot::gi_sample:
-      case Slot::cull_instances:
-      case Slot::cull_node_instances: return true;
-      case Slot::resolve: return shadows;
-      default: return false;
-    }
+  const auto reads = [](Slot slot) {
+    return slot == Slot::cull_instances || slot == Slot::cull_node_instances;
   };
   // The value `spec` gives `id`, or ~0 for none.
   const auto value_of = [](const gfx::Specialization& spec, u32 id) {
@@ -762,12 +801,12 @@ TEST_CASE("renderer: the kept-structure constant is on the traced pipelines and 
     resolved.gi_mode = resolved.shadows ? GiMode::Bounce : GiMode::Off;
     ScenePipelineOptions options;
     options.diagnose = gfx::k_resolve_diagnose_sun_pass;
-    ScenePipelineFacts with = facts;
+    ResolvedSettings with = resolved;
     with.kept_unlisted = true;
     const Vector<ScenePipelineDesc> off =
         describe_scene_pipelines(facts, resolved, options, gfx::Format::R8G8B8A8Unorm);
     const Vector<ScenePipelineDesc> on =
-        describe_scene_pipelines(with, resolved, options, gfx::Format::R8G8B8A8Unorm);
+        describe_scene_pipelines(facts, with, options, gfx::Format::R8G8B8A8Unorm);
     CAPTURE(bits);
     REQUIRE(off.size() == on.size());
     u32 here = 0;
@@ -778,7 +817,7 @@ TEST_CASE("renderer: the kept-structure constant is on the traced pipelines and 
       const bool same_name = scene_pipeline_of(off[i]) == scene_pipeline_of(on[i]);
       CHECK(same_name);
       CHECK(value_of(off[i].specialization, gfx::k_spec_kept_unlisted) == ~0u);
-      const bool wanted = reads(on[i].slot, resolved.shadows);
+      const bool wanted = reads(on[i].slot);
       CHECK(value_of(on[i].specialization, gfx::k_spec_kept_unlisted) == (wanted ? 1u : ~0u));
       here += wanted ? 1u : 0u;
       CHECK(on[i].specialization.count == off[i].specialization.count + (wanted ? 1u : 0u));
@@ -787,10 +826,8 @@ TEST_CASE("renderer: the kept-structure constant is on the traced pipelines and 
               off[i].specialization.values[k]);
       }
     }
-    // The trace and the cull's two; with shadow rays the half pass, the sun pass, the bounce and
-    // the resolve too.
-    CHECK(here == (resolved.shadows ? 7u : 3u));
+    CHECK(here == 2u);
     carried += here;
   }
-  CHECK(carried == 8u * 7u + 8u * 3u);
+  CHECK(carried == 16u * 2u);
 }

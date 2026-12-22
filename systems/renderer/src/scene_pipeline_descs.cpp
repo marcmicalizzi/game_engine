@@ -56,10 +56,8 @@ ScenePipelineDesc into_atlas(ScenePipelineDesc d) {
 }  // namespace
 
 gfx::Specialization scene_fact_specialization(const ScenePipelineFacts& facts) noexcept {
-  gfx::Specialization spec = resolve_specialization(facts.foliage, facts.light_cap, facts.specular,
-                                                    false, false, facts.projection);
-  kept_unlisted_specialize(spec, facts);  // R435: the half pass's, the sun pass's, the bounce's
-  return spec;
+  return resolve_specialization(facts.foliage, facts.light_cap, facts.specular, false, false,
+                                facts.projection);
 }
 
 gfx::Specialization scene_gi_sample_specialization(const ScenePipelineFacts& facts, u32 diagnose,
@@ -152,7 +150,6 @@ Vector<ScenePipelineDesc> describe_scene_pipelines(const ScenePipelineFacts& fac
         compute(Slot::trace, "ray_visibility",
                 resolved.trace_tie_count ? "trace_count_main" : "trace_main", sizeof(u64));
     trace.bindless_set = true;
-    kept_unlisted_specialize(trace.specialization, facts);  // R435
     out.push_back(trace);
   }
   // R226: the drawn-only instances' entries by the mesh rasterizer over the trace's words, and its
@@ -290,14 +287,15 @@ Vector<ScenePipelineDesc> describe_scene_pipelines(const ScenePipelineFacts& fac
   out.push_back(
       compute(Slot::cull, "cluster_cull", indexed ? "cull_vertex_main" : "cull_main", word));
   out.push_back(compute(Slot::cull_instances, "cluster_cull", "cull_instances_main", word));
-  kept_unlisted_specialize(out.back().specialization, facts);  // R435: `append_instance_items`
+  // R435: the two entries that call `append_instance_items`; unset, both are asked for as before.
+  if (resolved.kept_unlisted) out.back().specialization.set(gfx::k_spec_kept_unlisted, 1u);
   out.push_back(compute(Slot::cull_items, "cluster_cull",
                         indexed ? "cull_items_vertex_main" : "cull_items_main", word));
   out.push_back(compute(Slot::mesh_bounds, "cluster_cull", "mesh_bounds_main", word));
   out.push_back(compute(Slot::cull_nodes, "cluster_cull", "cull_nodes_main", word));
   out.push_back(
       compute(Slot::cull_node_instances, "cluster_cull", "cull_node_instances_main", word));
-  kept_unlisted_specialize(out.back().specialization, facts);  // R435
+  if (resolved.kept_unlisted) out.back().specialization.set(gfx::k_spec_kept_unlisted, 1u);
   out.push_back(compute(Slot::cull_node_measure, "cluster_cull", "cull_node_measure_main", word));
   out.push_back(compute(Slot::cull_node_guard, "cluster_cull", "cull_node_guard_main", word));
   out.push_back(compute(Slot::hiz, "hiz_build", "hiz_build_main", sizeof(gfx::HizParams)));

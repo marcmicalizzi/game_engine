@@ -186,10 +186,9 @@ static const uint k_cull_rejected = 0u;
 static const uint k_cull_hidden = 1u;
 static const uint k_cull_kept = 2u;
 
-// gfx::k_cull_kept_unlisted, a bit of `cull_flags` a camera view's runs carry in a traced frame,
-// and gfx::k_spec_kept_unlisted (R435; `append_instance_items`, below). The constant is false
-// unless `renderer.cull.kept_unlisted` is on, and then the test is not in the pipeline at all.
-static const uint k_cull_kept_unlisted = 2u;
+// gfx::k_spec_kept_unlisted (R435; `append_instance_items`, below): set by a renderer that traces
+// its primary rays with `renderer.cull.kept_unlisted` on. False, the default, and the test it
+// stands before is not in the pipeline.
 [vk::constant_id(435)] const bool k_kept_unlisted = false;
 
 // gfx::CullParams::hiz_flags and the debug counters' layout (gfx::k_hidden_*).
@@ -1339,11 +1338,12 @@ void cull_instances_main(uint3 thread_id : SV_DispatchThreadID) {
 // lane of the wave calls it. With `k_cull_census` the wave's survivors are added to the pad word
 // behind the run's count (R188 stage 0).
 //
-// **An instance whose structure is kept appends none in a traced frame** (R435; renderer.md, "A
-// kept structure's instance leaves the traced lists"): the top level names its mesh's static
-// structure whatever this pass says, the records pass drops its entries, and a hit on it names its
-// own cluster, so no pass that makes the picture reads an entry of it. The record is in hand for
-// the mesh, so the test adds no load. The census still counts it a survivor.
+// **Under `k_kept_unlisted` an instance whose structure is kept appends none** (R435; renderer.md,
+// "A kept structure's instance leaves the traced lists"): the top level names its mesh's static
+// structure whatever this pass says, the records pass drops its entries, a hit on it names its own
+// cluster, and no ray asks its fade word (alpha_mask.slang, `ray_fade_keeps`), so no pass that
+// makes the picture reads what listing it writes. The record is in hand for the mesh, so the test
+// adds no load. The census still counts it a survivor.
 void append_instance_items(CullParams* params, uint i, bool survives) {
   if ((params->cull_flags & k_cull_census) != 0u) {
     const uint kept = WaveActiveCountBits(survives);
@@ -1355,10 +1355,7 @@ void append_instance_items(CullParams* params, uint i, bool survives) {
     MeshDesc* meshes = (MeshDesc*)params->meshes;
     const uint clusters = meshes[instances[i].mesh].cluster_count;
     n = (clusters + k_cull_item_pairs - 1u) / k_cull_item_pairs;
-    if (k_kept_unlisted && (params->cull_flags & k_cull_kept_unlisted) != 0u &&
-        (instances[i].flags & k_instance_static_rt) != 0u) {
-      n = 0u;
-    }
+    if (k_kept_unlisted && (instances[i].flags & k_instance_static_rt) != 0u) n = 0u;
   }
   const uint total = WaveActiveSum(n);
   if (total == 0u) return;
