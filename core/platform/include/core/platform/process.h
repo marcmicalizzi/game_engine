@@ -88,11 +88,26 @@ class Process {
   i32 wait() noexcept;
   void kill() noexcept;
 
+  // **For whoever is about to record a failure that a child's give-up may have caused** where no
+  // call above could see it: a child spoken to over a socket, or judged by a file it never wrote.
+  // Looks at every child of this process that `wait` has not collected, for up to five seconds or
+  // until none of them is running, and ends this process as `wait` does if one exits with
+  // k_exit_gpu_lock_gave_up. Returns at once when there is no such child, or this process takes no
+  // part in the lock. Any thread; collects no child. The shared test main calls it for the first
+  // failure of a run (tests/support/test_main.cpp).
+  static void end_if_any_gave_up() noexcept;
+
  private:
+  enum class Seen : u8 { Running, GaveUp, Ended };
+
   bool fill_pending();
+  // What the child is at this moment, without waiting for it or collecting it.
+  Seen look() const noexcept;
   // At the end of the child's output or after a refused write: ends this process if the child gave
   // up (see `wait`). Changes nothing of this object, so a reader on another thread may call it.
   void end_if_the_child_gave_up() const noexcept;
+  void enter_the_live_list() noexcept;
+  void leave_the_live_list() noexcept;
   void close_handles() noexcept;
 
 #if ENGINE_PLATFORM_WINDOWS
@@ -104,6 +119,7 @@ class Process {
   int stdin_write_ = -1;
   int stdout_read_ = -1;
 #endif
+  Process* next_live_ = nullptr;  // from spawn until `wait` has the exit code
   std::string pending_;
   i32 exit_code_ = -1;
   bool spawned_ = false;

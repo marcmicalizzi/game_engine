@@ -6,7 +6,7 @@
 // The cases run in the order they stand in this file, doctest's default, so one that has to come
 // before a give-up stands above it. The lock is the one ENGINE_GIVE_UP_PROBE_LOCK names, held by
 // nobody of this process; every wait here has its deadline in the past, so it runs out at its first
-// look and no case sleeps for it.
+// look and no case sleeps for it. One case takes five seconds, and says why.
 
 #include <core/platform/process.h>
 #include <foundation/gpu_lock/device_hold.h>
@@ -20,12 +20,20 @@
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
+#include <iterator>
 #include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
 #include <vector>
+
+#if defined(_MSC_VER)
+// "Unreachable code", from the optimizer: with `outlived` inlined, whatever a case would destroy
+// after it is never reached, which is the point of it.
+#pragma warning(disable : 4702)
+#endif
 
 using namespace engine;
 
@@ -151,6 +159,44 @@ TEST_CASE("writes to a child that gives up") {
   }
   REQUIRE(written);
   outlived("writing to a child whose wait ran out");
+}
+
+// A case that speaks to its child over a socket: `Process` is asked nothing, and what the case sees
+// of the give-up is a failed REQUIRE of its own. The child's hold log stands in for the connection,
+// for it is written just before the child ends.
+TEST_CASE("loses the answer of a child that gives up") {
+  const Child child;
+  const std::string log = lock_path() + ".child-log";
+  const test::ScopedEnv logged(gpu_lock::k_env_log, log);
+  platform::Process p;
+  REQUIRE(p.spawn(child.argv));
+  bool answered = true;
+  for (int tries = 0; answered; ++tries) {
+    if (tries == 6000) outlived("a minute with no word of the child's give-up");
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    std::ifstream in(log, std::ios::binary);
+    const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    answered = text.find("gave_up") == std::string::npos;
+  }
+  REQUIRE(answered);
+  outlived("an assert on the answer of a child whose wait ran out");
+}
+
+// The failure is the case's own: the child holds a lock of its own and is well. The assert looks at
+// it for the five seconds a child is given to end, and then counts.
+TEST_CASE("fails beside a child that lives and gives up later") {
+  {
+    const test::ScopedEnv on(gpu_lock::k_env_on_device, "1");
+    const std::string exe = test::app_path(ENGINE_GPU_LOCK_PROBE_PATH);
+    const std::string other_lock = lock_path() + ".other";
+    const std::string_view argv[] = {exe, "--lock", other_lock, "hold", "60000"};
+    platform::Process p;
+    REQUIRE(p.spawn(argv));
+    CHECK(no());
+    p.kill();
+    (void)p.wait();
+  }
+  give_up();
 }
 
 #if defined(_WIN32)

@@ -2,7 +2,8 @@
 // (roadmap T423; docs/subsystems/gpu_lock.md, "Failed beats skipped"). Each case starts
 // `engine_gpu_lock_give_up_probe`, a test executable with the shared test main, at a lock in this
 // case's own scratch directory that somebody else holds, with a chosen run of cases, and reads the
-// code and the output. No GPU, no wait: the deadline is past when the probe asks.
+// code and the output. No GPU, no wait: the deadline is past when the probe asks. (One case takes
+// five seconds, the bound of the look an assert takes at a child that lives.)
 
 #include <core/platform/process.h>
 #include <core/time/time.h>
@@ -153,6 +154,23 @@ TEST_CASE("give up: a child's missing answer is the give-up, not a failure of th
   check_cut_short(run_cases("reads from a child that gives up"), k_skipped);
   check_cut_short(run_cases("writes to a child that gives up"), k_skipped);
   check_cut_short(run_cases("fails,reads from a child that gives up"), k_failed);
+}
+
+// The same where `Process` is never asked, as with a host spoken to over a socket: the case's own
+// assert fails first, and asks before it counts.
+TEST_CASE("give up: an assert that fails as a child gives up is not a failure of the case") {
+  const Ended skipped = run_cases("loses the answer of a child that gives up");
+  check_cut_short(skipped, k_skipped);
+  CHECK_MESSAGE(skipped.says("is not counted"), skipped.output);
+  const Ended failed = run_cases("fails,loses the answer of a child that gives up");
+  check_cut_short(failed, k_failed);
+  CHECK_MESSAGE(!failed.says("is not counted"), failed.output);
+}
+
+TEST_CASE("give up: an assert that fails beside a child that lives is a failure") {
+  const Ended run = run_cases("fails beside a child that lives and gives up later");
+  check_cut_short(run, k_failed);
+  CHECK_MESSAGE(run.says("which had failed already"), run.output);
 }
 
 #if ENGINE_PLATFORM_WINDOWS

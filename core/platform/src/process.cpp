@@ -1,5 +1,7 @@
 #include <core/containers/vector.h>
 #include <core/platform/process.h>
+#include <core/platform/spin_lock.h>
+#include <core/platform/thread.h>
 
 #include <atomic>
 #include <cstdio>
@@ -125,12 +127,18 @@ bool takes_part_in_the_gpu_lock() noexcept {
   return on;
 }
 
-// How long `end_if_the_child_gave_up` waits for a child whose output has ended to have exited: the
-// system closes a dying process's handles a moment before it reports the exit. Only in a tree that
-// takes part in the lock, and only a child that closes its output and lives on uses all of it.
-constexpr i32 k_exit_after_output_ms = 5000;
+// How long a child whose pipe or socket has closed is given to have exited: the system closes a
+// dying process's handles a moment before it reports the exit. Only in a tree that takes part in
+// the lock, and only a child that lives on uses all of it.
+constexpr u32 k_exit_wait_ms = 5000;
+constexpr u32 k_exit_look_ms = 10;
 
 std::atomic<GaveUpExit> g_gave_up_exit{nullptr};
+
+// The children `wait` has not collected, newest first. The lock is held for a walk of the list and
+// a system call a child that does not wait, never for a sleep or an end of the process.
+constinit SpinLock g_live_lock;
+constinit Process* g_live = nullptr;
 
 }  // namespace
 
@@ -165,6 +173,52 @@ Process::~Process() {
     (void)wait();
   }
   close_handles();
+}
+
+void Process::enter_the_live_list() noexcept {
+  g_live_lock.lock();
+  next_live_ = g_live;
+  g_live = this;
+  g_live_lock.unlock();
+}
+
+void Process::leave_the_live_list() noexcept {
+  g_live_lock.lock();
+  for (Process** at = &g_live; *at != nullptr; at = &(*at)->next_live_) {
+    if (*at != this) continue;
+    *at = next_live_;
+    next_live_ = nullptr;
+    break;
+  }
+  g_live_lock.unlock();
+}
+
+void Process::end_if_the_child_gave_up() const noexcept {
+  if (!spawned_ || !takes_part_in_the_gpu_lock()) return;
+  for (u32 waited_ms = 0;; waited_ms += k_exit_look_ms) {
+    const Seen seen = look();
+    if (seen == Seen::GaveUp) end_with_a_child_that_gave_up(k_exit_gpu_lock_gave_up);
+    if (seen != Seen::Running || waited_ms >= k_exit_wait_ms) return;
+    sleep_ms(k_exit_look_ms);
+  }
+}
+
+void Process::end_if_any_gave_up() noexcept {
+  if (!takes_part_in_the_gpu_lock()) return;
+  for (u32 waited_ms = 0;; waited_ms += k_exit_look_ms) {
+    bool running = false;
+    bool gave_up = false;
+    g_live_lock.lock();
+    for (const Process* p = g_live; p != nullptr && !gave_up; p = p->next_live_) {
+      const Seen seen = p->look();
+      running = running || seen == Seen::Running;
+      gave_up = seen == Seen::GaveUp;
+    }
+    g_live_lock.unlock();
+    if (gave_up) end_with_a_child_that_gave_up(k_exit_gpu_lock_gave_up);
+    if (!running || waited_ms >= k_exit_wait_ms) return;
+    sleep_ms(k_exit_look_ms);
+  }
 }
 
 // ---- Windows -----------------------------------------------------------------------------------
@@ -225,6 +279,7 @@ bool Process::spawn(std::span<const std::string_view> argv, std::string* error, 
   stdin_write_ = in_write;
   stdout_read_ = out_read;
   spawned_ = true;
+  enter_the_live_list();
   return true;
 }
 
@@ -262,14 +317,13 @@ bool Process::fill_pending() {
   return true;
 }
 
-void Process::end_if_the_child_gave_up() const noexcept {
-  if (process_ == nullptr || !takes_part_in_the_gpu_lock()) return;
+Process::Seen Process::look() const noexcept {
   const HANDLE child = static_cast<HANDLE>(process_);
-  if (::WaitForSingleObject(child, static_cast<DWORD>(k_exit_after_output_ms)) != WAIT_OBJECT_0) {
-    return;
-  }
+  const DWORD waited = ::WaitForSingleObject(child, 0);
+  if (waited == WAIT_TIMEOUT) return Seen::Running;
   DWORD code = 0;
-  if (::GetExitCodeProcess(child, &code)) end_with_a_child_that_gave_up(static_cast<i32>(code));
+  if (waited != WAIT_OBJECT_0 || !::GetExitCodeProcess(child, &code)) return Seen::Ended;
+  return static_cast<i32>(code) == k_exit_gpu_lock_gave_up ? Seen::GaveUp : Seen::Ended;
 }
 
 i32 Process::wait() noexcept {
@@ -281,6 +335,7 @@ i32 Process::wait() noexcept {
         ::GetExitCodeProcess(static_cast<HANDLE>(process_), &code) ? static_cast<i32>(code) : -1;
     exited_ = true;
     end_with_a_child_that_gave_up(exit_code_);
+    leave_the_live_list();
   }
   return exit_code_;
 }
@@ -371,6 +426,7 @@ bool Process::spawn(std::span<const std::string_view> argv, std::string* error, 
   stdin_write_ = in[1];
   stdout_read_ = out[0];
   spawned_ = true;
+  enter_the_live_list();
   return true;
 }
 
@@ -412,21 +468,14 @@ bool Process::fill_pending() {
 }
 
 // WNOWAIT leaves the child to be reaped by `wait()`: this only looks.
-void Process::end_if_the_child_gave_up() const noexcept {
-  if (pid_ < 0 || !takes_part_in_the_gpu_lock()) return;
-  constexpr i32 k_look_ms = 10;
-  for (i32 waited_ms = 0; waited_ms <= k_exit_after_output_ms; waited_ms += k_look_ms) {
-    siginfo_t child{};
-    if (::waitid(P_PID, static_cast<id_t>(pid_), &child, WEXITED | WNOHANG | WNOWAIT) != 0) {
-      if (errno == EINTR) continue;
-      return;  // reaped already
-    }
-    if (child.si_pid != 0) {
-      if (child.si_code == CLD_EXITED) end_with_a_child_that_gave_up(child.si_status);
-      return;
-    }
-    (void)::usleep(k_look_ms * 1000);
+Process::Seen Process::look() const noexcept {
+  siginfo_t child{};
+  if (::waitid(P_PID, static_cast<id_t>(pid_), &child, WEXITED | WNOHANG | WNOWAIT) != 0) {
+    return errno == EINTR ? Seen::Running : Seen::Ended;  // ECHILD: reaped already
   }
+  if (child.si_pid == 0) return Seen::Running;
+  return child.si_code == CLD_EXITED && child.si_status == k_exit_gpu_lock_gave_up ? Seen::GaveUp
+                                                                                   : Seen::Ended;
 }
 
 i32 Process::wait() noexcept {
@@ -438,6 +487,7 @@ i32 Process::wait() noexcept {
     exit_code_ = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
     exited_ = true;
     end_with_a_child_that_gave_up(exit_code_);
+    leave_the_live_list();
   }
   return exit_code_;
 }

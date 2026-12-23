@@ -153,11 +153,12 @@ struct TestRun {
 };
 
 // **A run that has seen a failure never ends as a skip** (roadmap T423;
-// docs/subsystems/gpu_lock.md, "Failed beats skipped"). A wait for the GPU lock that runs out ends this process from inside
-// whatever case was asking, on whatever thread, with `_Exit`: doctest never returns, so its count
-// of failures never became an exit code and its summary was never printed, and 75 said "skipped"
-// over a case that had failed. This is the run's account as far as it had got: a listener writes
-// it, and `end_of_a_run_that_gave_up`, which the lock's code asks for the exit code, reads it.
+// docs/subsystems/gpu_lock.md, "Failed beats skipped"). A wait for the GPU lock that runs out ends
+// this process from inside whatever case was asking, on whatever thread, with `_Exit`: doctest
+// never returns, so its count of failures never became an exit code and its summary was never
+// printed, and 75 said "skipped" over a case that had failed. This is the run's account as far as
+// it had got: a listener writes it, and `end_of_a_run_that_gave_up`, which the lock's code asks for
+// the exit code, reads it.
 //
 // Atomics of our own rather than doctest's counters, which are private to its implementation, are
 // partly plain integers, and count a case only once it has ended. At namespace scope because
@@ -169,6 +170,9 @@ struct RunAccount {
   std::atomic<bool> current_failed{false};    // something that counts has failed in it
   std::atomic<int> failures_left{0};          // failed asserts it may have before one counts
   std::atomic<const char*> first_failed{nullptr};
+  // The failed assert that is asking whether a child gave up; the file is the assert's literal.
+  std::atomic<const char*> asking_file{nullptr};
+  std::atomic<int> asking_line{0};
   std::atomic<bool> ended{false};  // doctest has printed its summary
 };
 RunAccount g_run;
@@ -185,9 +189,21 @@ void note_failure() noexcept {
 
 // Called for every assert, passed or failed, from the thread that made it, before doctest throws
 // for a REQUIRE. A WARN never counts, and neither does what a decorator allows.
-void note_assert(bool failed, doctest::assertType::Enum at) noexcept {
+//
+// **The first failure of a run asks first whether a child has given up**: a case that speaks to its
+// host over a socket learns of the host's give-up as a connection that dropped, and its REQUIRE is
+// that give-up's shadow and not a failure. If one has, this does not return, and the run ends as a
+// skip that names the assert. Otherwise the failure counts, up to five seconds later when a child
+// is running; later failures ask nothing, for the run is a failed one whatever its children do.
+void note_assert(bool failed, doctest::assertType::Enum at, const char* file, int line) noexcept {
   if (!failed || (at & doctest::assertType::is_warn) != 0) return;
   if (g_run.failures_left.load() > 0 && g_run.failures_left.fetch_sub(1) > 0) return;
+  if (!g_run.current_failed.load() && g_run.cases_failed.load() == 0) {
+    g_run.asking_line.store(line);
+    g_run.asking_file.store(file);
+    engine::platform::Process::end_if_any_gave_up();
+    g_run.asking_file.store(nullptr);
+  }
   note_failure();
 }
 
@@ -225,11 +241,11 @@ class RunListener : public doctest::IReporter {
   void subcase_start(const doctest::SubcaseSignature&) override {}
   void subcase_end() override {}
   void log_assert(const doctest::AssertData& data) override {
-    note_assert(data.m_failed, data.m_at);
+    note_assert(data.m_failed, data.m_at, data.m_file, data.m_line);
   }
   // FAIL and FAIL_CHECK are messages to doctest, not asserts; MESSAGE is one of a WARN's severity.
   void log_message(const doctest::MessageData& data) override {
-    note_assert(true, data.m_severity);
+    note_assert(true, data.m_severity, data.m_file, data.m_line);
   }
   void test_case_skipped(const doctest::TestCaseData&) override {}
 
@@ -263,6 +279,13 @@ engine::i32 end_of_a_run_that_gave_up() noexcept {
       ended ? "doctest's summary is above."
             : "No doctest summary follows: it is printed at the end of a run, and this one has "
               "none.");
+  // doctest has not printed that assert yet, so this is all a reader will see of it.
+  if (const char* file = g_run.asking_file.load(); file != nullptr) {
+    std::fprintf(stderr,
+                 "engine-test: the assert that failed at %s:%d as the wait ran out is not counted: "
+                 "it is taken for the give-up's own effect\n",
+                 file, g_run.asking_line.load());
+  }
   return code;
 }
 
