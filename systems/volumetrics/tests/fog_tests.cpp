@@ -6,14 +6,18 @@
 
 #include <core/json/json.h>
 #include <domain/gfx/wind.h>
+#include <domain/scene_gen/exclusion.h>
 #include <domain/scene_gen/scene_gen.h>
 #include <systems/volumetrics/volumetrics.h>
 
 #include <doctest/doctest.h>
+#include <test_paths.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <fstream>
+#include <span>
 #include <string>
 
 using namespace engine;
@@ -211,6 +215,91 @@ TEST_CASE("volumetrics: a pooled fog fills a valley level and leaves its ridge c
   const scene_gen::GroundProvider ground(&k_valley_ops, nullptr);
   CHECK_FALSE(build_ground_map(ground, 0.0f, 400.0f, none, &error));
   CHECK_FALSE(error.empty());
+}
+
+TEST_CASE("volumetrics: a fog over a body of water lies on its surface, not on its bed") {
+  const scene_gen::GroundProvider ground(&k_valley_ops, nullptr);
+  const auto map_with = [&](f32 radius_m) {
+    // A round lake 30 m deep over the valley's floor.
+    scene::WaterBody lake;
+    lake.level_m = 30.0;
+    scene::WaterCircle circle;
+    circle.radius_m = radius_m;
+    lake.shape.circle = circle;
+    scene_gen::Exclusion water;
+    REQUIRE(water.build({}, std::span<const scene::WaterBody>(&lake, 1), {}));
+    GroundMap map;
+    std::string error;
+    REQUIRE_MESSAGE(build_ground_map(ground, 512.0f, 400.0f, map, &error, &water), error);
+    return map;
+  };
+  // Wide enough to fill the valley from end to end: the reference is the lake's level over the
+  // floor and over the drowned foot of the side, and the ground's own above the shore, pooled down
+  // to the lake and no further.
+  const GroundMap filled = map_with(2000.0f);
+  for (const f64 x : {-120.0, 0.0, 120.0}) {
+    CHECK(ground_reference(filled, x, 16.0, 0.0f) == 30.0);
+    CHECK(ground_reference(filled, x, 16.0, 1.0f) == 30.0);
+  }
+  CHECK(ground_reference(filled, 200.0, 16.0, 0.0f) == doctest::Approx(60.0).epsilon(0.001));
+  CHECK(ground_reference(filled, 200.0, 16.0, 1.0f) == 30.0);
+  // Outside a body's outline the ground is its own.
+  const GroundMap pond = map_with(50.0f);
+  CHECK(ground_reference(pond, 0.0, 0.0, 0.0f) == 30.0);
+  CHECK(ground_reference(pond, 0.0, 200.0, 0.0f) == 0.0);
+  // A scene with no body of water: the ground's own.
+  scene_gen::Exclusion none;
+  REQUIRE(none.build({}, {}, {}));
+  GroundMap dry;
+  REQUIRE(build_ground_map(ground, 512.0f, 400.0f, dry, nullptr, &none));
+  CHECK(ground_reference(dry, 0.0, 0.0, 0.0f) == 0.0);
+}
+
+// What a scene with no fog compiles and draws (volumetrics.md, "Water fog"): with every block of
+// `#ifdef MEDIUM_FOG` taken out, medium.slang's text says nothing of a fog, so medium_fog.slang's
+// macro is the only way to any of it.
+TEST_CASE("volumetrics: the medium's shader holds no fog outside the fog's own blocks") {
+  const std::string path =
+      test::data_path(ENGINE_SOURCE_DIR "/systems/volumetrics/shaders/medium.slang",
+                      "systems/volumetrics/shaders/medium.slang");
+  if (!test::path_exists(path)) {
+    MESSAGE("not in this bundle: " << path);
+    return;
+  }
+  std::ifstream file(path);
+  REQUIRE(file.good());
+  u32 blocks = 0;
+  u32 depth = 0;  // inside a fog block, 1 and one more for each condition nested in it
+  bool other = false;  // past the block's own #else
+  bool pad = false;
+  u32 number = 0;
+  std::string line;
+  while (std::getline(file, line)) {
+    ++number;
+    const usize first = line.find_first_not_of(" \t");
+    const std::string text = first == std::string::npos ? std::string() : line.substr(first);
+    if (depth == 0 && text.rfind("#ifdef MEDIUM_FOG", 0) == 0) {
+      ++blocks;
+      depth = 1;
+      other = false;
+      continue;
+    }
+    if (depth != 0) {
+      if (text.rfind("#if", 0) == 0) ++depth;
+      if (text.rfind("#endif", 0) == 0 && --depth == 0) continue;
+      if (depth == 1 && text.rfind("#else", 0) == 0) {
+        other = true;
+        continue;
+      }
+      if (!other) continue;
+    }
+    pad = pad || text.rfind("uint pad[10];", 0) == 0;
+    for (const char* word : {"fog", "Fog", "FOG"})
+      CHECK_MESSAGE(line.find(word) == std::string::npos, "line " << number << ": " << line);
+  }
+  CHECK(depth == 0u);
+  CHECK(blocks >= 5u);  // the frame's block, the functions, the dust, the fog, the tail
+  CHECK(pad);           // the frame's block, as it was
 }
 
 TEST_CASE("volumetrics: the fog's noise keeps its mean and repeats, and the wind carries it") {

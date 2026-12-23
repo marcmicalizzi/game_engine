@@ -3,6 +3,7 @@
 #include <domain/gfx/pipeline.h>
 #include <domain/gfx/shader_library.h>
 #include <domain/gfx/wind.h>
+#include <domain/scene_gen/exclusion.h>
 #include <domain/scene_gen/scene_gen.h>
 #include <domain/terrain/crests.h>
 #include <domain/terrain/dunes.h>
@@ -628,7 +629,7 @@ void sliding_mean(const f32* in, f32* out, u32 n, u32 stride, u32 reach, Vector<
 }  // namespace
 
 bool build_ground_map(const scene_gen::GroundProvider& ground, f32 extent_m, f32 reach_m,
-                      GroundMap& out, std::string* error) {
+                      GroundMap& out, std::string* error, const scene_gen::Exclusion* water) {
   out = GroundMap{};
   if (!(extent_m > 0.0f) || !(extent_m < 1.0e6f) || !(reach_m > 0.0f)) {
     if (error != nullptr) *error = "medium: a ground map needs a terrain's extent and a reach";
@@ -645,6 +646,21 @@ bool build_ground_map(const scene_gen::GroundProvider& ground, f32 extent_m, f32
   Vector<f32> heights(count, 0.0f);
   ground.grid(scene_gen::ring_lattice(cell_mm), static_cast<i32>(-half), static_cast<i32>(-half),
               side, side, std::span<f32>(heights.data(), heights.size()));
+  // Over a body's water a place stands on the surface, before the low ground is looked for: a
+  // lake's shore pools to the lake and not to its bed.
+  if (water != nullptr && water->body_count() != 0) {
+    const scene_gen::Ground surface = ground.view();
+    for (u32 j = 0; j < side; ++j) {
+      const i64 z_mm = (i64{j} - half) * cell_mm;
+      for (u32 i = 0; i < side; ++i) {
+        const i64 x_mm = (i64{i} - half) * cell_mm;
+        f64 level = 0.0;
+        if (!water->water_level_mm(surface, x_mm, z_mm, level)) continue;
+        f32& h = heights[j * side + i];
+        h = std::max(h, static_cast<f32>(level));
+      }
+    }
+  }
   f32 least = heights[0];
   for (const f32 h : heights) {
     if (!std::isfinite(h)) {
@@ -1088,9 +1104,20 @@ bool MediumPass::create(const gfx::Device& device, renderer::SceneRenderer& rend
   fogged_ = (sources_ & k_source_fog) != 0 || follows;
   if (fogged_) {
     fog_drift_.build(scene.wind, field_);
+    // The scene's bodies of water, which a layer lies on; a channel's water lies in its bed.
+    Vector<scene::WaterBody> bodies;
+    for (const renderer::SceneMeshInfo& info : scene.mesh_info) {
+      if (info.water.has_value() && !info.water->channel) bodies.push_back(info.water->body);
+    }
+    scene_gen::Exclusion water;
+    if (!water.build({}, std::span<const scene::WaterBody>(bodies.data(), bodies.size()), {},
+                     error)) {
+      destroy();
+      return false;
+    }
     if (ground_ != nullptr &&
         (!build_ground_map(ground_->provider(), scene.terrain.extent, desc_.pool_reach_m,
-                           ground_map_, error) ||
+                           ground_map_, error, &water) ||
          !gfx::upload_buffer(device, ground_map_.points.data(),
                              u64{ground_map_.points.size()} * sizeof(Vec2), k_address,
                              ground_buffer_, error))) {

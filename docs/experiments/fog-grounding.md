@@ -71,7 +71,7 @@ The engine draws the first. For the second it has a layer of constant density (`
 | Fog and cold air in a basin | a cold pool 200–300 m deep, the basin's deep fog about 300 m, radiation fog in it a few tens of metres | S6 |
 | Sea (advection) fog | grew from 20 to 380 m in a simulation whose observed cloud tops stood near 300 and 400 m; about 200 m observed, and over 300 m simulated, in another | S12, S13 |
 
-**Why a fog pools.** Cold air drains downslope in a sheet metres to tens of metres deep and collects (S6), and the fog forms in what collected. Its top is then set by the pool and not by the ground under it: a hill inside the pool stands out of it. That is the property the engine keys on — how far a place stands above the low ground round it — and it needs only the terrain's heights.
+**Why a fog pools.** Cold air drains downslope in a sheet metres to tens of metres deep and collects (S6), and the fog forms in what collected. Its top is then set by the pool and not by the ground under it: a hill inside the pool stands out of it. That is the property the engine keys on — how far a place stands above the low ground round it — and it needs only the terrain's heights and, where there is water, its level.
 
 **The horizontal scale of its unevenness.** S11 filmed a fog 15 m deep sloshing with a period of about 30 minutes and a horizontal scale of a few hundred metres. That is the only figure read here, and it is of waves in a fog's top, not of the patchiness of its water. The noise's default cell of 300 m is taken from it; its strength is **waiting**, so its default is 0.
 

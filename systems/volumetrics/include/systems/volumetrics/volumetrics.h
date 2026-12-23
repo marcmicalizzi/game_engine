@@ -36,6 +36,7 @@ struct WindDesc;
 }  // namespace engine::gfx
 
 namespace engine::scene_gen {
+class Exclusion;
 class GroundProvider;
 }  // namespace engine::scene_gen
 
@@ -272,8 +273,11 @@ struct GroundMap {
   Vector<Vec2> points;  // x the ground, y the low ground round it; rows of x in order of z
 };
 // Over [-extent_m, extent_m] a side; false, with a sentence, for an extent that is no length.
+// `water`, the scene's bodies of water: a point of a body's outline whose terrain is under its
+// level stands at the level, so a layer lies on a lake or the sea and not on its bed. Null: none.
 bool build_ground_map(const scene_gen::GroundProvider& ground, f32 extent_m, f32 reach_m,
-                      GroundMap& out, std::string* error = nullptr);
+                      GroundMap& out, std::string* error = nullptr,
+                      const scene_gen::Exclusion* water = nullptr);
 // The height, world metres, a layer of pool share `pool` stands on at a place: the ground at 0, the
 // low ground at 1, bilinear between the points and held at the map's edge past it; 0 with no map
 // (shaders/medium.slang's `fog_reference`, the same arithmetic).

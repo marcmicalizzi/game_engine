@@ -74,7 +74,8 @@ struct Medium @version(2) @additive(2) {
   dust: MediumDust
   plumes: MediumPlumes
   fog: MediumFog? @since(2)
-  /// How far a place looks for the low ground a pooled fog or dust fills: about half the width of
-  /// the valley it should fill. Refused out of [1, 20000] m.
+  /// How far a place looks for the low ground a pooled fog or dust fills: about the width, ridge to
+  /// ridge, of the valley it should fill, since a place is level with a floor within half of this
+  /// of it. Refused out of [1, 20000] m.
   pool_reach_m: f32 = 400 @since(2) @unit(m)
 }
