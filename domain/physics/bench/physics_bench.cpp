@@ -135,6 +135,60 @@ ENGINE_BENCH(physics_step_boxes_serial, "physics.step.boxes_1000.serial") {
   state.set_items(k_box_count);
 }
 
+// What a joint costs a step: a thousand pairs of boxes floating side by side, each pair turning
+// against itself about the line between them, hinged along that line or free. No two bodies ever
+// touch, so the two halves of the row differ by the joints and nothing else.
+ENGINE_BENCH_ARGS(physics_step_hinged_pairs, "physics.step.hinged_pairs_1000", 1, 4, 8, 101, 104,
+                  108) {
+  // hinged * 100 + workers: a benchmark argument is one integer.
+  constexpr u32 k_pairs = 1000;
+  const bool hinged = state.arg() / 100 != 0;
+  const u32 workers = static_cast<u32>(state.arg() % 100);
+  jobs::JobSystemConfig config;
+  config.performance_workers = workers;
+  jobs::JobSystem job_system(config);
+
+  WorldOptions options = pile_options(&job_system, workers);
+  options.gravity = Vec3::zero();
+  options.max_constraints = k_pairs;
+  World world;
+  world.init(options);
+  ShapeId shape;
+  world.create_box(Vec3(0.25f, 0.25f, 0.25f), shape);
+  for (u32 i = 0; i < k_pairs; ++i) {
+    const Vec3 middle(static_cast<f32>(i % 10) * 3.0f, static_cast<f32>((i / 10) % 10) * 2.0f,
+                      static_cast<f32>(i / 100) * 2.0f);
+    HingeConstraintDesc hinge;
+    BodyDesc desc;
+    desc.shape = shape;
+    desc.linear_damping = 0.0f;
+    desc.angular_damping = 0.0f;
+    desc.allow_sleeping = false;
+    desc.transform.position = place(middle + Vec3(0.5f, 0.0f, 0.0f));
+    desc.angular_velocity = Vec3(1.0f, 0.0f, 0.0f);
+    world.create_body(desc, hinge.ends.a);
+    desc.transform.position = place(middle - Vec3(0.5f, 0.0f, 0.0f));
+    desc.angular_velocity = Vec3(-1.0f, 0.0f, 0.0f);
+    world.create_body(desc, hinge.ends.b);
+    if (!hinged) continue;
+    hinge.ends.anchor_a = Vec3(-0.5f, 0.0f, 0.0f);
+    hinge.ends.anchor_b = Vec3(0.5f, 0.0f, 0.0f);
+    hinge.axis_a = Vec3::unit_x();
+    hinge.axis_b = Vec3::unit_x();
+    hinge.normal_a = Vec3::unit_y();
+    hinge.normal_b = Vec3::unit_y();
+    ConstraintId id;
+    world.create_constraint(hinge, id);
+  }
+  world.optimize_broad_phase();
+  for (u32 i = 0; i < 30; ++i)
+    world.step();
+
+  while (state.keep_running())
+    world.step();
+  state.set_items(k_pairs);
+}
+
 // A 512-particle lattice cube (8 x 8 x 8) resting on the ground. This is the shape of the
 // per-volume cost ADR-0026's tier table is built on, and the argument sweeps both knobs that
 // change it: the worker count and the iteration count, packed as workers * 100 + iterations
