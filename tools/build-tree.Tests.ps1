@@ -131,9 +131,12 @@ if ($args[0] -eq '--preset' -and $env:STUB_CONFIGURE -eq 'mend') {
   if (-not (Test-Path -LiteralPath $cache)) { [IO.File]::WriteAllText($cache, "CMAKE_MAKE_PROGRAM:FILEPATH=ninja`n") }
 }
 # A build with the stand-in ccache: the machine's counters move, and the file CCACHE_STATSLOG names
-# is made, as the first compile through a real one would make it.
+# is made, as the first compile through a real one would make it. No counters are moved where there
+# are none: on Windows this file is found before cmake.cmd and runs inside dev.ps1, whose
+# $ErrorActionPreference would make a missing file the build's failure.
 if ($args[0] -eq '--build' -and $env:STUB_CCACHE) {
-  Copy-Item -LiteralPath (Join-Path $env:STUB_CCACHE 'after.txt') -Destination (Join-Path $env:STUB_CCACHE 'machine.txt') -Force
+  $after = Join-Path $env:STUB_CCACHE 'after.txt'
+  if (Test-Path -LiteralPath $after) { Copy-Item -LiteralPath $after -Destination (Join-Path $env:STUB_CCACHE 'machine.txt') -Force }
   if ($env:CCACHE_STATSLOG) { [IO.File]::WriteAllText($env:CCACHE_STATSLOG, "# a.cpp`ndirect_cache_hit`n") }
 }
 if ($args[0] -eq '--build' -and $env:STUB_BUILD_EXIT) { exit ([int]$env:STUB_BUILD_EXIT) }
