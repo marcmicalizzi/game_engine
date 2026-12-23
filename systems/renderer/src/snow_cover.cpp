@@ -79,7 +79,9 @@ bool pack_scene_snow(const TerrainDesc& terrain, u32 terrain_base, gfx::SnowCove
   }
   out.layer = terrain_base + 1 + snow;
   out.record = terrain_base + layers + 1;
-  const f64 line = static_cast<f64>(p.snowline_m);
+  // The mask level's check holds a snowline under ten million metres and gives it no floor, so a
+  // file's -1e30 ("snow everywhere") is brought to one here, where its cell is an i32.
+  const f64 line = std::clamp(static_cast<f64>(p.snowline_m), -1.0e7, 1.0e7);
   const f64 cell = std::floor(line / k_world_cell_m);
   out.line_cell = static_cast<i32>(cell);
   out.line_local = static_cast<f32>(line - cell * k_world_cell_m);

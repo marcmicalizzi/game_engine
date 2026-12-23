@@ -455,6 +455,12 @@ TEST_CASE("snow on things: the record names the ground's rows and holds the grou
     CHECK(static_cast<double>(held.sluff_lo) == doctest::Approx(snow_ref::slope_of(27.0)));
     CHECK(static_cast<double>(held.sluff_hi) == doctest::Approx(snow_ref::slope_of(33.0)));
   }
+  // A snowline the mask level's check lets through and no cell can hold: brought to its floor.
+  terrain.masks->priors->snowline_m = -1.0e30f;
+  gfx::SnowCover low;
+  REQUIRE_MESSAGE(pack_scene_snow(terrain, 11, low, &error), error);
+  CHECK(low.line_cell == -156250);  // ten million metres down, in cells of 64
+  CHECK(low.line_local == 0.0f);
   terrain.masks->priors->snow = "ice";
   gfx::SnowCover none;
   CHECK_FALSE(pack_scene_snow(terrain, 11, none, &error));
