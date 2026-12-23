@@ -10,10 +10,10 @@
 | Default water content W | 0.05 g/m³ | inside the event medians 0.002–0.096 (S1) |
 | Default effective diameter d | 14 µm | inside 10–20 µm (S1); the diameter at which the formula agrees with S2's fit at 1 km |
 | Phase | Henyey–Greenstein, g = 0.86 | S5 |
-| Single-scattering albedo | 1: a droplet takes no visible light out | the limit; how far under 1 is **waiting** |
+| Single-scattering albedo | 1: a droplet takes no visible light out | a choice of the model's, no source read behind it; the measured value is **waiting** |
 | Scale height above the fog's top layer | 15 m by default, a twentieth of the density 45 m up | the tops of thin fogs, 10–50 m and up to 75 m (S3) |
 | Depth held at full density | 0 by default; tens of metres for a developed radiation fog, 200–300 m for a valley's | S3, S6 |
-| Visibility | the distance at which 2% of the contrast is left, 3.912 / σ | the tree's one definition (`k_visibility_contrast`), [below](#visibility-two-conventions) |
+| Visibility | the distance at which 2% of the contrast is left, 3.912 / σ | the tree's one definition (`k_visibility_contrast`), [below](#visibility) |
 
 ## The names
 
@@ -29,22 +29,22 @@ S7 gives the left form as its large-size limit (its Eq. 42, β/W = 3 / (2 ρ r))
 
 **Held against a fit to observations.** S2's Eq. B1 inverts Gultepe et al. 2006 (their Eq. 6; the paper itself was not opened) as W = 0.0187 · (V / 1000)^−1.041, V in metres and W in g/m³. At the default 14 µm, with V the 2% distance:
 
-| W, g/m³ | σ, /m | V at 2% | V at 5% | S2's fit |
-|---|---|---|---|---|
-| 0.01 | 0.00214 | 1,826 m | 1,398 m | 1,824 m |
-| 0.0187 | 0.00401 | 976 m | 748 m | 1,000 m |
-| 0.05 | 0.01071 | 365 m | 280 m | 389 m |
-| 0.1 | 0.02143 | 183 m | 140 m | 200 m |
-| 0.2 | 0.04286 | 91 m | 70 m | 103 m |
-| 0.5 | 0.10714 | 37 m | 28 m | 43 m |
+| W, g/m³ | σ, /m | V at 2% | S2's fit |
+|---|---|---|---|
+| 0.01 | 0.00214 | 1,826 m | 1,824 m |
+| 0.0187 | 0.00401 | 976 m | 1,000 m |
+| 0.05 | 0.01071 | 365 m | 389 m |
+| 0.1 | 0.02143 | 183 m | 200 m |
+| 0.2 | 0.04286 | 91 m | 103 m |
+| 0.5 | 0.10714 | 37 m | 43 m |
 
-The first three columns are arithmetic on the formula, the last on the fit. They agree within 15% over the whole range of fogs. Which contrast the fit's V was read at is **not known** here, so the agreement says the size is right and not that 2% is.
+The middle two columns are arithmetic on the formula, the last on the fit. They agree within 15% over the whole range of fogs. Which contrast the fit's V was read at is **not known** here, so the agreement says the size is right and not that 2% is.
 
 **The denser the fog, the larger its droplets have to be for the fit to hold** (14.3 µm at 1 km, 15.3 at 200 m), which a scene can say and the default does not.
 
-## Visibility, two conventions
+## Visibility
 
-Visibility is ln(1 / ε) / σ for a contrast threshold ε. The tree has used ε = 0.02 (3.912 / σ) since the dust haze, and so does the fog: one number, `visibility_m`, whatever the medium. The meteorological optical range uses ε = 0.05 (2.996 / σ), 23% nearer. **Both thresholds come from a search summary of the WMO's instruments guide, whose text did not open**, so the attribution is marked waiting; the two logarithms are arithmetic. A scene matched to a visibility a weather report gives reads the 5% column above.
+Visibility is ln(1 / ε) / σ for a contrast threshold ε. The tree has used ε = 0.02 (3.912 / σ) since the dust haze, and so does the fog: one number, `visibility_m`, whatever the medium. The 2% is the tree's own convention, taken here as it stood and not from a source read for this page. **Which threshold a weather report's visibility is read at is waiting**: the official guide that states it came back unreadable. A scene matched to a reported visibility may therefore be out by a constant factor.
 
 ## How much water, how large the droplets
 
@@ -81,9 +81,9 @@ Water droplets of this size scatter very strongly forward; S5 states an asymmetr
 
 ## Waiting
 
-- How far a droplet's single-scattering albedo is under 1 in the visible: a search summary says near 1, no page opened gave a figure.
+- How far a droplet's single-scattering albedo is under 1 in the visible: no page opened gave a figure.
 - The two-lobe phase fit's parameters (above).
-- The source of the 0.02 and 0.05 contrast thresholds (above).
+- The contrast threshold a reported visibility is read at (above).
 - The strength and the horizontal scale of a fog's patchiness.
 - The top of the fog that fills a large valley as measured from the valley's floor: one weather service's page opened with its title and no figures.
 
