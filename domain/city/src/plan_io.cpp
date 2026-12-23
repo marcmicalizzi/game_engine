@@ -315,6 +315,11 @@ bool plan_from_schema(const PlanFile& file, Plan& out, std::string& error) {
 }
 
 bool write_plan_file(const std::string& path, const Plan& plan, std::string* error) {
+  if (plan.params.rules.tower != TowerLimits{}) {
+    if (error != nullptr)
+      *error = "the plan was made with point tower limits, which a plan file cannot carry";
+    return false;
+  }
   PlanFile file;
   plan_to_schema(plan, file);
   return write_text(path, write_json(schema::to_json(file)) + "\n", error);

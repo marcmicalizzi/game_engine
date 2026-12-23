@@ -25,7 +25,7 @@ struct Output {
   std::string text;
 };
 
-Output run(std::vector<std::string> args) {
+Output run(std::vector<std::string> args, bool merge_stderr = false) {
   static const std::string exe = test::app_path(ENGINE_APP_PATH);
   std::vector<std::string_view> argv;
   argv.push_back(exe);
@@ -34,7 +34,7 @@ Output run(std::vector<std::string> args) {
   platform::Process p;
   std::string error;
   Output out;
-  if (!p.spawn(std::span<const std::string_view>(argv.data(), argv.size()), &error)) {
+  if (!p.spawn(std::span<const std::string_view>(argv.data(), argv.size()), &error, merge_stderr)) {
     FAIL("cannot spawn engine-content: " << error);
     return out;
   }
@@ -177,6 +177,22 @@ TEST_CASE("engine-content city: refusals") {
   write_text(tmp.file("bad.json"), "{\"radius\": 5}\n");
   const Output bad = run({"city", "plan", tmp.file("bad.json"), "--no-write"});
   CHECK(bad.exit_code == 1);
+  // A point tower's weight, which no parameter file can give limits for yet: refused by name, by
+  // the command that makes the plan and with nothing written.
+  REQUIRE(run({"city", "params", tmp.file("tower.json")}).exit_code == 0);
+  std::string island = read_text(tmp.file("tower.json"));
+  const std::string_view list = "\"archetypes\": [";
+  const usize at = island.find(list);
+  REQUIRE(at != std::string::npos);
+  island.insert(at + list.size(), "{\"archetype\":\"PointTower\",\"weight\":5},");
+  write_text(tmp.file("tower.json"), island);
+  const Output tower =
+      run({"city", "plan", tmp.file("tower.json"), "--out", tmp.file("tower")}, true);
+  CHECK(tower.exit_code == 1);
+  CHECK_MESSAGE(tower.text.find("PointTower") != std::string::npos, tower.text);
+  CHECK_MESSAGE(tower.text.find("riser_max, tread_min, flight_width") != std::string::npos,
+                tower.text);
+  CHECK(!std::filesystem::exists(tmp.native_file("tower") / "plan.json"));
   REQUIRE(run({"city", "plan", tmp.file("small.json"), "--out", tmp.file("plan")}).exit_code == 0);
   CHECK(run({"city", "building", "--plan", tmp.file("plan"), "--lot", "7"}).exit_code == 1);
   CHECK(run({"city", "fragment", "--plan", tmp.file("plan"), "--tile", "0,0", "--district", "0",

@@ -10,25 +10,23 @@ namespace engine::city {
 
 namespace {
 
-constexpr f32 k_foot = 0.3048f;
 constexpr const char* k_examples[] = {"new_york_city", "england"};
 
-// The city's Zoning Resolution (ZR) and Building Code (BC) and the state's Multiple Dwelling Law
-// (MDL), which hold there together.
+// The city's Zoning Resolution (ZR) and Building Code (BC), which hold there together.
 PointTowerLimits new_york_city() {
   PointTowerLimits l;
-  l.storey_area_max = 929.0304f;       // 10,000 sq ft: ZR 62-343(d)(2)(i), 117-344(a), 87-323(c)
-  l.short_side_max = 100.0f * k_foot;  // the side that faces a shoreline: ZR 62-343(d)(1)
-  l.long_side_max = 130.0f * k_foot;   // the other frontages: ZR 62-343(d)(1)
-  l.side_clearance = 20.0f * k_foot;   // half of the 40 ft between two buildings: ZR 23-371(c)(2)
-  l.coverage_max = 0.65f;              // ZR 23-435
-  l.tall_coverage_max = 0.50f;         // ZR 23-435
-  l.tall_height = 300.0f * k_foot;     // ZR 23-435
-  l.riser_max = 0.1778f;               // 7 in: BC 1011.5.2
-  l.tread_min = 0.2794f;               // 11 in: BC 1011.5.2
-  l.flight_width = 1.1176f;            // 44 in: BC 1011.2 and 1011.6
-  l.dwelling_depth_max = 30.0f * k_foot;  // MDL 30(3)
-  l.cars_per_hoistway = 4;                // BC 3002.2
+  l.storey_area_max = 929.0304f;  // 10,000 sq ft: ZR 62-343(d)(2)(i), 117-344(a), 87-323(c)
+  l.short_side_max = 30.48f;      // 100 ft, the side that faces a shoreline: ZR 62-343(d)(1)
+  l.long_side_max = 39.624f;      // 130 ft, the other frontages: ZR 62-343(d)(1)
+  l.side_clearance = 6.096f;      // half of the 40 ft between two buildings: ZR 23-371(c)(2)
+  l.coverage_max = 0.65f;         // ZR 23-435
+  l.tall_coverage_max = 0.50f;    // ZR 23-435
+  l.tall_height = 91.44f;         // 300 ft: ZR 23-435
+  // WAITING: none of these four has been compared with its publisher's page.
+  l.riser_max = 0.1778f;     // 7 in: BC 1011.5.2, not yet compared
+  l.tread_min = 0.2794f;     // 11 in: BC 1011.5.2, not yet compared
+  l.flight_width = 1.1176f;  // 44 in: BC 1011.2 and 1011.6, not yet compared
+  l.cars_per_hoistway = 4;   // BC 3002.2, not yet compared
   return l;
 }
 
@@ -56,16 +54,22 @@ bool point_tower_example(std::string_view name, PointTowerLimits& out) {
 
 bool convert_tower_limits(const PointTowerLimits& source, TowerLimits& out, std::string& error) {
   TowerLimits to;
-  // One field: nothing when it is left out, else inside its range (a NaN is in none).
+  // One field: nothing when it is left out, else inside its range (a NaN is in none). A figure
+  // between two units goes to the stricter, a maximum down and a minimum up; one that is a whole
+  // number of units, as nearly as an f32 can say it, is that number.
+  enum class Limit : u8 { Most, Least };
   auto take = [&](const std::optional<f32>& v, f64 low, f64 high, f64 scale, auto& field,
-                  const char* name) {
+                  const char* name, Limit limit = Limit::Most) {
     if (!v) return true;
     const f64 x = static_cast<f64>(*v);
     if (!(x >= low && x <= high)) {
       error = std::string("point tower limits: ") + name + " is out of range";
       return false;
     }
-    field = static_cast<std::remove_reference_t<decltype(field)>>(std::llround(x * scale));
+    f64 units = std::round(x * scale);
+    if (static_cast<f32>(units / scale) != *v)
+      units = limit == Limit::Most ? std::floor(x * scale) : std::ceil(x * scale);
+    field = static_cast<std::remove_reference_t<decltype(field)>>(units);
     return true;
   };
   constexpr f64 k_longest = 100'000.0;
@@ -74,15 +78,16 @@ bool convert_tower_limits(const PointTowerLimits& source, TowerLimits& out, std:
       take(source.short_side_max, 1.0, k_longest, 100.0, to.short_side_max_cm, "short_side_max") &&
       take(source.long_side_max, 1.0, k_longest, 100.0, to.long_side_max_cm, "long_side_max") &&
       take(source.side_ratio_max, 1.0, 1000.0, 1.0e4, to.side_ratio_max, "side_ratio_max") &&
-      take(source.side_clearance, 0.01, k_longest, 100.0, to.side_clearance_cm, "side_clearance") &&
+      take(source.side_clearance, 0.01, k_longest, 100.0, to.side_clearance_cm, "side_clearance",
+           Limit::Least) &&
       take(source.coverage_max, 0.0001, 1.0, 1.0e4, to.coverage_max, "coverage_max") &&
       take(source.tall_coverage_max, 0.0001, 1.0, 1.0e4, to.tall_coverage_max,
            "tall_coverage_max") &&
       take(source.tall_height, 1.0, k_longest, 100.0, to.tall_height_cm, "tall_height") &&
       take(source.travel_max, 1.0, k_longest, 100.0, to.travel_max_cm, "travel_max") &&
       take(source.riser_max, 0.05, 1.0, 1.0e4, to.riser_max, "riser_max") &&
-      take(source.tread_min, 0.05, 2.0, 1.0e4, to.tread_min, "tread_min") &&
-      take(source.flight_width, 0.3, 10.0, 1.0e4, to.flight_width, "flight_width") &&
+      take(source.tread_min, 0.05, 2.0, 1.0e4, to.tread_min, "tread_min", Limit::Least) &&
+      take(source.flight_width, 0.3, 10.0, 1.0e4, to.flight_width, "flight_width", Limit::Least) &&
       take(source.dwelling_depth_max, 1.0, k_longest, 100.0, to.dwelling_depth_max_cm,
            "dwelling_depth_max");
   if (!ok) return false;
@@ -104,6 +109,36 @@ bool convert_tower_limits(const PointTowerLimits& source, TowerLimits& out, std:
   }
   out = to;
   return true;
+}
+
+bool check_tower_limits(const Params& params, std::string& error) {
+  constexpr usize k_tower = static_cast<usize>(Archetype::PointTower);
+  const char* district = nullptr;
+  for (const Style& s : params.styles) {
+    if (district == nullptr && s.archetype_q[k_tower] > 0) district = district_kind_name(s.kind);
+  }
+  // The authored weight too: one so light that its share comes to nothing is refused the same.
+  for (const DistrictStyle& s : params.source.styles) {
+    for (const ArchetypeWeight& w : s.archetypes) {
+      if (district == nullptr && w.archetype == Archetype::PointTower && w.weight > 0.0f)
+        district = district_kind_name(s.kind);
+    }
+  }
+  if (district == nullptr) return true;
+  const TowerLimits& t = params.rules.tower;
+  std::string missing;
+  auto need = [&](i32 value, const char* name) {
+    if (value > 0) return;
+    if (!missing.empty()) missing += ", ";
+    missing += name;
+  };
+  need(t.riser_max, "riser_max");
+  need(t.tread_min, "tread_min");
+  need(t.flight_width, "flight_width");
+  if (missing.empty()) return true;
+  error = std::string("styles[") + district + "]: archetypes gives PointTower a weight, and the " +
+          "point tower limits its stair is drawn from are missing: " + missing;
+  return false;
 }
 
 }  // namespace engine::city

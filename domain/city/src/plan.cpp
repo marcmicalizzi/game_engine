@@ -598,6 +598,8 @@ i64 along_mountain(const Plan& plan, i64 x, i64 z) noexcept {
 
 bool generate_plan(const Params& params, Plan& out, std::string& error, jobs::JobSystem* jobs) {
   out = Plan{};
+  // Asked again here, because a caller may have changed the parameters since they were converted.
+  if (!check_tower_limits(params, error)) return false;
   out.params = params;
   out.key = plan_key(params.source);
   const Params& p = out.params;

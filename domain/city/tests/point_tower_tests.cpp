@@ -10,11 +10,13 @@
 #include <domain/city/city.h>
 
 #include <doctest/doctest.h>
+#include <test_temp_dir.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <iterator>
+#include <optional>
 #include <string>
 
 using namespace engine;
@@ -92,9 +94,8 @@ IslandParams weighted_params_source(u64 seed, f32 radius, f32 lot_width_max = 0.
 Params params_of(const IslandParams& source, const PointTowerLimits& limits) {
   Params p;
   std::string error;
-  const bool ok = params_from_schema(source, p, error);
+  const bool ok = params_from_schema(source, p, error, &limits);
   REQUIRE_MESSAGE(ok, error);
-  p.rules.tower = converted(limits);
   return p;
 }
 
@@ -332,6 +333,9 @@ TEST_CASE("city point tower: the plates are inside the limits their sources give
   u32 per_min = 1000, per_max = 0, floors_min = 1000, floors_max = 0, cars_max = 0;
   i32 depth_min = 100000, depth_max = 0;
   REQUIRE(!towers().empty());
+  MESSAGE(
+      "WAITING, not yet compared with the publisher's page: the Building Code's bounds here, "
+      "BC 3002.2, 1006.3.1, 3002.4 and 1007.1.1");
   for (const Building& b : towers()) {
     const i64 w = b.footprint.width();
     const i64 d = b.footprint.depth();
@@ -349,7 +353,7 @@ TEST_CASE("city point tower: the plates are inside the limits their sources give
     u32 stairs = 0, cars = 0;
     i32 sx[2] = {}, sz[2] = {};
     for (const Core& c : b.cores) {
-      // New York Building Code 3002.2: at most four cars in a hoistway.
+      // New York Building Code (BC) 3002.2, not yet compared: at most four cars in a hoistway.
       CHECK(c.elevators <= 4);
       cars += c.elevators;
       if (c.stair != 0 && stairs < 2) {
@@ -358,18 +362,19 @@ TEST_CASE("city point tower: the plates are inside the limits their sources give
       }
       stairs += c.stair;
     }
-    // BC 1006.3.1: two exits a storey. Approved Document B vol. 1, 3.30, the same from a top storey
-    // 18 m up.
+    // Approved Document B vol. 1, 3.30: two stairs from a top storey 18 m up. BC 1006.3.1, not yet
+    // compared: two exits a storey.
     CHECK(stairs == 2);
-    // BC 3002.4: an elevator from five storeys.
+    // BC 3002.4, not yet compared: an elevator from five storeys.
     CHECK(cars >= 1);
-    // BC 1007.1.1: with sprinklers, the exits at least a third of the plan's diagonal apart. The
+    // BC 1007.1.1, not yet compared: with sprinklers, the exits at least a third of the plan's
+    // diagonal apart. The
     // building rules' own figure is 0.33, a hair under a third, and is what holds centre to
     // centre; the clause measures door to door, which the walk's case holds to the third.
     const f64 apart = std::hypot(f64(sx[0] - sx[1]), f64(sz[0] - sz[1]));
     CHECK(apart >= 0.33 * std::hypot(f64(w), f64(d)) - 1.0);
-    // The dwellings: from the facade to the corridor at most 30 ft, New York's Multiple Dwelling
-    // Law 30(3) for a room lit from the street or a yard.
+    // The dwellings: from the facade to the corridor at most the 9.14 m of `first_limits`, that
+    // set's own figure and no source's here.
     u32 per = 0;
     i64 core = 0;
     for (const Unit& u : b.units) {
@@ -410,8 +415,12 @@ TEST_CASE("city point tower: the plates are inside the limits their sources give
 // allows a flat whose escape goes two ways: 30 m from its entrance door to the stair (3.36,
 // Table 3.1). Both stairs are held to it, not only the nearer. And when the two stairs' doors
 // come nearer each other than a third of the plate's diagonal, which is New York's Building Code
-// 1007.1.1 with sprinklers, measured between the doorways' centres as its 1007.1.1.1 says.
+// 1007.1.1 with sprinklers, measured between the doorways' centres as its 1007.1.1.1 says; neither
+// clause has been compared with its publisher's page yet.
 TEST_CASE("city point tower: every dwelling has a window and walks to both stairs") {
+  MESSAGE(
+      "WAITING, not yet compared with the publisher's page: the third of the diagonal between "
+      "the stairs' doors, BC 1007.1.1 and 1007.1.1.1");
   f64 near_max = 0.0, far_max = 0.0, doors_min = 1.0;
   u32 dwellings = 0;
   REQUIRE(!towers().empty());
@@ -655,26 +664,198 @@ TEST_CASE("city point tower: the stairs' separation holds on a plate half a kilo
   CHECK(std::max(b.footprint.width(), b.footprint.depth()) > 50000);
 }
 
-// Fails when a rule set that picks no limits builds a point tower or moves any other lot, when an
-// example gains or loses a figure that changes what it builds, or when a set that is out of range
-// or half given is taken.
-TEST_CASE("city point tower: nothing picked builds none, and each named example builds its own") {
-  const IslandParams source = weighted_params_source(k_golden_seed, 2000.0f);
-  auto same_as_default = [](const Plan& plan) {
-    const Plan& base = default_plan();
-    REQUIRE(plan.lots.size() == base.lots.size());
-    u32 moved = 0;
-    for (u32 i = 0; i < plan.lots.size(); ++i)
-      moved += plan.lots[i].archetype == base.lots[i].archetype ? 0u : 1u;
-    return moved == 0;
-  };
-  Params none;
+// Fails when a hoistway is given more cars than its record can hold: a core keeps the count in
+// eight bits, and with no limit on the cars and one asked for every dwelling a lot 3 km deep has
+// room for hundreds a row. What the core records is held to the cars drawn on the floor.
+TEST_CASE("city point tower: a hoistway holds no more cars than its core can record") {
+  Plan plan = weighted_plan();
+  REQUIRE(!towers().empty());
+  const u32 lot = towers()[0].lot;
+  Lot& l = plan.lots[lot];
+  l.rect = Rect{l.rect.x0, l.rect.z0, l.rect.x0 + 300000, l.rect.z0 + 300000};
+  Rules& r = plan.params.rules;
+  r.tower = converted(stair_only());
+  r.stair_separation_q = to_q16(0.98f);
+  r.max_travel_cm = 1000000;
+  r.units_per_elevator = 1;
+  Grammar grammar(plan);
+  Building b;
   std::string error;
-  REQUIRE_MESSAGE(params_from_schema(source, none, error), error);
-  Plan bare = make_plan(none);
-  CHECK(towers_of(bare).empty());
-  CHECK(same_as_default(bare));
-  // And a lot dealt one under other rules is refused, with the reason.
+  REQUIRE_MESSAGE(grammar.generate(lot, Stage::Floors, b, &error), error);
+  u32 recorded = 0, most = 0, drawn = 0;
+  for (const Core& c : b.cores) {
+    recorded += c.elevators;
+    most = std::max(most, u32{c.elevators});
+  }
+  const Floor& ground = b.floors[0];
+  for (u32 s = ground.first_space; s < ground.first_space + ground.space_count; ++s)
+    drawn += b.spaces[s].kind == SpaceKind::Elevator ? 1u : 0u;
+  MESSAGE("a footprint " << b.footprint.width() << " by " << b.footprint.depth() << " cm, "
+                         << b.floors.size() << " floors: " << drawn << " cars drawn, " << recorded
+                         << " recorded, " << most << " in a hoistway");
+  CHECK(recorded == drawn);
+  CHECK(most > 128);  // else the lot asked for too few to tell
+}
+
+// Each refusal below fails when a weight above zero is taken with no limits that size a stair, when
+// the sentence stops naming the district or a missing limit, or when a caller can go round it.
+const char* const k_stair_fields[] = {"riser_max", "tread_min", "flight_width"};
+
+void refused_by_name(bool taken, const std::string& error) {
+  CHECK(!taken);
+  CHECK_MESSAGE(error.find("downtown") != std::string::npos, error);
+  CHECK_MESSAGE(error.find("PointTower") != std::string::npos, error);
+  for (const char* field : k_stair_fields)
+    CHECK_MESSAGE(error.find(field) != std::string::npos, error);
+}
+
+TEST_CASE("city point tower: a weight with no limits picked is refused by name") {
+  IslandParams source = weighted_params_source(k_golden_seed, 2000.0f);
+  Params p;
+  std::string error;
+  refused_by_name(params_from_schema(source, p, error), error);
+  MESSAGE(error);
+  // An empty set is no limits either, and neither is a set with everything but the stair.
+  PointTowerLimits limits;
+  error.clear();
+  refused_by_name(params_from_schema(source, p, error, &limits), error);
+  limits = first_limits();
+  for (std::optional<f32>* field : {&limits.riser_max, &limits.tread_min, &limits.flight_width})
+    field->reset();
+  error.clear();
+  refused_by_name(params_from_schema(source, p, error, &limits), error);
+  // A weight too light to come to any share is still a weight.
+  for (DistrictStyle& s : source.styles) {
+    for (ArchetypeWeight& w : s.archetypes)
+      w.weight = w.archetype == Archetype::PointTower ? 1.0e-9f : w.weight;
+  }
+  error.clear();
+  refused_by_name(params_from_schema(source, p, error), error);
+}
+
+TEST_CASE("city point tower: england alone sizes no stair, so its weight is refused by name") {
+  const PointTowerLimits england = example("england");
+  Params p;
+  std::string error;
+  refused_by_name(
+      params_from_schema(weighted_params_source(k_golden_seed, 2000.0f), p, error, &england),
+      error);
+}
+
+TEST_CASE("city point tower: a plan is refused when its limits were taken away after conversion") {
+  Params p = weighted_params(k_golden_seed, 900.0f);
+  Plan plan;
+  std::string error;
+  p.rules.tower.tread_min = 0;
+  CHECK(!generate_plan(p, plan, error));
+  CHECK_MESSAGE(error.find("tread_min") != std::string::npos, error);
+  CHECK_MESSAGE(error.find("riser_max") == std::string::npos, error);
+  p.rules.tower = TowerLimits{};
+  error.clear();
+  refused_by_name(generate_plan(p, plan, error), error);
+  CHECK(plan.lots.empty());
+}
+
+// No parameter file can give the limits yet, so one that weighs the archetype is refused whole, and
+// so is a plan file whose parameters do, which is how a scene and the world come by a plan.
+TEST_CASE("city point tower: a parameter file or a plan file that weighs one is refused by name") {
+  const engine::test::TempDir tmp("city_point_tower_params");
+  const std::string path = tmp.file("params.json");
+  std::string error;
+  REQUIRE(write_params_file(path, weighted_params_source(k_golden_seed, 900.0f), &error));
+  Params p;
+  refused_by_name(read_params_file(path, p, error), error);
+  CHECK_MESSAGE(error.find("params.json") != std::string::npos, error);
+
+  PlanFile file;
+  plan_to_schema(make_plan(engine::city::test::make_params(k_golden_seed, 900.0f)), file);
+  Plan back;
+  error.clear();
+  REQUIRE_MESSAGE(plan_from_schema(file, back, error), error);
+  file.params = weighted_params_source(k_golden_seed, 900.0f);
+  refused_by_name(plan_from_schema(file, back, error), error);
+}
+
+// Fails when the default weight, which is none, starts to need limits, or when limits with no
+// weight to use them change a lot.
+TEST_CASE("city point tower: at the default weight limits are not asked for and change nothing") {
+  const IslandParams source = default_island_params();
+  const PointTowerLimits limits = example("new_york_city");
+  Params bare, given;
+  std::string error;
+  REQUIRE_MESSAGE(params_from_schema(source, bare, error), error);
+  REQUIRE_MESSAGE(params_from_schema(source, given, error, &limits), error);
+  CHECK(hash_plan(make_plan(bare)) == hash_plan(make_plan(given)));
+  // An entry of zero is no weight.
+  IslandParams zero = weighted_params_source(k_golden_seed, 900.0f);
+  for (DistrictStyle& s : zero.styles) {
+    for (ArchetypeWeight& w : s.archetypes)
+      w.weight = w.archetype == Archetype::PointTower ? 0.0f : w.weight;
+  }
+  CHECK_MESSAGE(params_from_schema(zero, bare, error), error);
+}
+
+// Fails when a plan made with limits is written: the file would hold neither them nor a key that
+// tells them apart.
+TEST_CASE("city point tower: a plan made with limits is not written to a file") {
+  const engine::test::TempDir tmp("city_point_tower_plan");
+  const std::string path = tmp.file("plan.json");
+  Plan plan = make_plan(weighted_params(k_golden_seed, 900.0f));
+  std::string error;
+  CHECK(!write_plan_file(path, plan, &error));
+  CHECK_MESSAGE(error.find("limits") != std::string::npos, error);
+  CHECK(!write_plan_file(path, plan, nullptr));
+  std::FILE* made = std::fopen(path.c_str(), "rb");
+  CHECK(made == nullptr);
+  if (made != nullptr) std::fclose(made);
+}
+
+// Fails when a figure between two units is taken to the looser one, or when a figure that is a
+// whole number of units loses one to the width of an f32.
+TEST_CASE("city point tower: a limit between two units goes to the stricter") {
+  PointTowerLimits l = first_limits();
+  l.short_side_max = 30.486f;  // maxima go down
+  l.side_ratio_max = 1.30006f;
+  l.travel_max = 29.999f;
+  l.riser_max = 0.17788f;
+  l.side_clearance = 6.092f;  // minima go up
+  l.tread_min = 0.27941f;
+  l.flight_width = 1.11761f;
+  TowerLimits t = converted(l);
+  CHECK(t.short_side_max_cm == 3048);
+  CHECK(t.side_ratio_max == 13000);
+  CHECK(t.travel_max_cm == 2999);
+  CHECK(t.riser_max == 1778);
+  CHECK(t.side_clearance_cm == 610);
+  CHECK(t.tread_min == 2795);
+  CHECK(t.flight_width == 11177);
+  t = converted(example("new_york_city"));
+  CHECK(t.storey_area_max_cm2 == 9'290'304);
+  CHECK(t.short_side_max_cm == 3048);
+  CHECK(t.long_side_max_cm == 3962);
+  CHECK(t.side_clearance_cm == 610);
+  CHECK(t.coverage_max == 6500);
+  CHECK(t.tall_coverage_max == 5000);
+  CHECK(t.tall_height_cm == 9144);
+  CHECK(t.riser_max == 1778);
+  CHECK(t.tread_min == 2794);
+  CHECK(t.flight_width == 11176);
+  CHECK(t.dwelling_depth_max_cm == 0);
+}
+
+// Fails when an example gains or loses a figure that changes what it builds, when a building can be
+// made under rules that size no stair, or when a set that is out of range or half given is taken.
+// The new_york_city example's stair and its cars a hoistway are the Building Code's by clause and
+// have not been compared with its publisher's page yet, so what is pinned for it is what those
+// figures build and no statement that they are right.
+TEST_CASE("city point tower: each named example builds its own") {
+  MESSAGE(
+      "WAITING, not yet compared with the publisher's page: new_york_city's riser, tread and "
+      "flight (BC 1011.5.2, 1011.2, 1011.6) and its cars a hoistway (BC 3002.2)");
+  const IslandParams source = weighted_params_source(k_golden_seed, 2000.0f);
+  std::string error;
+  // A lot that names the archetype under rules that size no stair fails, with the reason.
+  Plan bare = default_plan();
   REQUIRE(!towers().empty());
   bare.lots[towers()[0].lot].archetype = Archetype::PointTower;
   Building b;
@@ -683,11 +864,8 @@ TEST_CASE("city point tower: nothing picked builds none, and each named example 
   CHECK_MESSAGE(error.find("pick no limits") != std::string::npos, error);
 
   REQUIRE(point_tower_examples().size() == 2);
-  // England's document sizes no stair, so alone it builds none.
-  const Plan england = plan_of(source, example("england"));
-  CHECK(towers_of(england).empty());
-  CHECK(same_as_default(england));
-  // With a stair of the scene's own it does; and New York's builds the first towers over again.
+  // England's document sizes no stair; with one of the scene's own it builds towers, and New
+  // York's builds the first towers over again.
   PointTowerLimits england_stair = stair_only();
   england_stair.travel_max = example("england").travel_max;
   struct Made {

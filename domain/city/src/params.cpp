@@ -539,7 +539,8 @@ bool convert_rules(const BuildingRules& r, Rules& out, std::string& error) {
 
 }  // namespace
 
-bool params_from_schema(const IslandParams& source, Params& out, std::string& error) {
+bool params_from_schema(const IslandParams& source, Params& out, std::string& error,
+                        const PointTowerLimits* tower) {
   if (!source.format.empty() && source.format != k_params_format) {
     error = "format is '" + source.format + "', not " + k_params_format;
     return false;
@@ -705,6 +706,8 @@ bool params_from_schema(const IslandParams& source, Params& out, std::string& er
     }
   }
   if (!convert_rules(p.building, out.rules, error)) return false;
+  if (tower != nullptr && !convert_tower_limits(*tower, out.rules.tower, error)) return false;
+  if (!check_tower_limits(out, error)) return false;
   for (const OpeningHours& h : p.hours) {
     const u32 k = static_cast<u32>(h.kind);
     if (k >= k_work_kinds || h.open > 1440 || h.close > 1440 || h.days > 0x7f) {
