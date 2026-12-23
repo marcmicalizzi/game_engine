@@ -69,6 +69,7 @@ struct ScenePipelineFacts {
   // The sun's disc is sampled (R455): the renderer's word as R380's is, `renderer.shadow.sun_disc`
   // read once at the load, so a pipeline made later in play carries what the loaded ones do.
   bool sun_disc = false;
+  bool wet = false;        // a surface the rain has wet (`wet_surfaces_held`, W408)
   bool operator==(const ScenePipelineFacts&) const noexcept = default;
 };
 

@@ -14,6 +14,7 @@
 #include <systems/renderer/water_live_detail.h>
 #include <systems/renderer/water_live_slope.h>
 #include <systems/renderer/water_reflect.h>
+#include <systems/renderer/wet_surfaces.h>
 
 #include <cstring>
 #include <renderer_log.h>
@@ -170,7 +171,8 @@ bool ReferenceRenderer::create_pipelines(std::string* error) {
   // pipelines are keyed by (W373), which decides whether a live film is a sheet. A live sheet's
   // variance is by the resolve's law too: the flume's runs (W365), and the budget of the flow's
   // ripples (R274), which with no footprint here stays in the lobe (water_ground.slang). With none
-  // of them the tracer is made with no constant, the one it was. R464's is one of them: a lamp that
+  // of them, nor W408's wet surfaces, the tracer is made
+  // with no constant, the one it was. R464's is one of them: a lamp that
   // casts no shadow, where the frame lights one, whatever the renderer's own shadows, since the
   // tracer always traces its lamps.
   gfx::Specialization spec;
@@ -185,6 +187,7 @@ bool ReferenceRenderer::create_pipelines(std::string* error) {
   water_live_detail_specialize(spec, wet, renderer_->resolve_diagnose());
   scene_coat_specialize(spec, scene_->has_coated_materials());
   scene_lamp_pictures_specialize(spec, renderer_->lamp_pictures());
+  scene_wet_specialize(spec, wet_surfaces_held(scene_->data()));
   const bool traced =
       spec.count != 0u
           ? gfx::create_compute_pipeline(*device_, shader->module, "path_trace_main", layouts,

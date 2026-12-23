@@ -217,6 +217,8 @@ engine_shaders(NAME gfx_tests
           shaders/formation_probe.slang shaders/exact_probe.slang
           # R462: the depth march over a made-up buffer.
           shaders/depth_march_probe.slang
+          # W408: a wet surface's term and what it reads of the material table.
+          shaders/wet_surface_probe.slang
           # R303: the pool pass at its old group width, held to the shipped module's bytes.
           shaders/deform_group128.slang
           # R190: the structure cache's overflow kept by a key of the scene, with its two instance
@@ -265,7 +267,7 @@ if(TARGET engine_gfx_tests)
                                           tests/world_eye_tests.cpp
                                           tests/water_shading_tests.cpp tests/terrain_material_tests.cpp
                                           tests/water_live_ground_tests.cpp
-                                          tests/wet_ground_tests.cpp
+                                          tests/wet_ground_tests.cpp tests/wet_surface_tests.cpp
                                           tests/stochastic_material_tests.cpp
                                           tests/formation_tests.cpp
                                           # R462: the depth march on a card against its mirror.

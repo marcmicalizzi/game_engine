@@ -103,6 +103,8 @@ engine_module_tests(NAME water PARTS 6
           tests/whitecap_tests.cpp
           # R344: the reference path tracer's wet ground against the resolve's.
           tests/wet_reference_scene_tests.cpp
+          # W408: the wet band a body states on a wall that stands in it, read, laid and drawn.
+          tests/wet_wall_tests.cpp
   DEPS renderer gfx tunables)
 if(TARGET engine_water_tests)
   target_compile_definitions(engine_water_tests PRIVATE ENGINE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")

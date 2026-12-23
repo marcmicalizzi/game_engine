@@ -24,6 +24,7 @@
 #include <systems/renderer/water_reach.h>
 #include <systems/renderer/water_reflect.h>
 #include <systems/renderer/water_refract.h>
+#include <systems/renderer/wet_surfaces.h>
 
 #include <string>
 #include <utility>
@@ -117,6 +118,7 @@ ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, b
   water_channel_flume_specialize(out.specialization, facts.water);
   scene_coat_specialize(out.specialization, facts.coat);  // R469 (`renderer.material.clear_coat`)
   scene_lamp_pictures_specialize(out.specialization, facts.lamp_pictures);  // R459
+  scene_wet_specialize(out.specialization, facts.wet);    // W408
   return out;
 }
 

@@ -32,6 +32,7 @@
 #include <systems/renderer/water_caps.h>
 #include <systems/renderer/water_reflect.h>
 #include <systems/renderer/water_refract.h>
+#include <systems/renderer/wet_surfaces.h>
 
 #include <accumulation_need.h>
 #include <accumulation_pass.h>
@@ -2440,7 +2441,8 @@ ResolveKey SceneRenderer::early_resolve_key(const gfx::Shader& resolve) const {
                     .coat = scene_->has_coated_materials(),              // R469
                     .unshadowed = resolved_.shadows && unshadowed_lamps_,   // R464
                     .lamp_pictures = lamp_pictures_,                     // R459
-                    .sun_disc = resolved_.shadows && sun_disc_on_};      // R455
+                    .sun_disc = resolved_.shadows && sun_disc_on_,       // R455
+                    .wet = wet_surfaces_held(scene_->data())};           // W408
 }
 
 // R377: the early resolve taken after the load's batch (`create_pipelines`' `take_early`), or made
@@ -3008,6 +3010,7 @@ ScenePipelineFacts SceneRenderer::pipeline_facts() const {
   facts.coat = scene_->has_coated_materials();  // R469
   facts.unshadowed_lamps = unshadowed_lamps_;   // R464
   facts.sun_disc = sun_disc_on_;                // R455
+  facts.wet = wet_surfaces_held(scene_->data());  // W408
   return facts;
 }
 

@@ -75,6 +75,10 @@ struct ResolveVariant {
   bool tint = false;  // an instance declares a tint (R261, `SceneDesc::tints`): the file's to say
   bool unshadowed = false;  // R464: `SceneLightBits::unshadowed`, set where the resolve traces
   bool lamp_pictures = false;  // a lamp throws a picture (R459, `SceneLightBits::pictures`): the same
+  // A surface the rain has wet (W408, `wet_surfaces_held`): the file's to say too. That a film makes
+  // such a surface one that may reflect is not guessed, so a scene that reflects by its water alone
+  // makes its resolve at creation.
+  bool wet = false;
   bool operator==(const ResolveVariant&) const noexcept = default;
 };
 
@@ -303,6 +307,7 @@ struct ResolveKey {
   bool unshadowed = false;  // R464's (`gfx::k_spec_scene_unshadowed_lamps`), only where it traces
   bool lamp_pictures = false;  // R459's (`gfx::k_spec_scene_lamp_pictures`)
   bool sun_disc = false;       // R455's (`gfx::k_spec_sun_disc`), only where it traces
+  bool wet = false;                 // W408's (`gfx::k_spec_scene_wet`)
   bool operator==(const ResolveKey&) const noexcept = default;
 };
 

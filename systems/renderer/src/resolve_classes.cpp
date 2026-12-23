@@ -23,6 +23,7 @@
 #include <systems/renderer/water_reach.h>
 #include <systems/renderer/water_reflect.h>
 #include <systems/renderer/water_refract.h>
+#include <systems/renderer/wet_surfaces.h>
 
 #include <cstring>
 #include <shaders/visibility_resolve_rt_terrain_stochastic_ground.spv.h>
@@ -306,6 +307,7 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
           water_channel_flume_specialize_class(folded.specialization, c);
           scene_coat_specialize(folded.specialization, scene_->has_coated_materials());  // R469
           scene_lamp_pictures_specialize(folded.specialization, lamp_pictures_);         // R459
+          scene_wet_specialize(folded.specialization, wet_surfaces_held(scene_->data()));  // W408
         }
         if (!gfx::create_graphics_pipeline(device, folded, pipelines_.resolve_class_folded[f][c],
                                            error)) {

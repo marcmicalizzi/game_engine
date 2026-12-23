@@ -32,6 +32,7 @@
 #include <systems/renderer/water_caps.h>
 #include <systems/renderer/water_reach.h>
 #include <systems/renderer/water_reflect.h>
+#include <systems/renderer/wet_surfaces.h>
 
 #include <algorithm>
 #include <atomic>
@@ -918,6 +919,7 @@ ResolveVariant predict_resolve_variant(const SceneDesc& desc, const ResolvedSett
   v.diagnose = resolve_diagnose_of(resolved);  // R283 S6: zero with `direct`, as the renderer's
   v.color_format = color_format;
   v.tint = !desc.tints.empty();  // R261: as the load sets `SceneData::tinted`, from the same list
+  v.wet = wet_surfaces_held(desc);  // W408: the load's own question
   for (const SceneMeshInfo& info : desc.mesh_info) {
     if (info.water.has_value()) v.water = true;
     // R273: a body drawn from a live grid keys the resolve as the renderer will, by the grid's own
@@ -1068,6 +1070,7 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
       variant.water && variant.shadows && water_reflect_pass_tunable();
   stats_.key.tint = variant.tint;                    // R261
   stats_.key.lamp_pictures = variant.lamp_pictures;  // R459
+  stats_.key.wet = variant.wet;    // W408
   // W133: a guess as R330's is; a scene whose water is all closed or calm holds no whitecaps, and
   // with the switch on its early pipeline is made again.
   stats_.key.whitecaps = variant.water && water_whitecaps_tunable();
@@ -1140,6 +1143,7 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
     facts.unshadowed_lamps = stats_.key.unshadowed;  // R464
     facts.lamp_pictures = stats_.key.lamp_pictures;
     facts.sun_disc = stats_.key.sun_disc;  // R455
+    facts.wet = stats_.key.wet;
     const ResolvePipelineChoice choice =
         resolve_pipeline_choice(facts, predicted.shadows, stats_.key.diagnose);
     std::string missing;
@@ -1265,6 +1269,7 @@ bool EarlyPipelines::take(const ResolveKey& key, gfx::PipelineHandle& out) {
       if (key.unshadowed != stats_.key.unshadowed) add("unshadowed");           // R464
       if (key.lamp_pictures != stats_.key.lamp_pictures) add("lamp_pictures");  // R459
       if (key.sun_disc != stats_.key.sun_disc) add("sun_disc");                 // R455
+      if (key.wet != stats_.key.wet) add("wet");  // W408
       if (!(key.layout == stats_.key.layout)) add("layout");
       stats_.reason =
           "asked for " + key.module + ", started " + stats_.key.module + "; differs in " + differs;

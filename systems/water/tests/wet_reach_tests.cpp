@@ -23,6 +23,7 @@
 #include <domain/gfx/water_whitecaps.h>
 #include <domain/gfx/wet_ground.h>
 #include <domain/gfx/wet_reach.h>
+#include <domain/gfx/wet_surface.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/scene_pipeline_list.h>
 #include <systems/renderer/water_reach.h>
@@ -435,7 +436,7 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
   // **The fullest word the resolve can be made with** (gfx.md, "Specialization constants"): every
   // scene fact away from its default, a lamp's web and a live body in the diagnostic word, every
   // switch on. Twelve constants first, then each of the others added alone, so that one that stops
-  // being set, or that takes another's place, is named; twenty-nine in all, and there is room.
+  // being set, or that takes another's place, is named; thirty in all, and there is room.
   struct Restore {
     ~Restore() {
       (void)tunables::apply_overrides(
@@ -512,6 +513,8 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
   // W387's switch (off), on every water module.
   REQUIRE(tunables::apply_overrides("renderer.water.channel_flume=true"));
   adds(gfx::k_spec_water_channel_flume);
-  CHECK(fullest.count == 29u);
+  full.wet = true;  // W408: a surface the rain or a waterline has wet
+  adds(gfx::k_spec_scene_wet);
+  CHECK(fullest.count == 30u);
   CHECK(fullest.count <= gfx::k_max_specialization);
 }

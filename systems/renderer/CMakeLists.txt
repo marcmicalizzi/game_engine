@@ -74,6 +74,8 @@ engine_module(NAME renderer LAYER systems
           src/water_live_detail.cpp
           # R458: the indirect highlight's own occlusion, its switch and its constant.
           src/highlight_occlusion.cpp
+          # W408: a surface the rain has wet: the kinds, the record in the table, the constant.
+          src/wet_surfaces.cpp
           src/resolve_classes.cpp src/early_pipelines.cpp src/temporal_change.cpp src/texture_feedback.cpp
           src/exposure_pass.cpp
           # R162: the sun's ray on alternating pixels, under renderer.shadow.sun_alternate.
@@ -162,6 +164,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/projected_material_tests.cpp
                     # R261: an instance's tint, in every reader of a surface's colour.
                     tests/instance_tint_tests.cpp
+                    # W408: a surface the rain has wet, in every reader, and a dry scene's bytes.
+                    tests/wet_surfaces_tests.cpp
                     tests/dynamic_instances_tests.cpp tests/fire_tests.cpp tests/lamp_tests.cpp tests/lamp_shadow_map_tests.cpp
                     # R389: a lamp's photometric web, read, carried and drawn.
                     tests/lamp_web_tests.cpp
