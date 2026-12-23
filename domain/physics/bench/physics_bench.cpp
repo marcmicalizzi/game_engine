@@ -8,6 +8,7 @@
 // of free fall: a pile that is allowed to sleep costs nothing after a second and would make the
 // number a measure of the sleep heuristic rather than of the solver.
 
+#include <core/base/assert.h>
 #include <core/base/macros.h>
 #include <core/containers/vector.h>
 #include <core/jobs/job_system.h>
@@ -180,6 +181,8 @@ ENGINE_BENCH_ARGS(physics_step_hinged_pairs, "physics.step.hinged_pairs_1000", 1
     ConstraintId id;
     world.create_constraint(hinge, id);
   }
+  ENGINE_VERIFY(world.constraint_count() == (hinged ? k_pairs : 0u),
+                "physics bench: a hinge was refused, and the hinged rows would measure free pairs");
   world.optimize_broad_phase();
   for (u32 i = 0; i < 30; ++i)
     world.step();
