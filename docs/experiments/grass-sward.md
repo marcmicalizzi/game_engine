@@ -1716,7 +1716,9 @@ with a meadow of several patches beside it, since one repeated patch makes the r
 ## The card's law (G305)
 
 2026-12-22, roadmaps G305 and G247. Built in `msvc-debug`, its cases with no device green; the
-step drawn on a graphics card on 2026-12-23 (the measure, below), the cost and the looks owed.
+step drawn on a graphics card on 2026-12-23 (the measure, below): **the law takes the patch's turn
+out and shrinks the step, and does not close it but under the maps with a low sun behind.** Owed: the
+drawn card against its summed blades (`shading_tests.cpp`), not recorded yet, the cost and the looks.
 The form the section above asks for: behind `renderer.sward.card_law`,
 **off** by default, a pixel of a sward's card is shaded as the mean of the blades the card stands for, whatever way its plane or its baked normal
 faces, so its tone does not turn with its patch. Off, no pipeline carries the constant and no load
@@ -1826,8 +1828,10 @@ degrees are the sward's own, 1.7 m and 10 m up; "round" is the sun's azimuth fro
 | 60°, to the side | 22° / 45° | 0.833 / 0.769 | 0.886 / 0.833 |
 | 60° | straight down | 0.667 | 0.709 |
 
-**It meets the section's bound of about 1 L\* only for the sward's own eyes, with the sun behind
-the eye or low**: there it is within 5.2 % of the sun's share. **With a high sun to the side it is
+**By this arithmetic, of the sun's share alone, it meets the section's bound of about 1 L\* only for
+the sward's own eyes, with the sun behind the eye or low** (the cards as drawn do not, but for one
+line of six, the maps with a low sun behind: the measure, below): there it is within 5.2 % of the
+sun's share. **With a high sun to the side it is
 11 and 14 % dark** on opaque blades at those eyes, 2.1 and 2.7 L* at a turf's 40 if the sun's share
 were the whole tone, and 9 and 10 % on transmitting ones: past the bound, and of the size of the
 darkening G247 was opened for. Beyond the side the opaque ratio falls further, but of little light:
@@ -1894,7 +1898,7 @@ the arithmetic are its cost: **resolve on the walked meadow at 3840 x 2160, nati
 `____` / `____` ms** (owed).
 
 **What it does not close.** The cards carry no straw: their records have a neutral hue and no age,
-so where a kind has dead blades the near form's mean stands above the cards' by about 0.6, 2.0 and
+so where a kind has dead blades and `renderer.sward.vertex_shade` draws them (off by default) the near form's mean stands above the cards' by about 0.6, 2.0 and
 4.7 L* at a dead share of 0.03, 0.1 and 0.25. The mend is in the cook (a card's record carrying its
 kind's mean age), which moves cooked bytes, and is G312's.
 
@@ -1908,9 +1912,11 @@ the maps at 1,080 rows, under the hundred a patch's own mean asks.
 
 Taken on 2026-12-23 at commit `044fbd755`, `msvc-debug`, an RTX 5090, 1920 x 1080. The graphics
 card was otherwise idle and the machine was not quiet; these are lightnesses of a picture and no
-times. H2 is the mean L* of the turned strip's own pixels, near form -> cards, and in brackets the
-step, cards less near form, so a negative one is a card too dark. The spread is the standard
-deviation of the patches' mean L*, over all eight in every line.
+times. The H2 columns give the L* of the mean colour of the turned strip's own pixels, near form ->
+cards, and in brackets the step, cards less near form, so a negative one is a card too dark. The
+spread is the standard deviation of the L* of each patch's mean colour, over all eight in every line.
+ΔE is the ΔE*ab between the two forms' mean colours, each over its own pixels; square − diagonal is the
+cards' alone, the two strips at 25 m.
 
 | Configuration | H2 L* off | H2 L* on | ΔE off / on | square − diagonal L*, off / on | patches' spread L*, off / on |
 |---|---|---|---|---|---|
@@ -1924,9 +1930,11 @@ deviation of the patches' mean L*, over all eight in every line.
 **The turn is gone and the step is not.** Under the law the square and the diagonal strips agree, and
 the turned patches with each other, at every sun on both tiers. The step is smaller in every line, but
 only the maps with a low sun behind come within the bound of about 1 L*; the other five leave the
-cards dark, and with the sun ahead the step changes sign, from too light to too dark. How much of
-what is left is the one inclination's, the shadow term's or the missing straw's, the case does not
-separate. With the law off and the sun behind the eye the square strip is the lighter, as the 1.14
+cards dark, and with the sun ahead the step changes sign, from too light to too dark. **Why it
+stays open is not known**, and the case cannot say. What would tell is the resolve's own figures on
+a drawn card, the sun, its shadow and the ambient each apart, and a look. None of it is straw: a
+blade's age is drawn only under `renderer.sward.vertex_shade`, which the case leaves off, so its near
+form is of one tone. With the law off and the sun behind the eye the square strip is the lighter, as the 1.14
 says, but not on the ray path at 60°, where it is the darker by 0.530346; that is not explained.
 
 The cases with no device (`sward_card_tests.cpp`) hold the f32 form to the summed leaves, the tone to
@@ -1934,4 +1942,4 @@ a patch turned by any angle, the law to 6 % of the blades with the sun behind th
 and the energy to the leaves'; the side, the high eye and the rest of that table are printed
 (`CARD WEAK`) and held to nothing. `sway_forms_load_tests.cpp` holds the records' load under this
 switch alone; `shading_tests.cpp` holds a drawn card to 2 of 255 of the summed blades, and a pixel
-that is no card's to today's bytes.
+that is no card's to today's bytes; that it does so on a graphics card is not recorded yet.
