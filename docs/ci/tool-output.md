@@ -101,3 +101,48 @@ five `2>&1` captures of a program's lines in three tests' files, four of them re
 exit code, and one file that collapses whitespace to match across lines (`test-costs.Tests.ps1`: the
 mended check, a script-mode error with no stdout line to land in it, and the tool's own single
 stream, wrapped by `Out-String`).
+
+## A child that never ran is not a wrong answer
+
+Most tools tests start their tool in a pwsh of its own and read its exit code and its text. A pwsh
+that dies before it reads the script leaves an exit code and a text too, and the check then failed as
+if the tool had answered wrongly: `tools.slot`'s "claim without -Owner is a usage error (2)" did so
+once, on a path that can only exit 2 (roadmap T297). So a tools test starts its child through
+[`tools/lib/TestChild.psm1`](../../tools/lib/TestChild.psm1), which gives a verdict beside the code:
+
+| Verdict | What happened |
+|---|---|
+| `answered` | the script was reached and the process exited; the code is the script's, or a kill's if something ended it part-way |
+| `never-ran` | the host could not be started, or it exited before the script's first statement; a script that is not there is this too, since nothing the test asked for ran |
+| `killed` | it outlived the helper's timeout (900 s, under CTest's 1500; `-TimeoutSeconds`) and was stopped with every process under it |
+
+**A mark tells the first two apart.** The child runs `tools/lib/TestChildStart.ps1`, which writes a
+file and then becomes the script; no file, no script. An exit code cannot do it: a runtime that found
+no memory to start in exited 137, a kill's code as well, and an empty output is what many scripts that
+ran leave. The mark is a file and not a line, so the child's output is its script's own.
+
+**A child that never ran, or was killed, fails the next check whatever that check asked**, because "the
+exit code is not 0" holds of a child that never ran. It is not started again. What a failure prints:
+
+```
+  FAIL claim without -Owner is a usage error (2)
+       the child never ran (exit 137 after 0.1 s): pwsh -NoProfile -File <repo>/tools/slot.ps1 claim -Slot 1 -SlotsDir <scratch>/slots
+         why: the host exited before the script's first statement
+         it said: GC heap initialization failed with error 0x8007000E
+         it said: Failed to create CoreCLR, HRESULT: 0x8007000E
+         started 2026-12-23 21:16:48.893; not tried again
+         the machine then: load average 7.06 7.46 6.75 on 4 processors; memory 14181 of 16087 MB available, swap 0 of 0 MB free; 103 processes; temp folder 32587 MB free
+```
+
+(a pwsh given too little address space on purpose). The same is said in one line when the child ends,
+for a test that stops on an error of its own before its next check. A check that fails on a child that
+did answer prints `last child: answered, exit <n> after <s>` and its text.
+
+In a test: `Invoke-TestScript <script> <arguments>` for `& pwsh -NoProfile -File <script> <arguments>`
+(it sets `$LASTEXITCODE` as that does; the result has `Code`, `Out`, `Lines`, `Err`),
+`Invoke-TestChild` for a host, host switches, a timeout or a `-Command` text, `Start-TestChild` for a
+child beside the test, and in the test's own check function `Confirm-TestChild` on the result and
+`Get-TestChildReport` where it prints `FAIL`. Two things differ from `& pwsh`: `-Switch:$false` is
+refused, since a value bound by a colon does not survive the second binding, and an error PowerShell
+raises about the call itself (a parameter the script does not have) is printed with the place it was
+called from, over several lines. `tools.test_child` holds all of this.

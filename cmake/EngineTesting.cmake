@@ -408,6 +408,14 @@ if(ENGINE_PWSH)
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
   set_tests_properties(tools.slot PROPERTIES LABELS "tools")
 
+  # How every tools test here starts its child pwsh (tools/lib/TestChild.psm1, T297): a child that
+  # never ran is told from one that answered, over hosts of the test's own that cannot start.
+  add_test(NAME tools.test_child
+    COMMAND "${ENGINE_PWSH}" -NoProfile -ExecutionPolicy Bypass
+            -File "${CMAKE_SOURCE_DIR}/tools/test-child.Tests.ps1"
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+  set_tests_properties(tools.test_child PROPERTIES LABELS "tools")
+
   # The merge gate and the step after it (T217): tools.gate is the module's functions and the
   # refusals that start one process (seconds), in every configuration; tools.gate_scenarios runs the
   # real scripts over a throwaway repository whose tools/ are stand-ins (eight minutes alone: no build, test,
