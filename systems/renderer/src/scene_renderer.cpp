@@ -1081,22 +1081,21 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   }
   if (!frames_.create(device, desc.frames_in_flight, error) ||
       // Every view records its own cull, raster, Hi-Z and resolve zones, so the pool grows with
-      // the layout; one view asks for exactly the 24 it always did.
-      // 28 per view: the two cull passes, the two hardware draws, the two Hi-Z builds, the three
-      // pool passes and the three allocations, the software raster, the six acceleration
-      // structure zones, the trace and the resolve, with room to spare. The shadow cascades add
-      // one cull zone and at most two per cascade plus two (index expansion, pool pass and its
-      // allocation, the depth raster), twelve; a streamed world's table update two more; a sky's
-      // tables, sky-view, air and sums four more; the frame passes eight (frame_pass.h), the encode
-      // after them one; the cluster cache's five passes and its build six; the chain's walk past
-      // its capacity one (R130, "ranges drop").
-      // And with sampling over time's inputs the motion pass one and the pool's second write three
-      // (the accumulation's zone is one of the frame passes' eight).
-      // Counted again on 2026-11-18 (batch 68, review A's open question): R173's instance passes
-      // add five (the mesh bounds, two a cull pass) and two with the cascades; R168's exposure is
-      // one of the frame passes' eight, beside the volumetrics' four, the collision's and the
-      // accumulation's. One view with every feature on and four cascades opens about 57 of the 67;
-      // not raised. R406: and with the frame's zones, a zone a class's draw a view.
+      // the layout. A zone past the pool's room is dropped without a word (gpu_timer.cpp).
+      // Counted from the begin sites on 2026-12-23, an upper bound (not every feature runs beside
+      // every other), for one view's steady frame at its fullest: the vertex path, rays near and
+      // maps far, sampling over time's inputs. The cull 7 (R188's nodes), the cascades' cull, pool,
+      // expansion and raster 9, the pool 7 (the static cache, then an allocation, a pass and the
+      // motion pool's for the drawn run and the casters'), the live bodies' fit 1 (W241), the
+      // terrain and table updates 5, the draws 3 (the expansion, the opaque, the masked), the
+      // Hi-Z 1, the structures 13 (the chain 7, the cluster cache 4, the far field 2), the sky 4,
+      // the motion pass to the resolve 8, the frame passes 8 (four at most, frame_pass.h: the
+      // volumetrics' four, the accumulation's two and two of one), the encode 1, the texture
+      // residency 1 and the live water's step 1.
+      // **69 of the 71 one view asks for with those inputs.** The room left is two, and the other
+      // three frame steps a host may register would take three: the next zone, or a third step
+      // beside the live water's, raises the capacity with it.
+      // R406: and with the frame's zones, a zone a class's draw a view.
       !timer_.create(device, desc.frames_in_flight,
                      63 + 16 * (views - 1) + (resolved.reconstruction_inputs ? 4 : 0) +
                          k_max_frame_steps +  // a zone a frame step (frame_step.h)
