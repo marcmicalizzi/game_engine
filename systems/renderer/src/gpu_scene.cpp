@@ -1104,6 +1104,7 @@ void reserve_table_update(GpuScene::TableUpdate& out, u32 runs) {
 }  // namespace
 
 void GpuScene::mark_instance_written(u32 instance) {
+  reflect_far_.note_written(instance);  // R276: its kept top level is stale once this is staged
   if (!dynamic_) {
     pending_instance_writes_.push_back(instance);
     return;
@@ -2198,6 +2199,7 @@ bool GpuScene::prepare_tables(u32 slot, TableUpdate& out, std::string* error) {
   reserve_table_update(out, pending_run_bound(instance_capacity_));  // F37
   ENGINE_STARTUP_STAGE("table set");
   tables_changed_ = false;
+  reflect_far_.top.latch();  // R276: this frame's set takes the writes, so its far build has them
   // A frame whose changes were all records written in place (a move: `mark_instance_written`) still
   // flips and copies, but every pair names what it named and every deform record is where it was.
   out.layout = layout_changed_;
@@ -2532,6 +2534,7 @@ bool GpuScene::prepare_records(u32 slot, RecordUpdate& out, std::string* error) 
   transfer_.add(TransferPath::Records, bytes);
   pending_instance_writes_.clear();
   pending_mesh_writes_.clear();
+  if (!dynamic_) reflect_far_.top.latch();  // R276: as `prepare_tables` does for a dynamic scene
   out.staging = staging;
   out.bytes = bytes;
   return true;

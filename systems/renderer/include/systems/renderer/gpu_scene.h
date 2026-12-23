@@ -1079,6 +1079,7 @@ class GpuScene {
   }
   // A reflection's far field (reflect_far.h; R260): what the load built, empty without one.
   const ReflectFar& reflect_far() const noexcept { return reflect_far_; }
+  ReflectFar& reflect_far() noexcept { return reflect_far_; }  // a frame marks its top level (R276)
   // The vertex path's indexed draw (gfx::VertexDrawHeader): for each view and each of the two
   // hardware runs, run-major like the visible list, a header, a record per pair and an index array
   // of `vertex_index_capacity()` triangles, in three buffers. Empty unless the resolved settings

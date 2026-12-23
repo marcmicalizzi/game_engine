@@ -761,7 +761,9 @@ inline constexpr u32 k_shadow_surface_transmit = 1u << 25;
 inline constexpr u32 k_shadow_surface_far = 1u << 27;
 // `ResolveParams::far_word`: the far field's top-level structure's bindless slot in the low 24
 // bits, and bit 31 set where a far hit's sun ray traces the far field (unset: the far hit is lit
-// as if nothing stood beside it).
+// as if nothing stood beside it). That structure's origin is the corner of `ResolveParams::eye`'s
+// cell and not the eye (R276): a ray against it moves its origin there (`far_field_origin`,
+// scene.slang).
 inline constexpr u32 k_far_word_slot = 0xffffffu;
 inline constexpr u32 k_far_word_sun = 1u << 31;
 // A share (0..1) as the four-bit code the byte holds: the nearest fifteenth; a NaN reads 0.

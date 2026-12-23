@@ -140,6 +140,16 @@ float3 instance_from_eye(InstanceDesc instance, FrameEye eye) {
       relative_axis(instance.cell.z, instance.rows[2].w, eye.cell.z, eye.local.z, eye.residual.z));
 }
 
+// **A point measured from the frame's eye, measured from the corner of the eye's cell instead**
+// (R276): the origin a reflection's far field is kept in (renderer's reflect_far.h, which mirrors
+// this as `reflect_far_ray_origin`), so that its top level stands while the eye crosses the cell.
+// The offset is the eye's own place in its cell, under 64 m an axis, and never a world position.
+// The offset first and the residual last: the two added to each other would round the residual
+// away. A direction and every distance along the ray are what they were.
+float3 far_field_origin(float3 from_eye, FrameEye eye) {
+  return (from_eye + eye.local) + eye.residual;
+}
+
 // Mirrors gfx::CullNodeDesc (32 bytes; R188 stage 1, renderer.md "Nodes before instances"): up to
 // 64 consecutive instance slots of one block of the layout, with a sphere round every live
 // instance's tested sphere in the frame of its anchor's cell (`node_from_eye`, below).

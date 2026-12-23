@@ -141,7 +141,7 @@ void surface_far(ResolveParams* params, RayDesc ray, float sine, inout bool met,
   hit.far_shadow = true;  // the frame's hit, if it stands, takes the far field's sun ray too
   if (!(far_ray.TMax > far_ray.TMin)) return;
   SceneHit far_hit;
-  if (!trace_hit_in(params, params->far_word & 0xffffffu, 0xffu, far_ray, far_hit)) return;
+  if (!trace_far_hit(params, far_ray, far_hit)) return;
   if (met && far_hit.instance_id == hit.instance_id && hit.t - far_hit.t < params->far_self_m)
     return;
   far_hit.far = true;

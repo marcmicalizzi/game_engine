@@ -45,6 +45,12 @@ tunables::Int far_sun{
     "renderer.reflect.far_sun", 1, 0, 1,
     "Whether a reflected hit in the far field takes its sun ray against the far field (1, its "
     "coarse neighbours shadow it) or is lit as if nothing stood beside it (0) (R260)"};
+tunables::Int far_keep{
+    "renderer.reflect.far_keep", 1, 0, 1,
+    "Whether the far field's top level is kept from frame to frame while the eye stays in its 64 m "
+    "cell and no instance it holds is written (1), or built every frame (0, the measuring arm: the "
+    "same structure from the same origin, so the same picture). Read by a frame, and only with a "
+    "far field built (R276)"};
 
 constexpr gfx::BufferUsage k_far_address =
     gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress;
@@ -59,6 +65,7 @@ ReflectFarSettings reflect_far_settings() noexcept {
   s.error_m = static_cast<f32>(far_error_m.get());
   s.mib = static_cast<u32>(far_mib.get());
   s.sun = far_sun.get() != 0;
+  s.keep = far_keep.get() != 0;
   return s;
 }
 
@@ -79,7 +86,7 @@ gfx::TlasReferenceParams reflect_far_references(const ReflectFar& far, u64 insta
   p.records = far.records.address;
   p.count = far.record_count;
   p.instances = instances;
-  p.eye = eye;
+  p.eye = reflect_far_origin(eye);
   return p;
 }
 
@@ -94,7 +101,7 @@ void set_reflect_far(gfx::ResolveParams& resolve, const ReflectFar& far, f32 she
 }
 
 ReflectFarHandles add_reflect_far_passes(gfx::RenderGraph& graph, gfx::GpuTimer& timer,
-                                         const ReflectFar& far, const gfx::ComputePipeline& refs,
+                                         ReflectFar& far, const gfx::ComputePipeline& refs,
                                          const gfx::TlasReferenceParams& params,
                                          ReflectFarReadScene read_scene, void* user) {
   // Imported as the frame's own chain imports its buffers: every frame in flight shares them.
@@ -107,17 +114,21 @@ ReflectFarHandles add_reflect_far_passes(gfx::RenderGraph& graph, gfx::GpuTimer&
   };
   ReflectFarHandles out;
   out.tlas = import("far tlas", far.tlas.buffer);
-  const gfx::RgBuffer records = import("far tlas instances", far.records);
-  const gfx::RgBuffer addresses = import("far blas references", far.addresses);
   out.blas = import("far blas", far.blas.data);
   out.clas = import("far clas", far.clas.data);
+  // **An ordinary frame ends here** (R276): the structure that stands was built from this eye's
+  // cell over records that have not changed, and the resolve traces it.
+  if (!reflect_far_rebuild(far.top, params.eye.cell, reflect_far_settings().keep)) return out;
+  const gfx::RgBuffer records = import("far tlas instances", far.records);
+  const gfx::RgBuffer addresses = import("far blas references", far.addresses);
   const gfx::RgBuffer scratch = import("far scratch", far.scratch);
   gfx::GpuTimer* const clock = &timer;
-  const ReflectFar* const built = &far;
+  ReflectFar* const building = &far;
+  const Vec3i cell = params.eye.cell;
   const gfx::ComputePipeline* const pipeline = &refs;
-  // **The far field's top level**: its records' transforms from this frame's eye and their
-  // references from the load's table (tlas_references.slang, the frame's own pass over another
-  // block), then the build. Nothing below it is built per frame.
+  // **The far field's top level**: its records' transforms from the corner of this eye's cell and
+  // their references from the load's table (tlas_references.slang, the frame's own pass over
+  // another block), then the build. Nothing below it is ever built again.
   graph.add_pass(
       "far tlas instances", gfx::PassKind::Compute,
       [read_scene, user, addresses, records](gfx::PassBuilder& b) {
@@ -144,11 +155,14 @@ ReflectFarHandles add_reflect_far_passes(gfx::RenderGraph& graph, gfx::GpuTimer&
         b.write(handles.tlas, gfx::Access::AccelerationBuildWrite);
         b.write(scratch, gfx::Access::AccelerationBuildWrite);
       },
-      [clock, built](gfx::CommandList cb, gfx::RenderGraph&) {
+      [clock, building, cell](gfx::CommandList cb, gfx::RenderGraph&) {
         clock->begin(cb, "far tlas");
-        gfx::build_tlas(cb, built->tlas, built->records.address, built->record_count,
-                        gfx::k_build_fast_trace, built->scratch);
+        gfx::build_tlas(cb, building->tlas, building->records.address, building->record_count,
+                        gfx::k_build_fast_trace, building->scratch);
         clock->end(cb);
+        // Said where the build is recorded and not where the pass is declared: a graph that fails
+        // to compile runs no body, and the structure is then still the one that stood.
+        building->top.built(cell);
       });
   return out;
 }
@@ -363,8 +377,10 @@ bool GpuScene::build_reflect_far(std::string* error) {
         error);
   }
   // The top level: a record a scene instance, its custom index the instance and its mask 0xff
-  // where the far field holds it (0, inactive, where it does not); the frame writes its transform
-  // from the eye and its reference from `addresses` (tlas_references.slang), and builds it.
+  // where the far field holds it (0, inactive, where it does not); a frame writes its transform
+  // from the corner of the eye's cell and its reference from `addresses` (tlas_references.slang),
+  // and builds it: the first, and each that finds it stale (`reflect_far_rebuild`). Which slots it
+  // holds is kept as bits, here and once, so that a write of any other never makes it stale.
   u32 held_instances = 0;
   if (ok) {
     ok = gfx::create_buffer(device, gfx::k_instance_record_bytes * slot_count, k_far_records, true,
@@ -378,6 +394,7 @@ bool GpuScene::build_reflect_far(std::string* error) {
     const auto* built = static_cast<const u64*>(readback.mapped);
     auto* table = static_cast<u64*>(far.addresses.mapped);
     Vector<gfx::TlasInstance> tlas_records(slot_count);
+    far.held_slots.resize((slot_count + 31u) / 32u, 0u);
     for (u32 i = 0; i < slot_count; ++i) {
       const gfx::InstanceDesc& in = instance_table_[i];
       const u32 f = held(in) ? far_of_mesh[in.mesh] : ~0u;
@@ -385,7 +402,9 @@ bool GpuScene::build_reflect_far(std::string* error) {
       tlas_records[i].mask = f != ~0u ? 0xffu : 0u;
       tlas_records[i].blas = 0;
       table[i] = f != ~0u ? built[f] : 0u;
-      if (f != ~0u) ++held_instances;
+      if (f == ~0u) continue;
+      ++held_instances;
+      far.held_slots[i >> 5] |= 1u << (i & 31u);
     }
     gfx::write_instances(
         std::span<const gfx::TlasInstance>(tlas_records.data(), tlas_records.size()),

@@ -123,6 +123,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/reflect_switch_tests.cpp
                     # R257: what a reflection can see when the eye cannot (content/test-scenes/glass-reach).
                     tests/reflect_reach_tests.cpp
+                    # R276: the far field's top level kept from frame to frame, from a cell's corner.
+                    tests/reflect_far_tests.cpp
                     # R264: a city of unique facades along a walk (reflection-reach.md).
                     tests/reflect_city_tests.cpp
                     tests/surface_transmit_tests.cpp
@@ -328,8 +330,10 @@ engine_module_tests(NAME renderer SOURCES ${_renderer_tests} PARTS 7 CONFIG_INVA
 # The terrain resolve with every read R136 cuts made again (tests/shaders/terrain_full_reads.slang)
 # and with only its four footprint rules (terrain_footprint_reads.slang), which
 # terrain_footprint_tests.cpp loads through a manifest to draw beside the engine's own module.
+# And the far field's probe (R276): rays against the kept top level and one from the eye itself.
 engine_shaders(NAME renderer_tests SOURCES tests/shaders/terrain_full_reads.slang
-                                           tests/shaders/terrain_footprint_reads.slang)
+                                           tests/shaders/terrain_footprint_reads.slang
+                                           tests/shaders/far_field_probe.slang)
 if(TARGET engine_renderer_tests AND TARGET engine_shaders_renderer_tests)
   target_link_libraries(engine_renderer_tests PRIVATE engine_shaders_renderer_tests)
 endif()
