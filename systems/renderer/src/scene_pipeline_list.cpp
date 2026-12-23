@@ -314,7 +314,7 @@ Vector<ScenePipeline> scene_pipeline_list(const ScenePipelineFacts& facts,
   }
   if (options.frame_passes) {
     add(out, resolve.module, "vs_fullscreen/fs_resolve");
-    add(out, "frame_encode", "vs_encode/fs_encode");
+    add(out, frame_encode_module(resolved), "vs_encode/fs_encode");
   }
   // The sky's tables (sky.h), only where the scene names a sky.
   if (facts.sky) {

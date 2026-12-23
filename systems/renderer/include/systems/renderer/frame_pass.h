@@ -125,6 +125,12 @@ struct FramePassReport {
   // after the exposure and before the display's curve. Left invalid, the encode applies none.
   gfx::RgBuffer white;
   u64 white_address = 0;
+  // **The frame's edge filter** (R478; src/edge_filter_pass.h): the address of `k_max_views`
+  // `EdgeView`s (edge_filter.h) in host memory the pass wrote, by which the encode's second module
+  // mixes the two sides of an edge after the curve and before the transfer. 0, the encode reads no
+  // word of the visibility buffer. The renderer's own pass alone names it: without
+  // `renderer.edge_filter` the encode that would read it is not the one drawn with.
+  u64 edges_address = 0;
 };
 
 struct FramePassContext {

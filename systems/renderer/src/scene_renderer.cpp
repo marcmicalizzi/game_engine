@@ -43,6 +43,7 @@
 #include <cstddef>
 #include <cstring>
 #include <cull_instances.h>
+#include <edge_filter_pass.h>
 #include <exposure_pass.h>
 #include <geometry_copies.h>
 #include <glare_pass.h>
@@ -70,6 +71,7 @@
 #include <shaders/deform_trail.spv.h>
 #include <shaders/fold_args.spv.h>
 #include <shaders/frame_encode.spv.h>
+#include <shaders/frame_encode_edges.spv.h>
 #include <shaders/gi_update.spv.h>
 #include <shaders/gi_update_terrain.spv.h>
 #include <shaders/hiz_build.spv.h>
@@ -1347,6 +1349,10 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   shaders_.add_embedded("overlay", shaders::k_overlay_spirv, shaders::k_overlay_spirv_size);
   shaders_.add_embedded("frame_encode", shaders::k_frame_encode_spirv,
                         shaders::k_frame_encode_spirv_size);
+  if (resolved_.edge_filter) {  // the encode's second module (R478)
+    shaders_.add_embedded("frame_encode_edges", shaders::k_frame_encode_edges_spirv,
+                          shaders::k_frame_encode_edges_spirv_size);
+  }
   shaders_.add_embedded("ray_visibility", shaders::k_ray_visibility_spirv,
                         shaders::k_ray_visibility_spirv_size);
   shaders_.add_embedded("resolve_half_sun", shaders::k_resolve_half_sun_spirv,
@@ -1665,7 +1671,8 @@ bool SceneRenderer::describe_frame_pass_pipelines(gfx::GraphicsPipelineDesc& res
   const ResolvePipelineChoice resolve_choice =  // R377: the frame's own resolve's choice
       resolve_pipeline_choice(pipeline_facts(), resolved_.shadows, resolve_diagnose_);
   const gfx::Shader* resolve = shaders_.get(resolve_choice.module, error);
-  const gfx::Shader* encode = resolve != nullptr ? shaders_.get("frame_encode", error) : nullptr;
+  const gfx::Shader* encode =
+      resolve != nullptr ? shaders_.get(frame_encode_module(resolved_), error) : nullptr;
   if (encode == nullptr) return false;
   gfx::BindlessSet& bindless = scene_->bindless();
   resolve_desc = resolve_desc_of(*resolve, resolve_choice.specialization, k_frame_pass_format,
@@ -2053,6 +2060,16 @@ bool SceneRenderer::create_motion(std::string* error) {
                         resolved_.glare_surfaces, error) ||
         !add_frame_pass(FramePassStage::Finished, &GlarePass::record_thunk, glare_, "glare",
                         error)) {
+      return false;
+    }
+  }
+  // **The edge filter** (edge_filter_pass.h; renderer.md, "The edge filter"; R478): a frame pass
+  // that names the views to the encode and draws nothing itself.
+  if (resolved_.edge_filter) {
+    edge_filter_ = new EdgeFilterPass;
+    if (!edge_filter_->create(*device_, desc_.frames_in_flight, error) ||
+        !add_frame_pass(FramePassStage::Exposure, &EdgeFilterPass::record_thunk, edge_filter_,
+                        "edge filter", error)) {
       return false;
     }
   }
@@ -2568,6 +2585,11 @@ void SceneRenderer::destroy() noexcept {
     glare_->destroy();
     delete glare_;
     glare_ = nullptr;
+  }
+  if (edge_filter_ != nullptr) {
+    edge_filter_->destroy();
+    delete edge_filter_;
+    edge_filter_ = nullptr;
   }
   if (texture_feedback_ != nullptr) {
     texture_feedback_->destroy();
@@ -8595,8 +8617,9 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     u32 pad = 0;
     u64 exposure = 0;  // the eye's adaptation's scale (FramePassReport::exposure), or none
     u64 white = 0;     // the white balance's rows (FramePassReport::white, R391), or none
+    u64 edges = 0;     // the view's EdgeView (FramePassReport::edges_address, R478), or none
   };
-  static_assert(sizeof(FrameEncodePush) == 56, "frame_encode.slang's FrameEncodePush");
+  static_assert(sizeof(FrameEncodePush) == 64, "frame_encode.slang's FrameEncodePush");
   FrameEncodePush encode_push[k_max_views];
   for (u32 v = 0; v < views && (frame_passes_on || texture_residency_ != nullptr); ++v) {
     const View& view = views_[v];
@@ -8694,6 +8717,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
       if (ui_layer_on) push.ui_texture = ui_layer_slot_;
       push.exposure = pass_report.exposure_address;
       push.white = pass_report.white_address;
+      push.edges = edge_view_address(pass_report.edges_address, v);
     }
     if (exposure_ != nullptr) stats_.exposure = exposure_->reported();
     // **The overlay into its UI layer** (overlay.h, an HDR frame's): cleared to nothing, drawn with
@@ -8729,6 +8753,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
           if (ui_layer_on) b.read(rg_ui, gfx::Access::SampledRead);
           if (pass_report.exposure.valid()) b.read(pass_report.exposure, gfx::Access::FragmentRead);
           if (pass_report.white.valid()) b.read(pass_report.white, gfx::Access::FragmentRead);
+          if (pass_report.edges_address != 0) b.read(rg_vis, gfx::Access::FragmentRead);  // R478
         },
         [&](gfx::CommandList cb, gfx::RenderGraph&) {
           cb.bind_pipeline(gfx::BindPoint::Graphics, pipelines.encode);
@@ -9082,6 +9107,7 @@ bool SceneRenderer::read_color(const CaptureChannels& channels, CapturedFrame& o
     }
     out.width = shot.width;
     out.height = shot.height;
+    out.edge_filter = resolved_.edge_filter;
   }
   return true;
 }

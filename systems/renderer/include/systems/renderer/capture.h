@@ -78,6 +78,10 @@ struct CapturedFrame {
   gfx::DisplayEncoding encoding = gfx::DisplayEncoding::Sdr;
   f32 white_nits =
       0.0f;  // the nits of `light`'s 1.0 for an HDR picture (paper white); 0 if unknown
+  // The renderer smooths its shaded frames' edges (`ResolvedSettings::edge_filter`, R478): set with
+  // `color` or `light`, and written into `<stem>.codes.json` when true. The other channels are
+  // never filtered.
+  bool edge_filter = false;
 };
 
 // Where `write_capture` put each channel. Paths are native; `uri` forms are the caller's job

@@ -130,6 +130,16 @@ TEST_CASE("renderer: a scene's pipeline list follows its facts and its settings"
   const Vector<ScenePipeline> with_passes = scene_pipeline_list(plain, resolved, passes);
   CHECK(with_passes.size() == base.size() + 2);
   CHECK(count_of(with_passes, "frame_encode") == 1);
+  // The edge filter is the encode's second module in the first's place, and none beside it (R478);
+  // without a linear image there is no encode, whatever the setting says.
+  ResolvedSettings edges = resolved;
+  edges.edge_filter = true;
+  const Vector<ScenePipeline> with_edges = scene_pipeline_list(plain, edges, passes);
+  CHECK(with_edges.size() == with_passes.size());
+  CHECK(count_of(with_edges, "frame_encode_edges") == 1);
+  CHECK(count_of(with_edges, "frame_encode") == 0);
+  CHECK(count_of(with_passes, "frame_encode_edges") == 0);
+  CHECK(count_of(scene_pipeline_list(plain, edges, options), "frame_encode_edges") == 0);
 }
 
 TEST_CASE("renderer: the resolve is chosen in one place") {

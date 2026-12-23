@@ -1796,6 +1796,8 @@ class SceneRenderer {
   class WhiteBalancePass* white_balance_ = nullptr;
   // The lens's scattered light (src/glare_pass.h; R473): null unless `renderer.display.glare`.
   class GlarePass* glare_ = nullptr;
+  // The edge filter (src/edge_filter_pass.h; R478): null unless `renderer.edge_filter`.
+  class EdgeFilterPass* edge_filter_ = nullptr;
   // Which level of each texture the frames asked for (src/texture_feedback.h; R172): null unless
   // `renderer.textures.feedback` names a file.
   class TextureFeedback* texture_feedback_ = nullptr;

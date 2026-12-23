@@ -539,6 +539,11 @@ struct ResolvedSettings {
   // read at load. Off on the direct path, which has no frame passes to carry it.
   Glare glare = Glare::Off;
   u32 glare_surfaces = 0;
+  // **The edge filter** (`renderer.edge_filter`, off, read at load; R478; renderer.md, "The edge
+  // filter"): the encode mixes the two sides of a silhouette's staircase, found in the visibility
+  // buffer. Off on the direct path, which has neither, and wherever the picture is sampled over
+  // time (`accumulation`, `reconstruction_provider`).
+  bool edge_filter = false;
   // **The engine's own accumulation** (`renderer.reconstruction.accumulation`, read at load; R158;
   // renderer.md, "Sampling over time: the accumulation"): off by default, and then nothing of it
   // exists. On or mean it turns the inputs on, and the frame is a reconstructed one

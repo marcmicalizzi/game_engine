@@ -867,6 +867,14 @@ tunables::Int display_glare_surfaces{
     "The lens's surfaces under renderer.display.glare=lens, two for each element: each scatters "
     "0.18 % of the light that meets it, so 12, the median of the lenses the law was measured on, "
     "scatter 2.1 % (glare-grounding.md; read at load)"};
+// The edge filter (R478; edge_filter_pass.h; docs/experiments/one-frame-edge-filter.md).
+tunables::Bool edge_filter{
+    "renderer.edge_filter", false,
+    "Smooth the staircase of silhouettes, leaves' cut outlines and creases in one frame: the edges "
+    "are found in the visibility buffer and mixed in the output encode, and nothing inside one "
+    "triangle is touched, so text and texture stay as drawn (false: no pass, the frame to the "
+    "byte). Stands aside under renderer.reconstruction.accumulation and a reconstruction provider, "
+    "and on --raster direct (renderer.md, The edge filter; read at load)"};
 // The engine's own accumulation (accumulation_pass.h; renderer.md, "Sampling over time: the
 // accumulation"; R158). Indexed by `Accumulation`.
 constexpr const char* k_accumulation_choices[] = {"off", "on", "mean"};
@@ -1532,6 +1540,11 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
   // Whichever side the load draws: a switch in play asks too (R496).
   out.accumulation_reserve_bytes =
       static_cast<u64>(reconstruction_accumulation_reserve_mib.get()) << 20;
+  // The edge filter (R478): a frame pass, and one frame's own picture alone — where frames are
+  // sampled over time the word under a pixel is one offset's, and the picture is not. The inputs
+  // by themselves are such a picture still, one frame at an offset.
+  out.edge_filter = edge_filter.get() && s.raster != RasterMode::Direct &&
+                    out.accumulation == Accumulation::Off && out.reconstruction_provider[0] == '\0';
   out.reconstruction_phases = out.accumulation != Accumulation::Off
                                   ? static_cast<u32>(reconstruction_phases.get())
                                   : k_sample_phases;

@@ -96,6 +96,8 @@ engine_module(NAME renderer LAYER systems
           src/white_balance_pass.cpp
           # R473: a lens's scattered light, a frame pass under renderer.display.glare.
           src/glare_pass.cpp
+          # R478: the edge filter's views to the encode, a frame pass under renderer.edge_filter.
+          src/edge_filter_pass.cpp
           # R377: a scene's pipelines as one list, the resolve chosen once (scene_pipeline_list.h).
           src/scene_pipeline_list.cpp
           # R383: the list as descriptions, what create_pipelines creates (scene_pipeline_descs.h).
@@ -129,8 +131,9 @@ engine_module(NAME renderer LAYER systems
 # shaders/frame_encode.slang), which includes domain/gfx's display.slang by its path; the texture
 # feedback (R172), which includes material.slang the same way; the eye's adaptation (R168), which
 # includes sky.slang for the sky's blocks; a live water body's fitted levels (W241), which includes
-# nothing.
-engine_shaders(NAME renderer SOURCES shaders/frame_encode.slang shaders/accumulate.slang
+# nothing. frame_encode_edges.slang is the encode compiled again with the edge filter in it (R478).
+engine_shaders(NAME renderer SOURCES shaders/frame_encode.slang shaders/frame_encode_edges.slang
+               shaders/accumulate.slang
                shaders/texture_feedback.slang shaders/exposure.slang shaders/white_balance.slang
                shaders/live_fit.slang shaders/glare.slang)
 if(TARGET engine_shaders_renderer)
@@ -148,6 +151,9 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/glare_tests.cpp
                     tests/visibility_tie_tests.cpp tests/rt_capacity_tests.cpp
                     tests/world_translation_tests.cpp tests/hdr_output_tests.cpp
+                    # R478: the edge filter's rule on the CPU over words drawn by hand, no device;
+                    # and drawn, held to that rule pixel by pixel.
+                    tests/edge_filter_tests.cpp tests/edge_filter_frame_tests.cpp
                     # R154: sampling over time's inputs (the offset, the motion pass, off is exact).
                     tests/motion_tests.cpp tests/accumulation_tests.cpp
                     # R425: a changed static shape, told a frame place at a time.
