@@ -356,9 +356,10 @@ TEST_CASE(
 // `renderer.frame.transfer` on, every write of the frame adds to a count held inline and the
 // frame's snapshot goes into its slot's place, so the frame allocates nothing, nor does building
 // its record (the block is fifteen numbers). The other flights of this file are the switch off, and
-// their records carry the field as null.
+// their records carry the field as null. Named apart from them, because CTest runs it alone
+// (`engine_view.frame_transfer`, CMakeLists.txt): `engine_view.frame_loop` has no time to spare.
 TEST_CASE(
-    "frame loop: the desert overlook with its transfer count on allocates nothing in its second "
+    "frame transfer loop: the desert overlook with its count on allocates nothing in its second "
     "flight" *
     doctest::skip()) {
   const test::TempDir tmp("engine_view_frame_loop_transfer");

@@ -261,6 +261,66 @@ u32 write_light_grid(const FrameLighting& lighting, Vector<u32>& cells, u8* reso
   grid_refs = grid.refs;
   return static_cast<u32>(offset - sizeof(gfx::ResolveParams) * views);
 }
+// **What `record_frame` wrote for the card, counted** (R227; renderer.md, "What a frame writes for
+// the card and copies back"): the sums that take more than a line, each called behind its write.
+// The bone matrices and a skinned scene's deform records.
+void count_skin_writes(TransferCounter& transfer, u32 joints, usize records) noexcept {
+  transfer.add(TransferPath::Deform,
+               u64{joints} * sizeof(anim::JointMatrix) + u64{records} * sizeof(gfx::DeformDesc));
+}
+// The pose weights of the load's first `weighted` entries, and the records, which a skinned scene
+// has counted already.
+void count_morph_writes(TransferCounter& transfer, std::span<const gfx::DeformDesc> records,
+                        u32 weighted, bool skinned) noexcept {
+  if (!transfer.on()) return;
+  u64 weights = 0;
+  for (u32 d = 0; d < weighted; ++d)
+    weights += records[d].channel_count;
+  transfer.add(
+      TransferPath::Deform,
+      weights * sizeof(f32) + (skinned ? u64{0} : u64{records.size()} * sizeof(gfx::DeformDesc)));
+}
+// The light array, and its grid as `write_light_grid` just wrote it, where it wrote one.
+void count_light_writes(TransferCounter& transfer, const u8* resolve_bytes, u32 views, u32 lights,
+                        bool with_grid) noexcept {
+  if (!transfer.on()) return;
+  u64 bytes = sizeof(gfx::ResolveLight) * u64{lights};
+  if (with_grid) {
+    gfx::LightGrid grid;
+    std::memcpy(&grid, resolve_bytes + light_grid_offset(views), sizeof(grid));
+    bytes += gfx::light_grid_bytes(grid);
+  }
+  transfer.add(TransferPath::Lights, bytes);
+}
+// The frame's blocks, each a view's or a cascade's, or one a frame where it has one.
+void count_block_writes(TransferCounter& transfer, u32 views, bool ray_path, bool csm, u32 cascades,
+                        bool sky, bool ground_detail) noexcept {
+  u64 view_bytes = sizeof(gfx::ResolveParams) + 2 * sizeof(gfx::CullParams);
+  if (ray_path) view_bytes += sizeof(gfx::RayVisibilityParams);
+  u64 bytes = views * view_bytes;
+  if (csm) bytes += cascades * sizeof(gfx::CullParams) + sizeof(gfx::ShadowMapParams);
+  if (sky) bytes += sizeof(gfx::SkyParams);
+  if (ground_detail) bytes += sizeof(gfx::GroundDetailParams);
+  transfer.add(TransferPath::Params, bytes);
+}
+// The copies of one pass into a buffer the CPU reads: records each, and counts them all at its end.
+class CountedCopies {
+ public:
+  CountedCopies(gfx::CommandList cb, gfx::BufferHandle to, TransferCounter& transfer) noexcept
+      : cb_(cb), to_(to), transfer_(transfer) {}
+  ~CountedCopies() { transfer_.add(TransferPath::Statistics, bytes_); }
+  ENGINE_NON_COPYABLE(CountedCopies);
+  void operator()(gfx::BufferHandle from, const gfx::BufferCopy& region) {
+    cb_.copy_buffer(from, to_, region);
+    bytes_ += region.size;
+  }
+
+ private:
+  gfx::CommandList cb_;
+  gfx::BufferHandle to_;
+  TransferCounter& transfer_;
+  u64 bytes_ = 0;
+};
 // The depth atlas's format: 32-bit float, because a cascade's depth range is the scene's extent
 // along the light — kilometres on the desert overlook — and 16 bits of that is 8 cm.
 constexpr gfx::Format k_shadow_format = k_shadow_depth_format;  // scene_pipeline_descs.h
@@ -4255,8 +4315,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
       if (const u64 grid = scene.water_live_cache(place, d)) table[d].cache = grid;  // W192
     }
     deform_table_address = scene.deform_frame_address(place);
-    transfer.add(TransferPath::Deform, u64{uploaded} * sizeof(anim::JointMatrix) +
-                                           u64{statics.size()} * sizeof(gfx::DeformDesc));
+    count_skin_writes(transfer, uploaded, statics.size());
   }
   // **The water's clock in the pool's records** (S100; water.md, "The mesh"): a lifted body's
   // record carries the frame's water clock and the tide's phase as float bits in this place's copy
@@ -4291,7 +4350,6 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     // The load's entries carry weights; a streamed world's trees past them carry none
     // (renderer.md, "Streamed trees sway").
     const u32 weighted = scene.load_deform_count();
-    u64 weights_written = 0;  // R227
     for (u32 d = 0; d < weighted; ++d) {
       f32* pose = region + u64{d} * 2 * channels + channels;
       const u32 first = statics[d].first_channel;
@@ -4299,12 +4357,8 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
         const u32 at = first + c;
         pose[c] = at < frame.morph_weights.size() ? frame.morph_weights[at] : 0.0f;
       }
-      weights_written += statics[d].channel_count;
     }
-    // The weights, and the records below; a skinned scene's records are counted above.
-    transfer.add(TransferPath::Deform,
-                 weights_written * sizeof(f32) +
-                     (scene.skinned() ? 0u : u64{statics.size()} * sizeof(gfx::DeformDesc)));
+    count_morph_writes(transfer, statics, weighted, scene.skinned());  // R227
     // A morphed scene always has a per-frame table, because the pose weights live in a per-place
     // region and each record has to point at this place's.
     gfx::DeformDesc* table = scene.deform_frame(place);
@@ -4408,13 +4462,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
               sizeof(gfx::ResolveLight) * lighting.light_count);  // no reader passes light_count
   const u32 lights_grid = write_light_grid(lighting, light_grid_cells_, resolve_bytes, views,
                                            stats_.light_grid_cells, stats_.light_grid_refs);  // R87
-  if (transfer.on()) {
-    gfx::LightGrid grid;  // as it was just written; none is zero words
-    if (lights_grid != 0)
-      std::memcpy(&grid, resolve_bytes + light_grid_offset(views), sizeof(grid));
-    transfer.add(TransferPath::Lights, sizeof(gfx::ResolveLight) * u64{lighting.light_count} +
-                                           (lights_grid != 0 ? gfx::light_grid_bytes(grid) : 0u));
-  }
+  count_light_writes(transfer, resolve_bytes, views, lighting.light_count, lights_grid != 0);
 
   // ---- the sun's cascades (shadow_cascades.h) -------------------------------------------------
   //
@@ -5298,14 +5346,8 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     if (write_tables && !tables_.whole) mf.fresh = tables_.fresh;  // R194 leg 2
     motion_->prepare(mf, views_, scene, places_);
   }
-  // R227: the frame's blocks, each a view's or a cascade's, or one a frame where it has one.
-  transfer.add(TransferPath::Params,
-               u64{views} * (sizeof(gfx::ResolveParams) + 2u * sizeof(gfx::CullParams) +
-                             (ray_path ? sizeof(gfx::RayVisibilityParams) : 0u)) +
-                   (csm ? cascades_.count * sizeof(gfx::CullParams) + sizeof(gfx::ShadowMapParams)
-                        : 0u) +
-                   (sky_on ? sizeof(gfx::SkyParams) : 0u) +
-                   (ground_detail_address != 0 ? sizeof(gfx::GroundDetailParams) : 0u));
+  count_block_writes(transfer, views, ray_path, csm, cascades_.count, sky_on,
+                     ground_detail_address != 0);
 
   // ---- the shadow cascades' cull blocks, draws, index expansions and pool passes ---------------
   //
@@ -8156,11 +8198,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
         [&, stat_target](gfx::CommandList cb, gfx::RenderGraph&) {
           const gfx::BufferResource* arg_blocks[3] = {&scene.draw_args[0], &scene.draw_args[1],
                                                       &scene.sw_args};
-          u64 copied = 0;  // R227: the bytes of the copies below, summed where each is recorded
-          const auto copy_stat = [&](gfx::BufferHandle from, const gfx::BufferCopy& region) {
-            cb.copy_buffer(from, stat_target->buffer, region);
-            copied += region.size;
-          };
+          CountedCopies copy_stat(cb, stat_target->buffer, scene.transfer());  // R227
           for (u32 v = 0; v < views; ++v) {
             for (u32 i = 0; i < 3; ++i) {
               const gfx::BufferCopy copy{view_frames[v].args_offset,
@@ -8216,7 +8254,6 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
               copy_stat(scene.vertex_headers.buffer, overflow);
             }
           }
-          scene.transfer().add(TransferPath::Statistics, copied);
         });
   }
   // The sky's sums into this slot's statistics block, behind everything else there: the exposure
