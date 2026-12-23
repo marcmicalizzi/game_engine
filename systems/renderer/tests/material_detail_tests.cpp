@@ -1,10 +1,11 @@
-// A detail map on a mesh material (roadmap R468; renderer.md, "A detail map"): the scene's word read
-// and refused, laid over a mesh's materials and built once however many wear it, the one constant it
-// gives a pipeline; and, on a device, the bytes a scene draws with the switch off, a colour that is
-// gone past the fade, the sun pass's answer for a tilted normal, and a plane whose fine bumps are
-// the detail's alone held to the reference path tracer from the distance they are drawn at to the
-// one they are all roughness at. Every image and mesh is written by the test. The arithmetic is
-// domain/gfx's (detail_map_tests.cpp).
+// A detail map on a mesh material (roadmap R468; renderer.md, "A detail map"): the scene's word
+// read and refused, laid over a mesh's materials and built once however many wear it, the one
+// constant it gives a pipeline; and, on a device, the bytes a scene draws with the switch off, a colour that is
+// gone past the fade, the sun pass's answer for a tilted normal, the colour and the roughness each
+// laid alike by the resolve and the reference path tracer, and a plane whose fine bumps are the
+// detail's alone held to that path tracer from the distance they are drawn at to the one they are
+// all roughness at. Every image and mesh is written by the test. The arithmetic is domain/gfx's
+// (detail_map_tests.cpp).
 #include "test_device.h"
 
 #include <core/math/math.h>
@@ -405,6 +406,10 @@ TEST_CASE("detail map: a scene with none gives no pipeline the constant, and one
       if (d.slot == ScenePipelineSlot::half_sun) CHECK(given == ~0u);
     }
     CHECK(sun_passes == 1u);
+    // The pipeline queue, which makes the same pass again for a tile's facts, takes this word too.
+    const gfx::Specialization word =
+        sun_pass_specialization(scene_fact_specialization(facts), facts);
+    CHECK(constant_of(word, gfx::k_spec_scene_detail_map) == (held ? 1u : ~0u));
   }
   // The early compile reads the switch and the scene's own list, as the load will.
   SceneDesc desc;
@@ -572,6 +577,11 @@ TEST_CASE("renderer: the sun pass asks for a normal a detail map tilted, byte fo
       REQUIRE(tunables::apply_overrides("renderer.shadow.sun_pass=false"));
       settings.shadows = ShadowMode::Off;
       REQUIRE(unshadowed.build(device, files.scene({bumps_of(files)}), settings));
+      // The two pictures are the same bytes where the pass never ran, too: it is in one renderer,
+      // and not in the other.
+      CHECK(passed.renderer.sun_pass_built());
+      CHECK_FALSE(inside.renderer.sun_pass_built());
+      CHECK(passed.scene.has_detail_maps());
       const CapturedFrame own = inside.shot(above(1.0), k_shaded);
       const u32 leaked = differing(own, unshadowed.shot(above(1.0), k_shaded));
       const u32 moved = differing(own, passed.shot(above(1.0), k_shaded));
@@ -579,6 +589,90 @@ TEST_CASE("renderer: the sun pass asks for a normal a detail map tilted, byte fo
                                                << "; moved by the sun pass: " << moved);
       CHECK(leaked > k_width * k_height / 10u);
       CHECK(moved == 0u);
+    }
+  }
+  device.destroy();
+}
+
+TEST_CASE("renderer: the path tracer lays a detail's colour and roughness as the resolve does") {
+  // Each channel alone, at 1 m, where the detail is whole: what laying it changes in the traced
+  // picture against what it changes in the drawn one. The change and not the picture, so that
+  // whatever the two integrators already differ by on the bare ground is in neither. The sun stands
+  // where level ground mirrors it into the eye, so the lobe's width shows as well as the colour.
+  gfx::Device device;
+  std::string error;
+  if (!device.create(renderer_test::device_options(), &error)) {
+    MESSAGE("no device: " << error);
+    return;
+  }
+  if (!device.features().texture_compression_bc) {
+    MESSAGE("no BC textures: a detail map's images are built ones");
+    device.destroy();
+    return;
+  }
+  {
+    const Files files("renderer_detail_channels");
+    const DetailSwitch asked(true);
+    RenderSettings settings;
+    settings.lights = false;
+    settings.shadows = ShadowMode::RayTraced;  // so that the frame builds what the reference traces
+    settings.sun_azimuth_deg = -90.0f;
+    settings.sun_elevation_deg = 84.0f;
+    Rig plain;
+    bool built = plain.build(device, files.scene({}), settings);
+    std::string why;
+    if (built && !reference_available(plain.resolved, device, &why)) {
+      MESSAGE("no reference here: " << why);
+      built = false;
+    }
+    if (built) {
+      const Camera camera = above(1.0);
+      const auto drawn = [&](Rig& rig) { return linear_picture(rig.shot(camera, k_shaded).color); };
+      const auto traced = [&](Rig& rig) {
+        ReferenceRenderer reference;
+        REQUIRE_MESSAGE(reference.create(device, rig.scene, rig.renderer, {}, &error), error);
+        ReferenceSettings rs;
+        rs.spp = 256;
+        rs.max_bounces = 1;
+        ReferenceFrame frame;
+        REQUIRE_MESSAGE(reference.render(camera, rs, frame, &error), error);
+        reference.destroy();
+        return linear_picture(frame.color);
+      };
+      const auto change = [](const Vector<f64>& from, const Vector<f64>& to) {
+        REQUIRE(from.size() == to.size());
+        Vector<f64> out;
+        for (u32 i = 0; i < from.size(); ++i)
+          out.push_back(to[i] - from[i]);
+        return out;
+      };
+      const Vector<f64> plain_drawn = drawn(plain);
+      const Vector<f64> plain_traced = traced(plain);
+      MaterialDetail colour;
+      colour.base_color = files.colour;
+      colour.repeats = 2.0f;
+      MaterialDetail roughness;
+      roughness.roughness = files.roughness;
+      roughness.repeats = 2.0f;
+      for (const bool tinted : {true, false}) {
+        CAPTURE(tinted);
+        Rig worn;
+        REQUIRE(worn.build(device, files.scene({tinted ? colour : roughness}), settings));
+        REQUIRE(worn.scene.has_detail_maps());
+        const Vector<f64> worn_traced = traced(worn);
+        const Vector<f64> in_trace = change(plain_traced, worn_traced);
+        const Vector<f64> in_picture = change(plain_drawn, drawn(worn));
+        const f64 size = rmse(worn_traced, plain_traced);
+        const f64 apart = rmse(in_picture, in_trace);
+        const std::string laid = tinted ? "colour" : "roughness";
+        MESSAGE("mean linear, traced bare " << mean_of(plain_traced) << "; the " << laid
+                                            << " changes it by " << size
+                                            << " (RMS), and the drawn picture within " << apart
+                                            << " of that");
+        // A path tracer that left the channel out would change by its noise alone.
+        CHECK(size > 0.05 * mean_of(plain_traced));
+        CHECK(apart < 0.5 * size);
+      }
     }
   }
   device.destroy();

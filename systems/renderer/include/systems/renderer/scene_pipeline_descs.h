@@ -128,9 +128,10 @@ struct ScenePipelineDesc {
 gfx::Specialization scene_fact_specialization(const ScenePipelineFacts& facts) noexcept;
 // The sun pass's (R283): the word it shares with the half-rate pass (`facts_word`: those, and the
 // sun's disc where it is on, R455), the word that keeps it off the water the resolve shades by the
-// water's model, and the decals' (R467), since any surface's normal may be a decal's. The one
-// function both makers of that pass take, the load's list and the pipeline queue
-// (scene_renderer_queue.cpp), so a pass made again for a tile's facts is the pass it replaces.
+// water's model, the decals' (R467), since any surface's normal may be a decal's, and the detail
+// map's (R468), which may tilt one. The one function both makers of that pass take, the load's list
+// and the pipeline queue (scene_renderer_queue.cpp), so a pass made again for a tile's facts is the
+// pass it replaces.
 gfx::Specialization sun_pass_specialization(const gfx::Specialization& facts_word,
                                             const ScenePipelineFacts& facts) noexcept;
 // The bounce's sample (R347, R389): the one bit of the resolve's word it reads, the lamps at its

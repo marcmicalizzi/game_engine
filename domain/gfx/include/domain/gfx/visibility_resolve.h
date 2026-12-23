@@ -820,7 +820,8 @@ inline constexpr u32 k_material_detail_map = 1u << 6;
 // The specialization constant detail_map.slang's `k_scene_detail_map` is: given, true, to the
 // resolve's, the sun pass's and the reference path tracer's pipelines where the scene holds one
 // (`renderer.material.detail_map` on and one declared), and to no pipeline otherwise, so a scene
-// with none compiles what it compiled. Unset, it is false.
+// with none compiles what it compiled. The water's reflection pass takes it with the resolve's word
+// and reads no detail. Unset, it is false.
 inline constexpr u32 k_spec_scene_detail_map = 468u;
 // The largest footprint the fade may end at, repeats of the detail a pixel: a pixel that covers a
 // whole repeat has nothing of the pattern left to draw.
