@@ -439,9 +439,9 @@ instance of its own: 439 for 408 buildings). `PropCollision` version 2 adds, all
 - **`rotation` and `yaw_deg` turn the box about its own `center`** in the instance's frame —
   `rotation` (a quaternion, x y z w) and then `yaw_deg` degrees about +y, the instance's own
   spelling — and the instance's translation, turn and scale then place it as before. A `rotation`
-  that is not unit length is normalised without a message; one of length zero or not finite is
-  refused, but one shorter than about 1e-6 (`k_epsilon`) reads as no turn, also without a message,
-  and refusing it with the instance named is owed (roadmap W270). `half_extents`
+  that is not unit length is normalised without a message; one that is not finite, or no longer than
+  1e-6 (`k_epsilon`, the length at which `normalize` gives up and answers no turn), is refused with
+  the instance, the further box or the prop named (W270). `half_extents`
   are along the box's own axes: a block 24 by 10 m turned 16 degrees is `half_extents` [12, h, 5]
   and `yaw_deg` 16, not the 25.8 by 16.2 m box round it. The yaw's half angle is taken by
   `portable_sin_cos`, so a turned box is the same bits on every compiler. A turned box under a scale
@@ -453,20 +453,29 @@ instance of its own: 439 for 408 buildings). `PropCollision` version 2 adds, all
   and `box_triangles` their triangles. In the scene's table a body is a run: the entry the instance
   names carries `PropCollider::parts` (the number of boxes) and the rest follow it, so a streamed
   placement still carries one number in its two bytes and a tile's gather finds the whole body from
-  it. Every box counts against the table's 65,535. `more_boxes` belongs to a `Box` (on a `Mesh` or a
+  it. Every box counts against the table's 65,535, and a body whose run would cross the table's end
+  is refused whole, its instance named. **One body has no cap of its own** (weighed 2026-12-23,
+  W270): a cap would be a most boxes one instance may carry, under the table's, past which the read
+  is refused. An instance alone in its scene may carry all 65,535 today, one shape of 786,420
+  triangles, which at the 600 k triangles a second the proxies build at (a figure for meshes, not
+  measured for boxes) is about 1.3 s of one thread at the tile's first activation. It is not capped
+  because the triangles, and the wind field's obstacles, are the boxes' whoever carries them: a cap
+  would send an author back to spreading one building over hidden anchor instances, which is what
+  `more_boxes` ended, and the largest body it was asked for is a building of a few masses. What a
+  body of thousands costs is that it is built in one piece and is one piece on its tile, so a walker
+  near any of it pays for all of it: declare a district as its buildings. `more_boxes` belongs to a `Box` (on a `Mesh` or a
   `None` the read is refused), and a **prop's body stays one box**: a prop's box turns (its body is
   the box's own turn in the prop's frame, then the prop's), and a prop that lists more is refused, since a prop's box is
   the backend's box body that a game may move.
 - **A body written before is read as it was**: no turn is the identity, which gives back a box's
   half extents to the bit, and no further box is a run of one. A case pins it (`a present-day
   declared box walks the states it walked`: the walker's 1,200 states against the declared box
-  folded to one word, taken on the tree before W220).
+  folded to one word, taken on the tree before W220), against the box as a struct and, since W270,
+  against the body read from a file that writes `shape`, `half_extents` and `center` alone.
 - **The wind field reads them alike**: every box of a body is an obstacle of its own, turned by its
-  own turn ([wind_field](wind_field.md#the-wind-at-a-place-as-it-is-read)), but the field's boxes
-  stand upright: a tilted box is its footprint's projection with its height kept whole, and a box
-  turned a quarter about x or z (an x or z axis standing upright) has no footprint and is left out
-  of the field without a message. The footprint from the eight turned corners is owed (roadmap
-  W270).
+  own turn ([wind_field](wind_field.md#the-wind-at-a-place-as-it-is-read)). The field's boxes stand
+  upright, so a tilted box is its eight turned corners' extent, and one turned a quarter about x or z
+  stands on its turned footprint (W270, 2026-12-03).
 
 **What an author writes.** A building whose massing is one rectangle: one box, its `half_extents`
 its outline's half width, depth and height, `yaw_deg` the angle between the outline's long side and
@@ -529,7 +538,15 @@ box's front and is one shape of 24 triangles and one piece; and **the fixture re
 along its long axis, by `yaw_deg` and by `rotation` alike to a millimetre, and the L's inner corner
 at its first wing's face. The renderer's `authored_scene_tests.cpp` holds the read (today's box no
 turn and one box, a yaw and the same rotation one turn, `more_boxes` a run that the next body
-follows, and the four refusals) and `wind_places_tests.cpp` a body's two boxes as the field's two.
+follows, and the refusals) and `wind_places_tests.cpp` a body's two boxes as the field's two.
+
+W270 adds (written 2026-12-23, not yet run): **a prop's turned box** (`far_forest_tests.cpp`), read
+from a file: turned 90 it stops the walker at its turned front, on a prop itself turned 90 at the
+front of the half turn the two make, and turned 30 its near face stands where a positive turn puts
+it, which a turn the other way does not; the reader's refusals of `more_boxes` on a `None`, of a
+rotation of 1.4e-7 (a first box, a further one, a prop's), and of a body one box past the table's
+end, the body that just fits read; and a body of three boxes on a turned instance among other
+bodies as the wind field's boxes, from the file's form and the loaded one.
 
 ## Doors
 

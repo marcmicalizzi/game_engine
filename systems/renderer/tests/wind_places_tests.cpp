@@ -396,6 +396,97 @@ TEST_CASE("wind places: a body's boxes are the field's, each turned by its own t
   CHECK(boxes[1].top_y == doctest::Approx(12.0).epsilon(1e-6));
 }
 
+// **A body of several boxes among other bodies, on a turned instance, from the file's form and the
+// loaded one** (W270). The table holds a lone box, a body of three (the first counting them) and
+// another lone box; the instances name them out of order, with one that declares none between. The
+// body's instance stands at (74, 20) turned a quarter about +y, which takes the instance's +x to
+// the world's -z and its +z to the world's +x, so a point (x, z) of its frame stands at
+// (74 + z, 20 - x). By hand:
+// - the first box, half 10 by 4 about (10, 4): at (78, 10), its first axis -z;
+// - the second, half 4 by 6 about (4, 14), turned a further quarter: at (88, 16), its first axis
+//   -x (two quarters);
+// - the third, half 2 by 2 about (30, 30), 20 m high: at (104, -10), its first axis -z.
+// Every box stands on y = 0, so none is stacked on another.
+TEST_CASE("wind places: a body of several boxes is read whole among others, on a turned instance") {
+  const auto lone = [](Vec3 half) {
+    PropCollider c;
+    c.shape = PropShape::box;
+    c.half_extents = half;
+    c.center = Vec3{0.0f, half.y, 0.0f};
+    return c;
+  };
+  const Quat quarter = quat_from_axis_angle(Vec3{0.0f, 1.0f, 0.0f}, 0.5f * k_pi);
+  Vector<PropCollider> table;
+  table.push_back(lone(Vec3{5.0f, 5.0f, 5.0f}));
+  PropCollider part = lone(Vec3{10.0f, 6.0f, 4.0f});
+  part.center = Vec3{10.0f, 6.0f, 4.0f};
+  part.parts = 3;
+  table.push_back(part);
+  part = lone(Vec3{4.0f, 6.0f, 6.0f});
+  part.center = Vec3{4.0f, 6.0f, 14.0f};
+  part.turn = quarter;
+  part.parts = 0;
+  table.push_back(part);
+  part = lone(Vec3{2.0f, 10.0f, 2.0f});
+  part.center = Vec3{30.0f, 10.0f, 30.0f};
+  part.parts = 0;
+  table.push_back(part);
+  table.push_back(lone(Vec3{1.0f, 2.0f, 3.0f}));
+
+  SceneDesc desc;  // as the file is read
+  SceneData data;  // as it is loaded: rows and a 64 m cell an instance
+  desc.colliders = table;
+  data.colliders = table;
+  const auto stand = [&](u16 collider, i32 cell_x, i32 cell_z, Vec3 local, bool turned) {
+    SceneInstance a;
+    a.origin = WorldPos{64.0 * cell_x, 0.0, 64.0 * cell_z};
+    a.transform.position = local;
+    if (turned) a.transform.rotation = quarter;
+    a.collider = collider;
+    desc.instances.push_back(a);
+    gfx::InstanceDesc d;
+    d.cell = Vec3i{cell_x, 0, cell_z};
+    d.rows[0] = turned ? Vec4{0.0f, 0.0f, 1.0f, local.x} : Vec4{1.0f, 0.0f, 0.0f, local.x};
+    d.rows[1] = Vec4{0.0f, 1.0f, 0.0f, local.y};
+    d.rows[2] = turned ? Vec4{-1.0f, 0.0f, 0.0f, local.z} : Vec4{0.0f, 0.0f, 1.0f, local.z};
+    data.instances.push_back(d);
+    data.instance_colliders.push_back(collider);
+  };
+  stand(2, 1, 0, Vec3{10.0f, 0.0f, 20.0f}, true);   // the body of three, at (74, 20)
+  stand(5, 3, 0, Vec3{8.0f, 0.0f, 0.0f}, false);    // the last lone box, at (200, 0)
+  stand(0, 0, 0, Vec3{0.0f, 0.0f, 0.0f}, false);    // none declared
+  stand(1, 0, -2, Vec3{0.0f, 0.0f, 28.0f}, false);  // the first lone box, at (0, -100)
+
+  const struct {
+    f64 x, z, axis_x, axis_z, half_x, half_z, top_y;
+  } want[] = {
+      {78.0, 10.0, 0.0, -1.0, 10.0, 4.0, 12.0},  {88.0, 16.0, -1.0, 0.0, 4.0, 6.0, 12.0},
+      {104.0, -10.0, 0.0, -1.0, 2.0, 2.0, 20.0}, {200.0, 0.0, 1.0, 0.0, 1.0, 3.0, 4.0},
+      {0.0, -100.0, 1.0, 0.0, 5.0, 5.0, 10.0},
+  };
+  for (const bool loaded : {false, true}) {
+    INFO("from the loaded scene: ", loaded);
+    Vector<gfx::WindFieldBox> boxes;
+    if (loaded) {
+      scene_wind_boxes(data, boxes);
+    } else {
+      scene_wind_boxes(desc, boxes);
+    }
+    REQUIRE(boxes.size() == 5u);
+    for (u32 i = 0; i < 5u; ++i) {
+      INFO("box ", i);
+      CHECK(std::fabs(boxes[i].x - want[i].x) < 1e-4);
+      CHECK(std::fabs(boxes[i].z - want[i].z) < 1e-4);
+      CHECK(std::fabs(boxes[i].axis_x - want[i].axis_x) < 1e-6);
+      CHECK(std::fabs(boxes[i].axis_z - want[i].axis_z) < 1e-6);
+      CHECK(std::fabs(boxes[i].half_x - want[i].half_x) < 1e-4);
+      CHECK(std::fabs(boxes[i].half_z - want[i].half_z) < 1e-4);
+      CHECK(std::fabs(boxes[i].base_y) < 1e-4);
+      CHECK(std::fabs(boxes[i].top_y - want[i].top_y) < 1e-4);
+    }
+  }
+}
+
 // The renderer's own reading of the field (wind_places.cpp, `sample_tree_places`, which the GPU
 // scene's trees call): a tree is read at its mesh bound's centre, placed by its own instance's
 // cell and rows. The tile stands in cell 3 (x 192 to 208 m), calm at 6 m (0.75) and calmer at
