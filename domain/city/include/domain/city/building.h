@@ -52,7 +52,7 @@ struct Core {
   u16 floor_from = 0;
   u16 floor_to = 0;
   u8 stair = 0;
-  u8 elevators = 0;
+  u8 elevators = 0;  // at most 255, which a point tower's rows are held to
   u8 shaft = 0;
   u8 main = 0;
 };
