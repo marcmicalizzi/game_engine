@@ -5,10 +5,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 
 namespace engine::particles {
 
 namespace {
+
+constexpr f64 k_half_turn = std::numbers::pi;
 
 bool fail(std::string* error, const char* message) {
   if (error != nullptr) *error = message;
@@ -128,7 +131,7 @@ bool check_emitter(const EmitterDesc& e, const Air& air, std::string* error) {
   if (!(e.speed_m_s.max > 0.0)) return fail(error, "particles: speed_max is not stated");
   if (e.speed_m_s.min < 0.0 || !ordered(e.speed_m_s))
     return fail(error, "particles: speed_mean is not between speed_min and speed_max");
-  if (e.spread_rad < 0.0 || e.spread_rad > k_pi64 * 1.000001)
+  if (e.spread_rad < 0.0 || e.spread_rad > k_half_turn * 1.000001)
     return fail(error, "particles: spread is not between nothing and a half turn");
   if (!(e.diameter_m.min > 0.0)) return fail(error, "particles: diameter_min is not stated");
   if (!ordered(e.diameter_m))
@@ -173,10 +176,10 @@ void make_particle(const EmitterDesc& e, const Air& air, u64 tick, u32 index, f6
   state.position = place.local;
 
   // Even over the cone's solid angle: the tilt's cosine is even between the cone's and 1.
-  const f64 rim = det::cos(std::min(e.spread_rad, k_pi64));
+  const f64 rim = det::cos(std::min(e.spread_rad, k_half_turn));
   const f64 up = 1.0 - draws.unit(k_draw_tilt) * (1.0 - rim);
   const f64 out = std::sqrt(std::max(0.0, 1.0 - up * up));
-  const f64 turn = k_two_pi64 * draws.unit(k_draw_turn);
+  const f64 turn = 2.0 * k_half_turn *draws.unit(k_draw_turn);
   const Vec3 leaving{static_cast<f32>(out * det::cos(turn)), static_cast<f32>(up),
                      static_cast<f32>(out * det::sin(turn))};
   const f32 speed = static_cast<f32>(draw(e.speed_m_s, draws.unit(k_draw_speed)));

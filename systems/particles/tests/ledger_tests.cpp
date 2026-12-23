@@ -93,20 +93,19 @@ TEST_CASE("particles: an emitter throws its rate's whole particles and its burst
 }
 
 TEST_CASE("particles: a start is a time of the game clock and a duration one of the flight") {
+  const Id128 id = Id128::from_parts(1, 1);
   Emitter c;
   c.duration = 0.5f;
   // The world's first tick is 1, and an emitter that starts at 0 throws on it.
-  CHECK(emitter_desc(Id128::from_parts(1, 1), WorldPos{}, Quat{}, c, k_tick, k_tick).start_tick == 1);
+  CHECK(emitter_desc(id, WorldPos{}, Quat{}, c, k_tick, k_tick).start_tick == 1);
   // At an hour of a clock of 16,667 us a tick, 215,996 ticks have gone; made then, it throws next.
   c.start = 215996.0 * 0.016667;
-  const EmitterDesc hour =
-      emitter_desc(Id128::from_parts(1, 1), WorldPos{}, Quat{}, c, k_tick, 0.016667);
+  const EmitterDesc hour = emitter_desc(id, WorldPos{}, Quat{}, c, k_tick, 0.016667);
   CHECK(hour.start_tick == 215997);
   CHECK(hour.duration_ticks == 30);
   // In a time-lapse of a second a tick the flight's half second is still thirty ticks.
   c.start = 20.0;
-  const EmitterDesc lapse =
-      emitter_desc(Id128::from_parts(1, 1), WorldPos{}, Quat{}, c, k_tick, 1.0);
+  const EmitterDesc lapse = emitter_desc(id, WorldPos{}, Quat{}, c, k_tick, 1.0);
   CHECK(lapse.start_tick == 21);
   CHECK(lapse.duration_ticks == 30);
 }

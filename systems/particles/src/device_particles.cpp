@@ -73,8 +73,8 @@ bool DeviceParticles::create(const gfx::Device& device, u32 capacity, std::strin
 
 bool DeviceParticles::record(gfx::RenderGraph& graph, const ParticleLedger& ledger, Vec3 wind) {
   if (!valid() || ledger.config().capacity != capacity_) return false;
-  const gfx::RgBuffer states = import_slots(graph,"particles.states", states_);
-  const gfx::RgBuffer births = import_slots(graph,"particles.births", births_);
+  const gfx::RgBuffer states = import_slots(graph, "particles.states", states_);
+  const gfx::RgBuffer births = import_slots(graph, "particles.births", births_);
 
   DeviceParams p;
   p.states = states_.address;
@@ -111,7 +111,7 @@ bool DeviceParticles::record(gfx::RenderGraph& graph, const ParticleLedger& ledg
       });
   if (p.spawn_count == 0) return true;
 
-  const gfx::RgBuffer spawns = import_slots(graph,"particles.spawns", spawns_);
+  const gfx::RgBuffer spawns = import_slots(graph, "particles.spawns", spawns_);
   const Spawn* from = ledger.spawns().data();
   graph.add_pass(
       "particles.upload", gfx::PassKind::Transfer,
@@ -151,8 +151,8 @@ bool DeviceParticles::read(Vector<ParticleState>& states, Vector<ParticleBirth>&
   bool ok = false;
   {
     gfx::RenderGraph graph(*device_);
-    const gfx::RgBuffer from_states = import_slots(graph,"particles.states", states_);
-    const gfx::RgBuffer from_births = import_slots(graph,"particles.births", births_);
+    const gfx::RgBuffer from_states = import_slots(graph, "particles.states", states_);
+    const gfx::RgBuffer from_births = import_slots(graph, "particles.births", births_);
     const gfx::RgBuffer to = graph.import_buffer("particles.staging", staging);
     graph.add_pass(
         "particles.read", gfx::PassKind::Transfer,

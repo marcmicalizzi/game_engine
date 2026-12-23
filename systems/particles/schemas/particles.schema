@@ -16,7 +16,7 @@ enum Thermal : u8 {
   Cold = 0
   /// Held for the particle's life: an ember that glows because it is burning.
   Burning = 1
-  /// Falls toward the air's by an e-fold every `cooling_s`: a hot speck that has gone out.
+  /// Falls toward the air's by an e-fold every `cooling`: a hot speck that has gone out.
   Cooling = 2
 }
 

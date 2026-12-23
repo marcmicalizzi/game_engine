@@ -18,6 +18,7 @@
 
 #include <doctest/doctest.h>
 
+#include <numbers>
 #include <string>
 #include <utility>
 
@@ -215,7 +216,11 @@ TEST_CASE("particles: a ParticleEmitter record throws, its angle and sizes in SI
   const Settings on(true);
   doc::Document d;
   d.add_layer("base", doc::LayerRole::Base);
+  JsonValue position = JsonValue::array();
+  for (const f64 value : {4.0, 0.5, -2.0})
+    position.push_back(JsonValue(value));
   JsonValue props = JsonValue::object();
+  props.set("position", position);
   props.set("burst", JsonValue(u32{40}));
   props.set("speed_min", JsonValue(2.0));
   props.set("speed_mean", JsonValue(2.0));
@@ -235,6 +240,7 @@ TEST_CASE("particles: a ParticleEmitter record throws, its angle and sizes in SI
   REQUIRE(d.apply(doc::cmd_create(id, type, Id128{}, std::move(props)), nullptr, nullptr));
   // One that states no size, so that throws nothing and says so.
   JsonValue bare = JsonValue::object();
+  bare.set("position", position);
   bare.set("burst", JsonValue(u32{40}));
   const Id128 other = Id128::from_parts(0x74, 100);
   REQUIRE(d.apply(doc::cmd_create(other, type, Id128{}, std::move(bare)), nullptr, nullptr));
@@ -254,7 +260,7 @@ TEST_CASE("particles: a ParticleEmitter record throws, its angle and sizes in SI
   const flecs::entity e = ecs::entity_for(sim.world(), id);
   REQUIRE(e.is_valid());
   const Emitter& emitter = e.get<Emitter>();
-  CHECK(within(static_cast<f64>(emitter.spread), 0.5 * k_pi64, 1e-6));
+  CHECK(within(static_cast<f64>(emitter.spread), 0.5 * std::numbers::pi, 1e-6));
   CHECK(within(static_cast<f64>(emitter.diameter_mean), 30e-6, 1e-6));
   CHECK(emitter.thermal == Thermal::Burning);
 
