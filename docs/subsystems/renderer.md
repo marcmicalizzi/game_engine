@@ -5301,7 +5301,7 @@ The banding test holds every undithered pixel-channel to the float's nearest cod
 
 One constant is the bounce's sample pipeline's and no resolve pipeline's: `gfx::k_spec_gi_sample_diagnose` (431, `gi_update.slang`'s `k_gi_sample_diagnose`), the terms out under `renderer.gi.diagnose`, set in `scene_gi_sample_specialization` only when the word is not 0 (R431; "Indirect light", above).
 
-W133 adds `gfx::k_spec_water_whitecaps` (133, read in `water_whitecaps.slang`), set where 370 is, the fold's every class, if an open body carries a whitecap record (`renderer.water.whitecaps`, off; [water](water.md#whitecaps-and-wind-streaks)).
+W133 adds `gfx::k_spec_water_whitecaps` (133, read in `water_whitecaps.slang`), set where 370 is, on the fold's every class, if an open body has a record (`renderer.water.whitecaps`, off; [water](water.md#whitecaps-and-wind-streaks)).
 
 | id | constant | read in | set where |
 |---:|---|---|---|

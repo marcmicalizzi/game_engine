@@ -405,7 +405,7 @@ choices, from the reels' shapes, none from a measured foam cover or cell size. B
 
 ### Whitecaps and streaks, as built
 
-Roadmap W133, drafted 2026-12-22 and not yet compiled, run or looked at; what the engine does is
+Roadmap W133, built 2026-12-23 and not yet drawn on a card or looked at; what the engine does is
 [water's](../subsystems/water.md#whitecaps-and-wind-streaks), and this is why its numbers are what
 they are. Behind `renderer.water.whitecaps`, off.
 
