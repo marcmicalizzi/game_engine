@@ -1012,7 +1012,8 @@ so a test registered anywhere — by a module, an app, a tool, or a file added s
   T89; [two GPU chains](#two-gpu-chains), below). Every test labelled `gpu`
   (`engine_test_waits_for_gpu`: the test or a process it starts can open a device and so wait for
   the machine-wide lock) gets one chain's `RESOURCE_LOCK`, `gpu_device.1` or `gpu_device.2`, dealt
-  by cost. Without a chain every such test would start at once and wait in the GPU lock, inside the
+  by cost, and starts before the tests outside the chains (T398).
+  Without a chain every such test would start at once and wait in the GPU lock, inside the
   half-hour budget of its own deadline, and a wait that ran out is a skip, which at the gate is a
   failure. With two, a test waits in the lock for at most the other chain's current hold, as two
   suites side by side already did. `tools.game_sdk`, which starts `engine-view`, carries the label
@@ -1055,7 +1056,7 @@ wrongly left out queues in the lock.
 
 ### Every test has a timeout
 
-Every CTest test has a `TIMEOUT`: a test with none of its own gets 1,500 s, CTest's own default made explicit and set once in `cmake/EngineTesting.cmake`, and `build.test_timeouts` fails naming any test the listing shows without one (T324). Why that number, how a timed-out test reads, and the cases a cold card makes long (T325): [test timeouts](test-timeouts.md).
+Every CTest test has a `TIMEOUT`: a test with none of its own gets 1,500 s, CTest's own default made explicit and set once in `cmake/EngineTesting.cmake`, and `build.test_timeouts` fails naming any test without one (T324). Why that number, how a timed-out test reads, and the cases a cold card makes long (T325): [test timeouts](test-timeouts.md).
 
 **A case is made to fail once through CTest, never by hand.** When a mend is taken out to see its case fail, the run goes through `ctest` or `tools/dev.ps1 test -Filter`, never the test executable started bare, because a mend undone can turn a case that skips into one that waits, and only the test's `TIMEOUT` ends that (batch 93, 2026-12-12: T372's old directory-link helper, put back, handed `cmd` a `\c`, which opened an interactive shell waiting on its console; the run, started outside CTest, held a build place and the test's executable until a person ended it). **A capture made for someone to look at is flown with a release binary on a small scene**: a debug `engine-view` took 44 minutes to load `desert-erg` with an empty cache, and held the card for all of it.
 
@@ -1389,6 +1390,14 @@ The configure prints the deal, `GPU chains: 2 over 34 gpu-labelled tests (gpu_de
 are in `build/<preset>/gpu-chains.cmake`, which CTest reads when it starts, and not in the tests'
 own properties: a run with a driver holds both chains, and [a run without one](#the-no-driver-form)
 holds neither (T394).
+
+**A run with jobs starts the chains first** (T398, 2026-12-22): the finalize gives a chain's tests a
+CTest `COST` above every other test's, by the seconds the chain has still to run, and
+`build.chain_order` holds it. In the gate of 2026-12-21 the second chain began 1,992 s into
+`msvc-debug`'s 7,221 s and ran alone for the last 2,542; a replay of four gates puts the change at
+10 to 18 minutes a gate at three jobs. The rule, the replay, and what to do when the new order shows
+that two tests depend on each other (mend them, never pin the old order):
+[parts and the line](parts-and-the-line.md#a-suite-starts-its-chains-first-t398).
 
 **The desktop's lock is the desktop's alone.** Until T89 every end-to-end test held `e2e_apps`,
 "windows, GPU devices and input devices, one of each". The GPU device is the machine-wide lock's
