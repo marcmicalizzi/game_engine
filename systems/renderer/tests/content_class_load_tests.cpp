@@ -42,6 +42,7 @@
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <system_error>
 
@@ -837,12 +838,17 @@ TEST_CASE("content classes at load: a raise refuses its instance, not the mesh o
     CHECK(scene.lod.mesh.vertices.size() == a.vertices + box);
   }
   desc.view_policy = policy_named("glow-proxy");
+  desc.mesh_info[0].caster_policy.untraced = true;
   SceneData scene;
   REQUIRE_MESSAGE(load_scene(desc, scene, error), error);
   REQUIRE(scene.instances.size() == 2);
   CHECK(scene.parts[0].cluster_count == a.clusters);
   CHECK(scene.instances[0].mesh == 2);  // a box of its own, after the scene's meshes
   CHECK(scene.instances[1].mesh == 1);  // the lamp's slot is its box
+  // The box casts as the scene says the post does (T151), and the lamp said nothing.
+  REQUIRE(scene.mesh_info.size() > 2);
+  CHECK(scene.mesh_info[2].caster_policy.untraced == std::optional<bool>(true));
+  CHECK_FALSE(scene.mesh_info[1].caster_policy.untraced.has_value());
 }
 
 // A substitution keeps a streamed scene on the streaming path (C64): the box has a page table of

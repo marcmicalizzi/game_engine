@@ -8031,7 +8031,8 @@ and between swaying cuts in the wind, no pixel.
 
 ### The caster policy
 
-Also R95. **Per species: in the ray tracing chain at all, how many of the sun's nearest cascades,
+Also R95. (A scene's mesh may say its own: [below](#a-meshs-own-caster-policy), T151.)
+**Per species: in the ray tracing chain at all, how many of the sun's nearest cascades,
 and whether a cascade draws its rest pose** (`geometry::FloraCasterPolicy`). The renderer turns the
 policy into `InstanceDesc::flags` bits 2–6 per mesh at load (`GpuScene::mesh_policy_`, the species
 the generator section names, a distance form's its source's) and ORs them into every instance of
@@ -8132,6 +8133,24 @@ structures serve the camera's rays alone**, which is what R226's switch takes ba
 (`renderer.trace.raster_drawn_only`, off: the traced frame's records leave the untraced instances
 out and the mesh rasterizer draws them over the trace; [the
 section](#drawn-only-instances-by-the-rasterizer-in-a-traced-frame)).
+
+### A mesh's own caster policy
+
+Roadmap T151 (2026-12-22: written, not yet built). **A scene's mesh says how it casts**, whatever
+made it: `engine.scene.Mesh.caster_policy`, with `untraced`, `cascades` and `rest_pose` each optional
+(the schema's comments say what each does). `mesh_casters` (`pair_account.h`) lays them over the
+species' row, or a rigid tree's defaults; the GPU scene's flags and the pair accounting read that one
+answer. A mesh that says nothing keeps its flags to the bit, and
+`renderer.flora.caster_policy=false` silences the species' rows, never a scene's word.
+
+`untraced` alone leaves the mesh in every cascade: that is `cascades`' word. **`untraced` with
+`rest_pose` makes any mesh, a rigid one too, what the frame treats as a sward**
+(`renderer.sward.caster_m`, the contact march); `rest_pose` alone does nothing for a rigid mesh.
+
+**Where it stops.** A far-forest tile its instances are merged into, and a door leaf a house hangs,
+do not take the mesh's word. A streamed world's own instances do, but their ring forms stay static,
+built once though no light meets them. A `Prop` or a placement generator's mesh has nowhere to write
+it (a prop that tries is refused).
 
 ### A form carries only the parts it uses
 
