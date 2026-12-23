@@ -95,10 +95,14 @@ inline f32 look_root(f32 x) noexcept {
 }
 
 // look.slang's toe, contrast and shoulder: the light asked of the display for a colour whose largest
-// channel is `peak`, and the light shown. **The shoulder here and the share of white in `look_tone`
-// are the Khronos PBR Neutral Tone Mapper's own forms, re-parameterised**: Copyright 2024 The
-// Khronos Group Inc., CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), from the formulas
-// of its read-me (https://github.com/KhronosGroup/ToneMapping); look.slang says what is changed.
+// channel is `peak`, and the light shown.
+//
+// **Three things in this and `look_tone` are the Khronos PBR Neutral Tone Mapper's**: the curve on
+// the largest channel, the shoulder and the share of white, the last two its own forms,
+// re-parameterised. From the formulas of its read-me
+// (https://github.com/KhronosGroup/ToneMapping/blob/main/PBR_Neutral/README.md), Copyright 2024 The
+// Khronos Group Inc., licensed CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changed as
+// look.slang says. No code of it is copied.
 inline void look_curve(f32 peak, f32 ceiling, const LookTerms& t, f32& asked, f32& shown) noexcept {
   asked = t.gain * peak * ((peak + t.toe_in) / std::max(peak + t.toe_out, k_look_tiny));
   const f32 room = ceiling - t.shoulder;
@@ -111,6 +115,7 @@ inline void look_tone(const f32 exposed[3], f32 ceiling, const LookTerms& t, f32
   const f32 r = std::min(std::max(exposed[0], 0.0f), k_look_most);
   const f32 g = std::min(std::max(exposed[1], 0.0f), k_look_most);
   const f32 b = std::min(std::max(exposed[2], 0.0f), k_look_most);
+  // The neutral tone mapper's largest channel (`look_curve`'s comment has the credit).
   const f32 peak = std::max(r, std::max(g, b));
   const f32 scale = std::max(peak, k_look_tiny);
   const f32 c[3] = {r / scale, g / scale, b / scale};
@@ -122,6 +127,7 @@ inline void look_tone(const f32 exposed[3], f32 ceiling, const LookTerms& t, f32
   const f32 held = t.fade * (asked - shown);
   const f32 white = std::max(held / std::max(shown + held, k_look_tiny), 0.0f);
 
+  // Oklab's matrices (Ottosson 2020, public domain), as look.slang writes them.
   const f32 rg = c[0] - c[1];
   const f32 bg = c[2] - c[1];
   const f32 root[3] = {look_root(c[1] + 0.4122214708f * rg + 0.0514459929f * bg),

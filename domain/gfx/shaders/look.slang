@@ -43,18 +43,19 @@ float3 look_root(float3 x) {
 // units of its white, no channel above `ceiling`. A grey stays a grey to the bit: every difference
 // of two channels below is exactly zero, and so is everything made from it.
 float3 look_tone(float3 exposed, float ceiling, LookTerms t) {
+  // **Three things below are the Khronos PBR Neutral Tone Mapper's**: the curve on the largest
+  // channel, the shoulder and the share of white, the last two its own forms, re-parameterised.
+  // From the formulas of its read-me
+  // (https://github.com/KhronosGroup/ToneMapping/blob/main/PBR_Neutral/README.md), Copyright 2024
+  // The Khronos Group Inc., licensed CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
+  // Changed: the light that enters is the toe and contrast's, the start and the ceiling are
+  // arguments, the weight of the held light is fade / shown where the read-me has a constant, and
+  // the mix is in Oklab. No code of it is copied.
   const float3 e = clamp(exposed, 0.0, k_look_most);
   const float peak = max(e.x, max(e.y, e.z));
   const float3 c = e / max(peak, k_look_tiny);  // the colour, its largest channel 1
 
   // The toe and the contrast: the light asked of the display. Then the shoulder: the light shown.
-  //
-  // **The shoulder and the share of white below are the Khronos PBR Neutral Tone Mapper's own
-  // forms, re-parameterised**, from the formulas of its read-me
-  // (https://github.com/KhronosGroup/ToneMapping, PBR_Neutral/README.md), Copyright 2024 The
-  // Khronos Group Inc., CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changed: the
-  // start and the ceiling are arguments, the weight of the held light is fade / shown where the
-  // read-me has a constant, and the mix is in Oklab. No code of it is copied.
   const float asked = t.gain * peak * ((peak + t.toe_in) / max(peak + t.toe_out, k_look_tiny));
   const float room = ceiling - t.shoulder;
   const float above = max(asked - t.shoulder, 0.0);

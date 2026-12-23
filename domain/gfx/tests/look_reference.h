@@ -71,10 +71,14 @@ inline double look_asked(double p, const Look& n) {
   return (over / below) * p * (p + a) / (p + b);
 }
 
-// The light shown: itself to the shoulder, and above it k + q d / (q + d), q = ceiling - k. This
-// and the share of white in `look_tone` are the Khronos PBR Neutral Tone Mapper's own forms,
-// re-parameterised (Copyright 2024 The Khronos Group Inc., CC BY 4.0; look.slang has the credit and
-// the changes).
+// The light shown: itself to the shoulder, and above it k + q d / (q + d), q = ceiling - k.
+//
+// **Three things in this and `look_tone` are the Khronos PBR Neutral Tone Mapper's**: the curve on
+// the largest channel, the shoulder and the share of white, the last two its own forms,
+// re-parameterised. From the formulas of its read-me
+// (https://github.com/KhronosGroup/ToneMapping/blob/main/PBR_Neutral/README.md), Copyright 2024 The
+// Khronos Group Inc., licensed CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changed as
+// look.slang says. No code of it is copied.
 inline double look_shown(double asked, double ceiling, const Look& n) {
   if (asked <= n.shoulder) return asked;
   const double room = ceiling - n.shoulder;
@@ -83,6 +87,7 @@ inline double look_shown(double asked, double ceiling, const Look& n) {
 }
 
 inline void look_tone(const double exposed[3], double ceiling, const Look& n, double out[3]) {
+  // The neutral tone mapper's largest channel (`look_shown`'s comment has the credit).
   const double p = std::fmax(exposed[0], std::fmax(exposed[1], exposed[2]));
   if (p <= 0.0) {
     out[0] = out[1] = out[2] = 0.0;
