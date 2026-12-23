@@ -18,6 +18,7 @@
 #include <domain/water_state/fall_link.h>
 #include <domain/water_state/water_state.h>
 #include <systems/water_live/live_water.h>
+#include <systems/water_live/tile_levels.h>
 
 #include <memory>
 #include <span>
@@ -57,12 +58,20 @@ struct TileEvent {
 };
 
 /// What wakes and holds a tile by distance (ADR-0080 decision 4): an observer within `wake_m` of a
-/// tile's rectangle wakes it; it stays held while one is within `wake_m + hysteresis_m`. W195 sets
-/// the range; 64 m is the design's assumed one (ADR-0083, "What it costs").
+/// tile's rectangle wakes it; it stays held while one is within `wake_m + hysteresis_m`. 64 m is
+/// the design's assumed range (ADR-0083, "What it costs").
 struct TileRanges {
   f64 wake_m = 64.0;
   f64 hysteresis_m = 16.0;
+  /// W195 (docs/experiments/water-nested-tiles.md): an awake tile whose nearest observer is past
+  /// `coarse_m + hysteresis_m` steps at twice the cell, and at the cell again once one is within
+  /// `coarse_m`. 0: no tile does.
+  f64 coarse_m = 0.0;
 };
+
+/// The ranges as the tunables `water_live.tiles.wake_m`, `.hysteresis_m` and `.coarse_m` hold them
+/// now (W195). A host reads them once, for `TiledArea::create`, and never inside a step.
+TileRanges tile_ranges() noexcept;
 
 /// Why a tile is awake: the reason that woke it since it last slept, except that an event on a tile
 /// an observer woke makes it the event's.
@@ -106,6 +115,11 @@ struct TileAccount {
   u64 retires_settled = 0;
   u64 retires_unheld = 0;
   u64 retries = 0;  // sub-steps taken again because a tile's ghosts were faster than the cells
+  // W195: the awake tiles' own cells summed over the sub-steps, a coarse tile's at twice the cell
+  // (what coarse tiles save, a count and no time); tiles taken coarse, and taken fine again.
+  u64 cell_steps = 0;
+  u64 coarsened = 0;
+  u64 refined = 0;
 };
 
 /// One tile's place in the area, in the area's cells (a tile at the area's edge may be partial).
@@ -213,6 +227,19 @@ class TiledArea {
   void hold_linked(u32 tile) noexcept { tiles_[tile].linked = true; }
   const DomainDesc& desc() const noexcept { return desc_; }
 
+  // ---- a far tile at twice the cell (W195; src/tile_levels.cpp) ----
+
+  /// Whether an awake tile steps at twice the cell.
+  bool coarse(u32 tile) const noexcept { return tiles_[tile].coarse; }
+  u32 coarse_count() const noexcept { return coarse_count_; }
+  /// Whether a tile may: its cells pair up from the world's grid (a tile the area's edge cuts at an
+  /// odd cell stays fine), and no fall lands in the area (a foot is laid on fine cells).
+  bool can_coarsen(u32 tile) const noexcept;
+  /// Takes an awake tile to twice the cell, or back, its water and momentum kept
+  /// (water_state::coarsen, refine). begin_tick does this by TileRanges::coarse_m; the cases do it
+  /// by hand. False, changing nothing, for a sleeping tile or one that may not.
+  bool set_coarse(u32 tile, bool to_coarse);
+
   /// The awake tiles stepped by `duration_s` of state time, every sub-step one length for all.
   u64 advance(f64 duration_s);
 
@@ -220,7 +247,8 @@ class TiledArea {
   f64 depth(u32 x, u32 y) const noexcept;
   f64 momentum_x(u32 x, u32 y) const noexcept;
   f64 momentum_y(u32 x, u32 y) const noexcept;
-  /// A tile's live depth, writable: the cases disturb a woken tile through it.
+  /// A tile's live depth, writable: the cases disturb a woken tile through it. Not a coarse tile's,
+  /// whose pages are laid from its own cells after every step (W195): disturb it fine.
   std::span<f64> page_depth(u32 tile) noexcept;
   /// Water in the awake tiles, m^3, summed in tile order then index order.
   f64 volume_m3() const noexcept;
@@ -250,6 +278,9 @@ class TiledArea {
     bool linked = false;
     Vector<f64> land, push_x, push_y;
     f64 side_out_m3[4] = {};
+    // W195: stepping at twice the cell, from `twice` (kept once made, as the pages are).
+    bool coarse = false;
+    std::unique_ptr<CoarseTile> twice;
   };
   struct Decision {
     u64 apply_at = 0;
@@ -269,6 +300,19 @@ class TiledArea {
   void check(const TileTick& t);
   f64 substep(f64 max_dt);
   void load_feet();
+  // The coarse tiles (W195, src/tile_levels.cpp). Each is called only while there is one, or while
+  // a range asks for one, but make_coarse_grid and keep_coarse, which are called for one.
+  bool coarse_neighbour(u32 tile, u32 side) const noexcept;
+  void set_levels(std::span<const TileObserver> observers);
+  void lay_coarse(u32 tile);
+  void lay_page(u32 tile);
+  void lay_pages();
+  void lay_coarse_halo(u32 tile, bool beds);
+  void make_coarse_grid(u32 tile);
+  void load_coarse_grid(u32 tile);
+  void gather_faces(u32 tile, u32 side);
+  bool step_coarse(f64& dt, bool& again);
+  void keep_coarse(u32 tile);
 
   DomainDesc desc_;
   TileRanges ranges_;
@@ -293,6 +337,7 @@ class TiledArea {
   bool landing_ = false;
   bool landed_before_ = false;
   Vector<f64> land_m_, land_x_, land_y_;
+  u32 coarse_count_ = 0;  // awake tiles at twice the cell (W195)
 };
 
 }  // namespace engine::water_live

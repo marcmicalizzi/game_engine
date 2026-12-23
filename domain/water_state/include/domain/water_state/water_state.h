@@ -34,6 +34,7 @@
 #include <core/base/macros.h>
 #include <core/base/types.h>
 #include <core/containers/vector.h>
+#include <domain/water_state/levels.h>
 
 #include <array>
 #include <span>
@@ -271,6 +272,13 @@ struct Inputs {
   /// friction; a cell left dry keeps none. Empty: none, and the step's arithmetic is what it was.
   std::span<const f64> momentum_source_x_m2_per_s2;
   std::span<const f64> momentum_source_y_m2_per_s2;
+  /// Per edge, the faces a finer grid beside this one computed (W195, levels.h;
+  /// docs/subsystems/water_state.md, "Faces given by a finer grid"): over a run of the side's walls
+  /// the step takes these fluxes in place of a wall's, and counts them in the edge's sum. They
+  /// belong to one step from one state, so they are given to step(), not to advance(). Refused on
+  /// cells that are no walls, past the side's end, not finite, or in a solver that carries
+  /// quantities. Empty: none, and the step's bytes are what they were.
+  std::array<EdgeFaces, k_edge_count> edge_faces{};
 };
 
 /// The water's account since construction or reset_ledger(), in cubic metres, summed in a fixed
@@ -356,6 +364,12 @@ class Solver {
     return {run_out_.data() + run_first_[edge], config_.edge_runs[edge].size()};
   }
 
+  /// The last step's fluxes through one face (W195): the x face west of cell (f, y), f from 0 to
+  /// nx, and the y face south of cell (x, r), r from 0 to ny. A coarse grid beside this one takes
+  /// its own from these (join_faces).
+  FaceFlux x_face(u32 f, u32 y) const noexcept;
+  FaceFlux y_face(u32 x, u32 r) const noexcept;
+
   /// The step the stability limit allows for the current state, seconds (infinite when no cell
   /// holds water). Reads the state only, so a step through a flux, stage or critical edge may be
   /// shorter: its ghosts' speeds join the limit (docs: "Edges").
@@ -424,6 +438,9 @@ class Solver {
   void y_face_rows(const Inputs& in, u32 begin, u32 end) noexcept;
   void update_rows(const Inputs& in, f64 dt, u32 begin, u32 end) noexcept;
   void add_run_sums(f64 dt) noexcept;
+  // The faces a finer grid gives (W195, src/levels.cpp).
+  bool edge_faces_fit(const Inputs& in) const noexcept;
+  void take_edge_faces(const Inputs& in, f64 dt) noexcept;
 
   Config config_{};
   u32 cells_ = 0;

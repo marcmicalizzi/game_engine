@@ -1,5 +1,6 @@
 // Tiles that wake and retire (roadmap W253; docs/experiments/water-tiles.md): the reference's form.
 
+#include <core/base/assert.h>
 #include <systems/water_live/tiles.h>
 
 #include <algorithm>
@@ -129,6 +130,7 @@ bool TiledArea::create(const DomainDesc& desc, const TileRanges& ranges, std::st
   land_m_.clear();
   land_x_.clear();
   land_y_.clear();
+  coarse_count_ = 0;
   return true;
 }
 
@@ -136,6 +138,9 @@ bool TiledArea::create(const DomainDesc& desc, const TileRanges& ranges, std::st
 
 void TiledArea::accept_feet() {
   if (feet_) return;
+  // A foot lands on fine cells (W195): from here on can_coarsen refuses every tile.
+  for (u32 i = 0; i < tile_count() && coarse_count_ != 0; ++i)
+    set_coarse(i, false);
   feet_ = true;
   const u32 cells = nx_ * ny_;
   land_m_.assign(cells, 0.0);
@@ -312,6 +317,7 @@ f64 TiledArea::momentum_y(u32 x, u32 y) const noexcept {
 }
 
 std::span<f64> TiledArea::page_depth(u32 tile) noexcept {
+  ENGINE_ASSERT(!tiles_[tile].coarse, "water_live: a coarse tile's page is not its state");
   return {tiles_[tile].h.data(), tiles_[tile].h.size()};
 }
 
@@ -386,6 +392,11 @@ void TiledArea::retire(u32 tile, bool settled) {
   t.reason = TileWake::none;
   t.settled_run = false;
   t.grid.reset();
+  if (t.coarse) {  // its pages, read above, were laid from its cells at the last step (W195)
+    t.coarse = false;
+    t.twice->grid.reset();
+    --coarse_count_;
+  }
   for (u32 s = 0; s < 4; ++s) {
     const i32 nb = neighbour(tile, s);
     if (nb >= 0) tiles_[static_cast<u32>(nb)].dirty = true;
@@ -463,6 +474,10 @@ TileEdges TiledArea::tile_edges(u32 tile) const {
 
 void TiledArea::make_grid(u32 tile) {
   Tile& t = tiles_[tile];
+  if (t.coarse) {
+    make_coarse_grid(tile);
+    return;
+  }
   const TileRect r = rect(tile);
   t.edges = tile_edges(tile);
   const u32 hw = t.edges.halo[k_edge_west] ? 1u : 0u;
@@ -518,6 +533,7 @@ void TiledArea::make_grid(u32 tile) {
       if (!t.source.empty()) t.source[k] = tile_of(ax, ay) == tile ? desc_.source_m_per_s[i] : 0.0;
     }
   }
+  if (coarse_count_ != 0) lay_coarse_halo(tile, true);
   t.dirty = false;
 }
 
@@ -550,6 +566,7 @@ void TiledArea::load_grid(u32 tile) {
       hv[k] = o.hv[j];
     }
   }
+  if (coarse_count_ != 0) lay_coarse_halo(tile, false);
   g.reset_ledger();
 }
 
@@ -561,8 +578,12 @@ f64 TiledArea::substep(f64 max_dt) {
   f64 b = 0.0;
   for (const Tile& t : tiles_) {
     if (!t.awake) continue;
-    for (u32 k = 0; k < t.h.size(); ++k)
-      fold_speed(t.h[k], t.hu[k], t.hv[k], a, b);
+    // A coarse tile's own cells (W195), whose length is still held to the fine cell's.
+    const Vector<f64>& h = t.coarse ? t.twice->h : t.h;
+    const Vector<f64>& hu = t.coarse ? t.twice->hu : t.hu;
+    const Vector<f64>& hv = t.coarse ? t.twice->hv : t.hv;
+    for (u32 k = 0; k < h.size(); ++k)
+      fold_speed(h[k], hu[k], hv[k], a, b);
   }
   const water_state::Config c{};
   const f64 speed = a + b;
@@ -576,7 +597,7 @@ f64 TiledArea::substep(f64 max_dt) {
     bool again = false;
     for (u32 i = 0; i < tile_count() && !again; ++i) {
       Tile& t = tiles_[i];
-      if (!t.awake) continue;
+      if (!t.awake || t.coarse) continue;
       load_grid(i);
       water_state::Inputs in;
       in.bed_m = {t.bed.data(), t.bed.size()};
@@ -598,6 +619,8 @@ f64 TiledArea::substep(f64 max_dt) {
         again = true;
       }
     }
+    // The coarse tiles after every fine one, whose faces they take (W195).
+    if (coarse_count_ != 0 && !again && !step_coarse(dt, again)) return 0.0;
     if (!again) break;
     ++account_.retries;
   }
@@ -606,9 +629,13 @@ f64 TiledArea::substep(f64 max_dt) {
     Tile& t = tiles_[i];
     if (!t.awake) continue;
     const TileRect r = rect(i);
-    const water_state::Solver& g = *t.grid;
+    const water_state::Solver& g = t.coarse ? *t.twice->grid : *t.grid;
     const u32 gnx = g.config().nx;
-    for (u32 y = 0; y < r.ny; ++y) {
+    // A coarse tile's cells are kept by keep_coarse, its pages laid at the end of `advance` (W195).
+    if (t.coarse) keep_coarse(i);
+    account_.cell_steps += t.coarse ? t.twice->h.size() : t.h.size();
+    const u32 page_rows = t.coarse ? 0 : r.ny;
+    for (u32 y = 0; y < page_rows; ++y) {
       for (u32 x = 0; x < r.nx; ++x) {
         const u32 k = (r.y0 + y - t.gy0) * gnx + (r.x0 + x - t.gx0);
         const u32 j = y * r.nx + x;
@@ -652,6 +679,7 @@ u64 TiledArea::advance(f64 duration_s) {
     if (dt == remaining) break;
     remaining -= dt;
   }
+  if (coarse_count_ != 0) lay_pages();
   return steps;
 }
 
@@ -796,6 +824,8 @@ void TiledArea::begin_tick(const TileTick& tk) {
     if (t.awake && t.reason == TileWake::observer && !t.held && !t.linked) retire(i, false);
     t.linked = false;  // a fall that still holds it asks again this tick (hold_linked)
   }
+  // The awake tiles' levels, once a tick and never inside a step (W195).
+  if (ranges_.coarse_m > 0.0) set_levels(tk.observers);
 }
 
 void TiledArea::finish_tick(const TileTick& tk) {

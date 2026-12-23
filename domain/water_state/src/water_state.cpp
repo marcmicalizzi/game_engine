@@ -384,6 +384,7 @@ bool Solver::inputs_fit(const Inputs& in) const noexcept {
       return false;
   }
   if (!edges_fit_) return false;
+  if (!edge_faces_fit(in)) return false;  // W195, src/levels.cpp
   for (u32 e = 0; e < k_edge_count; ++e) {
     // A value a run (W316): none, or one a run of the side's list, each read (and so checked) at a
     // run of its kind alone. A side given them does not read its one value, so that is not checked.
@@ -1056,6 +1057,7 @@ f64 Solver::step(const Inputs& in, f64 max_dt, jobs::JobSystem* jobs) {
   const f64 dt = stable < max_dt ? stable : max_dt;
   for_rows(jobs, config_.ny, [this, &in](u32 begin, u32 end) { x_face_rows(in, begin, end); });
   for_rows(jobs, config_.ny + 1, [this, &in](u32 begin, u32 end) { y_face_rows(in, begin, end); });
+  take_edge_faces(in, dt);  // the faces a finer grid gives (W195, src/levels.cpp); none: nothing
   for_rows(jobs, config_.ny,
            [this, &in, dt](u32 begin, u32 end) { update_rows(in, dt, begin, end); });
   // The rows' sums, added in row order: the same bytes at any thread count.
