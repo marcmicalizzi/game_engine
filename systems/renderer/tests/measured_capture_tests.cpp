@@ -591,6 +591,7 @@ TEST_CASE("measured capture: a wall of known faces is where every rasterizer say
       ids.ids = true;
       REQUIRE_MESSAGE(rig.renderer.read_last_frame(ids, again, &why), why);
       CHECK(same_words(again.ids, shot.ids));
+      CHECK(again.eye == camera.position);  // the frame's, not the camera the views moved to
     }
     device.destroy();
     if (!drawn) continue;

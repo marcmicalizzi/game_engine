@@ -4093,6 +4093,7 @@ u64 SceneRenderer::submit_recorded(const FrameDesc& frame, std::string* error) {
   if (value == 0) sky_.forget_frame_tables();  // R284: refused, so its sky tables never ran
   if (value == 0) scene_->reflect_far().top.forget();  // R276: nor its far top level's build
   views_ahead_ = value == 0;  // T242: accepted, so the views are the visibility buffer's
+  if (value != 0) last_eye_ = views_.eye();
   if (slot < slot_frame_.size()) {
     slot_frame_[slot] = frame.frame_index;
     slot_submission_[slot] = submitted_;
@@ -8704,7 +8705,7 @@ bool SceneRenderer::read_last_frame(const CaptureChannels& channels, CapturedFra
     out = CapturedFrame{};
     out.width = width_;
     out.height = height_;
-    out.eye = views_.eye();
+    out.eye = last_eye_;
     if (!read_color(channels, out, error)) return false;
     if (channels.any_visibility() && !read_visibility(out, channels, error)) return false;
     return !channels.motion || read_motion(out, error);
@@ -8722,7 +8723,7 @@ bool SceneRenderer::read_last_frame(const CaptureChannels& channels, CapturedFra
   out = CapturedFrame{};
   out.width = width_;
   out.height = height_;
-  out.eye = views_.eye();
+  out.eye = last_eye_;
   return read_visibility(out, channels, error);
 }
 

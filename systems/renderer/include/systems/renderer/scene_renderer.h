@@ -2116,6 +2116,7 @@ class SceneRenderer {
   // `views_` is not the last frame's any more: `update_views` or a resize came after it. The
   // measured channels read a depth through the views it was drawn with, so they are refused (T242).
   bool views_ahead_ = false;
+  WorldPos last_eye_{};  // the eye of the frame last accepted, wherever `views_` stands now
   FoldListener fold_listener_ = nullptr;  // set_fold_listener (T378)
   void* fold_context_ = nullptr;
   FrameSky frame_sky_;
