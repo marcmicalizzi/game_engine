@@ -244,6 +244,31 @@ TEST_CASE("edge filter: a share is within a half, and a step gives as much as it
   CHECK(tie.right == 0.0625f);
 }
 
+// The far half's nothing is 0 and not a rounding: a share over 0, however small, sends a pixel
+// through the mix. The near half's is over 0 to its last pixel, so the cut is at the middle.
+TEST_CASE("edge filter: one end gives its step's near half a share and the far half exactly none") {
+  for (i32 run = 1; run <= 2 * k_edge_reach + 1; ++run) {
+    CAPTURE(run);
+    for (i32 a = 0; a < run; ++a) {
+      if (a > k_edge_reach || run - 1 - a > k_edge_reach) continue;  // past what a walk returns
+      CAPTURE(a);
+      const EdgeEnd turned{a, 1};
+      const EdgeEnd straight{run - 1 - a, 0};
+      const bool near_half = 2 * a < run;
+      const EdgeShare from_a = edge_share(turned, straight);
+      const EdgeShare from_b = edge_share(straight, turned);
+      CHECK((from_a.first > 0.0f) == near_half);
+      CHECK((from_b.first > 0.0f) == near_half);
+      if (!near_half) {
+        CHECK(from_a.first == 0.0f);
+        CHECK(from_b.first == 0.0f);
+      }
+      CHECK(from_a.second == 0.0f);
+      CHECK(from_b.second == 0.0f);
+    }
+  }
+}
+
 TEST_CASE("edge filter: a slanted silhouette is its true coverage to half a step's rise") {
   const EdgeView view = square_view();
   for (const i32 run : {2, 3, 4, 6, 8}) {

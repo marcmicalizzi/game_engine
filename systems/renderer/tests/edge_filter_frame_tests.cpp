@@ -1,8 +1,9 @@
 // The edge filter drawn (roadmap R478; docs/subsystems/renderer.md, "The edge filter"), on any
 // device with 64-bit buffer atomics:
 //
-//   1. **Off registers nothing**, and the ids and the depth of a frame are the same words on and
-//      off: the filter changes the colour alone.
+//   1. **Off is the default frame, to the byte**, and registers nothing: held against the frame of
+//      a renderer nobody told of the switch, which has no linear image and no encode. The ids and
+//      the depth are the same words on and off: the filter changes the colour alone.
 //   2. **A pixel the rule leaves alone is the same bytes** as the filter's own module draws with
 //      nothing to mix (`no_edges`, below), dither and all. Of the pixels no edge is beside, none
 //      may differ; of the others, only one whose answer hangs on a rounding (`hangs`, below). That
@@ -94,6 +95,11 @@ struct Rig {
   // The settings are read inside, so the filter is on only if its tunable is while this runs.
   bool build(const gfx::Device& device, bool edges, bool linear, bool dither = true) {
     const ScopedTunable filter("renderer.edge_filter", edges ? "true" : "false");
+    return load(device, linear, dither);
+  }
+
+  // The same with the switch as it stands: its default, where no scope sets it.
+  bool load(const gfx::Device& device, bool linear, bool dither) {
     SceneDesc hills;
     hills.meshes.push_back("");
     hills.heightfield_grid = 65;
@@ -404,6 +410,53 @@ void hold_to_the_rule(const Vector<Verdict>& verdicts, const Difference& d) {
 }
 
 }  // namespace
+
+// The default frame is encoded by the resolve, with no linear image and no encode between, and off
+// has to be that frame and no other module's. A filtered renderer is drawn between the two, so what
+// it might leave behind on the device or in the switch would show.
+TEST_CASE("edge filter: off is the default frame, to the byte") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  CapturedFrame by_default;
+  CapturedFrame filtered;
+  CapturedFrame off;
+  // Drawn by the resolve alone: no frame pass and no encode of any name.
+  const auto resolved_alone = [](const Rig& rig) {
+    CHECK_FALSE(rig.resolved.edge_filter);
+    CHECK(rig.renderer.frame_pass_count() == 0);
+    u32 encodes = 0;
+    for (const ScenePipeline& p : rig.renderer.pipeline_list())
+      encodes += p.shader.find("frame_encode") != std::string::npos ? 1u : 0u;
+    CHECK(encodes == 0);
+  };
+  {
+    Rig rig;
+    REQUIRE_MESSAGE(rig.load(gpu.device, false, true), rig.error);
+    resolved_alone(rig);
+    REQUIRE_MESSAGE(shoot(rig, false, by_default), rig.error);
+  }
+  {
+    Rig rig;
+    REQUIRE_MESSAGE(rig.build(gpu.device, true, false), rig.error);
+    REQUIRE_MESSAGE(shoot(rig, false, filtered), rig.error);
+    CHECK(filtered.edge_filter);
+  }
+  {
+    Rig rig;
+    REQUIRE_MESSAGE(rig.build(gpu.device, false, false), rig.error);
+    resolved_alone(rig);
+    REQUIRE_MESSAGE(shoot(rig, false, off), rig.error);
+    CHECK_FALSE(off.edge_filter);
+  }
+  REQUIRE(by_default.color.size() == usize{k_width} * k_height * 4);
+  CHECK(off.color == by_default.color);
+  CHECK(off.ids == by_default.ids);
+  CHECK(off.depth == by_default.depth);
+  CHECK_FALSE(filtered.color == by_default.color);  // and the filter's is another picture
+}
 
 TEST_CASE("edge filter: drawn, it changes the pixels its rule mixes and no other byte") {
   Gpu gpu;

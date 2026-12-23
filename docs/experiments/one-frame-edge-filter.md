@@ -51,7 +51,7 @@ reached from the word through the scene's tables, as the resolve does.
 
 | Source | How it was read, and its terms |
 |---|---|
-| Jorge Jimenez, Jose I. Echevarria, Tiago Sousa, Diego Gutierrez, "SMAA: Enhanced Subpixel Morphological Antialiasing", *Computer Graphics Forum* 31(2), 2012, 355–364 | Whole: the paper's own text, from the copy the fetch tool saved of the authors' group page. © 2012 the authors and the publishers; its ideas are described here in this page's words. The program published beside it was not opened |
+| Jorge Jimenez, Jose I. Echevarria, Tiago Sousa, Diego Gutierrez, 2012, *Computer Graphics Forum* 31(2), 355–364, doi:10.1111/j.1467-8659.2012.03014.x | Whole: the paper's own text, from the copy the fetch tool saved of the authors' group page. © 2012 the authors and the publishers; its ideas are described here in this page's words. The program published beside it was not opened |
 | Matthäus G. Chajdas, Morgan McGuire, David Luebke, "Subpixel Reconstruction Antialiasing for Deferred Shading", *I3D* 2011 | Whole: the paper's own text, from the copy the fetch tool saved of the authors' institution's, which states no licence. It prints a listing; nothing was copied from it |
 | Zhong, Huo, Wang, "Morphological Anti-Aliasing Method for Boundary Slope Prediction", arXiv:2203.03870, 2022 | The abstract and a web rendering, as fetched, and the paper's own text, from the copy the fetch tool saved; arXiv's non-exclusive distribution licence |
 | Alexander Reshetov, "Morphological Antialiasing", *High Performance Graphics* 2009, 109–116 | **Not read**: the publisher's library refused the fetch. Its method is described from Jimenez et al. 2012, which builds on it |
@@ -122,8 +122,17 @@ flat sign, a painted line or a texture can be touched, **and text on a sign stay
 construction**, not by a threshold. It gives up the edges that are only shading: a shadow's border
 and a highlight's rim stay stepped.
 
-**What "untouched" is measured against.** With the filter off the frame is the default frame, to the
-byte. With it on, a pixel with no edge beside it has the bytes of **the frame the filter's own shader
+**What "untouched" is measured against.** Two claims, each held by its own comparison:
+
+| Claim | Compared with | Held by |
+|---|---|---|
+| Off is the default frame, to the byte | the default frame itself, which the resolve encodes, of a renderer nobody told of the switch | "edge filter: off is the default frame, to the byte" |
+| On, a pixel with no edge beside it is unchanged | the frame through the linear image, by the filter's own shader module with nothing to mix | "edge filter: drawn, it changes the pixels its rule mixes and no other byte" |
+
+A case sees one build. That the default frame is also the bytes it was before the filter was written
+is a comparison of two builds' captures of one scene, and has not been made.
+
+With it on, a pixel with no edge beside it has the bytes of **the frame the filter's own shader
 module draws with nothing to mix**, and that is what the drawn case compares. Two other frames are
 near it and not promised to be equal to it. The encode's own module, with the filter off and another
 frame pass on, is the same text compiled apart, so a value at a code's edge may take the neighbouring

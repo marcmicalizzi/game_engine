@@ -183,11 +183,14 @@ constexpr EdgeShare edge_share(EdgeEnd a, EdgeEnd b) noexcept {
   const f32 to_a = static_cast<f32>(a.length);
   const f32 to_b = static_cast<f32>(b.length);
   const f32 half_run = 0.5f * (to_a + to_b + 1.0f);
-  if (a.turn != 0) {
+  // Past the guessed line's meeting with the boundary an end gives nothing: both wedges are the
+  // whole one. Asked and not left to their difference, so that a compiler that rounds the two
+  // apart gives no share of a rounding's size where there is none.
+  if (a.turn != 0 && to_a < half_run) {
     const f32 area = edge_wedge(to_a + 1.0f, half_run) - edge_wedge(to_a, half_run);
     (a.turn > 0 ? share.first : share.second) += area;
   }
-  if (b.turn != 0) {
+  if (b.turn != 0 && to_b < half_run) {
     const f32 area = edge_wedge(to_b + 1.0f, half_run) - edge_wedge(to_b, half_run);
     (b.turn > 0 ? share.first : share.second) += area;
   }

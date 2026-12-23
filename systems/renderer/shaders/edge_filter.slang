@@ -132,12 +132,15 @@ float2 edge_share(EdgeEnd a, EdgeEnd b) {
   const float to_a = float(a.length);
   const float to_b = float(b.length);
   const float half_run = 0.5 * (to_a + to_b + 1.0);
-  if (a.turn != 0) {
+  // Past the guessed line's meeting with the boundary an end gives nothing: both wedges are the
+  // whole one. Asked and not left to their difference, so that a compiler that rounds the two
+  // apart gives no share of a rounding's size where there is none.
+  if (a.turn != 0 && to_a < half_run) {
     const float area = edge_wedge(to_a + 1.0, half_run) - edge_wedge(to_a, half_run);
     if (a.turn > 0) share.x += area;
     else share.y += area;
   }
-  if (b.turn != 0) {
+  if (b.turn != 0 && to_b < half_run) {
     const float area = edge_wedge(to_b + 1.0, half_run) - edge_wedge(to_b, half_run);
     if (b.turn > 0) share.x += area;
     else share.y += area;
