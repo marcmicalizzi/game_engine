@@ -160,8 +160,9 @@ ReflectFarHandles add_reflect_far_passes(gfx::RenderGraph& graph, gfx::GpuTimer&
         gfx::build_tlas(cb, building->tlas, building->records.address, building->record_count,
                         gfx::k_build_fast_trace, building->scratch);
         clock->end(cb);
-        // Said where the build is recorded and not where the pass is declared: a graph that fails
-        // to compile runs no body, and the structure is then still the one that stood.
+        // Said where the build is recorded and not where the pass is declared, so `builds` counts
+        // builds: a graph that fails to compile runs no body. That frame is refused, and
+        // `ReflectFarTop::forget` drops whatever stood.
         building->top.built(cell);
       });
   return out;

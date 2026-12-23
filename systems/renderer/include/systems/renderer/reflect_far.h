@@ -119,8 +119,14 @@ struct ReflectFarTop {
     due = false;
     ++builds;
   }
-  // The frame that may have built it was refused: what the structure holds is not known.
-  void forget() noexcept { standing = false; }
+  // The frame that may have built it was refused: what the structure holds is not known, and nor is
+  // what the instance table holds, because the refused frame took the writes it staged with it. A
+  // dynamic scene's next table set may bring them only when a later frame flips to it, so the next
+  // frame that stages anything builds once more as well as the next one.
+  void forget() noexcept {
+    standing = false;
+    written = true;
+  }
 };
 // Whether a frame whose eye is in `eye_cell` builds the top level. `keep`:
 // `renderer.reflect.far_keep`.

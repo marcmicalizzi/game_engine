@@ -3,11 +3,12 @@
 // eye's cell, so it stands while the eye crosses the cell, and the rays are taken to that corner.
 //
 // With no device: when a frame builds it (`reflect_far_rebuild`), what makes it stale and when that
-// counts (`ReflectFarTop`), and the origin's arithmetic held to `engine::relative` and to f64. With
-// one that has cluster structures and ray queries: over a path that crosses cells and a tower that
-// moves, the pictures are the ones the every-frame arm draws, the builds are the crossings and the
-// move, and rays traced as a reflection traces them meet the instance, cluster and triangle that a
-// top level built from the eye itself gives them.
+// counts (`ReflectFarTop`), the origin's arithmetic held to `engine::relative` and to f64, and that
+// no shader traces the far field but the two functions that move their ray. With one that has
+// cluster structures and ray queries: over a path that crosses cells and a tower that moves, the
+// pictures are the ones the every-frame arm draws, the builds are the crossings and the move, and
+// rays traced as a reflection traces them meet the instance, cluster and triangle that a top level
+// built from the eye itself gives them.
 
 #include "test_device.h"
 
@@ -31,6 +32,8 @@
 
 #include <cmath>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <shaders/far_field_probe.spv.h>
 #include <span>
@@ -355,6 +358,15 @@ TEST_CASE("reflect far: the top level is built when none stands, when stale, and
     top.forget();
     CHECK(reflect_far_rebuild(top, Vec3i{4, 0, -2}, true));
     CHECK(reflect_far_rebuild(top, here, true));
+    // The writes the refused frame staged may reach the table after the build that follows it: the
+    // next frame that stages anything builds again, once.
+    top.built(here);
+    CHECK_FALSE(reflect_far_rebuild(top, here, true));
+    top.latch();
+    CHECK(reflect_far_rebuild(top, here, true));
+    top.built(here);
+    top.latch();
+    CHECK_FALSE(reflect_far_rebuild(top, here, true));
   }
 }
 
@@ -466,6 +478,45 @@ TEST_CASE("reflect far: the eye's residual survives where a ray's origin cancels
   // Added to the offset first, it rounds away: over a micrometre of the answer is gone.
   const f32 lost = origin.x + (eye.local.x + eye.residual.x);
   CHECK(std::fabs(static_cast<f64>(lost) - want) > 1e-6);
+}
+
+// A ray given to the far field as the frame measures it, from the eye, meets every instance up to a
+// cell from where it stands, and no picture says so with the eye at a cell's corner. So the slot is
+// read out of `far_word` in the two functions that move their ray and nowhere else; a new reader
+// calls one of them. Reads the source tree: a packaged run without one says so and passes nothing.
+TEST_CASE("reflect far: only the two functions that move their ray read the far field's slot") {
+  const std::string dir =
+      test::data_path(ENGINE_SOURCE_DIR "/domain/gfx/shaders", "domain/gfx/shaders");
+  if (!test::path_exists(dir + "/hit_shade.slang")) {
+    MESSAGE("no shader sources here (" << dir << "): nothing to read");
+    return;
+  }
+  u32 traces = 0;
+  u32 moves = 0;
+  u32 elsewhere = 0;
+  for (const auto& entry : std::filesystem::directory_iterator(dir)) {
+    if (entry.path().extension() != ".slang") continue;
+    const std::string name = entry.path().filename().string();
+    std::ifstream in(entry.path());
+    std::string line;
+    while (std::getline(in, line)) {
+      if (name == "hit_shade.slang" && line.find("= far_field_origin(") != std::string::npos)
+        ++moves;
+      // The sun's bit is the word's other half, and any function may ask it.
+      if (line.find("far_word &") == std::string::npos ||
+          line.find("far_word & 0x80000000u") != std::string::npos)
+        continue;
+      if (name == "hit_shade.slang") {
+        ++traces;
+      } else {
+        ++elsewhere;
+        MESSAGE("the far field's slot read in " << name << ": " << line);
+      }
+    }
+  }
+  CHECK(traces == 2u);  // trace_far_hit and far_sun_blocked
+  CHECK(moves == 2u);   // each with its ray moved
+  CHECK(elsewhere == 0u);
 }
 
 // ---- with a device ------------------------------------------------------------------------------

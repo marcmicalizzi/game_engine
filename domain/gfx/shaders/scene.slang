@@ -145,7 +145,9 @@ float3 instance_from_eye(InstanceDesc instance, FrameEye eye) {
 // this as `reflect_far_ray_origin`), so that its top level stands while the eye crosses the cell.
 // The offset is the eye's own place in its cell, under 64 m an axis, and never a world position.
 // The offset first and the residual last: the two added to each other would round the residual
-// away. A direction and every distance along the ray are what they were.
+// away. A direction and every distance along the ray are what they were. The order is written
+// and not enforced (gfx.md, "Exact arithmetic"): a driver that adds the two first loses the
+// residual, at most half a float step of an offset under 64 m, two micrometres.
 float3 far_field_origin(float3 from_eye, FrameEye eye) {
   return (from_eye + eye.local) + eye.residual;
 }

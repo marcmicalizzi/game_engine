@@ -44,11 +44,13 @@ uint4 nearest(uint scene, RayDesc ray, out float inside) {
 void far_field_probe_main(uint3 thread_id : SV_DispatchThreadID) {
   const uint i = thread_id.x;
   if (i >= g_params.count) return;
-  // An origin within 8 m of the eye across and 0.5 below to 7.5 m above it, and a direction of an
-  // even spiral over the sphere.
+  // An origin within 4 m of the eye in x, 8 m in z and 0.5 below to 7.5 m above it, and a direction
+  // of an even spiral over the sphere. Not 8 m in x: "tower beside" reaches to x = -5.42 where the
+  // path stands beside it, and a ray that starts inside it and goes down meets its base and the
+  // plaza's top in the same plane, a tie that either structure may give to either.
   const float k = float(i) + 0.5;
   RayDesc ray;
-  ray.Origin = float3(frac(k * 0.7548777) * 16.0 - 8.0, frac(k * 0.5698403) * 8.0 - 0.5,
+  ray.Origin = float3(frac(k * 0.7548777) * 8.0 - 4.0, frac(k * 0.5698403) * 8.0 - 0.5,
                       frac(k * 0.3819660) * 16.0 - 8.0);
   const float y = 1.0 - 2.0 * k / float(g_params.count);
   const float r = sqrt(max(0.0, 1.0 - y * y));
