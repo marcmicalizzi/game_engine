@@ -81,7 +81,7 @@ bool read_scene_decals(const scene::Scene& file, const std::string& path, SceneD
   return true;
 }
 
-void drop_refused_decals(Vector<DecalDesc>& decals, std::span<const u32> proxy_of) {
+u32 drop_refused_decals(Vector<DecalDesc>& decals, std::span<const u32> proxy_of) {
   u32 kept = 0;
   for (u32 i = 0; i < decals.size(); ++i) {
     const u32 mesh = decals[i].mesh;
@@ -89,10 +89,12 @@ void drop_refused_decals(Vector<DecalDesc>& decals, std::span<const u32> proxy_o
     if (kept != i) decals[kept] = std::move(decals[i]);
     ++kept;
   }
-  if (kept == decals.size()) return;
+  const u32 omitted = decals.size() - kept;
+  if (omitted == 0) return 0;
   ENGINE_LOG_INFO(log_renderer, "decals left out by the scene's policy",
-                  log::field("decals", decals.size() - kept));
+                  log::field("decals", omitted));
   decals.resize(kept);
+  return omitted;
 }
 
 bool SceneDecals::reset(const SceneData& data, const GpuScene& scene, std::string* error) {

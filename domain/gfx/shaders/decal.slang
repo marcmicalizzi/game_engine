@@ -9,7 +9,8 @@
 // hit takes no normal, as it takes none of the material's (hit_shade.slang).
 //
 // The block it reads lies behind the frame's lights (gfx::DecalHeader), at a distance the pipeline
-// is made with. **A scene with none has no constant**, and every call folds out.
+// is made with. **A scene with none has no constant**: every call stands behind it, 0, which the
+// driver folds.
 #ifndef ENGINE_DECAL_SLANG
 #define ENGINE_DECAL_SLANG
 
@@ -189,6 +190,12 @@ DecalSurface decal_surface(float3 albedo, float roughness, float metallic, float
   s.normal = normal;
   s.normal_filter = normal_filter ? 1.0 : 0.0;
   return s;
+}
+
+// A blended normal that ended behind its triangle, turned to the triangle's side as a surface's own
+// normal is before the decals (the resolve and the reference path tracer, after `decals_blend`).
+float3 decal_lit_side(float3 normal, float3 geometric) {
+  return dot(normal, geometric) < 0.0 ? -normal : normal;
 }
 
 // A traced hit's: colour, roughness and metalness, at a footprint `width` metres across (0: level

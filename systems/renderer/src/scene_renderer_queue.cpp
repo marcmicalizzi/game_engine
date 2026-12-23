@@ -252,10 +252,8 @@ bool SceneRenderer::make_fact_pipelines(FactSet& set) const {
         !gfx::create_compute_pipeline(
             device, set.sun_alternate != nullptr ? set.sun_alternate->module : set.half->module,
             set.sun_alternate != nullptr ? "sun_alternate_main" : "sun_pass_main", layouts,
-            sizeof(u64),
-            resolve_diagnosed(spec,
-                              set.pipeline_facts.water ? gfx::k_resolve_diagnose_pass_water : 0u),
-            set.made.sun_pass, error)) {
+            sizeof(u64), sun_pass_specialization(spec, set.pipeline_facts), set.made.sun_pass,
+            error)) {
       return false;
     }
   }

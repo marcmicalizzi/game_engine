@@ -1290,6 +1290,9 @@ struct SceneLoadReport {
   // The scene's grounds the policy refused (the terrain's heightfield and layer images; never a
   // box: a ground refused is left out whole), counted apart from the instances above.
   u32 grounds_omitted = 0;
+  // The decals left out because the policy refused their prop (R467), counted apart as the grounds
+  // are.
+  u32 decals_omitted = 0;
   // Image sidecars probed for a class (one existence check per distinct image named by path of a
   // mesh some instance would draw), and of those the ones that declared one.
   u32 image_sidecars_probed = 0;

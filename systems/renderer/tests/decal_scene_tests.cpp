@@ -235,7 +235,7 @@ struct Fixture {
   const test::TempDir& tmp;
 
   explicit Fixture(const test::TempDir& dir) : tmp(dir) {
-    REQUIRE(write_flat(tmp.file("bump.png"), 190, 150, 230, 255));
+    REQUIRE(write_flat(tmp.file("bump.png"), 66, 150, 230, 255));
     REQUIRE(write_flat(tmp.file("clear.png"), 255, 255, 255, 0));
     const Look once = under(k_stone, k_red, k_opacity);
     Look bumped = k_stone;
@@ -459,6 +459,58 @@ TEST_CASE("decals: a scene with none gives no pipeline the constant and asks for
   CHECK(predict_resolve_variant(desc, resolved, format).decals);
 }
 
+// The load's whole list, the sun pass and the water's reflection in it. The pipeline queue makes
+// the sun pass again for a tile's facts, by the function the list's takes, so the two are held here
+// to one word.
+TEST_CASE("decals: the constant goes to the pipelines that shade a surface and to no other") {
+  const ScopedTunable bounce("renderer.gi.mode", "bounce");
+  gfx::DeviceFeatures features;
+  features.mesh_shader = true;
+  features.buffer_int64_atomics = true;
+  features.ray_query = true;
+  features.acceleration_structure = true;
+  features.cluster_acceleration_structure = true;
+  RenderSettings asked;
+  asked.shadows = ShadowMode::RayTraced;
+  ResolvedSettings resolved;
+  resolve_settings(asked, features, nullptr, resolved);
+  REQUIRE(resolved.shadows);
+  REQUIRE(resolved.gi_mode == GiMode::Bounce);
+  ScenePipelineFacts facts;
+  facts.water = true;
+  facts.water_reflect_pass = true;
+  ScenePipelineOptions options;
+  options.diagnose = gfx::k_resolve_diagnose_sun_pass;
+  const gfx::Format format = gfx::Format::R8G8B8A8Unorm;
+  const Vector<ScenePipelineDesc> off = describe_scene_pipelines(facts, resolved, options, format);
+  facts.decals = true;
+  const Vector<ScenePipelineDesc> on = describe_scene_pipelines(facts, resolved, options, format);
+  REQUIRE(on.size() == off.size());  // no pipeline more
+  u32 shading = 0;
+  for (u32 i = 0; i < on.size(); ++i) {
+    CAPTURE(i);
+    const ScenePipelineSlot slot = on[i].slot;
+    REQUIRE(slot == off[i].slot);
+    CHECK(std::string(on[i].module) == std::string(off[i].module));
+    CHECK(std::string(on[i].entry) == std::string(off[i].entry));
+    CHECK(constant_of(off[i].specialization, gfx::k_spec_scene_decals) == ~0u);
+    const bool shades = slot == ScenePipelineSlot::resolve || slot == ScenePipelineSlot::sun_pass ||
+                        slot == ScenePipelineSlot::gi_sample ||
+                        slot == ScenePipelineSlot::water_reflect;
+    shading += shades ? 1u : 0u;
+    CHECK(constant_of(on[i].specialization, gfx::k_spec_scene_decals) ==
+          (shades ? resolve_decals_offset() : ~0u));
+    CHECK(on[i].specialization.count == off[i].specialization.count + (shades ? 1u : 0u));
+    if (slot != ScenePipelineSlot::sun_pass) continue;
+    const gfx::Specialization queued =
+        sun_pass_specialization(scene_fact_specialization(facts), facts);
+    REQUIRE(queued.count == on[i].specialization.count);
+    for (u32 k = 0; k < queued.count; ++k)
+      CHECK(constant_of(on[i].specialization, queued.ids[k]) == queued.values[k]);
+  }
+  CHECK(shading == 4u);
+}
+
 TEST_CASE("scene file: its decals are read in their order, and a bad one refused by name") {
   const test::TempDir tmp("renderer_decal_read");
   REQUIRE(tmp.ok());
@@ -612,7 +664,8 @@ TEST_CASE("decals: the eye and a pane see the material the blend would be, in th
     // A decal over nothing, or clear, leaves the picture as it was.
     CHECK(between(6, 0, k_everything).worst <= 1u);
     CHECK(between(7, 0, k_everything).worst <= 1u);
-    if (pane.sum == 0u) MESSAGE("the pane reflects no floor here: its half is not held");
+    // Traced, the pane (roughness 0.05) sends its mirror ray, which meets the floor before it.
+    if (traced) REQUIRE(pane.sum > 0u);
   }
 }
 
@@ -626,7 +679,7 @@ TEST_CASE("decals: a decal's normal map turns the surface as the same map on the
   REQUIRE(tmp.ok());
   const Fixture fixture(tmp);
   const ScopedTunable no_bounce("renderer.gi.mode", "off");
-  // The map leans towards its +u and up its image. The floor's UV runs along +x and +z, as the
+  // The map leans away from its +u and up its image. The floor's UV runs along +x and +z, as the
   // box lays its image, so the decal's frame is the floor's own.
   std::vector<SceneDesc> scenes;
   scenes.push_back(fixture.scene(k_mesh_stone));
@@ -641,11 +694,17 @@ TEST_CASE("decals: a decal's normal map turns the surface as the same map on the
   const Apart same = apart(shots[0].color, shots[1].color, shots[0], k_floor);
   const Apart moved = apart(shots[1].color, shots[2].color, shots[0], k_floor);
   const Apart kept = apart(shots[3].color, shots[1].color, shots[0], k_floor);
-  MESSAGE("the map by the decal against the floor's: worst " << same.worst << "; the map moved it "
-                                                             << moved.sum << " codes");
-  REQUIRE(moved.worst > 4u);  // or the case holds nothing
-  CHECK(same.worst <= 2u);
-  CHECK(kept.worst <= 2u);
+  MESSAGE("the map by the decal against the floor's: worst "
+          << same.worst << "; the floor's relief under a flat decal " << kept.worst
+          << "; the map moved it by " << moved.worst);
+  // The default sun's cosine is 0.799 on the flat floor and 0.414 on the leaned one, 16 to 20 codes
+  // by the sun and the hemisphere alone; half of the 20 is asked, or the case holds nothing. A lean
+  // towards +u would leave that cosine at 0.799 and hardly move the picture. A turned bitangent
+  // gives 0.572, a turned tangent 0.799: both are several codes from 0.414.
+  REQUIRE(moved.worst >= 10u);
+  // One texel's value at every level, a flat floor and one frame: only last bits differ.
+  CHECK(same.worst <= 1u);
+  CHECK(kept.worst <= 1u);
 }
 
 TEST_CASE("decals: the bounce carries the colour the material would") {
@@ -660,11 +719,12 @@ TEST_CASE("decals: the bounce carries the colour the material would") {
   const ScopedTunable bounce("renderer.gi.mode", "bounce");
   RenderSettings settings;
   settings.shadows = ShadowMode::RayTraced;
-  SceneDesc scenes[3] = {fixture.scene(k_mesh_stone), fixture.scene(k_mesh_red_on_stone),
-                         fixture.scene(k_mesh_stone)};
+  // The material's scene twice, 1 and 3: what they differ by is the cache's own spread.
+  SceneDesc scenes[4] = {fixture.scene(k_mesh_stone), fixture.scene(k_mesh_red_on_stone),
+                         fixture.scene(k_mesh_stone), fixture.scene(k_mesh_red_on_stone)};
   scenes[0].decals.push_back(over_floor(k_mesh_red, k_opacity));
-  CapturedFrame shot[3];
-  for (u32 s = 0; s < 3; ++s) {
+  CapturedFrame shot[4];
+  for (u32 s = 0; s < 4; ++s) {
     Rig rig;
     if (!rig.build(gpu.device, scenes[s], settings)) {
       REQUIRE_MESSAGE(rig.unavailable, rig.error);
@@ -678,18 +738,20 @@ TEST_CASE("decals: the bounce carries the colour the material would") {
     REQUIRE_MESSAGE(rig.shoot(48, eye(), shot[s]), rig.error);
   }
   // On the wall, which no decal touches: whatever moves there is light off the floor. The cache's
-  // cells are filled by threads in any order, so the two that should agree are held to an eighth
-  // of what the paint does rather than to the byte. The control is a colour the bounce certainly
-  // has, the material's own.
+  // cells are filled by threads in any order, so the two that should agree are held to that spread
+  // and not to the byte. The control is a colour the bounce certainly has, the material's own.
   const Apart same = apart(shot[0].color, shot[1].color, shot[0], k_wall);
   const Apart moved = apart(shot[0].color, shot[2].color, shot[0], k_wall);
   const Apart control = apart(shot[1].color, shot[2].color, shot[0], k_wall);
-  MESSAGE("the wall: decal against material " << same.sum << " codes, material against bare "
+  const Apart noise = apart(shot[1].color, shot[3].color, shot[0], k_wall);
+  MESSAGE("the wall: decal against material " << same.sum << " codes, material against itself "
+                                              << noise.sum << ", material against bare "
                                               << control.sum << ", decal against bare "
                                               << moved.sum);
-  REQUIRE(control.sum > 0u);
+  REQUIRE(control.sum > 6 * noise.sum);  // or the paint is not told from the noise
   CHECK(moved.sum > 0u);
-  CHECK(same.sum * 8 < moved.sum);
+  // Three spreads, and a twentieth of the paint for the last bits of the two albedos.
+  CHECK(same.sum <= 3 * noise.sum + control.sum / 20);
 }
 
 TEST_CASE("decals: the reference path tracer lays the decals the frame does") {
@@ -729,10 +791,26 @@ TEST_CASE("decals: the reference path tracer lays the decals the frame does") {
   // material, and `reference_tests.cpp` holds the two to each other on materials.
   const Apart same = apart(traced[0].color, traced[1].color, ids, k_everything);
   const Apart moved = apart(traced[0].color, traced[2].color, ids, k_everything);
+  // A wrong opacity moves the whole floor a little, which the sum forgives; a turned path moves its
+  // own pixel alone. So the pixels past one code are counted as well.
+  u32 past = 0;
+  for (u32 p = 0; p < traced[0].color.size() / 4; ++p) {
+    u32 most = 0;
+    for (u32 c = 0; c < 3; ++c) {
+      const i32 step = static_cast<i32>(traced[0].color[p * 4 + c]) -
+                       static_cast<i32>(traced[1].color[p * 4 + c]);
+      const u32 size = static_cast<u32>(std::abs(step));
+      most = size > most ? size : most;
+    }
+    past += most > 1u ? 1u : 0u;
+  }
   MESSAGE("the reference: decals against material " << same.sum << " codes, worst " << same.worst
-                                                    << "; decals against bare " << moved.sum);
+                                                    << ", " << past << " of " << ids.covered
+                                                    << " pixels past one; decals against bare "
+                                                    << moved.sum);
   CHECK(moved.sum > 0u);
   CHECK(same.sum * 50 < moved.sum);
+  CHECK(past * 100u < ids.covered);  // under one covered pixel in a hundred: a judgement
 }
 
 TEST_CASE("decals: a scene drawn twice or moved by whole cells is the same bytes") {

@@ -126,6 +126,13 @@ struct ScenePipelineDesc {
 // R283, R69): the foliage and light-cap words, the declared reflectance, the projection, the
 // puddles a scene states (W409) and the ground's snow on things where it lays it (W410).
 gfx::Specialization scene_fact_specialization(const ScenePipelineFacts& facts) noexcept;
+// The sun pass's (R283): the word it shares with the half-rate pass (`facts_word`: those, and the
+// sun's disc where it is on, R455), the word that keeps it off the water the resolve shades by the
+// water's model, and the decals' (R467), since any surface's normal may be a decal's. The one
+// function both makers of that pass take, the load's list and the pipeline queue
+// (scene_renderer_queue.cpp), so a pass made again for a tile's facts is the pass it replaces.
+gfx::Specialization sun_pass_specialization(const gfx::Specialization& facts_word,
+                                            const ScenePipelineFacts& facts) noexcept;
 // The bounce's sample (R347, R389): the one bit of the resolve's word it reads, the lamps at its
 // hits and their webs, only where its hits are lit by lamps at all. `gi_diagnose` (R431,
 // `ResolvedSettings::gi_diagnose`): the terms out of this pipeline alone; 0 adds no constant, so

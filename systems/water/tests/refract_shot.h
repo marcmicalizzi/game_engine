@@ -2,13 +2,14 @@
 
 // The pool the cases of what is under the water draw, and how they draw it
 // (refract_scene_tests.cpp, water_eye_scene_tests.cpp, vertex_colour_bed_tests.cpp,
-// wet_slab_tests.cpp;
+// wet_slab_tests.cpp, decal_bed_tests.cpp;
 // docs/subsystems/water.md, "What is under the water"): a basin of the renderer's ground filled
 // with a body of water, two meshes of one colour, a live body over flat ground, a shot of any of
 // them through the resolve's ray-traced water module with each switch as the shot names it, and two
-// pictures compared. Four files and not one because the eye under the water, the vertex colours and
-// the wet slab are pipelines of their own, minutes of a card that has not met them, and a file is
-// what a part of the suite is dealt (T454; docs/ci/what-to-run.md, "Parts dealt by cost").
+// pictures compared. A file each and not one because the eye under the water, the vertex colours,
+// the wet slab and a decal are pipelines of their own, minutes of a card that has not met them, and
+// a file is what a part of the suite is dealt (T454; docs/ci/what-to-run.md, "Parts dealt by
+// cost").
 
 #include <core/base/types.h>
 #include <core/math/math.h>

@@ -28,8 +28,8 @@ bool read_scene_decals(const scene::Scene& file, const std::string& path, SceneD
 // scene's policy refused is left out, whether the policy omits or puts a box, since the box's one
 // grey material stands for a mesh and is no picture to lay on a wall. `proxy_of` is
 // `LoadAdmission::proxy_of`, a mesh's own index where the mesh itself is its box. The rest keep
-// their order.
-void drop_refused_decals(Vector<DecalDesc>& decals, std::span<const u32> proxy_of);
+// their order. Returns how many were left out.
+u32 drop_refused_decals(Vector<DecalDesc>& decals, std::span<const u32> proxy_of);
 
 // From a frame's lights to the block, in a slot's resolve buffer: behind the lights, the shadow
 // maps' block, the ground's detail, the sky's block and the light grid's room. A pipeline is made

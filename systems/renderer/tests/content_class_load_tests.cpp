@@ -959,12 +959,14 @@ TEST_CASE("content classes at load: a refused prop's decals are left out, the ot
     REQUIRE(scene.decals.size() == 2);
     CHECK(scene.decals[0].name == "first");
     CHECK(scene.decals[1].name == "second");
+    CHECK(scene.load.decals_omitted == 2);
   }
   desc.view_policy = policy_named("glow-wide");
   SceneData whole;
   REQUIRE_MESSAGE(load_scene(desc, whole, error), error);
   REQUIRE(whole.decals.size() == 4);
   CHECK(whole.decals[0].name == "glow under");
+  CHECK(whole.load.decals_omitted == 0);
 }
 
 namespace {

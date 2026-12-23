@@ -76,6 +76,14 @@ gfx::Specialization scene_fact_specialization(const ScenePipelineFacts& facts) n
   return out;
 }
 
+gfx::Specialization sun_pass_specialization(const gfx::Specialization& facts_word,
+                                            const ScenePipelineFacts& facts) noexcept {
+  gfx::Specialization out =
+      resolve_diagnosed(facts_word, facts.water ? gfx::k_resolve_diagnose_pass_water : 0u);
+  decals_specialize(out, facts.decals);  // R467: any normal may be a decal's
+  return out;
+}
+
 gfx::Specialization scene_gi_sample_specialization(const ScenePipelineFacts& facts, u32 diagnose,
                                                    u32 gi_diagnose) noexcept {
   const u32 lamps = (diagnose & gfx::k_resolve_diagnose_hit_lamps) != 0u
@@ -216,9 +224,7 @@ Vector<ScenePipelineDesc> describe_scene_pipelines(const ScenePipelineFacts& fac
         sun.module = "sun_alternate";
         sun.entry = "sun_alternate_main";
       }
-      sun.specialization = resolve_diagnosed(half.specialization,
-                                             facts.water ? gfx::k_resolve_diagnose_pass_water : 0u);
-      decals_specialize(sun.specialization, facts.decals);  // R467: any normal may be a decal's
+      sun.specialization = sun_pass_specialization(half.specialization, facts);
       out.push_back(sun);
     }
     // R380: the water's reflection before the resolve, only for a renderer made with it.
