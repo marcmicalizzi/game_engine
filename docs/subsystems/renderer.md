@@ -5372,7 +5372,7 @@ The banding test holds every undithered pixel-channel to the float's nearest cod
 | 261 | `gfx::k_spec_scene_tint` | `material.slang` | an instance has [a tint](#an-instances-tint), on the pipelines 244 goes on (R261) |
 | 274 | `gfx::k_spec_water_live_detail` | `water.slang` | a live body's flow drawn as ripples, `renderer.water.live_detail` (off, when no pipeline is given it), on the pipelines 365 goes on (R274, 2026-12-22; [water](water.md#the-flows-own-surface)) |
 | 283 | `gfx::k_spec_resolve_diagnose` | `visibility_resolve.slang` | the diagnostic word and the sun pass (R283); its bits 22 and 26 are the water reflection's shortcut by halves, `renderer.water.reflect_lite` (R325, R329), and bit 23 the ground's reading of thin live water, `gfx::k_resolve_diagnose_water_live`, set for a scene with a live body and folded away in every other (R273; [water](water.md#thin-live-water-on-the-ground)) |
-| 305 | `gfx::k_spec_sward_card_law` | `visibility_resolve.slang` | a sward's card shaded as its blades, `renderer.sward.card_law` (off), 1 on every resolve pipeline and class while it is on (G305, 2026-12-22, built, not yet drawn on a card) |
+| 305 | `gfx::k_spec_sward_card_law` | `visibility_resolve.slang` | a sward's card shaded as its blades, `renderer.sward.card_law` (off), 1 on every resolve pipeline and class while it is on (G305, 2026-12-22, its step measured on a card 2026-12-23) |
 | 330 | `gfx::k_spec_water_wet_reach` | `wet_reach.slang` | the wet ground's reach table, `renderer.water.wet_reach` (off), on the pipelines 373 is set on, where the scene holds the table (R330; [water](water.md#the-wet-grounds-reach-table)) |
 | 365 | `gfx::k_spec_water_live_flume` | `water.slang` | a live body's lobe by a flume's runs, `renderer.water.live_flume_slope` (off, when no pipeline is given it), on the water modules' pipelines and the class fold's water classes of a scene with a live body (W365, 2026-12-22; [water](water.md#the-lobe-by-a-flumes-runs)) |
 | 369 | `gfx::k_spec_water_refract_objects` | `water_refract.slang` | what stands in the water whole, `renderer.water.refract_objects` (on), on the traced water modules' pipelines (W369, above) |
@@ -8169,7 +8169,8 @@ defaults sets none, so every existing scene's instances are the bytes they were.
   uploads none and draws none** (the row's second stage): a page's vertices are its pool slot's. A
   reflection's hit, the bounce's gather, the traced refraction and the reference path tracer do not
   read it, so a path-traced reference differs on shaded blades while the switch is on.
-- **A sward's card as its blades, off** (G305, 2026-12-22, built, not yet drawn on a card; [the
+- **A sward's card as its blades, off** (G305, 2026-12-22; measured on a card 2026-12-23:
+  the turn is gone, the step smaller and mostly still open; [the
   law](../experiments/grass-sward.md#the-cards-law-g305)): under `renderer.sward.card_law` the
   resolve shades a pixel of a sward's card as the mean of `brdf.slang`'s BSDF over the blades it
   stands for, turned every way about the instance's up axis (`sward_card.slang`), for the sun, the
