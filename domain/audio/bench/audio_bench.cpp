@@ -32,12 +32,14 @@
 // The decoders beside each other (S40), 64 sources round and above the listener on 7.1.4, the same
 // sources through each, so the difference between the rows is the decoder's:
 //
-//   audio.decode.stereo_714        the stereo panner, which feeds the front pair whatever the layout
-//   audio.decode.vbap_714          the vector-base panner, the sources and the listener at rest: the
-//                                  solve every block and up to three speakers a source
+//   audio.decode.stereo_714
+//                      the stereo panner, which feeds the front pair whatever the layout
+//   audio.decode.vbap_714
+//                      the vector-base panner, the sources and the listener at rest: the solve
+//                      every block, and up to three speakers a source (all of the ring below it)
 //   audio.decode.stereo_714_turning, audio.decode.vbap_714_turning
-//                                  the same with the listener turning a little every block, so every
-//                                  source has a ramp in flight and some cross from span to span
+//                      the same with the listener turning a little every block, so every source has
+//                      a ramp in flight and some cross from span to span
 //
 // The clips are a second long and loop, so the pool is full for every block measured.
 //

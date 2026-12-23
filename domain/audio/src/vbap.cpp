@@ -60,7 +60,8 @@ constexpr u32 k_state_floats = k_elapsed + 1u;
 
 // A gain this close to zero is zero: 100 dB down, and well over what f32 rounding leaves on a
 // speaker the source has nothing to do with. It is also how far outside a span a direction may
-// round and still be in it.
+// round and still be in it, and how much shorter than one its level part may round and still be in
+// the plane of the ears.
 constexpr f32 k_silent = 1e-5f;
 
 bool positioned(const LayoutInfo& layout, u32 channel) noexcept {
@@ -263,8 +264,11 @@ void pan_direction(const f32* table, Vec3 direction, f32 spread, u32 channels,
     if (level > 1e-6f) {
       const Vec3 flat{direction.x / level, 0.0f, direction.z / level};
       const u32 pairs = static_cast<u32>(table[k_pair_count]);
+      // A unit direction in the plane often has a level part of 1 - 2^-24. Taken as it is, that
+      // gives every other speaker of the ring a gain of about 1e-8: nothing to hear, and a write
+      // to each of them for every frame.
       if (pan_in_spans(table + k_pairs, pairs, 2, flat, gains, channels))
-        kept = level < 1.0f ? level : 1.0f;
+        kept = 1.0f - level > k_silent ? level : 1.0f;
     }
     for (u32 c = 0; c < channels; ++c)
       gains[c] = gains[c] * kept + ring_even[c] * (1.0f - kept);

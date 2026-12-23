@@ -137,8 +137,8 @@ struct Directions {
   }
 };
 
-// Two thirds of a second of moving sources through `decoder` on `declared`: mono and stereo clips in the
-// world, every direction, spreads from none to all, one passing through the listener, and 2D
+// Two thirds of a second of moving sources through `decoder` on `declared`: mono and stereo clips
+// in the world, every direction, spreads from none to all, one passing through the listener, and 2D
 // sources of both mappings on top. Blocks of 160 against a 480-frame ramp, so ramps span blocks and
 // are overtaken.
 Vector<f32> moving_mix(ChannelLayout declared, const Decoder& decoder) {
@@ -304,6 +304,26 @@ TEST_CASE("vbap: a source between two neighbours feeds those two, at constant po
   }
 }
 
+// At any distance, not only the unit ones above: a direction made by dividing by a length rounds,
+// and about three in ten of these have a level part a hair under one. Fails when that rounding is
+// read as pointing off the plane, which on a flat layout gives every speaker of the ring a gain of
+// about 1e-8 and so a write a frame.
+TEST_CASE("vbap: a source at ear height feeds two speakers at most, however far away it is") {
+  for (const ChannelLayout declared : k_wide) {
+    CAPTURE(layout_name(declared));
+    Probe probe(declared);
+    u32 most_speakers = 0;
+    for (u32 i = 1; i <= 40; ++i) {
+      for (u32 j = 1; j <= 40; ++j) {
+        const Gains got =
+            probe.at(Vec3{0.1f * static_cast<f32>(i), 0.0f, 0.13f * static_cast<f32>(j)});
+        most_speakers = got.sounding() > most_speakers ? got.sounding() : most_speakers;
+      }
+    }
+    CHECK(most_speakers == 2u);
+  }
+}
+
 namespace {
 
 // 7.1.4's triplets, worked out by hand from the table: the faces of the solid over its eleven
@@ -406,10 +426,11 @@ struct Travel {
 }  // namespace
 
 // The bound: on these paths a gain turns fastest between two speakers 30 degrees apart, about 3.0 a
-// radian (worked out from the same rule in f64, a degree a step), and the bound is 3.5 a radian for
-// a step of a fifth of a degree, 0.0123. Fails when two spans disagree on their border, when the rule
-// for a direction no span holds does not meet the spans at ear height, or when it goes silent or
-// jumps at straight up or straight down, where a source has no azimuth.
+// radian: sin 30 * sin(30 - t) / (sin^2 t + sin^2(30 - t))^1.5 is 3.03 at t = 10, and the same rule
+// walked in f64 along these paths finds nothing faster. The bound is 3.5 a radian for a step of a
+// fifth of a degree, 0.0123. Fails when two spans disagree on their border, when the rule for a
+// direction no span holds does not meet the spans at ear height, or when it goes silent or jumps at
+// straight up or straight down, where a source has no azimuth.
 TEST_CASE("vbap: moving round, over and under the listener no gain jumps") {
   constexpr f64 k_step = 0.2;  // degrees
   const f32 bound = static_cast<f32>(3.5 * k_step * k_degree + 1e-4);
